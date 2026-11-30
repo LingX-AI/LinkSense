@@ -100,7 +100,8 @@ function normalizeChild(
     !Number.isSafeInteger(chunk.numTokens) ||
     chunk.numTokens <= 0 ||
     chunk.numTokens > options.maximumTokens ||
-    !validStringArray(chunk.headings) ||
+    !Array.isArray(chunk.headings) ||
+    !chunk.headings.every((heading) => typeof heading === "string") ||
     !validStringArray(chunk.captions) ||
     !validStringArray(chunk.docItems) ||
     (chunk.hardBoundaryKey !== undefined &&
@@ -123,7 +124,8 @@ function normalizeChild(
     ...chunk,
     text: chunk.text.trim(),
     rawText: chunk.rawText.trim(),
-    headings: [...chunk.headings],
+    // Docling can emit empty headings when a title contains inline formatting.
+    headings: chunk.headings.filter((heading) => heading.trim() !== ""),
     captions: [...chunk.captions],
     docItems: [...chunk.docItems],
     pageNumbers,

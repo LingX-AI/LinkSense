@@ -56,7 +56,7 @@ const hybridChunks: HybridChunkResult = {
       text: "Policy\n\nFirst requirement.",
       rawText: "First requirement.",
       numTokens: 20,
-      headings: ["Policy"],
+      headings: ["Policy", " "],
       captions: [],
       docItems: ["#/texts/0"],
       pageNumbers: [1],
@@ -404,7 +404,7 @@ describe("knowledge processing pipeline", () => {
     })
   })
 
-  it("runs Hybrid children through parenting, embedding, and candidate verification", async () => {
+  it("indexes new Hybrid chunks with blank headings through candidate verification", async () => {
     const state = stateStore()
     const workspace = memoryWorkspace({ parsed: true })
     const docling = doclingClient()
@@ -554,6 +554,38 @@ describe("knowledge processing pipeline", () => {
         expectedChildCount: 2,
       })
     )
+  })
+
+  it("builds retrieval parents after resuming from saved chunks with blank headings", async () => {
+    const workspace = memoryWorkspace({ parsed: true })
+    const processingJob = job({ sourceFormat: "md" })
+    await workspace.saveHybridChunks(processingJob, {
+      filename: "policy.json",
+      chunks: hybridChunks.chunks.map((chunk) => ({
+        ...chunk,
+        text: chunk.rawText,
+        headings: [""],
+        pageNumbers: [],
+      })),
+    })
+    const pipeline = processor({ state: stateStore(), workspace })
+
+    await pipeline.process(processingJob, "image_understanding")
+    await pipeline.process(processingJob, "parenting")
+
+    expect(workspace.loadHybridChunks).toHaveBeenCalledWith(processingJob)
+    expect(workspace.loadImageProjection).toHaveBeenCalledWith(processingJob)
+    const manifest = await workspace.loadRetrievalManifest(processingJob)
+    expect(manifest).toHaveLength(1)
+    expect(manifest[0]).toMatchObject({
+      titlePath: [],
+      pageNumbers: [],
+      parentText: "First requirement.\n\nSecond requirement.",
+      children: [
+        expect.objectContaining({ chunkIndex: 0, headings: [] }),
+        expect.objectContaining({ chunkIndex: 1, headings: [] }),
+      ],
+    })
   })
 
   it("keeps every BullMQ queue name free of a pipeline version suffix", async () => {
