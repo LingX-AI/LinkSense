@@ -48,15 +48,24 @@ describe("managed browser command activity", () => {
     expect(isManagedBrowserCommandItem(commandItem(command))).toBe(false)
   })
 
-  it("ignores non-command items", () => {
-    expect(
-      isManagedBrowserCommandItem({
-        type: "mcpToolCall",
-        id: "tool-1",
-        server: "linksense_core",
-        tool: "browser_use",
-        status: "inProgress",
-      })
-    ).toBe(false)
-  })
+  it.each([
+    ["linksense_managed_browser", "run_browser_command", "inProgress", true],
+    ["linksense_managed_browser", "run_browser_command", "completed", true],
+    ["linksense_managed_browser", "other_tool", "inProgress", false],
+    ["user_other", "run_browser_command", "inProgress", false],
+    ["linksense_core", "browser_use", "inProgress", false],
+  ] as const)(
+    "matches %s/%s (%s) only when it drives the managed browser",
+    (server, tool, status, expected) => {
+      expect(
+        isManagedBrowserCommandItem({
+          type: "mcpToolCall",
+          id: "tool-1",
+          server,
+          tool,
+          status,
+        })
+      ).toBe(expected)
+    }
+  )
 })

@@ -4,6 +4,7 @@ import { writeFile } from "node:fs/promises"
 import dayjs from "dayjs"
 import JSZip from "jszip"
 import {
+  type BrowserPanelRequest,
   updateVoiceTranscriptionSettingsSchema,
   voiceTranscriptionProviderDefinitions,
   type PublicKnowledgeCitation,
@@ -2706,6 +2707,83 @@ for (const width of [2048, 390]) {
     await expectNoHorizontalOverflow(page)
   })
 }
+
+test("a completed Plan browser MCP call opens a read-only preview", async ({
+  page,
+}) => {
+  const conversationId = "30000000-0000-4000-8000-000000000047"
+  const turnId = "40000000-0000-4000-8000-000000000047"
+  await page.route(`**/api/v1/conversations/${conversationId}`, (route) =>
+    ok(route, {
+      conversation: {
+        id: conversationId,
+        title: "网页调查",
+        collaboration_mode: "plan",
+        execution_status: "completed",
+        archive_status: "active",
+        project_id: null,
+        updated_at: NOW,
+      },
+      turns: [{ id: turnId, status: "completed", started_at: NOW }],
+      events: [
+        {
+          id: "60000000-0000-4000-8000-000000000047",
+          conversation_id: conversationId,
+          turn_id: turnId,
+          sequence_no: 1,
+          visibility: "user_collapsed",
+          sse_event_id: "plan-browser:1",
+          event_type: "item/completed",
+          created_at: NOW,
+          payload: {
+            schema_version: 2,
+            source: "codex_app_server",
+            method: "item/completed",
+            params: {
+              threadId: "thread-plan-browser",
+              turnId,
+              item: {
+                id: "mcp-browser-1",
+                type: "mcpToolCall",
+                status: "completed",
+                server: "linksense_managed_browser",
+                tool: "run_browser_command",
+              },
+            },
+          },
+        },
+      ],
+    })
+  )
+  const actions: BrowserPanelRequest["action"][] = []
+  await page.route(`**/api/v1/conversations/${conversationId}/browser`, (route) => {
+    actions.push((route.request().postDataJSON() as BrowserPanelRequest).action)
+    return ok(route, {
+      mode: "agent",
+      has_control: false,
+      lease_expires_at: null,
+      frame: {
+        image:
+          "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+        width: 1,
+        height: 1,
+        url: "https://example.test",
+        title: "调查中的页面",
+      },
+    })
+  })
+  await page.goto(`/conversations/${conversationId}`)
+  await page.getByRole("button", { name: "查看任务浏览器" }).click()
+  const panel = page.getByRole("region", { name: "浏览器", exact: true })
+  const image = panel.getByRole("img", { name: "调查中的页面" })
+  await expect(image).toBeVisible()
+  await expect(panel.getByRole("button", { name: "接管浏览器" })).toHaveCount(0)
+  await image.click()
+  await panel.getByRole("button", { name: "关闭浏览器面板" }).click()
+  await expect(panel).toHaveCount(0)
+  expect(actions.length).toBeGreaterThan(0)
+  expect([...new Set(actions)]).toEqual(["frame"])
+})
 
 async function installVoiceCaptureMock(page: Page) {
   await page.addInitScript(() => {

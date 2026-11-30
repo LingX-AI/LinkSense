@@ -6468,7 +6468,7 @@ export function ConversationPage({
     optimisticCompactionTurn ??
     displayConversation.running_turn
   // The remote browser panel mirrors the cloud browser session, which only
-  // exists for turns that drive the managed `linksense-browser` command.
+  // exists for turns that drive the managed browser through the CLI or MCP.
   // Offering the entry on other tasks opens an empty session.
   const browserTaskTurnId =
     visibleRunningTurn?.id ?? displayConversation.turns?.at(-1)?.id

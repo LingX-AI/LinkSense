@@ -5,6 +5,7 @@ import { timestampSchema, uuidSchema } from "./common.js";
 
 export const coreMcpServerKey = "linksense_core" as const;
 export const managedBrowserMcpServerKey = "linksense_managed_browser" as const;
+export const managedBrowserCommandToolName = "run_browser_command" as const;
 export const builtInMcpServerKeys = [
   coreMcpServerKey,
   managedBrowserMcpServerKey,
