@@ -41,6 +41,7 @@ import {
   modelGatewayErrorMessages,
   modelGatewayFailureCode,
   modelTransitionCompactionFromTurnMetadata,
+  nativeProviderSpendLimitCode,
   omitUnsupportedModelImages,
   type ModelTransitionCompactionAuthorization,
 } from "@linksense/shared";
@@ -2068,6 +2069,12 @@ export class ModelGateway implements ModelGatewayRuntime {
       payload,
       upstream.status,
     );
+    // Codex expects scoped spend-limit codes on HTTP 429 responses.
+    const spendLimitCode =
+      statusCode === 429 ? nativeProviderSpendLimitCode(payload) : undefined;
+    const failureCode = contextLengthExceeded
+      ? CONTEXT_LENGTH_EXCEEDED
+      : spendLimitCode ?? modelGatewayFailureCode(statusCode);
     this.options.logger.warn(
       {
         ...requestLogFields(context),
@@ -2075,15 +2082,13 @@ export class ModelGateway implements ModelGatewayRuntime {
         protocolMode: lease.protocolMode,
         upstreamStatus: upstream.status,
         model: lease.model,
-        failureCode: contextLengthExceeded
-          ? CONTEXT_LENGTH_EXCEEDED
-          : modelGatewayFailureCode(statusCode),
+        failureCode,
         upstreamRequestId:
           upstream.headers.get("x-request-id") ??
           upstream.headers.get("request-id"),
         upstreamErrorCode: contextLengthExceeded
           ? CONTEXT_LENGTH_EXCEEDED
-          : undefined,
+          : spendLimitCode,
       },
       "model provider request failed",
     );
@@ -2114,7 +2119,7 @@ export class ModelGateway implements ModelGatewayRuntime {
       }
       return true;
     }
-    throw new GatewayHttpError(statusCode, modelGatewayFailureCode(statusCode));
+    throw new GatewayHttpError(statusCode, failureCode);
   }
 
   private async inspectMemoryStream(

@@ -128,6 +128,7 @@ import type {
   JsonRpcNotification,
   JsonRpcRequest,
   CollaborationModeListResponse,
+  ModelListParams,
   ModelListResponse,
   ThreadForkParams,
   ThreadForkResponse,
@@ -7765,7 +7766,10 @@ export class AppServerProcessPool {
           codexHome: probeCodexHome,
           logger: this.options.logger,
           requestTimeoutMs: 5_000,
-          configOverrides: [...this.globalFeatureOverrides],
+          configOverrides: [
+            ...this.globalFeatureOverrides,
+            "features.remote_models=false",
+          ],
           ...(this.options.childProcessFactory
             ? { childProcessFactory: this.options.childProcessFactory }
             : {}),
@@ -7843,23 +7847,15 @@ async function assertCodexCollaborationModes(
   }
 }
 
-const codexModelListResponseSchema = z
-  .object({
-    data: z.array(
-      z
-        .object({
-          id: z.string(),
-          model: z.string(),
-          supportedReasoningEfforts: z.array(
-            z.object({ reasoningEffort: z.unknown() }).passthrough(),
-          ),
-          defaultReasoningEffort: z.unknown(),
-        })
-        .passthrough(),
-    ),
-    nextCursor: z.string().nullable(),
-  })
-  .passthrough();
+const codexModelListResponseSchema = z.object({
+  data: z.array(z.unknown()),
+  nextCursor: z.string().min(1).nullable(),
+});
+const codexModelReasoningSchema = z.object({
+  model: modelIdentifierSchema,
+  supportedReasoningEfforts: z.array(z.object({ reasoningEffort: z.unknown() })),
+  defaultReasoningEffort: z.unknown(),
+});
 
 async function loadCodexModelCatalog(
   client: CodexJsonRpcClient,
@@ -7873,36 +7869,46 @@ async function loadCodexModelCatalog(
 
   for (let page = 0; page < 20; page += 1) {
     const raw = await client.request<ModelListResponse>("model/list", {
+      modelProvider: "openai",
       cursor,
       limit: 100,
       includeHidden: true,
-    });
+    } satisfies ModelListParams);
     const response = codexModelListResponseSchema.parse(raw);
-    for (const model of response.data) {
-      const id = modelIdentifierSchema.safeParse(model.model);
-      if (!id.success) continue;
+    for (const entry of response.data) {
+      const model = codexModelReasoningSchema.safeParse(entry);
+      if (!model.success) continue;
+      const {
+        model: id,
+        supportedReasoningEfforts,
+        defaultReasoningEffort,
+      } = model.data;
       const efforts = [
         ...new Set(
-          model.supportedReasoningEfforts.flatMap(({ reasoningEffort }) => {
+          supportedReasoningEfforts.flatMap(({ reasoningEffort }) => {
             const parsed = reasoningEffortSchema.safeParse(reasoningEffort);
             return parsed.success ? [parsed.data] : [];
           }),
         ),
       ];
-      if (efforts.length === 0) continue;
-      const parsedDefault = reasoningEffortSchema.safeParse(
-        model.defaultReasoningEffort,
-      );
-      models.set(id.data.toLowerCase(), {
-        id: id.data,
+      const fallbackEffort = efforts[0];
+      if (fallbackEffort === undefined) continue;
+      const parsedDefault =
+        reasoningEffortSchema.safeParse(defaultReasoningEffort);
+      models.set(id.toLowerCase(), {
+        id,
         supported_reasoning_efforts: efforts,
         default_reasoning_effort:
           parsedDefault.success && efforts.includes(parsedDefault.data)
             ? parsedDefault.data
-            : efforts[0]!,
+            : fallbackEffort,
       });
     }
-    if (!response.nextCursor) break;
+    if (response.nextCursor === null) {
+      return codexModelReasoningCatalogSchema.parse({
+        models: [...models.values()],
+      });
+    }
     if (seenCursors.has(response.nextCursor)) {
       throw new CodexProtocolError("Codex model/list cursor repeated");
     }
@@ -7910,9 +7916,7 @@ async function loadCodexModelCatalog(
     cursor = response.nextCursor;
   }
 
-  return codexModelReasoningCatalogSchema.parse({
-    models: [...models.values()],
-  });
+  throw new CodexProtocolError("Codex model/list exceeded the page limit");
 }
 
 function safeTokenEqual(left: string, right: string): boolean {
@@ -8123,8 +8127,7 @@ export function planRuntimeConfigOverrides(
   managedBrowserEnabled = true,
 ): string[] {
   if (collaborationMode !== "plan") return [];
-  // Plan mode needs the native Stop hook, but not the deprecated legacy
-  // landlock flag: Codex 0.170 rejects it for the read-only Plan sandbox.
+  // Plan uses the native Stop hook with Codex's default sandbox backend.
   return [
     "features.hooks=true",
     ...(managedBrowserEnabled

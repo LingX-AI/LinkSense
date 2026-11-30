@@ -8,6 +8,10 @@ const newErrorCodes = [
   "policyCapacityUnavailable",
   "inferenceHookDenied",
   "tooManyDenials",
+  "apiKeySpendLimitExceeded",
+  "projectSpendLimitExceeded",
+  "organizationSpendLimitExceeded",
+  "bioPolicy",
 ] as const;
 
 describe("Codex error compatibility", () => {

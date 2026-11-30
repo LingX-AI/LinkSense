@@ -1,5 +1,9 @@
 import { randomBytes } from "node:crypto";
-import { splitModelContentParts } from "@linksense/shared";
+import {
+  modelGatewayErrorMessages,
+  nativeProviderSpendLimitCode,
+  splitModelContentParts,
+} from "@linksense/shared";
 
 import { parseSseStream } from "./sse.js";
 
@@ -176,8 +180,28 @@ export async function* chatCompletionStreamToResponses(
     } catch {
       throw new Error("model provider returned malformed SSE JSON");
     }
-    if (!isRecord(payload) || isRecord(payload.error)) {
+    if (!isRecord(payload)) {
       throw new Error("model provider returned an invalid stream event");
+    }
+    if (isRecord(payload.error)) {
+      const code = nativeProviderSpendLimitCode(payload);
+      if (!code) throw new Error("model provider returned an invalid stream event");
+      yield {
+        event: "response.failed",
+        data: {
+          type: "response.failed",
+          sequence_number: sequence,
+          response: {
+            ...inProgressResponse(id, createdAt, model),
+            status: "failed",
+            error: {
+              code,
+              message: modelGatewayErrorMessages.model_provider_rate_limited,
+            },
+          },
+        },
+      };
+      return;
     }
     if (payload.usage !== undefined) usage = payload.usage;
     const choices = Array.isArray(payload.choices) ? payload.choices : [];

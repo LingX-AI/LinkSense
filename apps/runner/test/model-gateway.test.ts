@@ -2667,6 +2667,47 @@ describe("ModelGateway", () => {
   });
 
   it.each([
+    ["project_spend_limit_exceeded", "project_spend_limit_exceeded"],
+    ["unknown_spend_limit_exceeded", "model_gateway_error"],
+  ])("ends a bridged SSE on %s without exposing provider details", async (code, expected) => {
+    const handler = vi.fn(async (_request: IncomingMessage, response: ServerResponse) => {
+      response.writeHead(200, { "content-type": "text/event-stream" });
+      response.write(`data: ${JSON.stringify({
+        error: { code, message: "private provider billing details", headers: { "Retry-After": "30" } },
+      })}\n\n`);
+      // Leave the upstream open after emitting the terminal event.
+      await new Promise<void>((resolve) => response.once("close", resolve));
+    });
+    const upstream = await startUpstream(handler);
+    const gateway = await startGateway();
+    const lease = gateway.issueLease({
+      ...leaseMetering,
+      conversationId: "conversation-bridge-spend-limit",
+      revision: 1,
+      upstreamBaseUrl: `${upstream.baseUrl}/v1`,
+      apiKey: "spend-fixture-key",
+      protocolMode: "chat_completions_bridge",
+      model: "model-a",
+    });
+    const response = await requestGateway(gateway, lease.token, {
+      model: "model-a",
+      input: "continue",
+      stream: true,
+    });
+    const events = await readSse(response);
+    expect(events.map(({ event }) => event)).toEqual([
+      "response.created",
+      "response.in_progress",
+      "response.failed",
+    ]);
+    expect(events.at(-1)).toMatchObject({
+      data: { response: { status: "failed", error: { code: expected } } },
+    });
+    expect(JSON.stringify(events)).not.toMatch(/private provider billing details|retry-after/i);
+    expect(handler).toHaveBeenCalledOnce();
+  });
+
+  it.each([
     { baseUrl: "https://api.openai.com/v1", stream: true, includeUsage: true },
     { baseUrl: "https://dashscope.aliyuncs.com/compatible-mode/v1", stream: true, includeUsage: true },
     { baseUrl: "https://provider.example.test/v1", stream: true, includeUsage: false },
@@ -3221,6 +3262,37 @@ describe("ModelGateway", () => {
     expect(JSON.stringify(body)).not.toContain(
       "provider-private-context-diagnostic",
     );
+  });
+
+  it.each([
+    ["native_responses", "api_key_spend_limit_exceeded"],
+    ["responses_tool_compat", "project_spend_limit_exceeded"],
+    ["chat_completions_bridge", "organization_spend_limit_exceeded"],
+  ] as const)("preserves the native spend limit code in %s without forwarding provider details", async (protocolMode, code) => {
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(async () => (
+      Response.json({
+        error: { code, message: "private provider billing details" },
+      }, { status: 429, headers: { "retry-after": "30" } })
+    ));
+    const gateway = await startGateway({ fetch: fetcher });
+    const lease = gateway.issueLease({
+      ...leaseMetering,
+      conversationId: `conversation-spend-${protocolMode}`,
+      revision: 1,
+      upstreamBaseUrl: "https://provider.example.test/v1",
+      apiKey: "spend-fixture-key",
+      protocolMode,
+      model: "model-a",
+    });
+
+    const response = await requestGateway(gateway, lease.token, { model: "model-a", input: "continue", stream: true });
+    const body: unknown = await response.json();
+
+    expect(response.status).toBe(429);
+    expect(response.headers.has("retry-after")).toBe(false);
+    expect(body).toMatchObject({ error: { code } });
+    expect(JSON.stringify(body)).not.toContain("private provider billing details");
+    expect(fetcher).toHaveBeenCalledOnce();
   });
 
   it("normalizes vLLM maximum context length errors as sanitized Responses failures", async () => {

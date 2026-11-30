@@ -63,6 +63,7 @@ export type InitializeResponse = {
 };
 
 export type ModelListParams = {
+  modelProvider?: string | null;
   cursor?: string | null;
   limit?: number | null;
   includeHidden?: boolean | null;
@@ -106,12 +107,17 @@ export type CodexErrorInfo =
   | "contextWindowExceeded"
   | "sessionBudgetExceeded"
   | "usageLimitExceeded"
+  | "apiKeySpendLimitExceeded"
+  | "projectSpendLimitExceeded"
+  | "organizationSpendLimitExceeded"
   | "rateLimitExceeded"
   | "flexUnavailable"
   | "serverOverloaded"
   | "modelNotFound"
   | "policyCapacityUnavailable"
+  | "inferenceHookDenied"
   | "cyberPolicy"
+  | "bioPolicy"
   | "misalignmentPolicyViolation"
   | "tooManyDenials"
   | "internalServerError"
