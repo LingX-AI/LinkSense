@@ -213,7 +213,7 @@ export function ModelSettingsFields({
               <div className="flex items-center gap-2 self-end py-2">
                 <Switch
                   id={`${id}-images`}
-                  checked={model.supports_image_input}
+                  checked={model.supports_image_input ?? false}
                   onCheckedChange={(checked) =>
                     onChange({ ...model, supports_image_input: checked })
                   }

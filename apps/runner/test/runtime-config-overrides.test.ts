@@ -8,10 +8,8 @@ import {
 } from "../src/codex/runtime-config-overrides.js";
 
 describe("Codex process-level runtime config", () => {
-  it("disables the native view_image tool unless the model declares image support", () => {
-    expect(linkSenseImageCapabilityConfigOverrides(undefined)).toEqual([
-      "features.view_image=false",
-    ]);
+  it("disables the native view_image tool for explicitly text-only models", () => {
+    expect(linkSenseImageCapabilityConfigOverrides(undefined)).toEqual([]);
     expect(linkSenseImageCapabilityConfigOverrides(false)).toEqual([
       "features.view_image=false",
     ]);

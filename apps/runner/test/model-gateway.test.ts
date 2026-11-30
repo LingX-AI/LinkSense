@@ -101,6 +101,51 @@ describe("ModelGateway", () => {
     expect(upstream).not.toHaveBeenCalled();
   });
 
+  it.each([
+    { original: false, local: true, forwardsImage: true },
+    { original: true, local: false, forwardsImage: false },
+    { original: false, local: undefined, forwardsImage: true },
+  ])("uses the selected local model's image capability ($local) after guarded routing", async ({
+    original, local, forwardsImage,
+  }) => {
+    const localRuntime = {
+      model: "local-a",
+      baseUrl: "http://local.example.test/v1",
+      apiKey: "local-key",
+      reasoningEffort: "medium",
+      protocolMode: "native_responses",
+      revision: 2,
+      pricing: leaseMetering.pricing,
+      ...(local === undefined ? {} : { supportsImageInput: local }),
+    } as const;
+    const relay = vi.fn<SensitiveDataRelay>(async () => ({ action: "local", runtime: localRuntime }));
+    const upstream = vi.fn<typeof fetch>(async () =>
+      Response.json({ id: "local-vision", status: "completed", output: [] }));
+    const gateway = await startGateway({ fetch: upstream, sensitiveDataRelay: relay });
+    const lease = gateway.issueLease({
+      ...leaseMetering, conversationId: "local-vision", revision: 1,
+      upstreamBaseUrl: "https://cloud.example.test/v1", apiKey: "cloud-key",
+      protocolMode: "native_responses", model: "cloud-a", supportsImageInput: original,
+    });
+    const image = { type: "input_image", image_url: "data:image/png;base64,AAAA" };
+    const response = await requestGateway(gateway, lease.token, {
+      model: "cloud-a", input: [{ role: "user", content: [image] }],
+    });
+
+    expect(response.status).toBe(200);
+    await response.text();
+    expect(relay).toHaveBeenCalledWith(
+      leaseMetering.ownerId, expect.objectContaining({ kind: "inspect", context: null }), expect.any(AbortSignal),
+    );
+    expect(upstream).toHaveBeenCalledTimes(1);
+    const [target, forwarded] = upstream.mock.calls[0] ?? [];
+    expect(String(target)).toBe("http://local.example.test/v1/responses");
+    const expected = forwardsImage ? image : { type: "input_text", text: modelImageOmittedPlaceholder };
+    expect(JSON.parse(String(forwarded?.body))).toMatchObject({
+      model: "local-a", input: [{ role: "user", content: [expected] }],
+    });
+  });
+
   it("uses the newly approved local route and its pricing on the following turn", async () => {
     const firstTurn = "10000000-0000-4000-8000-000000000002";
     const secondTurn = "10000000-0000-4000-8000-000000000003";
@@ -483,7 +528,7 @@ describe("ModelGateway", () => {
     const lease = gateway.issueLease({
       ...leaseMetering, conversationId: "text-only-image", revision: 1,
       upstreamBaseUrl: "https://provider.example.test/v1", apiKey: "provider-key",
-      protocolMode: "native_responses", model: "model-a",
+      protocolMode: "native_responses", model: "model-a", supportsImageInput: false,
     });
 
     const response = await requestGateway(gateway, lease.token, {
@@ -505,7 +550,7 @@ describe("ModelGateway", () => {
     expect(wireBody).toContain("Read this image.");
   });
 
-  it.each(["native_responses", "responses_tool_compat"] as const)("prepares WebSocket images and keeps the connection usable after invalid input in %s", async (protocolMode) => {
+  it.each(["native_responses", "responses_tool_compat"] as const)("preserves WebSocket images for a model with undeclared capability and keeps the connection usable after invalid input in %s", async (protocolMode) => {
     const received: JsonObject[] = [];
     const upstream = await startWebSocketUpstream({ onConnection(socket) {
       socket.on("message", data => {
@@ -517,7 +562,6 @@ describe("ModelGateway", () => {
     const lease = gateway.issueLease({
       ...leaseMetering, conversationId: "image-ws", revision: 1,
       upstreamBaseUrl: `${upstream.baseUrl}/v1`, apiKey: "provider-key", protocolMode, model: "model-a",
-      supportsImageInput: true,
     });
     const downstream = await connectGatewayWebSocket(gateway, lease.token);
     const send = (input: unknown, model = "model-a") => {
@@ -566,7 +610,7 @@ describe("ModelGateway", () => {
     expect(JSON.stringify(logs)).not.toContain("data:image/");
   });
 
-  it("continues a history containing four original-size images larger than 32 MiB without dropping items", async () => {
+  it("continues a history containing four original-size images larger than 32 MiB for a model with undeclared capability", async () => {
     const png = await sharp({
       create: { width: 1536, height: 1536, channels: 3, background: "#e8ddd0" },
     }).png({ compressionLevel: 0 }).toBuffer();
@@ -592,7 +636,7 @@ describe("ModelGateway", () => {
     const lease = gateway.issueLease({
       ...leaseMetering, conversationId: "old-image-history", revision: 1,
       upstreamBaseUrl: "https://provider.example.test/v1", apiKey: "provider-key",
-      protocolMode: "native_responses", model: "model-a", supportsImageInput: true,
+      protocolMode: "native_responses", model: "model-a",
     });
     const body = { model: "model-a", input };
     expect(Buffer.byteLength(JSON.stringify(body))).toBeGreaterThan(32 * 1024 * 1024);
@@ -633,15 +677,24 @@ describe("ModelGateway", () => {
     });
     const gateway = await startGateway({ onMemoryUsage: async (capture) => { captures.push(capture); } });
     const lease = gateway.issueLease({ ...leaseMetering, conversationId: "memory-ws", revision: 1, upstreamBaseUrl: "https://task.example/v1", apiKey: "task-key", protocolMode: "native_responses", model: "task-model",
-      memoryExtraction: { model: "memory-model", reasoningEffort: "low", baseUrl: `${memoryUpstream.baseUrl}/v1`, apiKey: "memory-key", protocolMode: "native_responses", pricing: leaseMetering.pricing },
+      supportsImageInput: true,
+      memoryExtraction: { model: "memory-model", reasoningEffort: "low", baseUrl: `${memoryUpstream.baseUrl}/v1`, apiKey: "memory-key", protocolMode: "native_responses", pricing: leaseMetering.pricing, supportsImageInput: false },
     });
     const metadata = { "x-codex-turn-metadata": '{"request_kind":"memory"}' };
     const downstream = await connectGatewayWebSocket(gateway, lease.token, metadata);
     const completion = nextWebSocketJson(downstream.socket);
-    downstream.socket.send(JSON.stringify({ type: "response.create", model: "memory-model", input: "history", reasoning: { effort: "high" }, client_metadata: metadata }));
+    const historicalImage = { type: "input_image", image_url: "data:image/png;base64,AAAA" };
+    downstream.socket.send(JSON.stringify({
+      type: "response.create", model: "memory-model",
+      input: [{ role: "user", content: [historicalImage] }],
+      reasoning: { effort: "high" }, client_metadata: metadata,
+    }));
     await completion;
     await vi.waitFor(() => expect(captures).toHaveLength(1));
-    expect(received).toEqual([expect.objectContaining({ model: "memory-model", reasoning: { effort: "low" } })]);
+    expect(received).toEqual([expect.objectContaining({
+      model: "memory-model", reasoning: { effort: "low" },
+      input: [{ role: "user", content: [{ type: "input_text", text: modelImageOmittedPlaceholder }] }],
+    })]);
     expect(captures[0]).toMatchObject({ operation: "extract", model: "memory-model" });
     const denied = nextWebSocketJson(downstream.socket);
     downstream.socket.send(JSON.stringify({ type: "response.create", model: "memory-model", input: "ordinary" }));
@@ -828,12 +881,18 @@ describe("ModelGateway", () => {
       apiKey: "qwen-target-provider-secret",
       protocolMode: "native_responses",
       model: "model-c",
+      supportsImageInput: false,
     });
     const nonce = "transition-nonce-http";
     const trustedMetadata = modelTransitionMetadata(nonce);
+    const historicalImage = { type: "input_image", image_url: "data:image/png;base64,AAAA" };
+    const oldInput = [{
+      role: "user",
+      content: [{ type: "input_text", text: "compact prior context" }, historicalImage],
+    }];
     const compactRequest = (model: string, metadata = trustedMetadata) => ({
       model,
-      input: "compact prior context",
+      input: oldInput,
       stream: false,
       client_metadata: { "x-codex-turn-metadata": metadata },
     });
@@ -949,11 +1008,11 @@ describe("ModelGateway", () => {
     expect(sourceReceived).toEqual([
       {
         authorization: "Bearer gpt-source-provider-secret",
-        body: expect.objectContaining({ model: "model-a" }),
+        body: expect.objectContaining({ model: "model-a", input: oldInput }),
       },
       {
         authorization: "Bearer gpt-source-provider-secret",
-        body: expect.objectContaining({ model: "model-a" }),
+        body: expect.objectContaining({ model: "model-a", input: oldInput }),
       },
     ]);
 

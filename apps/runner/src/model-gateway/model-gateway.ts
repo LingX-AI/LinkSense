@@ -120,8 +120,8 @@ export type ModelGatewayLeaseInput = {
   protocolMode: ModelProviderProtocolMode;
   model: string;
   pricing: ModelTokenPricing;
-  /** Provider model settings; when absent the model is treated as text only. */
-  supportsImageInput?: boolean;
+  /** Only an explicit false disables image inputs. */
+  supportsImageInput?: boolean | undefined;
   memoryExtraction?: MemoryExtractionRuntime;
   /** Present only while the owner's privacy masking is enabled. */
   privacyMasking?: PrivacyMaskingRuntime;
@@ -1155,7 +1155,7 @@ export class ModelGateway implements ModelGatewayRuntime {
       await this.prepareRequestImages(
         source,
         preparationAbort.signal,
-        authorizedLease.supportsImageInput === true,
+        authorizedLease.supportsImageInput,
       );
     } catch (error) {
       if (!(error instanceof GatewayHttpError)) throw error;
@@ -1432,6 +1432,7 @@ export class ModelGateway implements ModelGatewayRuntime {
               pricing: routed.local.pricing,
               revision: routed.local.revision,
               protocolMode: routed.local.protocolMode,
+              supportsImageInput: routed.local.supportsImageInput,
             };
           }
         } catch (error) {
@@ -1444,7 +1445,7 @@ export class ModelGateway implements ModelGatewayRuntime {
       await this.prepareRequestImages(
         body,
         upstreamAbort.controller.signal,
-        authorizedLease.supportsImageInput === true,
+        authorizedLease.supportsImageInput,
       );
       const masker = this.privacyMaskers.get(token) ?? null;
       if (authorizedLease.privacyMasking && !masker) {
@@ -1998,11 +1999,11 @@ export class ModelGateway implements ModelGatewayRuntime {
   private async prepareRequestImages(
     body: JsonObject,
     signal: AbortSignal,
-    supportsImageInput: boolean,
+    supportsImageInput: boolean | undefined,
   ): Promise<void> {
     // Never serialize images into text for a text-only model: upstreams count
     // base64 as ordinary tokens, which can consume the whole context window.
-    if (!supportsImageInput) {
+    if (supportsImageInput === false) {
       omitUnsupportedModelImages(body);
       return;
     }
@@ -2775,6 +2776,7 @@ function extractionLease(
     protocolMode: extraction.protocolMode,
     apiKey: extraction.apiKey,
     pricing: extraction.pricing,
+    supportsImageInput: extraction.supportsImageInput,
     extractionOnly: true,
     extractionReasoningEffort: extraction.reasoningEffort,
   };
@@ -2848,7 +2850,11 @@ function leaseForTransitionSource(
   lease: StoredLease,
   source: Readonly<ModelGatewayTransitionSource>,
 ): StoredLease {
-  return Object.freeze({ ...lease, ...source });
+  return Object.freeze({
+    ...lease,
+    ...source,
+    supportsImageInput: source.supportsImageInput,
+  });
 }
 
 function modelTransitionCompactionFromHttpRequest(

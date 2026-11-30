@@ -321,7 +321,7 @@ export type ResolvedModelRuntime = {
     pricing?: ModelTokenPricing
     modelContextWindow?: number
     modelAutoCompactTokenLimit?: number
-    /** Declared by the provider model settings; false/absent means text only. */
+    /** An absent declaration preserves the model's previous image behavior. */
     supportsImageInput?: boolean
     memoryExtraction?: MemoryExtractionRuntime
     privacyMasking?: PrivacyMaskingRuntime
@@ -1930,7 +1930,9 @@ function projectRuntime(
           selectedModel.cached_input_price_per_million,
         output_price_per_million: selectedModel.output_price_per_million,
       },
-      supportsImageInput: selectedModel.supports_image_input,
+      ...(selectedModel.supports_image_input === undefined
+        ? {}
+        : { supportsImageInput: selectedModel.supports_image_input }),
       ...(selectedModel.context_window === null
         ? {}
         : { modelContextWindow: selectedModel.context_window }),
@@ -1961,6 +1963,9 @@ function projectMemoryExtractionRuntime(
     baseUrl: resolved.channel.baseUrl,
     protocolMode: resolved.channel.protocolMode,
     apiKey: resolved.channel.apiKey,
+    ...(model.supports_image_input === undefined
+      ? {}
+      : { supportsImageInput: model.supports_image_input }),
     pricing: {
       input_price_per_million: model.input_price_per_million,
       cached_input_price_per_million: model.cached_input_price_per_million,
@@ -1997,7 +2002,9 @@ function projectModelTransitionRuntime(
           selectedModel.cached_input_price_per_million,
         output_price_per_million: selectedModel.output_price_per_million,
       },
-      supportsImageInput: selectedModel.supports_image_input,
+      ...(selectedModel.supports_image_input === undefined
+        ? {}
+        : { supportsImageInput: selectedModel.supports_image_input }),
       ...(selectedModel.context_window === null
         ? {}
         : { modelContextWindow: selectedModel.context_window }),
@@ -2049,7 +2056,6 @@ function migrateLegacyChatModel(
   return {
     ...model,
     kind: "chat",
-    supports_image_input: false,
     context_window: null,
     input_price_per_million: model.input_price_per_million ?? "0",
     cached_input_price_per_million: model.cached_input_price_per_million ?? "0",

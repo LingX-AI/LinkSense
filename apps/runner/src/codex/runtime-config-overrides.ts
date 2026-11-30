@@ -38,7 +38,7 @@ export function linkSenseSkillConfigOverrides(
 export function linkSenseImageCapabilityConfigOverrides(
   supportsImageInput: boolean | undefined,
 ): string[] {
-  return supportsImageInput === true ? [] : ["features.view_image=false"];
+  return supportsImageInput === false ? ["features.view_image=false"] : [];
 }
 
 export const coreMcpEnvironmentVariables = [
