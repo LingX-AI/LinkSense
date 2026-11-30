@@ -323,6 +323,58 @@ describe("ModelGateway privacy masking", () => {
     }
   });
 
+  it("remasks a constituent secret echoed after an overlapping custom rule", async () => {
+    const password = "Acme-123!";
+    const fetchUpstream = vi.fn<typeof fetch>(async () => Response.json({
+      id: "resp-overlap-history", object: "response", status: "completed",
+      output: [{
+        type: "message", role: "assistant",
+        content: [{ type: "output_text", text: `Saved ${password}` }],
+      }],
+    }));
+    const gateway = await startGateway({ fetch: fetchUpstream });
+    const lease = gateway.issueLease({
+      ...leaseMetering,
+      conversationId: "overlapping-secret-history",
+      revision: 1,
+      upstreamBaseUrl: "https://provider.example.test/v1",
+      apiKey: "provider-key",
+      protocolMode: "native_responses",
+      model: "model-a",
+      privacyMasking: {
+        ...masking,
+        custom_rules: [{
+          id: businessRuleId, name: "Assignment", type: "regex",
+          pattern: "password=[A-Za-z-]+[0-9]+!", action: "mask",
+        }],
+      },
+    });
+
+    const first = await requestGateway(gateway, lease.token, {
+      model: "model-a",
+      input: [{
+        type: "message", role: "user",
+        content: [{ type: "input_text", text: `password=${password}` }],
+      }],
+    });
+    expect(first.status).toBe(200);
+    const payload: unknown = await first.json();
+    if (!isObject(payload) || !Array.isArray(payload.output)) {
+      throw new Error("missing assistant output");
+    }
+    const second = await requestGateway(gateway, lease.token, {
+      model: "model-a",
+      input: [...payload.output, { role: "user", content: "Use it again" }],
+    });
+    expect(second.status).toBe(200);
+
+    const firstOutbound = String(fetchUpstream.mock.calls[0]?.[1]?.body);
+    expect(firstOutbound).not.toContain(password);
+    const outbound = String(fetchUpstream.mock.calls[1]?.[1]?.body);
+    expect(outbound).not.toContain(password);
+    expect(outbound).toMatch(/Saved \{\{SECRET_[0-9a-f]{16}\}\}/u);
+  });
+
   it("blocks sending assistant history when matching previously masked secrets exceeds the budget", async () => {
     const password = "FixturePassword-17!";
     const fetchUpstream = vi.fn<typeof fetch>();
