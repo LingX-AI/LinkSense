@@ -86,3 +86,25 @@ test("the third-party notice matches every pinned release image and is linked by
   assert.match(notice, /Elasticsearch[\s\S]*?default distribution remains under ELv2/u)
   assert.match(notice, /LinkSense does not relicense them under CPAL-1\.0/u)
 })
+
+test("the Docling baseline pins the CPU image and Core wheel expected by the API", async () => {
+  const [baselineSources, config, dockerfile] = await Promise.all([
+    read("deploy/baselines/upstream-images.json"),
+    read("apps/api/src/modules/knowledge-processing/config.ts"),
+    read("deploy/hardened/Dockerfile.docling"),
+  ])
+  const serveVersion = /serve: "([0-9.]+)"/u.exec(config)?.[1]
+  const coreVersion = /core: "([0-9.]+)"/u.exec(config)?.[1]
+  assert.ok(serveVersion, "docling serve version is missing from the API config")
+  assert.ok(coreVersion, "docling core version is missing from the API config")
+  const upstreamImage = JSON.parse(baselineSources).DOCLING
+  assert.equal(
+    upstreamImage,
+    `quay.io/docling-project/docling-serve-cpu:v${serveVersion}`,
+  )
+  assert.equal(/^ARG UPSTREAM_IMAGE=(.+)$/mu.exec(dockerfile)?.[1], upstreamImage)
+  assert.equal(
+    /docling-core==([0-9.]+) --hash=sha256:[a-f0-9]{64}'/u.exec(dockerfile)?.[1],
+    coreVersion,
+  )
+})

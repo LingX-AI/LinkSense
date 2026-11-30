@@ -15,11 +15,21 @@
 LinkSense gives organizations one governed place to run agent tasks, share reusable Knowledge, Skills, Plugins, and Applications, and connect business systems without handing members the underlying credentials.
 Deploy it on your servers or private cloud, choose hosted or compatible local models, and keep task data and files on your own infrastructure.
 
+> [!TIP]
+> **Try LinkSense without installing it.** [Register for the hosted demo](https://explore.linksense.org/register) and use it as a regular member. Demo accounts have no administrator permissions; to explore the administrator experience, [deploy your own instance](#quick-start).
+
+## Core and Full
+
+Both editions run the same product code and differ in whether built-in Knowledge services are deployed. They are deployment profiles, not separate free and paid editions; see [Choose a deployment](https://linksense.org/doc/deploy/).
+
+| Edition | Includes | Suggested starting resources |
+| --- | --- | --- |
+| [Core](https://linksense.org/doc/deploy/core/) | Agent workspace, tasks, skills, plugins, MCP, applications, and organization management | 4 vCPU · 8 GiB Docker memory · 60 GiB SSD |
+| [Full](https://linksense.org/doc/deploy/full/) | Everything in Core, plus built-in Knowledge parsing, indexing, and retrieval (Elasticsearch + Docling) | 8 vCPU · 10 GiB Docker memory · 120 GiB SSD |
+
 ## Quick start
 
-LinkSense supports Linux and macOS hosts with Docker. A Core evaluation needs at least 4 vCPU, 8 GiB of memory available to Docker, and 60 GiB of free SSD. Full adds built-in document parsing, indexing, and retrieval and needs more capacity.
-
-The fastest installation path is to give a coding agent this prompt:
+LinkSense supports Linux and macOS hosts with Docker. The fastest installation path is to give a coding agent this prompt:
 
 ```text
 Help me install and start LinkSense Core by following https://raw.githubusercontent.com/LingX-AI/linksense/main/Install.md
@@ -40,7 +50,6 @@ For a manual installation, choose [Core](https://linksense.org/doc/deploy/core/)
 
 | I want to… | Read |
 | --- | --- |
-| Compare deployment profiles | [Core and Full](https://linksense.org/doc/deploy/) |
 | Operate, repair, or upgrade a deployment | [Operations](https://linksense.org/doc/deploy/operations/) |
 | Run tasks and use shared resources | [User guide](https://linksense.org/doc/user-guide/overview/) |
 | Manage members, models, permissions, and usage | [Administrator guide](https://linksense.org/doc/admin-guide/overview/) |
@@ -64,7 +73,7 @@ Choose the channel that best fits your question:
 - [GitHub Issues](https://github.com/LingX-AI/LinkSense/issues): Report reproducible bugs and track engineering work. Read the [contribution guide](./.github/CONTRIBUTING.md) before opening one.
 - [Discord](https://discord.gg/NBQYnaDWuD): Chat in real time, share your apps, and connect with other LinkSense users.
 - [X](https://x.com/LinkSense_OSS): Follow LinkSense for release news and project updates.
-- [WeChat group](./docs/brand/wechat-group-2026-11-30.png): Scan the QR code to join the LinkSense user group. It is valid for 7 days; if it has expired, email [hello@linksense.org](mailto:hello@linksense.org) for the latest invite.
+- [WeChat group](./docs/brand/wechat-group-2026-12-07.png): Scan the QR code to join the LinkSense user group. It is valid for 7 days; if it has expired, email [hello@linksense.org](mailto:hello@linksense.org) for the latest invite.
 
 ## Security
 

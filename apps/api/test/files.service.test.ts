@@ -1648,6 +1648,29 @@ describe("FileService attachment previews", () => {
     });
   });
 
+  it("returns a verified bound SVG attachment for the shared image preview", async () => {
+    const fixture = await fileFixture();
+    await stageAttachmentImage(fixture, {
+      data: SVG,
+      filename: "chart.svg",
+      mimeType: "image/svg+xml",
+      status: "bound",
+    });
+
+    await expect(
+      fixture.service.readAttachmentPreviewContent(
+        OWNER_ID,
+        CONVERSATION_ID,
+        FILE_ID,
+      ),
+    ).resolves.toEqual({
+      data: SVG,
+      filename: "chart.svg",
+      mimeType: "image/svg+xml",
+      sizeBytes: SVG.byteLength,
+    });
+  });
+
   it("returns a verified bound XLSX attachment for the shared document preview", async () => {
     const fixture = await fileFixture();
     const spreadsheet = Buffer.from("xlsx-content");

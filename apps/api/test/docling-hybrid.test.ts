@@ -359,7 +359,7 @@ function hybridResponseFixture() {
 function doclingDocumentFixture(): Record<string, unknown> {
   return {
     schema_name: "DoclingDocument",
-    version: "1.10.0",
+    version: "1.12.0",
     name: "fixture",
     origin: null,
     body: root("body"),

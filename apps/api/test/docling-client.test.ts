@@ -104,9 +104,9 @@ describe("Docling Serve HTTP error classification", () => {
 })
 
 describe("Docling Serve pinned OpenAPI contract", () => {
-  it("accepts the deployed Docling Serve 1.36.0 contract", async () => {
+  it("accepts the deployed Docling Serve 1.40.0 contract", async () => {
     const contract = openApiFixture()
-    contract.info.version = "1.36.0"
+    contract.info.version = "1.40.0"
     const client = new DoclingServeClient(
       baseConfig,
       vi.fn<typeof fetch>().mockResolvedValue(Response.json(contract)),
@@ -361,7 +361,7 @@ function openApiFixture() {
   })
   return {
     openapi: "3.1.0",
-    info: { version: "1.36.0" },
+    info: { version: "1.40.0" },
     paths: {
       "/v1/convert/file/async": {
         post: operation("#/components/schemas/ConvertBody"),

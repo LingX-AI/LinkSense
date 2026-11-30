@@ -67,25 +67,29 @@ def patch_archive(path: Path, artifact: str, replacement: Path) -> bool:
     return True
 
 
-def patch_tree(root: Path, patches: Path) -> dict[str, int]:
+def patch_tree(root: Path, patches: Path, overlay: Path) -> dict[str, int]:
     counts = dict.fromkeys(PATCHES, 0)
     for path in list(root.rglob("*.jar")):
         if path.is_symlink():
             raise ValueError("Refusing a symbolic-link archive")
+        source_path = path
+        destination = None
         for artifact, (old, new, _, _) in PATCHES.items():
             replacement = patches / f"{artifact}-{new}.jar"
             if path.name == f"{artifact}-{old}.jar":
-                # Verify replacement metadata before copying it into the image.
                 with zipfile.ZipFile(replacement) as source:
                     if f"version={new}" not in source.read(metadata_path(PATCHES[artifact][2], artifact)).decode():
                         raise ValueError("Unexpected replacement artifact")
-                destination = path.with_name(f"{artifact}-{new}.jar")
-                shutil.copyfile(replacement, destination)
-                path.unlink()
+                source_path = replacement
+                destination = overlay / path.relative_to(root).with_name(replacement.name)
                 counts[artifact] += 1
                 break
             if patch_archive(path, artifact, replacement):
+                destination = overlay / path.relative_to(root)
                 counts[artifact] += 1
+        if destination is not None:
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(source_path, destination)
     if not all(counts.values()):
         raise ValueError(f"Incomplete Elasticsearch patch inventory: {counts}")
     return counts
@@ -95,5 +99,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("root", type=Path)
     parser.add_argument("patches", type=Path)
+    parser.add_argument("overlay", type=Path)
     arguments = parser.parse_args()
-    print(patch_tree(arguments.root, arguments.patches))
+    print(patch_tree(arguments.root, arguments.patches, arguments.overlay))
