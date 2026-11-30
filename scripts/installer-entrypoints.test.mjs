@@ -147,7 +147,7 @@ test("bootstrap and bundled network diagnostics work before installation without
     )
     const bin = path.join(directory, "bin")
     await mkdir(bin)
-    const manifest = `IMAGE_BUSYBOX=docker.io/library/busybox@sha256:${"a".repeat(64)}\nIMAGE_LINKSENSE_API=ghcr.io/lingx-ai/linksense-api@sha256:${"b".repeat(64)}\n`
+    const manifest = `IMAGE_BUSYBOX=docker.io/library/busybox@sha256:${"a".repeat(64)}\nIMAGE_LINKSENSE_API=ghcr.io/lingx-ai/linksense-api@sha256:${"b".repeat(64)}\nIMAGE_GATEWAY=ghcr.io/lingx-ai/linksense-gateway@sha256:${"c".repeat(64)}\n`
     await writeFile(path.join(directory, "manifest"), manifest)
     const legacyInstaller = path.join(directory, "legacy-installer.sh")
     const installerExecuted = path.join(directory, "installer-executed")
@@ -195,27 +195,35 @@ esac
       { os: "Darwin", curl: 0, docker: 1 },
       { os: "Darwin", curl: 0, docker: 0, ghcr: 1 },
       { os: "Darwin", curl: 0, docker: 0, ghcr: 1, mirror: true },
+      { os: "Darwin", curl: 0, docker: 0, pull: true, networkLight: "1" },
+      { os: "Darwin", curl: 0, docker: 0, ghcr: 1, mirror: true, pull: true },
+      { os: "Linux", curl: 0, docker: 0, legacyManifest: true },
       { os: "Darwin", curl: 0, docker: 0, invalid: "checksum" },
       { os: "Darwin", curl: 0, docker: 0, invalid: "image" },
       { os: "Darwin", curl: 0, docker: 0, invalid: "duplicate" },
+      { os: "Linux", curl: 0, docker: 0, invalid: "gateway" },
+      { os: "Linux", curl: 0, docker: 0, invalid: "duplicate-gateway" },
       ...["install-core.sh", "install-full.sh", "repair-core.sh", "repair-full.sh", "upgrade.sh"]
         .map(bootstrap => ({ os: "Linux", curl: 0, docker: 0, bootstrap })),
       { os: "Linux", curl: 0, docker: 0, bootstrap: "install-core.sh", invalid: "checksum" },
       { os: "Linux", curl: 0, docker: 0, bootstrap: "install-core.sh", ghcr: 1 },
       { os: "Linux", curl: 0, docker: 0, bootstrap: "install-core.sh", invalid: "arguments" },
     ]) {
-      const manifestSource = scenario.invalid === "image"
-        ? manifest.replace(/IMAGE_LINKSENSE_API=.*/u, "IMAGE_LINKSENSE_API=--all-tags")
-        : scenario.invalid === "duplicate"
-          ? `${manifest}IMAGE_LINKSENSE_API=ghcr.io/untrusted/api@sha256:${"c".repeat(64)}\n`
-          : manifest
+      const manifestSource = {
+        image: manifest.replace(/IMAGE_LINKSENSE_API=.*/u, "IMAGE_LINKSENSE_API=--all-tags"),
+        duplicate: `${manifest}IMAGE_LINKSENSE_API=ghcr.io/untrusted/api@sha256:${"c".repeat(64)}\n`,
+        gateway: manifest.replace(/^IMAGE_GATEWAY=.*/mu, "IMAGE_GATEWAY=ghcr.io/lingx-ai/linksense-gateway:latest"),
+        "duplicate-gateway": `${manifest}IMAGE_GATEWAY=ghcr.io/lingx-ai/linksense-gateway@sha256:${"c".repeat(64)}\n`,
+      }[scenario.invalid] ?? (scenario.legacyManifest ? manifest.replace(/^IMAGE_GATEWAY=.*\n/mu, "") : manifest)
       await writeFile(path.join(directory, "manifest"), manifestSource)
       const checksum = scenario.invalid === "checksum" ? "0".repeat(64) : createHash("sha256").update(manifestSource).digest("hex")
       await writeFile(path.join(directory, "checksum"), `${checksum}  release-manifest.env\n`)
       const trace = path.join(directory, "trace")
       const installDirectory = path.join(directory, "installation")
       const entry = scenario.bootstrap ? path.join(root, scenario.bootstrap) : path.join(directory, scenario.entry ?? "install-core.sh")
-      const args = scenario.invalid === "arguments" ? ["--check-network", "--unexpected"] : ["--check-network"]
+      const args = scenario.invalid === "arguments"
+        ? ["--check-network", "--unexpected"]
+        : scenario.pull ? ["--check-network", "--pull"] : ["--check-network"]
       const result = spawnSync("/bin/sh", [entry, ...args], {
         encoding: "utf8",
         timeout: 10000,
@@ -228,6 +236,7 @@ esac
           LINKSENSE_RELEASE_BASE_URL: "https://downloads.example/v0.1.0",
           LINKSENSE_CLI_LANGUAGE: "en-US",
           LINKSENSE_IMAGE_MIRRORS: scenario.mirror ? "" : "off",
+          LINKSENSE_NETWORK_LIGHT: scenario.networkLight ?? "",
           MOCK_OS: scenario.os,
           MOCK_CURL_STATUS: String(scenario.curl),
           MOCK_DOCKER_STATUS: String(scenario.docker),
@@ -240,7 +249,7 @@ esac
           MOCK_HOST_HELPERS: path.join(releaseDirectory, "linksense-host.sh"),
         },
       })
-      assert.equal(result.status, scenario.curl || scenario.docker || (scenario.ghcr && !scenario.mirror) || scenario.invalid ? 1 : 0, result.stderr)
+      assert.equal(result.status, scenario.curl || scenario.docker || (scenario.ghcr && !scenario.mirror) || scenario.invalid ? 1 : 0, `${JSON.stringify(scenario)}\n${result.stdout}${result.stderr}`)
       await assert.rejects(access(installDirectory))
       await assert.rejects(access(installerExecuted))
       const calls = await readFile(trace, "utf8")
@@ -258,10 +267,19 @@ esac
       if (scenario.bootstrap) assert.match(calls, /https:\/\/raw\.githubusercontent\.com\/LingX-AI\/linksense\/[0-9a-f]{40}\/deploy\/release\/linksense-host\.sh/u)
       else assert.doesNotMatch(calls, /raw\.githubusercontent\.com/u)
       if (scenario.docker === 0 && scenario.curl === 0 && !scenario.invalid) {
-        assert.match(calls, /docker pull docker.io\/library\/busybox@sha256:/u)
-        assert.match(calls, /docker pull ghcr.io\/lingx-ai\/linksense-api@sha256:/u)
-        if (scenario.mirror) assert.match(calls, /docker pull ghcr\.nju\.edu\.cn\/lingx-ai\/linksense-api@sha256:/u)
-      } else if (scenario.docker === 0) assert.match(calls, /docker pull hello-world:latest/u)
+        assert.match(calls, /docker pull docker\.io\/library\/busybox@sha256:/u)
+        if (scenario.bootstrap || scenario.legacyManifest || scenario.pull) {
+          assert.match(calls, /docker pull ghcr\.io\/lingx-ai\/linksense-api@sha256:/u)
+          assert.doesNotMatch(calls, /docker pull \S*\/linksense-gateway@sha256:/u)
+          if (scenario.mirror) assert.match(calls, /docker pull ghcr\.nju\.edu\.cn\/lingx-ai\/linksense-api@sha256:/u)
+        } else {
+          assert.match(calls, /docker pull ghcr\.io\/lingx-ai\/linksense-gateway@sha256:/u)
+          assert.doesNotMatch(calls, /docker pull ghcr\.io\/lingx-ai\/linksense-api@sha256:/u)
+        }
+      } else if (scenario.docker === 0) {
+        assert.match(result.stdout, /FAIL release-images/u)
+        assert.deepEqual(calls.match(/^docker pull .*/gmu), ["docker pull hello-world:latest"])
+      }
       else assert.doesNotMatch(calls, /docker pull/u)
       assert.doesNotMatch(calls, /docker pull --all-tags|docker pull ghcr.io\/untrusted/u)
       await rm(trace)

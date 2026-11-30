@@ -293,6 +293,19 @@ sudo --preserve-env=http_proxy,https_proxy,HTTP_PROXY,HTTPS_PROXY,ALL_PROXY,all_
 linksense doctor --network
 ```
 
+Release installers with lightweight diagnostics verify the manifest and pull
+BusyBox from Docker Hub and Gateway from GHCR by default (about 32 MB with
+configured mirrors). Older installers and manifests without a Gateway image use
+BusyBox and API. With `--pull`, the check pulls BusyBox and the API image to
+verify the API image layers end to end.
+
+```sh
+sh install-core.sh --check-network --pull
+```
+
+`linksense doctor --network` keeps the full pull behavior. The `--pull` flag
+requires a release installer that supports it.
+
 For Full, the check also probes the tokenizer sources named in the release
 manifest and its mirror mappings, because registry mirrors do not cover those
 files.
