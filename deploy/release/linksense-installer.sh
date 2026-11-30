@@ -267,7 +267,7 @@ on_exit() {
     printf 'FAILED: %s stopped during stage: %s\n' "$PROGRAM" "$LAST_STAGE" >&2
     if [ -n "$INSTALL_STARTED_EPOCH" ]; then
       exit_epoch=$(date +%s 2>/dev/null || printf '%s' "$INSTALL_STARTED_EPOCH")
-      printf 'Elapsed: %ss\n' "$((exit_epoch - INSTALL_STARTED_EPOCH))" >&2
+      host_text failure_elapsed "$(host_text duration_seconds "$((exit_epoch - INSTALL_STARTED_EPOCH))")" >&2
     fi
     if [ "$ACTION" = upgrade ] && [ "$UPGRADE_MIGRATION_STARTED" = true ]; then
       printf '%s\n' \
@@ -352,9 +352,9 @@ log() {
 format_duration() {
   format_seconds=$1
   if [ "$format_seconds" -ge 60 ]; then
-    printf '%dm %02ds' $((format_seconds / 60)) $((format_seconds % 60))
+    host_text duration_minutes "$((format_seconds / 60))" "$((format_seconds % 60))"
   else
-    printf '%ds' "$format_seconds"
+    host_text duration_seconds "$format_seconds"
   fi
 }
 
@@ -368,18 +368,18 @@ log_stage() {
   fi
   STAGE_TIMING_NAME=$1
   STAGE_TIMING_EPOCH=$NOW_EPOCH
-  log "$1 (elapsed $(format_duration $((NOW_EPOCH - INSTALL_STARTED_EPOCH))))"
+  log "$(host_text stage_elapsed "$1" "$(format_duration "$((NOW_EPOCH - INSTALL_STARTED_EPOCH))")")"
 }
 
 print_stage_timings() {
-  [ -n "$STAGE_TIMINGS" ] || return 0
-  log "Stage timings:"
-  printf '%s' "$STAGE_TIMINGS" | while IFS='|' read -r timing_stage timing_seconds; do
-    [ -n "$timing_stage" ] || continue
-    printf '  %s: %s\n' "$timing_stage" "$(format_duration "$timing_seconds")"
-  done
-  total_epoch=$(date +%s 2>/dev/null) || total_epoch=$INSTALL_STARTED_EPOCH
-  log "Total elapsed: $(format_duration $((total_epoch - INSTALL_STARTED_EPOCH)))"
+  [ -n "$STAGE_TIMING_NAME" ] || return 0
+  total_epoch=$(date +%s 2>/dev/null) || total_epoch=$STAGE_TIMING_EPOCH
+  log "$(host_text stage_timings)"
+  printf '%s%s|%s\n' "$STAGE_TIMINGS" "$STAGE_TIMING_NAME" "$((total_epoch - STAGE_TIMING_EPOCH))" |
+    while IFS='|' read -r timing_stage timing_seconds; do
+      host_text stage_duration "$timing_stage" "$(format_duration "$timing_seconds")"
+    done
+  log "$(host_text total_elapsed "$(format_duration "$((total_epoch - INSTALL_STARTED_EPOCH))")")"
 }
 
 print_initialization_credential() {
@@ -1856,7 +1856,7 @@ install_action() {
   start_stack
   wait_for_health
   if [ "$EDITION" = full ]; then
-    log "Services are ready. Running the Full capability probe (this can take a few minutes)..."
+    log "$(host_text full_probe_start)"
   fi
   run_full_release_probe
   log_stage "Stage 7/7: record the verified installation state."
@@ -2044,11 +2044,12 @@ upgrade_action() {
 case "${1:-}" in
   --check-network)
     case "$#" in
-      1) LINKSENSE_NETWORK_LIGHT=1; export LINKSENSE_NETWORK_LIGHT ;;
-      2) [ "${2:-}" = --pull ] || host_fail invalid_config installer_arguments ;;
+      1) network_probe_mode=--gateway ;;
+      2) [ "$2" = --pull ] || host_fail invalid_config installer_arguments
+        network_probe_mode=--api ;;
       *) host_fail invalid_config installer_arguments ;;
     esac
-    host_network_diagnostics "$(release_base)"
+    host_network_diagnostics "$(release_base)" "$network_probe_mode"
     exit $? ;;
   '') ;;
   *) host_fail invalid_config installer_arguments ;;

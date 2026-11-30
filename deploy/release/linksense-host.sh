@@ -76,6 +76,54 @@ host_text() {
     pull_progress:pt-BR) host_message='Progresso após %ss: %s' ;;
     pull_progress:fr-FR) host_message='Progression après %ss : %s' ;;
     pull_progress:ja-JP) host_message='進捗（%s 秒）：%s' ;;
+    duration_seconds:zh-CN) host_message='%s 秒' ;;
+    duration_seconds:en-US) host_message='%ss' ;;
+    duration_seconds:es-ES) host_message='%s s' ;;
+    duration_seconds:pt-BR) host_message='%s s' ;;
+    duration_seconds:fr-FR) host_message='%s s' ;;
+    duration_seconds:ja-JP) host_message='%s秒' ;;
+    duration_minutes:zh-CN) host_message='%d 分 %02d 秒' ;;
+    duration_minutes:en-US) host_message='%dm %02ds' ;;
+    duration_minutes:es-ES) host_message='%d min %02d s' ;;
+    duration_minutes:pt-BR) host_message='%d min %02d s' ;;
+    duration_minutes:fr-FR) host_message='%d min %02d s' ;;
+    duration_minutes:ja-JP) host_message='%d分%02d秒' ;;
+    stage_elapsed:zh-CN) host_message='%s（已用时 %s）' ;;
+    stage_elapsed:en-US) host_message='%s (elapsed %s)' ;;
+    stage_elapsed:es-ES) host_message='%s (tiempo transcurrido: %s)' ;;
+    stage_elapsed:pt-BR) host_message='%s (tempo decorrido: %s)' ;;
+    stage_elapsed:fr-FR) host_message='%s (temps écoulé : %s)' ;;
+    stage_elapsed:ja-JP) host_message='%s（経過時間：%s）' ;;
+    stage_timings:zh-CN) host_message='各阶段用时：' ;;
+    stage_timings:en-US) host_message='Stage timings:' ;;
+    stage_timings:es-ES) host_message='Tiempos por etapa:' ;;
+    stage_timings:pt-BR) host_message='Tempos por etapa:' ;;
+    stage_timings:fr-FR) host_message='Durées par étape :' ;;
+    stage_timings:ja-JP) host_message='各ステージの所要時間：' ;;
+    stage_duration:zh-CN) host_message='  %s：%s' ;;
+    stage_duration:en-US) host_message='  %s: %s' ;;
+    stage_duration:es-ES) host_message='  %s: %s' ;;
+    stage_duration:pt-BR) host_message='  %s: %s' ;;
+    stage_duration:fr-FR) host_message='  %s : %s' ;;
+    stage_duration:ja-JP) host_message='  %s：%s' ;;
+    total_elapsed:zh-CN) host_message='总用时：%s' ;;
+    total_elapsed:en-US) host_message='Total elapsed: %s' ;;
+    total_elapsed:es-ES) host_message='Tiempo total: %s' ;;
+    total_elapsed:pt-BR) host_message='Tempo total: %s' ;;
+    total_elapsed:fr-FR) host_message='Temps total : %s' ;;
+    total_elapsed:ja-JP) host_message='合計所要時間：%s' ;;
+    failure_elapsed:zh-CN) host_message='已用时：%s' ;;
+    failure_elapsed:en-US) host_message='Elapsed: %s' ;;
+    failure_elapsed:es-ES) host_message='Tiempo transcurrido: %s' ;;
+    failure_elapsed:pt-BR) host_message='Tempo decorrido: %s' ;;
+    failure_elapsed:fr-FR) host_message='Temps écoulé : %s' ;;
+    failure_elapsed:ja-JP) host_message='経過時間：%s' ;;
+    full_probe_start:zh-CN) host_message='服务已就绪。正在验证 Full 版功能，可能需要几分钟。' ;;
+    full_probe_start:en-US) host_message='Services are ready. Running the Full capability probe (this can take a few minutes)...' ;;
+    full_probe_start:es-ES) host_message='Los servicios están listos. La comprobación de las funciones de la edición Full puede tardar unos minutos.' ;;
+    full_probe_start:pt-BR) host_message='Os serviços estão prontos. A verificação dos recursos da edição Full pode levar alguns minutos.' ;;
+    full_probe_start:fr-FR) host_message='Les services sont prêts. La vérification des fonctionnalités de l’édition Full peut prendre quelques minutes.' ;;
+    full_probe_start:ja-JP) host_message='サービスの準備ができました。Full 版の機能を確認しています。数分かかることがあります。' ;;
     image_mirror_help:zh-CN) host_message='无法下载所需 Docker 镜像。请提供可访问且可信的镜像源，通过 LINKSENSE_IMAGE_MIRRORS="ghcr.io=镜像域名;docker.io=镜像域名;quay.io=镜像域名" 指定，或为 Docker Engine 配置可用代理。不会降低 digest 校验、关闭 TLS 或重启 Docker。' ;;
     image_mirror_help:en-US) host_message='Unable to download the required Docker image. Provide an accessible, trusted mirror using LINKSENSE_IMAGE_MIRRORS="ghcr.io=mirror-host;docker.io=mirror-host;quay.io=mirror-host", or configure a working Docker Engine proxy. Digest verification and TLS remain enabled; Docker is not restarted.' ;;
     image_mirror_help:es-ES) host_message='No se pudo descargar la imagen Docker requerida. Proporcione un espejo accesible y de confianza mediante LINKSENSE_IMAGE_MIRRORS="ghcr.io=servidor;docker.io=servidor;quay.io=servidor", o configure el proxy de Docker Engine. Se mantienen digest y TLS; Docker no se reinicia.' ;;
@@ -277,6 +325,10 @@ host_network_diagnostics() (
   set -f
   host_network_base=${1%/}
   shift
+  case "${1:-}" in
+    --gateway|--api) host_network_mode=$1; shift ;;
+    *) host_network_mode=--api ;;
+  esac
   host_network_failed=0
   host_network_tmp=$(mktemp -d)
   trap 'rm -r "$host_network_tmp"' EXIT
@@ -306,19 +358,17 @@ host_network_diagnostics() (
       host_network_expected=$(awk 'NF { print $1; exit }' "$host_network_tmp/checksum")
       host_network_busybox=$(read_key "$host_network_tmp/manifest" IMAGE_BUSYBOX 2>/dev/null || true)
       host_network_api=$(read_key "$host_network_tmp/manifest" IMAGE_LINKSENSE_API 2>/dev/null || true)
-      host_network_gateway=$(read_key "$host_network_tmp/manifest" IMAGE_GATEWAY 2>/dev/null || true)
+      host_network_probe_image=$host_network_api
+      # Fall back to the API only when the legacy manifest has no Gateway key.
+      if [ "$host_network_mode" = --gateway ] && grep -Eq '^IMAGE_GATEWAY(=|$)' "$host_network_tmp/manifest"; then
+        host_network_probe_image=$(read_key "$host_network_tmp/manifest" IMAGE_GATEWAY) || host_network_probe_image=
+      fi
       if printf '%s' "$host_network_expected" | grep -Eq '^[0-9a-f]{64}$' &&
         [ "$(host_sha256 "$host_network_tmp/manifest")" = "$host_network_expected" ] &&
-        printf '%s' "$host_network_busybox" | grep -Eq '^[a-z0-9./-]+@sha256:[0-9a-f]{64}$' &&
-        printf '%s' "$host_network_api" | grep -Eq '^[a-z0-9./-]+@sha256:[0-9a-f]{64}$'; then
-        if [ "${LINKSENSE_NETWORK_LIGHT:-}" = 1 ] &&
-          printf '%s' "$host_network_gateway" | grep -Eq '^[a-z0-9./-]+@sha256:[0-9a-f]{64}$'; then
-          # Light check: representative small images from Docker Hub and GHCR,
-          # pulled through the Docker Engine like a real installation.
-          set -- "$host_network_busybox" "$host_network_gateway"
-        else
-          set -- "$host_network_busybox" "$host_network_api"
-        fi
+        host_pinned_image "$host_network_busybox" &&
+        host_pinned_image "$host_network_api" &&
+        host_pinned_image "$host_network_probe_image"; then
+        set -- "$host_network_busybox" "$host_network_probe_image"
         host_network_images_valid=true
         host_text network_pass release-images
       fi
@@ -545,11 +595,12 @@ host_pull_attempt() (
       if [ "$host_started" = false ] && grep -Eq ': (Downloading([[:space:]]*\[[^]]*\])?[[:space:]]+([1-9][0-9.]*|0\.[0-9]*[1-9][0-9]*)[kMGTPE]?i?B|Download complete|Extracting[[:space:]])' "$host_log" 2>/dev/null; then
         host_started=true
       fi
-      # Mirror the latest Docker progress line so a long pull is visible.
+      # Strip terminal redraw sequences only from the displayed progress.
       if [ "$host_elapsed" -le 2 ] || [ $((host_elapsed - host_progress_last)) -ge 5 ]; then
         host_progress_line=$(tr '\r' '\n' < "$host_log" 2>/dev/null |
           grep -E '(Downloading|Extracting|Verifying Checksum|Download complete|Pull complete)' 2>/dev/null |
-          tail -n 1 | tr -d '\000-\011\013-\037' | cut -c1-160)
+          tail -n 1 | LC_ALL=C sed -E "s/$(printf '\033')\\[[0-?]*[ -/]*[@-~]//g" |
+          tr -d '\000-\011\013-\037' | cut -c1-160)
         if [ -n "$host_progress_line" ]; then
           host_text pull_progress "$host_elapsed" "$host_progress_line" >&2
           host_progress_last=$host_elapsed

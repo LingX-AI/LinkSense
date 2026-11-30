@@ -83,10 +83,11 @@ executing its installer. If a previously downloaded bootstrap rejects the flag w
 remain unchanged; use the current bootstrap for this check. See the
 [network guide](deploy/release/HOST-ADAPTATION.md#network-and-proxies) for manual checks.
 Linux diagnostics can run without root when the account can access Docker.
-By default the check verifies the release manifest checksum and pulls two small
-representative images through Docker: BusyBox from Docker Hub and Gateway from
-GHCR (about 32 MB total, with digest verification). Add `--pull` to also pull
-the API image and validate the application image layers end to end:
+Release installers with lightweight diagnostics verify the manifest checksum and
+pull BusyBox from Docker Hub and Gateway from GHCR by default (about 32 MB total,
+with digest verification). Older installers and manifests without a Gateway
+image use BusyBox and API. On installers that support `--pull`, the flag selects
+BusyBox and the API image to validate the API image layers end to end.
 
 ```sh
 sh "$setup_dir/install-core.sh" --check-network --pull

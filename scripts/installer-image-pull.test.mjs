@@ -218,7 +218,7 @@ fixture_wait_for_pull_client() {
 }
 `
 
-for (const [scenario, expected] of [["progress", 0], ["unterminated-progress", 0], ["extracting", 0], ["zero-bytes", 124], ["metadata", 124], ["cached-layer", 124], ["ignores-term", 124], ["transfer-limit", 124], ["failure", 1]]) {
+for (const [scenario, expected] of [["progress", 0], ["cursor-movement", 0], ["unterminated-progress", 0], ["extracting", 0], ["zero-bytes", 124], ["metadata", 124], ["cached-layer", 124], ["ignores-term", 124], ["transfer-limit", 124], ["failure", 1]]) {
   test(`the PTY watchdog handles ${scenario} without using metadata as downloaded bytes`, t => {
     const dir = directory(t)
     const command = path.join(dir, "docker")
@@ -227,6 +227,10 @@ test -t 1 || exit 99
 echo $$ > "$DIR/client-pid"
 case "$SCENARIO" in
   progress) printf 'layer: Downloading [=>] 1kB/2MB\\r'; /bin/sleep 2; echo 'layer: Download complete' ;;
+  cursor-movement)
+    printf '\\033[1A\\033[2K\\rlayer: Downloading [=>] 1kB/2MB\\r\\033[1Blayer2: Verifying Checksum\\n'
+    /bin/sleep 2
+    echo 'layer: Download complete' ;;
   unterminated-progress) printf 'layer: Downloading 1kB/2MB'; /bin/sleep 2; echo 'layer: Download complete' ;;
   extracting) printf 'layer: Extracting 1 s\\r'; /bin/sleep 2; echo 'layer: Pull complete' ;;
   zero-bytes) echo 'layer: Downloading [>] 0B/2MB'; /bin/sleep 8 ;;
@@ -254,6 +258,9 @@ host_pull_attempt "$IMAGE" ${scenario === "transfer-limit" ? 1 : 5} "$DIR/pull.l
     assert.equal(result.status, expected, result.stderr)
     if (scenario === "progress" || scenario === "extracting") {
       assert.match(result.stderr, /Progress after \d+s: .*(Downloading|Extracting)/u)
+    }
+    if (scenario === "cursor-movement") {
+      assert.match(result.stderr, /^Progress after \d+s: layer2: Verifying Checksum$/mu)
     }
     const pid = Number(readFileSync(path.join(dir, "client-pid"), "utf8").trim())
     assert.throws(() => process.kill(pid, 0), { code: "ESRCH" })
