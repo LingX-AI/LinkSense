@@ -76,7 +76,7 @@ describe.concurrent("UserHomeCapabilityMaterializer", () => {
     expect(await readFile(join(published.pluginsRoot, name, "README.md"), "utf8")).toContain("# Existing plugin")
     const builtIn = await readFile(join(published.skillsRoot, "linksense-public-site-builtin-2", "SKILL.md"), "utf8")
     expect(builtIn).toContain("name: linksense-public-site-builtin-2\n")
-    expect(builtIn).toContain("linksense_core.publish_web_site")
+    expect(builtIn).toContain("linksense_core.publish_site")
     const reused = await materializer.resolvePublishedRuntimeWithinPublicationStartFence(input)
     expect(reused.generation).toBe(published.generation)
     expect(onStage).toHaveBeenCalledOnce()
@@ -404,7 +404,7 @@ describe.concurrent("UserHomeCapabilityMaterializer", () => {
     expect(publicSiteSkill).toContain("Call `account.get()` first")
     expect(publicSiteSkill).toContain("never the session `$id`")
     expect(publicSiteSkill).toContain("/app/s/<site-id>")
-    expect(publicSiteSkill).toContain("linksense_core.delete_web_site")
+    expect(publicSiteSkill).toContain("linksense_core.delete_site")
     expect(publicSiteSkill).toContain("Deletion is permanent")
     expect(await readFile(join(next.skillsRoot, "linksense-skill-creator", "SKILL.md"), "utf8")).toContain("## Install an existing Skill ZIP")
     // Subsequent starts reuse the freshly published snapshot.

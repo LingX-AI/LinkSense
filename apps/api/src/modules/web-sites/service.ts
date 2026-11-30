@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import JSZip from "jszip";
 import { z } from "zod";
-import { conversationWebSiteSchema, conversationWebSitesSchema, webApplicationPath, webBundleManifestSchema, webSiteSchema, webSiteToolPageSchema, webSiteWithUrlSchema, type ConversationWebSite, type WebBundleManifest, type WebSite, type WebSiteBackend, type WebSiteCreate, type WebSiteLegacyToolRequest, type WebSiteTarget, type WebSiteToolPage, type WebSiteUpdate, type WebSiteWithUrl } from "@linksense/shared";
+import { conversationWebSiteSchema, conversationWebSitesSchema, webApplicationPath, webBundleManifestSchema, webSiteBackendConfigureSchema, webSiteBackendPrepareSchema, webSiteSchema, webSiteToolPageSchema, webSiteWithUrlSchema, type ConversationWebSite, type WebBundleManifest, type WebSite, type WebSiteBackend, type WebSiteCreate, type WebSiteLegacyToolRequest, type WebSiteTarget, type WebSiteToolPage, type WebSiteUpdate, type WebSiteWithUrl } from "@linksense/shared";
 import type { ObjectStorage } from "../../adapters/object-storage.js";
 import { hashPassword } from "../../lib/password.js";
 import { AppError } from "../../lib/errors.js";
@@ -93,24 +93,27 @@ export class WebSiteService {
         lease => this.store.create(ownerId, input, ids, sourceTitle, manifest, lease, passcodeHash))
       : await this.store.create(ownerId, input, ids, sourceTitle, manifest, undefined, passcodeHash));
   }
-  async update(ownerId: string, id: string, input: WebSiteUpdate): Promise<WebSite> {
+  async update(ownerId: string, id: string, input: WebSiteUpdate, expected?: WebSiteTarget): Promise<WebSite> {
     if (input.analytics === true) {
       const { analytics, ...metadata } = input;
-      if (Object.keys(metadata).length) await this.saveUpdate(ownerId, id, metadata);
+      if (Object.keys(metadata).length) await this.saveUpdate(ownerId, id, metadata, undefined, expected);
       return await this.saveUpdate(ownerId, id, { analytics }, await this.enableAnalytics(ownerId, id));
     }
-    return await this.saveUpdate(ownerId, id, input, input.analytics === false ? { enabled: false } : undefined);
+    return await this.saveUpdate(ownerId, id, input, input.analytics === false ? { enabled: false } : undefined, expected);
   }
   private async saveUpdate(ownerId: string, id: string, input: WebSiteUpdate,
-    analytics?: { enabled: boolean; siteId?: number; domain?: string }): Promise<WebSite> {
+    analytics?: { enabled: boolean; siteId?: number; domain?: string }, expected?: WebSiteTarget): Promise<WebSite> {
     const passcodeHash = await this.passcodeHash(input.passcode);
+    const save = (lease?: Date) => expected
+      ? this.store.update(ownerId, id, input, lease, passcodeHash, analytics, expected)
+      : this.store.update(ownerId, id, input, lease, passcodeHash, analytics);
     if (input.status === "published") {
       const { site } = await this.store.owned(ownerId, id);
       if (site.backendId) return await this.project(await this.requiredBackends().withPublishable(
-        ownerId, site.backendId, lease => this.store.update(ownerId, id, input, lease, passcodeHash, analytics),
+        ownerId, site.backendId, save,
       ));
     }
-    return await this.project(await this.store.update(ownerId, id, input, undefined, passcodeHash, analytics));
+    return await this.project(await save());
   }
   private async enableAnalytics(ownerId: string, id: string): Promise<{ enabled: true; siteId: number; domain: string }> {
     if (!this.analytics) throw new AppError("WEB_SITE_ANALYTICS_NOT_CONFIGURED");
@@ -125,12 +128,11 @@ export class WebSiteService {
     const { conversation, file } = await this.store.source(ownerId, null, fileId);
     return { conversationId: conversation.id, taskTitle: conversation.title, filename: file.filename };
   }
-  async publish(ownerId: string, id: string, fileId: string, expectedBackendIdOrTarget?: string | WebSiteTarget): Promise<WebSite> {
-    const expected = typeof expectedBackendIdOrTarget === "object" ? expectedBackendIdOrTarget : undefined;
-    const expectedBackendId = typeof expectedBackendIdOrTarget === "string" ? expectedBackendIdOrTarget : undefined;
+  async publish(ownerId: string, id: string, fileId: string, expectedBackendId?: string, expected?: WebSiteTarget): Promise<WebSite> {
     const { site } = await this.store.owned(ownerId, id);
-    if (expectedBackendId && site.backendId && site.backendId !== expectedBackendId) throw new AppError("CONFLICT");
-    const addingBackend = expectedBackendId && !site.backendId ? expectedBackendId : undefined;
+    const backendId = expectedBackendId?.toLowerCase();
+    if (backendId && site.backendId && site.backendId !== backendId) throw new AppError("CONFLICT");
+    const addingBackend = !site.backendId ? backendId : undefined;
     if (addingBackend && (await this.requiredBackends().store.owned(ownerId, addingBackend)).runtimeMode !== "sandbox") throw new AppError("CONFLICT");
     const { manifest, conversationId } = await this.sourceBundle(ownerId, null, fileId);
     const releaseId = randomUUID();
@@ -149,6 +151,15 @@ export class WebSiteService {
           ? this.store.publish(ownerId, id, conversationId, fileId, releaseId, manifest, lease, addingBackend, expected)
           : this.store.publish(ownerId, id, conversationId, fileId, releaseId, manifest, lease, undefined, expected))
       : await this.store.publish(ownerId, id, conversationId, fileId, releaseId, manifest, undefined, undefined, expected));
+  }
+  prepareBackend(ownerId: string, conversationId: string, input: z.infer<typeof webSiteBackendPrepareSchema>): Promise<WebSiteBackend> {
+    return this.requiredBackends().prepare(ownerId, conversationId, input.name, input.backend_id, input.address);
+  }
+  configureBackend(ownerId: string, input: z.infer<typeof webSiteBackendConfigureSchema>): Promise<Record<string, unknown>> {
+    return this.requiredBackends().configure(ownerId, input.backend_id, input.change);
+  }
+  inspectBackend(ownerId: string, id: string): Promise<WebSiteBackend> {
+    return this.requiredBackends().inspect(ownerId, id);
   }
   sources(ownerId: string, id: string) { return this.store.sources(ownerId, id); }
   taskSources(ownerId: string, conversationId: string) { return this.store.taskSources(ownerId, conversationId); }
@@ -225,9 +236,9 @@ export class WebSiteService {
   async toolForOwner(ownerId: string, conversationId: string, turnId: string, request: WebSiteLegacyToolRequest, publicBaseUrl: string): Promise<WebSiteWithUrl | WebSiteToolPage | WebSiteBackend | Record<string, unknown>> {
     await this.store.assertActor(ownerId);
     await this.store.assertActiveTurn(ownerId, conversationId, turnId);
-    if (request.operation === "prepare_backend") return this.requiredBackends().prepare(ownerId, conversationId, request.name, request.backend_id, request.address);
-    if (request.operation === "configure_backend") return this.requiredBackends().configure(ownerId, request.backend_id, request.change);
-    if (request.operation === "inspect_backend") return this.requiredBackends().inspect(ownerId, request.backend_id);
+    if (request.operation === "prepare_backend") return this.prepareBackend(ownerId, conversationId, request);
+    if (request.operation === "configure_backend") return this.configureBackend(ownerId, request);
+    if (request.operation === "inspect_backend") return this.inspectBackend(ownerId, request.backend_id);
     if (request.operation === "list") {
       const page = await this.list(ownerId, {
         limit: request.limit,

@@ -4,6 +4,7 @@ import {
   RUNNER_TURN_INTERRUPT_REQUESTED,
   applicationDevelopmentSchema,
   builtInCapabilityId,
+  coreMcpServerKey,
   type ApplicationAnnotationInput,
 } from "@linksense/shared"
 import type { ApplicationAnnotationSubmit } from "@/features/applications/application-annotation-submission"
@@ -30,6 +31,7 @@ import {
 } from "@/features/conversations/conversation-local-draft"
 import { writeNativeReconnectSnapshot } from "@/features/conversations/native-reconnect-simulation"
 import { clearConversationAttachmentPreviewCacheForTests } from "@/features/conversations/conversation-attachment-preview-cache"
+import { webSiteKeys } from "@/features/web-sites/api"
 import i18n from "@/i18n"
 import {
   ArchivedConversationListPage,
@@ -871,7 +873,12 @@ describe("existing task actions", () => {
   function renderExistingTask({
     windowSize = 128_000,
     running = false,
-  }: { windowSize?: number | null; running?: boolean } = {}) {
+    eventStream,
+  }: {
+    windowSize?: number | null
+    running?: boolean
+    eventStream?: ReadableStream<Uint8Array>
+  } = {}) {
     let currentProjectId: string | null = projectId
     const turn = {
       id: completedTurnId,
@@ -924,7 +931,7 @@ describe("existing task actions", () => {
           return envelope({ ...detail, project_id: currentProjectId })
         }
         if (path.endsWith("/events"))
-          return new Response("", {
+          return new Response(eventStream ?? "", {
             headers: { "content-type": "text/event-stream" },
           })
         if (path.endsWith("/model-preference"))
@@ -968,6 +975,55 @@ describe("existing task actions", () => {
     cleanup()
     setAccessToken(null)
     vi.unstubAllGlobals()
+  })
+
+  it("invalidates site deliveries when the site update completes on the conversation stream", async () => {
+    const controller =
+      createDeferred<ReadableStreamDefaultController<Uint8Array>>()
+    const eventStream = new ReadableStream<Uint8Array>({
+      start: controller.resolve,
+    })
+    const { queryClient } = renderExistingTask({ running: true, eventStream })
+    await screen.findByRole("textbox", { name: "任务输入框" })
+    const key = webSiteKeys.deliveries("user-1", id)
+    queryClient.setQueryData(key, [])
+    expect(queryClient.getQueryState(key)?.isInvalidated).toBe(false)
+
+    const event = {
+      id: "72000000-0000-4000-8000-000000000001",
+      conversation_id: id,
+      turn_id: completedTurnId,
+      sse_event_id: `${id}:1`,
+      event_type: "item/completed",
+      sequence_no: 1,
+      visibility: "user_collapsed",
+      created_at: updatedAt,
+      payload: {
+        schema_version: 2,
+        source: "codex_app_server",
+        method: "item/completed",
+        params: {
+          threadId: "site-update-thread",
+          turnId: completedTurnId,
+          item: {
+            id: "site-update-item",
+            type: "mcpToolCall",
+            server: coreMcpServerKey,
+            tool: "update_site",
+            status: "completed",
+          },
+        },
+      },
+    }
+    const stream = await controller.promise
+    await act(async () => {
+      stream.enqueue(
+        new TextEncoder().encode(`data: ${JSON.stringify(event)}\n\n`)
+      )
+    })
+    await waitFor(() =>
+      expect(queryClient.getQueryState(key)?.isInvalidated).toBe(true)
+    )
   })
 
   it("retains unsent text in the composer and in the saved draft after overview compaction", async () => {

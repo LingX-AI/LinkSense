@@ -18,10 +18,12 @@ describe("built-in public site builder", () => {
         description: expect.stringContaining("standalone public website"),
       });
       expect(skill).toContain("linksense_core.register_artifact");
-      expect(skill).toContain("linksense_core.publish_web_site");
-      expect(skill).toContain("linksense_core.list_web_sites");
-      expect(skill).toContain("linksense_core.update_web_site");
-      expect(skill).toContain("linksense_core.delete_web_site");
+      expect(skill).toContain("linksense_core.publish_site");
+      expect(skill).toContain("linksense_core.list_sites");
+      expect(skill).toContain("linksense_core.update_site");
+      expect(skill).toContain("linksense_core.unpublish_site");
+      expect(skill).toContain("linksense_core.delete_site");
+      expect(skill).toContain("Never ask for the passcode in chat");
       expect(skill).toContain("Deletion is permanent");
       expect(skill).toContain("linksense_core.prepare_web_site_backend");
       expect(skill).toContain("linksense_core.configure_web_site_backend");
@@ -92,9 +94,9 @@ describe("built-in public site builder", () => {
         skill.indexOf("## Register and publish"),
       );
 
-      expect(workflow).toContain("linksense_core.list_web_sites");
+      expect(workflow).toContain("linksense_core.list_sites");
       expect(workflow).toContain("linksense_core.inspect_web_site_backend");
-      expect(workflow.indexOf("list_web_sites")).toBeLessThan(workflow.indexOf("prepare_web_site_backend"));
+      expect(workflow.indexOf("list_sites")).toBeLessThan(workflow.indexOf("prepare_web_site_backend"));
       expect(workflow).toContain("even from a different conversation");
       expect(workflow).toContain("existing `site_id` and prepared `backend_id`");
       expect(workflow).toContain("one transaction and keeps the application ID and link");

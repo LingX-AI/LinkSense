@@ -278,8 +278,9 @@ try {
   const created = await confirmSiteTool(createApproval);
   assert(created.tool === "publish_site" && created.outcome === "published");
   const toolSite = created.site;
-  assert.equal(toolSite.url, publicBaseUrl + "/web/conversation-site");
-  assert.equal((await api.inject(new URL(toolSite.url).pathname)).statusCode, 200);
+  assert.equal(toolSite.url, publicBaseUrl + webApplicationPath(toolSite.id));
+  assert.equal((await publicRequest(new URL(toolSite.url).pathname)).statusCode, 200);
+  assert.equal((await api.inject("/web/conversation-site")).statusCode, 200);
   const duplicate = webSiteToolResultSchema.parse(await runSiteTool(publishRequest));
   assert(duplicate.tool === "publish_site" && duplicate.outcome === "existing" && duplicate.site.id === toolSite.id);
   assert.equal(duplicate.site.url, toolSite.url);
@@ -290,7 +291,9 @@ try {
     tool: "update_site", site_id: toolSite.id, changes: { name: "更名后的站点", slug: "conversation-site-renamed" },
   }));
   assert(renamed.tool === "update_site" && "site" in renamed);
-  assert.equal(renamed.site.url, publicBaseUrl + "/web/conversation-site-renamed");
+  assert.equal(renamed.site.url, toolSite.url);
+  assert.equal(renamed.site.alias_url, publicBaseUrl + "/app/s/conversation-site-renamed");
+  assert.equal((await api.inject("/web/conversation-site")).statusCode, 200);
   const conflict = await siteTool("confirm", { confirmation: staleApproval.confirmation });
   assert.equal(conflict.statusCode, 409, conflict.body);
   assert.equal(conflict.json().error_code, "WEB_SITE_CHANGED");
@@ -307,13 +310,13 @@ try {
   assert(unpublish.tool === "unpublish_site");
   assert.equal(unpublish.site.status, "disabled");
   assert.equal(unpublish.site.release_id, updated.site.release_id);
-  assert.equal((await api.inject(updatedPath)).statusCode, 404);
+  assert.equal((await publicRequest(updatedPath)).statusCode, 404);
   assert.equal((await api.inject(updatedEntry)).statusCode, 404);
   const unpublishedUpdate = webSiteToolResultSchema.parse(await runSiteTool({ ...replacement, changes: { file_id: second.file_id } }));
   assert(unpublishedUpdate.tool === "update_site" && "site" in unpublishedUpdate && unpublishedUpdate.site.status === "disabled");
   assert.notEqual(unpublishedUpdate.site.release_id, updated.site.release_id);
   assert.equal(unpublishedUpdate.site.url, updated.site.url);
-  assert.equal((await api.inject(updatedPath)).statusCode, 404);
+  assert.equal((await publicRequest(updatedPath)).statusCode, 404);
   assert.equal(await db.webSiteAddress.count({ where: { siteId: toolSite.id } }), 2);
   assert.equal(await db.webSiteRelease.count({ where: { siteId: toolSite.id } }), 3);
 
@@ -326,26 +329,26 @@ try {
   const prepareDelete = { request: deleteRequest, requiresDeleteApproval: true };
   assert.equal((await siteTool("execute", prepareDelete, other.id, foreignToolTask.id, foreignToolTurn.id)).statusCode, 404);
   assert.equal((await api.inject({ method: "PATCH", url: prefix + "/" + toolSite.id, headers, payload: { status: "published" } })).statusCode, 200);
-  assert.equal((await api.inject(updatedPath)).statusCode, 200);
+  assert.equal((await publicRequest(updatedPath)).statusCode, 200);
   assert.equal((await siteTool("execute", { request: deleteRequest })).statusCode, 400);
   const pendingRemoval = await siteTool("execute", prepareDelete);
   assert.equal(pendingRemoval.statusCode, 200, pendingRemoval.body);
   const staleRemoval = webSiteToolApprovalSchema.parse(pendingRemoval.json());
   assert(staleRemoval.confirmation.tool === "delete_site");
-  assert.equal((await api.inject(updatedPath)).statusCode, 200);
+  assert.equal((await publicRequest(updatedPath)).statusCode, 200);
 
   await runSiteTool({ tool: "update_site", site_id: toolSite.id, changes: { name: "等待删除期间更名" } });
   const deletionConflict = await siteTool("confirm", { confirmation: staleRemoval.confirmation });
   assert.equal(deletionConflict.statusCode, 409, deletionConflict.body);
   assert.equal(deletionConflict.json().error_code, "WEB_SITE_CHANGED");
-  assert.equal((await api.inject(updatedPath)).statusCode, 200);
+  assert.equal((await publicRequest(updatedPath)).statusCode, 200);
   assert.equal(await db.webSiteRelease.count({ where: { siteId: toolSite.id } }), 3);
 
   const freshRemoval = await siteTool("execute", prepareDelete);
   assert.equal(freshRemoval.statusCode, 200, freshRemoval.body);
   const approval = webSiteToolApprovalSchema.parse(freshRemoval.json());
   assert.deepEqual(await confirmSiteTool(approval), deleteRequest);
-  assert.equal((await api.inject(updatedPath)).statusCode, 404);
+  assert.equal((await publicRequest(updatedPath)).statusCode, 404);
   assert.equal(await db.webSite.count({ where: { id: toolSite.id } }), 0);
   assert.equal(await db.webSiteAddress.count({ where: { siteId: toolSite.id } }), 0);
   assert.equal(await db.webSiteRelease.count({ where: { siteId: toolSite.id } }), 0);

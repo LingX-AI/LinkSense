@@ -65,6 +65,7 @@ import {
   APPLICATION_BUILDER_SKILL_NAME,
   builtInCapabilityId,
   coreMcpServerKey,
+  webSitePublicationMutationToolNames,
   type ConversationCollaborationMode,
   type ConversationUserInputResponse,
   type SideChatReference,
@@ -2303,21 +2304,22 @@ export function ConversationPage({
 
         const native = getNativeCodexPayload(event)
         if (native) {
+          const completedItem =
+            native.method === "item/completed" ? native.params.item : undefined
           if (
-            native.method === "item/completed" &&
-            native.params.item.type === "mcpToolCall" &&
-            native.params.item.server === coreMcpServerKey &&
-            native.params.item.status === "completed" &&
-            ["publish_web_site", "update_web_site"].includes(
-              native.params.item.tool
+            completedItem?.type === "mcpToolCall" &&
+            completedItem.server === coreMcpServerKey &&
+            completedItem.status === "completed" &&
+            webSitePublicationMutationToolNames.some(
+              (name) => completedItem.tool === name
             )
           ) {
             void queryClient.invalidateQueries({ queryKey: webSiteKeys.all })
           }
           if (
             conversationId &&
-            native.method === "item/completed" &&
-            isAutomationMutationItem(native.params.item)
+            completedItem &&
+            isAutomationMutationItem(completedItem)
           ) {
             void refreshAutomationQueries(queryClient, conversationId)
           }

@@ -1,7 +1,7 @@
 import { timingSafeEqual } from "node:crypto";
 import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
-import { runtimeServiceSessionHeader, webSiteCreateSchema, webSiteLegacyToolRequestSchema, webSitePublishSchema, webSiteSlugSchema, webSiteStatusSchema, webSiteUpdateSchema } from "@linksense/shared";
+import { isAllowedLegacyWebSiteToolRequest, runtimeServiceSessionHeader, webSiteCreateSchema, webSiteLegacyToolRequestSchema, webSitePublishSchema, webSiteSlugSchema, webSiteStatusSchema, webSiteUpdateSchema } from "@linksense/shared";
 import type { AuthenticatedRequest } from "../../plugins/authentication.js";
 import { attachmentContentDisposition } from "../../lib/content-disposition.js";
 import { ok } from "../../lib/http.js";
@@ -64,6 +64,7 @@ export const internalWebSiteRoutes: FastifyPluginAsync<{ service: WebSiteService
     const body = z.strictObject({ conversationId: z.uuid(), turnId: z.uuid(), request: webSiteLegacyToolRequestSchema }).parse(request.body);
     return service.toolForOwner(owner, body.conversationId, body.turnId, body.request, publicBaseUrl);
   });
+    if (!isAllowedLegacyWebSiteToolRequest(body.request)) throw new AppError("FORBIDDEN");
 };
 
 export const webSiteSandbox = "allow-scripts allow-modals allow-downloads allow-forms";

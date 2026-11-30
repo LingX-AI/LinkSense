@@ -2,6 +2,7 @@ import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 
+import { WEB_SITE_BACKEND_PREPARE_TIMEOUT_MS, type InternalWebSiteToolConfirm, type InternalWebSiteToolRequest } from "@linksense/shared"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { parseRunnerConfig } from "../src/config.js"
@@ -11,7 +12,9 @@ import {
   WorkerContractVersionMismatchError,
   type WorkerManager,
 } from "../src/controller/worker-manager.js"
+import { HttpRunnerEventSink } from "../src/event-sink.js"
 import { RuntimeCleanupError } from "../src/runtime-cleanup.js"
+import { WorkspaceManager } from "../src/workspace/workspace-manager.js"
 
 const ownerId = "01900000-0000-7000-8000-000000000002"
 const otherOwnerId = "01900000-0000-7000-8000-000000000003"
@@ -812,6 +815,54 @@ describe("controller authentication and routing", () => {
       }
       expect(fetchMock).toHaveBeenCalledTimes(2)
     } finally {
+      await server.close()
+    }
+  })
+
+  it("keeps backend preparation and binding intact across the worker and controller relays", async () => {
+    const { server } = await createServer()
+    const root = await mkdtemp(path.join(tmpdir(), "linksense-web-site-relay-"))
+    roots.push(root)
+    const timeoutSpy = vi.spyOn(AbortSignal, "timeout")
+    const receipt = { tool: "prepare_web_site_backend", backend: { id: ownerId } }
+    const apiFetch = vi.fn<typeof fetch>(async () => Response.json(receipt))
+    vi.stubGlobal("fetch", apiFetch)
+    const workerSecret = ownerWorkerSecret(ownerId, secret)
+    const controllerFetch = vi.fn<typeof fetch>(async (url, init) => {
+      const input = new Request(url, init)
+      const reply = await server.inject({
+        method: "POST", url: new URL(input.url).pathname, headers: Object.fromEntries(input.headers), payload: await input.text(),
+      })
+      return new Response(reply.body, { status: reply.statusCode, headers: { "content-type": "application/json" } })
+    })
+    const sink = new HttpRunnerEventSink("http://controller.test", workerSecret,
+      new WorkspaceManager(root, undefined, { fixedOwnerId: ownerId }), { fetch: controllerFetch })
+    const scope = { conversationId: ownerId, turnId: otherOwnerId }
+    const signal = new AbortController().signal
+    const prepare: InternalWebSiteToolRequest = {
+      ...scope, request: { tool: "prepare_web_site_backend", name: "Test application" },
+    }
+    const confirm: InternalWebSiteToolConfirm = {
+      ...scope, confirmation: { tool: "update_site", site_id: ownerId, file_id: otherOwnerId, backend_id: ownerId,
+        expected: { name: "Test application", slug: "test-app", status: "published", release_id: otherOwnerId } },
+    }
+    try {
+      await expect(sink.manageWebSite({ ...prepare, signal })).resolves.toEqual(receipt)
+      expect(timeoutSpy).toHaveBeenCalledWith(WEB_SITE_BACKEND_PREPARE_TIMEOUT_MS + 5_000)
+      expect(timeoutSpy).toHaveBeenCalledWith(WEB_SITE_BACKEND_PREPARE_TIMEOUT_MS)
+      apiFetch.mockResolvedValueOnce(Response.json({ error_code: "WEB_SITE_CHANGED", message: "Internal details" }, { status: 409 }))
+      await expect(sink.manageWebSite({ ...confirm, signal })).rejects.toMatchObject({ code: "WEB_SITE_CHANGED", message: "WEB_SITE_CHANGED", statusCode: 409 })
+      expect(controllerFetch).toHaveBeenCalledTimes(2)
+      expect(new Headers(controllerFetch.mock.calls[0]?.[1]?.headers).get("authorization")).toBe(`Bearer ${workerSecret}`)
+      expect(apiFetch.mock.calls.map(([url, init]) => ({
+        path: new URL(String(url)).pathname, headers: init?.headers, body: JSON.parse(String(init?.body)),
+      }))).toEqual([
+        { path: "/internal/web-sites/execute", headers: expect.objectContaining({ authorization: `Bearer ${secret}`, "x-linksense-owner-id": ownerId }), body: prepare },
+        { path: "/internal/web-sites/confirm", headers: expect.objectContaining({ authorization: `Bearer ${secret}`, "x-linksense-owner-id": ownerId }), body: confirm },
+      ])
+    } finally {
+      timeoutSpy.mockRestore()
+      await sink.close()
       await server.close()
     }
   })

@@ -32,7 +32,7 @@
 
 - API 配置 `LINKSENSE_TINYTRAFFIC_URL` 和 `LINKSENSE_TINYTRAFFIC_API_KEY`，两项必须同时设置；密钥只由 API 使用，不下发 Runner、模型或网页。未配置时开启统计返回 `WEB_SITE_ANALYTICS_NOT_CONFIGURED`，其他站点功能不受影响。
 - 每个站点在 tinytraffic 中对应一个以站点 UUID 生成的合成域名（`<site-id>.linksense.invalid`），不随 slug 或名称变化。远端站点的名称为站点名并设为公开可读，详情中的统计链接无需再次登录。
-- 对话中通过 `update_web_site` 的 `analytics: true|false` 开启或关闭；Web 端在站点编辑弹窗中切换。开启失败不会回滚已保存的站点设置；统计服务恢复后可单独重试。关闭只停止采集，保留历史数据。
+- 对话中通过 `update_site` 的 `changes.analytics` 开启或关闭。也可以在站点设置中切换。开启统计失败时，已保存的站点设置仍生效。服务恢复后可单独重试。关闭只停止采集，保留历史数据。
 - 开启后，发布版本的 HTML 文档在响应时注入 tinytraffic 跟踪脚本；JS、CSS、图片等资源不注入。受口令保护的沙箱页面和历史独立域名应用发送页面浏览事件，统计 URL 不含资源凭据或查询参数。发布资源 CSP 放行配置的统计服务 origin，开发环境可使用 HTTP 地址；生产环境应使用 HTTPS，避免混合内容。
 - 统计链接由服务端按 `LINKSENSE_TINYTRAFFIC_URL` 和远端站点 ID 生成，客户端和助手不得自行拼接。
 - tinytraffic 的浏览器跟踪器会跳过 `localhost`、`127.0.0.1`、`::1` 和 `file:` 页面，因此本地回环地址上的站点不会产生统计；可通过事件接口验证接入，或使用非回环地址访问站点。
@@ -43,10 +43,10 @@
 用户可在普通对话描述目标，或通过“用对话创建应用”入口只填写目标；不预选 builder，不默认公开或启用计划。普通对话和两种 builder 共享意图指令：复用已有答案，只问下一项影响结果的未知需求，选项表达使用效果。静态和动态统一为 Web 应用，后端按需开通；需要平台 AI、知识库、身份或组织分发时使用 LS 应用。页面和自动化可组合，分别报告页面、数据和提醒状态。卡片显示页面及后端配置；提醒须以实际计划和渠道结果为准。“创建 Web 应用”保留为明确创建并发布的快捷流程。
 
 - 助手先在 `artifacts/<site-name>/` 生成完整页面，用 `register_artifact` 登记 HTML 入口；有本地配套资源时一并登记 `web_root_relative_path`。默认交付会话内可点开的私有预览，回复指向预览卡，不只给工作区路径；只要源码则提供下载。用户打不开时，先修复预览或给出可用的替代方式。
-- `publish_web_site` 支持带 `site_id` 发布已有站点的新版本；`list_web_sites` 用于在后续任务中查找站点；`update_web_site` 修改名称、简介、slug、发布状态、访问密码和访问统计；`delete_web_site` 只在用户明确要求删除具体站点时使用，须先确认站点名称和公开地址，删除后发布版本、地址和后端绑定一并移除，地址可被他人复用。
-- 修改已有动态应用前先查询站点并检查其 `backend_id`，跨对话复用原后端。静态应用增加数据能力时，使用原 `site_id` 和新的 sandbox `backend_id` 发布，保持身份、稳定入口和旧别名。
-- 工具只在 `default` 协作模式、当前用户、运行中的轮次内可用。API 内部路由 `/internal/web-sites` 使用 runner shared secret 和 owner header，复用现有 `WebSiteService` 的所有权、来源任务、资源包和 slug 唯一约束；没有新增表或迁移。
-- 发布即公开。需要分享且访问范围不明确时，只问谁需要能打开，不要求用户选择技术类型。用户明确要求发布或公开链接才调用 `publish_web_site`，使用工具返回的 `url` 和 `slug`；选择交付形态或打不开预览都不是发布授权。已有明确授权不重复确认，不自动启用计划或公开 LS 交互式应用。
+- `list_sites` 查找当前用户的站点。`publish_site({site:{file_id,name,slug?,description?,backend_id?}})` 创建站点。`update_site({site_id,changes:{file_id,backend_id?}})` 保存新版本。静态站点增加数据能力时，提交原 `site_id` 与新后端 ID，保留站点身份、稳定入口和别名。更新动态应用时，通过 `inspect_web_site_backend` 核对已有后端并继续使用。
+- `update_site` 可另外修改名称、简介、slug 和统计。`unpublish_site({site_id})` 停止公开访问，保留版本和地址。`update_site({site_id,changes:{status:"published"}})` 恢复公开访问。设置或更换访问口令使用“我的站点”的站点设置，清除口令可通过 `update_site({site_id,changes:{passcode:null}})` 请求确认。
+- 站点工具通过内置 MCP 在普通协作模式 (`default`) 的当前用户轮次内提供。服务端继续验证站点和文件所有权、资源完整性和地址占用。
+- 用户明确要求公开后，才发起发布。首次发布、替换已公开版本、恢复公开、清除口令和永久删除都需要用户在操作卡片里确认。`delete_site({site_id})` 永久移除站点发布记录和地址占用，保留后端中的访客账号和数据。批准后的分享地址以工具返回的 `url` 为准。
 - 动态应用的 HTML 产物仅提供 UI 预览，不能验证实际登录和后端调用；通用 HTML“发布为站点”首次创建不携带动态后端绑定。用户后续可在原对话要求发布，助手复用已准备的 `backend_id` 通过发布工具完成绑定。
 - 对话中的站点卡片显示当前发布状态，并提供打开、复制和管理入口。源 HTML 仍可从任务产物预览或下载。刷新对话会根据已有发布记录恢复卡片，无需重新发布。
 - 用户可在创建时选择发布后打开，或在对话里明确要求打开。Browser Use 扩展 0.4.6 支持在独立窗口打开当前用户拥有的已发布站点；扩展必须已配对且允许打开新页面。这个动作不会把新窗口交给助手控制。
@@ -83,7 +83,7 @@
 - 初次开通使用 Appwrite 原生 Console 登录 Cookie，选择所属组织并创建 Project 和项目 key，然后撤销这次五分钟会话。项目密钥仅在服务端加密保存，并绑定后端 ID 的加密上下文。密钥和 Web platform 的 ID 在实例内使用项目 ID，避免第二个应用与第一个冲突。实例加密密钥不是管理 API 凭据。
 - `configure_web_site_backend` 支持新建表、列、索引、文件 bucket、HTTP 函数和代码部署，以及读取资源/构建状态。表和 bucket 默认私有并启用行/文件权限。审批等服务端工作流使用 `client_create: false`，由业务函数验证用户、字段和角色后写入，避免客户端直接伪造已批准记录。
 - 修改现有表仅开放新增可选列；不提供删表、删列、收紧字段、变更唯一约束或清空数据的工具。索引在新表创建时声明。函数使用打包后的 `.tar.gz` 产物，包含依赖；不运行额外安装命令，构建由 Appwrite 完成，上传不自动替换当前函数。构建就绪后在获准上线时显式调用 `activate_function`，并保留旧 deployment ID 以便恢复；失败草稿不会停用已有版本。发布前检查列、索引已就绪，函数具有可用的激活版本。
-- 先准备和验证后端，再通过 `publish_web_site` 的 `backend_id` 发布完整前端；恢复已停用应用时也检查后端就绪状态。更新使用现有 `site_id`，保留后端、访客账号、数据和应用地址。前端发布、函数部署和 schema 变更独立；回退前端不自动恢复函数或数据库。
+- 先用 `prepare_web_site_backend` 准备后端，再通过 `configure_web_site_backend` 配置资源、用 `inspect_web_site_backend` 检查状态。首次发布在 `publish_site` 的 `site` 中提交 `backend_id`。恢复公开访问也会检查后端就绪状态。前端发布、函数部署和 schema 变更独立；回退前端不自动恢复函数或数据库。
 - 对话卡片、站点列表和复制操作使用实际应用 URL，旧 `/web/{slug}` 入口在权限检查后跳转。Browser Use 沿用已有拥有者检查、扩展权限和独立窗口操作，跳转后打开动态应用，无需改变扩展协议。
 - 网页包入口位于子目录时，应用根地址跳转到该入口并保留查询参数，使相对资源路径继续有效；带尾斜杠的目录地址读取该目录的 `index.html`。
 - 不要求制作前先命名地址。主地址仅依赖站点 ID，address 与 slug 是可选别名；沙箱代码始终使用 SDK。旧 origin 网页继续从页面 origin 解析 `/appwrite/v1`；改名不会转移该模式的 Cookie/localStorage/IndexedDB。若原生前端写死 endpoint，改名仍需同步发布并处理访客重新登录。

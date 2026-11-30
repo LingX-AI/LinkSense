@@ -16,6 +16,7 @@ import {
   imagePreviewRegistrationSchema,
   imagePreviewRegistrationResultSchema,
   runnerPrivacyMaskingCaptureSchema,
+  WEB_SITE_BACKEND_PREPARE_TIMEOUT_MS,
   type BrowserUseRequest,
   type ImagePreviewRegistration,
   type InternalWebSiteToolConfirm,
@@ -575,7 +576,9 @@ export class HttpRunnerEventSink implements RunnerEventSink {
   async manageWebSite(input: (InternalWebSiteToolRequest | InternalWebSiteToolConfirm) & { signal: AbortSignal }): Promise<unknown> {
     const { signal, ...body } = input;
     const path = "confirmation" in body ? "/internal/web-sites/confirm" : "/internal/web-sites/execute";
-    const response = await this.request(path, body, this.workspaceManager.ownerFor(input.conversationId), signal);
+    const timeout = "request" in body && body.request.tool === "prepare_web_site_backend"
+      ? WEB_SITE_BACKEND_PREPARE_TIMEOUT_MS + 5_000 : undefined;
+    const response = await this.request(path, body, this.workspaceManager.ownerFor(input.conversationId), signal, timeout);
     const result = await parseResponseBody(response);
     if (!response.ok) throw webSiteToolErrorFromApi(response.status, result);
     return result;
@@ -917,8 +920,9 @@ export class HttpRunnerEventSink implements RunnerEventSink {
     body: unknown,
     ownerId: string,
     callerSignal?: AbortSignal,
+    timeoutOverrideMs?: number,
   ): Promise<Response> {
-    const timeoutMs = pathname === "/internal/runner/heartbeat" || pathname === "/internal/runner/start-settled" ||
+    const timeoutMs = timeoutOverrideMs ?? (pathname === "/internal/runner/heartbeat" || pathname === "/internal/runner/start-settled" ||
       pathname === "/internal/runner/attachments-ready"
       ? 5_000
       : pathname.startsWith("/internal/knowledge/")
@@ -932,7 +936,7 @@ export class HttpRunnerEventSink implements RunnerEventSink {
       : pathname === "/internal/application-builder" || pathname === "/internal/web-sites" || pathname.startsWith("/internal/web-sites/") || pathname.startsWith("/internal/connections/") || pathname === "/internal/browser-use/execute" || pathname.startsWith("/internal/automations/") || pathname.startsWith("/internal/skills/") ? 60_000
       : pathname === "/internal/runner/process-exit"
         ? (this.options.processExitTimeoutMs ?? 150_000)
-        : (this.options.requestTimeoutMs ?? 15_000);
+        : (this.options.requestTimeoutMs ?? 15_000));
     const requestSignal = AbortSignal.timeout(timeoutMs);
     const signal = AbortSignal.any([
       requestSignal,

@@ -1,4 +1,4 @@
-import { AUTOMATION_TOOL_BODY_LIMIT, MICROSOFT_CONNECTION_BODY_LIMIT, WEB_SITE_TOOL_BODY_LIMIT } from "@linksense/shared"
+import { AUTOMATION_TOOL_BODY_LIMIT, MICROSOFT_CONNECTION_BODY_LIMIT, WEB_SITE_BACKEND_PREPARE_TIMEOUT_MS, WEB_SITE_TOOL_BODY_LIMIT } from "@linksense/shared"
 import { timingSafeEqual } from "node:crypto"
 
 import Fastify, { type FastifyReply, type FastifyRequest } from "fastify"
@@ -24,6 +24,7 @@ import type { WorkerRequestTrace } from "./worker-lifecycle.js"
 
 const uuid = z.uuid()
 const apiRequestIdSchema = z.string().max(128).regex(/^[\w.-]+$/u)
+const preparesWebSiteBackendSchema = z.object({ request: z.object({ tool: z.literal("prepare_web_site_backend") }) })
 
 function workerRequestTrace(request: FastifyRequest): WorkerRequestTrace {
   const apiRequestId = apiRequestIdSchema.safeParse(request.headers[runnerRequestIdHeader])
@@ -237,6 +238,8 @@ export function buildControllerServer(
               ? 130_000
             : route === "/internal/local-tools/execute"
               ? 130_000
+            : route === "/internal/web-sites/execute" && preparesWebSiteBackendSchema.safeParse(request.body).success
+              ? WEB_SITE_BACKEND_PREPARE_TIMEOUT_MS
             : route === "/internal/application-builder" || route === "/internal/web-sites" || route.startsWith("/internal/web-sites/") || route === "/internal/connections/execute" || route === "/internal/browser-use/execute" || route === "/internal/local-browser/execute" || route === "/internal/automations/execute" || route === "/internal/skills/execute"
               ? 60_000
             : 15_000,

@@ -45,7 +45,8 @@ ${applicationIntentInstructions("this Skill", `${coreMcpServerKey}.request_user_
   For low-impact unknown details, explain a reversible assumption and build a draft.
   Resolve essential follow-up details only when needed; “ask once” is not a ban
   on asking a different necessary question. A chosen Web delivery is not itself
-  permission to publish. An explicit publication request already supplies permission.
+  permission to publish. An explicit publication request lets you open the
+  publishing tool's required approval card without asking again in chat.
 - Ask about the requirement that affects the result, not the technology. For a
   reminder, ask whether it must work after the page closes. If it must, use the
   existing scheduled notification workflow; a static site cannot do that.
@@ -84,7 +85,7 @@ ${applicationIntentInstructions("this Skill", `${coreMcpServerKey}.request_user_
 
 ## Dynamic application workflow
 
-For an existing site, first call \`${coreMcpServerKey}.list_web_sites\` and
+For an existing site, first call \`${coreMcpServerKey}.list_sites\` and
 resolve the intended site before changing resources. If it has a \`backend_id\`,
 call \`${coreMcpServerKey}.inspect_web_site_backend\` and reuse its configuration,
 even from a different conversation. Only use backend preparation for recovery
@@ -102,7 +103,7 @@ Return the publishing tool's URL, not a URL inferred from backend preparation.
 
 1. For a new authorized public dynamic application, call
    \`${coreMcpServerKey}.prepare_web_site_backend\` with a short name. It returns
-   \`id\` (use as \`backend_id\`), \`runtime_mode\`, \`project_id\`, \`origin\`,
+   a \`backend\` with \`id\` (use as \`backend_id\`), \`runtime_mode\`, \`project_id\`, \`origin\`,
    \`endpoint\` and \`database_id: app\`. New backends have
    \`runtime_mode: sandbox\`, \`url: <LinkSense>/app/<address>\` and \`sdk_url\`.
    The backend \`address\` is an optional alias, not the application's stable
@@ -111,7 +112,8 @@ Return the publishing tool's URL, not a URL inferred from backend preparation.
    report the actual error; do not silently use a cloud service or simulate
    successful persistence in localStorage.
 2. Use \`${coreMcpServerKey}.configure_web_site_backend\` to create tables,
-   columns/indexes, upload buckets and HTTP functions. Tables and files use
+   columns/indexes, upload buckets and HTTP functions. Pass the \`backend_id\` and
+   one \`change\` with its \`action\`. Tables and files use
    record-level permissions and default to private. Give a visitor explicit
    read/update/delete permissions for their own records. Broad table reads
    are additive and defeat row privacy: use \`public_read\` only for intentionally
@@ -177,9 +179,9 @@ Return the publishing tool's URL, not a URL inferred from backend preparation.
    when uniqueness matters. Never put execution keys or credentials in logs,
    responses, browser code, the HTML bundle or chat.
 6. Inspect tables, indexes and native function deployments before publishing.
-   Register the frontend HTML and complete asset bundle normally, then pass
-   \`backend_id\` to \`publish_web_site\` when creating the site or adding backend
-   capabilities to an existing static site. The tool refuses
+   Register the frontend HTML and complete asset bundle normally, then include
+   \`backend_id\` inside \`publish_site.site\` for a new site or
+   \`update_site.changes\` when adding a backend to an existing site. The tool refuses
    publication while resources are still building. Use the returned URL as the
    main result. An artifact preview is still sandboxed and does not validate
    the dynamic application's login or backend behavior. Sandbox applications
@@ -211,10 +213,12 @@ Return the publishing tool's URL, not a URL inferred from backend preparation.
 4. For an authorized publication, choose a readable English slug before
    publishing if the user did not specify one: 3–80 lowercase letters, digits,
    and hyphens, for example \`water-reminder\`. Call
-   \`${coreMcpServerKey}.publish_web_site\` with the registered \`file_id\` and the
-   new site's \`name\` and \`slug\`, or the existing \`site_id\` for an update.
-   For a new dynamic application or static-to-dynamic enhancement, also include
-   its prepared \`backend_id\`.
+   \`${coreMcpServerKey}.publish_site\` with \`{site: {file_id, name, slug}}\`
+   for a new site. To replace an existing site's release, call
+   \`${coreMcpServerKey}.update_site\` with \`{site_id, changes: {file_id}}\`.
+   Include the prepared \`backend_id\` next to \`file_id\` for a new dynamic
+   application or static-to-dynamic enhancement. The required approval card
+   applies to first publication and changes to a published release.
    If the chosen slug is taken, ask the user or offer an alternative; never
    silently replace their choice. If publication fails, keep the preview.
 5. A successful publication with status \`published\` delivers the website card
@@ -229,35 +233,35 @@ Return the publishing tool's URL, not a URL inferred from backend preparation.
 
 ## Update and manage
 
-- Find an existing site with \`${coreMcpServerKey}.list_web_sites\` (search by
+- Find an existing site with \`${coreMcpServerKey}.list_sites\` (search by
   name or slug). Reuse its \`site_id\` instead of creating a duplicate.
 - To change content, rebuild the site, register the new HTML entry, and call
-  \`publish_web_site\` with \`site_id\` and the new \`file_id\`. The slug stays the
-  same and the public link keeps working.
+  \`update_site\` with \`{site_id, changes: {file_id}}\`. The slug and public link
+  stay the same. A disabled site stays disabled while its release is replaced.
 - To change or regenerate the favicon, update or redraw \`favicon.svg\` in the
   site bundle (same palette, same relative \`<link rel="icon">\`), register the
   new entry, and republish with the existing \`site_id\`. A favicon-only request
   is a normal content update, not a new site.
-- To change only the name, description, slug, or published status, call
-  \`${coreMcpServerKey}.update_web_site\`. Renaming keeps the stable application
+- To change only the name, description or slug, pass those fields in \`changes\`
+  to \`${coreMcpServerKey}.update_site\`. Renaming keeps the stable application
   URL and old aliases usable; do not request repeated confirmation for an
   already authorized rename.
-- To require an access passcode, call \`update_web_site\` with
-  \`passcode: "<code>"\` (4–128 characters); \`passcode: null\` removes it.
-  Visitors then unlock the site on a LinkSense passcode page, and changing the
-  passcode immediately revokes earlier unlocks. Never put the passcode in the
-  page bundle or logs, and do not invent one if the user has not chosen a code.
-- To collect visitor statistics, call \`update_web_site\` with
-  \`analytics: true\` after the site is published, then share the returned
+- To set or rotate an access passcode, direct the owner to Apps & Tools → My
+  sites → Edit. Never ask for the passcode in chat, include it in tool arguments,
+  or store it in the page bundle. Removing a passcode uses \`update_site\`
+  with \`{site_id, changes: {passcode: null}}\` and its required approval card.
+- To collect visitor statistics, call \`update_site\` with
+  \`changes: {analytics: true}\` after the site is published, then share the returned
   \`analytics_url\` as the dashboard link. Only a published site can enable it;
   \`analytics: false\` stops collection but keeps its history. This built-in
   setting is the only supported analytics integration. Never embed a
   third-party analytics script or invent a dashboard URL, and report an
   unconfigured analytics service as an actual error.
-- Unpublish with \`${coreMcpServerKey}.update_web_site\` and \`status: "disabled"\`.
-  Republish with \`status: "published"\`.
+- Unpublish with \`${coreMcpServerKey}.unpublish_site\` and the site's ID.
+  Republish with \`update_site\` and \`{site_id, changes: {status: "published"}}\`.
+  Republish requires the approval card and retains existing passcode settings.
 - Delete only when the user explicitly asks to delete a specific site. Confirm
-  its name and public URL first, then call \`${coreMcpServerKey}.delete_web_site\`
+  its name and public URL first, then call \`${coreMcpServerKey}.delete_site\`
   with its \`site_id\`. Deletion is permanent: releases, the address and any
   backend binding go away, and the freed address may be reused by others. When
   the user only wants to withdraw the site, unpublish instead. Never delete as

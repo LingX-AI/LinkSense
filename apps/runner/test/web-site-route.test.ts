@@ -12,6 +12,7 @@ describe("public site worker authorization", () => {
   const conversationId = "01900000-0000-7000-8000-000000000001";
   const scopedToken = "public-site-turn-token";
   const webSite = vi.fn<AppServerProcessPool["webSite"]>();
+  const manageWebSite = vi.fn<AppServerProcessPool["manageWebSite"]>();
   let directory: string;
   let server: ReturnType<typeof buildRunnerServer>;
 
@@ -19,13 +20,14 @@ describe("public site worker authorization", () => {
     directory = await mkdtemp(join(tmpdir(), "linksense-web-site-route-"));
     const userDataRoot = join(directory, "users");
     webSite.mockReset().mockResolvedValue(null);
+    manageWebSite.mockReset();
     server = buildRunnerServer(
       parseRunnerConfig({
         LINKSENSE_USER_DATA_ROOT: userDataRoot,
         LINKSENSE_RUNNER_SHARED_SECRET: "runner-555555555555555555555555555555",
         LINKSENSE_API_INTERNAL_URL: "http://127.0.0.1:4000/internal",
       }),
-      { webSite } as unknown as AppServerProcessPool,
+      { webSite, manageWebSite } as unknown as AppServerProcessPool,
       new WorkspaceManager(userDataRoot),
     );
   });
@@ -59,6 +61,25 @@ describe("public site worker authorization", () => {
 
     expect(response.statusCode).toBe(401);
     expect(response.json()).toEqual({ code: "WEB_SITE_FORBIDDEN", retryable: false });
+    expect(webSite).not.toHaveBeenCalled();
+  });
+
+  it("validates backend operations and delegates to the scoped website broker", async () => {
+    const url = `/mcp-web-sites/${conversationId}/execute`;
+    const payload = { tool: "prepare_web_site_backend", name: "Test application" } as const;
+    const headers = { authorization: `Bearer ${scopedToken}` };
+    expect((await server.inject({ method: "POST", url, payload })).statusCode).toBe(401);
+    expect((await server.inject({ method: "POST", url, headers, payload: { ...payload, owner_id: conversationId } })).statusCode).toBe(400);
+    expect(manageWebSite).not.toHaveBeenCalled();
+    const receipt = { tool: payload.tool, backend: {
+      id: conversationId, project_id: "test-project", database_id: "app", name: payload.name,
+      status: "ready", runtime_mode: "sandbox", origin: "https://example.test", endpoint: "https://example.test/app/test/_rpc",
+    } } as const;
+    manageWebSite.mockResolvedValueOnce(receipt);
+    const response = await server.inject({ method: "POST", url, headers, payload });
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toEqual(receipt);
+    expect(manageWebSite).toHaveBeenCalledExactlyOnceWith(conversationId, scopedToken, payload, expect.any(AbortSignal));
     expect(webSite).not.toHaveBeenCalled();
   });
 

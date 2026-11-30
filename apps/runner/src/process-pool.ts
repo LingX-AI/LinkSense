@@ -155,6 +155,8 @@ import type { AutomationToolRequest } from "@linksense/shared";
 import {
   conversationFormAcceptedOutcome,
   internalWebSiteToolResultSchema,
+  isAllowedLegacyWebSiteToolRequest,
+  isWebSiteAccessChange,
   webSiteToolResultSchema,
   type WebSiteToolRequest,
   type WebSiteToolResult,
@@ -4438,6 +4440,7 @@ export class AppServerProcessPool {
     const managed = this.processes.get(conversationId);
     if (!managed?.activeTurnId || !managed.activeProjectionTurnId) throw new WebSiteRequestError("WEB_SITE_TURN_INACTIVE", false, 409);
     if (!safeTokenEqual(token, managed.webSiteToken) || managed.activeCollaborationMode === "plan") throw new WebSiteRequestError("WEB_SITE_FORBIDDEN", false, 403);
+    if (!isAllowedLegacyWebSiteToolRequest(request)) throw new WebSiteRequestError("WEB_SITE_FORBIDDEN", false, 403);
     if (!this.options.eventSink.webSite) throw new WebSiteRequestError("WEB_SITE_UNAVAILABLE", true, 503);
     return this.options.eventSink.webSite({ conversationId, turnId: managed.activeProjectionTurnId, request });
   }
@@ -4644,13 +4647,19 @@ export class AppServerProcessPool {
       !managed.nativeTerminalTurnIds.has(nativeTurnId) && this.processes.get(conversationId) === managed;
     if (!sameTurn()) throw new WebSiteToolRequestError("FORBIDDEN", 409);
 
+    const requiresBackendBinding = request.tool === "update_site" && "backend_id" in request.changes && request.changes.backend_id !== undefined;
     const result = internalWebSiteToolResultSchema.parse(await sink.manageWebSite({
       ...scope,
       request,
       ...(request.tool === "delete_site" ? { requiresDeleteApproval: true } : {}),
+      ...(requiresBackendBinding ? { requiresBackendBinding: true } : {}),
     }));
     if (!("confirmation" in result)) {
-      if (request.tool === "delete_site") throw new WebSiteToolRequestError("INTERNAL_ERROR", 503);
+      if (result.tool !== request.tool || request.tool === "delete_site" ||
+          (request.tool === "update_site" && (isWebSiteAccessChange(request.changes) ||
+            ("file_id" in request.changes && (!("site" in result) || result.site.status !== "disabled"))))) {
+        throw new WebSiteToolRequestError("INTERNAL_ERROR", 503);
+      }
       return result;
     }
     if (result.confirmation.tool !== request.tool) throw new WebSiteToolRequestError("INTERNAL_ERROR", 503);

@@ -89,11 +89,11 @@
 | CHAT-01 | 普通对话直接描述目标 | 无需预选 Skill；助手复用已给信息，只问影响结果的关键需求 | P0 |
 | CHAT-02 | “用对话创建应用”入口 | 只填目标即可开始；不默认公开、不默认启用计划 | P1 |
 | CHAT-03 | “创建 Web 应用”入口 | 站点名称 + 可选目标 + “发布后在本机浏览器打开”；提交后进入对话 | P1 |
-| CHAT-04 | 助手登记与发布 | 生成 `artifacts/<site>/` → `register_artifact`（含 `web_root_relative_path`）→ `publish_web_site`，返回 `url`/`slug` | P0 |
+| CHAT-04 | 助手登记与发布 | 生成 `artifacts/<site>/` → `register_artifact`（含 `web_root_relative_path`）→ `publish_site`，确认后返回站点 `url`/`slug` | P0 |
 | CHAT-05 | 工具权限 | 仅 `default` 协作模式、当前用户、运行中的轮次可用；内部路由需 runner secret + owner header | P1 |
 | CHAT-06 | 只要求预览 | 保持未发布，不产生公开链接 | P0 |
 | CHAT-07 | 对话内站点卡片 | 显示状态，支持打开/复制/管理；刷新对话后按发布记录恢复，不重复生成 | P1 |
-| CHAT-08 | 后续任务继续修改 | `list_web_sites` 可查找；`update_web_site` 改名称/简介/slug/状态/密码；带 `site_id` 发布新版本 | P1 |
+| CHAT-08 | 后续任务继续修改 | `list_sites` 可查找；`update_site` 更新站点设置和内容；重新发布和移除访问密码需确认，在「我的站点」编辑时设置或更换密码 | P1 |
 | CHAT-09 | 修改动态应用 | 先查 `backend_id` 并复用，不重建账号与数据 | P1 |
 | CHAT-10 | 扩展打开站点窗口 | 已配对且允许打开新页面时，在独立窗口打开；新窗口不交给助手控制 | P2 |
 
@@ -178,7 +178,7 @@
 | ANALYTICS-01 | 未配置统计服务 | 开启返回 `WEB_SITE_ANALYTICS_NOT_CONFIGURED`，其他站点功能不受影响 | P1 |
 | ANALYTICS-02 | 未发布站点开启 | 返回 `WEB_SITE_ANALYTICS_UNPUBLISHED`；已发布站点可开启 | P1 |
 | ANALYTICS-03 | 编辑弹窗开关 | 只有编辑弹窗显示；未发布且未开启时锁定并提示原因 | P1 |
-| ANALYTICS-04 | 对话 `update_web_site` | `analytics: true/false` 生效；返回 `analytics_url` | P1 |
+| ANALYTICS-04 | 对话 `update_site` | `changes.analytics: true/false` 生效；启用时返回 `analytics_url` | P1 |
 | ANALYTICS-05 | HTML 注入 | 发布的 HTML 文档响应注入跟踪脚本；JS/CSS/图片不注入；含标记的 HTML 不重复注入 | P1 |
 | ANALYTICS-06 | CSP | 发布资源 CSP 放行统计服务 origin；HTTP 开发环境也可用 | P1 |
 | ANALYTICS-07 | 详情展示 | 显示统计状态与仪表盘链接；客户端不自行拼接 URL | P2 |

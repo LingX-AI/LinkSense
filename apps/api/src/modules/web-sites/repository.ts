@@ -166,10 +166,10 @@ export class WebSiteRepository {
     } catch (error) { throw translateConflict(error); }
   }
 
-  async update(ownerId: string, id: string, input: WebSiteUpdate, backendLease?: Date, passcodeHash?: string | null, analytics?: { enabled: boolean; siteId?: number; domain?: string }): Promise<SiteAndRelease> {
+  async update(ownerId: string, id: string, input: WebSiteUpdate, backendLease?: Date, passcodeHash?: string | null, analytics?: { enabled: boolean; siteId?: number; domain?: string }, expected?: WebSiteTarget): Promise<SiteAndRelease> {
     try {
       await this.prisma.$transaction(async tx => {
-        const site = await lockSite(tx, ownerId, id);
+        const site = await lockSite(tx, ownerId, id, expected);
         if (analytics?.enabled && (input.status ?? site.status) !== "published") throw new AppError("WEB_SITE_ANALYTICS_UNPUBLISHED");
         if (input.status === "published" && site.backendId) {
           await lockPublicationBackend(tx, ownerId, site.backendId, backendLease);
@@ -241,15 +241,16 @@ async function lockSource(tx: Prisma.TransactionClient, ownerId: string, convers
   if (!source || !await tx.conversationFile.count({ where: { id: fileId, conversationId, kind: "artifact", status: "registered", downloadable: true, mimeType: "text/html" } })) throw new AppError("WEB_SITE_SOURCE_UNAVAILABLE");
   return source;
 }
-async function lockSite(tx: Prisma.TransactionClient, ownerId: string, id: string, expected?: WebSiteTarget): Promise<{ id: string; backendId: string | null; status: string; name: string; slug: string; currentReleaseId: string }> {
-  const rows = await tx.$queryRaw<Array<{ id: string; backendId: string | null; status: string; name: string; slug: string; currentReleaseId: string }>>(Prisma.sql`
-    SELECT id, backend_id AS "backendId", status, name, slug, current_release_id AS "currentReleaseId"
+async function lockSite(tx: Prisma.TransactionClient, ownerId: string, id: string, expected?: WebSiteTarget): Promise<{ id: string; backendId: string | null; status: string; name: string; slug: string; currentReleaseId: string; updatedAt: Date }> {
+  const rows = await tx.$queryRaw<Array<{ id: string; backendId: string | null; status: string; name: string; slug: string; currentReleaseId: string; updatedAt: Date }>>(Prisma.sql`
+    SELECT id, backend_id AS "backendId", status, name, slug, current_release_id AS "currentReleaseId", updated_at AS "updatedAt"
     FROM web_sites WHERE id = ${id}::uuid AND owner_id = ${ownerId}::uuid FOR UPDATE
   `);
   const site = rows[0];
   if (!site) throw new AppError("WEB_SITE_NOT_FOUND");
   if (expected && (site.name !== expected.name || site.slug !== expected.slug ||
-    site.status !== expected.status || site.currentReleaseId !== expected.release_id)) {
+    site.status !== expected.status || site.currentReleaseId !== expected.release_id ||
+    ("updated_at" in expected && site.updatedAt.toISOString() !== expected.updated_at))) {
     throw new AppError("WEB_SITE_CHANGED");
   }
   return site;

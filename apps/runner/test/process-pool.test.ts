@@ -1770,11 +1770,16 @@ trust_level = "trusted"
     await plan.pool.closeAll();
   });
 
-  it.each((["publish_site", "delete_site"] as const).flatMap(tool =>
-    (["approve", "reject", "cancel", "disconnect", "turn ended"] as const).map(decision => ({ tool, decision })),
-  ))(
-    "commits $tool only after a valid response ($decision)",
-    async ({ tool, decision }) => {
+  it.each([
+    ...(["publish_site", "delete_site"] as const).flatMap(operation =>
+      (["approve", "reject", "cancel", "disconnect", "turn ended"] as const).map(decision => ({ operation, decision })),
+    ),
+    ...(["bind backend", "restore site", "remove passcode"] as const).flatMap(operation =>
+      (["approve", "reject"] as const).map(decision => ({ operation, decision })),
+    ),
+  ])(
+    "commits $operation only after a valid response and a successful write ($decision)",
+    async ({ operation, decision }) => {
       const root = await mkdtemp(join(tmpdir(), "linksense-site-approval-"));
       roots.push(root);
       const controlled = createControlledAppServer();
@@ -1782,35 +1787,45 @@ trust_level = "trusted"
       const input = startOperationInput();
       const controller = new AbortController();
       const fileId = "10000000-0000-4000-8000-000000000001";
+      const siteId = "10000000-0000-4000-8000-000000000002";
+      const backendId = "10000000-0000-4000-8000-000000000003";
+      const updatedAt = "2026-11-26T08:00:00.000Z";
       const site = { file_id: fileId, name: "Password guide", description: "Example", slug: "guide" };
-      const deleting = tool === "delete_site";
-      const request = deleting ? { tool, site_id: fileId } as const : { tool, site } as const;
-      const confirmation = deleting ? {
-        tool,
-        site_id: fileId,
-        expected: { name: site.name, slug: site.slug, status: "published", release_id: fileId },
-      } as const : { tool, site: { ...site, conversation_id: input.conversationId } } as const;
+      const target = { name: site.name, slug: site.slug, status: "published", release_id: fileId } as const;
+      const changes = {
+        "bind backend": { file_id: fileId, backend_id: backendId },
+        "restore site": { status: "published" },
+        "remove passcode": { passcode: null },
+      } as const;
+      const tool = operation === "publish_site" || operation === "delete_site" ? operation : "update_site";
+      const request = operation === "publish_site" ? { tool: operation, site } as const
+        : operation === "delete_site" ? { tool: operation, site_id: siteId } as const
+        : { tool: "update_site", site_id: siteId, changes: changes[operation] } as const;
+      const confirmation = request.tool === "publish_site" ? { ...request, site: { ...site, conversation_id: input.conversationId } }
+        : request.tool === "delete_site" ? { ...request, expected: target }
+        : operation === "bind backend" ? { tool, site_id: siteId, ...changes[operation], expected: target }
+        : { ...request, expected: { ...target, ...(operation === "restore site" ? { status: "disabled" } : {}), updated_at: updatedAt } };
       const approval = {
         confirmation,
-        message: deleting ? "Permanently delete Password guide at /web/guide?" : "Publish Password guide at /web/guide?",
-        decisionLabel: deleting ? "Delete this site?" : "Publication decision",
-        approveLabel: deleting ? "Confirm deletion" : "Publish site",
+        message: `Confirm ${operation} on Password guide at /web/guide?`,
+        decisionLabel: "Site decision",
+        approveLabel: "Confirm",
         rejectLabel: "Cancel",
       };
-      const committed = deleting ? { tool, site_id: fileId } : {
-        tool, outcome: "published",
+      const committed = tool === "delete_site" ? { tool, site_id: siteId } : {
+        tool, ...(tool === "publish_site" ? { outcome: "published" } : {}),
         site: {
-          id: fileId, name: site.name, description: site.description, slug: site.slug,
+          id: siteId, name: site.name, description: site.description, slug: site.slug,
           url: "https://example.test/web/guide", status: "published",
           conversation_id: input.conversationId, source_task_title: "Guide",
           source_file_id: fileId, release_id: fileId, file_count: 1, size_bytes: 200,
           analytics_enabled: false, passcode_protected: false,
-          published_at: "2026-11-26T08:00:00.000Z",
-          created_at: "2026-11-26T08:00:00.000Z",
-          updated_at: "2026-11-26T08:00:00.000Z",
+          published_at: updatedAt, created_at: updatedAt, updated_at: updatedAt,
+          ...(operation === "bind backend" ? { backend_id: backendId } : {}),
         },
       };
-      eventSink.manageWebSite.mockResolvedValueOnce(approval).mockResolvedValueOnce(committed);
+      const finishWrite = deferred<typeof committed>();
+      eventSink.manageWebSite.mockResolvedValueOnce(approval).mockReturnValueOnce(finishWrite.promise);
       try {
         await pool.startTurn(input);
         const token = controlled.environment?.LINKSENSE_WEB_SITE_TOKEN;
@@ -1819,6 +1834,8 @@ trust_level = "trusted"
         await expect(pool.manageWebSite(input.conversationId, "wrong-token", request, controller.signal)).rejects.toMatchObject({ code: "FORBIDDEN" });
         const scope = { conversationId: input.conversationId, turnId: input.projectionTurnId, signal: controller.signal };
         const result = pool.manageWebSite(input.conversationId, token, request, controller.signal);
+        const onResult = vi.fn();
+        void result.then(onResult, onResult);
         await waitForFast(() => expect(eventSink.publish).toHaveBeenCalledWith(input.conversationId, expect.objectContaining({
           method: "linksense/form/request",
           params: expect.objectContaining({
@@ -1828,7 +1845,9 @@ trust_level = "trusted"
           }),
         })));
         expect(eventSink.manageWebSite).toHaveBeenCalledExactlyOnceWith({
-          ...scope, request, ...(deleting ? { requiresDeleteApproval: true } : {}),
+          ...scope, request,
+          ...(tool === "delete_site" ? { requiresDeleteApproval: true } : {}),
+          ...(operation === "bind backend" ? { requiresBackendBinding: true } : {}),
         });
         const event = eventSink.publish.mock.calls.find(([, entry]) => entry.method === "linksense/form/request")?.[1];
         if (!event || event.method !== "linksense/form/request") throw new Error("expected site approval");
@@ -1858,14 +1877,19 @@ trust_level = "trusted"
           });
         }
         if (decision === "approve") {
+          await waitForFast(() => {
+            expect(eventSink.manageWebSite).toHaveBeenCalledTimes(2);
+            expect(eventSink.manageWebSite).toHaveBeenLastCalledWith({ ...scope, confirmation });
+          });
+          expect(onResult).not.toHaveBeenCalled();
+          finishWrite.resolve(committed);
           await expect(result).resolves.toEqual(committed);
-          expect(eventSink.manageWebSite).toHaveBeenCalledTimes(2);
-          expect(eventSink.manageWebSite).toHaveBeenLastCalledWith({ ...scope, confirmation });
         } else {
           await expect(result).resolves.toEqual({ tool, outcome: "cancelled" });
           expect(eventSink.manageWebSite).toHaveBeenCalledTimes(1);
         }
       } finally {
+        finishWrite.resolve(committed);
         await pool.closeAll();
       }
     },
@@ -1885,6 +1909,60 @@ trust_level = "trusted"
       if (!token) throw new Error("missing site tool token");
       await expect(pool.manageWebSite(input.conversationId, token, request, new AbortController().signal)).rejects.toMatchObject({ code: "INTERNAL_ERROR" });
       expect(eventSink.manageWebSite).toHaveBeenCalledOnce();
+    } finally {
+      await pool.closeAll();
+    }
+  });
+
+  it("withholds website tool credentials in Plan mode and rejects Plan requests", async () => {
+    const root = await mkdtemp(join(tmpdir(), "linksense-site-plan-"));
+    roots.push(root);
+    const controlled = createControlledAppServer();
+    const { pool, eventSink } = createStartOperationPool(root, controlled.factory);
+    const input = startOperationInput();
+    try {
+      await pool.startTurn({ ...input, collaborationMode: "plan" });
+      expect(controlled.environment?.LINKSENSE_WEB_SITE_ENDPOINT).toBeUndefined();
+      expect(controlled.environment?.LINKSENSE_WEB_SITE_TOKEN).toBeUndefined();
+      const token = "test-token-".repeat(4);
+      await expect(pool.manageWebSite(input.conversationId, token, {
+        tool: "prepare_web_site_backend", name: "Test application",
+      }, new AbortController().signal)).rejects.toMatchObject({ code: "FORBIDDEN", statusCode: 403 });
+      await expect(pool.webSite(input.conversationId, token, { operation: "list", limit: 20 }))
+        .rejects.toMatchObject({ code: "WEB_SITE_FORBIDDEN", statusCode: 403 });
+      expect(eventSink.manageWebSite).not.toHaveBeenCalled();
+      expect(eventSink.webSite).not.toHaveBeenCalled();
+    } finally {
+      await pool.closeAll();
+    }
+  });
+
+  it("requires the approval-capable relay for publication, deletion, restoration and passcode changes", async () => {
+    const root = await mkdtemp(join(tmpdir(), "linksense-legacy-site-"));
+    roots.push(root);
+    const controlled = createControlledAppServer();
+    const { pool, eventSink } = createStartOperationPool(root, controlled.factory);
+    const input = startOperationInput();
+    try {
+      await pool.startTurn(input);
+      const token = controlled.environment?.LINKSENSE_WEB_SITE_TOKEN;
+      if (!token) throw new Error("missing site tool token");
+      const siteId = "10000000-0000-4000-8000-000000000002";
+      for (const request of [
+        { operation: "publish", file_id: siteId, name: "Test application" },
+        { operation: "publish", site_id: siteId, file_id: siteId },
+        { operation: "delete", site_id: siteId },
+        { operation: "update", site_id: siteId, status: "published" },
+        { operation: "update", site_id: siteId, passcode: null },
+        { operation: "update", site_id: siteId, passcode: "test-passcode" },
+      ] as const) {
+        await expect(pool.webSite(input.conversationId, token, request))
+          .rejects.toMatchObject({ code: "WEB_SITE_FORBIDDEN", statusCode: 403 });
+      }
+      expect(eventSink.webSite).not.toHaveBeenCalled();
+      const request = { operation: "list", limit: 20 } as const;
+      await pool.webSite(input.conversationId, token, request);
+      expect(eventSink.webSite).toHaveBeenCalledExactlyOnceWith({ conversationId: input.conversationId, turnId: input.projectionTurnId, request });
     } finally {
       await pool.closeAll();
     }
@@ -1926,7 +2004,7 @@ trust_level = "trusted"
       const { pool, eventSink } = createStartOperationPool(root, controlled.factory);
       const input = startOperationInput();
       input.context.userInput = "做一个喝水提醒小助手，先确认关掉页面后是否需要提醒。";
-      eventSink.webSite.mockResolvedValue({ id: "40000000-0000-4000-8000-000000000001" });
+      eventSink.manageWebSite.mockResolvedValue({ tool: "list_sites", items: [], next_cursor: null });
       try {
         await pool.startTurn({ ...input, ...(codexThreadId ? { codexThreadId } : {}) });
         expect(input.context.prioritySkills).toEqual([]);
@@ -1953,15 +2031,15 @@ trust_level = "trusted"
           conversationId: input.conversationId, turnId: input.projectionTurnId,
           request: { operation: "open", name: "Water assistant" },
         });
-        const publication = {
-          operation: "publish" as const, file_id: "30000000-0000-4000-8000-000000000001", name: "Water assistant",
-        };
-        await pool.webSite(input.conversationId, siteToken, publication);
-        expect(eventSink.webSite).toHaveBeenCalledWith({
-          conversationId: input.conversationId, turnId: input.projectionTurnId, request: publication,
+        const request = { tool: "list_sites", limit: 30 } as const;
+        const signal = new AbortController().signal;
+        await expect(pool.manageWebSite(input.conversationId, siteToken, request, signal))
+          .resolves.toEqual({ tool: "list_sites", items: [], next_cursor: null });
+        expect(eventSink.manageWebSite).toHaveBeenCalledExactlyOnceWith({
+          conversationId: input.conversationId, turnId: input.projectionTurnId, request, signal,
         });
-        await expect(pool.webSite(input.conversationId, "wrong", publication))
-          .rejects.toMatchObject({ code: "WEB_SITE_FORBIDDEN" });
+        await expect(pool.manageWebSite(input.conversationId, "wrong", request, signal))
+          .rejects.toMatchObject({ code: "FORBIDDEN" });
         expect(controlled.methods).toContain(codexThreadId ? "thread/resume" : "thread/start");
       } finally {
         await pool.closeAll();
@@ -12889,9 +12967,14 @@ function createControlledAppServer(
                                     inspect_application_development: {},
                                     inspect_application_tests: {},
                                     update_application_metadata: {},
-                                    publish_web_site: {},
-                                    list_web_sites: {},
-                                    update_web_site: {},
+                                    list_sites: {},
+                                    publish_site: {},
+                                    update_site: {},
+                                    unpublish_site: {},
+                                    delete_site: {},
+                                    prepare_web_site_backend: {},
+                                    configure_web_site_backend: {},
+                                    inspect_web_site_backend: {},
                                     generate_image: {},
                                     preview_skill_zip: {},
                                     install_skill: {},
