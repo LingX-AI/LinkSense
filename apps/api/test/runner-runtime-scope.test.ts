@@ -9,24 +9,29 @@ import type { PrismaClient } from "../src/generated/prisma/client.js";
 const owner = randomUUID(), service = randomUUID(), task = randomUUID();
 const apps: ReturnType<typeof Fastify>[] = [];
 afterEach(async () => { await Promise.all(apps.splice(0).map(app => app.close())); });
-function fixture(workspace = serviceWorkspaceRelativePath(owner, service), executionTarget = "cloud") {
+function fixture(workspace = serviceWorkspaceRelativePath(owner, service)) {
   const app = Fastify(); apps.push(app);
   const findFirst = vi.fn(async ({ where }: { where: { id: string; ownerId: string } }) =>
-    where.id === task && where.ownerId === owner ? { workspaceRelPath: workspace, executionTarget } : null);
+    where.id === task && where.ownerId === owner ? { workspaceRelPath: workspace } : null);
   registerRunnerRuntimeScope(app, { conversation: { findFirst } } as unknown as Pick<PrismaClient, "conversation">, "test-controller-secret");
   app.setErrorHandler((error, _request, reply) => reply.code(403).send({ error: error instanceof Error ? error.message : "error" }));
   app.post("/internal/runner/events", () => ({ accepted: true }));
   app.post("/internal/skill-creator/confirm", () => ({ accepted: true }));
   app.post("/internal/skills/execute", () => ({ accepted: true }));
-  const send = (scope: string | undefined, conversationId = task, token = "test-controller-secret", url = "/internal/runner/events") => app.inject({
-    method: "POST", url, headers: { authorization: `Bearer ${token}`, "x-linksense-owner-id": owner, ...(scope ? { [runtimeServiceSessionHeader]: scope } : {}) }, payload: { conversationId },
+  const send = (scope: string | undefined, conversationId = task, token = "test-controller-secret", url = "/internal/runner/events", ownerId = owner) => app.inject({
+    method: "POST", url, headers: { authorization: `Bearer ${token}`, "x-linksense-owner-id": ownerId, ...(scope ? { [runtimeServiceSessionHeader]: scope } : {}) }, payload: { conversationId },
   });
   return { send, findFirst };
 }
 
 describe("runner callback environment authorization", () => {
   it("accepts a task or branch in its persisted service environment", async () => {
-    const f = fixture(); expect((await f.send(service)).statusCode).toBe(200);
+    const f = fixture();
+    expect((await f.send(service)).statusCode).toBe(200);
+    expect(f.findFirst).toHaveBeenCalledWith({
+      where: { id: task, ownerId: owner },
+      select: { workspaceRelPath: true },
+    });
   });
   it("rejects another service, an unknown task, and missing scope", async () => {
     const f = fixture();
@@ -44,8 +49,9 @@ describe("runner callback environment authorization", () => {
     const f = fixture(); expect((await f.send(service, task, "wrong")).statusCode).toBe(403);
     expect(f.findFirst).not.toHaveBeenCalled();
   });
-  it("rejects cloud Runner callbacks for Mac conversations even with matching owner and service", async () => {
-    const f = fixture(serviceWorkspaceRelativePath(owner, service), "local");
-    expect((await f.send(service)).json()).toEqual({ error: "CONVERSATION_NOT_FOUND" });
+  it("rejects callbacks for another owner's task even with matching service scope", async () => {
+    const f = fixture();
+    const result = await f.send(service, task, "test-controller-secret", "/internal/runner/events", randomUUID());
+    expect(result.json()).toEqual({ error: "CONVERSATION_NOT_FOUND" });
   });
 });
