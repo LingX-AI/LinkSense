@@ -84,7 +84,50 @@ describe("buildKnowledgeParents", () => {
     expect(parents[0]?.pageNumbers).toEqual([])
   })
 
-  it("produces stable ids and digests for identical official chunks", () => {
+  it("treats a blank heading as an empty title path", () => {
+    const options = { documentVersionId: VERSION_ID, maximumTokens: 100 }
+    const parents = buildKnowledgeParents([child(0, { headings: [""] })], options)
+
+    expect(parents).toEqual(
+      buildKnowledgeParents([child(0, { headings: [] })], options),
+    )
+    expect(parents[0]).toMatchObject({
+      titlePath: [],
+      parentText: "raw 0",
+      children: [expect.objectContaining({ headings: [] })],
+    })
+  })
+
+  it("groups and hashes chunks using the remaining headings in their original order", () => {
+    const options = { documentVersionId: VERSION_ID, maximumTokens: 100 }
+    const section = " 一级标题 "
+    const subsection = "二级标题"
+    const headings = [section, subsection]
+    const parents = buildKnowledgeParents(
+      [
+        child(0, { headings: [section, " ", subsection, "\t"] }),
+        child(1, { headings }),
+      ],
+      options,
+    )
+
+    expect(parents).toEqual(
+      buildKnowledgeParents(
+        [child(0, { headings }), child(1, { headings })],
+        options,
+      ),
+    )
+    expect(parents[0]).toMatchObject({
+      titlePath: headings,
+      parentText: "# 一级标题\n## 二级标题\n\nraw 0\n\nraw 1",
+      children: [
+        expect.objectContaining({ headings }),
+        expect.objectContaining({ headings }),
+      ],
+    })
+  })
+
+  it("preserves the output and digests for chunks with valid headings", () => {
     const input = [child(0), child(1)]
     const first = buildKnowledgeParents(input, {
       documentVersionId: VERSION_ID,
@@ -96,10 +139,16 @@ describe("buildKnowledgeParents", () => {
     })
 
     expect(second).toEqual(first)
-    expect(first[0]?.parentId).toMatch(
-      /^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u,
-    )
-    expect(first[0]?.children[0]?.childId).toContain(`${VERSION_ID}:0:`)
+    expect(first[0]).toMatchObject({
+      titlePath: ["Policy"],
+      parentText: "# Policy\n\nraw 0\n\nraw 1",
+      parentId: "5461c3e0-c072-53de-bfb3-265b6ad5354b",
+      contentHash: "1c326189eca9941ee61a240c18deb1b48576ab607c830b6776fe33b38d590d4b",
+      childIds: [
+        `${VERSION_ID}:0:5248407c356c48167825a11b`,
+        `${VERSION_ID}:1:f4e760ac013427d8c2bd04e7`,
+      ],
+    })
   })
 
   it.each([
@@ -108,10 +157,25 @@ describe("buildKnowledgeParents", () => {
     [[child(0, { rawText: " " })]],
     [[child(0, { numTokens: 101 })]],
     [[child(0, { pageNumbers: [0] })]],
-    [[child(0, { headings: [""] })]],
+    [[child(0, { captions: [" "] })]],
+    [[child(0, { docItems: [" "] })]],
   ])("fails closed for invalid Hybrid chunks", (chunks) => {
     expect(() =>
       buildKnowledgeParents(chunks, {
+        documentVersionId: VERSION_ID,
+        maximumTokens: 100,
+      }),
+    ).toThrowError(KnowledgeProcessingError)
+  })
+
+  it("rejects non-string heading entries", () => {
+    const input = child(0, {
+      // @ts-expect-error Test runtime validation of malformed input.
+      headings: ["Policy", 42],
+    })
+
+    expect(() =>
+      buildKnowledgeParents([input], {
         documentVersionId: VERSION_ID,
         maximumTokens: 100,
       }),
