@@ -332,7 +332,7 @@ export class WorkerManager {
       else await this.prepareUserDirectories(ownerId, serviceSessionId)
       const directories = this.userDirectories(ownerId, serviceSessionId)
       const identity = this.runtimeIdentities
-      const workspace = path.join(directories.home, workspacePath)
+      const workspace = safeChildPath(directories.home, workspacePath)
       const workspaceDirectories = [workspace, ...["attachments", "artifacts", "temp"].map(name => path.join(workspace, name))]
       for (const directory of workspaceDirectories) {
         await prepareTaskOwnedDirectory(
@@ -379,7 +379,7 @@ export class WorkerManager {
     })
     if (!worker) return { statusCode: 200, headers: { "content-type": "application/json" }, body: Buffer.from(JSON.stringify({ success: true })) }
     try {
-      return await this.transport.request(worker.endpoint, `/conversations/${validatedConversationId}/runtime/close`, "POST", {
+      return await this.transport.request(worker.endpoint, `/conversations/${encodeURIComponent(validatedConversationId)}/runtime/close`, "POST", {
         authorization: `Bearer ${ownerWorkerSecret(validatedOwnerId, this.config.LINKSENSE_RUNNER_SHARED_SECRET, session)}`,
         "x-linksense-owner-id": validatedOwnerId,
       })
@@ -488,7 +488,7 @@ export class WorkerManager {
     try {
       return await this.transport.request(
         worker.endpoint,
-        `/conversations/${validatedConversationId}/runtime`,
+        `/conversations/${encodeURIComponent(validatedConversationId)}/runtime`,
         "DELETE",
         {
           authorization: `Bearer ${ownerWorkerSecret(validatedOwnerId, this.config.LINKSENSE_RUNNER_SHARED_SECRET, serviceSessionId)}`,
@@ -520,9 +520,10 @@ export class WorkerManager {
       let existed = true
       try {
         await assertSafeDirectory(directories.root, directories.root)
+        const ownerDirectory = safeChildPath(directories.root, ownerId)
         for (const directory of [
-          path.join(directories.root, ownerId),
-          path.join(directories.root, ownerId, "services"),
+          ownerDirectory,
+          path.join(ownerDirectory, "services"),
           directories.owner,
         ]) {
           if (!await assertSafeDirectoryIfExists(directories.root, directory)) {
@@ -541,7 +542,7 @@ export class WorkerManager {
         if (!worker.cleanupPending) {
           let response: WorkerHttpResponse
           try {
-            response = await this.transport.request(worker.endpoint, `/conversations/${conversationId}/runtime`, "DELETE", {
+            response = await this.transport.request(worker.endpoint, `/conversations/${encodeURIComponent(conversationId)}/runtime`, "DELETE", {
               authorization: `Bearer ${ownerWorkerSecret(ownerId, this.config.LINKSENSE_RUNNER_SHARED_SECRET, serviceSessionId)}`,
               "x-linksense-owner-id": ownerId,
             })

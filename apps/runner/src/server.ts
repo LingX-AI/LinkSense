@@ -49,6 +49,8 @@ import {
   RUNNER_TURN_INTERRUPT_NOT_ACTIVE,
   RUNNER_TURN_INTERRUPT_REQUESTED,
   searchKnowledgeBaseInputSchema,
+  STDIO_MCP_PROBE_MAX_TIMEOUT_MS,
+  STDIO_MCP_PROBE_MIN_TIMEOUT_MS,
   updatePersonalizationSettingsSchema,
   WEB_SITE_TOOL_BODY_LIMIT,
   webSiteToolRequestSchema,
@@ -754,7 +756,7 @@ export const stdioMcpProbeBodySchema = z.strictObject({
         Object.keys(value).length <= 64 &&
         Object.keys(value).every((key) => !isReservedStdioEnvironmentKey(key)),
     ),
-  timeoutMs: z.number().int().min(1_000).max(120_000),
+  timeoutMs: z.number().int().min(STDIO_MCP_PROBE_MIN_TIMEOUT_MS).max(STDIO_MCP_PROBE_MAX_TIMEOUT_MS),
 });
 
 function isReservedStdioEnvironmentKey(key: string): boolean {

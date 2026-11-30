@@ -1274,7 +1274,7 @@ describe("ModelGateway", () => {
         });
       },
     });
-    const proxy = await startForwardProxy();
+    const proxy = await startForwardProxy(upstream.baseUrl);
     const restoreProxyEnvironment = setProxyEnvironment(proxy.baseUrl);
     try {
       const gateway = await startGateway();
@@ -3474,11 +3474,13 @@ async function startWebSocketUpstream(
   };
 }
 
-async function startForwardProxy(): Promise<{
+async function startForwardProxy(upstreamBaseUrl: string): Promise<{
   baseUrl: string;
   readonly httpRequests: number;
   readonly upgradeRequests: number;
 }> {
+  const origin = new URL(upstreamBaseUrl);
+  const destination = { host: origin.hostname, port: Number(origin.port) };
   let httpRequests = 0;
   let upgradeRequests = 0;
   const sockets = new Set<Socket>();
@@ -3487,6 +3489,7 @@ async function startForwardProxy(): Promise<{
     let target: URL;
     try {
       target = new URL(request.url ?? "");
+      if (target.origin !== origin.origin) throw new Error("unexpected test upstream");
     } catch {
       writeJson(response, 400, { error: "invalid_proxy_target" });
       return;
@@ -3495,8 +3498,7 @@ async function startForwardProxy(): Promise<{
     delete headers["proxy-authorization"];
     delete headers["proxy-connection"];
     const upstream = requestHttp(
-      target,
-      { method: request.method, headers },
+      { ...destination, path: `${target.pathname}${target.search}`, method: request.method, headers },
       (upstreamResponse) => {
         response.writeHead(
           upstreamResponse.statusCode ?? 502,
@@ -3520,17 +3522,11 @@ async function startForwardProxy(): Promise<{
   });
   server.on("connect", (request, downstream, head) => {
     httpRequests += 1;
-    let target: URL;
-    try {
-      target = new URL(`http://${request.url ?? ""}`);
-    } catch {
+    if (request.url !== origin.host) {
       downstream.destroy();
       return;
     }
-    const upstream = createConnection({
-      host: target.hostname,
-      port: Number(target.port || 80),
-    });
+    const upstream = createConnection(destination);
     sockets.add(upstream);
     upstream.once("close", () => sockets.delete(upstream));
     const terminateTunnel = () => {
@@ -3550,14 +3546,12 @@ async function startForwardProxy(): Promise<{
     let target: URL;
     try {
       target = new URL(request.url ?? "");
+      if (target.origin !== origin.origin) throw new Error("unexpected test upstream");
     } catch {
       downstream.destroy();
       return;
     }
-    const upstream = createConnection({
-      host: target.hostname,
-      port: Number(target.port || 80),
-    });
+    const upstream = createConnection(destination);
     sockets.add(upstream);
     upstream.once("close", () => sockets.delete(upstream));
     const terminateTunnel = () => {

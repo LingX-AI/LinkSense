@@ -45,6 +45,31 @@ describe("controller and dynamic worker HTTP contracts", () => {
     await rm(root, { recursive: true, force: true });
   });
 
+  it("sends origin-form requests to the worker without following redirects", async () => {
+    const fetchWorker = vi.fn<typeof fetch>().mockResolvedValue(new Response("ok"));
+    vi.stubGlobal("fetch", fetchWorker);
+    const transport = new FetchWorkerTransport();
+    const endpoint = "http://127.0.0.1:8080";
+
+    const response = await transport.request(endpoint, "/health/state?detail=true", "GET", {});
+
+    expect(response.statusCode).toBe(200);
+    expect(fetchWorker).toHaveBeenCalledExactlyOnceWith(
+      new URL("/health/state?detail=true", endpoint),
+      expect.objectContaining({ redirect: "error" }),
+    );
+  });
+
+  it("requires an origin-form path before invoking the worker transport", async () => {
+    const fetchWorker = vi.fn<typeof fetch>().mockResolvedValue(new Response("ok"));
+    vi.stubGlobal("fetch", fetchWorker);
+
+    await expect(new FetchWorkerTransport().request(
+      "http://127.0.0.1:8080", "health/state", "GET", {},
+    )).rejects.toThrow("worker request path must stay on the worker origin");
+    expect(fetchWorker).not.toHaveBeenCalled();
+  });
+
   it.each([undefined, "01900000-0000-7000-8000-000000000006"])(
     "relays native image previews from the worker sink through the controller with service session %s",
     async (serviceSessionId) => {
