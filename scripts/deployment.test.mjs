@@ -1413,6 +1413,20 @@ test("migration startup uses the API credential key for default and explicit key
   }
 });
 
+test("source compose disables the managed browser in both API and Runner", async () => {
+  const { stdout } = await execFileAsync("docker", [
+    "compose", "--env-file", environmentExamplePath,
+    "-f", composePath, "config", "--format", "json",
+  ], {
+    maxBuffer: 4 * 1024 * 1024,
+    env: { ...process.env, LINKSENSE_MANAGED_BROWSER_ENABLED: "false" },
+  });
+  const { services } = JSON.parse(stdout);
+  for (const service of ["api", "runner"]) {
+    assert.equal(services[service].environment.LINKSENSE_MANAGED_BROWSER_ENABLED, "false", service);
+  }
+});
+
 test("development applications are independently managed and promptly report failed readiness", async () => {
   const { stdout } = await execFileAsync("docker", [
     "compose", "--env-file", environmentExamplePath,
