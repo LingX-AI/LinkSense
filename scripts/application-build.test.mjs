@@ -6,7 +6,7 @@ import { dirname, extname, join, resolve } from "node:path";
 import { test } from "node:test";
 import { applicationBuildId, applicationBuildInputs } from "./application-build.mjs";
 
-test("Web and API share a deterministic source identity that changes with either implementation or shared contracts", () => {
+test("Web and API share a deterministic source identity that changes with code and packaging inputs", () => {
   const root = mkdtempSync(join(tmpdir(), "linksense-build-"));
   try {
     for (const input of applicationBuildInputs) {
@@ -14,6 +14,8 @@ test("Web and API share a deterministic source identity that changes with either
       mkdirSync(dirname(join(root, file)), { recursive: true });
       writeFileSync(join(root, file), input);
     }
+    const pruneScript = "deploy/docker/prune-production-deploy.sh";
+    writeFileSync(join(root, pruneScript), "#!/bin/sh\n");
     const first = applicationBuildId(root);
     assert.match(first, /^[a-f0-9]{64}$/u);
     assert.equal(applicationBuildId(root), first);
@@ -21,10 +23,10 @@ test("Web and API share a deterministic source identity that changes with either
     writeFileSync(join(root, "apps/api/src/generated/prisma.ts"), "platform-specific code");
     assert.equal(applicationBuildId(root), first);
     let previous = first;
-    for (const input of ["apps/api/src/source.ts", "apps/api/browser-extension/source.ts", "apps/api/scripts/source.ts", "apps/web/src/source.ts", "packages/shared/src/source.ts", "pnpm-lock.yaml", "apps/api/tsconfig.json"]) {
+    for (const input of ["apps/api/src/source.ts", "apps/api/browser-extension/source.ts", "apps/api/scripts/source.ts", "apps/web/src/source.ts", "packages/shared/src/source.ts", "pnpm-lock.yaml", "apps/api/tsconfig.json", pruneScript]) {
       writeFileSync(join(root, input), "changed");
       const next = applicationBuildId(root);
-      assert.notEqual(next, previous);
+      assert.notEqual(next, previous, `${input} must change the shared build identity`);
       previous = next;
     }
     assert.equal(applicationBuildId(root, first), first);

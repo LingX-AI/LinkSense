@@ -1726,16 +1726,19 @@ test("Codex installation and its adapter share a repository pin with no deployme
   assert.match(workerIsolation, /await assertCodexRuntimeVersion\(\{ command: "codex", processIdentity: identity \}\)/u);
 });
 
-test("production worker reuse follows the committed Codex pin and ignores old environment versions", async () => {
+test("production worker reuse follows the committed Codex pin and packaging helper", async () => {
   const root = await mkdtemp(resolve(tmpdir(), "linksense-production-codex-pin-"));
   const pinPath = "apps/runner/src/codex/runtime-version.json";
+  const pruneScript = "deploy/docker/prune-production-deploy.sh";
   const source = await readFile(productionDeployPath, "utf8");
   const git = (...args) => execFileAsync("git", args, { cwd: root });
   try {
     await mkdir(resolve(root, "apps/runner/src/codex"), { recursive: true });
     await writeFile(resolve(root, pinPath), JSON.stringify({ version: "0.154.0" }));
+    await mkdir(resolve(root, "deploy/docker"), { recursive: true });
+    await writeFile(resolve(root, pruneScript), "#!/bin/sh\n");
     await git("init", "--quiet");
-    await git("add", pinPath);
+    await git("add", pinPath, pruneScript);
     const commit = () => git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false", "commit", "--quiet", "-m", "fixture");
     await commit();
     const previous = (await git("rev-parse", "HEAD")).stdout.trim();
@@ -1761,7 +1764,7 @@ worker_source_fingerprint
 worker_runtime_changed_paths "$2"
 worker_rebuild_changed_paths "$2"
 `);
-    const probe = async (revision, override) => (await execFileAsync("sh", [fixture, revision, previous], {
+    const probe = async (revision, override, base = previous) => (await execFileAsync("sh", [fixture, revision, base], {
       cwd: root,
       env: { ...process.env, CODEX_VERSION: override },
     })).stdout.trim().split("\n");
@@ -1772,6 +1775,14 @@ worker_rebuild_changed_paths "$2"
     const after = await probe(next, "999.0.0");
     assert.notEqual(after[0], before[0]);
     assert.deepEqual(after.slice(1), [pinPath, pinPath]);
+
+    await writeFile(resolve(root, pruneScript), "#!/bin/sh\n# Package layout changed.\n");
+    await git("add", pruneScript);
+    await commit();
+    const packagingRevision = (await git("rev-parse", "HEAD")).stdout.trim();
+    const afterPackaging = await probe(packagingRevision, "999.0.0", next);
+    assert.notEqual(afterPackaging[0], after[0]);
+    assert.deepEqual(afterPackaging.slice(1), [pruneScript, pruneScript]);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
