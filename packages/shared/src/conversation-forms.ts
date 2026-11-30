@@ -522,7 +522,10 @@ function matchesStringFormat(
 ): boolean {
   if (format === undefined) return true;
   if (format === "email") {
-    return /^[^\s@]+@[^\s@]+\.[^\s@]+$/u.test(value);
+    const at = value.indexOf("@");
+    const dot = value.indexOf(".", at + 2);
+    return at > 0 && dot !== -1 && dot < value.length - 1
+      && value.indexOf("@", at + 1) === -1 && !/\s/u.test(value);
   }
   if (format === "uri") {
     try {

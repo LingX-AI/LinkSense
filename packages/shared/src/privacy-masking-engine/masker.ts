@@ -59,7 +59,8 @@ const CACHE_MAX_ENTRIES = 512;
 const CACHE_MAX_CHARS = 8_000_000;
 
 const placeholderPattern = /\{\{([A-Z][A-Z0-9_]*)_([0-9a-f]{16,32})\}\}/gu;
-const jsonTokenPattern = /("(?:[^"\\]*(?:\\.[^"\\]*)*)")([ \t\r\n]*:[ \t\r\n]*)?|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|true|false|null/gu;
+const jsonWhitespace = /[ \t\r\n]/u;
+const jsonDelimiter = /[ \t\r\n,:{}\[\]]/u;
 const wordRunePattern = /(?:(?![\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}])[\p{L}\p{N}_])/u;
 const digitRunePattern = /\p{Nd}/u;
 
@@ -250,37 +251,63 @@ export class PrivacyMasker {
 
   private maskJson(text: string, deadline: number): CacheEntry {
     if (!text.trim()) return { text, hits: [] };
+    // Validate once, then scan tokens without changing whitespace or scalar spelling.
     JSON.parse(text);
 
     const hits: PrivacyMaskHit[] = [];
+    const chunks: string[] = [];
+    let lastEnd = 0;
     let property: { valueOffset: number; name: string } | undefined;
-    const masked = text.replace(
-      jsonTokenPattern,
-      (
-        token: string,
-        quoted: string | undefined,
-        separator: string | undefined,
-        offset: number,
-      ) => {
-        assertWithinScanBudget(deadline);
-        const decoded: unknown = quoted === undefined ? token : JSON.parse(quoted);
-        if (typeof decoded !== "string") throw new Error("Invalid JSON string");
-        const field = property?.valueOffset === offset ? property.name : undefined;
-        property = separator === undefined
-          ? undefined
-          : { name: decoded, valueOffset: offset + token.length };
-        const replaceable = quoted !== undefined && separator === undefined;
-        const result = this.maskPlainText(decoded, deadline, field);
-        for (const hit of result.hits) {
-          hits.push(!replaceable && hit.action === "mask" ? { ...hit, action: "block" } : hit);
+    for (let offset = 0; offset < text.length;) {
+      if (jsonDelimiter.test(text.charAt(offset))) {
+        offset += 1;
+        continue;
+      }
+      assertWithinScanBudget(deadline);
+      const start = offset;
+      const quoted = text[offset] === '"';
+      if (quoted) {
+        offset += 1;
+        while (offset < text.length && text[offset] !== '"') {
+          offset += text[offset] === "\\" ? 2 : 1;
         }
-        if (this.hasAdvancedRules && hits.length > MAX_ADVANCED_PRIVACY_MASKING_HITS) {
-          throw new Error("Advanced privacy masking match budget exceeded");
+        offset += 1;
+      } else {
+        while (offset < text.length && !jsonDelimiter.test(text.charAt(offset))) {
+          offset += 1;
         }
-        return replaceable && result.text !== decoded ? JSON.stringify(result.text) : token;
-      },
-    );
-    return { text: masked, hits };
+      }
+      const token = text.slice(start, offset);
+      const decoded: unknown = quoted ? JSON.parse(token) : token;
+      if (typeof decoded !== "string") throw new Error("Invalid JSON string");
+
+      const field = property?.valueOffset === start ? property.name : undefined;
+      property = undefined;
+      if (quoted) {
+        let next = offset;
+        while (jsonWhitespace.test(text.charAt(next))) next += 1;
+        if (text[next] === ":") {
+          next += 1;
+          while (jsonWhitespace.test(text.charAt(next))) next += 1;
+          property = { name: decoded, valueOffset: next };
+          offset = next;
+        }
+      }
+      const replaceable = quoted && property === undefined;
+      const result = this.maskPlainText(decoded, deadline, field);
+      for (const hit of result.hits) {
+        hits.push(!replaceable && hit.action === "mask" ? { ...hit, action: "block" } : hit);
+      }
+      if (this.hasAdvancedRules && hits.length > MAX_ADVANCED_PRIVACY_MASKING_HITS) {
+        throw new Error("Advanced privacy masking match budget exceeded");
+      }
+      if (replaceable && result.text !== decoded) {
+        chunks.push(text.slice(lastEnd, start), JSON.stringify(result.text));
+        lastEnd = offset;
+      }
+    }
+    chunks.push(text.slice(lastEnd));
+    return { text: chunks.join(""), hits };
   }
 
   private maskPlainText(text: string, deadline: number, field?: string): CacheEntry {

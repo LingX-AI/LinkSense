@@ -87,6 +87,19 @@ describe("advanced privacy masking", () => {
     expect(mask.restoreText(maskedArguments.text, "embedded-json")).toBe(argumentsJson);
   });
 
+  it("preserves JSON formatting and scalar spelling while masking quoted values", () => {
+    const mask = masker({ words: ["Nightjar", "12345"] });
+    const text = '{ "label" \t:\n ["say \\"hi\\"", "Nightjar"], "number": 12345, "n": -1.2e+03, "flag": true }';
+    const result = mask.maskText(text, "embedded-json");
+
+    expect(result.hits).toEqual([
+      expect.objectContaining({ kind: "TERM", action: "mask" }),
+      expect.objectContaining({ kind: "TERM", action: "block" }),
+    ]);
+    expect(result.text.replace(/\{\{TERM_[a-f0-9]+\}\}/u, "Nightjar")).toBe(text);
+    expect(mask.restoreText(result.text, "embedded-json")).toBe(text);
+  });
+
   it("masks business IDs by template or regex and attributes each hit to its rule", () => {
     const mask = masker({
       words: ["Nightjar"],
