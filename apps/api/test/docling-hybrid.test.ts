@@ -7,6 +7,7 @@ import {
   parseHybridChunkResponse,
 } from "../src/modules/knowledge-processing/docling-hybrid.js"
 import { DoclingServeClient } from "../src/modules/knowledge-processing/docling.js"
+import { buildKnowledgeParents } from "../src/modules/knowledge-processing/parent-builder.js"
 
 const hybridOptions = {
   tokenizer: "/models/tokenizers/Qwen3-Embedding-4B",
@@ -155,6 +156,73 @@ describe("Docling Hybrid chunk protocol", () => {
   })
 
   it.each([
+    {
+      scenario: "omitted metadata",
+      metadata: {},
+      titlePath: [],
+      pageNumbers: [],
+      headingMarkdown: "",
+    },
+    {
+      scenario: "null metadata",
+      metadata: { headings: null, captions: null, page_numbers: null },
+      titlePath: [],
+      pageNumbers: [],
+      headingMarkdown: "",
+    },
+    {
+      scenario: "empty metadata arrays",
+      metadata: { headings: [], captions: [], page_numbers: [] },
+      titlePath: [],
+      pageNumbers: [],
+      headingMarkdown: "",
+    },
+    {
+      scenario: "blank and Unicode-whitespace headings on a paginated document",
+      metadata: { headings: ["", "\u00a0\u3000", "Setup"], page_numbers: [1, 2] },
+      titlePath: ["Setup"],
+      pageNumbers: [1, 2],
+      headingMarkdown: "# Setup\n\n",
+    },
+  ])(
+    "retains searchable body and references with $scenario",
+    ({ metadata, titlePath, pageNumbers, headingMarkdown }) => {
+      const body = "Read **installation notes** before starting."
+      const result = parseHybridChunkResponse(
+        {
+          ...hybridResponseFixture(),
+          chunks: [
+            {
+              filename: "policy.json",
+              chunk_index: 0,
+              text: body,
+              raw_text: body,
+              num_tokens: 8,
+              doc_items: ["#/texts/3"],
+              ...metadata,
+            },
+          ],
+        },
+        hybridOptions,
+      )
+      const parents = buildKnowledgeParents(result.chunks, {
+        documentVersionId: "00000000-0000-4000-8000-000000000001",
+        maximumTokens: 100,
+      })
+
+      expect(parents).toHaveLength(1)
+      expect(parents[0]).toMatchObject({
+        titlePath,
+        pageNumbers,
+        parentText: headingMarkdown + body,
+        children: [
+          expect.objectContaining({ rawText: body, docItems: ["#/texts/3"] }),
+        ],
+      })
+    },
+  )
+
+  it.each([
     [
       "non-contiguous chunk indexes",
       (response: ReturnType<typeof hybridResponseFixture>) => {
@@ -171,6 +239,18 @@ describe("Docling Hybrid chunk protocol", () => {
       "unsorted page numbers",
       (response: ReturnType<typeof hybridResponseFixture>) => {
         response.chunks[0]!.page_numbers = [2, 1]
+      },
+    ],
+    [
+      "non-positive page numbers",
+      (response: ReturnType<typeof hybridResponseFixture>) => {
+        response.chunks[0]!.page_numbers = [0]
+      },
+    ],
+    [
+      "malformed doc-item references",
+      (response: ReturnType<typeof hybridResponseFixture>) => {
+        response.chunks[0]!.doc_items = ["text"]
       },
     ],
     [
