@@ -13,6 +13,7 @@ function deployFixture(t) {
   t.after(() => rmSync(directory, { recursive: true, force: true }))
   const modules = path.join(directory, "node_modules")
   const store = path.join(modules, ".pnpm")
+  mkdirSync(path.join(store, "node_modules"), { recursive: true })
   for (const entry of [
     "prisma@7.8.0",
     "@prisma+studio-core@0.27.3",
@@ -64,11 +65,70 @@ test("production deploys drop build-time Prisma peers and dead sources but keep 
   assert.equal(existsSync(path.join(directory, "package.json")), true)
 })
 
+test("pruning removes regular pnpm shims for deleted packages and preserves working shims", t => {
+  const { directory, modules, store } = deployFixture(t)
+  const writeShim = (binDirectory, name, target) => {
+    mkdirSync(binDirectory, { recursive: true })
+    const shim = path.join(binDirectory, name)
+    writeFileSync(shim, `#!/bin/sh
+basedir=$(dirname "$0")
+if [ -x "$basedir/node" ]; then
+  exec "$basedir/node"  "$basedir/${target}" "$@"
+else
+  exec node  "$basedir/${target}" "$@"
+fi
+`, { mode: 0o755 })
+    return shim
+  }
+
+  const rootBins = path.join(modules, ".bin")
+  const hoistedBins = path.join(store, "node_modules", ".bin")
+  const retainedBins = path.join(store, "@prisma+client@7.8.0", "node_modules", ".bin")
+  const pruned = [
+    writeShim(rootBins, "prisma", "../prisma/build/index.js"),
+    writeShim(rootBins, "tsc", "../typescript/bin/tsc"),
+    writeShim(hoistedBins, "pglite-server", "../@electric-sql/pglite-socket/dist/scripts/server.js"),
+    writeShim(retainedBins, "tsserver", "../../typescript@6.0.3/node_modules/typescript/bin/tsserver"),
+  ]
+  mkdirSync(path.join(store, "node_modules", "other-tool", "bin"), { recursive: true })
+  writeFileSync(path.join(store, "node_modules", "other-tool", "bin", "tsc"), 'console.log("working shim")\n')
+  const working = writeShim(hoistedBins, "tsc", "../other-tool/bin/tsc")
+
+  const result = spawnSync("/bin/sh", [script, directory], { encoding: "utf8" })
+  assert.equal(result.status, 0, result.stderr)
+  for (const shim of pruned) assert.equal(existsSync(shim), false, shim)
+  const preserved = spawnSync(working, [], { encoding: "utf8" })
+  assert.equal(preserved.status, 0, preserved.stderr)
+  assert.equal(preserved.stdout, "working shim\n")
+})
+
 test("production deploys reject a missing application tree", () => {
   const result = spawnSync("/bin/sh", [script, path.join(tmpdir(), "linksense-missing-deploy")], { encoding: "utf8" })
   assert.equal(result.status, 1)
   assert.match(result.stderr, /Missing node_modules/u)
 })
+
+for (const layout of ["flat", "hoisted"]) {
+  test(`production pruning rejects a ${layout} dependency layout before deleting files`, t => {
+    const directory = mkdtempSync(path.join(tmpdir(), "linksense-deploy-prune-"))
+    t.after(() => rmSync(directory, { recursive: true, force: true }))
+    const prisma = path.join(directory, "node_modules", "prisma")
+    const source = path.join(directory, "src")
+    mkdirSync(prisma, { recursive: true })
+    mkdirSync(source)
+    if (layout === "hoisted") {
+      const store = path.join(directory, "node_modules", ".pnpm")
+      mkdirSync(store)
+      writeFileSync(path.join(store, "lock.yaml"), "lockfileVersion: '9.0'\n")
+    }
+
+    const result = spawnSync("/bin/sh", [script, directory], { encoding: "utf8" })
+    assert.equal(existsSync(prisma), true)
+    assert.equal(existsSync(source), true, "source removal must start only after layout validation")
+    assert.equal(result.status, 1, result.stderr)
+    assert.match(result.stderr, /Expected an isolated pnpm deploy/u)
+  })
+}
 
 test("application Dockerfiles prune production deploys and the API baseline mounts uv", () => {
   const api = readFileSync(path.join(root, "deploy/docker/Dockerfile.api"), "utf8")

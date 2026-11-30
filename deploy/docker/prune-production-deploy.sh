@@ -12,6 +12,12 @@ deploy_root=$1
   printf 'Missing node_modules in %s\n' "$deploy_root" >&2
   exit 1
 }
+virtual_store=$deploy_root/node_modules/.pnpm
+# The isolated deploy has a hoisted symlink directory inside its virtual store.
+[ -d "$virtual_store/node_modules" ] || {
+  printf 'Expected an isolated pnpm deploy with %s/node_modules\n' "$virtual_store" >&2
+  exit 1
+}
 
 # The workspace root depends on Prisma for migration and seed tooling. pnpm's
 # legacy deploy copies those root dependencies into every application deploy,
@@ -27,12 +33,23 @@ for dev_package in \
   effect \
   typescript
 do
-  rm -rf "$deploy_root"/node_modules/.pnpm/"$dev_package"@*
+  rm -rf "$virtual_store"/"$dev_package"@*
 done
 
-# Drop links that pointed at the pruned packages, including dangling .bin
-# entries. Valid links are preserved.
+# Drop dangling symlinks and inspect pnpm's regular shell shims for pruned bins.
 find "$deploy_root/node_modules" -type l ! -exec test -e {} \; -delete
+find "$deploy_root/node_modules" -type f \( \
+  -path '*/.bin/prisma' -o -path '*/.bin/tsc' -o -path '*/.bin/tsserver' -o -path '*/.bin/pglite-server' \
+\) -exec sh -c '
+  for shim do
+    target=$(sed -n "s|^[[:space:]]*exec node[[:space:]]*\"[\$]basedir/\([^\"]*\)\" \"[\$]@\"$|\1|p" "$shim") || exit
+    case "${shim##*/}:$target" in
+      prisma:*/prisma/build/index.js|tsc:*/typescript/bin/tsc|tsserver:*/typescript/bin/tsserver|pglite-server:*/pglite-socket/dist/scripts/server.js)
+        if [ ! -e "${shim%/*}/$target" ]; then rm -f "$shim" || exit; fi
+        ;;
+    esac
+  done
+' sh {} +
 
 # Production runs dist; deployed sources and test suites are dead weight.
 rm -rf \
@@ -44,7 +61,7 @@ rm -rf \
   "$deploy_root/eslint.config.js" \
   "$deploy_root/eslint.config.mjs"
 
-if find "$deploy_root/node_modules/.pnpm" -maxdepth 1 -name 'prisma@*' -print -quit | grep -q .; then
+if find "$virtual_store" -maxdepth 1 -name 'prisma@*' -print -quit | grep -q .; then
   printf 'The Prisma CLI remained in the production deploy\n' >&2
   exit 1
 fi
