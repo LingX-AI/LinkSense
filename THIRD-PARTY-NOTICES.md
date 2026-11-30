@@ -47,7 +47,8 @@ unchanged. The reproducible build inputs are in `deploy/runtime/tooling-security
 Their Dockerfiles are in `deploy/hardened/`: system packages receive vendor
 security updates, PostgreSQL's gosu 1.19 is rebuilt with Go 1.27.1, Elasticsearch
 8.19.22 receives checksum-pinned Jackson 2.21.7 and jsoup 1.23.2 bytecode, and
-Docling Serve keeps the RQ backend without the unused optional Ray engine.
+Docling Serve uses the RQ backend and includes the table-chunking fix from
+[Docling Core 2.103.0](https://github.com/docling-project/docling-core/releases/tag/v2.103.0).
 Original component licenses and notices remain in the images. The modified
 Elasticsearch binaries retain ELv2 terms. No application data or database
 migration is altered by these packaging changes.

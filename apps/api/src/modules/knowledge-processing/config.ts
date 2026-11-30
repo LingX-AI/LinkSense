@@ -4,7 +4,7 @@ import type { FullAppConfig } from "../../config.js"
 
 export const doclingRuntimeVersions = {
   serve: "1.36.0",
-  core: "2.99.0",
+  core: "2.103.0",
   jobkit: "3.8.1",
   documentSchema: "1.10.0",
 } as const

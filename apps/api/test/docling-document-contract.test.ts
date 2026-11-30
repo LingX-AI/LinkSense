@@ -17,7 +17,7 @@ describe("pinned DoclingDocument contract", () => {
   it("keeps the vendored official schema byte-stable at runtime", () => {
     expect(DOCLING_CORE_CONTRACT_TAG).toBe(`v${doclingRuntimeVersions.core}`)
     expect(DOCLING_CORE_CONTRACT_COMMIT).toBe(
-      "4298364897b7914b3ae66862fc1aa2cd955f54fe",
+      "a1a81965908133e97101801416aa576bc4a26c0b",
     )
     expect(
       createHash("sha256")
