@@ -103,9 +103,8 @@ function isIdKey(key: string): boolean {
 }
 
 /**
- * Returns a copy of the request with free text replaced by placeholders.
- * Ids, tool names, schemas and sealed values stay as they are so Codex and
- * the provider keep matching them.
+ * Replaces free text in the request and returns the masking hits.
+ * IDs, tool names, schemas and sealed values retain their protocol meaning.
  */
 export function maskResponsesRequest(
   body: JsonObject,
@@ -118,6 +117,7 @@ export function maskResponsesRequest(
     value: string,
     context: MaskContext,
     location: PrivacyMaskingLocation,
+    historyDeadline?: number,
   ) => {
     if (/^data:[^,]*;base64,[A-Za-z0-9+/]*={0,2}$/u.test(value)) {
       return value;
@@ -128,11 +128,18 @@ export function maskResponsesRequest(
         throw new Error("Advanced privacy masking request budget exceeded");
       }
     }
-    const result = masker.maskText(value, context);
+    const result = historyDeadline === undefined
+      ? masker.maskText(value, context)
+      : masker.maskHistoryText(value, historyDeadline);
     if (masker.hasAdvancedRules &&
       (hits.length + result.hits.length > MAX_ADVANCED_PRIVACY_MASKING_HITS ||
         performance.now() > deadline)) {
       throw new Error("Advanced privacy masking request budget exceeded");
+    }
+    if (historyDeadline !== undefined &&
+      (hits.length + result.hits.length > MAX_ADVANCED_PRIVACY_MASKING_HITS ||
+        performance.now() > historyDeadline)) {
+      throw new Error("Privacy masking history budget exceeded");
     }
     hits.push(...result.hits.map((hit) => ({ ...hit, location })));
     return result.text;
@@ -141,14 +148,15 @@ export function maskResponsesRequest(
     value: unknown,
     key: string,
     location: PrivacyMaskingLocation,
+    historyDeadline?: number,
   ): unknown => {
     if (typeof value === "string") {
       if (keptKeys.has(key) || isIdKey(key)) return value;
-      return mask(value, "plain", location);
+      return mask(value, "plain", location, historyDeadline);
     }
     if (Array.isArray(value)) {
       return value.map((item) =>
-        walk(item, key, itemLocation(item, location)),
+        walk(item, key, itemLocation(item, location), historyDeadline),
       );
     }
     if (value === null || typeof value !== "object") return value;
@@ -171,19 +179,36 @@ export function maskResponsesRequest(
         const childLocation = object.type === "additional_tools" && childKey === "content"
           ? "instructions"
           : location;
-        return [childKey, walk(childValue, childKey, childLocation)];
+        return [childKey, walk(childValue, childKey, childLocation, historyDeadline)];
       }),
     );
   };
 
   for (const [key, value] of Object.entries(body)) {
-    body[key] = walk(
-      value,
-      key,
-      topLevelLocation(key),
+    const location = topLevelLocation(key);
+    if (key === "input" && Array.isArray(value)) {
+      body.input = value.map((item: unknown) => isAssistantMessage(item)
+        ? item
+        : walk(item, key, itemLocation(item, location)));
+    } else {
+      body[key] = walk(value, key, location);
+    }
+  }
+  // Seed the registry from the request before processing restored assistant
+  // text, including after a new lease resumes with the original inputs.
+  if (Array.isArray(body.input)) {
+    const historyDeadline = performance.now() + 500;
+    body.input = body.input.map((item: unknown) =>
+      isAssistantMessage(item) ? walk(item, "input", "prompt", historyDeadline) : item,
     );
   }
   return hits;
+}
+
+function isAssistantMessage(value: unknown): boolean {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+  const { type, role } = value as JsonObject;
+  return role === "assistant" && (type === "message" || type === undefined);
 }
 
 function topLevelLocation(key: string): PrivacyMaskingLocation {

@@ -165,6 +165,20 @@ describe("PrivacyMasker", () => {
     expect(exact.maskText("nightjar Nightjar").text).not.toContain("Nightjar");
   });
 
+  it("keeps whole-word and case restrictions for custom words in assistant history", () => {
+    const mask = masker({ words: ["TestTerm"], words_any_case: false });
+    const body = {
+      input: [
+        { role: "user", content: "TestTerm" },
+        { role: "assistant", content: "PrefixTestTerm testterm TestTerm" },
+      ],
+    };
+
+    maskResponsesRequest(body, mask);
+
+    expect(body.input[1]?.content).toMatch(/^PrefixTestTerm testterm \{\{TERM_[0-9a-f]{16}\}\}$/u);
+  });
+
   it("tries the shorter whole word if a longer candidate ends inside a word", () => {
     const mask = masker({ secrets: false, words: ["Nightjar", "Nightjar deployment"] });
     const text = "Nightjar deployments; Nightjar deployment";

@@ -14,7 +14,10 @@ import type {
   RunnerMemoryUsageCapture,
   RunnerPrivacyMaskingCapture,
 } from "@linksense/shared";
-import { MAX_ADVANCED_PRIVACY_MASKING_TEXT_LENGTH } from "@linksense/shared";
+import {
+  MAX_ADVANCED_PRIVACY_MASKING_HITS,
+  MAX_ADVANCED_PRIVACY_MASKING_TEXT_LENGTH,
+} from "@linksense/shared";
 
 import { ModelGateway } from "../src/model-gateway/model-gateway.js";
 import { parseSseStream } from "../src/model-gateway/sse.js";
@@ -237,6 +240,114 @@ describe("ModelGateway privacy masking", () => {
     const tools = upstreamBody?.tools as Array<JsonObject>;
     expect(String(tools[0]?.description)).not.toContain(secret);
     expect(JSON.stringify(upstreamBody?.metadata)).not.toContain(secret);
+  });
+
+  it.each([
+    "native_responses",
+    "responses_tool_compat",
+    "chat_completions_bridge",
+  ] as const)("remasks restored assistant history before sending it through %s", async (protocolMode) => {
+    const password = "FixturePassword-17!";
+    const cardNumber = "4111111111111111";
+    const userMessage = (text: string) => ({
+      type: "message",
+      role: "user",
+      content: [{ type: "input_text", text }],
+    });
+    const original = userMessage(`password=${password}\nbank card number: ${cardNumber}`);
+    const fetchUpstream = vi.fn<typeof fetch>(async (_url, init) => {
+      const outbound = String(init?.body);
+      const passwordTag = outbound.match(/\{\{SECRET_[0-9a-f]{16}\}\}/u)?.[0];
+      const cardTag = outbound.match(/\{\{BANK_CARD_[0-9a-f]{16}\}\}/u)?.[0];
+      const text = passwordTag && cardTag ? `Echo: ${passwordTag} / ${cardTag}` : "ok";
+      if (protocolMode === "chat_completions_bridge") {
+        return Response.json({
+          id: "chat-history", choices: [{ message: { role: "assistant", content: text } }],
+        });
+      }
+      return Response.json({
+        id: "resp-history", object: "response", status: "completed",
+        output: [{
+          type: "message", role: "assistant", content: [{ type: "output_text", text }],
+        }],
+      });
+    });
+    const gateway = await startGateway({ fetch: fetchUpstream });
+    const issueLease = () => gateway.issueLease({
+      ...leaseMetering,
+      conversationId: "restored-assistant-history",
+      revision: 1,
+      upstreamBaseUrl: "https://provider.example.test/v1",
+      apiKey: "provider-key",
+      protocolMode,
+      model: "model-a",
+      privacyMasking: { ...masking, personal_rules: { BANK_CARD: "mask" } },
+    });
+    const lease = issueLease();
+
+    const first = await requestGateway(gateway, lease.token, { model: "model-a", input: [original] });
+    expect(first.status).toBe(200);
+    const payload: unknown = await first.json();
+    const restoredReply = {
+      output: [{ role: "assistant", content: [{ text: `Echo: ${password} / ${cardNumber}` }] }],
+    };
+    expect(payload).toMatchObject(restoredReply);
+    if (!isObject(payload) || !Array.isArray(payload.output)) {
+      throw new Error("missing assistant output");
+    }
+    const firstOutbound = String(fetchUpstream.mock.calls[0]?.[1]?.body);
+    expect(firstOutbound).not.toContain(password);
+    expect(firstOutbound).not.toContain(cardNumber);
+
+    const second = await requestGateway(gateway, lease.token, {
+      model: "model-a", input: [...payload.output, userMessage("Continue.")],
+    });
+    expect(second.status).toBe(200);
+    expect(await second.json()).toMatchObject(restoredReply);
+    expect(fetchUpstream).toHaveBeenCalledTimes(2);
+
+    lease.release();
+    const resumed = issueLease();
+    const replay = await requestGateway(gateway, resumed.token, {
+      model: "model-a", input: [...payload.output, original],
+    });
+    expect(replay.status).toBe(200);
+    expect(await replay.json()).toMatchObject(restoredReply);
+    expect(fetchUpstream).toHaveBeenCalledTimes(3);
+
+    for (const [, request] of fetchUpstream.mock.calls.slice(1)) {
+      const outbound = String(request?.body);
+      expect(outbound.includes(password)).toBe(false);
+      expect(outbound.includes(cardNumber)).toBe(false);
+      expect(outbound).toMatch(/Echo: \{\{SECRET_[0-9a-f]{16}\}\} \/ \{\{BANK_CARD_[0-9a-f]{16}\}\}/u);
+    }
+  });
+
+  it("blocks sending assistant history when matching previously masked secrets exceeds the budget", async () => {
+    const password = "FixturePassword-17!";
+    const fetchUpstream = vi.fn<typeof fetch>();
+    const gateway = await startGateway({ fetch: fetchUpstream });
+    const lease = gateway.issueLease({
+      ...leaseMetering,
+      conversationId: "history-masking-budget",
+      revision: 1,
+      upstreamBaseUrl: "https://provider.example.test/v1",
+      apiKey: "provider-key",
+      protocolMode: "native_responses",
+      model: "model-a",
+      privacyMasking: masking,
+    });
+
+    const response = await requestGateway(gateway, lease.token, {
+      model: "model-a",
+      input: [
+        { role: "assistant", content: `${password}\n`.repeat(MAX_ADVANCED_PRIVACY_MASKING_HITS + 1) },
+        { role: "user", content: `password=${password}` },
+      ],
+    });
+    expect(response.status).toBe(503);
+    expect(await response.json()).toMatchObject({ error: { code: "privacy_masking_unavailable" } });
+    expect(fetchUpstream).not.toHaveBeenCalled();
   });
 
   it("tells the model placeholders are put back before anything runs", async () => {

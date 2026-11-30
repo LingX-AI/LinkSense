@@ -43,6 +43,11 @@ type CacheEntry = {
   hits: PrivacyMaskHit[];
 };
 
+type RegisteredValue = {
+  kind: PrivacyMaskingKind;
+  value: string;
+};
+
 type AdvancedDetector = (
   text: string,
   add: (span: Span) => void,
@@ -54,10 +59,12 @@ const HASH_LENGTH = 16;
 const MAX_HASH_LENGTH = 32;
 const MAX_VALUES = 200_000;
 const MAX_ADVANCED_VALUE_CHARS = 8_000_000;
-const MAX_ADVANCED_SCAN_MS = 250;
+const MAX_SCAN_MS = 250;
 const CACHE_MAX_ENTRIES = 512;
 const CACHE_MAX_CHARS = 8_000_000;
 
+// These detectors can depend on a label that is absent from a later echo.
+const contextualKinds = new Set<PrivacyMaskingKind>(["PASSWORD", "SECRET", "BANK_CARD"]);
 const placeholderPattern = /\{\{([A-Z][A-Z0-9_]*)_([0-9a-f]{16,32})\}\}/gu;
 const jsonWhitespace = /[ \t\r\n]/u;
 const jsonDelimiter = /[ \t\r\n,:{}\[\]]/u;
@@ -102,7 +109,7 @@ function hasMarker(text: string, markers: readonly string[]): boolean {
 
 function assertWithinScanBudget(deadline: number): void {
   if (deadline !== Infinity && performance.now() > deadline) {
-    throw new Error("Advanced privacy masking scan budget exceeded");
+    throw new Error("Privacy masking scan budget exceeded");
   }
 }
 
@@ -159,7 +166,7 @@ function collectRuleSpans(
 }
 
 export class PrivacyMasker {
-  private readonly values = new Map<string, string>();
+  private readonly values = new Map<string, RegisteredValue>();
   private valueChars = 0;
   private readonly cache = new Map<string, CacheEntry>();
   private cacheChars = 0;
@@ -233,20 +240,67 @@ export class PrivacyMasker {
     context: MaskContext = "plain",
   ): { text: string; hits: PrivacyMaskHit[] } {
     if (text.length === 0) return { text, hits: [] };
-    if (this.hasAdvancedRules && text.length > MAX_ADVANCED_PRIVACY_MASKING_TEXT_LENGTH) {
-      throw new Error("Advanced privacy masking text budget exceeded");
-    }
+    this.assertTextBudget(text);
     const cacheKey = `${context}\u0000${text}`;
     const cached = this.cache.get(cacheKey);
     if (cached) return cached;
 
-    const deadline = this.hasAdvancedRules ? performance.now() + MAX_ADVANCED_SCAN_MS : Infinity;
+    const deadline = this.hasAdvancedRules ? performance.now() + MAX_SCAN_MS : Infinity;
     const result = context === "embedded-json"
       ? this.maskJson(text, deadline)
       : this.maskPlainText(text, deadline);
     assertWithinScanBudget(deadline);
     this.remember(cacheKey, result);
     return result;
+  }
+
+  /** Assistant replies can echo a restored value without its original label. */
+  maskHistoryText(text: string, requestDeadline: number): CacheEntry {
+    if (text.length === 0 || this.values.size === 0) return this.maskText(text);
+    this.assertTextBudget(text);
+    const deadline = Math.min(requestDeadline, performance.now() + MAX_SCAN_MS);
+    const known = this.findKnownSpans(text, deadline);
+    if (known.length === 0) return this.maskText(text);
+    const result = this.maskPlainText(text, deadline, undefined, known);
+    assertWithinScanBudget(deadline);
+    return result;
+  }
+
+  private assertTextBudget(text: string): void {
+    if (this.hasAdvancedRules && text.length > MAX_ADVANCED_PRIVACY_MASKING_TEXT_LENGTH) {
+      throw new Error("Advanced privacy masking text budget exceeded");
+    }
+  }
+
+  private findKnownSpans(text: string, deadline: number): Span[] {
+    const spans: Span[] = [];
+    let offset = 0;
+    const collect = (end: number) => {
+      if (end <= offset) return;
+      const segment = text.slice(offset, end);
+      for (const { kind, value } of this.values.values()) {
+        assertWithinScanBudget(deadline);
+        if (!contextualKinds.has(kind)) continue;
+        for (
+          let index = segment.indexOf(value);
+          index !== -1;
+          index = segment.indexOf(value, index + 1)
+        ) {
+          if (spans.length >= MAX_ADVANCED_PRIVACY_MASKING_HITS) {
+            throw new Error("Privacy masking history match budget exceeded");
+          }
+          const start = offset + index;
+          spans.push({ start, end: start + value.length, kind, value, action: "mask" });
+        }
+      }
+    };
+    for (const match of text.matchAll(placeholderPattern)) {
+      assertWithinScanBudget(deadline);
+      collect(match.index);
+      offset = match.index + match[0].length;
+    }
+    collect(text.length);
+    return spans;
   }
 
   private maskJson(text: string, deadline: number): CacheEntry {
@@ -310,7 +364,12 @@ export class PrivacyMasker {
     return { text: chunks.join(""), hits };
   }
 
-  private maskPlainText(text: string, deadline: number, field?: string): CacheEntry {
+  private maskPlainText(
+    text: string,
+    deadline: number,
+    field?: string,
+    known: Span[] = [],
+  ): CacheEntry {
     const spans: Span[] = [];
     if (this.config.secrets) {
       const lower = text.toLowerCase();
@@ -343,7 +402,9 @@ export class PrivacyMasker {
       }
     }
 
-    if (spans.length > legacySpanCount) return this.maskAdvancedSpans(text, spans);
+    if (known.length > 0 || spans.length > legacySpanCount) {
+      return this.maskAdvancedSpans(text, spans.concat(known));
+    }
 
     const hits: PrivacyMaskHit[] = [];
     const chunks: string[] = [];
@@ -361,7 +422,9 @@ export class PrivacyMasker {
         });
         continue;
       }
-      const placeholder = this.placeholder(span.kind, raw);
+      const placeholder = action === "mask"
+        ? this.placeholder(span.kind, raw)
+        : this.tag(span.kind, raw, HASH_LENGTH);
       chunks.push(text.slice(lastEnd, span.start), placeholder);
       lastEnd = span.end;
       hits.push({
@@ -423,7 +486,7 @@ export class PrivacyMasker {
   ): string {
     if (text.length === 0 || !text.includes("{{")) return text;
     return text.replace(placeholderPattern, (placeholder) => {
-      const value = this.values.get(placeholder);
+      const value = this.values.get(placeholder)?.value;
       if (value === undefined) return placeholder;
       return context === "embedded-json"
         ? escapeJsonString(value)
@@ -454,16 +517,16 @@ export class PrivacyMasker {
     while (
       length < MAX_HASH_LENGTH &&
       this.values.get(placeholder) !== undefined &&
-      this.values.get(placeholder) !== value
+      this.values.get(placeholder)?.value !== value
     ) {
       length += 8;
       placeholder = this.tag(kind, value, length);
     }
     const existing = this.values.get(placeholder);
-    if (existing === value) {
+    if (existing?.value === value) {
       // Keep recently used values away from eviction.
       this.values.delete(placeholder);
-      this.values.set(placeholder, value);
+      this.values.set(placeholder, existing);
       return placeholder;
     }
     let remove = this.values.size >= MAX_VALUES ? Math.floor(this.values.size / 10) : 0;
@@ -471,11 +534,11 @@ export class PrivacyMasker {
       const exceedsChars = this.hasAdvancedRules && this.valueChars + value.length > MAX_ADVANCED_VALUE_CHARS;
       if (remove <= 0 && !exceedsChars) break;
       this.values.delete(key);
-      this.valueChars -= cachedValue.length;
+      this.valueChars -= cachedValue.value.length;
       remove--;
     }
-    this.valueChars += value.length - (this.values.get(placeholder)?.length ?? 0);
-    this.values.set(placeholder, value);
+    this.valueChars += value.length - (this.values.get(placeholder)?.value.length ?? 0);
+    this.values.set(placeholder, { kind, value });
     return placeholder;
   }
 
