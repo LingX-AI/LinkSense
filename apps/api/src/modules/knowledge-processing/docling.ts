@@ -261,6 +261,7 @@ export class DoclingServeClient {
     options: {
       tokenizer: string
       maxTokens: number
+      document?: Pick<DoclingHybridChunkInput, "filename" | "json">
     },
     signal?: AbortSignal,
   ): Promise<void> {
@@ -270,12 +271,12 @@ export class DoclingServeClient {
       mergePeers: false,
       includeRawText: true,
     }
+    const document = options.document ?? {
+      filename: hybridHealthFilename,
+      json: hybridHealthDocument(),
+    }
     const submitted = await this.submitHybridChunk(
-      {
-        filename: hybridHealthFilename,
-        json: hybridHealthDocument(),
-        options: requestOptions,
-      },
+      { ...document, options: requestOptions },
       signal,
     )
     await this.waitForSuccess({
