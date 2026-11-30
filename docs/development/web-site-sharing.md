@@ -51,7 +51,7 @@
 - 对话中的站点卡片显示当前发布状态，并提供打开、复制和管理入口。源 HTML 仍可从任务产物预览或下载。刷新对话会根据已有发布记录恢复卡片，无需重新发布。
 - 用户可在创建时选择发布后打开，或在对话里明确要求打开。Browser Use 扩展 0.4.6 支持在独立窗口打开当前用户拥有的已发布站点；扩展必须已配对且允许打开新页面。这个动作不会把新窗口交给助手控制。
 - 静态站点的 `/web/{slug}` 仍是同域沙箱 iframe，网页不能使用 localStorage、IndexedDB、Cookie、Service Worker 或浏览器通知。需要独立访客账号、持久化数据或接口时使用下节的自部署动态后端；页面关闭后仍须执行的提醒应按现有定时通知工作流另行处理。
-- 站点口令解锁后签发有效期 30 天的 HttpOnly Cookie；输错后重试会回到原入口并保留查询参数。沙箱页面使用绑定站点和发布版本的 15 分钟资源凭据加载相对路径下的 JS、CSS 等资源，不依赖 iframe Cookie；过期后刷新入口获取新凭据。更换口令后旧 Cookie 和资源凭据失效。HTTP 仍为明文，正式访问应使用 HTTPS。
+- 站点口令解锁后签发有效期 30 天的 HttpOnly Cookie。升级前已签发的口令 Cookie 需要重新解锁一次。输错后可在当前页面重试，解锁后回到原入口并保留查询参数。沙箱页面使用绑定站点和发布版本的 15 分钟资源凭据加载相对路径下的 JS、CSS 等资源，不依赖 iframe Cookie；过期后刷新入口获取新凭据。更换口令后旧 Cookie 和资源凭据失效。HTTP 仍为明文，正式访问应使用 HTTPS。
 - 更新 API 前应先在各层反代为 `/web/_protected/` 禁止记录完整请求地址，包括访问和错误日志；仓库附带的 Nginx 配置已处理此路径。不要对受保护的资源启用记录完整 URL 的诊断追踪。
 
 ## 自部署动态应用
@@ -74,6 +74,8 @@
 可信外壳不允许被嵌入，只允许加载当前应用的发布版本。生成页面始终受 iframe 和资源响应 CSP sandbox 双重限制，不授予 `allow-same-origin`。MessageChannel 绑定具体 iframe，文档导航时关闭旧通道；消息不能选择应用、访客、Project、外部 URL 或管理请求头。RPC 必须来自主站精确 Origin，携带与当前应用、站点及 HttpOnly 访客 Cookie 绑定的加密能力；`Origin: null`、其他访客或其他应用的能力均拒绝。上游错误映射为现有稳定错误码，原生会话/OAuth secret 不返回生成页面。Redis 会话使用原子比较写入，避免并发登录或退出覆盖新会话。
 
 浏览器访客标识与能力最长 30 天；Appwrite 会话仍受自身过期与撤销规则约束。Redis 会话丢失需要访客重新登录，Appwrite 账号、表与文件不受影响。主站 HTTPS 使用 Secure、HttpOnly、SameSite=Lax 和 `__Host-` Cookie；主站使用 HTTP 时仍是明文传输，沙箱不能补足 TLS。平台管理员会话与访客会话分开。
+
+沙箱 RPC 和上传在查询站点前按来源 IP 共用每分钟 1,800 次的 Redis 配额，IPv6 按 `/64` 聚合。授权后的每后端、每 IP 每分钟 180 次配额继续生效。主站和历史独立域的口令解锁共享每 IP 每分钟 5 次、每保护站点每分钟 30 次的配额。超限返回 `429`，限流存储不可用时返回 `503`。入口按网关确认的来源计数。若网关前还有一层代理，经过该代理的访客默认共享入口配额，生产 Git 部署可配置[受信代理地址](../../deploy/production/README.md#公开站点的访客-ip)来区分访客。
 
 沙箱不提供原生 localStorage、IndexedDB、Service Worker、Realtime、OAuth/SMS 或 SSR；持久化业务数据放入 Appwrite。上传经过受控网关，单文件至多 20 MiB，并受 bucket 更低限制约束；下载以 Blob 返回 iframe，不返回带凭据的直连地址。HTML 产物预览没有可信外壳，SDK 不就绪时应展示明确的本地化预览/错误状态，不能声称已验证后端。
 
@@ -154,7 +156,7 @@ LINKSENSE_TEST_APPWRITE_CREDENTIALS_FILE=/path/to/private/test-operator.json \
 
 `/web/{slug}` 是平台生成的简单展示外壳。网页实际位于沙箱 iframe 内，允许脚本但不授予 `allow-same-origin`。所有资源响应同时设置 CSP sandbox，直接打开 HTML 或 SVG 地址也不获得主应用同源权限。模块、字体和数据资源使用无凭据的匿名 CORS。
 
-公开入口、发布版本资源及错误页允许被 iframe 嵌入，不下发 `X-Frame-Options` 或 CSP `frame-ancestors` 限制。公开路由在全局响应头处理之后移除继承的 `X-Frame-Options`；管理接口仍使用主应用的响应头。已有发布版本直接生效，无需重新发布，也不涉及存储结构或数据库迁移。
+静态站点的 `/web/{slug}`、`/app/s/{id|slug}` 入口、发布版本资源及口令页允许被 iframe 嵌入。HTTPS 主站的口令 Cookie 按嵌入它的顶层站点隔离，各顶层站点的解锁状态独立。动态应用外壳和管理接口仍受各自的嵌入限制。已有发布版本直接生效，无需重新发布。
 
 网页不能读取平台 Cookie/localStorage、父页面或注册 Service Worker。此功能托管静态网页与浏览器交互，不运行服务端程序，不代理平台登录态或提供跨站表单提交权限。依赖持久化同源存储、服务端接口或单页路由服务器回退的应用需要另外适配。
 

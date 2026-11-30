@@ -15,6 +15,7 @@ import {
   prewarmReservationValue,
   type ConversationPrewarmReservation,
 } from "../modules/conversations/prewarm.js"
+import { incrementPublicSiteRate, type PublicSiteRateCounter } from "../modules/web-sites/admission.js"
 
 const LOGIN_PRECHECK_SCRIPT = `
 local ip_ttl = redis.call('TTL', KEYS[1])
@@ -1471,13 +1472,13 @@ export class LinkSenseRedis {
     }
   }
 
-  async takeWebSiteUnlockAttempt(siteId: string, ip: string): Promise<boolean> {
+  incrementWebSiteUnlockIp(ip: string): Promise<PublicSiteRateCounter> {
     const ipDigest = hmacSha256(this.config.loginRateLimitHmacSecret, "site-unlock:ip:", this.normalizeIp(ip))
+    return incrementPublicSiteRate(this.client, `linksense:v1:site-unlock:ip:${ipDigest}`)
+  }
+
+  async takeWebSiteUnlockSite(siteId: string): Promise<boolean> {
     try {
-      const accepted = await this.client.eval(
-        TAKE_FIXED_WINDOW_REQUEST_SCRIPT, 1, `linksense:v1:site-unlock:ip:${ipDigest}`, 5, 60,
-      )
-      if (accepted !== 1) return false
       return await this.client.eval(
         TAKE_FIXED_WINDOW_REQUEST_SCRIPT, 1, `linksense:v1:site-unlock:site:${siteId}`, 30, 60,
       ) === 1

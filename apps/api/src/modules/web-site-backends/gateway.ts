@@ -1,8 +1,10 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import rateLimit from "@fastify/rate-limit";
 import { z } from "zod";
 import { webBundlePathSchema } from "@linksense/shared";
 import { AppError } from "../../lib/errors.js";
-import { hasSiteAccess, safeAccessNext, sendPasscodePage, siteUnlockBodyLimit, unlockSite, type SiteUnlockLimiter } from "../web-sites/access.js";
+import { hasSiteAccess, safeAccessNext, sendPasscodePage, siteUnlockBodyLimit, unlockSite } from "../web-sites/access.js";
+import { publicSiteClientIp, publicSiteRateLimitOptions, siteUnlockIpLimit, type SiteUnlockLimits } from "../web-sites/admission.js";
 import type { WebSiteService } from "../web-sites/service.js";
 import { resourceContentType } from "../web-sites/resources.js";
 import type { WebSiteBackendService } from "./service.js";
@@ -42,31 +44,46 @@ export function publicFunctionExecution(value: unknown, url: URL): string {
 
 /** Route application hosts before platform authentication, parsing or CORS. */
 export function registerWebSiteBackendGateway(app: FastifyInstance, backends: WebSiteBackendService, sites: WebSiteService,
-  options: { accessSecret: string; takeUnlockAttempt: SiteUnlockLimiter; analyticsOrigin?: string }): void {
-  app.addHook("onRequest", async (request, reply) => {
-    const host = request.headers.host ?? "";
-    if (!backends.isAppHost(host)) return;
+  options: { accessSecret: string; unlockLimits: SiteUnlockLimits; analyticsOrigin?: string }): void {
+  const resolve = async (host: string) => {
     const label = backends.matchHost(host);
     if (!label) throw new AppError("WEB_SITE_NOT_FOUND");
     const resolved = await backends.store.byHostLabel(label);
     if (!resolved) throw new AppError("WEB_SITE_NOT_FOUND");
     const id = resolved.id;
-    const rawUrl = request.raw.url ?? "/";
-    const routedUrl = rawUrl.startsWith(`${gatewayPrefix}/`) ? rawUrl.slice(gatewayPrefix.length) : rawUrl;
     const binding = await backends.store.publicBinding(id);
     if (binding.backend.runtimeMode === "sandbox") throw new AppError("WEB_SITE_NOT_FOUND");
     const origin = await backends.originFor(id);
     if (backends.matchHost(new URL(origin).host) !== label) throw new AppError("WEB_SITE_NOT_FOUND");
+    return { id, binding, origin };
+  };
+  app.register(async unlocks => {
+    await unlocks.register(rateLimit, publicSiteRateLimitOptions(options.unlockLimits.incrementIp, siteUnlockIpLimit,
+      request => backends.isAppHost(request.headers.host ?? "")));
+    unlocks.addHook("onRequest", unlocks.rateLimit());
+    for (const path of [unlockPath, gatewayPrefix + unlockPath]) unlocks.post(path, {
+      config: { cors: false, legacySiteUnlock: true },
+      onRequest: async (request, reply) => {
+        const { binding, origin } = await resolve(request.headers.host ?? "");
+        const accessOptions = { secret: options.accessSecret, secure: new URL(origin).protocol === "https:", isolatedOrigin: origin };
+        if (request.headers.origin !== undefined && request.headers.origin !== origin && request.headers.origin !== "null") throw new AppError("FORBIDDEN");
+        if (!/^application\/x-www-form-urlencoded(?:\s*;|$)/iu.test(request.headers["content-type"] ?? "")) throw new AppError("VALIDATION_ERROR");
+        const form = (await readRequest(request, siteUnlockBodyLimit)).toString("utf8");
+        return unlockSite(request, reply, form, { id: binding.siteId, passcodeHash: binding.passcodeHash },
+          accessOptions, options.unlockLimits.takeSite, unlockPath, "/");
+      },
+    }, async () => { throw new AppError("WEB_SITE_NOT_FOUND"); });
+  });
+  app.addHook("onRequest", async (request, reply) => {
+    const host = request.headers.host ?? "";
+    if (request.routeOptions.config.publicAppGateway || request.routeOptions.config.legacySiteUnlock || !backends.isAppHost(host)) return;
+    const rawUrl = request.raw.url ?? "/";
+    const routedUrl = rawUrl.startsWith(`${gatewayPrefix}/`) ? rawUrl.slice(gatewayPrefix.length) : rawUrl;
+    const { id, binding, origin } = await resolve(host);
     const url = new URL(routedUrl, origin);
     if (url.origin !== origin || url.pathname.includes("\\")) throw new AppError("WEB_SITE_NOT_FOUND");
     const accessOptions = { secret: options.accessSecret, secure: url.protocol === "https:", isolatedOrigin: origin };
     const access = { id: binding.siteId, passcodeHash: binding.passcodeHash };
-    if (url.pathname === unlockPath && request.method === "POST") {
-      if (request.headers.origin !== undefined && request.headers.origin !== origin && request.headers.origin !== "null") throw new AppError("FORBIDDEN");
-      if (!/^application\/x-www-form-urlencoded(?:\s*;|$)/iu.test(request.headers["content-type"] ?? "")) throw new AppError("VALIDATION_ERROR");
-      const form = (await readRequest(request, siteUnlockBodyLimit)).toString("utf8");
-      return unlockSite(request, reply, form, access, accessOptions, options.takeUnlockAttempt, unlockPath, "/");
-    }
     if (request.headers.origin !== undefined && request.headers.origin !== origin) throw new AppError("FORBIDDEN");
     const backendRequest = url.pathname.startsWith(`${apiPrefix}/`);
     if (!hasSiteAccess(request.headers.cookie, accessOptions, access)) {
@@ -119,7 +136,7 @@ async function forward(
   validatePublicAppUrl(url, projectId);
   if (request.headers["x-appwrite-key"] || request.headers["x-appwrite-mode"] ||
       (request.headers["x-appwrite-project"] && request.headers["x-appwrite-project"] !== projectId)) throw new AppError("FORBIDDEN");
-  const headers = new Headers({ "x-appwrite-project": projectId, origin, "x-forwarded-for": request.ip });
+  const headers = new Headers({ "x-appwrite-project": projectId, origin, "x-forwarded-for": publicSiteClientIp(request) });
   for (const key of ["content-type", "accept", "range", "content-range", "x-appwrite-id", "x-appwrite-session", "x-appwrite-jwt", "x-appwrite-response-format"]) {
     const value = request.headers[key];
     if (typeof value === "string") headers.set(key, value);

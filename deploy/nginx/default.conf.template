@@ -28,6 +28,11 @@ map $uri $linksense_expires {
 
 log_format linksense_safe '$request_method $uri $server_protocol';
 
+map $uri $linksense_api_forwarded_for {
+  default $proxy_add_x_forwarded_for;
+  ~^/api/v1/public-app-gateway/ $remote_addr;
+}
+
 server {
   listen 80;
   listen [::]:80;
@@ -96,7 +101,7 @@ server {
     proxy_http_version 1.1;
     proxy_set_header Host $http_host;
     proxy_set_header X-Real-IP $remote_addr;
-    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-For $remote_addr;
     proxy_set_header X-Forwarded-Proto $scheme;
     proxy_set_header Connection "";
     proxy_request_buffering off;
@@ -116,9 +121,9 @@ server {
     add_header Cache-Control "no-store" always;
     proxy_pass http://api:4000;
     proxy_http_version 1.1;
-    proxy_set_header Host $host;
+    proxy_set_header Host $http_host;
     proxy_set_header X-Real-IP $remote_addr;
-    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-For $remote_addr;
     proxy_set_header X-Forwarded-Host $http_host;
     proxy_set_header X-Forwarded-Proto $scheme;
     proxy_set_header Connection "";
@@ -156,9 +161,9 @@ server {
   location /api/ {
     proxy_pass http://api:4000;
     proxy_http_version 1.1;
-    proxy_set_header Host $host;
+    proxy_set_header Host $http_host;
     proxy_set_header X-Real-IP $remote_addr;
-    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-For $linksense_api_forwarded_for;
     proxy_set_header X-Forwarded-Host $http_host;
     proxy_set_header X-Forwarded-Proto $scheme;
     proxy_set_header Connection "";

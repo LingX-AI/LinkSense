@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import rateLimit from "@fastify/rate-limit";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { webApplicationPath, webSiteBackendHostSchema, webSiteBackendIdSchema } from "@linksense/shared";
@@ -8,13 +9,14 @@ import { AppError } from "../../lib/errors.js";
 import { containsControlCharacter } from "../../lib/text.js";
 import { escapeHtml, siteNotFoundPage, siteNotFoundPolicy } from "../web-sites/public-page.js";
 import { hasSiteAccess, releaseAccessPath, safeAccessNext, sendPasscodePage, siteIdUnlockPath } from "../web-sites/access.js";
+import { publicSiteClientIp, publicSiteRateLimitOptions } from "../web-sites/admission.js";
 import { resolveLocale } from "../../lib/locale.js";
 import type { PublicSitePage, WebSiteService } from "../web-sites/service.js";
 import { webSiteSandbox } from "../web-sites/routes.js";
 import { publicFunctionExecution, readRequest, readResponse, validatePublicAppUrl } from "./gateway.js";
 import type { WebSiteBackendService } from "./service.js";
 import { publicAppSdkScript, publicAppShellScript } from "./sandbox-runtime.js";
-import { visitorSessionSeconds, type WebSiteVisitorSessions } from "./visitor-sessions.js";
+import { visitorIngressRateLimit, visitorSessionSeconds, type WebSiteVisitorSessions } from "./visitor-sessions.js";
 
 const rpcSchema = z.strictObject({
   path: z.string().min(1).max(4096).regex(/^\/[a-zA-Z0-9]/u),
@@ -40,6 +42,10 @@ const hasRoutingField = (keys: Iterable<string>): boolean => {
   return false;
 };
 
+const canonicalAppPath = /^\/app\/s\/([^/?]+)(\/_rpc(?:\/upload\/[^/?]+\/[^/?]+)?|\/)?(?:\?[^#]*)?$/u;
+const historicalAppPath = /^\/app\/([^/?]+)(\/_rpc(?:\/upload\/[^/?]+\/[^/?]+)?|\/)?(?:\?[^#]*)?$/u;
+const appPath = (raw: string) => canonicalAppPath.exec(raw) ?? historicalAppPath.exec(raw);
+
 export function registerPublicAppGateway(
   app: FastifyInstance, backends: WebSiteBackendService,
   sites: Pick<WebSiteService, "publicEntry" | "publishedSiteIdByAddress">,
@@ -48,12 +54,17 @@ export function registerPublicAppGateway(
   const publicUrl = new URL(config.publicBaseUrl);
   const accessOptions = { secret: config.jwtSecret, secure: publicUrl.protocol === "https:" };
   const cookieName =`${publicUrl.protocol === "https:" ? "__Host-" : ""}linksense-app-visitor`;
+  const staticReplies = new WeakSet<FastifyReply>();
   const visitorOf = (request: FastifyRequest): string | undefined => {
     const values = (request.headers.cookie ?? "").split(";").map(part => part.trim())
       .filter(part => part.startsWith(`${cookieName}=`)).map(part => part.slice(cookieName.length + 1));
     return values.length === 1 && /^[a-zA-Z0-9_-]{43}$/u.test(values[0] ?? "") ? values[0] : undefined;
   };
-  app.addHook("onRequest", async (request, reply) => {
+  app.register(async gateway => {
+    await gateway.register(rateLimit, publicSiteRateLimitOptions(ip => sessions.incrementIngress(ip), visitorIngressRateLimit, request =>
+      request.headers.host === publicUrl.host && !!appPath(request.raw.url ?? "/")?.[2]?.startsWith("/_rpc")));
+    gateway.addHook("onRequest", gateway.rateLimit());
+    gateway.addHook("onRequest", async (request, reply) => {
     const raw = request.raw.url ?? "/";
     if (!raw.startsWith("/app/")) return;
     if (request.headers.host !== publicUrl.host) throw new AppError("WEB_SITE_NOT_FOUND");
@@ -61,29 +72,30 @@ export function registerPublicAppGateway(
     if (raw === "/app/_sdk/v1.js" && ["GET", "HEAD"].includes(request.method)) {
       return reply.header("access-control-allow-origin", "*").type("application/javascript; charset=utf-8").send(publicAppSdkScript);
     }
-    const canonical = /^\/app\/s\/([^/?]+)(\/_rpc(?:\/upload\/[^/?]+\/[^/?]+)?|\/)?(?:\?[^#]*)?$/u.exec(raw);
+    const canonical = canonicalAppPath.exec(raw);
+    const match = canonical ?? historicalAppPath.exec(raw);
+    const requestedAddress = match?.[1];
+    if (!requestedAddress) throw new AppError("WEB_SITE_NOT_FOUND");
+    const suffix = match?.[2] ?? "";
+    const isRpc = suffix.startsWith("/_rpc");
     const search = new URL(raw, publicUrl).search;
     let entry: PublicSitePage | undefined;
     let backendId: string;
     let address: string;
-    let suffix: string;
     let retiredAlias = false;
     let canonicalSiteId: string | undefined;
     let binding: Awaited<ReturnType<typeof backends.store.publicBinding>> | undefined;
     const passcodeGate = (access: { id: string; passcodeHash: string | null }) => {
-      if (hasSiteAccess(request.headers.cookie, accessOptions, access)) return false;
+      if (hasSiteAccess(request.headers.cookie, accessOptions, access)) return;
       if (!["GET", "HEAD"].includes(request.method)) throw new AppError("AUTH_REQUIRED");
       const next = safeAccessNext(raw);
-      sendPasscodePage(request, reply, { action: siteIdUnlockPath(access.id), ...(next ? { next } : {}) });
-      return true;
+      return sendPasscodePage(request, reply, { action: siteIdUnlockPath(access.id), ...(next ? { next } : {}) });
     };
     if (canonical) {
-      if (!canonical[1]) throw new AppError("WEB_SITE_NOT_FOUND");
       // A UUID address is the site id; anything else resolves as a current or retired slug.
-      canonicalSiteId = await sites.publishedSiteIdByAddress(canonical[1]);
+      canonicalSiteId = await sites.publishedSiteIdByAddress(requestedAddress);
       address = webApplicationPath(canonicalSiteId);
-      suffix = canonical[2] ?? "";
-      if (suffix && suffix !== "/") {
+      if (isRpc) {
         // RPC needs live authorization, not the immutable frontend manifest.
         binding = await backends.store.publicBindingForSite(canonicalSiteId);
         backendId = binding.backend.id;
@@ -91,50 +103,52 @@ export function registerPublicAppGateway(
         entry = await sites.publicEntry({ id: canonicalSiteId });
         if (!entry.backendId) {
           if (!["GET", "HEAD"].includes(request.method)) throw new AppError("WEB_SITE_NOT_FOUND");
-          if (passcodeGate(entry.access)) return;
+          staticReplies.add(reply);
+          const gate = passcodeGate(entry.access);
+          if (gate) return gate;
           const releasePath = releaseAccessPath(config.jwtSecret, entry.access, entry.releaseId);
           reply.header("content-security-policy", [
             "default-src 'none'", `style-src 'sha256-${hash(style)}'`, `frame-src ${publicUrl.origin}${releasePath}`,
-            "frame-ancestors 'none'", "base-uri 'none'", "form-action 'none'", "object-src 'none'",
+            "base-uri 'none'", "form-action 'none'", "object-src 'none'",
           ].join("; "));
           return reply.type("text/html; charset=utf-8").send(`<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(entry.title)}</title><style>${style}</style></head><body><iframe title="${escapeHtml(entry.title)}" sandbox="${webSiteSandbox}" referrerpolicy="no-referrer" src="${escapeHtml(releasePath + entry.entryPath + search)}"></iframe></body></html>`);
         }
         backendId = entry.backendId;
       }
     } else {
-      const match = /^\/app\/([^/?]+)(\/_rpc(?:\/upload\/[^/?]+\/[^/?]+)?|\/)?(?:\?[^#]*)?$/u.exec(raw);
-      const label = webSiteBackendHostSchema.safeParse(match?.[1]);
+      const label = webSiteBackendHostSchema.safeParse(requestedAddress);
       if (!label.success) throw new AppError("WEB_SITE_NOT_FOUND");
       const resolved = await backends.store.byHostLabel(label.data) ?? await backends.store.findByHostLabel(label.data);
       if (!resolved) throw new AppError("WEB_SITE_NOT_FOUND");
       backendId = resolved.id;
       address = `/app/${label.data}`;
-      suffix = match?.[2] ?? "";
       const current = await backends.store.findById(backendId);
       retiredAlias = (current?.hostLabel ?? current?.id) !== label.data;
     }
     const { backend, siteId, passcodeHash } = binding ?? await backends.store.publicBinding(backendId);
     if (canonical && siteId !== canonicalSiteId) throw new AppError("WEB_SITE_NOT_FOUND");
     if (backend.runtimeMode !== "sandbox") {
-      if (canonical && (!suffix || suffix === "/") && ["GET", "HEAD"].includes(request.method) && entry?.url)
+      if (canonical && !isRpc && ["GET", "HEAD"].includes(request.method) && entry?.url)
         return reply.redirect(`${entry.url}${search}`);
       throw new AppError("WEB_SITE_NOT_FOUND");
     }
-    if (passcodeGate({ id: siteId, passcodeHash })) return;
+    // The dynamic shell must never bootstrap a session inside another page.
+    if (!isRpc && request.headers["sec-fetch-dest"] && request.headers["sec-fetch-dest"] !== "document") throw new AppError("FORBIDDEN");
+    const gate = passcodeGate({ id: siteId, passcodeHash });
+    if (gate) return gate;
     const assertLiveAccess = async () => {
       const live = await backends.store.publicBinding(backend.id);
       if (live.siteId !== siteId) throw new AppError("WEB_SITE_NOT_FOUND");
       if (!hasSiteAccess(request.headers.cookie, accessOptions, { id: siteId, passcodeHash: live.passcodeHash })) throw new AppError("AUTH_REQUIRED");
     };
     const endpoint = `${address}/_rpc`;
-    if (!suffix || suffix === "/") {
+    if (!isRpc) {
       if (!["GET", "HEAD"].includes(request.method)) throw new AppError("WEB_SITE_NOT_FOUND");
-      // A shell embedded by a hostile app must never bootstrap another app's session.
-      if (request.headers["sec-fetch-dest"] && request.headers["sec-fetch-dest"] !== "document") throw new AppError("FORBIDDEN");
       if (retiredAlias) return reply.redirect(`${webApplicationPath(siteId)}${search}`);
       entry ??= await sites.publicEntry({ id: siteId });
       if (entry.backendId !== backend.id || entry.access.id !== siteId) throw new AppError("WEB_SITE_NOT_FOUND");
-      if (passcodeGate(entry.access)) return;
+      const entryGate = passcodeGate(entry.access);
+      if (entryGate) return entryGate;
       await assertLiveAccess();
       const visitor = visitorOf(request) ?? randomToken(32);
       if (!visitorOf(request)) reply.header("set-cookie", `${cookieName}=${visitor}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${visitorSessionSeconds}${publicUrl.protocol === "https:" ? "; Secure" : ""}`);
@@ -153,9 +167,10 @@ export function registerPublicAppGateway(
     if (request.method !== "POST" || !visitor || request.headers.origin !== publicUrl.origin ||
         (request.headers["sec-fetch-site"] && request.headers["sec-fetch-site"] !== "same-origin")) throw new AppError("FORBIDDEN");
     sessions.authorize(request.headers["x-linksense-app-capability"], backend.id, siteId, visitor);
-    await sessions.admit(backend.id, request.ip);
+    const ip = publicSiteClientIp(request);
+    await sessions.admit(backend.id, ip);
     const previous = await sessions.read(backend.id, visitor);
-    const headers = new Headers({ "x-appwrite-project": backend.projectId, origin: publicUrl.origin, "x-forwarded-for": request.ip });
+    const headers = new Headers({ "x-appwrite-project": backend.projectId, origin: publicUrl.origin, "x-forwarded-for": ip });
     if (previous.cookie) headers.set("cookie", previous.cookie);
     let url: URL, method: string, body: BodyInit | undefined;
     let upload: { data: Buffer; fileId: string; name: string; mime: string } | undefined;
@@ -213,13 +228,19 @@ export function registerPublicAppGateway(
         .header("cache-control", "no-store").header("x-robots-tag", "noindex, nofollow")
         .send(siteNotFoundPage(resolveLocale(request)));
     }
+    });
+    // Register the existing gateway namespace so its early Redis hook owns every RPC path.
+    gateway.all("/app/*", { config: { cors: false, publicAppGateway: true } },
+      async () => { throw new AppError("WEB_SITE_NOT_FOUND"); });
   });
   app.addHook("onSend", async (request, reply, payload) => {
     if (!(request.raw.url ?? "").startsWith("/app/")) return payload;
     reply.removeHeader("access-control-allow-credentials");
     if (request.raw.url !== "/app/_sdk/v1.js") reply.removeHeader("access-control-allow-origin");
+    if (staticReplies.has(reply)) reply.removeHeader("x-frame-options");
+    else reply.header("x-frame-options", "DENY");
     reply.header("cache-control", "no-store").header("referrer-policy", "no-referrer")
-      .header("x-content-type-options", "nosniff").header("x-frame-options", "DENY")
+      .header("x-content-type-options", "nosniff")
       .header("x-robots-tag", "noindex, nofollow")
       .header("permissions-policy", "camera=(), microphone=(), geolocation=(), payment=(), usb=()");
     if (!reply.hasHeader("content-security-policy")) reply.header("content-security-policy", "sandbox; default-src 'none'; frame-ancestors 'none'");

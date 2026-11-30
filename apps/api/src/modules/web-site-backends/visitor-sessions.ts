@@ -1,18 +1,21 @@
+import { normalizeIP } from "@fastify/rate-limit";
 import { z } from "zod";
 import type { AppConfig } from "../../config.js";
 import { decryptJson, encryptJson, sha256 } from "../../lib/crypto.js";
 import { AppError } from "../../lib/errors.js";
+import { incrementPublicSiteRate, type PublicSiteRateCounter, type PublicSiteRateRedis } from "../web-sites/admission.js";
 
 export const visitorSessionSeconds = 30 * 24 * 60 * 60;
+const backendRateLimit = 180;
+export const visitorIngressRateLimit = 1_800;
 const sessionSchema = z.object({ cookie: z.string().max(16_384) });
 const capabilitySchema = z.strictObject({
   backendId: z.uuid(), siteId: z.uuid(), visitor: z.string().length(64), expires: z.number(),
 });
 export type VisitorSession = { cookie: string; version: string | null };
 export type VisitorSessionConfig = Pick<AppConfig, "credentialMasterKey" | "credentialKeyId">;
-export interface VisitorSessionRedis {
+export interface VisitorSessionRedis extends PublicSiteRateRedis {
   get(key: string): Promise<string | null>;
-  eval(script: string, keys: number, key: string, ...args: Array<string | number>): Promise<unknown>;
 }
 export class WebSiteVisitorSessions {
   constructor(private readonly redis: VisitorSessionRedis, private readonly config: VisitorSessionConfig) {}
@@ -58,10 +61,21 @@ export class WebSiteVisitorSessions {
   }
 
   async admit(backendId: string, ip: string): Promise<void> {
-    const accepted = await this.redis.eval(`
+    await this.enforceRateLimit(`linksense:public-app:rate:${backendId}:${sha256(ip)}`, backendRateLimit);
+  }
+
+  incrementIngress(ip: string): Promise<PublicSiteRateCounter> {
+    return incrementPublicSiteRate(this.redis, `linksense:public-app:ingress-rate:${sha256(normalizeIP(ip))}`);
+  }
+
+  private async enforceRateLimit(key: string, max: number): Promise<void> {
+    const count = await this.redis.eval(`
       local count = redis.call('INCR', KEYS[1])
       if count == 1 then redis.call('EXPIRE', KEYS[1], 60) end
-      return count`, 1, `linksense:public-app:rate:${backendId}:${sha256(ip)}`);
-    if (typeof accepted !== "number" || accepted > 180) throw new AppError("APPLICATION_EXTERNAL_RATE_LIMITED");
+      return count`, 1, key).catch(() => { throw new AppError("SERVICE_TEMPORARILY_UNAVAILABLE"); });
+    if (typeof count !== "number" || !Number.isSafeInteger(count) || count < 1) {
+      throw new AppError("SERVICE_TEMPORARILY_UNAVAILABLE");
+    }
+    if (count > max) throw new AppError("APPLICATION_EXTERNAL_RATE_LIMITED");
   }
 }

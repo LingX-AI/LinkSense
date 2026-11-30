@@ -1381,7 +1381,9 @@ wait_for_gateway_response() {
 }
 
 reload_gateway_configuration() {
-  if ! compose exec -T gateway sh -ec '
+  if ! compose exec -T \
+    -e "NGINX_PUBLIC_SITE_TRUSTED_PROXY_IP=$(environment_value LINKSENSE_PUBLIC_SITE_TRUSTED_PROXY_IP unix:)" \
+    gateway sh -ec '
     active_config="/etc/nginx/conf.d/default.conf"
     next_config="/etc/nginx/conf.d/.default.conf.linksense-next"
     previous_config="/etc/nginx/conf.d/.default.conf.linksense-previous"
@@ -1392,7 +1394,7 @@ reload_gateway_configuration() {
       rm -f "$next_config"
     }
     trap restore_active_config EXIT HUP INT TERM
-    defined_environment_variables="\${NGINX_CLIENT_MAX_BODY_SIZE} \${NGINX_EXTERNAL_SCHEME} \${NGINX_MINIO_UPSTREAM}"
+    defined_environment_variables="\${NGINX_CLIENT_MAX_BODY_SIZE} \${NGINX_EXTERNAL_SCHEME} \${NGINX_MINIO_UPSTREAM} \${NGINX_PUBLIC_SITE_TRUSTED_PROXY_IP}"
     envsubst "$defined_environment_variables" >"$next_config"
     test -s "$next_config"
     mv "$active_config" "$previous_config"

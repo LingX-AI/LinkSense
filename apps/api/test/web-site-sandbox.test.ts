@@ -3,7 +3,12 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { registerPublicAppGateway } from "../src/modules/web-site-backends/sandbox-gateway.js";
 import { registerWebSiteBackendGateway } from "../src/modules/web-site-backends/gateway.js";
 import { WebSiteVisitorSessions } from "../src/modules/web-site-backends/visitor-sessions.js";
-import { AppError, normalizeError } from "../src/lib/errors.js";
+import { publicWebSiteRoutes } from "../src/modules/web-sites/routes.js";
+import { registerResponseSecurityHeaders } from "../src/app.js";
+import { AppError } from "../src/lib/errors.js";
+import { sendAppError } from "../src/lib/http.js";
+import { hashPassword } from "../src/lib/password.js";
+import { sha256 } from "../src/lib/crypto.js";
 import { backendFixture, backendId } from "./web-site-backends.fixture.js";
 import { ownerId, taskId, siteId } from "./web-sites.fixture.js";
 import { testConfig } from "./test-config.js";
@@ -15,7 +20,7 @@ function visitorRedisFixture() {
     eval: vi.fn(async (script: string, _count: number, key: string, ...args: unknown[]) => {
       if (script.includes("INCR")) {
         const count = Number(values.get(key) ?? 0) + 1;
-        values.set(key, String(count)); return count;
+        values.set(key, String(count)); return script.includes("PTTL") ? [count, 60_000] : count;
       }
       if ((values.get(key) ?? "") !== args[0]) return 0;
       values.set(key, String(args[1])); return 1;
@@ -25,23 +30,27 @@ function visitorRedisFixture() {
 }
 const apps: Array<ReturnType<typeof Fastify>> = [];
 afterEach(async () => { await Promise.all(apps.splice(0).map(app => app.close())); });
-function setup() {
+function setup(trustProxy = false) {
   const fixture = backendFixture();
   fixture.row.runtimeMode = "sandbox";
   const redis = visitorRedisFixture();
   const sessions = new WebSiteVisitorSessions(redis.redis, fixture.config);
-  const app = Fastify();
+  const app = Fastify({ trustProxy });
   apps.push(app);
+  const unlockLimits = {
+    incrementIp: vi.fn(async () => ({ current: 1, ttl: 60_000 })),
+    takeSite: vi.fn(async () => true),
+  };
   registerPublicAppGateway(app, fixture.service, fixture.sites, sessions, fixture.config);
   registerWebSiteBackendGateway(app, fixture.service, fixture.sites, {
-    accessSecret: fixture.config.jwtSecret, takeUnlockAttempt: async () => true,
+    accessSecret: fixture.config.jwtSecret, unlockLimits,
   });
-  app.setErrorHandler((error, _request, reply) => {
-    const normalized = normalizeError(error);
-    return reply.code(normalized.code === "FORBIDDEN" ? 403 : normalized.code === "AUTH_REQUIRED" ? 401
-      : normalized.code === "WEB_SITE_NOT_FOUND" ? 404 : normalized.code === "CONFLICT" ? 409 : 400)
-      .send({ error_code: normalized.code });
+  registerResponseSecurityHeaders(app);
+  app.register(publicWebSiteRoutes, {
+    prefix: "/web", service: fixture.sites, publicBaseUrl: fixture.config.publicBaseUrl,
+    accessSecret: fixture.config.jwtSecret, unlockLimits,
   });
+  app.setErrorHandler((error, request, reply) => sendAppError(reply, request, error));
   const host = new URL(fixture.config.publicBaseUrl).host;
   const url = `/app/${fixture.row.hostLabel}`;
   const open = async (cookie?: string) => {
@@ -55,7 +64,7 @@ function setup() {
     app.inject({ method: "POST", url: `${url}/_rpc`, payload: JSON.stringify(input),
       headers: { host, cookie: access.cookie, origin: new URL(fixture.config.publicBaseUrl).origin,
         "x-linksense-app-capability": access.packet.capability, "content-type": "application/json", ...headers } });
-  return { ...fixture, ...redis, sessions, app, host, url, open, rpc };
+  return { ...fixture, ...redis, sessions, app, host, url, open, rpc, unlockLimits };
 }
 
 describe("same-host public dynamic applications", () => {
@@ -77,15 +86,63 @@ describe("same-host public dynamic applications", () => {
     expect((await f.app.inject({ url: `/app/s/${siteId}/_rpc`, method: "POST", headers: { host: f.host } })).statusCode).toBe(404);
   });
 
-  it("serves a static application from its slug address exactly like its stable id address", async () => {
+  it("allows both static addresses in third-party iframes while keeping released code sandboxed", async () => {
     const f = setup();
     delete f.site.row.site.backendId;
-    const stable = await f.app.inject({ url: `/app/s/${siteId}`, headers: { host: f.host } });
-    const slug = await f.app.inject({ url: "/app/s/sample", headers: { host: f.host } });
-    expect(slug.statusCode).toBe(200);
+    const headers = { host: f.host, "sec-fetch-dest": "iframe", "sec-fetch-site": "cross-site" };
+    const stable = await f.app.inject({ url: `/app/s/${siteId}`, headers });
+    const slug = await f.app.inject({ url: "/app/s/sample", headers });
+    for (const response of [stable, slug]) {
+      expect(response.statusCode).toBe(200);
+      expect(response.headers["x-frame-options"]).toBeUndefined();
+      expect(response.headers["content-security-policy"]).not.toContain("frame-ancestors");
+      expect(response.body).toContain('sandbox="allow-scripts allow-modals allow-downloads allow-forms"');
+      expect(response.body).not.toContain("allow-same-origin");
+    }
     expect(slug.body).toBe(stable.body);
     expect(f.site.store.publicSite).toHaveBeenCalledWith("sample");
     expect(f.site.store.publicSiteById).toHaveBeenCalledWith(siteId);
+  });
+
+  it("unlocks a static application from a third-party frame and loads its release without iframe cookies", async () => {
+    const f = setup();
+    delete f.site.row.site.backendId;
+    f.site.row.site.passcodeHash = await hashPassword("sunrise");
+    const url = `/app/s/${siteId}?view=today`;
+    const headers = { host: f.host, "sec-fetch-dest": "iframe", "sec-fetch-site": "cross-site" };
+    const gate = await f.app.inject({ url, headers });
+    expect(gate.statusCode).toBe(401);
+    expect(gate.headers["x-frame-options"]).toBeUndefined();
+    expect(gate.headers["content-security-policy"]).not.toContain("frame-ancestors");
+    expect(gate.body).toContain(`action="/web/_unlock/${siteId}"`);
+
+    const unlock = (passcode: string) => f.app.inject({
+      method: "POST", url: `/web/_unlock/${siteId}`, payload: new URLSearchParams({ passcode, next: url }).toString(),
+      headers: { ...headers, origin: "null", "content-type": "application/x-www-form-urlencoded" },
+    });
+    const incorrect = await unlock("incorrect");
+    expect(incorrect.statusCode).toBe(401);
+    expect(incorrect.headers["x-frame-options"]).toBeUndefined();
+    expect(incorrect.headers["content-security-policy"]).not.toContain("frame-ancestors");
+    expect(incorrect.headers["set-cookie"]).toBeUndefined();
+    expect(incorrect.body).toContain('role="alert"');
+    expect(incorrect.body).toContain(`name="next" value="${url}"`);
+
+    const unlocked = await unlock("sunrise");
+    expect(unlocked.statusCode).toBe(303);
+    expect(unlocked.headers.location).toBe(url);
+    const setCookie = String(unlocked.headers["set-cookie"]);
+    expect(setCookie).toMatch(/^__Host-linksense_site_access_/u);
+    expect(setCookie).toContain("SameSite=None; Secure; Partitioned");
+    const shell = await f.app.inject({ url, headers: { ...headers, cookie: setCookie.split(";")[0] } });
+    expect(shell.statusCode).toBe(200);
+    expect(shell.headers["x-frame-options"]).toBeUndefined();
+    const release = /src="([^"]+)"/u.exec(shell.body)?.[1];
+    if (!release) throw new Error("Missing release iframe");
+    const document = await f.app.inject({ url: release, headers });
+    expect(document.statusCode).toBe(200);
+    expect(document.headers["content-security-policy"]).toContain("sandbox");
+    expect(document.headers["x-frame-options"]).toBeUndefined();
   });
 
   it("rejects unknown and malformed slug addresses", async () => {
@@ -208,7 +265,7 @@ describe("same-host public dynamic applications", () => {
     expect((await f.rpc(access, { path: "/account", method: "GET" }, { origin })).statusCode).toBe(403);
     expect(f.fetcher).not.toHaveBeenCalled();
   });
-  it("rejects missing, forged, other-visitor, other-app and old-site capabilities", async () => {
+  it("rejects missing, forged, other-visitor, other-app and old-site capabilities without charging the backend quota", async () => {
     const f = setup(), access = await f.open(), other = await f.open();
     for (const capability of ["", "forged", other.packet.capability,
       f.sessions.capability("70000000-0000-4000-8000-000000000001", siteId, access.cookie.split("=")[1]!),
@@ -216,7 +273,158 @@ describe("same-host public dynamic applications", () => {
       expect((await f.rpc(access, { path: "/account", method: "GET" },
         { "x-linksense-app-capability": capability })).statusCode).toBe(403);
     }
+    expect([...f.values.values()]).toEqual(["5"]);
+    expect([...f.values.keys()].every(key => key.startsWith("linksense:public-app:ingress-rate:"))).toBe(true);
+    expect(f.redis.get).not.toHaveBeenCalled();
     expect(f.fetcher).not.toHaveBeenCalled();
+  });
+  it("requires a newly configured passcode even with a previously valid RPC capability", async () => {
+    const f = setup(), access = await f.open();
+    f.site.row.site.passcodeHash = "configured-passcode-hash";
+
+    const response = await f.rpc(access, { path: "/account", method: "GET" });
+
+    expect(response.statusCode).toBe(401);
+    expect(response.json()).toMatchObject({ error_code: "AUTH_REQUIRED" });
+    expect([...f.values.keys()]).toEqual([expect.stringMatching(/^linksense:public-app:ingress-rate:/u)]);
+    expect(f.redis.get).not.toHaveBeenCalled();
+    expect(f.fetcher).not.toHaveBeenCalled();
+  });
+  it("rejects authorized RPCs over the IP ingress quota before resolving an alias, loading sessions or forwarding", async () => {
+    const f = setup(), access = await f.open();
+    vi.mocked(f.store.byHostLabel).mockClear();
+    vi.mocked(f.store.publicBinding).mockClear();
+    f.redis.eval.mockResolvedValueOnce([1801, 30_000]);
+    const response = await f.rpc(access, { path: "/account", method: "GET" });
+    expect(response.statusCode).toBe(429);
+    expect(response.json()).toMatchObject({ error_code: "APPLICATION_EXTERNAL_RATE_LIMITED" });
+    expect(f.redis.eval).toHaveBeenCalledTimes(1);
+    expect(f.store.byHostLabel).not.toHaveBeenCalled();
+    expect(f.store.publicBinding).not.toHaveBeenCalled();
+    expect(f.redis.get).not.toHaveBeenCalled();
+    expect(f.fetcher).not.toHaveBeenCalled();
+  });
+  it("rejects authorized RPCs over the backend quota before loading sessions or forwarding", async () => {
+    const f = setup(), access = await f.open();
+    f.redis.eval.mockResolvedValueOnce([1, 60_000]).mockResolvedValueOnce(181);
+
+    const response = await f.rpc(access, { path: "/account", method: "GET" });
+
+    expect(response.statusCode).toBe(429);
+    expect(response.json()).toMatchObject({ error_code: "APPLICATION_EXTERNAL_RATE_LIMITED" });
+    expect(f.redis.eval.mock.calls.map(([, , key]) => key)).toEqual([
+      expect.stringMatching(/^linksense:public-app:ingress-rate:/u),
+      expect.stringMatching(/^linksense:public-app:rate:/u),
+    ]);
+    expect(f.redis.get).not.toHaveBeenCalled();
+    expect(f.fetcher).not.toHaveBeenCalled();
+  });
+  it.each([
+    { address: `/app/s/${siteId}`, method: "POST", suffix: "/_rpc" },
+    { address: "/app/s/sample", method: "GET", suffix: "/_rpc?view=today" },
+    { address: undefined, method: "OPTIONS", suffix: "/_rpc/upload/images/unique()" },
+  ] as const)("limits an anonymous $method $suffix request before resolving the site or backend", async ({ address, method, suffix }) => {
+    const f = setup();
+    if (!address) {
+      await f.service.prepare(ownerId, taskId, f.row.name, backendId, "renamed-water");
+      vi.mocked(f.store.findByHostLabel).mockClear();
+    }
+    f.redis.eval.mockResolvedValueOnce([1801, 30_000]);
+
+    const response = await f.app.inject({ method, url: `${address ?? f.url}${suffix}`, headers: { host: f.host } });
+
+    expect(response.statusCode).toBe(429);
+    expect(response.json()).toMatchObject({ error_code: "APPLICATION_EXTERNAL_RATE_LIMITED" });
+    expect(f.site.store.publicSite).not.toHaveBeenCalled();
+    expect(f.store.byHostLabel).not.toHaveBeenCalled();
+    expect(f.store.findByHostLabel).not.toHaveBeenCalled();
+    expect(f.store.publicBindingForSite).not.toHaveBeenCalled();
+    expect(f.store.publicBinding).not.toHaveBeenCalled();
+    expect(f.redis.get).not.toHaveBeenCalled();
+    expect(f.fetcher).not.toHaveBeenCalled();
+  });
+  it("shares one IP ingress budget across the stable address, slug and retired backend alias", async () => {
+    const f = setup();
+    await f.service.prepare(ownerId, taskId, f.row.name, backendId, "renamed-water");
+    const request = (address: string, remoteAddress: string) => f.app.inject({
+      method: "POST", url: `${address}/_rpc`, remoteAddress, headers: { host: f.host },
+    });
+
+    expect((await request(`/app/s/${siteId}`, "192.0.2.1")).statusCode).toBe(403);
+    const [ingressKey] = f.values.keys();
+    expect(ingressKey).toMatch(/^linksense:public-app:ingress-rate:/u);
+    f.values.set(ingressKey!, "1799");
+
+    expect((await request("/app/s/sample", "::ffff:192.0.2.1")).statusCode).toBe(403);
+    expect((await request(f.url, "192.0.2.1")).statusCode).toBe(429);
+    expect((await request(f.url, "192.0.2.2")).statusCode).toBe(403);
+    expect(f.values.get(ingressKey!)).toBe("1801");
+    expect(f.fetcher).not.toHaveBeenCalled();
+  });
+  it("uses the address recorded by the gateway for the ingress quota", async () => {
+    const f = setup(true);
+    const request = (forwardedFor: string) => f.app.inject({
+      method: "POST", url: `/app/s/${siteId}/_rpc`, remoteAddress: "192.0.2.100",
+      headers: { host: f.host, "x-forwarded-for": forwardedFor },
+    });
+
+    expect((await request("192.0.2.1")).statusCode).toBe(403);
+    const [ingressKey] = f.values.keys();
+    f.values.set(ingressKey!, "1800");
+
+    expect((await request("192.0.2.1")).statusCode).toBe(429);
+    expect((await request("192.0.2.2")).statusCode).toBe(403);
+    expect(f.values.get(ingressKey!)).toBe("1801");
+  });
+  it("falls back to the socket address when the forwarded value is not an IP address", async () => {
+    const f = setup(true);
+    const response = await f.app.inject({
+      method: "POST", url: `/app/s/${siteId}/_rpc`, remoteAddress: "192.0.2.100",
+      headers: { host: f.host, "x-forwarded-for": "unknown" },
+    });
+    expect(response.statusCode).toBe(403);
+    expect([...f.values.keys()]).toEqual([`linksense:public-app:ingress-rate:${sha256("192.0.2.100")}`]);
+  });
+  it.each(["ingress", "backend"] as const)("returns a localized 503 when the %s quota is unavailable", async quota => {
+    const f = setup(), access = await f.open();
+    if (quota === "backend") f.redis.eval.mockResolvedValueOnce([1, 60_000]);
+    f.redis.eval.mockRejectedValueOnce(new Error("private Redis detail"));
+
+    const response = await f.app.inject({
+      method: "POST", url: `/app/s/${siteId}/_rpc`,
+      headers: { host: f.host, cookie: access.cookie, origin: f.config.publicBaseUrl, "accept-language": "en-US",
+        "x-linksense-app-capability": access.packet.capability },
+    });
+
+    expect(response.statusCode).toBe(503);
+    expect(response.json()).toMatchObject({
+      error_code: "SERVICE_TEMPORARILY_UNAVAILABLE",
+      message: "The system is temporarily unavailable. Please try again shortly.",
+    });
+    expect(response.body).not.toContain("private Redis detail");
+    expect(f.store.publicBindingForSite).toHaveBeenCalledTimes(quota === "backend" ? 1 : 0);
+    expect(f.redis.get).not.toHaveBeenCalled();
+    expect(f.fetcher).not.toHaveBeenCalled();
+  });
+  it("skips the ingress quota on requests outside the same-host RPC routes", async () => {
+    const f = setup();
+    f.app.get("/health/live", () => ({ available: true }));
+    f.app.get("/api/v1/web-sites", () => ({ sites: [] }));
+
+    await f.open();
+    expect((await f.app.inject({ url: "/health/live", headers: { host: f.host } })).statusCode).toBe(200);
+    expect((await f.app.inject({ url: "/api/v1/web-sites", headers: { host: f.host } })).statusCode).toBe(200);
+    expect((await f.app.inject({ url: "/app/_sdk/v1.js", headers: { host: f.host } })).statusCode).toBe(200);
+    expect((await f.app.inject({
+      method: "POST", url: `/app/s/${siteId}/_rpc`, headers: { host: "other.example.test" },
+    })).statusCode).toBe(404);
+    expect((await f.app.inject({
+      method: "POST", url: `/app/s/${siteId}/_rpc/upload/missing`, headers: { host: f.host },
+    })).statusCode).toBe(404);
+
+    expect(f.redis.eval).not.toHaveBeenCalled();
+    expect(f.unlockLimits.incrementIp).not.toHaveBeenCalled();
+    expect(f.unlockLimits.takeSite).not.toHaveBeenCalled();
   });
   it("does not serialize an application name as executable shell markup", async () => {
     const f = setup();
@@ -328,9 +536,10 @@ describe("public-app session isolation", () => {
     try {
       now.mockReturnValue(1_000);
       const token = f.sessions.capability(backendId, siteId, "visitor");
+      expect(() => f.sessions.authorize(token, backendId, siteId, "visitor")).not.toThrow();
+      expect(() => f.sessions.authorize(`${token}changed`, backendId, siteId, "visitor")).toThrow("FORBIDDEN");
       now.mockReturnValue(31 * 24 * 60 * 60 * 1000);
       expect(() => f.sessions.authorize(token, backendId, siteId, "visitor")).toThrow("FORBIDDEN");
-      expect(() => f.sessions.authorize(`${token}changed`, backendId, siteId, "visitor")).toThrow("FORBIDDEN");
     } finally { now.mockRestore(); }
   });
   it("separates app and visitor sessions and rejects stale writes across API workers", async () => {

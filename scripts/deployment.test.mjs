@@ -516,6 +516,10 @@ test("production gateway preserves HTTPS proxy semantics, SSE, and signed MinIO 
   const siteLocation = section(gateway, "  location ^~ /web/", "  location /api/");
   assert.match(siteLocation, /if \(-f \/tmp\/linksense-maintenance\)/u);
   assert.match(siteLocation, /proxy_set_header X-Forwarded-Proto \$linksense_forwarded_proto;/u);
+  assert.doesNotMatch(
+    section(gateway, "  location ^~ /web/", "  location = /api/v1/local-browser/socket"),
+    /proxy_set_header Upgrade \$http_upgrade;/u,
+  );
   const maintenanceLocation = section(
     gateway,
     "  location @linksense_maintenance",

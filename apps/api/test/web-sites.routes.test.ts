@@ -1,5 +1,5 @@
 import Fastify from "fastify";
-import { createHash } from "node:crypto";
+import { createHash, createHmac } from "node:crypto";
 import cors from "@fastify/cors";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { parse, type DefaultTreeAdapterMap } from "parse5";
@@ -8,7 +8,7 @@ import { AppError } from "../src/lib/errors.js";
 import { sendAppError } from "../src/lib/http.js";
 import { createApiCorsOptions } from "../src/lib/cors.js";
 import { publicWebSiteRoutes, webSiteRoutes } from "../src/modules/web-sites/routes.js";
-import type { SiteUnlockLimiter } from "../src/modules/web-sites/access.js";
+import type { SiteUnlockLimits } from "../src/modules/web-sites/admission.js";
 import { WebSiteAnalytics } from "../src/modules/web-sites/analytics.js";
 import { WebSiteService } from "../src/modules/web-sites/service.js";
 import { ownerId, taskId, fileId, siteId, releaseId, siteFixture } from "./web-sites.fixture.js";
@@ -32,9 +32,12 @@ async function setup(publicBaseUrl = "https://linksense.example.test", analytics
     Object.assign(request, { authUser: { id: ownerId } });
   });
   await app.register(webSiteRoutes, { prefix: "/api/v1/web-sites", service: fixture.service, publicBaseUrl });
-  const takeUnlockAttempt = vi.fn<SiteUnlockLimiter>().mockResolvedValue(true);
-  await app.register(publicWebSiteRoutes, { prefix: "/web", service, publicBaseUrl, accessSecret: "test-access-secret", takeUnlockAttempt, ...(analyticsBaseUrl ? { analyticsBaseUrl } : {}) });
-  return { ...fixture, app, takeUnlockAttempt };
+  const unlockLimits = {
+    incrementIp: vi.fn<SiteUnlockLimits["incrementIp"]>().mockResolvedValue({ current: 1, ttl: 60_000 }),
+    takeSite: vi.fn<SiteUnlockLimits["takeSite"]>().mockResolvedValue(true),
+  };
+  await app.register(publicWebSiteRoutes, { prefix: "/web", service, publicBaseUrl, accessSecret: "test-access-secret", unlockLimits, ...(analyticsBaseUrl ? { analyticsBaseUrl } : {}) });
+  return { ...fixture, app, unlockLimits };
 }
 describe("website HTTP boundary", () => {
   it("returns a configured public slug link separately from the stable URL on list and rename", async () => {
@@ -218,8 +221,8 @@ describe("website HTTP boundary", () => {
     expect(unlock.statusCode).toBe(303);
     expect(unlock.headers.location).toBe("/web/sample");
     const cookie = String(unlock.headers["set-cookie"]).split(";")[0]!;
-    expect(cookie).toMatch(/^linksense_site_access_[a-f0-9]{32}=/u);
-    expect(String(unlock.headers["set-cookie"])).toContain("SameSite=None; Secure");
+    expect(cookie).toMatch(/^__Host-linksense_site_access_[a-f0-9]{32}=/u);
+    expect(String(unlock.headers["set-cookie"])).toContain("SameSite=None; Secure; Partitioned");
     const open = await fixture.app.inject({ url: "/web/sample", headers: { cookie } });
     expect(open.statusCode).toBe(200);
     expect(open.body).toContain("iframe");
@@ -248,6 +251,37 @@ describe("website HTTP boundary", () => {
     expect(setCookie).not.toContain("Secure");
     const cookie = setCookie.split(";")[0]!;
     expect((await fixture.app.inject({ url: "/web/sample", headers: { cookie } })).statusCode).toBe(200);
+  });
+
+  it("enforces the 30-day unlock lifetime even when the browser sends an expired cookie", async () => {
+    const fixture = await setup();
+    fixture.row.site.passcodeHash = await hashPassword("sunrise");
+    const issuedAt = Date.now();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(issuedAt);
+    try {
+      const unlocked = await fixture.app.inject({
+        method: "POST", url: `/web/_unlock/${siteId}`, payload: "passcode=sunrise",
+        headers: { "content-type": "application/x-www-form-urlencoded" },
+      });
+      expect(unlocked.statusCode).toBe(303);
+      const cookie = String(unlocked.headers["set-cookie"]).split(";")[0]!;
+      const open = (value: string) => fixture.app.inject({ url: "/web/sample", headers: { cookie: value } });
+      const expires = issuedAt + 30 * 24 * 60 * 60_000;
+      clock.mockReturnValue(expires - 1);
+      expect((await open(cookie)).statusCode).toBe(200);
+
+      const oldSignature = createHmac("sha256", "test-access-secret")
+        .update(`site-access\0${siteId}\0${fixture.row.site.passcodeHash}`).digest("base64url");
+      const oldName = `linksense_site_access_${siteId.replaceAll("-", "")}`;
+      expect((await open(`${oldName}=${oldSignature}`)).statusCode).toBe(401);
+      expect((await open(`__Host-${oldName}=${oldSignature}`)).statusCode).toBe(401);
+      expect((await open(cookie.replace(String(expires), String(expires + 60_000)))).statusCode).toBe(401);
+
+      clock.mockReturnValue(expires);
+      expect((await open(cookie)).statusCode).toBe(401);
+    } finally {
+      clock.mockRestore();
+    }
   });
 
   it("returns to the original address and query after retrying the passcode form", async () => {
@@ -281,20 +315,36 @@ describe("website HTTP boundary", () => {
     expect(retry.headers.location).toBe(destination);
   });
 
-  it("rejects unlocks before password verification when admission fails", async () => {
+  it.each(["/web/sample/unlock", `/web/_unlock/${siteId}`])("rejects unlocks at %s before password verification when admission fails", async url => {
     const fixture = await setup();
     fixture.row.site.passcodeHash = "not-a-verifiable-hash";
     const request = {
-      method: "POST", url: "/web/sample/unlock", payload: "passcode=sunrise",
+      method: "POST", url, payload: "passcode=sunrise",
       headers: { "content-type": "application/x-www-form-urlencoded" },
     } as const;
-    fixture.takeUnlockAttempt.mockResolvedValueOnce(false);
-    expect((await fixture.app.inject(request)).statusCode).toBe(429);
-    expect(fixture.takeUnlockAttempt).toHaveBeenCalledWith(siteId, "127.0.0.1");
-    fixture.takeUnlockAttempt.mockRejectedValueOnce(new Error("redis unavailable"));
+    fixture.unlockLimits.takeSite.mockResolvedValueOnce(false);
+    const limited = await fixture.app.inject(request);
+    expect(limited.statusCode).toBe(429);
+    expect(limited.headers["set-cookie"]).toBeUndefined();
+    expect(fixture.unlockLimits.incrementIp).toHaveBeenCalledWith("127.0.0.1");
+    expect(fixture.unlockLimits.takeSite).toHaveBeenCalledWith(siteId);
+    fixture.unlockLimits.takeSite.mockRejectedValueOnce(new Error("redis unavailable"));
     const unavailable = await fixture.app.inject(request);
     expect(unavailable.statusCode).toBe(503);
     expect(unavailable.headers["set-cookie"]).toBeUndefined();
+  });
+
+  it.each(["/web/sample/unlock", `/web/_unlock/${siteId}`])("rejects a limited IP at %s before parsing the form or loading the site", async url => {
+    const fixture = await setup();
+    fixture.unlockLimits.incrementIp.mockResolvedValueOnce({ current: 6, ttl: 30_000 });
+    const response = await fixture.app.inject({
+      method: "POST", url, payload: "passcode=sunrise",
+      headers: { "content-type": "application/octet-stream", "accept-language": "en-US" },
+    });
+    expect(response.statusCode).toBe(429);
+    expect(response.body).toContain("External access requests are too frequent.");
+    expect(fixture.store.publicSite).not.toHaveBeenCalled();
+    expect(fixture.store.publicSiteById).not.toHaveBeenCalled();
   });
 
   it.each(["http", "https"])("loads protected release assets without iframe cookies on %s", async protocol => {

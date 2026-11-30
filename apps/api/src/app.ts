@@ -204,38 +204,7 @@ export async function buildApi(
     bodyLimit: maximumMultipartFileSize + 1024 * 1024,
   });
 
-  registerPublicAppGateway(app, services.webSiteBackends, services.webSites,
-    new WebSiteVisitorSessions(services.redis.client, services.config), services.config);
-  const takeUnlockAttempt = (siteId: string, ip: string) => services.redis.takeWebSiteUnlockAttempt(siteId, ip);
-  registerWebSiteBackendGateway(app, services.webSiteBackends, services.webSites, {
-    accessSecret: services.config.jwtSecret, takeUnlockAttempt,
-    ...(services.config.analytics ? { analyticsOrigin: new URL(services.config.analytics.baseUrl).origin } : {}),
-  });
-  app.addHook("onRequest", (request, _reply, done) => { withTaskLatencyContext(request.log, done, { requestId: request.id }); });
-  app.addHook("onResponse", async () => { finishTaskRequest(); });
-  await app.register(cors, createApiCorsOptions(services.config.publicBaseUrl));
-  registerClientBuildGuard(app, buildId);
-  await app.register(cookie);
-  await app.register(jwt, {
-    secret: services.config.jwtSecret,
-    sign: { expiresIn: ACCESS_TOKEN_TTL_SECONDS },
-  });
-  await app.register(multipart, {
-    limits: {
-      files: 1,
-      fileSize: maximumMultipartFileSize,
-    },
-  });
-  await app.register(authenticationPlugin, { prisma: services.prisma });
-  const browserUseEndpoint = new URL("api/v1/local-browser", `${services.config.publicBaseUrl.replace(/\/$/, "")}/`);
-  const authService = createAuthService(app, services);
-  await authService.prepare();
-  await services.jobs.start(authService, services.system);
-  await services.passwordResetMail.start();
-
-  registerRunnerRuntimeScope(app, services.prisma, services.config.runnerSharedSecret);
-  registerResponseSecurityHeaders(app);
-
+  // The public gateway plugins boot before the rest of the API routes.
   app.setErrorHandler((error, request, reply) => {
     const normalized = normalizeError(error);
     const locale = resolveLocale(
@@ -265,6 +234,41 @@ export async function buildApi(
         ),
       );
   });
+
+  registerPublicAppGateway(app, services.webSiteBackends, services.webSites,
+    new WebSiteVisitorSessions(services.redis.client, services.config), services.config);
+  const unlockLimits = {
+    incrementIp: (ip: string) => services.redis.incrementWebSiteUnlockIp(ip),
+    takeSite: (siteId: string) => services.redis.takeWebSiteUnlockSite(siteId),
+  };
+  registerWebSiteBackendGateway(app, services.webSiteBackends, services.webSites, {
+    accessSecret: services.config.jwtSecret, unlockLimits,
+    ...(services.config.analytics ? { analyticsOrigin: new URL(services.config.analytics.baseUrl).origin } : {}),
+  });
+  registerResponseSecurityHeaders(app);
+  app.addHook("onRequest", (request, _reply, done) => { withTaskLatencyContext(request.log, done, { requestId: request.id }); });
+  app.addHook("onResponse", async () => { finishTaskRequest(); });
+  await app.register(cors, createApiCorsOptions(services.config.publicBaseUrl));
+  registerClientBuildGuard(app, buildId);
+  await app.register(cookie);
+  await app.register(jwt, {
+    secret: services.config.jwtSecret,
+    sign: { expiresIn: ACCESS_TOKEN_TTL_SECONDS },
+  });
+  await app.register(multipart, {
+    limits: {
+      files: 1,
+      fileSize: maximumMultipartFileSize,
+    },
+  });
+  await app.register(authenticationPlugin, { prisma: services.prisma });
+  const browserUseEndpoint = new URL("api/v1/local-browser", `${services.config.publicBaseUrl.replace(/\/$/, "")}/`);
+  const authService = createAuthService(app, services);
+  await authService.prepare();
+  await services.jobs.start(authService, services.system);
+  await services.passwordResetMail.start();
+
+  registerRunnerRuntimeScope(app, services.prisma, services.config.runnerSharedSecret);
 
   if (services.storage instanceof LocalFilesystemObjectStorage) {
     await registerLocalObjectStorageRoutes(app, services.storage);
@@ -584,7 +588,7 @@ export async function buildApi(
   await app.register(htmlPreviewRoutes, { prefix: "/api/v1/conversations", service: services.htmlPreviews });
   await app.register(htmlPreviewResourceRoutes, { prefix: "/html-preview", service: services.htmlPreviews });
   await app.register(webSiteRoutes, { prefix: "/api/v1/web-sites", service: services.webSites, publicBaseUrl: services.config.publicBaseUrl });
-  await app.register(publicWebSiteRoutes, { prefix: "/web", service: services.webSites, publicBaseUrl: services.config.publicBaseUrl, accessSecret: services.config.jwtSecret, takeUnlockAttempt,
+  await app.register(publicWebSiteRoutes, { prefix: "/web", service: services.webSites, publicBaseUrl: services.config.publicBaseUrl, accessSecret: services.config.jwtSecret, unlockLimits,
     ...(services.config.analytics ? { analyticsBaseUrl: services.config.analytics.baseUrl } : {}) });
   await app.register(internalWebSiteRoutes, { prefix: "/internal/web-sites", service: services.webSites, sharedSecret: services.config.runnerSharedSecret, publicBaseUrl: services.config.publicBaseUrl });
   await app.register(automationRoutes, {
@@ -765,7 +769,8 @@ export function registerResponseSecurityHeaders(app: FastifyInstance): void {
         "camera=(), microphone=(self), geolocation=()",
       );
     }
-    if (!reply.hasHeader("x-frame-options") && !isEmbeddedApplicationFrame(requestPathname(request.url))) {
+    // Public app framing is set by the gateway after it resolves the site type.
+    if (!reply.hasHeader("x-frame-options") && !request.url.startsWith("/app/") && !isEmbeddedApplicationFrame(requestPathname(request.url))) {
       reply.header("x-frame-options", "SAMEORIGIN");
     }
     if (!reply.hasHeader("content-security-policy")) {
