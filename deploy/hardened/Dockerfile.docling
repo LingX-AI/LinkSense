@@ -1,13 +1,14 @@
 # syntax=docker/dockerfile:1.7
-ARG UPSTREAM_IMAGE=quay.io/docling-project/docling-serve-cpu:v1.36.0
+ARG UPSTREAM_IMAGE=quay.io/docling-project/docling-serve-cpu:v1.40.0
 FROM ghcr.io/astral-sh/uv:0.9.13 AS uv
 FROM ${UPSTREAM_IMAGE}
 USER 0
 COPY --from=uv /uv /usr/local/bin/uv
-# Core 2.103.0 fixes table chunking with heading context under the token limit.
+# Core 2.108.0 is the version bundled with Serve 1.40.0 and keeps the
+# contextualized table-token and heading-context chunking fixes.
 # LinkSense runs the vendor's RQ backend exclusively. Ray is an optional engine
 # with unrelated Java dependencies; do not ship an unused backend in this image.
-RUN printf '%s\n' 'docling-core==2.103.0 --hash=sha256:2b406fbf20f02289ae6356d8e09d4eea0db41ae42fc0f7f56aae9b48b075bec7' \
+RUN printf '%s\n' 'docling-core==2.108.0 --hash=sha256:ffda59d5f497aa2cf4d9b17fc706ea89a9e160ca0fdc502560bb31980d9c9036' \
     | uv pip install --python /opt/app-root/bin/python --no-cache --no-deps --only-binary=:all: --require-hashes -r - \
   && uv pip uninstall --python /opt/app-root/bin/python ray \
   && DOCLING_SERVE_ENG_KIND=rq DOCLING_SERVE_ENG_RQ_REDIS_URL=redis://127.0.0.1:6379/0 HF_HUB_OFFLINE=1 /opt/app-root/bin/python -c 'import importlib.util; import docling_serve.app; import docling_jobkit.orchestrators.rq.orchestrator; assert importlib.util.find_spec("ray") is None'

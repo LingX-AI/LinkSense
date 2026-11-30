@@ -6,16 +6,16 @@ import {
 import * as ajvFormatsModule from "ajv-formats"
 import type { FormatsPlugin } from "ajv-formats"
 
-import { DOCLING_DOCUMENT_V1_10_0_SCHEMA } from "./contracts/docling-document-v1.10.0.schema.js"
+import { DOCLING_DOCUMENT_V1_12_0_SCHEMA } from "./contracts/docling-document-v1.12.0.schema.js"
 import { KnowledgeProcessingError } from "./errors.js"
 
 export const DOCLING_DOCUMENT_SCHEMA_UPSTREAM_SHA256 =
-  "ea0bdb4974e234ca4854335e5191f8cf9437fa26c35b4ea3e1eebf273f664a60"
+  "517968dbdebfc21d6d3a030772d818c44b278c3a0f6583c3f1b170e02506809e"
 export const DOCLING_DOCUMENT_SCHEMA_CANONICAL_SHA256 =
-  "13a66c1b6a2717cc3e3f5490b02723aa20217224d5ed9f7a52e299000ff92769"
-export const DOCLING_CORE_CONTRACT_TAG = "v2.103.0"
+  "f8669c57721d367a8b223952fe72d6c8fa08b9a295aa5ef2876d6ebb36c5697f"
+export const DOCLING_CORE_CONTRACT_TAG = "v2.108.0"
 export const DOCLING_CORE_CONTRACT_COMMIT =
-  "a1a81965908133e97101801416aa576bc4a26c0b"
+  "5b767924cced614163e893d87612f4f674fc99d6"
 
 export type DoclingImageBearingCollection = Readonly<{
   propertyName: string
@@ -23,10 +23,10 @@ export type DoclingImageBearingCollection = Readonly<{
 }>
 
 const imageBearingCollections = discoverImageBearingCollections(
-  DOCLING_DOCUMENT_V1_10_0_SCHEMA,
+  DOCLING_DOCUMENT_V1_12_0_SCHEMA,
 )
 const runtimeSchema = normalizePydanticPatterns(
-  DOCLING_DOCUMENT_V1_10_0_SCHEMA,
+  DOCLING_DOCUMENT_V1_12_0_SCHEMA,
 ) as AnySchema
 const ajv = new Ajv2020({
   allErrors: true,
@@ -61,7 +61,7 @@ export function assertDoclingDocumentContract(
     input === null ||
     Array.isArray(input) ||
     Reflect.get(input, "schema_name") !== "DoclingDocument" ||
-    Reflect.get(input, "version") !== "1.10.0"
+    Reflect.get(input, "version") !== "1.12.0"
   ) {
     throw new KnowledgeProcessingError("KNOWLEDGE_DOCLING_RESULT_INVALID")
   }
@@ -74,7 +74,7 @@ export function assertDoclingDocumentContract(
 }
 
 export function canonicalDoclingDocumentSchemaJson(): string {
-  return JSON.stringify(DOCLING_DOCUMENT_V1_10_0_SCHEMA)
+  return JSON.stringify(DOCLING_DOCUMENT_V1_12_0_SCHEMA)
 }
 
 /**

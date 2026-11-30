@@ -547,7 +547,7 @@ function hybridHealthDocument(): Buffer {
   return Buffer.from(
     JSON.stringify({
       schema_name: "DoclingDocument",
-      version: "1.10.0",
+      version: doclingRuntimeVersions.documentSchema,
       name: "linksense-hybrid-health",
       origin: null,
       furniture: root("furniture"),

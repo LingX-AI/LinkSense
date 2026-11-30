@@ -20,7 +20,7 @@ verified digests without rebuilding the third-party components.
 | BusyBox | `docker.io/library/busybox:1.37.0` | Core and Full, setup | [GPLv2](https://www.busybox.net/license.html) |
 | nginx | `docker.io/library/nginx:1.30-alpine` | Core and Full | [BSD 2-Clause](https://nginx.org/LICENSE) |
 | Elasticsearch official distribution | `docker.elastic.co/elasticsearch/elasticsearch-wolfi:8.19.22` | Full | [Elastic License 2.0](https://www.elastic.co/licensing/elastic-license) |
-| Docling Serve (CPU) | `quay.io/docling-project/docling-serve-cpu:v1.36.0` | Full | [MIT](https://github.com/docling-project/docling-serve/blob/v1.36.0/LICENSE) |
+| Docling Serve (CPU) | `quay.io/docling-project/docling-serve-cpu:v1.40.0` | Full | [MIT](https://github.com/docling-project/docling-serve/blob/v1.40.0/LICENSE) |
 
 Redis 7.4 is source-available under RSALv2 or SSPLv1, rather than an
 OSI-approved open-source license. The AGPLv3 option added to some Elasticsearch
@@ -47,8 +47,9 @@ unchanged. The reproducible build inputs are in `deploy/runtime/tooling-security
 Their Dockerfiles are in `deploy/hardened/`: system packages receive vendor
 security updates, PostgreSQL's gosu 1.19 is rebuilt with Go 1.27.1, Elasticsearch
 8.19.22 receives checksum-pinned Jackson 2.21.7 and jsoup 1.23.2 bytecode, and
-Docling Serve uses the RQ backend and includes the table-chunking fix from
-[Docling Core 2.103.0](https://github.com/docling-project/docling-core/releases/tag/v2.103.0).
+Docling Serve uses the RQ backend and includes the contextualized table-token
+and heading-context chunking fixes from
+[Docling Core 2.108.0](https://github.com/docling-project/docling-core/releases/tag/v2.108.0).
 Original component licenses and notices remain in the images. The modified
 Elasticsearch binaries retain ELv2 terms. No application data or database
 migration is altered by these packaging changes.
