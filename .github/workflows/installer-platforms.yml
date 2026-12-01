@@ -5,6 +5,8 @@ on:
     branches: [main]
     paths:
       - '*.sh'
+      - 'deploy/compose/docker-compose.production.yml'
+      - 'deploy/nginx/production-gateway.conf.template'
       - 'deploy/release/**'
       - 'scripts/*install*'
       - 'scripts/fixtures/published-*'
@@ -14,6 +16,8 @@ on:
   pull_request:
     paths:
       - '*.sh'
+      - 'deploy/compose/docker-compose.production.yml'
+      - 'deploy/nginx/production-gateway.conf.template'
       - 'deploy/release/**'
       - 'scripts/*install*'
       - 'scripts/fixtures/published-*'
@@ -31,7 +35,7 @@ concurrency:
 
 jobs:
   gateway-routing:
-    name: Gateway after Web IP replacement
+    name: Installer and production gateways
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -39,7 +43,7 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
-      - name: Reproduce stale gateway DNS and verify source service activation
+      - name: Verify release activation and production site routing
         run: node scripts/installer-gateway-smoke.mjs
 
   native-scripts:
