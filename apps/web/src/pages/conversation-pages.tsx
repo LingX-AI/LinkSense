@@ -1380,16 +1380,15 @@ export function ConversationPage({
     (knowledgeBasesLoading || knowledgeBaseSelectionVerificationFailed)
 
   const conversation = conversationQuery.data
+  // Published releases can outlive the source turn in the chat's file projection.
   const canShowSiteDeliveries = Boolean(
     user &&
-    conversationId &&
+    conversation &&
+    conversation.id === conversationId &&
     !isNew &&
     !embedded &&
     !readOnly &&
-    !conversation?.application &&
-    conversation?.files?.some(
-      (file) => file.kind === "artifact" && file.mime_type === "text/html"
-    )
+    !conversation.application
   )
   const siteDeliveries = useQuery({
     queryKey: webSiteKeys.deliveries(user?.id, conversationId),

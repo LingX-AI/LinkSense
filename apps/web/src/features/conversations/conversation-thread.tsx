@@ -4979,8 +4979,10 @@ export function ConversationThread({
     string,
     Map<string, ConversationWebSite>
   >()
+  const unanchoredSiteDeliveries = new Map<string, ConversationWebSite>()
   const deliveredSiteFileIds = new Set<string>()
   for (const site of siteDeliveries ?? []) {
+    if (site.turn_id === null) continue
     const sites = siteDeliveriesByTurn.get(site.turn_id) ?? new Map()
     sites.set(site.id, site)
     siteDeliveriesByTurn.set(site.turn_id, sites)
@@ -5835,6 +5837,30 @@ export function ConversationThread({
         ),
       ]
     : loadedRows
+  const fallbackSiteArtifacts = new Map<string, ConversationFile>()
+  if (siteDeliveries?.length) {
+    // Reserve indexed placeholders for their own site cards while history loads.
+    const rowTurnIds = new Set(messageRows.map((row) => row.turnId))
+    const sitesWithRows = new Set<string>()
+    for (const site of siteDeliveries) {
+      if (site.turn_id !== null && rowTurnIds.has(site.turn_id)) {
+        sitesWithRows.add(site.id)
+      }
+    }
+    for (const site of siteDeliveries) {
+      if (sitesWithRows.has(site.id)) continue
+      unanchoredSiteDeliveries.set(site.id, site)
+      // Null-anchored files stay in the existing artifact list.
+      if (site.turn_id === null) continue
+      const fileId = site.source_file_id.toLowerCase()
+      const file = conversationFilesById.get(fileId)
+      if (file) fallbackSiteArtifacts.set(fileId, file)
+    }
+  }
+  const unanchoredArtifacts = visibleArtifacts(conversation.artifacts)?.filter(
+    (file) => !file.turn_id || !turnById.has(file.turn_id)
+  )
+  const showEmptyState = !suppressEmptyState && unanchoredSiteDeliveries.size === 0
 
   return (
     <div
@@ -5881,9 +5907,9 @@ export function ConversationThread({
               onSelect={onStarterQuestionSelect}
             />
           ) : (
-            (!suppressEmptyState || emptyNotice) && (
+            (showEmptyState || emptyNotice) && (
               <div className="conversation-empty-stack">
-                {!suppressEmptyState && (
+                {showEmptyState && (
                   <EmptyState title={t("conversation.listEmpty")} />
                 )}
                 {emptyNotice && (
@@ -5916,10 +5942,18 @@ export function ConversationThread({
             </div>
           )}
 
+          {[...unanchoredSiteDeliveries.values()].map((site) => (
+            <ConversationSiteCard key={site.id} site={site} />
+          ))}
           <ArtifactFiles
-            files={visibleArtifacts(conversation.artifacts)?.filter(
-              (file) => !file.turn_id || !turnById.has(file.turn_id)
-            )}
+            files={
+              fallbackSiteArtifacts.size
+                ? [
+                    ...(unanchoredArtifacts ?? []),
+                    ...fallbackSiteArtifacts.values(),
+                  ]
+                : unanchoredArtifacts
+            }
             loadPreview={loadArtifactPreview}
             onPreviewOfficeDocument={openOfficeDocument}
             onDownload={onDownload}

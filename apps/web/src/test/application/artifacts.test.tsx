@@ -13,6 +13,48 @@ import {
 describe("LinkSense application", () => {
   setupApplicationTests()
 
+  it("restores a published site even when its source file is outside the current chat history", async () => {
+    const id = "50000000-0000-4000-8000-000000000001"
+    const url = `https://public.example.test/app/s/${id}`
+    const { fetchMock } = installApiMock({
+      conversationOverride: { files: [], artifacts: [] },
+    })
+    const originalFetch = fetchMock.getMockImplementation()
+    if (!originalFetch) throw new Error("Application API mock is missing")
+    fetchMock.mockImplementation(async (input, init) => {
+      if (
+        new URL(String(input), window.location.origin).pathname ===
+        "/api/v1/web-sites/by-conversation/c1"
+      ) {
+        expect(new Headers(init?.headers).get("authorization")).toMatch(
+          /^Bearer /
+        )
+        return json({
+          success: true,
+          data: [
+            {
+              id,
+              turn_id: null,
+              source_file_id: "50000000-0000-4000-8000-000000000002",
+              name: "既有公开网站",
+              slug: "existing-site",
+              status: "published",
+              url,
+            },
+          ],
+        })
+      }
+      return originalFetch(input, init)
+    })
+
+    renderApp()
+
+    expect(await screen.findByRole("link", { name: url })).toHaveAttribute(
+      "href",
+      url
+    )
+  })
+
   it.each(["attachment", "image_preview"] as const)(
     "loads a viewed %s through its authenticated image endpoint without registering an artifact",
     async (kind) => {

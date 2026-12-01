@@ -45,16 +45,16 @@ export class WebSiteRepository {
     // Releases retain the original file even when a later task updates the same site.
     return this.prisma.$queryRaw<unknown[]>(Prisma.sql`
       SELECT DISTINCT
-        s.id, s.name, s.slug, s.status, s.backend_id, f.id AS source_file_id, f.turn_id
+        s.id, s.name, s.slug, s.status, s.backend_id, f.id AS source_file_id, t.id AS turn_id
       FROM conversation_files f
       JOIN conversations c ON c.id = f.conversation_id
-      JOIN conversation_turns t ON t.id = f.turn_id AND t.conversation_id = c.id
+      LEFT JOIN conversation_turns t ON t.id = f.turn_id AND t.conversation_id = c.id
         AND t.codex_thread_id = c.codex_thread_id
       JOIN web_site_releases r ON r.source_file_id = f.id
       JOIN web_sites s ON s.id = r.site_id AND s.owner_id = c.owner_id
       WHERE f.conversation_id = ${conversationId}::uuid AND c.owner_id = ${ownerId}::uuid
         AND f.kind = 'artifact'
-      ORDER BY f.turn_id, s.id, f.id
+      ORDER BY t.id, s.id, f.id
     `);
   }
 

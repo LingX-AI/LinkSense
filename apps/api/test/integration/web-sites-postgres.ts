@@ -115,6 +115,8 @@ try {
   const otherToken = api.jwt.sign({ sub: other.id, email: other.email, role: other.role, auth_valid_after: other.authValidAfter.toISOString() });
   const headers = { authorization: `Bearer ${token}` };
   const prefix = "/api/v1/web-sites";
+  const deliveryUrl = `${prefix}/by-conversation/${task.id}`;
+  const deliveries = async () => conversationWebSitesSchema.parse((await api.inject({ url: deliveryUrl, headers })).json().data);
   const publicRequest = (url: string) => api.inject({ url, headers: { host: new URL(publicBaseUrl).host } });
   const framePath = async (url: string): Promise<string> => {
     const shell = await publicRequest(url);
@@ -127,8 +129,15 @@ try {
     const page = await services!.webSites.publicEntry({ slug });
     return `/web/${slug}/_releases/${page.releaseId}/${page.entryPath}`;
   };
+  const upgradedDeliveries = await deliveries();
+  assert.equal(upgradedDeliveries.length, 2);
+  assert.deepEqual((await api.inject({ url: deliveryUrl, headers: { authorization: `Bearer ${otherToken}` } })).json().data, []);
   for (const { site: upgradeSite, deleted } of upgradeSites) {
     if (deleted) continue;
+    assert.deepEqual(upgradedDeliveries.find(delivery => delivery.id === upgradeSite.id), {
+      id: upgradeSite.id, name: upgradeSite.name, slug: upgradeSite.slug, status: upgradeSite.status,
+      turn_id: null, source_file_id: legacy.id, url: `${publicBaseUrl}${webApplicationPath(upgradeSite.id)}`,
+    });
     assert.equal((await api.inject(`/web/${upgradeSite.slug}`)).statusCode, upgradeSite.status === "published" ? 200 : 404);
     assert.equal((await api.inject(`/web/${upgradeSite.slug}/_releases/${upgradeSite.currentReleaseId}/index.html`)).statusCode, upgradeSite.status === "published" ? 200 : 404);
     if (upgradeSite.status === "published") assert.equal((await publicRequest(await framePath(webApplicationPath(upgradeSite.id)))).statusCode, 200);
@@ -136,7 +145,7 @@ try {
     assert.equal((await api.inject({ method: "PATCH", url: `${prefix}/${upgradeSite.id}`, headers, payload: { name: "Upgraded site" } })).statusCode, 200);
     assert.equal((await api.inject({ method: "DELETE", url: `${prefix}/${upgradeSite.id}`, headers })).statusCode, 204);
   }
-  console.log("PASS: migration purges historical tombstones and removes the obsolete column; existing published and disabled sites retain their metadata, links, downloads and management operations.");
+  console.log("PASS: migration purges tombstones; existing published and disabled sites retain metadata, links, chat deliveries, downloads and management operations.");
   const createSite = async (fileId: string, slug?: string) => {
     const response = await api.inject({ method: "POST", url: prefix, headers, payload: { conversation_id: task.id, file_id: fileId, name: "山海集 · 网页分享验证", ...(slug ? { slug } : {}) } });
     assert.equal(response.statusCode, 201, response.body);
@@ -167,11 +176,12 @@ try {
   const register = () => services!.files.registerArtifact({ ownerId: owner.id, conversationId: task.id, codexTurnId: "qa-turn", workspaceRelativePath: "artifacts/site/index.html", displayName: "山海集.html", mimeType: "text/html", webRootRelativePath: "artifacts/site" });
   const first = await register();
   const site = await createSite(first.file_id, "shanhai-demo");
-  const deliveryUrl = `${prefix}/by-conversation/${task.id}`;
-  const deliveries = async () => conversationWebSitesSchema.parse((await api.inject({ url: deliveryUrl, headers })).json().data);
   assert.deepEqual(await deliveries(), [{
     id: site.id, turn_id: sourceTurn.id, source_file_id: first.file_id,
     name: site.name, slug: site.slug, status: "published", url: `${publicBaseUrl}${site.url_path}`,
+  }, {
+    id: legacySite.id, turn_id: null, source_file_id: legacy.id,
+    name: legacySite.name, slug: legacySite.slug, status: "published", url: `${publicBaseUrl}${legacySite.url_path}`,
   }]);
   assert.deepEqual((await api.inject({ url: deliveryUrl, headers: { authorization: `Bearer ${otherToken}` } })).json().data, []);
   const initialEntry = await framePath(site.url_path);

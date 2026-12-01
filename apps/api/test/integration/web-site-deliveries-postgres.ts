@@ -15,14 +15,14 @@ try {
   } });
   const firstTask = await createTask("original-thread");
   const nextTask = await createTask("next-thread");
-  const createTurn = (conversationId: string, thread: string) => db.conversationTurn.create({ data: {
-    conversationId, submittedBy: owner.id, sequenceNo: 1, codexThreadId: thread, codexTurnId: `${thread}-turn`,
+  const createTurn = (conversationId: string, thread: string, sequenceNo = 1) => db.conversationTurn.create({ data: {
+    conversationId, submittedBy: owner.id, sequenceNo, codexThreadId: thread, codexTurnId: `${thread}-turn`,
     status: "completed", submitMode: "normal", capabilityGeneration: "a".repeat(64), capabilitiesJson: [],
     startedAt: new Date(), completedAt: new Date(),
   } });
   const firstTurn = await createTurn(firstTask.id, "original-thread");
   const nextTurn = await createTurn(nextTask.id, "next-thread");
-  const createFile = (conversationId: string, turnId: string) => db.conversationFile.create({ data: {
+  const createFile = (conversationId: string, turnId: string | null) => db.conversationFile.create({ data: {
     conversationId, turnId, kind: "artifact", source: "agent_generated", status: "registered", filename: "index.html",
     mimeType: "text/html", sizeBytes: 10, storageBackend: "minio", minioObjectKey: `fixture/${turnId}`,
     downloadable: true, downloadCardEventId: randomUUID(),
@@ -52,6 +52,25 @@ try {
   assert.deepEqual(await repository.conversationDeliveries(owner.id, nextTask.id), [{
     ...expected, status: "disabled", source_file_id: nextFile.id, turn_id: nextTurn.id,
   }]);
+
+  // Pre-publishing-tool releases could use artifacts without a turn. Replaced
+  // threads and inconsistent file/turn associations must never project a turn anchor.
+  const formerTurn = await createTurn(firstTask.id, "former-thread", 2);
+  const unanchoredFiles = await Promise.all([
+    createFile(firstTask.id, null),
+    createFile(firstTask.id, formerTurn.id),
+    createFile(firstTask.id, nextTurn.id),
+  ]);
+  await db.webSiteRelease.createMany({ data: unanchoredFiles.map(file => ({
+    siteId, sourceFileId: file.id, manifestJson: {},
+  })) });
+  assert.deepEqual(await repository.conversationDeliveries(owner.id, firstTask.id), [
+    { ...expected, status: "disabled" },
+    ...unanchoredFiles.map(file => ({
+      ...expected, status: "disabled", source_file_id: file.id, turn_id: null,
+    })).sort((a, b) => a.source_file_id.localeCompare(b.source_file_id)),
+  ]);
+  assert.deepEqual(await repository.conversationDeliveries(other.id, firstTask.id), []);
 
   const assertTurn = (userId = owner.id, conversationId = nextTask.id) =>
     repository.assertActiveTurn(userId, conversationId, nextTurn.id);

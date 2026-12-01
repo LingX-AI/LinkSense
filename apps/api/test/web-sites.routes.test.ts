@@ -61,9 +61,8 @@ describe("website HTTP boundary", () => {
     });
   });
 
-  it("returns only owner-scoped site delivery metadata with the site's current status", async () => {
+  it.each(["60000000-0000-4000-8000-000000000001", null])("returns only owner-scoped delivery metadata with turn %s and current site status", async turnId => {
     const fixture = await setup();
-    const turnId = "60000000-0000-4000-8000-000000000001";
     fixture.store.conversationDeliveries.mockResolvedValue([{ id: siteId, turn_id: turnId, source_file_id: fileId, name: "Sample", slug: "sample", status: "disabled", internal: "private" }]);
     const url = `/api/v1/web-sites/by-conversation/${taskId}`;
     expect((await fixture.app.inject(url)).statusCode).toBe(401);
