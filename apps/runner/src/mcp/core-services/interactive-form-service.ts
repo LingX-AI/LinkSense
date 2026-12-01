@@ -4,7 +4,6 @@ import {
   conversationFormRequestedSchema,
   conversationFormResponseSemanticsMatchesSchema,
   conversationFormResponseSemanticsSchema,
-  conversationFormTextSuggestsSensitiveValue,
   conversationUserInputResponseSchema,
   emitInteractiveApplicationCustomEventInputSchema,
 } from "@linksense/shared"
@@ -130,22 +129,6 @@ const interactiveFormArgumentsSchema = z
         code: "custom",
         path: ["fields"],
         message: "duplicate_field_id",
-      })
-    }
-    const sensitivePrompt = [
-      input.message,
-      ...input.fields.flatMap((field) => [
-        field.id,
-        field.label,
-        field.description ?? "",
-        "placeholder" in field ? (field.placeholder ?? "") : "",
-      ]),
-    ].find(conversationFormTextSuggestsSensitiveValue)
-    if (sensitivePrompt) {
-      context.addIssue({
-        code: "custom",
-        path: ["fields"],
-        message: "sensitive_field_forbidden",
       })
     }
     if (input.purpose === "input" && input.approval !== undefined) {
@@ -296,7 +279,7 @@ export const interactiveFormCoreMcpModule = {
               : undefined
           return failureToolResult({
             code: "INTERACTIVE_FORM_INVALID",
-            retryable: !isSensitiveFormValidationError(error),
+            retryable: true,
             ...(details ? { details } : {}),
           })
         }
@@ -569,11 +552,4 @@ function normalizeApplicationEventArguments(input: unknown): unknown {
     // The strict public schema below returns the normal invalid-arguments result.
   }
   return input
-}
-
-function isSensitiveFormValidationError(error: unknown): boolean {
-  return (
-    error instanceof z.ZodError &&
-    error.issues.some((issue) => issue.message === "sensitive_field_forbidden")
-  )
 }

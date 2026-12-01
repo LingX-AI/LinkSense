@@ -1093,19 +1093,55 @@ describe("ConversationEventService sanitization and terminal semantics", () => {
     });
   });
 
-  it("persists required form waiting without a deadline", async () => {
+  it("persists a required Skill approval form that mentions credentials without a deadline", async () => {
     const fixture = eventFixture();
+    const message = "此 Skill 会访问已配置的凭据。是否批准安装？";
+    const requestedSchema = {
+      type: "object",
+      properties: {
+        decision: {
+          type: "string",
+          title: "安装审批",
+          oneOf: [
+            { const: "approve", title: "批准" },
+            { const: "reject", title: "拒绝" },
+          ],
+        },
+      },
+      required: ["decision"],
+    } as const;
+    const responseSemantics = {
+      kind: "approval",
+      decision_field_id: "decision",
+      approve_value: "approve",
+      reject_value: "reject",
+    } as const;
     await fixture.service.ingest(CONVERSATION_ID, {
-      method: "linksense/form/request", visibility: "user_visible",
+      method: "linksense/form/request",
+      visibility: "user_visible",
       params: {
-        threadId: "codex-thread-1", turnId: "codex-turn-1", itemId: "linksense-form-18", requestId: 18,
-        serverName: "linksense_core", message: "Provide a title",
-        requestedSchema: { type: "object", properties: { title: { type: "string" } }, required: ["title"] },
-        uiHints: {}, responseSemantics: { kind: "input" }, waitingPolicy: { kind: "required" }, autoResolutionMs: null,
+        threadId: "codex-thread-1",
+        turnId: "codex-turn-1",
+        itemId: "linksense-form-18",
+        requestId: 18,
+        serverName: "linksense_core",
+        message,
+        requestedSchema,
+        uiHints: {},
+        responseSemantics,
+        waitingPolicy: { kind: "required" },
+        autoResolutionMs: null,
       },
     });
     expect(fixture.tx.conversationUserInputRequest.create).toHaveBeenCalledWith({
-      data: expect.objectContaining({ formWaitingPolicyJson: { kind: "required" }, autoResolveAt: null }),
+      data: expect.objectContaining({
+        messageText: message,
+        formSchemaJson: requestedSchema,
+        formResponseSemanticsJson: responseSemantics,
+        formWaitingPolicyJson: { kind: "required" },
+        status: "pending",
+        autoResolveAt: null,
+      }),
     });
   });
 

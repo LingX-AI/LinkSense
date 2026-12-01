@@ -47,7 +47,6 @@ import {
   conversationFormRecommendationDelayMs,
   conversationFormWaitingPolicySchema,
   conversationFormWaitingPolicyMatchesSchema,
-  conversationFormRequestsSensitiveValue,
   conversationFormResponseSemanticsMatchesSchema,
   conversationFormResponseMatchesSchema,
   conversationFormResponseSemanticsSchema,
@@ -2684,9 +2683,6 @@ export class AppServerProcessPool {
         false,
         403,
       );
-    }
-    if (conversationFormRequestsSensitiveValue(input.message, input.requestedSchema)) {
-      throw new InteractiveFormRequestError("INTERACTIVE_FORM_INVALID", false, 400);
     }
     return this.waitForUserForm(conversationId, managed, input, signal);
   }
