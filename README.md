@@ -16,7 +16,7 @@ LinkSense gives organizations one governed place to run agent tasks, share reusa
 Deploy it on your servers or private cloud, choose hosted or compatible local models, and keep task data and files on your own infrastructure.
 
 <p align="center">
-  <video src="https://github.com/user-attachments/assets/379a908c-3790-4ddd-9d5f-2de8eedae28c" controls width="960"></video>
+  <video src="https://github.com/user-attachments/assets/9ac0cf11-7139-48e0-b0dc-c204c3fcd36c" controls width="960"></video>
 </p>
 
 > [!TIP]
