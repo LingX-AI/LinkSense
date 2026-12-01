@@ -2015,7 +2015,7 @@ test("shared Python and Node runtimes are lockfile-driven and smoke tested", asy
     assert.match(pythonLock, new RegExp(`name = "${packageName}"`, "u"));
   }
   assert.deepEqual(Object.keys(nodeProject.dependencies).sort(), nodePackages);
-  assert.equal(nodeProject.packageManager, "pnpm@10.34.6");
+  assert.equal(nodeProject.packageManager, "pnpm@12.25.1");
   for (const packageName of nodePackages) {
     assert.match(nodeLock, new RegExp(`      ${packageName}:`, "u"));
   }
@@ -2034,7 +2034,8 @@ test("worker restricts native marketplaces to the mounted LinkSense source while
     readFile(codexConfigPath, "utf8").then(parse),
   ]);
 
-  assert.deepEqual(requirements.marketplaces, {
+  // smol-toml 1.9 returns null-prototype records; compare the plain data.
+  assert.deepEqual(JSON.parse(JSON.stringify(requirements.marketplaces)), {
     restrict_to_allowed_sources: true,
     allowed_sources: {
       linksense: { source: "local", path: "/home/linksense" },
@@ -2365,7 +2366,7 @@ test("per-user package managers serialize writes and preserve immutable fallback
   assert.match(nodeWrapper, /\/usr\/bin\/flock 9/u);
   assert.match(
     nodeWrapper,
-    /\/usr\/local\/bin\/node \/opt\/linksense\/tooling\/pnpm\/bin\/pnpm\.cjs/u,
+    /\/usr\/local\/bin\/node \/opt\/linksense\/tooling\/pnpm\/bin\/pnpm\.mjs/u,
   );
   assert.match(nodeWrapper, /cache\/pnpm\/store/u);
   assert.match(nodeWrapper, /export npm_config_store_dir="\$store"/u);
@@ -2396,9 +2397,9 @@ test("per-user package managers serialize writes and preserve immutable fallback
   assert.doesNotMatch(nodeWrapper, /protected_packages|cannot be removed/u);
   assert.match(
     nodePnpmLauncher,
-    /\/usr\/local\/bin\/node \/opt\/linksense\/tooling\/pnpm\/bin\/pnpm\.cjs/u,
+    /\/usr\/local\/bin\/node \/opt\/linksense\/tooling\/pnpm\/bin\/pnpm\.mjs/u,
   );
-  assert.equal(userNodePackage.packageManager, "pnpm@10.34.6");
+  assert.equal(userNodePackage.packageManager, "pnpm@12.25.1");
 
   const normalResolution = nodeHook.indexOf(
     "return nextResolve(specifier, context)",

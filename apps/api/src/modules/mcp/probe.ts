@@ -52,7 +52,22 @@ export class SdkMcpConnectionProbe implements McpConnectionProbe {
         transport.onmessage = (message) => clientTransport.onmessage?.(message)
         await transport.start()
       },
-      send: (message, options) => transport.send(message, options),
+      // SDK 1.32 narrows send() options, so explicit undefined must be dropped
+      // for exactOptionalPropertyTypes.
+      send: (message, options) =>
+        transport.send(
+          message,
+          options === undefined
+            ? undefined
+            : {
+                ...(options.resumptionToken === undefined
+                  ? {}
+                  : { resumptionToken: options.resumptionToken }),
+                ...(options.onresumptiontoken === undefined
+                  ? {}
+                  : { onresumptiontoken: options.onresumptiontoken }),
+              }
+        ),
       close: () => transport.close(),
       setProtocolVersion: (version) => transport.setProtocolVersion(version),
     }
