@@ -15,7 +15,7 @@
 LinkSense 为组织提供统一、可治理的 Agent 工作空间。成员可以执行任务，按权限共享知识库、技能、插件和应用，并通过受控连接访问业务系统，无需获取底层凭据。你可以将 LinkSense 部署在自有服务器或私有云中，接入云端模型或兼容的自建模型端点，并让任务数据与文件保留在自己的基础设施上。
 
 <p align="center">
-  <video src="https://github.com/user-attachments/assets/9ac0cf11-7139-48e0-b0dc-c204c3fcd36c" controls width="960"></video>
+  <video src="https://github.com/user-attachments/assets/5de21bc9-9bb7-4773-a67f-6421036a5720" controls width="960"></video>
 </p>
 
 > [!TIP]
