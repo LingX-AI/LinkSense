@@ -434,9 +434,12 @@ try {
   assert.equal((await api.inject(crossEntry.replace("index.html", "assets/logo.svg"))).statusCode, 200);
   assert.equal((await api.inject({ url: `${prefix}/${site.id}/sources`, headers })).json().data.some((file: { id: string }) => file.id === redesigned.file_id), true);
   assert.equal((await api.inject({ url: `${prefix}?conversation_id=${newTask.id}`, headers })).json().data.items[0].id, site.id);
-  assert((await deliveries()).some(delivery => delivery.source_file_id === first.file_id));
+  const deliveriesBeforeDisable = await deliveries();
+  assert(deliveriesBeforeDisable.some(delivery => delivery.id === site.id && delivery.source_file_id === first.file_id));
   assert.equal((await api.inject({ method: "PATCH", url: `${prefix}/${site.id}`, headers, payload: { status: "disabled" } })).statusCode, 200);
-  assert((await deliveries()).every(delivery => delivery.status === "disabled"));
+  assert.deepEqual(await deliveries(), deliveriesBeforeDisable.map(delivery =>
+    delivery.id === site.id ? { ...delivery, status: "disabled" } : delivery,
+  ));
   assert.equal((await api.inject({ method: "PATCH", url: `${prefix}/${site.id}`, headers, payload: { status: "published" } })).statusCode, 200);
 
   const remainingSites = await db.webSite.findMany({ where: { conversationId: task.id } });
