@@ -56,7 +56,7 @@ docker run --rm --network none --user 1001:1000 \
 - pnpm 的 `dlx` 缓存可能承载正在运行的 MCP。不得在该进程运行时按缓存年龄删除。
 - 已安装包、浏览器二进制、Corepack 工具、插件、凭据、CODEX_HOME、项目 `temp` 和迁移 `imports` 不属于自动清理白名单。
 
-依据：[uv 缓存安全与清理](https://docs.astral.sh/uv/concepts/cache/)、[uv 符号链接安装限制](https://docs.astral.sh/uv/reference/cli/#uv-pip-install--link-mode)、[pnpm store prune](https://pnpm.io/10.x/cli/store#prune)。同时检查了项目固定版本 pnpm 10.6.4 的实现：store prune 也会处理过期 dlx 缓存，不能只按下载缓存看待。
+依据：[uv 缓存安全与清理](https://docs.astral.sh/uv/concepts/cache/)、[uv 符号链接安装限制](https://docs.astral.sh/uv/reference/cli/#uv-pip-install--link-mode)、[pnpm store prune](https://pnpm.io/cli/store#prune)。pnpm 12 的 store prune 也会先删除过期的 pnx（dlx）缓存，不能只按下载缓存看待。
 
 ## 历史数据与升级
 
