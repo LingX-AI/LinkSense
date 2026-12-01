@@ -426,29 +426,6 @@ export function conversationFormAcceptedOutcome(
   return "submitted";
 }
 
-const conversationFormSensitiveValuePattern =
-  /(?:password|passcode|credential|(?:api|client|app)[\s_-]*(?:key|secret)|(?:access|refresh)[\s_-]*token|密码|口令|密钥|访问令牌|刷新令牌|凭据)/iu;
-
-export function conversationFormTextSuggestsSensitiveValue(
-  value: string,
-): boolean {
-  return conversationFormSensitiveValuePattern.test(value);
-}
-
-export function conversationFormRequestsSensitiveValue(
-  message: string,
-  schema: ConversationFormRequestedSchema,
-): boolean {
-  return [
-    message,
-    ...Object.entries(schema.properties).flatMap(([fieldId, field]) => [
-      fieldId,
-      field.title ?? "",
-      field.description ?? "",
-    ]),
-  ].some(conversationFormTextSuggestsSensitiveValue);
-}
-
 export function conversationFormResponseMatchesSchema(
   schema: ConversationFormRequestedSchema,
   content: ConversationFormResponseContent,

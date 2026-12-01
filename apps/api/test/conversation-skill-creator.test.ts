@@ -33,6 +33,10 @@ afterEach(async () => {
 describe("ConversationSkillCreatorService", () => {
   it("previews a task artifact and installs only the signed unchanged preview", async () => {
     const fixture = await createFixture()
+    fixture.previewImportCapability.mockResolvedValueOnce(previewResult({
+      contains_scripts: false,
+      requires_credentials: true,
+    }))
     const result = await fixture.service.preview(OWNER_ID, {
       conversationId: CONVERSATION_ID,
       turnId: TURN_ID,
@@ -45,7 +49,7 @@ describe("ConversationSkillCreatorService", () => {
       name: "meeting-follow-up",
       description: "Create structured meeting follow-ups.",
       expires_at: "2026-07-27T10:15:00.000Z",
-      risk_summary: { contains_scripts: true },
+      risk_summary: { requires_credentials: true },
     })
     expect(result.install_token).not.toContain(PREVIEW_TOKEN)
     expect(fixture.previewImportCapability).toHaveBeenCalledWith(
@@ -72,7 +76,7 @@ describe("ConversationSkillCreatorService", () => {
     expect(fixture.confirmCapabilityImport).not.toHaveBeenCalled()
 
     fixture.findForms.mockResolvedValueOnce([{
-      messageText: `Install meeting-follow-up (${result.approval_reference})`,
+      messageText: `meeting-follow-up 会访问已配置的凭据。是否批准安装？（${result.approval_reference}）`,
       formResponseSemanticsJson: {
         kind: "approval",
         decision_field_id: "decision",
@@ -94,6 +98,9 @@ describe("ConversationSkillCreatorService", () => {
         conversationId: CONVERSATION_ID,
         codexTurnId: TURN_ID,
         serverName: "linksense_core",
+        requestKind: "form",
+        status: "answered",
+        resolvedAction: "accept",
         messageText: { contains: result.approval_reference },
       }),
     }))
@@ -156,22 +163,35 @@ describe("ConversationSkillCreatorService", () => {
     expect(fixture.confirmCapabilityImport).not.toHaveBeenCalled()
   })
 
-  it("does not treat a rejected or unrelated form as risky Skill approval", async () => {
+  it("requires approval for the current risky Skill preview", async () => {
     const fixture = await createFixture()
-    const preview = await fixture.service.preview(OWNER_ID, {
+    const input = {
       conversationId: CONVERSATION_ID,
       turnId: TURN_ID,
       workspaceRelativePath: "artifacts/meeting-follow-up.zip",
-    })
+    }
+    const previousPreview = await fixture.service.preview(OWNER_ID, input)
+    const preview = await fixture.service.preview(OWNER_ID, input)
+    const approvalSemantics = {
+      kind: "approval",
+      decision_field_id: "decision",
+      approve_value: "approve",
+      reject_value: "reject",
+    }
     fixture.findForms.mockResolvedValueOnce([
       {
+        messageText: `Install meeting-follow-up (${previousPreview.approval_reference})`,
+        formResponseSemanticsJson: approvalSemantics,
+        responseContentJson: { decision: "approve" },
+      },
+      {
         messageText: `Install another Skill (${preview.approval_reference})`,
-        formResponseSemanticsJson: { kind: "approval", decision_field_id: "decision", approve_value: "approve", reject_value: "reject" },
+        formResponseSemanticsJson: approvalSemantics,
         responseContentJson: { decision: "approve" },
       },
       {
         messageText: `Install meeting-follow-up (${preview.approval_reference})`,
-        formResponseSemanticsJson: { kind: "approval", decision_field_id: "decision", approve_value: "approve", reject_value: "reject" },
+        formResponseSemanticsJson: approvalSemantics,
         responseContentJson: { decision: "reject" },
       },
     ])
@@ -329,6 +349,7 @@ async function createFixture() {
 function previewResult(overrides: {
   contains_scripts?: boolean;
   contains_external_connections?: boolean;
+  requires_credentials?: boolean;
   declared_capabilities?: string[];
 } = {}) {
   return {
@@ -353,7 +374,7 @@ function previewResult(overrides: {
       contains_scripts: overrides.contains_scripts ?? true,
       contains_external_connections: overrides.contains_external_connections ?? false,
       requires_environment_variables: false,
-      requires_credentials: false,
+      requires_credentials: overrides.requires_credentials ?? false,
       contains_dependency_download_commands: false,
       declared_environment_keys: [],
       dependency_commands: [],
