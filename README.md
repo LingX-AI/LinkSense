@@ -15,6 +15,10 @@
 LinkSense gives organizations one governed place to run agent tasks, share reusable Knowledge, Skills, Plugins, and Applications, and connect business systems without handing members the underlying credentials.
 Deploy it on your servers or private cloud, choose hosted or compatible local models, and keep task data and files on your own infrastructure.
 
+<p align="center">
+  <video src="https://github.com/user-attachments/assets/379a908c-3790-4ddd-9d5f-2de8eedae28c" controls width="960"></video>
+</p>
+
 > [!TIP]
 > **Try LinkSense without installing it.** [Register for the hosted demo](https://explore.linksense.org/register) and use it as a regular member. Demo accounts have no administrator permissions; to explore the administrator experience, [deploy your own instance](#quick-start).
 
