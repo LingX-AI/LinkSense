@@ -1236,6 +1236,7 @@ worker_source_fingerprint() {
       deploy/codex-system/requirements.toml \
       deploy/docker/configure-debian-apt.sh \
       deploy/docker/bootstrap-ubuntu-node.sh \
+      deploy/docker/prune-production-deploy.sh \
       deploy/docker/worker-isolation-smoke.mjs \
       deploy/docker/patch-tooling-libraries.mjs \
       deploy/docker/verify-tooling-libraries.mjs \
@@ -1265,6 +1266,7 @@ worker_runtime_changed_paths() {
     packages/shared \
     deploy/codex-home-template/config.toml \
     deploy/codex-system/requirements.toml \
+    deploy/docker/prune-production-deploy.sh \
     deploy/docker/worker-isolation-smoke.mjs \
     deploy/docker/patch-tooling-libraries.mjs \
     deploy/docker/verify-tooling-libraries.mjs \
@@ -1297,6 +1299,7 @@ worker_rebuild_changed_paths() {
     deploy/codex-system/requirements.toml \
     deploy/docker/configure-debian-apt.sh \
     deploy/docker/bootstrap-ubuntu-node.sh \
+    deploy/docker/prune-production-deploy.sh \
     deploy/docker/worker-isolation-smoke.mjs \
     deploy/docker/patch-tooling-libraries.mjs \
     deploy/docker/verify-tooling-libraries.mjs \

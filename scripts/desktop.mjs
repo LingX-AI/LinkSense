@@ -144,8 +144,8 @@ export async function stageDesktopMacosRelease(build, buildAndVerify) {
 export function desktopCommandInvocation(command, args, platform = process.platform, environment = process.env) {
   if (command === "pnpm" || command === "pnpm.cmd") {
     const launcher = environment.npm_execpath;
-    if (launcher && /(?:^|[/\\])pnpm(?:\.(?:c?js|exe))?$/iu.test(launcher)) {
-      return /\.c?js$/iu.test(launcher)
+    if (launcher && /(?:^|[/\\])pnpm(?:-native)?(?:\.(?:[cm]?js|exe))?$/iu.test(launcher)) {
+      return /\.[cm]?js$/iu.test(launcher)
         ? { command: process.execPath, args: [launcher, ...args] }
         : { command: launcher, args };
     }

@@ -40,6 +40,7 @@ import {
   UserInputRequestUnavailableError,
   selectAuthoritativeSubAgentTurn,
   type ComputerActRelayScope,
+  type InteractiveFormRequestInput,
   type StartTurnInput,
 } from "../src/process-pool.js";
 import { StartOperationStore } from "../src/start-operation.js";
@@ -3840,7 +3841,7 @@ trust_level = "trusted"
   });
 
   it.each([
-    { action: "accept", content: { title: "季度复盘", channel: "teams" } },
+    { action: "accept", content: { title: "凭据管理指南", channel: "teams" } },
     { action: "cancel" },
   ] as const)("resolves a required LinkSense form with $action while keeping Codex approval disabled", async response => {
     const root = await mkdtemp(join(tmpdir(), "linksense-mcp-form-"));
@@ -3869,13 +3870,13 @@ trust_level = "trusted"
         input.conversationId,
         formToken ?? "",
         {
-          message: "请确认发布信息",
+          message: "请确认密码和 API Key 管理指南的发布信息",
           requestedSchema: {
             type: "object",
             properties: {
               title: {
                 type: "string",
-                title: "标题",
+                title: "密码与 API Key 管理指南标题",
                 minLength: 2,
                 maxLength: 100,
               },
@@ -3937,7 +3938,7 @@ trust_level = "trusted"
         itemId: formEvent.params.itemId,
         response: {
           action: "accept",
-          content: { title: "季度复盘", channel: "sms" },
+          content: { title: "凭据管理指南", channel: "sms" },
         },
       }),
     ).rejects.toBeInstanceOf(UserInputRequestUnavailableError);
@@ -3956,6 +3957,80 @@ trust_level = "trusted"
     await expect(formResult).resolves.toEqual(response);
     expect(formResolved).toBe(true);
     await pool.closeAll();
+  });
+
+  it("publishes and resolves a two-option Skill approval form whose message mentions credentials", async () => {
+    const root = await mkdtemp(join(tmpdir(), "linksense-skill-approval-form-"));
+    roots.push(root);
+    const controlled = createControlledAppServer();
+    const { pool, eventSink } = createStartOperationPool(root, controlled.factory);
+    const input = startOperationInput();
+    const formRequest: InteractiveFormRequestInput = {
+      message: "此 Skill 会访问已配置的凭据。是否批准安装？",
+      requestedSchema: {
+        type: "object",
+        properties: {
+          decision: {
+            type: "string",
+            title: "安装审批",
+            oneOf: [
+              { const: "approve", title: "批准" },
+              { const: "reject", title: "拒绝" },
+            ],
+          },
+        },
+        required: ["decision"],
+      },
+      uiHints: {},
+      responseSemantics: {
+        kind: "approval",
+        decision_field_id: "decision",
+        approve_value: "approve",
+        reject_value: "reject",
+      },
+      waitingPolicy: { kind: "required" },
+    };
+    const response = { action: "accept", content: { decision: "approve" } } as const;
+
+    try {
+      await expect(
+        pool.requestUserForm(input.conversationId, "invalid-token", formRequest),
+      ).rejects.toMatchObject({ code: "INTERACTIVE_FORM_TURN_INACTIVE" });
+      await pool.startTurn(input);
+      const formToken = controlled.environment?.LINKSENSE_FORM_SERVICE_TOKEN;
+      if (!formToken) throw new Error("expected a LinkSense form token");
+      await expect(
+        pool.requestUserForm(input.conversationId, "invalid-token", formRequest),
+      ).rejects.toMatchObject({ code: "INTERACTIVE_FORM_FORBIDDEN" });
+
+      eventSink.publish.mockImplementation(async (conversationId, event) => {
+        if (event.method !== "linksense/form/request") return;
+        const { requestId, threadId, turnId, itemId } = event.params;
+        await pool.respondUserInputRequest({
+          conversationId,
+          ownerId: input.ownerId,
+          requestId,
+          codexThreadId: threadId,
+          codexTurnId: turnId,
+          itemId,
+          response,
+        });
+      });
+
+      await expect(
+        pool.requestUserForm(input.conversationId, formToken, formRequest),
+      ).resolves.toEqual(response);
+      expect(eventSink.publish).toHaveBeenCalledWith(
+        input.conversationId,
+        expect.objectContaining({
+          method: "linksense/form/request",
+          visibility: "user_visible",
+          params: expect.objectContaining(formRequest),
+        }),
+      );
+    } finally {
+      await pool.closeAll();
+    }
   });
 
   it("starts Plan when the managed browser MCP is unavailable", async () => {

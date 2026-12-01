@@ -231,6 +231,8 @@ export default defineConfig({
   },
   test: {
     environment: "jsdom",
+    // Keep the vitest 4 default; vitest 5 clears mocks inside concurrent suites.
+    clearMocks: false,
     pool: "threads",
     environmentOptions: { jsdom: { url: "http://localhost/" } },
     css: true,

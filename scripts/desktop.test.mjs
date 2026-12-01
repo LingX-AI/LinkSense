@@ -655,8 +655,13 @@ test("Windows invokes the pnpm JavaScript launcher without a command shell", () 
 });
 
 test("pnpm's native distribution executes directly instead of being parsed as JavaScript", () => {
-  for (const launcher of ["/tools/pnpm", "C:\\tools\\pnpm.exe"]) {
-    assert.deepEqual(desktopCommandInvocation("pnpm", ["build"], "darwin", { npm_execpath: launcher }), {
+  for (const [platform, launcher] of [
+    ["darwin", "/tools/pnpm"],
+    ["darwin", "/tools/pnpm-native"],
+    ["win32", "C:\\tools\\pnpm.exe"],
+    ["win32", "C:\\tools\\pnpm-native.exe"],
+  ]) {
+    assert.deepEqual(desktopCommandInvocation("pnpm", ["build"], platform, { npm_execpath: launcher }), {
       command: launcher, args: ["build"],
     });
   }

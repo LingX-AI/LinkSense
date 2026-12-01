@@ -64,6 +64,66 @@ host_text() {
     image_retry:pt-BR) host_message='A origem falhou ou excedeu o tempo; tentando a próxima e preservando imagens verificadas.' ;;
     image_retry:fr-FR) host_message='Échec ou délai dépassé ; essai de la source suivante en conservant les images vérifiées.' ;;
     image_retry:ja-JP) host_message='取得元で失敗またはタイムアウトしました。検証済みイメージを保持して次の取得元を試します。' ;;
+    pull_image_index:zh-CN) host_message='镜像 %s/%s' ;;
+    pull_image_index:en-US) host_message='Image %s/%s' ;;
+    pull_image_index:es-ES) host_message='Imagen %s/%s' ;;
+    pull_image_index:pt-BR) host_message='Imagem %s/%s' ;;
+    pull_image_index:fr-FR) host_message='Image %s/%s' ;;
+    pull_image_index:ja-JP) host_message='イメージ %s/%s' ;;
+    pull_progress:zh-CN) host_message='下载进度（%s 秒）：%s' ;;
+    pull_progress:en-US) host_message='Progress after %ss: %s' ;;
+    pull_progress:es-ES) host_message='Progreso tras %ss: %s' ;;
+    pull_progress:pt-BR) host_message='Progresso após %ss: %s' ;;
+    pull_progress:fr-FR) host_message='Progression après %ss : %s' ;;
+    pull_progress:ja-JP) host_message='進捗（%s 秒）：%s' ;;
+    duration_seconds:zh-CN) host_message='%s 秒' ;;
+    duration_seconds:en-US) host_message='%ss' ;;
+    duration_seconds:es-ES) host_message='%s s' ;;
+    duration_seconds:pt-BR) host_message='%s s' ;;
+    duration_seconds:fr-FR) host_message='%s s' ;;
+    duration_seconds:ja-JP) host_message='%s秒' ;;
+    duration_minutes:zh-CN) host_message='%d 分 %02d 秒' ;;
+    duration_minutes:en-US) host_message='%dm %02ds' ;;
+    duration_minutes:es-ES) host_message='%d min %02d s' ;;
+    duration_minutes:pt-BR) host_message='%d min %02d s' ;;
+    duration_minutes:fr-FR) host_message='%d min %02d s' ;;
+    duration_minutes:ja-JP) host_message='%d分%02d秒' ;;
+    stage_elapsed:zh-CN) host_message='%s（已用时 %s）' ;;
+    stage_elapsed:en-US) host_message='%s (elapsed %s)' ;;
+    stage_elapsed:es-ES) host_message='%s (tiempo transcurrido: %s)' ;;
+    stage_elapsed:pt-BR) host_message='%s (tempo decorrido: %s)' ;;
+    stage_elapsed:fr-FR) host_message='%s (temps écoulé : %s)' ;;
+    stage_elapsed:ja-JP) host_message='%s（経過時間：%s）' ;;
+    stage_timings:zh-CN) host_message='各阶段用时：' ;;
+    stage_timings:en-US) host_message='Stage timings:' ;;
+    stage_timings:es-ES) host_message='Tiempos por etapa:' ;;
+    stage_timings:pt-BR) host_message='Tempos por etapa:' ;;
+    stage_timings:fr-FR) host_message='Durées par étape :' ;;
+    stage_timings:ja-JP) host_message='各ステージの所要時間：' ;;
+    stage_duration:zh-CN) host_message='  %s：%s' ;;
+    stage_duration:en-US) host_message='  %s: %s' ;;
+    stage_duration:es-ES) host_message='  %s: %s' ;;
+    stage_duration:pt-BR) host_message='  %s: %s' ;;
+    stage_duration:fr-FR) host_message='  %s : %s' ;;
+    stage_duration:ja-JP) host_message='  %s：%s' ;;
+    total_elapsed:zh-CN) host_message='总用时：%s' ;;
+    total_elapsed:en-US) host_message='Total elapsed: %s' ;;
+    total_elapsed:es-ES) host_message='Tiempo total: %s' ;;
+    total_elapsed:pt-BR) host_message='Tempo total: %s' ;;
+    total_elapsed:fr-FR) host_message='Temps total : %s' ;;
+    total_elapsed:ja-JP) host_message='合計所要時間：%s' ;;
+    failure_elapsed:zh-CN) host_message='已用时：%s' ;;
+    failure_elapsed:en-US) host_message='Elapsed: %s' ;;
+    failure_elapsed:es-ES) host_message='Tiempo transcurrido: %s' ;;
+    failure_elapsed:pt-BR) host_message='Tempo decorrido: %s' ;;
+    failure_elapsed:fr-FR) host_message='Temps écoulé : %s' ;;
+    failure_elapsed:ja-JP) host_message='経過時間：%s' ;;
+    full_probe_start:zh-CN) host_message='服务已就绪。正在验证 Full 版功能，可能需要几分钟。' ;;
+    full_probe_start:en-US) host_message='Services are ready. Running the Full capability probe (this can take a few minutes)...' ;;
+    full_probe_start:es-ES) host_message='Los servicios están listos. La comprobación de las funciones de la edición Full puede tardar unos minutos.' ;;
+    full_probe_start:pt-BR) host_message='Os serviços estão prontos. A verificação dos recursos da edição Full pode levar alguns minutos.' ;;
+    full_probe_start:fr-FR) host_message='Les services sont prêts. La vérification des fonctionnalités de l’édition Full peut prendre quelques minutes.' ;;
+    full_probe_start:ja-JP) host_message='サービスの準備ができました。Full 版の機能を確認しています。数分かかることがあります。' ;;
     image_mirror_help:zh-CN) host_message='无法下载所需 Docker 镜像。请提供可访问且可信的镜像源，通过 LINKSENSE_IMAGE_MIRRORS="ghcr.io=镜像域名;docker.io=镜像域名;quay.io=镜像域名" 指定，或为 Docker Engine 配置可用代理。不会降低 digest 校验、关闭 TLS 或重启 Docker。' ;;
     image_mirror_help:en-US) host_message='Unable to download the required Docker image. Provide an accessible, trusted mirror using LINKSENSE_IMAGE_MIRRORS="ghcr.io=mirror-host;docker.io=mirror-host;quay.io=mirror-host", or configure a working Docker Engine proxy. Digest verification and TLS remain enabled; Docker is not restarted.' ;;
     image_mirror_help:es-ES) host_message='No se pudo descargar la imagen Docker requerida. Proporcione un espejo accesible y de confianza mediante LINKSENSE_IMAGE_MIRRORS="ghcr.io=servidor;docker.io=servidor;quay.io=servidor", o configure el proxy de Docker Engine. Se mantienen digest y TLS; Docker no se reinicia.' ;;
@@ -82,6 +142,12 @@ host_text() {
     terminal_help:pt-BR) host_message='Verifique https_proxy / ALL_PROXY, a porta e o protocolo do proxy no terminal. socks5h:// resolve nomes pelo proxy. Instruções: https://github.com/LingX-AI/linksense/blob/main/deploy/release/HOST-ADAPTATION.md#network-and-proxies' ;;
     terminal_help:fr-FR) host_message='Vérifiez https_proxy / ALL_PROXY, le port et le protocole du proxy dans le terminal. socks5h:// résout les noms via le proxy. Instructions : https://github.com/LingX-AI/linksense/blob/main/deploy/release/HOST-ADAPTATION.md#network-and-proxies' ;;
     terminal_help:ja-JP) host_message='ターミナルの https_proxy / ALL_PROXY、待受ポート、プロキシの方式を確認してください。socks5h:// はプロキシ側で名前を解決します。手順：https://github.com/LingX-AI/linksense/blob/main/deploy/release/HOST-ADAPTATION.md#network-and-proxies' ;;
+    tokenizer_help:zh-CN) host_message='无法访问 Full tokenizer 资产源。可通过 LINKSENSE_HUGGINGFACE_MIRRORS="huggingface.co=镜像域名" 指定可访问且可信的镜像（仍按清单 SHA-256 校验），或为终端设置 https_proxy / ALL_PROXY；说明：https://github.com/LingX-AI/linksense/blob/main/deploy/release/HOST-ADAPTATION.md#network-and-proxies' ;;
+    tokenizer_help:en-US) host_message='The Full tokenizer asset source is unreachable. Provide an accessible, trusted mirror with LINKSENSE_HUGGINGFACE_MIRRORS="huggingface.co=mirror-host" (files are still verified against the manifest SHA-256), or set the terminal https_proxy / ALL_PROXY: https://github.com/LingX-AI/linksense/blob/main/deploy/release/HOST-ADAPTATION.md#network-and-proxies' ;;
+    tokenizer_help:es-ES) host_message='No se puede acceder al origen de activos tokenizer de Full. Proporcione un espejo accesible y de confianza con LINKSENSE_HUGGINGFACE_MIRRORS="huggingface.co=servidor" (los archivos se siguen verificando con el SHA-256 del manifiesto), o configure https_proxy / ALL_PROXY en la terminal: https://github.com/LingX-AI/linksense/blob/main/deploy/release/HOST-ADAPTATION.md#network-and-proxies' ;;
+    tokenizer_help:pt-BR) host_message='Não é possível acessar a origem dos ativos de tokenizer do Full. Forneça um espelho acessível e confiável com LINKSENSE_HUGGINGFACE_MIRRORS="huggingface.co=servidor" (os arquivos continuam verificados pelo SHA-256 do manifesto), ou configure https_proxy / ALL_PROXY no terminal: https://github.com/LingX-AI/linksense/blob/main/deploy/release/HOST-ADAPTATION.md#network-and-proxies' ;;
+    tokenizer_help:fr-FR) host_message='La source des ressources tokenizer de Full est inaccessible. Fournissez un miroir accessible et fiable via LINKSENSE_HUGGINGFACE_MIRRORS="huggingface.co=hôte" (les fichiers restent vérifiés par le SHA-256 du manifeste), ou configurez https_proxy / ALL_PROXY dans le terminal : https://github.com/LingX-AI/linksense/blob/main/deploy/release/HOST-ADAPTATION.md#network-and-proxies' ;;
+    tokenizer_help:ja-JP) host_message='Full の tokenizer アセット取得元に接続できません。LINKSENSE_HUGGINGFACE_MIRRORS="huggingface.co=ミラーホスト" で利用可能な信頼できるミラーを指定するか（ファイルは引き続きマニフェストの SHA-256 で検証されます）、ターミナルに https_proxy / ALL_PROXY を設定してください：https://github.com/LingX-AI/linksense/blob/main/deploy/release/HOST-ADAPTATION.md#network-and-proxies' ;;
     docker_network_help:zh-CN) host_message='macOS：Docker Desktop → Settings → Resources → Proxies 单独配置代理；SOCKS5 需要 Business 订阅，可改用代理软件的 HTTP 端口。Linux：检查 daemon 代理。保留已有 Engine 配置，仅使用可信 registry-mirrors；镜像仓库的认证或限流也会导致拉取失败。' ;;
     docker_network_help:en-US) host_message='macOS: configure Docker Desktop → Settings → Resources → Proxies separately. SOCKS5 requires Business; use an HTTP proxy port otherwise. Linux: check the daemon proxy. Preserve Engine settings and use trusted registry-mirrors only; registry authentication or rate limits can also block pulls.' ;;
     docker_network_help:es-ES) host_message='macOS: configure por separado Docker Desktop → Settings → Resources → Proxies. SOCKS5 requiere Business; puede usar un puerto de proxy HTTP. Linux: compruebe el proxy del daemon. Conserve la configuración del Engine y use solo registry-mirrors de confianza; la autenticación o los límites del registro también pueden impedir descargas.' ;;
@@ -256,8 +322,13 @@ host_network_request() (
 )
 
 host_network_diagnostics() (
+  set -f
   host_network_base=${1%/}
   shift
+  case "${1:-}" in
+    --gateway|--api) host_network_mode=$1; shift ;;
+    *) host_network_mode=--api ;;
+  esac
   host_network_failed=0
   host_network_tmp=$(mktemp -d)
   trap 'rm -r "$host_network_tmp"' EXIT
@@ -287,11 +358,17 @@ host_network_diagnostics() (
       host_network_expected=$(awk 'NF { print $1; exit }' "$host_network_tmp/checksum")
       host_network_busybox=$(read_key "$host_network_tmp/manifest" IMAGE_BUSYBOX 2>/dev/null || true)
       host_network_api=$(read_key "$host_network_tmp/manifest" IMAGE_LINKSENSE_API 2>/dev/null || true)
+      host_network_probe_image=$host_network_api
+      # Fall back to the API only when the legacy manifest has no Gateway key.
+      if [ "$host_network_mode" = --gateway ] && grep -Eq '^IMAGE_GATEWAY(=|$)' "$host_network_tmp/manifest"; then
+        host_network_probe_image=$(read_key "$host_network_tmp/manifest" IMAGE_GATEWAY) || host_network_probe_image=
+      fi
       if printf '%s' "$host_network_expected" | grep -Eq '^[0-9a-f]{64}$' &&
         [ "$(host_sha256 "$host_network_tmp/manifest")" = "$host_network_expected" ] &&
-        printf '%s' "$host_network_busybox" | grep -Eq '^[a-z0-9./-]+@sha256:[0-9a-f]{64}$' &&
-        printf '%s' "$host_network_api" | grep -Eq '^[a-z0-9./-]+@sha256:[0-9a-f]{64}$'; then
-        set -- "$host_network_busybox" "$host_network_api"
+        host_pinned_image "$host_network_busybox" &&
+        host_pinned_image "$host_network_api" &&
+        host_pinned_image "$host_network_probe_image"; then
+        set -- "$host_network_busybox" "$host_network_probe_image"
         host_network_images_valid=true
         host_text network_pass release-images
       fi
@@ -302,6 +379,29 @@ host_network_diagnostics() (
       host_network_failed=1
       set -- hello-world:latest
     fi
+  fi
+  if [ "${EDITION:-}" = full ] && [ "$host_network_release_ok" = true ]; then
+    host_network_tokenizer_count=$(read_key "$host_network_tmp/manifest" TOKENIZER_FILE_COUNT 2>/dev/null) || host_network_tokenizer_count=
+    host_network_tokenizer_url=$(read_key "$host_network_tmp/manifest" TOKENIZER_FILE_1_URL 2>/dev/null) || host_network_tokenizer_url=
+    case "$host_network_tokenizer_count:$host_network_tokenizer_url" in
+      [1-9]*:https://*)
+        host_network_tokenizer_sources=$(host_tokenizer_sources "$host_network_tokenizer_url") || host_network_tokenizer_sources=
+        host_network_tokenizer_source=
+        for host_network_candidate in $host_network_tokenizer_sources; do
+          if host_network_request "$host_network_candidate" "$host_network_tmp/tokenizer"; then
+            host_network_tokenizer_source=${host_network_candidate#https://}
+            host_network_tokenizer_source=${host_network_tokenizer_source%%/*}
+            break
+          fi
+        done
+        if [ -n "$host_network_tokenizer_source" ]; then
+          host_text network_pass "terminal-tokenizer:$host_network_tokenizer_source"
+        else
+          host_text network_fail terminal-tokenizer
+          host_text tokenizer_help
+          host_network_failed=1
+        fi ;;
+    esac
   fi
   if [ -z "$DOCKER_CLI" ] || ! docker info >/dev/null 2>&1; then
     host_text network_fail docker-engine
@@ -342,6 +442,30 @@ host_pinned_image() {
   printf '%s\n' "$1" | grep -Eq '^[a-z0-9][a-z0-9.-]*(:[0-9]{1,5})?/[a-z0-9][a-z0-9._/-]*@sha256:[0-9a-f]{64}$'
 }
 
+host_mirror_mappings() (
+  # Validate one origin=mirror configuration and print its entries, one per line.
+  host_mapping_config=$1
+  host_mapping_name=$2
+  [ "$host_mapping_config" != off ] || return 0
+  [ "${#host_mapping_config}" -le 1024 ] || host_fail invalid_config "$host_mapping_name"
+  case "$host_mapping_config" in
+    *[!a-z0-9._:/=\;-]*|\;*|*\;|*\;\;*) host_fail invalid_config "$host_mapping_name" ;;
+  esac
+  host_mapping_count=0
+  IFS=';'
+  set -f
+  for host_mapping in $host_mapping_config; do
+    host_mapping_mirror=${host_mapping#*=}
+    printf '%s\n' "$host_mapping" | grep -Eq '^[a-z0-9][a-z0-9.-]*=[a-z0-9][a-z0-9.-]*(:[0-9]{1,5})?(/[a-z0-9][a-z0-9._-]*)*$' ||
+      host_fail invalid_config "$host_mapping_name"
+    case "$host_mapping_mirror" in *..*) host_fail invalid_config "$host_mapping_name" ;; esac
+    case "${host_mapping_mirror%%/*}" in *.*|*:*) ;; *) host_fail invalid_config "$host_mapping_name" ;; esac
+    host_mapping_count=$((host_mapping_count + 1))
+    [ "$host_mapping_count" -le 8 ] || host_fail invalid_config "$host_mapping_name"
+    printf '%s\n' "$host_mapping"
+  done
+)
+
 host_image_mirrors() (
   host_reference=${1:-}
   host_registry=${host_reference%%/*}
@@ -357,25 +481,39 @@ host_image_mirrors() (
       *) return 0 ;;
     esac
   fi
-  [ "$host_mirrors" != off ] || return 0
-  [ "${#host_mirrors}" -le 1024 ] || host_fail invalid_config LINKSENSE_IMAGE_MIRRORS
-  case "$host_mirrors" in
-    *[!a-z0-9._:/=\;-]*|\;*|*\;|*\;\;*) host_fail invalid_config LINKSENSE_IMAGE_MIRRORS ;;
-  esac
-  host_count=0
-  IFS=';'
-  set -f
-  for host_mapping in $host_mirrors; do
+  host_mappings=$(host_mirror_mappings "$host_mirrors" LINKSENSE_IMAGE_MIRRORS) || return 1
+  for host_mapping in $host_mappings; do
     host_origin=${host_mapping%%=*}
     host_mirror=${host_mapping#*=}
-    printf '%s\n' "$host_mapping" | grep -Eq '^[a-z0-9][a-z0-9.-]*=[a-z0-9][a-z0-9.-]*(:[0-9]{1,5})?(/[a-z0-9][a-z0-9._-]*)*$' ||
-      host_fail invalid_config LINKSENSE_IMAGE_MIRRORS
-    case "$host_mirror" in *..*) host_fail invalid_config LINKSENSE_IMAGE_MIRRORS ;; esac
-    case "${host_mirror%%/*}" in *.*|*:*) ;; *) host_fail invalid_config LINKSENSE_IMAGE_MIRRORS ;; esac
-    host_count=$((host_count + 1))
-    [ "$host_count" -le 8 ] || host_fail invalid_config LINKSENSE_IMAGE_MIRRORS
     if [ "$host_origin" = "$host_registry" ] && [ "$host_mirror" != "$host_registry" ]; then
       printf '%s\n' "$host_mirror/$host_path"
+    fi
+  done
+)
+
+host_tokenizer_sources() (
+  # Print the verified-manifest tokenizer URL first, then mirrors for its host.
+  # Mirrors only change where a file is fetched from; its manifest SHA-256
+  # remains the trust anchor.
+  host_tokenizer_url=$1
+  case "$host_tokenizer_url" in https://*) ;; *) return 0 ;; esac
+  host_tokenizer_rest=${host_tokenizer_url#https://}
+  host_tokenizer_origin=${host_tokenizer_rest%%/*}
+  host_tokenizer_path=${host_tokenizer_rest#*/}
+  host_tokenizer_mirrors=${LINKSENSE_HUGGINGFACE_MIRRORS:-}
+  if [ -z "$host_tokenizer_mirrors" ]; then
+    case "$host_tokenizer_origin" in
+      huggingface.co) host_tokenizer_mirrors='huggingface.co=hf-mirror.com' ;;
+      *) host_tokenizer_mirrors=off ;;
+    esac
+  fi
+  host_tokenizer_mappings=$(host_mirror_mappings "$host_tokenizer_mirrors" LINKSENSE_HUGGINGFACE_MIRRORS) || return 1
+  printf '%s\n' "$host_tokenizer_url"
+  for host_tokenizer_mapping in $host_tokenizer_mappings; do
+    host_tokenizer_map_origin=${host_tokenizer_mapping%%=*}
+    host_tokenizer_map_mirror=${host_tokenizer_mapping#*=}
+    if [ "$host_tokenizer_map_origin" = "$host_tokenizer_origin" ] && [ "$host_tokenizer_map_mirror" != "$host_tokenizer_origin" ]; then
+      printf 'https://%s/%s\n' "$host_tokenizer_map_mirror" "$host_tokenizer_path"
     fi
   done
 )
@@ -448,13 +586,25 @@ host_pull_attempt() (
   (
     host_start=$(date +%s)
     host_started=false
+    host_progress_last=0
     while kill -0 "$host_script_pid" 2>/dev/null; do
       /bin/sleep 1
       kill -0 "$host_script_pid" 2>/dev/null || break
       host_elapsed=$(($(date +%s) - host_start))
       # Pull complete can be emitted for a snapshot that was already committed.
-      if [ "$host_started" = false ] && grep -Eq ': (Downloading([[:space:]]*\[[^]]*\])?[[:space:]]+([1-9][0-9.]*|0\.[0-9]*[1-9][0-9]*)[kMGTPE]?i?B|Download complete|Extracting[[:space:]])' "$host_log"; then
+      if [ "$host_started" = false ] && grep -Eq ': (Downloading([[:space:]]*\[[^]]*\])?[[:space:]]+([1-9][0-9.]*|0\.[0-9]*[1-9][0-9]*)[kMGTPE]?i?B|Download complete|Extracting[[:space:]])' "$host_log" 2>/dev/null; then
         host_started=true
+      fi
+      # Strip terminal redraw sequences only from the displayed progress.
+      if [ "$host_elapsed" -le 2 ] || [ $((host_elapsed - host_progress_last)) -ge 5 ]; then
+        host_progress_line=$(tr '\r' '\n' < "$host_log" 2>/dev/null |
+          grep -E '(Downloading|Extracting|Verifying Checksum|Download complete|Pull complete)' 2>/dev/null |
+          tail -n 1 | LC_ALL=C sed -E "s/$(printf '\033')\\[[0-?]*[ -/]*[@-~]//g" |
+          tr -d '\000-\011\013-\037' | cut -c1-160)
+        if [ -n "$host_progress_line" ]; then
+          host_text pull_progress "$host_elapsed" "$host_progress_line" >&2
+          host_progress_last=$host_elapsed
+        fi
       fi
       if [ "$host_elapsed" -ge "$host_seconds" ] || { [ "$host_started" = false ] && [ "$host_elapsed" -ge "$host_start_seconds" ]; }; then
         touch "$host_work/timeout"
@@ -462,7 +612,7 @@ host_pull_attempt() (
         exit 0
       fi
     done
-  ) >/dev/null 2>&1 &
+  ) >/dev/null &
   host_watch_pid=$!
   host_status=0
   wait "$host_script_pid" || host_status=$?
@@ -583,12 +733,16 @@ host_bounded() (
 )
 
 host_download() (
+  # Optional arguments: attempt limit, and quiet to return the curl status
+  # instead of reporting a terminal download failure.
   host_url=$1
   host_target=$2
   host_resume=${3:-}
+  host_attempts=${4:-3}
+  host_quiet=${5:-}
   host_attempt=0
   host_protocol=
-  while [ "$host_attempt" -lt 3 ]; do
+  while [ "$host_attempt" -lt "$host_attempts" ]; do
     host_attempt=$((host_attempt + 1))
     host_result=0
     host_range=
@@ -603,15 +757,17 @@ host_download() (
     fi
     case "$host_result" in
       16|92) host_protocol=--http1.1 ;;
-      33|36) [ -n "$host_range" ] || break; rm -f "$host_target.part" ;;
+      33|36) [ -n "$host_range" ] || break; rm -f "$host_target.part"
+        [ ! -e "$host_target.part" ] || break; host_attempt=$((host_attempt - 1)) ;;
       5|6|7|18|28|35|52|55|56) ;;
       22) grep -Eq '(^|[^0-9])(408|429|500|502|503|504)([^0-9]|$)' "$host_target.error" || break ;;
       *) break ;;
     esac
-    [ "$host_attempt" -ge 3 ] || sleep "$host_attempt"
+    [ "$host_attempt" -ge "$host_attempts" ] || sleep "$host_attempt"
   done
   [ "$host_resume" = resume ] || rm -f "$host_target.part"
   rm -f "$host_target.error"
+  [ "$host_quiet" != quiet ] || return "$host_result"
   host_text terminal_help >&2
   host_fail download "curl_exit=$host_result attempts=$host_attempt"
 )

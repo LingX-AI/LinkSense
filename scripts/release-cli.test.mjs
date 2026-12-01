@@ -80,7 +80,9 @@ describe("release management CLI", { concurrency: 4 }, () => {
     const fixture = await createFixture()
     try {
       const before = await readFile(path.join(fixture.installDir, ".env"))
-      const result = await runCli(fixture, ["doctor", "--network"], { environment: { MOCK_NETWORK_OK: "true" } })
+      const result = await runCli(fixture, ["doctor", "--network"], {
+        environment: { MOCK_NETWORK_OK: "true", LINKSENSE_NETWORK_LIGHT: "1" },
+      })
       assert.equal(result.status, 0, result.stderr)
       assert.match(result.stdout, /PASS.*terminal-release/u)
       assert.match(result.stdout, /PASS.*docker-pull/u)
@@ -88,6 +90,7 @@ describe("release management CLI", { concurrency: 4 }, () => {
       const calls = await readFile(fixture.dockerLog, "utf8")
       assert.match(calls, /pull docker.io\/library\/busybox@sha256:/u)
       assert.match(calls, /pull ghcr.io\/lingx-ai\/linksense-api@sha256:/u)
+      assert.doesNotMatch(calls, /pull \S*\/linksense-gateway@sha256:/u)
       assert.doesNotMatch(calls, /compose|volume.*(?:create|rm)|restart/u)
       const partial = await runCli(fixture, ["doctor", "--network"])
       assert.equal(partial.status, 1)
@@ -755,7 +758,7 @@ function escapeRegularExpression(value) {
 }
 
 async function createCommandStubs(bin) {
-  const networkManifest = `IMAGE_BUSYBOX=docker.io/library/busybox@sha256:${"a".repeat(64)}\nIMAGE_LINKSENSE_API=ghcr.io/lingx-ai/linksense-api@sha256:${"b".repeat(64)}\n`
+  const networkManifest = `IMAGE_BUSYBOX=docker.io/library/busybox@sha256:${"a".repeat(64)}\nIMAGE_LINKSENSE_API=ghcr.io/lingx-ai/linksense-api@sha256:${"b".repeat(64)}\nIMAGE_GATEWAY=ghcr.io/lingx-ai/linksense-gateway@sha256:${"c".repeat(64)}\n`
   const networkChecksum = createHash("sha256").update(networkManifest).digest("hex")
   await writeExecutable(
     path.join(bin, "uname"),

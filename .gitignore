@@ -1,4 +1,6 @@
 node_modules/
+.claude/
+docs/design/
 .venv/
 dist/
 build/

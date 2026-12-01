@@ -6,22 +6,30 @@ import test from "node:test";
 const require = createRequire(
   new URL("../apps/api/package.json", import.meta.url),
 );
-const { parse } = require("yaml");
+const { parse, parseAllDocuments } = require("yaml");
 const { gte, satisfies } = require("semver");
-const lockfile = parse(
-  readFileSync(new URL("../pnpm-lock.yaml", import.meta.url), "utf8"),
+// pnpm 12 writes the lockfile as two YAML documents: importers and packages.
+const readLockfile = (url) =>
+  Object.assign(
+    {},
+    ...parseAllDocuments(readFileSync(url, "utf8"))
+      .map((document) => document.toJS())
+      .filter(Boolean),
+  );
+const lockfile = readLockfile(new URL("../pnpm-lock.yaml", import.meta.url));
+const workspace = parse(
+  readFileSync(new URL("../pnpm-workspace.yaml", import.meta.url), "utf8"),
 );
 
 test("the patched redirect dependency is audited without its historical advisory exception", () => {
-  const manifest = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
-  const ignored = manifest.pnpm.auditConfig?.ignoreGhsas ?? [];
+  const ignored = workspace.auditConfig?.ignoreGhsas ?? [];
   assert.ok(!ignored.includes("GHSA-mrwp-f3q8-3g9p"), "Patched follow-redirects must not retain an advisory ignore");
 });
 
 test("the accepted dependency advisory is limited to v0.3.13 and the recorded locked version", () => {
   const manifest = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
   const record = JSON.parse(readFileSync(new URL("../deploy/security/v0.3.13-risk-acceptance.json", import.meta.url), "utf8"));
-  const ignored = manifest.pnpm.auditConfig?.ignoreGhsas ?? [];
+  const ignored = workspace.auditConfig?.ignoreGhsas ?? [];
   if (ignored.length === 0) return;
   assert.deepEqual(ignored, [record.ghsa]);
   assert.equal(`v${manifest.version}`, record.releaseVersion, "Remove or re-review the advisory acceptance before another release");
@@ -97,7 +105,7 @@ test("application Zod 4 validators include the collection exhaustion fix", () =>
 
 test("the shared Worker Node runtime also pins the patched SVG decoder", () => {
   const manifest = JSON.parse(readFileSync(new URL("../deploy/runtime/node/package.json", import.meta.url), "utf8"));
-  const workerLock = parse(readFileSync(new URL("../deploy/runtime/node/pnpm-lock.yaml", import.meta.url), "utf8"));
+  const workerLock = readLockfile(new URL("../deploy/runtime/node/pnpm-lock.yaml", import.meta.url));
   assert.equal(manifest.dependencies.sharp, "0.35.5");
   const versions = Object.keys(workerLock.packages).filter(key => key.startsWith("sharp@"));
   assert.ok(versions.length > 0);
@@ -115,15 +123,12 @@ test("the component generator is a build dependency rather than a production dep
 });
 
 test("SAML uses the patched supported XML parser without changing other consumers", () => {
-  const manifest = JSON.parse(
-    readFileSync(new URL("../package.json", import.meta.url), "utf8"),
-  );
-  assert.equal(manifest.pnpm.overrides["@xmldom/xmldom@<0.9.12"], "0.9.12");
+  assert.equal(workspace.overrides["@xmldom/xmldom@<0.9.12"], "0.9.12");
   assert.equal(
-    manifest.pnpm.overrides["@node-saml/node-saml>@xmldom/xmldom"],
+    workspace.overrides["@node-saml/node-saml>@xmldom/xmldom"],
     "0.8.15",
   );
-  assert.equal(manifest.pnpm.overrides["xml-crypto>@xmldom/xmldom"], "0.8.15");
+  assert.equal(workspace.overrides["xml-crypto>@xmldom/xmldom"], "0.8.15");
   for (const vulnerable of ["0.8.14", "0.9.0", "0.9.11"]) {
     assert.equal(satisfies(vulnerable, "~0.8.15 || >=0.9.12"), false);
   }

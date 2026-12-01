@@ -17,7 +17,7 @@ describe("pinned DoclingDocument contract", () => {
   it("keeps the vendored official schema byte-stable at runtime", () => {
     expect(DOCLING_CORE_CONTRACT_TAG).toBe(`v${doclingRuntimeVersions.core}`)
     expect(DOCLING_CORE_CONTRACT_COMMIT).toBe(
-      "4298364897b7914b3ae66862fc1aa2cd955f54fe",
+      "5b767924cced614163e893d87612f4f674fc99d6",
     )
     expect(
       createHash("sha256")
@@ -42,6 +42,7 @@ describe("pinned DoclingDocument contract", () => {
         "pictures",
         "tables",
         "texts",
+        "tracks",
       ],
     )
     expect([...discovered.values()].every((labels) => labels.size > 0)).toBe(true)
@@ -55,6 +56,7 @@ describe("pinned DoclingDocument contract", () => {
       { propertyName: "pictures", containerKind: "array" },
       { propertyName: "tables", containerKind: "array" },
       { propertyName: "texts", containerKind: "array" },
+      { propertyName: "tracks", containerKind: "array" },
     ])
   })
 
@@ -379,7 +381,7 @@ function schemaFixture(): Record<string, unknown> {
   }
   return {
     schema_name: "DoclingDocument",
-    version: "1.10.0",
+    version: "1.12.0",
     name: "official-structure-corpus",
     origin: {
       mimetype: "application/pdf",

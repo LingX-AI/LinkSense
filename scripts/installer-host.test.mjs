@@ -1,5 +1,6 @@
 import assert from "node:assert/strict"
 import { spawnSync } from "node:child_process"
+import { createHash } from "node:crypto"
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
@@ -177,6 +178,166 @@ host_network_diagnostics https://downloads.example/release hello-world:latest`, 
   assert.match(readFileSync(path.join(dir, "docker-calls"), "utf8"), /pull hello-world:latest/u)
 })
 
+for (const scenario of [
+  { edition: "full", origin: true, status: 0 },
+  { edition: "full", origin: false, status: 1 },
+  { edition: "full", origin: false, mirror: true, status: 0 },
+  { edition: "core", origin: false, status: 0 },
+]) {
+  const { edition, origin, mirror, status } = scenario
+  const behavior = edition === "core" ? "skip" : status === 0 ? "accept" : "report"
+  test(`${edition} network diagnostics ${behavior} the tokenizer asset source`, t => {
+    const dir = directory(t)
+    const result = run(`
+curl() {
+  out= url=
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      -o) out=$2; shift 2 ;;
+      -*) shift ;;
+      *) url=$1; shift ;;
+    esac
+  done
+  printf '%s\\n' "$url" >> "$DIR/calls"
+  case "$url" in
+    */release-manifest.env)
+      printf '%s\\n' 'TOKENIZER_FILE_COUNT=5' 'TOKENIZER_FILE_1_URL=https://huggingface.co/Qwen/Qwen3-Embedding-4B/resolve/revision/config.json?download=true' > "$out" ;;
+    *hf-mirror.com*) [ "$MIRROR" = true ] ;;
+    *huggingface.co*) [ "$ORIGIN" = true ] ;;
+    *) return 1 ;;
+  esac
+}
+host_bounded() { shift; "$@"; }
+docker() { case "$1" in info|pull) return 0 ;; *) return 1 ;; esac; }
+host_check_docker_credentials() { :; }
+EDITION=$EDITION_FIXTURE
+DOCKER_CLI=docker
+host_network_diagnostics https://downloads.example/release hello-world:latest`,
+      { DIR: dir, ORIGIN: String(origin), MIRROR: String(mirror === true), EDITION_FIXTURE: edition, LINKSENSE_HUGGINGFACE_MIRRORS: "" })
+    assert.equal(result.status, status, result.stderr)
+    const calls = readFileSync(path.join(dir, "calls"), "utf8")
+    if (edition === "core") {
+      assert.doesNotMatch(result.stdout, /terminal-tokenizer/u)
+      assert.doesNotMatch(calls, /huggingface/u)
+    } else if (status === 0) {
+      assert.match(result.stdout, mirror ? /PASS.*terminal-tokenizer:hf-mirror\.com/u : /PASS.*terminal-tokenizer:huggingface\.co/u)
+      assert.match(calls, /huggingface\.co.*config\.json/u)
+      if (mirror) assert.match(calls, /hf-mirror\.com.*config\.json/u)
+    } else {
+      assert.match(result.stdout, /FAIL.*terminal-tokenizer/u)
+      assert.match(result.stdout, /Full tokenizer asset source is unreachable/u)
+      assert.match(calls, /huggingface\.co.*config\.json/u)
+    }
+  })
+}
+
+test("tokenizer sources keep the manifest URL first and map only the matching origin", () => {
+  const url = "https://huggingface.co/Qwen/Qwen3-Embedding-4B/resolve/revision/config.json?download=true"
+  const defaulted = run(`host_tokenizer_sources '${url}'`, { LINKSENSE_HUGGINGFACE_MIRRORS: "" })
+  assert.equal(defaulted.status, 0, defaulted.stderr)
+  assert.deepEqual(defaulted.stdout.trim().split("\n"), [url, url.replace("huggingface.co", "hf-mirror.com")])
+
+  const configured = run(`host_tokenizer_sources '${url}'`, {
+    LINKSENSE_HUGGINGFACE_MIRRORS: "huggingface.co=mirror.example/hf;example.test=other.example",
+  })
+  assert.equal(configured.status, 0, configured.stderr)
+  assert.deepEqual(configured.stdout.trim().split("\n"), [
+    url, "https://mirror.example/hf/Qwen/Qwen3-Embedding-4B/resolve/revision/config.json?download=true",
+  ])
+
+  const disabled = run(`host_tokenizer_sources '${url}'`, { LINKSENSE_HUGGINGFACE_MIRRORS: "off" })
+  assert.deepEqual(disabled.stdout.trim().split("\n"), [url])
+
+  const other = run("host_tokenizer_sources 'https://downloads.example/tokenizer/config.json'", { LINKSENSE_HUGGINGFACE_MIRRORS: "" })
+  assert.deepEqual(other.stdout.trim().split("\n"), ["https://downloads.example/tokenizer/config.json"])
+
+  const invalid = run(`host_tokenizer_sources '${url}'`, { LINKSENSE_HUGGINGFACE_MIRRORS: "HuggingFace=mirror.example" })
+  assert.equal(invalid.status, 1)
+  assert.match(invalid.stderr, /LS_HOST_invalid_config/u)
+})
+
+test("stage timing records every stage and reports elapsed minutes", () => {
+  const result = run(`
+${fn("format_duration")}
+${fn("log_stage")}
+${fn("print_stage_timings")}
+log() { printf '%s\\n' "$*"; }
+INSTALL_STARTED_EPOCH=
+STAGE_TIMING_NAME=
+STAGE_TIMING_EPOCH=
+STAGE_TIMINGS=
+date() { printf '%s\\n' "$CLOCK"; }
+CLOCK=100
+log_stage "Stage A"
+CLOCK=160
+log_stage "Stage B"
+CLOCK=175
+print_stage_timings`)
+  assert.equal(result.status, 0, result.stderr)
+  assert.deepEqual(result.stdout.trimEnd().split("\n"), [
+    "Stage A (elapsed 0s)",
+    "Stage B (elapsed 1m 00s)",
+    "Stage timings:",
+    "  Stage A: 1m 00s",
+    "  Stage B: 15s",
+    "Total elapsed: 1m 15s",
+  ])
+})
+
+test("Full install localizes its timing and readiness messages in all six locales and falls back to Chinese", t => {
+  const dir = directory(t)
+  const install = `
+${["install_action", "run_full_release_probe", "format_duration", "log_stage", "print_stage_timings", "on_exit", "log", "fail"].map(fn).join("\n")}
+PROGRAM=installer
+ACTION=install
+EDITION=full
+RELEASE_VERSION=v0.1.0
+INSTALL_DIR=$DIR/install
+TMP_ROOT=$DIR
+DIAGNOSTICS_READY=false
+INSTALL_STARTED_EPOCH=
+STAGE_TIMING_NAME=
+STAGE_TIMING_EPOCH=
+STAGE_TIMINGS=
+date() { printf '%s\\n' "$CLOCK"; }
+${["verify_fresh_targets", "install", "write_env", "load_runtime_env", "fetch_release_resources",
+    "install_resources", "pull_images", "probe_host_runtime", "create_install_volumes", "prepare_tokenizer",
+    "start_stack", "activate_management_cli", "host_save_tools", "print_initialization_credential",
+    "restore_pre_migration_upgrade", "cleanup"].map(name => `${name}() { :; }`).join("\n")}
+write_pending_state() { STATE_STARTED_AT=fixture; }
+wait_for_health() { CLOCK=160; printf 'healthy\\n'; }
+compose_bounded() { printf 'Full release probe passed.\\n'; return "$PROBE_STATUS"; }
+write_success_state() { CLOCK=175; }
+CLOCK=100
+trap on_exit EXIT
+log_stage "Stage 1"
+install_action`
+  for (const [locale, stage, header, total, elapsed, ready] of [
+    ["zh-CN", "Stage 1（已用时 0 秒）", "各阶段用时：", "总用时：1 分 15 秒", "已用时：60 秒", "服务已就绪。"],
+    ["en-US", "Stage 1 (elapsed 0s)", "Stage timings:", "Total elapsed: 1m 15s", "Elapsed: 60s", "Services are ready."],
+    ["es-ES", "Stage 1 (tiempo transcurrido: 0 s)", "Tiempos por etapa:", "Tiempo total: 1 min 15 s", "Tiempo transcurrido: 60 s", "Los servicios están listos."],
+    ["pt-BR", "Stage 1 (tempo decorrido: 0 s)", "Tempos por etapa:", "Tempo total: 1 min 15 s", "Tempo decorrido: 60 s", "Os serviços estão prontos."],
+    ["fr-FR", "Stage 1 (temps écoulé : 0 s)", "Durées par étape :", "Temps total : 1 min 15 s", "Temps écoulé : 60 s", "Les services sont prêts."],
+    ["ja-JP", "Stage 1（経過時間：0秒）", "各ステージの所要時間：", "合計所要時間：1分15秒", "経過時間：60秒", "サービスの準備ができました。"],
+    ["unknown", "Stage 1（已用时 0 秒）", "各阶段用时：", "总用时：1 分 15 秒", "已用时：60 秒", "服务已就绪。"],
+  ]) {
+    const environment = { DIR: dir, LINKSENSE_CLI_LANGUAGE: locale }
+    const success = run(install, { ...environment, PROBE_STATUS: "0" })
+    assert.equal(success.status, 0, success.stderr)
+    assert.ok(success.stdout.includes(stage), `${locale}: ${success.stdout}`)
+    assert.ok(success.stdout.includes(header), `${locale}: ${success.stdout}`)
+    assert.ok(success.stdout.includes(total), `${locale}: ${success.stdout}`)
+    const readiness = success.stdout.indexOf(ready)
+    assert.ok(readiness > success.stdout.indexOf("healthy") && readiness < success.stdout.indexOf("Full release probe passed."), `${locale}: ${success.stdout}`)
+
+    const failure = run(install, { ...environment, PROBE_STATUS: "1" })
+    assert.equal(failure.status, 1, failure.stderr)
+    assert.match(failure.stderr, /FAILED: installer stopped during stage: Stage 6\/7/u)
+    assert.ok(failure.stderr.includes(elapsed), `${locale}: ${failure.stderr}`)
+    assert.doesNotMatch(failure.stdout, /successfully/u)
+  }
+})
+
 for (const [mode, quota, memory, pids, status] of [
   ["strict", "true", "true", "true", 0],
   ["strict", "false", "true", "true", 1],
@@ -207,7 +368,7 @@ for (const locale of ["zh-CN", "en-US", "es-ES", "pt-BR", "fr-FR", "ja-JP"]) {
       const template = helpers.match(new RegExp(`^    ${key}:${locale}\\) host_message='([^']*)'`, "mu"))
       const baseline = helpers.match(new RegExp(`^    ${key}:zh-CN\\) host_message='([^']*)'`, "mu"))
       assert.ok(template, `${locale}:${key}`)
-      assert.equal(template[1].match(/%s/gu)?.length, baseline[1].match(/%s/gu)?.length)
+      assert.deepEqual(template[1].match(/%(?:0\d+)?[ds]/gu), baseline[1].match(/%(?:0\d+)?[ds]/gu))
     }
     const result = run("host_text cpu_required", { LINKSENSE_CLI_LANGUAGE: locale })
     assert.equal(result.status, 0)
@@ -394,6 +555,81 @@ cmp "$DIR/first" "$DIR/second"
 cmp "$DIR/second" "$DIR/third"`, { DIR: dir })
   assert.equal(result.status, 0, result.stderr)
   assert.equal(readFileSync(path.join(dir, "calls"), "utf8").trim().split("\n").length, 2)
+})
+
+test("tokenizer downloads fall back to the next source and accept only the manifest checksum", t => {
+  const dir = directory(t)
+  const result = run(`
+${fn("sha256_file")}
+${fn("verify_file")}
+${fn("download_verified")}
+fail() { echo "fail:$*" >&2; exit 1; }
+host_text() { :; }
+host_fail() { echo "hostfail:$1" >&2; exit 1; }
+host_download() {
+  echo "$1" >> "$DIR/calls"
+  case "$1" in
+    *origin*) return 28 ;;
+    *corrupt*) printf corrupt > "$2" ;;
+    *) printf valid > "$2" ;;
+  esac
+}
+INSTALL_DIR=$DIR/install
+TMP_ROOT=$DIR/tmp
+mkdir "$INSTALL_DIR" "$TMP_ROOT"
+touch "$INSTALL_DIR/install.pending"
+printf valid > "$DIR/original"
+sha=$(sha256_file "$DIR/original")
+download_verified https://origin.test/file "$DIR/first" "$sha" https://corrupt.test/file https://good.test/file
+cmp "$DIR/first" "$DIR/original"`, { DIR: dir })
+  assert.equal(result.status, 0, result.stderr)
+  assert.deepEqual(readFileSync(path.join(dir, "calls"), "utf8").trim().split("\n"), [
+    "https://origin.test/file", "https://corrupt.test/file", "https://good.test/file",
+  ])
+})
+
+test("a tokenizer mirror serving unverified bytes fails closed", t => {
+  const dir = directory(t)
+  const result = run(`
+${fn("sha256_file")}
+${fn("verify_file")}
+${fn("download_verified")}
+fail() { echo "fail:$*" >&2; exit 1; }
+host_text() { :; }
+host_fail() { echo "hostfail:$1" >&2; exit 1; }
+host_download() { printf corrupt > "$2"; }
+INSTALL_DIR=$DIR/install
+TMP_ROOT=$DIR/tmp
+mkdir "$INSTALL_DIR" "$TMP_ROOT"
+touch "$INSTALL_DIR/install.pending"
+printf valid > "$DIR/original"
+sha=$(sha256_file "$DIR/original")
+download_verified https://origin.test/file "$DIR/first" "$sha" https://corrupt.test/file`, { DIR: dir })
+  assert.equal(result.status, 1)
+  assert.match(result.stderr, /Checksum mismatch/u)
+  assert.equal(existsSync(path.join(dir, "first")), false)
+})
+
+test("tokenizer downloads fail closed after every source is unreachable", t => {
+  const dir = directory(t)
+  const sha = createHash("sha256").update("valid").digest("hex")
+  const result = run(`
+${fn("sha256_file")}
+${fn("verify_file")}
+${fn("download_verified")}
+fail() { echo "fail:$*" >&2; exit 1; }
+host_text() { echo "help:$1" >&2; }
+host_fail() { echo "hostfail:$1" >&2; exit 1; }
+host_download() { return 28; }
+INSTALL_DIR=$DIR/install
+TMP_ROOT=$DIR/tmp
+mkdir "$INSTALL_DIR" "$TMP_ROOT"
+touch "$INSTALL_DIR/install.pending"
+download_verified https://origin.test/file "$DIR/first" "$SHA" https://mirror.test/file`, { DIR: dir, SHA: sha })
+  assert.equal(result.status, 1)
+  assert.match(result.stderr, /help:tokenizer_help/u)
+  assert.match(result.stderr, /hostfail:download/u)
+  assert.equal(existsSync(path.join(dir, "first")), false)
 })
 
 test("only a fresh installation without an explicit port or origin selects another port", t => {

@@ -4,6 +4,7 @@ import { Navigate, Outlet, useLocation, useNavigate } from "react-router-dom"
 import { useTranslation } from "react-i18next"
 
 import {
+  isDesktopHost,
   isMacDesktopHost,
   scopeDesktopNotificationNavigation,
   subscribeDesktopLaunchNavigation,
@@ -16,6 +17,10 @@ import { useBootstrap } from "@/app/bootstrap-state"
 import { rememberBrowserUseLoginReturn } from "@/app/external-login-destination"
 import { hasMaintenanceAdminEntry } from "@/app/maintenance-admin-entry"
 import { useProductName } from "@/app/product-branding"
+import {
+  AccountAccessHeading,
+  AccountAccessLayout,
+} from "@/components/auth/account-access-layout"
 import { ProductLogo } from "@/components/brand/product-logo"
 import { LoadingState } from "@/components/feedback/page-state"
 import { Button } from "@/components/ui/button"
@@ -127,17 +132,31 @@ export function BootstrapGate() {
   // A failed background check must not unmount an already initialized page.
   // TanStack Query retains the last successful status while polling recovers.
   if (!bootstrap) {
+    const title = t("bootstrap.unavailableTitle", { productName })
+    const message =
+      error instanceof ApiError && error.errorCode === "DESKTOP_UPDATE_REQUIRED"
+        ? getErrorMessage(error, t, { productName })
+        : t("bootstrap.unavailableDescription", { productName })
+
+    if (isDesktopHost()) {
+      return (
+        <PublicFailureScreen
+          title={title}
+          message={message}
+          onRetry={refetch}
+        />
+      )
+    }
+
     return (
-      <PublicFailureScreen
-        title={t("bootstrap.unavailableTitle", { productName })}
-        message={
-          error instanceof ApiError &&
-          error.errorCode === "DESKTOP_UPDATE_REQUIRED"
-            ? getErrorMessage(error, t, { productName })
-            : t("bootstrap.unavailableDescription", { productName })
-        }
-        onRetry={refetch}
-      />
+      <AccountAccessLayout>
+        <div role="alert" className="grid gap-6">
+          <AccountAccessHeading title={title} description={message} />
+          <Button type="button" className="w-full" onClick={refetch}>
+            {t("common.retry")}
+          </Button>
+        </div>
+      </AccountAccessLayout>
     )
   }
 
@@ -252,12 +271,27 @@ function SessionRestoreError() {
       ? retryRestore
       : () => window.location.reload()
 
+  if (isDesktopHost()) {
+    return (
+      <PublicFailureScreen
+        title={t("bootstrap.unavailableTitle", { productName })}
+        message={t("auth.sessionRestoreFailed")}
+        onRetry={onRetry}
+      />
+    )
+  }
+
   return (
-    <PublicFailureScreen
-      title={t("bootstrap.unavailableTitle", { productName })}
-      message={t("auth.sessionRestoreFailed")}
-      onRetry={onRetry}
-    />
+    <AccountAccessLayout>
+      <div role="alert" className="grid gap-6">
+        <p className="text-sm leading-[var(--app-line-22)] text-muted-foreground">
+          {t("auth.sessionRestoreFailed")}
+        </p>
+        <Button type="button" className="w-full" onClick={onRetry}>
+          {t("common.retry")}
+        </Button>
+      </div>
+    </AccountAccessLayout>
   )
 }
 

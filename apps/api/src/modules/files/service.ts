@@ -861,7 +861,9 @@ export class FileService {
       verifiedMimeType !== previewMimeType ||
       ((isPreviewImageMimeType(previewMimeType) ||
         isPreviewMediaMimeType(previewMimeType)) &&
-        detectedMimeType !== previewMimeType)
+        (previewMimeType === "image/svg+xml"
+          ? detectedMimeType !== undefined && detectedMimeType !== previewMimeType
+          : detectedMimeType !== previewMimeType))
     ) {
       throwAttachmentPreviewUnavailable();
     }
@@ -2499,12 +2501,10 @@ const PREVIEW_IMAGE_MIME_TYPES = [
   "image/webp",
   "image/gif",
   "image/avif",
-] as const;
-
-const PREVIEW_ARTIFACT_IMAGE_MIME_TYPES = [
-  ...PREVIEW_IMAGE_MIME_TYPES,
   "image/svg+xml",
 ] as const;
+
+const PREVIEW_ARTIFACT_IMAGE_MIME_TYPES = PREVIEW_IMAGE_MIME_TYPES;
 
 const PREVIEW_MEDIA_MIME_TYPES = [
   "audio/mpeg",

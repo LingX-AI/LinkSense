@@ -495,24 +495,27 @@ describe("PrismaKnowledgeProcessingJobFactory", () => {
     expect(fixture.prisma.knowledgeBaseObject.findFirst).not.toHaveBeenCalled()
   })
 
-  it.each(["retry", "rebuild_index"] as const)("preserves v0.3.5 document provenance during %s after the Docling runtime upgrade", async operation => {
-    // Actual parser contract digest from v0.3.5 (Serve 1.27 / Core 2.87.1).
-    const previousParserDigest = "2af73350c7c22d76db968c278924b46004353a353ca375a623ee5ab5e9990ae7"
-    const config = projectKnowledgeProcessingConfig(requireFullAppConfig(testConfig({ LINKSENSE_EDITION: "full" })))
-    expect(config.parserConfigDigest).not.toBe(previousParserDigest)
-    const fixture = factoryFixture({ operation, failedStage: "embedding", parserConfigDigest: previousParserDigest })
-    fixture.version.chunkingConfigDigest = config.chunkingConfigDigest
-    const factory = new PrismaKnowledgeProcessingJobFactory(
-      fixture.prisma as never, config, fixture.objectStore,
-      imageUnderstandingSettingsReader(), knowledgeModelSettingsReader(),
-    )
+  describe.each([
+    ["v0.3.5", "2af73350c7c22d76db968c278924b46004353a353ca375a623ee5ab5e9990ae7"],
+    ["v0.3.14", "d5aac28bdbb9feadb7e7e119f110f3149980cb5b90dcf8af2b76aa968f8215f7"],
+  ])("for documents parsed on %s", (_version, previousParserDigest) => {
+    it.each(["retry", "rebuild_index"] as const)("preserves document provenance during %s after the Docling runtime upgrade", async operation => {
+      const config = projectKnowledgeProcessingConfig(requireFullAppConfig(testConfig({ LINKSENSE_EDITION: "full" })))
+      expect(config.parserConfigDigest).not.toBe(previousParserDigest)
+      const fixture = factoryFixture({ operation, failedStage: "embedding", parserConfigDigest: previousParserDigest })
+      fixture.version.chunkingConfigDigest = config.chunkingConfigDigest
+      const factory = new PrismaKnowledgeProcessingJobFactory(
+        fixture.prisma as never, config, fixture.objectStore,
+        imageUnderstandingSettingsReader(), knowledgeModelSettingsReader(),
+      )
 
-    await expect(factory.create(fixture.command)).resolves.toMatchObject({
-      startStage: operation === "retry" ? "parsing" : "embedding",
-      chunking: { configDigest: config.chunkingConfigDigest },
+      await expect(factory.create(fixture.command)).resolves.toMatchObject({
+        startStage: operation === "retry" ? "parsing" : "embedding",
+        chunking: { configDigest: config.chunkingConfigDigest },
+      })
+      expect(fixture.version.parserConfigDigest).toBe(previousParserDigest)
+      expect(fixture.prisma.knowledgeBaseDocumentVersion.updateMany).not.toHaveBeenCalled()
     })
-    expect(fixture.version.parserConfigDigest).toBe(previousParserDigest)
-    expect(fixture.prisma.knowledgeBaseDocumentVersion.updateMany).not.toHaveBeenCalled()
   })
 
   it("restarts parsing when zero-asset retry artifacts belong to an older processing generation", async () => {

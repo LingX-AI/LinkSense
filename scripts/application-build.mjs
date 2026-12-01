@@ -15,7 +15,8 @@ export const applicationBuildInputs = [
   "packages/shared/package.json", "packages/shared/src", "packages/shared/tsconfig.json",
   "package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "tsconfig.base.json",
   "prisma/schema.prisma", "prisma/migrations", "patches",
-  "deploy/docker/Dockerfile.api", "deploy/docker/Dockerfile.web", "deploy/nginx",
+  "deploy/docker/Dockerfile.api", "deploy/docker/Dockerfile.web", "deploy/docker/prune-production-deploy.sh",
+  "deploy/nginx",
   "deploy/baselines/images.lock.json",
   "scripts/application-build.mjs", "scripts/source-fingerprint.mjs",
 ];

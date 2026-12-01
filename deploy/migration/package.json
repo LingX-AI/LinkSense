@@ -4,7 +4,7 @@
   "private": true,
   "license": "CPAL-1.0",
   "type": "module",
-  "packageManager": "pnpm@10.34.6",
+  "packageManager": "pnpm@12.25.1",
   "scripts": {
     "db:migrate:deploy": "prisma migrate deploy && tsx --env-file-if-exists=.env prisma/initialize-connection-settings.ts",
     "db:seed": "tsx prisma/seed.ts"
@@ -17,14 +17,5 @@
     "prisma": "7.8.0",
     "tsx": "4.21.0",
     "zod": "4.6.6"
-  },
-  "pnpm": {
-    "overrides": {
-      "deepmerge-ts@<8.0.2": "8.0.2",
-      "@prisma/config@7.8.0>effect": "3.22.1",
-      "mysql2@<3.22.0": "3.22.0",
-      "source-map-js@<1.2.2": "1.2.2"
-    },
-    "onlyBuiltDependencies": []
   }
 }

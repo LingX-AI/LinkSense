@@ -614,7 +614,7 @@ function doclingDocumentWithImageBearingItem(
   const body = root("body")
   const document: Record<string, unknown> = {
     schema_name: "DoclingDocument",
-    version: "1.10.0",
+    version: "1.12.0",
     name: "fixture",
     origin: null,
     body,

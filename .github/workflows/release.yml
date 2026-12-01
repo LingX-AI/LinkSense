@@ -163,7 +163,7 @@ jobs:
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
-          version: 10.34.6
+          version: 12.25.1
           run_install: false
       - name: Validate and freeze release inputs before building images
         id: baseline
