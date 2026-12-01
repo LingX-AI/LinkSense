@@ -505,7 +505,7 @@ describe("Core MCP module registry", () => {
     expect(result.isError).toBe(false)
   })
 
-  it("allows an explicit external-side-effect approval decision", async () => {
+  it("opens a two-option Skill approval form whose message mentions credentials", async () => {
     const request = formBrokerFetch({
       action: "accept",
       content: { approval_decision: "approve" },
@@ -529,11 +529,11 @@ describe("Core MCP module registry", () => {
       "never claim that a form was displayed unless this tool call succeeded"
     )
 
+    const message = "此 Skill 会访问已配置的凭据。是否批准安装？"
     const result = await registry.callTool({
       toolName: "request_user_form",
       argumentsValue: {
-        message:
-          "创建一个 ManageBac 作业草稿，不发布作业，也不发送学生或家长通知。",
+        message,
         purpose: "approval",
         approval: {
           decision_field_id: "approval_decision",
@@ -543,11 +543,11 @@ describe("Core MCP module registry", () => {
         fields: [
           {
             id: "approval_decision",
-            label: "是否批准创建草稿",
+            label: "安装审批",
             control: "single_select",
             required: true,
             options: [
-              { value: "approve", label: "批准创建草稿" },
+              { value: "approve", label: "批准" },
               { value: "reject", label: "拒绝" },
             ],
           },
@@ -558,12 +558,13 @@ describe("Core MCP module registry", () => {
 
     expect(formBrokerBody(request)).toEqual(
       expect.objectContaining({
+        message,
         requestedSchema: expect.objectContaining({
           required: ["approval_decision"],
           properties: {
             approval_decision: expect.objectContaining({
               oneOf: [
-                { const: "approve", title: "批准创建草稿" },
+                { const: "approve", title: "批准" },
                 { const: "reject", title: "拒绝" },
               ],
             }),
@@ -752,8 +753,20 @@ describe("Core MCP module registry", () => {
     ])
   })
 
-  it("rejects credential collection before opening a user form", async () => {
-    const request = formBrokerFetch({ action: "cancel" })
+  it("opens an input form with credential terms in its message and field text", async () => {
+    const message = "请评价密码和 API Key 设置的使用体验。"
+    const field = {
+      id: "credential_setup_feedback",
+      label: "密码设置体验",
+      description: "也可以评价 API Key 设置流程。",
+      placeholder: "例如，密码设置入口容易找到。",
+      control: "textarea",
+    }
+    const response = {
+      action: "accept",
+      content: { [field.id]: "设置入口容易找到。" },
+    } as const
+    const request = formBrokerFetch(response)
     const registry = createCoreMcpRegistry({
       mode: "default",
       environment: defaultEnvironment(),
@@ -763,29 +776,32 @@ describe("Core MCP module registry", () => {
     const result = await registry.callTool({
       toolName: "request_user_form",
       argumentsValue: {
-        message: "请输入 API Key 以继续",
-        fields: [{ id: "api_key", label: "API Key", control: "text" }],
+        message,
+        fields: [field],
       },
       signal: new AbortController().signal,
     })
 
-    expect(request).not.toHaveBeenCalled()
-    expect(result).toMatchObject({ isError: true })
-    expect(result.content).toEqual([
-      {
-        type: "text",
-        text: JSON.stringify({
-          code: "INTERACTIVE_FORM_INVALID",
-          retryable: false,
-          details: [
-            {
-              path: "fields",
-              reason: "sensitive_field_forbidden",
-            },
-          ],
-        }),
+    expect(formBrokerBody(request)).toMatchObject({
+      message,
+      requestedSchema: {
+        properties: {
+          [field.id]: {
+            type: "string",
+            title: field.label,
+            description: field.description,
+          },
+        },
       },
-    ])
+      uiHints: {
+        [field.id]: { control: field.control, placeholder: field.placeholder },
+      },
+      responseSemantics: { kind: "input" },
+    })
+    expect(result).toEqual({
+      content: [{ type: "text", text: JSON.stringify(response) }],
+      isError: false,
+    })
   })
 })
 
