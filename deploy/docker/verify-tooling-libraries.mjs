@@ -1,14 +1,22 @@
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 const [source, root, tool] = process.argv.slice(2);
 assert.ok(["pnpm", "npm"].includes(tool));
+if (tool === "pnpm") {
+  // pnpm 12 is a native executable that no longer bundles
+  // http-cache-semantics; there is nothing to pin or exercise in JS.
+  assert.equal(JSON.parse(readFileSync(join(root, "package.json"), "utf8")).version, "12.25.1");
+  assert.equal(existsSync(join(root, "dist/node_modules/http-cache-semantics")), false);
+  console.log("pnpm: native distribution is pinned and bundles no http-cache-semantics");
+  process.exit(0);
+}
 const require = createRequire(join(root, "package.json"));
-const directory = join(root, tool === "pnpm" ? "dist/node_modules" : "node_modules");
+const directory = join(root, "node_modules");
 const pins = JSON.parse(readFileSync(join(source, "package.json"), "utf8")).dependencies;
-const names = tool === "pnpm" ? ["http-cache-semantics"] : Object.keys(pins);
+const names = Object.keys(pins);
 for (const name of names) {
   assert.equal(JSON.parse(readFileSync(join(directory, name, "package.json"), "utf8")).version, pins[name]);
 }

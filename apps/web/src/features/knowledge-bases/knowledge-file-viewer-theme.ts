@@ -1,4 +1,9 @@
-import type { IconNode } from "lucide-react"
+// Plain SVG attribute records: these nodes are written into a Shadow DOM
+// document, not mounted through React.
+type ToolbarIconNode = [
+  elementName: string,
+  attributes: Record<string, string>,
+][]
 
 export const KNOWLEDGE_FILE_VIEWER_THEME_ATTRIBUTE =
   "data-linksense-file-viewer-theme"
@@ -28,7 +33,7 @@ type KnowledgeFileViewerToolbarIcon =
 // mounting nested React roots into its buttons.
 const KNOWLEDGE_FILE_VIEWER_TOOLBAR_ICONS: Record<
   KnowledgeFileViewerToolbarIcon,
-  IconNode
+  ToolbarIconNode
 > = {
   search: [
     ["path", { d: "m21 21-4.34-4.34" }],

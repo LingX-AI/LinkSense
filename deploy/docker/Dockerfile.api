@@ -63,11 +63,11 @@ RUN --mount=type=cache,id=linksense-pnpm-node24-${TARGETARCH}${TARGETVARIANT}-ro
 
 FROM toolchain AS migration-dependencies
 WORKDIR /migration-runtime
-COPY deploy/migration/package.json deploy/migration/pnpm-lock.yaml ./
+COPY deploy/migration/package.json deploy/migration/pnpm-lock.yaml deploy/migration/pnpm-workspace.yaml ./
 ARG TARGETARCH
 ARG TARGETVARIANT
 RUN --mount=type=cache,id=linksense-pnpm-node24-${TARGETARCH}${TARGETVARIANT}-root,target=/pnpm/store,sharing=locked \
-  pnpm install --prod --frozen-lockfile --ignore-workspace --prefer-offline --store-dir=/pnpm/store --package-import-method=copy
+  pnpm install --prod --frozen-lockfile --prefer-offline --store-dir=/pnpm/store --package-import-method=copy
 COPY prisma.config.ts ./prisma.config.ts
 COPY prisma ./prisma
 ARG PRISMA_ENGINES_MIRROR

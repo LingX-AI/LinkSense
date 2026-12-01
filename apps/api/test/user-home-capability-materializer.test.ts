@@ -182,8 +182,9 @@ describe.concurrent("UserHomeCapabilityMaterializer", () => {
     expect(await readdir(published.skillsRoot)).not.toContain("报告助手")
   })
 
-  it.sequential(
+  it(
     "rolls back publication when flushing the new content fails",
+    { concurrent: false },
     async () => {
       const root = await temporaryDirectory()
       const source = await createPluginSource(
@@ -1153,8 +1154,9 @@ describe.concurrent("UserHomeCapabilityMaterializer", () => {
     ).toEqual([])
   })
 
-  it.sequential(
+  it(
     "uses the strict read-only fast path while a running turn holds the publication lock",
+    { concurrent: false },
     async () => {
       const root = await temporaryDirectory()
       const pluginSource = await createPluginSource(

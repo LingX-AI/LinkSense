@@ -7,9 +7,12 @@ COPY --from=uv /uv /usr/local/bin/uv
 # Core 2.108.0 is the version bundled with Serve 1.40.0 and keeps the
 # contextualized table-token and heading-context chunking fixes.
 # LinkSense runs the vendor's RQ backend exclusively. Ray is an optional engine
-# with unrelated Java dependencies; do not ship an unused backend in this image.
-RUN printf '%s\n' 'docling-core==2.108.0 --hash=sha256:ffda59d5f497aa2cf4d9b17fc706ea89a9e160ca0fdc502560bb31980d9c9036' \
+# with unrelated Java dependencies. Defer its telemetry import so RQ can start
+# without Ray installed.
+RUN --mount=type=bind,source=deploy/hardened/patch-docling-rq.py,target=/tmp/patch-docling-rq.py \
+  printf '%s\n' 'docling-core==2.108.0 --hash=sha256:ffda59d5f497aa2cf4d9b17fc706ea89a9e160ca0fdc502560bb31980d9c9036' \
     | uv pip install --python /opt/app-root/bin/python --no-cache --no-deps --only-binary=:all: --require-hashes -r - \
   && uv pip uninstall --python /opt/app-root/bin/python ray \
+  && /opt/app-root/bin/python /tmp/patch-docling-rq.py /opt/app-root/src/docling_serve/otel_instrumentation.py \
   && DOCLING_SERVE_ENG_KIND=rq DOCLING_SERVE_ENG_RQ_REDIS_URL=redis://127.0.0.1:6379/0 HF_HUB_OFFLINE=1 /opt/app-root/bin/python -c 'import importlib.util; import docling_serve.app; import docling_jobkit.orchestrators.rq.orchestrator; assert importlib.util.find_spec("ray") is None'
 USER 1001:0

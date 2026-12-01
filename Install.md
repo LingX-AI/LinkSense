@@ -165,7 +165,7 @@ If a checkout is already open, use it. Otherwise clone
 Confirm `package.json`, `pnpm-lock.yaml`, `deploy/compose/docker-compose.dev.yml`, and `AGENTS.md`
 exist; read the repository instructions before continuing.
 
-Required host tools: Node.js 24+, pnpm 10.34.6, working Docker Engine/Compose,
+Required host tools: Node.js 24+, pnpm 12.25.1, working Docker Engine/Compose,
 rsync, and mkcert. Report missing tools; do not substitute npm/yarn or change the
 project stack. Follow any checkout-specific Node path instructions.
 

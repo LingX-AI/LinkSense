@@ -22,7 +22,7 @@ try {
     baseNodeProject: publicRuntime.nodeProject,
     nodeRegisterHook: publicRuntime.nodeRegisterHook,
     runtimeToolBin: publicRuntime.toolBin,
-    pnpmVersion: "10.34.6",
+    pnpmVersion: "12.25.1",
   })
   const result = await execFileAsync(
     process.execPath,
