@@ -3,6 +3,8 @@ import { Readable } from "node:stream"
 import sharp from "sharp"
 import { describe, expect, it, vi } from "vitest"
 
+import { validateDoclingJsonBytes } from "../src/modules/knowledge-processing/docling-hybrid.js"
+import type { DoclingServeClient } from "../src/modules/knowledge-processing/docling.js"
 import { runFullInstallationProbe } from "../src/release/full-installation-probe.js"
 
 describe("runFullInstallationProbe", () => {
@@ -37,6 +39,25 @@ describe("runFullInstallationProbe", () => {
     expect(client.verifyHybridChunker).toHaveBeenCalledWith({
       tokenizer: "/models/tokenizer",
       maxTokens: 768,
+      document: {
+        filename: "linksense-hybrid-table.json",
+        json: expect.any(Buffer),
+      },
+    })
+    const [hybrid] = client.verifyHybridChunker.mock.calls[0]!
+    expect(validateDoclingJsonBytes(hybrid.document!.json)).toMatchObject({
+      body: {
+        children: [{ $ref: "#/texts/0" }, { $ref: "#/tables/0" }],
+      },
+      texts: [{ label: "section_header" }],
+      tables: [{
+        data: {
+          table_cells: [
+            { column_header: true },
+            { text: expect.stringMatching(/^(?:sample ){767}sample$/u) },
+          ],
+        },
+      }],
     })
   })
 
@@ -83,6 +104,7 @@ function probeClient(projectedText: string) {
         timings: {},
       },
     })),
-    verifyHybridChunker: vi.fn(async () => undefined),
+    verifyHybridChunker:
+      vi.fn<DoclingServeClient["verifyHybridChunker"]>(async () => undefined),
   }
 }

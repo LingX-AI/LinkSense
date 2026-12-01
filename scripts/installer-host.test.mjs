@@ -238,6 +238,88 @@ test("tokenizer sources keep the manifest URL first and map only the matching or
   assert.match(invalid.stderr, /LS_HOST_invalid_config/u)
 })
 
+test("stage timing records every stage and reports elapsed minutes", () => {
+  const result = run(`
+${fn("format_duration")}
+${fn("log_stage")}
+${fn("print_stage_timings")}
+log() { printf '%s\\n' "$*"; }
+INSTALL_STARTED_EPOCH=
+STAGE_TIMING_NAME=
+STAGE_TIMING_EPOCH=
+STAGE_TIMINGS=
+date() { printf '%s\\n' "$CLOCK"; }
+CLOCK=100
+log_stage "Stage A"
+CLOCK=160
+log_stage "Stage B"
+CLOCK=175
+print_stage_timings`)
+  assert.equal(result.status, 0, result.stderr)
+  assert.deepEqual(result.stdout.trimEnd().split("\n"), [
+    "Stage A (elapsed 0s)",
+    "Stage B (elapsed 1m 00s)",
+    "Stage timings:",
+    "  Stage A: 1m 00s",
+    "  Stage B: 15s",
+    "Total elapsed: 1m 15s",
+  ])
+})
+
+test("Full install localizes its timing and readiness messages in all six locales and falls back to Chinese", t => {
+  const dir = directory(t)
+  const install = `
+${["install_action", "run_full_release_probe", "format_duration", "log_stage", "print_stage_timings", "on_exit", "log", "fail"].map(fn).join("\n")}
+PROGRAM=installer
+ACTION=install
+EDITION=full
+RELEASE_VERSION=v0.1.0
+INSTALL_DIR=$DIR/install
+TMP_ROOT=$DIR
+DIAGNOSTICS_READY=false
+INSTALL_STARTED_EPOCH=
+STAGE_TIMING_NAME=
+STAGE_TIMING_EPOCH=
+STAGE_TIMINGS=
+date() { printf '%s\\n' "$CLOCK"; }
+${["verify_fresh_targets", "install", "write_env", "load_runtime_env", "fetch_release_resources",
+    "install_resources", "pull_images", "probe_host_runtime", "create_install_volumes", "prepare_tokenizer",
+    "start_stack", "activate_management_cli", "host_save_tools", "print_initialization_credential",
+    "restore_pre_migration_upgrade", "cleanup"].map(name => `${name}() { :; }`).join("\n")}
+write_pending_state() { STATE_STARTED_AT=fixture; }
+wait_for_health() { CLOCK=160; printf 'healthy\\n'; }
+compose_bounded() { printf 'Full release probe passed.\\n'; return "$PROBE_STATUS"; }
+write_success_state() { CLOCK=175; }
+CLOCK=100
+trap on_exit EXIT
+log_stage "Stage 1"
+install_action`
+  for (const [locale, stage, header, total, elapsed, ready] of [
+    ["zh-CN", "Stage 1（已用时 0 秒）", "各阶段用时：", "总用时：1 分 15 秒", "已用时：60 秒", "服务已就绪。"],
+    ["en-US", "Stage 1 (elapsed 0s)", "Stage timings:", "Total elapsed: 1m 15s", "Elapsed: 60s", "Services are ready."],
+    ["es-ES", "Stage 1 (tiempo transcurrido: 0 s)", "Tiempos por etapa:", "Tiempo total: 1 min 15 s", "Tiempo transcurrido: 60 s", "Los servicios están listos."],
+    ["pt-BR", "Stage 1 (tempo decorrido: 0 s)", "Tempos por etapa:", "Tempo total: 1 min 15 s", "Tempo decorrido: 60 s", "Os serviços estão prontos."],
+    ["fr-FR", "Stage 1 (temps écoulé : 0 s)", "Durées par étape :", "Temps total : 1 min 15 s", "Temps écoulé : 60 s", "Les services sont prêts."],
+    ["ja-JP", "Stage 1（経過時間：0秒）", "各ステージの所要時間：", "合計所要時間：1分15秒", "経過時間：60秒", "サービスの準備ができました。"],
+    ["unknown", "Stage 1（已用时 0 秒）", "各阶段用时：", "总用时：1 分 15 秒", "已用时：60 秒", "服务已就绪。"],
+  ]) {
+    const environment = { DIR: dir, LINKSENSE_CLI_LANGUAGE: locale }
+    const success = run(install, { ...environment, PROBE_STATUS: "0" })
+    assert.equal(success.status, 0, success.stderr)
+    assert.ok(success.stdout.includes(stage), `${locale}: ${success.stdout}`)
+    assert.ok(success.stdout.includes(header), `${locale}: ${success.stdout}`)
+    assert.ok(success.stdout.includes(total), `${locale}: ${success.stdout}`)
+    const readiness = success.stdout.indexOf(ready)
+    assert.ok(readiness > success.stdout.indexOf("healthy") && readiness < success.stdout.indexOf("Full release probe passed."), `${locale}: ${success.stdout}`)
+
+    const failure = run(install, { ...environment, PROBE_STATUS: "1" })
+    assert.equal(failure.status, 1, failure.stderr)
+    assert.match(failure.stderr, /FAILED: installer stopped during stage: Stage 6\/7/u)
+    assert.ok(failure.stderr.includes(elapsed), `${locale}: ${failure.stderr}`)
+    assert.doesNotMatch(failure.stdout, /successfully/u)
+  }
+})
+
 for (const [mode, quota, memory, pids, status] of [
   ["strict", "true", "true", "true", 0],
   ["strict", "false", "true", "true", 1],
@@ -268,7 +350,7 @@ for (const locale of ["zh-CN", "en-US", "es-ES", "pt-BR", "fr-FR", "ja-JP"]) {
       const template = helpers.match(new RegExp(`^    ${key}:${locale}\\) host_message='([^']*)'`, "mu"))
       const baseline = helpers.match(new RegExp(`^    ${key}:zh-CN\\) host_message='([^']*)'`, "mu"))
       assert.ok(template, `${locale}:${key}`)
-      assert.equal(template[1].match(/%s/gu)?.length, baseline[1].match(/%s/gu)?.length)
+      assert.deepEqual(template[1].match(/%(?:0\d+)?[ds]/gu), baseline[1].match(/%(?:0\d+)?[ds]/gu))
     }
     const result = run("host_text cpu_required", { LINKSENSE_CLI_LANGUAGE: locale })
     assert.equal(result.status, 0)

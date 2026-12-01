@@ -6,7 +6,7 @@
 
 <p align="center"> <a href="https://linksense.org/doc/zh-CN/">官方文档</a> · <a href="#快速开始">快速开始</a> · <a href="https://explore.linksense.org/">在线体验</a> · <a href="mailto:hello@linksense.org">联系我们</a> </p>
 
-<p align="center"><a href="https://github.com/LingX-AI/LinkSense/stargazers"><img alt="Stars" src="https://img.shields.io/github/stars/LingX-AI/LinkSense?style=flat-square&color=FFD700&logo=github&logoColor=white&label=Stars"></a> <a href="./package.json"><img alt="Node.js 24" src="https://img.shields.io/badge/Node.js-24-5FA04E?style=flat-square&logo=nodedotjs&logoColor=white"></a> <a href="./package.json"><img alt="pnpm 10.34.6" src="https://img.shields.io/badge/pnpm-10.34.6-F69220?style=flat-square&logo=pnpm&logoColor=white"></a> <a href="./apps/web/package.json"><img alt="TypeScript 6" src="https://img.shields.io/badge/TypeScript-6-3178C6?style=flat-square&logo=typescript&logoColor=white"></a> <a href="./LICENSE"><img alt="License" src="https://img.shields.io/badge/License-CPAL--1.0-E3B341?style=flat-square"></a></p>
+<p align="center"><a href="https://github.com/LingX-AI/LinkSense/stargazers"><img alt="Stars" src="https://img.shields.io/github/stars/LingX-AI/LinkSense?style=flat-square&color=FFD700&logo=github&logoColor=white&label=Stars"></a> <a href="./package.json"><img alt="Node.js 24" src="https://img.shields.io/badge/Node.js-24-5FA04E?style=flat-square&logo=nodedotjs&logoColor=white"></a> <a href="./package.json"><img alt="pnpm 12.25.1" src="https://img.shields.io/badge/pnpm-12.25.1-F69220?style=flat-square&logo=pnpm&logoColor=white"></a> <a href="./apps/web/package.json"><img alt="TypeScript 6" src="https://img.shields.io/badge/TypeScript-6-3178C6?style=flat-square&logo=typescript&logoColor=white"></a> <a href="./LICENSE"><img alt="License" src="https://img.shields.io/badge/License-CPAL--1.0-E3B341?style=flat-square"></a></p>
 
 <p align="center"> <a href="https://x.com/LinkSense_OSS"><img alt="关注 X 上的 @LinkSense_OSS" src="https://img.shields.io/badge/Follow%20%40LinkSense__OSS-000000?style=for-the-badge&logo=x&logoColor=white"></a> <a href="https://discord.gg/NBQYnaDWuD"><img alt="加入 Discord 社区" src="https://img.shields.io/badge/Join%20our%20Discord-5865F2?style=for-the-badge&logo=discord&logoColor=white"></a> </p>
 
@@ -14,11 +14,23 @@
 
 LinkSense 为组织提供统一、可治理的 Agent 工作空间。成员可以执行任务，按权限共享知识库、技能、插件和应用，并通过受控连接访问业务系统，无需获取底层凭据。你可以将 LinkSense 部署在自有服务器或私有云中，接入云端模型或兼容的自建模型端点，并让任务数据与文件保留在自己的基础设施上。
 
+https://github.com/user-attachments/assets/5de21bc9-9bb7-4773-a67f-6421036a5720
+
+> [!TIP]
+> **无需安装，先试用 LinkSense。** [注册在线体验账号](https://explore.linksense.org/register)，以普通成员身份体验。体验账号不具备管理员权限；如需体验管理员功能，请[自行部署](#快速开始)。
+
+## Core 与 Full
+
+两个版本使用同一套产品代码，区别在于是否随部署提供内置知识库服务。二者是不同的部署配置，不是免费版与付费版的区别，详见[选择部署方案](https://linksense.org/doc/zh-CN/deploy/)。
+
+| 版本 | 包含能力 | 建议的评估起点 |
+| --- | --- | --- |
+| [Core](https://linksense.org/doc/zh-CN/deploy/core/) | Agent 工作空间、任务、技能、插件、MCP、应用与组织管理 | 4 vCPU · Docker 8 GiB 内存 · 60 GiB SSD |
+| [Full](https://linksense.org/doc/zh-CN/deploy/full/) | Core 的全部能力，加上内置知识库解析、索引与检索（Elasticsearch + Docling） | 8 vCPU · Docker 10 GiB 内存 · 120 GiB SSD |
+
 ## 快速开始
 
-LinkSense 支持安装了 Docker 的 Linux 和 macOS。Core 体验环境至少需要 4 vCPU、Docker 可用内存 8 GiB、可用 SSD 60 GiB；Full 增加内置文档解析、索引与检索，需要更多资源。
-
-最快的安装方式是将下面的提示词交给编程助手：
+LinkSense 支持安装了 Docker 的 Linux 和 macOS。最快的安装方式是将下面的提示词交给编程助手：
 
 ```text
 Help me install and start LinkSense Core by following https://raw.githubusercontent.com/LingX-AI/linksense/main/Install.md
@@ -41,7 +53,6 @@ Help me install and start LinkSense Core by following https://raw.githubusercont
 
 | 我想要…… | 阅读文档 |
 | --- | --- |
-| 对比部署方案 | [Core 与 Full](https://linksense.org/doc/zh-CN/deploy/) |
 | 运维、修复或升级现有部署 | [运维参考](https://linksense.org/doc/zh-CN/deploy/operations/) |
 | 执行任务并使用组织共享资源 | [用户指南](https://linksense.org/doc/zh-CN/user-guide/overview/) |
 | 管理成员、模型、权限与用量 | [管理员指南](https://linksense.org/doc/zh-CN/admin-guide/overview/) |
@@ -87,7 +98,7 @@ LinkSense 自有代码采用 [CPAL-1.0](./LICENSE) 许可。内部部署、署�
 
 ## 加入用户群
 
-<img src="./docs/brand/wechat-group-2026-11-30.png" alt="LinkSense 用户群二维码" width="400">
+<img src="./docs/brand/wechat-group-2026-12-07.png" alt="LinkSense 用户群二维码" width="400">
 
 该二维码 7 天内有效。过期或无法入群时，请发送邮件至
 [hello@linksense.org](mailto:hello@linksense.org) 获取最新入群方式。
@@ -104,6 +115,7 @@ LinkSense 自有代码采用 [CPAL-1.0](./LICENSE) 许可。内部部署、署�
     <td align="center"><a href="https://github.com/Metrolive"><img src="https://avatars.githubusercontent.com/u/44701445?s=128" width="64" height="64" alt="" /><br />@Metrolive</a></td>
     <td align="center"><a href="https://github.com/guygubaby"><img src="https://avatars.githubusercontent.com/u/21158055?s=128" width="64" height="64" alt="" /><br />@guygubaby</a></td>
     <td align="center"><a href="https://github.com/Bo-infocare"><img src="https://avatars.githubusercontent.com/u/146154905?s=128" width="64" height="64" alt="" /><br />@Bo-infocare</a></td>
+    <td align="center"><a href="https://github.com/codezzzsleep"><img src="https://avatars.githubusercontent.com/u/98871471?s=128" width="64" height="64" alt="" /><br />@codezzzsleep</a></td>
   </tr>
 </table>
 <!-- contributors:end -->

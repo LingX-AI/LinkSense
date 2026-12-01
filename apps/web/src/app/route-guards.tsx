@@ -1,4 +1,3 @@
-import { CloudOffIcon } from "lucide-react"
 import { useEffect, useState } from "react"
 import { Navigate, Outlet, useLocation, useNavigate } from "react-router-dom"
 import { useTranslation } from "react-i18next"
@@ -8,7 +7,10 @@ import { useBootstrap } from "@/app/bootstrap-state"
 import { rememberBrowserUseLoginReturn } from "@/app/external-login-destination"
 import { hasMaintenanceAdminEntry } from "@/app/maintenance-admin-entry"
 import { useProductName } from "@/app/product-branding"
-import { ProductLogo } from "@/components/brand/product-logo"
+import {
+  AccountAccessHeading,
+  AccountAccessLayout,
+} from "@/components/auth/account-access-layout"
 import { LoadingState } from "@/components/feedback/page-state"
 import { Button } from "@/components/ui/button"
 import { MaintenancePage } from "@/pages/maintenance-page"
@@ -46,16 +48,22 @@ export function BootstrapGate() {
   // TanStack Query retains the last successful status while polling recovers.
   if (!bootstrap) {
     return (
-      <PublicFailureScreen
-        title={t("bootstrap.unavailableTitle", { productName })}
-        message={
-          error instanceof ApiError &&
-          error.errorCode === "CLIENT_UPDATE_REQUIRED"
-            ? getErrorMessage(error, t, { productName })
-            : t("bootstrap.unavailableDescription", { productName })
-        }
-        onRetry={refetch}
-      />
+      <AccountAccessLayout>
+        <div role="alert" className="grid gap-6">
+          <AccountAccessHeading
+            title={t("bootstrap.unavailableTitle", { productName })}
+            description={
+              error instanceof ApiError &&
+              error.errorCode === "CLIENT_UPDATE_REQUIRED"
+                ? getErrorMessage(error, t, { productName })
+                : t("bootstrap.unavailableDescription", { productName })
+            }
+          />
+          <Button type="button" className="w-full" onClick={refetch}>
+            {t("common.retry")}
+          </Button>
+        </div>
+      </AccountAccessLayout>
     )
   }
 
@@ -137,61 +145,22 @@ export function PublicAuthRoute() {
 
 function SessionRestoreError() {
   const { t } = useTranslation()
-  const productName = useProductName()
 
   return (
-    <PublicFailureScreen
-      title={t("bootstrap.unavailableTitle", { productName })}
-      message={t("auth.sessionRestoreFailed")}
-      onRetry={() => window.location.reload()}
-    />
-  )
-}
-
-// Full-screen failure page for states reached before the app shell exists,
-// mirroring the maintenance screen's centered, branded layout.
-function PublicFailureScreen({
-  title,
-  message,
-  onRetry,
-}: {
-  title: string
-  message: string
-  onRetry: () => void
-}) {
-  const { t } = useTranslation()
-  const productName = useProductName()
-
-  return (
-    <main
-      data-slot="public-failure-screen"
-      className="flex h-svh flex-col overflow-y-auto bg-[var(--app-canvas)] px-5 py-10"
-    >
-      <section className="my-auto w-full max-w-md shrink-0 self-center px-2 py-8 text-center sm:px-8">
-        <ProductLogo
-          productName={productName}
-          className="maintenance-brand-logo"
-        />
-        <div
-          aria-hidden="true"
-          className="mx-auto mt-8 flex size-12 items-center justify-center rounded-full bg-destructive/10 text-destructive-text"
-        >
-          <CloudOffIcon className="size-6" />
-        </div>
-        <h1 className="mt-4 text-xl font-semibold tracking-tight wrap-anywhere">
-          {title}
-        </h1>
-        <p
-          className="mt-2.5 text-sm leading-6 wrap-anywhere text-muted-foreground"
-          role="alert"
-        >
-          {message}
+    <AccountAccessLayout>
+      <div role="alert" className="grid gap-6">
+        <p className="text-sm leading-[var(--app-line-22)] text-muted-foreground">
+          {t("auth.sessionRestoreFailed")}
         </p>
-        <Button type="button" className="mt-6 min-w-24" onClick={onRetry}>
+        <Button
+          type="button"
+          className="w-full"
+          onClick={() => window.location.reload()}
+        >
           {t("common.retry")}
         </Button>
-      </section>
-    </main>
+      </div>
+    </AccountAccessLayout>
   )
 }
 

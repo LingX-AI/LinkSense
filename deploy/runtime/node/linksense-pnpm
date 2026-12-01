@@ -83,8 +83,8 @@ inject_registry_argument=1
 case "$operation" in
   dlx)
     requires_registry=1
-    # pnpm 10 rejects --registry for dlx. The wrapper still forces the
-    # platform registry through its clean NPM_CONFIG_REGISTRY environment.
+    # dlx keeps the platform registry in its clean NPM_CONFIG_REGISTRY
+    # environment instead of receiving an injected --registry argument.
     inject_registry_argument=0
     ;;
   add|install|i|update|up|upgrade|fetch|create|install-test|it|outdated|audit|info|view|search)
@@ -231,11 +231,11 @@ run_pnpm() {
 
 # The worker image keeps its root-owned pnpm CLI under /opt. Standalone mode
 # resolves a configured/host pnpm executable instead.
-if [ -d /opt/linksense/runtime/node ] && [ -x /usr/local/bin/node ] && [ -f /opt/linksense/tooling/pnpm/bin/pnpm.cjs ]; then
+if [ -d /opt/linksense/runtime/node ] && [ -x /usr/local/bin/node ] && [ -f /opt/linksense/tooling/pnpm/bin/pnpm.mjs ]; then
   if [ "$requires_registry" -eq 1 ] && [ "$inject_registry_argument" -eq 1 ]; then
     set -- --registry "$package_registry" "$@"
   fi
-  if run_pnpm /usr/local/bin/node /opt/linksense/tooling/pnpm/bin/pnpm.cjs \
+  if run_pnpm /usr/local/bin/node /opt/linksense/tooling/pnpm/bin/pnpm.mjs \
     --dir "$project" \
     --ignore-workspace \
     "$@"; then

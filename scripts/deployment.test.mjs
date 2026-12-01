@@ -1752,16 +1752,19 @@ test("Codex installation and its adapter share a repository pin with no deployme
   assert.match(workerIsolation, /await assertCodexRuntimeVersion\(\{ command: "codex", processIdentity: identity \}\)/u);
 });
 
-test("production worker reuse follows the committed Codex pin and ignores old environment versions", async () => {
+test("production worker reuse follows the committed Codex pin and packaging helper", async () => {
   const root = await mkdtemp(resolve(tmpdir(), "linksense-production-codex-pin-"));
   const pinPath = "apps/runner/src/codex/runtime-version.json";
+  const pruneScript = "deploy/docker/prune-production-deploy.sh";
   const source = await readFile(productionDeployPath, "utf8");
   const git = (...args) => execFileAsync("git", args, { cwd: root });
   try {
     await mkdir(resolve(root, "apps/runner/src/codex"), { recursive: true });
     await writeFile(resolve(root, pinPath), JSON.stringify({ version: "0.154.0" }));
+    await mkdir(resolve(root, "deploy/docker"), { recursive: true });
+    await writeFile(resolve(root, pruneScript), "#!/bin/sh\n");
     await git("init", "--quiet");
-    await git("add", pinPath);
+    await git("add", pinPath, pruneScript);
     const commit = () => git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false", "commit", "--quiet", "-m", "fixture");
     await commit();
     const previous = (await git("rev-parse", "HEAD")).stdout.trim();
@@ -1787,7 +1790,7 @@ worker_source_fingerprint
 worker_runtime_changed_paths "$2"
 worker_rebuild_changed_paths "$2"
 `);
-    const probe = async (revision, override) => (await execFileAsync("sh", [fixture, revision, previous], {
+    const probe = async (revision, override, base = previous) => (await execFileAsync("sh", [fixture, revision, base], {
       cwd: root,
       env: { ...process.env, CODEX_VERSION: override },
     })).stdout.trim().split("\n");
@@ -1798,6 +1801,14 @@ worker_rebuild_changed_paths "$2"
     const after = await probe(next, "999.0.0");
     assert.notEqual(after[0], before[0]);
     assert.deepEqual(after.slice(1), [pinPath, pinPath]);
+
+    await writeFile(resolve(root, pruneScript), "#!/bin/sh\n# Package layout changed.\n");
+    await git("add", pruneScript);
+    await commit();
+    const packagingRevision = (await git("rev-parse", "HEAD")).stdout.trim();
+    const afterPackaging = await probe(packagingRevision, "999.0.0", next);
+    assert.notEqual(afterPackaging[0], after[0]);
+    assert.deepEqual(afterPackaging.slice(1), [pruneScript, pruneScript]);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -2030,7 +2041,7 @@ test("shared Python and Node runtimes are lockfile-driven and smoke tested", asy
     assert.match(pythonLock, new RegExp(`name = "${packageName}"`, "u"));
   }
   assert.deepEqual(Object.keys(nodeProject.dependencies).sort(), nodePackages);
-  assert.equal(nodeProject.packageManager, "pnpm@10.34.6");
+  assert.equal(nodeProject.packageManager, "pnpm@12.25.1");
   for (const packageName of nodePackages) {
     assert.match(nodeLock, new RegExp(`      ${packageName}:`, "u"));
   }
@@ -2049,7 +2060,7 @@ test("worker restricts native marketplaces to the mounted LinkSense source while
     readFile(codexConfigPath, "utf8").then(parse),
   ]);
 
-  // TOML dictionaries can have null prototypes; compare the configuration values.
+  // smol-toml 1.9 returns null-prototype records; compare the plain data.
   assert.deepEqual(JSON.parse(JSON.stringify(requirements.marketplaces)), {
     restrict_to_allowed_sources: true,
     allowed_sources: {
@@ -2381,7 +2392,7 @@ test("per-user package managers serialize writes and preserve immutable fallback
   assert.match(nodeWrapper, /\/usr\/bin\/flock 9/u);
   assert.match(
     nodeWrapper,
-    /\/usr\/local\/bin\/node \/opt\/linksense\/tooling\/pnpm\/bin\/pnpm\.cjs/u,
+    /\/usr\/local\/bin\/node \/opt\/linksense\/tooling\/pnpm\/bin\/pnpm\.mjs/u,
   );
   assert.match(nodeWrapper, /cache\/pnpm\/store/u);
   assert.match(nodeWrapper, /export npm_config_store_dir="\$store"/u);
@@ -2412,9 +2423,9 @@ test("per-user package managers serialize writes and preserve immutable fallback
   assert.doesNotMatch(nodeWrapper, /protected_packages|cannot be removed/u);
   assert.match(
     nodePnpmLauncher,
-    /\/usr\/local\/bin\/node \/opt\/linksense\/tooling\/pnpm\/bin\/pnpm\.cjs/u,
+    /\/usr\/local\/bin\/node \/opt\/linksense\/tooling\/pnpm\/bin\/pnpm\.mjs/u,
   );
-  assert.equal(userNodePackage.packageManager, "pnpm@10.34.6");
+  assert.equal(userNodePackage.packageManager, "pnpm@12.25.1");
 
   const normalResolution = nodeHook.indexOf(
     "return nextResolve(specifier, context)",

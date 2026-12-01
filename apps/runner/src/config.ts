@@ -105,7 +105,7 @@ const runnerConfigSchema = z
       .string()
       .trim()
       .regex(/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/u)
-      .default("10.34.6"),
+      .default("12.25.1"),
     LINKSENSE_PYTHON_PACKAGE_INDEX_URL: securePackageRepositoryUrl.default(
       DEFAULT_PYTHON_PACKAGE_INDEX_URL,
     ),

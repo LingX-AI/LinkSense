@@ -205,7 +205,7 @@ export async function initializeUserRuntime(
 
   await ensureUserNodePackage(
     path.join(paths.nodeProject, "package.json"),
-    options.pnpmVersion ?? "10.34.6",
+    options.pnpmVersion ?? "12.25.1",
     runCommand,
     options.processIdentity?.uid,
   )

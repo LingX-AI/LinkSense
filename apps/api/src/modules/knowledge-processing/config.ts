@@ -3,10 +3,10 @@ import { createHash } from "node:crypto"
 import type { FullAppConfig } from "../../config.js"
 
 export const doclingRuntimeVersions = {
-  serve: "1.36.0",
-  core: "2.99.0",
-  jobkit: "3.8.1",
-  documentSchema: "1.10.0",
+  serve: "1.40.0",
+  core: "2.108.0",
+  jobkit: "3.10.0",
+  documentSchema: "1.12.0",
 } as const
 
 const parserContract = {

@@ -50,7 +50,7 @@ cp deploy/development/env.host.example .env.host
 
 ```bash
 corepack enable
-corepack prepare pnpm@10.34.6 --activate
+corepack prepare pnpm@12.25.1 --activate
 pnpm install --frozen-lockfile
 pnpm dev:host
 ```

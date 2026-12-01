@@ -4,7 +4,7 @@
   "private": true,
   "license": "CPAL-1.0",
   "type": "module",
-  "packageManager": "pnpm@10.34.6",
+  "packageManager": "pnpm@12.25.1",
   "description": "Locked shared Node.js runtime for LinkSense task workers",
   "dependencies": {
     "archiver": "8.0.0",
@@ -22,15 +22,5 @@
     "sharp": "0.35.5",
     "yaml": "2.9.0",
     "zod": "4.4.3"
-  },
-  "pnpm": {
-    "overrides": {
-      "brace-expansion@<5.0.11": "5.0.11",
-      "image-size@<2.0.3": "2.0.3",
-      "undici@>=7.0.0 <7.29.1": "7.29.1"
-    },
-    "onlyBuiltDependencies": [
-      "sharp"
-    ]
   }
 }

@@ -18,6 +18,9 @@ const isolatedTests = [
 
 export default defineConfig({
   test: {
+    // Vitest 5 defaults clearMocks to true, which wipes a concurrent sibling
+    // test's mock history mid-run; keep the previous behavior.
+    clearMocks: false,
     pool: "threads",
     maxWorkers: 4,
     maxConcurrency: 2,

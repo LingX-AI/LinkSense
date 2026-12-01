@@ -34,7 +34,7 @@ import {
 const scriptDirectory = dirname(fileURLToPath(import.meta.url));
 const repositoryRoot = resolve(scriptDirectory, "..");
 const developmentComposeFile = "deploy/compose/docker-compose.dev.yml";
-const { parse: parseYaml } = createRequire(new URL("../apps/api/package.json", import.meta.url))("yaml");
+const { parseAllDocuments: parseYamlDocuments } = createRequire(new URL("../apps/api/package.json", import.meta.url))("yaml");
 
 function required(source, name) {
   const value = source[name]?.trim();
@@ -393,10 +393,17 @@ export function migrationImageFingerprint(rootDirectory = repositoryRoot) {
 }
 
 export function docsImageFingerprint(rootDirectory = repositoryRoot) {
+  // pnpm 12 writes importers and packages as separate YAML documents.
+  const lockfileDocument = Object.assign(
+    {},
+    ...parseYamlDocuments(readFileSync(resolve(rootDirectory, "pnpm-lock.yaml"), "utf8"))
+      .map((document) => document.toJS())
+      .filter(Boolean),
+  );
   const lockfile = z.object({
     lockfileVersion: z.literal("9.0"),
     importers: z.object({ "apps/docs": z.record(z.string(), z.unknown()) }),
-  }).passthrough().parse(parseYaml(readFileSync(resolve(rootDirectory, "pnpm-lock.yaml"), "utf8")));
+  }).passthrough().parse(lockfileDocument);
   // Reusing an already locked package in another application does not change
   // the docs build. Keep ALL package resolutions, integrity, peer snapshots
   // and global settings so dependency changes still conservatively rebuild.
@@ -428,6 +435,7 @@ export function workerImageFingerprint(rootDirectory = repositoryRoot) {
     "deploy/codex-system",
     "deploy/docker/configure-debian-apt.sh",
     "deploy/docker/bootstrap-ubuntu-node.sh",
+    "deploy/docker/prune-production-deploy.sh",
     "deploy/docker/runner-runtime-smoke.mjs",
     "deploy/docker/worker-isolation-smoke.mjs",
     "deploy/docker/patch-tooling-libraries.mjs",
