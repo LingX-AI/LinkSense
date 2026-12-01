@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { cpSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -13,11 +13,23 @@ export function patchToolingLibraries(source, packageRoot, tool) {
   const root = realpathSync(packageRoot);
   const identity = manifest(root);
   assert.equal(identity.name, tool);
-  assert.equal(identity.version, tool === "pnpm" ? "10.34.6" : "12.2.0");
+  if (tool === "pnpm") {
+    // pnpm 12 ships a native executable and no longer bundles
+    // http-cache-semantics, so there is no JS copy to replace. Keep failing
+    // loudly if a future package reintroduces the bundled library.
+    assert.equal(identity.version, "12.25.1");
+    const parent = join(root, "dist/node_modules");
+    assert.ok(lstatSync(parent).isDirectory());
+    assert.equal(realpathSync(parent), parent);
+    assert.equal(existsSync(join(parent, "http-cache-semantics")), false);
+    console.log("pnpm: native distribution is pinned and bundles no http-cache-semantics");
+    return;
+  }
+  assert.equal(identity.version, "12.2.0");
   const pins = manifest(source).dependencies;
-  const names = tool === "pnpm" ? ["http-cache-semantics"] : Object.keys(previousVersions);
-  if (tool === "npm") assert.equal(manifest(join(source, "node_modules/balanced-match")).version, "4.0.4");
-  const parent = join(root, tool === "pnpm" ? "dist/node_modules" : "node_modules");
+  const names = Object.keys(previousVersions);
+  assert.equal(manifest(join(source, "node_modules/balanced-match")).version, "4.0.4");
+  const parent = join(root, "node_modules");
   assert.equal(realpathSync(parent), parent);
   // Validate every replacement before changing any directory.
   const changes = names.map((name) => {

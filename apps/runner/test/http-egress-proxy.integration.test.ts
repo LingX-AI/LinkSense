@@ -112,7 +112,15 @@ async function startStatelessMcpServer(
         transport.onmessage = (message) => serverTransport.onmessage?.(message)
         await transport.start()
       },
-      send: (message, options) => transport.send(message, options),
+      // TransportSendOptions accepts explicit undefined, but the concrete
+      // transport's narrowed type does not under exactOptionalPropertyTypes.
+      send: (message, options) =>
+        transport.send(
+          message,
+          options?.relatedRequestId === undefined
+            ? undefined
+            : { relatedRequestId: options.relatedRequestId }
+        ),
       close: () => transport.close(),
     }
     await mcp.connect(serverTransport)
@@ -141,7 +149,20 @@ function adaptClientTransport(
       transport.onmessage = (message) => adapted.onmessage?.(message)
       await transport.start()
     },
-    send: (message, options) => transport.send(message, options),
+    send: (message, options) =>
+      transport.send(
+        message,
+        options === undefined
+          ? undefined
+          : {
+              ...(options.resumptionToken === undefined
+                ? {}
+                : { resumptionToken: options.resumptionToken }),
+              ...(options.onresumptiontoken === undefined
+                ? {}
+                : { onresumptiontoken: options.onresumptiontoken }),
+            }
+      ),
     close: () => transport.close(),
     setProtocolVersion: (version) => transport.setProtocolVersion(version),
   }

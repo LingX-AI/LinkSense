@@ -6,7 +6,12 @@ import { useAuth } from "@/app/auth-state"
 import { useBootstrap } from "@/app/bootstrap-state"
 import { hasMaintenanceAdminEntry } from "@/app/maintenance-admin-entry"
 import { useProductName } from "@/app/product-branding"
-import { ErrorState, LoadingState } from "@/components/feedback/page-state"
+import {
+  AccountAccessHeading,
+  AccountAccessLayout,
+} from "@/components/auth/account-access-layout"
+import { LoadingState } from "@/components/feedback/page-state"
+import { Button } from "@/components/ui/button"
 import { MaintenancePage } from "@/pages/maintenance-page"
 import { MaintenanceIndicator } from "@/components/shell/maintenance-indicator"
 import { MaintenanceNoticeDialog } from "@/components/shell/maintenance-notice-dialog"
@@ -39,15 +44,17 @@ export function BootstrapGate() {
   // TanStack Query retains the last successful status while polling recovers.
   if (!bootstrap) {
     return (
-      <div className="public-shell">
-        <div className="public-panel">
-          <h1>{t("bootstrap.unavailableTitle", { productName })}</h1>
-          <ErrorState
-            message={t("bootstrap.unavailableDescription", { productName })}
-            onRetry={refetch}
+      <AccountAccessLayout>
+        <div role="alert" className="grid gap-6">
+          <AccountAccessHeading
+            title={t("bootstrap.unavailableTitle", { productName })}
+            description={t("bootstrap.unavailableDescription", { productName })}
           />
+          <Button type="button" className="w-full" onClick={refetch}>
+            {t("common.retry")}
+          </Button>
         </div>
-      </div>
+      </AccountAccessLayout>
     )
   }
 
@@ -116,14 +123,20 @@ function SessionRestoreError() {
   const { t } = useTranslation()
 
   return (
-    <div className="public-shell">
-      <div className="public-panel">
-        <ErrorState
-          message={t("auth.sessionRestoreFailed")}
-          onRetry={() => window.location.reload()}
-        />
+    <AccountAccessLayout>
+      <div role="alert" className="grid gap-6">
+        <p className="text-sm leading-[var(--app-line-22)] text-muted-foreground">
+          {t("auth.sessionRestoreFailed")}
+        </p>
+        <Button
+          type="button"
+          className="w-full"
+          onClick={() => window.location.reload()}
+        >
+          {t("common.retry")}
+        </Button>
       </div>
-    </div>
+    </AccountAccessLayout>
   )
 }
 

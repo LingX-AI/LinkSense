@@ -27,6 +27,24 @@ function run(source, environment = {}, args = []) {
     env: { ...process.env, LINKSENSE_CLI_LANGUAGE: "en-US", LINKSENSE_IMAGE_MIRRORS: "", ...environment },
   })
 }
+// A killed PTY client can linger as a zombie until the system reaps it, so
+// assert that it never survives the attempt rather than that it is already
+// gone the moment the pull helper returns.
+async function assertProcessExited(pid) {
+  const deadline = Date.now() + 10000
+  for (;;) {
+    try {
+      process.kill(pid, 0)
+    } catch (error) {
+      if (error.code === "ESRCH") return
+      throw error
+    }
+    if (Date.now() >= deadline) {
+      assert.throws(() => process.kill(pid, 0), { code: "ESRCH" })
+    }
+    await new Promise(resolve => setTimeout(resolve, 25))
+  }
+}
 const pulls = `
 docker() { [ "$1:$2" = image:inspect ] && grep -Fqx "$3" "$DIR/cache" 2>/dev/null; }
 curl() {
@@ -219,7 +237,7 @@ fixture_wait_for_pull_client() {
 `
 
 for (const [scenario, expected] of [["progress", 0], ["cursor-movement", 0], ["unterminated-progress", 0], ["extracting", 0], ["zero-bytes", 124], ["metadata", 124], ["cached-layer", 124], ["ignores-term", 124], ["transfer-limit", 124], ["failure", 1]]) {
-  test(`the PTY watchdog handles ${scenario} without using metadata as downloaded bytes`, t => {
+  test(`the PTY watchdog handles ${scenario} without using metadata as downloaded bytes`, async t => {
     const dir = directory(t)
     const command = path.join(dir, "docker")
     writeFileSync(command, `#!/bin/sh
@@ -263,12 +281,12 @@ host_pull_attempt "$IMAGE" ${scenario === "transfer-limit" ? 1 : 5} "$DIR/pull.l
       assert.match(result.stderr, /^Progress after \d+s: layer2: Verifying Checksum$/mu)
     }
     const pid = Number(readFileSync(path.join(dir, "client-pid"), "utf8").trim())
-    assert.throws(() => process.kill(pid, 0), { code: "ESRCH" })
+    await assertProcessExited(pid)
   })
 }
 
 for (const [elapsed, expected] of [[1, 0], [5, 124]]) {
-  test(`the PTY watchdog checks fresh progress at elapsed second ${elapsed}`, t => {
+  test(`the PTY watchdog checks fresh progress at elapsed second ${elapsed}`, async t => {
     const dir = directory(t)
     writeFileSync(path.join(dir, "docker"), `#!/bin/sh
 echo $$ > "$DIR/client-pid"
@@ -291,11 +309,11 @@ host_pull_attempt "$IMAGE" 5 "$DIR/pull.log" 1
 `, { DIR: dir, IMAGE: image })
     assert.equal(result.status, expected, result.stderr)
     const pid = Number(readFileSync(path.join(dir, "client-pid"), "utf8").trim())
-    assert.throws(() => process.kill(pid, 0), { code: "ESRCH" })
+    await assertProcessExited(pid)
   })
 }
 
-test("the PTY watchdog gives a pull one polling interval to start across a clock-second boundary", t => {
+test("the PTY watchdog gives a pull one polling interval to start across a clock-second boundary", async t => {
   const dir = directory(t)
   writeFileSync(path.join(dir, "docker"), `#!/bin/sh
 echo $$ > "$DIR/client-pid"
@@ -317,7 +335,7 @@ host_pull_attempt "$IMAGE" 5 "$DIR/pull.log" 1
 `, { DIR: dir, IMAGE: image })
   assert.equal(result.status, 0, result.stderr)
   const pid = Number(readFileSync(path.join(dir, "client-pid"), "utf8").trim())
-  assert.throws(() => process.kill(pid, 0), { code: "ESRCH" })
+  await assertProcessExited(pid)
 })
 
 test("disk preflight counts exact mirror digests already cached before the runtime config was saved", t => {

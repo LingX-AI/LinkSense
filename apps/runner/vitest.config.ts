@@ -14,6 +14,7 @@ const isolatedTests = [
 
 export default defineConfig({
   test: {
+    clearMocks: false,
     pool: "forks",
     maxWorkers: 4,
     projects: [

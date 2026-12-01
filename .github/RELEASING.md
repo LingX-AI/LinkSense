@@ -150,7 +150,7 @@ SILO 的 `CVE-2026-39414` 已由厂商在维护分支修复，但其保留的 Mi
 
 生产 Node 镜像继承经过安全更新的 Ubuntu 24.04 基线，保留 Node 24、Python 3.12 与原有 UID/GID。运行环境维护时可通过 `UBUNTU_MIRROR_URL`、`UBUNTU_SECURITY_MIRROR_URL` 配置源；日常应用构建不执行 apt/apk 更新。迁移镜像只增加专用锁定依赖、原有 Prisma 迁移和 seed，以及在构建时生成的客户端。
 
-工具链自带的依赖可能落后于独立发布版本。迁移镜像和 Worker 从 `deploy/runtime/tooling-security/pnpm-lock.yaml` 安装经过完整性校验的包，将完整代码和许可证替换进指定 pnpm/npm 分发目录；保留 CLI 基础版本，未知工具或依赖版本会拒绝构建。原有 v1 缓存对象、公开/私有缓存准入、brace-expansion 依赖闭包和 CLI 基础运行均有验证，不通过修改版本字段伪装修复。
+工具链自带的依赖可能落后于独立发布版本。迁移镜像和 Worker 从 `deploy/runtime/tooling-security/pnpm-lock.yaml` 安装经过完整性校验的包，将完整代码和许可证替换进指定 npm 分发目录；pnpm 12 为原生可执行文件，不再内置 `http-cache-semantics`，构建时会校验该库确实未被捆绑。保留 CLI 基础版本，未知工具或依赖版本会拒绝构建。原有 v1 缓存对象、公开/私有缓存准入、brace-expansion 依赖闭包和 CLI 基础运行均有验证，不通过修改版本字段伪装修复。
 
 Worker 保留本地编译所需的 `linux-libc-dev`，而非删除编译能力。`verify-kernel-headers.mjs` 校验真实安装文件、包校验和与非可执行用户态头文件范围，并拒绝内核镜像、模块及内核构建头文件包。`worker-kernel-headers.vex.json` 仅校正已审查的 173 项 CVE 对 Ubuntu 24.04 `linux-libc-dev@6.8.0-146.146` 的归因，限定 amd64/arm64，仅用于 Worker 扫描。其他版本、未知 CVE、真正的运行库和内核包不会放行。该声明不评估宿主机内核；部署者仍必须维护宿主机内核的安全更新。
 
