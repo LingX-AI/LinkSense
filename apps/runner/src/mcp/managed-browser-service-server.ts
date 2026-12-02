@@ -1,5 +1,6 @@
 import { createInterface } from "node:readline"
 
+import { managedBrowserCommandToolName } from "@linksense/shared"
 import { z } from "zod"
 
 import { BrowserSessionLimitError, browserWorkspaceForCodexHome } from "../browser/cli-wrapper.js"
@@ -23,7 +24,7 @@ const environment: NodeJS.ProcessEnv = {
 }
 
 const callToolParamsSchema = z.object({
-  name: z.literal("run_browser_command"),
+  name: z.literal(managedBrowserCommandToolName),
   arguments: z.unknown(),
 })
 const cancelledParamsSchema = z.object({
@@ -71,7 +72,7 @@ async function handleLine(line: string): Promise<void> {
           version: "0.1.0",
         },
         instructions:
-          "Use run_browser_command for read-only rendered-web investigation in LinkSense Plan mode. The tool is bound to the current task's managed browser session and workspace.",
+          `Use ${managedBrowserCommandToolName} for read-only rendered-web investigation in LinkSense Plan mode. The tool is bound to the current task's managed browser session and workspace.`,
       })
       return
     }
@@ -155,7 +156,7 @@ function fail(id: RpcId, code: number, message: string): void {
 }
 
 const managedBrowserTool = {
-  name: "run_browser_command",
+  name: managedBrowserCommandToolName,
   description:
     "Run one allowlisted navigation or inspection command through the current task's LinkSense managed browser for read-only web investigation. Start with open, then use snapshot, find, requests, console, screenshot, or another listed read-only command. Interactive input, arbitrary code, upload, storage mutation, routing, installation, and session-management commands are rejected. Shell network access is unavailable in Plan mode.",
   inputSchema: {

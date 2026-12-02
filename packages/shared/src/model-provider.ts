@@ -130,7 +130,7 @@ export const managedConversationModelSchema = z
     cached_input_price_per_million:
       modelTokenPricePerMillionSchema.default("0"),
     output_price_per_million: modelTokenPricePerMillionSchema.default("0"),
-    supports_image_input: z.boolean().default(false),
+    supports_image_input: z.boolean().optional(),
     context_window: modelContextWindowSchema.nullable().default(null),
     ...conversationReasoningShape,
   })
@@ -292,7 +292,6 @@ const legacyManagedConversationModelSchema = z
   .transform((model): ManagedConversationModel => ({
     ...model,
     kind: "chat",
-    supports_image_input: false,
     context_window: null,
   }))
 
@@ -488,6 +487,7 @@ export const memoryExtractionRuntimeSchema = z.strictObject({
   protocolMode: modelProviderProtocolModeSchema,
   apiKey: z.string().min(1).max(16_384),
   pricing: modelTokenPricingSchema,
+  supportsImageInput: z.boolean().optional(),
 })
 export type MemoryExtractionRuntime = z.infer<typeof memoryExtractionRuntimeSchema>
 

@@ -500,14 +500,26 @@ test("production gateway preserves HTTPS proxy semantics, SSE, and signed MinIO 
     gateway,
     /error_page 502 503 504 =503 @linksense_maintenance;/u,
   );
-  const maintenanceChecks =
-    gateway.match(
-      /if \(-f \/tmp\/linksense-maintenance\) \{\s*return 503;\s*\}/gu,
-    ) ?? [];
-  assert.equal(maintenanceChecks.length, 8);
+  for (const location of [
+    "^~ /html-preview/",
+    "^~ /app/",
+    "^~ /web/",
+    "/api/",
+    "~ ^/linksense-(?:files|knowledge)(?:/|$)",
+    "= /assistant-html-preview-shell.html",
+    "/",
+  ]) {
+    const start = `  location ${location} {`;
+    const body = section(gateway, start, "\n  }");
+    assert.match(body, /if \(-f \/tmp\/linksense-maintenance\) \{\s*return 503;\s*\}/u, `${start} must respect maintenance mode`);
+  }
   const siteLocation = section(gateway, "  location ^~ /web/", "  location /api/");
   assert.match(siteLocation, /if \(-f \/tmp\/linksense-maintenance\)/u);
   assert.match(siteLocation, /proxy_set_header X-Forwarded-Proto \$linksense_forwarded_proto;/u);
+  assert.doesNotMatch(
+    section(gateway, "  location ^~ /web/", "  location = /api/v1/local-browser/socket"),
+    /proxy_set_header Upgrade \$http_upgrade;/u,
+  );
   const maintenanceLocation = section(
     gateway,
     "  location @linksense_maintenance",
@@ -1398,6 +1410,20 @@ test("migration startup uses the API credential key for default and explicit key
     assert.equal(services.api.environment.LINKSENSE_CREDENTIAL_KEY_ID, keyId || "v1");
     assert.equal(services.migrate.environment.LINKSENSE_CREDENTIAL_KEY_ID, services.api.environment.LINKSENSE_CREDENTIAL_KEY_ID);
     assert.equal(services.migrate.environment.LINKSENSE_CREDENTIAL_MASTER_KEY, services.api.environment.LINKSENSE_CREDENTIAL_MASTER_KEY);
+  }
+});
+
+test("source compose disables the managed browser in both API and Runner", async () => {
+  const { stdout } = await execFileAsync("docker", [
+    "compose", "--env-file", environmentExamplePath,
+    "-f", composePath, "config", "--format", "json",
+  ], {
+    maxBuffer: 4 * 1024 * 1024,
+    env: { ...process.env, LINKSENSE_MANAGED_BROWSER_ENABLED: "false" },
+  });
+  const { services } = JSON.parse(stdout);
+  for (const service of ["api", "runner"]) {
+    assert.equal(services[service].environment.LINKSENSE_MANAGED_BROWSER_ENABLED, "false", service);
   }
 });
 

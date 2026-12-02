@@ -88,9 +88,9 @@ describe("ImageUnderstandingSettingsService", () => {
     })
   })
 
-  it("rejects a non-image model and does not persist it", async () => {
+  it.each([false, undefined])("requires explicitly enabled image support for document processing (%s)", async (supportsImageInput) => {
     const database = inMemoryDatabase()
-    const reader = modelRuntimeReader({ supportsImageInput: false })
+    const reader = modelRuntimeReader({ supportsImageInput })
     const service = new ImageUnderstandingSettingsService(
       database.prisma,
       testConfig(),
@@ -182,7 +182,7 @@ describe("ImageUnderstandingSettingsService", () => {
 })
 
 function modelRuntimeReader(
-  options: { supportsImageInput?: boolean } = {}
+  options: { supportsImageInput: boolean | undefined } = { supportsImageInput: true }
 ): ManagedModelRuntimeSettingsReader {
   const runtime: ResolvedManagedModelRuntime = {
     revision: 5,
@@ -194,7 +194,9 @@ function modelRuntimeReader(
       input_price_per_million: "0",
       cached_input_price_per_million: "0",
       output_price_per_million: "0",
-      supports_image_input: options.supportsImageInput ?? true,
+      ...(options.supportsImageInput === undefined
+        ? {}
+        : { supports_image_input: options.supportsImageInput }),
       context_window: null,
       supported_reasoning_efforts: ["medium"],
       default_reasoning_effort: "medium",
