@@ -69,11 +69,12 @@ text() {
     zh-CN:menu_doctor) printf '运行健康诊断' ;;
     zh-CN:menu_repair) printf '修复当前版本' ;;
     zh-CN:menu_upgrade) printf '升级 LinkSense' ;;
+    zh-CN:menu_diagnose) printf '生成诊断包' ;;
     zh-CN:menu_exit) printf '退出' ;;
     zh-CN:menu_prompt) printf '请输入命令编号：' ;;
     zh-CN:usage) printf '%s\n' \
       '用法：linksense [命令]' \
-      '命令：status、start、stop、restart、address、port <端口>、credential、logs [服务]、doctor [--network]、version、repair、upgrade [版本]' ;;
+      '命令：status、start、stop、restart、address、port <端口>、credential、logs [服务]、doctor [--network]、diagnose [--logs]、version、repair、upgrade [版本]' ;;
     en-US:unsupported_host) printf 'Unsupported host operating system: %s.' "$1" ;;
     en-US:run_without_sudo) printf 'Run linksense from the current macOS account without sudo.' ;;
     en-US:sudo_missing) printf 'Managing LinkSense requires root privileges, but sudo is not installed.' ;;
@@ -128,11 +129,12 @@ text() {
     en-US:menu_doctor) printf 'Run diagnostics' ;;
     en-US:menu_repair) printf 'Repair the installed release' ;;
     en-US:menu_upgrade) printf 'Upgrade LinkSense' ;;
+    en-US:menu_diagnose) printf 'Create diagnostics archive' ;;
     en-US:menu_exit) printf 'Exit' ;;
     en-US:menu_prompt) printf 'Select a command: ' ;;
     en-US:usage) printf '%s\n' \
       'Usage: linksense [command]' \
-      'Commands: status, start, stop, restart, address, port <port>, credential, logs [service], doctor [--network], version, repair, upgrade [version]' ;;
+      'Commands: status, start, stop, restart, address, port <port>, credential, logs [service], doctor [--network], diagnose [--logs], version, repair, upgrade [version]' ;;
     *) printf 'Unknown message: %s' "$key" ;;
   esac
 }
@@ -586,6 +588,93 @@ validate_managed_volume() {
   [ "$managed" = linksense-production ] && [ "$persistence" = critical ] && [ "$role" = "$expected_role" ] || die volume_invalid "$volume"
 }
 
+redact_diagnostics() {
+  sed -E \
+    -e 's#([A-Za-z][A-Za-z0-9+.-]*://)[^/@[:space:]]+@#\1[redacted]@#g' \
+    -e 's/((^|[^A-Za-z0-9])([Pp][Aa][Ss][Ss][Ww][Oo][Rr][Dd]|[Ss][Ee][Cc][Rr][Ee][Tt]([_-][Kk][Ee][Yy])?|[Tt][Oo][Kk][Ee][Nn]|[Aa][Pp][Ii][_-]?[Kk][Ee][Yy]|[Aa][Cc][Cc][Ee][Ss][Ss][_-]?[Kk][Ee][Yy])[[:space:]]*[=:][[:space:]]*)[^[:space:]]+/\1[redacted]/g'
+}
+
+command_diagnose() (
+  diagnose_logs=${1:-}
+  case "$diagnose_logs" in
+    ''|--logs) ;;
+    *) die invalid_command diagnose ;;
+  esac
+  umask 077
+  host_use_saved_tools
+  diagnose_root=$INSTALL_DIR/diagnostics
+  [ ! -L "$diagnose_root" ] || die invalid_install "$diagnose_root"
+  install -d -m 0700 "$diagnose_root"
+  diagnose_work=$(mktemp -d "${TMPDIR:-/tmp}/linksense-diagnostics.XXXXXX") || {
+    host_text diagnose_failed >&2
+    exit 1
+  }
+  trap 'rm -rf "$diagnose_work"' EXIT HUP INT TERM
+  diagnose_archive=$diagnose_root/linksense-diagnostics-$(date -u '+%Y%m%dT%H%M%SZ')-$$.tar.gz
+
+  {
+    printf 'created_at=%s\n' "$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
+    printf 'version=%s\n' "$VERSION"
+    printf 'edition=%s\n' "$EDITION"
+    printf 'platform=%s\n' "$PLATFORM"
+    printf 'http_port=%s\n' "$HTTP_PORT"
+    printf 'public_base_url=%s\n' "$PUBLIC_BASE_URL"
+    printf 'install_dir=%s\n' "$INSTALL_DIR"
+    printf 'manifest_sha256=%s\n' "$(read_key "$STATE_FILE" STATE_MANIFEST_SHA256 2>/dev/null || true)"
+    printf 'release_base_url=%s\n' "$(read_key "$STATE_FILE" STATE_RELEASE_BASE_URL 2>/dev/null || true)"
+    printf 'installed_at=%s\n' "$(read_key "$STATE_FILE" STATE_INSTALLED_AT 2>/dev/null || true)"
+  } > "$diagnose_work/metadata.txt"
+
+  if [ -n "$DOCKER_CLI" ]; then
+    {
+      docker version 2>&1 || printf 'docker version failed\n'
+      printf '\n'
+      docker info 2>&1 || printf 'docker info failed\n'
+    } | redact_diagnostics > "$diagnose_work/docker-info.txt"
+    host_compose version > "$diagnose_work/compose-version.txt" 2>&1 || \
+      printf 'compose version unavailable\n' >> "$diagnose_work/compose-version.txt"
+  else
+    printf 'Docker CLI unavailable\n' > "$diagnose_work/docker-info.txt"
+    printf 'Docker CLI unavailable\n' > "$diagnose_work/compose-version.txt"
+  fi
+
+  diagnose_ps_status=0
+  ( compose ps --all ) > "$diagnose_work/compose-ps.txt" 2>&1 || diagnose_ps_status=$?
+  printf 'exit_status=%s\n' "$diagnose_ps_status" >> "$diagnose_work/compose-ps.txt"
+
+  # command_doctor exits on failure; run it in a child shell so the archive is still produced.
+  diagnose_doctor_status=0
+  ( command_doctor ) > "$diagnose_work/doctor.txt" 2>&1 || diagnose_doctor_status=$?
+  printf 'exit_status=%s\n' "$diagnose_doctor_status" >> "$diagnose_work/doctor.txt"
+  redact_diagnostics < "$diagnose_work/doctor.txt" > "$diagnose_work/doctor.redacted.txt" || \
+    cp "$diagnose_work/doctor.txt" "$diagnose_work/doctor.redacted.txt"
+  mv "$diagnose_work/doctor.redacted.txt" "$diagnose_work/doctor.txt"
+
+  if [ -f "$INSTALL_DIR/install-timings.env" ] && [ ! -L "$INSTALL_DIR/install-timings.env" ]; then
+    cp "$INSTALL_DIR/install-timings.env" "$diagnose_work/timings.txt"
+  else
+    printf 'install-timings.env is not available for this installation.\n' > "$diagnose_work/timings.txt"
+  fi
+
+  if [ "$diagnose_logs" = --logs ]; then
+    diagnose_logs_status=0
+    ( compose logs --no-color --tail 500 ) > "$diagnose_work/logs.txt" 2>&1 || diagnose_logs_status=$?
+    printf 'exit_status=%s\n' "$diagnose_logs_status" >> "$diagnose_work/logs.txt"
+    redact_diagnostics < "$diagnose_work/logs.txt" > "$diagnose_work/logs.redacted.txt" || \
+      cp "$diagnose_work/logs.txt" "$diagnose_work/logs.redacted.txt"
+    mv "$diagnose_work/logs.redacted.txt" "$diagnose_work/logs.txt"
+  fi
+
+  if ! COPYFILE_DISABLE=1 tar -czf "$diagnose_archive" -C "$diagnose_work" .; then
+    rm -f "$diagnose_archive"
+    host_text diagnose_failed >&2
+    exit 1
+  fi
+  chmod 0600 "$diagnose_archive"
+  host_text diagnose_created "$diagnose_archive"
+  [ "$diagnose_logs" != --logs ] || host_text diagnose_logs_warning
+)
+
 command_doctor() {
   if [ "${1:-}" = --network ]; then
     host_use_saved_tools
@@ -675,6 +764,7 @@ show_menu() {
     printf '(4) %-24s (9) %s\n' "$(text menu_restart)" "$(text menu_doctor)"
     printf '(5) %-24s (10) %s\n' "$(text menu_address)" "$(text menu_repair)"
     printf '(11) %s\n' "$(text menu_upgrade)"
+    printf '(12) %s\n' "$(text menu_diagnose)"
     printf '(0) %s\n\n' "$(text menu_exit)"
     text menu_prompt
     IFS= read -r selection || return 0
@@ -690,6 +780,7 @@ show_menu() {
       9) command_doctor ;;
       10) command_repair ;;
       11) command_upgrade ;;
+      12) command_diagnose ;;
       0) return 0 ;;
       *) say invalid_selection >&2 ;;
     esac
@@ -718,6 +809,9 @@ case "$command" in
   doctor)
     shift
     case "$#:${1:-}" in 0:|1:--network) command_doctor "${1:-}" ;; *) die invalid_command doctor ;; esac ;;
+  diagnose)
+    shift
+    case "$#:${1:-}" in 0:|1:--logs) command_diagnose "${1:-}" ;; *) die invalid_command diagnose ;; esac ;;
   version) printf '%s (%s, %s)\n' "$VERSION" "$EDITION" "$PLATFORM" ;;
   repair) command_repair ;;
   upgrade) shift; command_upgrade "${1:-}" ;;

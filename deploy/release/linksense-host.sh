@@ -268,6 +268,24 @@ host_text() {
     baseline:pt-BR) host_message='As verificações básicas da implantação foram concluídas. Se os modelos ainda não estiverem configurados, configure-os na administração antes de verificar tarefas reais de IA.' ;;
     baseline:fr-FR) host_message='Les vérifications de base du déploiement sont terminées. Si les modèles ne sont pas configurés, configurez-les dans l’administration avant de vérifier des tâches IA réelles.' ;;
     baseline:ja-JP) host_message='基本デプロイの確認が完了しました。モデルが未設定の場合は、管理画面で設定してから実際の AI タスクを別途検証してください。' ;;
+    diagnose_created:zh-CN) host_message='诊断包已生成：%s' ;;
+    diagnose_created:en-US) host_message='Diagnostics archive created: %s' ;;
+    diagnose_created:es-ES) host_message='Archivo de diagnóstico creado: %s' ;;
+    diagnose_created:pt-BR) host_message='Pacote de diagnóstico criado: %s' ;;
+    diagnose_created:fr-FR) host_message='Archive de diagnostic créée : %s' ;;
+    diagnose_created:ja-JP) host_message='診断アーカイブを作成しました：%s' ;;
+    diagnose_logs_warning:zh-CN) host_message='已包含服务日志。日志可能含用户内容或凭据，分享前请先检查。' ;;
+    diagnose_logs_warning:en-US) host_message='Service logs were included. They may contain user content or credentials; review the archive before sharing.' ;;
+    diagnose_logs_warning:es-ES) host_message='Se incluyeron registros de servicios. Pueden contener contenido de usuario o credenciales; revise el archivo antes de compartirlo.' ;;
+    diagnose_logs_warning:pt-BR) host_message='Os logs dos serviços foram incluídos. Eles podem conter conteúdo do usuário ou credenciais; revise o pacote antes de compartilhar.' ;;
+    diagnose_logs_warning:fr-FR) host_message='Les journaux des services ont été inclus. Ils peuvent contenir du contenu utilisateur ou des identifiants ; vérifiez l’archive avant de la partager.' ;;
+    diagnose_logs_warning:ja-JP) host_message='サービスのログを含めました。ユーザー内容や認証情報が含まれる可能性があります。共有前に確認してください。' ;;
+    diagnose_failed:zh-CN) host_message='无法生成诊断包。' ;;
+    diagnose_failed:en-US) host_message='Could not create the diagnostics archive.' ;;
+    diagnose_failed:es-ES) host_message='No se pudo crear el archivo de diagnóstico.' ;;
+    diagnose_failed:pt-BR) host_message='Não foi possível criar o pacote de diagnóstico.' ;;
+    diagnose_failed:fr-FR) host_message='Impossible de créer l’archive de diagnostic.' ;;
+    diagnose_failed:ja-JP) host_message='診断アーカイブを作成できませんでした。' ;;
     *) host_message='%s' ;;
   esac
   printf "$host_message\n" "$@"

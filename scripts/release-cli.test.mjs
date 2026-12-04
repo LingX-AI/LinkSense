@@ -8,6 +8,7 @@ import {
   mkdtemp,
   readFile,
   rm,
+  stat,
   writeFile,
 } from "node:fs/promises"
 import { tmpdir } from "node:os"
@@ -180,6 +181,7 @@ describe("release management CLI", { concurrency: 4 }, () => {
           "credential",
           "logs [service]",
           "doctor",
+          "diagnose [--logs]",
           "repair",
           "upgrade [version]",
         ]) {
@@ -190,6 +192,7 @@ describe("release management CLI", { concurrency: 4 }, () => {
         assert.equal(menu.status, 0, menu.stderr)
         assert.match(menu.stdout, /LinkSense Control/u)
         assert.match(menu.stdout, /Change access port/u)
+        assert.match(menu.stdout, /Create diagnostics archive/u)
       } finally {
         await fixture.cleanup()
       }
@@ -374,6 +377,116 @@ describe("release management CLI", { concurrency: 4 }, () => {
         await readFile(fixture.dockerLog, "utf8"),
         /volume (?:create|rm)|prune/u,
       )
+    } finally {
+      await fixture.cleanup()
+    }
+  })
+
+  cliTest("diagnose writes a redacted support archive without copying environment secrets", async () => {
+    const fixture = await createFixture({ manifestSha256: "e".repeat(64) })
+    try {
+      const result = await runCli(fixture, ["diagnose"])
+      assert.equal(result.status, 0, result.stderr)
+      const archive = archiveFrom(result.stdout)
+      const entries = spawnSync("tar", ["-tzf", archive], { encoding: "utf8" })
+      assert.equal(entries.status, 0, entries.stderr)
+      for (const entry of [
+        "metadata.txt", "docker-info.txt", "compose-version.txt",
+        "compose-ps.txt", "doctor.txt", "timings.txt",
+      ]) {
+        assert.match(entries.stdout, new RegExp(`(^|/)${entry.replaceAll(".", "\\.")}$`, "mu"))
+      }
+      assert.doesNotMatch(entries.stdout, /logs\.txt/u)
+      assert.equal((await stat(archive)).mode & 0o777, 0o600)
+
+      const directory = await extractArchive(archive, path.join(fixture.directory, "diagnostics"))
+      const metadata = await readFile(path.join(directory, "metadata.txt"), "utf8")
+      assert.match(metadata, /^version=v0\.2\.1$/mu)
+      assert.match(metadata, /^edition=full$/mu)
+      assert.match(metadata, /^platform=linux-amd64$/mu)
+      assert.match(metadata, new RegExp(`^manifest_sha256=${"e".repeat(64)}$`, "mu"))
+
+      const contents = await Promise.all(
+        [
+          "metadata.txt", "docker-info.txt", "compose-version.txt",
+          "compose-ps.txt", "doctor.txt", "timings.txt",
+        ].map((name) => readFile(path.join(directory, name), "utf8")),
+      )
+      const combined = contents.join("\n")
+      assert.match(combined, /\[redacted\]@proxy\.example/u)
+      for (const secret of [
+        "test-initialization-credential", "test-jwt-secret-value",
+        "test-postgres-password", "test-minio-secret", "private-proxy-secret",
+      ]) {
+        assert.ok(!combined.includes(secret), secret)
+      }
+      for (const field of [
+        "LINKSENSE_INITIALIZATION_TOKEN", "LINKSENSE_JWT_SECRET",
+        "POSTGRES_PASSWORD", "MINIO_SECRET_KEY",
+      ]) {
+        assert.ok(!combined.includes(field), field)
+      }
+
+      const invalid = await runCli(fixture, ["diagnose", "--invalid"])
+      assert.notEqual(invalid.status, 0)
+    } finally {
+      await fixture.cleanup()
+    }
+  })
+
+  cliTest("diagnose still creates an archive when doctor fails", async () => {
+    const fixture = await createFixture()
+    try {
+      const result = await runCli(fixture, ["diagnose"], {
+        environment: { MOCK_HEALTH_FAIL_PORT: "18081" },
+      })
+      assert.equal(result.status, 0, result.stderr)
+      const directory = await extractArchive(
+        archiveFrom(result.stdout),
+        path.join(fixture.directory, "doctor-failure"),
+      )
+      const doctor = await readFile(path.join(directory, "doctor.txt"), "utf8")
+      assert.match(doctor, /exit_status=1/u)
+      assert.match(doctor, /readiness check/u)
+    } finally {
+      await fixture.cleanup()
+    }
+  })
+
+  cliTest("diagnose includes service logs only when --logs is explicit", async () => {
+    const fixture = await createFixture()
+    try {
+      const result = await runCli(fixture, ["diagnose", "--logs"], {
+        environment: { MOCK_LOG_SECRET: "test-log-secret" },
+      })
+      assert.equal(result.status, 0, result.stderr)
+      assert.match(result.stdout, /Service logs were included/u)
+      const directory = await extractArchive(
+        archiveFrom(result.stdout),
+        path.join(fixture.directory, "with-logs"),
+      )
+      const logs = await readFile(path.join(directory, "logs.txt"), "utf8")
+      assert.match(logs, /mock logs/u)
+      assert.match(logs, /INITIALIZATION_TOKEN=\[redacted\]/u)
+      assert.doesNotMatch(logs, /test-log-secret/u)
+    } finally {
+      await fixture.cleanup()
+    }
+  })
+
+  cliTest("diagnose reports its result in the selected locale", async () => {
+    const fixture = await createFixture()
+    try {
+      for (const [locale, expected] of [
+        ["zh-CN", "诊断包已生成"],
+        ["ja-JP", "診断アーカイブを作成しました"],
+      ]) {
+        const result = await runCli(fixture, ["diagnose"], {
+          environment: { LINKSENSE_CLI_LANGUAGE: locale },
+        })
+        assert.equal(result.status, 0, result.stderr)
+        assert.match(result.stdout, new RegExp(expected, "u"))
+      }
     } finally {
       await fixture.cleanup()
     }
@@ -654,6 +767,10 @@ async function createFixture(overrides = {}) {
       `STATE_PLATFORM=${statePlatform}`,
       "STATE_RELEASE_VERSION=v0.2.1",
       `STATE_INSTALL_DIR=${installDir}`,
+      ...(overrides.manifestSha256
+        ? [`STATE_MANIFEST_SHA256=${overrides.manifestSha256}`]
+        : []),
+      `STATE_INSTALLED_AT=${overrides.installedAt ?? "2026-12-04T00:00:00Z"}`,
       "STATE_HTTP_PORT=18081",
       "STATE_RELEASE_BASE_URL=https://downloads.example/linksense-v0.2.1",
       `STATE_DATA_VOLUMES=${dataVolumes.join(",")}`,
@@ -668,6 +785,9 @@ async function createFixture(overrides = {}) {
       `LINKSENSE_PUBLIC_BASE_URL=${publicBaseUrl}`,
       `MINIO_PUBLIC_URL=${publicBaseUrl}`,
       "LINKSENSE_INITIALIZATION_TOKEN=test-initialization-credential",
+      "LINKSENSE_JWT_SECRET=test-jwt-secret-value",
+      "POSTGRES_PASSWORD=test-postgres-password",
+      "MINIO_SECRET_KEY=test-minio-secret",
       "LINKSENSE_WORKER_CONTROL_NETWORK=linksense-worker-control",
       "LINKSENSE_USER_DATA_VOLUME=linksense-user-data",
       "LINKSENSE_BACKUP_VOLUME=linksense-backups",
@@ -718,6 +838,7 @@ function runCli(fixture, arguments_, options = {}) {
         LINKSENSE_CLI_WAIT_ATTEMPTS: "1",
         LINKSENSE_CLI_WAIT_INTERVAL_SECONDS: "0",
         LINKSENSE_INSTALL_DIR: fixture.installDir,
+        LINKSENSE_IMAGE_MIRROR_REPOSITORY: "off",
         MOCK_DOCKER_LOG: fixture.dockerLog,
         MOCK_COMMAND_LOG: fixture.commandLog,
         MOCK_HOST_ARCH: fixture.hostArchitecture,
@@ -751,6 +872,21 @@ async function writeExecutable(file, source) {
   source = source.replace('. "$(dirname "$0")/linksense-host.sh"', () => helpers)
   await writeFile(file, source, { mode: 0o755 })
   await chmod(file, 0o755)
+}
+
+function archiveFrom(output) {
+  const match = output.match(/(\/[^\s]+\.tar\.gz)/u)
+  assert.ok(match, output)
+  return match[1]
+}
+
+async function extractArchive(archive, directory) {
+  await mkdir(directory, { recursive: true })
+  const result = spawnSync("tar", ["-xzf", archive, "-C", directory], {
+    encoding: "utf8",
+  })
+  assert.equal(result.status, 0, result.stderr)
+  return directory
 }
 
 function escapeRegularExpression(value) {
@@ -814,6 +950,11 @@ case "$1:$2" in
   pull:*) exit 0 ;;
   image:inspect) grep -Fqx "pull $3" "$MOCK_DOCKER_LOG"; exit $? ;;
   info:*)
+    if [ -z "\${3:-}" ]; then
+      printf 'Server Version: mock\\n'
+      printf 'Http Proxy: http://proxy-user:private-proxy-secret@proxy.example:8080\\n'
+      exit 0
+    fi
     case "$3" in '{{.MemoryLimit}}'|'{{.PidsLimit}}'|'{{.CPUCfsQuota}}'|'{{.CPUCfsPeriod}}') printf true ;; esac
     exit 0 ;;
   compose:version) printf '2.40.3\\n'; exit 0 ;;
@@ -896,7 +1037,10 @@ case "$*" in
   *"ps -q api"*) printf 'api-id\\n' ;;
   *"ps -q "*) printf 'service-id\\n' ;;
   *"ps --all"*) printf 'mock compose status\\n' ;;
-  *"logs --tail"*) printf 'mock logs\\n' ;;
+  *"logs "*)
+    printf 'mock logs\\n'
+    [ -z "\${MOCK_LOG_SECRET:-}" ] || printf 'LINKSENSE_INITIALIZATION_TOKEN=%s\\n' "$MOCK_LOG_SECRET"
+    ;;
 esac
 exit 0
 `,

@@ -155,6 +155,8 @@ The installer pulls pinned images, initializes the selected deployment, starts
 services, runs readiness checks, and prints the real address and initialization
 credential. Direct the user to that private output instead of copying the
 credential into a public report. Verify `linksense status` and `linksense doctor`.
+If support needs the host environment, run `linksense diagnose`; add `--logs`
+only when sharing recent service logs is authorized.
 On macOS, add `$HOME/.local/bin` to the current PATH if necessary to locate
 `linksense`. Remove only the temporary files this setup created when finished.
 
