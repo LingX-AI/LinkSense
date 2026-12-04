@@ -179,6 +179,8 @@ ${cpuDockerStub}
 pull_image() { test "$1" = IMAGE_BUSYBOX; }
 log() { :; }
 log_stage() { :; }
+print_stage_timings() { :; }
+write_stage_timings() { :; }
 verify_private_file() { :; }
 verify_existing_volumes() { :; }
 validate_resource_budget() { :; }

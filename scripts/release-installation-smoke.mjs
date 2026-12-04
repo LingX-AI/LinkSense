@@ -65,6 +65,21 @@ export function parseEnvironment(source) {
   return result
 }
 
+export function parseInstallTimings(contents, action) {
+  const timings = parseEnvironment(contents)
+  assert.equal(timings.TIMINGS_FORMAT, "1")
+  assert.equal(timings.TIMINGS_ACTION, action)
+  assert.match(timings.TIMINGS_RELEASE_VERSION, /^v[0-9]+\.[0-9]+\.[0-9]+$/u)
+  assert.match(timings.TIMINGS_TOTAL_SECONDS, /^[0-9]+$/u)
+  const count = Number(timings.TIMINGS_STAGE_COUNT)
+  assert.ok(Number.isInteger(count) && count > 0, "Install timing file has no stages")
+  for (let index = 1; index <= count; index += 1) {
+    assert.ok(timings[`TIMINGS_STAGE_${index}_NAME`], `Install timing stage ${index} has no name`)
+    assert.match(timings[`TIMINGS_STAGE_${index}_SECONDS`], /^[0-9]+$/u, `Install timing stage ${index} is invalid`)
+  }
+  return timings
+}
+
 export function redactOutput(output, values) {
   let redacted = output
   for (const value of [...new Set(values)].filter(value => value.length >= 4).sort((a, b) => b.length - a.length)) {
@@ -151,6 +166,16 @@ export async function runInstallationSmoke({ assetDirectory, edition, reportDire
 
   async function readInstalled(name) {
     return parseEnvironment(await readFile(path.join(installDirectory, name), "utf8"))
+  }
+  async function collectTimings(label, action = label) {
+    const source = path.join(installDirectory, "install-timings.env")
+    const contents = await readFile(source, "utf8")
+    assert.equal((await stat(source)).mode & 0o777, 0o600, "Install timing file is not owner-only")
+    const timings = parseInstallTimings(contents, action)
+    await writeFile(path.join(reportDirectory, `${edition}-${label}-install-timings.env`), contents, { mode: 0o600 })
+    report.timings ??= {}
+    report.timings[label] = timings
+    return timings
   }
   async function collectSecrets() {
     try {
@@ -311,6 +336,7 @@ export async function runInstallationSmoke({ assetDirectory, edition, reportDire
       const output = await entry(`install-${edition}.sh`)
       if (edition === "full") assert.match(output, /Full release probe passed\./u)
       await verifyInstallation(manifest)
+      await collectTimings("install")
     })
     const fixture = await step("initialize administrator and persistence fixtures", seedAccount)
     const before = await snapshot()
@@ -322,6 +348,7 @@ export async function runInstallationSmoke({ assetDirectory, edition, reportDire
       await entry(`repair-${edition}.sh`)
       assert.ok((await readFile(path.join(installDirectory, `compose.${edition}.yml`))).equals(await readFile(path.join(assetDirectory, `compose.${edition}.yml`))), "Repair did not restore the release configuration")
       await verifyInstallation(manifest)
+      await collectTimings("repair")
       assertPreserved(before, await snapshot())
       await verifyAccount(fixture)
       await runtimeProbe(fixture, "verify")
@@ -341,6 +368,7 @@ export async function runInstallationSmoke({ assetDirectory, edition, reportDire
           delete modeBefore.resources.LINKSENSE_DOCLING_API_CPUS
           delete modeBefore.resources.LINKSENSE_DOCLING_WORKER_CPUS
           await entry("upgrade.sh", { LINKSENSE_CPU_QUOTA_MODE: mode })
+          await collectTimings("upgrade")
           await verifyInstallation(manifest, mode)
           assertPreserved(modeBefore, await snapshot())
           await verifyAccount(fixture)
@@ -375,6 +403,7 @@ export async function runInstallationSmoke({ assetDirectory, edition, reportDire
       const legacyBefore = await snapshot()
       await step("upgrade persisted published-version data", async () => {
         await entry("upgrade.sh")
+        await collectTimings("upgrade-from-published", "upgrade")
         await verifyInstallation(manifest)
         assertPreserved(legacyBefore, await snapshot())
         await verifyAccount(legacy)
@@ -382,7 +411,7 @@ export async function runInstallationSmoke({ assetDirectory, edition, reportDire
         const env = await readInstalled(".env")
         await docker(["run", "--rm", "--network", "none", "-v", "linksense-backups:/backups:ro", "--entrypoint", "sh", env.POSTGRES_IMAGE, "-ec", "set -- /backups/postgres/*.dump; test -f \"$1\"; for file do pg_restore --list \"$file\" >/dev/null; done"])
       })
-      await step("repair upgraded installation", async () => { await entry(`repair-${edition}.sh`); assertPreserved(legacyBefore, await snapshot()); await runtimeProbe(legacy, "verify") })
+      await step("repair upgraded installation", async () => { await entry(`repair-${edition}.sh`); await collectTimings("repair-after-published-upgrade", "repair"); assertPreserved(legacyBefore, await snapshot()); await runtimeProbe(legacy, "verify") })
     }
     report.success = true
   } catch (error) {

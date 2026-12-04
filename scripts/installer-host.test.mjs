@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { spawnSync } from "node:child_process"
 import { createHash } from "node:crypto"
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import test from "node:test"
@@ -266,10 +266,57 @@ print_stage_timings`)
   ])
 })
 
+test("stage timings are persisted in a stable owner-only file", t => {
+  const dir = directory(t)
+  const result = run(`${fn("format_duration")}
+${fn("log_stage")}
+${fn("write_stage_timings")}
+log() { :; }
+INSTALL_DIR=$DIR/install
+mkdir -p "$INSTALL_DIR"
+ACTION=install
+EDITION=core
+RELEASE_VERSION=v0.1.0
+INSTALL_STARTED_EPOCH=
+STAGE_TIMING_NAME=
+STAGE_TIMING_EPOCH=
+STAGE_TIMINGS=
+date() {
+  case "$*" in
+    *%Y-%m-%dT%H:%M:%SZ*) printf '2026-01-01T00:00:00Z' ;;
+    *) printf '%s\\n' "$CLOCK" ;;
+  esac
+}
+CLOCK=100
+log_stage "Stage A"
+CLOCK=160
+log_stage "Stage B"
+CLOCK=175
+write_stage_timings
+cat "$INSTALL_DIR/install-timings.env"
+`, { DIR: dir })
+  assert.equal(result.status, 0, result.stderr)
+  assert.deepEqual(result.stdout.trimEnd().split("\n"), [
+    "TIMINGS_FORMAT=1",
+    "TIMINGS_ACTION=install",
+    "TIMINGS_EDITION=core",
+    "TIMINGS_RELEASE_VERSION=v0.1.0",
+    "TIMINGS_STARTED_EPOCH=100",
+    "TIMINGS_RECORDED_AT=2026-01-01T00:00:00Z",
+    "TIMINGS_TOTAL_SECONDS=75",
+    "TIMINGS_STAGE_1_NAME=Stage A",
+    "TIMINGS_STAGE_1_SECONDS=60",
+    "TIMINGS_STAGE_2_NAME=Stage B",
+    "TIMINGS_STAGE_2_SECONDS=15",
+    "TIMINGS_STAGE_COUNT=2",
+  ])
+  assert.equal(statSync(path.join(dir, "install", "install-timings.env")).mode & 0o777, 0o600)
+})
+
 test("Full install localizes its timing and readiness messages in all six locales and falls back to Chinese", t => {
   const dir = directory(t)
   const install = `
-${["install_action", "run_full_release_probe", "format_duration", "log_stage", "print_stage_timings", "on_exit", "log", "fail"].map(fn).join("\n")}
+${["install_action", "run_full_release_probe", "format_duration", "log_stage", "print_stage_timings", "write_stage_timings", "on_exit", "log", "fail"].map(fn).join("\n")}
 PROGRAM=installer
 ACTION=install
 EDITION=full
@@ -287,6 +334,7 @@ ${["verify_fresh_targets", "install", "write_env", "load_runtime_env", "fetch_re
     "start_stack", "activate_management_cli", "host_save_tools", "print_initialization_credential",
     "restore_pre_migration_upgrade", "cleanup"].map(name => `${name}() { :; }`).join("\n")}
 write_pending_state() { STATE_STARTED_AT=fixture; }
+write_stage_timings() { :; }
 wait_for_health() { CLOCK=160; printf 'healthy\\n'; }
 compose_bounded() { printf 'Full release probe passed.\\n'; return "$PROBE_STATUS"; }
 write_success_state() { CLOCK=175; }

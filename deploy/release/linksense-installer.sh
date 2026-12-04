@@ -382,6 +382,42 @@ print_stage_timings() {
   log "$(host_text total_elapsed "$(format_duration "$((total_epoch - INSTALL_STARTED_EPOCH))")")"
 }
 
+write_stage_timings() {
+  [ -n "$STAGE_TIMING_NAME" ] || return 0
+  [ -n "${INSTALL_STARTED_EPOCH:-}" ] || INSTALL_STARTED_EPOCH=$STAGE_TIMING_EPOCH
+  timings_total_epoch=$(date +%s 2>/dev/null) || timings_total_epoch=$STAGE_TIMING_EPOCH
+  timings_file=$INSTALL_DIR/install-timings.env
+  timings_tmp=$timings_file.tmp.$$
+  timings_version=${RELEASE_VERSION:-${state_release:-}}
+  if ! {
+    printf 'TIMINGS_FORMAT=1\n'
+    printf 'TIMINGS_ACTION=%s\n' "${ACTION:-install}"
+    printf 'TIMINGS_EDITION=%s\n' "$EDITION"
+    printf 'TIMINGS_RELEASE_VERSION=%s\n' "$timings_version"
+    printf 'TIMINGS_STARTED_EPOCH=%s\n' "$INSTALL_STARTED_EPOCH"
+    printf 'TIMINGS_RECORDED_AT=%s\n' "$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
+    printf 'TIMINGS_TOTAL_SECONDS=%s\n' "$((timings_total_epoch - INSTALL_STARTED_EPOCH))"
+    timings_index=0
+    while IFS='|' read -r timings_stage timings_seconds; do
+      [ -n "$timings_stage" ] || continue
+      timings_index=$((timings_index + 1))
+      printf 'TIMINGS_STAGE_%s_NAME=%s\n' "$timings_index" "$timings_stage"
+      printf 'TIMINGS_STAGE_%s_SECONDS=%s\n' "$timings_index" "$timings_seconds"
+    done <<EOF
+$(printf '%s%s|%s\n' "$STAGE_TIMINGS" "$STAGE_TIMING_NAME" "$((timings_total_epoch - STAGE_TIMING_EPOCH))")
+EOF
+    printf 'TIMINGS_STAGE_COUNT=%s\n' "$timings_index"
+  } > "$timings_tmp"; then
+    rm -f "$timings_tmp"
+    return 0
+  fi
+  chmod 0600 "$timings_tmp" 2>/dev/null || {
+    rm -f "$timings_tmp"
+    return 0
+  }
+  mv "$timings_tmp" "$timings_file" 2>/dev/null || rm -f "$timings_tmp"
+}
+
 print_initialization_credential() {
   highlight=
   credential_highlight=
@@ -1865,6 +1901,7 @@ install_action() {
   write_success_state "$installed_at"
   log "Installed LinkSense $EDITION $RELEASE_VERSION successfully."
   print_stage_timings
+  write_stage_timings
   host_text baseline
   log "Install directory: $INSTALL_DIR"
   log "Diagnostics: cd $INSTALL_DIR && docker compose --env-file .env -f compose.common.yml -f compose.$EDITION.yml ps"
@@ -1913,6 +1950,8 @@ repair_action() {
   host_save_tools
   write_success_state "$STATE_INSTALLED_AT"
   log "Repaired LinkSense $EDITION $state_release successfully without changing secrets or data volumes."
+  print_stage_timings
+  write_stage_timings
   host_text baseline
   log "Open: $LINKSENSE_PUBLIC_BASE_URL"
 }
@@ -2036,6 +2075,8 @@ upgrade_action() {
   host_save_tools
   write_success_state "$UPGRADE_INSTALLED_AT"
   log "Upgraded LinkSense $EDITION from $UPGRADE_FROM_VERSION to $RELEASE_VERSION successfully."
+  print_stage_timings
+  write_stage_timings
   host_text baseline
   log "Pre-upgrade database backup: $UPGRADE_BACKUP_URI"
   log "Open: $LINKSENSE_PUBLIC_BASE_URL"

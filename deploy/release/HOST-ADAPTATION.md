@@ -349,6 +349,20 @@ services, credentials or volumes are changed; pulled images remain cached.
 This mode diagnoses download/pull connectivity, not deployed service health:
 run plain `linksense doctor` for local health checks.
 
+`linksense diagnose [--logs]` writes a support archive under
+`<install dir>/diagnostics/` with the installed version and release digest,
+Docker version/info, Compose status, plain `linksense doctor` output and any
+recorded install timings. It does not copy `.env`, `install-state.env` or
+service logs by default; `--logs` adds recent service logs, which may contain
+user content or credentials. Proxy credentials and common secret fields are
+redacted before packaging. The archive is created with owner-only permissions.
+
+Successful install, repair and upgrade runs write
+`<install dir>/install-timings.env` with owner-only permissions. The file uses
+stable `TIMINGS_*` fields for the action, edition, release, total duration and
+each stage. `linksense diagnose` includes it, and the installer lifecycle
+workflow copies it into the uploaded installation report.
+
 Linux `sudo` normally removes proxy variables. Updated management launchers and
 CLI elevation preserve only `http_proxy`, `https_proxy`, `HTTP_PROXY`,
 `HTTPS_PROXY`, `ALL_PROXY`, `all_proxy`, `NO_PROXY`, and `no_proxy`, so network

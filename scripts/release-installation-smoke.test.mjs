@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import test from "node:test"
-import { assertCleanDaemon, assertPreserved, parseEnvironment, publishedInstallationFixture, readSystemCaBundle, redactOutput, requireProbeCompletion, verificationPassword, verifyInstalledContainers, verifyInstalledResources } from "./release-installation-smoke.mjs"
+import { assertCleanDaemon, assertPreserved, parseEnvironment, parseInstallTimings, publishedInstallationFixture, readSystemCaBundle, redactOutput, requireProbeCompletion, verificationPassword, verifyInstalledContainers, verifyInstalledResources } from "./release-installation-smoke.mjs"
 
 test("installation HTTPS uses the distribution's available CA bundle and fails closed when none exists", async t => {
   const directory = mkdtempSync(path.join(tmpdir(), "linksense-ca-bundle-"))
@@ -54,6 +54,27 @@ test("environment parsing preserves complete values without executing shell expr
   assert.equal(parseEnvironment("# metadata\nPASSWORD=abc==\nCOMMAND=$(touch unexpected)\n").PASSWORD, "abc==")
   assert.equal(parseEnvironment("COMMAND=$(touch unexpected)\n").COMMAND, "$(touch unexpected)")
   for (const invalid of ["KEY=a\nKEY=b\n", "not an assignment\n", "KEY=value\rinjected"]) assert.throws(() => parseEnvironment(invalid))
+})
+
+test("installation timing files require a stable action, version, and stage list", () => {
+  const valid = [
+    "TIMINGS_FORMAT=1",
+    "TIMINGS_ACTION=install",
+    "TIMINGS_EDITION=core",
+    "TIMINGS_RELEASE_VERSION=v0.3.14",
+    "TIMINGS_TOTAL_SECONDS=803",
+    "TIMINGS_STAGE_1_NAME=Stage 1: preflight",
+    "TIMINGS_STAGE_1_SECONDS=11",
+    "TIMINGS_STAGE_2_NAME=Stage 2: pull",
+    "TIMINGS_STAGE_2_SECONDS=792",
+    "TIMINGS_STAGE_COUNT=2",
+    "",
+  ].join("\n")
+  const timings = parseInstallTimings(valid, "install")
+  assert.equal(timings.TIMINGS_STAGE_2_SECONDS, "792")
+  assert.throws(() => parseInstallTimings(valid, "repair"))
+  assert.throws(() => parseInstallTimings(valid.replace("TIMINGS_STAGE_COUNT=2", "TIMINGS_STAGE_COUNT=3"), "install"))
+  assert.throws(() => parseInstallTimings(valid.replace("TIMINGS_RELEASE_VERSION=v0.3.14", "TIMINGS_RELEASE_VERSION=latest"), "install"))
 })
 
 test("logs redact credentials, credential-bearing URLs, and bearer tokens", () => {
