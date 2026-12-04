@@ -210,16 +210,21 @@ TLS checks, or print proxy credentials.
 ### Registry mirrors for release images
 
 In releases that include mirror fallback, the installer checks the local image
-cache and tries the origin from the verified release manifest. For public
-LinkSense application and service images from GHCR, `ghcr.nju.edu.cn` and
-`ghcr.dockerproxy.net` are default fallbacks. The installer ranks them using
-short HTTPS requests from the installation host and reuses a successful source
-for the remaining images from that origin. Using `script` (provided by macOS or util-linux), Docker's
-progress is observed: a pull without download or extraction progress for the first
-30 seconds is stopped, then the next source is tried. A cached layer alone
-does not count as progress. A progressing pull is not capped at 30 seconds.
-If `script` is missing, preflight asks for it before
-creating installation state rather than silently dropping the start timeout.
+cache and tries the company ACR repository first for every image, using the
+verified digest from the release manifest, then the origin. The default is
+`linksense-registry.cn-shenzhen.cr.aliyuncs.com/rainbow/linksense`. Inside an
+Alibaba Cloud VPC, use the VPC endpoint
+`linksense-registry-vpc.cn-shenzhen.cr.aliyuncs.com/rainbow/linksense` by setting
+`LINKSENSE_IMAGE_MIRROR_REPOSITORY`. The ACR repository stores all release
+images as immutable role-version tags but is pulled by digest. No third-party
+mirror is used by default.
+
+Using `script` (provided by macOS or util-linux), Docker's progress is observed:
+a pull without download or extraction progress for the first 30 seconds is
+stopped, then the origin is tried. A cached layer alone does not count as
+progress. A progressing pull is not capped at 30 seconds. If `script` is
+missing, preflight asks for it before creating installation state rather than
+silently dropping the start timeout.
 
 The same immutable digest is required at every registry. The verified release
 manifest is unchanged; Compose and the Runner use the verified image reference
@@ -227,31 +232,34 @@ actually pulled. An interrupted install or repair can reuse a locally cached
 reference with the same digest. A failed pull does not switch the installed
 runtime to an unverified reference.
 
-To supply a trusted mirror, set `LINKSENSE_IMAGE_MIRRORS` to a semicolon-separated
-list of `origin=mirror-host[:port][/prefix]` mappings. This replaces the default
-list; include mappings for each origin you need. Use `off` to disable registry
-fallbacks. The mirror must serve the original repository path after its optional
-prefix, over HTTPS, and support the pinned digest. For example, given an
-organization mirror and an already downloaded Core bootstrap:
+Release automation mirrors all manifest images to the company ACR repository
+before publishing. See [ACR image mirror](../../docs/development/acr-image-mirror.md)
+for the required GitHub secrets, variables, endpoints, and verification steps.
+
+Set `LINKSENSE_IMAGE_MIRROR_REPOSITORY` to override the default company
+repository, or to `off` to disable it. For example, inside a VPC:
 
 ```sh
 # Linux (use only this block for Linux)
 sudo --preserve-env=http_proxy,https_proxy,HTTP_PROXY,HTTPS_PROXY,ALL_PROXY,all_proxy,NO_PROXY,no_proxy \
-  env LINKSENSE_IMAGE_MIRRORS='ghcr.io=mirror.example/ghcr;docker.io=mirror.example/hub' sh install-core.sh
+  env LINKSENSE_IMAGE_MIRROR_REPOSITORY='linksense-registry-vpc.cn-shenzhen.cr.aliyuncs.com/rainbow/linksense' sh install-core.sh
 ```
 
 ```sh
 # macOS (without sudo)
-LINKSENSE_IMAGE_MIRRORS='ghcr.io=mirror.example/ghcr;docker.io=mirror.example/hub' sh install-core.sh
+LINKSENSE_IMAGE_MIRROR_REPOSITORY='linksense-registry-vpc.cn-shenzhen.cr.aliyuncs.com/rainbow/linksense' sh install-core.sh
 ```
 
-Replace the example mappings with real ones. The same setting works with
-`--check-network`; supply it again for an upgrade that needs your custom routes.
-Docker Hub, Quay, and other registries have no built-in fallback. If all sources
-fail, the installer reports `[LS_HOST_pull]` and asks for a working Engine proxy
-or trusted mirror. Registry mirrors do not mirror GitHub release files; Full
-tokenizer assets use the separate setting below. Older immutable installers do
-not support this option.
+For an explicitly approved path-preserving mirror, set
+`LINKSENSE_IMAGE_MIRRORS` to a semicolon-separated list of
+`origin=mirror-host[:port][/prefix]` mappings. This replaces the company
+repository for that run; include mappings for each origin you need. The mirror
+must serve the original repository path after its optional prefix, over HTTPS,
+and support the pinned digest. If all sources fail, the installer reports
+`[LS_HOST_pull]` and asks for a working Engine proxy or an approved mirror.
+Registry mirrors do not mirror GitHub release files; Full tokenizer assets use
+the separate setting below. Older immutable installers do not support this
+option.
 
 ### Tokenizer asset mirrors for Full
 
@@ -272,7 +280,9 @@ sudo --preserve-env=http_proxy,https_proxy,HTTP_PROXY,HTTPS_PROXY,ALL_PROXY,all_
 
 The first file that downloads successfully selects the source used for the
 remaining tokenizer files. `--check-network` applies the same order and reports
-the source it would use. `LINKSENSE_IMAGE_MIRRORS` does not apply to these files.
+the source it would use. Registry image mirror settings
+(`LINKSENSE_IMAGE_MIRRORS` and `LINKSENSE_IMAGE_MIRROR_REPOSITORY`) do not apply
+to these files.
 
 ### Run the network check
 

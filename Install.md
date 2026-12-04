@@ -110,19 +110,22 @@ proxies are configured separately. Never infer one channel works from the other.
   official source before using it. Use `http://` for an HTTP proxy or `socks5h://`
   for SOCKS5 with remote DNS. Scope the proxy to the download command.
 - If GitHub files download but Docker pulls fail, check Docker Engine's own proxy
-  and run `--check-network`. A mirror-enabled release tries `ghcr.io` first for
-  LinkSense images, then ranks `ghcr.nju.edu.cn` and `ghcr.dockerproxy.net` from
-  that host and tries the same pinned digest. This includes service images
-  published by LinkSense on GHCR. A manifest response is not proof
-  that the image layers can be downloaded. Confirm actual Docker pull success.
-- If neither mirror works, look up other maintained, trusted HTTPS registry
-  mirrors. Confirm the registry and optional repository prefix, and verify the
-  exact release digest through an actual pull. Pass the mapping for the selected
-  installer through `LINKSENSE_IMAGE_MIRRORS` as shown in the
+  and run `--check-network`. A mirror-enabled release tries the company ACR
+  repository
+  `linksense-registry.cn-shenzhen.cr.aliyuncs.com/rainbow/linksense` first for
+  every image, using the verified digest, then the origin. Inside an Alibaba
+  Cloud VPC, set
+  `LINKSENSE_IMAGE_MIRROR_REPOSITORY=linksense-registry-vpc.cn-shenzhen.cr.aliyuncs.com/rainbow/linksense`.
+  No third-party registry mirror is used by default. A manifest response is not
+  proof that the image layers can be downloaded. Confirm actual Docker pull
+  success.
+- If the company mirror and the origin both fail, verify the exact release digest
+  with an actual pull. Override the mirror repository with
+  `LINKSENSE_IMAGE_MIRROR_REPOSITORY`, or use an explicitly approved
+  origin=mirror mapping through `LINKSENSE_IMAGE_MIRRORS` as shown in the
   [mirror configuration](deploy/release/HOST-ADAPTATION.md#registry-mirrors-for-release-images).
-  For Docker Hub, Quay, or other dependencies, use the corresponding origin in
-  the mapping or a working Engine proxy. Never substitute `latest`, change the
-  manifest digest, disable TLS, or send upstream credentials to a mirror.
+  Never substitute `latest`, change the manifest digest, disable TLS, or send
+  upstream credentials to a mirror.
 - Older released installers do not gain mirror support by downloading a new
   bootstrap. For those releases use an existing working Docker Engine proxy or
   request approval for proxy configuration. Do not change global Docker settings

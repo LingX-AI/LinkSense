@@ -10,7 +10,11 @@ const helpers = readFileSync(new URL("../deploy/release/linksense-host.sh", impo
 const installer = readFileSync(new URL("../deploy/release/linksense-installer.sh", import.meta.url), "utf8")
 const digest = `sha256:${"a".repeat(64)}`
 const image = `ghcr.io/lingx-ai/linksense-api@${digest}`
-const mirror = `ghcr.nju.edu.cn/lingx-ai/linksense-api@${digest}`
+const acr = "linksense-registry.cn-shenzhen.cr.aliyuncs.com/rainbow/linksense"
+const acrImage = `${acr}@${digest}`
+const explicitMirrors = "ghcr.io=mirror-a.example;ghcr.io=mirror-b.example"
+const mirror = `mirror-a.example/lingx-ai/linksense-api@${digest}`
+const second = `mirror-b.example/lingx-ai/linksense-api@${digest}`
 function fn(name) {
   const match = installer.match(new RegExp(`^${name}\\(\\) \\{\\n[\\s\\S]*?^\\}`, "mu"))
   assert.ok(match, name)
@@ -50,7 +54,7 @@ docker() { [ "$1:$2" = image:inspect ] && grep -Fqx "$3" "$DIR/cache" 2>/dev/nul
 curl() {
   for endpoint in "$@"; do :; done
   echo "$endpoint" >> "$DIR/probes"
-  case "$endpoint" in *nju.edu.cn*) printf '200 0.010' ;; *) printf '200 0.100' ;; esac
+  case "$endpoint" in *mirror-a.example*) printf '200 0.010' ;; *) printf '200 0.100' ;; esac
 }
 host_pull_attempt() {
   echo "$1" >> "$DIR/pulls"
@@ -63,7 +67,8 @@ host_pull_attempt() {
       fi ;;
   esac
   if [ "$MODE" = failed ] || { [ "$MODE" != official ] && [ "$1" = "$IMAGE" ]; } ||
-    { [ "$MODE" = second ] && [ "\${1%%/*}" = ghcr.nju.edu.cn ]; }; then
+    { [ "$MODE" = acr-fail ] && [ "\${1%%/*}" = linksense-registry.cn-shenzhen.cr.aliyuncs.com ]; } ||
+    { [ "$MODE" = second ] && [ "\${1%%/*}" = mirror-a.example ]; }; then
     echo 'connection refused private-proxy-value' > "$3"
     return 124
   fi
@@ -71,51 +76,49 @@ host_pull_attempt() {
 }
 `
 
-test("the origin is tried before probing public mirrors, and the fastest working mirror keeps the digest", t => {
+test("the company mirror is tried before the origin and its digest is reused", t => {
   const dir = directory(t)
+  const workerDigest = `sha256:${"b".repeat(64)}`
   const result = run(`${pulls}
 host_pull_image "$IMAGE"
 echo "$HOST_PULLED_IMAGE"
-IMAGE=ghcr.io/lingx-ai/linksense-worker@${digest}
+IMAGE=ghcr.io/lingx-ai/linksense-worker@${workerDigest}
 host_pull_image "$IMAGE"
 echo "$HOST_PULLED_IMAGE"
-`, { DIR: dir, MODE: "mirror", IMAGE: image })
+`, { DIR: dir, MODE: "official", IMAGE: image })
   assert.equal(result.status, 0, result.stderr)
-  assert.deepEqual(result.stdout.trim().split("\n"), [
-    mirror, `ghcr.nju.edu.cn/lingx-ai/linksense-worker@${digest}`,
-  ])
+  assert.deepEqual(result.stdout.trim().split("\n"), [acrImage, `${acr}@${workerDigest}`])
   assert.deepEqual(readFileSync(path.join(dir, "pulls"), "utf8").trim().split("\n"), [
-    image, mirror, `ghcr.nju.edu.cn/lingx-ai/linksense-worker@${digest}`,
+    acrImage, `${acr}@${workerDigest}`,
   ])
   assert.doesNotMatch(result.stdout + result.stderr, /private-proxy-value/u)
 })
 
-test("a successful origin never contacts public mirrors", t => {
+test("a successful company mirror never contacts the origin", t => {
   const dir = directory(t)
   const result = run(`${pulls}\nhost_pull_image "$IMAGE"`, { DIR: dir, MODE: "official", IMAGE: image })
   assert.equal(result.status, 0, result.stderr)
   assert.equal(existsSync(path.join(dir, "probes")), false)
-  assert.equal(readFileSync(path.join(dir, "pulls"), "utf8"), `${image}\n`)
+  assert.equal(readFileSync(path.join(dir, "pulls"), "utf8"), `${acrImage}\n`)
 })
 
 test("a responsive manifest endpoint is skipped if Docker cannot pull its layers", t => {
   const dir = directory(t)
   const result = run(`${pulls}\nhost_pull_image "$IMAGE"\necho "$HOST_PULLED_IMAGE"`, {
-    DIR: dir, MODE: "second", IMAGE: image,
+    DIR: dir, MODE: "second", IMAGE: image, LINKSENSE_IMAGE_MIRRORS: explicitMirrors,
   })
-  const second = `ghcr.dockerproxy.net/lingx-ai/linksense-api@${digest}`
   assert.equal(result.status, 0, result.stderr)
   assert.equal(result.stdout.trim(), second)
-  assert.deepEqual(readFileSync(path.join(dir, "pulls"), "utf8").trim().split("\n"), [image, mirror, second])
+  assert.deepEqual(readFileSync(path.join(dir, "pulls"), "utf8").trim().split("\n"), [mirror, image, second])
 })
 
-test("a missing origin credential helper does not prevent a working mirror pull", t => {
+test("the company mirror pull does not require the origin credential helper", t => {
   const dir = directory(t)
   const result = run(`${pulls}\nhost_pull_image "$IMAGE"\necho "$HOST_PULLED_IMAGE"`, {
     DIR: dir, MODE: "credential", IMAGE: image,
   })
   assert.equal(result.status, 0, result.stderr)
-  assert.equal(result.stdout.trim(), mirror)
+  assert.equal(result.stdout.trim(), acrImage)
 })
 
 test("a missing credential helper is reported after fallback and does not abort other network checks", t => {
@@ -131,12 +134,12 @@ host_pull_attempt() {
 }
 DOCKER_CLI=docker
 host_network_diagnostics https://release.example "$IMAGE" "docker.io/library/busybox@${digest}"
-`, { DIR: dir, IMAGE: image })
+`, { DIR: dir, IMAGE: image, LINKSENSE_IMAGE_MIRROR_REPOSITORY: "off" })
   assert.equal(result.status, 1, result.stderr)
   assert.match(result.stderr, /\[LS_HOST_credential\].*docker-credential-missing/u)
   assert.match(result.stdout, /FAIL.*docker-pull:docker\.io\/library\/busybox/u)
   assert.deepEqual(readFileSync(path.join(dir, "pulls"), "utf8").trim().split("\n"), [
-    image, mirror, `ghcr.dockerproxy.net/lingx-ai/linksense-api@${digest}`, `docker.io/library/busybox@${digest}`,
+    image, `docker.io/library/busybox@${digest}`,
   ])
 })
 
@@ -146,7 +149,7 @@ test("an interrupted pull does not try the next registry", t => {
     DIR: dir, MODE: "interrupted", IMAGE: image,
   })
   assert.equal(result.status, 130, result.stderr)
-  assert.equal(readFileSync(path.join(dir, "pulls"), "utf8"), `${image}\n`)
+  assert.equal(readFileSync(path.join(dir, "pulls"), "utf8"), `${acrImage}\n`)
   assert.equal(existsSync(path.join(dir, "probes")), false)
 })
 
@@ -156,10 +159,12 @@ test("all failed routes ask for a trusted mirror and never accept a missing dige
     const result = run(`${pulls}\nhost_pull_image "$IMAGE"`, { DIR: dir, MODE: mode, IMAGE: image })
     assert.equal(result.status, 1, result.stderr)
     assert.match(result.stderr, /Unable to download.*Docker image/u)
-    assert.match(result.stderr, /LINKSENSE_IMAGE_MIRRORS/u)
+    assert.match(result.stderr, /LINKSENSE_IMAGE_MIRROR_REPOSITORY/u)
     assert.doesNotMatch(result.stderr, /private-proxy-value/u)
     const attempts = readFileSync(path.join(dir, "pulls"), "utf8").trim().split("\n")
-    assert.equal(attempts.length, 3)
+    assert.ok(attempts.length >= 2)
+    assert.ok(attempts.includes(acrImage))
+    assert.ok(attempts.includes(image))
     for (const reference of attempts) assert.ok(reference.endsWith(`@${digest}`))
   }
 })
@@ -173,24 +178,34 @@ test("a configured Docker Hub mirror preserves the repository prefix and immutab
   })
   assert.equal(result.status, 0, result.stderr)
   assert.equal(result.stdout.trim(), `registry.example:5000/hub/library/busybox@${digest}`)
-  assert.doesNotMatch(readFileSync(path.join(dir, "probes"), "utf8"), /nju|dockerproxy/u)
+  assert.equal(existsSync(path.join(dir, "probes")), false)
 })
 
-test("all public GHCR release images have default mirrors without sending other repositories", () => {
+test("all release images map to the company ACR repository by digest", () => {
   const { services } = JSON.parse(readFileSync(new URL("../deploy/baselines/images.lock.json", import.meta.url), "utf8"))
   const references = [
     ...applicationImages.map(name => `ghcr.io/lingx-ai/linksense-${name}@${digest}`),
-    ...Object.values(services).filter(reference => reference.startsWith("ghcr.io/")),
+    ...Object.values(services),
   ]
-  const result = run(`
-for reference do host_image_mirrors "$reference"; done
-host_image_mirrors "ghcr.io/lingx-ai/linksense-private@${digest}"
-host_image_mirrors "ghcr.io/private/project@${digest}"
-`, {}, references)
+  const result = run("for reference do host_image_mirrors \"$reference\"; done", {}, references)
   assert.equal(result.status, 0, result.stderr)
-  assert.deepEqual(result.stdout.trim().split("\n"), references.flatMap(reference =>
-    ["ghcr.nju.edu.cn", "ghcr.dockerproxy.net"].map(host => reference.replace("ghcr.io", host)),
-  ))
+  assert.deepEqual(result.stdout.trim().split("\n"), references.map(reference => `${acr}@${reference.split("@")[1]}`))
+  assert.doesNotMatch(result.stdout, /nju|dockerproxy|daocloud/u)
+})
+
+test("the company mirror repository can be overridden or disabled", () => {
+  const overridden = run("host_image_mirrors \"$IMAGE\"", {
+    IMAGE: image,
+    LINKSENSE_IMAGE_MIRROR_REPOSITORY: "linksense-registry-vpc.cn-shenzhen.cr.aliyuncs.com/rainbow/linksense",
+  })
+  assert.equal(overridden.status, 0, overridden.stderr)
+  assert.equal(overridden.stdout.trim(), `linksense-registry-vpc.cn-shenzhen.cr.aliyuncs.com/rainbow/linksense@${digest}`)
+
+  const disabled = run("host_image_mirrors \"$IMAGE\"", {
+    IMAGE: image, LINKSENSE_IMAGE_MIRROR_REPOSITORY: "off",
+  })
+  assert.equal(disabled.status, 0, disabled.stderr)
+  assert.equal(disabled.stdout, "")
 })
 
 test("invalid mirror mappings and mutable image tags fail before pulling or probing", t => {
@@ -213,16 +228,16 @@ test("invalid mirror mappings and mutable image tags fail before pulling or prob
 
 test("a cached mirror digest is reused without network requests, but diagnostics still pull", t => {
   const dir = directory(t)
-  writeFileSync(path.join(dir, "cache"), `${mirror}\n`)
+  writeFileSync(path.join(dir, "cache"), `${acrImage}\n`)
   const result = run(`${pulls}
 host_pull_image "$IMAGE"
 echo "$HOST_PULLED_IMAGE"
 test ! -f "$DIR/pulls"
 host_pull_image "$IMAGE" "$(($(date +%s) + 120))" probe
-`, { DIR: dir, MODE: "mirror", IMAGE: image })
+`, { DIR: dir, MODE: "official", IMAGE: image })
   assert.equal(result.status, 0, result.stderr)
-  assert.equal(result.stdout.trim(), mirror)
-  assert.deepEqual(readFileSync(path.join(dir, "pulls"), "utf8").trim().split("\n"), [mirror])
+  assert.equal(result.stdout.trim(), acrImage)
+  assert.deepEqual(readFileSync(path.join(dir, "pulls"), "utf8").trim().split("\n"), [acrImage])
 })
 
 const waitForPullClient = `
@@ -340,7 +355,7 @@ host_pull_attempt "$IMAGE" 5 "$DIR/pull.log" 1
 
 test("disk preflight counts exact mirror digests already cached before the runtime config was saved", t => {
   const dir = directory(t)
-  writeFileSync(path.join(dir, "cache"), `${mirror}\n`)
+  writeFileSync(path.join(dir, "cache"), `${acrImage}\n`)
   const result = run(`
 ${fn("check_release_storage")}
 ${fn("reuse_installed_image")}
@@ -378,17 +393,17 @@ pull_images
 `, { ...fixture, DIR: dir, INSTALL_DIR: dir, EDITION: "core", MODE: "mirror", IMAGE: image, IMAGE_LINKSENSE_API: image, RESOURCE_HOST_ADAPTATION_FORMAT: "1" })
   assert.equal(result.status, 0, result.stderr)
   const environment = readFileSync(path.join(dir, ".env"), "utf8")
-  assert.ok(environment.includes(`LINKSENSE_API_IMAGE=${mirror}\n`))
+  assert.ok(environment.includes(`LINKSENSE_API_IMAGE=${acrImage}\n`))
   assert.match(environment, /^POSTGRES_PASSWORD=keep-me$/mu)
-  writeFileSync(path.join(dir, "cache"), `${mirror}\n`)
+  writeFileSync(path.join(dir, "cache"), `${acrImage}\n`)
   const cached = run(`${pulls}
 ${fn("reuse_installed_image")}
 ${fn("pull_image")}
 pull_image IMAGE_LINKSENSE_API
 echo "$IMAGE_LINKSENSE_API"
-`, { DIR: dir, MODE: "failed", IMAGE: image, IMAGE_LINKSENSE_API: image, LINKSENSE_API_IMAGE: mirror })
+`, { DIR: dir, MODE: "failed", IMAGE: image, IMAGE_LINKSENSE_API: image, LINKSENSE_API_IMAGE: acrImage })
   assert.equal(cached.status, 0, cached.stderr)
-  assert.equal(cached.stdout.trim(), mirror)
+  assert.equal(cached.stdout.trim(), acrImage)
 })
 
 test("pre-migration rollback starts the previous image even when the target used a mirror", t => {

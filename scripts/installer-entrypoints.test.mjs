@@ -168,8 +168,7 @@ while [ "$#" -gt 0 ]; do
   case "$1" in -o) target=$2; shift 2 ;; *) url=$1; shift ;; esac
 done
 case "$url" in
-  https://ghcr.nju.edu.cn/v2/*) printf '200 0.100' ;;
-  https://ghcr.dockerproxy.net/v2/*) printf '200 0.200' ;;
+  https://linksense-registry.cn-shenzhen.cr.aliyuncs.com/v2/*) printf '200 0.100' ;;
   */linksense-host.sh) cp "$MOCK_HOST_HELPERS" "$target" ;;
   */install-core.sh|*/install-full.sh|*/repair-core.sh|*/repair-full.sh|*/upgrade.sh) cp "$MOCK_LEGACY_INSTALLER" "$target" ;;
   *)
@@ -267,14 +266,29 @@ esac
       if (scenario.bootstrap) assert.match(calls, /https:\/\/raw\.githubusercontent\.com\/LingX-AI\/linksense\/[0-9a-f]{40}\/deploy\/release\/linksense-host\.sh/u)
       else assert.doesNotMatch(calls, /raw\.githubusercontent\.com/u)
       if (scenario.docker === 0 && scenario.curl === 0 && !scenario.invalid) {
-        assert.match(calls, /docker pull docker\.io\/library\/busybox@sha256:/u)
-        if (scenario.bootstrap || scenario.legacyManifest || scenario.pull) {
-          assert.match(calls, /docker pull ghcr\.io\/lingx-ai\/linksense-api@sha256:/u)
-          assert.doesNotMatch(calls, /docker pull \S*\/linksense-gateway@sha256:/u)
-          if (scenario.mirror) assert.match(calls, /docker pull ghcr\.nju\.edu\.cn\/lingx-ai\/linksense-api@sha256:/u)
+        const acrPrefix = "linksense-registry.cn-shenzhen.cr.aliyuncs.com/rainbow/linksense"
+        const acrPattern = acrPrefix.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")
+        const apiDigest = "b".repeat(64)
+        const gatewayDigest = "c".repeat(64)
+        if (scenario.mirror) {
+          assert.match(calls, new RegExp(`docker pull ${acrPattern}@sha256:${"a".repeat(64)}`, "u"))
+          if (scenario.bootstrap || scenario.legacyManifest || scenario.pull) {
+            assert.match(calls, new RegExp(`docker pull ${acrPattern}@sha256:${apiDigest}`, "u"))
+            assert.doesNotMatch(calls, new RegExp(`@sha256:${gatewayDigest}`, "u"))
+          } else {
+            assert.match(calls, new RegExp(`docker pull ${acrPattern}@sha256:${gatewayDigest}`, "u"))
+            assert.doesNotMatch(calls, new RegExp(`@sha256:${apiDigest}`, "u"))
+          }
+          assert.doesNotMatch(calls, /docker pull ghcr\.io\/lingx-ai/u)
         } else {
-          assert.match(calls, /docker pull ghcr\.io\/lingx-ai\/linksense-gateway@sha256:/u)
-          assert.doesNotMatch(calls, /docker pull ghcr\.io\/lingx-ai\/linksense-api@sha256:/u)
+          assert.match(calls, /docker pull docker\.io\/library\/busybox@sha256:/u)
+          if (scenario.bootstrap || scenario.legacyManifest || scenario.pull) {
+            assert.match(calls, /docker pull ghcr\.io\/lingx-ai\/linksense-api@sha256:/u)
+            assert.doesNotMatch(calls, /docker pull \S*\/linksense-gateway@sha256:/u)
+          } else {
+            assert.match(calls, /docker pull ghcr\.io\/lingx-ai\/linksense-gateway@sha256:/u)
+            assert.doesNotMatch(calls, /docker pull ghcr\.io\/lingx-ai\/linksense-api@sha256:/u)
+          }
         }
       } else if (scenario.docker === 0) {
         assert.match(result.stdout, /FAIL release-images/u)

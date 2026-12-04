@@ -124,12 +124,12 @@ host_text() {
     full_probe_start:pt-BR) host_message='Os serviços estão prontos. A verificação dos recursos da edição Full pode levar alguns minutos.' ;;
     full_probe_start:fr-FR) host_message='Les services sont prêts. La vérification des fonctionnalités de l’édition Full peut prendre quelques minutes.' ;;
     full_probe_start:ja-JP) host_message='サービスの準備ができました。Full 版の機能を確認しています。数分かかることがあります。' ;;
-    image_mirror_help:zh-CN) host_message='无法下载所需 Docker 镜像。请提供可访问且可信的镜像源，通过 LINKSENSE_IMAGE_MIRRORS="ghcr.io=镜像域名;docker.io=镜像域名;quay.io=镜像域名" 指定，或为 Docker Engine 配置可用代理。不会降低 digest 校验、关闭 TLS 或重启 Docker。' ;;
-    image_mirror_help:en-US) host_message='Unable to download the required Docker image. Provide an accessible, trusted mirror using LINKSENSE_IMAGE_MIRRORS="ghcr.io=mirror-host;docker.io=mirror-host;quay.io=mirror-host", or configure a working Docker Engine proxy. Digest verification and TLS remain enabled; Docker is not restarted.' ;;
-    image_mirror_help:es-ES) host_message='No se pudo descargar la imagen Docker requerida. Proporcione un espejo accesible y de confianza mediante LINKSENSE_IMAGE_MIRRORS="ghcr.io=servidor;docker.io=servidor;quay.io=servidor", o configure el proxy de Docker Engine. Se mantienen digest y TLS; Docker no se reinicia.' ;;
-    image_mirror_help:pt-BR) host_message='Não foi possível baixar a imagem Docker necessária. Forneça um espelho acessível e confiável com LINKSENSE_IMAGE_MIRRORS="ghcr.io=servidor;docker.io=servidor;quay.io=servidor", ou configure o proxy do Docker Engine. A verificação de digest e o TLS são mantidos; o Docker não é reiniciado.' ;;
-    image_mirror_help:fr-FR) host_message='Impossible de télécharger l’image Docker requise. Fournissez un miroir accessible et fiable via LINKSENSE_IMAGE_MIRRORS="ghcr.io=hôte;docker.io=hôte;quay.io=hôte", ou configurez le proxy Docker Engine. La vérification du digest et TLS restent actifs ; Docker ne redémarre pas.' ;;
-    image_mirror_help:ja-JP) host_message='必要な Docker イメージを取得できません。LINKSENSE_IMAGE_MIRRORS="ghcr.io=ミラーホスト;docker.io=ミラーホスト;quay.io=ミラーホスト" で利用可能な信頼できるミラーを指定するか、Docker Engine のプロキシを設定してください。digest 検証と TLS は維持され、Docker は再起動されません。' ;;
+    image_mirror_help:zh-CN) host_message='无法下载所需 Docker 镜像。默认使用公司镜像 linksense-registry.cn-shenzhen.cr.aliyuncs.com/rainbow/linksense；可通过 LINKSENSE_IMAGE_MIRROR_REPOSITORY 更换（阿里云 VPC 内使用 linksense-registry-vpc.cn-shenzhen.cr.aliyuncs.com/rainbow/linksense），或用 LINKSENSE_IMAGE_MIRRORS="ghcr.io=镜像域名;docker.io=镜像域名;quay.io=镜像域名" 指定映射。仍会校验 digest 和 TLS；不会重启 Docker。' ;;
+    image_mirror_help:en-US) host_message='Unable to download the required Docker image. The default company mirror is linksense-registry.cn-shenzhen.cr.aliyuncs.com/rainbow/linksense; change it with LINKSENSE_IMAGE_MIRROR_REPOSITORY (use linksense-registry-vpc.cn-shenzhen.cr.aliyuncs.com/rainbow/linksense inside an Alibaba Cloud VPC), or set explicit mappings with LINKSENSE_IMAGE_MIRRORS="ghcr.io=mirror-host;docker.io=mirror-host;quay.io=mirror-host". Digest verification and TLS remain enabled; Docker is not restarted.' ;;
+    image_mirror_help:es-ES) host_message='No se pudo descargar la imagen Docker requerida. El espejo corporativo predeterminado es linksense-registry.cn-shenzhen.cr.aliyuncs.com/rainbow/linksense; cámbielo con LINKSENSE_IMAGE_MIRROR_REPOSITORY (use linksense-registry-vpc.cn-shenzhen.cr.aliyuncs.com/rainbow/linksense dentro de una VPC de Alibaba Cloud) o defina asignaciones explícitas con LINKSENSE_IMAGE_MIRRORS="ghcr.io=servidor;docker.io=servidor;quay.io=servidor". Se mantienen digest y TLS; Docker no se reinicia.' ;;
+    image_mirror_help:pt-BR) host_message='Não foi possível baixar a imagem Docker necessária. O espelho corporativo padrão é linksense-registry.cn-shenzhen.cr.aliyuncs.com/rainbow/linksense; altere-o com LINKSENSE_IMAGE_MIRROR_REPOSITORY (use linksense-registry-vpc.cn-shenzhen.cr.aliyuncs.com/rainbow/linksense dentro de uma VPC da Alibaba Cloud) ou defina mapeamentos explícitos com LINKSENSE_IMAGE_MIRRORS="ghcr.io=servidor;docker.io=servidor;quay.io=servidor". A verificação de digest e o TLS são mantidos; o Docker não é reiniciado.' ;;
+    image_mirror_help:fr-FR) host_message='Impossible de télécharger l’image Docker requise. Le miroir d’entreprise par défaut est linksense-registry.cn-shenzhen.cr.aliyuncs.com/rainbow/linksense ; modifiez-le avec LINKSENSE_IMAGE_MIRROR_REPOSITORY (utilisez linksense-registry-vpc.cn-shenzhen.cr.aliyuncs.com/rainbow/linksense dans un VPC Alibaba Cloud) ou définissez des correspondances explicites avec LINKSENSE_IMAGE_MIRRORS="ghcr.io=hôte;docker.io=hôte;quay.io=hôte". La vérification du digest et TLS restent actifs ; Docker ne redémarre pas.' ;;
+    image_mirror_help:ja-JP) host_message='必要な Docker イメージを取得できません。既定の社内ミラーは linksense-registry.cn-shenzhen.cr.aliyuncs.com/rainbow/linksense です。LINKSENSE_IMAGE_MIRROR_REPOSITORY で変更するか（Alibaba Cloud VPC 内では linksense-registry-vpc.cn-shenzhen.cr.aliyuncs.com/rainbow/linksense）、LINKSENSE_IMAGE_MIRRORS="ghcr.io=ミラーホスト;docker.io=ミラーホスト;quay.io=ミラーホスト" で明示的に指定してください。digest 検証と TLS は維持され、Docker は再起動されません。' ;;
     docker_engine_help:zh-CN) host_message='Docker CLI 或引擎不可用。macOS 请安装并启动 Docker Desktop；Linux 请检查 Docker Engine 服务和当前账号的访问权限。确认 docker info 成功后重试。' ;;
     docker_engine_help:en-US) host_message='Docker CLI or Engine is unavailable. On macOS, install and start Docker Desktop. On Linux, check the Docker Engine service and current account permissions. Retry after docker info succeeds.' ;;
     docker_engine_help:es-ES) host_message='Docker CLI o Engine no está disponible. En macOS, instale e inicie Docker Desktop. En Linux, compruebe el servicio Docker Engine y los permisos de la cuenta actual. Vuelva a intentarlo cuando docker info funcione.' ;;
@@ -489,15 +489,14 @@ host_image_mirrors() (
   host_registry=${host_reference%%/*}
   host_path=${host_reference#*/}
   host_mirrors=${LINKSENSE_IMAGE_MIRRORS:-}
+  [ "$host_mirrors" = off ] && return 0
   if [ -z "$host_mirrors" ]; then
-    case "${host_reference%@*}" in
-      ghcr.io/lingx-ai/linksense-api|ghcr.io/lingx-ai/linksense-web|ghcr.io/lingx-ai/linksense-migrate|\
-      ghcr.io/lingx-ai/linksense-runner|ghcr.io/lingx-ai/linksense-worker|\
-      ghcr.io/lingx-ai/linksense-postgres|ghcr.io/lingx-ai/linksense-redis|ghcr.io/lingx-ai/linksense-minio-client|\
-      ghcr.io/lingx-ai/linksense-gateway|ghcr.io/lingx-ai/linksense-elasticsearch|ghcr.io/lingx-ai/linksense-docling)
-        host_mirrors='ghcr.io=ghcr.nju.edu.cn;ghcr.io=ghcr.dockerproxy.net' ;;
-      *) return 0 ;;
-    esac
+    host_repository=${LINKSENSE_IMAGE_MIRROR_REPOSITORY:-linksense-registry.cn-shenzhen.cr.aliyuncs.com/rainbow/linksense}
+    [ "$host_repository" = off ] && return 0
+    host_repository_probe="${host_repository}@sha256:$(printf '%064d' 0)"
+    host_pinned_image "$host_repository_probe" || host_fail invalid_config LINKSENSE_IMAGE_MIRROR_REPOSITORY
+    printf '%s@%s\n' "$host_repository" "${host_reference##*@}"
+    return 0
   fi
   host_mappings=$(host_mirror_mappings "$host_mirrors" LINKSENSE_IMAGE_MIRRORS) || return 1
   for host_mapping in $host_mappings; do
@@ -651,11 +650,16 @@ host_pull_image() {
       awk -F= -v registry="$host_pull_registry" '$1 == registry { chosen=$2 } END { print chosen }')
     if [ -n "$host_pull_preferred" ]; then
       host_pull_first=$host_pull_preferred/${host_pull_reference#*/}
+    else
+      host_pull_first=$(printf '%s\n' "$host_pull_mirrors" | head -n 1)
     fi
   fi
   if [ "$host_pull_mode" = cached ] && host_cached_image "$host_pull_reference" $host_pull_mirrors; then
-    HOST_IMAGE_SOURCES="$HOST_IMAGE_SOURCES
-$host_pull_registry=${HOST_PULLED_IMAGE%/"${host_pull_reference#*/}"}"
+    case "$HOST_PULLED_IMAGE" in
+      */"${host_pull_reference#*/}")
+        HOST_IMAGE_SOURCES="$HOST_IMAGE_SOURCES
+$host_pull_registry=${HOST_PULLED_IMAGE%/"${host_pull_reference#*/}"}" ;;
+    esac
     return 0
   fi
   host_pull_queue=$host_pull_first
@@ -680,8 +684,11 @@ $host_pull_registry=${HOST_PULLED_IMAGE%/"${host_pull_reference#*/}"}"
       esac
       if [ "$host_pull_status" = 0 ] && host_cached_image "$host_pull_candidate"; then
         rm -f "$host_pull_log"
-        HOST_IMAGE_SOURCES="$HOST_IMAGE_SOURCES
-$host_pull_registry=${host_pull_candidate%/"${host_pull_reference#*/}"}"
+        case "$host_pull_candidate" in
+          */"${host_pull_reference#*/}")
+            HOST_IMAGE_SOURCES="$HOST_IMAGE_SOURCES
+$host_pull_registry=${host_pull_candidate%/"${host_pull_reference#*/}"}" ;;
+        esac
         return 0
       fi
       host_pull_helper=$(sed -nE 's/.*(docker-credential-[a-zA-Z0-9_.-]+).*executable file not found.*/\1/p' "$host_pull_log" | head -n 1)
