@@ -3197,9 +3197,9 @@ export class ConversationEventService {
   async historyPage(
     ownerId: string,
     conversationId: string,
-    input: { afterSequence: bigint; limit: number },
+    input: { afterSequence: bigint; limit: number; executionTarget?: "cloud" },
   ) {
-    await this.conversations.assertOwner(ownerId, conversationId);
+    await this.assertOwner(ownerId, conversationId, input.executionTarget);
     const snapshot = await readConversationEventHistory(
       this.prisma,
       ownerId,
@@ -3221,8 +3221,8 @@ export class ConversationEventService {
     };
   }
 
-  async assertOwner(ownerId: string, conversationId: string): Promise<void> {
-    await this.conversations.assertOwner(ownerId, conversationId);
+  async assertOwner(ownerId: string, conversationId: string, executionTarget?: "cloud"): Promise<void> {
+    await this.conversations.assertOwner(ownerId, conversationId, executionTarget);
   }
 
   private async projectCompletedAssistantMessage(

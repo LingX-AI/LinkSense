@@ -26,6 +26,7 @@ import { resolveLocale } from "../../lib/locale.js";
 import { MAX_CONVERSATION_TITLE_CHARACTERS } from "../../lib/conversation-title.js";
 import type { AuthenticatedRequest } from "../../plugins/authentication.js";
 import type { AppServices } from "../../services.js";
+import { cloudExecutionTargetQuery } from "./cloud-execution-target.js";
 import { parseConversationCursor } from "./service.js";
 
 const uuidParamsSchema = z.strictObject({ id: z.string().uuid() });
@@ -151,6 +152,9 @@ const archivedQuery = z
   .enum(["true", "false"])
   .default("false")
   .transform((value) => value === "true");
+const scopedConversationHistoryQuerySchema = conversationHistoryQuerySchema.extend({
+  execution_target: cloudExecutionTargetQuery,
+});
 const prewarmBodySchema = z.strictObject({
   conversation_id: z.string().uuid().optional(),
   collaboration_mode: conversationCollaborationModeSchema.default("default"),
@@ -194,6 +198,7 @@ export const conversationRoutes: FastifyPluginAsync<{
       .strictObject({
         search: z.string().trim().max(240).optional(),
         archived: archivedQuery,
+        execution_target: cloudExecutionTargetQuery,
         project_id: z.string().uuid().optional(),
         sort: z.enum(["updated_desc", "updated_asc"]).optional(),
         cursor: z
@@ -216,6 +221,7 @@ export const conversationRoutes: FastifyPluginAsync<{
           ...(query.cursor ? { cursor: query.cursor } : {}),
           ...(query.project_id ? { projectId: query.project_id } : {}),
           ...(query.sort ? { sort: query.sort } : {}),
+          ...(query.execution_target ? { executionTarget: query.execution_target } : {}),
           archived: query.archived,
           limit: query.limit,
         }),
@@ -302,7 +308,7 @@ export const conversationRoutes: FastifyPluginAsync<{
   app.get("/:id", async (request, reply) => {
     const user = (request as AuthenticatedRequest).authUser;
     const { id } = uuidParamsSchema.parse(request.params);
-    const query = conversationHistoryQuerySchema.parse(request.query);
+    const query = scopedConversationHistoryQuerySchema.parse(request.query);
     return reply.send(
       ok(await services.conversations.get(user.id, id, query), request.id),
     );

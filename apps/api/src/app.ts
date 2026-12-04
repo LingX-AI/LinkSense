@@ -16,6 +16,7 @@ import { DesktopDeviceService } from "./modules/desktop-devices/service.js";
 import { PrismaDesktopDeviceRepository } from "./modules/desktop-devices/repository.js";
 import { RedisDesktopDeviceCoordinator } from "./modules/desktop-devices/coordinator.js";
 import { registerDesktopExecution } from "./modules/desktop-devices/execution.js";
+import { desktopLocalModelRoutes } from "./modules/model-proxy/local-routes.js";
 import { DesktopCloudToolGateway } from "./modules/desktop-devices/cloud-tools.js";
 import { RedisDesktopCloudToolRelay } from "./modules/desktop-devices/cloud-tool-relay.js";
 import { DesktopFileRootService, PrismaDesktopFileRootRepository } from "./modules/desktop-devices/file-roots.js";
@@ -56,6 +57,7 @@ import cors from "@fastify/cors";
 import jwt from "@fastify/jwt";
 import multipart from "@fastify/multipart";
 import {
+  DESKTOP_LOCAL_MODEL_PATH,
   FEEDBACK_MAX_TOTAL_IMAGE_SIZE_BYTES,
   initializeSystemResultSchema,
   knowledgeBaseCreationCapabilitySchema,
@@ -606,7 +608,11 @@ export async function buildApi(
     service: services.conversationShares,
   });
   await app.register(conversationBrowserRoutes, { prefix: "/api/v1/conversations", services });
-  await app.register(htmlPreviewRoutes, { prefix: "/api/v1/conversations", service: services.htmlPreviews });
+  await app.register(htmlPreviewRoutes, {
+    prefix: "/api/v1/conversations",
+    service: services.htmlPreviews,
+    conversations: services.conversations,
+  });
   await app.register(htmlPreviewResourceRoutes, { prefix: "/html-preview", service: services.htmlPreviews });
   await app.register(webSiteRoutes, { prefix: "/api/v1/web-sites", service: services.webSites, publicBaseUrl: services.config.publicBaseUrl });
   await app.register(publicWebSiteRoutes, { prefix: "/web", service: services.webSites, publicBaseUrl: services.config.publicBaseUrl, accessSecret: services.config.jwtSecret, takeUnlockAttempt,
@@ -722,6 +728,18 @@ export async function buildApi(
     sharedSecret: services.config.runnerSharedSecret,
     socketPath: `${browserUseEndpoint.pathname}/socket`,
     intent: new BrowserUseIntentService(services.prisma, browserStore, services.modelProviderSettings, services.usageAnalytics),
+  });
+  await app.register(desktopLocalModelRoutes, {
+    prefix: DESKTOP_LOCAL_MODEL_PATH,
+    auth: authService,
+    defaultLocale: services.system.defaultLocale,
+    settings: services.modelProviderSettings,
+    creditLimits: services.creditLimits,
+    privacyMasking: services.privacyMaskingSettings,
+    sensitiveData: services.sensitiveData.settings,
+    usage: services.usageAnalytics,
+    redis: services.redis.client,
+    rateLimitSecret: services.config.loginRateLimitHmacSecret,
   });
   let desktopComputerControl: DesktopComputerControl | undefined;
   const desktopExecution = await registerDesktopExecution(app, {

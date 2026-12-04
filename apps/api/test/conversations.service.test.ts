@@ -255,6 +255,38 @@ describe("ConversationService ownership and draft lifecycle", () => {
     expect(fixture.prisma.$queryRaw).not.toHaveBeenCalled();
   });
 
+  it("rejects legacy local and nonowned details before loading history in cloud-only mode", async () => {
+    const fixture = await conversationFixture();
+    fixture.prisma.conversation.findFirst.mockResolvedValue(null);
+    await expect(fixture.service.get(OWNER_ID, CONVERSATION_ID, { execution_target: "cloud" })).rejects.toMatchObject({
+      code: "CONVERSATION_NOT_FOUND",
+    });
+    await expect(fixture.service.get(APPLICATION_OWNER_ID, CONVERSATION_ID, { execution_target: "cloud" })).rejects.toMatchObject({
+      code: "CONVERSATION_NOT_FOUND",
+    });
+    expect(fixture.prisma.conversation.findFirst).toHaveBeenNthCalledWith(1, {
+      where: { id: CONVERSATION_ID, ownerId: OWNER_ID, executionTarget: "cloud" },
+    });
+    expect(fixture.prisma.conversation.findFirst).toHaveBeenNthCalledWith(2, {
+      where: { id: CONVERSATION_ID, ownerId: APPLICATION_OWNER_ID, executionTarget: "cloud" },
+    });
+    expect(fixture.prisma.conversationTurn.findMany).not.toHaveBeenCalled();
+    expect(fixture.prisma.conversationMessage.findMany).not.toHaveBeenCalled();
+    expect(fixture.prisma.conversationFile.findMany).not.toHaveBeenCalled();
+    expect(fixture.prisma.conversationEvent.findMany).not.toHaveBeenCalled();
+  });
+
+  it("reads an owned cloud detail and keeps legacy reads available without the optional filter", async () => {
+    const fixture = await conversationFixture();
+    fixture.prisma.conversation.findFirst
+      .mockResolvedValueOnce(conversationRow({ executionTarget: "cloud" }))
+      .mockResolvedValueOnce(conversationRow({ executionTarget: "local" }));
+    await expect(fixture.service.get(OWNER_ID, CONVERSATION_ID, { execution_target: "cloud" }))
+      .resolves.toMatchObject({ conversation: { id: CONVERSATION_ID, execution_target: "cloud" } });
+    await expect(fixture.service.get(OWNER_ID, CONVERSATION_ID, {}))
+      .resolves.toMatchObject({ conversation: { id: CONVERSATION_ID, execution_target: "local" } });
+  });
+
   it("checks ownership before reading referenced sources", async () => {
     const fixture = await conversationFixture();
     fixture.prisma.conversation.findFirst.mockResolvedValueOnce(null);
@@ -3062,6 +3094,36 @@ describe("ConversationService ownership and draft lifecycle", () => {
     });
   });
 
+  it("gives pagination and the archived count the same owner and cloud-only scope", async () => {
+    const fixture = await conversationFixture();
+    fixture.prisma.conversation.findMany.mockResolvedValueOnce([
+      conversationRow({ executionTarget: "cloud", archiveStatus: "archived" }),
+    ]);
+    fixture.prisma.conversation.count.mockResolvedValueOnce(2);
+
+    const result = await fixture.service.list(OWNER_ID, {
+      archived: true,
+      executionTarget: "cloud",
+      cursor: `${NOW.toISOString()}|${SECOND_CONVERSATION_ID}`,
+      limit: 1,
+    });
+
+    const scope = { ownerId: OWNER_ID, archiveStatus: "archived", AND: { sideChatParentId: null }, executionTarget: "cloud" };
+    expect(fixture.prisma.conversation.findMany).toHaveBeenCalledExactlyOnceWith({
+      where: {
+        ...scope,
+        OR: [
+          { updatedAt: { lt: NOW } },
+          { updatedAt: NOW, id: { lt: SECOND_CONVERSATION_ID } },
+        ],
+      },
+      orderBy: [{ updatedAt: "desc" }, { id: "desc" }],
+      take: 2,
+    });
+    expect(fixture.prisma.conversation.count).toHaveBeenCalledExactlyOnceWith({ where: scope });
+    expect(result).toMatchObject({ items: [{ id: CONVERSATION_ID }], next_cursor: null, total_count: 2 });
+  });
+
   it("keeps project filtering and ascending ordering inside archived full-text search", async () => {
     const fixture = await conversationFixture();
     const projectId = "80000000-0000-4000-8000-000000000001";
@@ -3082,6 +3144,20 @@ describe("ConversationService ownership and draft lifecycle", () => {
     expect(sql).toContain("c.project_id = CAST(");
     expect(sql).toContain("ORDER BY c.updated_at ASC, c.id ASC");
     expect(query.values).toContain(projectId);
+  });
+
+  it("includes cloud-only scope with owner and cursor in the SQL before the search limit", async () => {
+    const fixture = await conversationFixture();
+    await fixture.service.list(OWNER_ID, {
+      search: "fixture",
+      executionTarget: "cloud",
+      cursor: `${NOW.toISOString()}|${SECOND_CONVERSATION_ID}`,
+      limit: 1,
+    });
+    expect(fixture.prisma.$queryRaw).toHaveBeenCalledOnce();
+    const [[query]] = fixture.prisma.$queryRaw.mock.calls as unknown as [[Prisma.Sql]];
+    expect(query.text).toMatch(/WHERE c\.owner_id = CAST\(\$1 AS uuid\)[\s\S]+AND c\.execution_target = \$\d+[\s\S]+AND \(\s*c\.updated_at < \$\d+[\s\S]+ORDER BY[\s\S]+LIMIT/);
+    expect(query.values).toEqual(expect.arrayContaining([OWNER_ID, "active", "cloud", SECOND_CONVERSATION_ID, 2]));
   });
 
   it("does not mark a completed active branch as running because of an older branch", async () => {

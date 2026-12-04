@@ -3705,6 +3705,33 @@ describe("ConversationEventService SSE replay privacy", () => {
     expect(fixture.prisma.$transaction).not.toHaveBeenCalled();
   });
 
+  it("rejects a legacy local conversation before reading events for the desktop", async () => {
+    const fixture = eventFixture();
+    fixture.conversations.assertOwner.mockRejectedValueOnce(new AppError("CONVERSATION_NOT_FOUND"));
+
+    await expect(fixture.service.historyPage(OWNER_ID, CONVERSATION_ID, {
+      afterSequence: 0n,
+      limit: 200,
+      executionTarget: "cloud",
+    })).rejects.toMatchObject({ code: "CONVERSATION_NOT_FOUND" });
+
+    expect(fixture.conversations.assertOwner).toHaveBeenCalledWith(OWNER_ID, CONVERSATION_ID, "cloud");
+    expect(fixture.prisma.$queryRaw).not.toHaveBeenCalled();
+  });
+
+  it("retains the cloud scope in the persisted event replay query", async () => {
+    const fixture = eventFixture();
+    await fixture.service.historyPage(OWNER_ID, CONVERSATION_ID, {
+      afterSequence: 0n,
+      limit: 200,
+      executionTarget: "cloud",
+    });
+    expect(fixture.conversations.assertOwner).toHaveBeenCalledWith(OWNER_ID, CONVERSATION_ID, "cloud");
+    const query = fixture.prisma.$queryRaw.mock.calls[0]![0];
+    expect(query.sql).toContain("AND conversation.execution_target = ?");
+    expect(query.values.at(-1)).toBe("cloud");
+  });
+
   it("keeps preparation, branch and visibility restrictions in one parameterized history snapshot", async () => {
     const fixture = eventFixture();
     await fixture.service.historyPage(OWNER_ID, CONVERSATION_ID, { afterSequence: 0n, limit: 200 });
@@ -3845,12 +3872,23 @@ describe("ConversationEventService SSE replay privacy", () => {
       next_cursor: `${CONVERSATION_ID}:200`,
     });
 
+    const cloud = await app.inject({
+      method: "GET",
+      url: `/conversations/${CONVERSATION_ID}/events/history?execution_target=cloud&limit=80`,
+    });
+    expect(cloud.statusCode).toBe(200);
+    expect(historyPage).toHaveBeenLastCalledWith(OWNER_ID, CONVERSATION_ID, {
+      afterSequence: 0n,
+      limit: 80,
+      executionTarget: "cloud",
+    });
+
     const invalid = await app.inject({
       method: "GET",
       url: `/conversations/${CONVERSATION_ID}/events/history?cursor=${encodeURIComponent(`${CONVERSATION_ID}:`)}`,
     });
     expect(invalid.statusCode).toBe(400);
-    expect(historyPage).toHaveBeenCalledOnce();
+    expect(historyPage).toHaveBeenCalledTimes(2);
   });
 
   it("waits for response drain instead of accumulating unbounded SSE writes", async () => {
@@ -3882,7 +3920,7 @@ describe("ConversationEventService SSE replay privacy", () => {
     expect(response.off).toHaveBeenCalledWith("close", expect.any(Function));
   });
 
-  it("rejects a non-owner SSE request before allocating a Redis subscriber", async () => {
+  it.each(["", "?execution_target=cloud"])("rejects a restricted SSE request %s before allocating a Redis subscriber", async (query) => {
     const events = {
       assertOwner: vi.fn(async () => {
         throw new AppError("CONVERSATION_NOT_FOUND");
@@ -3918,18 +3956,56 @@ describe("ConversationEventService SSE replay privacy", () => {
 
     const response = await app.inject({
       method: "GET",
-      url: `/conversations/${CONVERSATION_ID}/events`,
+      url: `/conversations/${CONVERSATION_ID}/events${query}`,
     });
 
     expect(response.statusCode).toBe(404);
     expect(response.json()).toMatchObject({
       error_code: "CONVERSATION_NOT_FOUND",
     });
+    expect(events.assertOwner).toHaveBeenCalledWith(OWNER_ID, CONVERSATION_ID, query ? "cloud" : undefined);
     expect(redis.duplicate).not.toHaveBeenCalled();
     expect(events.historyPage).not.toHaveBeenCalled();
   });
 
-  it("flushes an idle SSE connection immediately and closes its subscriber with the response", async () => {
+  it("requires an authenticated caller and a valid cloud scope for both event routes", async () => {
+    const app = Fastify();
+    apps.push(app);
+    app.decorate("authenticate", async (request: FastifyRequest) => {
+      if (!request.headers.authorization) throw new AppError("AUTH_REQUIRED");
+      request.authUser = {
+        id: OWNER_ID,
+        email: "owner@example.test",
+        name: "Owner",
+        role: "user",
+        status: "active",
+        preferredLocale: "zh-CN",
+        avatarObjectKey: null,
+        authValidAfter: new Date(0),
+      };
+    });
+    app.setErrorHandler((error, request, reply) => sendAppError(reply, request, error));
+    const events = { assertOwner: vi.fn(), historyPage: vi.fn() };
+    const redis = { duplicate: vi.fn() };
+    await app.register(sseRoutes, {
+      prefix: "/conversations",
+      services: { events, redis } as unknown as AppServices,
+    });
+
+    for (const suffix of ["events", "events/history"]) {
+      const url = `/conversations/${CONVERSATION_ID}/${suffix}`;
+      expect((await app.inject(`${url}?execution_target=cloud`)).statusCode).toBe(401);
+      expect((await app.inject({
+        url: `${url}?execution_target=local`,
+        headers: { authorization: "Bearer test-owner" },
+      })).statusCode).toBe(400);
+    }
+    expect(events.assertOwner).not.toHaveBeenCalled();
+    expect(events.historyPage).not.toHaveBeenCalled();
+    expect(redis.duplicate).not.toHaveBeenCalled();
+  });
+
+  it.each(["", "?execution_target=cloud"])("flushes an idle SSE connection %s immediately and closes its subscriber with the response", async (query) => {
     const subscriber = Object.assign(new EventEmitter(), {
       connect: vi.fn(async () => undefined),
       subscribe: vi.fn(async () => undefined),
@@ -3975,7 +4051,7 @@ describe("ConversationEventService SSE replay privacy", () => {
 
     const response = await Promise.race([
       fetch(
-        `http://127.0.0.1:${address.port}/conversations/${CONVERSATION_ID}/events`,
+        `http://127.0.0.1:${address.port}/conversations/${CONVERSATION_ID}/events${query}`,
         {
           headers: { origin: "http://localhost:5173" },
           signal: controller.signal,
@@ -3997,6 +4073,12 @@ describe("ConversationEventService SSE replay privacy", () => {
     expect(response.headers.get("access-control-allow-credentials")).toBe(
       "true",
     );
+    expect(events.assertOwner).toHaveBeenCalledWith(OWNER_ID, CONVERSATION_ID, query ? "cloud" : undefined);
+    await vi.waitFor(() => expect(events.historyPage).toHaveBeenCalledWith(OWNER_ID, CONVERSATION_ID, {
+      afterSequence: 0n,
+      limit: 250,
+      ...(query ? { executionTarget: "cloud" } : {}),
+    }));
     controller.abort();
     await vi.waitFor(() =>
       expect(subscriber.unsubscribe).toHaveBeenCalledOnce(),

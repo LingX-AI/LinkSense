@@ -13,8 +13,9 @@ import { reserveDesktopModelSlot } from "./request-slots.js";
 import { forwardDesktopModel, withinModelDeadline, type DesktopModelDependencies } from "./service.js";
 
 const modelPath = z.strictObject({ turnId: z.uuid(), purpose: desktopModelPurposeSchema });
-const requestLimit = 16 * 1024 * 1024;
-const requestDeadlineMs = 180_000;
+export const requestLimit = 16 * 1024 * 1024;
+export const requestDeadlineMs = 180_000;
+export const streamIdleDeadlineMs = 180_000;
 
 type ProxyOptions = Pick<DesktopModelDependencies, "leases" | "settings" | "creditLimits" | "privacyMasking" | "usage" | "fetcher"> & {
   redis: Redis;
@@ -109,7 +110,7 @@ export const desktopModelProxyRoutes: FastifyPluginAsync<ProxyOptions> = async (
     app.post(`/:turnId/:purpose/${endpoint}`, {
       bodyLimit: requestLimit,
       onRequest: (request, reply, done) => {
-        requests.set(request, { signal: requestDeadline(request, reply, options.deadlineMs ?? requestDeadlineMs) });
+        requests.set(request, { signal: requestDeadline(request, reply, options.deadlineMs ?? requestDeadlineMs).signal });
         reply.header("cache-control", "no-store");
         done();
       },
@@ -146,10 +147,15 @@ export const desktopModelProxyRoutes: FastifyPluginAsync<ProxyOptions> = async (
   }
 };
 
-function requestDeadline(request: FastifyRequest, reply: FastifyReply, milliseconds: number): AbortSignal {
-  const controller = new AbortController();
+export function requestDeadline(request: FastifyRequest, reply: FastifyReply, milliseconds: number): {
+  signal: AbortSignal;
+  handOff(): AbortSignal;
+} {
+  const setup = new AbortController();
+  const client = new AbortController();
+  const signal = AbortSignal.any([setup.signal, client.signal]);
   const timer = setTimeout(() => {
-    controller.abort();
+    setup.abort();
     if (reply.sent || reply.raw.destroyed) return;
     if (reply.raw.headersSent) {
       reply.raw.destroy();
@@ -161,7 +167,10 @@ function requestDeadline(request: FastifyRequest, reply: FastifyReply, milliseco
   timer.unref();
   reply.raw.once("close", () => {
     clearTimeout(timer);
-    if (!reply.raw.writableFinished) controller.abort();
+    if (!reply.raw.writableFinished) client.abort();
   });
-  return controller.signal;
+  return { signal, handOff: () => {
+    clearTimeout(timer);
+    return client.signal;
+  } };
 }

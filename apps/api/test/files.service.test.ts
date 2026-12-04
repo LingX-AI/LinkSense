@@ -1862,6 +1862,25 @@ describe("FileService attachment previews", () => {
 });
 
 describe("FileService artifact direct previews", () => {
+  it.each(["content", "preview", "download", "download link"] as const)("checks a desktop artifact's cloud scope before any %s lookup", async (operation) => {
+    const fixture = await fileFixture();
+    fixture.conversations.assertOwner.mockRejectedValueOnce(new AppError("CONVERSATION_NOT_FOUND"));
+    const requests = {
+      content: () => fixture.service.readArtifactPreviewDocument(OWNER_ID, CONVERSATION_ID, FILE_ID, "cloud"),
+      preview: () => fixture.service.createArtifactPreviewLink(OWNER_ID, CONVERSATION_ID, FILE_ID, "cloud"),
+      download: () => fixture.service.readArtifactDownload(OWNER_ID, CONVERSATION_ID, FILE_ID, {}, "cloud"),
+      "download link": () => fixture.service.createDownloadLink(OWNER_ID, CONVERSATION_ID, FILE_ID, {}, "cloud"),
+    };
+
+    await expect(requests[operation]()).rejects.toMatchObject({ code: "CONVERSATION_NOT_FOUND" });
+
+    expect(fixture.conversations.assertOwner).toHaveBeenCalledWith(OWNER_ID, CONVERSATION_ID, "cloud");
+    expect(fixture.prisma.conversationFile.findFirst).not.toHaveBeenCalled();
+    expect(fixture.storage.getObjectSize).not.toHaveBeenCalled();
+    expect(fixture.storage.getObjectStream).not.toHaveBeenCalled();
+    expect(fixture.storage.presignedGetObject).not.toHaveBeenCalled();
+  });
+
   it("issues an owner-only short-lived image link without taking a write lock or writing download audit", async () => {
     const fixture = await fileFixture();
     fixture.prisma.conversationFile.findFirst.mockResolvedValueOnce(
@@ -1885,6 +1904,7 @@ describe("FileService artifact direct previews", () => {
     expect(fixture.conversations.assertOwner).toHaveBeenCalledWith(
       OWNER_ID,
       CONVERSATION_ID,
+      undefined,
     );
     expect(fixture.prisma.conversationFile.findFirst).toHaveBeenCalledWith({
       where: {

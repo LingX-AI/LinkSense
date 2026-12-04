@@ -55,7 +55,8 @@ import {
   buildChatCompletionRequest,
   chatCompletionStreamToResponses,
   chatCompletionToResponse,
-} from "./chat-completions-bridge.js";
+  completedResponseAsSse,
+} from "@linksense/shared/model-gateway";
 import { desktopModelPathProjection, type DesktopModelPaths } from "./desktop-paths.js";
 import {
   ModelRequestBodyTooLargeError,
@@ -72,7 +73,7 @@ import {
   rewriteResponsesPayload,
   translateResponsesRequest,
   type ToolCompatibilityContext,
-} from "./tool-compat.js";
+} from "@linksense/shared/model-gateway";
 import {
   PrivacyMasker,
   PrivacyRestorer,
@@ -1879,14 +1880,10 @@ export class ModelGateway implements ModelGatewayRuntime {
       isEventStream(upstream.headers.get("content-type"))
     ) {
       beginSseResponse(response);
-      const timedResponse = new Response(
-        withIdleTimeout(
-          upstream.body,
-          this.options.upstreamIdleTimeoutMs ??
-            DEFAULT_UPSTREAM_IDLE_TIMEOUT_MS,
-          abort,
-        ),
-        { headers: upstream.headers, status: upstream.status },
+      const stream = withIdleTimeout(
+        upstream.body,
+        this.options.upstreamIdleTimeoutMs ?? DEFAULT_UPSTREAM_IDLE_TIMEOUT_MS,
+        abort,
       );
       const restorer = masker ? new PrivacyRestorer(masker) : null;
       const writeEvents = async (events: readonly RestoredEvent[]) => {
@@ -1911,7 +1908,7 @@ export class ModelGateway implements ModelGatewayRuntime {
         }
       };
       for await (const event of chatCompletionStreamToResponses(
-        timedResponse,
+        parseSseStream(stream),
         lease.model,
         requestContext.desktopModelPurpose !== undefined,
       )) {
@@ -2735,46 +2732,9 @@ async function writeCompletedResponseAsSse(
   result: JsonObject,
 ): Promise<void> {
   beginSseResponse(response);
-  let sequence = 0;
-  const incomplete = result.status === "incomplete";
-  const output = !incomplete && Array.isArray(result.output) ? result.output : [];
-  const inProgress = {
-    ...result,
-    status: "in_progress",
-    ...(incomplete ? { incomplete_details: null } : {}),
-    output: [],
-    output_text: "",
-  };
-  await writeSseEvent(response, "response.created", {
-    type: "response.created",
-    sequence_number: sequence++,
-    response: inProgress,
-  });
-  await writeSseEvent(response, "response.in_progress", {
-    type: "response.in_progress",
-    sequence_number: sequence++,
-    response: inProgress,
-  });
-  for (const [outputIndex, item] of output.entries()) {
-    await writeSseEvent(response, "response.output_item.added", {
-      type: "response.output_item.added",
-      output_index: outputIndex,
-      sequence_number: sequence++,
-      item: isRecord(item) ? { ...item, status: "in_progress" } : item,
-    });
-    await writeSseEvent(response, "response.output_item.done", {
-      type: "response.output_item.done",
-      output_index: outputIndex,
-      sequence_number: sequence++,
-      item,
-    });
+  for (const { event, data } of completedResponseAsSse(result)) {
+    await writeSseEvent(response, event, data);
   }
-  const terminalEvent = incomplete ? "response.incomplete" : "response.completed";
-  await writeSseEvent(response, terminalEvent, {
-    type: terminalEvent,
-    sequence_number: sequence,
-    response: result,
-  });
   response.end();
 }
 

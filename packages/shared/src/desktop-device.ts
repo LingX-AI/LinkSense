@@ -81,6 +81,10 @@ export const desktopDeviceServerFrameSchema = z.discriminatedUnion("type", [
 export const desktopRunTokenSchema = z.string().regex(/^lsdr_[A-Za-z0-9_-]{43}$/u);
 export const desktopModelTokenSchema = z.string().regex(/^lsdm_[A-Za-z0-9_-]{43}$/u);
 export const DESKTOP_MODEL_PROXY_PATH = "/api/v1/desktop/models";
+export const DESKTOP_LOCAL_MODEL_PATH = "/api/v1/desktop/local-model";
+export const desktopLocalModelGrantTokenSchema = z.string().regex(/^lsdl_[A-Za-z0-9_-]{43}$/u);
+export const desktopLocalModelGrantInputSchema = z.strictObject({ model: modelIdentifierSchema });
+export const desktopLocalModelGrantResultSchema = z.strictObject({ token: desktopLocalModelGrantTokenSchema });
 export const DESKTOP_MODEL_PURPOSE_HEADER = "x-linksense-model-purpose";
 export const desktopModelPurposeSchema = z.enum(["primary", "memory_extraction", "transition_source"]);
 export const desktopServerOriginSchema = z.url().refine(value => {

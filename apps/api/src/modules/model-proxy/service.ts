@@ -35,7 +35,7 @@ const objectSchema = z.record(z.string(), z.unknown());
 // endpoints below; arbitrary compatible bases, google_vertex, and
 // openai_compatible are never injected and only record usage if the upstream
 // sends it. OpenRouter always returns usage, so it needs no injection.
-function isOfficialChatStreamUsageEndpoint(
+export function isOfficialChatStreamUsageEndpoint(
   provider: ModelServiceProvider,
   url: URL,
 ): boolean {
@@ -267,7 +267,7 @@ export async function forwardDesktopModel(
   }
 }
 
-async function redactProviderError(upstream: Response, signal: AbortSignal): Promise<Extract<DesktopModelResult, { ok: false }>> {
+export async function redactProviderError(upstream: Response, signal: AbortSignal): Promise<Extract<DesktopModelResult, { ok: false }>> {
   const status = upstream.status >= 400 && upstream.status <= 599 ? upstream.status : 502;
   if (status === upstream.status && upstream.body) {
     try {
@@ -312,9 +312,9 @@ async function* sanitizedJson(
   yield JSON.stringify(sanitizeFailure(value));
 }
 
-async function readText(body: ReadableStream<Uint8Array>, signal: AbortSignal, limit: number): Promise<string> {
+export async function readText(body: ReadableStream<Uint8Array>, signal: AbortSignal, limit = responseLimit, idleTimeoutMs?: number): Promise<string> {
   const chunks: Buffer[] = [];
-  for await (const chunk of boundedStream(body, signal, limit)) chunks.push(chunk);
+  for await (const chunk of boundedStream(body, signal, limit, idleTimeoutMs)) chunks.push(chunk);
   return Buffer.concat(chunks).toString("utf8");
 }
 
@@ -323,6 +323,39 @@ async function* sanitizedEvents(
   signal: AbortSignal,
   hooks: UsageHooks,
 ): AsyncGenerator<string> {
+  let invalidUsage = false;
+  let validUsage = false;
+  let failed = false;
+  for await (const frame of providerEvents(body, signal)) {
+    if (frame.data === "[DONE]") {
+      yield "data: [DONE]\n\n";
+      continue;
+    }
+    const value = parseProviderObject(frame.data);
+    if (failedProviderPayload(value)) failed = true;
+    // Record the final upstream usage before forwarding the frame, since
+    // downstream can close immediately after reading it.
+    const read = hooks.endpoint === "responses" ? responseProviderUsage(value) : chatProviderUsage(value);
+    if (read?.status === "valid") {
+      validUsage = true;
+      await hooks.capture(read.usage);
+    } else if (read?.status === "invalid") {
+      invalidUsage = true;
+    }
+    const safe = sanitizeFailure(value, frame.event);
+    const event = frame.event && /^[a-zA-Z0-9_.-]{1,80}$/u.test(frame.event) ? `event: ${frame.event}\n` : "";
+    yield `${event}data: ${JSON.stringify(safe)}\n\n`;
+  }
+  if (!failed && !validUsage) {
+    hooks.unavailable(invalidUsage ? "PROVIDER_USAGE_INVALID" : "PROVIDER_USAGE_MISSING");
+  }
+}
+
+export async function* providerEvents(
+  body: ReadableStream<Uint8Array>,
+  signal: AbortSignal,
+  idleTimeoutMs?: number,
+): AsyncGenerator<EventSourceMessage> {
   const decoder = new TextDecoder();
   const frames: EventSourceMessage[] = [];
   const parser = createParser({
@@ -332,57 +365,22 @@ async function* sanitizedEvents(
       if (error.type === "max-buffer-size-exceeded") throw new AppError("MODEL_PROVIDER_CONNECTION_FAILED");
     },
   });
-  let invalidUsage = false;
-  let validUsage = false;
-  let failed = false;
-  for await (const chunk of boundedStream(body, signal)) {
+  for await (const chunk of boundedStream(body, signal, responseLimit, idleTimeoutMs)) {
     parser.feed(decoder.decode(chunk, { stream: true }));
     for (const frame of frames) {
       signal.throwIfAborted();
-      if (frame.data === "[DONE]") {
-        yield "data: [DONE]\n\n";
-        continue;
-      }
-      const value = parseProviderObject(frame.data);
-      if (failedProviderPayload(value)) failed = true;
-      if (hooks.endpoint === "responses") {
-        const read = responseProviderUsage(value);
-        if (read?.status === "valid") {
-          validUsage = true;
-          await hooks.capture(read.usage);
-        } else if (read?.status === "invalid") {
-          invalidUsage = true;
-        }
-      } else {
-        // The usage-bearing Chat chunk precedes [DONE] and is the final
-        // opportunity to persist it: record before forwarding it so an
-        // immediate downstream close cannot lose confirmed usage. Duplicate
-        // usage chunks are idempotent through the server request id.
-        const read = chatProviderUsage(value);
-        if (read?.status === "valid") {
-          validUsage = true;
-          await hooks.capture(read.usage);
-        } else if (read?.status === "invalid") {
-          invalidUsage = true;
-        }
-      }
-      const safe = sanitizeFailure(value, frame.event);
-      const event = frame.event && /^[a-zA-Z0-9_.-]{1,80}$/u.test(frame.event) ? `event: ${frame.event}\n` : "";
-      yield `${event}data: ${JSON.stringify(safe)}\n\n`;
+      yield frame;
     }
     frames.length = 0;
   }
-  if (!failed && !validUsage) {
-    hooks.unavailable(invalidUsage ? "PROVIDER_USAGE_INVALID" : "PROVIDER_USAGE_MISSING");
-  }
 }
 
-function failedProviderPayload(value: Record<string, unknown>): boolean {
+export function failedProviderPayload(value: Record<string, unknown>): boolean {
   return value.type === "response.failed" || value.type === "error" ||
-    value.type === "response.error" || value.error !== undefined;
+    value.type === "response.error" || (value.error !== undefined && value.error !== null);
 }
 
-function parseProviderObject(value: string): Record<string, unknown> {
+export function parseProviderObject(value: string): Record<string, unknown> {
   try {
     return objectSchema.parse(JSON.parse(value));
   } catch {
@@ -390,7 +388,7 @@ function parseProviderObject(value: string): Record<string, unknown> {
   }
 }
 
-function sanitizeFailure(value: Record<string, unknown>, event?: string): Record<string, unknown> {
+export function sanitizeFailure(value: Record<string, unknown>, event?: string): Record<string, unknown> {
   const type = typeof value.type === "string" ? value.type : event;
   const failed = event === "response.failed" || type === "response.failed";
   const response = objectSchema.safeParse(value.response);
@@ -404,7 +402,7 @@ function sanitizeFailure(value: Record<string, unknown>, event?: string): Record
   return type ? { type: "error", code, error: { code } } : { error: { code } };
 }
 
-async function* boundedStream(body: ReadableStream<Uint8Array>, signal: AbortSignal, limit = responseLimit): AsyncGenerator<Buffer> {
+async function* boundedStream(body: ReadableStream<Uint8Array>, signal: AbortSignal, limit = responseLimit, idleTimeoutMs?: number): AsyncGenerator<Buffer> {
   const reader = body.getReader();
   const cancellation = () => { void reader.cancel().catch(() => undefined); };
   signal.addEventListener("abort", cancellation, { once: true });
@@ -412,7 +410,8 @@ async function* boundedStream(body: ReadableStream<Uint8Array>, signal: AbortSig
   try {
     for (;;) {
       signal.throwIfAborted();
-      const part = await reader.read();
+      const readSignal = idleTimeoutMs === undefined ? signal : AbortSignal.any([signal, AbortSignal.timeout(idleTimeoutMs)]);
+      const part = await withinModelDeadline(reader.read(), readSignal);
       signal.throwIfAborted();
       if (part.done) return;
       bytes += part.value.byteLength;

@@ -1422,10 +1422,11 @@ export class FileService {
     conversationId: string,
     fileId: string,
     context: AuditContext,
+    executionTarget?: "cloud",
   ) {
     return this.withConversationLock(conversationId, async () => {
       try {
-        await this.conversations.assertOwner(ownerId, conversationId);
+        await this.conversations.assertOwner(ownerId, conversationId, executionTarget);
       } catch (error) {
         await this.audit
           .write({
@@ -1494,6 +1495,7 @@ export class FileService {
     conversationId: string,
     fileId: string,
     context: AuditContext,
+    executionTarget?: "cloud",
   ): Promise<{
     data: Readable;
     filename: string;
@@ -1501,7 +1503,7 @@ export class FileService {
     sizeBytes: number;
   }> {
     try {
-      await this.conversations.assertOwner(ownerId, conversationId);
+      await this.conversations.assertOwner(ownerId, conversationId, executionTarget);
     } catch (error) {
       await this.audit
         .write({
@@ -1597,8 +1599,9 @@ export class FileService {
     ownerId: string,
     conversationId: string,
     fileId: string,
+    executionTarget?: "cloud",
   ) {
-    await this.conversations.assertOwner(ownerId, conversationId);
+    await this.conversations.assertOwner(ownerId, conversationId, executionTarget);
     const file = await this.prisma.conversationFile.findFirst({
       where: {
         id: fileId,
@@ -1781,13 +1784,14 @@ export class FileService {
     ownerId: string,
     conversationId: string,
     fileId: string,
+    executionTarget?: "cloud",
   ): Promise<{
     data: Readable;
     filename: string;
     mimeType: PreviewContentMimeType;
     sizeBytes: number;
   }> {
-    await this.conversations.assertOwner(ownerId, conversationId);
+    await this.conversations.assertOwner(ownerId, conversationId, executionTarget);
     const file = await this.prisma.conversationFile.findFirst({
       where: {
         id: fileId,

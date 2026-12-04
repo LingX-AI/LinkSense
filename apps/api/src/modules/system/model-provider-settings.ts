@@ -1179,6 +1179,17 @@ export class ModelProviderSettingsService
     })
   }
 
+  async resolveDesktopLocalModelGrant(modelId: string): Promise<{
+    revision: number
+    protocolMode: ModelProviderProtocolMode
+  }> {
+    const stored = await this.readStoredSettings()
+    if (!stored) throw new AppError("MODEL_PROVIDER_NOT_CONFIGURED")
+    const resolved = findManagedRuntime(stored, modelId, "chat")
+    if (!resolved?.model.enabled || !resolved.channel.apiKey) throw new AppError("MODEL_SELECTION_INVALID")
+    return { revision: stored.revision, protocolMode: resolved.channel.protocolMode }
+  }
+
   async resolveDesktopProxyProvider(input: {
     model: string
     revision: number

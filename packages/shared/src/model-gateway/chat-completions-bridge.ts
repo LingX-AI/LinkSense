@@ -1,10 +1,6 @@
 import { randomBytes } from "node:crypto";
-import {
-  nativeProviderFailureCode,
-  splitModelContentParts,
-} from "@linksense/shared";
-
-import { parseSseStream } from "./sse.js";
+import { nativeProviderFailureCode } from "../model-gateway-errors.js";
+import { splitModelContentParts } from "../model-image-policy.js";
 
 type JsonObject = Record<string, unknown>;
 
@@ -132,11 +128,10 @@ export function chatCompletionToResponse(
 }
 
 export async function* chatCompletionStreamToResponses(
-  upstream: Response,
+  events: AsyncIterable<{ data: string }>,
   model: string,
   desktopProxy = false,
 ): AsyncGenerator<ResponsesStreamEvent> {
-  if (!upstream.body) throw new Error("model provider returned an empty stream");
   const id = responseId();
   const createdAt = Math.floor(Date.now() / 1_000);
   let sequence = 0;
@@ -169,7 +164,7 @@ export async function* chatCompletionStreamToResponses(
     },
   };
 
-  for await (const event of parseSseStream(upstream.body)) {
+  for await (const event of events) {
     if (event.data.trim() === "[DONE]") {
       terminal ??= "completed";
       break;

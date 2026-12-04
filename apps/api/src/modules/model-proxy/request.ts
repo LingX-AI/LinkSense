@@ -171,7 +171,7 @@ const chatRequest = z.strictObject({
 export function projectModelProxyRequest(
   endpoint: ModelProxyEndpoint,
   input: unknown,
-  purpose: DesktopModelPurpose,
+  purpose: DesktopModelPurpose | "local",
   turnMetadata?: string,
 ): {
   body: Record<string, unknown>;
@@ -179,7 +179,7 @@ export function projectModelProxyRequest(
   stream: boolean;
 } {
   assertBoundedJson(input);
-  const toolsAllowed = purpose === "primary";
+  const toolsAllowed = purpose === "primary" || purpose === "local";
   if (endpoint === "chat/completions") {
     const body = chatRequest.parse(input);
     if (purpose === "transition_source") {
@@ -202,6 +202,15 @@ export function projectModelProxyRequest(
     return { body, model: body.model, stream: body.stream === true };
   }
   const body = responseRequest.parse(input);
+  if (purpose === "local" && (
+    body.tools?.some(tool => tool.type === "web_search") ||
+    (Array.isArray(body.input) && body.input.some(item =>
+      (item.type === "additional_tools" || item.type === "tool_search_output") &&
+      item.tools.some(tool => tool.type === "web_search")
+    ))
+  )) {
+    throw new AppError("FORBIDDEN");
+  }
   if (purpose === "transition_source") {
     const last = Array.isArray(body.input) ? body.input.at(-1) : undefined;
     const part = last?.type === "message" && last.role === "user" && last.content.length === 1 ? last.content[0] : undefined;

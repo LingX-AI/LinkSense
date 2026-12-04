@@ -85,7 +85,9 @@ export function translateResponsesRequest(
     translateToolDefinition(tool, context),
   );
 
-  body.input = input.map((item) => translateInputItem(item, context));
+  if (Array.isArray(source.input)) {
+    body.input = input.map((item) => translateInputItem(item, context));
+  }
   body.tools = deduplicateFunctionTools(translatedTools);
   return { body, context };
 }

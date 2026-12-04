@@ -65,7 +65,8 @@ export const modelUsageCaptureSchema = z
         ? "image"
         : usage.workload === "rerank"
         ? "rerank"
-        : usage.workload === "memory_generation" ||
+        : usage.workload === "assistant_response" ||
+            usage.workload === "memory_generation" ||
             usage.workload === "task_title_generation" ||
             usage.workload === "browser_use_intent"
           ? "generation"
