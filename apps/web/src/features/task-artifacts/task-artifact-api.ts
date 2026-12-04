@@ -5,6 +5,7 @@ import {
 } from "@linksense/shared"
 
 import { apiRequest, downloadApiFile, ApiError } from "@/api/client"
+import type { LoginSessionBoundary } from "@/api/session"
 
 const taskArtifactSchema = z
   .object({
@@ -87,8 +88,12 @@ export function getTaskArtifacts(input: {
 }
 
 export function getTaskArtifactPreviewLink(
-  file: TaskArtifact,
-  signal: AbortSignal
+  file: Pick<TaskArtifact, "conversation_id" | "id">,
+  signal: AbortSignal,
+  options?: {
+    executionTarget: "cloud"
+    loginSessionBoundary: LoginSessionBoundary
+  }
 ) {
   return apiRequest(
     `/conversations/${file.conversation_id}/files/${file.id}/preview`,
@@ -96,6 +101,10 @@ export function getTaskArtifactPreviewLink(
       method: "POST",
       schema: artifactPreviewLinkSchema,
       signal,
+      ...(options && {
+        query: { execution_target: options.executionTarget },
+        loginSessionBoundary: options.loginSessionBoundary,
+      }),
     }
   )
 }

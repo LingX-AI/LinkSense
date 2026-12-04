@@ -6,6 +6,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/LingX-AI/linksense/apps/desktop/locales"
 	"github.com/egoist/mygo"
@@ -14,7 +15,7 @@ import (
 
 const closeToTrayPreference = "desktop.closeToTray"
 
-// trayIcon is the shared LinkSense app mark rasterized for the menu bar.
+// trayIcon is the monochrome LinkSense L rendered as a menu-bar template.
 //
 //go:embed tray.png
 var trayIcon []byte
@@ -107,7 +108,7 @@ func (d *Desktop) installShell(dataRoot string) {
 	mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) { shortcut.quitBinding() })
 	mygo.App.OnQuitCanceled(shortcut.restore)
 	tray, err := mygo.NewTray(mygo.TrayOptions{
-		ID: "linksense-main", Icon: trayIcon, ToolTip: "LinkSense",
+		ID: "linksense-main", Icon: trayIcon, IconIsTemplate: true, ToolTip: "LinkSense",
 	})
 	if err != nil {
 		d.closeToTray = false
@@ -173,25 +174,26 @@ func (d *Desktop) shellMenus(tx locales.Messages) (*mygo.Menu, *mygo.Menu) {
 			}
 		}()
 	}
-	app := mygo.NewMenu([]*mygo.MenuItem{
-		{Role: mygo.RoleAppMenu, Submenu: []*mygo.MenuItem{
-			{Role: mygo.RoleAbout},
-			{ID: "desktop-updates", Label: tx.DesktopUpdates(), Click: openSettings},
-			{ID: "export-diagnostics", Label: tx.ExportDiagnostics(), Click: exportDiagnostics},
-			{ID: "view-crash-reports", Label: tx.ViewCrashReports(), Click: viewCrashReports},
-			mygo.Separator(),
-			{ID: "settings", Label: tx.Preferences(), Accelerator: "Cmd+,", Click: openSettings},
-			{ID: "pause-computer", Label: tx.PauseComputerControl(), Accelerator: computerEmergencyPauseAccelerator, Click: pauseComputer},
-			{ID: "stop-computer", Label: tx.StopComputerControl(), Accelerator: computerEmergencyStopAccelerator, Click: stopComputer},
-			mygo.Separator(),
-			{Role: mygo.RoleServices},
-			mygo.Separator(),
-			{Role: mygo.RoleHide},
-			{Role: mygo.RoleHideOthers},
-			{Role: mygo.RoleUnhide},
-			mygo.Separator(),
-			{Role: mygo.RoleQuit},
-		}},
+	appMenu := &mygo.MenuItem{Role: mygo.RoleAppMenu, Submenu: []*mygo.MenuItem{
+		{Role: mygo.RoleAbout},
+		{ID: "desktop-updates", Label: tx.DesktopUpdates(), Click: openSettings},
+		{ID: "export-diagnostics", Label: tx.ExportDiagnostics(), Click: exportDiagnostics},
+		{ID: "view-crash-reports", Label: tx.ViewCrashReports(), Click: viewCrashReports},
+		mygo.Separator(),
+		{ID: "settings", Label: tx.Preferences(), Accelerator: "Cmd+,", Click: openSettings},
+		{ID: "pause-computer", Label: tx.PauseComputerControl(), Accelerator: computerEmergencyPauseAccelerator, Click: pauseComputer},
+		{ID: "stop-computer", Label: tx.StopComputerControl(), Accelerator: computerEmergencyStopAccelerator, Click: stopComputer},
+		mygo.Separator(),
+		{Role: mygo.RoleServices},
+		mygo.Separator(),
+		{Role: mygo.RoleHide},
+		{Role: mygo.RoleHideOthers},
+		{Role: mygo.RoleUnhide},
+		mygo.Separator(),
+		{Role: mygo.RoleQuit},
+	}}
+	appItems := []*mygo.MenuItem{
+		appMenu,
 		{Role: mygo.RoleFileMenu, Submenu: []*mygo.MenuItem{
 			{ID: "new-task", Label: tx.NewTask(), Accelerator: "Cmd+N", Click: newTask},
 			mygo.Separator(),
@@ -213,13 +215,11 @@ func (d *Desktop) shellMenus(tx locales.Messages) (*mygo.Menu, *mygo.Menu) {
 			{Role: mygo.RoleToggleFullScreen},
 		}},
 		{Role: mygo.RoleWindowMenu},
-	})
-	tray := mygo.NewMenu([]*mygo.MenuItem{
+	}
+	trayItems := []*mygo.MenuItem{
 		{ID: "show-window", Label: tx.ShowWindow(), Click: show},
 		{ID: "new-task", Label: tx.NewTask(), Click: newTask},
 		{ID: "settings", Label: tx.Preferences(), Click: openSettings},
-		{ID: "pause-computer", Label: tx.PauseComputerControl(), Click: pauseComputer},
-		{ID: "stop-computer", Label: tx.StopComputerControl(), Click: stopComputer},
 		{ID: "close-to-tray", Label: tx.CloseToTray(), Type: mygo.MenuItemCheckbox, Checked: d.closeToTray,
 			Click: func(item *mygo.MenuItem, _ *mygo.Window) {
 				enabled := item.IsChecked()
@@ -232,6 +232,10 @@ func (d *Desktop) shellMenus(tx locales.Messages) (*mygo.Menu, *mygo.Menu) {
 			}},
 		mygo.Separator(),
 		{Role: mygo.RoleQuit, Label: tx.Quit()},
-	})
-	return app, tray
+	}
+	if d.desktopWorkbench {
+		isPause := func(item *mygo.MenuItem) bool { return item.ID == "pause-computer" }
+		appMenu.Submenu = slices.DeleteFunc(appMenu.Submenu, isPause)
+	}
+	return mygo.NewMenu(appItems), mygo.NewMenu(trayItems)
 }

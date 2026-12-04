@@ -4,6 +4,7 @@ import { useNavigate } from "react-router-dom"
 
 import {
   isMacDesktopHost,
+  supportsDesktopWorkbench,
   supportsMacDesktopSignOut,
 } from "@/adapters/desktop/desktop-adapter"
 import { readDesktopDeviceStatus } from "@/adapters/desktop/desktop-device-adapter"
@@ -65,7 +66,7 @@ export function useSignOutConfirmation() {
     if (signOutPendingRef.current) return
     const confirmation = { loginSessionBoundary: getLoginSessionBoundary() }
     setSignOutConfirmation(confirmation)
-    if (!macSignOutSupported || !user) return
+    if (!macSignOutSupported || supportsDesktopWorkbench() || !user) return
     void readPairedMacId().then(
       (deviceId) => {
         if (

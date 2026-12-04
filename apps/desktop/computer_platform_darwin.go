@@ -9,6 +9,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -49,6 +50,9 @@ func desktopComputerRuntimeRoot() (string, error) {
 // where the same signed runtime this shell would build is present. It reads no
 // TCC state, runs no CLI and never prompts.
 func desktopComputerShortcutEligible(desktop *Desktop) bool {
+	if desktop != nil && desktop.desktopWorkbench {
+		return desktop.dataRoot != ""
+	}
 	return desktopComputerDriverEligible(desktop)
 }
 
@@ -111,7 +115,8 @@ func ensureComputerStateRoot(desktop *Desktop) (string, error) {
 }
 
 type darwinComputerPlatform struct {
-	desktop *Desktop
+	desktop           *Desktop
+	requirePermission bool
 }
 
 func (platform darwinComputerPlatform) driverEligible() bool {
@@ -138,6 +143,15 @@ func (platform darwinComputerPlatform) pickTarget(ctx context.Context, desktop *
 		return computerSelectedTarget{}, errComputerPickerUnavailable
 	}
 	defer driver.Close()
+	if platform.requirePermission {
+		if err := driver.requireAccessibility(ctx); err != nil {
+			var driverErr *computerDriverError
+			if errors.As(err, &driverErr) && driverErr.Code == computerErrorAccessDenied {
+				return computerSelectedTarget{}, errLocalComputerPermission
+			}
+			return computerSelectedTarget{}, errComputerPickerUnavailable
+		}
+	}
 	inventory, err := driver.Inventory(ctx)
 	if err != nil {
 		return computerSelectedTarget{}, errComputerPickerUnavailable
@@ -165,6 +179,12 @@ func (platform darwinComputerPlatform) pickTarget(ctx context.Context, desktop *
 	}
 	if err := target.validate(); err != nil {
 		return computerSelectedTarget{}, errComputerPickerUnavailable
+	}
+	for _, option := range options {
+		if option.Target == target {
+			target.Label = option.Label
+			break
+		}
 	}
 	return target, nil
 }

@@ -32,21 +32,18 @@ func (s *fileCredentialStore) load() error {
 	if s.loaded {
 		return nil
 	}
-	s.loaded = true
-	s.values = map[string][]byte{}
 	data, err := os.ReadFile(s.path)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return errors.New("DESKTOP_CREDENTIAL_STORE_UNAVAILABLE")
 	}
-	if json.Unmarshal(data, &s.values) != nil {
+	var values map[string][]byte
+	if err == nil && json.Unmarshal(data, &values) != nil {
 		return errors.New("DESKTOP_CREDENTIAL_STORE_UNAVAILABLE")
 	}
-	if s.values == nil {
-		s.values = map[string][]byte{}
+	if values == nil {
+		values = map[string][]byte{}
 	}
+	s.values, s.loaded = values, true
 	return nil
 }
 
@@ -85,8 +82,17 @@ func (s *fileCredentialStore) Set(key string, value []byte) error {
 	if err := s.load(); err != nil {
 		return err
 	}
+	previous, existed := s.values[key]
 	s.values[key] = append([]byte(nil), value...)
-	return s.persist()
+	if err := s.persist(); err != nil {
+		if existed {
+			s.values[key] = previous
+		} else {
+			delete(s.values, key)
+		}
+		return err
+	}
+	return nil
 }
 
 func (s *fileCredentialStore) Delete(key string) error {
@@ -95,6 +101,14 @@ func (s *fileCredentialStore) Delete(key string) error {
 	if err := s.load(); err != nil {
 		return err
 	}
+	previous, exists := s.values[key]
+	if !exists {
+		return nil
+	}
 	delete(s.values, key)
-	return s.persist()
+	if err := s.persist(); err != nil {
+		s.values[key] = previous
+		return err
+	}
+	return nil
 }

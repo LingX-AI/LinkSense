@@ -11,6 +11,8 @@ export type AuthContextValue = {
   // Optional only for state-only context fixtures; AuthProvider always supplies
   // the bounded retry routine used by the restore-error screen.
   retryRestore?: () => void
+  canRestoreLocalHistory?: boolean
+  desktopOfflineSuppressed?: boolean
   signOut: (options?: MacSignOutOptions) => Promise<void>
 }
 

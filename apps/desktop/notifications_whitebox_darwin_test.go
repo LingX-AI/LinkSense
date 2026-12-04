@@ -247,7 +247,7 @@ func nativePersonalizationDraft(t *testing.T, page *mygo.Page, value string) {
 	whiteboxWait(t, page, `document.querySelector("#custom-instructions")?.disabled === false`)
 	if _, err := page.Eval(fmt.Sprintf(`(() => {
 		const field = document.querySelector("#custom-instructions");
-		Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(field, %q);
+		Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), "value").set.call(field, %q);
 		field.dispatchEvent(new Event("input", { bubbles: true }));
 	})()`, value)); err != nil {
 		t.Fatal(err)

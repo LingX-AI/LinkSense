@@ -12,6 +12,7 @@ import {
   HeartPulseIcon,
   MessageSquareTextIcon,
   MessagesSquareIcon,
+  MonitorIcon,
   PanelLeftIcon,
   PlugIcon,
   RefreshCwIcon,
@@ -29,7 +30,14 @@ import {
 import { useTranslation } from "react-i18next"
 import { NavLink, Outlet, useLocation } from "react-router-dom"
 
-import { isMacDesktopHost } from "@/adapters/desktop/desktop-adapter"
+import {
+  isMacDesktopHost,
+  supportsDesktopWorkbench,
+} from "@/adapters/desktop/desktop-adapter"
+import {
+  desktopLocalPath,
+  desktopSettingsPath,
+} from "@/features/desktop-workbench/paths"
 import { useAuth } from "@/app/auth-state"
 import { useProductName } from "@/app/product-branding"
 import { PoweredByLinkSense } from "@/components/brand/powered-by-linksense"
@@ -58,6 +66,13 @@ type SettingsNavigationItem = {
   labelKey: string
   descriptionKey: string
   icon: LucideIcon | DesignIconName
+}
+
+const desktopSettingsItem: SettingsNavigationItem = {
+  to: desktopSettingsPath,
+  labelKey: "desktopWorkbench.settings.title",
+  descriptionKey: "desktopWorkbench.settings.connection",
+  icon: MonitorIcon,
 }
 
 const personalSettingsItems: SettingsNavigationItem[] = [
@@ -257,8 +272,10 @@ export function SettingsShell() {
   const mainRef = useRef<HTMLElement>(null)
   const normalizedSearch = search.trim().toLocaleLowerCase()
   const isActiveAdmin = user?.role === "admin" && user.status === "active"
-  const settingsReturnTo = resolveSettingsReturn(location.state)
-  const appReturnTo = settingsReturnTo ?? "/conversations/new"
+  const workbench = supportsDesktopWorkbench()
+  const settingsReturnTo = resolveSettingsReturn(location.state, workbench)
+  const appReturnTo =
+    settingsReturnTo ?? (workbench ? desktopLocalPath : "/conversations/new")
   const settingsNavigationState: SettingsReturnState | undefined =
     settingsReturnTo ? { settingsReturnTo } : undefined
 
@@ -269,10 +286,15 @@ export function SettingsShell() {
         .includes(normalizedSearch)
     )
   const personalItems = useMemo(
-    () => filterItems(personalSettingsItems),
+    () =>
+      filterItems(
+        workbench
+          ? [desktopSettingsItem, ...personalSettingsItems]
+          : personalSettingsItems
+      ),
     // Translation changes re-render the component through useTranslation.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [normalizedSearch, t]
+    [normalizedSearch, t, workbench]
   )
   const adminItems = useMemo(
     () => filterItems(administratorItems),

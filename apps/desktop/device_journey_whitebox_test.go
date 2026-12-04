@@ -1129,7 +1129,7 @@ func deviceJourneySetPrompt(t *testing.T, page *mygo.Page, text string) {
 	if _, err := page.Eval(`(() => {
 		const field = document.querySelector('textarea[aria-label="Task composer"]');
 		if (!field) throw new Error("task composer missing");
-		Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(field, ` + deviceJourneyJSString(text) + `);
+		Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), "value").set.call(field, ` + deviceJourneyJSString(text) + `);
 		field.dispatchEvent(new Event("input", { bubbles: true }));
 	})()`); err != nil {
 		t.Fatal(err)

@@ -6,10 +6,10 @@ import { bind, event } from "mygo-runtime";
 
 /**
  * ArtifactDownloadSaved identifies a successful save without exposing its
- * path. The page uses the opaque handle only for the explicit Finder action.
+ * path. The opaque handle is present only when Finder can be offered.
  */
 export interface ArtifactDownloadSaved {
-  handle: string;
+  handle?: string;
   name: string;
 }
 
@@ -98,6 +98,12 @@ export interface DesktopApprovalNotificationInput {
   expiresAt: string;
 }
 
+export interface DesktopLocalCodexEvent {
+  ownerId: string;
+  runtimeId: string;
+  event: LocalCodexEvent;
+}
+
 /**
  * DesktopNotificationClick names the account and conversation of a clicked
  * notification. The page checks the account before opening the conversation.
@@ -182,6 +188,111 @@ export interface HostInfo {
   platform: string;
   version: string;
   macSignOut?: boolean;
+  desktopWorkbench?: boolean;
+}
+
+export interface LocalCodexApproval {
+  id: string;
+  kind: string;
+  threadId: string;
+  turnId: string;
+  itemId: string;
+  command?: string;
+  cwd?: string;
+  paths?: string[];
+  target?: string;
+  ref?: string;
+  text?: string;
+}
+
+export interface LocalCodexArtifact {
+  name: string;
+  text: string;
+}
+
+export interface LocalCodexComputerStatus {
+  state: string;
+  turnId?: string;
+  target?: string;
+  expiresAt?: string;
+  error?: string;
+}
+
+export interface LocalCodexEvent {
+  kind: string;
+  threadId?: string;
+  turnId?: string;
+  turn?: LocalCodexTurn;
+  item?: LocalCodexItem;
+  itemId?: string;
+  delta?: string;
+  approval?: LocalCodexApproval;
+  approvalId?: string;
+  computer?: LocalCodexComputerStatus;
+}
+
+export interface LocalCodexItem {
+  id: string;
+  kind: string;
+  text?: string;
+  output?: string;
+  status?: string;
+  cwd?: string;
+  paths?: string[];
+}
+
+export interface LocalCodexOfflineAccount {
+  ownerId: string;
+  expiresAt: string;
+}
+
+export type LocalCodexState = "missing" | "outdated" | "unavailable" | "ready";
+
+/**
+ * LocalCodexStatus describes the installed CLI. The host publishes ready only
+ * after the app-server handshake and history probe have also succeeded.
+ */
+export interface LocalCodexStatus {
+  state: LocalCodexState;
+  version?: string;
+  minimumVersion: string;
+  path?: string;
+  runtimeId?: string;
+}
+
+export interface LocalCodexTask {
+  thread: LocalCodexThread;
+  turn: LocalCodexTurn;
+}
+
+export interface LocalCodexThread {
+  id: string;
+  title: string;
+  cwd: string;
+  updatedAt: number;
+  status: string;
+  model?: string;
+}
+
+export interface LocalCodexThreadPage {
+  threads: LocalCodexThread[];
+  nextCursor?: string;
+}
+
+export interface LocalCodexTurn {
+  id: string;
+  status: string;
+  items: LocalCodexItem[];
+}
+
+export interface LocalCodexTurnPage {
+  turns: LocalCodexTurn[];
+  nextCursor?: string;
+}
+
+export interface LocalCodexWorkspace {
+  id: string;
+  name: string;
 }
 
 export interface LocalFileEntry {
@@ -304,6 +415,8 @@ export const Desktop = {
    */
   checkComputerPermission: bind<[ComputerPermissionKind], ComputerPermissionResult>("Desktop.CheckComputerPermission", (kind: ComputerPermissionKind) => [kind]),
   checkForUpdate: bind<[], DesktopUpdateResult>("Desktop.CheckForUpdate", () => []),
+  checkLocalCodex: bind<[], LocalCodexStatus>("Desktop.CheckLocalCodex", () => []),
+  chooseLocalCodex: bind<[], LocalCodexStatus>("Desktop.ChooseLocalCodex", () => []),
   cleanupWorkspaces: bind<[], WorkspaceCleanupResult>("Desktop.CleanupWorkspaces", () => []),
   clearMacSession: bind<[MacSignOutOptions], void>("Desktop.ClearMacSession", (options: MacSignOutOptions) => [options]),
   clearSession: bind<[], void>("Desktop.ClearSession", () => []),
@@ -318,6 +431,7 @@ export const Desktop = {
    * opens a picker or names another target.
    */
   computerControl: bind<[string, string, string], ComputerControlStatus>("Desktop.ComputerControl", (conversationID: string, turnID: string, action: string) => [conversationID, turnID, action]),
+  continueLocalCodexTask: bind<[string, string, string, string], LocalCodexTurn>("Desktop.ContinueLocalCodexTask", (threadID: string, model: string, effort: string, prompt: string) => [threadID, model, effort, prompt]),
   deviceStatus: bind<[], DeviceConnectionStatus>("Desktop.DeviceStatus", () => []),
   /**
    * EnsureDevice is the post-login enrollment path. It registers this
@@ -341,11 +455,16 @@ export const Desktop = {
   guideComputerPermission: bind<[ComputerPermissionKind], ComputerPermissionResult>("Desktop.GuideComputerPermission", (kind: ComputerPermissionKind) => [kind]),
   info: bind<[], HostInfo>("Desktop.Info", () => []),
   installUpdate: bind<[number], DesktopUpdateResult>("Desktop.InstallUpdate", (revision: number) => [revision]),
+  interruptLocalCodexTurn: bind<[string, string], void>("Desktop.InterruptLocalCodexTurn", (threadID: string, turnID: string) => [threadID, turnID]),
   /**
    * ListFileRoot lists one directory of that folder for the composer's @ menu.
    * It uses the same containment and symlink rules as the cloud file tools.
    */
   listFileRoot: bind<[string, string], LocalFileListing>("Desktop.ListFileRoot", (conversationID: string, relativePath: string) => [conversationID, relativePath]),
+  listLocalCodexApprovals: bind<[string], LocalCodexApproval[]>("Desktop.ListLocalCodexApprovals", (threadID: string) => [threadID]),
+  listLocalCodexThreads: bind<[string], LocalCodexThreadPage>("Desktop.ListLocalCodexThreads", (cursor: string) => [cursor]),
+  localCodexComputerStatus: bind<[string], LocalCodexComputerStatus>("Desktop.LocalCodexComputerStatus", (threadID: string) => [threadID]),
+  localCodexStatus: bind<[], LocalCodexStatus>("Desktop.LocalCodexStatus", () => []),
   /**
    * NotificationsSupported reports whether this build can show notifications,
    * as MyGo reports it for packaged apps.
@@ -367,7 +486,17 @@ export const Desktop = {
    * never chose one is Manual.
    */
   permissionMode: bind<[string], string>("Desktop.PermissionMode", (conversationID: string) => [conversationID]),
+  pickLocalWorkspace: bind<[], LocalCodexWorkspace | null>("Desktop.PickLocalWorkspace", () => []),
+  readLocalCodexArtifact: bind<[string, string], LocalCodexArtifact>("Desktop.ReadLocalCodexArtifact", (threadID: string, path: string) => [threadID, path]),
+  readLocalCodexHistory: bind<[string, string], LocalCodexTurnPage>("Desktop.ReadLocalCodexHistory", (threadID: string, cursor: string) => [threadID, cursor]),
+  readLocalCodexThread: bind<[string], LocalCodexThread>("Desktop.ReadLocalCodexThread", (threadID: string) => [threadID]),
+  respondLocalCodexApproval: bind<[string, string, boolean], void>("Desktop.RespondLocalCodexApproval", (threadID: string, approvalID: string, accept: boolean) => [threadID, approvalID, accept]),
   restartAfterUpdate: bind<[], void>("Desktop.RestartAfterUpdate", () => []),
+  /**
+   * RestoreLocalCodexAccount grants local history access after a bounded native
+   * refresh probe encounters an outage. The caller supplies no account data.
+   */
+  restoreLocalCodexAccount: bind<[], LocalCodexOfflineAccount | null>("Desktop.RestoreLocalCodexAccount", () => []),
   resumeDevice: bind<[string], DeviceConnectionStatus>("Desktop.ResumeDevice", (ownerID: string) => [ownerID]),
   /**
    * RevealArtifactDownload is the explicit user action. It moves the final
@@ -377,7 +506,14 @@ export const Desktop = {
    * Finder.
    */
   revealArtifactDownload: bind<[string], void>("Desktop.RevealArtifactDownload", (handle: string) => [handle]),
+  revealLocalCodexArtifact: bind<[string, string], void>("Desktop.RevealLocalCodexArtifact", (threadID: string, path: string) => [threadID, path]),
   runtimeStatus: bind<[], RuntimeStatus>("Desktop.RuntimeStatus", () => []),
+  /**
+   * SaveCloudWorkbenchArtifact saves an authorized cloud file using the system
+   * Save dialog. Cancellation returns nil. A receipt exposes the chosen basename
+   * and, when available, a single-use Finder handle.
+   */
+  saveCloudWorkbenchArtifact: bind<[string, string, string], ArtifactDownloadSaved | null>("Desktop.SaveCloudWorkbenchArtifact", (conversationID: string, fileID: string, suggestedName: string) => [conversationID, fileID, suggestedName]),
   /**
    * SetFileRootMode changes the access mode of the conversation's current
    * folder, including the default Home grant, without reopening the picker.
@@ -422,6 +558,8 @@ export const Desktop = {
    */
   showUpdateNotification: bind<[number], void>("Desktop.ShowUpdateNotification", (revision: number) => [revision]),
   signIn: bind<[], void>("Desktop.SignIn", () => []),
+  startLocalCodexTask: bind<[string, string, string, string], LocalCodexTask>("Desktop.StartLocalCodexTask", (workspaceID: string, model: string, effort: string, prompt: string) => [workspaceID, model, effort, prompt]),
+  stopLocalCodexComputerUse: bind<[string, string], LocalCodexComputerStatus>("Desktop.StopLocalCodexComputerUse", (threadID: string, turnID: string) => [threadID, turnID]),
   /**
    * WorkspaceNotice derives the account from the authenticated native refresh
    * session, exactly like usage and cleanup. An unreadable, corrupt, legacy, or
@@ -439,6 +577,7 @@ export const events = {
   desktopArtifactSaved: event<ArtifactDownloadSaved>("desktop:artifact-saved"),
   desktopCloudApproval: event<CloudApprovalRequest>("desktop:cloud-approval"),
   desktopCloudApprovalSettled: event<string>("desktop:cloud-approval-settled"),
+  desktopLocalCodex: event<DesktopLocalCodexEvent>("desktop:local-codex"),
   desktopNotificationClick: event<DesktopNotificationClick>("desktop:notification-click"),
   desktopNavigate: event<string>("desktop:navigate"),
   desktopUpdateChanged: event<DesktopUpdateResult>("desktop:update-changed"),

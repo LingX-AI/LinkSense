@@ -56,11 +56,11 @@ func (msgs Messages) BuildConfigurationInvalid() string {
 	return Catalog.Format(msgs.locale, "buildConfigurationInvalid", nil)
 }
 
-// CloseToTray says "关闭窗口后在菜单栏继续运行"
+// CloseToTray says "关闭后保留在菜单栏"
 // in the language the app shows.
 func CloseToTray() string { return In(i18n.Locale()).CloseToTray() }
 
-// CloseToTray says "关闭窗口后在菜单栏继续运行"
+// CloseToTray says "关闭后保留在菜单栏"
 // in the language of msgs.
 func (msgs Messages) CloseToTray() string {
 	return Catalog.Format(msgs.locale, "closeToTray", nil)

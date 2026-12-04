@@ -1,7 +1,7 @@
 {
   "buildConfigurationTitle": "Unable to start LinkSense",
   "buildConfigurationInvalid": "This application package has no valid server address. Contact your administrator for a correctly configured installer.",
-  "closeToTray": "Keep Running in the Menu Bar When the Window Closes",
+  "closeToTray": "Keep in Menu Bar",
   "computerPickerTitle": "Choose a Window to Control",
   "computerPickerHint": "LinkSense controls the window you select. It may send that window's accessibility labels to the model.",
   "computerPickerEmpty": "No controllable windows were found. Open the app you want to use, then try again.",

@@ -60,6 +60,35 @@ function interpolationTokens(value: string): string[] {
 }
 
 describe("i18n resources", () => {
+  it.each(supportedLanguages)(
+    "includes the workbench keys and interpolation in %s",
+    (locale) => {
+      const base = i18n.getResource("zh-CN", "translation", "desktopWorkbench")
+      const resource = i18n.getResource(
+        locale,
+        "translation",
+        "desktopWorkbench"
+      )
+      expect(leafKeys(resource).sort()).toEqual(leafKeys(base).sort())
+      for (const [key, source] of leafEntries(base)) {
+        const translation = stringAt(resource, key)
+        expect(translation, key).toBeTruthy()
+        expect(interpolationTokens(translation ?? ""), key).toEqual(
+          interpolationTokens(source)
+        )
+      }
+      expect(
+        i18n.t("desktopWorkbench.previewFile", {
+          lng: locale,
+          name: "fixture.txt",
+        })
+      ).toContain("fixture.txt")
+      const fallback = i18n.cloneInstance({ lng: "de-DE" })
+      expect(fallback.t("desktopWorkbench.localInferenceNotice")).toBe(
+        base.localInferenceNotice
+      )
+    }
+  )
   it.each([
     ["zh-CN", "包括大小写"],
     ["en-US", "case-sensitive"],

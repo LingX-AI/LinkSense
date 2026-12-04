@@ -14,14 +14,19 @@ import (
 	"github.com/egoist/mygo"
 )
 
-const desktopBridgeVersion = 1
+const (
+	desktopBridgeVersion       = 1
+	desktopMinimumWindowWidth  = 720
+	desktopMinimumWindowHeight = 540
+)
 
 type HostInfo struct {
-	BridgeVersion int    `json:"bridgeVersion"`
-	ServerURL     string `json:"serverUrl"`
-	Platform      string `json:"platform"`
-	Version       string `json:"version"`
-	MacSignOut    bool   `json:"macSignOut,omitzero"`
+	BridgeVersion    int    `json:"bridgeVersion"`
+	ServerURL        string `json:"serverUrl"`
+	Platform         string `json:"platform"`
+	Version          string `json:"version"`
+	MacSignOut       bool   `json:"macSignOut,omitzero"`
+	DesktopWorkbench bool   `json:"desktopWorkbench,omitzero"`
 }
 
 // MacSignOutOptions preserves the pairing unless the UI confirmed a revoke.
@@ -36,18 +41,23 @@ type RevokedMacDevice struct {
 
 // Desktop exposes only the capabilities used by the shared application UI.
 type Desktop struct {
-	mu            sync.RWMutex
-	deviceSetup   sync.Mutex
-	server        *url.URL
-	workspaceRoot string
-	window        *mygo.Window
-	session       *sessionTransport
-	account       workspaceAccount
-	device        *deviceConnection
-	login         *browserLoginAttempt
-	openBrowser   func(string) error
-	localRuntime  *runtimeSupervisor
-	updates       *desktopUpdates
+	mu                        sync.RWMutex
+	deviceSetup               sync.Mutex
+	server                    *url.URL
+	workspaceRoot             string
+	window                    *mygo.Window
+	session                   *sessionTransport
+	account                   workspaceAccount
+	cloudArtifactSaveDialog   func(mygo.SaveDialogOptions) (string, error)
+	localCodexWorkspaceDialog func(mygo.OpenDialogOptions) ([]string, error)
+	cloudArtifactSaveBusy     atomic.Bool
+	device                    *deviceConnection
+	login                     *browserLoginAttempt
+	openBrowser               func(string) error
+	localRuntime              *runtimeSupervisor
+	localCodex                desktopLocalCodex
+	desktopWorkbench          bool
+	updates                   *desktopUpdates
 	// localToolsRevoked persists the server's revocation in process memory so
 	// status reads keep reporting it after the one registration reply. Only an
 	// explicit local-tools re-enable attempts a revive.
@@ -108,6 +118,7 @@ func (d *Desktop) configure(server *url.URL, store credentialStore, dataRoot str
 	client := newDesktopHTTPClient(server, store)
 	d.session = client.Transport.(*sessionTransport)
 	d.session.account = &d.account
+	d.session.offlineEnabled = runtime.GOOS == "darwin" && d.desktopWorkbench
 	d.session.signedOutPath = filepath.Join(dataRoot, "sessions", serverCredentialKey(server, "refresh")+".signed-out")
 	// Any invalidation (sign-out, account switch, expiry, 401/403) releases a
 	// pending workspace relay so its result cannot cross into another account.
@@ -117,6 +128,7 @@ func (d *Desktop) configure(server *url.URL, store credentialStore, dataRoot str
 	// newer generation may have replaced the connection after the account lock
 	// was dropped, so clearInvalidatedDevice re-checks the current lease.
 	d.account.setOnClear(func() {
+		d.cancelInvalidLocalCodex()
 		// Revocation is an account-scoped server fact; a later sign-in must
 		// re-check it instead of inheriting the previous account's status.
 		d.localToolsRevoked.Store(false)
@@ -146,6 +158,7 @@ func (d *Desktop) configure(server *url.URL, store credentialStore, dataRoot str
 // session end, which may skip main's defers) and main defers it as well.
 func (d *Desktop) shutdown() {
 	d.shutdownOnce.Do(func() {
+		d.stopLocalCodex()
 		if d.updates != nil {
 			d.updates.shutdown()
 		}
@@ -240,11 +253,12 @@ func (d *Desktop) Info(ctx context.Context) (HostInfo, error) {
 		version = "development"
 	}
 	return HostInfo{
-		BridgeVersion: desktopBridgeVersion,
-		ServerURL:     d.server.String(),
-		Platform:      runtime.GOOS,
-		Version:       version,
-		MacSignOut:    runtime.GOOS == "darwin",
+		BridgeVersion:    desktopBridgeVersion,
+		ServerURL:        d.server.String(),
+		Platform:         runtime.GOOS,
+		Version:          version,
+		MacSignOut:       runtime.GOOS == "darwin",
+		DesktopWorkbench: d.desktopWorkbench,
 	}, nil
 }
 
@@ -332,7 +346,8 @@ func (d *Desktop) openMainWindowInSession(session *mygo.Session) {
 	}
 	options := mygo.WindowOptions{
 		Title: "LinkSense", URL: "/",
-		Width: 1200, Height: 800, MinWidth: 720, MinHeight: 540,
+		Width: 1200, Height: 800,
+		MinWidth: desktopMinimumWindowWidth, MinHeight: desktopMinimumWindowHeight,
 		StateKey: "desktop-main",
 		Page:     pageOptions,
 	}

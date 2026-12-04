@@ -5,7 +5,21 @@ import {
 import { lazy, Suspense } from "react"
 import { SocialCallbackPage } from "@/features/social-auth/social-callback-page"
 import { useTranslation } from "react-i18next"
-import { Navigate, Route, Routes, useSearchParams } from "react-router-dom"
+import {
+  Navigate,
+  Route,
+  Routes,
+  useParams,
+  useSearchParams,
+} from "react-router-dom"
+
+import { supportsDesktopWorkbench } from "@/adapters/desktop/desktop-adapter"
+import {
+  desktopCloudPath,
+  desktopLocalPath,
+  desktopSettingsPath,
+  desktopWorkbenchPath,
+} from "@/features/desktop-workbench/paths"
 
 import {
   AdminRoute,
@@ -125,6 +139,12 @@ const AdminFeedbackPage = lazy(() =>
   }))
 )
 const ConversationPage = lazy(loadConversationWorkspace)
+const DesktopWorkbench = lazy(
+  () => import("@/features/desktop-workbench/workbench")
+)
+const DesktopSettings = lazy(
+  () => import("@/features/desktop-workbench/desktop-settings")
+)
 const SharedConversationPage = lazy(() =>
   import("@/pages/shared-conversation-page").then((module) => ({
     default: module.SharedConversationPage,
@@ -259,7 +279,18 @@ function ResourceLibraryRoute() {
   )
 }
 
+function DesktopCloudRedirect() {
+  const { conversationId } = useParams()
+  return (
+    <Navigate
+      to={`${desktopCloudPath}/${encodeURIComponent(conversationId ?? "")}`}
+      replace
+    />
+  )
+}
+
 export function App() {
+  const desktopWorkbench = supportsDesktopWorkbench()
   return (
     <Suspense fallback={<LoadingState fullScreen />}>
       <Routes>
@@ -291,6 +322,51 @@ export function App() {
           <Route path="/share/:shareId" element={<SharedConversationPage />} />
 
           <Route element={<ProtectedRoute />}>
+            {desktopWorkbench && (
+              <>
+                <Route
+                  index
+                  element={<Navigate to={desktopLocalPath} replace />}
+                />
+                <Route
+                  path={desktopWorkbenchPath}
+                  element={<Navigate to={desktopLocalPath} replace />}
+                />
+                <Route
+                  path={`${desktopWorkbenchPath}/:pane/:selection?`}
+                  element={<DesktopWorkbench />}
+                />
+                <Route
+                  path="/conversations"
+                  element={<Navigate to={desktopLocalPath} replace />}
+                />
+                <Route
+                  path="/conversations/new"
+                  element={<Navigate to={desktopLocalPath} replace />}
+                />
+                <Route
+                  path="/conversations/:conversationId"
+                  element={<DesktopCloudRedirect />}
+                />
+                <Route
+                  path="/applications/:applicationId/run/:conversationId"
+                  element={<DesktopCloudRedirect />}
+                />
+                <Route
+                  path="/archived"
+                  element={
+                    <Navigate
+                      to={`${desktopCloudPath}?archived=true`}
+                      replace
+                    />
+                  }
+                />
+                <Route
+                  path="*"
+                  element={<Navigate to={desktopLocalPath} replace />}
+                />
+              </>
+            )}
             <Route
               path="/credentials"
               element={<Navigate to="/settings/credentials" replace />}
@@ -300,6 +376,12 @@ export function App() {
               element={<Navigate to="/settings/mcp" replace />}
             />
             <Route element={<SettingsShell />}>
+              {desktopWorkbench && (
+                <Route
+                  path={desktopSettingsPath}
+                  element={<DesktopSettings />}
+                />
+              )}
               <Route
                 path="/settings"
                 element={<Navigate to="/settings/general" replace />}
@@ -337,10 +419,12 @@ export function App() {
               <Route path="/settings/feedback" element={<MyFeedbackPage />} />
               <Route path="/settings/mcp" element={<McpManagementPage />} />
               <Route path="/settings/weixin" element={<WeixinChannelPage />} />
-              <Route
-                path="/archived"
-                element={<ArchivedConversationListPage />}
-              />
+              {!desktopWorkbench && (
+                <Route
+                  path="/archived"
+                  element={<ArchivedConversationListPage />}
+                />
+              )}
               <Route
                 path="/settings/*"
                 element={<Navigate to="/settings/general" replace />}
@@ -404,90 +488,92 @@ export function App() {
                 />
               </Route>
             </Route>
-            <Route element={<AppShell />}>
-              <Route
-                index
-                element={<Navigate to="/conversations/new" replace />}
-              />
-              <Route
-                path="/conversations/new"
-                element={
-                  <Suspense fallback={<LoadingState fill />}>
-                    <ConversationPage />
-                  </Suspense>
-                }
-              />
-              <Route path="/automations" element={<AutomationPage />} />
-              <Route
-                path="/conversations/:conversationId"
-                element={
-                  <Suspense fallback={<LoadingState fill />}>
-                    <ConversationPage />
-                  </Suspense>
-                }
-              />
-              <Route
-                path="/conversations"
-                element={<Navigate to="/conversations/new" replace />}
-              />
-              <Route
-                path="/capabilities"
-                element={<CapabilityManagementPage />}
-              />
-              <Route
-                path="/capabilities/applications/new"
-                element={<ApplicationCreatePage />}
-              />
-              <Route
-                path="/capabilities/applications/:applicationId/external-access"
-                element={<ApplicationExternalAccessPage />}
-              />
-              <Route
-                path="/capabilities/applications/:applicationId/public-knowledge"
-                element={<PublicKnowledgeManagementPage />}
-              />
-              <Route
-                path="/capabilities/applications/:applicationId/public-knowledge/usage"
-                element={<PublicKnowledgeUsagePage />}
-              />
-              <Route
-                path="/capabilities/applications/:applicationId/public-knowledge/embed"
-                element={<PublicKnowledgeEmbedPage />}
-              />
-              <Route
-                path="/capabilities/applications/:applicationId/usage"
-                element={<ApplicationUsagePage />}
-              />
-              <Route
-                path="/applications/open/:openingId"
-                element={<ApplicationOpeningPage />}
-              />
-              <Route
-                path="/applications/:applicationId/run/:conversationId"
-                element={
-                  <Suspense fallback={<LoadingState fill />}>
-                    <InteractiveApplicationPage />
-                  </Suspense>
-                }
-              />
-              <Route
-                path="/knowledge-bases"
-                element={<ResourceLibraryRoute />}
-              />
-              <Route
-                path="/knowledge-bases/:knowledgeBaseId"
-                element={<KnowledgeBaseDetailPage />}
-              />
-              <Route
-                path="/knowledge-bases/:knowledgeBaseId/documents/:documentId/preview"
-                element={<KnowledgeDocumentPreviewPage />}
-              />
-              <Route
-                path="/knowledge-citations/:citationId"
-                element={<KnowledgeCitationPage />}
-              />
-              <Route path="*" element={<NotFoundPage />} />
-            </Route>
+            {!desktopWorkbench && (
+              <Route element={<AppShell />}>
+                <Route
+                  index
+                  element={<Navigate to="/conversations/new" replace />}
+                />
+                <Route
+                  path="/conversations/new"
+                  element={
+                    <Suspense fallback={<LoadingState fill />}>
+                      <ConversationPage />
+                    </Suspense>
+                  }
+                />
+                <Route path="/automations" element={<AutomationPage />} />
+                <Route
+                  path="/conversations/:conversationId"
+                  element={
+                    <Suspense fallback={<LoadingState fill />}>
+                      <ConversationPage />
+                    </Suspense>
+                  }
+                />
+                <Route
+                  path="/conversations"
+                  element={<Navigate to="/conversations/new" replace />}
+                />
+                <Route
+                  path="/capabilities"
+                  element={<CapabilityManagementPage />}
+                />
+                <Route
+                  path="/capabilities/applications/new"
+                  element={<ApplicationCreatePage />}
+                />
+                <Route
+                  path="/capabilities/applications/:applicationId/external-access"
+                  element={<ApplicationExternalAccessPage />}
+                />
+                <Route
+                  path="/capabilities/applications/:applicationId/public-knowledge"
+                  element={<PublicKnowledgeManagementPage />}
+                />
+                <Route
+                  path="/capabilities/applications/:applicationId/public-knowledge/usage"
+                  element={<PublicKnowledgeUsagePage />}
+                />
+                <Route
+                  path="/capabilities/applications/:applicationId/public-knowledge/embed"
+                  element={<PublicKnowledgeEmbedPage />}
+                />
+                <Route
+                  path="/capabilities/applications/:applicationId/usage"
+                  element={<ApplicationUsagePage />}
+                />
+                <Route
+                  path="/applications/open/:openingId"
+                  element={<ApplicationOpeningPage />}
+                />
+                <Route
+                  path="/applications/:applicationId/run/:conversationId"
+                  element={
+                    <Suspense fallback={<LoadingState fill />}>
+                      <InteractiveApplicationPage />
+                    </Suspense>
+                  }
+                />
+                <Route
+                  path="/knowledge-bases"
+                  element={<ResourceLibraryRoute />}
+                />
+                <Route
+                  path="/knowledge-bases/:knowledgeBaseId"
+                  element={<KnowledgeBaseDetailPage />}
+                />
+                <Route
+                  path="/knowledge-bases/:knowledgeBaseId/documents/:documentId/preview"
+                  element={<KnowledgeDocumentPreviewPage />}
+                />
+                <Route
+                  path="/knowledge-citations/:citationId"
+                  element={<KnowledgeCitationPage />}
+                />
+                <Route path="*" element={<NotFoundPage />} />
+              </Route>
+            )}
           </Route>
         </Route>
       </Routes>

@@ -21,6 +21,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"regexp"
@@ -70,7 +71,7 @@ const (
 var (
 	errM1BComputerInvalid = errors.New("COMPUTER_INVALID")
 
-	// v1.3.1 validates a ref as @<snapshot_id>:e<digits>, where the snapshot id
+	// v1.4.0 validates a ref as @<snapshot_id>:e<digits>, where the snapshot id
 	// is 3-64 ASCII letters, digits, '-' or '_'. This definition is shared by
 	// the host parser and the Darwin driver/executor so every layer accepts the
 	// exact same qualified AX ref on every platform build.
@@ -1522,6 +1523,27 @@ func m1bComputerStringOK(value string, min, max int) bool {
 		}
 	}
 	return units >= min && units <= max
+}
+
+func validObservationID(value string) bool {
+	if len(value) != 32 {
+		return false
+	}
+	_, err := hex.DecodeString(value)
+	return err == nil
+}
+
+func validActionText(value string) bool {
+	if value == "" || len(value) > m1bComputerMaxTextBytes || !utf8.ValidString(value) {
+		return false
+	}
+	for _, char := range value {
+		if char == 0 || (char < 0x20 && char != '\n' && char != '\r' && char != '\t') ||
+			(char >= 0x7f && char <= 0x9f) {
+			return false
+		}
+	}
+	return true
 }
 
 func m1bDecodeStrict(data []byte, target any) error {

@@ -1,7 +1,7 @@
 {
   "buildConfigurationTitle": "No se puede iniciar LinkSense",
   "buildConfigurationInvalid": "Este paquete no tiene una dirección de servidor válida. Contacta con el administrador para obtener un instalador configurado correctamente.",
-  "closeToTray": "Seguir en la barra de menús al cerrar la ventana",
+  "closeToTray": "Mantener en la barra de menús",
   "computerPickerTitle": "Elige una ventana para controlar",
   "computerPickerHint": "LinkSense controla la ventana que eliges. Puede enviar al modelo las etiquetas de accesibilidad de esa ventana.",
   "computerPickerEmpty": "No se encontraron ventanas que se puedan controlar. Abre la aplicación que quieres usar y vuelve a intentarlo.",

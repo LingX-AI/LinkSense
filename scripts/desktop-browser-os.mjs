@@ -1,9 +1,7 @@
-import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
-import { execFile } from "node:child_process";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { promisify } from "node:util";
 import { run } from "./desktop.mjs";
 
 // Target a running test bundle explicitly without registering a default URL handler.
@@ -29,31 +27,20 @@ RunLoop.main.run()
 `;
 
 const root = path.resolve(import.meta.dirname, "..");
-const execFileAsync = promisify(execFile);
 
 async function main() {
   if (process.platform !== "darwin") throw new Error("The system-browser whitebox requires macOS");
   const fixture = await mkdtemp(path.join(tmpdir(), "linksense-browser-os-"));
   const identifier = `org.linksense.desktop.browser-whitebox.${randomUUID()}`;
-  const service = `${identifier}.credentials`;
   const helper = path.join(fixture, "dispatch");
-  const keychain = async operation => {
-    try {
-      await execFileAsync("/usr/bin/security", [
-        operation === "cleanup" ? "delete-generic-password" : "find-generic-password", "-s", service,
-      ], { timeout: 5_000, killSignal: "SIGKILL" });
-    } catch (error) {
-      if (error.code === 44 && operation !== "present") return;
-      throw error;
-    }
-    if (operation === "absent") throw new Error(`Isolated Keychain credential remains: ${service}`);
-  };
+  const dataRoot = path.join(fixture, "workbench-data");
   try {
     const bundle = path.join(fixture, "LinkSense Browser Whitebox.app");
     const contents = path.join(bundle, "Contents");
     const executable = path.join(contents, "MacOS", "LinkSenseBrowserWhitebox");
     const swift = path.join(fixture, "dispatch.swift");
     await mkdir(path.dirname(executable), { recursive: true });
+    await mkdir(dataRoot, { mode: 0o700 });
     await writeFile(path.join(contents, "Info.plist"), `<?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict>
 <key>CFBundleIdentifier</key><string>${identifier}</string>
@@ -72,7 +59,6 @@ async function main() {
     await run("codesign", ["--sign", "-", bundle]);
     const env = {
       LINKSENSE_DESKTOP_BROWSER_OS_DRIVER: helper,
-      LINKSENSE_DESKTOP_BROWSER_KEYCHAIN_SERVICE: service,
       LINKSENSE_DESKTOP_BROWSER_RESTORE_ORIGIN: "",
       LINKSENSE_DESKTOP_WEB_DIST: path.join(root, "apps/web/dist"),
       TMPDIR: fixture,
@@ -86,18 +72,16 @@ async function main() {
       crashed = true;
     }
     if (!crashed) throw new Error("The credential cleanup fixture did not exit at its crash point");
-    await keychain("present");
-    await keychain("cleanup");
-    await keychain("absent");
-    console.log("Verified isolated Keychain cleanup after forced child exit");
-    await run(executable, args, { env: { ...env, LINKSENSE_DESKTOP_BROWSER_FORCE_EXIT_AFTER_STORE: "" } });
-    await keychain("absent");
-  } finally {
-    try {
-      await keychain("cleanup");
-    } finally {
-      await rm(fixture, { recursive: true, force: true });
+    const stranded = await lstat(path.join(dataRoot, "credentials.json"));
+    if (!stranded.isFile() || (stranded.mode & 0o777) !== 0o600) {
+      throw new Error("The interrupted fixture did not create a private credential file");
     }
+    await rm(dataRoot, { recursive: true });
+    await mkdir(dataRoot, { mode: 0o700 });
+    console.log("Replaced the isolated data directory after forced child exit");
+    await run(executable, args, { env: { ...env, LINKSENSE_DESKTOP_BROWSER_FORCE_EXIT_AFTER_STORE: "" } });
+  } finally {
+    await rm(fixture, { recursive: true, force: true });
   }
 }
 

@@ -1,4 +1,5 @@
 import { workspaceUiDemoMessages } from "@/features/ui-demo/messages"
+import { desktopWorkbenchMessages } from "@/features/desktop-workbench/messages"
 import { desktopLoginMessages } from "@/features/desktop-login/messages"
 import { desktopUpdateMessages } from "@/features/desktop-update/messages"
 import { desktopDevicesMessages } from "@/features/desktop-devices/messages"
@@ -102,6 +103,7 @@ void i18n.use(initReactI18next).init({
         sensitiveData: sensitiveDataMessages["zh-CN"],
         ...zhCN,
         desktopLogin: desktopLoginMessages["zh-CN"],
+        desktopWorkbench: desktopWorkbenchMessages["zh-CN"],
         desktopUpdate: desktopUpdateMessages["zh-CN"],
         desktopDevices: desktopDevicesMessages["zh-CN"],
         desktopExecution: desktopExecutionMessages["zh-CN"],
@@ -132,6 +134,7 @@ void i18n.use(initReactI18next).init({
         sensitiveData: sensitiveDataMessages["en-US"],
         ...enUS,
         desktopLogin: desktopLoginMessages["en-US"],
+        desktopWorkbench: desktopWorkbenchMessages["en-US"],
         desktopUpdate: desktopUpdateMessages["en-US"],
         desktopDevices: desktopDevicesMessages["en-US"],
         desktopExecution: desktopExecutionMessages["en-US"],
@@ -162,6 +165,7 @@ void i18n.use(initReactI18next).init({
         sensitiveData: sensitiveDataMessages["es-ES"],
         ...esES,
         desktopLogin: desktopLoginMessages["es-ES"],
+        desktopWorkbench: desktopWorkbenchMessages["es-ES"],
         desktopUpdate: desktopUpdateMessages["es-ES"],
         desktopDevices: desktopDevicesMessages["es-ES"],
         desktopExecution: desktopExecutionMessages["es-ES"],
@@ -192,6 +196,7 @@ void i18n.use(initReactI18next).init({
         sensitiveData: sensitiveDataMessages["pt-BR"],
         ...ptBR,
         desktopLogin: desktopLoginMessages["pt-BR"],
+        desktopWorkbench: desktopWorkbenchMessages["pt-BR"],
         desktopUpdate: desktopUpdateMessages["pt-BR"],
         desktopDevices: desktopDevicesMessages["pt-BR"],
         desktopExecution: desktopExecutionMessages["pt-BR"],
@@ -222,6 +227,7 @@ void i18n.use(initReactI18next).init({
         sensitiveData: sensitiveDataMessages["fr-FR"],
         ...frFR,
         desktopLogin: desktopLoginMessages["fr-FR"],
+        desktopWorkbench: desktopWorkbenchMessages["fr-FR"],
         desktopUpdate: desktopUpdateMessages["fr-FR"],
         desktopDevices: desktopDevicesMessages["fr-FR"],
         desktopExecution: desktopExecutionMessages["fr-FR"],
@@ -252,6 +258,7 @@ void i18n.use(initReactI18next).init({
         sensitiveData: sensitiveDataMessages["ja-JP"],
         ...jaJP,
         desktopLogin: desktopLoginMessages["ja-JP"],
+        desktopWorkbench: desktopWorkbenchMessages["ja-JP"],
         desktopUpdate: desktopUpdateMessages["ja-JP"],
         desktopDevices: desktopDevicesMessages["ja-JP"],
         desktopExecution: desktopExecutionMessages["ja-JP"],

@@ -15,7 +15,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
@@ -25,6 +24,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/plugins/preferences"
 )
 
 // This acceptance check uses the built Web application in an external browser.
@@ -32,8 +32,35 @@ func TestNativeBrowserSignInRoundTrip(t *testing.T) {
 	desktop := nativeWhitebox.desktop
 	dist := os.Getenv("LINKSENSE_DESKTOP_WEB_DIST")
 	osDriver := os.Getenv("LINKSENSE_DESKTOP_BROWSER_OS_DRIVER")
+	dataRoot := nativeWhitebox.dataRoot
+	signedIn := `location.pathname === "/conversations/new" && document.body.innerText.includes("Eli")`
 	deadline := time.Now().Add(8 * time.Minute)
 	if osDriver != "" {
+		if runtime.GOOS != "darwin" || !filepath.IsAbs(osDriver) {
+			t.Fatal("OS browser whitebox requires macOS and an absolute helper path")
+		}
+		desktop.desktopWorkbench = true
+		dataRoot = filepath.Join(os.TempDir(), "workbench-data")
+		info, err := os.Lstat(dataRoot)
+		if err != nil || !info.IsDir() || info.Mode().Perm() != 0o700 ||
+			!strings.HasPrefix(filepath.Base(filepath.Dir(dataRoot)), "linksense-browser-os-") {
+			t.Fatal("OS browser whitebox requires a private, parent-owned data directory")
+		}
+		missingCodex := filepath.Join(nativeWhitebox.dataRoot, "missing-codex")
+		if err := preferences.Set(localCodexPathPreference, missingCodex); err != nil {
+			t.Fatal("could not isolate Codex detection")
+		}
+		desktop.localCodex.mu.Lock()
+		desktop.localCodex.searchDirs = []string{t.TempDir()}
+		desktop.localCodex.mu.Unlock()
+		t.Cleanup(func() {
+			desktop.localCodex.mu.Lock()
+			desktop.localCodex.searchDirs = nil
+			desktop.localCodex.mu.Unlock()
+			_ = preferences.Delete(localCodexPathPreference)
+		})
+		signedIn = `location.pathname === "/desktop/workbench/local" &&
+			document.querySelector('[data-slot="desktop-workbench-codex-setup"]')?.dataset.state === "missing"`
 		deadline = time.Now().Add(time.Minute)
 	}
 	if fatalDeadline, ok := t.Deadline(); ok && fatalDeadline.Add(-15*time.Second).Before(deadline) {
@@ -46,10 +73,10 @@ func TestNativeBrowserSignInRoundTrip(t *testing.T) {
 		if osDriver == "" || err != nil || server.Scheme != "http" || !net.ParseIP(server.Hostname()).IsLoopback() {
 			t.Fatal("session restore requires the parent-owned loopback fixture")
 		}
-		store := browserWhiteboxCredentialStore(t)
-		desktop.configure(server, store, t.TempDir())
+		store := newFileCredentialStore(dataRoot)
+		desktop.configure(server, store, dataRoot)
 		if _, err := store.Get(desktop.session.secretKey()); err != nil {
-			t.Fatal("the fresh app process could not read the stored Keychain session")
+			t.Fatal("the fresh app process could not read the stored desktop session")
 		}
 		var browserCalls atomic.Int32
 		desktop.openBrowser = func(string) error {
@@ -59,7 +86,7 @@ func TestNativeBrowserSignInRoundTrip(t *testing.T) {
 		desktop.openMainWindow()
 		win := desktop.mainWindow()
 		defer win.Destroy()
-		whiteboxWaitContext(t, ctx, win.Page(), `location.pathname === "/conversations/new" && document.body.innerText.includes("Eli")`)
+		whiteboxWaitContext(t, ctx, win.Page(), signedIn)
 		if browserCalls.Load() != 0 {
 			t.Fatal("the fresh app process opened the browser instead of restoring its session")
 		}
@@ -189,13 +216,13 @@ func TestNativeBrowserSignInRoundTrip(t *testing.T) {
 			t.Fatal("OS browser whitebox executable is unavailable")
 		}
 		bundle = filepath.Dir(filepath.Dir(filepath.Dir(executable)))
-		if runtime.GOOS != "darwin" || !filepath.IsAbs(osDriver) || !strings.HasSuffix(bundle, ".app") {
-			t.Fatal("OS browser whitebox requires a macOS test bundle and an absolute helper path")
+		if !strings.HasSuffix(bundle, ".app") {
+			t.Fatal("OS browser whitebox requires a macOS test bundle")
 		}
-		store = browserWhiteboxCredentialStore(t)
+		store = newFileCredentialStore(dataRoot)
 		t.Cleanup(mygo.App.OnOpenURL(desktop.handleOpenURL))
 	}
-	desktop.configure(server, store, t.TempDir())
+	desktop.configure(server, store, dataRoot)
 	t.Cleanup(func() {
 		if err := store.Delete(desktop.session.secretKey()); err != nil {
 			t.Error("could not remove the isolated whitebox credential")
@@ -269,7 +296,7 @@ func TestNativeBrowserSignInRoundTrip(t *testing.T) {
 		case <-time.After(10 * time.Second):
 			t.Fatal("the app link did not complete sign-in")
 		}
-		whiteboxWaitContext(t, ctx, page, `location.pathname === "/conversations/new" && document.body.innerText.includes("Eli")`)
+		whiteboxWaitContext(t, ctx, page, signedIn)
 		if _, err := store.Get(desktop.session.secretKey()); err != nil {
 			t.Fatal("browser handoff did not populate the native credential store")
 		}
@@ -285,7 +312,7 @@ func TestNativeBrowserSignInRoundTrip(t *testing.T) {
 	}
 	before := nativeRefreshes.Load()
 	whiteboxReloadContext(t, ctx, page)
-	whiteboxWaitContext(t, ctx, page, `location.pathname === "/conversations/new" && document.body.innerText.includes("Eli")`)
+	whiteboxWaitContext(t, ctx, page, signedIn)
 	if nativeRefreshes.Load() <= before {
 		t.Fatal("browser sign-in did not leave a reusable native session")
 	}
@@ -314,21 +341,17 @@ func TestNativeBrowserSignInRoundTrip(t *testing.T) {
 		if browserLogins.Load() != 1 || browserAuthorizations.Load() != 2 {
 			t.Fatal("restoring the fresh app process created another browser authorization")
 		}
-		if _, err := page.EvalContext(ctx, `mygo.call("Desktop.ClearSession")`); err != nil {
-			t.Fatal("could not sign the isolated test app out")
+		if _, err := page.EvalContext(ctx, `document.querySelector('[data-slot="desktop-workbench-sign-out"]').click()`); err != nil {
+			t.Fatal("could not open the workbench sign-out dialog")
 		}
-		if _, err := store.Get(desktop.session.secretKey()); err != mygo.ErrSecretNotFound {
-			t.Fatal("sign-out did not remove the Keychain entry")
+		const confirm = `Array.from(document.querySelectorAll('[role="dialog"] button')).find(button => button.textContent.trim() === "Sign Out")`
+		whiteboxWaitContext(t, ctx, page, confirm+` != null`)
+		if _, err := page.EvalContext(ctx, confirm+`.click()`); err != nil {
+			t.Fatal("could not confirm workbench sign-out")
+		}
+		whiteboxWaitContext(t, ctx, page, `location.pathname === "/login" && document.querySelector("[data-desktop-sign-in]") !== null`)
+		if _, err := newFileCredentialStore(dataRoot).Get(desktop.session.secretKey()); err != mygo.ErrSecretNotFound {
+			t.Fatal("sign-out did not remove the persisted desktop session")
 		}
 	}
-}
-
-func browserWhiteboxCredentialStore(t *testing.T) credentialStore {
-	t.Helper()
-	service := os.Getenv("LINKSENSE_DESKTOP_BROWSER_KEYCHAIN_SERVICE")
-	if runtime.GOOS != "darwin" ||
-		!regexp.MustCompile(`^org\.linksense\.desktop\.browser-whitebox\.[a-f0-9-]{36}\.credentials$`).MatchString(service) {
-		t.Fatal("OS browser whitebox requires an isolated parent-owned Keychain service")
-	}
-	return mygo.Secrets.Service(service)
 }

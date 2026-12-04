@@ -9,7 +9,7 @@ import {
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { supportedLocales } from "@linksense/shared"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import type { ReactNode } from "react"
+import { useLayoutEffect, type ReactNode } from "react"
 
 import {
   apiRequest,
@@ -35,7 +35,7 @@ const sessionState = vi.hoisted(() => ({
   revision: 0,
 }))
 
-const hostState = vi.hoisted(() => ({ mac: false }))
+const hostState = vi.hoisted(() => ({ mac: false, workbench: false }))
 
 vi.mock("@/api/client", () => ({
   apiRequest: vi.fn(),
@@ -80,8 +80,9 @@ vi.mock("@/i18n", () => ({
 
 vi.mock("@/adapters/desktop/desktop-adapter", () => ({
   clearDesktopSession: vi.fn().mockResolvedValue(undefined),
-  isDesktopHost: () => false,
+  isDesktopHost: () => hostState.workbench,
   isMacDesktopHost: () => hostState.mac,
+  supportsDesktopWorkbench: () => hostState.workbench,
 }))
 
 vi.mock("@/adapters/desktop/desktop-device-adapter", () => ({
@@ -146,6 +147,7 @@ function AuthProbe({
     user: currentUser,
     acceptSession,
     retryRestore,
+    canRestoreLocalHistory,
     signOut,
   } = useAuth()
   return (
@@ -153,6 +155,9 @@ function AuthProbe({
       <output data-testid="auth-status">{status}</output>
       <output data-testid="auth-user">{currentUser?.email ?? ""}</output>
       <output data-testid="auth-role">{currentUser?.role ?? ""}</output>
+      <output data-testid="auth-offline-eligible">
+        {String(canRestoreLocalHistory)}
+      </output>
       <button
         type="button"
         onClick={() => void signOut().catch((error) => onSignOutError?.(error))}
@@ -234,6 +239,7 @@ describe("AuthProvider session restoration", () => {
     sessionState.listeners.clear()
     sessionState.loginSessionBoundary = 0
     hostState.mac = false
+    hostState.workbench = false
     vi.mocked(apiRequest).mockReset()
     vi.mocked(refreshSession).mockReset()
     vi.mocked(isDefinitiveAuthenticationError).mockReset()
@@ -278,6 +284,42 @@ describe("AuthProvider session restoration", () => {
         user.id
       )
     )
+  })
+
+  it("does not register a private workbench after restoring its signed-in account", async () => {
+    hostState.mac = true
+    hostState.workbench = true
+    sessionState.token = "persisted-access-token"
+    vi.mocked(apiRequest).mockResolvedValue(user)
+
+    renderAuthProvider()
+    await expectAuthStatus("authenticated")
+    expect(ensureDesktopDeviceForAuthRestore).not.toHaveBeenCalled()
+  })
+
+  it("closes the private workbench while verifying a replacement login", async () => {
+    hostState.mac = true
+    hostState.workbench = true
+    const currentToken = accessTokenFor(user)
+    const nextToken = accessTokenFor(anotherUser)
+    sessionState.token = currentToken
+    const nextProfile = deferred<User>()
+    vi.mocked(apiRequest)
+      .mockResolvedValueOnce(user)
+      .mockReturnValueOnce(nextProfile.promise)
+    renderAuthProvider(
+      undefined,
+      <AuthProbe nextSession={{ access_token: nextToken }} />
+    )
+
+    await expectAuthStatus("authenticated")
+    expect(screen.getByTestId("auth-user")).toHaveTextContent(user.email)
+    fireEvent.click(screen.getByRole("button", { name: "accept next session" }))
+    await expectAuthStatus("loading")
+    expect(screen.getByTestId("auth-user")).toBeEmptyDOMElement()
+    await act(async () => nextProfile.resolve(anotherUser))
+    await expectAuthStatus("authenticated")
+    expect(screen.getByTestId("auth-user")).toHaveTextContent(anotherUser.email)
   })
 
   it("clears native credentials before completing local sign-out when the API is unreachable", async () => {
@@ -641,6 +683,29 @@ describe("AuthProvider session restoration", () => {
     expect(refreshSession).not.toHaveBeenCalled()
   })
 
+  it("retries a transient profile failure after the native refresh rotates its token", async () => {
+    vi.useFakeTimers()
+    hostState.workbench = true
+    const token = accessTokenFor(user)
+    vi.mocked(isRetryableApiError).mockReturnValue(true)
+    vi.mocked(refreshSession).mockImplementationOnce(async () => {
+      setAccessToken(token)
+      return { access_token: token, access_token_expires_at: "2099-01-01T00:00:00.000Z" }
+    })
+    vi.mocked(apiRequest).mockRejectedValue(new Error("temporary profile outage"))
+    renderAuthProvider()
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(4_000)
+    })
+
+    expect(apiRequest).toHaveBeenCalledTimes(3)
+    expect(refreshSession).toHaveBeenCalledOnce()
+    expect(screen.getByTestId("auth-status")).toHaveTextContent("error")
+    expect(screen.getByTestId("auth-offline-eligible")).toHaveTextContent("true")
+    expect(sessionState.token).toBe(token)
+  })
+
   it("stops immediately when session restoration fails with a non-retryable response", async () => {
     vi.useFakeTimers()
     vi.mocked(refreshSession).mockRejectedValue(
@@ -956,6 +1021,41 @@ describe("AuthProvider session restoration", () => {
     expect(refreshSession).not.toHaveBeenCalled()
     expect(screen.getByTestId("auth-status")).toHaveTextContent("authenticated")
   })
+
+  it.each(["web", "workbench"])(
+    "ends the %s login once when its token is cleared during the authenticated commit",
+    async (host) => {
+      hostState.mac = host === "workbench"
+      hostState.workbench = host === "workbench"
+      sessionState.token = "persisted-access-token"
+      vi.mocked(apiRequest).mockResolvedValue(user)
+      const queryClient = createAuthQueryClient()
+      const accountQuery = ["conversations", "sidebar"]
+      queryClient.setQueryData(accountQuery, ["account-a-task"])
+      queryClient.setQueryData(["system", "bootstrap"], bootstrap)
+      const previousBoundary = sessionState.loginSessionBoundary
+
+      function ClearDuringCommit() {
+        const { status } = useAuth()
+        useLayoutEffect(() => {
+          if (status !== "authenticated") return
+          setAccessToken(null)
+          setAccessToken(null)
+        }, [status])
+        return <AuthProbe />
+      }
+
+      renderAuthProvider(queryClient, <ClearDuringCommit />)
+      await expectAuthStatus("anonymous")
+      expect(setAccessToken).toHaveBeenCalledTimes(2)
+      expect(sessionState.loginSessionBoundary).toBe(previousBoundary + 1)
+      expect(queryClient.getQueryData(accountQuery)).toBeUndefined()
+      expect(queryClient.getQueryData(["system", "bootstrap"])).toEqual(
+        bootstrap
+      )
+      expect(screen.getByTestId("auth-user")).toBeEmptyDOMElement()
+    }
+  )
 
   it("advances the login generation when a live session loses its token, but not on rotation", async () => {
     sessionState.token = "persisted-access-token"

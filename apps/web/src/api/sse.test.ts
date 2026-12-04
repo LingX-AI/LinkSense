@@ -45,6 +45,7 @@ describe("conversation SSE", () => {
         `/conversations/${CONVERSATION_ID}/events`
       )
       expect(request?.[1]?.credentials).toBe("include")
+      expect(String(request?.[0])).not.toContain("execution_target")
       expect(new Headers(request?.[1]?.headers).get("authorization")).toBe(
         "Bearer access-token"
       )
@@ -52,6 +53,57 @@ describe("conversation SSE", () => {
       stop()
     }
   })
+  it.each([403, 404])(
+    "resumes a Cloud stream from its verified cursor and stops on HTTP %s",
+    async (status) => {
+      vi.useFakeTimers()
+      const initialCursor = `${CONVERSATION_ID}:8`
+      const nextCursor = `${CONVERSATION_ID}:9`
+      const fetcher = vi
+        .fn<typeof fetch>()
+        .mockResolvedValueOnce(
+          new Response(`data: ${JSON.stringify(completedEvent(9))}\n\n`)
+        )
+        .mockResolvedValueOnce(new Response("Access denied", { status }))
+      vi.stubGlobal("fetch", fetcher)
+      const onEvent = vi.fn()
+      const onAccessDenied = vi.fn()
+      const stop = connectConversationEvents(
+        CONVERSATION_ID,
+        { onEvent, onAccessDenied },
+        { executionTarget: "cloud", initialEventId: initialCursor }
+      )
+      try {
+        await vi.advanceTimersByTimeAsync(5_000)
+        expect(onEvent).toHaveBeenCalledOnce()
+        expect(onAccessDenied).toHaveBeenCalledOnce()
+        expect(fetcher).toHaveBeenCalledTimes(2)
+        expect(
+          fetcher.mock.calls.map(([url, init]) => [
+            new URL(String(url), window.location.href).searchParams.get(
+              "execution_target"
+            ),
+            new URL(String(url), window.location.href).searchParams.get(
+              "last_event_id"
+            ),
+            new Headers(init?.headers).get("Last-Event-ID"),
+          ])
+        ).toEqual([
+          ["cloud", initialCursor, initialCursor],
+          ["cloud", nextCursor, nextCursor],
+        ])
+        expect(fetcher.mock.calls[1]?.[1]?.signal?.aborted).toBe(true)
+        expect(
+          window.sessionStorage.getItem(
+            `linksense.sse.${CONVERSATION_ID}.lastEventId`
+          )
+        ).toBeNull()
+      } finally {
+        stop()
+      }
+    }
+  )
+
   it("uses only the public visitor token, omits cookies and ignores foreign conversation frames", async () => {
     const foreignId = "20000000-0000-4000-8000-000000000002"
     const foreign = {

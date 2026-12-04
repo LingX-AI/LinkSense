@@ -246,6 +246,7 @@
   --app-brand-foreground: var(--primary-foreground);
 
   --app-sidebar-width: 272px;
+  --app-workbench-sidebar-width: clamp(15rem, 22vw, 19rem);
   --app-sidebar-row-height: 34px;
   --app-settings-page-width: 1200px;
   --app-administration-page-width: 1440px;
@@ -345,6 +346,27 @@
   --app-artifact-surface: #f7f8fa;
   --app-popover: #ffffff;
   --app-composer: #ffffff;
+  --app-workbench-canvas: #fdfdff;
+  --app-workbench-sidebar: #f4f6f8;
+  --app-workbench-divider: #e5e8ee;
+  --app-workbench-hover: #edf1f5;
+  --app-workbench-selected: #e9eef5;
+  --app-workbench-selected-border: #d5dde7;
+  --app-workbench-selected-shadow: 0 1px 2px rgb(25 39 62 / 5%);
+  --app-workbench-icon-surface: #eef4ff;
+  --app-workbench-context-surface: #f2f4f7;
+  --app-workbench-composer-border: #dce2ea;
+  --app-workbench-composer-shadow:
+    0 14px 38px rgb(33 46 69 / 9%), 0 1px 2px rgb(33 46 69 / 5%);
+  --app-workbench-primary-shadow: 0 1px 2px rgb(33 46 69 / 5%);
+  --app-workbench-user-border: #dbe7fa;
+  --app-workbench-user-shadow: 0 2px 8px rgb(44 91 151 / 4%);
+  --app-workbench-starter-border: #e5e8ed;
+  --app-workbench-starter-blue: #eef6ff;
+  --app-workbench-starter-sand: #fbf4e9;
+  --app-workbench-starter-lilac: #f4f1fb;
+  --app-workbench-starter-icon: rgb(255 255 255 / 78%);
+  --app-workbench-starter-icon-shadow: 0 1px 2px rgb(28 40 61 / 7%);
   --app-context-chip-surface: color-mix(
     in srgb,
     var(--app-control-surface) 52%,
@@ -500,6 +522,27 @@
   --app-artifact-surface: #2d2d2d;
   --app-popover: #202020;
   --app-composer: #202020;
+  --app-workbench-canvas: #17191b;
+  --app-workbench-sidebar: #1b1d20;
+  --app-workbench-divider: #2b2e33;
+  --app-workbench-hover: #262a2f;
+  --app-workbench-selected: #2a3037;
+  --app-workbench-selected-border: #3b434d;
+  --app-workbench-selected-shadow: 0 1px 2px rgb(0 0 0 / 18%);
+  --app-workbench-icon-surface: #252d39;
+  --app-workbench-context-surface: #24272b;
+  --app-workbench-composer-border: #34383f;
+  --app-workbench-composer-shadow:
+    0 16px 44px rgb(0 0 0 / 26%), 0 1px 2px rgb(0 0 0 / 22%);
+  --app-workbench-primary-shadow: 0 1px 2px rgb(0 0 0 / 20%);
+  --app-workbench-user-border: #394554;
+  --app-workbench-user-shadow: 0 2px 8px rgb(0 0 0 / 12%);
+  --app-workbench-starter-border: #33363b;
+  --app-workbench-starter-blue: #1f2934;
+  --app-workbench-starter-sand: #302a22;
+  --app-workbench-starter-lilac: #292533;
+  --app-workbench-starter-icon: #2b3037;
+  --app-workbench-starter-icon-shadow: 0 1px 2px rgb(0 0 0 / 20%);
   --app-context-chip-surface: color-mix(
     in srgb,
     var(--app-control-surface) 52%,
@@ -1141,6 +1184,28 @@ html[data-desktop-platform="darwin"] {
      sidebar actions center on, and the 40px action row once full screen hides
      that lane. */
   --mac-header-height: max(40px, var(--mygo-titlebar-height, 0px));
+}
+
+html[data-desktop-platform="darwin"] [data-slot="desktop-workbench-titlebar"] {
+  padding-left: calc(var(--mygo-titlebar-inset-left, 0px) + 10px);
+}
+
+html[data-desktop-platform="darwin"]
+  :is(
+    [data-slot="desktop-workbench-titlebar"],
+    [data-slot="desktop-workbench-task-titlebar"]
+  ) {
+  --app-region: drag;
+  min-height: var(--mac-header-height);
+}
+
+html[data-desktop-platform="darwin"]
+  :is(
+    [data-slot="desktop-workbench-titlebar"],
+    [data-slot="desktop-workbench-task-titlebar"]
+  )
+  :is(a, button) {
+  --app-region: no-drag;
 }
 
 html[data-desktop-platform="darwin"] .sidebar-brand-bar,
@@ -6167,7 +6232,9 @@ button.annotation-hover-file:focus-visible {
 
 /* Rich output components control their own spacing inside Markdown replies. */
 .assistant-markdown
-  :is(p, ul, ol, pre, blockquote, table):where(:not([data-slot="rich-output"] *)) {
+  :is(p, ul, ol, pre, blockquote, table):where(
+    :not([data-slot="rich-output"] *)
+  ) {
   margin-block: 12px;
 }
 
@@ -6477,7 +6544,8 @@ button.annotation-hover-file:focus-visible {
   color: var(--app-text);
 }
 
-.assistant-markdown :is(h1, h2, h3, h4):where(:not([data-slot="rich-output"] *)) {
+.assistant-markdown
+  :is(h1, h2, h3, h4):where(:not([data-slot="rich-output"] *)) {
   margin: 20px 0 8px;
   color: var(--app-text);
   font-weight: 600;

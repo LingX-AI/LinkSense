@@ -21,7 +21,7 @@ async function downloadCacheFixture(t) {
 test("desktop release manifest pins agent-desktop for every platform", async () => {
   const input = JSON.parse(await readFile(new URL("../apps/desktop/desktop-resources.json", import.meta.url), "utf8"));
   const manifest = parseDesktopResources(input);
-  assert.deepEqual(manifest.versions, { agent_desktop: "1.3.1" });
+  assert.deepEqual(manifest.versions, { agent_desktop: "1.4.0" });
   assert.equal(manifest.platforms["windows/arm64"].runtime_arch, "arm64");
   assert.match(manifest.platforms["windows/arm64"].artifacts[0].url, /aarch64-pc-windows-msvc/u);
   for (const mutate of [
@@ -162,7 +162,7 @@ if (process.platform === "darwin") {
 }
 
 test("Mac packaging verifies agent-desktop without launching it", () => {
-  const versions = { agent_desktop: "1.3.1" };
+  const versions = { agent_desktop: "1.4.0" };
   const names = target => desktopRuntimeVersionChecks(target, versions).map(([name]) => name);
   assert.deepEqual(names("darwin/arm64"), []);
   assert.deepEqual(names("windows/arm64"), ["agent-desktop"]);

@@ -1,12 +1,14 @@
 import { useEffect, type ReactNode } from "react"
 import { useQuery } from "@tanstack/react-query"
 
-import { apiRequest, ApiError } from "@/api/client"
+import { supportsDesktopWorkbench } from "@/adapters/desktop/desktop-adapter"
+import { apiRequest, ApiError, isRetryableApiError } from "@/api/client"
 import { bootstrapSchema } from "@/api/contracts"
 import { BootstrapContext, bootstrapQueryKey } from "@/app/bootstrap-state"
 import { applyProductMetadata } from "@/app/product-branding"
 
 export function BootstrapProvider({ children }: { children: ReactNode }) {
+  const desktopWorkbench = supportsDesktopWorkbench()
   const query = useQuery({
     queryKey: bootstrapQueryKey,
     queryFn: ({ signal }) =>
@@ -15,8 +17,14 @@ export function BootstrapProvider({ children }: { children: ReactNode }) {
         signal,
         cache: "no-store",
       }),
+    networkMode: desktopWorkbench ? "always" : undefined,
     staleTime: 60_000,
-    refetchInterval: 30_000,
+    // A cold offline workbench retries from its button, window focus, or a
+    // reconnect event. Background polling would repeatedly hide local history.
+    refetchInterval: ({ state }) =>
+      desktopWorkbench && !state.data && isRetryableApiError(state.error)
+        ? false
+        : 30_000,
     refetchIntervalInBackground: true,
     refetchOnWindowFocus: "always",
     refetchOnReconnect: "always",

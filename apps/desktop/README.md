@@ -1,23 +1,61 @@
 # LinkSense desktop
 
-The desktop client embeds the existing `apps/web` application in a Go/mygo
-window. It remains part of this repository, with no separate Web UI.
+The Go/MyGo desktop client packages the React workbench from `apps/web`.
 
-The v1 implementation follows the
-[cloud Codex + local tools spec](../../docs/development/linksense-desktop-v1-cloud-local-tools-2026-11-26.md).
-Tasks run in the cloud; this app is the shell, the cloud client, and the local
-tool host for files, desktop control, and the user's browser. It no longer runs
-a bundled Codex, Node, or local agent runtime. The older
-[dual-mode plan](../../docs/research/linksense-desktop-dual-mode-plan-2026-11-16.md)
+## macOS workbench
+
+- **Local.** Select a working folder and start a task with the installed Codex
+  CLI. LinkSense checks for Codex 0.172.0 or newer and probes App Server over
+  private stdio before enabling tasks. The setup screen links to installation
+  or upgrade instructions and supports choosing an executable and rechecking.
+  The app package excludes Codex. Local history lives in a `CODEX_HOME` scoped
+  to the LinkSense server and account on this Mac.
+- **Cloud.** View active or archived cloud chats, preview supported files,
+  save through the system dialog, and open the same chat in the system
+  browser to continue. Cloud viewing works independently of Codex detection.
+  The pane excludes server-side legacy `local` rows.
+- **Models.** Browser sign-in provides a desktop session. The workbench reads
+  `/api/v1/me/model-preference`. Each inference request uses a model-bound,
+  single-use grant from the LinkSense API. Prompts, context and tool results
+  travel through the gateway for inference. Provider credentials stay on the
+  server. The gateway checks policy and records usage apart from cloud
+  conversations and turns. It rejects inference if the configured privacy
+  masking or sensitive-data policy cannot be enforced on this route.
+
+A cold start during a server outage can reopen this Mac's history and preview
+local files after the app verifies that the same saved desktop session still
+has a valid offline grant. The grant lasts at most 24 hours after the last
+successful refresh and ends sooner if the session or refresh credential
+expires. The workbench is read-only until the connection returns. Signing out
+or receiving a definitive authentication rejection clears offline access.
+
+Local workbench tasks use native Codex workspace tools and approvals.
+Computer Use runs through `agent-desktop` in a local Codex turn. The first
+approved observation opens a native window picker. The chosen window stays
+authorized for up to five minutes within that turn. Each observation, click,
+and text entry requires its own approval. The approval shows the full text
+before typing. **Stop Computer Use** revokes window access and leaves the
+Codex turn running. Ending the turn or signing out also ends window access.
+Approved observations and tool results can be sent to the selected model
+through the inference gateway. The native driver requires macOS Accessibility
+permission and the packaged runtime.
+
+The cloud-to-Mac tool bridge is disabled on the workbench. Windows continues
+to use the existing flow. Apply the additive
+`20261201193000_add_desktop_local_model_usage` migration and release the
+matching API before distributing the macOS workbench. The driver pins
+`agent-desktop` 1.4.0 and JSON envelope 2.7.
+
+The [November 26 cloud tools spec](../../docs/development/linksense-desktop-v1-cloud-local-tools-2026-11-26.md)
+covers the earlier cloud-to-Mac bridge. The
+[November 16 plan](../../docs/research/linksense-desktop-dual-mode-plan-2026-11-16.md)
 and [task breakdown](../../docs/development/linksense-desktop-dual-mode-task-breakdown-2026-11-16.md)
-describe the superseded local execution environment and are historical.
-Sections below that still describe a bundled runtime or local Codex are
-historical; the v1 spec and the current code are authoritative.
+describe its predecessor.
 
 ## Development
 
 Use the repository's Node/pnpm versions and Go's automatic toolchain selection.
-The Go module pins Go 1.27.3 and mygo 0.10.0. The frontend uses the matching
+The Go module pins Go 1.27.3 and MyGo 0.11.1. The frontend uses the matching
 official `mygo-runtime` and `@mygo-plugins/fetch` packages.
 
 Before starting a macOS integration, have Claude Code check the
@@ -64,7 +102,9 @@ Refresh restores subsequent app launches without opening the browser again.
 Deploy the matching API and Web authorization routes before distributing this
 client. Existing Web sessions and refresh-token records need no migration.
 
-Signing in registers this Mac automatically. There is no pairing code, device
+The following connection and tool behavior describes the legacy cloud-to-Mac
+bridge documented above. In that flow, signing in registers the Mac
+automatically. There is no pairing code, device
 list, or separate enable action: after the native refresh proves the account,
 the client idempotently registers the installation by a stable local
 installation id, stores its device credential in the app's private
@@ -508,12 +548,11 @@ notarization and installed-upgrade acceptance:
    installation location still shows the fixed
    `LINKSENSE_DESKTOP_UPDATE_INSTALLER_URL` page, with no version claim and
    no attempted in-place install.
-6. With a cloud turn running, choose Install: the app must return the
-   retryable busy state and must not queue, wait for, or replay the install.
-   Finish the turn or stop it explicitly, then choose Install again manually.
-   Once admitted, the update stages, replaces the app on quit, and relaunch
-   does not resume the old turn. Verify sign-in, the stored device credential,
-   deep links and a new cloud task after the update.
+6. With a local Codex turn running, choose Install and verify the retryable
+   busy state. Finish or stop the turn, then choose Install again. Once
+   admitted, the update stages and replaces the app on quit. After relaunch,
+   verify that the saved desktop session restores sign-in, deep links still
+   open, and a new local task runs.
 7. Repeat with the previous DMG as a manual rollback. Run Developer ID
    signing/notarization/staple acceptance and a clean-Mac installed upgrade
    as separate gates; an ad hoc fixture build does not satisfy them.
@@ -524,12 +563,12 @@ notarization and installed-upgrade acceptance:
 
 The native HTTP transport accepts only the packaged server's `/api/v1/` routes.
 It preserves API authentication and authorization, streams SSE, propagates
-cancellation, and does not follow redirects. Refresh credentials are stored
-in the OS credential store, scoped to the packaged server. Access tokens are
-kept only in memory in desktop mode; browser session storage is unchanged.
+cancellation, and does not follow redirects. The app stores refresh credentials
+under the packaged server's origin in its private `credentials.json` file with
+mode `0600`. Desktop access tokens stay in memory.
 
 Builds embed the Web application's current build and the pinned
-`agent-desktop` 1.3.1 engine with its macOS helper. There is no bundled Node,
+`agent-desktop` 1.4.0 engine with its macOS helper. There is no bundled Node,
 Codex, runner, capability snapshot, or Codex home template. The release
 manifest pins the upstream archive SHA-256; the generated runtime manifest
 records exact executable hashes. The engine is verified by archive checksum,
@@ -597,16 +636,11 @@ directories; an unsuccessful or ad hoc build leaves them alone. With a
 stable update directory configured, the same verified stage also contains
 the signed update archive, deltas and manifest described below.
 
-Before distribution, test a quarantined DMG on an isolated Apple silicon Mac:
-install by dragging to Applications, verify Gatekeeper and the first browser
-sign-in and callback, confirm automatic local-tools registration from a
-standard account other than the installer. Then replace
-the previous verified app in place with the new one for the **same server
-origin**. Check saved sign-in, the local-tools connection, deep links and a cloud task. A
-change of signing identity can prompt macOS to authorize Keychain access again.
-Keep the previous verified DMG separately; after local turns settle, verify the
-same checks when replacing the new app with that previous package. Verify API
-compatibility before rollback; consult the feature gates below.
+Before distribution, install the quarantined DMG on an isolated Apple silicon
+Mac and follow the [workbench release runbook](../../docs/development/linksense-desktop-release-runbook-2026-11-26.md).
+Use the same signed package to verify Gatekeeper, browser sign-in, local Codex
+execution, cloud conversation access, and macOS Accessibility permissions.
+For signed updates, also follow [Releasing a verified candidate](#releasing-a-verified-candidate).
 
 ### Local execution
 
@@ -803,12 +837,15 @@ separate acceptance gates.
 
 ### Local computer control (M1b)
 
+This section covers the earlier cloud-to-Mac flow. See
+[macOS workbench](#macos-workbench) for Computer Use in a local Codex turn.
+
 M1b adds GUI control of one user-chosen macOS window to a running local turn.
 It is macOS-only and development/test-only: the API refuses
 `LINKSENSE_DESKTOP_LOCAL_EXECUTION_ENABLED` in production, and the M1b
 `LINKSENSE_DESKTOP_COMPUTER_USE_ENABLED` switch requires local execution. The
 product path requires the signed packaged app with the pinned `agent-desktop`
-1.3.1 runtime; a host that cannot build that runtime reports
+1.4.0 runtime; a host that cannot build that runtime reports
 `computerReady: false` and never offers `computer.execute`. The driver is
 constructed on demand only after the user selects a window, from the release
 signer token and the fixed signed runtime layout; there is no prepared-hash or

@@ -1,3 +1,5 @@
+import type { ReactNode } from "react"
+
 import {
   armDesktopArtifactDownload,
   beginDesktopArtifactDownload,
@@ -37,21 +39,10 @@ type PendingSave = {
   released: boolean
 }
 
-type FinderOffer = {
-  handle: string
-  toastId: string
-  boundary: LoginSessionBoundary
-  settled: boolean
-  release: () => void
-}
-
 // The login that started each armed save. A completion is accepted only while
 // that login is still current; a late completion from an ended login is
 // dropped without showing its name or acquiring a callback.
 const pendingSaves = new Map<string, PendingSave>()
-// One visible Finder offer per completed ticket, owned by one login. Ending
-// that login dismisses exactly these offers.
-const finderOffers = new Map<string, FinderOffer>()
 
 // The owner that ends a pending save is the one that cancels it, exactly once.
 // Failures, login replacement, and age expiry release the same record; the
@@ -96,30 +87,6 @@ function trackPendingSave(
   return pending
 }
 
-function dismissOffer(offer: FinderOffer) {
-  offer.settled = true
-  finderOffers.delete(offer.handle)
-  notify.dismiss(offer.toastId)
-  void cancelDesktopArtifactDownload(offer.handle).catch(() => undefined)
-}
-
-// Sign-out intent, an accepted replacement login, or a definitive auth clear
-// ends the previous login's ownership of Finder state. Only offers and pending
-// saves started under the earlier boundary are dismissed; other notifications
-// and ordinary token rotation are untouched.
-function endFinderStateFromEarlierLogin(boundary: LoginSessionBoundary) {
-  for (const pending of pendingSaves.values()) {
-    if (pending.boundary === boundary) continue
-    void releasePendingSave(pending)
-  }
-  for (const offer of [...finderOffers.values()]) {
-    if (offer.boundary === boundary) continue
-    // Claim the offer before dismissal so Sonner's dismissal callback cannot
-    // release the same ticket a second time.
-    dismissOffer(offer)
-  }
-}
-
 type PreviewProvenance = {
   content: Uint8Array | null
   sourceHandle: string
@@ -155,69 +122,102 @@ function previewSourceFor(content: Uint8Array): string | null {
   return provenance.sourceHandle
 }
 
+/** Owns one completed ticket until reveal, dismissal, or login replacement. */
+export function createArtifactFinderOffer(
+  handle: string,
+  boundary: LoginSessionBoundary,
+  onSettled: () => void,
+  onRevealFailed = () => {
+    notify.error(i18n.t("taskArtifacts.revealFailed"))
+  }
+) {
+  let settled = false
+  const settle = () => {
+    if (settled) return false
+    settled = true
+    unsubscribe()
+    return true
+  }
+  const cancel = () =>
+    void cancelDesktopArtifactDownload(handle).catch(() => undefined)
+  const unsubscribe = subscribeToLoginSession(() => {
+    if (!settle()) return
+    onSettled()
+    cancel()
+  })
+  return {
+    release: () => {
+      if (settle()) cancel()
+    },
+    reveal: () => {
+      if (!isLoginSessionCurrent(boundary) || !settle()) return
+      // Dismissing the UI after claiming the ticket must leave the reveal alive.
+      onSettled()
+      void revealDesktopArtifactDownload(handle).catch(() => {
+        if (isLoginSessionCurrent(boundary)) onRevealFailed()
+        cancel()
+      })
+    },
+  }
+}
+
+export function notifyArtifactSaved(
+  message: ReactNode,
+  handle: string | undefined,
+  boundary: LoginSessionBoundary
+) {
+  if (!isLoginSessionCurrent(boundary)) {
+    if (handle)
+      void cancelDesktopArtifactDownload(handle).catch(() => undefined)
+    return
+  }
+  if (!handle) {
+    const unsubscribe = subscribeToLoginSession(() => {
+      unsubscribe()
+      notify.dismiss(id)
+    })
+    const id = notify.success(message, {
+      onAutoClose: unsubscribe,
+      onDismiss: unsubscribe,
+    })
+    return
+  }
+  const id = `task-artifact-saved-${handle}`
+  const offer = createArtifactFinderOffer(handle, boundary, () =>
+    notify.dismiss(id)
+  )
+  notify.success(message, {
+    id,
+    action: {
+      label: i18n.t("taskArtifacts.showInFinder"),
+      onClick: offer.reveal,
+    },
+    onAutoClose: offer.release,
+    onDismiss: offer.release,
+  })
+}
+
 function installSavedSubscription() {
   if (savedSubscriptionInstalled) return
   savedSubscriptionInstalled = true
-  subscribeToLoginSession(endFinderStateFromEarlierLogin)
+  subscribeToLoginSession((boundary) => {
+    for (const pending of pendingSaves.values()) {
+      if (pending.boundary !== boundary) void releasePendingSave(pending)
+    }
+  })
   subscribeDesktopArtifactSaved((saved) => {
     const pending = pendingSaves.get(saved.handle)
     if (!pending) return
-    // The save outlived its login. Do not show the name, create an offer, or
-    // hand the queued completion a callback; just release the native ticket.
     if (!isLoginSessionCurrent(pending.boundary)) {
       void releasePendingSave(pending)
       return
     }
     pendingSaves.delete(saved.handle)
-
-    const toastId = `task-artifact-saved-${saved.handle}`
-    // One completed ticket belongs to this offer until it is revealed or
-    // released. Sonner can report both an action click and a dismissal for the
-    // same toast, so the first outcome claims the ticket.
-    const offer: FinderOffer = {
-      handle: saved.handle,
-      toastId,
-      boundary: pending.boundary,
-      settled: false,
-      release: () => undefined,
-    }
-    offer.release = () => {
-      if (offer.settled) return
-      offer.settled = true
-      finderOffers.delete(offer.handle)
-      void cancelDesktopArtifactDownload(offer.handle).catch(() => undefined)
-    }
-    finderOffers.set(offer.handle, offer)
-    notify.success(i18n.t("taskArtifacts.saved", { name: saved.name }), {
-      id: toastId,
-      action: {
-        label: i18n.t("taskArtifacts.showInFinder"),
-        onClick: () => {
-          // The login can end between rendering the offer and activating it.
-          if (offer.settled || !isLoginSessionCurrent(offer.boundary)) return
-          // Sonner runs the action callback before deleting the toast; a
-          // dismissal caused by this click must not cancel the reveal.
-          offer.settled = true
-          finderOffers.delete(offer.handle)
-          notify.dismiss(toastId)
-          void revealDesktopArtifactDownload(offer.handle).catch(() => {
-            // A reveal rejected after its login ended must not surface an
-            // error on the next account's screen.
-            if (isLoginSessionCurrent(offer.boundary)) {
-              notify.error(i18n.t("taskArtifacts.revealFailed"))
-            }
-            // The native side consumes the ticket before Finder opens. This
-            // cancel is a no-op after consumption and frees the completed slot
-            // when the reveal was rejected before consuming it.
-            void cancelDesktopArtifactDownload(offer.handle).catch(
-              () => undefined
-            )
-          })
-        },
-      },
-      onAutoClose: offer.release,
-      onDismiss: offer.release,
-    })
+    notifyArtifactSaved(
+      i18n.t("taskArtifacts.saved", { name: saved.name }),
+      saved.handle,
+      pending.boundary
+    )
   })
 }
 

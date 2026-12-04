@@ -49,13 +49,13 @@ type fakeScenario struct {
 	Windows         json.RawMessage   `json:"windows,omitempty"`
 	WindowsCalls    []json.RawMessage `json:"windows_calls,omitempty"`
 	Snapshots       []json.RawMessage `json:"snapshots,omitempty"`
-	// InteractiveSnapshots optionally emulates v1.3.1's filtered projection
+	// InteractiveSnapshots optionally emulates v1.4.0's filtered projection
 	// for a fixture whose static labels must be absent with --interactive-only.
 	InteractiveSnapshots  []json.RawMessage `json:"interactive_snapshots,omitempty"`
 	OversizeFullSnapshots []int             `json:"oversize_full_snapshots,omitempty"`
 	// Refmaps overrides the saved refmap for one snapshot id; RefmapSkips
 	// suppresses it. Otherwise the fixture writes the exact saved evidence an
-	// unmodified v1.3.1 capture would write. Values are raw text, not
+	// unmodified v1.4.0 capture would write. Values are raw text, not
 	// json.RawMessage, so a test can present genuinely malformed evidence.
 	Refmaps      map[string]string          `json:"refmaps,omitempty"`
 	RefmapSkips  []string                   `json:"refmap_skips,omitempty"`
@@ -179,7 +179,7 @@ func runFakeAgentDesktop(base string) int {
 		if index >= len(snapshots) {
 			index = len(snapshots) - 1
 		}
-		// v1.3.1 saves the session refmap before it emits the snapshot envelope
+		// v1.4.0 saves the session refmap before it emits the snapshot envelope
 		// (snapshot/mod.rs:28-33,174-186); the driver then proves the capture
 		// source from that exact file.
 		if !fakePersistRefmap(scenario, snapshots[index]) {
@@ -205,7 +205,7 @@ func runFakeAgentDesktop(base string) int {
 		if data, ok := scenario.ActionData["wait"]; ok {
 			return fakeWriteSuccess("wait", data)
 		}
-		// A minimal v1.3.1 element-success envelope. The fake echoes only the
+		// A minimal v1.4.0 element-success envelope. The fake echoes only the
 		// element ref and predicate it was given; observed content is empty.
 		ref, _ := fakeFlagValue(os.Args[1:], "--element")
 		predicate, _ := fakeFlagValue(os.Args[1:], "--predicate")
@@ -266,7 +266,7 @@ func fakeWriteSuccess(command string, data json.RawMessage) int {
 		data = json.RawMessage(`{}`)
 	}
 	payload := make([]byte, 0, len(data)+96)
-	payload = append(payload, `{"version":"2.6","ok":true,"command":`...)
+	payload = append(payload, `{"version":"2.7","ok":true,"command":`...)
 	commandJSON, _ := json.Marshal(command)
 	payload = append(payload, commandJSON...)
 	payload = append(payload, `,"data":`...)
@@ -287,7 +287,7 @@ func fakeWriteError(command string, code string) int {
 
 func fakeWriteRawError(command string, errorJSON json.RawMessage) int {
 	payload := make([]byte, 0, len(errorJSON)+96)
-	payload = append(payload, `{"version":"2.6","ok":false,"command":`...)
+	payload = append(payload, `{"version":"2.7","ok":false,"command":`...)
 	commandJSON, _ := json.Marshal(command)
 	payload = append(payload, commandJSON...)
 	payload = append(payload, `,"error":`...)
@@ -322,7 +322,7 @@ func populateFakeRuntime(t *testing.T, runtimeRoot string) {
 	if err := os.Link(fakeBinary, filepath.Join(bin, "agent-desktop-macos-helper")); err != nil {
 		copyExecutable(t, executable, filepath.Join(bin, "agent-desktop-macos-helper"))
 	}
-	writeFakeManifest(t, runtimeRoot, "1.3.1", true)
+	writeFakeManifest(t, runtimeRoot, "1.4.0", true)
 }
 
 func copyExecutable(t *testing.T, source, destination string) {
@@ -555,7 +555,7 @@ func fakePermissions(accessibility string) json.RawMessage {
 func fakeStatusData(sessionID, stateRoot, accessibility string) json.RawMessage {
 	data, _ := json.Marshal(map[string]any{
 		"platform":           "macos",
-		"version":            "1.3.1",
+		"version":            "1.4.0",
 		"permissions":        map[string]any{"accessibility": map[string]any{"state": accessibility}, "automation": map[string]any{"state": "not_required"}, "screen_recording": map[string]any{"state": "not_required"}},
 		"snapshot_id":        nil,
 		"ref_count":          nil,
@@ -563,6 +563,7 @@ func fakeStatusData(sessionID, stateRoot, accessibility string) json.RawMessage 
 		"tracing":            false,
 		"supported_surfaces": []string{"window", "focused"},
 		"state_root":         stateRoot,
+		"state_root_privacy": map[string]any{"ok": true},
 	})
 	return data
 }
@@ -658,7 +659,7 @@ func fakeSnapshotData(snapshotID, windowID, title, app string, tree map[string]a
 	return data
 }
 
-// fakePersistRefmap writes the saved evidence an unmodified v1.3.1 window
+// fakePersistRefmap writes the saved evidence an unmodified v1.4.0 window
 // capture leaves at
 // <AGENT_DESKTOP_HOME>/sessions/<session>/snapshots/<id>/refmap.json
 // (refs/refs_store.rs:31-37,220-229). Each entry carries the identity of the
@@ -797,7 +798,7 @@ func TestComputerDriverStatusPinsRuntimeAndReportsPermissions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !status.PermissionsReady || status.AgentDesktopVersion != "1.3.1" ||
+	if !status.PermissionsReady || status.AgentDesktopVersion != "1.4.0" ||
 		status.Accessibility != "granted" || status.SessionID != driver.sessionID ||
 		status.RuntimeProof != computerRuntimeProofPreparedLabel {
 		t.Fatalf("unexpected status: %+v", status)
@@ -828,6 +829,39 @@ func TestComputerDriverStatusDeniedIsReported(t *testing.T) {
 	}
 	if status.PermissionsReady || status.Accessibility != "denied" {
 		t.Fatalf("unexpected status: %+v", status)
+	}
+}
+
+func TestComputerDriverStatusRequiresPrivateStateRoot(t *testing.T) {
+	for _, test := range []struct {
+		name    string
+		privacy json.RawMessage
+		code    string
+	}{
+		{"native refusal", json.RawMessage(`{"ok":false,"error":{"code":"PERM_DENIED","details":{"path":"private root path"}}}`), computerErrorStateUnavailable},
+		{"missing privacy report", nil, computerErrorProtocol},
+		{"malformed result", json.RawMessage(`{"ok":"true"}`), computerErrorProtocol},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			runtimeRoot, parent := newFakeRuntime(t)
+			driver := newPreparedDriver(t, runtimeRoot, parent)
+			var data map[string]json.RawMessage
+			if err := json.Unmarshal(fakeStatusData(driver.sessionID, driver.stateRoot, "granted"), &data); err != nil {
+				t.Fatal(err)
+			}
+			if test.privacy == nil {
+				delete(data, "state_root_privacy")
+			} else {
+				data["state_root_privacy"] = test.privacy
+			}
+			writeFakeScenario(t, runtimeRoot, fakeScenario{StatusData: mustJSON(t, data)})
+
+			status, err := driver.Status(t.Context())
+			assertDriverCode(t, err, test.code)
+			if status != (computerStatus{}) || strings.Contains(err.Error(), "private root path") {
+				t.Fatalf("unproven state directory advertised readiness or exposed native details: %+v, %v", status, err)
+			}
+		})
 	}
 }
 
@@ -1190,6 +1224,10 @@ func TestComputerDriverActionsUseLatestRefsAndReadEffect(t *testing.T) {
 			fakeSnapshotData("sobserve2", "w-4242", "Fixture", "Fixture App", observedTree),
 			fakeSnapshotData("stype1", "w-4242", "Fixture", "Fixture App", typeTree),
 		},
+		ActionData: map[string]json.RawMessage{
+			"click": json.RawMessage(`{"action":"click","effect":"not_observed","disposition":{"delivery":"delivered_unverified","retry":"unsafe"}}`),
+			"type":  json.RawMessage(`{"action":"type","post_state":{"role":"textfield","enabled":true},"details":{"verification_scope":"element_value","application_commit":"not_verified"},"disposition":{"delivery":"delivered_verified","retry":"unsafe"}}`),
+		},
 	}
 	writeFakeScenario(t, runtimeRoot, scenario)
 	observation, err := driver.Observe(context.Background(), fixtureTarget())
@@ -1206,7 +1244,7 @@ func TestComputerDriverActionsUseLatestRefsAndReadEffect(t *testing.T) {
 		t.Fatalf("unexpected click ref: %q", clickRef)
 	}
 
-	// Source v1.3.1 type/ordinary AXPress click normally end delivered_unverified.
+	// The native witness can miss a change captured by the later window read.
 	clickResult, err := driver.Act(context.Background(), computerAction{
 		ObservationID: observation.ID, Kind: computerActionClick, Ref: clickRef, TimeoutMS: m1bComputerMaxTimeout,
 	})
@@ -1260,12 +1298,12 @@ func TestComputerDriverActionsUseLatestRefsAndReadEffect(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !typeResult.Sent || !typeResult.Accepted || typeResult.Delivery != computerDeliveryUnverified ||
+	if !typeResult.Sent || !typeResult.Accepted || typeResult.Delivery != computerDeliveryVerified ||
 		typeResult.Retry != computerRetryUnsafe || typeResult.Effect != computerEffectDone {
 		t.Fatalf("unexpected type result: %+v", typeResult)
 	}
 	if driver.latest != nil {
-		t.Fatal("unverified type must not leave actable refs")
+		t.Fatal("verified type must require a fresh observation too")
 	}
 	typeCalls := callsFor(readFakeCalls(t, runtimeRoot), "type")
 	if len(typeCalls) != 1 {
@@ -1285,7 +1323,7 @@ func TestComputerDriverActionsUseLatestRefsAndReadEffect(t *testing.T) {
 		ObservationID: observation.ID, Kind: computerActionType, Ref: typeRef, Text: text, TimeoutMS: m1bComputerMinTimeout,
 	})
 	if !errors.As(err, &driverErr) || driverErr.Code != computerErrorNoObservation {
-		t.Fatalf("unverified type must not authorize reuse: %v", err)
+		t.Fatalf("verified type must require a fresh observation: %v", err)
 	}
 	assertNoForbiddenArgs(t, readFakeCalls(t, runtimeRoot))
 }
@@ -1690,7 +1728,7 @@ func TestComputerDriverExplicitUnprovenCarriesNoCapturedContent(t *testing.T) {
 	}
 }
 
-// TestComputerDriverObserveRequiresPinnedCaptureEvidence covers the v1.3.1
+// TestComputerDriverObserveRequiresPinnedCaptureEvidence covers the v1.4.0
 // snapshot identity gap: the envelope carries no process generation
 // (commands/snapshot.rs:135-150), so Observe must prove the capture source
 // from the saved session refmap before any ref can be dispatched.
@@ -2365,10 +2403,7 @@ func TestComputerDriverPostActionDispositionBoundaries(t *testing.T) {
 		driver := newPreparedDriver(t, runtimeRoot, parent)
 		preTree := basicTree("@spre1:e1")
 		postTree := fakeNode("window", "Fixture", "", nil, fakeNode("button", "Applied", "@spost1:e1", nil))
-		data := mustJSON(t, map[string]any{
-			"action":      "click",
-			"disposition": map[string]any{"delivery": "delivered_verified", "retry": "unsafe"},
-		})
+		data := json.RawMessage(`{"action":"click","effect":"observed","disposition":{"delivery":"delivered_verified","retry":"unsafe"},"details":{"witness_diff":["focus_into_target"],"platform_report":{"code":"ACTION_FAILED","message":"private platform detail"}}}`)
 		writeFakeScenario(t, runtimeRoot, fakeScenario{
 			PermissionsData: fakePermissions("granted"),
 			Windows:         mustWindows(t, fixtureWindow()),
@@ -2388,13 +2423,18 @@ func TestComputerDriverPostActionDispositionBoundaries(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !result.Accepted || result.Delivery != computerDeliveryVerified ||
-			result.Effect != computerEffectSmallChange || driver.latest != nil {
+		if !result.Accepted || result.Delivery != computerDeliveryVerified || result.Retry != computerRetryUnsafe ||
+			result.Effect != computerEffectSmallChange || result.AgentCode != "" || driver.latest != nil {
 			t.Fatalf("verified success must perform one transient readback: %+v latest=%v", result, driver.latest)
 		}
-		if count := len(callsFor(readFakeCalls(t, runtimeRoot), "snapshot")); count != 2 {
-			t.Fatalf("expected one verified readback, snapshots=%d", count)
+		if strings.Contains(string(mustJSON(t, result)), "private platform detail") {
+			t.Fatal("verified witness leaked adapter details")
 		}
+		calls := readFakeCalls(t, runtimeRoot)
+		if len(callsFor(calls, "click")) != 1 || len(callsFor(calls, "snapshot")) != 2 {
+			t.Fatal("expected one click and one verified readback")
+		}
+		assertNoForbiddenArgs(t, calls)
 		_, err = driver.Act(context.Background(), computerAction{
 			ObservationID: observation.ID, Kind: computerActionClick, Ref: "@spre1:e1", TimeoutMS: m1bComputerDefaultTimeout,
 		})
@@ -2504,8 +2544,9 @@ func TestComputerDriverActionFailuresAreNeverRetried(t *testing.T) {
 
 	t.Run("uncertain delivery", func(t *testing.T) {
 		errorJSON := mustJSON(t, map[string]any{
-			"code": "TIMEOUT", "message": "SECRET",
+			"code": "ACTION_FAILED", "message": "SECRET",
 			"disposition": map[string]any{"delivery": "delivery_uncertain", "retry": "unsafe"},
+			"details":     map[string]any{"effect": "indeterminate", "witness_diff": []string{"window_title"}},
 		})
 		driver, runtimeRoot, observation := setup(t, errorJSON)
 		result, err := driver.Act(context.Background(), computerAction{
@@ -2515,7 +2556,8 @@ func TestComputerDriverActionFailuresAreNeverRetried(t *testing.T) {
 		if !errors.As(err, &driverErr) || driverErr.Code != computerErrorCommandFailed {
 			t.Fatalf("unexpected error: %v", err)
 		}
-		if !result.Sent || result.Delivery != computerDeliveryUncertain || result.Retry != computerRetryUnsafe {
+		if !result.Sent || result.Accepted || result.Effect != computerEffectUnknown ||
+			result.Delivery != computerDeliveryUncertain || result.Retry != computerRetryUnsafe {
 			t.Fatalf("unexpected result: %+v", result)
 		}
 		if driver.latest != nil {
@@ -3077,6 +3119,34 @@ func waitForFakeCommand(t *testing.T, runtimeRoot, command string) {
 	t.Fatalf("fake never received %s", command)
 }
 
+func TestComputerDriverRequiresEnvelope27(t *testing.T) {
+	for _, test := range []struct {
+		version string
+		code    string
+	}{
+		{"2.7", ""},
+		{"2.6", computerErrorProtocol},
+	} {
+		t.Run(test.version, func(t *testing.T) {
+			runtimeRoot, parent := newFakeRuntime(t)
+			driver := newPreparedDriver(t, runtimeRoot, parent)
+			data := fakeStatusData(driver.sessionID, driver.stateRoot, "granted")
+			writeFakeScenario(t, runtimeRoot, fakeScenario{
+				RawStdout: `{"version":"` + test.version + `","ok":true,"command":"status","data":` + string(data) + `}`,
+			})
+			status, err := driver.Status(t.Context())
+			if test.code != "" {
+				assertDriverCode(t, err, test.code)
+				if status.PermissionsReady {
+					t.Fatalf("status accepted the legacy envelope: %+v", status)
+				}
+			} else if err != nil || !status.PermissionsReady {
+				t.Fatalf("valid 2.7 status rejected: %+v, %v", status, err)
+			}
+		})
+	}
+}
+
 func TestComputerDriverRejectsMalformedAndOversizedOutput(t *testing.T) {
 	t.Run("oversized output", func(t *testing.T) {
 		runtimeRoot, stateRoot := newFakeRuntime(t)
@@ -3154,7 +3224,7 @@ func writeSignedFakeManifest(t *testing.T, runtimeRoot string) {
 		"application":    "org.linksense.desktop",
 		"target":         "darwin/" + goruntime.GOARCH,
 		"runtime_arch":   goruntime.GOARCH,
-		"versions":       map[string]string{"agent_desktop": "1.3.1"},
+		"versions":       map[string]string{"agent_desktop": "1.4.0"},
 		"files": []map[string]string{
 			{"path": computerBinaryRel, "sha256": stale},
 			{"path": computerHelperRel, "sha256": stale},

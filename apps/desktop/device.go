@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/url"
 	"runtime"
 	"strings"
 	"time"
@@ -62,6 +63,9 @@ func (d *Desktop) PairDevice(ctx context.Context, code, name string) (DeviceConn
 	defer d.deviceSetup.Unlock()
 	if err := d.checkCaller(ctx); err != nil {
 		return DeviceConnectionStatus{}, err
+	}
+	if d.desktopWorkbench {
+		return desktopWorkbenchDeviceStatus(), nil
 	}
 	if blocked, err := d.session.sessionBlocked(); err != nil || blocked {
 		return DeviceConnectionStatus{}, errors.New("AUTH_REQUIRED")
@@ -226,6 +230,9 @@ func (d *Desktop) EnsureDevice(ctx context.Context, ownerID string, reenable boo
 	if err := d.checkCaller(ctx); err != nil {
 		return DeviceConnectionStatus{}, err
 	}
+	if d.desktopWorkbench {
+		return desktopWorkbenchDeviceStatus(), nil
+	}
 	if blocked, err := d.session.sessionBlocked(); err != nil || blocked {
 		d.closeDevice()
 		return DeviceConnectionStatus{State: DeviceUnpaired}, err
@@ -299,6 +306,9 @@ var errDeviceRegistrationOffline = errors.New("DESKTOP_DEVICE_REGISTRATION_OFFLI
 func (d *Desktop) SetLocalToolsEnabled(ctx context.Context, enabled bool) (DeviceConnectionStatus, error) {
 	if err := d.checkCaller(ctx); err != nil {
 		return DeviceConnectionStatus{}, err
+	}
+	if d.desktopWorkbench {
+		return desktopWorkbenchDeviceStatus(), nil
 	}
 	if !enabled {
 		d.deviceSetup.Lock()
@@ -417,7 +427,7 @@ func (d *Desktop) postDeviceRegistration(
 }
 
 func (d *Desktop) ensureAccessToken(ctx context.Context, lease accountLease) (string, error) {
-	if token, ok := d.account.currentAccessToken(); ok {
+	if token, ok := d.account.accessTokenFor(lease); ok {
 		return token, nil
 	}
 	return d.refreshNativeAccessToken(ctx, lease)
@@ -427,10 +437,7 @@ func (d *Desktop) refreshNativeAccessToken(ctx context.Context, lease accountLea
 	if err := d.refreshNativeAccount(ctx); err != nil {
 		return "", err
 	}
-	if !d.account.matches(lease) {
-		return "", errAccountRequired
-	}
-	token, ok := d.account.currentAccessToken()
+	token, ok := d.account.accessTokenFor(lease)
 	if !ok {
 		return "", errors.New("AUTH_REQUIRED")
 	}
@@ -438,13 +445,10 @@ func (d *Desktop) refreshNativeAccessToken(ctx context.Context, lease accountLea
 }
 
 func (d *Desktop) refreshNativeAccount(ctx context.Context) error {
-	endpoint := *d.server
-	endpoint.Path = "/api/v1/auth/refresh"
-	request, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint.String(), strings.NewReader("{}"))
+	request, err := nativeRefreshRequest(ctx, d.server)
 	if err != nil {
-		return errors.New("DESKTOP_REQUEST_INVALID")
+		return err
 	}
-	request.Header.Set("Content-Type", "application/json")
 	response, err := d.session.RoundTrip(request)
 	if err != nil {
 		return errors.New("NETWORK_UNAVAILABLE")
@@ -458,6 +462,17 @@ func (d *Desktop) refreshNativeAccount(ctx context.Context) error {
 		return errors.New("AUTH_REQUIRED")
 	}
 	return nil
+}
+
+func nativeRefreshRequest(ctx context.Context, server *url.URL) (*http.Request, error) {
+	endpoint := *server
+	endpoint.Path = refreshSessionPath
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint.String(), strings.NewReader("{}"))
+	if err != nil {
+		return nil, errors.New("DESKTOP_REQUEST_INVALID")
+	}
+	request.Header.Set("Content-Type", "application/json")
+	return request, nil
 }
 
 func readAPIErrorCode(reader io.Reader) string {
@@ -518,6 +533,9 @@ func (d *Desktop) ResumeDevice(ctx context.Context, ownerID string) (DeviceConne
 
 // Caller holds deviceSetup.
 func (d *Desktop) resumeDevice(ownerID string) (DeviceConnectionStatus, error) {
+	if d.desktopWorkbench {
+		return desktopWorkbenchDeviceStatus(), nil
+	}
 	if blocked, err := d.session.sessionBlocked(); err != nil || blocked {
 		d.closeDevice()
 		return DeviceConnectionStatus{State: DeviceUnpaired}, err
@@ -621,6 +639,9 @@ func (d *Desktop) DeviceStatus(ctx context.Context) (DeviceConnectionStatus, err
 	if err := d.checkCaller(ctx); err != nil {
 		return DeviceConnectionStatus{}, err
 	}
+	if d.desktopWorkbench {
+		return desktopWorkbenchDeviceStatus(), nil
+	}
 	if !d.localToolsEnabled() {
 		deviceID, name := d.storedDeviceIdentity()
 		return DeviceConnectionStatus{
@@ -650,6 +671,11 @@ func (d *Desktop) DeviceStatus(ctx context.Context) (DeviceConnectionStatus, err
 
 func (d *Desktop) connectDevice(credential deviceCredential, lease accountLease) DeviceConnectionStatus {
 	d.closeDevice()
+	// Cloud tasks cannot have a filesystem, shell, or computer-control lane
+	// into the private workspace of the new desktop workbench.
+	if d.desktopWorkbench {
+		return desktopWorkbenchDeviceStatus()
+	}
 	connection := newDeviceConnection(d.server, credential, &d.account, lease)
 	connection.files = d.fileRoots
 	connection.approvals = d.cloudApprovals
@@ -671,6 +697,10 @@ func (d *Desktop) connectDevice(credential deviceCredential, lease accountLease)
 	d.mu.Unlock()
 	go connection.run()
 	return connection.Status()
+}
+
+func desktopWorkbenchDeviceStatus() DeviceConnectionStatus {
+	return DeviceConnectionStatus{State: DeviceUnpaired, LocalToolsDisabled: true}
 }
 
 // clearInvalidatedDevice cancels the current connection only when the account

@@ -19,6 +19,7 @@ const hostInfoSchema = z.strictObject({
   platform: z.enum(["darwin", "windows"]),
   version: z.string().min(1),
   macSignOut: z.literal(true).optional(),
+  desktopWorkbench: z.boolean().optional(),
 })
 
 const desktopUpdateStates = [
@@ -128,6 +129,19 @@ export type DesktopWorkspaceNotice = z.infer<
 export type DesktopArtifactDownloadSaved = z.infer<
   typeof artifactDownloadSavedSchema
 >
+
+const cloudArtifactSaveSchema = artifactDownloadSavedSchema
+  .extend({
+    name: artifactDownloadSavedSchema.shape.name.refine(
+      (name) =>
+        name !== "." &&
+        name !== ".." &&
+        !name.includes("/") &&
+        !name.includes("\0")
+    ),
+  })
+  .partial({ handle: true })
+  .nullable()
 
 export type DesktopNotificationResult =
   "shown" | "denied" | "unsupported" | "cancelled" | "stale" | "failed"
@@ -287,6 +301,21 @@ export async function revealDesktopArtifactDownload(
   )
 }
 
+export async function saveDesktopCloudArtifact(
+  conversationId: string,
+  fileId: string,
+  suggestedName: string
+): Promise<z.infer<typeof cloudArtifactSaveSchema>> {
+  if (!isMacDesktopHost()) throw new Error("DESKTOP_HOST_UNAVAILABLE")
+  return cloudArtifactSaveSchema.parse(
+    await Desktop.saveCloudWorkbenchArtifact(
+      conversationId,
+      fileId,
+      suggestedName
+    )
+  )
+}
+
 /** Native completion events carry an opaque handle and the saved file name. */
 export function subscribeDesktopArtifactSaved(
   listener: (saved: DesktopArtifactDownloadSaved) => void
@@ -358,6 +387,10 @@ export function isDesktopHost(): boolean {
 
 export function isMacDesktopHost(): boolean {
   return isDesktopHost() && hostInfo?.platform === "darwin"
+}
+
+export function supportsDesktopWorkbench(): boolean {
+  return isMacDesktopHost() && hostInfo?.desktopWorkbench === true
 }
 
 export function supportsMacDesktopSignOut(): boolean {
@@ -710,6 +743,7 @@ export function installDesktopNavigationBridge(): void {
       cancelPendingApprovalNotificationClick()
       pendingUpdateNavigation = { path: value, ownerId: launchContext.ownerId }
     } else if (value === desktopDeviceSettingsHref) {
+      if (supportsDesktopWorkbench()) return
       // Null means the bridge is installed but Desktop.info has not resolved.
       // Windows never opens this Mac-only pairing surface, so it must not
       // cancel an unrelated pending approval there.
@@ -904,7 +938,11 @@ function flushPendingDesktopLaunch(): void {
     pendingUpdateNavigation = null
     if (notificationPath !== pathname)
       launchNavigationListener(notificationPath)
-  } else if (pendingPairingNavigation && isMacDesktopHost()) {
+  } else if (
+    pendingPairingNavigation &&
+    isMacDesktopHost() &&
+    !supportsDesktopWorkbench()
+  ) {
     const { path } = pendingPairingNavigation
     pendingPairingNavigation = null
     pendingUpdateNavigation = null
@@ -928,7 +966,9 @@ export async function initializeDesktopHost(): Promise<null> {
   installDesktopNotificationClickBridge()
   hostInfo = hostInfoSchema.parse(await Desktop.info())
   document.documentElement.dataset.desktopPlatform = hostInfo.platform
-  if (hostInfo.platform === "windows") pendingPairingNavigation = null
+  if (hostInfo.platform === "windows" || supportsDesktopWorkbench()) {
+    pendingPairingNavigation = null
+  }
   desktopNotificationsSupported = false
   if (hostInfo.platform === "darwin") {
     try {

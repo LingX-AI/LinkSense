@@ -265,7 +265,7 @@ func TestComputerExecutorBridgeMapsSharedWireResults(t *testing.T) {
 
 	statusFrame := sendComputerCommand(t, run, "90000000-0000-4000-8000-000000000501", selection, "", true, `{"kind":"status"}`)
 	statusKind, status := typedComputerFrame(t, statusFrame)
-	if statusKind != "status" || status["available"] != true || status["agent_desktop_version"] != "1.3.1" {
+	if statusKind != "status" || status["available"] != true || status["agent_desktop_version"] != "1.4.0" {
 		t.Fatalf("unexpected status: %+v", statusFrame)
 	}
 	assertComputerStatusWire(t, status)

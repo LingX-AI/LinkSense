@@ -21,7 +21,10 @@ import (
 	"github.com/egoist/mygo/netproxy"
 )
 
-const refreshCookieName = "linksense_refresh"
+const (
+	refreshCookieName  = "linksense_refresh"
+	refreshSessionPath = "/api/v1/auth/refresh"
+)
 
 type credentialStore interface {
 	Get(string) ([]byte, error)
@@ -30,19 +33,21 @@ type credentialStore interface {
 }
 
 type storedRefreshSession struct {
-	Token     string    `json:"token"`
-	ExpiresAt time.Time `json:"expiresAt"`
+	Token     string          `json:"token"`
+	ExpiresAt time.Time       `json:"expiresAt"`
+	Offline   json.RawMessage `json:"offline,omitempty"`
 }
 
 // The refresh cookie belongs to the native client; the WebView never persists it.
 type sessionTransport struct {
-	server        *url.URL
-	store         credentialStore
-	base          http.RoundTripper
-	account       *workspaceAccount
-	mu            sync.Mutex
-	signedOut     bool
-	signedOutPath string
+	server         *url.URL
+	store          credentialStore
+	base           http.RoundTripper
+	account        *workspaceAccount
+	offlineEnabled bool
+	mu             sync.Mutex
+	signedOut      bool
+	signedOutPath  string
 	// signOutPending is set before sign-out waits for the auth mutex or device
 	// shutdown, so a queued or in-flight refresh/exchange cannot revive the
 	// session. authEpoch increments with each request so a response that
@@ -92,10 +97,15 @@ func serverCredentialKey(server *url.URL, purpose string) string {
 }
 
 func (t *sessionTransport) RoundTrip(request *http.Request) (*http.Response, error) {
+	return t.roundTrip(request, nil)
+}
+
+func (t *sessionTransport) roundTrip(request *http.Request, offline *accountLease) (*http.Response, error) {
 	if !allowsAPIRequest(t.server, request) {
 		return nil, errors.New("DESKTOP_REQUEST_FORBIDDEN")
 	}
 	authRequest := strings.HasPrefix(request.URL.Path, "/api/v1/auth/")
+	refresh := request.URL.Path == refreshSessionPath
 	var authEpoch uint64
 	if authRequest {
 		// A request that was issued, or is waiting for the auth mutex, while
@@ -105,16 +115,25 @@ func (t *sessionTransport) RoundTrip(request *http.Request) (*http.Response, err
 		}
 		authEpoch = t.authEpoch.Load()
 		// Refresh rotation and logout must not race in the native cookie store.
-		t.mu.Lock()
+		if offline == nil {
+			t.mu.Lock()
+		} else if !t.mu.TryLock() {
+			// A pending authentication request can still revoke the proof.
+			return nil, errors.New("DESKTOP_REQUEST_FORBIDDEN")
+		}
 		defer t.mu.Unlock()
-		if t.authEpoch.Load() != authEpoch || t.signOutPending.Load() {
+		if !t.authRequestCurrent(authEpoch) {
 			return nil, errors.New("DESKTOP_REQUEST_FORBIDDEN")
 		}
 	}
 	out := request.Clone(request.Context())
 	cancel := context.CancelFunc(func() {})
 	if authRequest {
-		ctx, stop := context.WithTimeout(out.Context(), 30*time.Second)
+		timeout := 30 * time.Second
+		if offline != nil {
+			timeout = localCodexOfflineProbeTimeout
+		}
+		ctx, stop := context.WithTimeout(out.Context(), timeout)
 		cancel = stop
 		out = out.Clone(ctx)
 	}
@@ -129,6 +148,7 @@ func (t *sessionTransport) RoundTrip(request *http.Request) (*http.Response, err
 	out.Header.Del("Referer")
 	blocked := false
 	sentRefreshCookie := false
+	var session storedRefreshSession
 	if authRequest {
 		var err error
 		blocked, err = t.refreshBlocked()
@@ -145,26 +165,31 @@ func (t *sessionTransport) RoundTrip(request *http.Request) (*http.Response, err
 			return nil, errors.New("DESKTOP_CREDENTIAL_STORE_UNAVAILABLE")
 		}
 		if err == nil {
-			var session storedRefreshSession
-			if json.Unmarshal(data, &session) != nil || !session.ExpiresAt.After(time.Now()) {
+			if json.Unmarshal(data, &session) != nil || !session.ExpiresAt.After(time.Now()) ||
+				!validRefreshCookieValue(session.Token) {
+				t.clearAccount()
 				if err := t.store.Delete(t.secretKey()); err != nil {
 					return nil, errors.New("DESKTOP_CREDENTIAL_STORE_UNAVAILABLE")
 				}
-				t.clearAccount()
 			} else {
 				out.AddCookie(&http.Cookie{Name: refreshCookieName, Value: session.Token})
 				sentRefreshCookie = true
 			}
+		} else if t.account != nil {
+			t.account.clearOffline()
 		}
 	}
 	response, err := t.base.RoundTrip(out)
 	if err != nil {
+		if offline != nil && sentRefreshCookie {
+			*offline = t.restoreOfflineLease(request.Context(), authEpoch, session)
+		}
 		return nil, errors.New("DESKTOP_API_UNAVAILABLE")
 	}
 	// Sign-out can begin while this auth request is on the wire. Discard the
 	// response before storing a rotation or establishing a session; the
 	// sign-out that is waiting for the auth mutex proceeds next.
-	if authRequest && (t.authEpoch.Load() != authEpoch || t.signOutPending.Load()) {
+	if authRequest && !t.authRequestCurrent(authEpoch) {
 		response.Body.Close()
 		return nil, errors.New("DESKTOP_REQUEST_FORBIDDEN")
 	}
@@ -174,45 +199,81 @@ func (t *sessionTransport) RoundTrip(request *http.Request) (*http.Response, err
 		response.Body.Close()
 		return nil, errors.New("DESKTOP_LOGIN_FAILED")
 	}
+	success := response.StatusCode >= 200 && response.StatusCode < 300
+	denied := refresh && (response.StatusCode == http.StatusUnauthorized || response.StatusCode == http.StatusForbidden)
+	outage := refresh && response.StatusCode >= 500 && response.StatusCode < 600
+	if denied {
+		if sentRefreshCookie {
+			if err := t.invalidateSessionLocked(); err != nil {
+				response.Body.Close()
+				return nil, err
+			}
+		} else {
+			t.clearAccount()
+		}
+	}
+	if outage && offline != nil && sentRefreshCookie {
+		*offline = t.restoreOfflineLease(request.Context(), authEpoch, session)
+	}
+	var proof *refreshAccount
+	if refresh && success && t.account != nil && sentRefreshCookie {
+		proof = readRefreshAccount(response)
+		if !t.authRequestCurrent(authEpoch) {
+			response.Body.Close()
+			return nil, errors.New("DESKTOP_REQUEST_FORBIDDEN")
+		}
+	}
 	storedSession := false
-	rotatedRefresh := false
+	deletedRefresh := false
 	var rotatedExpiry time.Time
 	for _, cookie := range response.Cookies() {
-		if !authRequest || cookie.Name != refreshCookieName {
+		if !authRequest || denied || outage || cookie.Name != refreshCookieName {
 			continue
 		}
 		if cookie.MaxAge < 0 || (!cookie.Expires.IsZero() && cookie.Expires.Before(time.Now())) {
 			err = t.store.Delete(t.secretKey())
 			t.clearAccount()
+			deletedRefresh = true
+			rotatedExpiry = time.Time{}
 		} else if cookie.HttpOnly && cookie.Path == "/api/v1/auth" &&
 			(cookie.Secure || t.server.Scheme == "http") &&
 			(cookie.Domain == "" || strings.EqualFold(cookie.Domain, t.server.Hostname())) {
-			if blocked && request.URL.Path == "/api/v1/auth/refresh" {
+			if (blocked && refresh) || !validRefreshCookieValue(cookie.Value) {
 				continue
 			}
+			now := time.Now()
 			expiry := cookie.Expires
 			if cookie.MaxAge > 0 {
-				expiry = time.Now().Add(time.Duration(cookie.MaxAge) * time.Second)
+				expiry = now.Add(time.Duration(cookie.MaxAge) * time.Second)
 			}
-			if expiry.IsZero() || !expiry.After(time.Now()) {
+			if !expiry.After(now) {
 				continue
 			}
+			replacement := storedRefreshSession{Token: cookie.Value, ExpiresAt: expiry}
+			if t.offlineEnabled && proof != nil {
+				replacement.Offline = t.verifiedOfflineAccount(now, replacement, proof)
+			}
 			var data []byte
-			data, err = json.Marshal(storedRefreshSession{Token: cookie.Value, ExpiresAt: expiry})
+			data, err = json.Marshal(replacement)
 			if err == nil {
 				err = t.store.Set(t.secretKey(), data)
 			}
 			if err == nil {
-				rotatedRefresh = true
 				rotatedExpiry = expiry
+			} else {
+				// The server may already have invalidated the previous token.
+				_ = t.invalidateSessionLocked()
 			}
-			if err == nil && response.StatusCode >= 200 && response.StatusCode < 300 &&
-				request.URL.Path != "/api/v1/auth/refresh" {
-				err = t.allowNewSession()
+			if err == nil && !refresh {
+				if success {
+					err = t.allowNewSession()
+				} else {
+					t.clearAccount()
+				}
 			}
 			if loginExchange && out.Context().Err() != nil {
 				response.Body.Close()
-				if clearErr := t.clearSessionLocked(); clearErr != nil {
+				if clearErr := t.invalidateSessionLocked(); clearErr != nil {
 					return nil, clearErr
 				}
 				return nil, errors.New("DESKTOP_LOGIN_CANCELLED")
@@ -228,25 +289,41 @@ func (t *sessionTransport) RoundTrip(request *http.Request) (*http.Response, err
 		response.Body.Close()
 		return nil, errors.New("DESKTOP_LOGIN_FAILED")
 	}
-	if authRequest && request.URL.Path == "/api/v1/auth/refresh" {
-		// Preserve the exact response for the WebView while learning only the
-		// account id and session expiry from a refresh the native transport
-		// authenticated with its own stored cookie and whose rotation it stored.
-		stale := t.captureRefreshAccount(response, refreshAccountProof{
-			trusted:          !blocked && sentRefreshCookie && rotatedRefresh,
-			credentialExpiry: rotatedExpiry,
-			epoch:            authEpoch,
-		})
-		if stale {
+	if refresh && t.account != nil && success {
+		switch {
+		case proof == nil || rotatedExpiry.IsZero():
+			t.clearAccount()
+			if !deletedRefresh && rotatedExpiry.IsZero() && sentRefreshCookie && len(session.Offline) != 0 {
+				// An incomplete success cannot vouch for an older offline proof.
+				session.Offline = nil
+				data, storeErr := json.Marshal(session)
+				if storeErr == nil {
+					storeErr = t.store.Set(t.secretKey(), data)
+				}
+				if storeErr != nil {
+					_ = t.invalidateSessionLocked()
+					response.Body.Close()
+					return nil, errors.New("DESKTOP_CREDENTIAL_STORE_UNAVAILABLE")
+				}
+			}
+		case !t.account.setForRefreshIf(proof.id, proof.expiresAt, rotatedExpiry, func() bool {
+			return t.authRequestCurrent(authEpoch)
+		}):
 			response.Body.Close()
 			return nil, errors.New("DESKTOP_REQUEST_FORBIDDEN")
+		default:
+			if lease, ok := t.account.lease(); ok {
+				t.account.setAccessToken(lease, proof.accessToken, proof.accessExpires)
+			}
 		}
+	} else if refresh && !denied && !outage && !rotatedExpiry.IsZero() {
+		t.clearAccount()
 	}
 	// A blocked body read or credential-store write can outlive the response
 	// checks above. Never return an auth success once sign-out has been
 	// requested; the locked clearSession that follows deletes any rotation the
 	// unavoidable in-flight I/O already wrote.
-	if authRequest && (t.signOutPending.Load() || t.authEpoch.Load() != authEpoch) {
+	if authRequest && !t.authRequestCurrent(authEpoch) {
 		response.Body.Close()
 		return nil, errors.New("DESKTOP_REQUEST_FORBIDDEN")
 	}
@@ -254,6 +331,14 @@ func (t *sessionTransport) RoundTrip(request *http.Request) (*http.Response, err
 	response.Body = &sessionResponseBody{ReadCloser: response.Body, cancel: cancel}
 	succeeded = true
 	return response, nil
+}
+
+func validRefreshCookieValue(value string) bool {
+	return value != "" && (&http.Cookie{Name: refreshCookieName, Value: value}).Valid() == nil
+}
+
+func (t *sessionTransport) authRequestCurrent(epoch uint64) bool {
+	return !t.signOutPending.Load() && t.authEpoch.Load() == epoch
 }
 
 type sessionResponseBody struct {
@@ -302,6 +387,10 @@ func (t *sessionTransport) clearSessionLocked() error {
 	// Keep sign-out intent visible until the credential and marker are handled;
 	// the auth mutex still orders this against a refresh that is on the wire.
 	defer t.signOutPending.Store(false)
+	return t.invalidateSessionLocked()
+}
+
+func (t *sessionTransport) invalidateSessionLocked() error {
 	t.signedOut = true
 	t.clearAccount()
 	var markerErr error

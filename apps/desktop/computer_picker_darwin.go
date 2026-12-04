@@ -107,21 +107,32 @@ func showComputerTargetPicker(ctx context.Context, parent *mygo.Window, options 
 		windowOptions.Parent = parent
 		windowOptions.Modal = true
 	}
-	window := mygo.NewWindow(windowOptions)
-	model.focused = window.IsFocused
-	window.OnClose(func(*mygo.CloseEvent) { model.cancel() })
-	window.Show()
-	window.Focus()
+	var window *mygo.Window
+	mygo.App.WhenReady(func() {
+		if ctx.Err() != nil {
+			return
+		}
+		window = mygo.NewWindow(windowOptions)
+		model.focused = window.IsFocused
+		window.OnClose(func(*mygo.CloseEvent) { model.cancel() })
+		window.Show()
+		window.Focus()
+	})
+	// A cancellation during application shutdown cannot wait on the main
+	// thread while that thread waits for the native executor to finish.
+	defer mygo.App.WhenReady(func() {
+		if window != nil && !window.IsDestroyed() {
+			window.Close()
+		}
+	})
 	select {
 	case outcome := <-model.done:
-		window.Close()
 		if !outcome.selected {
 			return computerSelectedTarget{}, errComputerPickerCanceled
 		}
 		return outcome.target, nil
 	case <-ctx.Done():
 		model.cancel()
-		window.Close()
 		return computerSelectedTarget{}, ctx.Err()
 	}
 }

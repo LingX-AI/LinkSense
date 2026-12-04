@@ -1207,6 +1207,7 @@ export function apiEventStreamRequest(
     signal: AbortSignal
     lastEventId?: string
     loginSessionBoundary?: LoginSessionBoundary
+    executionTarget?: "cloud"
   }
 ) {
   const loginSessionBoundary =
@@ -1223,7 +1224,10 @@ export function apiEventStreamRequest(
       }
 
       const response = await hostFetch(
-        buildApiUrl(path, { last_event_id: options.lastEventId }),
+        buildApiUrl(path, {
+          last_event_id: options.lastEventId,
+          execution_target: options.executionTarget,
+        }),
         {
           headers,
           credentials: "include",
@@ -1237,6 +1241,7 @@ export function apiEventStreamRequest(
       assertResponseLoginSessionCurrent(response, loginSessionBoundary)
       validateResponseBuild(response.headers)
       if (response.status === 401) {
+        void response.body?.cancel().catch(() => undefined)
         throw new ApiError({ status: 401, errorCode: "AUTH_REQUIRED" })
       }
       return response

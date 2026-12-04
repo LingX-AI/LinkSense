@@ -317,7 +317,7 @@ func TestNativeCrossOriginApplicationAnnotation(t *testing.T) {
 	wait(`document.querySelector('[role=dialog] textarea') !== null`)
 	run(`(() => {
 		const input = document.querySelector('[role=dialog] textarea');
-		Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(input, 'Make this control clearer.');
+		Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), 'value').set.call(input, 'Make this control clearer.');
 		input.dispatchEvent(new Event('input', {bubbles:true}));
 	})()`)
 	wait(`document.querySelector('[role=dialog] button[aria-label="Add annotation"]')?.disabled === false`)

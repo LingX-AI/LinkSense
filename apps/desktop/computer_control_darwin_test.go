@@ -1732,14 +1732,15 @@ func TestShellMenusExposeLocalizedEmergencyPause(t *testing.T) {
 	for _, locale := range []string{"zh-CN", "en-US", "es-ES", "pt-BR", "fr-FR", "ja-JP"} {
 		tx := locales.In(locale)
 		app, tray := desktop.shellMenus(tx)
-		for name, menu := range map[string]*mygo.Menu{"app": app, "tray": tray} {
-			item := menu.ItemByID("pause-computer")
-			if item == nil || item.Click == nil {
-				t.Fatalf("%s has no pause action in %s", name, locale)
-			}
-			if item.Label != tx.PauseComputerControl() {
-				t.Fatalf("%s pause label %q is not localized in %s", name, item.Label, locale)
-			}
+		item := app.ItemByID("pause-computer")
+		if item == nil || item.Click == nil {
+			t.Fatalf("the app menu has no pause action in %s", locale)
+		}
+		if item.Label != tx.PauseComputerControl() {
+			t.Fatalf("app pause label %q is not localized in %s", item.Label, locale)
+		}
+		if tray.ItemByID("pause-computer") != nil {
+			t.Fatalf("the tray menu still exposes pause in %s", locale)
 		}
 		if accelerator := app.ItemByID("pause-computer").Accelerator; accelerator != computerEmergencyPauseAccelerator {
 			t.Fatalf("pause accelerator is %q", accelerator)
@@ -1760,34 +1761,31 @@ func TestShellMenusExposeLocalizedStopComputerControlBesidePause(t *testing.T) {
 	for _, locale := range []string{"zh-CN", "en-US", "es-ES", "pt-BR", "fr-FR", "ja-JP"} {
 		tx := locales.In(locale)
 		app, tray := desktop.shellMenus(tx)
-		for name, menu := range map[string]*mygo.Menu{"app": app, "tray": tray} {
-			item := menu.ItemByID("stop-computer")
-			if item == nil || item.Click == nil {
-				t.Fatalf("%s has no stop action in %s", name, locale)
+		item := app.ItemByID("stop-computer")
+		if item == nil || item.Click == nil {
+			t.Fatalf("the app menu has no stop action in %s", locale)
+		}
+		if item.Label != tx.StopComputerControl() {
+			t.Fatalf("app stop label %q is not localized in %s", item.Label, locale)
+		}
+		if item.Accelerator != computerEmergencyStopAccelerator {
+			t.Fatalf("app stop shortcut is %q, want %q", item.Accelerator, computerEmergencyStopAccelerator)
+		}
+		items := submenuOf(app)
+		pauseIndex, stopIndex := -1, -1
+		for index, entry := range items {
+			switch entry.ID {
+			case "pause-computer":
+				pauseIndex = index
+			case "stop-computer":
+				stopIndex = index
 			}
-			if item.Label != tx.StopComputerControl() {
-				t.Fatalf("%s stop label %q is not localized in %s", name, item.Label, locale)
-			}
-			wantAccelerator := ""
-			if name == "app" {
-				wantAccelerator = computerEmergencyStopAccelerator
-			}
-			if item.Accelerator != wantAccelerator {
-				t.Fatalf("%s stop shortcut is %q, want %q", name, item.Accelerator, wantAccelerator)
-			}
-			items := submenuOf(menu)
-			pauseIndex, stopIndex := -1, -1
-			for index, entry := range items {
-				switch entry.ID {
-				case "pause-computer":
-					pauseIndex = index
-				case "stop-computer":
-					stopIndex = index
-				}
-			}
-			if pauseIndex < 0 || stopIndex != pauseIndex+1 {
-				t.Fatalf("%s stop is not directly beside pause in %s", name, locale)
-			}
+		}
+		if pauseIndex < 0 || stopIndex != pauseIndex+1 {
+			t.Fatalf("app stop is not directly beside pause in %s", locale)
+		}
+		if tray.ItemByID("stop-computer") != nil {
+			t.Fatalf("the tray menu still exposes stop in %s", locale)
 		}
 		if accelerator := app.ItemByID("pause-computer").Accelerator; accelerator != computerEmergencyPauseAccelerator {
 			t.Fatalf("pause accelerator is %q", accelerator)
@@ -1796,41 +1794,33 @@ func TestShellMenusExposeLocalizedStopComputerControlBesidePause(t *testing.T) {
 }
 
 func TestShellStopItemsRouteToTheHostStop(t *testing.T) {
-	for _, source := range []string{"app", "tray"} {
-		t.Run(source, func(t *testing.T) {
-			platform := &controlTestPlatform{
-				eligible: true,
-				pick:     func(context.Context, *Desktop) (computerSelectedTarget, error) { return controlFixtureTarget(), nil },
-			}
-			harness := startControlHarness(t, []string{m1bComputerOperation}, platform)
-			executor := &controlTestExecutor{closedDone: make(chan struct{})}
-			platform.executor = func(context.Context, *Desktop, computerSelectedTarget, m1bComputerSelection) (computerProductExecutor, error) {
-				return executor, nil
-			}
-			selectionID := selectActiveTarget(t, harness, platform)
-			app, tray := harness.desktop.shellMenus(locales.In("en-US"))
-			menu := app
-			if source == "tray" {
-				menu = tray
-			}
-			item := menu.ItemByID("stop-computer")
-			if item == nil || item.Click == nil {
-				t.Fatalf("the %s menu has no stop action", source)
-			}
-			item.Click(item, nil)
-			frame := nextControlFrame(t, harness.socket, computerControlRequestType)
-			body := controlFrameBody(t, frame)
-			if body["action"] != "stop" || body["selection_id"] != selectionID ||
-				body["conversation_id"] != controlConversation || body["turn_id"] != controlTurn {
-				t.Fatalf("the %s stop was not bound to the host selection: %+v", source, body)
-			}
-			sendControlAck(t, harness.socket, frame["id"].(string), computerControlStateStopped,
-				controlSession, selectionID, controlGeneration, time.Now())
-			waitComputerStatus(t, harness.control, harness.desktop, controlConversation, controlTurn, computerControlStateStopped)
-			executor.awaitClosed(t)
-			expectNoControlFrame(t, harness.socket, 80*time.Millisecond)
-		})
+	platform := &controlTestPlatform{
+		eligible: true,
+		pick:     func(context.Context, *Desktop) (computerSelectedTarget, error) { return controlFixtureTarget(), nil },
 	}
+	harness := startControlHarness(t, []string{m1bComputerOperation}, platform)
+	executor := &controlTestExecutor{closedDone: make(chan struct{})}
+	platform.executor = func(context.Context, *Desktop, computerSelectedTarget, m1bComputerSelection) (computerProductExecutor, error) {
+		return executor, nil
+	}
+	selectionID := selectActiveTarget(t, harness, platform)
+	app, _ := harness.desktop.shellMenus(locales.In("en-US"))
+	item := app.ItemByID("stop-computer")
+	if item == nil || item.Click == nil {
+		t.Fatal("the app menu has no stop action")
+	}
+	item.Click(item, nil)
+	frame := nextControlFrame(t, harness.socket, computerControlRequestType)
+	body := controlFrameBody(t, frame)
+	if body["action"] != "stop" || body["selection_id"] != selectionID ||
+		body["conversation_id"] != controlConversation || body["turn_id"] != controlTurn {
+		t.Fatalf("the stop was not bound to the host selection: %+v", body)
+	}
+	sendControlAck(t, harness.socket, frame["id"].(string), computerControlStateStopped,
+		controlSession, selectionID, controlGeneration, time.Now())
+	waitComputerStatus(t, harness.control, harness.desktop, controlConversation, controlTurn, computerControlStateStopped)
+	executor.awaitClosed(t)
+	expectNoControlFrame(t, harness.socket, 80*time.Millisecond)
 }
 
 func TestComputerControlStatusIsBoundToExactScopeAndGeneration(t *testing.T) {

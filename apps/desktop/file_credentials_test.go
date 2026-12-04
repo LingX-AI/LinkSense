@@ -34,3 +34,26 @@ func TestFileCredentialStorePersistsWithoutTheKeychain(t *testing.T) {
 		t.Fatalf("deleted credential error = %v", err)
 	}
 }
+
+func TestFileCredentialStoreDoesNotPublishFailedWrites(t *testing.T) {
+	root := t.TempDir()
+	store := newFileCredentialStore(root)
+	if err := store.Set("refresh.example", []byte("verified")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(root, credentialsFileName+".tmp"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Set("refresh.example", []byte("replacement")); err == nil {
+		t.Fatal("the blocked rotation write succeeded")
+	}
+	if err := store.Delete("refresh.example"); err == nil {
+		t.Fatal("the blocked deletion succeeded")
+	}
+	for _, reader := range []*fileCredentialStore{store, newFileCredentialStore(root)} {
+		value, err := reader.Get("refresh.example")
+		if err != nil || string(value) != "verified" {
+			t.Fatal("the original credential did not survive the failed writes")
+		}
+	}
+}

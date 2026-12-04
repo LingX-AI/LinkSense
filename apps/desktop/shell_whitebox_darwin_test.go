@@ -67,7 +67,7 @@ func TestNativeMenuReopensSamePageAndHonorsUnsavedChanges(t *testing.T) {
 	whiteboxWait(t, p, `document.querySelector("#custom-instructions")?.disabled === false`)
 	if _, err := p.Eval(`(() => {
 		const el = document.querySelector("#custom-instructions");
-		Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(el, "Unsaved fixture");
+		Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), "value").set.call(el, "Unsaved fixture");
 		el.dispatchEvent(new Event("input", { bubbles: true }));
 	})()`); err != nil {
 		t.Fatal(err)
@@ -121,7 +121,7 @@ func TestNativeMacHistoryMenuHonorsUnsavedChanges(t *testing.T) {
 	if _, err := p.Eval(`(() => {
 		window.__nativeHistorySentinel = "retained";
 		const el = document.querySelector("#custom-instructions");
-		Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(el, "Unsaved fixture");
+		Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), "value").set.call(el, "Unsaved fixture");
 		el.dispatchEvent(new Event("input", { bubbles: true }));
 	})()`); err != nil {
 		t.Fatal(err)
@@ -252,12 +252,16 @@ func nativeDeepLinkHonorsUnsavedSettingsOnce(t *testing.T, link, arrived, invali
 	if _, err := p.Eval(`(() => {
 		window.__conversationDeepLinkSentinel = "retained";
 		const field = document.querySelector("#custom-instructions");
-		Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(field, "Unsaved fixture");
+		Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), "value").set.call(field, "Unsaved fixture");
 		field.dispatchEvent(new Event("input", { bubbles: true }));
 	})()`); err != nil {
 		t.Fatal(err)
 	}
-	whiteboxWait(t, p, `document.querySelector("#custom-instructions")?.form.querySelector("button[type=submit]").disabled === false`)
+	whiteboxWait(t, p, `new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => {
+		const field = document.querySelector("#custom-instructions");
+		resolve(field?.value === "Unsaved fixture" &&
+			field.form.querySelector("button[type=submit]").disabled === false);
+	})))`)
 
 	d.handleOpenURL(link)
 	whiteboxWait(t, p, `location.pathname === "/settings/personalization" && !!document.querySelector("[role=alertdialog]")`)

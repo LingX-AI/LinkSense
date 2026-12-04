@@ -1487,7 +1487,7 @@ func (c *computerControl) observeRuntimeFrame(connection *deviceConnection, fram
 // overwrite a newer one; the actual native update is scheduled on the UI thread
 // by the shortcut owner and never waits here.
 func (c *computerControl) syncEmergencyShortcut() {
-	if c == nil || c.desktop == nil {
+	if c == nil || c.desktop == nil || c.desktop.desktopWorkbench {
 		return
 	}
 	c.shortcutMu.Lock()

@@ -13,7 +13,7 @@ import (
 
 func main() {
 	mygo.App.SetName("LinkSense")
-	desktop := &Desktop{}
+	desktop := &Desktop{desktopWorkbench: runtime.GOOS == "darwin"}
 	mygo.App.OnNotificationClick(desktop.handleNotificationClick)
 	mygo.App.OnBeforeQuit(desktop.beforeQuit)
 	mygo.App.OnQuitCanceled(desktop.updateQuitCanceled)

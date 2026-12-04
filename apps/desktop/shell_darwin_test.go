@@ -2,12 +2,95 @@ package main
 
 import (
 	"errors"
+	"os"
 	"testing"
 	"time"
 
 	"github.com/LingX-AI/linksense/apps/desktop/locales"
 	"github.com/egoist/mygo"
 )
+
+func TestShellWorkbenchComputerStopRetiresOnlyTheWindowGrant(t *testing.T) {
+	d, run, _, executor, response := localComputerFixture(t)
+	tx := locales.In("en-US")
+	app, tray := d.shellMenus(tx)
+	if app.ItemByID("pause-computer") != nil {
+		t.Fatal("the workbench exposes the obsolete Pause action")
+	}
+	if tray.ItemByID("pause-computer") != nil || tray.ItemByID("stop-computer") != nil {
+		t.Fatal("the workbench tray exposes computer controls")
+	}
+	stop := app.ItemByID("stop-computer")
+	if stop == nil || stop.Click == nil || !stop.IsEnabled() || !stop.IsVisible() ||
+		stop.Label != tx.StopComputerControl() || stop.Accelerator != computerEmergencyStopAccelerator {
+		t.Fatalf("the workbench Stop action is unavailable or misconfigured: %+v", stop)
+	}
+
+	approval := allowLocalComputerFixture(t, run, response, "observe", "computer_observe", `{}`)
+	requestLocalComputerFixture(t, run.client, "next-observe", "computer_observe", `{}`)
+	session := run.computer.session.(*localCodexComputerDarwin)
+	session.mu.Lock()
+	grant := session.grant
+	session.mu.Unlock()
+	if grant == nil {
+		t.Fatal("the fixture could not acquire a window grant")
+	}
+
+	stop.Click(stop, nil)
+	expectLocalComputerAnswer(t, response, "next-observe", "Cancel")
+	awaitLocalComputerFixture(t, grant.done)
+	if got := session.status(approval.ThreadID); got.State != "stopped" || got.TurnID != approval.TurnID {
+		t.Fatalf("Stop did not retire the selected window: %+v", got)
+	}
+	if closed, _, _ := executor.snapshot(); !closed {
+		t.Fatal("Stop left the window executor open")
+	}
+	if err := run.client.output.SetReadDeadline(time.Now().Add(100 * time.Millisecond)); err != nil {
+		t.Fatal(err)
+	}
+	if response.Scan() || !errors.Is(response.Err(), os.ErrDeadlineExceeded) {
+		t.Fatalf("Stop sent an extra Codex frame or closed the transport: %q, %v", response.Text(), response.Err())
+	}
+	if lease, err := d.acquireLocalCodexUpdate(t.Context()); !errors.Is(err, errUpdateAdmissionBusy) {
+		if lease != nil {
+			lease.release()
+		}
+		t.Fatalf("Stop did not leave the Codex turn running: %v", err)
+	}
+}
+
+func TestShellTrayMenuIsCompactAndStandard(t *testing.T) {
+	for _, locale := range []string{"zh-CN", "en-US", "es-ES", "fr-FR", "ja-JP", "pt-BR"} {
+		t.Run(locale, func(t *testing.T) {
+			tx := locales.In(locale)
+			_, tray := (&Desktop{}).shellMenus(tx)
+			items := tray.Items()
+			want := []struct {
+				id    string
+				label string
+			}{
+				{"show-window", tx.ShowWindow()},
+				{"new-task", tx.NewTask()},
+				{"settings", tx.Preferences()},
+				{"close-to-tray", tx.CloseToTray()},
+				{"", ""},
+				{"", tx.Quit()},
+			}
+			if len(items) != len(want) {
+				t.Fatalf("tray has %d entries, want %d", len(items), len(want))
+			}
+			for index, expected := range want {
+				if items[index].ID != expected.id || items[index].Label != expected.label {
+					t.Fatalf("tray entry %d = id %q label %q, want id %q label %q",
+						index, items[index].ID, items[index].Label, expected.id, expected.label)
+				}
+			}
+			if tray.ItemByID("pause-computer") != nil || tray.ItemByID("stop-computer") != nil {
+				t.Fatal("tray must not contain computer-control actions")
+			}
+		})
+	}
+}
 
 // TestShellMenusKeepViewActionsWithoutPageZoom inspects the prepared MyGo menu
 // tree. A bare RoleViewMenu expands to page zoom roles and their Cmd+Plus,

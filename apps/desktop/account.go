@@ -21,14 +21,13 @@ const (
 	maxAccountSessionLifetime = 90 * 24 * time.Hour
 )
 
-// workspaceAccount is the signed-in account learned from a successful native
-// refresh. It holds only an account id and its session expiry in process
-// memory: no token, JWT claim, cookie, or profile data is retained. The
-// WebView cannot supply or override it.
+// workspaceAccount is the process-local identity learned from a native
+// refresh. Every online accessor rejects a restored offline identity.
 type workspaceAccount struct {
 	mu        sync.RWMutex
 	id        string
 	expiresAt time.Time
+	offline   bool
 	// generation changes on every invalidation and every new sign-in. A relay
 	// started under one generation cannot complete under another, even when the
 	// server returns the same account id after a sign-out.
@@ -39,8 +38,7 @@ type workspaceAccount struct {
 	sessionCtx    context.Context
 	cancelSession context.CancelFunc
 	// accessToken is the short-lived token from the same native refresh that
-	// proved this account. It stays in memory and is used only for the
-	// authenticated local-tools registration call.
+	// proved this account. It stays in memory for authenticated native calls.
 	accessToken   string
 	accessExpires time.Time
 	// onClear releases relays that must not outlive this account, such as a
@@ -54,8 +52,8 @@ type accountLease struct {
 	id         string
 	generation uint64
 	expiresAt  time.Time
-	// sessionCtx is canceled when the exact account generation ends. Only
-	// approval notification delivery depends on it.
+	offline    bool
+	// sessionCtx is canceled when the exact account generation ends.
 	sessionCtx context.Context
 }
 
@@ -79,18 +77,23 @@ func (a *workspaceAccount) setForRefresh(id string, expiresAt, credentialExpires
 func (a *workspaceAccount) setForRefreshIf(
 	id string, expiresAt, credentialExpiresAt time.Time, guard func() bool,
 ) bool {
-	now := time.Now()
-	if !validUUID(id) || !expiresAt.After(now) {
-		a.clear()
-		return false
-	}
+	expiresAt = boundedAccountExpiry(time.Now(), expiresAt, credentialExpiresAt)
+	return a.setIdentity(id, expiresAt, false, guard)
+}
+
+func boundedAccountExpiry(now, expiresAt, credentialExpiresAt time.Time) time.Time {
 	if !credentialExpiresAt.IsZero() && credentialExpiresAt.Before(expiresAt) {
 		expiresAt = credentialExpiresAt
 	}
 	if limit := now.Add(maxAccountSessionLifetime); expiresAt.After(limit) {
-		expiresAt = limit
+		return limit
 	}
-	if !expiresAt.After(now) {
+	return expiresAt
+}
+
+func (a *workspaceAccount) setIdentity(id string, expiresAt time.Time, offline bool, guard func() bool) bool {
+	now := time.Now()
+	if !validUUID(id) || !expiresAt.After(now) {
 		a.clear()
 		return false
 	}
@@ -107,8 +110,8 @@ func (a *workspaceAccount) setForRefreshIf(
 	// previous lifetime must be released and cancelled, exactly like sign-out.
 	previous := a.id
 	expired := previous != "" && !now.Before(a.expiresAt)
-	replaced := previous != "" && (previous != id || expired)
-	if previous != id || expired {
+	replaced := previous != "" && (previous != id || expired || a.offline != offline)
+	if previous == "" || replaced {
 		// A new account generation must never reuse the previous session's
 		// short-lived access token.
 		a.accessToken, a.accessExpires = "", time.Time{}
@@ -118,7 +121,7 @@ func (a *workspaceAccount) setForRefreshIf(
 		}
 		a.sessionCtx, a.cancelSession = context.WithCancel(context.Background())
 	}
-	a.id, a.expiresAt = id, expiresAt
+	a.id, a.expiresAt, a.offline = id, expiresAt, offline
 	onClear := a.onClear
 	a.mu.Unlock()
 	if replaced && onClear != nil {
@@ -135,7 +138,27 @@ func (a *workspaceAccount) setOnClear(callback func()) {
 
 func (a *workspaceAccount) clear() {
 	a.mu.Lock()
-	a.id, a.expiresAt = "", time.Time{}
+	onClear := a.clearLocked()
+	a.mu.Unlock()
+	if onClear != nil {
+		onClear()
+	}
+}
+
+func (a *workspaceAccount) clearOffline() {
+	a.mu.Lock()
+	var onClear func()
+	if a.offline {
+		onClear = a.clearLocked()
+	}
+	a.mu.Unlock()
+	if onClear != nil {
+		onClear()
+	}
+}
+
+func (a *workspaceAccount) clearLocked() func() {
+	a.id, a.expiresAt, a.offline = "", time.Time{}, false
 	a.accessToken, a.accessExpires = "", time.Time{}
 	// Invalidate every lease issued to the previous session, including a later
 	// sign-in that happens to receive the same account id.
@@ -145,37 +168,42 @@ func (a *workspaceAccount) clear() {
 		a.cancelSession = nil
 	}
 	a.sessionCtx = nil
-	onClear := a.onClear
-	a.mu.Unlock()
-	if onClear != nil {
-		onClear()
-	}
+	return a.onClear
 }
 
 func (a *workspaceAccount) current() (string, bool) {
-	a.mu.RLock()
-	defer a.mu.RUnlock()
-	if a.id == "" || !time.Now().Before(a.expiresAt) {
-		return "", false
-	}
-	return a.id, true
+	lease, ok := a.lease()
+	return lease.id, ok
 }
 
 func (a *workspaceAccount) lease() (accountLease, bool) {
+	return a.localLease(false)
+}
+
+func (a *workspaceAccount) localLease(allowOffline bool) (accountLease, bool) {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
-	if a.id == "" || !time.Now().Before(a.expiresAt) {
+	if a.id == "" || (a.offline && !allowOffline) || !time.Now().Before(a.expiresAt) {
 		return accountLease{}, false
 	}
 	return accountLease{
-		id: a.id, generation: a.generation, expiresAt: a.expiresAt, sessionCtx: a.sessionCtx,
+		id: a.id, generation: a.generation, expiresAt: a.expiresAt, offline: a.offline, sessionCtx: a.sessionCtx,
 	}, true
 }
 
 func (a *workspaceAccount) matches(lease accountLease) bool {
+	return a.matchesLocal(lease, false)
+}
+
+func (a *workspaceAccount) matchesLocal(lease accountLease, allowOffline bool) bool {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
-	return lease.id != "" && a.id == lease.id && a.generation == lease.generation &&
+	return a.matchesLocked(lease, allowOffline)
+}
+
+func (a *workspaceAccount) matchesLocked(lease accountLease, allowOffline bool) bool {
+	return lease.id != "" && a.id == lease.id && a.generation == lease.generation && a.offline == lease.offline &&
+		(allowOffline || !a.offline) &&
 		time.Now().Before(a.expiresAt)
 }
 
@@ -188,8 +216,7 @@ func (a *workspaceAccount) setAccessToken(lease accountLease, token string, expi
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if lease.id == "" || a.id != lease.id || a.generation != lease.generation ||
-		!time.Now().Before(a.expiresAt) {
+	if !a.matchesLocked(lease, false) {
 		return false
 	}
 	a.accessToken, a.accessExpires = token, expiresAt
@@ -199,7 +226,17 @@ func (a *workspaceAccount) setAccessToken(lease accountLease, token string, expi
 func (a *workspaceAccount) currentAccessToken() (string, bool) {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
-	if a.accessToken == "" || !time.Now().Before(a.accessExpires) || a.id == "" {
+	if a.offline || a.accessToken == "" || !time.Now().Before(a.accessExpires) || a.id == "" {
+		return "", false
+	}
+	return a.accessToken, true
+}
+
+func (a *workspaceAccount) accessTokenFor(lease accountLease) (string, bool) {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	now := time.Now()
+	if !a.matchesLocked(lease, false) || !now.Before(a.accessExpires) || a.accessToken == "" {
 		return "", false
 	}
 	return a.accessToken, true
@@ -208,7 +245,7 @@ func (a *workspaceAccount) currentAccessToken() (string, bool) {
 func (a *workspaceAccount) currentAccessTokenIdentity() (string, string, bool) {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
-	if a.accessToken == "" || !time.Now().Before(a.accessExpires) || a.id == "" {
+	if a.offline || a.accessToken == "" || !time.Now().Before(a.accessExpires) || a.id == "" {
 		return "", "", false
 	}
 	return a.id, a.accessToken, true
@@ -221,10 +258,13 @@ func (a *workspaceAccount) currentAccessTokenIdentity() (string, string, bool) {
 // the account write lock before releasing relays, so admission and clear/change
 // are ordered without holding the account lock across a relay.
 func (a *workspaceAccount) withLease(lease accountLease, fn func() error) error {
+	return a.withLocalLease(lease, false, fn)
+}
+
+func (a *workspaceAccount) withLocalLease(lease accountLease, allowOffline bool, fn func() error) error {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
-	if lease.id == "" || a.id != lease.id || a.generation != lease.generation ||
-		!time.Now().Before(a.expiresAt) {
+	if !a.matchesLocked(lease, allowOffline) {
 		return errAccountRequired
 	}
 	return fn()
@@ -242,35 +282,18 @@ type refreshSessionEnvelope struct {
 	} `json:"data"`
 }
 
-// refreshAccountProof records what the native transport actually did for a
-// refresh. Trusting the response body alone would admit an account after a
-// signed-out marker blocked the cookie, an expired credential was omitted, or
-// the rotated token could not be stored.
-type refreshAccountProof struct {
-	trusted          bool
-	credentialExpiry time.Time
-	epoch            uint64
+type refreshAccount struct {
+	id            string
+	expiresAt     time.Time
+	accessToken   string
+	accessExpires time.Time
 }
 
-// captureRefreshAccount reads the same response the WebView receives. The
-// bytes are replayed unchanged, and any unreadable or malformed payload clears
-// the account rather than falling back to a previous account. A 2xx response
-// is trusted only for a refresh the native transport authenticated itself and
-// whose rotated credential it stored. It returns stale when sign-out or an
-// account/session change landed after the response arrived; the caller must
-// then reject the response instead of reporting a refresh success the native
-// host no longer honors.
-func (t *sessionTransport) captureRefreshAccount(response *http.Response, proof refreshAccountProof) bool {
-	account := t.account
-	if account == nil || response.Body == nil {
-		return false
-	}
-	if response.StatusCode == http.StatusUnauthorized || response.StatusCode == http.StatusForbidden {
-		account.clear()
-		return false
-	}
-	if response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices {
-		return false
+// readRefreshAccount parses the proof without changing the body the WebView
+// receives. The transport publishes it only after persisting the rotation.
+func readRefreshAccount(response *http.Response) *refreshAccount {
+	if response.Body == nil {
+		return nil
 	}
 	body, err := io.ReadAll(io.LimitReader(response.Body, maxRefreshCaptureBytes+1))
 	if err != nil || len(body) > maxRefreshCaptureBytes {
@@ -278,49 +301,25 @@ func (t *sessionTransport) captureRefreshAccount(response *http.Response, proof 
 			Reader: io.MultiReader(bytes.NewReader(body), response.Body),
 			closer: response.Body,
 		}
-		account.clear()
-		return false
+		return nil
 	}
 	_ = response.Body.Close()
 	response.Body = io.NopCloser(bytes.NewReader(body))
 	response.ContentLength = int64(len(body))
 	response.Header.Set("Content-Length", strconv.Itoa(len(body)))
 	var envelope refreshSessionEnvelope
-	if !json.Valid(body) || json.Unmarshal(body, &envelope) != nil || !envelope.Success {
-		account.clear()
-		return false
-	}
-	// A successful-looking body is not proof by itself. The request must have
-	// carried the native Keychain cookie and the rotated credential must have
-	// been stored, or this response cannot define the signed-in account.
-	if !proof.trusted {
-		account.clear()
-		return false
+	if json.Unmarshal(body, &envelope) != nil || !envelope.Success || !validUUID(envelope.Data.User.ID) {
+		return nil
 	}
 	expiresAt, err := time.Parse(time.RFC3339Nano, envelope.Data.RefreshSessionExpiresAt)
-	if err != nil {
-		account.clear()
-		return false
+	if err != nil || !expiresAt.After(time.Now()) {
+		return nil
 	}
-	if !validUUID(envelope.Data.User.ID) {
-		account.clear()
-		return false
+	accessExpires, _ := time.Parse(time.RFC3339Nano, envelope.Data.AccessTokenExpiresAt)
+	return &refreshAccount{
+		id: strings.ToLower(envelope.Data.User.ID), expiresAt: expiresAt,
+		accessToken: envelope.Data.AccessToken, accessExpires: accessExpires,
 	}
-	// The body read and credential store may have blocked for a long time. The
-	// proof is published only if no sign-out/account change landed meanwhile,
-	// checked and recorded atomically against the same lifetime lock clear()
-	// takes. False means the guard rejected publication.
-	published := account.setForRefreshIf(envelope.Data.User.ID, expiresAt, proof.credentialExpiry, func() bool {
-		return !t.signOutPending.Load() && t.authEpoch.Load() == proof.epoch
-	})
-	if published {
-		if lease, ok := account.lease(); ok {
-			if accessExpires, parseErr := time.Parse(time.RFC3339Nano, envelope.Data.AccessTokenExpiresAt); parseErr == nil {
-				account.setAccessToken(lease, envelope.Data.AccessToken, accessExpires)
-			}
-		}
-	}
-	return !published
 }
 
 type replayedResponseBody struct {

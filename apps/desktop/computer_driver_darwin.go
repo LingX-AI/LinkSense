@@ -27,10 +27,11 @@ package main
 //
 // Every agent-desktop invocation is wrapped in the one fixed
 // /usr/bin/sandbox-exec profile below; there is no unsandboxed fallback.
-// Verified v1.3.1 default paths: status and permissions without
+// Verified v1.4.0 default paths: status and permissions without
 // --request/--guide use a precomputed report (no helper); list-windows,
-// snapshot, headless click and headless type use AX/libproc only. The profile
-// turns the pre-parse legacy-host SIGKILL into a no-op and denies the CLI's
+// snapshot, headless click and headless type use native APIs. The click guard
+// also reads CoreGraphics window order and NSWorkspace frontmost app state.
+// The profile turns the pre-parse legacy-host SIGKILL into a no-op and denies the CLI's
 // own signal paths. The process_identity kill(pid,0) fallback is denied if
 // reached, and helper-spawning operations are not exposed. AX/TCC behavior
 // under Seatbelt is unverified; this is a development/test-only path, not
@@ -41,7 +42,7 @@ package main
 // gate owns the live task, grant, pause/stop, toolCallId/turnId binding and the
 // single-use host authorization; this driver models no rival approval layer.
 //
-// Provenance and host effects (agent-desktop v1.3.1): the driver runs only
+// Provenance and host effects (agent-desktop v1.4.0): the driver runs only
 // status, permissions, list-apps, list-windows, snapshot, click, type and wait.
 // It never passes --headed, --trace, --screenshot, launch, clipboard, batch, or
 // arbitrary --arg/--env/--cwd/--cdp values. Inventory makes one unscoped
@@ -57,7 +58,7 @@ package main
 // envelope carries no window or process identity, so Wait re-proves the exact
 // pinned identity immediately before and after the read. The checksum-pinned
 // clipboard helper is
-// unused here; v1.3.1 spawns it only for clipboard commands, in its own
+// unused here; v1.4.0 spawns it only for clipboard commands, in its own
 // process group, and reaps it. Every invocation also runs upstream
 // stop_legacy_command_hosts, which scans for same-uid processes carrying the
 // exact AGENT_DESKTOP_INTERNAL_COMMAND_HOST=1 marker and an agent-desktop code
@@ -93,8 +94,8 @@ import (
 )
 
 const (
-	computerAgentDesktopVersion = "1.3.1"
-	computerEnvelopeVersion     = "2.6"
+	computerAgentDesktopVersion = "1.4.0"
+	computerEnvelopeVersion     = "2.7"
 
 	computerRuntimeApplication        = "org.linksense.desktop"
 	computerBinaryRel                 = "bin/agent-desktop"
@@ -108,7 +109,6 @@ const (
 	computerMaxWindowIDBytes          = 128
 	computerMaxProcessInstanceBytes   = 128
 	computerMaxInventoryWindows       = 256
-	computerMaxActionTextBytes        = 8 * 1024
 	computerMaxObservationElements    = 400
 	computerMaxObservationDepth       = 10
 	computerMaxRoleBytes              = 64
@@ -178,7 +178,7 @@ const (
 )
 
 var (
-	// v1.3.1 validates a snapshot id as 3-64 ASCII letters, digits, '-' or '_'.
+	// v1.4.0 validates a snapshot id as 3-64 ASCII letters, digits, '-' or '_'.
 	computerSnapshotPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{3,64}$`)
 )
 
@@ -433,6 +433,9 @@ type cliStatusData struct {
 	Tracing           bool                `json:"tracing"`
 	SupportedSurfaces []string            `json:"supported_surfaces"`
 	StateRoot         string              `json:"state_root"`
+	StateRootPrivacy  struct {
+		OK *bool `json:"ok"`
+	} `json:"state_root_privacy"`
 }
 
 type cliWindow struct {
@@ -446,7 +449,7 @@ type cliWindow struct {
 	Minimized       *bool   `json:"minimized"`
 }
 
-// cliApp is the v1.3.1 list-apps app record. Only the identity fields are
+// cliApp is the v1.4.0 list-apps app record. Only the identity fields are
 // retained; the display name and presentation hint are not needed to join a
 // window owner.
 type cliApp struct {
@@ -477,7 +480,7 @@ type cliSnapshotWindow struct {
 	Title string `json:"title"`
 }
 
-// cliCapturedRef is the identity-only slice of one persisted v1.3.1 RefEntry.
+// cliCapturedRef is the identity-only slice of one persisted v1.4.0 RefEntry.
 // RefEntry flattens RefProcess and RefSource (refs/ref_entry.rs:4-18), so
 // "pid", "process_instance", and "source_window_id" are top-level entry
 // fields (refs/ref_process.rs:5-10, refs/ref_source.rs:3-9). Observed text and
@@ -493,7 +496,7 @@ type cliCapturedRefMap struct {
 	Inner map[string]cliCapturedRef `json:"inner"`
 }
 
-// cliWaitData is the identity-only slice of the v1.3.1 element wait success
+// cliWaitData is the identity-only slice of the v1.4.0 element wait success
 // envelope (commands/wait_element.rs:64-72). Only the bounded predicate result
 // is decoded from observed: its other fields can carry captured AX text.
 // Pointers distinguish absent or null evidence from a valid zero elapsed or
@@ -904,7 +907,10 @@ func (d *computerDriver) validateStatus(data cliStatusData) (computerStatus, err
 	if data.SessionID == nil || *data.SessionID != d.sessionID || data.Tracing {
 		return computerStatus{}, protocolError()
 	}
-	if data.StateRoot == "" || !sameDirectory(data.StateRoot, d.stateRoot) {
+	if data.StateRootPrivacy.OK == nil {
+		return computerStatus{}, protocolError()
+	}
+	if !*data.StateRootPrivacy.OK || data.StateRoot == "" || !sameDirectory(data.StateRoot, d.stateRoot) {
 		return computerStatus{}, stateUnavailable()
 	}
 	surfaces, ok := boundedSurfaces(data.SupportedSurfaces)
@@ -969,7 +975,7 @@ func (d *computerDriver) Inventory(ctx context.Context) (computerInventory, erro
 		if window.Accessible == nil || !*window.Accessible {
 			continue
 		}
-		// v1.3.1 WindowState serializes visible and minimized as independent
+		// v1.4.0 WindowState serializes visible and minimized as independent
 		// Option<bool> fields (system/window_state.rs:8-11). Upstream's own
 		// inventory test admits any present minimized (macos
 		// window_inventory.rs:161); this driver is deliberately stricter. A
@@ -1053,11 +1059,11 @@ func (d *computerDriver) observeLocked(ctx context.Context, target computerTarge
 		Actable:     !snapshot.identityUnproven,
 		Elements:    snapshot.elements,
 	}
-	// v1.3.1 refs require a positive pid and nonempty process_instance
+	// v1.4.0 refs require a positive pid and nonempty process_instance
 	// (refs/refs_validate.rs), resolve only the recorded source window with
 	// matching pid/generation (refs/resolve_saved_ref.rs recorded_window /
-	// belongs_to_entry), and refuse a no-address entry without
-	// unique_at_capture as identity_not_unique (resolve_saved_ref.rs:97-100).
+	// belongs_to_entry), and require a capture uniqueness proof for an entry
+	// without a retained object (observe_saved_ref).
 	// identity_unproven means the whole-window proof was not obtained, so no
 	// ref from this tree is handed back or stored as actable. That also means
 	// no captured AX content or metadata (element role/name/value/description,
@@ -1518,7 +1524,7 @@ func (d *computerDriver) commandError(envelope *cliEnvelope) error {
 	return &computerDriverError{Code: computerErrorCommandFailed, AgentCode: code, AgentKind: kind, Delivery: delivery, Retry: retry}
 }
 
-// requireAccessibility uses permissions without --request/--guide. In v1.3.1
+// requireAccessibility uses permissions without --request/--guide. In v1.4.0
 // crates/core/src/commands/permissions.rs returns the precomputed report on
 // that path; only --request spawns the bounded helper. Status passes both
 // false too, so neither command path can spawn a permission helper.
@@ -1775,7 +1781,7 @@ func (d *computerDriver) snapshotWindow(ctx context.Context, target computerTarg
 
 // verifyCapturedRefIdentity proves that the tree and refs returned by one
 // snapshot were captured from the pinned target instead of merely being routed
-// to a same-titled window. v1.3.1 snapshot output exposes only the app display
+// to a same-titled window. v1.4.0 snapshot output exposes only the app display
 // name and the window id/title (commands/snapshot.rs:135-150), so it cannot
 // carry the process generation. The capture records that generation locally:
 // run_with_context saves the refmap before binding the id it returns
@@ -1783,8 +1789,8 @@ func (d *computerDriver) snapshotWindow(ctx context.Context, target computerTarg
 // pid, process_instance, and source window id (refs/ref_alloc.rs:22-56 via
 // snapshot/snapshot_owner.rs:47-59), and RefStore keeps the map at
 // <state_root>/sessions/<session>/snapshots/<id>/refmap.json
-// (refs/refs_store.rs:31-37,220-229; the same 1,048,576-byte cap is
-// MAX_REFMAP_BYTES in refs/mod.rs:16). Reading that exact private file is the
+// (refs/refs_store.rs; MAX_REFMAP_BYTES in refs/mod.rs has the same
+// 1,048,576-byte cap). Reading that exact private file is the
 // only in-place proof. Only the identity fields are decoded, so observed text
 // and display names cannot leak from here and are never trusted.
 //
@@ -1832,7 +1838,7 @@ func (d *computerDriver) verifyCapturedRefIdentity(target computerTarget, snapsh
 	return len(refmap.Inner) == 0, nil
 }
 
-// validCapturedRefKey matches the canonical @e<N> keys v1.3.1 writes:
+// validCapturedRefKey matches the canonical @e<N> keys v1.4.0 writes:
 // allocated from 1 (refs/mod.rs:73-80), with 1-10 digits and N>0
 // (refs/ref_token.rs:46-53).
 func validCapturedRefKey(key string) bool {
@@ -1996,6 +2002,8 @@ func decodeSingleJSON(data []byte, value any) error {
 }
 
 func actionReport(data json.RawMessage, expectedAction string) (string, string, []string, error) {
+	// The native effect witness describes its own immediate read. LinkSense
+	// classifies changes using its separate pinned-window readback.
 	var report struct {
 		Action      string           `json:"action"`
 		Disposition *cliDisposition  `json:"disposition"`
@@ -2171,32 +2179,6 @@ func (a computerAction) validate() error {
 	return nil
 }
 
-func validObservationID(value string) bool {
-	if len(value) != 32 {
-		return false
-	}
-	_, err := hex.DecodeString(value)
-	return err == nil
-}
-
-func validActionText(value string) bool {
-	if value == "" || len(value) > computerMaxActionTextBytes || !utf8.ValidString(value) {
-		return false
-	}
-	for _, char := range value {
-		if char == 0 {
-			return false
-		}
-		if char < 0x20 && char != '\n' && char != '\r' && char != '\t' {
-			return false
-		}
-		if char >= 0x7f && char <= 0x9f {
-			return false
-		}
-	}
-	return true
-}
-
 func scalarValue(raw json.RawMessage) (string, bool) {
 	raw = bytes.TrimSpace(raw)
 	if len(raw) == 0 || bytes.Equal(raw, []byte("null")) {
@@ -2319,7 +2301,7 @@ func typedTextChanged(before, after *computerObservation, ref, text string) bool
 		ambiguousRefIdentity(before, pre) || ambiguousRefIdentity(after, pre) {
 		return false
 	}
-	// The post match must sit in the ref-bearing prefix: v1.3.1 can retain a
+	// The post match must sit in the ref-bearing prefix: v1.4.0 can retain a
 	// ref-able element with no allocated ref, and such a node cannot prove that
 	// the typed field itself kept its own validated ref before tokens cleared.
 	var match computerElement

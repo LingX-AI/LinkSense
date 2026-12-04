@@ -117,9 +117,11 @@ withExtendedLifetime([window, field, button, result, actions, targetScroll, peer
 `;
 
 const execFileAsync = promisify(execFile);
-const envelope = z.object({ ok: z.literal(true), data: z.unknown() });
+const envelopeVersion = z.literal("2.7");
+const envelope = z.object({ version: envelopeVersion, ok: z.literal(true), data: z.unknown() });
 const diagnosticCode = z.string().regex(/^[A-Za-z0-9_-]{1,96}$/u);
 const failure = z.object({
+  version: envelopeVersion,
   ok: z.literal(false),
   error: z.object({ code: diagnosticCode, details: z.object({ kind: diagnosticCode.optional() }).optional() }),
 });
@@ -183,12 +185,14 @@ async function main() {
       AGENT_DESKTOP_MACOS_HELPER_PATH: path.join(directory, engineFiles[1]),
     },
   };
-  const call = async args => {
+  const call = async (args, stdin) => {
     let output;
     try {
-      output = await execFileAsync(engine, args, {
+      const process = execFileAsync(engine, args, {
         ...engineOptions, timeout: 15_000, maxBuffer: 1_048_576,
       });
+      process.child.stdin.end(stdin);
+      output = await process;
     } catch (error) {
       interruption.signal.throwIfAborted();
       const result = failure.safeParse(decodeJSON(error.stdout));
@@ -291,7 +295,7 @@ async function main() {
     assert.equal(fields.length, 1, "The isolated fixture must expose exactly one input");
     assert.ok(fields[0].ref_id);
     const text = "LinkSense AX 白盒 123";
-    await call(["type", fields[0].ref_id, text]);
+    await call(["type", fields[0].ref_id, "--stdin"], text);
     observed = await observe(windowId, fixtureTitle);
     const buttons = nodes(observed.tree).filter(node => node.role === "button" && node.name === "Apply whitebox input");
     assert.equal(buttons.length, 1, "The isolated fixture must expose exactly one apply action");

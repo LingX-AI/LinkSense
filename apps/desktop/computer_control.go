@@ -120,6 +120,8 @@ type computerSelectedTarget struct {
 	WindowID        string
 	PID             int
 	ProcessInstance string
+	// The sanitized picker label can describe the target to the trusted page.
+	Label string
 }
 
 const (
@@ -211,10 +213,16 @@ func (d *Desktop) emergencyPauseComputer(selectionID string) {
 // selection under the stop admission lock; the chord passes its exact armed
 // selection and never falls back to a newer one.
 func (d *Desktop) emergencyStopComputer(selectionID string) {
-	if d == nil || d.computer == nil {
+	if d == nil {
 		return
 	}
-	d.computer.emergencyStop(d, selectionID)
+	if d.desktopWorkbench {
+		d.emergencyStopLocalCodexComputer(selectionID)
+		return
+	}
+	if d.computer != nil {
+		d.computer.emergencyStop(d, selectionID)
+	}
 }
 
 // computerControlAck is one strictly validated success result.

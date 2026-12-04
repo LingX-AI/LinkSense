@@ -11,9 +11,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import * as desktop from "@/adapters/desktop/desktop-adapter"
 import { beginLoginSession } from "@/api/session"
 import { notify } from "@/components/feedback/notification"
+import { openHtmlPreview } from "@/features/conversations/html-preview-api"
 import i18n from "@/i18n"
 
-import type { TaskArtifact } from "./task-artifact-api"
+import { getTaskArtifactPreviewLink, type TaskArtifact } from "./task-artifact-api"
 import { TaskArtifactPreview } from "./task-artifact-preview"
 
 // The markdown and media previews share a module with the PDF worker, which
@@ -67,6 +68,49 @@ describe("task artifact preview", () => {
     cleanup()
     vi.restoreAllMocks()
     vi.unstubAllGlobals()
+  })
+
+  it("preserves unscoped Web media preview and HTML renewal requests", async () => {
+    const sessionId = "a".repeat(64)
+    const expiresAt = "2030-01-01T00:00:00.000Z"
+    const fetchMock = vi.fn<typeof fetch>(async (input) => {
+      const path = new URL(String(input), window.location.href).pathname
+      return Response.json({
+        success: true,
+        data: path.endsWith("/html-preview")
+          ? {
+              session_id: sessionId,
+              entry_url: `/html-preview/${sessionId}/index.html`,
+              html: "<p>Fixture</p>",
+              expires_at: expiresAt,
+              missing_resources: [],
+            }
+          : {
+              url: "https://example.test/fixture",
+              expires_at: expiresAt,
+            },
+      })
+    })
+    vi.stubGlobal("fetch", fetchMock)
+    const { signal } = new AbortController()
+    await getTaskArtifactPreviewLink(file, signal)
+    await openHtmlPreview(file.conversation_id, file.id, signal)
+    await openHtmlPreview(file.conversation_id, file.id, signal, sessionId)
+    const paths = fetchMock.mock.calls.map(([url, init]) => ({
+      url,
+      method: init?.method,
+      body: init?.body,
+    }))
+    const base = `/api/v1/conversations/${file.conversation_id}/files/${file.id}`
+    expect(paths).toEqual([
+      { url: `${base}/preview`, method: "POST", body: undefined },
+      { url: `${base}/html-preview`, method: "POST", body: "{}" },
+      {
+        url: `${base}/html-preview`,
+        method: "POST",
+        body: JSON.stringify({ session_id: sessionId }),
+      },
+    ])
   })
 
   it.each([

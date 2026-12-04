@@ -1,5 +1,5 @@
 import { CloudOffIcon } from "lucide-react"
-import { useEffect, useLayoutEffect, useState } from "react"
+import { lazy, useEffect, useLayoutEffect, useState } from "react"
 import { Navigate, Outlet, useLocation, useNavigate } from "react-router-dom"
 import { useTranslation } from "react-i18next"
 
@@ -9,6 +9,7 @@ import {
   scopeDesktopNotificationNavigation,
   subscribeDesktopLaunchNavigation,
   subscribeDesktopNavigation,
+  supportsDesktopWorkbench,
   updateDesktopLaunchContext,
 } from "@/adapters/desktop/desktop-adapter"
 import { type User, type BootstrapStatus } from "@/api/contracts"
@@ -28,10 +29,15 @@ import { MaintenancePage } from "@/pages/maintenance-page"
 import { MaintenanceIndicator } from "@/components/shell/maintenance-indicator"
 import { MaintenanceNoticeDialog } from "@/components/shell/maintenance-notice-dialog"
 import { KnowledgeUploadSessionProvider } from "@/features/knowledge-bases/knowledge-upload-session-provider"
-import { ApiError } from "@/api/client"
+import { ApiError, isRetryableApiError } from "@/api/client"
 import { getErrorMessage } from "@/api/error-message"
 import { browserExtensionSettingsPath } from "@/features/browser-use/settings-path"
 import { desktopLoginReturn } from "@/features/desktop-login/return-destination"
+import { desktopLocalPath } from "@/features/desktop-workbench/paths"
+
+const DesktopOfflineFallback = lazy(
+  () => import("@/features/desktop-workbench/offline-fallback")
+)
 
 const maintenanceAdminAuthPaths = new Set([
   "/login",
@@ -111,7 +117,7 @@ export function BootstrapGate() {
   const { t } = useTranslation()
   const productName = useProductName()
   const { bootstrap, isLoading, error, refetch } = useBootstrap()
-  const { status, user } = useAuth()
+  const { status, user, desktopOfflineSuppressed } = useAuth()
   const location = useLocation()
   useDesktopLaunchNavigation({
     status,
@@ -139,12 +145,19 @@ export function BootstrapGate() {
         : t("bootstrap.unavailableDescription", { productName })
 
     if (isDesktopHost()) {
-      return (
+      const fallback = (
         <PublicFailureScreen
           title={title}
           message={message}
           onRetry={refetch}
         />
+      )
+      return supportsDesktopWorkbench() &&
+        !desktopOfflineSuppressed &&
+        isRetryableApiError(error) ? (
+        <DesktopOfflineFallback onRetry={refetch} fallback={fallback} />
+      ) : (
+        fallback
       )
     }
 
@@ -190,12 +203,26 @@ export function ProtectedRoute() {
     // protected route owns the listener. Deep links use the stable
     // BootstrapGate subscription so signed-in public pages can consume them.
     return subscribeDesktopNavigation((path) => {
-      if (path === location.pathname) return
-      void Promise.resolve(navigate(path)).catch(() => {
+      const workbench = supportsDesktopWorkbench()
+      const destination =
+        workbench && path === "/conversations/new" ? desktopLocalPath : path
+      if (destination === location.pathname) return
+      const settingsReturnTo =
+        workbench &&
+        location.pathname.startsWith("/desktop/workbench/") &&
+        path === "/settings/general"
+          ? `${location.pathname}${location.search}${location.hash}`
+          : undefined
+      void Promise.resolve(
+        navigate(
+          destination,
+          settingsReturnTo ? { state: { settingsReturnTo } } : undefined
+        )
+      ).catch(() => {
         console.error("DESKTOP_NAVIGATION_UNAVAILABLE")
       })
     })
-  }, [status, navigate, location.pathname])
+  }, [status, navigate, location.pathname, location.search, location.hash])
   useLayoutEffect(() => {
     // Let the index redirect settle before consuming an app-launch click.
     if (status !== "authenticated" || !user || location.pathname === "/") return
@@ -214,9 +241,13 @@ export function ProtectedRoute() {
   if (status === "error") return <SessionRestoreError />
   if (status === "anonymous") {
     const from =
-      `${location.pathname}${location.hash}` === browserExtensionSettingsPath
-        ? browserExtensionSettingsPath
-        : location.pathname
+      supportsDesktopWorkbench() &&
+      location.pathname.startsWith("/desktop/workbench/")
+        ? `${location.pathname}${location.search}${location.hash}`
+        : `${location.pathname}${location.hash}` ===
+            browserExtensionSettingsPath
+          ? browserExtensionSettingsPath
+          : location.pathname
     return (
       <Navigate
         to="/login"
@@ -262,7 +293,8 @@ export function PublicAuthRoute() {
 function SessionRestoreError() {
   const { t } = useTranslation()
   const productName = useProductName()
-  const { retryRestore } = useAuth()
+  const { retryRestore, canRestoreLocalHistory, desktopOfflineSuppressed } =
+    useAuth()
 
   // Only the Mac host keeps a pending launch intent in this document. Web,
   // Windows, and an unresolved platform retain the reload fallback.
@@ -272,12 +304,19 @@ function SessionRestoreError() {
       : () => window.location.reload()
 
   if (isDesktopHost()) {
-    return (
+    const fallback = (
       <PublicFailureScreen
         title={t("bootstrap.unavailableTitle", { productName })}
         message={t("auth.sessionRestoreFailed")}
         onRetry={onRetry}
       />
+    )
+    return supportsDesktopWorkbench() &&
+      canRestoreLocalHistory &&
+      !desktopOfflineSuppressed ? (
+      <DesktopOfflineFallback onRetry={onRetry} fallback={fallback} />
+    ) : (
+      fallback
     )
   }
 
@@ -366,7 +405,9 @@ function resolveAuthenticatedDestination(
   state: unknown,
   userId: string | undefined
 ): string {
-  const fallback = desktopLoginReturn() ?? "/conversations/new"
+  const fallback =
+    desktopLoginReturn() ??
+    (supportsDesktopWorkbench() ? desktopLocalPath : "/conversations/new")
   if (
     typeof state !== "object" ||
     state === null ||

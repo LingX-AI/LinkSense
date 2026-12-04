@@ -235,6 +235,9 @@ func newDesktopUpdates(desktop *Desktop) *desktopUpdates {
 			if desktop == nil {
 				return nil, errUpdateAdmissionUnavailable
 			}
+			if desktop.desktopWorkbench {
+				return desktop.acquireLocalCodexUpdate(ctx)
+			}
 			if desktop.localRuntime == nil {
 				return runtimeFreeUpdateLease{}, nil
 			}

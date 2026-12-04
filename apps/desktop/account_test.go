@@ -264,6 +264,43 @@ func TestSuccessfulRefreshCapsTheAccountExpiryAtTheStoredCredential(t *testing.T
 	}
 }
 
+func TestSuccessfulRefreshPersistsTheVerifiedOfflineProofWithTheRotation(t *testing.T) {
+	transport, _ := accountFixtureTransport(t, func(http.ResponseWriter, *http.Request) {
+		t.Error("the synthetic refresh must not reach the network")
+	})
+	root := t.TempDir()
+	transport.store = newFileCredentialStore(root)
+	transport.offlineEnabled = true
+	seedRefreshSession(t, transport, strings.Repeat("a", 64), time.Now().Add(time.Hour))
+	transport.base = syntheticRefreshRoundTripper(io.NopCloser(
+		strings.NewReader(refreshSessionBody(strings.ToUpper(accountFixture), time.Now().Add(72*time.Hour))),
+	))
+	response, err := transport.RoundTrip(refreshRequest(t, transport.server.String()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	response.Body.Close()
+
+	// A new store opens the actual file instead of observing in-process state.
+	data, err := newFileCredentialStore(root).Get(transport.secretKey())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var record struct {
+		Token     string    `json:"token"`
+		ExpiresAt time.Time `json:"expiresAt"`
+		Offline   *struct {
+			OwnerID   string    `json:"ownerId"`
+			ExpiresAt time.Time `json:"expiresAt"`
+		} `json:"offline"`
+	}
+	if json.Unmarshal(data, &record) != nil || record.Token != strings.Repeat("b", 64) ||
+		record.Offline == nil || record.Offline.OwnerID != accountFixture ||
+		!record.Offline.ExpiresAt.Equal(record.ExpiresAt) {
+		t.Fatal("the stored rotation did not atomically carry its bounded, normalized offline proof")
+	}
+}
+
 func TestRefreshAuthFailureAndMalformedPayloadClearTheAccount(t *testing.T) {
 	cases := map[string]struct {
 		status  int

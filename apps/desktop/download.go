@@ -50,9 +50,9 @@ var (
 )
 
 // ArtifactDownloadSaved identifies a successful save without exposing its
-// path. The page uses the opaque handle only for the explicit Finder action.
+// path. The opaque handle is present only when Finder can be offered.
 type ArtifactDownloadSaved struct {
-	Handle string `json:"handle"`
+	Handle string `json:"handle,omitempty"`
 	Name   string `json:"name"`
 }
 
@@ -98,9 +98,8 @@ type artifactDownloadWriter struct {
 	path string
 }
 
-// artifactDownloadTracker keeps only bounded, single-use tickets. It never
-// accepts a caller path; the path and file identity come from the exact MyGo
-// OnWillDownload/OnDownloadDone pair.
+// artifactDownloadTracker keeps bounded, single-use tickets. The path and
+// identity come from a native download callback or a native Save dialog.
 type artifactDownloadTracker struct {
 	mu      sync.Mutex
 	tickets map[string]*artifactDownloadTicket
@@ -440,7 +439,7 @@ func (t *artifactDownloadTracker) started(
 	var targetHandle string
 	var target *artifactDownloadTicket
 	for handle, ticket := range t.tickets {
-		if ticket.page == page && ticket.pageEpoch == epoch &&
+		if rawURL != "" && ticket.page == page && ticket.pageEpoch == epoch &&
 			ticket.phase == artifactDownloadArmed && ticket.blobURL == rawURL {
 			targetHandle, target = handle, ticket
 			break
@@ -517,6 +516,38 @@ func (t *artifactDownloadTracker) completed(
 		return ArtifactDownloadSaved{Handle: ticket.handle, Name: ticket.name}, true
 	}
 	return ArtifactDownloadSaved{}, false
+}
+
+// commitNativeSave orders the atomic Save As rename against MyGo's writers.
+// The completed file earns an offer only if its original ticket and identity survive.
+func (t *artifactDownloadTracker) commitNativeSave(
+	handle, path string, info os.FileInfo, rename func() error,
+) (*ArtifactDownloadSaved, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.pathActiveLocked(path) {
+		return nil, errArtifactDownloadUnavailable
+	}
+	if err := rename(); err != nil {
+		return nil, err
+	}
+	t.invalidatePathLocked(path)
+	saved := &ArtifactDownloadSaved{Name: filepath.Base(path)}
+	t.pruneLocked(t.clock())
+	ticket := t.tickets[handle]
+	if ticket == nil || ticket.phase != artifactDownloadArmed || ticket.blobURL != "" ||
+		ticket.pageEpoch != t.epochLocked(ticket.page) {
+		return saved, nil
+	}
+	ticket.path, ticket.info = path, info
+	if _, err := artifactDownloadRevealPath(*ticket); err != nil {
+		delete(t.tickets, handle)
+		return saved, nil
+	}
+	ticket.phase = artifactDownloadCompleted
+	ticket.name = saved.Name
+	saved.Handle = handle
+	return saved, nil
 }
 
 // released consumes a terminal MyGo callback for a download whose page is no
@@ -811,6 +842,9 @@ func (d *Desktop) revealArtifactOnMain(ctx context.Context, page *mygo.Page, han
 	return d.account.withLease(ticket.lease, func() error {
 		if ctx.Err() != nil {
 			return ctx.Err()
+		}
+		if d.session != nil && d.session.signOutPending.Load() {
+			return errAccountRequired
 		}
 		current := d.mainWindow()
 		if current == nil || current.Page() != page || mygo.CallerPage(ctx) != page {
