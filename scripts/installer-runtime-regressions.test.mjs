@@ -47,6 +47,68 @@ printf 'ok\\n'
   assert.equal(result.stdout.trim(), "ok")
 })
 
+test("conversion reuses the installed version and tokenizer revision for backup state", t => {
+  const root = directory(t)
+  const installDirectory = path.join(root, "install")
+  mkdirSync(installDirectory)
+  writeFileSync(path.join(installDirectory, "install-state.env"), [
+    "STATE_FORMAT=2",
+    "STATE_EDITION=core",
+    "STATE_PLATFORM=linux-amd64",
+    "STATE_RELEASE_VERSION=v0.3.15",
+    `STATE_MANIFEST_SHA256=${"a".repeat(64)}`,
+    `STATE_INSTALL_DIR=${installDirectory}`,
+    "STATE_INSTALLED_AT=2026-12-06T00:00:00Z",
+    `STATE_TOKENIZER_REVISION=${"b".repeat(40)}`,
+    "",
+  ].join("\n"))
+  const result = spawnSync("sh", ["-c", `
+set -eu
+${shellFunction("convert_action")}
+log_stage() { :; }
+verify_private_file() { :; }
+load_strict_env() { . "$1"; }
+require_loaded_keys() { :; }
+load_runtime_env() { LINKSENSE_VERSION=$STATE_RELEASE_VERSION; }
+verify_existing_volumes() { :; }
+release_base() { printf https://release.example; }
+fetch_manifest() {
+  RELEASE_VERSION=$CONVERT_FROM_VERSION
+  MANIFEST_SHA256=$STATE_MANIFEST_SHA256
+}
+verify_upgrade_backup() { :; }
+validate_resource_budget() { :; }
+check_full_cpu() { :; }
+fetch_release_resources() { :; }
+pull_release_images() { :; }
+probe_host_runtime() { :; }
+download_tokenizer() { :; }
+check_upgrade_backup_storage() { :; }
+snapshot_upgrade_configuration() { :; }
+stop_upgrade_runtime() { :; }
+create_upgrade_backup() {
+  test "$UPGRADE_FROM_VERSION" = "$CONVERT_FROM_VERSION"
+  test "$UPGRADE_PREVIOUS_TOKENIZER_REVISION" = "$CONVERT_PREVIOUS_TOKENIZER_REVISION"
+  printf 'conversion backup state ready\\n'
+  exit 88
+}
+generate_full_conversion_secrets() { :; }
+write_upgrade_pending() { :; }
+fail() { printf '%s\\n' "$*" >&2; exit 1; }
+INSTALL_DIR=$1
+LINKSENSE_PLATFORM=linux-amd64
+LINKSENSE_CONVERT_TO=full
+LINKSENSE_CONVERT_CHECK=false
+EDITION=full
+UPGRADE_PENDING_EXISTED=false
+UPGRADE_PREVIOUS_TOKENIZER_REVISION=
+UPGRADE_BACKUP_URI=
+convert_action
+`, "sh", installDirectory], { encoding: "utf8" })
+  assert.equal(result.status, 88, result.stderr)
+  assert.match(result.stdout, /conversion backup state ready/u)
+})
+
 test("a failed run prints the next step for its action", () => {
   const onExit = shellFunction("on_exit")
   for (const [action, key] of [

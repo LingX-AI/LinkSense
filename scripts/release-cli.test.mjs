@@ -363,14 +363,29 @@ describe("release management CLI", { concurrency: 4 }, () => {
     }
   })
 
-  cliTest("convert validates the target, preflights, and runs the downloaded script", async () => {
+  cliTest("convert validates the target, preflights, and runs the verified installed script", async () => {
     const fixture = await createFixture()
     try {
+      const convertScript = [
+        "#!/bin/sh",
+        'printf "convert to=%s check=%s\\n" "$LINKSENSE_CONVERT_TO" "$LINKSENSE_CONVERT_CHECK" >> "$MOCK_COMMAND_LOG"',
+        "",
+      ].join("\n")
+      const manifest = `RESOURCE_CONVERT_SHA256=${createHash("sha256").update(convertScript).digest("hex")}\n`
+      await writeExecutable(path.join(fixture.installDir, "bin", "convert.sh"), convertScript)
+      await writeFile(path.join(fixture.installDir, "release-manifest.env"), manifest)
+      await appendFile(
+        path.join(fixture.installDir, "install-state.env"),
+        `STATE_MANIFEST_SHA256=${createHash("sha256").update(manifest).digest("hex")}\n`,
+      )
+
       const same = await runCli(fixture, ["convert", "--to", "full"])
       assert.notEqual(same.status, 0)
       assert.match(same.stderr, /already full/u)
 
-      const check = await runCli(fixture, ["convert", "--to", "core", "--check"])
+      const check = await runCli(fixture, ["convert", "--to", "core", "--check"], {
+        environment: { MOCK_CONVERT_DOWNLOAD_FAIL: "true" },
+      })
       assert.equal(check.status, 0, check.stderr)
       assert.match(await readFile(fixture.commandLog, "utf8"), /convert to=core check=true/u)
 
@@ -382,10 +397,16 @@ describe("release management CLI", { concurrency: 4 }, () => {
 
       const actual = await runCli(fixture, ["convert", "--to", "core"], {
         input: "convert\n",
+        environment: { MOCK_CONVERT_DOWNLOAD_FAIL: "true" },
       })
       assert.equal(actual.status, 0, actual.stderr)
       assert.match(await readFile(fixture.commandLog, "utf8"), /convert to=core check=false/u)
       assert.match(actual.stdout, /now core/u)
+
+      await writeFile(path.join(fixture.installDir, "bin", "convert.sh"), `${convertScript}printf tampered\\n`)
+      const tampered = await runCli(fixture, ["convert", "--to", "core", "--check"])
+      assert.notEqual(tampered.status, 0)
+      assert.match(tampered.stderr, /invalid|unsafe/u)
     } finally {
       await fixture.cleanup()
     }
@@ -1173,7 +1194,9 @@ case "$url" in
   *:\${MOCK_WEB_FAIL_PORT:-none}/) exit 22 ;;
   http://127.0.0.1:*/) printf '%s\\n' '<html>fixture</html>' ;;
   */releases/latest/download/release-manifest.env) [ "\${MOCK_NETWORK_OK:-true}" = true ] && printf 'RELEASE_VERSION=%s\\n' "\${MOCK_LATEST_VERSION:-v0.2.1}" ;;
-  */convert.sh) printf '%s\\n' '#!/bin/sh' 'printf "convert to=%s check=%s\\n" "$LINKSENSE_CONVERT_TO" "$LINKSENSE_CONVERT_CHECK" >> "$MOCK_COMMAND_LOG"' > "$target" ;;
+  */convert.sh)
+    [ "\${MOCK_CONVERT_DOWNLOAD_FAIL:-false}" = false ] || exit 22
+    printf '%s\\n' '#!/bin/sh' 'printf "convert to=%s check=%s\\n" "$LINKSENSE_CONVERT_TO" "$LINKSENSE_CONVERT_CHECK" >> "$MOCK_COMMAND_LOG"' > "$target" ;;
   */release-manifest.env.sha256) [ "\${MOCK_NETWORK_OK:-}" = true ] && printf '%s\\n' '${networkChecksum}  release-manifest.env' > "$target" ;;
   */release-manifest.env) [ "\${MOCK_NETWORK_OK:-}" = true ] && printf '%s' '${networkManifest}' > "$target" ;;
   *) exit 22 ;;

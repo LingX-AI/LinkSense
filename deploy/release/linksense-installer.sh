@@ -73,7 +73,7 @@ if [ "$ACTION" = upgrade ] && [ -z "$EDITION" ] && [ "${1:-}" != --check-network
 fi
 
 case "$EDITION:$ACTION" in
-  core:install|full:install|core:repair|full:repair|core:upgrade|full:upgrade) ;;
+  core:install|full:install|core:repair|full:repair|core:upgrade|full:upgrade|core:convert|full:convert) ;;
   :upgrade) [ "${1:-}" = --check-network ] || { printf '%s\n' "Invalid installer entry point." >&2; exit 64; } ;;
   *) printf '%s\n' "Invalid installer entry point." >&2; exit 64 ;;
 esac
@@ -870,7 +870,7 @@ fetch_manifest() {
     manifest_fresh_memory_gib=${RESOURCE_FULL_FRESH_MIN_MEMORY_GIB:-$FULL_MIN_MEMORY_GIB}
     [ "$manifest_memory_bytes" -ge "$((manifest_fresh_memory_gib * 1024 * 1024 * 1024))" ] || fail "This release requires at least $manifest_fresh_memory_gib GiB of Docker Engine memory."
   fi
-  for required_hash in RESOURCE_LICENSE_SHA256 RESOURCE_LICENSE_EXCEPTIONS_SHA256 RESOURCE_ATTRIBUTION_SHA256 RESOURCE_TRADEMARK_SHA256 RESOURCE_NOTICE_SHA256 RESOURCE_THIRD_PARTY_NOTICES_SHA256 RESOURCE_COMPOSE_COMMON_SHA256 RESOURCE_COMPOSE_CORE_SHA256 RESOURCE_COMPOSE_FULL_SHA256 RESOURCE_GATEWAY_SHA256 RESOURCE_CLI_SHA256 RESOURCE_INSTALLER_ENGINE_SHA256 RESOURCE_INSTALL_CORE_SHA256 RESOURCE_INSTALL_FULL_SHA256 RESOURCE_REPAIR_CORE_SHA256 RESOURCE_REPAIR_FULL_SHA256 RESOURCE_UPGRADE_SHA256; do
+  for required_hash in RESOURCE_LICENSE_SHA256 RESOURCE_LICENSE_EXCEPTIONS_SHA256 RESOURCE_ATTRIBUTION_SHA256 RESOURCE_TRADEMARK_SHA256 RESOURCE_NOTICE_SHA256 RESOURCE_THIRD_PARTY_NOTICES_SHA256 RESOURCE_COMPOSE_COMMON_SHA256 RESOURCE_COMPOSE_CORE_SHA256 RESOURCE_COMPOSE_FULL_SHA256 RESOURCE_GATEWAY_SHA256 RESOURCE_CLI_SHA256 RESOURCE_INSTALLER_ENGINE_SHA256 RESOURCE_INSTALL_CORE_SHA256 RESOURCE_INSTALL_FULL_SHA256 RESOURCE_REPAIR_CORE_SHA256 RESOURCE_REPAIR_FULL_SHA256 RESOURCE_UPGRADE_SHA256 RESOURCE_CONVERT_SHA256; do
     eval "hash_value=\${$required_hash:-}"
     printf '%s' "$hash_value" | grep -Eq '^[0-9a-f]{64}$' || fail "The release manifest is missing a valid $required_hash."
   done
@@ -916,7 +916,7 @@ fetch_release_resources() {
   RELEASE_RESOURCE_BASE=$base
   stage=$TMP_ROOT/resources
   mkdir "$stage"
-  for resource in LICENSE LICENSE-EXCEPTIONS.md ATTRIBUTION.md TRADEMARK.md NOTICE THIRD-PARTY-NOTICES.md compose.common.yml "compose.$EDITION.yml" gateway.conf.template linksense-cli.sh "repair-$EDITION.sh" upgrade.sh; do
+  for resource in LICENSE LICENSE-EXCEPTIONS.md ATTRIBUTION.md TRADEMARK.md NOTICE THIRD-PARTY-NOTICES.md compose.common.yml "compose.$EDITION.yml" gateway.conf.template linksense-cli.sh "repair-$EDITION.sh" upgrade.sh convert.sh; do
     case "$resource" in
       LICENSE) expected=$RESOURCE_LICENSE_SHA256 ;;
       LICENSE-EXCEPTIONS.md) expected=$RESOURCE_LICENSE_EXCEPTIONS_SHA256 ;;
@@ -932,6 +932,7 @@ fetch_release_resources() {
       repair-core.sh) expected=$RESOURCE_REPAIR_CORE_SHA256 ;;
       repair-full.sh) expected=$RESOURCE_REPAIR_FULL_SHA256 ;;
       upgrade.sh) expected=$RESOURCE_UPGRADE_SHA256 ;;
+      convert.sh) expected=$RESOURCE_CONVERT_SHA256 ;;
     esac
     download_verified "$base/$resource" "$stage/$resource" "$expected"
   done
@@ -1259,6 +1260,7 @@ install_resources() {
   install -m 0755 "$TMP_ROOT/resources/linksense-cli.sh" "$INSTALL_DIR/bin/linksense-cli.sh"
   install -m 0755 "$TMP_ROOT/resources/repair-$EDITION.sh" "$INSTALL_DIR/bin/repair-$EDITION.sh"
   install -m 0755 "$TMP_ROOT/resources/upgrade.sh" "$INSTALL_DIR/bin/upgrade.sh"
+  [ "$ACTION" = convert ] || install -m 0755 "$TMP_ROOT/resources/convert.sh" "$INSTALL_DIR/bin/convert.sh"
 }
 
 activate_management_cli() {
@@ -2148,6 +2150,8 @@ convert_action() {
   CONVERT_FROM_VERSION=$STATE_RELEASE_VERSION
   CONVERT_INSTALLED_AT=$STATE_INSTALLED_AT
   CONVERT_PREVIOUS_TOKENIZER_REVISION=${STATE_TOKENIZER_REVISION:-}
+  UPGRADE_FROM_VERSION=$CONVERT_FROM_VERSION
+  UPGRADE_PREVIOUS_TOKENIZER_REVISION=$CONVERT_PREVIOUS_TOKENIZER_REVISION
   current_manifest_sha=$STATE_MANIFEST_SHA256
 
   if [ -f "$INSTALL_DIR/upgrade.pending" ]; then

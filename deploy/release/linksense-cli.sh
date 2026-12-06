@@ -914,18 +914,25 @@ command_convert() {
   fi
   convert_base=$(read_key "$STATE_FILE" STATE_RELEASE_BASE_URL 2>/dev/null || true)
   convert_base=${convert_base:-https://github.com/LingX-AI/linksense/releases/download/$VERSION}
-  (
-    convert_work=$(mktemp -d "${TMPDIR:-/tmp}/linksense-convert.XXXXXX") || die convert_download
-    trap 'rm -rf "$convert_work"' EXIT HUP INT TERM
-    curl --proto '=https' --proto-redir '=https' --tlsv1.2 --retry 2 \
-      --connect-timeout 15 --max-time 120 -fsSL \
-      "$convert_base/convert.sh" -o "$convert_work/convert.sh" || die convert_download
-    LINKSENSE_INSTALL_DIR=$INSTALL_DIR \
-      LINKSENSE_CONVERT_TO=$convert_target \
-      LINKSENSE_CONVERT_CHECK=$convert_check \
-      LINKSENSE_RELEASE_BASE_URL=$convert_base \
-      sh "$convert_work/convert.sh"
-  )
+  convert_manifest=$INSTALL_DIR/release-manifest.env
+  convert_script=$INSTALL_DIR/bin/convert.sh
+  convert_manifest_sha=$(read_key "$STATE_FILE" STATE_MANIFEST_SHA256 2>/dev/null || true)
+  printf '%s' "$convert_manifest_sha" | grep -Eq '^[0-9a-f]{64}$' || die invalid_install "$STATE_FILE"
+  [ -f "$convert_manifest" ] && [ ! -L "$convert_manifest" ] &&
+    [ "$(file_owner_uid "$convert_manifest" 2>/dev/null || true)" = "$CURRENT_UID" ] &&
+    [ "$(host_sha256 "$convert_manifest")" = "$convert_manifest_sha" ] ||
+    die invalid_install "$convert_manifest"
+  convert_script_sha=$(read_key "$convert_manifest" RESOURCE_CONVERT_SHA256 2>/dev/null || true)
+  printf '%s' "$convert_script_sha" | grep -Eq '^[0-9a-f]{64}$' || die invalid_install "$convert_manifest"
+  [ -f "$convert_script" ] && [ ! -L "$convert_script" ] &&
+    [ "$(file_owner_uid "$convert_script" 2>/dev/null || true)" = "$CURRENT_UID" ] &&
+    [ "$(host_sha256 "$convert_script")" = "$convert_script_sha" ] ||
+    die invalid_install "$convert_script"
+  LINKSENSE_INSTALL_DIR=$INSTALL_DIR \
+    LINKSENSE_CONVERT_TO=$convert_target \
+    LINKSENSE_CONVERT_CHECK=$convert_check \
+    LINKSENSE_RELEASE_BASE_URL=$convert_base \
+    sh "$convert_script"
   [ "$convert_check" = true ] || say convert_done "$convert_target"
 }
 

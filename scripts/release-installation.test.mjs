@@ -107,13 +107,15 @@ test("the installer checks the host before creating persistent state", async () 
   )
   assert.match(
     source,
-    /for resource in LICENSE LICENSE-EXCEPTIONS\.md ATTRIBUTION\.md TRADEMARK\.md NOTICE THIRD-PARTY-NOTICES\.md compose\.common\.yml "compose\.\$EDITION\.yml" gateway\.conf\.template linksense-cli\.sh "repair-\$EDITION\.sh" upgrade\.sh/u,
+    /for resource in LICENSE LICENSE-EXCEPTIONS\.md ATTRIBUTION\.md TRADEMARK\.md NOTICE THIRD-PARTY-NOTICES\.md compose\.common\.yml "compose\.\$EDITION\.yml" gateway\.conf\.template linksense-cli\.sh "repair-\$EDITION\.sh" upgrade\.sh convert\.sh/u,
   )
   assert.match(source, /RESOURCE_LICENSE_SHA256/u)
   assert.match(source, /LICENSE-EXCEPTIONS\.md\|ATTRIBUTION\.md\|TRADEMARK\.md\|NOTICE\|THIRD-PARTY-NOTICES\.md\)\s+rm -f "\$INSTALL_DIR\/\$previous_file"/u)
   assert.match(source, /RESOURCE_THIRD_PARTY_NOTICES_SHA256/u)
   assert.match(source, /RESOURCE_CLI_SHA256/u)
   assert.match(source, /RESOURCE_UPGRADE_SHA256/u)
+  assert.match(source, /RESOURCE_CONVERT_SHA256/u)
+  assert.match(source, /\[ "\$ACTION" = convert \] \|\| install -m 0755 "\$TMP_ROOT\/resources\/convert\.sh" "\$INSTALL_DIR\/bin\/convert\.sh"/u)
   assert.match(source, /activate_management_cli/u)
   assert.match(source, /STATE_RELEASE_BASE_URL=\$RELEASE_RESOURCE_BASE/u)
   assert.match(source, /\/usr\/local\/bin\/linksense/u)
@@ -1426,6 +1428,13 @@ test("the release manifest generator records immutable images and artifact hashe
       manifest,
       new RegExp(
         `RESOURCE_UPGRADE_SHA256=${createHash("sha256").update(upgrade).digest("hex")}`,
+      ),
+    )
+    const convert = await readFile(path.join(assetDirectory, "convert.sh"))
+    assert.match(
+      manifest,
+      new RegExp(
+        `RESOURCE_CONVERT_SHA256=${createHash("sha256").update(convert).digest("hex")}`,
       ),
     )
     const cli = await readFile(path.join(assetDirectory, "linksense-cli.sh"))
