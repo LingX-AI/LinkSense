@@ -57,6 +57,14 @@ text() {
     zh-CN:cancelled) printf '操作已取消。' ;;
     zh-CN:repair_missing) printf '本次安装没有可用的 %s 修复脚本。' "$1" ;;
     zh-CN:upgrade_missing) printf '本次安装没有可用的升级脚本。' ;;
+    zh-CN:upgrade_available) printf '当前版本 %s，最新版本 %s。运行 linksense upgrade 升级。' "$1" "$2" ;;
+    zh-CN:upgrade_current) printf '已是最新版本 %s。' "$1" ;;
+    zh-CN:upgrade_ahead) printf '当前版本 %s 高于最新发布 %s。' "$1" "$2" ;;
+    zh-CN:upgrade_check_failed) printf '无法检查最新版本；请检查网络或设置 LINKSENSE_RELEASE_BASE_URL。' ;;
+    zh-CN:uninstall_prompt) printf '删除所有数据卷和安装目录？输入 purge 确认：' ;;
+    zh-CN:uninstall_kept) printf '服务已移除；数据卷和安装目录保留。运行 linksense start 可恢复，或使用 linksense uninstall --purge 删除全部数据。' ;;
+    zh-CN:uninstall_purged) printf '已删除 LinkSense 服务、数据卷和安装目录。' ;;
+    zh-CN:uninstall_failed) printf '无法完成卸载：%s' "$1" ;;
     zh-CN:menu_title) printf 'LinkSense 管理工具' ;;
     zh-CN:menu_status) printf '查看服务状态' ;;
     zh-CN:menu_start) printf '启动 LinkSense' ;;
@@ -69,13 +77,15 @@ text() {
     zh-CN:menu_doctor) printf '运行健康诊断' ;;
     zh-CN:menu_repair) printf '修复当前版本' ;;
     zh-CN:menu_upgrade) printf '升级 LinkSense' ;;
+    zh-CN:menu_upgrade_check) printf '检查更新' ;;
+    zh-CN:menu_uninstall) printf '卸载 LinkSense' ;;
     zh-CN:menu_diagnose) printf '生成诊断包' ;;
     zh-CN:menu_open) printf '在浏览器中打开' ;;
     zh-CN:menu_exit) printf '退出' ;;
     zh-CN:menu_prompt) printf '请输入命令编号：' ;;
     zh-CN:usage) printf '%s\n' \
       '用法：linksense [命令]' \
-      '命令：status、start、stop、restart、address、open、port <端口>、credential、logs [服务]、doctor [--network]、diagnose [--logs]、version、repair、upgrade [版本]' ;;
+      '命令：status、start、stop、restart、address、open、port <端口>、credential、logs [服务]、doctor [--network]、diagnose [--logs]、version、repair、upgrade [版本|--check]、uninstall [--keep-data|--purge]' ;;
     en-US:unsupported_host) printf 'Unsupported host operating system: %s.' "$1" ;;
     en-US:run_without_sudo) printf 'Run linksense from the current macOS account without sudo.' ;;
     en-US:sudo_missing) printf 'Managing LinkSense requires root privileges, but sudo is not installed.' ;;
@@ -118,6 +128,14 @@ text() {
     en-US:cancelled) printf 'Operation cancelled.' ;;
     en-US:repair_missing) printf 'The %s repair script is unavailable in this installation.' "$1" ;;
     en-US:upgrade_missing) printf 'The upgrade script is unavailable in this installation.' ;;
+    en-US:upgrade_available) printf 'Installed %s; latest is %s. Run linksense upgrade to update.' "$1" "$2" ;;
+    en-US:upgrade_current) printf 'Already on the latest version, %s.' "$1" ;;
+    en-US:upgrade_ahead) printf 'Installed %s is newer than the latest release, %s.' "$1" "$2" ;;
+    en-US:upgrade_check_failed) printf 'Could not check the latest release; check the network or set LINKSENSE_RELEASE_BASE_URL.' ;;
+    en-US:uninstall_prompt) printf 'Delete all data volumes and the installation? Type purge to confirm: ' ;;
+    en-US:uninstall_kept) printf 'Services removed; data volumes and the installation are preserved. Run linksense start to restore, or linksense uninstall --purge to delete everything.' ;;
+    en-US:uninstall_purged) printf 'Removed LinkSense services, data volumes, and the installation directory.' ;;
+    en-US:uninstall_failed) printf 'Uninstall failed: %s' "$1" ;;
     en-US:menu_title) printf 'LinkSense Control' ;;
     en-US:menu_status) printf 'Show service status' ;;
     en-US:menu_start) printf 'Start LinkSense' ;;
@@ -130,13 +148,15 @@ text() {
     en-US:menu_doctor) printf 'Run diagnostics' ;;
     en-US:menu_repair) printf 'Repair the installed release' ;;
     en-US:menu_upgrade) printf 'Upgrade LinkSense' ;;
+    en-US:menu_upgrade_check) printf 'Check for updates' ;;
+    en-US:menu_uninstall) printf 'Uninstall LinkSense' ;;
     en-US:menu_diagnose) printf 'Create diagnostics archive' ;;
     en-US:menu_open) printf 'Open in browser' ;;
     en-US:menu_exit) printf 'Exit' ;;
     en-US:menu_prompt) printf 'Select a command: ' ;;
     en-US:usage) printf '%s\n' \
       'Usage: linksense [command]' \
-      'Commands: status, start, stop, restart, address, open, port <port>, credential, logs [service], doctor [--network], diagnose [--logs], version, repair, upgrade [version]' ;;
+      'Commands: status, start, stop, restart, address, open, port <port>, credential, logs [service], doctor [--network], diagnose [--logs], version, repair, upgrade [version|--check], uninstall [--keep-data|--purge]' ;;
     *) printf 'Unknown message: %s' "$key" ;;
   esac
 }
@@ -751,6 +771,29 @@ command_repair() {
 }
 
 command_upgrade() {
+  if [ "${1:-}" = --check ]; then
+    upgrade_check_base=${LINKSENSE_RELEASE_BASE_URL:-https://github.com/LingX-AI/linksense/releases/latest/download}
+    upgrade_check_base=${upgrade_check_base%/}
+    upgrade_check_manifest=$(curl --proto '=https' --proto-redir '=https' --tlsv1.2 \
+      --retry 2 --connect-timeout 10 --max-time 30 -fsSL \
+      "$upgrade_check_base/release-manifest.env" 2>/dev/null) || {
+      say upgrade_check_failed >&2
+      return 1
+    }
+    upgrade_latest=$(printf '%s\n' "$upgrade_check_manifest" | sed -n 's/^RELEASE_VERSION=//p' | head -n 1)
+    validate_version "$upgrade_latest" || {
+      say upgrade_check_failed >&2
+      return 1
+    }
+    if [ "$upgrade_latest" = "$VERSION" ]; then
+      say upgrade_current "$VERSION"
+    elif host_version_ge "$upgrade_latest" "$VERSION"; then
+      say upgrade_available "$VERSION" "$upgrade_latest"
+    else
+      say upgrade_ahead "$VERSION" "$upgrade_latest"
+    fi
+    return 0
+  fi
   ensure_docker
   upgrade_script=$INSTALL_DIR/bin/upgrade.sh
   [ -x "$upgrade_script" ] || die upgrade_missing
@@ -761,6 +804,47 @@ command_upgrade() {
   else
     LINKSENSE_INSTALL_DIR=$INSTALL_DIR "$upgrade_script"
   fi
+}
+
+command_uninstall() {
+  mode=${1:---keep-data}
+  case "$mode" in
+    --keep-data|--purge) ;;
+    *) die invalid_command uninstall ;;
+  esac
+  if [ "$mode" = --purge ]; then
+    text uninstall_prompt
+    IFS= read -r confirmation || confirmation=
+    [ "$confirmation" = purge ] || { say cancelled; return 0; }
+  fi
+  ensure_docker
+  if ! compose down --remove-orphans; then
+    say uninstall_failed "compose down" >&2
+    return 1
+  fi
+  if [ "$mode" = --keep-data ]; then
+    say uninstall_kept
+    return 0
+  fi
+  volumes=$(read_key "$STATE_FILE" STATE_DATA_VOLUMES 2>/dev/null || true)
+  [ -n "$volumes" ] || die invalid_install "$STATE_FILE"
+  old_ifs=$IFS
+  IFS=,
+  for volume in $volumes; do
+    [ -z "$volume" ] && continue
+    docker volume rm "$volume" >/dev/null || {
+      say uninstall_failed "$volume" >&2
+      return 1
+    }
+  done
+  IFS=$old_ifs
+  launcher=/usr/local/bin/linksense
+  [ "$HOST_OS" = Darwin ] && launcher=$HOME/.local/bin/linksense
+  if [ -f "$launcher" ] && grep -Fq "$INSTALL_DIR" "$launcher" 2>/dev/null; then
+    rm -f "$launcher"
+  fi
+  rm -rf "$INSTALL_DIR"
+  say uninstall_purged
 }
 
 show_menu() {
@@ -778,6 +862,8 @@ show_menu() {
     printf '(11) %s\n' "$(text menu_upgrade)"
     printf '(12) %s\n' "$(text menu_diagnose)"
     printf '(13) %s\n' "$(text menu_open)"
+    printf '(14) %s\n' "$(text menu_upgrade_check)"
+    printf '(15) %s\n' "$(text menu_uninstall)"
     printf '(0) %s\n\n' "$(text menu_exit)"
     text menu_prompt
     IFS= read -r selection || return 0
@@ -795,6 +881,8 @@ show_menu() {
       11) command_upgrade ;;
       12) command_diagnose ;;
       13) command_open ;;
+      14) command_upgrade --check ;;
+      15) command_uninstall ;;
       0) return 0 ;;
       *) say invalid_selection >&2 ;;
     esac
@@ -830,5 +918,6 @@ case "$command" in
   version) printf '%s (%s, %s)\n' "$VERSION" "$EDITION" "$PLATFORM" ;;
   repair) command_repair ;;
   upgrade) shift; command_upgrade "${1:-}" ;;
+  uninstall) shift; command_uninstall "${1:-}" ;;
   *) die invalid_command "$command" ;;
 esac

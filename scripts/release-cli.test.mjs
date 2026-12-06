@@ -177,13 +177,15 @@ describe("release management CLI", { concurrency: 4 }, () => {
           "start",
           "stop",
           "restart",
+          "open",
           "port <port>",
           "credential",
           "logs [service]",
           "doctor",
           "diagnose [--logs]",
           "repair",
-          "upgrade [version]",
+          "upgrade [version|--check]",
+          "uninstall [--keep-data|--purge]",
         ]) {
           assert.ok(help.stdout.includes(command), `help is missing ${command}`)
         }
@@ -194,6 +196,8 @@ describe("release management CLI", { concurrency: 4 }, () => {
         assert.match(menu.stdout, /Change access port/u)
         assert.match(menu.stdout, /Create diagnostics archive/u)
         assert.match(menu.stdout, /Open in browser/u)
+        assert.match(menu.stdout, /Check for updates/u)
+        assert.match(menu.stdout, /Uninstall LinkSense/u)
       } finally {
         await fixture.cleanup()
       }
@@ -225,6 +229,91 @@ describe("release management CLI", { concurrency: 4 }, () => {
       )
     } finally {
       await mac.cleanup()
+    }
+  })
+
+  cliTest("upgrade --check compares the installed version without changing state", async () => {
+    const fixture = await createFixture()
+    try {
+      const newer = await runCli(fixture, ["upgrade", "--check"], {
+        environment: { MOCK_LATEST_VERSION: "v0.3.0" },
+      })
+      assert.equal(newer.status, 0, newer.stderr)
+      assert.match(newer.stdout, /Installed v0\.2\.1; latest is v0\.3\.0/u)
+      assert.match(newer.stdout, /linksense upgrade/u)
+
+      const current = await runCli(fixture, ["upgrade", "--check"], {
+        environment: { MOCK_LATEST_VERSION: "v0.2.1" },
+      })
+      assert.equal(current.status, 0, current.stderr)
+      assert.match(current.stdout, /latest version, v0\.2\.1/u)
+
+      const offline = await runCli(fixture, ["upgrade", "--check"], {
+        environment: { MOCK_LATEST_VERSION: "v0.3.0", MOCK_NETWORK_OK: "false" },
+      })
+      assert.notEqual(offline.status, 0)
+      assert.match(offline.stderr, /Could not check the latest release/u)
+
+      assert.equal(await readFile(fixture.commandLog, "utf8"), "")
+      assert.equal(await readFile(fixture.dockerLog, "utf8"), "")
+    } finally {
+      await fixture.cleanup()
+    }
+  })
+
+  cliTest("uninstall keeps data by default and requires purge confirmation", async () => {
+    const kept = await createFixture()
+    try {
+      const result = await runCli(kept, ["uninstall"])
+      assert.equal(result.status, 0, result.stderr)
+      assert.match(result.stdout, /data volumes and the installation are preserved/u)
+      const log = await readFile(kept.dockerLog, "utf8")
+      assert.match(log, /down --remove-orphans/u)
+      assert.doesNotMatch(log, /volume rm/u)
+      await stat(path.join(kept.installDir, "install-state.env"))
+    } finally {
+      await kept.cleanup()
+    }
+
+    const cancelled = await createFixture()
+    try {
+      const result = await runCli(cancelled, ["uninstall", "--purge"], {
+        input: "no\n",
+      })
+      assert.equal(result.status, 0, result.stderr)
+      assert.match(result.stdout, /cancelled/u)
+      assert.doesNotMatch(await readFile(cancelled.dockerLog, "utf8"), /volume rm/u)
+      await stat(path.join(cancelled.installDir, "install-state.env"))
+    } finally {
+      await cancelled.cleanup()
+    }
+
+    const purged = await createFixture()
+    try {
+      const result = await runCli(purged, ["uninstall", "--purge"], {
+        input: "purge\n",
+      })
+      assert.equal(result.status, 0, result.stderr)
+      const log = await readFile(purged.dockerLog, "utf8")
+      assert.match(log, /down --remove-orphans/u)
+      for (const volume of [
+        "linksense-postgres",
+        "linksense-redis",
+        "linksense-minio",
+        "linksense-user-data",
+        "linksense-backups",
+        "linksense-elasticsearch",
+        "linksense-tokenizer",
+      ]) {
+        assert.match(log, new RegExp(`volume rm ${volume}`, "u"))
+      }
+      assert.match(result.stdout, /Removed LinkSense services/u)
+      await assert.rejects(
+        stat(path.join(purged.installDir, "install-state.env")),
+        { code: "ENOENT" },
+      )
+    } finally {
+      await purged.cleanup()
     }
   })
 
@@ -868,6 +957,7 @@ function runCli(fixture, arguments_, options = {}) {
         LINKSENSE_CLI_WAIT_INTERVAL_SECONDS: "0",
         LINKSENSE_INSTALL_DIR: fixture.installDir,
         LINKSENSE_IMAGE_MIRROR_REPOSITORY: "off",
+        LINKSENSE_PROXY_HINT: "off",
         MOCK_DOCKER_LOG: fixture.dockerLog,
         MOCK_COMMAND_LOG: fixture.commandLog,
         MOCK_HOST_ARCH: fixture.hostArchitecture,
@@ -968,6 +1058,7 @@ case "$url" in
   */api/v1/system/health/ready) printf '%s\\n' '{"success":true,"data":{"status":"available"}}' ;;
   *:\${MOCK_WEB_FAIL_PORT:-none}/) exit 22 ;;
   http://127.0.0.1:*/) printf '%s\\n' '<html>fixture</html>' ;;
+  */releases/latest/download/release-manifest.env) [ "\${MOCK_NETWORK_OK:-true}" = true ] && printf 'RELEASE_VERSION=%s\\n' "\${MOCK_LATEST_VERSION:-v0.2.1}" ;;
   */release-manifest.env.sha256) [ "\${MOCK_NETWORK_OK:-}" = true ] && printf '%s\\n' '${networkChecksum}  release-manifest.env' > "$target" ;;
   */release-manifest.env) [ "\${MOCK_NETWORK_OK:-}" = true ] && printf '%s' '${networkManifest}' > "$target" ;;
   *) exit 22 ;;
