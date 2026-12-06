@@ -173,11 +173,12 @@ describe("release management CLI", { concurrency: 4 }, () => {
         const help = await runCli(fixture, ["--help"])
         assert.equal(help.status, 0, help.stderr)
         for (const command of [
-          "status",
+          "status [--json]",
           "start",
           "stop",
           "restart",
           "open",
+          "backup list",
           "port <port>",
           "credential",
           "logs [service]",
@@ -314,6 +315,49 @@ describe("release management CLI", { concurrency: 4 }, () => {
       )
     } finally {
       await purged.cleanup()
+    }
+  })
+
+  cliTest("status --json and backup list expose machine-readable lifecycle state", async () => {
+    const fixture = await createFixture()
+    try {
+      const status = await runCli(fixture, ["status", "--json"])
+      assert.equal(status.status, 0, status.stderr)
+      const payload = JSON.parse(status.stdout)
+      assert.equal(payload.version, "v0.2.1")
+      assert.equal(payload.edition, "full")
+      assert.equal(payload.platform, "linux-amd64")
+      assert.equal(payload.http_port, 18081)
+      assert.equal(payload.public_base_url, "http://127.0.0.1:18081")
+      assert.equal(payload.ready, true)
+
+      const down = await runCli(fixture, ["status", "--json"], {
+        environment: { MOCK_HEALTH_FAIL_PORT: "18081" },
+      })
+      assert.equal(down.status, 0, down.stderr)
+      assert.equal(JSON.parse(down.stdout).ready, false)
+
+      await appendFile(
+        path.join(fixture.installDir, ".env"),
+        `BUSYBOX_IMAGE=docker.io/library/busybox@sha256:${"d".repeat(64)}\n`,
+      )
+      const empty = await runCli(fixture, ["backup", "list"])
+      assert.equal(empty.status, 0, empty.stderr)
+      assert.match(empty.stdout, /No upgrade backups found/u)
+
+      const listed = await runCli(fixture, ["backup", "list"], {
+        environment: {
+          MOCK_BACKUPS: [
+            "linksense-preupgrade-v0.2.0-to-v0.2.1-20261201T000000Z.dump",
+            "linksense-preupgrade-v0.2.1-to-v0.3.0-20261202T000000Z.dump",
+          ].join("\n"),
+        },
+      })
+      assert.equal(listed.status, 0, listed.stderr)
+      assert.match(listed.stdout, /20261201T000000Z/u)
+      assert.match(listed.stdout, /20261202T000000Z/u)
+    } finally {
+      await fixture.cleanup()
     }
   })
 
@@ -1194,6 +1238,7 @@ case "$1:$2" in
     done
     exit 0
     ;;
+  run:*) [ -n "\${MOCK_BACKUPS:-}" ] && printf '%s\\n' "$MOCK_BACKUPS"; exit 0 ;;
 esac
 case "$*" in
   *"config --services"*) printf '%s\\n' api web runner gateway postgres redis minio ;;

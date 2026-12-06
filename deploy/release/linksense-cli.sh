@@ -80,12 +80,13 @@ text() {
     zh-CN:menu_upgrade_check) printf '检查更新' ;;
     zh-CN:menu_uninstall) printf '卸载 LinkSense' ;;
     zh-CN:menu_diagnose) printf '生成诊断包' ;;
+    zh-CN:backup_none) printf '没有找到升级备份。' ;;
     zh-CN:menu_open) printf '在浏览器中打开' ;;
     zh-CN:menu_exit) printf '退出' ;;
     zh-CN:menu_prompt) printf '请输入命令编号：' ;;
     zh-CN:usage) printf '%s\n' \
       '用法：linksense [命令]' \
-      '命令：status、start、stop、restart、address、open、port <端口>、credential、logs [服务]、doctor [--network]、diagnose [--logs] [--json]、version、repair、upgrade [版本|--check]、uninstall [--keep-data|--purge]' ;;
+      '命令：status [--json]、start、stop、restart、address、open、port <端口>、credential、logs [服务]、backup list、doctor [--network]、diagnose [--logs] [--json]、version、repair、upgrade [版本|--check]、uninstall [--keep-data|--purge]' ;;
     en-US:unsupported_host) printf 'Unsupported host operating system: %s.' "$1" ;;
     en-US:run_without_sudo) printf 'Run linksense from the current macOS account without sudo.' ;;
     en-US:sudo_missing) printf 'Managing LinkSense requires root privileges, but sudo is not installed.' ;;
@@ -151,12 +152,13 @@ text() {
     en-US:menu_upgrade_check) printf 'Check for updates' ;;
     en-US:menu_uninstall) printf 'Uninstall LinkSense' ;;
     en-US:menu_diagnose) printf 'Create diagnostics archive' ;;
+    en-US:backup_none) printf 'No upgrade backups found.' ;;
     en-US:menu_open) printf 'Open in browser' ;;
     en-US:menu_exit) printf 'Exit' ;;
     en-US:menu_prompt) printf 'Select a command: ' ;;
     en-US:usage) printf '%s\n' \
       'Usage: linksense [command]' \
-      'Commands: status, start, stop, restart, address, open, port <port>, credential, logs [service], doctor [--network], diagnose [--logs] [--json], version, repair, upgrade [version|--check], uninstall [--keep-data|--purge]' ;;
+      'Commands: status [--json], start, stop, restart, address, open, port <port>, credential, logs [service], backup list, doctor [--network], diagnose [--logs] [--json], version, repair, upgrade [version|--check], uninstall [--keep-data|--purge]' ;;
     *) printf 'Unknown message: %s' "$key" ;;
   esac
 }
@@ -334,6 +336,14 @@ recreate_public_services() {
 }
 
 command_status() {
+  if [ "${1:-}" = --json ]; then
+    ensure_docker
+    if ready "$HTTP_PORT"; then status_ready=true; else status_ready=false; fi
+    printf '{"version":"%s","edition":"%s","platform":"%s","http_port":%s,"public_base_url":"%s","ready":%s}\n' \
+      "$(json_escape "$VERSION")" "$(json_escape "$EDITION")" "$(json_escape "$PLATFORM")" \
+      "$HTTP_PORT" "$(json_escape "$PUBLIC_BASE_URL")" "$status_ready"
+    return 0
+  fi
   ensure_docker
   printf '%s: %s\n' "$(text label_version)" "$VERSION"
   printf '%s: %s\n' "$(text label_edition)" "$EDITION"
@@ -594,6 +604,22 @@ command_credential() {
   [ -n "$credential" ] || die invalid_install "$ENV_FILE"
   say credential_warning
   printf '\n%s:\n%s\n' "$(text credential_label)" "$credential"
+}
+
+command_backup() {
+  [ "${1:-}" = list ] || die invalid_command backup
+  ensure_docker
+  backup_volume=$(read_key "$ENV_FILE" LINKSENSE_BACKUP_VOLUME 2>/dev/null || true)
+  busybox_image=$(read_key "$ENV_FILE" BUSYBOX_IMAGE 2>/dev/null || true)
+  [ -n "$backup_volume" ] && [ -n "$busybox_image" ] || die invalid_install "$ENV_FILE"
+  backup_names=$(docker run --rm --network none --read-only --cap-drop ALL \
+    --mount "type=volume,src=$backup_volume,dst=/backups,readonly" \
+    "$busybox_image" sh -ec 'ls -1 /backups/postgres 2>/dev/null | grep -E "^linksense-preupgrade-v[0-9]+\.[0-9]+\.[0-9]+-to-v[0-9]+\.[0-9]+\.[0-9]+-[0-9]{8}T[0-9]{6}Z\.dump$" | sort' 2>/dev/null || true)
+  if [ -n "$backup_names" ]; then
+    printf '%s\n' "$backup_names"
+  else
+    say backup_none
+  fi
 }
 
 command_logs() {
@@ -951,7 +977,7 @@ trap 'exit 130' HUP INT TERM
 
 case "$command" in
   menu) show_menu ;;
-  status) command_status ;;
+  status) shift; command_status "${1:-}" ;;
   start) command_start ;;
   stop) command_stop ;;
   restart) command_restart ;;
@@ -960,6 +986,7 @@ case "$command" in
   port) shift; command_port "${1:-}" ;;
   credential) command_credential false ;;
   logs) shift; command_logs "${1:-}" ;;
+  backup) shift; command_backup "${1:-}" ;;
   doctor)
     shift
     case "$#:${1:-}" in 0:|1:--network) command_doctor "${1:-}" ;; *) die invalid_command doctor ;; esac ;;

@@ -374,6 +374,11 @@ volumes and the installation; `linksense uninstall --purge` asks for the word
 `purge`, then removes the data volumes, installation directory and launcher.
 When `--check-network` fails, the installer probes common local proxy ports
 (7890, 10808 and 10809) and prints a retry hint when one works.
+`linksense status --json` prints the installed version, edition, platform,
+port, public URL and readiness as JSON. `linksense backup list` lists the
+validated pre-upgrade PostgreSQL dumps in the backup volume without modifying
+them. On macOS, a successful install opens the public URL once with the system
+opener.
 
 Linux `sudo` normally removes proxy variables. Updated management launchers and
 CLI elevation preserve only `http_proxy`, `https_proxy`, `HTTP_PROXY`,
