@@ -1,6 +1,6 @@
 # P0 Core 安装基线（2026-12-04）
 
-测试机：`linksense-devops-server`（192.168.2.116），WSL2。该机器不是干净云主机，数据用于功能和网络参考，不作为正式云主机基线。
+测试环境为临时 WSL2 主机。该环境不是干净云主机，数据用于功能和网络参考，不作为正式云主机基线。
 
 ## 环境
 
@@ -73,7 +73,7 @@ LINKSENSE_IMAGE_MIRRORS="ghcr.io=ghcr.nju.edu.cn;ghcr.io=ghcr.dockerproxy.net;do
 - `linksense status`：v0.3.14，Core，ready
 - `linksense doctor`：通过
 - 健康检查：`readiness=ready`
-- Mac 访问 `http://192.168.2.116:18081`：200，约 0.26 s
+- 局域网访问安装地址：200，约 0.26 s
 - 新 CLI `linksense diagnose` 对真实安装生成归档，权限 0600，默认不含日志；对 `.env` 中初始化凭据、JWT、Postgres、MinIO、主密钥五个值扫描，均未出现在归档中
 - `timings.txt` 显示 `install-timings.env` 不存在
 

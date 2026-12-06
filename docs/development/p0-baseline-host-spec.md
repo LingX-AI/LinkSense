@@ -19,7 +19,7 @@
 
 - 内存门槛按 Docker Engine 实际可见内存计算，不是物理内存名义值。Core 的 8 GiB 和 Full 的 10 GiB 是安装器硬门槛；Full 建议 24 GiB 是覆盖聚合预算和峰值余量。
 - 建议 Core 和 Full 各一台，或至少一台可恢复到初始快照的机器；每次冷启动前恢复快照。两台不要同时拉镜像，避免带宽互相影响。
-- 不要用 WSL、Docker Desktop 或已有业务负载的机器，计时没有代表性。当前 `linksense-devops-server`（WSL2，1 vCPU / 5.2 GiB）就是这样，装不了 Core。
+- 不要用 WSL、Docker Desktop 或已有业务负载的机器，计时没有代表性。现有临时 WSL2 测试环境只有 1 vCPU / 5.2 GiB，无法安装 Core。
 
 ## 初始状态
 
@@ -46,7 +46,7 @@
 
 入站：SSH 22；Web 端口按安装器输出（通常 80/443 或指定端口）。
 
-请运维同时提供：出口带宽、到 GitHub 和 GHCR 的延迟/丢包、DNS 配置、是否有透明代理或镜像加速。当前 WSL 机器上 Docker Hub registry 不可达（`registry-1.docker.io` 连接失败），这类信息要提前记录，否则会被误判成安装器失败。
+请运维同时提供：出口带宽、到 GitHub 和 GHCR 的延迟/丢包、DNS 配置、是否有透明代理或镜像加速。临时 WSL2 测试环境无法访问 Docker Hub registry（`registry-1.docker.io` 连接失败），这类信息要提前记录，否则会被误判成安装器失败。
 
 ## 访问与凭据
 
@@ -62,9 +62,9 @@
 - 每个版型至少 1 次冷启动；建议 2 次，报告波动范围。
 - 失败轮保留：失败阶段、错误码、重跑是否续装、人工执行了哪些命令。
 
-## 当前机器结论
+## 现有临时环境结论
 
-`linksense-devops-server`（192.168.2.116）是 WSL2：
+现有临时测试环境使用 WSL2：
 
 - 1 vCPU / 5.2 GiB，低于 Core 8 GiB、Full 10 GiB 硬门槛，安装器会在内存预检直接拒绝。
 - 系统为 Ubuntu 26.10，不在当前 CI 支持矩阵（22.04/24.04）。
