@@ -31,6 +31,7 @@ for (const entry of [
   { filename: "repair-core.sh", action: "repair", edition: "core" },
   { filename: "repair-full.sh", action: "repair", edition: "full" },
   { filename: "upgrade.sh", action: "upgrade", edition: "" },
+  { filename: "convert.sh", action: "convert", edition: "${LINKSENSE_CONVERT_TO:-}" },
 ]) {
   const bundled = engine
     .replace(

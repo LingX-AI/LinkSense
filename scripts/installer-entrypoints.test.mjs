@@ -115,11 +115,16 @@ test("release entry scripts are self-contained and pinned to one mode and versio
       "repair-core.sh": ["repair", "core"],
       "repair-full.sh": ["repair", "full"],
       "upgrade.sh": ["upgrade", "", "latest"],
+      "convert.sh": ["convert", "${LINKSENSE_CONVERT_TO:-}", "v0.1.0"],
     })) {
       const output = path.join(directory, filename)
       const source = await readFile(output, "utf8")
       assert.match(source, new RegExp(`^ACTION=${action}$`, "mu"))
-      assert.match(source, new RegExp(`^EDITION=${edition}$`, "mu"))
+      if (filename === "convert.sh") {
+        assert.match(source, /^EDITION=\$\{LINKSENSE_CONVERT_TO:-\}$/mu)
+      } else {
+        assert.match(source, new RegExp(`^EDITION=${edition}$`, "mu"))
+      }
       const expectedSelector = selector ?? "v0.1.0"
       assert.match(
         source,

@@ -380,6 +380,16 @@ validated pre-upgrade PostgreSQL dumps in the backup volume without modifying
 them. On macOS, a successful install opens the public URL once with the system
 opener.
 
+`linksense convert --to full|core` switches editions without changing the
+release. `--check` runs only the read-only preflight and exits. A real
+conversion drains active work, creates and validates a PostgreSQL backup,
+switches the runtime environment and Compose edition, runs the migration and
+verifies readiness. Core→Full generates the Full secrets and creates the
+Elasticsearch and tokenizer volumes; Full→Core stops the knowledge services but
+preserves their volumes and data. Interrupted conversions resume from
+`upgrade.pending`. The installed release must provide `convert.sh`; releases
+published before this command do not support conversion.
+
 Linux `sudo` normally removes proxy variables. Updated management launchers and
 CLI elevation preserve only `http_proxy`, `https_proxy`, `HTTP_PROXY`,
 `HTTPS_PROXY`, `ALL_PROXY`, `all_proxy`, `NO_PROXY`, and `no_proxy`, so network

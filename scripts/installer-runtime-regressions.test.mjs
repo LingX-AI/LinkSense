@@ -28,6 +28,25 @@ function directory(t) {
   return value
 }
 
+test("Core to Full conversion generates distinct Full secrets", () => {
+  const result = spawnSync("sh", ["-c", `
+set -eu
+${shellFunction("generate_full_conversion_secrets")}
+${shellFunction("random_hex")}
+EDITION=full
+unset ELASTICSEARCH_ROOT_PASSWORD ELASTICSEARCH_PASSWORD DOCLING_SERVE_API_KEY LINKSENSE_ELASTICSEARCH_MEMORY_MB
+generate_full_conversion_secrets
+test -n "$ELASTICSEARCH_ROOT_PASSWORD"
+test -n "$ELASTICSEARCH_PASSWORD"
+test -n "$DOCLING_SERVE_API_KEY"
+test "$ELASTICSEARCH_ROOT_PASSWORD" != "$ELASTICSEARCH_PASSWORD"
+test "$LINKSENSE_ELASTICSEARCH_MEMORY_MB" = 2048
+printf 'ok\\n'
+`, "sh"], { encoding: "utf8" })
+  assert.equal(result.status, 0, result.stderr)
+  assert.equal(result.stdout.trim(), "ok")
+})
+
 test("a failed run prints the next step for its action", () => {
   const onExit = shellFunction("on_exit")
   for (const [action, key] of [

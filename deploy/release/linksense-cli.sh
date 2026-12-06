@@ -65,6 +65,11 @@ text() {
     zh-CN:uninstall_kept) printf '服务已移除；数据卷和安装目录保留。运行 linksense start 可恢复，或使用 linksense uninstall --purge 删除全部数据。' ;;
     zh-CN:uninstall_purged) printf '已删除 LinkSense 服务、数据卷和安装目录。' ;;
     zh-CN:uninstall_failed) printf '无法完成卸载：%s' "$1" ;;
+    zh-CN:convert_same) printf '当前已经是 %s 版型。' "$1" ;;
+    zh-CN:convert_target_prompt) printf '输入目标版型（full 或 core）：' ;;
+    zh-CN:convert_prompt) printf '将 LinkSense 从 %s 转换为 %s？会排空任务并先创建 PostgreSQL 备份。输入 convert 确认：' "$1" "$2" ;;
+    zh-CN:convert_download) printf '无法下载转换脚本；请检查网络或设置 LINKSENSE_RELEASE_BASE_URL。' ;;
+    zh-CN:convert_done) printf 'LinkSense 已转换为 %s。' "$1" ;;
     zh-CN:menu_title) printf 'LinkSense 管理工具' ;;
     zh-CN:menu_status) printf '查看服务状态' ;;
     zh-CN:menu_start) printf '启动 LinkSense' ;;
@@ -79,6 +84,7 @@ text() {
     zh-CN:menu_upgrade) printf '升级 LinkSense' ;;
     zh-CN:menu_upgrade_check) printf '检查更新' ;;
     zh-CN:menu_uninstall) printf '卸载 LinkSense' ;;
+    zh-CN:menu_convert) printf '转换部署版型' ;;
     zh-CN:menu_diagnose) printf '生成诊断包' ;;
     zh-CN:backup_none) printf '没有找到升级备份。' ;;
     zh-CN:menu_open) printf '在浏览器中打开' ;;
@@ -86,7 +92,7 @@ text() {
     zh-CN:menu_prompt) printf '请输入命令编号：' ;;
     zh-CN:usage) printf '%s\n' \
       '用法：linksense [命令]' \
-      '命令：status [--json]、start、stop、restart、address、open、port <端口>、credential、logs [服务]、backup list、doctor [--network]、diagnose [--logs] [--json]、version、repair、upgrade [版本|--check]、uninstall [--keep-data|--purge]' ;;
+      '命令：status [--json]、start、stop、restart、address、open、port <端口>、credential、logs [服务]、backup list、doctor [--network]、diagnose [--logs] [--json]、version、repair、upgrade [版本|--check]、uninstall [--keep-data|--purge]、convert --to full|core [--check]' ;;
     en-US:unsupported_host) printf 'Unsupported host operating system: %s.' "$1" ;;
     en-US:run_without_sudo) printf 'Run linksense from the current macOS account without sudo.' ;;
     en-US:sudo_missing) printf 'Managing LinkSense requires root privileges, but sudo is not installed.' ;;
@@ -137,6 +143,11 @@ text() {
     en-US:uninstall_kept) printf 'Services removed; data volumes and the installation are preserved. Run linksense start to restore, or linksense uninstall --purge to delete everything.' ;;
     en-US:uninstall_purged) printf 'Removed LinkSense services, data volumes, and the installation directory.' ;;
     en-US:uninstall_failed) printf 'Uninstall failed: %s' "$1" ;;
+    en-US:convert_same) printf 'This installation is already %s.' "$1" ;;
+    en-US:convert_target_prompt) printf 'Enter the target edition (full or core): ' ;;
+    en-US:convert_prompt) printf 'Convert LinkSense from %s to %s? Active work is drained and a PostgreSQL backup is created first. Type convert to confirm: ' "$1" "$2" ;;
+    en-US:convert_download) printf 'Could not download the conversion script; check the network or set LINKSENSE_RELEASE_BASE_URL.' ;;
+    en-US:convert_done) printf 'LinkSense is now %s.' "$1" ;;
     en-US:menu_title) printf 'LinkSense Control' ;;
     en-US:menu_status) printf 'Show service status' ;;
     en-US:menu_start) printf 'Start LinkSense' ;;
@@ -151,6 +162,7 @@ text() {
     en-US:menu_upgrade) printf 'Upgrade LinkSense' ;;
     en-US:menu_upgrade_check) printf 'Check for updates' ;;
     en-US:menu_uninstall) printf 'Uninstall LinkSense' ;;
+    en-US:menu_convert) printf 'Convert deployment edition' ;;
     en-US:menu_diagnose) printf 'Create diagnostics archive' ;;
     en-US:backup_none) printf 'No upgrade backups found.' ;;
     en-US:menu_open) printf 'Open in browser' ;;
@@ -158,7 +170,7 @@ text() {
     en-US:menu_prompt) printf 'Select a command: ' ;;
     en-US:usage) printf '%s\n' \
       'Usage: linksense [command]' \
-      'Commands: status [--json], start, stop, restart, address, open, port <port>, credential, logs [service], backup list, doctor [--network], diagnose [--logs] [--json], version, repair, upgrade [version|--check], uninstall [--keep-data|--purge]' ;;
+      'Commands: status [--json], start, stop, restart, address, open, port <port>, credential, logs [service], backup list, doctor [--network], diagnose [--logs] [--json], version, repair, upgrade [version|--check], uninstall [--keep-data|--purge], convert --to full|core [--check]' ;;
     *) printf 'Unknown message: %s' "$key" ;;
   esac
 }
@@ -883,6 +895,40 @@ command_upgrade() {
   fi
 }
 
+command_convert() {
+  convert_target=
+  convert_check=false
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --to) [ "$#" -ge 2 ] || die invalid_command convert; convert_target=$2; shift 2 ;;
+      --check) convert_check=true; shift ;;
+      *) die invalid_command convert ;;
+    esac
+  done
+  case "$convert_target" in full|core) ;; *) die invalid_command convert ;; esac
+  [ "$convert_target" != "$EDITION" ] || die convert_same "$EDITION"
+  if [ "$convert_check" = false ]; then
+    text convert_prompt "$EDITION" "$convert_target"
+    IFS= read -r convert_confirmation || convert_confirmation=
+    [ "$convert_confirmation" = convert ] || { say cancelled; return 0; }
+  fi
+  convert_base=$(read_key "$STATE_FILE" STATE_RELEASE_BASE_URL 2>/dev/null || true)
+  convert_base=${convert_base:-https://github.com/LingX-AI/linksense/releases/download/$VERSION}
+  (
+    convert_work=$(mktemp -d "${TMPDIR:-/tmp}/linksense-convert.XXXXXX") || die convert_download
+    trap 'rm -rf "$convert_work"' EXIT HUP INT TERM
+    curl --proto '=https' --proto-redir '=https' --tlsv1.2 --retry 2 \
+      --connect-timeout 15 --max-time 120 -fsSL \
+      "$convert_base/convert.sh" -o "$convert_work/convert.sh" || die convert_download
+    LINKSENSE_INSTALL_DIR=$INSTALL_DIR \
+      LINKSENSE_CONVERT_TO=$convert_target \
+      LINKSENSE_CONVERT_CHECK=$convert_check \
+      LINKSENSE_RELEASE_BASE_URL=$convert_base \
+      sh "$convert_work/convert.sh"
+  )
+  [ "$convert_check" = true ] || say convert_done "$convert_target"
+}
+
 command_uninstall() {
   mode=${1:---keep-data}
   case "$mode" in
@@ -941,6 +987,7 @@ show_menu() {
     printf '(13) %s\n' "$(text menu_open)"
     printf '(14) %s\n' "$(text menu_upgrade_check)"
     printf '(15) %s\n' "$(text menu_uninstall)"
+    printf '(16) %s\n' "$(text menu_convert)"
     printf '(0) %s\n\n' "$(text menu_exit)"
     text menu_prompt
     IFS= read -r selection || return 0
@@ -960,6 +1007,7 @@ show_menu() {
       13) command_open ;;
       14) command_upgrade --check ;;
       15) command_uninstall ;;
+      16) text convert_target_prompt; IFS= read -r convert_selection || convert_selection=; command_convert --to "$convert_selection" ;;
       0) return 0 ;;
       *) say invalid_selection >&2 ;;
     esac
@@ -997,5 +1045,6 @@ case "$command" in
   repair) command_repair ;;
   upgrade) shift; command_upgrade "${1:-}" ;;
   uninstall) shift; command_uninstall "${1:-}" ;;
+  convert) shift; command_convert "$@" ;;
   *) die invalid_command "$command" ;;
 esac

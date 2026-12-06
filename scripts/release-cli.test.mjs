@@ -187,6 +187,7 @@ describe("release management CLI", { concurrency: 4 }, () => {
           "repair",
           "upgrade [version|--check]",
           "uninstall [--keep-data|--purge]",
+          "convert --to full|core [--check]",
         ]) {
           assert.ok(help.stdout.includes(command), `help is missing ${command}`)
         }
@@ -199,6 +200,7 @@ describe("release management CLI", { concurrency: 4 }, () => {
         assert.match(menu.stdout, /Open in browser/u)
         assert.match(menu.stdout, /Check for updates/u)
         assert.match(menu.stdout, /Uninstall LinkSense/u)
+        assert.match(menu.stdout, /Convert deployment edition/u)
       } finally {
         await fixture.cleanup()
       }
@@ -356,6 +358,34 @@ describe("release management CLI", { concurrency: 4 }, () => {
       assert.equal(listed.status, 0, listed.stderr)
       assert.match(listed.stdout, /20261201T000000Z/u)
       assert.match(listed.stdout, /20261202T000000Z/u)
+    } finally {
+      await fixture.cleanup()
+    }
+  })
+
+  cliTest("convert validates the target, preflights, and runs the downloaded script", async () => {
+    const fixture = await createFixture()
+    try {
+      const same = await runCli(fixture, ["convert", "--to", "full"])
+      assert.notEqual(same.status, 0)
+      assert.match(same.stderr, /already full/u)
+
+      const check = await runCli(fixture, ["convert", "--to", "core", "--check"])
+      assert.equal(check.status, 0, check.stderr)
+      assert.match(await readFile(fixture.commandLog, "utf8"), /convert to=core check=true/u)
+
+      const cancelled = await runCli(fixture, ["convert", "--to", "core"], {
+        input: "no\n",
+      })
+      assert.equal(cancelled.status, 0, cancelled.stderr)
+      assert.match(cancelled.stdout, /cancelled/u)
+
+      const actual = await runCli(fixture, ["convert", "--to", "core"], {
+        input: "convert\n",
+      })
+      assert.equal(actual.status, 0, actual.stderr)
+      assert.match(await readFile(fixture.commandLog, "utf8"), /convert to=core check=false/u)
+      assert.match(actual.stdout, /now core/u)
     } finally {
       await fixture.cleanup()
     }
@@ -1143,6 +1173,7 @@ case "$url" in
   *:\${MOCK_WEB_FAIL_PORT:-none}/) exit 22 ;;
   http://127.0.0.1:*/) printf '%s\\n' '<html>fixture</html>' ;;
   */releases/latest/download/release-manifest.env) [ "\${MOCK_NETWORK_OK:-true}" = true ] && printf 'RELEASE_VERSION=%s\\n' "\${MOCK_LATEST_VERSION:-v0.2.1}" ;;
+  */convert.sh) printf '%s\\n' '#!/bin/sh' 'printf "convert to=%s check=%s\\n" "$LINKSENSE_CONVERT_TO" "$LINKSENSE_CONVERT_CHECK" >> "$MOCK_COMMAND_LOG"' > "$target" ;;
   */release-manifest.env.sha256) [ "\${MOCK_NETWORK_OK:-}" = true ] && printf '%s\\n' '${networkChecksum}  release-manifest.env' > "$target" ;;
   */release-manifest.env) [ "\${MOCK_NETWORK_OK:-}" = true ] && printf '%s' '${networkManifest}' > "$target" ;;
   *) exit 22 ;;

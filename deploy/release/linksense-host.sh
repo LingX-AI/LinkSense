@@ -298,6 +298,12 @@ host_text() {
     proxy_hint:pt-BR) host_message='Há um proxy local disponível em %s. Tente novamente com https_proxy e HTTPS_PROXY definidos para esse endereço; o proxy do Docker Engine é configurado separadamente.' ;;
     proxy_hint:fr-FR) host_message='Un proxy local est disponible à l’adresse %s. Réessayez avec https_proxy et HTTPS_PROXY définis sur cette adresse ; le proxy de Docker Engine se configure séparément.' ;;
     proxy_hint:ja-JP) host_message='ローカルプロキシ %s が利用できます。https_proxy と HTTPS_PROXY をこのアドレスに設定して再試行してください。Docker Engine のプロキシは別途設定が必要です。' ;;
+    convert_check_ok:zh-CN) host_message='转换预检通过：%s → %s，版本 %s。实际转换会先创建 PostgreSQL 备份并排空正在执行的任务。' ;;
+    convert_check_ok:en-US) host_message='Conversion preflight passed: %s → %s at %s. The real conversion creates a PostgreSQL backup and drains active work first.' ;;
+    convert_check_ok:es-ES) host_message='La verificación previa de conversión pasó: %s → %s en %s. La conversión real crea primero una copia de seguridad de PostgreSQL y vacía el trabajo activo.' ;;
+    convert_check_ok:pt-BR) host_message='A verificação prévia da conversão passou: %s → %s em %s. A conversão real cria primeiro um backup do PostgreSQL e drena o trabalho ativo.' ;;
+    convert_check_ok:fr-FR) host_message='La vérification préalable de conversion a réussi : %s → %s en %s. La conversion réelle crée d’abord une sauvegarde PostgreSQL et vide le travail en cours.' ;;
+    convert_check_ok:ja-JP) host_message='変換の事前確認に合格しました：%s → %s、%s。実際の変換では先に PostgreSQL バックアップを作成し、実行中の作業を排空します。' ;;
     stage_hint_repair:zh-CN) host_message='阶段 %s 失败。先运行 linksense diagnose 生成诊断包；修复后重新运行 linksense repair，已有数据和卷不会被删除。' ;;
     stage_hint_repair:en-US) host_message='Stage %s failed. Run linksense diagnose to create a support bundle, then rerun linksense repair; existing data and volumes are preserved.' ;;
     stage_hint_repair:es-ES) host_message='La etapa %s falló. Ejecute linksense diagnose para crear un paquete de diagnóstico y después vuelva a ejecutar linksense repair; los datos y volúmenes existentes se conservan.' ;;

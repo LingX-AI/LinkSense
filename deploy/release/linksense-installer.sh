@@ -220,12 +220,13 @@ verify_service_stability() {
 }
 
 restore_pre_migration_upgrade() {
-  [ "$ACTION" = upgrade ] || return 0
+  case "$ACTION" in upgrade|convert) ;; *) return 0 ;; esac
   [ "$UPGRADE_RUNTIME_STOPPED" = true ] || return 0
   [ "$UPGRADE_MIGRATION_STARTED" = false ] || return 0
   [ "$UPGRADE_PENDING_EXISTED" = false ] || return 0
+  previous_edition=${UPGRADE_PREVIOUS_EDITION:-${EDITION:-}}
   if [ "$UPGRADE_CONFIG_CHANGED" = true ] && [ -n "$UPGRADE_PREVIOUS_DIR" ]; then
-    for previous_file in .env LICENSE LICENSE-EXCEPTIONS.md ATTRIBUTION.md TRADEMARK.md NOTICE THIRD-PARTY-NOTICES.md compose.common.yml "compose.$EDITION.yml" gateway.conf.template release-manifest.env release-manifest.env.sha256; do
+    for previous_file in .env LICENSE LICENSE-EXCEPTIONS.md ATTRIBUTION.md TRADEMARK.md NOTICE THIRD-PARTY-NOTICES.md compose.common.yml "compose.$previous_edition.yml" gateway.conf.template release-manifest.env release-manifest.env.sha256; do
       if [ -f "$UPGRADE_PREVIOUS_DIR/$previous_file" ]; then
         cp -p "$UPGRADE_PREVIOUS_DIR/$previous_file" "$INSTALL_DIR/$previous_file"
       else
@@ -239,7 +240,7 @@ restore_pre_migration_upgrade() {
     # Exported Compose variables override the restored env file.
     for previous_key in $(release_image_keys); do unset "${previous_key#IMAGE_}_IMAGE"; done
     unset LINKSENSE_VERSION LINKSENSE_WORKER_IMAGE_REVISION LINKSENSE_CPU_QUOTA_MODE LINKSENSE_DOCLING_API_CPUS LINKSENSE_DOCLING_WORKER_CPUS
-    if [ "$EDITION" = full ] && [ -n "$UPGRADE_PREVIOUS_TOKENIZER_REVISION" ]; then
+    if [ "$previous_edition" = full ] && [ -n "$UPGRADE_PREVIOUS_TOKENIZER_REVISION" ]; then
       previous_busybox=$(read_key "$INSTALL_DIR/.env" BUSYBOX_IMAGE 2>/dev/null || true)
       host_pinned_image "$previous_busybox" && docker run --rm --network none \
         -v linksense-tokenizer:/tokenizer \
@@ -251,6 +252,7 @@ restore_pre_migration_upgrade() {
     fi
   fi
   rm -f "$INSTALL_DIR/upgrade.pending"
+  EDITION=$previous_edition
   activate_release_services >/dev/null 2>&1 || true
   if [ -n "$UPGRADE_BACKUP_URI" ]; then
     printf 'The validated database backup remains at %s\n' "$UPGRADE_BACKUP_URI" >&2
@@ -274,7 +276,12 @@ on_exit() {
       exit_epoch=$(date +%s 2>/dev/null || printf '%s' "$INSTALL_STARTED_EPOCH")
       host_text failure_elapsed "$(host_text duration_seconds "$((exit_epoch - INSTALL_STARTED_EPOCH))")" >&2
     fi
-    if [ "$ACTION" = upgrade ] && [ "$UPGRADE_MIGRATION_STARTED" = true ]; then
+    if [ "$ACTION" = convert ] && [ "$UPGRADE_MIGRATION_STARTED" = true ]; then
+      printf '%s\n' \
+        "Conversion stopped after database migration started, so LinkSense did not automatically roll back images or the database." \
+        "The validated backup and pending state were preserved. Rerun the same conversion after reviewing diagnostics." >&2
+      [ -z "$UPGRADE_BACKUP_URI" ] || printf 'Backup: %s\n' "$UPGRADE_BACKUP_URI" >&2
+    elif [ "$ACTION" = upgrade ] && [ "$UPGRADE_MIGRATION_STARTED" = true ]; then
       printf '%s\n' \
         "Database migration may have started, so LinkSense did not automatically roll back images or the database." \
         "The validated backup and upgrade.pending state were preserved. Run upgrade.sh again after reviewing diagnostics." >&2
@@ -1669,6 +1676,7 @@ write_upgrade_pending() {
 
 snapshot_upgrade_configuration() {
   UPGRADE_PREVIOUS_DIR=$TMP_ROOT/previous
+  UPGRADE_PREVIOUS_EDITION=$EDITION
   mkdir "$UPGRADE_PREVIOUS_DIR"
   for current_file in .env LICENSE LICENSE-EXCEPTIONS.md ATTRIBUTION.md TRADEMARK.md NOTICE THIRD-PARTY-NOTICES.md compose.common.yml "compose.$EDITION.yml" gateway.conf.template release-manifest.env release-manifest.env.sha256; do
     [ ! -f "$INSTALL_DIR/$current_file" ] || cp -p "$INSTALL_DIR/$current_file" "$UPGRADE_PREVIOUS_DIR/$current_file"
@@ -1741,6 +1749,12 @@ write_success_state() {
   for volume in $(required_volumes); do
     if [ -n "$volumes_csv" ]; then volumes_csv="$volumes_csv,$volume"; else volumes_csv=$volume; fi
   done
+  for volume in ${EXTRA_STATE_VOLUMES:-}; do
+    case ",$volumes_csv," in
+      *",$volume,"*) ;;
+      *) if [ -n "$volumes_csv" ]; then volumes_csv="$volumes_csv,$volume"; else volumes_csv=$volume; fi ;;
+    esac
+  done
   networks_csv=
   for network in $(required_networks); do
     if [ -n "$networks_csv" ]; then networks_csv="$networks_csv,$network"; else networks_csv=$network; fi
@@ -1786,6 +1800,12 @@ write_success_state() {
         "STATE_PREVIOUS_RELEASE_VERSION=$UPGRADE_FROM_VERSION" \
         "STATE_LAST_UPGRADE_BACKUP_URI=$UPGRADE_BACKUP_URI" \
         "STATE_LAST_UPGRADE_AT=$timestamp"
+    fi
+    if [ "$ACTION" = convert ]; then
+      printf '%s\n' \
+        "STATE_PREVIOUS_EDITION=$CONVERT_FROM_EDITION" \
+        "STATE_LAST_CONVERSION_BACKUP_URI=$UPGRADE_BACKUP_URI" \
+        "STATE_LAST_CONVERSION_AT=$timestamp"
     fi
   } > "$state_tmp"
   chmod 0600 "$state_tmp"
@@ -2095,6 +2115,147 @@ upgrade_action() {
   log "Open: $LINKSENSE_PUBLIC_BASE_URL"
 }
 
+generate_full_conversion_secrets() {
+  [ "$EDITION" = full ] || return 0
+  ELASTICSEARCH_ROOT_PASSWORD=${ELASTICSEARCH_ROOT_PASSWORD:-$(random_hex)}
+  ELASTICSEARCH_PASSWORD=${ELASTICSEARCH_PASSWORD:-$(random_hex)}
+  DOCLING_SERVE_API_KEY=${DOCLING_SERVE_API_KEY:-$(random_hex)}
+  LINKSENSE_ELASTICSEARCH_MEMORY_MB=${LINKSENSE_ELASTICSEARCH_MEMORY_MB:-2048}
+}
+
+convert_action() {
+  convert_to=${LINKSENSE_CONVERT_TO:-}
+  case "$convert_to" in
+    full|core) ;;
+    *) fail "LINKSENSE_CONVERT_TO must be full or core." ;;
+  esac
+  log_stage "Stage 2/10: load the trusted installation identity."
+  state_file=$INSTALL_DIR/install-state.env
+  [ -f "$state_file" ] || fail "No trusted installation state exists at $state_file; conversion will not guess an instance identity."
+  verify_private_file "$state_file" "The installation state"
+  load_strict_env "$state_file" state
+  require_loaded_keys STATE_FORMAT STATE_EDITION STATE_RELEASE_VERSION STATE_MANIFEST_SHA256 STATE_INSTALL_DIR STATE_INSTALLED_AT
+  case "$STATE_FORMAT" in
+    2)
+      require_loaded_keys STATE_PLATFORM
+      [ "$STATE_PLATFORM" = "$LINKSENSE_PLATFORM" ] || fail "This installation targets $STATE_PLATFORM, not $LINKSENSE_PLATFORM."
+      ;;
+    *) fail "Unsupported installation state format." ;;
+  esac
+  CONVERT_FROM_EDITION=$STATE_EDITION
+  [ "$CONVERT_FROM_EDITION" != "$convert_to" ] || fail "This installation is already $convert_to."
+  [ "$STATE_INSTALL_DIR" = "$INSTALL_DIR" ] || fail "The installation state belongs to $STATE_INSTALL_DIR, not $INSTALL_DIR."
+  CONVERT_FROM_VERSION=$STATE_RELEASE_VERSION
+  CONVERT_INSTALLED_AT=$STATE_INSTALLED_AT
+  CONVERT_PREVIOUS_TOKENIZER_REVISION=${STATE_TOKENIZER_REVISION:-}
+  current_manifest_sha=$STATE_MANIFEST_SHA256
+
+  if [ -f "$INSTALL_DIR/upgrade.pending" ]; then
+    UPGRADE_PENDING_EXISTED=true
+    verify_private_file "$INSTALL_DIR/upgrade.pending" "The interrupted upgrade state"
+    load_strict_env "$INSTALL_DIR/upgrade.pending" upgrade
+    require_loaded_keys UPGRADE_FORMAT UPGRADE_EDITION UPGRADE_PLATFORM UPGRADE_FROM_VERSION UPGRADE_TARGET_VERSION UPGRADE_TARGET_MANIFEST_SHA256 UPGRADE_BACKUP_URI UPGRADE_MIGRATION_STARTED UPGRADE_STARTED_AT
+    [ "$UPGRADE_FORMAT" = 1 ] || fail "Unsupported interrupted upgrade state format."
+    [ "$UPGRADE_EDITION" = "$convert_to" ] || fail "The interrupted operation belongs to a different target edition."
+    [ "$UPGRADE_PLATFORM" = "$LINKSENSE_PLATFORM" ] || fail "The interrupted operation targets a different platform."
+    [ "$UPGRADE_FROM_VERSION" = "$STATE_RELEASE_VERSION" ] || fail "The interrupted operation does not match the installed release state."
+    [ "$UPGRADE_TARGET_VERSION" = "$STATE_RELEASE_VERSION" ] || fail "The interrupted upgrade is not a same-version conversion."
+    RELEASE_SELECTOR=$UPGRADE_TARGET_VERSION
+    pending_manifest_sha=$UPGRADE_TARGET_MANIFEST_SHA256
+  else
+    UPGRADE_PENDING_EXISTED=false
+    pending_manifest_sha=
+  fi
+
+  EDITION=$CONVERT_FROM_EDITION
+  load_runtime_env "$STATE_FORMAT"
+  runtime_version=$LINKSENSE_VERSION
+  [ "$runtime_version" = "$CONVERT_FROM_VERSION" ] || fail "The environment version does not match the trusted installation state."
+  EDITION=$convert_to
+
+  log_stage "Stage 3/10: verify persistent data and the target edition release."
+  EDITION=$CONVERT_FROM_EDITION
+  verify_existing_volumes
+  EDITION=$convert_to
+  RELEASE_SELECTOR=$CONVERT_FROM_VERSION
+  fetch_manifest "$(release_base)"
+  [ "$RELEASE_VERSION" = "$CONVERT_FROM_VERSION" ] || fail "Conversion must stay on the installed release $CONVERT_FROM_VERSION."
+  [ "$MANIFEST_SHA256" = "$current_manifest_sha" ] || fail "The published manifest for installed release $RELEASE_VERSION changed unexpectedly."
+  if [ "$UPGRADE_PENDING_EXISTED" = true ]; then
+    [ "$MANIFEST_SHA256" = "$pending_manifest_sha" ] || fail "The interrupted conversion manifest changed unexpectedly."
+    verify_upgrade_backup
+  fi
+  validate_resource_budget
+  check_full_cpu
+  fetch_release_resources
+  if [ "${LINKSENSE_CONVERT_CHECK:-false}" = true ]; then
+    host_text convert_check_ok "$CONVERT_FROM_EDITION" "$convert_to" "$RELEASE_VERSION"
+    return 0
+  fi
+
+  log_stage "Stage 4/10: pull target images and edition assets."
+  pull_release_images
+  probe_host_runtime
+  download_tokenizer
+
+  if [ "$UPGRADE_PENDING_EXISTED" = false ]; then
+    check_upgrade_backup_storage
+    EDITION=$CONVERT_FROM_EDITION
+    snapshot_upgrade_configuration
+    log_stage "Stage 5/10: drain active work and stop write-producing services."
+    stop_upgrade_runtime
+    log_stage "Stage 6/10: create and validate the pre-conversion PostgreSQL backup."
+    UPGRADE_STARTED_AT=$(date -u '+%Y-%m-%dT%H:%M:%SZ')
+    create_upgrade_backup
+    EDITION=$convert_to
+    generate_full_conversion_secrets
+    write_upgrade_pending false
+  else
+    EDITION=$CONVERT_FROM_EDITION
+    log_stage "Stage 5/10: resume the interrupted conversion safely."
+    stop_upgrade_runtime
+    EDITION=$convert_to
+    generate_full_conversion_secrets
+    log "Reusing validated backup: $UPGRADE_BACKUP_URI"
+  fi
+
+  log_stage "Stage 7/10: install target configuration and run database migration."
+  UPGRADE_CONFIG_CHANGED=true
+  write_and_activate_runtime_env
+  install_resources
+  create_install_volumes
+  publish_tokenizer
+  compose config --quiet
+  compose up -d postgres redis minio
+  compose run --rm minio-init
+  UPGRADE_MIGRATION_STARTED=true
+  write_upgrade_pending true
+  compose run --rm migrate
+  activate_release_services
+
+  log_stage "Stage 8/10: verify service readiness and edition capabilities."
+  wait_for_health
+  run_full_release_probe
+  log_stage "Stage 9/10: record the verified conversion state."
+  activate_management_cli
+  host_save_tools
+  if [ "$EDITION" = core ]; then
+    EXTRA_STATE_VOLUMES=
+    for preserved_volume in linksense-elasticsearch linksense-tokenizer; do
+      if docker volume inspect "$preserved_volume" >/dev/null 2>&1; then
+        EXTRA_STATE_VOLUMES="$EXTRA_STATE_VOLUMES $preserved_volume"
+      fi
+    done
+  fi
+  write_success_state "$CONVERT_INSTALLED_AT"
+  log "Converted LinkSense from $CONVERT_FROM_EDITION to $convert_to at $RELEASE_VERSION successfully."
+  print_stage_timings
+  write_stage_timings
+  host_text baseline
+  log "Pre-conversion database backup: $UPGRADE_BACKUP_URI"
+  log "Open: $LINKSENSE_PUBLIC_BASE_URL"
+}
+
 case "${1:-}" in
   --check-network)
     case "$#" in
@@ -2124,6 +2285,8 @@ if [ "$ACTION" = install ]; then
   install_action
 elif [ "$ACTION" = repair ]; then
   repair_action
+elif [ "$ACTION" = convert ]; then
+  convert_action
 else
   upgrade_action
 fi
