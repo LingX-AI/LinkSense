@@ -423,6 +423,13 @@ EOF
   mv "$timings_tmp" "$timings_file" 2>/dev/null || rm -f "$timings_tmp"
 }
 
+open_public_url() {
+  [ "${HOST_OS:-$(uname -s)}" = Darwin ] || return 0
+  [ -n "${LINKSENSE_PUBLIC_BASE_URL:-}" ] || return 0
+  type open >/dev/null 2>&1 || return 0
+  open "$LINKSENSE_PUBLIC_BASE_URL" >/dev/null 2>&1 || true
+}
+
 print_initialization_credential() {
   highlight=
   credential_highlight=
@@ -1911,6 +1918,7 @@ install_action() {
   log "Install directory: $INSTALL_DIR"
   log "Diagnostics: cd $INSTALL_DIR && docker compose --env-file .env -f compose.common.yml -f compose.$EDITION.yml ps"
   print_initialization_credential
+  open_public_url
 }
 
 repair_action() {

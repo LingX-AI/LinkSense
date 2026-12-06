@@ -35,6 +35,26 @@ ready 18081`)
   assert.equal(result.status, 22, result.stderr)
 })
 
+test("macOS opens the public URL after installation and other hosts do not", t => {
+  const macDir = directory(t)
+  const mac = run(`${fn("open_public_url")}
+open() { printf 'opened:%s\\n' "$1" > "$DIR/opened"; }
+HOST_OS=Darwin
+LINKSENSE_PUBLIC_BASE_URL=http://192.0.2.10:18081
+open_public_url`, { DIR: macDir })
+  assert.equal(mac.status, 0, mac.stderr)
+  assert.equal(readFileSync(path.join(macDir, "opened"), "utf8").trim(), "opened:http://192.0.2.10:18081")
+
+  const linuxDir = directory(t)
+  const linux = run(`${fn("open_public_url")}
+open() { printf 'opened:%s\\n' "$1" > "$DIR/opened"; }
+HOST_OS=Linux
+LINKSENSE_PUBLIC_BASE_URL=http://192.0.2.10:18081
+open_public_url`, { DIR: linuxDir })
+  assert.equal(linux.status, 0, linux.stderr)
+  assert.equal(existsSync(path.join(linuxDir, "opened")), false)
+})
+
 test("a minimal host without cmp is rejected before reading installation tools or modifying state", t => {
   const dir = directory(t)
   const result = run(`${fn("preflight")}
@@ -324,7 +344,7 @@ cat "$INSTALL_DIR/install-timings.env"
 test("Full install localizes its timing and readiness messages in all six locales and falls back to Chinese", t => {
   const dir = directory(t)
   const install = `
-${["install_action", "run_full_release_probe", "format_duration", "log_stage", "print_stage_timings", "write_stage_timings", "on_exit", "log", "fail"].map(fn).join("\n")}
+${["install_action", "run_full_release_probe", "format_duration", "log_stage", "print_stage_timings", "write_stage_timings", "on_exit", "log", "fail", "open_public_url"].map(fn).join("\n")}
 PROGRAM=installer
 ACTION=install
 EDITION=full
