@@ -85,7 +85,7 @@ text() {
     zh-CN:menu_prompt) printf '请输入命令编号：' ;;
     zh-CN:usage) printf '%s\n' \
       '用法：linksense [命令]' \
-      '命令：status、start、stop、restart、address、open、port <端口>、credential、logs [服务]、doctor [--network]、diagnose [--logs]、version、repair、upgrade [版本|--check]、uninstall [--keep-data|--purge]' ;;
+      '命令：status、start、stop、restart、address、open、port <端口>、credential、logs [服务]、doctor [--network]、diagnose [--logs] [--json]、version、repair、upgrade [版本|--check]、uninstall [--keep-data|--purge]' ;;
     en-US:unsupported_host) printf 'Unsupported host operating system: %s.' "$1" ;;
     en-US:run_without_sudo) printf 'Run linksense from the current macOS account without sudo.' ;;
     en-US:sudo_missing) printf 'Managing LinkSense requires root privileges, but sudo is not installed.' ;;
@@ -156,7 +156,7 @@ text() {
     en-US:menu_prompt) printf 'Select a command: ' ;;
     en-US:usage) printf '%s\n' \
       'Usage: linksense [command]' \
-      'Commands: status, start, stop, restart, address, open, port <port>, credential, logs [service], doctor [--network], diagnose [--logs], version, repair, upgrade [version|--check], uninstall [--keep-data|--purge]' ;;
+      'Commands: status, start, stop, restart, address, open, port <port>, credential, logs [service], doctor [--network], diagnose [--logs] [--json], version, repair, upgrade [version|--check], uninstall [--keep-data|--purge]' ;;
     *) printf 'Unknown message: %s' "$key" ;;
   esac
 }
@@ -167,6 +167,7 @@ say() {
 }
 
 die() {
+  [ -z "${DOCTOR_CATEGORY:-}" ] || printf '[%s] ' "$DOCTOR_CATEGORY" >&2
   say "$@" >&2
   exit 1
 }
@@ -626,12 +627,20 @@ redact_diagnostics() {
     -e 's/((^|[^A-Za-z0-9])([Pp][Aa][Ss][Ss][Ww][Oo][Rr][Dd]|[Ss][Ee][Cc][Rr][Ee][Tt]([_-][Kk][Ee][Yy])?|[Tt][Oo][Kk][Ee][Nn]|[Aa][Pp][Ii][_-]?[Kk][Ee][Yy]|[Aa][Cc][Cc][Ee][Ss][Ss][_-]?[Kk][Ee][Yy])[[:space:]]*[=:][[:space:]]*)[^[:space:]]+/\1[redacted]/g'
 }
 
+json_escape() {
+  printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'
+}
+
 command_diagnose() (
-  diagnose_logs=${1:-}
-  case "$diagnose_logs" in
-    ''|--logs) ;;
-    *) die invalid_command diagnose ;;
-  esac
+  diagnose_logs=false
+  diagnose_json=false
+  for diagnose_arg in "$@"; do
+    case "$diagnose_arg" in
+      --logs) diagnose_logs=true ;;
+      --json) diagnose_json=true ;;
+      *) die invalid_command diagnose ;;
+    esac
+  done
   umask 077
   host_use_saved_tools
   diagnose_root=$INSTALL_DIR/diagnostics
@@ -642,10 +651,11 @@ command_diagnose() (
     exit 1
   }
   trap 'rm -rf "$diagnose_work"' EXIT HUP INT TERM
+  diagnose_created_at=$(date -u '+%Y-%m-%dT%H:%M:%SZ')
   diagnose_archive=$diagnose_root/linksense-diagnostics-$(date -u '+%Y%m%dT%H%M%SZ')-$$.tar.gz
 
   {
-    printf 'created_at=%s\n' "$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
+    printf 'created_at=%s\n' "$diagnose_created_at"
     printf 'version=%s\n' "$VERSION"
     printf 'edition=%s\n' "$EDITION"
     printf 'platform=%s\n' "$PLATFORM"
@@ -682,13 +692,35 @@ command_diagnose() (
     cp "$diagnose_work/doctor.txt" "$diagnose_work/doctor.redacted.txt"
   mv "$diagnose_work/doctor.redacted.txt" "$diagnose_work/doctor.txt"
 
+  diagnose_timings_available=false
   if [ -f "$INSTALL_DIR/install-timings.env" ] && [ ! -L "$INSTALL_DIR/install-timings.env" ]; then
     cp "$INSTALL_DIR/install-timings.env" "$diagnose_work/timings.txt"
+    diagnose_timings_available=true
   else
     printf 'install-timings.env is not available for this installation.\n' > "$diagnose_work/timings.txt"
   fi
 
-  if [ "$diagnose_logs" = --logs ]; then
+  {
+    printf '{\n'
+    printf '  "format": 1,\n'
+    printf '  "created_at": "%s",\n' "$(json_escape "$diagnose_created_at")"
+    printf '  "version": "%s",\n' "$(json_escape "$VERSION")"
+    printf '  "edition": "%s",\n' "$(json_escape "$EDITION")"
+    printf '  "platform": "%s",\n' "$(json_escape "$PLATFORM")"
+    printf '  "http_port": %s,\n' "$HTTP_PORT"
+    printf '  "public_base_url": "%s",\n' "$(json_escape "$PUBLIC_BASE_URL")"
+    printf '  "install_dir": "%s",\n' "$(json_escape "$INSTALL_DIR")"
+    printf '  "manifest_sha256": "%s",\n' "$(json_escape "$(read_key "$STATE_FILE" STATE_MANIFEST_SHA256 2>/dev/null || true)")"
+    printf '  "release_base_url": "%s",\n' "$(json_escape "$(read_key "$STATE_FILE" STATE_RELEASE_BASE_URL 2>/dev/null || true)")"
+    printf '  "installed_at": "%s",\n' "$(json_escape "$(read_key "$STATE_FILE" STATE_INSTALLED_AT 2>/dev/null || true)")"
+    printf '  "compose_ps_exit_status": %s,\n' "$diagnose_ps_status"
+    printf '  "doctor_exit_status": %s,\n' "$diagnose_doctor_status"
+    printf '  "timings_available": %s,\n' "$([ "$diagnose_timings_available" = true ] && printf true || printf false)"
+    printf '  "logs_included": %s\n' "$([ "$diagnose_logs" = true ] && printf true || printf false)"
+    printf '}\n'
+  } > "$diagnose_work/summary.json"
+
+  if [ "$diagnose_logs" = true ]; then
     diagnose_logs_status=0
     ( compose logs --no-color --tail 500 ) > "$diagnose_work/logs.txt" 2>&1 || diagnose_logs_status=$?
     printf 'exit_status=%s\n' "$diagnose_logs_status" >> "$diagnose_work/logs.txt"
@@ -703,12 +735,26 @@ command_diagnose() (
     exit 1
   fi
   chmod 0600 "$diagnose_archive"
-  host_text diagnose_created "$diagnose_archive"
-  [ "$diagnose_logs" != --logs ] || host_text diagnose_logs_warning
+  if [ "$diagnose_json" = true ]; then
+    printf '{"archive":"%s","version":"%s","edition":"%s","doctor_exit_status":%s,"compose_ps_exit_status":%s,"logs_included":%s}\n' \
+      "$(json_escape "$diagnose_archive")" "$(json_escape "$VERSION")" "$(json_escape "$EDITION")" \
+      "$diagnose_doctor_status" "$diagnose_ps_status" \
+      "$([ "$diagnose_logs" = true ] && printf true || printf false)"
+  else
+    host_text diagnose_created "$diagnose_archive"
+  fi
+  if [ "$diagnose_logs" = true ]; then
+    if [ "$diagnose_json" = true ]; then
+      host_text diagnose_logs_warning >&2
+    else
+      host_text diagnose_logs_warning
+    fi
+  fi
 )
 
 command_doctor() {
   if [ "${1:-}" = --network ]; then
+    DOCTOR_CATEGORY=network
     host_use_saved_tools
     network_base=${LINKSENSE_RELEASE_BASE_URL:-$(read_key "$STATE_FILE" STATE_RELEASE_BASE_URL 2>/dev/null || true)}
     network_base=${network_base:-https://github.com/LingX-AI/linksense/releases/download/$VERSION}
@@ -728,11 +774,14 @@ command_doctor() {
     else
       host_network_diagnostics "$network_base"
     fi
+    DOCTOR_CATEGORY=
     return
   fi
+  DOCTOR_CATEGORY=host
   ensure_docker
   host_capabilities
   compose config --quiet
+  DOCTOR_CATEGORY=config
   volumes=$(read_key "$STATE_FILE" STATE_DATA_VOLUMES 2>/dev/null || true)
   [ -n "$volumes" ] || die invalid_install "$STATE_FILE"
   old_ifs=$IFS
@@ -752,10 +801,12 @@ command_doctor() {
   case ",$volumes," in *",$backup_volume,"*) ;; *) die invalid_install "$STATE_FILE" ;; esac
   validate_managed_volume "$user_data_volume" user-data
   validate_managed_volume "$backup_volume" backups
+  DOCTOR_CATEGORY=services
   host_service_snapshot >/dev/null
   ready "$HTTP_PORT" || die health_failed "$HTTP_PORT"
   compose ps --all
   say doctor_ok
+  DOCTOR_CATEGORY=
 }
 
 command_repair() {
@@ -914,7 +965,7 @@ case "$command" in
     case "$#:${1:-}" in 0:|1:--network) command_doctor "${1:-}" ;; *) die invalid_command doctor ;; esac ;;
   diagnose)
     shift
-    case "$#:${1:-}" in 0:|1:--logs) command_diagnose "${1:-}" ;; *) die invalid_command diagnose ;; esac ;;
+    command_diagnose "$@" ;;
   version) printf '%s (%s, %s)\n' "$VERSION" "$EDITION" "$PLATFORM" ;;
   repair) command_repair ;;
   upgrade) shift; command_upgrade "${1:-}" ;;

@@ -182,7 +182,7 @@ describe("release management CLI", { concurrency: 4 }, () => {
           "credential",
           "logs [service]",
           "doctor",
-          "diagnose [--logs]",
+          "diagnose [--logs] [--json]",
           "repair",
           "upgrade [version|--check]",
           "uninstall [--keep-data|--purge]",
@@ -372,6 +372,7 @@ describe("release management CLI", { concurrency: 4 }, () => {
           invalidVolume.stderr,
           /trusted LinkSense data labels/u,
         )
+        assert.match(invalidVolume.stderr, /\[config\]/u)
       } finally {
         await fixture.cleanup()
       }
@@ -484,6 +485,7 @@ describe("release management CLI", { concurrency: 4 }, () => {
           )
           assert.ok(result.stderr.includes(volume), result.stderr)
           assert.match(result.stderr, /trusted LinkSense data labels/u)
+          assert.match(result.stderr, /\[config\]/u)
         }
       }
       for (const environment of [{ MOCK_HEALTH_FAIL_PORT: "18081" }, { MOCK_WEB_FAIL_PORT: "18081" }]) {
@@ -510,7 +512,7 @@ describe("release management CLI", { concurrency: 4 }, () => {
       assert.equal(entries.status, 0, entries.stderr)
       for (const entry of [
         "metadata.txt", "docker-info.txt", "compose-version.txt",
-        "compose-ps.txt", "doctor.txt", "timings.txt",
+        "compose-ps.txt", "doctor.txt", "timings.txt", "summary.json",
       ]) {
         assert.match(entries.stdout, new RegExp(`(^|/)${entry.replaceAll(".", "\\.")}$`, "mu"))
       }
@@ -524,10 +526,23 @@ describe("release management CLI", { concurrency: 4 }, () => {
       assert.match(metadata, /^platform=linux-amd64$/mu)
       assert.match(metadata, new RegExp(`^manifest_sha256=${"e".repeat(64)}$`, "mu"))
 
+      const summary = JSON.parse(
+        await readFile(path.join(directory, "summary.json"), "utf8"),
+      )
+      assert.equal(summary.format, 1)
+      assert.equal(summary.version, "v0.2.1")
+      assert.equal(summary.edition, "full")
+      assert.equal(summary.platform, "linux-amd64")
+      assert.equal(summary.http_port, 18081)
+      assert.equal(summary.doctor_exit_status, 0)
+      assert.equal(summary.compose_ps_exit_status, 0)
+      assert.equal(summary.timings_available, false)
+      assert.equal(summary.logs_included, false)
+
       const contents = await Promise.all(
         [
           "metadata.txt", "docker-info.txt", "compose-version.txt",
-          "compose-ps.txt", "doctor.txt", "timings.txt",
+          "compose-ps.txt", "doctor.txt", "timings.txt", "summary.json",
         ].map((name) => readFile(path.join(directory, name), "utf8")),
       )
       const combined = contents.join("\n")
@@ -605,6 +620,31 @@ describe("release management CLI", { concurrency: 4 }, () => {
         assert.equal(result.status, 0, result.stderr)
         assert.match(result.stdout, new RegExp(expected, "u"))
       }
+    } finally {
+      await fixture.cleanup()
+    }
+  })
+
+  cliTest("diagnose --json returns a machine-readable summary and still writes the archive", async () => {
+    const fixture = await createFixture()
+    try {
+      const result = await runCli(fixture, ["diagnose", "--json"])
+      assert.equal(result.status, 0, result.stderr)
+      const payload = JSON.parse(result.stdout)
+      assert.match(payload.archive, /linksense-diagnostics-.*\.tar\.gz$/u)
+      assert.equal(payload.version, "v0.2.1")
+      assert.equal(payload.edition, "full")
+      assert.equal(payload.doctor_exit_status, 0)
+      assert.equal(payload.logs_included, false)
+      await stat(payload.archive)
+
+      const withLogs = await runCli(fixture, ["diagnose", "--json", "--logs"], {
+        environment: { MOCK_LOG_SECRET: "test-log-secret" },
+      })
+      assert.equal(withLogs.status, 0, withLogs.stderr)
+      const logsPayload = JSON.parse(withLogs.stdout)
+      assert.equal(logsPayload.logs_included, true)
+      assert.match(withLogs.stderr, /Service logs were included/u)
     } finally {
       await fixture.cleanup()
     }

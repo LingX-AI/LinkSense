@@ -356,6 +356,10 @@ recorded install timings. It does not copy `.env`, `install-state.env` or
 service logs by default; `--logs` adds recent service logs, which may contain
 user content or credentials. Proxy credentials and common secret fields are
 redacted before packaging. The archive is created with owner-only permissions.
+`linksense diagnose --json` prints a machine-readable summary of the archive
+instead of the localized message; the archive also contains `summary.json`.
+Doctor failures are prefixed with the failing category (`[host]`, `[config]`,
+`[services]`) so support can route the report.
 
 Successful install, repair and upgrade runs write
 `<install dir>/install-timings.env` with owner-only permissions. The file uses
