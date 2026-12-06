@@ -27,7 +27,7 @@ Both editions run the same product code and differ in whether built-in Knowledge
 | Edition | Includes | Suggested starting resources |
 | --- | --- | --- |
 | [Core](https://linksense.org/doc/deploy/core/) | Agent workspace, tasks, skills, plugins, MCP, applications, and organization management | 4 vCPU · 8 GiB Docker memory · 60 GiB SSD |
-| [Full](https://linksense.org/doc/deploy/full/) | Everything in Core, plus built-in Knowledge parsing, indexing, and retrieval (Elasticsearch + Docling) | 8 vCPU · 10 GiB Docker memory · 120 GiB SSD |
+| [Full](https://linksense.org/doc/deploy/full/) | Everything in Core, plus built-in Knowledge parsing, indexing, and retrieval (Elasticsearch + Docling) | 8 vCPU · 10 GiB Docker memory (24 GiB recommended) · 120 GiB SSD |
 
 ## Quick start
 

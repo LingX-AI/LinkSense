@@ -32,8 +32,9 @@ Commands, resource requirements, and verification below are specific to LinkSens
 Check OS/architecture, Docker CLI and `docker info`, local disk availability, and
 the [deployment sizing table](README.md#deployment-sizing). On macOS, start
 Docker Desktop and use the current account **without sudo**. Its VM must report
-at least 8 GiB usable memory for Core or 24 GiB for a new Full installation;
-leave overhead above those thresholds. A 16 GiB Mac should start with Core.
+at least 8 GiB usable memory for Core or 10 GiB for Full, which is the
+installer's hard gate. Full's aggregate service budget is about 21 GiB, so plan
+for roughly 24 GiB and leave overhead. A 16 GiB Mac should start with Core.
 
 Linux x86_64/ARM64 and macOS Intel/Apple Silicon are supported. Mirror-enabled
 installers also require `script` (included in macOS; util-linux on Linux).
