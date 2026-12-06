@@ -193,11 +193,40 @@ describe("release management CLI", { concurrency: 4 }, () => {
         assert.match(menu.stdout, /LinkSense Control/u)
         assert.match(menu.stdout, /Change access port/u)
         assert.match(menu.stdout, /Create diagnostics archive/u)
+        assert.match(menu.stdout, /Open in browser/u)
       } finally {
         await fixture.cleanup()
       }
     },
   )
+
+  cliTest("open prints the address on Linux and uses the system opener on macOS", async () => {
+    const linux = await createFixture()
+    try {
+      const result = await runCli(linux, ["open"])
+      assert.equal(result.status, 0, result.stderr)
+      assert.equal(result.stdout.trim(), "http://127.0.0.1:18081")
+    } finally {
+      await linux.cleanup()
+    }
+
+    const mac = await createFixture({
+      hostOs: "Darwin",
+      hostArchitecture: "arm64",
+      mockUid: "501",
+      statePlatform: "linux-arm64",
+    })
+    try {
+      const result = await runCli(mac, ["open"])
+      assert.equal(result.status, 0, result.stderr)
+      assert.match(
+        await readFile(mac.commandLog, "utf8"),
+        /^open http:\/\/127\.0\.0\.1:18081$/mu,
+      )
+    } finally {
+      await mac.cleanup()
+    }
+  })
 
   cliTest("the management CLI provides a Chinese interface", async () => {
     const fixture = await createFixture()
@@ -903,6 +932,10 @@ async function createCommandStubs(bin) {
   await writeExecutable(
     path.join(bin, "id"),
     '#!/bin/sh\n[ "$1" = -u ] && printf "%s\\n" "$MOCK_UID"\n',
+  )
+  await writeExecutable(
+    path.join(bin, "open"),
+    '#!/bin/sh\nprintf "open %s\\n" "$1" >> "$MOCK_COMMAND_LOG"\n',
   )
   await writeExecutable(
     path.join(bin, "stat"),

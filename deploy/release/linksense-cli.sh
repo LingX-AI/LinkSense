@@ -70,11 +70,12 @@ text() {
     zh-CN:menu_repair) printf '修复当前版本' ;;
     zh-CN:menu_upgrade) printf '升级 LinkSense' ;;
     zh-CN:menu_diagnose) printf '生成诊断包' ;;
+    zh-CN:menu_open) printf '在浏览器中打开' ;;
     zh-CN:menu_exit) printf '退出' ;;
     zh-CN:menu_prompt) printf '请输入命令编号：' ;;
     zh-CN:usage) printf '%s\n' \
       '用法：linksense [命令]' \
-      '命令：status、start、stop、restart、address、port <端口>、credential、logs [服务]、doctor [--network]、diagnose [--logs]、version、repair、upgrade [版本]' ;;
+      '命令：status、start、stop、restart、address、open、port <端口>、credential、logs [服务]、doctor [--network]、diagnose [--logs]、version、repair、upgrade [版本]' ;;
     en-US:unsupported_host) printf 'Unsupported host operating system: %s.' "$1" ;;
     en-US:run_without_sudo) printf 'Run linksense from the current macOS account without sudo.' ;;
     en-US:sudo_missing) printf 'Managing LinkSense requires root privileges, but sudo is not installed.' ;;
@@ -130,11 +131,12 @@ text() {
     en-US:menu_repair) printf 'Repair the installed release' ;;
     en-US:menu_upgrade) printf 'Upgrade LinkSense' ;;
     en-US:menu_diagnose) printf 'Create diagnostics archive' ;;
+    en-US:menu_open) printf 'Open in browser' ;;
     en-US:menu_exit) printf 'Exit' ;;
     en-US:menu_prompt) printf 'Select a command: ' ;;
     en-US:usage) printf '%s\n' \
       'Usage: linksense [command]' \
-      'Commands: status, start, stop, restart, address, port <port>, credential, logs [service], doctor [--network], diagnose [--logs], version, repair, upgrade [version]' ;;
+      'Commands: status, start, stop, restart, address, open, port <port>, credential, logs [service], doctor [--network], diagnose [--logs], version, repair, upgrade [version]' ;;
     *) printf 'Unknown message: %s' "$key" ;;
   esac
 }
@@ -542,6 +544,14 @@ command_port() {
   host_unlock_installation
 }
 
+command_open() {
+  if [ "$HOST_OS" = Darwin ] && command -v open >/dev/null 2>&1; then
+    open "$PUBLIC_BASE_URL"
+  else
+    printf '%s\n' "$PUBLIC_BASE_URL"
+  fi
+}
+
 command_credential() {
   require_confirmation=${1:-false}
   if [ "$require_confirmation" = true ]; then
@@ -767,6 +777,7 @@ show_menu() {
     printf '(5) %-24s (10) %s\n' "$(text menu_address)" "$(text menu_repair)"
     printf '(11) %s\n' "$(text menu_upgrade)"
     printf '(12) %s\n' "$(text menu_diagnose)"
+    printf '(13) %s\n' "$(text menu_open)"
     printf '(0) %s\n\n' "$(text menu_exit)"
     text menu_prompt
     IFS= read -r selection || return 0
@@ -783,6 +794,7 @@ show_menu() {
       10) command_repair ;;
       11) command_upgrade ;;
       12) command_diagnose ;;
+      13) command_open ;;
       0) return 0 ;;
       *) say invalid_selection >&2 ;;
     esac
@@ -805,6 +817,7 @@ case "$command" in
   stop) command_stop ;;
   restart) command_restart ;;
   address) printf '%s\n' "$PUBLIC_BASE_URL" ;;
+  open) command_open ;;
   port) shift; command_port "${1:-}" ;;
   credential) command_credential false ;;
   logs) shift; command_logs "${1:-}" ;;
