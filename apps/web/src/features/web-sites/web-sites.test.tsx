@@ -94,12 +94,13 @@ describe("website management", () => {
     expect(
       within(row).getByRole("link", { name: i18n.t("webSites.visit") })
     ).toHaveAttribute("href", url)
-    expect(within(row).queryByText("/web/drink-water")).not.toBeInTheDocument()
-    expect(
-      within(row).queryByRole("button", {
+    expect(within(row).getByText("/web/drink-water")).toBeVisible()
+    await user.click(
+      within(row).getByRole("button", {
         name: i18n.t("webSites.copyNamed", { name: site.name }),
       })
-    ).not.toBeInTheDocument()
+    )
+    expect(copy).toHaveBeenLastCalledWith(aliasUrl)
     await user.click(
       within(row).getByRole("button", {
         name: i18n.t("webSites.actions", { name: site.name }),
@@ -137,13 +138,13 @@ describe("website management", () => {
         name: i18n.t("webSites.details.openStable"),
       })
     ).toHaveAttribute("href", url)
-    // The footer Visit button follows the custom slug as well.
+    // Visit actions consistently use the stable application address.
     expect(
       screen.getByRole("link", { name: i18n.t("webSites.visit") })
-    ).toHaveAttribute("href", aliasUrl)
+    ).toHaveAttribute("href", url)
   })
 
-  it("visits the stable application URL when the slug is auto-generated", async () => {
+  it("shows an auto-generated slug alias while visiting the stable application URL", async () => {
     const slug = "30000000-0000-4000-8000-000000000001"
     const url = `https://public.example.test/app/s/${id}`
     vi.stubGlobal(
@@ -167,6 +168,7 @@ describe("website management", () => {
     expect(
       within(row).getByRole("link", { name: i18n.t("webSites.visit") })
     ).toHaveAttribute("href", url)
+    expect(within(row).getByText(`/web/${slug}`)).toBeVisible()
   })
 
   it("shows whether an access passcode is enabled in publication details", async () => {
@@ -600,20 +602,25 @@ describe("website management", () => {
     ).not.toBeInTheDocument()
   })
   it.each(["zh-CN", "en-US"])(
-    "keeps technical URLs and copy controls out of site rows in %s",
+    "shows alias paths without exposing stable technical URLs in %s",
     async (language) => {
       await i18n.changeLanguage(language)
+      const firstSite = {
+        ...site,
+        alias_url: "http://localhost/web/shanhai",
+      }
       const secondSite = {
         ...site,
         id: fileId,
         name: "第二个站点",
         slug: "second",
         url_path: "/web/second",
+        alias_url: "http://localhost/web/second",
       }
       vi.stubGlobal(
         "fetch",
         vi.fn(async () =>
-          success({ items: [site, secondSite], next_cursor: null })
+          success({ items: [firstSite, secondSite], next_cursor: null })
         )
       )
       mount(<SiteLibrary />)
@@ -624,13 +631,17 @@ describe("website management", () => {
         screen.getByRole("article", { name: site.name }),
         screen.getByRole("article", { name: secondSite.name }),
       ])
-      for (const card of cards) {
+      for (const [index, card] of cards.entries()) {
+        const item = [firstSite, secondSite][index]!
         expect(within(card).queryByText(url)).not.toBeInTheDocument()
         expect(
-          within(card).queryByRole("button", {
-            name: i18n.t("webSites.copyNamed", { name: site.name }),
+          within(card).getByRole("button", {
+            name: i18n.t("webSites.copyNamed", { name: item.name }),
           })
-        ).not.toBeInTheDocument()
+        ).toBeVisible()
+        expect(
+          within(card).getByText(new URL(item.alias_url).pathname)
+        ).toBeVisible()
       }
     }
   )

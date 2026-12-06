@@ -1,11 +1,8 @@
 import { type WebSite } from "@linksense/shared"
-import { z } from "zod"
 
-/** The custom-slug address; auto-generated slugs are UUIDs and have no custom link. */
+/** The public slug alias, including an auto-generated UUID slug. */
 export function siteCustomAliasUrl(site: WebSite): string | undefined {
-  return site.alias_url && !z.uuid().safeParse(site.slug).success
-    ? site.alias_url
-    : undefined
+  return site.alias_url
 }
 
 /** Where a site's visit action should open: the stable application URL. */

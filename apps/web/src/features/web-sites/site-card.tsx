@@ -12,6 +12,8 @@ import {
   Tooltip,
   TooltipTrigger,
 } from "@/components/ui/tooltip"
+import { SiteLink } from "./site-link"
+import { siteCustomAliasUrl } from "./site-url"
 
 function DataCapabilityIndicator({
   connected,
@@ -62,6 +64,7 @@ export function SiteCard({
 }) {
   const { t } = useTranslation()
   const titleButton = useRef<HTMLButtonElement>(null)
+  const aliasUrl = siteCustomAliasUrl(site)
   const dataCapabilityTitle = t("webSites.dataCapabilityTitle")
   const dataCapabilityDescription = t(
     site.backend_id
@@ -113,6 +116,14 @@ export function SiteCard({
         >
           {site.description}
         </p>
+      )}
+      {aliasUrl && (
+        <SiteLink
+          url={aliasUrl}
+          displayText={new URL(aliasUrl).pathname}
+          copyLabel={t("webSites.copyNamed", { name: site.name })}
+          className="max-w-full"
+        />
       )}
     </CatalogResourceRow>
   )

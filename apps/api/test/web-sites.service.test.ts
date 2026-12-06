@@ -15,12 +15,13 @@ describe("website publishing service", () => {
     const origin = "https://legacy-app.apps.example.test";
     expect(withUrl({ ...site, backend_id: taskId, url: origin }, "https://public.example.test")).toMatchObject({
       url: origin,
-      alias_url: "https://public.example.test/app/s/sample",
+      alias_url: "https://public.example.test/web/sample",
       url_path: `/app/s/${siteId}`,
     });
-    // Auto-generated UUID slugs are not addressable as slugs, so no custom link is advertised.
     expect(withUrl({ ...site, slug: "60000000-0000-4000-8000-000000000001" }, "https://public.example.test"))
-      .not.toHaveProperty("alias_url");
+      .toMatchObject({
+        alias_url: "https://public.example.test/web/60000000-0000-4000-8000-000000000001",
+      });
   });
   it("hashes site passcodes and exposes only the protection state", async () => {
     const fixture = siteFixture();

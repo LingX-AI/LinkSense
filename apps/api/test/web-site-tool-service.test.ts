@@ -194,7 +194,7 @@ describe("conversation site tools", () => {
     f.row.site.status = "disabled";
     const result = await f.execute(draft);
     expect(result).toMatchObject({
-      tool: "publish_site", outcome: "existing", site: { id: siteId, status: "disabled", url: stableUrl, alias_url: publicBaseUrl + "/app/s/sample" },
+      tool: "publish_site", outcome: "existing", site: { id: siteId, status: "disabled", url: stableUrl, alias_url: publicBaseUrl + "/web/sample" },
     });
     expect(result).not.toHaveProperty("site.url_path");
     expect(f.store.list).toHaveBeenCalledExactlyOnceWith(ownerId, { originFileId: fileId, limit: 1 });
@@ -260,7 +260,7 @@ describe("conversation site tools", () => {
     });
     const result = await f.execute({ tool: "update_site", site_id: siteId, changes });
     expect(result).toMatchObject({
-      tool: "update_site", site: { id: siteId, slug: changes.slug, url: stableUrl, alias_url: publicBaseUrl + "/app/s/renamed" },
+      tool: "update_site", site: { id: siteId, slug: changes.slug, url: stableUrl, alias_url: publicBaseUrl + "/web/renamed" },
     });
     expect(result).not.toHaveProperty("site.url_path");
     await f.execute({ tool: "unpublish_site", site_id: siteId });

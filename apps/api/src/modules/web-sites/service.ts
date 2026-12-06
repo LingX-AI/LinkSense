@@ -316,11 +316,9 @@ export function parseWebSiteCursor(value: string): NonNullable<SiteListInput["cu
 }
 export function withUrl(site: WebSite, publicBaseUrl: string): WebSiteWithUrl {
   const slug = webSiteSchema.shape.slug.parse(site.slug);
-  // Auto-generated slugs are UUIDs: /app/s/ treats a UUID as the site id, so only a chosen slug is addressable.
-  const custom = !webSiteSchema.shape.id.safeParse(slug).success;
   return webSiteWithUrlSchema.parse({
     ...site,
     url: site.url ?? new URL(site.url_path, publicBaseUrl).href,
-    ...(custom ? { alias_url: new URL(`/app/s/${slug}`, publicBaseUrl).href } : {}),
+    alias_url: new URL(`/web/${slug}`, publicBaseUrl).href,
   });
 }

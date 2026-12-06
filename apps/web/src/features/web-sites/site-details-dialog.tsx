@@ -37,7 +37,7 @@ export function SiteDetailsDialog({
   const heading = useRef<HTMLHeadingElement>(null)
   const [editTrigger, setEditTrigger] = useState<HTMLElement | null>(null)
   const url = site.url ?? new URL(site.url_path, window.location.origin).href
-  const visitUrl = siteCustomAliasUrl(site) ?? url
+  const aliasUrl = siteCustomAliasUrl(site)
   const published = site.status === "published"
 
   return (
@@ -94,15 +94,15 @@ export function SiteDetailsDialog({
                 {t("webSites.details.links")}
               </h3>
               <dl className="flex min-w-0 flex-col gap-4">
-                {site.alias_url && (
+                {aliasUrl && (
                   <div className="min-w-0">
                     <dt className="text-xs text-muted-foreground">
                       {t("webSites.details.alias")}
                     </dt>
                     <dd className="min-w-0">
                       <SiteLink
-                        key={site.alias_url}
-                        url={site.alias_url}
+                        key={aliasUrl}
+                        url={aliasUrl}
                         copyLabel={t("webSites.details.copyAlias")}
                         openLabel={t("webSites.details.openAlias")}
                         multiline
@@ -220,7 +220,7 @@ export function SiteDetailsDialog({
             {published && (
               <a
                 className={buttonVariants({ className: "max-sm:min-h-11" })}
-                href={visitUrl}
+                href={url}
                 target="_blank"
                 rel="noopener noreferrer"
               >
