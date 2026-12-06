@@ -290,6 +290,12 @@ test("publication requires real Core and Full installations on both native archi
   assert.deepEqual(gate.needs, ["prepare", "assets"])
   assert.deepEqual(gate.strategy.matrix.edition, ["core", "full"])
   assert.deepEqual(gate.strategy.matrix.platform.map(value => value.architecture), ["amd64", "arm64"])
+  const legacyUbuntu = gate.strategy.matrix.include.find(
+    entry => entry.platform?.runner === "ubuntu-22.04",
+  )
+  assert.equal(legacyUbuntu.edition, "core")
+  assert.equal(legacyUbuntu["cpu-mode"], "strict")
+  assert.equal(legacyUbuntu.platform.architecture, "amd64")
   assert.equal(gate.strategy["fail-fast"], false)
   assert.deepEqual(gate.permissions, { contents: "read", packages: "read" })
   assert.equal(gate.if, undefined)
