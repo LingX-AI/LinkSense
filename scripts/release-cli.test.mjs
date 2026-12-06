@@ -320,6 +320,70 @@ describe("release management CLI", { concurrency: 4 }, () => {
     }
   })
 
+  cliTest("uninstall refuses to start while another installation operation holds the lock", async () => {
+    const fixture = await createFixture()
+    try {
+      const lockDirectory = `${fixture.installDir}.install-lock`
+      await mkdir(lockDirectory)
+      await writeFile(path.join(lockDirectory, "owner"), `${process.pid}\nfixture\n`)
+      const result = await runCli(fixture, ["uninstall", "--purge"], {
+        input: "purge\n",
+      })
+      assert.notEqual(result.status, 0)
+      assert.match(result.stderr, /operation is running|lock is untrusted/u)
+      assert.doesNotMatch(await readFile(fixture.dockerLog, "utf8"), /down|volume rm/u)
+      await stat(path.join(fixture.installDir, "install-state.env"))
+    } finally {
+      await fixture.cleanup()
+      await rm(`${fixture.installDir}.install-lock`, { recursive: true, force: true })
+    }
+  })
+
+  cliTest("uninstall checks every target volume before deleting any data", async () => {
+    const fixture = await createFixture()
+    try {
+      const result = await runCli(fixture, ["uninstall", "--purge"], {
+        input: "purge\n",
+        environment: { MOCK_VOLUME_IN_USE: "linksense-user-data" },
+      })
+      assert.notEqual(result.status, 0)
+      const log = await readFile(fixture.dockerLog, "utf8")
+      assert.match(log, /stop -t 60 api runner/u)
+      assert.match(log, /label=com\.linksense\.runner\.managed=true/u)
+      assert.match(log, /down --remove-orphans/u)
+      assert.match(log, /ps -aq --filter volume=linksense-user-data/u)
+      assert.doesNotMatch(log, /volume rm/u)
+      await stat(path.join(fixture.installDir, "install-state.env"))
+    } finally {
+      await fixture.cleanup()
+    }
+  })
+
+  cliTest("uninstall rejects data volumes outside the managed release set", async () => {
+    const fixture = await createFixture()
+    try {
+      const stateFile = path.join(fixture.installDir, "install-state.env")
+      const state = await readFile(stateFile, "utf8")
+      await writeFile(
+        stateFile,
+        state.replace(
+          /^STATE_DATA_VOLUMES=.*$/mu,
+          "STATE_DATA_VOLUMES=linksense-postgres,customer-data",
+        ),
+        { mode: 0o600 },
+      )
+      const result = await runCli(fixture, ["uninstall", "--purge"], {
+        input: "purge\n",
+      })
+      assert.notEqual(result.status, 0)
+      assert.match(result.stderr, /invalid|unsafe/u)
+      assert.doesNotMatch(await readFile(fixture.dockerLog, "utf8"), /volume rm/u)
+      await stat(stateFile)
+    } finally {
+      await fixture.cleanup()
+    }
+  })
+
   cliTest("status --json and backup list expose machine-readable lifecycle state", async () => {
     const fixture = await createFixture()
     try {
@@ -1222,6 +1286,7 @@ case "$1:$2" in
   compose:version) printf '2.40.3\\n'; exit 0 ;;
   ps:*)
     case "$*" in
+      *"--filter volume=$MOCK_VOLUME_IN_USE"*) [ -n "\${MOCK_VOLUME_IN_USE:-}" ] && printf 'foreign-container\\n' ;;
       *"publish=$MOCK_PORT_IN_USE"*) [ -n "\${MOCK_PORT_IN_USE:-}" ] && printf 'occupied\\n' ;;
     esac
     exit 0
@@ -1290,6 +1355,11 @@ case "$1:$2" in
         *) shift ;;
       esac
     done
+    exit 0
+    ;;
+  volume:rm)
+    for argument in "$@"; do volume=$argument; done
+    [ "$volume" != "\${MOCK_VOLUME_IN_USE:-}" ] || exit 1
     exit 0
     ;;
   run:*) [ -n "\${MOCK_BACKUPS:-}" ] && printf '%s\\n' "$MOCK_BACKUPS"; exit 0 ;;

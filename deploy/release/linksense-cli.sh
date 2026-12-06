@@ -947,33 +947,63 @@ command_uninstall() {
     IFS= read -r confirmation || confirmation=
     [ "$confirmation" = purge ] || { say cancelled; return 0; }
   fi
+  host_lock_installation
+  load_installation
   ensure_docker
+  if ! compose stop -t 60 api runner >/dev/null 2>&1; then
+    say uninstall_failed "compose stop" >&2
+    host_unlock_installation
+    return 1
+  fi
+  remove_task_workers
   if ! compose down --remove-orphans; then
     say uninstall_failed "compose down" >&2
+    host_unlock_installation
     return 1
   fi
   if [ "$mode" = --keep-data ]; then
     say uninstall_kept
+    host_unlock_installation
     return 0
   fi
   volumes=$(read_key "$STATE_FILE" STATE_DATA_VOLUMES 2>/dev/null || true)
   [ -n "$volumes" ] || die invalid_install "$STATE_FILE"
+  purge_volumes=
+  blocked_volumes=
   old_ifs=$IFS
   IFS=,
   for volume in $volumes; do
     [ -z "$volume" ] && continue
+    case "$volume" in
+      linksense-postgres|linksense-redis|linksense-minio|linksense-user-data|linksense-backups|linksense-elasticsearch|linksense-tokenizer) ;;
+      *) die invalid_install "$STATE_FILE" ;;
+    esac
+    case " $purge_volumes " in *" $volume "*) die invalid_install "$STATE_FILE" ;; esac
+    docker volume inspect "$volume" >/dev/null 2>&1 || continue
+    purge_volumes="$purge_volumes $volume"
+    volume_users=$(docker ps -aq --filter "volume=$volume")
+    [ -z "$volume_users" ] || blocked_volumes="$blocked_volumes $volume"
+  done
+  IFS=$old_ifs
+  if [ -n "$blocked_volumes" ]; then
+    say uninstall_failed "${blocked_volumes# }" >&2
+    host_unlock_installation
+    return 1
+  fi
+  for volume in $purge_volumes; do
     docker volume rm "$volume" >/dev/null || {
       say uninstall_failed "$volume" >&2
+      host_unlock_installation
       return 1
     }
   done
-  IFS=$old_ifs
   launcher=/usr/local/bin/linksense
   [ "$HOST_OS" = Darwin ] && launcher=$HOME/.local/bin/linksense
   if [ -f "$launcher" ] && grep -Fq "$INSTALL_DIR" "$launcher" 2>/dev/null; then
     rm -f "$launcher"
   fi
   rm -rf "$INSTALL_DIR"
+  host_unlock_installation
   say uninstall_purged
 }
 
