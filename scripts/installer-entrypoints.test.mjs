@@ -273,8 +273,7 @@ esac
       if (scenario.bootstrap) assert.match(calls, /https:\/\/raw\.githubusercontent\.com\/LingX-AI\/linksense\/[0-9a-f]{40}\/deploy\/release\/linksense-host\.sh/u)
       else assert.doesNotMatch(calls, /raw\.githubusercontent\.com/u)
       if (scenario.docker === 0 && scenario.curl === 0 && !scenario.invalid) {
-        const acrPrefix = "linksense-registry.cn-shenzhen.cr.aliyuncs.com/rainbow/linksense"
-        const acrPattern = acrPrefix.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")
+        const acrPattern = RegExp.escape("linksense-registry.cn-shenzhen.cr.aliyuncs.com/rainbow/linksense")
         const apiDigest = "b".repeat(64)
         const gatewayDigest = "c".repeat(64)
         if (scenario.mirror) {
