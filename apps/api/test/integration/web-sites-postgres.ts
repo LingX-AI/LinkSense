@@ -302,7 +302,7 @@ try {
   }));
   assert(renamed.tool === "update_site" && "site" in renamed);
   assert.equal(renamed.site.url, toolSite.url);
-  assert.equal(renamed.site.alias_url, publicBaseUrl + "/app/s/conversation-site-renamed");
+  assert.equal(renamed.site.alias_url, publicBaseUrl + "/web/conversation-site-renamed");
   assert.equal((await api.inject("/web/conversation-site")).statusCode, 200);
   const conflict = await siteTool("confirm", { confirmation: staleApproval.confirmation });
   assert.equal(conflict.statusCode, 409, conflict.body);
