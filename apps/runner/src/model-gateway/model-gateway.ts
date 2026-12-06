@@ -1397,6 +1397,35 @@ export class ModelGateway implements ModelGatewayRuntime {
         body.tool_choice = "none";
         delete body.parallel_tool_calls;
       }
+      const masker = this.privacyMaskers.get(token) ?? null;
+      if (authorizedLease.privacyMasking && !masker) {
+        throw new GatewayHttpError(503, "privacy_masking_unavailable");
+      }
+      let maskingHits: MaskRequestHit[] = [];
+      if (masker) {
+        const began = performance.now();
+        try {
+          maskingHits = maskResponsesRequest(body, masker);
+          if (maskingHits.some((hit) => hit.action === "block")) {
+            throw new GatewayHttpError(422, "privacy_masking_blocked");
+          }
+          context.masking = maskingLogFields(
+            maskingHits,
+            performance.now() - began,
+          );
+        } catch (error) {
+          if (error instanceof GatewayHttpError) throw error;
+          this.options.logger.warn(
+            {
+              ...requestLogFields(context),
+              errorClass:
+                error instanceof Error ? error.name : "unknown",
+            },
+            "privacy masking failed",
+          );
+          throw new GatewayHttpError(503, "privacy_masking_unavailable");
+        }
+      }
       if (this.options.sensitiveDataRelay) {
         try {
           const auxiliary = context.memoryOperation !== null || authorizedLease !== lease;
@@ -1448,34 +1477,8 @@ export class ModelGateway implements ModelGatewayRuntime {
         upstreamAbort.controller.signal,
         authorizedLease.supportsImageInput,
       );
-      const masker = this.privacyMaskers.get(token) ?? null;
-      if (authorizedLease.privacyMasking && !masker) {
-        throw new GatewayHttpError(503, "privacy_masking_unavailable");
-      }
       if (masker) {
-        const began = performance.now();
-        try {
-          const hits = maskResponsesRequest(body, masker);
-          if (hits.some((hit) => hit.action === "block")) {
-            throw new GatewayHttpError(422, "privacy_masking_blocked");
-          }
-          context.masking = maskingLogFields(
-            hits,
-            performance.now() - began,
-          );
-          this.reportPrivacyMasking(hits, authorizedLease, context);
-        } catch (error) {
-          if (error instanceof GatewayHttpError) throw error;
-          this.options.logger.warn(
-            {
-              ...requestLogFields(context),
-              errorClass:
-                error instanceof Error ? error.name : "unknown",
-            },
-            "privacy masking failed",
-          );
-          throw new GatewayHttpError(503, "privacy_masking_unavailable");
-        }
+        this.reportPrivacyMasking(maskingHits, authorizedLease, context);
         if (authorizedLease.protocolMode !== "chat_completions_bridge") {
           body = withPlaceholderNote(body);
         }

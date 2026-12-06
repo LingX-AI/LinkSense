@@ -20,6 +20,7 @@ import {
 } from "@linksense/shared";
 
 import { ModelGateway } from "../src/model-gateway/model-gateway.js";
+import type { SensitiveDataRelay } from "../src/model-gateway/sensitive-data.js";
 import { parseSseStream } from "../src/model-gateway/sse.js";
 
 type JsonObject = Record<string, unknown>;
@@ -62,6 +63,7 @@ async function startGateway(
     onPrivacyMasking?: (
       capture: RunnerPrivacyMaskingCapture,
     ) => Promise<void>;
+    sensitiveDataRelay?: SensitiveDataRelay;
   } = {},
 ): Promise<ModelGateway> {
   const gateway = new ModelGateway({
@@ -174,6 +176,79 @@ function placeholderIn(value: unknown): string | null {
 }
 
 describe("ModelGateway privacy masking", () => {
+  it("masks a request before sensitive-data inspection and reuses the placeholder upstream", async () => {
+    let inspected: JsonObject | null = null;
+    const relay = vi.fn<SensitiveDataRelay>(async (_ownerId, input) => {
+      if (input.kind === "inspect") {
+        inspected = JSON.parse(input.context ?? "null") as JsonObject;
+      }
+      return { action: "forward" };
+    });
+    const fetchUpstream = vi.fn<typeof fetch>(async () =>
+      Response.json({ id: "masked-routing", status: "completed", output: [] }));
+    const gateway = await startGateway({
+      fetch: fetchUpstream,
+      sensitiveDataRelay: relay,
+    });
+    const lease = gateway.issueLease({
+      ...leaseMetering,
+      conversationId: "masked-sensitive-routing",
+      revision: 1,
+      upstreamBaseUrl: "https://provider.example.test/v1",
+      apiKey: "provider-key",
+      protocolMode: "native_responses",
+      model: "model-a",
+      privacyMasking: masking,
+    });
+
+    const response = await requestGateway(gateway, lease.token, {
+      model: "model-a",
+      input: `my key is ${secret}`,
+    });
+
+    expect(response.status).toBe(200);
+    expect(inspected).not.toBeNull();
+    expect(JSON.stringify(inspected)).not.toContain(secret);
+    const inspectedPlaceholder = placeholderIn(inspected);
+    expect(inspectedPlaceholder).not.toBeNull();
+    const forwarded = JSON.parse(
+      String(fetchUpstream.mock.calls[0]?.[1]?.body),
+    ) as JsonObject;
+    expect(JSON.stringify(forwarded)).not.toContain(secret);
+    expect(placeholderIn(forwarded)).toBe(inspectedPlaceholder);
+  });
+
+  it("blocks privacy policy violations before calling the sensitive-data relay", async () => {
+    const relay = vi.fn<SensitiveDataRelay>(async () => ({ action: "forward" }));
+    const fetchUpstream = vi.fn<typeof fetch>();
+    const gateway = await startGateway({
+      fetch: fetchUpstream,
+      sensitiveDataRelay: relay,
+    });
+    const lease = gateway.issueLease({
+      ...leaseMetering,
+      conversationId: "blocked-sensitive-routing",
+      revision: 1,
+      upstreamBaseUrl: "https://provider.example.test/v1",
+      apiKey: "provider-key",
+      protocolMode: "native_responses",
+      model: "model-a",
+      privacyMasking: { ...masking, actions: { API_KEY: "block" } },
+    });
+
+    const response = await requestGateway(gateway, lease.token, {
+      model: "model-a",
+      input: `my key is ${secret}`,
+    });
+
+    expect(response.status).toBe(422);
+    expect(await response.json()).toMatchObject({
+      error: { code: "privacy_masking_blocked" },
+    });
+    expect(relay).not.toHaveBeenCalled();
+    expect(fetchUpstream).not.toHaveBeenCalled();
+  });
+
   it("masks a native Responses request and restores the whole JSON reply", async () => {
     const received: { body: JsonObject | null } = { body: null };
     const upstream = await startUpstream(async (request, response) => {

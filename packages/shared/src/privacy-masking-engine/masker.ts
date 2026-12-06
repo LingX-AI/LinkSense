@@ -404,7 +404,11 @@ export class PrivacyMasker {
       }
     }
 
-    if (known.length > 0 || spans.length > legacySpanCount) {
+    if (
+      known.length > 0 ||
+      spans.length > legacySpanCount ||
+      spans.some((span) => (this.actions[span.kind] ?? "mask") !== "mask")
+    ) {
       return this.maskAdvancedSpans(text, spans.concat(known));
     }
 

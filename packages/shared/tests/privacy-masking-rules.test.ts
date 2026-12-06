@@ -133,6 +133,19 @@ describe("advanced privacy masking", () => {
     expect(mask.restoreText(result.text)).toBe("ref CUS-123456@example.test");
   });
 
+  it("keeps a blocking secret hit when it overlaps a masked API key", () => {
+    const mask = masker({ actions: { SECRET: "block" } });
+    const value = `password=sk-proj-${"z".repeat(32)}`;
+
+    const result = mask.maskText(value);
+
+    expect(result.text).not.toContain("sk-proj-");
+    expect(result.hits).toEqual(expect.arrayContaining([
+      expect.objectContaining({ kind: "SECRET", action: "block" }),
+      expect.objectContaining({ kind: "API_KEY", action: "mask" }),
+    ]));
+  });
+
   it.each(["(", "(?=CUS-)", "(CUS-)\\1", "a*", "[a-z]{300}"])(
     "rejects the unsupported regex %s instead of silently ignoring the rule",
     (pattern) => {

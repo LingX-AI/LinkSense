@@ -10,6 +10,7 @@ import {
 } from "@linksense/shared";
 
 type JsonObject = Record<string, unknown>;
+type WalkScope = "request" | "item" | "content" | "tool" | "data";
 
 export type MaskRequestHit = PrivacyMaskHit & {
   location: PrivacyMaskingLocation;
@@ -61,8 +62,6 @@ const keptKeys = new Set([
   "media_type",
   "mime_type",
   "file_id",
-  "url",
-  "image_url",
   "encrypted_content",
   "signature",
   "thought_signature",
@@ -72,12 +71,10 @@ const keptKeys = new Set([
 
 /**
  * Values defined by the agent for the vendor to read as structure: tool
- * schemas, grammars, output formats and the choice among tools. Only a
- * description inside them is masked.
+ * schemas, grammars, output formats and the choice among tools. Tool-level
+ * descriptions outside these structural subtrees remain maskable.
  */
-const keptSubtrees = new Set([
-  "parameters",
-  "format",
+const requestKeptSubtrees = new Set([
   "response_format",
   "text",
   "reasoning",
@@ -89,6 +86,18 @@ const keptSubtrees = new Set([
   "allowed_tools",
 ]);
 
+const toolKeptSubtrees = new Set(["parameters", "format", "allowed_tools"]);
+const contentPartTypes = new Set([
+  "computer_screenshot",
+  "input_file",
+  "input_image",
+  "input_text",
+  "image_url",
+  "output_text",
+  "reasoning_text",
+  "summary_text",
+  "text",
+]);
 const jsonArgumentItemTypes = new Set(["function_call", "mcp_call", "tool_search_call"]);
 
 function isIdKey(key: string): boolean {
@@ -147,20 +156,22 @@ export function maskResponsesRequest(
   const walk = (
     value: unknown,
     key: string,
+    scope: WalkScope,
     location: PrivacyMaskingLocation,
     historyDeadline?: number,
+    parent?: JsonObject,
   ): unknown => {
     if (typeof value === "string") {
-      if (keptKeys.has(key) || isIdKey(key)) return value;
+      if (keepsString(scope, parent, key)) return value;
       return mask(value, "plain", location, historyDeadline);
     }
     if (Array.isArray(value)) {
       return value.map((item) =>
-        walk(item, key, itemLocation(item, location), historyDeadline),
+        walk(item, key, scope, itemLocation(item, location), historyDeadline, parent),
       );
     }
     if (value === null || typeof value !== "object") return value;
-    if (keptSubtrees.has(key)) return value;
+    if (keepsSubtree(scope, parent, key)) return value;
     const object = value as JsonObject;
     const hasJsonArguments = typeof object.type === "string" &&
       jsonArgumentItemTypes.has(object.type);
@@ -179,7 +190,13 @@ export function maskResponsesRequest(
         const childLocation = object.type === "additional_tools" && childKey === "content"
           ? "instructions"
           : location;
-        return [childKey, walk(childValue, childKey, childLocation, historyDeadline)];
+        const childScope = childValue !== null && typeof childValue === "object"
+          ? nestedScope(scope, object, childKey, childValue)
+          : scope;
+        return [
+          childKey,
+          walk(childValue, childKey, childScope, childLocation, historyDeadline, object),
+        ];
       }),
     );
   };
@@ -189,9 +206,10 @@ export function maskResponsesRequest(
     if (key === "input" && Array.isArray(value)) {
       body.input = value.map((item: unknown) => isAssistantMessage(item)
         ? item
-        : walk(item, key, itemLocation(item, location)));
+        : walk(item, key, "item", itemLocation(item, location), undefined, body));
     } else {
-      body[key] = walk(value, key, location);
+      const scope = topLevelScope(key, value);
+      body[key] = walk(value, key, scope, location, undefined, body);
     }
   }
   // Seed the registry from the request before processing restored assistant
@@ -199,10 +217,86 @@ export function maskResponsesRequest(
   if (Array.isArray(body.input)) {
     const historyDeadline = performance.now() + 500;
     body.input = body.input.map((item: unknown) =>
-      isAssistantMessage(item) ? walk(item, "input", "prompt", historyDeadline) : item,
+      isAssistantMessage(item)
+        ? walk(item, "input", "item", "prompt", historyDeadline, body)
+        : item,
     );
   }
   return hits;
+}
+
+function topLevelScope(key: string, value: unknown): WalkScope {
+  if (key === "input" || key === "conversation") return "item";
+  if (key === "tools" || key === "tool_choice") return "tool";
+  if (
+    requestKeptSubtrees.has(key) ||
+    key === "include" ||
+    key === "ids"
+  ) {
+    return "request";
+  }
+  return value !== null && typeof value === "object" ? "data" : "request";
+}
+
+function keepsString(
+  scope: WalkScope,
+  parent: JsonObject | undefined,
+  key: string,
+): boolean {
+  if (scope === "data") return false;
+  if (scope === "content" && !contentPartTypes.has(String(parent?.type ?? ""))) {
+    return false;
+  }
+  if (
+    (key === "url" || key === "image_url") &&
+    (scope === "item" || scope === "content")
+  ) {
+    return parent?.type === "computer_screenshot" ||
+      parent?.type === "input_image" ||
+      parent?.type === "image_url";
+  }
+  if ((key === "url" || key === "image_url") && scope === "tool") return true;
+  return keptKeys.has(key) || isIdKey(key);
+}
+
+function keepsSubtree(
+  scope: WalkScope,
+  parent: JsonObject | undefined,
+  key: string,
+): boolean {
+  if (scope === "request") return requestKeptSubtrees.has(key);
+  if (scope === "tool") return toolKeptSubtrees.has(key);
+  return scope === "content" && parent?.type === "image_url" && key === "image_url";
+}
+
+function nestedScope(
+  scope: WalkScope,
+  parent: JsonObject,
+  key: string,
+  value: object,
+): WalkScope {
+  if (keepsSubtree(scope, parent, key)) return scope;
+  if (scope === "request") {
+    if (key === "input") return "item";
+    if (key === "tools" || key === "tool_choice") return "tool";
+    if (key === "conversation") return "item";
+    if (key === "include" || key === "ids") return "request";
+    return "data";
+  }
+  if (scope === "item") {
+    if (key === "content" || key === "summary") return "content";
+    if (key === "tools") return "tool";
+    if (
+      key === "output" &&
+      typeof parent.type === "string" &&
+      parent.type.endsWith("_call_output")
+    ) {
+      return Array.isArray(value) ? "content" : "data";
+    }
+    return "data";
+  }
+  if (scope === "tool" && key === "tools") return "tool";
+  return "data";
 }
 
 function isAssistantMessage(value: unknown): boolean {
