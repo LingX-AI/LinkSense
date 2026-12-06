@@ -52,6 +52,18 @@ host_text() {
     network_fail:pt-BR) host_message='FAIL %s: a verificação falhou; as demais continuam.' ;;
     network_fail:fr-FR) host_message='FAIL %s : échec ; les autres vérifications continuent.' ;;
     network_fail:ja-JP) host_message='FAIL %s：チェック失敗。他の項目の確認は続行します。' ;;
+    image_route_probe:zh-CN) host_message='正在检测 %s 的镜像来源，最多等待 5 秒。' ;;
+    image_route_probe:en-US) host_message='Checking image sources for %s (up to 5 seconds).' ;;
+    image_route_probe:es-ES) host_message='Comprobando los orígenes de imágenes para %s (hasta 5 segundos).' ;;
+    image_route_probe:pt-BR) host_message='Verificando as origens de imagem para %s (até 5 segundos).' ;;
+    image_route_probe:fr-FR) host_message='Vérification des sources d’image pour %s (5 secondes maximum).' ;;
+    image_route_probe:ja-JP) host_message='%s のイメージ取得元を確認しています（最大 5 秒）。' ;;
+    image_route_selected:zh-CN) host_message='首选镜像来源：%s。' ;;
+    image_route_selected:en-US) host_message='Preferred image source: %s.' ;;
+    image_route_selected:es-ES) host_message='Origen de imagen preferido: %s.' ;;
+    image_route_selected:pt-BR) host_message='Origem de imagem preferida: %s.' ;;
+    image_route_selected:fr-FR) host_message='Source d’image préférée : %s.' ;;
+    image_route_selected:ja-JP) host_message='優先するイメージ取得元：%s。' ;;
     image_source:zh-CN) host_message='正在拉取 %s，最多等待 30 秒开始下载。' ;;
     image_source:en-US) host_message='Pulling %s; waiting up to 30 seconds for download progress.' ;;
     image_source:es-ES) host_message='Descargando %s; se espera hasta 30 segundos a que comience la transferencia.' ;;
@@ -124,12 +136,12 @@ host_text() {
     full_probe_start:pt-BR) host_message='Os serviços estão prontos. A verificação dos recursos da edição Full pode levar alguns minutos.' ;;
     full_probe_start:fr-FR) host_message='Les services sont prêts. La vérification des fonctionnalités de l’édition Full peut prendre quelques minutes.' ;;
     full_probe_start:ja-JP) host_message='サービスの準備ができました。Full 版の機能を確認しています。数分かかることがあります。' ;;
-    image_mirror_help:zh-CN) host_message='无法下载所需 Docker 镜像。默认使用公司镜像 linksense-registry.cn-shenzhen.cr.aliyuncs.com/rainbow/linksense；可通过 LINKSENSE_IMAGE_MIRROR_REPOSITORY 更换（阿里云 VPC 内使用 linksense-registry-vpc.cn-shenzhen.cr.aliyuncs.com/rainbow/linksense），或用 LINKSENSE_IMAGE_MIRRORS="ghcr.io=镜像域名;docker.io=镜像域名;quay.io=镜像域名" 指定映射。仍会校验 digest 和 TLS；不会重启 Docker。' ;;
-    image_mirror_help:en-US) host_message='Unable to download the required Docker image. The default company mirror is linksense-registry.cn-shenzhen.cr.aliyuncs.com/rainbow/linksense; change it with LINKSENSE_IMAGE_MIRROR_REPOSITORY (use linksense-registry-vpc.cn-shenzhen.cr.aliyuncs.com/rainbow/linksense inside an Alibaba Cloud VPC), or set explicit mappings with LINKSENSE_IMAGE_MIRRORS="ghcr.io=mirror-host;docker.io=mirror-host;quay.io=mirror-host". Digest verification and TLS remain enabled; Docker is not restarted.' ;;
-    image_mirror_help:es-ES) host_message='No se pudo descargar la imagen Docker requerida. El espejo corporativo predeterminado es linksense-registry.cn-shenzhen.cr.aliyuncs.com/rainbow/linksense; cámbielo con LINKSENSE_IMAGE_MIRROR_REPOSITORY (use linksense-registry-vpc.cn-shenzhen.cr.aliyuncs.com/rainbow/linksense dentro de una VPC de Alibaba Cloud) o defina asignaciones explícitas con LINKSENSE_IMAGE_MIRRORS="ghcr.io=servidor;docker.io=servidor;quay.io=servidor". Se mantienen digest y TLS; Docker no se reinicia.' ;;
-    image_mirror_help:pt-BR) host_message='Não foi possível baixar a imagem Docker necessária. O espelho corporativo padrão é linksense-registry.cn-shenzhen.cr.aliyuncs.com/rainbow/linksense; altere-o com LINKSENSE_IMAGE_MIRROR_REPOSITORY (use linksense-registry-vpc.cn-shenzhen.cr.aliyuncs.com/rainbow/linksense dentro de uma VPC da Alibaba Cloud) ou defina mapeamentos explícitos com LINKSENSE_IMAGE_MIRRORS="ghcr.io=servidor;docker.io=servidor;quay.io=servidor". A verificação de digest e o TLS são mantidos; o Docker não é reiniciado.' ;;
-    image_mirror_help:fr-FR) host_message='Impossible de télécharger l’image Docker requise. Le miroir d’entreprise par défaut est linksense-registry.cn-shenzhen.cr.aliyuncs.com/rainbow/linksense ; modifiez-le avec LINKSENSE_IMAGE_MIRROR_REPOSITORY (utilisez linksense-registry-vpc.cn-shenzhen.cr.aliyuncs.com/rainbow/linksense dans un VPC Alibaba Cloud) ou définissez des correspondances explicites avec LINKSENSE_IMAGE_MIRRORS="ghcr.io=hôte;docker.io=hôte;quay.io=hôte". La vérification du digest et TLS restent actifs ; Docker ne redémarre pas.' ;;
-    image_mirror_help:ja-JP) host_message='必要な Docker イメージを取得できません。既定の社内ミラーは linksense-registry.cn-shenzhen.cr.aliyuncs.com/rainbow/linksense です。LINKSENSE_IMAGE_MIRROR_REPOSITORY で変更するか（Alibaba Cloud VPC 内では linksense-registry-vpc.cn-shenzhen.cr.aliyuncs.com/rainbow/linksense）、LINKSENSE_IMAGE_MIRRORS="ghcr.io=ミラーホスト;docker.io=ミラーホスト;quay.io=ミラーホスト" で明示的に指定してください。digest 検証と TLS は維持され、Docker は再起動されません。' ;;
+    image_mirror_help:zh-CN) host_message='无法下载所需 Docker 镜像。默认会测速深圳 ACR 与原始仓库并先尝试响应更快的来源。可通过 LINKSENSE_IMAGE_MIRROR_REPOSITORY 固定仓库（阿里云 VPC 内使用 linksense-registry-vpc.cn-shenzhen.cr.aliyuncs.com/rainbow/linksense），设为 off 只用原始仓库，或用 LINKSENSE_IMAGE_MIRRORS="ghcr.io=镜像域名;docker.io=镜像域名;quay.io=镜像域名" 指定映射。仍会校验 digest 和 TLS；不会重启 Docker。' ;;
+    image_mirror_help:en-US) host_message='Unable to download the required Docker image. By default, the installer measures the Shenzhen ACR and original registry, then tries the more responsive source first. Set LINKSENSE_IMAGE_MIRROR_REPOSITORY to pin a repository (use linksense-registry-vpc.cn-shenzhen.cr.aliyuncs.com/rainbow/linksense inside an Alibaba Cloud VPC), set it to off for the origin only, or provide mappings with LINKSENSE_IMAGE_MIRRORS="ghcr.io=mirror-host;docker.io=mirror-host;quay.io=mirror-host". Digest verification and TLS remain enabled; Docker is not restarted.' ;;
+    image_mirror_help:es-ES) host_message='No se pudo descargar la imagen Docker requerida. De forma predeterminada, el instalador mide el ACR de Shenzhen y el registro original, y prueba primero el origen con mejor respuesta. Use LINKSENSE_IMAGE_MIRROR_REPOSITORY para fijar un repositorio (use linksense-registry-vpc.cn-shenzhen.cr.aliyuncs.com/rainbow/linksense dentro de una VPC de Alibaba Cloud), use off para utilizar solo el origen o defina asignaciones con LINKSENSE_IMAGE_MIRRORS="ghcr.io=servidor;docker.io=servidor;quay.io=servidor". Se mantienen digest y TLS; Docker no se reinicia.' ;;
+    image_mirror_help:pt-BR) host_message='Não foi possível baixar a imagem Docker necessária. Por padrão, o instalador mede o ACR de Shenzhen e o registro original e tenta primeiro a origem com melhor resposta. Use LINKSENSE_IMAGE_MIRROR_REPOSITORY para fixar um repositório (use linksense-registry-vpc.cn-shenzhen.cr.aliyuncs.com/rainbow/linksense dentro de uma VPC da Alibaba Cloud), use off para utilizar apenas a origem ou defina mapeamentos com LINKSENSE_IMAGE_MIRRORS="ghcr.io=servidor;docker.io=servidor;quay.io=servidor". A verificação de digest e o TLS são mantidos; o Docker não é reiniciado.' ;;
+    image_mirror_help:fr-FR) host_message='Impossible de télécharger l’image Docker requise. Par défaut, l’installateur mesure l’ACR de Shenzhen et le registre d’origine, puis essaie d’abord la source la plus réactive. Utilisez LINKSENSE_IMAGE_MIRROR_REPOSITORY pour fixer un dépôt (utilisez linksense-registry-vpc.cn-shenzhen.cr.aliyuncs.com/rainbow/linksense dans un VPC Alibaba Cloud), la valeur off pour utiliser uniquement l’origine, ou définissez des correspondances via LINKSENSE_IMAGE_MIRRORS="ghcr.io=hôte;docker.io=hôte;quay.io=hôte". La vérification du digest et TLS restent actives ; Docker ne redémarre pas.' ;;
+    image_mirror_help:ja-JP) host_message='必要な Docker イメージを取得できません。既定では深圳 ACR と元のレジストリを計測し、応答の速い取得元から試します。LINKSENSE_IMAGE_MIRROR_REPOSITORY でリポジトリを固定するか（Alibaba Cloud VPC 内では linksense-registry-vpc.cn-shenzhen.cr.aliyuncs.com/rainbow/linksense）、off で元のレジストリのみを使用するか、LINKSENSE_IMAGE_MIRRORS="ghcr.io=ミラーホスト;docker.io=ミラーホスト;quay.io=ミラーホスト" で対応を指定してください。digest 検証と TLS は維持され、Docker は再起動されません。' ;;
     docker_engine_help:zh-CN) host_message='Docker CLI 或引擎不可用。macOS 请安装并启动 Docker Desktop；Linux 请检查 Docker Engine 服务和当前账号的访问权限。确认 docker info 成功后重试。' ;;
     docker_engine_help:en-US) host_message='Docker CLI or Engine is unavailable. On macOS, install and start Docker Desktop. On Linux, check the Docker Engine service and current account permissions. Retry after docker info succeeds.' ;;
     docker_engine_help:es-ES) host_message='Docker CLI o Engine no está disponible. En macOS, instale e inicie Docker Desktop. En Linux, compruebe el servicio Docker Engine y los permisos de la cuenta actual. Vuelva a intentarlo cuando docker info funcione.' ;;
@@ -530,6 +542,11 @@ host_mirror_mappings() (
   done
 )
 
+host_image_sources_auto() {
+  [ -z "${LINKSENSE_IMAGE_MIRRORS:-}" ] &&
+    [ "${LINKSENSE_IMAGE_MIRROR_REPOSITORY:-auto}" = auto ]
+}
+
 host_image_mirrors() (
   host_reference=${1:-}
   host_registry=${host_reference%%/*}
@@ -537,8 +554,11 @@ host_image_mirrors() (
   host_mirrors=${LINKSENSE_IMAGE_MIRRORS:-}
   [ "$host_mirrors" = off ] && return 0
   if [ -z "$host_mirrors" ]; then
-    host_repository=${LINKSENSE_IMAGE_MIRROR_REPOSITORY:-linksense-registry.cn-shenzhen.cr.aliyuncs.com/rainbow/linksense}
+    host_repository=${LINKSENSE_IMAGE_MIRROR_REPOSITORY:-auto}
     [ "$host_repository" = off ] && return 0
+    if [ "$host_repository" = auto ]; then
+      host_repository=linksense-registry.cn-shenzhen.cr.aliyuncs.com/rainbow/linksense
+    fi
     host_repository_probe="${host_repository}@sha256:$(printf '%064d' 0)"
     host_pinned_image "$host_repository_probe" || host_fail invalid_config LINKSENSE_IMAGE_MIRROR_REPOSITORY
     printf '%s@%s\n' "$host_repository" "${host_reference##*@}"
@@ -591,29 +611,46 @@ host_cached_image() {
   return 1
 }
 
-host_rank_image_mirrors() (
+host_remember_image_source() {
+  host_source_reference=$1
+  host_source_candidate=$2
+  host_source_registry=${host_source_reference%%/*}
+  case "$host_source_candidate" in
+    */"${host_source_reference#*/}")
+      host_source=${host_source_candidate%/"${host_source_reference#*/}"} ;;
+    # A trailing @ distinguishes one fixed mirror repository from a path prefix.
+    *@"${host_source_reference##*@}")
+      host_source=${host_source_candidate%@*}@ ;;
+    *) return 0 ;;
+  esac
+  HOST_IMAGE_SOURCES="$HOST_IMAGE_SOURCES
+$host_source_registry=$host_source"
+}
+
+host_rank_image_sources() (
   host_probe_seconds=$1
   shift
   # The shell probe only orders candidates; Docker must still pull the digest.
   {
-    for host_mirror_ref in "$@"; do
+    host_source_index=0
+    for host_source_ref in "$@"; do
+      host_source_index=$((host_source_index + 1))
       (
-        host_mirror_repo=${host_mirror_ref#*/}
+        host_source_repo=${host_source_ref#*/}
         host_probe=$(LC_ALL=C curl -q --proto '=https' --proto-redir '=https' \
           --connect-timeout 3 --max-time "$host_probe_seconds" --max-redirs 3 -sSL -o /dev/null \
           -H 'Accept: application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json' \
           -w '%{http_code} %{time_starttransfer}' \
-          "https://${host_mirror_ref%%/*}/v2/${host_mirror_repo%@*}/manifests/${host_mirror_repo#*@}" 2>/dev/null || true)
+          "https://${host_source_ref%%/*}/v2/${host_source_repo%@*}/manifests/${host_source_repo#*@}" 2>/dev/null || true)
         case "$host_probe" in
-          200\ *) host_rank=0 ;;
-          401\ *) host_rank=1 ;;
-          *) host_rank=2; host_probe='000 0' ;;
+          200\ *|401\ *) host_rank=0 ;;
+          *) host_rank=1; host_probe='000 0' ;;
         esac
-        printf '%s %s %s\n' "$host_rank" "${host_probe#* }" "$host_mirror_ref"
+        printf '%s %s %08d %s\n' "$host_rank" "${host_probe#* }" "$host_source_index" "$host_source_ref"
       ) &
     done
     wait
-  } | LC_ALL=C sort -k1,1n -k2,2n | cut -d' ' -f3-
+  } | LC_ALL=C sort -k1,1n -k2,2n -k3,3n | cut -d' ' -f4-
 )
 
 host_pull_attempt() (
@@ -690,31 +727,57 @@ host_pull_image() {
   host_pinned_image "$host_pull_reference" || host_fail invalid_config image_digest
   host_pull_mirrors=$(host_image_mirrors "$host_pull_reference") || return 1
   host_pull_registry=${host_pull_reference%%/*}
+  host_pull_auto=false
+  if host_image_sources_auto; then host_pull_auto=true; fi
+  host_pull_preferred=
   host_pull_first=$host_pull_reference
   if [ -n "$host_pull_mirrors" ]; then
     host_pull_preferred=$(printf '%s\n' "$HOST_IMAGE_SOURCES" |
       awk -F= -v registry="$host_pull_registry" '$1 == registry { chosen=$2 } END { print chosen }')
     if [ -n "$host_pull_preferred" ]; then
-      host_pull_first=$host_pull_preferred/${host_pull_reference#*/}
+      case "$host_pull_preferred" in
+        *@) host_pull_first=$host_pull_preferred${host_pull_reference##*@} ;;
+        *) host_pull_first=$host_pull_preferred/${host_pull_reference#*/} ;;
+      esac
     else
       host_pull_first=$(printf '%s\n' "$host_pull_mirrors" | head -n 1)
     fi
   fi
   if [ "$host_pull_mode" = cached ] && host_cached_image "$host_pull_reference" $host_pull_mirrors; then
-    case "$HOST_PULLED_IMAGE" in
-      */"${host_pull_reference#*/}")
-        HOST_IMAGE_SOURCES="$HOST_IMAGE_SOURCES
-$host_pull_registry=${HOST_PULLED_IMAGE%/"${host_pull_reference#*/}"}" ;;
-    esac
+    host_remember_image_source "$host_pull_reference" "$HOST_PULLED_IMAGE"
     return 0
   fi
-  host_pull_queue=$host_pull_first
-  [ "$host_pull_first" = "$host_pull_reference" ] || host_pull_queue="$host_pull_first $host_pull_reference"
+  host_pull_retry_limit=3
+  [ -z "$host_pull_mirrors" ] || host_pull_retry_limit=1
+  if [ "$host_pull_auto" = true ] && [ -n "$host_pull_mirrors" ]; then
+    if [ -n "$host_pull_preferred" ]; then
+      host_pull_queue=$host_pull_first
+      [ "$host_pull_first" = "$host_pull_reference" ] || host_pull_queue="$host_pull_queue $host_pull_reference"
+      for host_pull_mirror in $host_pull_mirrors; do
+        [ "$host_pull_mirror" = "$host_pull_first" ] || host_pull_queue="$host_pull_queue $host_pull_mirror"
+      done
+    else
+      host_probe_remaining=$((host_pull_deadline - $(date +%s)))
+      if [ "$host_probe_remaining" -gt 0 ]; then
+        [ "$host_probe_remaining" -le 5 ] || host_probe_remaining=5
+        host_text image_route_probe "$host_pull_registry" >&2
+        host_pull_queue=$(host_rank_image_sources "$host_probe_remaining" $host_pull_mirrors "$host_pull_reference")
+        host_pull_first=$(printf '%s\n' "$host_pull_queue" | head -n 1)
+        if [ -n "$host_pull_first" ]; then
+          host_text image_route_selected "${host_pull_first%%/*}" >&2
+        fi
+      else
+        host_pull_queue=
+      fi
+    fi
+    host_pull_mirrors=
+  else
+    host_pull_queue=$host_pull_first
+    [ "$host_pull_first" = "$host_pull_reference" ] || host_pull_queue="$host_pull_first $host_pull_reference"
+  fi
   host_pull_log=$(mktemp "${TMP_ROOT:-${TMPDIR:-/tmp}}/linksense-pull-log.XXXXXX")
   host_pull_missing_helper=
   host_pull_tries=0
-  host_pull_retry_limit=3
-  [ -z "$host_pull_mirrors" ] || host_pull_retry_limit=1
   while [ -n "$host_pull_queue" ]; do
     for host_pull_candidate in $host_pull_queue; do
       host_pull_remaining=$((host_pull_deadline - $(date +%s)))
@@ -730,11 +793,7 @@ $host_pull_registry=${HOST_PULLED_IMAGE%/"${host_pull_reference#*/}"}" ;;
       esac
       if [ "$host_pull_status" = 0 ] && host_cached_image "$host_pull_candidate"; then
         rm -f "$host_pull_log"
-        case "$host_pull_candidate" in
-          */"${host_pull_reference#*/}")
-            HOST_IMAGE_SOURCES="$HOST_IMAGE_SOURCES
-$host_pull_registry=${host_pull_candidate%/"${host_pull_reference#*/}"}" ;;
-        esac
+        host_remember_image_source "$host_pull_reference" "$host_pull_candidate"
         return 0
       fi
       host_pull_helper=$(sed -nE 's/.*(docker-credential-[a-zA-Z0-9_.-]+).*executable file not found.*/\1/p' "$host_pull_log" | head -n 1)
@@ -745,7 +804,7 @@ $host_pull_registry=${host_pull_candidate%/"${host_pull_reference#*/}"}" ;;
       host_probe_remaining=$((host_pull_deadline - $(date +%s)))
       [ "$host_probe_remaining" -gt 0 ] || break
       [ "$host_probe_remaining" -le 5 ] || host_probe_remaining=5
-      host_pull_queue=$(host_rank_image_mirrors "$host_probe_remaining" $host_pull_mirrors |
+      host_pull_queue=$(host_rank_image_sources "$host_probe_remaining" $host_pull_mirrors |
         awk -v first="$host_pull_first" '$0 != first && !seen[$0]++')
       host_pull_mirrors=
     elif [ "$host_pull_tries" -lt "$host_pull_retry_limit" ] &&
