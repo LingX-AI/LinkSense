@@ -28,7 +28,7 @@ function directory(t) {
 function run(source, environment = {}, args = []) {
   return spawnSync("/bin/sh", ["-c", `set -eu\n${helpers}\n${source}`, "sh", ...args], {
     encoding: "utf8", timeout: 15000,
-    env: { ...process.env, LINKSENSE_CLI_LANGUAGE: "en-US", LINKSENSE_IMAGE_MIRRORS: "", ...environment },
+    env: { ...process.env, LINKSENSE_CLI_LANGUAGE: "en-US", LINKSENSE_IMAGE_MIRRORS: "", LINKSENSE_PROXY_HINT: "off", ...environment },
   })
 }
 // A killed PTY client can linger as a zombie until the system reaps it, so

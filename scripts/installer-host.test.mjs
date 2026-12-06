@@ -16,7 +16,7 @@ function fn(name) {
 }
 function run(source, environment = {}) {
   return spawnSync("/bin/sh", ["-c", `set -eu\n${helpers}\n${source}`], {
-    encoding: "utf8", timeout: 10000, env: { ...process.env, LINKSENSE_CLI_LANGUAGE: "en-US", ...environment },
+    encoding: "utf8", timeout: 10000, env: { ...process.env, LINKSENSE_CLI_LANGUAGE: "en-US", LINKSENSE_PROXY_HINT: "off", ...environment },
   })
 }
 function directory(t) {
@@ -140,6 +140,14 @@ try {
   assert.equal(run('HOST_OS=Darwin\nhost_check_docker_credentials', environment).status, 0)
   writeFileSync(path.join(dir, "config.json"), JSON.stringify({ credsStore: null, optional: null }))
   assert.equal(run('HOST_OS=Darwin\nhost_check_docker_credentials', environment).status, 0)
+})
+
+test("network failures suggest a reachable local proxy", () => {
+  const result = run(`
+curl() { case "$*" in *127.0.0.1:7890*) return 0 ;; *) return 28 ;; esac; }
+host_proxy_hint`, { LINKSENSE_PROXY_HINT: "auto" })
+  assert.equal(result.status, 0, result.stderr)
+  assert.match(result.stdout, /127\.0\.0\.1:7890/u)
 })
 
 test("network diagnostics report both channels, honor a custom release source and redact proxy errors", t => {

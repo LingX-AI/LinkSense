@@ -363,6 +363,14 @@ stable `TIMINGS_*` fields for the action, edition, release, total duration and
 each stage. `linksense diagnose` includes it, and the installer lifecycle
 workflow copies it into the uploaded installation report.
 
+`linksense upgrade --check` fetches the latest release manifest and reports
+whether the installed version is current without changing state.
+`linksense uninstall` stops and removes the running services while keeping data
+volumes and the installation; `linksense uninstall --purge` asks for the word
+`purge`, then removes the data volumes, installation directory and launcher.
+When `--check-network` fails, the installer probes common local proxy ports
+(7890, 10808 and 10809) and prints a retry hint when one works.
+
 Linux `sudo` normally removes proxy variables. Updated management launchers and
 CLI elevation preserve only `http_proxy`, `https_proxy`, `HTTP_PROXY`,
 `HTTPS_PROXY`, `ALL_PROXY`, `all_proxy`, `NO_PROXY`, and `no_proxy`, so network

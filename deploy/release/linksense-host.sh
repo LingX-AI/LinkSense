@@ -292,6 +292,12 @@ host_text() {
     stage_hint_install:pt-BR) host_message='A etapa %s falhou. Execute o instalador com --check-network para verificar a rede e as fontes de imagens; depois execute o mesmo instalador novamente para retomar. Não exclua o diretório de instalação.' ;;
     stage_hint_install:fr-FR) host_message='L’étape %s a échoué. Exécutez l’installateur avec --check-network pour vérifier le réseau et les sources d’images, puis relancez le même installateur pour reprendre. Ne supprimez pas le répertoire d’installation.' ;;
     stage_hint_install:ja-JP) host_message='ステージ %s で失敗しました。インストーラーを --check-network 付きで実行してネットワークとイメージ取得元を確認し、同じインストーラーを再実行して続行してください。インストールディレクトリは削除しないでください。' ;;
+    proxy_hint:zh-CN) host_message='检测到本机代理 %s 可用。重试时设置 https_proxy 和 HTTPS_PROXY 为该地址；Docker Engine 的代理需单独配置。' ;;
+    proxy_hint:en-US) host_message='A local proxy is available at %s. Retry with https_proxy and HTTPS_PROXY set to that address; the Docker Engine proxy is configured separately.' ;;
+    proxy_hint:es-ES) host_message='Hay un proxy local disponible en %s. Reintente con https_proxy y HTTPS_PROXY establecidos en esa dirección; el proxy de Docker Engine se configura por separado.' ;;
+    proxy_hint:pt-BR) host_message='Há um proxy local disponível em %s. Tente novamente com https_proxy e HTTPS_PROXY definidos para esse endereço; o proxy do Docker Engine é configurado separadamente.' ;;
+    proxy_hint:fr-FR) host_message='Un proxy local est disponible à l’adresse %s. Réessayez avec https_proxy et HTTPS_PROXY définis sur cette adresse ; le proxy de Docker Engine se configure séparément.' ;;
+    proxy_hint:ja-JP) host_message='ローカルプロキシ %s が利用できます。https_proxy と HTTPS_PROXY をこのアドレスに設定して再試行してください。Docker Engine のプロキシは別途設定が必要です。' ;;
     stage_hint_repair:zh-CN) host_message='阶段 %s 失败。先运行 linksense diagnose 生成诊断包；修复后重新运行 linksense repair，已有数据和卷不会被删除。' ;;
     stage_hint_repair:en-US) host_message='Stage %s failed. Run linksense diagnose to create a support bundle, then rerun linksense repair; existing data and volumes are preserved.' ;;
     stage_hint_repair:es-ES) host_message='La etapa %s falló. Ejecute linksense diagnose para crear un paquete de diagnóstico y después vuelva a ejecutar linksense repair; los datos y volúmenes existentes se conservan.' ;;
@@ -356,6 +362,19 @@ host_network_request() (
     *) return "$host_network_status" ;;
   esac
 )
+
+host_proxy_hint() {
+  [ "${LINKSENSE_PROXY_HINT:-auto}" != off ] || return 0
+  for host_proxy_port in 7890 10808 10809; do
+    host_proxy_url=http://127.0.0.1:$host_proxy_port
+    if curl --noproxy '' --connect-timeout 2 --max-time 6 -sS -o /dev/null \
+      -x "$host_proxy_url" https://github.com >/dev/null 2>&1; then
+      host_text proxy_hint "$host_proxy_url"
+      return 0
+    fi
+  done
+  return 0
+}
 
 host_network_diagnostics() (
   set -f
@@ -465,6 +484,9 @@ host_network_diagnostics() (
       host_network_failed=1
     fi
   done
+  if [ "$host_network_failed" -ne 0 ]; then
+    host_proxy_hint
+  fi
   return "$host_network_failed"
 )
 
