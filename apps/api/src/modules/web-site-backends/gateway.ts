@@ -153,13 +153,6 @@ async function forward(
       return name ? [`${name}${part.slice(separator)}`] : [];
     }).join("; ");
   if (cookies) headers.set("cookie", cookies);
-  const fallback = request.headers["x-fallback-cookies"];
-  if (typeof fallback === "string") {
-    try {
-      const values = z.record(z.string(), z.string().max(4096)).parse(JSON.parse(fallback));
-      headers.set("x-fallback-cookies", JSON.stringify(Object.fromEntries(Object.entries(values).filter(([key]) => cookieNames.has(key)))));
-    } catch { throw new AppError("VALIDATION_ERROR"); }
-  }
   let body = ["GET", "HEAD"].includes(request.method) ? undefined : await readRequest(request);
   if (request.method === "POST" && /^\/functions\/[^/]+\/executions$/u.test(path)) {
     let value: unknown;
@@ -187,8 +180,6 @@ async function forward(
     return [[`${cookiePrefix}${first}`, ...retained, "Path=/", "HttpOnly", "SameSite=Lax", ...(origin.startsWith("https:") ? ["Secure"] : [])].join("; ")];
   });
   if (cookieHeaders.length) reply.header("set-cookie", cookieHeaders);
-  const fallbackResponse = response.headers.get("x-fallback-cookies");
-  if (fallbackResponse) reply.header("x-fallback-cookies", fallbackResponse);
   const range = response.headers.get("content-range");
   if (range) reply.header("content-range", range);
   const disposition = response.headers.get("content-disposition");

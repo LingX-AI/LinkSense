@@ -223,6 +223,31 @@ describe("public application gateway", () => {
     expect(response.headers["set-cookie"]).toEqual(["a_session_ls-test-project=visitor; Path=/; HttpOnly; SameSite=Lax"]);
   });
 
+  it("keeps fallback session headers behind the HttpOnly cookie boundary", async () => {
+    const { app, host, fetcher } = setup();
+    fetcher.mockResolvedValueOnce(Response.json({}, {
+      headers: {
+        "set-cookie": "a_session_ls-test-project=visitor; Path=/",
+        "x-fallback-cookies": JSON.stringify({ "a_session_ls-test-project": "visitor" }),
+      },
+    }));
+
+    const response = await app.inject({
+      url: "/appwrite/v1/account",
+      headers: {
+        host,
+        "x-fallback-cookies": JSON.stringify({
+          "a_session_ls-test-project": "browser-session",
+        }),
+      },
+    });
+
+    expect(response.statusCode).toBe(200);
+    expect(new Headers(fetcher.mock.calls[0]?.[1]?.headers).has("x-fallback-cookies")).toBe(false);
+    expect(response.headers["x-fallback-cookies"]).toBeUndefined();
+    expect(String(response.headers["set-cookie"])).toContain("HttpOnly");
+  });
+
   it("preserves the entry directory and serves directory indexes with working relative assets", async () => {
     const { app, host, site } = setup();
     site.manifest.entry_path = "pages/index.html";
