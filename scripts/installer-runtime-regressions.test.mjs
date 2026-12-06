@@ -28,6 +28,34 @@ function directory(t) {
   return value
 }
 
+test("a failed run prints the next step for its action", () => {
+  const onExit = shellFunction("on_exit")
+  for (const [action, key] of [
+    ["install", "stage_hint_install"],
+    ["repair", "stage_hint_repair"],
+    ["upgrade", "stage_hint_upgrade"],
+  ]) {
+    const result = spawnSync("sh", ["-c", `
+set -u
+${onExit}
+host_text() { printf '%s|%s\\n' "$1" "$2"; }
+restore_pre_migration_upgrade() { :; }
+cleanup() { :; }
+PROGRAM=test
+ACTION=$1
+LAST_STAGE='Stage 4/7: pull immutable container images.'
+INSTALL_STARTED_EPOCH=
+DIAGNOSTICS_READY=false
+UPGRADE_MIGRATION_STARTED=false
+UPGRADE_BACKUP_URI=
+false
+on_exit
+`, "sh", action], { encoding: "utf8" })
+    assert.equal(result.status, 1)
+    assert.match(result.stderr, new RegExp(`${key}\\|Stage 4/7`, "u"))
+  }
+})
+
 for (const operation of ["start", "upgrade", "rollback"]) {
   for (const refreshFails of operation === "rollback" ? [false] : [false, true]) {
     test(`${operation} ${refreshFails ? "fails when the gateway cannot refresh" : "refreshes gateway routing after replacing the Web container"}`, t => {

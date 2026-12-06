@@ -286,6 +286,24 @@ host_text() {
     diagnose_failed:pt-BR) host_message='Não foi possível criar o pacote de diagnóstico.' ;;
     diagnose_failed:fr-FR) host_message='Impossible de créer l’archive de diagnostic.' ;;
     diagnose_failed:ja-JP) host_message='診断アーカイブを作成できませんでした。' ;;
+    stage_hint_install:zh-CN) host_message='阶段 %s 失败。先运行安装器的 --check-network 检查网络和镜像源；修复后重新运行同一个安装器可续装，不要删除安装目录。' ;;
+    stage_hint_install:en-US) host_message='Stage %s failed. Run the installer with --check-network to check network and image sources, then rerun the same installer to resume; do not delete the install directory.' ;;
+    stage_hint_install:es-ES) host_message='La etapa %s falló. Ejecute el instalador con --check-network para comprobar la red y las fuentes de imágenes; después vuelva a ejecutar el mismo instalador para reanudar. No elimine el directorio de instalación.' ;;
+    stage_hint_install:pt-BR) host_message='A etapa %s falhou. Execute o instalador com --check-network para verificar a rede e as fontes de imagens; depois execute o mesmo instalador novamente para retomar. Não exclua o diretório de instalação.' ;;
+    stage_hint_install:fr-FR) host_message='L’étape %s a échoué. Exécutez l’installateur avec --check-network pour vérifier le réseau et les sources d’images, puis relancez le même installateur pour reprendre. Ne supprimez pas le répertoire d’installation.' ;;
+    stage_hint_install:ja-JP) host_message='ステージ %s で失敗しました。インストーラーを --check-network 付きで実行してネットワークとイメージ取得元を確認し、同じインストーラーを再実行して続行してください。インストールディレクトリは削除しないでください。' ;;
+    stage_hint_repair:zh-CN) host_message='阶段 %s 失败。先运行 linksense diagnose 生成诊断包；修复后重新运行 linksense repair，已有数据和卷不会被删除。' ;;
+    stage_hint_repair:en-US) host_message='Stage %s failed. Run linksense diagnose to create a support bundle, then rerun linksense repair; existing data and volumes are preserved.' ;;
+    stage_hint_repair:es-ES) host_message='La etapa %s falló. Ejecute linksense diagnose para crear un paquete de diagnóstico y después vuelva a ejecutar linksense repair; los datos y volúmenes existentes se conservan.' ;;
+    stage_hint_repair:pt-BR) host_message='A etapa %s falhou. Execute linksense diagnose para criar um pacote de diagnóstico e depois execute linksense repair novamente; os dados e volumes existentes são preservados.' ;;
+    stage_hint_repair:fr-FR) host_message='L’étape %s a échoué. Exécutez linksense diagnose pour créer une archive de diagnostic, puis relancez linksense repair ; les données et volumes existants sont conservés.' ;;
+    stage_hint_repair:ja-JP) host_message='ステージ %s で失敗しました。linksense diagnose で診断アーカイブを作成し、linksense repair を再実行してください。既存のデータとボリュームは保持されます。' ;;
+    stage_hint_upgrade:zh-CN) host_message='阶段 %s 失败。先运行 linksense diagnose；备份和 upgrade.pending 状态会保留，修复后重新运行 linksense upgrade 可续跑。' ;;
+    stage_hint_upgrade:en-US) host_message='Stage %s failed. Run linksense diagnose first; the backup and upgrade.pending state are preserved, then rerun linksense upgrade to resume.' ;;
+    stage_hint_upgrade:es-ES) host_message='La etapa %s falló. Ejecute linksense diagnose primero; la copia de seguridad y el estado upgrade.pending se conservan, después vuelva a ejecutar linksense upgrade para reanudar.' ;;
+    stage_hint_upgrade:pt-BR) host_message='A etapa %s falhou. Execute linksense diagnose primeiro; o backup e o estado upgrade.pending são preservados, depois execute linksense upgrade novamente para retomar.' ;;
+    stage_hint_upgrade:fr-FR) host_message='L’étape %s a échoué. Exécutez d’abord linksense diagnose ; la sauvegarde et l’état upgrade.pending sont conservés, puis relancez linksense upgrade pour reprendre.' ;;
+    stage_hint_upgrade:ja-JP) host_message='ステージ %s で失敗しました。まず linksense diagnose を実行してください。バックアップと upgrade.pending の状態は保持されるため、linksense upgrade を再実行して続行できます。' ;;
     *) host_message='%s' ;;
   esac
   printf "$host_message\n" "$@"

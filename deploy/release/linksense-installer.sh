@@ -265,6 +265,11 @@ on_exit() {
   if [ "$status" -ne 0 ]; then
     restore_pre_migration_upgrade
     printf 'FAILED: %s stopped during stage: %s\n' "$PROGRAM" "$LAST_STAGE" >&2
+    case "${ACTION:-install}" in
+      repair) host_text stage_hint_repair "$LAST_STAGE" >&2 ;;
+      upgrade) host_text stage_hint_upgrade "$LAST_STAGE" >&2 ;;
+      *) host_text stage_hint_install "$LAST_STAGE" >&2 ;;
+    esac
     if [ -n "$INSTALL_STARTED_EPOCH" ]; then
       exit_epoch=$(date +%s 2>/dev/null || printf '%s' "$INSTALL_STARTED_EPOCH")
       host_text failure_elapsed "$(host_text duration_seconds "$((exit_epoch - INSTALL_STARTED_EPOCH))")" >&2
