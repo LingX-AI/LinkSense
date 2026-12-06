@@ -209,11 +209,24 @@ TLS checks, or print proxy credentials.
 
 ### Registry mirrors for release images
 
-In releases that include mirror fallback, the installer checks the local image
-cache and tries the company ACR repository first for every image, using the
-verified digest from the release manifest, then the origin. The default is
-`linksense-registry.cn-shenzhen.cr.aliyuncs.com/rainbow/linksense`. Inside an
-Alibaba Cloud VPC, use the VPC endpoint
+The installer checks the local image cache before making network requests. The
+default `LINKSENSE_IMAGE_MIRROR_REPOSITORY=auto` mode compares the company
+Shenzhen ACR repository
+`linksense-registry.cn-shenzhen.cr.aliyuncs.com/rainbow/linksense` with the
+original GHCR or Docker Hub reference for the first uncached image from each
+original registry. Both manifest requests run in parallel with a shared
+five-second budget. HTTP `200` and normal Registry authentication `401`
+responses are treated as reachable, and lower time to first byte wins. An exact
+tie keeps ACR first. The selected source remains preferred for later images
+from the same original registry during that installer run.
+
+The manifest probe only orders candidates. Docker still pulls the exact digest
+and decides whether the image layers are usable. Gateway and BusyBox are
+processed before the larger application images so GHCR and Docker Hub routes
+are established early. Hosts in mainland China, Hong Kong, Singapore, Europe,
+the Americas, and other regions follow their observed registry response times.
+
+Inside an Alibaba Cloud VPC, use the VPC endpoint
 `linksense-registry-vpc.cn-shenzhen.cr.aliyuncs.com/rainbow/linksense` by setting
 `LINKSENSE_IMAGE_MIRROR_REPOSITORY`. The ACR repository stores all release
 images as immutable role-version tags but is pulled by digest. No third-party
@@ -221,8 +234,9 @@ mirror is used by default.
 
 Using `script` (provided by macOS or util-linux), Docker's progress is observed:
 a pull without download or extraction progress for the first 30 seconds is
-stopped, then the origin is tried. A cached layer alone does not count as
-progress. A progressing pull is not capped at 30 seconds. If `script` is
+stopped, then the next ranked source is tried. A cached layer alone does not
+count as progress. A progressing candidate may continue for up to 20 minutes.
+If `script` is
 missing, preflight asks for it before creating installation state rather than
 silently dropping the start timeout.
 
@@ -236,8 +250,9 @@ Release automation mirrors all manifest images to the company ACR repository
 before publishing. See [ACR image mirror](../../docs/development/acr-image-mirror.md)
 for the required GitHub secrets, variables, endpoints, and verification steps.
 
-Set `LINKSENSE_IMAGE_MIRROR_REPOSITORY` to override the default company
-repository, or to `off` to disable it. For example, inside a VPC:
+Leave `LINKSENSE_IMAGE_MIRROR_REPOSITORY` unset or set it to `auto` for automatic
+selection. Set it to a repository to use that mirror first, or to `off` to use
+only the original registries. For example, inside a VPC:
 
 ```sh
 # Linux (use only this block for Linux)
@@ -252,8 +267,9 @@ LINKSENSE_IMAGE_MIRROR_REPOSITORY='linksense-registry-vpc.cn-shenzhen.cr.aliyunc
 
 For an explicitly approved path-preserving mirror, set
 `LINKSENSE_IMAGE_MIRRORS` to a semicolon-separated list of
-`origin=mirror-host[:port][/prefix]` mappings. This replaces the company
-repository for that run; include mappings for each origin you need. The mirror
+`origin=mirror-host[:port][/prefix]` mappings. This replaces automatic
+selection and the company repository for that run; include mappings for each
+origin you need. The mirror
 must serve the original repository path after its optional prefix, over HTTPS,
 and support the pinned digest. If all sources fail, the installer reports
 `[LS_HOST_pull]` and asks for a working Engine proxy or an approved mirror.

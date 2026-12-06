@@ -111,18 +111,23 @@ proxies are configured separately. Never infer one channel works from the other.
   official source before using it. Use `http://` for an HTTP proxy or `socks5h://`
   for SOCKS5 with remote DNS. Scope the proxy to the download command.
 - If GitHub files download but Docker pulls fail, check Docker Engine's own proxy
-  and run `--check-network`. A mirror-enabled release tries the company ACR
-  repository
-  `linksense-registry.cn-shenzhen.cr.aliyuncs.com/rainbow/linksense` first for
-  every image, using the verified digest, then the origin. Inside an Alibaba
-  Cloud VPC, set
+  and run `--check-network`. The default
+  `LINKSENSE_IMAGE_MIRROR_REPOSITORY=auto` mode checks the exact digest in the
+  company Shenzhen ACR repository and its original GHCR or Docker Hub registry
+  in parallel. The first uncached image for each original registry gets a
+  five-second manifest probe, then the source with the lower response time is
+  tried first. Normal Registry authentication responses (`401`) count as
+  reachable. The real Docker pull remains the final check, and a successful
+  source is reused for later images from the same original registry during that
+  installer run. Inside an Alibaba Cloud VPC, set
   `LINKSENSE_IMAGE_MIRROR_REPOSITORY=linksense-registry-vpc.cn-shenzhen.cr.aliyuncs.com/rainbow/linksense`.
   No third-party registry mirror is used by default. A manifest response is not
   proof that the image layers can be downloaded. Confirm actual Docker pull
   success.
 - If the company mirror and the origin both fail, verify the exact release digest
-  with an actual pull. Override the mirror repository with
-  `LINKSENSE_IMAGE_MIRROR_REPOSITORY`, or use an explicitly approved
+  with an actual pull. Set `LINKSENSE_IMAGE_MIRROR_REPOSITORY=off` to use only
+  the original registries, set it to a repository to use that mirror first, or
+  use an explicitly approved
   origin=mirror mapping through `LINKSENSE_IMAGE_MIRRORS` as shown in the
   [mirror configuration](deploy/release/HOST-ADAPTATION.md#registry-mirrors-for-release-images).
   Never substitute `latest`, change the manifest digest, disable TLS, or send
