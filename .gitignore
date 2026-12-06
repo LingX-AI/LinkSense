@@ -49,4 +49,3 @@ apps/docs/.public-docs/
 
 # Local Claude Code session config (launch.json etc.)
 .claude/
-

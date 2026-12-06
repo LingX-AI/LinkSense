@@ -248,4 +248,3 @@ export const internalConnectionRequestSchema = z.strictObject({
   turnId: z.uuid(),
   input: connectionInputSchema,
 });
-
