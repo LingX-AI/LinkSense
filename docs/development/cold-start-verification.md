@@ -84,5 +84,5 @@ BASH
 - **开发启动：** 新配置的 `pnpm dev` 默认使用 Core 和持久化本地文件存储，不依赖外部 MinIO、Elasticsearch 或 Docling；保留 Docker Worker 隔离。已有 `.env` 不覆写，已有 MinIO 配置继续使用原后端；Full 和生产等价流程保留外部 MinIO。开发预检区分配置与存储故障，API 启动失败仅提示无效配置字段名，不输出值。
 - **宿主依赖：** 干净检出使用同一份已预热 store，`pnpm --filter link-sense install --frozen-lockfile --ignore-scripts` 链接 132 个包，全工作区安装链接 2223 个。这个结果验证缩小了宿主安装范围，不代表空缓存下载耗时。Linux 空缓存对照仅完成 Node 校验，未得到 pnpm 耗时。
 - **构建缓存：** 可选导入 `LINKSENSE_DEV_BUILD_CACHE_REF`，仅用于 API、Runner 和 Web 的开发镜像构建，仍以当前检出为准。Compose 静态验证通过；缓存未发布，未测真实命中率。
-- **发布镜像：** 开发服务器上使用隔离的 Docker/containerd 存储测 `v0.3.14` Core，GHCR 直连，Docker Hub 直连失败后使用临时代理。1、2、3 路并发各测一次，均在 330 秒上限超时。测试资源已清理，没有更改共享 Docker 或现有服务。结果不足以判断并发收益，所以未改变正式安装器的拉取并发。Pi 的 AIO 原型仍依赖兼容 S3 的 Silo，只把三项基础服务放进一个容器，且未通过完整安装；没有纳入正式方案。
+- **发布镜像：** 开发服务器上使用隔离的 Docker/containerd 存储测 `v0.3.14` Core，GHCR 直连，Docker Hub 直连失败后使用临时代理。1、2、3 路并发各测一次，均在 330 秒上限超时。测试资源已清理，没有更改共享 Docker 或现有服务。结果不足以判断并发收益，所以未改变正式安装器的拉取并发。
 - **回归和阻塞：** `pnpm test:deployment` 866/866，API 4972/4972，API 类型检查、lint 和构建通过。`node scripts/baseline-adoption.mjs --check` 仍因既有基线与 pnpm 12 配方不匹配而失败。按[镜像基线维护流程](../../deploy/baselines/README.md)采纳匹配的双架构基线后，再验收从 clone 到首次热更新。安装到初始化页和首次真实工具任务也没有五分钟端到端证据。国内镜像需要单独满足[接入条件](../research/linksense-domestic-release-mirror-2026-12-04.md)，未作为本轮已完成的优化。
