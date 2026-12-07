@@ -255,7 +255,9 @@ lists keep the manifest URL first), or `off` to disable fallback. A mirror
 must serve the original file path after its optional prefix, over HTTPS.
 On the linksense.org host, the company mirror is refreshed daily and on demand
 with `/www/wwwroot/linksense-static/sync-tokenizer.sh`; a revision that is not
-mirrored yet falls back to the sources above.
+mirrored yet falls back to the sources above. See
+[linksense.org download mirrors](../../docs/development/linksense-org-mirrors.md)
+for the server-side proxy and mirror maintenance.
 
 ```sh
 # Linux: supply the setting through the same elevation used for the installer
@@ -315,7 +317,8 @@ tools for `linksense doctor --network`.
 
 Network diagnostics report each channel independently and exit nonzero if any
 check fails. They GET the actual release manifest; the default GitHub release
-source also checks the bootstrap, first on linksense.org and then on GitHub raw.
+source also checks the bootstrap, first on linksense.org and then on GitHub raw
+(see [linksense.org download mirrors](../../docs/development/linksense-org-mirrors.md)).
 Custom sources with bundled diagnostics do not require GitHub connectivity; the
 fallback for older release installers needs the linksense.org mirror or
 raw.githubusercontent.com to download the shared diagnostic helper. Before

@@ -62,7 +62,7 @@ identical. The actual Docker pull verifies layer availability. If the mirror
 pull fails, the installer tries the original registry; if both fail, fix the
 registry route or Engine proxy before installing.
 
-Mirroring PostgreSQL, Redis, Silo, BusyBox, Elasticsearch, and Docling into a public or company-wide registry is redistribution. Confirm the upstream licenses, notices, and source-offer obligations before making the repository public. The Full tokenizer files are not container images and are not mirrored by this job; they are served from the `linksense.org/hf` static mirror, refreshed daily and on demand with `sync-tokenizer.sh` on that host. `LINKSENSE_HUGGINGFACE_MIRRORS` still overrides the download sources.
+Mirroring PostgreSQL, Redis, Silo, BusyBox, Elasticsearch, and Docling into a public or company-wide registry is redistribution. Confirm the upstream licenses, notices, and source-offer obligations before making the repository public. The Full tokenizer files are not container images and are not mirrored by this job; they are served from the `linksense.org/hf` static mirror, refreshed daily and on demand with `sync-tokenizer.sh` on that host (see [linksense.org download mirrors](linksense-org-mirrors.md)). `LINKSENSE_HUGGINGFACE_MIRRORS` still overrides the download sources.
 
 ## Verification
 
