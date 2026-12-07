@@ -155,6 +155,11 @@ export const errors = {
       "La transcription vocale a échoué. Réessayez ou saisissez le texte manuellement.",
     voiceTranscriptionRateLimited:
       "La saisie vocale est limitée à 20 utilisations par minute. Réessayez dans un instant.",
+    dropReadFailed:
+      "Impossible de lire le dossier déposé. Réessayez ou importez-le depuis le menu d’ajout.",
+    dropEmpty: "Le dossier déposé ne contient aucun fichier importable.",
+    dropBusy:
+      "Une autre tâche est en cours. Redéposez les fichiers dans un instant.",
   },
   mcp: {
     inUse: "Retirez ce serveur des applications concernées et mettez à jour les versions qui l’utilisent encore, puis réessayez de le supprimer.",

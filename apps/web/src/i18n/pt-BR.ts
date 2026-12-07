@@ -6090,6 +6090,12 @@ export const ptBR = {
         "A transcrição de voz falhou. Tente novamente ou digite o texto manualmente.",
       voiceTranscriptionRateLimited:
         "A entrada por voz pode ser usada até 20 vezes por minuto. Tente novamente em breve.",
+      dropReadFailed:
+        "Não foi possível ler a pasta arrastada. Tente novamente ou envie pelo menu de adição.",
+      dropEmpty:
+        "A pasta arrastada não contém arquivos que possam ser enviados.",
+      dropBusy:
+        "Outra tarefa está em andamento. Arraste os arquivos novamente em breve.",
     },
     mcp: {
       inUse: "Remova o servidor dos aplicativos afetados e atualize as versões que ainda o utilizam. Depois, tente excluí-lo novamente.",
