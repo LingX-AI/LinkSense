@@ -41,10 +41,8 @@ func testServerProfile(origin string) ServerProfile {
 
 func descriptorServer(t *testing.T, minimum string) *httptest.Server {
 	t.Helper()
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
-		if request.URL.Path != desktopInstancePath {
-			t.Fatalf("descriptor path = %q", request.URL.Path)
-		}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/v1/system/desktop-instance", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(desktopInstanceDescriptor{
 			InstanceID:            strings.Repeat("a", 64),
@@ -52,7 +50,12 @@ func descriptorServer(t *testing.T, minimum string) *httptest.Server {
 			DesktopLoginPath:      defaultDesktopLoginPath,
 			MinimumDesktopVersion: minimum,
 		})
-	}))
+	})
+	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		_, _ = w.Write([]byte("<!doctype html><title>LinkSense</title>"))
+	})
+	server := httptest.NewServer(mux)
 	t.Cleanup(server.Close)
 	return server
 }

@@ -19,7 +19,7 @@ describe("desktop local contracts", () => {
       minimum_desktop_version: DESKTOP_MINIMUM_VERSION,
     }
     expect(DESKTOP_INSTANCE_DESCRIPTOR_PATH).toBe(
-      "/.well-known/linksense-desktop",
+      "/api/v1/system/desktop-instance",
     )
     expect(desktopInstanceDescriptorSchema.parse(descriptor)).toEqual(
       descriptor,

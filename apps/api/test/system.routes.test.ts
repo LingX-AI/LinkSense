@@ -29,9 +29,10 @@ describe("system routes", () => {
     try {
       const response = await app.inject({
         method: "GET",
-        url: "/.well-known/linksense-desktop",
+        url: "/api/v1/system/desktop-instance",
       })
       expect(response.statusCode).toBe(200)
+      expect(response.headers["content-type"]).toMatch(/^application\/json\b/u)
       expect(response.headers["cache-control"]).toBe("no-store")
       expect(response.json()).toEqual({
         instance_id: "a".repeat(64),

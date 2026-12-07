@@ -19,7 +19,7 @@ let ownsStack = false
 const blockers = []
 
 async function web(origin) {
-  return fetch(origin, { headers: { connection: "close" }, signal: AbortSignal.timeout(2000) })
+  return fetch(origin, { headers: { connection: "close" }, redirect: "manual", signal: AbortSignal.timeout(2000) })
 }
 async function requireWeb(origin, content) {
   for (let attempt = 0; attempt < 60; attempt++) {
@@ -57,6 +57,16 @@ try {
     await mkdir(fixture, { recursive: true })
     await writeFile(path.join(fixture, "index.html"), `${sitePath}\n`)
   }
+  const desktopInstancePath = "/api/v1/system/desktop-instance"
+  const desktopInstanceFixture = path.join(directory, "api", desktopInstancePath)
+  const desktopInstance = JSON.stringify({
+    instance_id: "a".repeat(64),
+    display_name: "Acme LinkSense",
+    desktop_login_path: "/desktop/authorize",
+    minimum_desktop_version: "0.1.0",
+  })
+  await mkdir(path.dirname(desktopInstanceFixture), { recursive: true })
+  await writeFile(desktopInstanceFixture, desktopInstance)
   await writeFile(path.join(directory, "compose.yml"), `services:
   web:
     image: ${images.BUSYBOX}
@@ -96,6 +106,7 @@ networks:
   ownsStack = true
   compose(["up", "-d"])
   await requireWeb(origin, "initial-web")
+  await requireWeb(`${origin}${desktopInstancePath}`, desktopInstance)
   const previous = JSON.parse(docker(["inspect", compose(["ps", "--quiet", "web"])]))[0]
   const [network, endpoint] = Object.entries(previous.NetworkSettings.Networks)[0]
   docker(["rm", "--force", previous.Id])
@@ -130,6 +141,7 @@ networks:
   compose(["up", "-d", "production-gateway"])
   const productionOrigin = `http://${compose(["port", "production-gateway", "80"])}`
   await requireWeb(`${productionOrigin}/health/live`, '{"status":"available"}')
+  await requireWeb(`${productionOrigin}${desktopInstancePath}`, desktopInstance)
   for (const sitePath of sitePaths) {
     await requireWeb(`${productionOrigin}${sitePath}/index.html`, sitePath)
   }

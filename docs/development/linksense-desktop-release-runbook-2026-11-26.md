@@ -38,7 +38,7 @@ LINKSENSE_DESKTOP_MACOS_SIGNING_IDENTITY='Developer ID Application: Organization
 
 用 WorkBuddy 验收时，在 Web 管理端的「模型服务 → 模型渠道」添加 `openai_compatible` 渠道。Base URL 使用服务端可访问的 `/v1` 基础地址，协议选择「Chat Completions 转换」。在渠道中启用对话模型 `workbuddy/deepseek-v4.1-flash`，在桌面设置点击「刷新模型列表」，再到本机任务选择该模型。密钥通过管理端配置。
 
-1. **服务器、登录和本机 Codex**。通用包首次启动输入 origin，验证 `/.well-known/linksense-desktop`，确认完整域名和实例名称后保存。HTTP 必须二次确认，跨 origin 重定向必须失败。`linksense-desktop://connect?origin=...` 只能预填并进入确认页。随后由系统浏览器完成 `linksense-desktop://auth/callback` 回调。完整退出和重启桌面端后，检查 macOS Keychain 中的 MyGo Secrets 能恢复账号，user-data 下没有明文 secret 文件。退出登录后再次启动，确认桌面不再恢复会话。覆盖 Codex 缺失、版本低于 `0.174.0`、选择可执行文件以及兼容 CLI 握手后可用四种状态。
+1. **服务器、登录和本机 Codex**。通用包首次启动输入 origin，通过现有同源 API 网关验证 `/api/v1/system/desktop-instance`，确认完整域名和实例名称后保存。HTTP 必须二次确认，跨 origin 重定向必须失败。`linksense-desktop://connect?origin=...` 只能预填并进入确认页。随后由系统浏览器完成 `linksense-desktop://auth/callback` 回调。完整退出和重启桌面端后，检查 macOS Keychain 中的 MyGo Secrets 能恢复账号，user-data 下没有明文 secret 文件。退出登录后再次启动，确认桌面不再恢复会话。覆盖 Codex 缺失、版本低于 `0.174.0`、选择可执行文件以及兼容 CLI 握手后可用四种状态。
 2. **本机任务与模型**。在 Web 管理端配置模型，在桌面设置刷新后确认出现在本机任务的模型列表。选目录，执行一次流式回复和带审批的实际文件操作，检查本机产物预览，并重启后续聊。停用当前模型后保留草稿并显式重选。在测试库核对新增推理用量的 `conversation_id` 和 `turn_id` 为空。Privacy Masking 或敏感数据保护开启时，检查模型请求被拒绝。
 3. **会话和实例隔离**。确认 Web 的列表、搜索和直链无法读取这台 Mac 的任务，Desktop 也不显示旧云端会话入口。断开服务器连接后，有效离线授权期内可查看本机历史和文件，恢复网络后再执行任务。退出登录后更换服务器，确认旧 runtime 已停止，新的 `CODEX_HOME`、凭据和本机会话无法读取前一实例的数据。
 4. **交互**。核对浅色、深色、系统全屏，以及 720×540、900×600、1200×800 的侧栏展开和收起。顶栏不显示 Logo 或字标，原生窗口按钮、搜索与侧栏切换不重叠。新任务的文件夹、模型和发送按钮无需滚动即可命中。运行中任务覆盖审批、Computer Use、长标题、长文件名、focused 与 docked 产物预览，左右底边误差不超过 1px。用键盘打开和关闭预览，确认焦点回到原文件操作。配置了签名更新源时，再检查渠道切换、更新验证、安装失败后的整包下载和本机回合运行期间的安装拦截。

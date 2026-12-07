@@ -21,7 +21,7 @@ import (
 const (
 	serverProfileVersion       = 1
 	serverProfileFile          = "server-profile.json"
-	desktopInstancePath        = "/.well-known/linksense-desktop"
+	desktopInstancePath        = "/api/v1/system/desktop-instance"
 	defaultDesktopLoginPath    = "/desktop/authorize"
 	minimumDesktopVersion      = "0.1.0"
 	maxInstanceDescriptorBytes = 64 << 10

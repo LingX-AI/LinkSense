@@ -4,7 +4,7 @@ import { applicationReleaseVersionSchema } from "./application-version.js"
 import { modelIdentifierSchema } from "./model-provider.js"
 
 export const DESKTOP_INSTANCE_DESCRIPTOR_PATH =
-  "/.well-known/linksense-desktop"
+  "/api/v1/system/desktop-instance"
 export const DESKTOP_MINIMUM_VERSION = "0.1.0"
 export const DESKTOP_LOCAL_MODEL_PATH = "/api/v1/desktop/local-model"
 

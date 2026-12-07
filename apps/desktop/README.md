@@ -45,10 +45,11 @@ HTTP or HTTPS origin. Credentials, paths, query parameters, fragments, control
 characters, and opaque URLs are rejected. HTTP remains available for explicit
 trusted intranet deployments and requires a second confirmation.
 
-The client validates the origin with the public instance descriptor below.
+The client validates the origin with the public instance descriptor through the
+same-origin API gateway.
 
 ```http
-GET /.well-known/linksense-desktop
+GET /api/v1/system/desktop-instance
 Accept: application/json
 ```
 
