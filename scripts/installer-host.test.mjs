@@ -68,6 +68,103 @@ for (const [value, status] of [["", 0], ["--max-old-space-size=1024", 0], ["bad 
   })
 }
 
+for (const [selected, expected] of [["", "codex"], ["pi", "pi"], ["dsh", "dsh"]]) {
+  test(`harness-aware releases persist the installation choice ${expected}`, t => {
+    const dir = directory(t)
+    const writer = fn("write_runtime_env")
+    const fixture = Object.fromEntries([...writer.matchAll(/\$([A-Z][A-Z_0-9]*)\b/gu)].map(match => [match[1], "fixture"]))
+    const result = run(`${fn("validate_ai_harness_release")}
+${writer}
+validate_ai_harness_release
+write_runtime_env`, {
+      ...fixture,
+      INSTALL_DIR: dir,
+      EDITION: "core",
+      RESOURCE_AI_HARNESS_FORMAT: "1",
+      RESOURCE_HOST_ADAPTATION_FORMAT: "1",
+      LINKSENSE_INSTALLED_AI_HARNESS: selected,
+    })
+    assert.equal(result.status, 0, result.stderr)
+    assert.match(readFileSync(path.join(dir, ".env"), "utf8"), new RegExp(`^LINKSENSE_INSTALLED_AI_HARNESS=${expected}$`, "mu"))
+  })
+}
+
+test("a release without harness support rejects an alternative instead of silently installing Codex", () => {
+  const result = run(`${fn("validate_ai_harness_release")}\nvalidate_ai_harness_release`, {
+    RESOURCE_AI_HARNESS_FORMAT: "0", RESOURCE_HOST_ADAPTATION_FORMAT: "1",
+    LINKSENSE_INSTALLED_AI_HARNESS: "dsh",
+  })
+  assert.equal(result.status, 1, result.stderr)
+  assert.match(result.stderr, /RESOURCE_AI_HARNESS_FORMAT/u)
+})
+
+test("an unsupported persisted AI harness fails before runtime activation", t => {
+  const dir = directory(t)
+  const result = run(`${fn("load_runtime_env")}
+fail() { echo "$*" >&2; exit 1; }
+verify_private_file() { :; }
+load_strict_env() { LINKSENSE_INSTALLED_AI_HARNESS=claude; }
+load_runtime_env`, { INSTALL_DIR: dir })
+  assert.equal(result.status, 1, result.stderr)
+  assert.match(result.stderr, /LINKSENSE_AI_HARNESS \(codex\|pi\|dsh\)/u)
+})
+
+for (const [state, nextStep] of [["install-state.env", "health"], ["install.pending", "resume"]]) {
+  for (const [saved, requested, expected] of [
+    ["pi", "dsh", null], ["pi", "", "pi"], ["pi", "pi", "pi"],
+    ["", "", "codex"], ["", "codex", "codex"], ["", "pi", null],
+  ]) {
+    test(`${state} with ${saved || "legacy Codex"} ${expected ? "accepts" : "rejects"} ${requested || "no"} runtime override`, t => {
+      const dir = directory(t)
+      const envFile = path.join(dir, ".env")
+      const trace = path.join(dir, "trace")
+      const secrets = ["POSTGRES_PASSWORD", "REDIS_PASSWORD", "LINKSENSE_JWT_SECRET", "LINKSENSE_INITIALIZATION_TOKEN",
+        "LINKSENSE_LOGIN_RATE_LIMIT_HMAC_SECRET", "LINKSENSE_PASSWORD_RESET_RATE_LIMIT_HMAC_SECRET",
+        "LINKSENSE_CREDENTIAL_MASTER_KEY", "LINKSENSE_RUNNER_SHARED_SECRET", "MINIO_ROOT_PASSWORD", "MINIO_SECRET_KEY"]
+      const envContents = [
+        "LINKSENSE_EDITION=core", "LINKSENSE_VERSION=v1.2.3",
+        "LINKSENSE_PLATFORM=linux-amd64", "LINKSENSE_DOCKER_SOCKET_SOURCE=/var/run/docker.sock",
+        "LINKSENSE_DOCKER_SOCKET_PATH=/var/run/docker.sock", "LINKSENSE_PUBLIC_BASE_URL=http://localhost",
+        "LINKSENSE_PUBLIC_SCHEME=http", "LINKSENSE_CPU_QUOTA_MODE=strict",
+        ...(saved ? [`LINKSENSE_INSTALLED_AI_HARNESS=${saved}`] : []),
+        ...secrets.map(key => `${key}=fixture`), "",
+      ].join("\n")
+      writeFileSync(envFile, envContents, { mode: 0o600 })
+      writeFileSync(path.join(dir, state), [
+        "STATE_FORMAT=2", "STATE_EDITION=core", "STATE_PLATFORM=linux-amd64",
+        "STATE_RELEASE_VERSION=v1.2.3", "STATE_MANIFEST_SHA256=fixture", `STATE_INSTALL_DIR=${dir}`,
+        "STATE_INSTALLED_AT=fixture", "STATE_STARTED_AT=fixture", "",
+      ].join("\n"), { mode: 0o600 })
+      const result = run(`
+${installer.slice(installer.indexOf("\nEDITION="), installer.indexOf("\nHOST_OS="))}
+${["install_action", "load_runtime_env", "load_strict_env", "require_loaded_keys", "verify_private_file",
+    "file_owner_uid", "file_mode", "validate_http_origin", "validate_resource_budget", "log", "fail"].map(fn).join("\n")}
+INSTALL_OWNER_UID=$(id -u)
+PROGRAM=installer
+HOST_OS=Linux
+docker_platform=linux-amd64
+docker_endpoint=unix:///var/run/docker.sock
+log_stage() { :; }
+curl() { printf 'health:%s\\n' "$LINKSENSE_INSTALLED_AI_HARNESS" > "$TRACE"; }
+docker() { printf '17179869184\\n'; }
+fetch_release_resources() { printf 'resume:%s\\n' "$LINKSENSE_INSTALLED_AI_HARNESS" > "$TRACE"; exit 0; }
+install_action`, {
+        INSTALL_DIR: dir, TRACE: trace, LINKSENSE_INSTALL_EDITION: "core", LINKSENSE_INSTALL_ACTION: "install",
+        LINKSENSE_AI_HARNESS: requested, LINKSENSE_PLATFORM: "linux-amd64", RELEASE_VERSION: "v1.2.3",
+        MANIFEST_SHA256: "fixture", HOST_CPU_QUOTA_MODE: "strict",
+      })
+      assert.equal(result.status, expected ? 0 : 1, `${result.stdout}\n${result.stderr}`)
+      assert.equal(readFileSync(envFile, "utf8"), envContents)
+      if (expected) {
+        assert.equal(readFileSync(trace, "utf8"), `${nextStep}:${expected}\n`)
+      } else {
+        assert.equal(existsSync(trace), false)
+        assert.match(result.stderr, new RegExp(`\\[LS_HOST_ai_harness_conflict\\].*LINKSENSE_AI_HARNESS=${saved || "codex"}`, "u"))
+      }
+    })
+  }
+}
+
 test("empty optional Node settings do not permit an empty runtime JWT secret", t => {
   const dir = directory(t)
   const writer = fn("write_runtime_env")
@@ -859,9 +956,9 @@ test("configuration regeneration preserves custom credentials, concurrency, limi
   const dir = directory(t)
   const writer = fn("write_runtime_env")
   const fixture = Object.fromEntries([...writer.matchAll(/\$([A-Z][A-Z_0-9]*)\b/gu)].map(match => [match[1], "fixture"]))
-  const previous = "LINKSENSE_VERSION=v0.3.6\nLINKSENSE_API_IMAGE=old-image\nLINKSENSE_MAX_CONCURRENT_CONVERSATIONS=7\nLINKSENSE_WORKER_MEMORY_MB=6144\nLINKSENSE_API_MEMORY_MB=3072\nLINKSENSE_API_NODE_OPTIONS=--max-old-space-size=2048\nPOSTGRES_USER=custom-user\nDATABASE_URL=custom-url\nLINKSENSE_CREDENTIAL_KEY_ID=custom-key\nLINKSENSE_USER_DATA_VOLUME=custom-volume\nLINKSENSE_KB_EMBEDDING_CONCURRENCY=3\nLINKSENSE_CPU_QUOTA_MODE=strict\n"
+  const previous = "LINKSENSE_VERSION=v0.3.6\nLINKSENSE_API_IMAGE=old-image\nLINKSENSE_INSTALLED_AI_HARNESS=pi\nLINKSENSE_MAX_CONCURRENT_CONVERSATIONS=7\nLINKSENSE_WORKER_MEMORY_MB=6144\nLINKSENSE_API_MEMORY_MB=3072\nLINKSENSE_API_NODE_OPTIONS=--max-old-space-size=2048\nPOSTGRES_USER=custom-user\nDATABASE_URL=custom-url\nLINKSENSE_CREDENTIAL_KEY_ID=custom-key\nLINKSENSE_USER_DATA_VOLUME=custom-volume\nLINKSENSE_KB_EMBEDDING_CONCURRENCY=3\nLINKSENSE_CPU_QUOTA_MODE=strict\n"
   writeFileSync(path.join(dir, ".env"), previous)
-  const result = run(`${writer}\nwrite_runtime_env`, { ...fixture, RESOURCE_HOST_ADAPTATION_FORMAT: "1", INSTALL_DIR: dir, EDITION: "full", RELEASE_VERSION: "v0.3.7", IMAGE_LINKSENSE_API: "new-image", LINKSENSE_CPU_QUOTA_MODE: "compatible" })
+  const result = run(`${writer}\nwrite_runtime_env`, { ...fixture, RESOURCE_AI_HARNESS_FORMAT: "1", RESOURCE_HOST_ADAPTATION_FORMAT: "1", INSTALL_DIR: dir, EDITION: "full", RELEASE_VERSION: "v0.3.7", IMAGE_LINKSENSE_API: "new-image", LINKSENSE_CPU_QUOTA_MODE: "compatible" })
   assert.equal(result.status, 0, result.stderr)
   const current = Object.fromEntries(readFileSync(path.join(dir, ".env"), "utf8").trim().split("\n").map(line => [line.slice(0, line.indexOf("=")), line.slice(line.indexOf("=") + 1)]))
   for (const line of previous.trim().split("\n")) {
@@ -926,6 +1023,10 @@ echo "$POSTGRES_PASSWORD/$LINKSENSE_MAX_CONCURRENT_CONVERSATIONS/$LINKSENSE_USER
     })
     assert.equal(result.status, 0, result.stderr)
     assert.equal(result.stdout, "kept-credential/7/custom-volume\n")
+    assert.doesNotMatch(
+      readFileSync(path.join(dir, ".env"), "utf8"),
+      /^LINKSENSE_(?:INSTALLED_)?AI_HARNESS=/mu,
+    )
   })
 }
 

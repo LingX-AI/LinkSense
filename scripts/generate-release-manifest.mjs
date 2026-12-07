@@ -65,6 +65,7 @@ const tokenizerLock = JSON.parse(
 const lines = [
   "MANIFEST_FORMAT=2",
   "RESOURCE_HOST_ADAPTATION_FORMAT=1",
+  "RESOURCE_AI_HARNESS_FORMAT=1",
   "RESOURCE_FULL_FRESH_MIN_MEMORY_GIB=10",
   `RELEASE_VERSION=${releaseVersion}`,
   "RELEASE_EDITION_SUPPORT=core-full",

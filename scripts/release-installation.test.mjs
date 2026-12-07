@@ -1017,6 +1017,27 @@ test("Core and Full compose models expose only the gateway on the configured por
   assert.match(full, /internal: true/u)
 })
 
+test("release Compose uses the saved Harness instead of the caller's install option", async (t) => {
+  const directory = await mkdtemp(path.join(tmpdir(), "linksense-compose-harness-"))
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  const envFile = path.join(directory, ".env")
+  for (const edition of ["core", "full"]) {
+    for (const [saved, override, expected] of [
+      [null, "pi", "codex"], ["pi", "dsh", "pi"], ["dsh", "codex", "dsh"],
+    ]) {
+      await writeFile(envFile, saved ? `LINKSENSE_INSTALLED_AI_HARNESS=${saved}\n` : "", { mode: 0o600 })
+      const env = { ...composeEnvironment(edition), LINKSENSE_AI_HARNESS: override }
+      delete env.LINKSENSE_INSTALLED_AI_HARNESS
+      const args = composeArguments(edition, ["config", "--format", "json"])
+      args.splice(1, 0, "--env-file", envFile)
+      const { services } = JSON.parse(execFileSync("docker", args, { encoding: "utf8", env }))
+      for (const service of ["api", "runner"]) {
+        assert.equal(services[service].environment.LINKSENSE_AI_HARNESS, expected, `${edition} ${service}`)
+      }
+    }
+  }
+})
+
 test("Core and Full releases disable the managed browser in both API and Runner", () => {
   for (const edition of ["core", "full"]) {
     const { services } = JSON.parse(
@@ -1447,6 +1468,7 @@ test("the release manifest generator records immutable images and artifact hashe
     assert.match(manifest, /^FULL_MIN_MEMORY_GIB=10$/mu)
     assert.match(manifest, /^RESOURCE_FULL_FRESH_MIN_MEMORY_GIB=10$/mu)
     assert.match(manifest, /^RESOURCE_HOST_ADAPTATION_FORMAT=1$/mu)
+    assert.match(manifest, /^RESOURCE_AI_HARNESS_FORMAT=1$/mu)
     assert.match(manifest, /RELEASE_VERSION=v0\.1\.0/u)
     assert.doesNotMatch(manifest, /^(?:CORE|FULL)_MIN_DISK_GIB=/mu)
     assert.doesNotMatch(manifest, /^(?:CORE|FULL)_MIN_FREE_INODES=/mu)
@@ -1498,7 +1520,7 @@ test("the release manifest generator records immutable images and artifact hashe
       ),
     )
     const installer = await readFile(path.join(releaseDirectory, "linksense-installer.sh"), "utf8")
-    const functions = ["fail", "sha256_file", "verify_file", "load_strict_env", "require_loaded_keys", "fetch_manifest", "tokenizer_value"].map(name => {
+    const functions = ["fail", "sha256_file", "verify_file", "load_strict_env", "require_loaded_keys", "fetch_manifest", "validate_ai_harness_release", "tokenizer_value"].map(name => {
       const match = installer.match(new RegExp(`^${name}\\(\\) \\{\\n[\\s\\S]*?^\\}`, "mu"))
       assert.ok(match)
       return match[0]
@@ -1507,7 +1529,7 @@ test("the release manifest generator records immutable images and artifact hashe
     await mkdir(manifestCheck)
     for (const [required, available, accepted, existing = false, freshMetadata = false, pending = false] of [["10", 10, true], ["10", 9, false], ["16", 16, true], ["16", 10, false], ["9", 16, false], ["", 16, false], ["010", 16, false], ["10", 9, false, false, true], ["10", 10, true, false, true], ["10", 10, true, true, true], ["10", 9, false, false, true, true], ["10", 10, true, false, true, true]]) {
       await rm(path.join(manifestCheck, "install"), { recursive: true, force: true })
-      const metadata = freshMetadata ? manifest : manifest.replace(/^RESOURCE_(?:HOST_ADAPTATION_FORMAT|FULL_FRESH_MIN_MEMORY_GIB)=.*\n/gmu, "")
+      const metadata = freshMetadata ? manifest : manifest.replace(/^RESOURCE_(?:HOST_ADAPTATION_FORMAT|FULL_FRESH_MIN_MEMORY_GIB|AI_HARNESS_FORMAT)=.*\n/gmu, "")
       const fixture = metadata.replace(/^FULL_MIN_MEMORY_GIB=.*$/mu, `FULL_MIN_MEMORY_GIB=${required}`)
       await writeFile(output, fixture)
       await writeFile(`${output}.sha256`, `${createHash("sha256").update(fixture).digest("hex")}  release-manifest.env\n`)
@@ -1742,6 +1764,7 @@ test("dependency auditing is not duplicated across CI and branch security runs",
     "pnpm audit --registry=https://registry.npmjs.org --prod --audit-level high"
 
   assert.match(ciWorkflow, new RegExp(auditCommand.replaceAll(".", "\\."), "u"))
+  assert.match(ciWorkflow, /run: sh scripts\/audit-dsh-dependencies\.sh/u)
   assert.match(
     securityWorkflow,
     /production-audit:\n(?:\s+#.*\n)*\s+if: github\.event_name == 'schedule'/u,
@@ -1750,6 +1773,44 @@ test("dependency auditing is not duplicated across CI and branch security runs",
     securityWorkflow,
     new RegExp(auditCommand.replaceAll(".", "\\."), "u"),
   )
+  assert.match(securityWorkflow, /run: sh scripts\/audit-dsh-dependencies\.sh/u)
+})
+
+test("the DSH production audit checks the Worker lockfile and propagates a failing audit", async (t) => {
+  const directory = await mkdtemp(path.join(tmpdir(), "linksense-dsh-audit-"))
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  const bridge = path.join(root, "packages/ai-adapter/src/dsh-bridge")
+  await writeFile(path.join(directory, "pnpm"), `#!/bin/sh
+set -eu
+test "$1" = --dir
+audit_dir=$2
+shift 2
+test "$*" = 'audit --registry=https://registry.npmjs.org --prod --audit-level high'
+cmp "$LINKSENSE_TEST_DSH_BRIDGE/package.json" "$audit_dir/package.json"
+cmp "$LINKSENSE_TEST_DSH_BRIDGE/pnpm-lockfile.yaml" "$audit_dir/pnpm-lock.yaml"
+cmp "$LINKSENSE_TEST_DSH_BRIDGE/pnpm-workspace.yaml" "$audit_dir/pnpm-workspace.yaml"
+test ! -d "$audit_dir/node_modules"
+printf '%s\\n' "$audit_dir"
+exit "$LINKSENSE_TEST_AUDIT_EXIT"
+`, { mode: 0o700 })
+
+  for (const expectedExit of [0, 1]) {
+    const result = spawnSync("sh", [path.join(root, "scripts/audit-dsh-dependencies.sh")], {
+      cwd: directory,
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        PATH: `${directory}${path.delimiter}${process.env.PATH}`,
+        TMPDIR: directory,
+        LINKSENSE_TEST_DSH_BRIDGE: bridge,
+        LINKSENSE_TEST_AUDIT_EXIT: String(expectedExit),
+      },
+    })
+    assert.equal(result.status, expectedExit, result.stderr)
+    const auditDirectory = result.stdout.trim()
+    assert.equal(path.dirname(auditDirectory), directory)
+    await assert.rejects(access(auditDirectory), { code: "ENOENT" })
+  }
 })
 
 function composeEnvironment(edition) {

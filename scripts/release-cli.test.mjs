@@ -257,6 +257,26 @@ describe("release management CLI", { concurrency: 4 }, () => {
     },
   )
 
+  for (const [saved, override, expected] of [["pi", "dsh", "pi"], [null, "pi", "codex"]]) {
+    cliTest(`start keeps ${saved ?? "legacy Codex"} when the shell selects ${override}`, async () => {
+      const fixture = await createFixture()
+      try {
+        const runtimeFile = path.join(fixture.installDir, ".env")
+        if (saved) await appendFile(runtimeFile, `LINKSENSE_INSTALLED_AI_HARNESS=${saved}\n`)
+        const before = await readFile(runtimeFile)
+        const harnessLog = path.join(fixture.directory, "started-harness")
+        const result = await runCli(fixture, ["start"], {
+          environment: { LINKSENSE_INSTALLED_AI_HARNESS: override, MOCK_COMPOSE_HARNESS_LOG: harnessLog },
+        })
+        assert.equal(result.status, 0, result.stderr)
+        assert.equal(await readFile(harnessLog, "utf8"), `${expected}\n`)
+        assert.deepEqual(await readFile(runtimeFile), before)
+      } finally {
+        await fixture.cleanup()
+      }
+    })
+  }
+
   cliTest("doctor accepts the volumes created by the installer and preserves an existing installation", async () => {
     const installer = await readFile(
       path.join(root, "deploy/release/linksense-installer.sh"),
@@ -891,6 +911,15 @@ case "$1:$2" in
     ;;
 esac
 case "$*" in
+  *"up -d --remove-orphans"*)
+    if [ -n "\${MOCK_COMPOSE_HARNESS_LOG:-}" ]; then
+      while [ "$#" -gt 1 ] && [ "$1" != --env-file ]; do shift; done
+      [ "$1" = --env-file ] || exit 64
+      saved_harness=$(awk -F= '$1 == "LINKSENSE_INSTALLED_AI_HARNESS" { print $2; exit }' "$2")
+      effective_harness=\${LINKSENSE_INSTALLED_AI_HARNESS-$saved_harness}
+      printf '%s\\n' "\${effective_harness:-codex}" > "$MOCK_COMPOSE_HARNESS_LOG"
+    fi
+    ;;
   *"config --services"*) printf '%s\\n' api web runner gateway postgres redis minio ;;
   *"ps -q gateway"*) printf 'gateway-id\\n' ;;
   *"ps -q api"*) printf 'api-id\\n' ;;

@@ -121,6 +121,7 @@ test("release entry scripts are self-contained and pinned to one mode and versio
       const source = await readFile(output, "utf8")
       assert.match(source, new RegExp(`^ACTION=${action}$`, "mu"))
       assert.match(source, new RegExp(`^EDITION=${edition}$`, "mu"))
+      assert.match(source, /^# RESOURCE_AI_HARNESS_FORMAT=1$/mu)
       const expectedSelector = selector ?? "v0.1.0"
       assert.match(
         source,
@@ -136,6 +137,53 @@ test("release entry scripts are self-contained and pinned to one mode and versio
     await rm(directory, { recursive: true, force: true })
   }
 })
+
+for (const edition of ["core", "full"]) {
+  test(`${edition} bootstrap refuses an older installer for an explicitly selected alternative harness`, async t => {
+    const directory = await mkdtemp(path.join(tmpdir(), "linksense-install-harness-"))
+    t.after(() => rm(directory, { recursive: true, force: true }))
+    const bin = path.join(directory, "bin")
+    const downloaded = path.join(directory, "downloaded.sh")
+    const executed = path.join(directory, "executed")
+    await mkdir(bin)
+    await writeExecutable(path.join(bin, "curl"), `#!/bin/sh
+while [ "$1" != -o ]; do shift; done
+cp "$MOCK_INSTALLER" "$2"
+`)
+    const entry = path.join(entryDirectory, `install-${edition}.sh`)
+    for (const [hasSelection, requested, expected, diagnostic = false] of [
+      [false, "", "codex"], [false, "codex", "codex"],
+      [false, "pi", null], [false, "dsh", null],
+      [true, "pi", "pi"], [true, "dsh", "dsh"],
+      [false, "dsh", "--check-network", true],
+    ]) {
+      const fixture = hasSelection
+        ? '# RESOURCE_AI_HARNESS_FORMAT=1\nprintf "%s\\n" "$LINKSENSE_AI_HARNESS" > "$MOCK_EXECUTED"\n'
+        : 'case "${1:-}" in\n  --check-network) printf "%s\\n" "$1" ;;\n  *) printf "%s\\n" codex ;;\nesac > "$MOCK_EXECUTED"\n'
+      await writeFile(downloaded, `#!/bin/sh\n${fixture}`)
+      const result = spawnSync("/bin/sh", [entry, ...(diagnostic ? ["--check-network"] : [])], {
+        encoding: "utf8", timeout: 5000,
+        env: {
+          PATH: `${bin}:/usr/bin:/bin`,
+          LINKSENSE_RELEASE_BASE_URL: "https://downloads.example/v0.1.0",
+          LINKSENSE_CLI_LANGUAGE: "en-US",
+          LINKSENSE_AI_HARNESS: requested,
+          MOCK_INSTALLER: downloaded,
+          MOCK_EXECUTED: executed,
+        },
+      })
+      if (expected === null) {
+        assert.equal(result.status, 64, result.stderr)
+        assert.match(result.stderr, /LINKSENSE_AI_HARNESS/u)
+        await assert.rejects(access(executed), { code: "ENOENT" })
+      } else {
+        assert.equal(result.status, 0, result.stderr)
+        assert.equal((await readFile(executed, "utf8")).trim(), expected)
+        await rm(executed)
+      }
+    }
+  })
+}
 
 
 test("bootstrap and bundled network diagnostics work before installation without creating state or starting containers", async () => {

@@ -154,6 +154,28 @@ whole user environment. If sudo policy refuses this, report the blocker and have
 the host administrator configure the elevated environment's proxy. Updated Linux
 management launchers use the same proxy allowlist for diagnostics and upgrades.
 
+### Choose the agent runtime at installation
+
+Codex is the default. To install a release that supports Pi or DeepSeek Harness
+(DSH), pass `LINKSENSE_AI_HARNESS=pi` or `LINKSENSE_AI_HARNESS=dsh` on the
+installation command. This works with either edition:
+
+```sh
+# Linux
+sudo env LINKSENSE_AI_HARNESS=pi sh "$setup_dir/install-core.sh"
+# macOS: run this instead, without sudo
+LINKSENSE_AI_HARNESS=pi sh "$setup_dir/install-core.sh"
+```
+
+Keep the proxy allowlist from the preceding command if needed. Pi and DSH
+currently support personal text tasks: streaming replies, follow-up messages
+and cancellation. Choose Codex for tasks that need files, tools, Skills, MCP,
+Plans, Goals, or Applications. DSH is a preview. This setting applies to the
+whole installation, not individual tasks; history remains readable but tasks
+cannot switch runtimes. When rerunning a completed or interrupted installation,
+omit the override or pass the same saved runtime. Choose the model and
+configure its credentials separately in the administration UI.
+
 The installer pulls pinned images, initializes the selected deployment, starts
 services, runs readiness checks, and prints the real address and initialization
 credential. Direct the user to that private output instead of copying the
@@ -195,8 +217,9 @@ This path is for development; production uses verified release images.
 The user creates the first administrator with the initialization credential and
 configures at least one model channel in the administration UI. Link to the
 [first task guide](apps/docs/docs/user-guide/getting-started/first-task.md).
-Provider validation should cover a short chat and a task with tools; only run
-provider-backed requests when authorized, as they can incur charges.
+Provider validation should cover a short chat and a follow-up; for Codex, also
+run a task with tools. Only run provider-backed requests when authorized, as
+they can incur charges.
 
 Return a concise report with:
 
