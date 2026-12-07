@@ -47,6 +47,11 @@ const request = {
 }
 const search = `?${new URLSearchParams(request)}`
 const replace = vi.fn()
+const credentialRestoreKeys = [
+  "keychainRestoreHint",
+  "credentialRestoreFailedTitle",
+  "credentialRestoreFailedDescription",
+] as const
 
 function LoginDestination() {
   const location = useLocation()
@@ -300,6 +305,15 @@ describe("desktop browser login UI", () => {
       expect(i18n.getResource(locale, "translation", "desktopLogin")).toEqual(
         desktopLoginMessages[locale]
       )
+      for (const key of credentialRestoreKeys) {
+        const copy = desktopLoginMessages[locale][key]
+        expect(copy).toBeTruthy()
+        expect(i18n.t(`desktopLogin.${key}`)).toBe(copy)
+        for (const other of supportedLocales) {
+          if (other !== locale)
+            expect(copy).not.toBe(desktopLoginMessages[other][key])
+        }
+      }
     }
   )
 
@@ -311,6 +325,11 @@ describe("desktop browser login UI", () => {
         name: desktopLoginMessages["zh-CN"].openBrowser,
       })
     ).toBeVisible()
+    for (const key of credentialRestoreKeys) {
+      expect(i18n.t(`desktopLogin.${key}`)).toBe(
+        desktopLoginMessages["zh-CN"][key]
+      )
+    }
   })
 })
 

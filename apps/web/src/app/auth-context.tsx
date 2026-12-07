@@ -7,7 +7,9 @@ import {
 } from "@tanstack/react-query"
 
 import {
+  ApiError,
   apiRequest,
+  DESKTOP_CREDENTIAL_STORE_UNAVAILABLE,
   isDefinitiveAuthenticationError,
   isRetryableApiError,
   refreshSession,
@@ -36,11 +38,13 @@ import { z } from "zod"
 import {
   clearDesktopSession,
   isDesktopHost,
+  isMacDesktopHost,
   supportsDesktopWorkbench,
 } from "@/adapters/desktop/desktop-adapter"
 
 const AUTH_RESTORE_RETRY_DELAY_MS = 2_000
 const AUTH_RESTORE_MAX_ATTEMPTS = 3
+const KEYCHAIN_HINT_DELAY_MS = 3_000
 type AccountIdentity = Pick<User, "id" | "role">
 
 function isAccountScopedQuery(query: Query) {
@@ -58,6 +62,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [status, setStatus] = useState<AuthContextValue["status"]>("loading")
   const [user, setUser] = useState<User | null>(null)
   const [canRestoreLocalHistory, setCanRestoreLocalHistory] = useState(false)
+  const [restoreCredentialStoreStatus, setRestoreCredentialStoreStatus] =
+    useState<AuthContextValue["restoreCredentialStoreStatus"]>()
   const [desktopOfflineSuppressed, setDesktopOfflineSuppressed] = useState(false)
   // Explicit Retry increments this revision so the same bounded restore effect
   // runs again without reloading the document that holds a pending launch link.
@@ -94,6 +100,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     queryClient.getMutationCache().clear()
     verifiedUser.current = null
     setUser(null)
+    setRestoreCredentialStoreStatus(undefined)
   }, [queryClient])
 
   const resetAccountState = useCallback(
@@ -108,6 +115,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // The status guard consumes one click and prevents a parallel restore.
     if (status !== "error") return
     setCanRestoreLocalHistory(false)
+    setRestoreCredentialStoreStatus(undefined)
     setStatus("loading")
     setRestoreRevision((revision) => revision + 1)
   }, [status])
@@ -325,8 +333,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     let token = getAccessToken()
     let generation = 0
     let retryTimer: number | null = null
+    let keychainHintTimer: number | null = null
+    const clearKeychainHint = () => {
+      if (keychainHintTimer === null) return
+      window.clearTimeout(keychainHintTimer)
+      keychainHintTimer = null
+      setRestoreCredentialStoreStatus(undefined)
+    }
     const cancelRestore = () => {
       generation += 1
+      clearKeychainHint()
       if (retryTimer !== null) {
         window.clearTimeout(retryTimer)
         retryTimer = null
@@ -349,7 +365,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             return
           }
         } else {
-          const session = await refreshSession()
+          if (
+            !skipRefresh &&
+            attempt === 1 &&
+            isMacDesktopHost() &&
+            supportsDesktopWorkbench()
+          ) {
+            keychainHintTimer = window.setTimeout(() => {
+              if (isLoginSessionCurrent(loginSessionBoundary) && isCurrent()) {
+                setRestoreCredentialStoreStatus("keychain-pending")
+              }
+            }, KEYCHAIN_HINT_DELAY_MS)
+          }
+          const session = await refreshSession().finally(() => {
+            if (restoreGeneration === generation) clearKeychainHint()
+          })
           if (
             restoreGeneration !== generation ||
             !isLoginSessionCurrent(loginSessionBoundary)
@@ -393,6 +423,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         ) {
           if (!verifiedUser.current) {
             setCanRestoreLocalHistory(isRetryableApiError(error))
+            if (
+              isDesktopHost() &&
+              error instanceof ApiError &&
+              error.status === 0 &&
+              error.errorCode === DESKTOP_CREDENTIAL_STORE_UNAVAILABLE
+            ) {
+              setRestoreCredentialStoreStatus("unavailable")
+            }
             setStatus("error")
           }
           return
@@ -471,6 +509,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       acceptSession,
       refreshUser,
       retryRestore,
+      restoreCredentialStoreStatus,
       canRestoreLocalHistory,
       desktopOfflineSuppressed,
       signOut,
@@ -482,6 +521,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       effectiveStatus,
       refreshUser,
       retryRestore,
+      restoreCredentialStoreStatus,
       signOut,
       user,
     ]

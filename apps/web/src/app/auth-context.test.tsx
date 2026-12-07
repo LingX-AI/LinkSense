@@ -36,7 +36,8 @@ const sessionState = vi.hoisted(() => ({
 
 const hostState = vi.hoisted(() => ({ mac: false, workbench: false }))
 
-vi.mock("@/api/client", () => ({
+vi.mock("@/api/client", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/api/client")>()),
   apiRequest: vi.fn(),
   isDefinitiveAuthenticationError: vi.fn(),
   isRetryableApiError: vi.fn(),

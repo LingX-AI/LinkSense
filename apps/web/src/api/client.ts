@@ -1,3 +1,4 @@
+import { isCallError } from "mygo-runtime"
 import { z } from "zod"
 import { createRandomUuid } from "@/lib/random-uuid"
 import {
@@ -80,6 +81,9 @@ export class ApiError extends Error {
     this.params = options.params
   }
 }
+
+export const DESKTOP_CREDENTIAL_STORE_UNAVAILABLE =
+  "DESKTOP_CREDENTIAL_STORE_UNAVAILABLE"
 
 export function prepareClientBuildRequest(
   headers: Headers,
@@ -282,7 +286,10 @@ export function isDefinitiveAuthenticationError(error: unknown) {
 
 export function isRetryableApiError(error: unknown) {
   return (
-    error instanceof ApiError && (error.status === 0 || error.status >= 500)
+    error instanceof ApiError &&
+    (error.status >= 500 ||
+      (error.status === 0 &&
+        error.errorCode !== DESKTOP_CREDENTIAL_STORE_UNAVAILABLE))
   )
 }
 
@@ -412,8 +419,10 @@ async function rawRequest<TSchema extends z.ZodType>(
   }
 
   let response: Response
+  let requestUrl: string | undefined
   try {
-    response = await hostFetch(buildApiUrl(path, options.query), {
+    requestUrl = buildApiUrl(path, options.query)
+    response = await hostFetch(requestUrl, {
       method: options.method ?? "GET",
       headers,
       body,
@@ -425,6 +434,22 @@ async function rawRequest<TSchema extends z.ZodType>(
   } catch (error) {
     if (error instanceof DOMException && error.name === "AbortError") {
       throw error
+    }
+    // MyGo's fetch wraps the Go http.Client error in a CallError cause.
+    if (
+      path === "/auth/refresh" &&
+      isDesktopHost() &&
+      requestUrl &&
+      error instanceof TypeError &&
+      isCallError(error.cause) &&
+      error.cause.method === "plugin:fetch.Fetch" &&
+      error.cause.message ===
+        `Post "${requestUrl}": ${DESKTOP_CREDENTIAL_STORE_UNAVAILABLE}`
+    ) {
+      throw new ApiError({
+        status: 0,
+        errorCode: DESKTOP_CREDENTIAL_STORE_UNAVAILABLE,
+      })
     }
     throw new ApiError({ status: 0, errorCode: "NETWORK_UNAVAILABLE" })
   }

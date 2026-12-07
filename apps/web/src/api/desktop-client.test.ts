@@ -14,7 +14,7 @@ vi.mock("@/adapters/desktop/desktop-adapter", () => ({
   requireDesktopUpdate: desktop.requireUpdate,
 }))
 
-import { apiRequest, buildApiUrl } from "./client"
+import { apiRequest, buildApiUrl, isRetryableApiError } from "./client"
 import { beginLoginSession } from "./session"
 
 beforeEach(() => {
@@ -117,3 +117,37 @@ it("keeps a gateway outage retryable for the Desktop offline workbench", async (
   ).rejects.toMatchObject({ errorCode: "SERVICE_TEMPORARILY_UNAVAILABLE" })
   expect(desktop.requireUpdate).not.toHaveBeenCalled()
 })
+
+it.each([
+  ["native fetch", "plugin:fetch.Fetch", true, ""],
+  ["another native method", "Desktop.other", true, ""],
+  ["the browser", "plugin:fetch.Fetch", false, ""],
+  ["an unrelated native error", "plugin:fetch.Fetch", true, " (other error)"],
+] as const)(
+  "preserves only the allowlisted refresh failure from %s",
+  async (_name, method, desktopHost, suffix) => {
+    const server = "https://instance.example.test"
+    desktop.serverUrl = desktopHost ? server : null
+    const cause = Object.assign(
+      new Error(
+        `Post "${desktopHost ? server : ""}/api/v1/auth/refresh": DESKTOP_CREDENTIAL_STORE_UNAVAILABLE${suffix}`
+      ),
+      { name: "CallError", method }
+    )
+    desktop.fetch.mockRejectedValue(
+      new TypeError(`fetch failed: ${cause.message}`, { cause })
+    )
+
+    const preserved = desktopHost && method === "plugin:fetch.Fetch" && !suffix
+    const expectedCode = preserved
+      ? "DESKTOP_CREDENTIAL_STORE_UNAVAILABLE"
+      : "NETWORK_UNAVAILABLE"
+    const error: unknown = await apiRequest("/auth/refresh", {
+      method: "POST",
+      schema: z.unknown(),
+    }).catch((error: unknown) => error)
+
+    expect(error).toMatchObject({ errorCode: expectedCode, message: expectedCode })
+    expect(isRetryableApiError(error)).toBe(!preserved)
+  }
+)

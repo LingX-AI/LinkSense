@@ -1,4 +1,4 @@
-import { CloudOffIcon } from "lucide-react"
+import { CloudOffIcon, KeyRoundIcon } from "lucide-react"
 import { lazy, useEffect, useState } from "react"
 import { Navigate, Outlet, useLocation, useNavigate } from "react-router-dom"
 import { useTranslation } from "react-i18next"
@@ -137,7 +137,7 @@ export function BootstrapGate() {
       hasMaintenanceAdminEntry()
 
     if (isAdmin || isAdminEntryRoute) return content
-    if (status === "loading") return <LoadingState fullScreen />
+    if (status === "loading") return <SessionRestoreLoading />
     return <MaintenancePage maintenance={bootstrap.maintenance} />
   }
   return content
@@ -151,7 +151,7 @@ export function ProtectedRoute() {
   if (status === "authenticated" && user?.id && destinationUserId !== user.id) {
     setDestinationUserId(user.id)
   }
-  if (status === "loading") return <LoadingState fullScreen />
+  if (status === "loading") return <SessionRestoreLoading />
   if (status === "error") return <SessionRestoreError />
   if (status === "anonymous") {
     const from =
@@ -198,7 +198,7 @@ export function PublicAuthRoute() {
     }
   }, [location.pathname, location.state, status])
 
-  if (status === "loading") return <LoadingState fullScreen />
+  if (status === "loading") return <SessionRestoreLoading />
   if (status === "error") return <SessionRestoreError />
   if (status === "authenticated") {
     return <AuthenticatedRedirect state={location.state} />
@@ -206,11 +206,28 @@ export function PublicAuthRoute() {
   return <Outlet />
 }
 
+function SessionRestoreLoading() {
+  const { t } = useTranslation()
+  const { restoreCredentialStoreStatus } = useAuth()
+  const showKeychainHint = restoreCredentialStoreStatus === "keychain-pending"
+  return (
+    <LoadingState
+      fullScreen
+      visibleLabel={showKeychainHint}
+      label={showKeychainHint ? t("desktopLogin.keychainRestoreHint") : undefined}
+    />
+  )
+}
+
 function SessionRestoreError() {
   const { t } = useTranslation()
   const productName = useProductName()
-  const { retryRestore, canRestoreLocalHistory, desktopOfflineSuppressed } =
-    useAuth()
+  const {
+    retryRestore,
+    canRestoreLocalHistory,
+    desktopOfflineSuppressed,
+    restoreCredentialStoreStatus,
+  } = useAuth()
 
   const onRetry =
     retryRestore && isDesktopHost()
@@ -218,6 +235,16 @@ function SessionRestoreError() {
       : () => window.location.reload()
 
   if (isDesktopHost()) {
+    if (restoreCredentialStoreStatus === "unavailable") {
+      return (
+        <PublicFailureScreen
+          title={t("desktopLogin.credentialRestoreFailedTitle")}
+          message={t("desktopLogin.credentialRestoreFailedDescription")}
+          icon={KeyRoundIcon}
+          onRetry={onRetry}
+        />
+      )
+    }
     const fallback = (
       <PublicFailureScreen
         title={t("bootstrap.unavailableTitle", { productName })}
@@ -254,10 +281,12 @@ function PublicFailureScreen({
   title,
   message,
   onRetry,
+  icon: Icon = CloudOffIcon,
 }: {
   title: string
   message: string
   onRetry: () => void
+  icon?: typeof CloudOffIcon
 }) {
   const { t } = useTranslation()
   const productName = useProductName()
@@ -276,7 +305,7 @@ function PublicFailureScreen({
           aria-hidden="true"
           className="mx-auto mt-8 flex size-12 items-center justify-center rounded-full bg-destructive/10 text-destructive-text"
         >
-          <CloudOffIcon className="size-6" />
+          <Icon className="size-6" />
         </div>
         <h1 className="mt-4 text-xl font-semibold tracking-tight wrap-anywhere">
           {title}
