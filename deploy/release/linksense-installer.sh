@@ -273,6 +273,8 @@ on_exit() {
       wait "$download_job" 2>/dev/null || true
     done
     HOST_TRANSFER_ACTIVE_FILE=
+    # Catch repeat interrupts here so diagnostic watchdogs can receive SIGTERM.
+    trap ':' HUP INT TERM
   fi
   if [ "$status" -ne 0 ]; then
     restore_pre_migration_upgrade

@@ -578,6 +578,35 @@ done
   })
 }
 
+test("a failed parallel download prints Compose diagnostics and exits promptly", t => {
+  const dir = directory(t)
+  const start = performance.now()
+  const result = run(`${fn("pull_release_images")}
+${fn("on_exit")}
+TMP_ROOT=$DIR
+INSTALL_DIR=$DIR
+INSTALL_STARTED_EPOCH=
+PROGRAM=installer
+ACTION=install
+EDITION=core
+LAST_STAGE='Stage 4/7'
+DIAGNOSTICS_READY=true
+RELEASE_DOWNLOAD_JOBS=
+release_image_keys() { printf '%s\\n' IMAGE_LINKSENSE_API; }
+check_release_storage() { :; }
+pull_image() { exit 7; }
+restore_pre_migration_upgrade() { :; }
+compose() { test "$*" = ps && host_bounded 5 /bin/echo 'Compose diagnostics'; }
+cleanup() { printf 'Installation lock released\\n' >&2; }
+trap on_exit EXIT
+trap 'exit 130' HUP INT TERM
+pull_release_images`, { DIR: dir })
+  assert.equal(result.status, 7, result.stderr)
+  assert.match(result.stderr, /FAILED: installer stopped during stage: Stage 4\/7/u)
+  assert.match(result.stderr, /Compose diagnostics[\s\S]*Installation lock released/u)
+  assert.ok(performance.now() - start < 3000, "waited for the cancelled Compose watchdog")
+})
+
 test("bounded Docker clients preserve the PostgreSQL backup stream on standard input", t => {
   const dir = directory(t)
   writeFileSync(path.join(dir, "docker-cli"), '#!/bin/sh\ncat > "$DIR/backup.dump"\ntest -s "$DIR/backup.dump"\n', { mode: 0o700 })
