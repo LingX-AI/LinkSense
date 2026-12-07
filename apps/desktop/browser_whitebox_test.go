@@ -33,13 +33,12 @@ func TestNativeBrowserSignInRoundTrip(t *testing.T) {
 	dist := os.Getenv("LINKSENSE_DESKTOP_WEB_DIST")
 	osDriver := os.Getenv("LINKSENSE_DESKTOP_BROWSER_OS_DRIVER")
 	dataRoot := nativeWhitebox.dataRoot
-	signedIn := `location.pathname === "/conversations/new" && document.body.innerText.includes("Eli")`
+	signedIn := whiteboxDesktopWorkbench
 	deadline := time.Now().Add(8 * time.Minute)
 	if osDriver != "" {
 		if runtime.GOOS != "darwin" || !filepath.IsAbs(osDriver) {
 			t.Fatal("OS browser whitebox requires macOS and an absolute helper path")
 		}
-		desktop.desktopWorkbench = true
 		dataRoot = filepath.Join(os.TempDir(), "workbench-data")
 		info, err := os.Lstat(dataRoot)
 		if err != nil || !info.IsDir() || info.Mode().Perm() != 0o700 ||
@@ -152,7 +151,7 @@ func TestNativeBrowserSignInRoundTrip(t *testing.T) {
 			return
 		}
 		cookieName := refreshCookieName
-		if r.Header.Get("X-Linksense-Desktop-Protocol") == "" {
+		if r.Header.Get(desktopProtocolHeader) == "" {
 			cookieName = browserCookieName
 			if r.URL.Path == "/api/v1/auth/login" {
 				browserLogins.Add(1)
@@ -170,7 +169,7 @@ func TestNativeBrowserSignInRoundTrip(t *testing.T) {
 				Method    string `json:"code_challenge_method"`
 			}
 			if r.Method != http.MethodPost ||
-				r.Header.Get("Authorization") != "Bearer browser-test-access-token-0000000000000000" ||
+				r.Header.Get("Authorization") != "Bearer "+whiteboxAccessToken ||
 				json.NewDecoder(r.Body).Decode(&input) != nil || input.Method != "S256" || input.Redirect != desktopLoginRedirectURI ||
 				!loginProof.MatchString(input.State) || !loginProof.MatchString(input.Challenge) {
 				w.WriteHeader(http.StatusUnauthorized)
@@ -252,7 +251,7 @@ func TestNativeBrowserSignInRoundTrip(t *testing.T) {
 			}
 			whiteboxReloadContext(t, ctx, page)
 		}
-		whiteboxWaitContext(t, ctx, page, `document.querySelector("[data-desktop-sign-in]") !== null`)
+		whiteboxWaitContext(t, ctx, page, whiteboxDesktopLogin)
 		if _, err := page.EvalContext(ctx, `document.querySelector("[data-desktop-sign-in]").click()`); err != nil {
 			t.Fatal(err)
 		}
@@ -341,15 +340,7 @@ func TestNativeBrowserSignInRoundTrip(t *testing.T) {
 		if browserLogins.Load() != 1 || browserAuthorizations.Load() != 2 {
 			t.Fatal("restoring the fresh app process created another browser authorization")
 		}
-		if _, err := page.EvalContext(ctx, `document.querySelector('[data-slot="desktop-workbench-sign-out"]').click()`); err != nil {
-			t.Fatal("could not open the workbench sign-out dialog")
-		}
-		const confirm = `Array.from(document.querySelectorAll('[role="dialog"] button')).find(button => button.textContent.trim() === "Sign Out")`
-		whiteboxWaitContext(t, ctx, page, confirm+` != null`)
-		if _, err := page.EvalContext(ctx, confirm+`.click()`); err != nil {
-			t.Fatal("could not confirm workbench sign-out")
-		}
-		whiteboxWaitContext(t, ctx, page, `location.pathname === "/login" && document.querySelector("[data-desktop-sign-in]") !== null`)
+		whiteboxSignOut(t, ctx, page)
 		if _, err := store.Get(desktop.session.secretKey()); err != mygo.ErrSecretNotFound {
 			t.Fatal("sign-out did not remove the persisted desktop session")
 		}

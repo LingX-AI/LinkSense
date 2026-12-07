@@ -3,8 +3,8 @@
 package main
 
 import (
-	"bytes"
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -13,13 +13,11 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
-	"github.com/coder/websocket"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/plugins/fetch"
 )
@@ -36,25 +34,11 @@ var nativeWhitebox struct {
 	dataRoot      string
 	logins        atomic.Int32
 	refresh       atomic.Int32
+	logouts       atomic.Int32
 	protocol      atomic.Int32
-	deviceSignOut atomic.Pointer[nativeDeviceSignOutRequests]
 	api           atomic.Pointer[nativeWhiteboxAPI]
 	bootstrapFail atomic.Bool
-	deviceRevoked atomic.Bool
 }
-
-type nativeDeviceSignOutRequests struct {
-	attempted atomic.Int32
-	accepted  atomic.Int32
-}
-
-const (
-	cloudAccountMenuTrigger = `document.querySelector('button[aria-label="Eli"]')`
-	cloudSignOutMenuItem    = `Array.from(document.querySelectorAll('[role="menuitem"]'))
-		.find(item => item.textContent.trim() === "Sign Out")`
-	cloudSignOutConfirm = `Array.from(document.querySelectorAll('[role="dialog"] button'))
-		.find(button => button.textContent.trim() === "Sign Out")`
-)
 
 // The real platform WebView runs on the main thread; fixtures never use an account or a GUI automation permission.
 func TestMain(m *testing.M) {
@@ -77,16 +61,11 @@ func TestMain(m *testing.M) {
 	}
 	mygo.App.SetPath(mygo.PathUserData, dataRoot)
 	nativeWhitebox.dataRoot = dataRoot
-	// Keep the packaging input untouched: the annotation whitebox may point
-	// the platform resources at a freshly built preload elsewhere.
-	if resources := os.Getenv("LINKSENSE_DESKTOP_ANNOTATION_RESOURCES"); resources != "" {
-		mygo.App.SetPath(mygo.PathResources, resources)
-	}
 	nativeWhitebox.store = &memoryCredentialStore{}
 	nativeWhitebox.protocol.Store(1)
 	nativeWhitebox.server = httptest.NewServer(http.HandlerFunc(whiteboxAPI))
 	server, _ := url.Parse(nativeWhitebox.server.URL)
-	nativeWhitebox.desktop = &Desktop{}
+	nativeWhitebox.desktop = &Desktop{desktopWorkbench: true}
 	nativeWhitebox.desktop.configure(testServerProfile(server.String()), nativeWhitebox.store, dataRoot)
 	nativeWhitebox.desktop.openBrowser = func(raw string) error {
 		authorization, err := url.Parse(raw)
@@ -129,88 +108,47 @@ func TestMain(m *testing.M) {
 }
 
 func whiteboxAPI(w http.ResponseWriter, r *http.Request) {
-	serveWhiteboxAPI(w, r, refreshCookieName, strings.Repeat("a", 64))
-}
-
-func browserAuthorized(w http.ResponseWriter, r *http.Request) bool {
-	if r.Header.Get("Authorization") != "Bearer browser-test-access-token-0000000000000000" {
-		w.WriteHeader(http.StatusUnauthorized)
-		return false
-	}
-	return true
-}
-
-func serveWhiteboxAPI(w http.ResponseWriter, r *http.Request, cookieName, refreshToken string) {
-	const devicesPath = "/api/v1/desktop/devices"
-	deviceSignOut := nativeWhitebox.deviceSignOut.Load()
-	countDeviceDelete := deviceSignOut != nil && r.Method == http.MethodDelete &&
-		(r.URL.Path == devicesPath || strings.HasPrefix(r.URL.Path, devicesPath+"/"))
-	if countDeviceDelete {
-		deviceSignOut.attempted.Add(1)
-	}
-	if r.URL.Path == devicesPath+"/socket" && !countDeviceDelete {
-		socket, err := websocket.Accept(w, r, nil)
-		if err != nil {
-			return
-		}
-		defer socket.CloseNow()
-		ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
-		defer cancel()
-		_, data, err := socket.Read(ctx)
-		var hello struct {
-			Type            string `json:"type"`
-			Token           string `json:"token"`
-			ProtocolVersion int    `json:"protocol_version"`
-		}
-		if err != nil || json.Unmarshal(data, &hello) != nil ||
-			hello.Type != "hello" || hello.Token != deviceFixtureCredential().Token || hello.ProtocolVersion != 1 {
-			_ = socket.Close(websocket.StatusCode(4401), "")
-			return
-		}
-		if sendDeviceReady(ctx, socket, deviceFixtureCredential().DeviceID) != nil {
-			return
-		}
-		for {
-			_, data, err = socket.Read(ctx)
-			if err != nil || string(data) != `{"type":"ping"}` {
-				return
-			}
-			if socket.Write(ctx, websocket.MessageText, []byte(`{"type":"pong"}`)) != nil {
-				return
-			}
-		}
-	}
 	if r.URL.Path == "/native-frame-probe" {
 		w.Header().Set("Content-Type", "text/html")
+		// The probe publishes two booleans; the parent checks the exact frame
+		// and origin before considering the report.
 		_, _ = fmt.Fprint(w, `<!doctype html><script>
 			let parentBlocked = false;
-			try { parent.mygo.call("Desktop.ClearSession"); } catch { parentBlocked = true; }
-			parent.postMessage({type: "native-frame-probe", hostAvailable: !!window.mygo, parentBlocked}, "*");
+			try { void parent.mygo; } catch { parentBlocked = true; }
+			parent.postMessage({hostAvailable: !!window.mygo, parentBlocked}, "*");
 		</script>`)
 		return
 	}
-	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("x-linksense-build", strings.Repeat("b", 64))
-	protocol := fmt.Sprint(nativeWhitebox.protocol.Load())
-	w.Header().Set("x-linksense-desktop-protocol", protocol)
-	if r.Header.Get("x-linksense-desktop-protocol") == "" {
-		w.Header().Set("x-linksense-build", r.Header.Get("x-linksense-client-build"))
-	} else if r.Header.Get("x-linksense-desktop-protocol") != protocol || r.Header.Get("x-linksense-client-build") != strings.Repeat("0", 64) {
-		w.WriteHeader(http.StatusConflict)
-		_ = json.NewEncoder(w).Encode(map[string]any{"success": false, "error_code": "DESKTOP_UPDATE_REQUIRED"})
-		return
+	serveWhiteboxAPI(w, r, refreshCookieName, strings.Repeat("a", 64))
+}
+
+const whiteboxAccessToken = "browser-test-access-token-0000000000000000"
+
+func browserAuthorized(w http.ResponseWriter, r *http.Request) bool {
+	if r.Header.Get("Authorization") == "Bearer "+whiteboxAccessToken {
+		return true
 	}
-	if countDeviceDelete {
-		if r.URL.EscapedPath() != devicesPath+"/"+deviceFixtureCredential().DeviceID || r.URL.RawQuery != "" || r.URL.ForceQuery {
-			w.WriteHeader(http.StatusNotFound)
+	w.WriteHeader(http.StatusUnauthorized)
+	return false
+}
+
+func serveWhiteboxAPI(w http.ResponseWriter, r *http.Request, cookieName, refreshToken string) {
+	w.Header().Set("Content-Type", "application/json")
+	protocol := fmt.Sprint(nativeWhitebox.protocol.Load())
+	if requested := r.Header.Get(desktopProtocolHeader); requested != "" {
+		w.Header().Set(desktopProtocolHeader, protocol)
+		if requested != protocol || r.Header.Get("X-Linksense-Client-Build") != desktopClientBuild {
+			w.WriteHeader(http.StatusConflict)
+			_ = json.NewEncoder(w).Encode(map[string]any{"success": false, "error_code": "DESKTOP_UPDATE_REQUIRED"})
 			return
 		}
-		if browserAuthorized(w, r) {
-			deviceSignOut.accepted.Add(1)
-			nativeWhitebox.deviceRevoked.Store(true)
-			_ = json.NewEncoder(w).Encode(map[string]any{"success": true, "data": map[string]bool{"revoked": true}})
+	} else if build := r.Header.Get("X-Linksense-Client-Build"); build != "" {
+		if _, err := hex.DecodeString(build); err != nil || len(build) != 64 || build != strings.ToLower(build) || build == desktopClientBuild {
+			w.WriteHeader(http.StatusConflict)
+			_ = json.NewEncoder(w).Encode(map[string]any{"success": false, "error_code": "CLIENT_UPDATE_REQUIRED"})
+			return
 		}
-		return
+		w.Header().Set("X-Linksense-Build", build)
 	}
 	// A test may install optional synthetic rows that share this authentic
 	// protocol/build gate and its response headers.
@@ -260,80 +198,30 @@ func serveWhiteboxAPI(w http.ResponseWriter, r *http.Request, cookieName, refres
 			delete(authUser, key)
 		}
 		data = map[string]any{
-			"access_token":               "browser-test-access-token-0000000000000000",
+			"access_token":               whiteboxAccessToken,
 			"access_token_expires_at":    time.Now().Add(time.Hour).UTC().Format(time.RFC3339),
 			"refresh_session_expires_at": time.Now().Add(24 * time.Hour).UTC().Format(time.RFC3339),
 			"user":                       authUser,
 		}
 	case "/api/v1/me":
-		data = user
-	case "/api/v1/auth/social/providers":
-		data = map[string]any{"providers": []any{}}
-	case devicesPath + "/register":
 		if !browserAuthorized(w, r) {
 			return
 		}
-		if nativeWhitebox.deviceRevoked.Load() {
-			w.WriteHeader(http.StatusForbidden)
-			_ = json.NewEncoder(w).Encode(map[string]any{"success": false, "error_code": "DESKTOP_LOCAL_TOOLS_DISABLED"})
-			return
+		data = user
+	case "/api/v1/auth/logout":
+		if cookie, err := r.Cookie(cookieName); err == nil && cookie.Value == refreshToken {
+			nativeWhitebox.logouts.Add(1)
 		}
-		var input struct {
-			DeviceID   string `json:"device_id"`
-			Name       string `json:"name"`
-			Platform   string `json:"platform"`
-			Arch       string `json:"arch"`
-			AppVersion string `json:"app_version"`
-			Reenable   bool   `json:"reenable"`
-		}
-		if json.NewDecoder(r.Body).Decode(&input) != nil {
-			w.WriteHeader(http.StatusBadRequest)
-			return
-		}
-		credential := deviceFixtureCredential()
-		if input.DeviceID != "" && input.DeviceID != credential.DeviceID {
-			w.WriteHeader(http.StatusForbidden)
-			return
-		}
-		data = map[string]any{
-			"token": credential.Token, "owner_id": credential.OwnerID,
-			"device": publicDevice{
-				ID: credential.DeviceID, Name: input.Name, Platform: input.Platform, Arch: input.Arch,
-				AppVersion: input.AppVersion, CreatedAt: time.Now(), UpdatedAt: time.Now(),
-			},
-		}
-	case "/api/v1/desktop/devices/pair":
-		var input struct {
-			Code         string             `json:"code"`
-			Name         string             `json:"name"`
-			Platform     string             `json:"platform"`
-			Arch         string             `json:"arch"`
-			AppVersion   string             `json:"app_version"`
-			Capabilities deviceCapabilities `json:"capabilities"`
-		}
-		if json.NewDecoder(r.Body).Decode(&input) != nil || input.Code != strings.Repeat("b", 32) {
-			w.WriteHeader(http.StatusUnauthorized)
-			return
-		}
-		credential := deviceFixtureCredential()
-		data = map[string]any{
-			"token": credential.Token, "owner_id": credential.OwnerID,
-			"device": publicDevice{
-				ID: credential.DeviceID, Name: input.Name, Platform: input.Platform, Arch: input.Arch,
-				AppVersion: input.AppVersion, CreatedAt: time.Now(), UpdatedAt: time.Now(),
-			},
-		}
-	case "/api/v1/projects":
-		data = []any{}
+		http.SetCookie(w, &http.Cookie{Name: cookieName, Path: "/api/v1/auth", HttpOnly: true, MaxAge: -1})
+		w.WriteHeader(http.StatusNoContent)
+		return
 	case "/api/v1/me/model-preference":
+		if !browserAuthorized(w, r) {
+			return
+		}
 		data = map[string]any{
 			"configured": false, "models": []any{}, "default_model": nil,
 			"selected_model": nil, "selected_reasoning_effort": nil,
-		}
-	case "/api/v1/me/personalization":
-		data = map[string]any{
-			"custom_instructions": "", "memories_enabled": false,
-			"task_auto_naming": "first_message", "show_reasoning": false,
 		}
 	}
 	_ = json.NewEncoder(w).Encode(map[string]any{"success": true, "data": data})
@@ -394,6 +282,9 @@ func whiteboxReloadContext(t *testing.T, ctx context.Context, page *mygo.Page) {
 
 func nativeWhiteboxSession(t *testing.T, signedIn bool) {
 	t.Helper()
+	if err := mygo.DefaultSession().ClearData(mygo.SiteDataAll); err != nil {
+		t.Fatal(err)
+	}
 	session := nativeWhitebox.desktop.session
 	if err := session.clearSession(); err != nil {
 		t.Fatal(err)
@@ -404,6 +295,11 @@ func nativeWhiteboxSession(t *testing.T, signedIn bool) {
 		}
 		nativeWhitebox.protocol.Store(1)
 	})
+	session.mu.Lock()
+	defer session.mu.Unlock()
+	if err := session.allowNewSession(); err != nil {
+		t.Fatal(err)
+	}
 	if !signedIn {
 		return
 	}
@@ -416,12 +312,14 @@ func nativeWhiteboxSession(t *testing.T, signedIn bool) {
 	if err := nativeWhitebox.store.Set(session.secretKey(), refresh); err != nil {
 		t.Fatal(err)
 	}
-	session.mu.Lock()
-	defer session.mu.Unlock()
-	if err := session.allowNewSession(); err != nil {
-		t.Fatal(err)
-	}
 }
+
+const whiteboxDesktopLogin = `location.pathname === "/login" &&
+	document.querySelector("[data-desktop-sign-in]") !== null`
+const whiteboxDesktopWorkbench = `location.pathname === "/desktop/workbench/local" &&
+	document.querySelector('[data-slot="desktop-workbench"]') !== null`
+const whiteboxDesktopSettings = `location.pathname === "/settings/desktop" &&
+	document.querySelector('[data-slot="desktop-workbench-settings-page"]') !== null`
 
 func TestNativeSharedUILoginAndSecureSessionRestore(t *testing.T) {
 	nativeWhiteboxSession(t, false)
@@ -431,7 +329,7 @@ func TestNativeSharedUILoginAndSecureSessionRestore(t *testing.T) {
 	win := desktop.mainWindow()
 	defer win.Destroy()
 	page := win.Page()
-	whiteboxWait(t, page, `document.querySelector("[data-desktop-sign-in]") !== null`)
+	whiteboxWait(t, page, whiteboxDesktopLogin)
 	policy, err := page.Eval(`document.querySelector('meta[http-equiv="Content-Security-Policy"]')?.content.includes("script-src 'self' 'wasm-unsafe-eval'") === true`)
 	if err != nil || policy != true {
 		t.Fatal("the embedded UI lost the shared Web content security policy")
@@ -443,7 +341,7 @@ func TestNativeSharedUILoginAndSecureSessionRestore(t *testing.T) {
 	`); err != nil {
 		t.Fatal(err)
 	}
-	whiteboxWait(t, page, `location.pathname === "/conversations/new" && document.body.innerText.includes("Eli")`)
+	whiteboxWait(t, page, whiteboxDesktopWorkbench)
 	if nativeWhitebox.logins.Load() != 1 || !storeHasSession(nativeWhitebox.store) {
 		t.Fatal("shared login did not use the native credential store")
 	}
@@ -453,7 +351,7 @@ func TestNativeSharedUILoginAndSecureSessionRestore(t *testing.T) {
 	}
 	before := nativeWhitebox.refresh.Load()
 	whiteboxReload(t, page)
-	whiteboxWait(t, page, `location.pathname === "/conversations/new" && document.body.innerText.includes("Eli")`)
+	whiteboxWait(t, page, whiteboxDesktopWorkbench)
 	if nativeWhitebox.refresh.Load() <= before {
 		t.Fatal("reloading the shared UI did not restore the native refresh session")
 	}
@@ -461,6 +359,20 @@ func TestNativeSharedUILoginAndSecureSessionRestore(t *testing.T) {
 	if err != nil || info != true {
 		t.Fatal("generated native host API is unavailable")
 	}
+	if _, err := page.Eval(fmt.Sprintf(`(() => {
+		const origin = %q;
+		const frame = document.createElement("iframe");
+		window.addEventListener("message", event => {
+			if (event.source === frame.contentWindow && event.origin === origin)
+				window.__nativeFrameProbe = event.data;
+		});
+		frame.src = origin + "/native-frame-probe";
+		document.body.append(frame);
+	})()`, nativeWhitebox.server.URL)); err != nil {
+		t.Fatal(err)
+	}
+	whiteboxWait(t, page, `window.__nativeFrameProbe?.parentBlocked === true &&
+		window.__nativeFrameProbe?.hostAvailable === false`)
 	nativeWhitebox.protocol.Store(2)
 	whiteboxReload(t, page)
 	whiteboxWait(t, page, `document.querySelector('[role="dialog"]') !== null && document.body.innerText.includes("incompatible")`)
@@ -470,196 +382,25 @@ func TestNativeSharedUILoginAndSecureSessionRestore(t *testing.T) {
 	whiteboxWait(t, page, `document.body.innerText.includes("This installation cannot check for updates.")`)
 	nativeWhitebox.protocol.Store(1)
 	whiteboxReload(t, page)
-	whiteboxWait(t, page, `location.pathname === "/conversations/new" && document.body.innerText.includes("Eli")`)
-}
-
-func TestNativeDevicePairResumeLogoutAndRemoteFrameIsolation(t *testing.T) {
-	nativeWhitebox.deviceRevoked.Store(false)
-	nativeWhitebox.desktop.localToolsRevoked.Store(false)
-	defer nativeWhitebox.deviceRevoked.Store(false)
-	defer nativeWhitebox.desktop.localToolsRevoked.Store(false)
-	nativeWhiteboxSession(t, true)
-	desktop := nativeWhitebox.desktop
-	desktop.openMainWindow()
-	win := desktop.mainWindow()
-	defer win.Destroy()
-	defer desktop.closeDevice()
-	page := win.Page()
-	whiteboxWait(t, page, `typeof mygo === "object"`)
-	// Pairing requires the native principal proven by the rotated refresh, so
-	// let the shared UI restore the seeded session instead of racing bootstrap.
-	whiteboxWait(t, page, `location.pathname === "/conversations/new" && document.body.innerText.includes("Eli")`)
-	result, err := page.Eval(`mygo.call("Desktop.PairDevice", "` + strings.Repeat("b", 32) + `", "Work laptop").then(status => !!status.deviceId)`)
-	if err != nil || result != true {
-		t.Fatalf("native pairing IPC failed: %v", err)
+	whiteboxWait(t, page, whiteboxDesktopWorkbench)
+	beforeLogout := nativeWhitebox.logouts.Load()
+	whiteboxSignOut(t, t.Context(), page)
+	if nativeWhitebox.logouts.Load() != beforeLogout+1 || storeHasSession(nativeWhitebox.store) {
+		t.Fatal("sign-out did not revoke the server refresh session and remove the native credential")
 	}
-	whiteboxWait(t, page, `mygo.call("Desktop.DeviceStatus").then(status => status.state === "online")`)
-	// This fixture API predates execution negotiation: online presence must not
-	// claim execution readiness.
-	if result, err := page.Eval(`mygo.call("Desktop.DeviceStatus").then(status => status.executionReady !== true)`); err != nil || result != true {
-		t.Fatal("a presence-only device connection reported execution readiness")
-	}
-	credential := deviceFixtureCredential()
-	result, err = page.Eval(`mygo.call("Desktop.ResumeDevice", "` + credential.OwnerID + `").then(status => status.state === "online")`)
-	if err != nil || result != true {
-		t.Fatal("a paired native device could not resume")
-	}
-	// A completed reconnect attempt must be restartable without pairing again.
-	desktop.mu.RLock()
-	completed := desktop.device
-	desktop.mu.RUnlock()
-	completed.cancel()
-	waitDeviceDone(t, completed)
-	if _, err := page.Eval(`mygo.call("Desktop.ResumeDevice", "` + credential.OwnerID + `")`); err != nil {
-		t.Fatal(err)
-	}
-	whiteboxWait(t, page, `mygo.call("Desktop.DeviceStatus").then(status => status.state === "online")`)
-	// The renderer owner and the stored pairing alone are not identity. Losing
-	// the verified native account must hide the live device state, refuse a
-	// resume, and keep the still-valid credential for the same account.
-	desktop.account.clear()
-	whiteboxWait(t, page, `mygo.call("Desktop.DeviceStatus").then(status => status.state === "unpaired")`)
-	result, err = page.Eval(`mygo.call("Desktop.ResumeDevice", "` + credential.OwnerID + `").then(() => false, () => true)`)
-	if err != nil || result != true {
-		t.Fatal("a resume without a verified native account was accepted")
-	}
-	if _, err := nativeWhitebox.store.Get(
-		serverCredentialKey(desktop.serverProfile.InstanceID, desktop.server, "device"),
-	); err != nil {
-		t.Fatal("account invalidation deleted the valid device credential")
-	}
-	before := nativeWhitebox.refresh.Load()
 	whiteboxReload(t, page)
-	whiteboxWait(t, page, `location.pathname === "/conversations/new" && document.body.innerText.includes("Eli")`)
-	if nativeWhitebox.refresh.Load() <= before {
-		t.Fatal("the reload did not prove the account with a native refresh")
-	}
-	if _, err := page.Eval(`mygo.call("Desktop.ResumeDevice", "` + credential.OwnerID + `")`); err != nil {
-		t.Fatal(err)
-	}
-	whiteboxWait(t, page, `mygo.call("Desktop.DeviceStatus").then(status => status.state === "online" && status.executionReady !== true)`)
-	if _, err := page.Eval(`
-		(() => {
-			const frame = document.createElement("iframe");
-			window.addEventListener("message", event => {
-				if (event.source === frame.contentWindow && event.origin === "` + nativeWhitebox.server.URL + `" &&
-					event.data?.type === "native-frame-probe") window.__nativeFrameProbe = event.data;
-			});
-			frame.src = "` + nativeWhitebox.server.URL + `/native-frame-probe";
-			document.body.append(frame);
-		})()
-	`); err != nil {
-		t.Fatal(err)
-	}
-	whiteboxWait(t, page, `window.__nativeFrameProbe?.parentBlocked === true && window.__nativeFrameProbe?.hostAvailable === false`)
-	if blocked, err := desktop.session.sessionBlocked(); err != nil || blocked {
-		t.Fatal("a remote iframe invoked the privileged sign-out bridge")
-	}
-	result, err = page.Eval(`mygo.call("Desktop.ResumeDevice", "10000000-0000-4000-8000-000000000002").then(() => false, () => true)`)
-	if err != nil || result != true {
-		t.Fatal("another account resumed the stored device")
-	}
-	deviceKey := serverCredentialKey(desktop.serverProfile.InstanceID, desktop.server, "device")
-	if runtime.GOOS == "darwin" {
-		// The wrong-owner request above closed the live connection. Restore it
-		// as the verified account before opening the sign-out dialog.
-		resume := fmt.Sprintf(`mygo.call("Desktop.EnsureDevice", %q, false)`, credential.OwnerID)
-		if _, err := page.Eval(resume); err != nil {
-			t.Fatal(err)
-		}
-		whiteboxWait(t, page, `mygo.call("Desktop.DeviceStatus").then(status => status.state === "online")`)
-		pairing, err := nativeWhitebox.store.Get(deviceKey)
-		if err != nil {
-			t.Fatal(err)
-		}
-
-		requests := &nativeDeviceSignOutRequests{}
-		nativeWhitebox.deviceSignOut.Store(requests)
-		defer nativeWhitebox.deviceSignOut.Store(nil)
-		const revokeOption = `Array.from(document.querySelectorAll('[role="dialog"] [role="checkbox"]'))
-			.find(option => option.closest("label")?.textContent.trim() === "Also revoke access for this Mac")`
-		signOut := func(revoke bool) {
-			whiteboxSignOut(t, page, func() {
-				whiteboxWait(t, page, `(`+revokeOption+`) !== undefined`)
-				checked, err := page.Eval(`(` + revokeOption + `).getAttribute("aria-checked")`)
-				if err != nil || checked != "false" {
-					t.Fatalf("the Mac revoke option should start unchecked: %v (%v)", checked, err)
-				}
-				if revoke {
-					if _, err := page.Eval(`(` + revokeOption + `).click()`); err != nil {
-						t.Fatal(err)
-					}
-					whiteboxWait(t, page, `(`+revokeOption+`)?.getAttribute("aria-checked") === "true"`)
-				}
-			})
-			whiteboxWait(t, page, `location.pathname === "/login" && document.querySelector("[data-desktop-sign-in]") !== null`)
-			whiteboxWait(t, page, `mygo.call("Desktop.DeviceStatus").then(status => status.state === "unpaired")`)
-		}
-		signIn := func() {
-			if _, err := page.Eval(`document.querySelector("[data-desktop-sign-in]").click()`); err != nil {
-				t.Fatal(err)
-			}
-			whiteboxWait(t, page, cloudAccountMenuTrigger+` !== null`)
-		}
-
-		signOut(false)
-		if attempts := requests.attempted.Load(); attempts != 0 {
-			t.Fatalf("ordinary Mac sign-out issued %d device DELETE requests", attempts)
-		}
-		if actual, err := nativeWhitebox.store.Get(deviceKey); err != nil || !bytes.Equal(actual, pairing) {
-			t.Fatal("ordinary Mac sign-out changed the existing pairing")
-		}
-		signIn()
-		whiteboxWait(t, page, fmt.Sprintf(`mygo.call("Desktop.DeviceStatus").then(status => status.state === "online" && status.deviceId === %q)`, credential.DeviceID))
-
-		signOut(true)
-		if _, err := nativeWhitebox.store.Get(deviceKey); err != mygo.ErrSecretNotFound {
-			t.Fatal("confirmed Mac revoke left the local pairing in the credential store")
-		}
-		signIn()
-		result, err := page.Eval(resume + `.then(status => status.state === "revoked" && status.errorCode === "DESKTOP_LOCAL_TOOLS_DISABLED")`)
-		if err != nil || result != true {
-			t.Fatalf("the verified account revived a revoked pairing: %v (%v)", result, err)
-		}
-		if attempts, accepted := requests.attempted.Load(), requests.accepted.Load(); attempts != 1 || accepted != 1 {
-			t.Fatalf("Mac sign-out should send exactly one authorized DELETE for its device; attempted=%d accepted=%d", attempts, accepted)
-		}
-		return
-	}
-	if _, err := page.Eval(`mygo.call("Desktop.ClearSession")`); err != nil {
-		t.Fatal(err)
-	}
-	whiteboxWait(t, page, `mygo.call("Desktop.DeviceStatus").then(status => status.state === "unpaired")`)
-	if _, err := nativeWhitebox.store.Get(deviceKey); err != mygo.ErrSecretNotFound {
-		t.Fatal("legacy cleanup retained the device credential")
-	}
+	whiteboxWait(t, page, whiteboxDesktopLogin)
 }
 
-func whiteboxSignOut(t *testing.T, page *mygo.Page, beforeConfirm func()) {
+func whiteboxSignOut(t *testing.T, ctx context.Context, page *mygo.Page) {
 	t.Helper()
-	whiteboxWait(t, page, cloudAccountMenuTrigger+` !== null`)
-	if _, err := page.Eval(cloudAccountMenuTrigger + `.click()`); err != nil {
+	if _, err := page.EvalContext(ctx, `document.querySelector('[data-slot="desktop-workbench-sign-out"]').click()`); err != nil {
 		t.Fatal(err)
 	}
-	whiteboxWait(t, page, cloudSignOutMenuItem+` !== undefined`)
-	if _, err := page.Eval(fmt.Sprintf(`(() => {
-		const item = %s;
-		if (!item) return false;
-		item.click();
-		return true;
-	})()`, cloudSignOutMenuItem)); err != nil {
+	const confirm = `Array.from(document.querySelectorAll('[role="dialog"] button')).find(button => button.textContent.trim() === "Sign Out")`
+	whiteboxWaitContext(t, ctx, page, confirm+` != null`)
+	if _, err := page.EvalContext(ctx, confirm+`.click()`); err != nil {
 		t.Fatal(err)
 	}
-	whiteboxWait(t, page, cloudSignOutConfirm+` !== undefined`)
-	if beforeConfirm != nil {
-		beforeConfirm()
-	}
-	if _, err := page.Eval(fmt.Sprintf(`(() => {
-		const button = %s;
-		if (!button) return false;
-		button.click();
-		return true;
-	})()`, cloudSignOutConfirm)); err != nil {
-		t.Fatal(err)
-	}
+	whiteboxWaitContext(t, ctx, page, whiteboxDesktopLogin)
 }

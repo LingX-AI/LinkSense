@@ -36,7 +36,6 @@ func TestNativeWorkbenchComputerUse(t *testing.T) {
 	}
 	nativeWhiteboxSession(t, true)
 	d := nativeWhitebox.desktop
-	d.desktopWorkbench = true
 	workspace := t.TempDir()
 	var workspacePicks atomic.Int32
 	d.localCodexWorkspaceDialog = func(options mygo.OpenDialogOptions) ([]string, error) {
@@ -73,7 +72,6 @@ func TestNativeWorkbenchComputerUse(t *testing.T) {
 		}
 		d.localCodex.computerPlatform = nil
 		d.localCodexWorkspaceDialog = nil
-		d.desktopWorkbench = false
 		_ = preferences.Delete(localCodexPathPreference)
 	})
 	if err := preferences.Set(localCodexPathPreference, cli.path); err != nil {

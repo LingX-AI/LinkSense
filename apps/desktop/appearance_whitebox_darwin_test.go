@@ -15,7 +15,6 @@ type appearanceUiSurface struct {
 	StoredFontSize string `json:"storedFontSize"`
 	FontControl    bool   `json:"fontControl"`
 	FontPreview    bool   `json:"fontPreview"`
-	FontCards      int    `json:"fontCards"`
 	FontCopy       bool   `json:"fontCopy"`
 	SampleCopy     bool   `json:"sampleCopy"`
 }
@@ -27,7 +26,6 @@ const appearanceUiProbe = `(() => ({
 	storedFontSize: localStorage.getItem("linksense.uiFontSize") || "",
 	fontControl: document.querySelector("#appearance-font-size") !== null,
 	fontPreview: document.querySelector(".appearance-font-size-control") !== null,
-	fontCards: document.querySelectorAll('[data-slot="settings-card"]').length,
 	fontCopy: document.body.innerText.includes("UI font size"),
 	sampleCopy: document.body.innerText.includes("Your AI partner for knowledge, analysis, and everyday work.")
 }))()`
@@ -67,37 +65,36 @@ func TestNativeAppearanceKeepsMacUiFontSizeFixed(t *testing.T) {
 	if got := page.ZoomFactor(); got != 1 {
 		t.Fatalf("the native main window did not start at 100%%: %v", got)
 	}
-	whiteboxWait(t, page, `location.pathname === "/conversations/new" && document.body.innerText.includes("Eli")`)
+	whiteboxWait(t, page, `location.pathname === "/desktop/workbench/local" &&
+		document.querySelector('[data-slot="desktop-workbench"]') !== null`)
 	if _, err := page.Eval(`localStorage.setItem("linksense.uiFontSize", "18"); localStorage.setItem("linksense.language", "en-US")`); err != nil {
 		t.Fatal(err)
 	}
 	whiteboxReload(t, page)
-	whiteboxWait(t, page, `location.pathname === "/conversations/new" && document.body.innerText.includes("Eli")`)
+	whiteboxWait(t, page, `location.pathname === "/desktop/workbench/local" &&
+		document.querySelector('[data-slot="desktop-workbench"]') !== null`)
 	assertFixedAppearanceFontSize(t, "the reloaded Mac app", appearanceSurface(t, page))
 
-	if err := page.LoadURL("/settings/general"); err != nil {
+	if err := page.LoadURL("/settings/desktop"); err != nil {
 		t.Fatal(err)
 	}
-	whiteboxWait(t, page, `location.pathname === "/settings/general" && document.querySelector('.settings-navigation-link[href="/settings/appearance"]') !== null`)
-	if _, err := page.Eval(`document.querySelector('.settings-navigation-link[href="/settings/appearance"]')?.click()`); err != nil {
-		t.Fatal(err)
-	}
-	whiteboxWait(t, page, `location.pathname === "/settings/appearance" && document.querySelector('[role="radiogroup"]') !== null`)
+	whiteboxWait(t, page, `location.pathname === "/settings/desktop" &&
+		document.querySelector('[data-slot="desktop-workbench-settings-page"]') !== null`)
 	surface := appearanceSurface(t, page)
-	assertFixedAppearanceFontSize(t, "Mac Appearance", surface)
-	if surface.FontControl || surface.FontPreview || surface.FontCards != 0 || surface.FontCopy || surface.SampleCopy {
-		t.Fatalf("Mac Appearance retained the font-size control or copy: %+v", surface)
+	assertFixedAppearanceFontSize(t, "Desktop settings", surface)
+	if surface.FontControl || surface.FontPreview || surface.FontCopy || surface.SampleCopy {
+		t.Fatalf("Desktop settings retained the font-size control or copy: %+v", surface)
 	}
 
-	if _, err := page.Eval(`document.querySelector('label[for="appearance-theme-dark"]')?.click()`); err != nil {
+	if _, err := page.Eval(`document.documentElement.dataset.theme = "dark"; document.documentElement.classList.add("dark")`); err != nil {
 		t.Fatal(err)
 	}
-	whiteboxWait(t, page, `document.documentElement.dataset.themePreference === "dark"`)
-	assertFixedAppearanceFontSize(t, "Mac Appearance in dark", appearanceSurface(t, page))
+	whiteboxWait(t, page, `document.documentElement.classList.contains("dark")`)
+	assertFixedAppearanceFontSize(t, "Desktop settings in dark", appearanceSurface(t, page))
 
-	if _, err := page.Eval(`document.querySelector('label[for="appearance-theme-light"]')?.click()`); err != nil {
+	if _, err := page.Eval(`document.documentElement.dataset.theme = "light"; document.documentElement.classList.remove("dark")`); err != nil {
 		t.Fatal(err)
 	}
-	whiteboxWait(t, page, `document.documentElement.dataset.themePreference === "light"`)
-	assertFixedAppearanceFontSize(t, "Mac Appearance in light", appearanceSurface(t, page))
+	whiteboxWait(t, page, `!document.documentElement.classList.contains("dark")`)
+	assertFixedAppearanceFontSize(t, "Desktop settings in light", appearanceSurface(t, page))
 }

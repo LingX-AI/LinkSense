@@ -16,12 +16,10 @@ import (
 func TestNativeDesktopWorkbenchShellUsesOnlyLocalRoutes(t *testing.T) {
 	nativeWhiteboxSession(t, true)
 	d := nativeWhitebox.desktop
-	d.desktopWorkbench = true
 	d.localCodex.mu.Lock()
 	d.localCodex.searchDirs = []string{t.TempDir()}
 	d.localCodex.mu.Unlock()
 	t.Cleanup(func() {
-		d.desktopWorkbench = false
 		d.localCodex.mu.Lock()
 		d.localCodex.searchDirs = nil
 		d.localCodex.mu.Unlock()
@@ -52,13 +50,11 @@ func clickNativeMenuItem(t *testing.T, menu *mygo.Menu, id string) {
 func TestNativeDesktopLocalWorkbenchCodexStates(t *testing.T) {
 	nativeWhiteboxSession(t, true)
 	d := nativeWhitebox.desktop
-	d.desktopWorkbench = true
 	bin := t.TempDir()
 	d.localCodex.mu.Lock()
 	d.localCodex.searchDirs = []string{bin}
 	d.localCodex.mu.Unlock()
 	t.Cleanup(func() {
-		d.desktopWorkbench = false
 		d.localCodex.mu.Lock()
 		d.localCodex.searchDirs = nil
 		d.localCodex.mu.Unlock()

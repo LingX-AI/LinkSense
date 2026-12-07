@@ -6,7 +6,7 @@ package main
 // React Settings page runs in the platform WebView, calls the generated
 // desktop bindings, receives native desktop:update-changed events, and is
 // served by the real desktopUpdates controller. Only that controller's
-// MyGo check/install/lease/relaunch/opener seams are synthetic, exactly as
+// MyGo check/install/relaunch/opener seams are synthetic, exactly as
 // the update lifecycle unit tests inject them; no product code is replaced.
 //
 //	go test -tags desktop_whitebox -run '^TestNativeUpdateSettings' -count=1 -timeout=120s ./...
@@ -16,6 +16,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sync"
 	"sync/atomic"
@@ -46,8 +47,6 @@ type updateUIProgress struct {
 
 type updateUISeam struct {
 	mu             sync.Mutex
-	busyFirst      atomic.Bool
-	acquireCalls   atomic.Int32
 	installCalls   atomic.Int32
 	progress       []updateUIProgress
 	opened         string
@@ -100,12 +99,6 @@ func newUpdateUI(t *testing.T, desktop *Desktop, installEnabled bool, installerU
 		}
 		return nil
 	}
-	u.acquire = func(context.Context) (updateLease, error) {
-		if seam.acquireCalls.Add(1) == 1 && seam.busyFirst.Load() {
-			return nil, errUpdateAdmissionBusy
-		}
-		return &fakeUpdateLease{}, nil
-	}
 	u.relaunch = func() { h.relaunch.Add(1) }
 	u.quit = func() { h.quit.Add(1) }
 	u.openInstaller = func(raw string) error {
@@ -122,6 +115,8 @@ func newUpdateUI(t *testing.T, desktop *Desktop, installEnabled bool, installerU
 	u.start()
 	t.Cleanup(func() {
 		u.shutdown()
+		// The fake relaunch leaves this process alive, unlike a real staged restart.
+		(&localCodexUpdateLease{state: &desktop.localCodex}).release()
 		if desktop.updates == u {
 			desktop.updates = nil
 		}
@@ -139,11 +134,12 @@ func updateUIOpenSettings(t *testing.T, d *Desktop) *mygo.Page {
 	}
 	t.Cleanup(win.Destroy)
 	page := win.Page()
-	whiteboxWait(t, page, `location.pathname === "/conversations/new" && document.body.innerText.includes("Eli")`)
-	if err := page.LoadURL("/settings/general"); err != nil {
+	whiteboxWait(t, page, whiteboxDesktopWorkbench)
+	if err := page.LoadURL("/settings/desktop"); err != nil {
 		t.Fatal(err)
 	}
-	whiteboxWait(t, page, `location.pathname === "/settings/general" && document.querySelector("#desktop-update-heading") !== null`)
+	whiteboxWait(t, page, whiteboxDesktopSettings+` &&
+		document.querySelector("#desktop-update-heading") !== null`)
 	return page
 }
 
@@ -226,6 +222,17 @@ func updateUIEvents(t *testing.T, page *mygo.Page) []DesktopUpdateResult {
 
 func TestNativeUpdateSettingsInstallsStagedCandidateThroughWKWebView(t *testing.T) {
 	d := nativeWhitebox.desktop
+	// The workbench starts automatic discovery before navigation to Settings.
+	// The admission check below supplies its own synthetic App Server state.
+	d.localCodex.mu.Lock()
+	previousSearchDirs := d.localCodex.searchDirs
+	d.localCodex.searchDirs = []string{t.TempDir()}
+	d.localCodex.mu.Unlock()
+	t.Cleanup(func() {
+		d.localCodex.mu.Lock()
+		d.localCodex.searchDirs = previousSearchDirs
+		d.localCodex.mu.Unlock()
+	})
 	u, h, seam := newUpdateUI(t, d, true, "")
 	page := updateUIOpenSettings(t, d)
 
@@ -276,17 +283,44 @@ func TestNativeUpdateSettingsInstallsStagedCandidateThroughWKWebView(t *testing.
 	})()`)
 	updateUIWaitButton(t, page, "Install update")
 
-	// The first attempt is refused by the injected runner lease; the panel
-	// must show the busy guidance, keep the same candidate, and not call the
-	// installer or install until the user clicks again.
-	seam.busyFirst.Store(true)
+	// Exercise the real local admission gate against native turn state.
+	const threadID, turnID = "11111111-1111-7111-8111-111111111111", "22222222-2222-7222-8222-222222222222"
+	lease, ok := d.account.lease()
+	if !ok {
+		t.Fatal("the workbench has no verified account")
+	}
+	runContext, cancel := context.WithCancel(lease.sessionCtx)
+	t.Cleanup(cancel)
+	client := &localCodexClient{
+		done: make(chan struct{}),
+		activeTurns: map[string]localCodexTurnExecution{
+			threadID: {turnID: turnID},
+		},
+	}
+	run := &desktopLocalCodexRun{ctx: runContext, cancel: cancel, lease: lease, client: client}
+	d.localCodex.mu.Lock()
+	if d.localCodex.run != nil {
+		d.localCodex.mu.Unlock()
+		t.Fatal("update fixture must run without an installed Codex runtime")
+	}
+	d.localCodex.run = run
+	t.Cleanup(func() {
+		d.localCodex.mu.Lock()
+		if d.localCodex.run == run {
+			d.localCodex.run = nil
+		}
+		d.localCodex.mu.Unlock()
+	})
+	d.localCodex.mu.Unlock()
 	updateUIButton(t, page, "Install update")
-	whiteboxWait(t, page, `document.body.innerText.includes("A local task is running on this Mac. Finish or stop it before installing the update.")`)
-	if seam.installCalls.Load() != 0 || seam.acquireCalls.Load() != 1 {
-		t.Fatalf("a refused install reached the installer: installs=%d acquires=%d", seam.installCalls.Load(), seam.acquireCalls.Load())
+	whiteboxWait(t, page, `document.body.innerText.includes("A local task is running. Finish or stop it before installing the update.")`)
+	if seam.installCalls.Load() != 0 {
+		t.Fatal("a refused install reached the installer")
 	}
 	updateUIWaitButton(t, page, "Install update")
-	t.Logf("first install was refused by the injected busy lease and kept the candidate for retry")
+	client.handleNotification("turn/completed", json.RawMessage(
+		fmt.Sprintf(`{"threadId":%q,"turn":{"id":%q,"status":"completed"}}`, threadID, turnID),
+	))
 
 	// Retry: the controller emits each real byte count as a new revision.
 	updateUIButton(t, page, "Install update")
@@ -294,6 +328,12 @@ func TestNativeUpdateSettingsInstallsStagedCandidateThroughWKWebView(t *testing.
 	case <-seam.installStarted:
 	case <-time.After(10 * time.Second):
 		t.Fatal("the retried install never reached the native installer")
+	}
+	if end, err := d.beginLocalCodexSubmit(run); end != nil || !errors.Is(err, errLocalCodexBusy) {
+		if end != nil {
+			end()
+		}
+		t.Fatalf("an in-place update admitted a new turn: %v", err)
 	}
 	updateUIWaitProgress(t, page, "25", "25%")
 	advanceUpdateUI(t, seam)

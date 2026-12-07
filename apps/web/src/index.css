@@ -1192,6 +1192,8 @@ html[data-desktop-platform="darwin"] {
 }
 
 html[data-desktop-platform="darwin"] [data-slot="desktop-workbench-titlebar"] {
+  /* Keep the 36px Settings control inside the lane when the sidebar is collapsed. */
+  padding-block: 0;
   padding-left: calc(var(--mygo-titlebar-inset-left, 0px) + 10px);
 }
 
