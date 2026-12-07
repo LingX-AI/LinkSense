@@ -211,11 +211,11 @@ export function SystemUpdateSettings() {
             </Alert>
             <TutorialCommand
               title={t("systemUpdate.tutorial.linux")}
-              command="curl -fsSL https://raw.githubusercontent.com/LingX-AI/linksense/main/upgrade.sh | sudo sh"
+              command="curl -fsSL https://linksense.org/raw/LingX-AI/linksense/main/deploy/install/upgrade.sh | sudo sh"
             />
             <TutorialCommand
               title={t("systemUpdate.tutorial.macos")}
-              command="curl -fsSL https://raw.githubusercontent.com/LingX-AI/linksense/main/upgrade.sh | sh"
+              command="curl -fsSL https://linksense.org/raw/LingX-AI/linksense/main/deploy/install/upgrade.sh | sh"
             />
             <ol className="list-decimal pl-5 text-sm text-muted-foreground">
               <li>{t("systemUpdate.tutorial.steps.maintenance")}</li>

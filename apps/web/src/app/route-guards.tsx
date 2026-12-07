@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next"
 
 import { useAuth } from "@/app/auth-state"
 import { useBootstrap } from "@/app/bootstrap-state"
+import { rememberBrowserUseLoginReturn } from "@/app/external-login-destination"
 import { hasMaintenanceAdminEntry } from "@/app/maintenance-admin-entry"
 import { useProductName } from "@/app/product-branding"
 import {
@@ -16,6 +17,9 @@ import { MaintenancePage } from "@/pages/maintenance-page"
 import { MaintenanceIndicator } from "@/components/shell/maintenance-indicator"
 import { MaintenanceNoticeDialog } from "@/components/shell/maintenance-notice-dialog"
 import { KnowledgeUploadSessionProvider } from "@/features/knowledge-bases/knowledge-upload-session-provider"
+import { ApiError } from "@/api/client"
+import { getErrorMessage } from "@/api/error-message"
+import { browserExtensionSettingsPath } from "@/features/browser-use/settings-path"
 
 const maintenanceAdminAuthPaths = new Set([
   "/login",
@@ -29,7 +33,7 @@ const maintenanceAdminAuthPaths = new Set([
 export function BootstrapGate() {
   const { t } = useTranslation()
   const productName = useProductName()
-  const { bootstrap, isLoading, refetch } = useBootstrap()
+  const { bootstrap, isLoading, error, refetch } = useBootstrap()
   const { status, user } = useAuth()
   const location = useLocation()
   const content = (
@@ -48,7 +52,12 @@ export function BootstrapGate() {
         <div role="alert" className="grid gap-6">
           <AccountAccessHeading
             title={t("bootstrap.unavailableTitle", { productName })}
-            description={t("bootstrap.unavailableDescription", { productName })}
+            description={
+              error instanceof ApiError &&
+              error.errorCode === "CLIENT_UPDATE_REQUIRED"
+                ? getErrorMessage(error, t, { productName })
+                : t("bootstrap.unavailableDescription", { productName })
+            }
           />
           <Button type="button" className="w-full" onClick={refetch}>
             {t("common.retry")}
@@ -88,11 +97,15 @@ export function ProtectedRoute() {
   if (status === "loading") return <LoadingState fullScreen />
   if (status === "error") return <SessionRestoreError />
   if (status === "anonymous") {
+    const from =
+      `${location.pathname}${location.hash}` === browserExtensionSettingsPath
+        ? browserExtensionSettingsPath
+        : location.pathname
     return (
       <Navigate
         to="/login"
         replace
-        state={{ from: location.pathname, fromUserId: destinationUserId }}
+        state={{ from, fromUserId: destinationUserId }}
       />
     )
   }
@@ -110,6 +123,17 @@ export function ProtectedRoute() {
 export function PublicAuthRoute() {
   const { status } = useAuth()
   const location = useLocation()
+
+  useEffect(() => {
+    if (
+      location.pathname !== "/login" ||
+      (status !== "anonymous" && status !== "authenticated")
+    )
+      return
+    rememberBrowserUseLoginReturn(
+      status === "anonymous" ? location.state : null
+    )
+  }, [location.pathname, location.state, status])
 
   if (status === "loading") return <LoadingState fullScreen />
   if (status === "error") return <SessionRestoreError />
@@ -184,10 +208,11 @@ function resolveAuthenticatedDestination(
   ) {
     return fallback
   }
-
-  const destination = new URL(state.from, window.location.origin)
+  const source = new URL(window.location.href)
+  const destination = new URL(state.from, source)
   if (
-    destination.origin !== window.location.origin ||
+    destination.protocol !== source.protocol ||
+    destination.host !== source.host ||
     destination.pathname.startsWith("/api/") ||
     [
       "/login",

@@ -2,6 +2,7 @@ import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 
+import { WEB_SITE_BACKEND_PREPARE_TIMEOUT_MS, type InternalWebSiteToolConfirm, type InternalWebSiteToolRequest } from "@linksense/shared"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { parseRunnerConfig } from "../src/config.js"
@@ -11,7 +12,9 @@ import {
   WorkerContractVersionMismatchError,
   type WorkerManager,
 } from "../src/controller/worker-manager.js"
+import { HttpRunnerEventSink } from "../src/event-sink.js"
 import { RuntimeCleanupError } from "../src/runtime-cleanup.js"
+import { WorkspaceManager } from "../src/workspace/workspace-manager.js"
 
 const ownerId = "01900000-0000-7000-8000-000000000002"
 const otherOwnerId = "01900000-0000-7000-8000-000000000003"
@@ -83,6 +86,25 @@ describe("published service routing", () => {
       expect(response.statusCode).toBe(200);
       expect(fetchMock).toHaveBeenCalledOnce();
       expect(JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body))).toEqual(payload);
+    } finally { await server.close(); }
+  });
+  it("relays cloud local-tool calls to the API with the owner identity", async () => {
+    const { server } = await createServer();
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ ok: true }));
+    vi.stubGlobal("fetch", fetchMock);
+    const payload = { conversationId: ownerId, turnId: otherOwnerId, operation: "file.read", input: { path: "hello.txt" } };
+    const url = "/internal/local-tools/execute";
+    try {
+      expect((await server.inject({ method: "POST", url, payload })).statusCode).toBe(401);
+      const accepted = await server.inject({ method: "POST", url, payload, headers: {
+        authorization: `Bearer ${ownerWorkerSecret(ownerId, secret)}`, "x-linksense-owner-id": ownerId,
+      } });
+      expect(accepted.statusCode).toBe(200);
+      expect(accepted.json()).toEqual({ ok: true });
+      const [destination, init] = fetchMock.mock.calls[0]!;
+      expect(String(destination)).toBe("http://api:4000/internal/local-tools/execute");
+      expect(new Headers(init?.headers).get("x-linksense-owner-id")).toBe(ownerId);
+      expect(JSON.parse(String(init?.body))).toEqual(payload);
     } finally { await server.close(); }
   });
   it("relays personal Microsoft connections with the owner identity and blocks external service credentials", async () => {
@@ -162,6 +184,47 @@ describe("published service routing", () => {
     expect(new Headers(fetchMock.mock.calls[0]?.[1]?.headers).get("x-linksense-service-session")).toBe(session)
     await server.close()
   })
+
+  it.each(["/internal/web-sites", "/internal/web-sites?trace=1"])(
+    "keeps the site management callback private from published service sessions (%s)",
+    async (url) => {
+      const { server } = await createServer()
+      const session = "01900000-0000-7000-8000-000000000011"
+      const receipt = { items: [], next_cursor: null }
+      const fetchMock = vi.fn<typeof fetch>().mockImplementation(async () => Response.json(receipt))
+      vi.stubGlobal("fetch", fetchMock)
+      const payload = { conversationId: ownerId, turnId: otherOwnerId, request: { operation: "list" } }
+      try {
+        const denied = await server.inject({
+          method: "POST",
+          url,
+          payload,
+          headers: {
+            authorization: `Bearer ${ownerWorkerSecret(ownerId, secret, session)}`,
+            "x-linksense-owner-id": ownerId,
+            "x-linksense-service-session": session,
+          },
+        })
+        expect(denied.statusCode).toBe(403)
+        expect(denied.json()).toEqual({ error_code: "RUNNER_SERVICE_SCOPE_MISMATCH" })
+        expect(fetchMock).not.toHaveBeenCalled()
+        const allowed = await server.inject({
+          method: "POST",
+          url,
+          payload,
+          headers: {
+            authorization: `Bearer ${ownerWorkerSecret(ownerId, secret)}`,
+            "x-linksense-owner-id": ownerId,
+          },
+        })
+        expect(allowed.statusCode).toBe(200)
+        expect(allowed.json()).toEqual(receipt)
+        expect(fetchMock).toHaveBeenCalledTimes(1)
+      } finally {
+        await server.close()
+      }
+    },
+  )
 })
 describe("controller authentication and routing", () => {
   it.each(["GET", "PUT"] as const)("does not expose the removed environment settings endpoint (%s)", async (method) => {
@@ -752,6 +815,54 @@ describe("controller authentication and routing", () => {
       }
       expect(fetchMock).toHaveBeenCalledTimes(2)
     } finally {
+      await server.close()
+    }
+  })
+
+  it("keeps backend preparation and binding intact across the worker and controller relays", async () => {
+    const { server } = await createServer()
+    const root = await mkdtemp(path.join(tmpdir(), "linksense-web-site-relay-"))
+    roots.push(root)
+    const timeoutSpy = vi.spyOn(AbortSignal, "timeout")
+    const receipt = { tool: "prepare_web_site_backend", backend: { id: ownerId } }
+    const apiFetch = vi.fn<typeof fetch>(async () => Response.json(receipt))
+    vi.stubGlobal("fetch", apiFetch)
+    const workerSecret = ownerWorkerSecret(ownerId, secret)
+    const controllerFetch = vi.fn<typeof fetch>(async (url, init) => {
+      const input = new Request(url, init)
+      const reply = await server.inject({
+        method: "POST", url: new URL(input.url).pathname, headers: Object.fromEntries(input.headers), payload: await input.text(),
+      })
+      return new Response(reply.body, { status: reply.statusCode, headers: { "content-type": "application/json" } })
+    })
+    const sink = new HttpRunnerEventSink("http://controller.test", workerSecret,
+      new WorkspaceManager(root, undefined, { fixedOwnerId: ownerId }), { fetch: controllerFetch })
+    const scope = { conversationId: ownerId, turnId: otherOwnerId }
+    const signal = new AbortController().signal
+    const prepare: InternalWebSiteToolRequest = {
+      ...scope, request: { tool: "prepare_web_site_backend", name: "Test application" },
+    }
+    const confirm: InternalWebSiteToolConfirm = {
+      ...scope, confirmation: { tool: "update_site", site_id: ownerId, file_id: otherOwnerId, backend_id: ownerId,
+        expected: { name: "Test application", slug: "test-app", status: "published", release_id: otherOwnerId } },
+    }
+    try {
+      await expect(sink.manageWebSite({ ...prepare, signal })).resolves.toEqual(receipt)
+      expect(timeoutSpy).toHaveBeenCalledWith(WEB_SITE_BACKEND_PREPARE_TIMEOUT_MS + 5_000)
+      expect(timeoutSpy).toHaveBeenCalledWith(WEB_SITE_BACKEND_PREPARE_TIMEOUT_MS)
+      apiFetch.mockResolvedValueOnce(Response.json({ error_code: "WEB_SITE_CHANGED", message: "Internal details" }, { status: 409 }))
+      await expect(sink.manageWebSite({ ...confirm, signal })).rejects.toMatchObject({ code: "WEB_SITE_CHANGED", message: "WEB_SITE_CHANGED", statusCode: 409 })
+      expect(controllerFetch).toHaveBeenCalledTimes(2)
+      expect(new Headers(controllerFetch.mock.calls[0]?.[1]?.headers).get("authorization")).toBe(`Bearer ${workerSecret}`)
+      expect(apiFetch.mock.calls.map(([url, init]) => ({
+        path: new URL(String(url)).pathname, headers: init?.headers, body: JSON.parse(String(init?.body)),
+      }))).toEqual([
+        { path: "/internal/web-sites/execute", headers: expect.objectContaining({ authorization: `Bearer ${secret}`, "x-linksense-owner-id": ownerId }), body: prepare },
+        { path: "/internal/web-sites/confirm", headers: expect.objectContaining({ authorization: `Bearer ${secret}`, "x-linksense-owner-id": ownerId }), body: confirm },
+      ])
+    } finally {
+      timeoutSpy.mockRestore()
+      await sink.close()
       await server.close()
     }
   })

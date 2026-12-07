@@ -14,7 +14,9 @@ describe("the repository-pinned Codex runtime", () => {
       stdout: `codex-cli ${runtimeVersion.version}\n`,
     });
 
-    await expect(assertCodexRuntimeVersion({ command: "/managed/codex" }, run)).resolves.toBeUndefined();
+    await expect(
+      assertCodexRuntimeVersion({ command: "/managed/codex" }, run),
+    ).resolves.toBe(runtimeVersion.version);
 
     expect(CODEX_SCHEMA_VERSION).toBe(runtimeVersion.version);
     expect(run).toHaveBeenCalledExactlyOnceWith("/managed/codex", ["--version"], {
@@ -25,7 +27,7 @@ describe("the repository-pinned Codex runtime", () => {
     vi.unstubAllEnvs();
   });
 
-  it.each(["0.150.1", "0.154.0", "999.0.0"])("rejects Codex %s before it can serve tasks", async (version) => {
+  it.each(["0.150.1", "0.154.0", "0.170.0", "999.0.0"])("rejects Codex %s before it can serve tasks", async (version) => {
     const run = vi.fn<CodexVersionCommand>().mockResolvedValue({ stdout: `codex-cli ${version}\n` });
 
     await expect(assertCodexRuntimeVersion({ command: "codex" }, run)).rejects.toThrow(

@@ -33,7 +33,7 @@ https://github.com/user-attachments/assets/5de21bc9-9bb7-4773-a67f-6421036a5720
 LinkSense 支持安装了 Docker 的 Linux 和 macOS。最快的安装方式是将下面的提示词交给编程助手：
 
 ```text
-Help me install and start LinkSense Core by following https://raw.githubusercontent.com/LingX-AI/linksense/main/Install.md
+Help me install and start LinkSense Core by following https://linksense.org/raw/LingX-AI/linksense/main/Install.md
 ```
 
 手动安装时，可选择 [Core](https://linksense.org/doc/zh-CN/deploy/core/) 或
@@ -56,7 +56,7 @@ Help me install and start LinkSense Core by following https://raw.githubusercont
 | 运维、修复或升级现有部署 | [运维参考](https://linksense.org/doc/zh-CN/deploy/operations/) |
 | 执行任务并使用组织共享资源 | [用户指南](https://linksense.org/doc/zh-CN/user-guide/overview/) |
 | 管理成员、模型、权限与用量 | [管理员指南](https://linksense.org/doc/zh-CN/admin-guide/overview/) |
-| 构建应用或连接外部系统 | [开发者指南](https://linksense.org/doc/zh-CN/developer-guide/interactive-application/) |
+| 构建应用或连接外部系统 | [交互式应用指南](https://linksense.org/doc/zh-CN/developer-guide/interactive-application/) |
 | 从源码开发或了解运行机制 | [源码开发](https://linksense.org/doc/zh-CN/deploy/development/) · [系统架构](https://linksense.org/doc/zh-CN/deploy/architecture/) |
 
 如需私有化部署或业务系统集成，请发送邮件至 [hello@linksense.org](mailto:hello@linksense.org)，说明部署环境、预计使用规模和希望接入的系统。
@@ -98,7 +98,7 @@ LinkSense 自有代码采用 [CPAL-1.0](./LICENSE) 许可。内部部署、署�
 
 ## 加入用户群
 
-<img src="./docs/brand/wechat-group-2026-12-07.png" alt="LinkSense 用户群二维码" width="400">
+<img src="./docs/brand/wechat-group-2026-12-14.png" alt="LinkSense 用户群二维码" width="400">
 
 该二维码 7 天内有效。过期或无法入群时，请发送邮件至
 [hello@linksense.org](mailto:hello@linksense.org) 获取最新入群方式。

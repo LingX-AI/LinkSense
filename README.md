@@ -34,7 +34,7 @@ Both editions run the same product code and differ in whether built-in Knowledge
 LinkSense supports Linux and macOS hosts with Docker. The fastest installation path is to give a coding agent this prompt:
 
 ```text
-Help me install and start LinkSense Core by following https://raw.githubusercontent.com/LingX-AI/linksense/main/Install.md
+Help me install and start LinkSense Core by following https://linksense.org/raw/LingX-AI/linksense/main/Install.md
 ```
 
 For a manual installation, choose [Core](https://linksense.org/doc/deploy/core/) or [Full](https://linksense.org/doc/deploy/full/). The site covers host checks, Docker requirements, installation commands, and [first-time setup](https://linksense.org/doc/deploy/first-setup/).
@@ -55,7 +55,7 @@ For a manual installation, choose [Core](https://linksense.org/doc/deploy/core/)
 | Operate, repair, or upgrade a deployment | [Operations](https://linksense.org/doc/deploy/operations/) |
 | Run tasks and use shared resources | [User guide](https://linksense.org/doc/user-guide/overview/) |
 | Manage members, models, permissions, and usage | [Administrator guide](https://linksense.org/doc/admin-guide/overview/) |
-| Build applications or connect external systems | [Developer guide](https://linksense.org/doc/developer-guide/interactive-application/) |
+| Build applications or connect external systems | [Interactive application guide](https://linksense.org/doc/developer-guide/interactive-application/) |
 | Work from source or understand the runtime | [Source development](https://linksense.org/doc/deploy/development/) · [Architecture](https://linksense.org/doc/deploy/architecture/) |
 
 For private deployment or business system integration, email [hello@linksense.org](mailto:hello@linksense.org) with your environment, expected usage, and the systems you want to connect.
@@ -75,7 +75,7 @@ Choose the channel that best fits your question:
 - [GitHub Issues](https://github.com/LingX-AI/LinkSense/issues): Report reproducible bugs and track engineering work. Read the [contribution guide](./.github/CONTRIBUTING.md) before opening one.
 - [Discord](https://discord.gg/NBQYnaDWuD): Chat in real time, share your apps, and connect with other LinkSense users.
 - [X](https://x.com/LinkSense_OSS): Follow LinkSense for release news and project updates.
-- [WeChat group](./docs/brand/wechat-group-2026-12-07.png): Scan the QR code to join the LinkSense user group. It is valid for 7 days; if it has expired, email [hello@linksense.org](mailto:hello@linksense.org) for the latest invite.
+- [WeChat group](./docs/brand/wechat-group-2026-12-14.png): Scan the QR code to join the LinkSense user group. It is valid for 7 days; if it has expired, email [hello@linksense.org](mailto:hello@linksense.org) for the latest invite.
 
 ## Security
 

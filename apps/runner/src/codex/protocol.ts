@@ -63,6 +63,7 @@ export type InitializeResponse = {
 };
 
 export type ModelListParams = {
+  modelProvider?: string | null;
   cursor?: string | null;
   limit?: number | null;
   includeHidden?: boolean | null;
@@ -106,12 +107,17 @@ export type CodexErrorInfo =
   | "contextWindowExceeded"
   | "sessionBudgetExceeded"
   | "usageLimitExceeded"
+  | "apiKeySpendLimitExceeded"
+  | "projectSpendLimitExceeded"
+  | "organizationSpendLimitExceeded"
   | "rateLimitExceeded"
   | "flexUnavailable"
   | "serverOverloaded"
   | "modelNotFound"
   | "policyCapacityUnavailable"
+  | "inferenceHookDenied"
   | "cyberPolicy"
+  | "bioPolicy"
   | "misalignmentPolicyViolation"
   | "tooManyDenials"
   | "internalServerError"
@@ -186,6 +192,7 @@ export type ThreadForkParams = {
   runtimeWorkspaceRoots?: string[] | null;
   approvalPolicy?: AskForApproval | null;
   sandbox?: "read-only" | "workspace-write" | "danger-full-access" | null;
+  permissions?: string | null;
   deferGoalContinuation?: boolean;
 };
 
@@ -369,10 +376,10 @@ export type TurnStartParams = {
   cwd: string;
   runtimeWorkspaceRoots: string[];
   approvalPolicy: AskForApproval;
-  sandboxPolicy:
-    | { type: "dangerFullAccess" }
-    | { type: "readOnly"; networkAccess: boolean };
-};
+} & (
+  | { sandboxPolicy: { type: "dangerFullAccess" } | { type: "readOnly"; networkAccess: boolean }; permissions?: never }
+  | { permissions: string; sandboxPolicy?: never }
+);
 
 export type ToolRequestUserInputOption = {
   label: string;

@@ -29,13 +29,13 @@ description: 查看正式发布、安排维护窗口，并在部署主机安全�
 Linux：
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/LingX-AI/linksense/main/upgrade.sh | sudo sh
+curl -fsSL https://linksense.org/raw/LingX-AI/linksense/main/deploy/install/upgrade.sh | sudo sh
 ```
 
 macOS（不要使用 `sudo`）：
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/LingX-AI/linksense/main/upgrade.sh | sh
+curl -fsSL https://linksense.org/raw/LingX-AI/linksense/main/deploy/install/upgrade.sh | sh
 ```
 
 脚本会识别 Core 或 Full 版本，等待运行中的任务结束，并在数据库迁移前创建经过验证的 PostgreSQL 备份。保存脚本输出的备份地址；数据库迁移开始后的失败不会自动回滚数据库。

@@ -51,7 +51,7 @@ quotas. Compatibility mode is displayed whenever the instance is managed.
 For a host with broken CPU quota support:
 
 ```sh
-curl -fsSL -o install-full.sh https://raw.githubusercontent.com/LingX-AI/linksense/main/install-full.sh
+curl -fsSL -o install-full.sh https://linksense.org/raw/LingX-AI/linksense/main/deploy/install/install-full.sh
 sudo --preserve-env=http_proxy,https_proxy,HTTP_PROXY,HTTPS_PROXY,ALL_PROXY,all_proxy,NO_PROXY,no_proxy env LINKSENSE_CPU_QUOTA_MODE=compatible sh install-full.sh
 ```
 
@@ -126,7 +126,7 @@ An older installed management script carries its old configuration writer and
 cannot retroactively gain the new preservation checks:
 
 ```sh
-curl -fsSL -o upgrade.sh https://raw.githubusercontent.com/LingX-AI/linksense/main/upgrade.sh
+curl -fsSL -o upgrade.sh https://linksense.org/raw/LingX-AI/linksense/main/deploy/install/upgrade.sh
 sudo --preserve-env=http_proxy,https_proxy,HTTP_PROXY,HTTPS_PROXY,ALL_PROXY,all_proxy,NO_PROXY,no_proxy env LINKSENSE_INSTALL_DIR=/opt/linksense sh upgrade.sh
 ```
 
@@ -134,6 +134,7 @@ Use the actual installation path and the existing compatible mode when needed.
 This upgrades the existing instance and management tools; it does not require
 recreating accounts, resources, or data volumes. Subsequent upgrades use the
 updated installed tooling.
+
 
 ## Downloads and resumable installation
 
@@ -303,12 +304,12 @@ to these files.
 ### Run the network check
 
 Download the bootstrap first, then execute it only after curl succeeds. This
-also protects the first raw.githubusercontent.com download, which cannot be
-retried by a script that has not started:
+also protects the first bootstrap download, which cannot be retried by a
+script that has not started:
 
 ```sh
 curl --http1.1 --retry 3 --retry-delay 2 --connect-timeout 15 --max-time 300 \
-  -fsSL -o install-core.sh https://raw.githubusercontent.com/LingX-AI/linksense/main/install-core.sh &&
+  -fsSL -o install-core.sh https://linksense.org/raw/LingX-AI/linksense/main/deploy/install/install-core.sh &&
 sh install-core.sh --check-network
 # After reviewing the diagnostic results, run the installer:
 # macOS:
@@ -347,8 +348,9 @@ tools for `linksense doctor --network`.
 
 Network diagnostics report each channel independently and exit nonzero if any
 check fails. They GET the actual release manifest; the default GitHub release
-source also checks the raw bootstrap. Custom sources with bundled diagnostics do
-not require GitHub connectivity; the fallback for older release installers needs
+source also checks the bootstrap, first on linksense.org and then on GitHub raw.
+Custom sources with bundled diagnostics do not require GitHub connectivity; the
+fallback for older release installers needs the linksense.org mirror or
 raw.githubusercontent.com to download the shared diagnostic helper. Before
 installation they pull the small `hello-world:latest`
 diagnostic image only if release metadata cannot be validated; that fallback
