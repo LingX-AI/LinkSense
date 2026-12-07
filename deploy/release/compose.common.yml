@@ -18,11 +18,12 @@ services:
     volumes:
       - postgres-data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U $$POSTGRES_USER -d $$POSTGRES_DB"]
       interval: 5s
       timeout: 5s
       retries: 30
       start_period: 10s
+      start_interval: 1s
     logging: *default-logging
 
   redis:
@@ -45,6 +46,7 @@ services:
       timeout: 5s
       retries: 30
       start_period: 5s
+      start_interval: 1s
     logging: *default-logging
 
   minio:
@@ -63,6 +65,7 @@ services:
       timeout: 5s
       retries: 30
       start_period: 10s
+      start_interval: 1s
     logging: *default-logging
 
   minio-init:
@@ -192,6 +195,7 @@ services:
       timeout: 5s
       retries: 30
       start_period: 20s
+      start_interval: 2s
     logging: *default-logging
 
   api:
@@ -267,6 +271,7 @@ services:
       timeout: 10s
       retries: 40
       start_period: 30s
+      start_interval: 2s
     logging: *default-logging
 
   web:
@@ -288,6 +293,7 @@ services:
       timeout: 5s
       retries: 20
       start_period: 5s
+      start_interval: 1s
     logging: *default-logging
 
   gateway:
@@ -320,6 +326,7 @@ services:
       timeout: 5s
       retries: 20
       start_period: 5s
+      start_interval: 1s
     logging: *default-logging
 
 volumes:

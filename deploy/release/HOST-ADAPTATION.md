@@ -144,10 +144,10 @@ fall back to HTTP/1.1. Authentication, certificate and integrity failures stop.
 Digest-keyed cached resources are verified before reuse. Partial known-digest
 files can resume, but must pass the final hash; rejected ranges restart cleanly.
 
-Images are pinned by digest and reused when present. Pulls have a 20-minute
-per-attempt cap within a 45-minute phase deadline, with up to three attempts for
-transient failures when no fallback source is configured. Docker commands have
-deadlines, and readiness requests bypass shell proxies for loopback.
+Images are pinned by digest and reused when present. Up to four downloads run
+at once, including Full's tokenizer. Image pulls have a 20-minute per-source
+cap within a 45-minute phase deadline. Docker commands have deadlines, and
+readiness requests bypass shell proxies for loopback.
 
 ## Network and proxies
 
@@ -215,8 +215,8 @@ every other image it tries the company Shenzhen ACR repository
 `linksense-registry.cn-shenzhen.cr.aliyuncs.com/rainbow/linksense` first and
 falls back to the original GHCR or Docker Hub reference when that pull fails.
 Both references carry the same immutable digest, so either source pulls
-identical bytes. Gateway and BusyBox are processed before the larger
-application images so GHCR and Docker Hub routes are established early.
+identical bytes. Gateway and BusyBox start alongside larger images so a
+registry failure can surface early while the longest downloads are underway.
 
 Using `script` (provided by macOS or util-linux), Docker's progress is observed:
 a pull without download or extraction progress for the first 30 seconds is

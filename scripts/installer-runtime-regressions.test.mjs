@@ -186,6 +186,9 @@ echo complete > "$DIR/completed"
       const calls = readFileSync(path.join(root, "calls"), "utf8")
       assert.match(calls, /up -d --remove-orphans\nup -d --no-deps --force-recreate gateway/u)
       assert.doesNotMatch(calls, /down|prune|volume rm/u)
+      if (operation === "start") {
+        assert.equal(calls, "up -d --remove-orphans\nup -d --no-deps --force-recreate gateway\n")
+      }
     })
   }
 }

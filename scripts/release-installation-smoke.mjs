@@ -32,6 +32,7 @@ export function verificationPassword() {
 export function publishedInstallationFixture(source) {
   const position = source.indexOf('log_stage "Stage 1: run the read-only host preflight."')
   assert.ok(position > 0, "Unsupported previous installer fixture")
+  const tokenizerStep = /^prepare_tokenizer\(\) \{$/mu.test(source) ? "prepare_tokenizer" : "publish_tokenizer"
   // The candidate installation already verified the host's architecture and
   // socket. Preserve those identities while preparing the old persisted state.
   return `${source.slice(0, position)}
@@ -47,7 +48,7 @@ load_runtime_env
 install_resources
 pull_images
 create_install_volumes
-prepare_tokenizer
+${tokenizerStep}
 start_stack
 activate_management_cli
 write_success_state "$STATE_STARTED_AT"

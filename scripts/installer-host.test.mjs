@@ -363,7 +363,7 @@ STAGE_TIMING_EPOCH=
 STAGE_TIMINGS=
 date() { printf '%s\\n' "$CLOCK"; }
 ${["verify_fresh_targets", "install", "write_env", "load_runtime_env", "fetch_release_resources",
-    "install_resources", "pull_images", "probe_host_runtime", "create_install_volumes", "prepare_tokenizer",
+    "install_resources", "pull_images", "probe_host_runtime", "create_install_volumes", "publish_tokenizer",
     "start_stack", "activate_management_cli", "host_save_tools", "print_initialization_credential",
     "restore_pre_migration_upgrade", "cleanup"].map(name => `${name}() { :; }`).join("\n")}
 write_pending_state() { STATE_STARTED_AT=fixture; }

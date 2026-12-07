@@ -1,5 +1,6 @@
 import assert from "node:assert/strict"
 import { spawnSync } from "node:child_process"
+import { createHash } from "node:crypto"
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
@@ -14,7 +15,7 @@ const acr = "linksense-registry.cn-shenzhen.cr.aliyuncs.com/rainbow/linksense"
 const acrImage = `${acr}@${digest}`
 const mirror = `mirror-a.example/lingx-ai/linksense-api@${digest}`
 function fn(name) {
-  const match = installer.match(new RegExp(`^${name}\\(\\) \\{\\n[\\s\\S]*?^\\}`, "mu"))
+  const match = installer.match(new RegExp(`^${name}\\(\\) [\\{\\(]\\n[\\s\\S]*?^[\\}\\)]$`, "mu"))
   assert.ok(match, name)
   return match[0]
 }
@@ -24,7 +25,7 @@ function directory(t) {
   return dir
 }
 function run(source, environment = {}, args = []) {
-  return spawnSync("/bin/sh", ["-c", `set -eu\n${helpers}\n${source}`, "sh", ...args], {
+  return spawnSync(process.env.LINKSENSE_TEST_SHELL ?? "/bin/sh", ["-c", `set -eu\n${helpers}\n${source}`, "sh", ...args], {
     encoding: "utf8", timeout: 15000,
     env: {
       ...process.env,
@@ -227,13 +228,201 @@ host_pull_image "$IMAGE" "$(($(date +%s) + 120))" probe
   assert.deepEqual(readFileSync(path.join(dir, "pulls"), "utf8").trim().split("\n"), [acrImage])
 })
 
-test("representative GHCR and Docker Hub images are pulled before larger application images", () => {
-  const result = run(`${fn("release_image_keys")}\nEDITION=core\nrelease_image_keys`)
-  assert.equal(result.status, 0, result.stderr)
-  const keys = result.stdout.trim().split("\n")
-  assert.deepEqual(keys.slice(0, 2), ["IMAGE_GATEWAY", "IMAGE_BUSYBOX"])
-  assert.ok(keys.indexOf("IMAGE_LINKSENSE_API") > 1)
-})
+for (const [edition, firstImages] of [
+  ["core", ["IMAGE_GATEWAY", "IMAGE_BUSYBOX", "IMAGE_LINKSENSE_WORKER", "IMAGE_LINKSENSE_API"]],
+  ["full", ["IMAGE_GATEWAY", "IMAGE_BUSYBOX", "IMAGE_DOCLING"]],
+]) {
+  test(`${edition} starts its largest image alongside the small registry probes`, () => {
+    const result = run(`${fn("release_image_keys")}\nEDITION=${edition}\nrelease_image_keys`)
+    assert.equal(result.status, 0, result.stderr)
+    const keys = result.stdout.trim().split("\n")
+    assert.deepEqual(keys.slice(0, firstImages.length), firstImages)
+    assert.equal(keys.length, edition === "full" ? 13 : 11)
+    assert.equal(new Set(keys).size, keys.length)
+    assert.equal(keys.includes("IMAGE_ELASTICSEARCH"), edition === "full")
+  })
+}
+
+const downloadStage = `
+${[
+  "pull_release_images", "pull_image", "reuse_installed_image", "download_tokenizer",
+  "tokenizer_value", "download_verified", "verify_file", "sha256_file", "cleanup", "on_exit", "fail",
+].map(fn).join("\n")}
+release_image_keys() { printf '%s\\n' IMAGE_LINKSENSE_API IMAGE_WEB IMAGE_MIGRATE IMAGE_RUNNER IMAGE_WORKER; }
+check_release_storage() { :; }
+restore_pre_migration_upgrade() { :; }
+PROGRAM=fixture
+ACTION=upgrade
+LAST_STAGE=download
+DIAGNOSTICS_READY=false
+UPGRADE_MIGRATION_STARTED=false
+INSTALL_STARTED_EPOCH=
+RELEASE_DOWNLOAD_JOBS=
+TMP_ROOT=$DIR/temporary
+INSTALL_DIR=$DIR/install
+mkdir "$TMP_ROOT" "$INSTALL_DIR"
+trap on_exit EXIT
+trap 'exit 130' HUP INT TERM
+`
+const stageEnvironment = {
+  IMAGE_LINKSENSE_API: image,
+  IMAGE_WEB: `ghcr.io/lingx-ai/linksense-web@sha256:${"b".repeat(64)}`,
+  IMAGE_MIGRATE: `ghcr.io/lingx-ai/linksense-migrate@sha256:${"c".repeat(64)}`,
+  IMAGE_RUNNER: `ghcr.io/lingx-ai/linksense-runner@sha256:${"d".repeat(64)}`,
+  IMAGE_WORKER: `ghcr.io/lingx-ai/linksense-worker@sha256:${"e".repeat(64)}`,
+  TOKENIZER_FILE_COUNT: "1",
+  TOKENIZER_FILE_1_PATH: "tokenizer.json",
+  TOKENIZER_FILE_1_URL: "https://huggingface.co/fixture/tokenizer.json",
+  TOKENIZER_FILE_1_SIZE: "7",
+  TOKENIZER_FILE_1_SHA256: createHash("sha256").update("fixture").digest("hex"),
+}
+
+for (const edition of ["core", "full"]) {
+  test(`${edition} fills four download slots, refills a free slot and returns the selected references`, t => {
+    const dir = directory(t)
+    const result = run(`${downloadStage}
+fixture_work() {
+  printf 'start %s\\n' "$1" >> "$DIR/trace"
+  fixture_i=0
+  while [ "$(grep -c '^start ' "$DIR/trace")" -lt "$2" ]; do
+    fixture_i=$((fixture_i + 1))
+    [ "$fixture_i" -lt 100 ] || fail "Download slots were not refilled."
+    /bin/sleep 0.05
+  done
+  printf 'finish %s\\n' "$1" >> "$DIR/trace"
+}
+docker() { [ "$1:$2" = image:inspect ] && [ -f "$DIR/\${3##*@}" ]; }
+host_pull_attempt() {
+  case "$1" in
+    "$ACR_IMAGE") fixture_work "$1" 5 ;;
+    *) fixture_work "$1" 4 ;;
+  esac
+  touch "$DIR/\${1##*@}"
+}
+host_download() {
+  fixture_work tokenizer 4
+  printf fixture > "$2"
+}
+pull_release_images
+if [ "$EDITION" = full ]; then
+  [ "$(cat "$TMP_ROOT/tokenizer/tokenizer.json")" = fixture ]
+else
+  [ ! -e "$TMP_ROOT/tokenizer" ]
+fi
+for release_key in $(release_image_keys); do
+  eval "printf '%s\\n' \\"\\\${$release_key}\\""
+done`, { ...stageEnvironment, DIR: dir, EDITION: edition, ACR_IMAGE: acrImage })
+    assert.equal(result.status, 0, result.stderr)
+    const expectedImages = Object.entries(stageEnvironment)
+      .filter(([key]) => key.startsWith("IMAGE_"))
+      .map(([, reference]) => `${acr}@${reference.split("@")[1]}`)
+    assert.deepEqual(result.stdout.trim().split("\n"), expectedImages)
+    const active = new Set()
+    let maxActive = 0
+    const started = []
+    for (const line of readFileSync(path.join(dir, "trace"), "utf8").trim().split("\n")) {
+      const [event, reference] = line.split(" ")
+      if (event === "start") {
+        active.add(reference)
+        started.push(reference)
+      } else {
+        assert.ok(active.delete(reference), line)
+      }
+      maxActive = Math.max(maxActive, active.size)
+    }
+    assert.equal(started.slice(0, 4).includes("tokenizer"), edition === "full")
+    assert.deepEqual(started.sort(), [...expectedImages, ...(edition === "full" ? ["tokenizer"] : [])].sort())
+    assert.equal(maxActive, 4)
+    assert.equal(active.size, 0)
+  })
+}
+
+for (const mode of ["signal", "image failure", "tokenizer size mismatch", "signal during PTY startup"]) {
+  test(`${mode} aborts the download stage and stops clients before releasing the lock`, t => {
+    const dir = directory(t)
+    const docker = path.join(dir, "docker")
+    writeFileSync(docker, `#!/bin/sh
+set -eu
+case "$1" in
+  image) exit 1 ;;
+  pull)
+    test -t 1
+    if [ "$MODE" = "image failure" ] && [ "$2" = "$IMAGE_LINKSENSE_API" ]; then
+      until [ -s "$DIR/client.curl" ] && [ -s "$DIR/client.\${IMAGE_WEB##*@}" ]; do /bin/sleep 0.05; done
+      exit 1
+    fi
+    printf '%s\\n' "$$" > "$DIR/client.\${2##*@}"
+    exec /bin/sleep 7 ;;
+esac
+exit 99
+`, { mode: 0o755 })
+    writeFileSync(path.join(dir, "curl"), `#!/bin/sh
+set -eu
+printf '%s\\n' "$1" >> "$DIR/requests"
+printf '%s\\n' "$$" > "$DIR/client.curl"
+if [ "$MODE" = "tokenizer size mismatch" ]; then
+  until [ -s "$DIR/client.\${IMAGE_WEB##*@}" ]; do /bin/sleep 0.05; done
+  for target do :; done
+  printf fixture > "$target"
+  exit 0
+fi
+exec /bin/sleep 7
+`, { mode: 0o755 })
+    const result = run(`${downloadStage}
+DOCKER_CLI=$DIR/docker
+host_unlock_installation() {
+  test -d "$TMP_ROOT" || printf 'early tmp cleanup\\n' >> "$DIR/escape"
+  for client_file in "$DIR"/client.*; do
+    [ -f "$client_file" ] || continue
+    IFS= read -r client_pid < "$client_file"
+    if kill -0 "$client_pid" 2>/dev/null; then printf 'live client %s\\n' "$client_file" >> "$DIR/escape"; fi
+  done
+  touch "$DIR/unlocked"
+}
+if [ "$MODE" = "signal during PTY startup" ]; then
+  script() {
+    touch "$DIR/pty-started"
+    while [ -f "$LINKSENSE_PULL_ACTIVE" ]; do /bin/sleep 0.05; done
+    exec "$REAL_SCRIPT" "$@"
+  }
+fi
+case "$MODE" in
+  signal)
+    (until [ -s "$DIR/client.curl" ] && [ -s "$DIR/client.\${IMAGE_WEB##*@}" ]; do /bin/sleep 0.05; done
+     kill -TERM "$$") & ;;
+  'signal during PTY startup')
+    (until [ -f "$DIR/pty-started" ]; do /bin/sleep 0.05; done
+     kill -INT "$$") & ;;
+esac
+pull_release_images
+touch "$DIR/activated"
+`, {
+      ...stageEnvironment,
+      DIR: dir,
+      PATH: `${dir}:${process.env.PATH}`,
+      REAL_SCRIPT: "/usr/bin/script",
+      LINKSENSE_IMAGE_MIRROR: "off",
+      EDITION: mode === "signal during PTY startup" ? "core" : "full",
+      MODE: mode,
+      TOKENIZER_FILE_1_SIZE: mode === "tokenizer size mismatch" ? "8" : stageEnvironment.TOKENIZER_FILE_1_SIZE,
+    })
+    assert.equal(result.status, mode.startsWith("signal") ? 130 : 1, result.stderr)
+    if (mode === "image failure") assert.match(result.stderr, /\[LS_HOST_pull\]/u)
+    if (mode === "tokenizer size mismatch") assert.match(result.stderr, /Size mismatch for tokenizer file/u)
+    if (mode === "signal during PTY startup") {
+      assert.equal(existsSync(path.join(dir, "client.curl")), false)
+      assert.equal(existsSync(path.join(dir, `client.${digest}`)), false)
+    } else {
+      assert.equal(existsSync(path.join(dir, "client.curl")), true)
+      assert.equal(existsSync(path.join(dir, `client.${stageEnvironment.IMAGE_WEB.split("@")[1]}`)), true)
+      assert.equal(readFileSync(path.join(dir, "requests"), "utf8").trim().split("\n").length, 1)
+    }
+    assert.equal(existsSync(path.join(dir, "escape")), false)
+    assert.equal(existsSync(path.join(dir, "unlocked")), true)
+    assert.equal(existsSync(path.join(dir, "temporary")), false)
+    assert.equal(existsSync(path.join(dir, "activated")), false)
+  })
+}
 
 const waitForPullClient = `
 fixture_wait_for_pull_client() {
@@ -300,8 +489,9 @@ for (const [elapsed, expected] of [[1, 0], [5, 124]]) {
     const dir = directory(t)
     writeFileSync(path.join(dir, "docker"), `#!/bin/sh
 echo $$ > "$DIR/client-pid"
-/bin/sleep 2
-echo 'layer: Pull complete'
+until [ -f "$DIR/sample-progress" ]; do /bin/sleep 0.05; done
+printf 'layer: Extracting 1 s\\r'
+exec /bin/sleep 2
 `, { mode: 0o755 })
     const result = run(`${waitForPullClient}
 date() {
@@ -310,7 +500,13 @@ date() {
     touch "$DIR/clock"
     printf '100\\n'
   else
-    printf 'layer: Extracting 1 s\\r' >> "$DIR/pull.log"
+    touch "$DIR/sample-progress"
+    fixture_wait=0
+    until grep -q 'layer: Extracting 1 s' "$DIR/pull.log"; do
+      fixture_wait=$((fixture_wait + 1))
+      [ "$fixture_wait" -lt 100 ] || return 1
+      /bin/sleep 0.05
+    done
     printf '%s\\n' ${100 + elapsed}
   fi
 }

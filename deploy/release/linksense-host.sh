@@ -11,6 +11,7 @@ host_discover_docker_tools
 SYSTEM_DOCKER_CLI=$(command -v docker || true)
 DOCKER_CLI=$SYSTEM_DOCKER_CLI
 COMPOSE_CLI=
+HOST_TRANSFER_ACTIVE_FILE=
 
 activate_release_services() {
   compose up -d --remove-orphans || return
@@ -587,70 +588,88 @@ host_cached_image() {
   return 1
 }
 
+host_transfer_cancelled() {
+  [ -n "$HOST_TRANSFER_ACTIVE_FILE" ] && [ ! -f "$HOST_TRANSFER_ACTIVE_FILE" ]
+}
+
+host_stop_transfer_client() {
+  if kill -TERM "$1" 2>/dev/null && kill -0 "$1" 2>/dev/null; then
+    /bin/sleep 1
+    kill -KILL "$1" 2>/dev/null || true
+  fi
+}
+
 host_pull_attempt() (
   host_reference=$1
   host_seconds=$2
   host_log=$3
   host_start_seconds=${4:-30}
   command -v script >/dev/null 2>&1 || host_fail required_command 'script (util-linux)'
-  host_work=$(mktemp -d "${TMP_ROOT:-${TMPDIR:-/tmp}}/linksense-pull.XXXXXX")
-  host_watch_pid=
+  host_work=$(mktemp -d "${TMP_ROOT:-${TMPDIR:-/tmp}}/linksense-pull.XXXXXX") || return 1
   host_cancel_pull() {
-    if [ -s "$host_work/pid" ]; then
-      host_client_pid=$(cat "$host_work/pid")
-      kill -TERM "$host_client_pid" 2>/dev/null || true
-      if kill -0 "$host_client_pid" 2>/dev/null; then
-        /bin/sleep 1
-        kill -KILL "$host_client_pid" 2>/dev/null || true
-      fi
+    # A child that passed the launch gate has already published its PID.
+    rm -f "$host_work/active"
+    if [ -s "$host_work/pid" ] && IFS= read -r host_client_pid < "$host_work/pid"; then
+      host_stop_transfer_client "$host_client_pid"
     fi
-    kill -TERM "$host_script_pid" 2>/dev/null || true
+    # Allow the PTY wrapper to reap its child before stopping the wrapper itself.
+    if kill -0 "$host_script_pid" 2>/dev/null; then
+      /bin/sleep 0.1
+      kill -KILL "$host_script_pid" 2>/dev/null || true
+    fi
+    wait "$host_script_pid" 2>/dev/null || true
   }
-  trap 'if [ -n "$host_watch_pid" ]; then kill "$host_watch_pid" 2>/dev/null || true; wait "$host_watch_pid" 2>/dev/null || true; fi; rm -r "$host_work"' EXIT
-  export LINKSENSE_PULL_DOCKER="$DOCKER_CLI" LINKSENSE_PULL_IMAGE="$host_reference" LINKSENSE_PULL_PID="$host_work/pid"
+  host_interrupted=false
+  trap 'host_interrupted=true' INT TERM HUP
+  trap 'rm -r "$host_work"' EXIT
+  host_transfer_cancelled && return 130
+  : > "$host_work/active" || return 1
+  export LINKSENSE_PULL_DOCKER="$DOCKER_CLI" LINKSENSE_PULL_IMAGE="$host_reference"
+  export LINKSENSE_PULL_PID="$host_work/pid" LINKSENSE_PULL_ACTIVE="$host_work/active"
   # Docker suppresses byte progress without a PTY. exec keeps the client PID cancellable.
-  host_command='printf "%s\n" "$$" > "$LINKSENSE_PULL_PID"; exec "$LINKSENSE_PULL_DOCKER" pull "$LINKSENSE_PULL_IMAGE"'
+  host_command='printf "%s\n" "$$" > "$LINKSENSE_PULL_PID" || exit 1
+    [ -f "$LINKSENSE_PULL_ACTIVE" ] || exit 130
+    exec "$LINKSENSE_PULL_DOCKER" pull "$LINKSENSE_PULL_IMAGE"'
   if [ "${HOST_OS:-$(uname -s)}" = Darwin ]; then
     script -q -t 0 /dev/null /bin/sh -c "$host_command" </dev/null >"$host_log" 2>&1 &
   else
     SHELL=/bin/sh script -q -f -e -c "$host_command" /dev/null </dev/null >"$host_log" 2>&1 &
   fi
   host_script_pid=$!
-  trap 'host_cancel_pull; exit 130' INT TERM HUP
-  (
-    host_start=$(date +%s)
-    host_started=false
-    host_progress_last=0
-    while kill -0 "$host_script_pid" 2>/dev/null; do
-      /bin/sleep 1
-      kill -0 "$host_script_pid" 2>/dev/null || break
-      host_elapsed=$(($(date +%s) - host_start))
-      # Pull complete can be emitted for a snapshot that was already committed.
-      if [ "$host_started" = false ] && grep -Eq ': (Downloading([[:space:]]*\[[^]]*\])?[[:space:]]+([1-9][0-9.]*|0\.[0-9]*[1-9][0-9]*)[kMGTPE]?i?B|Download complete|Extracting[[:space:]])' "$host_log" 2>/dev/null; then
-        host_started=true
+  host_start=$(date +%s)
+  host_started=false
+  host_progress_last=0
+  while kill -0 "$host_script_pid" 2>/dev/null; do
+    /bin/sleep 1
+    kill -0 "$host_script_pid" 2>/dev/null || break
+    if [ "$host_interrupted" = true ] || host_transfer_cancelled; then
+      host_cancel_pull
+      return 130
+    fi
+    host_elapsed=$(($(date +%s) - host_start))
+    # Pull complete can be emitted for a snapshot that was already committed.
+    if [ "$host_started" = false ] && grep -Eq ': (Downloading([[:space:]]*\[[^]]*\])?[[:space:]]+([1-9][0-9.]*|0\.[0-9]*[1-9][0-9]*)[kMGTPE]?i?B|Download complete|Extracting[[:space:]])' "$host_log" 2>/dev/null; then
+      host_started=true
+    fi
+    # Strip terminal redraw sequences only from the displayed progress.
+    if [ "$host_elapsed" -le 2 ] || [ $((host_elapsed - host_progress_last)) -ge 5 ]; then
+      host_progress_line=$(tr '\r' '\n' < "$host_log" 2>/dev/null |
+        grep -E '(Downloading|Extracting|Verifying Checksum|Download complete|Pull complete)' 2>/dev/null |
+        tail -n 1 | LC_ALL=C sed -E "s/$(printf '\033')\\[[0-?]*[ -/]*[@-~]//g" |
+        tr -d '\000-\011\013-\037' | cut -c1-160)
+      if [ -n "$host_progress_line" ]; then
+        host_text pull_progress "$host_elapsed" "${HOST_PULL_LABEL:+[$HOST_PULL_LABEL] }$host_progress_line" >&2
+        host_progress_last=$host_elapsed
       fi
-      # Strip terminal redraw sequences only from the displayed progress.
-      if [ "$host_elapsed" -le 2 ] || [ $((host_elapsed - host_progress_last)) -ge 5 ]; then
-        host_progress_line=$(tr '\r' '\n' < "$host_log" 2>/dev/null |
-          grep -E '(Downloading|Extracting|Verifying Checksum|Download complete|Pull complete)' 2>/dev/null |
-          tail -n 1 | LC_ALL=C sed -E "s/$(printf '\033')\\[[0-?]*[ -/]*[@-~]//g" |
-          tr -d '\000-\011\013-\037' | cut -c1-160)
-        if [ -n "$host_progress_line" ]; then
-          host_text pull_progress "$host_elapsed" "$host_progress_line" >&2
-          host_progress_last=$host_elapsed
-        fi
-      fi
-      if [ "$host_elapsed" -ge "$host_seconds" ] || { [ "$host_started" = false ] && [ "$host_elapsed" -ge "$host_start_seconds" ]; }; then
-        touch "$host_work/timeout"
-        host_cancel_pull
-        exit 0
-      fi
-    done
-  ) >/dev/null &
-  host_watch_pid=$!
+    fi
+    if [ "$host_elapsed" -ge "$host_seconds" ] || { [ "$host_started" = false ] && [ "$host_elapsed" -ge "$host_start_seconds" ]; }; then
+      host_cancel_pull
+      return 124
+    fi
+  done
   host_status=0
   wait "$host_script_pid" || host_status=$?
-  [ ! -f "$host_work/timeout" ] || return 124
+  if [ "$host_interrupted" = true ] || host_transfer_cancelled; then return 130; fi
   return "$host_status"
 )
 
@@ -658,16 +677,18 @@ host_pull_image() {
   host_pull_reference=$1
   host_pull_deadline=${2:-$(($(date +%s) + 2700))}
   host_pull_mode=${3:-cached}
+  host_transfer_cancelled && return 130
   host_pinned_image "$host_pull_reference" || host_fail invalid_config image_digest
   host_pull_mirror=$(host_image_mirrors "$host_pull_reference") || return 1
   if [ "$host_pull_mode" = cached ] && host_cached_image "$host_pull_reference" $host_pull_mirror; then
     return 0
   fi
-  host_pull_log=$(mktemp "${TMP_ROOT:-${TMPDIR:-/tmp}}/linksense-pull-log.XXXXXX")
+  host_pull_log=$(mktemp "${TMP_ROOT:-${TMPDIR:-/tmp}}/linksense-pull-log.XXXXXX") || return 1
   host_pull_missing_helper=
   host_pull_tries=0
   # Ordered fallback: the company mirror first, then the original registry.
   for host_pull_candidate in $host_pull_mirror $host_pull_reference; do
+    if host_transfer_cancelled; then rm -f "$host_pull_log"; return 130; fi
     host_pull_remaining=$((host_pull_deadline - $(date +%s)))
     [ "$host_pull_remaining" -gt 0 ] || break
     [ "$host_pull_remaining" -le 1200 ] || host_pull_remaining=1200
@@ -709,13 +730,39 @@ host_version_ge() {
 host_bounded() (
   host_seconds=$1
   shift
-  host_watchdog_ready=$(mktemp)
-  trap 'rm -f "$host_watchdog_ready"' EXIT
+  if [ -n "$HOST_TRANSFER_ACTIVE_FILE" ]; then
+    host_interrupted=false
+    trap 'host_interrupted=true' TERM INT HUP
+    host_transfer_cancelled && return 130
+    host_deadline=$(($(date +%s) + host_seconds))
+  else
+    host_watchdog_ready=$(mktemp)
+    trap 'rm -f "$host_watchdog_ready"' EXIT
+  fi
   # dash redirects background stdin before redirections; preserve the backup stream separately.
   exec 3<&0
-  "$@" <&3 3<&- &
+  (trap - TERM HUP; exec "$@") <&3 3<&- &
   host_command_pid=$!
   exec 3<&-
+  if [ -n "$HOST_TRANSFER_ACTIVE_FILE" ]; then
+    while kill -0 "$host_command_pid" 2>/dev/null; do
+      if [ "$host_interrupted" = true ] || host_transfer_cancelled; then
+        host_status=130
+      elif [ "$(date +%s)" -ge "$host_deadline" ]; then
+        host_status=124
+      else
+        /bin/sleep 0.1
+        continue
+      fi
+      host_stop_transfer_client "$host_command_pid"
+      wait "$host_command_pid" 2>/dev/null || true
+      return "$host_status"
+    done
+    host_status=0
+    wait "$host_command_pid" || host_status=$?
+    if [ "$host_interrupted" = true ] || host_transfer_cancelled; then return 130; fi
+    return "$host_status"
+  fi
   (
     /bin/sleep "$host_seconds" & host_timer_pid=$!
     trap 'kill "$host_timer_pid" 2>/dev/null || true; wait "$host_timer_pid" 2>/dev/null || true; exit 0' TERM INT HUP
@@ -746,13 +793,21 @@ host_download() (
   host_attempt=0
   host_protocol=
   while [ "$host_attempt" -lt "$host_attempts" ]; do
+    host_transfer_cancelled && return 130
     host_attempt=$((host_attempt + 1))
     host_result=0
     host_range=
     if [ "$host_resume" = resume ] && [ -s "$host_target.part" ]; then host_range='--continue-at -'; fi
-    curl --proto '=https' --proto-redir '=https' --tlsv1.2 --connect-timeout 15 \
+    set -- curl --proto '=https' --proto-redir '=https' --tlsv1.2 --connect-timeout 15 \
       --max-time 300 --speed-limit 1024 --speed-time 30 -fsSL $host_protocol \
-      $host_range "$host_url" -o "$host_target.part" 2>"$host_target.error" || host_result=$?
+      $host_range "$host_url" -o "$host_target.part"
+    if [ -n "$HOST_TRANSFER_ACTIVE_FILE" ]; then set -- host_bounded 301 "$@"; fi
+    "$@" 2>"$host_target.error" || host_result=$?
+    case "$host_result" in
+      124) host_result=28 ;;
+      129|130|143) rm -f "$host_target.error"; return 130 ;;
+    esac
+    if host_transfer_cancelled; then rm -f "$host_target.error"; return 130; fi
     if [ "$host_result" = 0 ]; then
       mv "$host_target.part" "$host_target"
       rm -f "$host_target.error"

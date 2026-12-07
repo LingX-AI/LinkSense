@@ -89,6 +89,7 @@ if [ "$HOST_OS" = Darwin ] && [ "$INSTALL_OWNER_UID" -eq 0 ]; then
 fi
 
 TMP_ROOT=""
+RELEASE_DOWNLOAD_JOBS=
 cleanup() {
   host_unlock_installation
   if [ -n "${HOST_PROBE_ID:-}" ]; then docker rm -f -v "$HOST_PROBE_ID" >/dev/null 2>&1 || true; fi
@@ -264,6 +265,15 @@ on_exit() {
   status=$?
   trap - EXIT
   set +e
+  if [ -n "${RELEASE_DOWNLOAD_JOBS:-}" ]; then
+    # Let each job stop and reap its own client before releasing the lock.
+    trap '' HUP INT TERM
+    rm -f "$HOST_TRANSFER_ACTIVE_FILE"
+    for download_job in $RELEASE_DOWNLOAD_JOBS; do
+      wait "$download_job" 2>/dev/null || true
+    done
+    HOST_TRANSFER_ACTIVE_FILE=
+  fi
   if [ "$status" -ne 0 ]; then
     restore_pre_migration_upgrade
     printf 'FAILED: %s stopped during stage: %s\n' "$PROGRAM" "$LAST_STAGE" >&2
@@ -764,6 +774,7 @@ download_verified() {
       for verified_source in "$verified_url" "$@"; do
         verified_status=0
         host_download "$verified_source" "$verified_entry" resume 2 quiet || verified_status=$?
+        [ "$verified_status" != 130 ] || return 130
         if [ "$verified_status" = 0 ]; then
           verified_actual=$(sha256_file "$verified_entry")
           if [ "$verified_actual" = "$verified_sha" ]; then
@@ -1374,11 +1385,13 @@ pull_images() {
 }
 
 release_image_keys() {
-  printf '%s\n' IMAGE_GATEWAY IMAGE_BUSYBOX \
-    IMAGE_LINKSENSE_API IMAGE_LINKSENSE_WEB IMAGE_LINKSENSE_MIGRATE \
-    IMAGE_LINKSENSE_RUNNER IMAGE_LINKSENSE_WORKER IMAGE_POSTGRES IMAGE_REDIS \
+  printf '%s\n' IMAGE_GATEWAY IMAGE_BUSYBOX
+  # Give the longest pulls a slot early so they can overlap the smaller ones.
+  if [ "$EDITION" = full ]; then printf '%s\n' IMAGE_DOCLING; fi
+  printf '%s\n' IMAGE_LINKSENSE_WORKER IMAGE_LINKSENSE_API IMAGE_LINKSENSE_WEB \
+    IMAGE_LINKSENSE_MIGRATE IMAGE_LINKSENSE_RUNNER IMAGE_POSTGRES IMAGE_REDIS \
     IMAGE_MINIO IMAGE_MINIO_CLIENT
-  if [ "$EDITION" = full ]; then printf '%s\n' IMAGE_ELASTICSEARCH IMAGE_DOCLING; fi
+  if [ "$EDITION" = full ]; then printf '%s\n' IMAGE_ELASTICSEARCH; fi
 }
 
 reuse_installed_image() {
@@ -1405,12 +1418,63 @@ pull_image() {
 pull_release_images() {
   pull_deadline=$(($(date +%s) + 2700))
   check_release_storage
-  pull_total=$(release_image_keys | wc -l | tr -d ' ')
+  release_keys=$(release_image_keys)
+  set -- $release_keys
+  pull_total=$#
   pull_index=0
-  for release_key in $(release_image_keys); do
-    pull_index=$((pull_index + 1))
-    host_text pull_image_index "$pull_index" "$pull_total" >&2
-    pull_image "$release_key"
+  [ "$EDITION" != full ] || set -- tokenizer "$@"
+
+  pull_results=$TMP_ROOT/release-downloads
+  mkdir "$pull_results"
+  HOST_TRANSFER_ACTIVE_FILE=$pull_results/active
+  : > "$HOST_TRANSFER_ACTIVE_FILE"
+  pull_interrupted=false
+  # Defer exit until each newly launched child has been registered.
+  trap 'pull_interrupted=true' HUP INT TERM
+  while [ "$#" -gt 0 ] || [ -n "$RELEASE_DOWNLOAD_JOBS" ]; do
+    [ "$pull_interrupted" = false ] || exit 130
+    pull_active=
+    pull_count=0
+    for download_job in $RELEASE_DOWNLOAD_JOBS; do
+      if kill -0 "$download_job" 2>/dev/null; then
+        pull_active="$pull_active $download_job"
+        pull_count=$((pull_count + 1))
+      else
+        wait "$download_job" || exit "$?"
+      fi
+    done
+    RELEASE_DOWNLOAD_JOBS=$pull_active
+    while [ "$#" -gt 0 ] && [ "$pull_count" -lt 4 ] && [ "$pull_interrupted" = false ]; do
+      release_key=$1
+      shift
+      if [ "$release_key" != tokenizer ]; then
+        pull_index=$((pull_index + 1))
+        host_text pull_image_index "$pull_index" "$pull_total" >&2
+      fi
+      (
+        trap - EXIT
+        trap '' HUP INT TERM
+        if [ "$release_key" = tokenizer ]; then
+          download_tokenizer
+        else
+          HOST_PULL_LABEL=${release_key#IMAGE_}
+          pull_image "$release_key"
+          eval "printf '%s\n' \"\${$release_key}\"" > "$pull_results/$release_key"
+        fi
+      ) &
+      RELEASE_DOWNLOAD_JOBS="$RELEASE_DOWNLOAD_JOBS $!"
+      pull_count=$((pull_count + 1))
+    done
+    [ -z "$RELEASE_DOWNLOAD_JOBS" ] || /bin/sleep 0.1 || [ "$pull_interrupted" = true ]
+  done
+  trap 'exit 130' HUP INT TERM
+  [ "$pull_interrupted" = false ] || exit 130
+  HOST_TRANSFER_ACTIVE_FILE=
+
+  # Only activate selected references after every required download succeeded.
+  for release_key in $release_keys; do
+    IFS= read -r pulled_reference < "$pull_results/$release_key"
+    export "$release_key=$pulled_reference"
   done
 }
 
@@ -1491,11 +1555,6 @@ publish_tokenizer() {
     ' sh "$TOKENIZER_REVISION"
 }
 
-prepare_tokenizer() {
-  download_tokenizer
-  publish_tokenizer
-}
-
 required_volumes() {
   printf '%s\n' linksense-postgres linksense-redis linksense-minio linksense-user-data linksense-backups
   if [ "$EDITION" = full ]; then
@@ -1539,9 +1598,8 @@ verify_fresh_targets() {
 }
 
 start_stack() {
-  compose up -d postgres redis minio
-  compose run --rm minio-init
-  compose run --rm migrate
+  # Compose can migrate PostgreSQL and initialize object storage concurrently.
+  # The API depends on both completing successfully.
   activate_release_services
 }
 
@@ -1924,12 +1982,12 @@ install_action() {
   fi
   fetch_release_resources
   install_resources
-  log_stage "Stage 4/7: pull immutable container images."
+  log_stage "Stage 4/7: download immutable images and edition assets."
   pull_images
   log_stage "Stage 5/7: prepare persistent volumes and edition assets."
   probe_host_runtime
   create_install_volumes
-  prepare_tokenizer
+  publish_tokenizer
   log_stage "Stage 6/7: start services and run readiness checks."
   start_stack
   wait_for_health
@@ -1976,13 +2034,13 @@ repair_action() {
   [ "$MANIFEST_SHA256" = "$state_manifest" ] || fail "The published manifest no longer matches the installed immutable version."
   check_full_cpu
   fetch_release_resources
-  log_stage "Stage 4/7: pull immutable container images."
+  log_stage "Stage 4/7: download immutable images and edition assets."
   pull_release_images
   write_and_activate_runtime_env
   install_resources
   compose config --quiet
   log_stage "Stage 5/7: repair edition assets without replacing data volumes."
-  prepare_tokenizer
+  publish_tokenizer
   probe_host_runtime
   log_stage "Stage 6/7: recreate services and run readiness checks."
   start_stack
@@ -2080,7 +2138,6 @@ upgrade_action() {
   log_stage "Stage 4/9: pull and verify target images and edition assets."
   pull_release_images
   probe_host_runtime
-  download_tokenizer
 
   if [ "$UPGRADE_PENDING_EXISTED" = false ]; then
     check_upgrade_backup_storage
@@ -2208,7 +2265,6 @@ convert_action() {
   log_stage "Stage 4/10: pull target images and edition assets."
   pull_release_images
   probe_host_runtime
-  download_tokenizer
 
   if [ "$UPGRADE_PENDING_EXISTED" = false ]; then
     check_upgrade_backup_storage

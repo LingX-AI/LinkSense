@@ -26,21 +26,23 @@ test("installation accounts use random passwords within the application's 8–16
   }
 })
 
-test("published-version fixtures preserve the verified Docker identity and use the old state writer after service startup", t => {
-  const directory = mkdtempSync(path.join(tmpdir(), "linksense-published-fixture-"))
-  t.after(() => rmSync(directory, { recursive: true, force: true }))
-  const operations = ["fetch_manifest", "fetch_release_resources", "write_env", "write_pending_state", "load_runtime_env", "install_resources", "pull_images", "create_install_volumes", "prepare_tokenizer", "start_stack", "activate_management_cli", "write_success_state"]
-  const source = `set -eu
+for (const tokenizerStep of ["prepare_tokenizer", "publish_tokenizer"]) {
+  test(`the published-version fixture preserves Docker identity and startup order with ${tokenizerStep}`, t => {
+    const directory = mkdtempSync(path.join(tmpdir(), "linksense-published-fixture-"))
+    t.after(() => rmSync(directory, { recursive: true, force: true }))
+    const operations = ["fetch_manifest", "fetch_release_resources", "write_env", "write_pending_state", "load_runtime_env", "install_resources", "pull_images", "create_install_volumes", tokenizerStep, "start_stack", "activate_management_cli", "write_success_state"]
+    const source = `set -eu
 release_base() { printf 'https://fixture.example'; }
-${operations.map(name => `${name}() { printf '${name}\\n'; ${name === "write_pending_state" ? "STATE_STARTED_AT=fixture-started;" : name === "load_runtime_env" ? 'test "$docker_platform" = linux-arm64; test "$docker_endpoint" = unix:///var/run/docker.sock;' : name === "write_success_state" ? 'test "$1" = fixture-started;' : ""} }`).join("\n")}
+${operations.map(name => `${name}() {\n  printf '${name}\\n'; ${name === "write_pending_state" ? "STATE_STARTED_AT=fixture-started;" : name === "load_runtime_env" ? 'test "$docker_platform" = linux-arm64; test "$docker_endpoint" = unix:///var/run/docker.sock;' : name === "write_success_state" ? 'test "$1" = fixture-started;' : ""}\n}`).join("\n")}
 log_stage "Stage 1: run the read-only host preflight."
 exit 77
 `
-  const result = spawnSync("sh", ["-c", publishedInstallationFixture(source)], { encoding: "utf8", env: { ...process.env, TMPDIR: directory, INSTALL_DIR: path.join(directory, "installation"), LINKSENSE_PLATFORM: "linux-arm64", LINKSENSE_DOCKER_SOCKET_SOURCE: "/var/run/docker.sock" } })
-  assert.equal(result.status, 0, result.stderr)
-  assert.deepEqual(result.stdout.trim().split("\n"), operations)
-  assert.throws(() => publishedInstallationFixture("unsupported installer"), /Unsupported/u)
-})
+    const result = spawnSync("sh", ["-c", publishedInstallationFixture(source)], { encoding: "utf8", env: { ...process.env, TMPDIR: directory, INSTALL_DIR: path.join(directory, "installation"), LINKSENSE_PLATFORM: "linux-arm64", LINKSENSE_DOCKER_SOCKET_SOURCE: "/var/run/docker.sock" } })
+    assert.equal(result.status, 0, result.stderr)
+    assert.deepEqual(result.stdout.trim().split("\n"), operations)
+    assert.throws(() => publishedInstallationFixture("unsupported installer"), /Unsupported/u)
+  })
+}
 
 test("the installation gate refuses any existing container, volume, or custom network", () => {
   const clean = { containers: "", volumes: "", networks: "bridge\nhost\nnone\n" }
