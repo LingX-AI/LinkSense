@@ -78,6 +78,20 @@ func allowsAPIRequest(server *url.URL, request *http.Request) bool {
 	}
 }
 
+func allowsRendererAPIRequest(server *url.URL, request *http.Request) bool {
+	if !allowsAPIRequest(server, request) {
+		return false
+	}
+	switch request.URL.Path {
+	case "/api/v1/system/bootstrap", "/api/v1/me", "/api/v1/me/model-preference":
+		return request.Method == http.MethodGet
+	case "/api/v1/auth/refresh", "/api/v1/auth/logout", "/api/v1/auth/desktop/authorize":
+		return request.Method == http.MethodPost
+	default:
+		return false
+	}
+}
+
 func effectivePort(u *url.URL) string {
 	if port := u.Port(); port != "" {
 		return port

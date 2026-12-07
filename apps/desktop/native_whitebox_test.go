@@ -108,8 +108,7 @@ func TestMain(m *testing.M) {
 		},
 		Allow: func(request *http.Request) bool {
 			return nativeWhitebox.desktop.checkCaller(request.Context()) == nil &&
-				request.URL.Path != desktopLoginExchangePath &&
-				allowsAPIRequest(nativeWhitebox.desktop.server, request)
+				allowsRendererAPIRequest(nativeWhitebox.desktop.server, request)
 		},
 	}))
 	exitCode := make(chan int, 1)

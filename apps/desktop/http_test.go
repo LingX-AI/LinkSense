@@ -81,6 +81,51 @@ func TestNativeHTTPWhitelistRejectsOtherServersAndInternalPaths(t *testing.T) {
 	}
 }
 
+func TestRendererHTTPWhitelistAllowsOnlyDesktopSessionEndpoints(t *testing.T) {
+	server, _ := parseServerURL("https://example.com")
+	allowed := []struct {
+		method string
+		path   string
+	}{
+		{http.MethodGet, "/api/v1/system/bootstrap"},
+		{http.MethodGet, "/api/v1/me"},
+		{http.MethodGet, "/api/v1/me/model-preference"},
+		{http.MethodPost, "/api/v1/auth/refresh"},
+		{http.MethodPost, "/api/v1/auth/logout"},
+		{http.MethodPost, "/api/v1/auth/desktop/authorize"},
+	}
+	for _, test := range allowed {
+		request, _ := http.NewRequest(test.method, server.String()+test.path, nil)
+		if !allowsRendererAPIRequest(server, request) {
+			t.Fatalf("rejected renderer request %s %s", test.method, test.path)
+		}
+	}
+
+	denied := []struct {
+		method string
+		path   string
+	}{
+		{http.MethodPost, "/api/v1/system/bootstrap"},
+		{http.MethodPatch, "/api/v1/me"},
+		{http.MethodPost, "/api/v1/me/model-preference"},
+		{http.MethodGet, "/api/v1/auth/refresh"},
+		{http.MethodGet, "/api/v1/conversations"},
+		{http.MethodPost, "/api/v1/conversations/10000000-0000-4000-8000-000000000001/turns"},
+		{http.MethodGet, "/api/v1/conversations/10000000-0000-4000-8000-000000000001/events"},
+		{http.MethodGet, "/api/v1/conversations/10000000-0000-4000-8000-000000000001/files/file-1"},
+		{http.MethodDelete, "/api/v1/files/file-1"},
+		{http.MethodGet, "/api/v1/admin/users"},
+		{http.MethodPost, "/api/v1/desktop/devices/pair"},
+		{http.MethodDelete, "/api/v1/auth/logout"},
+	}
+	for _, test := range denied {
+		request, _ := http.NewRequest(test.method, server.String()+test.path, nil)
+		if allowsRendererAPIRequest(server, request) {
+			t.Fatalf("accepted renderer request %s %s", test.method, test.path)
+		}
+	}
+}
+
 func TestDefaultPortNormalizationKeepsNativeAdmissionAndExistingCredentialKeys(t *testing.T) {
 	for _, origin := range []string{"https://example.com:443", "http://localhost:80"} {
 		server, err := parseServerURL(origin)

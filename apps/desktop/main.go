@@ -34,8 +34,8 @@ func main() {
 		},
 		Allow: func(request *http.Request) bool {
 			return desktop.checkCaller(request.Context()) == nil &&
-				desktop.server != nil && request.URL.Path != desktopLoginExchangePath &&
-				allowsAPIRequest(desktop.server, request)
+				desktop.server != nil &&
+				allowsRendererAPIRequest(desktop.server, request)
 		},
 	}))
 	mygo.App.OnOpenURL(desktop.handleOpenURL)
