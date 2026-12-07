@@ -704,11 +704,10 @@ func (c *localCodexClient) writeRPCFrame(ctx context.Context, message any) (bool
 		c.terminate()
 		return false, errLocalCodexUnavailable
 	}
-	if written, err := c.input.Write(append(payload, '\n')); err != nil {
-		// The peer may have seen a partial frame. End the transport instead of
-		// sending a second copy or writing into a corrupted stream.
+	if _, err := c.input.Write(append(payload, '\n')); err != nil {
+		// A failed pipe write cannot prove which bytes Codex consumed, so require reconciliation.
 		c.terminate()
-		return written > 0, errLocalCodexUnavailable
+		return true, errLocalCodexUnavailable
 	}
 	return true, nil
 }
@@ -782,7 +781,7 @@ func (c *localCodexClient) requestRPCWithSubmission(
 		delete(c.waiting, id)
 		c.mu.Unlock()
 	}()
-	reachedPeer, err := c.writeRPCFrame(ctx, map[string]any{"id": id, "method": method, "params": params})
+	writeAttempted, err := c.writeRPCFrame(ctx, map[string]any{"id": id, "method": method, "params": params})
 	if err != nil {
 		c.mu.Lock()
 		if turn := c.activeTurns[startingThread]; turn.requestID == id && turn.turnID == "" {
@@ -792,7 +791,7 @@ func (c *localCodexClient) requestRPCWithSubmission(
 			delete(c.submissions, submission.clientUserMessageID)
 		}
 		c.mu.Unlock()
-		return localCodexRPCFrame{}, submission != nil && reachedPeer, err
+		return localCodexRPCFrame{}, submission != nil && writeAttempted, err
 	}
 	select {
 	case message := <-waiter:

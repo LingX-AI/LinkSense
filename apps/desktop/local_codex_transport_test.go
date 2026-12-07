@@ -131,6 +131,52 @@ func TestLocalCodexTransportClosesOnBlockedWrite(t *testing.T) {
 	}
 }
 
+func TestLocalCodexSubmissionReconcilesOnlyAfterAttemptingAWrite(t *testing.T) {
+	input, peerInput, err := localCodexStdioPipe(true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer peerInput.Close()
+	output, peerOutput, err := localCodexStdioPipe(false)
+	if err != nil {
+		_ = input.Close()
+		t.Fatal(err)
+	}
+	defer peerOutput.Close()
+	client := &localCodexClient{
+		input: input, output: output, stopProcess: func() {},
+		writeLock: make(chan struct{}, 1), done: make(chan struct{}),
+		waiting: make(map[uint64]chan localCodexRPCFrame), activeTurns: make(map[string]localCodexTurnExecution),
+	}
+	defer client.terminate()
+
+	const clientID = "60000000-0000-4000-8000-000000000034"
+	canceled, cancel := context.WithCancel(t.Context())
+	cancel()
+	_, uncertain, err := client.StartTurnWithClientID(
+		canceled, localCodexFixtureThread, "fixture", "", "Canceled before writing", clientID,
+	)
+	if uncertain || !errors.Is(err, errLocalCodexTimeout) {
+		t.Fatalf("canceled before write: uncertain=%t, err=%v", uncertain, err)
+	}
+	select {
+	case <-client.Done():
+		t.Fatal("pre-write cancellation closed the transport")
+	default:
+	}
+
+	if err := peerInput.Close(); err != nil {
+		t.Fatal(err)
+	}
+	_, uncertain, err = client.StartTurnWithClientID(
+		t.Context(), localCodexFixtureThread, "fixture", "", "Write with no peer acknowledgment", clientID,
+	)
+	if !uncertain || err != nil {
+		t.Fatalf("failed pipe write did not require reconciliation: uncertain=%t, err=%v", uncertain, err)
+	}
+	awaitTransportClosed(t, client)
+}
+
 func TestLocalCodexTransportBoundsReadFromStalledPeer(t *testing.T) {
 	output, peerOutput, err := localCodexStdioPipe(false)
 	if err != nil {
