@@ -49,7 +49,7 @@ export const desktopUpdateMessages: Record<Locale, UpdateMessages> = {
     restart: "重启以完成更新",
     restartFailed: "无法重启应用。请退出并重新打开 LinkSense 以完成更新。",
     installerFailed: "无法打开安装页面。请稍后重试。",
-    busy: "这台 Mac 上正在运行本地任务。请先完成或停止该任务，再安装更新。",
+    busy: "本地任务正在运行。请先完成或停止该任务，再安装更新。",
     downloading: "正在下载更新…",
     preparing: "正在准备更新…",
     staged: "更新已就绪。重启 LinkSense 即可完成更新。",
@@ -83,7 +83,7 @@ export const desktopUpdateMessages: Record<Locale, UpdateMessages> = {
     restartFailed:
       "Could not restart the app. Quit and reopen LinkSense to finish updating.",
     installerFailed: "Could not open the installer page. Try again later.",
-    busy: "A local task is running on this Mac. Finish or stop it before installing the update.",
+    busy: "A local task is running. Finish or stop it before installing the update.",
     downloading: "Downloading the update…",
     preparing: "Preparing the update…",
     staged: "The update is ready. Restart LinkSense to finish updating.",
@@ -119,7 +119,7 @@ export const desktopUpdateMessages: Record<Locale, UpdateMessages> = {
       "No se pudo reiniciar la aplicación. Sal y vuelve a abrir LinkSense para terminar la actualización.",
     installerFailed:
       "No se pudo abrir la página del instalador. Inténtalo más tarde.",
-    busy: "Hay una tarea local en ejecución en este Mac. Termínala o detenla antes de instalar la actualización.",
+    busy: "Hay una tarea local en ejecución. Termínala o detenla antes de instalar la actualización.",
     downloading: "Descargando la actualización…",
     preparing: "Preparando la actualización…",
     staged: "La actualización está lista. Reinicia LinkSense para terminar.",
@@ -157,7 +157,7 @@ export const desktopUpdateMessages: Record<Locale, UpdateMessages> = {
       "Não foi possível reiniciar o aplicativo. Saia e abra o LinkSense novamente para concluir a atualização.",
     installerFailed:
       "Não foi possível abrir a página do instalador. Tente novamente mais tarde.",
-    busy: "Há uma tarefa local em execução neste Mac. Conclua ou pare a tarefa antes de instalar a atualização.",
+    busy: "Há uma tarefa local em execução. Conclua ou interrompa a tarefa antes de instalar a atualização.",
     downloading: "Baixando a atualização…",
     preparing: "Preparando a atualização…",
     staged: "A atualização está pronta. Reinicie o LinkSense para concluir.",
@@ -194,7 +194,7 @@ export const desktopUpdateMessages: Record<Locale, UpdateMessages> = {
       "Impossible de redémarrer l’application. Quittez puis rouvrez LinkSense pour terminer la mise à jour.",
     installerFailed:
       "Impossible d’ouvrir la page d’installation. Réessayez plus tard.",
-    busy: "Une tâche locale est en cours sur ce Mac. Terminez-la ou arrêtez-la avant d’installer la mise à jour.",
+    busy: "Une tâche locale est en cours. Terminez-la ou arrêtez-la avant d’installer la mise à jour.",
     downloading: "Téléchargement de la mise à jour…",
     preparing: "Préparation de la mise à jour…",
     staged: "La mise à jour est prête. Redémarrez LinkSense pour terminer.",
@@ -230,7 +230,7 @@ export const desktopUpdateMessages: Record<Locale, UpdateMessages> = {
       "アプリを再起動できませんでした。LinkSense を終了して再度開き、更新を完了してください。",
     installerFailed:
       "インストーラーページを開けませんでした。しばらくしてから再試行してください。",
-    busy: "この Mac でローカルタスクが実行中です。タスクを完了または停止してから更新をインストールしてください。",
+    busy: "ローカルタスクを実行中です。タスクが完了するか停止してから、更新をインストールしてください。",
     downloading: "更新をダウンロードしています…",
     preparing: "更新を準備しています…",
     staged: "更新の準備ができました。LinkSense を再起動して完了してください。",

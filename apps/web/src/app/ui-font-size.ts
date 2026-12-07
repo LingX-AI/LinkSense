@@ -25,8 +25,14 @@ export function normalizeUiFontSize(value: string | number | null | undefined) {
   return parsed
 }
 
+export function supportsUiFontSizePreference() {
+  return window.mygo?.platform !== "darwin"
+}
+
 export function readEffectiveUiFontSize() {
-  return readStoredUiFontSize()
+  return supportsUiFontSizePreference()
+    ? readStoredUiFontSize()
+    : DEFAULT_UI_FONT_SIZE
 }
 
 export function readStoredUiFontSize() {
@@ -42,7 +48,9 @@ export function readStoredUiFontSize() {
 }
 
 export function applyUiFontSize(value: number) {
-  const fontSize = clampUiFontSize(value)
+  const fontSize = supportsUiFontSizePreference()
+    ? clampUiFontSize(value)
+    : DEFAULT_UI_FONT_SIZE
   const root = document.documentElement
   root.style.setProperty("--app-ui-font-size", `${fontSize}px`)
   root.dataset.uiFontSize = String(fontSize)

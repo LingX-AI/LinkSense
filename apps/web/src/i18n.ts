@@ -74,11 +74,14 @@ function readStoredLanguage(): string | null {
 
 export function resolveInitialLanguage(input: {
   stored?: string | null
+  native?: string | null
   languages?: readonly string[]
   language?: string | null
 }): SupportedLanguage {
   const stored = normalizeLanguage(input.stored)
   if (stored) return stored
+  const native = normalizeLanguage(input.native)
+  if (native) return native
   return resolveBrowserLanguage(input.languages, input.language)
 }
 
@@ -243,6 +246,7 @@ void i18n.use(initReactI18next).init({
   },
   lng: resolveInitialLanguage({
     stored: readStoredLanguage(),
+    native: window.mygo?.platform === "darwin" ? window.mygo.locale : null,
     languages: window.navigator.languages,
     language: window.navigator.language,
   }),
@@ -260,6 +264,14 @@ i18n.on("languageChanged", (language) => {
 document.documentElement.lang =
   normalizeLanguage(i18n.resolvedLanguage) ?? "zh-CN"
 
+type NativeLanguageSync = (language: SupportedLanguage) => void
+let nativeLanguageSync: NativeLanguageSync | null = null
+let appLanguageRevision = 0
+
+export function setNativeLanguageSync(handler: NativeLanguageSync | null) {
+  nativeLanguageSync = handler
+}
+
 async function changeDisplayedLanguage(language: SupportedLanguage) {
   const currentLanguage = normalizeLanguage(
     i18n.language ?? i18n.resolvedLanguage
@@ -275,13 +287,19 @@ export async function setAppLanguage(
   language: SupportedLanguage,
   options: { persist?: boolean } = {}
 ) {
+  const revision =
+    options.persist === false || nativeLanguageSync === null
+      ? null
+      : ++appLanguageRevision
   await changeDisplayedLanguage(language)
   if (options.persist === false) return
+  if (revision !== null && revision !== appLanguageRevision) return
   try {
     window.localStorage?.setItem(LANGUAGE_STORAGE_KEY, language)
   } catch {
     // Language switching remains available when browser storage is disabled.
   }
+  nativeLanguageSync?.(language)
 }
 
 export function getStoredLanguagePreference(): SupportedLanguage | null {
