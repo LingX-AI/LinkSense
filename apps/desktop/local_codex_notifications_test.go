@@ -14,8 +14,9 @@ const localNotificationRuntimeID = "60000000-0000-4000-8000-000000000001"
 
 func localNotificationFixture(t *testing.T) (*Desktop, *desktopLocalCodexRun) {
 	t.Helper()
+	server := &url.URL{Scheme: "https", Host: "one.example.test"}
 	d := &Desktop{
-		server:  &url.URL{Scheme: "https", Host: "one.example.test"},
+		server: server, serverProfile: testServerProfile(server.String()),
 		session: &sessionTransport{},
 	}
 	d.account.set(notificationUserID, time.Now().Add(time.Hour))

@@ -108,7 +108,7 @@ func TestOrdinaryMacSignOutPreservesPreUpgradePairingForItsVerifiedOwner(t *test
 	if _, err := store.Get(d.session.secretKey()); !errors.Is(err, mygo.ErrSecretNotFound) {
 		t.Fatal("ordinary sign-out retained the refresh credential")
 	}
-	deviceKey := serverCredentialKey(origin, "device")
+	deviceKey := serverCredentialKey(d.serverProfile.InstanceID, origin, "device")
 	if stored, err := store.Get(deviceKey); err != nil || !bytes.Equal(stored, pairing) {
 		t.Fatal("ordinary sign-out did not preserve the exact pre-upgrade pairing bytes")
 	}
@@ -150,7 +150,9 @@ func TestSignOutCleansUpOnlyTheAcknowledgedMacPairing(t *testing.T) {
 			if err := d.clearSession(test.legacy, &test.revoke); err != nil {
 				t.Fatal(err)
 			}
-			stored, err := store.Get(serverCredentialKey(origin, "device"))
+			stored, err := store.Get(
+				serverCredentialKey(d.serverProfile.InstanceID, origin, "device"),
+			)
 			if test.deleted {
 				if !errors.Is(err, mygo.ErrSecretNotFound) {
 					t.Fatal("the acknowledged credential was not removed")
@@ -166,12 +168,13 @@ func signOutFixture(t *testing.T, origin *url.URL, credential deviceCredential) 
 	t.Helper()
 	store := &memoryCredentialStore{}
 	d := &Desktop{}
-	d.configure(origin, store, t.TempDir())
+	profile := testServerProfile(origin.String())
+	d.configure(profile, store, t.TempDir())
 	pairing, err := json.MarshalIndent(credential, "", "  ")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := store.Set(serverCredentialKey(origin, "device"), pairing); err != nil {
+	if err := store.Set(serverCredentialKey(profile.InstanceID, origin, "device"), pairing); err != nil {
 		t.Fatal(err)
 	}
 	return d, store, pairing

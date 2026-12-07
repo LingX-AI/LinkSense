@@ -63,7 +63,7 @@ func TestLocalCodexRelayUsesSeparateCredentialsAndEndsOnSignOut(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	d := &Desktop{server: server}
+	d := &Desktop{server: server, serverProfile: testServerProfile(server.String())}
 	d.session = &sessionTransport{server: server, base: upstream.Client().Transport, account: &d.account}
 	d.account.set(owner, time.Now().Add(time.Hour))
 	lease, ok := d.account.lease()

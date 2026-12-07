@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 )
 
@@ -25,7 +26,7 @@ func configuredServerURL(development bool) (*url.URL, bool, error) {
 func parseServerURL(raw string) (*url.URL, error) {
 	raw = strings.TrimSpace(raw)
 	u, err := url.Parse(raw)
-	if err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" ||
+	if err != nil || u.Host == "" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" ||
 		(u.Path != "" && u.Path != "/") || u.Opaque != "" || strings.ContainsAny(raw, "?#\r\n\x00") {
 		return nil, errors.New("DESKTOP_SERVER_URL_INVALID")
 	}
@@ -34,6 +35,12 @@ func parseServerURL(raw string) (*url.URL, error) {
 	// transport. HTTPS is still recommended where it is available.
 	if u.Scheme != "https" && u.Scheme != "http" {
 		return nil, errors.New("DESKTOP_SERVER_URL_INVALID")
+	}
+	if port := u.Port(); port != "" {
+		value, err := strconv.ParseUint(port, 10, 16)
+		if err != nil || value == 0 {
+			return nil, errors.New("DESKTOP_SERVER_URL_INVALID")
+		}
 	}
 	u.Host = strings.ToLower(u.Host)
 	u.Path, u.RawPath = "", ""

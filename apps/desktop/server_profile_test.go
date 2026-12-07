@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -12,6 +14,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/egoist/mygo"
 )
 
 type testManagedServerProfileSource struct {
@@ -24,10 +28,33 @@ func (s testManagedServerProfileSource) Load() (*ServerProfile, error) {
 }
 
 func testServerProfile(origin string) ServerProfile {
-	server, _ := url.Parse(origin)
-	profile := fixedServerProfile(server)
-	profile.DisplayName = "Fixture LinkSense"
-	return profile
+	instanceHash := sha256.Sum256([]byte("fixture:" + origin))
+	return ServerProfile{
+		Version:               serverProfileVersion,
+		InstanceID:            hex.EncodeToString(instanceHash[:]),
+		Origin:                origin,
+		DisplayName:           "Fixture LinkSense",
+		DesktopLoginPath:      defaultDesktopLoginPath,
+		MinimumDesktopVersion: minimumDesktopVersion,
+	}
+}
+
+func descriptorServer(t *testing.T, minimum string) *httptest.Server {
+	t.Helper()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+		if request.URL.Path != desktopInstancePath {
+			t.Fatalf("descriptor path = %q", request.URL.Path)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(desktopInstanceDescriptor{
+			InstanceID:            strings.Repeat("a", 64),
+			DisplayName:           "Fixture LinkSense",
+			DesktopLoginPath:      defaultDesktopLoginPath,
+			MinimumDesktopVersion: minimum,
+		})
+	}))
+	t.Cleanup(server.Close)
+	return server
 }
 
 func TestStartupServerPriorityAndUniversalPackage(t *testing.T) {
@@ -39,20 +66,33 @@ func TestStartupServerPriorityAndUniversalPackage(t *testing.T) {
 		t.Fatal(err)
 	}
 	managed := testServerProfile("https://managed.example.test")
+	fixed := descriptorServer(t, minimumDesktopVersion)
 
-	desktopServerURL = "https://fixed.example.test"
-	selected, err := resolveStartupServer(root, false, testManagedServerProfileSource{profile: &managed})
-	if err != nil || !selected.Fixed || selected.Profile.Origin != "https://fixed.example.test" {
+	desktopServerURL = fixed.URL
+	selected, err := resolveStartupServer(
+		context.Background(), root, false, testManagedServerProfileSource{profile: &managed},
+		fixed.Client(), minimumDesktopVersion,
+	)
+	if err != nil || !selected.Fixed || selected.Profile.Origin != fixed.URL ||
+		selected.Profile.InstanceID != strings.Repeat("a", 64) {
 		t.Fatalf("fixed selection = %+v, %v", selected, err)
+	}
+	if err := newServerProfileStore(root).Save(saved); err != nil {
+		t.Fatal(err)
 	}
 
 	desktopServerURL = ""
-	selected, err = resolveStartupServer(root, false, testManagedServerProfileSource{profile: &managed})
+	selected, err = resolveStartupServer(
+		context.Background(), root, false, testManagedServerProfileSource{profile: &managed},
+		nil, minimumDesktopVersion,
+	)
 	if err != nil || selected.Fixed || selected.Profile.Origin != managed.Origin {
 		t.Fatalf("managed selection = %+v, %v", selected, err)
 	}
 
-	selected, err = resolveStartupServer(root, false, emptyManagedServerProfileSource{})
+	selected, err = resolveStartupServer(
+		context.Background(), root, false, emptyManagedServerProfileSource{}, nil, minimumDesktopVersion,
+	)
 	if err != nil || selected.Fixed || selected.Profile.Origin != saved.Origin {
 		t.Fatalf("saved selection = %+v, %v", selected, err)
 	}
@@ -60,9 +100,51 @@ func TestStartupServerPriorityAndUniversalPackage(t *testing.T) {
 	if err := newServerProfileStore(root).Delete(); err != nil {
 		t.Fatal(err)
 	}
-	selected, err = resolveStartupServer(root, false, emptyManagedServerProfileSource{})
+	selected, err = resolveStartupServer(
+		context.Background(), root, false, emptyManagedServerProfileSource{}, nil, minimumDesktopVersion,
+	)
 	if err != nil || selected.Profile != nil || selected.Fixed {
 		t.Fatalf("unconfigured universal package = %+v, %v", selected, err)
+	}
+}
+
+func TestFixedServerProfileCachesVerifiedDescriptorForOfflineRestart(t *testing.T) {
+	previous := desktopServerURL
+	t.Cleanup(func() { desktopServerURL = previous })
+	var requests int
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+		requests++
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(desktopInstanceDescriptor{
+			InstanceID:            strings.Repeat("b", 64),
+			DisplayName:           "Fixed LinkSense",
+			DesktopLoginPath:      defaultDesktopLoginPath,
+			MinimumDesktopVersion: "1.2.3-rc.1",
+		})
+	}))
+	desktopServerURL = server.URL
+	root := t.TempDir()
+	selected, err := resolveStartupServer(
+		context.Background(), root, false, emptyManagedServerProfileSource{}, server.Client(), "1.2.3",
+	)
+	if err != nil || !selected.Fixed || selected.Profile.InstanceID != strings.Repeat("b", 64) {
+		t.Fatalf("initial fixed selection = %+v, %v", selected, err)
+	}
+	server.Close()
+	selected, err = resolveStartupServer(
+		context.Background(), root, false, emptyManagedServerProfileSource{}, nil, "1.2.3",
+	)
+	if err != nil || !selected.Fixed || selected.Profile.DisplayName != "Fixed LinkSense" || requests != 1 {
+		t.Fatalf("cached fixed selection = %+v, requests=%d, err=%v", selected, requests, err)
+	}
+	selected.Profile.MinimumDesktopVersion = "2.0.0"
+	if err := newServerProfileStore(root).Save(*selected.Profile); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := resolveStartupServer(
+		context.Background(), root, false, emptyManagedServerProfileSource{}, nil, "1.9.9",
+	); err == nil || err.Error() != "DESKTOP_UPDATE_REQUIRED" {
+		t.Fatalf("cached minimum version was not enforced: %v", err)
 	}
 }
 
@@ -89,6 +171,53 @@ func TestServerProfilePersistsPublicMetadataAndReloads(t *testing.T) {
 	info, err := os.Stat(filepath.Join(root, serverProfileFile))
 	if err != nil || info.Mode().Perm()&0o077 != 0 {
 		t.Fatalf("profile permissions = %v, %v", info.Mode().Perm(), err)
+	}
+}
+
+func TestServerInstanceIDScopesCredentialsNotificationsAndCodexHome(t *testing.T) {
+	origin, err := parseServerURL("https://shared-origin.example.test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := testServerProfile(origin.String())
+	second := first
+	first.InstanceID = strings.Repeat("a", 64)
+	second.InstanceID = strings.Repeat("b", 64)
+	for _, purpose := range []string{"refresh", "device", "server", accountFixture} {
+		if serverCredentialKey(first.InstanceID, origin, purpose) ==
+			serverCredentialKey(second.InstanceID, origin, purpose) {
+			t.Fatalf("instance id did not scope %q", purpose)
+		}
+	}
+	root := t.TempDir()
+	store := &memoryCredentialStore{}
+	firstDesktop := &Desktop{}
+	firstDesktop.configure(first, store, root)
+	secondDesktop := &Desktop{}
+	secondDesktop.configure(second, store, root)
+	if firstDesktop.session.signedOutPath == secondDesktop.session.signedOutPath {
+		t.Fatal("server instances share a signed-out marker")
+	}
+	if firstDesktop.localCodexNotificationPrefix(localCompletionNotificationIDPrefix) ==
+		secondDesktop.localCodexNotificationPrefix(localCompletionNotificationIDPrefix) {
+		t.Fatal("server instances share local notification identities")
+	}
+	firstHome := filepath.Join(
+		root, localCodexDirectory,
+		serverCredentialKey(first.InstanceID, origin, accountFixture),
+	)
+	secondHome := filepath.Join(
+		root, localCodexDirectory,
+		serverCredentialKey(second.InstanceID, origin, accountFixture),
+	)
+	if firstHome == secondHome {
+		t.Fatal("server instances share a Codex home")
+	}
+	if err := store.Set(firstDesktop.session.secretKey(), []byte("first-secret")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Get(secondDesktop.session.secretKey()); !errors.Is(err, mygo.ErrSecretNotFound) {
+		t.Fatalf("second instance read the first refresh credential: %v", err)
 	}
 }
 
@@ -214,6 +343,49 @@ func TestServerDiscoveryEnforcesMinimumProductionVersionAndSkipsDevelopment(t *t
 	}
 }
 
+func TestStartupProfilesEnforceSemanticMinimumVersions(t *testing.T) {
+	root := t.TempDir()
+	profile := testServerProfile("https://managed.example.test")
+	profile.MinimumDesktopVersion = "2.0.0-beta.10"
+	if _, err := resolveStartupServer(
+		context.Background(), root, false, testManagedServerProfileSource{profile: &profile}, nil, "2.0.0-beta.9",
+	); err == nil || err.Error() != "DESKTOP_UPDATE_REQUIRED" {
+		t.Fatalf("managed prerelease minimum = %v", err)
+	}
+	if err := newServerProfileStore(root).Save(profile); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := resolveStartupServer(
+		context.Background(), root, false, emptyManagedServerProfileSource{}, nil, "2.0.0",
+	); err != nil {
+		t.Fatalf("stable release did not satisfy saved prerelease minimum: %v", err)
+	}
+}
+
+func TestSemanticVersionComparisonHandlesPrereleaseAndLargeIdentifiers(t *testing.T) {
+	for _, test := range []struct {
+		left, right string
+		want        int
+	}{
+		{"1.0.0-alpha", "1.0.0-alpha.1", -1},
+		{"1.0.0-alpha.10", "1.0.0-alpha.9", 1},
+		{"1.0.0-184467440737095516160", "1.0.0-184467440737095516159", 1},
+		{"184467440737095516160.0.0", "184467440737095516159.99.99", 1},
+		{"1.0.0+build.2", "1.0.0+build.1", 0},
+		{"1.0.0", "1.0.0-rc.1", 1},
+	} {
+		comparison, err := compareSemanticVersions(test.left, test.right)
+		if err != nil || comparison != test.want {
+			t.Fatalf("compare %q to %q = %d, %v, want %d", test.left, test.right, comparison, err, test.want)
+		}
+	}
+	for _, invalid := range []string{"1.0", "1.0.0-01", "01.0.0", "1.0.0-"} {
+		if _, err := parseSemanticVersion(invalid); err == nil {
+			t.Fatalf("accepted invalid semantic version %q", invalid)
+		}
+	}
+}
+
 func TestManagedServerProfileFailureDoesNotFallThroughToSavedProfile(t *testing.T) {
 	previous := desktopServerURL
 	t.Cleanup(func() { desktopServerURL = previous })
@@ -224,7 +396,9 @@ func TestManagedServerProfileFailureDoesNotFallThroughToSavedProfile(t *testing.
 		t.Fatal(err)
 	}
 	expected := errors.New("managed profile unavailable")
-	if _, err := resolveStartupServer(root, false, testManagedServerProfileSource{err: expected}); !errors.Is(err, expected) {
+	if _, err := resolveStartupServer(
+		context.Background(), root, false, testManagedServerProfileSource{err: expected}, nil, minimumDesktopVersion,
+	); !errors.Is(err, expected) {
 		t.Fatalf("managed error = %v", err)
 	}
 }
@@ -264,7 +438,7 @@ func TestConnectDeepLinkOnlyPrefillsTheConfirmationFlow(t *testing.T) {
 	}
 }
 
-func TestServerChangeClearsTheActiveInstanceBeforeAnotherCanStart(t *testing.T) {
+func TestServerChangeKeepsTheActiveInstanceUntilConfirmed(t *testing.T) {
 	root := t.TempDir()
 	oldProfile := testServerProfile("https://old.example.test")
 	if err := newServerProfileStore(root).Save(oldProfile); err != nil {
@@ -279,25 +453,42 @@ func TestServerChangeClearsTheActiveInstanceBeforeAnotherCanStart(t *testing.T) 
 		dataRoot:         root,
 		desktopWorkbench: true,
 	}
-	desktop.configure(oldServer, store, root)
+	desktop.configure(oldProfile, store, root)
 	desktop.session.signedOut = true
 	desktop.account.set(accountFixture, time.Now().Add(time.Hour))
-	oldHome := filepath.Join(root, localCodexDirectory, serverCredentialKey(oldServer, accountFixture))
+	oldHome := filepath.Join(
+		root, localCodexDirectory,
+		serverCredentialKey(oldProfile.InstanceID, oldServer, accountFixture),
+	)
 
-	if err := desktop.prepareServerChange(); err != nil {
+	if err := desktop.ensureServerChangeAllowed(); err != nil {
 		t.Fatal(err)
 	}
-	if desktop.server != nil || desktop.session != nil || desktop.serverProfile.Origin != "" ||
-		desktop.desktopLoginPath != "" || desktop.localCodex.run != nil {
-		t.Fatalf("old instance remained active: %+v", desktop.serverProfile)
+	if desktop.server == nil || desktop.session == nil || desktop.serverProfile != oldProfile ||
+		desktop.desktopLoginPath != oldProfile.DesktopLoginPath {
+		t.Fatalf("server change preparation modified the active instance: %+v", desktop.serverProfile)
 	}
-	if _, err := newServerProfileStore(root).Load(); !errors.Is(err, errProfileMissing) {
-		t.Fatalf("server profile survived the switch: %v", err)
+	if stored, err := newServerProfileStore(root).Load(); err != nil || *stored != oldProfile {
+		t.Fatalf("server profile changed before confirmation: %+v, %v", stored, err)
 	}
 	newProfile := testServerProfile("https://new.example.test")
 	newServer, _ := newProfile.ServerURL()
-	newHome := filepath.Join(root, localCodexDirectory, serverCredentialKey(newServer, accountFixture))
+	newHome := filepath.Join(
+		root, localCodexDirectory,
+		serverCredentialKey(newProfile.InstanceID, newServer, accountFixture),
+	)
 	if oldHome == newHome {
 		t.Fatal("different server instances share a Codex home")
+	}
+	if err := newServerProfileStore(root).Save(newProfile); err != nil {
+		t.Fatal(err)
+	}
+	desktop.deactivateServerForChange()
+	if desktop.server != nil || desktop.session != nil || desktop.serverProfile.Origin != "" ||
+		desktop.desktopLoginPath != "" || desktop.localCodex.run != nil {
+		t.Fatalf("confirmed switch retained the old instance: %+v", desktop.serverProfile)
+	}
+	if stored, err := newServerProfileStore(root).Load(); err != nil || *stored != newProfile {
+		t.Fatalf("confirmed switch lost the new profile: %+v, %v", stored, err)
 	}
 }

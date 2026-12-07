@@ -9,6 +9,7 @@ func TestServerURLRequiresAnOriginWithoutCredentials(t *testing.T) {
 		"", "file:///tmp/app", "https://user:password@example.com",
 		"https://example.com/path", "https://example.com/?token=value",
 		"https://example.com/#fragment", "javascript:alert(1)",
+		"https://example.com:abc", "https://example.com:0", "https://example.com:65536",
 	} {
 		if _, err := parseServerURL(raw); err == nil {
 			t.Fatalf("accepted an invalid server origin: %q", raw)

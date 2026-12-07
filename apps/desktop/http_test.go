@@ -93,8 +93,9 @@ func TestDefaultPortNormalizationKeepsNativeAdmissionAndExistingCredentialKeys(t
 		if !allowsAPIRequest(server, request) {
 			t.Fatal("the packaged default port rejected a URL normalized by the Web frontend")
 		}
-		if serverCredentialKey(server, "refresh") == serverCredentialKey(&canonical, "refresh") ||
-			serverCredentialKey(server, "device") == serverCredentialKey(&canonical, "device") {
+		instanceID := testServerProfile(server.String()).InstanceID
+		if serverCredentialKey(instanceID, server, "refresh") == serverCredentialKey(instanceID, &canonical, "refresh") ||
+			serverCredentialKey(instanceID, server, "device") == serverCredentialKey(instanceID, &canonical, "device") {
 			t.Fatal("pre-change credential identities were silently normalized")
 		}
 		request.URL.Host += ":444"
@@ -127,7 +128,7 @@ func TestRefreshSessionRotatesInNativeStoreAndNeverReachesOtherRoutes(t *testing
 	defer server.Close()
 	origin, _ := url.Parse(server.URL)
 	store := &memoryCredentialStore{}
-	client := newDesktopHTTPClient(origin, store)
+	client := newDesktopHTTPClient(origin, testServerProfile(origin.String()).InstanceID, store)
 	for _, route := range []string{"login", "refresh", "../me", "logout", "refresh"} {
 		target := "/api/v1/auth/" + route
 		if route == "../me" {
@@ -165,7 +166,9 @@ func TestLockedCredentialStorePreventsAuthenticationRequest(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { called = true }))
 	defer server.Close()
 	origin, _ := url.Parse(server.URL)
-	client := newDesktopHTTPClient(origin, &memoryCredentialStore{fail: true})
+	client := newDesktopHTTPClient(
+		origin, testServerProfile(origin.String()).InstanceID, &memoryCredentialStore{fail: true},
+	)
 	if _, err := client.Post(server.URL+"/api/v1/auth/refresh", "application/json", nil); err == nil {
 		t.Fatal("authentication proceeded without secure credential storage")
 	}
@@ -193,7 +196,7 @@ func TestNativeHTTPDoesNotFollowRedirectsAndCancelsStreams(t *testing.T) {
 	}))
 	defer server.Close()
 	origin, _ := url.Parse(server.URL)
-	client := newDesktopHTTPClient(origin, &memoryCredentialStore{})
+	client := newDesktopHTTPClient(origin, testServerProfile(origin.String()).InstanceID, &memoryCredentialStore{})
 	response, err := client.Get(server.URL + "/api/v1/redirect")
 	if err != nil {
 		t.Fatal(err)
@@ -231,7 +234,10 @@ func TestExpiredRefreshSessionIsRemovedBeforeRequest(t *testing.T) {
 	defer server.Close()
 	origin, _ := url.Parse(server.URL)
 	store := &memoryCredentialStore{}
-	transport := &sessionTransport{server: origin, store: store, base: http.DefaultTransport}
+	transport := &sessionTransport{
+		server: origin, instanceID: testServerProfile(origin.String()).InstanceID,
+		store: store, base: http.DefaultTransport,
+	}
 	data, _ := json.Marshal(storedRefreshSession{Token: "expired", ExpiresAt: time.Now().Add(-time.Hour)})
 	_ = store.Set(transport.secretKey(), data)
 	request, _ := http.NewRequest(http.MethodPost, server.URL+"/api/v1/auth/refresh", nil)
@@ -255,7 +261,7 @@ func TestAuthHeaderTimeoutReleasesTheCredentialLock(t *testing.T) {
 	}))
 	defer server.Close()
 	origin, _ := url.Parse(server.URL)
-	client := newDesktopHTTPClient(origin, &memoryCredentialStore{})
+	client := newDesktopHTTPClient(origin, testServerProfile(origin.String()).InstanceID, &memoryCredentialStore{})
 	transport := client.Transport.(*sessionTransport)
 	transport.base.(*http.Transport).ResponseHeaderTimeout = 20 * time.Millisecond
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
@@ -277,7 +283,7 @@ func TestLocalSignOutErasesCredentialsAfterNetworkFailure(t *testing.T) {
 	origin, _ := url.Parse(server.URL)
 	server.Close()
 	store := &memoryCredentialStore{}
-	client := newDesktopHTTPClient(origin, store)
+	client := newDesktopHTTPClient(origin, testServerProfile(origin.String()).InstanceID, store)
 	transport := client.Transport.(*sessionTransport)
 	data, _ := json.Marshal(storedRefreshSession{
 		Token: strings.Repeat("a", 64), ExpiresAt: time.Now().Add(time.Hour),
@@ -309,7 +315,8 @@ func TestSignOutIntentPreventsRestoringASecretThatTheOSCouldNotDelete(t *testing
 	defer server.Close()
 	origin, _ := url.Parse(server.URL)
 	store := &memoryCredentialStore{}
-	client := newDesktopHTTPClient(origin, store)
+	instanceID := testServerProfile(origin.String()).InstanceID
+	client := newDesktopHTTPClient(origin, instanceID, store)
 	transport := client.Transport.(*sessionTransport)
 	transport.signedOutPath = filepath.Join(t.TempDir(), "signed-out")
 	data, _ := json.Marshal(storedRefreshSession{
@@ -321,7 +328,7 @@ func TestSignOutIntentPreventsRestoringASecretThatTheOSCouldNotDelete(t *testing
 		t.Fatal("failed OS credential deletion was hidden")
 	}
 	store.fail = false
-	restarted := newDesktopHTTPClient(origin, store)
+	restarted := newDesktopHTTPClient(origin, instanceID, store)
 	restarted.Transport.(*sessionTransport).signedOutPath = transport.signedOutPath
 	response, err := restarted.Post(server.URL+"/api/v1/auth/refresh", "application/json", nil)
 	if err != nil {
@@ -352,7 +359,9 @@ func TestSignOutIntentPreventsRestoringASecretThatTheOSCouldNotDelete(t *testing
 func TestSignOutReportsMarkerFailureAndStillErasesTheCredential(t *testing.T) {
 	origin, _ := url.Parse("https://example.test")
 	store := &memoryCredentialStore{}
-	transport := newDesktopHTTPClient(origin, store).Transport.(*sessionTransport)
+	transport := newDesktopHTTPClient(
+		origin, testServerProfile(origin.String()).InstanceID, store,
+	).Transport.(*sessionTransport)
 	blocker := filepath.Join(t.TempDir(), "not-a-directory")
 	if err := os.WriteFile(blocker, []byte("occupied"), 0o600); err != nil {
 		t.Fatal(err)

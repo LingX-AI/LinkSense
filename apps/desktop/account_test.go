@@ -34,7 +34,8 @@ func accountFixtureTransport(t *testing.T, handler http.HandlerFunc) (*sessionTr
 	origin, _ := url.Parse(server.URL)
 	account := &workspaceAccount{}
 	transport := &sessionTransport{
-		server: origin, store: &memoryCredentialStore{}, base: http.DefaultTransport, account: account,
+		server: origin, instanceID: testServerProfile(origin.String()).InstanceID,
+		store: &memoryCredentialStore{}, base: http.DefaultTransport, account: account,
 	}
 	// A refresh is trusted only when the native transport sends its own stored
 	// cookie and stores the rotation it receives.

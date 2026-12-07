@@ -283,9 +283,12 @@ func TestLocalCodexInstalledCLI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	home := filepath.Join(private, localCodexDirectory, serverCredentialKey(server, owner))
+	profile := testServerProfile(server.String())
+	home := filepath.Join(
+		private, localCodexDirectory, serverCredentialKey(profile.InstanceID, server, owner),
+	)
 	newDesktop := func() *Desktop {
-		d := &Desktop{server: server, dataRoot: private}
+		d := &Desktop{server: server, serverProfile: profile, dataRoot: private}
 		d.session = newOfflineAccountFixtureTransport(server, private, &d.account)
 		d.session.base = gateway.Client().Transport
 		return d

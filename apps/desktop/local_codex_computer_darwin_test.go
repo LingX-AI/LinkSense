@@ -26,7 +26,10 @@ const (
 func localComputerFixture(t *testing.T) (*Desktop, *desktopLocalCodexRun, *controlTestPlatform, *localComputerFixtureExecutor, *bufio.Scanner) {
 	t.Helper()
 	server, _ := url.Parse("https://linksense.fixture")
-	d := &Desktop{server: server, desktopWorkbench: true, session: &sessionTransport{}, dataRoot: t.TempDir()}
+	d := &Desktop{
+		server: server, serverProfile: testServerProfile(server.String()),
+		desktopWorkbench: true, session: &sessionTransport{}, dataRoot: t.TempDir(),
+	}
 	d.session.account = &d.account
 	d.account.set(accountFixture, time.Now().Add(time.Hour))
 	lease, ok := d.account.localLease(false)
@@ -220,7 +223,10 @@ func TestLocalCodexComputerCancelAndExactSingleUseMCP(t *testing.T) {
 
 func TestLocalCodexComputerReportsUnavailableWithoutRemovingCodex(t *testing.T) {
 	server, _ := url.Parse("https://linksense.fixture")
-	d := &Desktop{server: server, desktopWorkbench: true, dataRoot: t.TempDir()}
+	d := &Desktop{
+		server: server, serverProfile: testServerProfile(server.String()),
+		desktopWorkbench: true, dataRoot: t.TempDir(),
+	}
 	d.session = &sessionTransport{server: server, account: &d.account}
 	d.account.set(accountFixture, time.Now().Add(time.Hour))
 	d.localCodex.computerPlatform = &controlTestPlatform{eligible: false}

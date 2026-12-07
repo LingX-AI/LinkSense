@@ -220,7 +220,7 @@ func (d *Desktop) localCodexNotificationPrefix(prefix string) string {
 	if d.server == nil {
 		return ""
 	}
-	return prefix + serverCredentialKey(d.server, "server") + ":"
+	return prefix + serverCredentialKey(d.serverProfile.InstanceID, d.server, "server") + ":"
 }
 
 func (d *Desktop) localCodexApprovalNotificationID(ownerID, threadID string) string {

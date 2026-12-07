@@ -42,10 +42,6 @@ func (d *Desktop) activateServerProfile(profile ServerProfile, fixed bool, dataR
 	if err != nil {
 		return err
 	}
-	server, err := validated.ServerURL()
-	if err != nil {
-		return err
-	}
 	d.mu.Lock()
 	d.serverProfile = *validated
 	d.desktopLoginPath = validated.DesktopLoginPath
@@ -53,19 +49,19 @@ func (d *Desktop) activateServerProfile(profile ServerProfile, fixed bool, dataR
 	d.connectionFlow = nil
 	d.pendingConnectOrigin = ""
 	d.mu.Unlock()
-	d.configure(server, newDesktopCredentialStore(), dataRoot)
+	d.configure(*validated, newDesktopCredentialStore(), dataRoot)
 	d.openMainWindow()
-	if runtime.GOOS == "darwin" {
+	if runtime.GOOS == "darwin" || runtime.GOOS == "windows" {
 		if !d.shellInstalled {
 			d.installShell(dataRoot)
 			d.shellInstalled = true
 		}
-		d.startUpdates()
 	}
+	d.startUpdates()
 	return nil
 }
 
-func (d *Desktop) openServerConnectionWindow(dataRoot, initialOrigin, initialError string) {
+func (d *Desktop) openServerConnectionWindow(dataRoot, initialOrigin, initialError, requiredVersion string) {
 	d.mu.Lock()
 	if d.connectionFlow != nil && d.connectionFlow.window != nil &&
 		!d.connectionFlow.window.IsDestroyed() {
@@ -85,6 +81,7 @@ func (d *Desktop) openServerConnectionWindow(dataRoot, initialOrigin, initialErr
 	d.pendingConnectOrigin = ""
 	flow := &serverConnectionFlow{
 		desktop: d, dataRoot: dataRoot, origin: initialOrigin, errorCode: initialError,
+		requiredVersion: requiredVersion,
 	}
 	d.connectionFlow = flow
 	d.mu.Unlock()
@@ -246,15 +243,28 @@ func (flow *serverConnectionFlow) confirm() {
 		flow.httpConfirmed = true
 		return
 	}
+	flow.desktop.mu.RLock()
+	switching := flow.desktop.server != nil
+	flow.desktop.mu.RUnlock()
+	if switching {
+		if err := flow.desktop.ensureServerChangeAllowed(); err != nil {
+			flow.errorCode = err.Error()
+			flow.desktop.recordDiagnosticError(flow.errorCode)
+			return
+		}
+	}
 	if err := newServerProfileStore(flow.dataRoot).Save(*flow.profile); err != nil {
 		flow.errorCode = err.Error()
 		flow.desktop.recordDiagnosticError(flow.errorCode)
 		return
 	}
 	profile := *flow.profile
+	if switching {
+		flow.desktop.deactivateServerForChange()
+	}
 	flow.window.Destroy()
 	if err := flow.desktop.activateServerProfile(profile, false, flow.dataRoot); err != nil {
-		flow.desktop.openServerConnectionWindow(flow.dataRoot, profile.Origin, err.Error())
+		flow.desktop.openServerConnectionWindow(flow.dataRoot, profile.Origin, err.Error(), "")
 	}
 }
 
@@ -300,10 +310,10 @@ func (d *Desktop) handleConnectOrigin(origin string) {
 		return
 	}
 	go func() {
-		if d.prepareServerChange() != nil {
+		if d.ensureServerChangeAllowed() != nil {
 			return
 		}
-		mygo.RunOnMain(func() { d.openServerConnectionWindow(dataRoot, origin, "") })
+		mygo.RunOnMain(func() { d.openServerConnectionWindow(dataRoot, origin, "", "") })
 	}()
 }
 
@@ -311,15 +321,15 @@ func (d *Desktop) ChangeServer(ctx context.Context) error {
 	if err := d.checkCaller(ctx); err != nil {
 		return err
 	}
-	if err := d.prepareServerChange(); err != nil {
+	if err := d.ensureServerChangeAllowed(); err != nil {
 		return err
 	}
 	dataRoot := d.dataRoot
-	mygo.RunOnMain(func() { d.openServerConnectionWindow(dataRoot, "", "") })
+	mygo.RunOnMain(func() { d.openServerConnectionWindow(dataRoot, "", "", "") })
 	return nil
 }
 
-func (d *Desktop) prepareServerChange() error {
+func (d *Desktop) ensureServerChangeAllowed() error {
 	d.mu.RLock()
 	fixed := d.fixedServer
 	session := d.session
@@ -338,9 +348,10 @@ func (d *Desktop) prepareServerChange() error {
 	if !blocked {
 		return errors.New("DESKTOP_SIGN_OUT_REQUIRED")
 	}
-	if err := newServerProfileStore(dataRoot).Delete(); err != nil {
-		return err
-	}
+	return nil
+}
+
+func (d *Desktop) deactivateServerForChange() {
 	d.stopLocalCodex()
 	d.deviceSetup.Lock()
 	d.closeDevice()
@@ -375,5 +386,4 @@ func (d *Desktop) prepareServerChange() error {
 	if win != nil && !win.IsDestroyed() {
 		win.Destroy()
 	}
-	return nil
 }

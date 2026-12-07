@@ -41,6 +41,7 @@ type storedRefreshSession struct {
 // The refresh cookie belongs to the native client; the WebView never persists it.
 type sessionTransport struct {
 	server         *url.URL
+	instanceID     string
 	store          credentialStore
 	base           http.RoundTripper
 	account        *workspaceAccount
@@ -88,11 +89,11 @@ func effectivePort(u *url.URL) string {
 }
 
 func (t *sessionTransport) secretKey() string {
-	return serverCredentialKey(t.server, "refresh")
+	return serverCredentialKey(t.instanceID, t.server, "refresh")
 }
 
-func serverCredentialKey(server *url.URL, purpose string) string {
-	hash := sha256.Sum256([]byte(server.String()))
+func serverCredentialKey(instanceID string, server *url.URL, purpose string) string {
+	hash := sha256.Sum256([]byte(instanceID + "\x00" + server.String()))
 	return purpose + "." + hex.EncodeToString(hash[:])
 }
 
@@ -351,12 +352,12 @@ func (body *sessionResponseBody) Close() error {
 	return body.ReadCloser.Close()
 }
 
-func newDesktopHTTPClient(server *url.URL, store credentialStore) *http.Client {
+func newDesktopHTTPClient(server *url.URL, instanceID string, store credentialStore) *http.Client {
 	base := netproxy.Transport().Clone()
 	base.ResponseHeaderTimeout = 30 * time.Second
 	base.TLSHandshakeTimeout = 10 * time.Second
 	return &http.Client{
-		Transport: &sessionTransport{server: server, store: store, base: base},
+		Transport: &sessionTransport{server: server, instanceID: instanceID, store: store, base: base},
 		// API redirects are returned to the UI, never followed with credentials.
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}

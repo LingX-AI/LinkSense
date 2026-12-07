@@ -305,7 +305,10 @@ func (d *Desktop) checkLocalCodex(ctx context.Context, lease accountLease, selec
 			}
 		}
 		if startErr == nil {
-			home := filepath.Join(root, serverCredentialKey(d.server, lease.id))
+			home := filepath.Join(
+				root,
+				serverCredentialKey(d.serverProfile.InstanceID, d.server, lease.id),
+			)
 			run.home = home
 			client, startErr = startLocalCodex(startup, executable, home, d.dataRoot, relayURL, relayToken,
 				func(event LocalCodexEvent) { d.emitLocalCodexEvent(run, event) }, run.computer)

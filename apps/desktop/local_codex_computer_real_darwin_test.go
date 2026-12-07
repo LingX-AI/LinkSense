@@ -173,7 +173,10 @@ func TestLocalCodexInstalledCLIComputerApprovals(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	d := &Desktop{server: server, dataRoot: root, desktopWorkbench: true}
+	d := &Desktop{
+		server: server, serverProfile: testServerProfile(server.String()),
+		dataRoot: root, desktopWorkbench: true,
+	}
 	d.session = &sessionTransport{server: server, account: &d.account, base: gateway.Client().Transport}
 	expires := time.Now().Add(time.Hour)
 	d.account.set(accountFixture, expires)

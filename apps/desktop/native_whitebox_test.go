@@ -87,7 +87,7 @@ func TestMain(m *testing.M) {
 	nativeWhitebox.server = httptest.NewServer(http.HandlerFunc(whiteboxAPI))
 	server, _ := url.Parse(nativeWhitebox.server.URL)
 	nativeWhitebox.desktop = &Desktop{}
-	nativeWhitebox.desktop.configure(server, nativeWhitebox.store, dataRoot)
+	nativeWhitebox.desktop.configure(testServerProfile(server.String()), nativeWhitebox.store, dataRoot)
 	nativeWhitebox.desktop.openBrowser = func(raw string) error {
 		authorization, err := url.Parse(raw)
 		if err != nil || authorization.Path != "/desktop/authorize" || authorization.Query().Get("redirect_uri") != desktopLoginRedirectURI {
@@ -524,7 +524,9 @@ func TestNativeDevicePairResumeLogoutAndRemoteFrameIsolation(t *testing.T) {
 	if err != nil || result != true {
 		t.Fatal("a resume without a verified native account was accepted")
 	}
-	if _, err := nativeWhitebox.store.Get(serverCredentialKey(desktop.server, "device")); err != nil {
+	if _, err := nativeWhitebox.store.Get(
+		serverCredentialKey(desktop.serverProfile.InstanceID, desktop.server, "device"),
+	); err != nil {
 		t.Fatal("account invalidation deleted the valid device credential")
 	}
 	before := nativeWhitebox.refresh.Load()
@@ -558,7 +560,7 @@ func TestNativeDevicePairResumeLogoutAndRemoteFrameIsolation(t *testing.T) {
 	if err != nil || result != true {
 		t.Fatal("another account resumed the stored device")
 	}
-	deviceKey := serverCredentialKey(desktop.server, "device")
+	deviceKey := serverCredentialKey(desktop.serverProfile.InstanceID, desktop.server, "device")
 	if runtime.GOOS == "darwin" {
 		// The wrong-owner request above closed the live connection. Restore it
 		// as the verified account before opening the sign-out dialog.

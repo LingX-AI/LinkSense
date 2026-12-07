@@ -47,7 +47,9 @@ func TestBrowserSignInBindsStateAndPKCEAndKeepsTheRefreshCookieNative(t *testing
 	defer api.Close()
 	server, _ := url.Parse(api.URL)
 	store := &memoryCredentialStore{}
-	transport := newDesktopHTTPClient(server, store).Transport
+	transport := newDesktopHTTPClient(
+		server, testServerProfile(server.String()).InstanceID, store,
+	).Transport
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	state := strings.Repeat("s", 43)
@@ -146,13 +148,14 @@ func TestBrowserSignInCancellationDuringPersistenceFencesTheNewSession(t *testin
 	defer cancel()
 	store := cancellingCredentialStore{memoryCredentialStore: &memoryCredentialStore{}, cancel: cancel}
 	root := t.TempDir()
+	profile := testServerProfile(server.String())
 	before := &Desktop{}
-	before.configure(server, store, root)
+	before.configure(profile, store, root)
 	if err := exchangeDesktopCode(ctx, server, before.session, strings.Repeat("c", 43), strings.Repeat("v", 43)); err == nil {
 		t.Fatal("exchange reported success after cancellation during OS credential persistence")
 	}
 	after := &Desktop{}
-	after.configure(server, store, root)
+	after.configure(profile, store, root)
 	if blocked, err := after.session.sessionBlocked(); err != nil || !blocked || storeHasSession(store.memoryCredentialStore) {
 		t.Fatal("a new native instance could restore a session from a canceled sign-in")
 	}

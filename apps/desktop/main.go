@@ -1,6 +1,8 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"log"
 	"net/http"
 	"runtime"
@@ -50,28 +52,40 @@ func main() {
 			log.Fatal("DESKTOP_DATA_DIRECTORY_UNAVAILABLE")
 		}
 		desktop.dataRoot = root
+		currentVersion := ""
+		if !mygo.IsDev() {
+			currentVersion = desktopAppVersion()
+		}
 		selection, selectionErr := resolveStartupServer(
+			context.Background(),
 			root,
 			mygo.IsDev(),
 			emptyManagedServerProfileSource{},
+			nil,
+			currentVersion,
 		)
 		if selectionErr != nil && selection.Fixed {
-			openBuildConfigurationError()
+			openBuildConfigurationError(selectionErr)
 			return
 		}
 		if selectionErr != nil || selection.Profile == nil {
 			initialError := ""
+			requiredVersion := ""
 			if selectionErr != nil {
-				initialError = "DESKTOP_SERVER_PROFILE_INVALID"
+				initialError = selectionErr.Error()
+				var updateRequired desktopVersionRequiredError
+				if errors.As(selectionErr, &updateRequired) {
+					requiredVersion = updateRequired.Minimum
+				}
 			}
-			desktop.openServerConnectionWindow(root, "", initialError)
+			desktop.openServerConnectionWindow(root, "", initialError, requiredVersion)
 			return
 		}
 		if err := desktop.activateServerProfile(*selection.Profile, selection.Fixed, root); err != nil {
 			if selection.Fixed {
-				openBuildConfigurationError()
+				openBuildConfigurationError(err)
 			} else {
-				desktop.openServerConnectionWindow(root, selection.Profile.Origin, err.Error())
+				desktop.openServerConnectionWindow(root, selection.Profile.Origin, err.Error(), "")
 			}
 		}
 	})
@@ -80,14 +94,21 @@ func main() {
 	}
 }
 
-func openBuildConfigurationError() {
+func openBuildConfigurationError(startupErr error) {
 	catalog := locales.In(mygo.App.Locale())
+	message := catalog.BuildConfigurationInvalid()
+	var updateRequired desktopVersionRequiredError
+	if errors.As(startupErr, &updateRequired) {
+		message = catalog.ServerUpdateRequired(updateRequired.Minimum)
+	} else if startupErr != nil && startupErr.Error() == "DESKTOP_SERVER_VERIFICATION_FAILED" {
+		message = catalog.ServerVerificationFailed()
+	}
 	mygo.NewWindow(mygo.WindowOptions{
 		Title: "LinkSense", Width: 500, Height: 310, MinWidth: 420, MinHeight: 300,
 		Content: ui.View(func(c *ui.Context) {
 			ui.Column(c).Fill().Padding(28).Gap(16).Children(func() {
 				ui.Text(c, catalog.BuildConfigurationTitle()).Role(ui.RoleHeading).Level(1)
-				ui.Text(c, catalog.BuildConfigurationInvalid())
+				ui.Text(c, message)
 				ui.PrimaryButton(c, catalog.Quit()).OnClick(func() { mygo.App.Quit() })
 			})
 		}),

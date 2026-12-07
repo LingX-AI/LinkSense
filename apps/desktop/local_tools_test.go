@@ -96,11 +96,15 @@ func TestDeviceEnrollmentRefreshesTheAccountAndStoresTheRotatedCredential(t *tes
 		t.Fatal(err)
 	}
 	store := &memoryCredentialStore{}
-	desktop := &Desktop{server: origin, dataRoot: t.TempDir()}
-	client := newDesktopHTTPClient(origin, store)
+	profile := testServerProfile(origin.String())
+	desktop := &Desktop{server: origin, serverProfile: profile, dataRoot: t.TempDir()}
+	client := newDesktopHTTPClient(origin, profile.InstanceID, store)
 	desktop.session = client.Transport.(*sessionTransport)
 	desktop.session.account = &desktop.account
-	desktop.session.signedOutPath = filepath.Join(desktop.dataRoot, "sessions", serverCredentialKey(origin, "refresh")+".signed-out")
+	desktop.session.signedOutPath = filepath.Join(
+		desktop.dataRoot, "sessions",
+		serverCredentialKey(profile.InstanceID, origin, "refresh")+".signed-out",
+	)
 	seedRefreshSession(t, desktop.session, strings.Repeat("a", 64), time.Now().Add(time.Hour))
 	if err := desktop.refreshNativeAccount(context.Background()); err != nil {
 		t.Fatal(err)

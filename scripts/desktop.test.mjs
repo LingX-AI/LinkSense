@@ -41,7 +41,8 @@ test("fixed desktop server origins reject credentials and non-origin URLs", () =
   assert.equal(desktopBuildServerUrl("http://192.168.2.210:19090"), "http://192.168.2.210:19090");
   for (const raw of [undefined, "", "https://user:pass@example.com", "http://user:pass@example.com",
     "https://example.com/path", "https://example.com?token=secret", "https://example.com#",
-    "https://example.com -X main.other=value", "https://exa'mple.com"]) {
+    "https://example.com -X main.other=value", "https://exa'mple.com",
+    "https://example.com:abc", "https://example.com:0", "https://example.com:65536"]) {
     assert.throws(() => desktopBuildServerUrl(raw));
   }
 });

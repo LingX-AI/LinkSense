@@ -94,8 +94,10 @@ type Desktop struct {
 	preferencesWritable bool
 }
 
-func (d *Desktop) configure(server *url.URL, store credentialStore, dataRoot string) {
+func (d *Desktop) configure(profile ServerProfile, store credentialStore, dataRoot string) {
+	server, _ := profile.ServerURL()
 	d.server = server
+	d.serverProfile = profile
 	d.dataRoot = dataRoot
 	// The computer driver is built lazily after the user's select gesture from
 	// this private state parent; wiring it here touches no process or TCC state.
@@ -122,11 +124,15 @@ func (d *Desktop) configure(server *url.URL, store credentialStore, dataRoot str
 		},
 	)
 	d.cloudComputer = newCloudComputer(d)
-	client := newDesktopHTTPClient(server, store)
+	client := newDesktopHTTPClient(server, profile.InstanceID, store)
 	d.session = client.Transport.(*sessionTransport)
 	d.session.account = &d.account
 	d.session.offlineEnabled = d.desktopWorkbench
-	d.session.signedOutPath = filepath.Join(dataRoot, "sessions", serverCredentialKey(server, "refresh")+".signed-out")
+	d.session.signedOutPath = filepath.Join(
+		dataRoot,
+		"sessions",
+		serverCredentialKey(profile.InstanceID, server, "refresh")+".signed-out",
+	)
 	// Any invalidation (sign-out, account switch, expiry, 401/403) releases a
 	// pending workspace relay so its result cannot cross into another account.
 	// The device socket is bound to the same account lease. Cancel only an
@@ -211,7 +217,7 @@ func (d *Desktop) clearSession(legacyDeletePairing bool, revoked *RevokedMacDevi
 	refreshErr := d.session.clearSession()
 	var deviceErr error
 	if legacyDeletePairing {
-		deviceErr = d.session.store.Delete(serverCredentialKey(d.server, "device"))
+		deviceErr = d.session.store.Delete(serverCredentialKey(d.serverProfile.InstanceID, d.server, "device"))
 	} else if revoked != nil {
 		deviceErr = d.deleteRevokedDevice(*revoked)
 	}
@@ -342,9 +348,11 @@ func (d *Desktop) openMainWindow() {
 
 func (d *Desktop) openMainWindowInSession(session *mygo.Session) {
 	pageOptions := mygo.PageOptions{DevTools: mygo.DevToolsDisabled, Session: session}
-	if runtime.GOOS == "darwin" {
-		// Keep the existing completion feed running after Close to Menu Bar.
+	if runtime.GOOS == "darwin" || runtime.GOOS == "windows" {
+		// Keep the existing completion feed running after closing to the tray.
 		pageOptions.BackgroundThrottling = mygo.ThrottlingOff
+	}
+	if runtime.GOOS == "darwin" {
 		// The preload only activates in a direct child at the exact packaged
 		// origin and ticket path. It is not an IPC permission: window.mygo
 		// stays absent from iframes.

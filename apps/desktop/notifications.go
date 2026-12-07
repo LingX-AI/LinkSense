@@ -332,11 +332,13 @@ func closeNotification(id string) {
 }
 
 func (d *Desktop) completionNotificationPrefix() string {
-	return completionNotificationIDPrefix + serverCredentialKey(d.server, "server") + ":"
+	return completionNotificationIDPrefix +
+		serverCredentialKey(d.serverProfile.InstanceID, d.server, "server") + ":"
 }
 
 func (d *Desktop) approvalNotificationPrefix() string {
-	return approvalNotificationIDPrefix + serverCredentialKey(d.server, "server") + ":"
+	return approvalNotificationIDPrefix +
+		serverCredentialKey(d.serverProfile.InstanceID, d.server, "server") + ":"
 }
 
 func approvalNotificationID(prefix, userID, conversationID, requestID string) string {

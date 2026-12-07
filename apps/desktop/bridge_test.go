@@ -885,7 +885,11 @@ func pairingTestDesktop(t *testing.T, store credentialStore) (*Desktop, *url.URL
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &Desktop{server: server, session: &sessionTransport{store: store}}, server
+	profile := testServerProfile(server.String())
+	return &Desktop{
+		server: server, serverProfile: profile,
+		session: &sessionTransport{server: server, instanceID: profile.InstanceID, store: store},
+	}, server
 }
 
 func TestPairingResponseAfterAccountInvalidationKeepsThePreviousCredential(t *testing.T) {
@@ -926,7 +930,7 @@ func TestPairingResponseAfterAccountInvalidationKeepsThePreviousCredential(t *te
 			if err != nil {
 				t.Fatal(err)
 			}
-			key := serverCredentialKey(server, "device")
+			key := serverCredentialKey(desktop.serverProfile.InstanceID, server, "device")
 			if err := store.Set(key, previous); err != nil {
 				t.Fatal(err)
 			}
@@ -968,7 +972,7 @@ func TestPairingWriteInvalidatedWhileTheCredentialStoreBlocksKeepsPreviousBytes(
 				}
 			}
 			desktop, server := pairingTestDesktop(t, store)
-			key := serverCredentialKey(server, "device")
+			key := serverCredentialKey(desktop.serverProfile.InstanceID, server, "device")
 			if test.seed {
 				if err := store.Set(key, previous); err != nil {
 					t.Fatal(err)
@@ -1062,7 +1066,7 @@ func TestDesktopExchangeInvalidatesThePreviousDeviceConnection(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	desktop.configure(server, store, t.TempDir())
+	desktop.configure(testServerProfile(server.String()), store, t.TempDir())
 	credential := deviceFixtureCredential()
 	desktop.account.set(credential.OwnerID, time.Now().Add(time.Hour))
 	lease, err := requireAccount(&desktop.account)
@@ -1442,7 +1446,7 @@ func TestPairingStoreFailureKeepsThePreviousCredential(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	key := serverCredentialKey(server, "device")
+	key := serverCredentialKey(desktop.serverProfile.InstanceID, server, "device")
 	if err := store.Set(key, previous); err != nil {
 		t.Fatal(err)
 	}
@@ -1474,7 +1478,7 @@ func TestPairingPublicationRollsBackWhenTheAccountChangesDuringBridgeReplacement
 	if err != nil {
 		t.Fatal(err)
 	}
-	key := serverCredentialKey(server, "device")
+	key := serverCredentialKey(desktop.serverProfile.InstanceID, server, "device")
 	if err := store.Set(key, previous); err != nil {
 		t.Fatal(err)
 	}

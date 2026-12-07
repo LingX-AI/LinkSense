@@ -186,7 +186,7 @@ func (d *Desktop) storePairedDevice(credential deviceCredential, lease accountLe
 	if !d.pairingAuthorized(lease) {
 		return nil, errAccountRequired
 	}
-	key := serverCredentialKey(d.server, "device")
+	key := serverCredentialKey(d.serverProfile.InstanceID, d.server, "device")
 	previous, previousErr := d.session.store.Get(key)
 	if previousErr != nil && !errors.Is(previousErr, mygo.ErrSecretNotFound) {
 		return nil, errors.New("DESKTOP_CREDENTIAL_STORE_UNAVAILABLE")
@@ -602,7 +602,7 @@ func (d *Desktop) storedDeviceIdentity() (string, string) {
 }
 
 func (d *Desktop) readStoredDevice() (deviceCredential, error) {
-	data, err := d.session.store.Get(serverCredentialKey(d.server, "device"))
+	data, err := d.session.store.Get(serverCredentialKey(d.serverProfile.InstanceID, d.server, "device"))
 	if errors.Is(err, mygo.ErrSecretNotFound) {
 		return deviceCredential{}, err
 	}
@@ -632,7 +632,7 @@ func (d *Desktop) deleteRevokedDevice(revoked RevokedMacDevice) error {
 		!strings.EqualFold(credential.DeviceID, revoked.DeviceID) {
 		return nil
 	}
-	return d.session.store.Delete(serverCredentialKey(d.server, "device"))
+	return d.session.store.Delete(serverCredentialKey(d.serverProfile.InstanceID, d.server, "device"))
 }
 
 func (d *Desktop) DeviceStatus(ctx context.Context) (DeviceConnectionStatus, error) {

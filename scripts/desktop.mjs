@@ -43,6 +43,9 @@ export function desktopBuildServerUrl(raw) {
     !(url.protocol === "https:" || url.protocol === "http:")) {
     throw new Error("Desktop server URL must be an HTTP(S) origin without credentials, path, query or fragment");
   }
+  if (url.port && (!/^[0-9]+$/u.test(url.port) || Number(url.port) < 1 || Number(url.port) > 65535)) {
+    throw new Error("Desktop server URL must use a valid TCP port");
+  }
   const explicitDefaultPort = (url.protocol === "https:" && /:443\/?$/u.test(raw)) ? ":443"
     : (url.protocol === "http:" && /:80\/?$/u.test(raw)) ? ":80" : "";
   return `${url.origin}${explicitDefaultPort}`;

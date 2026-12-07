@@ -39,9 +39,13 @@ func offlineAccountFixture(t *testing.T) (transport *sessionTransport, root stri
 
 func newOfflineAccountFixtureTransport(server *url.URL, root string, account *workspaceAccount) *sessionTransport {
 	stored, _ := offlineCredentialStores.LoadOrStore(root, &memoryCredentialStore{})
+	instanceID := testServerProfile(server.String()).InstanceID
 	return &sessionTransport{
-		server: server, store: stored.(*memoryCredentialStore), account: account, offlineEnabled: true,
-		signedOutPath: filepath.Join(root, "sessions", serverCredentialKey(server, "refresh")+".signed-out"),
+		server: server, instanceID: instanceID, store: stored.(*memoryCredentialStore),
+		account: account, offlineEnabled: true,
+		signedOutPath: filepath.Join(
+			root, "sessions", serverCredentialKey(instanceID, server, "refresh")+".signed-out",
+		),
 	}
 }
 

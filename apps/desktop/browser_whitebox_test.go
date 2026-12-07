@@ -74,7 +74,7 @@ func TestNativeBrowserSignInRoundTrip(t *testing.T) {
 			t.Fatal("session restore requires the parent-owned loopback fixture")
 		}
 		store := newDesktopCredentialStore()
-		desktop.configure(server, store, dataRoot)
+		desktop.configure(testServerProfile(server.String()), store, dataRoot)
 		if _, err := store.Get(desktop.session.secretKey()); err != nil {
 			t.Fatal("the fresh app process could not read the stored desktop session")
 		}
@@ -222,7 +222,7 @@ func TestNativeBrowserSignInRoundTrip(t *testing.T) {
 		store = newDesktopCredentialStore()
 		t.Cleanup(mygo.App.OnOpenURL(desktop.handleOpenURL))
 	}
-	desktop.configure(server, store, dataRoot)
+	desktop.configure(testServerProfile(server.String()), store, dataRoot)
 	t.Cleanup(func() {
 		if err := store.Delete(desktop.session.secretKey()); err != nil {
 			t.Error("could not remove the isolated whitebox credential")
