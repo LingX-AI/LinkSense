@@ -111,15 +111,19 @@ func newUpdateUI(t *testing.T, desktop *Desktop, installEnabled bool, installerU
 	u.setPreference = h.setPreference
 	u.applySource = h.applySource
 	u.setPreferences(true)
+	desktop.mu.Lock()
 	desktop.updates = u
+	desktop.mu.Unlock()
 	u.start()
 	t.Cleanup(func() {
 		u.shutdown()
 		// The fake relaunch leaves this process alive, unlike a real staged restart.
 		(&localCodexUpdateLease{state: &desktop.localCodex}).release()
+		desktop.mu.Lock()
 		if desktop.updates == u {
 			desktop.updates = nil
 		}
+		desktop.mu.Unlock()
 	})
 	return u, h, seam
 }

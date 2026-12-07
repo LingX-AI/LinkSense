@@ -79,10 +79,7 @@ func (d *Desktop) configure(profile ServerProfile, store credentialStore, dataRo
 	)
 	d.account.setOnClear(func() {
 		d.cancelInvalidLocalCodex()
-		d.mu.RLock()
-		updates := d.updates
-		d.mu.RUnlock()
-		if updates != nil {
+		if updates := d.updateController(); updates != nil {
 			updates.cancelUpdateNotification()
 		}
 	})
@@ -109,8 +106,8 @@ func (d *Desktop) configure(profile ServerProfile, store credentialStore, dataRo
 func (d *Desktop) shutdown() {
 	d.shutdownOnce.Do(func() {
 		d.stopLocalCodex()
-		if d.updates != nil {
-			d.updates.shutdown()
+		if updates := d.updateController(); updates != nil {
+			updates.shutdown()
 		}
 		d.cancelSignIn()
 	})

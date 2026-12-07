@@ -1287,37 +1287,55 @@ func legacyDesktopUpdate(ctx context.Context, check func(context.Context) (*mygo
 	return result
 }
 
+func (d *Desktop) updateController() *desktopUpdates {
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	return d.updates
+}
+
+func (d *Desktop) updateControllerForCaller(ctx context.Context) (*desktopUpdates, error) {
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	if err := d.checkCallerLocked(ctx); err != nil {
+		return nil, err
+	}
+	return d.updates, nil
+}
+
 func (d *Desktop) CheckForUpdate(ctx context.Context) (DesktopUpdateResult, error) {
-	if err := d.checkCaller(ctx); err != nil {
+	updates, err := d.updateControllerForCaller(ctx)
+	if err != nil {
 		return DesktopUpdateResult{}, err
 	}
-	if d.updates == nil {
+	if updates == nil {
 		ctx, cancel := context.WithTimeout(ctx, desktopUpdateCheckTimeout)
 		defer cancel()
 		return legacyDesktopUpdate(ctx, mygo.Updater.Check), nil
 	}
-	return d.updates.checkRequest(ctx)
+	return updates.checkRequest(ctx)
 }
 
 func (d *Desktop) GetUpdateState(ctx context.Context) (DesktopUpdateResult, error) {
-	if err := d.checkCaller(ctx); err != nil {
+	updates, err := d.updateControllerForCaller(ctx)
+	if err != nil {
 		return DesktopUpdateResult{}, err
 	}
-	if d.updates == nil {
+	if updates == nil {
 		result := DesktopUpdateResult{State: UpdateUnavailable}
 		if runtime.GOOS == "darwin" {
 			result.DownloadAvailable = packagedUpdateInstaller() != ""
 		}
 		return result, nil
 	}
-	return d.updates.stateRequest(), nil
+	return updates.stateRequest(), nil
 }
 
 // ShowUpdateNotification shows one quiet system notice for the exact signed
 // candidate revision. The page supplies no text, version or URL, and the
 // native controller rechecks the account, snapshot and candidate under lock.
 func (d *Desktop) ShowUpdateNotification(ctx context.Context, revision int64) error {
-	if err := d.checkCaller(ctx); err != nil {
+	updates, err := d.updateControllerForCaller(ctx)
+	if err != nil {
 		return err
 	}
 	if !desktopNativeNotifications() {
@@ -1326,51 +1344,55 @@ func (d *Desktop) ShowUpdateNotification(ctx context.Context, revision int64) er
 	if revision <= 0 {
 		return errDesktopUpdateNotificationInvalid
 	}
-	if win := d.mainWindow(); win != nil && win.IsVisible() && win.IsFocused() {
+	if win := mygo.CallerWindow(ctx); win != nil && win.IsVisible() && win.IsFocused() {
 		// The foreground app already shows the in-app availability toast.
 		return errDesktopUpdateStale
 	}
-	if d.updates == nil {
+	if updates == nil {
 		return errDesktopUpdateUnavailable
 	}
-	return d.updates.showNotificationRequest(ctx, revision)
+	return updates.showNotificationRequest(ctx, revision)
 }
 
 func (d *Desktop) InstallUpdate(ctx context.Context, revision int64) (DesktopUpdateResult, error) {
-	if err := d.checkCaller(ctx); err != nil {
+	updates, err := d.updateControllerForCaller(ctx)
+	if err != nil {
 		return DesktopUpdateResult{}, err
 	}
-	if d.updates == nil {
+	if updates == nil {
 		return DesktopUpdateResult{State: UpdateUnavailable}, errDesktopUpdateUnavailable
 	}
-	return d.updates.installRequest(ctx, revision)
+	return updates.installRequest(ctx, revision)
 }
 
 func (d *Desktop) SetUpdateChannel(ctx context.Context, channel string) (DesktopUpdateResult, error) {
-	if err := d.checkCaller(ctx); err != nil {
+	updates, err := d.updateControllerForCaller(ctx)
+	if err != nil {
 		return DesktopUpdateResult{}, err
 	}
-	if d.updates == nil {
+	if updates == nil {
 		return DesktopUpdateResult{State: UpdateUnavailable}, errDesktopUpdateUnavailable
 	}
-	return d.updates.setChannelRequest(channel)
+	return updates.setChannelRequest(channel)
 }
 
 func (d *Desktop) RestartAfterUpdate(ctx context.Context) error {
-	if err := d.checkCaller(ctx); err != nil {
+	updates, err := d.updateControllerForCaller(ctx)
+	if err != nil {
 		return err
 	}
-	if d.updates == nil {
+	if updates == nil {
 		return errDesktopUpdateNotStaged
 	}
-	return d.updates.restartRequest()
+	return updates.restartRequest()
 }
 
 func (d *Desktop) OpenUpdateInstaller(ctx context.Context) error {
-	if err := d.checkCaller(ctx); err != nil {
+	updates, err := d.updateControllerForCaller(ctx)
+	if err != nil {
 		return err
 	}
-	if d.updates == nil {
+	if updates == nil {
 		if runtime.GOOS != "darwin" {
 			return errDesktopUpdateInstallerUnavailable
 		}
@@ -1383,20 +1405,20 @@ func (d *Desktop) OpenUpdateInstaller(ctx context.Context) error {
 		}
 		return nil
 	}
-	return d.updates.openInstallerRequest()
+	return updates.openInstallerRequest()
 }
 
 func (d *Desktop) startUpdates() {
-	if d.updates == nil {
-		return
+	if updates := d.updateController(); updates != nil {
+		updates.setPreferences(d.preferencesWritable)
+		updates.start()
 	}
-	d.updates.setPreferences(d.preferencesWritable)
-	d.updates.start()
 }
 
 func (d *Desktop) beforeQuit(event *mygo.QuitEvent) {
-	restarting := d.updates != nil && d.updates.restartingForQuit()
-	if d.updates != nil && !d.updates.beforeQuit(event.SessionEnding) {
+	updates := d.updateController()
+	restarting := updates != nil && updates.restartingForQuit()
+	if updates != nil && !updates.beforeQuit(event.SessionEnding) {
 		event.PreventDefault()
 		return
 	}
@@ -1420,7 +1442,7 @@ func (d *Desktop) beforeQuit(event *mygo.QuitEvent) {
 }
 
 func (d *Desktop) updateQuitCanceled() {
-	if d.updates != nil {
-		d.updates.quitCanceled()
+	if updates := d.updateController(); updates != nil {
+		updates.quitCanceled()
 	}
 }

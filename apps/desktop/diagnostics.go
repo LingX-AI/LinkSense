@@ -100,14 +100,14 @@ func (d *Desktop) diagnosticSnapshot() diagnosticReport {
 			computer.Capability = "available"
 			computer.AgentDesktopVersion = diagnosticAgentDesktopVersion()
 		}
-		if d.updates != nil {
-			d.updates.mu.Lock()
-			update.State = d.updates.result.State
+		if updates := d.updateController(); updates != nil {
+			updates.mu.Lock()
+			update.State = updates.result.State
 			if update.State == "" {
 				update.State = UpdateIdle
 			}
-			update.Channel = d.updates.channel
-			d.updates.mu.Unlock()
+			update.Channel = updates.channel
+			updates.mu.Unlock()
 		}
 		if last := d.diagnostics.lastError.Load(); last != nil {
 			errorCode = *last

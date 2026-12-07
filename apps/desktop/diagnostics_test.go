@@ -173,6 +173,35 @@ func TestDiagnosticsConnectedSnapshotOmitsPrivateIdentityAndUnsafeErrors(t *test
 	}
 }
 
+func TestDiagnosticsReadsOneUpdateControllerDuringServerChange(t *testing.T) {
+	stubDiagnosticsPermissions(t, permissionflow.Denied, permissionflow.Denied)
+	old := &desktopUpdates{result: DesktopUpdateResult{State: UpdateAvailable}, channel: UpdateChannelBeta}
+	next := &desktopUpdates{result: DesktopUpdateResult{State: UpdateIdle}, channel: UpdateChannelStable}
+	d := &Desktop{updates: old}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for range 100 {
+			d.mu.Lock()
+			d.updates = next
+			d.mu.Unlock()
+			d.mu.Lock()
+			d.updates = old
+			d.mu.Unlock()
+		}
+	}()
+	defer func() { <-done }()
+	for range 100 {
+		update := d.diagnosticSnapshot().Update
+		switch update {
+		case diagnosticUpdate{State: UpdateAvailable, Channel: UpdateChannelBeta},
+			diagnosticUpdate{State: UpdateIdle, Channel: UpdateChannelStable}:
+		default:
+			t.Fatalf("diagnostics mixed two update controllers: %+v", update)
+		}
+	}
+}
+
 func TestDiagnosticsErrorCodeAllowsExactlyTheStableCodes(t *testing.T) {
 	for _, code := range []string{
 		"AUTH_REQUIRED", "RUNNER_UNAVAILABLE", "DESKTOP_PROTOCOL_ERROR", "DESKTOP_CONNECTION_REPLACED",
