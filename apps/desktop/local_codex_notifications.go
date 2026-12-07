@@ -2,8 +2,8 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"log"
-	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -12,24 +12,32 @@ import (
 	"github.com/egoist/mygo"
 )
 
-const desktopLocalCodexRoute = "/desktop/workbench/local/"
+const (
+	desktopLocalCodexRoute         = "/desktop/workbench/local/"
+	localApprovalVisibilityTimeout = 250 * time.Millisecond
+)
 
 var (
 	localApprovalNotificationDelay = 350 * time.Millisecond
-	localCodexApprovalVisible      = func(d *Desktop, threadID string) bool {
-		return d.localCodexThreadVisible(threadID)
+	localCodexApprovalVisible      = (*Desktop).localCodexApprovalCardVisible
+	closeLocalSystemNotification   = func(id string) {
+		// The main thread can be waiting for the runtime during quit or server switch.
+		mygo.App.WhenReady(func() { closeNotification(id) })
 	}
 )
 
-type localCodexNotificationPending struct {
-	runID  string
+type localCodexNotificationScope struct {
+	runID, threadID, approvalTurnID string
+}
+
+type localCodexNotificationEntry struct {
+	scope  localCodexNotificationScope
 	cancel context.CancelFunc
 }
 
 type localCodexNotificationState struct {
 	sync.Mutex
-	pending map[string]*localCodexNotificationPending
-	shown   map[string]string
+	entries map[string]*localCodexNotificationEntry
 }
 
 type localCodexNotificationTarget struct {
@@ -45,35 +53,39 @@ func (d *Desktop) handleLocalCodexNotificationEvent(run *desktopLocalCodexRun, e
 	case "turnStarted":
 		d.closeLocalCodexNotification(d.localCodexCompletionNotificationID(run.lease.id, event.ThreadID))
 	case "approvalRequested":
-		if event.Approval == nil {
+		if event.Approval == nil || event.Approval.ThreadID != event.ThreadID || event.Approval.TurnID != event.TurnID {
 			return
 		}
-		id := d.localCodexApprovalNotificationID(run.lease.id, event.ThreadID)
-		approvalID := event.Approval.ID
+		threadID, turnID, approvalID := event.ThreadID, event.TurnID, event.Approval.ID
+		id := d.localCodexApprovalNotificationID(run.lease.id, threadID, approvalID)
+		visible := localCodexApprovalVisible
 		d.scheduleLocalCodexNotification(
 			run,
+			localCodexNotificationScope{runID: run.id, threadID: threadID, approvalTurnID: turnID},
 			id,
 			locales.ApprovalRequestNotice(),
 			localApprovalNotificationDelay,
-			func() bool {
-				return d.localCodexAuthorized(run.lease) &&
-					localCodexApprovalPending(run.client, event.ThreadID, approvalID) &&
-					!localCodexApprovalVisible(d, event.ThreadID)
+			func(ctx context.Context) bool {
+				return localCodexApprovalPending(run.client, threadID, turnID, approvalID) &&
+					!visible(d, ctx, run.id, threadID, approvalID) &&
+					localCodexApprovalPending(run.client, threadID, turnID, approvalID)
 			},
 		)
 	case "approvalResolved":
-		if run.client == nil || len(run.client.PendingApprovals(event.ThreadID)) == 0 {
-			d.closeLocalCodexNotification(d.localCodexApprovalNotificationID(run.lease.id, event.ThreadID))
-		}
+		d.closeLocalCodexNotification(d.localCodexApprovalNotificationID(run.lease.id, event.ThreadID, event.ApprovalID))
 	case "turnCompleted":
-		d.closeLocalCodexNotification(d.localCodexApprovalNotificationID(run.lease.id, event.ThreadID))
+		ended := localCodexNotificationScope{runID: run.id, threadID: event.ThreadID, approvalTurnID: event.TurnID}
+		d.closeMatchingLocalCodexNotifications(func(scope localCodexNotificationScope) bool {
+			return scope == ended
+		})
 		if event.Turn != nil && event.Turn.Status == "completed" {
 			d.scheduleLocalCodexNotification(
 				run,
+				localCodexNotificationScope{runID: run.id, threadID: event.ThreadID},
 				d.localCodexCompletionNotificationID(run.lease.id, event.ThreadID),
 				locales.LocalTaskCompletedNotice(),
 				0,
-				func() bool { return d.localCodexAuthorized(run.lease) },
+				nil,
 			)
 		}
 	case "runtimeClosed":
@@ -81,12 +93,15 @@ func (d *Desktop) handleLocalCodexNotificationEvent(run *desktopLocalCodexRun, e
 	}
 }
 
-func localCodexApprovalPending(client *localCodexClient, threadID, approvalID string) bool {
+func localCodexApprovalPending(client *localCodexClient, threadID, turnID, approvalID string) bool {
 	if client == nil {
 		return false
 	}
-	for _, approval := range client.PendingApprovals(threadID) {
-		if approval.ID == approvalID {
+	client.mu.Lock()
+	defer client.mu.Unlock()
+	for _, approval := range client.approvals {
+		if approval.view.ID == approvalID && approval.view.ThreadID == threadID &&
+			approval.view.TurnID == turnID && !approval.answered {
 			return true
 		}
 	}
@@ -95,140 +110,124 @@ func localCodexApprovalPending(client *localCodexClient, threadID, approvalID st
 
 func (d *Desktop) scheduleLocalCodexNotification(
 	run *desktopLocalCodexRun,
+	scope localCodexNotificationScope,
 	id, body string,
 	delay time.Duration,
-	eligible func() bool,
+	eligible func(context.Context) bool,
 ) {
-	if run == nil || id == "" || !desktopNativeNotifications() {
+	if id == "" || run.ctx.Err() != nil {
 		return
 	}
 	ctx, cancel := context.WithCancel(run.ctx)
-	entry := &localCodexNotificationPending{runID: run.id, cancel: cancel}
-	state := &d.localCodex.notifications
+	entry := &localCodexNotificationEntry{scope: scope, cancel: cancel}
+	state := &d.localCodexNotifications
 	state.Lock()
-	if existing := state.pending[id]; existing != nil && existing.runID == run.id {
-		state.Unlock()
-		cancel()
-		return
-	}
-	if state.shown[id] == run.id {
-		state.Unlock()
-		cancel()
-		return
-	}
-	previous := state.pending[id]
-	if state.pending == nil {
-		state.pending = make(map[string]*localCodexNotificationPending)
-	}
-	if state.shown == nil {
-		state.shown = make(map[string]string)
-	}
-	state.pending[id] = entry
-	delete(state.shown, id)
-	state.Unlock()
-	if previous != nil {
+	if previous := state.entries[id]; previous != nil {
+		if previous.scope == scope {
+			state.Unlock()
+			cancel()
+			return
+		}
 		previous.cancel()
-		closeNotification(id)
 	}
+	if state.entries == nil {
+		state.entries = make(map[string]*localCodexNotificationEntry)
+	}
+	state.entries[id] = entry
+	state.Unlock()
 
 	go func() {
 		defer cancel()
+		shown := false
+		defer func() {
+			if !shown {
+				state.Lock()
+				if state.entries[id] == entry {
+					delete(state.entries, id)
+				}
+				state.Unlock()
+			}
+		}()
 		if delay > 0 {
 			timer := time.NewTimer(delay)
 			defer timer.Stop()
 			select {
 			case <-ctx.Done():
-				d.finishLocalCodexNotification(id, entry, false)
 				return
 			case <-timer.C:
 			}
 		}
-		if ctx.Err() != nil || !eligible() {
-			d.finishLocalCodexNotification(id, entry, false)
+		if !d.localCodexNotificationCurrent(ctx, run) || (eligible != nil && !eligible(ctx)) ||
+			!d.localCodexNotificationCurrent(ctx, run) {
 			return
 		}
-		shown := d.showNotification(ctx, mygo.NotificationOptions{
+		shown = d.showNotification(ctx, mygo.NotificationOptions{
 			ID: id, Body: body, Silent: true,
 		}) == nil
-		d.finishLocalCodexNotification(id, entry, shown)
 	}()
 }
 
-func (d *Desktop) finishLocalCodexNotification(
-	id string,
-	entry *localCodexNotificationPending,
-	shown bool,
-) {
-	state := &d.localCodex.notifications
-	state.Lock()
-	if state.pending[id] == entry {
-		delete(state.pending, id)
-		if shown {
-			state.shown[id] = entry.runID
-		}
-	}
-	state.Unlock()
+func (d *Desktop) localCodexNotificationCurrent(ctx context.Context, run *desktopLocalCodexRun) bool {
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	return ctx.Err() == nil && d.localCodexAuthorized(run.lease) && localCodexClientAlive(run.client)
 }
 
 func (d *Desktop) closeLocalCodexNotification(id string) {
 	if id == "" {
 		return
 	}
-	state := &d.localCodex.notifications
+	state := &d.localCodexNotifications
 	state.Lock()
-	pending := state.pending[id]
-	delete(state.pending, id)
-	delete(state.shown, id)
-	state.Unlock()
-	if pending != nil {
-		pending.cancel()
+	if entry := state.entries[id]; entry != nil {
+		entry.cancel()
+		delete(state.entries, id)
 	}
-	closeNotification(id)
+	state.Unlock()
+	closeLocalSystemNotification(id)
 }
 
 func (d *Desktop) closeLocalCodexNotificationsForRun(runID string) {
 	if runID == "" {
 		return
 	}
-	state := &d.localCodex.notifications
+	d.closeMatchingLocalCodexNotifications(func(scope localCodexNotificationScope) bool {
+		return scope.runID == runID
+	})
+}
+
+func (d *Desktop) closeMatchingLocalCodexNotifications(match func(localCodexNotificationScope) bool) {
+	state := &d.localCodexNotifications
 	state.Lock()
-	ids := make(map[string]struct{})
-	var pending []*localCodexNotificationPending
-	for id, entry := range state.pending {
-		if entry.runID == runID {
-			ids[id] = struct{}{}
-			pending = append(pending, entry)
-			delete(state.pending, id)
-		}
-	}
-	for id, owner := range state.shown {
-		if owner == runID {
-			ids[id] = struct{}{}
-			delete(state.shown, id)
+	var ids []string
+	for id, entry := range state.entries {
+		if match(entry.scope) {
+			ids = append(ids, id)
+			entry.cancel()
+			delete(state.entries, id)
 		}
 	}
 	state.Unlock()
-	for _, entry := range pending {
-		entry.cancel()
-	}
-	for id := range ids {
-		closeNotification(id)
+	for _, id := range ids {
+		closeLocalSystemNotification(id)
 	}
 }
 
 func (d *Desktop) localCodexNotificationPrefix(prefix string) string {
+	d.mu.RLock()
+	defer d.mu.RUnlock()
 	if d.server == nil {
 		return ""
 	}
 	return prefix + serverCredentialKey(d.serverProfile.InstanceID, d.server, "server") + ":"
 }
 
-func (d *Desktop) localCodexApprovalNotificationID(ownerID, threadID string) string {
+func (d *Desktop) localCodexApprovalNotificationID(ownerID, threadID, approvalID string) string {
 	prefix := d.localCodexNotificationPrefix(localApprovalNotificationIDPrefix)
-	if prefix == "" {
+	if prefix == "" || !validUUID(approvalID) {
 		return ""
 	}
-	return prefix + strings.ToLower(ownerID) + ":" + strings.ToLower(threadID)
+	return prefix + strings.ToLower(ownerID) + ":" + strings.ToLower(threadID) + ":" + strings.ToLower(approvalID)
 }
 
 func (d *Desktop) localCodexCompletionNotificationID(ownerID, threadID string) string {
@@ -241,23 +240,75 @@ func (d *Desktop) localCodexCompletionNotificationID(ownerID, threadID string) s
 
 func parseLocalCodexNotificationID(id, prefix string) (localCodexNotificationTarget, bool) {
 	rest, ok := strings.CutPrefix(id, prefix)
-	if !ok {
+	if prefix == "" || !ok {
 		return localCodexNotificationTarget{}, false
 	}
 	parts := strings.Split(rest, ":")
-	if len(parts) != 2 || !validUUID(parts[0]) || !validUUID(parts[1]) {
+	want := 2
+	if strings.HasPrefix(prefix, localApprovalNotificationIDPrefix) {
+		want = 3
+	}
+	if len(parts) != want {
 		return localCodexNotificationTarget{}, false
+	}
+	for _, part := range parts {
+		if !validUUID(part) {
+			return localCodexNotificationTarget{}, false
+		}
 	}
 	return localCodexNotificationTarget{ownerID: parts[0], thread: parts[1]}, true
 }
 
-func (d *Desktop) localCodexThreadVisible(threadID string) bool {
-	win := d.mainWindow()
-	if win == nil || win.IsDestroyed() || !win.IsVisible() || !win.IsFocused() {
+func (d *Desktop) localCodexApprovalCardVisible(ctx context.Context, runtimeID, threadID, approvalID string) bool {
+	if !mygo.App.IsReady() || !validUUID(runtimeID) || !validUUID(threadID) || !validUUID(approvalID) {
 		return false
 	}
-	current, err := url.Parse(win.Page().URL())
-	return err == nil && current.Path == desktopLocalCodexRoute+strings.ToLower(threadID)
+	ctx, cancel := context.WithTimeout(ctx, localApprovalVisibilityTimeout)
+	defer cancel()
+	visible := make(chan bool, 1)
+	mygo.App.WhenReady(func() {
+		win := d.mainWindow()
+		focused := func() bool {
+			return ctx.Err() == nil && win != nil && !win.IsDestroyed() &&
+				win.IsVisible() && !win.IsMinimized() && win.IsFocused() && mygo.App.IsActive()
+		}
+		if !focused() || win.Page() == nil || !frontendNavigation(win.Page().URL()) {
+			visible <- false
+			return
+		}
+		result, err := win.Page().EvalContext(ctx, fmt.Sprintf(`(() => {
+			if (location.pathname !== %q || document.visibilityState !== "visible") return false;
+			const card = document.querySelector(
+				'[data-slot="desktop-local-approvals"][data-runtime-id=%q] [data-slot="desktop-local-approval"][data-approval-id=%q]');
+			const deny = card?.querySelector('button[data-action="deny"]');
+			const allow = card?.querySelector('button[data-action="allow-once"], button[data-action="select-window"]');
+			if (!deny || !allow || deny.matches(':disabled, [aria-disabled="true"]') ||
+				deny.closest('[inert], [aria-hidden="true"]')) return false;
+			for (let node = deny; node; node = node.parentElement) {
+				const style = getComputedStyle(node);
+				if (style.visibility !== "visible" || Number(style.opacity) === 0 || style.contentVisibility === "hidden") return false;
+			}
+			const hittable = (element, points, target = element) => {
+				const {left, right, top, bottom, width, height} = element.getBoundingClientRect();
+				if (width <= 2 || height <= 2 || left < 0 || top < 0 ||
+					right > document.documentElement.clientWidth || bottom > document.documentElement.clientHeight) return false;
+				return points.every(([x, y]) => target.contains(document.elementFromPoint(
+					left + 1 + x * (width - 2), top + 1 + y * (height - 2))));
+			};
+			// Check edges as well as the center: a scrollport or overlay can hide the decision.
+			const center = [[0.5, 0.5]];
+			const edges = [[0.5, 0], [0, 0.5], [1, 0.5], [0.5, 1]];
+			return hittable(card, [...center, ...edges]) && hittable(deny, center) &&
+				hittable(allow, center, allow.disabled ? card : allow);
+		})()`, desktopLocalCodexRoute+strings.ToLower(threadID), runtimeID, approvalID))
+		visible <- err == nil && result == true && d.mainWindow() == win && focused()
+	})
+	select {
+	case value := <-visible:
+		return value && ctx.Err() == nil
+	case <-ctx.Done():
+		return false
+	}
 }
 
 func (d *Desktop) handleLocalCodexNotificationClick(id string) {

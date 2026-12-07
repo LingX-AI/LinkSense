@@ -69,7 +69,6 @@ type desktopLocalCodex struct {
 	acquireKeepRunning func() func()
 	computerPlatform   localCodexComputerPlatform
 	searchDirs         []string // nil uses the host's search directories
-	notifications      localCodexNotificationState
 }
 
 type desktopLocalCodexRun struct {

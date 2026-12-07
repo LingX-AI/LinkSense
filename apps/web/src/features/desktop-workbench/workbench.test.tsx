@@ -1542,6 +1542,10 @@ describe("macOS desktop workbench", () => {
       const panel = await screen.findByRole("region", {
         name: i18n.t("statuses.pendingApproval"),
       })
+      expect(panel).toHaveAttribute("data-runtime-id", runtimeId)
+      expect(
+        within(panel).getByRole("region", { name: title("commandApproval") })
+      ).toHaveAttribute("data-approval-id", approval.id)
       geometry.resizeViewport(110)
       expect(transcript.scrollTop).toBe(87)
       expect(transcript).not.toContainElement(panel)

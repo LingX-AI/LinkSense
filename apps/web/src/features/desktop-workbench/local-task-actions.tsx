@@ -240,6 +240,8 @@ export function LocalTaskApprovals({
   return (
     <section
       aria-label={t("statuses.pendingApproval")}
+      data-slot="desktop-local-approvals"
+      data-runtime-id={codex.runtimeId}
       className="grid max-h-(--local-approval-height) min-w-0 gap-2 overflow-auto overscroll-contain rounded-xl [--local-approval-height:min(24rem,29svh)]"
     >
       {approvals.isError && (
@@ -723,6 +725,7 @@ function LocalApproval({
     <section
       aria-labelledby={headingId}
       data-slot="desktop-local-approval"
+      data-approval-id={approval.id}
       data-kind={approval.kind}
       className="grid max-h-(--local-approval-height) min-w-0 grid-rows-[auto_minmax(0,1fr)_auto] gap-2.5 rounded-xl border border-divider bg-(--app-activity-surface) p-3 sm:[@media(height>42rem)]:p-4 [@media(max-height:42rem)]:gap-1.5"
     >

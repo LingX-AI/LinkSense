@@ -47,6 +47,7 @@ type Desktop struct {
 	login                     *browserLoginAttempt
 	openBrowser               func(string) error
 	localCodex                desktopLocalCodex
+	localCodexNotifications   localCodexNotificationState
 	desktopWorkbench          bool
 	updates                   *desktopUpdates
 	// computerShortcut is the optional background Pause/Stop binding. It is
