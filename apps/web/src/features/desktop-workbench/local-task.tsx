@@ -245,7 +245,7 @@ export function LocalTask({
         docked: (viewport.current?.clientWidth ?? 0) >= localArtifactDockWidth,
       })
     },
-    []
+    [setArtifact, setOverviewOpen]
   )
   useLayoutEffect(() => {
     if (taskOverviewWide && overviewOpen) {
