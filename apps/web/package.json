@@ -33,7 +33,7 @@
     "@extend-ai/react-xlsx": "^0.14.1",
     "@file-viewer/preset-lite": "2.2.4",
     "@file-viewer/preset-office": "2.2.4",
-    "@file-viewer/react": "2.2.4",
+    "@file-viewer/react": "3.3.7",
     "@floating-ui/react-dom": "2.1.9",
     "@fontsource-variable/inter": "^5.3.0",
     "@fontsource-variable/noto-sans-sc": "5.3.1",

@@ -797,8 +797,8 @@ importers:
         specifier: 2.2.4
         version: 2.2.4
       '@file-viewer/react':
-        specifier: 2.2.4
-        version: 2.2.4(react@19.3.1)
+        specifier: 3.3.7
+        version: 3.3.7(react@19.3.1)
       '@floating-ui/react-dom':
         specifier: 2.1.9
         version: 2.1.9(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -3075,6 +3075,9 @@ packages:
   '@file-viewer/core@2.2.4':
     resolution: {integrity: sha512-2jnNUILGftRo96dr0dxs4HQBjlWY3V93+ZqiHafUmWAr3wLr1tc9MbJVFKc6KkITo1nA9ilQYcOxqITs0by9Wg==}
 
+  '@file-viewer/core@3.3.7':
+    resolution: {integrity: sha512-HlVcpa4NqXDKgnq8Wsawnjwh5Jn8M2HyThA4cANHHIQBbYp+GS9IbpzSoTA4W1n6mVwAaScJ7nJ8rN/4bzn+Dw==}
+
   '@file-viewer/doc@2.3.1':
     resolution: {integrity: sha512-FBV0ETHelfestUyVApdIMi1ySFqYvQDCwmK4xurUTRfiDNR/qED1KaPAFoGcCE8XscjE16AT8IH68PSkL0lHWw==}
 
@@ -3094,8 +3097,8 @@ packages:
   '@file-viewer/preset-office@2.2.4':
     resolution: {integrity: sha512-7aLRb3/fuwoBMdexj5q+NJdgFr4MPKrUG+jpPDV3a1Jt5cU5fDWResu14UY3kFuMSDgePeEhFNKqxgqhJlN3Hg==}
 
-  '@file-viewer/react@2.2.4':
-    resolution: {integrity: sha512-8MOAFIqpei2pep1knlO/oXfotjNUyulF3XlxXPRzo7MsSxhiSVVD/0qRuAlpgNzLrQn+CR4io76GBbS2AyYcmQ==}
+  '@file-viewer/react@3.3.7':
+    resolution: {integrity: sha512-uaHamr7rqnZCMIgCFlQ90fWAoTd+J+voMxwCYWom0EyX3fARLwdgwHiTf7Vr6bav9CfEUa/HLekviiQec+5AkQ==}
     peerDependencies:
       react: '>=17 <20'
 
@@ -15460,6 +15463,10 @@ snapshots:
 
   '@file-viewer/core@2.2.4': {}
 
+  '@file-viewer/core@3.3.7':
+    dependencies:
+      dompurify: 3.5.0
+
   '@file-viewer/doc@2.3.1':
     dependencies:
       dompurify: 3.5.0
@@ -15496,9 +15503,9 @@ snapshots:
       '@file-viewer/renderer-spreadsheet': 2.2.4(patch_hash=3b012fa44ba92889c7d5b138b090468e670d245bcdc0f95326e2163c50f12aad)
       '@file-viewer/renderer-word': 2.2.4
 
-  '@file-viewer/react@2.2.4(react@19.3.1)':
+  '@file-viewer/react@3.3.7(react@19.3.1)':
     dependencies:
-      '@file-viewer/core': 2.2.4
+      '@file-viewer/core': 3.3.7
       react: 19.3.1
 
   '@file-viewer/renderer-image@2.2.4':
