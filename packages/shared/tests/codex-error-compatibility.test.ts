@@ -12,6 +12,10 @@ describe("Codex error event contracts", () => {
     "contextWindowExceeded",
     "rateLimitExceeded",
     "serverOverloaded",
+    "apiKeySpendLimitExceeded",
+    "projectSpendLimitExceeded",
+    "organizationSpendLimitExceeded",
+    "bioPolicy",
   ])("accepts %s in retry notifications and persisted failed turns", (codexErrorInfo) => {
     expect(runnerCodexErrorInfoSchema.parse(codexErrorInfo)).toBe(codexErrorInfo);
     for (const willRetry of [true, false]) {

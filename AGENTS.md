@@ -29,6 +29,7 @@ This file guides Codex when performing coding, refactoring, testing, and develop
 ## Prefer Native Codex Capabilities
 
 - For Codex thread, turn, item, event, error, retry, recovery, interruption, tool-call, or approval semantics, first verify the `codex app-server` schema for the version actually used by this project and the official OpenAI documentation, then follow the native protocol and behavior directly.
+- Revisit existing workarounds on each Codex runtime upgrade. When the target version provides an official replacement, verify equivalent behavior with that version on fresh and existing state, then switch to the native implementation and remove the superseded workaround in the same change.
 - LinkSense is responsible only for capabilities outside Codex, including authentication, resource authorization, logical isolation, execution scheduling, event redaction and mapping, business-data persistence, auditing, and UI adaptation. It must not duplicate or override lifecycle and execution policies already provided by Codex.
 - Native Codex events may be mapped to stable internal LinkSense events, but the mapping must not change their state semantics, create extra execution attempts, or interpret request or stream reconnections for the same Codex turn as a new turn.
 - A custom LinkSense supplement may be proposed only after confirming that the current Codex version does not provide the required capability. Before implementation, clearly explain the capability gap, compatibility risks, and maintenance cost, and obtain user confirmation.

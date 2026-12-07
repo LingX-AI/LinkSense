@@ -6,6 +6,7 @@ import { translateBackend } from "../../lib/i18n.js";
 import { resolveLocale } from "../../lib/locale.js";
 import { verifyPassword } from "../../lib/password.js";
 import { containsControlCharacter } from "../../lib/text.js";
+import type { SiteUnlockLimits } from "./admission.js";
 import { escapeHtml } from "./public-page.js";
 
 // The passcode gate must render without the application bundle; keep the page
@@ -42,21 +43,22 @@ export function sitePasscodePolicy(script: string): string {
 }
 
 export const siteAccessCookiePrefix = "linksense_site_access_";
+const siteAccessMaxAge = 30 * 24 * 60 * 60;
+const signedGrant = /^(\d{1,13})\.([a-zA-Z0-9_-]{43})$/u;
 export const protectedReleasePath = "/_protected";
 export const siteUnlockBodyLimit = 4_096;
 export const siteIdUnlockPath = (id: string): string => `/web/_unlock/${id}`;
 export type SiteAccess = { id: string; slug: string; passcodeHash: string | null };
 type SitePasscode = Pick<SiteAccess, "id" | "passcodeHash">;
-export type SiteUnlockLimiter = (siteId: string, ip: string) => Promise<boolean>;
 export type SiteAccessOptions = { secret: string; secure: boolean; isolatedOrigin?: string };
 
 function siteAccessCookieName(siteId: string, options: SiteAccessOptions): string {
-  return `${options.secure && options.isolatedOrigin ? "__Host-" : ""}${siteAccessCookiePrefix}${siteId.replaceAll("-", "")}`;
+  return `${options.secure ? "__Host-" : ""}${siteAccessCookiePrefix}${siteId.replaceAll("-", "")}`;
 }
 
-function siteAccessToken(options: SiteAccessOptions, siteId: string, passcodeHash: string): string {
+function siteAccessSignature(options: SiteAccessOptions, siteId: string, passcodeHash: string, expires: string): string {
   const scope = options.isolatedOrigin ? `site-origin-access\0${options.isolatedOrigin}` : "site-access";
-  return sign(options.secret, `${scope}\0${siteId}\0${passcodeHash}`);
+  return sign(options.secret, `${scope}\0${siteId}\0${passcodeHash}\0${expires}`);
 }
 
 function sign(secret: string, value: string): string {
@@ -82,15 +84,18 @@ export function hasSiteAccess(
 ): boolean {
   if (!site.passcodeHash) return true;
   const provided = cookieValue(cookieHeader, siteAccessCookieName(site.id, options));
-  if (!provided) return false;
-  return isMatchingSignature(provided, siteAccessToken(options, site.id, site.passcodeHash));
+  const [, expires, signature] = signedGrant.exec(provided ?? "") ?? [];
+  return !!expires && !!signature && Number(expires) > Date.now()
+    && isMatchingSignature(signature, siteAccessSignature(options, site.id, site.passcodeHash, expires));
 }
 
 function siteAccessCookie(options: SiteAccessOptions, siteId: string, passcodeHash: string): string {
-  const maxAge = 30 * 24 * 60 * 60;
-  const attributes = ["Path=/", "HttpOnly", options.secure && !options.isolatedOrigin ? "SameSite=None" : "SameSite=Lax",
-    ...(options.secure ? ["Secure"] : []), `Max-Age=${maxAge}`];
-  return `${siteAccessCookieName(siteId, options)}=${siteAccessToken(options, siteId, passcodeHash)}; ${attributes.join("; ")}`;
+  const expires = String(Date.now() + siteAccessMaxAge * 1000);
+  const signature = siteAccessSignature(options, siteId, passcodeHash, expires);
+  const attributes = ["Path=/", "HttpOnly", `Max-Age=${siteAccessMaxAge}`];
+  if (options.secure && !options.isolatedOrigin) attributes.push("SameSite=None", "Secure", "Partitioned");
+  else attributes.push("SameSite=Lax", ...(options.secure ? ["Secure"] : []));
+  return `${siteAccessCookieName(siteId, options)}=${expires}.${signature}; ${attributes.join("; ")}`;
 }
 
 function releaseSignature(secret: string, site: SiteAccess, releaseId: string, expires: string): string {
@@ -105,7 +110,7 @@ export function releaseAccessPath(secret: string, site: SiteAccess, releaseId: s
 
 export function hasReleaseAccess(secret: string, site: SiteAccess, releaseId: string, grant: string): boolean {
   if (!site.passcodeHash) return false;
-  const [, expires, signature] = /^(\d{1,13})\.([a-zA-Z0-9_-]{43})$/u.exec(grant) ?? [];
+  const [, expires, signature] = signedGrant.exec(grant) ?? [];
   return !!expires && !!signature && Number(expires) > Date.now()
     && isMatchingSignature(signature, releaseSignature(secret, site, releaseId, expires));
 }
@@ -127,12 +132,14 @@ export function sendPasscodePage(request: FastifyRequest, reply: FastifyReply,
 }
 
 export async function unlockSite(request: FastifyRequest, reply: FastifyReply, formBody: string, site: SitePasscode,
-  options: SiteAccessOptions, takeAttempt: SiteUnlockLimiter, action: string, fallback: string): Promise<FastifyReply> {
+  options: SiteAccessOptions, takeAttempt: SiteUnlockLimits["takeSite"], action: string, fallback: string): Promise<FastifyReply> {
+  if (site.passcodeHash) {
+    const allowed = await takeAttempt(site.id).catch(() => { throw new AppError("SERVICE_TEMPORARILY_UNAVAILABLE"); });
+    if (!allowed) throw new AppError("APPLICATION_EXTERNAL_RATE_LIMITED");
+  }
   const form = new URLSearchParams(formBody);
   const next = safeAccessNext(form.get("next")) ?? fallback;
   if (!site.passcodeHash) return reply.redirect(next, 303);
-  const allowed = await takeAttempt(site.id, request.ip).catch(() => { throw new AppError("SERVICE_TEMPORARILY_UNAVAILABLE"); });
-  if (!allowed) throw new AppError("APPLICATION_EXTERNAL_RATE_LIMITED");
   if (!(await verifyPassword(site.passcodeHash, (form.get("passcode") ?? "").slice(0, 128)))) {
     return sendPasscodePage(request, reply, { action, next, incorrect: true });
   }
@@ -149,7 +156,8 @@ export function sitePasscodePage(locale: Locale, input: { action: string; next?:
   const incorrect = input.incorrect
     ? `<p class="error" role="alert">${escapeHtml(translateBackend("webSitePage.passcodeIncorrect", locale))}</p>`
     : "";
-  const script = `(function(){var L=${JSON.stringify({ show, hide })},i=document.getElementById("passcode"),t=document.getElementById("passcode-toggle");if(!i||!t)return;t.addEventListener("click",function(){var v=i.type==="password";i.type=v?"text":"password";t.setAttribute("aria-pressed",String(v));t.setAttribute("aria-label",v?L.hide:L.show);i.focus();});})();`;
+  // Labels stay in data attributes so the hashed inline script contains no localized/user data.
+  const script = `(function(){var i=document.getElementById("passcode"),t=document.getElementById("passcode-toggle");if(!i||!t)return;t.addEventListener("click",function(){var v=i.type==="password";i.type=v?"text":"password";t.setAttribute("aria-pressed",String(v));t.setAttribute("aria-label",v?t.dataset.hide:t.dataset.show);i.focus();});})();`;
   const html = `<!doctype html>
 <html lang="${locale}">
 <head>
@@ -168,7 +176,7 @@ export function sitePasscodePage(locale: Locale, input: { action: string; next?:
 ${input.next ? `<input type="hidden" name="next" value="${escapeHtml(input.next)}">` : ""}
 <div class="field">
 <input id="passcode" name="passcode" type="password" autocomplete="current-password" maxlength="128" required autofocus aria-label="${label}" placeholder="${label}">
-<button type="button" id="passcode-toggle" class="toggle" aria-label="${escapeHtml(show)}" aria-pressed="false">
+<button type="button" id="passcode-toggle" class="toggle" aria-label="${escapeHtml(show)}" data-show="${escapeHtml(show)}" data-hide="${escapeHtml(hide)}" aria-pressed="false">
 <svg class="on" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
 <svg class="off" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c6.5 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68"/><path d="M6.61 6.61A13.53 13.53 0 0 0 2 11s3.5 7 10 7a9.74 9.74 0 0 0 5.39-1.61"/><path d="M14.12 14.12a3 3 0 1 1-4.24-4.24"/><path d="m2 2 20 20"/></svg>
 </button>

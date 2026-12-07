@@ -49,21 +49,6 @@ test("UAT updates preserve operator-supplied dynamic application settings", t =>
   assert.ok(readFileSync(file, "utf8").endsWith(settings));
 });
 
-test("UAT repeated updates preserve a desktop cloud target opt-out", t => {
-  const root = fixture(t);
-  prepareUat(root, { revision, publicUrl: "http://localhost:19090" });
-  const file = resolve(root, ".data/uat/runtime.env");
-  const assignment = 'LINKSENSE_DESKTOP_CLOUD_TARGET_ENABLED="false"\n';
-  writeFileSync(file, readFileSync(file, "utf8") + assignment);
-  for (const revisionDigit of ["b", "c"]) {
-    prepareUat(root, { revision: revisionDigit.repeat(40), publicUrl: "http://localhost:19090" });
-    const written = readFileSync(file, "utf8");
-    assert.ok(written.endsWith(assignment));
-    assert.equal(written.split(assignment).length, 2);
-    assert.equal(parseEnv(written).LINKSENSE_DESKTOP_CLOUD_TARGET_ENABLED, "false");
-  }
-});
-
 test("UAT repeated updates preserve optional assignment bytes and keep multiline passwords out of managed settings", t => {
   for (const assignment of [
     "LINKSENSE_APPWRITE_ADMIN_PASSWORD='keep$HOME ${UNSET} $$ \"quotes\"\\slashes'\n",
@@ -237,7 +222,19 @@ else if (args[0] === "compose") {
   })) writeFileSync(resolve(bin, command), `#!/bin/sh\nset -eu\n${source}\n`, { mode: 0o755 });
   const result = spawnSync("sh", [resolve(root, "deploy/uat/deploy-uat.sh")], {
     cwd: root,
-    env: { ...process.env, COMPOSE_PROJECT_NAME: "linksense-uat", LINKSENSE_HTTP_PORT: "19090", LINKSENSE_PUBLIC_BASE_URL: environment.LINKSENSE_PUBLIC_BASE_URL, LINKSENSE_UAT_BUILD_PROXY: "", LINKSENSE_UAT_CACHED_BASELINES: "0", PATH: `${bin}:${resolve(process.execPath, "..")}:${process.env.PATH}`, UAT_TEST_STATE: stateFile, UAT_TEST_OPTIONS: JSON.stringify(options), UAT_TEST_ENVIRONMENT: preparedEnvironment },
+    env: {
+      ...process.env,
+      COMPOSE_PROJECT_NAME: "linksense-uat",
+      LINKSENSE_HTTP_PORT: "19090",
+      LINKSENSE_PUBLIC_BASE_URL: environment.LINKSENSE_PUBLIC_BASE_URL,
+      LINKSENSE_UAT_BUILD_PROXY: "",
+      LINKSENSE_UAT_CACHED_BASELINES: "0",
+      LINKSENSE_UAT_SKIP_DB_BACKUP: options.skipDatabaseBackup ? "1" : "0",
+      PATH: `${bin}:${resolve(process.execPath, "..")}:${process.env.PATH}`,
+      UAT_TEST_STATE: stateFile,
+      UAT_TEST_OPTIONS: JSON.stringify(options),
+      UAT_TEST_ENVIRONMENT: preparedEnvironment,
+    },
     encoding: "utf8",
     timeout: 20_000,
   });
@@ -249,6 +246,15 @@ test("UAT stops both database writers before rechecking active work and creating
   const result = deploymentFixture(t);
   assert.equal(result.status, 0, result.stderr);
   assert.deepEqual(result.events, ["build", "infrastructure", "active:0", "stop:api", "stopped:api", "stop:runner", "stopped:runner", "active:0", "backup", "verify-backup", "activate", "refresh-gateway"]);
+});
+
+test("UAT upgrades verify a database backup before activation with the legacy skip flag set", t => {
+  const result = deploymentFixture(t, { skipDatabaseBackup: true });
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(
+    result.events.filter(event => ["backup", "verify-backup", "activate"].includes(event)),
+    ["backup", "verify-backup", "activate"],
+  );
 });
 
 for (const options of [{ running: 1 }, { intents: 1 }, { dispatching: 1 }]) {

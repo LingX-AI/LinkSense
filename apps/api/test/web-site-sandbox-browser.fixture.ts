@@ -84,7 +84,7 @@ export async function createSandboxBrowserFixture() {
   const sessionStore = new WebSiteVisitorSessions({
     get: async key => values.get(key) ?? null,
     eval: async (script, _keys, key, ...args) => {
-      if (script.includes("INCR")) return 1;
+      if (script.includes("INCR")) return script.includes("PTTL") ? [1, 60_000] : 1;
       if ((values.get(key) ?? "") !== args[0]) return 0;
       values.set(key, String(args[1])); return 1;
     },

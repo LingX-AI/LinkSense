@@ -87,6 +87,19 @@ describe("advanced privacy masking", () => {
     expect(mask.restoreText(maskedArguments.text, "embedded-json")).toBe(argumentsJson);
   });
 
+  it("preserves JSON formatting and scalar spelling while masking quoted values", () => {
+    const mask = masker({ words: ["Nightjar", "12345"] });
+    const text = '{ "label" \t:\n ["say \\"hi\\"", "Nightjar"], "number": 12345, "n": -1.2e+03, "flag": true }';
+    const result = mask.maskText(text, "embedded-json");
+
+    expect(result.hits).toEqual([
+      expect.objectContaining({ kind: "TERM", action: "mask" }),
+      expect.objectContaining({ kind: "TERM", action: "block" }),
+    ]);
+    expect(result.text.replace(/\{\{TERM_[a-f0-9]+\}\}/u, "Nightjar")).toBe(text);
+    expect(mask.restoreText(result.text, "embedded-json")).toBe(text);
+  });
+
   it("masks business IDs by template or regex and attributes each hit to its rule", () => {
     const mask = masker({
       words: ["Nightjar"],
@@ -118,6 +131,19 @@ describe("advanced privacy masking", () => {
       expect.objectContaining({ kind: "EMAIL", action: "mask", rule_ids: [templateId] }),
     ]);
     expect(mask.restoreText(result.text)).toBe("ref CUS-123456@example.test");
+  });
+
+  it("keeps a blocking secret hit when it overlaps a masked API key", () => {
+    const mask = masker({ actions: { SECRET: "block" } });
+    const value = `password=sk-proj-${"z".repeat(32)}`;
+
+    const result = mask.maskText(value);
+
+    expect(result.text).not.toContain("sk-proj-");
+    expect(result.hits).toEqual(expect.arrayContaining([
+      expect.objectContaining({ kind: "SECRET", action: "block" }),
+      expect.objectContaining({ kind: "API_KEY", action: "mask" }),
+    ]));
   });
 
   it.each(["(", "(?=CUS-)", "(CUS-)\\1", "a*", "[a-z]{300}"])(

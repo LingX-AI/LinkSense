@@ -7,6 +7,8 @@ import {
   readFile,
   realpath,
   readdir,
+  symlink,
+  lstat,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -124,9 +126,9 @@ beforeEach(async () => {
 afterEach(async () => {
   await rm(root, { recursive: true, force: true });
 });
-function fixture() {
+function fixture(dataRoot = root) {
   const runtime = new PublicKnowledgeRuntime({
-    root,
+    root: dataRoot,
     command: "fixture-codex",
     logger: pino({ level: "silent" }),
   });
@@ -149,6 +151,194 @@ function fixture() {
   return { runtime, input };
 }
 describe("public native runtime durability", () => {
+  it("rejects an invalid directory boundary for reads, starts, and interrupts", async () => {
+    const { runtime, input } = fixture();
+    const publicRoot = join(root, "public-knowledge");
+    await writeFile(publicRoot, "fixture");
+
+    await expect(
+      runtime.result(
+        input.applicationId,
+        input.conversationId,
+        input.operationId,
+      ),
+    ).rejects.toThrow("invalid public knowledge directory");
+    await expect(runtime.run(input)).rejects.toThrow(
+      "invalid public knowledge directory",
+    );
+    await expect(
+      runtime.interrupt(
+        input.applicationId,
+        input.conversationId,
+        input.operationId,
+      ),
+    ).rejects.toThrow("invalid public knowledge directory");
+    expect(await readFile(publicRoot, "utf8")).toBe("fixture");
+    expect(control.requests).not.toHaveBeenCalled();
+  });
+
+  it("uses the directory behind a configured data root symlink", async () => {
+    const target = join(root, "data");
+    const link = join(root, "configured-data");
+    await mkdir(target);
+    await symlink(target, link, "dir");
+    const { runtime, input } = fixture(link);
+    const observe = () =>
+      runtime.result(
+        input.applicationId,
+        input.conversationId,
+        input.operationId,
+      );
+    expect(await observe()).toBeNull();
+    expect(await readdir(target)).toEqual([]);
+
+    let emit: (value: unknown) => void = () => undefined;
+    control.stream = (send) => {
+      emit = send;
+    };
+    const task = runtime.run(input);
+    try {
+      await vi.waitFor(() =>
+        expect(control.requests).toHaveBeenCalledWith(
+          "turn/start",
+          expect.anything(),
+        ),
+      );
+      expect(await observe()).toBeNull();
+      await runtime.interrupt(
+        input.applicationId,
+        input.conversationId,
+        input.operationId,
+      );
+      expect(control.requests).toHaveBeenCalledWith("turn/interrupt", {
+        threadId: "native-thread",
+        turnId: "native-turn",
+      });
+    } finally {
+      emit({
+        method: "turn/completed",
+        params: {
+          threadId: "native-thread",
+          turn: { id: "native-turn", status: "interrupted", items: [] },
+        },
+      });
+      await task;
+    }
+    const result = await task;
+    expect(result.status).toBe("interrupted");
+    expect(await observe()).toEqual(result);
+    expect(
+      await fixture(target).runtime.result(
+        input.applicationId,
+        input.conversationId,
+        input.operationId,
+      ),
+    ).toEqual(result);
+  });
+
+  it("does not create a missing configured root when observing an operation", async () => {
+    const dataRoot = join(root, "missing");
+    const { runtime, input } = fixture(dataRoot);
+    expect(
+      await runtime.result(
+        input.applicationId,
+        input.conversationId,
+        input.operationId,
+      ),
+    ).toBeNull();
+    await expect(lstat(dataRoot)).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
+  it("rejects a symlink below a configured data root alias", async () => {
+    const target = join(root, "data");
+    const link = join(root, "configured-data");
+    const fixtureDirectory = join(root, "fixture-directory");
+    const { runtime, input } = fixture(link);
+    await mkdir(join(target, "public-knowledge"), { recursive: true });
+    await mkdir(fixtureDirectory);
+    await symlink(target, link, "dir");
+    await symlink(
+      fixtureDirectory,
+      join(target, "public-knowledge", input.applicationId),
+      "dir",
+    );
+
+    await expect(
+      runtime.result(
+        input.applicationId,
+        input.conversationId,
+        input.operationId,
+      ),
+    ).rejects.toThrow("invalid public knowledge directory");
+    await expect(runtime.run(input)).rejects.toThrow(
+      "invalid public knowledge directory",
+    );
+    await expect(
+      runtime.interrupt(
+        input.applicationId,
+        input.conversationId,
+        input.operationId,
+      ),
+    ).rejects.toThrow("invalid public knowledge directory");
+    expect(await readdir(fixtureDirectory)).toEqual([]);
+    expect(control.requests).not.toHaveBeenCalled();
+  });
+
+  it("loads old terminal results and resumes the stored thread with an existing cancellation marker", async () => {
+    const { runtime, input } = fixture();
+    const directory = join(
+      root,
+      "public-knowledge",
+      input.applicationId,
+      input.conversationId,
+    );
+    const storedThreadId = "persisted-thread";
+    const completedOperation = randomUUID();
+    const completedResult = {
+      threadId: storedThreadId,
+      turnId: "persisted-turn",
+      status: "completed",
+      outputText: "Previously completed answer",
+    };
+    const cancellation = join(directory, `${input.operationId}.cancelled`);
+    await mkdir(directory, { recursive: true });
+    await Promise.all([
+      writeFile(join(directory, "thread.json"), JSON.stringify(storedThreadId)),
+      writeFile(
+        join(directory, `${completedOperation}.result.json`),
+        JSON.stringify(completedResult),
+      ),
+      writeFile(cancellation, "cancelled", { mode: 0o640 }),
+    ]);
+
+    expect(
+      await runtime.run({ ...input, operationId: completedOperation }),
+    ).toEqual(completedResult);
+    expect(control.requests).not.toHaveBeenCalled();
+    for (let attempt = 0; attempt < 2; attempt++) {
+      await runtime.interrupt(
+        input.applicationId,
+        input.conversationId,
+        input.operationId,
+      );
+    }
+    expect(await readFile(cancellation, "utf8")).toBe("cancelled");
+    expect(await runtime.run({ ...input, threadId: storedThreadId })).toEqual({
+      ...completedResult,
+      turnId: null,
+      status: "interrupted",
+      outputText: "",
+    });
+    expect(control.requests).toHaveBeenCalledWith(
+      "thread/resume",
+      expect.objectContaining({ threadId: storedThreadId }),
+    );
+    expect(control.requests).not.toHaveBeenCalledWith(
+      "turn/start",
+      expect.anything(),
+    );
+  });
+
   it("bounds completed public message previews without splitting an emoji or exposing native ids", () => {
     const projected = projectPublicKnowledgeProgress(
       {

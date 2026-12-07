@@ -16,13 +16,6 @@ export const browserUseMessages = {
     getChrome: "下载 Chrome",
     getEdge: "下载 Edge",
     copyAppAddress: "复制 LinkSense 地址",
-    desktopSetup: "在系统浏览器中打开设置",
-    desktopSetupDescription:
-      "此处显示当前账号的扩展连接状态。请在 Chrome 或 Edge 登录同一 LinkSense 账号，完成扩展设置并授权要共享的网页。",
-    desktopConnected: "Browser Use 已连接",
-    desktopRevoke: "撤销浏览器授权",
-    desktopRevoked: "已撤销浏览器授权。",
-    desktopStatusFailed: "暂时无法确认扩展连接状态，请检查网络连接。",
     approval: {
       title: "允许浏览器执行此操作：{{action}}？",
       targetTab: "标签页编号：{{tab}}",
@@ -49,7 +42,6 @@ export const browserUseMessages = {
       "还未检测到 Browser Use 扩展。安装后，助手可操作这台电脑的 Chrome / Edge，查看已打开的网页，并复用你的登录状态。",
     setupDisconnected:
       "已检测到 Browser Use 扩展，当前浏览器尚未连接。连接并授权后，助手就能操作你共享的网页。",
-    setupOptional: "这是可选能力，云端浏览器仍可照常使用。",
     setupInstall: "前往安装",
     setupConnect: "前往连接",
     setupDismiss: "暂不需要",
@@ -99,14 +91,6 @@ export const browserUseMessages = {
     getChrome: "Get Chrome",
     getEdge: "Get Edge",
     copyAppAddress: "Copy LinkSense address",
-    desktopSetup: "Open setup in system browser",
-    desktopSetupDescription:
-      "This shows the extension connection for your account. Sign in to the same LinkSense account in Chrome or Edge, finish setting up the extension, and authorize the pages you want to share.",
-    desktopConnected: "Browser Use connected",
-    desktopRevoke: "Revoke browser access",
-    desktopRevoked: "Browser access revoked.",
-    desktopStatusFailed:
-      "Could not check the extension connection. Check your network connection.",
     approval: {
       title: "Allow this browser action: {{action}}?",
       targetTab: "Tab ID: {{tab}}",
@@ -133,7 +117,6 @@ export const browserUseMessages = {
       "Browser Use is not detected. Install the extension to let the assistant use Chrome / Edge on this computer, work with open pages, and use your existing login sessions.",
     setupDisconnected:
       "Browser Use is installed, but this browser is not connected. Connect and authorize pages so the assistant can work with them.",
-    setupOptional: "This is optional. The cloud browser remains available.",
     setupInstall: "Set up extension",
     setupConnect: "Connect browser",
     setupDismiss: "Not now",
@@ -187,14 +170,6 @@ export const browserUseMessages = {
     getChrome: "Descargar Chrome",
     getEdge: "Descargar Edge",
     copyAppAddress: "Copiar dirección de LinkSense",
-    desktopSetup: "Abrir la configuración en el navegador del sistema",
-    desktopSetupDescription:
-      "Aquí se muestra la conexión de la extensión de tu cuenta. Inicia sesión con la misma cuenta de LinkSense en Chrome o Edge, configura la extensión y autoriza las páginas que quieras compartir.",
-    desktopConnected: "Browser Use conectado",
-    desktopRevoke: "Revocar acceso al navegador",
-    desktopRevoked: "Se revocó el acceso al navegador.",
-    desktopStatusFailed:
-      "No se pudo comprobar la conexión de la extensión. Comprueba la conexión de red.",
     approval: {
       title: "¿Permitir esta acción en el navegador: {{action}}?",
       targetTab: "ID de pestaña: {{tab}}",
@@ -221,7 +196,6 @@ export const browserUseMessages = {
       "No se ha detectado Browser Use. Instala la extensión para que el asistente use Chrome / Edge en este equipo, trabaje con páginas abiertas y aproveche tus sesiones existentes.",
     setupDisconnected:
       "Browser Use está instalado, pero este navegador no está conectado. Conéctalo y autoriza páginas para que el asistente pueda utilizarlas.",
-    setupOptional: "Es opcional. El navegador en la nube sigue disponible.",
     setupInstall: "Instalar extensión",
     setupConnect: "Conectar navegador",
     setupDismiss: "Ahora no",
@@ -276,14 +250,6 @@ export const browserUseMessages = {
     getChrome: "Baixar Chrome",
     getEdge: "Baixar Edge",
     copyAppAddress: "Copiar endereço do LinkSense",
-    desktopSetup: "Abrir a configuração no navegador do sistema",
-    desktopSetupDescription:
-      "Aqui você vê a conexão da extensão da sua conta. Entre na mesma conta do LinkSense no Chrome ou Edge, configure a extensão e autorize as páginas que deseja compartilhar.",
-    desktopConnected: "Browser Use conectado",
-    desktopRevoke: "Revogar acesso ao navegador",
-    desktopRevoked: "O acesso ao navegador foi revogado.",
-    desktopStatusFailed:
-      "Não foi possível verificar a conexão da extensão. Confira sua conexão de rede.",
     approval: {
       title: "Permitir esta ação no navegador: {{action}}?",
       targetTab: "ID da aba: {{tab}}",
@@ -310,7 +276,6 @@ export const browserUseMessages = {
       "O Browser Use não foi detectado. Instale a extensão para o assistente usar o Chrome / Edge deste computador, trabalhar com páginas abertas e aproveitar suas sessões existentes.",
     setupDisconnected:
       "O Browser Use está instalado, mas este navegador não está conectado. Conecte e autorize páginas para o assistente poder usá-las.",
-    setupOptional: "É opcional. O navegador na nuvem continua disponível.",
     setupInstall: "Instalar extensão",
     setupConnect: "Conectar navegador",
     setupDismiss: "Agora não",
@@ -366,14 +331,6 @@ export const browserUseMessages = {
     getChrome: "Télécharger Chrome",
     getEdge: "Télécharger Edge",
     copyAppAddress: "Copier l’adresse de LinkSense",
-    desktopSetup: "Ouvrir la configuration dans le navigateur du système",
-    desktopSetupDescription:
-      "Cet état correspond à la connexion de l’extension de votre compte. Connectez-vous au même compte LinkSense dans Chrome ou Edge, configurez l’extension et autorisez les pages que vous souhaitez partager.",
-    desktopConnected: "Browser Use connecté",
-    desktopRevoke: "Révoquer l’accès au navigateur",
-    desktopRevoked: "L’accès au navigateur a été révoqué.",
-    desktopStatusFailed:
-      "Impossible de vérifier la connexion de l’extension. Vérifiez votre connexion réseau.",
     approval: {
       title: "Autoriser cette action dans le navigateur : {{action}} ?",
       targetTab: "ID de l’onglet : {{tab}}",
@@ -400,7 +357,6 @@ export const browserUseMessages = {
       "Browser Use n’est pas détecté. Installez l’extension pour que l’assistant utilise Chrome / Edge sur cet ordinateur, travaille sur les pages ouvertes et réutilise vos sessions existantes.",
     setupDisconnected:
       "Browser Use est installé, mais ce navigateur n’est pas connecté. Connectez-le et autorisez les pages pour que l’assistant puisse les utiliser.",
-    setupOptional: "C’est facultatif. Le navigateur cloud reste disponible.",
     setupInstall: "Installer l’extension",
     setupConnect: "Connecter le navigateur",
     setupDismiss: "Plus tard",
@@ -456,14 +412,6 @@ export const browserUseMessages = {
     getChrome: "Chrome をダウンロード",
     getEdge: "Edge をダウンロード",
     copyAppAddress: "LinkSense のアドレスをコピー",
-    desktopSetup: "既定のブラウザーで設定を開く",
-    desktopSetupDescription:
-      "現在のアカウントに接続されている拡張機能の状態です。Chrome または Edge で同じ LinkSense アカウントにログインし、拡張機能を設定して、共有するページを許可してください。",
-    desktopConnected: "Browser Use 接続済み",
-    desktopRevoke: "ブラウザーへのアクセス許可を取り消す",
-    desktopRevoked: "ブラウザーへのアクセス許可を取り消しました。",
-    desktopStatusFailed:
-      "拡張機能の接続状態を確認できません。ネットワーク接続を確認してください。",
     approval: {
       title: "ブラウザーで「{{action}}」を許可しますか？",
       targetTab: "タブ ID：{{tab}}",
@@ -490,8 +438,6 @@ export const browserUseMessages = {
       "Browser Use が検出されません。拡張機能をインストールすると、このパソコンの Chrome / Edge で、開いているページや既存のログイン状態を使って操作できます。",
     setupDisconnected:
       "Browser Use はインストール済みですが、このブラウザーは未接続です。接続してページを許可すると、アシスタントが操作できるようになります。",
-    setupOptional:
-      "インストールは任意です。クラウドブラウザーも引き続き使えます。",
     setupInstall: "拡張機能を設定",
     setupConnect: "ブラウザーを接続",
     setupDismiss: "後で",
@@ -548,16 +494,9 @@ export const browserUseMessages = {
     | "getChrome"
     | "getEdge"
     | "copyAppAddress"
-    | "desktopSetup"
-    | "desktopSetupDescription"
-    | "desktopConnected"
-    | "desktopRevoke"
-    | "desktopRevoked"
-    | "desktopStatusFailed"
     | "setupTitle"
     | "setupMissing"
     | "setupDisconnected"
-    | "setupOptional"
     | "setupInstall"
     | "setupConnect"
     | "setupDismiss"

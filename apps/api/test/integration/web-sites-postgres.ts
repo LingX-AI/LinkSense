@@ -115,6 +115,8 @@ try {
   const otherToken = api.jwt.sign({ sub: other.id, email: other.email, role: other.role, auth_valid_after: other.authValidAfter.toISOString() });
   const headers = { authorization: `Bearer ${token}` };
   const prefix = "/api/v1/web-sites";
+  const deliveryUrl = `${prefix}/by-conversation/${task.id}`;
+  const deliveries = async () => conversationWebSitesSchema.parse((await api.inject({ url: deliveryUrl, headers })).json().data);
   const publicRequest = (url: string) => api.inject({ url, headers: { host: new URL(publicBaseUrl).host } });
   const framePath = async (url: string): Promise<string> => {
     const shell = await publicRequest(url);
@@ -127,8 +129,15 @@ try {
     const page = await services!.webSites.publicEntry({ slug });
     return `/web/${slug}/_releases/${page.releaseId}/${page.entryPath}`;
   };
+  const upgradedDeliveries = await deliveries();
+  assert.equal(upgradedDeliveries.length, 2);
+  assert.deepEqual((await api.inject({ url: deliveryUrl, headers: { authorization: `Bearer ${otherToken}` } })).json().data, []);
   for (const { site: upgradeSite, deleted } of upgradeSites) {
     if (deleted) continue;
+    assert.deepEqual(upgradedDeliveries.find(delivery => delivery.id === upgradeSite.id), {
+      id: upgradeSite.id, name: upgradeSite.name, slug: upgradeSite.slug, status: upgradeSite.status,
+      turn_id: null, source_file_id: legacy.id, url: `${publicBaseUrl}${webApplicationPath(upgradeSite.id)}`,
+    });
     assert.equal((await api.inject(`/web/${upgradeSite.slug}`)).statusCode, upgradeSite.status === "published" ? 200 : 404);
     assert.equal((await api.inject(`/web/${upgradeSite.slug}/_releases/${upgradeSite.currentReleaseId}/index.html`)).statusCode, upgradeSite.status === "published" ? 200 : 404);
     if (upgradeSite.status === "published") assert.equal((await publicRequest(await framePath(webApplicationPath(upgradeSite.id)))).statusCode, 200);
@@ -136,7 +145,7 @@ try {
     assert.equal((await api.inject({ method: "PATCH", url: `${prefix}/${upgradeSite.id}`, headers, payload: { name: "Upgraded site" } })).statusCode, 200);
     assert.equal((await api.inject({ method: "DELETE", url: `${prefix}/${upgradeSite.id}`, headers })).statusCode, 204);
   }
-  console.log("PASS: migration purges historical tombstones and removes the obsolete column; existing published and disabled sites retain their metadata, links, downloads and management operations.");
+  console.log("PASS: migration purges tombstones; existing published and disabled sites retain metadata, links, chat deliveries, downloads and management operations.");
   const createSite = async (fileId: string, slug?: string) => {
     const response = await api.inject({ method: "POST", url: prefix, headers, payload: { conversation_id: task.id, file_id: fileId, name: "山海集 · 网页分享验证", ...(slug ? { slug } : {}) } });
     assert.equal(response.statusCode, 201, response.body);
@@ -167,11 +176,12 @@ try {
   const register = () => services!.files.registerArtifact({ ownerId: owner.id, conversationId: task.id, codexTurnId: "qa-turn", workspaceRelativePath: "artifacts/site/index.html", displayName: "山海集.html", mimeType: "text/html", webRootRelativePath: "artifacts/site" });
   const first = await register();
   const site = await createSite(first.file_id, "shanhai-demo");
-  const deliveryUrl = `${prefix}/by-conversation/${task.id}`;
-  const deliveries = async () => conversationWebSitesSchema.parse((await api.inject({ url: deliveryUrl, headers })).json().data);
   assert.deepEqual(await deliveries(), [{
     id: site.id, turn_id: sourceTurn.id, source_file_id: first.file_id,
     name: site.name, slug: site.slug, status: "published", url: `${publicBaseUrl}${site.url_path}`,
+  }, {
+    id: legacySite.id, turn_id: null, source_file_id: legacy.id,
+    name: legacySite.name, slug: legacySite.slug, status: "published", url: `${publicBaseUrl}${legacySite.url_path}`,
   }]);
   assert.deepEqual((await api.inject({ url: deliveryUrl, headers: { authorization: `Bearer ${otherToken}` } })).json().data, []);
   const initialEntry = await framePath(site.url_path);
@@ -278,8 +288,9 @@ try {
   const created = await confirmSiteTool(createApproval);
   assert(created.tool === "publish_site" && created.outcome === "published");
   const toolSite = created.site;
-  assert.equal(toolSite.url, publicBaseUrl + "/web/conversation-site");
-  assert.equal((await api.inject(new URL(toolSite.url).pathname)).statusCode, 200);
+  assert.equal(toolSite.url, publicBaseUrl + webApplicationPath(toolSite.id));
+  assert.equal((await publicRequest(new URL(toolSite.url).pathname)).statusCode, 200);
+  assert.equal((await api.inject("/web/conversation-site")).statusCode, 200);
   const duplicate = webSiteToolResultSchema.parse(await runSiteTool(publishRequest));
   assert(duplicate.tool === "publish_site" && duplicate.outcome === "existing" && duplicate.site.id === toolSite.id);
   assert.equal(duplicate.site.url, toolSite.url);
@@ -290,7 +301,9 @@ try {
     tool: "update_site", site_id: toolSite.id, changes: { name: "更名后的站点", slug: "conversation-site-renamed" },
   }));
   assert(renamed.tool === "update_site" && "site" in renamed);
-  assert.equal(renamed.site.url, publicBaseUrl + "/web/conversation-site-renamed");
+  assert.equal(renamed.site.url, toolSite.url);
+  assert.equal(renamed.site.alias_url, publicBaseUrl + "/web/conversation-site-renamed");
+  assert.equal((await api.inject("/web/conversation-site")).statusCode, 200);
   const conflict = await siteTool("confirm", { confirmation: staleApproval.confirmation });
   assert.equal(conflict.statusCode, 409, conflict.body);
   assert.equal(conflict.json().error_code, "WEB_SITE_CHANGED");
@@ -307,13 +320,13 @@ try {
   assert(unpublish.tool === "unpublish_site");
   assert.equal(unpublish.site.status, "disabled");
   assert.equal(unpublish.site.release_id, updated.site.release_id);
-  assert.equal((await api.inject(updatedPath)).statusCode, 404);
+  assert.equal((await publicRequest(updatedPath)).statusCode, 404);
   assert.equal((await api.inject(updatedEntry)).statusCode, 404);
   const unpublishedUpdate = webSiteToolResultSchema.parse(await runSiteTool({ ...replacement, changes: { file_id: second.file_id } }));
   assert(unpublishedUpdate.tool === "update_site" && "site" in unpublishedUpdate && unpublishedUpdate.site.status === "disabled");
   assert.notEqual(unpublishedUpdate.site.release_id, updated.site.release_id);
   assert.equal(unpublishedUpdate.site.url, updated.site.url);
-  assert.equal((await api.inject(updatedPath)).statusCode, 404);
+  assert.equal((await publicRequest(updatedPath)).statusCode, 404);
   assert.equal(await db.webSiteAddress.count({ where: { siteId: toolSite.id } }), 2);
   assert.equal(await db.webSiteRelease.count({ where: { siteId: toolSite.id } }), 3);
 
@@ -326,26 +339,26 @@ try {
   const prepareDelete = { request: deleteRequest, requiresDeleteApproval: true };
   assert.equal((await siteTool("execute", prepareDelete, other.id, foreignToolTask.id, foreignToolTurn.id)).statusCode, 404);
   assert.equal((await api.inject({ method: "PATCH", url: prefix + "/" + toolSite.id, headers, payload: { status: "published" } })).statusCode, 200);
-  assert.equal((await api.inject(updatedPath)).statusCode, 200);
+  assert.equal((await publicRequest(updatedPath)).statusCode, 200);
   assert.equal((await siteTool("execute", { request: deleteRequest })).statusCode, 400);
   const pendingRemoval = await siteTool("execute", prepareDelete);
   assert.equal(pendingRemoval.statusCode, 200, pendingRemoval.body);
   const staleRemoval = webSiteToolApprovalSchema.parse(pendingRemoval.json());
   assert(staleRemoval.confirmation.tool === "delete_site");
-  assert.equal((await api.inject(updatedPath)).statusCode, 200);
+  assert.equal((await publicRequest(updatedPath)).statusCode, 200);
 
   await runSiteTool({ tool: "update_site", site_id: toolSite.id, changes: { name: "等待删除期间更名" } });
   const deletionConflict = await siteTool("confirm", { confirmation: staleRemoval.confirmation });
   assert.equal(deletionConflict.statusCode, 409, deletionConflict.body);
   assert.equal(deletionConflict.json().error_code, "WEB_SITE_CHANGED");
-  assert.equal((await api.inject(updatedPath)).statusCode, 200);
+  assert.equal((await publicRequest(updatedPath)).statusCode, 200);
   assert.equal(await db.webSiteRelease.count({ where: { siteId: toolSite.id } }), 3);
 
   const freshRemoval = await siteTool("execute", prepareDelete);
   assert.equal(freshRemoval.statusCode, 200, freshRemoval.body);
   const approval = webSiteToolApprovalSchema.parse(freshRemoval.json());
   assert.deepEqual(await confirmSiteTool(approval), deleteRequest);
-  assert.equal((await api.inject(updatedPath)).statusCode, 404);
+  assert.equal((await publicRequest(updatedPath)).statusCode, 404);
   assert.equal(await db.webSite.count({ where: { id: toolSite.id } }), 0);
   assert.equal(await db.webSiteAddress.count({ where: { siteId: toolSite.id } }), 0);
   assert.equal(await db.webSiteRelease.count({ where: { siteId: toolSite.id } }), 0);
@@ -421,9 +434,12 @@ try {
   assert.equal((await api.inject(crossEntry.replace("index.html", "assets/logo.svg"))).statusCode, 200);
   assert.equal((await api.inject({ url: `${prefix}/${site.id}/sources`, headers })).json().data.some((file: { id: string }) => file.id === redesigned.file_id), true);
   assert.equal((await api.inject({ url: `${prefix}?conversation_id=${newTask.id}`, headers })).json().data.items[0].id, site.id);
-  assert((await deliveries()).some(delivery => delivery.source_file_id === first.file_id));
+  const deliveriesBeforeDisable = await deliveries();
+  assert(deliveriesBeforeDisable.some(delivery => delivery.id === site.id && delivery.source_file_id === first.file_id));
   assert.equal((await api.inject({ method: "PATCH", url: `${prefix}/${site.id}`, headers, payload: { status: "disabled" } })).statusCode, 200);
-  assert((await deliveries()).every(delivery => delivery.status === "disabled"));
+  assert.deepEqual(await deliveries(), deliveriesBeforeDisable.map(delivery =>
+    delivery.id === site.id ? { ...delivery, status: "disabled" } : delivery,
+  ));
   assert.equal((await api.inject({ method: "PATCH", url: `${prefix}/${site.id}`, headers, payload: { status: "published" } })).statusCode, 200);
 
   const remainingSites = await db.webSite.findMany({ where: { conversationId: task.id } });

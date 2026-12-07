@@ -1,20 +1,23 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 import { useSearchShortcut } from "@/lib/use-search-shortcut"
-import { DesignIcon, type DesignIconName } from "@/components/ui/design-icon"
+import { DesignIcon } from "@/components/ui/design-icon"
 import { SearchShortcut } from "@/components/ui/search-shortcut"
 import {
   ArrowLeftIcon,
   BotIcon,
+  ArchiveIcon,
   BrainIcon,
   ChartNoAxesCombinedIcon,
   FileKey2Icon,
   GaugeIcon,
   HeartPulseIcon,
+  LibraryBigIcon,
   MessageSquareTextIcon,
   MessagesSquareIcon,
   MonitorIcon,
   PanelLeftIcon,
   PlugIcon,
+  PuzzleIcon,
   RefreshCwIcon,
   ServerCogIcon,
   Settings2Icon,
@@ -65,7 +68,7 @@ type SettingsNavigationItem = {
   activePaths?: readonly string[]
   labelKey: string
   descriptionKey: string
-  icon: LucideIcon | DesignIconName
+  icon: LucideIcon
 }
 
 const desktopSettingsItem: SettingsNavigationItem = {
@@ -146,7 +149,7 @@ const personalSettingsItems: SettingsNavigationItem[] = [
     to: "/archived",
     labelKey: "nav.archived",
     descriptionKey: "settings.archivedDescription",
-    icon: "archive",
+    icon: ArchiveIcon,
   },
   {
     to: "/settings/feedback",
@@ -174,7 +177,7 @@ const administratorItems: SettingsNavigationItem[] = [
     to: "/admin/capabilities",
     labelKey: "nav.adminCapabilities",
     descriptionKey: "settings.adminCapabilitiesDescription",
-    icon: "plugins",
+    icon: PuzzleIcon,
   },
   {
     to: "/admin/connectors",
@@ -187,7 +190,7 @@ const administratorItems: SettingsNavigationItem[] = [
     activePaths: ["/admin/knowledge-bases", "/admin/knowledge-sources"],
     labelKey: "nav.adminKnowledgeBases",
     descriptionKey: "settings.adminKnowledgeBasesDescription",
-    icon: "library",
+    icon: LibraryBigIcon,
   },
   {
     to: "/admin/models",
@@ -273,7 +276,7 @@ export function SettingsShell() {
   const normalizedSearch = search.trim().toLocaleLowerCase()
   const isActiveAdmin = user?.role === "admin" && user.status === "active"
   const workbench = supportsDesktopWorkbench()
-  const settingsReturnTo = resolveSettingsReturn(location.state, workbench)
+  const settingsReturnTo = resolveSettingsReturn(location.state)
   const appReturnTo =
     settingsReturnTo ?? (workbench ? desktopLocalPath : "/conversations/new")
   const settingsNavigationState: SettingsReturnState | undefined =
@@ -294,7 +297,7 @@ export function SettingsShell() {
   const adminItems = useMemo(
     () => filterItems(workbench ? [] : administratorItems),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [normalizedSearch, t]
+    [normalizedSearch, t, workbench]
   )
 
   useEffect(() => {
@@ -452,13 +455,13 @@ export function SettingsShell() {
                 "settings-content-administration"
             )}
           >
-            {location.pathname !== "/admin/system-update" && (
+            {!workbench && location.pathname !== "/admin/system-update" && (
               <SystemUpdateNotice />
             )}
             <Outlet />
           </div>
         </main>
-        <PoweredByLinkSense />
+        {!workbench && <PoweredByLinkSense />}
       </div>
     </div>
   )
@@ -497,11 +500,7 @@ function SettingsNavigationGroup({
               )
             }
           >
-            {typeof Icon === "string" ? (
-              <DesignIcon name={Icon} />
-            ) : (
-              <Icon strokeWidth={2} aria-hidden="true" />
-            )}
+            <Icon strokeWidth={2} aria-hidden="true" />
             <span className="min-w-0 truncate">{t(labelKey)}</span>
           </NavLink>
         ))}

@@ -38,7 +38,8 @@ function fixture() {
 
 describe("public site Core MCP tools", () => {
   it("registers site management tools only in default mode", () => {
-    for (const name of ["list_sites", "publish_site", "update_site", "unpublish_site", "delete_site"]) {
+    for (const name of ["list_sites", "publish_site", "update_site", "unpublish_site", "delete_site",
+      "prepare_web_site_backend", "configure_web_site_backend", "inspect_web_site_backend"]) {
       expect(coreMcpToolNamesFor("default")).toContain(name);
       expect(coreMcpToolNamesFor("plan")).not.toContain(name);
     }

@@ -100,6 +100,13 @@ The literal list respects the user's “any case” and “whole word” choices
 The replacement format is not configurable: each distinct value needs its
 own placeholder to be restored.
 
+Before sending assistant history back to a provider, the gateway also
+masks exact occurrences of previously masked passwords, labeled secrets,
+and bank card numbers that appear in a reply without their labels.
+When a conversation resumes with a fresh registry, detectable values
+from the current request can seed it, including from user messages and
+tool output.
+
 ## Settings page
 
 `/settings/mask` (Personal settings group) holds the enable switch, rules,
@@ -196,6 +203,9 @@ An unknown placeholder is left as it is; the gateway never guesses a value.
 - A provider-held response (`previous_response_id`) combined with a runner
   restart can lose the placeholder registry for older text; the reply then
   shows the placeholder instead of the value.
+- After a restart or history compaction, an unlabeled historical value
+  depends on the original, detectable text still being in the request
+  when the registry no longer holds it.
 - Memory extraction and summaries may rewrite a placeholder; it then stays
   visible rather than being restored.
 - Local/self-hosted providers are masked too. A per-provider switch is

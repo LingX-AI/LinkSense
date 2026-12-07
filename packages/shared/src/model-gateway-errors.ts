@@ -57,10 +57,23 @@ function isVllmContextLengthExceededError(error: Record<string, unknown>): boole
   );
 }
 
-// Safe protocol values recognized by the pinned Codex 0.170.0 error handlers.
+const nativeProviderSpendLimitCodes = new Set([
+  "api_key_spend_limit_exceeded",
+  "project_spend_limit_exceeded",
+  "organization_spend_limit_exceeded",
+]);
+
+export function nativeProviderSpendLimitCode(payload: unknown): string | undefined {
+  for (const { code } of providerErrors(payload)) {
+    if (typeof code === "string" && nativeProviderSpendLimitCodes.has(code)) return code;
+  }
+  return undefined;
+}
+
+// Safe protocol values recognized by the pinned Codex error handlers.
 const nativeProviderCodes = new Set([
   CONTEXT_LENGTH_EXCEEDED,
-  "insufficient_quota", "credit_balance_exhausted", "organization_spend_limit_exceeded", "project_spend_limit_exceeded",
+  "insufficient_quota", "credit_balance_exhausted", ...nativeProviderSpendLimitCodes,
   "organization_usage_limit_exceeded",
   "usage_not_included", "usage_limit_reached", "cyber_policy", "bio_policy", "misalignment_policy_violation",
   "invalid_prompt", "policy_capacity_unavailable", "server_is_overloaded", "rate_limit_exceeded", "slow_down",

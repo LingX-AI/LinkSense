@@ -39,12 +39,11 @@ test("the release gateway preserves the public protocol reported by a reverse pr
   assert.deepEqual(
     proxyingLocations.map(([, declaration]) => declaration).sort(),
     [
+      "= /api/v1/local-browser/socket",
+      "= /api/v1/browser-use/socket",
       "^~ /html-preview/",
       "^~ /app/",
       "^~ /web/",
-      "= /api/v1/local-browser/socket",
-      "= /api/v1/browser-use/socket",
-      "= /api/v1/desktop/devices/socket",
       "/api/",
       "~ ^/linksense-(?:files|knowledge)(?:/|$)",
       "/",
@@ -1016,6 +1015,53 @@ test("Core and Full compose models expose only the gateway on the configured por
   assert.match(full, /LINKSENSE_KB_ELASTICSEARCH_URL/u)
   assert.match(full, /name: linksense-knowledge-internal/u)
   assert.match(full, /internal: true/u)
+})
+
+test("Core and Full releases disable the managed browser in both API and Runner", () => {
+  for (const edition of ["core", "full"]) {
+    const { services } = JSON.parse(
+      execFileSync("docker", composeArguments(edition, ["config", "--format", "json"]), {
+        encoding: "utf8",
+        env: { ...composeEnvironment(edition), LINKSENSE_MANAGED_BROWSER_ENABLED: "false" },
+      })
+    )
+    for (const service of ["api", "runner"]) {
+      assert.equal(services[service].environment.LINKSENSE_MANAGED_BROWSER_ENABLED, "false", `${edition} ${service}`)
+    }
+  }
+})
+
+test("the installer accepts an installed managed browser setting during repair and upgrade", async () => {
+  const installer = await readFile(path.join(releaseDirectory, "linksense-installer.sh"), "utf8")
+  const parser = installer.match(/^load_strict_env\(\) \{\n[\s\S]*?^\}/mu)
+  assert.ok(parser)
+  const directory = await mkdtemp(path.join(tmpdir(), "linksense-managed-browser-"))
+  try {
+    const envFile = path.join(directory, ".env")
+    const readSetting = () => spawnSync("sh", ["-c", `
+set -eu
+fail() { printf '%s\\n' "$*" >&2; exit 1; }
+${parser[0]}
+unset LINKSENSE_MANAGED_BROWSER_ENABLED
+load_strict_env "$1" runtime
+printf '%s\\n' "\${LINKSENSE_MANAGED_BROWSER_ENABLED:-true}"
+`, "installer-fixture", envFile], { encoding: "utf8" })
+
+    for (const [envText, expected] of [["LINKSENSE_EDITION=core\n", "true"],
+      ["LINKSENSE_MANAGED_BROWSER_ENABLED=false\n", "false"]]) {
+      await writeFile(envFile, envText, { mode: 0o600 })
+      const result = readSetting()
+      assert.equal(result.status, 0, result.stderr)
+      assert.equal(result.stdout.trim(), expected)
+    }
+
+    await writeFile(envFile, "LINKSENSE_MANAGED_BROWSER_ENABLED=no\n")
+    const invalid = readSetting()
+    assert.equal(invalid.status, 1)
+    assert.match(invalid.stderr, /Invalid value for LINKSENSE_MANAGED_BROWSER_ENABLED/u)
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
 })
 
 test("Core and Full keep distinct immutable server and client images with native readiness and initialization", () => {

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { PrismaClient, Prisma } from "../src/generated/prisma/client.js";
 import { WebSiteRepository } from "../src/modules/web-sites/repository.js";
-import { fileId, ownerId, releaseId, siteFixture, siteId, taskId } from "./web-sites.fixture.js";
+import { fileId, now, ownerId, releaseId, siteFixture, siteId, taskId } from "./web-sites.fixture.js";
 
 function fixture(owned = true) {
   const tx = {
@@ -91,7 +91,7 @@ describe("dynamic publication fencing", () => {
     const tx = {
       $queryRaw: vi.fn(async (query: Prisma.Sql) => query.sql.includes("FROM conversations")
         ? [{ id: taskId, title: "Updated" }] : query.sql.includes("FROM web_sites")
-          ? [{ id: siteId, backendId: currentBackend }] : [{ id: backendId }]),
+          ? [{ ...row.site, backendId: currentBackend }] : [{ id: backendId }]),
       conversationFile: { count: vi.fn().mockResolvedValue(1) },
       webSiteBackend: { findUnique: vi.fn().mockResolvedValue({ runtimeMode: mode }) },
       webSite: { count: vi.fn().mockResolvedValue(bound), update: vi.fn().mockResolvedValue(row.site) },
@@ -104,6 +104,15 @@ describe("dynamic publication fencing", () => {
     return { repository, tx, row };
   }
   const backendId = "60000000-0000-4000-8000-000000000001";
+
+  it("rejects approval to remove a passcode after site settings have changed", async () => {
+    const f = enhancementFixture();
+    f.tx.$queryRaw.mockResolvedValueOnce([{ ...f.row.site, backendId: null, updatedAt: new Date(now.getTime() + 1) }]);
+    await expect(f.repository.update(ownerId, siteId, { passcode: null }, undefined, null, undefined, {
+      name: f.row.site.name, slug: f.row.site.slug, status: "published", release_id: releaseId, updated_at: now.toISOString(),
+    })).rejects.toMatchObject({ code: "WEB_SITE_CHANGED" });
+    expect(f.tx.webSite.update).not.toHaveBeenCalled();
+  });
 
   it("atomically associates a ready unused sandbox backend with the new release while retaining application metadata", async () => {
     const f = enhancementFixture();

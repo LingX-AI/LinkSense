@@ -1,9 +1,9 @@
-import type { DesktopProviderTokenUsage } from "../usage/model-usage.js";
+import type { ModelUsageCapture } from "../usage/model-usage.js";
 
 type JsonObject = Record<string, unknown>;
 
 export type ProviderUsageRead =
-  | { status: "valid"; usage: DesktopProviderTokenUsage }
+  | { status: "valid"; usage: ModelUsageCapture["tokenUsage"] }
   | { status: "invalid" }
   | null;
 

@@ -71,7 +71,7 @@
     "papaparse": "^5.7.1",
     "pdfjs-dist": "5.4.296",
     "pptx-react-viewer": "1.17.0",
-    "prosemirror-view": "1.42.9",
+    "prosemirror-view": "1.42.3",
     "qrcode.react": "^4.2.0",
     "react": "^19.3.1",
     "react-calendar-heatmap": "^1.10.0",
@@ -82,7 +82,7 @@
     "react-markdown": "10.1.0",
     "react-pdf": "^10.5.0",
     "react-router-dom": "^7.18.7",
-    "recharts": "3.10.1",
+    "recharts": "3.8.0",
     "rehype-raw": "^7.0.0",
     "rehype-sanitize": "^6.0.0",
     "remark-cjk-friendly": "^2.3.4",
@@ -97,7 +97,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@axe-core/playwright": "4.14.0",
+    "@axe-core/playwright": "4.12.1",
     "@eslint/js": "^10.0.1",
     "@file-viewer/vite-plugin": "2.2.4",
     "@playwright/test": "1.65.1",

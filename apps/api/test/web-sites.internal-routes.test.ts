@@ -94,6 +94,24 @@ describe("internal web site tool route", () => {
     expect(fixture.toolForOwner).not.toHaveBeenCalled();
   });
 
+  it.each([
+    { operation: "publish", file_id: conversationId, name: "Sample" },
+    { operation: "delete", site_id: conversationId },
+    { operation: "update", site_id: conversationId, status: "published" },
+    { operation: "update", site_id: conversationId, passcode: null },
+  ])("requires the approved tool route for $operation access changes", async (request) => {
+    const fixture = await setup();
+    const response = await fixture.app.inject({
+      method: "POST",
+      url: "/internal/web-sites",
+      headers: { authorization: `Bearer ${sharedSecret}`, "x-linksense-owner-id": ownerId },
+      payload: { conversationId, turnId, request },
+    });
+    expect(response.statusCode).toBe(403);
+    expect(response.json()).toMatchObject({ error_code: "FORBIDDEN" });
+    expect(fixture.toolForOwner).not.toHaveBeenCalled();
+  });
+
   it("rejects invalid owner, conversation, turn or request bodies before calling the service", async () => {
     const fixture = await setup();
     for (const payload of [

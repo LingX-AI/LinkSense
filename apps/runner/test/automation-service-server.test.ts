@@ -168,10 +168,30 @@ describe("Core automation MCP protocol", () => {
 
       expect(tools.tools.map((tool) => tool.name)).toEqual(expect.arrayContaining([
         "list_sites", "publish_site", "update_site", "unpublish_site", "delete_site",
+        "prepare_web_site_backend", "configure_web_site_backend", "inspect_web_site_backend",
       ]));
       responseBody = { tool: "list_sites", items: [], next_cursor: null };
       expect(resultData(await client.callTool({ name: "list_sites", arguments: { search: "demo" } }))).toEqual(responseBody);
       expect(receivedBody).toEqual({ tool: "list_sites", search: "demo", limit: 30 });
+      const backendId = "20000000-0000-4000-8000-000000000001";
+      const backend = {
+        id: backendId, project_id: "ls-demo", name: "Demo backend", status: "ready",
+        origin: "https://example.test:18173", database_id: "app", runtime_mode: "sandbox",
+        endpoint: "https://example.test:18173/app/demo/_rpc", url: "https://example.test:18173/app/demo",
+        sdk_url: "https://example.test:18173/app/_sdk/v1.js",
+      };
+      for (const name of ["prepare_web_site_backend", "inspect_web_site_backend"]) {
+        const args = name === "prepare_web_site_backend" ? { name: backend.name } : { backend_id: backendId };
+        responseBody = { tool: name, backend };
+        expect(resultData(await client.callTool({ name, arguments: args }))).toEqual(responseBody);
+        expect(receivedBody).toEqual({ tool: name, ...args });
+      }
+      const configure = { backend_id: backendId, change: { action: "create_table", id: "demo", name: "Demo" } };
+      responseBody = { tool: "configure_web_site_backend", resource: { $id: "demo" } };
+      expect(resultData(await client.callTool({ name: "configure_web_site_backend", arguments: configure }))).toEqual(responseBody);
+      expect(receivedBody).toEqual({ tool: "configure_web_site_backend", ...configure, change: {
+        ...configure.change, public_read: false, client_create: true, columns: [], indexes: [],
+      } });
       responseBody = { tool: "publish_site", outcome: "cancelled" };
       const draft = { file_id: id, name: "Demo site", slug: "DEMO" };
       expect(resultData(await client.callTool({ name: "publish_site", arguments: { site: draft } }))).toEqual(responseBody);
@@ -208,6 +228,13 @@ describe("Core automation MCP protocol", () => {
         responseBody = { ...result, site: { ...result.site, url: path } };
         expect((await client.callTool({ name, arguments: args })).isError).toBe(true);
       }
+
+      const dynamicSite = { ...site, backend_id: backendId, url: `https://example.test:18173/app/s/${id}` };
+      const changes = { file_id: id, backend_id: backendId };
+      responseBody = { tool: "update_site", site: dynamicSite };
+      expect(resultData(await client.callTool({ name: "update_site", arguments: { site_id: id, changes } }), `<${dynamicSite.url}>`)).toEqual(responseBody);
+      expect(receivedBody).toEqual({ tool: "update_site", site_id: id, changes });
+      expect(receivedToken).toBe(`Bearer ${token}`);
 
       responseBody = { tool: "update_site", site: { ...site, status: "disabled" } };
       expect(resultData(await client.callTool({

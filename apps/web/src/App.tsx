@@ -55,6 +55,11 @@ const DesktopAuthorizePage = lazy(() =>
     default: module.DesktopAuthorizePage,
   }))
 )
+const DesktopSignInPage = lazy(() =>
+  import("@/features/desktop-login/desktop-login-page").then((module) => ({
+    default: module.DesktopSignInPage,
+  }))
+)
 const ForgotPasswordPage = lazy(() =>
   import("@/pages/auth-pages").then((module) => ({
     default: module.ForgotPasswordPage,
@@ -286,7 +291,10 @@ export function App() {
           <Route path="/desktop/authorize" element={<DesktopAuthorizePage />} />
           <Route path="/initialize" element={<InitializePage />} />
           <Route element={<PublicAuthRoute />}>
-            <Route path="/login" element={<LoginPage />} />
+            <Route
+              path="/login"
+              element={desktopWorkbench ? <DesktopSignInPage /> : <LoginPage />}
+            />
             <Route path="/register" element={<RegistrationPage />} />
             <Route
               path="/register/activate"

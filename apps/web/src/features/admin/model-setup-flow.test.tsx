@@ -736,6 +736,51 @@ describe("model setup", () => {
     ).toBeEnabled()
   })
 
+  it("lets an administrator explicitly enable image support for an undeclared model", async () => {
+    const legacyModel = {
+      ...newModel(),
+      id: "legacy-model",
+      display_name: "Legacy model",
+    }
+    delete legacyModel.supports_image_input
+    const savedChannel = { ...channel, models: [legacyModel] }
+    const onSave = vi.fn()
+    const consoleError = vi.spyOn(console, "error")
+    try {
+      render(
+        <QueryClientProvider client={new QueryClient()}>
+          <ModelEditor
+            channel={savedChannel}
+            initialModel={legacyModel}
+            settings={{ ...settings, providers: [savedChannel], default_model: legacyModel.id }}
+            pending={false}
+            error={null}
+            onClose={vi.fn()}
+            onSave={onSave}
+          />
+        </QueryClientProvider>
+      )
+      const user = userEvent.setup()
+      const imageSupport = screen.getByRole("switch", {
+        name: "Supports image understanding",
+      })
+      expect(imageSupport).not.toBeChecked()
+      await user.click(imageSupport)
+      expect(imageSupport).toBeChecked()
+      await user.click(screen.getByRole("button", { name: "Save model Legacy model" }))
+      expect(onSave).toHaveBeenCalledWith(expect.objectContaining({
+        providers: [expect.objectContaining({
+          models: [expect.objectContaining({ id: legacyModel.id, supports_image_input: true })],
+        })],
+      }))
+      expect(consoleError).not.toHaveBeenCalledWith(
+        expect.stringContaining("uncontrolled checked state of Switch")
+      )
+    } finally {
+      consoleError.mockRestore()
+    }
+  })
+
   it("shows empty discovery results and allows retrying a failed list request", async () => {
     let fail = true
     vi.stubGlobal(

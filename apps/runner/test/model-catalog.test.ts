@@ -150,6 +150,24 @@ describe("Codex model catalog", () => {
     expect(readInstructions).not.toHaveBeenCalled();
   });
 
+  it("retains native image metadata when setting a context window for an undeclared model", async () => {
+    const { codexHome } = await fixture();
+    const writer = createCodexModelCatalogWriter({
+      runCommand: readBundledCatalog,
+      readDefaultInstructions,
+    });
+    const input = { command: "codex", codexHome, modelContextWindow: 1_000_000 };
+    const bundledPath = await writer.ensure({ ...input, model: "gpt-6-astra" });
+    const genericPath = await writer.ensure({ ...input, model: "custom-model" });
+    if (!bundledPath || !genericPath) throw new Error("expected both model catalogs");
+
+    expect((await readCatalog(bundledPath)).models.find(({ slug }) => slug === "gpt-6-astra"))
+      .toMatchObject({ input_modalities: ["text", "image"], supports_image_detail_original: true });
+    const generic = (await readCatalog(genericPath)).models.find(({ slug }) => slug === "custom-model");
+    expect(generic).toMatchObject({ context_window: 1_000_000 });
+    expect(generic).not.toHaveProperty("input_modalities");
+  });
+
   it("loads the bundled catalog in a separate HOME without reading existing session instructions", async () => {
     const { codexHome } = await fixture();
     await writeSession(codexHome, "link-sense", "Previous task's instructions", "a");
@@ -161,6 +179,7 @@ describe("Codex model catalog", () => {
       codexHome,
       model: "workbuddy-ai/glm-5.3-flash",
       modelContextWindow: 1_000_000,
+      supportsImageInput: false,
     });
 
     if (!catalogPath) throw new Error("expected a catalog path");
@@ -335,7 +354,7 @@ describe("Codex model catalog", () => {
       readDefaultInstructions: readInstructions,
     });
     const requests = [
-      { model: "model-a", modelContextWindow: 1_000_000 },
+      { model: "model-a", modelContextWindow: 1_000_000, supportsImageInput: false },
       { model: "model-b", modelContextWindow: 500_000 },
       { model: "model-a", modelContextWindow: 250_000 },
       { model: "model-a", modelContextWindow: 1_000_000, supportsImageInput: true },
@@ -350,11 +369,18 @@ describe("Codex model catalog", () => {
       if (!catalogPath) throw new Error("expected a catalog path");
       const request = requests[index]!;
       const catalog = await readCatalog(catalogPath);
-      expect(catalog.models.find((model) => model.slug === request.model)).toMatchObject({
+      const model = catalog.models.find((model) => model.slug === request.model);
+      expect(model).toMatchObject({
         context_window: request.modelContextWindow,
         max_context_window: request.modelContextWindow,
-        input_modalities: request.supportsImageInput ? ["text", "image"] : ["text"],
       });
+      if (request.supportsImageInput === undefined) {
+        expect(model).not.toHaveProperty("input_modalities");
+      } else {
+        expect(model).toHaveProperty(
+          "input_modalities", request.supportsImageInput ? ["text", "image"] : ["text"],
+        );
+      }
     }
   });
 

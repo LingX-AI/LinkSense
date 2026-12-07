@@ -36,11 +36,8 @@ import { z } from "zod"
 import {
   clearDesktopSession,
   isDesktopHost,
-  isMacDesktopHost,
   supportsDesktopWorkbench,
 } from "@/adapters/desktop/desktop-adapter"
-import { ensureDesktopDeviceForAuthRestore } from "@/adapters/desktop/desktop-device-adapter"
-import type { MacSignOutOptions } from "@/adapters/desktop/mygo"
 
 const AUTH_RESTORE_RETRY_DELAY_MS = 2_000
 const AUTH_RESTORE_MAX_ATTEMPTS = 3
@@ -75,17 +72,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // Explicitly accepted replacement logins are recorded independently of the
   // token so a definitive clear can be distinguished from a new login.
   const lastAcceptedLoginRef = useRef<LoginSessionBoundary | null>(null)
-  // A Mac sign-out owns the session until its logout request and native
-  // ClearSession both settle. The ref is synchronous so a late clear or a
-  // login acceptance in the same turn cannot expose the login early.
-  const signOutPendingRef = useRef(false)
   // A browser sign-out clears its bearer immediately; that clear belongs to the
   // sign-out intent rather than to a second login replacement.
   const signOutClearRef = useRef(false)
   // An in-flight sign-out still owns the ending login, so a definitive clear
   // during it must invalidate admitted work for that same login.
   const signOutInFlightRef = useRef(false)
-  const resumedDesktopOwnerRef = useRef<string | null>(null)
   const statusRef = useRef(status)
 
   useEffect(() => {
@@ -128,11 +120,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         skipRefresh?: boolean
       } = {}
     ) => {
-      // A Mac sign-out owns the boundary until logout and native cleanup
-      // settle. A Settings mutation that completes during either hold must not
-      // start a /me with the outgoing bearer, or its profile could reopen the
-      // protected routes while cleanup is still running.
-      if (signOutPendingRef.current) return
       if (options.signal?.aborted) return
       const loginSessionBoundary = getLoginSessionBoundary()
       const token = getAccessToken()
@@ -218,10 +205,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const acceptSession = useCallback(
     async (session: AccessSession) => {
-      // A Mac sign-out owns the boundary until logout and native cleanup
-      // settle. A late acceptance from the ending login must not reopen the
-      // protected routes or advance past that cleanup.
-      if (signOutPendingRef.current) return
       if (supportsDesktopWorkbench()) {
         // Close the previous account's workbench before verifying the new login.
         clearAccount()
@@ -246,14 +229,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   )
 
   const signOut = useCallback(
-    async (options?: MacSignOutOptions) => {
-      // The Mac's first sign-out owns the session until its logout request and
-      // native ClearSession both settle. A concurrent invocation must not
-      // advance the boundary, send a second logout, or enter ClearSession again:
-      // its earlier completion would release the login while native cleanup is
-      // still running.
-      const closesLocally = isMacDesktopHost()
-      if (closesLocally && signOutPendingRef.current) return
+    async () => {
+      if (signOutInFlightRef.current) return
+      const closesLocally = supportsDesktopWorkbench()
       const signedOutToken = getAccessToken()
       // Offline history has no cloud session to log out. Clear the native grant
       // and stored refresh credential without waiting for an unreachable API.
@@ -281,12 +259,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         const currentToken = getAccessToken()
         return currentToken === null || currentToken === signedOutToken
       }
-      // The Mac keeps the protected view and the login control closed until the
+      // The desktop keeps the protected view and the login control closed until the
       // logout request and native ClearSession both settle. Closing happens in
       // the same turn as the intent so menu navigation that was already
       // delivered cannot admit a new task.
       if (closesLocally) {
-        signOutPendingRef.current = true
         void resetAccountState("loading")
       }
       signOutInFlightRef.current = true
@@ -302,7 +279,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             })
       } catch (error) {
         signOutInFlightRef.current = false
-        if (closesLocally) signOutPendingRef.current = false
         throw error
       }
       if (
@@ -325,7 +301,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         try {
           if (ownsCurrentSession()) {
             try {
-              await clearDesktopSession(options)
+              await clearDesktopSession()
             } finally {
               if (ownsCurrentSession() && getAccessToken() !== null) {
                 // Notifying an already-cleared token would re-enter the account
@@ -337,7 +313,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           }
         } finally {
           signOutInFlightRef.current = false
-          if (closesLocally) signOutPendingRef.current = false
         }
       }
     },
@@ -444,9 +419,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           // the boundary twice for the same clear.
           return
         }
-        // A Mac sign-out owns the closed view until its logout request and
-        // native cleanup settle; the sign-out flow resets the account itself.
-        if (signOutPendingRef.current) return
         // A definitive clear while a verified session is live ends it. A
         // "storage" clear only synchronizes an empty localStorage read, so it is
         // not a verified session ending and must not advance the boundary. An
@@ -489,43 +461,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     resetAccountState,
     restoreRevision,
   ])
-
-  // Older Mac hosts use the legacy cloud-to-Mac device channel. Wait for a
-  // verified account before reconnecting and let it retry transient failures.
-  useEffect(() => {
-    if (supportsDesktopWorkbench() || status !== "authenticated" || !user?.id) {
-      resumedDesktopOwnerRef.current = null
-      return
-    }
-    if (resumedDesktopOwnerRef.current === user.id) return
-    let retry: number | undefined
-    let cancelled = false
-    let attempts = 0
-    const ensure = () => {
-      resumedDesktopOwnerRef.current = user.id
-      void ensureDesktopDeviceForAuthRestore(user.id).catch((error: unknown) => {
-        if (cancelled || resumedDesktopOwnerRef.current !== user.id) return
-        resumedDesktopOwnerRef.current = null
-        if (
-          attempts >= 2 ||
-          (error instanceof Error &&
-            ["FORBIDDEN", "VALIDATION_ERROR", "AUTH_REQUIRED"].includes(
-              error.message
-            ))
-        )
-          return
-        attempts += 1
-        retry = window.setTimeout(() => {
-          if (!cancelled) ensure()
-        }, 10_000 * attempts)
-      })
-    }
-    ensure()
-    return () => {
-      cancelled = true
-      if (retry !== undefined) window.clearTimeout(retry)
-    }
-  }, [status, user?.id])
 
   const effectiveStatus =
     bootstrap && !bootstrap.initialized ? "anonymous" : status

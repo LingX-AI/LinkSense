@@ -38,8 +38,6 @@
     "desktop:whitebox": "node scripts/desktop.mjs whitebox",
     "desktop:whitebox:os": "node scripts/desktop-browser-os.mjs",
     "desktop:whitebox:engine": "node scripts/desktop-engine-whitebox.mjs",
-    "test:desktop:postgres": "pnpm --filter @linksense/shared build && pnpm --filter @linksense/api exec tsx test/integration/desktop-devices-postgres.ts",
-    "test:desktop:computer:postgres": "pnpm --filter @linksense/shared build && pnpm --filter @linksense/api exec tsx test/integration/desktop-computer-control-postgres.ts",
     "build": "pnpm -r --filter './apps/**' --filter './packages/**' --if-present build",
     "db:generate": "prisma generate",
     "db:migrate:deploy": "prisma migrate deploy && tsx --env-file-if-exists=.env prisma/initialize-connection-settings.ts",
@@ -64,8 +62,6 @@
     "test:codex:history-upgrade": "tsx scripts/codex-history-upgrade-smoke.mts",
     "test:codex:upgrade:postgres": "pnpm --filter @linksense/api exec tsx test/integration/async-user-input-postgres.ts",
     "test:connections:postgres": "pnpm --filter @linksense/api exec tsx test/integration/connections-postgres.ts",
-    "test:codex:model-gateway": "tsx scripts/codex-model-gateway-smoke.mts",
-    "test:codex:model-switch": "tsx scripts/codex-model-switch-smoke.mts",
     "test:codex:native-plugin-refresh": "tsx scripts/codex-native-plugin-refresh-smoke.mts",
     "test:codex:skill-discovery": "tsx scripts/codex-skill-discovery-smoke.mts",
     "typecheck": "pnpm -r --filter './apps/**' --filter './packages/**' --if-present typecheck",
@@ -77,14 +73,14 @@
     "test:embed:first-login:postgres": "pnpm --filter @linksense/api exec tsx test/integration/application-embed-first-login-postgres.ts"
   },
   "dependencies": {
-    "@prisma/adapter-pg": "7.10.1",
-    "@prisma/client": "7.10.1",
+    "@prisma/adapter-pg": "7.8.0",
+    "@prisma/client": "7.8.0",
     "pg": "8.23.1"
   },
   "devDependencies": {
     "@types/ws": "8.18.2",
     "chokidar": "5.0.0",
-    "prisma": "7.10.1",
+    "prisma": "7.8.0",
     "tsx": "^4.23.15",
     "ws": "8.23.1",
     "zod": "4.6.7"

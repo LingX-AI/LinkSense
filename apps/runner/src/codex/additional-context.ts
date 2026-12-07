@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 
 import type { CodexAdditionalContext } from "./protocol.js";
 
-// Codex 0.170 bounds each additionalContext value to 1,000 approximate tokens
+// Codex bounds each additionalContext value to 1,000 approximate tokens
 // (4 bytes per token, so at most 4,000 bytes) and middle-truncates longer
 // values before they reach the model. Keep headroom below that native budget
 // for the part metadata line and for future tokenizer changes. The real-binary

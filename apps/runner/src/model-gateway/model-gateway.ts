@@ -20,7 +20,6 @@ import WebSocket, {
 } from "ws";
 
 import type {
-  DesktopModelPurpose,
   MemoryGenerationOperation,
   MemoryExtractionRuntime,
   ReasoningEffort,
@@ -35,18 +34,14 @@ import type {
 import {
   CONTEXT_LENGTH_EXCEEDED,
   PRIVACY_MASKING_ACTIVITY_HINT_LIMIT,
-  DESKTOP_MODEL_PURPOSE_HEADER,
   createModelProviderFetch,
-  desktopModelProxyUrl,
-  desktopModelTokenSchema,
-  desktopServerOriginSchema,
   isContextLengthExceededError,
   isModelProviderEndpointMissing,
   modelProviderFallbackUrl,
   modelGatewayErrorMessages,
   modelGatewayFailureCode,
   modelTransitionCompactionFromTurnMetadata,
-  nativeProviderFailureCode,
+  nativeProviderSpendLimitCode,
   omitUnsupportedModelImages,
   type ModelTransitionCompactionAuthorization,
 } from "@linksense/shared";
@@ -55,9 +50,10 @@ import {
   buildChatCompletionRequest,
   chatCompletionStreamToResponses,
   chatCompletionToResponse,
-  completedResponseAsSse,
+  rewriteResponsesPayload,
+  translateResponsesRequest,
+  type ToolCompatibilityContext,
 } from "@linksense/shared/model-gateway";
-import { desktopModelPathProjection, type DesktopModelPaths } from "./desktop-paths.js";
 import {
   ModelRequestBodyTooLargeError,
   ModelRequestImageError,
@@ -69,11 +65,6 @@ import {
   writeResponseChunk,
   writeSseEvent,
 } from "./sse.js";
-import {
-  rewriteResponsesPayload,
-  translateResponsesRequest,
-  type ToolCompatibilityContext,
-} from "@linksense/shared/model-gateway";
 import {
   PrivacyMasker,
   PrivacyRestorer,
@@ -128,8 +119,8 @@ export type ModelGatewayLeaseInput = {
   protocolMode: ModelProviderProtocolMode;
   model: string;
   pricing: ModelTokenPricing;
-  /** Provider model settings; when absent the model is treated as text only. */
-  supportsImageInput?: boolean;
+  /** Only an explicit false disables image inputs. */
+  supportsImageInput?: boolean | undefined;
   memoryExtraction?: MemoryExtractionRuntime;
   /** Present only while the owner's privacy masking is enabled. */
   privacyMasking?: PrivacyMaskingRuntime;
@@ -240,7 +231,6 @@ type ModelGatewayRequestContext = {
   codexTurnId: string | null;
   leaseTurnCorrelation: StoredLease["turnCorrelation"] | null;
   memoryOperation: MemoryGenerationOperation | null;
-  desktopModelPurpose?: DesktopModelPurpose;
   abortSource: ModelGatewayAbortSource | null;
   /** Counts only: never a value, a word or an allowlisted entry. */
   masking?: {
@@ -266,9 +256,6 @@ type ModelGatewayOptions = {
   upstreamIdleTimeoutMs?: number;
   closeGraceMs?: number;
   fetch?: typeof fetch;
-  /** The packaged origin; in desktop mode inference can only leave via scoped HTTP. */
-  desktopProxyOrigin?: string;
-  desktopPaths?: DesktopModelPaths;
   onMemoryUsage?: (capture: RunnerMemoryUsageCapture) => Promise<void>;
   /** Counts only; reported after a request had values replaced. */
   onPrivacyMasking?: (
@@ -318,16 +305,11 @@ export class ModelGateway implements ModelGatewayRuntime {
   private readonly localDispatcher = new Agent();
   private readonly webSocketProxyAgent: ProxyAgent;
   private readonly server: Server;
-  private readonly projectDesktopPaths: ReturnType<typeof desktopModelPathProjection> | undefined;
   private listeningBaseUrl: string | null = null;
   private closing = false;
   private closePromise: Promise<void> | null = null;
 
   constructor(private readonly options: ModelGatewayOptions) {
-    if (options.desktopProxyOrigin !== undefined) {
-      desktopServerOriginSchema.parse(options.desktopProxyOrigin);
-    }
-    this.projectDesktopPaths = options.desktopPaths ? desktopModelPathProjection(options.desktopPaths) : undefined;
     this.httpProxyDispatcher = new EnvHttpProxyAgent();
     this.webSocketProxyAgent = new ProxyAgent({
       getProxyForUrl: proxyUrlForWebSocket,
@@ -562,7 +544,6 @@ export class ModelGateway implements ModelGatewayRuntime {
     context.memoryOperation = memoryOperationFromHeaders(request.headers);
 
     if (
-      this.options.desktopProxyOrigin !== undefined ||
       !modelGatewaySupportsWebSockets(lease.protocolMode) ||
       lease.privacyMasking
     ) {
@@ -1173,7 +1154,7 @@ export class ModelGateway implements ModelGatewayRuntime {
       await this.prepareRequestImages(
         source,
         preparationAbort.signal,
-        authorizedLease.supportsImageInput === true,
+        authorizedLease.supportsImageInput,
       );
     } catch (error) {
       if (!(error instanceof GatewayHttpError)) throw error;
@@ -1408,16 +1389,40 @@ export class ModelGateway implements ModelGatewayRuntime {
       if (!authorizedLease) {
         throw new GatewayHttpError(403, "model_not_authorized");
       }
-      if (this.options.desktopProxyOrigin !== undefined) {
-        context.desktopModelPurpose = authorizedLease === lease ? "primary"
-          : authorizedLease.extractionOnly ? "memory_extraction" : "transition_source";
-      }
-      this.projectDesktopPaths?.(body);
       body = extractionRequestBody(body, authorizedLease, context.memoryOperation);
       if (authorizedLease.toolPolicy === "none") {
         body.tools = [];
         body.tool_choice = "none";
         delete body.parallel_tool_calls;
+      }
+      const masker = this.privacyMaskers.get(token) ?? null;
+      if (authorizedLease.privacyMasking && !masker) {
+        throw new GatewayHttpError(503, "privacy_masking_unavailable");
+      }
+      let maskingHits: MaskRequestHit[] = [];
+      if (masker) {
+        const began = performance.now();
+        try {
+          maskingHits = maskResponsesRequest(body, masker);
+          if (maskingHits.some((hit) => hit.action === "block")) {
+            throw new GatewayHttpError(422, "privacy_masking_blocked");
+          }
+          context.masking = maskingLogFields(
+            maskingHits,
+            performance.now() - began,
+          );
+        } catch (error) {
+          if (error instanceof GatewayHttpError) throw error;
+          this.options.logger.warn(
+            {
+              ...requestLogFields(context),
+              errorClass:
+                error instanceof Error ? error.name : "unknown",
+            },
+            "privacy masking failed",
+          );
+          throw new GatewayHttpError(503, "privacy_masking_unavailable");
+        }
       }
       if (this.options.sensitiveDataRelay) {
         try {
@@ -1455,6 +1460,7 @@ export class ModelGateway implements ModelGatewayRuntime {
               pricing: routed.local.pricing,
               revision: routed.local.revision,
               protocolMode: routed.local.protocolMode,
+              supportsImageInput: routed.local.supportsImageInput,
             };
           }
         } catch (error) {
@@ -1467,36 +1473,10 @@ export class ModelGateway implements ModelGatewayRuntime {
       await this.prepareRequestImages(
         body,
         upstreamAbort.controller.signal,
-        authorizedLease.supportsImageInput === true,
+        authorizedLease.supportsImageInput,
       );
-      const masker = this.privacyMaskers.get(token) ?? null;
-      if (authorizedLease.privacyMasking && !masker) {
-        throw new GatewayHttpError(503, "privacy_masking_unavailable");
-      }
       if (masker) {
-        const began = performance.now();
-        try {
-          const hits = maskResponsesRequest(body, masker);
-          if (hits.some((hit) => hit.action === "block")) {
-            throw new GatewayHttpError(422, "privacy_masking_blocked");
-          }
-          context.masking = maskingLogFields(
-            hits,
-            performance.now() - began,
-          );
-          this.reportPrivacyMasking(hits, authorizedLease, context);
-        } catch (error) {
-          if (error instanceof GatewayHttpError) throw error;
-          this.options.logger.warn(
-            {
-              ...requestLogFields(context),
-              errorClass:
-                error instanceof Error ? error.name : "unknown",
-            },
-            "privacy masking failed",
-          );
-          throw new GatewayHttpError(503, "privacy_masking_unavailable");
-        }
+        this.reportPrivacyMasking(maskingHits, authorizedLease, context);
         if (authorizedLease.protocolMode !== "chat_completions_bridge") {
           body = withPlaceholderNote(body);
         }
@@ -1816,7 +1796,6 @@ export class ModelGateway implements ModelGatewayRuntime {
       this.options.upstreamIdleTimeoutMs ?? DEFAULT_UPSTREAM_IDLE_TIMEOUT_MS,
       abort,
     );
-    if (requestContext.desktopModelPurpose && await forwardDesktopJsonFailure(response, payload, streamRequested)) return;
     const rewritten = rewriteResponsesPayload(payload, context);
     if (!isRecord(rewritten)) {
       throw new Error("model provider returned an invalid response");
@@ -1880,11 +1859,18 @@ export class ModelGateway implements ModelGatewayRuntime {
       isEventStream(upstream.headers.get("content-type"))
     ) {
       beginSseResponse(response);
-      const stream = withIdleTimeout(
-        upstream.body,
-        this.options.upstreamIdleTimeoutMs ?? DEFAULT_UPSTREAM_IDLE_TIMEOUT_MS,
-        abort,
+      const timedResponse = new Response(
+        withIdleTimeout(
+          upstream.body,
+          this.options.upstreamIdleTimeoutMs ??
+            DEFAULT_UPSTREAM_IDLE_TIMEOUT_MS,
+          abort,
+        ),
+        { headers: upstream.headers, status: upstream.status },
       );
+      if (!timedResponse.body) {
+        throw new Error("model provider returned an empty stream");
+      }
       const restorer = masker ? new PrivacyRestorer(masker) : null;
       const writeEvents = async (events: readonly RestoredEvent[]) => {
         for (const event of events) {
@@ -1908,9 +1894,8 @@ export class ModelGateway implements ModelGatewayRuntime {
         }
       };
       for await (const event of chatCompletionStreamToResponses(
-        parseSseStream(stream),
+        parseSseStream(timedResponse.body),
         lease.model,
-        requestContext.desktopModelPurpose !== undefined,
       )) {
         const rewritten = rewriteResponsesPayload(event.data, context);
         if (!isRecord(rewritten)) continue;
@@ -1930,7 +1915,6 @@ export class ModelGateway implements ModelGatewayRuntime {
       this.options.upstreamIdleTimeoutMs ?? DEFAULT_UPSTREAM_IDLE_TIMEOUT_MS,
       abort,
     );
-    if (requestContext.desktopModelPurpose && await forwardDesktopJsonFailure(response, completion, streamRequested)) return;
     const bridged = chatCompletionToResponse(completion, lease.model);
     const rewritten = rewriteResponsesPayload(bridged, context);
     if (!isRecord(rewritten)) {
@@ -1964,12 +1948,6 @@ export class ModelGateway implements ModelGatewayRuntime {
     abort: ModelGatewayRequestAbort,
     context: ModelGatewayRequestContext,
   ): Promise<Response> {
-    const desktopPurpose = context.desktopModelPurpose;
-    if (this.options.desktopProxyOrigin !== undefined &&
-        (!desktopPurpose || !desktopModelTokenSchema.safeParse(apiKey).success ||
-          !desktopProxyDestination(this.options.desktopProxyOrigin, baseUrl, desktopPurpose))) {
-      throw new GatewayHttpError(403, "model_not_authorized");
-    }
     const streaming = body.stream === true;
     const latency = this.createUpstreamLatency(context, "http", streaming);
     context.latency = latency;
@@ -1988,7 +1966,6 @@ export class ModelGateway implements ModelGatewayRuntime {
           "content-type": "application/json",
           "x-linksense-request-id": context.requestId,
           "user-agent": "LinkSense-Model-Gateway/1.0",
-          ...(desktopPurpose === undefined ? {} : { [DESKTOP_MODEL_PURPOSE_HEADER]: desktopPurpose }),
         },
         redirect: "manual" as const,
         signal: abort.controller.signal,
@@ -2009,7 +1986,7 @@ export class ModelGateway implements ModelGatewayRuntime {
           dispatcher: context.localSensitiveDataRoute ? this.localDispatcher : this.httpProxyDispatcher,
         }) as unknown as Response;
       };
-      const transport = desktopPurpose === undefined ? createModelProviderFetch(baseUrl, fetcher) : fetcher;
+      const transport = createModelProviderFetch(baseUrl, fetcher);
       const upstream = await transport(endpointUrl(baseUrl, endpoint), requestInit);
       context.upstreamStreaming = isEventStream(upstream.headers.get("content-type"));
       latency.mark("upstream_headers");
@@ -2027,11 +2004,11 @@ export class ModelGateway implements ModelGatewayRuntime {
   private async prepareRequestImages(
     body: JsonObject,
     signal: AbortSignal,
-    supportsImageInput: boolean,
+    supportsImageInput: boolean | undefined,
   ): Promise<void> {
     // Never serialize images into text for a text-only model: upstreams count
     // base64 as ordinary tokens, which can consume the whole context window.
-    if (!supportsImageInput) {
+    if (supportsImageInput === false) {
       omitUnsupportedModelImages(body);
       return;
     }
@@ -2096,6 +2073,12 @@ export class ModelGateway implements ModelGatewayRuntime {
       payload,
       upstream.status,
     );
+    // Codex expects scoped spend-limit codes on HTTP 429 responses.
+    const spendLimitCode =
+      statusCode === 429 ? nativeProviderSpendLimitCode(payload) : undefined;
+    const failureCode = contextLengthExceeded
+      ? CONTEXT_LENGTH_EXCEEDED
+      : spendLimitCode ?? modelGatewayFailureCode(statusCode);
     this.options.logger.warn(
       {
         ...requestLogFields(context),
@@ -2103,15 +2086,13 @@ export class ModelGateway implements ModelGatewayRuntime {
         protocolMode: lease.protocolMode,
         upstreamStatus: upstream.status,
         model: lease.model,
-        failureCode: contextLengthExceeded
-          ? CONTEXT_LENGTH_EXCEEDED
-          : modelGatewayFailureCode(statusCode),
+        failureCode,
         upstreamRequestId:
           upstream.headers.get("x-request-id") ??
           upstream.headers.get("request-id"),
         upstreamErrorCode: contextLengthExceeded
           ? CONTEXT_LENGTH_EXCEEDED
-          : undefined,
+          : spendLimitCode,
       },
       "model provider request failed",
     );
@@ -2142,12 +2123,7 @@ export class ModelGateway implements ModelGatewayRuntime {
       }
       return true;
     }
-    const nativeCode = context.desktopModelPurpose && nativeProviderFailureCode(payload);
-    if (statusCode === 429 && (nativeCode === "usage_limit_reached" || nativeCode === "usage_not_included")) {
-      writeJson(response, statusCode, { error: { type: nativeCode, code: nativeCode } });
-      return true;
-    }
-    throw new GatewayHttpError(statusCode, nativeCode || modelGatewayFailureCode(statusCode));
+    throw new GatewayHttpError(statusCode, failureCode);
   }
 
   private async inspectMemoryStream(
@@ -2414,15 +2390,6 @@ function maskingLogFields(
 
 function endpointUrl(baseUrl: string, endpoint: string): URL {
   return new URL(`${baseUrl.replace(/\/+$/u, "")}/${endpoint}`);
-}
-
-function desktopProxyDestination(origin: string, baseUrl: string, purpose: DesktopModelPurpose): boolean {
-  try {
-    const turnId = new URL(baseUrl).pathname.split("/").at(-2);
-    return turnId !== undefined && desktopModelProxyUrl(origin, turnId, purpose) === baseUrl;
-  } catch {
-    return false;
-  }
 }
 
 function endpointWebSocketUrl(baseUrl: string, endpoint: string): URL {
@@ -2708,33 +2675,51 @@ function isEventStream(contentType: string | null): boolean {
   return contentType?.toLowerCase().startsWith("text/event-stream") ?? false;
 }
 
-async function forwardDesktopJsonFailure(
-  response: ServerResponse,
-  payload: JsonObject,
-  stream: boolean,
-): Promise<boolean> {
-  if (!isRecord(payload.error) && payload.type !== "response.failed") return false;
-  const code = nativeProviderFailureCode(payload) ?? "model_provider_error";
-  if (stream) {
-    beginSseResponse(response);
-    await writeSseEvent(response, "response.failed", {
-      type: "response.failed", sequence_number: 0, response: { status: "failed", error: { code } },
-    });
-    response.end();
-  } else {
-    writeJson(response, 502, { error: { code, message: publicErrorMessage(code) } });
-  }
-  return true;
-}
-
 async function writeCompletedResponseAsSse(
   response: ServerResponse,
   result: JsonObject,
 ): Promise<void> {
   beginSseResponse(response);
-  for (const { event, data } of completedResponseAsSse(result)) {
-    await writeSseEvent(response, event, data);
+  let sequence = 0;
+  const incomplete = result.status === "incomplete";
+  const output = !incomplete && Array.isArray(result.output) ? result.output : [];
+  const inProgress = {
+    ...result,
+    status: "in_progress",
+    ...(incomplete ? { incomplete_details: null } : {}),
+    output: [],
+    output_text: "",
+  };
+  await writeSseEvent(response, "response.created", {
+    type: "response.created",
+    sequence_number: sequence++,
+    response: inProgress,
+  });
+  await writeSseEvent(response, "response.in_progress", {
+    type: "response.in_progress",
+    sequence_number: sequence++,
+    response: inProgress,
+  });
+  for (const [outputIndex, item] of output.entries()) {
+    await writeSseEvent(response, "response.output_item.added", {
+      type: "response.output_item.added",
+      output_index: outputIndex,
+      sequence_number: sequence++,
+      item: isRecord(item) ? { ...item, status: "in_progress" } : item,
+    });
+    await writeSseEvent(response, "response.output_item.done", {
+      type: "response.output_item.done",
+      output_index: outputIndex,
+      sequence_number: sequence++,
+      item,
+    });
   }
+  const terminalEvent = incomplete ? "response.incomplete" : "response.completed";
+  await writeSseEvent(response, terminalEvent, {
+    type: terminalEvent,
+    sequence_number: sequence,
+    response: result,
+  });
   response.end();
 }
 
@@ -2800,6 +2785,7 @@ function extractionLease(
     protocolMode: extraction.protocolMode,
     apiKey: extraction.apiKey,
     pricing: extraction.pricing,
+    supportsImageInput: extraction.supportsImageInput,
     extractionOnly: true,
     extractionReasoningEffort: extraction.reasoningEffort,
   };
@@ -2873,7 +2859,11 @@ function leaseForTransitionSource(
   lease: StoredLease,
   source: Readonly<ModelGatewayTransitionSource>,
 ): StoredLease {
-  return Object.freeze({ ...lease, ...source });
+  return Object.freeze({
+    ...lease,
+    ...source,
+    supportsImageInput: source.supportsImageInput,
+  });
 }
 
 function modelTransitionCompactionFromHttpRequest(

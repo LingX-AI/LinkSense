@@ -15,11 +15,6 @@ import {
   browserUseStatusSchema,
 } from "@linksense/shared"
 import { apiRequest, downloadApiFile } from "@/api/client"
-import {
-  getDesktopPlatform,
-  getPublicAppOrigin,
-  openDesktopExternal,
-} from "@/adapters/desktop/desktop-adapter"
 import { SettingsCard } from "@/components/settings/settings-card"
 import { SettingsSectionHeader } from "@/components/settings/settings-section-header"
 import { StatusBanner } from "@/components/feedback/status-banner"
@@ -28,7 +23,6 @@ import { Button } from "@/components/ui/button"
 import { browserExtensionRequest } from "./bridge"
 import { browserUseBrowser } from "./browser-support"
 import { Badge } from "@/components/ui/badge"
-import { browserExtensionSettingsPath } from "./settings-path"
 
 const instructionActionClassName =
   "inline-flex h-auto gap-1 p-0 align-baseline font-semibold whitespace-normal underline select-text"
@@ -49,29 +43,20 @@ function InstructionAction({
 export function BrowserExtensionSettings({ userId }: { userId?: string }) {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
-  const desktopMac = getDesktopPlatform() === "darwin"
-  const browser = desktopMac ? null : browserUseBrowser()
+  const browser = browserUseBrowser()
   const supportedBrowser = browser !== null
   const extensionAddress =
     browser === "edge" ? "edge://extensions" : "chrome://extensions"
   const [detected, setDetected] = useState<boolean | null>(null)
   const [pending, setPending] = useState(false)
   const queryKey = ["browser-use", userId] as const
-  const { data, fetchStatus, isError, refetch } = useQuery({
+  const { data, isError } = useQuery({
     queryKey,
     queryFn: ({ signal }) =>
       apiRequest("/browser-use", { schema: browserUseStatusSchema, signal }),
-    enabled: Boolean(userId) && (desktopMac || supportedBrowser),
-    ...(desktopMac && { refetchOnWindowFocus: "always" }),
+    enabled: Boolean(userId) && supportedBrowser,
     refetchInterval: 5000,
   })
-  useEffect(() => {
-    if (!desktopMac || !userId) return
-    // Switching apps can refocus the WebView without changing its visibility.
-    const refresh = () => void refetch({ cancelRefetch: false })
-    window.addEventListener("focus", refresh)
-    return () => window.removeEventListener("focus", refresh)
-  }, [desktopMac, userId, refetch])
   useEffect(() => {
     if (!supportedBrowser) return
     let active = true
@@ -82,16 +67,7 @@ export function BrowserExtensionSettings({ userId }: { userId?: string }) {
       active = false
     }
   }, [supportedBrowser])
-  const setup = useMutation({
-    networkMode: "always",
-    mutationFn: () =>
-      openDesktopExternal(
-        new URL(browserExtensionSettingsPath, getPublicAppOrigin()).href
-      ),
-  })
   const action = useMutation({
-    // A revoke is for this signed-in account now, not the next session online.
-    ...(desktopMac && { networkMode: "always" }),
     mutationFn: async (
       operation: "connect" | "disconnect" | "download" | "extensions"
     ) => {
@@ -110,15 +86,10 @@ export function BrowserExtensionSettings({ userId }: { userId?: string }) {
             })
           )
       } else if (operation === "disconnect") {
-        const disconnected = await apiRequest("/browser-use", {
+        await apiRequest("/browser-use", {
           method: "DELETE",
           schema: browserUseStatusSchema,
         })
-        if (desktopMac) {
-          await queryClient.cancelQueries({ queryKey, exact: true })
-          queryClient.setQueryData(queryKey, disconnected)
-          notify.success(t("browserUse.desktopRevoked"))
-        }
       } else if (operation === "connect") {
         const pairing = await apiRequest("/browser-use/pairing", {
           method: "POST",
@@ -154,13 +125,9 @@ export function BrowserExtensionSettings({ userId }: { userId?: string }) {
   }
   const connectionLabel = !data?.connected
     ? t("browserUse.disconnected")
-    : data.browser || !desktopMac
-      ? t("browserUse.connected", {
-          browser: data.browser === "edge" ? "Edge" : "Chrome",
-        })
-      : t("browserUse.desktopConnected")
-  const desktopStatusUnavailable =
-    desktopMac && (isError || fetchStatus === "paused")
+    : t("browserUse.connected", {
+        browser: data.browser === "edge" ? "Edge" : "Chrome",
+      })
   return (
     <SettingsCard
       id="browser-extension"
@@ -173,9 +140,7 @@ export function BrowserExtensionSettings({ userId }: { userId?: string }) {
         <SettingsSectionHeader
           id="browser-extension-heading"
           title={t("browserUse.title")}
-          description={t(
-            desktopMac ? "browserUse.setupOptional" : "browserUse.description"
-          )}
+          description={t("browserUse.description")}
         />
       }
     >
@@ -183,7 +148,7 @@ export function BrowserExtensionSettings({ userId }: { userId?: string }) {
         <Badge variant="secondary" className="w-fit whitespace-normal">
           {t("browserUse.supportedBrowsers")}
         </Badge>
-        {!supportedBrowser && !desktopMac && (
+        {!supportedBrowser && (
           <StatusBanner title={t("browserUse.unsupportedTitle")}>
             <p>{t("browserUse.unsupportedDescription")}</p>
             <div className="mt-3 flex flex-wrap gap-2">
@@ -230,27 +195,11 @@ export function BrowserExtensionSettings({ userId }: { userId?: string }) {
             </div>
           </StatusBanner>
         )}
-        {(supportedBrowser || (desktopMac && userId)) && (
+        {supportedBrowser && (
           <p className="text-sm font-medium">
             <span role="status" aria-atomic="true">
-              {desktopStatusUnavailable
-                ? t("browserUse.desktopStatusFailed")
-                : desktopMac && !data
-                  ? ""
-                  : connectionLabel}
+              {connectionLabel}
             </span>
-            {desktopMac &&
-              !data &&
-              !desktopStatusUnavailable &&
-              t("common.loading")}
-          </p>
-        )}
-        {desktopMac && (
-          <p
-            id="browser-extension-desktop-help"
-            className="text-sm text-muted-foreground"
-          >
-            {t("browserUse.desktopSetupDescription")}
           </p>
         )}
         <p className="text-sm text-muted-foreground">
@@ -312,53 +261,31 @@ export function BrowserExtensionSettings({ userId }: { userId?: string }) {
         {pending && !data?.connected && (
           <StatusBanner>{t("browserUse.pending")}</StatusBanner>
         )}
-        {(action.isError || setup.isError || (!desktopMac && isError)) && (
+        {(action.isError || isError) && (
           <StatusBanner variant="error">{t("browserUse.failed")}</StatusBanner>
         )}
         <div className="flex flex-wrap gap-2">
-          {desktopMac ? (
-            <Button
-              className="h-auto min-h-9 max-w-full whitespace-normal"
-              aria-describedby="browser-extension-desktop-help"
-              disabled={setup.isPending}
-              focusableWhenDisabled
-              onClick={() => setup.mutate()}
-            >
-              <ExternalLinkIcon aria-hidden="true" />
-              {t("browserUse.desktopSetup")}
-            </Button>
-          ) : (
-            <>
-              <Button
-                variant="outline"
-                disabled={action.isPending || !supportedBrowser}
-                onClick={() => action.mutate("download")}
-              >
-                <DownloadIcon aria-hidden="true" />
-                {t("browserUse.download")}
-              </Button>
-              <Button
-                disabled={!supportedBrowser || !detected || action.isPending}
-                onClick={() => action.mutate("connect")}
-              >
-                {t("browserUse.connect")}
-              </Button>
-            </>
-          )}
-          {(desktopMac ? Boolean(userId) : data?.connected) && (
+          <Button
+            variant="outline"
+            disabled={action.isPending || !supportedBrowser}
+            onClick={() => action.mutate("download")}
+          >
+            <DownloadIcon aria-hidden="true" />
+            {t("browserUse.download")}
+          </Button>
+          <Button
+            disabled={!supportedBrowser || !detected || action.isPending}
+            onClick={() => action.mutate("connect")}
+          >
+            {t("browserUse.connect")}
+          </Button>
+          {data?.connected && (
             <Button
               variant="outline"
-              disabled={
-                action.isPending || (desktopMac && fetchStatus === "paused")
-              }
-              focusableWhenDisabled={desktopMac}
+              disabled={action.isPending}
               onClick={() => action.mutate("disconnect")}
             >
-              {t(
-                desktopMac
-                  ? "browserUse.desktopRevoke"
-                  : "browserUse.disconnect"
-              )}
+              {t("browserUse.disconnect")}
             </Button>
           )}
         </div>

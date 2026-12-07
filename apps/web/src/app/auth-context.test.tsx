@@ -24,7 +24,6 @@ import { useAuth } from "@/app/auth-state"
 import { BootstrapContext } from "@/app/bootstrap-state"
 import { setAppLanguage } from "@/i18n"
 import { clearDesktopSession } from "@/adapters/desktop/desktop-adapter"
-import { ensureDesktopDeviceForAuthRestore } from "@/adapters/desktop/desktop-device-adapter"
 
 const sessionState = vi.hoisted(() => ({
   token: null as string | null,
@@ -83,10 +82,6 @@ vi.mock("@/adapters/desktop/desktop-adapter", () => ({
   isDesktopHost: () => hostState.workbench,
   isMacDesktopHost: () => hostState.mac,
   supportsDesktopWorkbench: () => hostState.workbench,
-}))
-
-vi.mock("@/adapters/desktop/desktop-device-adapter", () => ({
-  ensureDesktopDeviceForAuthRestore: vi.fn().mockResolvedValue(null),
 }))
 
 const user: User = {
@@ -249,9 +244,6 @@ describe("AuthProvider session restoration", () => {
     vi.mocked(setAccessToken).mockClear()
     vi.mocked(setAppLanguage).mockClear()
     vi.mocked(clearDesktopSession).mockReset().mockResolvedValue(undefined)
-    vi.mocked(ensureDesktopDeviceForAuthRestore)
-      .mockReset()
-      .mockResolvedValue(null)
   })
 
   afterEach(() => {
@@ -272,21 +264,7 @@ describe("AuthProvider session restoration", () => {
     expect(setAccessToken).not.toHaveBeenCalledWith(null)
   })
 
-  it("resumes the paired Mac after the Web session is verified", async () => {
-    sessionState.token = "persisted-access-token"
-    vi.mocked(apiRequest).mockResolvedValue(user)
-
-    renderAuthProvider()
-
-    await expectAuthStatus("authenticated")
-    await waitFor(() =>
-      expect(ensureDesktopDeviceForAuthRestore).toHaveBeenCalledExactlyOnceWith(
-        user.id
-      )
-    )
-  })
-
-  it("does not register a private workbench after restoring its signed-in account", async () => {
+  it("restores the private workbench without a cloud-device enrollment step", async () => {
     hostState.mac = true
     hostState.workbench = true
     sessionState.token = "persisted-access-token"
@@ -294,7 +272,8 @@ describe("AuthProvider session restoration", () => {
 
     renderAuthProvider()
     await expectAuthStatus("authenticated")
-    expect(ensureDesktopDeviceForAuthRestore).not.toHaveBeenCalled()
+    expect(screen.getByTestId("auth-user")).toHaveTextContent(user.email)
+    expect(refreshSession).not.toHaveBeenCalled()
   })
 
   it("closes the private workbench while verifying a replacement login", async () => {
@@ -648,7 +627,9 @@ describe("AuthProvider session restoration", () => {
     const replacement = accessTokenFor(anotherUser)
     act(() => setAccessToken(replacement))
     await waitFor(() =>
-      expect(screen.getByTestId("auth-user")).toHaveTextContent(anotherUser.email)
+      expect(screen.getByTestId("auth-user")).toHaveTextContent(
+        anotherUser.email
+      )
     )
     await act(async () => logout.resolve(null))
 
@@ -690,9 +671,14 @@ describe("AuthProvider session restoration", () => {
     vi.mocked(isRetryableApiError).mockReturnValue(true)
     vi.mocked(refreshSession).mockImplementationOnce(async () => {
       setAccessToken(token)
-      return { access_token: token, access_token_expires_at: "2099-01-01T00:00:00.000Z" }
+      return {
+        access_token: token,
+        access_token_expires_at: "2099-01-01T00:00:00.000Z",
+      }
     })
-    vi.mocked(apiRequest).mockRejectedValue(new Error("temporary profile outage"))
+    vi.mocked(apiRequest).mockRejectedValue(
+      new Error("temporary profile outage")
+    )
     renderAuthProvider()
 
     await act(async () => {
@@ -702,7 +688,9 @@ describe("AuthProvider session restoration", () => {
     expect(apiRequest).toHaveBeenCalledTimes(3)
     expect(refreshSession).toHaveBeenCalledOnce()
     expect(screen.getByTestId("auth-status")).toHaveTextContent("error")
-    expect(screen.getByTestId("auth-offline-eligible")).toHaveTextContent("true")
+    expect(screen.getByTestId("auth-offline-eligible")).toHaveTextContent(
+      "true"
+    )
     expect(sessionState.token).toBe(token)
   })
 
@@ -857,7 +845,9 @@ describe("AuthProvider session restoration", () => {
       expect(previousQuerySignal?.aborted).toBe(true)
       expect(queryClient.getQueryData(["conversations"])).toBeUndefined()
       expect(queryClient.getMutationCache().getAll()).toHaveLength(0)
-      expect(queryClient.getQueryData(["system", "bootstrap"])).toEqual(bootstrap)
+      expect(queryClient.getQueryData(["system", "bootstrap"])).toEqual(
+        bootstrap
+      )
 
       await act(async () => nextProfile.resolve(nextUser))
       await expectAuthStatus("authenticated")
@@ -870,7 +860,9 @@ describe("AuthProvider session restoration", () => {
       expect(screen.getByTestId("auth-user")).toHaveTextContent(nextUser.email)
       expect(screen.getByTestId("auth-role")).toHaveTextContent(nextUser.role)
       expect(setAppLanguage).toHaveBeenCalledExactlyOnceWith(nextUser.language)
-      expect(queryClient.getQueryData(["me", "personalization"])).toBeUndefined()
+      expect(
+        queryClient.getQueryData(["me", "personalization"])
+      ).toBeUndefined()
     }
   )
 
@@ -883,7 +875,9 @@ describe("AuthProvider session restoration", () => {
     renderAuthProvider(queryClient)
     await act(async () => {})
     expect(screen.getByTestId("auth-status")).toHaveTextContent("authenticated")
-    vi.mocked(apiRequest).mockRejectedValue(new Error("retryable service error"))
+    vi.mocked(apiRequest).mockRejectedValue(
+      new Error("retryable service error")
+    )
     vi.mocked(isRetryableApiError).mockReturnValue(true)
     const rotatedToken = accessTokenFor(user, "rotated")
 
@@ -897,7 +891,9 @@ describe("AuthProvider session restoration", () => {
     expect(apiRequest).toHaveBeenCalledTimes(4)
     expect(screen.getByTestId("auth-status")).toHaveTextContent("authenticated")
     expect(screen.getByTestId("auth-user")).toHaveTextContent(user.email)
-    expect(queryClient.getQueryData(["conversations"])).toEqual(["current task"])
+    expect(queryClient.getQueryData(["conversations"])).toEqual([
+      "current task",
+    ])
     expect(sessionState.token).toBe(rotatedToken)
   })
 

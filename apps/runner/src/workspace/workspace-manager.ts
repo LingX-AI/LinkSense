@@ -46,6 +46,7 @@ import {
 
 import {
   chmodWithFallbackIdentity,
+  resolveChildPath,
   writeSharedRegularFileAtomically,
   type DirectoryCleanupIdentity,
 } from "./filesystem.js"
@@ -256,6 +257,10 @@ export class WorkspaceManager {
     const owner = this.ownerPathsFor(ownerId)
     const workspace = path.join(owner.home, this.conversationWorkspaces.get(conversationId) ?? "workspace")
     const control = path.join(owner.control, "workspaces", conversationId)
+    const relative = path.relative(owner.control, control)
+    if (relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
+      throw new WorkspaceBoundaryError("task runtime escapes its owner root")
+    }
     return {
       home: owner.home,
       ownerControl: owner.control,
@@ -268,13 +273,15 @@ export class WorkspaceManager {
 
   ownerPathsFor(ownerId: string): OwnerPaths {
     this.assertOwnerId(ownerId)
-    const home =
-      this.options.fixedHomeRoot ??
-      path.join(this.userDataRoot, ownerId, "home")
-    const control =
-      this.options.fixedControlRoot ??
-      path.join(this.userDataRoot, ownerId, "control")
-    return { home, control }
+    const { fixedHomeRoot, fixedControlRoot } = this.options
+    if (fixedHomeRoot && fixedControlRoot) {
+      return { home: fixedHomeRoot, control: fixedControlRoot }
+    }
+    const ownerRoot = resolveChildPath(this.userDataRoot, ownerId)
+    return {
+      home: path.join(ownerRoot, "home"),
+      control: path.join(ownerRoot, "control"),
+    }
   }
 
   async ensureOwner(ownerId: string): Promise<EnsuredOwnerPaths> {

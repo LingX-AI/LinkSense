@@ -1868,7 +1868,7 @@ function EvidenceCitationLink({
   return (
     <Link
       to={getKnowledgeCitationPreviewPath(citation)}
-      aria-labelledby={`${id}-document ${id}-source`}
+      aria-labelledby={`${id}-document ${id}-source ${id}-location`}
       aria-describedby={`${id}-location`}
       className="group/source flex min-h-11 min-w-0 items-center gap-2 rounded-lg border border-border bg-muted/30 px-2.5 py-2 no-underline! hover:bg-muted/60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
     >
@@ -2734,14 +2734,14 @@ const Message = memo(function Message({
     >
       {copyState === "copied" ? (
         <CheckIcon
-          className="size-[var(--app-ui-font-size)]"
-          strokeWidth={2}
+          className="size-3"
+          strokeWidth={1.5}
           aria-hidden="true"
         />
       ) : (
         <CopyIcon
-          className="size-[var(--app-ui-font-size)]"
-          strokeWidth={2}
+          className="size-3"
+          strokeWidth={1.5}
           aria-hidden="true"
         />
       )}
@@ -2760,14 +2760,14 @@ const Message = memo(function Message({
       >
         {forkState === "forking" ? (
           <LoaderCircleIcon
-            className="size-[var(--app-ui-font-size)] animate-spin"
-            strokeWidth={2}
+            className="size-3 animate-spin"
+            strokeWidth={1.5}
             aria-hidden="true"
           />
         ) : (
           <GitForkIcon
-            className="size-[var(--app-ui-font-size)]"
-            strokeWidth={2}
+            className="size-3"
+            strokeWidth={1.5}
             aria-hidden="true"
           />
         )}
@@ -2819,14 +2819,14 @@ const Message = memo(function Message({
             >
               {messageReferenceAction.mode === "ask" ? (
                 <MessagesSquareIcon
-                  className="size-[var(--app-ui-font-size)]"
-                  strokeWidth={2}
+                  className="size-3"
+                  strokeWidth={1.5}
                   aria-hidden="true"
                 />
               ) : (
                 <CornerUpLeftIcon
-                  className="size-[var(--app-ui-font-size)]"
-                  strokeWidth={2}
+                  className="size-3"
+                  strokeWidth={1.5}
                   aria-hidden="true"
                 />
               )}
@@ -3225,8 +3225,8 @@ const Message = memo(function Message({
                       onClick={startEditing}
                     >
                       <PencilIcon
-                        className="size-[var(--app-ui-font-size)]"
-                        strokeWidth={2}
+                        className="size-3"
+                        strokeWidth={1.5}
                         aria-hidden="true"
                       />
                     </Button>
@@ -3688,7 +3688,6 @@ function isVisibleActiveNativeProcessingActivity(
 function TurnSummary({
   turn,
   conversationId,
-  localNativeTurn,
   running,
   startingTask,
   runningTurnAccessory,
@@ -3737,7 +3736,6 @@ function TurnSummary({
 }: {
   turn: ConversationTurn
   conversationId: string
-  localNativeTurn: boolean
   running: boolean
   startingTask: boolean
   runningTurnAccessory?: ReactNode
@@ -3786,12 +3784,7 @@ function TurnSummary({
 }) {
   const { t, i18n } = useTranslation()
   const productName = useProductName()
-  const revokedDeviceMessage =
-    turn.error_code === "DESKTOP_DEVICE_REVOKED"
-      ? t("errors.desktopDeviceRevoked")
-      : undefined
   const rawRunning = turn.status === "running"
-  const localTerminalTurn = localNativeTurn && !rawRunning
   const interruptRequestedAt = turn.interrupt_requested_at ?? null
   const [nowMs, setNowMs] = useState(() => Date.now())
   const [observedProcessingStart, setObservedProcessingStart] = useState<{
@@ -3849,9 +3842,8 @@ function TurnSummary({
   const nativeSubAgentCoordinationSettled =
     nativeSubAgentCoordinationActivities.length > 0 &&
     nativeSubAgentCoordinationActivities.every((activity) => !activity.running)
-  const nativeReconnectState = localTerminalTurn
-    ? null
-    : nativeReconnectStateOverride?.phase === "failed"
+  const nativeReconnectState =
+    nativeReconnectStateOverride?.phase === "failed"
       ? nativeReconnectStateOverride
       : running
         ? (nativeReconnectStateOverride ?? null)
@@ -3860,15 +3852,11 @@ function TurnSummary({
     nativeReconnectState?.phase === "reconnecting" ? nativeReconnectState : null
   const nativeReconnectFailed = nativeReconnectState?.phase === "failed"
   const visuallyRunning = running && !nativeReconnectFailed
-  // A local Stop receipt is not terminal; an exhausted stream stays unknown.
-  const localStreamUnconfirmed = localNativeTurn && nativeReconnectFailed
-  const interruptPending =
-    Boolean(running && interruptRequestedAt) && !localStreamUnconfirmed
-  const interruptedForDisplay = localNativeTurn
-    ? turn.status === "interrupted"
-    : nativeReconnectFailed ||
-      (Boolean(interruptRequestedAt) && !running) ||
-      turn.status === "interrupted"
+  const interruptPending = Boolean(running && interruptRequestedAt)
+  const interruptedForDisplay =
+    nativeReconnectFailed ||
+    (Boolean(interruptRequestedAt) && !running) ||
+    turn.status === "interrupted"
   const contextCompactionRunning =
     visuallyRunning &&
     !interruptedForDisplay &&
@@ -4058,17 +4046,13 @@ function TurnSummary({
   const showActivityPanel =
     (hasActivityDetails || showThinkingActivity) && !compactionOwnsSummary
 
-  const endedAt = localStreamUnconfirmed
-    ? null
-    : nativeReconnectFailed
-      ? new Date(nativeReconnectState.stoppedAtMs ?? nowMs).toISOString()
-      : running
-        ? null
-        : interruptedForDisplay
-          ? (turn.interrupted_at ??
-              turn.completed_at ??
-              (localNativeTurn ? null : interruptRequestedAt))
-          : turn.completed_at
+  const endedAt = nativeReconnectFailed
+    ? new Date(nativeReconnectState.stoppedAtMs ?? nowMs).toISOString()
+    : running
+      ? null
+      : interruptedForDisplay
+        ? (turn.interrupted_at ?? turn.completed_at ?? interruptRequestedAt)
+        : turn.completed_at
   const turnStartedAtMs = turn.started_at
     ? Date.parse(turn.started_at)
     : Number.NaN
@@ -4146,20 +4130,17 @@ function TurnSummary({
     return () => window.clearInterval(timer)
   }, [goalForDuration, processingStartedAtMs, visuallyRunning])
 
-  const duration = localStreamUnconfirmed
-    ? null
-    : goalForDuration && hasProcessedContent
+  const duration =
+    goalForDuration && hasProcessedContent
       ? formatGoalDuration(
           projectGoalElapsedSeconds(goalForDuration, goalNowMs)
         )
       : Number.isFinite(processingStartedAtMs)
-        ? localTerminalTurn && !endedAt
-          ? null
-          : formatCompactDuration(
-              new Date(processingStartedAtMs).toISOString(),
-              endedAt,
-              nowMs
-            )
+        ? formatCompactDuration(
+            new Date(processingStartedAtMs).toISOString(),
+            endedAt,
+            nowMs
+          )
         : null
   const initialThinking =
     visuallyRunning &&
@@ -4233,7 +4214,7 @@ function TurnSummary({
       simpleStatus = t("conversation.streamDisconnectedBeforeCompletion")
     else if (reconnectingState)
       simpleStatus = t("conversation.activities.reconnecting")
-    else if (hasBlockingRequest && !localTerminalTurn)
+    else if (hasBlockingRequest)
       simpleStatus = t("conversation.userInput.title")
     else if (failed) simpleStatus = t("statuses.failed")
     else if (interruptedForDisplay) simpleStatus = t("statuses.interrupted")
@@ -4251,12 +4232,11 @@ function TurnSummary({
             <p className="text-sm text-destructive">
               {completedWithoutOutput
                 ? t("errors.turnCompletedWithoutOutput")
-                : (revokedDeviceMessage ??
-                  getPublicRuntimeMessage(
+                : getPublicRuntimeMessage(
                     turn.error_message ?? terminalErrorActivity?.label,
                     t("errors.codexTurnFailed"),
                     (key) => t(key)
-                  ))}
+                  )}
             </p>
           )}
         </div>
@@ -4376,12 +4356,11 @@ function TurnSummary({
             <div className="activity-panel-inner">
               {turn.status === "failed" && (
                 <p className="text-[var(--destructive)]">
-                  {revokedDeviceMessage ??
-                    getPublicRuntimeMessage(
-                      turn.error_message,
-                      t("errors.codexTurnFailed"),
-                      (key) => t(key)
-                    )}
+                  {getPublicRuntimeMessage(
+                    turn.error_message,
+                    t("errors.codexTurnFailed"),
+                    (key) => t(key)
+                  )}
                 </p>
               )}
               {completedWithoutOutput && !terminalErrorActivity && (
@@ -4862,7 +4841,6 @@ export function ConversationThread({
     Boolean(message.turn_id && planImplementationTurnIds.has(message.turn_id))
   const showWelcome =
     showNewTaskWelcome && !suppressEmptyState && messages.length === 0
-  const localNativeTurn = conversation.execution_target === "local"
   const turns = [...(conversation.turns ?? [])]
   if (
     conversation.running_turn &&
@@ -5001,8 +4979,10 @@ export function ConversationThread({
     string,
     Map<string, ConversationWebSite>
   >()
+  const unanchoredSiteDeliveries = new Map<string, ConversationWebSite>()
   const deliveredSiteFileIds = new Set<string>()
   for (const site of siteDeliveries ?? []) {
+    if (site.turn_id === null) continue
     const sites = siteDeliveriesByTurn.get(site.turn_id) ?? new Map()
     sites.set(site.id, site)
     siteDeliveriesByTurn.set(site.turn_id, sites)
@@ -5357,8 +5337,7 @@ export function ConversationThread({
       (request) =>
         request.turn_id === turn.id &&
         (request.kind === "form" ||
-          request.kind === "async_questions" ||
-          request.kind === "desktop_approval") &&
+          request.kind === "async_questions") &&
         request.status !== "pending" &&
         request.status !== "answering"
     )
@@ -5493,7 +5472,6 @@ export function ConversationThread({
         activityPresentation={activityPresentation}
         turn={turn}
         conversationId={conversation.id}
-        localNativeTurn={localNativeTurn}
         running={turnRunning}
         activityOpen={activityOpen}
         activityCollapseAvailable={activityCollapseAvailable}
@@ -5859,6 +5837,30 @@ export function ConversationThread({
         ),
       ]
     : loadedRows
+  const fallbackSiteArtifacts = new Map<string, ConversationFile>()
+  if (siteDeliveries?.length) {
+    // Reserve indexed placeholders for their own site cards while history loads.
+    const rowTurnIds = new Set(messageRows.map((row) => row.turnId))
+    const sitesWithRows = new Set<string>()
+    for (const site of siteDeliveries) {
+      if (site.turn_id !== null && rowTurnIds.has(site.turn_id)) {
+        sitesWithRows.add(site.id)
+      }
+    }
+    for (const site of siteDeliveries) {
+      if (sitesWithRows.has(site.id)) continue
+      unanchoredSiteDeliveries.set(site.id, site)
+      // Null-anchored files stay in the existing artifact list.
+      if (site.turn_id === null) continue
+      const fileId = site.source_file_id.toLowerCase()
+      const file = conversationFilesById.get(fileId)
+      if (file) fallbackSiteArtifacts.set(fileId, file)
+    }
+  }
+  const unanchoredArtifacts = visibleArtifacts(conversation.artifacts)?.filter(
+    (file) => !file.turn_id || !turnById.has(file.turn_id)
+  )
+  const showEmptyState = !suppressEmptyState && unanchoredSiteDeliveries.size === 0
 
   return (
     <div
@@ -5905,9 +5907,9 @@ export function ConversationThread({
               onSelect={onStarterQuestionSelect}
             />
           ) : (
-            (!suppressEmptyState || emptyNotice) && (
+            (showEmptyState || emptyNotice) && (
               <div className="conversation-empty-stack">
-                {!suppressEmptyState && (
+                {showEmptyState && (
                   <EmptyState title={t("conversation.listEmpty")} />
                 )}
                 {emptyNotice && (
@@ -5940,10 +5942,18 @@ export function ConversationThread({
             </div>
           )}
 
+          {[...unanchoredSiteDeliveries.values()].map((site) => (
+            <ConversationSiteCard key={site.id} site={site} />
+          ))}
           <ArtifactFiles
-            files={visibleArtifacts(conversation.artifacts)?.filter(
-              (file) => !file.turn_id || !turnById.has(file.turn_id)
-            )}
+            files={
+              fallbackSiteArtifacts.size
+                ? [
+                    ...(unanchoredArtifacts ?? []),
+                    ...fallbackSiteArtifacts.values(),
+                  ]
+                : unanchoredArtifacts
+            }
             loadPreview={loadArtifactPreview}
             onPreviewOfficeDocument={openOfficeDocument}
             onDownload={onDownload}

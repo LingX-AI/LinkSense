@@ -55,7 +55,7 @@ For a manual installation, choose [Core](https://linksense.org/doc/deploy/core/)
 | Operate, repair, or upgrade a deployment | [Operations](https://linksense.org/doc/deploy/operations/) |
 | Run tasks and use shared resources | [User guide](https://linksense.org/doc/user-guide/overview/) |
 | Manage members, models, permissions, and usage | [Administrator guide](https://linksense.org/doc/admin-guide/overview/) |
-| Build applications or connect external systems | [Developer guide](https://linksense.org/doc/developer-guide/interactive-application/) |
+| Build applications or connect external systems | [Interactive application guide](https://linksense.org/doc/developer-guide/interactive-application/) |
 | Work from source or understand the runtime | [Source development](https://linksense.org/doc/deploy/development/) · [Architecture](https://linksense.org/doc/deploy/architecture/) |
 
 For private deployment or business system integration, email [hello@linksense.org](mailto:hello@linksense.org) with your environment, expected usage, and the systems you want to connect.

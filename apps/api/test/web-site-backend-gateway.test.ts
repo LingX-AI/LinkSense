@@ -1,11 +1,13 @@
 import Fastify from "fastify";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { registerWebSiteBackendGateway } from "../src/modules/web-site-backends/gateway.js";
 import { sendAppError } from "../src/lib/http.js";
 import { hashPassword } from "../src/lib/password.js";
+import type { SiteUnlockLimits } from "../src/modules/web-sites/admission.js";
 import { sha256 } from "../src/modules/web-sites/resources.js";
 import { appHostLabel } from "../src/modules/web-site-backends/service.js";
 import { backendFixture, backendId } from "./web-site-backends.fixture.js";
+import { siteId } from "./web-sites.fixture.js";
 
 const open: ReturnType<typeof Fastify>[] = [];
 afterEach(async () => { await Promise.all(open.splice(0).map(app => app.close())); });
@@ -13,13 +15,17 @@ function setup(appsBaseUrl?: string) {
   const fixture = backendFixture(appsBaseUrl);
   const app = Fastify();
   open.push(app);
+  const unlockLimits = {
+    incrementIp: vi.fn<SiteUnlockLimits["incrementIp"]>().mockResolvedValue({ current: 1, ttl: 60_000 }),
+    takeSite: vi.fn<SiteUnlockLimits["takeSite"]>().mockResolvedValue(true),
+  };
   registerWebSiteBackendGateway(app, fixture.service, fixture.sites, {
-    accessSecret: fixture.config.jwtSecret, takeUnlockAttempt: async () => true,
+    accessSecret: fixture.config.jwtSecret, unlockLimits,
   });
   app.setErrorHandler((error, request, reply) => sendAppError(reply, request, error));
   app.get("/api/v1/platform", () => ({ private_platform: true }));
   const host = new URL(fixture.service.origin(fixture.row)).host;
-  return { ...fixture, app, host };
+  return { ...fixture, app, host, unlockLimits };
 }
 
 describe("public application gateway", () => {
@@ -96,6 +102,60 @@ describe("public application gateway", () => {
     expect((await app.inject({ url: backend, headers: { host, cookie } })).statusCode).toBe(401);
   });
 
+  it("rejects legacy unlocks before password verification when admission fails", async () => {
+    const { app, host, site, unlockLimits, fetcher } = setup();
+    site.row.site.passcodeHash = "not-a-verifiable-hash";
+    const request = {
+      method: "POST", url: "/_linksense/unlock", payload: "passcode=sunrise",
+      headers: { host, "content-type": "application/x-www-form-urlencoded" },
+    } as const;
+    unlockLimits.takeSite.mockResolvedValueOnce(false);
+    const limited = await app.inject(request);
+    expect(limited.statusCode).toBe(429);
+    expect(limited.headers["set-cookie"]).toBeUndefined();
+    expect(unlockLimits.incrementIp).toHaveBeenCalledExactlyOnceWith("127.0.0.1");
+    expect(unlockLimits.takeSite).toHaveBeenCalledExactlyOnceWith(siteId);
+    unlockLimits.takeSite.mockRejectedValueOnce(new Error("redis unavailable"));
+    const unavailable = await app.inject(request);
+    expect(unavailable.statusCode).toBe(503);
+    expect(unavailable.headers["set-cookie"]).toBeUndefined();
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it.each(["/_linksense/unlock", "/api/v1/public-app-gateway/_linksense/unlock"])("rejects a limited IP at %s before parsing the form or loading the backend", async url => {
+    const { app, host, store, unlockLimits, fetcher } = setup();
+    unlockLimits.incrementIp.mockResolvedValueOnce({ current: 6, ttl: 30_000 });
+    const response = await app.inject({
+      method: "POST", url, payload: "passcode=sunrise",
+      headers: { host, "content-type": "application/octet-stream", "accept-language": "en-US" },
+    });
+    expect(response.statusCode).toBe(429);
+    expect(response.json()).toMatchObject({ error_code: "APPLICATION_EXTERNAL_RATE_LIMITED" });
+    expect(store.byHostLabel).not.toHaveBeenCalled();
+    expect(store.publicBinding).not.toHaveBeenCalled();
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it.each(["/_linksense/unlock", "/api/v1/public-app-gateway/_linksense/unlock"])("keeps %s restricted to the configured application host", async url => {
+    const { app, host, site, unlockLimits, store } = setup();
+    site.row.site.passcodeHash = await hashPassword("sunrise");
+    const request = (requestedHost: string) => app.inject({
+      method: "POST", url, payload: "passcode=sunrise",
+      headers: { host: requestedHost, "content-type": "application/x-www-form-urlencoded" },
+    });
+    expect((await request("linksense.example.test")).statusCode).toBe(404);
+    expect(store.byHostLabel).not.toHaveBeenCalled();
+    expect(unlockLimits.incrementIp).not.toHaveBeenCalled();
+    expect(unlockLimits.takeSite).not.toHaveBeenCalled();
+    expect((await request("unpublished.apps.example.net")).statusCode).toBe(404);
+    expect(unlockLimits.takeSite).not.toHaveBeenCalled();
+    const unlocked = await request(host);
+    expect(unlocked.statusCode).toBe(303);
+    expect(unlocked.headers.location).toBe("/");
+    expect(String(unlocked.headers["set-cookie"])).toContain("SameSite=Lax");
+    expect(unlockLimits.takeSite).toHaveBeenCalledExactlyOnceWith(siteId);
+  });
+
   it("keeps an early short host usable when its backend still has a null label", async () => {
     const fixture = setup();
     fixture.row.hostLabel = null;
@@ -161,6 +221,31 @@ describe("public application gateway", () => {
     const response = await app.inject({ url: "/appwrite/v1/account", headers: { host, cookie: "a_session_ls-test-project=visitor" } });
     expect(new Headers(fetcher.mock.calls[0]?.[1]?.headers).get("cookie")).toBe("a_session_ls-test-project=visitor");
     expect(response.headers["set-cookie"]).toEqual(["a_session_ls-test-project=visitor; Path=/; HttpOnly; SameSite=Lax"]);
+  });
+
+  it("keeps fallback session headers behind the HttpOnly cookie boundary", async () => {
+    const { app, host, fetcher } = setup();
+    fetcher.mockResolvedValueOnce(Response.json({}, {
+      headers: {
+        "set-cookie": "a_session_ls-test-project=visitor; Path=/",
+        "x-fallback-cookies": JSON.stringify({ "a_session_ls-test-project": "visitor" }),
+      },
+    }));
+
+    const response = await app.inject({
+      url: "/appwrite/v1/account",
+      headers: {
+        host,
+        "x-fallback-cookies": JSON.stringify({
+          "a_session_ls-test-project": "browser-session",
+        }),
+      },
+    });
+
+    expect(response.statusCode).toBe(200);
+    expect(new Headers(fetcher.mock.calls[0]?.[1]?.headers).has("x-fallback-cookies")).toBe(false);
+    expect(response.headers["x-fallback-cookies"]).toBeUndefined();
+    expect(String(response.headers["set-cookie"])).toContain("HttpOnly");
   });
 
   it("preserves the entry directory and serves directory indexes with working relative assets", async () => {

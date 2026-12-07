@@ -68,7 +68,7 @@ export const webSiteSourceSchema = z.object({
 export const webSiteSourcesSchema = z.array(webSiteSourceSchema);
 export const conversationWebSiteSchema = webSiteSchema.pick({
   id: true, name: true, slug: true, status: true, source_file_id: true, backend_id: true,
-}).extend({ turn_id: z.uuid(), url: z.url({ protocol: /^https?$/u }) });
+}).extend({ turn_id: z.uuid().nullable(), url: z.url({ protocol: /^https?$/u }) });
 export const conversationWebSitesSchema = z.array(conversationWebSiteSchema);
 export type ConversationWebSite = z.infer<typeof conversationWebSiteSchema>;
 

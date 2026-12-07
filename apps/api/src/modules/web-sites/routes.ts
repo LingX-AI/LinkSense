@@ -1,7 +1,8 @@
 import { timingSafeEqual } from "node:crypto";
+import rateLimit from "@fastify/rate-limit";
 import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
-import { runtimeServiceSessionHeader, webSiteCreateSchema, webSiteLegacyToolRequestSchema, webSitePublishSchema, webSiteSlugSchema, webSiteStatusSchema, webSiteUpdateSchema } from "@linksense/shared";
+import { isAllowedLegacyWebSiteToolRequest, runtimeServiceSessionHeader, webSiteCreateSchema, webSiteLegacyToolRequestSchema, webSitePublishSchema, webSiteSlugSchema, webSiteStatusSchema, webSiteUpdateSchema } from "@linksense/shared";
 import type { AuthenticatedRequest } from "../../plugins/authentication.js";
 import { attachmentContentDisposition } from "../../lib/content-disposition.js";
 import { ok } from "../../lib/http.js";
@@ -10,7 +11,8 @@ import { resolveLocale } from "../../lib/locale.js";
 import { webSiteCursorSchema, withUrl, type WebSiteService } from "./service.js";
 import { resourceContentType } from "./resources.js";
 import { escapeHtml, siteNotFoundPage, siteNotFoundPolicy } from "./public-page.js";
-import { hasReleaseAccess, hasSiteAccess, protectedReleasePath, releaseAccessPath, safeAccessNext, sendPasscodePage, siteIdUnlockPath, siteUnlockBodyLimit, unlockSite, type SiteUnlockLimiter } from "./access.js";
+import { hasReleaseAccess, hasSiteAccess, protectedReleasePath, releaseAccessPath, safeAccessNext, sendPasscodePage, siteIdUnlockPath, siteUnlockBodyLimit, unlockSite } from "./access.js";
+import { publicSiteRateLimitOptions, siteUnlockIpLimit, type SiteUnlockLimits } from "./admission.js";
 
 const idParams = z.object({ id: z.uuid() });
 export const webSiteRoutes: FastifyPluginAsync<{ service: WebSiteService; publicBaseUrl: string }> = async (app, { service, publicBaseUrl }) => {
@@ -62,6 +64,7 @@ export const internalWebSiteRoutes: FastifyPluginAsync<{ service: WebSiteService
   app.post("/", async request => {
     const owner = z.uuid().parse(request.headers["x-linksense-owner-id"]);
     const body = z.strictObject({ conversationId: z.uuid(), turnId: z.uuid(), request: webSiteLegacyToolRequestSchema }).parse(request.body);
+    if (!isAllowedLegacyWebSiteToolRequest(body.request)) throw new AppError("FORBIDDEN");
     return service.toolForOwner(owner, body.conversationId, body.turnId, body.request, publicBaseUrl);
   });
 };
@@ -86,8 +89,8 @@ export function publishedResourcePolicy(publicBaseUrl: string, requestOrigin?: s
 }
 
 export const publicWebSiteRoutes: FastifyPluginAsync<{
-  service: WebSiteService; publicBaseUrl: string; accessSecret: string; takeUnlockAttempt: SiteUnlockLimiter; analyticsBaseUrl?: string;
-}> = async (app, { service, publicBaseUrl, accessSecret, takeUnlockAttempt, analyticsBaseUrl }) => {
+  service: WebSiteService; publicBaseUrl: string; accessSecret: string; unlockLimits: SiteUnlockLimits; analyticsBaseUrl?: string;
+}> = async (app, { service, publicBaseUrl, accessSecret, unlockLimits, analyticsBaseUrl }) => {
   const analyticsOrigin = analyticsBaseUrl ? new URL(analyticsBaseUrl).origin : undefined;
   const accessOptions = { secret: accessSecret, secure: new URL(publicBaseUrl).protocol === "https:" };
   // The passcode form posts urlencoded, which no other route parses.
@@ -134,15 +137,17 @@ export const publicWebSiteRoutes: FastifyPluginAsync<{
     const resource = releaseAccessPath(accessSecret, page.access, page.releaseId) + page.entryPath;
     return reply.type("text/html; charset=utf-8").header("content-security-policy", "default-src 'none'; style-src 'unsafe-inline'; frame-src 'self'; base-uri 'none'; form-action 'none'").send(entry(page.title, resource + search));
   });
-  app.post("/:slug/unlock", async (request, reply) => {
+  await app.register(rateLimit, publicSiteRateLimitOptions(unlockLimits.incrementIp, siteUnlockIpLimit));
+  const unlockRouteOptions = { config: { rateLimit: { max: siteUnlockIpLimit } } };
+  app.post("/:slug/unlock", unlockRouteOptions, async (request, reply) => {
     const { slug } = z.object({ slug: webSiteSlugSchema }).parse(request.params);
     const access = await service.publicAccess({ slug });
-    return unlockSite(request, reply, z.string().parse(request.body), access, accessOptions, takeUnlockAttempt, `/web/${slug}/unlock`, `/web/${access.slug}`);
+    return unlockSite(request, reply, z.string().parse(request.body), access, accessOptions, unlockLimits.takeSite, `/web/${slug}/unlock`, `/web/${access.slug}`);
   });
-  app.post("/_unlock/:id", async (request, reply) => {
+  app.post("/_unlock/:id", unlockRouteOptions, async (request, reply) => {
     const { id } = idParams.parse(request.params);
     const access = await service.publicAccess({ id });
-    return unlockSite(request, reply, z.string().parse(request.body), access, accessOptions, takeUnlockAttempt, siteIdUnlockPath(id), `/web/${access.slug}`);
+    return unlockSite(request, reply, z.string().parse(request.body), access, accessOptions, unlockLimits.takeSite, siteIdUnlockPath(id), `/web/${access.slug}`);
   });
   const sendResource = (request: FastifyRequest, reply: FastifyReply, resource: Awaited<ReturnType<WebSiteService["resource"]>>) => reply
     .type(resourceContentType(resource.mimeType)).header("access-control-allow-origin", "*")

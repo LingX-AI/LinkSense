@@ -18,7 +18,6 @@ import {
   hasBrowserNotificationDelivery,
   isLinkSenseActivelyUsed,
   readBrowserNotificationPreference,
-  recordMacNotificationDenial,
 } from "@/features/browser-notifications/browser-notification-preference"
 import { useBrowserNotificationPreference } from "@/features/browser-notifications/use-browser-notification-preference"
 import { DesktopUpdateControl } from "@/features/desktop-update/desktop-update-control"
@@ -301,7 +300,6 @@ function AvailableDesktopUpdateToast() {
         claimBrowserNotificationDelivery(candidateUserId, notificationId)
         current.outcome = "shown"
       } else if (result === "denied") {
-        recordMacNotificationDenial(candidateUserId)
         current.outcome = "failed"
         systemFailedVersion.current = {
           version: candidateVersion,

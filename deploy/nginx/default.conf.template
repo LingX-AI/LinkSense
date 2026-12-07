@@ -28,6 +28,11 @@ map $uri $linksense_expires {
 
 log_format linksense_safe '$request_method $uri $server_protocol';
 
+map $uri $linksense_api_forwarded_for {
+  default $proxy_add_x_forwarded_for;
+  ~^/api/v1/public-app-gateway/ $remote_addr;
+}
+
 server {
   listen 80;
   listen [::]:80;
@@ -96,7 +101,7 @@ server {
     proxy_http_version 1.1;
     proxy_set_header Host $http_host;
     proxy_set_header X-Real-IP $remote_addr;
-    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-For $remote_addr;
     proxy_set_header X-Forwarded-Proto $scheme;
     proxy_set_header Connection "";
     proxy_request_buffering off;
@@ -116,9 +121,9 @@ server {
     add_header Cache-Control "no-store" always;
     proxy_pass http://api:4000;
     proxy_http_version 1.1;
-    proxy_set_header Host $host;
+    proxy_set_header Host $http_host;
     proxy_set_header X-Real-IP $remote_addr;
-    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-For $remote_addr;
     proxy_set_header X-Forwarded-Host $http_host;
     proxy_set_header X-Forwarded-Proto $scheme;
     proxy_set_header Connection "";
@@ -128,6 +133,9 @@ server {
     proxy_read_timeout 1h;
     proxy_send_timeout 1h;
   }
+
+
+
 
   location = /api/v1/local-browser/socket {
     proxy_pass http://api:4000;
@@ -139,19 +147,7 @@ server {
     proxy_buffering off;
     proxy_read_timeout 1h;
   }
-
   location = /api/v1/browser-use/socket {
-    proxy_pass http://api:4000;
-    proxy_http_version 1.1;
-    proxy_set_header Host $http_host;
-    proxy_set_header X-Forwarded-Proto $scheme;
-    proxy_set_header Upgrade $http_upgrade;
-    proxy_set_header Connection "upgrade";
-    proxy_buffering off;
-    proxy_read_timeout 1h;
-  }
-
-  location = /api/v1/desktop/devices/socket {
     proxy_pass http://api:4000;
     proxy_http_version 1.1;
     proxy_set_header Host $http_host;
@@ -165,9 +161,9 @@ server {
   location /api/ {
     proxy_pass http://api:4000;
     proxy_http_version 1.1;
-    proxy_set_header Host $host;
+    proxy_set_header Host $http_host;
     proxy_set_header X-Real-IP $remote_addr;
-    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-For $linksense_api_forwarded_for;
     proxy_set_header X-Forwarded-Host $http_host;
     proxy_set_header X-Forwarded-Proto $scheme;
     proxy_set_header Connection "";
@@ -184,11 +180,9 @@ server {
     # Interactive packages are trusted web applications and the API removes the
     # portal CSP. A location-level header stops the server policy from being
     # inherited, so only framing is restricted; API content and cache headers
-    # pass through unchanged. Desktop annotations frame this runtime from the
-    # exact mygo://localhost origin, alongside the existing same-origin and
-    # Teams ancestors. The ^~ modifier also keeps proxied *.mjs assets out of
-    # the local ES module regex location below.
-    add_header Content-Security-Policy "frame-ancestors 'self' https://teams.microsoft.com https://*.teams.microsoft.com mygo://localhost" always;
+    # pass through unchanged. The ^~ modifier also keeps proxied *.mjs assets
+    # out of the local ES module regex location below.
+    add_header Content-Security-Policy "frame-ancestors 'self' https://teams.microsoft.com https://*.teams.microsoft.com" always;
     proxy_pass http://api:4000;
     proxy_http_version 1.1;
     proxy_set_header Host $host;

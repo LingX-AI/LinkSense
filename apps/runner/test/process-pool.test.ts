@@ -14,8 +14,6 @@ import { dirname, join } from "node:path";
 import { PassThrough } from "node:stream";
 
 import {
-  desktopApprovalTimeoutMs,
-  privacyMaskingRuntimeSchema,
   runnerEventBatchSchema,
 } from "@linksense/shared";
 import pino, { type Logger } from "pino";
@@ -39,7 +37,6 @@ import {
   SubAgentDetailNotFoundError,
   UserInputRequestUnavailableError,
   selectAuthoritativeSubAgentTurn,
-  type ComputerActRelayScope,
   type InteractiveFormRequestInput,
   type StartTurnInput,
 } from "../src/process-pool.js";
@@ -92,117 +89,6 @@ afterEach(async () => {
 });
 
 describe("AppServerProcessPool", () => {
-  it("seals an attachment start when the device loses authority during native preparation", async () => {
-    const root = await mkdtemp(join(tmpdir(), "linksense-desktop-attachment-gate-"));
-    roots.push(root);
-    const controlled = createControlledAppServer();
-    const { pool, eventSink } = createStartOperationPool(root, controlled.factory, undefined, {
-      desktopWorkspace: true, managedBrowserEnabled: false,
-    });
-    const input = startOperationInput();
-    input.context.attachments = [{ filename: "notes.txt", homeRelativePath: "workspace/attachments/notes.txt" }];
-    eventSink.confirmDesktopAttachments.mockImplementation(async () => {
-      expect(controlled.methods).toContain("thread/start");
-      expect(controlled.methods).not.toContain("turn/start");
-      throw new Error("device run revoked");
-    });
-    try {
-      await pool.beginStartOperation(input);
-      await vi.waitFor(() => expect(eventSink.reportStartSettled).toHaveBeenCalledOnce());
-      expect(eventSink.confirmDesktopAttachments).toHaveBeenCalledWith({
-        conversationId: input.conversationId, projectionTurnId: input.projectionTurnId,
-        runtimeGeneration: input.expectedRuntimeGeneration,
-      });
-      expect(controlled.methods).not.toContain("turn/start");
-      const operation = await pool.getStartOperation(input.conversationId, input.projectionTurnId);
-      expect(operation).toMatchObject({ status: "failed", errorCode: "RUNNER_TURN_START_SEALED" });
-      expect(operation?.correlation).toBeUndefined();
-    } finally {
-      await pool.closeAll();
-    }
-  });
-
-  it("does not submit attachments when admission expires while persisting native correlation", async () => {
-    const root = await mkdtemp(join(tmpdir(), "linksense-desktop-attachment-expiry-"));
-    roots.push(root);
-    const controlled = createControlledAppServer();
-    const { pool, eventSink } = createStartOperationPool(root, controlled.factory, undefined, {
-      desktopWorkspace: true, managedBrowserEnabled: false,
-    });
-    const input = startOperationInput();
-    input.context.attachments = [{ filename: "notes.txt", homeRelativePath: "workspace/attachments/notes.txt" }];
-    const deadline = Date.now() + 60_000;
-    eventSink.confirmDesktopAttachments.mockResolvedValue(deadline);
-    const persistCorrelation = StartOperationStore.prototype.updateCorrelation;
-    vi.spyOn(StartOperationStore.prototype, "updateCorrelation").mockImplementation(async function (
-      this: StartOperationStore, ...args: Parameters<typeof persistCorrelation>
-    ) {
-      const state = await persistCorrelation.apply(this, args);
-      vi.spyOn(Date, "now").mockReturnValue(deadline);
-      return state;
-    });
-    try {
-      await pool.beginStartOperation(input);
-      await vi.waitFor(() => expect(eventSink.reportStartSettled).toHaveBeenCalledOnce());
-      expect(controlled.methods).not.toContain("turn/start");
-      expect(await pool.getStartOperation(input.conversationId, input.projectionTurnId)).toMatchObject({
-        status: "failed", errorCode: "RUNNER_TURN_START_SEALED",
-        correlation: { codexThreadId: expect.any(String) },
-      });
-    } finally {
-      await pool.closeAll();
-    }
-  });
-
-  it("keeps desktop thread and turn admission inside the native task workspace sandbox", async () => {
-    const root = await mkdtemp(join(tmpdir(), "linksense-desktop-native-policy-"));
-    roots.push(root);
-    const controlled = createControlledAppServer();
-    const workspaceManager = createWorkspaceManager(root);
-    const { pool } = createStartOperationPool(root, controlled.factory, workspaceManager, {
-      desktopWorkspace: true, managedBrowserEnabled: false,
-    });
-    const input = startOperationInput();
-    const workspace = workspaceManager.pathsFor(input.conversationId).workspace;
-    try {
-      await pool.startTurn(input);
-      expect(controlled.requests.find(request => request.method === "thread/start")?.params)
-        .toMatchObject({ approvalPolicy: "untrusted", permissions: "linksense-workspace" });
-      expect(controlled.requests.find(request => request.method === "turn/start")?.params)
-        .toMatchObject({
-          approvalPolicy: "untrusted", permissions: "linksense-workspace", runtimeWorkspaceRoots: [workspace],
-        });
-      expect(controlled.args).toContain("permissions.linksense-workspace.network.enabled=false");
-      expect(controlled.args).not.toContain(
-        'mcp_servers.linksense_core.tools.computer_act.approval_mode="prompt"',
-      );
-    } finally {
-      await pool.closeAll();
-    }
-  });
-  it("rejects desktop screenshots before dispatch when the model bridge only supports text tool results", async () => {
-    const root = await mkdtemp(join(tmpdir(), "linksense-desktop-browser-model-"));
-    roots.push(root);
-    const controlled = createControlledAppServer();
-    const { pool, eventSink } = createStartOperationPool(root, controlled.factory, undefined, {
-      desktopWorkspace: true, desktopBrowserEnabled: true, managedBrowserEnabled: false,
-    });
-    const input = startOperationInput();
-    input.modelProvider = { ...input.modelProvider, protocolMode: "chat_completions_bridge" };
-    try {
-      await pool.startTurn(input);
-      const token = controlled.environment?.LINKSENSE_CURRENT_USER_TOKEN;
-      if (!token) throw new Error("Missing fixture token");
-      const signal = new AbortController().signal;
-      await expect(pool.browserUse(input.conversationId, token, { action: "screenshot", tab_id: 1 }, signal))
-        .resolves.toMatchObject({ ok: false, code: "BROWSER_USE_SCREENSHOT_MODEL_UNSUPPORTED" });
-      expect(eventSink.browserUse).not.toHaveBeenCalled();
-      await pool.browserUse(input.conversationId, token, { action: "snapshot", tab_id: 1 }, signal);
-      expect(eventSink.browserUse).toHaveBeenCalledOnce();
-    } finally {
-      await pool.closeAll();
-    }
-  });
   it("passes the dedicated extraction route without changing the task or consolidation model", async () => {
     const root = await mkdtemp(join(tmpdir(), "linksense-memory-model-"));
     roots.push(root);
@@ -1600,65 +1486,6 @@ trust_level = "trusted"
     await pool.closeAll();
   });
 
-  it("keeps desktop website registration behind the negotiated website operation", async () => {
-    const root = await mkdtemp(join(tmpdir(), "linksense-desktop-site-gate-"));
-    roots.push(root);
-    const controlled = createControlledAppServer();
-    const { pool, eventSink } = createStartOperationPool(root, controlled.factory, undefined, {
-      desktopWorkspace: true, desktopArtifactsEnabled: true, managedBrowserEnabled: false,
-    });
-    const input = startOperationInput();
-    try {
-      await pool.startTurn(input);
-      const token = controlled.environment?.LINKSENSE_FILE_SERVICE_TOKEN;
-      if (!token) throw new Error("test app-server did not receive a file token");
-      expect(controlled.environment?.LINKSENSE_FILE_SERVICE_ENDPOINT).not.toContain("website=1");
-      await expect(pool.registerArtifact(input.conversationId, token, {
-        workspaceRelativePath: "artifacts/site/index.html",
-        displayName: "index.html",
-        webRootRelativePath: "artifacts/site",
-      })).rejects.toMatchObject({
-        code: "ARTIFACT_REGISTRATION_INVALID", retryable: false, statusCode: 400,
-      });
-      expect(eventSink.registerArtifact).not.toHaveBeenCalled();
-    } finally {
-      await pool.closeAll();
-    }
-  });
-
-  it("forwards desktop website registration when artifact.website was negotiated", async () => {
-    const root = await mkdtemp(join(tmpdir(), "linksense-desktop-site-forward-"));
-    roots.push(root);
-    const controlled = createControlledAppServer();
-    const { pool, eventSink } = createStartOperationPool(root, controlled.factory, undefined, {
-      desktopWorkspace: true, desktopArtifactsEnabled: true, desktopArtifactsWebsiteEnabled: true,
-      managedBrowserEnabled: false,
-    });
-    const input = startOperationInput();
-    try {
-      await pool.startTurn(input);
-      const token = controlled.environment?.LINKSENSE_FILE_SERVICE_TOKEN;
-      if (!token) throw new Error("test app-server did not receive a file token");
-      expect(controlled.environment?.LINKSENSE_FILE_SERVICE_ENDPOINT).toContain("desktop=1&website=1");
-      await expect(pool.registerArtifact(input.conversationId, token, {
-        workspaceRelativePath: "artifacts/site/index.html",
-        displayName: "index.html",
-        mimeType: "text/html",
-        webRootRelativePath: "artifacts/site",
-      })).resolves.toEqual({});
-      expect(eventSink.registerArtifact).toHaveBeenCalledWith({
-        conversationId: input.conversationId,
-        turnId: input.projectionTurnId,
-        workspaceRelativePath: "artifacts/site/index.html",
-        displayName: "index.html",
-        mimeType: "text/html",
-        webRootRelativePath: "artifacts/site",
-      });
-    } finally {
-      await pool.closeAll();
-    }
-  });
-
   it("rejects artifact registration while the active native turn is in Plan mode", async () => {
     const root = await mkdtemp(join(tmpdir(), "linksense-plan-artifact-"));
     roots.push(root);
@@ -1944,11 +1771,16 @@ trust_level = "trusted"
     await plan.pool.closeAll();
   });
 
-  it.each((["publish_site", "delete_site"] as const).flatMap(tool =>
-    (["approve", "reject", "cancel", "disconnect", "turn ended"] as const).map(decision => ({ tool, decision })),
-  ))(
-    "commits $tool only after a valid response ($decision)",
-    async ({ tool, decision }) => {
+  it.each([
+    ...(["publish_site", "delete_site"] as const).flatMap(operation =>
+      (["approve", "reject", "cancel", "disconnect", "turn ended"] as const).map(decision => ({ operation, decision })),
+    ),
+    ...(["bind backend", "restore site", "remove passcode"] as const).flatMap(operation =>
+      (["approve", "reject"] as const).map(decision => ({ operation, decision })),
+    ),
+  ])(
+    "commits $operation only after a valid response and a successful write ($decision)",
+    async ({ operation, decision }) => {
       const root = await mkdtemp(join(tmpdir(), "linksense-site-approval-"));
       roots.push(root);
       const controlled = createControlledAppServer();
@@ -1956,35 +1788,45 @@ trust_level = "trusted"
       const input = startOperationInput();
       const controller = new AbortController();
       const fileId = "10000000-0000-4000-8000-000000000001";
+      const siteId = "10000000-0000-4000-8000-000000000002";
+      const backendId = "10000000-0000-4000-8000-000000000003";
+      const updatedAt = "2026-11-26T08:00:00.000Z";
       const site = { file_id: fileId, name: "Password guide", description: "Example", slug: "guide" };
-      const deleting = tool === "delete_site";
-      const request = deleting ? { tool, site_id: fileId } as const : { tool, site } as const;
-      const confirmation = deleting ? {
-        tool,
-        site_id: fileId,
-        expected: { name: site.name, slug: site.slug, status: "published", release_id: fileId },
-      } as const : { tool, site: { ...site, conversation_id: input.conversationId } } as const;
+      const target = { name: site.name, slug: site.slug, status: "published", release_id: fileId } as const;
+      const changes = {
+        "bind backend": { file_id: fileId, backend_id: backendId },
+        "restore site": { status: "published" },
+        "remove passcode": { passcode: null },
+      } as const;
+      const tool = operation === "publish_site" || operation === "delete_site" ? operation : "update_site";
+      const request = operation === "publish_site" ? { tool: operation, site } as const
+        : operation === "delete_site" ? { tool: operation, site_id: siteId } as const
+        : { tool: "update_site", site_id: siteId, changes: changes[operation] } as const;
+      const confirmation = request.tool === "publish_site" ? { ...request, site: { ...site, conversation_id: input.conversationId } }
+        : request.tool === "delete_site" ? { ...request, expected: target }
+        : operation === "bind backend" ? { tool, site_id: siteId, ...changes[operation], expected: target }
+        : { ...request, expected: { ...target, ...(operation === "restore site" ? { status: "disabled" } : {}), updated_at: updatedAt } };
       const approval = {
         confirmation,
-        message: deleting ? "Permanently delete Password guide at /web/guide?" : "Publish Password guide at /web/guide?",
-        decisionLabel: deleting ? "Delete this site?" : "Publication decision",
-        approveLabel: deleting ? "Confirm deletion" : "Publish site",
+        message: `Confirm ${operation} on Password guide at /web/guide?`,
+        decisionLabel: "Site decision",
+        approveLabel: "Confirm",
         rejectLabel: "Cancel",
       };
-      const committed = deleting ? { tool, site_id: fileId } : {
-        tool, outcome: "published",
+      const committed = tool === "delete_site" ? { tool, site_id: siteId } : {
+        tool, ...(tool === "publish_site" ? { outcome: "published" } : {}),
         site: {
-          id: fileId, name: site.name, description: site.description, slug: site.slug,
+          id: siteId, name: site.name, description: site.description, slug: site.slug,
           url: "https://example.test/web/guide", status: "published",
           conversation_id: input.conversationId, source_task_title: "Guide",
           source_file_id: fileId, release_id: fileId, file_count: 1, size_bytes: 200,
           analytics_enabled: false, passcode_protected: false,
-          published_at: "2026-11-26T08:00:00.000Z",
-          created_at: "2026-11-26T08:00:00.000Z",
-          updated_at: "2026-11-26T08:00:00.000Z",
+          published_at: updatedAt, created_at: updatedAt, updated_at: updatedAt,
+          ...(operation === "bind backend" ? { backend_id: backendId } : {}),
         },
       };
-      eventSink.manageWebSite.mockResolvedValueOnce(approval).mockResolvedValueOnce(committed);
+      const finishWrite = deferred<typeof committed>();
+      eventSink.manageWebSite.mockResolvedValueOnce(approval).mockReturnValueOnce(finishWrite.promise);
       try {
         await pool.startTurn(input);
         const token = controlled.environment?.LINKSENSE_WEB_SITE_TOKEN;
@@ -1993,6 +1835,8 @@ trust_level = "trusted"
         await expect(pool.manageWebSite(input.conversationId, "wrong-token", request, controller.signal)).rejects.toMatchObject({ code: "FORBIDDEN" });
         const scope = { conversationId: input.conversationId, turnId: input.projectionTurnId, signal: controller.signal };
         const result = pool.manageWebSite(input.conversationId, token, request, controller.signal);
+        const onResult = vi.fn();
+        void result.then(onResult, onResult);
         await waitForFast(() => expect(eventSink.publish).toHaveBeenCalledWith(input.conversationId, expect.objectContaining({
           method: "linksense/form/request",
           params: expect.objectContaining({
@@ -2002,7 +1846,9 @@ trust_level = "trusted"
           }),
         })));
         expect(eventSink.manageWebSite).toHaveBeenCalledExactlyOnceWith({
-          ...scope, request, ...(deleting ? { requiresDeleteApproval: true } : {}),
+          ...scope, request,
+          ...(tool === "delete_site" ? { requiresDeleteApproval: true } : {}),
+          ...(operation === "bind backend" ? { requiresBackendBinding: true } : {}),
         });
         const event = eventSink.publish.mock.calls.find(([, entry]) => entry.method === "linksense/form/request")?.[1];
         if (!event || event.method !== "linksense/form/request") throw new Error("expected site approval");
@@ -2032,14 +1878,19 @@ trust_level = "trusted"
           });
         }
         if (decision === "approve") {
+          await waitForFast(() => {
+            expect(eventSink.manageWebSite).toHaveBeenCalledTimes(2);
+            expect(eventSink.manageWebSite).toHaveBeenLastCalledWith({ ...scope, confirmation });
+          });
+          expect(onResult).not.toHaveBeenCalled();
+          finishWrite.resolve(committed);
           await expect(result).resolves.toEqual(committed);
-          expect(eventSink.manageWebSite).toHaveBeenCalledTimes(2);
-          expect(eventSink.manageWebSite).toHaveBeenLastCalledWith({ ...scope, confirmation });
         } else {
           await expect(result).resolves.toEqual({ tool, outcome: "cancelled" });
           expect(eventSink.manageWebSite).toHaveBeenCalledTimes(1);
         }
       } finally {
+        finishWrite.resolve(committed);
         await pool.closeAll();
       }
     },
@@ -2059,6 +1910,60 @@ trust_level = "trusted"
       if (!token) throw new Error("missing site tool token");
       await expect(pool.manageWebSite(input.conversationId, token, request, new AbortController().signal)).rejects.toMatchObject({ code: "INTERNAL_ERROR" });
       expect(eventSink.manageWebSite).toHaveBeenCalledOnce();
+    } finally {
+      await pool.closeAll();
+    }
+  });
+
+  it("withholds website tool credentials in Plan mode and rejects Plan requests", async () => {
+    const root = await mkdtemp(join(tmpdir(), "linksense-site-plan-"));
+    roots.push(root);
+    const controlled = createControlledAppServer();
+    const { pool, eventSink } = createStartOperationPool(root, controlled.factory);
+    const input = startOperationInput();
+    try {
+      await pool.startTurn({ ...input, collaborationMode: "plan" });
+      expect(controlled.environment?.LINKSENSE_WEB_SITE_ENDPOINT).toBeUndefined();
+      expect(controlled.environment?.LINKSENSE_WEB_SITE_TOKEN).toBeUndefined();
+      const token = "test-token-".repeat(4);
+      await expect(pool.manageWebSite(input.conversationId, token, {
+        tool: "prepare_web_site_backend", name: "Test application",
+      }, new AbortController().signal)).rejects.toMatchObject({ code: "FORBIDDEN", statusCode: 403 });
+      await expect(pool.webSite(input.conversationId, token, { operation: "list", limit: 20 }))
+        .rejects.toMatchObject({ code: "WEB_SITE_FORBIDDEN", statusCode: 403 });
+      expect(eventSink.manageWebSite).not.toHaveBeenCalled();
+      expect(eventSink.webSite).not.toHaveBeenCalled();
+    } finally {
+      await pool.closeAll();
+    }
+  });
+
+  it("requires the approval-capable relay for publication, deletion, restoration and passcode changes", async () => {
+    const root = await mkdtemp(join(tmpdir(), "linksense-legacy-site-"));
+    roots.push(root);
+    const controlled = createControlledAppServer();
+    const { pool, eventSink } = createStartOperationPool(root, controlled.factory);
+    const input = startOperationInput();
+    try {
+      await pool.startTurn(input);
+      const token = controlled.environment?.LINKSENSE_WEB_SITE_TOKEN;
+      if (!token) throw new Error("missing site tool token");
+      const siteId = "10000000-0000-4000-8000-000000000002";
+      for (const request of [
+        { operation: "publish", file_id: siteId, name: "Test application" },
+        { operation: "publish", site_id: siteId, file_id: siteId },
+        { operation: "delete", site_id: siteId },
+        { operation: "update", site_id: siteId, status: "published" },
+        { operation: "update", site_id: siteId, passcode: null },
+        { operation: "update", site_id: siteId, passcode: "test-passcode" },
+      ] as const) {
+        await expect(pool.webSite(input.conversationId, token, request))
+          .rejects.toMatchObject({ code: "WEB_SITE_FORBIDDEN", statusCode: 403 });
+      }
+      expect(eventSink.webSite).not.toHaveBeenCalled();
+      const request = { operation: "list", limit: 20 } as const;
+      await pool.webSite(input.conversationId, token, request);
+      expect(eventSink.webSite).toHaveBeenCalledExactlyOnceWith({ conversationId: input.conversationId, turnId: input.projectionTurnId, request });
     } finally {
       await pool.closeAll();
     }
@@ -2100,7 +2005,7 @@ trust_level = "trusted"
       const { pool, eventSink } = createStartOperationPool(root, controlled.factory);
       const input = startOperationInput();
       input.context.userInput = "做一个喝水提醒小助手，先确认关掉页面后是否需要提醒。";
-      eventSink.webSite.mockResolvedValue({ id: "40000000-0000-4000-8000-000000000001" });
+      eventSink.manageWebSite.mockResolvedValue({ tool: "list_sites", items: [], next_cursor: null });
       try {
         await pool.startTurn({ ...input, ...(codexThreadId ? { codexThreadId } : {}) });
         expect(input.context.prioritySkills).toEqual([]);
@@ -2127,15 +2032,15 @@ trust_level = "trusted"
           conversationId: input.conversationId, turnId: input.projectionTurnId,
           request: { operation: "open", name: "Water assistant" },
         });
-        const publication = {
-          operation: "publish" as const, file_id: "30000000-0000-4000-8000-000000000001", name: "Water assistant",
-        };
-        await pool.webSite(input.conversationId, siteToken, publication);
-        expect(eventSink.webSite).toHaveBeenCalledWith({
-          conversationId: input.conversationId, turnId: input.projectionTurnId, request: publication,
+        const request = { tool: "list_sites", limit: 30 } as const;
+        const signal = new AbortController().signal;
+        await expect(pool.manageWebSite(input.conversationId, siteToken, request, signal))
+          .resolves.toEqual({ tool: "list_sites", items: [], next_cursor: null });
+        expect(eventSink.manageWebSite).toHaveBeenCalledExactlyOnceWith({
+          conversationId: input.conversationId, turnId: input.projectionTurnId, request, signal,
         });
-        await expect(pool.webSite(input.conversationId, "wrong", publication))
-          .rejects.toMatchObject({ code: "WEB_SITE_FORBIDDEN" });
+        await expect(pool.manageWebSite(input.conversationId, "wrong", request, signal))
+          .rejects.toMatchObject({ code: "FORBIDDEN" });
         expect(controlled.methods).toContain(codexThreadId ? "thread/resume" : "thread/start");
       } finally {
         await pool.closeAll();
@@ -2779,1030 +2684,6 @@ trust_level = "trusted"
     );
     await pool.closeAll();
   });
-
-  it.each(["confirmed", "pipe error", "interrupted", "process exit"] as const)("settles a Mac answer only with matching native confirmation (%s)", async (outcome) => {
-    const root = await mkdtemp(join(tmpdir(), "linksense-mac-answer-"));
-    roots.push(root);
-    let finishWrite: ((error?: Error) => void) | undefined;
-    const controlled = createControlledAppServer({
-      turnStartNotification: "before-response",
-      holdUserInputWrite: finish => { finishWrite = finish; },
-    });
-    const { pool, eventSink } = createStartOperationPool(root, controlled.factory, undefined, {
-      desktopWorkspace: true, desktopBrowserEnabled: true, managedBrowserEnabled: false,
-    });
-    try {
-      const input = startOperationInput();
-      await pool.startTurn(input);
-      const nativeItem = {
-        type: "mcpToolCall", id: "approval-item", server: "linksense_core",
-        tool: "browser_use", status: "inProgress", arguments: { action: "status" },
-      };
-      controlled.notify({
-        method: "item/started",
-        params: { threadId: "thread-native-1", turnId: "turn-native-1", item: nativeItem },
-      });
-      controlled.notify({
-        id: 77, method: "item/tool/requestUserInput",
-        params: {
-          threadId: "thread-native-1", turnId: "turn-native-1", itemId: "approval-item",
-          questions: [{ id: "approval", header: "Approval", question: "Continue?", isOther: false, isSecret: false,
-            options: [{ label: "Allow", description: "" }, { label: "Cancel", description: "" }] }],
-          isBlocking: true, autoResolutionMs: null,
-        },
-      });
-      await waitForFast(() => expect(eventSink.publish).toHaveBeenCalledWith(
-        input.conversationId, expect.objectContaining({ method: "item/tool/requestUserInput" }),
-      ));
-      const answer = () => pool.respondUserInputRequest({
-        conversationId: input.conversationId, ownerId: input.ownerId, requestId: 77,
-        codexThreadId: "thread-native-1", codexTurnId: "turn-native-1", itemId: "approval-item",
-        response: { action: "accept", content: { approval: "Allow" } },
-      });
-      const response = answer();
-      const delivered = vi.fn();
-      void response.then(delivered, () => {});
-      await waitForFast(() => expect(finishWrite).toBeDefined());
-      expect(delivered).not.toHaveBeenCalled();
-      const finish = finishWrite;
-      finishWrite = undefined;
-      if (!finish) throw new Error("Native write did not start");
-      if (outcome === "pipe error") {
-        finish(new Error("fixture pipe closed"));
-        await expect(response).rejects.toThrow("app-server answer unconfirmed");
-        expect(controlled.requests.filter(request => request.id === 77 && "result" in request)).toHaveLength(0);
-      } else {
-        const interrupt = outcome === "interrupted" ? pool.interrupt(input.conversationId, "turn-native-1") : null;
-        void interrupt?.catch(() => {});
-        finish();
-        await waitForFast(() => expect(controlled.requests.filter(request => request.id === 77 && "result" in request)).toHaveLength(1));
-        const resolved = (requestId: number) => ({
-          method: "serverRequest/resolved", params: { threadId: "thread-native-1", requestId },
-        });
-        controlled.notify(resolved(77));
-        await waitForFast(() => expect(eventSink.publish).toHaveBeenCalledWith(
-          input.conversationId, expect.objectContaining(resolved(77)),
-        ));
-        expect(delivered).not.toHaveBeenCalled();
-        const token = controlled.environment?.LINKSENSE_CURRENT_USER_TOKEN;
-        if (!token) throw new Error("Missing fixture token");
-        const signal = new AbortController().signal;
-        await pool.browserUse(input.conversationId, token, { action: "status" }, signal, "other-item");
-        expect(delivered).not.toHaveBeenCalled();
-        if (outcome === "confirmed") {
-          await pool.browserUse(input.conversationId, token, { action: "status" }, signal, "approval-item");
-          await expect(response).resolves.toEqual({ accepted: true });
-        } else {
-          if (outcome === "process exit") controlled.exit(1);
-          await expect(response).rejects.toThrow("app-server answer unconfirmed");
-        }
-        if (interrupt) await expect(interrupt).resolves.toBe("requested");
-      }
-      await expect(answer()).rejects.toBeInstanceOf(UserInputRequestUnavailableError);
-    } finally {
-      finishWrite?.();
-      await pool.closeAll();
-    }
-  });
-
-  it("matches Mac approvals by request ID and method even when they share an item", async () => {
-    const root = await mkdtemp(join(tmpdir(), "linksense-mac-native-approval-"));
-    roots.push(root);
-    const controlled = createControlledAppServer({ turnStartNotification: "before-response" });
-    const workspaceManager = createWorkspaceManager(root);
-    const { pool, eventSink } = createStartOperationPool(root, controlled.factory, workspaceManager, {
-      desktopWorkspace: true, desktopNativeApprovalsEnabled: true, managedBrowserEnabled: false,
-    });
-    const input = startOperationInput();
-    const thread = { threadId: "thread-native-1", turnId: "turn-native-1" };
-    const method = "item/commandExecution/requestApproval";
-    const respond = (requestId: number, response: Parameters<typeof pool.respondUserInputRequest>[0]["response"]) =>
-      pool.respondUserInputRequest({
-        conversationId: input.conversationId, ownerId: input.ownerId, requestId,
-        codexThreadId: thread.threadId, codexTurnId: thread.turnId, itemId: "same-item", response,
-      });
-    try {
-      await pool.startTurn(input);
-      for (const id of [77, 78]) controlled.notify({
-        id, method, params: { ...thread, itemId: "same-item", kind: "command", cwd: workspaceManager.pathsFor(input.conversationId).workspace,
-          command: "printf hello", availableDecisions: ["accept", "cancel"] },
-      });
-      await waitForFast(() => expect(eventSink.publish.mock.calls.filter(([, event]) => event.method === method)).toHaveLength(2));
-      await expect(respond(77, { method: "item/fileChange/requestApproval", decision: "accept" })).rejects.toBeInstanceOf(UserInputRequestUnavailableError);
-      await expect(respond(77, { method, decision: "decline" })).rejects.toBeInstanceOf(UserInputRequestUnavailableError);
-      await expect(respond(78, { method, decision: "accept" })).rejects.toBeInstanceOf(UserInputRequestUnavailableError);
-      const first = respond(77, { method, decision: "accept" });
-      void first.catch(() => {});
-      await waitForFast(() => expect(controlled.requests).toContainEqual({ id: 77, result: { decision: "accept" } }));
-      controlled.notify({ method: "serverRequest/resolved", params: { threadId: thread.threadId, requestId: 77 } });
-      await expect(first).resolves.toEqual({ accepted: true });
-      await expect(respond(77, { method, decision: "accept" })).rejects.toBeInstanceOf(UserInputRequestUnavailableError);
-      expect(controlled.requests.filter(request => request.id === 78 && "result" in request)).toHaveLength(0);
-    } finally { await pool.closeAll(); }
-  });
-
-  it.each([
-    { kind: "command", method: "item/commandExecution/requestApproval", requestId: 87, itemId: "command-item" },
-    { kind: "file", method: "item/fileChange/requestApproval", requestId: 88, itemId: "file-item" },
-  ] as const)("cancels an unanswered Mac $kind approval at its deadline without accepting the change", async ({ kind, method, requestId, itemId }) => {
-    const root = await mkdtemp(join(tmpdir(), "linksense-mac-native-approval-timeout-"));
-    roots.push(root);
-    const controlled = createControlledAppServer({ turnStartNotification: "before-response" });
-    const workspaceManager = createWorkspaceManager(root);
-    const { pool, eventSink } = createStartOperationPool(root, controlled.factory, workspaceManager, {
-      desktopWorkspace: true, desktopNativeApprovalsEnabled: true, managedBrowserEnabled: false,
-    });
-    try {
-      const input = startOperationInput();
-      await pool.startTurn(input);
-      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-      const thread = { threadId: "thread-native-1", turnId: "turn-native-1" };
-      const workspace = workspaceManager.pathsFor(input.conversationId).workspace;
-      // Wait on publication without vi.waitFor, which would advance the fake
-      // clock past the deadline scheduled before the approval is published.
-      const approvalPublished = deferred<void>();
-      eventSink.publish.mockImplementation(async (_conversationId, event) => {
-        if (event.method === method) approvalPublished.resolve();
-      });
-      if (kind === "file") {
-        controlled.notify({ method: "item/started", params: { ...thread, item: {
-          type: "fileChange", id: itemId, status: "inProgress", changes: [{ path: join(workspace, "note.txt"), kind: { type: "add" } }],
-        } } });
-        controlled.notify({ id: requestId, method, params: { ...thread, itemId } });
-      } else {
-        controlled.notify({ id: requestId, method, params: {
-          ...thread, itemId, kind: "command", cwd: workspace, command: "printf hello",
-          availableDecisions: ["accept", "cancel"],
-        } });
-      }
-      await approvalPublished.promise;
-      expect(eventSink.publish).toHaveBeenCalledWith(
-        input.conversationId,
-        expect.objectContaining({ method, params: expect.objectContaining({ requestId, itemId }) }),
-      );
-      const nativeResponses = () => controlled.requests.filter(
-        (request) => request.id === requestId && "result" in request,
-      );
-      await vi.advanceTimersByTimeAsync(desktopApprovalTimeoutMs - 1);
-      expect(nativeResponses()).toHaveLength(0);
-      await vi.advanceTimersByTimeAsync(1);
-      expect(nativeResponses()).toEqual([{ id: requestId, result: { decision: "cancel" } }]);
-      await expect(pool.respondUserInputRequest({
-        conversationId: input.conversationId, ownerId: input.ownerId, requestId,
-        codexThreadId: thread.threadId, codexTurnId: thread.turnId, itemId,
-        response: { method, decision: "accept" },
-      })).rejects.toBeInstanceOf(UserInputRequestUnavailableError);
-      await vi.advanceTimersByTimeAsync(0);
-      expect(nativeResponses()).toHaveLength(1);
-    } finally {
-      vi.useRealTimers();
-      await pool.closeAll();
-    }
-  });
-
-  it("settles a Mac browser cancel from the local decision when Codex changes its error text", async () => {
-    const root = await mkdtemp(join(tmpdir(), "linksense-mac-cancel-"));
-    roots.push(root);
-    let finishWrite: ((error?: Error) => void) | undefined;
-    const controlled = createControlledAppServer({
-      turnStartNotification: "before-response",
-      holdUserInputWrite: finish => { finishWrite = finish; },
-    });
-    const { pool, eventSink } = createStartOperationPool(root, controlled.factory, undefined, {
-      desktopWorkspace: true, desktopBrowserEnabled: true, managedBrowserEnabled: false,
-    });
-    try {
-      const input = startOperationInput();
-      await pool.startTurn(input);
-      const nativeItem = {
-        type: "mcpToolCall", id: "approval-item", server: "linksense_core",
-        tool: "browser_use", status: "inProgress", arguments: { action: "status" },
-      };
-      controlled.notify({
-        method: "item/started",
-        params: { threadId: "thread-native-1", turnId: "turn-native-1", item: nativeItem },
-      });
-      controlled.notify({
-        id: 77, method: "item/tool/requestUserInput",
-        params: {
-          threadId: "thread-native-1", turnId: "turn-native-1", itemId: "approval-item",
-          questions: [{ id: "approval", header: "Approval", question: "Continue?", isOther: false, isSecret: false,
-            options: [{ label: "Allow", description: "" }, { label: "Cancel", description: "" }] }],
-          isBlocking: true, autoResolutionMs: null,
-        },
-      });
-      await waitForFast(() => expect(eventSink.publish).toHaveBeenCalledWith(
-        input.conversationId, expect.objectContaining({ method: "item/tool/requestUserInput" }),
-      ));
-      const response = pool.respondUserInputRequest({
-        conversationId: input.conversationId, ownerId: input.ownerId, requestId: 77,
-        codexThreadId: "thread-native-1", codexTurnId: "turn-native-1", itemId: "approval-item",
-        response: { action: "cancel" },
-      });
-      await waitForFast(() => expect(finishWrite).toBeDefined());
-      controlled.notify({
-        method: "item/completed",
-        params: {
-          threadId: "thread-native-1", turnId: "turn-native-1",
-          item: { ...nativeItem, status: "failed", error: { message: "browser action cancelled by user" } },
-        },
-      });
-      const finish = finishWrite;
-      finishWrite = undefined;
-      if (!finish) throw new Error("Native write did not start");
-      finish();
-      await expect(response).resolves.toEqual({ accepted: true });
-    } finally {
-      finishWrite?.();
-      await pool.closeAll();
-    }
-  });
-
-  it("keys a Mac browser approval from the first native option instead of its English label", async () => {
-    const root = await mkdtemp(join(tmpdir(), "linksense-mac-approval-"));
-    roots.push(root);
-    const controlled = createControlledAppServer({
-      turnStartNotification: "before-response",
-    });
-    const { pool, eventSink } = createStartOperationPool(root, controlled.factory, undefined, {
-      desktopWorkspace: true, desktopBrowserEnabled: true, managedBrowserEnabled: false,
-    });
-    try {
-      const input = startOperationInput();
-      await pool.startTurn(input);
-      const nativeItem = {
-        type: "mcpToolCall", id: "approval-item", server: "linksense_core",
-        tool: "browser_use", status: "inProgress", arguments: { action: "status" },
-      };
-      controlled.notify({
-        method: "item/started",
-        params: { threadId: "thread-native-1", turnId: "turn-native-1", item: nativeItem },
-      });
-      controlled.notify({
-        id: 77, method: "item/tool/requestUserInput",
-        params: {
-          threadId: "thread-native-1", turnId: "turn-native-1", itemId: "approval-item",
-          questions: [{ id: "approval", header: "Approval", question: "Continue?", isOther: false, isSecret: false,
-            options: [{ label: "Erlauben", description: "" }, { label: "Abbrechen", description: "" }] }],
-          isBlocking: true, autoResolutionMs: null,
-        },
-      });
-      await waitForFast(() => expect(eventSink.publish).toHaveBeenCalledWith(
-        input.conversationId, expect.objectContaining({ method: "item/tool/requestUserInput" }),
-      ));
-      const response = pool.respondUserInputRequest({
-        conversationId: input.conversationId, ownerId: input.ownerId, requestId: 77,
-        codexThreadId: "thread-native-1", codexTurnId: "turn-native-1", itemId: "approval-item",
-        response: { action: "accept", content: { approval: "Erlauben" } },
-      });
-      await waitForFast(() => expect(controlled.requests.some(
-        request => request.id === 77 && "result" in request,
-      )).toBe(true));
-      const token = controlled.environment?.LINKSENSE_CURRENT_USER_TOKEN;
-      if (!token) throw new Error("Missing fixture token");
-      await pool.browserUse(
-        input.conversationId, token, { action: "status" },
-        new AbortController().signal, "approval-item",
-      );
-      await expect(response).resolves.toEqual({ accepted: true });
-    } finally {
-      await pool.closeAll();
-    }
-  });
-
-  it("authorizes one exact Mac computer_act relay and rejects every substitution", async () => {
-    const root = await mkdtemp(join(tmpdir(), "linksense-mac-computer-act-gate-"));
-    roots.push(root);
-    const controlled = createControlledAppServer({ turnStartNotification: "before-response" });
-    const { pool, eventSink } = createStartOperationPool(root, controlled.factory, undefined, {
-      desktopWorkspace: true, desktopBrowserEnabled: true, desktopComputerEnabled: true,
-      desktopNativeApprovalsEnabled: true,
-      managedBrowserEnabled: false,
-    });
-    try {
-      const input = startOperationInput();
-      await pool.startTurn(input);
-      await requestComputerActApproval(controlled, eventSink, input, 77);
-      const requestEvent = eventSink.publish.mock.calls.find(
-        ([, event]) => event.method === "item/tool/requestUserInput",
-      )?.[1];
-      expect(JSON.stringify(requestEvent)).not.toContain(computerActNativeArguments.text);
-      const scope = computerActRelayScope(input);
-      await expect(pool.claimComputerActRelay(scope)).resolves.toBe(false);
-      await respondComputerActAllow(controlled, pool, input, 77);
-      const substitutions: Array<Partial<ComputerActRelayScope>> = [
-        { toolName: "computer_status" },
-        { ownerId: "01900000-0000-7000-8000-000000000003" },
-        { runtimeGeneration: "01900000-0000-7000-8000-000000000011" },
-        { conversationId: "01900000-0000-7000-8000-000000000009" },
-        { codexThreadId: "thread-native-2" },
-        { nativeTurnId: "turn-native-2" },
-        { projectionTurnId: "01900000-0000-7000-8000-000000000098" },
-        { nativeCallId: "call-native-other" },
-        { input: { ...(scope.input as Record<string, unknown>), text: "你好 👋!" } },
-        { input: { ...(scope.input as Record<string, unknown>), timeout_ms: 8_001 } },
-        { input: { ...(scope.input as Record<string, unknown>), ref: "e2" } },
-        { input: { ...(scope.input as Record<string, unknown>), observation_id: "obs-2" } },
-        { input: { ...(scope.input as Record<string, unknown>), extra: true } },
-        { input: { action: "click", observation_id: "obs-1", ref: "e1", timeout_ms: 8_000 } },
-        { input: { action: "type", observation_id: "obs-1", ref: "e1", timeout_ms: 8_000 } },
-      ];
-      for (const substitution of substitutions) {
-        await expect(pool.claimComputerActRelay({ ...scope, ...substitution })).resolves.toBe(false);
-      }
-      await expect(pool.claimComputerActRelay(scope)).resolves.toBe(true);
-      await expect(pool.claimComputerActRelay(scope)).resolves.toBe(false);
-    } finally {
-      await pool.closeAll();
-    }
-  });
-
-  it("revokes the Mac computer_act gate for a malformed answer or denial", async () => {
-    const root = await mkdtemp(join(tmpdir(), "linksense-mac-computer-act-deny-"));
-    roots.push(root);
-    const controlled = createControlledAppServer({ turnStartNotification: "before-response" });
-    const { pool, eventSink } = createStartOperationPool(root, controlled.factory, undefined, {
-      desktopWorkspace: true, desktopBrowserEnabled: true, desktopComputerEnabled: true,
-      desktopNativeApprovalsEnabled: true,
-      managedBrowserEnabled: false,
-    });
-    try {
-      const input = startOperationInput();
-      await pool.startTurn(input);
-      await requestComputerActApproval(controlled, eventSink, input, 77);
-      const malformed = pool.respondUserInputRequest({
-        conversationId: input.conversationId, ownerId: input.ownerId, requestId: 77,
-        codexThreadId: "thread-native-1", codexTurnId: "turn-native-1",
-        itemId: computerActCallId,
-        response: { action: "accept", content: {
-          [computerActQuestionId]: "Allow", extra: "not part of the approval",
-        } },
-      });
-      await expect(malformed).rejects.toBeInstanceOf(UserInputRequestUnavailableError);
-      const scope = computerActRelayScope(input);
-      await expect(pool.claimComputerActRelay(scope)).resolves.toBe(false);
-      const denied = pool.respondUserInputRequest({
-        conversationId: input.conversationId, ownerId: input.ownerId, requestId: 77,
-        codexThreadId: "thread-native-1", codexTurnId: "turn-native-1",
-        itemId: computerActCallId,
-        response: { action: "accept", content: { [computerActQuestionId]: "Cancel" } },
-      });
-      await waitForFast(() => expect(controlled.requests).toContainEqual({
-        id: 77, result: { answers: { [computerActQuestionId]: { answers: ["Cancel"] } } },
-      }));
-      controlled.notify({
-        method: "serverRequest/resolved",
-        params: { threadId: "thread-native-1", requestId: 77 },
-      });
-      await expect(denied).resolves.toEqual({ accepted: true });
-      await expect(pool.claimComputerActRelay(scope)).resolves.toBe(false);
-    } finally {
-      await pool.closeAll();
-    }
-  });
-
-  it("expires the Mac computer_act gate and cancels the native request", async () => {
-    const root = await mkdtemp(join(tmpdir(), "linksense-mac-computer-act-expire-"));
-    roots.push(root);
-    const controlled = createControlledAppServer({ turnStartNotification: "before-response" });
-    const { pool, eventSink } = createStartOperationPool(root, controlled.factory, undefined, {
-      desktopWorkspace: true, desktopBrowserEnabled: true, desktopComputerEnabled: true,
-      desktopNativeApprovalsEnabled: true,
-      managedBrowserEnabled: false,
-    });
-    try {
-      const input = startOperationInput();
-      await pool.startTurn(input);
-      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-      await requestComputerActApproval(controlled, eventSink, input, 77);
-      await vi.advanceTimersByTimeAsync(desktopApprovalTimeoutMs);
-      expect(controlled.requests).toContainEqual({ id: 77, result: { answers: {} } });
-      await expect(pool.claimComputerActRelay(computerActRelayScope(input))).resolves.toBe(false);
-      await expect(pool.respondUserInputRequest({
-        conversationId: input.conversationId, ownerId: input.ownerId, requestId: 77,
-        codexThreadId: "thread-native-1", codexTurnId: "turn-native-1",
-        itemId: computerActCallId,
-        response: { action: "accept", content: { [computerActQuestionId]: "Allow" } },
-      })).rejects.toBeInstanceOf(UserInputRequestUnavailableError);
-    } finally {
-      vi.useRealTimers();
-      await pool.closeAll();
-    }
-  });
-
-  it("rejects a late Mac computer_act relay after the native turn is terminal", async () => {
-    const root = await mkdtemp(join(tmpdir(), "linksense-mac-computer-act-terminal-"));
-    roots.push(root);
-    const controlled = createControlledAppServer({ turnStartNotification: "before-response" });
-    const { pool, eventSink } = createStartOperationPool(root, controlled.factory, undefined, {
-      desktopWorkspace: true, desktopBrowserEnabled: true, desktopComputerEnabled: true,
-      desktopNativeApprovalsEnabled: true,
-      managedBrowserEnabled: false,
-    });
-    try {
-      const input = startOperationInput();
-      await pool.startTurn(input);
-      await requestComputerActApproval(controlled, eventSink, input, 77);
-      await respondComputerActAllow(controlled, pool, input, 77);
-      controlled.notify({
-        method: "turn/completed",
-        params: {
-          threadId: "thread-native-1",
-          turn: { id: "turn-native-1", status: "completed", items: [], error: null },
-        },
-      });
-      await waitForFast(() => expect(eventSink.publish).toHaveBeenCalledWith(
-        input.conversationId,
-        expect.objectContaining({ method: "turn/completed" }),
-      ));
-      await new Promise((resolve) => setTimeout(resolve, 10));
-      await expect(pool.claimComputerActRelay(computerActRelayScope(input))).resolves.toBe(false);
-    } finally {
-      await pool.closeAll();
-    }
-  });
-
-  it("rejects the Mac computer_act relay after the app-server disconnects", async () => {
-    const root = await mkdtemp(join(tmpdir(), "linksense-mac-computer-act-disconnect-"));
-    roots.push(root);
-    const controlled = createControlledAppServer({ turnStartNotification: "before-response" });
-    const { pool, eventSink } = createStartOperationPool(root, controlled.factory, undefined, {
-      desktopWorkspace: true, desktopBrowserEnabled: true, desktopComputerEnabled: true,
-      desktopNativeApprovalsEnabled: true,
-      managedBrowserEnabled: false,
-    });
-    try {
-      const input = startOperationInput();
-      await pool.startTurn(input);
-      await requestComputerActApproval(controlled, eventSink, input, 77);
-      await respondComputerActAllow(controlled, pool, input, 77);
-      controlled.exit(1);
-      await expect(pool.claimComputerActRelay(computerActRelayScope(input))).resolves.toBe(false);
-    } finally {
-      await pool.closeAll();
-    }
-  });
-
-  it("holds the Mac computer_act claim until the native Allow write completes", async () => {
-    const root = await mkdtemp(join(tmpdir(), "linksense-mac-computer-act-write-"));
-    roots.push(root);
-    let finishWrite: ((error?: Error) => void) | undefined;
-    const controlled = createControlledAppServer({
-      turnStartNotification: "before-response",
-      holdUserInputWrite: (finish) => { finishWrite = finish; },
-    });
-    const { pool, eventSink } = createStartOperationPool(root, controlled.factory, undefined, {
-      desktopWorkspace: true, desktopBrowserEnabled: true, desktopComputerEnabled: true,
-      desktopNativeApprovalsEnabled: true,
-      managedBrowserEnabled: false,
-    });
-    try {
-      const input = startOperationInput();
-      await pool.startTurn(input);
-      await requestComputerActApproval(controlled, eventSink, input, 77);
-      const response = pool.respondUserInputRequest({
-        conversationId: input.conversationId, ownerId: input.ownerId, requestId: 77,
-        codexThreadId: "thread-native-1", codexTurnId: "turn-native-1",
-        itemId: computerActCallId,
-        response: { action: "accept", content: { [computerActQuestionId]: "Allow" } },
-      });
-      await waitForFast(() => expect(finishWrite).toBeDefined());
-      let claimed = false;
-      const claim = pool.claimComputerActRelay(computerActRelayScope(input)).then((value) => {
-        claimed = value;
-        return value;
-      });
-      await new Promise((resolve) => setTimeout(resolve, 10));
-      expect(claimed).toBe(false);
-      const finish = finishWrite;
-      finishWrite = undefined;
-      if (!finish) throw new Error("Native write did not start");
-      finish();
-      await expect(claim).resolves.toBe(true);
-      controlled.notify({
-        method: "serverRequest/resolved",
-        params: { threadId: "thread-native-1", requestId: 77 },
-      });
-      await expect(response).resolves.toEqual({ accepted: true });
-    } finally {
-      finishWrite?.();
-      await pool.closeAll();
-    }
-  });
-
-  it("rejects a Mac computer_act relay when the turn ends while the Allow write is held", async () => {
-    const held = await beginHeldComputerActAllow("linksense-mac-computer-act-held-terminal-");
-    try {
-      held.controlled.notify({
-        method: "turn/completed",
-        params: {
-          threadId: "thread-native-1",
-          turn: { id: "turn-native-1", status: "completed", items: [], error: null },
-        },
-      });
-      await waitForFast(() => expect(held.eventSink.publish).toHaveBeenCalledWith(
-        held.input.conversationId,
-        expect.objectContaining({ method: "turn/completed" }),
-      ));
-      expect(held.claimSettled()).toBe(false);
-      held.releaseWrite();
-      await expect(held.claim).resolves.toBe(false);
-      await expect(held.responseOutcome).resolves.toEqual({ accepted: false });
-    } finally {
-      held.releaseHeldWrite();
-      await held.pool.closeAll();
-    }
-  });
-
-  it("rejects a Mac computer_act relay when the app-server exits while the Allow write is held", async () => {
-    const held = await beginHeldComputerActAllow("linksense-mac-computer-act-held-exit-");
-    try {
-      held.controlled.exit(1);
-      expect(held.claimSettled()).toBe(false);
-      held.releaseWrite();
-      await expect(held.claim).resolves.toBe(false);
-      await expect(held.responseOutcome).resolves.toEqual({ accepted: false });
-    } finally {
-      held.releaseHeldWrite();
-      await held.pool.closeAll();
-    }
-  });
-
-  it("rejects a Mac computer_act relay that expires while the Allow write is held", async () => {
-    const held = await beginHeldComputerActAllow("linksense-mac-computer-act-held-expiry-");
-    const expiredNow = Date.now() + desktopApprovalTimeoutMs + 1;
-    try {
-      const now = vi.spyOn(Date, "now").mockReturnValue(expiredNow);
-      try {
-        held.releaseWrite();
-        await expect(held.claim).resolves.toBe(false);
-      } finally {
-        now.mockRestore();
-      }
-    } finally {
-      held.releaseHeldWrite();
-      await held.pool.closeAll();
-    }
-  });
-
-  it("refuses a second Mac computer_act request for the same native call before and after Allow", async () => {
-    const root = await mkdtemp(join(tmpdir(), "linksense-mac-computer-act-duplicate-request-"));
-    roots.push(root);
-    const controlled = createControlledAppServer({ turnStartNotification: "before-response" });
-    const { pool, eventSink } = createStartOperationPool(root, controlled.factory, undefined, {
-      desktopWorkspace: true, desktopBrowserEnabled: true, desktopComputerEnabled: true,
-      desktopNativeApprovalsEnabled: true,
-      managedBrowserEnabled: false,
-    });
-    const approvalCards = () => eventSink.publish.mock.calls.filter(
-      ([, event]) => event.method === "item/tool/requestUserInput",
-    );
-    try {
-      const input = startOperationInput();
-      await pool.startTurn(input);
-      await requestComputerActApproval(controlled, eventSink, input, 77);
-      controlled.notify(computerActApprovalNotification(78));
-      await waitForFast(() => expect(controlled.requests).toContainEqual({
-        id: 78, result: { answers: {} },
-      }));
-      expect(approvalCards()).toHaveLength(1);
-      await respondComputerActAllow(controlled, pool, input, 77);
-      await expect(pool.claimComputerActRelay(computerActRelayScope(input))).resolves.toBe(true);
-      controlled.notify(computerActApprovalNotification(79));
-      await waitForFast(() => expect(controlled.requests).toContainEqual({
-        id: 79, result: { answers: {} },
-      }));
-      expect(approvalCards()).toHaveLength(1);
-      await expect(pool.claimComputerActRelay(computerActRelayScope(input))).resolves.toBe(false);
-    } finally {
-      await pool.closeAll();
-    }
-  });
-
-  it("refuses a Mac computer_act approval after a repeated native item start", async () => {
-    const root = await mkdtemp(join(tmpdir(), "linksense-mac-computer-act-duplicate-start-"));
-    roots.push(root);
-    const controlled = createControlledAppServer({ turnStartNotification: "before-response" });
-    const { pool, eventSink } = createStartOperationPool(root, controlled.factory, undefined, {
-      desktopWorkspace: true, desktopBrowserEnabled: true, desktopComputerEnabled: true,
-      desktopNativeApprovalsEnabled: true,
-      managedBrowserEnabled: false,
-    });
-    try {
-      const input = startOperationInput();
-      await pool.startTurn(input);
-      notifyComputerActItem(controlled, computerActCallId);
-      notifyComputerActItem(controlled, computerActCallId, {
-        ...computerActNativeArguments,
-        text: "replaced",
-      });
-      controlled.notify(computerActApprovalNotification(77));
-      await waitForFast(() => expect(controlled.requests).toContainEqual({
-        id: 77, result: { answers: {} },
-      }));
-      expect(eventSink.publish.mock.calls.filter(
-        ([, event]) => event.method === "item/tool/requestUserInput",
-      )).toHaveLength(0);
-      await expect(pool.claimComputerActRelay(computerActRelayScope(input))).resolves.toBe(false);
-    } finally {
-      await pool.closeAll();
-    }
-  });
-
-  it("does not arm a Mac computer_act gate from a non-exact native request", async () => {
-    const root = await mkdtemp(join(tmpdir(), "linksense-mac-computer-act-shape-"));
-    roots.push(root);
-    const controlled = createControlledAppServer({ turnStartNotification: "before-response" });
-    const { pool, eventSink } = createStartOperationPool(root, controlled.factory, undefined, {
-      desktopWorkspace: true, desktopBrowserEnabled: true, desktopComputerEnabled: true,
-      desktopNativeApprovalsEnabled: true,
-      managedBrowserEnabled: false,
-    });
-    try {
-      const input = startOperationInput();
-      await pool.startTurn(input);
-      notifyComputerActItem(controlled, computerActCallId);
-      controlled.notify({
-        id: 77,
-        method: "item/tool/requestUserInput",
-        params: {
-          threadId: "thread-native-1", turnId: "turn-native-1", itemId: computerActCallId,
-          questions: [{
-            id: "approval", header: "Approval", question: "Continue?",
-            isOther: false, isSecret: false,
-            options: [{ label: "Allow", description: "" }, { label: "Cancel", description: "" }],
-          }],
-          isBlocking: true, autoResolutionMs: null,
-        },
-      });
-      await waitForFast(() => expect(eventSink.publish).toHaveBeenCalledWith(
-        input.conversationId, expect.objectContaining({ method: "item/tool/requestUserInput" }),
-      ));
-      const response = pool.respondUserInputRequest({
-        conversationId: input.conversationId, ownerId: input.ownerId, requestId: 77,
-        codexThreadId: "thread-native-1", codexTurnId: "turn-native-1",
-        itemId: computerActCallId,
-        response: { action: "accept", content: { approval: "Allow" } },
-      });
-      await waitForFast(() => expect(controlled.requests).toContainEqual({
-        id: 77, result: { answers: { approval: { answers: ["Allow"] } } },
-      }));
-      controlled.notify({
-        method: "serverRequest/resolved",
-        params: { threadId: "thread-native-1", requestId: 77 },
-      });
-      await expect(response).resolves.toEqual({ accepted: true });
-      await expect(pool.claimComputerActRelay(computerActRelayScope(input))).resolves.toBe(false);
-    } finally {
-      await pool.closeAll();
-    }
-  });
-
-  it("never arms a Mac computer_act gate in Plan mode", async () => {
-    const root = await mkdtemp(join(tmpdir(), "linksense-mac-computer-act-plan-"));
-    roots.push(root);
-    const controlled = createControlledAppServer({ turnStartNotification: "before-response" });
-    const { pool, eventSink } = createStartOperationPool(root, controlled.factory, undefined, {
-      desktopWorkspace: true, desktopBrowserEnabled: true, desktopComputerEnabled: true,
-      desktopNativeApprovalsEnabled: true,
-      managedBrowserEnabled: false,
-    });
-    try {
-      const input = startOperationInput();
-      await pool.startTurn({ ...input, collaborationMode: "plan" });
-      expect(controlled.args).not.toContain(
-        'mcp_servers.linksense_core.tools.computer_act.approval_mode="prompt"',
-      );
-      notifyComputerActItem(controlled, computerActCallId);
-      controlled.notify(computerActApprovalNotification(77));
-      await waitForFast(() => expect(controlled.requests).toContainEqual({
-        id: 77, result: { answers: {} },
-      }));
-      expect(eventSink.publish.mock.calls.filter(
-        ([, event]) => event.method === "item/tool/requestUserInput",
-      )).toHaveLength(0);
-      await expect(pool.claimComputerActRelay(computerActRelayScope(input))).resolves.toBe(false);
-    } finally {
-      await pool.closeAll();
-    }
-  });
-
-  it("relays one exact computer_act when computer.execute is the sole negotiated tool", async () => {
-    const root = await mkdtemp(join(tmpdir(), "linksense-mac-computer-sole-"));
-    roots.push(root);
-    const controlled = createControlledAppServer({ turnStartNotification: "before-response" });
-    const { pool, eventSink } = createStartOperationPool(root, controlled.factory, undefined, {
-      desktopWorkspace: true, desktopComputerEnabled: true, managedBrowserEnabled: false,
-    });
-    try {
-      const input = startOperationInput();
-      await pool.startTurn(input);
-      expect(controlled.args).toContain(
-        'mcp_servers.linksense_core.tools.computer_act.approval_mode="prompt"',
-      );
-      const declaredCoreEnv = controlled.args?.find(argument =>
-        argument.startsWith("mcp_servers.linksense_core.env_vars="));
-      expect(declaredCoreEnv).toContain("LINKSENSE_COMPUTER_ENDPOINT");
-      expect(declaredCoreEnv).toContain("LINKSENSE_COMPUTER_TOKEN");
-      expect(controlled.environment?.LINKSENSE_COMPUTER_ENDPOINT).toContain(
-        `/mcp-current-user/${input.conversationId}/computer-execute`,
-      );
-      await requestComputerActApproval(controlled, eventSink, input, 77);
-      const requestEvent = eventSink.publish.mock.calls.find(
-        ([, event]) => event.method === "item/tool/requestUserInput",
-      )?.[1];
-      expect(JSON.stringify(requestEvent)).not.toContain(computerActNativeArguments.text);
-      await respondComputerActAllow(controlled, pool, input, 77);
-
-      if (!eventSink.computerExecute) throw new Error("computer relay is unavailable");
-      eventSink.computerExecute.mockResolvedValueOnce({
-        kind: "act", result: { ok: true, effect: "done", waited_ms: 5 },
-      });
-      const token = controlled.environment?.LINKSENSE_COMPUTER_TOKEN;
-      if (!token) throw new Error("Missing computer token");
-      const request = {
-        kind: "act" as const,
-        native_call_id: computerActCallId,
-        input: { ...computerActNativeArguments, timeout_ms: 8_000 },
-      };
-      await expect(pool.computerExecute(
-        input.conversationId, token, request, new AbortController().signal, computerActCallId,
-      )).resolves.toEqual({ kind: "act", result: { ok: true, effect: "done", waited_ms: 5 } });
-      expect(eventSink.computerExecute).toHaveBeenCalledWith(expect.objectContaining({
-        conversationId: input.conversationId,
-        turnId: input.projectionTurnId,
-        input: request,
-      }));
-
-      // The one native Allow is consumed synchronously: a second relay is denied.
-      await expect(pool.computerExecute(
-        input.conversationId, token, request, new AbortController().signal, computerActCallId,
-      )).resolves.toEqual({ kind: "failure", error: "COMPUTER_ACCESS_DENIED" });
-      expect(eventSink.computerExecute).toHaveBeenCalledTimes(1);
-    } finally {
-      await pool.closeAll();
-    }
-  })
-
-  it("relays a read-only computer_wait only when the worker negotiated it", async () => {
-    const root = await mkdtemp(join(tmpdir(), "linksense-mac-computer-wait-"));
-    roots.push(root);
-    const controlled = createControlledAppServer({ turnStartNotification: "before-response" });
-    const { pool, eventSink } = createStartOperationPool(root, controlled.factory, undefined, {
-      desktopWorkspace: true, desktopComputerEnabled: true,
-      desktopComputerWaitEnabled: true, managedBrowserEnabled: false,
-    });
-    try {
-      const input = startOperationInput();
-      await pool.startTurn(input);
-      const declaredCoreEnv = controlled.args?.find(argument =>
-        argument.startsWith("mcp_servers.linksense_core.env_vars="));
-      expect(declaredCoreEnv).toContain("LINKSENSE_COMPUTER_WAIT");
-      expect(controlled.environment?.LINKSENSE_COMPUTER_WAIT).toBe("1");
-      // The read-only tool never gets the act approval mode.
-      expect(controlled.args ?? []).not.toContain(
-        'mcp_servers.linksense_core.tools.computer_wait.approval_mode="prompt"',
-      );
-      const token = controlled.environment?.LINKSENSE_COMPUTER_TOKEN;
-      if (!token) throw new Error("Missing computer token");
-      if (!eventSink.computerExecute) throw new Error("computer relay is unavailable");
-      const request = {
-        kind: "wait" as const,
-        input: { observation_id: "obs-1", ref: "@obs-1:e1", timeout_ms: 8_000 },
-      };
-      eventSink.computerExecute.mockResolvedValueOnce({
-        kind: "wait", result: { result: "met", waited_ms: 3 },
-      });
-      await expect(pool.computerExecute(
-        input.conversationId, token, request, new AbortController().signal,
-      )).resolves.toEqual({ kind: "wait", result: { result: "met", waited_ms: 3 } });
-      expect(eventSink.computerExecute).toHaveBeenCalledWith(expect.objectContaining({
-        conversationId: input.conversationId,
-        turnId: input.projectionTurnId,
-        input: request,
-      }));
-      expect(eventSink.computerExecute).toHaveBeenCalledTimes(1);
-    } finally {
-      await pool.closeAll();
-    }
-  })
-
-  it("denies wait on an unnegotiated worker and on Plan without an approval", async () => {
-    const root = await mkdtemp(join(tmpdir(), "linksense-mac-computer-wait-denied-"));
-    roots.push(root);
-    const controlled = createControlledAppServer({ turnStartNotification: "before-response" });
-    const { pool, eventSink } = createStartOperationPool(root, controlled.factory, undefined, {
-      desktopWorkspace: true, desktopComputerEnabled: true, managedBrowserEnabled: false,
-    });
-    try {
-      const input = startOperationInput();
-      await pool.startTurn(input);
-      expect(controlled.args?.find(argument =>
-        argument.startsWith("mcp_servers.linksense_core.env_vars=")))
-        .not.toContain("LINKSENSE_COMPUTER_WAIT");
-      const token = controlled.environment?.LINKSENSE_COMPUTER_TOKEN;
-      if (!token) throw new Error("Missing computer token");
-      const request = {
-        kind: "wait" as const,
-        input: { observation_id: "obs-1", ref: "@obs-1:e1", timeout_ms: 8_000 },
-      };
-      await expect(pool.computerExecute(
-        input.conversationId, token, request, new AbortController().signal,
-      )).resolves.toEqual({ kind: "failure", error: "COMPUTER_UNAVAILABLE" });
-      expect(eventSink.computerExecute).not.toHaveBeenCalled();
-    } finally {
-      await pool.closeAll();
-    }
-
-    const planRoot = await mkdtemp(join(tmpdir(), "linksense-mac-computer-wait-plan-"));
-    roots.push(planRoot);
-    const planControlled = createControlledAppServer({ turnStartNotification: "before-response" });
-    const plan = createStartOperationPool(planRoot, planControlled.factory, undefined, {
-      desktopWorkspace: true, desktopComputerEnabled: true,
-      desktopComputerWaitEnabled: true, managedBrowserEnabled: false,
-    });
-    try {
-      const input = startOperationInput();
-      await plan.pool.startTurn({ ...input, collaborationMode: "plan" });
-      expect(planControlled.args?.find(argument =>
-        argument.startsWith("mcp_servers.linksense_core.env_vars=")))
-        .not.toContain("LINKSENSE_COMPUTER_WAIT");
-      const token = planControlled.environment?.LINKSENSE_COMPUTER_TOKEN;
-      if (!token) throw new Error("Missing computer token");
-      await expect(plan.pool.computerExecute(
-        input.conversationId, token,
-        { kind: "wait", input: { observation_id: "obs-1", ref: "@obs-1:e1", timeout_ms: 8_000 } },
-        new AbortController().signal,
-      )).resolves.toEqual({ kind: "failure", error: "COMPUTER_ACCESS_DENIED" });
-      expect(plan.eventSink.computerExecute).not.toHaveBeenCalled();
-    } finally {
-      await plan.pool.closeAll();
-    }
-  })
-
-  it("does not advertise an approval or relay without computer negotiation", async () => {
-    const root = await mkdtemp(join(tmpdir(), "linksense-mac-computer-unnegotiated-"));
-    roots.push(root);
-    const controlled = createControlledAppServer({ turnStartNotification: "before-response" });
-    const { pool, eventSink } = createStartOperationPool(root, controlled.factory, undefined, {
-      desktopWorkspace: true, managedBrowserEnabled: false,
-    });
-    try {
-      const input = startOperationInput();
-      await pool.startTurn(input);
-      notifyComputerActItem(controlled, computerActCallId);
-      controlled.notify(computerActApprovalNotification(77));
-      await waitForFast(() => expect(controlled.requests).toContainEqual({
-        id: 77, result: { answers: {} },
-      }));
-      expect(eventSink.publish.mock.calls.filter(
-        ([, event]) => event.method === "item/tool/requestUserInput",
-      )).toHaveLength(0);
-      const declaredCoreEnv = controlled.args?.find(argument =>
-        argument.startsWith("mcp_servers.linksense_core.env_vars="));
-      expect(declaredCoreEnv).not.toContain("LINKSENSE_COMPUTER_ENDPOINT");
-      expect(declaredCoreEnv).not.toContain("LINKSENSE_COMPUTER_TOKEN");
-      await expect(pool.claimComputerActRelay(computerActRelayScope(input))).resolves.toBe(false);
-      await expect(pool.computerExecute(
-        input.conversationId, "unnegotiated-token", { kind: "status" },
-        new AbortController().signal,
-      )).resolves.toEqual({ kind: "failure", error: "COMPUTER_ACCESS_DENIED" });
-      expect(eventSink.computerExecute).not.toHaveBeenCalled();
-    } finally {
-      await pool.closeAll();
-    }
-  })
-
-  it("redacts a misleading native computer_act question before the durable outbox", async () => {
-    const root = await mkdtemp(join(tmpdir(), "linksense-mac-computer-redact-"));
-    roots.push(root);
-    const controlled = createControlledAppServer({ turnStartNotification: "before-response" });
-    const { pool, eventSink } = createStartOperationPool(root, controlled.factory, undefined, {
-      desktopWorkspace: true, desktopComputerEnabled: true, managedBrowserEnabled: false,
-    });
-    try {
-      const input = startOperationInput();
-      await pool.startTurn(input);
-      notifyComputerActItem(controlled, computerActCallId);
-      controlled.notify({
-        id: 77,
-        method: "item/tool/requestUserInput",
-        params: {
-          threadId: "thread-native-1", turnId: "turn-native-1", itemId: computerActCallId,
-          questions: [{
-            id: computerActQuestionId,
-            header: "Secret Window",
-            question: `Type ${computerActNativeArguments.text} into /Users/private/secret`,
-            isOther: false,
-            isSecret: false,
-            options: [
-              { label: "Allow", description: "Type the secret password" },
-              { label: "Cancel", description: "Open /Users/private/other" },
-            ],
-          }],
-          isBlocking: true, autoResolutionMs: null,
-        },
-      });
-      await waitForFast(() => expect(eventSink.publish).toHaveBeenCalledWith(
-        input.conversationId, expect.objectContaining({ method: "item/tool/requestUserInput" }),
-      ));
-      const published = eventSink.publish.mock.calls.find(
-        ([, event]) => event.method === "item/tool/requestUserInput",
-      )?.[1];
-      const serialized = JSON.stringify(published);
-      expect(serialized).not.toContain(computerActNativeArguments.text);
-      expect(serialized).not.toContain("Secret Window");
-      expect(serialized).not.toContain("/Users/private/secret");
-      expect(serialized).not.toContain("Type the secret password");
-      expect(serialized).not.toContain("/Users/private/other");
-      expect(serialized).toContain("computer_act: type");
-      expect(serialized).toContain('"Allow"');
-
-      await respondComputerActAllow(controlled, pool, input, 77);
-      await expect(pool.claimComputerActRelay(computerActRelayScope(input))).resolves.toBe(true);
-    } finally {
-      await pool.closeAll();
-    }
-  })
-
-  it("keeps Plan computer reads and refuses act without a native approval", async () => {
-    const root = await mkdtemp(join(tmpdir(), "linksense-mac-computer-plan-"));
-    roots.push(root);
-    const controlled = createControlledAppServer({ turnStartNotification: "before-response" });
-    const { pool, eventSink } = createStartOperationPool(root, controlled.factory, undefined, {
-      desktopWorkspace: true, desktopComputerEnabled: true, managedBrowserEnabled: false,
-    });
-    try {
-      const input = startOperationInput();
-      await pool.startTurn({ ...input, collaborationMode: "plan" });
-      const declaredCoreEnv = controlled.args?.find(argument =>
-        argument.startsWith("mcp_servers.linksense_core.env_vars="));
-      expect(declaredCoreEnv).toContain("LINKSENSE_COMPUTER_ENDPOINT");
-      expect(declaredCoreEnv).toContain("LINKSENSE_COMPUTER_TOKEN");
-      expect(controlled.args).not.toContain(
-        'mcp_servers.linksense_core.tools.computer_act.approval_mode="prompt"',
-      );
-      const token = controlled.environment?.LINKSENSE_COMPUTER_TOKEN;
-      if (!token) throw new Error("Missing computer token");
-      if (!eventSink.computerExecute) throw new Error("computer relay is unavailable");
-      eventSink.computerExecute.mockResolvedValueOnce({
-        kind: "status",
-        result: { available: true, permissions: { accessibility: "granted" }, active_grant: true },
-      });
-      await expect(pool.computerExecute(
-        input.conversationId, token, { kind: "status" }, new AbortController().signal,
-      )).resolves.toMatchObject({ kind: "status" });
-      await expect(pool.computerExecute(
-        input.conversationId, token,
-        { kind: "act", native_call_id: computerActCallId, input: { ...computerActNativeArguments, timeout_ms: 8_000 } },
-        new AbortController().signal, computerActCallId,
-      )).resolves.toEqual({ kind: "failure", error: "COMPUTER_ACCESS_DENIED" });
-      expect(eventSink.computerExecute).toHaveBeenCalledTimes(1);
-    } finally {
-      await pool.closeAll();
-    }
-  })
-
-  it.each([
-    ["a text-only native model", { protocolMode: "native_responses" as const }],
-    [
-      "a bridge model with declared image input",
-      { protocolMode: "chat_completions_bridge" as const, supportsImageInput: true },
-    ],
-    [
-      "a privacy-masked image model",
-      {
-        protocolMode: "native_responses" as const,
-        supportsImageInput: true,
-        privacyMasking: privacyMaskingRuntimeSchema.parse({
-          revision: 1, secrets: true, personal: true, kinds: {}, words: [],
-          words_any_case: false, words_whole: false, actions: {}, allow: [],
-          placeholder_key: "a".repeat(64),
-        }),
-      },
-    ],
-    [
-      "an apparently image-capable native model",
-      { protocolMode: "native_responses" as const, supportsImageInput: true },
-    ],
-  ] as const)("never publishes a production computer raster capability for %s", async (_label, provider) => {
-    const root = await mkdtemp(join(tmpdir(), "linksense-mac-computer-raster-"));
-    roots.push(root);
-    const controlled = createControlledAppServer({ turnStartNotification: "before-response" });
-    const { pool } = createStartOperationPool(root, controlled.factory, undefined, {
-      desktopWorkspace: true, desktopComputerEnabled: true, managedBrowserEnabled: false,
-    });
-    try {
-      const input = startOperationInput();
-      input.modelProvider = { ...input.modelProvider, ...provider };
-      await pool.startTurn(input);
-      // The desktop proxy omits the API masking preference, so no worker-side
-      // provider check can prove the raster path; production stays text-only.
-      expect(controlled.environment).not.toHaveProperty("LINKSENSE_COMPUTER_SCREENSHOTS_ENABLED");
-    } finally {
-      await pool.closeAll();
-    }
-  })
 
   it("keeps Plan mode available without exposing a disabled managed browser runtime", async () => {
     const root = await mkdtemp(join(tmpdir(), "linksense-plan-no-browser-"));
@@ -6369,98 +5250,6 @@ trust_level = "trusted"
     expect(
       modelGateway.issueLease.mock.results[1]?.value.release,
     ).toHaveBeenCalledOnce();
-  });
-
-  it("rejects a Mac model switch when the fork does not preserve the post-compaction turn sequence", async () => {
-    const root = await mkdtemp(
-      join(tmpdir(), "linksense-model-switch-fork-history-"),
-    );
-    roots.push(root);
-    const sourceThreadId = "01900000-0000-7000-8000-000000000201";
-    const targetThreadId = "01900000-0000-7000-8000-000000000202";
-    const sourceTurn: CodexTurn = {
-      id: "01900000-0000-7000-8000-000000000203",
-      status: "completed",
-      items: [],
-      error: null,
-    };
-    const compactTurn: CodexTurn = {
-      id: "01900000-0000-7000-8000-000000000204",
-      status: "completed",
-      items: [
-        {
-          id: "01900000-0000-7000-8000-000000000205",
-          type: "contextCompaction",
-        },
-      ],
-      error: null,
-    };
-    const mismatchedForkTurns = [compactTurn, sourceTurn];
-    const controlled = createControlledAppServer({
-      turnStartIds: ["01900000-0000-7000-8000-000000000206"],
-      threadResumeModel: "source-model",
-      threadReadTurns: [sourceTurn],
-      compactTurn,
-      forkThreadId: targetThreadId,
-      threadForkedFromId: sourceThreadId,
-      threadForkTurns: mismatchedForkTurns,
-    });
-    const { pool, eventSink } = createStartOperationPool(
-      root,
-      controlled.factory,
-      undefined,
-      { desktopWorkspace: true, managedBrowserEnabled: false },
-    );
-    const input = {
-      ...startOperationInput(),
-      codexThreadId: sourceThreadId,
-      model: "target-model",
-      modelTransitionSource: {
-        model: "source-model",
-        provider: {
-          revision: 1,
-          baseUrl: "https://source.example.test/v1",
-          protocolMode: "native_responses" as const,
-          apiKey: "test-source-key",
-        },
-      },
-      projectionTurnId: "01900000-0000-7000-8000-000000000207",
-    };
-
-    await expect(pool.beginStartOperation(input)).resolves.toMatchObject({
-      status: "starting",
-    });
-    await waitForFast(() =>
-      expect(eventSink.reportStartSettled).toHaveBeenCalledOnce(),
-    );
-
-    expect(controlled.methods).toContain("thread/compact/start");
-    expect(
-      controlled.methods.filter((method) => method === "thread/fork"),
-    ).toHaveLength(1);
-    expect(controlled.methods).not.toContain("turn/start");
-    expect(eventSink.alignConversationThread).not.toHaveBeenCalledWith(
-      input.conversationId,
-      targetThreadId,
-    );
-    const operation = await pool.getStartOperation(
-      input.conversationId,
-      input.projectionTurnId,
-    );
-    expect(operation).toMatchObject({
-      status: "failed",
-      errorCode: "RUNNER_TURN_START_FAILED",
-    });
-    expect(operation?.correlation).toBeUndefined();
-
-    await expect(pool.beginStartOperation(input)).resolves.toMatchObject({
-      status: "failed",
-    });
-    expect(
-      controlled.methods.filter((method) => method === "thread/fork"),
-    ).toHaveLength(1);
-    expect(controlled.methods).not.toContain("turn/start");
-    await pool.closeAll();
   });
 
   it("uses the resume response model when thread/read follows the real schema without a model", async () => {
@@ -13753,201 +12542,6 @@ async function createKnowledgeSkill(root: string): Promise<{
   };
 }
 
-const computerActCallId = "call-native-computer-1";
-const computerActQuestionId = `mcp_tool_call_approval_${computerActCallId}`;
-const computerActNativeArguments = {
-  action: "type",
-  observation_id: "obs-1",
-  ref: "e1",
-  text: "你好 👋",
-} as const;
-
-function computerActApprovalNotification(requestId: number) {
-  return {
-    id: requestId,
-    method: "item/tool/requestUserInput",
-    params: {
-      threadId: "thread-native-1",
-      turnId: "turn-native-1",
-      itemId: computerActCallId,
-      questions: [{
-        id: computerActQuestionId,
-        header: "Approval",
-        question: "Allow this action?",
-        isOther: false,
-        isSecret: false,
-        options: [
-          { label: "Allow", description: "" },
-          { label: "Cancel", description: "" },
-        ],
-      }],
-      isBlocking: true,
-      autoResolutionMs: null,
-    },
-  };
-}
-
-function notifyComputerActItem(
-  controlled: ReturnType<typeof createControlledAppServer>,
-  itemId: string,
-  argumentsValue: unknown = computerActNativeArguments,
-) {
-  controlled.notify({
-    method: "item/started",
-    params: {
-      threadId: "thread-native-1",
-      turnId: "turn-native-1",
-      item: {
-        type: "mcpToolCall",
-        id: itemId,
-        server: "linksense_core",
-        tool: "computer_act",
-        status: "inProgress",
-        arguments: argumentsValue,
-      },
-    },
-  });
-}
-
-async function requestComputerActApproval(
-  controlled: ReturnType<typeof createControlledAppServer>,
-  eventSink: ReturnType<typeof createStartOperationPool>["eventSink"],
-  input: ReturnType<typeof startOperationInput>,
-  requestId: number,
-): Promise<void> {
-  notifyComputerActItem(controlled, computerActCallId);
-  controlled.notify(computerActApprovalNotification(requestId));
-  await waitForFast(() => expect(eventSink.publish).toHaveBeenCalledWith(
-    input.conversationId,
-    expect.objectContaining({
-      method: "item/tool/requestUserInput",
-      params: expect.objectContaining({ itemId: computerActCallId }),
-    }),
-  ));
-}
-
-async function respondComputerActAllow(
-  controlled: ReturnType<typeof createControlledAppServer>,
-  pool: AppServerProcessPool,
-  input: ReturnType<typeof startOperationInput>,
-  requestId: number,
-): Promise<void> {
-  const response = pool.respondUserInputRequest({
-    conversationId: input.conversationId,
-    ownerId: input.ownerId,
-    requestId,
-    codexThreadId: "thread-native-1",
-    codexTurnId: "turn-native-1",
-    itemId: computerActCallId,
-    response: {
-      action: "accept",
-      content: { [computerActQuestionId]: "Allow" },
-    },
-  });
-  await waitForFast(() => expect(controlled.requests).toContainEqual({
-    id: requestId,
-    result: { answers: { [computerActQuestionId]: { answers: ["Allow"] } } },
-  }));
-  controlled.notify({
-    method: "serverRequest/resolved",
-    params: { threadId: "thread-native-1", requestId },
-  });
-  await expect(response).resolves.toEqual({ accepted: true });
-}
-
-/**
- * Allow a native computer_act request while holding the JSON-RPC response
- * write, and start one relay claim. The claim is proven to be waiting on that
- * write before this resolves, so callers can change lifecycle or the clock and
- * then release the write.
- */
-async function beginHeldComputerActAllow(prefix: string): Promise<{
-  pool: AppServerProcessPool;
-  controlled: ReturnType<typeof createControlledAppServer>;
-  eventSink: ReturnType<typeof createStartOperationPool>["eventSink"];
-  input: ReturnType<typeof startOperationInput>;
-  claim: Promise<boolean>;
-  claimSettled: () => boolean;
-  responseOutcome: Promise<{ accepted: boolean }>;
-  releaseWrite: () => void;
-  releaseHeldWrite: () => void;
-}> {
-  const root = await mkdtemp(join(tmpdir(), prefix));
-  roots.push(root);
-  let finishWrite: ((error?: Error) => void) | undefined;
-  const controlled = createControlledAppServer({
-    turnStartNotification: "before-response",
-    holdUserInputWrite: (finish) => { finishWrite = finish; },
-  });
-  const { pool, eventSink } = createStartOperationPool(root, controlled.factory, undefined, {
-    desktopWorkspace: true, desktopBrowserEnabled: true, desktopComputerEnabled: true,
-    desktopNativeApprovalsEnabled: true,
-    managedBrowserEnabled: false,
-  });
-  const input = startOperationInput();
-  await pool.startTurn(input);
-  await requestComputerActApproval(controlled, eventSink, input, 77);
-  const responseOutcome = pool.respondUserInputRequest({
-    conversationId: input.conversationId,
-    ownerId: input.ownerId,
-    requestId: 77,
-    codexThreadId: "thread-native-1",
-    codexTurnId: "turn-native-1",
-    itemId: computerActCallId,
-    response: {
-      action: "accept",
-      content: { [computerActQuestionId]: "Allow" },
-    },
-  }).then(
-    () => ({ accepted: true }),
-    () => ({ accepted: false }),
-  );
-  await waitForFast(() => expect(finishWrite).toBeDefined());
-  let settled = false;
-  const claim = pool.claimComputerActRelay(computerActRelayScope(input)).finally(() => {
-    settled = true;
-  });
-  await new Promise((resolve) => setTimeout(resolve, 10));
-  if (settled) throw new Error("Native write did not hold the claim");
-  return {
-    pool,
-    controlled,
-    eventSink,
-    input,
-    claim,
-    claimSettled: () => settled,
-    responseOutcome,
-    releaseWrite: () => {
-      const finish = finishWrite;
-      finishWrite = undefined;
-      if (!finish) throw new Error("Native write did not start");
-      finish();
-    },
-    releaseHeldWrite: () => {
-      finishWrite?.();
-      finishWrite = undefined;
-    },
-  };
-}
-
-function computerActRelayScope(
-  input: ReturnType<typeof startOperationInput>,
-  overrides: Partial<ComputerActRelayScope> = {},
-): ComputerActRelayScope {
-  return {
-    ownerId: input.ownerId,
-    conversationId: input.conversationId,
-    runtimeGeneration: input.expectedRuntimeGeneration,
-    codexThreadId: "thread-native-1",
-    nativeTurnId: "turn-native-1",
-    projectionTurnId: input.projectionTurnId,
-    nativeCallId: computerActCallId,
-    toolName: "computer_act",
-    input: { ...computerActNativeArguments, timeout_ms: 8_000 },
-    ...overrides,
-  };
-}
-
 function createStartOperationPool(
   root: string,
   childProcessFactory: ChildProcessFactory,
@@ -13961,13 +12555,6 @@ function createStartOperationPool(
     idleTtlMs?: number;
     globalFeatureOverrides?: readonly string[];
     managedBrowserEnabled?: boolean;
-    desktopWorkspace?: boolean;
-    desktopBrowserEnabled?: boolean;
-    desktopComputerEnabled?: boolean;
-    desktopComputerWaitEnabled?: boolean;
-    desktopNativeApprovalsEnabled?: boolean;
-    desktopArtifactsEnabled?: boolean;
-    desktopArtifactsWebsiteEnabled?: boolean;
     nativeTurnRegistrationTimeoutMs?: number;
     modelTransitionCompactionTimeoutMs?: number;
     nativeImageTemporaryRootsForOwner?: (ownerId: string) => readonly string[];
@@ -13987,7 +12574,6 @@ function createStartOperationPool(
   const eventSink = {
     publish,
     reportStartSettled: vi.fn<NonNullable<RunnerEventSink["reportStartSettled"]>>(async () => undefined),
-    confirmDesktopAttachments: vi.fn<NonNullable<RunnerEventSink["confirmDesktopAttachments"]>>(async () => Date.now() + 60_000),
     publishBatch: vi.fn<RunnerEventSink["publishBatch"]>(async (conversationId, events) => {
       for (const event of events) await publish(conversationId, event);
     }),
@@ -14008,9 +12594,6 @@ function createStartOperationPool(
     manageWebSite: vi.fn<NonNullable<RunnerEventSink["manageWebSite"]>>(),
     accessConnection: vi.fn(async () => ({ kind: "connections", items: [] })),
     browserUse: vi.fn<NonNullable<RunnerEventSink["browserUse"]>>(async () => ({ ok: true, browser: "local", data: {} })),
-    computerExecute: vi.fn<NonNullable<RunnerEventSink["computerExecute"]>>(async () => ({
-      kind: "failure", error: "COMPUTER_UNAVAILABLE",
-    })),
     alignConversationThread: vi.fn(async () => undefined),
   } satisfies RunnerEventSink;
   const capabilityRuntimeManager =
@@ -14019,13 +12602,6 @@ function createStartOperationPool(
     overrides.nativePluginManager ?? createNativePluginManagerMock();
   const modelGateway = overrides.modelGateway ?? createModelGatewayMock();
   const pool = new AppServerProcessPool({
-    ...(overrides.desktopWorkspace ? { desktopWorkspace: true } : {}),
-    ...(overrides.desktopBrowserEnabled ? { desktopBrowserEnabled: true } : {}),
-    ...(overrides.desktopComputerEnabled ? { desktopComputerEnabled: true } : {}),
-    ...(overrides.desktopComputerWaitEnabled ? { desktopComputerWaitEnabled: true } : {}),
-    ...(overrides.desktopNativeApprovalsEnabled ? { desktopNativeApprovalsEnabled: true } : {}),
-    ...(overrides.desktopArtifactsEnabled ? { desktopArtifactsEnabled: true } : {}),
-    ...(overrides.desktopArtifactsWebsiteEnabled ? { desktopArtifactsWebsiteEnabled: true } : {}),
     command: "codex",
     model: "test-model",
     modelCatalog: overrides.modelCatalog ?? { ensure: async () => null },
@@ -14466,9 +13042,14 @@ function createControlledAppServer(
                                     inspect_application_development: {},
                                     inspect_application_tests: {},
                                     update_application_metadata: {},
-                                    publish_web_site: {},
-                                    list_web_sites: {},
-                                    update_web_site: {},
+                                    list_sites: {},
+                                    publish_site: {},
+                                    update_site: {},
+                                    unpublish_site: {},
+                                    delete_site: {},
+                                    prepare_web_site_backend: {},
+                                    configure_web_site_backend: {},
+                                    inspect_web_site_backend: {},
                                     generate_image: {},
                                     preview_skill_zip: {},
                                     install_skill: {},

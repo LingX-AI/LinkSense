@@ -14,9 +14,13 @@ import type {
   RunnerMemoryUsageCapture,
   RunnerPrivacyMaskingCapture,
 } from "@linksense/shared";
-import { MAX_ADVANCED_PRIVACY_MASKING_TEXT_LENGTH } from "@linksense/shared";
+import {
+  MAX_ADVANCED_PRIVACY_MASKING_HITS,
+  MAX_ADVANCED_PRIVACY_MASKING_TEXT_LENGTH,
+} from "@linksense/shared";
 
 import { ModelGateway } from "../src/model-gateway/model-gateway.js";
+import type { SensitiveDataRelay } from "../src/model-gateway/sensitive-data.js";
 import { parseSseStream } from "../src/model-gateway/sse.js";
 
 type JsonObject = Record<string, unknown>;
@@ -59,6 +63,7 @@ async function startGateway(
     onPrivacyMasking?: (
       capture: RunnerPrivacyMaskingCapture,
     ) => Promise<void>;
+    sensitiveDataRelay?: SensitiveDataRelay;
   } = {},
 ): Promise<ModelGateway> {
   const gateway = new ModelGateway({
@@ -171,6 +176,79 @@ function placeholderIn(value: unknown): string | null {
 }
 
 describe("ModelGateway privacy masking", () => {
+  it("masks a request before sensitive-data inspection and reuses the placeholder upstream", async () => {
+    let inspected: JsonObject | null = null;
+    const relay = vi.fn<SensitiveDataRelay>(async (_ownerId, input) => {
+      if (input.kind === "inspect") {
+        inspected = JSON.parse(input.context ?? "null") as JsonObject;
+      }
+      return { action: "forward" };
+    });
+    const fetchUpstream = vi.fn<typeof fetch>(async () =>
+      Response.json({ id: "masked-routing", status: "completed", output: [] }));
+    const gateway = await startGateway({
+      fetch: fetchUpstream,
+      sensitiveDataRelay: relay,
+    });
+    const lease = gateway.issueLease({
+      ...leaseMetering,
+      conversationId: "masked-sensitive-routing",
+      revision: 1,
+      upstreamBaseUrl: "https://provider.example.test/v1",
+      apiKey: "provider-key",
+      protocolMode: "native_responses",
+      model: "model-a",
+      privacyMasking: masking,
+    });
+
+    const response = await requestGateway(gateway, lease.token, {
+      model: "model-a",
+      input: `my key is ${secret}`,
+    });
+
+    expect(response.status).toBe(200);
+    expect(inspected).not.toBeNull();
+    expect(JSON.stringify(inspected)).not.toContain(secret);
+    const inspectedPlaceholder = placeholderIn(inspected);
+    expect(inspectedPlaceholder).not.toBeNull();
+    const forwarded = JSON.parse(
+      String(fetchUpstream.mock.calls[0]?.[1]?.body),
+    ) as JsonObject;
+    expect(JSON.stringify(forwarded)).not.toContain(secret);
+    expect(placeholderIn(forwarded)).toBe(inspectedPlaceholder);
+  });
+
+  it("blocks privacy policy violations before calling the sensitive-data relay", async () => {
+    const relay = vi.fn<SensitiveDataRelay>(async () => ({ action: "forward" }));
+    const fetchUpstream = vi.fn<typeof fetch>();
+    const gateway = await startGateway({
+      fetch: fetchUpstream,
+      sensitiveDataRelay: relay,
+    });
+    const lease = gateway.issueLease({
+      ...leaseMetering,
+      conversationId: "blocked-sensitive-routing",
+      revision: 1,
+      upstreamBaseUrl: "https://provider.example.test/v1",
+      apiKey: "provider-key",
+      protocolMode: "native_responses",
+      model: "model-a",
+      privacyMasking: { ...masking, actions: { API_KEY: "block" } },
+    });
+
+    const response = await requestGateway(gateway, lease.token, {
+      model: "model-a",
+      input: `my key is ${secret}`,
+    });
+
+    expect(response.status).toBe(422);
+    expect(await response.json()).toMatchObject({
+      error: { code: "privacy_masking_blocked" },
+    });
+    expect(relay).not.toHaveBeenCalled();
+    expect(fetchUpstream).not.toHaveBeenCalled();
+  });
+
   it("masks a native Responses request and restores the whole JSON reply", async () => {
     const received: { body: JsonObject | null } = { body: null };
     const upstream = await startUpstream(async (request, response) => {
@@ -237,6 +315,166 @@ describe("ModelGateway privacy masking", () => {
     const tools = upstreamBody?.tools as Array<JsonObject>;
     expect(String(tools[0]?.description)).not.toContain(secret);
     expect(JSON.stringify(upstreamBody?.metadata)).not.toContain(secret);
+  });
+
+  it.each([
+    "native_responses",
+    "responses_tool_compat",
+    "chat_completions_bridge",
+  ] as const)("remasks restored assistant history before sending it through %s", async (protocolMode) => {
+    const password = "FixturePassword-17!";
+    const cardNumber = "4111111111111111";
+    const userMessage = (text: string) => ({
+      type: "message",
+      role: "user",
+      content: [{ type: "input_text", text }],
+    });
+    const original = userMessage(`password=${password}\nbank card number: ${cardNumber}`);
+    const fetchUpstream = vi.fn<typeof fetch>(async (_url, init) => {
+      const outbound = String(init?.body);
+      const passwordTag = outbound.match(/\{\{SECRET_[0-9a-f]{16}\}\}/u)?.[0];
+      const cardTag = outbound.match(/\{\{BANK_CARD_[0-9a-f]{16}\}\}/u)?.[0];
+      const text = passwordTag && cardTag ? `Echo: ${passwordTag} / ${cardTag}` : "ok";
+      if (protocolMode === "chat_completions_bridge") {
+        return Response.json({
+          id: "chat-history", choices: [{ message: { role: "assistant", content: text } }],
+        });
+      }
+      return Response.json({
+        id: "resp-history", object: "response", status: "completed",
+        output: [{
+          type: "message", role: "assistant", content: [{ type: "output_text", text }],
+        }],
+      });
+    });
+    const gateway = await startGateway({ fetch: fetchUpstream });
+    const issueLease = () => gateway.issueLease({
+      ...leaseMetering,
+      conversationId: "restored-assistant-history",
+      revision: 1,
+      upstreamBaseUrl: "https://provider.example.test/v1",
+      apiKey: "provider-key",
+      protocolMode,
+      model: "model-a",
+      privacyMasking: { ...masking, personal_rules: { BANK_CARD: "mask" } },
+    });
+    const lease = issueLease();
+
+    const first = await requestGateway(gateway, lease.token, { model: "model-a", input: [original] });
+    expect(first.status).toBe(200);
+    const payload: unknown = await first.json();
+    const restoredReply = {
+      output: [{ role: "assistant", content: [{ text: `Echo: ${password} / ${cardNumber}` }] }],
+    };
+    expect(payload).toMatchObject(restoredReply);
+    if (!isObject(payload) || !Array.isArray(payload.output)) {
+      throw new Error("missing assistant output");
+    }
+    const firstOutbound = String(fetchUpstream.mock.calls[0]?.[1]?.body);
+    expect(firstOutbound).not.toContain(password);
+    expect(firstOutbound).not.toContain(cardNumber);
+
+    const second = await requestGateway(gateway, lease.token, {
+      model: "model-a", input: [...payload.output, userMessage("Continue.")],
+    });
+    expect(second.status).toBe(200);
+    expect(await second.json()).toMatchObject(restoredReply);
+    expect(fetchUpstream).toHaveBeenCalledTimes(2);
+
+    lease.release();
+    const resumed = issueLease();
+    const replay = await requestGateway(gateway, resumed.token, {
+      model: "model-a", input: [...payload.output, original],
+    });
+    expect(replay.status).toBe(200);
+    expect(await replay.json()).toMatchObject(restoredReply);
+    expect(fetchUpstream).toHaveBeenCalledTimes(3);
+
+    for (const [, request] of fetchUpstream.mock.calls.slice(1)) {
+      const outbound = String(request?.body);
+      expect(outbound.includes(password)).toBe(false);
+      expect(outbound.includes(cardNumber)).toBe(false);
+      expect(outbound).toMatch(/Echo: \{\{SECRET_[0-9a-f]{16}\}\} \/ \{\{BANK_CARD_[0-9a-f]{16}\}\}/u);
+    }
+  });
+
+  it("remasks a constituent secret echoed after an overlapping custom rule", async () => {
+    const password = "Acme-123!";
+    const fetchUpstream = vi.fn<typeof fetch>(async () => Response.json({
+      id: "resp-overlap-history", object: "response", status: "completed",
+      output: [{
+        type: "message", role: "assistant",
+        content: [{ type: "output_text", text: `Saved ${password}` }],
+      }],
+    }));
+    const gateway = await startGateway({ fetch: fetchUpstream });
+    const lease = gateway.issueLease({
+      ...leaseMetering,
+      conversationId: "overlapping-secret-history",
+      revision: 1,
+      upstreamBaseUrl: "https://provider.example.test/v1",
+      apiKey: "provider-key",
+      protocolMode: "native_responses",
+      model: "model-a",
+      privacyMasking: {
+        ...masking,
+        custom_rules: [{
+          id: businessRuleId, name: "Assignment", type: "regex",
+          pattern: "password=[A-Za-z-]+[0-9]+!", action: "mask",
+        }],
+      },
+    });
+
+    const first = await requestGateway(gateway, lease.token, {
+      model: "model-a",
+      input: [{
+        type: "message", role: "user",
+        content: [{ type: "input_text", text: `password=${password}` }],
+      }],
+    });
+    expect(first.status).toBe(200);
+    const payload: unknown = await first.json();
+    if (!isObject(payload) || !Array.isArray(payload.output)) {
+      throw new Error("missing assistant output");
+    }
+    const second = await requestGateway(gateway, lease.token, {
+      model: "model-a",
+      input: [...payload.output, { role: "user", content: "Use it again" }],
+    });
+    expect(second.status).toBe(200);
+
+    const firstOutbound = String(fetchUpstream.mock.calls[0]?.[1]?.body);
+    expect(firstOutbound).not.toContain(password);
+    const outbound = String(fetchUpstream.mock.calls[1]?.[1]?.body);
+    expect(outbound).not.toContain(password);
+    expect(outbound).toMatch(/Saved \{\{SECRET_[0-9a-f]{16}\}\}/u);
+  });
+
+  it("blocks sending assistant history when matching previously masked secrets exceeds the budget", async () => {
+    const password = "FixturePassword-17!";
+    const fetchUpstream = vi.fn<typeof fetch>();
+    const gateway = await startGateway({ fetch: fetchUpstream });
+    const lease = gateway.issueLease({
+      ...leaseMetering,
+      conversationId: "history-masking-budget",
+      revision: 1,
+      upstreamBaseUrl: "https://provider.example.test/v1",
+      apiKey: "provider-key",
+      protocolMode: "native_responses",
+      model: "model-a",
+      privacyMasking: masking,
+    });
+
+    const response = await requestGateway(gateway, lease.token, {
+      model: "model-a",
+      input: [
+        { role: "assistant", content: `${password}\n`.repeat(MAX_ADVANCED_PRIVACY_MASKING_HITS + 1) },
+        { role: "user", content: `password=${password}` },
+      ],
+    });
+    expect(response.status).toBe(503);
+    expect(await response.json()).toMatchObject({ error: { code: "privacy_masking_unavailable" } });
+    expect(fetchUpstream).not.toHaveBeenCalled();
   });
 
   it("tells the model placeholders are put back before anything runs", async () => {

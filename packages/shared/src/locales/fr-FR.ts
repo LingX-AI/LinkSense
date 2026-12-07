@@ -26,7 +26,7 @@ export const errorMessages: Record<ErrorCode, string> = {
   WEB_SEARCH_RESPONSE_INVALID: "Le service a renvoyé des résultats inutilisables. Contactez un administrateur.",
   WEB_SEARCH_TIMEOUT: "La recherche a expiré. Réessayez plus tard.",
   PRIVACY_MASKING_SETTINGS_UNAVAILABLE: "Les paramètres de masquage de confidentialité sont temporairement indisponibles. Pour éviter d’envoyer du contenu non masqué, réessayez plus tard ou contactez un administrateur.",
-  DESKTOP_PRIVACY_MASKING_UNAVAILABLE: "Le masquage de confidentialité est activé, donc un nouveau tour ne peut pas s’exécuter sur ce Mac. Si le cloud est disponible, vous pouvez y continuer.",
+  DESKTOP_PRIVACY_MASKING_UNAVAILABLE: "Le masquage de confidentialité est activé. Les tâches locales de l’application ne peuvent donc pas utiliser le modèle distant. Demandez à un administrateur d’ajuster la politique de masquage.",
 
   CONNECTION_CLIENT_SECRET_REQUIRED: "Saisissez le secret de l’application. Si vous changez son identifiant, saisissez aussi le secret de la nouvelle application.",
   CONNECTION_CLIENT_CHANGE_REQUIRES_CONFIRMATION: "Comptes autorisés : {{count}}. Changer l’identifiant de l’application impose à ces utilisateurs de se reconnecter. Confirmez cet effet avant d’enregistrer.",
@@ -60,7 +60,7 @@ export const errorMessages: Record<ErrorCode, string> = {
  WEB_SITE_RESOURCES_MISSING: "Une ressource de la page manque ({{path}}). Demandez à l’assistant de la tâche source d’enregistrer la page avec ses ressources avant de publier",
  WEB_SITE_BUNDLE_INVALID: "Le paquet de la page est incomplet ou contient des fichiers non pris en charge. Corrigez-le dans la tâche source et réessayez",
  CLIENT_UPDATE_REQUIRED: "Le système a été mis à jour. Actualisez cette page pour continuer.",
- DESKTOP_UPDATE_REQUIRED: "L’application de bureau et le serveur sont incompatibles. Mettez l’application à jour ou contactez votre administrateur si la connexion reste impossible.",
+
  SERVICE_TEMPORARILY_UNAVAILABLE: "Le système est temporairement indisponible. Réessayez dans un instant.",
  APPLICATION_VERSION_TOO_LOW: "La version doit être supérieure à la dernière version existante v{{version}}. Choisissez une version supérieure.",
  APPLICATION_RUNTIME_BUSY: "Cette application a des tâches ordinaires en cours et ne peut pas être enregistrée ni mise à jour. Arrêtez-les ou attendez leur fin, puis réessayez.",
@@ -232,10 +232,7 @@ export const errorMessages: Record<ErrorCode, string> = {
  TURN_START_CLOSED: "La soumission précédente est terminée. Cette demande n’a pas été exécutée. Envoyez-la à nouveau.",
  RUNNER_UNAVAILABLE: "Le service d’exécution est indisponible. Réessayez plus tard.",
  RUNNER_OPERATION_UNCERTAIN: "Il n’est pas encore confirmé que votre Mac a exécuté cette opération. Attendez la mise à jour de son état avant de la renvoyer.",
- DESKTOP_DEVICE_REVOKED: "L’accès à ce Mac a été révoqué. Le contenu existant a été conservé. Vérifiez sur le Mac où la tâche s’est arrêtée.",
- DESKTOP_LOCAL_TARGET_RETIRED: "L’exécution locale n’est plus disponible. Les nouvelles tâches s’exécutent uniquement dans le cloud.",
- DESKTOP_LOCAL_TOOLS_DISABLED: "Les outils locaux sont désactivés sur ce Mac. Réactivez-les dans les réglages.",
- DESKTOP_FILE_ROOT_NOT_FOUND: "Ce dossier local n’existe plus ou a été supprimé.",
+
  DEPLOYMENT_STOPPED: "Cette tâche a été arrêtée pour une mise à jour du système. Le contenu existant est conservé. Vérifiez la progression avant de continuer manuellement.",
  EXECUTION_SERVICE_INCOMPATIBLE: "Les versions du service d’exécution sont incompatibles. Réessayez plus tard. Si le problème persiste, contactez un administrateur.",
  AUTH_INVALID_CREDENTIALS: "E-mail ou mot de passe invalide.",
@@ -296,20 +293,6 @@ export const errorMessages: Record<ErrorCode, string> = {
 
 export const auditMessages = {
  actions: {
-   desktop_device_paired: "Ordinateur associé",
-   desktop_device_registered: "Outils locaux connectés",
-   desktop_file_root_added: "Dossier local ajouté",
-   desktop_file_root_updated: "Autorisation du dossier local mise à jour",
-   desktop_file_root_removed: "Dossier local supprimé",
-   desktop_device_renamed: "Ordinateur renommé",
-   desktop_device_revoked: "Accès de l’ordinateur révoqué",
-   desktop_tool_requested: "Requête d’outil de bureau",
-   desktop_approval_responded: "Réponse à la demande d’autorisation sur le bureau",
-   computer_session_started: "Session de l’ordinateur local démarrée",
-   computer_session_paused: "Session de l’ordinateur local mise en pause",
-   computer_session_stopped: "Session de l’ordinateur local arrêtée",
-   computer_permission_granted: "Autorisation de l’ordinateur local accordée",
-   computer_permission_revoked: "Autorisation de l’ordinateur local révoquée",
    web_search_settings_updated: "Paramètres de recherche web mis à jour",
     connection_settings_updated: "Configuration du connecteur mise à jour",
     connection_authorized: "Connexion autorisée",
@@ -329,10 +312,6 @@ export const auditMessages = {
  user_admin_self_change_rejected: "Modification de ses propres droits par l’administrateur refusée", user_avatar_replaced: "Avatar de l’utilisateur remplacé", user_created: "Utilisateur créé", user_disabled: "Utilisateur désactivé", user_email_change_rejected: "Modification de l’e-mail utilisateur refusée", user_email_changed: "E-mail utilisateur modifié", user_enabled: "Utilisateur activé", user_group_created: "Groupe d’utilisateurs créé", user_group_deleted: "Groupe d’utilisateurs supprimé", user_group_updated: "Groupe d’utilisateurs mis à jour", user_last_enabled_admin_change_rejected: "Modification du dernier administrateur activé refusée", user_password_changed: "Mot de passe utilisateur modifié", user_profile_updated: "Profil utilisateur mis à jour", user_self_registered: "Inscription autonome de l’utilisateur terminée", user_signed_in: "Utilisateur connecté", user_updated: "Utilisateur mis à jour", users_imported: "Utilisateurs importés", quota_settings_updated: "Paramètres de quotas mis à jour", member_credit_quotas_reset: "Quotas de crédits des membres réinitialisés", member_credit_limits_applied: "Limites de crédits des membres appliquées", users_credit_limits_updated: "Quotas de crédits des utilisateurs mis à jour", weixin_connection_created: "Connexion Weixin créée", weixin_connection_deleted: "Connexion Weixin supprimée", weixin_connection_reconnected: "Connexion Weixin rétablie", weixin_connection_updated: "Connexion Weixin mise à jour",
  },
  targetTypes: {
-   desktop_device: "Ordinateur",
-   desktop_file_root: "Dossier local",
-   local_computer_session: "Session de l’ordinateur local",
-   computer_permission_grant: "Autorisation de l’ordinateur local",
    web_search: "Configuration de recherche web",
     connection_provider: "Connecteur",
     connection: "Connexion personnelle", web_site: "Site partagé", application: "Application", application_distribution: "Partage et référencement d’application", application_external_access: "Accès externe d’application", application_external_session: "Session externe d’application", application_grant: "Autorisation d’application", authentication_provider: "Fournisseur d’authentification", automation: "Automatisation", automation_run: "Exécution d’automatisation", capability: "Plugin ou compétence", conversation: "Tâche", conversation_file: "Fichier de tâche", conversation_goal: "Objectif de tâche", conversation_plan_review: "Révision du plan de tâche", conversation_turn: "Tour de tâche", conversation_turn_attempt: "Tentative de tour de tâche", conversation_user_input_request: "Demande de saisie de tâche", codex_turn: "Tour d’exécution", credential: "Identifiants", document: "Document", document_version: "Version de document", feedback: "Avis utilisateur", bot_channel_connection: "Connexion de canal de messagerie", feishu_connection: "Connexion Feishu", image_generation: "Configuration de génération d’images", image_understanding: "Configuration d’analyse d’images", knowledge_base: "Base de connaissances", knowledge_base_maintenance_task: "Tâche de maintenance de base", knowledge_base_source: "Source de base de connaissances", knowledge_model: "Modèle de connaissances", knowledge_source_provider: "Fournisseur de source de connaissances", maintenance_job: "Tâche de maintenance", marketplace_listing: "Élément du catalogue", mcp_server: "Serveur MCP", model_provider: "Fournisseur de modèles", model_provider_model: "Modèle fournisseur", object: "Objet de stockage", pending_request: "Demande en attente", system: "Système", system_settings: "Paramètres système", user: "Utilisateur", user_batch: "Lot d’utilisateurs", user_group: "Groupe d’utilisateurs", user_import: "Import d’utilisateurs", voice_transcription: "Configuration de transcription vocale", weixin_connection: "Connexion Weixin" },

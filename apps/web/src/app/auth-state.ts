@@ -1,6 +1,5 @@
 import { createContext, useContext } from "react"
 
-import type { MacSignOutOptions } from "@/adapters/desktop/mygo"
 import type { AccessSession, User } from "@/api/contracts"
 
 export type AuthContextValue = {
@@ -13,7 +12,7 @@ export type AuthContextValue = {
   retryRestore?: () => void
   canRestoreLocalHistory?: boolean
   desktopOfflineSuppressed?: boolean
-  signOut: (options?: MacSignOutOptions) => Promise<void>
+  signOut: () => Promise<void>
 }
 
 export const AuthContext = createContext<AuthContextValue | null>(null)

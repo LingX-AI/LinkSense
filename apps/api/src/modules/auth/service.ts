@@ -697,8 +697,12 @@ export class AuthService {
     metadata: SessionMetadata,
   ): Promise<AuthSession> {
     const user = await this.options.persistence.findUserById(userId)
-    if (!user || user.status !== "active" || user.email !== expectedEmail ||
-      user.authValidAfter.toISOString() !== expectedAuthValidAfter) {
+    if (
+      !user ||
+      user.status !== "active" ||
+      user.email !== expectedEmail ||
+      user.authValidAfter.toISOString() !== expectedAuthValidAfter
+    ) {
       throw new AppError("AUTH_SESSION_EXPIRED")
     }
     return this.createSession(user, user.lastLoginMethod ?? "password", metadata)

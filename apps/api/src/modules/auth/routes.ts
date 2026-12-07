@@ -71,21 +71,29 @@ export const authRoutes: FastifyPluginAsync<AuthRoutesOptions> = async (
 
   if (options.desktopLogin) {
     const desktopLogin = options.desktopLogin
-    app.post("/desktop/authorize", {
-      preHandler: options.authenticate ?? missingAuthenticationHook,
-    }, async (request, reply) => {
-      assertCookieRequestOrigin(request)
-      const body = desktopLoginAuthorizeInputSchema.parse(request.body)
-      const user = await resolveAuthenticatedUser(request, options)
-      const result = desktopLoginCodeSchema.parse(await desktopLogin.authorize(body, user, requestMetadata(request)))
-      return reply.header("cache-control", "no-store").send(ok(result, request))
-    })
+    app.post(
+      "/desktop/authorize",
+      { preHandler: options.authenticate ?? missingAuthenticationHook },
+      async (request, reply) => {
+        assertCookieRequestOrigin(request)
+        const body = desktopLoginAuthorizeInputSchema.parse(request.body)
+        const user = await resolveAuthenticatedUser(request, options)
+        const result = desktopLoginCodeSchema.parse(
+          await desktopLogin.authorize(body, user, requestMetadata(request)),
+        )
+        return reply.header("cache-control", "no-store").send(ok(result, request))
+      },
+    )
     app.post("/desktop/exchange", async (request, reply) => {
       assertCookieRequestOrigin(request)
       const body = desktopLoginExchangeInputSchema.parse(request.body)
       const session = await desktopLogin.exchange(body, requestMetadata(request))
-      setRefreshCookie(reply, cookieName, session.refreshToken,
-        requestUsesSecureCookies(request, options.secureCookies))
+      setRefreshCookie(
+        reply,
+        cookieName,
+        session.refreshToken,
+        requestUsesSecureCookies(request, options.secureCookies),
+      )
       return reply.header("cache-control", "no-store").code(204).send()
     })
   }

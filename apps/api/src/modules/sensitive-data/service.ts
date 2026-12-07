@@ -482,6 +482,9 @@ function localResult(local: LocalModel | null): SensitiveDataRelayResult {
       protocolMode: channel.protocolMode,
       apiKey: channel.apiKey,
       revision,
+      ...(model.supports_image_input === undefined
+        ? {}
+        : { supportsImageInput: model.supports_image_input }),
       pricing: {
         input_price_per_million: model.input_price_per_million,
         cached_input_price_per_million: model.cached_input_price_per_million,

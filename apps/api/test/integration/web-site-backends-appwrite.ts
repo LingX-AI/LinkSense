@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 import { z } from "zod";
-import { webSiteBackendConfigureSchema } from "@linksense/shared";
+import { conversationWebSitesSchema, webSiteBackendConfigureSchema, webSiteToolApprovalSchema, webSiteToolResultSchema } from "@linksense/shared";
 import { createPrismaClient } from "../../src/db.js";
 import { testConfig } from "../test-config.js";
 import { LinkSenseRedis } from "../../src/adapters/redis.js";
@@ -90,7 +90,8 @@ try {
   db = createPrismaClient(databaseUrl);
   const owner = await db.user.create({ data: { email: "publisher@example.test", name: "Publisher", role: "admin", status: "active" } });
   const other = await db.user.create({ data: { email: "other@example.test", name: "Other", role: "user", status: "active" } });
-  const task = await createHistoricalSiteTask(db, owner.id, "Dynamic application", "dynamic-test");
+  const codexThreadId = "dynamic-test";
+  const task = await createHistoricalSiteTask(db, owner.id, "Dynamic application", codexThreadId);
   const legacyHtml = Buffer.from("<!doctype html><title>Existing static site</title><p>Preserved</p>");
   const legacyFile = await createHistoricalSiteFile(db, task.id, "old.html", legacyHtml.length);
   const oldSite = randomUUID(), oldRelease = randomUUID(), oldSlug = randomUUID();
@@ -282,7 +283,8 @@ try {
   assert.equal((await app.inject({ url: rowPath, headers: headers(winner) })).statusCode, 404);
   await db.user.update({ where: { id: owner.id }, data: { status: "active" } });
   console.log("PASS: updates retain URLs/accounts/data; disabling and owner suspension fence existing sessions.");
-  const hosted = await services.webSiteBackends.prepare(owner.id, task.id, "Sandbox accounts");
+  const hostedName = "Sandbox accounts";
+  const hosted = await services.webSiteBackends.prepare(owner.id, task.id, hostedName);
   assert.equal(hosted.runtime_mode, "sandbox");
   await services.webSiteBackends.configure(owner.id, hosted.id, webSiteBackendConfigureSchema.parse({
     backend_id: hosted.id, change: { action: "create_table", id: "notes", name: "Notes",
@@ -295,15 +297,56 @@ try {
   const hostedHtml = Buffer.from(`<!doctype html><html><meta charset="utf-8"><title>Sandbox</title><script src="${hosted.sdk_url}"></script><p>Sandbox SDK integration</p></html>`);
   const hostedKey = `dynamic-test/${randomUUID()}.html`;
   await storage.putObject(hostedKey, hostedHtml);
-  const hostedFile = await db.conversationFile.create({ data: { conversationId: task.id, kind: "artifact",
+  const hostedTurn = await db.conversationTurn.create({ data: {
+    conversationId: task.id, submittedBy: owner.id, sequenceNo: 1, codexThreadId, codexTurnId: "sandbox-publish",
+    status: "running", submitMode: "normal", capabilityGeneration: "a".repeat(64), capabilitiesJson: [], startedAt: new Date(),
+  } });
+  const hostedFile = await db.conversationFile.create({ data: { conversationId: task.id, turnId: hostedTurn.id, kind: "artifact",
     source: "agent_generated", status: "registered", filename: "sandbox.html", mimeType: "text/html",
     sizeBytes: hostedHtml.length, storageBackend: "minio", minioObjectKey: hostedKey,
     checksumSha256: sha256(hostedHtml), downloadable: true, downloadCardEventId: randomUUID() } });
-  const hostedSite = await services.webSites.create(owner.id, {
-    conversation_id: task.id, file_id: hostedFile.id, name: "Sandbox accounts", description: "", backend_id: hosted.id,
+  const api = app;
+  const ownerToken = api.jwt.sign({ sub: owner.id, email: owner.email, role: owner.role, auth_valid_after: owner.authValidAfter.toISOString() });
+  const hostedDeliveries = async () => {
+    const response = await api.inject({
+      url: `/api/v1/web-sites/by-conversation/${task.id}`,
+      headers: { authorization: `Bearer ${ownerToken}` },
+    });
+    assert.equal(response.statusCode, 200, response.body);
+    return conversationWebSitesSchema.parse(response.json().data)
+      .filter(delivery => delivery.source_file_id === hostedFile.id);
+  };
+  const toolHeaders = { authorization: `Bearer ${config.runnerSharedSecret}`, "x-linksense-owner-id": owner.id };
+  const toolTurn = { conversationId: task.id, turnId: hostedTurn.id };
+  const hostedSlug = "sandbox-accounts";
+  const pending = await api.inject({
+    method: "POST", url: "/internal/web-sites/execute", headers: toolHeaders,
+    payload: { ...toolTurn, request: { tool: "publish_site", site: {
+      file_id: hostedFile.id, name: hostedName, slug: hostedSlug, backend_id: hosted.id,
+    } } },
   });
+  assert.equal(pending.statusCode, 200, pending.body);
+  const { confirmation } = webSiteToolApprovalSchema.parse(pending.json());
+  assert(confirmation.tool === "publish_site");
+  assert.equal(confirmation.site.backend_id, hosted.id);
+  assert.deepEqual(await hostedDeliveries(), []);
+  assert.equal((await api.inject({ url: `/app/s/${hostedSlug}`, headers: { host: new URL(config.publicBaseUrl).host } })).statusCode, 404);
+
+  const confirmed = await api.inject({
+    method: "POST", url: "/internal/web-sites/confirm", headers: toolHeaders,
+    payload: { ...toolTurn, confirmation },
+  });
+  assert.equal(confirmed.statusCode, 200, confirmed.body);
+  const published = webSiteToolResultSchema.parse(confirmed.json());
+  assert(published.tool === "publish_site" && published.outcome === "published");
+  const hostedSite = published.site;
+  assert.equal(hostedSite.backend_id, hosted.id);
   assert.equal(hostedSite.url, `${config.publicBaseUrl}/app/s/${hostedSite.id}`);
-  const hostedUrl = new URL(hostedSite.url!), hostedRpc = `${hostedUrl.pathname}/_rpc`;
+  assert.deepEqual(await hostedDeliveries(), [{
+    id: hostedSite.id, name: hostedName, slug: hostedSlug, status: "published", turn_id: hostedTurn.id,
+    source_file_id: hostedFile.id, backend_id: hosted.id, url: hostedSite.url,
+  }]);
+  const hostedUrl = new URL(hostedSite.url), hostedRpc = `${hostedUrl.pathname}/_rpc`;
   const hostedAccess = async (cookie?: string) => {
     const shell = await app!.inject({ url: hostedUrl.pathname, headers: { host: hostedUrl.host, ...(cookie ? { cookie } : {}) } });
     assert.equal(shell.statusCode, 200);
@@ -311,7 +354,8 @@ try {
     const page = await app!.inject({ url: packet.path, headers: { host: hostedUrl.host } });
     assert.equal(page.statusCode, 200);
     assert.match(page.body, /Sandbox SDK integration/u);
-    const browserCookie = cookie ?? z.array(z.string()).parse(shell.headers["set-cookie"])[0]!.split(";")[0]!;
+    const [browserCookie] = (cookie ?? z.string().parse(shell.headers["set-cookie"])).split(";", 1);
+    assert(browserCookie);
     return { cookie: browserCookie, capability: packet.capability };
   };
   const hostedRequest = (access: Awaited<ReturnType<typeof hostedAccess>>, path: string, method = "GET", body?: unknown) =>
@@ -319,6 +363,7 @@ try {
       cookie: access.cookie, "x-linksense-app-capability": access.capability },
       payload: { path, method, ...(body !== undefined ? { body } : {}) } });
   const hostedVisitor = await hostedAccess();
+  console.log("PASS: sandbox publication requires approval, preserves its backend, serves the stable URL, and appears on the current owner turn.");
   const hostedEmail = `${randomUUID()}@example.test`, hostedPassword = `${randomUUID()}aA1!`;
   assert.equal((await hostedRequest(hostedVisitor, "/account", "POST", { userId: randomUUID(), email: hostedEmail, password: hostedPassword })).statusCode, 201);
   const hostedLogin = await hostedRequest(hostedVisitor, "/account/sessions/email", "POST", { email: hostedEmail, password: hostedPassword });

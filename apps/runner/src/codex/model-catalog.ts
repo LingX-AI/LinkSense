@@ -115,9 +115,13 @@ export function createCodexModelCatalogWriter(
         max_context_window: input.modelContextWindow,
         effective_context_window_percent: 100,
         auto_compact_token_limit: null,
-        input_modalities: input.supportsImageInput ? ["text", "image"] : ["text"],
-        supports_image_detail_original: input.supportsImageInput === true &&
-          bundled?.supports_image_detail_original === true,
+        // Preserve the native catalog (and its fallback for custom models)
+        // while the administrator has not declared the model's capability.
+        ...(input.supportsImageInput === undefined ? {} : {
+          input_modalities: input.supportsImageInput ? ["text", "image"] : ["text"],
+          supports_image_detail_original: input.supportsImageInput &&
+            bundled?.supports_image_detail_original === true,
+        }),
       };
       const payload = JSON.stringify({
         models: [...template.models.filter((model) => model.slug !== input.model), entry],

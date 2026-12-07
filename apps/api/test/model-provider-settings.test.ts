@@ -26,35 +26,6 @@ const noModelMetadata: ModelProviderMetadataClient = {
 }
 
 describe("ModelProviderSettingsService", () => {
-  it("resolves the exact desktop model revision and protocol without probing providers", async () => {
-    const database = inMemoryDatabase()
-    const readContextWindows = vi.fn(async () => new Map<string, number>())
-    const service = new ModelProviderSettingsService(database.prisma, testConfig(), { readContextWindows })
-    const pricing = {
-      input_price_per_million: "10",
-      cached_input_price_per_million: "2",
-      output_price_per_million: "20",
-    };
-    const channel = provider("native", "https://models.example.test/v1", [
-      pricedModel("desktop-model", ["medium"], "medium", pricing),
-    ], "native_responses", "test-key")
-    await service.update(ACTOR_ID, { expected_revision: 0, providers: [channel], default_model: "desktop-model" }, {})
-    readContextWindows.mockClear()
-    const selected = { model: "desktop-model", revision: 1, protocolMode: "native_responses", purpose: "primary" } as const
-    await expect(service.resolveDesktopProxyProvider(selected)).resolves.toEqual({
-      baseUrl: channel.base_url, apiKey: channel.api_key, supportsImageInput: false,
-      provider: "openai_compatible", pricing,
-    })
-    await expect(service.resolveDesktopProxyProvider({ ...selected, protocolMode: "chat_completions_bridge" })).rejects.toMatchObject({
-      code: "MODEL_SELECTION_INVALID",
-    })
-    expect(readContextWindows).not.toHaveBeenCalled()
-    await service.update(ACTOR_ID, {
-      expected_revision: 1, providers: [{ ...channel, api_key: "rotated-fixture-key" }], default_model: "desktop-model",
-    }, {})
-    await expect(service.resolveDesktopProxyProvider(selected)).rejects.toMatchObject({ code: "MODEL_SELECTION_INVALID" })
-  })
-
   it("persists a channel's test model independently and preserves it when an older update omits it", async () => {
     const database = inMemoryDatabase()
     const service = new ModelProviderSettingsService(database.prisma, testConfig(), noModelMetadata)
@@ -135,6 +106,57 @@ describe("ModelProviderSettingsService", () => {
     await expect(service.resolveRuntimeForSelection("existing", "high")).resolves.toMatchObject({ model: "existing", reasoningEffort: "high", provider: { memoryExtraction: { model: "existing", reasoningEffort: "minimal", apiKey: "existing-key" } } });
     expect(JSON.stringify(await service.getAdminSettings())).not.toContain("existing-key");
   });
+
+  it("preserves undeclared image capability in stored model settings and across a settings edit", async () => {
+    const config = testConfig()
+    const legacyModel = { ...model("legacy-model", ["medium"], "medium"), kind: "chat" }
+    const textOnlyModel = pricedModel("text-only", ["medium"], "medium")
+    const database = inMemoryDatabase({
+      model_provider_settings_key_id: config.credentialKeyId,
+      model_provider_settings_encrypted: encryptJson({
+        version: 9,
+        revision: 4,
+        defaultModel: legacyModel.id,
+        titleModel: legacyModel.id,
+        providers: [{
+          id: "existing-channel",
+          name: null,
+          provider: "openai_compatible",
+          providerProject: null,
+          providerLocation: null,
+          baseUrl: "https://existing.example.test/v1",
+          protocolMode: "native_responses",
+          apiKey: "test-key",
+          models: [legacyModel, textOnlyModel],
+        }],
+      }, config.credentialMasterKey, config.credentialKeyId, "linksense:model-provider-settings:v1"),
+    })
+    const service = new ModelProviderSettingsService(database.prisma, config, noModelMetadata)
+    const settings = await service.getAdminSettings()
+    const [channel] = settings.providers
+    if (!channel) throw new Error("expected the existing model channel")
+    expect(channel.models.find(({ id }) => id === legacyModel.id))
+      .not.toHaveProperty("supports_image_input")
+
+    await service.update(ACTOR_ID, {
+      expected_revision: settings.revision,
+      providers: [{
+        id: channel.id,
+        base_url: channel.base_url,
+        provider: channel.provider,
+        protocol_mode: channel.protocol_mode,
+        models: channel.models,
+      }],
+      default_model: textOnlyModel.id,
+    }, {})
+
+    const legacy = await service.resolveRuntimeForSelection(legacyModel.id, "medium")
+    expect(legacy.provider).not.toHaveProperty("supportsImageInput")
+    expect((await service.resolveModelTransitionRuntime(legacyModel.id)).provider)
+      .not.toHaveProperty("supportsImageInput")
+    await expect(service.resolveRuntimeForSelection(textOnlyModel.id, "medium"))
+      .resolves.toMatchObject({ provider: { supportsImageInput: false } })
+  })
 
   it("resolves a dedicated extraction channel and preserves it across unrelated settings updates", async () => {
     const database = inMemoryDatabase();

@@ -48,8 +48,8 @@ import {
   type ModelServiceProvider,
   type TestModelProviderConnectionInput,
   type DiscoverModelProviderResult,
-  type TestModelProviderConnectionResult,
   type DesktopModelPurpose,
+  type TestModelProviderConnectionResult,
 } from "@linksense/shared"
 import { z } from "zod"
 
@@ -322,7 +322,7 @@ export type ResolvedModelRuntime = {
     pricing?: ModelTokenPricing
     modelContextWindow?: number
     modelAutoCompactTokenLimit?: number
-    /** Declared by the provider model settings; false/absent means text only. */
+    /** An absent declaration preserves the model's previous image behavior. */
     supportsImageInput?: boolean
     memoryExtraction?: MemoryExtractionRuntime
     privacyMasking?: PrivacyMaskingRuntime
@@ -1186,8 +1186,13 @@ export class ModelProviderSettingsService
     const stored = await this.readStoredSettings()
     if (!stored) throw new AppError("MODEL_PROVIDER_NOT_CONFIGURED")
     const resolved = findManagedRuntime(stored, modelId, "chat")
-    if (!resolved?.model.enabled || !resolved.channel.apiKey) throw new AppError("MODEL_SELECTION_INVALID")
-    return { revision: stored.revision, protocolMode: resolved.channel.protocolMode }
+    if (!resolved?.model.enabled || !resolved.channel.apiKey) {
+      throw new AppError("MODEL_SELECTION_INVALID")
+    }
+    return {
+      revision: stored.revision,
+      protocolMode: resolved.channel.protocolMode,
+    }
   }
 
   async resolveDesktopProxyProvider(input: {
@@ -1203,23 +1208,28 @@ export class ModelProviderSettingsService
     pricing: ModelTokenPricing
   }> {
     const stored = await this.readStoredSettings()
-    if (!stored || stored.revision !== input.revision) throw new AppError("MODEL_SELECTION_INVALID")
+    if (!stored || stored.revision !== input.revision) {
+      throw new AppError("MODEL_SELECTION_INVALID")
+    }
     const resolved = findManagedRuntime(stored, input.model, "chat")
     if (!resolved) throw new AppError("MODEL_SELECTION_INVALID")
     const { channel, model } = resolved
-    if (!channel.apiKey || channel.protocolMode !== input.protocolMode ||
+    if (
+      !channel.apiKey ||
+      channel.protocolMode !== input.protocolMode ||
       (input.purpose === "primary" && !model.enabled) ||
-      (input.purpose === "memory_extraction" && stored.memoryExtractionModel !== null && stored.memoryExtractionModel !== input.model)) {
+      (input.purpose === "memory_extraction" &&
+        stored.memoryExtractionModel !== null &&
+        stored.memoryExtractionModel !== input.model)
+    ) {
       throw new AppError("MODEL_SELECTION_INVALID")
     }
     if (model.kind !== "chat") throw new AppError("MODEL_SELECTION_INVALID")
     return {
       baseUrl: channel.baseUrl,
       apiKey: channel.apiKey,
-      supportsImageInput: model.supports_image_input,
+      supportsImageInput: model.supports_image_input === true,
       provider: channel.provider,
-      // Capture pricing from the same stored revision that authorizes the run.
-      // Never re-read a newer catalog after the provider stream.
       pricing: {
         input_price_per_million: model.input_price_per_million,
         cached_input_price_per_million: model.cached_input_price_per_million,
@@ -1980,7 +1990,9 @@ function projectRuntime(
           selectedModel.cached_input_price_per_million,
         output_price_per_million: selectedModel.output_price_per_million,
       },
-      supportsImageInput: selectedModel.supports_image_input,
+      ...(selectedModel.supports_image_input === undefined
+        ? {}
+        : { supportsImageInput: selectedModel.supports_image_input }),
       ...(selectedModel.context_window === null
         ? {}
         : { modelContextWindow: selectedModel.context_window }),
@@ -2011,6 +2023,9 @@ function projectMemoryExtractionRuntime(
     baseUrl: resolved.channel.baseUrl,
     protocolMode: resolved.channel.protocolMode,
     apiKey: resolved.channel.apiKey,
+    ...(model.supports_image_input === undefined
+      ? {}
+      : { supportsImageInput: model.supports_image_input }),
     pricing: {
       input_price_per_million: model.input_price_per_million,
       cached_input_price_per_million: model.cached_input_price_per_million,
@@ -2047,7 +2062,9 @@ function projectModelTransitionRuntime(
           selectedModel.cached_input_price_per_million,
         output_price_per_million: selectedModel.output_price_per_million,
       },
-      supportsImageInput: selectedModel.supports_image_input,
+      ...(selectedModel.supports_image_input === undefined
+        ? {}
+        : { supportsImageInput: selectedModel.supports_image_input }),
       ...(selectedModel.context_window === null
         ? {}
         : { modelContextWindow: selectedModel.context_window }),
@@ -2099,7 +2116,6 @@ function migrateLegacyChatModel(
   return {
     ...model,
     kind: "chat",
-    supports_image_input: false,
     context_window: null,
     input_price_per_million: model.input_price_per_million ?? "0",
     cached_input_price_per_million: model.cached_input_price_per_million ?? "0",
@@ -2112,8 +2128,8 @@ function projectSelectableModel(model: ManagedConversationModel): ManagedModel {
     id: model.id,
     display_name: model.display_name,
     enabled: model.enabled,
-    supports_image_input: model.supports_image_input,
     context_window: model.context_window,
+    supports_image_input: model.supports_image_input,
     supported_reasoning_efforts: model.supported_reasoning_efforts,
     default_reasoning_effort: model.default_reasoning_effort,
   }

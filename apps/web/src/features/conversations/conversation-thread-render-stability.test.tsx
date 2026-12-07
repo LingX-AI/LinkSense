@@ -130,6 +130,158 @@ it("shows a site before the final reply and replaces only its source file card",
   expect(screen.getByRole("link", { name: "打开网站" })).toBeVisible()
 })
 
+it("shows a legacy site once with its original artifact and waits for indexed site turns to load", async () => {
+  await i18n.changeLanguage("zh-CN")
+  const source: ConversationFile = {
+    id: "50000000-0000-4000-8000-000000000011",
+    name: "existing.html",
+    mime_type: "text/html",
+    size: 1024,
+    kind: "artifact",
+    status: "available",
+    download_available: true,
+    turn_id: null,
+  }
+  const legacy = {
+    id: "50000000-0000-4000-8000-000000000012",
+    turn_id: null,
+    source_file_id: source.id,
+    name: "既有公开网站",
+    slug: "existing",
+    status: "published" as const,
+    url: "https://public.example.test/web/existing",
+  }
+  const earlierTurn = "50000000-0000-4000-8000-000000000013"
+  const earlier = {
+    ...legacy,
+    id: "50000000-0000-4000-8000-000000000014",
+    turn_id: earlierTurn,
+    source_file_id: "50000000-0000-4000-8000-000000000015",
+    name: "稍后加载的网站",
+    slug: "earlier",
+    url: "https://public.example.test/web/earlier",
+  }
+  const earlierSource = {
+    ...source,
+    id: "50000000-0000-4000-8000-000000000018",
+    name: "anchored.html",
+    turn_id: earlierTurn,
+  }
+  const anchoredOnly = {
+    ...earlier,
+    id: "50000000-0000-4000-8000-000000000019",
+    source_file_id: earlierSource.id,
+    name: "仅关联较早轮次的网站",
+    slug: "anchored",
+    url: "https://public.example.test/web/anchored",
+  }
+  // A file already published as one site can also be used to update another.
+  const sameSourceSite = {
+    ...anchoredOnly,
+    id: "50000000-0000-4000-8000-000000000020",
+    name: "同一产物发布的网站",
+    slug: "same-source",
+    url: "https://public.example.test/web/same-source",
+  }
+  const onPreview = vi.fn()
+  const onDownload = vi.fn()
+  const conversation = createConversation([userMessage])
+  const renderThread = (earlierLoaded: boolean, earlierHasContent = true) => (
+    <MemoryRouter>
+      <ConversationThread
+        conversation={{
+          ...conversation,
+          artifacts: [source, earlierSource],
+          turns: earlierLoaded
+            ? [
+                { ...runningTurn, id: earlierTurn, status: "completed" },
+                runningTurn,
+              ]
+            : [runningTurn],
+          messages: earlierLoaded
+            ? [
+                { ...userMessage, id: "earlier-attribution", turn_id: earlierTurn },
+                userMessage,
+              ]
+            : [userMessage],
+          history: {
+            scope_id: earlierTurn,
+            turn_ids: earlierLoaded
+              ? [earlierTurn, runningTurn.id]
+              : [runningTurn.id],
+            index: [
+              {
+                turn_id: earlierTurn,
+                sequence_no: 1,
+                message_id: "earlier-attribution",
+                created_at: "2026-08-01T08:00:00.000Z",
+                has_content: earlierHasContent,
+              },
+              {
+                turn_id: runningTurn.id,
+                sequence_no: 2,
+                message_id: userMessage.id,
+                created_at: runningTurn.started_at,
+                has_content: true,
+              },
+            ],
+          },
+        }}
+        siteDeliveries={[
+          legacy,
+          { ...legacy, source_file_id: "50000000-0000-4000-8000-000000000016" },
+          {
+            ...earlier,
+            turn_id: null,
+            source_file_id: "50000000-0000-4000-8000-000000000017",
+          },
+          earlier,
+          anchoredOnly,
+          sameSourceSite,
+        ]}
+        onPreviewOfficeDocument={onPreview}
+        onDownload={onDownload}
+      />
+    </MemoryRouter>
+  )
+  const { rerender } = render(renderThread(false))
+  expect(screen.getByRole("link", { name: legacy.url })).toHaveAttribute(
+    "href",
+    legacy.url
+  )
+  expect(
+    screen.queryByRole("link", { name: earlier.url })
+  ).not.toBeInTheDocument()
+  expect(
+    screen.queryByRole("link", { name: anchoredOnly.url })
+  ).not.toBeInTheDocument()
+  expect(screen.queryByText("anchored.html")).not.toBeInTheDocument()
+  fireEvent.click(
+    screen.getByRole("button", { name: /预览 HTML 文档 existing\.html/u })
+  )
+  expect(onPreview).toHaveBeenCalledWith(source)
+  fireEvent.click(screen.getByRole("button", { name: "下载 existing.html" }))
+  expect(onDownload).toHaveBeenCalledWith(source)
+
+  rerender(renderThread(false, false))
+  expect(screen.getByRole("link", { name: earlier.url })).toBeVisible()
+  expect(screen.getByRole("link", { name: anchoredOnly.url })).toBeVisible()
+  expect(screen.getByRole("link", { name: sameSourceSite.url })).toBeVisible()
+  fireEvent.click(
+    screen.getByRole("button", { name: /预览 HTML 文档 anchored\.html/u })
+  )
+  expect(onPreview).toHaveBeenLastCalledWith(earlierSource)
+
+  rerender(renderThread(true))
+  expect(screen.getByRole("link", { name: earlier.url })).toHaveAttribute(
+    "href",
+    earlier.url
+  )
+  expect(screen.getByRole("link", { name: legacy.url })).toBeVisible()
+  expect(screen.getByRole("link", { name: anchoredOnly.url })).toBeVisible()
+  expect(screen.queryByText("anchored.html")).not.toBeInTheDocument()
+})
+
 function nativeCommandLifecycleEvent({
   id,
   itemId,

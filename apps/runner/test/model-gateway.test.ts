@@ -14,13 +14,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import WebSocket, { WebSocketServer } from "ws";
 
 import {
-  DESKTOP_MODEL_PURPOSE_HEADER,
   modelImageOmittedPlaceholder,
-  type DesktopRunCredentials,
   type RunnerMemoryUsageCapture,
 } from "@linksense/shared";
 
-import { desktopModelProviders } from "../src/desktop/model-providers.js";
 import { ModelGateway } from "../src/model-gateway/model-gateway.js";
 import type { SensitiveDataRelay } from "../src/model-gateway/sensitive-data.js";
 import { parseSseStream } from "../src/model-gateway/sse.js";
@@ -42,132 +39,6 @@ afterEach(async () => {
 });
 
 describe("ModelGateway", () => {
-  it.each(["native_responses", "chat_completions_bridge"] as const)(
-    "keeps desktop workspace paths off the %s wire without changing unrelated text",
-    async (protocolMode) => {
-      const origin = "https://linksense-fixture.example.test";
-      const turn = "10000000-0000-4000-8000-000000000001";
-      const dataRoot = "/var/folders/fixture/LinkSense Files";
-      const home = `${dataRoot}/home`;
-      const workspace = `${home}/workspace`;
-      const relative = "attachments/notes.txt";
-      const upstream = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 403 }));
-      const gateway = await startGateway({ fetch: upstream, desktopProxyOrigin: origin, desktopPaths: { dataRoot, home } });
-      const lease = gateway.issueLease({
-        ...leaseMetering, conversationId: "desktop-paths", revision: 1,
-        upstreamBaseUrl: `${origin}/api/v1/desktop/models/${turn}/primary`,
-        apiKey: `lsdm_${"a".repeat(43)}`, protocolMode, model: "model-a",
-      });
-      const prompt = "Keep ~/workspace/attachments/notes.txt and https://example.test/notes unchanged.";
-      await requestGateway(gateway, lease.token, {
-        model: "model-a", input: [
-          { role: "user", content: [{ type: "input_text", text: `<cwd>${workspace}</cwd>\n${prompt}` }] },
-          { type: "function_call", call_id: "read", name: "read_file", arguments: "{}" },
-          { type: "function_call_output", call_id: "read", output: `read /private${workspace}/${relative}` },
-        ],
-      });
-      expect(upstream).toHaveBeenCalledOnce();
-      const body = String(upstream.mock.calls[0]?.[1]?.body);
-      expect(body).toContain("<cwd>.</cwd>");
-      expect(body).toContain(`read ./${relative}`);
-      expect(body).toContain(prompt);
-      expect(body).not.toContain(dataRoot);
-    },
-  );
-
-  it("uses independent desktop grants only for their native purpose and never follows an unscoped provider URL", async () => {
-    const origin = "https://linksense-fixture.example.test";
-    const turn = "10000000-0000-4000-8000-000000000001";
-    const model = { model: "task-fixture", revision: 5, protocol_mode: "native_responses" } as const;
-    const credentials = {
-      turn_id: turn,
-      expires_at: "2026-11-18T00:10:00Z",
-      run_token: `lsdr_${"a".repeat(43)}`,
-      primary: { ...model, purpose: "primary", token: `lsdm_${"b".repeat(43)}` },
-      memory_extraction: {
-        ...model, purpose: "memory_extraction", model: "memory-fixture", reasoning_effort: "low", token: `lsdm_${"c".repeat(43)}`,
-      },
-      transition_source: {
-        ...model, purpose: "transition_source", revision: 4, model: "source-fixture", token: `lsdm_${"d".repeat(43)}`,
-      },
-    } satisfies DesktopRunCredentials;
-    const configured = desktopModelProviders(origin, credentials);
-    const upstream = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 404 }));
-    const gateway = await startGateway({ fetch: upstream, desktopProxyOrigin: origin });
-    const memory = configured.modelProvider.memoryExtraction;
-    if (!memory) throw new Error("Expected a memory extraction grant");
-    const lease = gateway.issueLease({
-      ...leaseMetering, conversationId: "desktop-model-purpose", revision: configured.modelProvider.revision,
-      upstreamBaseUrl: configured.modelProvider.baseUrl, apiKey: configured.modelProvider.apiKey,
-      protocolMode: configured.modelProvider.protocolMode, model: configured.model,
-      memoryExtraction: memory,
-    });
-    const source = configured.modelTransitionSource;
-    if (!source) throw new Error("Expected a transition source");
-    lease.setModelTransition({
-      pricing: leaseMetering.pricing, model: source.model, revision: source.provider.revision,
-      upstreamBaseUrl: source.provider.baseUrl, apiKey: source.provider.apiKey, protocolMode: source.provider.protocolMode,
-    }, "fixture-transition-nonce");
-    lease.setManualModelTransitionCompaction(true);
-    const compaction = JSON.stringify({
-      request_kind: "compaction", compaction: {
-        implementation: "responses", strategy: "memento", trigger: "manual",
-        reason: "user_requested", phase: "standalone_turn",
-      },
-    });
-    for (const model of ["memory-fixture", "source-fixture"]) {
-      expect((await requestGateway(gateway, lease.token, { model, input: "ordinary" })).status).toBe(403);
-    }
-    expect(await rejectedWebSocketStatus(gateway, lease.token)).toBe(426);
-    expect(upstream).not.toHaveBeenCalled();
-    expect((await requestGateway(gateway, lease.token, { model: credentials.primary.model, input: "question" })).status).toBe(404);
-    expect((await requestGateway(gateway, lease.token, { model: credentials.memory_extraction.model, input: "history" }, {
-      "x-codex-turn-metadata": JSON.stringify({ request_kind: "memory" }),
-    })).status).toBe(404);
-    expect((await requestGateway(gateway, lease.token, {
-      model: credentials.transition_source.model, input: "history",
-      client_metadata: { "x-codex-turn-metadata": compaction },
-    })).status).toBe(404);
-    expect(upstream).toHaveBeenCalledTimes(3);
-    const outgoing = upstream.mock.calls.map(([url, init]) => ({
-      url: String(url),
-      purpose: new Headers(init?.headers).get(DESKTOP_MODEL_PURPOSE_HEADER),
-      token: new Headers(init?.headers).get("authorization"),
-    }));
-    expect(outgoing).toEqual([credentials.primary, credentials.memory_extraction, credentials.transition_source].map(grant => ({
-      url: `${origin}/api/v1/desktop/models/${turn}/${grant.purpose}/responses`,
-      purpose: grant.purpose,
-      token: `Bearer ${grant.token}`,
-    })));
-    const foreign = gateway.issueLease({
-      ...leaseMetering, conversationId: "foreign-model-provider", revision: 1,
-      upstreamBaseUrl: "https://upstream.example.test/v1", apiKey: credentials.primary.token,
-      protocolMode: "native_responses", model: credentials.primary.model,
-    });
-    expect((await requestGateway(gateway, foreign.token, { model: credentials.primary.model, input: "question" })).status).toBe(403);
-    expect(upstream).toHaveBeenCalledTimes(3);
-  });
-
-  it.each(["json", "sse"] as const)("preserves a desktop Chat provider's terminal error carried by HTTP 200 %s", async format => {
-    const origin = "https://linksense-fixture.example.test";
-    const turn = "10000000-0000-4000-8000-000000000001";
-    const error = { error: { code: "insufficient_quota" } };
-    const upstream = vi.fn<typeof fetch>().mockResolvedValue(format === "json"
-      ? Response.json(error)
-      : new Response(`data: ${JSON.stringify(error)}\n\ndata: [DONE]\n\n`, { headers: { "content-type": "text/event-stream" } }));
-    const gateway = await startGateway({ fetch: upstream, desktopProxyOrigin: origin });
-    const lease = gateway.issueLease({
-      ...leaseMetering, conversationId: "desktop-chat-failure", revision: 1,
-      upstreamBaseUrl: `${origin}/api/v1/desktop/models/${turn}/primary`, apiKey: `lsdm_${"a".repeat(43)}`,
-      protocolMode: "chat_completions_bridge", model: "model-a",
-    });
-    const response = await requestGateway(gateway, lease.token, { model: "model-a", input: "hello", stream: true });
-    const contents = await response.text();
-    expect(contents).toContain("response.failed");
-    expect(contents).toContain("insufficient_quota");
-    expect(contents).not.toContain("response.completed");
-  });
-
   it("holds a request with sensitive tool output until a local model is selected", async () => {
     const projection = "10000000-0000-4000-8000-000000000002";
     const toolResult = { type: "function_call_output", call_id: "call_test", output: "SENSITIVE_FIXTURE" };
@@ -228,6 +99,51 @@ describe("ModelGateway", () => {
     expect(blocked.status).toBe(422);
     expect(await blocked.json()).toMatchObject({ error: { code: "sensitive_data_protection_blocked" } });
     expect(upstream).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { original: false, local: true, forwardsImage: true },
+    { original: true, local: false, forwardsImage: false },
+    { original: false, local: undefined, forwardsImage: true },
+  ])("uses the selected local model's image capability ($local) after guarded routing", async ({
+    original, local, forwardsImage,
+  }) => {
+    const localRuntime = {
+      model: "local-a",
+      baseUrl: "http://local.example.test/v1",
+      apiKey: "local-key",
+      reasoningEffort: "medium",
+      protocolMode: "native_responses",
+      revision: 2,
+      pricing: leaseMetering.pricing,
+      ...(local === undefined ? {} : { supportsImageInput: local }),
+    } as const;
+    const relay = vi.fn<SensitiveDataRelay>(async () => ({ action: "local", runtime: localRuntime }));
+    const upstream = vi.fn<typeof fetch>(async () =>
+      Response.json({ id: "local-vision", status: "completed", output: [] }));
+    const gateway = await startGateway({ fetch: upstream, sensitiveDataRelay: relay });
+    const lease = gateway.issueLease({
+      ...leaseMetering, conversationId: "local-vision", revision: 1,
+      upstreamBaseUrl: "https://cloud.example.test/v1", apiKey: "cloud-key",
+      protocolMode: "native_responses", model: "cloud-a", supportsImageInput: original,
+    });
+    const image = { type: "input_image", image_url: "data:image/png;base64,AAAA" };
+    const response = await requestGateway(gateway, lease.token, {
+      model: "cloud-a", input: [{ role: "user", content: [image] }],
+    });
+
+    expect(response.status).toBe(200);
+    await response.text();
+    expect(relay).toHaveBeenCalledWith(
+      leaseMetering.ownerId, expect.objectContaining({ kind: "inspect", context: null }), expect.any(AbortSignal),
+    );
+    expect(upstream).toHaveBeenCalledTimes(1);
+    const [target, forwarded] = upstream.mock.calls[0] ?? [];
+    expect(String(target)).toBe("http://local.example.test/v1/responses");
+    const expected = forwardsImage ? image : { type: "input_text", text: modelImageOmittedPlaceholder };
+    expect(JSON.parse(String(forwarded?.body))).toMatchObject({
+      model: "local-a", input: [{ role: "user", content: [expected] }],
+    });
   });
 
   it("uses the newly approved local route and its pricing on the following turn", async () => {
@@ -612,7 +528,7 @@ describe("ModelGateway", () => {
     const lease = gateway.issueLease({
       ...leaseMetering, conversationId: "text-only-image", revision: 1,
       upstreamBaseUrl: "https://provider.example.test/v1", apiKey: "provider-key",
-      protocolMode: "native_responses", model: "model-a",
+      protocolMode: "native_responses", model: "model-a", supportsImageInput: false,
     });
 
     const response = await requestGateway(gateway, lease.token, {
@@ -634,7 +550,7 @@ describe("ModelGateway", () => {
     expect(wireBody).toContain("Read this image.");
   });
 
-  it.each(["native_responses", "responses_tool_compat"] as const)("prepares WebSocket images and keeps the connection usable after invalid input in %s", async (protocolMode) => {
+  it.each(["native_responses", "responses_tool_compat"] as const)("preserves WebSocket images for a model with undeclared capability and keeps the connection usable after invalid input in %s", async (protocolMode) => {
     const received: JsonObject[] = [];
     const upstream = await startWebSocketUpstream({ onConnection(socket) {
       socket.on("message", data => {
@@ -646,7 +562,6 @@ describe("ModelGateway", () => {
     const lease = gateway.issueLease({
       ...leaseMetering, conversationId: "image-ws", revision: 1,
       upstreamBaseUrl: `${upstream.baseUrl}/v1`, apiKey: "provider-key", protocolMode, model: "model-a",
-      supportsImageInput: true,
     });
     const downstream = await connectGatewayWebSocket(gateway, lease.token);
     const send = (input: unknown, model = "model-a") => {
@@ -695,7 +610,7 @@ describe("ModelGateway", () => {
     expect(JSON.stringify(logs)).not.toContain("data:image/");
   });
 
-  it("continues a history containing four original-size images larger than 32 MiB without dropping items", async () => {
+  it("continues a history containing four original-size images larger than 32 MiB for a model with undeclared capability", async () => {
     const png = await sharp({
       create: { width: 1536, height: 1536, channels: 3, background: "#e8ddd0" },
     }).png({ compressionLevel: 0 }).toBuffer();
@@ -721,7 +636,7 @@ describe("ModelGateway", () => {
     const lease = gateway.issueLease({
       ...leaseMetering, conversationId: "old-image-history", revision: 1,
       upstreamBaseUrl: "https://provider.example.test/v1", apiKey: "provider-key",
-      protocolMode: "native_responses", model: "model-a", supportsImageInput: true,
+      protocolMode: "native_responses", model: "model-a",
     });
     const body = { model: "model-a", input };
     expect(Buffer.byteLength(JSON.stringify(body))).toBeGreaterThan(32 * 1024 * 1024);
@@ -762,15 +677,24 @@ describe("ModelGateway", () => {
     });
     const gateway = await startGateway({ onMemoryUsage: async (capture) => { captures.push(capture); } });
     const lease = gateway.issueLease({ ...leaseMetering, conversationId: "memory-ws", revision: 1, upstreamBaseUrl: "https://task.example/v1", apiKey: "task-key", protocolMode: "native_responses", model: "task-model",
-      memoryExtraction: { model: "memory-model", reasoningEffort: "low", baseUrl: `${memoryUpstream.baseUrl}/v1`, apiKey: "memory-key", protocolMode: "native_responses", pricing: leaseMetering.pricing },
+      supportsImageInput: true,
+      memoryExtraction: { model: "memory-model", reasoningEffort: "low", baseUrl: `${memoryUpstream.baseUrl}/v1`, apiKey: "memory-key", protocolMode: "native_responses", pricing: leaseMetering.pricing, supportsImageInput: false },
     });
     const metadata = { "x-codex-turn-metadata": '{"request_kind":"memory"}' };
     const downstream = await connectGatewayWebSocket(gateway, lease.token, metadata);
     const completion = nextWebSocketJson(downstream.socket);
-    downstream.socket.send(JSON.stringify({ type: "response.create", model: "memory-model", input: "history", reasoning: { effort: "high" }, client_metadata: metadata }));
+    const historicalImage = { type: "input_image", image_url: "data:image/png;base64,AAAA" };
+    downstream.socket.send(JSON.stringify({
+      type: "response.create", model: "memory-model",
+      input: [{ role: "user", content: [historicalImage] }],
+      reasoning: { effort: "high" }, client_metadata: metadata,
+    }));
     await completion;
     await vi.waitFor(() => expect(captures).toHaveLength(1));
-    expect(received).toEqual([expect.objectContaining({ model: "memory-model", reasoning: { effort: "low" } })]);
+    expect(received).toEqual([expect.objectContaining({
+      model: "memory-model", reasoning: { effort: "low" },
+      input: [{ role: "user", content: [{ type: "input_text", text: modelImageOmittedPlaceholder }] }],
+    })]);
     expect(captures[0]).toMatchObject({ operation: "extract", model: "memory-model" });
     const denied = nextWebSocketJson(downstream.socket);
     downstream.socket.send(JSON.stringify({ type: "response.create", model: "memory-model", input: "ordinary" }));
@@ -957,12 +881,18 @@ describe("ModelGateway", () => {
       apiKey: "qwen-target-provider-secret",
       protocolMode: "native_responses",
       model: "model-c",
+      supportsImageInput: false,
     });
     const nonce = "transition-nonce-http";
     const trustedMetadata = modelTransitionMetadata(nonce);
+    const historicalImage = { type: "input_image", image_url: "data:image/png;base64,AAAA" };
+    const oldInput = [{
+      role: "user",
+      content: [{ type: "input_text", text: "compact prior context" }, historicalImage],
+    }];
     const compactRequest = (model: string, metadata = trustedMetadata) => ({
       model,
-      input: "compact prior context",
+      input: oldInput,
       stream: false,
       client_metadata: { "x-codex-turn-metadata": metadata },
     });
@@ -1078,11 +1008,11 @@ describe("ModelGateway", () => {
     expect(sourceReceived).toEqual([
       {
         authorization: "Bearer gpt-source-provider-secret",
-        body: expect.objectContaining({ model: "model-a" }),
+        body: expect.objectContaining({ model: "model-a", input: oldInput }),
       },
       {
         authorization: "Bearer gpt-source-provider-secret",
-        body: expect.objectContaining({ model: "model-a" }),
+        body: expect.objectContaining({ model: "model-a", input: oldInput }),
       },
     ]);
 
@@ -1344,7 +1274,7 @@ describe("ModelGateway", () => {
         });
       },
     });
-    const proxy = await startForwardProxy();
+    const proxy = await startForwardProxy(upstream.baseUrl);
     const restoreProxyEnvironment = setProxyEnvironment(proxy.baseUrl);
     try {
       const gateway = await startGateway();
@@ -2737,6 +2667,47 @@ describe("ModelGateway", () => {
   });
 
   it.each([
+    ["project_spend_limit_exceeded", "project_spend_limit_exceeded"],
+    ["unknown_spend_limit_exceeded", "model_gateway_error"],
+  ])("ends a bridged SSE on %s without exposing provider details", async (code, expected) => {
+    const handler = vi.fn(async (_request: IncomingMessage, response: ServerResponse) => {
+      response.writeHead(200, { "content-type": "text/event-stream" });
+      response.write(`data: ${JSON.stringify({
+        error: { code, message: "private provider billing details", headers: { "Retry-After": "30" } },
+      })}\n\n`);
+      // Leave the upstream open after emitting the terminal event.
+      await new Promise<void>((resolve) => response.once("close", resolve));
+    });
+    const upstream = await startUpstream(handler);
+    const gateway = await startGateway();
+    const lease = gateway.issueLease({
+      ...leaseMetering,
+      conversationId: "conversation-bridge-spend-limit",
+      revision: 1,
+      upstreamBaseUrl: `${upstream.baseUrl}/v1`,
+      apiKey: "spend-fixture-key",
+      protocolMode: "chat_completions_bridge",
+      model: "model-a",
+    });
+    const response = await requestGateway(gateway, lease.token, {
+      model: "model-a",
+      input: "continue",
+      stream: true,
+    });
+    const events = await readSse(response);
+    expect(events.map(({ event }) => event)).toEqual([
+      "response.created",
+      "response.in_progress",
+      "response.failed",
+    ]);
+    expect(events.at(-1)).toMatchObject({
+      data: { response: { status: "failed", error: { code: expected } } },
+    });
+    expect(JSON.stringify(events)).not.toMatch(/private provider billing details|retry-after/i);
+    expect(handler).toHaveBeenCalledOnce();
+  });
+
+  it.each([
     { baseUrl: "https://api.openai.com/v1", stream: true, includeUsage: true },
     { baseUrl: "https://dashscope.aliyuncs.com/compatible-mode/v1", stream: true, includeUsage: true },
     { baseUrl: "https://provider.example.test/v1", stream: true, includeUsage: false },
@@ -3293,6 +3264,37 @@ describe("ModelGateway", () => {
     );
   });
 
+  it.each([
+    ["native_responses", "api_key_spend_limit_exceeded"],
+    ["responses_tool_compat", "project_spend_limit_exceeded"],
+    ["chat_completions_bridge", "organization_spend_limit_exceeded"],
+  ] as const)("preserves the native spend limit code in %s without forwarding provider details", async (protocolMode, code) => {
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(async () => (
+      Response.json({
+        error: { code, message: "private provider billing details" },
+      }, { status: 429, headers: { "retry-after": "30" } })
+    ));
+    const gateway = await startGateway({ fetch: fetcher });
+    const lease = gateway.issueLease({
+      ...leaseMetering,
+      conversationId: `conversation-spend-${protocolMode}`,
+      revision: 1,
+      upstreamBaseUrl: "https://provider.example.test/v1",
+      apiKey: "spend-fixture-key",
+      protocolMode,
+      model: "model-a",
+    });
+
+    const response = await requestGateway(gateway, lease.token, { model: "model-a", input: "continue", stream: true });
+    const body: unknown = await response.json();
+
+    expect(response.status).toBe(429);
+    expect(response.headers.has("retry-after")).toBe(false);
+    expect(body).toMatchObject({ error: { code } });
+    expect(JSON.stringify(body)).not.toContain("private provider billing details");
+    expect(fetcher).toHaveBeenCalledOnce();
+  });
+
   it("normalizes vLLM maximum context length errors as sanitized Responses failures", async () => {
     const upstream = await startUpstream(async (_request, response) => {
       writeJson(response, 400, {
@@ -3348,8 +3350,6 @@ describe("ModelGateway", () => {
 async function startGateway(
   options: {
     fetch?: typeof fetch;
-    desktopProxyOrigin?: string;
-    desktopPaths?: { dataRoot: string; home: string };
     logger?: Logger;
     requestBodyLimit?: number;
     incomingRequestBodyLimit?: number;
@@ -3546,11 +3546,13 @@ async function startWebSocketUpstream(
   };
 }
 
-async function startForwardProxy(): Promise<{
+async function startForwardProxy(upstreamBaseUrl: string): Promise<{
   baseUrl: string;
   readonly httpRequests: number;
   readonly upgradeRequests: number;
 }> {
+  const origin = new URL(upstreamBaseUrl);
+  const destination = { host: origin.hostname, port: Number(origin.port) };
   let httpRequests = 0;
   let upgradeRequests = 0;
   const sockets = new Set<Socket>();
@@ -3559,6 +3561,7 @@ async function startForwardProxy(): Promise<{
     let target: URL;
     try {
       target = new URL(request.url ?? "");
+      if (target.origin !== origin.origin) throw new Error("unexpected test upstream");
     } catch {
       writeJson(response, 400, { error: "invalid_proxy_target" });
       return;
@@ -3567,8 +3570,7 @@ async function startForwardProxy(): Promise<{
     delete headers["proxy-authorization"];
     delete headers["proxy-connection"];
     const upstream = requestHttp(
-      target,
-      { method: request.method, headers },
+      { ...destination, path: `${target.pathname}${target.search}`, method: request.method, headers },
       (upstreamResponse) => {
         response.writeHead(
           upstreamResponse.statusCode ?? 502,
@@ -3592,17 +3594,11 @@ async function startForwardProxy(): Promise<{
   });
   server.on("connect", (request, downstream, head) => {
     httpRequests += 1;
-    let target: URL;
-    try {
-      target = new URL(`http://${request.url ?? ""}`);
-    } catch {
+    if (request.url !== origin.host) {
       downstream.destroy();
       return;
     }
-    const upstream = createConnection({
-      host: target.hostname,
-      port: Number(target.port || 80),
-    });
+    const upstream = createConnection(destination);
     sockets.add(upstream);
     upstream.once("close", () => sockets.delete(upstream));
     const terminateTunnel = () => {
@@ -3622,14 +3618,12 @@ async function startForwardProxy(): Promise<{
     let target: URL;
     try {
       target = new URL(request.url ?? "");
+      if (target.origin !== origin.origin) throw new Error("unexpected test upstream");
     } catch {
       downstream.destroy();
       return;
     }
-    const upstream = createConnection({
-      host: target.hostname,
-      port: Number(target.port || 80),
-    });
+    const upstream = createConnection(destination);
     sockets.add(upstream);
     upstream.once("close", () => sockets.delete(upstream));
     const terminateTunnel = () => {

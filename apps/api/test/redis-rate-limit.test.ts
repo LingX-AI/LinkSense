@@ -8,6 +8,7 @@ import { Redis } from "ioredis"
 import { Queue, Worker } from "bullmq"
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import { TaskRecoveryScheduler, type TaskRecoveryQueueControl } from "../src/modules/events/recovery-scheduler.js"
+import { siteUnlockIpLimit } from "../src/modules/web-sites/admission.js"
 
 import {
   LinkSenseRedis,
@@ -75,20 +76,24 @@ describe("Redis atomic protection", () => {
   it("shares unlock limits across API instances, IPs and site aliases", async () => {
     const other = new LinkSenseRedis(testConfig(), client)
     const siteId = "30000000-0000-4000-8000-000000000001"
+    const takeUnlockAttempt = async (worker: LinkSenseRedis, id: string, ip: string): Promise<boolean> => {
+      const { current } = await worker.incrementWebSiteUnlockIp(ip)
+      return current <= siteUnlockIpLimit && await worker.takeWebSiteUnlockSite(id)
+    }
     const attempts = await Promise.all(
       Array.from({ length: 8 }, (_, index) =>
-        (index % 2 ? protection : other).takeWebSiteUnlockAttempt(siteId, "192.0.2.1")
+        takeUnlockAttempt(index % 2 ? protection : other, siteId, "192.0.2.1")
       )
     )
     expect(attempts.filter(Boolean)).toHaveLength(5)
     const otherIps = await Promise.all(
       Array.from({ length: 27 }, (_, index) =>
-        other.takeWebSiteUnlockAttempt(siteId, `198.51.100.${index + 1}`)
+        takeUnlockAttempt(other, siteId, `198.51.100.${index + 1}`)
       )
     )
     expect(otherIps.filter(Boolean)).toHaveLength(25)
-    expect(await protection.takeWebSiteUnlockAttempt(siteId, "203.0.113.1")).toBe(false)
-    expect(await other.takeWebSiteUnlockAttempt("30000000-0000-4000-8000-000000000002", "203.0.113.1")).toBe(true)
+    expect(await takeUnlockAttempt(protection, siteId, "203.0.113.1")).toBe(false)
+    expect(await takeUnlockAttempt(other, "30000000-0000-4000-8000-000000000002", "203.0.113.1")).toBe(true)
   })
 
   it("deduplicates thumbnail work across API instances and limits decoding to four concurrent files", async () => {

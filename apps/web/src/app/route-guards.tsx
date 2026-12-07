@@ -1,19 +1,14 @@
 import { CloudOffIcon } from "lucide-react"
-import { lazy, useEffect, useLayoutEffect, useState } from "react"
+import { lazy, useEffect, useState } from "react"
 import { Navigate, Outlet, useLocation, useNavigate } from "react-router-dom"
 import { useTranslation } from "react-i18next"
 
 import {
   isDesktopHost,
-  isMacDesktopHost,
-  scopeDesktopNotificationNavigation,
-  subscribeDesktopLaunchNavigation,
   subscribeDesktopNavigation,
   supportsDesktopWorkbench,
-  updateDesktopLaunchContext,
 } from "@/adapters/desktop/desktop-adapter"
-import { type User, type BootstrapStatus } from "@/api/contracts"
-import { useAuth, type AuthContextValue } from "@/app/auth-state"
+import { useAuth } from "@/app/auth-state"
 import { useBootstrap } from "@/app/bootstrap-state"
 import { rememberBrowserUseLoginReturn } from "@/app/external-login-destination"
 import { hasMaintenanceAdminEntry } from "@/app/maintenance-admin-entry"
@@ -33,10 +28,7 @@ import { ApiError, isRetryableApiError } from "@/api/client"
 import { getErrorMessage } from "@/api/error-message"
 import { browserExtensionSettingsPath } from "@/features/browser-use/settings-path"
 import { desktopLoginReturn } from "@/features/desktop-login/return-destination"
-import {
-  desktopLocalPath,
-  desktopSettingsPath,
-} from "@/features/desktop-workbench/paths"
+import { desktopLocalPath } from "@/features/desktop-workbench/paths"
 
 const DesktopOfflineFallback = lazy(
   () => import("@/features/desktop-workbench/offline-fallback")
@@ -51,85 +43,26 @@ const maintenanceAdminAuthPaths = new Set([
   "/auth/social/callback",
 ])
 
-// These locations may redirect as soon as auth/bootstrap settles. Let their
-// own navigation commit before consuming a launch link so it cannot be
-// overwritten, while stable signed-in public pages remain eligible.
-const desktopLaunchRedirectPaths = new Set([
-  "/",
-  "/initialize",
-  "/login",
-  "/register",
-  "/register/activate",
-  "/auth/oidc/callback",
-  "/auth/saml/callback",
-  "/auth/social/callback",
-])
-
-// Deep links can originate on public pages, but their protected destination
-// must wait for auth, bootstrap and redirects. ProtectedRoute separately
-// scopes notification clicks.
-function useDesktopLaunchNavigation({
-  status,
-  user,
-  bootstrap,
-  pathname,
-  search,
-  hash,
-}: {
-  status: AuthContextValue["status"]
-  user: User | null
-  bootstrap: BootstrapStatus | undefined
-  pathname: string
-  search: string
-  hash: string
-}): void {
-  const navigate = useNavigate()
-  const ownerId = user?.id ?? null
-  const ready =
-    status === "authenticated" &&
-    user !== null &&
-    bootstrap?.initialized === true &&
-    !(bootstrap.maintenance?.active && user.role !== "admin") &&
-    !desktopLaunchRedirectPaths.has(pathname)
-
-  useEffect(() => {
-    updateDesktopLaunchContext({
-      authenticated: status === "authenticated",
-      ownerId,
-      ready,
-      pathname,
-      search,
-      hash,
-    })
-    // A notification buffered on a public page can first route after the
-    // destination commits under ProtectedRoute, even if auth did not change.
-  }, [ownerId, ready, status, pathname, search, hash])
-
-  useEffect(
-    () =>
-      subscribeDesktopLaunchNavigation((path) => {
-        void Promise.resolve(navigate(path)).catch(() => {
-          console.error("DESKTOP_NAVIGATION_UNAVAILABLE")
-        })
-      }),
-    [navigate]
-  )
-}
-
 export function BootstrapGate() {
   const { t } = useTranslation()
   const productName = useProductName()
   const { bootstrap, isLoading, error, refetch } = useBootstrap()
   const { status, user, desktopOfflineSuppressed } = useAuth()
   const location = useLocation()
-  useDesktopLaunchNavigation({
-    status,
-    user,
-    bootstrap,
-    pathname: location.pathname,
-    search: location.search,
-    hash: location.hash,
-  })
+  const navigate = useNavigate()
+  useEffect(
+    () =>
+      subscribeDesktopNavigation((path) => {
+        const destination =
+          supportsDesktopWorkbench() && path === "/conversations/new"
+            ? desktopLocalPath
+            : path
+        void Promise.resolve(navigate(destination)).catch(() => {
+          console.error("DESKTOP_NAVIGATION_UNAVAILABLE")
+        })
+      }),
+    [navigate]
+  )
   const content = (
     <>
       <Outlet />
@@ -199,43 +132,6 @@ export function ProtectedRoute() {
   const { status, user } = useAuth()
   const { bootstrap } = useBootstrap()
   const location = useLocation()
-  const navigate = useNavigate()
-  useEffect(() => {
-    if (status !== "authenticated") return
-    // Menu actions stay live-only: they are delivered only while their
-    // protected route owns the listener. Deep links use the stable
-    // BootstrapGate subscription so signed-in public pages can consume them.
-    return subscribeDesktopNavigation((path) => {
-      const workbench = supportsDesktopWorkbench()
-      const destination =
-        workbench && path === "/conversations/new" ? desktopLocalPath : path
-      if (destination === location.pathname) return
-      const settingsReturnTo =
-        workbench &&
-        location.pathname.startsWith("/desktop/workbench/") &&
-        (path === "/settings/general" || path === desktopSettingsPath)
-          ? `${location.pathname}${location.search}${location.hash}`
-          : undefined
-      void Promise.resolve(
-        navigate(
-          destination,
-          settingsReturnTo ? { state: { settingsReturnTo } } : undefined
-        )
-      ).catch(() => {
-        console.error("DESKTOP_NAVIGATION_UNAVAILABLE")
-      })
-    })
-  }, [status, navigate, location.pathname, location.search, location.hash])
-  useLayoutEffect(() => {
-    // Let the index redirect settle before consuming an app-launch click.
-    if (status !== "authenticated" || !user || location.pathname === "/") return
-    return scopeDesktopNotificationNavigation(
-      user.id,
-      location.pathname,
-      location.search,
-      location.hash
-    )
-  }, [status, user, location.pathname, location.search, location.hash])
   const [destinationUserId, setDestinationUserId] = useState(user?.id)
   if (status === "authenticated" && user?.id && destinationUserId !== user.id) {
     setDestinationUserId(user.id)
@@ -280,9 +176,11 @@ export function PublicAuthRoute() {
       (status !== "anonymous" && status !== "authenticated")
     )
       return
-    rememberBrowserUseLoginReturn(
-      status === "anonymous" ? location.state : null
-    )
+    if (!isDesktopHost()) {
+      rememberBrowserUseLoginReturn(
+        status === "anonymous" ? location.state : null
+      )
+    }
   }, [location.pathname, location.state, status])
 
   if (status === "loading") return <LoadingState fullScreen />
@@ -299,10 +197,8 @@ function SessionRestoreError() {
   const { retryRestore, canRestoreLocalHistory, desktopOfflineSuppressed } =
     useAuth()
 
-  // Only the Mac host keeps a pending launch intent in this document. Web,
-  // Windows, and an unresolved platform retain the reload fallback.
   const onRetry =
-    retryRestore && isMacDesktopHost()
+    retryRestore && isDesktopHost()
       ? retryRestore
       : () => window.location.reload()
 

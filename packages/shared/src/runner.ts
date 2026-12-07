@@ -3,6 +3,8 @@ import { z } from "zod";
 export const DOCKER_WORKER_CREATE_TIMEOUT_MS = 120_000;
 export const DOCKER_ENGINE_REQUEST_TIMEOUT_MS = 15_000;
 export const WORKER_HTTP_REQUEST_TIMEOUT_MS = 60_000;
+export const STDIO_MCP_PROBE_MIN_TIMEOUT_MS = 1_000;
+export const STDIO_MCP_PROBE_MAX_TIMEOUT_MS = 120_000;
 export const DEFAULT_WORKER_READY_TIMEOUT_SECONDS = 60;
 export const WORKER_CREATE_RECOVERY_WINDOW_MS = 10_000;
 export const runnerRequestIdHeader = "x-linksense-request-id";

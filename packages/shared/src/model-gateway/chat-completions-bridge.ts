@@ -1,5 +1,8 @@
 import { randomBytes } from "node:crypto";
-import { nativeProviderFailureCode } from "../model-gateway-errors.js";
+import {
+  nativeProviderFailureCode,
+  nativeProviderSpendLimitCode,
+} from "../model-gateway-errors.js";
 import { splitModelContentParts } from "../model-image-policy.js";
 
 type JsonObject = Record<string, unknown>;
@@ -175,13 +178,23 @@ export async function* chatCompletionStreamToResponses(
     } catch {
       throw new Error("model provider returned malformed SSE JSON");
     }
-    if (desktopProxy && isRecord(payload) && (isRecord(payload.error) || payload.type === "response.failed")) {
+    if (
+      isRecord(payload) &&
+      (isRecord(payload.error) ||
+        (desktopProxy && payload.type === "response.failed"))
+    ) {
+      const code = desktopProxy
+        ? nativeProviderFailureCode(payload) ?? "model_provider_error"
+        : nativeProviderSpendLimitCode(payload);
+      if (!code) {
+        throw new Error("model provider returned an invalid stream event");
+      }
       yield {
         event: "response.failed",
         data: {
           type: "response.failed",
           sequence_number: sequence,
-          response: { id, status: "failed", error: { code: nativeProviderFailureCode(payload) ?? "model_provider_error" } },
+          response: { id, status: "failed", error: { code } },
         },
       };
       return;

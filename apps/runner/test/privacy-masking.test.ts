@@ -165,6 +165,20 @@ describe("PrivacyMasker", () => {
     expect(exact.maskText("nightjar Nightjar").text).not.toContain("Nightjar");
   });
 
+  it("keeps whole-word and case restrictions for custom words in assistant history", () => {
+    const mask = masker({ words: ["TestTerm"], words_any_case: false });
+    const body = {
+      input: [
+        { role: "user", content: "TestTerm" },
+        { role: "assistant", content: "PrefixTestTerm testterm TestTerm" },
+      ],
+    };
+
+    maskResponsesRequest(body, mask);
+
+    expect(body.input[1]?.content).toMatch(/^PrefixTestTerm testterm \{\{TERM_[0-9a-f]{16}\}\}$/u);
+  });
+
   it("tries the shorter whole word if a longer candidate ends inside a word", () => {
     const mask = masker({ secrets: false, words: ["Nightjar", "Nightjar deployment"] });
     const text = "Nightjar deployments; Nightjar deployment";
@@ -290,6 +304,57 @@ describe("PrivacyMasker", () => {
     expect(restoreJsonValue({ text: body.input }, mask)).toEqual({
       text: `data: my key is ${secret}`,
     });
+  });
+
+  it("masks protocol-like field names in tool data without changing actual protocol fields", () => {
+    const privateValue = `sk-proj-${"u".repeat(32)}`;
+    const protocolImageUrl = `https://images.example.test/${privateValue}.png`;
+    const responseText = {
+      format: {
+        type: "json_schema",
+        name: privateValue,
+        schema: { type: "object", properties: {} },
+      },
+    };
+    const output = {
+      id: privateValue,
+      url: `https://user:${privateValue}@example.test`,
+      image_url: `https://example.test/image.png?token=${privateValue}`,
+      text: { value: privateValue },
+      format: { value: privateValue },
+    };
+    const originalOutput = structuredClone(output);
+    const body = {
+      text: responseText,
+      metadata: {
+        id: privateValue,
+        text: { value: privateValue },
+        format: { value: privateValue },
+      },
+      input: [
+        { type: "input_image", image_url: protocolImageUrl },
+        { type: "computer_screenshot", image_url: protocolImageUrl },
+        { type: "function_call_output", call_id: "call_1", output },
+      ],
+    };
+    const mask = masker();
+
+    const hits = maskResponsesRequest(body, mask);
+
+    expect(body.text).toEqual(responseText);
+    expect(body.input[0]).toEqual({
+      type: "input_image",
+      image_url: protocolImageUrl,
+    });
+    expect(body.input[1]).toEqual({
+      type: "computer_screenshot",
+      image_url: protocolImageUrl,
+    });
+    expect(JSON.stringify(body.metadata)).not.toContain(privateValue);
+    expect(JSON.stringify(body.input[2]?.output)).not.toContain(privateValue);
+    expect(hits.filter((hit) => hit.location === "tool_output").length)
+      .toBeGreaterThanOrEqual(5);
+    expect(restoreJsonValue(body.input[2]?.output, mask)).toEqual(originalOutput);
   });
 
   it("restores a value with quotes and newlines inside tool arguments", () => {

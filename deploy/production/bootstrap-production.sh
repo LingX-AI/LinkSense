@@ -442,6 +442,7 @@ set_environment_value LINKSENSE_WORKER_IMAGE_FINGERPRINT "$source_revision"
 set_environment_value LINKSENSE_MIGRATION_IMAGE_FINGERPRINT "$source_revision"
 set_environment_value LINKSENSE_HTTP_PORT 8080
 set_environment_value LINKSENSE_GATEWAY_BIND_ADDRESS 127.0.0.1
+set_environment_value LINKSENSE_PUBLIC_SITE_TRUSTED_PROXY_IP "${LINKSENSE_PUBLIC_SITE_TRUSTED_PROXY_IP:-unix:}"
 set_environment_value LINKSENSE_EXTERNAL_SCHEME "$external_scheme"
 set_environment_value LINKSENSE_API_REPLICAS 2
 set_environment_value NODE_ENV production

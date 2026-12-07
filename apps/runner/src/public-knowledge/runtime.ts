@@ -1,12 +1,12 @@
+import { constants } from "node:fs";
 import {
+  lstat,
   mkdir,
-  readFile,
-  rename,
-  writeFile,
-  chown,
-  chmod,
-  rm,
+  open,
   realpath,
+  rename,
+  rm,
+  writeFile,
 } from "node:fs/promises";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
@@ -38,6 +38,7 @@ import {
 } from "../model-gateway/model-gateway.js";
 import type { ProcessIdentity } from "../child-process-isolation.js";
 import type { CodexUserInput } from "../codex/protocol.js";
+import { isNodeError, safeChildPath } from "../controller/worker-provider-utils.js";
 import { OrderedBatchQueue } from "../ordered-batch-queue.js";
 import {
   projectPublicKnowledgeProgress,
@@ -137,6 +138,8 @@ type LiveTurn = {
 /** One bounded application worker serves many isolated, durable native threads. */
 export class PublicKnowledgeRuntime {
   private readonly active = new Map<string, LiveTurn>();
+  private readonly supervisorIdentity: ProcessIdentity | undefined;
+
   constructor(
     private readonly options: {
       root: string;
@@ -146,51 +149,90 @@ export class PublicKnowledgeRuntime {
       childProcessFactory?: ChildProcessFactory;
       timeoutMs?: number;
     },
-  ) {}
+  ) {
+    if (options.processIdentity) {
+      this.supervisorIdentity = {
+        uid: process.getuid?.() ?? options.processIdentity.uid,
+        gid: options.processIdentity.gid,
+      };
+    }
+  }
   get size(): number {
     return this.active.size;
   }
-  private async prepareAncestors(applicationId: string): Promise<void> {
-    for (const directory of [
-      path.join(this.options.root, "public-knowledge"),
-      path.join(
-        this.options.root,
-        "public-knowledge",
-        z.uuid().parse(applicationId),
-      ),
-    ]) {
-      await mkdir(directory, { recursive: true, mode: 0o750 });
-      if (this.options.processIdentity) {
-        await chown(
-          directory,
-          process.getuid?.() ?? this.options.processIdentity.uid,
-          this.options.processIdentity.gid,
-        );
-        await chmod(directory, 0o750);
-      }
+
+  private async existingDataDirectory(): Promise<string | null> {
+    try {
+      // Only the operator-configured root may resolve through an alias.
+      const data = await realpath(this.options.root);
+      return (await runtimeDirectoryExists(data)) ? data : null;
+    } catch (error) {
+      if (!isMissing(error)) throw error;
+      return null;
     }
   }
-  private directory(applicationId: string, conversationId: string): string {
-    return path.join(
-      this.options.root,
-      "public-knowledge",
-      z.uuid().parse(applicationId),
-      z.uuid().parse(conversationId),
-    );
+
+  private conversationDirectories(
+    data: string,
+    applicationId: string,
+    conversationId: string,
+  ) {
+    const knowledge = path.join(data, "public-knowledge");
+    const application = safeChildPath(knowledge, applicationId);
+    const conversation = safeChildPath(application, conversationId);
+    return { knowledge, application, conversation };
   }
+
+  private async prepareConversation(
+    applicationId: string,
+    conversationId: string,
+  ): Promise<string> {
+    let data = await this.existingDataDirectory();
+    if (data === null) {
+      await mkdir(this.options.root, { recursive: true, mode: 0o750 });
+      data = await realpath(this.options.root);
+      await assertRuntimeDirectory(data);
+    }
+    const { knowledge, application, conversation } = this.conversationDirectories(
+      data,
+      applicationId,
+      conversationId,
+    );
+    await ensureRuntimeDirectory(knowledge, 0o750, this.supervisorIdentity);
+    await ensureRuntimeDirectory(application, 0o750, this.supervisorIdentity);
+    await ensureRuntimeDirectory(conversation, 0o770);
+    return conversation;
+  }
+
   async result(
     applicationId: string,
     conversationId: string,
     operationId: string,
   ): Promise<PublicKnowledgeRunnerResult | null> {
-    const directory = this.directory(applicationId, conversationId);
-    const file = path.join(
-      directory,
-      `${z.uuid().parse(operationId)}.result.json`,
+    const applicationIdValue = z.uuid().parse(applicationId);
+    const conversationIdValue = z.uuid().parse(conversationId);
+    const id = z.uuid().parse(operationId);
+    const data = await this.existingDataDirectory();
+    if (data === null) return null;
+    const { knowledge, application, conversation } = this.conversationDirectories(
+      data,
+      applicationIdValue,
+      conversationIdValue,
     );
+    for (const directory of [knowledge, application, conversation]) {
+      if (!(await runtimeDirectoryExists(directory))) return null;
+    }
+    return this.readResult(conversation, id);
+  }
+
+  private async readResult(
+    directory: string,
+    operationId: string,
+  ): Promise<PublicKnowledgeRunnerResult | null> {
+    const file = safeChildPath(directory, `${operationId}.result.json`);
     try {
       return publicKnowledgeRunnerResultSchema.parse(
-        JSON.parse(await readFile(file, "utf8")),
+        JSON.parse(await readRuntimeFile(file)),
       );
     } catch (error) {
       if (!isMissing(error)) throw error;
@@ -201,7 +243,7 @@ export class PublicKnowledgeRuntime {
     )
       return null;
     try {
-      await readFile(path.join(directory, `${operationId}.started`));
+      await readRuntimeFile(safeChildPath(directory, `${operationId}.started`));
     } catch (error) {
       if (isMissing(error)) return null;
       throw error;
@@ -216,7 +258,7 @@ export class PublicKnowledgeRuntime {
         .max(200)
         .parse(
           JSON.parse(
-            await readFile(path.join(directory, "thread.json"), "utf8"),
+            await readRuntimeFile(path.join(directory, "thread.json")),
           ),
         );
     } catch (error) {
@@ -236,14 +278,18 @@ export class PublicKnowledgeRuntime {
     conversationId: string,
     operationId: string,
   ): Promise<void> {
-    const key = this.directory(applicationId, conversationId);
-    await this.prepareAncestors(applicationId);
-    await mkdir(key, { recursive: true, mode: 0o770 });
-    await writeFile(
-      path.join(key, `${z.uuid().parse(operationId)}.cancelled`),
-      "cancelled",
-      { mode: 0o640 },
+    const id = z.uuid().parse(operationId);
+    const key = await this.prepareConversation(
+      z.uuid().parse(applicationId),
+      z.uuid().parse(conversationId),
     );
+    const marker = safeChildPath(key, `${id}.cancelled`);
+    try {
+      await writeFile(marker, "cancelled", { flag: "wx", mode: 0o640 });
+    } catch (error) {
+      if (!isNodeError(error, "EEXIST")) throw error;
+      await readRuntimeFile(marker);
+    }
     const active = this.active.get(key);
     if (!active || active.operationId !== operationId) return;
     active.interruptRequested = true;
@@ -263,9 +309,10 @@ export class PublicKnowledgeRuntime {
     publish?: (events: readonly PublicKnowledgeProgress[]) => Promise<void>,
   ): Promise<PublicKnowledgeRunnerResult> {
     const input = publicKnowledgeRunnerInputSchema.parse(value);
-    const root = this.directory(input.applicationId, input.conversationId);
-    await this.prepareAncestors(input.applicationId);
-    await mkdir(root, { recursive: true, mode: 0o770 });
+    const root = await this.prepareConversation(
+      input.applicationId,
+      input.conversationId,
+    );
     const release = await lockfile.lock(root, {
       realpath: false,
       retries: 0,
@@ -273,22 +320,17 @@ export class PublicKnowledgeRuntime {
       update: 10_000,
     });
     try {
-      return await this.runLocked(input, publish);
+      return await this.runLocked(root, input, publish);
     } finally {
       await release();
     }
   }
   private async runLocked(
-    value: PublicKnowledgeRunnerInput,
+    root: string,
+    input: z.output<typeof publicKnowledgeRunnerInputSchema>,
     publish?: (events: readonly PublicKnowledgeProgress[]) => Promise<void>,
   ): Promise<PublicKnowledgeRunnerResult> {
-    const input = publicKnowledgeRunnerInputSchema.parse(value);
-    const root = this.directory(input.applicationId, input.conversationId);
-    const previous = await this.result(
-      input.applicationId,
-      input.conversationId,
-      input.operationId,
-    );
+    const previous = await this.readResult(root, input.operationId);
     if (previous) return previous;
     if (this.active.has(root)) throw new Error("public conversation is active");
     if (this.active.size >= publicKnowledgeConcurrencyLimit)
@@ -297,49 +339,48 @@ export class PublicKnowledgeRuntime {
       codexHome = path.join(home, ".codex"),
       workspace = path.join(home, "workspace");
     for (const directory of [root, home, codexHome, workspace]) {
-      await mkdir(directory, { recursive: true, mode: 0o770 });
-      if (this.options.processIdentity) {
-        await chown(
-          directory,
-          this.options.processIdentity.uid,
-          this.options.processIdentity.gid,
-        );
-        await chmod(directory, 0o770);
-      }
+      await ensureRuntimeDirectory(
+        directory,
+        0o770,
+        this.options.processIdentity,
+      );
     }
     // Only the selected instruction files exist in this visitor's native home.
     // Package scripts, references and owner-wide Skill directories are never mounted.
     const agentsRoot = path.join(home, ".agents");
-    await mkdir(agentsRoot, { recursive: true, mode: 0o750 });
-    if (this.options.processIdentity)
-      await chown(
-        agentsRoot,
-        process.getuid?.() ?? this.options.processIdentity.uid,
-        this.options.processIdentity.gid,
-      );
+    await ensureRuntimeDirectory(agentsRoot, 0o750, this.supervisorIdentity);
     const skillsRoot = path.join(agentsRoot, "skills");
     await rm(skillsRoot, { recursive: true, force: true });
-    const skillInputs: CodexUserInput[] = [];
+    if (input.skills.length)
+      await ensureRuntimeDirectory(skillsRoot, 0o750, this.supervisorIdentity);
+    const skillInputs: Extract<CodexUserInput, { type: "skill" }>[] = [];
     for (const skill of input.skills) {
-      const directory = path.join(skillsRoot, skill.id);
-      await mkdir(directory, { recursive: true, mode: 0o750 });
+      const directory = safeChildPath(skillsRoot, skill.id);
+      await ensureRuntimeDirectory(directory, 0o750, this.supervisorIdentity);
       const target = path.join(directory, "SKILL.md");
-      await writeFile(target, skill.markdown, { mode: 0o640 });
-      const filename = await realpath(target);
-      if (this.options.processIdentity) {
-        for (const entry of [skillsRoot, directory, filename]) {
-          await chown(
-            entry,
-            process.getuid?.() ?? this.options.processIdentity.uid,
-            this.options.processIdentity.gid,
+      const handle = await open(target, "wx", 0o640);
+      try {
+        await handle.writeFile(skill.markdown);
+        if (this.supervisorIdentity)
+          await handle.chown(
+            this.supervisorIdentity.uid,
+            this.supervisorIdentity.gid,
           );
-        }
+      } finally {
+        await handle.close();
       }
-      skillInputs.push({ type: "skill", name: skill.name, path: filename });
+      skillInputs.push({
+        type: "skill",
+        name: skill.name,
+        path: await realpath(target),
+      });
     }
     // The start marker survives a lost HTTP response. It authorizes observation,
     // never another turn/start for the same operation.
-    const marker = path.join(root, `${input.operationId}.started`);
+    const marker = safeChildPath(root, `${input.operationId}.started`);
+    const cancellation = safeChildPath(root, `${input.operationId}.cancelled`);
+    const resultFile = safeChildPath(root, `${input.operationId}.result.json`);
+    const threadFile = path.join(root, "thread.json");
     await writeFile(marker, "started", { flag: "wx", mode: 0o640 });
     const gateway = new ModelGateway({ logger: this.options.logger });
     let lease: ModelGatewayLease | undefined;
@@ -548,17 +589,14 @@ export class PublicKnowledgeRuntime {
             forceReload: true,
           }),
         );
-        for (const skill of input.skills) {
-          const filename = await realpath(
-            path.join(skillsRoot, skill.id, "SKILL.md"),
-          );
+        for (const skill of skillInputs) {
           if (
             !available.data.some((entry) =>
               entry.skills.some(
                 (item) =>
                   item.enabled &&
                   item.name === skill.name &&
-                  item.path === filename,
+                  item.path === skill.path,
               ),
             )
           )
@@ -572,7 +610,7 @@ export class PublicKnowledgeRuntime {
           .min(1)
           .max(200)
           .parse(
-            JSON.parse(await readFile(path.join(root, "thread.json"), "utf8")),
+            JSON.parse(await readRuntimeFile(threadFile)),
           );
       } catch (error) {
         if (!isMissing(error)) throw error;
@@ -603,19 +641,16 @@ export class PublicKnowledgeRuntime {
       live.threadId = response.thread.id;
       if (storedThreadId && live.threadId !== storedThreadId)
         throw new Error("public native thread changed");
-      await atomicJson(path.join(root, "thread.json"), live.threadId);
+      await atomicJson(threadFile, live.threadId);
       try {
-        await readFile(path.join(root, `${input.operationId}.cancelled`));
+        await readRuntimeFile(cancellation);
         const result: PublicKnowledgeRunnerResult = {
           threadId: live.threadId,
           turnId: null,
           status: "interrupted",
           outputText: "",
         };
-        await atomicJson(
-          path.join(root, `${input.operationId}.result.json`),
-          result,
-        );
+        await atomicJson(resultFile, result);
         return result;
       } catch (error) {
         if (!isMissing(error)) throw error;
@@ -646,10 +681,7 @@ export class PublicKnowledgeRuntime {
         );
       const result = await terminal;
       await progress.enqueueOperation(async () => undefined);
-      await atomicJson(
-        path.join(root, `${input.operationId}.result.json`),
-        result,
-      );
+      await atomicJson(resultFile, result);
       return result;
     } catch {
       await progress.enqueueOperation(async () => undefined);
@@ -666,10 +698,7 @@ export class PublicKnowledgeRuntime {
         status: "failed",
         outputText,
       };
-      await atomicJson(
-        path.join(root, `${input.operationId}.result.json`),
-        failed,
-      );
+      await atomicJson(resultFile, failed);
       return failed;
     } finally {
       clearTimeout(timer);
@@ -681,11 +710,68 @@ export class PublicKnowledgeRuntime {
   }
 }
 
+async function runtimeDirectoryExists(directory: string): Promise<boolean> {
+  try {
+    const info = await lstat(directory);
+    if (!info.isDirectory())
+      throw new Error("invalid public knowledge directory");
+    return true;
+  } catch (error) {
+    if (isMissing(error)) return false;
+    throw error;
+  }
+}
+
+async function assertRuntimeDirectory(directory: string): Promise<void> {
+  if (!(await runtimeDirectoryExists(directory))) {
+    throw new Error("invalid public knowledge directory");
+  }
+}
+
+async function ensureRuntimeDirectory(
+  directory: string,
+  mode: number,
+  identity?: ProcessIdentity,
+): Promise<void> {
+  try {
+    await mkdir(directory, { mode });
+  } catch (error) {
+    if (!isNodeError(error, "EEXIST")) throw error;
+  }
+  await assertRuntimeDirectory(directory);
+  if (identity) {
+    const handle = await open(
+      directory,
+      constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW,
+    );
+    try {
+      await handle.chown(identity.uid, identity.gid);
+      await handle.chmod(mode);
+    } finally {
+      await handle.close();
+    }
+  }
+}
+
+async function readRuntimeFile(file: string): Promise<string> {
+  const handle = await open(
+    file,
+    constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+  );
+  try {
+    if (!(await handle.stat()).isFile())
+      throw new Error("invalid public knowledge file");
+    return await handle.readFile("utf8");
+  } finally {
+    await handle.close();
+  }
+}
+
 async function atomicJson(file: string, value: unknown): Promise<void> {
   const temporary = `${file}.${randomUUID()}.tmp`;
-  await writeFile(temporary, JSON.stringify(value), { mode: 0o640 });
+  await writeFile(temporary, JSON.stringify(value), { flag: "wx", mode: 0o640 });
   await rename(temporary, file);
 }
 function isMissing(error: unknown): boolean {
-  return error instanceof Error && "code" in error && error.code === "ENOENT";
+  return isNodeError(error, "ENOENT");
 }

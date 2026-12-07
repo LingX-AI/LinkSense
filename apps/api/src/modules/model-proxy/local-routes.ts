@@ -167,7 +167,7 @@ export const desktopLocalModelRoutes: FastifyPluginAsync<LocalModelOptions> = as
   }, async (request, reply) => {
     const grant = grants.get(request);
     if (!grant) throw new AppError("AUTH_REQUIRED");
-    const projected = projectModelProxyRequest("responses", request.body, "local");
+    const projected = projectModelProxyRequest("responses", request.body);
     if (grant.model !== projected.model) throw new AppError("FORBIDDEN");
     const signal = deadlineFor(request);
     signal.throwIfAborted();
