@@ -71,6 +71,15 @@ func newUpdateUI(t *testing.T, desktop *Desktop, installEnabled bool, installerU
 	seam := &updateUISeam{installStarted: make(chan struct{}, 1), advance: make(chan struct{})}
 	u := newDesktopUpdates(desktop)
 	u.enabled = func() bool { return installEnabled }
+	acquire := u.acquire
+	var acquiredLease updateLease
+	u.acquire = func(ctx context.Context) (updateLease, error) {
+		lease, err := acquire(ctx)
+		if err == nil {
+			acquiredLease = lease
+		}
+		return lease, err
+	}
 	var checks atomic.Int32
 	u.check = func(context.Context) (*mygo.Update, error) {
 		// The first call is the launch background check; the explicit click
@@ -118,7 +127,9 @@ func newUpdateUI(t *testing.T, desktop *Desktop, installEnabled bool, installerU
 	t.Cleanup(func() {
 		u.shutdown()
 		// The fake relaunch leaves this process alive, unlike a real staged restart.
-		(&localCodexUpdateLease{state: &desktop.localCodex}).release()
+		if acquiredLease != nil {
+			acquiredLease.release()
+		}
 		desktop.mu.Lock()
 		if desktop.updates == u {
 			desktop.updates = nil
@@ -226,6 +237,14 @@ func updateUIEvents(t *testing.T, page *mygo.Page) []DesktopUpdateResult {
 
 func TestNativeUpdateSettingsInstallsStagedCandidateThroughWKWebView(t *testing.T) {
 	d := nativeWhitebox.desktop
+	t.Cleanup(func() {
+		d.localCodex.mu.Lock()
+		lease := d.localCodex.updateLease
+		d.localCodex.mu.Unlock()
+		if lease != nil {
+			t.Error("the simulated update restart left the shared Codex update lease held")
+		}
+	})
 	// The workbench starts automatic discovery before navigation to Settings.
 	// The admission check below supplies its own synthetic App Server state.
 	d.localCodex.mu.Lock()
