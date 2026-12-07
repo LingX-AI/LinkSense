@@ -245,7 +245,7 @@ for (const [edition, firstImages] of [
 
 const downloadStage = `
 ${[
-  "pull_release_images", "pull_image", "reuse_installed_image", "download_tokenizer",
+  "pull_release_images", "pull_release_batch", "pull_image", "reuse_installed_image", "download_tokenizer",
   "tokenizer_value", "download_verified", "verify_file", "sha256_file", "cleanup", "on_exit", "fail",
 ].map(fn).join("\n")}
 release_image_keys() { printf '%s\\n' IMAGE_LINKSENSE_API IMAGE_WEB IMAGE_MIGRATE IMAGE_RUNNER IMAGE_WORKER; }
@@ -566,6 +566,136 @@ echo "$IMAGE_LINKSENSE_API"
   assert.match(result.stdout, /^2097152 10000$/mu)
   assert.ok(result.stdout.endsWith(`${image}\n`))
 })
+
+for (const [edition, resume, failure] of [
+  ["core", false, ""],
+  ["full", true, ""],
+  ["core", false, "storage"],
+  ["core", false, "busybox"],
+  ["full", true, "postgres"],
+]) {
+  test(`${edition} ${resume ? "resumed" : "fresh"} install ${failure ? `stops before bulk pulls when ${failure} fails` : "probes the selected images before bulk pulls"}`, t => {
+    const dir = directory(t)
+    const busybox = `docker.io/library/busybox@sha256:${"b".repeat(64)}`
+    const postgres = `docker.io/library/postgres@sha256:${"c".repeat(64)}`
+    const busyboxAcr = `${acr}@${busybox.split("@")[1]}`
+    const postgresAcr = `${acr}@${postgres.split("@")[1]}`
+    const busyboxLocal = busybox.replace("docker.io/library", "local.example/mirror")
+    const postgresLocal = postgres.replace("docker.io/library", "local.example/mirror")
+    const selectedBusybox = resume ? busyboxLocal : busyboxAcr
+    const selectedPostgres = resume ? postgresLocal : postgres
+    writeFileSync(path.join(dir, "cache"), resume ? `${busyboxLocal}\n${postgresLocal}\n` : "")
+    const result = run(`
+${[
+  "install_action", "pull_images", "pull_release_images", "pull_release_batch", "pull_image", "reuse_installed_image",
+  "check_release_storage", "probe_host_runtime", "probe_postgres_runtime", "write_pending_state",
+  "load_strict_env", "require_loaded_keys", "fail",
+].map(fn).join("\n")}
+record() { printf '%s\\n' "$*" >> "$DIR/trace"; }
+log_stage() { record "$1"; }
+release_image_keys() { printf '%s\\n' IMAGE_BUSYBOX IMAGE_LINKSENSE_API IMAGE_POSTGRES; }
+verify_private_file() { test -f "$1"; }
+verify_fresh_targets() { record fresh; }
+validate_resource_budget() { record budget; }
+write_env() { validate_resource_budget fresh; printf 'POSTGRES_PASSWORD=fixture\\n' > "$INSTALL_DIR/.env"; }
+load_runtime_env() { load_strict_env "$INSTALL_DIR/.env" runtime; }
+fetch_release_resources() { :; }
+install_resources() { :; }
+compose() { test "$*" = 'config --quiet'; }
+host_storage() {
+  if [ "$1" = "$DIR" ]; then record storage; fi
+  [ "$FAILURE" != storage ] || host_fail storage fixture
+}
+docker() {
+  case "$1:$2" in
+    info:--format)
+      case "$3" in '{{.DockerRootDir}}') printf '%s\\n' "$DIR" ;; *) echo true ;; esac ;;
+    image:inspect) grep -Fqx "$3" "$DIR/cache" ;;
+    create:--label)
+      for arg do
+        case "$arg" in
+          *@"\${IMAGE_BUSYBOX#*@}") probe=busybox; reference=$arg ;;
+          *@"\${IMAGE_POSTGRES#*@}") probe=postgres; reference=$arg ;;
+        esac
+      done
+      record "create $reference"
+      grep -Fqx "$reference" "$DIR/cache" || return 1
+      [ "$FAILURE" != busybox ] || return 1
+      printf '%s\\n' "$probe" ;;
+    rm:*) : ;;
+    *) return 99 ;;
+  esac
+}
+host_bounded() {
+  test "$3:$4" = start:--attach
+  record "start $5"
+  [ "$FAILURE:$5" != postgres:postgres ] || return 1
+  printf '262144\\n'
+}
+host_pull_attempt() {
+  record "pull $1"
+  [ "$1" != "$POSTGRES_ACR" ] || return 124
+  printf '%s\\n' "$1" >> "$DIR/cache"
+}
+download_tokenizer() { record tokenizer; }
+write_and_activate_runtime_env() { record "activate $IMAGE_BUSYBOX $IMAGE_POSTGRES"; }
+publish_tokenizer() { :; }
+create_install_volumes() { record volumes; exit 0; }
+HOST_OS=Linux
+ACTION=install
+INSTALL_DIR=$DIR/install
+TMP_ROOT=$DIR
+RELEASE_DOWNLOAD_JOBS=
+LINKSENSE_PLATFORM=linux-amd64
+RELEASE_VERSION=v0.3.15
+MANIFEST_SHA256=fixture
+if [ "$RESUME" = true ]; then
+  mkdir "$INSTALL_DIR"
+  write_pending_state
+  printf '%s\\n' "BUSYBOX_IMAGE=$BUSYBOX_LOCAL" "POSTGRES_IMAGE=$POSTGRES_LOCAL" > "$INSTALL_DIR/.env"
+fi
+install_action`, {
+      DIR: dir, EDITION: edition, RESUME: String(resume), FAILURE: failure,
+      IMAGE_BUSYBOX: busybox, IMAGE_POSTGRES: postgres, IMAGE_LINKSENSE_API: image,
+      BUSYBOX_LOCAL: busyboxLocal, POSTGRES_LOCAL: postgresLocal, POSTGRES_ACR: postgresAcr,
+    })
+    assert.equal(result.status, failure ? 1 : 0, result.stderr)
+    const trace = readFileSync(path.join(dir, "trace"), "utf8").trim().split("\n")
+    const comesBefore = (first, second) => {
+      assert.ok(trace.includes(first) && trace.indexOf(first) < trace.indexOf(second), trace.join("\n"))
+    }
+    comesBefore("budget", "storage")
+    assert.equal(trace.filter(event => event === "storage").length, 1)
+    const stageFour = trace.find(event => event.startsWith("Stage 4/7:"))
+    if (failure) {
+      assert.match(result.stderr, new RegExp(`\\[LS_HOST_${{ storage: "storage", busybox: "probe", postgres: "postgres_runtime" }[failure]}\\]`, "u"))
+      assert.equal(stageFour, undefined, trace.join("\n"))
+      for (const event of [`pull ${acrImage}`, "tokenizer", "volumes"]) assert.ok(!trace.includes(event), trace.join("\n"))
+      assert.ok(!trace.some(event => event.startsWith("activate ")), trace.join("\n"))
+      assert.ok(existsSync(path.join(dir, "install", "install.pending")))
+      if (failure === "storage") assert.ok(!trace.some(event => /^(pull|create) /u.test(event)), trace.join("\n"))
+      if (resume) assert.equal(readFileSync(path.join(dir, "install", ".env"), "utf8"), `BUSYBOX_IMAGE=${busyboxLocal}\nPOSTGRES_IMAGE=${postgresLocal}\n`)
+    } else {
+      comesBefore("storage", `create ${selectedBusybox}`)
+      comesBefore(`create ${selectedBusybox}`, "start busybox")
+      comesBefore("start busybox", `create ${selectedPostgres}`)
+      comesBefore(`create ${selectedPostgres}`, "start postgres")
+      comesBefore("start postgres", stageFour)
+      comesBefore(stageFour, `pull ${acrImage}`)
+      comesBefore(`pull ${acrImage}`, `activate ${selectedBusybox} ${selectedPostgres}`)
+      comesBefore(`activate ${selectedBusybox} ${selectedPostgres}`, "volumes")
+      if (resume) {
+        comesBefore("start postgres", "tokenizer")
+        assert.deepEqual(trace.filter(event => event.startsWith("pull ")), [`pull ${acrImage}`])
+      } else {
+        comesBefore(`pull ${busyboxAcr}`, `create ${selectedBusybox}`)
+        comesBefore(`pull ${postgresAcr}`, `pull ${postgres}`)
+        comesBefore(`pull ${postgres}`, `create ${selectedPostgres}`)
+        assert.equal(trace.filter(event => event.startsWith("pull ")).length, 4)
+      }
+    }
+  })
+}
 
 test("installed mirror references survive repair and reach the runtime without changing credentials", t => {
   const dir = directory(t)

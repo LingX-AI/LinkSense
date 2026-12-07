@@ -1382,7 +1382,7 @@ compose() {
 
 pull_images() {
   compose config --quiet
-  pull_release_images
+  pull_release_images probe-first
   write_and_activate_runtime_env
 }
 
@@ -1418,16 +1418,35 @@ pull_image() {
 }
 
 pull_release_images() {
+  pull_order=${1:-}
   pull_deadline=$(($(date +%s) + 2700))
   check_release_storage
   release_keys=$(release_image_keys)
   set -- $release_keys
   pull_total=$#
   pull_index=0
-  [ "$EDITION" != full ] || set -- tokenizer "$@"
-
   pull_results=$TMP_ROOT/release-downloads
   mkdir "$pull_results"
+
+  if [ "$pull_order" = probe-first ]; then
+    # Check the runtime before application-image extraction can saturate the disk.
+    pull_release_batch IMAGE_BUSYBOX IMAGE_POSTGRES
+    probe_host_runtime
+    log_stage "Stage 4/7: download remaining immutable images and edition assets."
+    set --
+    for release_key in $release_keys; do
+      case "$release_key" in
+        IMAGE_BUSYBOX|IMAGE_POSTGRES) ;;
+        *) set -- "$@" "$release_key" ;;
+      esac
+    done
+  fi
+  [ "$EDITION" != full ] || set -- tokenizer "$@"
+  pull_release_batch "$@"
+}
+
+pull_release_batch() {
+  batch_keys=$*
   HOST_TRANSFER_ACTIVE_FILE=$pull_results/active
   : > "$HOST_TRANSFER_ACTIVE_FILE"
   pull_interrupted=false
@@ -1473,8 +1492,9 @@ pull_release_images() {
   [ "$pull_interrupted" = false ] || exit 130
   HOST_TRANSFER_ACTIVE_FILE=
 
-  # Only activate selected references after every required download succeeded.
-  for release_key in $release_keys; do
+  # Install persists selected references only after both batches succeed.
+  for release_key in $batch_keys; do
+    [ "$release_key" != tokenizer ] || continue
     IFS= read -r pulled_reference < "$pull_results/$release_key"
     export "$release_key=$pulled_reference"
   done
@@ -1938,7 +1958,7 @@ load_runtime_env() {
 }
 
 install_action() {
-  log_stage "Stage 3/7: validate installation identity and configuration."
+  log_stage "Stage 3/7: validate installation identity, configuration, and container runtime."
   state_file=$INSTALL_DIR/install-state.env
   if [ -f "$state_file" ]; then
     verify_private_file "$state_file" "The installation state"
@@ -1984,10 +2004,8 @@ install_action() {
   fi
   fetch_release_resources
   install_resources
-  log_stage "Stage 4/7: download immutable images and edition assets."
   pull_images
   log_stage "Stage 5/7: prepare persistent volumes and edition assets."
-  probe_host_runtime
   create_install_volumes
   publish_tokenizer
   log_stage "Stage 6/7: start services and run readiness checks."

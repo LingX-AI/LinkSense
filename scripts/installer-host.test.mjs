@@ -582,6 +582,7 @@ test("a failed parallel download prints Compose diagnostics and exits promptly",
   const dir = directory(t)
   const start = performance.now()
   const result = run(`${fn("pull_release_images")}
+${fn("pull_release_batch")}
 ${fn("on_exit")}
 TMP_ROOT=$DIR
 INSTALL_DIR=$DIR
