@@ -1,10 +1,11 @@
 import { randomUUID } from "node:crypto"
 import { link, mkdir, open, readFile, rename, rm } from "node:fs/promises"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 
 import { z } from "zod"
 
 import type { ThreadGoal } from "./codex/protocol.js"
+import { resolveChildPath } from "./workspace/filesystem.js"
 import type { WorkspaceManager } from "./workspace/workspace-manager.js"
 
 const uuid = z.uuid()
@@ -90,6 +91,31 @@ export type StartOperationState = {
     | "RUNNER_TURN_START_SEALED"
 }
 
+export function isSealedStartOperation(state: StartOperationState): boolean {
+  return state.status === "failed" && state.errorCode === "RUNNER_TURN_START_SEALED"
+}
+
+export function correlateStartOperation<T extends {
+  id: string
+  items?: readonly { type: string; clientId?: unknown }[]
+}>(
+  correlation: StartOperationCorrelation,
+  projectionTurnId: string,
+  turns: readonly T[] = [],
+): { started: T; latest: T } | null {
+  const baseline = new Set(correlation.baselineTurnIds)
+  const { operationKind } = correlation
+  const candidates = turns.filter(turn => !baseline.has(turn.id) && (
+    operationKind === "goal" ||
+    turn.items?.some(item => operationKind === "compact"
+      ? item.type === "contextCompaction"
+      : item.type === "userMessage" && item.clientId === projectionTurnId)
+  ))
+  const started = candidates[0], latest = candidates.at(-1)
+  return started && latest && (operationKind === "goal" || candidates.length === 1)
+    ? { started, latest } : null
+}
+
 export class CorruptStartOperationError extends Error {
   constructor() {
     super("start operation state is corrupt")
@@ -111,15 +137,12 @@ export class StartOperationStore {
     conversationId: string,
     projectionTurnId: string,
   ): Promise<void> {
-    const directory = this.operationDirectory(conversationId)
+    const destination = `${this.operationPath(conversationId, projectionTurnId)}.interrupt`
+    const directory = dirname(destination)
     await mkdir(directory, { recursive: true, mode: 0o700 })
     // Publish separately from the operation snapshot: completion must never
     // overwrite a cancellation written concurrently with startup.
-    await publishExclusiveDurable(
-      directory,
-      `${this.operationPath(conversationId, projectionTurnId)}.interrupt`,
-      "interrupt\n",
-    )
+    await publishExclusiveDurable(directory, destination, "interrupt\n")
   }
 
   async isInterruptRequested(
@@ -194,7 +217,8 @@ export class StartOperationStore {
     ownerId?: string,
     requestFingerprint?: string,
   ): Promise<StartOperationState | null> {
-    const directory = this.operationDirectory(conversationId)
+    const destination = this.operationPath(conversationId, projectionTurnId)
+    const directory = dirname(destination)
     await mkdir(directory, { recursive: true, mode: 0o700 })
     const now = new Date().toISOString()
     const state: StartOperationState = {
@@ -208,7 +232,7 @@ export class StartOperationStore {
     }
     const published = await publishExclusiveDurable(
       directory,
-      this.operationPath(conversationId, projectionTurnId),
+      destination,
       serializeState(state),
     )
     return published ? state : null
@@ -220,7 +244,8 @@ export class StartOperationStore {
     ownerId: string,
     runtimeGeneration: string,
   ): Promise<StartOperationState | null> {
-    const directory = this.operationDirectory(conversationId)
+    const destination = this.operationPath(conversationId, projectionTurnId)
+    const directory = dirname(destination)
     await mkdir(directory, { recursive: true, mode: 0o700 })
     const now = new Date().toISOString()
     const state: StartOperationState = {
@@ -235,7 +260,7 @@ export class StartOperationStore {
     }
     const published = await publishExclusiveDurable(
       directory,
-      this.operationPath(conversationId, projectionTurnId),
+      destination,
       serializeState(state),
     )
     return published ? state : null
@@ -343,21 +368,18 @@ export class StartOperationStore {
     conversationId: string,
     projectionTurnId: string,
   ): string {
-    uuid.parse(projectionTurnId)
-    return join(this.operationDirectory(conversationId), `${projectionTurnId}.json`)
+    const id = uuid.parse(projectionTurnId)
+    return resolveChildPath(this.operationDirectory(conversationId), `${id}.json`)
   }
 
   private async replace(state: StartOperationState): Promise<void> {
-    const directory = this.operationDirectory(state.conversationId)
-    await mkdir(directory, { recursive: true, mode: 0o700 })
     const destination = this.operationPath(
       state.conversationId,
       state.projectionTurnId,
     )
-    const temporary = join(
-      directory,
-      `.${state.projectionTurnId}.${randomUUID()}.tmp`,
-    )
+    const directory = dirname(destination)
+    await mkdir(directory, { recursive: true, mode: 0o700 })
+    const temporary = join(directory, `.${randomUUID()}.tmp`)
     try {
       await writeExclusiveDurable(temporary, serializeState(state))
       await rename(temporary, destination)

@@ -78,7 +78,7 @@ describe("runner health", () => {
   });
 
   it("performs the isolated health handshake with the same global feature policy", async () => {
-    const messages: Array<{ method?: string }> = [];
+    const messages: Array<{ method?: string; params?: Record<string, unknown> }> = [];
     const spawnedArguments: string[][] = [];
     const childProcessFactory = fakeAppServer(messages, spawnedArguments);
     const workspaceManager = new WorkspaceManager(join(directory, "users"));
@@ -100,8 +100,18 @@ describe("runner health", () => {
     ]);
     expect(spawnedArguments).toHaveLength(1);
     expect(spawnedArguments[0]).toEqual(
-      expect.arrayContaining(["features.apps=false", "features.plugins=true"]),
+      expect.arrayContaining([
+        "features.apps=false",
+        "features.plugins=true",
+        "features.remote_models=false",
+      ]),
     );
+    expect(messages.at(-1)?.params).toEqual({
+      modelProvider: "openai",
+      cursor: null,
+      limit: 100,
+      includeHidden: true,
+    });
     await expect(
       pool.listCodexModels(join(directory, "health-home")),
     ).resolves.toEqual({
@@ -113,6 +123,53 @@ describe("runner health", () => {
         },
       ],
     });
+  });
+
+  it("discovers usable reasoning profiles across native catalog pages despite a malformed entry", async () => {
+    const messages: Array<{ method?: string; params?: Record<string, unknown> }> = [];
+    const model = (slug: string, reasoningEfforts: string[], defaultEffort: string) => ({
+      id: `catalog-${slug}`,
+      model: slug,
+      supportedReasoningEfforts: reasoningEfforts.map((reasoningEffort) => ({ reasoningEffort })),
+      defaultReasoningEffort: defaultEffort,
+    });
+    const pool = createPool(new WorkspaceManager(join(directory, "users")), {
+      childProcessFactory: fakeAppServer(messages, undefined, (cursor) => cursor === null
+        ? {
+            data: [model("gpt-first", ["medium", "future", "medium"], "future"), null],
+            nextCursor: "opaque-next-page",
+          }
+        : {
+            data: [model("gpt-second", ["low", "high"], "high"), model("custom-model", [], "none")],
+            nextCursor: null,
+          }),
+    });
+    await expect(pool.listCodexModels(join(directory, "health-home"))).resolves.toEqual({
+      models: [
+        { id: "gpt-first", supported_reasoning_efforts: ["medium"], default_reasoning_effort: "medium" },
+        { id: "gpt-second", supported_reasoning_efforts: ["low", "high"], default_reasoning_effort: "high" },
+      ],
+    });
+    expect(messages.filter(({ method }) => method === "model/list").map(({ params }) => params?.cursor))
+      .toEqual([null, "opaque-next-page"]);
+  });
+
+  it.each(["repeating", "unending"] as const)("keeps readiness available without publishing a partial catalog when pagination is %s", async (pagination) => {
+    let page = 0;
+    const pool = createPool(new WorkspaceManager(join(directory, "users")), {
+      childProcessFactory: fakeAppServer([], undefined, () => ({
+        data: [{
+          id: "gpt-first",
+          model: "gpt-first",
+          supportedReasoningEfforts: [{ reasoningEffort: "low" }],
+          defaultReasoningEffort: "low",
+        }],
+        nextCursor: pagination === "repeating" ? "repeated-cursor" : String(++page),
+      })),
+    });
+    const root = join(directory, "health-home");
+    await expect(pool.probeCodexAppServer(root)).resolves.toMatchObject({ status: "available" });
+    await expect(pool.listCodexModels(root)).rejects.toThrow("Codex model catalog is unavailable");
   });
 
   it("reuses the default deep health probe across the ten-second container health interval", async () => {
@@ -1396,6 +1453,7 @@ function createPool(
 function fakeAppServer(
   messages: Array<{ method?: string }>,
   spawnedArguments?: string[][],
+  modelList?: (cursor: unknown) => { data: unknown[]; nextCursor: string | null },
 ): ChildProcessFactory {
   return (_command, args) => {
     spawnedArguments?.push([...args]);
@@ -1442,7 +1500,7 @@ function fakeAppServer(
           stdout.write(
             `${JSON.stringify({
               id: message.id,
-              result: {
+              result: modelList?.(message.params?.cursor) ?? {
                 data: [
                   {
                     id: "gpt-test",

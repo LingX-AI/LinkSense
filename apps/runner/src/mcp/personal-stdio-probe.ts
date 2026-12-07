@@ -1,3 +1,7 @@
+import {
+  STDIO_MCP_PROBE_MAX_TIMEOUT_MS,
+  STDIO_MCP_PROBE_MIN_TIMEOUT_MS,
+} from "@linksense/shared";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
@@ -23,6 +27,14 @@ export async function probePersonalStdioMcp(input: {
   protocolVersion: string;
   toolCount: number;
 }> {
+  const { timeoutMs } = input;
+  if (
+    !Number.isInteger(timeoutMs) ||
+    timeoutMs < STDIO_MCP_PROBE_MIN_TIMEOUT_MS ||
+    timeoutMs > STDIO_MCP_PROBE_MAX_TIMEOUT_MS
+  ) {
+    throw new RangeError("personal STDIO probe timeout is out of range");
+  }
   const normalized = normalizePersonalStdioCommand(input.command, input.args);
   const invocation = isolatedChildInvocation(
     normalized.command,
@@ -70,7 +82,7 @@ export async function probePersonalStdioMcp(input: {
       protocolVersion = version;
     },
   };
-  const timeout = setTimeout(() => controller.abort(), input.timeoutMs);
+  const timeout = setTimeout(() => controller.abort(), timeoutMs);
   timeout.unref();
   try {
     await client.connect(clientTransport, { signal: controller.signal });

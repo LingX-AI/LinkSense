@@ -40,6 +40,20 @@ type IdentityOwnedFileDependencies = {
 const execFileAsync = promisify(execFile)
 const maximumIdentityOwnedFileBytes = 256_000
 
+export function resolveChildPath(root: string, child: string): string {
+  const target = path.resolve(root, child)
+  const relative = path.relative(root, target)
+  if (
+    relative === "" ||
+    relative === ".." ||
+    relative.startsWith(".." + path.sep) ||
+    path.isAbsolute(relative)
+  ) {
+    throw new Error("path escapes its storage directory")
+  }
+  return target
+}
+
 export async function writeSharedRegularFileAtomically(
   target: string,
   contents: string,

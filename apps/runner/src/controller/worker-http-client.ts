@@ -28,10 +28,16 @@ export class FetchWorkerTransport implements WorkerTransport {
     body?: Buffer,
     timeoutMs?: number,
   ): Promise<WorkerHttpResponse> {
-    const response = await fetch(new URL(requestPath, baseUrl), {
+    const endpoint = new URL(baseUrl)
+    const target = new URL(requestPath, endpoint)
+    if (!requestPath.startsWith("/") || target.origin !== endpoint.origin) {
+      throw new Error("worker request path must stay on the worker origin")
+    }
+    const response = await fetch(target, {
       method,
       headers,
       ...(body && body.byteLength > 0 ? { body: body.toString("utf8") } : {}),
+      redirect: "error",
       signal: AbortSignal.timeout(timeoutMs ?? this.timeoutMs),
     })
     return {

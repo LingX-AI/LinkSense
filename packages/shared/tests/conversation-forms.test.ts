@@ -24,7 +24,7 @@ const requestedSchema = conversationFormRequestedSchema.parse({
       type: "string",
       title: "渠道",
       oneOf: [
-        { const: "email", title: "邮件" },
+        { const: "email", title: "邮件", description: "发送邮件通知。" },
         { const: "teams", title: "Teams" },
       ],
     },
@@ -69,6 +69,23 @@ const requestedSchema = conversationFormRequestedSchema.parse({
 });
 
 describe("conversation form contracts", () => {
+  it.each([
+    ["name@example.test", true],
+    ["a@.example.test", true],
+    ["a@example.test.", true],
+    ["a@.test", false],
+    ["a@example.", false],
+    ["a@one@example.test", false],
+    ["a@example .test", false],
+    ["a@example.test\n", false],
+  ])("preserves existing email format validation for %j", (contact, valid) => {
+    const schema = conversationFormRequestedSchema.parse({
+      type: "object",
+      properties: { contact: { type: "string", format: "email" } },
+    });
+    expect(conversationFormResponseMatchesSchema(schema, { contact })).toBe(valid);
+  });
+
   it("requires recommendations for optional fields too, including fields named after object properties", () => {
     const schema = conversationFormRequestedSchema.parse({
       type: "object",
@@ -123,6 +140,7 @@ describe("conversation form contracts", () => {
         requested_schema: requestedSchema,
         ui_hints: {
           title: { control: "textarea", placeholder: "输入标题" },
+          channel: { control: "radio" },
           retries: { control: "number", placeholder: "0～3" },
         },
         response_semantics: { kind: "input" },

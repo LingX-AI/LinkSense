@@ -36,7 +36,7 @@ describe("sensitive data routing", () => {
     expect(await service.authorize(ownerId, firstRequest)).toEqual({ action: "forward" })
     settings.enabled = true
     expect(await service.authorize(ownerId, { ...firstRequest, execution_model: "local-a" }))
-      .toMatchObject({ action: "local", runtime: { model: "local-a" } })
+      .toMatchObject({ action: "local", runtime: { model: "local-a", supportsImageInput: true } })
     expect(await service.authorize(ownerId, { ...firstRequest, execution_model: "local-a", auxiliary: true }))
       .toMatchObject({ action: "local", runtime: { model: "local-a" } })
     expect(check).not.toHaveBeenCalled()
