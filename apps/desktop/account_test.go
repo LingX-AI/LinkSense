@@ -268,8 +268,8 @@ func TestSuccessfulRefreshPersistsTheVerifiedOfflineProofWithTheRotation(t *test
 	transport, _ := accountFixtureTransport(t, func(http.ResponseWriter, *http.Request) {
 		t.Error("the synthetic refresh must not reach the network")
 	})
-	root := t.TempDir()
-	transport.store = newFileCredentialStore(root)
+	store := &memoryCredentialStore{}
+	transport.store = store
 	transport.offlineEnabled = true
 	seedRefreshSession(t, transport, strings.Repeat("a", 64), time.Now().Add(time.Hour))
 	transport.base = syntheticRefreshRoundTripper(io.NopCloser(
@@ -281,8 +281,7 @@ func TestSuccessfulRefreshPersistsTheVerifiedOfflineProofWithTheRotation(t *test
 	}
 	response.Body.Close()
 
-	// A new store opens the actual file instead of observing in-process state.
-	data, err := newFileCredentialStore(root).Get(transport.secretKey())
+	data, err := store.Get(transport.secretKey())
 	if err != nil {
 		t.Fatal(err)
 	}

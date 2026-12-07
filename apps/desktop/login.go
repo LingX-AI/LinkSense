@@ -53,7 +53,19 @@ func (d *Desktop) SignIn(ctx context.Context) error {
 		d.login = nil
 		d.mu.Unlock()
 	}()
-	err := browserSignIn(loginContext, d.server, d.session, d.openInSystemBrowser, attempt.state, callback)
+	loginPath := d.desktopLoginPath
+	if loginPath == "" {
+		loginPath = defaultDesktopLoginPath
+	}
+	err := browserSignIn(
+		loginContext,
+		d.server,
+		loginPath,
+		d.session,
+		d.openInSystemBrowser,
+		attempt.state,
+		callback,
+	)
 	if err == nil {
 		mygo.RunOnMain(func() { d.presentMainWindow() })
 	}
@@ -79,6 +91,10 @@ func (d *Desktop) cancelSignIn() {
 func (d *Desktop) handleOpenURL(raw string) {
 	if strings.HasPrefix(raw, desktopLoginRedirectURI) {
 		d.acceptLoginCallback(raw)
+		return
+	}
+	if origin, err := connectDeepLink(raw); err == nil {
+		d.handleConnectOrigin(origin.String())
 		return
 	}
 	if route, err := conversationDeepLink(raw); err == nil {
@@ -117,12 +133,20 @@ func (d *Desktop) acceptLoginCallback(raw string) {
 	attempt.code = nil
 }
 
-func browserSignIn(ctx context.Context, server *url.URL, transport http.RoundTripper, open func(string) error, state string, callback <-chan string) error {
+func browserSignIn(
+	ctx context.Context,
+	server *url.URL,
+	loginPath string,
+	transport http.RoundTripper,
+	open func(string) error,
+	state string,
+	callback <-chan string,
+) error {
 	verifier := base64.RawURLEncoding.EncodeToString(randomLoginBytes())
 	hash := sha256.Sum256([]byte(verifier))
 	challenge := base64.RawURLEncoding.EncodeToString(hash[:])
 	authorization := *server
-	authorization.Path = "/desktop/authorize"
+	authorization.Path = loginPath
 	authorization.RawQuery = url.Values{
 		"redirect_uri": {desktopLoginRedirectURI}, "state": {state},
 		"code_challenge": {challenge}, "code_challenge_method": {"S256"},

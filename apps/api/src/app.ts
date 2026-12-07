@@ -80,6 +80,7 @@ import {
 } from "./lib/logger.js";
 import { authenticationPlugin } from "./plugins/authentication.js";
 import { systemRoutes, adminSystemRoutes } from "./modules/system/routes.js";
+import { desktopInstanceRoutes } from "./modules/system/desktop-instance-routes.js";
 import { sensitiveDataRoutes } from "./modules/sensitive-data/routes.js";
 import { projectRoutes } from "./modules/projects/routes.js";
 import { conversationRoutes } from "./modules/conversations/routes.js";
@@ -298,6 +299,7 @@ export async function buildApi(
 
   registerMaintenanceGuard(app, services.system);
 
+  await app.register(desktopInstanceRoutes, { services });
   await app.register(systemRoutes, { prefix: "/api/v1/system", services });
   await app.register(sensitiveDataRoutes, { service: services.sensitiveData });
   app.post("/api/v1/system/initialize", async (request, reply) => {

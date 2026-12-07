@@ -161,6 +161,7 @@ export const managedModelSchema = z.strictObject({
   id: modelIdentifierSchema,
   display_name: z.string().trim().min(1).max(120),
   enabled: z.boolean(),
+  supports_image_input: z.boolean().optional(),
   context_window: modelContextWindowSchema.nullable().default(null),
   supported_reasoning_efforts: z
     .array(reasoningEffortSchema)

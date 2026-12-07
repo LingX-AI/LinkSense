@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { applicationReleaseVersionSchema } from "./application-version.js";
 import { timestampSchema, uuidSchema } from "./common.js";
 import { desktopProtocolVersion } from "./desktop-protocol.js";
 import {
@@ -10,7 +11,15 @@ import {
 
 // Optional macOS handshake metadata; descriptive only and never gates admission.
 export const DESKTOP_APP_VERSION_HEADER = "x-linksense-desktop-app-version";
+export const DESKTOP_INSTANCE_DESCRIPTOR_PATH = "/.well-known/linksense-desktop";
+export const DESKTOP_MINIMUM_VERSION = "0.1.0";
 export const desktopDeviceAppVersionSchema = z.string().min(1).max(40).regex(/^[A-Za-z0-9._+-]+$/u);
+export const desktopInstanceDescriptorSchema = z.strictObject({
+  instance_id: z.string().regex(/^[a-f0-9]{64}$/u),
+  display_name: z.string().trim().min(1).max(120),
+  desktop_login_path: z.string().regex(/^\/(?!\/)(?:[^?#\u0000-\u001f\u007f]*)$/u),
+  minimum_desktop_version: applicationReleaseVersionSchema,
+});
 export const desktopDeviceCapabilitiesSchema = z.strictObject({
   local_execution: z.boolean().default(false),
   browser_extension: z.boolean().default(false),
@@ -133,6 +142,7 @@ export function desktopModelProxyUrl(serverOrigin: string, turnId: string, purpo
 }
 
 export type DesktopDevice = z.infer<typeof desktopDeviceSchema>;
+export type DesktopInstanceDescriptor = z.infer<typeof desktopInstanceDescriptorSchema>;
 export type DesktopDeviceRenameResult = z.infer<typeof desktopDeviceRenameResultSchema>;
 export type DesktopDeviceRegistration = z.infer<typeof desktopDeviceRegistrationSchema>;
 export type DesktopDeviceCapabilities = z.infer<typeof desktopDeviceCapabilitiesSchema>;

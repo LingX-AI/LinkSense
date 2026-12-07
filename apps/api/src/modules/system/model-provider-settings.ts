@@ -2112,6 +2112,7 @@ function projectSelectableModel(model: ManagedConversationModel): ManagedModel {
     id: model.id,
     display_name: model.display_name,
     enabled: model.enabled,
+    supports_image_input: model.supports_image_input,
     context_window: model.context_window,
     supported_reasoning_efforts: model.supported_reasoning_efforts,
     default_reasoning_effort: model.default_reasoning_effort,

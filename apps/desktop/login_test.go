@@ -53,7 +53,7 @@ func TestBrowserSignInBindsStateAndPKCEAndKeepsTheRefreshCookieNative(t *testing
 	state := strings.Repeat("s", 43)
 	codes := make(chan string, 1)
 	desktop := &Desktop{login: &browserLoginAttempt{state: state, code: codes, cancel: cancel}}
-	err := browserSignIn(ctx, server, transport, func(raw string) error {
+	err := browserSignIn(ctx, server, defaultDesktopLoginPath, transport, func(raw string) error {
 		authorization, err := url.Parse(raw)
 		if err != nil || authorization.Path != "/desktop/authorize" || authorization.Host != server.Host {
 			return errors.New("unexpected browser destination")
@@ -100,7 +100,7 @@ func TestBrowserSignInFailsOnCancelTimeoutOrBrowserFailure(t *testing.T) {
 				ctx, cancel = context.WithDeadline(ctx, time.Now().Add(-time.Second))
 				defer cancel()
 			}
-			err := browserSignIn(ctx, server, http.DefaultTransport, func(raw string) error {
+			err := browserSignIn(ctx, server, defaultDesktopLoginPath, http.DefaultTransport, func(raw string) error {
 				if mode == "browser" {
 					return errors.New("OS browser failed")
 				}

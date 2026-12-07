@@ -3,6 +3,7 @@ import Fastify, { type FastifyRequest } from "fastify"
 import { describe, expect, it, vi } from "vitest"
 
 import { AppError, errorDetails, normalizeError } from "../src/lib/errors.js"
+import { desktopInstanceRoutes } from "../src/modules/system/desktop-instance-routes.js"
 import { adminSystemRoutes, systemRoutes } from "../src/modules/system/routes.js"
 import type { AppServices } from "../src/services.js"
 
@@ -12,6 +13,37 @@ const ONE_PIXEL_PNG = Buffer.from(
 )
 
 describe("system routes", () => {
+  it("publishes a stable public descriptor for desktop instance discovery", async () => {
+    const app = Fastify()
+    await app.register(desktopInstanceRoutes, {
+      services: {
+        config: { publicBaseUrl: "https://linksense.example.test" },
+        system: {
+          getProductSettings: vi.fn().mockResolvedValue({
+            organization_display_name: "Acme LinkSense",
+          }),
+        },
+      } as unknown as AppServices,
+    })
+    try {
+      const response = await app.inject({
+        method: "GET",
+        url: "/.well-known/linksense-desktop",
+      })
+      expect(response.statusCode).toBe(200)
+      expect(response.headers["cache-control"]).toBe("no-store")
+      expect(response.json()).toEqual({
+        instance_id:
+          "61d1f6bdd769d3da184b7981d2acb5c1fed5bfbc763efb90193264714e71ff62",
+        display_name: "Acme LinkSense",
+        desktop_login_path: "/desktop/authorize",
+        minimum_desktop_version: "0.1.0",
+      })
+    } finally {
+      await app.close()
+    }
+  })
+
   it("denies access to deployment disk diagnostics before invoking the health service", async () => {
     const health = vi.fn()
     const app = Fastify()

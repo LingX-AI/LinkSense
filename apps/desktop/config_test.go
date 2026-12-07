@@ -31,17 +31,17 @@ func TestPackagedServerCannotBeOverriddenByRuntimeConfiguration(t *testing.T) {
 	t.Setenv("LINKSENSE_DESKTOP_SERVER_URL", "https://attacker.example")
 	t.Setenv("LINKSENSE_DESKTOP_DEV_SERVER_URL", "http://localhost:4000")
 	for _, development := range []bool{true, false} {
-		server, err := configuredServerURL(development)
-		if err != nil || server.String() != "https://example.com" {
+		server, configured, err := configuredServerURL(development)
+		if err != nil || !configured || server.String() != "https://example.com" {
 			t.Fatal("runtime environment overrode the packaged origin")
 		}
 	}
 	desktopServerURL = ""
-	if _, err := configuredServerURL(false); err == nil {
-		t.Fatal("an unconfigured release accepted a runtime origin")
+	if server, configured, err := configuredServerURL(false); err != nil || configured || server != nil {
+		t.Fatal("an unconfigured release did not remain available for runtime discovery")
 	}
-	server, err := configuredServerURL(true)
-	if err != nil || server.String() != "http://localhost:4000" {
+	server, configured, err := configuredServerURL(true)
+	if err != nil || !configured || server.String() != "http://localhost:4000" {
 		t.Fatal("development launcher could not select its fixture server")
 	}
 }

@@ -7,15 +7,19 @@ import (
 	"strings"
 )
 
-// Set by the release build; installed apps never select a server at runtime.
+// Set only for fixed-instance builds. Universal packages resolve the server at runtime.
 var desktopServerURL string
 
-func configuredServerURL(development bool) (*url.URL, error) {
+func configuredServerURL(development bool) (*url.URL, bool, error) {
 	raw := desktopServerURL
 	if raw == "" && development {
 		raw = os.Getenv("LINKSENSE_DESKTOP_DEV_SERVER_URL")
 	}
-	return parseServerURL(raw)
+	if raw == "" {
+		return nil, false, nil
+	}
+	server, err := parseServerURL(raw)
+	return server, true, err
 }
 
 func parseServerURL(raw string) (*url.URL, error) {
