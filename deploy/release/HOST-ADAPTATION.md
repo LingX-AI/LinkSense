@@ -51,7 +51,7 @@ quotas. Compatibility mode is displayed whenever the instance is managed.
 For a host with broken CPU quota support:
 
 ```sh
-curl -fsSL -o install-full.sh https://linksense.org/raw/LingX-AI/linksense/main/install-full.sh
+curl -fsSL -o install-full.sh https://linksense.org/raw/LingX-AI/linksense/main/deploy/install/install-full.sh
 sudo --preserve-env=http_proxy,https_proxy,HTTP_PROXY,HTTPS_PROXY,ALL_PROXY,all_proxy,NO_PROXY,no_proxy env LINKSENSE_CPU_QUOTA_MODE=compatible sh install-full.sh
 ```
 
@@ -126,7 +126,7 @@ An older installed management script carries its old configuration writer and
 cannot retroactively gain the new preservation checks:
 
 ```sh
-curl -fsSL -o upgrade.sh https://linksense.org/raw/LingX-AI/linksense/main/upgrade.sh
+curl -fsSL -o upgrade.sh https://linksense.org/raw/LingX-AI/linksense/main/deploy/install/upgrade.sh
 sudo --preserve-env=http_proxy,https_proxy,HTTP_PROXY,HTTPS_PROXY,ALL_PROXY,all_proxy,NO_PROXY,no_proxy env LINKSENSE_INSTALL_DIR=/opt/linksense sh upgrade.sh
 ```
 
@@ -283,7 +283,7 @@ script that has not started:
 
 ```sh
 curl --http1.1 --retry 3 --retry-delay 2 --connect-timeout 15 --max-time 300 \
-  -fsSL -o install-core.sh https://linksense.org/raw/LingX-AI/linksense/main/install-core.sh &&
+  -fsSL -o install-core.sh https://linksense.org/raw/LingX-AI/linksense/main/deploy/install/install-core.sh &&
 sh install-core.sh --check-network
 # After reviewing the diagnostic results, run the installer:
 # macOS:

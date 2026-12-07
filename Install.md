@@ -63,7 +63,7 @@ directory. The example uses Core:
 setup_dir=$(mktemp -d)
 curl --http1.1 --retry 3 --retry-delay 2 --connect-timeout 15 --max-time 300 --speed-limit 1024 --speed-time 30 \
   -fsSL -o "$setup_dir/install-core.sh" \
-  https://linksense.org/raw/LingX-AI/linksense/main/install-core.sh
+  https://linksense.org/raw/LingX-AI/linksense/main/deploy/install/install-core.sh
 ```
 
 Execute the script only after curl succeeds. A bootstrap download failure must
@@ -131,7 +131,7 @@ proxies are configured separately. Never infer one channel works from the other.
   Engine; ask the user for a working proxy or trusted mirror and repository prefix.
 
 - If linksense.org itself is unreachable, the same bootstrap files are published
-  on GitHub at `https://raw.githubusercontent.com/LingX-AI/linksense/main/`.
+  on GitHub at `https://raw.githubusercontent.com/LingX-AI/linksense/main/deploy/install/`.
 
 After prerequisites pass, execute the selected installer:
 
