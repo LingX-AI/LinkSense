@@ -33,7 +33,7 @@ https://github.com/user-attachments/assets/5de21bc9-9bb7-4773-a67f-6421036a5720
 LinkSense 支持安装了 Docker 的 Linux 和 macOS。最快的安装方式是将下面的提示词交给编程助手：
 
 ```text
-Help me install and start LinkSense Core by following https://raw.githubusercontent.com/LingX-AI/linksense/main/Install.md
+Help me install and start LinkSense Core by following https://linksense.org/raw/LingX-AI/linksense/main/Install.md
 ```
 
 手动安装时，可选择 [Core](https://linksense.org/doc/zh-CN/deploy/core/) 或
