@@ -46,6 +46,7 @@ import {
 } from "@/features/conversations/use-voice-input-demo"
 import { VoiceNotConfiguredHint } from "@/features/conversations/voice-not-configured-hint"
 import {
+  isMeaninglessTemporaryUploadPath,
   maximumConversationReferences,
   type ModelPreference,
   type ReasoningEffort,
@@ -233,12 +234,25 @@ function getTransferredEntries(dataTransfer: DataTransfer): FileSystemEntry[] {
 
 // Dropped folders surface as unreadable pseudo-files. Expand directory
 // entries recursively so a dropped folder uploads its contents instead of
-// failing as a network error.
-function readEntryFiles(entry: FileSystemEntry): Promise<File[]> {
+// failing as a network error. `isFile`/`isDirectory` narrow the entry before
+// the casts because lib.dom has no discriminated union for the two kinds.
+function readEntryFiles(
+  entry: FileSystemEntry,
+  parentPath = ""
+): Promise<File[]> {
+  const entryPath = parentPath ? `${parentPath}/${entry.name}` : entry.name
   if (entry.isFile) {
+    // FileSystemFileEntry.file() leaves webkitRelativePath empty; the picker
+    // relies on it for junk-directory filtering, so attach the walked path.
     return new Promise((resolve, reject) => {
       ;(entry as FileSystemFileEntry).file(
-        (file) => resolve([file]),
+        (file) => {
+          Object.defineProperty(file, "webkitRelativePath", {
+            configurable: true,
+            value: entryPath,
+          })
+          resolve([file])
+        },
         (error) => reject(error)
       )
     })
@@ -250,10 +264,13 @@ function readEntryFiles(entry: FileSystemEntry): Promise<File[]> {
     const readNextBatch = () => {
       reader.readEntries((batch) => {
         if (batch.length === 0) {
-          void Promise.all(children.map(readEntryFiles)).then(
-            (nested) => resolve(nested.flat()),
-            reject
+          const visibleChildren = children.filter(
+            (child) =>
+              !isMeaninglessTemporaryUploadPath(`${entryPath}/${child.name}`)
           )
+          void Promise.all(
+            visibleChildren.map((child) => readEntryFiles(child, entryPath))
+          ).then((nested) => resolve(nested.flat()), reject)
           return
         }
         children.push(...batch)
@@ -1358,6 +1375,30 @@ export const ConversationComposer = forwardRef<
     [onAttach]
   )
 
+  // Folder expansion is async, so the drop-time disabled check can go stale
+  // before the upload runs; re-check against the latest render here.
+  const attachmentActionDisabledRef = useRef(attachmentActionDisabled)
+  useEffect(() => {
+    attachmentActionDisabledRef.current = attachmentActionDisabled
+  }, [attachmentActionDisabled])
+
+  const uploadExpandedDrop = useCallback(
+    (files: File[]) => {
+      if (attachmentActionDisabledRef.current) {
+        onError(t("errors.composer.dropBusy"))
+        return
+      }
+      if (files.length === 0) {
+        onError(t("errors.composer.dropEmpty"))
+        return
+      }
+      // A busy parent (concurrent upload/submit) rejects without publishing
+      // its own error, unlike a failed mutation; surface that rejection.
+      if (!queueAttachmentUpload(files)) onError(t("errors.composer.dropBusy"))
+    },
+    [onError, queueAttachmentUpload, t]
+  )
+
   const handleAttachmentInputChange = (
     event: ChangeEvent<HTMLInputElement>
   ) => {
@@ -1404,12 +1445,9 @@ export const ConversationComposer = forwardRef<
     if (textOnly || attachmentActionDisabled) return
     const entries = getTransferredEntries(event.dataTransfer)
     if (entries.some((entry) => entry.isDirectory)) {
-      void Promise.all(entries.map(readEntryFiles))
-        .then((nested) => nested.flat())
-        .then((files) => {
-          if (files.length) queueAttachmentUpload(files)
-        })
-        .catch(() => undefined)
+      void Promise.all(entries.map((entry) => readEntryFiles(entry)))
+        .then((nested) => uploadExpandedDrop(nested.flat()))
+        .catch(() => onError(t("errors.composer.dropReadFailed")))
       return
     }
     const files = getTransferredFiles(event.dataTransfer)

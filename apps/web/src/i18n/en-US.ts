@@ -5693,6 +5693,10 @@ export const enUS = {
         "Speech-to-text failed. Try again or enter the text manually.",
       voiceTranscriptionRateLimited:
         "Voice input can be used up to 20 times per minute. Try again shortly.",
+      dropReadFailed:
+        "The dropped folder could not be read. Try again or upload it from the add menu.",
+      dropEmpty: "The dropped folder contains no uploadable files.",
+      dropBusy: "Another task is in progress. Drop the files again shortly.",
     },
     mcp: {
       inUse: "Remove this server from the affected apps and update any versions still using it. Then try deleting it again.",
