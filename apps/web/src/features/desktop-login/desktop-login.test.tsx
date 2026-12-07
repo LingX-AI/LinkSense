@@ -9,9 +9,8 @@ import { desktopLoginRedirectUri, supportedLocales } from "@linksense/shared"
 import { AuthContext, type AuthContextValue } from "@/app/auth-state"
 import { BootstrapContext } from "@/app/bootstrap-state"
 import { bootstrapSchema } from "@/api/contracts"
-import { LoginPage } from "@/pages/auth-pages"
 import i18n from "@/i18n"
-import { DesktopAuthorizePage } from "./desktop-login-page"
+import { DesktopAuthorizePage, DesktopSignInPage } from "./desktop-login-page"
 import { desktopLoginMessages } from "./messages"
 import {
   clearDesktopLoginReturn,
@@ -97,7 +96,11 @@ function page(
                 <Route
                   path="/login"
                   element={
-                    kind === "native" ? <LoginPage /> : <LoginDestination />
+                    kind === "native" ? (
+                      <DesktopSignInPage />
+                    ) : (
+                      <LoginDestination />
+                    )
                   }
                 />
                 <Route

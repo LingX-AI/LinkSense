@@ -1,7 +1,10 @@
-import "@testing-library/jest-dom/vitest"
+import * as matchers from "@testing-library/jest-dom/matchers"
+import type {} from "@testing-library/jest-dom/vitest"
 import { configure } from "@testing-library/react"
-import { vi } from "vitest"
+import { expect, vi } from "vitest"
 import { createIntersectionObserverMock } from "./intersection-observer"
+
+expect.extend(matchers)
 
 function createStorage(): Storage {
   const values = new Map<string, string>()
