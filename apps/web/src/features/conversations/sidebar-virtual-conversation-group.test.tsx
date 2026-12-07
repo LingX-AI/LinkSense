@@ -82,7 +82,16 @@ function taskList(
 function scrollToTask(index: number) {
   const viewport = screen.getByTestId("viewport")
   viewport.scrollTop = listOffset + index * 34
-  fireEvent.scroll(viewport)
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+  try {
+    fireEvent.scroll(viewport)
+    // Let the virtualizer finish scrolling before the viewport can unmount.
+    act(() => {
+      vi.runOnlyPendingTimers()
+    })
+  } finally {
+    vi.useRealTimers()
+  }
 }
 
 describe("large sidebar conversation groups", () => {
