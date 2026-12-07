@@ -1,6 +1,10 @@
 import path from "node:path"
 
-import { DEFAULT_WORKER_READY_TIMEOUT_SECONDS } from "@linksense/shared"
+import {
+  DEFAULT_AI_HARNESS,
+  DEFAULT_WORKER_READY_TIMEOUT_SECONDS,
+  aiHarnessKindSchema,
+} from "@linksense/shared"
 import { z } from "zod"
 
 import {
@@ -76,6 +80,7 @@ const runnerConfigSchema = z
       .enum(["development", "test", "production"])
       .default("development"),
     CODEX_BIN: z.string().trim().min(1).default("codex"),
+    LINKSENSE_AI_HARNESS: aiHarnessKindSchema.default(DEFAULT_AI_HARNESS),
     LINKSENSE_RUNNER_MODE: z
       .enum(["controller", "worker", "standalone"])
       .default("standalone"),
@@ -192,6 +197,16 @@ const runnerConfigSchema = z
     LINKSENSE_MANAGED_BROWSER_ENABLED: booleanEnvironment(true),
   })
   .superRefine((config, context) => {
+    if (
+      config.LINKSENSE_AI_HARNESS === "dsh" &&
+      (config.LINKSENSE_RUNNER_MODE === "standalone" || config.LINKSENSE_WORKER_PROVIDER !== "docker")
+    ) {
+      context.addIssue({
+        code: "custom",
+        path: ["LINKSENSE_AI_HARNESS"],
+        message: "dsh_requires_docker_worker",
+      })
+    }
     if (
       config.LINKSENSE_RUNNER_MODE === "worker" &&
       !config.LINKSENSE_WORKER_OWNER_ID

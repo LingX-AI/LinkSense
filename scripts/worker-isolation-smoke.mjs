@@ -32,6 +32,7 @@ export function workerIsolationArguments(image, imageConfig, specification) {
   assert.deepEqual(host.CapDrop, ["ALL"]);
   assert.ok(host.CapAdd.includes("SETPCAP"), "Worker supervisor is missing SETPCAP");
   assert.deepEqual(host.SecurityOpt, ["no-new-privileges:true"]);
+  assert.ok(host.Tmpfs?.["/tmp"]?.split(",").includes("noexec"), "Worker /tmp must be noexec");
   // Reuse the application's real security contract and image CMD. Only replace
   // the final server entrypoint, omit user mounts and disable all networking.
   const args = ["run", "--rm", "--pull", "never", "--network", "none", "--read-only", "--init", "--user", specification.User];
@@ -58,6 +59,7 @@ export async function assertWorkerImageIsolation(image, run = runDocker) {
   assert.equal(proof.capabilitiesCleared, true);
   assert.equal(proof.privilegeEscalationDenied, true);
   assert.equal(proof.codexVersionVerified, true);
+  assert.equal(proof.dshRuntimeVerified, true);
   return proof;
 }
 

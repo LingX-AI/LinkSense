@@ -53,12 +53,9 @@ const memoryTokenCountSchema = z
   .nonnegative()
   .max(Number.MAX_SAFE_INTEGER);
 
-export const runnerMemoryUsageCaptureSchema = z
+export const runnerUsageMeasurementSchema = z
   .strictObject({
     request_id: uuidSchema,
-    owner_id: uuidSchema,
-    conversation_id: uuidSchema,
-    operation: memoryGenerationOperationSchema,
     model: modelIdentifierSchema,
     measurement_method: usageMeasurementMethodSchema,
     token_usage: z.strictObject({
@@ -92,6 +89,12 @@ export const runnerMemoryUsageCaptureSchema = z
       });
     }
   });
+
+export const runnerMemoryUsageCaptureSchema = runnerUsageMeasurementSchema.safeExtend({
+  owner_id: uuidSchema,
+  conversation_id: uuidSchema,
+  operation: memoryGenerationOperationSchema,
+});
 
 export type PersonalizationSettings = z.infer<
   typeof personalizationSettingsSchema

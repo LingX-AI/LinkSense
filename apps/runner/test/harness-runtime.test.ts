@@ -1,0 +1,235 @@
+import { randomUUID } from "node:crypto";
+import { mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { PassThrough } from "node:stream";
+
+import type { RunnerHarnessTurnEvent } from "@linksense/shared";
+import pino from "pino";
+import { afterEach, expect, it, vi } from "vitest";
+
+import { HarnessRuntime } from "../src/harness/runtime.js";
+import type { HarnessChildInput, HarnessChildOutput } from "../src/harness/protocol.js";
+import {
+  ConversationRuntimeActiveError,
+  StartOperationIdempotencyConflictError,
+  StartOperationRuntimeGenerationMismatchError,
+} from "../src/process-pool.js";
+import { StartOperationStore } from "../src/start-operation.js";
+import { RunnerEventOutboxStore } from "../src/workspace/event-outbox.js";
+import { WorkspaceManager } from "../src/workspace/workspace-manager.js";
+import { createModelGatewayMock } from "./model-gateway-mock.js";
+import { deferred } from "./deferred.js";
+
+const cleanup: Array<() => Promise<void>> = [];
+afterEach(async () => {
+  for (const dispose of cleanup.splice(0).reverse()) await dispose();
+  vi.useRealTimers();
+});
+
+it("queues exactly one failure behind a crashed turn's pending deltas without rerunning its prompt", async () => {
+  const { input, operations, outbox, runtime, children } = await fixture();
+  const starting = await operations.createStarting(
+    input.conversationId, input.projectionTurnId, input.ownerId,
+    undefined, input.expectedRuntimeGeneration, "pi",
+  );
+  if (!starting) throw new Error("start record fixture was not created");
+  const receipt = { harness: "pi", codexThreadId: null, codexTurnId: null } as const;
+  await operations.update(starting, { status: "succeeded", result: receipt });
+  await outbox.append(input.conversationId, {
+    harness: "pi",
+    runtimeGeneration: input.expectedRuntimeGeneration,
+    turnId: input.projectionTurnId,
+    eventType: "conversation.message.delta",
+    visibility: "user_visible",
+    payload: { schema_version: 1, item_id: input.projectionTurnId, delta: "Partial text" },
+  });
+  for (let attempt = 0; attempt < 2; attempt++) {
+    await expect(runtime.status(input.conversationId, { ...input, harness: "pi" })).resolves.toEqual({ status: "failed" });
+  }
+  const entries = await outbox.list(input.conversationId);
+  expect(entries.map(({ event }) => event)).toMatchObject([
+    { eventType: "conversation.message.delta", payload: { delta: "Partial text" } },
+    { eventType: "conversation.status.changed", payload: { turn_status: "failed", error_code: "AI_HARNESS_TURN_FAILED" } },
+  ]);
+  await outbox.removeBatch(entries);
+  await expect(runtime.status(input.conversationId, { ...input, harness: "pi" })).resolves.toEqual({ status: "failed" });
+  await expect(runtime.getStartOperation(input)).resolves.toMatchObject({ status: "succeeded", result: receipt });
+  await expect(runtime.beginStartOperation(input)).resolves.toMatchObject({ status: "succeeded", result: receipt });
+  expect(children).toHaveLength(0);
+});
+
+it("reserves only one launch, saves acceptance before prompting, and rejects a different request for the same turn", async () => {
+  const { input, operations, runtime, workspaceManager, children } = await fixture();
+  const secondConversationId = randomUUID();
+  workspaceManager.bindOwner(secondConversationId, input.ownerId);
+  const second = await workspaceManager.ensureConversation(secondConversationId);
+  const repeated = await Promise.all(Array.from({ length: 4 }, () => runtime.beginStartOperation(input)));
+  expect(repeated.every(({ status }) => status === "starting")).toBe(true);
+  await expect(runtime.beginStartOperation({
+    ...input, conversationId: secondConversationId, expectedRuntimeGeneration: second.runtimeGeneration,
+  })).rejects.toBeInstanceOf(ConversationRuntimeActiveError);
+  await expect(runtime.beginStartOperation({ ...input, text: "Different text" })).rejects.toBeInstanceOf(
+    StartOperationIdempotencyConflictError,
+  );
+  await expect(runtime.beginStartOperation({
+    ...input, expectedRuntimeGeneration: randomUUID(),
+  })).rejects.toBeInstanceOf(StartOperationRuntimeGenerationMismatchError);
+  const child = await childAt(children, 0);
+  expect(child.messages.map(({ type }) => type)).toEqual(["open"]);
+  child.emit({ type: "ready" });
+  await vi.waitFor(() => expect(child.messages.map(({ type }) => type)).toEqual(["open", "prompt"]));
+  await expect(operations.read(input.conversationId, input.projectionTurnId)).resolves.toMatchObject({
+    status: "succeeded", result: { harness: "pi", codexThreadId: null, codexTurnId: null },
+  });
+  expect(children).toHaveLength(1);
+});
+
+it("seals a cancellation before prompting and removes the private runtime home", async () => {
+  const { input, runtime, outbox, children } = await fixture();
+  await runtime.beginStartOperation(input);
+  const child = await childAt(children, 0);
+  const nested = join(child.home, "private", "journal");
+  await mkdir(nested, { recursive: true, mode: 0o700 });
+  await writeFile(join(nested, "state"), "synthetic journal", { mode: 0o600 });
+  await expect(runtime.interruptStartOperation(input)).resolves.toBe("requested");
+  await runtime.closeAll();
+  expect(child.messages.map(({ type }) => type)).toEqual(["open"]);
+  await expect(runtime.getStartOperation(input)).resolves.toMatchObject({
+    status: "failed", errorCode: "RUNNER_TURN_START_SEALED",
+  });
+  await expect(stat(child.home)).rejects.toMatchObject({ code: "ENOENT" });
+  await expect(outbox.list(input.conversationId)).resolves.toEqual([]);
+});
+
+it("starts a queued next turn after terminal delivery starts, retaining only completed history after cancellation", async () => {
+  const { input, runtime, outbox, children, sink, createRuntime } = await fixture();
+  const followUp = { ...input, projectionTurnId: randomUUID(), text: "Second message" };
+  const started = deferred<ReturnType<HarnessRuntime["beginStartOperation"]>>();
+  const append = sink.publishBatch;
+  sink.publishBatch = async (conversationId, events) => {
+    await append(conversationId, events);
+    if (events.some((event) => event.turnId === input.projectionTurnId && event.eventType === "conversation.status.changed")) {
+      started.resolve(runtime.beginStartOperation(followUp));
+    }
+  };
+  await runtime.beginStartOperation(input);
+  const first = await childAt(children, 0);
+  first.emit({ type: "ready" });
+  await vi.waitFor(() => expect(first.messages.at(-1)?.type).toBe("prompt"));
+  first.emit({ type: "text", delta: "First reply" });
+  const resumeFrom = {
+    type: "resume-session", harnessId: "pi", specificationVersion: "harness-v1",
+    data: { fixture: "completed" },
+  } as const;
+  first.emit({ type: "complete", resumeFrom });
+  first.close();
+  await expect(started.promise).resolves.toMatchObject({ status: "starting" });
+  const second = await childAt(children, 1);
+  expect(second.messages[0]).toMatchObject({ type: "open", resumeFrom });
+  second.emit({ type: "ready" });
+  await vi.waitFor(() => expect(second.messages.at(-1)?.type).toBe("prompt"));
+  second.emit({ type: "text", delta: "Partial reply" });
+  await vi.waitFor(async () => {
+    const events = await outbox.list(input.conversationId);
+    expect(events.some(({ event }) => "harness" in event && event.turnId === followUp.projectionTurnId &&
+      event.eventType === "conversation.message.delta")).toBe(true);
+  });
+  await expect(runtime.interruptStartOperation(followUp)).resolves.toBe("requested");
+  await vi.waitFor(async () => expect(await runtime.status(input.conversationId, {
+    ...followUp, harness: "pi",
+  })).toEqual({ status: "interrupted" }));
+  const events = await outbox.list(input.conversationId);
+  expect(events.filter(({ event }) => "harness" in event && event.turnId === followUp.projectionTurnId).map(({ event }) => event))
+    .toMatchObject([
+      { eventType: "conversation.message.delta", payload: { delta: "Partial reply" } },
+      { eventType: "conversation.message.completed", payload: { text: "Partial reply" } },
+      { eventType: "conversation.status.changed", payload: { turn_status: "interrupted" } },
+    ]);
+  const terminals = events.filter(({ event }) => "harness" in event && event.eventType === "conversation.status.changed");
+  await outbox.removeBatch(terminals);
+  await runtime.closeAll();
+  const restarted = createRuntime();
+  await expect(restarted.status(input.conversationId, { ...input, harness: "pi" })).resolves.toEqual({ status: "completed" });
+  await expect(restarted.status(input.conversationId, { ...followUp, harness: "pi" })).resolves.toEqual({ status: "interrupted" });
+  await restarted.beginStartOperation({ ...input, projectionTurnId: randomUUID() });
+  expect((await childAt(children, 2)).messages[0]).toMatchObject({ type: "open", resumeFrom });
+
+});
+
+async function fixture() {
+  const root = await mkdtemp(join(tmpdir(), "linksense-test-harness-"));
+  cleanup.push(() => rm(root, { recursive: true, force: true }));
+  const workspaceManager = new WorkspaceManager(root);
+  const ownerId = randomUUID();
+  const conversationId = randomUUID();
+  workspaceManager.bindOwner(conversationId, ownerId);
+  const { runtimeGeneration } = await workspaceManager.ensureConversation(conversationId);
+  const input = {
+    conversationId,
+    ownerId,
+    projectionTurnId: randomUUID(),
+    expectedRuntimeGeneration: runtimeGeneration,
+    appServerProcessLimit: 1,
+    model: "fixture-model",
+    reasoningEffort: "max" as const,
+    modelProvider: {
+      revision: 1, baseUrl: "https://models.example.test/v1",
+      protocolMode: "native_responses" as const, apiKey: "fixture-provider-key",
+    },
+    text: "Test prompt",
+  };
+  const children: Array<ReturnType<typeof createChild>> = [];
+  const outbox = new RunnerEventOutboxStore(workspaceManager);
+  const operations = new StartOperationStore(workspaceManager);
+  const sink = {
+    readHarnessDeliveryState: outbox.readHarnessDeliveryState.bind(outbox),
+    reportStartSettled: vi.fn(async () => undefined),
+    async publishBatch(id: string, events: readonly RunnerHarnessTurnEvent[]) {
+      await outbox.appendBatch(id, events);
+    },
+  };
+  const modelGateway = createModelGatewayMock();
+  const createRuntime = () => {
+    const runtime = new HarnessRuntime({
+      harness: "pi", processLimit: 1, workspaceManager, modelGateway, eventSink: sink,
+      logger: pino({ enabled: false }),
+      spawnChild: (_harness, home, signal) => {
+        const child = createChild(home, signal);
+        children.push(child);
+        return child;
+      },
+    });
+    cleanup.push(() => runtime.closeAll());
+    return runtime;
+  };
+  const runtime = createRuntime();
+  return { input, operations, outbox, runtime, children, sink, modelGateway, workspaceManager, createRuntime };
+}
+
+function createChild(home: string, signal: AbortSignal) {
+  const output = new PassThrough();
+  const closed = deferred<number | null>();
+  const messages: HarnessChildInput[] = [];
+  const close = (code: number | null = 0) => {
+    output.end();
+    closed.resolve(code);
+  };
+  signal.addEventListener("abort", () => close(null), { once: true });
+  return {
+    home,
+    messages,
+    output,
+    closed: closed.promise,
+    async send(frame: HarnessChildInput) { messages.push(frame); },
+    emit(frame: HarnessChildOutput) { output.write(`${JSON.stringify(frame)}\n`); },
+    close,
+  };
+}
+
+async function childAt(children: Array<ReturnType<typeof createChild>>, index: number) {
+  await vi.waitFor(() => expect(children[index]?.messages[0]?.type).toBe("open"));
+  const child = children[index];
+  if (!child) throw new Error("harness child was not started");
+  return child;
+}

@@ -1624,6 +1624,22 @@ export const errorCatalog = {
       "en-US": "It’s not yet confirmed whether your Mac ran this operation. Wait for a status update before submitting again.",
     },
   },
+  AI_HARNESS_UNSUPPORTED: {
+    message_key: "errors.runner.harnessUnsupported",
+    http_status: 409,
+    messages: {
+      "zh-CN": "当前安装选择的 AI 执行器不支持此操作。",
+      "en-US": "The configured AI harness does not support this action.",
+    },
+  },
+  AI_HARNESS_TURN_FAILED: {
+    message_key: "errors.runner.harnessTurnFailed",
+    http_status: 503,
+    messages: {
+      "zh-CN": "AI 执行未完成。请检查已保留的内容，再手动继续。",
+      "en-US": "The AI run did not finish. Review any saved output before continuing.",
+    },
+  },
   DEPLOYMENT_STOPPED: {
     message_key: "errors.deploymentStopped",
     http_status: 503,

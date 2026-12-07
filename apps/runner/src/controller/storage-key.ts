@@ -1,5 +1,8 @@
 import { createHash, createHmac } from "node:crypto"
-import { RUNNER_TURN_START_CONTRACT_VERSION } from "@linksense/shared"
+import {
+  RUNNER_TURN_START_CONTRACT_VERSION,
+  type AiHarnessKind,
+} from "@linksense/shared"
 
 export const WORKER_RUNTIME_LAYOUT =
   "shared-user-home-projects-service-sessions"
@@ -24,6 +27,7 @@ export type ControllerStorageDomain = {
 }
 
 export type WorkerContractDomain = {
+  LINKSENSE_AI_HARNESS: AiHarnessKind
   LINKSENSE_CPU_QUOTA_MODE?: "strict" | "compatible" | undefined
   LINKSENSE_PYTHON_PACKAGE_INDEX_URL: string
   LINKSENSE_NODE_PACKAGE_REGISTRY_URL: string
@@ -42,6 +46,7 @@ export function workerContractKey(domain: WorkerContractDomain): string {
         "linksense-runner-worker-contract",
         WORKER_RUNTIME_LAYOUT,
         RUNNER_TURN_START_CONTRACT_VERSION,
+        domain.LINKSENSE_AI_HARNESS,
         domain.LINKSENSE_PYTHON_PACKAGE_INDEX_URL,
         domain.LINKSENSE_NODE_PACKAGE_REGISTRY_URL,
         domain.LINKSENSE_WORKER_IMAGE_REVISION,

@@ -101,6 +101,16 @@ describe("RunnerClient start operation", () => {
       .toEqual(["POST", "GET"]);
   });
 
+  it("reports an installation harness mismatch without querying or replaying the start", async () => {
+    const fetchMock = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(jsonResponse({ error_code: "RUNNER_HARNESS_MISMATCH" }, 409));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(new RunnerClient(testConfig()).acceptStartTurn({ ...startInput(), harness: "pi" }))
+      .rejects.toMatchObject({ code: "EXECUTION_SERVICE_INCOMPATIBLE" });
+    expect(fetchMock).toHaveBeenCalledOnce();
+  });
+
   it("rejects a non-SHA-256 capability generation before contacting the runner", async () => {
     const fetchMock = vi.fn<typeof fetch>();
     vi.stubGlobal("fetch", fetchMock);
@@ -543,13 +553,29 @@ describe("RunnerClient model catalog", () => {
 })
 
 describe("RunnerClient health", () => {
+  it("accepts readiness from a standalone text runtime with Worker diagnostics", async () => {
+    const modelCatalog = {
+      models: [{ id: "gpt-test", supported_reasoning_efforts: ["medium"], default_reasoning_effort: "medium" }],
+    };
+    const health = {
+      status: "available", ai_harness: "pi", checked_at: "2026-10-28T08:00:00.000Z",
+      workspace: componentHealth(), codex_home: componentHealth(),
+      codex_app_server: { ...componentHealth(), cached: false }, running_turns: 1, app_server_processes: 1,
+      concurrency_limit: 20, app_server_process_limit: 20, process_limit: 20,
+      turn_start_contract_version: RUNNER_TURN_START_CONTRACT_VERSION,
+      model_catalog: modelCatalog, user_processes: 0,
+    };
+    vi.stubGlobal("fetch", vi.fn<typeof fetch>().mockResolvedValueOnce(jsonResponse(health)));
+    await expect(new RunnerClient(testConfig({ LINKSENSE_AI_HARNESS: "pi" })).waitUntilReady()).resolves.toBeUndefined();
+  });
+
   it("validates and preserves complete disk diagnostics without accepting private path fields", async () => {
     const disk_usage = {
       status: "available", checked_at: "2026-10-28T08:00:00.000Z", total_bytes: 4096, refreshing: false,
       categories: [{ key: "user_data", status: "available", used_bytes: 4096 }],
     };
     const health = {
-      status: "available", checked_at: "2026-10-28T08:00:00.000Z", workspace: componentHealth(), codex_home: componentHealth(),
+      status: "available", ai_harness: "codex", checked_at: "2026-10-28T08:00:00.000Z", workspace: componentHealth(), codex_home: componentHealth(),
       codex_app_server: { ...componentHealth(), cached: true }, running_turns: 0, app_server_processes: 0,
       concurrency_limit: 20, app_server_process_limit: 20, process_limit: 20,
       turn_start_contract_version: RUNNER_TURN_START_CONTRACT_VERSION, disk_usage,
@@ -558,6 +584,34 @@ describe("RunnerClient health", () => {
       .mockResolvedValueOnce(jsonResponse({ ...health, disk_usage: { ...disk_usage, path: "/private/data" } }));
     vi.stubGlobal("fetch", fetchMock);
     await expect(new RunnerClient(testConfig()).health()).resolves.toMatchObject({ disk_usage });
+    await expect(new RunnerClient(testConfig()).health()).rejects.toThrow();
+  });
+
+  it("accepts old health payloads and rejects unknown harness values", async () => {
+    const health = {
+      status: "available",
+      checked_at: "2026-07-16T00:00:00.000Z",
+      workspace: componentHealth(),
+      codex_home: componentHealth(),
+      codex_app_server: { ...componentHealth(), cached: true },
+      running_turns: 0,
+      app_server_processes: 0,
+      concurrency_limit: 20,
+      app_server_process_limit: 20,
+      process_limit: 20,
+      turn_start_contract_version: RUNNER_TURN_START_CONTRACT_VERSION,
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn<typeof fetch>()
+        .mockResolvedValueOnce(jsonResponse(health))
+        .mockResolvedValueOnce(
+          jsonResponse({ ...health, ai_harness: "unknown" }),
+        ),
+    );
+    await expect(new RunnerClient(testConfig()).health()).resolves.toEqual(
+      health,
+    );
     await expect(new RunnerClient(testConfig()).health()).rejects.toThrow();
   });
   it("waits through refused connections and unready responses before startup succeeds", async () => {
@@ -734,7 +788,7 @@ describe("RunnerClient health", () => {
     });
   });
 
-  it.each(["legacy", "user-project-runtime-v25"])("rejects incompatible runner contract %s", async (version) => {
+  it.each(["legacy", "user-project-runtime-v27"])("rejects incompatible runner contract %s", async (version) => {
     vi.stubGlobal(
       "fetch",
       vi.fn<typeof fetch>().mockResolvedValueOnce(

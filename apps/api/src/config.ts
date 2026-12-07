@@ -1,6 +1,6 @@
 import { isAbsolute, join, resolve } from "node:path";
 
-import { DEFAULT_WORKER_READY_TIMEOUT_SECONDS } from "@linksense/shared";
+import { aiHarnessKindSchema, DEFAULT_AI_HARNESS, DEFAULT_WORKER_READY_TIMEOUT_SECONDS } from "@linksense/shared";
 import { z } from "zod";
 
 import { containsControlCharacter } from "./lib/text.js";
@@ -423,6 +423,7 @@ const rawConfigSchema = z
       .string()
       .min(1)
       .refine(isAbsolute, "user_data_root_must_be_absolute"),
+    LINKSENSE_AI_HARNESS: aiHarnessKindSchema.default(DEFAULT_AI_HARNESS),
     LINKSENSE_RUNNER_URL: z.url(),
     LINKSENSE_RUNNER_SHARED_SECRET: z.string().min(32),
     LINKSENSE_WORKER_READY_TIMEOUT_SECONDS: positiveInteger(DEFAULT_WORKER_READY_TIMEOUT_SECONDS),
@@ -642,6 +643,7 @@ export function parseConfig(env: NodeJS.ProcessEnv = process.env) {
     // They are not independently configurable.
     workspaceRoot: userDataRoot,
     capabilityRoot: join(userDataRoot, ".capabilities"),
+    aiHarness: raw.LINKSENSE_AI_HARNESS,
     runnerUrl: raw.LINKSENSE_RUNNER_URL,
     runnerSharedSecret: raw.LINKSENSE_RUNNER_SHARED_SECRET,
     runnerWorkerReadyTimeoutSeconds: raw.LINKSENSE_WORKER_READY_TIMEOUT_SECONDS,

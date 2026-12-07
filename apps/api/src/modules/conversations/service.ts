@@ -1,6 +1,10 @@
 import {
+  aiHarnessKindSchema,
+  DEFAULT_AI_HARNESS,
   DEFAULT_WORKER_READY_TIMEOUT_SECONDS,
   workerColdStartTimeoutMs,
+  type AiHarnessKind,
+  type RunnerStartResult,
 } from "@linksense/shared";
 import { settleCancelledAutomationPending, monitoringInstructionsForStart } from "../automations/monitoring.js";
 import { projectInteractiveTaskState } from "./interactive-task-state.js";
@@ -574,6 +578,7 @@ const turnStartIntentRegenerationSchema = z.strictObject({
   codexTurnId: z.string().min(1),
 });
 const turnStartIntentSchema = z.strictObject({
+  aiHarness: aiHarnessKindSchema.default(DEFAULT_AI_HARNESS),
   projectionTurnId: z.uuid(),
   ownerId: z.uuid(),
   conversationId: z.uuid(),
@@ -756,10 +761,7 @@ type TurnStartProjectionResult = {
   created: Parameters<typeof projectTurn>[0];
   attachedEvents: Array<Parameters<typeof projectStoredEvent>[0]>;
 };
-type StartedRunnerTurn = {
-  codexThreadId: string;
-  codexTurnId: string;
-  goal?: RunnerCodexGoal | undefined;
+type StartedRunnerTurn = RunnerStartResult & {
   forkedFromId?: string | undefined;
 };
 
@@ -815,6 +817,7 @@ export class ConversationService {
       "runtimeForUser"
     >,
     private readonly runnerColdStartBudgetMs = workerColdStartTimeoutMs(DEFAULT_WORKER_READY_TIMEOUT_SECONDS),
+    private readonly aiHarness: AiHarnessKind = DEFAULT_AI_HARNESS,
   ) {}
 
   private async executionConcurrencyForStart(): Promise<ResolvedExecutionConcurrencySettings> {
@@ -1140,6 +1143,7 @@ export class ConversationService {
   }
 
   async executePrewarm(input: ConversationPrewarmInput): Promise<void> {
+    if (this.aiHarness !== "codex") return;
     return this.withActiveUserRuntimeLease(input.ownerId, (assertCurrent) => this.executePrewarmForActiveUser(input, assertCurrent));
   }
 
@@ -1656,7 +1660,7 @@ export class ConversationService {
         reasoningEffort: runtime.modelRuntime.reasoningEffort,
         modelProvider: runtime.modelRuntime.provider,
       });
-      if (started.codexThreadId !== conversation.codexThreadId) {
+      if ("harness" in started || started.codexThreadId !== conversation.codexThreadId) {
         throw new AppError("CONFLICT");
       }
 
@@ -1795,7 +1799,7 @@ export class ConversationService {
             assertMatchingStartOperation(intent, operation);
           }
           if (
-            resubmitNonTerminal &&
+            resubmitNonTerminal && intent.aiHarness === "codex" &&
             (operation.status === "starting" ||
               operation.status === "uncertain")
           ) {
@@ -1840,11 +1844,7 @@ export class ConversationService {
           return "projected";
         }
       }
-      if (
-        intent.runnerStatus === "runner_succeeded" &&
-        intent.codexThreadId &&
-        intent.codexTurnId
-      ) {
+      if (intent.runnerStatus === "runner_succeeded") {
         await this.publishStartProjection(
           intent,
           await this.startedTurnForSucceededIntent(intent),
@@ -1861,7 +1861,7 @@ export class ConversationService {
         assertMatchingStartOperation(intent, operation);
       }
       if (
-        resubmitNonTerminal &&
+        resubmitNonTerminal && intent.aiHarness === "codex" &&
         (operation.status === "starting" || operation.status === "uncertain")
       ) {
         try {
@@ -2455,7 +2455,8 @@ export class ConversationService {
               ON message_turn.id = message.turn_id
             WHERE message.conversation_id = c.id
               AND message_turn.conversation_id = c.id
-              AND message_turn.codex_thread_id = c.codex_thread_id
+              AND (message_turn.codex_thread_id = c.codex_thread_id OR
+                (c.ai_harness IN ('pi', 'dsh') AND message_turn.codex_thread_id IS NULL AND message_turn.codex_turn_id IS NULL))
               AND message.content_text NOT LIKE '[LinkSense presentation annotation]%'
               AND NOT (
                 message.content_text LIKE '用户要求：%'
@@ -2493,7 +2494,8 @@ export class ConversationService {
                   SELECT 1 FROM conversation_turns AS file_turn
                   WHERE file_turn.id = file.turn_id
                     AND file_turn.conversation_id = c.id
-                    AND file_turn.codex_thread_id = c.codex_thread_id
+                    AND (file_turn.codex_thread_id = c.codex_thread_id OR
+                      (c.ai_harness IN ('pi', 'dsh') AND file_turn.codex_thread_id IS NULL AND file_turn.codex_turn_id IS NULL))
                 )
               )
               AND strpos(lower(file.filename), lower(${input.search})) > 0
@@ -2501,7 +2503,8 @@ export class ConversationService {
           OR EXISTS (
             SELECT 1 FROM conversation_turns AS turn
             WHERE turn.conversation_id = c.id
-              AND turn.codex_thread_id = c.codex_thread_id
+              AND (turn.codex_thread_id = c.codex_thread_id OR
+                (c.ai_harness IN ('pi', 'dsh') AND turn.codex_thread_id IS NULL AND turn.codex_turn_id IS NULL))
               AND (
                 strpos(lower(coalesce(turn.error_code, '')), lower(${input.search})) > 0
                 OR strpos(lower(coalesce(turn.error_message, '')), lower(${input.search})) > 0
@@ -2516,7 +2519,8 @@ export class ConversationService {
                   SELECT 1 FROM conversation_turns AS event_turn
                   WHERE event_turn.id = event.turn_id
                     AND event_turn.conversation_id = c.id
-                    AND event_turn.codex_thread_id = c.codex_thread_id
+                    AND (event_turn.codex_thread_id = c.codex_thread_id OR
+                      (c.ai_harness IN ('pi', 'dsh') AND event_turn.codex_thread_id IS NULL AND event_turn.codex_turn_id IS NULL))
                 )
               )
               AND event.event_type IN (
@@ -2615,11 +2619,12 @@ export class ConversationService {
     historyQuery?: ConversationHistoryQuery,
   ) {
     const conversation = await this.assertOwner(ownerId, conversationId);
-    const turns = conversation.codexThreadId
+    const turns = conversation.codexThreadId || isAlternativeConversation(conversation)
       ? await this.prisma.conversationTurn.findMany({
           where: {
             conversationId,
             codexThreadId: conversation.codexThreadId,
+            ...(isAlternativeConversation(conversation) ? { codexTurnId: null } : {}),
           },
           orderBy: { sequenceNo: "asc" },
         })
@@ -3491,6 +3496,9 @@ export class ConversationService {
       });
       if (!lockedConversation || lockedConversation.ownerId !== ownerId) {
         throw new AppError("CONVERSATION_NOT_FOUND");
+      }
+      if (input.collaborationMode === "plan" && (this.aiHarness !== "codex" || isAlternativeConversation(lockedConversation))) {
+        throw new AppError("AI_HARNESS_UNSUPPORTED");
       }
       if (input.projectId !== undefined && input.projectId !== lockedConversation.projectId) {
         if (lockedConversation.sideChatParentId) throw new AppError("CONFLICT");
@@ -4451,6 +4459,10 @@ export class ConversationService {
       if (normalizedKey.length === 0 || normalizedKey.length > 120) {
         throw new AppError("VALIDATION_ERROR");
       }
+      if (this.aiHarness !== "codex") {
+        await this.assertOwner(ownerId, conversationId);
+        throw new AppError("AI_HARNESS_UNSUPPORTED");
+      }
 
       const lock = await this.acquireConversationLock(conversationId);
       try {
@@ -5175,7 +5187,10 @@ export class ConversationService {
     returnWhenAccepted: boolean,
   ) {
     return this.withActiveUserRuntimeLease(ownerId, async () => {
-      await this.assertOwner(ownerId, conversationId);
+      const owned = await this.assertOwner(ownerId, conversationId);
+      if (this.aiHarness !== "codex" || isAlternativeConversation(owned)) {
+        throw new AppError("AI_HARNESS_UNSUPPORTED");
+      }
       const inputText = input.inputText.trim();
       if (inputText.length === 0) throw new AppError("VALIDATION_ERROR");
       const scopedIdempotencyKey = regenerationIdempotencyKey(messageId, input.idempotencyKey);
@@ -5223,6 +5238,8 @@ export class ConversationService {
         });
         if (
           !latestTurn ||
+          !latestTurn.codexThreadId ||
+          !latestTurn.codexTurnId ||
           !TERMINAL_TURN_STATUSES.includes(
             latestTurn.status as (typeof TERMINAL_TURN_STATUSES)[number],
           )
@@ -5313,13 +5330,16 @@ export class ConversationService {
     context: AuditContext,
   ) {
     return this.withActiveUserRuntimeLease(ownerId, async () => {
-      await this.assertOwner(ownerId, conversationId);
+      const owned = await this.assertOwner(ownerId, conversationId);
+      if (this.aiHarness !== "codex" || isAlternativeConversation(owned)) {
+        throw new AppError("AI_HARNESS_UNSUPPORTED");
+      }
       const lock = await this.acquireConversationLock(conversationId);
       try {
         const turn = await this.prisma.conversationTurn.findFirst({
           where: { id: localTurnId, conversationId },
         });
-        if (!turn) {
+        if (!turn?.codexTurnId) {
           throw new AppError("TURN_STEER_REQUEST_FAILED");
         }
 
@@ -5472,7 +5492,10 @@ export class ConversationService {
     pendingId: string,
     context: AuditContext,
   ) {
-    await this.assertOwner(ownerId, conversationId);
+    const owned = await this.assertOwner(ownerId, conversationId);
+    if (this.aiHarness !== "codex" || isAlternativeConversation(owned)) {
+      throw new AppError("AI_HARNESS_UNSUPPORTED");
+    }
     const messageId = deterministicUuid(pendingId, "pending-steer-message");
     const existingMessage = await this.prisma.conversationMessage.findUnique({
       where: { id: messageId },
@@ -5623,7 +5646,7 @@ export class ConversationService {
             submittedBy: input.ownerId,
           },
         });
-        if (!turn) throw new AppError("CONFLICT");
+        if (!turn?.codexTurnId) throw new AppError("CONFLICT");
         return {
           operationId: pending.steerOperationId,
           turnId: turn.id,
@@ -5671,7 +5694,7 @@ export class ConversationService {
         jsonStringArray(pending.knowledgeBaseIdsJson).length > 0 ||
         attachment ||
         startIntent ||
-        !running
+        !running?.codexTurnId
       ) {
         throw new AppError("TURN_STEER_REQUEST_FAILED");
       }
@@ -5913,7 +5936,7 @@ export class ConversationService {
     localTurnId: string,
     context: AuditContext,
   ): Promise<RunnerTurnInterruptResult & { turn_id: string }> {
-    await this.assertOwner(ownerId, conversationId);
+    const conversation = await this.assertOwner(ownerId, conversationId);
     let turn = await this.prisma.conversationTurn.findFirst({
       where: { id: localTurnId, conversationId },
     });
@@ -5975,14 +5998,27 @@ export class ConversationService {
     if (turn.status !== "running") {
       throw new AppError("TURN_INTERRUPT_REQUEST_FAILED");
     }
-    const interrupt = turn.taskKind === "goal"
-      ? await this.runner.interrupt(
-          conversationId,
-          ownerId,
-          turn.codexTurnId,
-          turn.id,
-        )
-      : await this.runner.interrupt(conversationId, ownerId, turn.codexTurnId);
+    let interrupt: RunnerTurnInterruptResult;
+    if (isAlternativeConversation(conversation) && turn.codexTurnId === null && turn.codexThreadId === null) {
+      // A Pi/DSH turn has no native thread; only its durable start operation can be fenced.
+      interrupt = await this.runner.interruptStartOperation(
+        conversationId,
+        turn.id,
+        ownerId,
+        conversation.runtimeGeneration,
+      );
+    } else if (turn.codexTurnId) {
+      interrupt = turn.taskKind === "goal"
+        ? await this.runner.interrupt(
+            conversationId,
+            ownerId,
+            turn.codexTurnId,
+            turn.id,
+          )
+        : await this.runner.interrupt(conversationId, ownerId, turn.codexTurnId);
+    } else {
+      throw new AppError("TURN_INTERRUPT_REQUEST_FAILED");
+    }
     return this.recordTurnInterruptRequest(
       ownerId,
       conversationId,
@@ -6722,14 +6758,15 @@ export class ConversationService {
     },
     turn: {
       id: string;
-      codexThreadId: string;
-      codexTurnId: string;
+      codexThreadId: string | null;
+      codexTurnId: string | null;
       model: string | null;
       reasoningEffort: string | null;
     },
   ): Promise<RunnerSubAgentReadRuntimeInput> {
     if (
       !conversation.codexThreadId ||
+      !turn.codexTurnId ||
       conversation.codexThreadId !== turn.codexThreadId
     ) {
       throw new AppError("NOT_FOUND");
@@ -6824,6 +6861,9 @@ export class ConversationService {
     conversationId: string,
   ): Promise<void> {
     const conversation = await this.assertOwner(ownerId, conversationId);
+    if (this.aiHarness !== "codex" || isAlternativeConversation(conversation)) {
+      throw new AppError("AI_HARNESS_UNSUPPORTED");
+    }
     if (conversation.archiveStatus !== "active" || !conversation.pinnedAt) {
       throw new AppError("AUTOMATION_TASK_NOT_PINNED");
     }
@@ -6834,6 +6874,9 @@ export class ConversationService {
 
   async forkConversationAtMessage(ownerId: string, conversationId: string, messageId: string, idempotencyKey: string, context: AuditContext) {
     const source = await this.assertOwner(ownerId, conversationId);
+    if (this.aiHarness !== "codex" || isAlternativeConversation(source)) {
+      throw new AppError("AI_HARNESS_UNSUPPORTED");
+    }
     const fork = () => this.forkInEnvironment(ownerId, conversationId, messageId, idempotencyKey, context);
     if (!source.applicationId) return fork();
     if (!this.applicationResolver) throw new AppError("APPLICATION_NOT_FOUND");
@@ -6906,6 +6949,7 @@ export class ConversationService {
         });
         if (
           !sourceTurn ||
+          !sourceTurn.codexTurnId ||
           !TERMINAL_TURN_STATUSES.includes(
             sourceTurn.status as (typeof TERMINAL_TURN_STATUSES)[number],
           )
@@ -7056,8 +7100,9 @@ export class ConversationService {
           reasoningEffort: modelRuntime.reasoningEffort,
           modelProvider: modelRuntime.provider,
         });
-        const expectedCodexTurnIds = turns.map((turn) => turn.codexTurnId);
+        const expectedCodexTurnIds = turns.flatMap((turn) => turn.codexTurnId ? [turn.codexTurnId] : []);
         if (
+          expectedCodexTurnIds.length !== turns.length ||
           !isValidForkedThreadHistory(
             forkedThread.codexTurnIds,
             expectedCodexTurnIds,
@@ -7558,6 +7603,9 @@ export class ConversationService {
     },
     prewarmedConversationId?: string,
   ) {
+    if (this.aiHarness !== "codex" && (application || options?.developmentSource || options?.sideChat || options?.collaborationMode === "plan")) {
+      throw new AppError("AI_HARNESS_UNSUPPORTED");
+    }
     let id = options?.conversationId ?? prewarmedConversationId ?? crypto.randomUUID();
     const applicationRuntime = options?.resolvedApplicationRuntime ?? (application
       ? options?.development && this.applicationResolver
@@ -7577,7 +7625,9 @@ export class ConversationService {
       ? serviceWorkspaceRelativePath(ownerId, serviceSessionId)
       : projectWorkspaceRelativePath(ownerId, options?.projectId ?? null));
     let claimedPrewarm = false;
-    if (prewarmedConversationId) {
+    if (prewarmedConversationId && this.aiHarness !== "codex") {
+      id = options?.conversationId ?? crypto.randomUUID();
+    } else if (prewarmedConversationId) {
       const collision = await this.prisma.conversation.findUnique({
         where: { id: prewarmedConversationId },
         select: { id: true },
@@ -7676,6 +7726,7 @@ export class ConversationService {
             workspaceRelPath,
             agentsTemplateVersion: runtime.agentsTemplateVersion,
             collaborationMode: options?.collaborationMode ?? "default",
+            ...(this.aiHarness === "codex" ? {} : { aiHarness: this.aiHarness }),
             runtimeGeneration: runtime.runtimeGeneration,
             codexThreadId: prewarmedRuntime?.codexThreadId ?? null,
             applicationId: application?.id ?? null,
@@ -7817,6 +7868,7 @@ export class ConversationService {
     projectionTurnId: string;
     ownerId: string;
     conversationId: string;
+    aiHarness: AiHarnessKind;
     expectedRuntimeGeneration: string;
     capabilityGeneration: string;
     mcpGeneration: string;
@@ -7871,6 +7923,7 @@ export class ConversationService {
       if (
         !conversation ||
         conversation.ownerId !== input.ownerId ||
+        conversationHarness(conversation) !== input.aiHarness ||
         conversation.runtimeGeneration !== input.expectedRuntimeGeneration ||
         conversation.codexThreadId !== input.expectedCodexThreadId ||
         (conversation.collaborationMode !== input.prepared.collaborationMode &&
@@ -8288,6 +8341,7 @@ export class ConversationService {
             projectionTurnId: input.projectionTurnId,
             ownerId: input.ownerId,
             conversationId: input.conversationId,
+            ...(input.aiHarness === "codex" ? {} : { aiHarness: input.aiHarness }),
             runtimeGeneration: input.expectedRuntimeGeneration,
             capabilityGeneration: input.capabilityGeneration,
             mcpGeneration: input.mcpGeneration,
@@ -8365,6 +8419,7 @@ export class ConversationService {
     intent: TurnStartIntent,
     startedTurn: StartedRunnerTurn,
   ): Promise<TurnStartIntent> {
+    assertStartResultHarness(intent, startedTurn);
     await this.prisma.conversationTurnStartIntent.updateMany({
       where: {
         projectionTurnId: intent.projectionTurnId,
@@ -8388,6 +8443,7 @@ export class ConversationService {
       succeeded.ownerId !== intent.ownerId ||
       succeeded.conversationId !== intent.conversationId ||
       succeeded.runtimeGeneration !== intent.runtimeGeneration ||
+      succeeded.aiHarness !== intent.aiHarness ||
       succeeded.runnerStatus !== "runner_succeeded" ||
       succeeded.codexThreadId !== startedTurn.codexThreadId ||
       succeeded.codexTurnId !== startedTurn.codexTurnId
@@ -8400,6 +8456,12 @@ export class ConversationService {
   private async startedTurnForSucceededIntent(
     intent: TurnStartIntent,
   ): Promise<StartedRunnerTurn> {
+    if (intent.aiHarness !== "codex") {
+      if (intent.codexThreadId !== null || intent.codexTurnId !== null) {
+        throw new AppError("CONFLICT");
+      }
+      return { harness: intent.aiHarness, codexThreadId: null, codexTurnId: null };
+    }
     if (!intent.codexThreadId || !intent.codexTurnId) {
       throw new AppError("CONFLICT");
     }
@@ -8416,6 +8478,7 @@ export class ConversationService {
     assertMatchingStartOperation(intent, operation);
     if (
       operation?.status === "succeeded" &&
+      !("harness" in operation.result) &&
       operation.result.codexThreadId === intent.codexThreadId &&
       operation.result.codexTurnId === intent.codexTurnId &&
       operation.result.goal
@@ -8449,9 +8512,22 @@ export class ConversationService {
     intent: TurnStartIntent,
     startedTurn: StartedRunnerTurn,
   ): Promise<TurnStartProjectionResult> {
+    assertStartResultHarness(intent, startedTurn);
     const startedGoal = goalSnapshotForStart(intent, startedTurn);
     const isCompact = intent.taskKind === "compact";
     const projection = await this.prisma.$transaction(async (tx) => {
+      if ("harness" in startedTurn) {
+        const bound = await tx.$queryRaw<Array<{ id: string }>>`
+          SELECT id FROM conversations
+          WHERE id = ${intent.conversationId}::uuid
+            AND owner_id = ${intent.ownerId}::uuid
+            AND runtime_generation = ${intent.runtimeGeneration}::uuid
+            AND ai_harness = ${intent.aiHarness}
+            AND codex_thread_id IS NULL
+          FOR NO KEY UPDATE
+        `;
+        if (bound.length !== 1) throw new AppError("CONFLICT");
+      }
       const claimed = await tx.conversationTurnStartIntent.updateMany({
         where: {
           projectionTurnId: intent.projectionTurnId,
@@ -8599,7 +8675,7 @@ export class ConversationService {
           startedAt: intent.createdAt,
         },
       });
-      await tx.conversationTurnAttempt.create({
+      if (!("harness" in startedTurn)) await tx.conversationTurnAttempt.create({
         data: {
           turnId: created.id,
           attemptNo: 1,
@@ -9387,7 +9463,11 @@ export class ConversationService {
     };
     try {
       const conversation = await this.assertOwner(ownerId, conversationId);
+      if (conversationHarness(conversation) !== this.aiHarness) {
+        throw new AppError("AI_HARNESS_UNSUPPORTED");
+      }
       if (!conversation.applicationId) return await start();
+      if (this.aiHarness !== "codex") throw new AppError("AI_HARNESS_UNSUPPORTED");
       if (!this.applicationResolver) throw new AppError("APPLICATION_NOT_FOUND");
       await this.applicationResolver.prepareDebugRuntime(ownerId, conversation.applicationId, conversation.interactiveApplicationPackageId);
       return await this.applicationResolver.withRuntimeStart(ownerId, conversation.applicationId, start);
@@ -9416,6 +9496,9 @@ export class ConversationService {
     try {
       const conversation = await this.assertOwner(ownerId, conversationId);
       const submittedAnnotation = submissionOfficeAnnotation(submission);
+      const aiHarness = conversationHarness(conversation);
+      const textOnly = aiHarness !== "codex";
+      if (aiHarness !== this.aiHarness) throw new AppError("AI_HARNESS_UNSUPPORTED");
       if (
         submission.expectedCodexThreadId !== undefined &&
         conversation.codexThreadId !== submission.expectedCodexThreadId
@@ -9447,6 +9530,16 @@ export class ConversationService {
         await this.assertInteractiveFileAccess(ownerId, conversationId);
       }
       const officeAnnotation = submittedAnnotation;
+      if (textOnly && (
+        submission.expectedCodexThreadId || conversation.codexThreadId ||
+        submission.goal || submission.collaborationMode === "plan" ||
+        conversation.collaborationMode === "plan" || officeAnnotation ||
+        regeneration || planReviewAction || fromInteractiveApplication ||
+        submission.idempotencyKey?.startsWith("automation:") ||
+        submission.priorityCapabilityIds.length || submission.knowledgeBaseIds?.length
+      )) {
+        throw new AppError("AI_HARNESS_UNSUPPORTED");
+      }
       const preservesStagedAttachments =
         Boolean(officeAnnotation && officeAnnotation.kind !== "conversation_reference" && officeAnnotation.kind !== "task_references") ||
         (submission.preserveStagedAttachments === true &&
@@ -9669,6 +9762,9 @@ export class ConversationService {
       ) {
         throw new AppError("ATTACHMENT_UPLOAD_INVALID");
       }
+      if (textOnly && (files.length > 0 || input.messageDisplay)) {
+        throw new AppError("AI_HARNESS_UNSUPPORTED");
+      }
       if (input.inputText.trim().length === 0 && files.length === 0) {
         throw new AppError("VALIDATION_ERROR");
       }
@@ -9721,11 +9817,7 @@ export class ConversationService {
             ...(planReviewAction ? { planReviewAction } : {}),
           })
         ) {
-          if (
-            active.runnerStatus === "runner_succeeded" &&
-            active.codexThreadId &&
-            active.codexTurnId
-          ) {
+          if (active.runnerStatus === "runner_succeeded") {
             const projection = await this.publishStartProjection(
               active,
               await this.startedTurnForSucceededIntent(active),
@@ -9755,22 +9847,27 @@ export class ConversationService {
       }
 
       let runtime: { runtimeGeneration: string; agentsTemplateVersion: string | null };
-      let resolved: Awaited<ReturnType<ConversationPreflight["resolve"]>> | undefined;
+      let resolved: Awaited<ReturnType<ConversationPreflight["resolve"]>> | null;
       let modelRuntime: ResolvedModelRuntime;
       try {
-      const authorizationPromise = this.preflight.resolve({
-        userId: ownerId,
-        conversationId,
-        priorityCapabilityIds: input.priorityCapabilityIds,
-        ...applicationCapabilityScope(applicationRuntime, runtimePlacementForWorkspace(ownerId, conversation.workspaceRelPath).serviceSessionId),
-      });
+      const placement = runtimePlacementForWorkspace(ownerId, conversation.workspaceRelPath);
+      // A Pi/DSH turn is plain text only: it resolves no capabilities, MCP
+      // servers, or environment, so no Codex-scoped scope reaches the runner.
+      const authorizationPromise = textOnly
+        ? this.preflight.ensureUserHome(ownerId, placement.serviceSessionId).then(() => null)
+        : this.preflight.resolve({
+            userId: ownerId,
+            conversationId,
+            priorityCapabilityIds: input.priorityCapabilityIds,
+            ...applicationCapabilityScope(applicationRuntime, placement.serviceSessionId),
+          });
       // Dynamic Worker creation must happen after the API has atomically
       // published managed/agents. Keeping the dependency in this promise
       // preserves parallel attachment/model checks without racing Subpath.
       const runtimeInspectionPromise = this.runner.inspectRuntime(
         conversationId,
         ownerId,
-        runtimePlacementForWorkspace(ownerId, conversation.workspaceRelPath),
+        placement,
       );
       const runtimePromise = Promise.all([
         authorizationPromise,
@@ -9784,7 +9881,6 @@ export class ConversationService {
         ) {
           return inspected;
         }
-        const placement = runtimePlacementForWorkspace(ownerId, conversation.workspaceRelPath);
         return this.runner.prepareRuntime(conversationId, ownerId, placement.workspacePath, placement.serviceSessionId);
       });
       const [
@@ -9851,6 +9947,9 @@ export class ConversationService {
       runtime = runtimeResult.value;
       resolved = authorizationResult.value;
       modelRuntime = modelRuntimeResult.value;
+      if (textOnly && modelRuntime.reasoningEffort === "ultra") {
+        throw new AppError("AI_HARNESS_UNSUPPORTED");
+      }
       if (runtime.agentsTemplateVersion !== conversation.agentsTemplateVersion ||
           runtime.runtimeGeneration !== conversation.runtimeGeneration) {
         const refreshed = await this.prisma.conversation.updateMany({
@@ -9872,6 +9971,7 @@ export class ConversationService {
             projectionTurnId,
             ownerId,
             conversationId,
+            aiHarness,
             expectedRuntimeGeneration: runtime.runtimeGeneration,
             capabilityGeneration: resolved?.capabilityGeneration ?? EMPTY_MCP_GENERATION,
             mcpGeneration: resolved?.mcpGeneration ?? EMPTY_MCP_GENERATION,
@@ -10060,35 +10160,45 @@ export class ConversationService {
             startedTurn,
           );
         } catch (error) {
-          if (!resolved) throw error;
-          await this.runner.reconcile({
-            conversationId,
-            ownerId,
-            expectedRuntimeGeneration: runtime.runtimeGeneration,
-            capabilityGeneration: resolved.capabilityGeneration,
-            mcpGeneration: resolved.mcpGeneration ?? EMPTY_MCP_GENERATION,
-            mcpServers: resolved.mcpServers ?? [],
-            codexThreadId: startedTurn.codexThreadId,
-            codexTurnId: startedTurn.codexTurnId,
-            projectionTurnId,
-            taskKind: startIntent.taskKind,
-            collaborationMode: runnerStartInput.collaborationMode,
-            capabilities: projectRunnerCapabilities(resolved.capabilities),
-            environment: resolved.environment ?? {},
-            model: modelRuntime.model,
-            ...(runnerStartInput.modelTransitionSource
-              ? {
-                  modelTransitionSource:
-                    runnerStartInput.modelTransitionSource,
-                }
-              : {}),
-            reasoningEffort: modelRuntime.reasoningEffort,
-            modelProvider: modelRuntime.provider,
-          });
-          projection = await this.persistStartProjection(
-            startIntent,
-            startedTurn,
-          );
+          if ("harness" in startedTurn) {
+            // A Pi/DSH turn has no native thread to reconcile, and reconciling
+            // would send Codex-scoped capabilities, environment, and provider
+            // credentials to a runtime that must not receive them.
+            projection = await this.persistStartProjection(
+              startIntent,
+              startedTurn,
+            );
+          } else {
+            if (!resolved) throw error;
+            await this.runner.reconcile({
+              conversationId,
+              ownerId,
+              expectedRuntimeGeneration: runtime.runtimeGeneration,
+              capabilityGeneration: resolved.capabilityGeneration,
+              mcpGeneration: resolved.mcpGeneration ?? EMPTY_MCP_GENERATION,
+              mcpServers: resolved.mcpServers ?? [],
+              codexThreadId: startedTurn.codexThreadId,
+              codexTurnId: startedTurn.codexTurnId,
+              projectionTurnId,
+              taskKind: startIntent.taskKind,
+              collaborationMode: runnerStartInput.collaborationMode,
+              capabilities: projectRunnerCapabilities(resolved.capabilities),
+              environment: resolved.environment ?? {},
+              model: modelRuntime.model,
+              ...(runnerStartInput.modelTransitionSource
+                ? {
+                    modelTransitionSource:
+                      runnerStartInput.modelTransitionSource,
+                  }
+                : {}),
+              reasoningEffort: modelRuntime.reasoningEffort,
+              modelProvider: modelRuntime.provider,
+            });
+            projection = await this.persistStartProjection(
+              startIntent,
+              startedTurn,
+            );
+          }
         }
         const turn = projection.created;
         await this.publishAttachedStartEvents(conversationId, projection);
@@ -10671,8 +10781,8 @@ function projectTurn(row: {
   conversationId: string;
   sequenceNo: number;
   submittedBy: string;
-  codexThreadId: string;
-  codexTurnId: string;
+  codexThreadId: string | null;
+  codexTurnId: string | null;
   status: string;
   taskKind?: string;
   collaborationMode: string;
@@ -11420,7 +11530,7 @@ function goalSnapshotForStart(
 ): RunnerCodexGoal | null {
   if (intent.taskKind !== "goal") return null;
   if (!intent.goalObjective) throw new AppError("INTERNAL_ERROR");
-  if (!startedTurn.goal) throw new RunnerStartOperationUncertainError();
+  if ("harness" in startedTurn || !startedTurn.goal) throw new RunnerStartOperationUncertainError();
   if (
     startedTurn.goal.threadId !== startedTurn.codexThreadId ||
     startedTurn.goal.objective !== intent.goalObjective
@@ -11495,8 +11605,11 @@ function buildRunnerStartInputFromIntent(
   const runnerContext = buildOfficeAnnotationRunnerContext(intent.inputText);
   const isCompact = intent.taskKind === "compact";
   const instructions = turnInstructionsForIntent(intent);
+  const modelProvider = { ...modelRuntime.provider };
+  if (intent.aiHarness !== "codex") delete modelProvider.memoryExtraction;
   return {
     conversationId: intent.conversationId,
+    ...(intent.aiHarness === "codex" ? {} : { harness: intent.aiHarness }),
     appServerProcessLimit:
       executionConcurrency.runner_app_server_process_limit,
     collaborationMode: intent.collaborationMode,
@@ -11573,7 +11686,7 @@ function buildRunnerStartInputFromIntent(
     environment: isCompact ? {} : environment,
     model: modelRuntime.model,
     reasoningEffort: modelRuntime.reasoningEffort,
-    modelProvider: modelRuntime.provider,
+    modelProvider,
   };
 }
 
@@ -11847,6 +11960,21 @@ function assertMatchingStartOperation(
   ) {
     throw new AppError("CONFLICT");
   }
+  if (operation?.status === "succeeded") assertStartResultHarness(intent, operation.result);
+}
+
+function assertStartResultHarness(intent: TurnStartIntent, result: RunnerStartResult): void {
+  if (intent.aiHarness !== ("harness" in result ? result.harness : "codex")) {
+    throw new AppError("CONFLICT");
+  }
+}
+
+function conversationHarness(row: { aiHarness?: string }): AiHarnessKind {
+  return aiHarnessKindSchema.default(DEFAULT_AI_HARNESS).parse(row.aiHarness);
+}
+
+function isAlternativeConversation(row: { aiHarness?: string }): boolean {
+  return conversationHarness(row) !== "codex";
 }
 
 /**

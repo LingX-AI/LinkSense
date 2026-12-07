@@ -188,7 +188,7 @@ import {
   isSealedStartOperation,
   StartOperationInterruptedError,
   StartOperationStore,
-  type StartOperationResult,
+  type CodexStartOperationResult,
   type StartOperationState,
 } from "./start-operation.js";
 import {
@@ -1403,7 +1403,7 @@ export class AppServerProcessPool {
       return this.interrupt(input.conversationId, managed.activeTurnId);
     }
     if (operation.status === "succeeded") {
-      if (!operation.result) {
+      if (!operation.result || "harness" in operation.result) {
         throw new CodexProtocolError("start operation has no native result");
       }
       return this.interrupt(input.conversationId, operation.result.codexTurnId);
@@ -1504,7 +1504,7 @@ export class AppServerProcessPool {
       preparedAt: string;
       operationKind: "turn" | "goal" | "compact";
     }) => Promise<void>,
-  ): Promise<StartOperationResult> {
+  ): Promise<CodexStartOperationResult> {
     this.assertAcceptingOperations();
     return this.withTaskCapabilityLock(input.conversationId, () =>
       this.withProcessLifecycleLock(input.conversationId, async () => {
@@ -1539,7 +1539,7 @@ export class AppServerProcessPool {
       preparedAt: string;
       operationKind: "turn" | "goal" | "compact";
     }) => Promise<void>,
-  ): Promise<StartOperationResult> {
+  ): Promise<CodexStartOperationResult> {
     this.options.workspaceManager.bindOwner(
       input.conversationId,
       input.ownerId,
@@ -4862,7 +4862,7 @@ export class AppServerProcessPool {
     input: StartTurnInput,
     starting: StartOperationState,
   ): Promise<void> {
-    let result: StartOperationResult;
+    let result: CodexStartOperationResult;
     const startedAt = performance.now();
     let current = starting;
     try {
@@ -8020,7 +8020,7 @@ function validateUserInputAnswers(
   );
 }
 
-function startRequestFingerprint(input: StartTurnInput): string {
+export function startRequestFingerprint(input: StartTurnInput): string {
   return hashCanonicalValue({
     ownerId: input.ownerId,
     operationKind: input.operationKind ?? "turn",

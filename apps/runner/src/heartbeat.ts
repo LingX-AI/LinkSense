@@ -12,12 +12,12 @@ export class RunnerHeartbeatReporter {
   private inFlight: Promise<void> | null = null;
 
   constructor(
-    private readonly ownerIds: () => string[],
+    private readonly ownerIds: () => string[] | Promise<string[]>,
     private readonly report: (
       ownerId: string,
       input: RunnerHeartbeat,
     ) => Promise<void>,
-    private readonly onFailure: (ownerId: string) => void,
+    private readonly onFailure: (ownerId: string | null) => void,
   ) {}
 
   start(): void {
@@ -45,9 +45,16 @@ export class RunnerHeartbeatReporter {
   }
 
   private async reportOwners(): Promise<void> {
-    const owners = this.ownerIds();
+    let owners: string[];
+    try {
+      owners = await this.ownerIds();
+    } catch {
+      this.onFailure(null);
+      return;
+    }
+    const knownOwners = new Set(owners);
     for (const owner of this.acknowledgedOwners) {
-      if (!owners.includes(owner)) this.acknowledgedOwners.delete(owner);
+      if (!knownOwners.has(owner)) this.acknowledgedOwners.delete(owner);
     }
     for (let index = 0; index < owners.length; index += 5) {
       await Promise.all(

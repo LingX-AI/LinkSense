@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { alternativeAiHarnessSchema } from "./ai-harness.js";
 import { timestampSchema, uuidSchema } from "./common.js";
 import {
   conversationFormWaitingPolicySchema,
@@ -31,6 +32,7 @@ import { modelIdentifierSchema } from "./model-provider.js";
 import { modelTokenPricingSchema } from "./model-pricing.js";
 import { publicKnowledgeOutputLimit } from "./public-knowledge-output.js";
 import { browserUseApprovalSchema, browserUseToolName } from "./browser-use.js";
+import { runnerUsageMeasurementSchema } from "./personalization.js";
 
 export const conversationEventVisibilitySchema = z.enum([
   "user_visible",
@@ -373,6 +375,16 @@ function runnerEvent<TType extends string, TPayload extends z.ZodType>(
 }
 
 const runnerSchemaVersionShape = { schema_version: z.literal(1) };
+const runnerMessageDeltaPayloadSchema = z.strictObject({
+  ...runnerSchemaVersionShape,
+  item_id: z.string().min(1).max(160),
+  delta: z.string().max(1_000_000),
+});
+const runnerMessageCompletedPayloadSchema = z.strictObject({
+  ...runnerSchemaVersionShape,
+  item_id: z.string().min(1).max(160),
+  text: z.string().max(10_000_000),
+});
 const runnerProgressPayloadSchema = z.strictObject({
   ...runnerSchemaVersionShape,
   item_id: z.string().min(1).max(160),
@@ -399,19 +411,11 @@ export const legacyRunnerConversationEventSchema = z.discriminatedUnion(
     ),
     runnerEvent(
       "conversation.message.delta",
-      z.strictObject({
-        ...runnerSchemaVersionShape,
-        item_id: z.string().min(1).max(160),
-        delta: z.string().max(1_000_000),
-      }),
+      runnerMessageDeltaPayloadSchema,
     ),
     runnerEvent(
       "conversation.message.completed",
-      z.strictObject({
-        ...runnerSchemaVersionShape,
-        item_id: z.string().min(1).max(160),
-        text: z.string().max(10_000_000),
-      }),
+      runnerMessageCompletedPayloadSchema,
     ),
     z.strictObject({
       ...runnerEventBaseShape,
@@ -470,6 +474,49 @@ export const legacyRunnerConversationEventSchema = z.discriminatedUnion(
     ),
   ],
 );
+
+export const AI_HARNESS_TURN_FAILED = "AI_HARNESS_TURN_FAILED";
+
+// Non-Codex runs are correlated by the LinkSense turn, never a native thread ID.
+const runnerHarnessTurnEventBaseSchema = z.strictObject({
+  harness: alternativeAiHarnessSchema,
+  turnId: z.uuid(),
+  runtimeGeneration: z.uuid(),
+});
+
+export const runnerHarnessUsageSchema = runnerUsageMeasurementSchema;
+export type RunnerHarnessUsage = z.infer<typeof runnerHarnessUsageSchema>;
+
+export const runnerHarnessTurnEventSchema = z.discriminatedUnion("eventType", [
+  runnerHarnessTurnEventBaseSchema.extend({
+    eventType: z.literal("linksense/harness/usage"),
+    visibility: z.literal("internal_sanitized"),
+    payload: runnerHarnessUsageSchema,
+  }),
+  runnerHarnessTurnEventBaseSchema.extend({
+    eventType: z.literal("conversation.message.delta"),
+    visibility: z.literal("user_visible"),
+    payload: runnerMessageDeltaPayloadSchema,
+  }),
+  runnerHarnessTurnEventBaseSchema.extend({
+    eventType: z.literal("conversation.message.completed"),
+    visibility: z.literal("user_visible"),
+    payload: runnerMessageCompletedPayloadSchema,
+  }),
+  runnerHarnessTurnEventBaseSchema.extend({
+    eventType: z.literal("conversation.status.changed"),
+    visibility: z.literal("user_visible"),
+    payload: z.strictObject({
+      ...runnerSchemaVersionShape,
+      turn_status: turnStatusSchema.exclude(["running"]),
+      error_code: z.literal(AI_HARNESS_TURN_FAILED).optional(),
+    }).refine(
+      (payload) => payload.error_code === undefined || payload.turn_status === "failed",
+      { path: ["error_code"], message: "error_code_requires_failed_turn" },
+    ),
+  }),
+]);
+export type RunnerHarnessTurnEvent = z.infer<typeof runnerHarnessTurnEventSchema>;
 
 export const runnerNativeIdSchema = z.string().min(1).max(240);
 const runnerNativeTextSchema = z.string().max(10_000_000);
@@ -1797,12 +1844,13 @@ export const conversationEventSchema = z.union([
 ]);
 
 /**
- * Transitional parser: old custom v1 Runner events remain readable while all
- * new Codex notifications are written as runnerCodexEventSchema events.
+ * Supports old custom Runner events alongside native Codex, LinkSense method,
+ * and non-Codex harness events.
  */
 export const runnerConversationEventSchema = z.union([
   runnerCodexEventSchema,
   runnerLinkSenseEventSchema,
+  runnerHarnessTurnEventSchema,
   legacyRunnerConversationEventSchema,
 ]);
 

@@ -856,6 +856,7 @@ describe("controller worker lifecycle", () => {
     expect(health.statusCode).toBe(503)
     expect(health.body).toMatchObject({
       status: "unavailable",
+      ai_harness: "codex",
       turn_start_contract_version: TURN_START_CONTRACT_VERSION,
     })
   })
@@ -1920,6 +1921,7 @@ describe("dynamic worker container contract", () => {
     expect(spec.Env).toContain("LINKSENSE_PNPM_VERSION=12.25.1")
     expect(spec.Env).toContain("LINKSENSE_BROWSER_SESSION_LIMIT=2")
     expect(spec.Env).toContain("LINKSENSE_MANAGED_BROWSER_ENABLED=true")
+    expect(spec.Env).toContain("LINKSENSE_AI_HARNESS=codex")
     expect(spec.Env).toContain("LINKSENSE_KNOWLEDGE_SEARCH_TIMEOUT_MS=200000")
     expect(spec.HostConfig.Tmpfs["/tmp"]).toBe(
       "rw,nosuid,nodev,noexec,size=4096m,uid=1000,gid=1000,mode=1777",
@@ -1955,6 +1957,12 @@ describe("dynamic worker container contract", () => {
       controllerInstanceKey({
         ...config,
         LINKSENSE_USER_DATA_VOLUME: "linksense-user-data-next",
+      }),
+    )
+    expect(workerContractKey(config)).not.toBe(
+      workerContractKey({
+        ...config,
+        LINKSENSE_AI_HARNESS: "pi",
       }),
     )
     expect(workerContractKey(config)).not.toBe(
@@ -2260,6 +2268,7 @@ function stateHealth(
 ) {
   const checkedAt = new Date().toISOString()
   return {
+    ai_harness: "codex",
     turn_start_contract_version: TURN_START_CONTRACT_VERSION,
     status: "available",
     checked_at: checkedAt,

@@ -233,6 +233,23 @@ describe("durable event batch append", () => {
     expect(await outbox.list(conversationId)).toEqual([]);
     expect(fs.open).not.toHaveBeenCalled();
   });
+
+  it("rejects invalid harness events before writing any record from a mixed batch", async () => {
+    const { outbox } = await fixture();
+    await expect(outbox.appendBatch(conversationId, [
+      delta("native"),
+      {
+        harness: "pi",
+        turnId: conversationId,
+        runtimeGeneration: "not-a-generation",
+        eventType: "conversation.message.delta",
+        visibility: "user_visible",
+        payload: { schema_version: 1, item_id: "message", delta: "harness" },
+      },
+    ])).rejects.toThrow();
+    expect(fs.open).not.toHaveBeenCalled();
+    expect(await outbox.list(conversationId)).toEqual([]);
+  });
 });
 
 async function fixture() {

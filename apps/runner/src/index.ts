@@ -129,6 +129,7 @@ async function startExecutionRunner(config: RunnerConfig): Promise<void> {
   const [
     { HttpRunnerEventSink },
     { ConversationOwnerRegistry },
+    { HarnessRuntime, dshBootstrapDirectory },
     { ModelGateway },
     { AppServerProcessPool },
     { buildRunnerServer },
@@ -137,6 +138,7 @@ async function startExecutionRunner(config: RunnerConfig): Promise<void> {
   ] = await Promise.all([
     import("./event-sink.js"),
     import("./owner-binding.js"),
+    import("./harness/runtime.js"),
     import("./model-gateway/model-gateway.js"),
     import("./process-pool.js"),
     import("./server.js"),
@@ -269,6 +271,10 @@ async function startExecutionRunner(config: RunnerConfig): Promise<void> {
         config.LINKSENSE_KNOWLEDGE_SEARCH_TIMEOUT_MS,
     },
   )
+  if (config.LINKSENSE_AI_HARNESS === "dsh") {
+    const { assertDshRuntime } = await import("@linksense/ai-adapter")
+    await assertDshRuntime(dshBootstrapDirectory)
+  }
   const builtMcpScript = fileURLToPath(
     new URL("./mcp/core-service-server.js", import.meta.url),
   )
@@ -310,6 +316,20 @@ async function startExecutionRunner(config: RunnerConfig): Promise<void> {
     },
   })
   await modelGateway.start()
+  const harnessRuntime = config.LINKSENSE_AI_HARNESS === "codex"
+    ? undefined
+    : new HarnessRuntime({
+        harness: config.LINKSENSE_AI_HARNESS,
+        processLimit: Math.min(
+          config.LINKSENSE_RUNNER_APP_SERVER_PROCESS_LIMIT,
+          config.LINKSENSE_MAX_CONCURRENT_CONVERSATIONS,
+        ),
+        workspaceManager,
+        modelGateway,
+        eventSink,
+        logger,
+        ...(isWorker && !isHostWorker ? { processIdentity: containerTaskProcessIdentity } : {}),
+      })
   const pool = new AppServerProcessPool({
     command: config.CODEX_BIN,
     processLimit: config.LINKSENSE_RUNNER_APP_SERVER_PROCESS_LIMIT,
@@ -386,6 +406,7 @@ async function startExecutionRunner(config: RunnerConfig): Promise<void> {
   } catch (error) {
     await Promise.allSettled([
       pool.closeAll(),
+      harnessRuntime?.closeAll(),
       modelGateway.close(),
       eventSink.close(),
     ])
@@ -393,9 +414,15 @@ async function startExecutionRunner(config: RunnerConfig): Promise<void> {
   }
   const ownerRegistry = new ConversationOwnerRegistry(workerOwnerId)
   const heartbeat = new RunnerHeartbeatReporter(
-    () => workerOwnerId ? [workerOwnerId] : pool.ownerIds,
+    () => {
+      if (workerOwnerId) return [workerOwnerId]
+      return harnessRuntime ? workspaceManager.listOwnerIds() : pool.ownerIds
+    },
     (ownerId, input) => eventSink.reportHeartbeat(ownerId, input),
-    (ownerId) => logger.warn({ ownerId }, "Runner heartbeat delivery failed"),
+    (ownerId) => {
+      if (ownerId === null) logger.warn("Runner heartbeat owner discovery failed")
+      else logger.warn({ ownerId }, "Runner heartbeat delivery failed")
+    },
   )
   const server = buildRunnerServer(
     config,
@@ -409,12 +436,13 @@ async function startExecutionRunner(config: RunnerConfig): Promise<void> {
       ? countUserProcesses(containerTaskProcessIdentity.uid)
       : 0,
     eventSink,
+    harnessRuntime,
   )
   installSignalHandlers(logger, async () => {
     // Trigger native cancellation immediately, including blocked HTTP starts.
     // Waiting for server.close first can deadlock on those same requests.
     const closingPool = pool.closeAll();
-    const closed = Promise.all([server.close(), closingPool]);
+    const closed = Promise.all([server.close(), closingPool, harnessRuntime?.closeAll()]);
     // Attach a rejection handler before waiting for heartbeat shutdown.
     const closing = Promise.all([heartbeat.close(), closed]);
     await closing
@@ -431,6 +459,7 @@ async function startExecutionRunner(config: RunnerConfig): Promise<void> {
   } catch (error) {
     await Promise.allSettled([
       pool.closeAll(),
+      harnessRuntime?.closeAll(),
       modelGateway.close(),
       eventSink.close(),
     ])

@@ -910,6 +910,7 @@ model Conversation {
   codexThreadId                   String?   @unique(map: "conversations_codex_thread_id_key") @map("codex_thread_id") @db.Text
   agentsTemplateVersion           String?   @map("agents_template_version") @db.VarChar(80)
   collaborationMode               String    @default("default") @map("collaboration_mode") @db.VarChar(24)
+  aiHarness                       String    @default("codex") @map("ai_harness") @db.VarChar(16)
   runtimeGeneration               String    @map("runtime_generation") @db.Uuid
   preferredModel                  String?   @map("preferred_model") @db.VarChar(240)
   lastTurnStatus                  String?   @map("last_turn_status") @db.VarChar(32)
@@ -1006,8 +1007,8 @@ model ConversationTurn {
   conversationId         String    @map("conversation_id") @db.Uuid
   sequenceNo             Int       @map("sequence_no")
   submittedBy            String    @map("submitted_by") @db.Uuid
-  codexThreadId          String    @map("codex_thread_id") @db.Text
-  codexTurnId            String    @map("codex_turn_id") @db.Text
+  codexThreadId          String?   @map("codex_thread_id") @db.Text
+  codexTurnId            String?   @map("codex_turn_id") @db.Text
   status                 String    @db.VarChar(32)
   taskKind               String    @default("turn") @map("task_kind") @db.VarChar(32)
   collaborationMode      String    @default("default") @map("collaboration_mode") @db.VarChar(24)
@@ -1069,6 +1070,7 @@ model ConversationTurnStartIntent {
   ownerId                        String    @map("owner_id") @db.Uuid
   conversationId                 String    @unique(map: "conversation_turn_start_intents_conversation_id_key") @map("conversation_id") @db.Uuid
   runtimeGeneration              String    @map("runtime_generation") @db.Uuid
+  aiHarness                      String    @default("codex") @map("ai_harness") @db.VarChar(16)
   capabilityGeneration           String    @map("capability_generation") @db.VarChar(64)
   mcpGeneration                  String    @default("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855") @map("mcp_generation") @db.VarChar(64)
   model                          String?   @db.VarChar(240)

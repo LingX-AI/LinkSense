@@ -1,5 +1,41 @@
 import { z } from "zod";
 
+import { alternativeAiHarnessSchema } from "./ai-harness.js";
+import { runnerCodexGoalSchema } from "./events.js";
+
+export const runnerHarnessStartResultSchema = z.strictObject({
+  harness: alternativeAiHarnessSchema,
+  codexThreadId: z.null(),
+  codexTurnId: z.null(),
+});
+export const runnerStartResultSchema = z.union([
+  z.strictObject({
+    codexThreadId: z.string().min(1),
+    codexTurnId: z.string().min(1),
+    goal: runnerCodexGoalSchema.optional(),
+  }),
+  runnerHarnessStartResultSchema,
+]);
+export type RunnerStartResult = z.infer<typeof runnerStartResultSchema>;
+
+export const runnerHarnessExecutionStateSchema = z.enum([
+  "running", "completed", "interrupted", "failed",
+]);
+export type RunnerHarnessExecutionState = z.infer<typeof runnerHarnessExecutionStateSchema>;
+
+export const runnerHarnessStatusInputSchema = z.strictObject({
+  ownerId: z.uuid(),
+  projectionTurnId: z.uuid(),
+  expectedRuntimeGeneration: z.uuid(),
+  harness: alternativeAiHarnessSchema,
+});
+export type RunnerHarnessStatusInput = z.infer<typeof runnerHarnessStatusInputSchema>;
+export const runnerHarnessStatusSchema = z.strictObject({
+  status: z.union([runnerHarnessExecutionStateSchema, z.literal("lost")]),
+});
+export type RunnerHarnessStatus = z.infer<typeof runnerHarnessStatusSchema>;
+export const RUNNER_HARNESS_MISMATCH = "RUNNER_HARNESS_MISMATCH" as const;
+
 export const DOCKER_WORKER_CREATE_TIMEOUT_MS = 120_000;
 export const DOCKER_ENGINE_REQUEST_TIMEOUT_MS = 15_000;
 export const WORKER_HTTP_REQUEST_TIMEOUT_MS = 60_000;
@@ -27,9 +63,9 @@ export const runnerStartSettledSchema = z.strictObject({
 export type RunnerStartSettled = z.infer<typeof runnerStartSettledSchema>;
 export const runnerStartSettledReceiptSchema = z.strictObject({ settled: z.boolean() });
 
-// v27 distinguishes executing existing automations from interactive schedule management.
+// v28 adds the installation harness and runtime-specific start receipts.
 export const RUNNER_TURN_START_CONTRACT_VERSION =
-  "user-project-runtime-v27" as const;
+  "user-project-runtime-v28" as const;
 
 /** Names are server-resolved display data; null means unavailable to this user. */
 export const runnerKnowledgeBaseSelectionSchema = z

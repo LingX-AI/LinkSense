@@ -91,16 +91,14 @@ export const knowledgeUsageWorkloadValues = [
   "rerank",
 ] as const;
 export const modelUsageWorkloadValues = [
+  "assistant_response",
   ...knowledgeUsageWorkloadValues,
   "image_generation",
   "memory_generation",
   "task_title_generation",
   "browser_use_intent",
 ] as const;
-export const usageWorkloadValues = [
-  "assistant_response",
-  ...modelUsageWorkloadValues,
-] as const;
+export const usageWorkloadValues = modelUsageWorkloadValues;
 export const usageWorkloadSchema = z.enum(usageWorkloadValues);
 
 export const knowledgeUsageModelKindValues = ["embedding", "rerank"] as const;

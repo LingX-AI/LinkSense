@@ -1,0 +1,570 @@
+import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
+import { chown, mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { Readable } from "node:stream";
+import { fileURLToPath } from "node:url";
+
+import {
+  AI_HARNESS_TURN_FAILED,
+  RUNNER_EVENT_BATCH_TARGET_BYTES,
+  RUNNER_EVENT_OUTBOX_BATCH_MAX_COUNT,
+  type AlternativeAiHarness,
+  type RunnerHarnessStatus,
+  type RunnerHarnessStatusInput,
+  type RunnerHarnessTurnEvent,
+} from "@linksense/shared";
+import type { Logger } from "pino";
+import { z } from "zod";
+
+import { isolatedChildInvocation, type ProcessIdentity } from "../child-process-isolation.js";
+import type { HttpRunnerEventSink } from "../event-sink.js";
+import type { ModelGatewayRuntime } from "../model-gateway/model-gateway.js";
+import { OrderedBatchQueue } from "../ordered-batch-queue.js";
+import {
+  ConversationRuntimeActiveError,
+  StartOperationIdempotencyConflictError,
+  StartOperationRuntimeGenerationMismatchError,
+  type SealStartOperationInput,
+  type StartTurnInput,
+} from "../process-pool.js";
+import { StartOperationStore, type StartOperationState } from "../start-operation.js";
+import { makeDirectoryTreeRemovable, writeSharedRegularFileAtomically } from "../workspace/filesystem.js";
+import type { WorkspaceManager } from "../workspace/workspace-manager.js";
+import {
+  harnessChildOutputSchema,
+  harnessResumeStateSchema,
+  maxHarnessStateBytes,
+  maxHarnessTextCharacters,
+  readHarnessCheckpoint,
+  readHarnessFrames,
+  writeHarnessFrame,
+  type HarnessChildInput,
+} from "./protocol.js";
+
+export const dshBootstrapDirectory = "/opt/linksense/dsh";
+const childStartupTimeoutMs = 30_000;
+const childTurnTimeoutMs = 180_000;
+const childCancellationGraceMs = 2_000;
+const checkpointSchema = z.strictObject({
+  projectionTurnId: z.uuid(),
+  resumeFrom: harnessResumeStateSchema,
+});
+type Checkpoint = z.infer<typeof checkpointSchema>;
+
+type HarnessStartInput = SealStartOperationInput & Pick<
+  StartTurnInput, "appServerProcessLimit" | "model" | "modelProvider" | "reasoningEffort"
+> & { text: string };
+
+type ActiveTurn = {
+  turnId: string;
+  cancellation: AbortController;
+  finishing: boolean;
+  done: Promise<void>;
+};
+
+type HarnessRuntimeOptions = {
+  harness: AlternativeAiHarness;
+  processLimit: number;
+  workspaceManager: WorkspaceManager;
+  modelGateway: ModelGatewayRuntime;
+  eventSink: Pick<HttpRunnerEventSink, "publishBatch" | "readHarnessDeliveryState" | "reportStartSettled">;
+  logger: Pick<Logger, "warn" | "error">;
+  processIdentity?: ProcessIdentity;
+  /** A protocol peer for tests; production provisions the real pinned runtime child. */
+  spawnChild?: typeof spawnHarnessChild;
+};
+
+/** One Worker owns execution for its scope; durable start records survive that Worker. */
+export class HarnessRuntime {
+  private readonly active = new Map<string, ActiveTurn>();
+  private readonly locks = new Map<string, Promise<void>>();
+  private readonly operations: StartOperationStore;
+  private accepting = true;
+
+  constructor(private readonly options: HarnessRuntimeOptions) {
+    this.operations = new StartOperationStore(options.workspaceManager);
+  }
+
+  get size(): number {
+    return this.active.size;
+  }
+
+  beginStartOperation(input: HarnessStartInput): Promise<StartOperationState> {
+    return this.withLock(input.conversationId, async () => {
+      await this.assertRuntime(input);
+      const { conversationId, projectionTurnId, ownerId, expectedRuntimeGeneration } = input;
+      const { harness } = this.options;
+      // Request credentials can rotate; the provider revision identifies its settings.
+      const fingerprint = createHash("sha256").update(JSON.stringify([
+        input.text, input.model, input.reasoningEffort, input.modelProvider.revision,
+        input.modelProvider.baseUrl, input.modelProvider.protocolMode,
+        input.modelProvider.modelContextWindow, input.modelProvider.pricing,
+        input.modelProvider.privacyMasking?.revision ?? null,
+      ])).digest("hex");
+      const existing = await this.operations.read(conversationId, projectionTurnId);
+      if (existing) return this.existingStart(input, existing, fingerprint);
+      if (
+        !this.accepting || this.active.has(conversationId) ||
+        this.size >= Math.min(this.options.processLimit, input.appServerProcessLimit ?? this.options.processLimit)
+      ) {
+        throw new ConversationRuntimeActiveError();
+      }
+
+      let resolve: () => void = () => undefined;
+      const done = new Promise<void>((finish) => { resolve = finish; });
+      const run: ActiveTurn = {
+        turnId: projectionTurnId,
+        cancellation: new AbortController(),
+        finishing: false,
+        done,
+      };
+      // Reserve synchronously before the next filesystem await, even across conversations.
+      this.active.set(conversationId, run);
+      try {
+        const starting = await this.operations.createStarting(
+          conversationId, projectionTurnId, ownerId, fingerprint, expectedRuntimeGeneration, harness,
+        );
+        if (!starting) {
+          const raced = await this.operations.read(conversationId, projectionTurnId);
+          if (!raced) throw new Error("Harness start state is unavailable");
+          if (this.active.get(conversationId) === run) this.active.delete(conversationId);
+          resolve();
+          return this.existingStart(input, raced, fingerprint);
+        }
+        void this.execute(input, starting, run).catch((error: unknown) => {
+          this.logFailure(input, error);
+        }).finally(() => {
+          if (this.active.get(conversationId) === run) this.active.delete(conversationId);
+          resolve();
+        });
+        return starting;
+      } catch (error) {
+        this.active.delete(conversationId);
+        resolve();
+        throw error;
+      }
+    });
+  }
+
+  getStartOperation(input: Omit<SealStartOperationInput, "expectedRuntimeGeneration">): Promise<StartOperationState | null> {
+    return this.withLock(input.conversationId, async () => {
+      this.assertOwner(input);
+      const state = await this.operations.read(input.conversationId, input.projectionTurnId);
+      if (!state) return null;
+      const generation = await this.options.workspaceManager.readRuntimeGeneration(input.conversationId);
+      if (!generation) throw new StartOperationRuntimeGenerationMismatchError();
+      return this.existingStart({ ...input, expectedRuntimeGeneration: generation }, state);
+    });
+  }
+
+  sealStartOperation(input: SealStartOperationInput): Promise<StartOperationState> {
+    return this.withLock(input.conversationId, async () => {
+      await this.assertRuntime(input);
+      return this.sealIfMissing(input);
+    });
+  }
+
+  interruptStartOperation(input: SealStartOperationInput): Promise<"requested" | "not_active"> {
+    return this.withLock(input.conversationId, async () => {
+      await this.assertRuntime(input);
+      const operation = await this.sealIfMissing(input);
+      const run = this.active.get(input.conversationId);
+      if (run?.turnId !== input.projectionTurnId || run.finishing || operation.status === "failed") {
+        return "not_active";
+      }
+      run.cancellation.abort();
+      await this.operations.requestInterrupt(input.conversationId, input.projectionTurnId);
+      return "requested";
+    });
+  }
+
+  status(conversationId: string, input: RunnerHarnessStatusInput): Promise<RunnerHarnessStatus> {
+    return this.withLock(conversationId, async () => {
+      await this.assertRuntime({ conversationId, ...input });
+      if (input.harness !== this.options.harness) throw new StartOperationIdempotencyConflictError();
+      const operation = await this.operations.read(conversationId, input.projectionTurnId);
+      if (operation) this.assertOperationIdentity({ conversationId, ...input }, operation);
+      const delivery = await this.options.eventSink.readHarnessDeliveryState(conversationId, input);
+      if (delivery && delivery !== "pending") return { status: delivery };
+      if (this.active.get(conversationId)?.turnId === input.projectionTurnId) return { status: "running" };
+      if (delivery === "pending") {
+        // Finish an abandoned stream in its outbox so persisted deltas arrive first.
+        await this.options.eventSink.publishBatch(conversationId, [{
+          harness: input.harness,
+          runtimeGeneration: input.expectedRuntimeGeneration,
+          turnId: input.projectionTurnId,
+          eventType: "conversation.status.changed",
+          visibility: "user_visible",
+          payload: { schema_version: 1, turn_status: "failed", error_code: AI_HARNESS_TURN_FAILED },
+        }]);
+        return { status: "failed" };
+      }
+      return { status: "lost" };
+    });
+  }
+
+  withIdleConversation<T>(conversationId: string, action: () => Promise<T>): Promise<T> {
+    return this.withLock(conversationId, async () => {
+      if (this.active.has(conversationId)) throw new ConversationRuntimeActiveError();
+      return action();
+    });
+  }
+
+  async closeAll(): Promise<void> {
+    this.accepting = false;
+    const runs = [...this.active.values()];
+    for (const run of runs) {
+      if (!run.finishing) run.cancellation.abort();
+    }
+    await Promise.all(runs.map(({ done }) => done));
+  }
+
+  private async execute(input: HarnessStartInput, starting: StartOperationState, run: ActiveTurn): Promise<void> {
+    const { conversationId, ownerId, projectionTurnId, expectedRuntimeGeneration } = input;
+    const { eventSink, harness, modelGateway, processIdentity } = this.options;
+    const base = { harness, turnId: projectionTurnId, runtimeGeneration: expectedRuntimeGeneration };
+    const { signal } = run.cancellation;
+    const runtime = new AbortController();
+    const childSignal = AbortSignal.any([signal, runtime.signal]);
+    const queue = new OrderedBatchQueue<RunnerHarnessTurnEvent>(
+      (events) => eventSink.publishBatch(conversationId, events),
+      { maxCount: RUNNER_EVENT_OUTBOX_BATCH_MAX_COUNT, maxBytes: RUNNER_EVENT_BATCH_TARGET_BYTES },
+    );
+    let accepted = false;
+    let live = true;
+    let notified: Promise<void> | undefined;
+    let runtimeHome: string | undefined;
+    let child: ReturnType<typeof spawnHarnessChild> | undefined;
+    let release: (() => void) | undefined;
+    let text = "";
+    let outcome: "completed" | "interrupted" | "failed" = "failed";
+    let deliveryFailure = false;
+    let childTimer: ReturnType<typeof setTimeout> | undefined;
+
+    try {
+      signal.throwIfAborted();
+      const resumeFrom = await this.readCompletedCheckpoint(input);
+      runtimeHome = await mkdtemp(join(tmpdir(), "linksense-harness-"));
+      if (processIdentity) await chown(runtimeHome, processIdentity.uid, processIdentity.gid);
+      signal.throwIfAborted();
+      const lease = modelGateway.issueLease({
+        conversationId, ownerId, model: input.model,
+        revision: input.modelProvider.revision,
+        upstreamBaseUrl: input.modelProvider.baseUrl,
+        protocolMode: input.modelProvider.protocolMode,
+        apiKey: input.modelProvider.apiKey,
+        pricing: input.modelProvider.pricing ?? {
+          input_price_per_million: "0",
+          cached_input_price_per_million: "0",
+          output_price_per_million: "0",
+        },
+        toolPolicy: "none",
+        ...(input.modelProvider.privacyMasking
+          ? { privacyMasking: input.modelProvider.privacyMasking } : {}),
+        onHarnessUsage: async (payload) => {
+          if (!live || !accepted) throw new Error("Harness is not running");
+          await queue.enqueueOperation(() => eventSink.publishBatch(conversationId, [{
+            ...base, eventType: "linksense/harness/usage", visibility: "internal_sanitized", payload,
+          }]));
+        },
+      });
+      release = lease.release;
+      lease.setTurnCorrelation({ turnId: projectionTurnId, codexTurnId: null, modelTransitionNonce: null });
+      child = (this.options.spawnChild ?? spawnHarnessChild)(harness, runtimeHome, childSignal, processIdentity);
+      childTimer = setTimeout(() => runtime.abort(), childStartupTimeoutMs);
+      await child.send({
+        type: "open", harness, sessionId: conversationId, runtimeHome,
+        workspace: harness === "dsh" ? join(dshBootstrapDirectory, "workspace") : runtimeHome,
+        ...(harness === "dsh" ? { bootstrapDir: dshBootstrapDirectory } : {}),
+        gatewayBaseUrl: modelGateway.baseUrl, gatewayToken: lease.token, model: input.model,
+        ...(input.modelProvider.modelContextWindow === undefined
+          ? {} : { contextWindow: input.modelProvider.modelContextWindow }),
+        reasoningEffort: input.reasoningEffort,
+        ...(resumeFrom ? { resumeFrom } : {}),
+      });
+
+      let checkpoint: Checkpoint | undefined;
+      for await (const raw of readHarnessFrames(child.output)) {
+        childSignal.throwIfAborted();
+        const frame = harnessChildOutputSchema.parse(raw);
+        if (frame.type === "failed" || checkpoint) throw new Error("Harness execution failed");
+        if (!accepted) {
+          if (frame.type !== "ready") throw new Error("Harness child did not initialize");
+          clearTimeout(childTimer);
+          await this.withLock(conversationId, async () => {
+            signal.throwIfAborted();
+            await this.operations.assertNotInterrupted(conversationId, projectionTurnId);
+            signal.throwIfAborted();
+            await this.operations.update(starting, {
+              status: "succeeded", result: { harness, codexThreadId: null, codexTurnId: null },
+            });
+            accepted = true;
+          });
+          notified = this.notifySettled(input);
+          signal.throwIfAborted();
+          childTimer = setTimeout(() => runtime.abort(), childTurnTimeoutMs);
+          await child.send({ type: "prompt", text: input.text });
+        } else if (frame.type === "text") {
+          text += frame.delta;
+          if (text.length > maxHarnessTextCharacters) throw new Error("Harness text is too large");
+          // Only consecutive text deltas can coalesce; usage closes the batch tail.
+          void queue.enqueue({
+            ...base, eventType: "conversation.message.delta", visibility: "user_visible",
+            payload: { schema_version: 1, item_id: projectionTurnId, delta: frame.delta },
+          }, projectionTurnId, Buffer.byteLength(JSON.stringify(frame.delta))).catch(() => {
+            deliveryFailure = true;
+            runtime.abort();
+          });
+        } else if (frame.type === "complete" && frame.resumeFrom.harnessId === harness) {
+          checkpoint = { projectionTurnId, resumeFrom: frame.resumeFrom };
+          clearTimeout(childTimer);
+          childTimer = setTimeout(() => runtime.abort(), childCancellationGraceMs);
+        } else {
+          throw new Error("Unexpected harness child frame");
+        }
+      }
+
+      if ((await child.closed) !== 0 || !checkpoint) throw new Error("Harness child exited without a checkpoint");
+      childSignal.throwIfAborted();
+      await queue.enqueueOperation(async () => {
+        childSignal.throwIfAborted();
+        run.finishing = true;
+        const { staged } = this.checkpointPaths(input);
+        // The next turn only promotes this checkpoint after finding a completed terminal.
+        await writeSharedRegularFileAtomically(staged, JSON.stringify(checkpoint), 0o600, undefined, maxHarnessStateBytes);
+      });
+      outcome = "completed";
+    } catch (error) {
+      outcome = signal.aborted ? "interrupted" : "failed";
+      if (outcome === "failed") this.logFailure(input, error);
+      if (!accepted) {
+        await this.withLock(conversationId, async () => {
+          await this.operations.update(starting, {
+            status: "failed",
+            errorCode: signal.aborted ? "RUNNER_TURN_START_SEALED" : "RUNNER_TURN_START_FAILED",
+          });
+        });
+        notified ??= this.notifySettled(input);
+      }
+    } finally {
+      clearTimeout(childTimer);
+      run.finishing = true;
+      runtime.abort();
+      release?.();
+      try {
+        await child?.closed;
+        if (runtimeHome) {
+          try {
+            if (processIdentity) await makeDirectoryTreeRemovable(runtimeHome, processIdentity);
+            await rm(runtimeHome, { recursive: true, force: true });
+          } catch (error) {
+            outcome = "failed";
+            this.logFailure(input, error);
+          }
+        }
+        if (accepted) {
+          live = false;
+          await queue.enqueueOperation(() => this.withLock(conversationId, async () => {
+            const events: RunnerHarnessTurnEvent[] = [];
+            if (text) events.push({
+              ...base, eventType: "conversation.message.completed", visibility: "user_visible",
+              payload: { schema_version: 1, item_id: projectionTurnId, text },
+            });
+            const status = deliveryFailure ? "failed" : outcome;
+            events.push({
+              ...base, eventType: "conversation.status.changed", visibility: "user_visible",
+              payload: {
+                schema_version: 1, turn_status: status,
+                ...(status === "failed" ? { error_code: AI_HARNESS_TURN_FAILED } : {}),
+              },
+            });
+            await eventSink.publishBatch(conversationId, events);
+            // Outbox delivery may synchronously trigger a queued next turn.
+            // Release the slot before allowing that request through this lock.
+            this.active.delete(conversationId);
+          }));
+        }
+      } finally {
+        if (!accepted && this.active.get(conversationId) === run) this.active.delete(conversationId);
+        await notified;
+      }
+    }
+  }
+
+  private checkpointPaths(input: SealStartOperationInput): { staged: string; current: string } {
+    const { taskControl } = this.options.workspaceManager.pathsFor(input.conversationId);
+    const current = join(taskControl, `harness-${this.options.harness}-${z.uuid().parse(input.expectedRuntimeGeneration)}.json`);
+    return { current, staged: `${current}.pending` };
+  }
+
+  private async readCompletedCheckpoint(input: SealStartOperationInput): Promise<Checkpoint["resumeFrom"] | undefined> {
+    const { staged, current } = this.checkpointPaths(input);
+    const next = checkpointSchema.nullable().parse(await readHarnessCheckpoint(staged));
+    const { harness } = this.options;
+    if (next && await this.options.eventSink.readHarnessDeliveryState(input.conversationId, {
+      ownerId: input.ownerId, expectedRuntimeGeneration: input.expectedRuntimeGeneration,
+      projectionTurnId: next.projectionTurnId, harness,
+    }) === "completed") {
+      if (next.resumeFrom.harnessId !== harness) throw new Error("Harness checkpoint identity mismatch");
+      await writeSharedRegularFileAtomically(current, JSON.stringify(next), 0o600, undefined, maxHarnessStateBytes);
+      await rm(staged, { force: true });
+      return next.resumeFrom;
+    }
+    const previous = checkpointSchema.nullable().parse(await readHarnessCheckpoint(current));
+    if (previous && previous.resumeFrom.harnessId !== harness) throw new Error("Harness checkpoint identity mismatch");
+    return previous?.resumeFrom;
+  }
+
+  private async sealIfMissing(input: SealStartOperationInput): Promise<StartOperationState> {
+    const { conversationId, projectionTurnId, ownerId, expectedRuntimeGeneration } = input;
+    const previous = await this.operations.read(conversationId, projectionTurnId);
+    if (previous) return this.existingStart(input, previous);
+    const sealed = await this.operations.createSealed(
+      conversationId, projectionTurnId, ownerId, expectedRuntimeGeneration, this.options.harness,
+    );
+    if (sealed) return sealed;
+    const raced = await this.operations.read(conversationId, projectionTurnId);
+    if (!raced) throw new Error("Harness start state is unavailable");
+    return this.existingStart(input, raced);
+  }
+
+  private async existingStart(
+    input: SealStartOperationInput,
+    state: StartOperationState,
+    fingerprint?: string,
+  ): Promise<StartOperationState> {
+    this.assertOperationIdentity(input, state);
+    if (fingerprint && state.requestFingerprint && state.requestFingerprint !== fingerprint) {
+      throw new StartOperationIdempotencyConflictError();
+    }
+    if (state.status !== "starting" || this.active.get(input.conversationId)?.turnId === input.projectionTurnId) {
+      return state;
+    }
+    // A prior Worker never sent a prompt without first making the start receipt durable.
+    return this.operations.update(state, {
+      status: "failed",
+      errorCode: await this.operations.isInterruptRequested(input.conversationId, input.projectionTurnId)
+        ? "RUNNER_TURN_START_SEALED" : "RUNNER_TURN_START_FAILED",
+    });
+  }
+
+  private assertOperationIdentity(input: SealStartOperationInput, state: StartOperationState): void {
+    if (state.harness !== this.options.harness || state.ownerId !== input.ownerId ||
+        (state.result && (!("harness" in state.result) || state.result.harness !== state.harness))) {
+      throw new StartOperationIdempotencyConflictError();
+    }
+    if (state.runtimeGeneration !== input.expectedRuntimeGeneration) {
+      throw new StartOperationRuntimeGenerationMismatchError();
+    }
+  }
+
+  private assertOwner(input: Pick<SealStartOperationInput, "conversationId" | "ownerId">): void {
+    this.options.workspaceManager.bindOwner(input.conversationId, input.ownerId);
+  }
+
+  private async assertRuntime(input: Omit<SealStartOperationInput, "projectionTurnId">): Promise<void> {
+    this.assertOwner(input);
+    if (await this.options.workspaceManager.readRuntimeGeneration(input.conversationId) !== input.expectedRuntimeGeneration) {
+      throw new StartOperationRuntimeGenerationMismatchError();
+    }
+  }
+
+  private async notifySettled(input: SealStartOperationInput): Promise<void> {
+    try {
+      await this.options.eventSink.reportStartSettled({
+        conversationId: input.conversationId,
+        projectionTurnId: input.projectionTurnId,
+        runtimeGeneration: input.expectedRuntimeGeneration,
+      });
+    } catch {
+      this.options.logger.warn({ conversationId: input.conversationId, turnId: input.projectionTurnId },
+        "harness start projection notification deferred to recovery");
+    }
+  }
+
+  private logFailure(input: SealStartOperationInput, error: unknown): void {
+    this.options.logger.error({
+      conversationId: input.conversationId, turnId: input.projectionTurnId,
+      harness: this.options.harness, errorClass: error instanceof Error ? error.name : "unknown",
+    }, "harness worker operation failed");
+  }
+
+  private async withLock<T>(conversationId: string, action: () => Promise<T>): Promise<T> {
+    const previous = this.locks.get(conversationId) ?? Promise.resolve();
+    let resolve: () => void = () => undefined;
+    const promise = new Promise<void>((release) => { resolve = release; });
+    this.locks.set(conversationId, promise);
+    await previous;
+    try {
+      return await action();
+    } finally {
+      resolve();
+      if (this.locks.get(conversationId) === promise) this.locks.delete(conversationId);
+    }
+  }
+}
+
+function spawnHarnessChild(
+  harness: AlternativeAiHarness,
+  runtimeHome: string,
+  signal: AbortSignal,
+  identity: ProcessIdentity | undefined,
+): {
+  send: (frame: HarnessChildInput) => Promise<void>;
+  output: Readable;
+  closed: Promise<number | null>;
+} {
+  signal.throwIfAborted();
+  const development = import.meta.url.endsWith(".ts");
+  const script = fileURLToPath(new URL(development ? "./child.ts" : "./child.js", import.meta.url));
+  const invocation = isolatedChildInvocation(process.execPath, [
+    ...(development ? ["--import", import.meta.resolve("tsx"), "--conditions=development"] : []),
+    script,
+  ], identity);
+  const group = harness === "dsh"; // DSH starts an ACP bridge as a descendant.
+  const child = spawn(invocation.command, invocation.args, {
+    cwd: runtimeHome,
+    env: { HOME: runtimeHome, PATH: `${dirname(process.execPath)}:/usr/bin:/bin` },
+    detached: group,
+    stdio: ["pipe", "ignore", "ignore", "pipe"],
+  });
+  const output = child.stdio[3];
+  const input = child.stdin;
+  if (!(output instanceof Readable) || !input) {
+    child.kill("SIGKILL");
+    throw new Error("Harness child output pipe is unavailable");
+  }
+  child.on("error", () => undefined);
+  input.on("error", () => undefined);
+  output.on("error", () => undefined);
+  let forceClose: ReturnType<typeof setTimeout> | undefined;
+  let closed = false;
+  let cleanupFailed = false;
+  const killOwnedGroup = () => {
+    try {
+      if (group && child.pid !== undefined) process.kill(-child.pid, "SIGKILL");
+      else child.kill("SIGKILL");
+    } catch (error) {
+      if (!(error instanceof Error && "code" in error && error.code === "ESRCH")) cleanupFailed = true;
+    }
+  };
+  const cancel = () => {
+    if (closed) return;
+    input.end(); // EOF cooperatively aborts an opening or running child.
+    forceClose = setTimeout(killOwnedGroup, childCancellationGraceMs);
+  };
+  const done = new Promise<number | null>((resolve) => {
+    child.once("close", (code) => {
+      closed = true;
+      clearTimeout(forceClose);
+      signal.removeEventListener("abort", cancel);
+      if (group && child.pid !== undefined) killOwnedGroup();
+      resolve(cleanupFailed ? null : code);
+    });
+  });
+  signal.addEventListener("abort", cancel, { once: true });
+  if (signal.aborted) cancel();
+  return { send: (frame) => writeHarnessFrame(input, frame), output, closed: done };
+}

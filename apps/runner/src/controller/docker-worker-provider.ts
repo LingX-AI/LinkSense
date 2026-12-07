@@ -667,6 +667,7 @@ export function buildWorkerContainerSpec(
       LINKSENSE_MANAGED_BROWSER_ENABLED: String(
         config.LINKSENSE_MANAGED_BROWSER_ENABLED,
       ),
+      LINKSENSE_AI_HARNESS: config.LINKSENSE_AI_HARNESS,
       CODEX_BIN: config.CODEX_BIN,
       ...allowedWorkerEnvironment(sourceEnvironment),
     }).map(([key, value]) => `${key}=${value}`),

@@ -14,6 +14,8 @@ import type { Logger } from "pino"
 import { z } from "zod"
 
 import {
+  aiHarnessKindSchema,
+  DEFAULT_AI_HARNESS,
   codexModelReasoningCatalogSchema,
   runtimeWorkspaceHeader,
   runtimeEnvironmentPath,
@@ -81,6 +83,8 @@ const RETRYABLE_DIRECTORY_REMOVAL_CODES = new Set([
 const ownerIdSchema = z.uuid()
 const workerStateSchema = z
   .object({
+    // A pre-selection worker always runs Codex.
+    ai_harness: aiHarnessKindSchema.default(DEFAULT_AI_HARNESS),
     turn_start_contract_version: z.literal(TURN_START_CONTRACT_VERSION),
     status: z.enum(["available", "unavailable"]),
     checked_at: z.string(),
@@ -655,7 +659,11 @@ export class WorkerManager {
       dependenciesAvailable && this.runtimeProbeCheckedAt !== undefined
     const available =
       runtimeProbeAvailable &&
-      healthResults.every((result) => result.health?.status === "available")
+      healthResults.every(
+        (result) =>
+          result.health?.status === "available" &&
+          result.health.ai_harness === this.config.LINKSENSE_AI_HARNESS,
+      )
     const component = (name: "workspace" | "codex_home") => ({
       status: available ? "available" : "unavailable",
       reason_code: available
@@ -667,6 +675,7 @@ export class WorkerManager {
     })
     const body = {
       status: available ? "available" : "unavailable",
+      ai_harness: this.config.LINKSENSE_AI_HARNESS,
       turn_start_contract_version: TURN_START_CONTRACT_VERSION,
       checked_at: checkedAt,
       workspace: component("workspace"),
@@ -1147,9 +1156,18 @@ export class WorkerManager {
             undefined,
             Math.min(WORKER_HTTP_REQUEST_TIMEOUT_MS, remainingMs),
           )
-          if (response.statusCode === 200) return parseWorkerState(response)
+          if (response.statusCode === 200) {
+            const health = parseWorkerState(response)
+            if (health.ai_harness !== this.config.LINKSENSE_AI_HARNESS) {
+              throw new WorkerHarnessMismatchError()
+            }
+            return health
+          }
         } catch (error) {
-          if (error instanceof WorkerContractVersionMismatchError) throw error
+          if (
+            error instanceof WorkerContractVersionMismatchError ||
+            error instanceof WorkerHarnessMismatchError
+          ) throw error
           // Provider networking and app startup become available asynchronously.
         }
         remainingMs = Math.ceil(deadline - performance.now())
@@ -1272,6 +1290,13 @@ class WorkerReadinessTimeoutError extends Error {
   constructor() {
     super("worker readiness timed out")
     this.name = "WorkerReadinessTimeoutError"
+  }
+}
+
+class WorkerHarnessMismatchError extends Error {
+  constructor() {
+    super("worker AI harness mismatch")
+    this.name = "WorkerHarnessMismatchError"
   }
 }
 

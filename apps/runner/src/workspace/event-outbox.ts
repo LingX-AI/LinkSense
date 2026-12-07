@@ -8,7 +8,11 @@ import {
   RUNNER_EVENT_OUTBOX_BATCH_MAX_COUNT,
   legacyRunnerConversationEventSchema,
   runnerCodexEventSchema,
+  runnerHarnessTurnEventSchema,
+  runnerHarnessExecutionStateSchema,
   runnerLinkSenseEventSchema,
+  type RunnerHarnessExecutionState,
+  type RunnerHarnessStatusInput,
 } from "@linksense/shared";
 
 import {
@@ -16,6 +20,7 @@ import {
   type LinkSenseRunnerEvent,
 } from "../codex/event-mapper.js";
 import { WorkspaceManager } from "./workspace-manager.js";
+import { writeSharedRegularFileAtomically } from "./filesystem.js";
 
 const outboxFilePattern = /^(\d{16})-([0-9a-f-]{36})\.json$/iu;
 const persistedOutboxEntrySchema = z.discriminatedUnion("schema_version", [
@@ -34,6 +39,11 @@ const persistedOutboxEntrySchema = z.discriminatedUnion("schema_version", [
     delivery_id: z.uuid(),
     event: runnerLinkSenseEventSchema,
   }),
+  z.strictObject({
+    schema_version: z.literal(4),
+    delivery_id: z.uuid(),
+    event: runnerHarnessTurnEventSchema,
+  }),
 ]);
 
 type PersistedOutboxEntry = z.infer<typeof persistedOutboxEntrySchema>;
@@ -48,8 +58,8 @@ export type RunnerEventOutboxEntry = {
 
 /**
  * Stores only the sanitized Runner event contract. Legacy custom events remain
- * readable as v1 records, mapped app-server events use v2, and LinkSense-owned
- * method events use v3.
+ * readable as v1 records, mapped app-server events use v2, LinkSense-owned
+ * method events use v3, and non-Codex harness events use v4.
  * The conversation id is derived from the containing task control directory
  * and is not duplicated in the payload on disk.
  */
@@ -83,11 +93,14 @@ export class RunnerEventOutboxStore {
       throw new RangeError("runner event append batch is too large");
     }
     // Validate and snapshot the entire input before starting any filesystem I/O.
-    const records = events.flatMap((event): PersistedOutboxEntry[] => {
+    const records = events.map((event): PersistedOutboxEntry => {
+      if ("harness" in event) {
+        return { schema_version: 4, delivery_id: randomUUID(), event: runnerHarnessTurnEventSchema.parse(event) };
+      }
       const codexEvent = runnerCodexEventSchema.safeParse(event);
-      return [codexEvent.success
+      return codexEvent.success
         ? { schema_version: 2, delivery_id: randomUUID(), event: codexEvent.data }
-        : { schema_version: 3, delivery_id: randomUUID(), event: runnerLinkSenseEventSchema.parse(event) }];
+        : { schema_version: 3, delivery_id: randomUUID(), event: runnerLinkSenseEventSchema.parse(event) };
     });
     return this.withAppendLock(conversationId, async () => {
       const directory = this.directoryFor(conversationId);
@@ -226,11 +239,59 @@ export class RunnerEventOutboxStore {
     await this.withAppendLock(conversationId, async () => {
       // Every entry has already been acknowledged by the API. A crash during
       // cleanup can only replay the same delivery ids, never lose pending data.
+      for (const { event } of entries) {
+        if ("harness" in event && event.eventType === "conversation.status.changed") {
+          await writeSharedRegularFileAtomically(
+            this.harnessTerminalPath(conversationId, event.harness, event.runtimeGeneration, event.turnId),
+            JSON.stringify(event.payload.turn_status),
+            0o600,
+          );
+        }
+      }
       const removals = await Promise.allSettled(entries.map(entry => rm(entry.path, { force: true })));
       await syncDirectory(this.directoryFor(conversationId));
       const failure = removals.find(result => result.status === "rejected");
       if (failure?.status === "rejected") throw failure.reason;
     });
+  }
+
+  readHarnessDeliveryState(
+    conversationId: string,
+    input: RunnerHarnessStatusInput,
+  ): Promise<Exclude<RunnerHarnessExecutionState, "running"> | "pending" | null> {
+    return this.withAppendLock(conversationId, async () => {
+      const receipt = await readFile(this.harnessTerminalPath(
+        conversationId, input.harness, input.expectedRuntimeGeneration, input.projectionTurnId,
+      ), "utf8").catch((error: unknown) => {
+        if (isMissing(error)) return null;
+        throw error;
+      });
+      if (receipt !== null) {
+        return runnerHarnessExecutionStateSchema.exclude(["running"]).parse(JSON.parse(receipt));
+      }
+
+      let pending = false;
+      for (const { event } of await this.list(conversationId)) {
+        if (
+          !("harness" in event) ||
+          event.harness !== input.harness ||
+          event.turnId !== input.projectionTurnId ||
+          event.runtimeGeneration !== input.expectedRuntimeGeneration
+        ) continue;
+        if (event.eventType === "conversation.status.changed") return event.payload.turn_status;
+        pending = true;
+      }
+      return pending ? "pending" : null;
+    });
+  }
+
+  private harnessTerminalPath(
+    conversationId: string,
+    harness: RunnerHarnessStatusInput["harness"],
+    generation: string,
+    turnId: string,
+  ): string {
+    return join(this.directoryFor(conversationId), `.terminal-${harness}-${z.uuid().parse(generation)}-${z.uuid().parse(turnId)}.json`);
   }
 
   async removeForeignThreadEntries(
@@ -343,6 +404,7 @@ function isMissing(error: unknown): boolean {
 }
 
 function runnerEventThreadId(event: LinkSenseRunnerEvent): string | null {
+  if ("harness" in event) return null;
   if ("preparation" in event && event.preparation) return null;
   if ("method" in event) {
     const threadId = event.params.threadId;

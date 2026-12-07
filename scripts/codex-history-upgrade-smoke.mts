@@ -18,7 +18,6 @@ import {
   type JsonRpcNotification,
 } from "../apps/runner/src/codex/protocol.ts";
 
-const previousVersion = "0.154.0";
 const model = "gpt-6-astra";
 const outputText = "HISTORY_UPGRADE_FIXTURE_OK";
 const previousInputs = ["HISTORY_BEFORE_UPGRADE_FIRST", "HISTORY_BEFORE_UPGRADE_SECOND"];
@@ -155,8 +154,10 @@ function assertPreviousHistory(turns: NativeTurn[], clientIds: string[]): void {
 async function main(): Promise<void> {
   const commands = z.object({
     CODEX_PREVIOUS_BIN: z.string().trim().min(1),
+    CODEX_PREVIOUS_VERSION: z.string().regex(/^\d+\.\d+\.\d+$/u).default("0.154.0"),
     CODEX_BIN: z.string().trim().min(1),
   }).parse(process.env);
+  const previousVersion = commands.CODEX_PREVIOUS_VERSION;
   await checkVersion(commands.CODEX_PREVIOUS_BIN, previousVersion);
   await checkVersion(commands.CODEX_BIN, CODEX_SCHEMA_VERSION);
   const root = await realpath(await mkdtemp(path.join(tmpdir(), "linksense-history-upgrade-")));

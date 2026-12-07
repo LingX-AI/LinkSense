@@ -4,7 +4,7 @@ import { timingSafeEqual } from "node:crypto"
 import Fastify, { type FastifyReply, type FastifyRequest } from "fastify"
 import { createLoggerOptions, RunnerLogController } from "../lib/logger.js"
 import { z } from "zod"
-import { runnerRequestIdHeader, runtimeWorkspaceHeader, runtimeServiceSessionHeader, runtimeCleanupEnvironmentHeader, userWorkspacePathSchema } from "@linksense/shared"
+import { RUNNER_HARNESS_MISMATCH, runnerRequestIdHeader, runtimeWorkspaceHeader, runtimeServiceSessionHeader, runtimeCleanupEnvironmentHeader, userWorkspacePathSchema } from "@linksense/shared"
 
 import type { RunnerConfig } from "../config.js"
 import { deriveKnowledgeSearchTimeouts } from "../knowledge-search-timeout.js"
@@ -130,6 +130,7 @@ export function buildControllerServer(
   // Public applications use their application ID as a dedicated worker scope.
   // Visitor IDs never become container identities or generic execution users.
   app.route({ method: ["GET", "POST"], url: "/public-knowledge/*", handler: async (request, reply) => {
+    if (config.LINKSENSE_AI_HARNESS !== "codex") return reply.code(409).send({ error_code: "AI_HARNESS_UNSUPPORTED" });
     const applicationId = parseOwnerHeader(request.headers["x-linksense-owner-id"]);
     if (!applicationId) return reply.code(403).send({ error_code: "RUNNER_OWNER_REQUIRED" });
     try {
@@ -383,6 +384,9 @@ export function buildControllerServer(
       const start = parsedStart.data
       if (start.ownerId !== ownerId) {
         return reply.code(403).send({ error_code: "RUNNER_OWNER_MISMATCH" })
+      }
+      if ((start.harness ?? "codex") !== config.LINKSENSE_AI_HARNESS) {
+        return reply.code(409).send({ error_code: RUNNER_HARNESS_MISMATCH })
       }
       body = start
     } else if (isReconcileRequest) {

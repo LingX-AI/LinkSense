@@ -33,6 +33,7 @@ describe("parseRunnerConfig", () => {
     })
 
     expect(config.LINKSENSE_AGENTS_TEMPLATE_VERSION).toBe("7")
+    expect(config.LINKSENSE_AI_HARNESS).toBe("codex")
     expect(config).not.toHaveProperty("LINKSENSE_CODEX_MODEL")
     expect(config.LINKSENSE_PNPM_VERSION).toBe("12.25.1")
     expect(config.LINKSENSE_PYTHON_PACKAGE_INDEX_URL).toBe(
@@ -69,6 +70,39 @@ describe("parseRunnerConfig", () => {
         LINKSENSE_CODEX_MODEL: "legacy-model",
       }),
     ).not.toHaveProperty("LINKSENSE_CODEX_MODEL")
+  })
+
+  it("accepts only the supported installation harnesses", () => {
+    for (const harness of ["codex", "pi", "dsh"] as const) {
+      expect(
+        parseRunnerConfig({
+          ...baseEnvironment,
+          LINKSENSE_AI_HARNESS: harness,
+          ...(harness === "dsh" ? { LINKSENSE_RUNNER_MODE: "controller" } : {}),
+        }).LINKSENSE_AI_HARNESS,
+      ).toBe(harness)
+    }
+    for (const harness of ["", "Codex", "claude"]) {
+      expect(() =>
+        parseRunnerConfig({
+          ...baseEnvironment,
+          LINKSENSE_AI_HARNESS: harness,
+        }),
+      ).toThrow()
+    }
+  })
+
+  it("requires Docker workers for DSH", () => {
+    expect(() => parseRunnerConfig({
+      ...baseEnvironment,
+      LINKSENSE_AI_HARNESS: "dsh",
+    })).toThrow("dsh_requires_docker_worker")
+    expect(() => parseRunnerConfig({
+      ...baseEnvironment,
+      LINKSENSE_AI_HARNESS: "dsh",
+      LINKSENSE_RUNNER_MODE: "controller",
+      LINKSENSE_WORKER_PROVIDER: "local-process",
+    })).toThrow("dsh_requires_docker_worker")
   })
 
   it("can explicitly disable the managed browser runtime", () => {

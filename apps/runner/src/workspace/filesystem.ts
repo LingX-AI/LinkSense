@@ -59,8 +59,9 @@ export async function writeSharedRegularFileAtomically(
   contents: string,
   mode: number,
   identity?: Pick<ProcessIdentity, "uid" | "gid">,
+  maxBytes = maximumIdentityOwnedFileBytes,
 ): Promise<void> {
-  if (Buffer.byteLength(contents) > maximumIdentityOwnedFileBytes) {
+  if (Buffer.byteLength(contents) > maxBytes) {
     throw new IdentityOwnedFileBoundaryError("managed file is too large")
   }
   try {

@@ -1,0 +1,244 @@
+import { randomUUID } from "node:crypto";
+import { mkdtemp, rm } from "node:fs/promises";
+import { createServer, type ServerResponse } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import {
+  runnerEventBatchSchema,
+  runnerStartSettledSchema,
+  type RunnerHarnessTurnEvent,
+} from "@linksense/shared";
+import pino from "pino";
+import { expect, it, vi } from "vitest";
+import { z } from "zod";
+
+import { parseRunnerConfig } from "../src/config.js";
+import { HttpRunnerEventSink } from "../src/event-sink.js";
+import { HarnessRuntime } from "../src/harness/runtime.js";
+import { ModelGateway } from "../src/model-gateway/model-gateway.js";
+import { AppServerProcessPool } from "../src/process-pool.js";
+import { buildRunnerServer } from "../src/server.js";
+import { CapabilityRuntimeManager } from "../src/workspace/capability-runtime.js";
+import { WorkspaceManager } from "../src/workspace/workspace-manager.js";
+
+const model = "fixture-model";
+const providerKey = "fixture-provider-key";
+const privateWord = "cobaltfixture";
+const maskedWordPattern = /\{\{TERM_[0-9a-f]{16,32}\}\}/u;
+const inferenceSchema = z.object({
+  model: z.literal(model),
+  reasoning: z.object({ effort: z.literal("max") }),
+  tools: z.array(z.never()),
+  tool_choice: z.literal("none"),
+  stream: z.literal(true),
+  input: z.array(z.object({
+    role: z.string(),
+    content: z.union([z.string(), z.array(z.object({ text: z.string() }))]),
+  })),
+});
+
+it("masks and meters a real Pi turn, restores its reply, resumes cold, and cancels upstream inference", { timeout: 25_000 }, async () => {
+  const root = await mkdtemp(join(tmpdir(), "linksense-pi-worker-test-"));
+  const logger = pino({ enabled: false });
+  const config = parseRunnerConfig({
+    LINKSENSE_USER_DATA_ROOT: root,
+    LINKSENSE_AI_HARNESS: "pi",
+    LINKSENSE_RUNNER_SHARED_SECRET: "synthetic-runner-worker-secret-not-a-credential",
+    LINKSENSE_API_INTERNAL_URL: "http://127.0.0.1:4000",
+  });
+  const requests: z.infer<typeof inferenceSchema>[] = [];
+  const events: RunnerHarnessTurnEvent[] = [];
+  let interruptedUpstream = false;
+  const errors: unknown[] = [];
+  const upstream = createServer((request, response) => {
+    void (async () => {
+      expect(request.method).toBe("POST");
+      expect(request.url).toBe("/v1/responses");
+      expect(request.headers.authorization).toBe(`Bearer ${providerKey}`);
+      let body = "";
+      for await (const chunk of request) body += String(chunk);
+      requests.push(inferenceSchema.parse(JSON.parse(body)));
+      expect(body.includes(privateWord)).toBe(false);
+      const masked = body.match(maskedWordPattern)?.[0];
+      expect(masked).toBeDefined();
+      const holdOpen = requests.length === 2;
+      if (holdOpen) response.once("close", () => { interruptedUpstream = true; });
+      responsesStream(response, requests.length, holdOpen ? "partial" : `Pi reply ${masked}`, holdOpen);
+    })().catch((error: unknown) => {
+      errors.push(error);
+      response.writeHead(400).end();
+    });
+  });
+  const manager = new WorkspaceManager(root);
+  const sink = new HttpRunnerEventSink(config.LINKSENSE_API_INTERNAL_URL, config.LINKSENSE_RUNNER_SHARED_SECRET, manager, {
+    fetch: async (url, options) => {
+      const endpoint = new URL(String(url)).pathname;
+      if (endpoint === "/internal/runner/start-settled") {
+        runnerStartSettledSchema.parse(JSON.parse(String(options?.body)));
+        return Response.json({ data: { settled: true } });
+      }
+      expect(endpoint).toBe("/internal/runner/events");
+      const batch = runnerEventBatchSchema.parse(JSON.parse(String(options?.body)));
+      for (const { event } of batch.events) {
+        if ("harness" in event) events.push(event);
+        else throw new Error("Pi emitted a Codex event");
+      }
+      return Response.json({ data: { accepted_delivery_ids: batch.events.map(({ deliveryId }) => deliveryId) } });
+    },
+  });
+  const gateway = new ModelGateway({ logger });
+  const forbiddenCodexStart = vi.fn((): never => { throw new Error("Alternative task used Codex"); });
+  const pool = new AppServerProcessPool({
+    command: "unavailable-in-pi-worker-test",
+    processLimit: 1, idleTtlMs: 1_000, templateVersion: "fixture",
+    globalFeatureOverrides: [], workspaceManager: manager, modelGateway: gateway,
+    capabilityRuntimeManager: new CapabilityRuntimeManager(),
+    eventSink: sink, logger, mcpCommand: process.execPath, mcpArgs: [],
+    mcpEndpointBase: "http://127.0.0.1:4010/mcp-file-service",
+    childProcessFactory: forbiddenCodexStart,
+  });
+  const runtime = new HarnessRuntime({
+    harness: "pi", processLimit: 1, workspaceManager: manager, modelGateway: gateway, eventSink: sink, logger,
+  });
+  const worker = buildRunnerServer(config, pool, manager, undefined, undefined, undefined, sink, runtime);
+  try {
+    await new Promise<void>((resolve, reject) => {
+      upstream.once("error", reject);
+      upstream.listen(0, "127.0.0.1", resolve);
+    });
+    await gateway.start();
+    const address = upstream.address();
+    if (!address || typeof address === "string") throw new Error("Fixture server has no port");
+    const ownerId = randomUUID();
+    const conversationId = randomUUID();
+    const url = `/conversations/${conversationId}`;
+    const headers = { authorization: `Bearer ${config.LINKSENSE_RUNNER_SHARED_SECRET}`, "x-linksense-owner-id": ownerId };
+    const prepare = await worker.inject({ method: "PUT", url: `${url}/runtime`, headers });
+    expect(prepare.statusCode).toBe(200);
+    const { runtimeGeneration: expectedRuntimeGeneration } = z.object({ runtimeGeneration: z.uuid() }).parse(prepare.json());
+    const first = {
+      harness: "pi",
+      ownerId,
+      projectionTurnId: randomUUID(),
+      expectedRuntimeGeneration,
+      appServerProcessLimit: 1,
+      capabilityGeneration: "a".repeat(64),
+      capabilities: [],
+      context: { userInput: `First turn ${privateWord}`, attachments: [], priorityPlugins: [], prioritySkills: [] },
+      model,
+      reasoningEffort: "max",
+      modelProvider: {
+        revision: 1, baseUrl: `http://127.0.0.1:${address.port}/v1`,
+        protocolMode: "native_responses", apiKey: providerKey,
+        privacyMasking: {
+          revision: 1, secrets: false, personal: false, kinds: {}, words: [privateWord],
+          words_any_case: true, words_whole: true, actions: {}, allow: [],
+          placeholder_key: "d".repeat(64),
+        },
+      },
+    };
+    const start = { method: "POST" as const, url: `${url}/turns/start`, headers };
+    for (const harness of ["dsh", undefined]) {
+      const mismatch = await worker.inject({ ...start, payload: { ...first, harness } });
+      expect(mismatch.statusCode).toBe(409);
+      expect(mismatch.json()).toEqual({ error_code: "RUNNER_HARNESS_MISMATCH" });
+    }
+    expect((await worker.inject({ ...start, payload: { ...first, goal: { objective: "not supported" } } })).statusCode).toBe(400);
+    for (const nativeRoute of ["turns/steer", "goal/get", "fork", "reconcile", "runtime/prewarm"]) {
+      const refused = await worker.inject({ method: "POST", url: `${url}/${nativeRoute}`, headers, payload: {} });
+      expect(refused.json()).toEqual({ error_code: "AI_HARNESS_UNSUPPORTED" });
+    }
+    expect((await worker.inject({ method: "POST", url: "/public-knowledge/turn", headers, payload: {} })).json())
+      .toEqual({ error_code: "AI_HARNESS_UNSUPPORTED" });
+    expect(requests).toHaveLength(0);
+
+    expect((await worker.inject({ ...start, payload: first })).statusCode).toBe(202);
+    await vi.waitFor(() => {
+      expect(errors).toEqual([]);
+      expect(events.some((event) => event.turnId === first.projectionTurnId &&
+        event.eventType === "conversation.status.changed" && event.payload.turn_status === "completed")).toBe(true);
+    }, { timeout: 10_000 });
+    const readStart = await worker.inject({ method: "GET", url: `${start.url}/${first.projectionTurnId}`, headers });
+    expect(readStart.json()).toMatchObject({
+      status: "succeeded", result: { harness: "pi", codexThreadId: null, codexTurnId: null },
+    });
+    expect(events).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        eventType: "linksense/harness/usage", turnId: first.projectionTurnId, visibility: "internal_sanitized",
+        payload: expect.objectContaining({ measurement_method: "provider", token_usage: expect.objectContaining({ total_tokens: 16 }) }),
+      }),
+      expect.objectContaining({ eventType: "conversation.message.completed", payload: expect.objectContaining({ text: `Pi reply ${privateWord}` }) }),
+    ]));
+    expect(events.filter(({ eventType }) => eventType === "linksense/harness/usage")).toHaveLength(1);
+    const second = { ...first, projectionTurnId: randomUUID(), context: { ...first.context, userInput: "Second turn" } };
+    expect((await worker.inject({ ...start, payload: second })).statusCode).toBe(202);
+    await vi.waitFor(() => {
+      expect(errors).toEqual([]);
+      expect(events.some((event) => event.turnId === second.projectionTurnId &&
+        event.eventType === "conversation.message.delta" && event.payload.delta === "partial")).toBe(true);
+    }, { timeout: 10_000 });
+    expect(requests).toHaveLength(2);
+    expect(requests[1]?.input.filter(({ role }) => role === "user" || role === "assistant").map(({ role, content }) => [
+      role, typeof content === "string" ? content : content.map(({ text }) => text).join(""),
+    ]))
+      .toEqual([
+        ["user", expect.stringMatching(/^First turn \{\{TERM_[0-9a-f]{16,32}\}\}$/u)],
+        ["assistant", expect.stringMatching(/^Pi reply \{\{TERM_[0-9a-f]{16,32}\}\}$/u)],
+        ["user", "Second turn"],
+      ]);
+    const close = await worker.inject({ method: "DELETE", url: `${url}/runtime`, headers });
+    expect(close.json()).toMatchObject({ error_code: "CLEANUP_RUNTIME_ACTIVE", cleanup_stage: "stop_runtime" });
+    const interrupt = await worker.inject({
+      method: "POST", url: `${start.url}/${second.projectionTurnId}/interrupt`,
+      headers, payload: { ownerId, expectedRuntimeGeneration },
+    });
+    expect(interrupt.json()).toEqual({ code: "TURN_INTERRUPT_REQUESTED" });
+    await vi.waitFor(() => {
+      expect(interruptedUpstream).toBe(true);
+      expect(events.some((event) => event.turnId === second.projectionTurnId &&
+        event.eventType === "conversation.status.changed" && event.payload.turn_status === "interrupted")).toBe(true);
+    }, { timeout: 10_000 });
+    const status = await worker.inject({
+      method: "POST", url: `${url}/harness/status`, headers,
+      payload: { ownerId, expectedRuntimeGeneration, projectionTurnId: second.projectionTurnId, harness: "pi" },
+    });
+    expect(status.json()).toEqual({ status: "interrupted" });
+    expect(forbiddenCodexStart).not.toHaveBeenCalled();
+  } finally {
+    await Promise.all([runtime.closeAll(), pool.closeAll(), worker.close()]);
+    await Promise.all([gateway.close(), sink.close()]);
+    upstream.closeAllConnections();
+    await new Promise<void>((resolve) => upstream.close(() => resolve()));
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+function responsesStream(response: ServerResponse, sequenceId: number, text: string, holdOpen: boolean): void {
+  response.writeHead(200, { "content-type": "text/event-stream" });
+  let sequence = 0;
+  const send = (type: string, fields: object) =>
+    response.write(`event: ${type}\ndata: ${JSON.stringify({ ...fields, type, sequence_number: sequence++ })}\n\n`);
+  const item = { id: `msg_fixture_${sequenceId}`, type: "message", role: "assistant", status: "in_progress", content: [] };
+  const base = { id: `resp_fixture_${sequenceId}`, object: "response", model, created_at: 1, status: "in_progress", output: [] };
+  const location = { item_id: item.id, output_index: 0, content_index: 0 };
+  const content = { type: "output_text", text: "", annotations: [] };
+  send("response.created", { response: base });
+  send("response.output_item.added", { output_index: 0, item });
+  send("response.content_part.added", { ...location, part: content });
+  send("response.output_text.delta", { ...location, delta: "" });
+  send("response.output_text.delta", { ...location, delta: text });
+  if (holdOpen) return;
+  const part = { ...content, text };
+  const completed = { ...item, status: "completed", content: [part] };
+  send("response.output_text.done", { ...location, text });
+  send("response.content_part.done", { ...location, part });
+  send("response.output_item.done", { output_index: 0, item: completed });
+  send("response.completed", {
+    response: {
+      ...base, output: [completed], status: "completed",
+      usage: { input_tokens: 11, output_tokens: 5, total_tokens: 16 },
+    },
+  });
+  response.end();
+}

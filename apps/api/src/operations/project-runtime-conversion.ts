@@ -37,10 +37,10 @@ export async function convertProjectRuntime(input: {
   // never discard or replay a partly accepted input during conversion.
   if (runningTurns || startingTurns) throw new Error("MIGRATION_ACTIVE_TASKS");
   const rows = await prisma.conversation.findMany({ orderBy: { id: "asc" } });
-  const turns = await prisma.conversationTurn.findMany({ select: { conversationId: true, codexThreadId: true }, distinct: ["conversationId", "codexThreadId"] });
+  const turns = await prisma.conversationTurn.findMany({ where: { codexThreadId: { not: null } }, select: { conversationId: true, codexThreadId: true }, distinct: ["conversationId", "codexThreadId"] });
   const tasks: ConversionTask[] = rows.map(row => ({ id: row.id, ownerId: row.ownerId, projectId: row.projectId,
     applicationId: row.applicationId, workspaceRelPath: row.workspaceRelPath,
-    nativeThreadIds: [...new Set([...(row.codexThreadId ? [row.codexThreadId] : []), ...turns.filter(turn => turn.conversationId === row.id).map(turn => turn.codexThreadId)])],
+    nativeThreadIds: [...new Set([...(row.codexThreadId ? [row.codexThreadId] : []), ...turns.flatMap(turn => turn.conversationId === row.id && turn.codexThreadId ? [turn.codexThreadId] : [])])],
   }));
   const versions = await prisma.applicationVersion.findMany({ where: { assetsReady: false } });
   await mkdir(backup, { mode: 0o700 });

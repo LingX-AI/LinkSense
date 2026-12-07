@@ -191,12 +191,12 @@ describe("AppServerProcessPool", () => {
       durable.resolve();
       await waitForFast(() => expect(pool.runningCount).toBe(0));
       const events = eventSink.publish.mock.calls.map(([, event]) => event);
-      expect(events.map(event => event.method)).toEqual([
+      expect(events.map(event => "method" in event ? event.method : event.eventType)).toEqual([
         ...Array.from({ length: 5 }, () => "item/agentMessage/delta"),
         "item/tool/requestUserInput",
         "item/agentMessage/delta", "item/agentMessage/delta", "item/completed", "turn/completed",
       ]);
-      expect(events.filter(event => event.method === "item/agentMessage/delta").map(event => event.params.delta).join("")).toBe("甲乙🙂丙丁戊己");
+      expect(events.filter(event => "method" in event && event.method === "item/agentMessage/delta").map(event => event.params.delta).join("")).toBe("甲乙🙂丙丁戊己");
       expect(eventSink.publishBatch.mock.calls.map(([, events]) => events.length)).toEqual([3, 2, 2]);
       await waitForFast(() => expect(controlled.requests.some(request => request.id === 77 && "result" in request)).toBe(true));
     } finally {
@@ -1850,8 +1850,10 @@ trust_level = "trusted"
           ...(tool === "delete_site" ? { requiresDeleteApproval: true } : {}),
           ...(operation === "bind backend" ? { requiresBackendBinding: true } : {}),
         });
-        const event = eventSink.publish.mock.calls.find(([, entry]) => entry.method === "linksense/form/request")?.[1];
-        if (!event || event.method !== "linksense/form/request") throw new Error("expected site approval");
+        const event = eventSink.publish.mock.calls
+          .map(([, entry]) => entry)
+          .find((entry) => "method" in entry && entry.method === "linksense/form/request");
+        if (!event) throw new Error("expected site approval");
         expect(event.params.requestedSchema.properties.decision).toMatchObject({
           title: approval.decisionLabel,
           oneOf: [{ const: "approve", title: approval.approveLabel }, { const: "reject", title: "Cancel" }],
@@ -2802,10 +2804,10 @@ trust_level = "trusted"
     } finally {
       vi.useRealTimers();
     }
-    const formEvent = eventSink.publish.mock.calls.find(
-      ([, event]) => event.method === "linksense/form/request",
-    )?.[1];
-    if (!formEvent || formEvent.method !== "linksense/form/request") {
+    const formEvent = eventSink.publish.mock.calls
+      .map(([, event]) => event)
+      .find((event) => "method" in event && event.method === "linksense/form/request");
+    if (!formEvent) {
       throw new Error("expected a LinkSense form request event");
     }
 
@@ -2885,7 +2887,7 @@ trust_level = "trusted"
       ).rejects.toMatchObject({ code: "INTERACTIVE_FORM_FORBIDDEN" });
 
       eventSink.publish.mockImplementation(async (conversationId, event) => {
-        if (event.method !== "linksense/form/request") return;
+        if (!("method" in event) || event.method !== "linksense/form/request") return;
         const { requestId, threadId, turnId, itemId } = event.params;
         await pool.respondUserInputRequest({
           conversationId,

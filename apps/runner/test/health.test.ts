@@ -953,6 +953,7 @@ describe("runner health", () => {
     expect(unavailable.statusCode).toBe(503);
     expect(unavailable.json()).toMatchObject({
       status: "unavailable",
+      ai_harness: "codex",
       turn_start_contract_version: TURN_START_CONTRACT_VERSION,
       workspace: { status: "available" },
       codex_home: { status: "available" },

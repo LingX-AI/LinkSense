@@ -4,14 +4,20 @@ import { diskUsageSchema, runtimePlacementSchema, runtimeServiceSessionHeader, r
 import type { AppConfig } from "../config.js";
 import { AppError } from "../lib/errors.js";
 import {
+  aiHarnessKindSchema,
   runtimeWorkspaceHeader,
   runnerRequestIdHeader,
   workerColdStartTimeoutMs,
   codexModelReasoningCatalogSchema,
   personalizationSettingsSchema,
   resetMemoriesResultSchema,
+  runnerHarnessStatusInputSchema,
+  runnerHarnessStatusSchema,
+  runnerStartResultSchema,
   runnerTurnInterruptResultSchema,
+  RUNNER_HARNESS_MISMATCH,
   RUNNER_TURN_START_CONTRACT_VERSION,
+  type AiHarnessKind,
   type ModelProviderProtocolMode,
   type ModelTokenPricing,
   type MemoryExtractionRuntime,
@@ -30,7 +36,10 @@ import {
   type RunnerTurnInterruptResult,
   type RuntimeMcpServer,
   type RunnerCodexGoal,
+  type RunnerHarnessStatus,
+  type RunnerHarnessStatusInput,
   type RunnerKnowledgeBaseSelection,
+  type RunnerStartResult,
 } from "@linksense/shared";
 import { z } from "zod";
 import pRetry from "p-retry";
@@ -85,10 +94,13 @@ const runnerWorkerProviderSchema = z.discriminatedUnion("kind", [
 
 const runnerHealthSchema = z.strictObject({
   status: z.enum(["available", "unavailable"]),
+  ai_harness: aiHarnessKindSchema.optional(),
   checked_at: z.string(),
   workspace: runnerComponentSchema,
   codex_home: runnerComponentSchema,
   codex_app_server: runnerComponentSchema.extend({ cached: z.boolean() }),
+  model_catalog: codexModelReasoningCatalogSchema.optional(),
+  user_processes: z.number().int().nonnegative().optional(),
   running_turns: z.number().int().nonnegative(),
   app_server_processes: z.number().int().nonnegative(),
   concurrency_limit: z.number().int().positive(),
@@ -169,11 +181,7 @@ const runnerStartOperationSchema = z.discriminatedUnion("status", [
   runnerStartOperationBaseSchema.extend({ status: z.literal("starting") }),
   runnerStartOperationBaseSchema.extend({
     status: z.literal("succeeded"),
-    result: z.strictObject({
-      codexThreadId: z.string().min(1),
-      codexTurnId: z.string().min(1),
-      goal: runnerCodexGoalSchema.optional(),
-    }),
+    result: runnerStartResultSchema,
   }),
   runnerStartOperationBaseSchema.extend({
     status: z.literal("failed"),
@@ -237,6 +245,7 @@ export type RunnerModelProviderRuntime = {
 export type RunnerStartInput = {
   conversationId: string;
   projectionTurnId: string;
+  harness?: AiHarnessKind;
   appServerProcessLimit: number;
   operationKind?: "turn" | "compact";
   eventProjectionTurnId?: string;
@@ -474,7 +483,8 @@ export class RunnerClient {
       if (
         error instanceof RunnerHttpError &&
         (error.errorCode === "RUNNER_TURN_START_INVALID" ||
-          error.errorCode === "RUNNER_CONTRACT_MISMATCH")
+          error.errorCode === "RUNNER_CONTRACT_MISMATCH" ||
+          error.errorCode === RUNNER_HARNESS_MISMATCH)
       ) {
         throw new AppError("EXECUTION_SERVICE_INCOMPATIBLE");
       }
@@ -511,7 +521,7 @@ export class RunnerClient {
     throw new AppError("RUNNER_UNAVAILABLE");
   }
 
-  async startTurn(input: RunnerStartInput): Promise<Extract<RunnerStartOperation, { status: "succeeded" }>["result"]> {
+  async startTurn(input: RunnerStartInput): Promise<RunnerStartResult> {
     const waitDeadline = Date.now() + START_OPERATION_WAIT_LIMIT_MS;
     const { conversationId } = input;
     let operation = await this.acceptStartTurn(input);
@@ -806,6 +816,18 @@ export class RunnerClient {
     const parsed = runnerTurnInterruptResultSchema.safeParse(result);
     if (!parsed.success) throw new AppError("RUNNER_UNAVAILABLE");
     return parsed.data;
+  }
+
+  async readHarnessTurnState(
+    input: RunnerHarnessStatusInput & { conversationId: string },
+  ): Promise<RunnerHarnessStatus> {
+    const { conversationId, ...body } = input;
+    return runnerHarnessStatusSchema.parse(await this.request(
+      `/conversations/${z.uuid().parse(conversationId)}/harness/status`,
+      "POST",
+      runnerHarnessStatusInputSchema.parse(body),
+      { ownerId: body.ownerId },
+    ));
   }
 
   async browserPanel(ownerId: string, conversationId: string, request: BrowserPanelRequest): Promise<BrowserPanelState> {
@@ -1144,6 +1166,9 @@ export class RunnerClient {
     await pRetry(async () => {
       const health = await this.health({ includeResourceUsage: false });
       if (health.status !== "available") throw new AppError("RUNNER_UNAVAILABLE");
+      if ((health.ai_harness ?? "codex") !== this.config.aiHarness) {
+        throw new AppError("EXECUTION_SERVICE_INCOMPATIBLE");
+      }
     }, {
       retries: 60,
       factor: 1,
