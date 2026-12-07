@@ -472,12 +472,12 @@ func startLocalCodex(ctx context.Context, executable localCodexExecutable, home,
 	if err != nil || canonicalHome == privateRoot || !localPathWithin(privateRoot, canonicalHome) {
 		return nil, errLocalCodexUnavailable
 	}
-	childInput, input, err := os.Pipe()
+	input, childInput, err := localCodexStdioPipe(true)
 	if err != nil {
 		return nil, errLocalCodexUnavailable
 	}
 	defer childInput.Close()
-	output, childOutput, err := os.Pipe()
+	output, childOutput, err := localCodexStdioPipe(false)
 	if err != nil {
 		_ = input.Close()
 		return nil, errLocalCodexUnavailable

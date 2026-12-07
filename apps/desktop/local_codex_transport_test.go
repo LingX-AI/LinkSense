@@ -2,7 +2,9 @@ package main
 
 import (
 	"context"
+	"errors"
 	"os"
+	"strings"
 	"testing"
 	"time"
 )
@@ -80,6 +82,78 @@ func awaitTransportClosed(t *testing.T, client *localCodexClient) {
 	case <-client.Done():
 	case <-time.After(time.Second):
 		t.Fatal("App Server transport did not close")
+	}
+}
+
+func TestLocalCodexTransportClosesOnBlockedWrite(t *testing.T) {
+	input, peerInput, err := localCodexStdioPipe(true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer input.Close()
+	defer peerInput.Close()
+	output, peerOutput, err := localCodexStdioPipe(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer output.Close()
+	defer peerOutput.Close()
+	stopped := make(chan struct{})
+	client := &localCodexClient{
+		input: input, output: output, stopProcess: func() { close(stopped) },
+		writeLock: make(chan struct{}, 1), done: make(chan struct{}),
+	}
+	go client.readMessages()
+	if err := client.write(t.Context(), map[string]string{"method": "initialized"}); err != nil {
+		t.Fatalf("small write into the peer pipe failed: %v", err)
+	}
+
+	result := make(chan error, 1)
+	deadline := time.Now().Add(250 * time.Millisecond)
+	ctx, cancel := context.WithDeadline(t.Context(), deadline)
+	defer cancel()
+	go func() {
+		result <- client.write(ctx, map[string]string{"params": strings.Repeat("x", localCodexMaxRequest/2)})
+	}()
+	select {
+	case err := <-result:
+		if !errors.Is(err, errLocalCodexUnavailable) || time.Now().Before(deadline) {
+			t.Fatalf("write to the unresponsive peer returned before the expected timeout: %v", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("write to the unresponsive peer exceeded the transport deadline")
+	}
+	awaitTransportClosed(t, client)
+	select {
+	case <-stopped:
+	default:
+		t.Fatal("the transport closed without stopping the process")
+	}
+}
+
+func TestLocalCodexTransportBoundsReadFromStalledPeer(t *testing.T) {
+	output, peerOutput, err := localCodexStdioPipe(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer output.Close()
+	defer peerOutput.Close()
+	if err := output.SetReadDeadline(time.Now().Add(50 * time.Millisecond)); err != nil {
+		t.Fatal(err)
+	}
+	result := make(chan error, 1)
+	go func() {
+		var buffer [1]byte
+		_, err := output.Read(buffer[:])
+		result <- err
+	}()
+	select {
+	case err := <-result:
+		if !errors.Is(err, os.ErrDeadlineExceeded) {
+			t.Fatalf("read from the stalled peer returned %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("read from the stalled peer exceeded the transport deadline")
 	}
 }
 

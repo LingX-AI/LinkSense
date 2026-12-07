@@ -1,12 +1,10 @@
 package main
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"testing"
 	"time"
 )
@@ -103,12 +101,12 @@ func TestLocalCodexUpdateAdmissionBlocksFutureRuntimeAndPreservesLegacy(t *testi
 func TestLocalCodexUpdateAdmissionFencesLateNativeStartReply(t *testing.T) {
 	for _, reject := range []bool{false, true} {
 		t.Run(fmt.Sprintf("native-reject-%t", reject), func(t *testing.T) {
-			peerInput, clientInput, err := os.Pipe()
+			clientInput, peerInput, err := localCodexStdioPipe(true)
 			if err != nil {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() { _ = peerInput.Close(); _ = clientInput.Close() })
-			clientOutput, peerOutput, err := os.Pipe()
+			clientOutput, peerOutput, err := localCodexStdioPipe(false)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -125,9 +123,6 @@ func TestLocalCodexUpdateAdmissionFencesLateNativeStartReply(t *testing.T) {
 			d := &Desktop{desktopWorkbench: true}
 			d.localCodex.run = &desktopLocalCodexRun{ctx: t.Context(), client: client}
 			acquire := newDesktopUpdates(d).acquire
-			if err := peerInput.SetReadDeadline(time.Now().Add(3 * time.Second)); err != nil {
-				t.Fatal(err)
-			}
 			const thread = "11111111-1111-7111-8111-111111111111"
 			const turn = "22222222-2222-7222-8222-222222222222"
 			caller, cancel := context.WithCancel(t.Context())
@@ -137,10 +132,22 @@ func TestLocalCodexUpdateAdmissionFencesLateNativeStartReply(t *testing.T) {
 				_, err := client.StartTurn(caller, thread, "fixture-model", "", "Synthetic prompt")
 				returned <- err
 			}()
-			scanner := bufio.NewScanner(peerInput)
+			requests := make(chan localCodexRPCFrame, 1)
+			go func() {
+				var request localCodexRPCFrame
+				if err := json.NewDecoder(peerInput).Decode(&request); err == nil {
+					requests <- request
+				}
+				close(requests)
+			}()
 			var request localCodexRPCFrame
-			if !scanner.Scan() || json.Unmarshal(scanner.Bytes(), &request) != nil || request.Method != "turn/start" {
-				t.Fatalf("expected actual native start frame: %s %v", scanner.Text(), scanner.Err())
+			select {
+			case request = <-requests:
+				if request.Method != "turn/start" {
+					t.Fatalf("expected actual native start frame: %s", request.Method)
+				}
+			case <-time.After(3 * time.Second):
+				t.Fatal("peer did not receive the start request")
 			}
 			cancel()
 			select {
