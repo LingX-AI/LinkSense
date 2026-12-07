@@ -1491,7 +1491,7 @@ function AppSidebarContent({
               <DropdownMenuGroup>
                 <DropdownMenuItem
                   className="text-[length:var(--app-ui-font-size)]"
-                  onClick={openSignOutConfirmation}
+                  onClick={() => openSignOutConfirmation()}
                 >
                   <LogOutIcon className="size-3.5" aria-hidden="true" />
                   {t("common.signOut")}

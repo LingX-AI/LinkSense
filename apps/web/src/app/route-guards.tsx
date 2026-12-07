@@ -33,7 +33,10 @@ import { ApiError, isRetryableApiError } from "@/api/client"
 import { getErrorMessage } from "@/api/error-message"
 import { browserExtensionSettingsPath } from "@/features/browser-use/settings-path"
 import { desktopLoginReturn } from "@/features/desktop-login/return-destination"
-import { desktopLocalPath } from "@/features/desktop-workbench/paths"
+import {
+  desktopLocalPath,
+  desktopSettingsPath,
+} from "@/features/desktop-workbench/paths"
 
 const DesktopOfflineFallback = lazy(
   () => import("@/features/desktop-workbench/offline-fallback")
@@ -210,7 +213,7 @@ export function ProtectedRoute() {
       const settingsReturnTo =
         workbench &&
         location.pathname.startsWith("/desktop/workbench/") &&
-        path === "/settings/general"
+        (path === "/settings/general" || path === desktopSettingsPath)
           ? `${location.pathname}${location.search}${location.hash}`
           : undefined
       void Promise.resolve(

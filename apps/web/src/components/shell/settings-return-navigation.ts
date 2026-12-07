@@ -18,7 +18,7 @@ function normalizeConversationSettingsReturn(
     if (
       !(
         allowDesktopWorkbench &&
-        /^\/desktop\/workbench\/(?:local|cloud)(?:\/[^/]+)?$/u.test(
+        /^\/desktop\/workbench\/local(?:\/[^/]+)?$/u.test(
           target.pathname
         )
       ) &&

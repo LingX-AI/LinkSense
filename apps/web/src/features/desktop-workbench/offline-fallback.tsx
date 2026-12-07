@@ -62,7 +62,6 @@ export default function DesktopOfflineFallback({
       key={`${ownerId}:${login}:offline`}
       ownerId={ownerId}
       login={login}
-      pane="local"
       selection={selection}
       offlineRetry={onRetry}
     />

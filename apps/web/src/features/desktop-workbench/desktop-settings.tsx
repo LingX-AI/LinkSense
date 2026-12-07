@@ -8,6 +8,9 @@ import {
 import { useTranslation } from "react-i18next"
 
 import {
+  canChangeDesktopServer,
+  changeDesktopServer,
+  getDesktopInstanceName,
   getDesktopServerUrl,
   openDesktopExternal,
 } from "@/adapters/desktop/desktop-adapter"
@@ -20,6 +23,8 @@ import { SettingsCard } from "@/components/settings/settings-card"
 import { SettingsSectionHeader } from "@/components/settings/settings-section-header"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import { Spinner } from "@/components/ui/spinner"
+import { DesktopUpdateControl } from "@/features/desktop-update/desktop-update-control"
 
 import { useDesktopModelPreference } from "./use-desktop-model-preference"
 import { useLocalCodex } from "./use-local-codex"
@@ -44,8 +49,10 @@ function ConnectionSettings({
   const { openSignOutConfirmation, signOutDialog } = useSignOutConfirmation()
   const serverUrl = getDesktopServerUrl()
   const server = serverUrl ? new URL(serverUrl).origin : null
+  const instanceName = getDesktopInstanceName()
+  const changeServerAvailable = canChangeDesktopServer()
   const preference = useDesktopModelPreference(user.id, login)
-  const { status } = useLocalCodex(user.id, login, true, false)
+  const { status } = useLocalCodex(user.id, login, false)
   const runtime = status.data
   const models = preference.data?.models.filter((model) => model.enabled) ?? []
   const openModelSettings = async () => {
@@ -79,6 +86,12 @@ function ConnectionSettings({
             <dl className="grid gap-3 wrap-anywhere">
               <div>
                 <dt className="text-xs text-muted-foreground">
+                  {t("desktopWorkbench.settings.instance")}
+                </dt>
+                <dd>{instanceName ?? t("common.notAvailable")}</dd>
+              </div>
+              <div>
+                <dt className="text-xs text-muted-foreground">
                   {t("desktopWorkbench.settings.account")}
                 </dt>
                 <dd className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
@@ -99,16 +112,28 @@ function ConnectionSettings({
                 <dd>{server ?? t("common.notAvailable")}</dd>
               </div>
             </dl>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              className="justify-self-start"
-              aria-haspopup="dialog"
-              onClick={openSignOutConfirmation}
-            >
-              {t("common.signOut")}
-            </Button>
+            <div className="flex flex-wrap gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                aria-haspopup="dialog"
+                onClick={() => openSignOutConfirmation()}
+              >
+                {t("common.signOut")}
+              </Button>
+              {changeServerAvailable && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  aria-haspopup="dialog"
+                  onClick={() => openSignOutConfirmation(changeDesktopServer)}
+                >
+                  {t("desktopWorkbench.settings.changeServer")}
+                </Button>
+              )}
+            </div>
           </div>
         </SettingsCard>
 
@@ -129,12 +154,18 @@ function ConnectionSettings({
               <Button
                 size="sm"
                 variant="outline"
-                aria-disabled={preference.isFetching || undefined}
-                onClick={() => {
-                  if (!preference.isFetching) void preference.refetch()
-                }}
+                disabled={preference.isFetching}
+                aria-busy={preference.isFetching || undefined}
+                onClick={() => void preference.refetch()}
               >
-                <RefreshCwIcon data-icon="inline-start" aria-hidden="true" />
+                {preference.isFetching ? (
+                  <Spinner
+                    data-icon="inline-start"
+                    className="motion-reduce:animate-none"
+                  />
+                ) : (
+                  <RefreshCwIcon data-icon="inline-start" aria-hidden="true" />
+                )}
                 {t("desktopWorkbench.settings.refreshModels")}
               </Button>
               {server && user.role === "admin" && user.status === "active" && (
@@ -236,6 +267,20 @@ function ConnectionSettings({
               )}
             </p>
           )}
+        </SettingsCard>
+
+        <SettingsCard
+          layout="split"
+          aria-labelledby="desktop-update-heading"
+          icon={<RefreshCwIcon />}
+          header={
+            <SettingsSectionHeader
+              id="desktop-update-heading"
+              title={t("desktopUpdate.title")}
+            />
+          }
+        >
+          <DesktopUpdateControl />
         </SettingsCard>
       </div>
       {signOutDialog}

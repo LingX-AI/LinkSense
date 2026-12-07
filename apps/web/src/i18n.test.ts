@@ -89,6 +89,28 @@ describe("i18n resources", () => {
       )
     }
   )
+  it("keeps Brazilian Portuguese and Japanese desktop terminology native", () => {
+    const portuguese = i18n.getResource(
+      "pt-BR",
+      "translation",
+      "desktopWorkbench"
+    )
+    expect(leafStrings(portuguese).join("\n")).not.toMatch(/\bequipo\b/u)
+    for (const key of [
+      "desktopWorkbench.local",
+      "desktopWorkbench.offlineHistory",
+      "desktopWorkbench.codexTitle.missing",
+      "desktopWorkbench.codexTitle.outdated",
+      "desktopWorkbench.localInferenceNotice",
+    ]) {
+      expect(i18n.t(key, { lng: "pt-BR" })).toContain("computador")
+    }
+
+    const japanese = leafStrings(
+      i18n.getResource("ja-JP", "translation", "desktopWorkbench")
+    ).join("\n")
+    expect(japanese).not.toMatch(/コンピューター [にの]/u)
+  })
   it.each([
     ["zh-CN", "包括大小写"],
     ["en-US", "case-sensitive"],
@@ -102,20 +124,25 @@ describe("i18n resources", () => {
     if (locale !== "zh-CN") {
       const fallback = i18n.cloneInstance({ forkResourceStore: true })
       fallback.removeResourceBundle(locale, "translation")
-      expect(fallback.t(key, { lng: locale })).toBe(i18n.t(key, { lng: "zh-CN" }))
+      expect(fallback.t(key, { lng: locale })).toBe(
+        i18n.t(key, { lng: "zh-CN" })
+      )
     }
   })
 
-  it.each(supportedLanguages)("explains the Mac output limit in %s", (locale) => {
-    const key = "errors.desktopOutputLimit"
-    const translation = i18n.getResource(locale, "translation", key)
-    expect(translation).toBeTypeOf("string")
-    expect(translation).not.toBe(key)
-    if (locale !== "zh-CN") {
-      expect(translation).not.toBe(i18n.t(key, { lng: "zh-CN" }))
+  it.each(supportedLanguages)(
+    "explains the Mac output limit in %s",
+    (locale) => {
+      const key = "errors.desktopOutputLimit"
+      const translation = i18n.getResource(locale, "translation", key)
+      expect(translation).toBeTypeOf("string")
+      expect(translation).not.toBe(key)
+      if (locale !== "zh-CN") {
+        expect(translation).not.toBe(i18n.t(key, { lng: "zh-CN" }))
+      }
+      expect(i18n.t(key, { lng: "de-DE" })).toBe(i18n.t(key, { lng: "zh-CN" }))
     }
-    expect(i18n.t(key, { lng: "de-DE" })).toBe(i18n.t(key, { lng: "zh-CN" }))
-  })
+  )
 
   it.each([
     ["zh-CN", "1 条新回复", "2 条新回复"],

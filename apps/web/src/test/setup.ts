@@ -1,6 +1,6 @@
 import "@testing-library/jest-dom/vitest"
-import { vi } from "vitest"
 import { configure } from "@testing-library/react"
+import { vi } from "vitest"
 import { createIntersectionObserverMock } from "./intersection-observer"
 
 function createStorage(): Storage {

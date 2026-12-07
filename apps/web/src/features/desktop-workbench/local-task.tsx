@@ -1,31 +1,45 @@
 import {
   memo,
   useCallback,
+  useEffect,
+  useImperativeHandle,
   useLayoutEffect,
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
+  type ClipboardEvent,
+  type DragEvent,
   type FormEvent,
+  type Ref,
 } from "react"
 import {
   useInfiniteQuery,
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query"
+import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual"
 import {
   ArrowDownIcon,
   ArrowUpIcon,
+  CheckIcon,
+  CircleAlertIcon,
+  CircleDotIcon,
+  CircleIcon,
   Code2Icon,
   ChevronDownIcon,
   FileTextIcon,
   FilesIcon,
   FolderOpenIcon,
   FolderSearchIcon,
+  GitBranchIcon,
+  PaperclipIcon,
   LaptopIcon,
-  RefreshCwIcon,
+  ScanSearchIcon,
   ShieldCheckIcon,
   SquareIcon,
   TerminalIcon,
+  XIcon,
 } from "lucide-react"
 import { useTranslation } from "react-i18next"
 import { useNavigate } from "react-router-dom"
@@ -43,13 +57,7 @@ import {
   CollapsibleContent,
   CollapsibleTrigger,
 } from "@/components/ui/collapsible"
-import {
-  Popover,
-  PopoverContent,
-  PopoverDescription,
-  PopoverTitle,
-  PopoverTrigger,
-} from "@/components/ui/popover"
+import { Input } from "@/components/ui/input"
 import {
   Select,
   SelectContent,
@@ -60,8 +68,12 @@ import {
 import { Spinner } from "@/components/ui/spinner"
 import { Textarea } from "@/components/ui/textarea"
 import { ConversationModelSelector } from "@/features/conversations/conversation-model-selector"
+import type { ConversationThreadNavigation } from "@/features/conversations/conversation-message-list"
 import { useConversationScroll } from "@/features/conversations/use-conversation-scroll"
+import { createRandomUuid } from "@/lib/random-uuid"
 import { cn } from "@/lib/utils"
+import { normalizeLanguage } from "@/i18n"
+import { formatFileSize } from "@/i18n/date"
 
 import {
   LocalArtifactPreview,
@@ -70,12 +82,23 @@ import {
 } from "./local-artifact-preview"
 import {
   localCodex,
+  type LocalCodexFileChange,
+  type LocalCodexImage,
+  type LocalCodexPendingSubmission,
+  type LocalCodexPlan,
   type LocalCodexTurn,
   type LocalWorkspace,
 } from "./local-codex-bridge"
 import { LocalComputerStatus } from "./local-computer-status"
+import { recordDesktopTranscriptItemCount } from "./desktop-performance"
+import { LocalFileChangeReview, LocalUnifiedDiff } from "./local-diff"
 import { localFileLabel } from "./local-file-label"
-import { LocalTaskApprovals, LocalTaskFiles } from "./local-task-actions"
+import {
+  LocalTaskApprovals,
+  LocalTaskFileList,
+  LocalTaskFiles,
+  LocalTaskQuestions,
+} from "./local-task-actions"
 import { visibleLocalTurns } from "./local-live-turns"
 import { desktopLocalPath } from "./paths"
 import { useDesktopModelPreference } from "./use-desktop-model-preference"
@@ -83,6 +106,16 @@ import type { LocalCodexWorkbench } from "./use-local-codex"
 import { WorkbenchLoadMore, WorkbenchMessage } from "./workbench-parts"
 
 const maxPromptBytes = 128 * 1024
+const maxLocalImages = 4
+const maxLocalImageBytes = 5 * 1024 * 1024
+const localImageMimeTypes = [
+  "image/gif",
+  "image/jpeg",
+  "image/png",
+  "image/webp",
+] as const
+const localTranscriptVirtualizationThreshold = 30
+const localTaskOverviewQuery = "(min-width: 1120px)"
 const starterTasks = [
   {
     key: "organizeFiles",
@@ -101,30 +134,61 @@ const starterTasks = [
   },
 ] as const
 
+function subscribeToTaskOverview(listener: () => void) {
+  const media = window.matchMedia(localTaskOverviewQuery)
+  media.addEventListener("change", listener)
+  return () => media.removeEventListener("change", listener)
+}
+
+function taskOverviewMatches() {
+  return window.matchMedia(localTaskOverviewQuery).matches
+}
+
 type Selection = { model: string; effort: ReasoningEffort }
+type LocalImageDraft = LocalCodexImage & { previewUrl: string }
 
 export function LocalTask({
   threadId,
   codex,
   login,
   readOnly,
+  draft,
+  onDraftChange,
+  submission,
+  onSubmissionUncertain,
+  onSubmissionResolved,
 }: {
   threadId: string | undefined
   codex: LocalCodexWorkbench
   login: LoginSessionBoundary
   readOnly: boolean
+  draft: string
+  onDraftChange: (value: string) => void
+  submission?: LocalCodexPendingSubmission
+  onSubmissionUncertain: (
+    submission: LocalCodexPendingSubmission,
+    draft: string
+  ) => void
+  onSubmissionResolved: (threadId: string) => void
 }) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const productName = useProductName()
   const { user } = useAuth()
   const navigate = useNavigate()
   const cache = useQueryClient()
   const { inRuntime } = codex
+  const inRuntimeRef = useRef(inRuntime)
   const mounted = useRef(false)
   const scroll = useRef<HTMLDivElement>(null)
   const viewport = useRef<HTMLDivElement>(null)
   const fileHeading = useRef<HTMLHeadingElement>(null)
+  const overviewHeading = useRef<HTMLHeadingElement>(null)
+  const overviewToggle = useRef<HTMLButtonElement>(null)
   const composerInput = useRef<HTMLTextAreaElement>(null)
+  const imageInput = useRef<HTMLInputElement>(null)
+  const imagesRef = useRef<LocalImageDraft[]>([])
+  const dragDepth = useRef(0)
+  const transcriptNavigation = useRef<ConversationThreadNavigation>(null)
   const {
     scrollContainerRef,
     contentRef,
@@ -132,7 +196,9 @@ export function LocalTask({
     scrollToBottom,
     scrollToElement,
     pauseAutoFollow,
-  } = useConversationScroll(threadId ?? "")
+  } = useConversationScroll(threadId ?? "", {
+    navigationRef: transcriptNavigation,
+  })
   const registerTranscript = useCallback(
     (element: HTMLDivElement | null) => {
       scroll.current = element
@@ -143,17 +209,42 @@ export function LocalTask({
   const picking = useRef(false)
   const stopping = useRef(false)
   const revealing = useRef(false)
+  const reviewing = useRef(false)
+  const reconciling = useRef(false)
+  const lastAutomaticReconciliation = useRef<string | undefined>(undefined)
   const [workspace, setWorkspace] = useState<LocalWorkspace>()
-  const [draft, setDraft] = useState("")
   const [selection, setSelection] = useState<Selection>()
   const [error, setError] = useState<
-    "submitFailed" | "workspaceFailed" | "stopFailed"
+    | "submitFailed"
+    | "steerFailed"
+    | "workspaceFailed"
+    | "stopFailed"
+    | "submitUncertain"
+    | "submitRetrySafe"
+    | "imageFailed"
+    | "imageInvalid"
+    | "imageTooLarge"
+    | "imageLimit"
+    | "imageModelUnsupported"
+    | "reviewFailed"
   >()
   const [pickerPending, setPickerPending] = useState(false)
+  const [imagesPending, setImagesPending] = useState(false)
+  const [images, setImages] = useState<LocalImageDraft[]>([])
+  const [draggingImages, setDraggingImages] = useState(false)
+  const [reviewPending, setReviewPending] = useState(false)
+  const [checkingSubmission, setCheckingSubmission] = useState(false)
   const [stoppedTurnId, setStoppedTurnId] = useState<string>()
   const [artifact, setArtifact] = useState<LocalArtifactTarget>()
+  const [overviewOpen, setOverviewOpen] = useState(false)
+  const taskOverviewWide = useSyncExternalStore(
+    subscribeToTaskOverview,
+    taskOverviewMatches,
+    () => false
+  )
   const openArtifact = useCallback(
     (path: string, trigger: HTMLButtonElement) => {
+      setOverviewOpen(false)
       setArtifact({
         path,
         trigger,
@@ -163,11 +254,29 @@ export function LocalTask({
     []
   )
   useLayoutEffect(() => {
+    if (taskOverviewWide && overviewOpen) {
+      overviewHeading.current?.focus({ preventScroll: true })
+    }
+  }, [overviewOpen, taskOverviewWide])
+  useLayoutEffect(() => {
     mounted.current = true
     return () => {
       mounted.current = false
+      for (const image of imagesRef.current) {
+        revokeLocalImagePreview(image.previewUrl)
+        void inRuntimeRef
+          .current(() => localCodex.removeImage(image.id))
+          .catch(() => undefined)
+      }
+      imagesRef.current = []
     }
   }, [])
+  useEffect(() => {
+    inRuntimeRef.current = inRuntime
+  }, [inRuntime])
+  useEffect(() => {
+    imagesRef.current = images
+  }, [images])
 
   const threadKey = useMemo(
     () => [...codex.activeKey, "thread", threadId] as const,
@@ -229,26 +338,81 @@ export function LocalTask({
       threadId ? visibleLocalTurns(persistedTurns, codex.live, threadId) : [],
     [codex.live, persistedTurns, threadId]
   )
-  const changedFiles = useMemo(
-    () => [
-      ...new Set(
-        turns.flatMap((turn) =>
-          turn.items.flatMap((item) =>
-            item.kind === "fileChange" && item.status === "completed"
-              ? (item.paths ?? [])
-              : []
-          )
-        )
+  useEffect(() => {
+    recordDesktopTranscriptItemCount(
+      turns.reduce((count, turn) => count + turn.items.length, 0)
+    )
+  }, [turns])
+  const livePlans = useMemo(
+    () =>
+      new Map(
+        codex.live
+          .filter((entry) => entry.threadId === threadId && entry.plan)
+          .map((entry) => [entry.turn.id, entry.plan] as const)
       ),
-    ],
-    [turns]
+    [codex.live, threadId]
   )
+  const completedChanges = useMemo(() => {
+    const changes = new Map<string, LocalCodexFileChange>()
+    for (const turn of turns) {
+      for (const item of turn.items) {
+        if (item.kind !== "fileChange" || item.status !== "completed") continue
+        const projected =
+          item.changes ??
+          (item.paths ?? []).map((path): LocalCodexFileChange => ({
+            path,
+            kind: "update",
+          }))
+        for (const change of projected)
+          changes.set(change.movePath ?? change.path, change)
+      }
+    }
+    return [...changes.values()]
+  }, [turns])
+  const changedFiles = useMemo(
+    () => completedChanges.map((change) => change.movePath ?? change.path),
+    [completedChanges]
+  )
+  const changesTruncated = turns.some((turn) =>
+    turn.items.some(
+      (item) =>
+        item.kind === "fileChange" &&
+        item.status === "completed" &&
+        item.truncated
+    )
+  )
+  const latestTurnDiff = turns.findLast((turn) => turn.diff)
   const activeTurn = useMemo(
     () => turns.findLast((turn) => turn.status === "inProgress"),
     [turns]
   )
   const latest = turns.at(-1)
+  const submissionObserved = Boolean(
+    submission &&
+    turns.some((turn) =>
+      turn.items.some(
+        (item) =>
+          item.kind === "user" &&
+          item.clientUserMessageId === submission.clientUserMessageId
+      )
+    )
+  )
   const computerTurn = activeTurn ?? latest
+  const tokenUsage = codex.live.findLast(
+    (entry) => entry.threadId === threadId && entry.tokenUsage
+  )?.tokenUsage
+  const contextUsage =
+    tokenUsage &&
+    t("desktopWorkbench.contextUsage", {
+      used: new Intl.NumberFormat(i18n.language).format(tokenUsage.usedTokens),
+      total: new Intl.NumberFormat(i18n.language).format(
+        tokenUsage.contextWindow
+      ),
+      percent: Math.min(
+        100,
+        Math.round((tokenUsage.usedTokens / tokenUsage.contextWindow) * 100)
+      ),
+    })
 
   const previousModel = selection?.model ?? thread.data?.model
   const modelPreference = useMemo(() => {
@@ -280,27 +444,137 @@ export function LocalTask({
   }, [preference.data, previousModel, selection])
   const modelId = modelPreference?.selected_model
   const effort = modelPreference?.selected_reasoning_effort
+  const selectedModel = modelPreference?.models.find(
+    (model) => model.id === modelId
+  )
+  const imageModelUnsupported =
+    images.length > 0 && selectedModel?.supports_image_input !== true
   const modelUnavailable =
     Boolean(previousModel) && modelPreference !== undefined && !modelId
   const selectModel = useCallback((model: string, effort: ReasoningEffort) => {
     setSelection({ model, effort })
   }, [])
   const busy =
-    codex.submitting || Boolean(activeTurn) || thread.data?.status === "active"
+    codex.submitting ||
+    Boolean(submission) ||
+    (!activeTurn && thread.data?.status === "active") ||
+    pickerPending ||
+    imagesPending ||
+    reviewPending
   const oversized = new TextEncoder().encode(draft).length > maxPromptBytes
-  const canSubmit = Boolean(
+  const hasInput = Boolean(draft.trim() || images.length > 0)
+  const canSteer = Boolean(
+    !readOnly &&
+    threadId &&
+    activeTurn &&
+    hasInput &&
+    !oversized &&
+    !imageModelUnsupported &&
+    !codex.submitting &&
+    !submission
+  )
+  const canStartTurn = Boolean(
     !readOnly &&
     modelPreference?.configured &&
     !preference.isError &&
     !preference.isFetching &&
     modelId &&
     effort &&
-    draft.trim() &&
+    hasInput &&
     !oversized &&
+    !imageModelUnsupported &&
     !busy &&
-    !pickerPending &&
     (threadId ? thread.isSuccess && history.isSuccess : workspace)
   )
+  const canSubmit = activeTurn ? canSteer : canStartTurn
+  const canReview = Boolean(
+    threadId &&
+    thread.data &&
+    changedFiles.length > 0 &&
+    modelId &&
+    !readOnly &&
+    !activeTurn &&
+    !busy
+  )
+  const imageInputDisabled =
+    readOnly ||
+    codex.submitting ||
+    imagesPending ||
+    images.length >= maxLocalImages ||
+    selectedModel?.supports_image_input !== true
+
+  const reconcileSubmission = useCallback(async () => {
+    if (!threadId || !submission || reconciling.current) return
+    reconciling.current = true
+    setCheckingSubmission(true)
+    try {
+      const result = await inRuntime(() =>
+        localCodex.reconcileSubmission(threadId, submission.clientUserMessageId)
+      )
+      if (!mounted.current || !isLoginSessionCurrent(login)) return
+      if (result.state === "accepted") {
+        onSubmissionResolved(threadId)
+        onDraftChange("")
+        setError(undefined)
+        await Promise.all([
+          cache.invalidateQueries({ queryKey: threadKey }),
+          cache.invalidateQueries({
+            queryKey: [...codex.activeKey, "list"],
+          }),
+        ])
+        scrollToBottom()
+      } else if (result.state === "notFound") {
+        onSubmissionResolved(threadId)
+        setError("submitRetrySafe")
+      } else {
+        setError("submitUncertain")
+      }
+    } catch {
+      if (mounted.current && isLoginSessionCurrent(login))
+        setError("submitUncertain")
+    } finally {
+      reconciling.current = false
+      if (mounted.current) setCheckingSubmission(false)
+    }
+  }, [
+    cache,
+    codex.activeKey,
+    inRuntime,
+    login,
+    onDraftChange,
+    onSubmissionResolved,
+    scrollToBottom,
+    submission,
+    threadId,
+    threadKey,
+  ])
+
+  useEffect(() => {
+    if (!threadId || !submission) return
+    if (submissionObserved) {
+      onSubmissionResolved(threadId)
+      onDraftChange("")
+      void cache.invalidateQueries({ queryKey: threadKey }).finally(() => {
+        if (mounted.current && isLoginSessionCurrent(login)) setError(undefined)
+      })
+      return
+    }
+    const key = `${codex.runtimeId ?? ""}:${submission.clientUserMessageId}`
+    if (!codex.runtimeId || lastAutomaticReconciliation.current === key) return
+    lastAutomaticReconciliation.current = key
+    void reconcileSubmission()
+  }, [
+    cache,
+    codex.runtimeId,
+    login,
+    onDraftChange,
+    onSubmissionResolved,
+    reconcileSubmission,
+    submission,
+    submissionObserved,
+    threadId,
+    threadKey,
+  ])
 
   const pickWorkspace = async () => {
     if (picking.current) return
@@ -317,34 +591,218 @@ export function LocalTask({
       setPickerPending(false)
     }
   }
-  const submit = (event: FormEvent<HTMLFormElement>) => {
+  const releaseImages = (removeNative: boolean) => {
+    const current = imagesRef.current
+    imagesRef.current = []
+    setImages([])
+    for (const image of current) {
+      revokeLocalImagePreview(image.previewUrl)
+      if (removeNative)
+        void inRuntime(() => localCodex.removeImage(image.id)).catch(
+          () => undefined
+        )
+    }
+  }
+  const addImages = async (files: readonly File[]) => {
+    if (imagesPending || files.length === 0) return
+    if (selectedModel?.supports_image_input !== true) {
+      setError("imageModelUnsupported")
+      return
+    }
+    if (imagesRef.current.length + files.length > maxLocalImages) {
+      setError("imageLimit")
+      return
+    }
+    if (
+      files.some(
+        (file) =>
+          file.size === 0 ||
+          file.size > maxLocalImageBytes ||
+          (file.type !== "" &&
+            !localImageMimeTypes.includes(
+              file.type as (typeof localImageMimeTypes)[number]
+            ))
+      )
+    ) {
+      setError(
+        files.some((file) => file.size > maxLocalImageBytes)
+          ? "imageTooLarge"
+          : "imageInvalid"
+      )
+      return
+    }
+    setImagesPending(true)
+    setError(undefined)
+    const imported: LocalImageDraft[] = []
+    try {
+      for (const file of files) {
+        const { base64, previewUrl } = await readLocalImage(file)
+        try {
+          const image = await inRuntime(() =>
+            localCodex.importImage(file.name, file.type, base64)
+          )
+          imported.push({ ...image, previewUrl })
+        } catch (error) {
+          revokeLocalImagePreview(previewUrl)
+          throw error
+        }
+      }
+      if (!mounted.current) {
+        for (const image of imported) {
+          revokeLocalImagePreview(image.previewUrl)
+          void inRuntime(() => localCodex.removeImage(image.id)).catch(
+            () => undefined
+          )
+        }
+        return
+      }
+      setImages((current) => {
+        const next = [...current, ...imported]
+        imagesRef.current = next
+        return next
+      })
+    } catch (error) {
+      if (mounted.current) setError(localImageError(error))
+      if (imported.length > 0 && mounted.current) {
+        setImages((current) => {
+          const next = [...current, ...imported]
+          imagesRef.current = next
+          return next
+        })
+      }
+    } finally {
+      if (mounted.current) setImagesPending(false)
+    }
+  }
+  const removeImage = (image: LocalImageDraft) => {
+    setImages((current) => {
+      const next = current.filter((candidate) => candidate.id !== image.id)
+      imagesRef.current = next
+      return next
+    })
+    revokeLocalImagePreview(image.previewUrl)
+    void inRuntime(() => localCodex.removeImage(image.id)).catch(() => {
+      if (mounted.current && isLoginSessionCurrent(login))
+        setError("imageFailed")
+    })
+  }
+  const droppedImages = (event: DragEvent<HTMLFormElement>) => {
+    if (!event.dataTransfer.types.includes("Files")) return
     event.preventDefault()
-    if (!canSubmit || !modelId || !effort) return
-    const prompt = draft.trim()
+    event.stopPropagation()
+    dragDepth.current = 0
+    setDraggingImages(false)
+    void addImages(Array.from(event.dataTransfer.files))
+  }
+  const pastedImages = (event: ClipboardEvent<HTMLTextAreaElement>) => {
+    const files = Array.from(event.clipboardData.files).filter((file) =>
+      file.type.startsWith("image/")
+    )
+    if (files.length === 0) return
+    event.preventDefault()
+    void addImages(files)
+  }
+  const reviewChanges = () => {
+    if (!threadId || !modelId || !canReview || reviewing.current) return
+    reviewing.current = true
+    setReviewPending(true)
     setError(undefined)
     void codex.submit(async () => {
       try {
-        if (threadId) {
-          const turn = await inRuntime(() =>
-            localCodex.continue(threadId, modelId, effort, prompt)
+        const turn = await inRuntime(() => localCodex.review(threadId, modelId))
+        codex.turnAccepted(threadId, turn)
+        if (mounted.current) scrollToBottom()
+      } catch {
+        if (mounted.current && isLoginSessionCurrent(login))
+          setError("reviewFailed")
+      } finally {
+        reviewing.current = false
+        if (mounted.current) setReviewPending(false)
+      }
+    })
+  }
+  const submit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    if (!canSubmit) return
+    const prompt = draft.trim()
+    const imageIds = images.map((image) => image.id)
+    setError(undefined)
+    void codex.submit(async () => {
+      try {
+        const clientUserMessageId = createRandomUuid()
+        if (threadId && activeTurn) {
+          const result = await inRuntime(() =>
+            localCodex.steer(
+              threadId,
+              activeTurn.id,
+              prompt,
+              clientUserMessageId,
+              imageIds
+            )
           )
-          codex.turnAccepted(threadId, turn)
+          if (result.state === "uncertain") {
+            onSubmissionUncertain(result, prompt)
+            setError("submitUncertain")
+            releaseImages(false)
+            return
+          }
           if (mounted.current) {
             scrollToBottom()
-            setDraft("")
+            onDraftChange("")
+            releaseImages(false)
           }
-        } else if (workspace) {
+        } else if (threadId && modelId && effort) {
           const result = await inRuntime(() =>
-            localCodex.start(workspace.id, modelId, effort, prompt)
+            localCodex.continue(
+              threadId,
+              modelId,
+              effort,
+              prompt,
+              clientUserMessageId,
+              imageIds
+            )
           )
+          if (result.state === "uncertain") {
+            onSubmissionUncertain(result, prompt)
+            setError("submitUncertain")
+            releaseImages(false)
+            return
+          }
+          if (!result.turn) throw new Error("LOCAL_CODEX_TURN_MISSING")
+          codex.turnAccepted(threadId, result.turn)
+          if (mounted.current) {
+            scrollToBottom()
+            onDraftChange("")
+            releaseImages(false)
+          }
+        } else if (workspace && modelId && effort) {
+          const result = await inRuntime(() =>
+            localCodex.start(
+              workspace.id,
+              modelId,
+              effort,
+              prompt,
+              clientUserMessageId,
+              imageIds
+            )
+          )
+          const resultThread = result.thread
+          if (!resultThread) throw new Error("LOCAL_CODEX_THREAD_MISSING")
           cache.setQueryData(
-            [...codex.activeKey, "thread", result.thread.id],
-            result.thread
+            [...codex.activeKey, "thread", resultThread.id],
+            resultThread
           )
-          codex.turnAccepted(result.thread.id, result.turn, true)
           if (mounted.current && isLoginSessionCurrent(login)) {
-            setDraft("")
-            await navigate(`${desktopLocalPath}/${result.thread.id}`)
+            if (result.state === "uncertain") {
+              onSubmissionUncertain(result, prompt)
+              releaseImages(false)
+            } else {
+              if (!result.turn) throw new Error("LOCAL_CODEX_TURN_MISSING")
+              codex.turnAccepted(resultThread.id, result.turn, true)
+              onDraftChange("")
+              releaseImages(false)
+            }
+            await navigate(`${desktopLocalPath}/${resultThread.id}`)
           }
         }
       } catch {
@@ -353,12 +811,12 @@ export function LocalTask({
             queryKey: [...codex.activeKey, "list"],
           })
           if (threadId) void cache.invalidateQueries({ queryKey: threadKey })
-          setError("submitFailed")
+          setError(activeTurn ? "steerFailed" : "submitFailed")
         }
       }
     })
   }
-  const stop = async () => {
+  const stop = useCallback(async () => {
     if (
       !threadId ||
       !activeTurn ||
@@ -379,11 +837,31 @@ export function LocalTask({
     } finally {
       stopping.current = false
     }
-  }
+  }, [activeTurn, inRuntime, login, stoppedTurnId, threadId])
+  useEffect(() => {
+    if (!activeTurn || readOnly) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (
+        event.defaultPrevented ||
+        event.isComposing ||
+        event.altKey ||
+        event.shiftKey ||
+        !(event.metaKey || event.ctrlKey) ||
+        event.key !== "."
+      )
+        return
+      event.preventDefault()
+      void stop()
+    }
+    window.addEventListener("keydown", onKeyDown)
+    return () => window.removeEventListener("keydown", onKeyDown)
+  }, [activeTurn, readOnly, stop])
 
   const title = thread.data?.title || t("conversation.untitled")
   const cwd = thread.data?.cwd
   const workspaceLabel = cwd ? localFileLabel(cwd) : workspace?.name
+  const runtime =
+    codex.status.data?.state === "ready" ? codex.status.data : undefined
   const turnStatus = activeTurn ? "running" : latest?.status
   const revealHistoryError = Boolean(
     threadId &&
@@ -399,36 +877,92 @@ export function LocalTask({
         <>
           <header
             data-slot="desktop-workbench-task-titlebar"
-            className="shrink-0 border-b border-(--app-workbench-divider) bg-(--app-workbench-canvas) px-4 py-3 sm:px-6 [@media(max-height:42rem)]:py-2"
+            className="min-h-14 shrink-0 border-b border-(--app-workbench-divider) bg-(--app-workbench-canvas) px-4 py-1.5 sm:px-6"
           >
-            <div className="mx-auto grid max-w-(--app-reading-width) items-center gap-y-1.5 @min-[34rem]/local-task:grid-cols-[minmax(0,1fr)_minmax(0,3fr)_minmax(0,1fr)] @min-[34rem]/local-task:gap-x-2">
-              <div className="min-w-0 text-center @min-[34rem]/local-task:col-start-2">
+            <div className="mx-auto grid w-full max-w-(--app-reading-width) grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 @min-[34rem]/local-task:grid-cols-[minmax(0,1fr)_minmax(0,3fr)_minmax(0,1fr)]">
+              <div className="min-w-0 text-start @min-[34rem]/local-task:col-start-2 @min-[34rem]/local-task:text-center">
                 <h1
-                  className="line-clamp-2 text-sm leading-snug font-semibold wrap-anywhere"
+                  className="truncate text-sm leading-4 font-semibold"
                   title={title}
                 >
                   {title}
                 </h1>
-                <div className="mt-0.5 flex min-w-0 flex-wrap items-center justify-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
-                  <span className="inline-flex min-w-0 items-center gap-1.5">
-                    <LaptopIcon
-                      className="size-3.5 shrink-0"
-                      aria-hidden="true"
-                    />
-                    <span className="truncate">
-                      {t("desktopWorkbench.local")}
-                    </span>
-                  </span>
-                  {readOnly && cwd && (
+                <div className="mt-0.5 flex min-w-0 items-center gap-x-2 overflow-hidden text-[11px] leading-3 text-muted-foreground @min-[34rem]/local-task:justify-center">
+                  {cwd && (
                     <span
                       className="inline-flex min-w-0 items-center gap-1.5"
                       title={cwd}
+                      aria-label={t("desktopWorkbench.context.folder", {
+                        path: cwd,
+                      })}
                     >
                       <FolderOpenIcon
                         className="size-3.5 shrink-0"
                         aria-hidden="true"
                       />
                       <span className="truncate">{workspaceLabel}</span>
+                    </span>
+                  )}
+                  {thread.data?.gitRepository && (
+                    <span
+                      className="inline-flex min-w-0 items-center gap-1.5"
+                      aria-label={t("desktopWorkbench.context.branch", {
+                        branch: thread.data.gitBranch || "HEAD",
+                      })}
+                      title={`${thread.data.gitBranch || "HEAD"} · ${t(
+                        thread.data.gitDirty
+                          ? "desktopWorkbench.context.dirty"
+                          : "desktopWorkbench.context.clean"
+                      )}`}
+                    >
+                      <GitBranchIcon
+                        className="size-3.5 shrink-0"
+                        aria-hidden="true"
+                      />
+                      <span className="truncate">
+                        {thread.data.gitBranch || "HEAD"}
+                      </span>
+                      <span
+                        className={cn(
+                          "size-1.5 shrink-0 rounded-full",
+                          thread.data.gitDirty ? "bg-warning" : "bg-success"
+                        )}
+                        aria-hidden="true"
+                      />
+                      <span className="sr-only">
+                        {t(
+                          thread.data.gitDirty
+                            ? "desktopWorkbench.context.dirty"
+                            : "desktopWorkbench.context.clean"
+                        )}
+                      </span>
+                    </span>
+                  )}
+                  {runtime?.version && (
+                    <span
+                      className="inline-flex shrink-0 items-center gap-1.5"
+                      aria-label={t("desktopWorkbench.context.codex", {
+                        version: runtime.version,
+                      })}
+                    >
+                      <TerminalIcon
+                        className="size-3.5 shrink-0"
+                        aria-hidden="true"
+                      />
+                      <span>{runtime.version}</span>
+                    </span>
+                  )}
+                  {runtime?.path && (
+                    <span
+                      className="inline-flex min-w-0 items-center"
+                      title={runtime.path}
+                      aria-label={t("desktopWorkbench.context.executable", {
+                        path: runtime.path,
+                      })}
+                    >
+                      <span className="max-w-28 truncate font-mono">
+                        {localFileLabel(runtime.path)}
+                      </span>
                     </span>
                   )}
                   {!readOnly && turnStatus && (
@@ -448,16 +982,35 @@ export function LocalTask({
                       </span>
                     </span>
                   )}
+                  {contextUsage && (
+                    <span
+                      data-slot="desktop-local-context-usage"
+                      className="truncate font-mono tabular-nums"
+                      title={contextUsage}
+                    >
+                      {contextUsage}
+                    </span>
+                  )}
                 </div>
               </div>
               {thread.data && changedFiles.length > 0 && (
                 <Button
+                  ref={overviewToggle}
                   type="button"
                   variant="ghost"
                   size="sm"
-                  aria-controls="desktop-local-artifacts"
-                  className="h-auto min-h-8 min-w-0 justify-self-center wrap-anywhere whitespace-normal motion-reduce:transition-none @min-[34rem]/local-task:justify-self-end"
+                  aria-controls={
+                    taskOverviewWide
+                      ? "desktop-local-task-overview"
+                      : "desktop-local-artifacts"
+                  }
+                  aria-expanded={taskOverviewWide ? overviewOpen : undefined}
+                  className="h-8 min-w-0 justify-self-end motion-reduce:transition-none @min-[34rem]/local-task:col-start-3 @min-[34rem]/local-task:row-start-1"
                   onClick={() => {
+                    if (taskOverviewWide) {
+                      setOverviewOpen((open) => !open)
+                      return
+                    }
                     const heading = fileHeading.current
                     if (!heading) return
                     scrollToElement(heading)
@@ -522,16 +1075,37 @@ export function LocalTask({
                     {t("desktopWorkbench.noMessages")}
                   </p>
                 )}
-                <LocalTranscript turns={turns} />
-                {thread.data && changedFiles.length > 0 && (
-                  <LocalTaskFiles
-                    thread={thread.data}
-                    paths={changedFiles}
-                    headingRef={fileHeading}
-                    onPreview={openArtifact}
-                    onReveal={(path) => void revealArtifact(path)}
+                <LocalTranscript
+                  turns={turns}
+                  plans={livePlans}
+                  navigationRef={transcriptNavigation}
+                />
+                {!readOnly && threadId && (
+                  <LocalTaskQuestions
+                    threadId={threadId}
+                    threadKey={threadKey}
+                    codex={codex}
+                    login={login}
                   />
                 )}
+                {!taskOverviewWide &&
+                  thread.data &&
+                  changedFiles.length > 0 && (
+                    <LocalTaskFiles
+                      thread={thread.data}
+                      paths={changedFiles}
+                      changes={completedChanges}
+                      truncated={changesTruncated}
+                      diff={latestTurnDiff?.diff}
+                      diffTruncated={latestTurnDiff?.truncated}
+                      headingRef={fileHeading}
+                      reviewDisabled={!canReview}
+                      reviewPending={reviewPending}
+                      onReview={reviewChanges}
+                      onPreview={openArtifact}
+                      onReveal={(path) => void revealArtifact(path)}
+                    />
+                  )}
               </div>
             </div>
             {showScrollToBottom && (
@@ -559,7 +1133,7 @@ export function LocalTask({
             "min-h-0",
             threadId
               ? "shrink-0 px-4 py-3 sm:px-6 [@media(max-height:42rem)]:py-2"
-              : "flex flex-1 flex-col overflow-auto overscroll-contain px-5 py-8 sm:px-8"
+              : "flex flex-1 flex-col overflow-auto overscroll-contain px-5 py-5 sm:px-8 sm:py-8"
           )}
         >
           <div
@@ -583,53 +1157,6 @@ export function LocalTask({
                     {t("desktopWorkbench.homeDescription")}
                   </p>
                 </header>
-                <section
-                  data-slot="desktop-local-starters"
-                  aria-labelledby="desktop-local-starters-heading"
-                  className="grid gap-2.5"
-                >
-                  <div className="flex items-end justify-between gap-3 px-0.5">
-                    <h2
-                      id="desktop-local-starters-heading"
-                      className="text-sm font-semibold"
-                    >
-                      {t("desktopWorkbench.starterTitle")}
-                    </h2>
-                    <span className="text-xs text-muted-foreground">
-                      {t("desktopWorkbench.starterHint")}
-                    </span>
-                  </div>
-                  <div className="grid gap-2.5 @min-[42rem]/local-task:grid-cols-3">
-                    {starterTasks.map(({ key, icon: Icon, surface }) => (
-                      <Button
-                        key={key}
-                        type="button"
-                        variant="plain"
-                        data-starter={key}
-                        className={cn(
-                          "group grid h-auto min-h-32 w-full content-between gap-5 rounded-2xl border border-(--app-workbench-starter-border) p-4 text-start whitespace-normal transition-[background-color,border-color,transform] duration-150 ease-out hover:border-(--app-workbench-selected-border) active:translate-y-0 active:scale-[0.98] motion-reduce:transition-none",
-                          surface
-                        )}
-                        onClick={() => {
-                          setDraft(t(`desktopWorkbench.starters.${key}.prompt`))
-                          composerInput.current?.focus()
-                        }}
-                      >
-                        <span className="grid size-9 place-items-center rounded-xl bg-(--app-workbench-starter-icon) text-(--app-text) shadow-[var(--app-workbench-starter-icon-shadow)]">
-                          <Icon className="size-4.5" aria-hidden="true" />
-                        </span>
-                        <span className="grid gap-1">
-                          <span className="text-sm font-semibold">
-                            {t(`desktopWorkbench.starters.${key}.title`)}
-                          </span>
-                          <span className="text-xs leading-relaxed text-(--app-control-foreground)">
-                            {t(`desktopWorkbench.starters.${key}.description`)}
-                          </span>
-                        </span>
-                      </Button>
-                    ))}
-                  </div>
-                </section>
               </>
             )}
             {threadId && computerTurn && (
@@ -642,7 +1169,35 @@ export function LocalTask({
               />
             )}
             {error && (
-              <StatusBanner variant="error">
+              <StatusBanner
+                variant={
+                  error === "submitUncertain"
+                    ? "warning"
+                    : error === "submitRetrySafe"
+                      ? "info"
+                      : "error"
+                }
+                actions={
+                  error === "submitUncertain" &&
+                  submission && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={checkingSubmission}
+                      onClick={() => void reconcileSubmission()}
+                    >
+                      {checkingSubmission && (
+                        <Spinner
+                          data-icon="inline-start"
+                          className="motion-reduce:animate-none"
+                        />
+                      )}
+                      {t("desktopWorkbench.checkSubmission")}
+                    </Button>
+                  )
+                }
+              >
                 {t(`desktopWorkbench.${error}`)}
               </StatusBanner>
             )}
@@ -664,14 +1219,86 @@ export function LocalTask({
             )}
             <form
               data-slot="desktop-local-composer"
+              data-drag-active={draggingImages || undefined}
               aria-label={t("conversation.messageInput")}
               className={cn(
                 "grid min-w-0 gap-2.5 rounded-[1.65rem] border border-(--app-workbench-composer-border) bg-(--app-composer) p-3 shadow-[var(--app-workbench-composer-shadow)] transition-[border-color,box-shadow] duration-150 ease-out has-[textarea:focus-visible]:border-ring has-[textarea:focus-visible]:ring-2 has-[textarea:focus-visible]:ring-ring/20 has-[textarea[aria-invalid=true]]:border-destructive has-[textarea:focus-visible]:forced-colors:outline",
                 threadId &&
                   "[@media(max-height:42rem)]:gap-1 [@media(max-height:42rem)]:p-2"
               )}
+              onDragEnter={(event) => {
+                if (!event.dataTransfer.types.includes("Files")) return
+                event.preventDefault()
+                dragDepth.current += 1
+                setDraggingImages(true)
+              }}
+              onDragOver={(event) => {
+                if (!event.dataTransfer.types.includes("Files")) return
+                event.preventDefault()
+                event.dataTransfer.dropEffect = "copy"
+              }}
+              onDragLeave={(event) => {
+                if (!event.dataTransfer.types.includes("Files")) return
+                event.preventDefault()
+                dragDepth.current = Math.max(0, dragDepth.current - 1)
+                if (dragDepth.current === 0) setDraggingImages(false)
+              }}
+              onDrop={droppedImages}
               onSubmit={submit}
             >
+              {draggingImages && (
+                <div
+                  className="grid min-h-16 place-items-center rounded-2xl border border-dashed border-link-foreground bg-(--app-workbench-selected) px-4 text-center text-xs font-medium text-link-foreground"
+                  role="status"
+                >
+                  {t("desktopWorkbench.images.drop")}
+                </div>
+              )}
+              {images.length > 0 && (
+                <ul
+                  className="flex min-w-0 flex-wrap gap-2"
+                  aria-label={t("desktopWorkbench.images.attached")}
+                >
+                  {images.map((image) => (
+                    <li
+                      key={image.id}
+                      className="flex max-w-60 min-w-0 items-center gap-2 rounded-xl border border-divider bg-(--app-workbench-context-surface) p-1.5 pe-1"
+                    >
+                      <img
+                        src={image.previewUrl}
+                        alt=""
+                        width={40}
+                        height={40}
+                        className="size-10 shrink-0 rounded-lg object-cover"
+                      />
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-xs font-medium">
+                          {image.name}
+                        </span>
+                        <span className="block text-[11px] text-muted-foreground tabular-nums">
+                          {formatFileSize(
+                            image.size,
+                            normalizeLanguage(i18n.resolvedLanguage) ?? "zh-CN"
+                          )}
+                        </span>
+                      </span>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon-sm"
+                        className="size-8 shrink-0"
+                        aria-label={t("desktopWorkbench.images.remove", {
+                          name: image.name,
+                        })}
+                        disabled={codex.submitting}
+                        onClick={() => removeImage(image)}
+                      >
+                        <XIcon aria-hidden="true" />
+                      </Button>
+                    </li>
+                  ))}
+                </ul>
+              )}
               <Textarea
                 ref={composerInput}
                 rows={threadId ? 1 : 2}
@@ -690,7 +1317,8 @@ export function LocalTask({
                 }
                 value={draft}
                 disabled={codex.submitting}
-                onChange={(event) => setDraft(event.currentTarget.value)}
+                onChange={(event) => onDraftChange(event.currentTarget.value)}
+                onPaste={pastedImages}
                 onKeyDown={(event) => {
                   if (
                     event.key === "Enter" &&
@@ -707,25 +1335,68 @@ export function LocalTask({
                   {t("desktopWorkbench.promptTooLong")}
                 </p>
               )}
-              {modelUnavailable && preference.isSuccess && !busy && (
-                <p className="px-1 text-xs text-muted-foreground" role="status">
-                  {t("desktopWorkbench.modelUnavailable")}
+              {imageModelUnsupported && (
+                <p className="px-1 text-xs text-destructive-text" role="alert">
+                  {t("desktopWorkbench.imageModelUnsupported")}
                 </p>
               )}
+              {images.length > 0 && !imageModelUnsupported && (
+                <p className="px-1 text-xs text-muted-foreground">
+                  {t("desktopWorkbench.images.remoteNotice")}
+                </p>
+              )}
+              {modelUnavailable &&
+                preference.isSuccess &&
+                !activeTurn &&
+                !busy && (
+                  <p
+                    className="px-1 text-xs text-muted-foreground"
+                    role="status"
+                  >
+                    {t("desktopWorkbench.modelUnavailable")}
+                  </p>
+                )}
               <div
                 data-slot="desktop-local-composer-toolbar"
                 className="flex min-w-0 flex-wrap items-center justify-between gap-x-2 gap-y-1.5 px-0.5"
               >
                 <div className="flex max-w-full min-w-0 flex-wrap items-center gap-0.5">
-                  <span className="inline-flex min-h-9 min-w-0 items-center gap-1.5 rounded-full bg-(--app-active) px-3 text-xs font-medium text-link-foreground">
-                    <LaptopIcon
-                      className="size-3.5 shrink-0"
-                      aria-hidden="true"
-                    />
-                    <span className="truncate">
-                      {t("desktopWorkbench.local")}
-                    </span>
-                  </span>
+                  <Input
+                    ref={imageInput}
+                    type="file"
+                    className="sr-only"
+                    accept={localImageMimeTypes.join(",")}
+                    multiple
+                    disabled={imageInputDisabled}
+                    aria-label={t("desktopWorkbench.images.add")}
+                    onChange={(event) => {
+                      void addImages(
+                        Array.from(event.currentTarget.files ?? [])
+                      )
+                      event.currentTarget.value = ""
+                    }}
+                  />
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-sm"
+                    className="size-9 rounded-full"
+                    aria-label={t("desktopWorkbench.images.add")}
+                    title={t(
+                      selectedModel?.supports_image_input === true
+                        ? "desktopWorkbench.images.add"
+                        : "desktopWorkbench.imageModelUnsupported"
+                    )}
+                    disabled={imageInputDisabled}
+                    aria-busy={imagesPending || undefined}
+                    onClick={() => imageInput.current?.click()}
+                  >
+                    {imagesPending ? (
+                      <Spinner className="motion-reduce:animate-none" />
+                    ) : (
+                      <PaperclipIcon aria-hidden="true" />
+                    )}
+                  </Button>
                   {!threadId ? (
                     <Button
                       type="button"
@@ -775,44 +1446,19 @@ export function LocalTask({
                       <span className="truncate">{workspaceLabel}</span>
                     </span>
                   ) : null}
-                  <Popover>
-                    <PopoverTrigger
-                      render={
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="sm"
-                          className="h-9 max-w-full min-w-0 shrink rounded-full px-3 text-xs font-normal text-muted-foreground hover:bg-(--app-workbench-context-surface) motion-reduce:transition-none"
-                        />
-                      }
-                    >
-                      <ShieldCheckIcon
-                        data-icon="inline-start"
-                        aria-hidden="true"
-                      />
-                      <span className="truncate">
-                        {t("desktopWorkbench.approvalPolicyLabel")}
-                      </span>
-                      <ChevronDownIcon
-                        data-icon="inline-end"
-                        className="size-3"
-                        aria-hidden="true"
-                      />
-                    </PopoverTrigger>
-                    <PopoverContent
-                      side="top"
-                      align="start"
-                      sideOffset={8}
-                      className="w-72 max-w-[calc(100vw-2rem)] gap-1.5 rounded-xl motion-reduce:animate-none"
-                    >
-                      <PopoverTitle className="text-sm font-semibold">
-                        {t("desktopWorkbench.approvalPolicyLabel")}
-                      </PopoverTitle>
-                      <PopoverDescription className="text-xs leading-relaxed">
-                        {t("desktopWorkbench.approvalPolicyDescription")}
-                      </PopoverDescription>
-                    </PopoverContent>
-                  </Popover>
+                  <span
+                    className="inline-flex min-h-9 max-w-full min-w-0 items-center gap-1.5 rounded-full px-3 text-xs text-muted-foreground"
+                    aria-label={`${t("desktopWorkbench.approvalPolicyLabel")}. ${t("desktopWorkbench.approvalPolicyDescription")}`}
+                    title={t("desktopWorkbench.approvalPolicyDescription")}
+                  >
+                    <ShieldCheckIcon
+                      className="size-3.5 shrink-0"
+                      aria-hidden="true"
+                    />
+                    <span className="truncate">
+                      {t("desktopWorkbench.approvalPolicyLabel")}
+                    </span>
+                  </span>
                 </div>
                 <div className="ms-auto flex max-w-full min-w-0 items-center justify-end gap-1.5">
                   {preference.isPending ? (
@@ -872,21 +1518,7 @@ export function LocalTask({
                       />
                     )
                   ) : null}
-                  <Button
-                    type="button"
-                    size="icon-sm"
-                    variant="ghost"
-                    aria-label={t("desktopWorkbench.settings.refreshModels")}
-                    title={t("desktopWorkbench.settings.refreshModels")}
-                    className="size-9 rounded-full"
-                    aria-disabled={preference.isFetching || undefined}
-                    onClick={() => {
-                      if (!preference.isFetching) void preference.refetch()
-                    }}
-                  >
-                    <RefreshCwIcon aria-hidden="true" />
-                  </Button>
-                  {activeTurn ? (
+                  {activeTurn && (
                     <Button
                       type="button"
                       data-action="stop-turn"
@@ -898,6 +1530,7 @@ export function LocalTask({
                           ? "conversation.interrupting"
                           : "conversation.stop"
                       )}
+                      aria-keyshortcuts="Meta+. Control+."
                       title={t(
                         stoppedTurnId === activeTurn.id
                           ? "conversation.interrupting"
@@ -915,29 +1548,90 @@ export function LocalTask({
                         />
                       )}
                     </Button>
-                  ) : (
-                    <Button
-                      type="submit"
-                      size="icon-lg"
-                      className="size-10 rounded-full shadow-none motion-reduce:transition-none"
-                      aria-label={t("conversation.send")}
-                      title={t("conversation.send")}
-                      aria-busy={codex.submitting || undefined}
-                      disabled={!canSubmit}
-                    >
-                      {codex.submitting ? (
-                        <Spinner className="motion-reduce:animate-none" />
-                      ) : (
-                        <ArrowUpIcon aria-hidden="true" />
-                      )}
-                    </Button>
                   )}
+                  <Button
+                    type="submit"
+                    size="icon-lg"
+                    className="size-10 rounded-full shadow-none motion-reduce:transition-none"
+                    aria-label={t(
+                      activeTurn
+                        ? "desktopWorkbench.sendSteer"
+                        : "conversation.send"
+                    )}
+                    aria-keyshortcuts="Meta+Enter Control+Enter"
+                    title={t(
+                      activeTurn
+                        ? "desktopWorkbench.sendSteer"
+                        : "conversation.send"
+                    )}
+                    aria-busy={codex.submitting || undefined}
+                    disabled={!canSubmit}
+                  >
+                    {codex.submitting ? (
+                      <Spinner className="motion-reduce:animate-none" />
+                    ) : (
+                      <ArrowUpIcon aria-hidden="true" />
+                    )}
+                  </Button>
                 </div>
               </div>
             </form>
-            <p className="px-1 text-center text-xs leading-relaxed text-pretty text-muted-foreground">
-              {t("desktopWorkbench.localInferenceNotice")}
-            </p>
+            {!threadId && (
+              <p className="px-1 text-center text-xs leading-relaxed text-pretty text-muted-foreground">
+                {t("desktopWorkbench.localInferenceNotice")}
+              </p>
+            )}
+            {!threadId && (
+              <section
+                data-slot="desktop-local-starters"
+                aria-labelledby="desktop-local-starters-heading"
+                className="grid gap-2.5"
+              >
+                <div className="flex items-end justify-between gap-3 px-0.5">
+                  <h2
+                    id="desktop-local-starters-heading"
+                    className="text-sm font-semibold"
+                  >
+                    {t("desktopWorkbench.starterTitle")}
+                  </h2>
+                  <span className="text-xs text-muted-foreground">
+                    {t("desktopWorkbench.starterHint")}
+                  </span>
+                </div>
+                <div className="grid gap-2.5 @min-[42rem]/local-task:grid-cols-3">
+                  {starterTasks.map(({ key, icon: Icon, surface }) => (
+                    <Button
+                      key={key}
+                      type="button"
+                      variant="plain"
+                      data-starter={key}
+                      className={cn(
+                        "group grid h-auto min-h-16 w-full grid-cols-[auto_minmax(0,1fr)] items-center gap-3 rounded-xl border border-(--app-workbench-starter-border) p-3 text-start whitespace-normal transition-[background-color,border-color,transform] duration-150 ease-out hover:border-(--app-workbench-selected-border) active:translate-y-0 active:scale-[0.98] motion-reduce:transition-none @min-[42rem]/local-task:min-h-32 @min-[42rem]/local-task:grid-cols-1 @min-[42rem]/local-task:content-between @min-[42rem]/local-task:items-stretch @min-[42rem]/local-task:gap-5 @min-[42rem]/local-task:rounded-2xl @min-[42rem]/local-task:p-4",
+                        surface
+                      )}
+                      onClick={() => {
+                        onDraftChange(
+                          t(`desktopWorkbench.starters.${key}.prompt`)
+                        )
+                        composerInput.current?.focus()
+                      }}
+                    >
+                      <span className="grid size-9 place-items-center rounded-xl bg-(--app-workbench-starter-icon) text-(--app-text) shadow-[var(--app-workbench-starter-icon-shadow)]">
+                        <Icon className="size-4.5" aria-hidden="true" />
+                      </span>
+                      <span className="grid min-w-0 gap-1">
+                        <span className="text-sm font-semibold">
+                          {t(`desktopWorkbench.starters.${key}.title`)}
+                        </span>
+                        <span className="text-xs leading-relaxed text-(--app-control-foreground)">
+                          {t(`desktopWorkbench.starters.${key}.description`)}
+                        </span>
+                      </span>
+                    </Button>
+                  ))}
+                </div>
+              </section>
+            )}
           </div>
         </div>
       )}
@@ -952,6 +1646,113 @@ export function LocalTask({
       <div className="@container/local-task flex min-h-0 min-w-0 flex-1 flex-col">
         {content}
       </div>
+      {taskOverviewWide &&
+        overviewOpen &&
+        thread.data &&
+        changedFiles.length > 0 && (
+          <aside
+            id="desktop-local-task-overview"
+            data-slot="desktop-local-task-overview"
+            aria-labelledby="desktop-local-task-overview-heading"
+            className="flex min-h-0 w-[min(38%,20rem)] min-w-[17rem] shrink-0 flex-col border-s border-divider bg-card"
+          >
+            <header className="flex min-w-0 items-center gap-2 border-b border-divider px-4 py-2">
+              <h2
+                ref={overviewHeading}
+                id="desktop-local-task-overview-heading"
+                tabIndex={-1}
+                className="min-w-0 flex-1 text-sm leading-snug font-semibold wrap-anywhere focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ring"
+              >
+                {t("desktopWorkbench.localFiles")}
+              </h2>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={!canReview}
+                aria-busy={reviewPending || undefined}
+                onClick={reviewChanges}
+              >
+                {reviewPending ? (
+                  <Spinner
+                    data-icon="inline-start"
+                    className="motion-reduce:animate-none"
+                  />
+                ) : (
+                  <ScanSearchIcon data-icon="inline-start" aria-hidden="true" />
+                )}
+                {t("desktopWorkbench.review.action")}
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                aria-label={t("conversation.taskOverview.close")}
+                onClick={() => {
+                  setOverviewOpen(false)
+                  overviewToggle.current?.focus({ preventScroll: true })
+                }}
+              >
+                <XIcon aria-hidden="true" />
+              </Button>
+            </header>
+            <div className="min-h-0 flex-1 overflow-auto overscroll-contain p-4">
+              <dl className="mb-4 grid gap-2 rounded-xl border border-divider bg-(--app-activity-surface) p-3 text-xs">
+                <div className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-2">
+                  <dt className="text-muted-foreground">
+                    {t("conversation.taskOverview.sources")}
+                  </dt>
+                  <dd className="flex min-w-0 items-center justify-end gap-1.5 font-medium">
+                    <LaptopIcon
+                      className="size-3.5 shrink-0"
+                      aria-hidden="true"
+                    />
+                    <span className="truncate">
+                      {t("desktopWorkbench.local")}
+                    </span>
+                  </dd>
+                </div>
+                <div className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-2">
+                  <dt className="text-muted-foreground">
+                    {t("conversation.taskOverview.context")}
+                  </dt>
+                  <dd
+                    className="flex min-w-0 items-center justify-end gap-1.5 font-medium"
+                    title={thread.data.cwd}
+                  >
+                    <FolderOpenIcon
+                      className="size-3.5 shrink-0"
+                      aria-hidden="true"
+                    />
+                    <span className="truncate">
+                      {localFileLabel(thread.data.cwd)}
+                    </span>
+                  </dd>
+                </div>
+              </dl>
+              <LocalTaskFileList
+                thread={thread.data}
+                paths={changedFiles}
+                onPreview={openArtifact}
+                onReveal={(path) => void revealArtifact(path)}
+              />
+              {completedChanges.length > 0 ? (
+                <LocalFileChangeReview
+                  changes={completedChanges}
+                  truncated={changesTruncated}
+                  className="mt-4"
+                />
+              ) : latestTurnDiff?.diff ? (
+                <div className="mt-4">
+                  <LocalUnifiedDiff
+                    diff={latestTurnDiff.diff}
+                    truncated={latestTurnDiff.truncated}
+                  />
+                </div>
+              ) : null}
+            </div>
+          </aside>
+        )}
       {artifact && thread.data && (
         <LocalArtifactPreview
           key={artifact.path}
@@ -971,18 +1772,235 @@ export function LocalTask({
 
 const LocalTranscript = memo(function LocalTranscript({
   turns,
+  plans,
+  navigationRef,
 }: {
   turns: readonly LocalCodexTurn[]
+  plans: ReadonlyMap<string, LocalCodexPlan | undefined>
+  navigationRef: Ref<ConversationThreadNavigation>
 }) {
-  return turns.map((turn) => <LocalTurn key={turn.id} turn={turn} />)
+  return turns.length > localTranscriptVirtualizationThreshold ? (
+    <VirtualLocalTranscript
+      turns={turns}
+      plans={plans}
+      navigationRef={navigationRef}
+    />
+  ) : (
+    <StaticLocalTranscript
+      turns={turns}
+      plans={plans}
+      navigationRef={navigationRef}
+    />
+  )
 })
 
-const LocalTurn = memo(function LocalTurn({ turn }: { turn: LocalCodexTurn }) {
+function StaticLocalTranscript({
+  turns,
+  plans,
+  navigationRef,
+}: {
+  turns: readonly LocalCodexTurn[]
+  plans: ReadonlyMap<string, LocalCodexPlan | undefined>
+  navigationRef: Ref<ConversationThreadNavigation>
+}) {
+  useImperativeHandle(
+    navigationRef,
+    () => ({
+      scrollToMessage: () => false,
+      scrollToLatest: () => false,
+      cancelScroll: () => {},
+    }),
+    []
+  )
+  return turns.map((turn) => (
+    <LocalTurn key={turn.id} turn={turn} plan={plans.get(turn.id)} />
+  ))
+}
+
+function VirtualLocalTranscript({
+  turns,
+  plans,
+  navigationRef,
+}: {
+  turns: readonly LocalCodexTurn[]
+  plans: ReadonlyMap<string, LocalCodexPlan | undefined>
+  navigationRef: Ref<ConversationThreadNavigation>
+}) {
+  "use no memo"
+  const host = useRef<HTMLDivElement>(null)
+  const navigationRequest = useRef<
+    { kind: "message" } | { kind: "latest"; behavior: ScrollBehavior } | null
+  >(null)
+  const [scrollElement, setScrollElement] = useState<HTMLElement | null>(null)
+  const [scrollMargin, setScrollMargin] = useState(0)
+  const [retainedTurnId, setRetainedTurnId] = useState<string>()
+  const retainedIndex = turns.findIndex((turn) => turn.id === retainedTurnId)
+  const getItemKey = useCallback((index: number) => turns[index].id, [turns])
+  const lastTurnId = turns.at(-1)?.id
+  const virtualizer = useVirtualizer<HTMLElement, HTMLDivElement>({
+    count: turns.length,
+    getScrollElement: () => scrollElement,
+    estimateSize: () => 280,
+    getItemKey,
+    overscan: 3,
+    anchorTo: "end",
+    scrollEndThreshold: -1,
+    scrollMargin,
+    directDomUpdates: true,
+    directDomUpdatesMode: "position",
+    useFlushSync: false,
+    rangeExtractor: (range) => {
+      const indexes = defaultRangeExtractor(range)
+      return retainedIndex < 0
+        ? indexes
+        : [...new Set([...indexes, retainedIndex])].sort((a, b) => a - b)
+    },
+  })
+  virtualizer.shouldAdjustScrollPositionOnItemSizeChange = (
+    item,
+    _delta,
+    instance
+  ) => item.end <= (instance.scrollOffset ?? 0)
+
+  useLayoutEffect(() => {
+    setScrollElement(
+      host.current?.closest<HTMLElement>(
+        '[data-slot="desktop-local-transcript"]'
+      ) ?? null
+    )
+  }, [])
+  useLayoutEffect(() => {
+    const element = host.current
+    if (!element || !scrollElement) return
+    const updateMargin = () =>
+      setScrollMargin(
+        element.getBoundingClientRect().top -
+          scrollElement.getBoundingClientRect().top +
+          scrollElement.scrollTop
+      )
+    updateMargin()
+    const observer = new ResizeObserver(updateMargin)
+    observer.observe(scrollElement)
+    if (scrollElement.firstElementChild)
+      observer.observe(scrollElement.firstElementChild)
+    return () => observer.disconnect()
+  }, [scrollElement])
+  useLayoutEffect(() => {
+    if (
+      !scrollElement ||
+      !lastTurnId ||
+      navigationRequest.current?.kind !== "latest"
+    )
+      return
+    virtualizer.scrollToEnd({
+      behavior: navigationRequest.current.behavior,
+    })
+    scrollElement.scrollTo({
+      top: scrollElement.scrollHeight,
+      behavior: navigationRequest.current.behavior,
+    })
+  }, [lastTurnId, scrollElement, turns.length, virtualizer])
+  useImperativeHandle(
+    navigationRef,
+    () => ({
+      scrollToMessage: (itemId) => {
+        const index = turns.findIndex((turn) =>
+          turn.items.some((item) => item.id === itemId)
+        )
+        if (index < 0) return false
+        navigationRequest.current = { kind: "message" }
+        virtualizer.scrollToIndex(index, {
+          align: "start",
+          behavior: "auto",
+        })
+        return true
+      },
+      scrollToLatest: (behavior) => {
+        if (!scrollElement || turns.length === 0) return false
+        navigationRequest.current = { kind: "latest", behavior }
+        virtualizer.scrollToEnd({ behavior })
+        scrollElement.scrollTo({ top: scrollElement.scrollHeight, behavior })
+        return true
+      },
+      cancelScroll: () => {
+        if (!scrollElement || !navigationRequest.current) return
+        navigationRequest.current = null
+        virtualizer.scrollToOffset(scrollElement.scrollTop, {
+          behavior: "auto",
+        })
+      },
+    }),
+    [scrollElement, turns, virtualizer]
+  )
+
+  return (
+    <div
+      ref={host}
+      data-slot="desktop-local-virtual-transcript"
+      data-testid="desktop-local-virtual-transcript"
+      className="relative w-full"
+    >
+      <div ref={virtualizer.containerRef} className="relative w-full">
+        {virtualizer.getVirtualItems().map((virtualItem) => {
+          const turn = turns[virtualItem.index]
+          return (
+            <div
+              key={virtualItem.key}
+              ref={virtualizer.measureElement}
+              data-index={virtualItem.index}
+              data-turn-id={turn.id}
+              className={cn(
+                "absolute top-0 left-0 w-full",
+                virtualItem.index < turns.length - 1 &&
+                  "pb-7 [@media(max-height:42rem)]:pb-4"
+              )}
+              onFocusCapture={() => setRetainedTurnId(turn.id)}
+              onPointerDownCapture={() => setRetainedTurnId(turn.id)}
+            >
+              <LocalTurn turn={turn} plan={plans.get(turn.id)} />
+            </div>
+          )
+        })}
+      </div>
+    </div>
+  )
+}
+
+const LocalTurn = memo(function LocalTurn({
+  turn,
+  plan,
+}: {
+  turn: LocalCodexTurn
+  plan?: LocalCodexPlan
+}) {
   const { t } = useTranslation()
+  const completedReview = turn.items.findLast(
+    (item) => item.kind === "review" && item.status === "completed"
+  )
   return (
     <div className="flex flex-col gap-3">
+      {plan && (
+        <LocalTurnPlan plan={plan} active={turn.status === "inProgress"} />
+      )}
       {turn.items.map((item) => {
         if (item.kind === "user" || item.kind === "assistant") {
+          if (
+            item.kind === "assistant" &&
+            completedReview?.text &&
+            item.text === completedReview.text
+          )
+            return null
+          const text =
+            item.kind === "user" && item.imageCount
+              ? [
+                  item.text,
+                  t("desktopWorkbench.images.message", {
+                    count: item.imageCount,
+                  }),
+                ]
+                  .filter(Boolean)
+                  .join("\n\n")
+              : (item.text ?? "")
           return (
             <WorkbenchMessage
               key={item.id}
@@ -991,8 +2009,88 @@ const LocalTurn = memo(function LocalTurn({ turn }: { turn: LocalCodexTurn }) {
               markdown={
                 item.kind === "assistant" && turn.status !== "inProgress"
               }
-              text={item.text ?? ""}
+              text={text}
             />
+          )
+        }
+        if (item.kind === "review") {
+          if (item.status === "inProgress" && completedReview) return null
+          if (item.status === "completed") {
+            return (
+              <WorkbenchMessage
+                key={item.id}
+                label={t("desktopWorkbench.review.title")}
+                markdown
+                text={item.text || t("desktopWorkbench.review.completed")}
+              />
+            )
+          }
+          return (
+            <div
+              key={item.id}
+              role="status"
+              className="flex items-center gap-2 rounded-lg border border-divider bg-(--app-activity-surface) px-3 py-2.5 text-xs text-muted-foreground"
+            >
+              <Spinner className="size-3.5 motion-reduce:animate-none" />
+              <ScanSearchIcon className="size-3.5" aria-hidden="true" />
+              <span>{t("desktopWorkbench.review.running")}</span>
+            </div>
+          )
+        }
+        if (item.kind === "fileChange") {
+          const status = item.status === "inProgress" ? "running" : item.status
+          return (
+            <Collapsible
+              key={item.id}
+              data-slot="desktop-local-file-change"
+              className="min-w-0 rounded-lg border border-divider bg-(--app-activity-surface) text-xs"
+            >
+              <CollapsibleTrigger
+                render={<Button variant="ghost" size="sm" />}
+                className="group flex h-8 w-full min-w-0 justify-start gap-2 px-2.5 text-xs font-normal text-muted-foreground motion-reduce:transition-none"
+              >
+                <FilesIcon className="size-3.5" aria-hidden="true" />
+                <span className="truncate">
+                  {t("desktopWorkbench.fileChanges")}
+                </span>
+                {status && (
+                  <span
+                    className={cn(
+                      "ms-auto truncate",
+                      status === "failed" && "text-destructive-text"
+                    )}
+                  >
+                    {t(`statuses.${status}`)}
+                  </span>
+                )}
+                <ChevronDownIcon
+                  className={cn(
+                    "size-3.5 transition-transform group-data-panel-open:rotate-180 motion-reduce:transition-none",
+                    !status && "ms-auto"
+                  )}
+                  aria-hidden="true"
+                />
+              </CollapsibleTrigger>
+              {((item.changes?.length ?? 0) > 0 ||
+                (item.paths?.length ?? 0) > 0) && (
+                <CollapsibleContent keepMounted={false}>
+                  <div className="border-t border-divider p-2.5">
+                    {(item.changes?.length ?? 0) > 0 ? (
+                      <LocalFileChangeReview
+                        changes={item.changes ?? []}
+                        truncated={item.truncated}
+                      />
+                    ) : (
+                      <ul className="grid gap-1 font-mono wrap-anywhere">
+                        {item.paths?.map((path) => (
+                          <li key={path}>{localFileLabel(path)}</li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                </CollapsibleContent>
+              )}
+            </Collapsible>
           )
         }
         if (item.kind !== "command") return null
@@ -1026,19 +2124,191 @@ const LocalTurn = memo(function LocalTurn({ turn }: { turn: LocalCodexTurn }) {
                 aria-hidden="true"
               />
             </CollapsibleTrigger>
-            <CollapsibleContent>
+            <CollapsibleContent keepMounted={false}>
               <pre className="max-h-64 overflow-auto border-t border-divider px-3 py-2.5 wrap-anywhere whitespace-pre-wrap">
                 {[item.text, item.output].filter(Boolean).join("\n\n")}
               </pre>
+              {item.truncated && (
+                <p className="border-t border-divider px-3 py-2 text-xs text-muted-foreground">
+                  {t("desktopWorkbench.commandOutputTruncated")}
+                </p>
+              )}
             </CollapsibleContent>
           </Collapsible>
         )
       })}
-      {(turn.status === "failed" || turn.status === "interrupted") && (
-        <p role="status" className="text-xs text-muted-foreground">
-          {t(`desktopWorkbench.turnStatus.${turn.status}`)}
-        </p>
+      {turn.diff &&
+        !turn.items.some(
+          (item) =>
+            item.kind === "fileChange" && (item.changes?.length ?? 0) > 0
+        ) && <LocalUnifiedDiff diff={turn.diff} truncated={turn.truncated} />}
+      {turn.status === "failed" && turn.errorCode ? (
+        <div
+          role="status"
+          className="flex items-start gap-2 rounded-lg border border-destructive/25 bg-destructive/5 px-3 py-2.5 text-xs leading-relaxed text-destructive-text"
+        >
+          <CircleAlertIcon
+            className="mt-0.5 size-3.5 shrink-0"
+            aria-hidden="true"
+          />
+          <p>{t(`desktopWorkbench.turnError.${turn.errorCode}`)}</p>
+        </div>
+      ) : (
+        (turn.status === "failed" || turn.status === "interrupted") && (
+          <p role="status" className="text-xs text-muted-foreground">
+            {t(`desktopWorkbench.turnStatus.${turn.status}`)}
+          </p>
+        )
       )}
     </div>
   )
 })
+
+function LocalTurnPlan({
+  plan,
+  active,
+}: {
+  plan: LocalCodexPlan
+  active: boolean
+}) {
+  const { t } = useTranslation()
+  if (plan.steps.length === 0 && !plan.explanation) return null
+  const completed = plan.steps.filter(
+    (step) => step.status === "completed"
+  ).length
+  const summary = t("desktopWorkbench.plan.summary", {
+    completed,
+    total: plan.steps.length,
+  })
+  const body = (
+    <div className="grid gap-2 border-t border-divider px-3 py-2.5">
+      {plan.explanation && (
+        <p className="text-xs leading-relaxed text-muted-foreground">
+          {plan.explanation}
+        </p>
+      )}
+      {plan.steps.length > 0 && (
+        <ol className="grid gap-1.5">
+          {plan.steps.map((step, index) => {
+            const Icon =
+              step.status === "completed"
+                ? CheckIcon
+                : step.status === "inProgress"
+                  ? CircleDotIcon
+                  : CircleIcon
+            return (
+              <li
+                key={`${index}:${step.step}`}
+                className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-2 text-xs"
+              >
+                <Icon
+                  className="mt-0.5 size-3.5 text-muted-foreground"
+                  aria-hidden="true"
+                />
+                <span className="wrap-anywhere">{step.step}</span>
+                <span className="text-[11px] text-muted-foreground">
+                  {t(`desktopWorkbench.plan.status.${step.status}`)}
+                </span>
+              </li>
+            )
+          })}
+        </ol>
+      )}
+    </div>
+  )
+  if (active) {
+    return (
+      <section
+        data-slot="desktop-local-plan"
+        data-state="active"
+        aria-label={t("desktopWorkbench.plan.title")}
+        className="min-w-0 rounded-xl border border-divider bg-(--app-activity-surface)"
+      >
+        <div className="flex min-h-9 min-w-0 items-center gap-2 px-3 text-xs">
+          <CircleDotIcon
+            className="size-3.5 shrink-0 text-link-foreground"
+            aria-hidden="true"
+          />
+          <span className="font-medium">
+            {t("desktopWorkbench.plan.title")}
+          </span>
+          <span className="ms-auto text-muted-foreground">{summary}</span>
+        </div>
+        {body}
+      </section>
+    )
+  }
+  return (
+    <Collapsible
+      data-slot="desktop-local-plan"
+      data-state="completed"
+      className="min-w-0 rounded-xl border border-divider bg-(--app-activity-surface)"
+    >
+      <CollapsibleTrigger
+        render={<Button variant="ghost" size="sm" />}
+        className="group flex h-9 w-full min-w-0 justify-start gap-2 px-3 text-xs font-normal motion-reduce:transition-none"
+      >
+        <CheckIcon
+          className="size-3.5 shrink-0 text-success"
+          aria-hidden="true"
+        />
+        <span className="font-medium">{t("desktopWorkbench.plan.title")}</span>
+        <span className="ms-auto text-muted-foreground">{summary}</span>
+        <ChevronDownIcon
+          className="size-3.5 text-muted-foreground transition-transform group-data-panel-open:rotate-180 motion-reduce:transition-none"
+          aria-hidden="true"
+        />
+      </CollapsibleTrigger>
+      <CollapsibleContent keepMounted={false}>{body}</CollapsibleContent>
+    </Collapsible>
+  )
+}
+
+function readLocalImage(
+  file: File
+): Promise<{ base64: string; previewUrl: string }> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.addEventListener("error", () =>
+      reject(reader.error ?? new Error("LOCAL_IMAGE_READ_FAILED"))
+    )
+    reader.addEventListener("load", () => {
+      if (typeof reader.result !== "string") {
+        reject(new Error("LOCAL_IMAGE_READ_FAILED"))
+        return
+      }
+      const separator = reader.result.indexOf(",")
+      if (separator < 0) {
+        reject(new Error("LOCAL_IMAGE_READ_FAILED"))
+        return
+      }
+      const previewUrl =
+        typeof URL.createObjectURL === "function"
+          ? URL.createObjectURL(file)
+          : reader.result
+      resolve({
+        base64: reader.result.slice(separator + 1),
+        previewUrl,
+      })
+    })
+    reader.readAsDataURL(file)
+  })
+}
+
+function revokeLocalImagePreview(previewUrl: string) {
+  if (
+    previewUrl.startsWith("blob:") &&
+    typeof URL.revokeObjectURL === "function"
+  )
+    URL.revokeObjectURL(previewUrl)
+}
+
+function localImageError(
+  error: unknown
+): "imageFailed" | "imageInvalid" | "imageTooLarge" | "imageLimit" {
+  const message = error instanceof Error ? error.message : String(error)
+  if (message.includes("DESKTOP_CODEX_IMAGE_TOO_LARGE")) return "imageTooLarge"
+  if (message.includes("DESKTOP_CODEX_IMAGE_LIMIT")) return "imageLimit"
+  if (message.includes("DESKTOP_CODEX_IMAGE_INVALID")) return "imageInvalid"
+  return "imageFailed"
+}

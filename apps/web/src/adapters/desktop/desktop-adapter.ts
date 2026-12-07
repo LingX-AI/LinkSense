@@ -16,10 +16,12 @@ import {
 const hostInfoSchema = z.strictObject({
   bridgeVersion: z.literal(1),
   serverUrl: z.url(),
+  instanceName: z.string().min(1).optional(),
   platform: z.enum(["darwin", "windows"]),
   version: z.string().min(1),
   macSignOut: z.literal(true).optional(),
   desktopWorkbench: z.boolean().optional(),
+  canChangeServer: z.boolean().optional(),
 })
 
 const desktopUpdateStates = [
@@ -129,19 +131,6 @@ export type DesktopWorkspaceNotice = z.infer<
 export type DesktopArtifactDownloadSaved = z.infer<
   typeof artifactDownloadSavedSchema
 >
-
-const cloudArtifactSaveSchema = artifactDownloadSavedSchema
-  .extend({
-    name: artifactDownloadSavedSchema.shape.name.refine(
-      (name) =>
-        name !== "." &&
-        name !== ".." &&
-        !name.includes("/") &&
-        !name.includes("\0")
-    ),
-  })
-  .partial({ handle: true })
-  .nullable()
 
 export type DesktopNotificationResult =
   "shown" | "denied" | "unsupported" | "cancelled" | "stale" | "failed"
@@ -301,21 +290,6 @@ export async function revealDesktopArtifactDownload(
   )
 }
 
-export async function saveDesktopCloudArtifact(
-  conversationId: string,
-  fileId: string,
-  suggestedName: string
-): Promise<z.infer<typeof cloudArtifactSaveSchema>> {
-  if (!isMacDesktopHost()) throw new Error("DESKTOP_HOST_UNAVAILABLE")
-  return cloudArtifactSaveSchema.parse(
-    await Desktop.saveCloudWorkbenchArtifact(
-      conversationId,
-      fileId,
-      suggestedName
-    )
-  )
-}
-
 /** Native completion events carry an opaque handle and the saved file name. */
 export function subscribeDesktopArtifactSaved(
   listener: (saved: DesktopArtifactDownloadSaved) => void
@@ -389,8 +363,12 @@ export function isMacDesktopHost(): boolean {
   return isDesktopHost() && hostInfo?.platform === "darwin"
 }
 
+export function isWindowsDesktopHost(): boolean {
+  return isDesktopHost() && hostInfo?.platform === "windows"
+}
+
 export function supportsDesktopWorkbench(): boolean {
-  return isMacDesktopHost() && hostInfo?.desktopWorkbench === true
+  return isDesktopHost() && hostInfo?.desktopWorkbench === true
 }
 
 export function supportsMacDesktopSignOut(): boolean {
@@ -619,7 +597,12 @@ function verifyApprovalNotificationClick(
 // Notification clicks may launch the app, so the listener is installed before
 // React mounts and holds the target until the router is ready.
 export function installDesktopNotificationClickBridge(): void {
-  if (notificationClickBridgeInstalled || !isDesktopHost()) return
+  if (
+    notificationClickBridgeInstalled ||
+    !isDesktopHost() ||
+    supportsDesktopWorkbench()
+  )
+    return
   notificationClickBridgeInstalled = true
   events.desktopNotificationClick.on((value) => {
     const target = desktopNotificationClickSchema.safeParse(value)
@@ -654,7 +637,7 @@ export function scopeDesktopNotificationNavigation(
   search = "",
   hash = ""
 ) {
-  if (!isDesktopHost()) return
+  if (!isDesktopHost() || supportsDesktopWorkbench()) return
   installDesktopNotificationClickBridge()
   if (
     launchContext.ready &&
@@ -691,10 +674,11 @@ export function scopeDesktopNotificationNavigation(
 }
 
 export const desktopUpdateSettingsHref =
-  "/settings/general#desktop-update-heading" as const
+  "/settings/desktop#desktop-update-heading" as const
 
 const desktopMenuPathSchema = z.enum([
   "/settings/general",
+  "/settings/desktop",
   "/conversations/new",
 ])
 // Go validates the 8-4-4-4-12 hex shape. z.guid() mirrors that native parsing
@@ -756,6 +740,7 @@ export function installDesktopNavigationBridge(): void {
       // Malformed or unknown native values are not navigation. They must not
       // invalidate an exact-pair check that is already in flight.
       if (!conversationPath.success) return
+      if (supportsDesktopWorkbench()) return
       // A recognized conversation link wins over a pending approval prompt,
       // including one buffered before its exact-pair check started. Completion
       // clicks keep their existing draft-handoff priority.
@@ -963,8 +948,8 @@ export async function initializeDesktopHost(): Promise<null> {
     document.documentElement.dataset.desktopPlatform =
       nativePlatform === "darwin" ? "darwin" : "windows"
   }
-  installDesktopNotificationClickBridge()
   hostInfo = hostInfoSchema.parse(await Desktop.info())
+  installDesktopNotificationClickBridge()
   document.documentElement.dataset.desktopPlatform = hostInfo.platform
   if (hostInfo.platform === "windows" || supportsDesktopWorkbench()) {
     pendingPairingNavigation = null
@@ -986,6 +971,21 @@ export function getDesktopServerUrl(): string | null {
   if (!isDesktopHost()) return null
   if (!hostInfo) throw new Error("DESKTOP_HOST_NOT_READY")
   return hostInfo.serverUrl
+}
+
+export function getDesktopInstanceName(): string | null {
+  if (!isDesktopHost()) return null
+  if (!hostInfo) throw new Error("DESKTOP_HOST_NOT_READY")
+  return hostInfo.instanceName ?? null
+}
+
+export function canChangeDesktopServer(): boolean {
+  return isDesktopHost() && hostInfo?.canChangeServer === true
+}
+
+export async function changeDesktopServer(): Promise<void> {
+  if (!canChangeDesktopServer()) throw new Error("DESKTOP_SERVER_FIXED")
+  await Desktop.changeServer()
 }
 
 export function getDesktopPlatform(): "darwin" | "windows" | null {

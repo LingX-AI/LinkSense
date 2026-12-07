@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next"
 import { useNavigate } from "react-router-dom"
 import {
   getDesktopUpdateRequired,
+  desktopUpdateSettingsHref,
   isMacDesktopHost,
   showDesktopUpdateNotification,
   subscribeDesktopUpdate,
@@ -129,7 +130,7 @@ function AvailableDesktopUpdateToast() {
           label: t("common.view"),
           onClick: () => {
             notify.dismiss(desktopUpdateToastId)
-            navigate("/settings/general")
+            navigate(desktopUpdateSettingsHref)
           },
         },
       })

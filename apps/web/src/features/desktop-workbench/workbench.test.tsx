@@ -4,6 +4,7 @@ import {
   QueryClientProvider,
 } from "@tanstack/react-query"
 import dayjs from "dayjs"
+import { Profiler } from "react"
 import {
   act,
   cleanup,
@@ -28,18 +29,13 @@ import { BootstrapProvider } from "@/app/bootstrap-context"
 import { BootstrapContext } from "@/app/bootstrap-state"
 import i18n from "@/i18n"
 
-import {
-  desktopCloudPath,
-  desktopLocalPath,
-  desktopSettingsPath,
-} from "./paths"
+import { desktopLocalPath, desktopSettingsPath } from "./paths"
 
 const native = vi.hoisted(() => ({
   present: true,
   hostInfo: vi.fn(),
   request: vi.fn(),
   openExternal: vi.fn(),
-  save: vi.fn(),
   recheck: vi.fn(),
   choose: vi.fn(),
   status: vi.fn(),
@@ -54,13 +50,24 @@ const native = vi.hoisted(() => ({
   thread: vi.fn(),
   history: vi.fn(),
   approvals: vi.fn(),
+  questions: vi.fn(),
   respond: vi.fn(),
+  answerQuestions: vi.fn(),
+  reconcile: vi.fn(),
   start: vi.fn(),
   continue: vi.fn(),
+  steer: vi.fn(),
   interrupt: vi.fn(),
+  rename: vi.fn(),
+  delete: vi.fn(),
+  importImage: vi.fn(),
+  removeImage: vi.fn(),
+  review: vi.fn(),
+  reportPerformance: vi.fn(),
   preview: vi.fn(),
   reveal: vi.fn(),
   listen: vi.fn(),
+  statusListen: vi.fn(),
   navigate: undefined as ((path: string) => void) | undefined,
 }))
 
@@ -74,7 +81,6 @@ vi.mock("@/adapters/desktop/mygo", () => ({
     info: native.hostInfo,
     notificationsSupported: () => false,
     openExternal: native.openExternal,
-    saveCloudWorkbenchArtifact: native.save,
     checkLocalCodex: native.recheck,
     chooseLocalCodex: native.choose,
     localCodexStatus: native.status,
@@ -93,10 +99,20 @@ vi.mock("@/adapters/desktop/mygo", () => ({
     readLocalCodexThread: native.thread,
     readLocalCodexHistory: native.history,
     listLocalCodexApprovals: { with: () => native.approvals },
+    listLocalCodexQuestions: { with: () => native.questions },
     respondLocalCodexApproval: native.respond,
+    respondLocalCodexQuestions: native.answerQuestions,
+    reconcileLocalCodexSubmission: native.reconcile,
     startLocalCodexTask: native.start,
     continueLocalCodexTask: native.continue,
+    steerLocalCodexTurn: native.steer,
     interruptLocalCodexTurn: native.interrupt,
+    renameLocalCodexThread: native.rename,
+    deleteLocalCodexThread: native.delete,
+    importLocalCodexImage: native.importImage,
+    removeLocalCodexImage: native.removeImage,
+    reviewLocalCodexChanges: native.review,
+    reportDesktopPerformance: native.reportPerformance,
     readLocalCodexArtifact: { with: () => native.preview },
     revealLocalCodexArtifact: native.reveal,
     getUpdateState: () => Promise.resolve({ state: "idle" }),
@@ -110,6 +126,7 @@ vi.mock("@/adapters/desktop/mygo", () => ({
     },
     desktopUpdateChanged: { on: () => () => undefined },
     desktopLocalCodex: { on: native.listen },
+    desktopLocalCodexStatus: { on: native.statusListen },
   },
 }))
 
@@ -132,20 +149,11 @@ vi.mock("@/features/applications/application-page-loaders", () => ({
     default: () => <p>Existing app run</p>,
   }),
 }))
-vi.mock("@/components/media/archive-preview/archive-preview", () => {
-  throw new Error("Cloud archive viewer chunk failed to load")
-})
-
 const owner = "00000000-0000-4000-8000-000000000001"
 const otherOwner = "00000000-0000-4000-8000-000000000002"
-const cloudId = "20000000-0000-4000-8000-000000000001"
-const serverLocalId = "20000000-0000-4000-8000-000000000002"
-const unknownTargetId = "20000000-0000-4000-8000-000000000003"
-const appId = "30000000-0000-4000-8000-000000000001"
-const fileId = "40000000-0000-4000-8000-000000000001"
 const localId = "50000000-0000-4000-8000-000000000001"
 const runtimeId = "local-runtime-1"
-const minimumVersion = "0.172.0"
+const minimumVersion = "0.174.0"
 const ready = {
   state: "ready",
   runtimeId,
@@ -159,33 +167,27 @@ const localThread = {
   updatedAt: 1,
   status: "idle",
 }
+const errorThread = {
+  ...localThread,
+  id: "50000000-0000-4000-8000-000000000002",
+  title: "Broken task",
+  status: "systemError",
+}
 const turn = { id: "fixture-turn-1", status: "inProgress", items: [] }
-const artifact = {
-  id: fileId,
-  name: "fixture.txt",
-  kind: "artifact",
-  mime_type: "text/plain",
-  download_available: true,
+function acceptedSubmission(
+  threadId: string,
+  clientUserMessageId: string,
+  submissionTurn = turn,
+  thread?: typeof localThread
+) {
+  return {
+    state: "accepted",
+    threadId,
+    clientUserMessageId,
+    turn: submissionTurn,
+    ...(thread ? { thread } : {}),
+  }
 }
-const htmlArtifact = {
-  ...artifact,
-  id: "40000000-0000-4000-8000-000000000002",
-  name: "fixture.html",
-  mime_type: "text/html",
-}
-const imageArtifact = {
-  ...artifact,
-  id: "40000000-0000-4000-8000-000000000003",
-  name: "fixture.png",
-  mime_type: "image/png",
-}
-const archiveArtifact = {
-  ...artifact,
-  id: "40000000-0000-4000-8000-000000000004",
-  name: "fixture.zip",
-  mime_type: "application/zip",
-}
-const eventPath = `/api/v1/conversations/${cloudId}/events`
 const modelPreference = {
   configured: true,
   default_model: "fixture-model",
@@ -196,58 +198,26 @@ const modelPreference = {
       id: "fixture-model",
       display_name: "Configured cloud model",
       enabled: true,
+      supports_image_input: true,
       default_reasoning_effort: "low",
       supported_reasoning_efforts: ["low", "high"],
     },
   ],
 }
+const localImageId = "60000000-0000-4000-8000-000000000001"
 
-const cloudDetails = (executionTarget: "cloud" | "local" = "cloud") => ({
-  ...conversation(cloudId, "Cloud fixture", executionTarget),
-  application: { id: appId, name: "Fixture application", kind: "interactive" },
-  files: [artifact],
-  last_event_id: `${cloudId}:8`,
-  history: {
-    scope_id: "older-turn",
-    turn_ids: ["latest-turn"],
-    index: [
-      {
-        turn_id: "older-turn",
-        sequence_no: 1,
-        message_id: "old",
-        created_at: "2026-12-01T00:00:00Z",
-        has_content: true,
-      },
-      {
-        turn_id: "latest-turn",
-        sequence_no: 2,
-        message_id: "new",
-        created_at: "2026-12-01T00:01:00Z",
-        has_content: true,
-      },
-    ],
-  },
-  messages: [
-    {
-      id: "new",
-      role: "assistant",
-      content: "Latest cloud message",
-      sequence_no: 2,
-    },
-  ],
-})
-
-function conversation(
-  id: string,
-  title: string,
-  executionTarget?: "cloud" | "local"
+function importedImage(
+  name: string,
+  id = localImageId,
+  mimeType: "image/png" | "image/jpeg" = "image/png"
 ) {
   return {
     id,
-    title,
-    project_id: null,
-    updated_at: "2026-12-01T00:00:00Z",
-    execution_target: executionTarget,
+    name,
+    mimeType,
+    size: 4,
+    width: 1,
+    height: 1,
   }
 }
 
@@ -268,44 +238,6 @@ function deferred() {
   return { promise, resolve }
 }
 
-function createCloudStream(signal?: AbortSignal | null) {
-  let streamController: ReadableStreamDefaultController<Uint8Array> | undefined
-  const stream = new ReadableStream<Uint8Array>({
-    start(controller) {
-      streamController = controller
-      signal?.addEventListener("abort", () => controller.close(), {
-        once: true,
-      })
-    },
-  })
-  return {
-    response: new Response(stream, {
-      headers: {
-        "content-type": "text/event-stream",
-        "x-linksense-desktop-protocol": "1",
-      },
-    }),
-    emit(sequence: number, eventType: string, payload: unknown) {
-      if (!streamController)
-        throw new Error("Cloud fixture stream did not start")
-      const event = {
-        id: `60000000-0000-4000-8000-${String(sequence).padStart(12, "0")}`,
-        conversation_id: cloudId,
-        turn_id: null,
-        sequence_no: sequence,
-        event_type: eventType,
-        visibility: "user_visible",
-        payload,
-        sse_event_id: `${cloudId}:${sequence}`,
-        created_at: "2026-12-01T00:02:00Z",
-      }
-      streamController.enqueue(
-        new TextEncoder().encode(`data: ${JSON.stringify(event)}\n\n`)
-      )
-    },
-  }
-}
-
 function routeRequest(
   resolve: (target: URL) => unknown,
   intercept?: (
@@ -319,19 +251,6 @@ function routeRequest(
       const intercepted = intercept?.(target, init)
       if (intercepted) return intercepted
       if ((init?.method ?? "GET") !== "GET") throw new Error("Unexpected write")
-      if (target.pathname === eventPath)
-        return createCloudStream(init?.signal).response
-      if (
-        target.pathname ===
-        `/api/v1/conversations/${cloudId}/files/${fileId}/content`
-      ) {
-        return new Response("Cloud artifact preview", {
-          headers: {
-            "x-linksense-desktop-protocol": "1",
-            "content-type": "text/plain",
-          },
-        })
-      }
       if (target.pathname === "/api/v1/me/model-preference")
         return response(modelPreference)
       return response(await resolve(target))
@@ -341,6 +260,16 @@ function routeRequest(
 
 const title = (key: string, options?: { name: string }) =>
   i18n.t(`desktopWorkbench.${key}`, options)
+
+async function findImageFileInput() {
+  const controls = await screen.findAllByLabelText(title("images.add"))
+  const input = controls.find(
+    (control): control is HTMLInputElement =>
+      control instanceof HTMLInputElement && control.type === "file"
+  )
+  if (!input) throw new Error("Image file input is missing")
+  return input
+}
 
 function Location() {
   const location = useLocation()
@@ -363,7 +292,7 @@ const fixtureUser = {
 
 function renderApp(
   initialPath: string,
-  options?: Pick<RenderOptions, "onCaughtError">
+  options?: Pick<RenderOptions, "onCaughtError"> & { onRender?: () => void }
 ) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: 60_000 } },
@@ -395,28 +324,44 @@ function renderApp(
           }}
         >
           <MemoryRouter initialEntries={[initialPath]}>
-            <Location />
-            <App />
+            <Profiler
+              id="desktop-workbench"
+              onRender={() => options?.onRender?.()}
+            >
+              <Location />
+              <App />
+            </Profiler>
           </MemoryRouter>
         </AuthContext.Provider>
       </BootstrapContext.Provider>
     </QueryClientProvider>
   )
-  const view = render(tree(owner, "authenticated"), options)
+  const view = render(
+    tree(owner, "authenticated"),
+    options?.onCaughtError
+      ? { onCaughtError: options.onCaughtError }
+      : undefined
+  )
   return {
     ...view,
+    client,
     signOut,
     switchAccount: () => view.rerender(tree(otherOwner, "authenticated")),
   }
 }
 
 let receive: ((event: unknown) => void) | undefined
+let receiveStatus: ((event: unknown) => void) | undefined
 function broadcast(
   event: unknown,
   eventOwner = owner,
   eventRuntime = runtimeId
 ) {
   act(() => receive?.({ ownerId: eventOwner, runtimeId: eventRuntime, event }))
+}
+
+function broadcastStatus(status: unknown, eventOwner = owner) {
+  act(() => receiveStatus?.({ ownerId: eventOwner, status }))
 }
 
 function mockTranscriptLayout() {
@@ -493,6 +438,71 @@ function mockTranscriptLayout() {
   }
 }
 
+function mockLocalTranscriptVirtualLayout() {
+  const offsetHeight = vi
+    .spyOn(HTMLElement.prototype, "offsetHeight", "get")
+    .mockImplementation(function (this: HTMLElement) {
+      return this.hasAttribute("data-turn-id") ? 100 : 600
+    })
+  const offsetWidth = vi
+    .spyOn(HTMLElement.prototype, "offsetWidth", "get")
+    .mockReturnValue(900)
+  const clientHeight = vi
+    .spyOn(HTMLElement.prototype, "clientHeight", "get")
+    .mockReturnValue(600)
+  const scrollHeight = vi
+    .spyOn(HTMLElement.prototype, "scrollHeight", "get")
+    .mockImplementation(function (this: HTMLElement) {
+      if (this.getAttribute("data-slot") !== "desktop-local-transcript")
+        return 600
+      const size = this.querySelector<HTMLElement>(
+        '[data-testid="desktop-local-virtual-transcript"] > div'
+      )?.style.height
+      return Math.max(600, Number.parseFloat(size || "0"))
+    })
+  const bounds = vi
+    .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+    .mockImplementation(function (this: HTMLElement) {
+      const row = this.hasAttribute("data-turn-id")
+      return DOMRect.fromRect({
+        y: row
+          ? Number.parseFloat(this.style.top || "0") -
+            (this.closest<HTMLElement>('[data-slot="desktop-local-transcript"]')
+              ?.scrollTop ?? 0)
+          : 0,
+        height: row ? 100 : 600,
+        width: 900,
+      })
+    })
+  const originalScrollTo = Object.getOwnPropertyDescriptor(
+    HTMLElement.prototype,
+    "scrollTo"
+  )
+  Object.defineProperty(HTMLElement.prototype, "scrollTo", {
+    configurable: true,
+    value: function (this: HTMLElement, options: ScrollToOptions) {
+      this.scrollTop = Math.max(
+        0,
+        Math.min(
+          options.top ?? this.scrollTop,
+          this.scrollHeight - this.clientHeight
+        )
+      )
+      queueMicrotask(() => this.dispatchEvent(new Event("scroll")))
+    },
+  })
+  return () => {
+    offsetHeight.mockRestore()
+    offsetWidth.mockRestore()
+    clientHeight.mockRestore()
+    scrollHeight.mockRestore()
+    bounds.mockRestore()
+    if (originalScrollTo)
+      Object.defineProperty(HTMLElement.prototype, "scrollTo", originalScrollTo)
+    else Reflect.deleteProperty(HTMLElement.prototype, "scrollTo")
+  }
+}
+
 beforeEach(async () => {
   vi.resetAllMocks()
   await i18n.changeLanguage("en-US")
@@ -511,9 +521,25 @@ beforeEach(async () => {
       if (receive === listener) receive = undefined
     }
   })
+  native.statusListen.mockImplementation(
+    (listener: (event: unknown) => void) => {
+      receiveStatus = listener
+      return () => {
+        if (receiveStatus === listener) receiveStatus = undefined
+      }
+    }
+  )
   native.recheck.mockResolvedValue({ state: "missing", minimumVersion })
+  native.reportPerformance.mockResolvedValue(undefined)
   native.computerStatus.mockResolvedValue({ state: "idle" })
-  native.save.mockResolvedValue(null)
+  native.questions.mockResolvedValue([])
+  native.reconcile.mockImplementation(
+    async (threadId: string, clientUserMessageId: string) => ({
+      state: "notFound",
+      threadId,
+      clientUserMessageId,
+    })
+  )
   routeRequest(() => ({ items: [], next_cursor: null }))
   beginLoginSession("sign-in")
   await initializeDesktopHost()
@@ -546,13 +572,13 @@ describe("macOS desktop workbench", () => {
     expect(
       document.querySelector('[data-slot="desktop-workbench-brand-copy"]')
     ).toBeNull()
-    expect(screen.getByRole("link", { name: title("local") })).toHaveAttribute(
-      "aria-current",
-      "location"
-    )
+    const composer = screen.getByRole("form", {
+      name: i18n.t("conversation.messageInput"),
+    })
     expect(
-      screen.getByRole("link", { name: title("cloud") })
-    ).not.toHaveAttribute("aria-current")
+      composer.compareDocumentPosition(starters) &
+        Node.DOCUMENT_POSITION_FOLLOWING
+    ).not.toBe(0)
     const starter = within(starters).getByRole("button", {
       name: new RegExp(title("starters.organizeFiles.title"), "u"),
     })
@@ -565,18 +591,301 @@ describe("macOS desktop workbench", () => {
     expect(native.start).not.toHaveBeenCalled()
   })
 
-  it("keeps the cloud home read-only and opens the Web app explicitly", async () => {
-    renderApp(desktopCloudPath)
-    expect(
-      await screen.findByRole("heading", { name: title("cloudHomeTitle") })
-    ).toBeVisible()
-    expect(screen.queryByRole("textbox")).toBeNull()
+  it("imports an image from the native file picker and sends its opaque id with a new task", async () => {
+    native.recheck.mockResolvedValue(ready)
+    native.status.mockResolvedValue(ready)
+    native.threads.mockResolvedValue({ threads: [] })
+    native.thread.mockResolvedValue(localThread)
+    native.history.mockResolvedValue({ turns: [] })
+    native.approvals.mockResolvedValue([])
+    native.workspace.mockResolvedValue({
+      id: "fixture-workspace",
+      name: "fixture folder",
+    })
+    native.importImage.mockResolvedValue(importedImage("shot.png"))
+    native.start.mockImplementation(
+      async (
+        _workspaceId: string,
+        _model: string,
+        _effort: string,
+        _prompt: string,
+        clientUserMessageId: string
+      ) =>
+        acceptedSubmission(
+          localId,
+          clientUserMessageId,
+          { id: "image-turn", status: "inProgress", items: [] },
+          localThread
+        )
+    )
+    renderApp(desktopLocalPath)
+
+    const input = await findImageFileInput()
+    await waitFor(() => expect(input).toBeEnabled())
+    await userEvent.upload(
+      input,
+      new File([new Uint8Array([1, 2, 3, 4])], "shot.png", {
+        type: "image/png",
+      })
+    )
+    await waitFor(() =>
+      expect(native.importImage).toHaveBeenCalledExactlyOnceWith(
+        "shot.png",
+        "image/png",
+        expect.any(String)
+      )
+    )
+    expect(screen.getByText("shot.png")).toBeVisible()
+    expect(screen.getByText(title("images.remoteNotice"))).toBeVisible()
+
     await userEvent.click(
-      screen.getByRole("button", { name: title("openWebApp") })
+      screen.getByRole("button", { name: title("chooseWorkspace") })
     )
-    expect(native.openExternal).toHaveBeenCalledWith(
-      "https://fixture.example/conversations/new"
+    await userEvent.click(
+      screen.getByRole("button", { name: i18n.t("conversation.send") })
     )
+    await waitFor(() =>
+      expect(native.start).toHaveBeenCalledExactlyOnceWith(
+        "fixture-workspace",
+        "fixture-model",
+        "low",
+        "",
+        expect.any(String),
+        [localImageId]
+      )
+    )
+  })
+
+  it("accepts dropped and pasted images, then removes an unsubmitted image from native storage", async () => {
+    native.recheck.mockResolvedValue(ready)
+    native.status.mockResolvedValue(ready)
+    native.threads.mockResolvedValue({ threads: [] })
+    native.importImage.mockImplementation(
+      async (name: string, mimeType: "image/png" | "image/jpeg") =>
+        importedImage(
+          name,
+          name === "drop.png"
+            ? localImageId
+            : "60000000-0000-4000-8000-000000000002",
+          mimeType
+        )
+    )
+    native.removeImage.mockResolvedValue(undefined)
+    renderApp(desktopLocalPath)
+
+    const form = await screen.findByRole("form", {
+      name: i18n.t("conversation.messageInput"),
+    })
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: title("images.add") })
+      ).toBeEnabled()
+    )
+    const textarea = within(form).getByRole("textbox")
+    const dropped = new File([new Uint8Array([1])], "drop.png", {
+      type: "image/png",
+    })
+    const pasted = new File([new Uint8Array([2])], "paste.png", {
+      type: "image/png",
+    })
+    fireEvent.drop(form, {
+      dataTransfer: { types: ["Files"], files: [dropped], dropEffect: "copy" },
+    })
+    expect(await screen.findByText("drop.png")).toBeVisible()
+    fireEvent.paste(textarea, { clipboardData: { files: [pasted] } })
+    expect(await screen.findByText("paste.png")).toBeVisible()
+    expect(native.importImage).toHaveBeenCalledTimes(2)
+
+    await userEvent.click(
+      screen.getByRole("button", {
+        name: title("images.remove", { name: "drop.png" }),
+      })
+    )
+    expect(native.removeImage).toHaveBeenCalledExactlyOnceWith(localImageId)
+    expect(screen.queryByText("drop.png")).toBeNull()
+  })
+
+  it("rejects invalid, oversized, and excessive image selections before native import", async () => {
+    native.recheck.mockResolvedValue(ready)
+    native.status.mockResolvedValue(ready)
+    native.threads.mockResolvedValue({ threads: [] })
+    renderApp(desktopLocalPath)
+
+    const input = await findImageFileInput()
+    await waitFor(() => expect(input).toBeEnabled())
+    fireEvent.change(input, {
+      target: {
+        files: [
+          new File(["not an image"], "notes.txt", { type: "text/plain" }),
+        ],
+      },
+    })
+    expect(await screen.findByText(title("imageInvalid"))).toBeVisible()
+
+    fireEvent.change(input, {
+      target: {
+        files: [
+          new File([new Uint8Array(5 * 1024 * 1024 + 1)], "large.png", {
+            type: "image/png",
+          }),
+        ],
+      },
+    })
+    expect(await screen.findByText(title("imageTooLarge"))).toBeVisible()
+
+    fireEvent.change(input, {
+      target: {
+        files: Array.from(
+          { length: 5 },
+          (_, index) =>
+            new File([new Uint8Array([index])], `${index}.png`, {
+              type: "image/png",
+            })
+        ),
+      },
+    })
+    expect(await screen.findByText(title("imageLimit"))).toBeVisible()
+    expect(native.importImage).not.toHaveBeenCalled()
+  })
+
+  it("maps native image validation failures and fences a late import after account change", async () => {
+    native.recheck.mockResolvedValue(ready)
+    native.status.mockResolvedValue(ready)
+    native.threads.mockResolvedValue({ threads: [] })
+    native.importImage.mockRejectedValueOnce(
+      new Error("DESKTOP_CODEX_IMAGE_INVALID")
+    )
+    const view = renderApp(desktopLocalPath)
+    const input = await findImageFileInput()
+    await waitFor(() => expect(input).toBeEnabled())
+    await userEvent.upload(
+      input,
+      new File([new Uint8Array([1])], "forged.png", { type: "image/png" })
+    )
+    expect(await screen.findByText(title("imageInvalid"))).toBeVisible()
+
+    const pending = deferred()
+    native.importImage.mockImplementationOnce(() => pending.promise)
+    await userEvent.upload(
+      input,
+      new File([new Uint8Array([2])], "late.png", { type: "image/png" })
+    )
+    view.switchAccount()
+    await act(async () => pending.resolve(importedImage("late.png")))
+    expect(screen.queryByText("late.png")).toBeNull()
+  })
+
+  it("disables image input when the selected remote model has no image capability", async () => {
+    native.recheck.mockResolvedValue(ready)
+    native.status.mockResolvedValue(ready)
+    native.threads.mockResolvedValue({ threads: [] })
+    routeRequest((target) => {
+      if (target.pathname === "/api/v1/me/model-preference")
+        return {
+          ...modelPreference,
+          models: [
+            {
+              ...modelPreference.models[0],
+              supports_image_input: false,
+            },
+          ],
+        }
+      return { items: [], next_cursor: null }
+    })
+    renderApp(desktopLocalPath)
+
+    const input = await findImageFileInput()
+    expect(input).toBeDisabled()
+    expect(
+      screen.getByRole("button", { name: title("images.add") })
+    ).toBeDisabled()
+  })
+
+  it("starts native review explicitly, renders one final finding, and keeps the task usable after failure", async () => {
+    const path = "/fixture/workspace/result.ts"
+    const changedTurn = {
+      id: "changed-turn",
+      status: "completed",
+      items: [
+        {
+          id: "change",
+          kind: "fileChange",
+          status: "completed",
+          paths: [path],
+          changes: [{ path, kind: "update" }],
+        },
+      ],
+    }
+    native.recheck.mockResolvedValue(ready)
+    native.status.mockResolvedValue(ready)
+    native.threads.mockResolvedValue({ threads: [localThread] })
+    native.thread.mockResolvedValue(localThread)
+    native.history.mockResolvedValue({ turns: [changedTurn] })
+    native.approvals.mockResolvedValue([])
+    native.review.mockResolvedValueOnce({
+      id: "review-turn",
+      status: "inProgress",
+      items: [
+        {
+          id: "review-entered",
+          kind: "review",
+          status: "inProgress",
+        },
+      ],
+    })
+    renderApp(`${desktopLocalPath}/${localId}`)
+
+    await userEvent.click(
+      await screen.findByRole("button", {
+        name: i18n.t("conversation.taskOverview.changes"),
+      })
+    )
+    await userEvent.click(
+      screen.getByRole("button", { name: title("review.action") })
+    )
+    expect(native.review).toHaveBeenCalledExactlyOnceWith(
+      localId,
+      "fixture-model"
+    )
+    expect(await screen.findByText(title("review.running"))).toBeVisible()
+
+    broadcast({
+      kind: "turnCompleted",
+      threadId: localId,
+      turnId: "review-turn",
+      turn: {
+        id: "review-turn",
+        status: "completed",
+        items: [
+          {
+            id: "review-exited",
+            kind: "review",
+            status: "completed",
+            text: "Review finding",
+          },
+          {
+            id: "review-answer",
+            kind: "assistant",
+            status: "completed",
+            text: "Review finding",
+          },
+        ],
+      },
+    })
+    await waitFor(() =>
+      expect(screen.getAllByText("Review finding")).toHaveLength(1)
+    )
+
+    native.review.mockRejectedValueOnce(new Error("review failed"))
+    await userEvent.click(
+      screen.getByRole("button", { name: title("review.action") })
+    )
+    expect(await screen.findByText(title("reviewFailed"))).toBeVisible()
+    const composer = screen.getByRole("textbox", {
+      name: i18n.t("conversation.messageInput"),
+    })
+    await userEvent.type(composer, "Continue after review failure")
+    expect(composer).toHaveValue("Continue after review failure")
   })
 
   it("keeps live output visible after a late history error and leaves Retry accessible", async () => {
@@ -608,7 +917,9 @@ describe("macOS desktop workbench", () => {
         delta: "Output received while history is pending",
       })
       expect(
-        within(transcript).getByText("Output received while history is pending")
+        await within(transcript).findByText(
+          "Output received while history is pending"
+        )
       ).toBeVisible()
       expect(transcript.scrollTop).toBe(0)
 
@@ -630,6 +941,340 @@ describe("macOS desktop workbench", () => {
     } finally {
       layout.restore()
     }
+  })
+
+  it("batches streaming deltas, flushes before lifecycle events, falls back without animation frames, and fences stale accounts", async () => {
+    native.recheck.mockResolvedValue(ready)
+    native.status.mockResolvedValue(ready)
+    native.threads.mockResolvedValue({ threads: [localThread] })
+    native.thread.mockResolvedValue({ ...localThread, status: "active" })
+    native.history.mockResolvedValue({ turns: [turn] })
+    native.approvals.mockResolvedValue([])
+    let commits = 0
+    const view = renderApp(`${desktopLocalPath}/${localId}`, {
+      onRender: () => {
+        commits++
+      },
+    })
+    const transcript = await screen.findByRole("region", {
+      name: localThread.title,
+    })
+
+    vi.useFakeTimers()
+    const originalAnimationFrame = window.requestAnimationFrame
+    const originalCancelAnimationFrame = window.cancelAnimationFrame
+    try {
+      commits = 0
+      act(() => {
+        for (let index = 0; index < 100; index++) {
+          receive?.({
+            ownerId: owner,
+            runtimeId,
+            event: {
+              kind: "assistantDelta",
+              threadId: localId,
+              turnId: turn.id,
+              itemId: "frame-answer",
+              delta: "x",
+            },
+          })
+        }
+      })
+      expect(commits).toBe(0)
+      expect(within(transcript).queryByText("x".repeat(100))).toBeNull()
+      act(() => vi.advanceTimersByTime(16))
+      expect(commits).toBe(1)
+      expect(within(transcript).getByText("x".repeat(100))).toBeVisible()
+
+      commits = 0
+      act(() => {
+        for (let index = 0; index < 100; index++) {
+          receive?.({
+            ownerId: owner,
+            runtimeId,
+            event: {
+              kind: "commandOutputDelta",
+              threadId: localId,
+              turnId: turn.id,
+              itemId: "streaming-command",
+              delta: "o",
+            },
+          })
+        }
+      })
+      expect(commits).toBe(0)
+      act(() => vi.advanceTimersByTime(16))
+      expect(commits).toBe(1)
+      expect(
+        within(transcript).getByRole("button", {
+          name: new RegExp(title("command"), "u"),
+        })
+      ).toBeVisible()
+
+      commits = 0
+      act(() => {
+        for (const delta of ["A", "B"]) {
+          receive?.({
+            ownerId: owner,
+            runtimeId,
+            event: {
+              kind: "assistantDelta",
+              threadId: localId,
+              turnId: turn.id,
+              itemId: "lifecycle-answer",
+              delta,
+            },
+          })
+        }
+        receive?.({
+          ownerId: owner,
+          runtimeId,
+          event: {
+            kind: "itemCompleted",
+            threadId: localId,
+            turnId: turn.id,
+            item: {
+              id: "lifecycle-answer",
+              kind: "assistant",
+              text: "AB",
+              status: "completed",
+            },
+          },
+        })
+      })
+      expect(commits).toBe(1)
+      expect(within(transcript).getByText("AB")).toBeVisible()
+      act(() => vi.advanceTimersByTime(100))
+      expect(commits).toBe(1)
+
+      window.requestAnimationFrame = vi.fn(() => 99)
+      window.cancelAnimationFrame = vi.fn()
+      commits = 0
+      act(() => {
+        receive?.({
+          ownerId: owner,
+          runtimeId,
+          event: {
+            kind: "assistantDelta",
+            threadId: localId,
+            turnId: turn.id,
+            itemId: "fallback-answer",
+            delta: "Background fallback",
+          },
+        })
+      })
+      expect(commits).toBe(0)
+      act(() => vi.advanceTimersByTime(50))
+      expect(commits).toBe(1)
+      expect(within(transcript).getByText("Background fallback")).toBeVisible()
+
+      act(() => {
+        receive?.({
+          ownerId: owner,
+          runtimeId,
+          event: {
+            kind: "assistantDelta",
+            threadId: localId,
+            turnId: turn.id,
+            itemId: "stale-answer",
+            delta: "Outgoing account delta",
+          },
+        })
+        beginLoginSession("sign-in")
+        view.switchAccount()
+      })
+      act(() => vi.advanceTimersByTime(100))
+      expect(screen.queryByText("Outgoing account delta")).toBeNull()
+    } finally {
+      window.requestAnimationFrame = originalAnimationFrame
+      window.cancelAnimationFrame = originalCancelAnimationFrame
+      vi.useRealTimers()
+    }
+  })
+
+  it("applies native runtime refreshes only to the current local account", async () => {
+    native.recheck.mockResolvedValue(ready)
+    native.status.mockResolvedValue(ready)
+    native.threads.mockResolvedValue({ threads: [localThread] })
+    native.thread.mockResolvedValue(localThread)
+    native.history.mockResolvedValue({ turns: [] })
+    native.approvals.mockResolvedValue([])
+    renderApp(`${desktopLocalPath}/${localId}`)
+
+    expect(
+      await screen.findByRole("heading", { name: localThread.title })
+    ).toBeVisible()
+    const unavailable = {
+      state: "unavailable",
+      minimumVersion,
+      version: minimumVersion,
+    }
+    broadcastStatus(unavailable, otherOwner)
+    expect(
+      screen.getByRole("heading", { name: localThread.title })
+    ).toBeVisible()
+
+    broadcastStatus(unavailable)
+    expect(
+      await screen.findByRole("heading", {
+        name: title("codexTitle.unavailable"),
+      })
+    ).toBeVisible()
+  })
+
+  it("shows a stable actionable message for a native turn failure", async () => {
+    native.recheck.mockResolvedValue(ready)
+    native.status.mockResolvedValue(ready)
+    native.threads.mockResolvedValue({ threads: [localThread] })
+    native.thread.mockResolvedValue(localThread)
+    native.history.mockResolvedValue({
+      turns: [
+        {
+          id: "failed-turn",
+          status: "failed",
+          errorCode: "unauthorized",
+          items: [],
+        },
+      ],
+    })
+    native.approvals.mockResolvedValue([])
+    renderApp(`${desktopLocalPath}/${localId}`)
+
+    expect(
+      await screen.findByText(title("turnError.unauthorized"))
+    ).toBeVisible()
+    expect(screen.queryByText(title("turnStatus.failed"))).toBeNull()
+  })
+
+  it("renders native plan updates and file changes, then collapses the completed plan", async () => {
+    const changedPath = "/fixture/workspace/plan-output.txt"
+    const explanation = "Follow the native Codex plan."
+    native.recheck.mockResolvedValue(ready)
+    native.status.mockResolvedValue(ready)
+    native.threads.mockResolvedValue({ threads: [localThread] })
+    native.thread.mockResolvedValue({ ...localThread, status: "active" })
+    native.history.mockResolvedValue({ turns: [turn] })
+    native.approvals.mockResolvedValue([])
+    renderApp(`${desktopLocalPath}/${localId}`)
+    await screen.findByRole("region", { name: localThread.title })
+
+    broadcast({
+      kind: "planUpdated",
+      threadId: localId,
+      turnId: turn.id,
+      plan: {
+        explanation,
+        steps: [
+          { step: "Inspect the folder", status: "completed" },
+          { step: "Write the result", status: "inProgress" },
+          { step: "Verify the result", status: "pending" },
+        ],
+      },
+    })
+    const activePlan = await screen.findByRole("region", {
+      name: title("plan.title"),
+    })
+    expect(activePlan).toHaveAttribute("data-state", "active")
+    expect(within(activePlan).getByText(explanation)).toBeVisible()
+    for (const status of ["completed", "inProgress", "pending"]) {
+      expect(
+        within(activePlan).getByText(title(`plan.status.${status}`))
+      ).toBeVisible()
+    }
+
+    broadcast({
+      kind: "itemCompleted",
+      threadId: localId,
+      turnId: turn.id,
+      item: {
+        id: "native-file-change",
+        kind: "fileChange",
+        status: "completed",
+        paths: [changedPath],
+        changes: [
+          {
+            path: changedPath,
+            kind: "update",
+            diff: "@@ -1 +1 @@\n-old\n+new\n",
+          },
+        ],
+      },
+    })
+    const fileChanges = await screen.findByRole("button", {
+      name: new RegExp(title("fileChanges"), "u"),
+    })
+    await userEvent.click(fileChanges)
+    const fileChangeCard = fileChanges.closest<HTMLElement>(
+      '[data-slot="desktop-local-file-change"]'
+    )
+    expect(fileChangeCard).not.toBeNull()
+    expect(within(fileChangeCard!).getByText("plan-output.txt")).toBeVisible()
+    expect(
+      within(fileChangeCard!).getByText(title("diff.kind.update"))
+    ).toBeVisible()
+    expect(within(fileChangeCard!).getByText("+new")).toBeVisible()
+
+    broadcast({
+      kind: "turnCompleted",
+      threadId: localId,
+      turnId: turn.id,
+      turn: { ...turn, status: "completed" },
+    })
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("region", { name: title("plan.title") })
+      ).toBeNull()
+    )
+    const planToggle = screen.getByText(title("plan.title")).closest("button")
+    expect(planToggle).not.toBeNull()
+    expect(screen.queryByText(explanation)).toBeNull()
+    await userEvent.click(planToggle!)
+    expect(await screen.findByText(explanation)).toBeVisible()
+  })
+
+  it("shows native context usage and copies an assistant reply", async () => {
+    const answer = "Copy this local answer"
+    native.recheck.mockResolvedValue(ready)
+    native.status.mockResolvedValue(ready)
+    native.threads.mockResolvedValue({ threads: [localThread] })
+    native.thread.mockResolvedValue(localThread)
+    native.history.mockResolvedValue({
+      turns: [
+        {
+          id: "completed-turn",
+          status: "completed",
+          items: [{ id: "answer", kind: "assistant", text: answer }],
+        },
+      ],
+    })
+    native.approvals.mockResolvedValue([])
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText },
+    })
+    renderApp(`${desktopLocalPath}/${localId}`)
+
+    await screen.findByText(answer)
+    await userEvent.click(
+      screen.getByRole("button", {
+        name: i18n.t("conversation.copyMessage"),
+      })
+    )
+    expect(writeText).toHaveBeenCalledExactlyOnceWith(answer)
+    expect(
+      screen.getByRole("button", {
+        name: i18n.t("conversation.messageCopied"),
+      })
+    ).toBeVisible()
+
+    broadcast({
+      kind: "tokenUsageUpdated",
+      threadId: localId,
+      turnId: "completed-turn",
+      tokenUsage: { usedTokens: 800, contextWindow: 1_000 },
+    })
+    expect(await screen.findByText("Context 80% · 800 / 1,000")).toBeVisible()
   })
 
   it("keeps the latest output visible when approval reduces the viewport and the approval can be answered by keyboard", async () => {
@@ -682,6 +1327,10 @@ describe("macOS desktop workbench", () => {
         .focus()
       await userEvent.tab()
       expect(
+        within(panel).getByRole("button", { name: title("commandDetails") })
+      ).toHaveFocus()
+      await userEvent.tab()
+      expect(
         within(panel).getByRole("button", { name: title("deny") })
       ).toHaveFocus()
       await userEvent.tab()
@@ -722,7 +1371,7 @@ describe("macOS desktop workbench", () => {
         delta: "Live output",
       }
       broadcast(delta)
-      expect(within(transcript).getByText(delta.delta)).toBeVisible()
+      expect(await within(transcript).findByText(delta.delta)).toBeVisible()
 
       geometry.resizeViewport(110)
       expect(transcript.scrollTop).toBe(87)
@@ -732,10 +1381,10 @@ describe("macOS desktop workbench", () => {
       expect(transcript.scrollTop).toBe(67)
 
       broadcast({ ...delta, delta: " keeps streaming" })
-      geometry.resizeContent(247)
       expect(
-        within(transcript).getByText("Live output keeps streaming")
+        await within(transcript).findByText("Live output keeps streaming")
       ).toBeVisible()
+      geometry.resizeContent(247)
       expect(transcript.scrollTop).toBe(67)
 
       fireEvent.wheel(transcript, { deltaY: 97 })
@@ -790,7 +1439,7 @@ describe("macOS desktop workbench", () => {
         delta: "Latest answer",
       }
       broadcast(delta)
-      expect(within(transcript).getByText(delta.delta)).toBeVisible()
+      expect(await within(transcript).findByText(delta.delta)).toBeVisible()
 
       await act(async () =>
         pending.resolve({
@@ -923,7 +1572,8 @@ describe("macOS desktop workbench", () => {
 
     await userEvent.click(refresh)
     await waitFor(() => expect(requestCount).toBe(4))
-    expect(refresh).toHaveAttribute("aria-disabled", "true")
+    expect(refresh).toBeDisabled()
+    expect(refresh).toHaveAttribute("aria-busy", "true")
     expect(screen.getByText(i18n.t("common.loading"))).toBeVisible()
     act(() => {
       beginLoginSession("sign-in")
@@ -942,7 +1592,15 @@ describe("macOS desktop workbench", () => {
     native.threads.mockResolvedValue({ threads: [localThread] })
     native.thread.mockResolvedValue({ ...localThread, model: "disabled-model" })
     native.history.mockResolvedValue({ turns: [] })
-    native.continue.mockResolvedValue(turn)
+    native.continue.mockImplementation(
+      async (
+        threadId: string,
+        _model: string,
+        _effort: string,
+        _prompt: string,
+        clientUserMessageId: string
+      ) => acceptedSubmission(threadId, clientUserMessageId)
+    )
     renderApp(`${desktopLocalPath}/${localId}`)
 
     const form = await screen.findByRole("form", {
@@ -953,6 +1611,10 @@ describe("macOS desktop workbench", () => {
     const send = composer.getByRole("button", {
       name: i18n.t("conversation.send"),
     })
+    expect(send).toHaveAttribute(
+      "aria-keyshortcuts",
+      "Meta+Enter Control+Enter"
+    )
     fireEvent.change(input, { target: { value: "Keep my draft" } })
     expect(
       await screen.findByText("Choose another model to continue this task.")
@@ -975,7 +1637,9 @@ describe("macOS desktop workbench", () => {
       localId,
       "fixture-model",
       "low",
-      "Keep my draft"
+      "Keep my draft",
+      expect.any(String),
+      []
     )
   })
 
@@ -1005,8 +1669,16 @@ describe("macOS desktop workbench", () => {
     native.threads.mockResolvedValue({ threads: [localThread] })
     native.thread.mockResolvedValue({ ...localThread, model: "previous-model" })
     native.history.mockResolvedValue({ turns: [] })
-    native.continue.mockResolvedValue(turn)
-    renderApp(`${desktopLocalPath}/${localId}`)
+    native.continue.mockImplementation(
+      async (
+        threadId: string,
+        _model: string,
+        _effort: string,
+        _prompt: string,
+        clientUserMessageId: string
+      ) => acceptedSubmission(threadId, clientUserMessageId)
+    )
+    const view = renderApp(`${desktopLocalPath}/${localId}`)
 
     const composer = within(
       await screen.findByRole("form", {
@@ -1028,14 +1700,26 @@ describe("macOS desktop workbench", () => {
     expect(await composer.findByText(alternate.display_name)).toBeVisible()
     fireEvent.change(field, { target: { value: "Unsent follow-up" } })
     expect(send).toBeEnabled()
+    expect(
+      composer.queryByRole("button", {
+        name: title("settings.refreshModels"),
+      })
+    ).toBeNull()
 
     refresh = true
-    await userEvent.click(
-      composer.getByRole("button", { name: title("settings.refreshModels") })
-    )
+    let refetch: Promise<void> | undefined
+    act(() => {
+      refetch = view.client.refetchQueries({
+        queryKey: ["me", "model-preference", "desktop-workbench"],
+      })
+    })
+    await waitFor(() => expect(native.request).toHaveBeenCalledTimes(2))
     expect(send).toBeDisabled()
     expect(field).toHaveValue("Unsent follow-up")
-    await act(async () => pending.resolve(null))
+    await act(async () => {
+      pending.resolve(null)
+      await refetch
+    })
     expect(await composer.findByText(title("modelUnavailable"))).toBeVisible()
     expect(send).toBeDisabled()
     expect(native.continue).not.toHaveBeenCalled()
@@ -1052,7 +1736,9 @@ describe("macOS desktop workbench", () => {
       localId,
       defaultModel.id,
       "low",
-      "Unsent follow-up"
+      "Unsent follow-up",
+      expect.any(String),
+      []
     )
   })
 
@@ -1079,6 +1765,7 @@ describe("macOS desktop workbench", () => {
       ],
     })
     native.preview.mockResolvedValue({
+      state: "text",
       name: "result.md",
       text: "# Local report\n\n![Remote image](https://example.test/pixel)",
     })
@@ -1099,6 +1786,10 @@ describe("macOS desktop workbench", () => {
       name: title("previewFile", { name: "result.md" }),
     })
     await userEvent.tab()
+    expect(
+      within(files).getByRole("button", { name: title("review.action") })
+    ).toHaveFocus()
+    await userEvent.tab()
     expect(trigger).toHaveFocus()
     expect(native.preview).not.toHaveBeenCalled()
     await userEvent.keyboard("{Enter}")
@@ -1115,7 +1806,7 @@ describe("macOS desktop workbench", () => {
     await waitFor(() => expect(close).toHaveFocus())
     await userEvent.tab({ shift: true })
     const reveal = within(dialog).getByRole("button", {
-      name: i18n.t("taskArtifacts.showInFinder"),
+      name: title("showInFolder"),
     })
     expect(reveal).toHaveFocus()
     await userEvent.keyboard("{Enter}")
@@ -1126,6 +1817,84 @@ describe("macOS desktop workbench", () => {
       expect(screen.queryByRole("dialog")).toBeNull()
       expect(trigger).toHaveFocus()
     })
+  })
+
+  it("opens the docked local task overview and hands its files to the preview", async () => {
+    const path = "/fixture/workspace/result.txt"
+    native.recheck.mockResolvedValue(ready)
+    native.status.mockResolvedValue(ready)
+    native.threads.mockResolvedValue({ threads: [localThread] })
+    native.thread.mockResolvedValue(localThread)
+    native.history.mockResolvedValue({
+      turns: [
+        {
+          ...turn,
+          status: "completed",
+          items: [
+            {
+              id: "result",
+              kind: "fileChange",
+              status: "completed",
+              paths: [path],
+            },
+          ],
+        },
+      ],
+    })
+    native.preview.mockResolvedValue({
+      state: "text",
+      name: "result.txt",
+      text: "Local overview result",
+    })
+    const originalMatchMedia = window.matchMedia
+    window.matchMedia = vi.fn((query: string) => ({
+      matches: query === "(min-width: 1120px)",
+      media: query,
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    }))
+    try {
+      renderApp(`${desktopLocalPath}/${localId}`)
+      const toggle = await screen.findByRole("button", {
+        name: i18n.t("conversation.taskOverview.changes"),
+      })
+      expect(screen.queryByText("Workspaces")).toBeNull()
+      expect(toggle).toHaveAttribute("aria-expanded", "false")
+      fireEvent.click(toggle)
+      const overview = await screen.findByRole("complementary", {
+        name: title("localFiles"),
+      })
+      expect(toggle).toHaveAttribute("aria-expanded", "true")
+      expect(within(overview).getByRole("heading")).toHaveFocus()
+      expect(
+        screen.queryByRole("region", { name: title("localFiles") })
+      ).toBeNull()
+
+      const viewport = overview.closest('[data-slot="desktop-local-task"]')
+      if (!viewport) throw new Error("Task workspace was not rendered")
+      vi.spyOn(viewport, "clientWidth", "get").mockReturnValue(1200)
+      fireEvent.click(
+        within(overview).getByRole("button", {
+          name: title("previewFile", { name: "result.txt" }),
+        })
+      )
+      const preview = await screen.findByRole("complementary", {
+        name: "result.txt",
+      })
+      expect(
+        await within(preview).findByText("Local overview result")
+      ).toBeVisible()
+      expect(
+        screen.queryByRole("complementary", { name: title("localFiles") })
+      ).toBeNull()
+      expect(native.preview).toHaveBeenCalledExactlyOnceWith(localId, path)
+    } finally {
+      window.matchMedia = originalMatchMedia
+    }
   })
 
   it("keeps the composer usable beside a wide local preview and handles a missing file", async () => {
@@ -1177,6 +1946,7 @@ describe("macOS desktop workbench", () => {
     await userEvent.type(composer, "Continue while preview is open")
 
     native.preview.mockResolvedValue({
+      state: "text",
       name: "result.txt",
       text: "Recovered file",
     })
@@ -1185,7 +1955,7 @@ describe("macOS desktop workbench", () => {
     )
     expect(await within(preview).findByText("Recovered file")).toBeVisible()
     const reveal = within(preview).getByRole("button", {
-      name: i18n.t("taskArtifacts.showInFinder"),
+      name: title("showInFolder"),
     })
     await userEvent.click(reveal)
     expect(reveal).toHaveFocus()
@@ -1194,7 +1964,7 @@ describe("macOS desktop workbench", () => {
     expect(trigger).toHaveFocus()
     expect(composer).toHaveValue("Continue while preview is open")
     await userEvent.click(
-      screen.getByRole("button", { name: i18n.t("taskArtifacts.showInFinder") })
+      screen.getByRole("button", { name: title("showInFolder") })
     )
     expect(native.reveal.mock.calls).toEqual([
       [localId, path],
@@ -1204,6 +1974,54 @@ describe("macOS desktop workbench", () => {
       [localId, path],
       [localId, path],
     ])
+  })
+
+  it("offers a folder action without Retry for unsupported local previews", async () => {
+    const path = "/fixture/workspace/archive.zip"
+    native.recheck.mockResolvedValue(ready)
+    native.status.mockResolvedValue(ready)
+    native.threads.mockResolvedValue({ threads: [localThread] })
+    native.thread.mockResolvedValue(localThread)
+    native.history.mockResolvedValue({
+      turns: [
+        {
+          ...turn,
+          status: "completed",
+          items: [
+            {
+              id: "archive",
+              kind: "fileChange",
+              status: "completed",
+              paths: [path],
+            },
+          ],
+        },
+      ],
+    })
+    native.preview.mockResolvedValue({
+      state: "unsupported",
+      name: "archive.zip",
+    })
+    native.reveal.mockResolvedValue(undefined)
+    renderApp(`${desktopLocalPath}/${localId}`)
+
+    await userEvent.click(
+      await screen.findByRole("button", {
+        name: title("previewFile", { name: "archive.zip" }),
+      })
+    )
+    const preview = await screen.findByRole("dialog", { name: "archive.zip" })
+    expect(
+      await within(preview).findByText(title("localPreviewUnsupported"))
+    ).toBeVisible()
+    expect(
+      within(preview).queryByRole("button", { name: i18n.t("common.retry") })
+    ).toBeNull()
+    const revealActions = within(preview).getAllByRole("button", {
+      name: title("showInFolder"),
+    })
+    await userEvent.click(revealActions.at(-1)!)
+    expect(native.reveal).toHaveBeenCalledExactlyOnceWith(localId, path)
   })
 
   it("keeps the same file and close focus when resizing an open local preview in either direction", async () => {
@@ -1229,6 +2047,7 @@ describe("macOS desktop workbench", () => {
       ],
     })
     native.preview.mockResolvedValue({
+      state: "text",
       name: "result.txt",
       text: "Local result",
     })
@@ -1353,6 +2172,7 @@ describe("macOS desktop workbench", () => {
       })
       native.approvals.mockResolvedValue([])
       native.preview.mockResolvedValue({
+        state: "text",
         name: "result.txt",
         text: "Offline artifact",
       })
@@ -1508,8 +2328,7 @@ describe("macOS desktop workbench", () => {
 
   it.each([
     [`${desktopLocalPath}/${localId}`, "h1", () => localThread.title],
-    [desktopCloudPath, "p", () => title("noCloudConversations")],
-    ["/settings/general", "h1", () => i18n.t("settings.general")],
+    [desktopSettingsPath, "h1", () => title("settings.title")],
   ])(
     "opens a new local task via the native menu from %s",
     async (path, selector, currentView) => {
@@ -1534,7 +2353,33 @@ describe("macOS desktop workbench", () => {
     }
   )
 
-  it.each(["web", "windows", "older macOS host"])(
+  it("opens desktop settings from the native menu and preserves the local task return", async () => {
+    const taskPath = `${desktopLocalPath}/${localId}`
+    native.recheck.mockResolvedValue(ready)
+    native.status.mockResolvedValue(ready)
+    native.threads.mockResolvedValue({ threads: [localThread] })
+    native.thread.mockResolvedValue(localThread)
+    native.history.mockResolvedValue({ turns: [] })
+    native.approvals.mockResolvedValue([])
+    renderApp(taskPath)
+    expect(
+      await screen.findByRole("heading", { name: localThread.title })
+    ).toBeVisible()
+
+    act(() => native.navigate?.(desktopSettingsPath))
+
+    expect(
+      await screen.findByRole("heading", { name: title("settings.title") })
+    ).toBeVisible()
+    expect(screen.getByTestId("location").textContent).toBe(desktopSettingsPath)
+    expect(
+      screen.getByRole("link", {
+        name: i18n.t("settings.backToApp", { productName: "LinkSense" }),
+      })
+    ).toHaveAttribute("href", taskPath)
+  })
+
+  it.each(["web", "older macOS host"])(
     "uses the existing conversation routes on %s",
     async (host) => {
       if (host === "web") native.present = false
@@ -1542,9 +2387,8 @@ describe("macOS desktop workbench", () => {
         native.hostInfo.mockResolvedValue({
           bridgeVersion: 1,
           serverUrl: "https://fixture.example",
-          platform: host === "windows" ? "windows" : "darwin",
+          platform: "darwin",
           version: "1.0.0",
-          ...(host === "windows" ? { desktopWorkbench: true } : {}),
         })
         await initializeDesktopHost()
       }
@@ -1559,8 +2403,88 @@ describe("macOS desktop workbench", () => {
     }
   )
 
-  it("shows installation and upgrade states while the Cloud pane stays available", async () => {
-    const view = renderApp("/conversations/new")
+  it("uses the local workbench on Windows", async () => {
+    native.hostInfo.mockResolvedValue({
+      bridgeVersion: 1,
+      serverUrl: "https://fixture.example",
+      platform: "windows",
+      version: "1.0.0",
+      desktopWorkbench: true,
+    })
+    await initializeDesktopHost()
+    renderApp("/conversations/new")
+    expect(await screen.findByText(title("codexTitle.missing"))).toBeVisible()
+    expect(screen.getByTestId("location")).toHaveTextContent(desktopLocalPath)
+    expect(screen.queryByText("Existing conversation page")).toBeNull()
+    const main = document.getElementById("desktop-workbench-main")
+    const sidebar = document.querySelector<HTMLElement>(
+      '[data-slot="desktop-workbench-history"]'
+    )
+    if (!main || !sidebar) throw new Error("Workbench panes are missing")
+    main.focus()
+    fireEvent.keyDown(window, { key: "F6" })
+    expect(sidebar).toHaveFocus()
+    fireEvent.keyDown(window, { key: "F6" })
+    expect(main).toHaveFocus()
+  })
+
+  it("shows the selected execution context and exposes platform shortcuts", async () => {
+    const contextualThread = {
+      ...localThread,
+      gitRepository: true,
+      gitBranch: "feat/desktop-context",
+      gitDirty: true,
+    }
+    const codexPath = "/trusted/bin/codex"
+    native.recheck.mockResolvedValue({ ...ready, path: codexPath })
+    native.status.mockResolvedValue({ ...ready, path: codexPath })
+    native.threads.mockResolvedValue({ threads: [contextualThread] })
+    native.thread.mockResolvedValue(contextualThread)
+    native.history.mockResolvedValue({ turns: [] })
+    native.approvals.mockResolvedValue([])
+    renderApp(`${desktopLocalPath}/${localId}`)
+
+    expect(
+      await screen.findByLabelText(
+        i18n.t("desktopWorkbench.context.folder", {
+          path: contextualThread.cwd,
+        })
+      )
+    ).toBeVisible()
+    expect(
+      screen.getByLabelText(
+        i18n.t("desktopWorkbench.context.branch", {
+          branch: contextualThread.gitBranch,
+        })
+      )
+    ).toHaveTextContent(contextualThread.gitBranch)
+    expect(
+      screen.getByText(title("context.dirty"), { selector: ".sr-only" })
+    ).toBeInTheDocument()
+    expect(
+      screen.getByLabelText(
+        i18n.t("desktopWorkbench.context.codex", {
+          version: minimumVersion,
+        })
+      )
+    ).toBeVisible()
+    expect(
+      screen.getByLabelText(
+        i18n.t("desktopWorkbench.context.executable", { path: codexPath })
+      )
+    ).toHaveTextContent("codex")
+    expect(
+      screen.getByRole("link", { name: title("newLocalTask") })
+    ).toHaveAttribute("aria-keyshortcuts", "Meta+N Control+N")
+
+    fireEvent.keyDown(window, { key: "n", metaKey: true })
+    await waitFor(() =>
+      expect(screen.getByTestId("location")).toHaveTextContent(desktopLocalPath)
+    )
+  })
+
+  it("shows installation and upgrade states", async () => {
+    renderApp("/conversations/new")
     expect(await screen.findByText(title("codexTitle.missing"))).toBeVisible()
     expect(screen.getByTestId("location")).toHaveTextContent(desktopLocalPath)
     fireEvent.click(screen.getByRole("button", { name: title("installCodex") }))
@@ -1576,36 +2500,32 @@ describe("macOS desktop workbench", () => {
     })
     fireEvent.click(screen.getByRole("button", { name: title("recheckCodex") }))
     expect(await screen.findByText(title("codexTitle.outdated"))).toBeVisible()
-    expect(screen.getByText(/0\.171\.0.*0\.172\.0/u)).toBeVisible()
-    fireEvent.click(screen.getByRole("link", { name: title("cloud") }))
-    expect(await screen.findByText(title("noCloudConversations"))).toBeVisible()
-    expect(
-      view.container.querySelector(
-        '[data-slot="desktop-workbench-codex-setup"]'
-      )
-    ).toBeNull()
+    expect(screen.getByText(/0\.171\.0.*0\.174\.0/u)).toBeVisible()
     expect(native.recheck).toHaveBeenCalledTimes(2)
   })
 
-  it("reopens the sidebar with the search shortcut and filters only the current source", async () => {
+  it("reopens the sidebar with the search shortcut and searches native task history", async () => {
     native.recheck.mockResolvedValue(ready)
     native.status.mockResolvedValue(ready)
-    native.threads.mockResolvedValue({ threads: [localThread] })
+    native.threads.mockImplementation(
+      async (_cursor: string, searchTerm: string) => ({
+        threads: [localThread, errorThread].filter((thread) =>
+          thread.title.toLowerCase().includes(searchTerm.toLowerCase())
+        ),
+      })
+    )
     native.approvals.mockResolvedValue([])
-    routeRequest(() => ({
-      items: [conversation(cloudId, "Cloud fixture", "cloud")],
-    }))
     renderApp(desktopLocalPath)
     expect(
       await screen.findByRole("link", { name: localThread.title })
     ).toBeVisible()
     const sidebar = screen.getByRole("complementary")
     expect(
+      within(sidebar).getByRole("link", { name: errorThread.title })
+    ).toHaveAccessibleDescription(title("historyStatus.error"))
+    expect(
       within(sidebar).getByRole("link", { name: title("newLocalTask") })
     ).toHaveAttribute("aria-current", "page")
-    expect(
-      within(sidebar).getByRole("link", { name: title("local") })
-    ).toHaveAttribute("aria-current", "location")
     expect(
       within(sidebar).getByRole("link", { name: i18n.t("common.settings") })
     ).toBeVisible()
@@ -1627,15 +2547,23 @@ describe("macOS desktop workbench", () => {
     const requestsBeforeSearch = native.request.mock.calls.length
     fireEvent.keyDown(window, { key: "k", metaKey: true })
     const search = screen.getByRole("searchbox", {
-      name: title("filterLoadedChats"),
+      name: title("searchTasks"),
     })
     expect(search).toHaveFocus()
     expect(sidebar).toContainElement(search)
     fireEvent.change(search, { target: { value: "local FIXTURE" } })
-    expect(screen.getByRole("link", { name: localThread.title })).toBeVisible()
+    expect(
+      await screen.findByRole("link", { name: localThread.title })
+    ).toBeVisible()
+    await waitFor(() =>
+      expect(native.threads).toHaveBeenCalledWith("", "local FIXTURE")
+    )
     fireEvent.change(search, { target: { value: "private search phrase" } })
-    expect(screen.queryByRole("link", { name: localThread.title })).toBeNull()
-    expect(screen.getByText(title("noFilterMatches"))).toBeVisible()
+    await waitFor(() =>
+      expect(screen.queryByRole("link", { name: localThread.title })).toBeNull()
+    )
+    expect(await screen.findByText(title("noFilterMatches"))).toBeVisible()
+    expect(native.threads).toHaveBeenCalledWith("", "private search phrase")
     expect(native.request).toHaveBeenCalledTimes(requestsBeforeSearch)
     fireEvent.keyDown(search, { key: "Escape" })
     const trigger = screen.getByRole("button", {
@@ -1643,754 +2571,383 @@ describe("macOS desktop workbench", () => {
     })
     expect(trigger).toHaveFocus()
     expect(screen.queryByRole("searchbox")).toBeNull()
-
-    fireEvent.click(trigger)
-    fireEvent.change(screen.getByRole("searchbox"), {
-      target: { value: "private search phrase" },
-    })
-    fireEvent.click(screen.getByRole("link", { name: title("cloud") }))
-    expect(
-      await screen.findByRole("link", { name: "Cloud fixture" })
-    ).toBeVisible()
-    expect(
-      within(sidebar).getByRole("link", { name: title("cloud") })
-    ).toHaveAttribute("aria-current", "location")
-    expect(
-      within(sidebar).queryByRole("link", { name: title("newLocalTask") })
-    ).toBeNull()
-    expect(screen.queryByRole("searchbox")).toBeNull()
-    expect(
-      native.request.mock.calls.every(
-        ([url]) => !String(url).includes("search=")
-      )
-    ).toBe(true)
   })
 
-  it("searches cloud history before pagination, debounces typing, and restores the current list when cleared", async () => {
-    const result = deferred()
-    const cloudRequests: URL[] = []
-    const searchPhrase = "Q4 account plan"
-    routeRequest((url) => {
-      cloudRequests.push(url)
-      if (url.pathname === `/api/v1/conversations/${cloudId}`)
-        return cloudDetails()
-      if (url.searchParams.get("archived") === "true")
-        return { items: [conversation(cloudId, "Archived cloud", "cloud")] }
-      switch (url.searchParams.get("search")) {
-        case searchPhrase:
-          return result.promise
-        case "unavailable":
-          throw new Error("Synthetic search failure")
-        case "no matches":
-          return { items: [] }
-        default:
-          return {
-            items: [conversation(cloudId, "First page", "cloud")],
-            next_cursor: "more-unfiltered",
-          }
-      }
+  it("renames and deletes an idle local task through the compact row menu", async () => {
+    let renamed = localThread.title
+    let deleted = false
+    native.recheck.mockResolvedValue(ready)
+    native.status.mockResolvedValue(ready)
+    native.threads.mockImplementation(async () => ({
+      threads: deleted ? [] : [{ ...localThread, title: renamed }],
+    }))
+    native.thread.mockImplementation(async () => ({
+      ...localThread,
+      title: renamed,
+    }))
+    native.history.mockResolvedValue({ turns: [] })
+    native.approvals.mockResolvedValue([])
+    native.rename.mockImplementation(async (_id: string, name: string) => {
+      renamed = name
     })
-    renderApp(`${desktopCloudPath}/${cloudId}`)
-    const sidebar = within(await screen.findByRole("complementary"))
-    expect(
-      await sidebar.findByRole("link", { name: "First page" })
-    ).toBeVisible()
-    expect(await screen.findByText("Latest cloud message")).toBeVisible()
-    expect(cloudRequests).toHaveLength(2)
-    expect(
-      cloudRequests.map((url) => url.searchParams.get("execution_target"))
-    ).toEqual(["cloud", "cloud"])
-    fireEvent.click(
-      screen.getByRole("button", { name: i18n.t("common.search") })
-    )
-    const search = screen.getByRole("searchbox")
+    native.delete.mockImplementation(async () => {
+      deleted = true
+    })
+    renderApp(`${desktopLocalPath}/${localId}`)
 
-    vi.useFakeTimers()
-    try {
-      const advance = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms))
-      const change = (value: string) =>
-        fireEvent.change(search, { target: { value } })
-      change("Q4")
-      await advance(200)
-      change(`  ${searchPhrase}  `)
-      await advance(299)
-      expect(cloudRequests).toHaveLength(2)
-      expect(sidebar.getByRole("status")).toHaveAttribute("aria-busy", "true")
-      expect(sidebar.queryByRole("link", { name: "First page" })).toBeNull()
-      expect(
-        sidebar.queryByRole("button", { name: i18n.t("common.loadMore") })
-      ).toBeNull()
-      await advance(1)
-      expect(cloudRequests).toHaveLength(3)
-      expect(Object.fromEntries(cloudRequests[2].searchParams)).toEqual({
-        archived: "false",
-        execution_target: "cloud",
-        limit: "30",
-        search: searchPhrase,
-      })
-      await act(async () =>
-        result.resolve({
-          items: [
-            conversation(unknownTargetId, "Match in an older message", "cloud"),
-            conversation(serverLocalId, "Legacy local match", "local"),
-          ],
+    const openActions = async (titleValue: string) => {
+      await userEvent.click(
+        await screen.findByRole("button", {
+          name: i18n.t("desktopWorkbench.taskActions", {
+            title: titleValue,
+          }),
         })
       )
-      await advance(10)
-      expect(
-        sidebar.getByRole("link", { name: "Match in an older message" })
-      ).toBeVisible()
-      expect(sidebar.queryByText("Legacy local match")).toBeNull()
-      change("no matches")
-      await advance(300)
-      expect(cloudRequests).toHaveLength(4)
-      await advance(10)
-      expect(sidebar.getByRole("status")).toHaveTextContent(
-        i18n.t("conversation.searchEmpty")
-      )
-      change("unavailable")
-      await advance(300)
-      expect(cloudRequests).toHaveLength(5)
-      await advance(10)
-      expect(sidebar.getByRole("alert")).toHaveTextContent(
-        title("cloudLoadFailed")
-      )
-      expect(
-        sidebar.getByRole("button", { name: i18n.t("common.retry") })
-      ).toBeEnabled()
-      change("")
-      expect(sidebar.getByRole("link", { name: "First page" })).toBeVisible()
-      expect(sidebar.queryByRole("alert")).toBeNull()
-      await advance(310)
-      expect(cloudRequests).toHaveLength(5)
-
-      change("Q4")
-      fireEvent.click(
-        sidebar.getByRole("link", { name: i18n.t("nav.archived") })
-      )
-      await advance(300)
-      expect(cloudRequests).toHaveLength(6)
-      await advance(10)
-      expect(
-        sidebar.getByRole("link", { name: "Archived cloud" })
-      ).toBeVisible()
-      expect(screen.queryByRole("searchbox")).toBeNull()
-      expect(cloudRequests).toHaveLength(6)
-      expect(Object.fromEntries(cloudRequests[5].searchParams)).toEqual({
-        archived: "true",
-        execution_target: "cloud",
-        limit: "30",
-      })
-      expect(native.recheck).not.toHaveBeenCalled()
-    } finally {
-      vi.useRealTimers()
     }
-  })
-
-  it.each(["cloud", "local"] as const)(
-    "only links an automation notification to a verified cloud chat (%s)",
-    async (target) => {
-      routeRequest((url) => {
-        if (url.pathname === "/api/v1/automations/completion-notifications") {
-          return {
-            latest_unread: {
-              conversation_id: cloudId,
-              completed_at: "2026-12-01T00:00:00Z",
-            },
-          }
-        }
-        if (url.pathname === `/api/v1/conversations/${cloudId}`) {
-          return { ...cloudDetails(target), archived: true }
-        }
-        return { items: [] }
-      })
-      renderApp(desktopLocalPath)
-      const label = i18n.t("nav.automationNotifications")
-      fireEvent.click(await screen.findByRole("button", { name: label }))
-      const notifications = await screen.findByRole("dialog", { name: label })
-      if (target === "local") {
-        expect(
-          await within(notifications).findByText(
-            i18n.t("nav.automationNotificationsEmpty")
-          )
-        ).toBeVisible()
-        expect(within(notifications).queryByRole("link")).toBeNull()
-      } else {
-        const link = await within(notifications).findByRole("link", {
-          name: "Cloud fixture",
-        })
-        expect(link).toHaveAttribute(
-          "href",
-          `${desktopCloudPath}/${cloudId}?archived=true`
-        )
-        fireEvent.click(link)
-        expect(await screen.findByText("Latest cloud message")).toBeVisible()
-        await waitFor(() =>
-          expect(screen.queryByRole("dialog", { name: label })).toBeNull()
-        )
-      }
-      expect(
-        native.request.mock.calls.every(
-          ([, init]) => (init?.method ?? "GET") === "GET"
-        )
-      ).toBe(true)
-    }
-  )
-
-  it("keeps keyboard focus on the preview close button while the renderer loads and returns it on Escape", async () => {
-    const renderer = deferred()
-    vi.doMock(
-      import("@/features/conversations/conversation-office-preview"),
-      async (loadRenderer) => {
-        await renderer.promise
-        return loadRenderer()
-      }
+    await openActions(localThread.title)
+    await userEvent.click(
+      await screen.findByRole("menuitem", { name: title("renameTask") })
     )
-    try {
-      routeRequest((url) =>
-        url.pathname === `/api/v1/conversations/${cloudId}`
-          ? cloudDetails()
-          : { items: [] }
-      )
-      const user = userEvent.setup()
-      renderApp(`${desktopCloudPath}/${cloudId}`)
-      const opener = await screen.findByRole("button", {
-        name: title("previewFile", { name: artifact.name }),
-      })
-      opener.focus()
-      await user.keyboard("{Enter}")
-      const dialog = await screen.findByRole("dialog", { name: artifact.name })
-      expect(
-        within(dialog).getByText(i18n.t("officePreview.loading"))
-      ).toBeVisible()
-      const close = within(dialog).getByRole("button", {
-        name: i18n.t("officePreview.close"),
-      })
-      await waitFor(() => expect(close).toHaveFocus())
-      await act(async () => renderer.resolve(undefined))
-      expect(
-        await within(dialog).findByText("Cloud artifact preview")
-      ).toBeVisible()
-      expect(
-        within(dialog).getByRole("button", {
-          name: i18n.t("officePreview.close"),
-        })
-      ).toBe(close)
-      expect(close).toHaveFocus()
-      await user.keyboard("{Escape}")
-      await waitFor(() => {
-        expect(screen.queryByRole("dialog")).toBeNull()
-        expect(opener).toHaveFocus()
-      })
-    } finally {
-      renderer.resolve(undefined)
-      vi.doUnmock("@/features/conversations/conversation-office-preview")
-    }
-  })
-
-  it("keeps Save As and Close available when a cloud file viewer fails to load", async () => {
-    routeRequest((url) =>
-      url.pathname === `/api/v1/conversations/${cloudId}`
-        ? { ...cloudDetails(), files: [archiveArtifact] }
-        : { items: [] }
-    )
-    const onCaughtError = vi.fn()
-    renderApp(`${desktopCloudPath}/${cloudId}`, { onCaughtError })
-    const opener = await screen.findByRole("button", {
-      name: title("previewFile", { name: archiveArtifact.name }),
+    const renameDialog = await screen.findByRole("dialog", {
+      name: title("renameTask"),
     })
-    fireEvent.click(opener)
-    const dialog = await screen.findByRole("dialog", {
-      name: archiveArtifact.name,
+    const name = within(renameDialog).getByRole("textbox", {
+      name: title("taskName"),
     })
-    expect(await within(dialog).findByRole("alert")).toHaveTextContent(
-      i18n.t("filePreview.contentUnavailable")
-    )
-    expect(onCaughtError).toHaveBeenCalledWith(
-      expect.objectContaining({
-        cause: expect.objectContaining({
-          message: "Cloud archive viewer chunk failed to load",
-        }),
-      }),
-      expect.any(Object)
-    )
-    fireEvent.click(
-      within(dialog).getByRole("button", { name: title("saveAs") })
-    )
-    await waitFor(() =>
-      expect(native.save).toHaveBeenCalledExactlyOnceWith(
-        cloudId,
-        archiveArtifact.id,
-        archiveArtifact.name
-      )
-    )
-    fireEvent.click(
-      within(dialog).getByRole("button", {
-        name: i18n.t("officePreview.close"),
+    await userEvent.clear(name)
+    await userEvent.type(name, "Renamed local task")
+    await userEvent.click(
+      within(renameDialog).getByRole("button", {
+        name: i18n.t("common.save"),
       })
     )
-    await waitFor(() => {
-      expect(screen.queryByRole("dialog")).toBeNull()
-      expect(opener).toHaveFocus()
-    })
-    expect(screen.getByText("Latest cloud message")).toBeVisible()
-  })
-
-  it.each([
-    ["artifacts", [imageArtifact]],
-    ["openInWeb", []],
-  ] as const)(
-    "moves focus to %s when a cloud refresh removes the currently previewed file",
-    async (fallbackControl, remainingFiles) => {
-      const openStream = vi.fn(createCloudStream)
-      let snapshot = { ...cloudDetails(), files: [artifact, ...remainingFiles] }
-      routeRequest(
-        (url) =>
-          url.pathname === `/api/v1/conversations/${cloudId}`
-            ? snapshot
-            : { items: [] },
-        (url, init) =>
-          url.pathname === eventPath
-            ? openStream(init?.signal).response
-            : undefined
-      )
-      renderApp(`${desktopCloudPath}/${cloudId}`)
-      const opener = await screen.findByRole("button", {
-        name: title("previewFile", { name: artifact.name }),
-      })
-      opener.focus()
-      await userEvent.keyboard("{Enter}")
-      const dialog = await screen.findByRole("dialog", { name: artifact.name })
-      expect(
-        await within(dialog).findByText("Cloud artifact preview")
-      ).toBeVisible()
-      const close = within(dialog).getByRole("button", {
-        name: i18n.t("officePreview.close"),
-      })
-      await waitFor(() => {
-        expect(close).toHaveFocus()
-        expect(openStream).toHaveBeenCalledOnce()
-      })
-
-      snapshot = {
-        ...snapshot,
-        files: [...remainingFiles],
-        last_event_id: `${cloudId}:9`,
-      }
-      const [stream] = openStream.mock.results
-      if (stream?.type !== "return")
-        throw new Error("Cloud stream did not open")
-      act(() =>
-        stream.value.emit(9, "conversation.status.changed", {
-          schema_version: 1,
-          turn_id: null,
-          turn_status: null,
-          conversation_execution_status: "running",
-        })
-      )
-
-      await waitFor(() => {
-        expect(dialog).not.toBeInTheDocument()
-        expect(opener).not.toBeInTheDocument()
-        expect(screen.queryByText("Cloud artifact preview")).toBeNull()
-        expect(
-          screen.getByRole("button", { name: title(fallbackControl) })
-        ).toHaveFocus()
-      })
-    }
-  )
-
-  it("opens an interactive cloud task without Codex, saves by file ID, and rejects a non-cloud history page", async () => {
-    routeRequest((url) => {
-      if (url.pathname === `/api/v1/conversations/${cloudId}`) {
-        return url.searchParams.has("around_turn")
-          ? {
-              ...cloudDetails("local"),
-              title: "Older legacy metadata",
-              messages: [
-                {
-                  id: "old",
-                  role: "assistant",
-                  content: "Legacy private message",
-                },
-              ],
-            }
-          : cloudDetails()
-      }
-      if (url.searchParams.get("archived") === "true") {
-        return {
-          items: [conversation(cloudId, "Archived cloud fixture", "cloud")],
-        }
-      }
-      if (url.searchParams.has("cursor")) {
-        return {
-          items: [
-            conversation(serverLocalId, "Paged legacy local", "local"),
-            conversation(cloudId, "Cloud fixture", "cloud"),
-          ],
-        }
-      }
-      return {
-        items: [
-          conversation(serverLocalId, "Legacy local", "local"),
-          conversation(unknownTargetId, "Missing source"),
-        ],
-        next_cursor: "next-page",
-      }
-    })
-
-    renderApp(`/applications/${appId}/run/${cloudId}`)
-    expect(await screen.findByText("Latest cloud message")).toBeVisible()
-    expect(screen.getByTestId("location")).toHaveTextContent(
-      `${desktopCloudPath}/${cloudId}`
-    )
-    expect(screen.queryByRole("textbox")).toBeNull()
-    expect(screen.queryByText("Legacy local")).toBeNull()
-    expect(screen.queryByText("Missing source")).toBeNull()
-    expect(native.recheck).not.toHaveBeenCalled()
-    fireEvent.click(
-      within(screen.getByRole("complementary")).getByRole("button", {
-        name: i18n.t("common.loadMore"),
-      })
+    expect(native.rename).toHaveBeenCalledExactlyOnceWith(
+      localId,
+      "Renamed local task"
     )
     expect(
-      await screen.findByRole("link", { name: "Cloud fixture" })
-    ).toBeVisible()
-    expect(screen.queryByText("Paged legacy local")).toBeNull()
-
-    fireEvent.click(screen.getByRole("button", { name: title("openInWeb") }))
-    await waitFor(() =>
-      expect(native.openExternal).toHaveBeenCalledWith(
-        `https://fixture.example/applications/${appId}/run/${cloudId}`
-      )
-    )
-    const artifactEntry = screen.getByRole("button", {
-      name: title("artifacts"),
-    })
-    const artifactRegion = screen.getByRole("region", {
-      name: title("artifacts"),
-    })
-    const artifactHeading = within(artifactRegion).getByRole("heading")
-    expect(artifactEntry).toHaveAttribute("aria-controls", artifactRegion.id)
-    fireEvent.click(artifactEntry)
-    expect(artifactHeading.scrollIntoView).toHaveBeenCalledWith({
-      behavior: "instant",
-      block: "start",
-    })
-    expect(artifactHeading).toHaveFocus()
-    const previewButton = within(artifactRegion).getByRole("button", {
-      name: title("previewFile", { name: artifact.name }),
-    })
-    fireEvent.click(previewButton)
-    const dialog = await screen.findByRole("dialog", { name: artifact.name })
-    expect(
-      await within(dialog).findByText("Cloud artifact preview")
-    ).toBeVisible()
-    const contentRequest = native.request.mock.calls
-      .map(([url]) => new URL(String(url)))
-      .find((url) => url.pathname.endsWith(`/files/${fileId}/content`))
-    expect(contentRequest?.searchParams.get("execution_target")).toBe("cloud")
-    expect(
-      within(dialog).queryByRole("button", {
-        name: i18n.t("officePreview.downloadNamed", { name: artifact.name }),
-      })
-    ).toBeNull()
-    fireEvent.click(
-      within(dialog).getByRole("button", { name: title("saveAs") })
-    )
-    await waitFor(() =>
-      expect(native.save).toHaveBeenCalledWith(cloudId, fileId, artifact.name)
-    )
-    await waitFor(() =>
-      expect(
-        within(dialog).getByRole("button", { name: title("saveAs") })
-      ).toBeEnabled()
-    )
-    expect(within(dialog).queryByRole("alert")).toBeNull()
-    fireEvent.click(
-      within(dialog).getByRole("button", {
-        name: i18n.t("officePreview.close"),
-      })
-    )
-    await waitFor(() => {
-      expect(screen.queryByRole("dialog")).toBeNull()
-      expect(previewButton).toHaveFocus()
-    })
-    fireEvent.click(
-      within(screen.getByRole("main")).getByRole("button", {
-        name: i18n.t("common.loadMore"),
-      })
-    )
-    expect(await screen.findByText(title("cloudUnavailable"))).toBeVisible()
-    expect(screen.queryByText("Latest cloud message")).toBeNull()
-    expect(screen.queryByText("Legacy private message")).toBeNull()
-    expect(
-      screen.queryByRole("button", { name: title("openInWeb") })
-    ).toBeNull()
-    fireEvent.click(screen.getByRole("link", { name: i18n.t("nav.archived") }))
-    expect(
-      await screen.findByRole("link", { name: "Archived cloud fixture" })
-    ).toHaveAttribute("href", `${desktopCloudPath}/${cloudId}?archived=true`)
-  })
-
-  it("does not display or enable downloads for a server-stored legacy Local record", async () => {
-    routeRequest((url) =>
-      url.pathname === `/api/v1/conversations/${cloudId}`
-        ? cloudDetails("local")
-        : { items: [] }
-    )
-    renderApp(`/conversations/${cloudId}`)
-    expect(await screen.findByText(title("cloudUnavailable"))).toBeVisible()
-    expect(screen.queryByText("Latest cloud message")).toBeNull()
-    expect(
-      screen.queryByRole("button", { name: title("openInWeb") })
-    ).toBeNull()
-    expect(native.recheck).not.toHaveBeenCalled()
-    expect(
-      native.request.mock.calls.some(
-        ([url]) => new URL(String(url)).pathname === eventPath
-      )
-    ).toBe(false)
-  })
-
-  it("resumes only after fresh Cloud detail, then refreshes persisted messages, artifacts, and status while the stream stays open", async () => {
-    const firstDetail = deferred()
-    const detailPath = `/api/v1/conversations/${cloudId}`
-    const streams: Array<{
-      url: URL
-      init?: RequestInit
-      stream: ReturnType<typeof createCloudStream>
-    }> = []
-    let detailReads = 0
-    const initial = { ...cloudDetails(), execution_status: "idle" }
-    let snapshot = initial
-    routeRequest(
-      (url) => {
-        if (url.pathname === detailPath) {
-          detailReads += 1
-          return detailReads === 1 ? firstDetail.promise : snapshot
-        }
-        return { items: [snapshot] }
-      },
-      (url, init) => {
-        if (url.pathname !== eventPath) return
-        const stream = createCloudStream(init?.signal)
-        streams.push({ url, init, stream })
-        return stream.response
-      }
-    )
-    renderApp(`${desktopCloudPath}/${cloudId}`)
-    await waitFor(() => expect(detailReads).toBe(1))
-    expect(streams).toHaveLength(0)
-    await act(async () => firstDetail.resolve(initial))
-    expect(await screen.findByText("Latest cloud message")).toBeVisible()
-    await waitFor(() => expect(streams).toHaveLength(1))
-    const [active] = streams
-    expect(active.url.searchParams.get("execution_target")).toBe("cloud")
-    expect(active.url.searchParams.get("last_event_id")).toBe(`${cloudId}:8`)
-    expect(new Headers(active.init?.headers).get("Last-Event-ID")).toBe(
-      `${cloudId}:8`
-    )
-    snapshot = {
-      ...snapshot,
-      title: "Updated cloud chat",
-      execution_status: "running",
-      last_event_id: `${cloudId}:9`,
-    }
-    act(() =>
-      active.stream.emit(9, "conversation.status.changed", {
-        schema_version: 1,
-        turn_id: null,
-        turn_status: null,
-        conversation_execution_status: "running",
-      })
-    )
-    expect(await screen.findByText(i18n.t("statuses.running"))).toBeVisible()
-    expect(
-      await screen.findByRole("link", { name: "Updated cloud chat" })
+      await screen.findByRole("link", { name: "Renamed local task" })
     ).toBeVisible()
 
-    const newMessageId = "70000000-0000-4000-8000-000000000001"
-    snapshot = {
-      ...snapshot,
-      last_event_id: `${cloudId}:10`,
-      messages: [
-        ...snapshot.messages,
+    await openActions("Renamed local task")
+    await userEvent.click(
+      await screen.findByRole("menuitem", { name: title("deleteTask") })
+    )
+    const deleteDialog = await screen.findByRole("alertdialog", {
+      name: title("deleteTask"),
+    })
+    await userEvent.click(
+      within(deleteDialog).getByRole("button", {
+        name: i18n.t("common.delete"),
+      })
+    )
+    expect(native.delete).toHaveBeenCalledExactlyOnceWith(localId)
+    await waitFor(() =>
+      expect(screen.getByTestId("location")).toHaveTextContent(desktopLocalPath)
+    )
+    expect(
+      screen.queryByRole("link", { name: "Renamed local task" })
+    ).toBeNull()
+  })
+
+  it("keeps per-task drafts in renderer memory and sends native steering without interrupting", async () => {
+    native.recheck.mockResolvedValue(ready)
+    native.status.mockResolvedValue(ready)
+    native.threads.mockResolvedValue({ threads: [localThread] })
+    native.thread.mockResolvedValue({ ...localThread, status: "active" })
+    native.history.mockResolvedValue({ turns: [turn] })
+    native.approvals.mockResolvedValue([])
+    native.steer.mockRejectedValueOnce(new Error("not steerable"))
+    renderApp(`${desktopLocalPath}/${localId}`)
+
+    const taskComposer = await screen.findByRole("textbox", {
+      name: i18n.t("conversation.messageInput"),
+    })
+    await userEvent.type(taskComposer, "Keep this correction")
+    await userEvent.click(
+      screen.getByRole("button", { name: title("sendSteer") })
+    )
+    expect(native.steer).toHaveBeenCalledExactlyOnceWith(
+      localId,
+      turn.id,
+      "Keep this correction",
+      expect.any(String),
+      []
+    )
+    expect(await screen.findByText(title("steerFailed"))).toBeVisible()
+    expect(taskComposer).toHaveValue("Keep this correction")
+
+    await userEvent.click(
+      screen.getByRole("link", { name: title("newLocalTask") })
+    )
+    const newTaskComposer = await screen.findByRole("textbox", {
+      name: i18n.t("conversation.messageInput"),
+    })
+    expect(newTaskComposer).toHaveValue("")
+    await userEvent.type(newTaskComposer, "New task draft")
+    await userEvent.click(screen.getByRole("link", { name: localThread.title }))
+    expect(
+      await screen.findByRole("textbox", {
+        name: i18n.t("conversation.messageInput"),
+      })
+    ).toHaveValue("Keep this correction")
+    await userEvent.click(
+      screen.getByRole("link", { name: title("newLocalTask") })
+    )
+    expect(
+      await screen.findByRole("textbox", {
+        name: i18n.t("conversation.messageInput"),
+      })
+    ).toHaveValue("New task draft")
+
+    native.steer.mockImplementation(
+      async (
+        threadId: string,
+        _turnId: string,
+        _prompt: string,
+        clientUserMessageId: string
+      ) => acceptedSubmission(threadId, clientUserMessageId, undefined)
+    )
+    await userEvent.click(screen.getByRole("link", { name: localThread.title }))
+    const retained = await screen.findByRole("textbox", {
+      name: i18n.t("conversation.messageInput"),
+    })
+    await userEvent.click(
+      screen.getByRole("button", { name: title("sendSteer") })
+    )
+    await waitFor(() => expect(retained).toHaveValue(""))
+    expect(native.interrupt).not.toHaveBeenCalled()
+  })
+
+  it("checks an uncertain submission before clearing its draft and never resends it", async () => {
+    let reconciliation: "pending" | "accepted" = "pending"
+    native.recheck.mockResolvedValue(ready)
+    native.status.mockResolvedValue(ready)
+    native.threads.mockResolvedValue({ threads: [localThread] })
+    native.thread.mockResolvedValue(localThread)
+    native.history.mockResolvedValue({ turns: [] })
+    native.continue.mockImplementation(
+      async (
+        threadId: string,
+        _model: string,
+        _effort: string,
+        _prompt: string,
+        clientUserMessageId: string
+      ) => ({
+        state: "uncertain",
+        threadId,
+        clientUserMessageId,
+      })
+    )
+    native.reconcile.mockImplementation(
+      async (threadId: string, clientUserMessageId: string) => ({
+        state: reconciliation,
+        threadId,
+        turnId: reconciliation === "accepted" ? "recovered-turn" : undefined,
+        clientUserMessageId,
+      })
+    )
+    renderApp(`${desktopLocalPath}/${localId}`)
+    const input = await screen.findByRole("textbox", {
+      name: i18n.t("conversation.messageInput"),
+    })
+    await userEvent.type(input, "Potentially accepted prompt")
+    await userEvent.click(
+      screen.getByRole("button", { name: i18n.t("conversation.send") })
+    )
+    expect(await screen.findByText(title("submitUncertain"))).toBeVisible()
+    expect(input).toHaveValue("Potentially accepted prompt")
+    expect(native.continue).toHaveBeenCalledTimes(1)
+    const clientUserMessageId = native.continue.mock.calls[0]?.[4]
+    expect(clientUserMessageId).toEqual(expect.any(String))
+    await waitFor(() =>
+      expect(native.reconcile).toHaveBeenCalledExactlyOnceWith(
+        localId,
+        clientUserMessageId
+      )
+    )
+
+    reconciliation = "accepted"
+    await userEvent.click(
+      screen.getByRole("button", { name: title("checkSubmission") })
+    )
+    await waitFor(() => expect(input).toHaveValue(""))
+    expect(native.reconcile).toHaveBeenCalledTimes(2)
+    expect(native.continue).toHaveBeenCalledTimes(1)
+  })
+
+  it("allows a new explicit retry only after native history confirms the first submission is absent", async () => {
+    let attempts = 0
+    native.recheck.mockResolvedValue(ready)
+    native.status.mockResolvedValue(ready)
+    native.threads.mockResolvedValue({ threads: [localThread] })
+    native.thread.mockResolvedValue(localThread)
+    native.history.mockResolvedValue({ turns: [] })
+    native.continue.mockImplementation(
+      async (
+        threadId: string,
+        _model: string,
+        _effort: string,
+        _prompt: string,
+        clientUserMessageId: string
+      ) => {
+        attempts++
+        return attempts === 1
+          ? { state: "uncertain", threadId, clientUserMessageId }
+          : acceptedSubmission(threadId, clientUserMessageId)
+      }
+    )
+    native.reconcile.mockImplementation(
+      async (threadId: string, clientUserMessageId: string) => ({
+        state: "notFound",
+        threadId,
+        clientUserMessageId,
+      })
+    )
+    renderApp(`${desktopLocalPath}/${localId}`)
+    const input = await screen.findByRole("textbox", {
+      name: i18n.t("conversation.messageInput"),
+    })
+    await userEvent.type(input, "Retry only after checking")
+    const send = screen.getByRole("button", {
+      name: i18n.t("conversation.send"),
+    })
+    await userEvent.click(send)
+    expect(await screen.findByText(title("submitRetrySafe"))).toBeVisible()
+    expect(input).toHaveValue("Retry only after checking")
+    expect(send).toBeEnabled()
+    expect(native.reconcile).toHaveBeenCalledTimes(1)
+
+    await userEvent.click(send)
+    await waitFor(() => expect(input).toHaveValue(""))
+    expect(native.continue).toHaveBeenCalledTimes(2)
+    expect(native.continue.mock.calls[0]?.[4]).not.toBe(
+      native.continue.mock.calls[1]?.[4]
+    )
+  })
+
+  it("rechecks an uncertain submission after the App Server exits and restarts", async () => {
+    let checks = 0
+    native.recheck.mockResolvedValue(ready)
+    native.status.mockResolvedValue(ready)
+    native.threads.mockResolvedValue({ threads: [localThread] })
+    native.thread.mockResolvedValue(localThread)
+    native.history.mockResolvedValue({ turns: [] })
+    native.continue.mockImplementation(
+      async (
+        threadId: string,
+        _model: string,
+        _effort: string,
+        _prompt: string,
+        clientUserMessageId: string
+      ) => ({ state: "uncertain", threadId, clientUserMessageId })
+    )
+    native.reconcile.mockImplementation(
+      async (threadId: string, clientUserMessageId: string) => ({
+        state: ++checks === 1 ? "pending" : "accepted",
+        threadId,
+        turnId: checks > 1 ? "recovered-turn" : undefined,
+        clientUserMessageId,
+      })
+    )
+    renderApp(`${desktopLocalPath}/${localId}`)
+    const input = await screen.findByRole("textbox", {
+      name: i18n.t("conversation.messageInput"),
+    })
+    await userEvent.type(input, "Recover after App Server exit")
+    await userEvent.click(
+      screen.getByRole("button", { name: i18n.t("conversation.send") })
+    )
+    expect(await screen.findByText(title("submitUncertain"))).toBeVisible()
+    expect(native.reconcile).toHaveBeenCalledTimes(1)
+
+    broadcast({ kind: "runtimeClosed" })
+    broadcastStatus({ ...ready, runtimeId: "local-runtime-2" })
+    await waitFor(() => expect(native.reconcile).toHaveBeenCalledTimes(2))
+    await waitFor(() =>
+      expect(
+        screen.getByRole("textbox", {
+          name: i18n.t("conversation.messageInput"),
+        })
+      ).toHaveValue("")
+    )
+    expect(native.continue).toHaveBeenCalledTimes(1)
+  })
+
+  it("removes stale approvals, questions, and Computer Use state when the App Server exits", async () => {
+    const approval = {
+      id: "60000000-0000-4000-8000-000000000010",
+      threadId: localId,
+      turnId: turn.id,
+      itemId: "command",
+      kind: "command",
+      command: "pwd",
+      cwd: localThread.cwd,
+    }
+    const question = {
+      id: "60000000-0000-4000-8000-000000000011",
+      threadId: localId,
+      turnId: turn.id,
+      itemId: "question",
+      isBlocking: true,
+      questions: [
         {
-          id: newMessageId,
-          role: "assistant",
-          content: "A persisted cloud reply",
-          sequence_no: 3,
+          id: "choice",
+          header: "Choice",
+          question: "Choose one.",
+          options: [{ label: "One" }],
+          isOther: false,
+          isSecret: false,
         },
       ],
     }
-    act(() =>
-      active.stream.emit(10, "item/completed", {
-        schema_version: 2,
-        source: "codex_app_server",
-        method: "item/completed",
-        params: {
-          threadId: "thread-fixture",
-          turnId: "turn-fixture",
-          item: {
-            type: "agentMessage",
-            id: "native-message",
-            text: "Reply",
-            phase: "final_answer",
-          },
-        },
-        local: { message_id: newMessageId },
-      })
-    )
-    expect(await screen.findByText("A persisted cloud reply")).toBeVisible()
+    native.recheck.mockResolvedValue(ready)
+    native.status.mockResolvedValue(ready)
+    native.threads.mockResolvedValue({ threads: [localThread] })
+    native.thread.mockResolvedValue({ ...localThread, status: "active" })
+    native.history.mockResolvedValue({ turns: [turn] })
+    native.approvals.mockResolvedValue([approval])
+    native.questions.mockResolvedValue([question])
+    native.computerStatus.mockResolvedValue({
+      state: "active",
+      turnId: turn.id,
+      target: "Fixture editor",
+      expiresAt: dayjs().add(5, "minute").toISOString(),
+    })
+    renderApp(`${desktopLocalPath}/${localId}`)
 
-    snapshot = {
-      ...snapshot,
-      last_event_id: `${cloudId}:11`,
-      files: [artifact, imageArtifact],
-    }
-    act(() =>
-      active.stream.emit(11, "conversation.artifact.created", {
-        schema_version: 1,
-        file_id: imageArtifact.id,
-        display_name: imageArtifact.name,
-        mime_type: imageArtifact.mime_type,
-        size_bytes: 64,
-      })
-    )
-    expect(await screen.findByText(imageArtifact.name)).toBeVisible()
-    expect(detailReads).toBe(4)
-    expect(active.init?.signal?.aborted).toBe(false)
-
-    fireEvent.click(screen.getByRole("link", { name: title("local") }))
-    await waitFor(() => expect(active.init?.signal?.aborted).toBe(true))
-    fireEvent.click(screen.getByRole("link", { name: title("cloud") }))
-    fireEvent.click(
-      await screen.findByRole("link", { name: "Updated cloud chat" })
-    )
-    await waitFor(() => expect(streams).toHaveLength(2))
-    expect(detailReads).toBe(5)
-    expect(streams[1].url.searchParams.get("last_event_id")).toBe(
-      `${cloudId}:11`
-    )
-  })
-
-  it("hides a previously verified Cloud chat when the live endpoint denies access", async () => {
-    const denial = deferred()
-    let streamSignal: AbortSignal | null | undefined
-    routeRequest(
-      (url) =>
-        url.pathname === `/api/v1/conversations/${cloudId}`
-          ? cloudDetails()
-          : { items: [] },
-      (url, init) => {
-        if (url.pathname !== eventPath) return
-        streamSignal = init?.signal
-        return denial.promise.then(
-          () =>
-            new Response(null, {
-              status: 404,
-              headers: { "x-linksense-desktop-protocol": "1" },
-            })
-        )
-      }
-    )
-    renderApp(`${desktopCloudPath}/${cloudId}`)
-    expect(await screen.findByText("Latest cloud message")).toBeVisible()
-    await waitFor(() => expect(streamSignal?.aborted).toBe(false))
-    await act(async () => denial.resolve(null))
-    expect(await screen.findByText(title("cloudUnavailable"))).toBeVisible()
-    expect(screen.queryByText("Latest cloud message")).toBeNull()
     expect(
-      screen.queryByRole("button", { name: title("openInWeb") })
+      await screen.findByRole("region", {
+        name: title("commandApproval"),
+      })
+    ).toBeVisible()
+    expect(
+      await screen.findByRole("form", {
+        name: i18n.t("conversation.userInput.title"),
+      })
+    ).toBeVisible()
+    expect(
+      await screen.findByRole("button", { name: title("computer.stop") })
+    ).toBeVisible()
+
+    broadcast({ kind: "runtimeClosed" })
+
+    expect(
+      await screen.findByText(title("codexTitle.unavailable"))
+    ).toBeVisible()
+    expect(
+      screen.queryByRole("button", { name: title("allowOnce") })
     ).toBeNull()
-    expect(streamSignal?.aborted).toBe(true)
-  })
-
-  it("scopes media preview and HTML open and renewal, and cancels transport on close and account replacement", async () => {
-    const previewLinks: Array<{ url: URL; init?: RequestInit }> = []
-    const htmlRequests: typeof previewLinks = []
-    const pendingImage = deferred()
-    let currentSse: AbortSignal | null | undefined
-    const sessionId = "a".repeat(64)
-    routeRequest(
-      (url) =>
-        url.pathname === `/api/v1/conversations/${cloudId}`
-          ? { ...cloudDetails(), files: [htmlArtifact, imageArtifact] }
-          : { items: [] },
-      (url, init) => {
-        if (url.pathname === eventPath) {
-          currentSse = init?.signal
-          return createCloudStream(currentSse).response
-        }
-        if (url.pathname.endsWith(`/${imageArtifact.id}/preview`)) {
-          previewLinks.push({ url, init })
-          return pendingImage.promise.then(() =>
-            response({
-              url: "https://fixture.example/preview-image.png",
-              expires_at: dayjs().add(15, "minute").toISOString(),
-            })
-          )
-        }
-        if (!url.pathname.endsWith(`/${htmlArtifact.id}/html-preview`)) return
-        htmlRequests.push({ url, init })
-        return response({
-          session_id: sessionId,
-          entry_url: `/html-preview/${sessionId}/index.html`,
-          html: "<h1>Cloud HTML fixture</h1>",
-          expires_at: dayjs()
-            .add(htmlRequests.length === 1 ? 2 : 15, "minute")
-            .toISOString(),
-          missing_resources: [],
-        })
-      }
-    )
-    const view = renderApp(`${desktopCloudPath}/${cloudId}`)
-    const preview = (name: string) =>
-      screen.findByRole("button", { name: title("previewFile", { name }) })
-    fireEvent.click(await preview(imageArtifact.name))
-    await waitFor(() => expect(previewLinks).toHaveLength(1))
-    expect(previewLinks[0].url.searchParams.get("execution_target")).toBe(
-      "cloud"
-    )
-    expect(previewLinks[0].init?.method).toBe("POST")
-    const dialog = await screen.findByRole("dialog", {
-      name: imageArtifact.name,
-    })
-    fireEvent.click(
-      within(dialog).getByRole("button", {
-        name: i18n.t("officePreview.close"),
-      })
-    )
-    await waitFor(() =>
-      expect(previewLinks[0].init?.signal?.aborted).toBe(true)
-    )
-    await act(async () => pendingImage.resolve(null))
-
-    fireEvent.click(await preview(htmlArtifact.name))
-    await waitFor(() => expect(htmlRequests).toHaveLength(2), {
-      timeout: 2_500,
-    })
     expect(
-      htmlRequests.map(({ url, init }) => [
-        url.searchParams.get("execution_target"),
-        init?.method,
-        JSON.parse(String(init?.body)),
-      ])
-    ).toEqual([
-      ["cloud", "POST", {}],
-      ["cloud", "POST", { session_id: sessionId }],
-    ])
-    const outgoing = currentSse
-    act(() => {
-      beginLoginSession("sign-in")
-      view.switchAccount()
-    })
-    await waitFor(() => {
-      expect(outgoing?.aborted).toBe(true)
-      expect(htmlRequests[1].init?.signal?.aborted).toBe(true)
-      expect(screen.queryByRole("dialog")).toBeNull()
-    })
+      screen.queryByRole("form", {
+        name: i18n.t("conversation.userInput.title"),
+      })
+    ).toBeNull()
+    expect(
+      screen.queryByRole("button", { name: title("computer.stop") })
+    ).toBeNull()
+    expect(native.respond).not.toHaveBeenCalled()
+    expect(native.answerQuestions).not.toHaveBeenCalled()
   })
 
   it("requires a native window choice and per-action decisions, then stops Computer Use without interrupting the turn", async () => {
@@ -2535,6 +3092,7 @@ describe("macOS desktop workbench", () => {
       kind: "computerClick",
       target: windowName,
       ref: "@sample:e1",
+      risk: "high",
     }
     request(click)
     const clickCard = await screen.findByRole("region", {
@@ -2545,6 +3103,16 @@ describe("macOS desktop workbench", () => {
         i18n.t("desktopWorkbench.computer.element", { ref: click.ref })
       )
     ).toBeVisible()
+    const allowHighRisk = within(clickCard).getByRole("button", {
+      name: title("allowOnce"),
+    })
+    expect(allowHighRisk).toBeDisabled()
+    await userEvent.click(
+      within(clickCard).getByRole("checkbox", {
+        name: title("computer.confirmHighRisk"),
+      })
+    )
+    expect(allowHighRisk).toBeEnabled()
     pendingApprovals = []
     fireEvent.click(
       within(clickCard).getByRole("button", { name: title("deny") })
@@ -2565,8 +3133,18 @@ describe("macOS desktop workbench", () => {
       name: title("computer.inputText"),
     })
     expect(content.querySelector("pre")?.textContent).toBe(type.text)
+    const typeCard = content.closest('[data-slot="desktop-local-approval"]')
+    if (!(typeCard instanceof HTMLElement))
+      throw new Error("Computer type approval card is missing")
+    await userEvent.click(
+      within(typeCard).getByRole("checkbox", {
+        name: title("computer.confirmHighRisk"),
+      })
+    )
     pendingApprovals = []
-    fireEvent.click(screen.getByRole("button", { name: title("allowOnce") }))
+    fireEvent.click(
+      within(typeCard).getByRole("button", { name: title("allowOnce") })
+    )
     await waitFor(() =>
       expect(native.respond).toHaveBeenLastCalledWith(localId, type.id, true)
     )
@@ -2809,22 +3387,18 @@ describe("macOS desktop workbench", () => {
     )
     const policyLabel = title("approvalPolicyLabel")
     const policyDescription = title("approvalPolicyDescription")
-    expect(composer.getByText(title("local"))).toBeVisible()
+    expect(composer.queryByText(title("local"))).toBeNull()
     expect(screen.getByText(title("localInferenceNotice"))).toBeVisible()
     expect(screen.queryByText(policyDescription)).not.toBeInTheDocument()
+    expect(composer.getByText(policyLabel)).toBeVisible()
+    expect(
+      composer.getByLabelText(`${policyLabel}. ${policyDescription}`)
+    ).toBeVisible()
+    expect(
+      composer.queryByRole("button", { name: policyLabel })
+    ).not.toBeInTheDocument()
     const input = composer.getByRole("textbox")
     fireEvent.change(input, { target: { value: "Keep this draft" } })
-    const trigger = composer.getByRole("button", { name: policyLabel })
-    expect(trigger).toHaveAttribute("type", "button")
-    trigger.focus()
-    await userEvent.keyboard("{Enter}")
-    const dialog = await screen.findByRole("dialog", { name: policyLabel })
-    expect(within(dialog).getByText(policyDescription)).toBeVisible()
-    expect(within(dialog).queryByRole("radio")).not.toBeInTheDocument()
-
-    await userEvent.keyboard("{Escape}")
-    await waitFor(() => expect(dialog).not.toBeInTheDocument())
-    expect(trigger).toHaveFocus()
     expect(input).toHaveValue("Keep this draft")
     expect(native.start).not.toHaveBeenCalled()
     expect(native.approvals).not.toHaveBeenCalled()
@@ -2863,6 +3437,302 @@ describe("macOS desktop workbench", () => {
     expect(
       screen.getByRole("article", { name: title("role.user") })
     ).toHaveTextContent("**Draft**")
+    expect(screen.queryByText(title("localInferenceNotice"))).toBeNull()
+  })
+
+  it("renders native structured questions in the transcript and submits each answer once", async () => {
+    const request = {
+      id: "60000000-0000-4000-8000-000000000001",
+      threadId: localId,
+      turnId: turn.id,
+      itemId: "question-item",
+      isBlocking: true,
+      questions: [
+        {
+          id: "approach",
+          header: "Approach",
+          question: "Which approach should Codex use?",
+          options: [
+            { label: "Safe", description: "Prefer the conservative change." },
+            { label: "Fast", description: "Prefer the smaller change." },
+          ],
+          isOther: false,
+          isSecret: false,
+        },
+        {
+          id: "details",
+          header: "Details",
+          question: "How should the result be formatted?",
+          options: [{ label: "Use the default", description: "" }],
+          isOther: true,
+          isSecret: false,
+        },
+        {
+          id: "token",
+          header: "Secret",
+          question: "Enter the temporary token.",
+          isOther: false,
+          isSecret: true,
+        },
+      ],
+    }
+    const submitted = deferred()
+    native.recheck.mockResolvedValue(ready)
+    native.status.mockResolvedValue(ready)
+    native.thread.mockResolvedValue({ ...localThread, status: "active" })
+    native.history.mockResolvedValue({ turns: [turn] })
+    native.questions.mockResolvedValueOnce([request]).mockResolvedValue([])
+    native.answerQuestions.mockReturnValue(submitted.promise)
+    renderApp(`${desktopLocalPath}/${localId}`)
+
+    const card = await screen.findByRole("form", {
+      name: i18n.t("conversation.userInput.title"),
+    })
+    expect(
+      card.closest('[data-slot="desktop-local-transcript"]')
+    ).not.toBeNull()
+    expect(
+      within(card).getByText(i18n.t("conversation.userInput.description"))
+    ).toBeVisible()
+    const submit = within(card).getByRole("button", {
+      name: i18n.t("conversation.userInput.submit"),
+    })
+    await userEvent.click(submit)
+    expect(native.answerQuestions).not.toHaveBeenCalled()
+    await waitFor(() =>
+      expect(within(card).getByRole("radio", { name: /Safe/u })).toHaveFocus()
+    )
+
+    await userEvent.click(within(card).getByRole("radio", { name: /Fast/u }))
+    await userEvent.click(
+      within(card).getByRole("radio", {
+        name: i18n.t("conversation.userInput.other"),
+      })
+    )
+    await userEvent.type(
+      within(card).getByRole("textbox", {
+        name: i18n.t("conversation.userInput.other"),
+      }),
+      "Use a concise table"
+    )
+    const password = card.querySelector<HTMLInputElement>(
+      'input[type="password"]'
+    )
+    if (!password) throw new Error("Secret answer input is missing")
+    await userEvent.type(password, "temporary-secret")
+    await userEvent.click(submit)
+    await userEvent.click(submit)
+    expect(native.answerQuestions).toHaveBeenCalledExactlyOnceWith(
+      localId,
+      turn.id,
+      request.id,
+      [
+        { questionId: "approach", value: "Fast" },
+        {
+          questionId: "details",
+          value: "Use a concise table",
+          custom: true,
+        },
+        { questionId: "token", value: "temporary-secret", custom: true },
+      ]
+    )
+    expect(
+      within(card).getByRole("button", {
+        name: i18n.t("conversation.userInput.submitting"),
+      })
+    ).toBeDisabled()
+    await act(async () => submitted.resolve(undefined))
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("form", {
+          name: i18n.t("conversation.userInput.title"),
+        })
+      ).toBeNull()
+    )
+  })
+
+  it("fences structured-question events by account and runtime and shows non-blocking requests", async () => {
+    const request = {
+      id: "60000000-0000-4000-8000-000000000002",
+      threadId: localId,
+      turnId: turn.id,
+      itemId: "optional-question",
+      isBlocking: false,
+      questions: [
+        {
+          id: "note",
+          header: "Optional context",
+          question: "Add any extra context.",
+          isOther: false,
+          isSecret: false,
+        },
+      ],
+    }
+    native.recheck.mockResolvedValue(ready)
+    native.status.mockResolvedValue(ready)
+    native.thread.mockResolvedValue({ ...localThread, status: "active" })
+    native.history.mockResolvedValue({ turns: [turn] })
+    native.questions.mockResolvedValue([])
+    renderApp(`${desktopLocalPath}/${localId}`)
+    await waitFor(() =>
+      expect(native.questions).toHaveBeenCalledExactlyOnceWith(localId)
+    )
+    const event = {
+      kind: "questionRequested",
+      threadId: localId,
+      turnId: turn.id,
+      question: request,
+    }
+    broadcast(event, otherOwner)
+    broadcast(event, owner, "obsolete")
+    expect(
+      screen.queryByText(i18n.t("conversation.userInput.asyncDescription"))
+    ).toBeNull()
+    native.questions.mockResolvedValue([request])
+    broadcast(event)
+    expect(
+      await screen.findByText(i18n.t("conversation.userInput.asyncDescription"))
+    ).toBeVisible()
+    native.questions.mockResolvedValue([])
+    broadcast({
+      kind: "questionResolved",
+      threadId: localId,
+      turnId: turn.id,
+      questionId: request.id,
+    })
+    await waitFor(() =>
+      expect(
+        screen.queryByText(i18n.t("conversation.userInput.asyncDescription"))
+      ).toBeNull()
+    )
+  })
+
+  it("virtualizes about one thousand native transcript items and keeps the composer responsive", async () => {
+    const turns = Array.from({ length: 100 }, (_, turnIndex) => ({
+      id: `turn-${turnIndex}`,
+      status: "completed",
+      items: [
+        ...Array.from({ length: 8 }, (_, itemIndex) => ({
+          id: `message-${turnIndex}-${itemIndex}`,
+          kind: itemIndex % 2 === 0 ? "user" : "assistant",
+          text: `Turn ${turnIndex} message ${itemIndex}`,
+        })),
+        {
+          id: `command-${turnIndex}`,
+          kind: "command",
+          text: `command ${turnIndex}`,
+          output: `command output ${turnIndex}`,
+          status: "completed",
+        },
+        {
+          id: `files-${turnIndex}`,
+          kind: "fileChange",
+          status: "completed",
+          paths: ["shared.txt"],
+          changes: [
+            {
+              path: "shared.txt",
+              kind: "update",
+              diff: `@@ -1 +1 @@\n-old ${turnIndex}\n+new ${turnIndex}`,
+            },
+          ],
+        },
+      ],
+    }))
+    const restoreLayout = mockLocalTranscriptVirtualLayout()
+    native.recheck.mockResolvedValue(ready)
+    native.status.mockResolvedValue(ready)
+    native.thread.mockResolvedValue(localThread)
+    native.history.mockResolvedValue({ turns: turns.toReversed() })
+    try {
+      renderApp(`${desktopLocalPath}/${localId}`)
+      const virtual = await screen.findByTestId(
+        "desktop-local-virtual-transcript"
+      )
+      await waitFor(() =>
+        expect(
+          document.querySelectorAll("[data-turn-id]").length
+        ).toBeGreaterThan(0)
+      )
+      expect(document.querySelectorAll("[data-turn-id]").length).toBeLessThan(
+        20
+      )
+      expect(screen.queryAllByRole("article").length).toBeLessThan(160)
+      expect(virtual.querySelectorAll("[data-diff-line]")).toHaveLength(0)
+      expect(screen.queryByText(/command output/u)).toBeNull()
+
+      const composer = screen.getByRole("textbox", {
+        name: i18n.t("conversation.messageInput"),
+      })
+      fireEvent.change(composer, { target: { value: "Responsive draft" } })
+      expect(composer).toHaveValue("Responsive draft")
+    } finally {
+      restoreLayout()
+    }
+  })
+
+  it("keeps the same virtualized turn anchored when older native history is prepended", async () => {
+    const makeTurn = (index: number) => ({
+      id: `turn-${index}`,
+      status: "completed",
+      items: [
+        {
+          id: `message-${index}`,
+          kind: "assistant",
+          text: `Turn ${index} answer`,
+        },
+      ],
+    })
+    const firstPage = Array.from({ length: 40 }, (_, index) =>
+      makeTurn(index + 20)
+    )
+    const olderPage = Array.from({ length: 20 }, (_, index) => makeTurn(index))
+    const restoreLayout = mockLocalTranscriptVirtualLayout()
+    native.recheck.mockResolvedValue(ready)
+    native.status.mockResolvedValue(ready)
+    native.thread.mockResolvedValue(localThread)
+    native.history
+      .mockResolvedValueOnce({
+        turns: firstPage.toReversed(),
+        nextCursor: "older-page",
+      })
+      .mockResolvedValueOnce({ turns: olderPage.toReversed() })
+    try {
+      renderApp(`${desktopLocalPath}/${localId}`)
+      const transcript = await screen.findByRole("region", {
+        name: localThread.title,
+      })
+      await screen.findByTestId("desktop-local-virtual-transcript")
+      fireEvent.wheel(transcript, { deltaY: -100 })
+      act(() => {
+        transcript.scrollTop = 1_000
+        fireEvent.scroll(transcript)
+      })
+      const targetText = await screen.findByText("Turn 30 answer")
+      const target = targetText.closest<HTMLElement>("[data-turn-id]")
+      if (!target) throw new Error("Virtual turn anchor is missing")
+      const before =
+        Number.parseFloat(target.style.top || "NaN") - transcript.scrollTop
+      await userEvent.click(
+        within(transcript).getByRole("button", {
+          name: i18n.t("common.loadMore"),
+        })
+      )
+      await waitFor(() =>
+        expect(native.history).toHaveBeenCalledWith(localId, "older-page")
+      )
+      await waitFor(() => {
+        const retained = screen
+          .getByText("Turn 30 answer")
+          .closest<HTMLElement>("[data-turn-id]")
+        expect(retained).not.toBeNull()
+        expect(
+          Number.parseFloat(retained?.style.top || "NaN") - transcript.scrollTop
+        ).toBeCloseTo(before, 0)
+      })
+    } finally {
+      restoreLayout()
+    }
   })
 
   it("runs and interrupts one native turn, rejects foreign notifications, and fences a stale account reply", async () => {
@@ -2882,7 +3752,23 @@ describe("macOS desktop workbench", () => {
     )
     native.approvals.mockResolvedValue([])
     const started = deferred()
-    native.start.mockReturnValue(started.promise)
+    native.start.mockImplementation(
+      (
+        _workspaceId: string,
+        _model: string,
+        _effort: string,
+        _prompt: string,
+        clientUserMessageId: string
+      ) =>
+        started.promise.then(() =>
+          acceptedSubmission(
+            untitledThread.id,
+            clientUserMessageId,
+            turn,
+            untitledThread
+          )
+        )
+    )
     const view = renderApp("/")
     const input = await screen.findByRole("textbox", {
       name: i18n.t("conversation.messageInput"),
@@ -2908,22 +3794,25 @@ describe("macOS desktop workbench", () => {
     const send = composer.getByRole("button", {
       name: i18n.t("conversation.send"),
     })
+    fireEvent.keyDown(input, { key: "Enter", ctrlKey: true })
     fireEvent.click(send)
     fireEvent.click(send)
     expect(native.start).toHaveBeenCalledExactlyOnceWith(
       "fixture-workspace",
       "fixture-model",
       "low",
-      "Local fixture prompt"
+      "Local fixture prompt",
+      expect.any(String),
+      []
     )
-    await act(async () => started.resolve({ thread: untitledThread, turn }))
+    await act(async () => started.resolve(undefined))
     await waitFor(() =>
       expect(screen.getByTestId("location")).toHaveTextContent(
         `${desktopLocalPath}/${localId}`
       )
     )
     await waitFor(() => expect(native.thread).toHaveBeenCalledTimes(1))
-    expect(native.threads).toHaveBeenCalledExactlyOnceWith("")
+    expect(native.threads).toHaveBeenCalledExactlyOnceWith("", "")
     expect(
       screen.getByRole("heading", { name: i18n.t("conversation.untitled") })
     ).toBeVisible()
@@ -2957,7 +3846,7 @@ describe("macOS desktop workbench", () => {
     expect(
       screen.getByRole("heading", { name: localThread.title })
     ).toBeVisible()
-    expect(screen.getByText(i18n.t("statuses.running"))).toBeVisible()
+    expect(screen.getAllByText(i18n.t("statuses.running"))).toHaveLength(2)
     expect(screen.getByText(recordedPrompt.item.text)).toBeVisible()
     expect(native.threads).toHaveBeenCalledTimes(2)
     expect(native.thread).toHaveBeenCalledTimes(2)
@@ -2984,6 +3873,9 @@ describe("macOS desktop workbench", () => {
       itemId: "fixture-command",
       kind: "command",
       command: "pwd",
+      cwd: "/fixture/workspace",
+      reason: "Check the current folder",
+      commandActions: [{ type: "listFiles", path: "/fixture/workspace" }],
     }
     native.approvals.mockResolvedValueOnce([approval]).mockResolvedValue([])
     broadcast({
@@ -2995,6 +3887,14 @@ describe("macOS desktop workbench", () => {
     const approvalPanel = await screen.findByRole("region", {
       name: i18n.t("statuses.pendingApproval"),
     })
+    expect(
+      within(approvalPanel).getByText("Check the current folder")
+    ).toBeVisible()
+    await userEvent.click(
+      within(approvalPanel).getByRole("button", {
+        name: title("commandDetails"),
+      })
+    )
     expect(within(approvalPanel).getByText("pwd")).toBeVisible()
     expect(
       approvalPanel.closest('[data-slot="desktop-local-transcript"]')
@@ -3014,8 +3914,9 @@ describe("macOS desktop workbench", () => {
     const stop = screen.getByRole("button", {
       name: i18n.t("conversation.stop"),
     })
-    fireEvent.click(stop)
-    fireEvent.click(stop)
+    expect(stop).toHaveAttribute("aria-keyshortcuts", "Meta+. Control+.")
+    fireEvent.keyDown(window, { key: ".", metaKey: true })
+    fireEvent.keyDown(window, { key: ".", metaKey: true })
     expect(native.interrupt).toHaveBeenCalledExactlyOnceWith(localId, turn.id)
     const finalTitle = "Updated local fixture title"
     native.threads.mockResolvedValue({
@@ -3048,7 +3949,15 @@ describe("macOS desktop workbench", () => {
     const detailReadsAfterCompletion = native.thread.mock.calls.length
     const followup = { ...turn, id: "followup-turn" }
     const followupPrompt = "Local fixture follow-up"
-    native.continue.mockResolvedValue(followup)
+    native.continue.mockImplementation(
+      async (
+        threadId: string,
+        _model: string,
+        _effort: string,
+        _prompt: string,
+        clientUserMessageId: string
+      ) => acceptedSubmission(threadId, clientUserMessageId, followup)
+    )
     fireEvent.change(
       screen.getByRole("textbox", {
         name: i18n.t("conversation.messageInput"),
@@ -3062,7 +3971,9 @@ describe("macOS desktop workbench", () => {
       localId,
       "fixture-model",
       "low",
-      followupPrompt
+      followupPrompt,
+      expect.any(String),
+      []
     )
     await waitFor(() =>
       expect(native.thread).toHaveBeenCalledTimes(

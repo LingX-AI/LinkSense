@@ -1,9 +1,16 @@
-import type { LocalCodexEvent, LocalCodexTurn } from "./local-codex-bridge"
+import type {
+  LocalCodexEvent,
+  LocalCodexPlan,
+  LocalCodexTokenUsage,
+  LocalCodexTurn,
+} from "./local-codex-bridge"
 
 export type LocalLiveTurn = {
   threadId: string
   turn: LocalCodexTurn
   completedItems: ReadonlySet<string>
+  plan?: LocalCodexPlan
+  tokenUsage?: LocalCodexTokenUsage
   // Set when startLocalCodexTask returned the first turn of a new thread.
   acceptedFirstTurn?: boolean
 }
@@ -22,6 +29,12 @@ function mergeTurns(
   return {
     ...next,
     status,
+    ...(next.diff === undefined && base.diff !== undefined
+      ? { diff: base.diff }
+      : {}),
+    ...(next.truncated === undefined && base.truncated !== undefined
+      ? { truncated: base.truncated }
+      : {}),
     items: [...items.values()],
   }
 }
@@ -35,6 +48,8 @@ export function applyLocalTurnEvent(
   if (
     event.kind === "approvalResolved" ||
     event.kind === "approvalRequested" ||
+    event.kind === "questionResolved" ||
+    event.kind === "questionRequested" ||
     event.kind === "computerStatus"
   )
     return live
@@ -48,6 +63,8 @@ export function applyLocalTurnEvent(
     items: [],
   }
   const completedItems = new Set(existing?.completedItems)
+  let plan = existing?.plan
+  let tokenUsage = existing?.tokenUsage
   let next: LocalCodexTurn
   switch (event.kind) {
     case "turnStarted":
@@ -90,11 +107,69 @@ export function applyLocalTurnEvent(
       })
       break
     }
+    case "commandOutputDelta": {
+      if (turn.status !== "inProgress" || completedItems.has(event.itemId))
+        return live
+      const current = turn.items.find((item) => item.id === event.itemId)
+      const before = current?.output ?? ""
+      const output = `${before}${event.delta}`
+      next = mergeTurns(turn, {
+        ...turn,
+        items: [
+          {
+            id: event.itemId,
+            kind: "command",
+            output: output.slice(-maxStreamCharacters),
+            truncated:
+              current?.truncated ||
+              event.truncated ||
+              output.length > maxStreamCharacters,
+          },
+        ],
+      })
+      break
+    }
+    case "fileChangeUpdated":
+      if (turn.status !== "inProgress" || completedItems.has(event.itemId))
+        return live
+      next = mergeTurns(turn, {
+        ...turn,
+        items: [
+          {
+            id: event.itemId,
+            kind: "fileChange",
+            changes: event.changes,
+            paths: event.changes.map(
+              (change) => change.movePath ?? change.path
+            ),
+            truncated: event.truncated,
+          },
+        ],
+      })
+      break
+    case "turnDiffUpdated":
+      if (turn.status !== "inProgress") return live
+      next = {
+        ...turn,
+        diff: event.diff,
+        truncated: event.truncated,
+      }
+      break
+    case "planUpdated":
+      next = turn
+      plan = event.plan
+      break
+    case "tokenUsageUpdated":
+      next = turn
+      tokenUsage = event.tokenUsage
+      break
   }
   const updated = {
     threadId: event.threadId,
     turn: next,
     completedItems,
+    ...(plan ? { plan } : {}),
+    ...(tokenUsage ? { tokenUsage } : {}),
     ...(existing?.acceptedFirstTurn || acceptedFirstTurn
       ? { acceptedFirstTurn: true }
       : {}),
@@ -106,6 +181,22 @@ export function applyLocalTurnEvent(
     (entry, index, entries) =>
       entry.turn.status === "inProgress" ||
       index >= entries.length - maxRecentTurns
+  )
+}
+
+export function applyLocalTurnEvents(
+  live: readonly LocalLiveTurn[],
+  events: readonly LocalCodexEvent[],
+  acceptedFirstTurn = false
+): readonly LocalLiveTurn[] {
+  return events.reduce(
+    (current, event, index) =>
+      applyLocalTurnEvent(
+        current,
+        event,
+        acceptedFirstTurn && index === events.length - 1
+      ),
+    live
   )
 }
 

@@ -2,14 +2,12 @@ import type { Locale } from "@linksense/shared"
 
 const zhCN = {
   skipToMain: "跳到主要内容",
-  workspaces: "工作区",
   local: "本机",
-  cloud: "云端",
-  localHistory: "本机会话",
-  offlineHistory: "云端连接不可用。暂时只能查看此 Mac 上的会话。",
+  localHistory: "最近任务",
+  offlineHistory: "云端连接不可用。暂时只能查看本机的会话。",
   offlineChooseChat: "从侧栏选择一条本机会话。",
-  newLocalTask: "新建本机任务",
-  noLocalTasks: "还没有本机任务。",
+  newLocalTask: "新任务",
+  noLocalTasks: "还没有任务。",
   homeTitle: "把工作交给 LinkSense",
   homeDescription:
     "选择一个本机文件夹，然后描述你要完成的结果。LinkSense 会拆解任务、执行并汇报进展。",
@@ -35,47 +33,18 @@ const zhCN = {
         "检查这个项目，找出最重要的问题，完成必要的修改，并验证改动是否有效。",
     },
   },
-  filterLoadedChats: "筛选已加载的会话标题",
-  searchCloudChats: "搜索云端会话",
+  searchTasks: "搜索任务",
   noFilterMatches: "已加载的会话没有匹配项。",
-  notificationsFailed: "无法读取自动化通知。",
   localLoadFailed: "无法读取本机会话。",
-  cloudHistory: "云端会话",
-  cloudActive: "未归档",
-  cloudEmptyTitle: "选择一个云端会话",
-  cloudReadOnly: "在桌面查看云端会话和产物。如需继续对话，请在 Web 打开。",
-  cloudHomeTitle: "查看云端工作",
-  cloudHomeDescription:
-    "选择左侧的云端会话查看正文和任务产物。云端会话的后续操作在 Web 中完成。",
-  cloudHomeReadTitle: "桌面只读查看",
-  cloudHomeReadDescription: "在桌面集中查看云端会话中的沟通、状态和产物。",
-  cloudHomeContinueTitle: "在 Web 继续",
-  cloudHomeContinueDescription:
-    "从当前云端会话直接打开浏览器，继续回复和调整任务。",
-  cloudHomeIsolationTitle: "会话边界清楚",
-  cloudHomeIsolationDescription: "云端 Web 不会显示这台 Mac 上的本机会话。",
-  openWebApp: "打开 Web",
-  cloudReadOnlyShort: "云端内容为只读",
-  cloudLoadFailed: "无法读取云端会话列表。",
-  cloudUnavailable: "无法打开这个云端会话。它可能已删除或你没有访问权限。",
-  noCloudConversations: "这里还没有云端会话。",
   noMessages: "还没有消息。",
-  openInWeb: "在 Web 打开",
   openFailed: "无法打开系统浏览器。",
-  artifacts: "任务产物",
-  backToArtifacts: "返回产物列表",
-  closeArtifacts: "关闭任务产物",
-  saveAs: "另存为",
-  saveFailed: "无法保存文件，请重试。",
   previewFile: "预览 {{name}}",
-  saveFile: "另存 {{name}}",
   codexTitle: {
     missing: "在本机安装 Codex",
     outdated: "需要升级本机 Codex",
     unavailable: "本机 Codex 无法启动",
   },
-  codexMissingDescription:
-    "按官方说明安装 Codex CLI，然后回来检测。你可以随时打开云端会话。",
+  codexMissingDescription: "按官方说明安装 Codex CLI，然后回来检测。",
   codexOutdatedDescription:
     "已检测到 {{current}}，需要 {{minimum}} 或更高版本。升级后重新检测。",
   codexUnavailableDescription:
@@ -98,14 +67,66 @@ const zhCN = {
   computerUseUnavailable:
     "此构建中的 Computer Use 不可用。你仍可使用本机文件和终端工具。",
   running: "运行中",
+  historyStatus: { running: "运行中", error: "错误" },
   submitFailed: "无法开始这一轮，请检查会话状态后重试。",
+  submitUncertain:
+    "这次提交的结果尚未确认。LinkSense 会先检查本机会话历史，不会自动重发。",
+  submitRetrySafe: "本机会话历史中没有这次提交。草稿已保留，可以重新发送。",
+  checkSubmission: "检查提交状态",
+  steerFailed: "无法发送纠偏。内容已保留，请稍后重试。",
   stopFailed: "无法停止当前回合，请重试。",
   promptTooLong: "输入过长，请缩短后再发送。",
+  imageFailed: "无法添加图片，请重试。",
+  imageInvalid: "请选择 PNG、JPEG、GIF 或 WebP 图片。",
+  imageTooLarge: "图片过大。单张图片不能超过 5 MiB。",
+  imageLimit: "每次最多添加 4 张图片。",
+  imageModelUnsupported: "当前模型不支持图片输入，请更换模型或移除图片。",
+  images: {
+    add: "添加图片",
+    attached: "已添加的图片",
+    remove: "移除 {{name}}",
+    drop: "拖放图片到此处",
+    remoteNotice: "图片内容会发送给所选远程模型。",
+    message_one: "已发送 1 张图片",
+    message_other: "已发送 {{count}} 张图片",
+  },
+  reviewFailed: "无法开始代码审查，请稍后重试。",
+  review: {
+    action: "审查改动",
+    title: "代码审查",
+    running: "正在审查未提交的改动",
+    completed: "代码审查已完成",
+  },
+  sendSteer: "发送纠偏",
+  contextUsage: "上下文 {{percent}}% · {{used}} / {{total}}",
+  context: {
+    folder: "任务目录：{{path}}",
+    branch: "Git 分支：{{branch}}",
+    dirty: "有未提交改动",
+    clean: "工作树干净",
+    codex: "Codex {{version}}",
+    executable: "Codex 路径：{{path}}",
+  },
   command: "终端命令",
   commandApproval: "Codex 请求运行命令",
+  commandDetails: "查看命令详情",
+  commandAction: {
+    read: "读取 {{path}}",
+    listFiles: "列出 {{path}} 中的文件",
+    listCurrentFolder: "列出当前文件夹中的文件",
+    search: "在 {{path}} 中搜索“{{query}}”",
+    content: "内容",
+    currentFolder: "当前文件夹",
+    unknown: "运行终端命令",
+  },
+  commandOutputTruncated: "只显示最近的命令输出。",
   fileApproval: "Codex 请求修改文件",
   approvalsFailed: "无法读取待审批的操作。",
   approvalFailed: "无法提交决定，请重试。",
+  approvalTruncated: "部分命令说明因过长已截断。",
+  questionsFailed: "无法读取待回答的问题。",
+  questionFailed: "无法提交回答，请重试。",
+  questionAnswerTooLong: "回答过长，请缩短后再提交。",
   allowOnce: "允许一次",
   deny: "拒绝",
   computer: {
@@ -119,16 +140,40 @@ const zhCN = {
     stop: "停止电脑操作",
     stopFailed: "无法停止电脑操作。请重试。",
     pickerCanceled: "已取消选窗。未读取窗口内容。",
+    highRisk: "此操作可能发送、发布、删除、购买、安装或授权内容。",
+    confirmHighRisk: "我已检查目标，并确认只执行这一次操作。",
   },
+  fileChanges: "文件变更",
   localFiles: "Codex 报告的文件变更",
-  localPreviewFailed: "无法预览该文件。文件可能已被移动、删除，或格式不支持。",
+  localPreviewFailed: "无法读取该文件。文件可能已被移动或删除。",
+  localPreviewUnsupported: "无法在 LinkSense 内预览此文件。",
+  showInFolder: "在文件夹中显示",
+  diff: {
+    kind: { add: "新增", delete: "删除", update: "修改" },
+    latest: "最新变更",
+    truncated: "变更内容过长，已显示有限部分。",
+  },
+  taskActions: "“{{title}}”的任务操作",
+  renameTask: "重命名任务",
+  renameTaskDescription: "为这条本机任务设置一个新名称。",
+  taskName: "任务名称",
+  deleteTask: "删除任务",
+  deleteTaskDescription: "将删除“{{title}}”的本机会话历史。此操作无法撤销。",
+  taskActionFailed: "无法完成任务操作，请重试。",
+  plan: {
+    title: "任务进度",
+    summary: "{{completed}}/{{total}} 已完成",
+    status: { pending: "待处理", inProgress: "进行中", completed: "已完成" },
+  },
   modelUnavailable: "此任务的模型已不可用，请选择其他模型后继续。",
   settings: {
     title: "桌面设置",
     connection: "LinkSense 连接",
+    instance: "实例",
     account: "账号",
     signedIn: "已登录",
     server: "服务器地址",
+    changeServer: "退出登录并更换服务器",
     models: "可用模型",
     modelsDescription: "本机任务使用当前 LinkSense 实例的模型配置进行推理。",
     refreshModels: "刷新模型列表",
@@ -141,21 +186,31 @@ const zhCN = {
   },
   role: { user: "你", assistant: "助手", system: "系统" },
   turnStatus: { failed: "本轮运行失败。", interrupted: "本轮已停止。" },
+  turnError: {
+    contextWindow: "上下文已达到上限。请缩短要求或开始新任务。",
+    usageLimit: "当前模型的用量或额度已用尽。请检查远程模型配置或稍后再试。",
+    rateLimit: "请求过于频繁。请稍后重新发送。",
+    serverOverloaded: "模型服务暂时繁忙。请稍后重试或切换模型。",
+    modelNotFound: "所选模型当前不可用。请在设置中选择其他模型。",
+    unauthorized: "远程模型授权已失效。请重新登录或检查 Provider 配置。",
+    sandbox: "本机沙箱未能执行这一步。请检查文件夹权限后重新发送。",
+    transport: "与模型服务的连接中断。请检查网络后重新发送。",
+    activeTurnNotSteerable:
+      "当前运行阶段无法接收纠偏。请先停止，再发送新的指令。",
+  },
 }
 
 export const desktopWorkbenchMessages = {
   "zh-CN": zhCN,
   "en-US": {
     skipToMain: "Skip to main content",
-    workspaces: "Workspaces",
-    local: "On this Mac",
-    cloud: "Cloud",
-    localHistory: "Local chats",
+    local: "On this computer",
+    localHistory: "Recent tasks",
     offlineHistory:
-      "Cloud connection unavailable. You can view chats saved on this Mac.",
+      "Cloud connection unavailable. You can view chats saved on this computer.",
     offlineChooseChat: "Select a local chat from the sidebar.",
-    newLocalTask: "New local task",
-    noLocalTasks: "No local tasks yet.",
+    newLocalTask: "New task",
+    noLocalTasks: "No tasks yet.",
     homeTitle: "Give LinkSense a task",
     homeDescription:
       "Choose a local folder, then describe the result you need. LinkSense breaks down the task, executes it, and reports progress.",
@@ -184,51 +239,19 @@ export const desktopWorkbenchMessages = {
           "Inspect this project, identify the most important problem, make the necessary changes, and verify that the result works.",
       },
     },
-    filterLoadedChats: "Filter loaded chats by title",
-    searchCloudChats: "Search cloud chats",
+    searchTasks: "Search tasks",
     noFilterMatches: "No matching chats in the loaded list.",
-    notificationsFailed: "Could not load automation notifications.",
     localLoadFailed: "Could not load local chats.",
-    cloudHistory: "Cloud chats",
-    cloudActive: "Active",
-    cloudEmptyTitle: "Choose a cloud chat",
-    cloudReadOnly:
-      "View cloud chats and artifacts here. Open the chat in your browser to continue it.",
-    cloudHomeTitle: "Review cloud work",
-    cloudHomeDescription:
-      "Choose a cloud chat on the left to review its conversation and artifacts. Continue cloud work in the Web app.",
-    cloudHomeReadTitle: "Read-only on desktop",
-    cloudHomeReadDescription:
-      "Review cloud conversations, execution status, and artifacts in one place.",
-    cloudHomeContinueTitle: "Continue on the Web",
-    cloudHomeContinueDescription:
-      "Open the current cloud conversation in your browser to reply and adjust the task.",
-    cloudHomeIsolationTitle: "Clear conversation boundaries",
-    cloudHomeIsolationDescription:
-      "The cloud Web app never shows local conversations from this Mac.",
-    openWebApp: "Open Web",
-    cloudReadOnlyShort: "Cloud content is read-only",
-    cloudLoadFailed: "Could not load the cloud chat list.",
-    cloudUnavailable:
-      "Could not open this cloud chat. It may have been deleted or you may not have access.",
-    noCloudConversations: "No cloud chats here yet.",
     noMessages: "No messages yet.",
-    openInWeb: "Open in browser",
     openFailed: "Could not open your browser.",
-    artifacts: "Task artifacts",
-    backToArtifacts: "Back to artifacts",
-    closeArtifacts: "Close artifacts",
-    saveAs: "Save as",
-    saveFailed: "Could not save the file. Try again.",
     previewFile: "Preview {{name}}",
-    saveFile: "Save {{name}} as",
     codexTitle: {
-      missing: "Install Codex on this Mac",
-      outdated: "Update Codex on this Mac",
+      missing: "Install Codex on this computer",
+      outdated: "Update Codex on this computer",
       unavailable: "Could not start local Codex",
     },
     codexMissingDescription:
-      "Follow the official instructions to install the Codex CLI, then check again. You can open cloud chats at any time.",
+      "Follow the official instructions to install the Codex CLI, then check again.",
     codexOutdatedDescription:
       "Found {{current}}. Version {{minimum}} or later is required. Check again after updating.",
     codexUnavailableDescription:
@@ -245,21 +268,75 @@ export const desktopWorkbenchMessages = {
     workspaceFailed: "Could not select a folder. Try again.",
     modelsFailed: "Could not load your LinkSense model settings.",
     localInferenceNotice:
-      "Chat history stays on this Mac. LinkSense sends prompts and tool results needed for inference to the selected model.",
+      "Chat history stays on this computer. LinkSense sends prompts and tool results needed for inference to the selected model.",
     approvalPolicyLabel: "Ask when needed",
     approvalPolicyDescription:
       "Codex runs in the selected folder and asks before using additional permissions. Reading or controlling an app window requires separate approval.",
     computerUseUnavailable:
       "Computer Use is unavailable in this build. Local file and terminal tools remain available.",
     running: "Running",
+    historyStatus: { running: "Running", error: "Error" },
     submitFailed: "Could not start the turn. Check the chat and try again.",
+    submitUncertain:
+      "The result of this submission is not confirmed yet. LinkSense checks local history and will not resend it automatically.",
+    submitRetrySafe:
+      "This submission was not found in local history. Your draft is preserved and can be sent again.",
+    checkSubmission: "Check submission",
+    steerFailed: "Could not send the correction. Your draft was kept.",
     stopFailed: "Could not stop the current turn. Try again.",
     promptTooLong: "Your input is too long. Shorten it before sending.",
+    imageFailed: "Could not add the image. Try again.",
+    imageInvalid: "Choose a PNG, JPEG, GIF, or WebP image.",
+    imageTooLarge: "The image is too large. Each image must be 5 MiB or less.",
+    imageLimit: "You can add up to 4 images at a time.",
+    imageModelUnsupported:
+      "The current model does not support image input. Choose another model or remove the images.",
+    images: {
+      add: "Add images",
+      attached: "Attached images",
+      remove: "Remove {{name}}",
+      drop: "Drop images here",
+      remoteNotice: "Image content is sent to the selected remote model.",
+      message_one: "Sent 1 image",
+      message_other: "Sent {{count}} images",
+    },
+    reviewFailed: "Could not start the code review. Try again.",
+    review: {
+      action: "Review changes",
+      title: "Code review",
+      running: "Reviewing uncommitted changes",
+      completed: "Code review complete",
+    },
+    sendSteer: "Send correction",
+    contextUsage: "Context {{percent}}% · {{used}} / {{total}}",
+    context: {
+      folder: "Task folder: {{path}}",
+      branch: "Git branch: {{branch}}",
+      dirty: "Uncommitted changes",
+      clean: "Working tree clean",
+      codex: "Codex {{version}}",
+      executable: "Codex path: {{path}}",
+    },
     command: "Terminal command",
     commandApproval: "Codex wants to run a command",
+    commandDetails: "View command details",
+    commandAction: {
+      read: "Read {{path}}",
+      listFiles: "List files in {{path}}",
+      listCurrentFolder: "List files in the current folder",
+      search: "Search for “{{query}}” in {{path}}",
+      content: "content",
+      currentFolder: "the current folder",
+      unknown: "Run a terminal command",
+    },
+    commandOutputTruncated: "Only the most recent command output is shown.",
     fileApproval: "Codex wants to change files",
     approvalsFailed: "Could not load pending approvals.",
     approvalFailed: "Could not submit your decision. Try again.",
+    approvalTruncated: "Part of the command explanation was truncated.",
+    questionsFailed: "Could not load pending questions.",
+    questionFailed: "Could not submit your answers. Try again.",
+    questionAnswerTooLong: "This answer is too long. Shorten it and try again.",
     allowOnce: "Allow once",
     deny: "Deny",
     computer: {
@@ -273,17 +350,48 @@ export const desktopWorkbenchMessages = {
       stop: "Stop Computer Use",
       stopFailed: "Could not stop Computer Use. Try again.",
       pickerCanceled: "Window selection canceled. No window content was read.",
+      highRisk:
+        "This action may send, publish, delete, purchase, install, or authorize something.",
+      confirmHighRisk:
+        "I checked the target and confirm this one action.",
     },
+    fileChanges: "File changes",
     localFiles: "File changes reported by Codex",
     localPreviewFailed:
-      "This file may have been moved or deleted, or its format may not support previews.",
+      "Could not read this file. It may have been moved or deleted.",
+    localPreviewUnsupported: "This file can’t be previewed in LinkSense.",
+    showInFolder: "Show in folder",
+    diff: {
+      kind: { add: "Added", delete: "Deleted", update: "Modified" },
+      latest: "Latest changes",
+      truncated: "The change is too large, so only part of it is shown.",
+    },
+    taskActions: "Actions for “{{title}}”",
+    renameTask: "Rename task",
+    renameTaskDescription: "Set a new name for this local task.",
+    taskName: "Task name",
+    deleteTask: "Delete task",
+    deleteTaskDescription:
+      "Delete the local history for “{{title}}”. This can’t be undone.",
+    taskActionFailed: "Could not complete the task action. Try again.",
+    plan: {
+      title: "Task progress",
+      summary: "{{completed}} of {{total}} complete",
+      status: {
+        pending: "Pending",
+        inProgress: "In progress",
+        completed: "Complete",
+      },
+    },
     modelUnavailable: "Choose another model to continue this task.",
     settings: {
       title: "Desktop settings",
       connection: "LinkSense connection",
+      instance: "Instance",
       account: "Account",
       signedIn: "Signed in",
       server: "Server address",
+      changeServer: "Sign out and change server",
       models: "Available models",
       modelsDescription:
         "Local tasks use your LinkSense instance’s model settings for inference.",
@@ -300,18 +408,35 @@ export const desktopWorkbenchMessages = {
       failed: "This turn failed.",
       interrupted: "This turn was stopped.",
     },
+    turnError: {
+      contextWindow:
+        "The context window is full. Shorten the request or start a new task.",
+      usageLimit:
+        "The selected model has reached a usage or spend limit. Check the remote model settings or try again later.",
+      rateLimit: "Too many requests were sent. Try again in a moment.",
+      serverOverloaded:
+        "The model service is busy. Try again later or choose another model.",
+      modelNotFound:
+        "The selected model is unavailable. Choose another model in Settings.",
+      unauthorized:
+        "Remote model authorization has expired. Sign in again or check the Provider settings.",
+      sandbox:
+        "The local sandbox could not complete this step. Check the folder permissions, then send a new turn.",
+      transport:
+        "The connection to the model service was interrupted. Check the network, then send a new turn.",
+      activeTurnNotSteerable:
+        "This running phase cannot accept a correction. Stop it first, then send new instructions.",
+    },
   },
   "es-ES": {
     skipToMain: "Ir al contenido principal",
-    workspaces: "Espacios",
-    local: "En este Mac",
-    cloud: "Nube",
-    localHistory: "Conversaciones locales",
+    local: "En este equipo",
+    localHistory: "Tareas recientes",
     offlineHistory:
-      "No hay conexión con la nube. Puedes consultar las conversaciones guardadas en este Mac.",
+      "No hay conexión con la nube. Puedes consultar las conversaciones guardadas en este equipo.",
     offlineChooseChat: "Selecciona una conversación local en la barra lateral.",
-    newLocalTask: "Nueva tarea local",
-    noLocalTasks: "Aún no hay tareas locales.",
+    newLocalTask: "Nueva tarea",
+    noLocalTasks: "Aún no hay tareas.",
     homeTitle: "Deja el trabajo en manos de LinkSense",
     homeDescription:
       "Elige una carpeta local y describe el resultado que necesitas. LinkSense divide la tarea, la ejecuta e informa del avance.",
@@ -340,52 +465,19 @@ export const desktopWorkbenchMessages = {
           "Revisa este proyecto, identifica el problema más importante, aplica los cambios necesarios y verifica que el resultado funcione.",
       },
     },
-    filterLoadedChats: "Filtrar por título las conversaciones cargadas",
-    searchCloudChats: "Buscar conversaciones en la nube",
+    searchTasks: "Buscar tareas",
     noFilterMatches: "Ninguna conversación cargada coincide.",
-    notificationsFailed:
-      "No se pudieron cargar las notificaciones de automatización.",
     localLoadFailed: "No se pudieron cargar las conversaciones locales.",
-    cloudHistory: "Conversaciones en la nube",
-    cloudActive: "Activas",
-    cloudEmptyTitle: "Elige una conversación en la nube",
-    cloudReadOnly:
-      "Consulta aquí las conversaciones y sus archivos. Abre la conversación en el navegador para continuarla.",
-    cloudHomeTitle: "Revisa el trabajo en la nube",
-    cloudHomeDescription:
-      "Elige una conversación en la nube a la izquierda para revisar la conversación y sus archivos. Continúa el trabajo en la aplicación web.",
-    cloudHomeReadTitle: "Solo lectura en el escritorio",
-    cloudHomeReadDescription:
-      "Consulta en un mismo lugar las conversaciones, el estado de ejecución y los archivos de la nube.",
-    cloudHomeContinueTitle: "Continuar en la Web",
-    cloudHomeContinueDescription:
-      "Abre la conversación actual en el navegador para responder y ajustar la tarea.",
-    cloudHomeIsolationTitle: "Límites claros entre conversaciones",
-    cloudHomeIsolationDescription:
-      "La aplicación web en la nube nunca muestra las conversaciones locales de este Mac.",
-    openWebApp: "Abrir la Web",
-    cloudReadOnlyShort: "El contenido de la nube es de solo lectura",
-    cloudLoadFailed: "No se pudo cargar la lista de conversaciones en la nube.",
-    cloudUnavailable:
-      "No se pudo abrir esta conversación en la nube. Puede que se haya eliminado o que no tengas acceso.",
-    noCloudConversations: "Aún no hay conversaciones en la nube aquí.",
     noMessages: "Aún no hay mensajes.",
-    openInWeb: "Abrir en el navegador",
     openFailed: "No se pudo abrir el navegador.",
-    artifacts: "Archivos de la tarea",
-    backToArtifacts: "Volver a los archivos",
-    closeArtifacts: "Cerrar los archivos de la tarea",
-    saveAs: "Guardar como",
-    saveFailed: "No se pudo guardar el archivo. Vuelve a intentarlo.",
     previewFile: "Vista previa de {{name}}",
-    saveFile: "Guardar una copia de {{name}}",
     codexTitle: {
-      missing: "Instala Codex en este Mac",
-      outdated: "Actualiza Codex en este Mac",
+      missing: "Instala Codex en este equipo",
+      outdated: "Actualiza Codex en este equipo",
       unavailable: "No se pudo iniciar Codex localmente",
     },
     codexMissingDescription:
-      "Sigue las instrucciones oficiales para instalar la CLI de Codex y vuelve a comprobarlo. Puedes abrir las conversaciones en la nube en cualquier momento.",
+      "Sigue las instrucciones oficiales para instalar la CLI de Codex y vuelve a comprobarlo.",
     codexOutdatedDescription:
       "Se encontró la versión {{current}}. Se requiere la {{minimum}} o posterior. Vuelve a comprobarlo después de actualizar.",
     codexUnavailableDescription:
@@ -402,22 +494,82 @@ export const desktopWorkbenchMessages = {
     workspaceFailed: "No se pudo seleccionar la carpeta. Vuelve a intentarlo.",
     modelsFailed: "No se pudo cargar la configuración de modelos de LinkSense.",
     localInferenceNotice:
-      "El historial se guarda en este Mac. LinkSense envía al modelo seleccionado las instrucciones y los resultados de herramientas necesarios para la inferencia.",
+      "El historial se guarda en este equipo. LinkSense envía al modelo seleccionado las instrucciones y los resultados de herramientas necesarios para la inferencia.",
     approvalPolicyLabel: "Pedir confirmación cuando sea necesario",
     approvalPolicyDescription:
       "Codex se ejecuta en la carpeta seleccionada y pide confirmación cuando necesita permisos adicionales. Leer o controlar una ventana requiere una aprobación aparte.",
     computerUseUnavailable:
       "Computer Use no está disponible en esta compilación. Las herramientas locales de archivos y terminal siguen disponibles.",
     running: "En ejecución",
+    historyStatus: { running: "En ejecución", error: "Error" },
     submitFailed:
       "No se pudo iniciar el turno. Comprueba la conversación y vuelve a intentarlo.",
+    submitUncertain:
+      "El resultado de este envío aún no está confirmado. LinkSense comprobará el historial local y no lo reenviará automáticamente.",
+    submitRetrySafe:
+      "Este envío no aparece en el historial local. El borrador se ha conservado y puedes volver a enviarlo.",
+    checkSubmission: "Comprobar envío",
+    steerFailed:
+      "No se pudo enviar la corrección. El borrador se ha conservado.",
     stopFailed: "No se pudo detener el turno. Vuelve a intentarlo.",
     promptTooLong: "El texto es demasiado largo. Acórtalo antes de enviarlo.",
+    imageFailed: "No se pudo añadir la imagen. Vuelve a intentarlo.",
+    imageInvalid: "Elige una imagen PNG, JPEG, GIF o WebP.",
+    imageTooLarge:
+      "La imagen es demasiado grande. Cada imagen debe ocupar 5 MiB o menos.",
+    imageLimit: "Puedes añadir hasta 4 imágenes a la vez.",
+    imageModelUnsupported:
+      "El modelo actual no admite imágenes. Elige otro modelo o elimina las imágenes.",
+    images: {
+      add: "Añadir imágenes",
+      attached: "Imágenes adjuntas",
+      remove: "Eliminar {{name}}",
+      drop: "Suelta imágenes aquí",
+      remoteNotice:
+        "El contenido de las imágenes se envía al modelo remoto seleccionado.",
+      message_one: "Se envió 1 imagen",
+      message_other: "Se enviaron {{count}} imágenes",
+    },
+    reviewFailed: "No se pudo iniciar la revisión de código. Inténtalo de nuevo.",
+    review: {
+      action: "Revisar cambios",
+      title: "Revisión de código",
+      running: "Revisando los cambios sin confirmar",
+      completed: "Revisión de código completada",
+    },
+    sendSteer: "Enviar corrección",
+    contextUsage: "Contexto {{percent}} % · {{used}} / {{total}}",
+    context: {
+      folder: "Carpeta de la tarea: {{path}}",
+      branch: "Rama de Git: {{branch}}",
+      dirty: "Cambios sin confirmar",
+      clean: "Árbol de trabajo limpio",
+      codex: "Codex {{version}}",
+      executable: "Ruta de Codex: {{path}}",
+    },
     command: "Comando de terminal",
     commandApproval: "Codex solicita ejecutar un comando",
+    commandDetails: "Ver detalles del comando",
+    commandAction: {
+      read: "Leer {{path}}",
+      listFiles: "Enumerar los archivos de {{path}}",
+      listCurrentFolder: "Enumerar los archivos de la carpeta actual",
+      search: "Buscar «{{query}}» en {{path}}",
+      content: "contenido",
+      currentFolder: "la carpeta actual",
+      unknown: "Ejecutar un comando de terminal",
+    },
+    commandOutputTruncated:
+      "Solo se muestra la parte más reciente de la salida del comando.",
     fileApproval: "Codex solicita modificar archivos",
     approvalsFailed: "No se pudieron cargar las solicitudes pendientes.",
     approvalFailed: "No se pudo enviar tu decisión. Vuelve a intentarlo.",
+    approvalTruncated:
+      "Se ha truncado una parte de la explicación del comando.",
+    questionsFailed: "No se pudieron cargar las preguntas pendientes.",
+    questionFailed: "No se pudieron enviar tus respuestas. Inténtalo de nuevo.",
+    questionAnswerTooLong:
+      "La respuesta es demasiado larga. Acórtala e inténtalo de nuevo.",
     allowOnce: "Permitir una vez",
     deny: "Denegar",
     computer: {
@@ -432,17 +584,51 @@ export const desktopWorkbenchMessages = {
       stopFailed: "No se pudo detener el uso del equipo. Vuelve a intentarlo.",
       pickerCanceled:
         "Se canceló la selección de ventana. No se leyó su contenido.",
+      highRisk:
+        "Esta acción puede enviar, publicar, eliminar, comprar, instalar o autorizar contenido.",
+      confirmHighRisk:
+        "He comprobado el destino y confirmo solo esta acción.",
     },
+    fileChanges: "Cambios en archivos",
     localFiles: "Cambios de archivos indicados por Codex",
     localPreviewFailed:
-      "Es posible que se haya movido o eliminado el archivo, o que su formato no permita la vista previa.",
+      "No se pudo leer el archivo. Es posible que se haya movido o eliminado.",
+    localPreviewUnsupported:
+      "Este archivo no se puede previsualizar en LinkSense.",
+    showInFolder: "Mostrar en la carpeta",
+    diff: {
+      kind: { add: "Añadido", delete: "Eliminado", update: "Modificado" },
+      latest: "Cambios más recientes",
+      truncated:
+        "El cambio es demasiado grande, por lo que solo se muestra una parte.",
+    },
+    taskActions: "Acciones de «{{title}}»",
+    renameTask: "Cambiar nombre de la tarea",
+    renameTaskDescription: "Define un nombre nuevo para esta tarea local.",
+    taskName: "Nombre de la tarea",
+    deleteTask: "Eliminar tarea",
+    deleteTaskDescription:
+      "Elimina el historial local de «{{title}}». Esta acción no se puede deshacer.",
+    taskActionFailed:
+      "No se pudo completar la acción de la tarea. Vuelve a intentarlo.",
+    plan: {
+      title: "Progreso de la tarea",
+      summary: "{{completed}} de {{total}} completados",
+      status: {
+        pending: "Pendiente",
+        inProgress: "En curso",
+        completed: "Completado",
+      },
+    },
     modelUnavailable: "Elige otro modelo para continuar con esta tarea.",
     settings: {
       title: "Configuración de escritorio",
       connection: "Conexión con LinkSense",
+      instance: "Instancia",
       account: "Cuenta",
       signedIn: "Sesión iniciada",
       server: "Dirección del servidor",
+      changeServer: "Cerrar sesión y cambiar de servidor",
       models: "Modelos disponibles",
       modelsDescription:
         "Las tareas locales usan la configuración de modelos de tu instancia de LinkSense para la inferencia.",
@@ -459,18 +645,36 @@ export const desktopWorkbenchMessages = {
       failed: "Este turno ha fallado.",
       interrupted: "Se ha detenido este turno.",
     },
+    turnError: {
+      contextWindow:
+        "Se alcanzó el límite de contexto. Acorta la solicitud o inicia una tarea nueva.",
+      usageLimit:
+        "El modelo seleccionado alcanzó un límite de uso o gasto. Revisa la configuración remota del modelo o inténtalo más tarde.",
+      rateLimit:
+        "Se enviaron demasiadas solicitudes. Vuelve a intentarlo en un momento.",
+      serverOverloaded:
+        "El servicio del modelo está ocupado. Inténtalo más tarde o elige otro modelo.",
+      modelNotFound:
+        "El modelo seleccionado no está disponible. Elige otro en Configuración.",
+      unauthorized:
+        "La autorización del modelo remoto ha caducado. Inicia sesión de nuevo o revisa la configuración del proveedor.",
+      sandbox:
+        "El entorno aislado local no pudo completar este paso. Revisa los permisos de la carpeta y envía un turno nuevo.",
+      transport:
+        "Se interrumpió la conexión con el servicio del modelo. Revisa la red y envía un turno nuevo.",
+      activeTurnNotSteerable:
+        "Esta fase en ejecución no admite correcciones. Detenla antes de enviar nuevas instrucciones.",
+    },
   },
   "pt-BR": {
     skipToMain: "Ir para o conteúdo principal",
-    workspaces: "Espaços",
-    local: "Neste Mac",
-    cloud: "Nuvem",
-    localHistory: "Conversas locais",
+    local: "Neste computador",
+    localHistory: "Tarefas recentes",
     offlineHistory:
-      "A conexão com a nuvem está indisponível. Você pode consultar as conversas salvas neste Mac.",
+      "A conexão com a nuvem está indisponível. Você pode consultar as conversas salvas neste computador.",
     offlineChooseChat: "Selecione uma conversa local na barra lateral.",
-    newLocalTask: "Nova tarefa local",
-    noLocalTasks: "Ainda não há tarefas locais.",
+    newLocalTask: "Nova tarefa",
+    noLocalTasks: "Ainda não há tarefas.",
     homeTitle: "Entregue o trabalho ao LinkSense",
     homeDescription:
       "Escolha uma pasta local e descreva o resultado que precisa. O LinkSense divide a tarefa, executa o trabalho e informa o progresso.",
@@ -499,52 +703,19 @@ export const desktopWorkbenchMessages = {
           "Inspecione este projeto, identifique o problema mais importante, faça as alterações necessárias e valide o resultado.",
       },
     },
-    filterLoadedChats: "Filtrar conversas carregadas pelo título",
-    searchCloudChats: "Pesquisar conversas na nuvem",
+    searchTasks: "Pesquisar tarefas",
     noFilterMatches: "Nenhuma conversa carregada corresponde ao filtro.",
-    notificationsFailed:
-      "Não foi possível carregar as notificações de automação.",
     localLoadFailed: "Não foi possível carregar as conversas locais.",
-    cloudHistory: "Conversas na nuvem",
-    cloudActive: "Ativas",
-    cloudEmptyTitle: "Escolha uma conversa na nuvem",
-    cloudReadOnly:
-      "Veja aqui as conversas na nuvem e seus arquivos. Para continuar uma conversa, abra-a no navegador.",
-    cloudHomeTitle: "Revise o trabalho na nuvem",
-    cloudHomeDescription:
-      "Escolha uma conversa na nuvem à esquerda para revisar a conversa e os arquivos. Continue o trabalho na Web.",
-    cloudHomeReadTitle: "Leitura no aplicativo",
-    cloudHomeReadDescription:
-      "Revise em um só lugar as conversas, o estado de execução e os arquivos da nuvem.",
-    cloudHomeContinueTitle: "Continuar na Web",
-    cloudHomeContinueDescription:
-      "Abra a conversa atual no navegador para responder e ajustar a tarefa.",
-    cloudHomeIsolationTitle: "Limites claros entre conversas",
-    cloudHomeIsolationDescription:
-      "A aplicação Web na nuvem nunca mostra as conversas locais deste Mac.",
-    openWebApp: "Abrir a Web",
-    cloudReadOnlyShort: "O conteúdo da nuvem é somente leitura",
-    cloudLoadFailed: "Não foi possível carregar a lista de conversas na nuvem.",
-    cloudUnavailable:
-      "Não foi possível abrir esta conversa na nuvem. Ela pode ter sido excluída ou você pode não ter acesso.",
-    noCloudConversations: "Ainda não há conversas na nuvem aqui.",
     noMessages: "Ainda não há mensagens.",
-    openInWeb: "Abrir no navegador",
     openFailed: "Não foi possível abrir o navegador.",
-    artifacts: "Arquivos da tarefa",
-    backToArtifacts: "Voltar aos arquivos",
-    closeArtifacts: "Fechar os arquivos da tarefa",
-    saveAs: "Salvar como",
-    saveFailed: "Não foi possível salvar o arquivo. Tente novamente.",
     previewFile: "Pré-visualizar {{name}}",
-    saveFile: "Salvar uma cópia de {{name}}",
     codexTitle: {
-      missing: "Instale o Codex neste Mac",
-      outdated: "Atualize o Codex neste Mac",
+      missing: "Instale o Codex neste computador",
+      outdated: "Atualize o Codex neste computador",
       unavailable: "Não foi possível iniciar o Codex local",
     },
     codexMissingDescription:
-      "Siga as instruções oficiais para instalar a CLI do Codex e verifique novamente. Você pode abrir conversas na nuvem a qualquer momento.",
+      "Siga as instruções oficiais para instalar a CLI do Codex e verifique novamente.",
     codexOutdatedDescription:
       "Versão encontrada: {{current}}. É preciso usar a {{minimum}} ou uma versão posterior. Verifique novamente após atualizar.",
     codexUnavailableDescription:
@@ -562,22 +733,82 @@ export const desktopWorkbenchMessages = {
     modelsFailed:
       "Não foi possível carregar as configurações de modelos do LinkSense.",
     localInferenceNotice:
-      "O histórico fica neste Mac. O LinkSense envia ao modelo escolhido as instruções e os resultados de ferramentas necessários para a inferência.",
+      "O histórico fica neste computador. O LinkSense envia ao modelo escolhido as instruções e os resultados de ferramentas necessários para a inferência.",
     approvalPolicyLabel: "Pedir confirmação quando necessário",
     approvalPolicyDescription:
       "O Codex é executado na pasta selecionada e pede confirmação quando precisa de permissões adicionais. Ler ou controlar a janela de um aplicativo exige uma aprovação separada.",
     computerUseUnavailable:
       "O Computer Use não está disponível nesta compilação. As ferramentas locais de arquivos e terminal continuam disponíveis.",
     running: "Em execução",
+    historyStatus: { running: "Em execução", error: "Erro" },
     submitFailed:
       "Não foi possível iniciar o turno. Confira a conversa e tente novamente.",
+    submitUncertain:
+      "O resultado deste envio ainda não foi confirmado. O LinkSense verifica o histórico local e não o reenvia automaticamente.",
+    submitRetrySafe:
+      "Este envio não foi encontrado no histórico local. O rascunho foi mantido e pode ser enviado novamente.",
+    checkSubmission: "Verificar envio",
+    steerFailed: "Não foi possível enviar a correção. O rascunho foi mantido.",
     stopFailed: "Não foi possível interromper o turno. Tente novamente.",
     promptTooLong: "O texto é muito longo. Encurte-o antes de enviar.",
+    imageFailed: "Não foi possível adicionar a imagem. Tente novamente.",
+    imageInvalid: "Escolha uma imagem PNG, JPEG, GIF ou WebP.",
+    imageTooLarge:
+      "A imagem é muito grande. Cada imagem deve ter no máximo 5 MiB.",
+    imageLimit: "Você pode adicionar até 4 imagens por vez.",
+    imageModelUnsupported:
+      "O modelo atual não aceita imagens. Escolha outro modelo ou remova as imagens.",
+    images: {
+      add: "Adicionar imagens",
+      attached: "Imagens anexadas",
+      remove: "Remover {{name}}",
+      drop: "Solte imagens aqui",
+      remoteNotice:
+        "O conteúdo das imagens é enviado ao modelo remoto selecionado.",
+      message_one: "1 imagem enviada",
+      message_other: "{{count}} imagens enviadas",
+    },
+    reviewFailed:
+      "Não foi possível iniciar a revisão de código. Tente novamente.",
+    review: {
+      action: "Revisar alterações",
+      title: "Revisão de código",
+      running: "Revisando alterações não confirmadas",
+      completed: "Revisão de código concluída",
+    },
+    sendSteer: "Enviar correção",
+    contextUsage: "Contexto {{percent}}% · {{used}} / {{total}}",
+    context: {
+      folder: "Pasta da tarefa: {{path}}",
+      branch: "Branch do Git: {{branch}}",
+      dirty: "Alterações não confirmadas",
+      clean: "Árvore de trabalho limpa",
+      codex: "Codex {{version}}",
+      executable: "Caminho do Codex: {{path}}",
+    },
     command: "Comando do terminal",
     commandApproval: "O Codex solicita executar um comando",
+    commandDetails: "Ver detalhes do comando",
+    commandAction: {
+      read: "Ler {{path}}",
+      listFiles: "Listar arquivos em {{path}}",
+      listCurrentFolder: "Listar arquivos na pasta atual",
+      search: "Pesquisar “{{query}}” em {{path}}",
+      content: "conteúdo",
+      currentFolder: "a pasta atual",
+      unknown: "Executar um comando do terminal",
+    },
+    commandOutputTruncated:
+      "Somente a parte mais recente da saída do comando é exibida.",
     fileApproval: "O Codex solicita alterar arquivos",
     approvalsFailed: "Não foi possível carregar as solicitações pendentes.",
     approvalFailed: "Não foi possível enviar sua decisão. Tente novamente.",
+    approvalTruncated:
+      "Parte da explicação do comando foi truncada por ser muito longa.",
+    questionsFailed: "Não foi possível carregar as perguntas pendentes.",
+    questionFailed: "Não foi possível enviar suas respostas. Tente novamente.",
+    questionAnswerTooLong:
+      "A resposta é longa demais. Encurte-a e tente novamente.",
     allowOnce: "Permitir uma vez",
     deny: "Negar",
     computer: {
@@ -593,17 +824,51 @@ export const desktopWorkbenchMessages = {
         "Não foi possível parar o uso do computador. Tente novamente.",
       pickerCanceled:
         "A seleção da janela foi cancelada. Nenhum conteúdo da janela foi lido.",
+      highRisk:
+        "Esta ação pode enviar, publicar, excluir, comprar, instalar ou autorizar algo.",
+      confirmHighRisk:
+        "Verifiquei o destino e confirmo apenas esta ação.",
     },
+    fileChanges: "Alterações em arquivos",
     localFiles: "Alterações em arquivos relatadas pelo Codex",
     localPreviewFailed:
-      "O arquivo pode ter sido movido ou excluído, ou o formato pode não oferecer prévia.",
+      "Não foi possível ler o arquivo. Ele pode ter sido movido ou excluído.",
+    localPreviewUnsupported:
+      "Este arquivo não pode ser visualizado no LinkSense.",
+    showInFolder: "Mostrar na pasta",
+    diff: {
+      kind: { add: "Adicionado", delete: "Excluído", update: "Alterado" },
+      latest: "Alterações mais recentes",
+      truncated:
+        "A alteração é muito grande, portanto apenas parte dela é exibida.",
+    },
+    taskActions: "Ações de “{{title}}”",
+    renameTask: "Renomear tarefa",
+    renameTaskDescription: "Defina um novo nome para esta tarefa local.",
+    taskName: "Nome da tarefa",
+    deleteTask: "Excluir tarefa",
+    deleteTaskDescription:
+      "Exclua o histórico local de “{{title}}”. Esta ação não pode ser desfeita.",
+    taskActionFailed:
+      "Não foi possível concluir a ação da tarefa. Tente novamente.",
+    plan: {
+      title: "Progresso da tarefa",
+      summary: "{{completed}} de {{total}} concluídas",
+      status: {
+        pending: "Pendente",
+        inProgress: "Em andamento",
+        completed: "Concluída",
+      },
+    },
     modelUnavailable: "Escolha outro modelo para continuar esta tarefa.",
     settings: {
       title: "Configurações do aplicativo",
       connection: "Conexão com o LinkSense",
+      instance: "Instância",
       account: "Conta",
       signedIn: "Sessão iniciada",
       server: "Endereço do servidor",
+      changeServer: "Sair e trocar de servidor",
       models: "Modelos disponíveis",
       modelsDescription:
         "As tarefas locais usam as configurações de modelos da sua instância do LinkSense para a inferência.",
@@ -620,19 +885,37 @@ export const desktopWorkbenchMessages = {
       failed: "O turno falhou.",
       interrupted: "O turno foi interrompido.",
     },
+    turnError: {
+      contextWindow:
+        "O limite de contexto foi atingido. Encurte a solicitação ou inicie uma nova tarefa.",
+      usageLimit:
+        "O modelo selecionado atingiu um limite de uso ou gasto. Verifique as configurações remotas do modelo ou tente mais tarde.",
+      rateLimit:
+        "Muitas solicitações foram enviadas. Tente novamente em instantes.",
+      serverOverloaded:
+        "O serviço do modelo está ocupado. Tente mais tarde ou escolha outro modelo.",
+      modelNotFound:
+        "O modelo selecionado não está disponível. Escolha outro em Configurações.",
+      unauthorized:
+        "A autorização do modelo remoto expirou. Entre novamente ou verifique as configurações do provedor.",
+      sandbox:
+        "O ambiente isolado local não concluiu esta etapa. Verifique as permissões da pasta e envie um novo turno.",
+      transport:
+        "A conexão com o serviço do modelo foi interrompida. Verifique a rede e envie um novo turno.",
+      activeTurnNotSteerable:
+        "Esta fase em execução não aceita correções. Interrompa-a antes de enviar novas instruções.",
+    },
   },
   "fr-FR": {
     skipToMain: "Aller au contenu principal",
-    workspaces: "Espaces",
-    local: "Sur ce Mac",
-    cloud: "Cloud",
-    localHistory: "Conversations locales",
+    local: "Sur cet ordinateur",
+    localHistory: "Tâches récentes",
     offlineHistory:
-      "La connexion au cloud est indisponible. Vous pouvez consulter les conversations enregistrées sur ce Mac.",
+      "La connexion au cloud est indisponible. Vous pouvez consulter les conversations enregistrées sur cet ordinateur.",
     offlineChooseChat:
       "Sélectionnez une conversation locale dans la barre latérale.",
-    newLocalTask: "Nouvelle tâche locale",
-    noLocalTasks: "Aucune tâche locale pour le moment.",
+    newLocalTask: "Nouvelle tâche",
+    noLocalTasks: "Aucune tâche pour le moment.",
     homeTitle: "Confiez le travail à LinkSense",
     homeDescription:
       "Choisissez un dossier local, puis décrivez le résultat attendu. LinkSense décompose la tâche, l’exécute et vous informe de son avancement.",
@@ -661,54 +944,19 @@ export const desktopWorkbenchMessages = {
           "Inspecte ce projet, identifie le problème le plus important, effectue les changements nécessaires et vérifie que le résultat fonctionne.",
       },
     },
-    filterLoadedChats: "Filtrer par titre les conversations chargées",
-    searchCloudChats: "Rechercher des conversations dans le cloud",
+    searchTasks: "Rechercher des tâches",
     noFilterMatches: "Aucune conversation chargée ne correspond.",
-    notificationsFailed:
-      "Impossible de charger les notifications d’automatisation.",
     localLoadFailed: "Impossible de charger les conversations locales.",
-    cloudHistory: "Conversations dans le cloud",
-    cloudActive: "Actives",
-    cloudEmptyTitle: "Choisissez une conversation dans le cloud",
-    cloudReadOnly:
-      "Consultez ici les conversations dans le cloud et leurs fichiers. Ouvrez une conversation dans le navigateur pour la poursuivre.",
-    cloudHomeTitle: "Consulter le travail dans le cloud",
-    cloudHomeDescription:
-      "Choisissez une conversation cloud à gauche pour consulter son contenu et ses fichiers. Poursuivez le travail dans l’application Web.",
-    cloudHomeReadTitle: "Lecture seule sur le bureau",
-    cloudHomeReadDescription:
-      "Consultez au même endroit les conversations, l’état d’exécution et les fichiers du cloud.",
-    cloudHomeContinueTitle: "Continuer sur le Web",
-    cloudHomeContinueDescription:
-      "Ouvrez la conversation cloud actuelle dans le navigateur pour répondre et ajuster la tâche.",
-    cloudHomeIsolationTitle: "Des limites claires entre conversations",
-    cloudHomeIsolationDescription:
-      "L’application Web cloud n’affiche jamais les conversations locales de ce Mac.",
-    openWebApp: "Ouvrir le Web",
-    cloudReadOnlyShort: "Le contenu cloud est en lecture seule",
-    cloudLoadFailed:
-      "Impossible de charger la liste des conversations dans le cloud.",
-    cloudUnavailable:
-      "Impossible d’ouvrir cette conversation. Elle a peut-être été supprimée ou vous n’y avez pas accès.",
-    noCloudConversations:
-      "Aucune conversation dans le cloud ici pour le moment.",
     noMessages: "Aucun message pour le moment.",
-    openInWeb: "Ouvrir dans le navigateur",
     openFailed: "Impossible d’ouvrir le navigateur.",
-    artifacts: "Fichiers de la tâche",
-    backToArtifacts: "Revenir à la liste des fichiers",
-    closeArtifacts: "Fermer les fichiers de la tâche",
-    saveAs: "Enregistrer sous",
-    saveFailed: "Impossible d’enregistrer le fichier. Réessayez.",
     previewFile: "Aperçu de {{name}}",
-    saveFile: "Enregistrer une copie de {{name}}",
     codexTitle: {
-      missing: "Installez Codex sur ce Mac",
-      outdated: "Mettez Codex à jour sur ce Mac",
+      missing: "Installez Codex sur cet ordinateur",
+      outdated: "Mettez Codex à jour sur cet ordinateur",
       unavailable: "Impossible de démarrer Codex en local",
     },
     codexMissingDescription:
-      "Suivez les instructions officielles pour installer la CLI de Codex, puis vérifiez à nouveau. Vous pouvez ouvrir vos conversations dans le cloud à tout moment.",
+      "Suivez les instructions officielles pour installer la CLI de Codex, puis vérifiez à nouveau.",
     codexOutdatedDescription:
       "Version détectée : {{current}}. La version {{minimum}} ou une version ultérieure est requise. Vérifiez à nouveau après la mise à jour.",
     codexUnavailableDescription:
@@ -726,23 +974,84 @@ export const desktopWorkbenchMessages = {
     modelsFailed:
       "Impossible de charger les paramètres de modèles de LinkSense.",
     localInferenceNotice:
-      "L’historique reste sur ce Mac. LinkSense envoie au modèle choisi les instructions et les résultats d’outils nécessaires à l’inférence.",
+      "L’historique reste sur cet ordinateur. LinkSense envoie au modèle choisi les instructions et les résultats d’outils nécessaires à l’inférence.",
     approvalPolicyLabel: "Demander confirmation si nécessaire",
     approvalPolicyDescription:
       "Codex s’exécute dans le dossier sélectionné et demande confirmation si des autorisations supplémentaires sont nécessaires. Lire ou contrôler une fenêtre nécessite une approbation distincte.",
     computerUseUnavailable:
       "Computer Use n’est pas disponible dans cette version. Les outils locaux de fichiers et de terminal restent disponibles.",
     running: "En cours",
+    historyStatus: { running: "En cours", error: "Erreur" },
     submitFailed:
       "Impossible de lancer cette étape. Vérifiez la conversation et réessayez.",
+    submitUncertain:
+      "Le résultat de cet envoi n’est pas encore confirmé. LinkSense vérifie l’historique local et ne le renvoie pas automatiquement.",
+    submitRetrySafe:
+      "Cet envoi est absent de l’historique local. Le brouillon est conservé et peut être renvoyé.",
+    checkSubmission: "Vérifier l’envoi",
+    steerFailed:
+      "Impossible d’envoyer la correction. Le brouillon a été conservé.",
     stopFailed: "Impossible d’arrêter cette étape. Réessayez.",
     promptTooLong:
       "Le texte est trop long. Raccourcissez-le avant de l’envoyer.",
+    imageFailed: "Impossible d’ajouter l’image. Réessayez.",
+    imageInvalid: "Choisissez une image PNG, JPEG, GIF ou WebP.",
+    imageTooLarge:
+      "L’image est trop volumineuse. Chaque image doit faire 5 Mio ou moins.",
+    imageLimit: "Vous pouvez ajouter jusqu’à 4 images à la fois.",
+    imageModelUnsupported:
+      "Le modèle actuel ne prend pas en charge les images. Choisissez un autre modèle ou retirez les images.",
+    images: {
+      add: "Ajouter des images",
+      attached: "Images jointes",
+      remove: "Retirer {{name}}",
+      drop: "Déposez des images ici",
+      remoteNotice:
+        "Le contenu des images est envoyé au modèle distant sélectionné.",
+      message_one: "1 image envoyée",
+      message_other: "{{count}} images envoyées",
+    },
+    reviewFailed:
+      "Impossible de lancer la revue de code. Réessayez.",
+    review: {
+      action: "Examiner les modifications",
+      title: "Revue de code",
+      running: "Examen des modifications non validées",
+      completed: "Revue de code terminée",
+    },
+    sendSteer: "Envoyer la correction",
+    contextUsage: "Contexte {{percent}} % · {{used}} / {{total}}",
+    context: {
+      folder: "Dossier de la tâche : {{path}}",
+      branch: "Branche Git : {{branch}}",
+      dirty: "Modifications non validées",
+      clean: "Arbre de travail propre",
+      codex: "Codex {{version}}",
+      executable: "Chemin de Codex : {{path}}",
+    },
     command: "Commande de terminal",
     commandApproval: "Codex demande à exécuter une commande",
+    commandDetails: "Afficher les détails de la commande",
+    commandAction: {
+      read: "Lire {{path}}",
+      listFiles: "Lister les fichiers dans {{path}}",
+      listCurrentFolder: "Lister les fichiers du dossier actuel",
+      search: "Rechercher « {{query}} » dans {{path}}",
+      content: "du contenu",
+      currentFolder: "le dossier actuel",
+      unknown: "Exécuter une commande de terminal",
+    },
+    commandOutputTruncated:
+      "Seule la partie la plus récente de la sortie est affichée.",
     fileApproval: "Codex demande à modifier des fichiers",
     approvalsFailed: "Impossible de charger les demandes en attente.",
     approvalFailed: "Impossible d’envoyer votre décision. Réessayez.",
+    approvalTruncated:
+      "Une partie de l’explication de la commande a été tronquée.",
+    questionsFailed: "Impossible de charger les questions en attente.",
+    questionFailed: "Impossible d’envoyer vos réponses. Réessayez.",
+    questionAnswerTooLong:
+      "Cette réponse est trop longue. Raccourcissez-la puis réessayez.",
     allowOnce: "Autoriser une fois",
     deny: "Refuser",
     computer: {
@@ -758,17 +1067,51 @@ export const desktopWorkbenchMessages = {
         "Impossible d’arrêter l’utilisation de l’ordinateur. Réessayez.",
       pickerCanceled:
         "Sélection de la fenêtre annulée. Aucun contenu de la fenêtre n’a été lu.",
+      highRisk:
+        "Cette action peut envoyer, publier, supprimer, acheter, installer ou autoriser du contenu.",
+      confirmHighRisk:
+        "J’ai vérifié la cible et je confirme cette action unique.",
     },
+    fileChanges: "Modifications de fichiers",
     localFiles: "Modifications de fichiers signalées par Codex",
     localPreviewFailed:
-      "Le fichier a peut-être été déplacé ou supprimé, ou son format ne permet pas l’aperçu.",
+      "Impossible de lire ce fichier. Il a peut-être été déplacé ou supprimé.",
+    localPreviewUnsupported:
+      "Ce fichier ne peut pas être prévisualisé dans LinkSense.",
+    showInFolder: "Afficher dans le dossier",
+    diff: {
+      kind: { add: "Ajouté", delete: "Supprimé", update: "Modifié" },
+      latest: "Dernières modifications",
+      truncated:
+        "La modification est trop volumineuse. Seule une partie est affichée.",
+    },
+    taskActions: "Actions pour « {{title}} »",
+    renameTask: "Renommer la tâche",
+    renameTaskDescription: "Définissez un nouveau nom pour cette tâche locale.",
+    taskName: "Nom de la tâche",
+    deleteTask: "Supprimer la tâche",
+    deleteTaskDescription:
+      "Supprimez l’historique local de « {{title}} ». Cette action est irréversible.",
+    taskActionFailed:
+      "Impossible d’effectuer l’action sur la tâche. Réessayez.",
+    plan: {
+      title: "Avancement de la tâche",
+      summary: "{{completed}} sur {{total}} terminées",
+      status: {
+        pending: "En attente",
+        inProgress: "En cours",
+        completed: "Terminée",
+      },
+    },
     modelUnavailable: "Choisissez un autre modèle pour poursuivre cette tâche.",
     settings: {
       title: "Paramètres de l’application",
       connection: "Connexion à LinkSense",
+      instance: "Instance",
       account: "Compte",
       signedIn: "Connecté",
       server: "Adresse du serveur",
+      changeServer: "Se déconnecter et changer de serveur",
       models: "Modèles disponibles",
       modelsDescription:
         "Les tâches locales utilisent la configuration des modèles de votre instance LinkSense pour l’inférence.",
@@ -785,18 +1128,36 @@ export const desktopWorkbenchMessages = {
       failed: "Cette étape a échoué.",
       interrupted: "Cette étape a été arrêtée.",
     },
+    turnError: {
+      contextWindow:
+        "La limite de contexte est atteinte. Raccourcissez la demande ou démarrez une nouvelle tâche.",
+      usageLimit:
+        "Le modèle sélectionné a atteint une limite d’utilisation ou de dépenses. Vérifiez sa configuration distante ou réessayez plus tard.",
+      rateLimit:
+        "Trop de requêtes ont été envoyées. Réessayez dans quelques instants.",
+      serverOverloaded:
+        "Le service du modèle est occupé. Réessayez plus tard ou choisissez un autre modèle.",
+      modelNotFound:
+        "Le modèle sélectionné est indisponible. Choisissez-en un autre dans les réglages.",
+      unauthorized:
+        "L’autorisation du modèle distant a expiré. Reconnectez-vous ou vérifiez la configuration du fournisseur.",
+      sandbox:
+        "Le bac à sable local n’a pas pu terminer cette étape. Vérifiez les autorisations du dossier, puis envoyez un nouveau tour.",
+      transport:
+        "La connexion au service du modèle a été interrompue. Vérifiez le réseau, puis envoyez un nouveau tour.",
+      activeTurnNotSteerable:
+        "Cette phase en cours n’accepte pas de correction. Arrêtez-la avant d’envoyer de nouvelles instructions.",
+    },
   },
   "ja-JP": {
     skipToMain: "メインコンテンツへ移動",
-    workspaces: "ワークスペース",
-    local: "この Mac",
-    cloud: "クラウド",
-    localHistory: "ローカルのチャット",
+    local: "このコンピューター",
+    localHistory: "最近のタスク",
     offlineHistory:
-      "クラウドに接続できません。この Mac に保存したチャットを閲覧できます。",
+      "クラウドに接続できません。このコンピューターに保存したチャットを閲覧できます。",
     offlineChooseChat: "サイドバーでローカルのチャットを選択してください。",
-    newLocalTask: "新しいローカルタスク",
-    noLocalTasks: "ローカルタスクはまだありません。",
+    newLocalTask: "新しいタスク",
+    noLocalTasks: "タスクはまだありません。",
     homeTitle: "作業を LinkSense に任せる",
     homeDescription:
       "ローカルフォルダーを選び、完成させたい結果を入力してください。LinkSense がタスクを分解し、実行して進捗を報告します。",
@@ -824,51 +1185,19 @@ export const desktopWorkbenchMessages = {
           "このプロジェクトを確認し、最も重要な問題を特定して必要な変更を加え、結果が正しく動くことを検証してください。",
       },
     },
-    filterLoadedChats: "読み込み済みの会話をタイトルで絞り込む",
-    searchCloudChats: "クラウドの会話を検索",
+    searchTasks: "タスクを検索",
     noFilterMatches: "読み込み済みの会話に一致するものがありません。",
-    notificationsFailed: "自動化通知を読み込めませんでした。",
     localLoadFailed: "ローカルのチャットを読み込めませんでした。",
-    cloudHistory: "クラウドのチャット",
-    cloudActive: "アーカイブ前",
-    cloudEmptyTitle: "クラウドのチャットを選択してください",
-    cloudReadOnly:
-      "クラウドのチャットや成果物をここで確認できます。チャットを続けるにはブラウザーで開いてください。",
-    cloudHomeTitle: "クラウドの作業を確認",
-    cloudHomeDescription:
-      "左側のクラウドチャットを選ぶと、会話と成果物を確認できます。作業を続ける場合は Web アプリを使用します。",
-    cloudHomeReadTitle: "デスクトップでは閲覧のみ",
-    cloudHomeReadDescription:
-      "クラウドの会話、実行状態、成果物を一か所で確認できます。",
-    cloudHomeContinueTitle: "Web で続ける",
-    cloudHomeContinueDescription:
-      "現在のクラウドチャットをブラウザーで開き、返信やタスクの調整を続けます。",
-    cloudHomeIsolationTitle: "会話の境界を明確に",
-    cloudHomeIsolationDescription:
-      "クラウドの Web アプリに、この Mac のローカル会話は表示されません。",
-    openWebApp: "Web を開く",
-    cloudReadOnlyShort: "クラウドの内容は閲覧のみ",
-    cloudLoadFailed: "クラウドのチャット一覧を読み込めませんでした。",
-    cloudUnavailable:
-      "クラウドのチャットを開けませんでした。削除されたか、アクセス権がない可能性があります。",
-    noCloudConversations: "ここにはクラウドのチャットがまだありません。",
     noMessages: "メッセージはまだありません。",
-    openInWeb: "ブラウザーで開く",
     openFailed: "ブラウザーを開けませんでした。",
-    artifacts: "タスクの成果物",
-    backToArtifacts: "成果物一覧に戻る",
-    closeArtifacts: "成果物を閉じる",
-    saveAs: "名前を付けて保存",
-    saveFailed: "ファイルを保存できませんでした。もう一度お試しください。",
     previewFile: "{{name}} をプレビュー",
-    saveFile: "{{name}} を名前を付けて保存",
     codexTitle: {
-      missing: "この Mac に Codex をインストール",
-      outdated: "この Mac の Codex をアップデート",
+      missing: "このコンピューターに Codex をインストール",
+      outdated: "このコンピューターの Codex をアップデート",
       unavailable: "ローカルの Codex を起動できませんでした",
     },
     codexMissingDescription:
-      "公式の手順で Codex CLI をインストールし、再確認してください。クラウドのチャットはいつでも開けます。",
+      "公式の手順で Codex CLI をインストールし、再確認してください。",
     codexOutdatedDescription:
       "検出されたバージョンは {{current}} です。{{minimum}} 以降にアップデートし、再確認してください。",
     codexUnavailableDescription:
@@ -886,22 +1215,76 @@ export const desktopWorkbenchMessages = {
       "フォルダーを選択できませんでした。もう一度お試しください。",
     modelsFailed: "LinkSense のモデル設定を読み込めませんでした。",
     localInferenceNotice:
-      "チャット履歴はこの Mac に保存されます。推論に必要なプロンプトとツールの実行結果は、LinkSense 経由で選択したモデルに送信されます。",
+      "チャット履歴はこのコンピューターに保存されます。推論に必要なプロンプトとツールの実行結果は、LinkSense 経由で選択したモデルに送信されます。",
     approvalPolicyLabel: "必要に応じて確認",
     approvalPolicyDescription:
       "Codex は選択したフォルダで動作し、追加の権限が必要な場合は確認を求めます。アプリのウィンドウを読み取ったり操作したりするには、別途承認が必要です。",
     computerUseUnavailable:
       "このビルドでは Computer Use を利用できません。ローカルのファイルツールとターミナルツールは引き続き使用できます。",
     running: "実行中",
+    historyStatus: { running: "実行中", error: "エラー" },
     submitFailed:
       "ターンを開始できませんでした。チャットを確認して、もう一度お試しください。",
+    submitUncertain:
+      "この送信結果はまだ確認できていません。LinkSense はローカル履歴を確認し、自動では再送信しません。",
+    submitRetrySafe:
+      "この送信はローカル履歴にありません。下書きは保持されているため、再送信できます。",
+    checkSubmission: "送信状態を確認",
+    steerFailed: "修正指示を送信できませんでした。下書きは保持されています。",
     stopFailed: "ターンを停止できませんでした。もう一度お試しください。",
     promptTooLong: "入力が長すぎます。短くしてから送信してください。",
+    imageFailed: "画像を追加できませんでした。もう一度お試しください。",
+    imageInvalid: "PNG、JPEG、GIF、または WebP 画像を選択してください。",
+    imageTooLarge: "画像が大きすぎます。1 枚あたり 5 MiB 以下にしてください。",
+    imageLimit: "一度に追加できる画像は 4 枚までです。",
+    imageModelUnsupported:
+      "現在のモデルは画像入力に対応していません。別のモデルを選ぶか、画像を削除してください。",
+    images: {
+      add: "画像を追加",
+      attached: "添付画像",
+      remove: "{{name}} を削除",
+      drop: "ここに画像をドロップ",
+      remoteNotice: "画像の内容は選択したリモートモデルに送信されます。",
+      message_one: "画像 1 枚を送信しました",
+      message_other: "画像 {{count}} 枚を送信しました",
+    },
+    reviewFailed: "コードレビューを開始できませんでした。もう一度お試しください。",
+    review: {
+      action: "変更をレビュー",
+      title: "コードレビュー",
+      running: "未コミットの変更をレビューしています",
+      completed: "コードレビューが完了しました",
+    },
+    sendSteer: "修正指示を送信",
+    contextUsage: "コンテキスト {{percent}}% · {{used}} / {{total}}",
+    context: {
+      folder: "タスクフォルダー：{{path}}",
+      branch: "Git ブランチ：{{branch}}",
+      dirty: "未コミットの変更あり",
+      clean: "作業ツリーはクリーン",
+      codex: "Codex {{version}}",
+      executable: "Codex のパス：{{path}}",
+    },
     command: "ターミナルコマンド",
     commandApproval: "Codex がコマンドの実行を求めています",
+    commandDetails: "コマンドの詳細を表示",
+    commandAction: {
+      read: "{{path}} を読み取る",
+      listFiles: "{{path}} のファイル一覧を表示",
+      listCurrentFolder: "現在のフォルダーのファイル一覧を表示",
+      search: "{{path}} で「{{query}}」を検索",
+      content: "内容",
+      currentFolder: "現在のフォルダー",
+      unknown: "ターミナルコマンドを実行",
+    },
+    commandOutputTruncated: "コマンド出力の末尾のみを表示しています。",
     fileApproval: "Codex がファイルの変更を求めています",
     approvalsFailed: "保留中の承認リクエストを読み込めませんでした。",
     approvalFailed: "回答を送信できませんでした。もう一度お試しください。",
+    approvalTruncated: "コマンドの説明の一部が省略されています。",
+    questionsFailed: "回答待ちの質問を読み込めませんでした。",
+    questionFailed: "回答を送信できませんでした。もう一度お試しください。",
+    questionAnswerTooLong: "回答が長すぎます。短くしてから再送信してください。",
     allowOnce: "今回のみ許可",
     deny: "拒否",
     computer: {
@@ -917,17 +1300,46 @@ export const desktopWorkbenchMessages = {
         "コンピューター操作を停止できませんでした。もう一度お試しください。",
       pickerCanceled:
         "ウィンドウの選択をキャンセルしました。ウィンドウの内容は読み取られていません。",
+      highRisk:
+        "この操作は、送信、公開、削除、購入、インストール、または許可を実行する可能性があります。",
+      confirmHighRisk:
+        "対象を確認し、この 1 回の操作だけを実行することに同意します。",
     },
+    fileChanges: "ファイルの変更",
     localFiles: "Codex が報告したファイルの変更",
     localPreviewFailed:
-      "ファイルが移動または削除されたか、プレビューに対応していない形式です。",
+      "ファイルを読み込めませんでした。移動または削除された可能性があります。",
+    localPreviewUnsupported:
+      "このファイルは LinkSense 内でプレビューできません。",
+    showInFolder: "フォルダーで表示",
+    diff: {
+      kind: { add: "追加", delete: "削除", update: "変更" },
+      latest: "最新の変更",
+      truncated: "変更が大きいため、一部のみを表示しています。",
+    },
+    taskActions: "「{{title}}」のタスク操作",
+    renameTask: "タスク名を変更",
+    renameTaskDescription: "このローカルタスクに新しい名前を設定します。",
+    taskName: "タスク名",
+    deleteTask: "タスクを削除",
+    deleteTaskDescription:
+      "「{{title}}」のローカル履歴を削除します。この操作は元に戻せません。",
+    taskActionFailed:
+      "タスクの操作を完了できませんでした。もう一度お試しください。",
+    plan: {
+      title: "タスクの進捗",
+      summary: "{{total}} 件中 {{completed}} 件完了",
+      status: { pending: "未着手", inProgress: "進行中", completed: "完了" },
+    },
     modelUnavailable: "このタスクを続けるには、別のモデルを選択してください。",
     settings: {
       title: "デスクトップアプリの設定",
       connection: "LinkSense への接続",
+      instance: "インスタンス",
       account: "アカウント",
       signedIn: "ログイン済み",
       server: "サーバーアドレス",
+      changeServer: "ログアウトしてサーバーを変更",
       models: "利用可能なモデル",
       modelsDescription:
         "ローカルタスクの推論には、接続先の LinkSense インスタンスのモデル設定が使われます。",
@@ -943,6 +1355,26 @@ export const desktopWorkbenchMessages = {
     turnStatus: {
       failed: "ターンの実行に失敗しました。",
       interrupted: "ターンは停止されました。",
+    },
+    turnError: {
+      contextWindow:
+        "コンテキストの上限に達しました。依頼を短くするか、新しいタスクを開始してください。",
+      usageLimit:
+        "選択したモデルの使用量または利用上限に達しました。リモートモデルの設定を確認するか、後でもう一度お試しください。",
+      rateLimit:
+        "リクエストが多すぎます。しばらく待ってからもう一度送信してください。",
+      serverOverloaded:
+        "モデルサービスが混雑しています。後でもう一度試すか、別のモデルを選択してください。",
+      modelNotFound:
+        "選択したモデルは利用できません。設定で別のモデルを選択してください。",
+      unauthorized:
+        "リモートモデルの認証が失効しました。再ログインするか、プロバイダー設定を確認してください。",
+      sandbox:
+        "ローカルサンドボックスでこの処理を完了できませんでした。フォルダー権限を確認してから、新しいターンを送信してください。",
+      transport:
+        "モデルサービスとの接続が中断されました。ネットワークを確認してから、新しいターンを送信してください。",
+      activeTurnNotSteerable:
+        "現在の実行段階では修正指示を受け付けられません。先に停止してから、新しい指示を送信してください。",
     },
   },
 } satisfies Record<Locale, typeof zhCN>

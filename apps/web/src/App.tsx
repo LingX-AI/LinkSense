@@ -9,13 +9,11 @@ import {
   Navigate,
   Route,
   Routes,
-  useParams,
   useSearchParams,
 } from "react-router-dom"
 
 import { supportsDesktopWorkbench } from "@/adapters/desktop/desktop-adapter"
 import {
-  desktopCloudPath,
   desktopLocalPath,
   desktopSettingsPath,
   desktopWorkbenchPath,
@@ -279,16 +277,6 @@ function ResourceLibraryRoute() {
   )
 }
 
-function DesktopCloudRedirect() {
-  const { conversationId } = useParams()
-  return (
-    <Navigate
-      to={`${desktopCloudPath}/${encodeURIComponent(conversationId ?? "")}`}
-      replace
-    />
-  )
-}
-
 export function App() {
   const desktopWorkbench = supportsDesktopWorkbench()
   return (
@@ -346,20 +334,15 @@ export function App() {
                 />
                 <Route
                   path="/conversations/:conversationId"
-                  element={<DesktopCloudRedirect />}
+                  element={<Navigate to={desktopLocalPath} replace />}
                 />
                 <Route
                   path="/applications/:applicationId/run/:conversationId"
-                  element={<DesktopCloudRedirect />}
+                  element={<Navigate to={desktopLocalPath} replace />}
                 />
                 <Route
                   path="/archived"
-                  element={
-                    <Navigate
-                      to={`${desktopCloudPath}?archived=true`}
-                      replace
-                    />
-                  }
+                  element={<Navigate to={desktopLocalPath} replace />}
                 />
                 <Route
                   path="*"
@@ -369,68 +352,104 @@ export function App() {
             )}
             <Route
               path="/credentials"
-              element={<Navigate to="/settings/credentials" replace />}
+              element={
+                <Navigate
+                  to={
+                    desktopWorkbench
+                      ? desktopSettingsPath
+                      : "/settings/credentials"
+                  }
+                  replace
+                />
+              }
             />
             <Route
               path="/mcp"
-              element={<Navigate to="/settings/mcp" replace />}
+              element={
+                <Navigate
+                  to={desktopWorkbench ? desktopSettingsPath : "/settings/mcp"}
+                  replace
+                />
+              }
             />
             <Route element={<SettingsShell />}>
-              {desktopWorkbench && (
-                <Route
-                  path={desktopSettingsPath}
-                  element={<DesktopSettings />}
-                />
-              )}
-              <Route
-                path="/settings"
-                element={<Navigate to="/settings/general" replace />}
-              />
-              <Route
-                path="/settings/general"
-                element={<SettingsGeneralPage />}
-              />
-              <Route
-                path="/settings/profile"
-                element={<SettingsProfilePage />}
-              />
-              <Route path="/settings/quota" element={<PersonalQuotaPage />} />
-              <Route
-                path="/settings/personalization"
-                element={<SettingsPersonalizationPage />}
-              />
-              <Route
-                path="/settings/sensitive-data"
-                element={<PersonalSensitiveDataPage />}
-              />
-              <Route
-                path="/settings/appearance"
-                element={<SettingsAppearancePage />}
-              />
-              <Route
-                path="/settings/security"
-                element={<SettingsSecurityPage />}
-              />
-              <Route path="/settings/mask" element={<SettingsMaskPage />} />
-              <Route
-                path="/settings/credentials"
-                element={<CredentialManagementPage />}
-              />
-              <Route path="/settings/feedback" element={<MyFeedbackPage />} />
-              <Route path="/settings/mcp" element={<McpManagementPage />} />
-              <Route path="/settings/weixin" element={<WeixinChannelPage />} />
-              {!desktopWorkbench && (
-                <Route
-                  path="/archived"
-                  element={<ArchivedConversationListPage />}
-                />
-              )}
-              <Route
-                path="/settings/*"
-                element={<Navigate to="/settings/general" replace />}
-              />
+              {desktopWorkbench ? (
+                <>
+                  <Route
+                    path={desktopSettingsPath}
+                    element={<DesktopSettings />}
+                  />
+                  <Route
+                    path="/settings"
+                    element={<Navigate to={desktopSettingsPath} replace />}
+                  />
+                  <Route
+                    path="/settings/*"
+                    element={<Navigate to={desktopSettingsPath} replace />}
+                  />
+                  <Route
+                    path="/admin/*"
+                    element={<Navigate to={desktopSettingsPath} replace />}
+                  />
+                </>
+              ) : (
+                <>
+                  <Route
+                    path="/settings"
+                    element={<Navigate to="/settings/general" replace />}
+                  />
+                  <Route
+                    path="/settings/general"
+                    element={<SettingsGeneralPage />}
+                  />
+                  <Route
+                    path="/settings/profile"
+                    element={<SettingsProfilePage />}
+                  />
+                  <Route
+                    path="/settings/quota"
+                    element={<PersonalQuotaPage />}
+                  />
+                  <Route
+                    path="/settings/personalization"
+                    element={<SettingsPersonalizationPage />}
+                  />
+                  <Route
+                    path="/settings/sensitive-data"
+                    element={<PersonalSensitiveDataPage />}
+                  />
+                  <Route
+                    path="/settings/appearance"
+                    element={<SettingsAppearancePage />}
+                  />
+                  <Route
+                    path="/settings/security"
+                    element={<SettingsSecurityPage />}
+                  />
+                  <Route path="/settings/mask" element={<SettingsMaskPage />} />
+                  <Route
+                    path="/settings/credentials"
+                    element={<CredentialManagementPage />}
+                  />
+                  <Route
+                    path="/settings/feedback"
+                    element={<MyFeedbackPage />}
+                  />
+                  <Route path="/settings/mcp" element={<McpManagementPage />} />
+                  <Route
+                    path="/settings/weixin"
+                    element={<WeixinChannelPage />}
+                  />
+                  <Route
+                    path="/archived"
+                    element={<ArchivedConversationListPage />}
+                  />
+                  <Route
+                    path="/settings/*"
+                    element={<Navigate to="/settings/general" replace />}
+                  />
 
-              <Route element={<AdminRoute />}>
+                  <Route element={<AdminRoute />}>
                 <Route
                   path="/admin/connectors"
                   element={<AdminConnectorsPage />}
@@ -486,7 +505,9 @@ export function App() {
                   path="/admin/system-update"
                   element={<AdminPages page="updates" />}
                 />
-              </Route>
+                  </Route>
+                </>
+              )}
             </Route>
             {!desktopWorkbench && (
               <Route element={<AppShell />}>

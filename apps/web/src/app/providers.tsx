@@ -14,8 +14,10 @@ import { ApiError } from "@/api/client"
 import { CreditQuotaRefreshCenter } from "@/features/usage/credit-quota-refresh-center"
 import { BrowserExtensionConnection } from "@/features/browser-use/browser-extension-connection"
 import { DesktopUpdateNotice } from "@/components/shell/desktop-update-notice"
+import { supportsDesktopWorkbench } from "@/adapters/desktop/desktop-adapter"
 
 export function AppProviders({ children }: { children: ReactNode }) {
+  const desktopWorkbench = supportsDesktopWorkbench()
   const [queryClient] = useState(
     () =>
       new QueryClient({
@@ -42,12 +44,16 @@ export function AppProviders({ children }: { children: ReactNode }) {
         <BootstrapProvider>
           <AuthProvider>
             <TooltipProvider>
-              <CreditQuotaRefreshCenter />
-              <BrowserNotificationCenter />
-              <BrowserExtensionConnection />
+              {!desktopWorkbench && (
+                <>
+                  <CreditQuotaRefreshCenter />
+                  <BrowserNotificationCenter />
+                  <BrowserExtensionConnection />
+                </>
+              )}
               <DesktopUpdateNotice />
               {children}
-              <BrowserNotificationPrompt />
+              {!desktopWorkbench && <BrowserNotificationPrompt />}
             </TooltipProvider>
           </AuthProvider>
         </BootstrapProvider>

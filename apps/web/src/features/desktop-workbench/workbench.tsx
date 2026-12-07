@@ -1,8 +1,6 @@
-import { useCallback, useRef, useState } from "react"
+import { Profiler, useCallback, useEffect, useRef, useState } from "react"
 import {
-  CloudIcon,
   LogOutIcon,
-  MonitorIcon,
   PanelLeftCloseIcon,
   PanelLeftOpenIcon,
   PlusIcon,
@@ -14,29 +12,28 @@ import { useTranslation } from "react-i18next"
 import {
   Link,
   Navigate,
-  NavLink,
   useLocation,
+  useNavigate,
   useParams,
 } from "react-router-dom"
 
+import { isWindowsDesktopHost } from "@/adapters/desktop/desktop-adapter"
 import type { LoginSessionBoundary } from "@/api/session"
 import { useAuth } from "@/app/auth-state"
-import { useProductName } from "@/app/product-branding"
 import { useSignOutConfirmation } from "@/components/auth/use-sign-out-confirmation"
 import { Button, buttonVariants } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { useSearchShortcut } from "@/lib/use-search-shortcut"
 import { cn } from "@/lib/utils"
 
-import { CloudHistory, CloudWorkbench } from "./cloud-workbench"
 import { LocalHistory, LocalWorkbench } from "./local-workbench"
+import type { LocalCodexPendingSubmission } from "./local-codex-bridge"
 import {
-  desktopCloudPath,
-  desktopLocalPath,
-  desktopSettingsPath,
-} from "./paths"
+  recordDesktopInteractive,
+  recordDesktopRendererCommit,
+} from "./desktop-performance"
+import { desktopLocalPath, desktopSettingsPath } from "./paths"
 import { useLocalCodex } from "./use-local-codex"
-import { WorkbenchNotifications } from "./workbench-notifications"
 import { WorkbenchPane } from "./workbench-parts"
 import { useWorkbenchLogin } from "./workbench-session"
 
@@ -44,7 +41,7 @@ export default function DesktopWorkbench() {
   const { user } = useAuth()
   const login = useWorkbenchLogin()
   const { pane, selection } = useParams()
-  if (pane !== "local" && pane !== "cloud") {
+  if (pane !== "local") {
     return <Navigate to={desktopLocalPath} replace />
   }
   if (!user) return null
@@ -53,7 +50,6 @@ export default function DesktopWorkbench() {
       key={`${user.id}:${login}`}
       ownerId={user.id}
       login={login}
-      pane={pane}
       selection={selection}
     />
   )
@@ -62,39 +58,69 @@ export default function DesktopWorkbench() {
 export function SignedInWorkbench({
   ownerId,
   login,
-  pane,
   selection,
   offlineRetry,
 }: {
   ownerId: string
   login: LoginSessionBoundary
-  pane: "local" | "cloud"
   selection: string | undefined
   offlineRetry?: () => void
 }) {
   const { t } = useTranslation()
-  const productName = useProductName()
   const location = useLocation()
+  const navigate = useNavigate()
   const { openSignOutConfirmation, signOutDialog } = useSignOutConfirmation()
   const readOnly = offlineRetry !== undefined
-  const codex = useLocalCodex(ownerId, login, pane === "local", readOnly)
-  const archived =
-    new URLSearchParams(location.search).get("archived") === "true"
+  const codex = useLocalCodex(ownerId, login, readOnly)
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
+  const [drafts, setDrafts] = useState<Record<string, string>>({})
+  const [submissions, setSubmissions] = useState<
+    Record<string, LocalCodexPendingSubmission>
+  >({})
   const [search, setSearch] = useState<{ scope: string; value: string } | null>(
     null
   )
   const searchTrigger = useRef<HTMLButtonElement>(null)
   const searchInput = useRef<HTMLInputElement>(null)
-  const searchScope = pane === "local" ? pane : `${pane}:${archived}`
+  const searchScope = "local"
   if (search && search.scope !== searchScope) setSearch(null)
   const searchValue = search?.value ?? ""
   const searchText = searchValue.trim()
-  const searchLabel = t(
-    pane === "cloud"
-      ? "desktopWorkbench.searchCloudChats"
-      : "desktopWorkbench.filterLoadedChats"
+  const searchLabel = t("desktopWorkbench.searchTasks")
+  const draftKey = selection ?? "new"
+  const updateDraft = useCallback(
+    (value: string) =>
+      setDrafts((current) => {
+        if (value) return { ...current, [draftKey]: value }
+        if (!(draftKey in current)) return current
+        const next = { ...current }
+        delete next[draftKey]
+        return next
+      }),
+    [draftKey]
   )
+  const retainUncertainSubmission = useCallback(
+    (submission: LocalCodexPendingSubmission, value: string) => {
+      setSubmissions((current) => ({
+        ...current,
+        [submission.threadId]: submission,
+      }))
+      setDrafts((current) => {
+        const next = { ...current, [submission.threadId]: value }
+        if (draftKey !== submission.threadId) delete next[draftKey]
+        return next
+      })
+    },
+    [draftKey]
+  )
+  const clearSubmission = useCallback((threadId: string) => {
+    setSubmissions((current) => {
+      if (!(threadId in current)) return current
+      const next = { ...current }
+      delete next[threadId]
+      return next
+    })
+  }, [])
   const bindSearchInput = useCallback((node: HTMLInputElement | null) => {
     searchInput.current = node
     node?.focus()
@@ -109,15 +135,45 @@ export function SignedInWorkbench({
     searchTrigger.current?.focus()
   }
   useSearchShortcut(openSearch)
-  const paneLink = ({ isActive }: { isActive: boolean }) =>
-    cn(
-      buttonVariants({ variant: "ghost", size: "sm" }),
-      "group h-10 w-full min-w-0 justify-start gap-2.5 rounded-xl px-2.5 text-start font-normal text-(--app-sidebar-action) motion-reduce:transition-none",
-      isActive
-        ? "bg-(--app-workbench-selected) font-medium text-foreground shadow-[var(--app-workbench-selected-shadow)] forced-colors:border-[Highlight]"
-        : "hover:bg-(--app-workbench-hover)"
-    )
-  const cloud = pane === "cloud" && !readOnly
+  useEffect(() => {
+    recordDesktopInteractive()
+  }, [])
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.isComposing) return
+      const modifier = event.metaKey || event.ctrlKey
+      if (
+        modifier &&
+        !event.altKey &&
+        !event.shiftKey &&
+        event.key.toLowerCase() === "n" &&
+        !readOnly
+      ) {
+        event.preventDefault()
+        void navigate(desktopLocalPath)
+        return
+      }
+      if (event.key !== "F6" || !isWindowsDesktopHost()) return
+      const sidebar = document.querySelector<HTMLElement>(
+        '[data-slot="desktop-workbench-history"]'
+      )
+      const main = document.getElementById("desktop-workbench-main")
+      if (!main) return
+      event.preventDefault()
+      const active = document.activeElement
+      const next =
+        sidebar &&
+        !sidebarCollapsed &&
+        (event.shiftKey
+          ? !sidebar.contains(active)
+          : main.contains(active) || active === main)
+          ? sidebar
+          : main
+      next.focus({ preventScroll: true })
+    }
+    window.addEventListener("keydown", onKeyDown)
+    return () => window.removeEventListener("keydown", onKeyDown)
+  }, [navigate, readOnly, sidebarCollapsed])
   const footer = (
     <div className="flex min-w-0 items-center justify-between gap-1">
       {!readOnly && (
@@ -144,7 +200,7 @@ export function SignedInWorkbench({
         data-slot="desktop-workbench-sign-out"
         aria-label={t("common.signOut")}
         title={t("common.signOut")}
-        onClick={openSignOutConfirmation}
+        onClick={() => openSignOutConfirmation()}
       >
         <LogOutIcon aria-hidden="true" />
       </Button>
@@ -152,211 +208,168 @@ export function SignedInWorkbench({
   )
 
   return (
-    <div
-      data-slot="desktop-workbench"
-      data-pane={pane}
-      className="flex h-dvh min-h-0 flex-col overflow-hidden bg-(--app-canvas) font-interface text-sm text-foreground"
-    >
-      <a
-        href="#desktop-workbench-main"
-        className="sr-only focus:not-sr-only focus:fixed focus:start-3 focus:top-3 focus:z-50 focus:rounded-lg focus:bg-(--app-composer) focus:px-3 focus:py-2 focus:text-sm focus:font-medium focus:shadow-lg focus:outline-2 focus:outline-ring"
+    <Profiler id="desktop-workbench" onRender={recordDesktopRendererCommit}>
+      <div
+        data-slot="desktop-workbench"
+        data-pane="local"
+        className="flex h-dvh min-h-0 flex-col overflow-hidden bg-(--app-canvas) font-interface text-sm text-foreground"
       >
-        {t("desktopWorkbench.skipToMain")}
-      </a>
-      <WorkbenchPane
-        sidebarCollapsed={sidebarCollapsed}
-        footer={footer}
-        titlebar={
-          <div
-            className={cn(
-              "flex min-w-0 flex-1 items-center justify-end gap-2.5"
-            )}
-          >
-            <div className="flex items-center gap-0.5">
-              {!readOnly && (
-                <WorkbenchNotifications ownerId={ownerId} login={login} />
+        <a
+          href="#desktop-workbench-main"
+          className="sr-only focus:not-sr-only focus:fixed focus:start-3 focus:top-3 focus:z-50 focus:rounded-lg focus:bg-(--app-composer) focus:px-3 focus:py-2 focus:text-sm focus:font-medium focus:shadow-lg focus:outline-2 focus:outline-ring"
+        >
+          {t("desktopWorkbench.skipToMain")}
+        </a>
+        <WorkbenchPane
+          sidebarCollapsed={sidebarCollapsed}
+          footer={footer}
+          titlebar={
+            <div
+              className={cn(
+                "flex min-w-0 flex-1 items-center justify-end gap-2.5"
               )}
-              <Button
-                ref={searchTrigger}
-                variant="ghost"
-                size="icon-sm"
-                data-slot="desktop-workbench-search"
-                aria-label={t("common.search")}
-                aria-expanded={search !== null}
-                aria-controls={
-                  search !== null ? "desktop-workbench-filter" : undefined
-                }
-                aria-keyshortcuts="Meta+K Control+K"
-                title={t("common.search")}
-                onClick={search === null ? openSearch : closeSearch}
-              >
-                <SearchIcon aria-hidden="true" />
-              </Button>
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                data-slot="desktop-workbench-toggle-sidebar"
-                aria-controls="desktop-workbench-sidebar"
-                aria-expanded={!sidebarCollapsed}
-                aria-label={t(
-                  sidebarCollapsed ? "nav.expandSidebar" : "nav.collapseSidebar"
-                )}
-                title={t(
-                  sidebarCollapsed ? "nav.expandSidebar" : "nav.collapseSidebar"
-                )}
-                onClick={() => {
-                  setSidebarCollapsed(!sidebarCollapsed)
-                  setSearch(null)
-                }}
-              >
-                {sidebarCollapsed ? (
-                  <PanelLeftOpenIcon aria-hidden="true" />
-                ) : (
-                  <PanelLeftCloseIcon aria-hidden="true" />
-                )}
-              </Button>
-            </div>
-          </div>
-        }
-        navigation={
-          <div className="flex shrink-0 flex-col gap-2 px-3 pt-2 pb-3">
-            {!readOnly && (
-              <>
-                {!cloud && (
-                  <NavLink
-                    to={desktopLocalPath}
-                    end
-                    className={cn(
-                      buttonVariants({ variant: "outline" }),
-                      "h-10 w-full justify-start gap-2.5 rounded-xl border-(--app-workbench-composer-border) bg-(--app-composer) px-3 font-medium shadow-[var(--app-workbench-primary-shadow)] hover:bg-(--app-workbench-hover)"
-                    )}
-                  >
-                    <PlusIcon data-icon="inline-start" aria-hidden="true" />
-                    {t("desktopWorkbench.newLocalTask")}
-                  </NavLink>
-                )}
-                <nav
-                  aria-label={t("nav.navigationLabel", { productName })}
-                  className="mt-1 grid gap-1"
+            >
+              <div className="flex items-center gap-0.5">
+                <Button
+                  ref={searchTrigger}
+                  variant="ghost"
+                  size="icon-sm"
+                  data-slot="desktop-workbench-search"
+                  aria-label={t("common.search")}
+                  aria-expanded={search !== null}
+                  aria-controls={
+                    search !== null ? "desktop-workbench-filter" : undefined
+                  }
+                  aria-keyshortcuts="Meta+K Control+K"
+                  title={t("common.search")}
+                  onClick={search === null ? openSearch : closeSearch}
                 >
-                  <p className="px-2.5 pt-1 pb-1 text-[11px] font-medium text-muted-foreground">
-                    {t("desktopWorkbench.workspaces")}
-                  </p>
-                  <NavLink
-                    data-slot="desktop-workbench-local-link"
-                    to={desktopLocalPath}
-                    aria-current="location"
-                    className={paneLink}
-                  >
-                    <span className="grid size-6 shrink-0 place-items-center rounded-lg bg-(--app-workbench-icon-surface) text-link-foreground">
-                      <MonitorIcon className="size-4" aria-hidden="true" />
-                    </span>
-                    <span className="min-w-0 flex-1 truncate">
-                      {t("desktopWorkbench.local")}
-                    </span>
-                  </NavLink>
-                  <NavLink
-                    data-slot="desktop-workbench-cloud-link"
-                    to={desktopCloudPath}
-                    aria-current="location"
-                    className={paneLink}
-                  >
-                    <span className="grid size-6 shrink-0 place-items-center rounded-lg bg-(--app-workbench-icon-surface) text-link-foreground">
-                      <CloudIcon className="size-4" aria-hidden="true" />
-                    </span>
-                    <span className="min-w-0 flex-1 truncate">
-                      {t("desktopWorkbench.cloud")}
-                    </span>
-                  </NavLink>
-                </nav>
-              </>
-            )}
-            {search !== null && (
-              <div
-                id="desktop-workbench-filter"
-                role="search"
-                aria-label={t(
-                  cloud
-                    ? "desktopWorkbench.cloudHistory"
-                    : "desktopWorkbench.localHistory"
-                )}
-                className="flex min-w-0 items-center gap-1 rounded-xl border border-(--app-workbench-composer-border) bg-(--app-composer) p-1 shadow-[var(--app-workbench-primary-shadow)]"
-                onKeyDown={(event) => {
-                  if (
-                    event.key === "Escape" &&
-                    !event.nativeEvent.isComposing
-                  ) {
-                    event.preventDefault()
-                    closeSearch()
-                  }
-                }}
-              >
-                <Input
-                  ref={bindSearchInput}
-                  type="search"
-                  aria-label={searchLabel}
-                  placeholder={t("common.search")}
-                  maxLength={cloud ? 240 : undefined}
-                  autoCapitalize="none"
-                  autoCorrect="off"
-                  spellCheck={false}
-                  value={searchValue}
-                  onChange={(event) =>
-                    setSearch({ scope: searchScope, value: event.target.value })
-                  }
-                  className="h-8 min-w-0 border-0 bg-transparent text-sm shadow-none"
-                />
+                  <SearchIcon aria-hidden="true" />
+                </Button>
                 <Button
                   variant="ghost"
                   size="icon-sm"
-                  aria-label={t("common.close")}
-                  onClick={closeSearch}
+                  data-slot="desktop-workbench-toggle-sidebar"
+                  aria-controls="desktop-workbench-sidebar"
+                  aria-expanded={!sidebarCollapsed}
+                  aria-label={t(
+                    sidebarCollapsed
+                      ? "nav.expandSidebar"
+                      : "nav.collapseSidebar"
+                  )}
+                  title={t(
+                    sidebarCollapsed
+                      ? "nav.expandSidebar"
+                      : "nav.collapseSidebar"
+                  )}
+                  onClick={() => {
+                    setSidebarCollapsed(!sidebarCollapsed)
+                    setSearch(null)
+                  }}
                 >
-                  <XIcon aria-hidden="true" />
+                  {sidebarCollapsed ? (
+                    <PanelLeftOpenIcon aria-hidden="true" />
+                  ) : (
+                    <PanelLeftCloseIcon aria-hidden="true" />
+                  )}
                 </Button>
               </div>
-            )}
-          </div>
-        }
-        sidebar={
-          cloud ? (
-            <CloudHistory
-              ownerId={ownerId}
-              login={login}
-              archived={archived}
-              search={searchText}
+            </div>
+          }
+          navigation={
+            <div className="flex shrink-0 flex-col gap-2 px-3 pt-2 pb-3">
+              {!readOnly && (
+                <Link
+                  to={desktopLocalPath}
+                  aria-current={selection ? undefined : "page"}
+                  aria-keyshortcuts="Meta+N Control+N"
+                  className={cn(
+                    buttonVariants({ variant: "outline" }),
+                    "h-10 w-full justify-start gap-2.5 rounded-xl border-(--app-workbench-composer-border) bg-(--app-composer) px-3 font-medium shadow-[var(--app-workbench-primary-shadow)] hover:bg-(--app-workbench-hover)"
+                  )}
+                >
+                  <PlusIcon data-icon="inline-start" aria-hidden="true" />
+                  {t("desktopWorkbench.newLocalTask")}
+                </Link>
+              )}
+              {search !== null && (
+                <div
+                  id="desktop-workbench-filter"
+                  role="search"
+                  aria-label={t("desktopWorkbench.localHistory")}
+                  className="flex min-w-0 items-center gap-1 rounded-xl border border-(--app-workbench-composer-border) bg-(--app-composer) p-1 shadow-[var(--app-workbench-primary-shadow)]"
+                  onKeyDown={(event) => {
+                    if (
+                      event.key === "Escape" &&
+                      !event.nativeEvent.isComposing
+                    ) {
+                      event.preventDefault()
+                      closeSearch()
+                    }
+                  }}
+                >
+                  <Input
+                    ref={bindSearchInput}
+                    type="search"
+                    aria-label={searchLabel}
+                    placeholder={t("common.search")}
+                    maxLength={512}
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    spellCheck={false}
+                    value={searchValue}
+                    onChange={(event) =>
+                      setSearch({
+                        scope: searchScope,
+                        value: event.target.value,
+                      })
+                    }
+                    className="h-8 min-w-0 border-0 bg-transparent text-sm shadow-none"
+                  />
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    aria-label={t("common.close")}
+                    onClick={closeSearch}
+                  >
+                    <XIcon aria-hidden="true" />
+                  </Button>
+                </div>
+              )}
+            </div>
+          }
+          sidebar={
+            <LocalHistory
+              codex={codex}
+              filter={searchText}
+              selectedThreadId={selection}
             />
-          ) : (
-            <LocalHistory codex={codex} filter={searchText.toLowerCase()} />
-          )
-        }
-      >
-        {offlineRetry && (
-          <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-border bg-muted px-4 py-2">
-            <p role="status" className="text-xs text-muted-foreground">
-              {t("desktopWorkbench.offlineHistory")}
-            </p>
-            <Button size="sm" variant="outline" onClick={offlineRetry}>
-              {t("common.retry")}
-            </Button>
-          </div>
-        )}
-        {cloud ? (
-          <CloudWorkbench
-            conversationId={selection}
-            ownerId={ownerId}
-            login={login}
-          />
-        ) : (
+          }
+        >
+          {offlineRetry && (
+            <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-border bg-muted px-4 py-2">
+              <p role="status" className="text-xs text-muted-foreground">
+                {t("desktopWorkbench.offlineHistory")}
+              </p>
+              <Button size="sm" variant="outline" onClick={offlineRetry}>
+                {t("common.retry")}
+              </Button>
+            </div>
+          )}
           <LocalWorkbench
             threadId={selection}
             codex={codex}
             login={login}
             readOnly={readOnly}
+            draft={drafts[draftKey] ?? ""}
+            onDraftChange={updateDraft}
+            submission={selection ? submissions[selection] : undefined}
+            onSubmissionUncertain={retainUncertainSubmission}
+            onSubmissionResolved={clearSubmission}
           />
-        )}
-      </WorkbenchPane>
-      {signOutDialog}
-    </div>
+        </WorkbenchPane>
+        {signOutDialog}
+      </div>
+    </Profiler>
   )
 }

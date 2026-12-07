@@ -26,6 +26,7 @@ import { revokeDesktopDevice } from "@/features/desktop-devices/desktop-device-a
 
 type SignOutConfirmation = {
   loginSessionBoundary: LoginSessionBoundary
+  afterSignOut?: () => Promise<void>
   deviceId?: string
   revoke?: boolean
   unconfirmedDeviceId?: string
@@ -62,9 +63,12 @@ export function useSignOutConfirmation() {
     return subscribeToLoginSession(() => setSignOutConfirmation(null))
   }, [macDesktopHost])
 
-  const openSignOutConfirmation = () => {
+  const openSignOutConfirmation = (afterSignOut?: () => Promise<void>) => {
     if (signOutPendingRef.current) return
-    const confirmation = { loginSessionBoundary: getLoginSessionBoundary() }
+    const confirmation = {
+      loginSessionBoundary: getLoginSessionBoundary(),
+      afterSignOut,
+    }
     setSignOutConfirmation(confirmation)
     if (!macSignOutSupported || supportsDesktopWorkbench() || !user) return
     void readPairedMacId().then(
@@ -93,8 +97,13 @@ export function useSignOutConfirmation() {
     ) {
       return
     }
-    const { loginSessionBoundary, deviceId, revoke, unconfirmedDeviceId } =
-      signOutConfirmation
+    const {
+      loginSessionBoundary,
+      deviceId,
+      revoke,
+      unconfirmedDeviceId,
+      afterSignOut,
+    } = signOutConfirmation
     signOutPendingRef.current = true
     setSignOutPending(true)
     try {
@@ -149,6 +158,10 @@ export function useSignOutConfirmation() {
         if (isLoginSessionCurrent(endingLoginSession)) {
           notify.error(getErrorMessage(error, t))
         }
+      }
+      if (afterSignOut && isLoginSessionCurrent(endingLoginSession)) {
+        await afterSignOut()
+        return
       }
       if (!macDesktopHost || isLoginSessionCurrent(endingLoginSession)) {
         if (

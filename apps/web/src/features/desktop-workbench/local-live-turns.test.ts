@@ -72,4 +72,97 @@ describe("local turn events", () => {
     } satisfies LocalCodexTurn
     expect(visibleLocalTurns([final], live, threadId)).toEqual([final])
   })
+
+  it("keeps bounded command output, file patches, turn diff, and token usage on the native turn", () => {
+    const output = "x".repeat(70 * 1024)
+    const events: LocalCodexEvent[] = [
+      {
+        ...identity,
+        kind: "commandOutputDelta",
+        itemId: "command",
+        delta: output,
+      },
+      {
+        ...identity,
+        kind: "fileChangeUpdated",
+        itemId: "files",
+        changes: [
+          {
+            path: "before.txt",
+            movePath: "after.txt",
+            kind: "update",
+            diff: "@@ -1 +1 @@\n-old\n+new\n",
+          },
+        ],
+      },
+      {
+        ...identity,
+        kind: "turnDiffUpdated",
+        diff: "diff --git a/before.txt b/after.txt",
+      },
+      {
+        ...identity,
+        kind: "tokenUsageUpdated",
+        tokenUsage: { usedTokens: 800, contextWindow: 1_000 },
+      },
+    ]
+    const [live] = events.reduce<ReturnType<typeof applyLocalTurnEvent>>(
+      (current, event) => applyLocalTurnEvent(current, event),
+      []
+    )
+    expect(live?.turn.diff).toContain("diff --git")
+    expect(live?.turn.items).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          id: "command",
+          kind: "command",
+          output: output.slice(-64 * 1024),
+        }),
+        expect.objectContaining({
+          id: "files",
+          paths: ["after.txt"],
+          changes: [expect.objectContaining({ kind: "update" })],
+        }),
+      ])
+    )
+    expect(live?.tokenUsage).toEqual({
+      usedTokens: 800,
+      contextWindow: 1_000,
+    })
+  })
+
+  it("keeps duplicate, reordered, and late lifecycle events terminal and bounded", () => {
+    let live: ReturnType<typeof applyLocalTurnEvent> = []
+    for (let index = 0; index < 1000; index++) {
+      const id = `turn-${index}`
+      const current = {
+        id,
+        status: "inProgress",
+        items: [],
+      } satisfies LocalCodexTurn
+      const final = { ...current, status: "completed" } satisfies LocalCodexTurn
+      const identity = { threadId, turnId: id }
+      for (const event of [
+        { ...identity, kind: "turnStarted", turn: current },
+        { ...identity, kind: "turnStarted", turn: current },
+        { ...identity, kind: "turnCompleted", turn: final },
+        { ...identity, kind: "turnCompleted", turn: final },
+        {
+          ...identity,
+          kind: "assistantDelta",
+          itemId: "late",
+          delta: "must be ignored",
+        },
+        { ...identity, kind: "turnStarted", turn: current },
+      ] satisfies LocalCodexEvent[])
+        live = applyLocalTurnEvent(live, event)
+    }
+    expect(live).toHaveLength(32)
+    expect(live.every((entry) => entry.turn.status === "completed")).toBe(true)
+    expect(
+      live.some((entry) =>
+        entry.turn.items.some((item) => item.text?.includes("must be ignored"))
+      )
+    ).toBe(false)
+  })
 })

@@ -104,6 +104,11 @@ export interface DesktopLocalCodexEvent {
   event: LocalCodexEvent;
 }
 
+export interface DesktopLocalCodexStatus {
+  ownerId: string;
+  status: LocalCodexStatus;
+}
+
 /**
  * DesktopNotificationClick names the account and conversation of a clicked
  * notification. The page checks the account before opening the conversation.
@@ -115,6 +120,16 @@ export interface DesktopNotificationClick {
   userId: string;
   conversationId: string;
   requestId?: string;
+}
+
+export interface DesktopPerformanceSample {
+  rendererEpoch: string;
+  sequence: number;
+  interactive: boolean;
+  rendererCommitCount: number;
+  transcriptItemHighWater: number;
+  animationFrameFallbackCount: number;
+  webViewMemoryHighWaterBytes: number | null;
 }
 
 /**
@@ -185,10 +200,12 @@ export interface DeviceConnectionStatus {
 export interface HostInfo {
   bridgeVersion: number;
   serverUrl: string;
+  instanceName?: string;
   platform: string;
   version: string;
   macSignOut?: boolean;
   desktopWorkbench?: boolean;
+  canChangeServer?: boolean;
 }
 
 export interface LocalCodexApproval {
@@ -199,15 +216,28 @@ export interface LocalCodexApproval {
   itemId: string;
   command?: string;
   cwd?: string;
+  reason?: string;
   paths?: string[];
+  changes?: LocalCodexFileChange[];
+  commandActions?: LocalCodexCommandAction[];
+  truncated?: boolean;
   target?: string;
   ref?: string;
   text?: string;
+  risk?: string;
 }
 
 export interface LocalCodexArtifact {
   name: string;
-  text: string;
+  state: string;
+  text?: string;
+}
+
+export interface LocalCodexCommandAction {
+  type: string;
+  name?: string;
+  path?: string;
+  query?: string;
 }
 
 export interface LocalCodexComputerStatus {
@@ -217,6 +247,8 @@ export interface LocalCodexComputerStatus {
   expiresAt?: string;
   error?: string;
 }
+
+export type LocalCodexErrorCode = "contextWindow" | "usageLimit" | "rateLimit" | "serverOverloaded" | "modelNotFound" | "unauthorized" | "sandbox" | "transport" | "activeTurnNotSteerable";
 
 export interface LocalCodexEvent {
   kind: string;
@@ -228,22 +260,89 @@ export interface LocalCodexEvent {
   delta?: string;
   approval?: LocalCodexApproval;
   approvalId?: string;
+  question?: LocalCodexQuestionRequest;
+  questionId?: string;
   computer?: LocalCodexComputerStatus;
+  plan?: LocalCodexPlan;
+  diff?: string;
+  changes?: LocalCodexFileChange[];
+  tokenUsage?: LocalCodexTokenUsage;
+  truncated?: boolean;
+}
+
+export interface LocalCodexFileChange {
+  path: string;
+  kind: string;
+  diff?: string;
+  movePath?: string;
+}
+
+export interface LocalCodexImage {
+  id: string;
+  name: string;
+  mimeType: string;
+  size: number;
+  width: number;
+  height: number;
 }
 
 export interface LocalCodexItem {
   id: string;
   kind: string;
+  clientUserMessageId?: string;
   text?: string;
   output?: string;
   status?: string;
   cwd?: string;
   paths?: string[];
+  changes?: LocalCodexFileChange[];
+  commandActions?: LocalCodexCommandAction[];
+  imageCount?: number;
+  truncated?: boolean;
 }
 
 export interface LocalCodexOfflineAccount {
   ownerId: string;
   expiresAt: string;
+}
+
+export interface LocalCodexPlan {
+  explanation: string | null;
+  steps: LocalCodexPlanStep[];
+}
+
+export interface LocalCodexPlanStep {
+  step: string;
+  status: string;
+}
+
+export interface LocalCodexQuestion {
+  id: string;
+  header: string;
+  question: string;
+  options?: LocalCodexQuestionOption[];
+  isOther: boolean;
+  isSecret: boolean;
+}
+
+export interface LocalCodexQuestionAnswer {
+  questionId: string;
+  value: string;
+  custom?: boolean;
+}
+
+export interface LocalCodexQuestionOption {
+  label: string;
+  description?: string;
+}
+
+export interface LocalCodexQuestionRequest {
+  id: string;
+  threadId: string;
+  turnId: string;
+  itemId: string;
+  isBlocking: boolean;
+  questions: LocalCodexQuestion[];
 }
 
 export type LocalCodexState = "missing" | "outdated" | "unavailable" | "ready";
@@ -260,9 +359,19 @@ export interface LocalCodexStatus {
   runtimeId?: string;
 }
 
-export interface LocalCodexTask {
-  thread: LocalCodexThread;
-  turn: LocalCodexTurn;
+export interface LocalCodexSubmission {
+  state: string;
+  threadId: string;
+  clientUserMessageId: string;
+  thread?: LocalCodexThread;
+  turn?: LocalCodexTurn;
+}
+
+export interface LocalCodexSubmissionResolution {
+  state: string;
+  threadId: string;
+  turnId?: string;
+  clientUserMessageId: string;
 }
 
 export interface LocalCodexThread {
@@ -272,6 +381,9 @@ export interface LocalCodexThread {
   updatedAt: number;
   status: string;
   model?: string;
+  gitRepository?: boolean;
+  gitBranch?: string;
+  gitDirty?: boolean;
 }
 
 export interface LocalCodexThreadPage {
@@ -279,9 +391,17 @@ export interface LocalCodexThreadPage {
   nextCursor?: string;
 }
 
+export interface LocalCodexTokenUsage {
+  usedTokens: number;
+  contextWindow: number;
+}
+
 export interface LocalCodexTurn {
   id: string;
   status: string;
+  errorCode?: LocalCodexErrorCode;
+  diff?: string;
+  truncated?: boolean;
   items: LocalCodexItem[];
 }
 
@@ -408,6 +528,7 @@ export const Desktop = {
    */
   cancelArtifactDownload: bind<[string], void>("Desktop.CancelArtifactDownload", (handle: string) => [handle]),
   cancelSignIn: bind<[], void>("Desktop.CancelSignIn", () => []),
+  changeServer: bind<[], void>("Desktop.ChangeServer", () => []),
   /**
    * CheckComputerPermission reports the current permission without prompting or
    * opening anything. It is the only permission read the shared UI needs for
@@ -431,7 +552,8 @@ export const Desktop = {
    * opens a picker or names another target.
    */
   computerControl: bind<[string, string, string], ComputerControlStatus>("Desktop.ComputerControl", (conversationID: string, turnID: string, action: string) => [conversationID, turnID, action]),
-  continueLocalCodexTask: bind<[string, string, string, string], LocalCodexTurn>("Desktop.ContinueLocalCodexTask", (threadID: string, model: string, effort: string, prompt: string) => [threadID, model, effort, prompt]),
+  continueLocalCodexTask: bind<[string, string, string, string, string, string[]], LocalCodexSubmission>("Desktop.ContinueLocalCodexTask", (threadID: string, model: string, effort: string, prompt: string, clientUserMessageID: string, imageIDs: string[]) => [threadID, model, effort, prompt, clientUserMessageID, imageIDs]),
+  deleteLocalCodexThread: bind<[string], void>("Desktop.DeleteLocalCodexThread", (threadID: string) => [threadID]),
   deviceStatus: bind<[], DeviceConnectionStatus>("Desktop.DeviceStatus", () => []),
   /**
    * EnsureDevice is the post-login enrollment path. It registers this
@@ -453,6 +575,7 @@ export const Desktop = {
    * wait. The WebView may not choose the app, a path or a URL.
    */
   guideComputerPermission: bind<[ComputerPermissionKind], ComputerPermissionResult>("Desktop.GuideComputerPermission", (kind: ComputerPermissionKind) => [kind]),
+  importLocalCodexImage: bind<[string, string, string], LocalCodexImage>("Desktop.ImportLocalCodexImage", (name: string, mimeType: string, data: string) => [name, mimeType, data]),
   info: bind<[], HostInfo>("Desktop.Info", () => []),
   installUpdate: bind<[number], DesktopUpdateResult>("Desktop.InstallUpdate", (revision: number) => [revision]),
   interruptLocalCodexTurn: bind<[string, string], void>("Desktop.InterruptLocalCodexTurn", (threadID: string, turnID: string) => [threadID, turnID]),
@@ -462,7 +585,8 @@ export const Desktop = {
    */
   listFileRoot: bind<[string, string], LocalFileListing>("Desktop.ListFileRoot", (conversationID: string, relativePath: string) => [conversationID, relativePath]),
   listLocalCodexApprovals: bind<[string], LocalCodexApproval[]>("Desktop.ListLocalCodexApprovals", (threadID: string) => [threadID]),
-  listLocalCodexThreads: bind<[string], LocalCodexThreadPage>("Desktop.ListLocalCodexThreads", (cursor: string) => [cursor]),
+  listLocalCodexQuestions: bind<[string], LocalCodexQuestionRequest[]>("Desktop.ListLocalCodexQuestions", (threadID: string) => [threadID]),
+  listLocalCodexThreads: bind<[string, string], LocalCodexThreadPage>("Desktop.ListLocalCodexThreads", (cursor: string, searchTerm: string) => [cursor, searchTerm]),
   localCodexComputerStatus: bind<[string], LocalCodexComputerStatus>("Desktop.LocalCodexComputerStatus", (threadID: string) => [threadID]),
   localCodexStatus: bind<[], LocalCodexStatus>("Desktop.LocalCodexStatus", () => []),
   /**
@@ -490,7 +614,12 @@ export const Desktop = {
   readLocalCodexArtifact: bind<[string, string], LocalCodexArtifact>("Desktop.ReadLocalCodexArtifact", (threadID: string, path: string) => [threadID, path]),
   readLocalCodexHistory: bind<[string, string], LocalCodexTurnPage>("Desktop.ReadLocalCodexHistory", (threadID: string, cursor: string) => [threadID, cursor]),
   readLocalCodexThread: bind<[string], LocalCodexThread>("Desktop.ReadLocalCodexThread", (threadID: string) => [threadID]),
+  reconcileLocalCodexSubmission: bind<[string, string], LocalCodexSubmissionResolution>("Desktop.ReconcileLocalCodexSubmission", (threadID: string, clientUserMessageID: string) => [threadID, clientUserMessageID]),
+  removeLocalCodexImage: bind<[string], void>("Desktop.RemoveLocalCodexImage", (id: string) => [id]),
+  renameLocalCodexThread: bind<[string, string], void>("Desktop.RenameLocalCodexThread", (threadID: string, name: string) => [threadID, name]),
+  reportDesktopPerformance: bind<[DesktopPerformanceSample], void>("Desktop.ReportDesktopPerformance", (sample: DesktopPerformanceSample) => [sample]),
   respondLocalCodexApproval: bind<[string, string, boolean], void>("Desktop.RespondLocalCodexApproval", (threadID: string, approvalID: string, accept: boolean) => [threadID, approvalID, accept]),
+  respondLocalCodexQuestions: bind<[string, string, string, LocalCodexQuestionAnswer[]], void>("Desktop.RespondLocalCodexQuestions", (threadID: string, turnID: string, requestID: string, answers: LocalCodexQuestionAnswer[]) => [threadID, turnID, requestID, answers]),
   restartAfterUpdate: bind<[], void>("Desktop.RestartAfterUpdate", () => []),
   /**
    * RestoreLocalCodexAccount grants local history access after a bounded native
@@ -507,13 +636,8 @@ export const Desktop = {
    */
   revealArtifactDownload: bind<[string], void>("Desktop.RevealArtifactDownload", (handle: string) => [handle]),
   revealLocalCodexArtifact: bind<[string, string], void>("Desktop.RevealLocalCodexArtifact", (threadID: string, path: string) => [threadID, path]),
+  reviewLocalCodexChanges: bind<[string, string], LocalCodexTurn>("Desktop.ReviewLocalCodexChanges", (threadID: string, model: string) => [threadID, model]),
   runtimeStatus: bind<[], RuntimeStatus>("Desktop.RuntimeStatus", () => []),
-  /**
-   * SaveCloudWorkbenchArtifact saves an authorized cloud file using the system
-   * Save dialog. Cancellation returns nil. A receipt exposes the chosen basename
-   * and, when available, a single-use Finder handle.
-   */
-  saveCloudWorkbenchArtifact: bind<[string, string, string], ArtifactDownloadSaved | null>("Desktop.SaveCloudWorkbenchArtifact", (conversationID: string, fileID: string, suggestedName: string) => [conversationID, fileID, suggestedName]),
   /**
    * SetFileRootMode changes the access mode of the conversation's current
    * folder, including the default Home grant, without reopening the picker.
@@ -558,7 +682,8 @@ export const Desktop = {
    */
   showUpdateNotification: bind<[number], void>("Desktop.ShowUpdateNotification", (revision: number) => [revision]),
   signIn: bind<[], void>("Desktop.SignIn", () => []),
-  startLocalCodexTask: bind<[string, string, string, string], LocalCodexTask>("Desktop.StartLocalCodexTask", (workspaceID: string, model: string, effort: string, prompt: string) => [workspaceID, model, effort, prompt]),
+  startLocalCodexTask: bind<[string, string, string, string, string, string[]], LocalCodexSubmission>("Desktop.StartLocalCodexTask", (workspaceID: string, model: string, effort: string, prompt: string, clientUserMessageID: string, imageIDs: string[]) => [workspaceID, model, effort, prompt, clientUserMessageID, imageIDs]),
+  steerLocalCodexTurn: bind<[string, string, string, string, string[]], LocalCodexSubmission>("Desktop.SteerLocalCodexTurn", (threadID: string, turnID: string, prompt: string, clientUserMessageID: string, imageIDs: string[]) => [threadID, turnID, prompt, clientUserMessageID, imageIDs]),
   stopLocalCodexComputerUse: bind<[string, string], LocalCodexComputerStatus>("Desktop.StopLocalCodexComputerUse", (threadID: string, turnID: string) => [threadID, turnID]),
   /**
    * WorkspaceNotice derives the account from the authenticated native refresh
@@ -578,6 +703,7 @@ export const events = {
   desktopCloudApproval: event<CloudApprovalRequest>("desktop:cloud-approval"),
   desktopCloudApprovalSettled: event<string>("desktop:cloud-approval-settled"),
   desktopLocalCodex: event<DesktopLocalCodexEvent>("desktop:local-codex"),
+  desktopLocalCodexStatus: event<DesktopLocalCodexStatus>("desktop:local-codex-status"),
   desktopNotificationClick: event<DesktopNotificationClick>("desktop:notification-click"),
   desktopNavigate: event<string>("desktop:navigate"),
   desktopUpdateChanged: event<DesktopUpdateResult>("desktop:update-changed"),

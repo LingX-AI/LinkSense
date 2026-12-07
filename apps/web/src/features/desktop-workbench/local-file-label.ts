@@ -1,5 +1,7 @@
 export function localFileLabel(path: string, cwd?: string) {
-  const prefix = cwd?.endsWith("/") ? cwd : `${cwd}/`
-  if (cwd && path.startsWith(prefix)) return path.slice(prefix.length)
-  return path.startsWith("/") ? path.split("/").at(-1) || path : path
+  const normalized = path.replaceAll("\\", "/")
+  const root = cwd?.replaceAll("\\", "/").replace(/\/+$/u, "")
+  if (root && normalized.startsWith(`${root}/`))
+    return normalized.slice(root.length + 1)
+  return normalized.split("/").at(-1) || path
 }

@@ -7,14 +7,17 @@ import {
   localCodex,
   type LocalCodexApproval,
   type LocalCodexEvent,
+  type LocalCodexQuestionRequest,
   type LocalCodexStatus,
   type LocalCodexThread,
   type LocalCodexTurn,
 } from "./local-codex-bridge"
-import { applyLocalTurnEvent, type LocalLiveTurn } from "./local-live-turns"
+import { applyLocalTurnEvents, type LocalLiveTurn } from "./local-live-turns"
+import { recordDesktopAnimationFrameFallback } from "./desktop-performance"
 import { forWorkbenchLogin } from "./workbench-session"
 
 export type LocalCodexWorkbench = ReturnType<typeof useLocalCodex>
+export const localCodexStreamFrameFallbackDelayMs = 50
 
 const localCodexKeys = (
   ownerId: string,
@@ -36,7 +39,6 @@ export const localTurnKey = (
 export function useLocalCodex(
   ownerId: string,
   login: LoginSessionBoundary,
-  localActive: boolean,
   readOnly: boolean
 ) {
   const cache = useQueryClient()
@@ -59,7 +61,6 @@ export function useLocalCodex(
   const status = useQuery({
     queryKey: statusKey,
     queryFn: () => check(),
-    enabled: localActive,
     networkMode: "always",
     retry: false,
     refetchOnWindowFocus: (query) =>
@@ -72,14 +73,14 @@ export function useLocalCodex(
   const activeKey = [...key, runtimeId] as const
   const record = (
     id: string,
-    event: LocalCodexEvent,
+    events: readonly LocalCodexEvent[],
     acceptedFirstTurn = false
   ) => {
     setLive((previous) => ({
       runtimeId: id,
-      turns: applyLocalTurnEvent(
+      turns: applyLocalTurnEvents(
         previous?.runtimeId === id ? previous.turns : [],
-        event,
+        events,
         acceptedFirstTurn
       ),
     }))
@@ -90,7 +91,59 @@ export function useLocalCodex(
       ...localCodexKeys(ownerId, login, readOnly),
       "status",
     ] as const
-    return localCodex.subscribe((notification) => {
+    let active = true
+    let streamFrame: number | null = null
+    let streamFallbackTimer: number | null = null
+    let pendingRuntimeId: string | undefined
+    let pendingStreamEvents: LocalCodexEvent[] = []
+    const cancelStreamFlush = () => {
+      if (streamFrame !== null) {
+        window.cancelAnimationFrame(streamFrame)
+        streamFrame = null
+      }
+      if (streamFallbackTimer !== null) {
+        window.clearTimeout(streamFallbackTimer)
+        streamFallbackTimer = null
+      }
+    }
+    const runtimeIsCurrent = (id: string) => {
+      const current = cache.getQueryData<LocalCodexStatus>(statusKey)
+      return (
+        active &&
+        isLoginSessionCurrent(login) &&
+        current?.state === "ready" &&
+        current.runtimeId === id
+      )
+    }
+    const takePendingStreamEvents = (id: string) => {
+      const events =
+        pendingRuntimeId === id && runtimeIsCurrent(id)
+          ? pendingStreamEvents
+          : []
+      pendingStreamEvents = []
+      pendingRuntimeId = undefined
+      cancelStreamFlush()
+      return events
+    }
+    const flushStreamEvents = () => {
+      const id = pendingRuntimeId
+      if (!id) {
+        cancelStreamFlush()
+        return
+      }
+      const events = takePendingStreamEvents(id)
+      if (events.length > 0) record(id, events)
+    }
+    const scheduleStreamFlush = () => {
+      if (streamFrame === null)
+        streamFrame = window.requestAnimationFrame(flushStreamEvents)
+      if (streamFallbackTimer === null)
+        streamFallbackTimer = window.setTimeout(() => {
+          recordDesktopAnimationFrameFallback()
+          flushStreamEvents()
+        }, localCodexStreamFrameFallbackDelayMs)
+    }
+    const unsubscribe = localCodex.subscribe((notification) => {
       if (notification.ownerId !== ownerId || !isLoginSessionCurrent(login))
         return
       const status = cache.getQueryData<LocalCodexStatus>(statusKey)
@@ -105,6 +158,7 @@ export function useLocalCodex(
         notification.runtimeId,
       ] as const
       if (event.kind === "runtimeClosed") {
+        flushStreamEvents()
         cache.setQueryData(statusKey, {
           state: "unavailable",
           minimumVersion: status.minimumVersion,
@@ -116,7 +170,28 @@ export function useLocalCodex(
         return
       }
       if (readOnly) return
+      if (
+        event.kind === "assistantDelta" ||
+        event.kind === "commandOutputDelta"
+      ) {
+        if (
+          pendingRuntimeId !== undefined &&
+          pendingRuntimeId !== notification.runtimeId
+        ) {
+          pendingStreamEvents = []
+          cancelStreamFlush()
+        }
+        pendingRuntimeId = notification.runtimeId
+        pendingStreamEvents.push(event)
+        scheduleStreamFlush()
+        return
+      }
+      const earlierStreamEvents = takePendingStreamEvents(
+        notification.runtimeId
+      )
       if (event.kind === "computerStatus") {
+        if (earlierStreamEvents.length > 0)
+          record(notification.runtimeId, earlierStreamEvents)
         if (
           event.computer.state !== "idle" &&
           (event.computer.turnId ?? event.turnId) !== event.turnId
@@ -174,14 +249,58 @@ export function useLocalCodex(
         })
       }
       if (
-        event.kind !== "approvalRequested" &&
-        event.kind !== "approvalResolved"
-      )
-        record(notification.runtimeId, event)
+        event.kind === "questionRequested" ||
+        event.kind === "questionResolved" ||
+        event.kind === "turnCompleted"
+      ) {
+        const questionKey = [
+          ...runtimeKey,
+          "thread",
+          event.threadId,
+          "questions",
+        ] as const
+        void cache.cancelQueries({ queryKey: questionKey }).then(async () => {
+          const active = cache.getQueryData<LocalCodexStatus>(statusKey)
+          if (
+            !isLoginSessionCurrent(login) ||
+            active?.state !== "ready" ||
+            active.runtimeId !== notification.runtimeId
+          )
+            return
+          cache.setQueryData<LocalCodexQuestionRequest[]>(
+            questionKey,
+            (current) => {
+              if (event.kind === "questionRequested") {
+                return [
+                  ...(current?.filter(
+                    (request) => request.id !== event.question.id
+                  ) ?? []),
+                  event.question,
+                ]
+              }
+              return current?.filter((request) =>
+                event.kind === "questionResolved"
+                  ? request.id !== event.questionId
+                  : request.turnId !== event.turnId
+              )
+            }
+          )
+          await cache.invalidateQueries({ queryKey: questionKey })
+        })
+      }
+      const requestProjectionEvent =
+        event.kind === "approvalRequested" ||
+        event.kind === "approvalResolved" ||
+        event.kind === "questionRequested" ||
+        event.kind === "questionResolved"
+      if (!requestProjectionEvent)
+        record(notification.runtimeId, [...earlierStreamEvents, event])
+      else if (earlierStreamEvents.length > 0)
+        record(notification.runtimeId, earlierStreamEvents)
       if (event.kind === "itemCompleted" && event.item.kind === "user") {
         const detailKey = [...runtimeKey, "thread", event.threadId]
-        const refresh = (queryKey: readonly unknown[]) => {
-          const filters = { queryKey, exact: true }
+        const refresh = (queryKey: readonly unknown[], exact = true) => {
+          const filters = { queryKey, exact }
           return cache.cancelQueries(filters).then(() => {
             const active = cache.getQueryData<LocalCodexStatus>(statusKey)
             if (
@@ -193,7 +312,7 @@ export function useLocalCodex(
           })
         }
         // turn/start can return before Codex records the first message and its thread preview.
-        void refresh([...runtimeKey, "list"])
+        void refresh([...runtimeKey, "list"], false)
         if (!cache.getQueryData<LocalCodexThread>(detailKey)?.title)
           void refresh(detailKey)
       }
@@ -207,6 +326,40 @@ export function useLocalCodex(
         void cache.invalidateQueries({ queryKey: [...runtimeKey, "list"] })
       }
     })
+    const unsubscribeStatus = localCodex.subscribeStatus((notification) => {
+      if (
+        notification.ownerId !== ownerId ||
+        !active ||
+        !isLoginSessionCurrent(login)
+      )
+        return
+      const previous = cache.getQueryData<LocalCodexStatus>(statusKey)
+      if (
+        previous?.state === "ready" &&
+        (notification.status.state !== "ready" ||
+          notification.status.runtimeId !== previous.runtimeId)
+      ) {
+        pendingStreamEvents = []
+        pendingRuntimeId = undefined
+        cancelStreamFlush()
+        cache.removeQueries({
+          queryKey: [
+            ...localCodexKeys(ownerId, login, readOnly),
+            previous.runtimeId,
+          ],
+        })
+        setLive(undefined)
+      }
+      cache.setQueryData(statusKey, notification.status)
+    })
+    return () => {
+      active = false
+      cancelStreamFlush()
+      pendingStreamEvents = []
+      pendingRuntimeId = undefined
+      unsubscribe()
+      unsubscribeStatus()
+    }
   }, [ownerId, login, cache, readOnly])
 
   const reviseStatus = async (choose: boolean) => {
@@ -278,12 +431,14 @@ export function useLocalCodex(
       if (!runtimeId || !isLoginSessionCurrent(login)) return
       record(
         runtimeId,
-        {
-          kind: "turnStarted",
-          threadId,
-          turnId: turn.id,
-          turn,
-        },
+        [
+          {
+            kind: "turnStarted",
+            threadId,
+            turnId: turn.id,
+            turn,
+          },
+        ],
         acceptedFirstTurn
       )
       void cache.invalidateQueries({

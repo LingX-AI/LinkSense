@@ -286,18 +286,13 @@ export function SettingsShell() {
         .includes(normalizedSearch)
     )
   const personalItems = useMemo(
-    () =>
-      filterItems(
-        workbench
-          ? [desktopSettingsItem, ...personalSettingsItems]
-          : personalSettingsItems
-      ),
+    () => filterItems(workbench ? [desktopSettingsItem] : personalSettingsItems),
     // Translation changes re-render the component through useTranslation.
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [normalizedSearch, t, workbench]
   )
   const adminItems = useMemo(
-    () => filterItems(administratorItems),
+    () => filterItems(workbench ? [] : administratorItems),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [normalizedSearch, t]
   )
@@ -353,7 +348,7 @@ export function SettingsShell() {
           navigationState={settingsNavigationState}
           onNavigate={() => setMobileOpen(false)}
         />
-        {isActiveAdmin && (
+        {isActiveAdmin && !workbench && (
           <SettingsNavigationGroup
             title={t("settings.administrationGroup")}
             items={adminItems}

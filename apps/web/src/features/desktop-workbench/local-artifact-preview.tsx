@@ -106,6 +106,7 @@ export function LocalArtifactPreview({
       variant="ghost"
       size="icon-sm"
       aria-label={label}
+      aria-keyshortcuts="Escape"
       className="motion-reduce:transition-none"
       onClick={docked ? closeDock : undefined}
     >
@@ -121,7 +122,7 @@ export function LocalArtifactPreview({
         className="motion-reduce:transition-none"
         onClick={onReveal}
       >
-        {t("taskArtifacts.showInFinder")}
+        {t("desktopWorkbench.showInFolder")}
       </Button>
       {docked ? closeControl : <DialogClose render={closeControl} />}
     </div>
@@ -141,6 +142,15 @@ export function LocalArtifactPreview({
           message={t("desktopWorkbench.localPreviewFailed")}
           onRetry={() => void preview.refetch()}
         />
+      ) : preview.data.state === "unsupported" ? (
+        <div className="grid min-h-full place-content-center justify-items-center gap-3 text-center">
+          <p className="max-w-80 text-sm leading-relaxed text-muted-foreground">
+            {t("desktopWorkbench.localPreviewUnsupported")}
+          </p>
+          <Button type="button" variant="outline" size="sm" onClick={onReveal}>
+            {t("desktopWorkbench.showInFolder")}
+          </Button>
+        </div>
       ) : isMarkdown ? (
         <Suspense fallback={<LoadingState />}>
           <WorkbenchMarkdown text={preview.data.text} />

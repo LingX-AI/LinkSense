@@ -1187,8 +1187,11 @@ describe("desktop host boundary", () => {
     emitDesktopNavigation("https://outside.example.test")
     emitDesktopNavigation({ path: "/settings/general" })
     emitDesktopNavigation("/settings/general")
-    expect(navigate).toHaveBeenCalledTimes(1)
-    expect(navigate).toHaveBeenCalledWith("/settings/general")
+    emitDesktopNavigation("/settings/desktop")
+    expect(navigate.mock.calls).toEqual([
+      ["/settings/general"],
+      ["/settings/desktop"],
+    ])
     stop?.()
   })
 
