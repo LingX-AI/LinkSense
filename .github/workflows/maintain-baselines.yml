@@ -64,6 +64,74 @@ jobs:
           retention-days: 3
           overwrite: true
 
+  build-runtime:
+    needs: prepare
+    runs-on: ${{ matrix.platform.runner }}
+    timeout-minutes: 40
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        platform:
+          - { architecture: amd64, runner: ubuntu-24.04 }
+          - { architecture: arm64, runner: ubuntu-24.04-arm }
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      # Solve all three targets together so the two consumers publish the same Office layer.
+      - name: Build Node and the two Office runtimes together
+        id: runtime
+        uses: docker/bake-action@59cb1203cd42bcefd40a1b6d73b589e48c86040e # v7
+        env:
+          ARCHITECTURE: ${{ matrix.platform.architecture }}
+          BASELINE_ID: ${{ needs.prepare.outputs.baseline_id }}
+          BASELINE_FINGERPRINT: ${{ needs.prepare.outputs.fingerprint }}
+          SOURCE_URL: ${{ github.server_url }}/${{ github.repository }}
+          SOURCE_REVISION: ${{ github.sha }}
+        with:
+          source: .
+          files: deploy/baselines/runtime-bake.hcl
+          push: true
+          provenance: mode=min
+          sbom: true
+      - name: Verify and record the runtime candidates
+        env:
+          ARCHITECTURE: ${{ matrix.platform.architecture }}
+          BUILD_METADATA: ${{ steps.runtime.outputs.metadata }}
+        run: |
+          set -euo pipefail
+          mkdir image-reference
+          for component in node api worker; do
+            digest=$(jq -er --arg name "runtime-$component" \
+              '.[$name]["containerimage.digest"] | select(test("^sha256:[0-9a-f]{64}$"))' \
+              <<< "$BUILD_METADATA")
+            image="ghcr.io/lingx-ai/linksense-runtime-$component@$digest"
+            docker pull "$image"
+            case "$component" in
+              node) docker run --rm --network none --entrypoint pnpm "$image" --version ;;
+              api) docker run --rm --network none --entrypoint /opt/linksense/unoserver/bin/python "$image" -c 'import uno, unoserver' ;;
+              worker)
+                docker run --rm --network none --entrypoint node "$image" /opt/linksense/tooling/verify-kernel-headers.mjs
+                docker run --rm --network none --entrypoint codex "$image" --version
+                ;;
+            esac
+            printf '%s\n' "$image" > "image-reference/runtime-$component-$ARCHITECTURE"
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: baseline-platform-runtime-${{ matrix.platform.architecture }}
+          path: image-reference/
+          if-no-files-found: error
+          retention-days: 3
+          overwrite: true
+
   build:
     needs: prepare
     runs-on: ${{ matrix.platform.runner }}
@@ -75,10 +143,7 @@ jobs:
       fail-fast: false
       matrix:
         component:
-          - { name: runtime-node, target: "node", file: deploy/baselines/Dockerfile.runtime, role: "", license: "CPAL-1.0" }
-          - { name: runtime-api, target: "api", file: deploy/baselines/Dockerfile.runtime, role: "", license: "CPAL-1.0" }
           - { name: runtime-web, target: "web", file: deploy/baselines/Dockerfile.runtime, role: "GATEWAY", license: "CPAL-1.0" }
-          - { name: runtime-worker, target: "worker", file: deploy/baselines/Dockerfile.runtime, role: "", license: "CPAL-1.0" }
           - { name: postgres, target: "", file: deploy/hardened/Dockerfile.postgres, role: "POSTGRES", license: "PostgreSQL" }
           - { name: redis, target: "", file: deploy/hardened/Dockerfile.redis, role: "REDIS", license: "LicenseRef-RSALv2 OR SSPL-1.0" }
           - { name: gateway, target: "", file: deploy/hardened/Dockerfile.gateway, role: "GATEWAY", license: "BSD-2-Clause" }
@@ -142,10 +207,7 @@ jobs:
           set -euo pipefail
           docker pull "$IMAGE"
           case "$COMPONENT" in
-            runtime-node) docker run --rm --network none --entrypoint pnpm "$IMAGE" --version ;;
-            runtime-api) docker run --rm --network none --entrypoint /opt/linksense/unoserver/bin/python "$IMAGE" -c 'import uno, unoserver' ;;
             runtime-web) docker run --rm --network none --entrypoint nginx "$IMAGE" -t ;;
-            runtime-worker) docker run --rm --network none --entrypoint node "$IMAGE" /opt/linksense/tooling/verify-kernel-headers.mjs; docker run --rm --network none --entrypoint codex "$IMAGE" --version ;;
             postgres) docker run --rm --entrypoint gosu "$IMAGE" --version; docker run --rm --entrypoint postgres "$IMAGE" --version ;;
             redis) docker run --rm --entrypoint redis-server "$IMAGE" --version ;;
             gateway) docker run --rm --entrypoint nginx "$IMAGE" -t ;;
@@ -170,7 +232,7 @@ jobs:
           overwrite: true
 
   assemble:
-    needs: [prepare, build]
+    needs: [prepare, build, build-runtime]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -215,6 +277,7 @@ jobs:
               "$(cat image-platform-references/$name-amd64)" "$(cat image-platform-references/$name-arm64)"
             sh scripts/resolve-release-image.sh "$reference" linux/amd64 linux/arm64 > "image-references/$name"
           done
+          node deploy/baselines/tools/verify-office-layer.mjs image-references
           node deploy/baselines/tools/baseline-images.mjs assemble image-references baseline-inputs/upstream-images.env baseline-candidate
           (cd baseline-candidate && find . -type f ! -name SHA256SUMS | sort | xargs sha256sum > SHA256SUMS)
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9

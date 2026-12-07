@@ -59,6 +59,13 @@ test("migration and worker inherit baselines with pinned real library replacemen
   assert.match(runner, /FROM \$\{BASELINE_WORKER_IMAGE\} AS worker/u);
   assert.match(baseline, /FROM toolchain AS tooling-security-dependencies/u);
   assert.match(baseline, /patch-tooling-libraries\.mjs[^\n]+pnpm/u);
-  assert.equal((baseline.match(/patch-tooling-libraries\.mjs[^\n]+ npm \\/gu) ?? []).length, 1);
+  assert.match(baseline, /FROM node-runtime AS worker-pnpm-legacy\nARG LINKSENSE_NODE_PACKAGE_REGISTRY_URL\nRUN [^\n]+ corepack prepare pnpm@10\.34\.9 \\/u);
+  assert.match(baseline, /verify-tooling-libraries\.mjs[^\n]+\/pnpm\/corepack\/v1\/pnpm\/10\.34\.9 pnpm/u);
+  assert.match(baseline, /COPY --from=worker-pnpm-legacy \/pnpm\/corepack\/v1\/pnpm\/10\.34\.9 \/opt\/linksense\/tooling\/pnpm-legacy/u);
+  assert.match(baseline, /pnpm list --global --json npm/u);
+  assert.doesNotMatch(baseline, /pnpm root --global/u);
+  assert.match(baseline, /patch-tooling-libraries\.mjs[^\n]+"\$npm_root" npm \\/u);
+  assert.match(baseline, /verify-tooling-libraries\.mjs[^\n]+"\$npm_root" npm \\/u);
+  assert.match(baseline, /test "\$\(npm --version\)" = "12\.2\.0"/u);
   assert.equal((baseline.match(/node \/opt\/linksense\/tooling\/verify-kernel-headers\.mjs > \/opt\/linksense\/tooling\/kernel-headers\.evidence\.json/gu) ?? []).length, 1);
 });

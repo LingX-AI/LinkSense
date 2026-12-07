@@ -1,35 +1,78 @@
 import assert from "node:assert/strict"
 import { execFile } from "node:child_process"
-import { mkdtemp, readFile, readdir, rm } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, readdir, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { promisify } from "node:util"
 
-import { createVoiceAudioNormalizer, MAX_NORMALIZED_VOICE_AUDIO_BYTES } from "../../src/adapters/voice-audio-normalizer.js"
-
 const execute = promisify(execFile)
-const root = await mkdtemp(join(tmpdir(), "linksense-voice-native-"))
-const normalize = createVoiceAudioNormalizer({ temporaryRoot: root })
 const fixtures = [
   { mime: "audio/webm", extension: "webm", codec: "libopus" },
+  { mime: "audio/webm", extension: "webm", codec: "libopus", video: true },
   { mime: "audio/mp4", extension: "mp4", codec: "aac" },
   { mime: "audio/x-m4a", extension: "m4a", codec: "aac" },
+  { mime: "audio/x-m4a", extension: "m4a", codec: "alac" },
   { mime: "audio/ogg", extension: "ogg", codec: "libopus" },
+  { mime: "audio/ogg", extension: "ogg", codec: "vorbis" },
   { mime: "audio/wav", extension: "wav", codec: "pcm_s16le" },
+  { mime: "audio/wav", extension: "wav", codec: "adpcm_ima_wav" },
   { mime: "audio/mpeg", extension: "mp3", codec: "libmp3lame" },
   { mime: "audio/aac", extension: "aac", codec: "aac" },
 ]
+const durations = ["300", "300.001"]
+const fixtureFile = ({ codec, extension, video }: typeof fixtures[number]) => `${codec}${video ? "-video" : ""}.${extension}`
 
-try {
-  await execute("ffmpeg", ["-version"])
+const [mode, fixtureDirectory] = process.argv.slice(2)
+if (mode !== undefined && (!fixtureDirectory || (mode !== "--generate" && mode !== "--verify-image"))) {
+  throw new Error("Usage: voice-audio-ffmpeg.ts [--generate|--verify-image <fixture-directory>]")
+}
+if (mode === "--generate" && fixtureDirectory) {
+  await generateFixtures(fixtureDirectory)
+} else {
+  const root = await mkdtemp(join(tmpdir(), "linksense-voice-native-"))
+  try {
+    if (mode === undefined) await generateFixtures(root)
+    const conversionDirectory = join(root, "conversions")
+    await mkdir(conversionDirectory)
+    await verifyFixtures(fixtureDirectory ?? root, conversionDirectory)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+}
+
+async function generateFixtures(directory: string) {
   for (const fixture of fixtures) {
-    const source = join(root, `fixture.${fixture.extension}`)
-    await execute("ffmpeg", [
-      "-hide_banner", "-loglevel", "error", "-nostdin", "-f", "lavfi",
-      "-i", "sine=frequency=440:sample_rate=48000:duration=0.25",
-      "-ac", "2", "-c:a", fixture.codec, source,
-    ], { timeout: 10_000 })
-    const bytes = await readFile(source)
+    await generate([
+      "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=0.25",
+      ...(fixture.video ? ["-f", "lavfi", "-i", "color=size=32x32:duration=0.25", "-c:v", "libvpx-vp9"] : []),
+      "-ac", "2", "-c:a", fixture.codec, "-strict", "experimental", join(directory, fixtureFile(fixture)),
+    ])
+  }
+  for (const duration of durations) {
+    await generate([
+      "-f", "lavfi", "-i", "anullsrc=r=16000:cl=mono", "-t", duration,
+      "-c:a", "aac", join(directory, `aac-boundary-${duration}.mp4`),
+    ])
+  }
+  await generate([
+    "-f", "lavfi", "-i", "anullsrc=r=16000:cl=mono", "-t", "301",
+    "-c:a", "libopus", join(directory, "overlong.webm"),
+  ])
+}
+
+async function generate(args: string[]) {
+  await execute("ffmpeg", ["-hide_banner", "-loglevel", "error", "-nostdin", ...args], { timeout: 10_000 })
+}
+
+async function verifyFixtures(directory: string, temporaryRoot: string) {
+  const adapter: typeof import("../../src/adapters/voice-audio-normalizer.js") = mode === "--verify-image"
+    ? await import(new URL("../../dist/adapters/voice-audio-normalizer.js", import.meta.url).href)
+    : await import("../../src/adapters/voice-audio-normalizer.js")
+  const normalize = adapter.createVoiceAudioNormalizer({ temporaryRoot })
+  await execute("ffmpeg", ["-version"])
+  await execute("ffprobe", ["-version"])
+  for (const fixture of fixtures) {
+    const bytes = await readFile(join(directory, fixtureFile(fixture)))
     const audio = Buffer.from(await normalize({
       audioDataUrl: `data:${fixture.mime};base64,${bytes.toString("base64")}`,
     }))
@@ -44,19 +87,14 @@ try {
     assert.equal(audio.readUInt32LE(4), audio.length - 8, "final RIFF size")
     assert.equal(audio.readUInt32LE(40), audio.length - 44, "final data size for gateway duration accounting")
     assert.ok(audio.length > 44)
-    console.log(`${fixture.mime}: valid 16 kHz mono PCM WAV`)
+    console.log(`${fixture.mime} (${fixtureFile(fixture)}): valid 16 kHz mono PCM WAV`)
   }
-  for (const duration of ["300", "300.001"]) {
-    const source = join(root, `aac-boundary-${duration}.mp4`)
-    await execute("ffmpeg", [
-      "-hide_banner", "-loglevel", "error", "-nostdin", "-f", "lavfi",
-      "-i", "anullsrc=r=16000:cl=mono", "-t", duration, "-c:a", "aac", source,
-    ], { timeout: 10_000 })
-    const bytes = await readFile(source)
+  for (const duration of durations) {
+    const bytes = await readFile(join(directory, `aac-boundary-${duration}.mp4`))
     const result = normalize({ audioDataUrl: `data:audio/mp4;base64,${bytes.toString("base64")}` })
     if (duration === "300") {
       const audio = Buffer.from(await result)
-      assert.equal(audio.length, MAX_NORMALIZED_VOICE_AUDIO_BYTES)
+      assert.equal(audio.length, adapter.MAX_NORMALIZED_VOICE_AUDIO_BYTES)
       assert.equal(audio.readUInt32LE(4), audio.length - 8)
       assert.equal(audio.readUInt32LE(40), audio.length - 44)
     } else {
@@ -64,16 +102,9 @@ try {
     }
     console.log(`audio/mp4: ${duration}s boundary ${duration === "300" ? "accepted without AAC padding" : "rejected"}`)
   }
-  const longAudio = join(root, "overlong.webm")
-  await execute("ffmpeg", [
-    "-hide_banner", "-loglevel", "error", "-nostdin", "-f", "lavfi",
-    "-i", "anullsrc=r=16000:cl=mono", "-t", "301", "-c:a", "libopus", longAudio,
-  ], { timeout: 10_000 })
-  const data = await readFile(longAudio)
+  const data = await readFile(join(directory, "overlong.webm"))
   await assert.rejects(normalize({ audioDataUrl: `data:audio/webm;base64,${data.toString("base64")}` }), { reason: "too_long" })
   await assert.rejects(normalize({ audioDataUrl: `data:audio/wav;base64,${Buffer.from("corrupt audio").toString("base64")}` }), { reason: "failed" })
-  assert.ok((await readdir(root)).every((name) => !name.startsWith("linksense-voice-")), "conversion directories are cleaned")
+  assert.deepEqual(await readdir(temporaryRoot), [], "conversion directories are cleaned")
   console.log("overlong/corrupt recordings: rejected and cleaned")
-} finally {
-  await rm(root, { recursive: true, force: true })
 }

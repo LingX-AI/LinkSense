@@ -73,6 +73,15 @@ jobs:
           sbom: false
           tags: linksense-preflight-${{ matrix.application.name }}:local
           cache-from: type=gha,scope=${{ matrix.application.name }}-${{ matrix.platform.architecture }}
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        if: matrix.application.name == 'api'
+        with:
+          node-version: 24
+      - name: Install the API voice fixture encoder
+        if: matrix.application.name == 'api'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends ffmpeg
       - name: Check inherited tools, native libraries and packaged application identity
         env:
           ROLE: ${{ matrix.application.name }}
@@ -84,13 +93,14 @@ jobs:
           case "$ROLE" in
             api)
               docker run --rm --network none --entrypoint /opt/linksense/unoserver/bin/python "$IMAGE" -c 'import uno, unoserver'
+              bash scripts/verify-voice-ffmpeg.sh smoke "$IMAGE"
               docker run --rm --network none --entrypoint cat "$IMAGE" /app/dist/build-info.json > "build-identities/api-$ARCHITECTURE.json"
               ;;
             web)
               docker run --rm --network none --entrypoint nginx "$IMAGE" -t
               docker run --rm --network none --entrypoint cat "$IMAGE" /usr/share/nginx/html/build-info.json > "build-identities/web-$ARCHITECTURE.json"
               ;;
-            migrate) docker run --rm --network none --env DATABASE_URL=postgresql://build:build@127.0.0.1:5432/build --entrypoint pnpm "$IMAGE" exec prisma --version ;;
+            migrate) docker run --rm --pull never --network none --env DATABASE_URL=postgresql://build:build@127.0.0.1:5432/build --entrypoint ./node_modules/.bin/prisma "$IMAGE" --version ;;
             runner) docker run --rm --network none --entrypoint node "$IMAGE" --version ;;
             worker)
               node scripts/worker-isolation-smoke.mjs "$IMAGE"

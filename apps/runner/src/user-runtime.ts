@@ -256,6 +256,7 @@ export function userRuntimeEnvironment(
       runtimeToolBin,
       path.join(paths.pythonEnvironment, "bin"),
       paths.nodeBin,
+      path.join(paths.pnpmHome, "bin"),
       paths.pnpmHome,
       ...(baseNodeProject
         ? [path.join(baseNodeProject, "node_modules", ".bin")]

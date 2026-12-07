@@ -83,6 +83,7 @@ ARG TARGETVARIANT
 RUN --mount=type=cache,id=linksense-pnpm-node24-${TARGETARCH}${TARGETVARIANT}-root,target=/pnpm/store,sharing=locked \
   pnpm install --prod --frozen-lockfile --prefer-offline --store-dir=/pnpm/store --package-import-method=copy
 COPY --chmod=0644 deploy/runtime/node/register-hooks.mjs deploy/runtime/node/plan-stop-hook.mjs deploy/runtime/node/smoke.mjs ./
+COPY --chmod=0644 deploy/runtime/node/pnpm-layout.mjs ./pnpm-layout.mjs
 COPY --chmod=0644 deploy/runtime/node/user-package.json ./user-package.json
 RUN NODE_OPTIONS=--import=/opt/linksense/runtime/node/register-hooks.mjs \
     node /opt/linksense/runtime/node/smoke.mjs \
@@ -97,42 +98,47 @@ RUN --mount=type=cache,id=linksense-pnpm-node24-${TARGETARCH}${TARGETVARIANT}-ro
   pnpm install --prod --frozen-lockfile --ignore-workspace --prefer-offline --store-dir=/pnpm/store --package-import-method=copy
 # Browser downloads must not hold the package-store lock needed by other builds.
 ARG PLAYWRIGHT_DOWNLOAD_HOST
-ENV PLAYWRIGHT_BROWSERS_PATH=/opt/linksense/runtime/browser-browsers
 ENV PLAYWRIGHT_DOWNLOAD_HOST=${PLAYWRIGHT_DOWNLOAD_HOST}
+# The managed CLI's option parser rejects --no-shell. Invoke the browser
+# installer from its locked Playwright dependency.
 RUN --mount=type=cache,id=linksense-playwright-${TARGETARCH}${TARGETVARIANT},target=/var/cache/linksense-playwright,sharing=locked \
-    export PLAYWRIGHT_BROWSERS_PATH=/var/cache/linksense-playwright \
-    && if ! pnpm exec playwright-cli install-browser chromium; then \
+    playwright_manifest="$(node -p 'require("node:module").createRequire(require.resolve("@playwright/cli/package.json")).resolve("playwright/package.json")')" \
+    && playwright_version="$(node -p 'require(process.argv[1]).version' "$playwright_manifest")" \
+    && ln -s "$(dirname "$playwright_manifest")/cli.js" ./playwright \
+    && export PLAYWRIGHT_BROWSERS_PATH="/var/cache/linksense-playwright/chromium-only-${playwright_version}" \
+    && if ! node ./playwright install chromium --no-shell; then \
       if [ -n "${PLAYWRIGHT_DOWNLOAD_HOST:-}" ]; then \
         echo "Playwright mirror download failed; retrying with the default upstream." >&2; \
-        PLAYWRIGHT_DOWNLOAD_HOST= pnpm exec playwright-cli install-browser chromium; \
+        PLAYWRIGHT_DOWNLOAD_HOST= node ./playwright install chromium --no-shell; \
       else \
         exit 1; \
       fi; \
     fi \
     && mkdir -p /opt/linksense/runtime/browser-browsers \
-    && cp -a "${PLAYWRIGHT_BROWSERS_PATH}/." /opt/linksense/runtime/browser-browsers/
+    && cp -a "${PLAYWRIGHT_BROWSERS_PATH}"/chromium-* "${PLAYWRIGHT_BROWSERS_PATH}"/ffmpeg-* /opt/linksense/runtime/browser-browsers/
 
 FROM node-runtime AS node
 CMD ["node", "--version"]
 
-FROM node-runtime AS api
-COPY --chmod=0444 LICENSE /usr/share/licenses/linksense/LICENSE
-COPY --chmod=0444 LICENSE-EXCEPTIONS.md ATTRIBUTION.md TRADEMARK.md NOTICE /usr/share/licenses/linksense/
-RUN --mount=type=bind,from=uv,source=/uv,target=/usr/local/bin/uv \
-  apt-get update \
+FROM node-runtime AS office-runtime
+# Both API conversion and Worker tasks use these packages. Share their cold-pull layer.
+RUN apt-get update \
   && apt-get install --yes --no-install-recommends \
-    ca-certificates \
-    curl \
     fontconfig \
     fonts-dejavu-core \
-    fonts-liberation2 \
     fonts-noto-cjk \
     libreoffice-calc \
     libreoffice-core \
     libreoffice-draw \
     libreoffice-impress \
     libreoffice-writer \
-    openssl \
+  && rm -rf /var/lib/apt/lists/*
+
+FROM office-runtime AS api
+RUN --mount=type=bind,from=uv,source=/uv,target=/usr/local/bin/uv \
+  apt-get update \
+  && apt-get install --yes --no-install-recommends \
+    fonts-liberation2 \
     python3 \
     python3-uno \
   && uv venv --python /usr/bin/python3 --system-site-packages /opt/linksense/unoserver \
@@ -144,7 +150,12 @@ RUN --mount=type=bind,from=uv,source=/uv,target=/usr/local/bin/uv \
 ENV PATH=/opt/linksense/unoserver/bin:${PATH}
 CMD ["node", "--version"]
 
-FROM node-runtime AS worker-base
+FROM node-runtime AS worker-pnpm-legacy
+ARG LINKSENSE_NODE_PACKAGE_REGISTRY_URL
+RUN COREPACK_NPM_REGISTRY="${LINKSENSE_NODE_PACKAGE_REGISTRY_URL%/}" corepack prepare pnpm@10.34.9 \
+  && node /opt/linksense/tooling/verify-tooling-libraries.mjs /opt/linksense/tooling/security-dependencies /pnpm/corepack/v1/pnpm/10.34.9 pnpm
+
+FROM office-runtime AS worker-base
 ARG PNPM_VERSION
 ARG DEBIAN_MIRROR_URL
 ARG DEBIAN_SECURITY_MIRROR_URL
@@ -160,7 +171,7 @@ ENV LC_ALL=C.UTF-8
 ENV PNPM_HOME=/pnpm
 ENV COREPACK_HOME=/pnpm/corepack
 ENV NPM_CONFIG_REGISTRY=${LINKSENSE_NODE_PACKAGE_REGISTRY_URL}
-ENV PATH=/home/linksense/.local/share/linksense/python/.venv/bin:/home/linksense/.local/share/linksense/node/node_modules/.bin:/opt/linksense/bin:/opt/linksense/runtime/python/bin:/opt/linksense/runtime/node/node_modules/.bin:${PNPM_HOME}:${PATH}
+ENV PATH=/home/linksense/.local/share/linksense/python/.venv/bin:/home/linksense/.local/share/linksense/node/node_modules/.bin:/opt/linksense/bin:/opt/linksense/runtime/python/bin:/opt/linksense/runtime/node/node_modules/.bin:${PNPM_HOME}/bin:${PNPM_HOME}:${PATH}
 ENV PLAYWRIGHT_BROWSERS_PATH=/opt/linksense/runtime/browser-browsers
 ENV PLAYWRIGHT_DOWNLOAD_HOST=${PLAYWRIGHT_DOWNLOAD_HOST}
 
@@ -169,7 +180,6 @@ ARG PNPM_VERSION
 ARG DEBIAN_MIRROR_URL
 ARG DEBIAN_SECURITY_MIRROR_URL
 ARG LINKSENSE_NODE_PACKAGE_REGISTRY_URL
-ARG PLAYWRIGHT_DOWNLOAD_HOST
 COPY --from=browser-runtime-build /opt/linksense/runtime/browser /opt/linksense/runtime/browser
 COPY --from=browser-runtime-build /opt/linksense/runtime/browser-browsers /opt/linksense/runtime/browser-browsers
 RUN corepack_registry="${LINKSENSE_NODE_PACKAGE_REGISTRY_URL%/}" \
@@ -179,33 +189,19 @@ RUN corepack_registry="${LINKSENSE_NODE_PACKAGE_REGISTRY_URL%/}" \
     build-essential \
     curl \
     file \
-    fontconfig \
     fonts-arphic-ukai \
     fonts-crosextra-carlito \
-    fonts-dejavu-core \
     fonts-liberation \
-    fonts-noto-cjk \
     fonts-noto-color-emoji \
     git \
     jq \
-    libreoffice-calc \
-    libreoffice-core \
-    libreoffice-impress \
-    libreoffice-writer \
     poppler-utils \
     pkg-config \
     ripgrep \
     unzip \
     util-linux \
     zip \
-  && if ! node /opt/linksense/runtime/browser/node_modules/@playwright/cli/playwright-cli.js install-browser chromium --with-deps; then \
-      if [ -n "${PLAYWRIGHT_DOWNLOAD_HOST:-}" ]; then \
-        echo "Playwright mirror dependency install failed; retrying with the default upstream." >&2; \
-        PLAYWRIGHT_DOWNLOAD_HOST= node /opt/linksense/runtime/browser/node_modules/@playwright/cli/playwright-cli.js install-browser chromium --with-deps; \
-      else \
-        exit 1; \
-      fi; \
-    fi \
+  && node /opt/linksense/runtime/browser/playwright install-deps chromium \
   && rm -rf /var/lib/apt/lists/* \
   && fc-cache -f \
   && useradd --uid 1001 --gid node --no-create-home --home-dir /home/linksense --shell /usr/sbin/nologin linksense-task \
@@ -213,23 +209,29 @@ RUN corepack_registry="${LINKSENSE_NODE_PACKAGE_REGISTRY_URL%/}" \
   && corepack enable pnpm \
   && COREPACK_NPM_REGISTRY="${corepack_registry}" corepack prepare pnpm@${PNPM_VERSION} --activate \
   && pnpm add --global npm@12.2.0 \
-  && node /opt/linksense/tooling/patch-tooling-libraries.mjs /opt/linksense/tooling/security-dependencies "$(pnpm root --global)/npm" npm \
-  && node /opt/linksense/tooling/verify-tooling-libraries.mjs /opt/linksense/tooling/security-dependencies "$(pnpm root --global)/npm" npm \
+  && npm_listing="$(pnpm list --global --json npm)" \
+  && npm_root="$(printf '%s' "$npm_listing" | jq -er '.[0].dependencies.npm.path | strings | select(startswith("/"))')" \
+  && npm_root="$(realpath -- "$npm_root")" \
+  && node /opt/linksense/tooling/patch-tooling-libraries.mjs /opt/linksense/tooling/security-dependencies "$npm_root" npm \
   && rm -rf /usr/local/lib/node_modules/npm \
   && rm -f /usr/local/bin/npm /usr/local/bin/npx \
   && codex_version="$(node -e 'const { version } = require("/opt/linksense/codex-runtime-version.json"); if (typeof version !== "string" || !/^\d+\.\d+\.\d+$/.test(version)) throw new Error("Invalid pinned Codex version"); process.stdout.write(version)')" \
   && pnpm add --global "@openai/codex@${codex_version}" \
   && pnpm store prune \
+  && node /opt/linksense/tooling/verify-tooling-libraries.mjs /opt/linksense/tooling/security-dependencies "$npm_root" npm \
+  && test "$(npm --version)" = "12.2.0" \
+  && test "$(npx --version)" = "12.2.0" \
   && installed_codex_version="$(codex --version)" \
   && test "${installed_codex_version}" = "codex-cli ${codex_version}" \
   && node /opt/linksense/tooling/verify-kernel-headers.mjs > /opt/linksense/tooling/kernel-headers.evidence.json
 ENV LINKSENSE_PNPM_VERSION=${PNPM_VERSION}
 RUN mkdir -p /opt/linksense/tooling/pnpm \
   && cp -a "${COREPACK_HOME}/v1/pnpm/${PNPM_VERSION}/." /opt/linksense/tooling/pnpm/
-ENV PATH=/opt/linksense/bin:/home/linksense/.local/share/linksense/python/.venv/bin:/home/linksense/.local/share/linksense/node/node_modules/.bin:/home/linksense/.local/share/linksense/pnpm-home:/opt/linksense/runtime/node/node_modules/.bin:/opt/linksense/runtime/python/bin:/pnpm:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+ENV PATH=/opt/linksense/bin:/home/linksense/.local/share/linksense/python/.venv/bin:/home/linksense/.local/share/linksense/node/node_modules/.bin:/home/linksense/.local/share/linksense/pnpm-home/bin:/home/linksense/.local/share/linksense/pnpm-home:/opt/linksense/runtime/node/node_modules/.bin:/opt/linksense/runtime/python/bin:/pnpm/bin:/pnpm:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 COPY --from=python-runtime-build /usr/local/ /usr/local/
 COPY --from=python-runtime-build /opt/linksense/runtime/python /opt/linksense/runtime/python
 COPY --from=node-runtime-build /opt/linksense/runtime/node /opt/linksense/runtime/node
+COPY --from=worker-pnpm-legacy /pnpm/corepack/v1/pnpm/10.34.9 /opt/linksense/tooling/pnpm-legacy
 COPY deploy/runtime/fonts /opt/linksense/runtime/fonts
 COPY --chmod=0644 deploy/runtime/fonts/replacements.conf /etc/fonts/conf.d/99-linksense-replacements.conf
 RUN fc-cache -f \

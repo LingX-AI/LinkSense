@@ -1373,7 +1373,7 @@ test("Docker builds configure a fast Debian mirror with bounded network retries"
   );
   assert.match(runnerDockerfile, /FROM \$\{BASELINE_WORKER_IMAGE\} AS worker/u);
   assert.doesNotMatch(runnerDockerfile, /worker-cached-browser|browser-runtime-cache|install-browser/u);
-  assert.match(apiDockerfile, /FROM \$\{BASELINE_API_IMAGE\} AS runtime[\s\S]*apt-get install --yes --no-install-recommends ffmpeg/u);
+  assert.match(apiDockerfile, /FROM \$\{BASELINE_API_IMAGE\} AS runtime[\s\S]*COPY --from=voice-ffmpeg/u);
   assert.doesNotMatch(apiDockerfile, /apt-get[^\n]*dist-upgrade/u);
   assert.match(developmentDockerfile, /apt-get install --yes --no-install-recommends[\s\S]*\n\s+ffmpeg \\/u);
 });
@@ -1922,7 +1922,7 @@ test("runner image separates the trusted controller from unprivileged task worke
   );
   assert.match(
     worker,
-    /COPY --from=build --chown=root:root \/opt\/linksense-runner \/app\//u,
+    /COPY --link --from=build --chown=root:root \/opt\/linksense-runner \/app\//u,
   );
   assert.match(
     build,
@@ -2161,20 +2161,15 @@ test("worker full Chromium capability is pinned, broad by default, Plan-read-onl
   assert.match(browserStage, /pnpm install --prod --frozen-lockfile/u);
   assert.match(
     browserStage,
-    /playwright-cli install-browser chromium;/u,
+    /createRequire\(require\.resolve\("@playwright\/cli\/package\.json"\)\)\.resolve\("playwright\/package\.json"\)/u,
   );
   assert.equal(
-    baseline.match(/install-browser chromium/gu)?.length,
-    4,
+    browserStage.match(/node \.\/playwright install chromium --no-shell/gu)?.length,
+    2,
   );
-  assert.doesNotMatch(
-    dockerfile,
-    /install-browser chromium --only-shell/u,
-  );
-  assert.doesNotMatch(
-    dockerfile,
-    /install-browser chromium --no-shell/u,
-  );
+  assert.match(baseline, /node \/opt\/linksense\/runtime\/browser\/playwright install-deps chromium/u);
+  assert.doesNotMatch(baseline, /install-browser chromium|install chromium --with-deps/u);
+  assert.doesNotMatch(dockerfile, /install-browser|playwright install/u);
   assert.match(
     browserStage,
     /Playwright mirror download failed; retrying with the default upstream\./u,
@@ -2208,10 +2203,6 @@ test("worker full Chromium capability is pinned, broad by default, Plan-read-onl
     /serviceWorkers: input\.readOnly \? "block" : "allow"/u,
   );
   assert.match(workerStage, /PLAYWRIGHT_BROWSERS_PATH=/u);
-  assert.match(
-    workerStage,
-    /Playwright mirror dependency install failed; retrying with the default upstream\./u,
-  );
   assert.match(
     workerStage,
     /CMD \["\/usr\/bin\/setpriv", "--reuid=1000", "--regid=1000", "--keep-groups", "--inh-caps=\+setuid,\+kill,\+dac_override,\+fowner,\+chown,\+setpcap", "--ambient-caps=\+setuid,\+kill,\+dac_override,\+fowner,\+chown,\+setpcap", "node", "dist\/index\.js"\]/u,
@@ -2260,6 +2251,12 @@ test("worker shell bootstrap restores managed PATH after a login profile", async
   const workerStage = baseline + "\n" + section(dockerfile, "FROM ${BASELINE_WORKER_IMAGE} AS worker", null);
   const managedPath = bootstrap.match(/^PATH=(.+)$/mu)?.[1];
   assert.ok(managedPath);
+  const pathEntries = managedPath.split(":");
+  const userPnpmHome = "/home/linksense/.local/share/linksense/pnpm-home";
+  assert.ok(pathEntries.includes(`${userPnpmHome}/bin`));
+  assert.ok(pathEntries.includes(userPnpmHome));
+  assert.ok(pathEntries.includes("/pnpm/bin"));
+  assert.ok(pathEntries.indexOf(`${userPnpmHome}/bin`) < pathEntries.indexOf(userPnpmHome));
 
   assert.ok(workerStage.includes(`ENV PATH=${managedPath}`));
   assert.match(
@@ -2414,8 +2411,9 @@ test("per-user package managers serialize writes and preserve immutable fallback
   assert.match(nodeWrapper, /\/usr\/bin\/flock 9/u);
   assert.match(
     nodeWrapper,
-    /\/usr\/local\/bin\/node \/opt\/linksense\/tooling\/pnpm\/bin\/pnpm\.mjs/u,
+    /pnpm_cli=\/opt\/linksense\/tooling\/pnpm\/bin\/pnpm\.mjs/u,
   );
+  assert.match(nodeWrapper, /\/usr\/local\/bin\/node "\$pnpm_cli"/u);
   assert.match(nodeWrapper, /cache\/pnpm\/store/u);
   assert.match(nodeWrapper, /export npm_config_store_dir="\$store"/u);
   assert.doesNotMatch(nodeWrapper, /--store-dir/u);

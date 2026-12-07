@@ -13,6 +13,7 @@ import {
   symlink,
   writeFile,
 } from "node:fs/promises"
+import { createRequire } from "node:module"
 import { tmpdir } from "node:os"
 import { createServer } from "node:net"
 import path from "node:path"
@@ -20,6 +21,7 @@ import test from "node:test"
 
 const root = path.resolve(import.meta.dirname, "..")
 const releaseDirectory = path.join(root, "deploy/release")
+const { parse: parseYaml } = createRequire(new URL("../apps/api/package.json", import.meta.url))("yaml")
 
 test("the release gateway preserves the public protocol reported by a reverse proxy", async () => {
   const gateway = await readFile(
@@ -1227,14 +1229,24 @@ test("every LinkSense release image contains the CPAL license and separate permi
   assert.equal((web.match(licenseCopy) ?? []).length, 2)
   assert.equal((runner.match(licenseCopy) ?? []).length, 1)
   const baseline = await readFile(path.join(root, "deploy/baselines/Dockerfile.runtime"), "utf8")
-  assert.equal((baseline.match(licenseCopy) ?? []).length, 4)
+  const stages = new Map(
+    [...baseline.matchAll(/^FROM (\S+) AS (\S+)\n([\s\S]*?)(?=^FROM |\s*$\s*(?![\s\S]))/gmu)]
+      .map(([, parent, stage, body]) => [stage, { parent, body }]),
+  )
   assert.match(runner, /FROM \$\{BASELINE_WORKER_IMAGE\} AS worker/u)
   const supplementalCopy =
     /COPY --chmod=0444 LICENSE-EXCEPTIONS\.md ATTRIBUTION\.md TRADEMARK\.md NOTICE \/usr\/share\/licenses\/linksense\//gu
   assert.equal((api.match(supplementalCopy) ?? []).length, 2)
   assert.equal((web.match(supplementalCopy) ?? []).length, 2)
   assert.equal((runner.match(supplementalCopy) ?? []).length, 1)
-  assert.equal((baseline.match(supplementalCopy) ?? []).length, 4)
+  for (const runtime of ["node", "api", "worker", "web"]) {
+    let contents = ""
+    for (let stage = stages.get(runtime); stage; stage = stages.get(stage.parent)) {
+      contents += stage.body
+    }
+    assert.ok(contents.match(licenseCopy), `${runtime} is missing the CPAL license`)
+    assert.ok(contents.match(supplementalCopy), `${runtime} is missing the separate permissions`)
+  }
 })
 
 test("release installation uses native hosted runners by default without requiring dedicated runner variables", async () => {
@@ -1269,10 +1281,23 @@ test("the release workflow reuses verified main checks before promotion", async 
     path.join(root, ".github/workflows/release.yml"),
     "utf8",
   )
-  for (const image of ["api", "web", "migrate", "runner"]) {
-    assert.match(workflow, new RegExp(`name: ${image}`))
-    assert.match(workflow, new RegExp(`linksense-\\$\\{\\{ matrix\\.name \\}\\}`))
+  const { jobs } = parseYaml(workflow)
+  const images = jobs.images
+  const execution = jobs["worker-image"]
+  assert.deepEqual([...new Set(images.strategy.matrix.include.map(image => image.name))].sort(), ["api", "migrate", "web"])
+  const build = images.steps.find(step => step.id === "build")
+  assert.equal(
+    build.with.tags,
+    "ghcr.io/lingx-ai/linksense-${{ matrix.name }}:${{ needs.prepare.outputs.candidate_tag }}-${{ matrix.architecture }}",
+  )
+  for (const image of ["node", "api", "web", "worker"]) {
+    assert.ok(build.with["build-args"].includes(`BASELINE_${image.toUpperCase()}_IMAGE=\${{ needs.prepare.outputs.baseline_${image} }}`))
   }
+  const bake = execution.steps.find(step => step.id === "build")
+  for (const image of ["node", "worker"]) {
+    assert.equal(bake.env[`BASELINE_${image.toUpperCase()}_IMAGE`], `\${{ needs.prepare.outputs.baseline_${image} }}`)
+  }
+  assert.deepEqual(jobs["image-indexes"].needs, ["prepare", "images", "worker-image"])
   assert.match(workflow, /name: Publish release/u)
   assert.match(workflow, /workflow_dispatch:/u)
   assert.doesNotMatch(workflow, /push:\n\s+tags:/u)
@@ -1293,15 +1318,12 @@ test("the release workflow reuses verified main checks before promotion", async 
   assert.doesNotMatch(workflow, /pnpm (?:install|test|typecheck|lint|build)/u)
   assert.doesNotMatch(workflow, /scripts\/run-gitleaks\.sh/u)
   assert.match(workflow, /candidate-\$\{GITHUB_RUN_ID\}-\$\{GITHUB_RUN_ATTEMPT\}/u)
-  assert.match(workflow, /worker-image:/u)
-  assert.match(
-    workflow,
-    /linksense-worker:\$\{\{ needs\.prepare\.outputs\.candidate_tag \}\}-\$\{\{ matrix\.architecture \}\}/u,
-  )
   assert.match(workflow, /packages: write/u)
   assert.match(workflow, /GITHUB_TOKEN/u)
-  assert.match(workflow, /sbom: true/u)
-  assert.match(workflow, /provenance: mode=min/u)
+  for (const step of [build, bake]) {
+    assert.equal(step.with.sbom, true)
+    assert.equal(step.with.provenance, "mode=min")
+  }
   assert.match(workflow, /org\.opencontainers\.image\.source/u)
   assert.match(workflow, /Verify anonymous access to every LinkSense image/u)
   assert.match(workflow, /docker logout ghcr\.io/u)
@@ -1319,9 +1341,15 @@ test("the release workflow reuses verified main checks before promotion", async 
   assert.match(workflow, /release-inputs\/tokenizer release-assets/u)
   assert.match(workflow, /fail-fast: false/u)
   assert.doesNotMatch(workflow, /fail-fast: true/u)
-  assert.match(workflow, /type=gha,scope=migrate-\{0\}/u)
-  assert.equal((workflow.match(/timeout=2m,ignore-error=true/gu) ?? []).length, 2)
-  assert.equal((workflow.match(/overwrite: true/gu) ?? []).length, 7)
+  assert.match(build.with["cache-from"], /type=gha,scope=migrate-\{0\}/u)
+  assert.equal(build.with["cache-to"], "type=gha,mode=min,scope=${{ matrix.name }}-${{ matrix.architecture }},timeout=2m,ignore-error=true")
+  const uploads = Object.values(jobs).flatMap(job =>
+    job.steps.filter(step => step.uses?.startsWith("actions/upload-artifact@")),
+  )
+  for (const { with: artifact } of uploads) {
+    assert.equal(artifact.overwrite, true, artifact.name)
+    assert.equal(artifact["if-no-files-found"], "error", artifact.name)
+  }
   assert.doesNotMatch(workflow, /hardened-images:/u)
   assert.match(workflow, /pnpm --dir deploy\/baselines\/tools install --prod --frozen-lockfile --ignore-workspace/u)
   assert.match(workflow, /installation-smoke:/u)
@@ -1334,7 +1362,6 @@ test("the release workflow reuses verified main checks before promotion", async 
   assert.doesNotMatch(workflow, /environment: public-release/u)
   assert.doesNotMatch(workflow, /attestations: write/u)
   assert.doesNotMatch(workflow, /actions\/attest-build-provenance/u)
-  assert.doesNotMatch(workflow, /cache-to: type=gha,mode=max/u)
   assert.doesNotMatch(workflow, /uses: [^\n]+@(v|main|master)\b/u)
 })
 

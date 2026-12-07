@@ -809,7 +809,8 @@ test("development reattach applies pending migrations without reseeding", () => 
     "run",
     "--rm",
     "migrate",
-    "pnpm",
+    "node",
+    "--run",
     "db:migrate:deploy",
   ]);
 });
