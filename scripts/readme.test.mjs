@@ -19,7 +19,7 @@ test("package homepage points to the official website", async () => {
 
 test("README images, local links, and heading anchors resolve", async () => {
   for (const file of [
-    "README.md", "README.zh-CN.md", "docs/contact.zh-CN.md", ".github/CONTRIBUTING.md",
+    "README.md", "README.zh-CN.md", "Install.md", "docs/contact.zh-CN.md", ".github/CONTRIBUTING.md",
     ".github/CODE_OF_CONDUCT.md", ".github/SECURITY.md", ".github/SUPPORT.md",
     "docs/community/ADOPTERS.md", "docs/legal/CLA.md",
   ]) {
