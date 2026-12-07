@@ -15,7 +15,10 @@ import (
 
 const localCodexPreviewLimit = 256 << 10
 
-var errLocalCodexArtifact = errors.New("DESKTOP_CODEX_ARTIFACT_UNAVAILABLE")
+var (
+	errLocalCodexArtifact = errors.New("DESKTOP_CODEX_ARTIFACT_UNAVAILABLE")
+	showItemInFolder      = func(path string) { mygo.Shell.ShowItemInFolder(path) }
+)
 
 type LocalCodexArtifact struct {
 	Name  string `json:"name"`

@@ -353,14 +353,8 @@ func (d *Desktop) ensureServerChangeAllowed() error {
 
 func (d *Desktop) deactivateServerForChange() {
 	d.stopLocalCodex()
-	d.deviceSetup.Lock()
-	d.closeDevice()
 	d.cancelSignIn()
-	d.deviceSetup.Unlock()
 	d.account.clear()
-	if d.localRuntime != nil {
-		d.localRuntime.close()
-	}
 	if d.updates != nil {
 		d.updates.shutdown()
 	}
@@ -371,18 +365,11 @@ func (d *Desktop) deactivateServerForChange() {
 	d.serverProfile = ServerProfile{}
 	d.desktopLoginPath = ""
 	d.session = nil
-	d.device = nil
 	d.connectionFlow = nil
 	d.fixedServer = false
 	d.mu.Unlock()
-	d.workspaceRoot = ""
-	d.fileRoots = nil
-	d.cloudApprovals = nil
-	d.cloudComputer = nil
-	d.localRuntime = nil
 	d.updates = nil
 	d.localCodex = desktopLocalCodex{}
-	d.localToolsRevoked.Store(false)
 	if win != nil && !win.IsDestroyed() {
 		win.Destroy()
 	}

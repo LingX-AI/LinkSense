@@ -1,9 +1,7 @@
 package main
 
 import (
-	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -499,17 +497,6 @@ func TestNewLoginAfterCompletedSignOutIsAdmitted(t *testing.T) {
 	}
 }
 
-func assertNoCleanupFrame(t *testing.T, frames <-chan string) {
-	t.Helper()
-	select {
-	case frame, ok := <-frames:
-		if ok {
-			t.Fatalf("a cleanup frame was admitted after sign-out: %s", frame)
-		}
-	case <-time.After(200 * time.Millisecond):
-	}
-}
-
 func syntheticRefreshRoundTripper(body io.ReadCloser) roundTripperFunc {
 	return roundTripperFunc(func(*http.Request) (*http.Response, error) {
 		return &http.Response{
@@ -538,11 +525,6 @@ func TestSignOutWhileRefreshBodyIsBlockedPublishesNothing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pipe, frames := pipeFixture(t)
-	supervisor := &runtimeSupervisor{}
-	supervisor.ready.Store(true)
-	supervisor.pipe.Store(pipe)
-
 	request := refreshRequest(t, transport.server.String())
 	result := make(chan error, 1)
 	go func() {
@@ -564,10 +546,6 @@ func TestSignOutWhileRefreshBodyIsBlockedPublishesNothing(t *testing.T) {
 	if account.matches(lease) {
 		t.Fatal("the pre-sign-out lease survived")
 	}
-	if _, err := supervisor.workspaceRequest(context.Background(), workspaceCleanupRequestType, account, lease); !errors.Is(err, errAccountRequired) {
-		t.Fatalf("a stale lease admitted cleanup: %v", err)
-	}
-	assertNoCleanupFrame(t, frames)
 	if err := transport.clearSession(); err != nil {
 		t.Fatal(err)
 	}
@@ -592,14 +570,9 @@ func TestSignOutWhileRotationStorageIsBlockedPublishesNothing(t *testing.T) {
 		strings.NewReader(refreshSessionBody(accountFixture, time.Now().Add(24*time.Hour))),
 	))
 	account.set(accountFixture, time.Now().Add(time.Hour))
-	lease, err := requireAccount(account)
-	if err != nil {
+	if _, err := requireAccount(account); err != nil {
 		t.Fatal(err)
 	}
-	pipe, frames := pipeFixture(t)
-	supervisor := &runtimeSupervisor{}
-	supervisor.ready.Store(true)
-	supervisor.pipe.Store(pipe)
 	store.arm()
 
 	request := refreshRequest(t, transport.server.String())
@@ -620,10 +593,6 @@ func TestSignOutWhileRotationStorageIsBlockedPublishesNothing(t *testing.T) {
 	if _, ok := account.current(); ok {
 		t.Fatal("the stalled refresh republished the account")
 	}
-	if _, err := supervisor.workspaceRequest(context.Background(), workspaceCleanupRequestType, account, lease); !errors.Is(err, errAccountRequired) {
-		t.Fatalf("a stale lease admitted cleanup: %v", err)
-	}
-	assertNoCleanupFrame(t, frames)
 	// The rotation may have been written before sign-out; the existing locked
 	// clearSession deletion removes whatever the in-flight write stored.
 	if err := transport.clearSession(); err != nil {

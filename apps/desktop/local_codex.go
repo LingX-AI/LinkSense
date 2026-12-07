@@ -281,6 +281,36 @@ func localCodexCommandRoot(command string) string {
 	return string(filepath.Separator)
 }
 
+func desktopRuntimeEnvironment(environment []string) []string {
+	allowed := map[string]bool{
+		"path": true, "lang": true, "lc_all": true, "shell": true,
+		"tmpdir": true, "tmp": true, "temp": true,
+		"systemroot": true, "windir": true, "comspec": true, "pathext": true,
+	}
+	result := []string{"NODE_ENV=production"}
+	for _, entry := range environment {
+		key, _, exists := strings.Cut(entry, "=")
+		if exists && allowed[strings.ToLower(key)] {
+			result = append(result, entry)
+		}
+	}
+	return result
+}
+
+func ensureRuntimeDirectory(root string) (os.FileInfo, error) {
+	if err := os.MkdirAll(filepath.Dir(root), 0o700); err != nil {
+		return nil, err
+	}
+	if err := os.Mkdir(root, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
+		return nil, err
+	}
+	info, err := os.Lstat(root)
+	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return nil, errors.New("DESKTOP_RUNTIME_DIRECTORY_UNSAFE")
+	}
+	return info, nil
+}
+
 func localCodexEnvironment(searchPath, home string) []string {
 	environment := desktopRuntimeEnvironment(os.Environ())
 	environment = replaceEnvironmentValue(environment, "PATH", searchPath)
@@ -290,6 +320,29 @@ func localCodexEnvironment(searchPath, home string) []string {
 		environment = replaceEnvironmentValue(environment, "CODEX_HOME", home)
 	}
 	return environment
+}
+
+func validLocalRelativePath(relative string, allowRoot bool) bool {
+	if strings.ContainsRune(relative, 0) || strings.Contains(relative, "\\") {
+		return false
+	}
+	if relative == "" {
+		return allowRoot
+	}
+	for _, segment := range strings.Split(filepath.ToSlash(relative), "/") {
+		if segment == "" || segment == "." || segment == ".." {
+			return false
+		}
+	}
+	return true
+}
+
+func localPathWithin(root, target string) bool {
+	relative, err := filepath.Rel(root, target)
+	if err != nil || filepath.IsAbs(relative) {
+		return false
+	}
+	return relative != ".." && !strings.HasPrefix(relative, ".."+string(filepath.Separator))
 }
 
 func replaceEnvironmentValue(environment []string, key, value string) []string {

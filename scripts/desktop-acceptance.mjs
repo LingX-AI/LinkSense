@@ -113,10 +113,6 @@ function runNativeWorkbenchAcceptance() {
     env: {
       ...process.env,
       LINKSENSE_DESKTOP_WEB_DIST: path.join(root, "apps/web/dist"),
-      LINKSENSE_DESKTOP_ANNOTATION_RESOURCES: path.join(
-        desktop,
-        "resources"
-      ),
     },
   });
 }

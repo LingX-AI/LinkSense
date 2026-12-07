@@ -49,7 +49,7 @@ type sessionTransport struct {
 	mu             sync.Mutex
 	signedOut      bool
 	signedOutPath  string
-	// signOutPending is set before sign-out waits for the auth mutex or device
+	// signOutPending is set before sign-out waits for the auth mutex or runtime
 	// shutdown, so a queued or in-flight refresh/exchange cannot revive the
 	// session. authEpoch increments with each request so a response that
 	// started under an older sign-out intent is discarded.
@@ -377,8 +377,72 @@ func newDesktopHTTPClient(server *url.URL, instanceID string, store credentialSt
 	}
 }
 
+func (d *Desktop) ensureAccessToken(ctx context.Context, lease accountLease) (string, error) {
+	if token, ok := d.account.accessTokenFor(lease); ok {
+		return token, nil
+	}
+	if err := d.refreshNativeAccount(ctx); err != nil {
+		return "", err
+	}
+	token, ok := d.account.accessTokenFor(lease)
+	if !ok {
+		return "", errAccountRequired
+	}
+	return token, nil
+}
+
+func (d *Desktop) refreshNativeAccount(ctx context.Context) error {
+	request, err := nativeRefreshRequest(ctx, d.server)
+	if err != nil {
+		return err
+	}
+	response, err := d.session.RoundTrip(request)
+	if err != nil {
+		return errors.New("NETWORK_UNAVAILABLE")
+	}
+	defer response.Body.Close()
+	_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 64<<10))
+	if response.StatusCode != http.StatusOK {
+		return errors.New("AUTH_SESSION_EXPIRED")
+	}
+	if _, ok := d.account.current(); !ok {
+		return errAccountRequired
+	}
+	return nil
+}
+
+func nativeRefreshRequest(ctx context.Context, server *url.URL) (*http.Request, error) {
+	endpoint := *server
+	endpoint.Path = refreshSessionPath
+	request, err := http.NewRequestWithContext(
+		ctx,
+		http.MethodPost,
+		endpoint.String(),
+		strings.NewReader("{}"),
+	)
+	if err != nil {
+		return nil, errors.New("DESKTOP_REQUEST_INVALID")
+	}
+	request.Header.Set("Content-Type", "application/json")
+	return request, nil
+}
+
+func readAPIErrorCode(reader io.Reader) string {
+	payload, err := io.ReadAll(io.LimitReader(reader, 4096))
+	if err != nil || !json.Valid(payload) {
+		return ""
+	}
+	var envelope struct {
+		ErrorCode string `json:"error_code"`
+	}
+	if json.Unmarshal(payload, &envelope) != nil {
+		return ""
+	}
+	return envelope.ErrorCode
+}
+
 // requestSignOut makes sign-out intent and account invalidation visible before
-// waiting for the auth mutex or device shutdown. It releases every relay under
+// waiting for the auth mutex or runtime shutdown. It releases every relay under
 // the previous lease; the credential is deleted by clearSession afterwards.
 func (t *sessionTransport) requestSignOut() {
 	t.signOutPending.Store(true)

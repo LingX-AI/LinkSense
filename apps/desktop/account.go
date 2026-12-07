@@ -41,8 +41,8 @@ type workspaceAccount struct {
 	// proved this account. It stays in memory for authenticated native calls.
 	accessToken   string
 	accessExpires time.Time
-	// onClear releases relays that must not outlive this account, such as a
-	// pending workspace cleanup. It is installed once during startup.
+	// onClear releases local runtimes and notifications that must not outlive
+	// this account. It is installed once during startup.
 	onClear func()
 }
 
@@ -332,7 +332,7 @@ func (body *replayedResponseBody) Close() error {
 }
 
 // errAccountRequired is returned when no verified account is available. It is
-// deliberately the same code the device and login bridges already use.
+// deliberately the same code the login and local relay paths already use.
 var errAccountRequired = errors.New("AUTH_REQUIRED")
 
 // A refresh without a verifiable, successful native response leaves no

@@ -10,7 +10,6 @@ const hostInfoSchema = z.strictObject({
   instanceName: z.string().min(1).optional(),
   platform: z.enum(["darwin", "windows"]),
   version: z.string().min(1),
-  macSignOut: z.literal(true).optional(),
   desktopWorkbench: z.boolean().optional(),
   canChangeServer: z.boolean().optional(),
 })

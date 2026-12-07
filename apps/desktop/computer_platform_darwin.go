@@ -21,7 +21,46 @@ const (
 
 	computerRuntimeManifestBytes   = 1 << 20
 	computerRuntimeExecutableBytes = 256 << 20
+	computerTargetMaxBundleBytes   = 256
+	computerTargetMaxWindowBytes   = 128
+	computerTargetMaxInstanceBytes = 128
 )
+
+type computerSelectedTarget struct {
+	BundleID        string
+	WindowID        string
+	PID             int
+	ProcessInstance string
+	Label           string
+}
+
+func (target computerSelectedTarget) validate() error {
+	if !computerPrintableToken(target.BundleID, computerTargetMaxBundleBytes) ||
+		!computerPrintableToken(target.WindowID, computerTargetMaxWindowBytes) ||
+		target.PID <= 0 ||
+		!computerPrintableToken(target.ProcessInstance, computerTargetMaxInstanceBytes) {
+		return errComputerInvalid
+	}
+	return nil
+}
+
+func computerPrintableToken(value string, maxBytes int) bool {
+	if value == "" || len(value) > maxBytes {
+		return false
+	}
+	for index := 0; index < len(value); index++ {
+		if value[index] < 0x21 || value[index] > 0x7e {
+			return false
+		}
+	}
+	return true
+}
+
+type computerPlatform interface {
+	driverEligible() bool
+	pickTarget(context.Context, *Desktop) (computerSelectedTarget, error)
+	newExecutor(context.Context, *Desktop, computerSelectedTarget, m1bComputerSelection) (computerProductExecutor, error)
+}
 
 // desktopComputerRuntimeRoot returns the canonical signed runtime root of the
 // running .app. A development or packaged-elsewhere build fails closed.

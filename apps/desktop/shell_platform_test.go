@@ -10,10 +10,6 @@ func TestWindowsShellUsesLocalRoutesAndPlatformLabels(t *testing.T) {
 	tx := locales.In("en-US")
 	desktop := &Desktop{desktopWorkbench: true}
 	app, tray := desktop.shellMenusForPlatform(tx, "windows")
-	if desktopNewTaskPath(true) != "/desktop/workbench/local" ||
-		desktopNewTaskPath(false) != "/conversations/new" {
-		t.Fatal("new task route does not follow the active product surface")
-	}
 	if item := app.ItemByID("new-task"); item == nil || item.Accelerator != "Ctrl+N" {
 		t.Fatalf("Windows new task menu = %+v", item)
 	}

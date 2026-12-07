@@ -2,18 +2,16 @@
 
 package main
 
-// computerExecutorGate is the only value the device ingress host dispatches
-// computer.execute to. It blocks new input the moment the product pauses or
-// stops a selection, waits for the in-flight executor to become terminal
-// before a pause/stop is acknowledged, and supplies the single-use host proof
-// the signed executor requires for one exact mutating input.
+// computerExecutorGate is the only value the local Computer Use session
+// dispatches admitted operations to. It blocks new input when the session
+// stops a selection, waits for the in-flight executor to become terminal, and
+// supplies the single-use host proof required for one exact mutating input.
 //
 // The proof is derived from the input that already passed computer.go's exact
-// WS admission: strict envelope/body parse, negotiated link, owner/link/
-// conversation/runtime/turn/session/selection binding, holder, one receipt per
-// transport id, and the item deadline. No renderer, model or raw socket frame
-// reaches this type directly, and a proof never outlives its one act call
-// except through a pre-consumption failure, which invalidates the refs.
+// parsing and the local thread, turn, runtime, session, selection, approval and
+// deadline checks. No renderer, model or raw MCP frame reaches this type
+// directly. A proof never outlives its one act call except through a
+// pre-consumption failure, which invalidates the refs.
 
 import (
 	"context"

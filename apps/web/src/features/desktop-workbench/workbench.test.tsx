@@ -118,7 +118,6 @@ vi.mock("@/adapters/desktop/mygo", () => ({
     getUpdateState: () => Promise.resolve({ state: "idle" }),
   },
   events: {
-    desktopNotificationClick: { on: vi.fn() },
     desktopNavigate: {
       on: (listener: (path: string) => void) => {
         native.navigate = listener
@@ -513,7 +512,6 @@ beforeEach(async () => {
     platform: "darwin",
     version: "1.0.0",
     desktopWorkbench: true,
-    macSignOut: true,
   })
   native.listen.mockImplementation((listener: (event: unknown) => void) => {
     receive = listener

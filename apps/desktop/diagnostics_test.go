@@ -3,7 +3,6 @@ package main
 import (
 	"encoding/json"
 	"errors"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -142,15 +141,13 @@ func TestDiagnosticsReportUnpackagedPermissionsDoNotProbeTCC(t *testing.T) {
 
 func TestDiagnosticsConnectedSnapshotOmitsPrivateIdentityAndUnsafeErrors(t *testing.T) {
 	stubDiagnosticsPermissions(t, permissionflow.Denied, permissionflow.Granted)
-	credential := deviceFixtureCredential()
-	credential.Name = "Synthetic Private Name"
-	credential.DeviceID = "https://private.example.invalid/devices/secret-id"
-	origin, err := url.Parse("https://private.example.invalid/account/private")
-	if err != nil {
-		t.Fatal(err)
+	secrets := []string{
+		"Synthetic Private Name",
+		"https://private.example.invalid/devices/secret-id",
+		"https://private.example.invalid/account/private",
+		"private.example.invalid",
+		"/Users/private",
 	}
-	connection := newFixtureDeviceConnection(t, origin, credential)
-	t.Cleanup(connection.cancel)
 	for _, test := range []struct{ name, code, want string }{
 		{"stable allowlisted error", "DESKTOP_CONNECTION_REPLACED", "DESKTOP_CONNECTION_REPLACED"},
 		{"arbitrary raw error", "write /Users/private/secret at https://private.example.invalid/raw", ""},
@@ -167,7 +164,7 @@ func TestDiagnosticsConnectedSnapshotOmitsPrivateIdentityAndUnsafeErrors(t *test
 			if err != nil {
 				t.Fatal(err)
 			}
-			for _, secret := range []string{credential.Name, credential.DeviceID, origin.String(), "private.example.invalid", "/Users/private"} {
+			for _, secret := range secrets {
 				if strings.Contains(string(data), secret) {
 					t.Fatalf("diagnostic report leaked %q: %s", secret, data)
 				}
@@ -176,7 +173,7 @@ func TestDiagnosticsConnectedSnapshotOmitsPrivateIdentityAndUnsafeErrors(t *test
 	}
 }
 
-func TestDiagnosticsErrorCodeAllowsExactlyTheBridgeCodes(t *testing.T) {
+func TestDiagnosticsErrorCodeAllowsExactlyTheStableCodes(t *testing.T) {
 	for _, code := range []string{
 		"AUTH_REQUIRED", "RUNNER_UNAVAILABLE", "DESKTOP_PROTOCOL_ERROR", "DESKTOP_CONNECTION_REPLACED",
 		"DESKTOP_CODEX_UNAVAILABLE", "DESKTOP_SERVER_VERIFICATION_FAILED", "DESKTOP_UPDATE_REQUIRED",

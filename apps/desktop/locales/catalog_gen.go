@@ -348,16 +348,6 @@ func (msgs Messages) GoForward() string {
 	return Catalog.Format(msgs.locale, "goForward", nil)
 }
 
-// PauseComputerControl says "暂停电脑控制"
-// in the language the app shows.
-func PauseComputerControl() string { return In(i18n.Locale()).PauseComputerControl() }
-
-// PauseComputerControl says "暂停电脑控制"
-// in the language of msgs.
-func (msgs Messages) PauseComputerControl() string {
-	return Catalog.Format(msgs.locale, "pauseComputerControl", nil)
-}
-
 // StopComputerControl says "停止电脑控制"
 // in the language the app shows.
 func StopComputerControl() string { return In(i18n.Locale()).StopComputerControl() }
@@ -530,26 +520,6 @@ func LocalTaskCompletedNotice() string { return In(i18n.Locale()).LocalTaskCompl
 // in the language of msgs.
 func (msgs Messages) LocalTaskCompletedNotice() string {
 	return Catalog.Format(msgs.locale, "localTaskCompletedNotice", nil)
-}
-
-// FileRootPickerTitle says "选择要共享的文件夹"
-// in the language the app shows.
-func FileRootPickerTitle() string { return In(i18n.Locale()).FileRootPickerTitle() }
-
-// FileRootPickerTitle says "选择要共享的文件夹"
-// in the language of msgs.
-func (msgs Messages) FileRootPickerTitle() string {
-	return Catalog.Format(msgs.locale, "fileRootPickerTitle", nil)
-}
-
-// FileRootPickerMessage says "只有这个文件夹会共享给你启用的任务，绝对路径不会上传。"
-// in the language the app shows.
-func FileRootPickerMessage() string { return In(i18n.Locale()).FileRootPickerMessage() }
-
-// FileRootPickerMessage says "只有这个文件夹会共享给你启用的任务，绝对路径不会上传。"
-// in the language of msgs.
-func (msgs Messages) FileRootPickerMessage() string {
-	return Catalog.Format(msgs.locale, "fileRootPickerMessage", nil)
 }
 
 // QuitActiveWorkTitle says "仍有本机任务在运行"

@@ -126,7 +126,7 @@ func TestRendererHTTPWhitelistAllowsOnlyDesktopSessionEndpoints(t *testing.T) {
 	}
 }
 
-func TestDefaultPortNormalizationKeepsNativeAdmissionAndExistingCredentialKeys(t *testing.T) {
+func TestDefaultPortNormalizationKeepsNativeAdmissionAndExistingCredentialKey(t *testing.T) {
 	for _, origin := range []string{"https://example.com:443", "http://localhost:80"} {
 		server, err := parseServerURL(origin)
 		if err != nil {
@@ -139,8 +139,7 @@ func TestDefaultPortNormalizationKeepsNativeAdmissionAndExistingCredentialKeys(t
 			t.Fatal("the packaged default port rejected a URL normalized by the Web frontend")
 		}
 		instanceID := testServerProfile(server.String()).InstanceID
-		if serverCredentialKey(instanceID, server, "refresh") == serverCredentialKey(instanceID, &canonical, "refresh") ||
-			serverCredentialKey(instanceID, server, "device") == serverCredentialKey(instanceID, &canonical, "device") {
+		if serverCredentialKey(instanceID, server, "refresh") == serverCredentialKey(instanceID, &canonical, "refresh") {
 			t.Fatal("pre-change credential identities were silently normalized")
 		}
 		request.URL.Host += ":444"

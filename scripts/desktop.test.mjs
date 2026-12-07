@@ -1,14 +1,13 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash, createPublicKey, generateKeyPairSync, sign, verify } from "node:crypto";
-import { chmod, mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { desktopBuildServerUrl, desktopChildEnvironment, desktopCommandInvocation, desktopMacosReleaseTeam, desktopMacosSignerToken, desktopMacosSignerTokenFlag, desktopMacosSigningRequirement, desktopMygoBuildArguments, desktopOptionalBuildServerUrl, desktopSigningLdflags, desktopTarget, desktopTestArguments, desktopWindowsInstaller, stageDesktopDependencyNotices, stageDesktopMacosRelease, stageDesktopNotice, validateDesktopTarget } from "./desktop.mjs";
 import { desktopBuildLdflags, desktopUpdateArtifactNames, desktopUpdateChildEnvironment, desktopUpdateConfiguration, desktopUpdateKeyFile, desktopUpdateLdflags, requireDesktopReleaseUpdateSigning, signDesktopUpdateManifest, stageDesktopUpdatePrivateKey, verifyDesktopUpdateArtifacts } from "./desktop-update.mjs";
 import { desktopSlug, desktopVersion } from "../apps/desktop/version.mjs";
-import { buildDesktopAnnotationPreload, desktopAnnotationPreloadOutput } from "./desktop-preload.mjs";
 
 function ed25519Keys() {
   const { publicKey, privateKey } = generateKeyPairSync("ed25519");
@@ -634,45 +633,6 @@ test("desktop targets cover both supported platforms and architectures", () => {
   ], "windows/amd64"), /one Windows installer/u);
 });
 
-test("the annotation preload is a Mac-only platform resource", () => {
-  assert.equal(
-    desktopAnnotationPreloadOutput("/repo"),
-    path.join("/repo", "apps/desktop/resources/darwin/application-annotation-preload.js"),
-  );
-});
-
-if (process.platform !== "win32") {
-  test("a restrictive umask cannot ship an unreadable annotation preload", async () => {
-    const directory = await mkdtemp(path.join(tmpdir(), "linksense-desktop-preload-"));
-    const fixture = path.join(directory, "repo");
-    const web = path.join(fixture, "apps/web");
-    try {
-      const vite = await realpath(path.join(import.meta.dirname, "../apps/web/node_modules/vite"));
-      await mkdir(path.join(web, "src/features/applications"), { recursive: true });
-      await writeFile(path.join(web, "package.json"), "{}\n");
-      await mkdir(path.join(web, "node_modules"));
-      await symlink(vite, path.join(web, "node_modules/vite"), "dir");
-      await writeFile(path.join(web, "src/features/applications/application-annotation-preload.ts"),
-        'document.documentElement.dataset.annotationPreload = "ready";\n');
-      const output = desktopAnnotationPreloadOutput(fixture);
-      await mkdir(path.dirname(output), { recursive: true });
-      // A prior restrictive build leaves the generated bundle unreadable; Vite
-      // keeps its mode when it overwrites the file.
-      await writeFile(output, "stale preload\n", { mode: 0o600 });
-      const umask = process.umask(0o077);
-      try {
-        await buildDesktopAnnotationPreload(fixture);
-      } finally {
-        process.umask(umask);
-      }
-      assert.equal((await stat(output)).mode & 0o777, 0o644);
-      assert.match(await readFile(output, "utf8"), /annotationPreload/u);
-    } finally {
-      await rm(directory, { recursive: true, force: true });
-    }
-  });
-}
-
 test("Windows ARM64 uses supported test flags without weakening other targets", () => {
   assert.deepEqual(desktopTestArguments("win32", "arm64"), ["test", "-count=1", "./..."]);
   assert.ok(desktopTestArguments("darwin", "arm64").includes("-race"));
@@ -772,14 +732,13 @@ func main() {}
 });
 
 if (process.platform === "darwin") {
-  test("whitebox launches Go tests with a finite suite timeout and the staged Mac annotation resources", async () => {
+  test("whitebox launches Go tests with a finite suite timeout and the built Web UI", async () => {
     const directory = await mkdtemp(path.join(tmpdir(), "linksense-desktop-whitebox-"));
     const bin = path.join(directory, "bin");
     const capture = path.join(directory, "capture");
     const record = name => `#!/bin/sh
 {
   printf 'arg=%s\\n' "$@"
-  printf 'annotation=%s\\n' "\${LINKSENSE_DESKTOP_ANNOTATION_RESOURCES-__UNSET__}"
   printf 'dist=%s\\n' "\${LINKSENSE_DESKTOP_WEB_DIST-__UNSET__}"
 } > "$CAPTURE_DIR/${name}-$$.txt"
 `;
@@ -795,18 +754,16 @@ if (process.platform === "darwin") {
         CAPTURE_DIR: capture,
       };
       delete environment.npm_execpath;
-      delete environment.LINKSENSE_DESKTOP_ANNOTATION_RESOURCES;
-      const invoke = async (extra = {}) => {
+      const invoke = async () => {
         for (const file of await readdir(capture)) await rm(path.join(capture, file));
         execFileSync(process.execPath, [path.join(import.meta.dirname, "desktop.mjs"), "whitebox"], {
-          env: { ...environment, ...extra },
+          env: environment,
         });
         return Promise.all((await readdir(capture)).map(async file => {
           const lines = (await readFile(path.join(capture, file), "utf8")).trim().split("\n");
           const value = prefix => lines.find(line => line.startsWith(prefix)).slice(prefix.length);
           return {
             args: lines.filter(line => line.startsWith("arg=")).map(line => line.slice(4)),
-            annotation: value("annotation="),
             dist: value("dist="),
           };
         }));
@@ -817,12 +774,6 @@ if (process.platform === "darwin") {
       assert.deepEqual(testRun[0].args,
         ["test", "-tags", "desktop_whitebox", "-count=1", "-timeout", "4m", "./..."]);
       assert.equal(testRun[0].dist, path.join(root, "apps/web/dist"));
-      assert.equal(testRun[0].annotation, path.join(root, "apps/desktop/resources"));
-      assert.ok(path.isAbsolute(testRun[0].annotation));
-      const override = path.join(directory, "annotation-resources");
-      const [overridden] = (await invoke({ LINKSENSE_DESKTOP_ANNOTATION_RESOURCES: override }))
-        .filter(entry => entry.args[0] === "test");
-      assert.equal(overridden.annotation, override);
     } finally {
       await rm(directory, { recursive: true, force: true });
     }

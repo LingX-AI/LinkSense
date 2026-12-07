@@ -169,11 +169,3 @@ func TestLocalCodexWorkspaceAndArtifactStayOutsideAppData(t *testing.T) {
 		}
 	}
 }
-
-func TestDesktopWorkbenchDoesNotConnectCloudToolBridge(t *testing.T) {
-	d := &Desktop{desktopWorkbench: true}
-	status := d.connectDevice(deviceCredential{}, accountLease{})
-	if !status.LocalToolsDisabled || status.ExecutionReady || d.currentDevice() != nil {
-		t.Fatal("the isolated local workbench opened a cloud device connection")
-	}
-}

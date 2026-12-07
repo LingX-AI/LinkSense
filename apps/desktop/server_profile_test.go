@@ -183,7 +183,7 @@ func TestServerInstanceIDScopesCredentialsNotificationsAndCodexHome(t *testing.T
 	second := first
 	first.InstanceID = strings.Repeat("a", 64)
 	second.InstanceID = strings.Repeat("b", 64)
-	for _, purpose := range []string{"refresh", "device", "server", accountFixture} {
+	for _, purpose := range []string{"refresh", "server", accountFixture} {
 		if serverCredentialKey(first.InstanceID, origin, purpose) ==
 			serverCredentialKey(second.InstanceID, origin, purpose) {
 			t.Fatalf("instance id did not scope %q", purpose)

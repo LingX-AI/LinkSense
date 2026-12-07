@@ -115,6 +115,8 @@ var (
 	errDesktopUpdatePreferenceFailed     = errors.New("DESKTOP_PREFERENCES_SAVE_FAILED")
 	errDesktopUpdateInvalidChannel       = errors.New("VALIDATION_ERROR")
 	errDesktopUpdateNotificationInvalid  = errors.New("DESKTOP_UPDATE_NOTIFICATION_INVALID")
+	errUpdateAdmissionBusy               = errors.New("DESKTOP_UPDATE_BUSY")
+	errUpdateAdmissionUnavailable        = errors.New("DESKTOP_RUNTIME_UNAVAILABLE")
 )
 
 func checkDesktopUpdate(ctx context.Context, check func(context.Context) (*mygo.Update, error)) DesktopUpdateResult {
@@ -138,18 +140,9 @@ func classifyDesktopUpdate(update *mygo.Update, err error) (DesktopUpdateState, 
 	}
 }
 
-// updateLease is the runner gate of runtime_update.go. The concrete guard is a
-// *runtimeUpdateGuard; tests use a counter to prove release and hold.
 type updateLease interface {
 	release()
 }
-
-// runtimeFreeUpdateLease admits an install when this build has no local
-// runtime to quiesce. The v1 app has no local turns, so the update cannot
-// interrupt one.
-type runtimeFreeUpdateLease struct{}
-
-func (runtimeFreeUpdateLease) release() {}
 
 // updateNotificationAttempt fences one native update notification to the exact
 // revision and account generation that made it eligible. A new check, stage,
@@ -235,13 +228,7 @@ func newDesktopUpdates(desktop *Desktop) *desktopUpdates {
 			if desktop == nil {
 				return nil, errUpdateAdmissionUnavailable
 			}
-			if desktop.desktopWorkbench {
-				return desktop.acquireLocalCodexUpdate(ctx)
-			}
-			if desktop.localRuntime == nil {
-				return runtimeFreeUpdateLease{}, nil
-			}
-			return desktop.localRuntime.acquireUpdateAdmission(ctx)
+			return desktop.acquireLocalCodexUpdate(ctx)
 		},
 		// App.Quit posts to the main thread itself; no main-thread call waits here.
 		relaunch: func() { mygo.App.Relaunch() },

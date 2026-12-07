@@ -10,7 +10,13 @@ import (
 	"github.com/egoist/mygo"
 )
 
-const localNotificationRuntimeID = "60000000-0000-4000-8000-000000000001"
+const (
+	localNotificationRuntimeID = "60000000-0000-4000-8000-000000000001"
+	notificationUserID         = "10000000-0000-4000-8000-000000000001"
+	notificationConversationID = "20000000-0000-4000-8000-000000000001"
+	notificationTurnID         = "30000000-0000-4000-8000-000000000001"
+	notificationRequestID      = "40000000-0000-4000-8000-000000000001"
+)
 
 func localNotificationFixture(t *testing.T) (*Desktop, *desktopLocalCodexRun) {
 	t.Helper()

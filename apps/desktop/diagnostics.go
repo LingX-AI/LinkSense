@@ -66,9 +66,9 @@ func diagnosticErrorCode(code string) string {
 	}
 }
 
-// desktopDiagnosticVersion uses the same MyGo bundle version PairDevice
-// registers and the bridge already validates. An unpackaged build or an
-// unavailable/invalid version is reported honestly as development.
+// desktopDiagnosticVersion uses the MyGo bundle version already validated by
+// the bridge. An unpackaged build or an unavailable or invalid version is
+// reported honestly as development.
 func desktopDiagnosticVersion() string {
 	if version, ok := desktopAppVersionHeaderValue(); ok {
 		return version
@@ -96,7 +96,7 @@ func (d *Desktop) diagnosticSnapshot() diagnosticReport {
 		codex.AppServerHandshake = codex.State == LocalCodexReady && run != nil &&
 			run.client != nil && localCodexClientAlive(run.client)
 		d.localCodex.mu.Unlock()
-		if d.computer != nil {
+		if diagnosticComputerAvailable(d) {
 			computer.Capability = "available"
 			computer.AgentDesktopVersion = diagnosticAgentDesktopVersion()
 		}

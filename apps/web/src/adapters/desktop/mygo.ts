@@ -5,53 +5,6 @@ import { bind, event } from "mygo-runtime";
 // ---- Types ----
 
 /**
- * ArtifactDownloadSaved identifies a successful save without exposing its
- * path. The opaque handle is present only when Finder can be offered.
- */
-export interface ArtifactDownloadSaved {
-  handle?: string;
-  name: string;
-}
-
-/**
- * cloudApprovalRequest carries only grant-relative paths and the command the
- * user must judge. It is local UI state, never API or audit input.
- */
-export interface CloudApprovalRequest {
-  id: string;
-  conversation_id: string;
-  kind: string;
-  operation: string;
-  command?: string;
-  cwd?: string;
-  path?: string;
-  root_name: string;
-  expires_at: string;
-}
-
-export interface CloudComputerControlStatus {
-  state: string;
-  expiresAt?: string;
-}
-
-/** CompletionNotificationInput carries only IDs and the localized status. */
-export interface CompletionNotificationInput {
-  userId: string;
-  conversationId: string;
-  turnId: string;
-  body: string;
-}
-
-/**
- * ComputerControlStatus is the only selection state the trusted page receives.
- * It carries no application, window, process, bundle or permission detail.
- */
-export interface ComputerControlStatus {
-  state: string;
-  expiresAt?: string;
-}
-
-/**
  * ComputerPermissionKind is the closed set of macOS permissions the shared UI
  * may inspect or guide. The WebView cannot name another platform permission,
  * a path, a target or an external URL.
@@ -87,17 +40,6 @@ export interface ComputerPermissionResult {
  */
 export type ComputerPermissionStatus = "granted" | "notGranted" | "notDetermined" | "unknown";
 
-/**
- * DesktopApprovalNotificationInput carries only identifiers and the server
- * deadline. The reminder has no command, path, text, route, or decision.
- */
-export interface DesktopApprovalNotificationInput {
-  userId: string;
-  conversationId: string;
-  requestId: string;
-  expiresAt: string;
-}
-
 export interface DesktopLocalCodexEvent {
   ownerId: string;
   runtimeId: string;
@@ -107,19 +49,6 @@ export interface DesktopLocalCodexEvent {
 export interface DesktopLocalCodexStatus {
   ownerId: string;
   status: LocalCodexStatus;
-}
-
-/**
- * DesktopNotificationClick names the account and conversation of a clicked
- * notification. The page checks the account before opening the conversation.
- * RequestID is present only for an approval reminder; the page rechecks the
- * exact pair with the server before opening the conversation, and the click
- * itself never answers the approval.
- */
-export interface DesktopNotificationClick {
-  userId: string;
-  conversationId: string;
-  requestId?: string;
 }
 
 export interface DesktopPerformanceSample {
@@ -162,48 +91,12 @@ export interface DesktopUpdateResult {
 
 export type DesktopUpdateState = "idle" | "checking" | "available" | "current" | "unavailable" | "failed" | "busy" | "downloading" | "staged" | "install_failed";
 
-export type DeviceConnectionState = "unpaired" | "connecting" | "online" | "offline" | "revoked";
-
-export interface DeviceConnectionStatus {
-  state: DeviceConnectionState;
-  deviceId?: string;
-  name?: string;
-  errorCode?: string;
-  /**
-   * ExecutionReady reports that this socket negotiated execution protocol v2
-   * and holds a live link to the local runtime. Presence-only connections and
-   * revoked, disconnected, shut-down, or account-invalidated connections
-   * report false.
-   */
-  executionReady?: boolean;
-  /**
-   * LocalToolsDisabled reports the user's persisted local-tools preference on
-   * this installation. It is independent of the server device revocation.
-   */
-  localToolsDisabled?: boolean;
-  /**
-   * ComputerReady reports that the live socket negotiated the computer
-   * operation, the runtime link for that exact generation is still live, and
-   * this host can build a signed, packaged computer driver. An older server
-   * that negotiates no computer operation reports false without an error.
-   */
-  computerReady?: boolean;
-  /**
-   * ConversationReferenceReadReady reports that this exact trusted socket
-   * negotiated conversation_reference.read and the live runtime generation
-   * for it is still available. It is unrelated to the structured side-chat
-   * quote flag; old servers and old clients simply omit it.
-   */
-  conversationReferenceReadReady?: boolean;
-}
-
 export interface HostInfo {
   bridgeVersion: number;
   serverUrl: string;
   instanceName?: string;
   platform: string;
   version: string;
-  macSignOut?: boolean;
   desktopWorkbench?: boolean;
   canChangeServer?: boolean;
 }
@@ -415,118 +308,10 @@ export interface LocalCodexWorkspace {
   name: string;
 }
 
-export interface LocalFileEntry {
-  name: string;
-  path: string;
-  kind: string;
-  size: number;
-  modified_at: string;
-}
-
-/**
- * localFileListing is one directory of the conversation's granted folder for
- * the composer's @ menu. Paths are relative to the grant; no absolute path
- * leaves the Mac.
- */
-export interface LocalFileListing {
-  root_name: string;
-  mode: string;
-  path: string;
-  entries: LocalFileEntry[];
-  truncated: boolean;
-}
-
-export interface LocalFileRootView {
-  id: string;
-  device_id: string;
-  name: string;
-  mode: string;
-  created_at: string;
-  updated_at: string;
-}
-
-/** MacSignOutOptions preserves the pairing unless the UI confirmed a revoke. */
-export interface MacSignOutOptions {
-  revokedDevice?: RevokedMacDevice;
-}
-
-export interface RevokedMacDevice {
-  ownerId: string;
-  deviceId: string;
-}
-
-export interface RuntimeStatus {
-  state: string;
-}
-
-/**
- * WorkspaceCleanupResult reports the outcome of one explicit cleanup.
- * "busy" means a start, recovery or turn owned a workspace, so nothing ran.
- */
-export interface WorkspaceCleanupResult {
-  status: string;
-  deletedSessions: number;
-  freedBytes: number;
-  retainedBytes: number;
-}
-
-/**
- * WorkspaceNotice answers one read-only question for the shared UI: were this
- * conversation's local task files explicitly cleared on this Mac? It exposes a
- * boolean only, never a path, token, or file name.
- */
-export interface WorkspaceNotice {
-  cleared: boolean;
-}
-
-/**
- * WorkspaceUsage is an aggregate for the signed-in account on this Mac.
- * It never contains paths, conversation ids or file names.
- */
-export interface WorkspaceUsage {
-  bytes: number;
-  files: number;
-  sessions: number;
-  retentionDays: number;
-  budgetBytes: number;
-}
-
 // ---- Services ----
 
 /** Desktop exposes only the capabilities used by the shared application UI. */
 export const Desktop = {
-  /**
-   * AddFileRoot opens the native folder picker and grants that folder to one
-   * conversation. A folder authorized before is reused without another grant.
-   */
-  addFileRoot: bind<[string, string], LocalFileRootView>("Desktop.AddFileRoot", (conversationID: string, mode: string) => [conversationID, mode]),
-  /**
-   * AnswerCloudApproval answers exactly one live approval. A stale, repeated or
-   * unknown id is refused; the shell or file operation remains failed closed.
-   */
-  answerCloudApproval: bind<[string, string], void>("Desktop.AnswerCloudApproval", (requestID: string, decision: string) => [requestID, decision]),
-  /**
-   * ArmArtifactDownload binds the ticket to the exact blob URL created for the
-   * authenticated bytes. It is still not a download target.
-   */
-  armArtifactDownload: bind<[string, string], void>("Desktop.ArmArtifactDownload", (handle: string, rawURL: string) => [handle, rawURL]),
-  /**
-   * BeginArtifactDownload issues one opaque, single-use save ticket. With a
-   * preview source handle it derives the ticket from that preview's original
-   * account and page provenance; otherwise it starts a direct download ticket.
-   * The caller supplies no path or file name.
-   */
-  beginArtifactDownload: bind<[...string[]], string>("Desktop.BeginArtifactDownload", (...sourceHandle: string[]) => [...sourceHandle]),
-  /**
-   * BeginArtifactPreview retains one reusable provenance handle for the preview
-   * bytes loaded by this page. It creates no writer, path, or Finder offer.
-   */
-  beginArtifactPreview: bind<[], string>("Desktop.BeginArtifactPreview", () => []),
-  /**
-   * CancelArtifactDownload discards a ticket whose fetch or save did not reach
-   * the completion event.
-   */
-  cancelArtifactDownload: bind<[string], void>("Desktop.CancelArtifactDownload", (handle: string) => [handle]),
   cancelSignIn: bind<[], void>("Desktop.CancelSignIn", () => []),
   changeServer: bind<[], void>("Desktop.ChangeServer", () => []),
   /**
@@ -538,35 +323,9 @@ export const Desktop = {
   checkForUpdate: bind<[], DesktopUpdateResult>("Desktop.CheckForUpdate", () => []),
   checkLocalCodex: bind<[], LocalCodexStatus>("Desktop.CheckLocalCodex", () => []),
   chooseLocalCodex: bind<[], LocalCodexStatus>("Desktop.ChooseLocalCodex", () => []),
-  cleanupWorkspaces: bind<[], WorkspaceCleanupResult>("Desktop.CleanupWorkspaces", () => []),
-  clearMacSession: bind<[MacSignOutOptions], void>("Desktop.ClearMacSession", (options: MacSignOutOptions) => [options]),
   clearSession: bind<[], void>("Desktop.ClearSession", () => []),
-  /** CloudApprovals returns the live approvals so a page reload can restore them. */
-  cloudApprovals: bind<[], CloudApprovalRequest[]>("Desktop.CloudApprovals", () => []),
-  cloudComputerControl: bind<[string, string, string], CloudComputerControlStatus>("Desktop.CloudComputerControl", (conversationID: string, turnID: string, action: string) => [conversationID, turnID, action]),
-  cloudComputerStatus: bind<[], CloudComputerControlStatus>("Desktop.CloudComputerStatus", () => []),
-  /**
-   * ComputerControl is the closed M1b control binding. It is available only to
-   * the trusted main page and supports exactly the six documented actions. A
-   * renewal is an explicit gesture for the host's existing selection; it never
-   * opens a picker or names another target.
-   */
-  computerControl: bind<[string, string, string], ComputerControlStatus>("Desktop.ComputerControl", (conversationID: string, turnID: string, action: string) => [conversationID, turnID, action]),
   continueLocalCodexTask: bind<[string, string, string, string, string, string[]], LocalCodexSubmission>("Desktop.ContinueLocalCodexTask", (threadID: string, model: string, effort: string, prompt: string, clientUserMessageID: string, imageIDs: string[]) => [threadID, model, effort, prompt, clientUserMessageID, imageIDs]),
   deleteLocalCodexThread: bind<[string], void>("Desktop.DeleteLocalCodexThread", (threadID: string) => [threadID]),
-  deviceStatus: bind<[], DeviceConnectionStatus>("Desktop.DeviceStatus", () => []),
-  /**
-   * EnsureDevice is the post-login enrollment path. It registers this
-   * installation idempotently with the account proven by the native refresh,
-   * rotates the device credential, and opens the socket. No user action or
-   * pairing code is involved.
-   */
-  ensureDevice: bind<[string, boolean], DeviceConnectionStatus>("Desktop.EnsureDevice", (ownerID: string, reenable: boolean) => [ownerID, reenable]),
-  /**
-   * FileRoot returns the conversation's granted folder for the local UI. It
-   * grants the default Home folder on first use, exactly like the cloud tools.
-   */
-  fileRoot: bind<[string], LocalFileRootView>("Desktop.FileRoot", (conversationID: string) => [conversationID]),
   getUpdateState: bind<[], DesktopUpdateResult>("Desktop.GetUpdateState", () => []),
   /**
    * GuideComputerPermission uses MyGo's permissionflow.Guide: it opens the
@@ -579,20 +338,11 @@ export const Desktop = {
   info: bind<[], HostInfo>("Desktop.Info", () => []),
   installUpdate: bind<[number], DesktopUpdateResult>("Desktop.InstallUpdate", (revision: number) => [revision]),
   interruptLocalCodexTurn: bind<[string, string], void>("Desktop.InterruptLocalCodexTurn", (threadID: string, turnID: string) => [threadID, turnID]),
-  /**
-   * ListFileRoot lists one directory of that folder for the composer's @ menu.
-   * It uses the same containment and symlink rules as the cloud file tools.
-   */
-  listFileRoot: bind<[string, string], LocalFileListing>("Desktop.ListFileRoot", (conversationID: string, relativePath: string) => [conversationID, relativePath]),
   listLocalCodexApprovals: bind<[string], LocalCodexApproval[]>("Desktop.ListLocalCodexApprovals", (threadID: string) => [threadID]),
   listLocalCodexQuestions: bind<[string], LocalCodexQuestionRequest[]>("Desktop.ListLocalCodexQuestions", (threadID: string) => [threadID]),
   listLocalCodexThreads: bind<[string, string], LocalCodexThreadPage>("Desktop.ListLocalCodexThreads", (cursor: string, searchTerm: string) => [cursor, searchTerm]),
   localCodexComputerStatus: bind<[string], LocalCodexComputerStatus>("Desktop.LocalCodexComputerStatus", (threadID: string) => [threadID]),
   localCodexStatus: bind<[], LocalCodexStatus>("Desktop.LocalCodexStatus", () => []),
-  /**
-   * NotificationsSupported reports whether this build can show notifications,
-   * as MyGo reports it for packaged apps.
-   */
   notificationsSupported: bind<[], boolean>("Desktop.NotificationsSupported", () => []),
   /**
    * OpenComputerPermissionSettings is the manual add fallback after
@@ -604,12 +354,6 @@ export const Desktop = {
   openComputerPermissionSettings: bind<[ComputerPermissionKind], void>("Desktop.OpenComputerPermissionSettings", (kind: ComputerPermissionKind) => [kind]),
   openExternal: bind<[string], void>("Desktop.OpenExternal", (raw: string) => [raw]),
   openUpdateInstaller: bind<[], void>("Desktop.OpenUpdateInstaller", () => []),
-  pairDevice: bind<[string, string], DeviceConnectionStatus>("Desktop.PairDevice", (code: string, name: string) => [code, name]),
-  /**
-   * PermissionMode returns the conversation's saved mode; a conversation that
-   * never chose one is Manual.
-   */
-  permissionMode: bind<[string], string>("Desktop.PermissionMode", (conversationID: string) => [conversationID]),
   pickLocalWorkspace: bind<[], LocalCodexWorkspace | null>("Desktop.PickLocalWorkspace", () => []),
   readLocalCodexArtifact: bind<[string, string], LocalCodexArtifact>("Desktop.ReadLocalCodexArtifact", (threadID: string, path: string) => [threadID, path]),
   readLocalCodexHistory: bind<[string, string], LocalCodexTurnPage>("Desktop.ReadLocalCodexHistory", (threadID: string, cursor: string) => [threadID, cursor]),
@@ -626,24 +370,8 @@ export const Desktop = {
    * refresh probe encounters an outage. The caller supplies no account data.
    */
   restoreLocalCodexAccount: bind<[], LocalCodexOfflineAccount | null>("Desktop.RestoreLocalCodexAccount", () => []),
-  resumeDevice: bind<[string], DeviceConnectionStatus>("Desktop.ResumeDevice", (ownerID: string) => [ownerID]),
-  /**
-   * RevealArtifactDownload is the explicit user action. It moves the final
-   * checks and MyGo's synchronous Shell.ShowItemInFolder call to the main thread
-   * before taking any account or tracker lock. The ticket is consumed once; an
-   * expired account, replaced page, changed file, or symlink cannot activate
-   * Finder.
-   */
-  revealArtifactDownload: bind<[string], void>("Desktop.RevealArtifactDownload", (handle: string) => [handle]),
   revealLocalCodexArtifact: bind<[string, string], void>("Desktop.RevealLocalCodexArtifact", (threadID: string, path: string) => [threadID, path]),
   reviewLocalCodexChanges: bind<[string, string], LocalCodexTurn>("Desktop.ReviewLocalCodexChanges", (threadID: string, model: string) => [threadID, model]),
-  runtimeStatus: bind<[], RuntimeStatus>("Desktop.RuntimeStatus", () => []),
-  /**
-   * SetFileRootMode changes the access mode of the conversation's current
-   * folder, including the default Home grant, without reopening the picker.
-   */
-  setFileRootMode: bind<[string, string], LocalFileRootView>("Desktop.SetFileRootMode", (conversationID: string, mode: string) => [conversationID, mode]),
-  setLocalToolsEnabled: bind<[boolean], DeviceConnectionStatus>("Desktop.SetLocalToolsEnabled", (enabled: boolean) => [enabled]),
   /**
    * SetLocale makes the macOS app language follow an explicit language choice
    * made in the shared UI. The caller is checked before any work and again when
@@ -653,28 +381,7 @@ export const Desktop = {
    * changed.
    */
   setLocale: bind<[string], void>("Desktop.SetLocale", (tag: string) => [tag]),
-  /**
-   * SetPermissionMode saves the mode for this conversation on this Mac. The mode
-   * is a local trust decision and never leaves the Mac.
-   */
-  setPermissionMode: bind<[string, string], string>("Desktop.SetPermissionMode", (conversationID: string, mode: string) => [conversationID, mode]),
   setUpdateChannel: bind<[string], DesktopUpdateResult>("Desktop.SetUpdateChannel", (channel: string) => [channel]),
-  /**
-   * ShowApprovalNotification shows one generic reminder for the live approval
-   * request the page observed. It accepts only IDs and the server deadline; the
-   * native host rechecks its own account lease and never answers the request.
-   */
-  showApprovalNotification: bind<[DesktopApprovalNotificationInput], void>("Desktop.ShowApprovalNotification", (input: DesktopApprovalNotificationInput) => [input]),
-  /**
-   * ShowCompletionNotification shows one task-completion notification. It uses
-   * only the app name and localized status; task content stays in the app.
-   */
-  showCompletionNotification: bind<[CompletionNotificationInput], void>("Desktop.ShowCompletionNotification", (input: CompletionNotificationInput) => [input]),
-  /**
-   * ShowTestNotification shows the notification that exercises the system's
-   * authorization prompt when the user enables notifications.
-   */
-  showTestNotification: bind<[string], void>("Desktop.ShowTestNotification", (body: string) => [body]),
   /**
    * ShowUpdateNotification shows one quiet system notice for the exact signed
    * candidate revision. The page supplies no text, version or URL, and the
@@ -685,26 +392,14 @@ export const Desktop = {
   startLocalCodexTask: bind<[string, string, string, string, string, string[]], LocalCodexSubmission>("Desktop.StartLocalCodexTask", (workspaceID: string, model: string, effort: string, prompt: string, clientUserMessageID: string, imageIDs: string[]) => [workspaceID, model, effort, prompt, clientUserMessageID, imageIDs]),
   steerLocalCodexTurn: bind<[string, string, string, string, string[]], LocalCodexSubmission>("Desktop.SteerLocalCodexTurn", (threadID: string, turnID: string, prompt: string, clientUserMessageID: string, imageIDs: string[]) => [threadID, turnID, prompt, clientUserMessageID, imageIDs]),
   stopLocalCodexComputerUse: bind<[string, string], LocalCodexComputerStatus>("Desktop.StopLocalCodexComputerUse", (threadID: string, turnID: string) => [threadID, turnID]),
-  /**
-   * WorkspaceNotice derives the account from the authenticated native refresh
-   * session, exactly like usage and cleanup. An unreadable, corrupt, legacy, or
-   * foreign-origin marker produces no notice; absence of an old workspace is
-   * never treated as an eviction.
-   */
-  workspaceNotice: bind<[string], WorkspaceNotice>("Desktop.WorkspaceNotice", (conversationID: string) => [conversationID]),
-  workspaceUsage: bind<[], WorkspaceUsage>("Desktop.WorkspaceUsage", () => []),
 } as const;
 
 // ---- Events ----
 
 /** Events sent by the Go side. Subscribe with `events.name.on(listener)`. */
 export const events = {
-  desktopArtifactSaved: event<ArtifactDownloadSaved>("desktop:artifact-saved"),
-  desktopCloudApproval: event<CloudApprovalRequest>("desktop:cloud-approval"),
-  desktopCloudApprovalSettled: event<string>("desktop:cloud-approval-settled"),
   desktopLocalCodex: event<DesktopLocalCodexEvent>("desktop:local-codex"),
   desktopLocalCodexStatus: event<DesktopLocalCodexStatus>("desktop:local-codex-status"),
-  desktopNotificationClick: event<DesktopNotificationClick>("desktop:notification-click"),
   desktopNavigate: event<string>("desktop:navigate"),
   desktopUpdateChanged: event<DesktopUpdateResult>("desktop:update-changed"),
 } as const;

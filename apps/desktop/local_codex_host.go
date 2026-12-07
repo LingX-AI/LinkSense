@@ -2,7 +2,9 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"os"
 	"path/filepath"
@@ -21,6 +23,18 @@ const (
 )
 
 var desktopLocalCodexEvent = mygo.NewEvent[DesktopLocalCodexEvent]("desktop:local-codex")
+
+func newLocalRootID() string {
+	var value [16]byte
+	if _, err := rand.Read(value[:]); err != nil {
+		return ""
+	}
+	value[6] = (value[6] & 0x0f) | 0x40
+	value[8] = (value[8] & 0x3f) | 0x80
+	return hex.EncodeToString(value[:4]) + "-" + hex.EncodeToString(value[4:6]) + "-" +
+		hex.EncodeToString(value[6:8]) + "-" + hex.EncodeToString(value[8:10]) + "-" +
+		hex.EncodeToString(value[10:16])
+}
 
 type DesktopLocalCodexEvent struct {
 	OwnerID   string          `json:"ownerId"`

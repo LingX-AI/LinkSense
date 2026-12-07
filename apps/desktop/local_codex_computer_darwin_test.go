@@ -12,6 +12,8 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -22,6 +24,165 @@ const (
 	localComputerFixtureObs    = "73ea93d7860fde79295d3ca6e9932553"
 	localComputerFixtureRef    = "@synthetic:e1"
 )
+
+type controlTestPlatform struct {
+	eligible bool
+	pick     func(context.Context, *Desktop) (computerSelectedTarget, error)
+	executor func(context.Context, *Desktop, computerSelectedTarget, m1bComputerSelection) (computerProductExecutor, error)
+	picks    atomic.Int32
+}
+
+func (platform *controlTestPlatform) driverEligible() bool { return platform.eligible }
+
+func (platform *controlTestPlatform) pickTarget(
+	ctx context.Context,
+	desktop *Desktop,
+) (computerSelectedTarget, error) {
+	platform.picks.Add(1)
+	if platform.pick == nil {
+		return computerSelectedTarget{}, errComputerPickerCanceled
+	}
+	return platform.pick(ctx, desktop)
+}
+
+func (platform *controlTestPlatform) newExecutor(
+	ctx context.Context,
+	desktop *Desktop,
+	target computerSelectedTarget,
+	selection m1bComputerSelection,
+) (computerProductExecutor, error) {
+	if platform.executor == nil {
+		return nil, errComputerUnavailable
+	}
+	return platform.executor(ctx, desktop, target, selection)
+}
+
+type controlTestExecutor struct {
+	mu             sync.Mutex
+	binding        m1bComputerSelection
+	closed         bool
+	authorizations int
+	invalidations  int
+	selects        int
+	observes       int
+	closedDone     chan struct{}
+	closedOnce     sync.Once
+}
+
+func (executor *controlTestExecutor) selection() m1bComputerSelection {
+	executor.mu.Lock()
+	defer executor.mu.Unlock()
+	return executor.binding
+}
+
+func (executor *controlTestExecutor) selectHostSelection(selection m1bComputerSelection) error {
+	executor.mu.Lock()
+	executor.binding = selection
+	executor.selects++
+	executor.mu.Unlock()
+	return nil
+}
+
+func (executor *controlTestExecutor) selectCount() int {
+	executor.mu.Lock()
+	defer executor.mu.Unlock()
+	return executor.selects
+}
+
+func (executor *controlTestExecutor) authorize(computerHostAuthorization) error {
+	executor.mu.Lock()
+	executor.authorizations++
+	executor.mu.Unlock()
+	return nil
+}
+
+func (executor *controlTestExecutor) status(
+	context.Context,
+	m1bComputerSelection,
+) m1bComputerResult {
+	return m1bComputerStatusResult(m1bComputerStatus{
+		Available: true,
+		Permissions: m1bComputerPermissions{
+			Accessibility: "granted",
+		},
+	})
+}
+
+func (executor *controlTestExecutor) observe(
+	context.Context,
+	m1bComputerSelection,
+) m1bComputerResult {
+	executor.mu.Lock()
+	executor.observes++
+	executor.mu.Unlock()
+	return m1bComputerObservationResult(m1bComputerObservation{
+		ObservationID: localComputerFixtureObs,
+		TreeQuality:   "good",
+	})
+}
+
+func (executor *controlTestExecutor) observeCount() int {
+	executor.mu.Lock()
+	defer executor.mu.Unlock()
+	return executor.observes
+}
+
+func (executor *controlTestExecutor) wait(
+	context.Context,
+	m1bComputerSelection,
+	m1bComputerWait,
+) m1bComputerResult {
+	return m1bComputerWaitOutcome(m1bComputerWaitResult{
+		Result: computerWaitMet, WaitedMS: 1,
+	})
+}
+
+func (executor *controlTestExecutor) act(
+	context.Context,
+	m1bComputerSelection,
+	string,
+	m1bComputerAct,
+) m1bComputerResult {
+	return m1bComputerActOutcome(m1bComputerActResult{
+		OK: true, Effect: "done", WaitedMS: 1,
+	})
+}
+
+func (executor *controlTestExecutor) invalidate(m1bComputerSelection) {
+	executor.mu.Lock()
+	executor.invalidations++
+	executor.mu.Unlock()
+}
+
+func (executor *controlTestExecutor) close() error {
+	executor.mu.Lock()
+	executor.closed = true
+	executor.mu.Unlock()
+	executor.closedOnce.Do(func() { close(executor.closedDone) })
+	return nil
+}
+
+func (executor *controlTestExecutor) awaitClosed(t *testing.T) {
+	t.Helper()
+	select {
+	case <-executor.closedDone:
+	case <-time.After(3 * time.Second):
+		t.Fatal("the fixture executor was not closed")
+	}
+}
+
+func (executor *controlTestExecutor) snapshot() (bool, int, int) {
+	executor.mu.Lock()
+	defer executor.mu.Unlock()
+	return executor.closed, executor.authorizations, executor.invalidations
+}
+
+func controlFixtureTarget() computerSelectedTarget {
+	return computerSelectedTarget{
+		BundleID: "com.example.editor", WindowID: "4242", PID: 99,
+		ProcessInstance: "instance-1",
+	}
+}
 
 func localComputerFixture(t *testing.T) (*Desktop, *desktopLocalCodexRun, *controlTestPlatform, *localComputerFixtureExecutor, *bufio.Scanner) {
 	t.Helper()
@@ -321,7 +482,7 @@ func TestLocalCodexComputerStopPickerResolvesNativeApproval(t *testing.T) {
 	if st := run.computer.session.status(approval.ThreadID); st.State != "selecting" || st.TurnID != approval.TurnID {
 		t.Fatalf("picker status: %+v", st)
 	}
-	d.emergencyStopComputer("")
+	d.emergencyStopLocalCodexComputer("")
 	if err := awaitLocalComputerFixture(t, approved); err != nil {
 		t.Fatal(err)
 	}
@@ -365,7 +526,7 @@ func TestLocalCodexComputerStopWhileActIsInFlightFencesNewWork(t *testing.T) {
 	result := make(chan string, 1)
 	go func() { result <- call("click", "computer_click", args) }()
 	awaitLocalComputerFixture(t, started)
-	d.emergencyStopComputer(newLocalRootID())
+	d.emergencyStopLocalCodexComputer(newLocalRootID())
 	if got := run.computer.session.status(observe.ThreadID); got.State != "active" {
 		t.Fatalf("an old shortcut callback changed the active grant: %+v", got)
 	}

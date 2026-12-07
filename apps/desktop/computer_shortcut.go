@@ -13,7 +13,7 @@ package main
 // are released, leaving the native menu accelerators available. Registration
 // requires a build/host that can construct the signed driver; otherwise the
 // localized menu and tray items remain the app-local fallback. The callbacks
-// only start a goroutine, so the main thread never waits on the device socket.
+// only start a goroutine, so the main thread never waits on driver cleanup.
 
 import (
 	"sync"

@@ -10,7 +10,10 @@ import (
 	"time"
 )
 
-const localComputerGrantLifetime = 5 * time.Minute
+const (
+	localComputerGrantLifetime   = 5 * time.Minute
+	computerControlPickerTimeout = 2 * time.Minute
+)
 
 type localCodexComputerPlatform = computerPlatform
 

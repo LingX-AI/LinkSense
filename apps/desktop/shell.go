@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"slices"
 
 	"github.com/LingX-AI/linksense/apps/desktop/locales"
 	"github.com/egoist/mygo"
@@ -99,7 +98,7 @@ func (d *Desktop) installShell(dataRoot string) {
 	// released whenever the app is active or quitting so one press can never
 	// fire both paths.
 	shortcut := newComputerEmergencyShortcut(
-		d.emergencyPauseComputer, d.emergencyStopComputer)
+		func(string) {}, d.emergencyStopLocalCodexComputer)
 	d.computerShortcut = shortcut
 	if desktopComputerShortcutEligible(d) {
 		shortcut.setEligible(true)
@@ -142,37 +141,13 @@ func (d *Desktop) shellMenus(tx locales.Messages) (*mygo.Menu, *mygo.Menu) {
 	return d.shellMenusForPlatform(tx, runtime.GOOS)
 }
 
-func desktopNewTaskPath(workbench bool) string {
-	if workbench {
-		return "/desktop/workbench/local"
-	}
-	return "/conversations/new"
-}
-
 func (d *Desktop) shellMenusForPlatform(tx locales.Messages, platform string) (*mygo.Menu, *mygo.Menu) {
 	show := func(*mygo.MenuItem, *mygo.Window) { d.presentMainWindow() }
-	settingsPath := "/settings/general"
-	if d.desktopWorkbench {
-		settingsPath = "/settings/desktop"
-	}
-	openSettings := func(*mygo.MenuItem, *mygo.Window) { d.navigateMainWindow(settingsPath) }
-	newTask := func(*mygo.MenuItem, *mygo.Window) {
-		d.navigateMainWindow(desktopNewTaskPath(d.desktopWorkbench))
-	}
-	// Emergency pause and stop must not block the main thread on the
-	// acknowledgement. The native menu and tray act on the host's current
-	// selection, so they pass the empty selection id reserved for that path.
-	pauseComputer := func(*mygo.MenuItem, *mygo.Window) {
-		go func() {
-			d.emergencyPauseComputer("")
-			d.emergencyPauseCloudComputer()
-		}()
-	}
+	openSettings := func(*mygo.MenuItem, *mygo.Window) { d.navigateMainWindow("/settings/desktop") }
+	newTask := func(*mygo.MenuItem, *mygo.Window) { d.navigateMainWindow("/desktop/workbench/local") }
+	// The native menu targets the current selection without waiting on the main thread.
 	stopComputer := func(*mygo.MenuItem, *mygo.Window) {
-		go func() {
-			d.emergencyStopComputer("")
-			d.emergencyStopCloudComputer()
-		}()
+		go d.emergencyStopLocalCodexComputer("")
 	}
 	exportDiagnostics := func(*mygo.MenuItem, *mygo.Window) { d.startDiagnosticsExport(tx) }
 	goBack := func(*mygo.MenuItem, *mygo.Window) { d.stepMainWindowHistory(false) }
@@ -214,8 +189,14 @@ func (d *Desktop) shellMenusForPlatform(tx locales.Messages, platform string) (*
 	appSubmenu = append(appSubmenu,
 		mygo.Separator(),
 		&mygo.MenuItem{ID: "settings", Label: settingsLabel, Accelerator: commandKey + "+,", Click: openSettings},
-		&mygo.MenuItem{ID: "pause-computer", Label: tx.PauseComputerControl(), Accelerator: computerEmergencyPauseAccelerator, Click: pauseComputer},
-		&mygo.MenuItem{ID: "stop-computer", Label: tx.StopComputerControl(), Accelerator: computerEmergencyStopAccelerator, Click: stopComputer},
+	)
+	if platform == "darwin" {
+		appSubmenu = append(appSubmenu, &mygo.MenuItem{
+			ID: "stop-computer", Label: tx.StopComputerControl(),
+			Accelerator: computerEmergencyStopAccelerator, Click: stopComputer,
+		})
+	}
+	appSubmenu = append(appSubmenu,
 		mygo.Separator(),
 		&mygo.MenuItem{Role: mygo.RoleServices},
 		mygo.Separator(),
@@ -266,14 +247,6 @@ func (d *Desktop) shellMenusForPlatform(tx locales.Messages, platform string) (*
 			}},
 		mygo.Separator(),
 		{Role: mygo.RoleQuit, Label: tx.Quit()},
-	}
-	if d.desktopWorkbench || platform != "darwin" {
-		isPause := func(item *mygo.MenuItem) bool { return item.ID == "pause-computer" }
-		appMenu.Submenu = slices.DeleteFunc(appMenu.Submenu, isPause)
-	}
-	if platform != "darwin" {
-		isStop := func(item *mygo.MenuItem) bool { return item.ID == "stop-computer" }
-		appMenu.Submenu = slices.DeleteFunc(appMenu.Submenu, isStop)
 	}
 	return mygo.NewMenu(appItems), mygo.NewMenu(trayItems)
 }

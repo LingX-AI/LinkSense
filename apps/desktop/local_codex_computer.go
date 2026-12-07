@@ -24,7 +24,16 @@ const (
 	localComputerPermissionRequired      = "COMPUTER_PERMISSION_REQUIRED"
 )
 
-var errLocalComputerPermission = errors.New(localComputerPermissionRequired)
+var (
+	errLocalComputerPermission   = errors.New(localComputerPermissionRequired)
+	errComputerUnavailable       = errors.New("COMPUTER_UNAVAILABLE")
+	errComputerInvalid           = errors.New("COMPUTER_INVALID")
+	errComputerBusy              = errors.New("COMPUTER_BUSY")
+	errComputerCanceled          = errors.New("COMPUTER_CANCELED")
+	errComputerTimeout           = errors.New("COMPUTER_TIMEOUT")
+	errComputerPickerCanceled    = errors.New("computer picker canceled")
+	errComputerPickerUnavailable = errors.New("computer picker unavailable")
+)
 
 type LocalCodexComputerStatus struct {
 	State     string `json:"state"`

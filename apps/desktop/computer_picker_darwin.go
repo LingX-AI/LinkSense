@@ -7,19 +7,90 @@ package main
 // The picker is a MyGo native-UI sheet, not the shared WebView page. It shows
 // only sanitized, bounded application names and window titles from the signed
 // driver's inventory. The selected four-part window identity stays in this
-// process; the page, device socket, server, tools and diagnostics never see
-// it. An explicit row choice plus the confirm button (or Return on a focused
+// process; the page, server, model and diagnostics never see it. An explicit
+// row choice plus the confirm button (or Return on a focused
 // list) is required, the window must still have focus, and closing, Escape or
 // Cancel reports a cancellation.
 
 import (
 	"context"
+	"strings"
 	"sync"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/LingX-AI/linksense/apps/desktop/locales"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 )
+
+type computerPickerOption struct {
+	Label  string
+	Target computerSelectedTarget
+}
+
+type computerPickerCandidate struct {
+	AppName string
+	Title   string
+	Target  computerSelectedTarget
+}
+
+func computerPickerOptions(candidates []computerPickerCandidate) []computerPickerOption {
+	options := make([]computerPickerOption, 0, len(candidates))
+	for _, candidate := range candidates {
+		label := computerDisplayLabel(candidate.AppName, candidate.Title)
+		if label != "" {
+			options = append(options, computerPickerOption{Label: label, Target: candidate.Target})
+		}
+	}
+	return options
+}
+
+func computerDisplayLabel(appName, title string) string {
+	app := sanitizeComputerDisplayText(appName, 120)
+	title = sanitizeComputerDisplayText(title, 200)
+	switch {
+	case app != "" && title != "":
+		return app + " — " + title
+	case app != "":
+		return app
+	default:
+		return title
+	}
+}
+
+func sanitizeComputerDisplayText(value string, maxUnits int) string {
+	if maxUnits <= 0 || !utf8.ValidString(value) {
+		return ""
+	}
+	var builder strings.Builder
+	units, lastSpace := 0, true
+	for _, char := range value {
+		if unicode.IsControl(char) || char == '‪' || char == '‫' || char == '‬' ||
+			char == '‭' || char == '‮' || char == '⁦' || char == '⁧' ||
+			char == '⁨' || char == '⁩' || char == '‎' || char == '‏' {
+			char = ' '
+		}
+		if unicode.IsSpace(char) {
+			if lastSpace {
+				continue
+			}
+			char, lastSpace = ' ', true
+		} else {
+			lastSpace = false
+		}
+		width := 1
+		if char > 0xFFFF {
+			width = 2
+		}
+		if units+width > maxUnits {
+			break
+		}
+		builder.WriteRune(char)
+		units += width
+	}
+	return strings.TrimSpace(builder.String())
+}
 
 type computerPickerOutcome struct {
 	target   computerSelectedTarget
