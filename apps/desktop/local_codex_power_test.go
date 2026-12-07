@@ -131,7 +131,9 @@ func TestLocalCodexKeepRunningAcquireDoesNotHoldRuntimeStateLock(t *testing.T) {
 }
 
 type powerComputerSession struct {
-	stopped chan localCodexComputerScope
+	stopped     chan localCodexComputerScope
+	admission   atomic.Bool
+	cleanupDone chan struct{}
 }
 
 func (s *powerComputerSession) prepare(
@@ -161,10 +163,9 @@ func (s *powerComputerSession) status(string) LocalCodexComputerStatus {
 }
 
 func (s *powerComputerSession) stop(scope localCodexComputerScope, _ bool) <-chan struct{} {
+	s.admission.Store(false)
 	s.stopped <- scope
-	done := make(chan struct{})
-	close(done)
-	return done
+	return s.cleanupDone
 }
 
 func (*powerComputerSession) busy() bool      { return false }
@@ -176,7 +177,10 @@ func TestPowerLossRevokesComputerUseWithoutInterruptingTheTurn(t *testing.T) {
 	const threadID = "11111111-1111-7111-8111-111111111111"
 	const turnID = "22222222-2222-7222-8222-222222222222"
 	turnCtx, cancelComputer := context.WithCancel(t.Context())
-	session := &powerComputerSession{stopped: make(chan localCodexComputerScope, 1)}
+	session := &powerComputerSession{
+		stopped: make(chan localCodexComputerScope, 1), cleanupDone: make(chan struct{}),
+	}
+	session.admission.Store(true)
 	client := &localCodexClient{
 		activeTurns: map[string]localCodexTurnExecution{
 			threadID: {
@@ -197,7 +201,19 @@ func TestPowerLossRevokesComputerUseWithoutInterruptingTheTurn(t *testing.T) {
 	}
 	d.localCodex.run = run
 
-	d.stopLocalCodexComputerForPowerEvent()
+	returned := make(chan struct{})
+	go func() {
+		d.stopLocalCodexComputerForPowerEvent()
+		close(returned)
+	}()
+	select {
+	case <-returned:
+	case <-time.After(time.Second):
+		t.Fatal("power callback waited for asynchronous Computer Use cleanup")
+	}
+	if session.admission.Load() {
+		t.Fatal("power callback returned before closing Computer Use admission")
+	}
 	select {
 	case scope := <-session.stopped:
 		if scope.thread != threadID || scope.turn != turnID {

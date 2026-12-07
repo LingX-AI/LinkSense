@@ -70,27 +70,25 @@ func (d *Desktop) releaseLocalCodexKeepRunning() {
 }
 
 func (d *Desktop) stopLocalCodexComputerForPowerEvent() {
-	go func() {
-		state := &d.localCodex
-		state.mu.Lock()
-		run := state.run
-		state.mu.Unlock()
-		if run == nil || run.client == nil {
-			return
+	state := &d.localCodex
+	state.mu.Lock()
+	run := state.run
+	state.mu.Unlock()
+	if run == nil || run.client == nil {
+		return
+	}
+	run.client.mu.Lock()
+	scopes := make([]localCodexComputerScope, 0, len(run.client.activeTurns))
+	for threadID, execution := range run.client.activeTurns {
+		if execution.turnID != "" && execution.cancelComputer != nil {
+			scopes = append(scopes, localCodexComputerScope{thread: threadID, turn: execution.turnID})
 		}
-		run.client.mu.Lock()
-		scopes := make([]localCodexComputerScope, 0, len(run.client.activeTurns))
-		for threadID, execution := range run.client.activeTurns {
-			if execution.turnID != "" && execution.cancelComputer != nil {
-				scopes = append(scopes, localCodexComputerScope{thread: threadID, turn: execution.turnID})
-			}
-		}
-		run.client.mu.Unlock()
-		for _, scope := range scopes {
-			run.client.revokeComputer(scope)
-		}
-		d.syncLocalCodexKeepRunning()
-	}()
+	}
+	run.client.mu.Unlock()
+	for _, scope := range scopes {
+		run.client.revokeComputerForPowerEvent(scope)
+	}
+	go d.syncLocalCodexKeepRunning()
 }
 
 func (d *Desktop) refreshLocalCodexAfterPowerEvent() {

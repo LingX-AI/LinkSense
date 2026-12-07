@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -32,10 +33,13 @@ const (
 )
 
 var (
-	errLocalCodexUnavailable = errors.New("DESKTOP_CODEX_UNAVAILABLE")
-	errLocalCodexRequest     = errors.New("DESKTOP_CODEX_REQUEST_FAILED")
-	errLocalCodexTimeout     = errors.New("DESKTOP_CODEX_REQUEST_TIMEOUT")
-	localCodexVersionPattern = regexp.MustCompile(`^codex(?:-cli)?\s+(\d+)\.(\d+)\.(\d+)([-+][A-Za-z0-9.+-]+)?$`)
+	errLocalCodexUnavailable   = errors.New("DESKTOP_CODEX_UNAVAILABLE")
+	errLocalCodexRequest       = errors.New("DESKTOP_CODEX_REQUEST_FAILED")
+	errLocalCodexTimeout       = errors.New("DESKTOP_CODEX_REQUEST_TIMEOUT")
+	localCodexVersionPattern   = regexp.MustCompile(`^codex(?:-cli)?\s+(\d+)\.(\d+)\.(\d+)([-+][A-Za-z0-9.+-]+)?$`)
+	localCodexVerifiedVersions = map[string]struct{}{
+		localCodexMinimumVersion: {},
+	}
 )
 
 type LocalCodexState string
@@ -315,20 +319,8 @@ func parseLocalCodexVersion(output string) (string, bool) {
 		return "", false
 	}
 	version := strings.Join(match[1:4], ".") + match[4]
-	minimum := strings.Split(localCodexMinimumVersion, ".")
-	compatible := true
-	for i, floorPart := range minimum {
-		part, err := strconv.Atoi(match[i+1])
-		if err != nil {
-			return "", false
-		}
-		floor, _ := strconv.Atoi(floorPart)
-		if part != floor {
-			compatible = part > floor
-			break
-		}
-	}
-	return version, compatible && !strings.HasPrefix(match[4], "-")
+	_, compatible := localCodexVerifiedVersions[version]
+	return version, compatible
 }
 
 func localCodexLaunchArgs(baseURL, searchPath, privateRoot string) []string {
@@ -397,6 +389,7 @@ type localCodexClient struct {
 	activeTurns        map[string]localCodexTurnExecution
 	computer           *localCodexComputer
 	computerItems      map[localCodexItemKey]localCodexComputerItem
+	protocolInvalid    atomic.Bool
 	initializeDuration time.Duration
 	handshakeDuration  time.Duration
 }
@@ -588,6 +581,11 @@ func (c *localCodexClient) terminate() {
 		_ = c.output.Close()
 		c.stopProcess()
 	})
+}
+
+func (c *localCodexClient) failProtocol() {
+	c.protocolInvalid.Store(true)
+	c.terminate()
 }
 
 func (c *localCodexClient) readMessages() {

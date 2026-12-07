@@ -323,7 +323,7 @@ func (c *localCodexClient) list(ctx context.Context, cursor, searchTerm string, 
 	}
 	page := LocalCodexThreadPage{Threads: make([]LocalCodexThread, 0, len(result.Data)), NextCursor: result.NextCursor}
 	for _, wire := range result.Data {
-		thread, ok := projectLocalCodexThread(wire)
+		thread, ok := c.projectLocalCodexThread(wire)
 		if !ok {
 			return LocalCodexThreadPage{}, errLocalCodexRequest
 		}
@@ -340,7 +340,7 @@ func (c *localCodexClient) Read(ctx context.Context, threadID string) (LocalCode
 	if err := c.call(ctx, "thread/read", map[string]any{"threadId": threadID, "includeTurns": false}, &result); err != nil {
 		return LocalCodexThread{}, err
 	}
-	if thread, ok := projectLocalCodexThread(result.Thread); ok && thread.ID == threadID {
+	if thread, ok := c.projectLocalCodexThread(result.Thread); ok && thread.ID == threadID {
 		return thread, nil
 	}
 	return LocalCodexThread{}, errLocalCodexRequest
@@ -936,10 +936,17 @@ func (c *localCodexClient) handleNotification(method string, params json.RawMess
 			Turn     localCodexTurnWire
 		}
 		if json.Unmarshal(params, &input) != nil || !validUUID(input.ThreadID) {
+			c.failProtocol()
 			return
 		}
 		turn, ok := projectLocalCodexTurn(input.Turn)
 		if !ok {
+			c.failProtocol()
+			return
+		}
+		if (method == "turn/started" && turn.Status != "inProgress") ||
+			(method == "turn/completed" && turn.Status == "inProgress") {
+			c.failProtocol()
 			return
 		}
 		kind := "turnStarted"
@@ -991,14 +998,27 @@ func (c *localCodexClient) handleNotification(method string, params json.RawMess
 			Item             localCodexItemWire
 		}
 		if json.Unmarshal(params, &input) != nil || !validUUID(input.ThreadID) || !validLocalCodexOpaque(input.TurnID, 256) {
+			c.failProtocol()
 			return
 		}
 		if input.Item.Type == "mcpToolCall" {
+			if !validIgnoredLocalCodexItem(input.Item) {
+				c.failProtocol()
+				return
+			}
 			c.noteComputerItem(localCodexItemKey{input.ThreadID, input.TurnID, input.Item.ID},
 				input.Item.Server, input.Item.Tool, input.Item.Status, input.Item.Arguments, method == "item/completed")
+			return
+		}
+		if input.Item.Type == "reasoning" {
+			if !validIgnoredLocalCodexItem(input.Item) {
+				c.failProtocol()
+			}
+			return
 		}
 		item, ok := projectLocalCodexItem(input.Item)
 		if !ok {
+			c.failProtocol()
 			return
 		}
 		if item.Kind == "user" && item.ClientUserMessageID != "" {
@@ -1038,20 +1058,25 @@ func (c *localCodexClient) handleNotification(method string, params json.RawMess
 		c.emit(LocalCodexEvent{Kind: kind, ThreadID: input.ThreadID, TurnID: input.TurnID, Item: &item})
 	case "item/agentMessage/delta":
 		var input struct{ ThreadID, TurnID, ItemID, Delta string }
-		if json.Unmarshal(params, &input) == nil && validUUID(input.ThreadID) &&
-			validLocalCodexOpaque(input.TurnID, 256) && validLocalCodexOpaque(input.ItemID, 256) && input.Delta != "" {
-			c.emit(LocalCodexEvent{Kind: "assistantDelta", ThreadID: input.ThreadID, TurnID: input.TurnID,
-				ItemID: input.ItemID, Delta: localCodexBoundedText(input.Delta, localCodexMaxText)})
+		if json.Unmarshal(params, &input) != nil || !validUUID(input.ThreadID) ||
+			!validLocalCodexOpaque(input.TurnID, 256) || !validLocalCodexOpaque(input.ItemID, 256) ||
+			input.Delta == "" || !utf8.ValidString(input.Delta) || strings.ContainsRune(input.Delta, 0) {
+			c.failProtocol()
+			return
 		}
+		c.emit(LocalCodexEvent{Kind: "assistantDelta", ThreadID: input.ThreadID, TurnID: input.TurnID,
+			ItemID: input.ItemID, Delta: localCodexBoundedText(input.Delta, localCodexMaxText)})
 	case "item/commandExecution/outputDelta":
 		var input struct{ ThreadID, TurnID, ItemID, Delta string }
-		if json.Unmarshal(params, &input) == nil && validUUID(input.ThreadID) &&
-			validLocalCodexOpaque(input.TurnID, 256) && validLocalCodexOpaque(input.ItemID, 256) &&
-			input.Delta != "" && utf8.ValidString(input.Delta) && !strings.ContainsRune(input.Delta, 0) {
-			c.emit(LocalCodexEvent{Kind: "commandOutputDelta", ThreadID: input.ThreadID, TurnID: input.TurnID,
-				ItemID: input.ItemID, Delta: localCodexBoundedTail(input.Delta, localCodexMaxText),
-				Truncated: len(input.Delta) > localCodexMaxText})
+		if json.Unmarshal(params, &input) != nil || !validUUID(input.ThreadID) ||
+			!validLocalCodexOpaque(input.TurnID, 256) || !validLocalCodexOpaque(input.ItemID, 256) ||
+			input.Delta == "" || !utf8.ValidString(input.Delta) || strings.ContainsRune(input.Delta, 0) {
+			c.failProtocol()
+			return
 		}
+		c.emit(LocalCodexEvent{Kind: "commandOutputDelta", ThreadID: input.ThreadID, TurnID: input.TurnID,
+			ItemID: input.ItemID, Delta: localCodexBoundedTail(input.Delta, localCodexMaxText),
+			Truncated: len(input.Delta) > localCodexMaxText})
 	case "item/fileChange/patchUpdated":
 		var input struct {
 			ThreadID, TurnID, ItemID string
@@ -1059,10 +1084,12 @@ func (c *localCodexClient) handleNotification(method string, params json.RawMess
 		}
 		if json.Unmarshal(params, &input) != nil || !validUUID(input.ThreadID) ||
 			!validLocalCodexOpaque(input.TurnID, 256) || !validLocalCodexOpaque(input.ItemID, 256) {
+			c.failProtocol()
 			return
 		}
 		snapshot, ok := projectLocalCodexFileChanges(input.Changes)
 		if !ok || len(snapshot.changes) == 0 {
+			c.failProtocol()
 			return
 		}
 		key := localCodexItemKey{input.ThreadID, input.TurnID, input.ItemID}
@@ -1082,10 +1109,12 @@ func (c *localCodexClient) handleNotification(method string, params json.RawMess
 		var input struct{ ThreadID, TurnID, Diff string }
 		if json.Unmarshal(params, &input) != nil || !validUUID(input.ThreadID) ||
 			!validLocalCodexOpaque(input.TurnID, 256) {
+			c.failProtocol()
 			return
 		}
 		diff, truncated, ok := localCodexBoundedDiff(input.Diff, localCodexMaxDiffBytes, localCodexMaxDiffLines)
 		if !ok {
+			c.failProtocol()
 			return
 		}
 		c.mu.Lock()
@@ -1108,6 +1137,7 @@ func (c *localCodexClient) handleNotification(method string, params json.RawMess
 		if json.Unmarshal(params, &input) != nil || !validUUID(input.ThreadID) ||
 			!validLocalCodexOpaque(input.TurnID, 256) || input.TokenUsage.ModelContextWindow == nil ||
 			*input.TokenUsage.ModelContextWindow <= 0 || input.TokenUsage.Last.TotalTokens < 0 {
+			c.failProtocol()
 			return
 		}
 		usage := LocalCodexTokenUsage{
@@ -1125,11 +1155,13 @@ func (c *localCodexClient) handleNotification(method string, params json.RawMess
 		}
 		if json.Unmarshal(params, &input) != nil || !validUUID(input.ThreadID) ||
 			!validLocalCodexOpaque(input.TurnID, 256) || len(input.Plan) > localCodexMaxPlanSteps {
+			c.failProtocol()
 			return
 		}
 		plan := LocalCodexPlan{Steps: make([]LocalCodexPlanStep, 0, len(input.Plan))}
 		if input.Explanation != nil {
 			if !validLocalCodexPlanText(*input.Explanation, localCodexMaxText, true) {
+				c.failProtocol()
 				return
 			}
 			explanation := strings.TrimSpace(*input.Explanation)
@@ -1137,11 +1169,13 @@ func (c *localCodexClient) handleNotification(method string, params json.RawMess
 		}
 		for _, step := range input.Plan {
 			if !validLocalCodexPlanText(step.Step, localCodexMaxPlanStep, false) {
+				c.failProtocol()
 				return
 			}
 			switch step.Status {
 			case "pending", "inProgress", "completed":
 			default:
+				c.failProtocol()
 				return
 			}
 			step.Step = strings.TrimSpace(step.Step)
@@ -1156,10 +1190,12 @@ func (c *localCodexClient) handleNotification(method string, params json.RawMess
 			RequestID json.RawMessage
 		}
 		if json.Unmarshal(params, &input) != nil || !validUUID(input.ThreadID) {
+			c.failProtocol()
 			return
 		}
 		key, ok := localCodexWireID(input.RequestID)
 		if !ok {
+			c.failProtocol()
 			return
 		}
 		c.mu.Lock()
@@ -1209,6 +1245,20 @@ func projectLocalCodexThread(wire localCodexThreadWire) (LocalCodexThread, bool)
 		UpdatedAt: wire.UpdatedAt, Status: wire.Status.Type, Model: localCodexBoundedText(wire.Model, 240)}, true
 }
 
+func (c *localCodexClient) projectLocalCodexThread(wire localCodexThreadWire) (LocalCodexThread, bool) {
+	thread, ok := projectLocalCodexThread(wire)
+	if !ok || thread.Status != "active" {
+		return thread, ok
+	}
+	c.mu.Lock()
+	_, active := c.activeTurns[thread.ID]
+	c.mu.Unlock()
+	if !active {
+		thread.Status = "idle"
+	}
+	return thread, true
+}
+
 func projectLocalCodexTurn(wire localCodexTurnWire) (LocalCodexTurn, bool) {
 	if !validLocalCodexOpaque(wire.ID, 256) {
 		return LocalCodexTurn{}, false
@@ -1228,9 +1278,28 @@ func projectLocalCodexTurn(wire localCodexTurnWire) (LocalCodexTurn, bool) {
 	for _, raw := range wire.Items {
 		if item, ok := projectLocalCodexItem(raw); ok {
 			turn.Items = append(turn.Items, item)
+		} else if !validIgnoredLocalCodexItem(raw) {
+			return LocalCodexTurn{}, false
 		}
 	}
 	return turn, true
+}
+
+func validIgnoredLocalCodexItem(wire localCodexItemWire) bool {
+	if !validLocalCodexOpaque(wire.ID, 256) {
+		return false
+	}
+	switch wire.Type {
+	case "reasoning", "mcpToolCall":
+	default:
+		return false
+	}
+	switch wire.Status {
+	case "", "inProgress", "completed", "failed", "declined":
+		return true
+	default:
+		return false
+	}
 }
 
 func projectLocalCodexError(raw json.RawMessage) LocalCodexErrorCode {

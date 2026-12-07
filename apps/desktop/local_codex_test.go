@@ -40,6 +40,7 @@ func localCodexFixture() error {
 	decisions := make(map[string]string)
 	questionAnswers := make(map[string]map[string][]string)
 	var lastSearch, renamed, steered, startedClientID, steeredClientID, historyClientID string
+	nativeThreadStatus := "idle"
 	var startedImages, steeredImages int
 	var deleted bool
 	for input.Scan() {
@@ -66,6 +67,20 @@ func localCodexFixture() error {
 			}
 			lastSearch = params.SearchTerm
 			result = map[string]any{"data": []any{}}
+		case "thread/read":
+			var params struct{ ThreadID string }
+			if json.Unmarshal(message.Params, &params) != nil || params.ThreadID != localCodexFixtureThread {
+				return errors.New("invalid thread read request")
+			}
+			result = map[string]any{"thread": map[string]any{
+				"id": localCodexFixtureThread, "cwd": home, "modelProvider": localCodexProviderID,
+				"status": map[string]string{"type": nativeThreadStatus},
+			}}
+		case "fixture/thread-status":
+			if json.Unmarshal(message.Params, &nativeThreadStatus) != nil ||
+				(nativeThreadStatus != "idle" && nativeThreadStatus != "active") {
+				return errors.New("invalid fixture thread status")
+			}
 		case "thread/name/set":
 			var params struct{ ThreadID, Name string }
 			if json.Unmarshal(message.Params, &params) != nil || params.ThreadID != localCodexFixtureThread {
@@ -447,6 +462,9 @@ func TestLocalCodexFindsCompatibleNpmInstallFromFinderPath(t *testing.T) {
 	if _, compatible := parseLocalCodexVersion("codex-cli " + localCodexMinimumVersion + "-rc.1"); compatible {
 		t.Error("prereleases must not be treated as stable")
 	}
+	if _, compatible := parseLocalCodexVersion("codex-cli 0.175.0"); compatible {
+		t.Error("an unverified newer Codex release was accepted outside the compatibility matrix")
+	}
 }
 
 func TestLocalCodexCheckRecoversFromMissingSavedExecutable(t *testing.T) {
@@ -594,6 +612,28 @@ func TestLocalCodexThreadRequiresSelectedPermissionProfileAndOnlyWorkspaceRoot(t
 	}
 	if _, err = client.Resume(ctx, thread.ID, workspace, "fixture-extra-root"); !errors.Is(err, errLocalCodexRequest) {
 		t.Fatalf("resume accepted an additional runtime workspace root: %v", err)
+	}
+}
+
+func TestRecoveredActiveThreadCanResumeAndStartNewTurn(t *testing.T) {
+	client, ctx := startLocalCodexFixture(t, nil)
+	if err := client.call(ctx, "fixture/thread-status", "active", nil); err != nil {
+		t.Fatal(err)
+	}
+	thread, err := client.Read(ctx, localCodexFixtureThread)
+	if err != nil || thread.Status != "idle" {
+		t.Fatalf("recovered thread = %+v, %v", thread, err)
+	}
+	if _, err := client.Resume(ctx, thread.ID, thread.Cwd, "fixture-model"); err != nil {
+		t.Fatalf("resume recovered thread: %v", err)
+	}
+	turn, err := client.StartTurn(ctx, thread.ID, "fixture-model", "", "Continue recovered task.")
+	if err != nil || turn.Status != "inProgress" {
+		t.Fatalf("continue recovered thread = %+v, %v", turn, err)
+	}
+	active, err := client.Read(ctx, localCodexFixtureThread)
+	if err != nil || active.Status != "active" {
+		t.Fatalf("current runtime active thread = %+v, %v", active, err)
 	}
 }
 

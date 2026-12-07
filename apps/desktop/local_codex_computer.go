@@ -469,6 +469,22 @@ func (c *localCodexClient) revokeComputer(scope localCodexComputerScope) <-chan 
 	return terminal
 }
 
+func (c *localCodexClient) revokeComputerForPowerEvent(scope localCodexComputerScope) {
+	if c.computer == nil {
+		return
+	}
+	c.mu.Lock()
+	execution := c.activeTurns[scope.thread]
+	if execution.turnID != scope.turn || execution.cancelComputer == nil {
+		c.mu.Unlock()
+		return
+	}
+	execution.cancelComputer()
+	c.mu.Unlock()
+	c.computer.session.stop(scope, true)
+	go c.cancelComputerApprovals(scope, "")
+}
+
 func (c *localCodexClient) cancelComputerApprovals(scope localCodexComputerScope, selectionID string) {
 	c.mu.Lock()
 	var pending []localCodexPendingApproval

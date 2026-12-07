@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -73,8 +74,12 @@ func TestLocalCodexInstalledCLIIgnoresWorkspaceConfiguration(t *testing.T) {
 		sequence := requests.Add(1)
 		w.Header().Set("Content-Type", "text/event-stream")
 		if sequence%2 == 1 {
+			command := `test -z "${LINKSENSE_TEST_ROOT_CONFIG+x}${LINKSENSE_TEST_FOLDER_CONFIG+x}" && printf 'workspace config inactive' > fixture.txt && cat fixture.txt`
+			if runtime.GOOS == "windows" {
+				command = `powershell -NoProfile -NonInteractive -Command "$ErrorActionPreference='Stop'; if ($null -ne $env:LINKSENSE_TEST_ROOT_CONFIG -or $null -ne $env:LINKSENSE_TEST_FOLDER_CONFIG) { exit 1 }; [IO.File]::WriteAllText((Join-Path (Get-Location) 'fixture.txt'), 'workspace config inactive', [Text.UTF8Encoding]::new($false)); [Console]::Write([IO.File]::ReadAllText((Join-Path (Get-Location) 'fixture.txt')))"`
+			}
 			arguments, _ := json.Marshal(map[string]string{
-				"cmd": `test -z "${LINKSENSE_TEST_ROOT_CONFIG+x}${LINKSENSE_TEST_FOLDER_CONFIG+x}" && printf 'workspace config inactive' > fixture.txt && cat fixture.txt`,
+				"cmd": command,
 			})
 			callID := fmt.Sprintf("workspace-fixture-%d", sequence)
 			localCodexSSEFixture(t, w, sequence, map[string]any{

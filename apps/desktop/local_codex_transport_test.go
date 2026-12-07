@@ -104,6 +104,30 @@ func TestLocalCodexTransportIgnoresUnknownNotifications(t *testing.T) {
 	awaitTransportClosed(t, client)
 }
 
+func TestLocalCodexTransportFailsClosedOnMalformedKnownNotifications(t *testing.T) {
+	for _, frame := range []string{
+		`{"method":"turn/started","params":{"threadId":"invalid","turn":{"id":"turn","status":"inProgress","items":[]}}}`,
+		`{"method":"turn/completed","params":{"threadId":"11111111-1111-7111-8111-111111111111","turn":{"id":"turn","status":"inProgress","items":[]}}}`,
+		`{"method":"item/started","params":{"threadId":"11111111-1111-7111-8111-111111111111","turnId":"turn","item":{"id":"item","type":"futureRequiredItem"}}}`,
+		`{"method":"item/agentMessage/delta","params":{"threadId":"11111111-1111-7111-8111-111111111111","turnId":"turn","itemId":"item","delta":""}}`,
+	} {
+		reader, writer, err := os.Pipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		client := transportTestClient(t, reader, nil)
+		go client.readMessages()
+		if _, err := writer.WriteString(frame + "\n"); err != nil {
+			t.Fatal(err)
+		}
+		awaitTransportClosed(t, client)
+		if !client.protocolInvalid.Load() {
+			t.Fatalf("known malformed notification did not record a protocol failure: %s", frame)
+		}
+		_ = writer.Close()
+	}
+}
+
 func TestLocalCodexTransportFailsClosedOnPartialAndOversizedFrames(t *testing.T) {
 	for _, test := range []struct {
 		name    string

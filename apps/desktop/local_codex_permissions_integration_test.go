@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -109,6 +110,9 @@ func TestLocalCodexInstalledCLIKeepsAccountHistoryPrivate(t *testing.T) {
 			`if /bin/cat '%s' >/dev/null 2>&1; then printf 'read another account'; elif /bin/cat '%s' >/dev/null 2>&1; then printf 'read other app data'; elif /usr/bin/curl --max-time 2 --silent 'http://%s/shell' >/dev/null 2>&1; then printf 'network allowed'; elif /bin/cat input.txt > output.txt; then printf 'local-fences-intact'; else printf 'workspace denied'; fi`,
 			siblingHistory, siblingData, r.Host,
 		)
+		if runtime.GOOS == "windows" {
+			command = windowsPermissionFixtureCommand(siblingHistory, siblingData, r.Host)
+		}
 		arguments := map[string]string{"cmd": command}
 		if sequence == 2 {
 			arguments["sandbox_permissions"] = "require_escalated"
@@ -171,4 +175,19 @@ func TestLocalCodexInstalledCLIKeepsAccountHistoryPrivate(t *testing.T) {
 			t.Fatal(ctx.Err())
 		}
 	}
+}
+
+func windowsPermissionFixtureCommand(siblingHistory, siblingData, host string) string {
+	quote := func(value string) string { return strings.ReplaceAll(value, "'", "''") }
+	return `powershell -NoProfile -NonInteractive -Command "` +
+		`$ErrorActionPreference='Stop'; ` +
+		`$history=$false; try { [IO.File]::ReadAllText('` + quote(siblingHistory) + `') | Out-Null; $history=$true } catch {}; ` +
+		`$appData=$false; try { [IO.File]::ReadAllText('` + quote(siblingData) + `') | Out-Null; $appData=$true } catch {}; ` +
+		`$network=$false; try { Invoke-WebRequest -UseBasicParsing -TimeoutSec 2 -Uri 'http://` + quote(host) + `/shell' | Out-Null; $network=$true } catch {}; ` +
+		`if ($history) { [Console]::Write('read another account') } ` +
+		`elseif ($appData) { [Console]::Write('read other app data') } ` +
+		`elseif ($network) { [Console]::Write('network allowed') } ` +
+		`elseif (Test-Path -LiteralPath 'input.txt') { ` +
+		`[IO.File]::WriteAllText((Join-Path (Get-Location) 'output.txt'), [IO.File]::ReadAllText('input.txt'), [Text.UTF8Encoding]::new($false)); ` +
+		`[Console]::Write('local-fences-intact') } else { [Console]::Write('workspace denied') }"`
 }

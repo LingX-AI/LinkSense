@@ -404,7 +404,11 @@ func (d *Desktop) watchLocalCodex(run *desktopLocalCodexRun, relay *localCodexRe
 	state.run = nil
 	state.status.State = LocalCodexUnavailable
 	state.status.RuntimeID = ""
-	d.recordDiagnosticError("DESKTOP_CODEX_UNAVAILABLE")
+	if run.client.protocolInvalid.Load() {
+		d.recordDiagnosticError("DESKTOP_PROTOCOL_ERROR")
+	} else {
+		d.recordDiagnosticError("DESKTOP_CODEX_UNAVAILABLE")
+	}
 	d.emitLocalCodexEvent(run, LocalCodexEvent{Kind: "runtimeClosed"})
 	close(run.done)
 	state.mu.Unlock()
