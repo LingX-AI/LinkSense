@@ -12,6 +12,7 @@ The release workflow mirrors every image in the verified release manifest to the
 | Visibility | public; tags are immutable |
 | Pull model | by digest |
 | Human tags | `<role>-<release-version>`, for example `api-v0.3.14`, `minio-client-v0.3.14` |
+| Platform tags | `<role>-<release-version>-linux-amd64`, `<role>-<release-version>-linux-arm64`, only when required to retain a child manifest |
 
 The public endpoint must have its access control whitelist enabled before GitHub-hosted runners or external installation hosts can reach it. The VPC endpoint works only inside the Alibaba Cloud VPC in `cn-shenzhen`. If only the VPC endpoint is available, GitHub-hosted runners cannot perform the mirror; run the mirror from a host inside the VPC instead of this workflow.
 
@@ -29,10 +30,12 @@ Repository variables (optional):
 - `ACR_REGISTRY`: defaults to `linksense-registry.cn-shenzhen.cr.aliyuncs.com`.
 - `ACR_REPOSITORY`: defaults to `rainbow/linksense`.
 
-The `mirror-acr` job in `.github/workflows/release.yml` runs on `ubuntu-24.04` after release assets are assembled. It requires `ACR_USERNAME` and `ACR_PASSWORD`, and blocks release publication if mirroring fails. It invokes:
+The `mirror-acr` job in `.github/workflows/release.yml` runs on `ubuntu-24.04` after release assets are assembled. It requires `ACR_USERNAME` and `ACR_PASSWORD`, and blocks release publication if mirroring fails. The job has a 180-minute limit because the Full image set includes multi-gigabyte images. It invokes:
 
 ```sh
-node scripts/release-image-mirror.mjs --manifest release-assets/release-manifest.env
+node scripts/release-image-mirror.mjs \
+  --manifest release-assets/release-manifest.env \
+  --verify-anonymous
 ```
 
 The script logs in with `skopeo login --password-stdin`; the password never appears in arguments or logs. It copies each manifest image with:
@@ -41,7 +44,11 @@ The script logs in with `skopeo login --password-stdin`; the password never appe
 skopeo copy --all --preserve-digests ...
 ```
 
-For an existing tag it compares digests: the same digest is skipped, a different digest fails because ACR tags are immutable. After every copy it verifies the destination digest matches the source digest, then verifies anonymous access to every mirrored tag. If the repository or instance requires login for reads, the release fails; enable public read or fix access control before publishing.
+Each copy gets up to three attempts for transient failures such as an interrupted connection. Before retrying, the script reads the destination tag. If ACR already committed the expected digest, the script continues. A different digest fails because ACR tags are immutable. Login and inspection have a two-minute command timeout. Each copy has a 180-minute command timeout, within the job's overall limit.
+
+Rerunning the job checks existing ACR tags from their raw index bytes. Matching indexes skip the full copy, and images with both child manifests already available skip the origin lookup as well. Skopeo can reuse blobs already uploaded by an interrupted copy.
+
+The script verifies both `linux/amd64` and `linux/arm64` child manifests for each index. If ACR reports a child manifest missing, the script copies that exact child digest to its immutable platform tag and checks the child by digest again. Keep these platform tags so ACR retains their child manifests. The final pass uses `skopeo inspect --raw --no-creds` to verify the index and both child manifests by repository and digest. If the repository or instance requires login for those reads, enable public read or fix access control before publishing.
 
 ## Installer behavior
 
@@ -63,17 +70,19 @@ Mirroring PostgreSQL, Redis, Silo, BusyBox, Elasticsearch, and Docling into a pu
 
 ## Verification
 
-Without credentials, after the mirror job succeeds:
+After the mirror job succeeds, set `digest` to the `IMAGE_LINKSENSE_API` digest from the release manifest and compare the hash below to that value.
 
 ```sh
-skopeo inspect --format '{{.Digest}}' \
-  docker://linksense-registry.cn-shenzhen.cr.aliyuncs.com/rainbow/linksense:api-v0.3.14
+skopeo inspect --raw --no-creds \
+  "docker://linksense-registry.cn-shenzhen.cr.aliyuncs.com/rainbow/linksense@$digest" \
+  > manifest.json
+sha256sum manifest.json
 ```
 
-The digest must equal the `IMAGE_LINKSENSE_API` digest in the release manifest. A pull by digest is the final check:
+A pull by digest also checks layer availability.
 
 ```sh
-docker pull linksense-registry.cn-shenzhen.cr.aliyuncs.com/rainbow/linksense@sha256:<manifest-digest>
+docker pull "linksense-registry.cn-shenzhen.cr.aliyuncs.com/rainbow/linksense@$digest"
 ```
 
 Run the installer network check with the production registry setting:
