@@ -14,7 +14,10 @@ import {
   getPendingClientBuild,
   observeServerBuild,
 } from "@/app/client-build"
-import { hostFetch } from "@/adapters/desktop/desktop-adapter"
+import {
+  getDesktopServerUrl,
+  hostFetch,
+} from "@/adapters/desktop/desktop-adapter"
 
 import { authSessionSchema, type AccessSession } from "@/api/contracts"
 import {
@@ -102,7 +105,7 @@ export function validateUploadResponseBuild(request: XMLHttpRequest): void {
 export type QueryValue = string | number | boolean | null | undefined
 
 export function buildApiUrl(path: string, query?: Record<string, QueryValue>) {
-  const baseUrl = API_BASE_URL
+  const baseUrl = getDesktopServerUrl() ?? API_BASE_URL
   const normalizedPath = path.startsWith("/") ? path : `/${path}`
   const url = new URL(
     `${baseUrl}/api/v1${normalizedPath}`,
