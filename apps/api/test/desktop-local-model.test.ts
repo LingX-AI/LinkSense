@@ -429,6 +429,68 @@ describe("standalone desktop model gateway", () => {
     }));
   });
 
+  it("estimates Chat Completions output independently of provider chunking metadata", async () => {
+    const output = "Canonical output should have stable estimated usage.";
+    const run = async (chunks: string[]) => {
+      const test = await fixture("chat_completions_bridge");
+      const frames = [
+        ...chunks.map((content, index) => ({
+          id: `chatcmpl-fixture-${index}`,
+          object: "chat.completion.chunk",
+          created: 1_800_000_000 + index,
+          model,
+          system_fingerprint: `metadata-${index}-${"x".repeat(80)}`,
+          choices: [{ delta: { content }, finish_reason: null }],
+        })),
+        {
+          id: "chatcmpl-fixture-terminal",
+          object: "chat.completion.chunk",
+          created: 1_800_000_999,
+          model,
+          system_fingerprint: "terminal-metadata",
+          choices: [{ delta: {}, finish_reason: "stop" }],
+        },
+      ];
+      test.fetcher.mockResolvedValueOnce(new Response([
+        ...frames.map(frame => `data: ${JSON.stringify(frame)}\n\n`),
+        "data: [DONE]\n\n",
+      ].join(""), { headers: { "content-type": "text/event-stream" } }));
+
+      const response = await test.respond(await test.issue());
+      expect(response.statusCode).toBe(200);
+      expect(response.body).toContain("event: response.completed");
+      const recorded = test.recordModelUsage.mock.calls[0]?.[0];
+      expect(recorded?.measurementMethod).toBe("estimated");
+      return recorded?.tokenUsage.outputTokens;
+    };
+
+    const singleChunk = await run([output]);
+    const manyChunks = await run(output.match(/.{1,3}/gu) ?? []);
+
+    expect(singleChunk).toBeGreaterThan(0);
+    expect(manyChunks).toBe(singleChunk);
+  });
+
+  it("estimates the same native Responses output for JSON and SSE transports", async () => {
+    const response = { ...completion, usage: undefined };
+    const json = await fixture();
+    json.fetcher.mockResolvedValueOnce(Response.json(response));
+    expect((await json.respond(await json.issue(), { ...input, stream: false })).statusCode).toBe(200);
+
+    const streamed = await fixture();
+    streamed.fetcher.mockResolvedValueOnce(sse({
+      type: "response.completed",
+      response,
+    }));
+    expect((await streamed.respond(await streamed.issue())).statusCode).toBe(200);
+
+    const jsonUsage = json.recordModelUsage.mock.calls[0]?.[0];
+    const streamedUsage = streamed.recordModelUsage.mock.calls[0]?.[0];
+    expect(jsonUsage?.measurementMethod).toBe("estimated");
+    expect(streamedUsage?.measurementMethod).toBe("estimated");
+    expect(streamedUsage?.tokenUsage.outputTokens).toBe(jsonUsage?.tokenUsage.outputTokens);
+  });
+
   it("prefers provider usage that follows a Chat Completions finish chunk", async () => {
     const test = await fixture("chat_completions_bridge");
     test.fetcher.mockResolvedValueOnce(new Response([
@@ -450,6 +512,70 @@ describe("standalone desktop model gateway", () => {
         totalTokens: 15,
       }),
     }));
+  });
+
+  it("records an incomplete terminal from its canonical output without claiming completion", async () => {
+    const test = await fixture();
+    const incomplete = {
+      ...completion,
+      status: "incomplete",
+      usage: undefined,
+      incomplete_details: { reason: "max_output_tokens" },
+      output: completion.output.map(item => ({ ...item, status: "incomplete" })),
+    };
+    test.fetcher.mockResolvedValueOnce(sse({
+      type: "response.incomplete",
+      response: incomplete,
+    }));
+
+    const response = await test.respond(await test.issue());
+
+    expect(response.statusCode).toBe(200);
+    expect(response.body).toContain("event: response.incomplete");
+    expect(response.body).not.toContain("event: response.completed");
+    expect(test.recordModelUsage).toHaveBeenCalledWith(expect.objectContaining({
+      measurementMethod: "estimated",
+      tokenUsage: expect.objectContaining({ outputTokens: expect.any(Number) }),
+    }));
+    expect(test.recordModelUsage.mock.calls[0]?.[0].tokenUsage.outputTokens).toBeGreaterThan(0);
+  });
+
+  it("does not record estimated usage or emit completion for an abruptly closed Chat Completions stream", async () => {
+    const test = await fixture("chat_completions_bridge");
+    test.fetcher.mockResolvedValueOnce(new Response(
+      `data: ${JSON.stringify({
+        choices: [{ delta: { content: "Partial output" }, finish_reason: null }],
+      })}\n\n`,
+      { headers: { "content-type": "text/event-stream" } },
+    ));
+    const server = await test.app.listen({ host: "127.0.0.1", port: 0 });
+    const response = await fetch(`${server}${DESKTOP_LOCAL_MODEL_PATH}/responses`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${await test.issue()}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify(input),
+    });
+    const reader = response.body?.getReader();
+    if (!reader) throw new Error("Missing local model response body");
+    const decoder = new TextDecoder();
+    let observed = "";
+    let failed = false;
+    try {
+      for (;;) {
+        const part = await reader.read();
+        if (part.done) break;
+        observed += decoder.decode(part.value, { stream: true });
+      }
+    } catch {
+      failed = true;
+    }
+
+    expect(response.status).toBe(200);
+    expect(failed).toBe(true);
+    expect(observed).not.toContain("response.completed");
+    expect(test.recordModelUsage).not.toHaveBeenCalled();
   });
 
   it("fails a non-stream response when usage persistence fails", async () => {
@@ -530,7 +656,12 @@ describe("standalone desktop model gateway", () => {
     const response = await test.respond(await test.issue());
     expect(response.statusCode).toBe(200);
     expect(response.body).toContain("context_length_exceeded");
+    expect(response.body).not.toContain("response.completed");
     expect(response.body).not.toContain(upstreamKey);
+    expect(test.recordModelUsage).toHaveBeenCalledWith(expect.objectContaining({
+      measurementMethod: "estimated",
+      tokenUsage: expect.objectContaining({ outputTokens: 0 }),
+    }));
     expect(test.fetcher.mock.calls.map(([url]) => url.toString())).toEqual([
       `${baseUrl}/responses`, "https://models.example.test/responses",
     ]);
