@@ -314,6 +314,18 @@ test("Nginx revalidates stable embed assets and only caches fingerprinted assets
   assert.doesNotMatch(config, /\/assets\/app\.css "public,[^"]*immutable";/u);
 });
 
+test("Web Nginx compresses static bundles without compressing proxied API responses", async () => {
+  const config = await readFile(nginxConfigPath, "utf8");
+  const serverSettings = section(config, "server {", "location = /index.html");
+  assert.match(serverSettings, /\bgzip_vary on;/u);
+  assert.match(serverSettings, /\bgzip_proxied any;/u);
+  assert.match(serverSettings, /\bgzip_types [^;]*\btext\/css\b[^;]*\bapplication\/javascript\b/u);
+  assert.doesNotMatch(serverSettings, /\bgzip on;/u);
+  assert.match(config, /location \/assets\/\s*\{\s*gzip on;/u);
+  assert.match(config, /location ~ \\\.mjs\$\s*\{\s*gzip on;/u);
+  assert.doesNotMatch(section(config, "location /api/", "location ^~ /api/v1/interactive-app-runtime/"), /\bgzip on;/u);
+});
+
 test("Nginx never caches the application entry document or SPA fallbacks", async () => {
   const config = await readFile(nginxConfigPath, "utf8");
   const indexLocation = section(
@@ -1144,23 +1156,33 @@ test("Web image builds and serves the bilingual Help Center with the application
   assert.ok(buildDocsIndex < copyDocsBuildIndex);
 });
 
-test("Web image normalizes static asset permissions for the unprivileged Nginx worker", async () => {
+test("Web and Docs images normalize assets for Nginx before copying them into runtime layers", async () => {
   const dockerfile = await readFile(webDockerfilePath, "utf8");
+  const docsCopyIndex = dockerfile.indexOf(
+    "COPY --from=docs-build /workspace/apps/docs/build /usr/share/nginx/html/help",
+  );
   const webCopyIndex = dockerfile.indexOf(
     "COPY --from=build /workspace/apps/web/dist /usr/share/nginx/html",
   );
-  const docsCopyIndex = dockerfile.lastIndexOf(
-    "COPY --from=docs-build /workspace/apps/docs/build /usr/share/nginx/html/help",
+  const docsPermissionIndex = dockerfile.indexOf(
+    "chmod -R u=rwX,go=rX apps/docs/build",
   );
-  const permissionIndex = dockerfile.lastIndexOf(
-    "RUN chmod -R u=rwX,go=rX /usr/share/nginx/html",
+  const webPermissionIndex = dockerfile.indexOf(
+    "chmod -R u=rwX,go=rX apps/web/dist",
+  );
+  const deduplicateIndex = dockerfile.indexOf(
+    "node deploy/docker/deduplicate-web-assets.mjs apps/web/dist",
   );
 
   assert.notEqual(webCopyIndex, -1);
   assert.notEqual(docsCopyIndex, -1);
-  assert.notEqual(permissionIndex, -1);
-  assert.ok(webCopyIndex < permissionIndex);
-  assert.ok(docsCopyIndex < permissionIndex);
+  assert.notEqual(webPermissionIndex, -1);
+  assert.notEqual(docsPermissionIndex, -1);
+  assert.notEqual(deduplicateIndex, -1);
+  assert.ok(docsPermissionIndex < docsCopyIndex);
+  assert.ok(webPermissionIndex < webCopyIndex);
+  assert.ok(deduplicateIndex < webCopyIndex);
+  assert.doesNotMatch(dockerfile, /RUN chmod[^\n]*\/usr\/share\/nginx\/html/u);
 });
 
 test("API image bundles the bilingual Help Center into the built-in documentation Skill", async () => {
