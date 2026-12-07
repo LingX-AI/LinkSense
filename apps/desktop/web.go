@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"errors"
-	"net/http"
 	"net/url"
 	"path/filepath"
 	"runtime"
@@ -69,30 +68,37 @@ type Desktop struct {
 
 func (d *Desktop) configure(profile ServerProfile, store credentialStore, dataRoot string) {
 	server, _ := profile.ServerURL()
-	d.server = server
-	d.serverProfile = profile
-	d.dataRoot = dataRoot
 	client := newDesktopHTTPClient(server, profile.InstanceID, store)
-	d.session = client.Transport.(*sessionTransport)
-	d.session.account = &d.account
-	d.session.offlineEnabled = d.desktopWorkbench
-	d.session.signedOutPath = filepath.Join(
+	session := client.Transport.(*sessionTransport)
+	session.account = &d.account
+	session.offlineEnabled = d.desktopWorkbench
+	session.signedOutPath = filepath.Join(
 		dataRoot,
 		"sessions",
 		serverCredentialKey(profile.InstanceID, server, "refresh")+".signed-out",
 	)
 	d.account.setOnClear(func() {
 		d.cancelInvalidLocalCodex()
-		if d.updates != nil {
-			d.updates.cancelUpdateNotification()
+		d.mu.RLock()
+		updates := d.updates
+		d.mu.RUnlock()
+		if updates != nil {
+			updates.cancelUpdateNotification()
 		}
 	})
+	d.mu.Lock()
+	d.server = server
+	d.serverProfile = profile
+	d.desktopLoginPath = profile.DesktopLoginPath
+	d.dataRoot = dataRoot
+	d.session = session
 	if runtime.GOOS == "darwin" && desktopUpdateFeed != "" {
 		// Only C's self-hosted URL-directory workflow gets the in-place
 		// lifecycle. Legacy package feeds keep CheckForUpdate and can never
 		// stage an install; Windows keeps the same check-only bridge.
 		d.updates = newDesktopUpdates(d)
 	}
+	d.mu.Unlock()
 	d.localCodex.mu.Lock()
 	d.localCodex.closed = false
 	d.localCodex.mu.Unlock()
@@ -111,24 +117,26 @@ func (d *Desktop) shutdown() {
 }
 
 func (d *Desktop) ClearSession(ctx context.Context) error {
-	if err := d.checkCaller(ctx); err != nil {
+	d.mu.Lock()
+	if err := d.checkCallerLocked(ctx); err != nil {
+		d.mu.Unlock()
 		return err
 	}
-	return d.clearSession()
-}
-
-func (d *Desktop) clearSession() error {
-	d.session.requestSignOut()
-	d.cancelSignIn()
-	return d.session.clearSession()
-}
-
-func (d *Desktop) roundTrip(request *http.Request) (*http.Response, error) {
-	if d.session == nil {
-		return nil, errors.New("DESKTOP_HOST_NOT_READY")
+	session := d.session
+	if session == nil || !session.active() {
+		d.mu.Unlock()
+		return errors.New("DESKTOP_HOST_NOT_READY")
 	}
-	return d.session.RoundTrip(request)
+	session.markSignOut()
+	attempt := d.login
+	d.mu.Unlock()
+	if attempt != nil {
+		attempt.cancel()
+	}
+	session.clearAccount()
+	return session.clearSession()
 }
+
 func (d *Desktop) mainWindow() *mygo.Window {
 	d.mu.RLock()
 	defer d.mu.RUnlock()
@@ -136,11 +144,17 @@ func (d *Desktop) mainWindow() *mygo.Window {
 }
 
 func (d *Desktop) checkCaller(ctx context.Context) error {
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	return d.checkCallerLocked(ctx)
+}
+
+func (d *Desktop) checkCallerLocked(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	win := d.mainWindow()
-	if win == nil || mygo.CallerPage(ctx) != win.Page() {
+	win := d.window
+	if win == nil || win.IsDestroyed() || mygo.CallerPage(ctx) != win.Page() {
 		return errors.New("DESKTOP_CALLER_FORBIDDEN")
 	}
 	return nil
@@ -169,8 +183,13 @@ func desktopAppVersionHeaderValue() (string, bool) {
 }
 
 func (d *Desktop) Info(ctx context.Context) (HostInfo, error) {
-	if err := d.checkCaller(ctx); err != nil {
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	if err := d.checkCallerLocked(ctx); err != nil {
 		return HostInfo{}, err
+	}
+	if d.server == nil {
+		return HostInfo{}, errors.New("DESKTOP_HOST_NOT_READY")
 	}
 	version := desktopAppVersion()
 	if version == "" {

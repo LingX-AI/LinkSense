@@ -236,6 +236,16 @@ func (msgs Messages) ServerSaveFailed() string {
 	return Catalog.Format(msgs.locale, "serverSaveFailed", nil)
 }
 
+// ServerSignOutRequired says "请先完成当前服务器的退出登录，再重试。"
+// in the language the app shows.
+func ServerSignOutRequired() string { return In(i18n.Locale()).ServerSignOutRequired() }
+
+// ServerSignOutRequired says "请先完成当前服务器的退出登录，再重试。"
+// in the language of msgs.
+func (msgs Messages) ServerSignOutRequired() string {
+	return Catalog.Format(msgs.locale, "serverSignOutRequired", nil)
+}
+
 // ServerUpdateRequired says "此 LinkSense 实例要求桌面客户端 {version} 或更高版本。请先升级客户端。"
 // in the language the app shows.
 func ServerUpdateRequired(version string) string {

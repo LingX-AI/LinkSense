@@ -19,6 +19,7 @@
   "serverBack": "Modifier l’adresse",
   "serverProfileInvalid": "La configuration de serveur enregistrée est invalide. Reconnectez-vous.",
   "serverSaveFailed": "Impossible d’enregistrer la configuration du serveur. Réessayez.",
+  "serverSignOutRequired": "Terminez la déconnexion du serveur actuel, puis réessayez.",
   "serverUpdateRequired": "Cette instance LinkSense nécessite la version {version} ou ultérieure de l’application. Mettez à jour l’application avant de vous connecter.",
   "closeToTray": "Conserver dans la barre des menus",
   "closeToTrayWindows": "Conserver dans la zone de notification",

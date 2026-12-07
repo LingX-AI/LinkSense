@@ -19,6 +19,7 @@
   "serverBack": "Edit address",
   "serverProfileInvalid": "The saved server configuration is invalid. Connect again.",
   "serverSaveFailed": "The server configuration could not be saved. Try again.",
+  "serverSignOutRequired": "Finish signing out of the current server, then try again.",
   "serverUpdateRequired": "This LinkSense instance requires desktop version {version} or later. Update the app before connecting.",
   "closeToTray": "Keep in Menu Bar",
   "closeToTrayWindows": "Keep running in the notification area",

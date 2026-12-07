@@ -94,7 +94,7 @@ func boundedAccountExpiry(now, expiresAt, credentialExpiresAt time.Time) time.Ti
 func (a *workspaceAccount) setIdentity(id string, expiresAt time.Time, offline bool, guard func() bool) bool {
 	now := time.Now()
 	if !validUUID(id) || !expiresAt.After(now) {
-		a.clear()
+		a.clearIf(false, guard)
 		return false
 	}
 	// Normalize the identity once so every consumer (runtime paths, markers)
@@ -137,18 +137,15 @@ func (a *workspaceAccount) setOnClear(callback func()) {
 }
 
 func (a *workspaceAccount) clear() {
-	a.mu.Lock()
-	onClear := a.clearLocked()
-	a.mu.Unlock()
-	if onClear != nil {
-		onClear()
-	}
+	a.clearIf(false, nil)
 }
 
-func (a *workspaceAccount) clearOffline() {
+// An old transport can finish its own credential cleanup after a server
+// switch. The account mutation must still belong to the active transport.
+func (a *workspaceAccount) clearIf(offlineOnly bool, guard func() bool) {
 	a.mu.Lock()
 	var onClear func()
-	if a.offline {
+	if (!offlineOnly || a.offline) && (guard == nil || guard()) {
 		onClear = a.clearLocked()
 	}
 	a.mu.Unlock()
@@ -211,12 +208,16 @@ func (a *workspaceAccount) matchesLocked(lease accountLease, allowOffline bool) 
 // generation the refresh proved. A stale response cannot replace a newer
 // session's token.
 func (a *workspaceAccount) setAccessToken(lease accountLease, token string, expiresAt time.Time) bool {
+	return a.setAccessTokenIf(lease, token, expiresAt, nil)
+}
+
+func (a *workspaceAccount) setAccessTokenIf(lease accountLease, token string, expiresAt time.Time, guard func() bool) bool {
 	if token == "" || !expiresAt.After(time.Now()) {
 		return false
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if !a.matchesLocked(lease, false) {
+	if !a.matchesLocked(lease, false) || (guard != nil && !guard()) {
 		return false
 	}
 	a.accessToken, a.accessExpires = token, expiresAt

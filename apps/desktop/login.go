@@ -30,10 +30,16 @@ type browserLoginAttempt struct {
 }
 
 func (d *Desktop) SignIn(ctx context.Context) error {
-	if err := d.checkCaller(ctx); err != nil {
+	d.mu.Lock()
+	if err := d.checkCallerLocked(ctx); err != nil {
+		d.mu.Unlock()
 		return err
 	}
-	d.mu.Lock()
+	session := d.session
+	if session == nil || !session.active() || session.signOutPending.Load() {
+		d.mu.Unlock()
+		return errors.New("DESKTOP_LOGIN_CANCELLED")
+	}
 	if d.login != nil {
 		d.mu.Unlock()
 		return errors.New("DESKTOP_LOGIN_IN_PROGRESS")
@@ -44,38 +50,48 @@ func (d *Desktop) SignIn(ctx context.Context) error {
 		code:  make(chan string, 1), cancel: cancel,
 	}
 	callback := attempt.code
+	loginPath := d.desktopLoginPath
 	d.login = attempt
 	d.mu.Unlock()
 	defer func() {
 		cancel()
 		d.mu.Lock()
-		d.login = nil
+		if d.login == attempt {
+			d.login = nil
+		}
 		d.mu.Unlock()
 	}()
-	loginPath := d.desktopLoginPath
 	if loginPath == "" {
 		loginPath = defaultDesktopLoginPath
 	}
 	err := browserSignIn(
 		loginContext,
-		d.server,
+		session.server,
 		loginPath,
-		d.session,
+		session,
 		d.openInSystemBrowser,
 		attempt.state,
 		callback,
 	)
 	if err == nil {
-		mygo.RunOnMain(func() { d.presentMainWindow() })
+		mygo.RunOnMain(func() {
+			if session.active() {
+				d.presentMainWindow()
+			}
+		})
 	}
 	return err
 }
 
 func (d *Desktop) CancelSignIn(ctx context.Context) error {
-	if err := d.checkCaller(ctx); err != nil {
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	if err := d.checkCallerLocked(ctx); err != nil {
 		return err
 	}
-	d.cancelSignIn()
+	if d.login != nil {
+		d.login.cancel()
+	}
 	return nil
 }
 

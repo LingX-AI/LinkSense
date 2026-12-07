@@ -85,10 +85,6 @@ func TestMain(m *testing.M) {
 			Transport:     &configuredTransport{desktop: nativeWhitebox.desktop},
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		},
-		Allow: func(request *http.Request) bool {
-			return nativeWhitebox.desktop.checkCaller(request.Context()) == nil &&
-				allowsRendererAPIRequest(nativeWhitebox.desktop.server, request)
-		},
 	}))
 	exitCode := make(chan int, 1)
 	mygo.App.WhenReady(func() {

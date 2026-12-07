@@ -60,7 +60,7 @@ func (t *sessionTransport) restoreOfflineLease(ctx context.Context, epoch uint64
 		proof.ExpiresAt.After(proof.VerifiedAt.Add(localCodexOfflineLifetime)) ||
 		proof.ExpiresAt.After(session.ExpiresAt) ||
 		proof.Binding != offlineAccountBinding(t.secretKey(), session.Token, proof) {
-		t.account.clearOffline()
+		t.account.clearIf(true, t.active)
 		return accountLease{}
 	}
 	if !t.account.setIdentity(proof.OwnerID, proof.ExpiresAt, true, func() bool {
@@ -69,6 +69,9 @@ func (t *sessionTransport) restoreOfflineLease(ctx context.Context, epoch uint64
 		return accountLease{}
 	}
 	lease, _ := t.account.localLease(true)
+	if !t.authRequestCurrent(epoch) {
+		return accountLease{}
+	}
 	return lease
 }
 
@@ -91,14 +94,15 @@ func (t *sessionTransport) probeLocalCodexOfflineAccount(ctx context.Context) ac
 // RestoreLocalCodexAccount grants local history access after a bounded native
 // refresh probe encounters an outage. The caller supplies no account data.
 func (d *Desktop) RestoreLocalCodexAccount(ctx context.Context) (*LocalCodexOfflineAccount, error) {
-	if err := d.checkLocalCodexCaller(ctx); err != nil {
+	session, err := d.localCodexCallerSession(ctx)
+	if err != nil {
 		return nil, err
 	}
-	lease := d.session.probeLocalCodexOfflineAccount(ctx)
+	lease := session.probeLocalCodexOfflineAccount(ctx)
 	if err := d.checkCaller(ctx); err != nil {
 		return nil, err
 	}
-	if !d.localCodexLeaseAuthorized(lease, true) {
+	if d.localCodexSession(lease, true) != session {
 		return nil, nil
 	}
 	return &LocalCodexOfflineAccount{OwnerID: lease.id, ExpiresAt: lease.expiresAt}, nil

@@ -122,8 +122,17 @@ func (d *Desktop) RevealLocalCodexArtifact(ctx context.Context, threadID, path s
 			if err != nil || !info.Mode().IsRegular() {
 				return
 			}
+			if d.checkCaller(ctx) != nil {
+				result = errAccountRequired
+				return
+			}
+			session := d.localCodexSession(run.lease, true)
+			if session == nil {
+				result = errAccountRequired
+				return
+			}
 			result = d.account.withLocalLease(run.lease, true, func() error {
-				if ctx.Err() != nil || d.session.signOutPending.Load() || d.checkCaller(ctx) != nil {
+				if ctx.Err() != nil || !session.active() || session.signOutPending.Load() {
 					return errAccountRequired
 				}
 				showItemInFolder(full)

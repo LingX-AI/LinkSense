@@ -19,6 +19,7 @@
   "serverBack": "アドレスを編集",
   "serverProfileInvalid": "保存されたサーバー設定が無効です。もう一度接続してください。",
   "serverSaveFailed": "サーバー設定を保存できませんでした。もう一度お試しください。",
+  "serverSignOutRequired": "現在のサーバーからログアウトしてから、もう一度お試しください。",
   "serverUpdateRequired": "この LinkSense インスタンスにはデスクトップ版 {version} 以降が必要です。接続する前にアプリを更新してください。",
   "closeToTray": "メニューバーに残す",
   "closeToTrayWindows": "通知領域で実行を続ける",

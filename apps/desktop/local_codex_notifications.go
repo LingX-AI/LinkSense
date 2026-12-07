@@ -168,8 +168,6 @@ func (d *Desktop) scheduleLocalCodexNotification(
 }
 
 func (d *Desktop) localCodexNotificationCurrent(ctx context.Context, run *desktopLocalCodexRun) bool {
-	d.mu.RLock()
-	defer d.mu.RUnlock()
 	return ctx.Err() == nil && d.localCodexAuthorized(run.lease) && localCodexClientAlive(run.client)
 }
 

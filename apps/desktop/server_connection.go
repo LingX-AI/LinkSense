@@ -43,8 +43,6 @@ func (d *Desktop) activateServerProfile(profile ServerProfile, fixed bool, dataR
 		return err
 	}
 	d.mu.Lock()
-	d.serverProfile = *validated
-	d.desktopLoginPath = validated.DesktopLoginPath
 	d.fixedServer = fixed
 	d.connectionFlow = nil
 	d.pendingConnectOrigin = ""
@@ -168,6 +166,8 @@ func (flow *serverConnectionFlow) errorMessage(tx locales.Messages) string {
 		return tx.ServerProfileInvalid()
 	case "DESKTOP_SERVER_PROFILE_UNAVAILABLE":
 		return tx.ServerSaveFailed()
+	case "DESKTOP_SIGN_OUT_REQUIRED":
+		return tx.ServerSignOutRequired()
 	case "DESKTOP_UPDATE_REQUIRED":
 		return tx.ServerUpdateRequired(flow.requiredVersion)
 	default:
@@ -244,22 +244,28 @@ func (flow *serverConnectionFlow) confirm() {
 		return
 	}
 	flow.desktop.mu.RLock()
-	switching := flow.desktop.server != nil
+	previous, fixed := flow.desktop.session, flow.desktop.fixedServer
 	flow.desktop.mu.RUnlock()
-	if switching {
-		if err := flow.desktop.ensureServerChangeAllowed(); err != nil {
+	if previous != nil {
+		if fixed {
+			return
+		}
+		if err := previous.admitServerChange(true); err != nil {
 			flow.errorCode = err.Error()
 			flow.desktop.recordDiagnosticError(flow.errorCode)
 			return
 		}
 	}
 	if err := newServerProfileStore(flow.dataRoot).Save(*flow.profile); err != nil {
+		if previous != nil {
+			previous.retired.Store(false)
+		}
 		flow.errorCode = err.Error()
 		flow.desktop.recordDiagnosticError(flow.errorCode)
 		return
 	}
 	profile := *flow.profile
-	if switching {
+	if previous != nil {
 		flow.desktop.deactivateServerForChange()
 	}
 	flow.window.Destroy()
@@ -305,16 +311,17 @@ func (d *Desktop) handleConnectOrigin(origin string) {
 		d.mu.Unlock()
 		return
 	}
-	blocked, err := session.sessionBlocked()
-	if err != nil || !blocked {
+	if session.admitServerChange(false) != nil {
 		return
 	}
-	go func() {
-		if d.ensureServerChangeAllowed() != nil {
-			return
+	mygo.App.WhenReady(func() {
+		d.mu.RLock()
+		current := d.session == session && session.active()
+		d.mu.RUnlock()
+		if current {
+			d.openServerConnectionWindow(dataRoot, origin, "", "")
 		}
-		mygo.RunOnMain(func() { d.openServerConnectionWindow(dataRoot, origin, "", "") })
-	}()
+	})
 }
 
 func (d *Desktop) ChangeServer(ctx context.Context) error {
@@ -324,8 +331,14 @@ func (d *Desktop) ChangeServer(ctx context.Context) error {
 	if err := d.ensureServerChangeAllowed(); err != nil {
 		return err
 	}
-	dataRoot := d.dataRoot
-	mygo.RunOnMain(func() { d.openServerConnectionWindow(dataRoot, "", "", "") })
+	mygo.RunOnMain(func() {
+		d.mu.RLock()
+		callerErr, dataRoot := d.checkCallerLocked(ctx), d.dataRoot
+		d.mu.RUnlock()
+		if callerErr == nil {
+			d.openServerConnectionWindow(dataRoot, "", "", "")
+		}
+	})
 	return nil
 }
 
@@ -341,22 +354,24 @@ func (d *Desktop) ensureServerChangeAllowed() error {
 	if session == nil || dataRoot == "" {
 		return errors.New("DESKTOP_HOST_NOT_READY")
 	}
-	blocked, err := session.sessionBlocked()
-	if err != nil {
-		return errors.New("DESKTOP_CREDENTIAL_STORE_UNAVAILABLE")
-	}
-	if !blocked {
-		return errors.New("DESKTOP_SIGN_OUT_REQUIRED")
-	}
-	return nil
+	return session.admitServerChange(false)
 }
 
 func (d *Desktop) deactivateServerForChange() {
-	d.stopLocalCodex()
-	d.cancelSignIn()
+	d.mu.Lock()
+	if d.session != nil {
+		d.session.retired.Store(true)
+	}
+	attempt, updates := d.login, d.updates
+	d.login = nil
+	d.mu.Unlock()
+	if attempt != nil {
+		attempt.cancel()
+	}
 	d.account.clear()
-	if d.updates != nil {
-		d.updates.shutdown()
+	d.stopLocalCodex()
+	if updates != nil {
+		updates.shutdown()
 	}
 	d.mu.Lock()
 	win := d.window
@@ -365,10 +380,10 @@ func (d *Desktop) deactivateServerForChange() {
 	d.serverProfile = ServerProfile{}
 	d.desktopLoginPath = ""
 	d.session = nil
+	d.updates = nil
 	d.connectionFlow = nil
 	d.fixedServer = false
 	d.mu.Unlock()
-	d.updates = nil
 	// The mutexes and power dispatcher can still be referenced by old IPC
 	// calls or queued power work. Reset only the retired server's state.
 	state := &d.localCodex

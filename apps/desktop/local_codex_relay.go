@@ -159,10 +159,11 @@ func (d *Desktop) issueLocalModelGrant(ctx context.Context, lease accountLease, 
 func (d *Desktop) localModelRequest(
 	ctx context.Context, lease accountLease, route, token string, payload []byte,
 ) (*http.Response, error) {
-	if !d.localCodexAuthorized(lease) || ctx.Err() != nil {
+	session := d.localCodexSession(lease, false)
+	if session == nil || ctx.Err() != nil {
 		return nil, errAccountRequired
 	}
-	endpoint := *d.server
+	endpoint := *session.server
 	endpoint.Path = route
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint.String(), bytes.NewReader(payload))
 	if err != nil {
@@ -170,7 +171,7 @@ func (d *Desktop) localModelRequest(
 	}
 	request.Header.Set("Authorization", "Bearer "+token)
 	request.Header.Set("Content-Type", "application/json")
-	response, err := d.roundTrip(request)
+	response, err := session.RoundTrip(request)
 	if err == nil && response.StatusCode >= 300 && response.StatusCode < 400 {
 		response.Body.Close()
 		return nil, errors.New("DESKTOP_CODEX_REQUEST_FAILED")

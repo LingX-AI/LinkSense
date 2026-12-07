@@ -19,6 +19,7 @@
   "serverBack": "返回修改",
   "serverProfileInvalid": "已保存的服务器配置无效，请重新连接。",
   "serverSaveFailed": "无法保存服务器配置，请重试。",
+  "serverSignOutRequired": "请先完成当前服务器的退出登录，再重试。",
   "serverUpdateRequired": "此 LinkSense 实例要求桌面客户端 {version} 或更高版本。请先升级客户端。",
   "closeToTray": "关闭后保留在菜单栏",
   "closeToTrayWindows": "关闭后保留在系统托盘",

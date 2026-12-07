@@ -95,23 +95,45 @@ func (d *Desktop) localCodexAuthorized(lease accountLease) bool {
 }
 
 func (d *Desktop) localCodexLeaseAuthorized(lease accountLease, allowOffline bool) bool {
-	return d.session != nil && !d.session.signOutPending.Load() && d.account.matchesLocal(lease, allowOffline)
+	return d.localCodexSession(lease, allowOffline) != nil
+}
+
+func (d *Desktop) localCodexSession(lease accountLease, allowOffline bool) *sessionTransport {
+	d.mu.RLock()
+	session := d.session
+	d.mu.RUnlock()
+	if session == nil || !d.account.matchesLocal(lease, allowOffline) ||
+		!session.active() || session.signOutPending.Load() {
+		return nil
+	}
+	return session
+}
+
+func (d *Desktop) localCodexCallerSession(ctx context.Context) (*sessionTransport, error) {
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	if (runtime.GOOS != "darwin" && runtime.GOOS != "windows") ||
+		!d.desktopWorkbench || d.session == nil || !d.session.active() || d.dataRoot == "" {
+		return nil, errLocalCodexUnavailable
+	}
+	if err := d.checkCallerLocked(ctx); err != nil {
+		return nil, err
+	}
+	return d.session, nil
 }
 
 func (d *Desktop) checkLocalCodexCaller(ctx context.Context) error {
-	if (runtime.GOOS != "darwin" && runtime.GOOS != "windows") ||
-		!d.desktopWorkbench || d.session == nil || d.dataRoot == "" {
-		return errLocalCodexUnavailable
-	}
-	return d.checkCaller(ctx)
+	_, err := d.localCodexCallerSession(ctx)
+	return err
 }
 
 func (d *Desktop) localCodexOwner(ctx context.Context, allowOffline bool) (accountLease, error) {
-	if err := d.checkLocalCodexCaller(ctx); err != nil {
+	session, err := d.localCodexCallerSession(ctx)
+	if err != nil {
 		return accountLease{}, err
 	}
 	lease, ok := d.account.localLease(allowOffline)
-	if !ok || !d.localCodexLeaseAuthorized(lease, allowOffline) {
+	if !ok || d.localCodexSession(lease, allowOffline) != session {
 		return accountLease{}, errAccountRequired
 	}
 	return lease, nil
@@ -290,7 +312,8 @@ func (d *Desktop) checkLocalCodex(ctx context.Context, lease accountLease, selec
 		return LocalCodexStatus{}, errLocalCodexUnavailable
 	}
 	state.mu.Lock()
-	if state.closed || !d.localCodexLeaseAuthorized(lease, true) {
+	session := d.localCodexSession(lease, true)
+	if state.closed || session == nil {
 		state.mu.Unlock()
 		cancel()
 		return LocalCodexStatus{}, errAccountRequired
@@ -303,6 +326,9 @@ func (d *Desktop) checkLocalCodex(ctx context.Context, lease accountLease, selec
 	state.run, state.lease = run, lease
 	searchDirs := state.searchDirs
 	state.mu.Unlock()
+	d.mu.RLock()
+	dataRoot := d.dataRoot
+	d.mu.RUnlock()
 
 	startup, stopStartup := context.WithCancel(runCtx)
 	stopCaller := context.AfterFunc(ctx, stopStartup)
@@ -316,7 +342,7 @@ func (d *Desktop) checkLocalCodex(ctx context.Context, lease accountLease, selec
 	var relay *localCodexRelay
 	var client *localCodexClient
 	if status.State == LocalCodexReady {
-		root := filepath.Join(d.dataRoot, localCodexDirectory)
+		root := filepath.Join(dataRoot, localCodexDirectory)
 		startErr := secureRuntimeDirectory(root)
 		var relayURL, relayToken string
 		if startErr == nil && !lease.offline {
@@ -329,10 +355,10 @@ func (d *Desktop) checkLocalCodex(ctx context.Context, lease accountLease, selec
 		if startErr == nil {
 			home := filepath.Join(
 				root,
-				serverCredentialKey(d.serverProfile.InstanceID, d.server, lease.id),
+				serverCredentialKey(session.instanceID, session.server, lease.id),
 			)
 			run.home = home
-			client, startErr = startLocalCodex(startup, executable, home, d.dataRoot, relayURL, relayToken,
+			client, startErr = startLocalCodex(startup, executable, home, dataRoot, relayURL, relayToken,
 				func(event LocalCodexEvent) { d.emitLocalCodexEvent(run, event) }, run.computer)
 		}
 		if errors.Is(startErr, errLocalCodexSandboxUnavailable) {
@@ -405,7 +431,7 @@ func localCodexClientAlive(client *localCodexClient) bool {
 func (d *Desktop) watchLocalCodex(run *desktopLocalCodexRun, relay *localCodexRelay) {
 	for {
 		current, ok := d.account.localLease(true)
-		if !ok || current.generation != run.lease.generation || d.session.signOutPending.Load() {
+		if !ok || current.generation != run.lease.generation || !d.localCodexLeaseAuthorized(current, true) {
 			break
 		}
 		timer := time.NewTimer(time.Until(current.expiresAt))
@@ -455,11 +481,12 @@ func (d *Desktop) emitLocalCodexEvent(run *desktopLocalCodexRun, event LocalCode
 		d.scheduleLocalCodexActivitySync()
 	}
 	win := d.mainWindow()
-	if win == nil || win.IsDestroyed() {
+	session := d.localCodexSession(run.lease, true)
+	if win == nil || win.IsDestroyed() || session == nil {
 		return
 	}
 	_ = d.account.withLocalLease(run.lease, true, func() error {
-		if d.session.signOutPending.Load() {
+		if !session.active() || session.signOutPending.Load() {
 			return errAccountRequired
 		}
 		return desktopLocalCodexEvent.Emit(win, DesktopLocalCodexEvent{
@@ -596,7 +623,10 @@ func (d *Desktop) localCodexWorkspacePath(path string) (string, error) {
 	if err != nil || !info.IsDir() {
 		return "", invalid
 	}
-	dataRoot, err := filepath.EvalSymlinks(d.dataRoot)
+	d.mu.RLock()
+	appData := d.dataRoot
+	d.mu.RUnlock()
+	dataRoot, err := filepath.EvalSymlinks(appData)
 	if err != nil || localPathWithin(dataRoot, canonical) || localPathWithin(canonical, dataRoot) {
 		return "", invalid
 	}

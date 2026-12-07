@@ -19,6 +19,7 @@
   "serverBack": "Editar endereço",
   "serverProfileInvalid": "A configuração de servidor salva é inválida. Conecte novamente.",
   "serverSaveFailed": "Não foi possível salvar a configuração do servidor. Tente novamente.",
+  "serverSignOutRequired": "Termine de sair do servidor atual e tente novamente.",
   "serverUpdateRequired": "Esta instância do LinkSense exige a versão {version} ou posterior do aplicativo. Atualize o aplicativo antes de conectar.",
   "closeToTray": "Manter na barra de menus",
   "closeToTrayWindows": "Manter na área de notificação",

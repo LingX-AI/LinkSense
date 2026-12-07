@@ -127,7 +127,7 @@ func TestRendererHTTPWhitelistAllowsOnlyDesktopSessionEndpoints(t *testing.T) {
 	}
 }
 
-func TestConfiguredTransportOwnsDesktopProtocolHeaders(t *testing.T) {
+func TestRendererTransportOwnsDesktopProtocolHeaders(t *testing.T) {
 	var protocol, build, fetchSite string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		protocol = r.Header.Get(desktopProtocolHeader)
@@ -142,7 +142,7 @@ func TestConfiguredTransportOwnsDesktopProtocolHeaders(t *testing.T) {
 	request.Header.Set(desktopProtocolHeader, "2")
 	request.Header.Set("X-Linksense-Client-Build", strings.Repeat("b", 64))
 	request.Header.Set("Sec-Fetch-Site", "cross-site")
-	response, err := (&configuredTransport{desktop: desktop}).RoundTrip(request)
+	response, err := desktop.session.roundTripRenderer(request)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -189,7 +189,7 @@ func TestNativeRefreshRejectsUnnegotiatedResponsesWithoutChangingCredentials(t *
 			if err != nil {
 				t.Fatal(err)
 			}
-			err = desktop.refreshNativeAccount(t.Context())
+			err = transport.refreshNativeAccount(t.Context())
 			if err == nil || err.Error() != "DESKTOP_UPDATE_REQUIRED" {
 				t.Fatalf("incompatible native refresh: %v", err)
 			}

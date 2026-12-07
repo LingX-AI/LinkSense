@@ -78,6 +78,7 @@ type sessionTransport struct {
 	// started under an older sign-out intent is discarded.
 	signOutPending atomic.Bool
 	authEpoch      atomic.Uint64
+	retired        atomic.Bool
 }
 
 func allowsAPIRequest(server *url.URL, request *http.Request) bool {
@@ -139,19 +140,18 @@ func (t *sessionTransport) RoundTrip(request *http.Request) (*http.Response, err
 }
 
 func (t *sessionTransport) roundTrip(request *http.Request, offline *accountLease) (*http.Response, error) {
-	if !allowsAPIRequest(t.server, request) {
+	authEpoch := t.authEpoch.Load()
+	if !t.active() || !allowsAPIRequest(t.server, request) {
 		return nil, errors.New("DESKTOP_REQUEST_FORBIDDEN")
 	}
 	authRequest := strings.HasPrefix(request.URL.Path, "/api/v1/auth/")
 	refresh := request.URL.Path == refreshSessionPath
-	var authEpoch uint64
 	if authRequest {
 		// A request that was issued, or is waiting for the auth mutex, while
 		// sign-out is pending must not establish or extend a session.
 		if t.signOutPending.Load() {
 			return nil, errors.New("DESKTOP_REQUEST_FORBIDDEN")
 		}
-		authEpoch = t.authEpoch.Load()
 		// Refresh rotation and logout must not race in the native cookie store.
 		if offline == nil {
 			t.mu.Lock()
@@ -215,7 +215,7 @@ func (t *sessionTransport) roundTrip(request *http.Request, offline *accountLeas
 				sentRefreshCookie = true
 			}
 		} else if t.account != nil {
-			t.account.clearOffline()
+			t.account.clearIf(true, t.active)
 		}
 	}
 	response, err := t.base.RoundTrip(out)
@@ -364,7 +364,9 @@ func (t *sessionTransport) roundTrip(request *http.Request, offline *accountLeas
 			return nil, errors.New("DESKTOP_REQUEST_FORBIDDEN")
 		default:
 			if lease, ok := t.account.lease(); ok {
-				t.account.setAccessToken(lease, proof.accessToken, proof.accessExpires)
+				t.account.setAccessTokenIf(lease, proof.accessToken, proof.accessExpires, func() bool {
+					return t.authRequestCurrent(authEpoch)
+				})
 			}
 		}
 	} else if refresh && !denied && !outage && !rotatedExpiry.IsZero() {
@@ -386,7 +388,11 @@ func validRefreshCookieValue(value string) bool {
 }
 
 func (t *sessionTransport) authRequestCurrent(epoch uint64) bool {
-	return !t.signOutPending.Load() && t.authEpoch.Load() == epoch
+	return t.active() && !t.signOutPending.Load() && t.authEpoch.Load() == epoch
+}
+
+func (t *sessionTransport) active() bool {
+	return !t.retired.Load()
 }
 
 type sessionResponseBody struct {
@@ -411,10 +417,14 @@ func newDesktopHTTPClient(server *url.URL, instanceID string, store credentialSt
 }
 
 func (d *Desktop) ensureAccessToken(ctx context.Context, lease accountLease) (string, error) {
+	session := d.localCodexSession(lease, false)
+	if session == nil {
+		return "", errAccountRequired
+	}
 	if token, ok := d.account.accessTokenFor(lease); ok {
 		return token, nil
 	}
-	if err := d.refreshNativeAccount(ctx); err != nil {
+	if err := session.refreshNativeAccount(ctx); err != nil {
 		return "", err
 	}
 	token, ok := d.account.accessTokenFor(lease)
@@ -424,12 +434,12 @@ func (d *Desktop) ensureAccessToken(ctx context.Context, lease accountLease) (st
 	return token, nil
 }
 
-func (d *Desktop) refreshNativeAccount(ctx context.Context) error {
-	request, err := nativeRefreshRequest(ctx, d.server)
+func (t *sessionTransport) refreshNativeAccount(ctx context.Context) error {
+	request, err := nativeRefreshRequest(ctx, t.server)
 	if err != nil {
 		return err
 	}
-	response, err := d.session.RoundTrip(request)
+	response, err := t.RoundTrip(request)
 	if err != nil {
 		return errors.New("NETWORK_UNAVAILABLE")
 	}
@@ -444,7 +454,10 @@ func (d *Desktop) refreshNativeAccount(ctx context.Context) error {
 	if response.StatusCode != http.StatusOK {
 		return errors.New("AUTH_SESSION_EXPIRED")
 	}
-	if _, ok := d.account.current(); !ok {
+	if !t.active() || t.account == nil {
+		return errAccountRequired
+	}
+	if _, ok := t.account.current(); !ok {
 		return errAccountRequired
 	}
 	return nil
@@ -484,29 +497,31 @@ func readAPIErrorCode(reader io.Reader) string {
 // requestSignOut makes sign-out intent and account invalidation visible before
 // waiting for the auth mutex or runtime shutdown. It releases every relay under
 // the previous lease; the credential is deleted by clearSession afterwards.
-func (t *sessionTransport) requestSignOut() {
+func (t *sessionTransport) markSignOut() {
 	t.signOutPending.Store(true)
 	t.authEpoch.Add(1)
+}
+
+func (t *sessionTransport) requestSignOut() {
+	t.markSignOut()
 	t.clearAccount()
 }
 
 func (t *sessionTransport) clearSession() error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	return t.clearSessionLocked()
+	// Clear intent even if the transport was retired before acquiring mu.
+	defer t.signOutPending.Store(false)
+	if !t.active() {
+		return errors.New("DESKTOP_HOST_NOT_READY")
+	}
+	return t.invalidateSessionLocked()
 }
 
 func (t *sessionTransport) clearAccount() {
 	if t.account != nil {
-		t.account.clear()
+		t.account.clearIf(false, t.active)
 	}
-}
-
-func (t *sessionTransport) clearSessionLocked() error {
-	// Keep sign-out intent visible until the credential and marker are handled;
-	// the auth mutex still orders this against a refresh that is on the wire.
-	defer t.signOutPending.Store(false)
-	return t.invalidateSessionLocked()
 }
 
 func (t *sessionTransport) invalidateSessionLocked() error {
@@ -550,6 +565,33 @@ func (t *sessionTransport) sessionBlocked() (bool, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	return t.refreshBlocked()
+}
+
+// A native confirmation cannot wait for an exchange or secure-store write
+// on the UI thread. Once reserved, queued auth requests cannot start while
+// the new profile is saved.
+func (t *sessionTransport) admitServerChange(reserve bool) error {
+	if !t.mu.TryLock() {
+		return errors.New("DESKTOP_SIGN_OUT_REQUIRED")
+	}
+	defer t.mu.Unlock()
+	if !t.active() {
+		return errors.New("DESKTOP_HOST_NOT_READY")
+	}
+	blocked, err := t.refreshBlocked()
+	if err != nil {
+		return errors.New("DESKTOP_CREDENTIAL_STORE_UNAVAILABLE")
+	}
+	// refreshBlocked also covers sign-out intent. A server switch requires
+	// the completed sign-out so its disk cleanup cannot race a later sign-in.
+	if !blocked || t.signOutPending.Load() {
+		return errors.New("DESKTOP_SIGN_OUT_REQUIRED")
+	}
+	if reserve {
+		t.retired.Store(true)
+		t.authEpoch.Add(1)
+	}
+	return nil
 }
 
 func (t *sessionTransport) allowNewSession() error {

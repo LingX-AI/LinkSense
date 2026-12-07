@@ -32,11 +32,6 @@ func main() {
 				return http.ErrUseLastResponse
 			},
 		},
-		Allow: func(request *http.Request) bool {
-			return desktop.checkCaller(request.Context()) == nil &&
-				desktop.server != nil &&
-				allowsRendererAPIRequest(desktop.server, request)
-		},
 	}))
 	mygo.App.OnOpenURL(desktop.handleOpenURL)
 	mygo.App.WhenReady(func() {
@@ -51,7 +46,9 @@ func main() {
 		if err != nil {
 			log.Fatal("DESKTOP_DATA_DIRECTORY_UNAVAILABLE")
 		}
+		desktop.mu.Lock()
 		desktop.dataRoot = root
+		desktop.mu.Unlock()
 		currentVersion := ""
 		if !mygo.IsDev() {
 			currentVersion = desktopAppVersion()
@@ -121,7 +118,23 @@ type configuredTransport struct {
 }
 
 func (t *configuredTransport) RoundTrip(request *http.Request) (*http.Response, error) {
+	t.desktop.mu.RLock()
+	session, err := t.desktop.session, t.desktop.checkCallerLocked(request.Context())
+	t.desktop.mu.RUnlock()
+	if err != nil {
+		return nil, err
+	}
+	if session == nil {
+		return nil, errors.New("DESKTOP_HOST_NOT_READY")
+	}
+	return session.roundTripRenderer(request)
+}
+
+func (t *sessionTransport) roundTripRenderer(request *http.Request) (*http.Response, error) {
+	if !allowsRendererAPIRequest(t.server, request) {
+		return nil, errors.New("DESKTOP_REQUEST_FORBIDDEN")
+	}
 	out := request.Clone(request.Context())
 	setDesktopProtocolHeaders(out.Header)
-	return t.desktop.roundTrip(out)
+	return t.RoundTrip(out)
 }
