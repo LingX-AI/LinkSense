@@ -5276,6 +5276,9 @@ export const zhCN = {
       voiceTranscriptionFailed: "语音转文字失败，请重试或手动输入。",
       voiceTranscriptionRateLimited:
         "语音输入每分钟最多使用 20 次，请稍后再试。",
+      dropReadFailed: "无法读取拖入的文件夹，请重试或改用添加菜单上传。",
+      dropEmpty: "拖入的文件夹中没有可上传的文件。",
+      dropBusy: "当前有任务正在进行，请稍后再拖入文件。",
     },
     mcp: {
       inUse: "请先在相关应用中解除绑定，并更新仍在使用的版本，然后重试删除。",

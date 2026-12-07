@@ -196,7 +196,9 @@ function renderComposer(
   const composer = <ConversationComposer {...props} />
   return {
     props,
-    ...render(options.router ? <MemoryRouter>{composer}</MemoryRouter> : composer),
+    ...render(
+      options.router ? <MemoryRouter>{composer}</MemoryRouter> : composer
+    ),
   }
 }
 
@@ -408,6 +410,66 @@ function createTextTransfer(text = "拖拽文本") {
     getData: (format: string) => (format === "text/plain" ? text : ""),
     dropEffect: "none",
   }
+}
+
+function createDroppedFileEntry(name: string, file: File) {
+  return {
+    name,
+    isFile: true,
+    isDirectory: false,
+    file: (onSuccess: (file: File) => void) => onSuccess(file),
+  }
+}
+
+function createDroppedDirectoryEntry(
+  name: string,
+  children: unknown[],
+  readEntries?: (
+    onSuccess: (entries: unknown[]) => void,
+    onError: (error: Error) => void
+  ) => void
+) {
+  return {
+    name,
+    isFile: false,
+    isDirectory: true,
+    createReader: () => {
+      let read = false
+      return {
+        readEntries:
+          readEntries ??
+          ((onSuccess: (entries: unknown[]) => void) => {
+            const batch = read ? [] : children
+            read = true
+            onSuccess(batch)
+          }),
+      }
+    },
+  }
+}
+
+function createEntryTransfer(entries: unknown[]) {
+  return {
+    files: [],
+    items: entries.map((entry) => ({
+      kind: "file",
+      type: "",
+      getAsFile: () => null,
+      webkitGetAsEntry: () => entry,
+    })),
+    types: ["Files"],
+    dropEffect: "none",
+  }
+}
+
+function dropTransferOn(input: HTMLElement, transfer: unknown) {
+  const dropEvent = createEvent.drop(input)
+  Object.defineProperty(dropEvent, "dataTransfer", {
+    configurable: true,
+    value: transfer,
+  })
+  fireEvent(input, dropEvent)
+  return dropEvent
 }
 
 function createDeferred<T>() {
@@ -1014,6 +1076,137 @@ describe("conversation voice input", () => {
     expect(screen.queryByTestId("composer-drop-target")).not.toBeInTheDocument()
   })
 
+  it("uploads the contents of a dropped folder with picker-style relative paths", async () => {
+    const { props } = renderComposer()
+    const input = screen.getByRole("textbox", { name: "任务输入框" })
+    const readme = new File(["docs"], "README.md", { type: "text/markdown" })
+    const guide = new File(["guide"], "guide.pdf", {
+      type: "application/pdf",
+    })
+    const folder = createDroppedDirectoryEntry("project", [
+      createDroppedFileEntry("README.md", readme),
+      createDroppedDirectoryEntry("docs", [
+        createDroppedFileEntry("guide.pdf", guide),
+      ]),
+    ])
+
+    const dropEvent = dropTransferOn(input, createEntryTransfer([folder]))
+
+    expect(dropEvent.defaultPrevented).toBe(true)
+    await waitFor(() => expect(props.onAttach).toHaveBeenCalledOnce())
+    expect(props.onAttach).toHaveBeenCalledWith([readme, guide])
+    expect(
+      (readme as File & { webkitRelativePath?: string }).webkitRelativePath
+    ).toBe("project/README.md")
+    expect(
+      (guide as File & { webkitRelativePath?: string }).webkitRelativePath
+    ).toBe("project/docs/guide.pdf")
+    expect(props.onError).not.toHaveBeenCalled()
+  })
+
+  it("skips junk directories inside a dropped folder like the picker", async () => {
+    const { props } = renderComposer()
+    const input = screen.getByRole("textbox", { name: "任务输入框" })
+    const report = new File(["report"], "report.pdf", {
+      type: "application/pdf",
+    })
+    const resourceFork = new File(["fork"], "report.pdf", {
+      type: "application/pdf",
+    })
+    const folder = createDroppedDirectoryEntry("project", [
+      createDroppedFileEntry("report.pdf", report),
+      createDroppedDirectoryEntry("__MACOSX", [
+        createDroppedFileEntry("report.pdf", resourceFork),
+      ]),
+    ])
+
+    dropTransferOn(input, createEntryTransfer([folder]))
+
+    await waitFor(() => expect(props.onAttach).toHaveBeenCalledOnce())
+    expect(props.onAttach).toHaveBeenCalledWith([report])
+    expect(props.onError).not.toHaveBeenCalled()
+  })
+
+  it("reports a read failure when a dropped folder cannot be expanded", async () => {
+    const { props } = renderComposer()
+    const input = screen.getByRole("textbox", { name: "任务输入框" })
+    const folder = createDroppedDirectoryEntry(
+      "locked",
+      [],
+      (_onSuccess, onError) => onError(new Error("permission denied"))
+    )
+
+    dropTransferOn(input, createEntryTransfer([folder]))
+
+    await waitFor(() =>
+      expect(props.onError).toHaveBeenCalledWith(
+        i18n.t("errors.composer.dropReadFailed")
+      )
+    )
+    expect(props.onAttach).not.toHaveBeenCalled()
+  })
+
+  it("reports an empty dropped folder instead of failing silently", async () => {
+    const { props } = renderComposer()
+    const input = screen.getByRole("textbox", { name: "任务输入框" })
+    const folder = createDroppedDirectoryEntry("empty", [])
+
+    dropTransferOn(input, createEntryTransfer([folder]))
+
+    await waitFor(() =>
+      expect(props.onError).toHaveBeenCalledWith(
+        i18n.t("errors.composer.dropEmpty")
+      )
+    )
+    expect(props.onAttach).not.toHaveBeenCalled()
+  })
+
+  it("reports a busy rejection when the parent refuses the expanded drop", async () => {
+    const { props } = renderComposer({ onAttach: vi.fn(() => false) })
+    const input = screen.getByRole("textbox", { name: "任务输入框" })
+    const readme = new File(["docs"], "README.md", { type: "text/markdown" })
+    const folder = createDroppedDirectoryEntry("project", [
+      createDroppedFileEntry("README.md", readme),
+    ])
+
+    dropTransferOn(input, createEntryTransfer([folder]))
+
+    await waitFor(() =>
+      expect(props.onError).toHaveBeenCalledWith(
+        i18n.t("errors.composer.dropBusy")
+      )
+    )
+    expect(props.onAttach).toHaveBeenCalledOnce()
+  })
+
+  it("does not upload an expanded drop once attachments become disabled", async () => {
+    const { props, rerender } = renderComposer()
+    const input = screen.getByRole("textbox", { name: "任务输入框" })
+    const readme = new File(["docs"], "README.md", { type: "text/markdown" })
+    const expansion = createDeferred<void>()
+    const folder = createDroppedDirectoryEntry("project", [
+      {
+        name: "README.md",
+        isFile: true,
+        isDirectory: false,
+        file: (onSuccess: (file: File) => void) => {
+          void expansion.promise.then(() => onSuccess(readme))
+        },
+      },
+    ])
+
+    dropTransferOn(input, createEntryTransfer([folder]))
+    rerender(<ConversationComposer {...props} uploading />)
+    expansion.resolve()
+
+    await waitFor(() =>
+      expect(props.onError).toHaveBeenCalledWith(
+        i18n.t("errors.composer.dropBusy")
+      )
+    )
+    expect(props.onAttach).not.toHaveBeenCalled()
+  })
+
   it("leaves ordinary text drops under the browser default behavior", () => {
     const { props } = renderComposer()
     const input = screen.getByRole("textbox", { name: "任务输入框" })
@@ -1446,9 +1639,10 @@ describe("conversation voice input", () => {
       "bg-[var(--app-popover)]",
       "text-[var(--app-text)]"
     )
-    expect(
-      within(tooltip).getByRole("link", { name: "配置" })
-    ).toHaveAttribute("href", "/admin/models?tab=voiceTranscription")
+    expect(within(tooltip).getByRole("link", { name: "配置" })).toHaveAttribute(
+      "href",
+      "/admin/models?tab=voiceTranscription"
+    )
   })
 
   it("lets a local demo fill the draft without calling the unconfigured voice service", async () => {

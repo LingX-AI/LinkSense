@@ -76,6 +76,29 @@ describe("i18n resources", () => {
     }
   })
 
+  it.each(supportedLanguages)(
+    "localizes dropped-folder failure messages in %s with Chinese fallback",
+    (locale) => {
+      for (const key of [
+        "errors.composer.dropReadFailed",
+        "errors.composer.dropEmpty",
+        "errors.composer.dropBusy",
+      ]) {
+        const translated = i18n.getResource(locale, "translation", key)
+        expect(translated).toBeTypeOf("string")
+        expect(translated).not.toBe(key)
+        if (locale !== "zh-CN") {
+          expect(translated).not.toBe(i18n.t(key, { lng: "zh-CN" }))
+          const fallback = i18n.cloneInstance({ forkResourceStore: true })
+          fallback.removeResourceBundle(locale, "translation")
+          expect(fallback.t(key, { lng: locale })).toBe(
+            i18n.t(key, { lng: "zh-CN" })
+          )
+        }
+      }
+    }
+  )
+
   it.each([
     ["zh-CN", "1 条新回复", "2 条新回复"],
     ["en-US", "1 new reply", "2 new replies"],

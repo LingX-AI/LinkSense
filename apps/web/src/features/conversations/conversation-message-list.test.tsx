@@ -7,7 +7,7 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react"
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { supportedLocales } from "@linksense/shared"
 import {
   ConversationMessageList,
@@ -103,6 +103,13 @@ afterEach(() => {
   if (originalScrollTo)
     Object.defineProperty(HTMLElement.prototype, "scrollTo", originalScrollTo)
   else Reflect.deleteProperty(HTMLElement.prototype, "scrollTo")
+})
+
+afterAll(async () => {
+  // @tanstack/react-virtual leaves its 150 ms scroll-idle fallback timer
+  // pending after unmount. Let it fire while jsdom is still alive so React
+  // never dispatches into a torn-down window.
+  await new Promise((resolve) => setTimeout(resolve, 200))
 })
 
 describe("virtual conversation messages", () => {

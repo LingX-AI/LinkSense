@@ -176,6 +176,12 @@ export const errorMessages = {
         "La transcripción de voz falló. Inténtalo de nuevo o escribe el texto manualmente.",
       voiceTranscriptionRateLimited:
         "La entrada de voz se puede usar hasta 20 veces por minuto. Inténtalo de nuevo en unos instantes.",
+      dropReadFailed:
+        "No se pudo leer la carpeta arrastrada. Inténtalo de nuevo o súbela desde el menú de añadir.",
+      dropEmpty:
+        "La carpeta arrastrada no contiene archivos que se puedan subir.",
+      dropBusy:
+        "Hay otra tarea en curso. Vuelve a arrastrar los archivos en unos instantes.",
     },
     mcp: {
       inUse:
