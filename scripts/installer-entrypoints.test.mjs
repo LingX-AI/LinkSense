@@ -264,7 +264,7 @@ esac
       assert.doesNotMatch(result.stdout + result.stderr, /private-proxy-value/u)
       assert.match(calls, /https:\/\/downloads.example\/v0\.1\.0\/release-manifest.env/u)
       assert.doesNotMatch(calls, /docker (?:run|create|start|stop|compose|volume)/u)
-      if (scenario.bootstrap) assert.match(calls, /https:\/\/raw\.githubusercontent\.com\/LingX-AI\/linksense\/[0-9a-f]{40}\/deploy\/release\/linksense-host\.sh/u)
+      if (scenario.bootstrap) assert.match(calls, /https:\/\/linksense\.org\/raw\/LingX-AI\/linksense\/[0-9a-f]{40}\/deploy\/release\/linksense-host\.sh/u)
       else assert.doesNotMatch(calls, /raw\.githubusercontent\.com/u)
       if (scenario.docker === 0 && scenario.curl === 0 && !scenario.invalid) {
         assert.match(calls, /docker pull docker\.io\/library\/busybox@sha256:/u)
