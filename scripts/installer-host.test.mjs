@@ -231,8 +231,9 @@ host_network_diagnostics https://downloads.example/release hello-world:latest`,
       assert.doesNotMatch(calls, /huggingface/u)
     } else if (status === 0) {
       assert.match(result.stdout, mirror ? /PASS.*terminal-tokenizer:hf-mirror\.com/u : /PASS.*terminal-tokenizer:huggingface\.co/u)
-      assert.match(calls, /huggingface\.co.*config\.json/u)
+      assert.match(calls, /linksense\.org\/hf.*config\.json/u)
       if (mirror) assert.match(calls, /hf-mirror\.com.*config\.json/u)
+      else assert.match(calls, /huggingface\.co.*config\.json/u)
     } else {
       assert.match(result.stdout, /FAIL.*terminal-tokenizer/u)
       assert.match(result.stdout, /Full tokenizer asset source is unreachable/u)
@@ -241,11 +242,15 @@ host_network_diagnostics https://downloads.example/release hello-world:latest`,
   })
 }
 
-test("tokenizer sources keep the manifest URL first and map only the matching origin", () => {
+test("tokenizer sources prefer the company mirror, then the manifest URL, then the host mirror", () => {
   const url = "https://huggingface.co/Qwen/Qwen3-Embedding-4B/resolve/revision/config.json?download=true"
   const defaulted = run(`host_tokenizer_sources '${url}'`, { LINKSENSE_HUGGINGFACE_MIRRORS: "" })
   assert.equal(defaulted.status, 0, defaulted.stderr)
-  assert.deepEqual(defaulted.stdout.trim().split("\n"), [url, url.replace("huggingface.co", "hf-mirror.com")])
+  assert.deepEqual(defaulted.stdout.trim().split("\n"), [
+    url.replace("huggingface.co", "linksense.org/hf"),
+    url.replace("huggingface.co", "hf-mirror.com"),
+    url,
+  ])
 
   const configured = run(`host_tokenizer_sources '${url}'`, {
     LINKSENSE_HUGGINGFACE_MIRRORS: "huggingface.co=mirror.example/hf;example.test=other.example",

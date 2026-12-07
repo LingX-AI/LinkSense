@@ -245,13 +245,17 @@ the separate setting below.
 ### Tokenizer asset mirrors for Full
 
 Full downloads the pinned tokenizer files listed in the verified release
-manifest. For each file the installer tries the manifest URL first, then
-mirrors configured for its host, and accepts a download only when it matches
-the manifest SHA-256.
-When `LINKSENSE_HUGGINGFACE_MIRRORS` is unset, `huggingface.co` falls back to
-`hf-mirror.com`. Use a semicolon-separated `origin=mirror-host[:port][/prefix]`
-list, or `off` to disable fallback. The mirror
+manifest. When `LINKSENSE_HUGGINGFACE_MIRRORS` is unset, the installer tries
+the company static mirror at `linksense.org/hf` first, then `hf-mirror.com`,
+then `huggingface.co`, and accepts a download only when it matches the manifest
+SHA-256.
+Set `LINKSENSE_HUGGINGFACE_MIRRORS` to a semicolon-separated
+`origin=mirror-host[:port][/prefix]` list to use different mirrors (explicit
+lists keep the manifest URL first), or `off` to disable fallback. A mirror
 must serve the original file path after its optional prefix, over HTTPS.
+On the linksense.org host, the company mirror is refreshed daily and on demand
+with `/www/wwwroot/linksense-static/sync-tokenizer.sh`; a revision that is not
+mirrored yet falls back to the sources above.
 
 ```sh
 # Linux: supply the setting through the same elevation used for the installer

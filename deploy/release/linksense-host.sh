@@ -548,21 +548,24 @@ host_image_mirrors() (
 )
 
 host_tokenizer_sources() (
-  # Print the verified-manifest tokenizer URL first, then mirrors for its host.
-  # Mirrors only change where a file is fetched from; its manifest SHA-256
-  # remains the trust anchor.
+  # Print the pinned tokenizer URL and its mirrors in try order. Mirrors only
+  # change where a file is fetched from; its manifest SHA-256 remains the trust
+  # anchor.
   host_tokenizer_url=$1
   case "$host_tokenizer_url" in https://*) ;; *) return 0 ;; esac
   host_tokenizer_rest=${host_tokenizer_url#https://}
   host_tokenizer_origin=${host_tokenizer_rest%%/*}
   host_tokenizer_path=${host_tokenizer_rest#*/}
-  host_tokenizer_mirrors=${LINKSENSE_HUGGINGFACE_MIRRORS:-}
-  if [ -z "$host_tokenizer_mirrors" ]; then
-    case "$host_tokenizer_origin" in
-      huggingface.co) host_tokenizer_mirrors='huggingface.co=hf-mirror.com' ;;
-      *) host_tokenizer_mirrors=off ;;
-    esac
+  if [ -z "${LINKSENSE_HUGGINGFACE_MIRRORS:-}" ] && [ "$host_tokenizer_origin" = huggingface.co ]; then
+    # Prefer the company static mirror, then the public mirror, then the
+    # verified origin as the last resort.
+    printf 'https://linksense.org/hf/%s\n' "$host_tokenizer_path"
+    printf 'https://hf-mirror.com/%s\n' "$host_tokenizer_path"
+    printf '%s\n' "$host_tokenizer_url"
+    return 0
   fi
+  host_tokenizer_mirrors=${LINKSENSE_HUGGINGFACE_MIRRORS:-}
+  [ -n "$host_tokenizer_mirrors" ] || host_tokenizer_mirrors=off
   host_tokenizer_mappings=$(host_mirror_mappings "$host_tokenizer_mirrors" LINKSENSE_HUGGINGFACE_MIRRORS) || return 1
   printf '%s\n' "$host_tokenizer_url"
   for host_tokenizer_mapping in $host_tokenizer_mappings; do
