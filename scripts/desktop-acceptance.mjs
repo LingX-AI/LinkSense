@@ -87,6 +87,7 @@ function runInstalledCodexAcceptance() {
     "TestLocalCodexInstalledCLI",
     "TestLocalCodexInstalledCLISchemaCompatibility",
     "TestLocalCodexInstalledCLIImageRelay",
+    "TestLocalCodexInstalledCLIReview",
     "TestLocalCodexInstalledCLIIgnoresWorkspaceConfiguration",
     "TestLocalCodexInstalledCLIKeepsAccountHistoryPrivate",
   ];

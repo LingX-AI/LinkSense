@@ -54,7 +54,7 @@ func TestLocalCodexInstalledCLISchemaCompatibility(t *testing.T) {
 	command := exec.CommandContext(
 		ctx,
 		cli.commandPath(),
-		cli.arguments("app-server", "generate-json-schema", "--out", output)...,
+		cli.arguments("app-server", "generate-json-schema", "--experimental", "--out", output)...,
 	)
 	command.Env = localCodexEnvironment(cli.searchPath, t.TempDir())
 	if err := command.Run(); err != nil {
@@ -108,6 +108,49 @@ func TestLocalCodexInstalledCLISchemaCompatibility(t *testing.T) {
 		if _, ok := methods[method]; !ok {
 			t.Errorf("installed Codex %s schema lacks required method %q", status.Version, method)
 		}
+	}
+	// Thread admission depends on these experimental response fields.
+	for _, name := range []string{"ThreadStartResponse", "ThreadResumeResponse"} {
+		t.Run(name, func(t *testing.T) {
+			type definitionRef struct {
+				Ref string `json:"$ref"`
+			}
+			var schema struct {
+				Properties struct {
+					RuntimeWorkspaceRoots struct {
+						Type  string
+						Items definitionRef
+					}
+					ActivePermissionProfile struct{ AnyOf []definitionRef }
+				}
+				Definitions struct {
+					AbsolutePathBuf         struct{ Type string }
+					ActivePermissionProfile struct {
+						Type       string
+						Properties struct{ ID struct{ Type string } }
+						Required   []string
+					}
+				}
+			}
+			data, err := os.ReadFile(filepath.Join(output, "v2", name+".json"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := json.Unmarshal(data, &schema); err != nil {
+				t.Fatal(err)
+			}
+			roots := schema.Properties.RuntimeWorkspaceRoots
+			if roots.Type != "array" || roots.Items.Ref != "#/definitions/AbsolutePathBuf" ||
+				schema.Definitions.AbsolutePathBuf.Type != "string" {
+				t.Errorf("installed Codex %s schema %s lacks runtimeWorkspaceRoots as an absolute path array", status.Version, name)
+			}
+			profile := schema.Definitions.ActivePermissionProfile
+			profileRef := definitionRef{Ref: "#/definitions/ActivePermissionProfile"}
+			if !slices.Contains(schema.Properties.ActivePermissionProfile.AnyOf, profileRef) ||
+				profile.Type != "object" || profile.Properties.ID.Type != "string" || !slices.Contains(profile.Required, "id") {
+				t.Errorf("installed Codex %s schema %s lacks activePermissionProfile with a string id", status.Version, name)
+			}
+		})
 	}
 }
 
