@@ -1014,6 +1014,62 @@ describe("conversation voice input", () => {
     expect(screen.queryByTestId("composer-drop-target")).not.toBeInTheDocument()
   })
 
+  it("uploads the contents of a dropped folder", async () => {
+    const { props } = renderComposer()
+    const input = screen.getByRole("textbox", { name: "任务输入框" })
+    const readme = new File(["docs"], "README.md", { type: "text/markdown" })
+    const guide = new File(["guide"], "guide.pdf", {
+      type: "application/pdf",
+    })
+    const fileEntry = (file: File) => ({
+      isFile: true,
+      isDirectory: false,
+      file: (onSuccess: (file: File) => void) => onSuccess(file),
+    })
+    const directoryEntry = (children: unknown[]) => ({
+      isFile: false,
+      isDirectory: true,
+      createReader: () => {
+        let read = false
+        return {
+          readEntries: (onSuccess: (entries: unknown[]) => void) => {
+            const batch = read ? [] : children
+            read = true
+            onSuccess(batch)
+          },
+        }
+      },
+    })
+    const folder = directoryEntry([
+      fileEntry(readme),
+      directoryEntry([fileEntry(guide)]),
+    ])
+    const transfer = {
+      files: [],
+      items: [
+        {
+          kind: "file",
+          type: "",
+          getAsFile: () => null,
+          webkitGetAsEntry: () => folder,
+        },
+      ],
+      types: ["Files"],
+      dropEffect: "none",
+    }
+    const dropEvent = createEvent.drop(input)
+    Object.defineProperty(dropEvent, "dataTransfer", {
+      configurable: true,
+      value: transfer,
+    })
+
+    fireEvent(input, dropEvent)
+
+    expect(dropEvent.defaultPrevented).toBe(true)
+    await waitFor(() => expect(props.onAttach).toHaveBeenCalledOnce())
+    expect(props.onAttach).toHaveBeenCalledWith([readme, guide])
+  })
+
   it("leaves ordinary text drops under the browser default behavior", () => {
     const { props } = renderComposer()
     const input = screen.getByRole("textbox", { name: "任务输入框" })

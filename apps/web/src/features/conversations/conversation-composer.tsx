@@ -224,6 +224,46 @@ function hasTransferredFiles(dataTransfer: DataTransfer): boolean {
   return Array.from(dataTransfer.types).includes("Files")
 }
 
+function getTransferredEntries(dataTransfer: DataTransfer): FileSystemEntry[] {
+  return Array.from(dataTransfer.items)
+    .filter((item) => item.kind === "file")
+    .map((item) => item.webkitGetAsEntry?.() ?? null)
+    .filter((entry): entry is FileSystemEntry => entry !== null)
+}
+
+// Dropped folders surface as unreadable pseudo-files. Expand directory
+// entries recursively so a dropped folder uploads its contents instead of
+// failing as a network error.
+function readEntryFiles(entry: FileSystemEntry): Promise<File[]> {
+  if (entry.isFile) {
+    return new Promise((resolve, reject) => {
+      ;(entry as FileSystemFileEntry).file(
+        (file) => resolve([file]),
+        (error) => reject(error)
+      )
+    })
+  }
+  if (!entry.isDirectory) return Promise.resolve([])
+  const reader = (entry as FileSystemDirectoryEntry).createReader()
+  return new Promise((resolve, reject) => {
+    const children: FileSystemEntry[] = []
+    const readNextBatch = () => {
+      reader.readEntries((batch) => {
+        if (batch.length === 0) {
+          void Promise.all(children.map(readEntryFiles)).then(
+            (nested) => resolve(nested.flat()),
+            reject
+          )
+          return
+        }
+        children.push(...batch)
+        readNextBatch()
+      }, reject)
+    }
+    readNextBatch()
+  })
+}
+
 function isCapabilityMenuShortcutInsertion(
   previousValue: string,
   nextValue: string,
@@ -1362,6 +1402,16 @@ export const ConversationComposer = forwardRef<
     setIsDraggingFiles(false)
 
     if (textOnly || attachmentActionDisabled) return
+    const entries = getTransferredEntries(event.dataTransfer)
+    if (entries.some((entry) => entry.isDirectory)) {
+      void Promise.all(entries.map(readEntryFiles))
+        .then((nested) => nested.flat())
+        .then((files) => {
+          if (files.length) queueAttachmentUpload(files)
+        })
+        .catch(() => undefined)
+      return
+    }
     const files = getTransferredFiles(event.dataTransfer)
     if (files.length) queueAttachmentUpload(files)
   }
