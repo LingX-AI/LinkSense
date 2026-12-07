@@ -4957,7 +4957,10 @@ test("task overview preserves message actions without moving the conversation", 
   page,
 }) => {
   const conversationId = "30000000-0000-4000-8000-000000000005"
-  await mockEditableConversation(page, conversationId)
+  await mockEditableConversation(page, conversationId, 750)
+  await page.addInitScript(() => {
+    window.localStorage.setItem("linksense.taskOverviewOpen", "false")
+  })
   await page.setViewportSize({ width: 1672, height: 900 })
   await page.goto(`/conversations/${conversationId}`)
 
@@ -4966,11 +4969,12 @@ test("task overview preserves message actions without moving the conversation", 
   const composer = page.locator(".composer-shell")
   const topBar = page.locator(".conversation-top-bar")
   const overview = page.getByRole("region", { name: "会话侧栏" })
+  const openOverviewButton = topBar.getByRole("button", {
+    name: "打开会话侧栏",
+  })
   await expect(workspace).toHaveCSS("width", "1400px")
-  if (await overview.count()) {
-    await topBar.getByRole("button", { name: "关闭会话侧栏" }).click()
-    await expect(overview).toHaveCount(0)
-  }
+  await expect(openOverviewButton).toBeVisible()
+  await expect(composer).toBeVisible()
 
   const measureHorizontalLayout = async () => {
     const [conversationBox, composerBox] = await Promise.all([
@@ -4986,7 +4990,7 @@ test("task overview preserves message actions without moving the conversation", 
   }
   const closedLayout = await measureHorizontalLayout()
 
-  await topBar.getByRole("button", { name: "打开会话侧栏" }).click()
+  await openOverviewButton.click()
   await expect(overview).toBeVisible()
   expect(await measureHorizontalLayout()).toEqual(closedLayout)
 
@@ -5002,6 +5006,21 @@ test("task overview preserves message actions without moving the conversation", 
   await topBar.getByRole("button", { name: "关闭会话侧栏" }).click()
   await expect(overview).toHaveCount(0)
   expect(await measureHorizontalLayout()).toEqual(closedLayout)
+
+  await page.setViewportSize({ width: 1663, height: 900 })
+  const belowBreakpointLayout = await measureHorizontalLayout()
+  await page.setViewportSize({ width: 1664, height: 900 })
+  const atBreakpointLayout = await measureHorizontalLayout()
+
+  for (const area of ["conversation", "composer"] as const) {
+    expect(
+      atBreakpointLayout[area].x - belowBreakpointLayout[area].x
+    ).toBeCloseTo(0.5, 5)
+    expect(atBreakpointLayout[area].width).toBeCloseTo(
+      belowBreakpointLayout[area].width,
+      5
+    )
+  }
 })
 
 test("assistant artifact cards use a transparent surface with hover feedback", async ({
@@ -6695,7 +6714,11 @@ async function expectNoHorizontalOverflow(page: Page) {
   expect(widths.document).toBeLessThanOrEqual(widths.viewport + 1)
 }
 
-async function mockEditableConversation(page: Page, conversationId: string) {
+async function mockEditableConversation(
+  page: Page,
+  conversationId: string,
+  responseDelayMs = 0
+) {
   const turnId = `turn-edit-${conversationId}`
   await page.route(
     `**/api/v1/conversations/${conversationId}/events*`,
@@ -6706,8 +6729,11 @@ async function mockEditableConversation(page: Page, conversationId: string) {
         body: ": keep-alive\n\n",
       })
   )
-  await page.route(`**/api/v1/conversations/${conversationId}`, (route) =>
-    ok(route, {
+  await page.route(`**/api/v1/conversations/${conversationId}`, async (route) => {
+    if (responseDelayMs > 0) {
+      await new Promise((resolve) => setTimeout(resolve, responseDelayMs))
+    }
+    return ok(route, {
       conversation: {
         id: conversationId,
         title: "消息编辑样式",
@@ -6749,7 +6775,7 @@ async function mockEditableConversation(page: Page, conversationId: string) {
       events: [],
       activities: [],
     })
-  )
+  })
 }
 
 async function mockCommentaryConversation(
