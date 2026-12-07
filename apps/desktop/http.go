@@ -22,9 +22,32 @@ import (
 )
 
 const (
-	refreshCookieName  = "linksense_refresh"
-	refreshSessionPath = "/api/v1/auth/refresh"
+	refreshCookieName      = "linksense_refresh"
+	refreshSessionPath     = "/api/v1/auth/refresh"
+	desktopProtocolHeader  = "X-Linksense-Desktop-Protocol"
+	desktopProtocolVersion = "1"
+	desktopClientBuild     = "0000000000000000000000000000000000000000000000000000000000000000"
 )
+
+func setDesktopProtocolHeaders(header http.Header) {
+	header.Set(desktopProtocolHeader, desktopProtocolVersion)
+	header.Set("X-Linksense-Client-Build", desktopClientBuild)
+}
+
+func hasDesktopProtocolVersion(header http.Header) bool {
+	versions := header.Values(desktopProtocolHeader)
+	return len(versions) == 1 && versions[0] == desktopProtocolVersion
+}
+
+func isDesktopAPIOutage(response *http.Response) bool {
+	return response.StatusCode >= 500 && response.StatusCode < 600
+}
+
+func isUnnegotiatedDesktopResponse(response *http.Response) bool {
+	// A gateway can report an outage without reaching the LinkSense API.
+	return !hasDesktopProtocolVersion(response.Header) &&
+		!(isDesktopAPIOutage(response) && len(response.Header.Values(desktopProtocolHeader)) == 0)
+}
 
 type credentialStore interface {
 	Get(string) ([]byte, error)
@@ -85,7 +108,7 @@ func allowsRendererAPIRequest(server *url.URL, request *http.Request) bool {
 	switch request.URL.Path {
 	case "/api/v1/system/bootstrap", "/api/v1/me", "/api/v1/me/model-preference":
 		return request.Method == http.MethodGet
-	case "/api/v1/auth/refresh", "/api/v1/auth/logout", "/api/v1/auth/desktop/authorize":
+	case refreshSessionPath, "/api/v1/auth/logout":
 		return request.Method == http.MethodPost
 	default:
 		return false
@@ -161,6 +184,7 @@ func (t *sessionTransport) roundTrip(request *http.Request, offline *accountLeas
 	out.Header.Del("Cookie")
 	out.Header.Del("Origin")
 	out.Header.Del("Referer")
+	out.Header.Del("Sec-Fetch-Site")
 	blocked := false
 	sentRefreshCookie := false
 	var session storedRefreshSession
@@ -210,13 +234,25 @@ func (t *sessionTransport) roundTrip(request *http.Request, offline *accountLeas
 	}
 	loginExchange := request.URL.Path == desktopLoginExchangePath
 	if loginExchange && (response.StatusCode != http.StatusNoContent ||
-		response.Header.Get("X-Linksense-Desktop-Protocol") != "1" || out.Context().Err() != nil) {
+		!hasDesktopProtocolVersion(response.Header) || out.Context().Err() != nil) {
 		response.Body.Close()
 		return nil, errors.New("DESKTOP_LOGIN_FAILED")
 	}
+	forwardResponse := func() (*http.Response, error) {
+		response.Header.Del("Set-Cookie")
+		response.Body = &sessionResponseBody{ReadCloser: response.Body, cancel: cancel}
+		succeeded = true
+		return response, nil
+	}
+	if (refresh || request.URL.Path == "/api/v1/auth/logout") && isUnnegotiatedDesktopResponse(response) {
+		// Preserve the API response for the renderer update notice without
+		// trusting session changes from an unnegotiated response.
+		t.clearAccount()
+		return forwardResponse()
+	}
 	success := response.StatusCode >= 200 && response.StatusCode < 300
 	denied := refresh && (response.StatusCode == http.StatusUnauthorized || response.StatusCode == http.StatusForbidden)
-	outage := refresh && response.StatusCode >= 500 && response.StatusCode < 600
+	outage := authRequest && isDesktopAPIOutage(response)
 	if denied {
 		if sentRefreshCookie {
 			if err := t.invalidateSessionLocked(); err != nil {
@@ -227,7 +263,7 @@ func (t *sessionTransport) roundTrip(request *http.Request, offline *accountLeas
 			t.clearAccount()
 		}
 	}
-	if outage && offline != nil && sentRefreshCookie {
+	if refresh && outage && offline != nil && sentRefreshCookie {
 		*offline = t.restoreOfflineLease(request.Context(), authEpoch, session)
 	}
 	var proof *refreshAccount
@@ -342,10 +378,7 @@ func (t *sessionTransport) roundTrip(request *http.Request, offline *accountLeas
 		response.Body.Close()
 		return nil, errors.New("DESKTOP_REQUEST_FORBIDDEN")
 	}
-	response.Header.Del("Set-Cookie")
-	response.Body = &sessionResponseBody{ReadCloser: response.Body, cancel: cancel}
-	succeeded = true
-	return response, nil
+	return forwardResponse()
 }
 
 func validRefreshCookieValue(value string) bool {
@@ -401,6 +434,12 @@ func (d *Desktop) refreshNativeAccount(ctx context.Context) error {
 		return errors.New("NETWORK_UNAVAILABLE")
 	}
 	defer response.Body.Close()
+	if isUnnegotiatedDesktopResponse(response) {
+		return errors.New("DESKTOP_UPDATE_REQUIRED")
+	}
+	if isDesktopAPIOutage(response) {
+		return errors.New("NETWORK_UNAVAILABLE")
+	}
 	_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 64<<10))
 	if response.StatusCode != http.StatusOK {
 		return errors.New("AUTH_SESSION_EXPIRED")
@@ -424,6 +463,7 @@ func nativeRefreshRequest(ctx context.Context, server *url.URL) (*http.Request, 
 		return nil, errors.New("DESKTOP_REQUEST_INVALID")
 	}
 	request.Header.Set("Content-Type", "application/json")
+	setDesktopProtocolHeaders(request.Header)
 	return request, nil
 }
 

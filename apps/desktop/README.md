@@ -85,10 +85,11 @@ to `linksense-desktop://auth/callback`, and Go exchanges it through
 `POST /api/v1/auth/desktop/exchange`.
 
 MyGo Secrets stores the refresh credential in macOS Keychain or Windows
-Credential Manager. The user-data directory stores public instance metadata,
-local Codex state, and public preferences. It contains no plaintext credential
-file. The `ServerProfile` contains only the instance ID, origin, display name,
-desktop login path, and minimum Desktop version.
+Credential Manager. The WebView keeps its access token in memory. The user-data
+directory stores public instance metadata, local Codex state, and public
+preferences. It contains no plaintext credential file. The `ServerProfile`
+contains only the instance ID, origin, display name, desktop login path, and
+minimum Desktop version.
 
 Signing out clears the Desktop refresh session and stops the local Codex
 runtime. A generic package can then open the connection window. It replaces the
@@ -109,11 +110,12 @@ plugin.
 - `GET /api/v1/me/model-preference`
 - `POST /api/v1/auth/refresh`
 - `POST /api/v1/auth/logout`
-- `POST /api/v1/auth/desktop/authorize`
 
-Native session transport separately serves browser login exchange and the local
-model relay. The renderer admission check requires the exact configured origin,
-method, path, and main-window caller.
+The renderer admission check requires the exact configured origin, method, path,
+and main-window caller. The native client negotiates a versioned API contract
+for these routes and the one-time code exchange. The system browser requests
+the authorization code through the Web API. Native session transport also
+serves the local model relay.
 
 ## Local Codex runtime
 

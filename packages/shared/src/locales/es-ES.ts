@@ -60,6 +60,7 @@ export const errorMessages = {
   "WEB_SITE_RESOURCES_MISSING": "Falta un recurso de la página ({{path}}). Pide al asistente de la tarea original que guarde la página junto con sus recursos antes de publicar",
   "WEB_SITE_BUNDLE_INVALID": "El paquete de la página está incompleto o contiene archivos no compatibles. Actualízalo en la tarea original y vuelve a intentarlo",
   "CLIENT_UPDATE_REQUIRED": "El sistema se ha actualizado. Actualiza esta página para continuar.",
+  "DESKTOP_UPDATE_REQUIRED": "Esta versión de LinkSense Desktop no es compatible con el servidor. Actualiza la aplicación para continuar.",
 
   "SERVICE_TEMPORARILY_UNAVAILABLE": "El sistema no está disponible temporalmente. Inténtalo de nuevo en unos instantes.",
   "APPLICATION_VERSION_TOO_LOW": "La versión debe ser superior a la más alta existente, v{{version}}. Elige una versión superior.",

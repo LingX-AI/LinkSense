@@ -6,7 +6,9 @@ import {
 } from "@/features/ui-demo/workspace-ui-demo-mode"
 import {
   CLIENT_BUILD_HEADER,
+  DESKTOP_PROTOCOL_HEADER,
   SERVER_BUILD_HEADER,
+  desktopProtocolVersion,
   isLocale,
 } from "@linksense/shared"
 import {
@@ -17,6 +19,8 @@ import {
 import {
   getDesktopServerUrl,
   hostFetch,
+  isDesktopHost,
+  requireDesktopUpdate,
 } from "@/adapters/desktop/desktop-adapter"
 
 import { authSessionSchema, type AccessSession } from "@/api/contracts"
@@ -81,6 +85,7 @@ export function prepareClientBuildRequest(
   headers: Headers,
   path?: string
 ): void {
+  if (isDesktopHost()) return // The native transport supplies its protocol.
   if (getPendingClientBuild() && path !== "/system/bootstrap") {
     throw new ApiError({ status: 409, errorCode: "CLIENT_UPDATE_REQUIRED" })
   }
@@ -92,6 +97,20 @@ export function validateResponseBuild(headers: Headers): void {
   if (observeServerBuild(headers.get(SERVER_BUILD_HEADER))) {
     throw new ApiError({ status: 409, errorCode: "CLIENT_UPDATE_REQUIRED" })
   }
+}
+
+function validateHostResponse(response: Response): void {
+  if (!isDesktopHost()) {
+    validateResponseBuild(response.headers)
+    return
+  }
+  const protocol = response.headers.get(DESKTOP_PROTOCOL_HEADER)
+  if (protocol === String(desktopProtocolVersion)) return
+  // Reverse proxies can return an outage before the request reaches the API.
+  if (protocol === null && response.status >= 500) return
+  void response.body?.cancel().catch(() => undefined)
+  requireDesktopUpdate()
+  throw new ApiError({ status: 409, errorCode: "DESKTOP_UPDATE_REQUIRED" })
 }
 
 export function validateUploadResponseBuild(request: XMLHttpRequest): void {
@@ -368,6 +387,10 @@ async function rawRequest<TSchema extends z.ZodType>(
   accessTokenOverride?: string | null,
   loginSessionBoundary?: LoginSessionBoundary
 ) {
+  // A stale Desktop response must not block the current renderer session.
+  const responseBoundary =
+    loginSessionBoundary ??
+    (isDesktopHost() ? getLoginSessionBoundary() : undefined)
   const headers = new Headers({ Accept: "application/json" })
   prepareClientBuildRequest(headers, path)
   const language = document.documentElement.lang
@@ -406,10 +429,10 @@ async function rawRequest<TSchema extends z.ZodType>(
     throw new ApiError({ status: 0, errorCode: "NETWORK_UNAVAILABLE" })
   }
 
-  assertResponseLoginSessionCurrent(response, loginSessionBoundary)
-  validateResponseBuild(response.headers)
+  assertResponseLoginSessionCurrent(response, responseBoundary)
+  validateHostResponse(response)
   if (!response.ok) {
-    await parseError(response, loginSessionBoundary)
+    await parseError(response, responseBoundary)
   }
 
   let payload: unknown
@@ -419,13 +442,13 @@ async function rawRequest<TSchema extends z.ZodType>(
         ? { success: true, data: null }
         : await response.json()
   } catch {
-    assertResponseBodyLoginSessionCurrent(loginSessionBoundary)
+    assertResponseBodyLoginSessionCurrent(responseBoundary)
     throw new ApiError({
       status: response.status,
       errorCode: "API_RESPONSE_INVALID",
     })
   }
-  assertResponseBodyLoginSessionCurrent(loginSessionBoundary)
+  assertResponseBodyLoginSessionCurrent(responseBoundary)
   const envelope = successEnvelopeSchema.safeParse(payload)
   if (!envelope.success) {
     throw new ApiError({
@@ -1053,7 +1076,7 @@ async function rawStreamRequest(
   }
 
   assertResponseLoginSessionCurrent(response, loginSessionBoundary)
-  validateResponseBuild(response.headers)
+  validateHostResponse(response)
   if (!response.ok) {
     await parseError(response)
   }
@@ -1189,9 +1212,9 @@ export function apiEventStreamRequest(
       )
       // The response belongs to the login that sent the request. Checking
       // first also prevents a stale response from triggering the global
-      // build/desktop-update side effects of validateResponseBuild.
+      // build/desktop-update side effects of validateHostResponse.
       assertResponseLoginSessionCurrent(response, loginSessionBoundary)
-      validateResponseBuild(response.headers)
+      validateHostResponse(response)
       if (response.status === 401) {
         throw new ApiError({ status: 401, errorCode: "AUTH_REQUIRED" })
       }
@@ -1239,7 +1262,7 @@ export async function downloadApiFile(
       void response.body?.cancel().catch(() => undefined)
       throw createSupersededLoginError()
     }
-    validateResponseBuild(response.headers)
+    validateHostResponse(response)
     return response
   }
 

@@ -27,7 +27,10 @@ func refreshSessionBody(id string, expiresAt time.Time) string {
 
 func accountFixtureTransport(t *testing.T, handler http.HandlerFunc) (*sessionTransport, *workspaceAccount) {
 	t.Helper()
-	server := httptest.NewServer(handler)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set(desktopProtocolHeader, desktopProtocolVersion)
+		handler(w, r)
+	}))
 	t.Cleanup(server.Close)
 	origin, _ := url.Parse(server.URL)
 	account := &workspaceAccount{}
@@ -111,8 +114,9 @@ func TestSuccessfulRefreshCapturesTheAccountAndReplaysTheExactBody(t *testing.T)
 		return &http.Response{
 			StatusCode: http.StatusOK,
 			Header: http.Header{
-				"Content-Type": {"application/json"},
-				"Set-Cookie":   {rotationCookie(strings.Repeat("c", 64), 3600)},
+				"Content-Type":        {"application/json"},
+				desktopProtocolHeader: {desktopProtocolVersion},
+				"Set-Cookie":          {rotationCookie(strings.Repeat("c", 64), 3600)},
 			},
 			Body: io.NopCloser(strings.NewReader(other)),
 		}, nil
@@ -502,8 +506,9 @@ func syntheticRefreshRoundTripper(body io.ReadCloser) roundTripperFunc {
 		return &http.Response{
 			StatusCode: http.StatusOK,
 			Header: http.Header{
-				"Content-Type": {"application/json"},
-				"Set-Cookie":   {rotationCookie(strings.Repeat("b", 64), 3600)},
+				"Content-Type":        {"application/json"},
+				desktopProtocolHeader: {desktopProtocolVersion},
+				"Set-Cookie":          {rotationCookie(strings.Repeat("b", 64), 3600)},
 			},
 			Body: body,
 		}, nil

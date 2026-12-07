@@ -136,6 +136,7 @@ func TestLocalCodexInstalledCLI(t *testing.T) {
 	parked := make(chan struct{})
 	gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == refreshSessionPath {
+			w.Header().Set(desktopProtocolHeader, desktopProtocolVersion)
 			sequence := refreshes.Add(1)
 			want := "seed-fixture-refresh"
 			if sequence > 1 {

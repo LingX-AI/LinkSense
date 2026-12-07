@@ -115,11 +115,13 @@ func openBuildConfigurationError(startupErr error) {
 	})
 }
 
-// The client is created after validating the packaged server origin.
+// The renderer transport uses the selected origin's native API contract.
 type configuredTransport struct {
 	desktop *Desktop
 }
 
 func (t *configuredTransport) RoundTrip(request *http.Request) (*http.Response, error) {
-	return t.desktop.roundTrip(request)
+	out := request.Clone(request.Context())
+	setDesktopProtocolHeaders(out.Header)
+	return t.desktop.roundTrip(out)
 }

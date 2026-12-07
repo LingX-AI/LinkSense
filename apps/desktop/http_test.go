@@ -92,7 +92,6 @@ func TestRendererHTTPWhitelistAllowsOnlyDesktopSessionEndpoints(t *testing.T) {
 		{http.MethodGet, "/api/v1/me/model-preference"},
 		{http.MethodPost, "/api/v1/auth/refresh"},
 		{http.MethodPost, "/api/v1/auth/logout"},
-		{http.MethodPost, "/api/v1/auth/desktop/authorize"},
 	}
 	for _, test := range allowed {
 		request, _ := http.NewRequest(test.method, server.String()+test.path, nil)
@@ -116,6 +115,8 @@ func TestRendererHTTPWhitelistAllowsOnlyDesktopSessionEndpoints(t *testing.T) {
 		{http.MethodDelete, "/api/v1/files/file-1"},
 		{http.MethodGet, "/api/v1/admin/users"},
 		{http.MethodPost, "/api/v1/desktop/devices/pair"},
+		{http.MethodPost, "/api/v1/auth/desktop/authorize"},
+		{http.MethodPost, desktopLoginExchangePath},
 		{http.MethodDelete, "/api/v1/auth/logout"},
 	}
 	for _, test := range denied {
@@ -123,6 +124,84 @@ func TestRendererHTTPWhitelistAllowsOnlyDesktopSessionEndpoints(t *testing.T) {
 		if allowsRendererAPIRequest(server, request) {
 			t.Fatalf("accepted renderer request %s %s", test.method, test.path)
 		}
+	}
+}
+
+func TestConfiguredTransportOwnsDesktopProtocolHeaders(t *testing.T) {
+	var protocol, build, fetchSite string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		protocol = r.Header.Get(desktopProtocolHeader)
+		build = r.Header.Get("X-Linksense-Client-Build")
+		fetchSite = r.Header.Get("Sec-Fetch-Site")
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer server.Close()
+	origin, _ := url.Parse(server.URL)
+	desktop := &Desktop{}
+	desktop.configure(origin, &memoryCredentialStore{}, t.TempDir())
+	request, _ := http.NewRequest(http.MethodGet, server.URL+"/api/v1/system/bootstrap", nil)
+	request.Header.Set(desktopProtocolHeader, "2")
+	request.Header.Set("X-Linksense-Client-Build", strings.Repeat("b", 64))
+	request.Header.Set("Sec-Fetch-Site", "cross-site")
+	response, err := (&configuredTransport{desktop: desktop}).RoundTrip(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	response.Body.Close()
+	if protocol != desktopProtocolVersion || build != desktopClientBuild || fetchSite != "" {
+		t.Fatalf("native protocol or fetch metadata did not replace the renderer headers")
+	}
+	if request.Header.Get(desktopProtocolHeader) != "2" ||
+		request.Header.Get("X-Linksense-Client-Build") != strings.Repeat("b", 64) ||
+		request.Header.Get("Sec-Fetch-Site") != "cross-site" {
+		t.Fatal("configured transport mutated the renderer request")
+	}
+}
+
+func TestNativeRefreshRejectsUnnegotiatedResponsesWithoutChangingCredentials(t *testing.T) {
+	for _, test := range []struct {
+		name     string
+		status   int
+		versions []string
+	}{
+		{name: "missing", status: http.StatusOK},
+		{name: "incompatible", status: http.StatusOK, versions: []string{"2"}},
+		{name: "duplicate", status: http.StatusOK, versions: []string{"1", "2"}},
+		{name: "unnegotiated denial", status: http.StatusUnauthorized},
+		{name: "incompatible outage", status: http.StatusServiceUnavailable, versions: []string{"2"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			transport, _ := accountFixtureTransport(t, func(w http.ResponseWriter, r *http.Request) {
+				if r.Header.Get(desktopProtocolHeader) != desktopProtocolVersion {
+					t.Error("the native refresh omitted its protocol")
+				}
+				w.Header().Del(desktopProtocolHeader)
+				for _, version := range test.versions {
+					w.Header().Add(desktopProtocolHeader, version)
+				}
+				w.Header().Set("Set-Cookie", rotationCookie("unnegotiated-rotation", 3600))
+				w.WriteHeader(test.status)
+				_, _ = io.WriteString(w, refreshSessionBody(accountFixture, time.Now().Add(time.Hour)))
+			})
+			desktop := &Desktop{server: transport.server, session: transport}
+			transport.account = &desktop.account
+			desktop.account.set(accountFixture, time.Now().Add(time.Hour))
+			before, err := transport.store.Get(transport.secretKey())
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = desktop.refreshNativeAccount(t.Context())
+			if err == nil || err.Error() != "DESKTOP_UPDATE_REQUIRED" {
+				t.Fatalf("incompatible native refresh: %v", err)
+			}
+			if _, ok := desktop.account.current(); ok {
+				t.Fatal("the response published an account without negotiating the Desktop protocol")
+			}
+			after, err := transport.store.Get(transport.secretKey())
+			if err != nil || string(after) != string(before) {
+				t.Fatal("the response changed the secure credential without negotiating the Desktop protocol")
+			}
+		})
 	}
 }
 
@@ -163,6 +242,9 @@ func TestRefreshSessionRotatesInNativeStoreAndNeverReachesOtherRoutes(t *testing
 				Name: refreshCookieName, Value: token, Path: "/api/v1/auth",
 				HttpOnly: true, MaxAge: 3600,
 			})
+		}
+		if r.URL.Path == refreshSessionPath || r.URL.Path == "/api/v1/auth/logout" {
+			w.Header().Set(desktopProtocolHeader, desktopProtocolVersion)
 		}
 		if r.URL.Path == "/api/v1/auth/logout" {
 			http.SetCookie(w, &http.Cookie{Name: refreshCookieName, Path: "/api/v1/auth", MaxAge: -1})
@@ -273,6 +355,7 @@ func TestExpiredRefreshSessionIsRemovedBeforeRequest(t *testing.T) {
 	var received string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		received = r.Header.Get("Cookie")
+		w.Header().Set(desktopProtocolHeader, desktopProtocolVersion)
 		w.WriteHeader(http.StatusUnauthorized)
 	}))
 	defer server.Close()
@@ -348,6 +431,7 @@ func TestSignOutIntentPreventsRestoringASecretThatTheOSCouldNotDelete(t *testing
 	var cookie string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		cookie = r.Header.Get("Cookie")
+		w.Header().Set(desktopProtocolHeader, desktopProtocolVersion)
 		if r.URL.Path == "/api/v1/auth/login" {
 			http.SetCookie(w, &http.Cookie{
 				Name: refreshCookieName, Value: strings.Repeat("b", 64),

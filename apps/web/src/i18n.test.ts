@@ -59,6 +59,18 @@ function interpolationTokens(value: string): string[] {
 }
 
 describe("i18n resources", () => {
+  it.each(supportedLanguages)(
+    "uses the same Desktop protocol error in the WebView and API in %s",
+    (locale) => {
+      const key = "errors.desktopUpdateRequired"
+      expect(i18n.getResource(locale, "translation", key)).toBe(
+        localizedErrorMessage("DESKTOP_UPDATE_REQUIRED", locale)
+      )
+      expect(i18n.t(key, { lng: "de-DE" })).toBe(
+        localizedErrorMessage("DESKTOP_UPDATE_REQUIRED", "zh-CN")
+      )
+    }
+  )
   it.each([
     ["zh-CN", "包括大小写"],
     ["en-US", "case-sensitive"],

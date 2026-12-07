@@ -179,14 +179,14 @@ func exchangeDesktopCode(ctx context.Context, server *url.URL, transport http.Ro
 		return errors.New("DESKTOP_LOGIN_FAILED")
 	}
 	request.Header.Set("Content-Type", "application/json")
-	request.Header.Set("X-Linksense-Desktop-Protocol", "1")
-	request.Header.Set("X-Linksense-Client-Build", strings.Repeat("0", 64))
+	setDesktopProtocolHeaders(request.Header)
 	response, err := transport.RoundTrip(request)
 	if err != nil {
 		return errors.New("DESKTOP_LOGIN_FAILED")
 	}
 	defer response.Body.Close()
-	if response.StatusCode != http.StatusNoContent || response.Header.Get("X-Linksense-Desktop-Protocol") != "1" {
+	if response.StatusCode != http.StatusNoContent ||
+		!hasDesktopProtocolVersion(response.Header) {
 		return errors.New("DESKTOP_LOGIN_FAILED")
 	}
 	return nil

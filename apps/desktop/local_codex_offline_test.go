@@ -54,8 +54,11 @@ func verifyOfflineAccountFixture(t *testing.T, transport *sessionTransport, owne
 	transport.base = roundTripperFunc(func(*http.Request) (*http.Response, error) {
 		return &http.Response{
 			StatusCode: http.StatusOK,
-			Header:     http.Header{"Set-Cookie": {rotationCookie("rotated-fixture-refresh", int(lifetime.Seconds()))}},
-			Body:       io.NopCloser(strings.NewReader(refreshSessionBody(owner, time.Now().Add(72*time.Hour)))),
+			Header: http.Header{
+				desktopProtocolHeader: {desktopProtocolVersion},
+				"Set-Cookie":          {rotationCookie("rotated-fixture-refresh", int(lifetime.Seconds()))},
+			},
+			Body: io.NopCloser(strings.NewReader(refreshSessionBody(owner, time.Now().Add(72*time.Hour)))),
 		}, nil
 	})
 	runOfflineFixtureRefresh(t, transport)
@@ -79,9 +82,13 @@ func offlineProbeFixture(status int) roundTripperFunc {
 		if status == 0 {
 			return nil, errors.New("fixture transport unavailable")
 		}
+		header := http.Header{}
+		if status < 500 {
+			header.Set(desktopProtocolHeader, desktopProtocolVersion)
+		}
 		return &http.Response{
 			StatusCode: status,
-			Header:     http.Header{},
+			Header:     header,
 			Body:       io.NopCloser(strings.NewReader(`{"success":false}`)),
 		}, nil
 	}

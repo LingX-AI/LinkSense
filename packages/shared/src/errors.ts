@@ -175,6 +175,14 @@ export const errorCatalog = {
       "en-US": "The system has been updated. Update this page to continue.",
     },
   },
+  DESKTOP_UPDATE_REQUIRED: {
+    message_key: "errors.desktopUpdateRequired",
+    http_status: 409,
+    messages: {
+      "zh-CN": "当前 LinkSense Desktop 版本与服务器不兼容，请更新客户端后继续。",
+      "en-US": "This LinkSense Desktop version is incompatible with the server. Update the app to continue.",
+    },
+  },
   SERVICE_TEMPORARILY_UNAVAILABLE: {
     message_key: "errors.serviceTemporarilyUnavailable",
     http_status: 503,
