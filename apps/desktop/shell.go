@@ -6,6 +6,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 
 	"github.com/LingX-AI/linksense/apps/desktop/locales"
@@ -109,7 +110,7 @@ func (d *Desktop) installShell(dataRoot string) {
 	mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) { shortcut.quitBinding() })
 	mygo.App.OnQuitCanceled(shortcut.restore)
 	tray, err := mygo.NewTray(mygo.TrayOptions{
-		ID: "linksense-main", Icon: trayIcon, IconIsTemplate: true, ToolTip: "LinkSense",
+		ID: "linksense-main", Icon: trayIcon, IconIsTemplate: runtime.GOOS == "darwin", ToolTip: "LinkSense",
 	})
 	if err != nil {
 		d.closeToTray = false
@@ -138,13 +139,26 @@ func (d *Desktop) installShell(dataRoot string) {
 }
 
 func (d *Desktop) shellMenus(tx locales.Messages) (*mygo.Menu, *mygo.Menu) {
+	return d.shellMenusForPlatform(tx, runtime.GOOS)
+}
+
+func desktopNewTaskPath(workbench bool) string {
+	if workbench {
+		return "/desktop/workbench/local"
+	}
+	return "/conversations/new"
+}
+
+func (d *Desktop) shellMenusForPlatform(tx locales.Messages, platform string) (*mygo.Menu, *mygo.Menu) {
 	show := func(*mygo.MenuItem, *mygo.Window) { d.presentMainWindow() }
 	settingsPath := "/settings/general"
 	if d.desktopWorkbench {
 		settingsPath = "/settings/desktop"
 	}
 	openSettings := func(*mygo.MenuItem, *mygo.Window) { d.navigateMainWindow(settingsPath) }
-	newTask := func(*mygo.MenuItem, *mygo.Window) { d.navigateMainWindow("/conversations/new") }
+	newTask := func(*mygo.MenuItem, *mygo.Window) {
+		d.navigateMainWindow(desktopNewTaskPath(d.desktopWorkbench))
+	}
 	// Emergency pause and stop must not block the main thread on the
 	// acknowledgement. The native menu and tray act on the host's current
 	// selection, so they pass the empty selection id reserved for that path.
@@ -179,28 +193,43 @@ func (d *Desktop) shellMenus(tx locales.Messages) (*mygo.Menu, *mygo.Menu) {
 			}
 		}()
 	}
-	appMenu := &mygo.MenuItem{Role: mygo.RoleAppMenu, Submenu: []*mygo.MenuItem{
+	settingsLabel := tx.Preferences()
+	closeToTrayLabel := tx.CloseToTray()
+	commandKey := "Cmd"
+	if platform == "windows" {
+		settingsLabel = tx.Settings()
+		closeToTrayLabel = tx.CloseToTrayWindows()
+		commandKey = "Ctrl"
+	}
+	appSubmenu := []*mygo.MenuItem{
 		{Role: mygo.RoleAbout},
 		{ID: "desktop-updates", Label: tx.DesktopUpdates(), Click: openSettings},
 		{ID: "export-diagnostics", Label: tx.ExportDiagnostics(), Click: exportDiagnostics},
-		{ID: "view-crash-reports", Label: tx.ViewCrashReports(), Click: viewCrashReports},
+	}
+	if platform == "darwin" {
+		appSubmenu = append(appSubmenu,
+			&mygo.MenuItem{ID: "view-crash-reports", Label: tx.ViewCrashReports(), Click: viewCrashReports},
+		)
+	}
+	appSubmenu = append(appSubmenu,
 		mygo.Separator(),
-		{ID: "settings", Label: tx.Preferences(), Accelerator: "Cmd+,", Click: openSettings},
-		{ID: "pause-computer", Label: tx.PauseComputerControl(), Accelerator: computerEmergencyPauseAccelerator, Click: pauseComputer},
-		{ID: "stop-computer", Label: tx.StopComputerControl(), Accelerator: computerEmergencyStopAccelerator, Click: stopComputer},
+		&mygo.MenuItem{ID: "settings", Label: settingsLabel, Accelerator: commandKey + "+,", Click: openSettings},
+		&mygo.MenuItem{ID: "pause-computer", Label: tx.PauseComputerControl(), Accelerator: computerEmergencyPauseAccelerator, Click: pauseComputer},
+		&mygo.MenuItem{ID: "stop-computer", Label: tx.StopComputerControl(), Accelerator: computerEmergencyStopAccelerator, Click: stopComputer},
 		mygo.Separator(),
-		{Role: mygo.RoleServices},
+		&mygo.MenuItem{Role: mygo.RoleServices},
 		mygo.Separator(),
-		{Role: mygo.RoleHide},
-		{Role: mygo.RoleHideOthers},
-		{Role: mygo.RoleUnhide},
+		&mygo.MenuItem{Role: mygo.RoleHide},
+		&mygo.MenuItem{Role: mygo.RoleHideOthers},
+		&mygo.MenuItem{Role: mygo.RoleUnhide},
 		mygo.Separator(),
-		{Role: mygo.RoleQuit},
-	}}
+		&mygo.MenuItem{Role: mygo.RoleQuit},
+	)
+	appMenu := &mygo.MenuItem{Role: mygo.RoleAppMenu, Submenu: appSubmenu}
 	appItems := []*mygo.MenuItem{
 		appMenu,
 		{Role: mygo.RoleFileMenu, Submenu: []*mygo.MenuItem{
-			{ID: "new-task", Label: tx.NewTask(), Accelerator: "Cmd+N", Click: newTask},
+			{ID: "new-task", Label: tx.NewTask(), Accelerator: commandKey + "+N", Click: newTask},
 			mygo.Separator(),
 			{Role: mygo.RoleClose},
 		}},
@@ -210,8 +239,8 @@ func (d *Desktop) shellMenus(tx locales.Messages) (*mygo.Menu, *mygo.Menu) {
 		// own history; the fixed page scale keeps reload, developer tools and
 		// full screen, while RoleWindowMenu keeps native window management.
 		{Role: mygo.RoleViewMenu, Submenu: []*mygo.MenuItem{
-			{ID: "history-back", Label: tx.GoBack(), Accelerator: "Cmd+[", Click: goBack},
-			{ID: "history-forward", Label: tx.GoForward(), Accelerator: "Cmd+]", Click: goForward},
+			{ID: "history-back", Label: tx.GoBack(), Accelerator: commandKey + "+[", Click: goBack},
+			{ID: "history-forward", Label: tx.GoForward(), Accelerator: commandKey + "+]", Click: goForward},
 			mygo.Separator(),
 			{Role: mygo.RoleReload},
 			{Role: mygo.RoleForceReload},
@@ -224,8 +253,8 @@ func (d *Desktop) shellMenus(tx locales.Messages) (*mygo.Menu, *mygo.Menu) {
 	trayItems := []*mygo.MenuItem{
 		{ID: "show-window", Label: tx.ShowWindow(), Click: show},
 		{ID: "new-task", Label: tx.NewTask(), Click: newTask},
-		{ID: "settings", Label: tx.Preferences(), Click: openSettings},
-		{ID: "close-to-tray", Label: tx.CloseToTray(), Type: mygo.MenuItemCheckbox, Checked: d.closeToTray,
+		{ID: "settings", Label: settingsLabel, Click: openSettings},
+		{ID: "close-to-tray", Label: closeToTrayLabel, Type: mygo.MenuItemCheckbox, Checked: d.closeToTray,
 			Click: func(item *mygo.MenuItem, _ *mygo.Window) {
 				enabled := item.IsChecked()
 				if err := preferences.Set(closeToTrayPreference, enabled); err != nil {
@@ -238,9 +267,13 @@ func (d *Desktop) shellMenus(tx locales.Messages) (*mygo.Menu, *mygo.Menu) {
 		mygo.Separator(),
 		{Role: mygo.RoleQuit, Label: tx.Quit()},
 	}
-	if d.desktopWorkbench {
+	if d.desktopWorkbench || platform != "darwin" {
 		isPause := func(item *mygo.MenuItem) bool { return item.ID == "pause-computer" }
 		appMenu.Submenu = slices.DeleteFunc(appMenu.Submenu, isPause)
+	}
+	if platform != "darwin" {
+		isStop := func(item *mygo.MenuItem) bool { return item.ID == "stop-computer" }
+		appMenu.Submenu = slices.DeleteFunc(appMenu.Submenu, isStop)
 	}
 	return mygo.NewMenu(appItems), mygo.NewMenu(trayItems)
 }

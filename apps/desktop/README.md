@@ -5,12 +5,14 @@ The Go/MyGo desktop client packages the React workbench from `apps/web`.
 ## Desktop workbench
 
 - **Local.** Select a working folder and start a task with the installed Codex
-  CLI. LinkSense checks for Codex 0.174.0 or newer and probes App Server over
-  private stdio before enabling tasks. The setup screen links to installation
-  or upgrade instructions and supports choosing an executable and rechecking.
-  The app package excludes Codex. Local history lives in a `CODEX_HOME` scoped
-  to the LinkSense server and account on this device. It never appears in the
-  Web application. Cloud conversations remain Web-only.
+  CLI. LinkSense currently accepts the verified Codex 0.174.0 release and
+  probes App Server over private stdio before enabling tasks. A later Codex
+  version remains blocked until it passes the compatibility matrix and real
+  protocol probes. The setup screen links to installation or upgrade
+  instructions and supports choosing an executable and rechecking. The app
+  package excludes Codex. Local history lives in a `CODEX_HOME` scoped to the
+  LinkSense instance, origin and account on this device. It never appears in
+  the Web application. Cloud conversations remain Web-only.
 - **Models.** Browser sign-in provides a desktop session. The workbench reads
   `/api/v1/me/model-preference`. Each inference request uses a model-bound,
   single-use grant from the LinkSense API. Prompts, context and tool results
@@ -92,11 +94,18 @@ Windows code-signing certificate is supplied through MyGo's
 `windows.certificate` setting, so an unsigned internal build may show a
 SmartScreen warning. Install, uninstall, login, Codex discovery, local task
 execution and WebView2 rendering require a real Windows acceptance run.
+Windows installs the same native tray lifecycle as macOS, keeps local work
+running when the main window is closed to the notification area, and uses
+Windows labels and shortcuts. The macOS Console action and Computer Use menu
+actions are omitted.
 
 `desktop:acceptance` is the local release gate. It runs the desktop unit and
 Web suites, exercises the installed Codex App Server through the loopback
 fixtures, and then runs the native WKWebView whitebox. It fails when Codex is
 missing or incompatible instead of silently skipping the installed-CLI path.
+On Windows it also requires the installed-Codex workspace-configuration and
+account-history/permission isolation tests. A missing, zero-match or skipped
+required test fails the gate.
 Signing, notarization, Gatekeeper, and first-run TCC permission checks still
 require the external clean-Mac release procedure below.
 
@@ -112,10 +121,17 @@ credential.
 
 Passing `--server-url` or `LINKSENSE_DESKTOP_SERVER_URL` produces a fixed-origin
 internal or enterprise installer. Fixed builds skip server selection. At
-runtime the fixed origin has priority, followed by the enterprise configuration
-seam and the saved profile. The first release supports one active server.
-Changing it requires signing out, stops the current Codex runtime, and switches
-to the server- and account-scoped `CODEX_HOME`.
+first launch a fixed build fetches and validates the real instance descriptor,
+then saves that public profile. Later offline launches may reuse the matching
+cached profile after checking its minimum desktop version. No synthetic
+origin-derived instance identity is created. At runtime the fixed origin has
+priority, followed by the enterprise configuration seam and the saved profile.
+The first release supports one active server. Changing it requires signing
+out. The current profile and Codex runtime stay active while a replacement is
+being verified, and are replaced only after the user confirms the descriptor.
+The new instance then uses its own instance-, origin- and account-scoped
+`CODEX_HOME`, refresh credential, device credential, signed-out marker and
+notification identity.
 
 After the server is confirmed, sign-in opens its login page in the system
 browser. An existing browser session continues automatically; otherwise the

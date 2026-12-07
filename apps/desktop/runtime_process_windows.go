@@ -52,17 +52,21 @@ func startRuntimeProcess(cmd *exec.Cmd) (func(), error) {
 		closeJob()
 		return nil, err
 	}
-	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
+	cmd.SysProcAttr = &syscall.SysProcAttr{
+		HideWindow:    true,
+		CreationFlags: windows.CREATE_SUSPENDED,
+	}
 	if err := cmd.Start(); err != nil {
 		closeJob()
 		return nil, err
 	}
-	// The entrypoint waits for Go's startup frame, so it cannot start Codex
-	// until the non-inherited Job Object handle owns the worker process tree.
 	handle, err := windows.OpenProcess(windows.PROCESS_SET_QUOTA|windows.PROCESS_TERMINATE, false, uint32(cmd.Process.Pid))
 	if err == nil {
 		err = windows.AssignProcessToJobObject(job, handle)
 		_ = windows.CloseHandle(handle)
+	}
+	if err == nil {
+		err = resumeRuntimeProcess(uint32(cmd.Process.Pid))
 	}
 	if err != nil {
 		_ = cmd.Process.Kill()
@@ -71,4 +75,30 @@ func startRuntimeProcess(cmd *exec.Cmd) (func(), error) {
 		return nil, err
 	}
 	return closeJob, nil
+}
+
+func resumeRuntimeProcess(processID uint32) error {
+	snapshot, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPTHREAD, 0)
+	if err != nil {
+		return err
+	}
+	defer windows.CloseHandle(snapshot)
+	entry := windows.ThreadEntry32{Size: uint32(unsafe.Sizeof(windows.ThreadEntry32{}))}
+	if err := windows.Thread32First(snapshot, &entry); err != nil {
+		return err
+	}
+	for {
+		if entry.OwnerProcessID == processID {
+			thread, err := windows.OpenThread(windows.THREAD_SUSPEND_RESUME, false, entry.ThreadID)
+			if err != nil {
+				return err
+			}
+			_, resumeErr := windows.ResumeThread(thread)
+			_ = windows.CloseHandle(thread)
+			return resumeErr
+		}
+		if err := windows.Thread32Next(snapshot, &entry); err != nil {
+			return err
+		}
+	}
 }

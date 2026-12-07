@@ -95,6 +95,8 @@ function runInstalledCodexAcceptance() {
       : [
           "TestLocalCodexInstalledCLI",
           "TestLocalCodexInstalledCLISchemaCompatibility",
+          "TestLocalCodexInstalledCLIIgnoresWorkspaceConfiguration",
+          "TestLocalCodexInstalledCLIKeepsAccountHistoryPrivate",
         ];
   runRequiredGoTests({
     expected,

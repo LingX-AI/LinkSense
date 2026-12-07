@@ -258,6 +258,16 @@ func (msgs Messages) CloseToTray() string {
 	return Catalog.Format(msgs.locale, "closeToTray", nil)
 }
 
+// CloseToTrayWindows says "关闭后保留在系统托盘"
+// in the language the app shows.
+func CloseToTrayWindows() string { return In(i18n.Locale()).CloseToTrayWindows() }
+
+// CloseToTrayWindows says "关闭后保留在系统托盘"
+// in the language of msgs.
+func (msgs Messages) CloseToTrayWindows() string {
+	return Catalog.Format(msgs.locale, "closeToTrayWindows", nil)
+}
+
 // ComputerPickerTitle says "选择要控制的窗口"
 // in the language the app shows.
 func ComputerPickerTitle() string { return In(i18n.Locale()).ComputerPickerTitle() }
@@ -366,6 +376,16 @@ func Preferences() string { return In(i18n.Locale()).Preferences() }
 // in the language of msgs.
 func (msgs Messages) Preferences() string {
 	return Catalog.Format(msgs.locale, "preferences", nil)
+}
+
+// Settings says "设置…"
+// in the language the app shows.
+func Settings() string { return In(i18n.Locale()).Settings() }
+
+// Settings says "设置…"
+// in the language of msgs.
+func (msgs Messages) Settings() string {
+	return Catalog.Format(msgs.locale, "settings", nil)
 }
 
 // Quit says "退出"
