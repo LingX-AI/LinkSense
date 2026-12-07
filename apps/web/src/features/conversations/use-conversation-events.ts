@@ -2,7 +2,6 @@ import { useEffect, useEffectEvent, useState } from "react"
 
 import {
   connectConversationEvents,
-  type ConversationEventConnectionOptions,
   type ConversationEventHandlers,
 } from "@/api/sse"
 import type { ConversationEvent } from "@/api/contracts"
@@ -27,9 +26,7 @@ export function useConversationEvents(
   conversationId: string | undefined,
   onEvent: ConversationEventHandlers["onEvent"],
   initialEventId?: string,
-  onReplayEvent?: (event: ConversationEvent) => void,
-  options?: Pick<ConversationEventConnectionOptions, "executionTarget"> &
-    Pick<ConversationEventHandlers, "onAccessDenied">
+  onReplayEvent?: (event: ConversationEvent) => void
 ) {
   const [connectionState, setConnectionState] = useState<{
     conversationId: string | undefined
@@ -43,8 +40,6 @@ export function useConversationEvents(
     onReplayEvent?.(event)
   )
   const replayFromStart = Boolean(onReplayEvent)
-  const executionTarget = options?.executionTarget
-  const handleAccessDenied = useEffectEvent(() => options?.onAccessDenied?.())
   const readInitialEventId = useEffectEvent(() => initialEventId)
   const readActiveConversationId = useEffectEvent(() => conversationId)
 
@@ -199,20 +194,8 @@ export function useConversationEvents(
             if (generation === connectionGeneration)
               handleConnectionChange(state)
           },
-          ...(executionTarget && {
-            onAccessDenied: () => {
-              if (
-                generation === connectionGeneration &&
-                isActiveConversation()
-              )
-                handleAccessDenied()
-            },
-          }),
         },
-        {
-          initialEventId: resumeCursor,
-          ...(executionTarget && { executionTarget }),
-        }
+        { initialEventId: resumeCursor }
       )
     }
     const releaseConnection = () => {
@@ -248,7 +231,7 @@ export function useConversationEvents(
       pendingStreamEvents = []
       releaseConnection()
     }
-  }, [conversationId, executionTarget, replayFromStart])
+  }, [conversationId, replayFromStart])
 
   return {
     connectionState:

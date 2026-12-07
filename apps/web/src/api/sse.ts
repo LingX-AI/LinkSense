@@ -13,7 +13,6 @@ import {
 import {
   getLoginSessionBoundary,
   isLoginSessionCurrent,
-  subscribeToLoginSession,
 } from "@/api/session"
 import { waitForSseReconnectDelay } from "@/api/sse-reconnect-delay"
 
@@ -24,12 +23,10 @@ export type ConversationEventHandlers = {
    */
   onEvent: (event: ConversationEvent, commitCursor?: () => void) => false | void
   onConnectionChange?: (state: "connected" | "reconnecting") => void
-  onAccessDenied?: () => void
 }
 export type ConversationEventConnectionOptions = {
   replayHistory?: boolean
   initialEventId?: string
-  executionTarget?: "cloud"
   publicSession?: {
     path: string
     token: string
@@ -109,24 +106,16 @@ export function connectConversationEvents(
   options?: ConversationEventConnectionOptions
 ) {
   const controller = new AbortController()
-  const cloudScoped = options?.executionTarget === "cloud"
   // Each authenticated connector belongs to the login that started it. A
   // replacement login must not inherit its cursor, refresh, replay, or token
   // clear. Explicit public credentials are not tied to a login session.
   const loginSessionBoundary = getLoginSessionBoundary()
   const isAbandonedLogin = () =>
     !options?.publicSession && !isLoginSessionCurrent(loginSessionBoundary)
-  if (cloudScoped) {
-    const unsubscribe = subscribeToLoginSession(() => controller.abort())
-    controller.signal.addEventListener("abort", unsubscribe, { once: true })
-  }
   let lastEventId = options?.replayHistory
     ? ""
-    : (options?.initialEventId ??
-        (cloudScoped ? "" : readLastEventId(conversationId)))
-  // Desktop starts from a freshly authorized snapshot. Keep its subsequent
-  // cursor in this connection instead of sharing the Web cursor storage.
-  if (lastEventId && !cloudScoped) saveLastEventId(conversationId, lastEventId)
+    : (options?.initialEventId ?? readLastEventId(conversationId))
+  if (lastEventId) saveLastEventId(conversationId, lastEventId)
   let reconnectDelay = 1_000
   let committedSequence = lastEventId.startsWith(`${conversationId}:`)
     ? Number(lastEventId.slice(conversationId.length + 1))
@@ -190,7 +179,6 @@ export function connectConversationEvents(
       }
       if (!consumed) return
       pending.splice(0, consumed)
-      if (cloudScoped) return
       dirtyCursor = true
       if (!persistScheduled) {
         persistScheduled = true
@@ -257,14 +245,6 @@ export function connectConversationEvents(
           )
           if (isAbandonedLogin()) {
             controller.abort()
-            return
-          }
-          if (
-            cloudScoped &&
-            (response.status === 403 || response.status === 404)
-          ) {
-            controller.abort()
-            handlers.onAccessDenied?.()
             return
           }
         }
@@ -345,11 +325,6 @@ export function connectConversationEvents(
         }
         if (controller.signal.aborted) return
         if (error instanceof DOMException && error.name === "AbortError") return
-        if (cloudScoped && error instanceof ApiError && error.status === 401) {
-          controller.abort()
-          handlers.onAccessDenied?.()
-          return
-        }
       }
 
       if (!controller.signal.aborted) {
