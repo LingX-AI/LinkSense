@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -152,8 +153,20 @@ func TestLocalCodexWorkspaceAndArtifactStayOutsideAppData(t *testing.T) {
 		t.Fatalf("native absolute artifact path was not accepted: %v", err)
 	}
 	artifact, err := readLocalCodexArtifact(workspace, name)
-	if err != nil || artifact.Text != "# Report\n" {
+	if err != nil || artifact.State != "text" || artifact.Text != "# Report\n" {
 		t.Fatalf("could not preview the selected workspace file: %v", err)
+	}
+	for name, content := range map[string][]byte{
+		"large.txt":  bytes.Repeat([]byte("x"), localCodexPreviewLimit+1),
+		"binary.bin": {0xff, 0xfe, 0x00},
+	} {
+		if err := os.WriteFile(filepath.Join(workspace, name), content, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		artifact, err := readLocalCodexArtifact(workspace, name)
+		if err != nil || artifact.State != "unsupported" || artifact.Name != name || artifact.Text != "" {
+			t.Fatalf("%s preview result = %+v, %v", name, artifact, err)
+		}
 	}
 }
 

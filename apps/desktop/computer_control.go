@@ -18,6 +18,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 	"unicode"
@@ -96,6 +97,32 @@ func newComputerControlScope(conversationID, turnID string) (computerControlScop
 		return computerControlScope{}, false
 	}
 	return scope, true
+}
+
+func newComputerControlID() string {
+	value := randomLoginBytes()[:16]
+	value[6] = (value[6] & 0x0f) | 0x40
+	value[8] = (value[8] & 0x3f) | 0x80
+	return fmt.Sprintf("%x-%x-%x-%x-%x", value[0:4], value[4:6], value[6:8], value[8:10], value[10:16])
+}
+
+func computerControlTransportError(err error) error {
+	switch {
+	case errors.Is(err, errComputerControlSuperseded), errors.Is(err, errComputerUnavailable):
+		return errComputerUnavailable
+	case errors.Is(err, errComputerBusy):
+		return errComputerBusy
+	case errors.Is(err, errComputerInvalid):
+		return errComputerInvalid
+	case errors.Is(err, errAccountRequired):
+		return errComputerForbidden
+	case errors.Is(err, context.DeadlineExceeded):
+		return errComputerTimeout
+	case errors.Is(err, context.Canceled):
+		return errComputerCanceled
+	default:
+		return errComputerUnavailable
+	}
 }
 
 func (scope computerControlScope) matches(selection m1bComputerSelection) bool {

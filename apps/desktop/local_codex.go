@@ -19,7 +19,7 @@ import (
 )
 
 const (
-	localCodexMinimumVersion = "0.172.0"
+	localCodexMinimumVersion = "0.174.0"
 	localCodexProviderID     = "linksense"
 	localCodexPermissionID   = "linksense-local"
 	localCodexBearerEnv      = "LINKSENSE_LOCAL_CODEX_RELAY_TOKEN"
@@ -58,7 +58,8 @@ type LocalCodexStatus struct {
 }
 
 type localCodexExecutable struct {
-	path, searchPath string
+	path, command, searchPath string
+	prefixArgs                []string
 }
 
 func discoverLocalCodex(ctx context.Context, preferredPath string) (localCodexExecutable, LocalCodexStatus) {
@@ -67,7 +68,7 @@ func discoverLocalCodex(ctx context.Context, preferredPath string) (localCodexEx
 
 func discoverLocalCodexForCheck(ctx context.Context, selectedPath, savedPath string, dirs []string) (localCodexExecutable, LocalCodexStatus) {
 	status := LocalCodexStatus{State: LocalCodexUnavailable, MinimumVersion: localCodexMinimumVersion}
-	if runtime.GOOS != "darwin" {
+	if runtime.GOOS != "darwin" && runtime.GOOS != "windows" {
 		return localCodexExecutable{}, status
 	}
 	if dirs == nil {
@@ -76,6 +77,9 @@ func discoverLocalCodexForCheck(ctx context.Context, selectedPath, savedPath str
 			return localCodexExecutable{}, status
 		}
 		dirs = localCodexSearchDirs(os.Getenv("PATH"), userHome, os.Getenv("FNM_DIR"))
+		if selectedPath == "" {
+			selectedPath = strings.TrimSpace(os.Getenv("CODEX_CLI_PATH"))
+		}
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
@@ -91,13 +95,25 @@ func discoverLocalCodexForCheck(ctx context.Context, selectedPath, savedPath str
 
 func localCodexSearchDirs(inheritedPath, userHome, fnmDir string) []string {
 	dirs := filepath.SplitList(inheritedPath)
-	for _, dir := range []string{fnmDir, filepath.Join(userHome, "Library", "Application Support", "fnm"), filepath.Join(userHome, ".local", "share", "fnm")} {
-		if filepath.IsAbs(dir) {
-			dirs = append(dirs, filepath.Join(dir, "aliases", "default", "bin"))
+	if runtime.GOOS == "windows" {
+		for _, dir := range []string{
+			filepath.Join(os.Getenv("LOCALAPPDATA"), "Programs", "OpenAI", "Codex", "bin"),
+			filepath.Join(os.Getenv("APPDATA"), "npm"),
+			filepath.Join(userHome, "AppData", "Local", "pnpm"),
+			filepath.Join(fnmDir, "aliases", "default"),
+			filepath.Join(fnmDir, "aliases", "default", "bin"),
+		} {
+			dirs = append(dirs, dir)
 		}
+	} else {
+		for _, dir := range []string{fnmDir, filepath.Join(userHome, "Library", "Application Support", "fnm"), filepath.Join(userHome, ".local", "share", "fnm")} {
+			if filepath.IsAbs(dir) {
+				dirs = append(dirs, filepath.Join(dir, "aliases", "default", "bin"))
+			}
+		}
+		dirs = append(dirs, "/opt/homebrew/bin", "/usr/local/bin", filepath.Join(userHome, ".local", "bin"),
+			filepath.Join(userHome, "Library", "pnpm", "bin"), "/usr/bin", "/bin", "/usr/sbin", "/sbin")
 	}
-	dirs = append(dirs, "/opt/homebrew/bin", "/usr/local/bin", filepath.Join(userHome, ".local", "bin"),
-		filepath.Join(userHome, "Library", "pnpm", "bin"), "/usr/bin", "/bin", "/usr/sbin", "/sbin")
 	seen := make(map[string]bool)
 	var result []string
 	for _, dir := range dirs {
@@ -115,8 +131,14 @@ func findLocalCodex(ctx context.Context, preferredPath string, dirs []string) (l
 	if preferredPath != "" {
 		candidates = []string{preferredPath}
 	} else {
+		names := []string{"codex"}
+		if runtime.GOOS == "windows" {
+			names = []string{"codex.exe", "codex.cmd"}
+		}
 		for _, dir := range dirs {
-			candidates = append(candidates, filepath.Join(dir, "codex"))
+			for _, name := range names {
+				candidates = append(candidates, filepath.Join(dir, name))
+			}
 		}
 	}
 	for _, candidate := range candidates {
@@ -134,7 +156,8 @@ func findLocalCodex(ctx context.Context, preferredPath string, dirs []string) (l
 		if errors.Is(err, os.ErrNotExist) {
 			continue
 		}
-		if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0o111 == 0 {
+		if err != nil || !info.Mode().IsRegular() ||
+			(runtime.GOOS != "windows" && info.Mode().Perm()&0o111 == 0) {
 			if status.State == LocalCodexMissing {
 				status.State, status.Path = LocalCodexUnavailable, candidate
 			}
@@ -142,19 +165,22 @@ func findLocalCodex(ctx context.Context, preferredPath string, dirs []string) (l
 		}
 		// npm's codex executable is a script. Its sibling node must also be
 		// available when Finder launches the app with a short PATH.
-		executable := localCodexExecutable{
-			path:       candidate,
-			searchPath: strings.Join(append([]string{filepath.Dir(candidate)}, dirs...), string(os.PathListSeparator)),
+		executable, err := localCodexCandidate(candidate, dirs)
+		if err != nil {
+			if status.State == LocalCodexMissing {
+				status.State, status.Path = LocalCodexUnavailable, candidate
+			}
+			continue
 		}
 		versionCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 		version, compatible := localCodexVersion(versionCtx, executable)
 		cancel()
 		if compatible {
-			status.State, status.Path, status.Version = LocalCodexReady, candidate, version
+			status.State, status.Path, status.Version = LocalCodexReady, executable.path, version
 			return executable, status
 		}
 		if version != "" && status.State != LocalCodexOutdated {
-			status.State, status.Path, status.Version = LocalCodexOutdated, candidate, version
+			status.State, status.Path, status.Version = LocalCodexOutdated, executable.path, version
 		} else if status.State == LocalCodexMissing {
 			status.State, status.Path = LocalCodexUnavailable, candidate
 		}
@@ -163,9 +189,9 @@ func findLocalCodex(ctx context.Context, preferredPath string, dirs []string) (l
 }
 
 func localCodexVersion(ctx context.Context, executable localCodexExecutable) (string, bool) {
-	cmd := exec.Command(executable.path, "--version")
-	cmd.Dir = string(filepath.Separator)
-	cmd.Env = []string{"PATH=" + executable.searchPath}
+	cmd := exec.Command(executable.commandPath(), executable.arguments("--version")...)
+	cmd.Dir = localCodexCommandRoot(executable.commandPath())
+	cmd.Env = localCodexEnvironment(executable.searchPath, "")
 	var output localCodexVersionOutput
 	cmd.Stdout = &output
 	stop, err := startRuntimeProcess(cmd)
@@ -186,6 +212,92 @@ func localCodexVersion(ctx context.Context, executable localCodexExecutable) (st
 		return "", false
 	}
 	return parseLocalCodexVersion(output.String())
+}
+
+func localCodexCandidate(candidate string, dirs []string) (localCodexExecutable, error) {
+	canonicalCandidate, err := canonicalLocalCodexExecutable(candidate)
+	if err != nil || !localCodexPathTrusted(canonicalCandidate) {
+		return localCodexExecutable{}, errLocalCodexUnavailable
+	}
+	searchDirs := append([]string{filepath.Dir(candidate), filepath.Dir(canonicalCandidate)}, dirs...)
+	searchPath := strings.Join(searchDirs, string(os.PathListSeparator))
+	executable := localCodexExecutable{
+		path: canonicalCandidate, command: canonicalCandidate, searchPath: searchPath,
+	}
+	if runtime.GOOS != "windows" || !strings.EqualFold(filepath.Ext(candidate), ".cmd") {
+		return executable, nil
+	}
+	script := filepath.Join(filepath.Dir(candidate), "node_modules", "@openai", "codex", "bin", "codex.js")
+	script, err = canonicalLocalCodexExecutable(script)
+	if err != nil || !localCodexPathTrusted(script) {
+		return localCodexExecutable{}, errLocalCodexUnavailable
+	}
+	for _, dir := range append([]string{filepath.Dir(candidate)}, dirs...) {
+		node := filepath.Join(dir, "node.exe")
+		node, err = canonicalLocalCodexExecutable(node)
+		if err == nil && localCodexPathTrusted(node) {
+			executable.command = node
+			executable.prefixArgs = []string{script}
+			return executable, nil
+		}
+	}
+	return localCodexExecutable{}, errLocalCodexUnavailable
+}
+
+func canonicalLocalCodexExecutable(path string) (string, error) {
+	if !filepath.IsAbs(path) || strings.ContainsAny(path, "\r\n\x00") {
+		return "", errLocalCodexUnavailable
+	}
+	canonical, err := filepath.EvalSymlinks(filepath.Clean(path))
+	if err != nil || !filepath.IsAbs(canonical) || strings.ContainsAny(canonical, "\r\n\x00") {
+		return "", errLocalCodexUnavailable
+	}
+	info, err := os.Stat(canonical)
+	if err != nil || !info.Mode().IsRegular() {
+		return "", errLocalCodexUnavailable
+	}
+	return canonical, nil
+}
+
+func (e localCodexExecutable) commandPath() string {
+	if e.command != "" {
+		return e.command
+	}
+	return e.path
+}
+
+func (e localCodexExecutable) arguments(args ...string) []string {
+	return append(append([]string{}, e.prefixArgs...), args...)
+}
+
+func localCodexCommandRoot(command string) string {
+	if volume := filepath.VolumeName(command); volume != "" {
+		return volume + string(filepath.Separator)
+	}
+	return string(filepath.Separator)
+}
+
+func localCodexEnvironment(searchPath, home string) []string {
+	environment := desktopRuntimeEnvironment(os.Environ())
+	environment = replaceEnvironmentValue(environment, "PATH", searchPath)
+	if home != "" {
+		environment = replaceEnvironmentValue(environment, "HOME", home)
+		environment = replaceEnvironmentValue(environment, "USERPROFILE", home)
+		environment = replaceEnvironmentValue(environment, "CODEX_HOME", home)
+	}
+	return environment
+}
+
+func replaceEnvironmentValue(environment []string, key, value string) []string {
+	result := make([]string, 0, len(environment)+1)
+	for _, entry := range environment {
+		name, _, ok := strings.Cut(entry, "=")
+		if !ok || strings.EqualFold(name, key) {
+			continue
+		}
+		result = append(result, entry)
+	}
+	return append(result, key+"="+value)
 }
 
 type localCodexVersionOutput struct{ bytes.Buffer }
@@ -267,21 +379,26 @@ type localCodexRPCFrame struct {
 }
 
 type localCodexClient struct {
-	input, output *os.File
-	stopProcess   func()
-	publish       func(LocalCodexEvent)
-	readOnly      bool
-	writeLock     chan struct{}
-	done, reaped  chan struct{}
-	stopOnce      sync.Once
-	mu            sync.Mutex
-	lastID        uint64
-	waiting       map[uint64]chan localCodexRPCFrame
-	approvals     map[string]localCodexPendingApproval
-	fileChanges   map[localCodexItemKey][]string
-	activeTurns   map[string]localCodexTurnExecution
-	computer      *localCodexComputer
-	computerItems map[localCodexItemKey]localCodexComputerItem
+	input, output      *os.File
+	stopProcess        func()
+	publish            func(LocalCodexEvent)
+	readOnly           bool
+	writeLock          chan struct{}
+	done, reaped       chan struct{}
+	stopOnce           sync.Once
+	mu                 sync.Mutex
+	lastID             uint64
+	waiting            map[uint64]chan localCodexRPCFrame
+	approvals          map[string]localCodexPendingApproval
+	questions          map[string]localCodexPendingQuestion
+	submissions        map[string]localCodexSubmissionExecution
+	fileChanges        map[localCodexItemKey]localCodexChangeSnapshot
+	turnDiffs          map[localCodexTurnKey]localCodexDiffSnapshot
+	activeTurns        map[string]localCodexTurnExecution
+	computer           *localCodexComputer
+	computerItems      map[localCodexItemKey]localCodexComputerItem
+	initializeDuration time.Duration
+	handshakeDuration  time.Duration
 }
 
 func startLocalCodex(ctx context.Context, executable localCodexExecutable, home, dataRoot, baseURL, token string, publish func(LocalCodexEvent), computers ...*localCodexComputer) (*localCodexClient, error) {
@@ -293,12 +410,13 @@ func startLocalCodex(ctx context.Context, executable localCodexExecutable, home,
 	}
 	base, err := url.Parse(baseURL)
 	if ctx.Err() != nil || err != nil || !validLocalCodexRelay(base) || !validLocalCodexPath(home) ||
-		!validLocalCodexPath(dataRoot) || !filepath.IsAbs(executable.path) || (!readOnly && token == "") ||
+		!validLocalCodexPath(dataRoot) || !filepath.IsAbs(executable.path) ||
+		!filepath.IsAbs(executable.commandPath()) || (!readOnly && token == "") ||
 		strings.ContainsAny(token, "\r\n\x00") {
 		return nil, errLocalCodexUnavailable
 	}
 	privateRoot, err := filepath.EvalSymlinks(dataRoot)
-	if err != nil || !validLocalCodexPath(privateRoot) || privateRoot == string(filepath.Separator) {
+	if err != nil || !validLocalCodexPath(privateRoot) || isLocalFilesystemRoot(privateRoot) {
 		return nil, errLocalCodexUnavailable
 	}
 	if err := secureRuntimeDirectory(home); err != nil {
@@ -325,14 +443,10 @@ func startLocalCodex(ctx context.Context, executable localCodexExecutable, home,
 		computer = computers[0]
 		args = append(args, computer.launchArgs()...)
 	}
-	cmd := exec.Command(executable.path, args...)
+	cmd := exec.Command(executable.commandPath(), executable.arguments(args...)...)
 	cmd.Dir = home
-	cmd.Env = []string{
-		"PATH=" + executable.searchPath,
-		"HOME=" + home,
-		"CODEX_HOME=" + home,
-		"CODEX_INTERNAL_APP_SERVER_REMOTE_CONTROL_DISABLED=1",
-	}
+	cmd.Env = append(localCodexEnvironment(executable.searchPath, home),
+		"CODEX_INTERNAL_APP_SERVER_REMOTE_CONTROL_DISABLED=1")
 	if !readOnly {
 		cmd.Env = append(cmd.Env, localCodexBearerEnv+"="+token)
 	}
@@ -352,7 +466,10 @@ func startLocalCodex(ctx context.Context, executable localCodexExecutable, home,
 		input: input, output: output, stopProcess: stop, publish: publish, readOnly: readOnly,
 		writeLock: make(chan struct{}, 1), done: make(chan struct{}), reaped: make(chan struct{}),
 		waiting: make(map[uint64]chan localCodexRPCFrame), approvals: make(map[string]localCodexPendingApproval),
-		fileChanges: make(map[localCodexItemKey][]string),
+		questions:   make(map[string]localCodexPendingQuestion),
+		submissions: make(map[string]localCodexSubmissionExecution),
+		fileChanges: make(map[localCodexItemKey]localCodexChangeSnapshot),
+		turnDiffs:   make(map[localCodexTurnKey]localCodexDiffSnapshot),
 		activeTurns: make(map[string]localCodexTurnExecution),
 		computer:    computer, computerItems: make(map[localCodexItemKey]localCodexComputerItem),
 	}
@@ -376,6 +493,11 @@ func startLocalCodex(ctx context.Context, executable localCodexExecutable, home,
 	return client, nil
 }
 
+func isLocalFilesystemRoot(value string) bool {
+	volume := filepath.VolumeName(value)
+	return filepath.Clean(value) == filepath.Clean(volume+string(filepath.Separator))
+}
+
 func validLocalCodexRelay(base *url.URL) bool {
 	if base == nil || base.Scheme != "http" || base.Hostname() != "127.0.0.1" || base.User != nil ||
 		base.Port() == "" || base.Fragment != "" || base.RawQuery != "" || base.ForceQuery || base.RawPath != "" {
@@ -386,6 +508,8 @@ func validLocalCodexRelay(base *url.URL) bool {
 }
 
 func (c *localCodexClient) initialize(ctx context.Context, home string) error {
+	handshakeStarted := time.Now()
+	initializeStarted := time.Now()
 	var initialized struct {
 		CodexHome      string `json:"codexHome"`
 		PlatformFamily string `json:"platformFamily"`
@@ -403,8 +527,12 @@ func (c *localCodexClient) initialize(ctx context.Context, home string) error {
 	if err := c.write(ctx, map[string]string{"method": "initialized"}); err != nil {
 		return err
 	}
-	_, err := c.list(ctx, "", 1)
-	return err
+	c.initializeDuration = time.Since(initializeStarted)
+	if _, err := c.list(ctx, "", "", 1); err != nil {
+		return err
+	}
+	c.handshakeDuration = time.Since(handshakeStarted)
+	return nil
 }
 
 func sameLocalCodexDirectory(expected, reported string) bool {
@@ -437,10 +565,25 @@ func (c *localCodexClient) Close() {
 
 func (c *localCodexClient) terminate() {
 	c.stopOnce.Do(func() {
-		close(c.done)
+		c.mu.Lock()
+		for _, execution := range c.activeTurns {
+			if execution.cancelComputer != nil {
+				execution.cancelComputer()
+			}
+		}
+		clear(c.waiting)
+		clear(c.approvals)
+		clear(c.questions)
+		clear(c.submissions)
+		clear(c.fileChanges)
+		clear(c.turnDiffs)
+		clear(c.activeTurns)
+		clear(c.computerItems)
+		c.mu.Unlock()
 		if c.computer != nil {
 			c.computer.session.closeAdmission()
 		}
+		close(c.done)
 		_ = c.input.Close()
 		_ = c.output.Close()
 		c.stopProcess()
@@ -472,6 +615,7 @@ func (c *localCodexClient) readMessages() {
 		}
 		c.mu.Lock()
 		c.noteTurnReplyLocked(id, message)
+		c.noteSubmissionReplyLocked(id, message)
 		if waiter := c.waiting[id]; waiter != nil {
 			delete(c.waiting, id)
 			waiter <- message
@@ -526,6 +670,16 @@ func (c *localCodexClient) callRPC(ctx context.Context, method string, params an
 }
 
 func (c *localCodexClient) requestRPC(ctx context.Context, method string, params any, startingThread string) (localCodexRPCFrame, error) {
+	return c.requestRPCWithSubmission(ctx, method, params, startingThread, nil)
+}
+
+func (c *localCodexClient) requestRPCWithSubmission(
+	ctx context.Context,
+	method string,
+	params any,
+	startingThread string,
+	submission *localCodexSubmissionExecution,
+) (localCodexRPCFrame, error) {
 	if c.readOnly {
 		switch method {
 		case "initialize", "thread/list", "thread/read", "thread/turns/list":
@@ -541,6 +695,16 @@ func (c *localCodexClient) requestRPC(ctx context.Context, method string, params
 		c.mu.Unlock()
 		return localCodexRPCFrame{}, errLocalCodexUnavailable
 	}
+	if submission != nil {
+		if c.submissions == nil {
+			c.submissions = make(map[string]localCodexSubmissionExecution)
+		}
+		if _, duplicate := c.submissions[submission.clientUserMessageID]; duplicate ||
+			len(c.submissions) >= localCodexMaxInFlight {
+			c.mu.Unlock()
+			return localCodexRPCFrame{}, errLocalCodexBusy
+		}
+	}
 	c.lastID++
 	id := c.lastID
 	if startingThread != "" {
@@ -549,6 +713,10 @@ func (c *localCodexClient) requestRPC(ctx context.Context, method string, params
 			return localCodexRPCFrame{}, errLocalCodexBusy
 		}
 		c.activeTurns[startingThread] = localCodexTurnExecution{requestID: id}
+	}
+	if submission != nil {
+		submission.requestID = id
+		c.submissions[submission.clientUserMessageID] = *submission
 	}
 	c.waiting[id] = waiter
 	c.mu.Unlock()
@@ -561,6 +729,9 @@ func (c *localCodexClient) requestRPC(ctx context.Context, method string, params
 		c.mu.Lock()
 		if turn := c.activeTurns[startingThread]; turn.requestID == id && turn.turnID == "" {
 			delete(c.activeTurns, startingThread)
+		}
+		if submission != nil && localCodexClientAlive(c) {
+			delete(c.submissions, submission.clientUserMessageID)
 		}
 		c.mu.Unlock()
 		return localCodexRPCFrame{}, err

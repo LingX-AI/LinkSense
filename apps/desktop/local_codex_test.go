@@ -1,4 +1,4 @@
-//go:build darwin || linux
+//go:build darwin || linux || windows
 
 package main
 
@@ -38,6 +38,10 @@ func localCodexFixture() error {
 	var first localCodexRPCFrame
 	var nextHistoryError json.RawMessage
 	decisions := make(map[string]string)
+	questionAnswers := make(map[string]map[string][]string)
+	var lastSearch, renamed, steered, startedClientID, steeredClientID, historyClientID string
+	var startedImages, steeredImages int
+	var deleted bool
 	for input.Scan() {
 		var message localCodexRPCFrame
 		if err := json.Unmarshal(input.Bytes(), &message); err != nil {
@@ -56,7 +60,92 @@ func localCodexFixture() error {
 		case "initialized":
 			continue
 		case "thread/list":
+			var params struct{ SearchTerm string }
+			if json.Unmarshal(message.Params, &params) != nil {
+				return errors.New("invalid thread list request")
+			}
+			lastSearch = params.SearchTerm
 			result = map[string]any{"data": []any{}}
+		case "thread/name/set":
+			var params struct{ ThreadID, Name string }
+			if json.Unmarshal(message.Params, &params) != nil || params.ThreadID != localCodexFixtureThread {
+				return errors.New("invalid rename request")
+			}
+			renamed = params.Name
+		case "thread/delete":
+			var params struct{ ThreadID string }
+			if json.Unmarshal(message.Params, &params) != nil || params.ThreadID != localCodexFixtureThread {
+				return errors.New("invalid delete request")
+			}
+			deleted = true
+		case "turn/steer":
+			var params struct {
+				ThreadID, ExpectedTurnID, ClientUserMessageID string
+				Input                                         []struct{ Type, Text, Path string }
+			}
+			if json.Unmarshal(message.Params, &params) != nil || params.ThreadID != localCodexFixtureThread ||
+				params.ExpectedTurnID != "turn" || !validUUID(params.ClientUserMessageID) {
+				return errors.New("invalid steer request")
+			}
+			var ok bool
+			steered, steeredImages, ok = localCodexFixtureInput(params.Input)
+			if !ok {
+				return errors.New("invalid steer input")
+			}
+			steeredClientID = params.ClientUserMessageID
+			result = map[string]string{"turnId": params.ExpectedTurnID}
+		case "turn/start":
+			var params struct {
+				ThreadID, Model, ClientUserMessageID string
+				Input                                []struct{ Type, Text, Path string }
+			}
+			if json.Unmarshal(message.Params, &params) != nil || params.ThreadID != localCodexFixtureThread ||
+				!validUUID(params.ClientUserMessageID) {
+				return errors.New("invalid turn start request")
+			}
+			var ok bool
+			_, startedImages, ok = localCodexFixtureInput(params.Input)
+			if !ok {
+				return errors.New("invalid turn start input")
+			}
+			startedClientID = params.ClientUserMessageID
+			if params.Model == "fixture-no-reply" {
+				continue
+			}
+			if err := output.Encode(map[string]any{
+				"method": "item/completed",
+				"params": map[string]any{
+					"threadId": localCodexFixtureThread,
+					"turnId":   "turn",
+					"item": map[string]any{
+						"id": "submitted-user-message", "type": "userMessage",
+						"clientId": params.ClientUserMessageID, "content": params.Input,
+					},
+				},
+			}); err != nil {
+				return err
+			}
+			result = map[string]any{
+				"turn": map[string]any{"id": "turn", "status": "inProgress", "items": []any{}},
+			}
+		case "review/start":
+			var params struct {
+				ThreadID, Delivery string
+				Target             struct{ Type string }
+			}
+			if json.Unmarshal(message.Params, &params) != nil || params.ThreadID != localCodexFixtureThread ||
+				params.Delivery != "inline" || params.Target.Type != "uncommittedChanges" {
+				return errors.New("invalid review request")
+			}
+			result = map[string]any{
+				"reviewThreadId": localCodexFixtureThread,
+				"turn": map[string]any{
+					"id": "review-turn", "status": "inProgress",
+					"items": []any{map[string]any{
+						"id": "review-entered", "type": "enteredReviewMode", "review": "current changes",
+					}},
+				},
+			}
 		case "thread/start", "thread/resume":
 			var params struct {
 				Cwd, Model, Sandbox, Permissions string
@@ -115,11 +204,18 @@ func localCodexFixture() error {
 			if p.Cursor == next {
 				turn, next = "older", ""
 			}
+			items := []any{
+				map[string]string{"id": "item-one", "type": "agentMessage", "text": "Report written."},
+				map[string]string{"id": "item-two", "type": "reasoning", "text": "Private reasoning"},
+			}
+			if historyClientID != "" {
+				items = append([]any{map[string]any{
+					"id": "history-user", "type": "userMessage", "clientId": historyClientID,
+					"content": []map[string]string{{"type": "text", "text": "Recovered request"}},
+				}}, items...)
+			}
 			result = map[string]any{
-				"data": []any{map[string]any{"id": turn, "status": "completed", "items": []any{
-					map[string]string{"id": "item-one", "type": "agentMessage", "text": "Report written."},
-					map[string]string{"id": "item-two", "type": "reasoning", "text": "Private reasoning"},
-				}}},
+				"data":       []any{map[string]any{"id": turn, "status": "completed", "items": items}},
 				"nextCursor": next,
 			}
 		case "fixture/history-error":
@@ -137,15 +233,91 @@ func localCodexFixture() error {
 			for _, frame := range []string{
 				`{"id":"network","method":"item/commandExecution/requestApproval","params":{"threadId":"` + localCodexFixtureThread + `","turnId":"turn","itemId":"network","networkApprovalContext":{}}}`,
 				`{"id":"expansion","method":"item/commandExecution/requestApproval","params":{"threadId":"` + localCodexFixtureThread + `","turnId":"turn","itemId":"expanded-command","kind":"command","command":"printf 'fixture'","cwd":` + string(mustLocalCodexTestJSON(home)) + `,"additionalPermissions":{"network":{"enabled":true}}}}`,
-				`{"id":12,"method":"item/commandExecution/requestApproval","params":{"threadId":"` + localCodexFixtureThread + `","turnId":"turn","itemId":"command","kind":"command","command":"printf 'fixture'","cwd":` + string(mustLocalCodexTestJSON(home)) + `}}`,
-				`{"method":"item/started","params":{"threadId":"` + localCodexFixtureThread + `","turnId":"turn","item":{"type":"fileChange","id":"file","status":"inProgress","changes":[{"path":"report.md"}]}}}`,
+				`{"id":12,"method":"item/commandExecution/requestApproval","params":{"threadId":"` + localCodexFixtureThread + `","turnId":"turn","itemId":"command","kind":"command","command":"cat report.md","cwd":` + string(mustLocalCodexTestJSON(home)) + `,"reason":"Read the generated report","commandActions":[{"type":"read","command":"cat report.md","name":"report.md","path":"report.md"}]}}`,
+				`{"method":"item/started","params":{"threadId":"` + localCodexFixtureThread + `","turnId":"turn","item":{"type":"fileChange","id":"file","status":"inProgress","changes":[{"path":"report.md","kind":{"type":"update","move_path":null},"diff":"@@ -1 +1 @@\n-old\n+new\n"}]}}}`,
 				`{"id":"file","method":"item/fileChange/requestApproval","params":{"threadId":"` + localCodexFixtureThread + `","turnId":"turn","itemId":"file"}}`,
 			} {
 				if err := output.Encode(json.RawMessage(frame)); err != nil {
 					return err
 				}
 			}
+		case "fixture/questions":
+			for _, frame := range []string{
+				`{"id":"blocking-questions","method":"item/tool/requestUserInput","params":{"threadId":"` + localCodexFixtureThread + `","turnId":"turn","itemId":"questions","isBlocking":true,"questions":[{"id":"approach","header":"Approach","question":"Which approach should Codex use?","options":[{"label":"Safe","description":"Prefer the conservative change."},{"label":"Fast","description":"Prefer the smaller change."}],"isOther":true,"isSecret":false},{"id":"token","header":"Secret","question":"Enter the temporary token.","options":null,"isOther":false,"isSecret":true}]}}`,
+				`{"id":"nonblocking-question","method":"item/tool/requestUserInput","params":{"threadId":"` + localCodexFixtureThread + `","turnId":"turn","itemId":"optional-question","isBlocking":false,"questions":[{"id":"note","header":"Optional context","question":"Add any extra context.","options":null,"isOther":false,"isSecret":false}]}}`,
+			} {
+				if err := output.Encode(json.RawMessage(frame)); err != nil {
+					return err
+				}
+			}
+		case "fixture/duplicate-question":
+			frame := `{"id":"duplicate-question","method":"item/tool/requestUserInput","params":{"threadId":"` +
+				localCodexFixtureThread + `","turnId":"turn","itemId":"duplicate","isBlocking":true,"questions":[` +
+				`{"id":"choice","header":"Choice","question":"Choose once.","options":[{"label":"One","description":""}],"isOther":false,"isSecret":false}]}}`
+			if err := output.Encode(json.RawMessage(frame)); err != nil {
+				return err
+			}
+			if err := output.Encode(json.RawMessage(frame)); err != nil {
+				return err
+			}
+		case "fixture/plan":
+			if err := output.Encode(json.RawMessage(`{"method":"turn/plan/updated","params":{"threadId":"` +
+				localCodexFixtureThread + `","turnId":"turn","explanation":"Fixture plan","plan":[` +
+				`{"step":"Inspect files","status":"completed"},{"step":"Write report","status":"inProgress"}]}}`)); err != nil {
+				return err
+			}
+		case "fixture/harness-events":
+			for _, frame := range []string{
+				`{"method":"item/fileChange/patchUpdated","params":{"threadId":"` + localCodexFixtureThread + `","turnId":"turn","itemId":"file","changes":[{"path":"report.md","kind":{"type":"update","move_path":null},"diff":"@@ -1 +1 @@\n-old\n+new\n"}]}}`,
+				`{"method":"turn/diff/updated","params":{"threadId":"` + localCodexFixtureThread + `","turnId":"turn","diff":"diff --git a/report.md b/report.md\n@@ -1 +1 @@\n-old\n+new\n"}}`,
+				`{"method":"item/commandExecution/outputDelta","params":{"threadId":"` + localCodexFixtureThread + `","turnId":"turn","itemId":"command","delta":"still running\n"}}`,
+				`{"method":"thread/tokenUsage/updated","params":{"threadId":"` + localCodexFixtureThread + `","turnId":"turn","tokenUsage":{"last":{"inputTokens":100,"cachedInputTokens":0,"outputTokens":20,"reasoningOutputTokens":0,"totalTokens":120},"total":{"inputTokens":100,"cachedInputTokens":0,"outputTokens":20,"reasoningOutputTokens":0,"totalTokens":120},"modelContextWindow":1000}}}`,
+			} {
+				if err := output.Encode(json.RawMessage(frame)); err != nil {
+					return err
+				}
+			}
+		case "fixture/history-client-id":
+			if json.Unmarshal(message.Params, &historyClientID) != nil ||
+				(historyClientID != "" && !validUUID(historyClientID)) {
+				return errors.New("invalid history client id")
+			}
+		case "fixture/observe-submission":
+			var clientID string
+			if json.Unmarshal(message.Params, &clientID) != nil || !validUUID(clientID) {
+				return errors.New("invalid observed client id")
+			}
+			if err := output.Encode(map[string]any{
+				"method": "item/completed",
+				"params": map[string]any{
+					"threadId": localCodexFixtureThread, "turnId": "turn",
+					"item": map[string]any{
+						"id": "observed-user", "type": "userMessage", "clientId": clientID,
+						"content": []map[string]string{{"type": "text", "text": "Observed request"}},
+					},
+				},
+			}); err != nil {
+				return err
+			}
 		case "":
+			var questionResponse struct {
+				Answers map[string]struct {
+					Answers []string `json:"answers"`
+				} `json:"answers"`
+			}
+			if json.Unmarshal(message.Result, &questionResponse) == nil && questionResponse.Answers != nil {
+				projected := make(map[string][]string, len(questionResponse.Answers))
+				for id, answer := range questionResponse.Answers {
+					projected[id] = answer.Answers
+				}
+				questionAnswers[string(message.ID)] = projected
+				if err := output.Encode(map[string]any{"method": "serverRequest/resolved", "params": map[string]any{
+					"threadId": localCodexFixtureThread, "requestId": message.ID,
+				}}); err != nil {
+					return err
+				}
+				continue
+			}
 			var decision struct{ Decision string }
 			if err := json.Unmarshal(message.Result, &decision); err != nil {
 				return err
@@ -163,6 +335,14 @@ func localCodexFixture() error {
 			continue
 		case "fixture/decisions":
 			result = decisions
+		case "fixture/question-answers":
+			result = questionAnswers
+		case "fixture/state":
+			result = map[string]any{
+				"search": lastSearch, "renamed": renamed, "deleted": deleted, "steered": steered,
+				"startedClientId": startedClientID, "steeredClientId": steeredClientID,
+				"startedImages": startedImages, "steeredImages": steeredImages,
+			}
 		case "fixture/exit":
 			return nil
 		default:
@@ -173,6 +353,31 @@ func localCodexFixture() error {
 		}
 	}
 	return input.Err()
+}
+
+func localCodexFixtureInput(input []struct{ Type, Text, Path string }) (string, int, bool) {
+	var text string
+	var images int
+	if len(input) == 0 {
+		return "", 0, false
+	}
+	for _, item := range input {
+		switch item.Type {
+		case "text":
+			if text != "" || strings.TrimSpace(item.Text) == "" || item.Path != "" {
+				return "", 0, false
+			}
+			text = item.Text
+		case "localImage":
+			if item.Text != "" || !filepath.IsAbs(item.Path) {
+				return "", 0, false
+			}
+			images++
+		default:
+			return "", 0, false
+		}
+	}
+	return text, images, text != "" || images > 0
 }
 
 func mustLocalCodexTestJSON(path string) json.RawMessage {
@@ -189,7 +394,7 @@ func startLocalCodexFixture(t *testing.T, publish func(LocalCodexEvent)) (*local
 		t.Fatal(err)
 	}
 	root := t.TempDir()
-	client, err := startLocalCodex(ctx, localCodexExecutable{path: binary, searchPath: "/usr/bin:/bin"},
+	client, err := startLocalCodex(ctx, localCodexExecutable{path: binary, searchPath: os.Getenv("PATH")},
 		filepath.Join(root, "account"), root, "http://127.0.0.1:1/v1", localCodexFixtureToken, publish)
 	if err != nil {
 		t.Fatalf("start fixture: %v", err)
@@ -199,6 +404,9 @@ func startLocalCodexFixture(t *testing.T, publish func(LocalCodexEvent)) (*local
 }
 
 func TestLocalCodexFindsCompatibleNpmInstallFromFinderPath(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows npm shim coverage is in local_codex_windows_test.go")
+	}
 	userHome := t.TempDir()
 	fnmBin := filepath.Join(userHome, "Library", "Application Support", "fnm", "aliases", "default", "bin")
 	outdatedBin := filepath.Join(userHome, "existing-bin")
@@ -220,7 +428,12 @@ func TestLocalCodexFindsCompatibleNpmInstallFromFinderPath(t *testing.T) {
 	}
 	search := localCodexSearchDirs(".:"+outdatedBin+":/usr/bin:/bin", userHome, "")
 	exe, status := findLocalCodex(t.Context(), "", search)
-	if status.State != LocalCodexReady || status.Version != localCodexMinimumVersion || status.Path != installed || exe.path != installed {
+	canonicalInstalled, err := canonicalLocalCodexExecutable(installed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status.State != LocalCodexReady || status.Version != localCodexMinimumVersion ||
+		status.Path != canonicalInstalled || exe.path != canonicalInstalled {
 		t.Fatalf("compatible install was not discovered: %+v", status)
 	}
 	_, status = findLocalCodex(t.Context(), outdated, search)
@@ -274,8 +487,15 @@ func TestLocalCodexCheckRecoversFromMissingSavedExecutable(t *testing.T) {
 			executable, status := discoverLocalCodexForCheck(t.Context(), tt.selected, tt.saved, tt.dirs)
 			want := LocalCodexStatus{State: tt.state, Path: tt.path, Version: tt.version, MinimumVersion: localCodexMinimumVersion}
 			var wantExecutable string
-			if tt.state == LocalCodexReady {
-				wantExecutable = tt.path
+			if tt.state == LocalCodexReady || tt.state == LocalCodexOutdated {
+				canonical, err := canonicalLocalCodexExecutable(tt.path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				want.Path = canonical
+				if tt.state == LocalCodexReady {
+					wantExecutable = canonical
+				}
 			}
 			if status != want || executable.path != wantExecutable {
 				t.Fatalf("discovery returned executable %q and status %+v, want executable %q and status %+v", executable.path, status, wantExecutable, want)
@@ -389,8 +609,17 @@ func TestLocalCodexApprovalIsScopedAndSingleUse(t *testing.T) {
 		t.Fatalf("unexpected approval scope: %+v", pending)
 	}
 	for _, approval := range pending {
-		if approval.Kind == "fileChange" && strings.Join(approval.Paths, ",") != "report.md" {
-			t.Errorf("file confirmation lacks the path: %+v", approval)
+		if approval.Kind == "fileChange" {
+			if strings.Join(approval.Paths, ",") != "report.md" || len(approval.Changes) != 1 ||
+				approval.Changes[0].Kind != "update" || !strings.Contains(approval.Changes[0].Diff, "+new") {
+				t.Errorf("file confirmation lacks the patch: %+v", approval)
+			}
+		}
+		if approval.Kind == "command" {
+			if approval.Reason != "Read the generated report" || len(approval.CommandActions) != 1 ||
+				approval.CommandActions[0] != (LocalCodexCommandAction{Type: "read", Name: "report.md", Path: "report.md"}) {
+				t.Errorf("command confirmation lacks the summary: %+v", approval)
+			}
 		}
 		if err := client.Approve(ctx, otherThread, approval.ID, true); !errors.Is(err, errLocalCodexRequest) {
 			t.Fatalf("other thread approved an action: %v", err)
@@ -425,5 +654,423 @@ func TestLocalCodexApprovalIsScopedAndSingleUse(t *testing.T) {
 	}
 	if requested != 2 || resolved != requested {
 		t.Fatalf("approval events: %d requested, %d resolved", requested, resolved)
+	}
+}
+
+func TestLocalCodexQuestionRequestsAreScopedValidatedAndSingleUse(t *testing.T) {
+	events := make(chan LocalCodexEvent, 16)
+	client, ctx := startLocalCodexFixture(t, func(event LocalCodexEvent) { events <- event })
+	if err := client.call(ctx, "fixture/questions", nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	pending := client.PendingQuestions(localCodexFixtureThread)
+	if len(pending) != 2 || len(client.PendingQuestions("22222222-2222-7222-8222-222222222222")) != 0 {
+		t.Fatalf("unexpected question scope: %+v", pending)
+	}
+	var blocking, optional LocalCodexQuestionRequest
+	for _, request := range pending {
+		if request.IsBlocking {
+			blocking = request
+		} else {
+			optional = request
+		}
+	}
+	if blocking.ID == "" || blocking.ItemID != "questions" || len(blocking.Questions) != 2 ||
+		len(blocking.Questions[0].Options) != 2 || !blocking.Questions[0].IsOther ||
+		!blocking.Questions[1].IsSecret || optional.ID == "" || optional.ItemID != "optional-question" {
+		t.Fatalf("question projection lost native fields: blocking=%+v optional=%+v", blocking, optional)
+	}
+	valid := []LocalCodexQuestionAnswer{
+		{QuestionID: "approach", Value: "Fast"},
+		{QuestionID: "token", Value: "temporary-secret", Custom: true},
+	}
+	if err := client.AnswerQuestions(ctx, "22222222-2222-7222-8222-222222222222", blocking.TurnID, blocking.ID, valid); !errors.Is(err, errLocalCodexRequest) {
+		t.Fatalf("other thread answered the request: %v", err)
+	}
+	if err := client.AnswerQuestions(ctx, blocking.ThreadID, "other-turn", blocking.ID, valid); !errors.Is(err, errLocalCodexRequest) {
+		t.Fatalf("other turn answered the request: %v", err)
+	}
+	if err := client.AnswerQuestions(ctx, blocking.ThreadID, blocking.TurnID, blocking.ID, valid[:1]); !errors.Is(err, errLocalCodexRequest) {
+		t.Fatalf("incomplete answers were accepted: %v", err)
+	}
+	invalidChoice := append([]LocalCodexQuestionAnswer(nil), valid...)
+	invalidChoice[0].Value = "Unknown"
+	if err := client.AnswerQuestions(ctx, blocking.ThreadID, blocking.TurnID, blocking.ID, invalidChoice); !errors.Is(err, errLocalCodexRequest) {
+		t.Fatalf("unknown option was accepted: %v", err)
+	}
+	if err := client.AnswerQuestions(ctx, blocking.ThreadID, blocking.TurnID, blocking.ID, valid); err != nil {
+		t.Fatal(err)
+	}
+	if err := client.AnswerQuestions(ctx, blocking.ThreadID, blocking.TurnID, blocking.ID, valid); !errors.Is(err, errLocalCodexRequest) {
+		t.Fatalf("question request was reusable: %v", err)
+	}
+	optionalAnswer := []LocalCodexQuestionAnswer{{QuestionID: "note", Value: "extra context", Custom: true}}
+	if err := client.AnswerQuestions(ctx, optional.ThreadID, optional.TurnID, optional.ID, optionalAnswer); err != nil {
+		t.Fatal(err)
+	}
+	if pending := client.PendingQuestions(localCodexFixtureThread); len(pending) != 0 {
+		t.Fatalf("answered questions are still pending: %+v", pending)
+	}
+	var answers map[string]map[string][]string
+	if err := client.call(ctx, "fixture/question-answers", nil, &answers); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(answers[`"blocking-questions"`]["approach"], "|") != "Fast" ||
+		strings.Join(answers[`"blocking-questions"`]["token"], "|") != "user_note: temporary-secret" ||
+		strings.Join(answers[`"nonblocking-question"`]["note"], "|") != "user_note: extra context" {
+		t.Fatalf("unexpected native question answers: %+v", answers)
+	}
+	requested, resolved := 0, 0
+	for len(events) > 0 {
+		switch (<-events).Kind {
+		case "questionRequested":
+			requested++
+		case "questionResolved":
+			resolved++
+		}
+	}
+	if requested != 2 || resolved != 2 {
+		t.Fatalf("question events: %d requested, %d resolved", requested, resolved)
+	}
+}
+
+func TestLocalCodexQuestionProjectionRejectsMalformedContent(t *testing.T) {
+	for _, raw := range []string{
+		`{"threadId":"` + localCodexFixtureThread + `","turnId":"turn","itemId":"item","isBlocking":true,"questions":[]}`,
+		`{"threadId":"` + localCodexFixtureThread + `","turnId":"turn","itemId":"item","isBlocking":true,"questions":[{"id":"same","header":"One","question":"First?","options":[]},{"id":"same","header":"Two","question":"Second?","options":[]}]}`,
+		`{"threadId":"` + localCodexFixtureThread + `","turnId":"turn","itemId":"item","isBlocking":true,"questions":[{"id":"choice","header":"Bad\nheader","question":"Choose?","options":[]}]}`,
+		`{"threadId":"` + localCodexFixtureThread + `","turnId":"turn","itemId":"item","isBlocking":true,"questions":[{"id":"choice","header":"Choice","question":"Choose?","options":[{"label":"same","description":""},{"label":"same","description":""}]}]}`,
+	} {
+		var wire localCodexQuestionRequestWire
+		if json.Unmarshal([]byte(raw), &wire) != nil {
+			t.Fatalf("invalid test fixture: %s", raw)
+		}
+		if projected, ok := projectLocalCodexQuestionRequest(wire); ok {
+			t.Fatalf("malformed request was projected: %+v", projected)
+		}
+	}
+}
+
+func TestLocalCodexDuplicateQuestionWireIDEndsTheTransport(t *testing.T) {
+	client, ctx := startLocalCodexFixture(t, func(LocalCodexEvent) {})
+	_ = client.call(ctx, "fixture/duplicate-question", nil, nil)
+	select {
+	case <-client.Done():
+	case <-ctx.Done():
+		t.Fatal("duplicate server request id did not stop the transport")
+	}
+}
+
+func TestLocalCodexTurnCompletionClearsPendingQuestions(t *testing.T) {
+	client := &localCodexClient{
+		questions: map[string]localCodexPendingQuestion{
+			"s:question": {
+				view: LocalCodexQuestionRequest{
+					ID:       "60000000-0000-4000-8000-000000000001",
+					ThreadID: localCodexFixtureThread,
+					TurnID:   "turn",
+				},
+			},
+		},
+		activeTurns:   map[string]localCodexTurnExecution{},
+		approvals:     map[string]localCodexPendingApproval{},
+		fileChanges:   map[localCodexItemKey]localCodexChangeSnapshot{},
+		turnDiffs:     map[localCodexTurnKey]localCodexDiffSnapshot{},
+		computerItems: map[localCodexItemKey]localCodexComputerItem{},
+	}
+	client.handleNotification("turn/completed", []byte(`{"threadId":"`+
+		localCodexFixtureThread+`","turn":{"id":"turn","status":"completed","items":[]}}`))
+	if pending := client.PendingQuestions(localCodexFixtureThread); len(pending) != 0 {
+		t.Fatalf("completed turn left questions pending: %+v", pending)
+	}
+}
+
+func TestLocalCodexProjectsNativePlanUpdatesWithoutPersistingThem(t *testing.T) {
+	events := make(chan LocalCodexEvent, 1)
+	client, ctx := startLocalCodexFixture(t, func(event LocalCodexEvent) { events <- event })
+	if err := client.call(ctx, "fixture/plan", nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case event := <-events:
+		if event.Kind != "planUpdated" || event.ThreadID != localCodexFixtureThread ||
+			event.TurnID != "turn" || event.Plan == nil || event.Plan.Explanation == nil ||
+			*event.Plan.Explanation != "Fixture plan" || len(event.Plan.Steps) != 2 ||
+			event.Plan.Steps[0] != (LocalCodexPlanStep{Step: "Inspect files", Status: "completed"}) ||
+			event.Plan.Steps[1] != (LocalCodexPlanStep{Step: "Write report", Status: "inProgress"}) {
+			t.Fatalf("projected plan = %+v", event)
+		}
+	case <-ctx.Done():
+		t.Fatal("native plan notification was not projected")
+	}
+}
+
+func TestLocalCodexProjectsBoundedDiffOutputAndTokenUsage(t *testing.T) {
+	events := make(chan LocalCodexEvent, 4)
+	client, ctx := startLocalCodexFixture(t, func(event LocalCodexEvent) { events <- event })
+	if err := client.call(ctx, "fixture/harness-events", nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	got := make(map[string]LocalCodexEvent)
+	for range 4 {
+		select {
+		case event := <-events:
+			got[event.Kind] = event
+		case <-ctx.Done():
+			t.Fatal("native harness events were not projected")
+		}
+	}
+	if event := got["fileChangeUpdated"]; event.ItemID != "file" || len(event.Changes) != 1 ||
+		event.Changes[0].Path != "report.md" || event.Changes[0].Kind != "update" ||
+		!strings.Contains(event.Changes[0].Diff, "+new") {
+		t.Fatalf("file patch event = %+v", event)
+	}
+	if event := got["turnDiffUpdated"]; !strings.Contains(event.Diff, "diff --git") || event.Truncated {
+		t.Fatalf("turn diff event = %+v", event)
+	}
+	if event := got["commandOutputDelta"]; event.ItemID != "command" || event.Delta != "still running\n" {
+		t.Fatalf("command output event = %+v", event)
+	}
+	if event := got["tokenUsageUpdated"]; event.TokenUsage == nil ||
+		*event.TokenUsage != (LocalCodexTokenUsage{UsedTokens: 120, ContextWindow: 1000}) {
+		t.Fatalf("token usage event = %+v", event)
+	}
+}
+
+func TestLocalCodexUsesNativeSearchRenameDeleteAndSteer(t *testing.T) {
+	client, ctx := startLocalCodexFixture(t, nil)
+	if _, err := client.List(ctx, "", " report "); err != nil {
+		t.Fatal(err)
+	}
+	if err := client.Rename(ctx, localCodexFixtureThread, " Renamed fixture "); err != nil {
+		t.Fatal(err)
+	}
+	if err := client.Steer(ctx, localCodexFixtureThread, "turn", "Focus on the failing test."); err != nil {
+		t.Fatal(err)
+	}
+	if err := client.Delete(ctx, localCodexFixtureThread); err != nil {
+		t.Fatal(err)
+	}
+	var state struct {
+		Search, Renamed, Steered string
+		Deleted                  bool
+	}
+	if err := client.call(ctx, "fixture/state", nil, &state); err != nil {
+		t.Fatal(err)
+	}
+	if state.Search != "report" || state.Renamed != "Renamed fixture" ||
+		state.Steered != "Focus on the failing test." || !state.Deleted {
+		t.Fatalf("native thread operations = %+v", state)
+	}
+	client.mu.Lock()
+	client.activeTurns[localCodexFixtureThread] = localCodexTurnExecution{turnID: "turn"}
+	client.mu.Unlock()
+	if err := client.Delete(ctx, localCodexFixtureThread); !errors.Is(err, errLocalCodexBusy) {
+		t.Fatalf("active thread delete error = %v", err)
+	}
+	for _, invalid := range []string{"\n", strings.Repeat("x", localCodexMaxSearch+1)} {
+		if _, err := client.List(ctx, "", invalid); !errors.Is(err, errLocalCodexRequest) {
+			t.Fatalf("invalid search %q error = %v", invalid, err)
+		}
+	}
+}
+
+func TestLocalCodexProjectsStableClientMessageIDsForStartAndSteer(t *testing.T) {
+	const startClientID = "60000000-0000-4000-8000-000000000011"
+	const steerClientID = "60000000-0000-4000-8000-000000000012"
+	events := make(chan LocalCodexEvent, 4)
+	client, ctx := startLocalCodexFixture(t, func(event LocalCodexEvent) { events <- event })
+	turn, uncertain, err := client.StartTurnWithClientID(
+		ctx, localCodexFixtureThread, "fixture-model", "", "Correlated prompt", startClientID,
+	)
+	if err != nil || uncertain || turn.ID != "turn" {
+		t.Fatalf("correlated start = %+v, uncertain=%t, err=%v", turn, uncertain, err)
+	}
+	select {
+	case event := <-events:
+		if event.Kind != "itemCompleted" || event.Item == nil || event.Item.Kind != "user" ||
+			event.Item.ClientUserMessageID != startClientID || event.Item.Text != "Correlated prompt" {
+			t.Fatalf("projected user message = %+v", event)
+		}
+	case <-ctx.Done():
+		t.Fatal("correlated user message was not projected")
+	}
+	uncertain, err = client.SteerWithClientID(
+		ctx, localCodexFixtureThread, "turn", "Correlated correction", steerClientID,
+	)
+	if err != nil || uncertain {
+		t.Fatalf("correlated steer uncertain=%t, err=%v", uncertain, err)
+	}
+	var state struct {
+		StartedClientID, SteeredClientID string
+	}
+	if err := client.call(ctx, "fixture/state", nil, &state); err != nil {
+		t.Fatal(err)
+	}
+	if state.StartedClientID != startClientID || state.SteeredClientID != steerClientID {
+		t.Fatalf("native client message ids = %+v", state)
+	}
+}
+
+func TestLocalCodexProjectsNativeImageInputAndReviewLifecycle(t *testing.T) {
+	const clientID = "60000000-0000-4000-8000-000000000013"
+	imagePath := filepath.Join(t.TempDir(), "screenshot.png")
+	events := make(chan LocalCodexEvent, 4)
+	client, ctx := startLocalCodexFixture(t, func(event LocalCodexEvent) { events <- event })
+	turn, uncertain, err := client.StartTurnWithClientID(
+		ctx, localCodexFixtureThread, "fixture-model", "", "Inspect this.", clientID, imagePath,
+	)
+	if err != nil || uncertain || turn.ID != "turn" {
+		t.Fatalf("image start = %+v, uncertain=%t, err=%v", turn, uncertain, err)
+	}
+	select {
+	case event := <-events:
+		if event.Kind != "itemCompleted" || event.Item == nil || event.Item.Kind != "user" ||
+			event.Item.ClientUserMessageID != clientID || event.Item.Text != "Inspect this." ||
+			event.Item.ImageCount != 1 {
+			t.Fatalf("projected image message = %+v", event)
+		}
+	case <-ctx.Done():
+		t.Fatal("image user message was not projected")
+	}
+	var state struct{ StartedImages int }
+	if err := client.call(ctx, "fixture/state", nil, &state); err != nil || state.StartedImages != 1 {
+		t.Fatalf("native image count = %+v, %v", state, err)
+	}
+
+	reviewClient, reviewCtx := startLocalCodexFixture(t, nil)
+	review, err := reviewClient.Review(reviewCtx, localCodexFixtureThread)
+	if err != nil || review.ID != "review-turn" || review.Status != "inProgress" ||
+		len(review.Items) != 1 || review.Items[0].Kind != "review" ||
+		review.Items[0].Status != "inProgress" || review.Items[0].Text != "current changes" {
+		t.Fatalf("native review = %+v, %v", review, err)
+	}
+	completed, ok := projectLocalCodexItem(localCodexItemWire{
+		ID: "review-exited", Type: "exitedReviewMode", Review: "Finding at app.go:10",
+	})
+	if !ok || completed.Kind != "review" || completed.Status != "completed" ||
+		completed.Text != "Finding at app.go:10" {
+		t.Fatalf("completed review item = %+v, %t", completed, ok)
+	}
+}
+
+func TestLocalCodexReconcilesLostRepliesBeforeAllowingRetry(t *testing.T) {
+	const clientID = "60000000-0000-4000-8000-000000000021"
+	client, fixtureCtx := startLocalCodexFixture(t, func(LocalCodexEvent) {})
+	ctx, cancel := context.WithTimeout(fixtureCtx, 25*time.Millisecond)
+	defer cancel()
+	_, uncertain, err := client.StartTurnWithClientID(
+		ctx, localCodexFixtureThread, "fixture-no-reply", "", "Reply may be lost", clientID,
+	)
+	if err != nil || !uncertain {
+		t.Fatalf("lost reply uncertain=%t, err=%v", uncertain, err)
+	}
+	resolution, err := client.ReconcileSubmission(fixtureCtx, localCodexFixtureThread, clientID)
+	if err != nil || resolution.State != "pending" {
+		t.Fatalf("pending reconciliation = %+v, %v", resolution, err)
+	}
+	if err := client.call(fixtureCtx, "fixture/observe-submission", clientID, nil); err != nil {
+		t.Fatal(err)
+	}
+	resolution, err = client.ReconcileSubmission(fixtureCtx, localCodexFixtureThread, clientID)
+	if err != nil || resolution.State != "accepted" || resolution.TurnID != "turn" {
+		t.Fatalf("observed reconciliation = %+v, %v", resolution, err)
+	}
+	resolution, err = client.ReconcileSubmission(
+		fixtureCtx, localCodexFixtureThread, "60000000-0000-4000-8000-000000000022",
+	)
+	if err != nil || resolution.State != "notFound" {
+		t.Fatalf("safe retry reconciliation = %+v, %v", resolution, err)
+	}
+}
+
+func TestLocalCodexReconcilesSubmissionHistoryAfterRuntimeRestart(t *testing.T) {
+	const clientID = "60000000-0000-4000-8000-000000000031"
+	client, ctx := startLocalCodexFixture(t, nil)
+	if err := client.call(ctx, "fixture/history-client-id", clientID, nil); err != nil {
+		t.Fatal(err)
+	}
+	resolution, err := client.ReconcileSubmission(ctx, localCodexFixtureThread, clientID)
+	if err != nil || resolution.State != "accepted" || resolution.ClientUserMessageID != clientID ||
+		resolution.TurnID != "newest" {
+		t.Fatalf("restarted history reconciliation = %+v, %v", resolution, err)
+	}
+	page, err := client.History(ctx, localCodexFixtureThread, "")
+	if err != nil || len(page.Turns) != 1 || len(page.Turns[0].Items) < 1 ||
+		page.Turns[0].Items[0].ClientUserMessageID != clientID {
+		t.Fatalf("history lost the client id: %+v, %v", page, err)
+	}
+}
+
+func TestLocalCodexBoundsFileDiffsAndCommandOutput(t *testing.T) {
+	diff := strings.Repeat("+changed\n", localCodexMaxDiffLines+100)
+	snapshot, ok := projectLocalCodexFileChanges([]localCodexFileChangeWire{{
+		Path: "report.md",
+		Diff: diff,
+		Kind: struct {
+			Type     string
+			MovePath *string `json:"move_path"`
+		}{Type: "update"},
+	}})
+	if !ok || !snapshot.truncated || len(snapshot.changes) != 1 ||
+		localCodexDiffLines(snapshot.changes[0].Diff) > localCodexMaxDiffLines ||
+		len(snapshot.changes[0].Diff) > localCodexMaxDiffBytes {
+		t.Fatalf("bounded file changes = %+v, %v", snapshot, ok)
+	}
+	output := strings.Repeat("a", localCodexMaxText) + "tail"
+	item, ok := projectLocalCodexItem(localCodexItemWire{
+		ID: "command", Type: "commandExecution", Command: "build", AggregatedOutput: output,
+	})
+	if !ok || !item.Truncated || len(item.Output) != localCodexMaxText || !strings.HasSuffix(item.Output, "tail") {
+		t.Fatalf("bounded command item = %+v, %v", item, ok)
+	}
+}
+
+func TestLocalCodexProjectsOnlyStableTurnErrorCodes(t *testing.T) {
+	for _, tc := range []struct {
+		raw  string
+		want LocalCodexErrorCode
+	}{
+		{`"contextWindowExceeded"`, LocalCodexErrorContextWindow},
+		{`"apiKeySpendLimitExceeded"`, LocalCodexErrorUsageLimit},
+		{`"rateLimitExceeded"`, LocalCodexErrorRateLimit},
+		{`"serverOverloaded"`, LocalCodexErrorServerOverloaded},
+		{`"modelNotFound"`, LocalCodexErrorModelNotFound},
+		{`"unauthorized"`, LocalCodexErrorUnauthorized},
+		{`"sandboxError"`, LocalCodexErrorSandbox},
+		{`{"responseStreamDisconnected":{"httpStatusCode":503}}`, LocalCodexErrorTransport},
+		{`{"activeTurnNotSteerable":{"turnKind":"review"}}`, LocalCodexErrorActiveTurnNotSteerable},
+		{`"other"`, ""},
+		{`{"futureError":{"message":"private provider detail"}}`, ""},
+		{`{"responseStreamDisconnected":{},"futureError":{}}`, ""},
+	} {
+		if got := projectLocalCodexError(json.RawMessage(tc.raw)); got != tc.want {
+			t.Fatalf("projectLocalCodexError(%s) = %q, want %q", tc.raw, got, tc.want)
+		}
+	}
+
+	var wire localCodexTurnWire
+	if err := json.Unmarshal([]byte(`{
+		"id":"turn","status":"failed","items":[],
+		"error":{
+			"message":"provider secret and /private/path",
+			"additionalDetails":"raw response",
+			"codexErrorInfo":"unauthorized"
+		}
+	}`), &wire); err != nil {
+		t.Fatal(err)
+	}
+	turn, ok := projectLocalCodexTurn(wire)
+	if !ok || turn.ErrorCode != LocalCodexErrorUnauthorized {
+		t.Fatalf("projected turn = %+v, ok=%t", turn, ok)
+	}
+	payload, err := json.Marshal(turn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(payload), "provider secret") ||
+		strings.Contains(string(payload), "/private/path") ||
+		strings.Contains(string(payload), "raw response") {
+		t.Fatalf("turn projection leaked native error content: %s", payload)
 	}
 }

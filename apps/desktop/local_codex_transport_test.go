@@ -1,0 +1,193 @@
+package main
+
+import (
+	"context"
+	"os"
+	"testing"
+	"time"
+)
+
+type crashComputerSession struct {
+	admissionClosed chan struct{}
+}
+
+func (*crashComputerSession) prepare(
+	context.Context,
+	context.Context,
+	localCodexComputerScope,
+	localCodexComputerItem,
+) (string, error) {
+	return "", nil
+}
+
+func (*crashComputerSession) review(localCodexComputerScope) (LocalCodexComputerStatus, string) {
+	return LocalCodexComputerStatus{State: "idle"}, ""
+}
+
+func (*crashComputerSession) execute(
+	context.Context,
+	localCodexComputerScope,
+	string,
+	localCodexComputerItem,
+) m1bComputerResult {
+	return m1bComputerResult{}
+}
+
+func (*crashComputerSession) status(string) LocalCodexComputerStatus {
+	return LocalCodexComputerStatus{State: "idle"}
+}
+
+func (*crashComputerSession) stop(localCodexComputerScope, bool) <-chan struct{} {
+	done := make(chan struct{})
+	close(done)
+	return done
+}
+
+func (*crashComputerSession) busy() bool { return false }
+
+func (s *crashComputerSession) closeAdmission() {
+	select {
+	case <-s.admissionClosed:
+	default:
+		close(s.admissionClosed)
+	}
+}
+
+func (*crashComputerSession) close() {}
+
+func transportTestClient(t *testing.T, output *os.File, computer *localCodexComputer) *localCodexClient {
+	t.Helper()
+	input, err := os.CreateTemp(t.TempDir(), "input")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &localCodexClient{
+		input: input, output: output, stopProcess: func() {}, computer: computer,
+		done: make(chan struct{}), waiting: make(map[uint64]chan localCodexRPCFrame),
+		approvals:     make(map[string]localCodexPendingApproval),
+		questions:     make(map[string]localCodexPendingQuestion),
+		submissions:   make(map[string]localCodexSubmissionExecution),
+		fileChanges:   make(map[localCodexItemKey]localCodexChangeSnapshot),
+		turnDiffs:     make(map[localCodexTurnKey]localCodexDiffSnapshot),
+		activeTurns:   make(map[string]localCodexTurnExecution),
+		computerItems: make(map[localCodexItemKey]localCodexComputerItem),
+	}
+}
+
+func awaitTransportClosed(t *testing.T, client *localCodexClient) {
+	t.Helper()
+	select {
+	case <-client.Done():
+	case <-time.After(time.Second):
+		t.Fatal("App Server transport did not close")
+	}
+}
+
+func TestLocalCodexTransportIgnoresUnknownNotifications(t *testing.T) {
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := transportTestClient(t, reader, nil)
+	go client.readMessages()
+	if _, err := writer.WriteString(`{"method":"future/notification","params":{"value":1}}` + "\n"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-client.Done():
+		t.Fatal("an unknown notification closed the transport")
+	case <-time.After(50 * time.Millisecond):
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	awaitTransportClosed(t, client)
+}
+
+func TestLocalCodexTransportFailsClosedOnPartialAndOversizedFrames(t *testing.T) {
+	for _, test := range []struct {
+		name    string
+		prepare func(*os.File) error
+	}{
+		{
+			name: "partial JSON",
+			prepare: func(file *os.File) error {
+				_, err := file.WriteString(`{"method":"turn/started"`)
+				return err
+			},
+		},
+		{
+			name: "oversized frame",
+			prepare: func(file *os.File) error {
+				return file.Truncate(int64(localCodexMaxFrame + 1))
+			},
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			output, err := os.CreateTemp(t.TempDir(), "output")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := test.prepare(output); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := output.Seek(0, 0); err != nil {
+				t.Fatal(err)
+			}
+			client := transportTestClient(t, output, nil)
+			go client.readMessages()
+			awaitTransportClosed(t, client)
+		})
+	}
+}
+
+func TestLocalCodexTransportCrashClearsPendingStateAndComputerAdmission(t *testing.T) {
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	session := &crashComputerSession{admissionClosed: make(chan struct{})}
+	computer := &localCodexComputer{session: session}
+	client := transportTestClient(t, reader, computer)
+	computer.client.Store(client)
+	computerCanceled := make(chan struct{})
+	client.approvals["approval"] = localCodexPendingApproval{}
+	client.questions["question"] = localCodexPendingQuestion{}
+	client.submissions["submission"] = localCodexSubmissionExecution{}
+	client.fileChanges[localCodexItemKey{}] = localCodexChangeSnapshot{}
+	client.turnDiffs[localCodexTurnKey{}] = localCodexDiffSnapshot{}
+	client.activeTurns["thread"] = localCodexTurnExecution{
+		turnID: "turn",
+		cancelComputer: func() {
+			select {
+			case <-computerCanceled:
+			default:
+				close(computerCanceled)
+			}
+		},
+	}
+	client.computerItems[localCodexItemKey{}] = localCodexComputerItem{}
+	go client.readMessages()
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	awaitTransportClosed(t, client)
+	select {
+	case <-session.admissionClosed:
+	default:
+		t.Fatal("transport crash left Computer Use admission open")
+	}
+	select {
+	case <-computerCanceled:
+	default:
+		t.Fatal("transport crash left the Computer Use turn context active")
+	}
+	client.mu.Lock()
+	defer client.mu.Unlock()
+	if len(client.waiting) != 0 || len(client.approvals) != 0 ||
+		len(client.questions) != 0 || len(client.submissions) != 0 ||
+		len(client.fileChanges) != 0 || len(client.turnDiffs) != 0 ||
+		len(client.activeTurns) != 0 || len(client.computerItems) != 0 {
+		t.Fatalf("transport crash retained runtime state: %+v", client)
+	}
+}

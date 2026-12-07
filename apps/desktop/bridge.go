@@ -867,8 +867,8 @@ func localFileErrorCode(err error) string {
 	return "DESKTOP_FILE_UNAVAILABLE"
 }
 
-func writeCloudToolResponse(socket *websocket.Conn, response []byte) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+func writeCloudToolResponse(ctx context.Context, socket *websocket.Conn, response []byte) error {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	return socket.Write(ctx, websocket.MessageText, response)
 }
@@ -909,7 +909,7 @@ func (connection *deviceConnection) startCloudComputerTool(socket *websocket.Con
 		delete(connection.cloudCancels, frame.ID)
 		connection.cloudMu.Unlock()
 		cancel()
-		_ = writeCloudToolResponse(socket, response)
+		_ = writeCloudToolResponse(connection.ctx, socket, response)
 	}()
 }
 
@@ -938,7 +938,7 @@ func (connection *deviceConnection) startCloudShellTool(socket *websocket.Conn, 
 		delete(connection.cloudCancels, frame.ID)
 		connection.cloudMu.Unlock()
 		cancel()
-		_ = writeCloudToolResponse(socket, response)
+		_ = writeCloudToolResponse(connection.ctx, socket, response)
 	}()
 }
 
@@ -955,22 +955,22 @@ func (connection *deviceConnection) handleCloudToolFrame(socket *websocket.Conn,
 		return true, nil
 	}
 	if frame.Operation == desktopCloudToolPingOperation {
-		return true, writeCloudToolResponse(socket, cloudToolPingResponse(frame))
+		return true, writeCloudToolResponse(connection.ctx, socket, cloudToolPingResponse(frame))
 	}
 	if frame.ExpiresAt.IsZero() {
-		return true, writeCloudToolResponse(socket,
+		return true, writeCloudToolResponse(connection.ctx, socket,
 			cloudToolFailure(frame.ID, frame.Operation, "DESKTOP_TOOL_UNAVAILABLE"))
 	}
 	if cloudComputerOperationKnown(frame.Operation) {
 		if connection.cloudComputer == nil {
-			return true, writeCloudToolResponse(socket,
+			return true, writeCloudToolResponse(connection.ctx, socket,
 				cloudToolFailure(frame.ID, frame.Operation, "COMPUTER_UNAVAILABLE"))
 		}
 		connection.startCloudComputerTool(socket, frame)
 		return true, nil
 	}
 	if connection.files == nil {
-		return true, writeCloudToolResponse(socket,
+		return true, writeCloudToolResponse(connection.ctx, socket,
 			cloudToolFailure(frame.ID, frame.Operation, "DESKTOP_FILE_UNAVAILABLE"))
 	}
 	if frame.Operation == desktopCloudToolShellOperation {
@@ -999,7 +999,7 @@ func (connection *deviceConnection) handleCloudToolFrame(socket *websocket.Conn,
 		delete(connection.cloudCancels, frame.ID)
 		connection.cloudMu.Unlock()
 		cancel()
-		_ = writeCloudToolResponse(socket, response)
+		_ = writeCloudToolResponse(connection.ctx, socket, response)
 	}()
 	return true, nil
 }

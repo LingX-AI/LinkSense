@@ -14,10 +14,11 @@ var (
 	desktopLocaleGOOS = runtime.GOOS
 	// The native language calls stay behind seams so the validated effect can
 	// be tested without starting an app.
-	desktopChosenLocale = func() string { return mygo.App.ChosenLocale() }
-	desktopSetLocale    = func(tag string) { mygo.App.SetLocale(tag) }
-	desktopRunOnMain    = mygo.RunOnMain
-	desktopLocaleCaller = func(d *Desktop, ctx context.Context) error {
+	desktopCurrentLocale = func() string { return mygo.App.Locale() }
+	desktopChosenLocale  = func() string { return mygo.App.ChosenLocale() }
+	desktopSetLocale     = func(tag string) { mygo.App.SetLocale(tag) }
+	desktopRunOnMain     = mygo.RunOnMain
+	desktopLocaleCaller  = func(d *Desktop, ctx context.Context) error {
 		return d.checkCaller(ctx)
 	}
 )

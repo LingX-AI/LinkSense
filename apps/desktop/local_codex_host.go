@@ -33,22 +33,29 @@ type LocalCodexWorkspace struct {
 	Name string `json:"name"`
 }
 
-type LocalCodexTask struct {
-	Thread LocalCodexThread `json:"thread"`
-	Turn   LocalCodexTurn   `json:"turn"`
+type LocalCodexSubmission struct {
+	State               string            `json:"state"`
+	ThreadID            string            `json:"threadId"`
+	ClientUserMessageID string            `json:"clientUserMessageId"`
+	Thread              *LocalCodexThread `json:"thread,omitempty"`
+	Turn                *LocalCodexTurn   `json:"turn,omitempty"`
 }
 
 type desktopLocalCodex struct {
-	checkMu          sync.Mutex
-	mu               sync.Mutex
-	run              *desktopLocalCodexRun
-	status           LocalCodexStatus
-	lease            accountLease
-	closed           bool
-	submitting       bool
-	updateHeld       bool
-	computerPlatform localCodexComputerPlatform
-	searchDirs       []string // nil uses the host's search directories
+	checkMu            sync.Mutex
+	activityMu         sync.Mutex
+	mu                 sync.Mutex
+	run                *desktopLocalCodexRun
+	status             LocalCodexStatus
+	lease              accountLease
+	closed             bool
+	submitting         bool
+	updateHeld         bool
+	keepRunning        func()
+	acquireKeepRunning func() func()
+	computerPlatform   localCodexComputerPlatform
+	searchDirs         []string // nil uses the host's search directories
+	notifications      localCodexNotificationState
 }
 
 type desktopLocalCodexRun struct {
@@ -59,6 +66,7 @@ type desktopLocalCodexRun struct {
 	done     chan struct{}
 	client   *localCodexClient
 	computer *localCodexComputer
+	home     string
 
 	// The workspace grant is local to this runtime and sign-in. Continue
 	// uses the directory already recorded in the account's native thread.
@@ -75,7 +83,8 @@ func (d *Desktop) localCodexLeaseAuthorized(lease accountLease, allowOffline boo
 }
 
 func (d *Desktop) checkLocalCodexCaller(ctx context.Context) error {
-	if runtime.GOOS != "darwin" || !d.desktopWorkbench || d.session == nil || d.dataRoot == "" {
+	if (runtime.GOOS != "darwin" && runtime.GOOS != "windows") ||
+		!d.desktopWorkbench || d.session == nil || d.dataRoot == "" {
 		return errLocalCodexUnavailable
 	}
 	return d.checkCaller(ctx)
@@ -112,7 +121,54 @@ func (d *Desktop) stopLocalCodex() {
 	state.mu.Unlock()
 	if run != nil {
 		<-run.done
+		d.closeLocalCodexNotificationsForRun(run.id)
 	}
+	d.releaseLocalCodexKeepRunning()
+}
+
+func (d *Desktop) localCodexHasActiveWork() bool {
+	state := &d.localCodex
+	state.mu.Lock()
+	if state.submitting {
+		state.mu.Unlock()
+		return true
+	}
+	run := state.run
+	state.mu.Unlock()
+	if run == nil || run.client == nil {
+		return false
+	}
+	run.client.mu.Lock()
+	busy := len(run.client.activeTurns) > 0
+	if !busy {
+		for _, approval := range run.client.approvals {
+			if !approval.answered {
+				busy = true
+				break
+			}
+		}
+	}
+	if !busy {
+		for _, item := range run.client.computerItems {
+			if !item.finished {
+				busy = true
+				break
+			}
+		}
+	}
+	if !busy {
+		for _, question := range run.client.questions {
+			if !question.answered {
+				busy = true
+				break
+			}
+		}
+	}
+	run.client.mu.Unlock()
+	if busy {
+		return true
+	}
+	return run.computer != nil && run.computer.session.busy()
 }
 
 func (d *Desktop) LocalCodexStatus(ctx context.Context) (LocalCodexStatus, error) {
@@ -250,11 +306,13 @@ func (d *Desktop) checkLocalCodex(ctx context.Context, lease accountLease, selec
 		}
 		if startErr == nil {
 			home := filepath.Join(root, serverCredentialKey(d.server, lease.id))
+			run.home = home
 			client, startErr = startLocalCodex(startup, executable, home, d.dataRoot, relayURL, relayToken,
 				func(event LocalCodexEvent) { d.emitLocalCodexEvent(run, event) }, run.computer)
 		}
 		if startErr != nil {
 			status.State = LocalCodexUnavailable
+			d.recordDiagnosticError("DESKTOP_CODEX_UNAVAILABLE")
 		}
 	}
 	state.mu.Lock()
@@ -264,6 +322,8 @@ func (d *Desktop) checkLocalCodex(ctx context.Context, lease accountLease, selec
 		status.RuntimeID = run.id
 		state.status = status
 		state.mu.Unlock()
+		d.performance.noteAppServer(client.initializeDuration, client.handshakeDuration)
+		d.performance.noteRuntimeReady()
 		go d.watchLocalCodex(run, relay)
 		if selectedPath != "" {
 			// The selected CLI works for this launch even if saving fails.
@@ -341,6 +401,7 @@ func (d *Desktop) watchLocalCodex(run *desktopLocalCodexRun, relay *localCodexRe
 	state.run = nil
 	state.status.State = LocalCodexUnavailable
 	state.status.RuntimeID = ""
+	d.recordDiagnosticError("DESKTOP_CODEX_UNAVAILABLE")
 	d.emitLocalCodexEvent(run, LocalCodexEvent{Kind: "runtimeClosed"})
 	close(run.done)
 	state.mu.Unlock()
@@ -350,6 +411,9 @@ func (d *Desktop) emitLocalCodexEvent(run *desktopLocalCodexRun, event LocalCode
 	if event.Kind != "runtimeClosed" && (run.lease.offline || run.ctx.Err() != nil) {
 		return
 	}
+	d.performance.noteEvent(event, time.Now())
+	d.handleLocalCodexNotificationEvent(run, event)
+	d.scheduleLocalCodexActivitySync()
 	win := d.mainWindow()
 	if win == nil || win.IsDestroyed() {
 		return
@@ -440,6 +504,23 @@ func (d *Desktop) PickLocalWorkspace(ctx context.Context) (*LocalCodexWorkspace,
 	})
 }
 
+func (d *Desktop) ImportLocalCodexImage(
+	ctx context.Context,
+	name, mimeType string,
+	data []byte,
+) (LocalCodexImage, error) {
+	return withLocalCodex(d, ctx, false, func(_ context.Context, run *desktopLocalCodexRun) (LocalCodexImage, error) {
+		return storeLocalCodexImage(run.home, name, mimeType, data)
+	})
+}
+
+func (d *Desktop) RemoveLocalCodexImage(ctx context.Context, id string) error {
+	_, err := withLocalCodex(d, ctx, false, func(_ context.Context, run *desktopLocalCodexRun) (struct{}, error) {
+		return struct{}{}, removeLocalCodexImage(run.home, id)
+	})
+	return err
+}
+
 func (d *Desktop) localCodexWorkspacePath(path string) (string, error) {
 	invalid := errors.New("DESKTOP_CODEX_WORKSPACE_INVALID")
 	if !filepath.IsAbs(path) || path == string(filepath.Separator) || strings.ContainsAny(path, "\x00\r\n") {
@@ -460,15 +541,20 @@ func (d *Desktop) localCodexWorkspacePath(path string) (string, error) {
 	return canonical, nil
 }
 
-func (d *Desktop) ListLocalCodexThreads(ctx context.Context, cursor string) (LocalCodexThreadPage, error) {
+func (d *Desktop) ListLocalCodexThreads(ctx context.Context, cursor, searchTerm string) (LocalCodexThreadPage, error) {
 	return withLocalCodex(d, ctx, true, func(ctx context.Context, run *desktopLocalCodexRun) (LocalCodexThreadPage, error) {
-		return run.client.List(ctx, cursor)
+		return run.client.List(ctx, cursor, searchTerm)
 	})
 }
 
 func (d *Desktop) ReadLocalCodexThread(ctx context.Context, threadID string) (LocalCodexThread, error) {
 	return withLocalCodex(d, ctx, true, func(ctx context.Context, run *desktopLocalCodexRun) (LocalCodexThread, error) {
-		return run.client.Read(ctx, threadID)
+		thread, err := run.client.Read(ctx, threadID)
+		if err != nil {
+			return LocalCodexThread{}, err
+		}
+		thread.GitBranch, thread.GitDirty, thread.GitRepository = localCodexGitContext(ctx, thread.Cwd)
+		return thread, nil
 	})
 }
 
@@ -478,11 +564,15 @@ func (d *Desktop) ReadLocalCodexHistory(ctx context.Context, threadID, cursor st
 	})
 }
 
-func (d *Desktop) StartLocalCodexTask(ctx context.Context, workspaceID, model, effort, prompt string) (LocalCodexTask, error) {
-	return withLocalCodex(d, ctx, false, func(ctx context.Context, run *desktopLocalCodexRun) (LocalCodexTask, error) {
+func (d *Desktop) StartLocalCodexTask(
+	ctx context.Context,
+	workspaceID, model, effort, prompt, clientUserMessageID string,
+	imageIDs []string,
+) (LocalCodexSubmission, error) {
+	return withLocalCodex(d, ctx, false, func(ctx context.Context, run *desktopLocalCodexRun) (LocalCodexSubmission, error) {
 		end, err := d.beginLocalCodexSubmit(run)
 		if err != nil {
-			return LocalCodexTask{}, err
+			return LocalCodexSubmission{}, err
 		}
 		defer end()
 		d.localCodex.mu.Lock()
@@ -490,18 +580,129 @@ func (d *Desktop) StartLocalCodexTask(ctx context.Context, workspaceID, model, e
 		d.localCodex.mu.Unlock()
 		root, err := d.localCodexWorkspacePath(path)
 		if workspaceID == "" || workspaceID != id || err != nil || root != path {
-			return LocalCodexTask{}, errors.New("DESKTOP_CODEX_WORKSPACE_INVALID")
+			return LocalCodexSubmission{}, errors.New("DESKTOP_CODEX_WORKSPACE_INVALID")
+		}
+		images, err := resolveLocalCodexImagePaths(run.home, imageIDs)
+		if err != nil {
+			return LocalCodexSubmission{}, err
 		}
 		thread, err := run.client.Create(ctx, root, model)
 		if err != nil {
-			return LocalCodexTask{}, err
+			return LocalCodexSubmission{}, err
 		}
-		turn, err := run.client.StartTurn(ctx, thread.ID, model, effort, prompt)
-		return LocalCodexTask{Thread: thread, Turn: turn}, err
+		d.performance.noteSubmitStarted(thread.ID, time.Now())
+		turn, uncertain, err := run.client.StartTurnWithClientID(
+			ctx, thread.ID, model, effort, prompt, clientUserMessageID, images...,
+		)
+		if err != nil {
+			d.performance.noteSubmitFailed(thread.ID)
+			return LocalCodexSubmission{}, err
+		}
+		submission := LocalCodexSubmission{
+			State: "accepted", ThreadID: thread.ID, ClientUserMessageID: clientUserMessageID, Thread: &thread,
+		}
+		if uncertain {
+			submission.State = "uncertain"
+		} else {
+			submission.Turn = &turn
+		}
+		return submission, nil
 	})
 }
 
-func (d *Desktop) ContinueLocalCodexTask(ctx context.Context, threadID, model, effort, prompt string) (LocalCodexTurn, error) {
+func (d *Desktop) ContinueLocalCodexTask(
+	ctx context.Context,
+	threadID, model, effort, prompt, clientUserMessageID string,
+	imageIDs []string,
+) (LocalCodexSubmission, error) {
+	return withLocalCodex(d, ctx, false, func(ctx context.Context, run *desktopLocalCodexRun) (LocalCodexSubmission, error) {
+		end, err := d.beginLocalCodexSubmit(run)
+		if err != nil {
+			return LocalCodexSubmission{}, err
+		}
+		defer end()
+		thread, err := run.client.Read(ctx, threadID)
+		if err != nil {
+			return LocalCodexSubmission{}, err
+		}
+		if thread.Status == "active" {
+			return LocalCodexSubmission{}, errLocalCodexBusy
+		}
+		root, err := d.localCodexWorkspacePath(thread.Cwd)
+		if err != nil || root != thread.Cwd {
+			return LocalCodexSubmission{}, errors.New("DESKTOP_CODEX_WORKSPACE_INVALID")
+		}
+		if _, err := run.client.Resume(ctx, threadID, root, model); err != nil {
+			return LocalCodexSubmission{}, err
+		}
+		images, err := resolveLocalCodexImagePaths(run.home, imageIDs)
+		if err != nil {
+			return LocalCodexSubmission{}, err
+		}
+		d.performance.noteSubmitStarted(threadID, time.Now())
+		turn, uncertain, err := run.client.StartTurnWithClientID(
+			ctx, threadID, model, effort, prompt, clientUserMessageID, images...,
+		)
+		if err != nil {
+			d.performance.noteSubmitFailed(threadID)
+			return LocalCodexSubmission{}, err
+		}
+		submission := LocalCodexSubmission{
+			State: "accepted", ThreadID: threadID, ClientUserMessageID: clientUserMessageID,
+		}
+		if uncertain {
+			submission.State = "uncertain"
+		} else {
+			submission.Turn = &turn
+		}
+		return submission, nil
+	})
+}
+
+func (d *Desktop) InterruptLocalCodexTurn(ctx context.Context, threadID, turnID string) error {
+	_, err := withLocalCodex(d, ctx, false, func(ctx context.Context, run *desktopLocalCodexRun) (struct{}, error) {
+		return struct{}{}, run.client.Interrupt(ctx, threadID, turnID)
+	})
+	return err
+}
+
+func (d *Desktop) SteerLocalCodexTurn(
+	ctx context.Context,
+	threadID, turnID, prompt, clientUserMessageID string,
+	imageIDs []string,
+) (LocalCodexSubmission, error) {
+	return withLocalCodex(d, ctx, false, func(ctx context.Context, run *desktopLocalCodexRun) (LocalCodexSubmission, error) {
+		end, err := d.beginLocalCodexSubmit(run)
+		if err != nil {
+			return LocalCodexSubmission{}, err
+		}
+		defer end()
+		images, err := resolveLocalCodexImagePaths(run.home, imageIDs)
+		if err != nil {
+			return LocalCodexSubmission{}, err
+		}
+		d.performance.noteSubmitStarted(threadID, time.Now())
+		uncertain, err := run.client.SteerWithClientID(
+			ctx, threadID, turnID, prompt, clientUserMessageID, images...,
+		)
+		if err != nil {
+			d.performance.noteSubmitFailed(threadID)
+			return LocalCodexSubmission{}, err
+		}
+		state := "accepted"
+		if uncertain {
+			state = "uncertain"
+		}
+		return LocalCodexSubmission{
+			State: state, ThreadID: threadID, ClientUserMessageID: clientUserMessageID,
+		}, nil
+	})
+}
+
+func (d *Desktop) ReviewLocalCodexChanges(
+	ctx context.Context,
+	threadID, model string,
+) (LocalCodexTurn, error) {
 	return withLocalCodex(d, ctx, false, func(ctx context.Context, run *desktopLocalCodexRun) (LocalCodexTurn, error) {
 		end, err := d.beginLocalCodexSubmit(run)
 		if err != nil {
@@ -522,13 +723,34 @@ func (d *Desktop) ContinueLocalCodexTask(ctx context.Context, threadID, model, e
 		if _, err := run.client.Resume(ctx, threadID, root, model); err != nil {
 			return LocalCodexTurn{}, err
 		}
-		return run.client.StartTurn(ctx, threadID, model, effort, prompt)
+		d.performance.noteSubmitStarted(threadID, time.Now())
+		turn, err := run.client.Review(ctx, threadID)
+		if err != nil {
+			d.performance.noteSubmitFailed(threadID)
+		}
+		return turn, err
 	})
 }
 
-func (d *Desktop) InterruptLocalCodexTurn(ctx context.Context, threadID, turnID string) error {
+func (d *Desktop) ReconcileLocalCodexSubmission(
+	ctx context.Context,
+	threadID, clientUserMessageID string,
+) (LocalCodexSubmissionResolution, error) {
+	return withLocalCodex(d, ctx, false, func(ctx context.Context, run *desktopLocalCodexRun) (LocalCodexSubmissionResolution, error) {
+		return run.client.ReconcileSubmission(ctx, threadID, clientUserMessageID)
+	})
+}
+
+func (d *Desktop) RenameLocalCodexThread(ctx context.Context, threadID, name string) error {
 	_, err := withLocalCodex(d, ctx, false, func(ctx context.Context, run *desktopLocalCodexRun) (struct{}, error) {
-		return struct{}{}, run.client.Interrupt(ctx, threadID, turnID)
+		return struct{}{}, run.client.Rename(ctx, threadID, name)
+	})
+	return err
+}
+
+func (d *Desktop) DeleteLocalCodexThread(ctx context.Context, threadID string) error {
+	_, err := withLocalCodex(d, ctx, false, func(ctx context.Context, run *desktopLocalCodexRun) (struct{}, error) {
+		return struct{}{}, run.client.Delete(ctx, threadID)
 	})
 	return err
 }
@@ -545,6 +767,26 @@ func (d *Desktop) ListLocalCodexApprovals(ctx context.Context, threadID string) 
 func (d *Desktop) RespondLocalCodexApproval(ctx context.Context, threadID, approvalID string, accept bool) error {
 	_, err := withLocalCodex(d, ctx, false, func(ctx context.Context, run *desktopLocalCodexRun) (struct{}, error) {
 		return struct{}{}, run.client.Approve(ctx, threadID, approvalID, accept)
+	})
+	return err
+}
+
+func (d *Desktop) ListLocalCodexQuestions(ctx context.Context, threadID string) ([]LocalCodexQuestionRequest, error) {
+	return withLocalCodex(d, ctx, false, func(_ context.Context, run *desktopLocalCodexRun) ([]LocalCodexQuestionRequest, error) {
+		if !validUUID(threadID) {
+			return nil, errLocalCodexRequest
+		}
+		return run.client.PendingQuestions(threadID), nil
+	})
+}
+
+func (d *Desktop) RespondLocalCodexQuestions(
+	ctx context.Context,
+	threadID, turnID, requestID string,
+	answers []LocalCodexQuestionAnswer,
+) error {
+	_, err := withLocalCodex(d, ctx, false, func(ctx context.Context, run *desktopLocalCodexRun) (struct{}, error) {
+		return struct{}{}, run.client.AnswerQuestions(ctx, threadID, turnID, requestID, answers)
 	})
 	return err
 }

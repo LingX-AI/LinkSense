@@ -20,7 +20,6 @@ package main
 import (
 	"context"
 	"errors"
-	"fmt"
 	"strings"
 	"sync"
 	"time"
@@ -1371,25 +1370,6 @@ func (c *computerControl) exchangeControl(ctx context.Context, connection *devic
 	return ack, true, nil
 }
 
-func computerControlTransportError(err error) error {
-	switch {
-	case errors.Is(err, errComputerControlSuperseded), errors.Is(err, errComputerUnavailable):
-		return errComputerUnavailable
-	case errors.Is(err, errComputerBusy):
-		return errComputerBusy
-	case errors.Is(err, errComputerInvalid):
-		return errComputerInvalid
-	case errors.Is(err, errAccountRequired):
-		return errComputerForbidden
-	case errors.Is(err, context.DeadlineExceeded):
-		return errComputerTimeout
-	case errors.Is(err, context.Canceled):
-		return errComputerCanceled
-	default:
-		return errComputerUnavailable
-	}
-}
-
 // armTimerLocked installs the bounded expiry cleanup for one selection. It
 // runs once per acknowledged grant; an expired grant closes input and retires
 // the executor without calling the server again. The callback is fenced by the
@@ -1545,11 +1525,4 @@ func (c *computerControl) emergencyStop(desktop *Desktop, selectionID string) {
 	ctx, cancel := context.WithTimeout(context.Background(), computerControlStopAckTimeout+5*time.Second)
 	defer cancel()
 	_, _ = c.stopScope(ctx, desktop, computerControlScope{}, true, selectionID)
-}
-
-func newComputerControlID() string {
-	value := randomLoginBytes()[:16]
-	value[6] = (value[6] & 0x0f) | 0x40
-	value[8] = (value[8] & 0x3f) | 0x80
-	return fmt.Sprintf("%x-%x-%x-%x-%x", value[0:4], value[4:6], value[6:8], value[8:10], value[10:16])
 }

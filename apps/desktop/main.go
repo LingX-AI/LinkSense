@@ -4,6 +4,7 @@ import (
 	"log"
 	"net/http"
 	"runtime"
+	"time"
 
 	"github.com/LingX-AI/linksense/apps/desktop/locales"
 	"github.com/egoist/mygo"
@@ -13,11 +14,13 @@ import (
 
 func main() {
 	mygo.App.SetName("LinkSense")
-	desktop := &Desktop{desktopWorkbench: runtime.GOOS == "darwin"}
+	desktop := &Desktop{desktopWorkbench: runtime.GOOS == "darwin" || runtime.GOOS == "windows"}
+	desktop.performance.beginLaunch(time.Now())
 	mygo.App.OnNotificationClick(desktop.handleNotificationClick)
 	mygo.App.OnBeforeQuit(desktop.beforeQuit)
 	mygo.App.OnQuitCanceled(desktop.updateQuitCanceled)
 	mygo.App.OnQuit(desktop.shutdown)
+	desktop.installLocalCodexPowerLifecycle()
 	defer desktop.shutdown()
 	mygo.Bind(desktop)
 	mygo.Use(fetch.New(fetch.Options{
@@ -40,36 +43,55 @@ func main() {
 			return
 		}
 		mygo.App.OnSecondInstance(func(_ []string, _ string) {
-			desktop.presentMainWindow()
+			desktop.presentDesktopWindow()
 		})
 		root, err := mygo.App.Path(mygo.PathUserData)
 		if err != nil {
 			log.Fatal("DESKTOP_DATA_DIRECTORY_UNAVAILABLE")
 		}
-		if parsed, err := configuredServerURL(mygo.IsDev()); err == nil {
-			desktop.configure(parsed, newFileCredentialStore(root), root)
-			desktop.openMainWindow()
-			if runtime.GOOS == "darwin" {
-				desktop.installShell(root)
-				desktop.startUpdates()
-			}
+		desktop.dataRoot = root
+		selection, selectionErr := resolveStartupServer(
+			root,
+			mygo.IsDev(),
+			emptyManagedServerProfileSource{},
+		)
+		if selectionErr != nil && selection.Fixed {
+			openBuildConfigurationError()
 			return
 		}
-		catalog := locales.In(mygo.App.Locale())
-		mygo.NewWindow(mygo.WindowOptions{
-			Title: "LinkSense", Width: 500, Height: 310, MinWidth: 420, MinHeight: 300,
-			Content: ui.View(func(c *ui.Context) {
-				ui.Column(c).Fill().Padding(28).Gap(16).Children(func() {
-					ui.Text(c, catalog.BuildConfigurationTitle()).Role(ui.RoleHeading).Level(1)
-					ui.Text(c, catalog.BuildConfigurationInvalid())
-					ui.PrimaryButton(c, catalog.Quit()).OnClick(func() { mygo.App.Quit() })
-				})
-			}),
-		})
+		if selectionErr != nil || selection.Profile == nil {
+			initialError := ""
+			if selectionErr != nil {
+				initialError = "DESKTOP_SERVER_PROFILE_INVALID"
+			}
+			desktop.openServerConnectionWindow(root, "", initialError)
+			return
+		}
+		if err := desktop.activateServerProfile(*selection.Profile, selection.Fixed, root); err != nil {
+			if selection.Fixed {
+				openBuildConfigurationError()
+			} else {
+				desktop.openServerConnectionWindow(root, selection.Profile.Origin, err.Error())
+			}
+		}
 	})
 	if err := mygo.App.Run(); err != nil {
 		log.Fatal("DESKTOP_START_FAILED")
 	}
+}
+
+func openBuildConfigurationError() {
+	catalog := locales.In(mygo.App.Locale())
+	mygo.NewWindow(mygo.WindowOptions{
+		Title: "LinkSense", Width: 500, Height: 310, MinWidth: 420, MinHeight: 300,
+		Content: ui.View(func(c *ui.Context) {
+			ui.Column(c).Fill().Padding(28).Gap(16).Children(func() {
+				ui.Text(c, catalog.BuildConfigurationTitle()).Role(ui.RoleHeading).Level(1)
+				ui.Text(c, catalog.BuildConfigurationInvalid())
+				ui.PrimaryButton(c, catalog.Quit()).OnClick(func() { mygo.App.Quit() })
+			})
+		}),
+	})
 }
 
 // The client is created after validating the packaged server origin.

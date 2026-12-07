@@ -103,17 +103,19 @@ func TestDiagnosticsReportUsesValidatedVersionAndUnpairedDefaults(t *testing.T) 
 			if report.AppVersion != test.want {
 				t.Fatalf("appVersion = %q, want %q", report.AppVersion, test.want)
 			}
-			if report.Device.State != DeviceUnpaired || report.Device.ExecutionReady ||
-				report.Device.ComputerReady || report.Device.ErrorCode != "" {
-				t.Fatalf("default device report = %+v, want unpaired without readiness or error", report.Device)
+			if report.Platform == "" || report.Arch == "" ||
+				report.Codex.State != LocalCodexUnavailable ||
+				report.Codex.MinimumVersion != localCodexMinimumVersion ||
+				report.Codex.AppServerHandshake || report.ErrorCode != "" {
+				t.Fatalf("default harness report = %+v", report)
 			}
-			if report.Permissions.Accessibility.Status != ComputerPermissionStatusGranted ||
-				report.Permissions.Accessibility.Reason != ComputerPermissionReasonChecked {
-				t.Fatalf("Accessibility = %+v", report.Permissions.Accessibility)
+			if report.Computer.Permissions.Accessibility.Status != ComputerPermissionStatusGranted ||
+				report.Computer.Permissions.Accessibility.Reason != ComputerPermissionReasonChecked {
+				t.Fatalf("Accessibility = %+v", report.Computer.Permissions.Accessibility)
 			}
-			if report.Permissions.ScreenRecording.Status != ComputerPermissionStatusNotGranted ||
-				report.Permissions.ScreenRecording.Reason != ComputerPermissionReasonChecked {
-				t.Fatalf("Screen Recording = %+v", report.Permissions.ScreenRecording)
+			if report.Computer.Permissions.ScreenRecording.Status != ComputerPermissionStatusNotGranted ||
+				report.Computer.Permissions.ScreenRecording.Reason != ComputerPermissionReasonChecked {
+				t.Fatalf("Screen Recording = %+v", report.Computer.Permissions.ScreenRecording)
 			}
 		})
 	}
@@ -129,8 +131,8 @@ func TestDiagnosticsReportUnpackagedPermissionsDoNotProbeTCC(t *testing.T) {
 	stubComputerPermission(t, fake)
 	report := (&Desktop{}).diagnosticSnapshot()
 	for name, permission := range map[string]diagnosticPermission{
-		"Accessibility":    report.Permissions.Accessibility,
-		"Screen Recording": report.Permissions.ScreenRecording,
+		"Accessibility":    report.Computer.Permissions.Accessibility,
+		"Screen Recording": report.Computer.Permissions.ScreenRecording,
 	} {
 		if permission.Status != ComputerPermissionStatusUnknown || permission.Reason != ComputerPermissionReasonNotPackaged {
 			t.Fatalf("%s = %+v, want unknown/notPackaged", name, permission)
@@ -149,25 +151,17 @@ func TestDiagnosticsConnectedSnapshotOmitsPrivateIdentityAndUnsafeErrors(t *test
 	}
 	connection := newFixtureDeviceConnection(t, origin, credential)
 	t.Cleanup(connection.cancel)
-	d := &Desktop{}
-	d.mu.Lock()
-	d.device = connection
-	d.mu.Unlock()
 	for _, test := range []struct{ name, code, want string }{
 		{"stable allowlisted error", "DESKTOP_CONNECTION_REPLACED", "DESKTOP_CONNECTION_REPLACED"},
 		{"arbitrary raw error", "write /Users/private/secret at https://private.example.invalid/raw", ""},
 		{"unknown stable-looking error", "AUTH_SESSION_EXPIRED", ""},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			connection.mu.Lock()
-			connection.status = DeviceConnectionStatus{
-				State: DeviceOnline, DeviceID: credential.DeviceID, Name: credential.Name,
-				ErrorCode: test.code, ExecutionReady: true, ComputerReady: true,
-			}
-			connection.mu.Unlock()
+			d := &Desktop{}
+			d.recordDiagnosticError(test.code)
 			report := d.diagnosticSnapshot()
-			if report.Device.State != DeviceOnline || report.Device.ErrorCode != test.want {
-				t.Fatalf("device report = %+v, want online with error %q", report.Device, test.want)
+			if report.ErrorCode != test.want {
+				t.Fatalf("errorCode = %q, want %q", report.ErrorCode, test.want)
 			}
 			data, err := json.Marshal(report)
 			if err != nil {
@@ -185,6 +179,7 @@ func TestDiagnosticsConnectedSnapshotOmitsPrivateIdentityAndUnsafeErrors(t *test
 func TestDiagnosticsErrorCodeAllowsExactlyTheBridgeCodes(t *testing.T) {
 	for _, code := range []string{
 		"AUTH_REQUIRED", "RUNNER_UNAVAILABLE", "DESKTOP_PROTOCOL_ERROR", "DESKTOP_CONNECTION_REPLACED",
+		"DESKTOP_CODEX_UNAVAILABLE", "DESKTOP_SERVER_VERIFICATION_FAILED", "DESKTOP_UPDATE_REQUIRED",
 	} {
 		if got := diagnosticErrorCode(code); got != code {
 			t.Fatalf("allowlisted code %q became %q", code, got)
@@ -198,17 +193,10 @@ func TestDiagnosticsErrorCodeAllowsExactlyTheBridgeCodes(t *testing.T) {
 			t.Fatalf("unallowlisted code %q became %q", code, got)
 		}
 	}
-	report := newDiagnosticReport(
-		"1.2.3",
-		DeviceConnectionStatus{
-			State: DeviceOnline, ExecutionReady: true, ComputerReady: true,
-			ErrorCode: "RUNNER_UNAVAILABLE",
-		},
-		ComputerPermissionResult{Status: ComputerPermissionStatusGranted, Reason: ComputerPermissionReasonChecked},
-		ComputerPermissionResult{Status: ComputerPermissionStatusNotGranted, Reason: ComputerPermissionReasonChecked},
-	)
-	if !report.Device.ExecutionReady || !report.Device.ComputerReady || report.Device.ErrorCode != "RUNNER_UNAVAILABLE" {
-		t.Fatalf("connected report lost readiness or its stable error: %+v", report.Device)
+	d := &Desktop{}
+	d.recordDiagnosticError("RUNNER_UNAVAILABLE")
+	if report := d.diagnosticSnapshot(); report.ErrorCode != "RUNNER_UNAVAILABLE" {
+		t.Fatalf("diagnostic report lost its stable error: %+v", report)
 	}
 }
 
@@ -398,15 +386,15 @@ func TestDiagnosticsExportWritesMinimalReportToChosenTempDir(t *testing.T) {
 	if err := json.Unmarshal(data, &report); err != nil {
 		t.Fatalf("exported invalid JSON %q: %v", data, err)
 	}
-	if report.AppVersion != "9.9.9" || report.Device.State != DeviceUnpaired ||
-		report.Device.ExecutionReady || report.Device.ComputerReady || report.Device.ErrorCode != "" {
+	if report.AppVersion != "9.9.9" || report.Codex.State != LocalCodexUnavailable ||
+		report.Codex.AppServerHandshake || report.ErrorCode != "" {
 		t.Fatalf("exported report = %+v", report)
 	}
-	if report.Permissions.Accessibility.Status != ComputerPermissionStatusGranted ||
-		report.Permissions.ScreenRecording.Status != ComputerPermissionStatusNotDetermined ||
-		report.Permissions.Accessibility.Reason != ComputerPermissionReasonChecked ||
-		report.Permissions.ScreenRecording.Reason != ComputerPermissionReasonChecked {
-		t.Fatalf("exported permissions = %+v", report.Permissions)
+	if report.Computer.Permissions.Accessibility.Status != ComputerPermissionStatusGranted ||
+		report.Computer.Permissions.ScreenRecording.Status != ComputerPermissionStatusNotDetermined ||
+		report.Computer.Permissions.Accessibility.Reason != ComputerPermissionReasonChecked ||
+		report.Computer.Permissions.ScreenRecording.Reason != ComputerPermissionReasonChecked {
+		t.Fatalf("exported permissions = %+v", report.Computer.Permissions)
 	}
 	info, err := os.Stat(target)
 	if err != nil {

@@ -18,8 +18,9 @@ const localCodexPreviewLimit = 256 << 10
 var errLocalCodexArtifact = errors.New("DESKTOP_CODEX_ARTIFACT_UNAVAILABLE")
 
 type LocalCodexArtifact struct {
-	Name string `json:"name"`
-	Text string `json:"text"`
+	Name  string `json:"name"`
+	State string `json:"state"`
+	Text  string `json:"text,omitempty"`
 }
 
 func (d *Desktop) localCodexArtifactPath(
@@ -66,8 +67,11 @@ func readLocalCodexArtifact(root, name string) (LocalCodexArtifact, error) {
 	}
 	defer dir.Close()
 	info, err := dir.Lstat(name)
-	if err != nil || !info.Mode().IsRegular() || info.Size() > localCodexPreviewLimit {
+	if err != nil || !info.Mode().IsRegular() {
 		return LocalCodexArtifact{}, errLocalCodexArtifact
+	}
+	if info.Size() > localCodexPreviewLimit {
+		return LocalCodexArtifact{Name: filepath.Base(name), State: "unsupported"}, nil
 	}
 	file, err := dir.OpenFile(name, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
@@ -79,10 +83,13 @@ func readLocalCodexArtifact(root, name string) (LocalCodexArtifact, error) {
 		return LocalCodexArtifact{}, errLocalCodexArtifact
 	}
 	data, err := io.ReadAll(io.LimitReader(file, localCodexPreviewLimit+1))
-	if err != nil || len(data) > localCodexPreviewLimit || !utf8.Valid(data) || strings.ContainsRune(string(data), 0) {
+	if err != nil {
 		return LocalCodexArtifact{}, errLocalCodexArtifact
 	}
-	return LocalCodexArtifact{Name: filepath.Base(name), Text: string(data)}, nil
+	if len(data) > localCodexPreviewLimit || !utf8.Valid(data) || strings.ContainsRune(string(data), 0) {
+		return LocalCodexArtifact{Name: filepath.Base(name), State: "unsupported"}, nil
+	}
+	return LocalCodexArtifact{Name: filepath.Base(name), State: "text", Text: string(data)}, nil
 }
 
 func (d *Desktop) ReadLocalCodexArtifact(ctx context.Context, threadID, path string) (LocalCodexArtifact, error) {

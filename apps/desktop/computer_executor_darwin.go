@@ -375,6 +375,22 @@ func (e *computerExecutorDarwin) observe(ctx context.Context, selection m1bCompu
 	return m1bComputerFailure(computerExecutorTargetChanged)
 }
 
+func (e *computerExecutorDarwin) computerActionRisk(input m1bComputerAct) string {
+	reviewer, ok := e.driver.(interface {
+		actionRisk(computerAction) string
+	})
+	if !ok {
+		return ""
+	}
+	return reviewer.actionRisk(computerAction{
+		ObservationID: input.ObservationID,
+		Kind:          computerActionKind(input.Action),
+		Ref:           input.Ref,
+		Text:          input.Text,
+		TimeoutMS:     input.TimeoutMS,
+	})
+}
+
 // actStart captures the exact binding generation and act slot before the host
 // proof is consumed. A renewal that lands while the act waits for its proof
 // advances the generation and expiry, so an act admitted for the old grant can

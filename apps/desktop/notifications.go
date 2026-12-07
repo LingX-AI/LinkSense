@@ -16,10 +16,12 @@ import (
 )
 
 const (
-	completionNotificationIDPrefix = "linksense:completion:"
-	approvalNotificationIDPrefix   = "linksense:approval:"
-	testNotificationID             = "linksense:notification-test"
-	notificationBodyMaxBytes       = 512
+	completionNotificationIDPrefix      = "linksense:completion:"
+	approvalNotificationIDPrefix        = "linksense:approval:"
+	localCompletionNotificationIDPrefix = "linksense:local-completion:"
+	localApprovalNotificationIDPrefix   = "linksense:local-approval:"
+	testNotificationID                  = "linksense:notification-test"
+	notificationBodyMaxBytes            = 512
 	// Keep the bound on one OS delivery, and never wait past the approval
 	// request's own three-minute server deadline.
 	notificationShowTimeout         = 90 * time.Second
@@ -34,9 +36,15 @@ var (
 	errNotificationsDenied                = errors.New("DESKTOP_NOTIFICATIONS_DENIED")
 	errNotificationsCanceled              = errors.New("DESKTOP_NOTIFICATIONS_CANCELED")
 	errNotificationsFailed                = errors.New("DESKTOP_NOTIFICATIONS_FAILED")
-	desktopNativeNotifications            = func() bool { return runtime.GOOS == "darwin" && mygo.NotificationsSupported() }
-	showSystemNotification                = func(ctx context.Context, options mygo.NotificationOptions) error {
+	desktopNativeNotifications            = func() bool {
+		return (runtime.GOOS == "darwin" || runtime.GOOS == "windows") &&
+			mygo.NotificationsSupported()
+	}
+	showSystemNotification = func(ctx context.Context, options mygo.NotificationOptions) error {
 		return mygo.NewNotification(options).ShowContext(ctx)
+	}
+	closeSystemNotification = func(id string) {
+		mygo.NewNotification(mygo.NotificationOptions{ID: id}).Close()
 	}
 	desktopNotificationClick = mygo.NewEvent[DesktopNotificationClick]("desktop:notification-click")
 )
@@ -241,6 +249,11 @@ func (d *Desktop) handleNotificationClick(id string) {
 		d.handleUpdateNotificationClick()
 		return
 	}
+	if strings.HasPrefix(id, localApprovalNotificationIDPrefix) ||
+		strings.HasPrefix(id, localCompletionNotificationIDPrefix) {
+		d.handleLocalCodexNotificationClick(id)
+		return
+	}
 	if strings.HasPrefix(id, approvalNotificationIDPrefix) {
 		d.handleApprovalNotificationClick(id)
 		return
@@ -314,7 +327,7 @@ func (d *Desktop) handleApprovalNotificationClick(id string) {
 
 func closeNotification(id string) {
 	if desktopNativeNotifications() {
-		mygo.NewNotification(mygo.NotificationOptions{ID: id}).Close()
+		closeSystemNotification(id)
 	}
 }
 

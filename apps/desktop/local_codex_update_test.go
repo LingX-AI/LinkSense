@@ -13,6 +13,8 @@ import (
 
 func TestLocalCodexUpdateAdmissionFencesSubmittingAndNativeTurns(t *testing.T) {
 	d := &Desktop{desktopWorkbench: true}
+	d.localCodex.acquireKeepRunning = func() func() { return func() {} }
+	t.Cleanup(d.releaseLocalCodexKeepRunning)
 	client := &localCodexClient{done: make(chan struct{}), activeTurns: make(map[string]localCodexTurnExecution)}
 	run := &desktopLocalCodexRun{ctx: t.Context(), client: client}
 	d.localCodex.run = run
@@ -28,7 +30,9 @@ func TestLocalCodexUpdateAdmissionFencesSubmittingAndNativeTurns(t *testing.T) {
 
 	const thread = "11111111-1111-7111-8111-111111111111"
 	const turn = "22222222-2222-7222-8222-222222222222"
+	client.mu.Lock()
 	client.activeTurns[thread] = localCodexTurnExecution{requestID: 1}
+	client.mu.Unlock()
 	if lease, err := acquire(t.Context()); lease != nil || !errors.Is(err, errUpdateAdmissionBusy) {
 		t.Fatalf("an unresolved native start admitted install: %v %v", lease, err)
 	}

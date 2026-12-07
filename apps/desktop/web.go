@@ -23,10 +23,12 @@ const (
 type HostInfo struct {
 	BridgeVersion    int    `json:"bridgeVersion"`
 	ServerURL        string `json:"serverUrl"`
+	InstanceName     string `json:"instanceName,omitzero"`
 	Platform         string `json:"platform"`
 	Version          string `json:"version"`
 	MacSignOut       bool   `json:"macSignOut,omitzero"`
 	DesktopWorkbench bool   `json:"desktopWorkbench,omitzero"`
+	CanChangeServer  bool   `json:"canChangeServer,omitzero"`
 }
 
 // MacSignOutOptions preserves the pairing unless the UI confirmed a revoke.
@@ -44,13 +46,17 @@ type Desktop struct {
 	mu                        sync.RWMutex
 	deviceSetup               sync.Mutex
 	server                    *url.URL
+	serverProfile             ServerProfile
+	desktopLoginPath          string
+	fixedServer               bool
 	workspaceRoot             string
 	window                    *mygo.Window
+	connectionFlow            *serverConnectionFlow
+	pendingConnectOrigin      string
+	shellInstalled            bool
 	session                   *sessionTransport
 	account                   workspaceAccount
-	cloudArtifactSaveDialog   func(mygo.SaveDialogOptions) (string, error)
 	localCodexWorkspaceDialog func(mygo.OpenDialogOptions) ([]string, error)
-	cloudArtifactSaveBusy     atomic.Bool
 	device                    *deviceConnection
 	login                     *browserLoginAttempt
 	openBrowser               func(string) error
@@ -74,6 +80,7 @@ type Desktop struct {
 	downloads artifactDownloadTracker
 	// diagnostics guards the single native export and provides local test seams.
 	diagnostics    desktopDiagnostics
+	performance    desktopPerformanceState
 	dataRoot       string
 	fileRoots      *localFileRoots
 	cloudApprovals *cloudApprovalCenter
@@ -118,7 +125,7 @@ func (d *Desktop) configure(server *url.URL, store credentialStore, dataRoot str
 	client := newDesktopHTTPClient(server, store)
 	d.session = client.Transport.(*sessionTransport)
 	d.session.account = &d.account
-	d.session.offlineEnabled = runtime.GOOS == "darwin" && d.desktopWorkbench
+	d.session.offlineEnabled = d.desktopWorkbench
 	d.session.signedOutPath = filepath.Join(dataRoot, "sessions", serverCredentialKey(server, "refresh")+".signed-out")
 	// Any invalidation (sign-out, account switch, expiry, 401/403) releases a
 	// pending workspace relay so its result cannot cross into another account.
@@ -255,10 +262,12 @@ func (d *Desktop) Info(ctx context.Context) (HostInfo, error) {
 	return HostInfo{
 		BridgeVersion:    desktopBridgeVersion,
 		ServerURL:        d.server.String(),
+		InstanceName:     d.serverProfile.DisplayName,
 		Platform:         runtime.GOOS,
 		Version:          version,
 		MacSignOut:       runtime.GOOS == "darwin",
 		DesktopWorkbench: d.desktopWorkbench,
+		CanChangeServer:  !d.fixedServer,
 	}, nil
 }
 

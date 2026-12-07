@@ -16,6 +16,15 @@ type localCodexTurnExecution struct {
 	cancelComputer context.CancelFunc
 }
 
+type localCodexSubmissionExecution struct {
+	clientUserMessageID string
+	threadID            string
+	turnID              string
+	requestID           uint64
+	accepted            bool
+	observed            bool
+}
+
 // Replies are correlated even after the IPC caller timed out. A sent start
 // remains reserved until Codex rejects it, completes it, or exits.
 func (c *localCodexClient) noteTurnReplyLocked(id uint64, message localCodexRPCFrame) {
@@ -33,6 +42,45 @@ func (c *localCodexClient) noteTurnReplyLocked(id uint64, message localCodexRPCF
 		}
 		return
 	}
+}
+
+func (c *localCodexClient) noteSubmissionReplyLocked(id uint64, message localCodexRPCFrame) {
+	for clientID, submission := range c.submissions {
+		if submission.requestID != id {
+			continue
+		}
+		if len(message.Error) > 0 {
+			delete(c.submissions, clientID)
+			return
+		}
+		var response struct {
+			Turn   localCodexTurnWire
+			TurnID string
+		}
+		if json.Unmarshal(message.Result, &response) == nil {
+			if validLocalCodexOpaque(response.Turn.ID, 256) {
+				submission.turnID = response.Turn.ID
+			} else if validLocalCodexOpaque(response.TurnID, 256) {
+				submission.turnID = response.TurnID
+			}
+		}
+		submission.accepted = true
+		c.submissions[clientID] = submission
+		return
+	}
+}
+
+func (c *localCodexClient) finishSubmission(clientUserMessageID string) {
+	c.mu.Lock()
+	delete(c.submissions, clientUserMessageID)
+	c.mu.Unlock()
+}
+
+func (c *localCodexClient) submissionPending(clientUserMessageID string) bool {
+	c.mu.Lock()
+	_, pending := c.submissions[clientUserMessageID]
+	c.mu.Unlock()
+	return pending
 }
 
 func (c *localCodexClient) bindTurnLocked(thread, turn string) {
@@ -58,10 +106,12 @@ func (d *Desktop) beginLocalCodexSubmit(run *desktopLocalCodexRun) (func(), erro
 		return nil, errLocalCodexUnavailable
 	}
 	state.submitting = true
+	d.scheduleLocalCodexActivitySync()
 	return func() {
 		state.mu.Lock()
 		state.submitting = false
 		state.mu.Unlock()
+		d.scheduleLocalCodexActivitySync()
 	}, nil
 }
 

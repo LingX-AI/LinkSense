@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync/atomic"
 
 	"github.com/LingX-AI/linksense/apps/desktop/locales"
@@ -17,15 +18,31 @@ const diagnosticsExportFileName = "linksense-diagnostics.json"
 // content; the JSON shape is part of the export contract.
 type diagnosticReport struct {
 	AppVersion  string                `json:"appVersion"`
-	Device      diagnosticDevice      `json:"device"`
-	Permissions diagnosticPermissions `json:"permissions"`
+	Platform    string                `json:"platform"`
+	Arch        string                `json:"arch"`
+	Codex       diagnosticCodex       `json:"codex"`
+	Computer    diagnosticComputer    `json:"computer"`
+	Update      diagnosticUpdate      `json:"update"`
+	Performance diagnosticPerformance `json:"performance"`
+	ErrorCode   string                `json:"errorCode,omitempty"`
 }
 
-type diagnosticDevice struct {
-	State          DeviceConnectionState `json:"state"`
-	ExecutionReady bool                  `json:"executionReady"`
-	ComputerReady  bool                  `json:"computerReady"`
-	ErrorCode      string                `json:"errorCode,omitempty"`
+type diagnosticCodex struct {
+	State              LocalCodexState `json:"state"`
+	Version            string          `json:"version,omitempty"`
+	MinimumVersion     string          `json:"minimumVersion"`
+	AppServerHandshake bool            `json:"appServerHandshake"`
+}
+
+type diagnosticComputer struct {
+	Capability          string                `json:"capability"`
+	AgentDesktopVersion string                `json:"agentDesktopVersion,omitempty"`
+	Permissions         diagnosticPermissions `json:"permissions"`
+}
+
+type diagnosticUpdate struct {
+	State   DesktopUpdateState   `json:"state"`
+	Channel DesktopUpdateChannel `json:"channel"`
 }
 
 type diagnosticPermissions struct {
@@ -38,42 +55,14 @@ type diagnosticPermission struct {
 	Reason ComputerPermissionReason `json:"reason"`
 }
 
-// diagnosticErrorCode admits only the stable codes bridge.go assigns while
-// classifying a device socket. A raw error, renderer value or future unknown
-// code is omitted rather than copied into the export.
 func diagnosticErrorCode(code string) string {
 	switch code {
-	case "AUTH_REQUIRED", "RUNNER_UNAVAILABLE", "DESKTOP_PROTOCOL_ERROR", "DESKTOP_CONNECTION_REPLACED":
+	case "AUTH_REQUIRED", "RUNNER_UNAVAILABLE", "DESKTOP_PROTOCOL_ERROR",
+		"DESKTOP_CONNECTION_REPLACED", "DESKTOP_CODEX_UNAVAILABLE",
+		"DESKTOP_SERVER_VERIFICATION_FAILED", "DESKTOP_UPDATE_REQUIRED":
 		return code
 	default:
 		return ""
-	}
-}
-
-func newDiagnosticReport(
-	version string, device DeviceConnectionStatus,
-	accessibility, screenRecording ComputerPermissionResult,
-) diagnosticReport {
-	state := device.State
-	if state == "" {
-		state = DeviceUnpaired
-	}
-	return diagnosticReport{
-		AppVersion: version,
-		Device: diagnosticDevice{
-			State:          state,
-			ExecutionReady: device.ExecutionReady,
-			ComputerReady:  device.ComputerReady,
-			ErrorCode:      diagnosticErrorCode(device.ErrorCode),
-		},
-		Permissions: diagnosticPermissions{
-			Accessibility: diagnosticPermission{
-				Status: accessibility.Status, Reason: accessibility.Reason,
-			},
-			ScreenRecording: diagnosticPermission{
-				Status: screenRecording.Status, Reason: screenRecording.Reason,
-			},
-		},
 	}
 }
 
@@ -87,29 +76,85 @@ func desktopDiagnosticVersion() string {
 	return "development"
 }
 
-// diagnosticSnapshot reads the existing native connection without creating
-// one. No id or name from that snapshot enters the report.
 func (d *Desktop) diagnosticSnapshot() diagnosticReport {
-	status := DeviceConnectionStatus{State: DeviceUnpaired}
+	codex := diagnosticCodex{
+		State: LocalCodexUnavailable, MinimumVersion: localCodexMinimumVersion,
+	}
+	update := diagnosticUpdate{State: UpdateUnavailable, Channel: UpdateChannelStable}
+	computer := diagnosticComputer{Capability: "unavailable"}
+	performance := diagnosticPerformance{}
+	errorCode := ""
 	if d != nil {
-		if connection := d.currentDevice(); connection != nil {
-			status = connection.Status()
+		performance = d.performance.snapshot()
+		d.localCodex.mu.Lock()
+		codex.State = d.localCodex.status.State
+		if codex.State == "" {
+			codex.State = LocalCodexUnavailable
+		}
+		codex.Version = d.localCodex.status.Version
+		run := d.localCodex.run
+		codex.AppServerHandshake = codex.State == LocalCodexReady && run != nil &&
+			run.client != nil && localCodexClientAlive(run.client)
+		d.localCodex.mu.Unlock()
+		if d.computer != nil {
+			computer.Capability = "available"
+			computer.AgentDesktopVersion = diagnosticAgentDesktopVersion()
+		}
+		if d.updates != nil {
+			d.updates.mu.Lock()
+			update.State = d.updates.result.State
+			if update.State == "" {
+				update.State = UpdateIdle
+			}
+			update.Channel = d.updates.channel
+			d.updates.mu.Unlock()
+		}
+		if last := d.diagnostics.lastError.Load(); last != nil {
+			errorCode = *last
 		}
 	}
-	return newDiagnosticReport(
-		desktopDiagnosticVersion(), status,
-		checkComputerPermission(ComputerPermissionAccessibility),
-		checkComputerPermission(ComputerPermissionScreenRecording),
-	)
+	accessibility := checkComputerPermission(ComputerPermissionAccessibility)
+	screenRecording := checkComputerPermission(ComputerPermissionScreenRecording)
+	computer.Permissions = diagnosticPermissions{
+		Accessibility: diagnosticPermission{
+			Status: accessibility.Status, Reason: accessibility.Reason,
+		},
+		ScreenRecording: diagnosticPermission{
+			Status: screenRecording.Status, Reason: screenRecording.Reason,
+		},
+	}
+	return diagnosticReport{
+		AppVersion:  desktopDiagnosticVersion(),
+		Platform:    runtime.GOOS,
+		Arch:        runtime.GOARCH,
+		Codex:       codex,
+		Computer:    computer,
+		Update:      update,
+		Performance: performance,
+		ErrorCode:   errorCode,
+	}
 }
 
 // desktopDiagnostics owns at most one export and the three UI/file seams used
 // by tests. Production leaves the function fields nil and uses MyGo/Go below.
 type desktopDiagnostics struct {
-	busy    atomic.Bool
-	save    func(mygo.SaveDialogOptions) (string, error)
-	message func(mygo.MessageOptions) (mygo.MessageResult, error)
-	write   func(string, []byte) error
+	busy      atomic.Bool
+	lastError atomic.Pointer[string]
+	save      func(mygo.SaveDialogOptions) (string, error)
+	message   func(mygo.MessageOptions) (mygo.MessageResult, error)
+	write     func(string, []byte) error
+}
+
+func (d *Desktop) recordDiagnosticError(code string) {
+	if d == nil {
+		return
+	}
+	code = diagnosticErrorCode(code)
+	if code == "" {
+		return
+	}
+	value := code
+	d.diagnostics.lastError.Store(&value)
 }
 
 func defaultDiagnosticsSavePath() string {

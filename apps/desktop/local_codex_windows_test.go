@@ -1,0 +1,68 @@
+//go:build windows
+
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestWindowsLocalCodexResolvesStandaloneAndNpmShim(t *testing.T) {
+	root := t.TempDir()
+	standaloneDir := filepath.Join(root, "Programs", "OpenAI", "Codex", "bin")
+	npmDir := filepath.Join(root, "npm")
+	for _, directory := range []string{
+		standaloneDir,
+		filepath.Join(npmDir, "node_modules", "@openai", "codex", "bin"),
+	} {
+		if err := os.MkdirAll(directory, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	standalone := filepath.Join(standaloneDir, "codex.exe")
+	if err := os.WriteFile(standalone, []byte("fixture"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	npmShim := filepath.Join(npmDir, "codex.cmd")
+	node := filepath.Join(npmDir, "node.exe")
+	script := filepath.Join(npmDir, "node_modules", "@openai", "codex", "bin", "codex.js")
+	for _, file := range []string{npmShim, node, script} {
+		if err := os.WriteFile(file, []byte("fixture"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	executable, err := localCodexCandidate(npmShim, []string{npmDir})
+	if err != nil || executable.path != npmShim || executable.commandPath() != node ||
+		len(executable.prefixArgs) != 1 || executable.prefixArgs[0] != script {
+		t.Fatalf("npm shim = %+v, %v", executable, err)
+	}
+	executable, err = localCodexCandidate(standalone, []string{standaloneDir})
+	if err != nil || executable.commandPath() != standalone || len(executable.prefixArgs) != 0 {
+		t.Fatalf("standalone = %+v, %v", executable, err)
+	}
+}
+
+func TestWindowsLocalCodexEnvironmentKeepsRequiredSystemVariablesAndDropsSecrets(t *testing.T) {
+	t.Setenv("SystemRoot", `C:\Windows`)
+	t.Setenv("ComSpec", `C:\Windows\System32\cmd.exe`)
+	t.Setenv("PATHEXT", ".COM;.EXE;.BAT;.CMD")
+	t.Setenv("OPENAI_API_KEY", "must-not-leak")
+	environment := localCodexEnvironment(`C:\Codex`, `C:\Private\CodexHome`)
+	values := map[string]string{}
+	for _, entry := range environment {
+		key, value, ok := strings.Cut(entry, "=")
+		if ok {
+			values[strings.ToLower(key)] = value
+		}
+	}
+	for _, key := range []string{"systemroot", "comspec", "pathext", "path", "home", "userprofile", "codex_home"} {
+		if values[key] == "" {
+			t.Fatalf("missing required Windows environment %q: %v", key, environment)
+		}
+	}
+	if values["openai_api_key"] != "" {
+		t.Fatal("inherited provider secret reached Codex")
+	}
+}

@@ -1140,6 +1140,10 @@ func (d *computerDriver) Act(ctx context.Context, action computerAction) (comput
 	if _, ok := observation.refs[action.Ref]; !ok {
 		return result, driverError(computerErrorStaleRef)
 	}
+	if element, ok := elementByRef(observation, action.Ref); !ok ||
+		(action.Kind == computerActionType && secureComputerRole(element.Role)) {
+		return result, driverError(computerErrorAccessDenied)
+	}
 
 	window, err := d.resolveWindow(ctx, observation.Target)
 	if err != nil {
@@ -1884,6 +1888,10 @@ func flattenSnapshot(root *cliNode, snapshotID string) (parsedSnapshot, error) {
 
 	var walk func(node *cliNode, depth int, actionable bool, incomplete *bool) error
 	walk = func(node *cliNode, depth int, actionable bool, incomplete *bool) error {
+		if secureComputerRole(node.Role) {
+			*incomplete = true
+			return nil
+		}
 		if depth > computerMaxObservationDepth || node.SubtreeTruncated || node.ChildrenCount > len(node.Children) {
 			// An omitted subtree may still contain refs, regardless of its root.
 			*incomplete = true
@@ -1963,6 +1971,45 @@ func flattenSnapshot(root *cliNode, snapshotID string) (parsedSnapshot, error) {
 	}
 	projection.truncated = projection.truncated || projection.actionableIncomplete
 	return projection, nil
+}
+
+func secureComputerRole(role string) bool {
+	normalized := strings.NewReplacer(" ", "", "_", "", "-", "").Replace(strings.ToLower(role))
+	return strings.Contains(normalized, "securetextfield") ||
+		strings.Contains(normalized, "passwordfield") ||
+		strings.Contains(normalized, "passwordinput")
+}
+
+func (d *computerDriver) actionRisk(action computerAction) string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	observation := d.latest
+	if observation == nil || action.ObservationID != observation.ID {
+		return ""
+	}
+	element, ok := elementByRef(observation, action.Ref)
+	if !ok {
+		return ""
+	}
+	return computerElementActionRisk(element)
+}
+
+func computerElementActionRisk(element computerElement) string {
+	value := strings.ToLower(strings.Join([]string{element.Role, element.Name}, " "))
+	for _, keyword := range []string{
+		"send", "publish", "delete", "remove", "purchase", "buy", "pay", "install",
+		"authorize", "allow", "grant", "approve", "submit order", "place order",
+		"发送", "发布", "删除", "移除", "购买", "支付", "安装", "授权", "允许", "批准", "提交订单", "下单",
+		"送信", "公開", "削除", "購入", "支払い", "インストール", "許可", "承認", "注文",
+		"enviar", "publicar", "eliminar", "borrar", "comprar", "pagar", "instalar", "autorizar", "permitir", "aprobar",
+		"excluir", "remover", "aprovar",
+		"envoyer", "publier", "supprimer", "acheter", "payer", "installer", "autoriser", "permettre", "approuver",
+	} {
+		if strings.Contains(value, keyword) {
+			return "high"
+		}
+	}
+	return ""
 }
 
 func decodeEnvelope(result computerCommandResult, expectedCommand string) (*cliEnvelope, error) {

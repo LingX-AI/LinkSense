@@ -7,13 +7,23 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
+
+var offlineCredentialStores sync.Map
+
+type deleteFailCredentialStore struct {
+	credentialStore
+}
+
+func (deleteFailCredentialStore) Delete(string) error {
+	return errors.New("fixture delete failure")
+}
 
 func offlineAccountFixture(t *testing.T) (transport *sessionTransport, root string) {
 	t.Helper()
@@ -28,8 +38,9 @@ func offlineAccountFixture(t *testing.T) (transport *sessionTransport, root stri
 }
 
 func newOfflineAccountFixtureTransport(server *url.URL, root string, account *workspaceAccount) *sessionTransport {
+	stored, _ := offlineCredentialStores.LoadOrStore(root, &memoryCredentialStore{})
 	return &sessionTransport{
-		server: server, store: newFileCredentialStore(root), account: account, offlineEnabled: true,
+		server: server, store: stored.(*memoryCredentialStore), account: account, offlineEnabled: true,
 		signedOutPath: filepath.Join(root, "sessions", serverCredentialKey(server, "refresh")+".signed-out"),
 	}
 }
@@ -225,10 +236,7 @@ func TestLocalCodexOfflineRevokedOrMalformedRefreshCannotRestoreOnTheNextOutage(
 func TestLocalCodexOfflineSignOutWinsAgainstPendingProbeAndFailedDeletion(t *testing.T) {
 	transport, root := offlineAccountFixture(t)
 	verifyOfflineAccountFixture(t, transport, accountFixture, time.Hour)
-	// Force deletion to fail without tampering with the actual credential file.
-	if err := os.Mkdir(filepath.Join(root, credentialsFileName+".tmp"), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	transport.store = deleteFailCredentialStore{credentialStore: transport.store}
 	started, release := make(chan struct{}), make(chan struct{})
 	transport.base = roundTripperFunc(func(r *http.Request) (*http.Response, error) {
 		close(started)

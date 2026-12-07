@@ -86,7 +86,7 @@ var (
 const (
 	updateChannelPreference   = "desktop.updateChannel"
 	updateNotificationID      = "linksense:update-available"
-	desktopUpdateSettingsPath = "/settings/general#desktop-update-heading"
+	desktopUpdateSettingsPath = "/settings/desktop#desktop-update-heading"
 
 	maxUpdateManifestSize       = 1 << 20
 	maxUpdateSignedEnvelopeSize = maxUpdateManifestSize + 128
@@ -974,6 +974,12 @@ func (u *desktopUpdates) beforeQuit(sessionEnding bool) bool {
 	return true
 }
 
+func (u *desktopUpdates) restartingForQuit() bool {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return u.restarting
+}
+
 // quitCanceled runs after another listener cancels a quit. A staged restart
 // can then be requested again.
 func (u *desktopUpdates) quitCanceled() {
@@ -1402,7 +1408,26 @@ func (d *Desktop) startUpdates() {
 }
 
 func (d *Desktop) beforeQuit(event *mygo.QuitEvent) {
+	restarting := d.updates != nil && d.updates.restartingForQuit()
 	if d.updates != nil && !d.updates.beforeQuit(event.SessionEnding) {
+		event.PreventDefault()
+		return
+	}
+	if event.SessionEnding || restarting || !d.localCodexHasActiveWork() {
+		return
+	}
+	tx := locales.In(desktopCurrentLocale())
+	result, err := showActiveWorkQuitConfirmation(mygo.MessageOptions{
+		Parent:             d.mainWindow(),
+		Type:               mygo.MessageWarning,
+		Message:            tx.QuitActiveWorkTitle(),
+		Detail:             tx.QuitActiveWorkDetail(),
+		Buttons:            []string{tx.QuitActiveWorkCancel(), tx.QuitActiveWorkConfirm()},
+		DefaultButton:      0,
+		CancelButton:       0,
+		DestructiveButtons: []int{1},
+	})
+	if err != nil || result.Button != 1 {
 		event.PreventDefault()
 	}
 }

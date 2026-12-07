@@ -12,7 +12,9 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -21,13 +23,106 @@ import (
 	"time"
 )
 
+func collectCodexSchemaMethods(value any, methods map[string]struct{}) {
+	switch value := value.(type) {
+	case []any:
+		for _, item := range value {
+			collectCodexSchemaMethods(item, methods)
+		}
+	case map[string]any:
+		if method, ok := value["method"].(map[string]any); ok {
+			if values, ok := method["enum"].([]any); ok && len(values) == 1 {
+				if name, ok := values[0].(string); ok {
+					methods[name] = struct{}{}
+				}
+			}
+		}
+		for _, item := range value {
+			collectCodexSchemaMethods(item, methods)
+		}
+	}
+}
+
+func TestLocalCodexInstalledCLISchemaCompatibility(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	cli, status := discoverLocalCodex(ctx, os.Getenv("LINKSENSE_TEST_CODEX_PATH"))
+	if status.State != LocalCodexReady {
+		t.Fatalf("installed CLI not ready: %+v", status)
+	}
+	output := t.TempDir()
+	command := exec.CommandContext(
+		ctx,
+		cli.commandPath(),
+		cli.arguments("app-server", "generate-json-schema", "--out", output)...,
+	)
+	command.Env = localCodexEnvironment(cli.searchPath, t.TempDir())
+	if err := command.Run(); err != nil {
+		t.Fatalf("generate installed Codex schema: %v", err)
+	}
+	methods := make(map[string]struct{})
+	for _, name := range []string{
+		"codex_app_server_protocol.schemas.json",
+		"codex_app_server_protocol.v2.schemas.json",
+	} {
+		data, err := os.ReadFile(filepath.Join(output, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var schema any
+		if json.Unmarshal(data, &schema) != nil {
+			t.Fatalf("invalid generated schema %s", name)
+		}
+		collectCodexSchemaMethods(schema, methods)
+	}
+	required := []string{
+		"initialize",
+		"initialized",
+		"thread/list",
+		"thread/read",
+		"thread/turns/list",
+		"thread/start",
+		"thread/resume",
+		"thread/name/set",
+		"thread/delete",
+		"turn/start",
+		"turn/steer",
+		"turn/interrupt",
+		"review/start",
+		"turn/started",
+		"turn/completed",
+		"item/started",
+		"item/completed",
+		"item/agentMessage/delta",
+		"item/commandExecution/outputDelta",
+		"item/fileChange/patchUpdated",
+		"turn/diff/updated",
+		"thread/tokenUsage/updated",
+		"turn/plan/updated",
+		"item/commandExecution/requestApproval",
+		"item/fileChange/requestApproval",
+		"item/tool/requestUserInput",
+		"serverRequest/resolved",
+	}
+	for _, method := range required {
+		if _, ok := methods[method]; !ok {
+			t.Errorf("installed Codex %s schema lacks required method %q", status.Version, method)
+		}
+	}
+}
+
 // The opt-in test exercises an installed CLI without using a LinkSense or
 // OpenAI account. The only model responses are loopback test fixtures.
 func TestLocalCodexInstalledCLI(t *testing.T) {
 	const owner = accountFixture
 	const access = "ignored" // The synthetic token from refreshSessionBody.
 	const model = "gpt-5.5"
-	const approvedCommand = "printf 'local-approval-confirmed'"
+	approvedCommand := "printf 'local-approval-confirmed'"
+	tokenIsolationCommand := `test -z "${LINKSENSE_LOCAL_CODEX_RELAY_TOKEN+x}" && printf 'relay-token-absent'`
+	if runtime.GOOS == "windows" {
+		approvedCommand = `powershell -NoProfile -Command "Write-Output 'local-approval-confirmed'"`
+		tokenIsolationCommand = `powershell -NoProfile -Command "if (-not (Test-Path Env:LINKSENSE_LOCAL_CODEX_RELAY_TOKEN)) { Write-Output 'relay-token-absent' }"`
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	cli, status := discoverLocalCodex(ctx, os.Getenv("LINKSENSE_TEST_CODEX_PATH"))
@@ -101,6 +196,7 @@ func TestLocalCodexInstalledCLI(t *testing.T) {
 		w.Header().Set("Content-Type", "text/event-stream")
 		switch sequence {
 		case 1:
+			tokenArguments, _ := json.Marshal(map[string]string{"cmd": tokenIsolationCommand})
 			var keys []string
 			for key := range body {
 				keys = append(keys, key)
@@ -122,7 +218,7 @@ func TestLocalCodexInstalledCLI(t *testing.T) {
 			}
 			localCodexSSEFixture(t, w, sequence, map[string]any{
 				"type": "function_call", "id": "exec-item", "call_id": "exec-call", "name": "exec_command",
-				"arguments": `{"cmd":"test -z \"${LINKSENSE_LOCAL_CODEX_RELAY_TOKEN+x}\" && printf 'relay-token-absent'"}`,
+				"arguments": string(tokenArguments),
 			}, "")
 		case 2:
 			var input []struct {
@@ -260,7 +356,7 @@ func TestLocalCodexInstalledCLI(t *testing.T) {
 				if event.Kind == "approvalRequested" {
 					approval := event.Approval
 					if !allowFixtureApproval || approval == nil || approval.ItemID != "approved-call" ||
-						approval.Kind != "command" || !strings.HasSuffix(approval.Command, " -c "+`"`+approvedCommand+`"`) ||
+						approval.Kind != "command" || !strings.Contains(approval.Command, approvedCommand) ||
 						!sameLocalCodexDirectory(approval.Cwd, workspace) {
 						t.Fatalf("unexpected approval: %+v", approval)
 					}
@@ -328,7 +424,7 @@ func TestLocalCodexInstalledCLI(t *testing.T) {
 	if !client.readOnly {
 		t.Fatal("offline restoration did not start a read-only Codex client")
 	}
-	page, err := client.List(ctx, "")
+	page, err := client.List(ctx, "", "")
 	if err != nil || len(page.Threads) != 1 || page.Threads[0].ID != thread.ID {
 		t.Fatalf("native list after restart: %+v, %v", page, err)
 	}
@@ -349,7 +445,8 @@ func TestLocalCodexInstalledCLI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if artifact, err := readLocalCodexArtifact(root, name); err != nil || artifact.Text != "# Test result\n" {
+	if artifact, err := readLocalCodexArtifact(root, name); err != nil ||
+		artifact.State != "text" || artifact.Text != "# Test result\n" {
 		t.Fatalf("offline artifact preview: %+v, %v", artifact, err)
 	}
 	if _, err := client.Create(ctx, workspace, model); !errors.Is(err, errAccountRequired) {

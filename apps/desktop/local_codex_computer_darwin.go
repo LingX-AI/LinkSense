@@ -69,6 +69,22 @@ func (s *localCodexComputerDarwin) review(scope localCodexComputerScope) (LocalC
 	return status, selectionID
 }
 
+func (s *localCodexComputerDarwin) risk(scope localCodexComputerScope, item localCodexComputerItem) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	grant := s.grant
+	if grant == nil || grant.scope != scope || grant.retiring || grant.ctx.Err() != nil {
+		return ""
+	}
+	reviewer, ok := grant.executor.(interface {
+		computerActionRisk(m1bComputerAct) string
+	})
+	if !ok {
+		return ""
+	}
+	return reviewer.computerActionRisk(item.act)
+}
+
 func (s *localCodexComputerDarwin) statusLocked(thread string) (LocalCodexComputerStatus, string) {
 	grant := s.grant
 	if grant != nil && grant.scope.thread == thread && !grant.retiring && grant.ctx.Err() == nil {

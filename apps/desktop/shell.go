@@ -23,8 +23,9 @@ var trayIcon []byte
 var desktopNavigate = mygo.NewEvent[string]("desktop:navigate")
 
 var (
-	openCrashReportsPath    = mygo.Shell.OpenPath
-	showCrashReportsMessage = mygo.Dialog.Message
+	openCrashReportsPath           = mygo.Shell.OpenPath
+	showCrashReportsMessage        = mygo.Dialog.Message
+	showActiveWorkQuitConfirmation = mygo.Dialog.Message
 )
 
 // presentMainWindow runs on the main thread and keeps the existing WebView
@@ -138,7 +139,11 @@ func (d *Desktop) installShell(dataRoot string) {
 
 func (d *Desktop) shellMenus(tx locales.Messages) (*mygo.Menu, *mygo.Menu) {
 	show := func(*mygo.MenuItem, *mygo.Window) { d.presentMainWindow() }
-	openSettings := func(*mygo.MenuItem, *mygo.Window) { d.navigateMainWindow("/settings/general") }
+	settingsPath := "/settings/general"
+	if d.desktopWorkbench {
+		settingsPath = "/settings/desktop"
+	}
+	openSettings := func(*mygo.MenuItem, *mygo.Window) { d.navigateMainWindow(settingsPath) }
 	newTask := func(*mygo.MenuItem, *mygo.Window) { d.navigateMainWindow("/conversations/new") }
 	// Emergency pause and stop must not block the main thread on the
 	// acknowledgement. The native menu and tray act on the host's current

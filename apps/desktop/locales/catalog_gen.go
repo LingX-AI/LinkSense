@@ -56,6 +56,198 @@ func (msgs Messages) BuildConfigurationInvalid() string {
 	return Catalog.Format(msgs.locale, "buildConfigurationInvalid", nil)
 }
 
+// ServerConnectionTitle says "连接到 LinkSense"
+// in the language the app shows.
+func ServerConnectionTitle() string { return In(i18n.Locale()).ServerConnectionTitle() }
+
+// ServerConnectionTitle says "连接到 LinkSense"
+// in the language of msgs.
+func (msgs Messages) ServerConnectionTitle() string {
+	return Catalog.Format(msgs.locale, "serverConnectionTitle", nil)
+}
+
+// ServerConnectionDescription says "输入组织或自托管 LinkSense 实例的完整地址。"
+// in the language the app shows.
+func ServerConnectionDescription() string { return In(i18n.Locale()).ServerConnectionDescription() }
+
+// ServerConnectionDescription says "输入组织或自托管 LinkSense 实例的完整地址。"
+// in the language of msgs.
+func (msgs Messages) ServerConnectionDescription() string {
+	return Catalog.Format(msgs.locale, "serverConnectionDescription", nil)
+}
+
+// ServerOriginLabel says "服务器地址"
+// in the language the app shows.
+func ServerOriginLabel() string { return In(i18n.Locale()).ServerOriginLabel() }
+
+// ServerOriginLabel says "服务器地址"
+// in the language of msgs.
+func (msgs Messages) ServerOriginLabel() string {
+	return Catalog.Format(msgs.locale, "serverOriginLabel", nil)
+}
+
+// ServerOriginPlaceholder says "https://linksense.example.com"
+// in the language the app shows.
+func ServerOriginPlaceholder() string { return In(i18n.Locale()).ServerOriginPlaceholder() }
+
+// ServerOriginPlaceholder says "https://linksense.example.com"
+// in the language of msgs.
+func (msgs Messages) ServerOriginPlaceholder() string {
+	return Catalog.Format(msgs.locale, "serverOriginPlaceholder", nil)
+}
+
+// ServerConnect says "验证服务器"
+// in the language the app shows.
+func ServerConnect() string { return In(i18n.Locale()).ServerConnect() }
+
+// ServerConnect says "验证服务器"
+// in the language of msgs.
+func (msgs Messages) ServerConnect() string {
+	return Catalog.Format(msgs.locale, "serverConnect", nil)
+}
+
+// ServerConnecting says "正在验证服务器…"
+// in the language the app shows.
+func ServerConnecting() string { return In(i18n.Locale()).ServerConnecting() }
+
+// ServerConnecting says "正在验证服务器…"
+// in the language of msgs.
+func (msgs Messages) ServerConnecting() string {
+	return Catalog.Format(msgs.locale, "serverConnecting", nil)
+}
+
+// ServerOriginInvalid says "请输入不含账号、路径、查询参数或片段的 HTTP 或 HTTPS 地址。"
+// in the language the app shows.
+func ServerOriginInvalid() string { return In(i18n.Locale()).ServerOriginInvalid() }
+
+// ServerOriginInvalid says "请输入不含账号、路径、查询参数或片段的 HTTP 或 HTTPS 地址。"
+// in the language of msgs.
+func (msgs Messages) ServerOriginInvalid() string {
+	return Catalog.Format(msgs.locale, "serverOriginInvalid", nil)
+}
+
+// ServerVerificationFailed says "无法验证此 LinkSense 实例。请检查地址、网络和服务器版本后重试。"
+// in the language the app shows.
+func ServerVerificationFailed() string { return In(i18n.Locale()).ServerVerificationFailed() }
+
+// ServerVerificationFailed says "无法验证此 LinkSense 实例。请检查地址、网络和服务器版本后重试。"
+// in the language of msgs.
+func (msgs Messages) ServerVerificationFailed() string {
+	return Catalog.Format(msgs.locale, "serverVerificationFailed", nil)
+}
+
+// ServerHTTPWarning says "此地址使用未加密的 HTTP。仅在可信内网中继续。"
+// in the language the app shows.
+func ServerHTTPWarning() string { return In(i18n.Locale()).ServerHTTPWarning() }
+
+// ServerHTTPWarning says "此地址使用未加密的 HTTP。仅在可信内网中继续。"
+// in the language of msgs.
+func (msgs Messages) ServerHTTPWarning() string {
+	return Catalog.Format(msgs.locale, "serverHTTPWarning", nil)
+}
+
+// ServerConfirmTitle says "确认 LinkSense 实例"
+// in the language the app shows.
+func ServerConfirmTitle() string { return In(i18n.Locale()).ServerConfirmTitle() }
+
+// ServerConfirmTitle says "确认 LinkSense 实例"
+// in the language of msgs.
+func (msgs Messages) ServerConfirmTitle() string {
+	return Catalog.Format(msgs.locale, "serverConfirmTitle", nil)
+}
+
+// ServerConfirmDescription says "确认实例名称和完整地址后再保存。"
+// in the language the app shows.
+func ServerConfirmDescription() string { return In(i18n.Locale()).ServerConfirmDescription() }
+
+// ServerConfirmDescription says "确认实例名称和完整地址后再保存。"
+// in the language of msgs.
+func (msgs Messages) ServerConfirmDescription() string {
+	return Catalog.Format(msgs.locale, "serverConfirmDescription", nil)
+}
+
+// ServerInstanceName says "实例名称"
+// in the language the app shows.
+func ServerInstanceName() string { return In(i18n.Locale()).ServerInstanceName() }
+
+// ServerInstanceName says "实例名称"
+// in the language of msgs.
+func (msgs Messages) ServerInstanceName() string {
+	return Catalog.Format(msgs.locale, "serverInstanceName", nil)
+}
+
+// ServerAddress says "完整地址"
+// in the language the app shows.
+func ServerAddress() string { return In(i18n.Locale()).ServerAddress() }
+
+// ServerAddress says "完整地址"
+// in the language of msgs.
+func (msgs Messages) ServerAddress() string {
+	return Catalog.Format(msgs.locale, "serverAddress", nil)
+}
+
+// ServerConfirm says "保存并继续"
+// in the language the app shows.
+func ServerConfirm() string { return In(i18n.Locale()).ServerConfirm() }
+
+// ServerConfirm says "保存并继续"
+// in the language of msgs.
+func (msgs Messages) ServerConfirm() string {
+	return Catalog.Format(msgs.locale, "serverConfirm", nil)
+}
+
+// ServerConfirmHTTP says "确认使用 HTTP"
+// in the language the app shows.
+func ServerConfirmHTTP() string { return In(i18n.Locale()).ServerConfirmHTTP() }
+
+// ServerConfirmHTTP says "确认使用 HTTP"
+// in the language of msgs.
+func (msgs Messages) ServerConfirmHTTP() string {
+	return Catalog.Format(msgs.locale, "serverConfirmHTTP", nil)
+}
+
+// ServerBack says "返回修改"
+// in the language the app shows.
+func ServerBack() string { return In(i18n.Locale()).ServerBack() }
+
+// ServerBack says "返回修改"
+// in the language of msgs.
+func (msgs Messages) ServerBack() string {
+	return Catalog.Format(msgs.locale, "serverBack", nil)
+}
+
+// ServerProfileInvalid says "已保存的服务器配置无效，请重新连接。"
+// in the language the app shows.
+func ServerProfileInvalid() string { return In(i18n.Locale()).ServerProfileInvalid() }
+
+// ServerProfileInvalid says "已保存的服务器配置无效，请重新连接。"
+// in the language of msgs.
+func (msgs Messages) ServerProfileInvalid() string {
+	return Catalog.Format(msgs.locale, "serverProfileInvalid", nil)
+}
+
+// ServerSaveFailed says "无法保存服务器配置，请重试。"
+// in the language the app shows.
+func ServerSaveFailed() string { return In(i18n.Locale()).ServerSaveFailed() }
+
+// ServerSaveFailed says "无法保存服务器配置，请重试。"
+// in the language of msgs.
+func (msgs Messages) ServerSaveFailed() string {
+	return Catalog.Format(msgs.locale, "serverSaveFailed", nil)
+}
+
+// ServerUpdateRequired says "此 LinkSense 实例要求桌面客户端 {version} 或更高版本。请先升级客户端。"
+// in the language the app shows.
+func ServerUpdateRequired(version string) string {
+	return In(i18n.Locale()).ServerUpdateRequired(version)
+}
+
+// ServerUpdateRequired says "此 LinkSense 实例要求桌面客户端 {version} 或更高版本。请先升级客户端。"
+// in the language of msgs.
+func (msgs Messages) ServerUpdateRequired(version string) string {
+	return Catalog.Format(msgs.locale, "serverUpdateRequired", map[string]any{"version": version})
+}
+
 // CloseToTray says "关闭后保留在菜单栏"
 // in the language the app shows.
 func CloseToTray() string { return In(i18n.Locale()).CloseToTray() }
@@ -238,11 +430,11 @@ func (msgs Messages) DiagnosticsExportTitle() string {
 	return Catalog.Format(msgs.locale, "diagnosticsExportTitle", nil)
 }
 
-// DiagnosticsPrivacy says "报告仅包含应用版本、设备连接状态、macOS …"
+// DiagnosticsPrivacy says "报告仅包含应用与平台版本、Codex 和 App Server 状态、Computer Use …"
 // in the language the app shows.
 func DiagnosticsPrivacy() string { return In(i18n.Locale()).DiagnosticsPrivacy() }
 
-// DiagnosticsPrivacy says "报告仅包含应用版本、设备连接状态、macOS …"
+// DiagnosticsPrivacy says "报告仅包含应用与平台版本、Codex 和 App Server 状态、Computer Use …"
 // in the language of msgs.
 func (msgs Messages) DiagnosticsPrivacy() string {
 	return Catalog.Format(msgs.locale, "diagnosticsPrivacy", nil)
@@ -310,6 +502,16 @@ func (msgs Messages) ApprovalRequestNotice() string {
 	return Catalog.Format(msgs.locale, "approvalRequestNotice", nil)
 }
 
+// LocalTaskCompletedNotice says "本机任务已完成。"
+// in the language the app shows.
+func LocalTaskCompletedNotice() string { return In(i18n.Locale()).LocalTaskCompletedNotice() }
+
+// LocalTaskCompletedNotice says "本机任务已完成。"
+// in the language of msgs.
+func (msgs Messages) LocalTaskCompletedNotice() string {
+	return Catalog.Format(msgs.locale, "localTaskCompletedNotice", nil)
+}
+
 // FileRootPickerTitle says "选择要共享的文件夹"
 // in the language the app shows.
 func FileRootPickerTitle() string { return In(i18n.Locale()).FileRootPickerTitle() }
@@ -328,4 +530,44 @@ func FileRootPickerMessage() string { return In(i18n.Locale()).FileRootPickerMes
 // in the language of msgs.
 func (msgs Messages) FileRootPickerMessage() string {
 	return Catalog.Format(msgs.locale, "fileRootPickerMessage", nil)
+}
+
+// QuitActiveWorkTitle says "仍有本机任务在运行"
+// in the language the app shows.
+func QuitActiveWorkTitle() string { return In(i18n.Locale()).QuitActiveWorkTitle() }
+
+// QuitActiveWorkTitle says "仍有本机任务在运行"
+// in the language of msgs.
+func (msgs Messages) QuitActiveWorkTitle() string {
+	return Catalog.Format(msgs.locale, "quitActiveWorkTitle", nil)
+}
+
+// QuitActiveWorkDetail says "退出 LinkSense …"
+// in the language the app shows.
+func QuitActiveWorkDetail() string { return In(i18n.Locale()).QuitActiveWorkDetail() }
+
+// QuitActiveWorkDetail says "退出 LinkSense …"
+// in the language of msgs.
+func (msgs Messages) QuitActiveWorkDetail() string {
+	return Catalog.Format(msgs.locale, "quitActiveWorkDetail", nil)
+}
+
+// QuitActiveWorkConfirm says "仍然退出"
+// in the language the app shows.
+func QuitActiveWorkConfirm() string { return In(i18n.Locale()).QuitActiveWorkConfirm() }
+
+// QuitActiveWorkConfirm says "仍然退出"
+// in the language of msgs.
+func (msgs Messages) QuitActiveWorkConfirm() string {
+	return Catalog.Format(msgs.locale, "quitActiveWorkConfirm", nil)
+}
+
+// QuitActiveWorkCancel says "取消"
+// in the language the app shows.
+func QuitActiveWorkCancel() string { return In(i18n.Locale()).QuitActiveWorkCancel() }
+
+// QuitActiveWorkCancel says "取消"
+// in the language of msgs.
+func (msgs Messages) QuitActiveWorkCancel() string {
+	return Catalog.Format(msgs.locale, "quitActiveWorkCancel", nil)
 }
