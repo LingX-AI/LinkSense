@@ -115,6 +115,19 @@ export default defineConfig({
   plugins: [
     desktopDocumentPolicy(),
     {
+      name: "linksense-desktop-react-profiling",
+      apply: "build",
+      config() {
+        if (process.env.LINKSENSE_DESKTOP_BUILD !== "1") return
+        // A standard production React renderer does not call Profiler onRender.
+        return {
+          resolve: {
+            alias: { "react-dom/client": "react-dom/profiling" },
+          },
+        }
+      },
+    },
+    {
       name: "linksense-protected-release-proxy-logging",
       apply: "serve",
       configResolved({ logger }) {

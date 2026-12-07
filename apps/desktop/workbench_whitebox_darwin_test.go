@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/LingX-AI/linksense/apps/desktop/locales"
 	"github.com/egoist/mygo"
@@ -36,6 +37,51 @@ func TestNativeDesktopWorkbenchShellUsesOnlyLocalRoutes(t *testing.T) {
 	clickNativeMenuItem(t, tray, "new-task")
 	whiteboxWait(t, page, `location.pathname === "/desktop/workbench/local" &&
 		document.querySelector('[data-slot="desktop-workbench-cloud-link"]') === null`)
+}
+
+func TestNativeDesktopWorkbenchReportsRendererCommits(t *testing.T) {
+	nativeWhiteboxSession(t, true)
+	d := nativeWhitebox.desktop
+	if !d.desktopWorkbench {
+		d.desktopWorkbench = true
+		t.Cleanup(func() { d.desktopWorkbench = false })
+	}
+	bin := t.TempDir()
+	d.localCodex.mu.Lock()
+	priorSearchDirs := d.localCodex.searchDirs
+	d.localCodex.searchDirs = []string{bin}
+	d.localCodex.mu.Unlock()
+	t.Cleanup(func() {
+		d.localCodex.mu.Lock()
+		d.localCodex.searchDirs = priorSearchDirs
+		d.localCodex.mu.Unlock()
+	})
+
+	waitForCommit := func(previous uint64) uint64 {
+		t.Helper()
+		deadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline) {
+			if count := d.performance.snapshot().RendererCommitCount; count > previous {
+				return count
+			}
+			time.Sleep(25 * time.Millisecond)
+		}
+		t.Fatalf("built Workbench did not report a renderer commit after count %d", previous)
+		return 0
+	}
+	beforeMount := d.performance.snapshot().RendererCommitCount
+	d.openMainWindow()
+	win := d.mainWindow()
+	t.Cleanup(win.Destroy)
+	page := win.Page()
+	const toggle = `document.querySelector('[data-slot="desktop-workbench-toggle-sidebar"]')`
+	whiteboxWait(t, page, toggle+`?.getAttribute("aria-expanded") === "true"`)
+	afterMount := waitForCommit(beforeMount)
+	if _, err := page.Eval(toggle + `.click()`); err != nil {
+		t.Fatal(err)
+	}
+	whiteboxWait(t, page, toggle+`?.getAttribute("aria-expanded") === "false"`)
+	waitForCommit(afterMount)
 }
 
 func clickNativeMenuItem(t *testing.T, menu *mygo.Menu, id string) {
