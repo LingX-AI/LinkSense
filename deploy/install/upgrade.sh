@@ -1,20 +1,13 @@
 #!/bin/sh
 set -eu
-install_dir=${LINKSENSE_INSTALL_DIR:-/opt/linksense}
-state_file=$install_dir/install-state.env
 if [ -n "${LINKSENSE_RELEASE_BASE_URL:-}" ]; then
   base=${LINKSENSE_RELEASE_BASE_URL%/}
-elif [ -r "$state_file" ]; then
-  [ -f "$state_file" ] && [ ! -L "$state_file" ] && [ "$(stat -c '%u:%a' "$state_file" 2>/dev/null || true)" = "0:600" ] || {
-    printf '%s\n' "LinkSense installation state must be a root-owned regular file with mode 0600." >&2
-    exit 1
+elif [ -n "${LINKSENSE_VERSION:-}" ]; then
+  printf '%s' "$LINKSENSE_VERSION" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$' || {
+    printf '%s\n' "LINKSENSE_VERSION must be a v-prefixed SemVer release." >&2
+    exit 64
   }
-  version=$(sed -n 's/^STATE_RELEASE_VERSION=//p' "$state_file" | head -n 1)
-  printf '%s' "$version" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$' || {
-    printf '%s\n' "Invalid LinkSense installation state." >&2
-    exit 1
-  }
-  base="https://github.com/LingX-AI/linksense/releases/download/$version"
+  base="https://github.com/LingX-AI/linksense/releases/download/$LINKSENSE_VERSION"
 else
   base=https://github.com/LingX-AI/linksense/releases/latest/download
 fi
@@ -29,10 +22,10 @@ bootstrap_download() {
     *) return "$download_status" ;;
   esac
 }
-bootstrap_download "$base/repair-full.sh" "$tmp/repair-full.sh"
-if [ "${1:-}" = --check-network ] && ! grep -q -- '--check-network)' "$tmp/repair-full.sh"; then
-  if bootstrap_download https://linksense.org/raw/LingX-AI/linksense/078668cd90d74513df1c03d3ba0937cccbadda67/deploy/release/linksense-host.sh "$tmp/linksense-host.sh" 2>/dev/null ||
-    bootstrap_download https://raw.githubusercontent.com/LingX-AI/linksense/078668cd90d74513df1c03d3ba0937cccbadda67/deploy/release/linksense-host.sh "$tmp/linksense-host.sh" 2>/dev/null; then
+bootstrap_download "$base/upgrade.sh" "$tmp/upgrade.sh"
+if [ "${1:-}" = --check-network ] && ! grep -q -- '--check-network)' "$tmp/upgrade.sh"; then
+  if bootstrap_download https://linksense.org/raw/LingX-AI/linksense/d995c7929f5ebae655921359fed341c10c68e8cc/deploy/release/linksense-host.sh "$tmp/linksense-host.sh" 2>/dev/null ||
+    bootstrap_download https://raw.githubusercontent.com/LingX-AI/linksense/d995c7929f5ebae655921359fed341c10c68e8cc/deploy/release/linksense-host.sh "$tmp/linksense-host.sh" 2>/dev/null; then
     . "$tmp/linksense-host.sh"
     [ "$#" -eq 1 ] || host_fail invalid_config installer_arguments
     host_network_diagnostics "$base"
@@ -49,4 +42,4 @@ if [ "${1:-}" = --check-network ] && ! grep -q -- '--check-network)' "$tmp/repai
   printf '%s\n' "$message" >&2
   exit 1
 fi
-sh "$tmp/repair-full.sh" "$@"
+sh "$tmp/upgrade.sh" "$@"

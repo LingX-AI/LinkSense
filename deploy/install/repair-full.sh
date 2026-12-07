@@ -29,10 +29,10 @@ bootstrap_download() {
     *) return "$download_status" ;;
   esac
 }
-bootstrap_download "$base/repair-core.sh" "$tmp/repair-core.sh"
-if [ "${1:-}" = --check-network ] && ! grep -q -- '--check-network)' "$tmp/repair-core.sh"; then
-  if bootstrap_download https://linksense.org/raw/LingX-AI/linksense/078668cd90d74513df1c03d3ba0937cccbadda67/deploy/release/linksense-host.sh "$tmp/linksense-host.sh" 2>/dev/null ||
-    bootstrap_download https://raw.githubusercontent.com/LingX-AI/linksense/078668cd90d74513df1c03d3ba0937cccbadda67/deploy/release/linksense-host.sh "$tmp/linksense-host.sh" 2>/dev/null; then
+bootstrap_download "$base/repair-full.sh" "$tmp/repair-full.sh"
+if [ "${1:-}" = --check-network ] && ! grep -q -- '--check-network)' "$tmp/repair-full.sh"; then
+  if bootstrap_download https://linksense.org/raw/LingX-AI/linksense/d995c7929f5ebae655921359fed341c10c68e8cc/deploy/release/linksense-host.sh "$tmp/linksense-host.sh" 2>/dev/null ||
+    bootstrap_download https://raw.githubusercontent.com/LingX-AI/linksense/d995c7929f5ebae655921359fed341c10c68e8cc/deploy/release/linksense-host.sh "$tmp/linksense-host.sh" 2>/dev/null; then
     . "$tmp/linksense-host.sh"
     [ "$#" -eq 1 ] || host_fail invalid_config installer_arguments
     host_network_diagnostics "$base"
@@ -49,4 +49,4 @@ if [ "${1:-}" = --check-network ] && ! grep -q -- '--check-network)' "$tmp/repai
   printf '%s\n' "$message" >&2
   exit 1
 fi
-sh "$tmp/repair-core.sh" "$@"
+sh "$tmp/repair-full.sh" "$@"
