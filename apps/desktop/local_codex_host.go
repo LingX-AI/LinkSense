@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -57,14 +58,16 @@ type LocalCodexSubmission struct {
 
 type desktopLocalCodex struct {
 	checkMu            sync.Mutex
-	activityMu         sync.Mutex
 	mu                 sync.Mutex
 	run                *desktopLocalCodexRun
 	status             LocalCodexStatus
 	lease              accountLease
 	closed             bool
 	submitting         bool
-	updateHeld         bool
+	updateLease        *localCodexUpdateLease
+	activityScheduled  atomic.Bool
+	powerGeneration    uint64
+	dispatchActivity   func(func())
 	keepRunning        func()
 	acquireKeepRunning func() func()
 	computerPlatform   localCodexComputerPlatform
@@ -142,19 +145,25 @@ func (d *Desktop) stopLocalCodex() {
 func (d *Desktop) localCodexHasActiveWork() bool {
 	state := &d.localCodex
 	state.mu.Lock()
+	if state.closed {
+		state.mu.Unlock()
+		return false
+	}
 	if state.submitting {
 		state.mu.Unlock()
 		return true
 	}
 	run := state.run
-	state.mu.Unlock()
 	if run == nil || run.client == nil {
+		state.mu.Unlock()
 		return false
 	}
-	run.client.mu.Lock()
-	busy := len(run.client.activeTurns) > 0
+	client, computer := run.client, run.computer
+	state.mu.Unlock()
+	client.mu.Lock()
+	busy := len(client.activeTurns) > 0
 	if !busy {
-		for _, approval := range run.client.approvals {
+		for _, approval := range client.approvals {
 			if !approval.answered {
 				busy = true
 				break
@@ -162,7 +171,7 @@ func (d *Desktop) localCodexHasActiveWork() bool {
 		}
 	}
 	if !busy {
-		for _, item := range run.client.computerItems {
+		for _, item := range client.computerItems {
 			if !item.finished {
 				busy = true
 				break
@@ -170,18 +179,18 @@ func (d *Desktop) localCodexHasActiveWork() bool {
 		}
 	}
 	if !busy {
-		for _, question := range run.client.questions {
+		for _, question := range client.questions {
 			if !question.answered {
 				busy = true
 				break
 			}
 		}
 	}
-	run.client.mu.Unlock()
+	client.mu.Unlock()
 	if busy {
 		return true
 	}
-	return run.computer != nil && run.computer.session.busy()
+	return computer != nil && computer.session.busy()
 }
 
 func (d *Desktop) LocalCodexStatus(ctx context.Context) (LocalCodexStatus, error) {
@@ -257,7 +266,7 @@ func (d *Desktop) checkLocalCodex(ctx context.Context, lease accountLease, selec
 		// Rechecking must not stop an active native turn.
 		return status, nil
 	}
-	if state.updateHeld {
+	if state.updateLease != nil {
 		state.mu.Unlock()
 		return LocalCodexStatus{}, errLocalCodexBusy
 	}
@@ -286,7 +295,7 @@ func (d *Desktop) checkLocalCodex(ctx context.Context, lease accountLease, selec
 		cancel()
 		return LocalCodexStatus{}, errAccountRequired
 	}
-	if state.updateHeld {
+	if state.updateLease != nil {
 		state.mu.Unlock()
 		cancel()
 		return LocalCodexStatus{}, errLocalCodexBusy
@@ -334,6 +343,9 @@ func (d *Desktop) checkLocalCodex(ctx context.Context, lease accountLease, selec
 	state.mu.Lock()
 	valid := !state.closed && runCtx.Err() == nil && startup.Err() == nil && d.localCodexLeaseAuthorized(lease, true)
 	if valid && status.State == LocalCodexReady && client != nil && localCodexClientAlive(client) {
+		client.mu.Lock()
+		client.activityChanged = d.scheduleLocalCodexActivitySync
+		client.mu.Unlock()
 		run.client = client
 		status.RuntimeID = run.id
 		state.status = status
@@ -415,6 +427,7 @@ func (d *Desktop) watchLocalCodex(run *desktopLocalCodexRun, relay *localCodexRe
 	state := &d.localCodex
 	state.mu.Lock()
 	state.run = nil
+	state.submitting = false
 	state.status.State = LocalCodexUnavailable
 	state.status.RuntimeID = ""
 	if run.client.protocolInvalid.Load() {
@@ -433,7 +446,11 @@ func (d *Desktop) emitLocalCodexEvent(run *desktopLocalCodexRun, event LocalCode
 	}
 	d.performance.noteEvent(event, time.Now())
 	d.handleLocalCodexNotificationEvent(run, event)
-	d.scheduleLocalCodexActivitySync()
+	switch event.Kind {
+	case "turnStarted", "turnCompleted", "approvalRequested", "approvalResolved",
+		"questionRequested", "questionResolved", "computerStatus", "runtimeClosed":
+		d.scheduleLocalCodexActivitySync()
+	}
 	win := d.mainWindow()
 	if win == nil || win.IsDestroyed() {
 		return

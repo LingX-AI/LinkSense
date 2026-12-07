@@ -93,6 +93,9 @@ func (d *Desktop) configure(profile ServerProfile, store credentialStore, dataRo
 		// stage an install; Windows keeps the same check-only bridge.
 		d.updates = newDesktopUpdates(d)
 	}
+	d.localCodex.mu.Lock()
+	d.localCodex.closed = false
+	d.localCodex.mu.Unlock()
 }
 
 // shutdown is idempotent because App.OnQuit runs it synchronously (also on

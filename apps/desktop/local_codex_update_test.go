@@ -98,6 +98,58 @@ func TestLocalCodexUpdateAdmissionBlocksFutureRuntimeAndPreservesLegacy(t *testi
 	}
 }
 
+func TestServerSwitchFencesLateLocalCodexSubmission(t *testing.T) {
+	d := &Desktop{}
+	newRun := func() *desktopLocalCodexRun {
+		ctx, cancel := context.WithCancel(t.Context())
+		t.Cleanup(cancel)
+		// No process is running behind this admission fixture.
+		done := make(chan struct{})
+		close(done)
+		return &desktopLocalCodexRun{
+			ctx: ctx, cancel: cancel, done: done, client: &localCodexClient{done: make(chan struct{})},
+		}
+	}
+	d.localCodex.run = newRun()
+	releaseOld, err := d.beginLocalCodexSubmit(d.localCodex.run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.deactivateServerForChange()
+	d.configure(testServerProfile("https://new.example.test"), &memoryCredentialStore{}, t.TempDir())
+	d.localCodex.run = newRun()
+	releaseNew, err := d.beginLocalCodexSubmit(d.localCodex.run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer releaseNew()
+
+	releaseOld()
+	if lease, err := d.acquireLocalCodexUpdate(t.Context()); lease != nil || !errors.Is(err, errUpdateAdmissionBusy) {
+		t.Fatalf("late submission cleanup cleared the new server's admission guard: %v, %v", lease, err)
+	}
+}
+
+func TestServerSwitchFencesLateLocalCodexUpdateRelease(t *testing.T) {
+	d := &Desktop{}
+	oldLease, err := d.acquireLocalCodexUpdate(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.deactivateServerForChange()
+	d.configure(testServerProfile("https://new.example.test"), &memoryCredentialStore{}, t.TempDir())
+	newLease, err := d.acquireLocalCodexUpdate(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer newLease.release()
+
+	oldLease.release()
+	if lease, err := d.acquireLocalCodexUpdate(t.Context()); lease != nil || !errors.Is(err, errUpdateAdmissionBusy) {
+		t.Fatalf("late update cleanup cleared the new server's update guard: %v, %v", lease, err)
+	}
+}
+
 func TestLocalCodexUpdateAdmissionFencesLateNativeStartReply(t *testing.T) {
 	for _, reject := range []bool{false, true} {
 		t.Run(fmt.Sprintf("native-reject-%t", reject), func(t *testing.T) {
@@ -112,19 +164,44 @@ func TestLocalCodexUpdateAdmissionFencesLateNativeStartReply(t *testing.T) {
 			}
 			t.Cleanup(func() { _ = clientOutput.Close(); _ = peerOutput.Close() })
 			events := make(chan LocalCodexEvent, 2)
+			d := &Desktop{desktopWorkbench: true}
+			scheduled := make(chan func(), 2)
+			holds := 0
+			d.localCodex.dispatchActivity = func(fn func()) { scheduled <- fn }
+			d.localCodex.acquireKeepRunning = func() func() {
+				holds++
+				return func() { holds-- }
+			}
 			client := &localCodexClient{
 				input: clientInput, output: clientOutput, stopProcess: func() {},
 				writeLock: make(chan struct{}, 1), done: make(chan struct{}),
 				waiting: make(map[uint64]chan localCodexRPCFrame), activeTurns: make(map[string]localCodexTurnExecution),
-				publish: func(event LocalCodexEvent) { events <- event },
+				activityChanged: d.scheduleLocalCodexActivitySync,
+			}
+			run := &desktopLocalCodexRun{ctx: t.Context(), client: client}
+			d.localCodex.run = run
+			client.publish = func(event LocalCodexEvent) {
+				d.emitLocalCodexEvent(run, event)
+				events <- event
 			}
 			go client.readMessages()
 			t.Cleanup(client.terminate)
-			d := &Desktop{desktopWorkbench: true}
-			d.localCodex.run = &desktopLocalCodexRun{ctx: t.Context(), client: client}
 			acquire := newDesktopUpdates(d).acquire
 			const thread = "11111111-1111-7111-8111-111111111111"
 			const turn = "22222222-2222-7222-8222-222222222222"
+			end, err := d.beginLocalCodexSubmit(run)
+			if err != nil {
+				t.Fatal(err)
+			}
+			reconcile := func() {
+				t.Helper()
+				select {
+				case fn := <-scheduled:
+					fn()
+				default:
+					t.Fatal("activity transition did not schedule a power reconciliation")
+				}
+			}
 			caller, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			returned := make(chan error, 1)
@@ -158,6 +235,11 @@ func TestLocalCodexUpdateAdmissionFencesLateNativeStartReply(t *testing.T) {
 			case <-time.After(3 * time.Second):
 				t.Fatal("canceled caller still waits for the native reply")
 			}
+			end()
+			reconcile()
+			if holds != 1 {
+				t.Fatalf("pending native reply holds = %d, want 1", holds)
+			}
 			if lease, err := acquire(t.Context()); lease != nil || !errors.Is(err, errUpdateAdmissionBusy) {
 				t.Fatalf("a sent start with no caller or reply admitted install: %v %v", lease, err)
 			}
@@ -178,6 +260,9 @@ func TestLocalCodexUpdateAdmissionFencesLateNativeStartReply(t *testing.T) {
 				t.Fatal("the native reader did not reach the fence")
 			}
 			if !reject {
+				if len(scheduled) != 0 {
+					t.Fatal("an assistant delta scheduled a power reconciliation")
+				}
 				if lease, err := acquire(t.Context()); lease != nil || !errors.Is(err, errUpdateAdmissionBusy) {
 					t.Fatalf("the late correlated start reply admitted install: %v %v", lease, err)
 				}
@@ -189,6 +274,10 @@ func TestLocalCodexUpdateAdmissionFencesLateNativeStartReply(t *testing.T) {
 				case <-time.After(3 * time.Second):
 					t.Fatal("the native reader did not observe completion")
 				}
+			}
+			reconcile()
+			if holds != 0 {
+				t.Fatalf("terminal native result holds = %d, want 0", holds)
 			}
 			if lease, err := acquire(t.Context()); lease == nil || err != nil {
 				t.Fatalf("terminal native result did not release update admission: %v %v", lease, err)

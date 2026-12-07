@@ -432,6 +432,7 @@ type localCodexClient struct {
 	done, reaped       chan struct{}
 	stopOnce           sync.Once
 	mu                 sync.Mutex
+	activityChanged    func()
 	lastID             uint64
 	waiting            map[uint64]chan localCodexRPCFrame
 	approvals          map[string]localCodexPendingApproval
@@ -665,13 +666,17 @@ func (c *localCodexClient) readMessages() {
 			return
 		}
 		c.mu.Lock()
-		c.noteTurnReplyLocked(id, message)
+		becameIdle := c.noteTurnReplyLocked(id, message)
+		activityChanged := c.activityChanged
 		c.noteSubmissionReplyLocked(id, message)
 		if waiter := c.waiting[id]; waiter != nil {
 			delete(c.waiting, id)
 			waiter <- message
 		}
 		c.mu.Unlock()
+		if becameIdle && activityChanged != nil {
+			activityChanged()
+		}
 	}
 }
 

@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"sync"
 )
 
 var errLocalCodexBusy = errors.New("DESKTOP_CODEX_BUSY")
@@ -27,21 +26,23 @@ type localCodexSubmissionExecution struct {
 
 // Replies are correlated even after the IPC caller timed out. A sent start
 // remains reserved until Codex rejects it, completes it, or exits.
-func (c *localCodexClient) noteTurnReplyLocked(id uint64, message localCodexRPCFrame) {
+func (c *localCodexClient) noteTurnReplyLocked(id uint64, message localCodexRPCFrame) (becameIdle bool) {
 	for thread, execution := range c.activeTurns {
 		if execution.requestID != id || execution.turnID != "" {
 			continue
 		}
 		if len(message.Error) > 0 {
 			delete(c.activeTurns, thread)
+			return len(c.activeTurns) == 0
 		} else {
 			var response struct{ Turn localCodexTurnWire }
 			if json.Unmarshal(message.Result, &response) == nil && validLocalCodexOpaque(response.Turn.ID, 256) {
 				c.bindTurnLocked(thread, response.Turn.ID)
 			}
 		}
-		return
+		return false
 	}
+	return false
 }
 
 func (c *localCodexClient) noteSubmissionReplyLocked(id uint64, message localCodexRPCFrame) {
@@ -91,17 +92,23 @@ func (c *localCodexClient) bindTurnLocked(thread, turn string) {
 func (d *Desktop) beginLocalCodexSubmit(run *desktopLocalCodexRun) (func(), error) {
 	state := &d.localCodex
 	state.mu.Lock()
-	defer state.mu.Unlock()
-	if state.updateHeld || state.submitting {
+	if state.updateLease != nil || state.submitting {
+		state.mu.Unlock()
 		return nil, errLocalCodexBusy
 	}
 	if state.closed || state.run != run || run.ctx.Err() != nil || !localCodexClientAlive(run.client) {
+		state.mu.Unlock()
 		return nil, errLocalCodexUnavailable
 	}
 	state.submitting = true
+	state.mu.Unlock()
 	d.scheduleLocalCodexActivitySync()
 	return func() {
 		state.mu.Lock()
+		if state.run != run {
+			state.mu.Unlock()
+			return
+		}
 		state.submitting = false
 		state.mu.Unlock()
 		d.scheduleLocalCodexActivitySync()
@@ -115,7 +122,7 @@ func (d *Desktop) acquireLocalCodexUpdate(ctx context.Context) (updateLease, err
 	if ctx.Err() != nil || state.closed {
 		return nil, errUpdateAdmissionUnavailable
 	}
-	if state.updateHeld || state.submitting {
+	if state.updateLease != nil || state.submitting {
 		return nil, errUpdateAdmissionBusy
 	}
 	if run := state.run; run != nil {
@@ -130,19 +137,19 @@ func (d *Desktop) acquireLocalCodexUpdate(ctx context.Context) (updateLease, err
 			return nil, errUpdateAdmissionBusy
 		}
 	}
-	state.updateHeld = true
-	return &localCodexUpdateLease{state: state}, nil
+	lease := &localCodexUpdateLease{state: state}
+	state.updateLease = lease
+	return lease, nil
 }
 
 type localCodexUpdateLease struct {
 	state *desktopLocalCodex
-	once  sync.Once
 }
 
 func (lease *localCodexUpdateLease) release() {
-	lease.once.Do(func() {
-		lease.state.mu.Lock()
-		lease.state.updateHeld = false
-		lease.state.mu.Unlock()
-	})
+	lease.state.mu.Lock()
+	defer lease.state.mu.Unlock()
+	if lease.state.updateLease == lease {
+		lease.state.updateLease = nil
+	}
 }

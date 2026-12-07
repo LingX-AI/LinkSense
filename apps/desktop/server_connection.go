@@ -369,7 +369,16 @@ func (d *Desktop) deactivateServerForChange() {
 	d.fixedServer = false
 	d.mu.Unlock()
 	d.updates = nil
-	d.localCodex = desktopLocalCodex{}
+	// The mutexes and power dispatcher can still be referenced by old IPC
+	// calls or queued power work. Reset only the retired server's state.
+	state := &d.localCodex
+	state.mu.Lock()
+	state.run = nil
+	state.status = LocalCodexStatus{}
+	state.lease = accountLease{}
+	state.submitting = false
+	state.updateLease = nil
+	state.mu.Unlock()
 	if win != nil && !win.IsDestroyed() {
 		win.Destroy()
 	}

@@ -24,15 +24,37 @@ func (d *Desktop) installLocalCodexPowerLifecycle() {
 }
 
 func (d *Desktop) scheduleLocalCodexActivitySync() {
-	go d.syncLocalCodexKeepRunning()
+	state := &d.localCodex
+	dispatch := state.dispatchActivity
+	if dispatch == nil {
+		if !mygo.App.IsReady() {
+			return
+		}
+		dispatch = mygo.App.WhenReady
+	}
+	if state.activityScheduled.CompareAndSwap(false, true) {
+		dispatch(func() {
+			// A concurrent transition can enqueue the next reconciliation while
+			// this one is reading the activity state.
+			state.activityScheduled.Store(false)
+			d.syncLocalCodexKeepRunning()
+		})
+	}
 }
 
+// MyGo serializes native power changes on the UI thread. Never hold a lock
+// needed by the runtime or teardown across the native operation.
 func (d *Desktop) syncLocalCodexKeepRunning() {
 	state := &d.localCodex
-	state.activityMu.Lock()
-	defer state.activityMu.Unlock()
+	state.mu.Lock()
+	generation := state.powerGeneration
+	state.mu.Unlock()
 	active := d.localCodexHasActiveWork()
 	state.mu.Lock()
+	if state.closed || generation != state.powerGeneration {
+		state.mu.Unlock()
+		return
+	}
 	switch {
 	case active && state.keepRunning == nil:
 		acquire := state.acquireKeepRunning
@@ -44,8 +66,14 @@ func (d *Desktop) syncLocalCodexKeepRunning() {
 		}
 		release := acquire()
 		state.mu.Lock()
-		state.keepRunning = release
+		if !state.closed && generation == state.powerGeneration && state.keepRunning == nil {
+			state.keepRunning = release
+			release = nil
+		}
 		state.mu.Unlock()
+		if release != nil {
+			release()
+		}
 	case !active && state.keepRunning != nil:
 		release := state.keepRunning
 		state.keepRunning = nil
@@ -58,46 +86,47 @@ func (d *Desktop) syncLocalCodexKeepRunning() {
 
 func (d *Desktop) releaseLocalCodexKeepRunning() {
 	state := &d.localCodex
-	state.activityMu.Lock()
 	state.mu.Lock()
+	state.powerGeneration++
 	release := state.keepRunning
 	state.keepRunning = nil
 	state.mu.Unlock()
 	if release != nil {
 		release()
 	}
-	state.activityMu.Unlock()
 }
 
 func (d *Desktop) stopLocalCodexComputerForPowerEvent() {
 	state := &d.localCodex
 	state.mu.Lock()
 	run := state.run
-	state.mu.Unlock()
 	if run == nil || run.client == nil {
+		state.mu.Unlock()
 		return
 	}
-	run.client.mu.Lock()
-	scopes := make([]localCodexComputerScope, 0, len(run.client.activeTurns))
-	for threadID, execution := range run.client.activeTurns {
+	client := run.client
+	state.mu.Unlock()
+	client.mu.Lock()
+	scopes := make([]localCodexComputerScope, 0, len(client.activeTurns))
+	for threadID, execution := range client.activeTurns {
 		if execution.turnID != "" && execution.cancelComputer != nil {
 			scopes = append(scopes, localCodexComputerScope{thread: threadID, turn: execution.turnID})
 		}
 	}
-	run.client.mu.Unlock()
+	client.mu.Unlock()
 	for _, scope := range scopes {
-		run.client.revokeComputerForPowerEvent(scope)
+		client.revokeComputerForPowerEvent(scope)
 	}
-	go d.syncLocalCodexKeepRunning()
+	d.scheduleLocalCodexActivitySync()
 }
 
 func (d *Desktop) refreshLocalCodexAfterPowerEvent() {
+	lease, ok := d.account.localLease(true)
+	if !ok || !d.localCodexLeaseAuthorized(lease, true) {
+		return
+	}
 	go func() {
-		lease, ok := d.account.localLease(true)
-		if !ok || !d.localCodexLeaseAuthorized(lease, true) {
-			return
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		ctx, cancel := context.WithTimeout(lease.sessionCtx, 15*time.Second)
 		status, err := d.checkLocalCodex(ctx, lease, "")
 		cancel()
 		if err != nil {
@@ -116,7 +145,7 @@ func (d *Desktop) refreshLocalCodexAfterPowerEvent() {
 		checkComputerPermission(ComputerPermissionScreenRecording)
 		d.emitLocalCodexStatus(lease, status)
 		d.emitLocalCodexComputerStatuses(lease)
-		d.syncLocalCodexKeepRunning()
+		d.scheduleLocalCodexActivitySync()
 	}()
 }
 
@@ -137,20 +166,22 @@ func (d *Desktop) emitLocalCodexComputerStatuses(lease accountLease) {
 	state := &d.localCodex
 	state.mu.Lock()
 	run := state.run
-	state.mu.Unlock()
 	if run == nil || run.client == nil || run.lease.generation != lease.generation || run.computer == nil {
+		state.mu.Unlock()
 		return
 	}
-	run.client.mu.Lock()
-	scopes := make([]localCodexComputerScope, 0, len(run.client.activeTurns))
-	for threadID, execution := range run.client.activeTurns {
+	client, computer := run.client, run.computer
+	state.mu.Unlock()
+	client.mu.Lock()
+	scopes := make([]localCodexComputerScope, 0, len(client.activeTurns))
+	for threadID, execution := range client.activeTurns {
 		if execution.turnID != "" {
 			scopes = append(scopes, localCodexComputerScope{thread: threadID, turn: execution.turnID})
 		}
 	}
-	run.client.mu.Unlock()
+	client.mu.Unlock()
 	for _, scope := range scopes {
-		status := run.computer.session.status(scope.thread)
+		status := computer.session.status(scope.thread)
 		d.emitLocalCodexEvent(run, LocalCodexEvent{
 			Kind: "computerStatus", ThreadID: scope.thread, TurnID: scope.turn, Computer: &status,
 		})
