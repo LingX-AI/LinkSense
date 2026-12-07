@@ -433,7 +433,7 @@ export function LocalWorkbench({
             <div className="grid gap-2">
               <h1 className="text-2xl leading-tight font-semibold tracking-[-0.02em] text-balance">
                 {t(
-                  `desktopWorkbench.codexTitle.${status.data?.state === "missing" || status.data?.state === "outdated" ? status.data.state : "unavailable"}`
+                  `desktopWorkbench.codexTitle.${status.data?.state ?? "unavailable"}`
                 )}
               </h1>
               <p className="max-w-[31rem] text-sm leading-relaxed text-pretty text-muted-foreground">
@@ -445,7 +445,9 @@ export function LocalWorkbench({
                   : t(
                       status.data?.state === "missing"
                         ? "desktopWorkbench.codexMissingDescription"
-                        : "desktopWorkbench.codexUnavailableDescription"
+                        : status.data?.state === "sandboxUnavailable"
+                          ? "desktopWorkbench.codexSandboxUnavailableDescription"
+                          : "desktopWorkbench.codexUnavailableDescription"
                     )}
               </p>
             </div>

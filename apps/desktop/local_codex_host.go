@@ -335,7 +335,10 @@ func (d *Desktop) checkLocalCodex(ctx context.Context, lease accountLease, selec
 			client, startErr = startLocalCodex(startup, executable, home, d.dataRoot, relayURL, relayToken,
 				func(event LocalCodexEvent) { d.emitLocalCodexEvent(run, event) }, run.computer)
 		}
-		if startErr != nil {
+		if errors.Is(startErr, errLocalCodexSandboxUnavailable) {
+			status.State = LocalCodexSandboxUnavailable
+			d.recordDiagnosticError(errLocalCodexSandboxUnavailable.Error())
+		} else if startErr != nil {
 			status.State = LocalCodexUnavailable
 			d.recordDiagnosticError("DESKTOP_CODEX_UNAVAILABLE")
 		}

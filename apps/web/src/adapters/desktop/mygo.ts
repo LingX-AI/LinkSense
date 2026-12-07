@@ -141,7 +141,7 @@ export interface LocalCodexComputerStatus {
   error?: string;
 }
 
-export type LocalCodexErrorCode = "contextWindow" | "usageLimit" | "rateLimit" | "serverOverloaded" | "modelNotFound" | "unauthorized" | "sandbox" | "transport" | "activeTurnNotSteerable";
+export type LocalCodexErrorCode = "contextWindow" | "usageLimit" | "rateLimit" | "serverOverloaded" | "modelNotFound" | "unauthorized" | "sandbox" | "transport" | "requestTooLarge" | "activeTurnNotSteerable";
 
 export interface LocalCodexEvent {
   kind: string;
@@ -238,11 +238,11 @@ export interface LocalCodexQuestionRequest {
   questions: LocalCodexQuestion[];
 }
 
-export type LocalCodexState = "missing" | "outdated" | "unavailable" | "ready";
+export type LocalCodexState = "missing" | "outdated" | "unavailable" | "sandboxUnavailable" | "ready";
 
 /**
  * LocalCodexStatus describes the installed CLI. The host publishes ready only
- * after the app-server handshake and history probe have also succeeded.
+ * after the app-server handshake and runtime probes have also succeeded.
  */
 export interface LocalCodexStatus {
   state: LocalCodexState;

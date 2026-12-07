@@ -132,6 +132,13 @@ request at a time through these authenticated server routes.
 - `POST /api/v1/desktop/local-model/grant`
 - `POST /api/v1/desktop/local-model/responses`
 
+On Windows, local tasks require the installed Codex CLI's native MXC sandbox
+and a Windows 11 device that supports it. MXC was introduced in Windows 11
+24H2 build `26100.9278` and 25H2 build `26200.9278`. Device capability and
+managed policy can still affect availability. LinkSense verifies that a
+sandboxed command starts before enabling local tasks. See the
+[official Windows sandbox compatibility guide](https://learn.chatgpt.com/docs/windows/windows-sandbox#mxc-compatibility).
+
 The renderer receives stable projections of native Codex threads, turns, plans,
 questions, approvals, command output, file changes, token usage, reviews, and
 errors. It can search, rename, and delete local history through native App

@@ -14,7 +14,7 @@ export const localCodexStatusSchema = z.discriminatedUnion("state", [
     path: id.optional(),
   }),
   z.object({
-    state: z.enum(["missing", "outdated", "unavailable"]),
+    state: z.enum(["missing", "outdated", "unavailable", "sandboxUnavailable"]),
     minimumVersion: id,
     version: id.optional(),
     path: id.optional(),

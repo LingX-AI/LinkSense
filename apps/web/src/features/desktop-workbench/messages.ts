@@ -43,12 +43,15 @@ const zhCN = {
     missing: "在本机安装 Codex",
     outdated: "需要升级本机 Codex",
     unavailable: "本机 Codex 无法启动",
+    sandboxUnavailable: "Windows 沙箱不可用",
   },
   codexMissingDescription: "按官方说明安装 Codex CLI，然后回来检测。",
   codexOutdatedDescription:
     "已检测到 {{current}}，需要 {{minimum}} 或更高版本。升级后重新检测。",
   codexUnavailableDescription:
     "请重新检测，或选择一个可用的 Codex CLI 可执行文件。",
+  codexSandboxUnavailableDescription:
+    "本机任务需要支持 MXC 的 Windows 11。请安装最新的 Windows 更新后重新检测。如果设备由组织管理，请联系管理员。",
   installCodex: "安装 Codex",
   updateCodex: "升级 Codex",
   chooseCodex: "选择 Codex 路径",
@@ -255,6 +258,7 @@ export const desktopWorkbenchMessages = {
       missing: "Install Codex on this computer",
       outdated: "Update Codex on this computer",
       unavailable: "Could not start local Codex",
+      sandboxUnavailable: "Windows sandbox unavailable",
     },
     codexMissingDescription:
       "Follow the official instructions to install the Codex CLI, then check again.",
@@ -262,6 +266,8 @@ export const desktopWorkbenchMessages = {
       "Found {{current}}. Version {{minimum}} or later is required. Check again after updating.",
     codexUnavailableDescription:
       "Check again or choose a working Codex CLI executable.",
+    codexSandboxUnavailableDescription:
+      "Local tasks require Windows 11 with MXC support. Install the latest Windows updates, then check again. If your device is managed, contact your administrator.",
     installCodex: "Install Codex",
     updateCodex: "Update Codex",
     chooseCodex: "Choose Codex path",
@@ -487,6 +493,7 @@ export const desktopWorkbenchMessages = {
       missing: "Instala Codex en este equipo",
       outdated: "Actualiza Codex en este equipo",
       unavailable: "No se pudo iniciar Codex localmente",
+      sandboxUnavailable: "El entorno aislado de Windows no está disponible",
     },
     codexMissingDescription:
       "Sigue las instrucciones oficiales para instalar la CLI de Codex y vuelve a comprobarlo.",
@@ -494,6 +501,8 @@ export const desktopWorkbenchMessages = {
       "Se encontró la versión {{current}}. Se requiere la {{minimum}} o posterior. Vuelve a comprobarlo después de actualizar.",
     codexUnavailableDescription:
       "Vuelve a comprobarlo o elige un ejecutable válido de la CLI de Codex.",
+    codexSandboxUnavailableDescription:
+      "Las tareas locales requieren Windows 11 con compatibilidad con MXC. Instala las últimas actualizaciones de Windows y vuelve a comprobarlo. Si tu dispositivo está administrado por tu organización, contacta con el administrador.",
     installCodex: "Instalar Codex",
     updateCodex: "Actualizar Codex",
     chooseCodex: "Elegir la ruta de Codex",
@@ -731,6 +740,7 @@ export const desktopWorkbenchMessages = {
       missing: "Instale o Codex neste computador",
       outdated: "Atualize o Codex neste computador",
       unavailable: "Não foi possível iniciar o Codex local",
+      sandboxUnavailable: "Sandbox do Windows indisponível",
     },
     codexMissingDescription:
       "Siga as instruções oficiais para instalar a CLI do Codex e verifique novamente.",
@@ -738,6 +748,8 @@ export const desktopWorkbenchMessages = {
       "Versão encontrada: {{current}}. É preciso usar a {{minimum}} ou uma versão posterior. Verifique novamente após atualizar.",
     codexUnavailableDescription:
       "Verifique novamente ou escolha um executável válido da CLI do Codex.",
+    codexSandboxUnavailableDescription:
+      "As tarefas locais exigem o Windows 11 com suporte a MXC. Instale as atualizações mais recentes do Windows e verifique novamente. Se seu dispositivo for gerenciado, contate a equipe de TI.",
     installCodex: "Instalar Codex",
     updateCodex: "Atualizar Codex",
     chooseCodex: "Escolher caminho do Codex",
@@ -978,6 +990,7 @@ export const desktopWorkbenchMessages = {
       missing: "Installez Codex sur cet ordinateur",
       outdated: "Mettez Codex à jour sur cet ordinateur",
       unavailable: "Impossible de démarrer Codex en local",
+      sandboxUnavailable: "Bac à sable Windows indisponible",
     },
     codexMissingDescription:
       "Suivez les instructions officielles pour installer la CLI de Codex, puis vérifiez à nouveau.",
@@ -985,6 +998,8 @@ export const desktopWorkbenchMessages = {
       "Version détectée : {{current}}. La version {{minimum}} ou une version ultérieure est requise. Vérifiez à nouveau après la mise à jour.",
     codexUnavailableDescription:
       "Vérifiez à nouveau ou choisissez un exécutable valide de la CLI de Codex.",
+    codexSandboxUnavailableDescription:
+      "Les tâches locales nécessitent Windows 11 et la prise en charge de MXC. Installez les dernières mises à jour de Windows, puis vérifiez à nouveau. Si votre appareil est géré par votre organisation, contactez votre administrateur.",
     installCodex: "Installer Codex",
     updateCodex: "Mettre Codex à jour",
     chooseCodex: "Choisir le chemin de Codex",
@@ -1225,6 +1240,7 @@ export const desktopWorkbenchMessages = {
       missing: "このコンピューターに Codex をインストール",
       outdated: "このコンピューターの Codex をアップデート",
       unavailable: "ローカルの Codex を起動できませんでした",
+      sandboxUnavailable: "Windows サンドボックスを利用できません",
     },
     codexMissingDescription:
       "公式の手順で Codex CLI をインストールし、再確認してください。",
@@ -1232,6 +1248,8 @@ export const desktopWorkbenchMessages = {
       "検出されたバージョンは {{current}} です。{{minimum}} 以降にアップデートし、再確認してください。",
     codexUnavailableDescription:
       "再確認するか、使用できる Codex CLI の実行ファイルを選択してください。",
+    codexSandboxUnavailableDescription:
+      "ローカルタスクには、MXC に対応した Windows 11 が必要です。Windows を最新版に更新してから再確認してください。組織で管理されている端末の場合は、管理者にお問い合わせください。",
     installCodex: "Codex をインストール",
     updateCodex: "Codex をアップデート",
     chooseCodex: "Codex のパスを選択",

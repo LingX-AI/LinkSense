@@ -33,11 +33,12 @@ const (
 )
 
 var (
-	errLocalCodexUnavailable   = errors.New("DESKTOP_CODEX_UNAVAILABLE")
-	errLocalCodexRequest       = errors.New("DESKTOP_CODEX_REQUEST_FAILED")
-	errLocalCodexTimeout       = errors.New("DESKTOP_CODEX_REQUEST_TIMEOUT")
-	localCodexVersionPattern   = regexp.MustCompile(`^codex(?:-cli)?\s+(\d+)\.(\d+)\.(\d+)([-+][A-Za-z0-9.+-]+)?$`)
-	localCodexVerifiedVersions = map[string]struct{}{
+	errLocalCodexUnavailable        = errors.New("DESKTOP_CODEX_UNAVAILABLE")
+	errLocalCodexSandboxUnavailable = errors.New("DESKTOP_CODEX_SANDBOX_UNAVAILABLE")
+	errLocalCodexRequest            = errors.New("DESKTOP_CODEX_REQUEST_FAILED")
+	errLocalCodexTimeout            = errors.New("DESKTOP_CODEX_REQUEST_TIMEOUT")
+	localCodexVersionPattern        = regexp.MustCompile(`^codex(?:-cli)?\s+(\d+)\.(\d+)\.(\d+)([-+][A-Za-z0-9.+-]+)?$`)
+	localCodexVerifiedVersions      = map[string]struct{}{
 		localCodexMinimumVersion: {},
 	}
 )
@@ -45,14 +46,15 @@ var (
 type LocalCodexState string
 
 const (
-	LocalCodexMissing     LocalCodexState = "missing"
-	LocalCodexOutdated    LocalCodexState = "outdated"
-	LocalCodexUnavailable LocalCodexState = "unavailable"
-	LocalCodexReady       LocalCodexState = "ready"
+	LocalCodexMissing            LocalCodexState = "missing"
+	LocalCodexOutdated           LocalCodexState = "outdated"
+	LocalCodexUnavailable        LocalCodexState = "unavailable"
+	LocalCodexSandboxUnavailable LocalCodexState = "sandboxUnavailable"
+	LocalCodexReady              LocalCodexState = "ready"
 )
 
 // LocalCodexStatus describes the installed CLI. The host publishes ready only
-// after the app-server handshake and history probe have also succeeded.
+// after the app-server handshake and runtime probes have also succeeded.
 type LocalCodexStatus struct {
 	State          LocalCodexState `json:"state"`
 	Version        string          `json:"version,omitempty"`
@@ -287,6 +289,9 @@ func desktopRuntimeEnvironment(environment []string) []string {
 		"tmpdir": true, "tmp": true, "temp": true,
 		"systemroot": true, "windir": true, "comspec": true, "pathext": true,
 	}
+	if runtime.GOOS == "windows" {
+		allowed["systemdrive"], allowed["localappdata"] = true, true
+	}
 	result := []string{"NODE_ENV=production"}
 	for _, entry := range environment {
 		key, _, exists := strings.Cut(entry, "=")
@@ -376,7 +381,7 @@ func parseLocalCodexVersion(output string) (string, bool) {
 	return version, compatible
 }
 
-func localCodexLaunchArgs(baseURL, searchPath, privateRoot string) []string {
+func localCodexLaunchArgs(baseURL, searchPath, privateRoot string, readOnly bool) []string {
 	args := []string{"app-server", "--listen", "stdio://"}
 	for _, value := range []string{
 		`model_provider="` + localCodexProviderID + `"`,
@@ -411,6 +416,14 @@ func localCodexLaunchArgs(baseURL, searchPath, privateRoot string) []string {
 		`approvals_reviewer="user"`,
 	} {
 		args = append(args, "-c", value)
+	}
+	if runtime.GOOS == "windows" && !readOnly {
+		// Invalid configuration must stop startup before Codex can fall back to defaults.
+		args = append(args, "--strict-config", "-c", `windows.sandbox="mxc"`)
+		if systemRoot := os.Getenv("SystemRoot"); validLocalCodexPath(systemRoot) {
+			// MXC requires SystemRoot even when the shell environment starts empty.
+			args = append(args, "-c", `shell_environment_policy.set.SystemRoot=`+strconv.Quote(systemRoot))
+		}
 	}
 	return args
 }
@@ -485,7 +498,7 @@ func startLocalCodex(ctx context.Context, executable localCodexExecutable, home,
 	}
 	defer childOutput.Close()
 	var computer *localCodexComputer
-	args := localCodexLaunchArgs(base.String(), executable.searchPath, privateRoot)
+	args := localCodexLaunchArgs(base.String(), executable.searchPath, privateRoot, readOnly)
 	if !readOnly && len(computers) == 1 && computers[0] != nil && computers[0].isAvailable() {
 		computer = computers[0]
 		args = append(args, computer.launchArgs()...)
@@ -537,7 +550,36 @@ func startLocalCodex(ctx context.Context, executable localCodexExecutable, home,
 		client.Close()
 		return nil, errLocalCodexUnavailable
 	}
+	if !readOnly {
+		if err := client.probeLocalCodexPlatformSandbox(ctx); err != nil {
+			client.Close()
+			return nil, err
+		}
+	}
 	return client, nil
+}
+
+func (c *localCodexClient) probeWindowsSandbox(ctx context.Context, systemDirectory string) error {
+	var readiness struct{ Status string }
+	if err := c.call(ctx, "windowsSandbox/readiness", nil, &readiness); err != nil || readiness.Status != "ready" {
+		return errLocalCodexSandboxUnavailable
+	}
+	const marker = "LINKSENSE_SANDBOX_READY"
+	var result struct {
+		ExitCode *int
+		Stdout   string
+	}
+	// Readiness reports selection. Launch the installed native sandbox with the unchanged profile.
+	err := c.call(ctx, "command/exec", map[string]any{
+		"command":        []string{filepath.Join(systemDirectory, "cmd.exe"), "/d", "/c", "echo", marker},
+		"cwd":            systemDirectory,
+		"timeoutMs":      4000,
+		"outputBytesCap": 128,
+	}, &result)
+	if err != nil || result.ExitCode == nil || *result.ExitCode != 0 || strings.TrimSpace(result.Stdout) != marker {
+		return errLocalCodexSandboxUnavailable
+	}
+	return nil
 }
 
 func isLocalFilesystemRoot(value string) bool {

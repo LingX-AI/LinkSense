@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"os/exec"
 	"sync"
@@ -9,6 +10,14 @@ import (
 
 	"golang.org/x/sys/windows"
 )
+
+func (c *localCodexClient) probeLocalCodexPlatformSandbox(ctx context.Context) error {
+	systemDirectory, err := windows.GetSystemDirectory()
+	if err != nil {
+		return errLocalCodexSandboxUnavailable
+	}
+	return c.probeWindowsSandbox(ctx, systemDirectory)
+}
 
 func secureRuntimeDirectory(root string) error {
 	if _, err := ensureRuntimeDirectory(root); err != nil {

@@ -78,6 +78,8 @@ func TestLocalCodexInstalledCLISchemaCompatibility(t *testing.T) {
 	required := []string{
 		"initialize",
 		"initialized",
+		"windowsSandbox/readiness",
+		"command/exec",
 		"thread/list",
 		"thread/read",
 		"thread/turns/list",

@@ -5,6 +5,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -99,6 +100,8 @@ func TestWindowsLocalCodexResolvesStandaloneAndNpmShim(t *testing.T) {
 
 func TestWindowsLocalCodexEnvironmentKeepsRequiredSystemVariablesAndDropsSecrets(t *testing.T) {
 	t.Setenv("SystemRoot", `C:\Windows`)
+	t.Setenv("SystemDrive", `C:`)
+	t.Setenv("LocalAppData", `C:\Users\Example\AppData\Local`)
 	t.Setenv("ComSpec", `C:\Windows\System32\cmd.exe`)
 	t.Setenv("PATHEXT", ".COM;.EXE;.BAT;.CMD")
 	t.Setenv("OPENAI_API_KEY", "must-not-leak")
@@ -110,12 +113,28 @@ func TestWindowsLocalCodexEnvironmentKeepsRequiredSystemVariablesAndDropsSecrets
 			values[strings.ToLower(key)] = value
 		}
 	}
-	for _, key := range []string{"systemroot", "comspec", "pathext", "path", "home", "userprofile", "codex_home"} {
+	for _, key := range []string{"systemroot", "systemdrive", "localappdata", "comspec", "pathext", "path", "home", "userprofile", "codex_home"} {
 		if values[key] == "" {
 			t.Fatalf("missing required Windows environment %q: %v", key, environment)
 		}
 	}
 	if values["openai_api_key"] != "" {
 		t.Fatal("inherited provider secret reached Codex")
+	}
+	args := localCodexLaunchArgs("http://127.0.0.1:1/v1", `C:\Codex`, `C:\Private`, false)
+	for _, want := range []string{
+		"--strict-config",
+		`windows.sandbox="mxc"`,
+		`shell_environment_policy.inherit="none"`,
+		`shell_environment_policy.set.SystemRoot="C:\\Windows"`,
+		`permissions.linksense-local.network.enabled=false`,
+	} {
+		if !slices.Contains(args, want) {
+			t.Errorf("Codex launch missing %q", want)
+		}
+	}
+	offline := localCodexLaunchArgs("http://127.0.0.1:1/v1", `C:\Codex`, `C:\Private`, true)
+	if slices.Contains(offline, `windows.sandbox="mxc"`) {
+		t.Fatal("read-only history launch required MXC")
 	}
 }

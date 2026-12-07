@@ -41,6 +41,8 @@ func localCodexFixture() error {
 	questionAnswers := make(map[string]map[string][]string)
 	var lastSearch, renamed, steered, startedClientID, steeredClientID, historyClientID string
 	nativeThreadStatus := "idle"
+	sandboxReadiness := "ready"
+	sandboxProbeResult := map[string]any{"exitCode": 0, "stdout": "LINKSENSE_SANDBOX_READY\r\n", "stderr": ""}
 	var startedImages, steeredImages int
 	var deleted bool
 	for input.Scan() {
@@ -60,6 +62,31 @@ func localCodexFixture() error {
 			result = map[string]string{"codexHome": home, "platformFamily": "unix"}
 		case "initialized":
 			continue
+		case "windowsSandbox/readiness":
+			result = map[string]string{"status": sandboxReadiness}
+		case "fixture/sandbox-readiness":
+			if err := json.Unmarshal(message.Params, &sandboxReadiness); err != nil {
+				return err
+			}
+		case "fixture/sandbox-probe-result":
+			sandboxProbeResult = nil
+			if err := json.Unmarshal(message.Params, &sandboxProbeResult); err != nil {
+				return err
+			}
+		case "command/exec":
+			var params struct {
+				Command        []string
+				Cwd            string
+				TimeoutMs      int
+				OutputBytesCap int
+			}
+			if json.Unmarshal(message.Params, &params) != nil || len(params.Command) != 5 ||
+				!filepath.IsAbs(params.Cwd) || params.Command[0] != filepath.Join(params.Cwd, "cmd.exe") ||
+				strings.Join(params.Command[1:], " ") != "/d /c echo LINKSENSE_SANDBOX_READY" ||
+				params.TimeoutMs != 4000 || params.OutputBytesCap != 128 {
+				return errors.New("invalid sandbox probe")
+			}
+			result = sandboxProbeResult
 		case "thread/list":
 			var params struct{ SearchTerm string }
 			if json.Unmarshal(message.Params, &params) != nil {
@@ -423,6 +450,39 @@ func startLocalCodexFixture(t *testing.T, publish func(LocalCodexEvent)) (*local
 	}
 	t.Cleanup(client.Close)
 	return client, ctx
+}
+
+func TestLocalCodexRequiresNativeSandboxProbeSuccess(t *testing.T) {
+	client, ctx := startLocalCodexFixture(t, nil)
+	probeDir := t.TempDir()
+	if err := client.probeWindowsSandbox(ctx, probeDir); err != nil {
+		t.Fatalf("successful native sandbox probe = %v", err)
+	}
+	for _, reply := range []map[string]any{
+		{"exitCode": 1, "stdout": "LINKSENSE_SANDBOX_READY"},
+		{"exitCode": 0, "stdout": "unexpected response"},
+		{"stdout": "LINKSENSE_SANDBOX_READY"},
+	} {
+		if err := client.call(ctx, "fixture/sandbox-probe-result", reply, nil); err != nil {
+			t.Fatal(err)
+		}
+		if err := client.probeWindowsSandbox(ctx, probeDir); !errors.Is(err, errLocalCodexSandboxUnavailable) {
+			t.Fatalf("native sandbox probe result %v did not block execution: %v", reply, err)
+		}
+	}
+	if err := client.call(ctx, "fixture/sandbox-probe-result", map[string]any{
+		"exitCode": 0, "stdout": "LINKSENSE_SANDBOX_READY",
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, status := range []string{"notConfigured", "updateRequired", "unexpected"} {
+		if err := client.call(ctx, "fixture/sandbox-readiness", status, nil); err != nil {
+			t.Fatal(err)
+		}
+		if err := client.probeWindowsSandbox(ctx, probeDir); !errors.Is(err, errLocalCodexSandboxUnavailable) {
+			t.Fatalf("sandbox readiness %q did not block execution: %v", status, err)
+		}
+	}
 }
 
 func TestLocalCodexFindsCompatibleNpmInstallFromFinderPath(t *testing.T) {

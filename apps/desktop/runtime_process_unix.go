@@ -3,12 +3,15 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"os"
 	"os/exec"
 	"sync"
 	"syscall"
 )
+
+func (*localCodexClient) probeLocalCodexPlatformSandbox(context.Context) error { return nil }
 
 func secureRuntimeDirectory(root string) error {
 	info, err := ensureRuntimeDirectory(root)

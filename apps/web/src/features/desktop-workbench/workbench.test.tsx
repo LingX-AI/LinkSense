@@ -885,6 +885,38 @@ describe("macOS desktop workbench", () => {
       expect(new Set(copy.map((messages) => messages[index])).size).toBe(6)
   })
 
+  it("shows Windows sandbox requirements before enabling local tasks", async () => {
+    native.recheck.mockResolvedValue({
+      state: "sandboxUnavailable",
+      minimumVersion,
+      version: minimumVersion,
+    })
+    renderApp(desktopLocalPath)
+
+    expect(
+      await screen.findByRole("heading", {
+        name: title("codexTitle.sandboxUnavailable"),
+      })
+    ).toBeVisible()
+    expect(
+      screen.getByText(title("codexSandboxUnavailableDescription"))
+    ).toBeVisible()
+    expect(
+      screen.queryByRole("button", { name: title("installCodex") })
+    ).toBeNull()
+    const descriptions = Object.entries(desktopWorkbenchMessages).map(
+      ([locale, messages]) => {
+        expect(
+          i18n.getFixedT(locale)(
+            "desktopWorkbench.codexSandboxUnavailableDescription"
+          )
+        ).toBe(messages.codexSandboxUnavailableDescription)
+        return messages.codexSandboxUnavailableDescription
+      }
+    )
+    expect(new Set(descriptions).size).toBe(6)
+  })
+
   it("disables image input when the selected remote model has no image capability", async () => {
     native.recheck.mockResolvedValue(ready)
     native.status.mockResolvedValue(ready)
