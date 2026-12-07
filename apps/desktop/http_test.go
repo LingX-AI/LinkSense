@@ -136,9 +136,8 @@ func TestConfiguredTransportOwnsDesktopProtocolHeaders(t *testing.T) {
 		w.WriteHeader(http.StatusNoContent)
 	}))
 	defer server.Close()
-	origin, _ := url.Parse(server.URL)
 	desktop := &Desktop{}
-	desktop.configure(origin, &memoryCredentialStore{}, t.TempDir())
+	desktop.configure(testServerProfile(server.URL), &memoryCredentialStore{}, t.TempDir())
 	request, _ := http.NewRequest(http.MethodGet, server.URL+"/api/v1/system/bootstrap", nil)
 	request.Header.Set(desktopProtocolHeader, "2")
 	request.Header.Set("X-Linksense-Client-Build", strings.Repeat("b", 64))
