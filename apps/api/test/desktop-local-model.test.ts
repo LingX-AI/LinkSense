@@ -255,14 +255,14 @@ describe("standalone desktop model gateway", () => {
 
   it("rejects excess concurrent inference for an owner without forwarding", async () => {
     const test = await fixture();
-    const release = await Promise.all(Array.from({ length: 4 }, () => reserveLocalModelSlot(redis.client, test.owner.id)));
+    const reservations = await Promise.all(Array.from({ length: 4 }, () => reserveLocalModelSlot(redis.client, test.owner.id)));
     try {
       expect((await test.respond(await test.issue())).statusCode).toBe(429);
       expect(test.fetcher).not.toHaveBeenCalled();
-      await release[0]!();
+      await reservations[0]!.release();
       expect((await test.respond(await test.issue())).statusCode).toBe(200);
     } finally {
-      await Promise.all(release.map(fn => fn()));
+      await Promise.all(reservations.map(reservation => reservation.release()));
     }
   });
 
@@ -388,6 +388,101 @@ describe("standalone desktop model gateway", () => {
     expect(response.body).toContain("event: response.output_item.done");
     expect(response.body).toContain("event: response.completed");
     expect(response.body).not.toContain("response.failed");
+    expect(test.recordModelUsage).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ["missing", undefined],
+    ["invalid", { input_tokens: "10", output_tokens: 5 }],
+  ] as const)("records estimated usage when a non-stream provider response has %s usage", async (_label, providerUsage) => {
+    const test = await fixture();
+    const responseBody = { ...completion, usage: providerUsage };
+    test.fetcher.mockResolvedValueOnce(Response.json(responseBody));
+
+    const response = await test.respond(await test.issue(), { ...input, stream: false });
+
+    expect(response.statusCode).toBe(200);
+    expect(response.body).toContain("Fixture result");
+    expect(test.recordModelUsage).toHaveBeenCalledWith(expect.objectContaining({
+      measurementMethod: "estimated",
+      tokenUsage: expect.objectContaining({
+        inputTokens: expect.any(Number),
+        outputTokens: expect.any(Number),
+      }),
+    }));
+  });
+
+  it("records estimated usage before completing a provider stream that omits usage", async () => {
+    const test = await fixture();
+    const response = { ...completion, usage: undefined };
+    test.fetcher.mockResolvedValueOnce(sse({
+      type: "response.completed",
+      response,
+    }));
+
+    const result = await test.respond(await test.issue());
+
+    expect(result.statusCode).toBe(200);
+    expect(result.body).toContain("event: response.completed");
+    expect(test.recordModelUsage).toHaveBeenCalledWith(expect.objectContaining({
+      measurementMethod: "estimated",
+    }));
+  });
+
+  it("prefers provider usage that follows a Chat Completions finish chunk", async () => {
+    const test = await fixture("chat_completions_bridge");
+    test.fetcher.mockResolvedValueOnce(new Response([
+      `data: ${JSON.stringify({ choices: [{ delta: { content: "Fixture result" }, finish_reason: null }] })}\n\n`,
+      `data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: "stop" }] })}\n\n`,
+      `data: ${JSON.stringify({ choices: [], usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 } })}\n\n`,
+      "data: [DONE]\n\n",
+    ].join(""), { headers: { "content-type": "text/event-stream" } }));
+
+    const response = await test.respond(await test.issue());
+
+    expect(response.statusCode).toBe(200);
+    expect(response.body).toContain("event: response.completed");
+    expect(test.recordModelUsage).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      measurementMethod: "provider",
+      tokenUsage: expect.objectContaining({
+        inputTokens: 10,
+        outputTokens: 5,
+        totalTokens: 15,
+      }),
+    }));
+  });
+
+  it("fails a non-stream response when usage persistence fails", async () => {
+    const test = await fixture();
+    test.fetcher.mockResolvedValueOnce(Response.json(completion));
+    test.recordModelUsage.mockRejectedValueOnce(new Error("database unavailable"));
+
+    const response = await test.respond(await test.issue(), { ...input, stream: false });
+
+    expect(response.statusCode).toBe(502);
+    expect(response.json().error.code).toBe("MODEL_PROVIDER_CONNECTION_FAILED");
+    expect(response.body).not.toContain("database unavailable");
+  });
+
+  it("terminates a stream before its completion event when usage persistence fails", async () => {
+    const test = await fixture();
+    test.fetcher.mockResolvedValueOnce(sse(
+      { type: "response.created", response: { id: completion.id, status: "in_progress" } },
+      completedEvent,
+    ));
+    test.recordModelUsage.mockRejectedValueOnce(new Error("database unavailable"));
+    const server = await test.app.listen({ host: "127.0.0.1", port: 0 });
+    const response = await fetch(`${server}${DESKTOP_LOCAL_MODEL_PATH}/responses`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${await test.issue()}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify(input),
+    });
+
+    expect(response.status).toBe(200);
+    await expect(response.text()).rejects.toThrow();
     expect(test.recordModelUsage).toHaveBeenCalledOnce();
   });
 

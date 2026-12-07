@@ -172,24 +172,25 @@ export const desktopLocalModelRoutes: FastifyPluginAsync<LocalModelOptions> = as
     const signal = deadlineFor(request);
     signal.throwIfAborted();
     // Redis already bounds the command. Keep its release handle even if the client disconnects while acquiring it.
-    const release = await reserveLocalModelSlot(options.redis, grant.ownerId);
+    const reservation = await reserveLocalModelSlot(options.redis, grant.ownerId);
     let handedOff = false;
     const releaseSlot = async (): Promise<void> => {
-      try { await release(); } catch { request.log.warn("local model concurrency slot will expire"); }
+      try { await reservation.release(); } catch { request.log.warn("local model concurrency slot will expire"); }
     };
     try {
-      signal.throwIfAborted();
+      const requestSignal = AbortSignal.any([signal, reservation.signal]);
+      requestSignal.throwIfAborted();
       const [provider] = await withinModelDeadline(Promise.all([
         options.settings.resolveDesktopProxyProvider({
           model: grant.model, revision: grant.revision, protocolMode: grant.protocolMode, purpose: "primary",
         }),
-        assertCurrentPolicy(grant.ownerId, signal),
-      ]), signal);
+        assertCurrentPolicy(grant.ownerId, requestSignal),
+      ]), requestSignal);
       const result = await forwardLocalModel({
         ...projected, ownerId: grant.ownerId, protocol: grant.protocolMode,
       }, provider, {
         ...options,
-        signal,
+        signal: requestSignal,
         streamIdleDeadlineMs: options.streamIdleDeadlineMs ?? streamIdleDeadlineMs,
         warn: reason => request.log.warn({ reason }, "local model usage not recorded"),
       });
