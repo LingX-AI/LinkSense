@@ -121,11 +121,11 @@ describe("release management CLI", { concurrency: 4 }, () => {
       await appendFile(path.join(fixture.installDir, "install-state.env"), `STATE_MANIFEST_SHA256=${createHash("sha256").update(manifest).digest("hex")}\n`)
       await appendFile(runtimeFile, `BUSYBOX_IMAGE=${busybox}\nLINKSENSE_API_IMAGE=stale.example/lingx-ai/linksense-api@${digest}\n`)
       const before = await readFile(runtimeFile)
-      const environment = { MOCK_GHCR_BLOCKED: "true", LINKSENSE_IMAGE_MIRRORS: "ghcr.io=replacement.example" }
+      const environment = { MOCK_GHCR_BLOCKED: "true", LINKSENSE_IMAGE_MIRROR: "" }
       const result = await runCli(fixture, ["doctor", "--network"], { environment })
       assert.equal(result.status, 1, result.stderr)
       assert.match(result.stdout, /FAIL.*terminal-release/u)
-      assert.match(result.stdout, /PASS.*docker-pull:replacement\.example\/lingx-ai\/linksense-api/u)
+      assert.match(result.stdout, /PASS.*docker-pull:linksense-registry\.cn-shenzhen\.cr\.aliyuncs\.com\/rainbow\/linksense@sha256:/u)
       assert.deepEqual(await readFile(runtimeFile), before)
 
       await writeFile(manifestPath, manifest.replace("ghcr.io", "tampered.example"))
@@ -133,8 +133,10 @@ describe("release management CLI", { concurrency: 4 }, () => {
       const tampered = await runCli(fixture, ["doctor", "--network"], { environment })
       assert.equal(tampered.status, 1, tampered.stderr)
       const pulls = await readFile(fixture.dockerLog, "utf8")
-      assert.match(pulls, /pull stale\.example/u)
-      assert.doesNotMatch(pulls, /tampered\.example|replacement\.example/u)
+      // The installed runtime digest is pulled through the company mirror first;
+      // the tampered manifest host must never be contacted.
+      assert.match(pulls, /pull linksense-registry\.cn-shenzhen\.cr\.aliyuncs\.com\/rainbow\/linksense@sha256:/u)
+      assert.doesNotMatch(pulls, /tampered\.example/u)
     } finally {
       await fixture.cleanup()
     }
@@ -1196,7 +1198,7 @@ function runCli(fixture, arguments_, options = {}) {
         LINKSENSE_CLI_WAIT_ATTEMPTS: "1",
         LINKSENSE_CLI_WAIT_INTERVAL_SECONDS: "0",
         LINKSENSE_INSTALL_DIR: fixture.installDir,
-        LINKSENSE_IMAGE_MIRROR_REPOSITORY: "off",
+        LINKSENSE_IMAGE_MIRROR: "off",
         LINKSENSE_PROXY_HINT: "off",
         MOCK_DOCKER_LOG: fixture.dockerLog,
         MOCK_COMMAND_LOG: fixture.commandLog,

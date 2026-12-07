@@ -1194,20 +1194,21 @@ write_env`, { PROFILE: edition, AVAILABLE: String(available) })
   })
 }
 
-for (const [behavior, attempts, status] of [["transient", 3, 0], ["permanent", 1, 1], ["cached", 0, 0]]) {
-  test(`image pulling handles ${behavior} failures with bounded retries and retains verified cached images`, t => {
+for (const [behavior, attempts, status] of [["fallback", 2, 0], ["permanent", 2, 1], ["cached", 0, 0]]) {
+  test(`image pulling falls back from the company mirror and retains verified cached images (${behavior})`, t => {
     const dir = directory(t)
+    const reference = `registry.example/image@sha256:${"a".repeat(64)}`
+    if (behavior === "cached") writeFileSync(path.join(dir, "cache"), `${reference}\n`)
     const result = run(`
 log() { :; }
 sleep() { :; }
 TMP_ROOT=$DIR
-LINKSENSE_IMAGE_MIRRORS=off
-docker() { [ "$BEHAVIOR" = cached ] || [ -f "$DIR/ready" ]; }
+docker() { [ "$1:$2" = image:inspect ] && grep -Fqx "$3" "$DIR/cache" 2>/dev/null; }
 host_pull_attempt() {
   echo call >> "$DIR/calls"
-  if [ "$BEHAVIOR" = permanent ]; then echo 'unauthorized' > "$3"; return 1; fi
-  if [ "$(wc -l < "$DIR/calls")" -lt 3 ]; then echo 'connection reset by peer' > "$3"; return 1; fi
-  touch "$DIR/ready"
+  if [ "$BEHAVIOR" = permanent ]; then echo 'connection reset by peer' > "$3"; return 1; fi
+  if [ "$(wc -l < "$DIR/calls")" -lt 2 ]; then echo 'connection reset by peer' > "$3"; return 1; fi
+  echo "$1" >> "$DIR/cache"
 }
 host_pull_image registry.example/image@sha256:${"a".repeat(64)} 9999999999`, { DIR: dir, BEHAVIOR: behavior })
     assert.equal(result.status, status, result.stderr)

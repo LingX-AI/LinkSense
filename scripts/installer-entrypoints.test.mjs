@@ -242,7 +242,7 @@ esac
           LINKSENSE_CONVERT_TO: scenario.convertTo ?? "",
           LINKSENSE_RELEASE_BASE_URL: "https://downloads.example/v0.1.0",
           LINKSENSE_CLI_LANGUAGE: "en-US",
-          LINKSENSE_IMAGE_MIRRORS: scenario.mirror ? "" : "off",
+          LINKSENSE_IMAGE_MIRROR: scenario.mirror ? "" : "off",
           LINKSENSE_NETWORK_LIGHT: scenario.networkLight ?? "",
           MOCK_OS: scenario.os,
           MOCK_CURL_STATUS: String(scenario.curl),

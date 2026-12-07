@@ -12,10 +12,7 @@ const digest = `sha256:${"a".repeat(64)}`
 const image = `ghcr.io/lingx-ai/linksense-api@${digest}`
 const acr = "linksense-registry.cn-shenzhen.cr.aliyuncs.com/rainbow/linksense"
 const acrImage = `${acr}@${digest}`
-const acrEnvironment = { LINKSENSE_IMAGE_MIRROR_REPOSITORY: acr }
-const explicitMirrors = "ghcr.io=mirror-a.example;ghcr.io=mirror-b.example"
 const mirror = `mirror-a.example/lingx-ai/linksense-api@${digest}`
-const second = `mirror-b.example/lingx-ai/linksense-api@${digest}`
 function fn(name) {
   const match = installer.match(new RegExp(`^${name}\\(\\) \\{\\n[\\s\\S]*?^\\}`, "mu"))
   assert.ok(match, name)
@@ -32,8 +29,7 @@ function run(source, environment = {}, args = []) {
     env: {
       ...process.env,
       LINKSENSE_CLI_LANGUAGE: "en-US",
-      LINKSENSE_IMAGE_MIRRORS: "",
-      LINKSENSE_IMAGE_MIRROR_REPOSITORY: "auto",
+      LINKSENSE_IMAGE_MIRROR: "",
       LINKSENSE_PROXY_HINT: "off",
       ...environment,
     },
@@ -59,21 +55,6 @@ async function assertProcessExited(pid) {
 }
 const pulls = `
 docker() { [ "$1:$2" = image:inspect ] && grep -Fqx "$3" "$DIR/cache" 2>/dev/null; }
-curl() {
-  for endpoint in "$@"; do :; done
-  echo "$endpoint" >> "$DIR/probes"
-  case "\${PROBE_MODE:-default}:$endpoint" in
-    acr-fast:*linksense-registry.cn-shenzhen.cr.aliyuncs.com*) printf '200 0.010' ;;
-    acr-fast:*) printf '401 0.100' ;;
-    origin-fast:*linksense-registry.cn-shenzhen.cr.aliyuncs.com*) printf '200 0.100' ;;
-    origin-fast:*) printf '401 0.010' ;;
-    auth-fast:*linksense-registry.cn-shenzhen.cr.aliyuncs.com*) printf '401 0.010' ;;
-    auth-fast:*) printf '200 0.100' ;;
-    tie:*) printf '200 0.050' ;;
-    *:*mirror-a.example*) printf '200 0.010' ;;
-    *) printf '200 0.100' ;;
-  esac
-}
 host_pull_attempt() {
   echo "$1" >> "$DIR/pulls"
   case "$MODE" in
@@ -83,14 +64,14 @@ host_pull_attempt() {
         printf '%s\\n' 'exec: "docker-credential-missing": executable file not found' > "$3"
         return 1
       fi ;;
+    failed) echo 'connection refused private-proxy-value' > "$3"; return 124 ;;
+    wrong-digest) return 0 ;;
+    acr-fail)
+      case "\${1%%/*}" in
+        linksense-registry.*) echo 'connection refused private-proxy-value' > "$3"; return 124 ;;
+      esac ;;
   esac
-  if [ "$MODE" = failed ] || { [ "$MODE" != official ] && [ "$1" = "$IMAGE" ]; } ||
-    { [ "$MODE" = acr-fail ] && [ "\${1%%/*}" = linksense-registry.cn-shenzhen.cr.aliyuncs.com ]; } ||
-    { [ "$MODE" = second ] && [ "\${1%%/*}" = mirror-a.example ]; }; then
-    echo 'connection refused private-proxy-value' > "$3"
-    return 124
-  fi
-  if [ "$MODE" != wrong-digest ]; then echo "$1" >> "$DIR/cache"; fi
+  echo "$1" >> "$DIR/cache"
 }
 `
 
@@ -103,7 +84,7 @@ echo "$HOST_PULLED_IMAGE"
 IMAGE=ghcr.io/lingx-ai/linksense-worker@${workerDigest}
 host_pull_image "$IMAGE"
 echo "$HOST_PULLED_IMAGE"
-`, { DIR: dir, MODE: "official", IMAGE: image, ...acrEnvironment })
+`, { DIR: dir, MODE: "official", IMAGE: image })
   assert.equal(result.status, 0, result.stderr)
   assert.deepEqual(result.stdout.trim().split("\n"), [acrImage, `${acr}@${workerDigest}`])
   assert.deepEqual(readFileSync(path.join(dir, "pulls"), "utf8").trim().split("\n"), [
@@ -112,117 +93,40 @@ echo "$HOST_PULLED_IMAGE"
   assert.doesNotMatch(result.stdout + result.stderr, /private-proxy-value/u)
 })
 
-test("Docker Hub origins are probed at the registry API host, not the website", t => {
-  const dir = directory(t)
-  const busyboxImage = `docker.io/library/busybox@${digest}`
-  const result = run(`${pulls}
-host_pull_image "$IMAGE"
-echo "$HOST_PULLED_IMAGE"
-`, { DIR: dir, MODE: "official", IMAGE: busyboxImage, PROBE_MODE: "acr-fast" })
-  assert.equal(result.status, 0, result.stderr)
-  assert.equal(result.stdout.trim(), acrImage)
-  const probes = readFileSync(path.join(dir, "probes"), "utf8").trim().split("\n")
-  assert.ok(probes.some(endpoint => endpoint.startsWith("https://registry-1.docker.io/v2/library/busybox/manifests/sha256:")), probes.join("\n"))
-  assert.ok(!probes.some(endpoint => endpoint.startsWith("https://docker.io/")), probes.join("\n"))
-})
-
 test("a successful company mirror never contacts the origin", t => {
   const dir = directory(t)
   const result = run(`${pulls}\nhost_pull_image "$IMAGE"`, {
-    DIR: dir, MODE: "official", IMAGE: image, ...acrEnvironment,
+    DIR: dir, MODE: "official", IMAGE: image,
   })
   assert.equal(result.status, 0, result.stderr)
-  assert.equal(existsSync(path.join(dir, "probes")), false)
   assert.equal(readFileSync(path.join(dir, "pulls"), "utf8"), `${acrImage}\n`)
 })
 
-test("auto mode tries the faster ACR source first", t => {
+test("a failed company mirror falls back to the original registry", t => {
   const dir = directory(t)
   const result = run(`${pulls}\nhost_pull_image "$IMAGE"\necho "$HOST_PULLED_IMAGE"`, {
-    DIR: dir, MODE: "official", IMAGE: image, PROBE_MODE: "acr-fast",
-  })
-  assert.equal(result.status, 0, result.stderr)
-  assert.equal(result.stdout.trim(), acrImage)
-  assert.equal(readFileSync(path.join(dir, "probes"), "utf8").trim().split("\n").length, 2)
-  assert.equal(readFileSync(path.join(dir, "pulls"), "utf8"), `${acrImage}\n`)
-  assert.match(result.stderr, /Checking image sources for ghcr\.io/u)
-  assert.match(result.stderr, /Preferred image source: linksense-registry\.cn-shenzhen\.cr\.aliyuncs\.com/u)
-})
-
-test("auto mode tries a faster origin before ACR", t => {
-  const dir = directory(t)
-  const result = run(`${pulls}\nhost_pull_image "$IMAGE"\necho "$HOST_PULLED_IMAGE"`, {
-    DIR: dir, MODE: "official", IMAGE: image, PROBE_MODE: "origin-fast",
+    DIR: dir, MODE: "acr-fail", IMAGE: image,
   })
   assert.equal(result.status, 0, result.stderr)
   assert.equal(result.stdout.trim(), image)
-  assert.equal(readFileSync(path.join(dir, "pulls"), "utf8"), `${image}\n`)
+  assert.deepEqual(readFileSync(path.join(dir, "pulls"), "utf8").trim().split("\n"), [acrImage, image])
 })
 
-test("auto mode ranks normal registry authentication responses by response time", t => {
-  const dir = directory(t)
-  const result = run(`${pulls}\nhost_pull_image "$IMAGE"\necho "$HOST_PULLED_IMAGE"`, {
-    DIR: dir, MODE: "official", IMAGE: image, PROBE_MODE: "auth-fast",
-  })
-  assert.equal(result.status, 0, result.stderr)
-  assert.equal(result.stdout.trim(), acrImage)
-  assert.equal(readFileSync(path.join(dir, "pulls"), "utf8"), `${acrImage}\n`)
-})
-
-test("auto mode preserves ACR-first order when probes tie", t => {
-  const dir = directory(t)
-  const result = run(`${pulls}\nhost_pull_image "$IMAGE"\necho "$HOST_PULLED_IMAGE"`, {
-    DIR: dir, MODE: "official", IMAGE: image, PROBE_MODE: "tie",
-  })
-  assert.equal(result.status, 0, result.stderr)
-  assert.equal(result.stdout.trim(), acrImage)
-})
-
-test("auto mode skips probing when the digest is already cached", t => {
+test("a cached digest is reused without any pull", t => {
   const dir = directory(t)
   writeFileSync(path.join(dir, "cache"), `${acrImage}\n`)
   const result = run(`${pulls}\nhost_pull_image "$IMAGE"\necho "$HOST_PULLED_IMAGE"`, {
-    DIR: dir, MODE: "official", IMAGE: image, PROBE_MODE: "origin-fast",
+    DIR: dir, MODE: "official", IMAGE: image,
   })
   assert.equal(result.status, 0, result.stderr)
   assert.equal(result.stdout.trim(), acrImage)
-  assert.equal(existsSync(path.join(dir, "probes")), false)
   assert.equal(existsSync(path.join(dir, "pulls")), false)
-})
-
-test("auto mode falls back after a real pull failure and reuses the successful source", t => {
-  const dir = directory(t)
-  const workerDigest = `sha256:${"b".repeat(64)}`
-  const workerImage = `ghcr.io/lingx-ai/linksense-worker@${workerDigest}`
-  const result = run(`${pulls}
-host_pull_image "$IMAGE"
-echo "$HOST_PULLED_IMAGE"
-IMAGE=${workerImage}
-host_pull_image "$IMAGE"
-echo "$HOST_PULLED_IMAGE"
-`, { DIR: dir, MODE: "origin-first-fails", IMAGE: image, PROBE_MODE: "origin-fast" })
-  assert.equal(result.status, 0, result.stderr)
-  assert.deepEqual(result.stdout.trim().split("\n"), [acrImage, `${acr}@${workerDigest}`])
-  assert.deepEqual(readFileSync(path.join(dir, "pulls"), "utf8").trim().split("\n"), [
-    image, acrImage, `${acr}@${workerDigest}`,
-  ])
-  assert.equal(readFileSync(path.join(dir, "probes"), "utf8").trim().split("\n").length, 2)
-})
-
-test("a responsive manifest endpoint is skipped if Docker cannot pull its layers", t => {
-  const dir = directory(t)
-  const result = run(`${pulls}\nhost_pull_image "$IMAGE"\necho "$HOST_PULLED_IMAGE"`, {
-    DIR: dir, MODE: "second", IMAGE: image, LINKSENSE_IMAGE_MIRRORS: explicitMirrors,
-  })
-  assert.equal(result.status, 0, result.stderr)
-  assert.equal(result.stdout.trim(), second)
-  assert.deepEqual(readFileSync(path.join(dir, "pulls"), "utf8").trim().split("\n"), [mirror, image, second])
 })
 
 test("the company mirror pull does not require the origin credential helper", t => {
   const dir = directory(t)
   const result = run(`${pulls}\nhost_pull_image "$IMAGE"\necho "$HOST_PULLED_IMAGE"`, {
-    DIR: dir, MODE: "credential", IMAGE: image, ...acrEnvironment,
+    DIR: dir, MODE: "credential", IMAGE: image,
   })
   assert.equal(result.status, 0, result.stderr)
   assert.equal(result.stdout.trim(), acrImage)
@@ -241,7 +145,7 @@ host_pull_attempt() {
 }
 DOCKER_CLI=docker
 host_network_diagnostics https://release.example "$IMAGE" "docker.io/library/busybox@${digest}"
-`, { DIR: dir, IMAGE: image, LINKSENSE_IMAGE_MIRROR_REPOSITORY: "off" })
+`, { DIR: dir, IMAGE: image, LINKSENSE_IMAGE_MIRROR: "off" })
   assert.equal(result.status, 1, result.stderr)
   assert.match(result.stderr, /\[LS_HOST_credential\].*docker-credential-missing/u)
   assert.match(result.stdout, /FAIL.*docker-pull:docker\.io\/library\/busybox/u)
@@ -253,62 +157,36 @@ host_network_diagnostics https://release.example "$IMAGE" "docker.io/library/bus
 test("an interrupted pull does not try the next registry", t => {
   const dir = directory(t)
   const result = run(`${pulls}\nhost_pull_image "$IMAGE"`, {
-    DIR: dir, MODE: "interrupted", IMAGE: image, ...acrEnvironment,
+    DIR: dir, MODE: "interrupted", IMAGE: image,
   })
   assert.equal(result.status, 130, result.stderr)
   assert.equal(readFileSync(path.join(dir, "pulls"), "utf8"), `${acrImage}\n`)
-  assert.equal(existsSync(path.join(dir, "probes")), false)
-})
-
-test("an interrupted auto-selected pull does not try the other registry", t => {
-  const dir = directory(t)
-  const result = run(`${pulls}\nhost_pull_image "$IMAGE"`, {
-    DIR: dir, MODE: "interrupted", IMAGE: image, PROBE_MODE: "origin-fast",
-  })
-  assert.equal(result.status, 130, result.stderr)
-  assert.equal(readFileSync(path.join(dir, "pulls"), "utf8"), `${image}\n`)
-  assert.equal(readFileSync(path.join(dir, "probes"), "utf8").trim().split("\n").length, 2)
 })
 
 test("disabling the company mirror pulls only from the origin", t => {
   const dir = directory(t)
   const result = run(`${pulls}\nhost_pull_image "$IMAGE"\necho "$HOST_PULLED_IMAGE"`, {
-    DIR: dir, MODE: "official", IMAGE: image, LINKSENSE_IMAGE_MIRROR_REPOSITORY: "off",
+    DIR: dir, MODE: "official", IMAGE: image, LINKSENSE_IMAGE_MIRROR: "off",
   })
   assert.equal(result.status, 0, result.stderr)
   assert.equal(result.stdout.trim(), image)
   assert.equal(readFileSync(path.join(dir, "pulls"), "utf8"), `${image}\n`)
-  assert.equal(existsSync(path.join(dir, "probes")), false)
 })
 
-test("all failed routes ask for a trusted mirror and never accept a missing digest", t => {
+test("all failed sources report the fallback hint and never accept a missing digest", t => {
   for (const mode of ["failed", "wrong-digest"]) {
     const dir = directory(t)
     const result = run(`${pulls}\nhost_pull_image "$IMAGE"`, {
-      DIR: dir, MODE: mode, IMAGE: image, ...acrEnvironment,
+      DIR: dir, MODE: mode, IMAGE: image,
     })
     assert.equal(result.status, 1, result.stderr)
     assert.match(result.stderr, /Unable to download.*Docker image/u)
-    assert.match(result.stderr, /LINKSENSE_IMAGE_MIRROR_REPOSITORY/u)
+    assert.match(result.stderr, /LINKSENSE_IMAGE_MIRROR=off/u)
     assert.doesNotMatch(result.stderr, /private-proxy-value/u)
     const attempts = readFileSync(path.join(dir, "pulls"), "utf8").trim().split("\n")
-    assert.ok(attempts.length >= 2)
-    assert.ok(attempts.includes(acrImage))
-    assert.ok(attempts.includes(image))
+    assert.deepEqual(attempts, [acrImage, image])
     for (const reference of attempts) assert.ok(reference.endsWith(`@${digest}`))
   }
-})
-
-test("a configured Docker Hub mirror preserves the repository prefix and immutable digest", t => {
-  const dir = directory(t)
-  const reference = `docker.io/library/busybox@${digest}`
-  const result = run(`${pulls}\nhost_pull_image "$IMAGE"\necho "$HOST_PULLED_IMAGE"`, {
-    DIR: dir, MODE: "mirror", IMAGE: reference,
-    LINKSENSE_IMAGE_MIRRORS: "docker.io=registry.example:5000/hub",
-  })
-  assert.equal(result.status, 0, result.stderr)
-  assert.equal(result.stdout.trim(), `registry.example:5000/hub/library/busybox@${digest}`)
-  assert.equal(existsSync(path.join(dir, "probes")), false)
 })
 
 test("all release images map to the company ACR repository by digest", () => {
@@ -323,34 +201,13 @@ test("all release images map to the company ACR repository by digest", () => {
   assert.doesNotMatch(result.stdout, /nju|dockerproxy|daocloud/u)
 })
 
-test("the company mirror repository can be overridden or disabled", () => {
-  const overridden = run("host_image_mirrors \"$IMAGE\"", {
-    IMAGE: image,
-    LINKSENSE_IMAGE_MIRROR_REPOSITORY: "linksense-registry-vpc.cn-shenzhen.cr.aliyuncs.com/rainbow/linksense",
-  })
-  assert.equal(overridden.status, 0, overridden.stderr)
-  assert.equal(overridden.stdout.trim(), `linksense-registry-vpc.cn-shenzhen.cr.aliyuncs.com/rainbow/linksense@${digest}`)
-
+test("the company mirror can be disabled and mutable image tags fail before pulling", () => {
   const disabled = run("host_image_mirrors \"$IMAGE\"", {
-    IMAGE: image, LINKSENSE_IMAGE_MIRROR_REPOSITORY: "off",
+    IMAGE: image, LINKSENSE_IMAGE_MIRROR: "off",
   })
   assert.equal(disabled.status, 0, disabled.stderr)
   assert.equal(disabled.stdout, "")
-})
 
-test("invalid mirror mappings and mutable image tags fail before pulling or probing", t => {
-  for (const mapping of [
-    "ghcr.io=https://mirror.example", "ghcr.io=user:secret@mirror.example", "ghcr.io=mirror.example; touch /tmp/injected",
-    "ghcr.io=mirror.example/../private", "ghcr.io=mirror.example\nx", "ghcr.io=mirror.example;;",
-    Array(9).fill("ghcr.io=mirror.example").join(";"),
-  ]) {
-    const dir = directory(t)
-    const result = run(`${pulls}\nhost_pull_image "$IMAGE"`, { DIR: dir, MODE: "official", IMAGE: image, LINKSENSE_IMAGE_MIRRORS: mapping })
-    assert.equal(result.status, 1, result.stderr)
-    assert.equal(existsSync(path.join(dir, "pulls")), false)
-    assert.equal(existsSync(path.join(dir, "probes")), false)
-    assert.doesNotMatch(result.stderr, /user:secret/u)
-  }
   const result = run(`host_pull_image ghcr.io/lingx-ai/linksense-api:latest`)
   assert.equal(result.status, 1)
   assert.match(result.stderr, /image_digest/u)
@@ -364,25 +221,11 @@ host_pull_image "$IMAGE"
 echo "$HOST_PULLED_IMAGE"
 test ! -f "$DIR/pulls"
 host_pull_image "$IMAGE" "$(($(date +%s) + 120))" probe
-`, { DIR: dir, MODE: "official", IMAGE: image, ...acrEnvironment })
+`, { DIR: dir, MODE: "official", IMAGE: image })
   assert.equal(result.status, 0, result.stderr)
   assert.equal(result.stdout.trim(), acrImage)
   assert.deepEqual(readFileSync(path.join(dir, "pulls"), "utf8").trim().split("\n"), [acrImage])
 })
-
-for (const locale of ["zh-CN", "en-US", "es-ES", "pt-BR", "fr-FR", "ja-JP"]) {
-  test(`automatic image source messages are translated for ${locale}`, () => {
-    const result = run(`
-host_text image_route_probe ghcr.io
-host_text image_route_selected linksense-registry.example
-`, { LINKSENSE_CLI_LANGUAGE: locale })
-    assert.equal(result.status, 0, result.stderr)
-    const messages = result.stdout.trim().split("\n")
-    assert.equal(messages.length, 2)
-    assert.notEqual(messages[0], "ghcr.io")
-    assert.notEqual(messages[1], "linksense-registry.example")
-  })
-}
 
 test("representative GHCR and Docker Hub images are pulled before larger application images", () => {
   const result = run(`${fn("release_image_keys")}\nEDITION=core\nrelease_image_keys`)
@@ -544,7 +387,6 @@ write_and_activate_runtime_env() { write_runtime_env; }
 pull_images
 `, {
     ...fixture,
-    ...acrEnvironment,
     DIR: dir,
     INSTALL_DIR: dir,
     EDITION: "core",
@@ -569,7 +411,6 @@ echo "$IMAGE_LINKSENSE_API"
     IMAGE: image,
     IMAGE_LINKSENSE_API: image,
     LINKSENSE_API_IMAGE: acrImage,
-    ...acrEnvironment,
   })
   assert.equal(cached.status, 0, cached.stderr)
   assert.equal(cached.stdout.trim(), acrImage)

@@ -1285,9 +1285,9 @@ activate_management_cli() {
         '  exit 1' \
         '}' \
         'if [ -n "${LINKSENSE_RELEASE_BASE_URL:-}" ]; then' \
-        "  exec sudo --preserve-env=http_proxy,https_proxy,HTTP_PROXY,HTTPS_PROXY,ALL_PROXY,all_proxy,NO_PROXY,no_proxy env LINKSENSE_INSTALL_DIR=$INSTALL_DIR \"LINKSENSE_CLI_LANGUAGE=\$cli_language\" \"LINKSENSE_IMAGE_MIRRORS=\${LINKSENSE_IMAGE_MIRRORS:-}\" \"LINKSENSE_IMAGE_MIRROR_REPOSITORY=\${LINKSENSE_IMAGE_MIRROR_REPOSITORY:-}\" \"LINKSENSE_HUGGINGFACE_MIRRORS=\${LINKSENSE_HUGGINGFACE_MIRRORS:-}\" \"LINKSENSE_RELEASE_BASE_URL=\$LINKSENSE_RELEASE_BASE_URL\" $INSTALL_DIR/bin/linksense-cli.sh \"\$@\"" \
+        "  exec sudo --preserve-env=http_proxy,https_proxy,HTTP_PROXY,HTTPS_PROXY,ALL_PROXY,all_proxy,NO_PROXY,no_proxy env LINKSENSE_INSTALL_DIR=$INSTALL_DIR \"LINKSENSE_CLI_LANGUAGE=\$cli_language\" \"LINKSENSE_IMAGE_MIRROR=\${LINKSENSE_IMAGE_MIRROR:-}\" \"LINKSENSE_HUGGINGFACE_MIRRORS=\${LINKSENSE_HUGGINGFACE_MIRRORS:-}\" \"LINKSENSE_RELEASE_BASE_URL=\$LINKSENSE_RELEASE_BASE_URL\" $INSTALL_DIR/bin/linksense-cli.sh \"\$@\"" \
         'fi' \
-        "exec sudo --preserve-env=http_proxy,https_proxy,HTTP_PROXY,HTTPS_PROXY,ALL_PROXY,all_proxy,NO_PROXY,no_proxy env LINKSENSE_INSTALL_DIR=$INSTALL_DIR \"LINKSENSE_CLI_LANGUAGE=\$cli_language\" \"LINKSENSE_IMAGE_MIRRORS=\${LINKSENSE_IMAGE_MIRRORS:-}\" \"LINKSENSE_IMAGE_MIRROR_REPOSITORY=\${LINKSENSE_IMAGE_MIRROR_REPOSITORY:-}\" \"LINKSENSE_HUGGINGFACE_MIRRORS=\${LINKSENSE_HUGGINGFACE_MIRRORS:-}\" $INSTALL_DIR/bin/linksense-cli.sh \"\$@\""
+        "exec sudo --preserve-env=http_proxy,https_proxy,HTTP_PROXY,HTTPS_PROXY,ALL_PROXY,all_proxy,NO_PROXY,no_proxy env LINKSENSE_INSTALL_DIR=$INSTALL_DIR \"LINKSENSE_CLI_LANGUAGE=\$cli_language\" \"LINKSENSE_IMAGE_MIRROR=\${LINKSENSE_IMAGE_MIRROR:-}\" \"LINKSENSE_HUGGINGFACE_MIRRORS=\${LINKSENSE_HUGGINGFACE_MIRRORS:-}\" $INSTALL_DIR/bin/linksense-cli.sh \"\$@\""
       launcher_path=/usr/local/bin/linksense
       install -d -m 0755 /usr/local/bin
     else

@@ -111,27 +111,17 @@ proxies are configured separately. Never infer one channel works from the other.
   official source before using it. Use `http://` for an HTTP proxy or `socks5h://`
   for SOCKS5 with remote DNS. Scope the proxy to the download command.
 - If GitHub files download but Docker pulls fail, check Docker Engine's own proxy
-  and run `--check-network`. The default
-  `LINKSENSE_IMAGE_MIRROR_REPOSITORY=auto` mode checks the exact digest in the
-  company Shenzhen ACR repository and its original GHCR or Docker Hub registry
-  in parallel. The first uncached image for each original registry gets a
-  five-second manifest probe, then the source with the lower response time is
-  tried first. Normal Registry authentication responses (`401`) count as
-  reachable. The real Docker pull remains the final check, and a successful
-  source is reused for later images from the same original registry during that
-  installer run. Inside an Alibaba Cloud VPC, set
-  `LINKSENSE_IMAGE_MIRROR_REPOSITORY=linksense-registry-vpc.cn-shenzhen.cr.aliyuncs.com/rainbow/linksense`.
-  No third-party registry mirror is used by default. A manifest response is not
-  proof that the image layers can be downloaded. Confirm actual Docker pull
-  success.
+  and run `--check-network`. The installer tries the exact digest in the company
+  Shenzhen ACR repository first, then falls back to the original GHCR or Docker
+  Hub registry if that pull fails. Both sources are pulled by the same digest,
+  so the image bytes are identical. No third-party registry mirror is used by
+  default. A registry response is not proof that the image layers can be
+  downloaded; confirm actual Docker pull success.
 - If the company mirror and the origin both fail, verify the exact release digest
-  with an actual pull. Set `LINKSENSE_IMAGE_MIRROR_REPOSITORY=off` to use only
-  the original registries, set it to a repository to use that mirror first, or
-  use an explicitly approved
-  origin=mirror mapping through `LINKSENSE_IMAGE_MIRRORS` as shown in the
-  [mirror configuration](deploy/release/HOST-ADAPTATION.md#registry-mirrors-for-release-images).
-  Never substitute `latest`, change the manifest digest, disable TLS, or send
-  upstream credentials to a mirror.
+  with an actual pull, or pre-pull the images with Docker. Set
+  `LINKSENSE_IMAGE_MIRROR=off` to use only the original registries. Never
+  substitute `latest`, change the manifest digest, disable TLS, or send upstream
+  credentials to a mirror.
 - Older released installers do not gain mirror support by downloading a new
   bootstrap. For those releases use an existing working Docker Engine proxy or
   request approval for proxy configuration. Do not change global Docker settings

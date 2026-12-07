@@ -52,19 +52,15 @@ The script verifies both `linux/amd64` and `linux/arm64` child manifests for eac
 
 ## Installer behavior
 
-- Default: `LINKSENSE_IMAGE_MIRROR_REPOSITORY=auto`.
-- Pin the public ACR first: set `LINKSENSE_IMAGE_MIRROR_REPOSITORY=linksense-registry.cn-shenzhen.cr.aliyuncs.com/rainbow/linksense`.
-- Inside the VPC: set `LINKSENSE_IMAGE_MIRROR_REPOSITORY=linksense-registry-vpc.cn-shenzhen.cr.aliyuncs.com/rainbow/linksense`.
-- Use only original registries: set `LINKSENSE_IMAGE_MIRROR_REPOSITORY=off`.
-- Explicit path-preserving mirrors still work through `LINKSENSE_IMAGE_MIRRORS=origin=host/prefix`, but they replace the company repository for that run.
+- Default: the installer tries the company ACR repository
+  `linksense-registry.cn-shenzhen.cr.aliyuncs.com/rainbow/linksense` first and
+  falls back to the original GHCR or Docker Hub reference when the pull fails.
+- Use only original registries: set `LINKSENSE_IMAGE_MIRROR=off`.
 
-In automatic mode, the first uncached image for each original registry probes
-the ACR and origin manifest endpoints in parallel for up to five seconds.
-Registry `200` and authentication `401` responses are reachable results. The
-lower time to first byte is tried first, with ACR retaining priority on an
-exact tie. The actual Docker pull verifies layer availability. A successful
-source remains preferred for later images from that original registry during
-the same installer run.
+Both references carry the exact release digest, so the pulled bytes are
+identical. The actual Docker pull verifies layer availability. If the mirror
+pull fails, the installer tries the original registry; if both fail, fix the
+registry route or Engine proxy before installing.
 
 Mirroring PostgreSQL, Redis, Silo, BusyBox, Elasticsearch, and Docling into a public or company-wide registry is redistribution. Confirm the upstream licenses, notices, and source-offer obligations before making the repository public. The Full tokenizer files are not container images and are not mirrored by this job; they continue to use the verified manifest URLs and `LINKSENSE_HUGGINGFACE_MIRRORS`.
 
@@ -85,14 +81,10 @@ A pull by digest also checks layer availability.
 docker pull "linksense-registry.cn-shenzhen.cr.aliyuncs.com/rainbow/linksense@$digest"
 ```
 
-Run the installer network check with the production registry setting:
+Run the installer network check. It pulls the exact digest from the company ACR
+first and falls back to the original registry when that pull fails. To verify
+the original registries without the mirror, run:
 
 ```sh
-LINKSENSE_IMAGE_MIRROR_REPOSITORY=linksense-registry.cn-shenzhen.cr.aliyuncs.com/rainbow/linksense \
-  sh install-core.sh --check-network
+LINKSENSE_IMAGE_MIRROR=off sh install-core.sh --check-network
 ```
-
-Run `sh install-core.sh --check-network` without the override to exercise
-automatic selection. If ACR is unreachable, the origin ranks first. If the
-preferred source cannot download layers, the installer tries the remaining
-source. If both fail, fix the registry route or Engine proxy before installing.

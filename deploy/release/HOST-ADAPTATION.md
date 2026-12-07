@@ -210,36 +210,20 @@ TLS checks, or print proxy credentials.
 
 ### Registry mirrors for release images
 
-The installer checks the local image cache before making network requests. The
-default `LINKSENSE_IMAGE_MIRROR_REPOSITORY=auto` mode compares the company
-Shenzhen ACR repository
-`linksense-registry.cn-shenzhen.cr.aliyuncs.com/rainbow/linksense` with the
-original GHCR or Docker Hub reference for the first uncached image from each
-original registry. Both manifest requests run in parallel with a shared
-five-second budget. HTTP `200` and normal Registry authentication `401`
-responses are treated as reachable, and lower time to first byte wins. An exact
-tie keeps ACR first. The selected source remains preferred for later images
-from the same original registry during that installer run.
-
-The manifest probe only orders candidates. Docker still pulls the exact digest
-and decides whether the image layers are usable. Gateway and BusyBox are
-processed before the larger application images so GHCR and Docker Hub routes
-are established early. Hosts in mainland China, Hong Kong, Singapore, Europe,
-the Americas, and other regions follow their observed registry response times.
-
-Inside an Alibaba Cloud VPC, use the VPC endpoint
-`linksense-registry-vpc.cn-shenzhen.cr.aliyuncs.com/rainbow/linksense` by setting
-`LINKSENSE_IMAGE_MIRROR_REPOSITORY`. The ACR repository stores all release
-images as immutable role-version tags but is pulled by digest. No third-party
-mirror is used by default.
+The installer checks the local image cache before making network requests. For
+every other image it tries the company Shenzhen ACR repository
+`linksense-registry.cn-shenzhen.cr.aliyuncs.com/rainbow/linksense` first and
+falls back to the original GHCR or Docker Hub reference when that pull fails.
+Both references carry the same immutable digest, so either source pulls
+identical bytes. Gateway and BusyBox are processed before the larger
+application images so GHCR and Docker Hub routes are established early.
 
 Using `script` (provided by macOS or util-linux), Docker's progress is observed:
 a pull without download or extraction progress for the first 30 seconds is
-stopped, then the next ranked source is tried. A cached layer alone does not
+stopped, then the original registry is tried. A cached layer alone does not
 count as progress. A progressing candidate may continue for up to 20 minutes.
-If `script` is
-missing, preflight asks for it before creating installation state rather than
-silently dropping the start timeout.
+If `script` is missing, preflight asks for it before creating installation
+state rather than silently dropping the start timeout.
 
 The same immutable digest is required at every registry. The verified release
 manifest is unchanged; Compose and the Runner use the verified image reference
@@ -251,32 +235,12 @@ Release automation mirrors all manifest images to the company ACR repository
 before publishing. See [ACR image mirror](../../docs/development/acr-image-mirror.md)
 for the required GitHub secrets, variables, endpoints, and verification steps.
 
-Leave `LINKSENSE_IMAGE_MIRROR_REPOSITORY` unset or set it to `auto` for automatic
-selection. Set it to a repository to use that mirror first, or to `off` to use
-only the original registries. For example, inside a VPC:
-
-```sh
-# Linux (use only this block for Linux)
-sudo --preserve-env=http_proxy,https_proxy,HTTP_PROXY,HTTPS_PROXY,ALL_PROXY,all_proxy,NO_PROXY,no_proxy \
-  env LINKSENSE_IMAGE_MIRROR_REPOSITORY='linksense-registry-vpc.cn-shenzhen.cr.aliyuncs.com/rainbow/linksense' sh install-core.sh
-```
-
-```sh
-# macOS (without sudo)
-LINKSENSE_IMAGE_MIRROR_REPOSITORY='linksense-registry-vpc.cn-shenzhen.cr.aliyuncs.com/rainbow/linksense' sh install-core.sh
-```
-
-For an explicitly approved path-preserving mirror, set
-`LINKSENSE_IMAGE_MIRRORS` to a semicolon-separated list of
-`origin=mirror-host[:port][/prefix]` mappings. This replaces automatic
-selection and the company repository for that run; include mappings for each
-origin you need. The mirror
-must serve the original repository path after its optional prefix, over HTTPS,
-and support the pinned digest. If all sources fail, the installer reports
-`[LS_HOST_pull]` and asks for a working Engine proxy or an approved mirror.
+Set `LINKSENSE_IMAGE_MIRROR=off` to pull only from the original registries, for
+example when the ACR endpoint is not reachable. No third-party registry mirror
+is configured. If all sources fail, the installer reports `[LS_HOST_pull]` and
+asks for a working Engine proxy or an approved mirror.
 Registry mirrors do not mirror GitHub release files; Full tokenizer assets use
-the separate setting below. Older immutable installers do not support this
-option.
+the separate setting below.
 
 ### Tokenizer asset mirrors for Full
 
@@ -285,8 +249,8 @@ manifest. For each file the installer tries the manifest URL first, then
 mirrors configured for its host, and accepts a download only when it matches
 the manifest SHA-256.
 When `LINKSENSE_HUGGINGFACE_MIRRORS` is unset, `huggingface.co` falls back to
-`hf-mirror.com`. Use the same semicolon-separated `origin=mirror-host[:port][/prefix]`
-syntax as `LINKSENSE_IMAGE_MIRRORS`, or `off` to disable fallback. The mirror
+`hf-mirror.com`. Use a semicolon-separated `origin=mirror-host[:port][/prefix]`
+list, or `off` to disable fallback. The mirror
 must serve the original file path after its optional prefix, over HTTPS.
 
 ```sh
@@ -297,9 +261,8 @@ sudo --preserve-env=http_proxy,https_proxy,HTTP_PROXY,HTTPS_PROXY,ALL_PROXY,all_
 
 The first file that downloads successfully selects the source used for the
 remaining tokenizer files. `--check-network` applies the same order and reports
-the source it would use. Registry image mirror settings
-(`LINKSENSE_IMAGE_MIRRORS` and `LINKSENSE_IMAGE_MIRROR_REPOSITORY`) do not apply
-to these files.
+the source it would use. The image mirror setting (`LINKSENSE_IMAGE_MIRROR`)
+does not apply to these files.
 
 ### Run the network check
 
