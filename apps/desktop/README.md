@@ -138,9 +138,14 @@ a correlation ID, and uncertain responses are reconciled against native history
 before the user can retry.
 
 Image input supports the native file picker, drag and drop, and clipboard
-screenshots. The host validates size, MIME type, actual image structure, and
-workspace boundaries before passing a local image to Codex. Draft text and
-pending image state remain in renderer memory.
+screenshots. Attach up to four images per message, up to 5 MiB each and 8 MiB
+combined. Crop or resize an image to 1,600 × 1,600 pixels or less if its
+dimensions exceed the limit. The host verifies image contents and keeps the
+files in the account's private directory before passing them to Codex. GIFs
+contribute one frame. Codex may include earlier images when continuing a task.
+If the full request is too large, the workbench explains how to continue with
+less data or start a new task. Draft text and pending image state remain in
+renderer memory.
 
 App Server exit clears in-memory approvals, questions, and Computer Use tickets.
 The replacement runtime reads native thread history. A persisted in-progress

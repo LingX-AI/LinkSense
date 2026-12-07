@@ -80,6 +80,10 @@ const zhCN = {
   imageInvalid: "请选择 PNG、JPEG、GIF 或 WebP 图片。",
   imageTooLarge: "图片过大。单张图片不能超过 5 MiB。",
   imageLimit: "每次最多添加 4 张图片。",
+  imageDimensions:
+    "图片像素尺寸过大。请裁剪或缩放后再添加，长宽均不超过 1600 像素即可。",
+  imagesTooLarge:
+    "本条消息的图片总大小不能超过 8 MiB。请移除部分图片或缩小图片。",
   imageModelUnsupported: "当前模型不支持图片输入，请更换模型或移除图片。",
   images: {
     add: "添加图片",
@@ -195,6 +199,8 @@ const zhCN = {
     unauthorized: "远程模型授权已失效。请重新登录或检查 Provider 配置。",
     sandbox: "本机沙箱未能执行这一步。请检查文件夹权限后重新发送。",
     transport: "与模型服务的连接中断。请检查网络后重新发送。",
+    requestTooLarge:
+      "本次请求包含历史内容，体积超过上限。请减少图片、缩短消息或开启新任务。",
     activeTurnNotSteerable:
       "当前运行阶段无法接收纠偏。请先停止，再发送新的指令。",
   },
@@ -289,6 +295,10 @@ export const desktopWorkbenchMessages = {
     imageInvalid: "Choose a PNG, JPEG, GIF, or WebP image.",
     imageTooLarge: "The image is too large. Each image must be 5 MiB or less.",
     imageLimit: "You can add up to 4 images at a time.",
+    imageDimensions:
+      "The image dimensions are too large. Crop it or resize it to 1,600 × 1,600 pixels or less before attaching it.",
+    imagesTooLarge:
+      "Images in one message can total up to 8 MiB. Remove some images or use smaller ones.",
     imageModelUnsupported:
       "The current model does not support image input. Choose another model or remove the images.",
     images: {
@@ -424,6 +434,8 @@ export const desktopWorkbenchMessages = {
         "The local sandbox could not complete this step. Check the folder permissions, then send a new turn.",
       transport:
         "The connection to the model service was interrupted. Check the network, then send a new turn.",
+      requestTooLarge:
+        "This request, including its history, is too large. Use fewer or smaller images, shorten your message, or start a new task.",
       activeTurnNotSteerable:
         "This running phase cannot accept a correction. Stop it first, then send new instructions.",
     },
@@ -518,6 +530,10 @@ export const desktopWorkbenchMessages = {
     imageTooLarge:
       "La imagen es demasiado grande. Cada imagen debe ocupar 5 MiB o menos.",
     imageLimit: "Puedes añadir hasta 4 imágenes a la vez.",
+    imageDimensions:
+      "Las dimensiones de la imagen son demasiado grandes. Recórtala o redúcela a 1600 × 1600 píxeles o menos antes de adjuntarla.",
+    imagesTooLarge:
+      "Las imágenes de un mensaje no pueden superar los 8 MiB en total. Quita alguna imagen o usa imágenes más pequeñas.",
     imageModelUnsupported:
       "El modelo actual no admite imágenes. Elige otro modelo o elimina las imágenes.",
     images: {
@@ -662,6 +678,8 @@ export const desktopWorkbenchMessages = {
         "El entorno aislado local no pudo completar este paso. Revisa los permisos de la carpeta y envía un turno nuevo.",
       transport:
         "Se interrumpió la conexión con el servicio del modelo. Revisa la red y envía un turno nuevo.",
+      requestTooLarge:
+        "La solicitud, incluido el historial, es demasiado grande. Usa menos imágenes o imágenes más pequeñas, acorta el mensaje o inicia una tarea nueva.",
       activeTurnNotSteerable:
         "Esta fase en ejecución no admite correcciones. Detenla antes de enviar nuevas instrucciones.",
     },
@@ -756,6 +774,10 @@ export const desktopWorkbenchMessages = {
     imageTooLarge:
       "A imagem é muito grande. Cada imagem deve ter no máximo 5 MiB.",
     imageLimit: "Você pode adicionar até 4 imagens por vez.",
+    imageDimensions:
+      "As dimensões da imagem são grandes demais. Recorte-a ou reduza-a para 1.600 × 1.600 pixels ou menos antes de anexá-la.",
+    imagesTooLarge:
+      "As imagens de uma mensagem podem somar até 8 MiB. Remova algumas imagens ou use versões menores.",
     imageModelUnsupported:
       "O modelo atual não aceita imagens. Escolha outro modelo ou remova as imagens.",
     images: {
@@ -902,6 +924,8 @@ export const desktopWorkbenchMessages = {
         "O ambiente isolado local não concluiu esta etapa. Verifique as permissões da pasta e envie um novo turno.",
       transport:
         "A conexão com o serviço do modelo foi interrompida. Verifique a rede e envie um novo turno.",
+      requestTooLarge:
+        "A solicitação, incluindo o histórico, é grande demais. Use menos imagens ou imagens menores, encurte a mensagem ou inicie uma nova tarefa.",
       activeTurnNotSteerable:
         "Esta fase em execução não aceita correções. Interrompa-a antes de enviar novas instruções.",
     },
@@ -999,6 +1023,10 @@ export const desktopWorkbenchMessages = {
     imageTooLarge:
       "L’image est trop volumineuse. Chaque image doit faire 5 Mio ou moins.",
     imageLimit: "Vous pouvez ajouter jusqu’à 4 images à la fois.",
+    imageDimensions:
+      "Les dimensions de l’image sont trop grandes. Recadrez-la ou réduisez-la à 1 600 × 1 600 pixels ou moins avant de la joindre.",
+    imagesTooLarge:
+      "Les images d’un message sont limitées à 8 Mio au total. Retirez des images ou utilisez des fichiers plus petits.",
     imageModelUnsupported:
       "Le modèle actuel ne prend pas en charge les images. Choisissez un autre modèle ou retirez les images.",
     images: {
@@ -1145,6 +1173,8 @@ export const desktopWorkbenchMessages = {
         "Le bac à sable local n’a pas pu terminer cette étape. Vérifiez les autorisations du dossier, puis envoyez un nouveau tour.",
       transport:
         "La connexion au service du modèle a été interrompue. Vérifiez le réseau, puis envoyez un nouveau tour.",
+      requestTooLarge:
+        "La requête, historique compris, est trop volumineuse. Utilisez moins d’images ou des fichiers plus petits, raccourcissez le message ou démarrez une nouvelle tâche.",
       activeTurnNotSteerable:
         "Cette phase en cours n’accepte pas de correction. Arrêtez-la avant d’envoyer de nouvelles instructions.",
     },
@@ -1237,6 +1267,10 @@ export const desktopWorkbenchMessages = {
     imageInvalid: "PNG、JPEG、GIF、または WebP 画像を選択してください。",
     imageTooLarge: "画像が大きすぎます。1 枚あたり 5 MiB 以下にしてください。",
     imageLimit: "一度に追加できる画像は 4 枚までです。",
+    imageDimensions:
+      "画像のピクセル寸法が大きすぎます。切り抜くか、縦横 1,600 ピクセル以下に縮小してから添付してください。",
+    imagesTooLarge:
+      "1 件のメッセージに添付できる画像は合計 8 MiB までです。画像を減らすか、ファイルサイズの小さい画像を使用してください。",
     imageModelUnsupported:
       "現在のモデルは画像入力に対応していません。別のモデルを選ぶか、画像を削除してください。",
     images: {
@@ -1373,6 +1407,8 @@ export const desktopWorkbenchMessages = {
         "ローカルサンドボックスでこの処理を完了できませんでした。フォルダー権限を確認してから、新しいターンを送信してください。",
       transport:
         "モデルサービスとの接続が中断されました。ネットワークを確認してから、新しいターンを送信してください。",
+      requestTooLarge:
+        "履歴を含むリクエストが大きすぎます。画像の枚数やファイルサイズを減らす、メッセージを短くする、または新しいタスクを開始してください。",
       activeTurnNotSteerable:
         "現在の実行段階では修正指示を受け付けられません。先に停止してから、新しい指示を送信してください。",
     },

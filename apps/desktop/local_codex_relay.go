@@ -18,6 +18,7 @@ const (
 	localModelGrantPath     = "/api/v1/desktop/local-model/grant"
 	localModelResponsesPath = "/api/v1/desktop/local-model/responses"
 	localModelMaxBody       = 16 << 20
+	localModelTooLargeCode  = "DESKTOP_CODEX_REQUEST_TOO_LARGE"
 )
 
 type localCodexRelay struct {
@@ -74,6 +75,11 @@ func (r *localCodexRelay) close() {
 func (d *Desktop) relayLocalModelResponse(w http.ResponseWriter, r *http.Request, lease accountLease) {
 	contentType, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	payload, err := io.ReadAll(http.MaxBytesReader(w, r.Body, localModelMaxBody))
+	var sizeErr *http.MaxBytesError
+	if errors.As(err, &sizeErr) {
+		localModelRelayError(w, http.StatusRequestEntityTooLarge, localModelTooLargeCode)
+		return
+	}
 	var body struct {
 		Model string `json:"model"`
 	}
@@ -95,6 +101,10 @@ func (d *Desktop) relayLocalModelResponse(w http.ResponseWriter, r *http.Request
 		return
 	}
 	defer response.Body.Close()
+	if response.StatusCode == http.StatusRequestEntityTooLarge && d.localCodexAuthorized(lease) {
+		localModelRelayError(w, http.StatusRequestEntityTooLarge, localModelTooLargeCode)
+		return
+	}
 	mediaType, _, _ := mime.ParseMediaType(response.Header.Get("Content-Type"))
 	if !d.localCodexAuthorized(lease) || (mediaType != "application/json" && mediaType != "text/event-stream") {
 		localModelRelayError(w, http.StatusBadGateway, "DESKTOP_CODEX_REQUEST_FAILED")

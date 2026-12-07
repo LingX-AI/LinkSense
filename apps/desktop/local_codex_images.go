@@ -6,7 +6,8 @@ import (
 	"image"
 	_ "image/gif"
 	_ "image/jpeg"
-	_ "image/png"
+	"image/png"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -17,18 +18,24 @@ import (
 )
 
 const (
-	localCodexImageDirectory    = "images"
-	localCodexMaxImages         = 4
-	localCodexMaxImageBytes     = 5 << 20
-	localCodexMaxImageDimension = 8192
-	localCodexMaxImagePixels    = 32_000_000
+	localCodexImageDirectory = "images"
+	localCodexMaxImages      = 4
+	localCodexMaxImageBytes  = 5 << 20
+	// Base64 expands the images by 4/3. Leave room for the rest of the request.
+	localCodexMaxImagesTotalBytes = 8 << 20
+	// Codex 0.174.0 preserves PNG, JPEG, and WebP bytes within its high-detail limits.
+	localCodexMaxImageDimension = 2048
+	localCodexImagePatchSize    = 32
+	localCodexMaxImagePatches   = 2500
 	localCodexMaxImageName      = 255
 )
 
 var (
-	errLocalCodexImageInvalid  = errors.New("DESKTOP_CODEX_IMAGE_INVALID")
-	errLocalCodexImageTooLarge = errors.New("DESKTOP_CODEX_IMAGE_TOO_LARGE")
-	errLocalCodexImageLimit    = errors.New("DESKTOP_CODEX_IMAGE_LIMIT")
+	errLocalCodexImageInvalid    = errors.New("DESKTOP_CODEX_IMAGE_INVALID")
+	errLocalCodexImageTooLarge   = errors.New("DESKTOP_CODEX_IMAGE_TOO_LARGE")
+	errLocalCodexImageDimensions = errors.New("DESKTOP_CODEX_IMAGE_DIMENSIONS")
+	errLocalCodexImageLimit      = errors.New("DESKTOP_CODEX_IMAGE_LIMIT")
+	errLocalCodexImagesTooLarge  = errors.New("DESKTOP_CODEX_IMAGES_TOO_LARGE")
 )
 
 type LocalCodexImage struct {
@@ -52,27 +59,24 @@ var localCodexImageFormats = map[string]localCodexImageFormat{
 }
 
 func storeLocalCodexImage(home, name, declaredMIME string, data []byte) (LocalCodexImage, error) {
-	if len(data) == 0 {
-		return LocalCodexImage{}, errLocalCodexImageInvalid
-	}
-	if len(data) > localCodexMaxImageBytes {
-		return LocalCodexImage{}, errLocalCodexImageTooLarge
-	}
 	name = localCodexImageName(name)
 	if name == "" {
 		return LocalCodexImage{}, errLocalCodexImageInvalid
 	}
-	config, format, err := image.DecodeConfig(bytes.NewReader(data))
-	imageFormat, ok := localCodexImageFormats[format]
-	if err != nil || !ok || !validLocalCodexImageEnvelope(format, data) ||
-		config.Width <= 0 || config.Height <= 0 ||
-		config.Width > localCodexMaxImageDimension || config.Height > localCodexMaxImageDimension ||
-		int64(config.Width)*int64(config.Height) > localCodexMaxImagePixels {
-		return LocalCodexImage{}, errLocalCodexImageInvalid
+	decoded, format, err := inspectLocalCodexImage(declaredMIME, data)
+	if err != nil {
+		return LocalCodexImage{}, err
 	}
-	if declaredMIME = normalizeLocalCodexImageMIME(declaredMIME); declaredMIME != "" &&
-		declaredMIME != imageFormat.mime {
-		return LocalCodexImage{}, errLocalCodexImageInvalid
+	if format.extension == "gif" {
+		// Materialize the first frame so the budget counts the actual PNG bytes.
+		var encoded bytes.Buffer
+		if err := png.Encode(&encoded, decoded); err != nil {
+			return LocalCodexImage{}, errLocalCodexImageInvalid
+		}
+		if encoded.Len() > localCodexMaxImageBytes {
+			return LocalCodexImage{}, errLocalCodexImageTooLarge
+		}
+		data, format = encoded.Bytes(), localCodexImageFormats["png"]
 	}
 	root, err := localCodexImageRoot(home)
 	if err != nil {
@@ -82,7 +86,7 @@ func storeLocalCodexImage(home, name, declaredMIME string, data []byte) (LocalCo
 	if id == "" {
 		return LocalCodexImage{}, errLocalCodexUnavailable
 	}
-	target := filepath.Join(root, id+"."+imageFormat.extension)
+	target := filepath.Join(root, id+"."+format.extension)
 	file, err := os.OpenFile(target, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return LocalCodexImage{}, errLocalCodexUnavailable
@@ -98,8 +102,8 @@ func storeLocalCodexImage(home, name, declaredMIME string, data []byte) (LocalCo
 		return LocalCodexImage{}, errLocalCodexUnavailable
 	}
 	return LocalCodexImage{
-		ID: id, Name: name, MIMEType: imageFormat.mime, Size: int64(len(data)),
-		Width: config.Width, Height: config.Height,
+		ID: id, Name: name, MIMEType: format.mime, Size: int64(len(data)),
+		Width: decoded.Bounds().Dx(), Height: decoded.Bounds().Dy(),
 	}, nil
 }
 
@@ -113,6 +117,7 @@ func resolveLocalCodexImagePaths(home string, ids []string) ([]string, error) {
 	}
 	seen := make(map[string]struct{}, len(ids))
 	paths := make([]string, 0, len(ids))
+	total := 0
 	for _, id := range ids {
 		if !validUUID(id) {
 			return nil, errLocalCodexImageInvalid
@@ -125,20 +130,25 @@ func resolveLocalCodexImagePaths(home string, ids []string) ([]string, error) {
 		if !ok {
 			return nil, errLocalCodexImageInvalid
 		}
-		data, err := os.ReadFile(path)
+		file, err := os.Open(path)
 		if err != nil {
 			return nil, errLocalCodexImageInvalid
 		}
-		extension := strings.TrimPrefix(filepath.Ext(path), ".")
-		declared := ""
-		for _, candidate := range localCodexImageFormats {
-			if candidate.extension == extension {
-				declared = candidate.mime
-				break
-			}
+		data, err := io.ReadAll(io.LimitReader(file, localCodexMaxImageBytes+1))
+		_ = file.Close()
+		if err != nil {
+			return nil, errLocalCodexImageInvalid
 		}
-		if _, err := inspectLocalCodexImage(declared, data); err != nil {
+		total += len(data)
+		if total > localCodexMaxImagesTotalBytes {
+			return nil, errLocalCodexImagesTooLarge
+		}
+		_, format, err := inspectLocalCodexImage("", data)
+		if err != nil {
 			return nil, err
+		}
+		if format.extension == "gif" || filepath.Ext(path) != "."+format.extension {
+			return nil, errLocalCodexImageInvalid
 		}
 		paths = append(paths, path)
 	}
@@ -163,26 +173,32 @@ func removeLocalCodexImage(home, id string) error {
 	return nil
 }
 
-func inspectLocalCodexImage(declaredMIME string, data []byte) (localCodexImageFormat, error) {
-	if len(data) == 0 {
-		return localCodexImageFormat{}, errLocalCodexImageInvalid
-	}
+func inspectLocalCodexImage(declaredMIME string, data []byte) (image.Image, localCodexImageFormat, error) {
 	if len(data) > localCodexMaxImageBytes {
-		return localCodexImageFormat{}, errLocalCodexImageTooLarge
+		return nil, localCodexImageFormat{}, errLocalCodexImageTooLarge
 	}
 	config, format, err := image.DecodeConfig(bytes.NewReader(data))
 	imageFormat, ok := localCodexImageFormats[format]
 	if err != nil || !ok || !validLocalCodexImageEnvelope(format, data) ||
-		config.Width <= 0 || config.Height <= 0 ||
-		config.Width > localCodexMaxImageDimension || config.Height > localCodexMaxImageDimension ||
-		int64(config.Width)*int64(config.Height) > localCodexMaxImagePixels {
-		return localCodexImageFormat{}, errLocalCodexImageInvalid
+		config.Width <= 0 || config.Height <= 0 {
+		return nil, localCodexImageFormat{}, errLocalCodexImageInvalid
 	}
 	if declaredMIME = normalizeLocalCodexImageMIME(declaredMIME); declaredMIME != "" &&
 		declaredMIME != imageFormat.mime {
-		return localCodexImageFormat{}, errLocalCodexImageInvalid
+		return nil, localCodexImageFormat{}, errLocalCodexImageInvalid
 	}
-	return imageFormat, nil
+	patchCount := func(dimension int) int {
+		return (dimension + localCodexImagePatchSize - 1) / localCodexImagePatchSize
+	}
+	if config.Width > localCodexMaxImageDimension || config.Height > localCodexMaxImageDimension ||
+		patchCount(config.Width)*patchCount(config.Height) > localCodexMaxImagePatches {
+		return nil, localCodexImageFormat{}, errLocalCodexImageDimensions
+	}
+	decoded, _, err := image.Decode(bytes.NewReader(data))
+	if err != nil {
+		return nil, localCodexImageFormat{}, errLocalCodexImageInvalid
+	}
+	return decoded, imageFormat, nil
 }
 
 func localCodexImageRoot(home string) (string, error) {
@@ -208,8 +224,7 @@ func localCodexStoredImagePath(root, id string) (string, bool) {
 	for _, format := range localCodexImageFormats {
 		path := filepath.Join(root, id+"."+format.extension)
 		info, err := os.Lstat(path)
-		if err != nil || !info.Mode().IsRegular() || info.Size() <= 0 ||
-			info.Size() > localCodexMaxImageBytes {
+		if err != nil || !info.Mode().IsRegular() || info.Size() <= 0 {
 			continue
 		}
 		canonical, err := filepath.EvalSymlinks(path)

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"net/http"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -86,6 +87,7 @@ const (
 	LocalCodexErrorUnauthorized           LocalCodexErrorCode = "unauthorized"
 	LocalCodexErrorSandbox                LocalCodexErrorCode = "sandbox"
 	LocalCodexErrorTransport              LocalCodexErrorCode = "transport"
+	LocalCodexErrorRequestTooLarge        LocalCodexErrorCode = "requestTooLarge"
 	LocalCodexErrorActiveTurnNotSteerable LocalCodexErrorCode = "activeTurnNotSteerable"
 )
 
@@ -1355,10 +1357,16 @@ func projectLocalCodexError(raw json.RawMessage) LocalCodexErrorCode {
 	if json.Unmarshal(raw, &object) != nil || len(object) != 1 {
 		return ""
 	}
-	for key := range object {
+	for key, value := range object {
 		switch key {
 		case "httpConnectionFailed", "responseStreamConnectionFailed",
 			"responseStreamDisconnected", "responseTooManyFailedAttempts":
+			var status struct {
+				HTTPStatusCode int `json:"httpStatusCode"`
+			}
+			if json.Unmarshal(value, &status) == nil && status.HTTPStatusCode == http.StatusRequestEntityTooLarge {
+				return LocalCodexErrorRequestTooLarge
+			}
 			return LocalCodexErrorTransport
 		case "activeTurnNotSteerable":
 			return LocalCodexErrorActiveTurnNotSteerable

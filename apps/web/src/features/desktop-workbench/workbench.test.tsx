@@ -29,6 +29,8 @@ import { BootstrapProvider } from "@/app/bootstrap-context"
 import { BootstrapContext } from "@/app/bootstrap-state"
 import i18n from "@/i18n"
 
+import { maxLocalImagesTotalBytes } from "./local-codex-bridge"
+import { desktopWorkbenchMessages } from "./messages"
 import { desktopLocalPath, desktopSettingsPath } from "./paths"
 
 const native = vi.hoisted(() => ({
@@ -746,13 +748,94 @@ describe("macOS desktop workbench", () => {
     expect(native.importImage).not.toHaveBeenCalled()
   })
 
+  it("rejects a known oversized image batch before import and uses the normalized size of a GIF", async () => {
+    native.recheck.mockResolvedValue(ready)
+    native.status.mockResolvedValue(ready)
+    native.threads.mockResolvedValue({ threads: [] })
+    native.removeImage.mockResolvedValue(undefined)
+    const halfBudget = maxLocalImagesTotalBytes / 2
+    const nextImageID = "60000000-0000-4000-8000-000000000002"
+    native.importImage
+      .mockResolvedValueOnce({
+        ...importedImage("first.png"),
+        size: halfBudget,
+      })
+      .mockResolvedValueOnce({
+        ...importedImage("second.gif", nextImageID),
+        size: halfBudget + 1,
+      })
+    renderApp(desktopLocalPath)
+
+    const input = await findImageFileInput()
+    await waitFor(() => expect(input).toBeEnabled())
+    const first = new File([new Uint8Array(halfBudget)], "first.png", {
+      type: "image/png",
+    })
+    const oversizedBatch = new File(
+      [new Uint8Array(halfBudget + 1)],
+      "extra.png",
+      { type: "image/png" }
+    )
+    fireEvent.change(input, { target: { files: [first, oversizedBatch] } })
+    expect(await screen.findByText(title("imagesTooLarge"))).toBeVisible()
+    expect(native.importImage).not.toHaveBeenCalled()
+
+    await userEvent.upload(input, first)
+    expect(await screen.findByText("first.png")).toBeVisible()
+    await userEvent.upload(
+      input,
+      new File([new Uint8Array([1])], "second.gif", { type: "image/gif" })
+    )
+    expect(await screen.findByText(title("imagesTooLarge"))).toBeVisible()
+    expect(native.removeImage).toHaveBeenCalledExactlyOnceWith(nextImageID)
+    expect(screen.queryByText("second.gif")).not.toBeInTheDocument()
+    expect(screen.getByText("first.png")).toBeVisible()
+  })
+
+  it("keeps the draft and attachments when the native submission rejects the image budget", async () => {
+    native.recheck.mockResolvedValue(ready)
+    native.status.mockResolvedValue(ready)
+    native.threads.mockResolvedValue({ threads: [] })
+    native.workspace.mockResolvedValue({
+      id: "fixture-workspace",
+      name: "fixture folder",
+    })
+    native.importImage.mockResolvedValue(importedImage("fixture.png"))
+    native.start.mockRejectedValue(new Error("DESKTOP_CODEX_IMAGES_TOO_LARGE"))
+    renderApp(desktopLocalPath)
+
+    const input = await findImageFileInput()
+    await waitFor(() => expect(input).toBeEnabled())
+    await userEvent.upload(
+      input,
+      new File([new Uint8Array([1])], "fixture.png", { type: "image/png" })
+    )
+    expect(await screen.findByText("fixture.png")).toBeVisible()
+    await userEvent.click(
+      screen.getByRole("button", { name: title("chooseWorkspace") })
+    )
+    const composer = screen.getByRole("textbox", {
+      name: i18n.t("conversation.messageInput"),
+    })
+    await userEvent.type(composer, "Inspect the screenshot.")
+    const send = screen.getByRole("button", {
+      name: i18n.t("conversation.send"),
+    })
+    expect(send).toBeEnabled()
+    await userEvent.click(send)
+    expect(await screen.findByText(title("imagesTooLarge"))).toBeVisible()
+    expect(composer).toHaveValue("Inspect the screenshot.")
+    expect(screen.getByText("fixture.png")).toBeVisible()
+    expect(native.start).toHaveBeenCalledTimes(1)
+  })
+
   it("maps native image validation failures and fences a late import after account change", async () => {
     native.recheck.mockResolvedValue(ready)
     native.status.mockResolvedValue(ready)
     native.threads.mockResolvedValue({ threads: [] })
-    native.importImage.mockRejectedValueOnce(
-      new Error("DESKTOP_CODEX_IMAGE_INVALID")
-    )
+    native.importImage
+      .mockRejectedValueOnce(new Error("DESKTOP_CODEX_IMAGE_INVALID"))
+      .mockRejectedValueOnce(new Error("DESKTOP_CODEX_IMAGE_DIMENSIONS"))
     const view = renderApp(desktopLocalPath)
     const input = await findImageFileInput()
     await waitFor(() => expect(input).toBeEnabled())
@@ -761,6 +844,11 @@ describe("macOS desktop workbench", () => {
       new File([new Uint8Array([1])], "forged.png", { type: "image/png" })
     )
     expect(await screen.findByText(title("imageInvalid"))).toBeVisible()
+    await userEvent.upload(
+      input,
+      new File([new Uint8Array([1])], "oversized.png", { type: "image/png" })
+    )
+    expect(await screen.findByText(title("imageDimensions"))).toBeVisible()
 
     const pending = deferred()
     native.importImage.mockImplementationOnce(() => pending.promise)
@@ -771,6 +859,30 @@ describe("macOS desktop workbench", () => {
     view.switchAccount()
     await act(async () => pending.resolve(importedImage("late.png")))
     expect(screen.queryByText("late.png")).toBeNull()
+  })
+
+  it("resolves attachment limits and request overflow in all six workbench locales", () => {
+    const keys = [
+      "imageDimensions",
+      "imagesTooLarge",
+      "turnError.requestTooLarge",
+    ]
+    const copy = Object.entries(desktopWorkbenchMessages).map(
+      ([locale, messages]) => {
+        const expected = [
+          messages.imageDimensions,
+          messages.imagesTooLarge,
+          messages.turnError.requestTooLarge,
+        ]
+        const translate = i18n.getFixedT(locale)
+        expect(keys.map((key) => translate(`desktopWorkbench.${key}`))).toEqual(
+          expected
+        )
+        return expected
+      }
+    )
+    for (const index of keys.keys())
+      expect(new Set(copy.map((messages) => messages[index])).size).toBe(6)
   })
 
   it("disables image input when the selected remote model has no image capability", async () => {
@@ -1231,29 +1343,32 @@ describe("macOS desktop workbench", () => {
     ).toBeVisible()
   })
 
-  it("shows a stable actionable message for a native turn failure", async () => {
-    native.recheck.mockResolvedValue(ready)
-    native.status.mockResolvedValue(ready)
-    native.threads.mockResolvedValue({ threads: [localThread] })
-    native.thread.mockResolvedValue(localThread)
-    native.history.mockResolvedValue({
-      turns: [
-        {
-          id: "failed-turn",
-          status: "failed",
-          errorCode: "unauthorized",
-          items: [],
-        },
-      ],
-    })
-    native.approvals.mockResolvedValue([])
-    renderApp(`${desktopLocalPath}/${localId}`)
+  it.each(["unauthorized", "requestTooLarge"])(
+    "shows a stable actionable message for native turn failure %s",
+    async (errorCode) => {
+      native.recheck.mockResolvedValue(ready)
+      native.status.mockResolvedValue(ready)
+      native.threads.mockResolvedValue({ threads: [localThread] })
+      native.thread.mockResolvedValue(localThread)
+      native.history.mockResolvedValue({
+        turns: [
+          {
+            id: "failed-turn",
+            status: "failed",
+            errorCode,
+            items: [],
+          },
+        ],
+      })
+      native.approvals.mockResolvedValue([])
+      renderApp(`${desktopLocalPath}/${localId}`)
 
-    expect(
-      await screen.findByText(title("turnError.unauthorized"))
-    ).toBeVisible()
-    expect(screen.queryByText(title("turnStatus.failed"))).toBeNull()
-  })
+      expect(
+        await screen.findByText(title(`turnError.${errorCode}`))
+      ).toBeVisible()
+      expect(screen.queryByText(title("turnStatus.failed"))).toBeNull()
+    }
+  )
 
   it("renders native plan updates and file changes, then collapses the completed plan", async () => {
     const changedPath = "/fixture/workspace/plan-output.txt"

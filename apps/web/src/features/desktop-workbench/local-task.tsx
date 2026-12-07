@@ -82,6 +82,9 @@ import {
 } from "./local-artifact-preview"
 import {
   localCodex,
+  localImageMimeTypes,
+  maxLocalImageBytes,
+  maxLocalImagesTotalBytes,
   type LocalCodexFileChange,
   type LocalCodexImage,
   type LocalCodexPendingSubmission,
@@ -107,13 +110,6 @@ import { WorkbenchLoadMore, WorkbenchMessage } from "./workbench-parts"
 
 const maxPromptBytes = 128 * 1024
 const maxLocalImages = 4
-const maxLocalImageBytes = 5 * 1024 * 1024
-const localImageMimeTypes = [
-  "image/gif",
-  "image/jpeg",
-  "image/png",
-  "image/webp",
-] as const
 const localTranscriptVirtualizationThreshold = 30
 const localTranscriptItemsPerRow = 8
 const localTranscriptStaticItemLimit = 64
@@ -186,6 +182,7 @@ export function LocalTask({
   const composerInput = useRef<HTMLTextAreaElement>(null)
   const imageInput = useRef<HTMLInputElement>(null)
   const imagesRef = useRef<LocalImageDraft[]>([])
+  const importingImages = useRef(false)
   const dragDepth = useRef(0)
   const transcriptNavigation = useRef<ConversationThreadNavigation>(null)
   const {
@@ -221,9 +218,7 @@ export function LocalTask({
     | "stopFailed"
     | "submitRetrySafe"
     | "imageFailed"
-    | "imageInvalid"
-    | "imageTooLarge"
-    | "imageLimit"
+    | LocalImageError
     | "imageModelUnsupported"
     | "reviewFailed"
   >()
@@ -273,9 +268,6 @@ export function LocalTask({
   useEffect(() => {
     inRuntimeRef.current = inRuntime
   }, [inRuntime])
-  useEffect(() => {
-    imagesRef.current = images
-  }, [images])
 
   const threadKey = useMemo(
     () => [...codex.activeKey, "thread", threadId] as const,
@@ -471,6 +463,7 @@ export function LocalTask({
     !oversized &&
     !imageModelUnsupported &&
     !codex.submitting &&
+    !imagesPending &&
     !submission
   )
   const canStartTurn = Boolean(
@@ -626,7 +619,13 @@ export function LocalTask({
     }
   }
   const addImages = async (files: readonly File[]) => {
-    if (imagesPending || files.length === 0) return
+    if (
+      readOnly ||
+      codex.submitting ||
+      importingImages.current ||
+      files.length === 0
+    )
+      return
     if (selectedModel?.supports_image_input !== true) {
       setError("imageModelUnsupported")
       return
@@ -653,6 +652,21 @@ export function LocalTask({
       )
       return
     }
+    let totalBytes = imagesRef.current.reduce(
+      (sum, image) => sum + image.size,
+      0
+    )
+    const sourceBytes = files.reduce(
+      (sum, file) =>
+        // Native import can change the size of GIFs and files with an unknown format.
+        file.type === "image/gif" || !file.type ? sum : sum + file.size,
+      0
+    )
+    if (totalBytes + sourceBytes > maxLocalImagesTotalBytes) {
+      setError("imagesTooLarge")
+      return
+    }
+    importingImages.current = true
     setImagesPending(true)
     setError(undefined)
     const imported: LocalImageDraft[] = []
@@ -663,45 +677,45 @@ export function LocalTask({
           const image = await inRuntime(() =>
             localCodex.importImage(file.name, file.type, base64)
           )
+          totalBytes += image.size
+          if (totalBytes > maxLocalImagesTotalBytes) {
+            revokeLocalImagePreview(previewUrl)
+            await inRuntime(() => localCodex.removeImage(image.id)).catch(
+              () => undefined
+            )
+            if (mounted.current) setError("imagesTooLarge")
+            break
+          }
           imported.push({ ...image, previewUrl })
         } catch (error) {
           revokeLocalImagePreview(previewUrl)
           throw error
         }
       }
-      if (!mounted.current) {
+    } catch (error) {
+      if (mounted.current) setError(localImageError(error) ?? "imageFailed")
+    } finally {
+      importingImages.current = false
+      if (mounted.current) {
+        imagesRef.current = [...imagesRef.current, ...imported]
+        setImages(imagesRef.current)
+        setImagesPending(false)
+      } else {
         for (const image of imported) {
           revokeLocalImagePreview(image.previewUrl)
           void inRuntime(() => localCodex.removeImage(image.id)).catch(
             () => undefined
           )
         }
-        return
       }
-      setImages((current) => {
-        const next = [...current, ...imported]
-        imagesRef.current = next
-        return next
-      })
-    } catch (error) {
-      if (mounted.current) setError(localImageError(error))
-      if (imported.length > 0 && mounted.current) {
-        setImages((current) => {
-          const next = [...current, ...imported]
-          imagesRef.current = next
-          return next
-        })
-      }
-    } finally {
-      if (mounted.current) setImagesPending(false)
     }
   }
   const removeImage = (image: LocalImageDraft) => {
-    setImages((current) => {
-      const next = current.filter((candidate) => candidate.id !== image.id)
-      imagesRef.current = next
-      return next
-    })
+    imagesRef.current = imagesRef.current.filter(
+      (candidate) => candidate.id !== image.id
+    )
+    setImages(imagesRef.current)
+    if (error === "imagesTooLarge") setError(undefined)
     revokeLocalImagePreview(image.previewUrl)
     void inRuntime(() => localCodex.removeImage(image.id)).catch(() => {
       if (mounted.current && isLoginSessionCurrent(login))
@@ -745,9 +759,9 @@ export function LocalTask({
   }
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
-    if (!canSubmit) return
+    if (!canSubmit || importingImages.current) return
     const prompt = draft.trim()
-    const imageIds = images.map((image) => image.id)
+    const imageIds = imagesRef.current.map((image) => image.id)
     setError(undefined)
     void codex.submit(async () => {
       try {
@@ -823,13 +837,16 @@ export function LocalTask({
             })
           }
         }
-      } catch {
+      } catch (error) {
         if (mounted.current && isLoginSessionCurrent(login)) {
           void cache.invalidateQueries({
             queryKey: [...codex.activeKey, "list"],
           })
           if (threadId) void cache.invalidateQueries({ queryKey: threadKey })
-          setError(activeTurn ? "steerFailed" : "submitFailed")
+          setError(
+            localImageError(error) ??
+              (activeTurn ? "steerFailed" : "submitFailed")
+          )
         }
       }
     })
@@ -1306,7 +1323,7 @@ export function LocalTask({
                         aria-label={t("desktopWorkbench.images.remove", {
                           name: image.name,
                         })}
-                        disabled={codex.submitting}
+                        disabled={codex.submitting || imagesPending}
                         onClick={() => removeImage(image)}
                       >
                         <XIcon aria-hidden="true" />
@@ -2358,12 +2375,20 @@ function revokeLocalImagePreview(previewUrl: string) {
     URL.revokeObjectURL(previewUrl)
 }
 
-function localImageError(
-  error: unknown
-): "imageFailed" | "imageInvalid" | "imageTooLarge" | "imageLimit" {
+type LocalImageError =
+  | "imageInvalid"
+  | "imageTooLarge"
+  | "imageDimensions"
+  | "imageLimit"
+  | "imagesTooLarge"
+
+function localImageError(error: unknown): LocalImageError | undefined {
   const message = error instanceof Error ? error.message : String(error)
+  if (message.includes("DESKTOP_CODEX_IMAGES_TOO_LARGE"))
+    return "imagesTooLarge"
   if (message.includes("DESKTOP_CODEX_IMAGE_TOO_LARGE")) return "imageTooLarge"
+  if (message.includes("DESKTOP_CODEX_IMAGE_DIMENSIONS"))
+    return "imageDimensions"
   if (message.includes("DESKTOP_CODEX_IMAGE_LIMIT")) return "imageLimit"
   if (message.includes("DESKTOP_CODEX_IMAGE_INVALID")) return "imageInvalid"
-  return "imageFailed"
 }

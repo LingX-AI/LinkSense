@@ -81,6 +81,7 @@ const turnSchema = z.object({
       "unauthorized",
       "sandbox",
       "transport",
+      "requestTooLarge",
       "activeTurnNotSteerable",
     ])
     .optional(),
@@ -284,17 +285,24 @@ const artifactSchema = z.discriminatedUnion("state", [
   z.object({ state: z.literal("text"), name: id, text: z.string() }),
   z.object({ state: z.literal("unsupported"), name: id }),
 ])
+export const maxLocalImageBytes = 5 * 1024 * 1024
+export const maxLocalImagesTotalBytes = 8 * 1024 * 1024
+const storedLocalImageMimeTypes = [
+  "image/jpeg",
+  "image/png",
+  "image/webp",
+] as const
+export const localImageMimeTypes = [
+  "image/gif",
+  ...storedLocalImageMimeTypes,
+] as const
 const imageSchema = z.strictObject({
   id: z.uuid(),
   name: id,
-  mimeType: z.enum(["image/gif", "image/jpeg", "image/png", "image/webp"]),
-  size: z
-    .number()
-    .int()
-    .positive()
-    .max(5 * 1024 * 1024),
-  width: z.number().int().positive().max(8192),
-  height: z.number().int().positive().max(8192),
+  mimeType: z.enum(storedLocalImageMimeTypes),
+  size: z.number().int().positive().max(maxLocalImageBytes),
+  width: z.number().int().positive().max(2048),
+  height: z.number().int().positive().max(2048),
 })
 
 export type LocalCodexStatus = z.infer<typeof localCodexStatusSchema>

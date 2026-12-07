@@ -83,21 +83,16 @@ function runRequiredGoTests({ expected, tags, listPattern, env = process.env }) 
 }
 
 function runInstalledCodexAcceptance() {
-  const expected =
-    process.platform === "darwin"
-      ? [
-          "TestLocalCodexInstalledCLI",
-          "TestLocalCodexInstalledCLISchemaCompatibility",
-          "TestLocalCodexInstalledCLIComputerApprovals",
-          "TestLocalCodexInstalledCLIIgnoresWorkspaceConfiguration",
-          "TestLocalCodexInstalledCLIKeepsAccountHistoryPrivate",
-        ]
-      : [
-          "TestLocalCodexInstalledCLI",
-          "TestLocalCodexInstalledCLISchemaCompatibility",
-          "TestLocalCodexInstalledCLIIgnoresWorkspaceConfiguration",
-          "TestLocalCodexInstalledCLIKeepsAccountHistoryPrivate",
-        ];
+  const expected = [
+    "TestLocalCodexInstalledCLI",
+    "TestLocalCodexInstalledCLISchemaCompatibility",
+    "TestLocalCodexInstalledCLIImageRelay",
+    "TestLocalCodexInstalledCLIIgnoresWorkspaceConfiguration",
+    "TestLocalCodexInstalledCLIKeepsAccountHistoryPrivate",
+  ];
+  if (process.platform === "darwin") {
+    expected.push("TestLocalCodexInstalledCLIComputerApprovals");
+  }
   runRequiredGoTests({
     expected,
     tags: "desktop_local_codex_integration",
