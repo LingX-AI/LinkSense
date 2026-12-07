@@ -637,11 +637,15 @@ host_rank_image_sources() (
       host_source_index=$((host_source_index + 1))
       (
         host_source_repo=${host_source_ref#*/}
+        host_source_host=${host_source_ref%%/*}
+        # docker.io serves the website, not the registry API; probing it would
+        # rank a redirect to www.docker.com instead of registry reachability.
+        [ "$host_source_host" != docker.io ] || host_source_host=registry-1.docker.io
         host_probe=$(LC_ALL=C curl -q --proto '=https' --proto-redir '=https' \
           --connect-timeout 3 --max-time "$host_probe_seconds" --max-redirs 3 -sSL -o /dev/null \
           -H 'Accept: application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json' \
           -w '%{http_code} %{time_starttransfer}' \
-          "https://${host_source_ref%%/*}/v2/${host_source_repo%@*}/manifests/${host_source_repo#*@}" 2>/dev/null || true)
+          "https://${host_source_host}/v2/${host_source_repo%@*}/manifests/${host_source_repo#*@}" 2>/dev/null || true)
         case "$host_probe" in
           200\ *|401\ *) host_rank=0 ;;
           *) host_rank=1; host_probe='000 0' ;;

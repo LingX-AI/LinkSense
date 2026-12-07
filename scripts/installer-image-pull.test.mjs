@@ -112,6 +112,20 @@ echo "$HOST_PULLED_IMAGE"
   assert.doesNotMatch(result.stdout + result.stderr, /private-proxy-value/u)
 })
 
+test("Docker Hub origins are probed at the registry API host, not the website", t => {
+  const dir = directory(t)
+  const busyboxImage = `docker.io/library/busybox@${digest}`
+  const result = run(`${pulls}
+host_pull_image "$IMAGE"
+echo "$HOST_PULLED_IMAGE"
+`, { DIR: dir, MODE: "official", IMAGE: busyboxImage, PROBE_MODE: "acr-fast" })
+  assert.equal(result.status, 0, result.stderr)
+  assert.equal(result.stdout.trim(), acrImage)
+  const probes = readFileSync(path.join(dir, "probes"), "utf8").trim().split("\n")
+  assert.ok(probes.some(endpoint => endpoint.startsWith("https://registry-1.docker.io/v2/library/busybox/manifests/sha256:")), probes.join("\n"))
+  assert.ok(!probes.some(endpoint => endpoint.startsWith("https://docker.io/")), probes.join("\n"))
+})
+
 test("a successful company mirror never contacts the origin", t => {
   const dir = directory(t)
   const result = run(`${pulls}\nhost_pull_image "$IMAGE"`, {
