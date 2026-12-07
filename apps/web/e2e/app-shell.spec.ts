@@ -4953,6 +4953,57 @@ test("user message editor uses a shorter borderless light surface", async ({
   expect(editorSurfaceBox!.height).toBeLessThanOrEqual(140)
 })
 
+test("task overview preserves message actions without moving the conversation", async ({
+  page,
+}) => {
+  const conversationId = "30000000-0000-4000-8000-000000000005"
+  await mockEditableConversation(page, conversationId)
+  await page.setViewportSize({ width: 1672, height: 900 })
+  await page.goto(`/conversations/${conversationId}`)
+
+  const workspace = page.locator(".conversation-workspace")
+  const conversation = page.locator(".conversation-column")
+  const composer = page.locator(".composer-shell")
+  const topBar = page.locator(".conversation-top-bar")
+  const overview = page.getByRole("region", { name: "会话侧栏" })
+  await expect(workspace).toHaveCSS("width", "1400px")
+  if (await overview.count()) {
+    await topBar.getByRole("button", { name: "关闭会话侧栏" }).click()
+    await expect(overview).toHaveCount(0)
+  }
+
+  const measureHorizontalLayout = async () => {
+    const [conversationBox, composerBox] = await Promise.all([
+      conversation.boundingBox(),
+      composer.boundingBox(),
+    ])
+    expect(conversationBox).not.toBeNull()
+    expect(composerBox).not.toBeNull()
+    return {
+      conversation: { x: conversationBox!.x, width: conversationBox!.width },
+      composer: { x: composerBox!.x, width: composerBox!.width },
+    }
+  }
+  const closedLayout = await measureHorizontalLayout()
+
+  await topBar.getByRole("button", { name: "打开会话侧栏" }).click()
+  await expect(overview).toBeVisible()
+  expect(await measureHorizontalLayout()).toEqual(closedLayout)
+
+  const firstUserMessage = page
+    .getByRole("article", { name: "用户消息" })
+    .first()
+  await firstUserMessage.hover()
+  await firstUserMessage.getByRole("button", { name: "编辑消息" }).click()
+  await expect(
+    firstUserMessage.getByRole("textbox", { name: "编辑消息内容" })
+  ).toBeVisible()
+
+  await topBar.getByRole("button", { name: "关闭会话侧栏" }).click()
+  await expect(overview).toHaveCount(0)
+  expect(await measureHorizontalLayout()).toEqual(closedLayout)
+})
+
 test("assistant artifact cards use a transparent surface with hover feedback", async ({
   page,
 }) => {

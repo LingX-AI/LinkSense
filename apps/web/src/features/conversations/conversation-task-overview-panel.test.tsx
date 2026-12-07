@@ -406,14 +406,19 @@ describe("ConversationTaskOverviewPanel", () => {
     expect(appStyles).not.toContain("--app-task-overview-shadow: 0 0 28px")
   })
 
-  it("keeps the conversation stationary when the floating overview opens", () => {
-    expect(appStyles).not.toContain("--conversation-task-overview-lane-width")
+  it("reserves the wide overlay lane without reacting to the open state", () => {
+    expect(appStyles).toContain(
+      "--conversation-task-overview-lane-width: 21.75rem;"
+    )
+    expect(appStyles).toContain(
+      "@container conversation-workspace (min-width: 87rem)"
+    )
+    expect(appStyles).toContain(
+      "transform: translate3d(\n      calc(var(--conversation-task-overview-lane-width) / -2),\n      0,\n      0\n    );"
+    )
     expect(appStyles).not.toContain("--conversation-task-overview-shift-x")
     expect(appStyles).not.toContain(
       '.conversation-workspace[data-task-overview-open="true"]'
-    )
-    expect(appStyles).not.toContain(
-      "transform: translate3d(var(--conversation-task-overview-shift-x), 0, 0);"
     )
     expect(appStyles).not.toContain(
       "@container conversation-workspace (max-width: 87rem)"
