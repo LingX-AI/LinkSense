@@ -697,7 +697,7 @@ jobs:
     # access control whitelist for this runner, or mirror from inside the VPC
     # outside this workflow.
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 180
     permissions:
       contents: read
     steps:

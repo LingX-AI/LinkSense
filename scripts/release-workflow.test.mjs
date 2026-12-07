@@ -476,6 +476,7 @@ test("release publication waits for the company ACR mirror", () => {
   assert.ok(mirror)
   assert.deepEqual(mirror.needs, ["prepare", "assets"])
   assert.equal(mirror["runs-on"], "ubuntu-24.04")
+  assert.equal(mirror["timeout-minutes"], 180)
   const step = mirror.steps.find(item => item.run?.includes("release-image-mirror.mjs"))
   assert.ok(step)
   assert.match(step.run, /--verify-anonymous/u)
