@@ -9,12 +9,13 @@ import {
   type LocalCodexEvent,
   type LocalCodexQuestionRequest,
   type LocalCodexStatus,
+  type LocalCodexSubmission,
   type LocalCodexThread,
   type LocalCodexTurn,
 } from "./local-codex-bridge"
 import { applyLocalTurnEvents, type LocalLiveTurn } from "./local-live-turns"
 import { recordDesktopAnimationFrameFallback } from "./desktop-performance"
-import { forWorkbenchLogin } from "./workbench-session"
+import { forWorkbenchLogin, useDesktopTaskSession } from "./workbench-session"
 
 export type LocalCodexWorkbench = ReturnType<typeof useLocalCodex>
 export const localCodexStreamFrameFallbackDelayMs = 50
@@ -53,8 +54,7 @@ export function useLocalCodex(
   }>()
   const [checking, setChecking] = useState(false)
   const checkPending = useRef(false)
-  const submitPending = useRef(false)
-  const [submitting, setSubmitting] = useState(false)
+  const { submitting, submit } = useDesktopTaskSession()
   const check = (choose = false) =>
     forWorkbenchLogin(login, async () => {
       const status = await (choose ? localCodex.choose() : localCodex.recheck())
@@ -407,20 +407,22 @@ export function useLocalCodex(
     }
   }
 
-  async function inRuntime<T>(operation: () => Promise<T>): Promise<T> {
-    const isActiveRuntime = () => {
-      const current = cache.getQueryData<typeof status.data>(statusKey)
-      return (
-        runtimeId &&
-        current?.state === "ready" &&
-        runtimeId === current.runtimeId
-      )
-    }
+  const isActiveRuntime = () => {
+    const current = cache.getQueryData<LocalCodexStatus>(statusKey)
+    return (
+      runtimeId && current?.state === "ready" && runtimeId === current.runtimeId
+    )
+  }
+  async function inRuntime<T>(
+    operation: () => Promise<T>,
+    onRuntimeClosed?: (value: T) => T
+  ): Promise<T> {
     return forWorkbenchLogin(login, async () => {
       if (!isActiveRuntime()) throw new Error("LOCAL_CODEX_RUNTIME_CHANGED")
       const result = await operation()
-      if (!isActiveRuntime()) throw new Error("LOCAL_CODEX_RUNTIME_CHANGED")
-      return result
+      if (isActiveRuntime()) return result
+      if (onRuntimeClosed) return onRuntimeClosed(result)
+      throw new Error("LOCAL_CODEX_RUNTIME_CHANGED")
     })
   }
 
@@ -431,25 +433,25 @@ export function useLocalCodex(
     runtimeId,
     activeKey,
     submitting,
-    submit: async (operation: () => Promise<void>) => {
-      if (submitPending.current || !isLoginSessionCurrent(login)) return
-      submitPending.current = true
-      setSubmitting(true)
-      try {
-        await operation()
-      } finally {
-        submitPending.current = false
-        setSubmitting(false)
-      }
-    },
+    submit,
     live: live?.runtimeId && live.runtimeId === runtimeId ? live.turns : [],
     inRuntime,
+    submitInRuntime: (operation: () => Promise<LocalCodexSubmission>) =>
+      inRuntime<LocalCodexSubmission>(
+        operation,
+        ({ threadId, clientUserMessageId }) => ({
+          state: "uncertain",
+          threadId,
+          clientUserMessageId,
+        })
+      ),
     turnAccepted: (
       threadId: string,
       turn: LocalCodexTurn,
       acceptedFirstTurn = false
     ) => {
-      if (!runtimeId || !isLoginSessionCurrent(login)) return
+      if (!runtimeId || !isActiveRuntime() || !isLoginSessionCurrent(login))
+        return
       record(
         runtimeId,
         [

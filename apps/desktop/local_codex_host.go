@@ -467,6 +467,25 @@ func (d *Desktop) getLocalCodexRun(lease accountLease) (*desktopLocalCodexRun, e
 func withLocalCodex[T any](
 	d *Desktop, ctx context.Context, allowOffline bool, call func(context.Context, *desktopLocalCodexRun) (T, error),
 ) (T, error) {
+	return withLocalCodexRun(d, ctx, allowOffline, call, nil)
+}
+
+func withLocalCodexSubmission(
+	d *Desktop, ctx context.Context, call func(context.Context, *desktopLocalCodexRun) (LocalCodexSubmission, error),
+) (LocalCodexSubmission, error) {
+	return withLocalCodexRun(d, ctx, false, call, func(receipt LocalCodexSubmission) LocalCodexSubmission {
+		// Only the receipt survives a runtime exit. Thread and turn data must be read again.
+		return LocalCodexSubmission{
+			State: "uncertain", ThreadID: receipt.ThreadID, ClientUserMessageID: receipt.ClientUserMessageID,
+		}
+	})
+}
+
+func withLocalCodexRun[T any](
+	d *Desktop, ctx context.Context, allowOffline bool,
+	call func(context.Context, *desktopLocalCodexRun) (T, error),
+	onRuntimeClosed func(T) T,
+) (T, error) {
 	var zero T
 	lease, err := d.localCodexOwner(ctx, allowOffline)
 	if err != nil {
@@ -479,7 +498,7 @@ func withLocalCodex[T any](
 	callCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	defer context.AfterFunc(run.ctx, cancel)()
-	if run.ctx.Err() != nil {
+	if run.ctx.Err() != nil || !localCodexClientAlive(run.client) {
 		return zero, errLocalCodexUnavailable
 	}
 	result, err := call(callCtx, run)
@@ -489,7 +508,10 @@ func withLocalCodex[T any](
 	if !d.localCodexLeaseAuthorized(lease, allowOffline) {
 		return zero, errAccountRequired
 	}
-	if run.ctx.Err() != nil {
+	if run.ctx.Err() != nil || !localCodexClientAlive(run.client) {
+		if err == nil && onRuntimeClosed != nil {
+			return onRuntimeClosed(result), nil
+		}
 		return zero, errLocalCodexUnavailable
 	}
 	return result, err
@@ -590,7 +612,7 @@ func (d *Desktop) StartLocalCodexTask(
 	workspaceID, model, effort, prompt, clientUserMessageID string,
 	imageIDs []string,
 ) (LocalCodexSubmission, error) {
-	return withLocalCodex(d, ctx, false, func(ctx context.Context, run *desktopLocalCodexRun) (LocalCodexSubmission, error) {
+	return withLocalCodexSubmission(d, ctx, func(ctx context.Context, run *desktopLocalCodexRun) (LocalCodexSubmission, error) {
 		end, err := d.beginLocalCodexSubmit(run)
 		if err != nil {
 			return LocalCodexSubmission{}, err
@@ -636,7 +658,7 @@ func (d *Desktop) ContinueLocalCodexTask(
 	threadID, model, effort, prompt, clientUserMessageID string,
 	imageIDs []string,
 ) (LocalCodexSubmission, error) {
-	return withLocalCodex(d, ctx, false, func(ctx context.Context, run *desktopLocalCodexRun) (LocalCodexSubmission, error) {
+	return withLocalCodexSubmission(d, ctx, func(ctx context.Context, run *desktopLocalCodexRun) (LocalCodexSubmission, error) {
 		end, err := d.beginLocalCodexSubmit(run)
 		if err != nil {
 			return LocalCodexSubmission{}, err
@@ -692,7 +714,7 @@ func (d *Desktop) SteerLocalCodexTurn(
 	threadID, turnID, prompt, clientUserMessageID string,
 	imageIDs []string,
 ) (LocalCodexSubmission, error) {
-	return withLocalCodex(d, ctx, false, func(ctx context.Context, run *desktopLocalCodexRun) (LocalCodexSubmission, error) {
+	return withLocalCodexSubmission(d, ctx, func(ctx context.Context, run *desktopLocalCodexRun) (LocalCodexSubmission, error) {
 		end, err := d.beginLocalCodexSubmit(run)
 		if err != nil {
 			return LocalCodexSubmission{}, err

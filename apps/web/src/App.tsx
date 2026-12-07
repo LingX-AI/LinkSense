@@ -5,14 +5,10 @@ import {
 import { lazy, Suspense } from "react"
 import { SocialCallbackPage } from "@/features/social-auth/social-callback-page"
 import { useTranslation } from "react-i18next"
-import {
-  Navigate,
-  Route,
-  Routes,
-  useSearchParams,
-} from "react-router-dom"
+import { Navigate, Route, Routes, useSearchParams } from "react-router-dom"
 
 import { supportsDesktopWorkbench } from "@/adapters/desktop/desktop-adapter"
+import { DesktopTaskSession } from "@/features/desktop-workbench/local-task-session"
 import {
   desktopLocalPath,
   desktopSettingsPath,
@@ -284,7 +280,7 @@ function ResourceLibraryRoute() {
 
 export function App() {
   const desktopWorkbench = supportsDesktopWorkbench()
-  return (
+  const routes = (
     <Suspense fallback={<LoadingState fullScreen />}>
       <Routes>
         <Route element={<BootstrapGate />}>
@@ -607,6 +603,11 @@ export function App() {
         </Route>
       </Routes>
     </Suspense>
+  )
+  return desktopWorkbench ? (
+    <DesktopTaskSession>{routes}</DesktopTaskSession>
+  ) : (
+    routes
   )
 }
 

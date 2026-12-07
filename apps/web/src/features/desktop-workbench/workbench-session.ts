@@ -1,4 +1,10 @@
-import { useSyncExternalStore } from "react"
+import {
+  createContext,
+  useContext,
+  useSyncExternalStore,
+  type Dispatch,
+  type SetStateAction,
+} from "react"
 
 import {
   getLoginSessionBoundary,
@@ -6,6 +12,26 @@ import {
   subscribeToLoginSession,
   type LoginSessionBoundary,
 } from "@/api/session"
+
+import type { LocalCodexPendingSubmission } from "./local-codex-bridge"
+
+export type TaskDrafts = Record<string, string>
+export type TaskSubmissions = Record<string, LocalCodexPendingSubmission>
+
+export const TaskSessionContext = createContext<{
+  drafts: TaskDrafts
+  setDrafts: Dispatch<SetStateAction<TaskDrafts>>
+  submissions: TaskSubmissions
+  setSubmissions: Dispatch<SetStateAction<TaskSubmissions>>
+  submitting: boolean
+  submit: (operation: () => Promise<void>) => Promise<void>
+} | null>(null)
+
+export function useDesktopTaskSession() {
+  const session = useContext(TaskSessionContext)
+  if (!session) throw new Error("DesktopTaskSession is missing")
+  return session
+}
 
 export function useWorkbenchLogin(): LoginSessionBoundary {
   return useSyncExternalStore(subscribeToLoginSession, getLoginSessionBoundary)

@@ -338,6 +338,12 @@ func TestLocalCodexInstalledCLI(t *testing.T) {
 	if err != nil || initialHistory.Turns == nil || len(initialHistory.Turns) != 0 || initialHistory.NextCursor != "" {
 		t.Fatalf("native history before first user message: %+v, %v", initialHistory, err)
 	}
+	// An App Server restart before the first request materializes the thread
+	// must allow the user to explicitly start again.
+	emptyThread, err := client.Create(ctx, workspace, model)
+	if err != nil {
+		t.Fatal(err)
+	}
 	startTurn := func(client *localCodexClient, prompt string) LocalCodexTurn {
 		t.Helper()
 		turn, err := client.StartTurn(ctx, thread.ID, model, "", prompt)
@@ -379,7 +385,13 @@ func TestLocalCodexInstalledCLI(t *testing.T) {
 			}
 		}
 	}
-	first := startTurn(client, "Create the fixture report.")
+	const firstClientID = "60000000-0000-4000-8000-000000000037"
+	first, uncertain, err := client.StartTurnWithClientID(
+		ctx, thread.ID, model, "", "Create the fixture report.", firstClientID,
+	)
+	if err != nil || uncertain {
+		t.Fatalf("start correlated turn: uncertain=%t, %v", uncertain, err)
+	}
 	seen := waitTurn(first, "completed", true)
 	if !slices.ContainsFunc(seen, func(event LocalCodexEvent) bool { return event.Kind == "approvalResolved" }) ||
 		!slices.ContainsFunc(seen, func(event LocalCodexEvent) bool {
@@ -426,6 +438,14 @@ func TestLocalCodexInstalledCLI(t *testing.T) {
 	client = start(nil)
 	if !client.readOnly {
 		t.Fatal("offline restoration did not start a read-only Codex client")
+	}
+	if accepted, err := client.ReconcileSubmission(ctx, thread.ID, firstClientID); err != nil ||
+		accepted.State != "accepted" || accepted.TurnID != first.ID {
+		t.Fatalf("installed Codex did not persist the submission correlation: %+v, %v", accepted, err)
+	}
+	if absent, err := client.ReconcileSubmission(ctx, emptyThread.ID, firstClientID); err != nil ||
+		absent.State != "notFound" {
+		t.Fatalf("installed Codex did not confirm an unmaterialized submission: %+v, %v", absent, err)
 	}
 	page, err := client.List(ctx, "", "")
 	if err != nil || len(page.Threads) != 1 || page.Threads[0].ID != thread.ID {

@@ -374,8 +374,9 @@ export const localCodex = {
     )
     if (
       submission.clientUserMessageId !== clientUserMessageId ||
-      !submission.thread ||
-      submission.thread.id !== submission.threadId
+      (submission.state === "accepted" &&
+        (!submission.thread || !submission.turn)) ||
+      (submission.thread && submission.thread.id !== submission.threadId)
     )
       throw new Error("LOCAL_CODEX_THREAD_MISMATCH")
     return submission

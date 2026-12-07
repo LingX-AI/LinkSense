@@ -216,9 +216,9 @@ type localCodexThreadWire struct {
 }
 
 type localCodexTurnWire struct {
-	ID, Status string
-	Items      []localCodexItemWire
-	Error      *struct {
+	ID, Status, ItemsView string
+	Items                 []localCodexItemWire
+	Error                 *struct {
 		CodexErrorInfo json.RawMessage
 	}
 }
@@ -347,6 +347,10 @@ func (c *localCodexClient) Read(ctx context.Context, threadID string) (LocalCode
 }
 
 func (c *localCodexClient) History(ctx context.Context, threadID, cursor string) (LocalCodexTurnPage, error) {
+	return c.history(ctx, threadID, cursor, false)
+}
+
+func (c *localCodexClient) history(ctx context.Context, threadID, cursor string, reconcile bool) (LocalCodexTurnPage, error) {
 	if !validUUID(threadID) || !validLocalCodexCursor(cursor) {
 		return LocalCodexTurnPage{}, errLocalCodexRequest
 	}
@@ -366,9 +370,16 @@ func (c *localCodexClient) History(ctx context.Context, threadID, cursor string)
 			Code    int
 			Message string
 		}
-		if json.Unmarshal(message.Error, &nativeError) == nil && nativeError.Code == -32600 &&
-			nativeError.Message == "thread "+threadID+" is not materialized yet; thread/turns/list is unavailable before first user message" {
-			return LocalCodexTurnPage{Turns: []LocalCodexTurn{}}, nil
+		if json.Unmarshal(message.Error, &nativeError) == nil && nativeError.Code == -32600 {
+			switch nativeError.Message {
+			case "thread " + threadID + " is not materialized yet; thread/turns/list is unavailable before first user message":
+				return LocalCodexTurnPage{Turns: []LocalCodexTurn{}}, nil
+			case "thread not loaded: " + threadID:
+				// After restart Codex reports this only when neither a rollout nor a live thread exists.
+				if reconcile {
+					return LocalCodexTurnPage{Turns: []LocalCodexTurn{}}, nil
+				}
+			}
 		}
 	}
 	var result struct {
@@ -384,7 +395,7 @@ func (c *localCodexClient) History(ctx context.Context, threadID, cursor string)
 	page := LocalCodexTurnPage{Turns: make([]LocalCodexTurn, 0, len(result.Data)), NextCursor: result.NextCursor}
 	for _, wire := range result.Data {
 		turn, ok := projectLocalCodexTurn(wire)
-		if !ok {
+		if !ok || (wire.ItemsView != "" && wire.ItemsView != "full") {
 			return LocalCodexTurnPage{}, errLocalCodexRequest
 		}
 		turn = c.projectRecoveredTurn(threadID, turn)
@@ -400,20 +411,33 @@ func (c *localCodexClient) ReconcileSubmission(
 	if !validUUID(threadID) || !validUUID(clientUserMessageID) {
 		return LocalCodexSubmissionResolution{}, errLocalCodexRequest
 	}
-	page, err := c.History(ctx, threadID, "")
-	if err != nil {
-		return LocalCodexSubmissionResolution{}, err
-	}
-	for _, turn := range page.Turns {
-		for _, item := range turn.Items {
-			if item.Kind == "user" && item.ClientUserMessageID == clientUserMessageID {
-				c.finishSubmission(clientUserMessageID)
-				return LocalCodexSubmissionResolution{
-					State: "accepted", ThreadID: threadID, TurnID: turn.ID,
-					ClientUserMessageID: clientUserMessageID,
-				}, nil
+	ctx, cancel := context.WithTimeout(ctx, localCodexCallTimeout)
+	defer cancel()
+	seen := map[string]bool{}
+	for cursor := ""; ; {
+		page, err := c.history(ctx, threadID, cursor, true)
+		if err != nil {
+			return LocalCodexSubmissionResolution{}, err
+		}
+		for _, turn := range page.Turns {
+			for _, item := range turn.Items {
+				if item.Kind == "user" && item.ClientUserMessageID == clientUserMessageID {
+					c.finishSubmission(clientUserMessageID)
+					return LocalCodexSubmissionResolution{
+						State: "accepted", ThreadID: threadID, TurnID: turn.ID,
+						ClientUserMessageID: clientUserMessageID,
+					}, nil
+				}
 			}
 		}
+		cursor = page.NextCursor
+		if cursor == "" {
+			break
+		}
+		if seen[cursor] {
+			return LocalCodexSubmissionResolution{}, errLocalCodexRequest
+		}
+		seen[cursor] = true
 	}
 	c.mu.Lock()
 	submission, pending := c.submissions[clientUserMessageID]
@@ -557,9 +581,9 @@ func (c *localCodexClient) StartTurnWithClientID(
 	submission := &localCodexSubmissionExecution{
 		clientUserMessageID: clientUserMessageID, threadID: threadID,
 	}
-	message, err := c.requestRPCWithSubmission(ctx, "turn/start", params, threadID, submission)
+	message, uncertain, err := c.requestRPCWithSubmission(ctx, "turn/start", params, threadID, submission)
 	if err != nil {
-		if c.submissionPending(clientUserMessageID) {
+		if uncertain {
 			return LocalCodexTurn{}, true, nil
 		}
 		return LocalCodexTurn{}, false, err
@@ -612,13 +636,13 @@ func (c *localCodexClient) SteerWithClientID(
 	submission := &localCodexSubmissionExecution{
 		clientUserMessageID: clientUserMessageID, threadID: threadID, turnID: turnID,
 	}
-	message, err := c.requestRPCWithSubmission(ctx, "turn/steer", map[string]any{
+	message, uncertain, err := c.requestRPCWithSubmission(ctx, "turn/steer", map[string]any{
 		"threadId": threadID, "expectedTurnId": turnID,
 		"clientUserMessageId": clientUserMessageID,
 		"input":               input,
 	}, "", submission)
 	if err != nil {
-		if c.submissionPending(clientUserMessageID) {
+		if uncertain {
 			return true, nil
 		}
 		return false, err

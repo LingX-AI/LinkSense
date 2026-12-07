@@ -374,11 +374,8 @@ export function LocalWorkbench({
   draft: string
   onDraftChange: (value: string) => void
   submission?: LocalCodexPendingSubmission
-  onSubmissionUncertain: (
-    submission: LocalCodexPendingSubmission,
-    draft: string
-  ) => void
-  onSubmissionResolved: (threadId: string) => void
+  onSubmissionUncertain: (submission: LocalCodexPendingSubmission) => void
+  onSubmissionResolved: () => void
 }) {
   const { t } = useTranslation()
   const { status, runtimeId } = codex

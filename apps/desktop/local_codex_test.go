@@ -108,6 +108,9 @@ func localCodexFixture() error {
 				return errors.New("invalid steer input")
 			}
 			steeredClientID = params.ClientUserMessageID
+			if steered == "Close before acknowledging" {
+				return nil
+			}
 			result = map[string]string{"turnId": params.ExpectedTurnID}
 		case "turn/start":
 			var params struct {
@@ -126,6 +129,9 @@ func localCodexFixture() error {
 			startedClientID = params.ClientUserMessageID
 			if params.Model == "fixture-no-reply" {
 				continue
+			}
+			if params.Model == "fixture-close-before-reply" {
+				return nil
 			}
 			if err := output.Encode(map[string]any{
 				"method": "item/completed",
@@ -223,7 +229,8 @@ func localCodexFixture() error {
 				map[string]string{"id": "item-one", "type": "agentMessage", "text": "Report written."},
 				map[string]string{"id": "item-two", "type": "reasoning", "text": "Private reasoning"},
 			}
-			if historyClientID != "" {
+			if historyClientID != "" &&
+				(historyClientID != "60000000-0000-4000-8000-000000000032" || p.Cursor == "turn-cursor") {
 				items = append([]any{map[string]any{
 					"id": "history-user", "type": "userMessage", "clientId": historyClientID,
 					"content": []map[string]string{{"type": "text", "text": "Recovered request"}},
@@ -1039,6 +1046,66 @@ func TestLocalCodexReconcilesSubmissionHistoryAfterRuntimeRestart(t *testing.T) 
 	if err != nil || len(page.Turns) != 1 || len(page.Turns[0].Items) < 1 ||
 		page.Turns[0].Items[0].ClientUserMessageID != clientID {
 		t.Fatalf("history lost the client id: %+v, %v", page, err)
+	}
+}
+
+func TestLocalCodexClassifiesSubmissionAsUncertainIfAppServerExitsBeforeReply(t *testing.T) {
+	const clientID = "60000000-0000-4000-8000-000000000033"
+	t.Run("turn start", func(t *testing.T) {
+		client, ctx := startLocalCodexFixture(t, nil)
+		_, uncertain, err := client.StartTurnWithClientID(
+			ctx, localCodexFixtureThread, "fixture-close-before-reply", "", "Example request", clientID,
+		)
+		if err != nil || !uncertain {
+			t.Fatalf("submission after pipe closure = uncertain %t, error %v", uncertain, err)
+		}
+	})
+	t.Run("turn steer", func(t *testing.T) {
+		client, ctx := startLocalCodexFixture(t, nil)
+		uncertain, err := client.SteerWithClientID(
+			ctx, localCodexFixtureThread, "turn", "Close before acknowledging", clientID,
+		)
+		if err != nil || !uncertain {
+			t.Fatalf("steering after pipe closure = uncertain %t, error %v", uncertain, err)
+		}
+	})
+}
+
+func TestLocalCodexDoesNotAllowRetryWhenOlderHistoryContainsSubmission(t *testing.T) {
+	const clientID = "60000000-0000-4000-8000-000000000032"
+	client, ctx := startLocalCodexFixture(t, nil)
+	if err := client.call(ctx, "fixture/history-client-id", clientID, nil); err != nil {
+		t.Fatal(err)
+	}
+	resolved, err := client.ReconcileSubmission(ctx, localCodexFixtureThread, clientID)
+	if err != nil || resolved.State != "accepted" || resolved.TurnID != "older" {
+		t.Fatalf("submission in older history = %+v, %v", resolved, err)
+	}
+}
+
+func TestLocalCodexReconcilesAbsentFirstTurnOnlyOnNativeMissingHistory(t *testing.T) {
+	const clientID = "60000000-0000-4000-8000-000000000034"
+	client, ctx := startLocalCodexFixture(t, nil)
+	for _, test := range []struct {
+		nativeMessage string
+		missing       bool
+	}{
+		{"thread not loaded: " + localCodexFixtureThread, true},
+		{"thread not loaded: 11111111-1111-7111-8111-111111111112", false},
+		{"native history unavailable", false},
+	} {
+		if err := client.call(ctx, "fixture/history-error", map[string]any{
+			"code": -32600, "message": test.nativeMessage,
+		}, nil); err != nil {
+			t.Fatal(err)
+		}
+		result, err := client.ReconcileSubmission(ctx, localCodexFixtureThread, clientID)
+		if test.missing && (err != nil || result.State != "notFound") {
+			t.Fatalf("native absence = %+v, %v", result, err)
+		}
+		if !test.missing && !errors.Is(err, errLocalCodexRequest) {
+			t.Fatalf("unverified history = %+v, %v", result, err)
+		}
 	}
 }
 

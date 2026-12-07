@@ -167,11 +167,8 @@ export function LocalTask({
   draft: string
   onDraftChange: (value: string) => void
   submission?: LocalCodexPendingSubmission
-  onSubmissionUncertain: (
-    submission: LocalCodexPendingSubmission,
-    draft: string
-  ) => void
-  onSubmissionResolved: (threadId: string) => void
+  onSubmissionUncertain: (submission: LocalCodexPendingSubmission) => void
+  onSubmissionResolved: () => void
 }) {
   const { t, i18n } = useTranslation()
   const productName = useProductName()
@@ -214,6 +211,7 @@ export function LocalTask({
   const reviewing = useRef(false)
   const reconciling = useRef(false)
   const lastAutomaticReconciliation = useRef<string | undefined>(undefined)
+  const resolvedSubmission = useRef<string | undefined>(undefined)
   const [workspace, setWorkspace] = useState<LocalWorkspace>()
   const [selection, setSelection] = useState<Selection>()
   const [error, setError] = useState<
@@ -221,7 +219,6 @@ export function LocalTask({
     | "steerFailed"
     | "workspaceFailed"
     | "stopFailed"
-    | "submitUncertain"
     | "submitRetrySafe"
     | "imageFailed"
     | "imageInvalid"
@@ -399,6 +396,7 @@ export function LocalTask({
       )
     )
   )
+  const composerError = submission ? "submitUncertain" : error
   const computerTurn = activeTurn ?? latest
   const tokenUsage = codex.live.findLast(
     (entry) => entry.threadId === threadId && entry.tokenUsage
@@ -508,18 +506,29 @@ export function LocalTask({
     selectedModel?.supports_image_input !== true
 
   const reconcileSubmission = useCallback(async () => {
-    if (!threadId || !submission || reconciling.current) return
+    if (!submission || reconciling.current) return
+    const { threadId: submittedThreadId, clientUserMessageId } = submission
     reconciling.current = true
     setCheckingSubmission(true)
     try {
       const result = await inRuntime(() =>
-        localCodex.reconcileSubmission(threadId, submission.clientUserMessageId)
+        localCodex.reconcileSubmission(submittedThreadId, clientUserMessageId)
       )
-      if (!mounted.current || !isLoginSessionCurrent(login)) return
+      if (
+        !mounted.current ||
+        !isLoginSessionCurrent(login) ||
+        resolvedSubmission.current === clientUserMessageId
+      )
+        return
       if (result.state === "accepted") {
-        onSubmissionResolved(threadId)
+        resolvedSubmission.current = clientUserMessageId
+        onSubmissionResolved()
         onDraftChange("")
         setError(undefined)
+        if (!threadId) {
+          await navigate(`${desktopLocalPath}/${submittedThreadId}`)
+          return
+        }
         await Promise.all([
           cache.invalidateQueries({ queryKey: threadKey }),
           cache.invalidateQueries({
@@ -528,14 +537,12 @@ export function LocalTask({
         ])
         scrollToBottom()
       } else if (result.state === "notFound") {
-        onSubmissionResolved(threadId)
+        resolvedSubmission.current = clientUserMessageId
+        onSubmissionResolved()
         setError("submitRetrySafe")
-      } else {
-        setError("submitUncertain")
       }
     } catch {
-      if (mounted.current && isLoginSessionCurrent(login))
-        setError("submitUncertain")
+      // A failed history check leaves the submission unresolved.
     } finally {
       reconciling.current = false
       if (mounted.current) setCheckingSubmission(false)
@@ -545,6 +552,7 @@ export function LocalTask({
     codex.activeKey,
     inRuntime,
     login,
+    navigate,
     onDraftChange,
     onSubmissionResolved,
     scrollToBottom,
@@ -554,9 +562,14 @@ export function LocalTask({
   ])
 
   useEffect(() => {
-    if (!threadId || !submission) return
+    if (
+      !submission ||
+      resolvedSubmission.current === submission.clientUserMessageId
+    )
+      return
     if (submissionObserved) {
-      onSubmissionResolved(threadId)
+      resolvedSubmission.current = submission.clientUserMessageId
+      onSubmissionResolved()
       onDraftChange("")
       void cache.invalidateQueries({ queryKey: threadKey }).finally(() => {
         if (mounted.current && isLoginSessionCurrent(login)) setError(undefined)
@@ -564,11 +577,17 @@ export function LocalTask({
       return
     }
     const key = `${codex.runtimeId ?? ""}:${submission.clientUserMessageId}`
-    if (!codex.runtimeId || lastAutomaticReconciliation.current === key) return
+    if (
+      !codex.runtimeId ||
+      checkingSubmission ||
+      lastAutomaticReconciliation.current === key
+    )
+      return
     lastAutomaticReconciliation.current = key
     void reconcileSubmission()
   }, [
     cache,
+    checkingSubmission,
     codex.runtimeId,
     login,
     onDraftChange,
@@ -576,7 +595,6 @@ export function LocalTask({
     reconcileSubmission,
     submission,
     submissionObserved,
-    threadId,
     threadKey,
   ])
 
@@ -735,7 +753,7 @@ export function LocalTask({
       try {
         const clientUserMessageId = createRandomUuid()
         if (threadId && activeTurn) {
-          const result = await inRuntime(() =>
+          const result = await codex.submitInRuntime(() =>
             localCodex.steer(
               threadId,
               activeTurn.id,
@@ -744,19 +762,14 @@ export function LocalTask({
               imageIds
             )
           )
-          if (result.state === "uncertain") {
-            onSubmissionUncertain(result, prompt)
-            setError("submitUncertain")
-            releaseImages(false)
-            return
-          }
+          if (result.state === "uncertain") onSubmissionUncertain(result)
+          else onDraftChange("")
           if (mounted.current) {
-            scrollToBottom()
-            onDraftChange("")
+            if (result.state === "accepted") scrollToBottom()
             releaseImages(false)
           }
         } else if (threadId && modelId && effort) {
-          const result = await inRuntime(() =>
+          const result = await codex.submitInRuntime(() =>
             localCodex.continue(
               threadId,
               modelId,
@@ -766,21 +779,18 @@ export function LocalTask({
               imageIds
             )
           )
-          if (result.state === "uncertain") {
-            onSubmissionUncertain(result, prompt)
-            setError("submitUncertain")
-            releaseImages(false)
-            return
-          }
-          if (!result.turn) throw new Error("LOCAL_CODEX_TURN_MISSING")
-          codex.turnAccepted(threadId, result.turn)
-          if (mounted.current) {
-            scrollToBottom()
+          if (result.state === "uncertain") onSubmissionUncertain(result)
+          else {
+            if (!result.turn) throw new Error("LOCAL_CODEX_TURN_MISSING")
+            codex.turnAccepted(threadId, result.turn)
             onDraftChange("")
+          }
+          if (mounted.current) {
+            if (result.state === "accepted") scrollToBottom()
             releaseImages(false)
           }
         } else if (workspace && modelId && effort) {
-          const result = await inRuntime(() =>
+          const result = await codex.submitInRuntime(() =>
             localCodex.start(
               workspace.id,
               modelId,
@@ -790,23 +800,27 @@ export function LocalTask({
               imageIds
             )
           )
-          const resultThread = result.thread
-          if (!resultThread) throw new Error("LOCAL_CODEX_THREAD_MISSING")
+          if (result.state === "uncertain") {
+            onSubmissionUncertain(result)
+            if (mounted.current) releaseImages(false)
+            return
+          }
+          const { thread: resultThread, turn } = result
+          if (!resultThread || !turn)
+            throw new Error("LOCAL_CODEX_TURN_MISSING")
           cache.setQueryData(
             [...codex.activeKey, "thread", resultThread.id],
             resultThread
           )
+          codex.turnAccepted(resultThread.id, turn, true)
+          onDraftChange("")
           if (mounted.current && isLoginSessionCurrent(login)) {
-            if (result.state === "uncertain") {
-              onSubmissionUncertain(result, prompt)
-              releaseImages(false)
-            } else {
-              if (!result.turn) throw new Error("LOCAL_CODEX_TURN_MISSING")
-              codex.turnAccepted(resultThread.id, result.turn, true)
-              onDraftChange("")
-              releaseImages(false)
-            }
+            releaseImages(false)
             await navigate(`${desktopLocalPath}/${resultThread.id}`)
+          } else {
+            void cache.invalidateQueries({
+              queryKey: [...codex.activeKey, "list"],
+            })
           }
         }
       } catch {
@@ -1170,17 +1184,17 @@ export function LocalTask({
                 codex={codex}
               />
             )}
-            {error && (
+            {composerError && (
               <StatusBanner
                 variant={
-                  error === "submitUncertain"
+                  composerError === "submitUncertain"
                     ? "warning"
-                    : error === "submitRetrySafe"
+                    : composerError === "submitRetrySafe"
                       ? "info"
                       : "error"
                 }
                 actions={
-                  error === "submitUncertain" &&
+                  composerError === "submitUncertain" &&
                   submission && (
                     <Button
                       type="button"
@@ -1200,7 +1214,7 @@ export function LocalTask({
                   )
                 }
               >
-                {t(`desktopWorkbench.${error}`)}
+                {t(`desktopWorkbench.${composerError}`)}
               </StatusBanner>
             )}
             {preference.isError && (
@@ -1319,6 +1333,7 @@ export function LocalTask({
                 }
                 value={draft}
                 disabled={codex.submitting}
+                readOnly={Boolean(submission)}
                 onChange={(event) => onDraftChange(event.currentTarget.value)}
                 onPaste={pastedImages}
                 onKeyDown={(event) => {

@@ -2983,6 +2983,158 @@ describe("macOS desktop workbench", () => {
     expect(native.continue).toHaveBeenCalledTimes(1)
   })
 
+  it.each(["start", "continue", "steer"] as const)(
+    "retains an in-flight %s across Settings and a runtime restart before its acknowledgement",
+    async (operation) => {
+      const taskPath =
+        operation === "start"
+          ? desktopLocalPath
+          : `${desktopLocalPath}/${localId}`
+      native.recheck.mockResolvedValue(ready)
+      native.status.mockResolvedValue(ready)
+      native.threads.mockResolvedValue({ threads: [localThread] })
+      native.thread.mockResolvedValue(localThread)
+      native.history.mockResolvedValue({ turns: [] })
+      native.approvals.mockResolvedValue([])
+      native.workspace.mockResolvedValue({
+        id: "fixture-workspace-grant",
+        name: "Task folder",
+      })
+      const delayed = deferred()
+      native[operation].mockReturnValue(delayed.promise)
+      let recovery: "pending" | "accepted" = "pending"
+      native.reconcile.mockImplementation(
+        async (threadId: string, clientUserMessageId: string) => ({
+          state: recovery,
+          threadId,
+          clientUserMessageId,
+          ...(recovery === "accepted" ? { turnId: turn.id } : {}),
+        })
+      )
+      renderApp(taskPath)
+      const input = await screen.findByRole("textbox", {
+        name: i18n.t("conversation.messageInput"),
+      })
+      if (operation === "steer") {
+        broadcast({
+          kind: "turnStarted",
+          threadId: localId,
+          turnId: "running",
+          turn: { id: "running", status: "inProgress", items: [] },
+        })
+      }
+      if (operation === "start") {
+        await userEvent.click(
+          screen.getByRole("button", { name: title("chooseWorkspace") })
+        )
+      }
+      await userEvent.type(input, "Recover the original submission")
+      await userEvent.click(
+        screen.getByRole("button", {
+          name:
+            operation === "steer"
+              ? title("sendSteer")
+              : i18n.t("conversation.send"),
+        })
+      )
+      const clientUserMessageId =
+        native[operation].mock.calls[0]?.[operation === "steer" ? 3 : 4]
+      expect(clientUserMessageId).toEqual(expect.any(String))
+      broadcast({ kind: "runtimeClosed" })
+      await userEvent.click(
+        screen.getByRole("link", { name: i18n.t("common.settings") })
+      )
+      const back = await screen.findByRole("link", {
+        name: i18n.t("settings.backToApp", { productName: "LinkSense" }),
+      })
+      const restarted = { ...ready, runtimeId: "local-runtime-2" }
+      native.recheck.mockResolvedValue(restarted)
+      native.status.mockResolvedValue(restarted)
+      broadcastStatus(restarted)
+      await act(() => {
+        delayed.resolve({
+          state: "uncertain",
+          threadId: localId,
+          clientUserMessageId,
+        })
+        return delayed.promise
+      })
+      await userEvent.click(back)
+      expect(await screen.findByText(title("submitUncertain"))).toBeVisible()
+      expect(
+        screen.getByRole("textbox", {
+          name: i18n.t("conversation.messageInput"),
+        })
+      ).toHaveValue("Recover the original submission")
+      expect(native.reconcile).toHaveBeenCalledExactlyOnceWith(
+        localId,
+        clientUserMessageId
+      )
+      expect(native[operation]).toHaveBeenCalledTimes(1)
+      expect(
+        screen.getByRole("button", { name: i18n.t("conversation.send") })
+      ).toBeDisabled()
+      recovery = "accepted"
+      await userEvent.click(
+        screen.getByRole("button", { name: title("checkSubmission") })
+      )
+      await waitFor(() =>
+        expect(screen.getByTestId("location")).toHaveTextContent(
+          `${desktopLocalPath}/${localId}`
+        )
+      )
+      await waitFor(() =>
+        expect(
+          screen.getByRole("textbox", {
+            name: i18n.t("conversation.messageInput"),
+          })
+        ).toHaveValue("")
+      )
+      expect(native[operation]).toHaveBeenCalledTimes(1)
+    }
+  )
+
+  it("blocks repeated keyboard and button submission and drops a late receipt on account change", async () => {
+    native.recheck.mockResolvedValue(ready)
+    native.status.mockResolvedValue(ready)
+    native.threads.mockResolvedValue({ threads: [localThread] })
+    native.thread.mockResolvedValue(localThread)
+    native.history.mockResolvedValue({ turns: [] })
+    const delayed = deferred()
+    native.continue.mockReturnValue(delayed.promise)
+    const view = renderApp(`${desktopLocalPath}/${localId}`)
+    const label = i18n.t("conversation.messageInput")
+    const input = await screen.findByRole("textbox", { name: label })
+    await userEvent.type(input, "Private outgoing draft")
+    const send = screen.getByRole("button", {
+      name: i18n.t("conversation.send"),
+    })
+    expect(send).toBeEnabled()
+    act(() => {
+      fireEvent.keyDown(input, { key: "Enter", metaKey: true })
+      fireEvent.click(send)
+      fireEvent.click(send)
+    })
+    expect(native.continue).toHaveBeenCalledTimes(1)
+    const clientUserMessageId = native.continue.mock.calls[0]?.[4]
+    expect(clientUserMessageId).toEqual(expect.any(String))
+    act(() => {
+      beginLoginSession("sign-in")
+      view.switchAccount()
+    })
+    await act(() => {
+      delayed.resolve({
+        state: "uncertain",
+        threadId: localId,
+        clientUserMessageId,
+      })
+      return delayed.promise
+    })
+    expect(await screen.findByRole("textbox", { name: label })).toHaveValue("")
+    expect(screen.queryByText(title("submitUncertain"))).toBeNull()
+    expect(native.reconcile).not.toHaveBeenCalled()
+  })
+
   it("removes stale approvals, questions, and Computer Use state when the App Server exits", async () => {
     const approval = {
       id: "60000000-0000-4000-8000-000000000010",

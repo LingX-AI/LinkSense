@@ -35,7 +35,7 @@ import {
 import { desktopLocalPath, desktopSettingsPath } from "./paths"
 import { useLocalCodex } from "./use-local-codex"
 import { WorkbenchPane } from "./workbench-parts"
-import { useWorkbenchLogin } from "./workbench-session"
+import { useDesktopTaskSession, useWorkbenchLogin } from "./workbench-session"
 
 export default function DesktopWorkbench() {
   const { user } = useAuth()
@@ -73,10 +73,8 @@ export function SignedInWorkbench({
   const readOnly = offlineRetry !== undefined
   const codex = useLocalCodex(ownerId, login, readOnly)
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
-  const [drafts, setDrafts] = useState<Record<string, string>>({})
-  const [submissions, setSubmissions] = useState<
-    Record<string, LocalCodexPendingSubmission>
-  >({})
+  const { drafts, setDrafts, submissions, setSubmissions } =
+    useDesktopTaskSession()
   const [search, setSearch] = useState<{ scope: string; value: string } | null>(
     null
   )
@@ -97,30 +95,25 @@ export function SignedInWorkbench({
         delete next[draftKey]
         return next
       }),
-    [draftKey]
+    [draftKey, setDrafts]
   )
   const retainUncertainSubmission = useCallback(
-    (submission: LocalCodexPendingSubmission, value: string) => {
+    (submission: LocalCodexPendingSubmission) => {
       setSubmissions((current) => ({
         ...current,
-        [submission.threadId]: submission,
+        [draftKey]: submission,
       }))
-      setDrafts((current) => {
-        const next = { ...current, [submission.threadId]: value }
-        if (draftKey !== submission.threadId) delete next[draftKey]
-        return next
-      })
     },
-    [draftKey]
+    [draftKey, setSubmissions]
   )
-  const clearSubmission = useCallback((threadId: string) => {
+  const clearSubmission = useCallback(() => {
     setSubmissions((current) => {
-      if (!(threadId in current)) return current
+      if (!(draftKey in current)) return current
       const next = { ...current }
-      delete next[threadId]
+      delete next[draftKey]
       return next
     })
-  }, [])
+  }, [draftKey, setSubmissions])
   const bindSearchInput = useCallback((node: HTMLInputElement | null) => {
     searchInput.current = node
     node?.focus()
@@ -361,9 +354,9 @@ export function SignedInWorkbench({
             codex={codex}
             login={login}
             readOnly={readOnly}
-            draft={drafts[draftKey] ?? ""}
+            draft={readOnly ? "" : (drafts[draftKey] ?? "")}
             onDraftChange={updateDraft}
-            submission={selection ? submissions[selection] : undefined}
+            submission={readOnly ? undefined : submissions[draftKey]}
             onSubmissionUncertain={retainUncertainSubmission}
             onSubmissionResolved={clearSubmission}
           />

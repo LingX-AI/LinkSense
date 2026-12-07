@@ -676,20 +676,25 @@ func (c *localCodexClient) readMessages() {
 }
 
 func (c *localCodexClient) write(ctx context.Context, message any) error {
+	_, err := c.writeRPCFrame(ctx, message)
+	return err
+}
+
+func (c *localCodexClient) writeRPCFrame(ctx context.Context, message any) (bool, error) {
 	payload, err := json.Marshal(message)
 	if err != nil || len(payload) >= localCodexMaxRequest {
-		return errLocalCodexRequest
+		return false, errLocalCodexRequest
 	}
 	select {
 	case <-ctx.Done():
-		return errLocalCodexTimeout
+		return false, errLocalCodexTimeout
 	case <-c.done:
-		return errLocalCodexUnavailable
+		return false, errLocalCodexUnavailable
 	case c.writeLock <- struct{}{}:
 	}
 	defer func() { <-c.writeLock }()
 	if ctx.Err() != nil {
-		return errLocalCodexTimeout
+		return false, errLocalCodexTimeout
 	}
 	deadline := time.Now().Add(localCodexWriteTimeout)
 	if bounded, ok := ctx.Deadline(); ok && bounded.Before(deadline) {
@@ -697,15 +702,15 @@ func (c *localCodexClient) write(ctx context.Context, message any) error {
 	}
 	if err := c.input.SetWriteDeadline(deadline); err != nil {
 		c.terminate()
-		return errLocalCodexUnavailable
+		return false, errLocalCodexUnavailable
 	}
-	if _, err := c.input.Write(append(payload, '\n')); err != nil {
+	if written, err := c.input.Write(append(payload, '\n')); err != nil {
 		// The peer may have seen a partial frame. End the transport instead of
 		// sending a second copy or writing into a corrupted stream.
 		c.terminate()
-		return errLocalCodexUnavailable
+		return written > 0, errLocalCodexUnavailable
 	}
-	return nil
+	return true, nil
 }
 
 func (c *localCodexClient) call(ctx context.Context, method string, params any, result any) error {
@@ -721,7 +726,8 @@ func (c *localCodexClient) callRPC(ctx context.Context, method string, params an
 }
 
 func (c *localCodexClient) requestRPC(ctx context.Context, method string, params any, startingThread string) (localCodexRPCFrame, error) {
-	return c.requestRPCWithSubmission(ctx, method, params, startingThread, nil)
+	message, _, err := c.requestRPCWithSubmission(ctx, method, params, startingThread, nil)
+	return message, err
 }
 
 func (c *localCodexClient) requestRPCWithSubmission(
@@ -730,12 +736,12 @@ func (c *localCodexClient) requestRPCWithSubmission(
 	params any,
 	startingThread string,
 	submission *localCodexSubmissionExecution,
-) (localCodexRPCFrame, error) {
+) (localCodexRPCFrame, bool, error) {
 	if c.readOnly {
 		switch method {
 		case "initialize", "thread/list", "thread/read", "thread/turns/list":
 		default:
-			return localCodexRPCFrame{}, errAccountRequired
+			return localCodexRPCFrame{}, false, errAccountRequired
 		}
 	}
 	ctx, cancel := context.WithTimeout(ctx, localCodexCallTimeout)
@@ -744,7 +750,7 @@ func (c *localCodexClient) requestRPCWithSubmission(
 	c.mu.Lock()
 	if len(c.waiting) >= localCodexMaxInFlight {
 		c.mu.Unlock()
-		return localCodexRPCFrame{}, errLocalCodexUnavailable
+		return localCodexRPCFrame{}, false, errLocalCodexUnavailable
 	}
 	if submission != nil {
 		if c.submissions == nil {
@@ -753,7 +759,7 @@ func (c *localCodexClient) requestRPCWithSubmission(
 		if _, duplicate := c.submissions[submission.clientUserMessageID]; duplicate ||
 			len(c.submissions) >= localCodexMaxInFlight {
 			c.mu.Unlock()
-			return localCodexRPCFrame{}, errLocalCodexBusy
+			return localCodexRPCFrame{}, false, errLocalCodexBusy
 		}
 	}
 	c.lastID++
@@ -761,7 +767,7 @@ func (c *localCodexClient) requestRPCWithSubmission(
 	if startingThread != "" {
 		if _, busy := c.activeTurns[startingThread]; busy || len(c.activeTurns) >= localCodexMaxInFlight {
 			c.mu.Unlock()
-			return localCodexRPCFrame{}, errLocalCodexBusy
+			return localCodexRPCFrame{}, false, errLocalCodexBusy
 		}
 		c.activeTurns[startingThread] = localCodexTurnExecution{requestID: id}
 	}
@@ -776,28 +782,29 @@ func (c *localCodexClient) requestRPCWithSubmission(
 		delete(c.waiting, id)
 		c.mu.Unlock()
 	}()
-	if err := c.write(ctx, map[string]any{"id": id, "method": method, "params": params}); err != nil {
+	reachedPeer, err := c.writeRPCFrame(ctx, map[string]any{"id": id, "method": method, "params": params})
+	if err != nil {
 		c.mu.Lock()
 		if turn := c.activeTurns[startingThread]; turn.requestID == id && turn.turnID == "" {
 			delete(c.activeTurns, startingThread)
 		}
-		if submission != nil && localCodexClientAlive(c) {
+		if submission != nil {
 			delete(c.submissions, submission.clientUserMessageID)
 		}
 		c.mu.Unlock()
-		return localCodexRPCFrame{}, err
+		return localCodexRPCFrame{}, submission != nil && reachedPeer, err
 	}
 	select {
 	case message := <-waiter:
-		return message, nil
+		return message, false, nil
 	case <-ctx.Done():
-		return localCodexRPCFrame{}, errLocalCodexTimeout
+		return localCodexRPCFrame{}, submission != nil, errLocalCodexTimeout
 	case <-c.done:
 		select {
 		case message := <-waiter:
-			return message, nil
+			return message, false, nil
 		default:
-			return localCodexRPCFrame{}, errLocalCodexUnavailable
+			return localCodexRPCFrame{}, submission != nil, errLocalCodexUnavailable
 		}
 	}
 }

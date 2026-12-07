@@ -76,13 +76,6 @@ func (c *localCodexClient) finishSubmission(clientUserMessageID string) {
 	c.mu.Unlock()
 }
 
-func (c *localCodexClient) submissionPending(clientUserMessageID string) bool {
-	c.mu.Lock()
-	_, pending := c.submissions[clientUserMessageID]
-	c.mu.Unlock()
-	return pending
-}
-
 func (c *localCodexClient) bindTurnLocked(thread, turn string) {
 	execution, ok := c.activeTurns[thread]
 	if !ok || execution.turnID != "" {
