@@ -61,7 +61,7 @@ test("ordinary Web proxy routes keep the portal frame policy", async () => {
   assert.doesNotMatch(apiLocation, /access_log off;/u);
 });
 
-test("the interactive runtime proxy is scoped to the API prefix and admits only the annotation frame origin", async () => {
+test("the interactive runtime proxy is scoped to the API prefix and admits the Web and Teams portals", async () => {
   const [config, apiApp] = await Promise.all([
     readFile(nginxConfigPath, "utf8"),
     readFile(apiAppPath, "utf8"),
@@ -90,7 +90,6 @@ test("the interactive runtime proxy is scoped to the API prefix and admits only 
         "'self'",
         "https://teams.microsoft.com",
         "https://*.teams.microsoft.com",
-        "mygo://localhost",
       ],
     },
   ]);
