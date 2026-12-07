@@ -406,29 +406,18 @@ describe("ConversationTaskOverviewPanel", () => {
     expect(appStyles).not.toContain("--app-task-overview-shadow: 0 0 28px")
   })
 
-  it("recenters the content while keeping the thread scrollbar at the outer edge", () => {
-    expect(appStyles).toContain(
-      "--conversation-task-overview-lane-width: 21.75rem;"
-    )
-    expect(appStyles).toContain(
+  it("keeps the conversation stationary when the floating overview opens", () => {
+    expect(appStyles).not.toContain("--conversation-task-overview-lane-width")
+    expect(appStyles).not.toContain("--conversation-task-overview-shift-x")
+    expect(appStyles).not.toContain(
       '.conversation-workspace[data-task-overview-open="true"]'
     )
-    expect(appStyles).toContain(
+    expect(appStyles).not.toContain(
       "transform: translate3d(var(--conversation-task-overview-shift-x), 0, 0);"
     )
-    expect(appStyles).toContain(
-      "transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1);"
-    )
-    expect(appStyles).toContain(
-      ".conversation-workspace > .conversation-scroll > .conversation-column,\n.conversation-workspace\n  > .conversation-bottom-stack\n  > :not(.conversation-attribution)"
-    )
     expect(appStyles).not.toContain(
-      ".conversation-workspace > .conversation-scroll,\n.conversation-workspace > .conversation-bottom-stack"
-    )
-    expect(appStyles).toContain(
       "@container conversation-workspace (max-width: 87rem)"
     )
-    expect(appStyles).toContain("@media (prefers-reduced-motion: reduce)")
   })
 
   it("hides the subagent section when no subagents were used", async () => {
