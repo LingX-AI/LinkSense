@@ -1,0 +1,80 @@
+import { readFileSync } from "node:fs";
+
+import codexPackage from "@ai-sdk/harness-codex/package.json" with {
+  type: "json",
+};
+import piPackage from "@ai-sdk/harness-pi/package.json" with {
+  type: "json",
+};
+import {
+  AI_HARNESS_KINDS,
+  AI_HARNESS_VERSIONS,
+  aiHarnessKindSchema,
+  createHarness,
+} from "../src/index.js";
+import { describe, expect, it } from "vitest";
+
+describe("@linksense/ai-adapter", () => {
+  it("accepts only the three installation harnesses", () => {
+    expect(AI_HARNESS_KINDS).toEqual(["codex", "pi", "dsh"]);
+    expect(aiHarnessKindSchema.parse("codex")).toBe("codex");
+    expect(aiHarnessKindSchema.parse("pi")).toBe("pi");
+    expect(aiHarnessKindSchema.parse("dsh")).toBe("dsh");
+    expect(aiHarnessKindSchema.safeParse("claude").success).toBe(false);
+  });
+
+  it.each(AI_HARNESS_KINDS)("creates the %s HarnessV1 adapter", (kind) => {
+    const harness = createHarness(kind);
+    expect(harness).toMatchObject({
+      specificationVersion: "harness-v1",
+      harnessId: kind,
+    });
+  });
+
+  it("bootstraps the patched latest Codex runtime", async () => {
+    const bootstrap = await createHarness("codex").getBootstrap?.();
+    const bridgePackage = bootstrap?.files.find(({ path }) =>
+      path.endsWith("/package.json"),
+    );
+    expect(bridgePackage).toBeDefined();
+    if (!bridgePackage) throw new Error("Codex bridge package is missing");
+    expect(
+      (
+        JSON.parse(bridgePackage.content) as {
+          dependencies: Record<string, string>;
+        }
+      ).dependencies["@openai/codex"],
+    ).toBe(AI_HARNESS_VERSIONS.runtimes.codex);
+  });
+
+  it("bootstraps the locked latest DSH ACP runtime", async () => {
+    const bootstrap = await createHarness("dsh").getBootstrap?.();
+    const bridgePackage = bootstrap?.files.find(({ path }) =>
+      path.endsWith("/package.json"),
+    );
+    expect(bridgePackage).toBeDefined();
+    if (!bridgePackage) throw new Error("DSH bridge package is missing");
+    expect(
+      (
+        JSON.parse(bridgePackage.content) as {
+          dependencies: Record<string, string>;
+        }
+      ).dependencies["@deepseek-ai/dsh"],
+    ).toBe(AI_HARNESS_VERSIONS.runtimes.dsh);
+  });
+
+  it("pins the latest verified upstream adapters and runtimes", () => {
+    expect(codexPackage.version).toBe(AI_HARNESS_VERSIONS.adapters.codex);
+    expect(piPackage.version).toBe(AI_HARNESS_VERSIONS.adapters.pi);
+
+    const dshBridgePackage = JSON.parse(
+      readFileSync(
+        new URL("../src/dsh-bridge/package.json", import.meta.url),
+        "utf8",
+      ),
+    ) as { dependencies: Record<string, string> };
+    expect(dshBridgePackage.dependencies["@deepseek-ai/dsh"]).toBe(
+      AI_HARNESS_VERSIONS.runtimes.dsh,
+    );
+  });
+});

@@ -1,4 +1,5 @@
 export * from "./auth.js";
+export * from "./ai-harness.js";
 export * from "./audit-i18n.js";
 export * from "./applications.js";
 export * from "./application-intent.js";

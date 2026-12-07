@@ -1,0 +1,177 @@
+import { isAbsolute } from "node:path";
+
+import {
+  HarnessCapabilityUnsupportedError,
+  type HarnessV1ResumeSessionState,
+  type HarnessV1Session,
+  type HarnessV1StartOptions,
+} from "@ai-sdk/harness";
+import {
+  modelContextWindowSchema,
+  modelIdentifierSchema,
+  reasoningEffortSchema,
+  type ReasoningEffort,
+} from "@linksense/shared";
+import { z } from "zod";
+
+import { createPi } from "./registry.js";
+
+type OpenPiSessionInput = {
+  sessionId: string;
+  workspace: string;
+  gatewayBaseUrl: string;
+  gatewayToken: string;
+  model: string;
+  contextWindow?: number;
+  reasoningEffort: ReasoningEffort;
+  resumeFrom?: HarnessV1ResumeSessionState;
+  signal: AbortSignal;
+};
+
+const piSessionConfigurationSchema = z.object({
+  sessionId: z.uuid(),
+  workspace: z.string().refine(isAbsolute),
+  gatewayBaseUrl: z.string()
+    .regex(/^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}\/v1$/u)
+    .refine((url) => URL.canParse(url)),
+  gatewayToken: z.string().regex(/^[\w-]{43}$/u),
+  model: modelIdentifierSchema,
+  contextWindow: modelContextWindowSchema.optional(),
+  reasoningEffort: reasoningEffortSchema,
+});
+
+const piResumeSchema = z.strictObject({
+  type: z.literal("resume-session"),
+  harnessId: z.literal("pi"),
+  specificationVersion: z.literal("harness-v1"),
+  data: z.json(),
+});
+
+const piCompletedJournalSchema = z.strictObject({
+  entries: z.tuple([z.object({ type: z.literal("session"), id: z.string() })], z.unknown()),
+});
+
+export async function openPiSession(
+  input: OpenPiSessionInput,
+): Promise<{ session: HarnessV1Session; model: string }> {
+  input.signal.throwIfAborted();
+  const parsed = piSessionConfigurationSchema.safeParse(input);
+  if (!parsed.success || parsed.data.model !== input.model) {
+    throw new Error("Invalid Pi session configuration");
+  }
+  const { sessionId, workspace, gatewayBaseUrl, gatewayToken, model, contextWindow, reasoningEffort } = parsed.data;
+  if (reasoningEffort === "ultra") {
+    throw unsupported("Pi 1.8 does not support the ultra reasoning level");
+  }
+
+  const harness = createPi({
+    auth: {},
+    reattachInProcess: false,
+    thinkingLevel: reasoningEffort,
+    providers: {
+      linksense: {
+        baseUrl: gatewayBaseUrl,
+        api: "openai-responses",
+        apiKey: gatewayToken,
+        models: [{
+          id: model,
+          name: model,
+          reasoning: true,
+          thinkingLevelMap: { xhigh: "xhigh", max: "max" },
+          input: ["text"],
+          // The programmatic registration requires fields that models.json defaults.
+          contextWindow: contextWindow ?? 128_000,
+          maxTokens: 16_384,
+          cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+        }],
+      },
+    },
+  });
+  let resumeFrom: HarnessV1ResumeSessionState | undefined;
+  if (input.resumeFrom !== undefined) {
+    const envelope = piResumeSchema.safeParse(input.resumeFrom);
+    if (!envelope.success) throw new Error("Invalid Pi resume state");
+    const journal = piCompletedJournalSchema.safeParse(envelope.data.data);
+    const schema = harness.lifecycleStateSchema;
+    if (
+      !journal.success ||
+      journal.data.entries[0].id !== sessionId ||
+      !schema ||
+      !("~standard" in schema) ||
+      (await schema["~standard"].validate(envelope.data.data)).issues !== undefined
+    ) {
+      throw new Error("Invalid Pi resume state");
+    }
+    resumeFrom = envelope.data;
+  }
+  input.signal.throwIfAborted();
+  const session = await harness.doStart({
+    sessionId,
+    sessionWorkDir: workspace,
+    sandboxSession: textOnlySandbox,
+    builtinToolFiltering: { mode: "allow", toolNames: [] },
+    abortSignal: input.signal,
+    ...(resumeFrom === undefined ? {} : { resumeFrom }),
+  });
+  if (input.signal.aborted) {
+    await session.doDestroy();
+    input.signal.throwIfAborted();
+  }
+
+  const scopedModel = `linksense/${model}`;
+  const rejectContinuation = async (): Promise<never> => {
+    throw unsupported("Continuing an unfinished Pi turn is not supported");
+  };
+  return {
+    model: scopedModel,
+    session: {
+      ...session,
+      async doPromptTurn(options) {
+        if (
+          (options.model !== undefined && options.model !== scopedModel) ||
+          options.skills.length !== 0 ||
+          options.tools.length !== 0
+        ) {
+          throw unsupported("Pi session only accepts the authorized model and no tools or skills");
+        }
+        const signal = options.abortSignal
+          ? AbortSignal.any([input.signal, options.abortSignal])
+          : input.signal;
+        signal.throwIfAborted();
+        return session.doPromptTurn({ ...options, model: scopedModel, abortSignal: signal });
+      },
+      doContinueTurn: rejectContinuation,
+      doSuspendTurn: rejectContinuation,
+      async doCompact() {
+        throw unsupported("Manual Pi compaction is not supported");
+      },
+    },
+  };
+}
+
+function unsupported(message: string): HarnessCapabilityUnsupportedError {
+  return new HarnessCapabilityUnsupportedError({ harnessId: "pi", message });
+}
+
+async function denySandboxOperation(): Promise<never> {
+  throw unsupported("Pi text sessions have no workspace tools");
+}
+
+const textOnlySandbox: HarnessV1StartOptions["sandboxSession"] = {
+  description: "Text-only session",
+  // Pi treats failure to canonicalize the workspace as no project resources.
+  async run({ abortSignal }) {
+    abortSignal?.throwIfAborted();
+    return { exitCode: 1, stdout: "", stderr: "" };
+  },
+  spawn: denySandboxOperation,
+  readFile: denySandboxOperation,
+  readBinaryFile: denySandboxOperation,
+  readTextFile: denySandboxOperation,
+  writeFile: denySandboxOperation,
+  writeBinaryFile: denySandboxOperation,
+  writeTextFile: denySandboxOperation,
+  stat: denySandboxOperation,
+  listDirectory: denySandboxOperation,
+  deleteFile: denySandboxOperation,
+};

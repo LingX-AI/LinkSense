@@ -43,6 +43,7 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm audit --registry=https://registry.npmjs.org --prod --audit-level high
+      - run: sh scripts/audit-dsh-dependencies.sh
 
   dependency-review:
     if: github.event_name == 'pull_request' && github.event.repository.visibility == 'public'

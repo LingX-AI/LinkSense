@@ -1,0 +1,114 @@
+diff --git a/lib/index.js b/lib/index.js
+index d92feec3a590e52ad13e918b91f8bcb3a94cd832..fb2a9d7820ffc8ca3aafb70eecea39d94c3bed17 100644
+--- a/lib/index.js
++++ b/lib/index.js
+@@ -515,8 +515,12 @@ function turnEndToStopReason(reason) {
+ * @param event - committed assistant message event.
+ * @returns ordered standard thought, message, and optional usage updates.
+ */
+-async function assistantUpdates(ctx, session, event) {
++async function assistantUpdates(ctx, session, event, streamedText) {
+ 	const updates = [];
++	let skipText = streamedText.length;
++	if (skipText > 0 && !event.data.message.content.filter((block) => block.type === "text").map((block) => block.text).join("").startsWith(streamedText)) {
++		throw new Error("Committed assistant text differs from the streamed prefix");
++	}
+ 	for (const block of event.data.message.content) {
+ 		if (block.type === "reasoning") {
+ 			if (block.text.length > 0) updates.push({
+@@ -529,7 +533,9 @@ async function assistantUpdates(ctx, session, event) {
+ 			});
+ 			continue;
+ 		}
+-		const content = await assistantBlockToAcp(ctx, block);
++		const skip = block.type === "text" ? Math.min(skipText, block.text.length) : 0;
++		skipText -= skip;
++		const content = await assistantBlockToAcp(ctx, skip > 0 ? { ...block, text: block.text.slice(skip) } : block);
+ 		if (content !== void 0) updates.push({
+ 			sessionUpdate: "agent_message_chunk",
+ 			messageId: event.data.message.id,
+@@ -811,6 +817,47 @@ var AcpSession = class AcpSession {
+ 		this.cancelPrompt("ACP prompt cancelled");
+ 		if (inflight === void 0) this.agent.cancel({ kind: "user" });
+ 	}
++	/** Publish only text owned by this ACP prompt, through the native ordered output queue. */
++	onAssistantStream(frame) {
++		const inflight = this.inflight;
++		if (inflight?.turn === void 0 || inflight.admissionController.signal.aborted || inflight.outputError !== void 0) return;
++		const live = inflight.liveText;
++		if (frame.type === "start") {
++			if (frame.turn !== inflight.turn) return;
++			if (live?.text) {
++				inflight.outputError = new Error("Assistant stream restarted without a committed result");
++				return;
++			}
++			inflight.liveText = { attemptId: frame.attemptId, step: frame.step, text: "", pending: 0 };
++			return;
++		}
++		if (live?.attemptId !== frame.attemptId) return;
++		if (frame.type === "end") {
++			// The matching durable assistant/message clears liveText before this frame.
++			if (live.text) inflight.outputError = new Error("Streamed assistant text did not commit");
++			inflight.liveText = void 0;
++			return;
++		}
++		if (frame.chunk.type !== "text-delta" || frame.chunk.text === "") return;
++		const text = frame.chunk.text;
++		if (live.pending >= 1024 || live.text.length + text.length > 1_000_000) {
++			inflight.outputError = new Error("Assistant stream exceeded its output bounds");
++			return;
++		}
++		live.text += text;
++		live.pending++;
++		this.outputTail = this.outputTail.then(async () => {
++			if (inflight.admissionController.signal.aborted || inflight.outputError !== void 0) return;
++			await this.notify({
++				sessionId: this.agent.session.id,
++				update: { sessionUpdate: "agent_message_chunk", messageId: frame.attemptId, content: { type: "text", text } }
++			});
++		}).catch((error) => {
++			inflight.outputError ??= error;
++		}).finally(() => {
++			live.pending--;
++		});
++	}
+ 	/**
+ 	* Process one durable event and enqueue its standard ACP projections.
+ 	* @param session - exact event-owning Session.
+@@ -824,11 +871,14 @@ var AcpSession = class AcpSession {
+ 		try {
+ 			if (event.type === "assistant/message") {
+ 				const inflight = this.inflight?.turn === event.data.turn ? this.inflight : void 0;
++				const live = inflight?.liveText?.step === event.data.step ? inflight.liveText : void 0;
++				if (live) inflight.liveText = void 0;
+ 				const delivery = this.outputTail.then(async () => {
+-					for (const update of await assistantUpdates(this.ctx, session, event)) await this.notify({
+-						sessionId: this.agent.session.id,
+-						update
+-					});
++					if (live && (inflight.admissionController.signal.aborted || inflight.outputError !== void 0)) return;
++					for (const update of await assistantUpdates(this.ctx, session, event, live?.text ?? "")) {
++						if (live && inflight.admissionController.signal.aborted) break;
++						await this.notify({ sessionId: this.agent.session.id, update });
++					}
+ 				});
+ 				this.outputTail = delivery.catch((error) => {
+ 					const failure = error;
+@@ -1037,6 +1087,7 @@ function internalError(detail) {
+ const Config = Schema.object({
+ 	provider: Schema.string(),
+ 	model: Schema.string(),
++	streamAssistantText: Schema.boolean().default(false),
+ 	sessionListPageSize: Schema.natural().min(1).default(DEFAULT_SESSION_LIST_PAGE_SIZE)
+ });
+ /**
+@@ -1078,6 +1129,9 @@ function apply(ctx, config) {
+ 		const record = sessions.get(session.header.id);
+ 		if (record?.ownsSession(session) === true) record.onSessionEvent(session, event);
+ 	});
++	if (config.streamAssistantText) ctx.on("agent/assistant-stream", ({ agent, frame }) => {
++		ownedRecord(agent)?.onAssistantStream(frame);
++	}, { global: true });
+ 	ctx.on("agent/inbox/claimed", ({ agent, message, turn }) => {
+ 		ownedRecord(agent)?.onInboxClaimed(message, turn);
+ 	});

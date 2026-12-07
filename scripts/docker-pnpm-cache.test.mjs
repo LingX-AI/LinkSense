@@ -30,7 +30,7 @@ test("development Compose pnpm defaults match the workspace package manager", as
 for (const [file, expectedInstalls, user] of [
   ["deploy/docker/Dockerfile.dev", 1, "node"],
   ["deploy/docker/Dockerfile.api", 2, "root"],
-  ["deploy/docker/Dockerfile.runner", 1, "root"],
+  ["deploy/docker/Dockerfile.runner", 2, "root"],
   ["deploy/docker/Dockerfile.web", 1, "root"],
   ["deploy/baselines/Dockerfile.runtime", 3, "root"],
 ]) {

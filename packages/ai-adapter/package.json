@@ -1,0 +1,40 @@
+{
+  "name": "@linksense/ai-adapter",
+  "version": "0.1.0",
+  "private": true,
+  "license": "CPAL-1.0",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "development": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json && node -e \"import('node:fs/promises').then(fs => fs.cp('src/dsh-bridge', 'dist/dsh-bridge', { recursive: true }))\"",
+    "test": "vitest run --pool=threads --maxWorkers=2",
+    "typecheck": "tsc -p tsconfig.test.json --noEmit"
+  },
+  "dependencies": {
+    "@ai-sdk/harness": "1.0.203",
+    "@ai-sdk/harness-acp": "1.0.143",
+    "@ai-sdk/harness-codex": "1.0.205",
+    "@ai-sdk/harness-pi": "1.0.206",
+    "@linksense/shared": "workspace:*",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.4",
+    "typescript": "~6.0.3",
+    "vitest": "^5.1.2"
+  },
+  "engines": {
+    "node": ">=24.9.0"
+  }
+}

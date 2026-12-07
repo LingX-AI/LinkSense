@@ -1,0 +1,46 @@
+# LinkSense AI Adapter
+
+`@linksense/ai-adapter` is a private pnpm workspace package. It provides a
+single entry point for the three [pinned runtimes](src/versions.ts), using
+Vercel AI SDK's `HarnessV1` session interface:
+
+```ts
+import { aiHarnessKindSchema, createHarness, DEFAULT_AI_HARNESS } from "@linksense/ai-adapter";
+
+const kind = aiHarnessKindSchema.parse(process.env.LINKSENSE_AI_HARNESS ?? DEFAULT_AI_HARNESS);
+const harness = createHarness(kind);
+```
+
+The factory creates an adapter, not a running session or a sandbox. The caller
+owns model credentials, workspace and network isolation, and tool authorization.
+Do not run the bridge on a privileged host or use a tool allowlist in place of
+process isolation.
+
+In LinkSense, Codex continues through the native `app-server` integration. The
+Runner uses `openPiSession` and `openDshSession` for the other two runtimes,
+with per-turn access to the existing model gateway and no workspace tools or
+host credentials. DSH uses the AI SDK ACP bridge and a frozen installation in
+the Docker Worker image. Stock DSH ACP only sends committed text; the pinned
+patch forwards native live text for LinkSense's text profile without replacing
+ACP cancellation or checkpointing. See
+[installation-time selection](../../Install.md#choose-the-agent-runtime-at-installation)
+for supported task types and historical-session behavior.
+
+The design borrows ordered stream events from AG-UI and explicit approval
+boundaries from CopilotKit. It does not add either SDK or expose an AG-UI
+endpoint. The LinkSense API still owns authorization, persistence, and its
+existing event contract.
+
+Build and test from the workspace root:
+
+```sh
+pnpm --filter '@linksense/ai-adapter...' build
+pnpm --filter @linksense/ai-adapter test
+```
+
+For a built Worker image, `pnpm test:runtime:worker-isolation "$WORKER_IMAGE"`
+checks the Codex pin and runs a real DSH session against a loopback model
+fixture as the unprivileged task user with a read-only runtime and `noexec`
+temporary storage. The DSH fixture requires text before the model completes,
+unique final output, an upstream disconnect on cancellation, and continuation
+from a saved checkpoint.
