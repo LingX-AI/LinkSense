@@ -44,7 +44,7 @@ const native = vi.hoisted(() => ({
   stopComputer: vi.fn(),
   checkComputerPermission: vi.fn(),
   restoreLocal: vi.fn(),
-  clearMacSession: vi.fn(),
+  clearSession: vi.fn(),
   workspace: vi.fn(),
   threads: vi.fn(),
   thread: vi.fn(),
@@ -93,7 +93,7 @@ vi.mock("@/adapters/desktop/mygo", () => ({
     stopLocalCodexComputerUse: native.stopComputer,
     checkComputerPermission: { with: () => native.checkComputerPermission },
     restoreLocalCodexAccount: native.restoreLocal,
-    clearMacSession: native.clearMacSession,
+    clearSession: native.clearSession,
     pickLocalWorkspace: native.workspace,
     listLocalCodexThreads: native.threads,
     readLocalCodexThread: native.thread,
@@ -1092,6 +1092,56 @@ describe("macOS desktop workbench", () => {
     }
   })
 
+  it("bounds pending output when a paused WebView receives a burst of command deltas", async () => {
+    native.recheck.mockResolvedValue(ready)
+    native.status.mockResolvedValue(ready)
+    native.thread.mockResolvedValue({ ...localThread, status: "active" })
+    native.history.mockResolvedValue({ turns: [turn] })
+    native.approvals.mockResolvedValue([])
+    renderApp(`${desktopLocalPath}/${localId}`)
+    const transcript = await screen.findByRole("region", {
+      name: localThread.title,
+    })
+    vi.useFakeTimers()
+    const frame = vi.spyOn(window, "requestAnimationFrame").mockReturnValue(99)
+    const cancelFrame = vi
+      .spyOn(window, "cancelAnimationFrame")
+      .mockImplementation(() => {})
+    try {
+      const early = "A".repeat(64 * 1024)
+      const recent = "B".repeat(64 * 1024)
+      act(() => {
+        for (const delta of [early, early, early, early, recent, "\nLast line"])
+          receive?.({
+            ownerId: owner,
+            runtimeId,
+            event: {
+              kind: "commandOutputDelta",
+              threadId: localId,
+              turnId: turn.id,
+              itemId: "burst-command",
+              delta,
+            },
+          })
+      })
+      const command = within(transcript).getByRole("button", {
+        name: new RegExp(title("command"), "u"),
+      })
+      expect(command).toBeVisible()
+      act(() => vi.advanceTimersByTime(50))
+      fireEvent.click(command)
+      const output = transcript.querySelector("pre")?.textContent
+      expect(output).toBe(recent.slice("\nLast line".length) + "\nLast line")
+      expect(
+        within(transcript).getByText(title("commandOutputTruncated"))
+      ).toBeVisible()
+    } finally {
+      frame.mockRestore()
+      cancelFrame.mockRestore()
+      vi.useRealTimers()
+    }
+  })
+
   it("applies native runtime refreshes only to the current local account", async () => {
     native.recheck.mockResolvedValue(ready)
     native.status.mockResolvedValue(ready)
@@ -1520,7 +1570,7 @@ describe("macOS desktop workbench", () => {
     await userEvent.click(
       within(dialog).getByRole("button", { name: i18n.t("common.signOut") })
     )
-    expect(signOut).toHaveBeenCalledExactlyOnceWith(undefined)
+    expect(signOut).toHaveBeenCalledExactlyOnceWith()
   })
 
   it("refreshes the model directory and scopes late results to the signed-in account", async () => {
@@ -2142,7 +2192,7 @@ describe("macOS desktop workbench", () => {
                 .toISOString(),
             }
       )
-      native.clearMacSession.mockImplementation(async () => {
+      native.clearSession.mockImplementation(async () => {
         native.restoreLocal.mockResolvedValue(null)
       })
       const granted = outcome === "granted" || outcome === "sign-out"
@@ -2177,7 +2227,7 @@ describe("macOS desktop workbench", () => {
         text: "Offline artifact",
       })
       native.request.mockImplementation(async (input: RequestInfo) => {
-        const path = new URL(String(input)).pathname
+        const path = new URL(String(input), "https://fixture.example").pathname
         requests.push(path)
         if (!reachable) throw new Error("DESKTOP_API_UNAVAILABLE")
         switch (path) {
@@ -2289,7 +2339,7 @@ describe("macOS desktop workbench", () => {
           await waitFor(() =>
             expect(screen.getByTestId("location")).toHaveTextContent("/login")
           )
-          expect(native.clearMacSession).toHaveBeenCalledExactlyOnceWith({})
+          expect(native.clearSession).toHaveBeenCalledExactlyOnceWith()
           expect(requests).not.toContain("/api/v1/auth/logout")
           expect(screen.queryByText(recordedMessage)).toBeNull()
           return
@@ -3671,6 +3721,88 @@ describe("macOS desktop workbench", () => {
     }
   })
 
+  it("bounds the transcript DOM for a single 1,000-item turn and anchors it when older history loads", async () => {
+    const oversizedTurn = {
+      id: "large-turn",
+      status: "completed",
+      items: Array.from({ length: 1_000 }, (_, index) => ({
+        id: `large-message-${index}`,
+        kind: "assistant",
+        text: `Large turn answer ${index}`,
+      })),
+    }
+    const olderTurn = {
+      id: "older-turn",
+      status: "completed",
+      items: [{ id: "older-message", kind: "user", text: "Earlier request" }],
+    }
+    const restoreLayout = mockLocalTranscriptVirtualLayout()
+    native.recheck.mockResolvedValue(ready)
+    native.status.mockResolvedValue(ready)
+    native.thread.mockResolvedValue(localThread)
+    native.history
+      .mockResolvedValueOnce({ turns: [oversizedTurn], nextCursor: "older" })
+      .mockResolvedValueOnce({ turns: [olderTurn] })
+    try {
+      renderApp(`${desktopLocalPath}/${localId}`)
+      const transcript = await screen.findByRole("region", {
+        name: localThread.title,
+      })
+      await screen.findByTestId("desktop-local-virtual-transcript")
+      await waitFor(() =>
+        expect(transcript.scrollHeight).toBeGreaterThan(1_600)
+      )
+      act(() => {
+        transcript.scrollTop = transcript.scrollHeight - transcript.clientHeight
+        fireEvent.scroll(transcript)
+      })
+      expect(await screen.findByText("Large turn answer 999")).toBeVisible()
+      fireEvent.wheel(transcript, { deltaY: -100 })
+      act(() => {
+        transcript.scrollTop = 1_000
+        fireEvent.scroll(transcript)
+      })
+      const anchoredText = (
+        await within(transcript).findAllByText(/^Large turn answer \d+$/u)
+      ).find((message) => {
+        const row = message.closest<HTMLElement>("[data-turn-id]")
+        return row && Number.parseFloat(row.style.top) >= transcript.scrollTop
+      })
+      const row = anchoredText?.closest<HTMLElement>("[data-turn-id]")
+      if (!anchoredText?.textContent || !row)
+        throw new Error("Virtual item anchor is missing")
+      const label = anchoredText.textContent
+      const before = Number.parseFloat(row.style.top) - transcript.scrollTop
+      expect(within(transcript).getAllByRole("article").length).toBeLessThan(
+        160
+      )
+      const composer = screen.getByRole("textbox", {
+        name: i18n.t("conversation.messageInput"),
+      })
+      fireEvent.change(composer, { target: { value: "Keep this draft" } })
+      await userEvent.click(
+        within(transcript).getByRole("button", {
+          name: i18n.t("common.loadMore"),
+        })
+      )
+      await waitFor(() => {
+        expect(native.history).toHaveBeenCalledWith(localId, "older")
+        const anchored = within(transcript)
+          .getByText(label)
+          .closest<HTMLElement>("[data-turn-id]")
+        expect(
+          Number.parseFloat(anchored?.style.top || "NaN") - transcript.scrollTop
+        ).toBeCloseTo(before, 0)
+      })
+      expect(composer).toHaveValue("Keep this draft")
+      expect(within(transcript).getAllByRole("article").length).toBeLessThan(
+        160
+      )
+    } finally {
+      restoreLayout()
+    }
+  })
+
   it("keeps the same virtualized turn anchored when older native history is prepended", async () => {
     const makeTurn = (index: number) => ({
       id: `turn-${index}`,
@@ -3942,7 +4074,9 @@ describe("macOS desktop workbench", () => {
       await screen.findByRole("heading", { name: finalTitle })
     ).toBeVisible()
     expect(
-      native.request.mock.calls.map(([url]) => new URL(String(url)).pathname)
+      native.request.mock.calls.map(
+        ([url]) => new URL(String(url), "https://fixture.example").pathname
+      )
     ).toEqual(["/api/v1/me/model-preference"])
 
     const listReadsAfterCompletion = native.threads.mock.calls.length

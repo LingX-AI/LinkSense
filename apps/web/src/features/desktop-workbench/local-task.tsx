@@ -115,6 +115,8 @@ const localImageMimeTypes = [
   "image/webp",
 ] as const
 const localTranscriptVirtualizationThreshold = 30
+const localTranscriptItemsPerRow = 8
+const localTranscriptStaticItemLimit = 64
 const localTaskOverviewQuery = "(min-width: 1120px)"
 const starterTasks = [
   {
@@ -1779,7 +1781,10 @@ const LocalTranscript = memo(function LocalTranscript({
   plans: ReadonlyMap<string, LocalCodexPlan | undefined>
   navigationRef: Ref<ConversationThreadNavigation>
 }) {
-  return turns.length > localTranscriptVirtualizationThreshold ? (
+  return turns.length > localTranscriptVirtualizationThreshold ||
+    turns.reduce((count, turn) => count + turn.items.length, 0) >
+      localTranscriptStaticItemLimit ||
+    turns.some((turn) => turn.items.length > localTranscriptItemsPerRow) ? (
     <VirtualLocalTranscript
       turns={turns}
       plans={plans}
@@ -1833,12 +1838,34 @@ function VirtualLocalTranscript({
   >(null)
   const [scrollElement, setScrollElement] = useState<HTMLElement | null>(null)
   const [scrollMargin, setScrollMargin] = useState(0)
-  const [retainedTurnId, setRetainedTurnId] = useState<string>()
-  const retainedIndex = turns.findIndex((turn) => turn.id === retainedTurnId)
-  const getItemKey = useCallback((index: number) => turns[index].id, [turns])
-  const lastTurnId = turns.at(-1)?.id
+  const [retainedRowKey, setRetainedRowKey] = useState<string>()
+  const rows = useMemo(
+    () =>
+      turns.flatMap((turn) => {
+        const count = Math.max(
+          1,
+          Math.ceil(turn.items.length / localTranscriptItemsPerRow)
+        )
+        return Array.from({ length: count }, (_, index) => {
+          const start = index * localTranscriptItemsPerRow
+          return {
+            key: JSON.stringify([turn.id, start ? turn.items[start].id : null]),
+            turn,
+            start,
+            end: Math.min(
+              start + localTranscriptItemsPerRow,
+              turn.items.length
+            ),
+          }
+        })
+      }),
+    [turns]
+  )
+  const retainedIndex = rows.findIndex((row) => row.key === retainedRowKey)
+  const getItemKey = useCallback((index: number) => rows[index].key, [rows])
+  const lastRowKey = rows.at(-1)?.key
   const virtualizer = useVirtualizer<HTMLElement, HTMLDivElement>({
-    count: turns.length,
+    count: rows.length,
     getScrollElement: () => scrollElement,
     estimateSize: () => 280,
     getItemKey,
@@ -1888,7 +1915,7 @@ function VirtualLocalTranscript({
   useLayoutEffect(() => {
     if (
       !scrollElement ||
-      !lastTurnId ||
+      !lastRowKey ||
       navigationRequest.current?.kind !== "latest"
     )
       return
@@ -1899,13 +1926,13 @@ function VirtualLocalTranscript({
       top: scrollElement.scrollHeight,
       behavior: navigationRequest.current.behavior,
     })
-  }, [lastTurnId, scrollElement, turns.length, virtualizer])
+  }, [lastRowKey, scrollElement, rows.length, virtualizer])
   useImperativeHandle(
     navigationRef,
     () => ({
       scrollToMessage: (itemId) => {
-        const index = turns.findIndex((turn) =>
-          turn.items.some((item) => item.id === itemId)
+        const index = rows.findIndex(({ turn, start, end }) =>
+          turn.items.slice(start, end).some((item) => item.id === itemId)
         )
         if (index < 0) return false
         navigationRequest.current = { kind: "message" }
@@ -1916,7 +1943,7 @@ function VirtualLocalTranscript({
         return true
       },
       scrollToLatest: (behavior) => {
-        if (!scrollElement || turns.length === 0) return false
+        if (!scrollElement || rows.length === 0) return false
         navigationRequest.current = { kind: "latest", behavior }
         virtualizer.scrollToEnd({ behavior })
         scrollElement.scrollTo({ top: scrollElement.scrollHeight, behavior })
@@ -1930,7 +1957,7 @@ function VirtualLocalTranscript({
         })
       },
     }),
-    [scrollElement, turns, virtualizer]
+    [scrollElement, rows, virtualizer]
   )
 
   return (
@@ -1942,7 +1969,7 @@ function VirtualLocalTranscript({
     >
       <div ref={virtualizer.containerRef} className="relative w-full">
         {virtualizer.getVirtualItems().map((virtualItem) => {
-          const turn = turns[virtualItem.index]
+          const { key, turn, start, end } = rows[virtualItem.index]
           return (
             <div
               key={virtualItem.key}
@@ -1951,13 +1978,20 @@ function VirtualLocalTranscript({
               data-turn-id={turn.id}
               className={cn(
                 "absolute top-0 left-0 w-full",
-                virtualItem.index < turns.length - 1 &&
-                  "pb-7 [@media(max-height:42rem)]:pb-4"
+                end < turn.items.length
+                  ? "pb-3"
+                  : virtualItem.index < rows.length - 1 &&
+                      "pb-7 [@media(max-height:42rem)]:pb-4"
               )}
-              onFocusCapture={() => setRetainedTurnId(turn.id)}
-              onPointerDownCapture={() => setRetainedTurnId(turn.id)}
+              onFocusCapture={() => setRetainedRowKey(key)}
+              onPointerDownCapture={() => setRetainedRowKey(key)}
             >
-              <LocalTurn turn={turn} plan={plans.get(turn.id)} />
+              <LocalTurn
+                turn={turn}
+                plan={start === 0 ? plans.get(turn.id) : undefined}
+                start={start}
+                end={end}
+              />
             </div>
           )
         })}
@@ -1969,9 +2003,13 @@ function VirtualLocalTranscript({
 const LocalTurn = memo(function LocalTurn({
   turn,
   plan,
+  start = 0,
+  end = turn.items.length,
 }: {
   turn: LocalCodexTurn
   plan?: LocalCodexPlan
+  start?: number
+  end?: number
 }) {
   const { t } = useTranslation()
   const completedReview = turn.items.findLast(
@@ -1982,7 +2020,7 @@ const LocalTurn = memo(function LocalTurn({
       {plan && (
         <LocalTurnPlan plan={plan} active={turn.status === "inProgress"} />
       )}
-      {turn.items.map((item) => {
+      {turn.items.slice(start, end).map((item) => {
         if (item.kind === "user" || item.kind === "assistant") {
           if (
             item.kind === "assistant" &&
@@ -2137,12 +2175,14 @@ const LocalTurn = memo(function LocalTurn({
           </Collapsible>
         )
       })}
-      {turn.diff &&
+      {end === turn.items.length &&
+        turn.diff &&
         !turn.items.some(
           (item) =>
             item.kind === "fileChange" && (item.changes?.length ?? 0) > 0
         ) && <LocalUnifiedDiff diff={turn.diff} truncated={turn.truncated} />}
-      {turn.status === "failed" && turn.errorCode ? (
+      {end !== turn.items.length ? null : turn.status === "failed" &&
+        turn.errorCode ? (
         <div
           role="status"
           className="flex items-start gap-2 rounded-lg border border-destructive/25 bg-destructive/5 px-3 py-2.5 text-xs leading-relaxed text-destructive-text"

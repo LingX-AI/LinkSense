@@ -18,6 +18,9 @@ import { forWorkbenchLogin } from "./workbench-session"
 
 export type LocalCodexWorkbench = ReturnType<typeof useLocalCodex>
 export const localCodexStreamFrameFallbackDelayMs = 50
+const maxPendingStreamCharacters = 256 * 1024
+const maxPendingStreamEvents = 128
+type StreamEvent = Extract<LocalCodexEvent, { delta: string }>
 
 const localCodexKeys = (
   ownerId: string,
@@ -95,7 +98,8 @@ export function useLocalCodex(
     let streamFrame: number | null = null
     let streamFallbackTimer: number | null = null
     let pendingRuntimeId: string | undefined
-    let pendingStreamEvents: LocalCodexEvent[] = []
+    let pendingStreamEvents: StreamEvent[] = []
+    let pendingStreamCharacters = 0
     const cancelStreamFlush = () => {
       if (streamFrame !== null) {
         window.cancelAnimationFrame(streamFrame)
@@ -115,14 +119,18 @@ export function useLocalCodex(
         current.runtimeId === id
       )
     }
+    const clearPendingStreamEvents = () => {
+      pendingStreamEvents = []
+      pendingStreamCharacters = 0
+      pendingRuntimeId = undefined
+      cancelStreamFlush()
+    }
     const takePendingStreamEvents = (id: string) => {
       const events =
         pendingRuntimeId === id && runtimeIsCurrent(id)
           ? pendingStreamEvents
           : []
-      pendingStreamEvents = []
-      pendingRuntimeId = undefined
-      cancelStreamFlush()
+      clearPendingStreamEvents()
       return events
     }
     const flushStreamEvents = () => {
@@ -177,12 +185,29 @@ export function useLocalCodex(
         if (
           pendingRuntimeId !== undefined &&
           pendingRuntimeId !== notification.runtimeId
-        ) {
-          pendingStreamEvents = []
-          cancelStreamFlush()
-        }
+        )
+          clearPendingStreamEvents()
+        // Bound bursts even when a hidden window cannot run either callback.
+        if (
+          pendingStreamEvents.length >= maxPendingStreamEvents ||
+          pendingStreamCharacters + event.delta.length >
+            maxPendingStreamCharacters
+        )
+          flushStreamEvents()
         pendingRuntimeId = notification.runtimeId
-        pendingStreamEvents.push(event)
+        pendingStreamCharacters += event.delta.length
+        const last = pendingStreamEvents.at(-1)
+        if (
+          last?.kind === event.kind &&
+          last.threadId === event.threadId &&
+          last.turnId === event.turnId &&
+          last.itemId === event.itemId
+        ) {
+          last.delta += event.delta
+          last.truncated ||= event.truncated
+        } else {
+          pendingStreamEvents.push({ ...event })
+        }
         scheduleStreamFlush()
         return
       }
@@ -339,9 +364,7 @@ export function useLocalCodex(
         (notification.status.state !== "ready" ||
           notification.status.runtimeId !== previous.runtimeId)
       ) {
-        pendingStreamEvents = []
-        pendingRuntimeId = undefined
-        cancelStreamFlush()
+        clearPendingStreamEvents()
         cache.removeQueries({
           queryKey: [
             ...localCodexKeys(ownerId, login, readOnly),
@@ -354,9 +377,7 @@ export function useLocalCodex(
     })
     return () => {
       active = false
-      cancelStreamFlush()
-      pendingStreamEvents = []
-      pendingRuntimeId = undefined
+      clearPendingStreamEvents()
       unsubscribe()
       unsubscribeStatus()
     }

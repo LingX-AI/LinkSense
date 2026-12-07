@@ -28,7 +28,10 @@ import { ApiError, isRetryableApiError } from "@/api/client"
 import { getErrorMessage } from "@/api/error-message"
 import { browserExtensionSettingsPath } from "@/features/browser-use/settings-path"
 import { desktopLoginReturn } from "@/features/desktop-login/return-destination"
-import { desktopLocalPath } from "@/features/desktop-workbench/paths"
+import {
+  desktopLocalPath,
+  desktopSettingsPath,
+} from "@/features/desktop-workbench/paths"
 
 const DesktopOfflineFallback = lazy(
   () => import("@/features/desktop-workbench/offline-fallback")
@@ -50,18 +53,30 @@ export function BootstrapGate() {
   const { status, user, desktopOfflineSuppressed } = useAuth()
   const location = useLocation()
   const navigate = useNavigate()
+  const { pathname, search, hash } = location
   useEffect(
     () =>
       subscribeDesktopNavigation((path) => {
+        const workbench = supportsDesktopWorkbench()
         const destination =
-          supportsDesktopWorkbench() && path === "/conversations/new"
-            ? desktopLocalPath
-            : path
-        void Promise.resolve(navigate(destination)).catch(() => {
+          workbench && path === "/conversations/new" ? desktopLocalPath : path
+        const settingsReturnTo =
+          workbench &&
+          (path === desktopSettingsPath ||
+            path.startsWith(`${desktopSettingsPath}#`)) &&
+          (pathname === desktopLocalPath ||
+            pathname.startsWith(`${desktopLocalPath}/`))
+            ? `${pathname}${search}${hash}`
+            : undefined
+        void Promise.resolve(
+          navigate(destination, {
+            state: settingsReturnTo ? { settingsReturnTo } : undefined,
+          })
+        ).catch(() => {
           console.error("DESKTOP_NAVIGATION_UNAVAILABLE")
         })
       }),
-    [navigate]
+    [navigate, pathname, search, hash]
   )
   const content = (
     <>

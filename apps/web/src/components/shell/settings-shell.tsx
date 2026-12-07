@@ -276,7 +276,7 @@ export function SettingsShell() {
   const normalizedSearch = search.trim().toLocaleLowerCase()
   const isActiveAdmin = user?.role === "admin" && user.status === "active"
   const workbench = supportsDesktopWorkbench()
-  const settingsReturnTo = resolveSettingsReturn(location.state)
+  const settingsReturnTo = resolveSettingsReturn(location.state, workbench)
   const appReturnTo =
     settingsReturnTo ?? (workbench ? desktopLocalPath : "/conversations/new")
   const settingsNavigationState: SettingsReturnState | undefined =
@@ -289,7 +289,8 @@ export function SettingsShell() {
         .includes(normalizedSearch)
     )
   const personalItems = useMemo(
-    () => filterItems(workbench ? [desktopSettingsItem] : personalSettingsItems),
+    () =>
+      filterItems(workbench ? [desktopSettingsItem] : personalSettingsItems),
     // Translation changes re-render the component through useTranslation.
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [normalizedSearch, t, workbench]
