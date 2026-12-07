@@ -34,7 +34,7 @@ Both editions run the same product code and differ in whether built-in Knowledge
 LinkSense supports Linux and macOS hosts with Docker. The fastest installation path is to give a coding agent this prompt:
 
 ```text
-Help me install and start LinkSense Core by following https://raw.githubusercontent.com/LingX-AI/linksense/main/Install.md
+Help me install and start LinkSense Core by following https://linksense.org/raw/LingX-AI/linksense/main/Install.md
 ```
 
 For a manual installation, choose [Core](https://linksense.org/doc/deploy/core/) or [Full](https://linksense.org/doc/deploy/full/). The site covers host checks, Docker requirements, installation commands, and [first-time setup](https://linksense.org/doc/deploy/first-setup/).
