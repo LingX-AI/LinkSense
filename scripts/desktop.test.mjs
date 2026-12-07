@@ -5,7 +5,7 @@ import { chmod, mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, symlink, 
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { desktopBuildServerUrl, desktopChildEnvironment, desktopCommandInvocation, desktopMacosReleaseTeam, desktopMacosSignerToken, desktopMacosSignerTokenFlag, desktopMacosSigningRequirement, desktopMygoBuildArguments, desktopSigningLdflags, desktopTarget, desktopTestArguments, stageDesktopDependencyNotices, stageDesktopMacosRelease, stageDesktopNotice, validateDesktopTarget } from "./desktop.mjs";
+import { desktopBuildServerUrl, desktopChildEnvironment, desktopCommandInvocation, desktopMacosReleaseTeam, desktopMacosSignerToken, desktopMacosSignerTokenFlag, desktopMacosSigningRequirement, desktopMygoBuildArguments, desktopOptionalBuildServerUrl, desktopSigningLdflags, desktopTarget, desktopTestArguments, desktopWindowsInstaller, stageDesktopDependencyNotices, stageDesktopMacosRelease, stageDesktopNotice, validateDesktopTarget } from "./desktop.mjs";
 import { desktopBuildLdflags, desktopUpdateArtifactNames, desktopUpdateChildEnvironment, desktopUpdateConfiguration, desktopUpdateKeyFile, desktopUpdateLdflags, requireDesktopReleaseUpdateSigning, signDesktopUpdateManifest, stageDesktopUpdatePrivateKey, verifyDesktopUpdateArtifacts } from "./desktop-update.mjs";
 import { desktopSlug, desktopVersion } from "../apps/desktop/version.mjs";
 import { buildDesktopAnnotationPreload, desktopAnnotationPreloadOutput } from "./desktop-preload.mjs";
@@ -31,7 +31,7 @@ function inspectDesktopConfig(release, command, extra = {}) {
     { env: environment, encoding: "utf8" }));
 }
 
-test("desktop builds require an explicit server origin without credentials", () => {
+test("fixed desktop server origins reject credentials and non-origin URLs", () => {
   assert.equal(desktopBuildServerUrl("https://example.com/"), "https://example.com");
   assert.equal(desktopBuildServerUrl("https://example.com:443/"), "https://example.com:443");
   assert.equal(desktopBuildServerUrl("http://localhost:80"), "http://localhost:80");
@@ -44,6 +44,28 @@ test("desktop builds require an explicit server origin without credentials", () 
     "https://example.com -X main.other=value", "https://exa'mple.com"]) {
     assert.throws(() => desktopBuildServerUrl(raw));
   }
+});
+
+test("generic desktop builds omit a fixed server while explicit builds keep it", () => {
+  assert.equal(desktopOptionalBuildServerUrl(undefined), undefined);
+  assert.equal(desktopOptionalBuildServerUrl(""), undefined);
+  assert.equal(
+    desktopOptionalBuildServerUrl("https://linksense.example.test"),
+    "https://linksense.example.test",
+  );
+  const generic = desktopBuildLdflags(undefined, {
+    configured: false,
+    signedArtifacts: false,
+  }, "-X main.unrelated=1");
+  assert.equal(generic, "-X main.unrelated=1");
+  assert.doesNotMatch(generic, /desktopServerURL/u);
+  assert.throws(
+    () => desktopBuildLdflags(undefined, {
+      configured: false,
+      signedArtifacts: false,
+    }, "-X main.desktopServerURL=https://hidden.example.test"),
+    /must not set the LinkSense desktop server URL/u,
+  );
 });
 
 test("legacy update feeds remain check-only and keep the old linker contract", () => {
@@ -525,8 +547,10 @@ test("MyGo scopes notarization to release builds", () => {
   assert.equal(development.slug, desktopSlug);
   assert.equal(development.version, desktopVersion);
   assert.equal(development.updates, undefined);
+  assert.equal(development.icon, "AppIcon.png");
   assert.deepEqual(development.urlSchemes, ["linksense-desktop"]);
   assert.deepEqual(development.macos, { icon: "AppIcon.icns", signingIdentity: "-" });
+  assert.deepEqual(development.windows, { displayName: "LinkSense", installDirName: "LinkSense" });
   const release = inspectDesktopConfig("1", "build");
   assert.deepEqual(release.macos, {
     icon: "AppIcon.icns",
@@ -599,6 +623,14 @@ test("desktop targets cover both supported platforms and architectures", () => {
   assert.throws(() => desktopTarget("darwin", "unknown"));
   assert.throws(() => validateDesktopTarget("linux/amd64"));
   assert.throws(() => validateDesktopTarget("../../other"));
+  assert.equal(desktopWindowsInstaller(
+    ["LinkSense.exe", "linksense-desktop-setup-1.2.3-amd64.exe", "other.exe"], "windows/amd64"),
+  "linksense-desktop-setup-1.2.3-amd64.exe");
+  assert.equal(desktopWindowsInstaller(["LinkSense.exe"], "darwin/arm64"), undefined);
+  assert.throws(() => desktopWindowsInstaller(["LinkSense.exe"], "windows/amd64"), /one Windows installer/u);
+  assert.throws(() => desktopWindowsInstaller([
+    "linksense-desktop-setup-1.2.3-amd64.exe", "linksense-desktop-setup-1.2.4-amd64.exe",
+  ], "windows/amd64"), /one Windows installer/u);
 });
 
 test("the annotation preload is a Mac-only platform resource", () => {

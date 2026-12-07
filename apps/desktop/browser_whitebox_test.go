@@ -73,7 +73,7 @@ func TestNativeBrowserSignInRoundTrip(t *testing.T) {
 		if osDriver == "" || err != nil || server.Scheme != "http" || !net.ParseIP(server.Hostname()).IsLoopback() {
 			t.Fatal("session restore requires the parent-owned loopback fixture")
 		}
-		store := newFileCredentialStore(dataRoot)
+		store := newDesktopCredentialStore()
 		desktop.configure(server, store, dataRoot)
 		if _, err := store.Get(desktop.session.secretKey()); err != nil {
 			t.Fatal("the fresh app process could not read the stored desktop session")
@@ -219,7 +219,7 @@ func TestNativeBrowserSignInRoundTrip(t *testing.T) {
 		if !strings.HasSuffix(bundle, ".app") {
 			t.Fatal("OS browser whitebox requires a macOS test bundle")
 		}
-		store = newFileCredentialStore(dataRoot)
+		store = newDesktopCredentialStore()
 		t.Cleanup(mygo.App.OnOpenURL(desktop.handleOpenURL))
 	}
 	desktop.configure(server, store, dataRoot)
@@ -350,7 +350,7 @@ func TestNativeBrowserSignInRoundTrip(t *testing.T) {
 			t.Fatal("could not confirm workbench sign-out")
 		}
 		whiteboxWaitContext(t, ctx, page, `location.pathname === "/login" && document.querySelector("[data-desktop-sign-in]") !== null`)
-		if _, err := newFileCredentialStore(dataRoot).Get(desktop.session.secretKey()); err != mygo.ErrSecretNotFound {
+		if _, err := store.Get(desktop.session.secretKey()); err != mygo.ErrSecretNotFound {
 			t.Fatal("sign-out did not remove the persisted desktop session")
 		}
 	}

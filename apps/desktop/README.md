@@ -2,18 +2,15 @@
 
 The Go/MyGo desktop client packages the React workbench from `apps/web`.
 
-## macOS workbench
+## Desktop workbench
 
 - **Local.** Select a working folder and start a task with the installed Codex
-  CLI. LinkSense checks for Codex 0.172.0 or newer and probes App Server over
+  CLI. LinkSense checks for Codex 0.174.0 or newer and probes App Server over
   private stdio before enabling tasks. The setup screen links to installation
   or upgrade instructions and supports choosing an executable and rechecking.
   The app package excludes Codex. Local history lives in a `CODEX_HOME` scoped
-  to the LinkSense server and account on this Mac.
-- **Cloud.** View active or archived cloud chats, preview supported files,
-  save through the system dialog, and open the same chat in the system
-  browser to continue. Cloud viewing works independently of Codex detection.
-  The pane excludes server-side legacy `local` rows.
+  to the LinkSense server and account on this device. It never appears in the
+  Web application. Cloud conversations remain Web-only.
 - **Models.** Browser sign-in provides a desktop session. The workbench reads
   `/api/v1/me/model-preference`. Each inference request uses a model-bound,
   single-use grant from the LinkSense API. Prompts, context and tool results
@@ -21,6 +18,12 @@ The Go/MyGo desktop client packages the React workbench from `apps/web`.
   server. The gateway checks policy and records usage apart from cloud
   conversations and turns. It rejects inference if the configured privacy
   masking or sensitive-data policy cannot be enforced on this route.
+
+Task history uses native App Server search, rename and delete operations.
+An active turn accepts native steering without creating another turn. The
+workbench shows bounded command-output tails, file and turn diffs, and context
+usage from native events. Unsaved task drafts live only in renderer memory and
+are cleared after a successful submit.
 
 A cold start during a server outage can reopen this Mac's history and preview
 local files after the app verifies that the same saved desktop session still
@@ -40,8 +43,9 @@ Approved observations and tool results can be sent to the selected model
 through the inference gateway. The native driver requires macOS Accessibility
 permission and the packaged runtime.
 
-The cloud-to-Mac tool bridge is disabled on the workbench. Windows continues
-to use the existing flow. Apply the additive
+The cloud-to-Mac tool bridge is disabled on the workbench. Windows uses the
+same local-only workbench and reports Computer Use as unavailable because the
+native driver and window picker are macOS-only. Apply the additive
 `20261201193000_add_desktop_local_model_usage` migration and release the
 matching API before distributing the macOS workbench. The driver pins
 `agent-desktop` 1.4.0 and JSON envelope 2.7.
@@ -70,24 +74,53 @@ pnpm desktop:generate
 pnpm desktop:prepare
 pnpm desktop:dev -- --server-url http://localhost:18173
 pnpm desktop:test
+pnpm desktop:acceptance
 pnpm desktop:whitebox
 pnpm desktop:whitebox:os
 pnpm desktop:whitebox:engine
+pnpm desktop:build
+pnpm desktop:build -- --platform windows/amd64
 pnpm desktop:build -- --server-url https://linksense.example.com
-pnpm desktop:build -- --platform windows/amd64 --server-url https://linksense.example.com
 ```
 
-The server origin is supplied by the packager with `--server-url` (or the
-build-time `LINKSENSE_DESKTOP_SERVER_URL` environment variable) and linked into
-the executable. End users are never asked for a URL. HTTP and HTTPS origins are
-accepted; HTTPS is recommended where available, and self-hosted intranet
-deployments commonly use HTTP. Installed releases ignore runtime URL
-environment variables and the former `config.json`; development uses the origin
-passed to `desktop:dev`.
+Windows packaging uses MyGo's NSIS installer. An x64 build produces
+`build/windows-amd64/LinkSense.exe` and
+`linksense-desktop-setup-<version>-amd64.exe`; `desktop:build` fails if the
+installer is missing. Both the executable and installer use `AppIcon.png`.
+The checked-in configuration leaves Authenticode signing disabled until a
+Windows code-signing certificate is supplied through MyGo's
+`windows.certificate` setting, so an unsigned internal build may show a
+SmartScreen warning. Install, uninstall, login, Codex discovery, local task
+execution and WebView2 rendering require a real Windows acceptance run.
 
-Sign-in opens the system browser at the packaged server. An existing browser
-session continues automatically; otherwise the existing Web login, registration
-and enterprise/social sign-in flows are used. The browser returns a one-time
+`desktop:acceptance` is the local release gate. It runs the desktop unit and
+Web suites, exercises the installed Codex App Server through the loopback
+fixtures, and then runs the native WKWebView whitebox. It fails when Codex is
+missing or incompatible instead of silently skipping the installed-CLI path.
+Signing, notarization, Gatekeeper, and first-run TCC permission checks still
+require the external clean-Mac release procedure below.
+
+`desktop:build` produces a generic installer when no server URL is supplied.
+On first launch it asks for an HTTP(S) origin, fetches
+`/.well-known/linksense-desktop` without following redirects, shows the
+normalized origin and instance name for confirmation, and saves one public
+`ServerProfile`. HTTPS is the normal choice. HTTP requires an additional
+warning confirmation for explicit intranet deployments. A
+`linksense-desktop://connect?origin=...` link only prefills the confirmation
+page and never starts a request on its own. It must not contain a token or other
+credential.
+
+Passing `--server-url` or `LINKSENSE_DESKTOP_SERVER_URL` produces a fixed-origin
+internal or enterprise installer. Fixed builds skip server selection. At
+runtime the fixed origin has priority, followed by the enterprise configuration
+seam and the saved profile. The first release supports one active server.
+Changing it requires signing out, stops the current Codex runtime, and switches
+to the server- and account-scoped `CODEX_HOME`.
+
+After the server is confirmed, sign-in opens its login page in the system
+browser. An existing browser session continues automatically; otherwise the
+existing Web login, registration and enterprise/social sign-in flows are used.
+The browser returns a one-time
 authorization code through the OS-registered `linksense-desktop://auth/callback`
 link. If the browser blocks automatic app launch, the same page offers a
 Return to the app link. The native client checks random state and exchanges the
@@ -98,20 +131,19 @@ tokens appear in callback URLs.
 
 The desktop gets an independent refresh session. Browser cookies are not copied
 into the WebView, and signing out of the desktop preserves the browser session.
-Refresh restores subsequent app launches without opening the browser again.
-Deploy the matching API and Web authorization routes before distributing this
-client. Existing Web sessions and refresh-token records need no migration.
+MyGo Secrets stores refresh and device credentials in macOS Keychain or Windows
+Credential Manager. Public instance metadata stays in `ServerProfile`; user
+data contains no plaintext secret file. Refresh restores subsequent app
+launches without opening the browser again. Deploy the matching instance
+descriptor, API and Web authorization routes before distributing this client.
+Existing Web sessions and refresh-token records need no migration.
 
-The following connection and tool behavior describes the legacy cloud-to-Mac
-bridge documented above. In that flow, signing in registers the Mac
-automatically. There is no pairing code, device
-list, or separate enable action: after the native refresh proves the account,
-the client idempotently registers the installation by a stable local
-installation id, stores its device credential in the app's private
-`credentials.json` (`0600`, outside the Keychain), and opens the device socket.
-The installation id survives sign-out and credential deletion, so a server
-revocation cannot be bypassed by signing in again. There is no local-tools
-settings page: the app stays connected while signed in.
+### Disabled legacy cloud-to-Mac bridge
+
+The following connection and tool behavior describes the disabled legacy
+cloud-to-Mac bridge documented above. The current local workbench does not
+register a cloud tool device or open its device socket. Current production
+credentials use MyGo Secrets and the app never creates `credentials.json`.
 
 Every conversation gets a local folder grant. The composer toolbar carries a
 folder button that opens the native picker, and a shield button beside it that
@@ -184,8 +216,14 @@ The action opens the system Save dialog, preferring the main window as its
 parent, and suggests `linksense-diagnostics.json` in the user's Documents
 folder (or as a bare file name when that folder is unavailable). The dialog
 explains that the report contains only the app version, device connection
-state, Accessibility and Screen Recording status, and the latest allowlisted
-connection error code.
+state, Codex and App Server readiness, Computer Use capability and permissions,
+update state, the latest allowlisted stable error code, and content-free
+performance counters. Performance fields cover cold launch to interactive,
+App Server initialize and handshake, submit to first delta, the latest turn
+duration, runtime restarts, transcript item and renderer commit high-water
+marks, bounded output truncations, animation-frame fallback flushes, and
+WebView memory high-water when the platform exposes it. Unavailable
+measurements are `null`, rather than being reported as zero.
 
 The report never includes the server URL, account or device identifiers,
 names, hardware identifiers, paths, messages or task content, runtime output,
@@ -292,13 +330,13 @@ maximize/restore. The View menu also adds native Back and Forward
 (`Command+[` / `Command+]`); they use the current main window's history and
 keep the existing unsaved Settings guard.
 
-The native red/yellow/green controls keep extra padding and share a vertical
-centerline with the workspace L icon at normal sidebar widths. The layout
-reserves the reported native CSS safe inset; a narrow sidebar wraps the brand
-and its bell, search and collapse actions below the controls, and full screen
-removes the extra lane. The Mac workspace, including its mobile drawer, shows
-the L icon, while Settings and authentication keep their existing branding.
-The ordinary Web and Windows layouts keep their existing behavior.
+The native red/yellow/green controls keep extra padding and share one continuous
+top surface with the search and sidebar controls. The desktop workbench does
+not show a logo or wordmark in that row. The layout reserves the reported native
+CSS safe inset, keeps every control outside the traffic-light area, and removes
+the extra lane in full screen. The Web application keeps its existing branding.
+Windows uses the same local workbench layout without the macOS traffic-light
+inset.
 
 To enable **Check for updates**, supply the update directories and the
 base64 Ed25519 public key at build time. Signed artifacts are a macOS build
@@ -421,7 +459,7 @@ URL and a signing key in a secret store or a `0600` file.
    LINKSENSE_DESKTOP_UPDATE_PRIVATE_KEY_FILE="$HOME/.config/linksense/mygo-update.key" \
    LINKSENSE_DESKTOP_UPDATE_INSTALLER_URL=https://linksense.example.com/download \
    LINKSENSE_DESKTOP_MACOS_SIGNING_IDENTITY='Developer ID Application: Organization (TEAMID)' \
-     pnpm desktop:build -- --macos-release --platform darwin/arm64 --server-url https://linksense.example.com
+     pnpm desktop:build -- --macos-release --platform darwin/arm64
    ```
 
    `MYGO_UPDATER_PRIVATE_KEY` is accepted instead of the file variable. The
@@ -561,11 +599,12 @@ notarization and installed-upgrade acceptance:
    confirm subsequent checks use the signed directories and the installer
    fallback.
 
-The native HTTP transport accepts only the packaged server's `/api/v1/` routes.
+The native HTTP transport accepts only the active `ServerProfile` origin's
+`/api/v1/` routes.
 It preserves API authentication and authorization, streams SSE, propagates
 cancellation, and does not follow redirects. The app stores refresh credentials
-under the packaged server's origin in its private `credentials.json` file with
-mode `0600`. Desktop access tokens stay in memory.
+under the server origin with MyGo Secrets in macOS Keychain or Windows
+Credential Manager. Desktop access tokens stay in memory.
 
 Builds embed the Web application's current build and the pinned
 `agent-desktop` 1.4.0 engine with its macOS helper. There is no bundled Node,
@@ -625,7 +664,7 @@ secret store.
 
 ```sh
 LINKSENSE_DESKTOP_MACOS_SIGNING_IDENTITY='Developer ID Application: Organization (TEAMID)' \
-  pnpm desktop:build -- --macos-release --platform darwin/arm64 --server-url https://linksense.example.com
+  pnpm desktop:build -- --macos-release --platform darwin/arm64
 ```
 
 MyGo signs the app and its helpers with the hardened runtime, then notarizes and
@@ -639,8 +678,15 @@ the signed update archive, deltas and manifest described below.
 Before distribution, install the quarantined DMG on an isolated Apple silicon
 Mac and follow the [workbench release runbook](../../docs/development/linksense-desktop-release-runbook-2026-11-26.md).
 Use the same signed package to verify Gatekeeper, browser sign-in, local Codex
-execution, cloud conversation access, and macOS Accessibility permissions.
+execution, restart recovery, and macOS Accessibility permissions.
 For signed updates, also follow [Releasing a verified candidate](#releasing-a-verified-candidate).
+
+## Historical bundled runtime and device protocol
+
+The remaining execution and device-protocol sections describe the superseded
+bundled runtime design. The current workbench uses the user's installed Codex
+App Server, the LinkSense inference gateway, and server- and account-scoped
+local history described at the top of this document.
 
 ### Local execution
 
@@ -816,7 +862,7 @@ service. Temporary Go data and window state belong to the fixture directory;
 the test does not claim to remove WebKit's system-managed caches.
 
 A fresh process of the same signed test executable also starts a separate
-WebView and authenticates from the stored credential file without opening
+WebView and authenticates from the stored system credential without opening
 the browser. The parent fixture server stays running to validate the refresh
 cookie; access tokens are not passed to the new process.
 

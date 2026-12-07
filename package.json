@@ -34,6 +34,7 @@
     "desktop:build-web": "node scripts/desktop.mjs web",
     "desktop:build": "node scripts/desktop.mjs build",
     "desktop:test": "node --test scripts/desktop.test.mjs scripts/desktop-resources.test.mjs && node scripts/desktop.mjs test",
+    "desktop:acceptance": "node scripts/desktop-acceptance.mjs",
     "desktop:whitebox": "node scripts/desktop.mjs whitebox",
     "desktop:whitebox:os": "node scripts/desktop-browser-os.mjs",
     "desktop:whitebox:engine": "node scripts/desktop-engine-whitebox.mjs",

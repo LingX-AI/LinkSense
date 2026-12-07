@@ -98,14 +98,14 @@ func TestNativeWorkbenchComputerUse(t *testing.T) {
 		}
 		switch r.URL.Path {
 		case "/api/v1/me/model-preference":
-			if cloudAuthorized(w, r) {
+			if browserAuthorized(w, r) {
 				w.Header().Set("Content-Type", "application/json")
 				fmt.Fprintf(w, `{"success":true,"data":{"configured":true,"default_model":%[1]q,"selected_model":%[1]q,"selected_reasoning_effort":"low","models":[{"id":%[1]q,"display_name":"Fixture model","enabled":true,"default_reasoning_effort":"low","supported_reasoning_efforts":["low"]}]}}`, model)
 			}
 			return true
 		case localModelGrantPath:
 			var body map[string]string
-			if !cloudAuthorized(w, r) {
+			if !browserAuthorized(w, r) {
 				return true
 			}
 			if r.Method != http.MethodPost || json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&body) != nil || len(body) != 1 || body["model"] != model {
@@ -216,6 +216,7 @@ func TestNativeWorkbenchComputerUse(t *testing.T) {
 	whiteboxWait(t, page, `location.pathname === "/desktop/workbench/local" && `+composer+` !== null`)
 	whiteboxWait(t, page, `document.querySelector('[data-slot="desktop-local-starters"]') !== null`)
 	captureWorkbenchPage(t, win, "local-home")
+	assertNativeWorkbenchHomeLayout(t, win)
 	click := func(button string) {
 		t.Helper()
 		whiteboxWait(t, page, `(`+button+`)?.disabled === false`)
@@ -236,7 +237,30 @@ func TestNativeWorkbenchComputerUse(t *testing.T) {
 		t.Fatal(err)
 	}
 	const send = composer + `?.form.querySelector('button[type="submit"]')`
-	whiteboxWait(t, page, send+`?.disabled === false`)
+	readyFrame := win.Bounds()
+	win.SetBounds(mygo.Rectangle{
+		X: readyFrame.X, Y: readyFrame.Y,
+		Width: desktopMinimumWindowWidth, Height: desktopMinimumWindowHeight,
+	})
+	whiteboxWait(t, page, fmt.Sprintf(`window.innerWidth === %d && window.innerHeight === %d`,
+		desktopMinimumWindowWidth, desktopMinimumWindowHeight))
+	setNativeWorkbenchSidebar(t, page, true)
+	whiteboxWait(t, page, `(() => {
+		const form = `+composer+`.form
+		const folder = Array.from(form.querySelectorAll('button')).find(
+			button => button.textContent.trim() === `+strconv.Quote(filepath.Base(workspace))+`)
+		const model = form.querySelector('button[aria-label="Choose model and reasoning effort"]')
+		const send = form.querySelector('button[type="submit"]')
+		const controls = [folder, model, send]
+		const hittable = control => {
+			const rect = control?.getBoundingClientRect()
+			return rect && rect.top >= 0 && rect.bottom <= innerHeight &&
+				control.contains(document.elementFromPoint(
+					rect.left + rect.width / 2, rect.top + rect.height / 2))
+		}
+		return send?.disabled === false && controls.every(hittable) &&
+			document.documentElement.scrollWidth <= innerWidth
+	})()`)
 	captureWorkbenchPage(t, win, "local-composer-ready")
 	if _, err := page.Eval(composer + `.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true, cancelable: true }))`); err != nil {
 		t.Fatal(err)
@@ -245,7 +269,7 @@ func TestNativeWorkbenchComputerUse(t *testing.T) {
 	whiteboxWait(t, page, `(() => {
 		const link = document.querySelector('#desktop-workbench-sidebar a[aria-current="page"]');
 		const title = `+strconv.Quote(prompt)+`;
-		return link?.pathname === location.pathname && link.textContent.trim() === title &&
+		return link?.pathname === location.pathname && link.getAttribute("aria-label") === title &&
 			document.querySelector("main h1")?.textContent.trim() === title &&
 			(`+approval("computerObserve", "select-window")+`)?.disabled === false;
 	})()`)
@@ -254,12 +278,18 @@ func TestNativeWorkbenchComputerUse(t *testing.T) {
 	click(approval("computerClick", "deny"))
 	const typed = `document.querySelector('[data-slot="desktop-local-computer-input"]')`
 	whiteboxWait(t, page, typed+`?.textContent === `+strconv.Quote(input))
+	artifactName := "quarterly-launch-handoff-with-a-deliberately-long-file-name.txt"
+	emitNativeWorkbenchArtifact(t, d, page, workspace, artifactName)
 	frame := win.Bounds()
 	typeAction := approval("computerType", "allow-once")
 	const stopComputer = `document.querySelector('[data-action="stop-computer-use"]')`
-	for _, height := range []int{desktopMinimumWindowHeight, 600} {
-		win.SetBounds(mygo.Rectangle{X: frame.X, Y: frame.Y, Width: desktopMinimumWindowWidth, Height: height})
-		whiteboxWait(t, page, fmt.Sprintf(`window.innerWidth === %d && window.innerHeight === %d`, desktopMinimumWindowWidth, height))
+	for _, size := range []struct{ width, height int }{
+		{desktopMinimumWindowWidth, desktopMinimumWindowHeight},
+		{900, 600},
+		{1200, 800},
+	} {
+		win.SetBounds(mygo.Rectangle{X: frame.X, Y: frame.Y, Width: size.width, Height: size.height})
+		whiteboxWait(t, page, fmt.Sprintf(`window.innerWidth === %d && window.innerHeight === %d`, size.width, size.height))
 		geometry, err := page.Eval(`(() => {
 			const transcript = document.querySelector('[data-slot="desktop-local-transcript"]');
 			const approval = ` + typeAction + `.closest('[data-slot="desktop-local-approval"]');
@@ -273,6 +303,7 @@ func TestNativeWorkbenchComputerUse(t *testing.T) {
 			};
 			return {transcript: bounds(transcript), approval: bounds(approval),
 				message: bounds(transcript.querySelector('article:last-of-type')),
+				artifacts: bounds(transcript.querySelector('#desktop-local-artifacts')),
 				transcriptScrollTop: transcript.scrollTop,
 				status: bounds(document.querySelector('[data-slot="desktop-local-computer"]')),
 				review: bounds(approval.querySelector('[data-slot="desktop-local-approval-review"]')),
@@ -283,7 +314,7 @@ func TestNativeWorkbenchComputerUse(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		t.Logf("%d×%d workbench geometry: %+v", desktopMinimumWindowWidth, height, geometry)
+		t.Logf("%d×%d workbench geometry: %+v", size.width, size.height, geometry)
 		whiteboxWait(t, page, `(() => {
 			const transcript = document.querySelector('[data-slot="desktop-local-transcript"]')
 			const button = `+typeAction+`;
@@ -291,21 +322,38 @@ func TestNativeWorkbenchComputerUse(t *testing.T) {
 			if (!card) return false
 			const sidebar = document.querySelector('#desktop-workbench-sidebar')?.getBoundingClientRect()
 			const main = document.querySelector('main')?.getBoundingClientRect()
-			const composer = `+composer+`.form.getBoundingClientRect()
+			const sidebarTitle = document.querySelector('[data-slot="desktop-workbench-titlebar"]')?.getBoundingClientRect()
+			const taskTitle = document.querySelector('[data-slot="desktop-workbench-task-titlebar"]')?.getBoundingClientRect()
+			const composerElement = `+composer+`.form
+			const composer = composerElement.getBoundingClientRect()
+			const toolbar = composerElement.querySelector('[data-slot="desktop-local-composer-toolbar"]')?.getBoundingClientRect()
+			const toolbarControls = Array.from(composerElement.querySelectorAll('[data-slot="desktop-local-composer-toolbar"] button, [data-slot="desktop-local-composer-toolbar"] [role="combobox"]'))
 			// Both decisions must be reachable without scrolling the review.
 			card.parentElement.scrollTop = 0
 			const deny = `+approval("computerType", "deny")+`;
+			const visible = (control) => {
+				const rect = control?.getBoundingClientRect()
+				return rect?.left >= 0 && rect.right <= window.innerWidth &&
+					rect.top >= 0 && rect.bottom <= window.innerHeight
+			}
 			const hittable = (control) => {
 				const rect = control?.getBoundingClientRect()
-				return rect?.top >= 0 && rect.bottom <= window.innerHeight &&
+				return visible(control) &&
 					control.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2))
 			}
+			const ready = (control) =>
+				control.matches(':disabled, [aria-disabled="true"]') ? visible(control) : hittable(control)
 			return document.documentElement.scrollWidth <= window.innerWidth &&
 				sidebar && sidebar.width < window.innerWidth * 0.4 &&
 				main && main.width >= 360 && composer.width >= 320 &&
+				Math.abs(sidebar.bottom - main.bottom) <= 1 &&
+				Math.abs(main.bottom - window.innerHeight) <= 1 &&
+				sidebarTitle && taskTitle && Math.abs(sidebarTitle.bottom - taskTitle.bottom) <= 1 &&
+				toolbar && toolbar.left >= composer.left && toolbar.right <= composer.right &&
+				toolbar.top >= composer.top && toolbar.bottom <= composer.bottom &&
 				document.querySelector('[data-slot^="desktop-workbench-brand"]') === null &&
 				transcript && !transcript.contains(button) && hittable(deny) && hittable(button) &&
-				hittable(`+stopComputer+`);
+				hittable(`+stopComputer+`) && toolbarControls.every(ready);
 		})()`)
 		whiteboxWait(t, page, `(() => {
 			const transcript = document.querySelector('[data-slot="desktop-local-transcript"]');
@@ -344,20 +392,52 @@ func TestNativeWorkbenchComputerUse(t *testing.T) {
 			const transcript = document.querySelector('[data-slot="desktop-local-transcript"]');
 			const scrollport = transcript.getBoundingClientRect();
 			const lastMessage = transcript.querySelector('article:last-of-type');
+			const latestContent = transcript.querySelector('#desktop-local-artifacts') ?? lastMessage;
 			const notice = `+composer+`.form.nextElementSibling;
-			const message = lastMessage?.getBoundingClientRect();
-			const disclosure = notice?.getBoundingClientRect();
+			const content = latestContent?.getBoundingClientRect();
+			const reducedMotionSettled = !matchMedia('(prefers-reduced-motion: reduce)').matches ||
+				document.getAnimations().every(animation => animation.playState === 'finished');
 			return scrollport.height >= 80 && lastMessage?.textContent.includes(`+strconv.Quote(prompt)+`) &&
-				message?.top >= scrollport.top && message.bottom <= scrollport.bottom &&
-				notice.textContent.includes("Chat history stays on this Mac.") &&
-				disclosure?.top >= 0 && disclosure.bottom <= window.innerHeight;
+				content?.left >= scrollport.left - 1 && content.right <= scrollport.right + 1 &&
+				content.bottom >= scrollport.top && content.bottom <= scrollport.bottom + 1 &&
+				notice === null && reducedMotionSettled;
 		})()`)
-		if height == desktopMinimumWindowHeight {
+		if size.width == desktopMinimumWindowWidth && size.height == desktopMinimumWindowHeight {
 			captureWorkbenchPage(t, win, "local-approval-720x540")
 		}
+		setNativeWorkbenchSidebar(t, page, false)
+		whiteboxWait(t, page, `(() => {
+				const main = document.querySelector('main')
+				const form = `+composer+`.form
+				const toolbar = form.querySelector('[data-slot="desktop-local-composer-toolbar"]')
+				const allow = `+typeAction+`
+				const deny = `+approval("computerType", "deny")+`
+				const stop = `+stopComputer+`
+				const card = allow?.closest('[data-slot="desktop-local-approval"]')
+				if (!main || !form || !toolbar || !card) return false
+				card.parentElement.scrollTop = 0
+				const bounds = element => element?.getBoundingClientRect()
+				const hittable = element => {
+					const rect = bounds(element)
+					return rect && rect.top >= 0 && rect.bottom <= innerHeight &&
+						element.contains(document.elementFromPoint(
+							rect.left + rect.width / 2, rect.top + rect.height / 2))
+				}
+				const mainBounds = bounds(main)
+				const formBounds = bounds(form)
+				const toolbarBounds = bounds(toolbar)
+				return document.querySelector('#desktop-workbench-sidebar')?.getClientRects().length === 0 &&
+					mainBounds && Math.abs(mainBounds.bottom - innerHeight) <= 1 &&
+					formBounds && toolbarBounds && toolbarBounds.left >= formBounds.left &&
+					toolbarBounds.right <= formBounds.right && toolbarBounds.bottom <= formBounds.bottom &&
+					hittable(allow) && hittable(deny) && hittable(stop) &&
+					document.documentElement.scrollWidth <= innerWidth
+			})()`)
+		setNativeWorkbenchSidebar(t, page, true)
 	}
+	assertNativeWorkbenchArtifactLayouts(t, win, artifactName)
 	click(typeAction)
-	cloudBrowserWaitFor(t, 15*time.Second, "the last inference stream", parked.Load)
+	waitNativeWorkbench(t, 15*time.Second, "the last inference stream", parked.Load)
 	if failed, err := page.Eval(`document.querySelector('[data-slot="desktop-local-transcript"]').innerText.includes("Could not load local chats.")`); err != nil || failed != false {
 		t.Fatalf("started local task shows a history read error: visible=%v, eval=%v", failed, err)
 	}
@@ -382,5 +462,249 @@ func TestNativeWorkbenchComputerUse(t *testing.T) {
 		grants.Load() != 7 || requests.Load() != 7 || cloudWrites.Load() != 0 {
 		t.Fatalf("got workspace picks=%d window picks=%d observes=%d authorizations=%d grants=%d inference=%d cloud writes=%d",
 			workspacePicks.Load(), platform.picks.Load(), executor.observeCount(), authorized, grants.Load(), requests.Load(), cloudWrites.Load())
+	}
+}
+
+func setNativeWorkbenchSidebar(t *testing.T, page *mygo.Page, expanded bool) {
+	t.Helper()
+	want := strconv.FormatBool(expanded)
+	ariaExpanded := "false"
+	if expanded {
+		ariaExpanded = "true"
+	}
+	if _, err := page.Eval(`(() => {
+		const toggle = document.querySelector('[data-slot="desktop-workbench-toggle-sidebar"]')
+		if (!toggle) return false
+		const expanded = toggle.getAttribute('aria-expanded') === 'true'
+		if (expanded !== ` + want + `) toggle.click()
+		return true
+	})()`); err != nil {
+		t.Fatal(err)
+	}
+	whiteboxWait(t, page, `(() => {
+		const toggle = document.querySelector('[data-slot="desktop-workbench-toggle-sidebar"]')
+		const sidebar = document.querySelector('#desktop-workbench-sidebar')
+		const visible = !!sidebar && sidebar.getClientRects().length > 0
+		return toggle?.getAttribute('aria-expanded') === '`+ariaExpanded+`' &&
+			visible === `+want+`
+	})()`)
+}
+
+func assertNativeWorkbenchHomeLayout(t *testing.T, win *mygo.Window) {
+	t.Helper()
+	page := win.Page()
+	original := win.Bounds()
+	for _, size := range []struct{ width, height int }{
+		{desktopMinimumWindowWidth, desktopMinimumWindowHeight},
+		{900, 600},
+		{1200, 800},
+	} {
+		win.SetBounds(mygo.Rectangle{X: original.X, Y: original.Y, Width: size.width, Height: size.height})
+		whiteboxWait(t, page, fmt.Sprintf(`window.innerWidth === %d && window.innerHeight === %d`, size.width, size.height))
+		for _, expanded := range []bool{true, false} {
+			setNativeWorkbenchSidebar(t, page, expanded)
+			wantSidebar := strconv.FormatBool(expanded)
+			whiteboxWait(t, page, `(() => {
+				const form = document.querySelector('[data-slot="desktop-local-composer"]')
+				const toolbar = form?.querySelector('[data-slot="desktop-local-composer-toolbar"]')
+				const folder = Array.from(form?.querySelectorAll('button') ?? []).find(button => button.textContent.trim() === 'Choose folder')
+				const model = form?.querySelector('button[aria-label="Choose model and reasoning effort"]')
+				const send = form?.querySelector('button[type="submit"]')
+				const main = document.querySelector('main')
+				const sidebar = document.querySelector('#desktop-workbench-sidebar')
+				const bounds = element => element?.getBoundingClientRect()
+				const visible = element => {
+					const rect = bounds(element)
+					return rect && rect.left >= 0 && rect.right <= innerWidth &&
+						rect.top >= 0 && rect.bottom <= innerHeight
+				}
+				const hittable = element => {
+					const rect = bounds(element)
+					return rect && element.contains(document.elementFromPoint(
+						rect.left + rect.width / 2, rect.top + rect.height / 2))
+				}
+				const formBounds = bounds(form)
+				const toolbarBounds = bounds(toolbar)
+				const mainBounds = bounds(main)
+				const sidebarBounds = bounds(sidebar)
+				const sidebarVisible = !!sidebar && sidebar.getClientRects().length > 0
+				const controls = [folder, model, send]
+				const focusable = [folder, model].filter(control => control && !control.disabled)
+				const focusVisible = focusable.every(control => {
+					control.focus({preventScroll: true})
+					return document.activeElement === control && visible(control)
+				})
+				return location.pathname === '/desktop/workbench/local' &&
+					controls.every(visible) && [folder, model].every(hittable) &&
+					formBounds && toolbarBounds &&
+					toolbarBounds.left >= formBounds.left && toolbarBounds.right <= formBounds.right &&
+					toolbarBounds.top >= formBounds.top && toolbarBounds.bottom <= formBounds.bottom &&
+					toolbar.scrollWidth <= toolbar.clientWidth + 1 &&
+					mainBounds && Math.abs(mainBounds.bottom - innerHeight) <= 1 &&
+					(`+wantSidebar+` ? sidebarVisible && Math.abs(sidebarBounds.bottom - mainBounds.bottom) <= 1 : !sidebarVisible) &&
+					focusVisible && document.documentElement.scrollWidth <= innerWidth &&
+					main.scrollWidth <= main.clientWidth
+			})()`)
+			if expanded && size.width == desktopMinimumWindowWidth {
+				captureWorkbenchPage(t, win, "local-home-720x540")
+			}
+			if expanded && size.width == 1200 {
+				captureWorkbenchPage(t, win, "local-home-1200x800")
+			}
+		}
+	}
+	win.SetBounds(original)
+	whiteboxWait(t, page, fmt.Sprintf(`window.innerWidth === %d && window.innerHeight === %d`, original.Width, original.Height))
+	setNativeWorkbenchSidebar(t, page, true)
+}
+
+func emitNativeWorkbenchArtifact(
+	t *testing.T,
+	d *Desktop,
+	page *mygo.Page,
+	workspace, name string,
+) {
+	t.Helper()
+	path := filepath.Join(workspace, name)
+	if err := os.WriteFile(path, []byte("Native workbench artifact preview."), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	value, err := page.Eval(`location.pathname.split('/').at(-1)`)
+	threadID, ok := value.(string)
+	if err != nil || !ok || !validUUID(threadID) {
+		t.Fatalf("invalid native thread route: value=%v error=%v", value, err)
+	}
+	d.localCodex.mu.Lock()
+	run := d.localCodex.run
+	d.localCodex.mu.Unlock()
+	if run == nil {
+		t.Fatal("native Codex runtime is missing")
+	}
+	var turnID string
+	waitNativeWorkbench(t, 10*time.Second, "the native turn id", func() bool {
+		run.client.mu.Lock()
+		execution, exists := run.client.activeTurns[threadID]
+		run.client.mu.Unlock()
+		if exists {
+			turnID = execution.turnID
+		}
+		return turnID != ""
+	})
+	d.emitLocalCodexEvent(run, LocalCodexEvent{
+		Kind:     "itemCompleted",
+		ThreadID: threadID,
+		TurnID:   turnID,
+		Item: &LocalCodexItem{
+			ID: "whitebox-layout-file", Kind: "fileChange", Status: "completed",
+			Paths: []string{path},
+		},
+	})
+	whiteboxWait(t, page, `document.querySelector('[data-slot="desktop-local-file-change"]') !== null &&
+		document.querySelector('button[aria-controls="desktop-local-artifacts"], button[aria-controls="desktop-local-task-overview"]') !== null`)
+}
+
+func assertNativeWorkbenchArtifactLayouts(t *testing.T, win *mygo.Window, name string) {
+	t.Helper()
+	page := win.Page()
+	frame := win.Bounds()
+	previewLabel := strconv.Quote("Preview " + name)
+	openPreview := `Array.from(document.querySelectorAll('button')).find(button => button.getAttribute('aria-label') === ` + previewLabel + `)`
+	closePreview := func() {
+		t.Helper()
+		if _, err := page.Eval(`document.querySelector('[data-slot="desktop-local-artifact-preview"] button[aria-label="Close"]')?.click()`); err != nil {
+			t.Fatal(err)
+		}
+		whiteboxWait(t, page, `document.querySelector('[data-slot="desktop-local-artifact-preview"]') === null`)
+	}
+
+	win.SetBounds(mygo.Rectangle{X: frame.X, Y: frame.Y, Width: desktopMinimumWindowWidth, Height: desktopMinimumWindowHeight})
+	whiteboxWait(t, page, fmt.Sprintf(`window.innerWidth === %d && window.innerHeight === %d`, desktopMinimumWindowWidth, desktopMinimumWindowHeight))
+	setNativeWorkbenchSidebar(t, page, true)
+	whiteboxWait(t, page, openPreview+` !== undefined`)
+	if _, err := page.Eval(openPreview + `.click()`); err != nil {
+		t.Fatal(err)
+	}
+	whiteboxWait(t, page, `(() => {
+		const preview = document.querySelector('[data-slot="desktop-local-artifact-preview"][data-layout="focused"]')
+		const main = document.querySelector('main')
+		const body = preview?.querySelector('[data-slot="desktop-local-artifact-body"]')
+		const close = preview?.querySelector('button[aria-label="Close"]')
+		const bounds = element => element?.getBoundingClientRect()
+		const previewBounds = bounds(preview)
+		const mainBounds = bounds(main)
+		const hittable = element => {
+			const rect = bounds(element)
+			return rect && element.contains(document.elementFromPoint(
+				rect.left + rect.width / 2, rect.top + rect.height / 2))
+		}
+		return previewBounds && mainBounds && body && body.tabIndex === 0 &&
+			previewBounds.left >= mainBounds.left && previewBounds.right <= mainBounds.right &&
+			Math.abs(previewBounds.top - mainBounds.top) <= 1 &&
+			Math.abs(previewBounds.bottom - mainBounds.bottom) <= 1 &&
+			hittable(close) && document.documentElement.scrollWidth <= innerWidth
+	})()`)
+	captureWorkbenchPage(t, win, "local-artifact-focused-720x540")
+	closePreview()
+
+	win.SetBounds(mygo.Rectangle{X: frame.X, Y: frame.Y, Width: 1200, Height: 800})
+	whiteboxWait(t, page, `window.innerWidth === 1200 && window.innerHeight === 800`)
+	setNativeWorkbenchSidebar(t, page, true)
+	whiteboxWait(t, page, `document.querySelector('button[aria-controls="desktop-local-task-overview"]') !== null`)
+	if _, err := page.Eval(`document.querySelector('button[aria-controls="desktop-local-task-overview"]')?.click()`); err != nil {
+		t.Fatal(err)
+	}
+	whiteboxWait(t, page, `document.querySelector('[data-slot="desktop-local-task-overview"]') !== null && `+openPreview+` !== undefined`)
+	if _, err := page.Eval(openPreview + `.click()`); err != nil {
+		t.Fatal(err)
+	}
+	whiteboxWait(t, page, `(() => {
+		const preview = document.querySelector('[data-slot="desktop-local-artifact-preview"][data-layout="docked"]')
+		const main = document.querySelector('main')
+		const transcript = document.querySelector('[data-slot="desktop-local-transcript"]')
+		const composer = document.querySelector('[data-slot="desktop-local-composer"]')
+		const close = preview?.querySelector('button[aria-label="Close"]')
+		const bounds = element => element?.getBoundingClientRect()
+		const previewBounds = bounds(preview)
+		const mainBounds = bounds(main)
+		const transcriptBounds = bounds(transcript)
+		const composerBounds = bounds(composer)
+		const closeBounds = bounds(close)
+		return previewBounds && mainBounds && transcriptBounds && composerBounds && closeBounds &&
+			Math.abs(previewBounds.top - mainBounds.top) <= 1 &&
+			Math.abs(previewBounds.bottom - mainBounds.bottom) <= 1 &&
+			Math.abs(previewBounds.right - mainBounds.right) <= 1 &&
+			transcriptBounds.right <= previewBounds.left &&
+			composerBounds.right <= previewBounds.left &&
+			close.contains(document.elementFromPoint(
+				closeBounds.left + closeBounds.width / 2,
+				closeBounds.top + closeBounds.height / 2)) &&
+			document.documentElement.scrollWidth <= innerWidth
+	})()`)
+	captureWorkbenchPage(t, win, "local-artifact-docked-1200x800")
+	closePreview()
+}
+
+func waitNativeWorkbench(
+	t *testing.T,
+	timeout time.Duration,
+	what string,
+	condition func() bool,
+) {
+	t.Helper()
+	timer := time.NewTimer(timeout)
+	ticker := time.NewTicker(50 * time.Millisecond)
+	defer timer.Stop()
+	defer ticker.Stop()
+	for {
+		if condition() {
+			return
+		}
+		select {
+		case <-t.Context().Done():
+			t.Fatalf("waiting for %s: %v", what, t.Context().Err())
+		case <-timer.C:
+			t.Fatalf("timed out waiting for %s", what)
+		case <-ticker.C:
+		}
 	}
 }

@@ -37,12 +37,8 @@ var nativeWhitebox struct {
 	logins        atomic.Int32
 	refresh       atomic.Int32
 	protocol      atomic.Int32
-	cloud         atomic.Pointer[cloudWhitebox]
-	browser       atomic.Pointer[browserUseWhitebox]
-	annotation    atomic.Pointer[annotationWhitebox]
 	deviceSignOut atomic.Pointer[nativeDeviceSignOutRequests]
 	api           atomic.Pointer[nativeWhiteboxAPI]
-	completion    atomic.Bool
 	bootstrapFail atomic.Bool
 	deviceRevoked atomic.Bool
 }
@@ -51,6 +47,14 @@ type nativeDeviceSignOutRequests struct {
 	attempted atomic.Int32
 	accepted  atomic.Int32
 }
+
+const (
+	cloudAccountMenuTrigger = `document.querySelector('button[aria-label="Eli"]')`
+	cloudSignOutMenuItem    = `Array.from(document.querySelectorAll('[role="menuitem"]'))
+		.find(item => item.textContent.trim() === "Sign Out")`
+	cloudSignOutConfirm = `Array.from(document.querySelectorAll('[role="dialog"] button'))
+		.find(button => button.textContent.trim() === "Sign Out")`
+)
 
 // The real platform WebView runs on the main thread; fixtures never use an account or a GUI automation permission.
 func TestMain(m *testing.M) {
@@ -126,13 +130,15 @@ func TestMain(m *testing.M) {
 }
 
 func whiteboxAPI(w http.ResponseWriter, r *http.Request) {
-	// device_journey_whitebox_test.go installs its synthetic API only for the
-	// duration of its own test; every other whitebox test sees the legacy
-	// fixture unchanged.
-	if serveDeviceJourneyWhitebox(w, r) {
-		return
-	}
 	serveWhiteboxAPI(w, r, refreshCookieName, strings.Repeat("a", 64))
+}
+
+func browserAuthorized(w http.ResponseWriter, r *http.Request) bool {
+	if r.Header.Get("Authorization") != "Bearer browser-test-access-token-0000000000000000" {
+		w.WriteHeader(http.StatusUnauthorized)
+		return false
+	}
+	return true
 }
 
 func serveWhiteboxAPI(w http.ResponseWriter, r *http.Request, cookieName, refreshToken string) {
@@ -200,7 +206,7 @@ func serveWhiteboxAPI(w http.ResponseWriter, r *http.Request, cookieName, refres
 			w.WriteHeader(http.StatusNotFound)
 			return
 		}
-		if cloudAuthorized(w, r) {
+		if browserAuthorized(w, r) {
 			deviceSignOut.accepted.Add(1)
 			nativeWhitebox.deviceRevoked.Store(true)
 			_ = json.NewEncoder(w).Encode(map[string]any{"success": true, "data": map[string]bool{"revoked": true}})
@@ -210,17 +216,6 @@ func serveWhiteboxAPI(w http.ResponseWriter, r *http.Request, cookieName, refres
 	// A test may install optional synthetic rows that share this authentic
 	// protocol/build gate and its response headers.
 	if api := nativeWhitebox.api.Load(); api != nil && (*api)(w, r) {
-		return
-	}
-	// Annotation API responses must pass the same desktop protocol/build gate
-	// and carry its response headers as the real server.
-	if annotation := nativeWhitebox.annotation.Load(); annotation != nil && annotation.serve(w, r) {
-		return
-	}
-	if cloud := nativeWhitebox.cloud.Load(); cloud != nil && cloud.serve(w, r) {
-		return
-	}
-	if browser := nativeWhitebox.browser.Load(); browser != nil && browser.serve(w, r) {
 		return
 	}
 	data := any(map[string]any{"items": []any{}, "next_cursor": nil})
@@ -276,7 +271,7 @@ func serveWhiteboxAPI(w http.ResponseWriter, r *http.Request, cookieName, refres
 	case "/api/v1/auth/social/providers":
 		data = map[string]any{"providers": []any{}}
 	case devicesPath + "/register":
-		if !cloudAuthorized(w, r) {
+		if !browserAuthorized(w, r) {
 			return
 		}
 		if nativeWhitebox.deviceRevoked.Load() {
@@ -329,21 +324,6 @@ func serveWhiteboxAPI(w http.ResponseWriter, r *http.Request, cookieName, refres
 				AppVersion: input.AppVersion, CreatedAt: time.Now(), UpdatedAt: time.Now(),
 			},
 		}
-	case "/api/v1/completion-notifications":
-		if !cloudAuthorized(w, r) {
-			return
-		}
-		items := []any{}
-		cursor := "fixture-notification-baseline"
-		if nativeWhitebox.completion.Load() && r.URL.Query().Get("cursor") == cursor {
-			items = append(items, map[string]any{
-				"turn_id": cloudTurn, "conversation_id": cloudConversation,
-				"source": "task", "status": "completed", "terminal_at": fixtureTime,
-				"task_title": "Private fixture task title",
-			})
-			cursor = "fixture-notification-delivered"
-		}
-		data = map[string]any{"items": items, "next_cursor": cursor}
 	case "/api/v1/projects":
 		data = []any{}
 	case "/api/v1/me/model-preference":
@@ -618,7 +598,7 @@ func TestNativeDevicePairResumeLogoutAndRemoteFrameIsolation(t *testing.T) {
 			if _, err := page.Eval(`document.querySelector("[data-desktop-sign-in]").click()`); err != nil {
 				t.Fatal(err)
 			}
-			whiteboxWait(t, page, `location.pathname === "/conversations/new" && `+cloudAccountMenuTrigger+` !== null`)
+			whiteboxWait(t, page, cloudAccountMenuTrigger+` !== null`)
 		}
 
 		signOut(false)
@@ -651,5 +631,34 @@ func TestNativeDevicePairResumeLogoutAndRemoteFrameIsolation(t *testing.T) {
 	whiteboxWait(t, page, `mygo.call("Desktop.DeviceStatus").then(status => status.state === "unpaired")`)
 	if _, err := nativeWhitebox.store.Get(deviceKey); err != mygo.ErrSecretNotFound {
 		t.Fatal("legacy cleanup retained the device credential")
+	}
+}
+
+func whiteboxSignOut(t *testing.T, page *mygo.Page, beforeConfirm func()) {
+	t.Helper()
+	whiteboxWait(t, page, cloudAccountMenuTrigger+` !== null`)
+	if _, err := page.Eval(cloudAccountMenuTrigger + `.click()`); err != nil {
+		t.Fatal(err)
+	}
+	whiteboxWait(t, page, cloudSignOutMenuItem+` !== undefined`)
+	if _, err := page.Eval(fmt.Sprintf(`(() => {
+		const item = %s;
+		if (!item) return false;
+		item.click();
+		return true;
+	})()`, cloudSignOutMenuItem)); err != nil {
+		t.Fatal(err)
+	}
+	whiteboxWait(t, page, cloudSignOutConfirm+` !== undefined`)
+	if beforeConfirm != nil {
+		beforeConfirm()
+	}
+	if _, err := page.Eval(fmt.Sprintf(`(() => {
+		const button = %s;
+		if (!button) return false;
+		button.click();
+		return true;
+	})()`, cloudSignOutConfirm)); err != nil {
+		t.Fatal(err)
 	}
 }

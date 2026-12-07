@@ -1,4 +1,4 @@
-import { lstat, mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { access, mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -64,22 +64,13 @@ async function main() {
       TMPDIR: fixture,
     };
     const args = ["-test.v", "-test.run", "^TestNativeBrowserSignInRoundTrip$", "-test.timeout", "90s"];
-    let crashed = false;
-    try {
-      await run(executable, args, { env: { ...env, LINKSENSE_DESKTOP_BROWSER_FORCE_EXIT_AFTER_STORE: "1" } });
-    } catch (error) {
-      if (!(error instanceof Error) || !error.message.endsWith("exited with 23")) throw error;
-      crashed = true;
-    }
-    if (!crashed) throw new Error("The credential cleanup fixture did not exit at its crash point");
-    const stranded = await lstat(path.join(dataRoot, "credentials.json"));
-    if (!stranded.isFile() || (stranded.mode & 0o777) !== 0o600) {
-      throw new Error("The interrupted fixture did not create a private credential file");
-    }
-    await rm(dataRoot, { recursive: true });
-    await mkdir(dataRoot, { mode: 0o700 });
-    console.log("Replaced the isolated data directory after forced child exit");
     await run(executable, args, { env: { ...env, LINKSENSE_DESKTOP_BROWSER_FORCE_EXIT_AFTER_STORE: "" } });
+    try {
+      await access(path.join(dataRoot, "credentials.json"));
+      throw new Error("The system credential test created a plaintext credential file");
+    } catch (error) {
+      if (!(error instanceof Error) || !("code" in error) || error.code !== "ENOENT") throw error;
+    }
   } finally {
     await rm(fixture, { recursive: true, force: true });
   }

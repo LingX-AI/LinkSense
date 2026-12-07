@@ -3,8 +3,11 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"math"
+	"os/exec"
+	"strings"
 	"testing"
 	"time"
 
@@ -209,6 +212,17 @@ func waitForNativeFullScreen(t *testing.T, win *mygo.Window, done <-chan struct{
 	case <-time.After(20 * time.Second):
 	}
 	t.Fatalf("the native full-screen notification did not arrive (wanted full screen=%t; appActive=%t windowFocused=%t styleMaskFullScreen=%t); macOS may have aborted the transition, which needs an active, unlocked session", wantFullScreen, mygo.App.IsActive(), win.IsFocused(), win.IsFullScreen())
+}
+
+func whiteboxScreenSessionLocked() bool {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	output, err := exec.CommandContext(ctx, "ioreg", "-n", "Root", "-d1").Output()
+	if err != nil {
+		return false
+	}
+	return strings.Contains(string(output), `"IOConsoleLocked" = Yes`) ||
+		strings.Contains(string(output), `"CGSSessionScreenIsLocked"=Yes`)
 }
 
 // An action carries the standard 2px focus ring plus its 2px offset, so its
@@ -779,6 +793,9 @@ func TestNativeImmersiveTitleBarKeepsControlsAndTopAreaUsable(t *testing.T) {
 	}
 	if !mygo.App.IsActive() || !win.IsFocused() {
 		t.Logf("the whitebox app did not become active (appActive=%t windowFocused=%t); macOS may refuse the full-screen transition", mygo.App.IsActive(), win.IsFocused())
+	}
+	if whiteboxScreenSessionLocked() {
+		t.Skip("the native full-screen transition requires an unlocked macOS session")
 	}
 	entered := make(chan struct{}, 1)
 	offEnter := win.OnEnterFullScreen(func() {

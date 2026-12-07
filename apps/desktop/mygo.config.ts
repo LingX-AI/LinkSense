@@ -13,6 +13,7 @@ export default ({ command }: { command: string }) => {
     slug: desktopSlug,
     identifier: "org.linksense.desktop",
     version,
+    icon: "AppIcon.png",
     buildCommand: "pnpm --dir ../.. desktop:build-web",
     frontendDist: "../web/dist",
     bindings: "../web/src/adapters/desktop/mygo.ts",
@@ -23,6 +24,10 @@ export default ({ command }: { command: string }) => {
       ...(command === "build" && process.env.LINKSENSE_DESKTOP_MACOS_RELEASE === "1" && {
         notarize: { keychainProfile: "linksense-desktop-notary" },
       }),
+    },
+    windows: {
+      displayName: "LinkSense",
+      installDirName: "LinkSense",
     },
     ...(updateUrl && {
       // MyGo writes the signed archive and update-<target>.json from the

@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { chmod, copyFile, mkdir, mkdtemp, readFile, readdir, rename, rm } from "node:fs/promises";
+import { chmod, copyFile, mkdir, mkdtemp, readFile, readdir, rename, rm, stat } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
@@ -48,6 +48,10 @@ export function desktopBuildServerUrl(raw) {
   return `${url.origin}${explicitDefaultPort}`;
 }
 
+export function desktopOptionalBuildServerUrl(raw) {
+  return raw ? desktopBuildServerUrl(raw) : undefined;
+}
+
 export function desktopMygoBuildArguments(target, signing = {}) {
   validateDesktopTarget(target);
   if (!signing.identity) {
@@ -55,6 +59,15 @@ export function desktopMygoBuildArguments(target, signing = {}) {
   }
   if (!signing.outputRoot) throw new Error("A signed desktop build needs an output directory");
   return ["tool", "mygo", "build", "-platform", target, "-sign", signing.identity, "-o", signing.outputRoot];
+}
+
+export function desktopWindowsInstaller(files, target) {
+  if (!target.startsWith("windows/")) return undefined;
+  const goarch = target.split("/")[1];
+  const installers = files.filter(file =>
+    file.startsWith("linksense-desktop-setup-") && file.endsWith(`-${goarch}.exe`));
+  if (installers.length !== 1) throw new Error("MyGo must produce one Windows installer");
+  return installers[0];
 }
 
 export function desktopChildEnvironment(environment) {
@@ -296,7 +309,10 @@ async function main() {
     await prepareDesktopResources(validateDesktopTarget(values.platform ?? desktopTarget()));
     return;
   }
-  const server = desktopBuildServerUrl(values["server-url"] ?? process.env.LINKSENSE_DESKTOP_SERVER_URL);
+  const serverInput = values["server-url"] ?? process.env.LINKSENSE_DESKTOP_SERVER_URL;
+  const server = mode === "build"
+    ? desktopOptionalBuildServerUrl(serverInput)
+    : desktopBuildServerUrl(serverInput);
   if (mode === "build") {
     const target = validateDesktopTarget(values.platform ?? desktopTarget());
     const update = desktopUpdateConfiguration(environment, target);
@@ -362,6 +378,10 @@ async function main() {
           }
         } else {
           await verifyDesktopRuntimeFiles(runtimePath, runtime.files);
+        }
+        if (target.startsWith("windows/")) {
+          const installer = path.join(output, desktopWindowsInstaller(await readdir(output), target));
+          if (!(await stat(installer)).isFile()) throw new Error("Windows installer is not a file");
         }
         await verifyPackagedDesktopRuntime(runtimePath, target, runtime.versions);
         // MyGo signs the archive and manifest inside the verified stage. Check

@@ -197,13 +197,20 @@ export function desktopUpdateLdflags(configuration) {
 }
 
 export function desktopBuildLdflags(server, configuration, existing = "") {
+  if (/(?:^|\s)-X(?:\s+|=)main\.desktopServerURL=/u.test(existing)) {
+    throw new Error("MYGO_LDFLAGS must not set the LinkSense desktop server URL; use --server-url");
+  }
   if (configuration.configured && /main\.desktopUpdate(?:Feed|BetaFeed|InstallerURL|ManifestKey)=/u.test(existing)) {
     throw new Error("MYGO_LDFLAGS must not set LinkSense desktop update variables; use the documented build variables");
   }
   if (configuration.signedArtifacts && /github\.com\/egoist\/mygo\.packageUpdate(?:Feed|Key)=/u.test(existing)) {
     throw new Error("MYGO_LDFLAGS must not set MyGo package update flags when a desktop update directory is configured");
   }
-  return `${existing} -X main.desktopServerURL=${server} ${desktopUpdateLdflags(configuration)}`.trim();
+  return [
+    existing,
+    server ? `-X main.desktopServerURL=${server}` : "",
+    desktopUpdateLdflags(configuration),
+  ].filter(Boolean).join(" ").trim();
 }
 
 export function desktopUpdateChildEnvironment(configuration, privateKeyFile) {
