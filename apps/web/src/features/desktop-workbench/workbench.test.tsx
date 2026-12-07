@@ -651,7 +651,8 @@ describe("macOS desktop workbench", () => {
         "low",
         "",
         expect.any(String),
-        [localImageId]
+        [localImageId],
+        "on-request"
       )
     )
   })
@@ -1899,7 +1900,8 @@ describe("macOS desktop workbench", () => {
       "low",
       "Keep my draft",
       expect.any(String),
-      []
+      [],
+      "on-request"
     )
   })
 
@@ -1998,7 +2000,8 @@ describe("macOS desktop workbench", () => {
       "low",
       "Unsent follow-up",
       expect.any(String),
-      []
+      [],
+      "on-request"
     )
   })
 
@@ -3786,7 +3789,7 @@ describe("macOS desktop workbench", () => {
     expect(native.interrupt).not.toHaveBeenCalled()
   })
 
-  it("describes local execution and the fixed confirmation policy without starting a task", async () => {
+  it("switches the Codex approval mode without sending the draft", async () => {
     native.recheck.mockResolvedValue(ready)
     native.status.mockResolvedValue(ready)
     native.threads.mockResolvedValue({ threads: [] })
@@ -3797,23 +3800,215 @@ describe("macOS desktop workbench", () => {
         name: i18n.t("conversation.messageInput"),
       })
     )
-    const policyLabel = title("approvalPolicyLabel")
-    const policyDescription = title("approvalPolicyDescription")
     expect(composer.queryByText(title("local"))).toBeNull()
     expect(screen.getByText(title("localInferenceNotice"))).toBeVisible()
-    expect(screen.queryByText(policyDescription)).not.toBeInTheDocument()
-    expect(composer.getByText(policyLabel)).toBeVisible()
-    expect(
-      composer.getByLabelText(`${policyLabel}. ${policyDescription}`)
-    ).toBeVisible()
-    expect(
-      composer.queryByRole("button", { name: policyLabel })
-    ).not.toBeInTheDocument()
     const input = composer.getByRole("textbox")
     fireEvent.change(input, { target: { value: "Keep this draft" } })
+    const trigger = composer.getByRole("button", {
+      name: `Codex approvals: ${title("approvalPolicyLabel")}`,
+    })
+    trigger.focus()
+    const keyboard = userEvent.setup()
+    await keyboard.keyboard("{ArrowDown}")
+    const menu = await screen.findByRole("menu")
+    const ask = within(menu).getByRole("menuitemradio", {
+      name: title("approvalPolicyLabel"),
+    })
+    const sandbox = within(menu).getByRole("menuitemradio", {
+      name: "Sandbox only",
+    })
+    expect(ask).toHaveAttribute("aria-checked", "true")
+    expect(sandbox).toHaveAttribute("aria-checked", "false")
+    expect(ask).toHaveAccessibleDescription(title("approvalPolicyDescription"))
+    expect(sandbox).toHaveAccessibleDescription(
+      title("approvalSandboxDescription")
+    )
+    await waitFor(() => expect(ask).toHaveFocus())
+    await keyboard.keyboard("{ArrowDown}{Enter}")
+    expect(trigger).toHaveAccessibleName("Codex approvals: Sandbox only")
+    await waitFor(() => expect(trigger).toHaveFocus())
     expect(input).toHaveValue("Keep this draft")
     expect(native.start).not.toHaveBeenCalled()
     expect(native.approvals).not.toHaveBeenCalled()
+    await userEvent.click(trigger)
+    expect(
+      await screen.findByRole("menuitemradio", {
+        name: "Sandbox only",
+        checked: true,
+      })
+    ).toBeVisible()
+  })
+
+  it("keeps the selected mode through an uncertain new task and applies it to the next turn", async () => {
+    native.recheck.mockResolvedValue(ready)
+    native.status.mockResolvedValue(ready)
+    native.threads.mockResolvedValue({ threads: [localThread] })
+    native.thread.mockResolvedValue(localThread)
+    native.history.mockResolvedValue({ turns: [] })
+    native.workspace.mockResolvedValue({
+      id: "fixture-workspace",
+      name: "Task folder",
+    })
+    const absentThread = "50000000-0000-4000-8000-000000000003"
+    native.start
+      .mockImplementationOnce(
+        async (_folder, _model, _effort, _prompt, clientUserMessageId) => ({
+          state: "uncertain",
+          threadId: absentThread,
+          clientUserMessageId,
+        })
+      )
+      .mockImplementation(
+        async (_folder, _model, _effort, _prompt, clientUserMessageId) =>
+          acceptedSubmission(localId, clientUserMessageId, turn, localThread)
+      )
+    native.continue.mockImplementation(
+      async (threadId, _model, _effort, _prompt, clientUserMessageId) =>
+        acceptedSubmission(threadId, clientUserMessageId, {
+          ...turn,
+          id: "follow-up",
+        })
+    )
+    const user = userEvent.setup()
+    const view = renderApp(desktopLocalPath)
+    const mode = (key: string) =>
+      screen.getByRole("button", {
+        name: i18n.t("desktopWorkbench.approvalPolicyControl", {
+          mode: title(key),
+        }),
+      })
+    const input = await screen.findByRole("textbox", {
+      name: i18n.t("conversation.messageInput"),
+    })
+    await user.click(
+      screen.getByRole("button", { name: title("chooseWorkspace") })
+    )
+    await user.click(mode("approvalPolicyLabel"))
+    await user.click(
+      await screen.findByRole("menuitemradio", {
+        name: title("approvalSandboxLabel"),
+      })
+    )
+    fireEvent.change(input, { target: { value: "Start a sandboxed task" } })
+    await user.click(
+      screen.getByRole("button", { name: i18n.t("conversation.send") })
+    )
+    expect(await screen.findByText(title("submitRetrySafe"))).toBeVisible()
+    expect(input).toHaveValue("Start a sandboxed task")
+    expect(mode("approvalSandboxLabel")).toBeVisible()
+    await user.click(
+      screen.getByRole("button", { name: i18n.t("conversation.send") })
+    )
+    expect(native.start.mock.calls.map((call) => call[6])).toEqual([
+      "never",
+      "never",
+    ])
+    await screen.findByRole("button", { name: i18n.t("conversation.stop") })
+    await user.click(mode("approvalSandboxLabel"))
+    const lockedMenu = await screen.findByRole("menu")
+    const ask = within(lockedMenu).getByRole("menuitemradio", {
+      name: title("approvalPolicyLabel"),
+    })
+    expect(ask).toHaveAttribute("aria-disabled", "true")
+    expect(lockedMenu).toHaveAccessibleDescription(title("approvalModeLocked"))
+    await user.keyboard("{Escape}")
+    await waitFor(() => expect(mode("approvalSandboxLabel")).toHaveFocus())
+
+    broadcast({
+      kind: "turnCompleted",
+      threadId: localId,
+      turnId: turn.id,
+      turn: { ...turn, status: "completed" },
+    })
+    await user.click(mode("approvalSandboxLabel"))
+    await user.click(
+      await screen.findByRole("menuitemradio", {
+        name: title("approvalPolicyLabel"),
+      })
+    )
+    fireEvent.change(
+      screen.getByRole("textbox", {
+        name: i18n.t("conversation.messageInput"),
+      }),
+      { target: { value: "Continue with approvals" } }
+    )
+    await user.click(
+      screen.getByRole("button", { name: i18n.t("conversation.send") })
+    )
+    expect(native.continue).toHaveBeenCalledExactlyOnceWith(
+      localId,
+      "fixture-model",
+      "low",
+      "Continue with approvals",
+      expect.any(String),
+      [],
+      "on-request"
+    )
+
+    expect(view.getByTestId("location")).toHaveTextContent(
+      `${desktopLocalPath}/${localId}`
+    )
+  })
+
+  it("isolates an unsent approval choice across tasks and resets it on a fresh launch", async () => {
+    native.recheck.mockResolvedValue(ready)
+    native.status.mockResolvedValue(ready)
+    native.threads.mockResolvedValue({ threads: [localThread] })
+    native.thread.mockResolvedValue(localThread)
+    native.history.mockResolvedValue({ turns: [] })
+    const user = userEvent.setup()
+    const view = renderApp(`${desktopLocalPath}/${localId}`)
+    await user.click(
+      await screen.findByRole("button", {
+        name: "Codex approvals: Ask when needed",
+      })
+    )
+    await user.click(
+      await screen.findByRole("menuitemradio", { name: "Sandbox only" })
+    )
+
+    await user.click(screen.getByRole("link", { name: title("newLocalTask") }))
+    expect(
+      await screen.findByRole("button", {
+        name: "Codex approvals: Ask when needed",
+      })
+    ).toBeVisible()
+    await user.click(screen.getByRole("link", { name: localThread.title }))
+    expect(
+      await screen.findByRole("button", {
+        name: "Codex approvals: Sandbox only",
+      })
+    ).toBeVisible()
+
+    view.unmount()
+    renderApp(`${desktopLocalPath}/${localId}`)
+    expect(
+      await screen.findByRole("button", {
+        name: "Codex approvals: Ask when needed",
+      })
+    ).toBeVisible()
+  })
+
+  it("localizes both approval modes and their descriptions in all six locales", () => {
+    const keys = [
+      "approvalPolicyLabel",
+      "approvalPolicyDescription",
+      "approvalSandboxLabel",
+      "approvalSandboxDescription",
+      "approvalModeLocked",
+    ] as const
+    const copy = Object.entries(desktopWorkbenchMessages).map(
+      ([locale, messages]) => {
+        const translate = i18n.getFixedT(locale)
+        return keys.map((key) => {
+          const message = translate(`desktopWorkbench.${key}`)
+          expect(message).toBe(messages[key])
+          return message
+        })
+      }
+    )
+    for (const index of keys.keys())
+      expect(new Set(copy.map((messages) => messages[index])).size).toBe(6)
   })
 
   it("formats a completed local reply without fetching images or turning its links into controls", async () => {
@@ -4297,7 +4492,8 @@ describe("macOS desktop workbench", () => {
       "low",
       "Local fixture prompt",
       expect.any(String),
-      []
+      [],
+      "on-request"
     )
     await act(async () => started.resolve(undefined))
     await waitFor(() =>
@@ -4469,7 +4665,8 @@ describe("macOS desktop workbench", () => {
       "low",
       followupPrompt,
       expect.any(String),
-      []
+      [],
+      "on-request"
     )
     await waitFor(() =>
       expect(native.thread).toHaveBeenCalledTimes(

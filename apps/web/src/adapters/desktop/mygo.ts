@@ -324,7 +324,7 @@ export const Desktop = {
   checkLocalCodex: bind<[], LocalCodexStatus>("Desktop.CheckLocalCodex", () => []),
   chooseLocalCodex: bind<[], LocalCodexStatus>("Desktop.ChooseLocalCodex", () => []),
   clearSession: bind<[], void>("Desktop.ClearSession", () => []),
-  continueLocalCodexTask: bind<[string, string, string, string, string, string[]], LocalCodexSubmission>("Desktop.ContinueLocalCodexTask", (threadID: string, model: string, effort: string, prompt: string, clientUserMessageID: string, imageIDs: string[]) => [threadID, model, effort, prompt, clientUserMessageID, imageIDs]),
+  continueLocalCodexTask: bind<[string, string, string, string, string, string[], string], LocalCodexSubmission>("Desktop.ContinueLocalCodexTask", (threadID: string, model: string, effort: string, prompt: string, clientUserMessageID: string, imageIDs: string[], approvalPolicy: string) => [threadID, model, effort, prompt, clientUserMessageID, imageIDs, approvalPolicy]),
   deleteLocalCodexThread: bind<[string], void>("Desktop.DeleteLocalCodexThread", (threadID: string) => [threadID]),
   getUpdateState: bind<[], DesktopUpdateResult>("Desktop.GetUpdateState", () => []),
   /**
@@ -389,7 +389,7 @@ export const Desktop = {
    */
   showUpdateNotification: bind<[number], void>("Desktop.ShowUpdateNotification", (revision: number) => [revision]),
   signIn: bind<[], void>("Desktop.SignIn", () => []),
-  startLocalCodexTask: bind<[string, string, string, string, string, string[]], LocalCodexSubmission>("Desktop.StartLocalCodexTask", (workspaceID: string, model: string, effort: string, prompt: string, clientUserMessageID: string, imageIDs: string[]) => [workspaceID, model, effort, prompt, clientUserMessageID, imageIDs]),
+  startLocalCodexTask: bind<[string, string, string, string, string, string[], string], LocalCodexSubmission>("Desktop.StartLocalCodexTask", (workspaceID: string, model: string, effort: string, prompt: string, clientUserMessageID: string, imageIDs: string[], approvalPolicy: string) => [workspaceID, model, effort, prompt, clientUserMessageID, imageIDs, approvalPolicy]),
   steerLocalCodexTurn: bind<[string, string, string, string, string[]], LocalCodexSubmission>("Desktop.SteerLocalCodexTurn", (threadID: string, turnID: string, prompt: string, clientUserMessageID: string, imageIDs: string[]) => [threadID, turnID, prompt, clientUserMessageID, imageIDs]),
   stopLocalCodexComputerUse: bind<[string, string], LocalCodexComputerStatus>("Desktop.StopLocalCodexComputerUse", (threadID: string, turnID: string) => [threadID, turnID]),
 } as const;

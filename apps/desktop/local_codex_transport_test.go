@@ -154,7 +154,7 @@ func TestLocalCodexSubmissionReconcilesOnlyAfterAttemptingAWrite(t *testing.T) {
 	canceled, cancel := context.WithCancel(t.Context())
 	cancel()
 	_, uncertain, err := client.StartTurnWithClientID(
-		canceled, localCodexFixtureThread, "fixture", "", "Canceled before writing", clientID,
+		canceled, localCodexFixtureThread, "fixture", "", "Canceled before writing", clientID, localCodexApprovalOnRequest,
 	)
 	if uncertain || !errors.Is(err, errLocalCodexTimeout) {
 		t.Fatalf("canceled before write: uncertain=%t, err=%v", uncertain, err)
@@ -169,7 +169,7 @@ func TestLocalCodexSubmissionReconcilesOnlyAfterAttemptingAWrite(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, uncertain, err = client.StartTurnWithClientID(
-		t.Context(), localCodexFixtureThread, "fixture", "", "Write with no peer acknowledgment", clientID,
+		t.Context(), localCodexFixtureThread, "fixture", "", "Write with no peer acknowledgment", clientID, localCodexApprovalOnRequest,
 	)
 	if !uncertain || err != nil {
 		t.Fatalf("failed pipe write did not require reconciliation: uncertain=%t, err=%v", uncertain, err)

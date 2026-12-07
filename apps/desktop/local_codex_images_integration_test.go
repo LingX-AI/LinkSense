@@ -153,7 +153,7 @@ func TestLocalCodexInstalledCLIImageRelay(t *testing.T) {
 	}
 	run := func(client *localCodexClient, thread, prompt string, wantError LocalCodexErrorCode, paths ...string) string {
 		t.Helper()
-		turn, uncertain, err := client.StartTurnWithClientID(ctx, thread, model, "", prompt, newLocalRootID(), paths...)
+		turn, uncertain, err := client.StartTurnWithClientID(ctx, thread, model, "", prompt, newLocalRootID(), localCodexApprovalOnRequest, paths...)
 		if err != nil || uncertain {
 			t.Fatalf("start image turn: uncertain=%t err=%v", uncertain, err)
 		}

@@ -132,6 +132,12 @@ request at a time through these authenticated server routes.
 - `POST /api/v1/desktop/local-model/grant`
 - `POST /api/v1/desktop/local-model/responses`
 
+The composer exposes two approval modes for the next turn. **Ask when needed**
+surfaces eligible Codex approvals. **Sandbox only** blocks actions that would
+require approval, including Computer Use. Each mode uses the same folder and
+sandbox restrictions. Choices stay in the signed-in desktop session. A fresh
+app launch defaults to **Ask when needed**.
+
 On Windows, local tasks require the installed Codex CLI's native MXC sandbox
 and a Windows 11 device that supports it. MXC was introduced in Windows 11
 24H2 build `26100.9278` and 25H2 build `26200.9278`. Device capability and

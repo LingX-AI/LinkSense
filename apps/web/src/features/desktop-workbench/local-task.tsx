@@ -2,6 +2,7 @@ import {
   memo,
   useCallback,
   useEffect,
+  useId,
   useImperativeHandle,
   useLayoutEffect,
   useMemo,
@@ -57,6 +58,15 @@ import {
   CollapsibleContent,
   CollapsibleTrigger,
 } from "@/components/ui/collapsible"
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu"
 import { Input } from "@/components/ui/input"
 import {
   Select,
@@ -82,6 +92,7 @@ import {
 } from "./local-artifact-preview"
 import {
   localCodex,
+  localCodexApprovalPolicySchema,
   localImageMimeTypes,
   maxLocalImageBytes,
   maxLocalImagesTotalBytes,
@@ -107,6 +118,7 @@ import { desktopLocalPath } from "./paths"
 import { useDesktopModelPreference } from "./use-desktop-model-preference"
 import type { LocalCodexWorkbench } from "./use-local-codex"
 import { WorkbenchLoadMore, WorkbenchMessage } from "./workbench-parts"
+import { useDesktopTaskSession } from "./workbench-session"
 
 const maxPromptBytes = 128 * 1024
 const maxLocalImages = 4
@@ -114,6 +126,16 @@ const localTranscriptVirtualizationThreshold = 30
 const localTranscriptItemsPerRow = 8
 const localTranscriptStaticItemLimit = 64
 const localTaskOverviewQuery = "(min-width: 1120px)"
+const approvalModeCopy = {
+  "on-request": {
+    label: "desktopWorkbench.approvalPolicyLabel",
+    description: "desktopWorkbench.approvalPolicyDescription",
+  },
+  never: {
+    label: "desktopWorkbench.approvalSandboxLabel",
+    description: "desktopWorkbench.approvalSandboxDescription",
+  },
+} as const
 const starterTasks = [
   {
     key: "organizeFiles",
@@ -171,6 +193,11 @@ export function LocalTask({
   const { user } = useAuth()
   const navigate = useNavigate()
   const cache = useQueryClient()
+  const { approvalPolicies, setApprovalPolicies } = useDesktopTaskSession()
+  const approvalModeId = useId()
+  const approvalKey = threadId ?? "new"
+  const approvalPolicy = approvalPolicies[approvalKey] ?? "on-request"
+  const approvalLabel = t(approvalModeCopy[approvalPolicy].label)
   const { inRuntime } = codex
   const inRuntimeRef = useRef(inRuntime)
   const mounted = useRef(false)
@@ -453,6 +480,7 @@ export function LocalTask({
     pickerPending ||
     imagesPending ||
     reviewPending
+  const approvalModeDisabled = busy || Boolean(activeTurn)
   const oversized = new TextEncoder().encode(draft).length > maxPromptBytes
   const hasInput = Boolean(draft.trim() || images.length > 0)
   const canSteer = Boolean(
@@ -519,6 +547,12 @@ export function LocalTask({
         onDraftChange("")
         setError(undefined)
         if (!threadId) {
+          setApprovalPolicies((current) => {
+            if (!("new" in current)) return current
+            const next = { ...current }
+            delete next.new
+            return next
+          })
           await navigate(`${desktopLocalPath}/${submittedThreadId}`)
           return
         }
@@ -549,6 +583,7 @@ export function LocalTask({
     onDraftChange,
     onSubmissionResolved,
     scrollToBottom,
+    setApprovalPolicies,
     submission,
     threadId,
     threadKey,
@@ -790,7 +825,8 @@ export function LocalTask({
               effort,
               prompt,
               clientUserMessageId,
-              imageIds
+              imageIds,
+              approvalPolicy
             )
           )
           if (result.state === "uncertain") onSubmissionUncertain(result)
@@ -811,9 +847,15 @@ export function LocalTask({
               effort,
               prompt,
               clientUserMessageId,
-              imageIds
+              imageIds,
+              approvalPolicy
             )
           )
+          setApprovalPolicies((current) => {
+            const next = { ...current, [result.threadId]: approvalPolicy }
+            if (result.state === "accepted") delete next.new
+            return next
+          })
           if (result.state === "uncertain") {
             onSubmissionUncertain(result)
             if (mounted.current) releaseImages(false)
@@ -1480,19 +1522,102 @@ export function LocalTask({
                       <span className="truncate">{workspaceLabel}</span>
                     </span>
                   ) : null}
-                  <span
-                    className="inline-flex min-h-9 max-w-full min-w-0 items-center gap-1.5 rounded-full px-3 text-xs text-muted-foreground"
-                    aria-label={`${t("desktopWorkbench.approvalPolicyLabel")}. ${t("desktopWorkbench.approvalPolicyDescription")}`}
-                    title={t("desktopWorkbench.approvalPolicyDescription")}
-                  >
-                    <ShieldCheckIcon
-                      className="size-3.5 shrink-0"
-                      aria-hidden="true"
-                    />
-                    <span className="truncate">
-                      {t("desktopWorkbench.approvalPolicyLabel")}
-                    </span>
-                  </span>
+                  <DropdownMenu>
+                    <DropdownMenuTrigger
+                      render={
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          data-slot="desktop-local-approval-mode"
+                          className="h-9 max-w-full min-w-0 shrink rounded-full px-3 text-xs font-normal motion-reduce:transition-none"
+                          aria-label={t(
+                            "desktopWorkbench.approvalPolicyControl",
+                            {
+                              mode: approvalLabel,
+                            }
+                          )}
+                        />
+                      }
+                    >
+                      <ShieldCheckIcon
+                        data-icon="inline-start"
+                        className="size-3.5"
+                        aria-hidden="true"
+                      />
+                      <span className="truncate">{approvalLabel}</span>
+                      <ChevronDownIcon
+                        data-icon="inline-end"
+                        className="size-3 text-muted-foreground"
+                        aria-hidden="true"
+                      />
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent
+                      side="top"
+                      className="w-72 motion-reduce:animate-none"
+                      aria-labelledby={`${approvalModeId}-label`}
+                      aria-describedby={
+                        approvalModeDisabled
+                          ? `${approvalModeId}-locked`
+                          : undefined
+                      }
+                    >
+                      <DropdownMenuGroup>
+                        <DropdownMenuLabel id={`${approvalModeId}-label`}>
+                          {t("desktopWorkbench.approvalMode")}
+                        </DropdownMenuLabel>
+                        <DropdownMenuRadioGroup
+                          value={approvalPolicy}
+                          disabled={approvalModeDisabled}
+                          onValueChange={(value: unknown) => {
+                            const policy =
+                              localCodexApprovalPolicySchema.safeParse(value)
+                            if (!policy.success || approvalModeDisabled) return
+                            setApprovalPolicies((current) => ({
+                              ...current,
+                              [approvalKey]: policy.data,
+                            }))
+                          }}
+                        >
+                          {localCodexApprovalPolicySchema.options.map(
+                            (policy) => {
+                              const label = t(approvalModeCopy[policy].label)
+                              const descriptionId = `${approvalModeId}-${policy}`
+                              return (
+                                <DropdownMenuRadioItem
+                                  key={policy}
+                                  value={policy}
+                                  label={label}
+                                  aria-label={label}
+                                  aria-describedby={descriptionId}
+                                  closeOnClick
+                                  className="min-h-10 items-start py-2"
+                                >
+                                  <span className="grid min-w-0 gap-0.5">
+                                    <span>{label}</span>
+                                    <span
+                                      id={descriptionId}
+                                      className="text-xs font-normal text-muted-foreground"
+                                    >
+                                      {t(approvalModeCopy[policy].description)}
+                                    </span>
+                                  </span>
+                                </DropdownMenuRadioItem>
+                              )
+                            }
+                          )}
+                        </DropdownMenuRadioGroup>
+                      </DropdownMenuGroup>
+                      {approvalModeDisabled && (
+                        <p
+                          id={`${approvalModeId}-locked`}
+                          className="px-2 py-1.5 text-xs text-muted-foreground"
+                        >
+                          {t("desktopWorkbench.approvalModeLocked")}
+                        </p>
+                      )}
+                    </DropdownMenuContent>
+                  </DropdownMenu>
                 </div>
                 <div className="ms-auto flex max-w-full min-w-0 items-center justify-end gap-1.5">
                   {preference.isPending ? (

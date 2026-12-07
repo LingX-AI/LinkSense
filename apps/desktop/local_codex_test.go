@@ -141,11 +141,11 @@ func localCodexFixture() error {
 			result = map[string]string{"turnId": params.ExpectedTurnID}
 		case "turn/start":
 			var params struct {
-				ThreadID, Model, ClientUserMessageID string
-				Input                                []struct{ Type, Text, Path string }
+				ThreadID, Model, ClientUserMessageID, ApprovalPolicy string
+				Input                                                []struct{ Type, Text, Path string }
 			}
 			if json.Unmarshal(message.Params, &params) != nil || params.ThreadID != localCodexFixtureThread ||
-				!validUUID(params.ClientUserMessageID) {
+				!validUUID(params.ClientUserMessageID) || (params.ApprovalPolicy != "on-request" && params.ApprovalPolicy != "never") {
 				return errors.New("invalid turn start request")
 			}
 			var ok bool
@@ -197,6 +197,7 @@ func localCodexFixture() error {
 		case "thread/start", "thread/resume":
 			var params struct {
 				Cwd, Model, Sandbox, Permissions string
+				ApprovalPolicy                   json.RawMessage
 				RuntimeWorkspaceRoots            []string
 				Config                           struct {
 					Projects map[string]struct {
@@ -209,6 +210,10 @@ func localCodexFixture() error {
 				params.RuntimeWorkspaceRoots[0] != params.Cwd {
 				return errors.New("unexpected thread permission request")
 			}
+			if (message.Method == "thread/start" && string(params.ApprovalPolicy) != `"on-request"`) ||
+				(message.Method == "thread/resume" && len(params.ApprovalPolicy) != 0) {
+				return errors.New("unexpected thread approval policy override")
+			}
 			for dir := params.Cwd; ; dir = filepath.Dir(dir) {
 				if params.Config.Projects[dir].TrustLevel != "untrusted" {
 					return errors.New("project configuration must remain untrusted")
@@ -218,20 +223,39 @@ func localCodexFixture() error {
 				}
 			}
 			id, roots := localCodexPermissionID, params.RuntimeWorkspaceRoots
+			policy, reviewer, sandbox := any("on-request"), "user", "workspaceWrite"
+			var network bool
+			var additionalWritableRoots []string
 			switch params.Model {
 			case "fixture-other-profile":
 				id = ":workspace"
 			case "fixture-extra-root":
 				roots = append(roots, home)
+			case "fixture-never-policy":
+				policy = "never"
+			case "fixture-unknown-policy":
+				policy = "untrusted"
+			case "fixture-granular-policy":
+				policy = map[string]any{"granular": map[string]bool{"rules": false, "sandbox_approval": false, "mcp_elicitations": false}}
+			case "fixture-missing-policy":
+				policy = nil
+			case "fixture-other-reviewer":
+				reviewer = "guardian_subagent"
+			case "fixture-other-sandbox":
+				sandbox = "dangerFullAccess"
+			case "fixture-network-access":
+				network = true
+			case "fixture-extra-writable-root":
+				additionalWritableRoots = []string{home}
 			}
 			result = map[string]any{
 				"thread": map[string]any{
 					"id": localCodexFixtureThread, "cwd": params.Cwd, "modelProvider": localCodexProviderID,
 					"status": map[string]string{"type": "idle"},
 				},
-				"cwd": params.Cwd, "approvalPolicy": "on-request", "approvalsReviewer": "user",
+				"cwd": params.Cwd, "approvalPolicy": policy, "approvalsReviewer": reviewer,
 				"runtimeWorkspaceRoots": roots, "activePermissionProfile": map[string]string{"id": id},
-				"sandbox": map[string]any{"type": "workspaceWrite", "networkAccess": false, "writableRoots": []string{}},
+				"sandbox": map[string]any{"type": sandbox, "networkAccess": network, "writableRoots": additionalWritableRoots},
 			}
 		case "thread/turns/list":
 			var p struct {
@@ -677,8 +701,52 @@ func TestLocalCodexThreadRequiresSelectedPermissionProfileAndOnlyWorkspaceRoot(t
 	if _, err = client.Create(ctx, workspace, "fixture-other-profile"); !errors.Is(err, errLocalCodexRequest) {
 		t.Fatalf("create accepted an unexpected profile: %v", err)
 	}
-	if _, err = client.Resume(ctx, thread.ID, workspace, "fixture-extra-root"); !errors.Is(err, errLocalCodexRequest) {
-		t.Fatalf("resume accepted an additional runtime workspace root: %v", err)
+	for _, model := range []string{
+		"fixture-extra-root", "fixture-other-reviewer", "fixture-other-sandbox",
+		"fixture-network-access", "fixture-extra-writable-root",
+	} {
+		if _, err := client.Resume(ctx, thread.ID, workspace, model); !errors.Is(err, errLocalCodexRequest) {
+			t.Errorf("resume accepted %s: %v", model, err)
+		}
+	}
+}
+
+func TestLocalCodexThreadCreateUsesDefaultAndResumeAcceptsKnownApprovalPolicies(t *testing.T) {
+	client, ctx := startLocalCodexFixture(t, nil)
+	workspace := t.TempDir()
+	if _, err := client.Create(ctx, workspace, "fixture-never-policy"); !errors.Is(err, errLocalCodexRequest) {
+		t.Errorf("create accepted a non-default approval policy: %v", err)
+	}
+	for _, model := range []string{"fixture-model", "fixture-never-policy"} {
+		if _, err := client.Resume(ctx, localCodexFixtureThread, workspace, model); err != nil {
+			t.Errorf("resume rejected known approval policy from %s: %v", model, err)
+		}
+	}
+	for _, model := range []string{"fixture-unknown-policy", "fixture-granular-policy", "fixture-missing-policy"} {
+		if _, err := client.Resume(ctx, localCodexFixtureThread, workspace, model); !errors.Is(err, errLocalCodexRequest) {
+			t.Errorf("resume accepted an unexpected approval policy from %s: %v", model, err)
+		}
+	}
+}
+
+func TestLocalCodexRejectsUnsupportedTurnApprovalPolicies(t *testing.T) {
+	const clientID = "60000000-0000-4000-8000-000000000039"
+	client, ctx := startLocalCodexFixture(t, nil)
+	var desktop Desktop
+	for _, policy := range []string{"", "NEVER", "never ", "untrusted", "danger-full-access", `{"granular":{}}`} {
+		if _, err := desktop.StartLocalCodexTask(ctx, "workspace", "fixture-model", "", "Prompt", clientID, nil, policy); !errors.Is(err, errLocalCodexRequest) {
+			t.Errorf("start task accepted approval policy %q: %v", policy, err)
+		}
+		if _, err := desktop.ContinueLocalCodexTask(ctx, localCodexFixtureThread, "fixture-model", "", "Prompt", clientID, nil, policy); !errors.Is(err, errLocalCodexRequest) {
+			t.Errorf("continue task accepted approval policy %q: %v", policy, err)
+		}
+		if _, uncertain, err := client.StartTurnWithClientID(ctx, localCodexFixtureThread, "fixture-model", "", "Prompt", clientID, policy); uncertain || !errors.Is(err, errLocalCodexRequest) {
+			t.Errorf("turn with approval policy %q: uncertain=%t, error=%v", policy, uncertain, err)
+		}
+	}
+	var state struct{ StartedClientID string }
+	if err := client.call(ctx, "fixture/state", nil, &state); err != nil || state.StartedClientID != "" {
+		t.Fatalf("invalid approval policy reached the fixture: %+v, %v", state, err)
 	}
 }
 
@@ -988,7 +1056,7 @@ func TestLocalCodexProjectsStableClientMessageIDsForStartAndSteer(t *testing.T) 
 	events := make(chan LocalCodexEvent, 4)
 	client, ctx := startLocalCodexFixture(t, func(event LocalCodexEvent) { events <- event })
 	turn, uncertain, err := client.StartTurnWithClientID(
-		ctx, localCodexFixtureThread, "fixture-model", "", "Correlated prompt", startClientID,
+		ctx, localCodexFixtureThread, "fixture-model", "", "Correlated prompt", startClientID, localCodexApprovalOnRequest,
 	)
 	if err != nil || uncertain || turn.ID != "turn" {
 		t.Fatalf("correlated start = %+v, uncertain=%t, err=%v", turn, uncertain, err)
@@ -1025,7 +1093,7 @@ func TestLocalCodexProjectsNativeImageInputAndReviewLifecycle(t *testing.T) {
 	events := make(chan LocalCodexEvent, 4)
 	client, ctx := startLocalCodexFixture(t, func(event LocalCodexEvent) { events <- event })
 	turn, uncertain, err := client.StartTurnWithClientID(
-		ctx, localCodexFixtureThread, "fixture-model", "", "Inspect this.", clientID, imagePath,
+		ctx, localCodexFixtureThread, "fixture-model", "", "Inspect this.", clientID, localCodexApprovalOnRequest, imagePath,
 	)
 	if err != nil || uncertain || turn.ID != "turn" {
 		t.Fatalf("image start = %+v, uncertain=%t, err=%v", turn, uncertain, err)
@@ -1067,7 +1135,7 @@ func TestLocalCodexReconcilesLostRepliesBeforeAllowingRetry(t *testing.T) {
 	ctx, cancel := context.WithTimeout(fixtureCtx, 25*time.Millisecond)
 	defer cancel()
 	_, uncertain, err := client.StartTurnWithClientID(
-		ctx, localCodexFixtureThread, "fixture-no-reply", "", "Reply may be lost", clientID,
+		ctx, localCodexFixtureThread, "fixture-no-reply", "", "Reply may be lost", clientID, localCodexApprovalOnRequest,
 	)
 	if err != nil || !uncertain {
 		t.Fatalf("lost reply uncertain=%t, err=%v", uncertain, err)
@@ -1114,7 +1182,7 @@ func TestLocalCodexClassifiesSubmissionAsUncertainIfAppServerExitsBeforeReply(t 
 	t.Run("turn start", func(t *testing.T) {
 		client, ctx := startLocalCodexFixture(t, nil)
 		_, uncertain, err := client.StartTurnWithClientID(
-			ctx, localCodexFixtureThread, "fixture-close-before-reply", "", "Example request", clientID,
+			ctx, localCodexFixtureThread, "fixture-close-before-reply", "", "Example request", clientID, localCodexApprovalOnRequest,
 		)
 		if err != nil || !uncertain {
 			t.Fatalf("submission after pipe closure = uncertain %t, error %v", uncertain, err)

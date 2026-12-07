@@ -506,6 +506,7 @@ func assertNativeWorkbenchHomeLayout(t *testing.T, win *mygo.Window) {
 				const form = document.querySelector('[data-slot="desktop-local-composer"]')
 				const toolbar = form?.querySelector('[data-slot="desktop-local-composer-toolbar"]')
 				const folder = Array.from(form?.querySelectorAll('button') ?? []).find(button => button.textContent.trim() === 'Choose folder')
+				const approval = form?.querySelector('[data-slot="desktop-local-approval-mode"]')
 				const model = form?.querySelector('button[aria-label="Choose model and reasoning effort"]')
 				const send = form?.querySelector('button[type="submit"]')
 				const main = document.querySelector('main')
@@ -526,14 +527,14 @@ func assertNativeWorkbenchHomeLayout(t *testing.T, win *mygo.Window) {
 				const mainBounds = bounds(main)
 				const sidebarBounds = bounds(sidebar)
 				const sidebarVisible = !!sidebar && sidebar.getClientRects().length > 0
-				const controls = [folder, model, send]
-				const focusable = [folder, model].filter(control => control && !control.disabled)
+				const controls = [folder, approval, model, send]
+				const focusable = [folder, approval, model].filter(control => control && !control.disabled)
 				const focusVisible = focusable.every(control => {
 					control.focus({preventScroll: true})
 					return document.activeElement === control && visible(control)
 				})
 				return location.pathname === '/desktop/workbench/local' &&
-					controls.every(visible) && [folder, model].every(hittable) &&
+					controls.every(visible) && focusable.every(hittable) &&
 					formBounds && toolbarBounds &&
 					toolbarBounds.left >= formBounds.left && toolbarBounds.right <= formBounds.right &&
 					toolbarBounds.top >= formBounds.top && toolbarBounds.bottom <= formBounds.bottom &&
@@ -549,11 +550,41 @@ func assertNativeWorkbenchHomeLayout(t *testing.T, win *mygo.Window) {
 			if expanded && size.width == 1200 {
 				captureWorkbenchPage(t, win, "local-home-1200x800")
 			}
+			assertNativeWorkbenchApprovalMenu(t, page)
 		}
 	}
 	win.SetBounds(original)
 	whiteboxWait(t, page, fmt.Sprintf(`window.innerWidth === %d && window.innerHeight === %d`, original.Width, original.Height))
 	setNativeWorkbenchSidebar(t, page, true)
+}
+
+func assertNativeWorkbenchApprovalMenu(t *testing.T, page *mygo.Page) {
+	t.Helper()
+	const trigger = `document.querySelector('[data-slot="desktop-local-approval-mode"]')`
+	if _, err := page.Eval(`(() => {
+		const trigger = ` + trigger + `
+		trigger.focus({preventScroll: true})
+		trigger.dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowDown', bubbles: true, cancelable: true}))
+	})()`); err != nil {
+		t.Fatal(err)
+	}
+	const options = `document.getElementById((` + trigger + `).getAttribute('aria-controls'))?.querySelectorAll('[role="menuitemradio"]')`
+	whiteboxWait(t, page, `(() => {
+		const items = `+options+`
+		return items?.length === 2 && document.activeElement === items[0] &&
+			items[0].getAttribute('aria-checked') === 'true' &&
+			items[1].getAttribute('aria-checked') === 'false' &&
+			Array.from(items).every(item => {
+				const { left, top, right, bottom } = item.getBoundingClientRect()
+				return left >= 0 && top >= 0 && right <= innerWidth && bottom <= innerHeight &&
+					item.contains(document.elementFromPoint((left + right) / 2, (top + bottom) / 2))
+			})
+	})()`)
+	if _, err := page.Eval(`document.activeElement.dispatchEvent(new KeyboardEvent(
+		'keydown', {key: 'Escape', bubbles: true, cancelable: true}))`); err != nil {
+		t.Fatal(err)
+	}
+	whiteboxWait(t, page, `(`+trigger+`)?.getAttribute('aria-expanded') === 'false' && document.activeElement === `+trigger)
 }
 
 func emitNativeWorkbenchArtifact(

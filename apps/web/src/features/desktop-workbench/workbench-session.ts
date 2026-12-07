@@ -13,16 +13,24 @@ import {
   type LoginSessionBoundary,
 } from "@/api/session"
 
-import type { LocalCodexPendingSubmission } from "./local-codex-bridge"
+import type {
+  LocalCodexApprovalPolicy,
+  LocalCodexPendingSubmission,
+} from "./local-codex-bridge"
 
 export type TaskDrafts = Record<string, string>
 export type TaskSubmissions = Record<string, LocalCodexPendingSubmission>
+export type TaskApprovalPolicies = Partial<
+  Record<string, LocalCodexApprovalPolicy>
+>
 
 export const TaskSessionContext = createContext<{
   drafts: TaskDrafts
   setDrafts: Dispatch<SetStateAction<TaskDrafts>>
   submissions: TaskSubmissions
   setSubmissions: Dispatch<SetStateAction<TaskSubmissions>>
+  approvalPolicies: TaskApprovalPolicies
+  setApprovalPolicies: Dispatch<SetStateAction<TaskApprovalPolicies>>
   submitting: boolean
   submit: (operation: () => Promise<void>) => Promise<void>
 } | null>(null)

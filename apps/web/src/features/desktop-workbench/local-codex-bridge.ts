@@ -4,6 +4,7 @@ import { Desktop, events } from "@/adapters/desktop/mygo"
 
 const id = z.string().min(1)
 export const localCodexThreadId = z.uuid()
+export const localCodexApprovalPolicySchema = z.enum(["on-request", "never"])
 
 export const localCodexStatusSchema = z.discriminatedUnion("state", [
   z.object({
@@ -306,6 +307,9 @@ const imageSchema = z.strictObject({
 })
 
 export type LocalCodexStatus = z.infer<typeof localCodexStatusSchema>
+export type LocalCodexApprovalPolicy = z.infer<
+  typeof localCodexApprovalPolicySchema
+>
 export type LocalCodexThread = z.infer<typeof threadSchema>
 export type LocalCodexTurn = z.infer<typeof turnSchema>
 export type LocalCodexItem = z.infer<typeof itemSchema>
@@ -368,7 +372,8 @@ export const localCodex = {
     effort: string,
     prompt: string,
     clientUserMessageId: string,
-    imageIds: string[]
+    imageIds: string[],
+    approvalPolicy: LocalCodexApprovalPolicy
   ) => {
     const submission = submissionSchema.parse(
       await Desktop.startLocalCodexTask(
@@ -377,7 +382,8 @@ export const localCodex = {
         effort,
         prompt,
         clientUserMessageId,
-        imageIds
+        imageIds,
+        approvalPolicy
       )
     )
     if (
@@ -395,7 +401,8 @@ export const localCodex = {
     effort: string,
     prompt: string,
     clientUserMessageId: string,
-    imageIds: string[]
+    imageIds: string[],
+    approvalPolicy: LocalCodexApprovalPolicy
   ) => {
     const submission = submissionSchema.parse(
       await Desktop.continueLocalCodexTask(
@@ -404,7 +411,8 @@ export const localCodex = {
         effort,
         prompt,
         clientUserMessageId,
-        imageIds
+        imageIds,
+        approvalPolicy
       )
     )
     if (

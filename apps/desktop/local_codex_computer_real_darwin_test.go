@@ -18,6 +18,16 @@ import (
 )
 
 func TestLocalCodexInstalledCLIComputerApprovals(t *testing.T) {
+	t.Run("on-request", func(t *testing.T) {
+		testLocalCodexInstalledCLIComputerApprovals(t, localCodexApprovalOnRequest)
+	})
+	t.Run("sandbox-only", func(t *testing.T) {
+		testLocalCodexInstalledCLIComputerApprovals(t, localCodexApprovalNever)
+	})
+}
+
+func testLocalCodexInstalledCLIComputerApprovals(t *testing.T, policy string) {
+	t.Helper()
 	const model = "gpt-5.5"
 	const text = "  synthetic\n文字  "
 	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
@@ -28,14 +38,19 @@ func TestLocalCodexInstalledCLIComputerApprovals(t *testing.T) {
 	}
 	t.Logf("detected installed Codex %s", status.Version)
 
-	steps := []struct {
+	type computerStep struct {
 		id, tool string
 		allow    bool
-	}{
+	}
+	steps := []computerStep{
 		{"declined-observe", "computer_observe", false},
 		{"approved-observe", "computer_observe", true},
 		{"approved-click", "computer_click", true},
 		{"approved-type", "computer_type", true},
+	}
+	sandboxOnly := policy == localCodexApprovalNever
+	if sandboxOnly {
+		steps = []computerStep{{"sandbox-only-observe", "computer_observe", false}}
 	}
 	var grants, requests atomic.Int32
 	gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -105,7 +120,9 @@ func TestLocalCodexInstalledCLIComputerApprovals(t *testing.T) {
 			if index > 0 {
 				prev := steps[index-1]
 				want := "user cancelled MCP tool call"
-				if prev.tool == "computer_observe" && prev.allow {
+				if sandboxOnly {
+					want = "MCP tool call requires approval, but approval policy is never"
+				} else if prev.tool == "computer_observe" && prev.allow {
 					want = localComputerFixtureObs
 				} else if prev.allow {
 					want = "done"
@@ -217,9 +234,11 @@ func TestLocalCodexInstalledCLIComputerApprovals(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	turn, err := client.StartTurn(ctx, thread.ID, model, "", "Use the synthetic Computer Use fixture.")
-	if err != nil {
-		t.Fatal(err)
+	turn, uncertain, err := client.StartTurnWithClientID(
+		ctx, thread.ID, model, "", "Use the synthetic Computer Use fixture.", newLocalRootID(), policy,
+	)
+	if err != nil || uncertain {
+		t.Fatalf("fixture turn did not start: uncertain=%v err=%v", uncertain, err)
 	}
 	index, resolutions := 0, 0
 	for {
@@ -230,7 +249,7 @@ func TestLocalCodexInstalledCLIComputerApprovals(t *testing.T) {
 			}
 			switch event.Kind {
 			case "approvalRequested":
-				if index >= len(steps) || event.Approval == nil {
+				if sandboxOnly || index >= len(steps) || event.Approval == nil {
 					t.Fatalf("unexpected native approval: %+v", event)
 				}
 				step, approval := steps[index], event.Approval
@@ -261,6 +280,15 @@ func TestLocalCodexInstalledCLIComputerApprovals(t *testing.T) {
 			case "approvalResolved":
 				resolutions++
 			case "turnCompleted":
+				if sandboxOnly {
+					if event.Turn == nil || event.Turn.Status != "completed" || index != 0 || resolutions != 0 ||
+						requests.Load() != 3 || grants.Load() != 3 || platform.picks.Load() != 0 ||
+						executor.observeCount() != 0 || len(executed) != 0 || len(client.PendingApprovals(thread.ID)) != 0 {
+						t.Fatalf("sandbox-only native rejection was not isolated: turn=%+v approvals=%d resolutions=%d requests=%d grants=%d picks=%d observes=%d acts=%d",
+							event.Turn, index, resolutions, requests.Load(), grants.Load(), platform.picks.Load(), executor.observeCount(), len(executed))
+					}
+					return
+				}
 				if event.Turn == nil || event.Turn.Status != "completed" || index != len(steps) || resolutions != len(steps) ||
 					requests.Load() != 6 || grants.Load() != 6 || platform.picks.Load() != 1 ||
 					executor.observeCount() != 1 || len(executed) != 2 || len(client.PendingApprovals(thread.ID)) != 0 {

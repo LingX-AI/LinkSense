@@ -6,6 +6,7 @@ import { useAuth } from "@/app/auth-state"
 import {
   TaskSessionContext,
   useWorkbenchLogin,
+  type TaskApprovalPolicies,
   type TaskDrafts,
   type TaskSubmissions,
 } from "./workbench-session"
@@ -29,6 +30,8 @@ function TaskSession({
 }) {
   const [drafts, setDrafts] = useState<TaskDrafts>({})
   const [submissions, setSubmissions] = useState<TaskSubmissions>({})
+  const [approvalPolicies, setApprovalPolicies] =
+    useState<TaskApprovalPolicies>({})
   const [submitting, setSubmitting] = useState(false)
   const submissionLock = useRef(false)
 
@@ -51,6 +54,8 @@ function TaskSession({
         setDrafts,
         submissions,
         setSubmissions,
+        approvalPolicies,
+        setApprovalPolicies,
         submitting,
         submit,
       }}

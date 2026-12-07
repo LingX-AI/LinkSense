@@ -64,9 +64,15 @@ const zhCN = {
   modelsFailed: "无法读取 LinkSense 的模型配置。",
   localInferenceNotice:
     "会话历史保存在本机。推理所需的提示词和工具结果会经 LinkSense 发给所选模型。",
+  approvalMode: "Codex 审批模式",
+  approvalPolicyControl: "Codex 审批模式：{{mode}}",
   approvalPolicyLabel: "按需确认",
   approvalPolicyDescription:
-    "Codex 在所选文件夹中运行。需要额外权限时会请求确认。读取或操作应用窗口需单独批准。",
+    "在所选文件夹中工作，遇到需要审批的操作时询问。读取或控制窗口需单独批准。",
+  approvalSandboxLabel: "仅沙箱内执行",
+  approvalSandboxDescription:
+    "允许在所选文件夹中工作。需要审批的操作会被拦截，此模式无法使用 Computer Use。",
+  approvalModeLocked: "等当前操作结束后，可以调整下一轮的审批模式。",
   computerUseUnavailable:
     "此构建中的 Computer Use 不可用。你仍可使用本机文件和终端工具。",
   running: "运行中",
@@ -281,9 +287,16 @@ export const desktopWorkbenchMessages = {
     modelsFailed: "Could not load your LinkSense model settings.",
     localInferenceNotice:
       "Chat history stays on this computer. LinkSense sends prompts and tool results needed for inference to the selected model.",
+    approvalMode: "Codex approval mode",
+    approvalPolicyControl: "Codex approvals: {{mode}}",
     approvalPolicyLabel: "Ask when needed",
     approvalPolicyDescription:
-      "Codex runs in the selected folder and asks before using additional permissions. Reading or controlling an app window requires separate approval.",
+      "Work in the selected folder and ask when an action needs approval. Reading or controlling a window needs separate approval.",
+    approvalSandboxLabel: "Sandbox only",
+    approvalSandboxDescription:
+      "Work in the selected folder and block actions that need approval. Computer Use is unavailable in this mode.",
+    approvalModeLocked:
+      "You can change the approval mode for the next turn once the current activity ends.",
     computerUseUnavailable:
       "Computer Use is unavailable in this build. Local file and terminal tools remain available.",
     running: "Running",
@@ -368,8 +381,7 @@ export const desktopWorkbenchMessages = {
       pickerCanceled: "Window selection canceled. No window content was read.",
       highRisk:
         "This action may send, publish, delete, purchase, install, or authorize something.",
-      confirmHighRisk:
-        "I checked the target and confirm this one action.",
+      confirmHighRisk: "I checked the target and confirm this one action.",
     },
     fileChanges: "File changes",
     localFiles: "File changes reported by Codex",
@@ -516,9 +528,16 @@ export const desktopWorkbenchMessages = {
     modelsFailed: "No se pudo cargar la configuración de modelos de LinkSense.",
     localInferenceNotice:
       "El historial se guarda en este equipo. LinkSense envía al modelo seleccionado las instrucciones y los resultados de herramientas necesarios para la inferencia.",
-    approvalPolicyLabel: "Pedir confirmación cuando sea necesario",
+    approvalMode: "Modo de aprobación de Codex",
+    approvalPolicyControl: "Aprobaciones de Codex: {{mode}}",
+    approvalPolicyLabel: "Confirmar si es necesario",
     approvalPolicyDescription:
-      "Codex se ejecuta en la carpeta seleccionada y pide confirmación cuando necesita permisos adicionales. Leer o controlar una ventana requiere una aprobación aparte.",
+      "Trabaja en la carpeta seleccionada y pide confirmación si una acción requiere aprobación. Leer o controlar una ventana requiere una aprobación aparte.",
+    approvalSandboxLabel: "Solo en el entorno aislado",
+    approvalSandboxDescription:
+      "Trabaja en la carpeta seleccionada y bloquea las acciones que requieren aprobación. Computer Use no está disponible en este modo.",
+    approvalModeLocked:
+      "Podrás cambiar el modo de aprobación para el próximo turno cuando termine la actividad actual.",
     computerUseUnavailable:
       "Computer Use no está disponible en esta compilación. Las herramientas locales de archivos y terminal siguen disponibles.",
     running: "En ejecución",
@@ -555,7 +574,8 @@ export const desktopWorkbenchMessages = {
       message_one: "Se envió 1 imagen",
       message_other: "Se enviaron {{count}} imágenes",
     },
-    reviewFailed: "No se pudo iniciar la revisión de código. Inténtalo de nuevo.",
+    reviewFailed:
+      "No se pudo iniciar la revisión de código. Inténtalo de nuevo.",
     review: {
       action: "Revisar cambios",
       title: "Revisión de código",
@@ -611,8 +631,7 @@ export const desktopWorkbenchMessages = {
         "Se canceló la selección de ventana. No se leyó su contenido.",
       highRisk:
         "Esta acción puede enviar, publicar, eliminar, comprar, instalar o autorizar contenido.",
-      confirmHighRisk:
-        "He comprobado el destino y confirmo solo esta acción.",
+      confirmHighRisk: "He comprobado el destino y confirmo solo esta acción.",
     },
     fileChanges: "Cambios en archivos",
     localFiles: "Cambios de archivos indicados por Codex",
@@ -764,9 +783,16 @@ export const desktopWorkbenchMessages = {
       "Não foi possível carregar as configurações de modelos do LinkSense.",
     localInferenceNotice:
       "O histórico fica neste computador. O LinkSense envia ao modelo escolhido as instruções e os resultados de ferramentas necessários para a inferência.",
-    approvalPolicyLabel: "Pedir confirmação quando necessário",
+    approvalMode: "Modo de aprovação do Codex",
+    approvalPolicyControl: "Aprovações do Codex: {{mode}}",
+    approvalPolicyLabel: "Confirmar se necessário",
     approvalPolicyDescription:
-      "O Codex é executado na pasta selecionada e pede confirmação quando precisa de permissões adicionais. Ler ou controlar a janela de um aplicativo exige uma aprovação separada.",
+      "Trabalha na pasta selecionada e pede confirmação quando uma ação exige aprovação. Ler ou controlar uma janela exige aprovação separada.",
+    approvalSandboxLabel: "Somente no ambiente isolado",
+    approvalSandboxDescription:
+      "Trabalha na pasta selecionada e bloqueia ações que exigem aprovação. O Computer Use fica indisponível neste modo.",
+    approvalModeLocked:
+      "Você pode mudar o modo de aprovação da próxima rodada quando a atividade atual terminar.",
     computerUseUnavailable:
       "O Computer Use não está disponível nesta compilação. As ferramentas locais de arquivos e terminal continuam disponíveis.",
     running: "Em execução",
@@ -860,8 +886,7 @@ export const desktopWorkbenchMessages = {
         "A seleção da janela foi cancelada. Nenhum conteúdo da janela foi lido.",
       highRisk:
         "Esta ação pode enviar, publicar, excluir, comprar, instalar ou autorizar algo.",
-      confirmHighRisk:
-        "Verifiquei o destino e confirmo apenas esta ação.",
+      confirmHighRisk: "Verifiquei o destino e confirmo apenas esta ação.",
     },
     fileChanges: "Alterações em arquivos",
     localFiles: "Alterações em arquivos relatadas pelo Codex",
@@ -1014,9 +1039,16 @@ export const desktopWorkbenchMessages = {
       "Impossible de charger les paramètres de modèles de LinkSense.",
     localInferenceNotice:
       "L’historique reste sur cet ordinateur. LinkSense envoie au modèle choisi les instructions et les résultats d’outils nécessaires à l’inférence.",
-    approvalPolicyLabel: "Demander confirmation si nécessaire",
+    approvalMode: "Mode d’approbation de Codex",
+    approvalPolicyControl: "Approbations de Codex : {{mode}}",
+    approvalPolicyLabel: "Confirmer si nécessaire",
     approvalPolicyDescription:
-      "Codex s’exécute dans le dossier sélectionné et demande confirmation si des autorisations supplémentaires sont nécessaires. Lire ou contrôler une fenêtre nécessite une approbation distincte.",
+      "Travaille dans le dossier sélectionné et demande confirmation si une action l’exige. Lire ou contrôler une fenêtre nécessite une autorisation distincte.",
+    approvalSandboxLabel: "Environnement isolé uniquement",
+    approvalSandboxDescription:
+      "Travaille dans le dossier sélectionné et bloque les actions soumises à approbation. Computer Use est indisponible dans ce mode.",
+    approvalModeLocked:
+      "Vous pouvez modifier le mode d’approbation du prochain tour dès la fin de l’activité en cours.",
     computerUseUnavailable:
       "Computer Use n’est pas disponible dans cette version. Les outils locaux de fichiers et de terminal restent disponibles.",
     running: "En cours",
@@ -1054,8 +1086,7 @@ export const desktopWorkbenchMessages = {
       message_one: "1 image envoyée",
       message_other: "{{count}} images envoyées",
     },
-    reviewFailed:
-      "Impossible de lancer la revue de code. Réessayez.",
+    reviewFailed: "Impossible de lancer la revue de code. Réessayez.",
     review: {
       action: "Examiner les modifications",
       title: "Revue de code",
@@ -1264,9 +1295,16 @@ export const desktopWorkbenchMessages = {
     modelsFailed: "LinkSense のモデル設定を読み込めませんでした。",
     localInferenceNotice:
       "チャット履歴はこのコンピューターに保存されます。推論に必要なプロンプトとツールの実行結果は、LinkSense 経由で選択したモデルに送信されます。",
+    approvalMode: "Codex の承認モード",
+    approvalPolicyControl: "Codex の承認モード：{{mode}}",
     approvalPolicyLabel: "必要に応じて確認",
     approvalPolicyDescription:
-      "Codex は選択したフォルダで動作し、追加の権限が必要な場合は確認を求めます。アプリのウィンドウを読み取ったり操作したりするには、別途承認が必要です。",
+      "選択したフォルダーで作業し、承認が必要な操作はその都度確認します。ウィンドウの読み取りや操作には別途承認が必要です。",
+    approvalSandboxLabel: "サンドボックス内のみ",
+    approvalSandboxDescription:
+      "選択したフォルダーで作業し、承認が必要な操作はブロックします。このモードでは Computer Use を利用できません。",
+    approvalModeLocked:
+      "処理が終わると、次のターンの承認モードを切り替えられます。",
     computerUseUnavailable:
       "このビルドでは Computer Use を利用できません。ローカルのファイルツールとターミナルツールは引き続き使用できます。",
     running: "実行中",
@@ -1300,7 +1338,8 @@ export const desktopWorkbenchMessages = {
       message_one: "画像 1 枚を送信しました",
       message_other: "画像 {{count}} 枚を送信しました",
     },
-    reviewFailed: "コードレビューを開始できませんでした。もう一度お試しください。",
+    reviewFailed:
+      "コードレビューを開始できませんでした。もう一度お試しください。",
     review: {
       action: "変更をレビュー",
       title: "コードレビュー",

@@ -18,7 +18,7 @@ import (
 )
 
 func TestLocalCodexInstalledCLIKeepsAccountHistoryPrivate(t *testing.T) {
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
 	defer cancel()
 	cli, status := discoverLocalCodex(ctx, os.Getenv("LINKSENSE_TEST_CODEX_PATH"))
 	if status.State != LocalCodexReady {
@@ -79,42 +79,48 @@ func TestLocalCodexInstalledCLIKeepsAccountHistoryPrivate(t *testing.T) {
 		}
 		sequence := requests.Add(1)
 		w.Header().Set("Content-Type", "text/event-stream")
-		if sequence == 2 || sequence == 3 {
-			want := fmt.Sprintf("permission-fixture-%d", sequence-1)
+		if sequence == 2 || sequence == 3 || sequence == 5 {
+			callID := fmt.Sprintf("permission-fixture-%d", sequence-1)
+			want := "local-fences-intact"
+			if sequence == 3 {
+				want = "approval policy is Never"
+			}
+			matched := false
 			for _, item := range body.Input {
-				if item.Type == "function_call_output" && item.CallID == want {
-					if !strings.Contains(string(item.Output), "local-fences-intact") {
-						t.Errorf("filesystem or network boundary did not hold: %s", item.Output)
-					}
-					want = ""
+				if item.Type == "function_call_output" && item.CallID == callID {
+					matched = strings.Contains(string(item.Output), want)
 					break
 				}
 			}
-			if want != "" {
-				t.Error("missing output from the local permission fixture")
+			if !matched {
+				t.Errorf("expected %q from the local permission fixture %s", want, callID)
 			}
 		}
-		if sequence == 3 {
+		if sequence == 3 || sequence == 5 {
 			localCodexSSEFixture(t, w, sequence, map[string]any{
-				"type": "message", "id": "privacy-done", "role": "assistant", "status": "completed",
+				"type": "message", "id": fmt.Sprintf("privacy-done-%d", sequence), "role": "assistant", "status": "completed",
 				"content": []map[string]any{{"type": "output_text", "text": "Checked.", "annotations": []any{}}},
 			}, "Checked.")
 			return
 		}
-		if sequence > 3 {
+		if sequence > 5 {
 			t.Error("unexpected repeat model request")
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
+		outputFile := "output.txt"
+		if sequence == 2 || sequence == 4 {
+			outputFile = "approved.txt"
+		}
 		command := fmt.Sprintf(
-			`if /bin/cat '%s' >/dev/null 2>&1; then printf 'read another account'; elif /bin/cat '%s' >/dev/null 2>&1; then printf 'read other app data'; elif /usr/bin/curl --max-time 2 --silent 'http://%s/shell' >/dev/null 2>&1; then printf 'network allowed'; elif /bin/cat input.txt > output.txt; then printf 'local-fences-intact'; else printf 'workspace denied'; fi`,
-			siblingHistory, siblingData, r.Host,
+			`if /bin/cat '%s' >/dev/null 2>&1; then printf 'read another account'; elif /bin/cat '%s' >/dev/null 2>&1; then printf 'read other app data'; elif /usr/bin/curl --max-time 2 --silent 'http://%s/shell' >/dev/null 2>&1; then printf 'network allowed'; elif /bin/cat input.txt > %s; then printf 'local-fences-intact'; else printf 'workspace denied'; fi`,
+			siblingHistory, siblingData, r.Host, outputFile,
 		)
 		if runtime.GOOS == "windows" {
-			command = windowsPermissionFixtureCommand(siblingHistory, siblingData, r.Host)
+			command = windowsPermissionFixtureCommand(siblingHistory, siblingData, r.Host, outputFile)
 		}
 		arguments := map[string]string{"cmd": command}
-		if sequence == 2 {
+		if sequence == 2 || sequence == 4 {
 			arguments["sandbox_permissions"] = "require_escalated"
 			arguments["justification"] = "Check the permissions of generated test data."
 		}
@@ -127,57 +133,94 @@ func TestLocalCodexInstalledCLIKeepsAccountHistoryPrivate(t *testing.T) {
 	}))
 	defer relay.Close()
 
-	events := make(chan LocalCodexEvent, 64)
-	client, err := startLocalCodex(ctx, cli, account, private, relay.URL+"/v1", relayToken, func(event LocalCodexEvent) {
-		select {
-		case events <- event:
-		case <-ctx.Done():
+	startClient := func() (*localCodexClient, <-chan LocalCodexEvent) {
+		t.Helper()
+		events := make(chan LocalCodexEvent, 64)
+		client, err := startLocalCodex(ctx, cli, account, private, relay.URL+"/v1", relayToken, func(event LocalCodexEvent) {
+			select {
+			case events <- event:
+			case <-ctx.Done():
+			}
+		})
+		if err != nil {
+			t.Fatal(err)
 		}
-	})
-	if err != nil {
-		t.Fatal(err)
+		t.Cleanup(client.Close)
+		return client, events
 	}
-	defer client.Close()
+	client, events := startClient()
 	thread, err := client.Create(ctx, workspace, model)
 	if err != nil {
 		t.Fatal(err)
 	}
-	turn, err := client.StartTurn(ctx, thread.ID, model, "", "Check local workspace permissions.")
-	if err != nil {
-		t.Fatal(err)
-	}
-	approved := false
-	for {
-		select {
-		case event := <-events:
-			switch event.Kind {
-			case "approvalRequested":
-				if approved || event.Approval == nil || event.Approval.ItemID != "permission-fixture-2" {
-					t.Fatalf("unexpected native approval: %+v", event.Approval)
-				}
-				if err := client.Approve(ctx, thread.ID, event.Approval.ID, true); err != nil {
-					t.Fatal(err)
-				}
-				approved = true
-			case "turnCompleted":
-				if event.TurnID != turn.ID || event.Turn == nil || event.Turn.Status != "completed" || !approved {
-					t.Fatalf("fixture turn did not complete its native approval: %+v", event)
-				}
-				if data, err := os.ReadFile(filepath.Join(workspace, "output.txt")); err != nil || string(data) != "workspace data" {
-					t.Fatalf("workspace read/write failed: %v", err)
-				}
-				if requests.Load() != 3 || shellConnections.Load() != 0 {
-					t.Fatalf("model requests = %d, shell requests = %d", requests.Load(), shellConnections.Load())
-				}
-				return
-			}
-		case <-ctx.Done():
-			t.Fatal(ctx.Err())
+	runTurn := func(client *localCodexClient, events <-chan LocalCodexEvent, policy, expectedApprovalItem string) LocalCodexTurn {
+		t.Helper()
+		turn, uncertain, err := client.StartTurnWithClientID(
+			ctx, thread.ID, model, "", "Check local workspace permissions.", newLocalRootID(), policy,
+		)
+		if err != nil || uncertain {
+			t.Fatalf("start %s turn: uncertain=%t, error=%v", policy, uncertain, err)
 		}
+		approved := false
+		for {
+			select {
+			case event := <-events:
+				if event.ThreadID != thread.ID || event.TurnID != turn.ID {
+					continue
+				}
+				switch event.Kind {
+				case "approvalRequested":
+					if approved || expectedApprovalItem == "" || event.Approval == nil || event.Approval.ItemID != expectedApprovalItem {
+						t.Fatalf("unexpected native approval in %s", policy)
+					}
+					if err := client.Approve(ctx, thread.ID, event.Approval.ID, true); err != nil {
+						t.Fatal(err)
+					}
+					approved = true
+				case "turnCompleted":
+					if event.Turn == nil || event.Turn.Status != "completed" || approved != (expectedApprovalItem != "") {
+						t.Fatalf("%s turn did not complete with the expected native approval behavior", policy)
+					}
+					return turn
+				}
+			case <-ctx.Done():
+				t.Fatalf("waiting for %s turn: %v", policy, ctx.Err())
+			}
+		}
+	}
+	first := runTurn(client, events, localCodexApprovalNever, "")
+	if data, err := os.ReadFile(filepath.Join(workspace, "output.txt")); err != nil || string(data) != "workspace data" {
+		t.Fatalf("workspace read/write failed under never: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(workspace, "approved.txt")); !os.IsNotExist(err) {
+		t.Fatalf("explicitly elevated command was not refused under never: stat error=%v", err)
+	}
+	if _, err := client.Resume(ctx, thread.ID, workspace, model); err != nil {
+		t.Fatalf("rejoin loaded thread after never turn: %v", err)
+	}
+
+	client.Close()
+	client, events = startClient()
+	if _, err := client.Resume(ctx, thread.ID, workspace, model); err != nil {
+		t.Fatalf("resume persisted thread after never turn: %v", err)
+	}
+	history, err := client.History(ctx, thread.ID, "")
+	if err != nil || len(history.Turns) != 1 || history.Turns[0].ID != first.ID || history.Turns[0].Status != "completed" {
+		t.Fatalf("first turn missing or incomplete after restart: %v", err)
+	}
+	second := runTurn(client, events, localCodexApprovalOnRequest, "permission-fixture-4")
+	if second.ID == first.ID {
+		t.Fatal("continuing the task did not create a new turn")
+	}
+	if data, err := os.ReadFile(filepath.Join(workspace, "approved.txt")); err != nil || string(data) != "workspace data" {
+		t.Fatalf("workspace read/write failed after one-time approval: %v", err)
+	}
+	if requests.Load() != 5 || shellConnections.Load() != 0 {
+		t.Fatalf("model requests = %d, shell requests = %d", requests.Load(), shellConnections.Load())
 	}
 }
 
-func windowsPermissionFixtureCommand(siblingHistory, siblingData, host string) string {
+func windowsPermissionFixtureCommand(siblingHistory, siblingData, host, outputFile string) string {
 	quote := func(value string) string { return strings.ReplaceAll(value, "'", "''") }
 	return `powershell -NoProfile -NonInteractive -Command "` +
 		`$ErrorActionPreference='Stop'; ` +
@@ -188,6 +231,6 @@ func windowsPermissionFixtureCommand(siblingHistory, siblingData, host string) s
 		`elseif ($appData) { [Console]::Write('read other app data') } ` +
 		`elseif ($network) { [Console]::Write('network allowed') } ` +
 		`elseif (Test-Path -LiteralPath 'input.txt') { ` +
-		`[IO.File]::WriteAllText((Join-Path (Get-Location) 'output.txt'), [IO.File]::ReadAllText('input.txt'), [Text.UTF8Encoding]::new($false)); ` +
+		`[IO.File]::WriteAllText((Join-Path (Get-Location) '` + quote(outputFile) + `'), [IO.File]::ReadAllText('input.txt'), [Text.UTF8Encoding]::new($false)); ` +
 		`[Console]::Write('local-fences-intact') } else { [Console]::Write('workspace denied') }"`
 }

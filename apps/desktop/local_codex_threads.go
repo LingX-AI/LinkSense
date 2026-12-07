@@ -496,6 +496,10 @@ func (c *localCodexClient) Resume(ctx context.Context, threadID, cwd, model stri
 	return c.openThread(ctx, "thread/resume", threadID, cwd, model)
 }
 
+func validLocalCodexApprovalPolicy(policy string) bool {
+	return policy == localCodexApprovalOnRequest || policy == localCodexApprovalNever
+}
+
 func (c *localCodexClient) openThread(ctx context.Context, method, id, cwd, model string) (LocalCodexThread, error) {
 	if !validLocalCodexPath(cwd) || !localCodexModelID.MatchString(model) {
 		return LocalCodexThread{}, errLocalCodexRequest
@@ -516,10 +520,13 @@ func (c *localCodexClient) openThread(ctx context.Context, method, id, cwd, mode
 	params := map[string]any{
 		"cwd": cwd, "model": model, "modelProvider": localCodexProviderID,
 		"permissions": localCodexPermissionID, "runtimeWorkspaceRoots": []string{cwd},
-		"approvalPolicy": "on-request", "approvalsReviewer": "user",
-		"config": map[string]any{"projects": projects},
+		"approvalsReviewer": "user",
+		"config":            map[string]any{"projects": projects},
 	}
-	if id != "" {
+	if id == "" {
+		params["approvalPolicy"] = localCodexApprovalOnRequest
+	} else {
+		// Preserve Codex's loaded or persisted policy until the next turn overrides it.
 		params["threadId"] = id
 		params["excludeTurns"] = true
 	}
@@ -541,7 +548,8 @@ func (c *localCodexClient) openThread(ctx context.Context, method, id, cwd, mode
 	if !ok || (id != "" && thread.ID != id) || !sameLocalCodexDirectory(cwd, thread.Cwd) ||
 		!sameLocalCodexDirectory(cwd, result.Cwd) || result.ActivePermissionProfile.ID != localCodexPermissionID ||
 		len(result.RuntimeWorkspaceRoots) != 1 || !sameLocalCodexDirectory(cwd, result.RuntimeWorkspaceRoots[0]) ||
-		result.ApprovalPolicy != "on-request" ||
+		!validLocalCodexApprovalPolicy(result.ApprovalPolicy) ||
+		(id == "" && result.ApprovalPolicy != localCodexApprovalOnRequest) ||
 		result.ApprovalsReviewer != "user" || result.Sandbox.Type != "workspaceWrite" ||
 		result.Sandbox.NetworkAccess || len(result.Sandbox.WritableRoots) > 0 {
 		return LocalCodexThread{}, errLocalCodexRequest
@@ -555,7 +563,7 @@ func (c *localCodexClient) StartTurn(ctx context.Context, threadID, model, effor
 		return LocalCodexTurn{}, errLocalCodexUnavailable
 	}
 	turn, uncertain, err := c.StartTurnWithClientID(
-		ctx, threadID, model, effort, prompt, clientUserMessageID,
+		ctx, threadID, model, effort, prompt, clientUserMessageID, localCodexApprovalOnRequest,
 	)
 	if uncertain {
 		return LocalCodexTurn{}, errLocalCodexTimeout
@@ -565,17 +573,18 @@ func (c *localCodexClient) StartTurn(ctx context.Context, threadID, model, effor
 
 func (c *localCodexClient) StartTurnWithClientID(
 	ctx context.Context,
-	threadID, model, effort, prompt, clientUserMessageID string,
+	threadID, model, effort, prompt, clientUserMessageID, approvalPolicy string,
 	imagePaths ...string,
 ) (LocalCodexTurn, bool, error) {
 	input, ok := localCodexTurnInput(prompt, imagePaths)
 	if !ok || !validUUID(threadID) || !localCodexModelID.MatchString(model) ||
-		(effort != "" && !localCodexEffortID.MatchString(effort)) || !validUUID(clientUserMessageID) {
+		(effort != "" && !localCodexEffortID.MatchString(effort)) || !validUUID(clientUserMessageID) ||
+		!validLocalCodexApprovalPolicy(approvalPolicy) {
 		return LocalCodexTurn{}, false, errLocalCodexRequest
 	}
 	params := map[string]any{
 		"threadId": threadID, "model": model, "clientUserMessageId": clientUserMessageID,
-		"input": input,
+		"input": input, "approvalPolicy": approvalPolicy,
 	}
 	if effort != "" {
 		params["effort"] = effort

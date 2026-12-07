@@ -30,6 +30,9 @@ const (
 	localCodexMaxFrame       = 32 << 20
 	localCodexMaxRequest     = 1 << 20
 	localCodexMaxInFlight    = 32
+
+	localCodexApprovalOnRequest = "on-request"
+	localCodexApprovalNever     = "never"
 )
 
 var (
@@ -412,7 +415,7 @@ func localCodexLaunchArgs(baseURL, searchPath, privateRoot string, readOnly bool
 		// Keep all LinkSense app data off limits even for approved commands.
 		`permissions.` + localCodexPermissionID + `.filesystem={":root"="deny",":minimal"="read",":workspace_roots"="write",` + strconv.Quote(privateRoot) + `="deny"}`,
 		`permissions.` + localCodexPermissionID + `.network.enabled=false`,
-		`approval_policy="on-request"`,
+		`approval_policy="` + localCodexApprovalOnRequest + `"`,
 		`approvals_reviewer="user"`,
 	} {
 		args = append(args, "-c", value)

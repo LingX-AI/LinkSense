@@ -660,7 +660,11 @@ func (d *Desktop) StartLocalCodexTask(
 	ctx context.Context,
 	workspaceID, model, effort, prompt, clientUserMessageID string,
 	imageIDs []string,
+	approvalPolicy string,
 ) (LocalCodexSubmission, error) {
+	if !validLocalCodexApprovalPolicy(approvalPolicy) {
+		return LocalCodexSubmission{}, errLocalCodexRequest
+	}
 	return withLocalCodexSubmission(d, ctx, func(ctx context.Context, run *desktopLocalCodexRun) (LocalCodexSubmission, error) {
 		end, err := d.beginLocalCodexSubmit(run)
 		if err != nil {
@@ -684,7 +688,7 @@ func (d *Desktop) StartLocalCodexTask(
 		}
 		d.performance.noteSubmitStarted(thread.ID, time.Now())
 		turn, uncertain, err := run.client.StartTurnWithClientID(
-			ctx, thread.ID, model, effort, prompt, clientUserMessageID, images...,
+			ctx, thread.ID, model, effort, prompt, clientUserMessageID, approvalPolicy, images...,
 		)
 		if err != nil {
 			d.performance.noteSubmitFailed(thread.ID)
@@ -706,7 +710,11 @@ func (d *Desktop) ContinueLocalCodexTask(
 	ctx context.Context,
 	threadID, model, effort, prompt, clientUserMessageID string,
 	imageIDs []string,
+	approvalPolicy string,
 ) (LocalCodexSubmission, error) {
+	if !validLocalCodexApprovalPolicy(approvalPolicy) {
+		return LocalCodexSubmission{}, errLocalCodexRequest
+	}
 	return withLocalCodexSubmission(d, ctx, func(ctx context.Context, run *desktopLocalCodexRun) (LocalCodexSubmission, error) {
 		end, err := d.beginLocalCodexSubmit(run)
 		if err != nil {
@@ -733,7 +741,7 @@ func (d *Desktop) ContinueLocalCodexTask(
 		}
 		d.performance.noteSubmitStarted(threadID, time.Now())
 		turn, uncertain, err := run.client.StartTurnWithClientID(
-			ctx, threadID, model, effort, prompt, clientUserMessageID, images...,
+			ctx, threadID, model, effort, prompt, clientUserMessageID, approvalPolicy, images...,
 		)
 		if err != nil {
 			d.performance.noteSubmitFailed(threadID)

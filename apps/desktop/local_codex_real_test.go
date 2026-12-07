@@ -433,7 +433,7 @@ func TestLocalCodexInstalledCLI(t *testing.T) {
 	}
 	const firstClientID = "60000000-0000-4000-8000-000000000037"
 	first, uncertain, err := client.StartTurnWithClientID(
-		ctx, thread.ID, model, "", "Create the fixture report.", firstClientID,
+		ctx, thread.ID, model, "", "Create the fixture report.", firstClientID, localCodexApprovalOnRequest,
 	)
 	if err != nil || uncertain {
 		t.Fatalf("start correlated turn: uncertain=%t, %v", uncertain, err)
