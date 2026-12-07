@@ -99,7 +99,7 @@
   "devDependencies": {
     "@axe-core/playwright": "4.12.1",
     "@eslint/js": "^10.0.1",
-    "@file-viewer/vite-plugin": "2.2.4",
+    "@file-viewer/vite-plugin": "3.3.7",
     "@playwright/test": "1.65.1",
     "@testing-library/jest-dom": "^6.9.1",
     "@testing-library/react": "^16.3.3",

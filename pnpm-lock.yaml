@@ -990,8 +990,8 @@ importers:
         specifier: ^10.0.1
         version: 10.0.1(eslint@10.16.0(jiti@2.7.0)(supports-color@8.1.1))
       '@file-viewer/vite-plugin':
-        specifier: 2.2.4
-        version: 2.2.4(vite@8.4.0(@types/node@24.19.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(tsx@4.23.15)(yaml@2.9.1))
+        specifier: 3.3.7
+        version: 3.3.7(vite@8.4.0(@types/node@24.19.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(tsx@4.23.15)(yaml@2.9.1))
       '@playwright/test':
         specifier: 1.65.1
         version: 1.65.1
@@ -3123,8 +3123,8 @@ packages:
   '@file-viewer/renderer-word@2.2.4':
     resolution: {integrity: sha512-P/ONqq1uQwkH/92Wn9vNLntI0uUy7q4pRPJedmXAS46v2zCiYm1OLtnZPg1bwYkDUUUTugWXYgnJusPT7nQdzQ==}
 
-  '@file-viewer/vite-plugin@2.2.4':
-    resolution: {integrity: sha512-FWg4Xnv5hqq4fyLPmRYi6AVyzMqyaZaSqGZbw6FTxIJPvQ6kBE8K7vvCGpWZO1e097H8N3vTC2Kn9wa4OcFXmQ==}
+  '@file-viewer/vite-plugin@3.3.7':
+    resolution: {integrity: sha512-gh7jZm34tJwOSdBEXLyhi264ALLz0i3dZmwJLmOg+YMdCs5IUI3j69qICfKeUbU5kwhWKBaJJ5vz/YulpqGMJg==}
     peerDependencies:
       vite: '>=5 <9'
 
@@ -15556,7 +15556,7 @@ snapshots:
       jszip: 3.10.2
       rtf.js: 3.0.9
 
-  '@file-viewer/vite-plugin@2.2.4(vite@8.4.0(@types/node@24.19.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(tsx@4.23.15)(yaml@2.9.1))':
+  '@file-viewer/vite-plugin@3.3.7(vite@8.4.0(@types/node@24.19.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(tsx@4.23.15)(yaml@2.9.1))':
     dependencies:
       vite: 8.4.0(@types/node@24.19.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(tsx@4.23.15)(yaml@2.9.1)
 
