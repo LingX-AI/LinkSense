@@ -597,7 +597,6 @@ export async function buildApi(
   await app.register(htmlPreviewRoutes, {
     prefix: "/api/v1/conversations",
     service: services.htmlPreviews,
-    conversations: services.conversations,
   });
   await app.register(htmlPreviewResourceRoutes, { prefix: "/html-preview", service: services.htmlPreviews });
   await app.register(webSiteRoutes, { prefix: "/api/v1/web-sites", service: services.webSites, publicBaseUrl: services.config.publicBaseUrl });

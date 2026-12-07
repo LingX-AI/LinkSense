@@ -5,23 +5,19 @@ import type { AuthenticatedRequest } from "../../plugins/authentication.js";
 import { ok } from "../../lib/http.js";
 import { errorDetails, normalizeError } from "../../lib/errors.js";
 import { resolveLocale } from "../../lib/locale.js";
-import { cloudExecutionTargetQuery } from "../conversations/cloud-execution-target.js";
-import type { ConversationService } from "../conversations/service.js";
 import { resourceContentType } from "../web-sites/resources.js";
 import type { HtmlPreviewService } from "./service.js";
 
-const htmlPreviewQuerySchema = z.object({ execution_target: cloudExecutionTargetQuery });
+const emptyQuerySchema = z.strictObject({});
 
 export const htmlPreviewRoutes: FastifyPluginAsync<{
   service: HtmlPreviewService;
-  conversations: Pick<ConversationService, "assertOwner">;
-}> = async (app, { service, conversations }) => {
+}> = async (app, { service }) => {
   app.post("/:id/files/:fileId/html-preview", { preHandler: app.authenticate }, async (request, reply) => {
     const user = (request as AuthenticatedRequest).authUser;
     const { id, fileId } = z.object({ id: z.uuid(), fileId: z.uuid() }).parse(request.params);
-    const { execution_target: executionTarget } = htmlPreviewQuerySchema.parse(request.query);
+    emptyQuerySchema.parse(request.query);
     const input = htmlPreviewOpenSchema.parse(request.body ?? {});
-    if (executionTarget) await conversations.assertOwner(user.id, id, executionTarget);
     const result = await service.open(user.id, id, fileId, input.session_id);
     return reply.header("cache-control", "private, no-store").send(ok(result, request.id));
   });

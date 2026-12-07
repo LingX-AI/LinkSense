@@ -72,7 +72,7 @@ try {
     },
   } satisfies ModelUsageCapture;
   const conversation = await db.conversation.create({
-    data: { ownerId: owner.id, title: "Existing browser intent", titleSource: "manual", archiveStatus: "active", executionTarget: "cloud", workspaceRelPath: "existing-browser-intent", runtimeGeneration: randomUUID() },
+    data: { ownerId: owner.id, title: "Existing browser intent", titleSource: "manual", archiveStatus: "active", workspaceRelPath: "existing-browser-intent", runtimeGeneration: randomUUID() },
   });
   const insertPriorWorkloads = async () => {
     for (const [workload, modelKind] of [

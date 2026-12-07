@@ -10,7 +10,6 @@ export async function readConversationEventHistory(
     afterSequence: bigint;
     limit: number;
     activeStartIntentStatuses: readonly string[];
-    executionTarget?: "cloud";
   },
 ): Promise<{ rows: ConversationEvent[]; confirmedSequence: bigint }> {
   // A single SELECT gives the branch, preparation intents, events and filtered
@@ -80,7 +79,6 @@ export async function readConversationEventHistory(
     ) AS event ON TRUE
     WHERE conversation.id = ${conversationId}::uuid
       AND conversation.owner_id = ${ownerId}::uuid
-      ${input.executionTarget ? Prisma.sql`AND conversation.execution_target = ${input.executionTarget}` : Prisma.empty}
     ORDER BY event.sequence_no ASC
   `);
   return {

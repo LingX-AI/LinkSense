@@ -21,7 +21,6 @@ import { AppError } from "../../lib/errors.js"
 import { ok } from "../../lib/http.js"
 import type { AuthenticatedRequest } from "../../plugins/authentication.js"
 import type { AppServices } from "../../services.js"
-import { cloudExecutionTargetQuery } from "../conversations/cloud-execution-target.js"
 import { createReplayPump } from "./replay-pump.js"
 import { projectRunnerEventBatch } from "./runner-batch.js"
 
@@ -238,7 +237,6 @@ export const sseRoutes: FastifyPluginAsync<{ services: AppServices }> = async (
       const query = z.strictObject({
         cursor: z.string().min(1).max(160).optional(),
         limit: z.coerce.number().int().min(1).max(500).default(200),
-        execution_target: cloudExecutionTargetQuery,
       }).parse(request.query)
       const afterSequence = parseSequence(id, query.cursor)
       if (query.cursor && afterSequence === null) {
@@ -252,7 +250,6 @@ export const sseRoutes: FastifyPluginAsync<{ services: AppServices }> = async (
       const page = await services.events.historyPage(user.id, id, {
         afterSequence: afterSequence ?? 0n,
         limit: query.limit,
-        ...(query.execution_target ? { executionTarget: query.execution_target } : {}),
       })
       return reply.send(ok({
         items: page.items,
@@ -270,14 +267,12 @@ export const sseRoutes: FastifyPluginAsync<{ services: AppServices }> = async (
       const lastEventId = request.headers["last-event-id"]
       const query = z.strictObject({
         last_event_id: z.string().max(160).optional(),
-        execution_target: cloudExecutionTargetQuery,
       }).parse(request.query)
       const after = parseSequence(
         id,
         typeof lastEventId === "string" ? lastEventId : query.last_event_id,
       ) ?? 0n
-      const executionTarget = query.execution_target
-      await services.events.assertOwner(user.id, id, executionTarget)
+      await services.events.assertOwner(user.id, id)
       const subscriber = services.redis.duplicate()
       await subscriber.connect()
 
@@ -294,7 +289,6 @@ export const sseRoutes: FastifyPluginAsync<{ services: AppServices }> = async (
           services.events.historyPage(user.id, id, {
             afterSequence,
             limit,
-            ...(executionTarget ? { executionTarget } : {}),
           }),
         writeEvent: (event) => writeEventWithBackpressure(response, event),
         isDestroyed: () => response.destroyed,

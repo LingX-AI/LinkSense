@@ -92,7 +92,7 @@ afterEach(async () => {
 });
 
 describe("ConversationService ownership and draft lifecycle", () => {
-  it("projects a pre-desktop cloud record without requiring new fields in its stored projection", async () => {
+  it("projects an ordinary persisted conversation without requiring removed desktop fields", async () => {
     const fixture = await conversationFixture();
     fixture.prisma.conversation.findMany.mockResolvedValue([conversationRow()]);
     const result = await fixture.service.list(OWNER_ID, { archived: false, limit: 30 });
@@ -220,38 +220,6 @@ describe("ConversationService ownership and draft lifecycle", () => {
     expect(fixture.prisma.conversationMessage.findMany).not.toHaveBeenCalled();
     expect(fixture.prisma.application.findFirst).not.toHaveBeenCalled();
     expect(fixture.prisma.$queryRaw).not.toHaveBeenCalled();
-  });
-
-  it("rejects legacy local and nonowned details before loading history in cloud-only mode", async () => {
-    const fixture = await conversationFixture();
-    fixture.prisma.conversation.findFirst.mockResolvedValue(null);
-    await expect(fixture.service.get(OWNER_ID, CONVERSATION_ID, { execution_target: "cloud" })).rejects.toMatchObject({
-      code: "CONVERSATION_NOT_FOUND",
-    });
-    await expect(fixture.service.get(APPLICATION_OWNER_ID, CONVERSATION_ID, { execution_target: "cloud" })).rejects.toMatchObject({
-      code: "CONVERSATION_NOT_FOUND",
-    });
-    expect(fixture.prisma.conversation.findFirst).toHaveBeenNthCalledWith(1, {
-      where: { id: CONVERSATION_ID, ownerId: OWNER_ID, executionTarget: "cloud" },
-    });
-    expect(fixture.prisma.conversation.findFirst).toHaveBeenNthCalledWith(2, {
-      where: { id: CONVERSATION_ID, ownerId: APPLICATION_OWNER_ID, executionTarget: "cloud" },
-    });
-    expect(fixture.prisma.conversationTurn.findMany).not.toHaveBeenCalled();
-    expect(fixture.prisma.conversationMessage.findMany).not.toHaveBeenCalled();
-    expect(fixture.prisma.conversationFile.findMany).not.toHaveBeenCalled();
-    expect(fixture.prisma.conversationEvent.findMany).not.toHaveBeenCalled();
-  });
-
-  it("reads an owned cloud detail and keeps legacy reads available without the optional filter", async () => {
-    const fixture = await conversationFixture();
-    fixture.prisma.conversation.findFirst
-      .mockResolvedValueOnce(conversationRow({ executionTarget: "cloud" }))
-      .mockResolvedValueOnce(conversationRow({ executionTarget: "local" }));
-    await expect(fixture.service.get(OWNER_ID, CONVERSATION_ID, { execution_target: "cloud" }))
-      .resolves.toMatchObject({ conversation: { id: CONVERSATION_ID, execution_target: "cloud" } });
-    await expect(fixture.service.get(OWNER_ID, CONVERSATION_ID, {}))
-      .resolves.toMatchObject({ conversation: { id: CONVERSATION_ID, execution_target: "local" } });
   });
 
   it("checks ownership before reading referenced sources", async () => {
@@ -3011,21 +2979,20 @@ describe("ConversationService ownership and draft lifecycle", () => {
     });
   });
 
-  it("gives pagination and the archived count the same owner and cloud-only scope", async () => {
+  it("gives pagination and the archived count the same ordinary owner scope", async () => {
     const fixture = await conversationFixture();
     fixture.prisma.conversation.findMany.mockResolvedValueOnce([
-      conversationRow({ executionTarget: "cloud", archiveStatus: "archived" }),
+      conversationRow({ archiveStatus: "archived" }),
     ]);
     fixture.prisma.conversation.count.mockResolvedValueOnce(2);
 
     const result = await fixture.service.list(OWNER_ID, {
       archived: true,
-      executionTarget: "cloud",
       cursor: `${NOW.toISOString()}|${SECOND_CONVERSATION_ID}`,
       limit: 1,
     });
 
-    const scope = { ownerId: OWNER_ID, archiveStatus: "archived", AND: { sideChatParentId: null }, executionTarget: "cloud" };
+    const scope = { ownerId: OWNER_ID, archiveStatus: "archived", AND: { sideChatParentId: null } };
     expect(fixture.prisma.conversation.findMany).toHaveBeenCalledExactlyOnceWith({
       where: {
         ...scope,
@@ -3063,18 +3030,18 @@ describe("ConversationService ownership and draft lifecycle", () => {
     expect(query.values).toContain(projectId);
   });
 
-  it("includes cloud-only scope with owner and cursor in the SQL before the search limit", async () => {
+  it("keeps the ordinary owner and cursor scope in search pagination", async () => {
     const fixture = await conversationFixture();
     await fixture.service.list(OWNER_ID, {
       search: "fixture",
-      executionTarget: "cloud",
       cursor: `${NOW.toISOString()}|${SECOND_CONVERSATION_ID}`,
       limit: 1,
     });
     expect(fixture.prisma.$queryRaw).toHaveBeenCalledOnce();
     const [[query]] = fixture.prisma.$queryRaw.mock.calls as unknown as [[Prisma.Sql]];
-    expect(query.text).toMatch(/WHERE c\.owner_id = CAST\(\$1 AS uuid\)[\s\S]+AND c\.execution_target = \$\d+[\s\S]+AND \(\s*c\.updated_at < \$\d+[\s\S]+ORDER BY[\s\S]+LIMIT/);
-    expect(query.values).toEqual(expect.arrayContaining([OWNER_ID, "active", "cloud", SECOND_CONVERSATION_ID, 2]));
+    expect(query.text).toMatch(/WHERE c\.owner_id = CAST\(\$1 AS uuid\)[\s\S]+AND \(\s*c\.updated_at < \$\d+[\s\S]+ORDER BY[\s\S]+LIMIT/);
+    expect(query.text).not.toContain("execution_target");
+    expect(query.values).toEqual(expect.arrayContaining([OWNER_ID, "active", SECOND_CONVERSATION_ID, 2]));
   });
 
   it("does not mark a completed active branch as running because of an older branch", async () => {
@@ -12823,9 +12790,9 @@ describe("ConversationService pending and turn materialization", () => {;;;
 
 describe("conversation side chats", () => {;;
 
-  it("creates a cloud side chat through the existing runner when desktop local execution is disabled", async () => {
+  it("creates an ordinary side chat through the existing runner", async () => {
     const fixture = await conversationFixture();
-    const parent = conversationRow({ codexThreadId: "cloud-parent-thread", executionTarget: "cloud", desktopDeviceId: null });
+    const parent = conversationRow({ codexThreadId: "parent-thread" });
     fixture.prisma.conversation.findFirst.mockImplementation(async input => input?.where?.sideChatParentId ? null : parent);
     fixture.prisma.conversationTurn.findMany.mockResolvedValue([{ id: TURN_ID }]);
     fixture.prisma.conversationMessage.findFirst.mockResolvedValue({ sequenceNo: 3 });
@@ -12840,16 +12807,15 @@ describe("conversation side chats", () => {;;
     expect(fixture.runner.prepareRuntime).toHaveBeenCalledOnce();
   });
 
-  it("reuses an existing local side chat selection without writing when desktop local execution is disabled", async () => {
+  it("reuses an existing side chat selection without writing", async () => {
     const fixture = await conversationFixture();
-    const deviceId = "10000000-0000-4000-8000-000000000009";
     const selection = { source_message_id: MESSAGE_ID, selection_text: "quote", include_recent_messages: false };
     const parent = conversationRow({
-      codexThreadId: "local-parent-thread", executionTarget: "local", desktopDeviceId: deviceId,
+      codexThreadId: "parent-thread",
       workspaceRelPath: serviceWorkspaceRelativePath(OWNER_ID, CONVERSATION_ID),
     });
     const child = conversationRow({
-      id: SECOND_CONVERSATION_ID, sideChatParentId: CONVERSATION_ID, executionTarget: "local", desktopDeviceId: deviceId,
+      id: SECOND_CONVERSATION_ID, sideChatParentId: CONVERSATION_ID,
       sideChatReferenceJson: { ...selection, id: PLAN_MESSAGE_ID, source_conversation_id: CONVERSATION_ID, source_title: "Parent task", recent_messages: [] },
     });
     fixture.prisma.conversation.findFirst.mockImplementation(async input => input?.where?.sideChatParentId ? child : parent);
@@ -12867,16 +12833,15 @@ describe("conversation side chats", () => {;;
     expect(fixture.runner.prepareRuntime).not.toHaveBeenCalled();
   });
 
-  it("updates only an existing local side chat reference when desktop local execution is disabled", async () => {
+  it("updates only an existing side chat reference", async () => {
     const fixture = await conversationFixture();
-    const deviceId = "10000000-0000-4000-8000-000000000009";
     const selection = { source_message_id: MESSAGE_ID, selection_text: "changed quote", include_recent_messages: false };
     const parent = conversationRow({
-      codexThreadId: "local-parent-thread", executionTarget: "local", desktopDeviceId: deviceId,
+      codexThreadId: "parent-thread",
       workspaceRelPath: serviceWorkspaceRelativePath(OWNER_ID, CONVERSATION_ID),
     });
     const child = conversationRow({
-      id: SECOND_CONVERSATION_ID, sideChatParentId: CONVERSATION_ID, executionTarget: "local", desktopDeviceId: deviceId,
+      id: SECOND_CONVERSATION_ID, sideChatParentId: CONVERSATION_ID,
       sideChatReferenceJson: { source_message_id: MESSAGE_ID, selection_text: "old quote", include_recent_messages: false,
         id: PLAN_MESSAGE_ID, source_conversation_id: CONVERSATION_ID, source_title: "Parent task", recent_messages: [] },
     });

@@ -2133,7 +2133,6 @@ export class ConversationService {
       search?: string;
       archived?: boolean;
       projectId?: string;
-      executionTarget?: "cloud";
       sort?: "updated_desc" | "updated_asc";
       cursor?: string;
       limit: number;
@@ -2149,7 +2148,6 @@ export class ConversationService {
       archiveStatus,
       AND: visible,
       ...(input.projectId ? { projectId: input.projectId } : {}),
-      ...(input.executionTarget ? { executionTarget: input.executionTarget } : {}),
     };
     const [rows, totalCount] = await Promise.all([
       input.search
@@ -2157,7 +2155,6 @@ export class ConversationService {
             search: input.search,
             archiveStatus,
             ...(input.projectId ? { projectId: input.projectId } : {}),
-            ...(input.executionTarget ? { executionTarget: input.executionTarget } : {}),
             sort: input.sort ?? "updated_desc",
             cursor,
             limit: input.limit + 1,
@@ -2390,7 +2387,6 @@ export class ConversationService {
       search: string;
       archiveStatus: string;
       projectId?: string;
-      executionTarget?: "cloud";
       sort: "updated_desc" | "updated_asc";
       cursor: ConversationCursor | null;
       limit: number;
@@ -2410,9 +2406,6 @@ export class ConversationService {
     const projectFilter = input.projectId
       ? Prisma.sql`AND c.project_id = CAST(${input.projectId} AS uuid)`
       : Prisma.empty;
-    const executionTargetFilter = input.executionTarget
-      ? Prisma.sql`AND c.execution_target = ${input.executionTarget}`
-      : Prisma.empty;
     const orderBy =
       input.sort === "updated_asc"
         ? Prisma.sql`ORDER BY c.updated_at ASC, c.id ASC`
@@ -2426,7 +2419,6 @@ export class ConversationService {
         AND c.side_chat_parent_id IS NULL
         AND c.archive_status = ${input.archiveStatus}
         AND NOT EXISTS (SELECT 1 FROM applications a WHERE a.id = c.application_id AND a.owner_id = c.owner_id AND a.development_only = true)
-        ${executionTargetFilter}
         ${projectFilter}
         ${cursorFilter}
         AND (
@@ -2616,9 +2608,9 @@ export class ConversationService {
   async get(
     ownerId: string,
     conversationId: string,
-    historyQuery?: ConversationHistoryQuery & { execution_target?: "cloud" | undefined },
+    historyQuery?: ConversationHistoryQuery,
   ) {
-    const conversation = await this.assertOwner(ownerId, conversationId, historyQuery?.execution_target);
+    const conversation = await this.assertOwner(ownerId, conversationId);
     const turns = conversation.codexThreadId
       ? await this.prisma.conversationTurn.findMany({
           where: {
@@ -6800,9 +6792,9 @@ export class ConversationService {
     return agentKeys;
   }
 
-  async assertOwner(ownerId: string, conversationId: string, executionTarget?: "cloud") {
+  async assertOwner(ownerId: string, conversationId: string) {
     const conversation = await this.prisma.conversation.findFirst({
-      where: { id: conversationId, ownerId, ...(executionTarget ? { executionTarget } : {}) },
+      where: { id: conversationId, ownerId },
     });
     if (!conversation) throw new AppError("CONVERSATION_NOT_FOUND");
     return conversation;

@@ -16,7 +16,6 @@ import { AppError } from "../../lib/errors.js";
 import { ok } from "../../lib/http.js";
 import type { AuthenticatedRequest } from "../../plugins/authentication.js";
 import type { AppServices } from "../../services.js";
-import { cloudExecutionTargetQuery } from "../conversations/cloud-execution-target.js";
 import {
   parseArtifactPreviewMediaRange,
   parseTaskArtifactCursor,
@@ -27,7 +26,7 @@ const fileParams = z.strictObject({
   id: z.string().uuid(),
   fileId: z.string().uuid(),
 });
-const artifactReadQuerySchema = z.object({ execution_target: cloudExecutionTargetQuery });
+const emptyQuerySchema = z.strictObject({});
 export const fileRoutes: FastifyPluginAsync<{ services: AppServices }> = async (
   app,
   { services },
@@ -237,12 +236,11 @@ export const fileRoutes: FastifyPluginAsync<{ services: AppServices }> = async (
     async (request, reply) => {
       const user = (request as AuthenticatedRequest).authUser;
       const { id, fileId } = fileParams.parse(request.params);
-      const { execution_target: executionTarget } = artifactReadQuerySchema.parse(request.query);
+      emptyQuerySchema.parse(request.query);
       const result = await services.files.createArtifactPreviewLink(
         user.id,
         id,
         fileId,
-        executionTarget,
       );
       return reply.send(ok(result, request.id));
     },
@@ -273,12 +271,11 @@ export const fileRoutes: FastifyPluginAsync<{ services: AppServices }> = async (
     async (request, reply) => {
       const user = (request as AuthenticatedRequest).authUser;
       const { id, fileId } = fileParams.parse(request.params);
-      const { execution_target: executionTarget } = artifactReadQuerySchema.parse(request.query);
+      emptyQuerySchema.parse(request.query);
       const previewDocument = await services.files.readArtifactPreviewDocument(
         user.id,
         id,
         fileId,
-        executionTarget,
       );
       reply.raw.once("close", () => previewDocument.data.destroy());
       return reply
@@ -356,13 +353,12 @@ export const fileRoutes: FastifyPluginAsync<{ services: AppServices }> = async (
     async (request, reply) => {
       const user = (request as AuthenticatedRequest).authUser;
       const { id, fileId } = fileParams.parse(request.params);
-      const { execution_target: executionTarget } = artifactReadQuerySchema.parse(request.query);
+      emptyQuerySchema.parse(request.query);
       const result = await services.files.createDownloadLink(
         user.id,
         id,
         fileId,
         auditContext(request),
-        executionTarget,
       );
       return reply.send(ok(result, request.id));
     },
@@ -374,13 +370,12 @@ export const fileRoutes: FastifyPluginAsync<{ services: AppServices }> = async (
     async (request, reply) => {
       const user = (request as AuthenticatedRequest).authUser;
       const { id, fileId } = fileParams.parse(request.params);
-      const { execution_target: executionTarget } = artifactReadQuerySchema.parse(request.query);
+      emptyQuerySchema.parse(request.query);
       const artifact = await services.files.readArtifactDownload(
         user.id,
         id,
         fileId,
         auditContext(request),
-        executionTarget,
       );
       reply.raw.once("close", () => artifact.data.destroy());
       return reply

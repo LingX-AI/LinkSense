@@ -157,35 +157,32 @@ describe("conversation list route", () => {
     expect(response.json()).not.toHaveProperty("data.messages");
   });
 
-  it("passes the cloud-only filter to the authenticated list and history reads", async () => {
+  it("keeps ordinary authenticated list and history reads valid", async () => {
     const { app, list, get } = await conversationRouteFixture();
     const page = await app.inject({
-      method: "GET", url: "/conversations?execution_target=cloud&archived=true&search=meeting&limit=1",
+      method: "GET", url: "/conversations?archived=true&search=meeting&limit=1",
     });
     expect(page.statusCode).toBe(200);
     expect(list).toHaveBeenCalledExactlyOnceWith(OWNER_ID, {
-      executionTarget: "cloud", archived: true, search: "meeting", limit: 1,
+      archived: true, search: "meeting", limit: 1,
     });
     const detail = await app.inject({
-      method: "GET", url: `/conversations/${CONVERSATION_ID}?execution_target=cloud&around_turn=26`,
+      method: "GET", url: `/conversations/${CONVERSATION_ID}?around_turn=26`,
     });
     expect(detail.statusCode).toBe(200);
-    expect(get).toHaveBeenCalledExactlyOnceWith(OWNER_ID, CONVERSATION_ID, { execution_target: "cloud", around_turn: 26 });
+    expect(get).toHaveBeenCalledExactlyOnceWith(OWNER_ID, CONVERSATION_ID, { around_turn: 26 });
   });
 
-  it("rejects invalid execution targets and denies unauthenticated cloud-only reads", async () => {
+  it("rejects the removed execution target query before reading conversations", async () => {
     const authenticated = await conversationRouteFixture();
-    const unauthenticated = await conversationRouteFixture(null, false, { authenticated: false });
     for (const path of ["/conversations", `/conversations/${CONVERSATION_ID}`]) {
-      const invalid = await authenticated.app.inject({ method: "GET", url: `${path}?execution_target=local` });
-      expect(invalid.statusCode).toBe(400);
-      const denied = await unauthenticated.app.inject({ method: "GET", url: `${path}?execution_target=cloud` });
-      expect(denied.statusCode).toBe(401);
+      expect((await authenticated.app.inject({
+        method: "GET",
+        url: `${path}?execution_target=cloud`,
+      })).statusCode).toBe(400);
     }
-    for (const { list, get } of [authenticated, unauthenticated]) {
-      expect(list).not.toHaveBeenCalled();
-      expect(get).not.toHaveBeenCalled();
-    }
+    expect(authenticated.list).not.toHaveBeenCalled();
+    expect(authenticated.get).not.toHaveBeenCalled();
   });
 
   it.each([

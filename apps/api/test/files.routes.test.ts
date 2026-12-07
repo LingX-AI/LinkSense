@@ -180,13 +180,13 @@ async function fileRouteApp(
   return app;
 }
 
-describe("desktop cloud artifact reads", () => {
+describe("ordinary artifact reads", () => {
   it.each([
     ["GET", "content", "readArtifactPreviewDocument"],
     ["POST", "preview", "createArtifactPreviewLink"],
     ["GET", "download", "readArtifactDownload"],
     ["POST", "download", "createDownloadLink"],
-  ] as const)("validates and forwards the optional cloud scope for %s %s", async (method, route, handler) => {
+  ] as const)("keeps authenticated %s %s requests valid without an execution scope", async (method, route, handler) => {
     const read = vi.fn(async () => ({
       data: Readable.from([PNG]), filename: "artifact.png", mimeType: "image/png", sizeBytes: PNG.length,
       url: "https://objects.example.test/artifact", expires_at: "2026-12-01T00:00:00.000Z",
@@ -194,17 +194,17 @@ describe("desktop cloud artifact reads", () => {
     const app = await fileRouteApp({ [handler]: read });
     const unauthenticated = await fileRouteApp({ [handler]: read }, false);
     const url = `/conversations/${CONVERSATION_ID}/files/${FILE_ID}/${route}`;
-    const scopedUrl = `${url}?execution_target=cloud`;
 
-    expect((await unauthenticated.inject({ method, url: scopedUrl })).statusCode).toBe(401);
-    for (const value of ["local", "", "cloud&execution_target=cloud"]) {
-      expect((await app.inject({ method, url: `${url}?execution_target=${value}` })).statusCode).toBe(400);
-    }
+    expect((await unauthenticated.inject({ method, url })).statusCode).toBe(401);
+    expect((await app.inject({
+      method,
+      url: `${url}?execution_target=cloud`,
+    })).statusCode).toBe(400);
     expect(read).not.toHaveBeenCalled();
 
-    expect((await app.inject({ method, url: scopedUrl })).statusCode).toBe(200);
-    const scopeArgs = route === "download" ? [expect.any(Object), "cloud"] : ["cloud"];
-    expect(read).toHaveBeenCalledWith(OWNER_ID, CONVERSATION_ID, FILE_ID, ...scopeArgs);
+    expect((await app.inject({ method, url })).statusCode).toBe(200);
+    const args = route === "download" ? [expect.any(Object)] : [];
+    expect(read).toHaveBeenCalledWith(OWNER_ID, CONVERSATION_ID, FILE_ID, ...args);
   });
 });
 
@@ -477,7 +477,6 @@ describe("artifact preview document content route", () => {
       OWNER_ID,
       CONVERSATION_ID,
       FILE_ID,
-      undefined,
     );
   });
 
@@ -551,7 +550,6 @@ describe("artifact preview document content route", () => {
         OWNER_ID,
         CONVERSATION_ID,
         FILE_ID,
-        undefined,
       );
     },
   );
@@ -613,7 +611,6 @@ describe("artifact download content route", () => {
         CONVERSATION_ID,
         FILE_ID,
         expect.objectContaining({ userAgent: "LinkSense Test" }),
-        undefined,
       );
     },
   );
@@ -810,7 +807,6 @@ describe("artifact image preview route", () => {
       OWNER_ID,
       CONVERSATION_ID,
       FILE_ID,
-      undefined,
     );
   });
 
