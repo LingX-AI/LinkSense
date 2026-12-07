@@ -328,6 +328,12 @@ host_text() {
     stage_hint_upgrade:pt-BR) host_message='A etapa %s falhou. Execute linksense diagnose primeiro; o backup e o estado upgrade.pending são preservados, depois execute linksense upgrade novamente para retomar.' ;;
     stage_hint_upgrade:fr-FR) host_message='L’étape %s a échoué. Exécutez d’abord linksense diagnose ; la sauvegarde et l’état upgrade.pending sont conservés, puis relancez linksense upgrade pour reprendre.' ;;
     stage_hint_upgrade:ja-JP) host_message='ステージ %s で失敗しました。まず linksense diagnose を実行してください。バックアップと upgrade.pending の状態は保持されるため、linksense upgrade を再実行して続行できます。' ;;
+    stage_hint_convert:zh-CN) host_message='阶段 %s 失败。先运行 linksense diagnose；迁移开始前的失败已回滚到原版型，迁移开始后会保留备份和待完成状态。修复后重新运行同一个 linksense convert 命令。' ;;
+    stage_hint_convert:en-US) host_message='Stage %s failed. Run linksense diagnose first; failures before the migration rolled back to the previous edition, and later failures preserve the backup and pending state. Then rerun the same linksense convert command.' ;;
+    stage_hint_convert:es-ES) host_message='La etapa %s falló. Ejecute linksense diagnose primero; los fallos antes de la migración revirtieron a la edición anterior y los posteriores conservan la copia de seguridad y el estado pendiente. Después vuelva a ejecutar el mismo comando linksense convert.' ;;
+    stage_hint_convert:pt-BR) host_message='A etapa %s falhou. Execute linksense diagnose primeiro; falhas antes da migração reverteram para a edição anterior e as posteriores preservam o backup e o estado pendente. Depois execute novamente o mesmo comando linksense convert.' ;;
+    stage_hint_convert:fr-FR) host_message='L’étape %s a échoué. Exécutez d’abord linksense diagnose ; les échecs avant la migration sont revenus à l’édition précédente, et les suivants conservent la sauvegarde et l’état en attente. Relancez ensuite la même commande linksense convert.' ;;
+    stage_hint_convert:ja-JP) host_message='ステージ %s で失敗しました。まず linksense diagnose を実行してください。移行前の失敗は元の版にロールバック済みで、移行後の失敗はバックアップと未完了状態を保持します。その後、同じ linksense convert コマンドを再実行してください。' ;;
     *) host_message='%s' ;;
   esac
   printf "$host_message\n" "$@"

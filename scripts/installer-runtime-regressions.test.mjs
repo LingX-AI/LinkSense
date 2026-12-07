@@ -115,6 +115,7 @@ test("a failed run prints the next step for its action", () => {
     ["install", "stage_hint_install"],
     ["repair", "stage_hint_repair"],
     ["upgrade", "stage_hint_upgrade"],
+    ["convert", "stage_hint_convert"],
   ]) {
     const result = spawnSync("sh", ["-c", `
 set -u

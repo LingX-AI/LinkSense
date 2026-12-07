@@ -270,6 +270,7 @@ on_exit() {
     case "${ACTION:-install}" in
       repair) host_text stage_hint_repair "$LAST_STAGE" >&2 ;;
       upgrade) host_text stage_hint_upgrade "$LAST_STAGE" >&2 ;;
+      convert) host_text stage_hint_convert "$LAST_STAGE" >&2 ;;
       *) host_text stage_hint_install "$LAST_STAGE" >&2 ;;
     esac
     if [ -n "$INSTALL_STARTED_EPOCH" ]; then
