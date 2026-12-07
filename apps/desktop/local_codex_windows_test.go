@@ -7,7 +7,60 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"golang.org/x/sys/windows"
 )
+
+func TestWindowsLocalCodexTrustDistinguishesRootCreationFromModification(t *testing.T) {
+	for _, test := range []struct {
+		name       string
+		sddl       string
+		volumeRoot bool
+		reject     bool
+	}{
+		{
+			name:       "default Windows system drive",
+			sddl:       "D:(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)(A;OICI;FRFX;;;BU)(A;OICIIO;0x1301bf;;;AU)(A;;0x4;;;AU)",
+			volumeRoot: true,
+		},
+		{
+			name: "inherit-only permissions on a protected directory",
+			sddl: "D:P(A;;FA;;;SY)(A;OICIIO;FA;;;AU)",
+		},
+		{
+			name:   "effective inherited permission on a descendant",
+			sddl:   "D:(A;ID;FA;;;AU)",
+			reject: true,
+		},
+		{
+			name:   "append bytes to an executable",
+			sddl:   "D:(A;;0x4;;;AU)",
+			reject: true,
+		},
+		{
+			name:       "delete existing children at the volume root",
+			sddl:       "D:(A;;0x44;;;AU)",
+			volumeRoot: true,
+			reject:     true,
+		},
+		{
+			name:       "change permissions at the volume root",
+			sddl:       "D:(A;;WD;;;AU)",
+			volumeRoot: true,
+			reject:     true,
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			descriptor, err := windows.SecurityDescriptorFromString(test.sddl)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := localCodexWindowsDescriptorBroadlyWritable(descriptor, test.volumeRoot); got != test.reject {
+				t.Fatalf("ACL reports a broadly writable path = %t, want %t", got, test.reject)
+			}
+		})
+	}
+}
 
 func TestWindowsLocalCodexResolvesStandaloneAndNpmShim(t *testing.T) {
 	root := t.TempDir()
