@@ -888,6 +888,36 @@ describe("macOS desktop workbench", () => {
     expect(composer).toHaveValue("Continue after review failure")
   })
 
+  it("allows native review from Git dirty state before a fileChange item exists", async () => {
+    const dirtyThread = { ...localThread, gitRepository: true, gitDirty: true }
+    native.recheck.mockResolvedValue(ready)
+    native.status.mockResolvedValue(ready)
+    native.threads.mockResolvedValue({ threads: [dirtyThread] })
+    native.thread.mockResolvedValue(dirtyThread)
+    native.history.mockResolvedValue({ turns: [] })
+    native.approvals.mockResolvedValue([])
+    native.review.mockResolvedValue({
+      id: "review-turn",
+      status: "inProgress",
+      items: [],
+    })
+    renderApp(`${desktopLocalPath}/${localId}`)
+
+    await userEvent.click(
+      await screen.findByRole("button", {
+        name: i18n.t("conversation.taskOverview.changes"),
+      })
+    )
+    const review = screen.getByRole("button", {
+      name: title("review.action"),
+    })
+    await userEvent.click(review)
+    expect(native.review).toHaveBeenCalledExactlyOnceWith(
+      localId,
+      "fixture-model"
+    )
+  })
+
   it("keeps live output visible after a late history error and leaves Retry accessible", async () => {
     const pending = deferred()
     native.recheck.mockResolvedValue(ready)

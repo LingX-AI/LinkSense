@@ -157,6 +157,7 @@ export const LocalTaskFileList = memo(function LocalTaskFileList({
   onReveal: (path: string) => void
 }) {
   const { t } = useTranslation()
+  if (paths.length === 0) return null
   return (
     <ul className="divide-y divide-divider rounded-xl border border-divider bg-card px-3">
       {paths.map((path) => {

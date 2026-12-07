@@ -489,10 +489,12 @@ export function LocalTask({
     (threadId ? thread.isSuccess && history.isSuccess : workspace)
   )
   const canSubmit = activeTurn ? canSteer : canStartTurn
+  const hasReviewableChanges =
+    changedFiles.length > 0 || thread.data?.gitDirty === true
   const canReview = Boolean(
     threadId &&
     thread.data &&
-    changedFiles.length > 0 &&
+    hasReviewableChanges &&
     modelId &&
     !readOnly &&
     !activeTurn &&
@@ -995,7 +997,7 @@ export function LocalTask({
                   )}
                 </div>
               </div>
-              {thread.data && changedFiles.length > 0 && (
+              {thread.data && hasReviewableChanges && (
                 <Button
                   ref={overviewToggle}
                   type="button"
@@ -1090,24 +1092,22 @@ export function LocalTask({
                     login={login}
                   />
                 )}
-                {!taskOverviewWide &&
-                  thread.data &&
-                  changedFiles.length > 0 && (
-                    <LocalTaskFiles
-                      thread={thread.data}
-                      paths={changedFiles}
-                      changes={completedChanges}
-                      truncated={changesTruncated}
-                      diff={latestTurnDiff?.diff}
-                      diffTruncated={latestTurnDiff?.truncated}
-                      headingRef={fileHeading}
-                      reviewDisabled={!canReview}
-                      reviewPending={reviewPending}
-                      onReview={reviewChanges}
-                      onPreview={openArtifact}
-                      onReveal={(path) => void revealArtifact(path)}
-                    />
-                  )}
+                {!taskOverviewWide && thread.data && hasReviewableChanges && (
+                  <LocalTaskFiles
+                    thread={thread.data}
+                    paths={changedFiles}
+                    changes={completedChanges}
+                    truncated={changesTruncated}
+                    diff={latestTurnDiff?.diff}
+                    diffTruncated={latestTurnDiff?.truncated}
+                    headingRef={fileHeading}
+                    reviewDisabled={!canReview}
+                    reviewPending={reviewPending}
+                    onReview={reviewChanges}
+                    onPreview={openArtifact}
+                    onReveal={(path) => void revealArtifact(path)}
+                  />
+                )}
               </div>
             </div>
             {showScrollToBottom && (
@@ -1651,7 +1651,7 @@ export function LocalTask({
       {taskOverviewWide &&
         overviewOpen &&
         thread.data &&
-        changedFiles.length > 0 && (
+        hasReviewableChanges && (
           <aside
             id="desktop-local-task-overview"
             data-slot="desktop-local-task-overview"
