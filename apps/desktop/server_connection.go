@@ -91,7 +91,7 @@ func (d *Desktop) openServerConnectionWindow(dataRoot, initialOrigin, initialErr
 }
 
 func (flow *serverConnectionFlow) view(c *ui.Context) {
-	tx := locales.In(mygo.App.Locale())
+	tx := locales.In(desktopCurrentLocale())
 	theme := c.Theme()
 	ui.Column(c).Fill().Padding(28).Gap(16).Children(func() {
 		if flow.profile != nil {
@@ -116,6 +116,7 @@ func (flow *serverConnectionFlow) view(c *ui.Context) {
 					flow.errorCode = ""
 					flow.requiredVersion = ""
 					flow.httpConfirmed = false
+					return
 				}
 				confirmLabel := tx.ServerConfirm()
 				if strings.HasPrefix(flow.profile.Origin, "http://") && !flow.httpConfirmed {

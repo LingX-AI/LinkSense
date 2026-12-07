@@ -15,7 +15,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/LingX-AI/linksense/apps/desktop/locales"
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
 )
 
 type testManagedServerProfileSource struct {
@@ -438,6 +440,28 @@ func TestConnectDeepLinkOnlyPrefillsTheConfirmationFlow(t *testing.T) {
 	if flow.origin != "https://example.com" || flow.profile != nil || flow.errorCode != "" ||
 		flow.requiredVersion != "" || flow.verifying || flow.httpConfirmed || flow.generation != 5 {
 		t.Fatalf("prefilled flow = %+v", flow)
+	}
+}
+
+func TestServerConfirmationBackReturnsToEditableOrigin(t *testing.T) {
+	previousLocale := desktopCurrentLocale
+	t.Cleanup(func() { desktopCurrentLocale = previousLocale })
+	desktopCurrentLocale = func() string { return "en-US" }
+
+	profile := testServerProfile("http://example.test")
+	flow := &serverConnectionFlow{
+		origin: profile.Origin, profile: &profile, httpConfirmed: true,
+	}
+	tx := locales.In("en-US")
+	tester := ui.NewTester(flow.view, 560, 430)
+	if err := tester.Click(tx.ServerBack()); err != nil {
+		t.Fatal(err)
+	}
+	if flow.profile != nil || flow.httpConfirmed || flow.origin != profile.Origin {
+		t.Fatal("Going back did not discard confirmation while keeping the server address")
+	}
+	if _, ok := tester.Find(tx.ServerConnectionTitle()); !ok {
+		t.Fatal("Going back did not return to the server connection form")
 	}
 }
 
