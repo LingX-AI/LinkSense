@@ -180,7 +180,7 @@ describe("ConversationTaskOverviewPanel", () => {
     expect(downloads).toHaveLength(2)
     expect(links).toHaveLength(2)
     const panel = screen.getByRole("region", { name: "会话侧栏" })
-    expect(panel).toHaveClass("w-80", "p-3", "gap-3", "rounded-card")
+    expect(panel).toHaveClass("w-72", "p-3", "gap-3", "rounded-card")
     for (const name of ["产出文件", "来源"]) {
       const group = within(panel).getByRole("region", { name })
       expect(within(group).getByText("2")).toHaveClass("text-xs", "font-normal")
@@ -406,19 +406,14 @@ describe("ConversationTaskOverviewPanel", () => {
     expect(appStyles).not.toContain("--app-task-overview-shadow: 0 0 28px")
   })
 
-  it("reserves the wide overlay lane without reacting to the open state", () => {
-    expect(appStyles).toContain(
-      "--conversation-task-overview-lane-width: 21.75rem;"
-    )
-    expect(appStyles).toContain(
-      "@container conversation-workspace (min-width: 87rem)"
-    )
-    expect(appStyles).toContain(
-      "transform: translate3d(\n      calc(var(--conversation-task-overview-lane-width) / -2),\n      0,\n      0\n    );"
-    )
+  it("keeps the conversation independent of breakpoint-dependent overlay lanes", () => {
+    expect(appStyles).not.toContain("--conversation-task-overview-lane-width")
     expect(appStyles).not.toContain("--conversation-task-overview-shift-x")
     expect(appStyles).not.toContain(
       '.conversation-workspace[data-task-overview-open="true"]'
+    )
+    expect(appStyles).not.toContain(
+      "@container conversation-workspace (min-width: 87rem)"
     )
     expect(appStyles).not.toContain(
       "@container conversation-workspace (max-width: 87rem)"

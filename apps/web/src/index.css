@@ -1563,7 +1563,6 @@ html[data-desktop-platform="darwin"] .desktop-sidebar-trigger {
 }
 
 .conversation-workspace {
-  --conversation-task-overview-lane-width: 21.75rem;
   --conversation-bottom-stack-height: 0px;
   --conversation-bottom-stack-clearance: 42px;
   --conversation-bottom-stack-fallback: 220px;
@@ -1573,20 +1572,6 @@ html[data-desktop-platform="darwin"] .desktop-sidebar-trigger {
   height: 100%;
   min-height: 0;
   overflow: hidden;
-}
-
-/* Reserve the overlay lane in both states so toggling it never moves content. */
-@container conversation-workspace (min-width: 87rem) {
-  .conversation-workspace > .conversation-scroll > .conversation-column,
-  .conversation-workspace
-    > .conversation-bottom-stack
-    > :not(.conversation-attribution) {
-    transform: translate3d(
-      calc(var(--conversation-task-overview-lane-width) / -2),
-      0,
-      0
-    );
-  }
 }
 
 .conversation-workspace-loading {
