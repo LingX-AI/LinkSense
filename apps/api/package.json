@@ -112,7 +112,7 @@
     "@microsoft/microsoft-graph-types": "^2.43.1",
     "@types/chrome": "0.1.37",
     "@types/mime-types": "3.0.1",
-    "@types/node": "^24.19.4",
+    "@types/node": "^26.6.11",
     "@types/nodemailer": "^8.0.2",
     "@types/proper-lockfile": "4.1.4",
     "@types/semver": "7.8.0",
