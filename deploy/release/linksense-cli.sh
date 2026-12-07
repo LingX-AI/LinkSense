@@ -968,6 +968,9 @@ command_uninstall() {
   fi
   volumes=$(read_key "$STATE_FILE" STATE_DATA_VOLUMES 2>/dev/null || true)
   [ -n "$volumes" ] || die invalid_install "$STATE_FILE"
+  # A conversion can leave knowledge volumes or networks outside the current
+  # edition's state; purge the full managed set so a reinstall starts clean.
+  volumes="$volumes,linksense-elasticsearch,linksense-tokenizer"
   purge_volumes=
   blocked_volumes=
   old_ifs=$IFS
@@ -978,7 +981,7 @@ command_uninstall() {
       linksense-postgres|linksense-redis|linksense-minio|linksense-user-data|linksense-backups|linksense-elasticsearch|linksense-tokenizer) ;;
       *) die invalid_install "$STATE_FILE" ;;
     esac
-    case " $purge_volumes " in *" $volume "*) die invalid_install "$STATE_FILE" ;; esac
+    case " $purge_volumes " in *" $volume "*) continue ;; esac
     docker volume inspect "$volume" >/dev/null 2>&1 || continue
     purge_volumes="$purge_volumes $volume"
     volume_users=$(docker ps -aq --filter "volume=$volume")
@@ -993,6 +996,14 @@ command_uninstall() {
   for volume in $purge_volumes; do
     docker volume rm "$volume" >/dev/null || {
       say uninstall_failed "$volume" >&2
+      host_unlock_installation
+      return 1
+    }
+  done
+  for network in linksense-internal linksense-worker-control linksense-worker-egress linksense-knowledge-internal; do
+    docker network inspect "$network" >/dev/null 2>&1 || continue
+    docker network rm "$network" >/dev/null 2>&1 || {
+      say uninstall_failed "$network" >&2
       host_unlock_installation
       return 1
     }

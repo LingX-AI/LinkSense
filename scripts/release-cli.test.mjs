@@ -320,6 +320,47 @@ describe("release management CLI", { concurrency: 4 }, () => {
     }
   })
 
+  cliTest("purge removes knowledge volumes and networks left outside a converted Core state", async () => {
+    const fixture = await createFixture({ edition: "core" })
+    try {
+      const result = await runCli(fixture, ["uninstall", "--purge"], {
+        input: "purge\n",
+      })
+      assert.equal(result.status, 0, result.stderr)
+      const log = await readFile(fixture.dockerLog, "utf8")
+      for (const volume of ["linksense-elasticsearch", "linksense-tokenizer"]) {
+        assert.equal((log.match(new RegExp(`volume rm ${volume}\\n`, "gu")) ?? []).length, 1, log)
+      }
+      for (const network of [
+        "linksense-internal",
+        "linksense-worker-control",
+        "linksense-worker-egress",
+        "linksense-knowledge-internal",
+      ]) {
+        assert.match(log, new RegExp(`network rm ${network}`, "u"))
+      }
+    } finally {
+      await fixture.cleanup()
+    }
+  })
+
+  cliTest("purge refuses to delete a preserved knowledge volume still in use", async () => {
+    const fixture = await createFixture({ edition: "core" })
+    try {
+      const result = await runCli(fixture, ["uninstall", "--purge"], {
+        input: "purge\n",
+        environment: { MOCK_VOLUME_IN_USE: "linksense-elasticsearch" },
+      })
+      assert.notEqual(result.status, 0)
+      const log = await readFile(fixture.dockerLog, "utf8")
+      assert.match(log, /ps -aq --filter volume=linksense-elasticsearch/u)
+      assert.doesNotMatch(log, /volume rm|network rm/u)
+      await stat(path.join(fixture.installDir, "install-state.env"))
+    } finally {
+      await fixture.cleanup()
+    }
+  })
+
   cliTest("uninstall refuses to start while another installation operation holds the lock", async () => {
     const fixture = await createFixture()
     try {
