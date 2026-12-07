@@ -2052,7 +2052,6 @@ const LocalTurn = memo(function LocalTurn({
           )
         }
         if (item.kind === "review") {
-          if (item.status === "inProgress" && completedReview) return null
           if (item.status === "completed") {
             return (
               <WorkbenchMessage
@@ -2063,6 +2062,7 @@ const LocalTurn = memo(function LocalTurn({
               />
             )
           }
+          if (turn.status !== "inProgress" || completedReview) return null
           return (
             <div
               key={item.id}

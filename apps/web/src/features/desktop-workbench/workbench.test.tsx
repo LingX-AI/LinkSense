@@ -916,6 +916,37 @@ describe("macOS desktop workbench", () => {
     )
   })
 
+  it.each(["failed", "interrupted"])(
+    "stops showing review progress when native history contains a %s review without an exit item",
+    async (status) => {
+      native.recheck.mockResolvedValue(ready)
+      native.status.mockResolvedValue(ready)
+      native.thread.mockResolvedValue(localThread)
+      native.history.mockResolvedValue({
+        turns: [
+          {
+            id: "ended-review-turn",
+            status,
+            items: [
+              { id: "review-entered", kind: "review", status: "inProgress" },
+            ],
+          },
+        ],
+      })
+      renderApp(`${desktopLocalPath}/${localId}`)
+
+      expect(
+        await screen.findByText(i18n.t(`desktopWorkbench.turnStatus.${status}`))
+      ).toBeVisible()
+      expect(screen.queryByText(title("review.running"))).toBeNull()
+      expect(
+        screen.getByRole("textbox", {
+          name: i18n.t("conversation.messageInput"),
+        })
+      ).toBeEnabled()
+    }
+  )
+
   it("keeps live output visible after a late history error and leaves Retry accessible", async () => {
     const pending = deferred()
     native.recheck.mockResolvedValue(ready)
