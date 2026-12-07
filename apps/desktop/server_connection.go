@@ -269,10 +269,12 @@ func (flow *serverConnectionFlow) confirm() {
 	if previous != nil {
 		flow.desktop.deactivateServerForChange()
 	}
-	flow.window.Destroy()
 	if err := flow.desktop.activateServerProfile(profile, false, flow.dataRoot); err != nil {
-		flow.desktop.openServerConnectionWindow(flow.dataRoot, profile.Origin, err.Error(), "")
+		flow.errorCode = err.Error()
+		return
 	}
+	// MyGo quits when the last window closes, so keep this one until the workbench opens.
+	flow.window.Destroy()
 }
 
 func connectDeepLink(raw string) (*url.URL, error) {
@@ -382,7 +384,6 @@ func (d *Desktop) deactivateServerForChange() {
 	d.desktopLoginPath = ""
 	d.session = nil
 	d.updates = nil
-	d.connectionFlow = nil
 	d.fixedServer = false
 	d.mu.Unlock()
 	// The mutexes and power dispatcher can still be referenced by old IPC
