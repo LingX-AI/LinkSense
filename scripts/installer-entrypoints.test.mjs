@@ -7,6 +7,7 @@ import path from "node:path"
 import test from "node:test"
 
 const root = path.resolve(import.meta.dirname, "..")
+const entryDirectory = path.join(root, "deploy/install")
 const releaseDirectory = path.join(root, "deploy/release")
 
 async function writeExecutable(file, source) {
@@ -43,7 +44,7 @@ cp "$MOCK_DOWNLOADED_INSTALLER" "$target"
       for (const entry of ["install-core.sh", "install-full.sh", "repair-core.sh", "repair-full.sh", "upgrade.sh"]) {
         for (const locale of expected === 0 ? ["en-US"] : ["zh-CN", "en-US", "es-ES", "pt-BR", "fr-FR", "ja-JP", "unknown"]) {
           const marker = path.join(directory, `${entry}.executed`)
-          const result = spawnSync("sh", [path.join(root, entry), "--check-network"], {
+          const result = spawnSync("sh", [path.join(entryDirectory, entry), "--check-network"], {
             encoding: "utf8",
             env: {
               ...process.env,
@@ -85,13 +86,13 @@ test("the five release entry scripts download only their matching release entry"
   ]
 
   for (const filename of entries) {
-    const source = await readFile(path.join(root, filename), "utf8")
+    const source = await readFile(path.join(entryDirectory, filename), "utf8")
     assert.match(source, new RegExp(`\\$base/${filename.replace(".", "\\.")}`))
     assert.doesNotMatch(source, /linksense-installer\.sh/u)
     assert.doesNotMatch(source, /LINKSENSE_INSTALL_(?:ACTION|EDITION)/u)
     assert.doesNotMatch(source, /--edition|select.*edition/iu)
     if (filename.startsWith("install-")) assert.match(source, /--speed-limit 1024 --speed-time 30/u)
-    execFileSync("sh", ["-n", path.join(root, filename)])
+    execFileSync("sh", ["-n", path.join(entryDirectory, filename)])
   }
   execFileSync("sh", [
     "-n",
@@ -220,7 +221,7 @@ esac
       await writeFile(path.join(directory, "checksum"), `${checksum}  release-manifest.env\n`)
       const trace = path.join(directory, "trace")
       const installDirectory = path.join(directory, "installation")
-      const entry = scenario.bootstrap ? path.join(root, scenario.bootstrap) : path.join(directory, scenario.entry ?? "install-core.sh")
+      const entry = scenario.bootstrap ? path.join(entryDirectory, scenario.bootstrap) : path.join(directory, scenario.entry ?? "install-core.sh")
       const args = scenario.invalid === "arguments"
         ? ["--check-network", "--unexpected"]
         : scenario.pull ? ["--check-network", "--pull"] : ["--check-network"]

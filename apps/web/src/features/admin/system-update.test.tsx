@@ -223,8 +223,8 @@ describe("administrator system updates", () => {
     const notice = await screen.findByText("升级不会由网页自动执行")
     expect(notice.closest('[data-slot="alert"]')).toHaveClass("bg-muted/60")
     for (const command of [
-      "curl -fsSL https://linksense.org/raw/LingX-AI/linksense/main/upgrade.sh | sudo sh",
-      "curl -fsSL https://linksense.org/raw/LingX-AI/linksense/main/upgrade.sh | sh",
+      "curl -fsSL https://linksense.org/raw/LingX-AI/linksense/main/deploy/install/upgrade.sh | sudo sh",
+      "curl -fsSL https://linksense.org/raw/LingX-AI/linksense/main/deploy/install/upgrade.sh | sh",
     ]) {
       const code = screen.getByText(command)
       expect(code).toBeVisible()
@@ -265,7 +265,7 @@ describe("administrator system updates", () => {
     ).toBeVisible()
     expect(
       screen.getByText(
-        "curl -fsSL https://linksense.org/raw/LingX-AI/linksense/main/upgrade.sh | sudo sh"
+        "curl -fsSL https://linksense.org/raw/LingX-AI/linksense/main/deploy/install/upgrade.sh | sudo sh"
       )
     ).toBeVisible()
 
@@ -284,7 +284,7 @@ describe("administrator system updates", () => {
     })
     expect(
       screen.queryByText(
-        "curl -fsSL https://linksense.org/raw/LingX-AI/linksense/main/upgrade.sh | sudo sh"
+        "curl -fsSL https://linksense.org/raw/LingX-AI/linksense/main/deploy/install/upgrade.sh | sudo sh"
       )
     ).not.toBeInTheDocument()
     expect(fetch).toHaveBeenLastCalledWith(
@@ -310,7 +310,7 @@ describe("administrator system updates", () => {
     expect(screen.queryByText("更新教程")).not.toBeInTheDocument()
     expect(
       screen.queryByText(
-        "curl -fsSL https://linksense.org/raw/LingX-AI/linksense/main/upgrade.sh | sudo sh"
+        "curl -fsSL https://linksense.org/raw/LingX-AI/linksense/main/deploy/install/upgrade.sh | sudo sh"
       )
     ).not.toBeInTheDocument()
   })

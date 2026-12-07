@@ -344,8 +344,8 @@ host_network_diagnostics() (
   fi
   case "$host_network_base" in
     https://github.com/LingX-AI/linksense/releases/*)
-      if host_network_request https://linksense.org/raw/LingX-AI/linksense/main/install-core.sh ||
-        host_network_request https://raw.githubusercontent.com/LingX-AI/linksense/main/install-core.sh; then
+      if host_network_request https://linksense.org/raw/LingX-AI/linksense/main/deploy/install/install-core.sh ||
+        host_network_request https://raw.githubusercontent.com/LingX-AI/linksense/main/deploy/install/install-core.sh; then
         host_text network_pass terminal-bootstrap
       else
         host_text network_fail terminal-bootstrap

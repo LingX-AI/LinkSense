@@ -71,7 +71,7 @@ done
 test "$ready" = true
 guest 'timeout 600 sudo cloud-init status --wait && sudo mkdir -p /opt/linksense-ci && sudo chown linksense-ci:linksense-ci /opt/linksense-ci'
 tar -cf - --exclude=.git --exclude=node_modules --exclude=apps --exclude=packages --exclude=installation-reports \
-  scripts deploy install-core.sh install-full.sh repair-core.sh repair-full.sh upgrade.sh release-assets previous-release-assets \
+  scripts deploy release-assets previous-release-assets \
   | guest 'tar -xf - -C /opt/linksense-ci'
 tar -cf - -C "$(dirname "$(command -v node)")" node | guest 'sudo tar -xf - -C /usr/local/bin'
 guest 'sudo bash -se' <<'GUEST'
