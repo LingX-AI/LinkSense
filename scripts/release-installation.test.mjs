@@ -1093,6 +1093,32 @@ test("Core and Full keep distinct immutable server and client images with native
   }
 })
 
+test("release startup allows worker initialization to finish during slow cold installs", async () => {
+  const compose = parseYaml(
+    await readFile(
+      path.join(releaseDirectory, "compose.common.yml"),
+      "utf8",
+    ),
+  )
+
+  assert.equal(
+    compose.services.runner.environment.LINKSENSE_WORKER_READY_TIMEOUT_SECONDS,
+    "${LINKSENSE_WORKER_READY_TIMEOUT_SECONDS:-180}",
+  )
+  assert.equal(
+    compose.services.api.environment.LINKSENSE_WORKER_READY_TIMEOUT_SECONDS,
+    "${LINKSENSE_WORKER_READY_TIMEOUT_SECONDS:-180}",
+  )
+  const installer = await readFile(
+    path.join(releaseDirectory, "linksense-installer.sh"),
+    "utf8",
+  )
+  assert.match(
+    installer,
+    /LINKSENSE_WORKER_READY_TIMEOUT_SECONDS=\$\{LINKSENSE_WORKER_READY_TIMEOUT_SECONDS:-180\}/u,
+  )
+})
+
 test("Full enforces its configured Elasticsearch budget and keeps pre-change unlimited installations usable", () => {
   for (const limit of [undefined, "0", "2048"]) {
     const environment = composeEnvironment("full")
