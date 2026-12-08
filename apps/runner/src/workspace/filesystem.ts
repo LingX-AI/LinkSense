@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process"
 import { randomUUID } from "node:crypto"
-import type { Stats } from "node:fs"
+import { constants, type Stats } from "node:fs"
 import {
   chmod,
   chown,
@@ -9,6 +9,7 @@ import {
   readdir,
   rename,
   rm,
+  type FileHandle,
 } from "node:fs/promises"
 import path from "node:path"
 import { promisify } from "node:util"
@@ -52,6 +53,37 @@ export function resolveChildPath(root: string, child: string): string {
     throw new Error("path escapes its storage directory")
   }
   return target
+}
+
+export async function readPrivateRegularFile(
+  target: string,
+  maxBytes: number,
+): Promise<string | null> {
+  let handle: FileHandle
+  try {
+    const directory = await lstat(path.dirname(target))
+    if (!directory.isDirectory()) {
+      throw new IdentityOwnedFileBoundaryError(
+        "managed file directory boundary is invalid",
+      )
+    }
+    handle = await open(
+      target,
+      constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+    )
+  } catch (error) {
+    if (isMissingPathError(error)) return null
+    throw error
+  }
+  try {
+    const info = await handle.stat()
+    if (!info.isFile() || info.size > maxBytes || (info.mode & 0o777) !== 0o600) {
+      throw new IdentityOwnedFileBoundaryError("managed file boundary is invalid")
+    }
+    return await handle.readFile("utf8")
+  } finally {
+    await handle.close()
+  }
 }
 
 export async function writeSharedRegularFileAtomically(

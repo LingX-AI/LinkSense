@@ -6,6 +6,7 @@ import { z } from "zod";
 
 import {
   RUNNER_EVENT_OUTBOX_BATCH_MAX_COUNT,
+  alternativeAiHarnessSchema,
   legacyRunnerConversationEventSchema,
   runnerCodexEventSchema,
   runnerHarnessTurnEventSchema,
@@ -20,9 +21,10 @@ import {
   type LinkSenseRunnerEvent,
 } from "../codex/event-mapper.js";
 import { WorkspaceManager } from "./workspace-manager.js";
-import { writeSharedRegularFileAtomically } from "./filesystem.js";
+import { readPrivateRegularFile, resolveChildPath, writeSharedRegularFileAtomically } from "./filesystem.js";
 
 const outboxFilePattern = /^(\d{16})-([0-9a-f-]{36})\.json$/iu;
+const maxHarnessTerminalReceiptBytes = 32;
 const persistedOutboxEntrySchema = z.discriminatedUnion("schema_version", [
   z.strictObject({
     schema_version: z.literal(1),
@@ -260,12 +262,9 @@ export class RunnerEventOutboxStore {
     input: RunnerHarnessStatusInput,
   ): Promise<Exclude<RunnerHarnessExecutionState, "running"> | "pending" | null> {
     return this.withAppendLock(conversationId, async () => {
-      const receipt = await readFile(this.harnessTerminalPath(
+      const receipt = await readPrivateRegularFile(this.harnessTerminalPath(
         conversationId, input.harness, input.expectedRuntimeGeneration, input.projectionTurnId,
-      ), "utf8").catch((error: unknown) => {
-        if (isMissing(error)) return null;
-        throw error;
-      });
+      ), maxHarnessTerminalReceiptBytes);
       if (receipt !== null) {
         return runnerHarnessExecutionStateSchema.exclude(["running"]).parse(JSON.parse(receipt));
       }
@@ -291,7 +290,8 @@ export class RunnerEventOutboxStore {
     generation: string,
     turnId: string,
   ): string {
-    return join(this.directoryFor(conversationId), `.terminal-${harness}-${z.uuid().parse(generation)}-${z.uuid().parse(turnId)}.json`);
+    const name = `.terminal-${alternativeAiHarnessSchema.parse(harness)}-${z.uuid().parse(generation)}-${z.uuid().parse(turnId)}.json`;
+    return resolveChildPath(this.directoryFor(conversationId), name);
   }
 
   async removeForeignThreadEntries(

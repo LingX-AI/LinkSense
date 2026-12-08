@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
@@ -103,7 +103,11 @@ it("seals a cancellation before prompting and removes the private runtime home",
 });
 
 it("starts a queued next turn after terminal delivery starts, retaining only completed history after cancellation", async () => {
-  const { input, runtime, outbox, children, sink, createRuntime } = await fixture();
+  const { input, runtime, outbox, children, sink, createRuntime, workspaceManager } = await fixture();
+  const { taskControl } = workspaceManager.pathsFor(input.conversationId);
+  const currentCheckpoint = join(taskControl, `harness-pi-${input.expectedRuntimeGeneration}.json`);
+  const sentinel = join(taskControl, "unrelated-state.json");
+  await writeFile(sentinel, '"keep"', { mode: 0o600 });
   const followUp = { ...input, projectionTurnId: randomUUID(), text: "Second message" };
   const started = deferred<ReturnType<HarnessRuntime["beginStartOperation"]>>();
   const append = sink.publishBatch;
@@ -127,6 +131,11 @@ it("starts a queued next turn after terminal delivery starts, retaining only com
   await expect(started.promise).resolves.toMatchObject({ status: "starting" });
   const second = await childAt(children, 1);
   expect(second.messages[0]).toMatchObject({ type: "open", resumeFrom });
+  await expect(stat(`${currentCheckpoint}.pending`)).rejects.toMatchObject({ code: "ENOENT" });
+  expect(JSON.parse(await readFile(currentCheckpoint, "utf8"))).toEqual({
+    projectionTurnId: input.projectionTurnId, resumeFrom,
+  });
+  await expect(readFile(sentinel, "utf8")).resolves.toBe('"keep"');
   second.emit({ type: "ready" });
   await vi.waitFor(() => expect(second.messages.at(-1)?.type).toBe("prompt"));
   second.emit({ type: "text", delta: "Partial reply" });

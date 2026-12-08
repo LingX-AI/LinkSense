@@ -30,7 +30,11 @@ import {
   type StartTurnInput,
 } from "../process-pool.js";
 import { StartOperationStore, type StartOperationState } from "../start-operation.js";
-import { makeDirectoryTreeRemovable, writeSharedRegularFileAtomically } from "../workspace/filesystem.js";
+import {
+  makeDirectoryTreeRemovable,
+  resolveChildPath,
+  writeSharedRegularFileAtomically,
+} from "../workspace/filesystem.js";
 import type { WorkspaceManager } from "../workspace/workspace-manager.js";
 import {
   harnessChildOutputSchema,
@@ -395,8 +399,11 @@ export class HarnessRuntime {
 
   private checkpointPaths(input: SealStartOperationInput): { staged: string; current: string } {
     const { taskControl } = this.options.workspaceManager.pathsFor(input.conversationId);
-    const current = join(taskControl, `harness-${this.options.harness}-${z.uuid().parse(input.expectedRuntimeGeneration)}.json`);
-    return { current, staged: `${current}.pending` };
+    const name = `harness-${this.options.harness}-${z.uuid().parse(input.expectedRuntimeGeneration)}.json`;
+    return {
+      current: resolveChildPath(taskControl, name),
+      staged: resolveChildPath(taskControl, `${name}.pending`),
+    };
   }
 
   private async readCompletedCheckpoint(input: SealStartOperationInput): Promise<Checkpoint["resumeFrom"] | undefined> {

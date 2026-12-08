@@ -1,5 +1,3 @@
-import { constants } from "node:fs";
-import { open } from "node:fs/promises";
 import { isAbsolute } from "node:path";
 import type { Readable, Writable } from "node:stream";
 
@@ -10,6 +8,8 @@ import {
   reasoningEffortSchema,
 } from "@linksense/shared";
 import { z } from "zod";
+
+import { readPrivateRegularFile } from "../workspace/filesystem.js";
 
 export const maxHarnessStateBytes = 16 * 1024 * 1024;
 export const maxHarnessTextCharacters = 1_000_000;
@@ -90,19 +90,7 @@ export function writeHarnessFrame(
 export async function readHarnessCheckpoint(
   path: string,
 ): Promise<unknown> {
-  const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW).catch((error: unknown) => {
-    if (error instanceof Error && "code" in error && error.code === "ENOENT") return null;
-    throw error;
-  });
-  if (!handle) return null;
-  try {
-    const stat = await handle.stat();
-    if (!stat.isFile() || stat.size > maxHarnessStateBytes || (stat.mode & 0o777) !== 0o600) {
-      throw new Error("Invalid harness checkpoint");
-    }
-    const data: unknown = JSON.parse(await handle.readFile("utf8"));
-    return data;
-  } finally {
-    await handle.close();
-  }
+  const contents = await readPrivateRegularFile(path, maxHarnessStateBytes);
+  const data: unknown = contents === null ? null : JSON.parse(contents);
+  return data;
 }
