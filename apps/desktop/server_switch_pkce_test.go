@@ -159,8 +159,20 @@ func TestServerSwitchReservationRejectsQueuedAuthAndReopensOnProfileSaveFailure(
 	if err := profiles.Save(oldProfile); err != nil {
 		t.Fatal(err)
 	}
-	d.configure(oldProfile, &memoryCredentialStore{}, root)
+	store := &memoryCredentialStore{}
+	d.configure(oldProfile, store, root)
 	session := d.session
+	seedRefreshSession(t, session, strings.Repeat("r", 48), time.Now().Add(time.Hour))
+	d.account.set(accountFixture, time.Now().Add(time.Hour))
+	lease, ok := d.account.lease()
+	if !ok {
+		t.Fatal("the running-task fixture has no account lease")
+	}
+	runCtx, cancelRun := context.WithCancel(t.Context())
+	defer cancelRun()
+	d.localCodex.run = &desktopLocalCodexRun{
+		lease: lease, ctx: runCtx, cancel: cancelRun,
+	}
 	before := session.authEpoch.Load()
 	previous, err := d.beginServerChange()
 	if err != nil {
@@ -181,7 +193,8 @@ func TestServerSwitchReservationRejectsQueuedAuthAndReopensOnProfileSaveFailure(
 	newProfile := testServerProfile("https://new.example.test")
 	if err := saveServerChange(root, newProfile, previous); err == nil ||
 		err.Error() != "DESKTOP_SERVER_PROFILE_UNAVAILABLE" || d.session != session ||
-		!session.active() || session.authRequestCurrent(before) || session.signOutPending.Load() {
+		!session.active() || session.authRequestCurrent(before) || session.signOutPending.Load() ||
+		!storeHasSession(store) || !d.localCodexLeaseAuthorized(lease, true) || runCtx.Err() != nil {
 		t.Fatalf("failed save did not restore admission or fenced the wrong transport: %v", err)
 	}
 	if saved, err := profiles.Load(); err != nil || *saved != oldProfile {
@@ -209,6 +222,16 @@ func TestServerSwitchCanRetryAfterCredentialStoreFailure(t *testing.T) {
 	store := &memoryCredentialStore{}
 	d.configure(oldProfile, store, root)
 	seedRefreshSession(t, d.session, strings.Repeat("s", 48), time.Now().Add(time.Hour))
+	d.account.set(accountFixture, time.Now().Add(time.Hour))
+	lease, ok := d.account.lease()
+	if !ok {
+		t.Fatal("the running-task fixture has no account lease")
+	}
+	runCtx, cancelRun := context.WithCancel(t.Context())
+	defer cancelRun()
+	d.localCodex.run = &desktopLocalCodexRun{
+		lease: lease, ctx: runCtx, cancel: cancelRun,
+	}
 	store.fail = true
 	previous, err := d.beginServerChange()
 	if err != nil {
@@ -222,8 +245,11 @@ func TestServerSwitchCanRetryAfterCredentialStoreFailure(t *testing.T) {
 		t.Fatalf("credential failure replaced the active server: %+v, %v", saved, err)
 	}
 	store.fail = false
-	if blocked, err := previous.sessionBlocked(); err != nil || !blocked {
-		t.Fatalf("failed credential deletion left the old session restorable: %v, %v", blocked, err)
+	if blocked, err := previous.sessionBlocked(); err != nil || blocked {
+		t.Fatalf("failed credential deletion blocked the old session: %v, %v", blocked, err)
+	}
+	if !d.localCodexLeaseAuthorized(lease, true) || runCtx.Err() != nil {
+		t.Fatal("failed credential deletion stopped the running task or cleared its account")
 	}
 	previous, err = d.beginServerChange()
 	if err != nil {

@@ -570,17 +570,14 @@ func (t *sessionTransport) sessionBlocked() (bool, error) {
 	return t.refreshBlocked()
 }
 
-// An unsolicited deep link can prefill a configured client only after sign-out.
+// An unsolicited deep link may prefill an active client, but never verify or
+// switch it before the user confirms the connection window.
 func (t *sessionTransport) canPrefillServerChange() bool {
 	if !t.mu.TryLock() {
 		return false
 	}
 	defer t.mu.Unlock()
-	if !t.active() || t.signOutPending.Load() {
-		return false
-	}
-	blocked, err := t.refreshBlocked()
-	return err == nil && blocked && !t.signOutPending.Load()
+	return t.active() && !t.signOutPending.Load()
 }
 
 func (t *sessionTransport) allowNewSession() error {

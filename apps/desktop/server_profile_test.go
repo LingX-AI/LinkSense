@@ -424,6 +424,17 @@ func TestConnectDeepLinkOnlyPrefillsTheConfirmationFlow(t *testing.T) {
 		}
 	}
 
+	requests := 0
+	desktop := &Desktop{}
+	profile := testServerProfile("https://old.example.test")
+	desktop.configure(profile, &memoryCredentialStore{}, t.TempDir())
+	desktop.session.base = roundTripperFunc(func(*http.Request) (*http.Response, error) {
+		requests++
+		return nil, errors.New("unexpected verification request")
+	})
+	if !desktop.session.canPrefillServerChange() {
+		t.Fatal("a saved unauthenticated server rejected a deep-link prefill")
+	}
 	flow := &serverConnectionFlow{
 		origin: "https://old.example.test",
 		profile: func() *ServerProfile {
@@ -440,6 +451,9 @@ func TestConnectDeepLinkOnlyPrefillsTheConfirmationFlow(t *testing.T) {
 	if flow.origin != "https://example.com" || flow.profile != nil || flow.errorCode != "" ||
 		flow.requiredVersion != "" || flow.verifying || flow.httpConfirmed || flow.generation != 5 {
 		t.Fatalf("prefilled flow = %+v", flow)
+	}
+	if requests != 0 {
+		t.Fatalf("deep-link prefill made %d server request(s) before confirmation", requests)
 	}
 }
 

@@ -547,7 +547,8 @@ func TestUpdateInstallAdmitsWithoutARunner(t *testing.T) {
 	desktopUpdateManifestKey = base64.StdEncoding.EncodeToString(newUpdateTestKey(t))
 	// The v1 app has no local runtime; an install must not require one.
 	d := &Desktop{}
-	u := newDesktopUpdates(d)
+	u := newDesktopUpdates(nil)
+	u.acquire = d.acquireLocalCodexUpdate
 	u.enabled = func() bool { return true }
 	u.install = func(context.Context, *mygo.Update, func(int64, int64)) error { return nil }
 	u.relaunch = func() {}

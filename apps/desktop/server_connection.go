@@ -390,18 +390,46 @@ func (d *Desktop) beginServerChange() (*sessionTransport, error) {
 }
 
 func saveServerChange(dataRoot string, profile ServerProfile, previous *sessionTransport) (err error) {
-	if previous != nil {
-		defer func() {
-			if err != nil {
-				previous.signOutPending.Store(false)
-			}
-		}()
-		previous.clearAccount()
-		if err := previous.clearRefreshSession(); err != nil {
-			return err
-		}
+	store := newServerProfileStore(dataRoot)
+	if previous == nil {
+		return store.Save(profile)
 	}
-	return newServerProfileStore(dataRoot).Save(profile)
+	previousProfile, err := store.Load()
+	if err != nil {
+		previous.signOutPending.Store(false)
+		return err
+	}
+	defer func() {
+		if err != nil {
+			previous.signOutPending.Store(false)
+		}
+	}()
+	if err = store.Save(profile); err != nil {
+		return err
+	}
+	if err = previous.clearRefreshSessionForServerChange(); err != nil {
+		if restoreErr := store.Save(*previousProfile); restoreErr != nil {
+			return restoreErr
+		}
+		return err
+	}
+	return nil
+}
+
+func (t *sessionTransport) clearRefreshSessionForServerChange() error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if !t.active() {
+		return errors.New("DESKTOP_HOST_NOT_READY")
+	}
+	// Keep the account and active task available unless the system store
+	// confirms that the old refresh credential is gone.
+	if err := t.store.Delete(t.secretKey()); err != nil {
+		return errors.New("DESKTOP_CREDENTIAL_STORE_UNAVAILABLE")
+	}
+	t.signedOut = true
+	t.clearAccount()
+	return nil
 }
 
 func connectDeepLink(raw string) (*url.URL, error) {
