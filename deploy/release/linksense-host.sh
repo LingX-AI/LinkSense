@@ -316,12 +316,24 @@ host_text() {
     stage_hint_upgrade:pt-BR) host_message='A etapa %s falhou. Execute linksense diagnose primeiro; o backup e o estado upgrade.pending são preservados, depois execute linksense upgrade novamente para retomar.' ;;
     stage_hint_upgrade:fr-FR) host_message='L’étape %s a échoué. Exécutez d’abord linksense diagnose ; la sauvegarde et l’état upgrade.pending sont conservés, puis relancez linksense upgrade pour reprendre.' ;;
     stage_hint_upgrade:ja-JP) host_message='ステージ %s で失敗しました。まず linksense diagnose を実行してください。バックアップと upgrade.pending の状態は保持されるため、linksense upgrade を再実行して続行できます。' ;;
-    stage_hint_convert:zh-CN) host_message='阶段 %s 失败。先运行 linksense diagnose；迁移开始前的失败已回滚到原版型，迁移开始后会保留备份和待完成状态。修复后重新运行同一个 linksense convert 命令。' ;;
-    stage_hint_convert:en-US) host_message='Stage %s failed. Run linksense diagnose first; failures before the migration rolled back to the previous edition, and later failures preserve the backup and pending state. Then rerun the same linksense convert command.' ;;
-    stage_hint_convert:es-ES) host_message='La etapa %s falló. Ejecute linksense diagnose primero; los fallos antes de la migración revirtieron a la edición anterior y los posteriores conservan la copia de seguridad y el estado pendiente. Después vuelva a ejecutar el mismo comando linksense convert.' ;;
-    stage_hint_convert:pt-BR) host_message='A etapa %s falhou. Execute linksense diagnose primeiro; falhas antes da migração reverteram para a edição anterior e as posteriores preservam o backup e o estado pendente. Depois execute novamente o mesmo comando linksense convert.' ;;
-    stage_hint_convert:fr-FR) host_message='L’étape %s a échoué. Exécutez d’abord linksense diagnose ; les échecs avant la migration sont revenus à l’édition précédente, et les suivants conservent la sauvegarde et l’état en attente. Relancez ensuite la même commande linksense convert.' ;;
-    stage_hint_convert:ja-JP) host_message='ステージ %s で失敗しました。まず linksense diagnose を実行してください。移行前の失敗は元の版にロールバック済みで、移行後の失敗はバックアップと未完了状態を保持します。その後、同じ linksense convert コマンドを再実行してください。' ;;
+    stage_hint_convert:zh-CN) host_message='阶段 %s 失败。运行 linksense diagnose，排除故障后重新运行同一个 linksense convert 命令。' ;;
+    stage_hint_convert:en-US) host_message='Stage %s failed. Run linksense diagnose, resolve the failure, and rerun the same linksense convert command.' ;;
+    stage_hint_convert:es-ES) host_message='La etapa %s falló. Ejecute linksense diagnose, resuelva el problema y vuelva a ejecutar el mismo comando linksense convert.' ;;
+    stage_hint_convert:pt-BR) host_message='A etapa %s falhou. Execute linksense diagnose, corrija o problema e execute novamente o mesmo comando linksense convert.' ;;
+    stage_hint_convert:fr-FR) host_message='L’étape %s a échoué. Exécutez linksense diagnose, corrigez le problème, puis relancez la même commande linksense convert.' ;;
+    stage_hint_convert:ja-JP) host_message='ステージ %s で失敗しました。linksense diagnose を実行し、原因を解消してから同じ linksense convert コマンドを再実行してください。' ;;
+    operation_pending:zh-CN) host_message='请先继续未完成的升级或版型转换，再更改服务。' ;;
+    operation_pending:en-US) host_message='Resume the upgrade or edition conversion before changing services.' ;;
+    operation_pending:es-ES) host_message='Reanude la actualización o el cambio de edición antes de modificar los servicios.' ;;
+    operation_pending:pt-BR) host_message='Retome a atualização ou a mudança de edição antes de alterar os serviços.' ;;
+    operation_pending:fr-FR) host_message='Reprenez la mise à niveau ou le changement d’édition avant de modifier les services.' ;;
+    operation_pending:ja-JP) host_message='サービスを変更する前に、中断したアップグレードまたはエディションの切り替えを再開してください。' ;;
+    rollback_failed:zh-CN) host_message='无法验证原版服务已恢复。请保留续跑文件 %s（如存在）和数据库备份，先运行 linksense diagnose。' ;;
+    rollback_failed:en-US) host_message='Could not verify that the previous services recovered. Keep the checkpoint at %s if present and the database backup, then run linksense diagnose.' ;;
+    rollback_failed:es-ES) host_message='No se pudo verificar que los servicios anteriores se recuperaran. Conserve el archivo %s si existe y la copia de seguridad de la base de datos, y ejecute linksense diagnose.' ;;
+    rollback_failed:pt-BR) host_message='Não foi possível verificar se os serviços anteriores voltaram a funcionar. Guarde o arquivo %s, se existir, e o backup do banco de dados, depois execute linksense diagnose.' ;;
+    rollback_failed:fr-FR) host_message='Impossible de vérifier le rétablissement des services précédents. Conservez le fichier %s s’il existe et la sauvegarde de la base de données, puis exécutez linksense diagnose.' ;;
+    rollback_failed:ja-JP) host_message='以前のサービスが復旧したことを確認できませんでした。再開用ファイル %s がある場合はデータベースのバックアップとともに保存し、linksense diagnose を実行してください。' ;;
     *) host_message='%s' ;;
   esac
   printf "$host_message\n" "$@"

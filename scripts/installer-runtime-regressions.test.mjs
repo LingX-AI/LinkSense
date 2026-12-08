@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { spawnSync } from "node:child_process"
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import test from "node:test"
@@ -137,6 +137,243 @@ on_exit
   }
 })
 
+for (const scenario of [
+  { action: "repair", target: "core", installed: "core", parked: true },
+  { action: "upgrade", target: "core", installed: "core", parked: true },
+  { action: "convert", target: "core", installed: "full", parked: true },
+  { action: "convert", target: "full", installed: "core", parked: true, missing: "linksense-elasticsearch" },
+  { action: "convert", target: "full", installed: "core", parked: true, missing: "linksense-tokenizer" },
+  { action: "convert", target: "full", installed: "core", parked: true, missing: "linksense-elasticsearch", afterPreflight: true },
+  { action: "convert", target: "full", installed: "core", parked: false },
+]) {
+  const { action, installed, target, parked, missing, afterPreflight } = scenario
+  test(`${action} ${installed} to ${target} ${missing ? `refuses to replace recorded ${missing}${afterPreflight ? " after preflight" : ""}` : parked ? "retains the Full volumes in trusted state" : "creates volumes on first promotion"}`, t => {
+    const root = directory(t)
+    const functions = ["required_volumes", "required_networks", "verify_existing_volumes", "create_install_volumes", "write_success_state", "fail"]
+    for (const optional of ["full_data_volumes", "recorded_full_volumes", "full_volume_was_installed"]) {
+      if (installer.includes(`\n${optional}() {\n`)) functions.push(optional)
+    }
+    const commonVolumes = "linksense-postgres,linksense-redis,linksense-minio,linksense-user-data,linksense-backups"
+    const fullVolumes = "linksense-elasticsearch,linksense-tokenizer"
+    const result = spawnSync("sh", ["-c", `
+set -eu
+${functions.map(shellFunction).join("\n")}
+docker() {
+  case "$1:$2" in
+    volume:inspect)
+      case "$3" in linksense-elasticsearch|linksense-tokenizer) [ "$3" != "$MISSING_VOLUME" ] || return 1 ;; esac
+      if [ "$FIRST_PROMOTION" = true ]; then
+        case "$3" in linksense-elasticsearch|linksense-tokenizer) return 1 ;; esac
+      fi ;;
+    volume:create) printf '%s\\n' "$3" >> "$INSTALL_DIR/created" ;;
+    *) return 91 ;;
+  esac
+}
+validate_managed_volume() { :; }
+ensure_managed_volume() { :; }
+INSTALL_DIR=$1
+ACTION=$2
+STATE_EDITION=$3
+STATE_DATA_VOLUMES=$4
+EDITION=$STATE_EDITION
+MISSING_VOLUME=$5
+FIRST_PROMOTION=$6
+LINKSENSE_CONVERT_TO=$8
+if [ "$7" = true ]; then MISSING_VOLUME=; fi
+verify_existing_volumes
+touch "$INSTALL_DIR/preflight-passed"
+EDITION=$8
+MISSING_VOLUME=$5
+if [ "$ACTION:$EDITION" = convert:full ]; then create_install_volumes; fi
+LINKSENSE_PLATFORM=linux-amd64
+HTTP_PORT=18081
+RELEASE_VERSION=v0.3.15
+RELEASE_RESOURCE_BASE=
+MANIFEST_FORMAT=2
+MANIFEST_SHA256=fixture-manifest
+RESOURCE_COMPOSE_CORE_SHA256=fixture-core
+RESOURCE_COMPOSE_FULL_SHA256=fixture-full
+RESOURCE_COMPOSE_COMMON_SHA256=fixture-common
+RESOURCE_GATEWAY_SHA256=fixture-gateway
+IMAGE_LINKSENSE_API=fixture-api IMAGE_LINKSENSE_WEB=fixture-web IMAGE_LINKSENSE_MIGRATE=fixture-migrate
+IMAGE_LINKSENSE_RUNNER=fixture-runner IMAGE_LINKSENSE_WORKER=fixture-worker IMAGE_POSTGRES=fixture-postgres
+IMAGE_REDIS=fixture-redis IMAGE_MINIO=fixture-minio IMAGE_MINIO_CLIENT=fixture-minio-client
+IMAGE_BUSYBOX=fixture-busybox IMAGE_GATEWAY=fixture-gateway
+IMAGE_ELASTICSEARCH=fixture-elasticsearch IMAGE_DOCLING=fixture-docling TOKENIZER_REVISION=fixture-tokenizer
+UPGRADE_FROM_VERSION=v0.3.14
+UPGRADE_BACKUP_URI=
+CONVERT_FROM_EDITION=$STATE_EDITION
+write_success_state '2026-12-06T00:00:00Z'
+`, "sh", root, action, installed, parked ? `${commonVolumes},${fullVolumes}` : commonVolumes,
+      missing ?? "", String(!parked), String(Boolean(afterPreflight)), target], { encoding: "utf8" })
+    assert.equal(result.status, missing ? 1 : 0, result.stderr)
+    assert.equal(existsSync(path.join(root, "preflight-passed")), !missing || Boolean(afterPreflight))
+    const created = path.join(root, "created")
+    const state = path.join(root, "install-state.env")
+    if (missing) {
+      assert.ok(result.stderr.includes(missing), result.stderr)
+      assert.equal(existsSync(created), false)
+      assert.equal(existsSync(state), false)
+      return
+    }
+    assert.ok(readFileSync(state, "utf8").includes(`STATE_DATA_VOLUMES=${commonVolumes},${fullVolumes}\n`))
+    if (parked) assert.equal(existsSync(created), false)
+    else assert.equal(readFileSync(created, "utf8"), fullVolumes.replace(",", "\n") + "\n")
+  })
+}
+
+for (const [state, removed] of [
+  ["linksense-knowledge-internal:linksense:knowledge-internal:0", true],
+  ["linksense-knowledge-internal:linksense:knowledge-internal:1", false],
+  ["linksense-knowledge-internal:another-project:knowledge-internal:0", false],
+  ["linksense-knowledge-internal:linksense:unrelated:0", false],
+  ["", false],
+]) {
+  test(`knowledge network cleanup ${removed ? "removes" : "preserves"} ${state || "an absent network"}`, t => {
+    const root = directory(t)
+    const result = spawnSync("sh", ["-c", `
+set -eu
+${shellFunction("remove_empty_knowledge_network")}
+docker() {
+  case "$1:$2" in
+    network:ls)
+      [ "$*" = 'network ls --no-trunc --filter name=^linksense-knowledge-internal$ --format {{.ID}}' ] || return 91
+      [ -z "$NETWORK_STATE" ] || printf 'fixture-network-id\\n' ;;
+    network:inspect)
+      [ "$5" = fixture-network-id ] || return 92
+      printf '%s\\n' "$NETWORK_STATE" ;;
+    network:rm)
+      [ "$3" = fixture-network-id ] || return 93
+      touch "$TRACE" ;;
+    *) return 94 ;;
+  esac
+}
+NETWORK_STATE=$1
+TRACE=$2
+COMPOSE_PROJECT_NAME=linksense
+remove_empty_knowledge_network
+`, "sh", state, path.join(root, "removed")], { encoding: "utf8" })
+    assert.equal(result.status, 0, result.stderr)
+    assert.equal(existsSync(path.join(root, "removed")), removed)
+  })
+}
+
+for (const recovery of [
+  { source: "core", target: "full" },
+  { source: "full", target: "core" },
+  { source: "core", target: "full", failure: "activation" },
+  { source: "core", target: "full", failure: "readiness" },
+  { source: "core", target: "core", legacy: true },
+  { source: "core", target: "core", drained: true, failure: "readiness" },
+]) {
+  test(`pre-migration recovery from ${recovery.target} to ${recovery.source}${recovery.legacy ? " with a legacy environment" : ""}${recovery.drained ? " before the pending checkpoint" : ""}${recovery.failure ? ` handles ${recovery.failure} failure` : ""}`, t => {
+    const root = directory(t)
+    const previous = path.join(root, "previous")
+    mkdirSync(previous)
+    const pending = path.join(root, "upgrade.pending")
+    const sourceEnv = [
+      `LINKSENSE_EDITION=${recovery.source}`,
+      `LINKSENSE_VERSION=${recovery.legacy ? "v0.1.0" : "v0.3.15"}`,
+      "LINKSENSE_API_IMAGE=fixture-source-api",
+      ...(!recovery.legacy ? ["LINKSENSE_CPU_QUOTA_MODE=strict"] : []),
+      "",
+    ].join("\n")
+    const targetEnv = `LINKSENSE_EDITION=${recovery.target}\nLINKSENSE_API_IMAGE=fixture-target-api\nLINKSENSE_CPU_QUOTA_MODE=compatible\n`
+    writeFileSync(path.join(previous, ".env"), sourceEnv)
+    writeFileSync(path.join(root, ".env"), recovery.drained ? sourceEnv : targetEnv)
+    const functions = ["on_exit", "restore_pre_migration_upgrade", "release_image_keys", "activate_release_services", "load_strict_env", "read_key", "fail"]
+    if (installer.includes("\nremove_empty_knowledge_network() {\n")) functions.push("remove_empty_knowledge_network")
+    if (!recovery.drained) writeFileSync(pending, "UPGRADE_MIGRATION_STARTED=false\n")
+    const result = spawnSync("sh", ["-c", `
+set -eu
+${functions.map(shellFunction).join("\n")}
+host_text() { printf '%s\\n' "$*"; }
+cleanup() { :; }
+compose() {
+  case "$*" in
+    'up -d --remove-orphans')
+      resolved_edition=\${LINKSENSE_EDITION:-$(read_key "$INSTALL_DIR/.env" LINKSENSE_EDITION)}
+      resolved_image=\${LINKSENSE_API_IMAGE:-$(read_key "$INSTALL_DIR/.env" LINKSENSE_API_IMAGE)}
+      printf '%s/%s/%s/%s\\n' "$EDITION" "$resolved_edition" "$resolved_image" "\${LINKSENSE_CPU_QUOTA_MODE:-strict}" > "$INSTALL_DIR/activation"
+      [ "$RECOVERY_FAILURE" != activation ] ;;
+    'up -d --no-deps --force-recreate gateway') : ;;
+    *) return 1 ;;
+  esac
+}
+wait_for_health() {
+  printf 'checked\\n' > "$INSTALL_DIR/readiness"
+  [ "$RECOVERY_FAILURE" != readiness ] || exit 31
+}
+docker() { [ "$*" = 'network ls --no-trunc --filter name=^linksense-knowledge-internal$ --format {{.ID}}' ]; }
+PROGRAM=test
+ACTION=$1
+EDITION=$2
+UPGRADE_PREVIOUS_EDITION=$3
+INSTALL_DIR=$4
+UPGRADE_PREVIOUS_DIR=$INSTALL_DIR/previous
+UPGRADE_PREVIOUS_TOKENIZER_REVISION=
+UPGRADE_RUNTIME_STOPPED=true
+UPGRADE_CONFIG_CHANGED=$5
+UPGRADE_PENDING_EXISTED=false
+UPGRADE_MIGRATION_STARTED=false
+UPGRADE_BACKUP_URI=$6
+RECOVERY_FAILURE=$7
+LAST_STAGE=configuration
+DIAGNOSTICS_READY=false
+INSTALL_STARTED_EPOCH=
+load_strict_env "$INSTALL_DIR/.env" runtime
+trap on_exit EXIT
+exit 47
+`, "sh", recovery.legacy || recovery.drained ? "upgrade" : "convert", recovery.target, recovery.source,
+      root, String(!recovery.drained), recovery.drained ? "" : "volume://linksense-backups/postgres/fixture.dump",
+      recovery.failure ?? ""], { encoding: "utf8" })
+    assert.equal(result.status, 47, result.stderr)
+    assert.equal(readFileSync(path.join(root, ".env"), "utf8"), sourceEnv)
+    assert.equal(readFileSync(path.join(root, "activation"), "utf8").trim(), `${recovery.source}/${recovery.source}/fixture-source-api/strict`)
+    assert.equal(existsSync(path.join(root, "readiness")), recovery.failure !== "activation")
+    assert.equal(existsSync(pending), Boolean(recovery.failure && !recovery.drained))
+    if (recovery.failure) {
+      assert.match(result.stderr, /rollback_failed/u)
+      assert.doesNotMatch(result.stderr, /configuration was restored/u)
+    } else {
+      assert.match(result.stderr, /configuration was restored/u)
+    }
+    if (!recovery.drained) assert.match(result.stderr, /volume:\/\/linksense-backups\/postgres\/fixture\.dump/u)
+  })
+}
+
+test("repair refuses to replace the state of a pending release operation", t => {
+  const root = directory(t)
+  const pending = path.join(root, "upgrade.pending")
+  const pendingContents = "UPGRADE_EDITION=full\nUPGRADE_MIGRATION_STARTED=false\n"
+  writeFileSync(pending, pendingContents)
+  writeFileSync(path.join(root, "install-state.env"), [
+    "STATE_FORMAT=2",
+    "STATE_EDITION=core",
+    "STATE_PLATFORM=linux-amd64",
+    "STATE_RELEASE_VERSION=v0.3.15",
+    `STATE_MANIFEST_SHA256=${"a".repeat(64)}`,
+    `STATE_INSTALL_DIR=${root}`,
+    "STATE_INSTALLED_AT=2026-12-06T00:00:00Z",
+    "",
+  ].join("\n"))
+  const result = spawnSync("sh", ["-c", `
+set -eu
+${["repair_action", "load_strict_env", "require_loaded_keys", "fail"].map(shellFunction).join("\n")}
+log_stage() { :; }
+verify_private_file() { :; }
+host_text() { printf '%s\\n' "$*"; }
+load_runtime_env() { exit 88; }
+EDITION=core
+LINKSENSE_PLATFORM=linux-amd64
+INSTALL_DIR=$1
+repair_action
+`, "sh", root], { encoding: "utf8" })
+  assert.equal(result.status, 1, result.stderr)
+  assert.match(result.stderr, /operation_pending/u)
+  assert.equal(readFileSync(pending, "utf8"), pendingContents)
+})
+
 for (const operation of ["start", "upgrade", "rollback"]) {
   for (const refreshFails of operation === "rollback" ? [false] : [false, true]) {
     test(`${operation} ${refreshFails ? "fails when the gateway cannot refresh" : "refreshes gateway routing after replacing the Web container"}`, t => {
@@ -168,6 +405,7 @@ write_and_activate_runtime_env() { :; }
 install_resources() { :; }
 publish_tokenizer() { :; }
 write_upgrade_pending() { :; }
+wait_for_health() { :; }
 ACTION=upgrade
 UPGRADE_RUNTIME_STOPPED=true
 UPGRADE_MIGRATION_STARTED=false

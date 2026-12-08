@@ -144,6 +144,36 @@ test("the installer checks the host before creating persistent state", async () 
   assert.doesNotMatch(source, /docker\s+(?:system\s+)?prune|compose\s+down\s+-v|volume\s+rm|reset --hard/iu)
 })
 
+test("conversion --check leaves the installed download cache untouched", async () => {
+  const installer = await readFile(path.join(releaseDirectory, "linksense-installer.sh"), "utf8")
+  const download = installer.match(/^download_verified\(\) \{\n[\s\S]*?^\}/mu)
+  assert.ok(download)
+  const directory = await mkdtemp(path.join(tmpdir(), "linksense-convert-cache-"))
+  try {
+    await writeFile(path.join(directory, "install-state.env"), "STATE_FORMAT=2\n")
+    const result = spawnSync("sh", ["-c", `
+set -eu
+${download[0]}
+verify_file() { :; }
+host_download() { printf 'fixture\\n' > "$2"; }
+INSTALL_DIR=$1
+TMP_ROOT=$1/temporary
+mkdir "$TMP_ROOT"
+ACTION=convert
+LINKSENSE_CONVERT_CHECK=true
+download_verified https://example.invalid/fixture "$TMP_ROOT/downloaded" checked-digest
+test -f "$TMP_ROOT/downloaded"
+test ! -e "$INSTALL_DIR/cache" || { echo 'preflight wrote the persistent cache' >&2; exit 1; }
+LINKSENSE_CONVERT_CHECK=false
+download_verified https://example.invalid/fixture "$TMP_ROOT/downloaded" checked-digest
+test -f "$INSTALL_DIR/cache/checked-digest"
+`, "installer-fixture", directory], { encoding: "utf8" })
+    assert.equal(result.status, 0, result.stderr)
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
+})
+
 test("memory preflight keeps Core and Full limits and explains Docker VM allocation on supported hosts", async () => {
   const directory = await mkdtemp(path.join(tmpdir(), "linksense-memory-"))
   const socketPath = path.join(directory, "docker.sock")

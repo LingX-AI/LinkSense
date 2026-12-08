@@ -345,21 +345,41 @@ recreate_public_services() {
   wait_until_ready "$port"
 }
 
+operation_pending() {
+  [ -e "$INSTALL_DIR/upgrade.pending" ] || [ -L "$INSTALL_DIR/upgrade.pending" ]
+}
+
+require_completed_operation() {
+  if operation_pending; then
+    host_text operation_pending >&2
+    exit 1
+  fi
+}
+
 command_status() {
-  if [ "${1:-}" = --json ]; then
+  status_ready=false
+  if operation_pending; then
+    status_pending=true
+  else
+    status_pending=false
     ensure_docker
-    if ready "$HTTP_PORT"; then status_ready=true; else status_ready=false; fi
+    if ready "$HTTP_PORT"; then status_ready=true; fi
+  fi
+  if [ "${1:-}" = --json ]; then
     printf '{"version":"%s","edition":"%s","platform":"%s","http_port":%s,"public_base_url":"%s","ready":%s}\n' \
       "$(json_escape "$VERSION")" "$(json_escape "$EDITION")" "$(json_escape "$PLATFORM")" \
       "$HTTP_PORT" "$(json_escape "$PUBLIC_BASE_URL")" "$status_ready"
     return 0
   fi
-  ensure_docker
   printf '%s: %s\n' "$(text label_version)" "$VERSION"
   printf '%s: %s\n' "$(text label_edition)" "$EDITION"
   printf '%s: %s\n' "$(text label_platform)" "$PLATFORM"
   printf '%s: %s\n' "$(text label_address)" "$PUBLIC_BASE_URL"
-  if ready "$HTTP_PORT"; then
+  if [ "$status_pending" = true ]; then
+    printf '%s: ' "$(text label_status)"
+    host_text operation_pending
+    return 0
+  elif [ "$status_ready" = true ]; then
     printf '%s: %s\n' "$(text label_status)" "$(text status_ready)"
   else
     printf '%s: %s\n' "$(text label_status)" "$(text status_unavailable)"
@@ -370,6 +390,7 @@ command_status() {
 command_start() {
   host_lock_installation
   load_installation
+  require_completed_operation
   ensure_docker
   host_capabilities
   compose config --quiet
@@ -409,6 +430,7 @@ remove_task_workers() {
 command_stop() {
   host_lock_installation
   load_installation
+  require_completed_operation
   ensure_docker
   compose stop -t 60 api runner >/dev/null 2>&1 || true
   remove_task_workers
@@ -420,6 +442,7 @@ command_stop() {
 command_restart() {
   host_lock_installation
   load_installation
+  require_completed_operation
   ensure_docker
   host_capabilities
   compose config --quiet
@@ -580,6 +603,7 @@ command_port_unlocked() {
 command_port() {
   host_lock_installation
   load_installation
+  require_completed_operation
   (trap - EXIT; command_port_unlocked "$@")
   load_installation
   host_unlock_installation
@@ -846,6 +870,7 @@ command_doctor() {
 }
 
 command_repair() {
+  require_completed_operation
   ensure_docker
   repair_script=$INSTALL_DIR/bin/repair-$EDITION.sh
   [ -x "$repair_script" ] || die repair_missing "$EDITION"
@@ -947,6 +972,7 @@ command_uninstall() {
   fi
   host_lock_installation
   load_installation
+  require_completed_operation
   ensure_docker
   if ! compose stop -t 60 api runner >/dev/null 2>&1; then
     say uninstall_failed "compose stop" >&2

@@ -228,39 +228,51 @@ restore_pre_migration_upgrade() {
   [ "$UPGRADE_MIGRATION_STARTED" = false ] || return 0
   [ "$UPGRADE_PENDING_EXISTED" = false ] || return 0
   previous_edition=${UPGRADE_PREVIOUS_EDITION:-${EDITION:-}}
-  if [ "$UPGRADE_CONFIG_CHANGED" = true ] && [ -n "$UPGRADE_PREVIOUS_DIR" ]; then
-    for previous_file in .env LICENSE LICENSE-EXCEPTIONS.md ATTRIBUTION.md TRADEMARK.md NOTICE THIRD-PARTY-NOTICES.md compose.common.yml "compose.$previous_edition.yml" gateway.conf.template release-manifest.env release-manifest.env.sha256; do
-      if [ -f "$UPGRADE_PREVIOUS_DIR/$previous_file" ]; then
-        cp -p "$UPGRADE_PREVIOUS_DIR/$previous_file" "$INSTALL_DIR/$previous_file"
-      else
-        case "$previous_file" in
-          LICENSE-EXCEPTIONS.md|ATTRIBUTION.md|TRADEMARK.md|NOTICE|THIRD-PARTY-NOTICES.md)
-            rm -f "$INSTALL_DIR/$previous_file"
-            ;;
-        esac
+  # Readiness failures can exit the shell. Preserve the original exit status.
+  if (
+    EDITION=$previous_edition
+    if [ "$UPGRADE_CONFIG_CHANGED" = true ]; then
+      [ -n "$UPGRADE_PREVIOUS_DIR" ] || exit 1
+      for previous_file in .env LICENSE LICENSE-EXCEPTIONS.md ATTRIBUTION.md TRADEMARK.md NOTICE THIRD-PARTY-NOTICES.md compose.common.yml "compose.$EDITION.yml" gateway.conf.template release-manifest.env release-manifest.env.sha256; do
+        if [ -f "$UPGRADE_PREVIOUS_DIR/$previous_file" ]; then
+          cp -p "$UPGRADE_PREVIOUS_DIR/$previous_file" "$INSTALL_DIR/$previous_file" || exit 1
+        else
+          case "$previous_file" in
+            LICENSE-EXCEPTIONS.md|ATTRIBUTION.md|TRADEMARK.md|NOTICE|THIRD-PARTY-NOTICES.md)
+              rm -f "$INSTALL_DIR/$previous_file" || exit 1
+              ;;
+          esac
+        fi
+      done
+      # Compose prefers exported variables to the restored env file.
+      for previous_key in $(printf '%s' "${RUNTIME_ENV_KEYS:-}" | tr '|' ' '); do unset "$previous_key"; done
+      unset LINKSENSE_CPU_QUOTA_MODE LINKSENSE_DOCLING_API_CPUS LINKSENSE_DOCLING_WORKER_CPUS
+      load_strict_env "$INSTALL_DIR/.env" runtime
+      [ "$LINKSENSE_EDITION" = "$EDITION" ] || exit 1
+      if [ "$ACTION:$EDITION" = upgrade:full ] && [ -n "$UPGRADE_PREVIOUS_TOKENIZER_REVISION" ]; then
+        host_pinned_image "$BUSYBOX_IMAGE" && docker volume inspect linksense-tokenizer >/dev/null || exit 1
+        docker run --rm --network none \
+          -v linksense-tokenizer:/tokenizer \
+          "$BUSYBOX_IMAGE" sh -ec '
+            test -d "/tokenizer/releases/$1"
+            ln -sfn "releases/$1" /tokenizer/.previous
+            mv -Tf /tokenizer/.previous /tokenizer/current
+          ' sh "$UPGRADE_PREVIOUS_TOKENIZER_REVISION" >/dev/null || exit 1
       fi
-    done
-    # Exported Compose variables override the restored env file.
-    for previous_key in $(release_image_keys); do unset "${previous_key#IMAGE_}_IMAGE"; done
-    unset LINKSENSE_VERSION LINKSENSE_WORKER_IMAGE_REVISION LINKSENSE_CPU_QUOTA_MODE LINKSENSE_DOCLING_API_CPUS LINKSENSE_DOCLING_WORKER_CPUS
-    if [ "$previous_edition" = full ] && [ -n "$UPGRADE_PREVIOUS_TOKENIZER_REVISION" ]; then
-      previous_busybox=$(read_key "$INSTALL_DIR/.env" BUSYBOX_IMAGE 2>/dev/null || true)
-      host_pinned_image "$previous_busybox" && docker run --rm --network none \
-        -v linksense-tokenizer:/tokenizer \
-        "$previous_busybox" sh -ec '
-          test -d "/tokenizer/releases/$1"
-          ln -sfn "releases/$1" /tokenizer/.previous
-          mv -Tf /tokenizer/.previous /tokenizer/current
-        ' sh "$UPGRADE_PREVIOUS_TOKENIZER_REVISION" >/dev/null 2>&1 || true
     fi
+    activate_release_services >/dev/null || exit 1
+    wait_for_health || exit 1
+    if [ "$ACTION:$EDITION" = convert:core ]; then remove_empty_knowledge_network || exit 1; fi
+    rm -f "$INSTALL_DIR/upgrade.pending"
+  ); then
+    EDITION=$previous_edition
+    printf '%s\n' "The previous LinkSense configuration was restored because database migration had not started." >&2
+  else
+    host_text rollback_failed "$INSTALL_DIR/upgrade.pending" >&2
   fi
-  rm -f "$INSTALL_DIR/upgrade.pending"
-  EDITION=$previous_edition
-  activate_release_services >/dev/null 2>&1 || true
   if [ -n "$UPGRADE_BACKUP_URI" ]; then
     printf 'The validated database backup remains at %s\n' "$UPGRADE_BACKUP_URI" >&2
   fi
-  printf '%s\n' "The previous LinkSense configuration was restored because database migration had not started." >&2
 }
 
 on_exit() {
@@ -757,7 +769,8 @@ download_verified() {
   verified_sha=$3
   shift 3
   verified_cache=$TMP_ROOT/cache
-  if [ -f "$INSTALL_DIR/install.pending" ] || [ -f "$INSTALL_DIR/install-state.env" ]; then
+  if [ "$ACTION:${LINKSENSE_CONVERT_CHECK:-false}" != convert:true ] &&
+    { [ -f "$INSTALL_DIR/install.pending" ] || [ -f "$INSTALL_DIR/install-state.env" ]; }; then
     verified_cache=$INSTALL_DIR/cache
   fi
   [ ! -L "$verified_cache" ] || host_fail invalid_config cache_symlink
@@ -833,6 +846,7 @@ load_strict_env() {
     export "$key=$value"
     loaded_keys="$loaded_keys$key|"
   done < "$file"
+  if [ "$scope" = runtime ]; then RUNTIME_ENV_KEYS=$loaded_keys; fi
 }
 
 require_loaded_keys() {
@@ -1369,8 +1383,13 @@ create_install_volumes() {
   ensure_managed_volume linksense-user-data user-data
   ensure_managed_volume linksense-backups backups
   if [ "$EDITION" = full ]; then
-    for volume in linksense-elasticsearch linksense-tokenizer; do
-      docker volume inspect "$volume" >/dev/null 2>&1 || docker volume create "$volume" >/dev/null
+    for volume in $(full_data_volumes); do
+      if ! docker volume inspect "$volume" >/dev/null 2>&1; then
+        if [ "$ACTION" = convert ] && full_volume_was_installed "$volume"; then
+          fail "Missing required data volume: $volume. Restore it from backup before converting."
+        fi
+        docker volume create "$volume" >/dev/null
+      fi
     done
   fi
 }
@@ -1562,7 +1581,10 @@ download_tokenizer() (
 publish_tokenizer() {
   [ "$EDITION" = full ] || return 0
   token_stage=$TMP_ROOT/tokenizer
-  docker volume inspect linksense-tokenizer >/dev/null 2>&1 || docker volume create linksense-tokenizer >/dev/null
+  if ! docker volume inspect linksense-tokenizer >/dev/null 2>&1; then
+    [ "$ACTION" = install ] || fail "Missing required data volume: linksense-tokenizer. Restore it from backup."
+    docker volume create linksense-tokenizer >/dev/null
+  fi
   if [ "$ACTION" = repair ] || [ "$ACTION" = upgrade ]; then
     compose stop docling-api docling-worker >/dev/null 2>&1 || true
   fi
@@ -1586,10 +1608,28 @@ publish_tokenizer() {
     ' sh "$TOKENIZER_REVISION"
 }
 
+full_data_volumes() {
+  printf '%s\n' linksense-elasticsearch linksense-tokenizer
+}
+
+full_volume_was_installed() {
+  [ "${STATE_EDITION:-}" = full ] && return 0
+  case ",${STATE_DATA_VOLUMES:-}," in
+    *",$1,"*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+recorded_full_volumes() {
+  for full_volume in $(full_data_volumes); do
+    if full_volume_was_installed "$full_volume"; then printf '%s\n' "$full_volume"; fi
+  done
+}
+
 required_volumes() {
   printf '%s\n' linksense-postgres linksense-redis linksense-minio linksense-user-data linksense-backups
   if [ "$EDITION" = full ]; then
-    printf '%s\n' linksense-elasticsearch linksense-tokenizer
+    full_data_volumes
   fi
 }
 
@@ -1600,9 +1640,23 @@ required_networks() {
   fi
 }
 
+remove_empty_knowledge_network() {
+  knowledge_network_ids=$(docker network ls --no-trunc --filter 'name=^linksense-knowledge-internal$' --format '{{.ID}}') || return 1
+  for knowledge_network_id in $knowledge_network_ids; do
+    knowledge_network_identity=$(docker network inspect --format '{{.Name}}:{{index .Labels "com.docker.compose.project"}}:{{index .Labels "com.docker.compose.network"}}:{{len .Containers}}' "$knowledge_network_id") || return 1
+    if [ "$knowledge_network_identity" = "linksense-knowledge-internal:${COMPOSE_PROJECT_NAME:-linksense}:knowledge-internal:0" ]; then
+      docker network rm "$knowledge_network_id" >/dev/null || return 1
+    fi
+  done
+}
+
 verify_existing_volumes() {
   missing=false
-  for volume in $(required_volumes); do
+  existing_volumes=$(required_volumes)
+  if [ "$ACTION:$EDITION:${LINKSENSE_CONVERT_TO:-}" = convert:core:full ]; then
+    existing_volumes="$existing_volumes $(recorded_full_volumes)"
+  fi
+  for volume in $existing_volumes; do
     if ! docker volume inspect "$volume" >/dev/null 2>&1; then
       printf 'Missing required data volume: %s\n' "$volume" >&2
       missing=true
@@ -1848,12 +1902,9 @@ write_success_state() {
   for volume in $(required_volumes); do
     if [ -n "$volumes_csv" ]; then volumes_csv="$volumes_csv,$volume"; else volumes_csv=$volume; fi
   done
-  for volume in ${EXTRA_STATE_VOLUMES:-}; do
-    case ",$volumes_csv," in
-      *",$volume,"*) ;;
-      *) if [ -n "$volumes_csv" ]; then volumes_csv="$volumes_csv,$volume"; else volumes_csv=$volume; fi ;;
-    esac
-  done
+  if [ "$EDITION" = core ] && [ "$ACTION" != install ]; then
+    for volume in $(recorded_full_volumes); do volumes_csv="$volumes_csv,$volume"; done
+  fi
   networks_csv=
   for network in $(required_networks); do
     if [ -n "$networks_csv" ]; then networks_csv="$networks_csv,$network"; else networks_csv=$network; fi
@@ -2039,6 +2090,10 @@ install_action() {
 
 repair_action() {
   log_stage "Stage 2/7: load the trusted installation identity."
+  if [ -e "$INSTALL_DIR/upgrade.pending" ] || [ -L "$INSTALL_DIR/upgrade.pending" ]; then
+    host_text operation_pending >&2
+    return 1
+  fi
   state_file=$INSTALL_DIR/install-state.env
   [ -f "$state_file" ] || fail "No trusted installation state exists at $state_file; repair will not guess an instance identity."
   verify_private_file "$state_file" "The installation state"
@@ -2332,17 +2387,10 @@ convert_action() {
   log_stage "Stage 8/10: verify service readiness and edition capabilities."
   wait_for_health
   run_full_release_probe
+  if [ "$EDITION" = core ]; then remove_empty_knowledge_network; fi
   log_stage "Stage 9/10: record the verified conversion state."
   activate_management_cli
   host_save_tools
-  if [ "$EDITION" = core ]; then
-    EXTRA_STATE_VOLUMES=
-    for preserved_volume in linksense-elasticsearch linksense-tokenizer; do
-      if docker volume inspect "$preserved_volume" >/dev/null 2>&1; then
-        EXTRA_STATE_VOLUMES="$EXTRA_STATE_VOLUMES $preserved_volume"
-      fi
-    done
-  fi
   write_success_state "$CONVERT_INSTALLED_AT"
   log "Converted LinkSense from $CONVERT_FROM_EDITION to $convert_to at $RELEASE_VERSION successfully."
   print_stage_timings

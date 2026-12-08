@@ -519,6 +519,36 @@ describe("release management CLI", { concurrency: 4 }, () => {
     }
   })
 
+  cliTest("an interrupted edition conversion blocks stack changes and does not report ready", async () => {
+    const fixture = await createFixture({ edition: "core" })
+    try {
+      const pending = path.join(fixture.installDir, "upgrade.pending")
+      const checkpoint = "UPGRADE_EDITION=full\nUPGRADE_MIGRATION_STARTED=true\n"
+      await writeFile(pending, checkpoint, { mode: 0o600 })
+      await appendFile(path.join(fixture.installDir, ".env"), "LINKSENSE_EDITION=full\n")
+
+      const status = await runCli(fixture, ["status", "--json"])
+      assert.equal(status.status, 0, status.stderr)
+      assert.equal(JSON.parse(status.stdout).edition, "core")
+      assert.equal(JSON.parse(status.stdout).ready, false)
+      const humanStatus = await runCli(fixture, ["status"])
+      assert.equal(humanStatus.status, 0, humanStatus.stderr)
+      assert.match(humanStatus.stdout, /Resume the upgrade or edition conversion/u)
+
+      for (const args of [
+        ["start"], ["stop"], ["restart"], ["port", "18082"], ["repair"], ["uninstall"],
+      ]) {
+        const result = await runCli(fixture, args)
+        assert.equal(result.status, 1, args.join(" "))
+        assert.match(result.stderr, /Resume the upgrade or edition conversion/u)
+      }
+      assert.equal(await readFile(pending, "utf8"), checkpoint)
+      assert.equal(await readFile(fixture.dockerLog, "utf8"), "")
+    } finally {
+      await fixture.cleanup()
+    }
+  })
+
   cliTest("the management CLI provides a Chinese interface", async () => {
     const fixture = await createFixture()
     try {

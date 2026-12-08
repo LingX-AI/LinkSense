@@ -375,7 +375,10 @@ switches the runtime environment and Compose edition, runs the migration and
 verifies readiness. Core→Full generates the Full secrets and creates the
 Elasticsearch and tokenizer volumes; Full→Core stops the knowledge services but
 preserves their volumes and data. Interrupted conversions resume from
-`upgrade.pending`. The installed release must provide `convert.sh`; releases
+`upgrade.pending` by running the same conversion command. While the checkpoint
+exists, `linksense status --json` reports `ready: false` and service-management
+commands such as `start`, `repair`, and `uninstall` are blocked. The installed
+release must provide `convert.sh`; releases
 published before this command do not support conversion.
 
 Linux `sudo` normally removes proxy variables. Updated management launchers and
