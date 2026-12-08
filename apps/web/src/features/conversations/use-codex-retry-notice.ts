@@ -3,6 +3,8 @@ import { useCallback, useEffect, useRef, useState } from "react"
 import { getNativeCodexPayload, type ConversationEvent } from "@/api/contracts"
 
 const codexRetryNoticeDelayMs = 5_000
+// Codex release builds can suppress the first WebSocket retry notification.
+const maxStartingRetryAttempt = 2
 
 type RetryCount = Readonly<{ attempt: number; total: number }>
 
@@ -15,6 +17,7 @@ type RetryEpisode = {
   conversationId: string
   firstEventId: string
   visibleAt: number
+  hasShownCount: boolean
   notice: CodexRetryNotice
 }
 
@@ -80,6 +83,7 @@ export function useCodexRetryNotice({
   } | null>(null)
   const [episode, setEpisode] = useState<RetryEpisode | null>(null)
   const [visibleEventId, setVisibleEventId] = useState<string>()
+  const shownCountEventIdRef = useRef<string | undefined>(undefined)
 
   const observeEvent = useCallback(
     (event: ConversationEvent) => {
@@ -108,6 +112,10 @@ export function useCodexRetryNotice({
               visibleAt: sameTurn
                 ? previous.visibleAt
                 : Date.now() + codexRetryNoticeDelayMs,
+              hasShownCount:
+                sameTurn &&
+                (previous.hasShownCount ||
+                  shownCountEventIdRef.current === previous.firstEventId),
               notice: { turnId: event.turn_id, count: signal.count },
             }
           : sameTurn
@@ -147,11 +155,23 @@ export function useCodexRetryNotice({
     return () => window.clearTimeout(timer)
   }, [firstEventId, visibleAt])
 
+  const visibleEpisode =
+    activeEpisode && visibleEventId === firstEventId ? activeEpisode : null
+  const notice = visibleEpisode?.notice ?? null
+  const count = notice?.count
+  const showCount =
+    visibleEpisode !== null &&
+    count != null &&
+    (count.attempt <= maxStartingRetryAttempt || visibleEpisode.hasShownCount)
+  const numberedEventId = showCount ? firstEventId : undefined
+  useEffect(() => {
+    // Replayed events can arrive together. Record the starting count after
+    // the render commits so a hidden count cannot enable numbering.
+    if (numberedEventId) shownCountEventIdRef.current = numberedEventId
+  }, [numberedEventId])
+
   return {
-    notice:
-      activeEpisode && visibleEventId === firstEventId
-        ? activeEpisode.notice
-        : null,
+    notice: notice && count && !showCount ? { ...notice, count: null } : notice,
     observeEvent,
   }
 }

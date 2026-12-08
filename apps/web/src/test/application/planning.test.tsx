@@ -1140,7 +1140,7 @@ describe("LinkSense application", () => {
     ).toBeNull()
   })
 
-  it("waits five seconds before showing the Codex retry count and keeps the turn running", async () => {
+  it("shows a plain retry notice after five seconds when the first count is already the last attempt", async () => {
     const turnId = "30000000-0000-4000-8000-000000000002"
     const eventId = "c1:14"
     let releaseEventStream!: () => void
@@ -1207,14 +1207,13 @@ describe("LinkSense application", () => {
     await act(async () => {
       await vi.advanceTimersByTimeAsync(1)
     })
-    expect(
-      screen.getByText("正在重试（5/5）", { exact: true })
-    ).toBeVisible()
+    expect(screen.getByText("正在重试", { exact: true })).toBeVisible()
+    expect(screen.queryByText("正在重试（5/5）", { exact: true })).toBeNull()
     expect(screen.queryByText("连接正在恢复", { exact: true })).toBeNull()
     await act(async () => {
       await vi.advanceTimersByTimeAsync(75_000)
     })
-    expect(screen.getByText("正在重试（5/5）", { exact: true })).toBeVisible()
+    expect(screen.getByText("正在重试", { exact: true })).toBeVisible()
     expect(screen.getByRole("button", { name: "停止" })).toBeVisible()
     expect(requests.some(({ path }) => path.endsWith("/interrupt"))).toBe(false)
   })
