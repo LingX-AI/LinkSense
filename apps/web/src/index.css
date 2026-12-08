@@ -10210,14 +10210,6 @@ button.annotation-hover-file:focus-visible {
   line-height: var(--app-line-16);
 }
 
-.docker-resource-meter-label span,
-.docker-resource-meter-label strong {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .docker-resource-meter-label strong {
   color: var(--app-text);
   font-size: var(--app-font-12);
@@ -10255,7 +10247,7 @@ button.annotation-hover-file:focus-visible {
 }
 
 .docker-resource-meter-empty [data-slot="progress-indicator"] {
-  opacity: 0;
+  display: none;
 }
 
 /* Account surfaces remain scoped while their primary colors follow the product. */

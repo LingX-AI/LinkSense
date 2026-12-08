@@ -642,7 +642,7 @@ describe("RunnerClient health", () => {
     expect(url.searchParams.get("include_resource_usage")).toBe(includeResourceUsage ? "true" : null);
   });
 
-  it("accepts the optional development runner instance identifier", async () => {
+  it("accepts the development runner instance identifier and measured CPU quota usage", async () => {
     const runnerInstanceId = "01900000-0000-7000-8000-000000000088";
     vi.stubGlobal(
       "fetch",
@@ -671,7 +671,11 @@ describe("RunnerClient health", () => {
                 status: "available",
                 container_count: 2,
                 running_container_count: 2,
-                cpu_percent: 21.5,
+                cpu_used_cores: 0.86,
+                cpu_limit_cores: 4,
+                cpu_limit_status: "limited",
+                cpu_limit_usage_percent: 21.5,
+                cpu_sampled_container_count: 2,
                 memory_used_bytes: 512 * 1024 * 1024,
                 memory_limit_bytes: 2 * 1024 * 1024 * 1024,
                 memory_percent: 25,
@@ -694,7 +698,11 @@ describe("RunnerClient health", () => {
         services: [
           expect.objectContaining({
             key: "api",
-            cpu_percent: 21.5,
+            cpu_used_cores: 0.86,
+            cpu_limit_cores: 4,
+            cpu_limit_status: "limited",
+            cpu_limit_usage_percent: 21.5,
+            cpu_sampled_container_count: 2,
             memory_percent: 25,
           }),
         ],
