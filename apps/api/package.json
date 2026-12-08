@@ -42,7 +42,7 @@
     "@fastify/rate-limit": "11.3.0",
     "@file-type/cfbf": "^0.2.2",
     "@googleapis/docs": "^14.1.1",
-    "@googleapis/drive": "^26.0.2",
+    "@googleapis/drive": "^27.1.0",
     "@googleapis/gmail": "^22.1.0",
     "@larksuiteoapi/node-sdk": "1.77.0",
     "@linksense/shared": "workspace:*",
