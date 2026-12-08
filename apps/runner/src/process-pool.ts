@@ -155,6 +155,7 @@ import { ImageGenerationRequestError } from "./image-generation-error.js";
 import { InteractiveFormRequestError } from "./interactive-form-error.js";
 import { KnowledgeSearchRequestError } from "./knowledge-search-error.js";
 import { KnowledgeServiceRequestError } from "./knowledge-service-error.js";
+import type { KnowledgeDocumentDownloadInput, KnowledgeDocumentDownloadTicket } from "@linksense/shared";
 import { SkillCreatorRequestError } from "./skill-creator-error.js";
 import { SkillManagementRequestError } from "./skill-management-error.js";
 import { DEFAULT_KNOWLEDGE_SEARCH_TIMEOUT_MS } from "./knowledge-search-timeout.js";
@@ -4479,6 +4480,66 @@ export class AppServerProcessPool {
       ...(input.cursor === undefined ? {} : { cursor: input.cursor }),
       ...(signal ? { signal } : {}),
     });
+  }
+
+  async issueKnowledgeDocumentDownload(
+    conversationId: string,
+    token: string,
+    document: KnowledgeDocumentDownloadInput,
+    signal: AbortSignal,
+  ): Promise<KnowledgeDocumentDownloadTicket> {
+    const active = this.activeKnowledgeDownloadTurn(conversationId);
+    if (!active || !safeTokenEqual(token, active.managed.knowledgeServiceToken)) {
+      throw new KnowledgeServiceRequestError("KNOWLEDGE_DOCUMENT_DOWNLOAD_FORBIDDEN", false, 403);
+    }
+    const { turnId } = active;
+    if (!this.options.eventSink.issueKnowledgeDocumentDownload) {
+      throw new KnowledgeServiceRequestError("KNOWLEDGE_DOCUMENT_DOWNLOAD_UNAVAILABLE", true, 503);
+    }
+    const ticket = await this.options.eventSink.issueKnowledgeDocumentDownload({
+      conversationId,
+      turnId,
+      document,
+      signal,
+    });
+    if (this.activeKnowledgeDownloadTurn(conversationId)?.turnId !== turnId) {
+      throw new KnowledgeServiceRequestError("KNOWLEDGE_DOCUMENT_DOWNLOAD_FORBIDDEN", false, 403);
+    }
+    return ticket;
+  }
+
+  async downloadKnowledgeDocument(
+    conversationId: string,
+    downloadToken: string,
+    signal: AbortSignal,
+  ): Promise<Response> {
+    const active = this.activeKnowledgeDownloadTurn(conversationId);
+    if (!active) {
+      throw new KnowledgeServiceRequestError("KNOWLEDGE_DOCUMENT_DOWNLOAD_FORBIDDEN", false, 403);
+    }
+    const { turnId } = active;
+    if (!this.options.eventSink.downloadKnowledgeDocument) {
+      throw new KnowledgeServiceRequestError("KNOWLEDGE_DOCUMENT_DOWNLOAD_UNAVAILABLE", true, 503);
+    }
+    const response = await this.options.eventSink.downloadKnowledgeDocument({
+      conversationId,
+      turnId,
+      downloadToken,
+      signal,
+    });
+    if (this.activeKnowledgeDownloadTurn(conversationId)?.turnId !== turnId) {
+      await response.body?.cancel();
+      throw new KnowledgeServiceRequestError("KNOWLEDGE_DOCUMENT_DOWNLOAD_FORBIDDEN", false, 403);
+    }
+    return response;
+  }
+
+  private activeKnowledgeDownloadTurn(conversationId: string) {
+    const managed = this.processes.get(conversationId);
+    return managed?.activeTurnId && managed.activeProjectionTurnId &&
+      !managed.closing && managed.activeCollaborationMode === "default"
+      ? { managed, turnId: managed.activeProjectionTurnId }
+      : null;
   }
 
   async manageAutomation(conversationId: string, token: string, request: AutomationToolRequest, signal?: AbortSignal): Promise<unknown> {

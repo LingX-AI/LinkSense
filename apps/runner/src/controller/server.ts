@@ -6,6 +6,11 @@ import { z } from "zod"
 import { runnerRequestIdHeader, runtimeWorkspaceHeader, runtimeServiceSessionHeader, runtimeCleanupEnvironmentHeader, userWorkspacePathSchema } from "@linksense/shared"
 
 import type { RunnerConfig } from "../config.js"
+import {
+  knowledgeDownloadInternalPath,
+  knowledgeDownloadIssueInternalPath,
+  sendKnowledgeDownloadStream,
+} from "../knowledge-download-relay.js"
 import { deriveKnowledgeSearchTimeouts } from "../knowledge-search-timeout.js"
 import {
   reconcileBodySchema,
@@ -176,6 +181,8 @@ export function buildControllerServer(
     "/internal/knowledge/search",
     "/internal/knowledge/documents",
     "/internal/knowledge/document-markdown",
+    knowledgeDownloadIssueInternalPath,
+    knowledgeDownloadInternalPath,
     "/internal/skill-creator/preview",
     "/internal/skill-creator/confirm",
     "/internal/skills/execute",
@@ -421,13 +428,19 @@ async function proxyToApi(
   callerSignal?: AbortSignal,
   serviceSessionId?: string,
 ) {
+  const downloadsOriginal = requestPath === knowledgeDownloadInternalPath
+  if (downloadsOriginal || requestPath === knowledgeDownloadIssueInternalPath) {
+    reply.header("cache-control", "private, no-store")
+  }
   let response: Response
   try {
     response = await fetch(new URL(requestPath, config.LINKSENSE_API_INTERNAL_URL), {
       method: "POST",
+      ...(downloadsOriginal ? { redirect: "error" } : {}),
       headers: {
         authorization: `Bearer ${config.LINKSENSE_RUNNER_SHARED_SECRET}`,
         "content-type": "application/json",
+        ...(downloadsOriginal ? { "accept-encoding": "identity" } : {}),
         ...(serviceSessionId ? { [runtimeServiceSessionHeader]: serviceSessionId } : {}),
         "x-linksense-owner-id": ownerId,
       },
@@ -439,6 +452,14 @@ async function proxyToApi(
     })
   } catch {
     return reply.code(503).send({ error_code: "RUNNER_UNAVAILABLE" })
+  }
+  if (downloadsOriginal && response.ok) {
+    try {
+      return await sendKnowledgeDownloadStream(reply, response)
+    } catch {
+      if (reply.raw.headersSent || reply.raw.destroyed) return reply
+      return reply.code(503).send({ error_code: "KNOWLEDGE_ORIGINAL_UNAVAILABLE" })
+    }
   }
   const responseBody = Buffer.from(await response.arrayBuffer())
   const contentType = response.headers.get("content-type")

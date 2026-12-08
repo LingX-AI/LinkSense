@@ -11,6 +11,30 @@ const conversationId = "01900000-0000-7000-8000-000000000001"
 const token = "turn-token-00000000000000000000000000000000"
 
 describe("Core MCP module registry", () => {
+  it("offers original downloads in execution mode and requires exactly one document identifier", async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>()
+    const registry = createCoreMcpRegistry({ environment: defaultEnvironment(), fetch })
+    const toolName = "get_knowledge_document_download_url"
+    const document_id = "01900000-0000-7000-8000-000000000010"
+    const document_ref = "document-ref-0000000000000001"
+    expect(registry.tools.find((tool) => tool.name === toolName)?.inputSchema.oneOf).toEqual([
+      { required: ["document_id"] },
+      { required: ["document_ref"] },
+    ])
+    expect(coreMcpToolNamesFor("plan")).not.toContain(toolName)
+    for (const argumentsValue of [{}, { document_id, document_ref }, { document_id: "not-a-uuid" }]) {
+      const result = await registry.callTool({
+        toolName, argumentsValue, signal: new AbortController().signal,
+      })
+      expect(result.isError).toBe(true)
+      expect(result.content).toEqual([{
+        type: "text",
+        text: JSON.stringify({ code: "KNOWLEDGE_DOCUMENT_DOWNLOAD_INVALID", retryable: false }),
+      }])
+    }
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
   it.each(["default", "plan"] as const)(
     "discovers browser_use and preserves authorized requests in %s mode",
     async (mode) => {
@@ -172,6 +196,7 @@ describe("Core MCP module registry", () => {
       "web_search",
       "image_generation",
       "knowledge",
+      "knowledge_download",
       "interactive_form",
       "skill_creator",
       "skill_management_read",
@@ -190,6 +215,7 @@ describe("Core MCP module registry", () => {
       "web_search",
       "image_generation",
       "knowledge",
+      "knowledge_download",
       "interactive_form",
       "skill_creator",
       "skill_management_read",

@@ -90,6 +90,7 @@ describe("LinkSense Core MCP subprocess", () => {
         expect.objectContaining({ name: "search_knowledge_base" }),
         expect.objectContaining({ name: "list_knowledge_documents" }),
         expect.objectContaining({ name: "get_knowledge_document_markdown" }),
+        expect.objectContaining({ name: "get_knowledge_document_download_url" }),
         expect.objectContaining({ name: "preview_skill_zip" }),
         expect.objectContaining({ name: "install_skill" }),
       ]),
