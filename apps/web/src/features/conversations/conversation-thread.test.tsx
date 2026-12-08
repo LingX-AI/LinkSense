@@ -5647,7 +5647,7 @@ describe("conversation turn responses", () => {
     expect(within(assistantMessage).getByText("GPT-5.6 Luna")).toBeVisible()
   })
 
-  it("shows only explicitly active stream reconnect state and ignores stale retry events", () => {
+  it("renders the current Codex retry count and ignores historical retry events", () => {
     const runningTurn = {
       id: "turn-1",
       status: "running" as const,
@@ -5684,26 +5684,22 @@ describe("conversation turn responses", () => {
 
     const summary = screen.getByTestId("turn-summary-turn-1")
     expect(
-      within(summary).queryByText("正在重新连接 1/5", { exact: true })
+      within(summary).queryByText(/正在重试/u)
     ).toBeNull()
     expect(within(summary).getByText("正在思考", { exact: true })).toBeVisible()
 
     rerender(
       <ConversationThread
         conversation={conversation}
-        nativeReconnectState={{
+        codexRetryNotice={{
           turnId: "turn-1",
-          phase: "reconnecting",
-          round: 1,
-          attempt: 1,
-          roundCount: 3,
-          attemptsPerRound: 5,
+          count: { attempt: 2, total: 5 },
         }}
         onDownload={vi.fn()}
       />
     )
 
-    const reconnecting = within(summary).getByText("正在重新连接 1/5", {
+    const reconnecting = within(summary).getByText("正在重试（2/5）", {
       exact: true,
     })
     const reconnectingRow = reconnecting.closest(".turn-reconnecting-activity")
@@ -5717,40 +5713,32 @@ describe("conversation turn responses", () => {
     rerender(
       <ConversationThread
         conversation={conversation}
-        nativeReconnectState={null}
+        codexRetryNotice={{ turnId: "old-turn", count: { attempt: 1, total: 5 } }}
         onDownload={vi.fn()}
       />
     )
 
     expect(
-      within(summary).queryByText("正在重新连接 1/5", { exact: true })
+      within(summary).queryByText(/正在重试/u)
     ).toBeNull()
     expect(within(summary).getByText("正在思考", { exact: true })).toBeVisible()
   })
 
-  it("shows only the stable inline disconnect error after reconnect rounds are exhausted", () => {
-    const runningTurn = {
-      id: "turn-1",
-      status: "running" as const,
-      started_at: "2026-07-11T08:00:00.000Z",
-      completed_at: null,
-    }
-    const reconnectFailure = {
-      turnId: "turn-1",
-      phase: "failed" as const,
-      round: 3,
-      attempt: 5,
-      roundCount: 3 as const,
-      attemptsPerRound: 5 as const,
-      stoppedAtMs: Date.parse("2026-07-11T08:01:15.000Z"),
-    }
-    const { rerender } = render(
+  it("renders the actual failed turn without a stale retry notice", () => {
+    render(
       <ConversationThread
         conversation={{
           ...completedConversation,
           messages: [completedConversation.messages![0]!],
-          turns: [runningTurn],
-          running_turn: runningTurn,
+          turns: [
+            {
+              id: "turn-1",
+              status: "failed",
+              started_at: "2026-07-11T08:00:00.000Z",
+              completed_at: "2026-07-11T08:01:15.000Z",
+            },
+          ],
+          running_turn: null,
           events: [
             nativeLifecycleEvent({
               id: "event-interrupted-command",
@@ -5760,53 +5748,20 @@ describe("conversation turn responses", () => {
             }),
           ],
         }}
-        nativeReconnectState={reconnectFailure}
+        codexRetryNotice={{ turnId: "turn-1", count: { attempt: 5, total: 5 } }}
         onDownload={vi.fn()}
       />
     )
 
     const summary = screen.getByTestId("turn-summary-turn-1")
-    const error = within(summary).getByRole("alert")
-    expect(error).toHaveTextContent("stream disconnected before completion.")
-    expect(error.textContent).toBe("stream disconnected before completion.")
-    expect(error.querySelector(".lucide-circle-alert")).not.toBeNull()
-    expect(within(summary).getByText("已中断", { exact: true })).toBeVisible()
-    expect(
-      within(summary).getByText("运行了一个命令", { exact: true })
-    ).toBeVisible()
-    expect(within(summary).queryByText(/正在重新连接/u)).not.toBeInTheDocument()
+    expect(within(summary).getByText("执行失败", { exact: true })).toBeVisible()
+    expect(within(summary).queryByText(/正在重试/u)).not.toBeInTheDocument()
     expect(
       within(summary).queryByText("正在思考", { exact: true })
     ).not.toBeInTheDocument()
     expect(summary.querySelector('[aria-busy="true"]')).toBeNull()
     expect(summary.querySelector(".animate-spin")).toBeNull()
     expect(summary.querySelector(".shimmer")).toBeNull()
-
-    rerender(
-      <ConversationThread
-        conversation={{
-          ...completedConversation,
-          messages: [completedConversation.messages![0]!],
-          turns: [
-            {
-              ...runningTurn,
-              status: "interrupted",
-              completed_at: "2026-07-11T08:01:15.000Z",
-              interrupted_at: "2026-07-11T08:01:15.000Z",
-            },
-          ],
-          running_turn: null,
-        }}
-        nativeReconnectState={reconnectFailure}
-        onDownload={vi.fn()}
-      />
-    )
-
-    expect(within(summary).getByRole("alert")).toHaveTextContent(
-      "stream disconnected before completion."
-    )
-    expect(within(summary).getByText("已中断", { exact: true })).toBeVisible()
-    expect(summary.querySelector('[aria-busy="true"]')).toBeNull()
   })
 
   it("renders a static summary without an empty disclosure when no steps exist", () => {

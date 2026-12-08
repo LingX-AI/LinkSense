@@ -161,10 +161,6 @@ import {
   isConversationPathActive,
   isInteractiveApplicationRunPath,
 } from "@/features/conversations/conversation-navigation"
-import {
-  hasNativeReconnectFailure,
-  useNativeReconnectStoreRevision,
-} from "@/features/conversations/native-reconnect-simulation"
 import { SortableConversationGroup } from "@/features/conversations/sortable-conversation-group"
 import { useConversationEvents } from "@/features/conversations/use-conversation-events"
 import { formatRelativeDate } from "@/i18n/date"
@@ -561,16 +557,6 @@ function AppSidebarContent({
       sidebarConversations.filter((conversation) => !conversation.pinned_at),
     [sidebarConversations]
   )
-  const nativeReconnectStoreRevision = useNativeReconnectStoreRevision()
-  const reconnectFailedConversationIds = useMemo(() => {
-    void nativeReconnectStoreRevision
-    return new Set(
-      conversations
-        .filter((conversation) => hasNativeReconnectFailure(conversation.id))
-        .map((conversation) => conversation.id)
-    )
-  }, [conversations, nativeReconnectStoreRevision])
-
   const renameMutation = useMutation({
     mutationFn: ({ id, title }: { id: string; title: string }) =>
       apiRequest(`/conversations/${id}`, {
@@ -1113,7 +1099,6 @@ function AppSidebarContent({
               userId={user?.id}
               pinned={pinnedConversations}
               recent={recentConversations}
-              reconnectFailedConversationIds={reconnectFailedConversationIds}
               projects={projectsQuery.data ?? []}
               projectsReady={projectsQuery.isSuccess}
               sortModes={taskSortModes}
@@ -1136,11 +1121,11 @@ function AppSidebarContent({
                       location.pathname,
                       conversation
                     )
-                    const isConversationRunning =
+                    const running =
                       conversation.execution_status === "running"
                     const hasUnreadResult =
                       conversation.has_unread_completion &&
-                      !isConversationRunning &&
+                      !running &&
                       !active &&
                       !locallyReadConversationIds.has(conversation.id)
                     const hasUnreadFailure =
@@ -1154,10 +1139,6 @@ function AppSidebarContent({
                       ? t(errorCatalog[unavailableReason].message_key)
                       : undefined
                     const pinned = Boolean(conversation.pinned_at)
-                    const reconnectFailed = reconnectFailedConversationIds.has(
-                      conversation.id
-                    )
-                    const running = isConversationRunning && !reconnectFailed
                     const relativeUpdatedAt = formatRelativeDate(
                       conversation.updated_at,
                       language
@@ -1198,7 +1179,6 @@ function AppSidebarContent({
                         ref={sortable.setNodeRef}
                         data-dragging={sortable.isDragging || undefined}
                         data-running={running ? "true" : undefined}
-                        data-warning={reconnectFailed ? "true" : undefined}
                         data-unread={hasUnreadResult ? "true" : undefined}
                         className={cn(
                           "sidebar-conversation-item group relative ml-[var(--sidebar-conversation-indent,0px)] min-w-0 rounded-lg select-none",
@@ -1320,24 +1300,6 @@ function AppSidebarContent({
                             <LoaderCircleIcon
                               className="size-3.5 animate-spin [animation-duration:1.5s] motion-reduce:animate-none"
                               strokeWidth={2}
-                              aria-hidden="true"
-                            />
-                          </span>
-                        )}
-                        {reconnectFailed && (
-                          <span
-                            role="img"
-                            aria-label={t(
-                              "conversation.streamDisconnectedWarning"
-                            )}
-                            className={cn(
-                              "sidebar-conversation-warning pointer-events-none absolute top-1/2 right-2.5 flex -translate-y-1/2 items-center text-[var(--destructive)] opacity-100 group-hover:opacity-0",
-                              "group-has-data-[popup-open]:opacity-0 group-has-[:focus-visible]:opacity-0"
-                            )}
-                          >
-                            <CircleAlertIcon
-                              className="size-3.5"
-                              strokeWidth={2.2}
                               aria-hidden="true"
                             />
                           </span>

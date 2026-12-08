@@ -721,14 +721,10 @@ export const conversationMessages = {
       working: "Trabajando",
       capability_use: "Usando un plugin o Skill",
       system_capability_used: "Servicio de archivos utilizado",
-      reconnecting: "Reconectando",
-      reconnectingAttempt: "Reconectando {{attempt}}/{{total}}",
+      retrying: "Reintentando",
+      retryingAttempt: "Reintentando ({{attempt}}/{{total}})",
       error: "La ejecución ha encontrado un problema recuperable",
     },
-    streamDisconnectedBeforeCompletion:
-      "el flujo se ha desconectado antes de finalizar.",
-    streamDisconnectedWarning:
-      "Tarea detenida porque se ha desconectado el flujo de respuesta",
     nativeActivities: {
       automationRunning: "Gestionando automatizaciones",
       automationFinished: "Operación de automatización finalizada",

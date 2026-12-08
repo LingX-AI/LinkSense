@@ -339,10 +339,7 @@ import {
 } from "@/features/conversations/conversation-live-events"
 import { selectConversationModelContextUsage } from "@/features/conversations/conversation-context-usage"
 import { mapLegacyConversationActivity } from "@/features/conversations/legacy-conversation-activity"
-import {
-  isNativeStreamDisconnectRetry,
-  useNativeReconnectSimulation,
-} from "@/features/conversations/native-reconnect-simulation"
+import { useCodexRetryNotice } from "@/features/conversations/use-codex-retry-notice"
 import { normalizeLanguage } from "@/i18n"
 import { formatLongDateTime } from "@/i18n/date"
 import { downloadBlob } from "@/lib/download-blob"
@@ -907,7 +904,6 @@ export function ConversationPage({
   const pendingDetailRefreshRef = useRef(false)
   const pendingListRefreshRef = useRef(false)
   const seenEventIdsRef = useRef(new Set<string>())
-  const autoInterruptedTurnIdRef = useRef<string | null>(null)
   const observedNewTaskPromotionIdRef = useRef<string | null>(null)
   const isNewTaskPromotion =
     newTaskPromotionConversationId !== null &&
@@ -1441,18 +1437,8 @@ export function ConversationPage({
   const planMode = collaborationMode === "plan"
   const goalMode =
     goalModeState.conversationId === conversationId && goalModeState.enabled
-  const {
-    state: nativeReconnectState,
-    start: startNativeReconnect,
-    clear: clearNativeReconnect,
-  } = useNativeReconnectSimulation({
-    conversationId: isNew ? undefined : conversationId,
-    turnId: conversation?.running_turn?.id,
-  })
-  const reconnectExhausted = nativeReconnectState?.phase === "failed"
   const visuallyRunning = Boolean(
-    (running || pendingTurnExecutionActive || pendingConversationExecution) &&
-    !reconnectExhausted
+    running || pendingTurnExecutionActive || pendingConversationExecution
   )
   const sensitiveTaskId =
     !isNew && surfaceActive && !readOnly ? conversationId : undefined
@@ -1876,6 +1862,13 @@ export function ConversationPage({
       hasReusableReplayBoundary:
         isNewTaskPromotion || hasConversationLiveState(conversationId),
     })
+  const { notice: codexRetryNotice, observeEvent: observeCodexRetryEvent } =
+    useCodexRetryNotice({
+      conversationId: eventSubscriptionConversationId,
+      turnId:
+        conversation?.running_turn?.id ?? currentPendingTurnSubmission?.turnId,
+      events: conversation?.events,
+    })
 
   const settleFailedStart = useCallback(
     (event: ConversationEvent) => {
@@ -1902,7 +1895,6 @@ export function ConversationPage({
         conversationId,
         failure.start_failure.turn_id
       )
-      clearNativeReconnect()
       setPendingFirstMessageConversationId(null)
       setError(t(failure.message_key))
       scheduleConversationRefresh("detail-and-list")
@@ -1912,7 +1904,6 @@ export function ConversationPage({
       queryClient,
       pendingTurnSubmission,
       clearInterruptingConversation,
-      clearNativeReconnect,
       t,
       scheduleConversationRefresh,
     ]
@@ -1943,6 +1934,7 @@ export function ConversationPage({
         }
         if (event.id && seenEventIdsRef.current.has(event.id)) return
         if (event.id) seenEventIdsRef.current.add(event.id)
+        observeCodexRetryEvent(event)
 
         const executionTransition = getConversationExecutionTransition(event)
         if (executionTransition && conversationId) {
@@ -2086,11 +2078,6 @@ export function ConversationPage({
             isAutomationMutationItem(native.params.item)
           ) {
             void refreshAutomationQueries(queryClient, conversationId)
-          }
-          if (isNativeStreamDisconnectRetry(event)) {
-            startNativeReconnect()
-          } else {
-            clearNativeReconnect()
           }
           if (native.method === "item/reasoning/textDelta") {
             setLiveReasoningContentEvents((current) =>
@@ -2341,7 +2328,6 @@ export function ConversationPage({
           return
         }
         if (event.type === "conversation.message.delta") {
-          clearNativeReconnect()
           const delta = typeof payload.delta === "string" ? payload.delta : ""
           const itemId =
             typeof payload.item_id === "string"
@@ -2373,7 +2359,6 @@ export function ConversationPage({
             { queryKey: conversationSourcesQueryKey(conversationId) },
             { cancelRefetch: false }
           )
-          clearNativeReconnect()
           if (payload.role === "assistant") {
             const messageId =
               typeof payload.message_id === "string"
@@ -2409,10 +2394,6 @@ export function ConversationPage({
               })
             )
           }
-        }
-        if (event.type === "conversation.reconnect") {
-          startNativeReconnect()
-          return
         }
         if (
           shouldDisplayConversationActivity(event.type) &&
@@ -2456,7 +2437,6 @@ export function ConversationPage({
           event.type === "conversation.completed" ||
           event.type === "conversation.status.changed"
         ) {
-          clearNativeReconnect()
           if (
             executionTransition &&
             isTerminalConversationExecutionStatus(executionTransition.status)
@@ -2483,7 +2463,6 @@ export function ConversationPage({
       },
       [
         clearInterruptingConversation,
-        clearNativeReconnect,
         conversation?.title_source,
         conversation?.running_turn?.id,
         conversation?.turns,
@@ -2492,6 +2471,7 @@ export function ConversationPage({
         flushPendingNativeMessageDeltas,
         isNewTaskPromotion,
         liveConversationIdRef,
+        observeCodexRetryEvent,
         pendingTurnSubmission,
         pendingSubmissionBelongsToConversation,
         queryClient,
@@ -2502,7 +2482,6 @@ export function ConversationPage({
         setLiveReasoningSummaries,
         setLiveReasoningContentEvents,
         setStreamedMessages,
-        startNativeReconnect,
         synchronizeLiveConversationScope,
         t,
       ]
@@ -2598,14 +2577,12 @@ export function ConversationPage({
       return
     const timer = window.setTimeout(() => {
       clearInterruptingConversation(conversationId)
-      clearNativeReconnect()
       clearConversationLiveState(conversationId)
     }, 2_000)
     return () => window.clearTimeout(timer)
   }, [
     clearConversationLiveState,
     clearInterruptingConversation,
-    clearNativeReconnect,
     conversationId,
     conversation?.events,
     hasConversation,
@@ -4002,7 +3979,6 @@ export function ConversationPage({
     },
     onSuccess: ({ id }) => {
       clearConversationLiveState(id)
-      if (liveConversationIdRef.current === id) clearNativeReconnect()
       void refreshSubmittedConversation(id).catch(() =>
         queryClient
           .invalidateQueries({ queryKey: ["conversation", id] })
@@ -4424,27 +4400,6 @@ export function ConversationPage({
       turnId: pending.turnId,
     })
   }, [currentPendingTurnSubmission, requestTurnInterrupt])
-
-  useEffect(() => {
-    const turnId = conversation?.running_turn?.id
-    if (
-      !reconnectExhausted ||
-      !running ||
-      !conversationId ||
-      !turnId ||
-      autoInterruptedTurnIdRef.current === turnId
-    ) {
-      return
-    }
-    autoInterruptedTurnIdRef.current = turnId
-    requestTurnInterrupt({ targetConversationId: conversationId, turnId })
-  }, [
-    conversation?.running_turn?.id,
-    conversationId,
-    requestTurnInterrupt,
-    reconnectExhausted,
-    running,
-  ])
 
   const steerMutation = useMutation({
     mutationFn: async (submission: ComposerSubmission) => {
@@ -5487,13 +5442,12 @@ export function ConversationPage({
     visibleEvents,
     displayConversation.model_context_usage
   )
-  const runningPlan =
-    displayConversation.running_turn && !reconnectExhausted
-      ? selectConversationTurnPlan(
-          visibleEvents,
-          displayConversation.running_turn.id
-        )
-      : null
+  const runningPlan = displayConversation.running_turn
+    ? selectConversationTurnPlan(
+        visibleEvents,
+        displayConversation.running_turn.id
+      )
+    : null
   const persistedMessageIds = new Set(
     displayConversation.messages?.map((message) => message.id) ?? []
   )
@@ -6259,9 +6213,7 @@ export function ConversationPage({
         liveReasoningSummaries={
           hasCurrentLiveState ? liveReasoningSummaries : {}
         }
-        nativeReconnectState={
-          hasCurrentLiveState ? nativeReconnectState : undefined
-        }
+        codexRetryNotice={codexRetryNotice}
         reconcilingCompletedTurnId={
           terminalDetailReconciliation?.status === "completed"
             ? terminalDetailReconciliation.turnId

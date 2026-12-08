@@ -270,17 +270,13 @@ describe("sidebar task project controls", () => {
         id: `${project.id.slice(0, -1)}2`,
         name: "Other project",
       }
-      const view = (
-        recent: Conversation[],
-        reconnectFailedConversationIds?: ReadonlySet<string>
-      ) => (
+      const view = (recent: Conversation[]) => (
         <SidebarTaskGroups
           userId="first"
           pinned={[]}
           recent={recent}
           projects={[project, otherProject]}
           loadingMore={false}
-          reconnectFailedConversationIds={reconnectFailedConversationIds}
           onAction={vi.fn()}
         >
           {({ conversations }) =>
@@ -341,7 +337,7 @@ describe("sidebar task project controls", () => {
       expect(within(header).queryByRole("status")).not.toBeInTheDocument()
       rerender(view([runningTask]))
       expect(within(header).getByRole("status")).toBeInTheDocument()
-      rerender(view([runningTask], new Set([runningTask.id])))
+      rerender(view([{ ...runningTask, execution_status: "failed" }]))
       expect(within(header).queryByRole("status")).not.toBeInTheDocument()
       rerender(view([{ ...runningTask, project_id: otherProject.id }]))
       expect(within(header).queryByRole("status")).not.toBeInTheDocument()
