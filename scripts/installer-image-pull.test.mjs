@@ -337,14 +337,23 @@ done`, { ...stageEnvironment, DIR: dir, EDITION: edition, ACR_IMAGE: acrImage })
   })
 }
 
-for (const mode of ["signal", "image failure", "tokenizer size mismatch", "signal during PTY startup"]) {
-  test(`${mode} aborts the download stage and stops clients before releasing the lock`, t => {
+for (const [action, mode] of [
+  ["upgrade", "signal"],
+  ["upgrade", "image failure"],
+  ["upgrade", "tokenizer size mismatch"],
+  ["upgrade", "signal during PTY startup"],
+  ["install", "signal"],
+  ["install", "tokenizer size mismatch"],
+]) {
+  test(`${action}: ${mode} aborts the download stage and stops clients before releasing the lock`, t => {
     const dir = directory(t)
     const docker = path.join(dir, "docker")
     writeFileSync(docker, `#!/bin/sh
 set -eu
 case "$1" in
-  image) exit 1 ;;
+  image)
+    [ "$TEST_ACTION" = install ] && case "$3" in "$IMAGE_BUSYBOX"|"$IMAGE_POSTGRES") exit 0 ;; esac
+    exit 1 ;;
   pull)
     test -t 1
     if [ "$MODE" = "image failure" ] && [ "$2" = "$IMAGE_LINKSENSE_API" ]; then
@@ -361,7 +370,9 @@ set -eu
 printf '%s\\n' "$1" >> "$DIR/requests"
 printf '%s\\n' "$$" > "$DIR/client.curl"
 if [ "$MODE" = "tokenizer size mismatch" ]; then
-  until [ -s "$DIR/client.\${IMAGE_WEB##*@}" ]; do /bin/sleep 0.05; done
+  if [ "$TEST_ACTION" = upgrade ]; then
+    until [ -s "$DIR/client.\${IMAGE_WEB##*@}" ]; do /bin/sleep 0.05; done
+  fi
   for target do :; done
   printf fixture > "$target"
   exit 0
@@ -370,6 +381,10 @@ exec /bin/sleep 7
 `, { mode: 0o755 })
     const result = run(`${downloadStage}
 DOCKER_CLI=$DIR/docker
+ACTION=$TEST_ACTION
+probe_host_runtime() { touch "$DIR/probed"; }
+log_stage() { :; }
+publish_tokenizer() { touch "$DIR/published"; }
 host_unlock_installation() {
   test -d "$TMP_ROOT" || printf 'early tmp cleanup\\n' >> "$DIR/escape"
   for client_file in "$DIR"/client.*; do
@@ -388,13 +403,24 @@ if [ "$MODE" = "signal during PTY startup" ]; then
 fi
 case "$MODE" in
   signal)
-    (until [ -s "$DIR/client.curl" ] && [ -s "$DIR/client.\${IMAGE_WEB##*@}" ]; do /bin/sleep 0.05; done
-     kill -TERM "$$") & ;;
+    (
+      until [ -s "$DIR/client.curl" ]; do /bin/sleep 0.05; done
+      if [ "$ACTION" = upgrade ]; then
+        until [ -s "$DIR/client.\${IMAGE_WEB##*@}" ]; do /bin/sleep 0.05; done
+      fi
+      kill -TERM "$$"
+    ) & ;;
   'signal during PTY startup')
     (until [ -f "$DIR/pty-started" ]; do /bin/sleep 0.05; done
      kill -INT "$$") & ;;
 esac
-pull_release_images
+if [ "$ACTION" = install ]; then
+  release_image_keys() { printf '%s\\n' IMAGE_BUSYBOX IMAGE_POSTGRES IMAGE_LINKSENSE_API IMAGE_WEB; }
+  touch "$INSTALL_DIR/install.pending"
+  pull_release_images probe-first
+else
+  pull_release_images
+fi
 touch "$DIR/activated"
 `, {
       ...stageEnvironment,
@@ -403,7 +429,10 @@ touch "$DIR/activated"
       REAL_SCRIPT: "/usr/bin/script",
       LINKSENSE_IMAGE_MIRROR: "off",
       EDITION: mode === "signal during PTY startup" ? "core" : "full",
+      TEST_ACTION: action,
       MODE: mode,
+      IMAGE_BUSYBOX: `docker.io/library/busybox@sha256:${"f".repeat(64)}`,
+      IMAGE_POSTGRES: `docker.io/library/postgres@sha256:${"1".repeat(64)}`,
       TOKENIZER_FILE_1_SIZE: mode === "tokenizer size mismatch" ? "8" : stageEnvironment.TOKENIZER_FILE_1_SIZE,
     })
     assert.equal(result.status, mode.startsWith("signal") ? 130 : 1, result.stderr)
@@ -414,12 +443,19 @@ touch "$DIR/activated"
       assert.equal(existsSync(path.join(dir, `client.${digest}`)), false)
     } else {
       assert.equal(existsSync(path.join(dir, "client.curl")), true)
-      assert.equal(existsSync(path.join(dir, `client.${stageEnvironment.IMAGE_WEB.split("@")[1]}`)), true)
+      assert.equal(existsSync(path.join(dir, `client.${stageEnvironment.IMAGE_WEB.split("@")[1]}`)), action === "upgrade")
       assert.equal(readFileSync(path.join(dir, "requests"), "utf8").trim().split("\n").length, 1)
+    }
+    if (action === "install") {
+      assert.equal(existsSync(path.join(dir, "probed")), true)
+      assert.equal(existsSync(path.join(dir, "install", "install.pending")), true)
+      assert.equal(existsSync(path.join(dir, "install", "install-state.env")), false)
+      assert.equal(existsSync(path.join(dir, `client.${digest}`)), false)
     }
     assert.equal(existsSync(path.join(dir, "escape")), false)
     assert.equal(existsSync(path.join(dir, "unlocked")), true)
     assert.equal(existsSync(path.join(dir, "temporary")), false)
+    assert.equal(existsSync(path.join(dir, "published")), false)
     assert.equal(existsSync(path.join(dir, "activated")), false)
   })
 }
@@ -569,12 +605,22 @@ echo "$IMAGE_LINKSENSE_API"
 
 for (const [edition, resume, failure] of [
   ["core", false, ""],
+  ["full", false, ""],
   ["full", true, ""],
   ["core", false, "storage"],
   ["core", false, "busybox"],
+  ["full", false, "storage"],
+  ["full", false, "busybox"],
   ["full", true, "postgres"],
+  ["full", false, "publish"],
+  ["full", false, "bulk"],
 ]) {
-  test(`${edition} ${resume ? "resumed" : "fresh"} install ${failure ? `stops before bulk pulls when ${failure} fails` : "probes the selected images before bulk pulls"}`, t => {
+  const outcome = failure === "publish"
+    ? "resumes after tokenizer publication fails before bulk pulls"
+    : failure === "bulk"
+      ? "resumes after a bulk pull fails following successful tokenizer publication"
+      : failure ? `stops before bulk pulls when ${failure} fails` : "probes the selected images before bulk pulls"
+  test(`${edition} ${resume ? "resumed" : "fresh"} install ${outcome}`, t => {
     const dir = directory(t)
     const busybox = `docker.io/library/busybox@sha256:${"b".repeat(64)}`
     const postgres = `docker.io/library/postgres@sha256:${"c".repeat(64)}`
@@ -585,7 +631,7 @@ for (const [edition, resume, failure] of [
     const selectedBusybox = resume ? busyboxLocal : busyboxAcr
     const selectedPostgres = resume ? postgresLocal : postgres
     writeFileSync(path.join(dir, "cache"), resume ? `${busyboxLocal}\n${postgresLocal}\n` : "")
-    const result = run(`
+    const source = `
 ${[
   "install_action", "pull_images", "pull_release_images", "pull_release_batch", "pull_image", "reuse_installed_image",
   "check_release_storage", "probe_host_runtime", "probe_postgres_runtime", "write_pending_state",
@@ -635,16 +681,30 @@ host_bounded() {
 host_pull_attempt() {
   record "pull $1"
   [ "$1" != "$POSTGRES_ACR" ] || return 124
+  if [ "$FAILURE" = bulk ] && { [ "$1" = "$API_ACR" ] || [ "$1" = "$IMAGE_LINKSENSE_API" ]; }; then
+    test -f "$DIR/tokenizer-published"
+    return 124
+  fi
   printf '%s\\n' "$1" >> "$DIR/cache"
 }
 download_tokenizer() { record tokenizer; }
 write_and_activate_runtime_env() { record "activate $IMAGE_BUSYBOX $IMAGE_POSTGRES"; }
-publish_tokenizer() { :; }
+publish_tokenizer() {
+  [ "$EDITION" = full ] || return 0
+  test -f "$INSTALL_DIR/install.pending"
+  test ! -e "$INSTALL_DIR/install-state.env"
+  record "publish $IMAGE_BUSYBOX"
+  if [ "$FAILURE" = publish ]; then
+    printf 'fixture tokenizer publication failed\\n' >&2
+    return 42
+  fi
+  touch "$DIR/tokenizer-published"
+}
 create_install_volumes() { record volumes; exit 0; }
 HOST_OS=Linux
 ACTION=install
 INSTALL_DIR=$DIR/install
-TMP_ROOT=$DIR
+TMP_ROOT=$(mktemp -d "$DIR/temporary.XXXXXXXX")
 RELEASE_DOWNLOAD_JOBS=
 LINKSENSE_PLATFORM=linux-amd64
 RELEASE_VERSION=v0.3.15
@@ -654,12 +714,14 @@ if [ "$RESUME" = true ]; then
   write_pending_state
   printf '%s\\n' "BUSYBOX_IMAGE=$BUSYBOX_LOCAL" "POSTGRES_IMAGE=$POSTGRES_LOCAL" > "$INSTALL_DIR/.env"
 fi
-install_action`, {
+install_action`
+    const environment = {
       DIR: dir, EDITION: edition, RESUME: String(resume), FAILURE: failure,
       IMAGE_BUSYBOX: busybox, IMAGE_POSTGRES: postgres, IMAGE_LINKSENSE_API: image,
-      BUSYBOX_LOCAL: busyboxLocal, POSTGRES_LOCAL: postgresLocal, POSTGRES_ACR: postgresAcr,
-    })
-    assert.equal(result.status, failure ? 1 : 0, result.stderr)
+      BUSYBOX_LOCAL: busyboxLocal, POSTGRES_LOCAL: postgresLocal, POSTGRES_ACR: postgresAcr, API_ACR: acrImage,
+    }
+    const result = run(source, environment)
+    assert.equal(result.status, failure === "publish" ? 42 : Number(Boolean(failure)), result.stderr)
     const trace = readFileSync(path.join(dir, "trace"), "utf8").trim().split("\n")
     const comesBefore = (first, second) => {
       assert.ok(trace.includes(first) && trace.indexOf(first) < trace.indexOf(second), trace.join("\n"))
@@ -667,11 +729,41 @@ install_action`, {
     comesBefore("budget", "storage")
     assert.equal(trace.filter(event => event === "storage").length, 1)
     const stageFour = trace.find(event => event.startsWith("Stage 4/7:"))
-    if (failure) {
+    if (failure === "publish" || failure === "bulk") {
+      comesBefore("start postgres", stageFour)
+      comesBefore(stageFour, "tokenizer")
+      comesBefore("tokenizer", `publish ${selectedBusybox}`)
+      if (failure === "publish") {
+        assert.match(result.stderr, /fixture tokenizer publication failed/u)
+        assert.ok(!trace.includes(`pull ${acrImage}`), trace.join("\n"))
+      } else {
+        assert.match(result.stderr, /\[LS_HOST_pull\]/u)
+        comesBefore(`publish ${selectedBusybox}`, `pull ${acrImage}`)
+        comesBefore(`pull ${acrImage}`, `pull ${image}`)
+      }
+      assert.equal(existsSync(path.join(dir, "tokenizer-published")), failure === "bulk")
+      assert.ok(!trace.some(event => event === "volumes" || event.startsWith("activate ")), trace.join("\n"))
+      const pending = path.join(dir, "install", "install.pending")
+      const pendingBefore = readFileSync(pending, "utf8")
+      assert.equal(existsSync(path.join(dir, "install", "install-state.env")), false)
+      assert.equal(readFileSync(path.join(dir, "install", ".env"), "utf8"), "POSTGRES_PASSWORD=fixture\n")
+
+      const retry = run(source, { ...environment, FAILURE: "" })
+      assert.equal(retry.status, 0, retry.stderr)
+      const retried = readFileSync(path.join(dir, "trace"), "utf8").trim().split("\n").slice(trace.length)
+      assert.ok(!retried.includes("fresh"), retried.join("\n"))
+      assert.deepEqual(retried.filter(event => /^(publish |pull |activate |volumes$)/u.test(event)), [
+        `publish ${selectedBusybox}`,
+        `pull ${acrImage}`,
+        `activate ${selectedBusybox} ${selectedPostgres}`,
+        "volumes",
+      ])
+      assert.equal(readFileSync(pending, "utf8"), pendingBefore)
+    } else if (failure) {
       assert.match(result.stderr, new RegExp(`\\[LS_HOST_${{ storage: "storage", busybox: "probe", postgres: "postgres_runtime" }[failure]}\\]`, "u"))
       assert.equal(stageFour, undefined, trace.join("\n"))
       for (const event of [`pull ${acrImage}`, "tokenizer", "volumes"]) assert.ok(!trace.includes(event), trace.join("\n"))
-      assert.ok(!trace.some(event => event.startsWith("activate ")), trace.join("\n"))
+      assert.ok(!trace.some(event => /^(activate|publish) /u.test(event)), trace.join("\n"))
       assert.ok(existsSync(path.join(dir, "install", "install.pending")))
       if (failure === "storage") assert.ok(!trace.some(event => /^(pull|create) /u.test(event)), trace.join("\n"))
       if (resume) assert.equal(readFileSync(path.join(dir, "install", ".env"), "utf8"), `BUSYBOX_IMAGE=${busyboxLocal}\nPOSTGRES_IMAGE=${postgresLocal}\n`)
@@ -684,8 +776,15 @@ install_action`, {
       comesBefore(stageFour, `pull ${acrImage}`)
       comesBefore(`pull ${acrImage}`, `activate ${selectedBusybox} ${selectedPostgres}`)
       comesBefore(`activate ${selectedBusybox} ${selectedPostgres}`, "volumes")
+      if (edition === "full") {
+        comesBefore(stageFour, "tokenizer")
+        comesBefore("tokenizer", `publish ${selectedBusybox}`)
+        comesBefore(`publish ${selectedBusybox}`, `pull ${acrImage}`)
+        assert.equal(trace.filter(event => event.startsWith("publish ")).length, 1)
+      } else {
+        assert.ok(!trace.some(event => /^(tokenizer|publish )/u.test(event)), trace.join("\n"))
+      }
       if (resume) {
-        comesBefore("start postgres", "tokenizer")
         assert.deepEqual(trace.filter(event => event.startsWith("pull ")), [`pull ${acrImage}`])
       } else {
         comesBefore(`pull ${busyboxAcr}`, `create ${selectedBusybox}`)

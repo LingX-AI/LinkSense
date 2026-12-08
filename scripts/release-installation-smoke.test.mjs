@@ -26,14 +26,23 @@ test("installation accounts use random passwords within the application's 8–16
   }
 })
 
-for (const tokenizerStep of ["prepare_tokenizer", "publish_tokenizer"]) {
-  test(`the published-version fixture preserves Docker identity and startup order with ${tokenizerStep}`, t => {
+for (const [tokenizerStep, earlyPublication] of [
+  ["prepare_tokenizer", false],
+  ["publish_tokenizer", false],
+  ["publish_tokenizer", true],
+]) {
+  test(`the published-version fixture preserves Docker identity and ${earlyPublication ? "early" : "late"} startup order with ${tokenizerStep}`, t => {
     const directory = mkdtempSync(path.join(tmpdir(), "linksense-published-fixture-"))
     t.after(() => rmSync(directory, { recursive: true, force: true }))
-    const operations = ["fetch_manifest", "fetch_release_resources", "write_env", "write_pending_state", "load_runtime_env", "install_resources", "pull_images", "create_install_volumes", tokenizerStep, "start_stack", "activate_management_cli", "write_success_state"]
+    const operations = ["fetch_manifest", "fetch_release_resources", "write_env", "write_pending_state", "load_runtime_env", "install_resources", "pull_images", ...(earlyPublication ? [tokenizerStep, "create_install_volumes"] : ["create_install_volumes", tokenizerStep]), "start_stack", "activate_management_cli", "write_success_state"]
     const source = `set -eu
 release_base() { printf 'https://fixture.example'; }
-${operations.map(name => `${name}() {\n  printf '${name}\\n'; ${name === "write_pending_state" ? "STATE_STARTED_AT=fixture-started;" : name === "load_runtime_env" ? 'test "$docker_platform" = linux-arm64; test "$docker_endpoint" = unix:///var/run/docker.sock;' : name === "write_success_state" ? 'test "$1" = fixture-started;' : ""}\n}`).join("\n")}
+${operations.map(name => `${name}() {\n  printf '${name}\\n'; ${name === "write_pending_state" ? "STATE_STARTED_AT=fixture-started;" : name === "load_runtime_env" ? 'test "$docker_platform" = linux-arm64; test "$docker_endpoint" = unix:///var/run/docker.sock;' : name === "write_success_state" ? 'test "$1" = fixture-started;' : name === "pull_images" && earlyPublication ? tokenizerStep : ""}\n}`).join("\n")}
+install_action() {
+  pull_images
+  create_install_volumes
+${earlyPublication ? "" : `  ${tokenizerStep}\n`}  start_stack
+}
 log_stage "Stage 1: run the read-only host preflight."
 exit 77
 `

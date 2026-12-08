@@ -1433,6 +1433,11 @@ pull_release_images() {
     pull_release_batch IMAGE_BUSYBOX IMAGE_POSTGRES
     probe_host_runtime
     log_stage "Stage 4/7: download remaining immutable images and edition assets."
+    if [ "$EDITION" = full ]; then
+      # Publish before bulk image extraction can delay Docker's mount teardown.
+      pull_release_batch tokenizer
+      publish_tokenizer
+    fi
     set --
     for release_key in $release_keys; do
       case "$release_key" in
@@ -1440,8 +1445,9 @@ pull_release_images() {
         *) set -- "$@" "$release_key" ;;
       esac
     done
+  elif [ "$EDITION" = full ]; then
+    set -- tokenizer "$@"
   fi
-  [ "$EDITION" != full ] || set -- tokenizer "$@"
   pull_release_batch "$@"
 }
 
@@ -1492,7 +1498,7 @@ pull_release_batch() {
   [ "$pull_interrupted" = false ] || exit 130
   HOST_TRANSFER_ACTIVE_FILE=
 
-  # Install persists selected references only after both batches succeed.
+  # Install persists selected references only after all downloads succeed.
   for release_key in $batch_keys; do
     [ "$release_key" != tokenizer ] || continue
     IFS= read -r pulled_reference < "$pull_results/$release_key"
@@ -2005,9 +2011,8 @@ install_action() {
   fetch_release_resources
   install_resources
   pull_images
-  log_stage "Stage 5/7: prepare persistent volumes and edition assets."
+  log_stage "Stage 5/7: prepare persistent volumes."
   create_install_volumes
-  publish_tokenizer
   log_stage "Stage 6/7: start services and run readiness checks."
   start_stack
   wait_for_health
