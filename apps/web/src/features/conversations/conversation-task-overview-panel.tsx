@@ -1,4 +1,4 @@
-import { useCallback, useId, useState, type Ref } from "react"
+import { useCallback, useEffect, useId, useState, type Ref } from "react"
 import type { VirtualElement } from "@floating-ui/react-dom"
 import { ChevronRightIcon, LoaderCircleIcon } from "lucide-react"
 import { useTranslation } from "react-i18next"
@@ -115,6 +115,7 @@ export function ConversationTaskOverviewPanel({
     () => defaultOpen ?? readTaskOverviewOpenPreference()
   )
   const [contextCollapsed, setContextCollapsed] = useState(false)
+  const [panelMaxWidth, setPanelMaxWidth] = useState<number | null>(null)
   const open = controlledOpen ?? internalOpen
   const overview = buildConversationTaskOverview({
     events,
@@ -153,6 +154,44 @@ export function ConversationTaskOverviewPanel({
     usedTokens,
     totalTokens
   ).map((row) => ({ ...row, label: contextRowLabels[row.key] }))
+
+  useEffect(() => {
+    const virtualAnchor = anchor
+    const header = virtualAnchor?.contextElement
+    if (!open || !virtualAnchor || !(header instanceof HTMLElement)) {
+      return
+    }
+    const column = header
+      .closest(".conversation-workspace")
+      ?.querySelector(".conversation-column")
+    if (!(column instanceof HTMLElement)) {
+      return
+    }
+
+    const updateMaxWidth = () => {
+      const availableWidth =
+        virtualAnchor.getBoundingClientRect().right -
+        column.getBoundingClientRect().right
+      const rootFontSize = Number.parseFloat(
+        getComputedStyle(document.documentElement).fontSize
+      )
+      // Narrow layouts keep the floating panel instead of collapsing it.
+      setPanelMaxWidth(
+        availableWidth >= rootFontSize * 8 ? Math.floor(availableWidth) : null
+      )
+    }
+    const initialFrame = requestAnimationFrame(updateMaxWidth)
+
+    const resizeObserver = new ResizeObserver(updateMaxWidth)
+    resizeObserver.observe(header)
+    resizeObserver.observe(column)
+    window.addEventListener("resize", updateMaxWidth)
+    return () => {
+      cancelAnimationFrame(initialFrame)
+      resizeObserver.disconnect()
+      window.removeEventListener("resize", updateMaxWidth)
+    }
+  }, [anchor, open])
 
   return (
     <Popover
@@ -193,7 +232,12 @@ export function ConversationTaskOverviewPanel({
         align="end"
         side="bottom"
         sideOffset={8}
-        className="task-overview-card-border task-overview-card-shadow max-h-[calc(100dvh-6rem)] w-80 max-w-[calc(100vw-1rem)] gap-3 overflow-y-auto overscroll-contain rounded-card p-3 shadow-none ring-0"
+        style={
+          !open || panelMaxWidth === null
+            ? undefined
+            : { maxWidth: `${panelMaxWidth}px` }
+        }
+        className="task-overview-card-border task-overview-card-shadow max-h-[calc(100dvh-6rem)] w-72 max-w-[calc(100vw-1rem)] gap-3 overflow-y-auto overscroll-contain rounded-card p-3 shadow-none ring-0"
       >
         <div className="flex shrink-0 flex-col gap-3 [&>section+section]:border-t [&>section+section]:border-border/70 [&>section+section]:pt-3">
           {contextPercent !== null &&
