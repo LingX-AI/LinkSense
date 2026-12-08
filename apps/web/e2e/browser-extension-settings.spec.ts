@@ -20,8 +20,7 @@ async function useChromeBrand(page: Page) {
 
 async function mockConversation(
   page: Page,
-  conversationId: string,
-  intent?: Promise<boolean>
+  conversationId: string
 ) {
   await page.route("**/api/v1/**", async (route) => {
     const path = new URL(route.request().url()).pathname.replace("/api/v1", "")
@@ -35,8 +34,6 @@ async function mockConversation(
       }
     else if (path === "/auth/refresh") data = createE2EAuthSession("zh-CN")
     else if (path === "/me") data = E2E_ADMIN
-    else if (path.endsWith("/browser-use-intent"))
-      data = intent ? await intent : true
     else if (path === "/projects") data = []
     else if (path === `/conversations/${conversationId}/sources`)
       data = { items: [] }
@@ -69,7 +66,14 @@ async function mockConversation(
           {
             id: "40000000-0000-4000-8000-000000000001",
             role: "user",
-            content: "google 搜搜看看 guygubaby",
+            content: "用我的浏览器打开公司 OA 后台",
+            selected_capabilities: [
+              {
+                id: "builtin:capability:linksense-local-browser",
+                name: "linksense-local-browser",
+                type: "skill",
+              },
+            ],
             created_at: "2026-10-27T00:00:00Z",
           },
         ],
@@ -213,16 +217,7 @@ test("a browser request offers Browser Use and links to the focused settings sec
 }) => {
   await useChromeBrand(page)
   const conversationId = "20000000-0000-4000-8000-000000000001"
-  let finishIntent!: (value: boolean) => void
-  const intent = new Promise<boolean>((resolve) => {
-    finishIntent = resolve
-  })
-  const intentRequests: string[] = []
-  page.on("request", (request) => {
-    if (request.url().endsWith("/browser-use-intent"))
-      intentRequests.push(request.url())
-  })
-  await mockConversation(page, conversationId, intent)
+  await mockConversation(page, conversationId)
   await page.route("**/api/v1/browser-use", (route) =>
     route.fulfill({
       contentType: "application/json",
@@ -232,14 +227,10 @@ test("a browser request offers Browser Use and links to the focused settings sec
   await page.setViewportSize({ width: 1440, height: 1000 })
   await page.goto(`/conversations/${conversationId}`)
   const guide = page.getByRole("dialog", { name: "让助手操作你的本机浏览器" })
-  await expect.poll(() => intentRequests.length).toBe(1)
-  const composer = page.getByRole("textbox", { name: "任务输入框" })
-  await composer.fill("意图判断期间仍可继续输入")
-  await expect(composer).toHaveValue("意图判断期间仍可继续输入")
-  await expect(guide).toBeHidden()
-  finishIntent(true)
   await expect(guide.getByRole("link", { name: "前往安装" })).toBeVisible()
-  expect(intentRequests).toHaveLength(1)
+  const composer = page.getByRole("textbox", { name: "任务输入框" })
+  await composer.fill("引导出现时仍可继续输入")
+  await expect(composer).toHaveValue("引导出现时仍可继续输入")
   await expect(page.getByRole("textbox", { name: "任务输入框" })).toBeEnabled()
   for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: 1000 })
@@ -268,7 +259,6 @@ test("a browser request offers Browser Use and links to the focused settings sec
   await expect(trigger).toHaveAttribute("aria-expanded", "false")
   await trigger.click()
   await expect(guide.getByRole("link", { name: "前往安装" })).toBeVisible()
-  expect(intentRequests).toHaveLength(1)
   await guide.getByRole("link", { name: "前往安装" }).click()
   await expect(page).toHaveURL(/\/settings\/general#browser-extension$/u)
   const section = page.getByRole("region", { name: "Browser Use", exact: true })
@@ -283,10 +273,9 @@ test("a browser request offers Browser Use and links to the focused settings sec
   await page.getByRole("link", { name: "返回 LinkSense" }).click()
   await expect(page).toHaveURL(`/conversations/${conversationId}`)
   await expect(guide).toBeHidden()
-  expect(intentRequests).toHaveLength(1)
 })
 
-test("unsupported browsers skip intent detection and guide the user to Chrome or Edge in settings", async ({
+test("unsupported browsers skip the guide and point the user to Chrome or Edge in settings", async ({
   browser,
 }) => {
   const context = await browser.newContext({
@@ -300,10 +289,6 @@ test("unsupported browsers skip intent detection and guide the user to Chrome or
       Object.defineProperty(navigator, "userAgentData", { value: undefined })
     })
     const page = await context.newPage()
-    let intents = 0
-    page.on("request", (request) => {
-      if (request.url().endsWith("/browser-use-intent")) intents++
-    })
     await mockConversation(page, "20000000-0000-4000-8000-000000000001")
     await page.goto("/conversations/20000000-0000-4000-8000-000000000001")
     await expect(
@@ -329,7 +314,6 @@ test("unsupported browsers skip intent detection and guide the user to Chrome or
     await expect(
       section.getByRole("button", { name: "连接此浏览器" })
     ).toBeDisabled()
-    expect(intents).toBe(0)
     await page.screenshot({
       path: test.info().outputPath("browser-use-unsupported-desktop.png"),
     })

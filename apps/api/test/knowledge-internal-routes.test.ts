@@ -1,3 +1,5 @@
+import { Readable } from "node:stream"
+
 import Fastify from "fastify"
 import { describe, expect, it, vi } from "vitest"
 
@@ -134,12 +136,65 @@ describe("internalKnowledgeSearchRoutes", () => {
     })
     await app.close()
   })
+
+  it("authenticates link issuance and streams the exact original for a valid internal download", async () => {
+    const downloadToken = "a".repeat(43)
+    const document = { document_ref: "document-ref-0000000000000001" }
+    const bytes = Buffer.from([0xff, 0x00, 0x5a, 0x0d])
+    const ticket = {
+      success: true,
+      download_token: downloadToken,
+      expires_at: "2026-01-01T00:05:00.000Z",
+      filename: "原件.xlsx",
+    }
+    const issue = vi.fn().mockResolvedValue(ticket)
+    const download = vi.fn().mockResolvedValue({
+      filename: ticket.filename,
+      mimeType: "application/octet-stream",
+      sizeBytes: BigInt(bytes.length),
+      stream: Readable.from([bytes]),
+    })
+    const app = await createApp(vi.fn(), vi.fn(), vi.fn(), { issue, download })
+    const headers = {
+      authorization: `Bearer ${sharedSecret}`,
+      "x-linksense-owner-id": ownerId,
+    }
+    try {
+      const payload = { conversationId, turnId, document }
+      const url = "/internal/knowledge/document-download-url"
+      const denied = await app.inject({ method: "POST", url, payload })
+      expect(denied.statusCode).toBe(401)
+      expect(issue).not.toHaveBeenCalled()
+      const issued = await app.inject({ method: "POST", url, headers, payload })
+      expect(issued.statusCode).toBe(200)
+      expect(issued.json()).toEqual(ticket)
+      expect(issue).toHaveBeenCalledWith({ ownerId, ...payload })
+
+      const downloadRequest = {
+        method: "POST" as const,
+        url: "/internal/knowledge/document-download",
+        payload: { conversationId, turnId, downloadToken },
+      }
+      expect((await app.inject(downloadRequest)).statusCode).toBe(401)
+      expect(download).not.toHaveBeenCalled()
+      const original = await app.inject({ ...downloadRequest, headers })
+      expect(original.statusCode).toBe(200)
+      expect(original.rawPayload).toEqual(bytes)
+      expect(original.headers["content-length"]).toBe(String(bytes.length))
+      expect(original.headers["content-disposition"]).toContain("filename*=UTF-8''%E5%8E%9F%E4%BB%B6.xlsx")
+      expect(original.headers["cache-control"]).toBe("private, no-store")
+      expect(download).toHaveBeenCalledWith({ ownerId, ...downloadRequest.payload })
+    } finally {
+      await app.close()
+    }
+  })
 })
 
 async function createApp(
   search: ReturnType<typeof vi.fn>,
   listDocuments = vi.fn(),
   getDocumentMarkdown = vi.fn(),
+  documentDownloads = { issue: vi.fn(), download: vi.fn() },
 ) {
   const app = Fastify()
   await app.register(internalKnowledgeSearchRoutes, {
@@ -149,6 +204,7 @@ async function createApp(
       listDocuments,
       getDocumentMarkdown,
     } as unknown as InternalKnowledgeSearchService,
+    documentDownloads,
     sharedSecret,
   })
   return app

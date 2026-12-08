@@ -5,6 +5,8 @@ import {
   modelTokenPricePerMillionSchema,
 } from "./model-pricing.js"
 
+export const linkSenseModelStreamMaxRetries = 5
+
 export const reasoningEffortValues = [
   "minimal",
   "low",

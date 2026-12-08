@@ -2512,8 +2512,12 @@ describe("KnowledgeService", () => {
       sizeBytes: 3n,
       stream: Readable.from("png"),
     }));
-    const findKnowledgeBaseAccess = vi.fn(async () => accessRecord());
+    const findKnowledgeBaseAccess = vi.fn<KnowledgeStore["findKnowledgeBaseAccess"]>(
+      async () => accessRecord(),
+    );
+    const findKnowledgeBaseIdForDocument = vi.fn(async () => BASE_ID);
     const store = fakeStore({
+      findKnowledgeBaseIdForDocument,
       findKnowledgeBase: vi.fn(async () => baseRecord()),
       findKnowledgeBaseAccess,
       findDocument: vi.fn(async () => ({
@@ -2530,7 +2534,24 @@ describe("KnowledgeService", () => {
       ),
       writeAudit,
     });
-    const knowledge = service(store, { getOriginal });
+    const getOriginalFilename = vi.fn(async () => "diagram.png");
+    const knowledge = service(store, { getOriginal, getOriginalFilename });
+
+    await expect(
+      knowledge.getOriginalDownloadMetadata(ACTOR, { documentId: DOCUMENT_ID }),
+    ).resolves.toEqual({
+      filename: "diagram.png",
+      knowledgeBaseId: BASE_ID,
+      documentVersionId: VERSION_ID,
+    });
+    expect(findKnowledgeBaseIdForDocument).toHaveBeenCalledWith(DOCUMENT_ID);
+    expect(getOriginalFilename).toHaveBeenCalledWith({
+      knowledgeBaseId: BASE_ID,
+      documentId: DOCUMENT_ID,
+      documentVersionId: VERSION_ID,
+    });
+    expect(getOriginal).not.toHaveBeenCalled();
+    expect(writeAudit).not.toHaveBeenCalled();
 
     const preview = await knowledge.getOriginalPreview(
       ACTOR,
@@ -2555,7 +2576,7 @@ describe("KnowledgeService", () => {
     };
     expect(getOriginal).toHaveBeenNthCalledWith(1, exactInput);
     expect(getOriginal).toHaveBeenNthCalledWith(2, exactInput);
-    expect(findKnowledgeBaseAccess).toHaveBeenCalledTimes(2);
+    expect(findKnowledgeBaseAccess).toHaveBeenCalledTimes(3);
     expect(writeAudit).toHaveBeenNthCalledWith(
       1,
       expect.objectContaining({
@@ -2585,6 +2606,13 @@ describe("KnowledgeService", () => {
       }),
     );
     expect(JSON.stringify(writeAudit.mock.calls)).not.toContain("diagram.png");
+    findKnowledgeBaseAccess.mockResolvedValueOnce(null);
+    await expect(knowledge.getOriginalDownloadMetadata(ACTOR, {
+      documentId: DOCUMENT_ID,
+      knowledgeBaseId: BASE_ID,
+      documentVersionId: VERSION_ID,
+    })).rejects.toMatchObject({ code: "KNOWLEDGE_BASE_ACCESS_DENIED" });
+    expect(getOriginalFilename).toHaveBeenCalledOnce();
   });
 
   it.each(["doc", "xls", "ppt", "odt", "ods", "odp", "tif", "tiff", "bmp"])(
@@ -3338,6 +3366,7 @@ function service(
     getParsedContent?: KnowledgeDocumentAccessAdapter["getParsedContent"];
     getParsedContentChunk?: KnowledgeDocumentAccessAdapter["getParsedContentChunk"];
     getOriginal?: KnowledgeDocumentAccessAdapter["getOriginal"];
+    getOriginalFilename?: KnowledgeDocumentAccessAdapter["getOriginalFilename"];
     assertMaintenanceAvailable?: () => Promise<void>;
     assertDocumentRebuildAvailable?: () => Promise<void>;
     maxFileSizeBytes?: number;
@@ -3410,6 +3439,7 @@ function service(
           sizeBytes: 3n,
           stream: Readable.from("pdf"),
         })),
+      getOriginalFilename: overrides.getOriginalFilename ?? (async () => "manual.pdf"),
       getAsset:
         overrides.getAsset ??
         (async () => ({

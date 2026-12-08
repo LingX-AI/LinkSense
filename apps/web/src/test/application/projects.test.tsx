@@ -13,7 +13,6 @@ import {
   rememberNewProject,
 } from "@/features/projects/new-project-preference"
 import { rememberSidebarProjectOpen } from "@/features/projects/sidebar-project-preference"
-import { nativeReconnectStorageKeyPrefix } from "@/features/conversations/native-reconnect-simulation"
 
 import {
   setupApplicationTests,
@@ -58,6 +57,7 @@ function installProjectApi(
     automation?: boolean
     development?: boolean
     firstProjectId?: string | null
+    firstTaskStatus?: Conversation["execution_status"]
     listAfterRename?: Promise<void>
     newTaskEventStreamBody?: string
     newTaskEventStreamStart?: Promise<void>
@@ -69,6 +69,10 @@ function installProjectApi(
   let tasks: Conversation[] = conversations.map((task, index) =>
     conversationSchema.parse({
       ...task,
+      execution_status:
+        index === 0
+          ? (options.firstTaskStatus ?? task.execution_status)
+          : task.execution_status,
       project_id:
         index === 0
           ? options.firstProjectId === undefined
@@ -483,29 +487,14 @@ describe("task projects", () => {
   setupApplicationTests()
 
   it.each([
-    { layout: "desktop", reconnectFailed: false },
-    { layout: "mobile", reconnectFailed: false },
-    { layout: "desktop", reconnectFailed: true },
+    { layout: "desktop", status: "running" },
+    { layout: "mobile", status: "running" },
+    { layout: "desktop", status: "failed" },
   ] as const)(
-    "reflects task activity on collapsed project headers in $layout with reconnectFailed=$reconnectFailed",
-    async ({ layout, reconnectFailed }) => {
-      installProjectApi()
+    "reflects $status tasks on collapsed project headers in $layout",
+    async ({ layout, status }) => {
+      installProjectApi({ firstTaskStatus: status })
       rememberSidebarProjectOpen(user.id, workId, false)
-      if (reconnectFailed) {
-        window.localStorage.setItem(
-          `${nativeReconnectStorageKeyPrefix}:c1`,
-          JSON.stringify({
-            version: 2,
-            conversationId: "c1",
-            turnId: "turn-1",
-            phase: "failed",
-            round: 3,
-            attempt: 5,
-            startedAtMs: Date.now() - 75_000,
-            nextAttemptAtMs: null,
-          })
-        )
-      }
       const interaction = userEvent.setup()
       renderApp("/conversations/new")
       if (layout === "mobile") {
@@ -524,7 +513,7 @@ describe("task projects", () => {
       })
       const header = folder.parentElement!
       expect(folder).toHaveAttribute("aria-expanded", "false")
-      if (reconnectFailed) {
+      if (status === "failed") {
         expect(within(header).queryByRole("status")).not.toBeInTheDocument()
       } else {
         expect(
@@ -537,7 +526,7 @@ describe("task projects", () => {
         name: conversations[0].title,
       })
       const row = task.closest<HTMLElement>(".sidebar-conversation-item")!
-      if (reconnectFailed) {
+      if (status === "failed") {
         expect(within(row).queryByRole("status")).not.toBeInTheDocument()
       } else {
         expect(
@@ -546,7 +535,7 @@ describe("task projects", () => {
       }
       await interaction.click(folder)
       expect(folder).toHaveAttribute("aria-expanded", "false")
-      if (!reconnectFailed) {
+      if (status === "running") {
         expect(
           within(header).getByRole("status", { name: "执行中" })
         ).toBeInTheDocument()

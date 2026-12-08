@@ -385,6 +385,11 @@ export interface KnowledgeDocumentAccessAdapter {
     documentId: string;
     documentVersionId: string;
   }): Promise<KnowledgeOriginalFile>;
+  getOriginalFilename(input: {
+    knowledgeBaseId: string;
+    documentId: string;
+    documentVersionId: string;
+  }): Promise<string>;
   getAsset(input: {
     actorId: string;
     knowledgeBaseId: string;
@@ -643,6 +648,7 @@ export interface KnowledgeStore {
     parentEntryId: string | null;
     segments: string[];
   }): Promise<string | null>;
+  findKnowledgeBaseIdForDocument(documentId: string): Promise<string | null>;
   findDocument(
     knowledgeBaseId: string,
     documentId: string,

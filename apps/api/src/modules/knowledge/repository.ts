@@ -1406,6 +1406,14 @@ export class PrismaKnowledgeStore implements KnowledgeStore {
     return result.reverse();
   }
 
+  async findKnowledgeBaseIdForDocument(documentId: string): Promise<string | null> {
+    const document = await this.#database.knowledgeBaseDocument.findUnique({
+      where: { id: documentId, status: { not: "deleted" } },
+      select: { knowledgeBaseId: true },
+    });
+    return document?.knowledgeBaseId ?? null;
+  }
+
   async findDocument(
     knowledgeBaseId: string,
     documentId: string,

@@ -15,8 +15,6 @@ import {
   browserUseLegacyResult,
   runtimeServiceSessionHeader,
   browserUsePairExchangeSchema,
-  browserUseIntentRequestSchema,
-  browserUseIntentSchema,
 } from "@linksense/shared";
 import type { PrismaClient } from "../../generated/prisma/client.js";
 import { AppError } from "../../lib/errors.js";
@@ -24,7 +22,6 @@ import { hmacSha256 } from "../../lib/crypto.js";
 import { ok } from "../../lib/http.js";
 import { BrowserUseService } from "./service.js";
 import { browserExtensionZip } from "./extension.js";
-import type { BrowserUseIntentService } from "./intent.js";
 import type { WebSiteService } from "../web-sites/service.js";
 
 const secret = z.string().min(32).max(100);
@@ -36,7 +33,6 @@ export async function registerBrowserUseRoutes(
     prisma: PrismaClient;
     sharedSecret: string;
     socketPath: string;
-    intent: Pick<BrowserUseIntentService, "detect">;
     redis: Redis;
     rateLimitHmacSecret: string;
     webSites?: Pick<WebSiteService, "publishedSlugForOwner">;
@@ -48,11 +44,6 @@ export async function registerBrowserUseRoutes(
       routes.addHook("preHandler", routes.authenticate);
       routes.addHook("onSend", async (_request, reply) => {
         reply.header("cache-control", "private, no-store");
-      });
-      routes.post("/conversations/:id/browser-use-intent", { bodyLimit: 1000 }, async (request) => {
-        const { id } = z.strictObject({ id: z.uuid() }).parse(request.params);
-        const { message_id } = browserUseIntentRequestSchema.parse(request.body);
-        return ok(browserUseIntentSchema.parse(await options.intent.detect(request.authUser!.id, id, message_id)), request.id);
       });
       for (const path of ["/browser-use", "/local-browser"]) {
         routes.get(path, async (request) =>

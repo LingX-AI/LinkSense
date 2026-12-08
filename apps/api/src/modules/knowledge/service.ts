@@ -1498,6 +1498,28 @@ export class KnowledgeService {
     return resolved.file;
   }
 
+  async getOriginalDownloadMetadata(
+    actor: KnowledgeActor,
+    target: { documentId: string; knowledgeBaseId?: string; documentVersionId?: string },
+  ): Promise<{ filename: string; knowledgeBaseId: string; documentVersionId: string }> {
+    const { documentId, documentVersionId } = target;
+    const knowledgeBaseId = target.knowledgeBaseId ??
+      await this.#store.findKnowledgeBaseIdForDocument(documentId);
+    if (knowledgeBaseId === null) throw new AppError("KNOWLEDGE_DOCUMENT_NOT_FOUND");
+    const resolved = await this.#resolveOriginalVersion(
+      actor,
+      knowledgeBaseId,
+      documentId,
+      documentVersionId,
+    );
+    const filename = await this.#requireDocumentAccessAdapter().getOriginalFilename({
+      knowledgeBaseId,
+      documentId,
+      documentVersionId: resolved.versionId,
+    });
+    return { filename, knowledgeBaseId, documentVersionId: resolved.versionId };
+  }
+
   async getOriginalPreview(
     actor: KnowledgeActor,
     knowledgeBaseId: string,
@@ -1532,17 +1554,12 @@ export class KnowledgeService {
     documentVersionId: string;
     canonicalExtension: string;
   }> {
-    const access = await this.#requireContentAccess(actor, knowledgeBaseId);
-    const owner = access.knowledgeBase.ownerId === actor.id;
-    const resolved =
-      documentVersionId === undefined
-        ? await this.#requireReadyDocument(knowledgeBaseId, documentId, owner)
-        : await this.#requireReadableDocumentVersion(
-            knowledgeBaseId,
-            documentId,
-            documentVersionId,
-            owner,
-          );
+    const resolved = await this.#resolveOriginalVersion(
+      actor,
+      knowledgeBaseId,
+      documentId,
+      documentVersionId,
+    );
     const canonicalExtension =
       resolved.version?.canonicalExtension ??
       resolved.document.canonicalExtension;
@@ -1562,6 +1579,28 @@ export class KnowledgeService {
       documentVersionId: resolved.versionId,
       canonicalExtension,
     };
+  }
+
+  async #resolveOriginalVersion(
+    actor: KnowledgeActor,
+    knowledgeBaseId: string,
+    documentId: string,
+    documentVersionId: string | undefined,
+  ): Promise<{
+    document: KnowledgeDocumentRecord;
+    versionId: string;
+    version?: KnowledgeDocumentVersionRecord;
+  }> {
+    const access = await this.#requireContentAccess(actor, knowledgeBaseId);
+    const owner = access.knowledgeBase.ownerId === actor.id;
+    return documentVersionId === undefined
+      ? this.#requireReadyDocument(knowledgeBaseId, documentId, owner)
+      : this.#requireReadableDocumentVersion(
+          knowledgeBaseId,
+          documentId,
+          documentVersionId,
+          owner,
+        );
   }
 
   async #writeOriginalReadAudit(

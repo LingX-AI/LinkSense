@@ -342,10 +342,10 @@ describe("sidebar theme", () => {
       .split("@media (hover: none) {")[1]
       ?.split(".sidebar-link-active {")[0]
     expect(touchStyles).toMatch(
-      /\.sidebar-conversation-item\[data-running="true"\]\s+\.sidebar-conversation-link,\s*\.sidebar-conversation-item\[data-warning="true"\]\s+\.sidebar-conversation-link\s*\{[^}]*padding-right:\s*calc\(var\(--sidebar-conversation-actions-width\) \+ 22px\);/u
+      /\.sidebar-conversation-item\[data-running="true"\]\s+\.sidebar-conversation-link\s*\{[^}]*padding-right:\s*calc\(var\(--sidebar-conversation-actions-width\) \+ 22px\);/u
     )
     expect(touchStyles).toMatch(
-      /\.sidebar-conversation-running,\s*\.sidebar-conversation-warning\s*\{[^}]*right:\s*var\(--sidebar-conversation-actions-width\);[^}]*opacity:\s*1;/u
+      /\.sidebar-conversation-running\s*\{[^}]*right:\s*var\(--sidebar-conversation-actions-width\);[^}]*opacity:\s*1;/u
     )
     expect(touchStyles).toMatch(
       /\.sidebar-conversation-actions\s*\{[^}]*pointer-events:\s*auto;[^}]*opacity:\s*1;/u
@@ -373,7 +373,7 @@ describe("sidebar theme", () => {
       /\.sidebar-conversation-scroll:has\(\.sidebar-conversation-item:hover\)[\s\S]*?\.sidebar-conversation-item:not\(:hover\)[\s\S]*?\.sidebar-conversation-actions\s*\{[^}]*pointer-events:\s*none;[^}]*opacity:\s*0;/u
     )
     expect(sidebarStyles).toMatch(
-      /\.sidebar-conversation-scroll:has\(\.sidebar-conversation-item:hover\)[\s\S]*?\.sidebar-conversation-item:not\(:hover\)[\s\S]*?\.sidebar-conversation-running,[\s\S]*?\.sidebar-conversation-warning\s*\{[^}]*opacity:\s*1;/u
+      /\.sidebar-conversation-scroll:has\(\.sidebar-conversation-item:hover\)[\s\S]*?\.sidebar-conversation-item:not\(:hover\)[\s\S]*?\.sidebar-conversation-running\s*\{[^}]*opacity:\s*1;/u
     )
   })
 })

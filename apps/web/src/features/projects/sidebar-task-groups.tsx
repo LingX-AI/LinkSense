@@ -38,7 +38,6 @@ export function SidebarTaskGroups({
   projects,
   projectsReady = true,
   loadingMore,
-  reconnectFailedConversationIds,
   sortModes = defaultSidebarTaskSortModes,
   onSortModeChange,
   onAction,
@@ -52,7 +51,6 @@ export function SidebarTaskGroups({
   projects: Project[]
   projectsReady?: boolean
   loadingMore: boolean
-  reconnectFailedConversationIds?: ReadonlySet<string>
   sortModes?: SidebarTaskSortModes
   onSortModeChange?: (
     scope: SidebarTaskSortScope,
@@ -164,9 +162,7 @@ export function SidebarTaskGroups({
               hasRunningTasks={byProject
                 .get(project.id)
                 ?.some(
-                  (conversation) =>
-                    conversation.execution_status === "running" &&
-                    !reconnectFailedConversationIds?.has(conversation.id)
+                  (conversation) => conversation.execution_status === "running"
                 )}
               onAction={onAction}
               onStartTask={onStartTask}

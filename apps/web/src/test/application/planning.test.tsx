@@ -1,8 +1,7 @@
-import { nativeReconnectStorageKeyPrefix } from "@/features/conversations/native-reconnect-simulation"
 import { stableOperationId } from "@/features/conversations/operation-id"
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 import {
   setupApplicationTests,
   type PlanReviewFixtureDecision,
@@ -1141,10 +1140,14 @@ describe("LinkSense application", () => {
     ).toBeNull()
   })
 
-  it("starts and persists the inline reconnect simulation for a retryable response stream disconnect", async () => {
+  it("waits five seconds before showing the Codex retry count and keeps the turn running", async () => {
     const turnId = "30000000-0000-4000-8000-000000000002"
     const eventId = "c1:14"
-    installApiMock({
+    let releaseEventStream!: () => void
+    const eventStreamStart = new Promise<void>((resolve) => {
+      releaseEventStream = resolve
+    })
+    const { requests } = installApiMock({
       conversationOverride: {
         messages: [
           {
@@ -1163,6 +1166,7 @@ describe("LinkSense application", () => {
         turns: [{ id: turnId, status: "running" }],
         running_turn: { id: turnId, status: "running" },
       },
+      eventStreamStart,
       eventStreamBody: `id: ${eventId}\nevent: error\ndata: ${JSON.stringify({
         id: "60000000-0000-4000-8000-000000000014",
         conversation_id: "20000000-0000-4000-8000-000000000001",
@@ -1179,6 +1183,7 @@ describe("LinkSense application", () => {
             turnId: "turn-native-1",
             willRetry: true,
             error: {
+              message: "Reconnecting... 5/5",
               codexErrorInfo: {
                 responseStreamDisconnected: { httpStatusCode: null },
               },
@@ -1191,26 +1196,31 @@ describe("LinkSense application", () => {
     })
 
     renderApp()
-
+    expect(await screen.findByRole("button", { name: "停止" })).toBeVisible()
+    vi.useFakeTimers()
+    await act(async () => {
+      releaseEventStream()
+      await eventStreamStart
+      await vi.advanceTimersByTimeAsync(4_999)
+    })
+    expect(screen.queryByText(/正在(?:重新连接|重试)/u)).toBeNull()
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1)
+    })
     expect(
-      await screen.findByText("正在重新连接 1/5", { exact: true })
+      screen.getByText("正在重试（5/5）", { exact: true })
     ).toBeVisible()
     expect(screen.queryByText("连接正在恢复", { exact: true })).toBeNull()
-    expect(
-      JSON.parse(
-        window.localStorage.getItem(`${nativeReconnectStorageKeyPrefix}:c1`) ??
-          "null"
-      )
-    ).toMatchObject({
-      conversationId: "c1",
-      turnId,
-      phase: "reconnecting",
-      round: 1,
-      attempt: 1,
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(75_000)
     })
+    expect(screen.getByText("正在重试（5/5）", { exact: true })).toBeVisible()
+    expect(screen.getByRole("button", { name: "停止" })).toBeVisible()
+    expect(requests.some(({ path }) => path.endsWith("/interrupt"))).toBe(false)
   })
 
   it("keeps normal thinking for retryable native errors that are not stream disconnects", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
     const turnId = "30000000-0000-4000-8000-000000000002"
     const eventId = "c1:15"
     installApiMock({
@@ -1247,7 +1257,10 @@ describe("LinkSense application", () => {
             threadId: "thread-native-1",
             turnId: "turn-native-1",
             willRetry: true,
-            error: { codexErrorInfo: "serverOverloaded" },
+            error: {
+              message: "Reconnecting... 1/5",
+              codexErrorInfo: "serverOverloaded",
+            },
           },
         },
         sse_event_id: eventId,
@@ -1258,78 +1271,85 @@ describe("LinkSense application", () => {
     renderApp()
 
     expect(await screen.findByText("正在思考", { exact: true })).toBeVisible()
-    expect(screen.queryByText("正在重新连接 1/5", { exact: true })).toBeNull()
-    expect(
-      window.localStorage.getItem(`${nativeReconnectStorageKeyPrefix}:c1`)
-    ).toBeNull()
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5_000)
+    })
+    expect(screen.queryByText(/正在重试/u)).toBeNull()
   })
 
-  it("interrupts an exhausted turn, stops loading, and marks the task with a red warning", async () => {
-    window.localStorage.setItem(
-      `${nativeReconnectStorageKeyPrefix}:c1`,
-      JSON.stringify({
-        version: 2,
-        conversationId: "c1",
-        turnId: "turn-1",
-        phase: "failed",
-        round: 3,
-        attempt: 5,
-        startedAtMs: Date.now() - 75_000,
-        nextAttemptAtMs: null,
-      })
-    )
-    const { requests } = installApiMock()
-
+  it("shows a Codex failure immediately when it arrives in the retry notice delay", async () => {
+    const turnId = "30000000-0000-4000-8000-000000000002"
+    const runningTurn = { id: turnId, status: "running" }
+    const failedTurn = { id: turnId, status: "failed" }
+    const nativeParams = { threadId: "thread-native-1" }
+    const event = (
+      sequence: number,
+      method: "error" | "turn/completed",
+      params: Record<string, unknown>
+    ) => ({
+      id: `60000000-0000-4000-8000-0000000000${sequence}`,
+      conversation_id: "20000000-0000-4000-8000-000000000001",
+      turn_id: turnId,
+      sequence_no: sequence,
+      event_type: method,
+      visibility: method === "error" ? "user_collapsed" : "user_visible",
+      payload: {
+        schema_version: 2,
+        source: "codex_app_server",
+        method,
+        params: { ...nativeParams, ...params },
+      },
+      sse_event_id: `c1:${sequence}`,
+      created_at: "2026-07-18T08:00:14.000Z",
+    })
+    const retry = event(14, "error", {
+      turnId: "turn-native-1",
+      willRetry: true,
+      error: {
+        message: "Reconnecting... 2/5",
+        codexErrorInfo: { responseStreamDisconnected: { httpStatusCode: null } },
+      },
+    })
+    const terminal = event(15, "turn/completed", {
+      turn: { id: "turn-native-1", status: "failed" },
+    })
+    let failed = false
+    let releaseEventStream!: () => void
+    const eventStreamStart = new Promise<void>((resolve) => {
+      releaseEventStream = resolve
+    })
+    const { requests } = installApiMock({
+      eventStreamStart,
+      eventStreamBody: `id: c1:15\nevent: turn/completed\ndata: ${JSON.stringify(terminal)}\n\n`,
+      conversationGetResponse: async () =>
+        json({
+          success: true,
+          data: {
+            ...conversation,
+            messages: [
+              { id: "m1", role: "user", turn_id: turnId, content: "继续完成" },
+            ],
+            execution_status: failed ? "failed" : "running",
+            turns: [failed ? failedTurn : runningTurn],
+            running_turn: failed ? null : runningTurn,
+            events: failed ? [retry, terminal] : [retry],
+            last_event_id: failed ? "c1:15" : "c1:14",
+          },
+        }),
+    })
     renderApp()
-
-    const inlineError = await screen.findByRole("alert", undefined, {
-      timeout: 15_000,
+    expect(await screen.findByRole("button", { name: "停止" })).toBeVisible()
+    expect(screen.queryByText(/正在重试/u)).toBeNull()
+    await act(async () => {
+      failed = true
+      releaseEventStream()
+      await eventStreamStart
     })
-    expect(inlineError).toHaveTextContent(
-      "stream disconnected before completion."
-    )
-    await waitFor(() => {
-      expect(requests).toContainEqual(
-        expect.objectContaining({
-          path: "/api/v1/conversations/c1/turns/turn-1/interrupt",
-          method: "POST",
-        })
-      )
-    })
-
-    const sidebar = screen.getByRole("complementary", {
-      name: "LinkSense 导航",
-    })
-    const title = within(sidebar).getByText("活动风险评估")
-    const item = title.closest(".sidebar-conversation-item")
-    const link = title.closest("a")
-    expect(item).toHaveAttribute("data-warning", "true")
-    expect(item).not.toHaveAttribute("data-running")
-    expect(link).not.toHaveAttribute("aria-busy")
-    const warning = within(item as HTMLElement).getByRole("img", {
-      name: "任务因流连接中断而终止",
-    })
-    expect(warning).toHaveClass(
-      "sidebar-conversation-warning",
-      "text-[var(--destructive)]"
-    )
-    expect(warning.querySelector(".lucide-circle-alert")).toHaveClass(
-      "size-3.5"
-    )
-    expect(
-      within(item as HTMLElement).queryByRole("status", { name: "执行中" })
-    ).toBeNull()
-
+    const summary = screen.getByTestId(`turn-summary-${turnId}`)
+    expect(await within(summary).findByText("执行失败", { exact: true })).toBeVisible()
+    expect(screen.queryByText(/正在重试/u)).toBeNull()
     expect(screen.queryByRole("button", { name: "停止" })).toBeNull()
-    expect(screen.getByRole("button", { name: "发送" })).toHaveAttribute(
-      "aria-disabled",
-      "true"
-    )
-    const summary = screen.getByTestId("turn-summary-turn-1")
-    expect(within(summary).getByText("已中断", { exact: true })).toBeVisible()
-    expect(summary.querySelector('[aria-busy="true"]')).toBeNull()
-    expect(summary.querySelector(".animate-spin")).toBeNull()
-    expect(summary.querySelector(".shimmer")).toBeNull()
+    expect(requests.some(({ path }) => path.endsWith("/interrupt"))).toBe(false)
   })
 
   it("derives the same operation id after a reload for the same submission", async () => {

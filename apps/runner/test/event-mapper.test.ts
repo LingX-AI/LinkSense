@@ -299,6 +299,38 @@ describe("mapCodexNotification", () => {
     ).toEqual([]);
   });
 
+  it("preserves Codex's native retry count in its display-safe notification", () => {
+    expect(mapCodexNotification({
+      method: "error",
+      params: {
+        threadId: "thr_1",
+        turnId: "turn_1",
+        willRetry: true,
+        error: {
+          message: "Reconnecting... 2/5",
+          codexErrorInfo: {
+            responseStreamDisconnected: { httpStatusCode: null },
+          },
+          additionalDetails: "private-upstream-detail",
+        },
+      },
+    })).toEqual([{
+      method: "error",
+      visibility: "user_collapsed",
+      params: {
+        threadId: "thr_1",
+        turnId: "turn_1",
+        willRetry: true,
+        error: {
+          message: "Reconnecting... 2/5",
+          codexErrorInfo: {
+            responseStreamDisconnected: { httpStatusCode: null },
+          },
+        },
+      },
+    }]);
+  });
+
   it("forwards retryable and terminal errors with sanitized failure messages", () => {
     const retryable = mapCodexNotification({
       method: "error",
@@ -823,6 +855,32 @@ describe("mapCodexNotification", () => {
     };
     expect(completedItem(mapCodexNotification(notification))).toMatchObject({ imageGenerationFailureCode: code });
     expect(completedItem(mapCodexNotification({ ...notification, params: { ...notification.params, item: { ...notification.params.item, server: "other_server" } } }))).not.toHaveProperty("imageGenerationFailureCode");
+  });
+
+  it("projects only the safe failure code from a terminal browser_use result", () => {
+    const notification = {
+      method: "item/completed",
+      params: { threadId: "thr_1", turnId: "turn_1", item: {
+        type: "mcpToolCall", id: "browser-call", server: "linksense_core", tool: "browser_use", status: "completed",
+        result: { content: [{ type: "text", text: JSON.stringify({
+          ok: false, code: "BROWSER_USE_NOT_CONNECTED", retryable: false,
+          help_path: "/settings/general#browser-extension",
+        }) }] },
+      } },
+    };
+    expect(completedItem(mapCodexNotification(notification))).toMatchObject({
+      browserUseFailureCode: "BROWSER_USE_NOT_CONNECTED",
+    });
+    const unrelatedServer = mapCodexNotification({
+      ...notification,
+      params: { ...notification.params, item: { ...notification.params.item, server: "other_server" } },
+    });
+    expect(completedItem(unrelatedServer)).not.toHaveProperty("browserUseFailureCode");
+    const success = mapCodexNotification({
+      ...notification,
+      params: { ...notification.params, item: { ...notification.params.item, result: { content: [{ type: "text", text: JSON.stringify({ ok: true, browser: "local", data: {} }) }] } } },
+    });
+    expect(completedItem(success)).not.toHaveProperty("browserUseFailureCode");
   });
 
   it("projects only the no-available-bases outcome from knowledge search results", () => {

@@ -18,6 +18,7 @@ import { collectKnowledgeAssetReferenceIds } from "./knowledge-asset-reference.j
 import type { KnowledgeMaintenanceGate } from "./maintenance.js";
 import type { KnowledgeActor } from "./types.js";
 import type { CheckKnowledgeAssetPublication, ConversationAssetSnapshotWriter } from "./conversation-asset-snapshots.js";
+import { resolveKnowledgeTurnActor } from "./turn-scope.js";
 
 const MAX_MCP_RESPONSE_BYTES = 2 * 1024 * 1024;
 const MAX_DOCUMENTS_PER_TOOL_PAGE = 100;
@@ -527,44 +528,8 @@ export class InternalKnowledgeSearchService {
     };
   }> {
     input.signal?.throwIfAborted();
-    const [turn, startIntent, user] = await Promise.all([
-      this.prisma.conversationTurn.findFirst({
-        where: {
-          id: input.turnId,
-          conversationId: input.conversationId,
-          submittedBy: input.ownerId,
-          status: "running",
-        },
-        select: { id: true },
-      }),
-      this.prisma.conversationTurnStartIntent.findFirst({
-        where: {
-          projectionTurnId: input.turnId,
-          conversationId: input.conversationId,
-          ownerId: input.ownerId,
-          runnerStatus: "runner_succeeded",
-        },
-        select: { projectionTurnId: true },
-      }),
-      this.prisma.user.findUnique({
-        where: { id: input.ownerId },
-        select: { id: true, role: true, status: true },
-      }),
-    ]);
-    if (
-      (turn === null && startIntent === null) ||
-      user === null ||
-      (user.role !== "user" && user.role !== "admin") ||
-      user.status !== "active"
-    ) {
-      throw new AppError("FORBIDDEN");
-    }
-    const actor: KnowledgeActor = {
-      id: user.id,
-      role: user.role,
-      status: "active",
-    };
-    const projectionTurnId = turn?.id ?? startIntent!.projectionTurnId;
+    const actor = await resolveKnowledgeTurnActor(this.prisma, input);
+    const projectionTurnId = input.turnId;
     const scope = await this.scopes.getTurnRetrievalScope(actor, {
       turnId: projectionTurnId,
     });
