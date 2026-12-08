@@ -223,7 +223,7 @@ overrides:
   uuid@<11.1.1: 11.1.1
   valibot@<1.4.2: 1.4.2
   exceljs>archiver: 7.0.1
-  exceljs>unzipper: 0.12.3
+  exceljs>unzipper: 0.12.5
   exceljs>uuid: 11.1.1
 
 patchedDependencies:
@@ -11686,9 +11686,6 @@ packages:
     resolution: {integrity: sha512-pjy2bYhSsufwWlKwPc+l3cN7+wuJlK6uz0YdJEOlQDbl6jo/YlPi4mb8agUkVC8BF7V8NuzeyPNqRksA3hztKQ==}
     engines: {node: '>= 0.8'}
 
-  unzipper@0.12.3:
-    resolution: {integrity: sha512-PZ8hTS+AqcGxsaQntl3IRBw65QrBI6lxzqDEL7IAo/XCEqRTKGfOX56Vea5TH9SZczRVxuzk1re04z/YjuYCJA==}
-
   unzipper@0.12.5:
     resolution: {integrity: sha512-tXYOi9R57Uj/2Z25SOs5RRSzq886MBQj2gY8dPL+xl/kv6s6SvByoKfAtvfVeEuhntWDgjd2o9p2lb4TVPAz0A==}
 
@@ -19860,7 +19857,7 @@ snapshots:
       readable-stream: 3.6.2
       saxes: 5.0.1
       tmp: 0.2.7
-      unzipper: 0.12.3
+      unzipper: 0.12.5
       uuid: 11.1.1
     transitivePeerDependencies:
       - bare-abort-controller
@@ -25169,14 +25166,6 @@ snapshots:
   universalify@2.0.1: {}
 
   unpipe@1.0.0: {}
-
-  unzipper@0.12.3:
-    dependencies:
-      bluebird: 3.7.2
-      duplexer2: 0.1.4
-      fs-extra: 11.4.1
-      graceful-fs: 4.2.12
-      node-int64: 0.4.0
 
   unzipper@0.12.5:
     dependencies:
