@@ -15,7 +15,7 @@ import (
 
 const closeToTrayPreference = "desktop.closeToTray"
 
-// trayIcon is the monochrome LinkSense L rendered as a menu-bar template.
+// trayIcon is the monochrome LinkSense L rendered as a system template.
 //
 //go:embed tray.png
 var trayIcon []byte
@@ -109,7 +109,9 @@ func (d *Desktop) installShell(dataRoot string) {
 	mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) { shortcut.quitBinding() })
 	mygo.App.OnQuitCanceled(shortcut.restore)
 	tray, err := mygo.NewTray(mygo.TrayOptions{
-		ID: "linksense-main", Icon: trayIcon, IconIsTemplate: runtime.GOOS == "darwin", ToolTip: "LinkSense",
+		ID: "linksense-main", Icon: trayIcon,
+		IconIsTemplate: runtime.GOOS == "darwin" || runtime.GOOS == "windows",
+		ToolTip:        "LinkSense",
 	})
 	if err != nil {
 		d.closeToTray = false
