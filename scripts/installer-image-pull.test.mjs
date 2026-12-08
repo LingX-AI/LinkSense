@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { spawnSync } from "node:child_process"
 import { createHash } from "node:crypto"
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import test from "node:test"
@@ -415,8 +415,9 @@ case "$MODE" in
       kill -TERM "$$"
     ) & ;;
   'signal during PTY startup')
+    # macOS Bash 3.2 can miss a shell-only SIGINT while waiting for a foreground command.
     (until [ -f "$DIR/pty-started" ]; do /bin/sleep 0.05; done
-     kill -INT "$$") & ;;
+     kill -TERM "$$") & ;;
 esac
 if [ "$ACTION" = install ]; then
   touch "$INSTALL_DIR/install.pending"
@@ -434,12 +435,13 @@ touch "$DIR/activated"
       MODE: mode,
       TOKENIZER_FILE_1_SIZE: mode === "tokenizer size mismatch" ? "8" : stageEnvironment.TOKENIZER_FILE_1_SIZE,
     })
-    assert.equal(result.status, mode.startsWith("signal") ? 130 : 1, result.stderr)
+    const diagnostic = [result.error?.code, result.signal, result.stderr].filter(Boolean).join("\n")
+    assert.equal(result.status, mode.startsWith("signal") ? 130 : 1, diagnostic)
     if (mode === "image failure") assert.match(result.stderr, /\[LS_HOST_pull\]/u)
     if (mode === "tokenizer size mismatch") assert.match(result.stderr, /Size mismatch for tokenizer file/u)
     if (mode === "signal during PTY startup") {
-      assert.equal(existsSync(path.join(dir, "client.curl")), false)
-      assert.equal(existsSync(path.join(dir, `client.${digest}`)), false)
+      assert.equal(existsSync(path.join(dir, "pty-started")), true)
+      assert.deepEqual(readdirSync(dir).filter(file => file.startsWith("client.")), [])
     } else {
       assert.equal(existsSync(path.join(dir, "client.curl")), true)
       assert.equal(existsSync(path.join(dir, `client.${stageEnvironment.IMAGE_WEB.split("@")[1]}`)), action === "upgrade")
