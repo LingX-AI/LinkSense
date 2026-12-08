@@ -2,12 +2,16 @@ import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 
 import {
+  browserUseFailureCodes,
+  browserUseResultSchema,
+  browserUseToolName,
   coreMcpServerKey,
   codexMessagePhaseSchema,
   imageGenerationMcpSuccessSchema,
   imageGenerationMcpFailureSchema,
   knowledgeNoAvailableBasesCodeSchema,
   knowledgeSearchFailureSchema,
+  legacyLocalBrowserToolName,
   runnerCodexErrorInfoSchema,
   runnerCodexEventSchema,
   runnerCodexItemSchema,
@@ -1070,6 +1074,8 @@ function sanitizeItem(
       }
       const failureCode = projectKnowledgeSearchFailureCode(item);
       if (failureCode) result.failureCode = failureCode;
+      const browserUseFailureCode = projectBrowserUseFailureCode(item);
+      if (browserUseFailureCode) result.browserUseFailureCode = browserUseFailureCode;
       const imageOutcome = projectImageGenerationOutcome(item);
       if (imageOutcome) Object.assign(result, imageOutcome);
       copyNullableNonnegativeNumber(result, item, "durationMs");
@@ -2087,6 +2093,40 @@ type ImageGenerationOutcome = {
   generatedImageFileIds?: string[];
   imageGenerationFailureCode?: ImageGenerationMcpFailure["code"];
 };
+
+type BrowserUseFailureCode = (typeof browserUseFailureCodes)[number];
+
+function projectBrowserUseFailureCode(
+  item: Record<string, unknown>,
+): BrowserUseFailureCode | null {
+  if (
+    item.server !== coreMcpServerKey ||
+    (item.tool !== browserUseToolName &&
+      item.tool !== legacyLocalBrowserToolName) ||
+    item.status === "inProgress"
+  ) {
+    return null;
+  }
+  const result = asRecord(item.result);
+  const parseOutcome = (value: unknown): BrowserUseFailureCode | null => {
+    const parsed = browserUseResultSchema.safeParse(value);
+    return parsed.success && !parsed.data.ok ? parsed.data.code : null;
+  };
+  const structured = parseOutcome(result.structuredContent);
+  if (structured) return structured;
+  if (!Array.isArray(result.content)) return null;
+  for (const block of result.content.slice(0, 8)) {
+    const content = asRecord(block);
+    if (content.type !== "text" || typeof content.text !== "string") continue;
+    try {
+      const parsed = parseOutcome(JSON.parse(content.text));
+      if (parsed) return parsed;
+    } catch {
+      // Invalid tool text cannot establish a browser failure outcome.
+    }
+  }
+  return null;
+}
 
 function projectImageGenerationOutcome(
   item: Record<string, unknown>,

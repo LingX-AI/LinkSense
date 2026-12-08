@@ -12,13 +12,69 @@ vi.mock("@/features/browser-use/browser-support", () => ({
 }))
 setupApplicationTests()
 
+it("offers setup when the local browser tool reports not connected in the latest turn", async () => {
+  vi.mocked(browserExtensionRequest).mockResolvedValue({ detected: false })
+  installApiMock({
+    conversationOverride: {
+      messages: [
+        {
+          id: "runtime-request",
+          role: "user",
+          content: "打开我登录的后台",
+          turn_id: "turn-runtime",
+        },
+      ],
+      turns: [{ id: "turn-runtime", status: "completed" }],
+      running_turn: null,
+      events: [
+        {
+          id: "event-runtime",
+          type: "item/completed",
+          turn_id: "turn-runtime",
+          created_at: "2026-12-08T00:00:00.000Z",
+          sequence_no: 1,
+          payload: {
+            schema_version: 2,
+            source: "codex_app_server",
+            method: "item/completed",
+            params: {
+              threadId: "thread-1",
+              turnId: "turn-runtime",
+              item: {
+                type: "mcpToolCall",
+                id: "browser-call",
+                server: "linksense_core",
+                tool: "browser_use",
+                status: "failed",
+                browserUseFailureCode: "BROWSER_USE_NOT_CONNECTED",
+              },
+            },
+          },
+        },
+      ],
+    },
+  })
+  renderApp("/conversations/c1")
+  expect(await screen.findByRole("link", { name: "前往安装" })).toBeVisible()
+})
+
 it("opens Browser Use settings from a browser request, focuses and scrolls to the section, then returns to the same chat", async () => {
   vi.mocked(browserExtensionRequest).mockResolvedValue({ detected: false })
   const { requests } = installApiMock({
-    browserUseIntent: true,
     conversationOverride: {
       messages: [
-        { id: "browser-request", role: "user", content: "帮我打开一个网页" },
+        {
+          id: "browser-request",
+          role: "user",
+          content: "用我的浏览器打开公司 OA",
+          selected_capabilities: [
+            {
+              id: "builtin:capability:linksense-local-browser",
+              name: "linksense-local-browser",
+              type: "skill",
+            },
+          ],
+        },
       ],
     },
   })

@@ -3,10 +3,9 @@ import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { ArrowUpRightIcon, PuzzleIcon } from "lucide-react"
 import { useTranslation } from "react-i18next"
 import { Link, useLocation } from "react-router-dom"
-import { browserUseIntentSchema } from "@linksense/shared"
+import { builtInCapabilityId } from "@linksense/shared"
 
 import type { ConversationMessage } from "@/api/contracts"
-import { apiRequest } from "@/api/client"
 import { conversationSettingsReturnState } from "@/components/shell/settings-return-navigation"
 import { Button } from "@/components/ui/button"
 import {
@@ -26,15 +25,20 @@ import { browserExtensionSettingsPath } from "./settings-path"
 
 export function BrowserUsePrompt({
   userId,
-  conversationId,
   messages,
+  runtimeSetupRequired = false,
 }: {
   userId: string
-  conversationId?: string
   messages: readonly Pick<
     ConversationMessage,
-    "id" | "role" | "content" | "delivery_status"
+    | "id"
+    | "role"
+    | "content"
+    | "delivery_status"
+    | "selected_capabilities"
+    | "turn_id"
   >[]
+  runtimeSetupRequired?: boolean
 }) {
   const { t } = useTranslation()
   const location = useLocation()
@@ -50,36 +54,38 @@ export function BrowserUsePrompt({
     }
   })
   const latestRequest = messages.findLast((message) => message.role === "user")
+  const latestRequestSelectedBrowserUse =
+    latestRequest?.selected_capabilities?.some(
+      (capability) =>
+        capability.id === builtInCapabilityId("linksense-local-browser")
+    ) ?? false
   const extension = useBrowserExtensionState(userId)
   const needsSetup =
     supportedBrowser &&
     Boolean(extension.data) &&
     !extension.isError &&
     extension.data?.pairing_mode !== "connected"
-  const intent = useQuery({
-    queryKey: ["browser-use-intent", userId, conversationId, latestRequest?.id],
-    queryFn: async ({ signal }) => {
-      if (!conversationId || !latestRequest) return false
+  const triggerKey =
+    !latestRequest || latestRequest?.delivery_status === "sending" ||
+    latestRequest?.id.startsWith("optimistic-")
+      ? null
+      : runtimeSetupRequired
+        ? `runtime:${latestRequest.turn_id ?? latestRequest.id}`
+        : latestRequestSelectedBrowserUse
+          ? `manual:${latestRequest.id}`
+          : null
+  // Deterministic triggers only: check the live extension state once per
+  // trigger. No model inference and no per-message API request.
+  const connectionCheck = useQuery({
+    queryKey: ["browser-use-connection-check", userId, triggerKey],
+    queryFn: async () => {
       const current = await browserExtensionRequest("detect", undefined, {
         owner_id: userId,
       })
-      if (signal.aborted) return false
       queryClient.setQueryData(browserExtensionConnectionKey(userId), current)
-      if (current.pairing_mode === "connected") return false
-      return apiRequest(`/conversations/${conversationId}/browser-use-intent`, {
-        method: "POST",
-        body: { message_id: latestRequest.id },
-        schema: browserUseIntentSchema,
-        signal,
-        priority: "low",
-      }).catch(() => false)
+      return current
     },
-    enabled:
-      needsSetup &&
-      !dismissed &&
-      Boolean(conversationId && latestRequest?.content.trim()) &&
-      latestRequest?.delivery_status !== "sending" &&
-      !latestRequest?.id.startsWith("optimistic-"),
+    enabled: needsSetup && !dismissed && triggerKey !== null,
     retry: false,
     retryOnMount: false,
     staleTime: Infinity,
@@ -89,9 +95,16 @@ export function BrowserUsePrompt({
     refetchOnReconnect: false,
   })
 
-  if (dismissed || !needsSetup || intent.data !== true) return null
+  if (
+    dismissed ||
+    !needsSetup ||
+    triggerKey === null ||
+    !connectionCheck.data ||
+    connectionCheck.data.pairing_mode === "connected"
+  )
+    return null
 
-  const detected = extension.data?.detected === true
+  const detected = connectionCheck.data.detected === true
   function dismiss(): void {
     setDismissed(true)
     try {

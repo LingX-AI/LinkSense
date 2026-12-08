@@ -63,8 +63,10 @@ import {
   isMeaninglessTemporaryUploadPath,
   officeAnnotationRequestText,
   APPLICATION_BUILDER_SKILL_NAME,
+  browserUseToolName,
   builtInCapabilityId,
   coreMcpServerKey,
+  legacyLocalBrowserToolName,
   webSitePublicationMutationToolNames,
   type ConversationCollaborationMode,
   type ConversationUserInputResponse,
@@ -6306,6 +6308,24 @@ export function ConversationPage({
     optimisticMessage,
     visiblePersistedMessageRenderKeys
   )
+  const latestUserMessageTurnId = visibleMessages.findLast(
+    (message) => message.role === "user"
+  )?.turn_id
+  const browserUseSetupRequired =
+    Boolean(latestUserMessageTurnId) &&
+    visibleEvents.some((event) => {
+      if (event.turn_id !== latestUserMessageTurnId) return false
+      const native = getNativeCodexPayload(event)
+      if (native?.method !== "item/completed") return false
+      const item = native.params.item
+      return (
+        item.type === "mcpToolCall" &&
+        item.server === coreMcpServerKey &&
+        (item.tool === browserUseToolName ||
+          item.tool === legacyLocalBrowserToolName) &&
+        item.browserUseFailureCode === "BROWSER_USE_NOT_CONNECTED"
+      )
+    })
   const visibleActivities = [
     ...(displayConversation.activities ?? []),
     ...(hasCurrentLiveState ? liveActivities : []),
@@ -7383,8 +7403,8 @@ export function ConversationPage({
             <BrowserUsePrompt
               key={user.id}
               userId={user.id}
-              conversationId={isNew ? undefined : conversationId}
               messages={visibleMessages}
+              runtimeSetupRequired={browserUseSetupRequired}
             />
           )}
         {showConversationComposer && (
