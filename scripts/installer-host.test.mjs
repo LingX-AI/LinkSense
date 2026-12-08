@@ -583,6 +583,7 @@ test("a failed parallel download prints Compose diagnostics and exits promptly",
   const start = performance.now()
   const result = run(`${fn("pull_release_images")}
 ${fn("pull_release_batch")}
+${fn("ensure_full_host_map_count")}
 ${fn("on_exit")}
 TMP_ROOT=$DIR
 INSTALL_DIR=$DIR
@@ -593,9 +594,11 @@ EDITION=core
 LAST_STAGE='Stage 4/7'
 DIAGNOSTICS_READY=true
 RELEASE_DOWNLOAD_JOBS=
-release_image_keys() { printf '%s\\n' IMAGE_LINKSENSE_API; }
+release_image_keys() { printf '%s\\n' IMAGE_BUSYBOX IMAGE_POSTGRES IMAGE_LINKSENSE_API; }
 check_release_storage() { :; }
-pull_image() { exit 7; }
+probe_host_runtime() { :; }
+log_stage() { LAST_STAGE=$1; }
+pull_image() { case "$1" in IMAGE_LINKSENSE_API) exit 7 ;; *) export "$1=fixture-probe-image" ;; esac; }
 restore_pre_migration_upgrade() { :; }
 compose() { test "$*" = ps && host_bounded 5 /bin/echo 'Compose diagnostics'; }
 cleanup() { printf 'Installation lock released\\n' >&2; }

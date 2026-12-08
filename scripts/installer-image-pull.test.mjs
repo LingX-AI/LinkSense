@@ -246,10 +246,11 @@ for (const [edition, firstImages] of [
 const downloadStage = `
 ${[
   "pull_release_images", "pull_release_batch", "pull_image", "reuse_installed_image", "download_tokenizer",
-  "tokenizer_value", "download_verified", "verify_file", "sha256_file", "cleanup", "on_exit", "fail",
+  "tokenizer_value", "download_verified", "verify_file", "sha256_file", "ensure_full_host_map_count", "cleanup", "on_exit", "fail",
 ].map(fn).join("\n")}
-release_image_keys() { printf '%s\\n' IMAGE_LINKSENSE_API IMAGE_WEB IMAGE_MIGRATE IMAGE_RUNNER IMAGE_WORKER; }
+release_image_keys() { printf '%s\\n' IMAGE_BUSYBOX IMAGE_POSTGRES IMAGE_LINKSENSE_API IMAGE_WEB IMAGE_MIGRATE IMAGE_RUNNER IMAGE_WORKER; }
 check_release_storage() { :; }
+probe_host_runtime() { :; }
 restore_pre_migration_upgrade() { :; }
 PROGRAM=fixture
 ACTION=upgrade
@@ -265,6 +266,8 @@ trap on_exit EXIT
 trap 'exit 130' HUP INT TERM
 `
 const stageEnvironment = {
+  IMAGE_BUSYBOX: `docker.io/library/busybox@sha256:${"f".repeat(64)}`,
+  IMAGE_POSTGRES: `docker.io/library/postgres@sha256:${"1".repeat(64)}`,
   IMAGE_LINKSENSE_API: image,
   IMAGE_WEB: `ghcr.io/lingx-ai/linksense-web@sha256:${"b".repeat(64)}`,
   IMAGE_MIGRATE: `ghcr.io/lingx-ai/linksense-migrate@sha256:${"c".repeat(64)}`,
@@ -294,6 +297,7 @@ fixture_work() {
 docker() { [ "$1:$2" = image:inspect ] && [ -f "$DIR/\${3##*@}" ]; }
 host_pull_attempt() {
   case "$1" in
+    *"@\${IMAGE_BUSYBOX##*@}"|*"@\${IMAGE_POSTGRES##*@}") ;;
     "$ACR_IMAGE") fixture_work "$1" 5 ;;
     *) fixture_work "$1" 4 ;;
   esac
@@ -331,7 +335,7 @@ done`, { ...stageEnvironment, DIR: dir, EDITION: edition, ACR_IMAGE: acrImage })
       maxActive = Math.max(maxActive, active.size)
     }
     assert.equal(started.slice(0, 4).includes("tokenizer"), edition === "full")
-    assert.deepEqual(started.sort(), [...expectedImages, ...(edition === "full" ? ["tokenizer"] : [])].sort())
+    assert.deepEqual(started.sort(), [...expectedImages.slice(2), ...(edition === "full" ? ["tokenizer"] : [])].sort())
     assert.equal(maxActive, 4)
     assert.equal(active.size, 0)
   })
@@ -352,7 +356,7 @@ for (const [action, mode] of [
 set -eu
 case "$1" in
   image)
-    [ "$TEST_ACTION" = install ] && case "$3" in "$IMAGE_BUSYBOX"|"$IMAGE_POSTGRES") exit 0 ;; esac
+    case "$3" in "$IMAGE_BUSYBOX"|"$IMAGE_POSTGRES") exit 0 ;; esac
     exit 1 ;;
   pull)
     test -t 1
@@ -382,7 +386,7 @@ exec /bin/sleep 7
     const result = run(`${downloadStage}
 DOCKER_CLI=$DIR/docker
 ACTION=$TEST_ACTION
-probe_host_runtime() { touch "$DIR/probed"; }
+probe_host_runtime() { probe_map_count=262144; touch "$DIR/probed"; }
 log_stage() { :; }
 publish_tokenizer() { touch "$DIR/published"; }
 host_unlock_installation() {
@@ -415,12 +419,9 @@ case "$MODE" in
      kill -INT "$$") & ;;
 esac
 if [ "$ACTION" = install ]; then
-  release_image_keys() { printf '%s\\n' IMAGE_BUSYBOX IMAGE_POSTGRES IMAGE_LINKSENSE_API IMAGE_WEB; }
   touch "$INSTALL_DIR/install.pending"
-  pull_release_images probe-first
-else
-  pull_release_images
 fi
+pull_release_images
 touch "$DIR/activated"
 `, {
       ...stageEnvironment,
@@ -431,8 +432,6 @@ touch "$DIR/activated"
       EDITION: mode === "signal during PTY startup" ? "core" : "full",
       TEST_ACTION: action,
       MODE: mode,
-      IMAGE_BUSYBOX: `docker.io/library/busybox@sha256:${"f".repeat(64)}`,
-      IMAGE_POSTGRES: `docker.io/library/postgres@sha256:${"1".repeat(64)}`,
       TOKENIZER_FILE_1_SIZE: mode === "tokenizer size mismatch" ? "8" : stageEnvironment.TOKENIZER_FILE_1_SIZE,
     })
     assert.equal(result.status, mode.startsWith("signal") ? 130 : 1, result.stderr)
@@ -634,7 +633,7 @@ for (const [edition, resume, failure] of [
     const source = `
 ${[
   "install_action", "pull_images", "pull_release_images", "pull_release_batch", "pull_image", "reuse_installed_image",
-  "check_release_storage", "probe_host_runtime", "probe_postgres_runtime", "write_pending_state",
+  "check_release_storage", "probe_host_runtime", "probe_postgres_runtime", "ensure_full_host_map_count", "write_pending_state",
   "load_strict_env", "require_loaded_keys", "fail",
 ].map(fn).join("\n")}
 record() { printf '%s\\n' "$*" >> "$DIR/trace"; }
@@ -794,6 +793,191 @@ install_action`
       }
     }
   })
+}
+
+for (const [action, installedEdition, edition] of [
+  ["repair", "full", "full"],
+  ["upgrade", "core", "core"],
+  ["upgrade", "full", "full"],
+  ["convert", "core", "full"],
+  ["convert", "full", "core"],
+]) {
+  const outcomes = {
+    success: "probes both pinned images before bulk downloads",
+    busybox: "stops before bulk downloads and persisted changes if the BusyBox probe fails",
+    postgres: "stops before bulk downloads and persisted changes if the PostgreSQL probe fails",
+    bulk: "leaves the host map count and installed state alone if a bulk pull fails",
+    "map-count": "checks the Full host map count at the existing configuration stage",
+    check: "validates prerequisites during --check without starting the download stage",
+  }
+  const scenarios = [
+    "success", "busybox",
+    ...(action === "repair" || (action === "upgrade" && edition === "core") ? ["postgres"] : []),
+    ...(edition === "full" ? ["map-count"] : []),
+    ...(action === "repair" ? ["bulk"] : []),
+    ...(action === "convert" ? ["check"] : []),
+  ]
+  for (const scenario of scenarios) {
+    test(`${edition} ${action} ${outcomes[scenario]}`, t => {
+      const dir = directory(t)
+      const { IMAGE_BUSYBOX: busybox, IMAGE_POSTGRES: postgres } = stageEnvironment
+      const manifest = "a".repeat(64)
+      const state = `STATE_FORMAT=2\nSTATE_EDITION=${installedEdition}\nSTATE_PLATFORM=linux-amd64\nSTATE_RELEASE_VERSION=v0.3.14\nSTATE_MANIFEST_SHA256=${manifest}\nSTATE_INSTALL_DIR=${path.join(dir, "install")}\nSTATE_INSTALLED_AT=2026-12-01T00:00:00Z\n`
+      const runtime = `LINKSENSE_EDITION=${installedEdition}\nLINKSENSE_VERSION=v0.3.14\n`
+      writeFileSync(path.join(dir, "state"), state)
+      writeFileSync(path.join(dir, "runtime"), runtime)
+      const result = run(`${downloadStage}
+${[`${action}_action`, "load_strict_env", "require_loaded_keys", "version_ge",
+  "probe_host_runtime", "probe_postgres_runtime"].map(fn).join("\n")}
+record() { printf '%s\\n' "$*" >> "$DIR/trace"; }
+log_stage() { LAST_STAGE=$1; }
+verify_private_file() { test -f "$1"; }
+load_runtime_env() { load_strict_env "$INSTALL_DIR/.env" runtime; }
+verify_existing_volumes() { record "inspect volumes $EDITION"; }
+release_base() { printf https://release.example; }
+fetch_manifest() {
+  RELEASE_VERSION=$STATE_RELEASE_VERSION
+  MANIFEST_SHA256=$STATE_MANIFEST_SHA256
+  if [ "$ACTION" = upgrade ]; then
+    RELEASE_VERSION=v0.3.15
+    MANIFEST_SHA256=$TARGET_MANIFEST_SHA
+  fi
+}
+validate_resource_budget() { record budget; }
+check_full_cpu() { record "check CPU $EDITION"; }
+fetch_release_resources() { record fetch; }
+check_release_storage() { record storage; }
+release_image_keys() { printf '%s\\n' IMAGE_BUSYBOX IMAGE_LINKSENSE_API IMAGE_POSTGRES; }
+docker() {
+  case "$1:$2" in
+    info:--format) printf 'true\\n' ;;
+    image:inspect) grep -Fqx "$3" "$DIR/cache" ;;
+    create:--label)
+      for argument do
+        case "$argument" in
+          "$IMAGE_BUSYBOX") probe=busybox; reference=$argument ;;
+          "$IMAGE_POSTGRES") probe=postgres; reference=$argument ;;
+        esac
+      done
+      record "probe $probe"
+      grep -Fqx "$reference" "$DIR/cache" || return 1
+      [ "$SCENARIO:$probe" != busybox:busybox ] || return 1
+      printf '%s\\n' "$probe" ;;
+    rm:*) : ;;
+    *) return 99 ;;
+  esac
+}
+host_pull_attempt() {
+  record "pull $1"
+  [ "$SCENARIO:$1" != "bulk:$IMAGE_LINKSENSE_API" ] || return 124
+  printf '%s\\n' "$1" >> "$DIR/cache"
+}
+host_bounded() {
+  test "$3:$4" = start:--attach
+  record "start $5"
+  [ "$SCENARIO:$5" != postgres:postgres ] || return 1
+  case "$SCENARIO" in bulk|map-count) printf '65530\\n' ;; *) printf '262144\\n' ;; esac
+}
+id() { test "$1" = -u; record map-count; printf '1000\\n'; }
+sysctl() { record sysctl; return 99; }
+host_download() { record tokenizer; printf fixture > "$2"; }
+check_upgrade_backup_storage() { :; }
+snapshot_upgrade_configuration() { :; }
+stop_upgrade_runtime() { record stop; }
+create_upgrade_backup() { record backup; }
+generate_full_conversion_secrets() { :; }
+write_upgrade_pending() { record "pending $1"; touch "$INSTALL_DIR/upgrade.pending"; }
+write_and_activate_runtime_env() { record config; printf 'changed\\n' > "$INSTALL_DIR/.env"; }
+install_resources() { record resources; }
+create_install_volumes() { record volumes; }
+publish_tokenizer() {
+  [ "$EDITION" != full ] || { test "$(cat "$TMP_ROOT/tokenizer/tokenizer.json")" = fixture; record publish; }
+}
+compose() { record "compose $*"; }
+start_stack() { record services; exit 0; }
+activate_release_services() { start_stack; }
+HOST_OS=Linux
+ACTION=$TEST_ACTION
+UPGRADE_PENDING_EXISTED=false
+DOCKER_CLI=docker
+cp "$DIR/state" "$INSTALL_DIR/install-state.env"
+cp "$DIR/runtime" "$INSTALL_DIR/.env"
+touch "$DIR/cache"
+"\${ACTION}_action"`, {
+        ...stageEnvironment, DIR: dir, TEST_ACTION: action, EDITION: edition, LINKSENSE_CONVERT_TO: edition,
+        LINKSENSE_PLATFORM: "linux-amd64", LINKSENSE_CPU_QUOTA_MODE: "strict", LINKSENSE_IMAGE_MIRROR: "off",
+        TARGET_MANIFEST_SHA: "b".repeat(64), SCENARIO: scenario, LINKSENSE_CONVERT_CHECK: String(scenario === "check"),
+      })
+      assert.equal(result.status, scenario === "success" || scenario === "check" ? 0 : 1, result.stderr)
+      const trace = readFileSync(path.join(dir, "trace"), "utf8").trim().split("\n")
+      assert.equal(readFileSync(path.join(dir, "install", "install-state.env"), "utf8"), state)
+      const comesBefore = (first, second) => {
+        assert.ok(trace.includes(first) && trace.indexOf(first) < trace.indexOf(second), trace.join("\n"))
+      }
+      const assertPreserved = () => {
+        assert.equal(readFileSync(path.join(dir, "install", ".env"), "utf8"), runtime)
+        assert.equal(existsSync(path.join(dir, "install", "upgrade.pending")), false)
+      }
+      comesBefore(`check CPU ${edition}`, "fetch")
+      if (scenario === "check") {
+        assert.deepEqual(trace, [`inspect volumes ${installedEdition}`, "budget", `check CPU ${edition}`, "fetch"])
+        assertPreserved()
+        return
+      }
+      comesBefore("fetch", "storage")
+      comesBefore(`pull ${busybox}`, "probe busybox")
+      comesBefore(`pull ${postgres}`, "probe busybox")
+      if (scenario === "busybox" || scenario === "postgres") {
+        assert.match(result.stderr, scenario === "busybox"
+          ? /\[LS_HOST_probe\][^\n]*: create\n/u
+          : /\[LS_HOST_postgres_runtime\][^\n]*: runtime\n/u)
+        const pulls = trace.slice(trace.indexOf("storage") + 1, trace.indexOf("probe busybox"))
+        assert.deepEqual(pulls.sort(), [`pull ${busybox}`, `pull ${postgres}`].sort())
+        assert.deepEqual(trace.slice(trace.indexOf("probe busybox")), scenario === "busybox"
+          ? ["probe busybox"]
+          : ["probe busybox", "start busybox", "probe postgres", "start postgres"])
+        assertPreserved()
+      } else if (scenario === "bulk") {
+        assert.match(result.stderr, /\[LS_HOST_pull\]/u)
+        comesBefore("start postgres", `pull ${image}`)
+        assert.ok(!trace.some(event => /^(map-count|sysctl|stop|backup|config|resources|publish|volumes|services|pending |compose )/u.test(event)), trace.join("\n"))
+        assertPreserved()
+      } else if (scenario === "map-count") {
+        assert.match(result.stderr, /\[LS_HOST_sysctl\][^\n]*current=65530\n/u)
+        comesBefore("start postgres", `pull ${image}`)
+        comesBefore(`pull ${image}`, "map-count")
+        if (action === "repair") {
+          comesBefore("publish", "map-count")
+          assert.ok(!trace.includes("services"), trace.join("\n"))
+        } else {
+          assert.ok(!trace.some(event => /^(stop|backup|config|resources|publish|volumes|services|pending |compose )/u.test(event)), trace.join("\n"))
+          assertPreserved()
+        }
+      } else {
+        comesBefore("start busybox", "probe postgres")
+        comesBefore("start postgres", `pull ${image}`)
+        comesBefore(`pull ${image}`, "config")
+        if (edition === "full") {
+          comesBefore("start postgres", "tokenizer")
+          comesBefore("tokenizer", "config")
+          comesBefore("config", "resources")
+          comesBefore("resources", "publish")
+          comesBefore("publish", "services")
+          if (action === "repair") comesBefore("compose config --quiet", "publish")
+        } else {
+          assert.ok(!trace.includes("tokenizer") && !trace.includes("publish"), trace.join("\n"))
+        }
+        if (action !== "repair") {
+          comesBefore(`pull ${image}`, "stop")
+          comesBefore("stop", "backup")
+          comesBefore("backup", "pending false")
+          comesBefore("pending false", "config")
+          comesBefore(edition === "full" ? "publish" : "config", "compose run --rm migrate")
+          comesBefore("compose run --rm migrate", "services")
+        }
+      }
+    })
+  }
 }
 
 test("installed mirror references survive repair and reach the runtime without changing credentials", t => {

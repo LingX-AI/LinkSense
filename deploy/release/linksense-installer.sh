@@ -181,18 +181,20 @@ probe_host_runtime() {
   docker rm "$HOST_PROBE_ID" >/dev/null
   HOST_PROBE_ID=
   probe_postgres_runtime
-  if [ "$EDITION" = full ]; then
-    printf '%s' "$probe_map_count" | grep -Eq '^[0-9]+$' || host_fail sysctl unknown
-    if [ "$probe_map_count" -lt 262144 ]; then
-      if [ "$HOST_OS" != Linux ] || [ "$(id -u)" != 0 ]; then host_fail sysctl "current=$probe_map_count"; fi
-      sysctl_file=/etc/sysctl.d/90-linksense.conf
-      [ ! -L "$sysctl_file" ] || host_fail sysctl symlink
-      if [ -f "$sysctl_file" ]; then grep -Fx '# LinkSense managed vm.max_map_count' "$sysctl_file" >/dev/null || host_fail sysctl existing_unmanaged_file; fi
-      sysctl -w vm.max_map_count=262144 >/dev/null 2>&1 || host_fail sysctl "current=$probe_map_count"
-      install -d -m 0755 /etc/sysctl.d
-      printf '%s\n' '# LinkSense managed vm.max_map_count' 'vm.max_map_count=262144' > "$TMP_ROOT/linksense-sysctl.conf"
-      install -m 0644 "$TMP_ROOT/linksense-sysctl.conf" "$sysctl_file"
-    fi
+}
+
+ensure_full_host_map_count() {
+  [ "$EDITION" = full ] || return 0
+  printf '%s' "$probe_map_count" | grep -Eq '^[0-9]+$' || host_fail sysctl unknown
+  if [ "$probe_map_count" -lt 262144 ]; then
+    if [ "$HOST_OS" != Linux ] || [ "$(id -u)" != 0 ]; then host_fail sysctl "current=$probe_map_count"; fi
+    sysctl_file=/etc/sysctl.d/90-linksense.conf
+    [ ! -L "$sysctl_file" ] || host_fail sysctl symlink
+    if [ -f "$sysctl_file" ]; then grep -Fx '# LinkSense managed vm.max_map_count' "$sysctl_file" >/dev/null || host_fail sysctl existing_unmanaged_file; fi
+    sysctl -w vm.max_map_count=262144 >/dev/null 2>&1 || host_fail sysctl "current=$probe_map_count"
+    install -d -m 0755 /etc/sysctl.d
+    printf '%s\n' '# LinkSense managed vm.max_map_count' 'vm.max_map_count=262144' > "$TMP_ROOT/linksense-sysctl.conf"
+    install -m 0644 "$TMP_ROOT/linksense-sysctl.conf" "$sysctl_file"
   fi
 }
 
@@ -1382,7 +1384,7 @@ compose() {
 
 pull_images() {
   compose config --quiet
-  pull_release_images probe-first
+  pull_release_images
   write_and_activate_runtime_env
 }
 
@@ -1418,7 +1420,6 @@ pull_image() {
 }
 
 pull_release_images() {
-  pull_order=${1:-}
   pull_deadline=$(($(date +%s) + 2700))
   check_release_storage
   release_keys=$(release_image_keys)
@@ -1428,26 +1429,28 @@ pull_release_images() {
   pull_results=$TMP_ROOT/release-downloads
   mkdir "$pull_results"
 
-  if [ "$pull_order" = probe-first ]; then
-    # Check the runtime before application-image extraction can saturate the disk.
-    pull_release_batch IMAGE_BUSYBOX IMAGE_POSTGRES
-    probe_host_runtime
+  # Check the runtime before application-image extraction can saturate the disk.
+  pull_release_batch IMAGE_BUSYBOX IMAGE_POSTGRES
+  probe_host_runtime
+
+  set --
+  if [ "$ACTION" = install ]; then
+    ensure_full_host_map_count
     log_stage "Stage 4/7: download remaining immutable images and edition assets."
     if [ "$EDITION" = full ]; then
       # Publish before bulk image extraction can delay Docker's mount teardown.
       pull_release_batch tokenizer
       publish_tokenizer
     fi
-    set --
-    for release_key in $release_keys; do
-      case "$release_key" in
-        IMAGE_BUSYBOX|IMAGE_POSTGRES) ;;
-        *) set -- "$@" "$release_key" ;;
-      esac
-    done
   elif [ "$EDITION" = full ]; then
-    set -- tokenizer "$@"
+    set -- tokenizer
   fi
+  for release_key in $release_keys; do
+    case "$release_key" in
+      IMAGE_BUSYBOX|IMAGE_POSTGRES) ;;
+      *) set -- "$@" "$release_key" ;;
+    esac
+  done
   pull_release_batch "$@"
 }
 
@@ -2066,7 +2069,7 @@ repair_action() {
   compose config --quiet
   log_stage "Stage 5/7: repair edition assets without replacing data volumes."
   publish_tokenizer
-  probe_host_runtime
+  ensure_full_host_map_count
   log_stage "Stage 6/7: recreate services and run readiness checks."
   start_stack
   wait_for_health
@@ -2162,7 +2165,7 @@ upgrade_action() {
 
   log_stage "Stage 4/9: pull and verify target images and edition assets."
   pull_release_images
-  probe_host_runtime
+  ensure_full_host_map_count
 
   if [ "$UPGRADE_PENDING_EXISTED" = false ]; then
     check_upgrade_backup_storage
@@ -2289,7 +2292,7 @@ convert_action() {
 
   log_stage "Stage 4/10: pull target images and edition assets."
   pull_release_images
-  probe_host_runtime
+  ensure_full_host_map_count
 
   if [ "$UPGRADE_PENDING_EXISTED" = false ]; then
     check_upgrade_backup_storage

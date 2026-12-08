@@ -81,8 +81,7 @@ validate_resource_budget() { :; }
 check_full_cpu() { :; }
 fetch_release_resources() { :; }
 pull_release_images() { :; }
-probe_host_runtime() { :; }
-download_tokenizer() { :; }
+ensure_full_host_map_count() { :; }
 check_upgrade_backup_storage() { :; }
 snapshot_upgrade_configuration() { :; }
 stop_upgrade_runtime() { :; }
