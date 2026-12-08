@@ -369,10 +369,17 @@ them. On macOS, a successful install opens the public URL once with the system
 opener.
 
 `linksense convert --to full|core` switches editions without changing the
-release. `--check` runs only the read-only preflight and exits. A real
-conversion drains active work, creates and validates a PostgreSQL backup,
-switches the runtime environment and Compose edition, runs the migration and
-verifies readiness. Core→Full generates the Full secrets and creates the
+release. `--check` checks the target edition's resources and Docker storage,
+the existing volumes and the space for the PostgreSQL dump and backup. The
+space check requires the installed PostgreSQL service to be running. For an
+interrupted conversion, `--check` verifies the existing backup instead. It
+verifies Full tokenizer checksums and sizes in temporary storage, uses cached
+digest-pinned images for its probes, and reports how many target images are
+cached and how many need pulling. Registry access is tested during actual
+pulls. A real conversion pulls missing images, drains active work, creates or
+reuses a verified PostgreSQL backup, switches the runtime environment and
+Compose edition, runs the migration and verifies readiness. Core→Full
+generates the Full secrets and creates the
 Elasticsearch and tokenizer volumes; Full→Core stops the knowledge services but
 preserves their volumes and data. Interrupted conversions resume from
 `upgrade.pending` by running the same conversion command. While the checkpoint

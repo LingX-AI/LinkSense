@@ -810,7 +810,14 @@ for (const [action, installedEdition, edition] of [
     postgres: "stops before bulk downloads and persisted changes if the PostgreSQL probe fails",
     bulk: "leaves the host map count and installed state alone if a bulk pull fails",
     "map-count": "checks the Full host map count at the existing configuration stage",
-    check: "validates prerequisites during --check without starting the download stage",
+    check: "validates disk, backup and assets during --check without pulling images or switching editions",
+    "check-disk": "blocks --check when target storage is insufficient",
+    "check-backup": "blocks --check when the backup volume is too small",
+    "check-dump": "blocks --check when PostgreSQL lacks temporary dump space",
+    "check-stopped": "blocks --check without starting PostgreSQL when it is stopped",
+    "check-checksum": "blocks --check when the tokenizer checksum is wrong",
+    "check-bytes": "blocks --check when the tokenizer byte count is wrong",
+    "check-cache": "blocks --check without pulling a missing probe image",
   }
   const scenarios = [
     "success", "busybox",
@@ -818,6 +825,7 @@ for (const [action, installedEdition, edition] of [
     ...(edition === "full" ? ["map-count"] : []),
     ...(action === "repair" ? ["bulk"] : []),
     ...(action === "convert" ? ["check"] : []),
+    ...(action === "convert" && edition === "full" ? ["check-disk", "check-backup", "check-dump", "check-stopped", "check-checksum", "check-bytes", "check-cache"] : []),
   ]
   for (const scenario of scenarios) {
     test(`${edition} ${action} ${outcomes[scenario]}`, t => {
@@ -825,12 +833,23 @@ for (const [action, installedEdition, edition] of [
       const { IMAGE_BUSYBOX: busybox, IMAGE_POSTGRES: postgres } = stageEnvironment
       const manifest = "a".repeat(64)
       const state = `STATE_FORMAT=2\nSTATE_EDITION=${installedEdition}\nSTATE_PLATFORM=linux-amd64\nSTATE_RELEASE_VERSION=v0.3.14\nSTATE_MANIFEST_SHA256=${manifest}\nSTATE_INSTALL_DIR=${path.join(dir, "install")}\nSTATE_INSTALLED_AT=2026-12-01T00:00:00Z\n`
-      const runtime = `LINKSENSE_EDITION=${installedEdition}\nLINKSENSE_VERSION=v0.3.14\n`
+      const cachedBusybox = busybox.replace("docker.io/library", "fixture.example/mirror")
+      const runtime = `LINKSENSE_EDITION=${installedEdition}\nLINKSENSE_VERSION=v0.3.14\nBUSYBOX_IMAGE=${cachedBusybox}\nLINKSENSE_BACKUP_VOLUME=fixture-backups\n`
+      const checkOnly = scenario.startsWith("check")
+      const coreImages = {
+        IMAGE_GATEWAY: `fixture.example/gateway@${digest}`,
+        IMAGE_REDIS: `fixture.example/redis@${digest}`,
+        IMAGE_MINIO: `fixture.example/minio@${digest}`,
+        IMAGE_MINIO_CLIENT: `fixture.example/minio-client@${digest}`,
+        ...Object.fromEntries(["WEB", "MIGRATE", "RUNNER", "WORKER"].map(role => [`IMAGE_LINKSENSE_${role}`, stageEnvironment[`IMAGE_${role}`]])),
+        IMAGE_LINKSENSE_API: image,
+        IMAGE_POSTGRES: postgres,
+      }
       writeFileSync(path.join(dir, "state"), state)
       writeFileSync(path.join(dir, "runtime"), runtime)
       const result = run(`${downloadStage}
-${[`${action}_action`, "load_strict_env", "require_loaded_keys", "version_ge",
-  "probe_host_runtime", "probe_postgres_runtime"].map(fn).join("\n")}
+${[`${action}_action`, "load_strict_env", "require_loaded_keys", "version_ge", "compose_bounded", "release_image_keys",
+  "check_release_storage", "check_upgrade_backup_storage", "probe_host_runtime", "probe_postgres_runtime"].map(fn).join("\n")}
 record() { printf '%s\\n' "$*" >> "$DIR/trace"; }
 log_stage() { LAST_STAGE=$1; }
 verify_private_file() { test -f "$1"; }
@@ -848,12 +867,31 @@ fetch_manifest() {
 validate_resource_budget() { record budget; }
 check_full_cpu() { record "check CPU $EDITION"; }
 fetch_release_resources() { record fetch; }
-check_release_storage() { record storage; }
-release_image_keys() { printf '%s\\n' IMAGE_BUSYBOX IMAGE_LINKSENSE_API IMAGE_POSTGRES; }
+host_storage() {
+  [ "$1" = "$DIR" ] || return 0
+  case "$EDITION:$LINKSENSE_CONVERT_CHECK" in
+    full:*) test "$2 $3" = '62914560 200000' || return 99 ;;
+    core:true) test "$2 $3" = '2097152 10000' || return 99 ;;
+    core:false) test "$2 $3" = '20971520 100000' || return 99 ;;
+  esac
+  record "storage $EDITION"
+  [ "$SCENARIO" != check-disk ] || host_fail storage Docker_VM_fixture
+}
+validate_managed_volume() {
+  test "$*" = "fixture-backups backups"
+}
+if [ "$LINKSENSE_CONVERT_CHECK" = false ]; then
+  release_image_keys() { printf '%s\\n' IMAGE_BUSYBOX IMAGE_LINKSENSE_API IMAGE_POSTGRES; }
+fi
 docker() {
   case "$1:$2" in
-    info:--format) printf 'true\\n' ;;
+    info:--format)
+      case "$3" in '{{.DockerRootDir}}') printf '%s\\n' "$DIR" ;; *) printf 'true\\n' ;; esac ;;
     image:inspect) grep -Fqx "$3" "$DIR/cache" ;;
+    run:--pull=never)
+      test "$*" = "run --pull=never --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges:true --memory 64m --pids-limit 16 --mount type=volume,src=fixture-backups,dst=/backups,readonly,volume-nocopy $IMAGE_BUSYBOX sh -ec df -Pk /backups | awk 'END {print \\$4}'" || return 99
+      record "backup volume $EDITION"
+      case "$SCENARIO" in check-backup) echo 262143 ;; *) echo 5000000 ;; esac ;;
     create:--label)
       for argument do
         case "$argument" in
@@ -875,6 +913,25 @@ host_pull_attempt() {
   printf '%s\\n' "$1" >> "$DIR/cache"
 }
 host_bounded() {
+  if [ "$2:$3" = docker:compose ]; then
+    test "$1" = 30 || return 99
+    shift 3
+    test "$2:$4:$6" = "$INSTALL_DIR:$INSTALL_DIR/.env:$INSTALL_DIR/compose.common.yml" || return 99
+    test "$8" = "$INSTALL_DIR/compose.$INSTALLED_EDITION.yml" && test -f "$8" || return 99
+    shift 8
+    test "$1 $2 $3 $4 $5" = 'exec -T postgres sh -ec' || return 99
+    case "$6" in
+      *pg_database_size*)
+        record "database size $EDITION"
+        [ "$SCENARIO" != check-stopped ] || return 1
+        echo 1073741824 ;;
+      *'df -Pk /tmp'*)
+        record "temporary dump $EDITION"
+        case "$SCENARIO" in check-dump) echo 262143 ;; *) echo 5000000 ;; esac ;;
+      *) return 99 ;;
+    esac
+    return
+  fi
   test "$3:$4" = start:--attach
   record "start $5"
   [ "$SCENARIO:$5" != postgres:postgres ] || return 1
@@ -882,8 +939,10 @@ host_bounded() {
 }
 id() { test "$1" = -u; record map-count; printf '1000\\n'; }
 sysctl() { record sysctl; return 99; }
-host_download() { record tokenizer; printf fixture > "$2"; }
-check_upgrade_backup_storage() { :; }
+host_download() {
+  record tokenizer
+  case "$SCENARIO" in check-checksum) printf corrupt > "$2" ;; *) printf fixture > "$2" ;; esac
+}
 snapshot_upgrade_configuration() { :; }
 stop_upgrade_runtime() { record stop; }
 create_upgrade_backup() { record backup; }
@@ -904,11 +963,19 @@ UPGRADE_PENDING_EXISTED=false
 DOCKER_CLI=docker
 cp "$DIR/state" "$INSTALL_DIR/install-state.env"
 cp "$DIR/runtime" "$INSTALL_DIR/.env"
+touch "$INSTALL_DIR/compose.$INSTALLED_EDITION.yml"
 touch "$DIR/cache"
+if [ "$LINKSENSE_CONVERT_CHECK" = true ] && [ "$SCENARIO" != check-cache ]; then
+  printf '%s\\n' "$CACHED_CORE_IMAGES" > "$DIR/cache"
+fi
 "\${ACTION}_action"`, {
-        ...stageEnvironment, DIR: dir, TEST_ACTION: action, EDITION: edition, LINKSENSE_CONVERT_TO: edition,
+        ...stageEnvironment, ...coreImages, IMAGE_DOCLING: `fixture.example/docling@${digest}`,
+        IMAGE_ELASTICSEARCH: `fixture.example/elasticsearch@${digest}`,
+        DIR: dir, TEST_ACTION: action, EDITION: edition, LINKSENSE_CONVERT_TO: edition,
         LINKSENSE_PLATFORM: "linux-amd64", LINKSENSE_CPU_QUOTA_MODE: "strict", LINKSENSE_IMAGE_MIRROR: "off",
-        TARGET_MANIFEST_SHA: "b".repeat(64), SCENARIO: scenario, LINKSENSE_CONVERT_CHECK: String(scenario === "check"),
+        TARGET_MANIFEST_SHA: "b".repeat(64), SCENARIO: scenario, LINKSENSE_CONVERT_CHECK: String(checkOnly),
+        INSTALLED_EDITION: installedEdition, CACHED_CORE_IMAGES: [cachedBusybox, ...Object.values(coreImages)].join("\n"),
+        TOKENIZER_FILE_1_SIZE: scenario === "check-bytes" ? "8" : stageEnvironment.TOKENIZER_FILE_1_SIZE,
       })
       assert.equal(result.status, scenario === "success" || scenario === "check" ? 0 : 1, result.stderr)
       const trace = readFileSync(path.join(dir, "trace"), "utf8").trim().split("\n")
@@ -921,19 +988,44 @@ touch "$DIR/cache"
         assert.equal(existsSync(path.join(dir, "install", "upgrade.pending")), false)
       }
       comesBefore(`check CPU ${edition}`, "fetch")
-      if (scenario === "check") {
-        assert.deepEqual(trace, [`inspect volumes ${installedEdition}`, "budget", `check CPU ${edition}`, "fetch"])
+      const storage = `storage ${edition}`
+      const backup = [`database size ${installedEdition}`, `temporary dump ${installedEdition}`, `backup volume ${installedEdition}`]
+      if (checkOnly) {
+        const expected = [`inspect volumes ${installedEdition}`, "budget", `check CPU ${edition}`, "fetch", storage]
+        if (scenario === "check-stopped") expected.push(backup[0])
+        else if (!["check-disk", "check-cache"].includes(scenario)) expected.push(...backup)
+        if (edition === "full" && ["check", "check-checksum", "check-bytes"].includes(scenario)) {
+          expected.push("tokenizer")
+          if (scenario === "check-checksum") expected.push("tokenizer", "tokenizer")
+        }
+        assert.deepEqual(trace, expected)
         assertPreserved()
+        assert.deepEqual(readdirSync(path.join(dir, "install")).sort(), [".env", `compose.${installedEdition}.yml`, "install-state.env"])
+        if (scenario === "check") {
+          assert.match(result.stdout, new RegExp(`Conversion preflight passed.*11 cached locally and ${edition === "full" ? 2 : 0} to pull during conversion`, "u"))
+        } else {
+          assert.doesNotMatch(result.stdout, /Conversion preflight passed/u)
+          const error = {
+            "check-disk": /Docker_VM_fixture/u,
+            "check-backup": /backup_available_kib=262143 required_kib=2359296/u,
+            "check-dump": /backup_available_kib=262143 required_kib=2359296/u,
+            "check-stopped": /PostgreSQL_size_unknown/u,
+            "check-checksum": /Checksum mismatch for tokenizer\.json/u,
+            "check-bytes": /Size mismatch for tokenizer file tokenizer\.json/u,
+            "check-cache": /LS_HOST_convert_check_image_missing/u,
+          }[scenario]
+          assert.match(result.stderr, error)
+        }
         return
       }
-      comesBefore("fetch", "storage")
+      comesBefore("fetch", storage)
       comesBefore(`pull ${busybox}`, "probe busybox")
       comesBefore(`pull ${postgres}`, "probe busybox")
       if (scenario === "busybox" || scenario === "postgres") {
         assert.match(result.stderr, scenario === "busybox"
           ? /\[LS_HOST_probe\][^\n]*: create\n/u
           : /\[LS_HOST_postgres_runtime\][^\n]*: runtime\n/u)
-        const pulls = trace.slice(trace.indexOf("storage") + 1, trace.indexOf("probe busybox"))
+        const pulls = trace.slice(trace.indexOf(storage) + 1, trace.indexOf("probe busybox"))
         assert.deepEqual(pulls.sort(), [`pull ${busybox}`, `pull ${postgres}`].sort())
         assert.deepEqual(trace.slice(trace.indexOf("probe busybox")), scenario === "busybox"
           ? ["probe busybox"]
@@ -971,6 +1063,7 @@ touch "$DIR/cache"
         }
         if (action !== "repair") {
           comesBefore(`pull ${image}`, "stop")
+          for (const probe of backup) comesBefore(probe, "stop")
           comesBefore("stop", "backup")
           comesBefore("backup", "pending false")
           comesBefore("pending false", "config")

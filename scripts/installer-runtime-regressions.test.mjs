@@ -646,7 +646,7 @@ check_full_cpu
       assert.throws(() => readFileSync(trace), { code: "ENOENT" })
     } else {
       const recorded = readFileSync(trace, "utf8")
-      assert.match(recorded, /^run\n--rm\n--network\nnone\n--read-only\n--cap-drop\nALL\n--security-opt\nno-new-privileges\n--entrypoint\nawk\nfixture-busybox\n/u)
+      assert.match(recorded, /^run\n--pull=never\n--rm\n--network\nnone\n--read-only\n--cap-drop\nALL\n--security-opt\nno-new-privileges\n--entrypoint\nawk\nfixture-busybox\n/u)
       assert.match(recorded, /\n\/proc\/cpuinfo\n$/u)
       if (scenario.probeFailed) {
         assert.match(result.stderr, /Could not check CPU features inside Docker Engine/u)

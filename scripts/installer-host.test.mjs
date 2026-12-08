@@ -90,6 +90,8 @@ for (const [action, scenario] of [
   ["convert", "unsafe"],
   ["convert", "interrupted"],
   ["convert", "check"],
+  ["convert", "interrupted-check"],
+  ["convert", "interrupted-check-missing-image"],
 ]) {
   test(`${action} dispatch handles the ${scenario} checkpoint under the install lock`, t => {
     const dir = directory(t)
@@ -103,7 +105,11 @@ for (const [action, scenario] of [
     const digest = "a".repeat(64)
     const volumes = "linksense-backups"
     const converting = action === "convert"
-    const interrupted = scenario === "interrupted"
+    const interrupted = scenario.startsWith("interrupted")
+    const checking = scenario === "check" || scenario.startsWith("interrupted-check")
+    const missingImage = scenario === "interrupted-check-missing-image"
+    const releasePostgres = `docker.io/library/postgres@sha256:${"d".repeat(64)}`
+    const installedPostgres = releasePostgres.replace("docker.io/library", "fixture.example/mirror")
     const checkpointTarget = interrupted && !converting ? "v0.3.16" : version
     const checkpointSource = converting || interrupted ? version : "v0.3.14"
     const checkpointEdition = interrupted && converting ? "core" : "full"
@@ -145,14 +151,15 @@ for (const [action, scenario] of [
       "LINKSENSE_PLATFORM=linux-amd64",
       `LINKSENSE_VERSION=${checkpointTarget}`,
       `LINKSENSE_BACKUP_VOLUME=${volumes}`,
+      `POSTGRES_IMAGE=${installedPostgres}`,
       "",
     ].join("\n"), { mode: 0o600 })
 
     const start = installer.lastIndexOf('\nlog_stage "Stage 1: run the read-only host preflight."')
     assert.ok(start >= 0)
     const result = run(`
-${["validate_install_dir", "file_owner_uid", "file_mode", "verify_private_file", "fail",
-  "load_strict_env", "require_loaded_keys", "version_ge", "repair_action", "upgrade_action", "convert_action"].map(fn).join("\n")}
+${["validate_install_dir", "file_owner_uid", "file_mode", "verify_private_file", "fail", "pull_image", "reuse_installed_image",
+  "load_strict_env", "require_loaded_keys", "version_ge", "verify_upgrade_backup", "repair_action", "upgrade_action", "convert_action"].map(fn).join("\n")}
 trap host_unlock_installation EXIT
 log_stage() { :; }
 resolve_http_port() { :; }
@@ -160,12 +167,29 @@ resolve_cpu_mode() { :; }
 preflight() { test -f "$INSTALL_DIR.install-lock/owner"; }
 load_runtime_env() { load_strict_env "$INSTALL_DIR/.env" runtime; }
 verify_existing_volumes() { :; }
-verify_upgrade_backup() {
-  test "$UPGRADE_BACKUP_URI" = "$FIXTURE_BACKUP"
-  test "$UPGRADE_MIGRATION_STARTED" = true
-  test -f "$INSTALL_DIR/upgrade.pending"
-  printf 'resume-backup\\n' >> "$TRACE"
+validate_managed_volume() { test "$*" = 'linksense-backups backups'; }
+docker() {
+  case "$1:$2" in
+    image:inspect)
+      test "$LINKSENSE_CONVERT_CHECK" = true || return 99
+      case "$3" in
+        "$IMAGE_BUSYBOX") : ;;
+        "$POSTGRES_IMAGE") test "$SCENARIO" != interrupted-check-missing-image ;;
+        *) return 1 ;;
+      esac ;;
+    run:*)
+      shift
+      if [ "$LINKSENSE_CONVERT_CHECK" = true ]; then
+        test "$1:$2" = '--pull=never:--read-only' || return 99
+        shift 2
+      fi
+      test "$*" = "--rm --network none --mount type=volume,src=$LINKSENSE_BACKUP_VOLUME,dst=/backups,readonly,volume-nocopy $POSTGRES_IMAGE pg_restore --list /backups/postgres/\${FIXTURE_BACKUP##*/}" || return 99
+      test "$UPGRADE_MIGRATION_STARTED" = true && test -f "$INSTALL_DIR/upgrade.pending" || return 99
+      printf 'resume-backup\\n' >> "$TRACE" ;;
+    *) return 99 ;;
+  esac
 }
+host_pull_attempt() { printf 'unexpected pull\\n' >> "$TRACE"; return 99; }
 release_base() { printf 'https://release.example'; }
 fetch_manifest() {
   RELEASE_VERSION=$FIXTURE_VERSION
@@ -173,14 +197,21 @@ fetch_manifest() {
 }
 validate_resource_budget() { :; }
 check_full_cpu() { :; }
+check_release_storage() {
+  printf 'storage %s\\n' "$EDITION" >> "$TRACE"
+  disk_target_images=11
+  disk_uncached_images=0
+}
+check_upgrade_backup_storage() { printf 'backup space %s\\n' "$EDITION" >> "$TRACE"; }
+download_tokenizer() { test "$EDITION" = core; }
 fetch_release_resources() {
   case "$SCENARIO" in
     complete) test ! -e "$INSTALL_DIR/upgrade.pending" ;;
-    check|interrupted) test -f "$INSTALL_DIR/upgrade.pending" ;;
+    check|interrupted*) test -f "$INSTALL_DIR/upgrade.pending" ;;
     *) exit 90 ;;
   esac
   printf 'resources\\n' >> "$TRACE"
-  if [ "$SCENARIO" != check ]; then exit 88; fi
+  if [ "$LINKSENSE_CONVERT_CHECK" = false ]; then exit 88; fi
 }
 rm() {
   if [ "$*" = "-f $INSTALL_DIR/upgrade.pending" ]; then
@@ -203,12 +234,13 @@ UPGRADE_PREVIOUS_TOKENIZER_REVISION=
 ${installer.slice(start)}`, {
       ACTION: action, INSTALL_DIR: installDir, TRACE: path.join(dir, "trace"), TMPDIR: dir,
       SCENARIO: scenario, PARENT_PID: String(process.pid), LINKSENSE_CONVERT_TO: "core",
-      LINKSENSE_CONVERT_CHECK: String(scenario === "check"),
+      LINKSENSE_CONVERT_CHECK: String(checking), LINKSENSE_IMAGE_MIRROR: "off",
+      IMAGE_BUSYBOX: `docker.io/library/busybox@sha256:${"e".repeat(64)}`, IMAGE_POSTGRES: releasePostgres,
       FIXTURE_VERSION: action === "upgrade" && !interrupted ? "v0.3.16" : checkpointTarget,
       FIXTURE_DIGEST: action === "upgrade" ? "b".repeat(64) : checkpointDigest,
       FIXTURE_BACKUP: checkpointBackup,
     })
-    assert.equal(result.status, scenario === "check" ? 0 : ["unsafe", "locked"].includes(scenario) ? 1 : 88, result.stderr)
+    assert.equal(result.status, ["unsafe", "locked"].includes(scenario) || missingImage ? 1 : checking ? 0 : 88, result.stderr)
     assert.equal(existsSync(`${installDir}.install-lock`), scenario === "locked")
     const trace = path.join(dir, "trace")
     if (scenario === "complete") {
@@ -216,7 +248,13 @@ ${installer.slice(start)}`, {
       assert.equal(readFileSync(trace, "utf8"), "cleared\nresources\n")
     } else {
       assert.equal(readFileSync(pending, "utf8"), original)
-      if (scenario === "check") assert.equal(readFileSync(trace, "utf8"), "resources\n")
+      if (missingImage) {
+        assert.match(result.stderr, /\[LS_HOST_convert_check_image_missing\]/u)
+        assert.ok(result.stderr.includes(releasePostgres))
+        assert.equal(existsSync(trace), false)
+      } else if (scenario === "interrupted-check") {
+        assert.equal(readFileSync(trace, "utf8"), "resume-backup\nresources\nstorage core\n")
+      } else if (scenario === "check") assert.equal(readFileSync(trace, "utf8"), "resources\nstorage core\nbackup space full\n")
       else if (interrupted) assert.equal(readFileSync(trace, "utf8"), "resume-backup\nresources\n")
       else assert.equal(existsSync(trace), false)
     }
@@ -1208,6 +1246,7 @@ for (const [free, status] of [[5000000, 0], [262143, 1]]) {
 ${fn("check_upgrade_backup_storage")}
 LINKSENSE_BACKUP_VOLUME=fixture-backups
 IMAGE_BUSYBOX=fixture-image
+validate_managed_volume() { test "$*" = 'fixture-backups backups'; }
 compose_bounded() { case "$*" in *pg_database_size*) echo 1073741824 ;; *) echo "$FREE" ;; esac; }
 docker() { echo "$FREE"; }
 check_upgrade_backup_storage`, { FREE: String(free) })

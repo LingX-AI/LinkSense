@@ -103,21 +103,23 @@ check_release_storage() {
   disk_gib=20
   inode_reserve=100000
   if [ "$EDITION" = full ]; then disk_gib=60; inode_reserve=200000; fi
-  cached_images=true
+  disk_target_images=0
+  disk_uncached_images=0
   for disk_key in $(release_image_keys); do
+    disk_target_images=$((disk_target_images + 1))
     if reuse_installed_image "$disk_key"; then continue; fi
     disk_image=$(eval "printf '%s' \"\${$disk_key}\"")
     disk_mirrors=$(host_image_mirrors "$disk_image")
-    host_cached_image "$disk_image" $disk_mirrors || cached_images=false
+    host_cached_image "$disk_image" $disk_mirrors || disk_uncached_images=$((disk_uncached_images + 1))
   done
-  if [ "$cached_images" = true ]; then disk_gib=2; inode_reserve=10000; fi
+  if [ "$disk_uncached_images" -eq 0 ]; then disk_gib=2; inode_reserve=10000; fi
   docker_root=$(docker info --format '{{.DockerRootDir}}')
   if [ "$HOST_OS" = Linux ] && [ -d "$docker_root" ]; then
     host_storage "$docker_root" "$((disk_gib * 1024 * 1024))" "$inode_reserve"
     if [ -d /var/lib/containerd ]; then host_storage /var/lib/containerd "$((disk_gib * 1024 * 1024))" "$inode_reserve"; fi
   else
     pull_image IMAGE_BUSYBOX
-    disk_stats=$(docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges:true --memory 64m --pids-limit 16 "$IMAGE_BUSYBOX" sh -ec 'df -Pk /; df -Pi /') || host_fail storage Docker_VM
+    disk_stats=$(docker run --pull=never --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges:true --memory 64m --pids-limit 16 "$IMAGE_BUSYBOX" sh -ec 'df -Pk /; df -Pi /') || host_fail storage Docker_VM
     disk_free_kb=$(printf '%s\n' "$disk_stats" | awk 'NR == 2 {print $4}')
     disk_free_inodes=$(printf '%s\n' "$disk_stats" | awk 'NR == 4 {print $4}')
     printf '%s' "$disk_free_kb" | grep -Eq '^[0-9]+$' || host_fail storage Docker_VM_space_unknown
@@ -622,7 +624,7 @@ check_full_cpu() {
   log "Checking x86-64-v2 CPU features inside Docker Engine."
   pull_image IMAGE_BUSYBOX
   # Docker Desktop may expose a different CPU feature set than the CLI host.
-  missing_cpu_features=$(docker run --rm --network none --read-only \
+  missing_cpu_features=$(docker run --pull=never --rm --network none --read-only \
     --cap-drop ALL --security-opt no-new-privileges \
     --entrypoint awk "$IMAGE_BUSYBOX" '
       BEGIN {
@@ -645,7 +647,7 @@ check_full_cpu() {
           if (missing[required[i]]) print required[i]
         }
       }
-    ' /proc/cpuinfo) || fail "Could not check CPU features inside Docker Engine. Ensure Docker can pull and run the release BusyBox image and expose readable /proc/cpuinfo, then retry. CPU compatibility has not been established."
+    ' /proc/cpuinfo) || fail "Could not check CPU features inside Docker Engine. Ensure Docker can run the release BusyBox image and expose readable /proc/cpuinfo, then retry. CPU compatibility has not been established."
   [ -z "$missing_cpu_features" ] || fail "Full on linux/amd64 requires x86-64-v2 CPU features inside Docker Engine.
 Missing CPU features: $missing_cpu_features
 Shut down the Docker Engine VM and select host/host-passthrough or a supported x86-64-v2-AES CPU model, then power it on and retry. The physical host must also support these features.
@@ -1440,10 +1442,16 @@ reuse_installed_image() {
 pull_image() {
   if reuse_installed_image "$1"; then return 0; fi
   pull_reference=$(eval "printf '%s' \"\${$1}\"")
-  host_pull_image "$pull_reference" "${pull_deadline:-$(($(date +%s) + 2700))}" || {
-    [ "$?" -ne 130 ] || exit 130
-    host_fail pull "$pull_reference"
-  }
+  if [ "${ACTION:-}:${LINKSENSE_CONVERT_CHECK:-false}" = convert:true ]; then
+    host_pinned_image "$pull_reference" || host_fail invalid_config image_digest
+    pull_mirrors=$(host_image_mirrors "$pull_reference")
+    host_cached_image "$pull_reference" $pull_mirrors || host_fail convert_check_image_missing "$pull_reference"
+  else
+    host_pull_image "$pull_reference" "${pull_deadline:-$(($(date +%s) + 2700))}" || {
+      [ "$?" -ne 130 ] || exit 130
+      host_fail pull "$pull_reference"
+    }
+  fi
   export "$1=$HOST_PULLED_IMAGE"
 }
 
@@ -1752,15 +1760,16 @@ stop_upgrade_runtime() {
 }
 
 check_upgrade_backup_storage() {
-  backup_database_bytes=$(compose_bounded 30 exec -T postgres sh -ec 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Atc "SELECT pg_database_size(current_database())"')
+  validate_managed_volume "$LINKSENSE_BACKUP_VOLUME" backups
+  backup_database_bytes=$(compose_bounded 30 exec -T postgres sh -ec 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Atc "SELECT pg_database_size(current_database())"') || host_fail storage PostgreSQL_size_unknown
   printf '%s' "$backup_database_bytes" | grep -Eq '^[0-9]{1,15}$' || host_fail storage PostgreSQL_size_unknown
   # Both the temporary dump and final backup may share Docker's data filesystem.
   backup_required_kb=$((backup_database_bytes / 1024 * 2 + 262144))
-  backup_temporary_kb=$(compose_bounded 30 exec -T postgres sh -ec "df -Pk /tmp | awk 'END {print \$4}'")
-  backup_volume_kb=$(docker run --rm --network none --read-only --cap-drop ALL \
+  backup_temporary_kb=$(compose_bounded 30 exec -T postgres sh -ec "df -Pk /tmp | awk 'END {print \$4}'") || host_fail storage backup_space_unknown
+  backup_volume_kb=$(docker run --pull=never --rm --network none --read-only --cap-drop ALL \
     --security-opt no-new-privileges:true --memory 64m --pids-limit 16 \
-    --mount "type=volume,src=$LINKSENSE_BACKUP_VOLUME,dst=/backups,readonly" \
-    "$IMAGE_BUSYBOX" sh -ec "df -Pk /backups | awk 'END {print \$4}'")
+    --mount "type=volume,src=$LINKSENSE_BACKUP_VOLUME,dst=/backups,readonly,volume-nocopy" \
+    "$IMAGE_BUSYBOX" sh -ec "df -Pk /backups | awk 'END {print \$4}'") || host_fail storage backup_space_unknown
   for backup_free_kb in "$backup_temporary_kb" "$backup_volume_kb"; do
     printf '%s' "$backup_free_kb" | grep -Eq '^[0-9]+$' || host_fail storage backup_space_unknown
     [ "$backup_free_kb" -ge "$backup_required_kb" ] || host_fail storage "backup_available_kib=$backup_free_kb required_kib=$backup_required_kb"
@@ -1812,9 +1821,17 @@ verify_upgrade_backup() {
     fail "The interrupted upgrade contains an invalid backup reference."
   [ "$UPGRADE_BACKUP_URI" = "volume://$LINKSENSE_BACKUP_VOLUME/postgres/$backup_name" ] || \
     fail "The interrupted upgrade backup belongs to a different Docker volume."
-  docker run --rm --network none \
-    --mount "type=volume,src=$LINKSENSE_BACKUP_VOLUME,dst=/backups,readonly" \
-    "$POSTGRES_IMAGE" pg_restore --list "/backups/postgres/$backup_name" >/dev/null
+  backup_image=$POSTGRES_IMAGE
+  set --
+  if [ "${ACTION:-}:${LINKSENSE_CONVERT_CHECK:-false}" = convert:true ]; then
+    validate_managed_volume "$LINKSENSE_BACKUP_VOLUME" backups
+    pull_image IMAGE_POSTGRES
+    backup_image=$IMAGE_POSTGRES
+    set -- --pull=never --read-only
+  fi
+  docker run "$@" --rm --network none \
+    --mount "type=volume,src=$LINKSENSE_BACKUP_VOLUME,dst=/backups,readonly,volume-nocopy" \
+    "$backup_image" pg_restore --list "/backups/postgres/$backup_name" >/dev/null
 }
 
 write_upgrade_pending() {
@@ -2364,7 +2381,16 @@ convert_action() {
   check_full_cpu
   fetch_release_resources
   if [ "${LINKSENSE_CONVERT_CHECK:-false}" = true ]; then
-    host_text convert_check_ok "$CONVERT_FROM_EDITION" "$convert_to" "$RELEASE_VERSION"
+    check_release_storage
+    if [ "$UPGRADE_PENDING_EXISTED" = false ]; then
+      pull_image IMAGE_BUSYBOX
+      EDITION=$CONVERT_FROM_EDITION
+      check_upgrade_backup_storage
+      EDITION=$convert_to
+    fi
+    download_tokenizer
+    host_text convert_check_ok "$CONVERT_FROM_EDITION" "$convert_to" "$RELEASE_VERSION" \
+      "$((disk_target_images - disk_uncached_images))" "$disk_uncached_images"
     return 0
   fi
 
@@ -2373,8 +2399,8 @@ convert_action() {
   ensure_full_host_map_count
 
   if [ "$UPGRADE_PENDING_EXISTED" = false ]; then
-    check_upgrade_backup_storage
     EDITION=$CONVERT_FROM_EDITION
+    check_upgrade_backup_storage
     snapshot_upgrade_configuration
     log_stage "Stage 5/10: drain active work and stop write-producing services."
     stop_upgrade_runtime
