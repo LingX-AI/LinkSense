@@ -417,8 +417,8 @@ importers:
         specifier: ^5.12.8
         version: 5.12.8
       fastify-plugin:
-        specifier: ^5.1.0
-        version: 5.1.0
+        specifier: ^6.0.1
+        version: 6.0.1
       file-type:
         specifier: ^22.3.0
         version: 22.3.0(supports-color@8.1.1)
@@ -667,8 +667,8 @@ importers:
         specifier: ^5.12.8
         version: 5.12.8
       form-data-encoder:
-        specifier: 2.1.4
-        version: 2.1.4
+        specifier: 4.1.0
+        version: 4.1.0
       gpt-tokenizer:
         specifier: 3.4.0
         version: 3.4.0
@@ -7401,6 +7401,10 @@ packages:
   form-data-encoder@2.1.4:
     resolution: {integrity: sha512-yDYSgNMraqvnxiEXO4hi88+YZxaHC6QKzb5N84iRCTDeRO7ZALpir/lVmf/uXUhnwUr2O4HU8s/n6x+yNjQkHw==}
     engines: {node: '>= 14.17'}
+
+  form-data-encoder@4.1.0:
+    resolution: {integrity: sha512-G6NsmEW15s0Uw9XnCg+33H3ViYRyiM0hMrMhhqQOR8NFc5GhYrI+6I3u7OTw7b91J2g8rtvMBZJDbcGb2YUniw==}
+    engines: {node: '>= 18'}
 
   form-data@4.0.6:
     resolution: {integrity: sha512-vKatAh4SlVfgbv+YtmhiRjhEMJsYpsG1Y2rMQtR+SVSbytsSD1YGzDIcrAJmdFec88u/+VoGmxnl+80gL1tRCQ==}
@@ -20225,6 +20229,8 @@ snapshots:
       signal-exit: 4.1.0
 
   form-data-encoder@2.1.4: {}
+
+  form-data-encoder@4.1.0: {}
 
   form-data@4.0.6:
     dependencies:
