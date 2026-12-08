@@ -26,11 +26,13 @@ RUN --mount=type=cache,id=linksense-pnpm-node24-${TARGETARCH}${TARGETVARIANT}-ro
 
 FROM dependencies AS docs-build
 COPY apps/docs apps/docs
+COPY deploy/docker/deduplicate-web-assets.mjs deploy/docker/
 ARG DOCS_BUILD_NODE_OPTIONS=
 ARG DOCS_BUILD_TERSER_PARALLEL=true
 # Normalize asset modes before copying into a runtime layer.
 RUN NODE_OPTIONS="${DOCS_BUILD_NODE_OPTIONS}" TERSER_PARALLEL="${DOCS_BUILD_TERSER_PARALLEL}" \
   pnpm --filter @linksense/docs build \
+  && node deploy/docker/deduplicate-web-assets.mjs apps/docs/build \
   && chmod -R u=rwX,go=rX apps/docs/build
 
 # Development serves exactly the same bilingual static build as production.

@@ -410,6 +410,7 @@ export function docsImageFingerprint(rootDirectory = repositoryRoot) {
   // This deliberately avoids maintaining our own pnpm dependency-graph walker.
   const sources = sourceFingerprint(rootDirectory, [
     ".dockerignore", "deploy/docker/Dockerfile.web", "deploy/baselines/images.lock.json", "LICENSE", "LICENSE-EXCEPTIONS.md", "ATTRIBUTION.md", "TRADEMARK.md", "NOTICE", "package.json", "pnpm-workspace.yaml", "patches", "tsconfig.base.json",
+    "deploy/docker/deduplicate-web-assets.mjs",
     "apps/docs/package.json", "apps/docs/docusaurus.config.ts", "apps/docs/sidebars.ts", "apps/docs/tsconfig.json",
     "apps/docs/docs", "apps/docs/i18n", "apps/docs/src", "apps/docs/static",
     "deploy/nginx/development-docs.conf", "deploy/nginx/help-location.conf",

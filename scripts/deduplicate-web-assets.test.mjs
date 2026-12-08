@@ -59,3 +59,31 @@ test("the Web image leaves differing or unmatched assets in place without adding
   }
   assert.equal(existsSync(join(output, "vendor/ppt/ppt-native.wasm")), false);
 });
+
+test("the Help Center image shares only byte-identical WOFF2 fonts between locales", (t) => {
+  const output = buildFixture(t, {
+    "assets/fonts/shared.woff2": "shared font",
+    "en-US/assets/fonts/shared.woff2": "shared font",
+    "assets/fonts/different.woff2": "Chinese font",
+    "en-US/assets/fonts/different.woff2": "English font",
+    "assets/fonts/chinese-only.woff2": "Chinese only",
+    "en-US/assets/fonts/english-only.woff2": "English only",
+    "assets/fonts/NOTICE.txt": "font notice",
+    "en-US/assets/fonts/NOTICE.txt": "font notice",
+  });
+
+  const sharedFont = join(output, "en-US/assets/fonts/shared.woff2");
+  assert.equal(readlinkSync(sharedFont), "../../../assets/fonts/shared.woff2");
+  assert.equal(readFileSync(sharedFont, "utf8"), "shared font");
+  for (const [name, content] of [
+    ["assets/fonts/shared.woff2", "shared font"],
+    ["en-US/assets/fonts/different.woff2", "English font"],
+    ["assets/fonts/chinese-only.woff2", "Chinese only"],
+    ["en-US/assets/fonts/english-only.woff2", "English only"],
+    ["en-US/assets/fonts/NOTICE.txt", "font notice"],
+  ]) {
+    const path = join(output, name);
+    assert.ok(lstatSync(path).isFile());
+    assert.equal(readFileSync(path, "utf8"), content);
+  }
+});

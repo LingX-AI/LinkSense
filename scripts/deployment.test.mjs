@@ -1158,9 +1158,9 @@ test("Web image builds and serves the bilingual Help Center with the application
 
 test("Web and Docs images normalize assets for Nginx before copying them into runtime layers", async () => {
   const dockerfile = await readFile(webDockerfilePath, "utf8");
-  const docsCopyIndex = dockerfile.indexOf(
-    "COPY --from=docs-build /workspace/apps/docs/build /usr/share/nginx/html/help",
-  );
+  const docsCopy = "COPY --from=docs-build /workspace/apps/docs/build /usr/share/nginx/html/help";
+  const docsCopyIndex = dockerfile.indexOf(docsCopy);
+  const releaseDocsCopyIndex = dockerfile.lastIndexOf(docsCopy);
   const webCopyIndex = dockerfile.indexOf(
     "COPY --from=build /workspace/apps/web/dist /usr/share/nginx/html",
   );
@@ -1170,7 +1170,10 @@ test("Web and Docs images normalize assets for Nginx before copying them into ru
   const webPermissionIndex = dockerfile.indexOf(
     "chmod -R u=rwX,go=rX apps/web/dist",
   );
-  const deduplicateIndex = dockerfile.indexOf(
+  const docsDeduplicateIndex = dockerfile.indexOf(
+    "node deploy/docker/deduplicate-web-assets.mjs apps/docs/build",
+  );
+  const webDeduplicateIndex = dockerfile.indexOf(
     "node deploy/docker/deduplicate-web-assets.mjs apps/web/dist",
   );
 
@@ -1178,10 +1181,13 @@ test("Web and Docs images normalize assets for Nginx before copying them into ru
   assert.notEqual(docsCopyIndex, -1);
   assert.notEqual(webPermissionIndex, -1);
   assert.notEqual(docsPermissionIndex, -1);
-  assert.notEqual(deduplicateIndex, -1);
+  assert.notEqual(docsDeduplicateIndex, -1);
+  assert.notEqual(webDeduplicateIndex, -1);
+  assert.ok(docsDeduplicateIndex < docsPermissionIndex);
+  assert.ok(webDeduplicateIndex < webPermissionIndex);
   assert.ok(docsPermissionIndex < docsCopyIndex);
+  assert.ok(docsCopyIndex < releaseDocsCopyIndex);
   assert.ok(webPermissionIndex < webCopyIndex);
-  assert.ok(deduplicateIndex < webCopyIndex);
   assert.doesNotMatch(dockerfile, /RUN chmod[^\n]*\/usr\/share\/nginx\/html/u);
 });
 
@@ -1503,6 +1509,7 @@ test("development serves the production bilingual Help Center from an independen
   assert.match(web, /LINKSENSE_DEV_DOCS_PROXY_TARGET: http:\/\/docs:80/u);
   assert.match(docs, /target: docs-runtime/u);
   assert.match(docs, /action: rebuild\s+path: \.\/apps\/docs/u);
+  assert.match(docs, /action: rebuild\s+path: \.\/deploy\/docker\/deduplicate-web-assets\.mjs/u);
   assert.match(docs, /\/help\/en-US\//u);
   assert.match(dockerfile, /FROM dependencies AS docs-build/u);
   assert.match(dockerfile, /RUN NODE_OPTIONS="\$\{DOCS_BUILD_NODE_OPTIONS\}" TERSER_PARALLEL="\$\{DOCS_BUILD_TERSER_PARALLEL\}"/u);
