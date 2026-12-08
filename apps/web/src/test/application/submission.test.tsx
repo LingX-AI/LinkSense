@@ -5,6 +5,7 @@ import {
   readLocalConversationDraft,
   writeLocalConversationDraft,
 } from "@/features/conversations/conversation-local-draft"
+import { knowledgeUiDemoBases } from "@/features/knowledge-bases/knowledge-ui-demo-data"
 import {
   setupApplicationTests,
   conversation,
@@ -16,6 +17,60 @@ import {
 
 describe("LinkSense application", () => {
   setupApplicationTests()
+
+  it.each(["pi", "dsh"] as const)(
+    "submits a restored draft as plain text when the installed harness is %s",
+    async (aiHarness) => {
+      const [knowledgeBase] = knowledgeUiDemoBases
+      writeLocalConversationDraft(window.localStorage, "user-1", "c1", {
+        input: "/compact",
+        capabilityIds: ["s1"],
+        knowledgeBaseIds: [knowledgeBase.id],
+        taskReferences: [
+          { id: "20000000-0000-4000-8000-000000000002", title: "旧任务引用" },
+        ],
+      })
+      const { requests } = installApiMock({
+        aiHarness,
+        knowledgeBasesOverride: [knowledgeBase],
+        conversationOverride: {
+          execution_status: "completed",
+          running_turn: null,
+          turns: [{ id: "turn-1", status: "completed" }],
+        },
+      })
+      renderApp()
+      const input = await screen.findByRole("textbox", { name: "任务输入框" })
+      expect(input).toHaveValue("/compact")
+      expect(
+        screen.queryByRole("button", { name: "添加内容" })
+      ).not.toBeInTheDocument()
+      expect(screen.queryByText("旧任务引用")).not.toBeInTheDocument()
+
+      await userEvent
+        .setup()
+        .click(screen.getByRole("button", { name: "发送" }))
+      await waitFor(() =>
+        expect(
+          requests
+            .filter(
+              ({ method, path }) =>
+                method === "POST" && path === "/api/v1/conversations/c1/turns"
+            )
+            .map(({ body }) => body)
+        ).toEqual([
+          {
+            input_text: "/compact",
+            idempotency_key: expect.any(String),
+            collaboration_mode: "default",
+            priority_capability_ids: [],
+            knowledge_base_ids: [],
+          },
+        ])
+      )
+    }
+  )
+
   it.each([
     "running",
     "completed",

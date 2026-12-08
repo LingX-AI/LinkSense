@@ -13,6 +13,7 @@ import { afterEach, beforeAll, beforeEach, vi } from "vitest"
 import {
   isLocale,
   updatePersonalizationSettingsSchema,
+  type AiHarnessKind,
 } from "@linksense/shared"
 
 const originalCreateObjectUrl = Object.getOwnPropertyDescriptor(
@@ -436,6 +437,7 @@ function capabilityPreviewResponse() {
 }
 
 function installApiMock(options?: {
+  aiHarness?: AiHarnessKind
   showReasoning?: boolean
   conversationSourcesResponse?: () => Response | Promise<Response>
   initialized?: boolean
@@ -607,6 +609,7 @@ function installApiMock(options?: {
             initialization_credential_required:
               options?.initializationCredentialRequired ?? false,
             system_name: options?.systemName ?? "LinkSense",
+            ...(options?.aiHarness && { ai_harness: options.aiHarness }),
             default_language: "zh-CN",
             registration: { enabled: options?.registrationEnabled ?? false },
             teams_sso: { status: "not_configured" },
