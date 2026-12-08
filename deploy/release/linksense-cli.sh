@@ -346,7 +346,8 @@ recreate_public_services() {
 }
 
 operation_pending() {
-  [ -e "$INSTALL_DIR/upgrade.pending" ] || [ -L "$INSTALL_DIR/upgrade.pending" ]
+  { [ -e "$INSTALL_DIR/upgrade.pending" ] || [ -L "$INSTALL_DIR/upgrade.pending" ]; } &&
+    ! host_completed_checkpoint "$INSTALL_DIR"
 }
 
 require_completed_operation() {

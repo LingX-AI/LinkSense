@@ -375,6 +375,75 @@ read_key() {
   ' "$file"
 }
 
+host_completed_checkpoint() {
+  [ -f "$1/upgrade.pending" ] || return 1
+  checkpoint_uid=$(id -u) || return 1
+  for checkpoint_file in "$1/upgrade.pending" "$1/install-state.env" "$1/.env"; do
+    [ -f "$checkpoint_file" ] && [ ! -L "$checkpoint_file" ] && [ -r "$checkpoint_file" ] &&
+      [ "$(file_owner_uid "$checkpoint_file" 2>/dev/null)" = "$checkpoint_uid" ] &&
+      [ "$(file_mode "$checkpoint_file" 2>/dev/null)" = 600 ] || return 1
+  done
+  # The verified state is committed before the checkpoint is deleted.
+  LC_ALL=C awk -v install_dir="$1" '
+    BEGIN {
+      split("FORMAT EDITION PLATFORM FROM_VERSION TARGET_VERSION TARGET_MANIFEST_SHA256 BACKUP_URI MIGRATION_STARTED STARTED_AT", fields, " ")
+      for (field in fields) allowed["UPGRADE_" fields[field]]=1
+    }
+    /^#/ || /^$/ { next }
+    {
+      separator=index($0, "=")
+      key=substr($0, 1, separator - 1)
+      value=substr($0, separator + 1)
+      if (!separator || key !~ /^[A-Z][A-Z0-9_]*$/ || seen[FILENAME, key]++ ||
+          value !~ /^[][A-Za-z0-9_.\/:@?&=+,-]*$/) invalid=1
+      if (FILENAME == ARGV[1]) {
+        if (!(key in allowed)) invalid=1
+        pending[key]=value
+      } else if (FILENAME == ARGV[2]) {
+        state[key]=value
+      } else {
+        runtime[key]=value
+      }
+    }
+    END {
+      edition=state["STATE_EDITION"]
+      platform=state["STATE_PLATFORM"]
+      version=state["STATE_RELEASE_VERSION"]
+      digest=state["STATE_MANIFEST_SHA256"]
+      source=pending["UPGRADE_FROM_VERSION"]
+      backup=pending["UPGRADE_BACKUP_URI"]
+      backup_volume=runtime["LINKSENSE_BACKUP_VOLUME"]
+      completed=state["STATE_LAST_SUCCESS_AT"]
+      started=pending["UPGRADE_STARTED_AT"]
+      # Use explicit digit groups for older mawk releases.
+      digits="[0-9][0-9]"
+      timestamp="^" digits digits "-" digits "-" digits "T" digits ":" digits ":" digits "Z$"
+      tag="^v[0-9]+[.][0-9]+[.][0-9]+$"
+      if (invalid || pending["UPGRADE_FORMAT"] != "1" || pending["UPGRADE_MIGRATION_STARTED"] != "true" ||
+          started !~ timestamp || completed !~ timestamp || started > completed ||
+          state["STATE_FORMAT"] != "2" || state["STATE_INSTALL_DIR"] != install_dir ||
+          edition !~ /^(core|full)$/ || platform !~ /^linux-(amd64|arm64)$/ ||
+          version !~ tag || source !~ tag || length(digest) != 64 || digest !~ /^[0-9a-f]+$/ ||
+          pending["UPGRADE_EDITION"] != edition || pending["UPGRADE_PLATFORM"] != platform ||
+          pending["UPGRADE_TARGET_VERSION"] != version || pending["UPGRADE_TARGET_MANIFEST_SHA256"] != digest ||
+          runtime["LINKSENSE_EDITION"] != edition || runtime["LINKSENSE_VERSION"] != version ||
+          runtime["LINKSENSE_PLATFORM"] != platform || backup_volume !~ /^[A-Za-z0-9_.-]+$/) exit 1
+
+      prefix="volume://" backup_volume "/postgres/linksense-preupgrade-" source "-to-" version "-"
+      backup_suffix="^" digits digits digits digits "T" digits digits digits "Z[.]dump$"
+      if (substr(backup, 1, length(prefix)) != prefix ||
+          substr(backup, length(prefix) + 1) !~ backup_suffix) exit 1
+
+      previous=state["STATE_PREVIOUS_EDITION"]
+      if (source == version && previous ~ /^(core|full)$/ && previous != edition &&
+          backup == state["STATE_LAST_CONVERSION_BACKUP_URI"] && completed == state["STATE_LAST_CONVERSION_AT"]) exit 0
+
+      exit !(source == state["STATE_PREVIOUS_RELEASE_VERSION"] &&
+             backup == state["STATE_LAST_UPGRADE_BACKUP_URI"] && completed == state["STATE_LAST_UPGRADE_AT"])
+    }
+  ' "$1/upgrade.pending" "$1/install-state.env" "$1/.env" 2>/dev/null
+}
+
 host_network_request() (
   host_network_url=$1
   host_network_target=${2:-/dev/null}

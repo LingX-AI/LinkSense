@@ -79,6 +79,150 @@ preflight`, { DIR: dir })
   assert.equal(existsSync(path.join(dir, "mutated")), false)
 })
 
+for (const [action, scenario] of [
+  ["repair", "complete"],
+  ["repair", "unsafe"],
+  ["repair", "locked"],
+  ["upgrade", "complete"],
+  ["upgrade", "unsafe"],
+  ["upgrade", "interrupted"],
+  ["convert", "complete"],
+  ["convert", "unsafe"],
+  ["convert", "interrupted"],
+  ["convert", "check"],
+]) {
+  test(`${action} dispatch handles the ${scenario} checkpoint under the install lock`, t => {
+    const dir = directory(t)
+    const installDir = path.join(dir, "install")
+    const pending = path.join(installDir, "upgrade.pending")
+    mkdirSync(installDir)
+    const version = "v0.3.15"
+    const installed = "2026-12-04T00:00:00Z"
+    const completed = "2026-12-06T00:01:00Z"
+    const started = "2026-12-06T00:00:00Z"
+    const digest = "a".repeat(64)
+    const volumes = "linksense-backups"
+    const converting = action === "convert"
+    const interrupted = scenario === "interrupted"
+    const checkpointTarget = interrupted && !converting ? "v0.3.16" : version
+    const checkpointSource = converting || interrupted ? version : "v0.3.14"
+    const checkpointEdition = interrupted && converting ? "core" : "full"
+    const checkpointDigest = checkpointTarget === version ? digest : "b".repeat(64)
+    const backup = (from, to, stamp) => `volume://${volumes}/postgres/linksense-preupgrade-${from}-to-${to}-${stamp}.dump`
+    const completedBackup = backup(converting ? version : "v0.3.14", version, "20261206T000005Z")
+    const checkpointBackup = interrupted ? backup(checkpointSource, checkpointTarget, "20261206T000105Z") : completedBackup
+    const contents = [
+      "UPGRADE_FORMAT=1",
+      `UPGRADE_EDITION=${checkpointEdition}`,
+      "UPGRADE_PLATFORM=linux-amd64",
+      `UPGRADE_FROM_VERSION=${checkpointSource}`,
+      `UPGRADE_TARGET_VERSION=${checkpointTarget}`,
+      `UPGRADE_TARGET_MANIFEST_SHA256=${checkpointDigest}`,
+      `UPGRADE_BACKUP_URI=${checkpointBackup}`,
+      "UPGRADE_MIGRATION_STARTED=true",
+      `UPGRADE_STARTED_AT=${interrupted ? completed : started}`,
+      "",
+    ].join("\n")
+    writeFileSync(pending, contents, { mode: 0o600 })
+    if (scenario === "unsafe") writeFileSync(pending, `${contents}UPGRADE_EDITION=core\n`)
+    const original = readFileSync(pending, "utf8")
+    writeFileSync(path.join(installDir, "install-state.env"), [
+      "STATE_FORMAT=2",
+      "STATE_EDITION=full",
+      "STATE_PLATFORM=linux-amd64",
+      `STATE_INSTALL_DIR=${installDir}`,
+      `STATE_RELEASE_VERSION=${version}`,
+      `STATE_MANIFEST_SHA256=${digest}`,
+      `STATE_INSTALLED_AT=${installed}`,
+      `STATE_LAST_SUCCESS_AT=${completed}`,
+      ...(converting
+        ? ["STATE_PREVIOUS_EDITION=core", `STATE_LAST_CONVERSION_BACKUP_URI=${completedBackup}`, `STATE_LAST_CONVERSION_AT=${completed}`]
+        : ["STATE_PREVIOUS_RELEASE_VERSION=v0.3.14", `STATE_LAST_UPGRADE_BACKUP_URI=${completedBackup}`, `STATE_LAST_UPGRADE_AT=${completed}`]),
+      "",
+    ].join("\n"), { mode: 0o600 })
+    writeFileSync(path.join(installDir, ".env"), [
+      `LINKSENSE_EDITION=${checkpointEdition}`,
+      "LINKSENSE_PLATFORM=linux-amd64",
+      `LINKSENSE_VERSION=${checkpointTarget}`,
+      `LINKSENSE_BACKUP_VOLUME=${volumes}`,
+      "",
+    ].join("\n"), { mode: 0o600 })
+
+    const start = installer.lastIndexOf('\nlog_stage "Stage 1: run the read-only host preflight."')
+    assert.ok(start >= 0)
+    const result = run(`
+${["validate_install_dir", "file_owner_uid", "file_mode", "verify_private_file", "fail",
+  "load_strict_env", "require_loaded_keys", "version_ge", "repair_action", "upgrade_action", "convert_action"].map(fn).join("\n")}
+trap host_unlock_installation EXIT
+log_stage() { :; }
+resolve_http_port() { :; }
+resolve_cpu_mode() { :; }
+preflight() { test -f "$INSTALL_DIR.install-lock/owner"; }
+load_runtime_env() { load_strict_env "$INSTALL_DIR/.env" runtime; }
+verify_existing_volumes() { :; }
+verify_upgrade_backup() {
+  test "$UPGRADE_BACKUP_URI" = "$FIXTURE_BACKUP"
+  test "$UPGRADE_MIGRATION_STARTED" = true
+  test -f "$INSTALL_DIR/upgrade.pending"
+  printf 'resume-backup\\n' >> "$TRACE"
+}
+release_base() { printf 'https://release.example'; }
+fetch_manifest() {
+  RELEASE_VERSION=$FIXTURE_VERSION
+  MANIFEST_SHA256=$FIXTURE_DIGEST
+}
+validate_resource_budget() { :; }
+check_full_cpu() { :; }
+fetch_release_resources() {
+  case "$SCENARIO" in
+    complete) test ! -e "$INSTALL_DIR/upgrade.pending" ;;
+    check|interrupted) test -f "$INSTALL_DIR/upgrade.pending" ;;
+    *) exit 90 ;;
+  esac
+  printf 'resources\\n' >> "$TRACE"
+  if [ "$SCENARIO" != check ]; then exit 88; fi
+}
+rm() {
+  if [ "$*" = "-f $INSTALL_DIR/upgrade.pending" ]; then
+    test "$HOST_LOCK_HELD" = true
+    test "$(sed -n '1p' "$INSTALL_DIR.install-lock/owner")" = "$$"
+    printf 'cleared\\n' >> "$TRACE"
+  fi
+  command rm "$@"
+}
+if [ "$SCENARIO" = locked ]; then
+  (umask 077; mkdir "$INSTALL_DIR.install-lock")
+  printf '%s\\n' "$PARENT_PID" "$(TZ=UTC LC_ALL=C ps -p "$PARENT_PID" -o lstart=)" > "$INSTALL_DIR.install-lock/owner"
+fi
+EDITION=full
+HTTP_PORT=18081
+LINKSENSE_PLATFORM=linux-amd64
+INSTALL_OWNER_UID=$(id -u)
+UPGRADE_PENDING_EXISTED=false
+UPGRADE_PREVIOUS_TOKENIZER_REVISION=
+${installer.slice(start)}`, {
+      ACTION: action, INSTALL_DIR: installDir, TRACE: path.join(dir, "trace"), TMPDIR: dir,
+      SCENARIO: scenario, PARENT_PID: String(process.pid), LINKSENSE_CONVERT_TO: "core",
+      LINKSENSE_CONVERT_CHECK: String(scenario === "check"),
+      FIXTURE_VERSION: action === "upgrade" && !interrupted ? "v0.3.16" : checkpointTarget,
+      FIXTURE_DIGEST: action === "upgrade" ? "b".repeat(64) : checkpointDigest,
+      FIXTURE_BACKUP: checkpointBackup,
+    })
+    assert.equal(result.status, scenario === "check" ? 0 : ["unsafe", "locked"].includes(scenario) ? 1 : 88, result.stderr)
+    assert.equal(existsSync(`${installDir}.install-lock`), scenario === "locked")
+    const trace = path.join(dir, "trace")
+    if (scenario === "complete") {
+      assert.equal(existsSync(pending), false)
+      assert.equal(readFileSync(trace, "utf8"), "cleared\nresources\n")
+    } else {
+      assert.equal(readFileSync(pending, "utf8"), original)
+      if (scenario === "check") assert.equal(readFileSync(trace, "utf8"), "resources\n")
+      else if (interrupted) assert.equal(readFileSync(trace, "utf8"), "resume-backup\nresources\n")
+      else assert.equal(existsSync(trace), false)
+    }
+  })
+}
+
 for (const [value, status] of [["", 0], ["--max-old-space-size=1024", 0], ["bad value", 1], ["$(id)", 1]]) {
   test(`protected optional Node settings ${status === 0 ? "accept" : "reject"} ${JSON.stringify(value)}`, t => {
     const dir = directory(t)

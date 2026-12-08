@@ -9,6 +9,7 @@ import {
   readFile,
   rm,
   stat,
+  symlink,
   writeFile,
 } from "node:fs/promises"
 import { tmpdir } from "node:os"
@@ -546,6 +547,93 @@ describe("release management CLI", { concurrency: 4 }, () => {
       assert.equal(await readFile(fixture.dockerLog, "utf8"), "")
     } finally {
       await fixture.cleanup()
+    }
+  })
+
+  cliTest("only a checkpoint matching the last verified release permits service management", async () => {
+    const manifest = "a".repeat(64)
+    for (const [scenario, ready] of [
+      ["completed conversion", true],
+      ["completed upgrade", true],
+      ["migration not started", false],
+      ["different edition", false],
+      ["different platform", false],
+      ["different source", false],
+      ["different version", false],
+      ["different manifest", false],
+      ["different backup", false],
+      ["malformed timestamp", false],
+      ["started after success", false],
+      ["runtime edition mismatch", false],
+      ["unsafe runtime value", false],
+      ["unrecognized field", false],
+      ["duplicate field", false],
+      ["symlink", false],
+      ["unsafe mode", false],
+      ["foreign owner", false],
+    ]) {
+      const fixture = await createFixture({ manifestSha256: manifest })
+      try {
+        const upgrade = scenario === "completed upgrade"
+        const source = upgrade ? "v0.2.0" : "v0.2.1"
+        const backup = `volume://linksense-backups/postgres/linksense-preupgrade-${source}-to-v0.2.1-20261206T000000Z.dump`
+        const completed = "2026-12-06T00:01:00Z"
+        const marker = {
+          FORMAT: "1",
+          EDITION: "full",
+          PLATFORM: "linux-amd64",
+          FROM_VERSION: source,
+          TARGET_VERSION: "v0.2.1",
+          TARGET_MANIFEST_SHA256: manifest,
+          BACKUP_URI: backup,
+          MIGRATION_STARTED: "true",
+          STARTED_AT: "2026-12-06T00:00:00Z",
+        }
+        const replacement = {
+          "migration not started": ["MIGRATION_STARTED", "false"],
+          "different edition": ["EDITION", "core"],
+          "different platform": ["PLATFORM", "linux-arm64"],
+          "different source": ["FROM_VERSION", "v0.2.0"],
+          "different version": ["TARGET_VERSION", "v0.2.2"],
+          "different manifest": ["TARGET_MANIFEST_SHA256", "b".repeat(64)],
+          "different backup": ["BACKUP_URI", backup.replace("T000000Z", "T000001Z")],
+          "malformed timestamp": ["STARTED_AT", "2026-1-06T00:00:00Z"],
+          "started after success": ["STARTED_AT", "2026-12-06T00:02:00Z"],
+          "unrecognized field": ["UNKNOWN", "value"],
+        }[scenario]
+        if (replacement) marker[replacement[0]] = replacement[1]
+        const checkpoint = Object.entries(marker).map(([key, value]) => `UPGRADE_${key}=${value}\n`).join("") +
+          (scenario === "duplicate field" ? "UPGRADE_FORMAT=1\n" : "")
+        await appendFile(path.join(fixture.installDir, "install-state.env"), [
+          `STATE_LAST_SUCCESS_AT=${completed}`,
+          ...(upgrade
+            ? [`STATE_PREVIOUS_RELEASE_VERSION=${source}`, `STATE_LAST_UPGRADE_BACKUP_URI=${backup}`, `STATE_LAST_UPGRADE_AT=${completed}`]
+            : ["STATE_PREVIOUS_EDITION=core", `STATE_LAST_CONVERSION_BACKUP_URI=${backup}`, `STATE_LAST_CONVERSION_AT=${completed}`]),
+          "",
+        ].join("\n"))
+        await appendFile(path.join(fixture.installDir, ".env"), [
+          `LINKSENSE_EDITION=${scenario === "runtime edition mismatch" ? "core" : "full"}`,
+          "LINKSENSE_VERSION=v0.2.1",
+          "LINKSENSE_PLATFORM=linux-amd64",
+          ...(scenario === "unsafe runtime value" ? ["LINKSENSE_API_NODE_OPTIONS=invalid value"] : []),
+          "",
+        ].join("\n"))
+        const pending = path.join(fixture.installDir, "upgrade.pending")
+        const target = scenario === "symlink" ? `${pending}.target` : pending
+        await writeFile(target, checkpoint, { mode: 0o600 })
+        if (scenario === "symlink") await symlink(target, pending)
+        const result = await runCli(fixture, ["status", "--json"], { environment: { MOCK_CHECKPOINT_FILE: scenario } })
+        assert.equal(result.status, 0, `${scenario}: ${result.stderr}`)
+        assert.equal(JSON.parse(result.stdout).ready, ready, scenario)
+        assert.equal(await readFile(pending, "utf8"), checkpoint)
+        const start = await runCli(fixture, ["start"], { environment: { MOCK_CHECKPOINT_FILE: scenario } })
+        assert.equal(start.status, ready ? 0 : 1, `${scenario}: ${start.stderr}`)
+        assert.equal(await readFile(pending, "utf8"), checkpoint)
+        if (ready) assert.match(await readFile(fixture.dockerLog, "utf8"), /up -d --remove-orphans/u)
+        else assert.equal(await readFile(fixture.dockerLog, "utf8"), "", scenario)
+      } finally {
+        await fixture.cleanup()
+      }
     }
   })
 
@@ -1301,7 +1389,21 @@ async function createCommandStubs(bin) {
   )
   await writeExecutable(
     path.join(bin, "stat"),
-    '#!/bin/sh\ncase "$1:$2" in -c:%u|-f:%u) printf "%s\\n" "$MOCK_UID" ;; -c:%a|-f:%Lp) printf "600\\n" ;; *) exit 1 ;; esac\n',
+    `#!/bin/sh
+case "$1:$2" in
+  -c:%u|-f:%u)
+    case "$3:\${MOCK_CHECKPOINT_FILE:-}" in
+      */upgrade.pending:foreign\\ owner) printf '99999\\n' ;;
+      *) printf "%s\\n" "$MOCK_UID" ;;
+    esac ;;
+  -c:%a|-f:%Lp)
+    case "$3:\${MOCK_CHECKPOINT_FILE:-}" in
+      */upgrade.pending:unsafe\\ mode) printf '644\\n' ;;
+      *) printf '600\\n' ;;
+    esac ;;
+  *) exit 1 ;;
+esac
+`,
   )
   await writeExecutable(
     path.join(bin, "sudo"),

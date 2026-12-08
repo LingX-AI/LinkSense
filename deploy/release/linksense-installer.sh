@@ -2165,7 +2165,7 @@ upgrade_action() {
   UPGRADE_PREVIOUS_TOKENIZER_REVISION=${STATE_TOKENIZER_REVISION:-}
   current_manifest_sha=$STATE_MANIFEST_SHA256
 
-  if [ -f "$INSTALL_DIR/upgrade.pending" ]; then
+  if [ -e "$INSTALL_DIR/upgrade.pending" ] || [ -L "$INSTALL_DIR/upgrade.pending" ]; then
     UPGRADE_PENDING_EXISTED=true
     verify_private_file "$INSTALL_DIR/upgrade.pending" "The interrupted upgrade state"
     load_strict_env "$INSTALL_DIR/upgrade.pending" upgrade
@@ -2302,7 +2302,8 @@ convert_action() {
   UPGRADE_PREVIOUS_TOKENIZER_REVISION=$CONVERT_PREVIOUS_TOKENIZER_REVISION
   current_manifest_sha=$STATE_MANIFEST_SHA256
 
-  if [ -f "$INSTALL_DIR/upgrade.pending" ]; then
+  if { [ -e "$INSTALL_DIR/upgrade.pending" ] || [ -L "$INSTALL_DIR/upgrade.pending" ]; } &&
+    ! host_completed_checkpoint "$INSTALL_DIR"; then
     UPGRADE_PENDING_EXISTED=true
     verify_private_file "$INSTALL_DIR/upgrade.pending" "The interrupted upgrade state"
     load_strict_env "$INSTALL_DIR/upgrade.pending" upgrade
@@ -2421,6 +2422,11 @@ host_lock_installation
 resolve_http_port
 resolve_cpu_mode
 preflight
+
+if [ "$ACTION" != install ] && [ "$ACTION:${LINKSENSE_CONVERT_CHECK:-false}" != convert:true ] &&
+  host_completed_checkpoint "$INSTALL_DIR"; then
+  rm -f "$INSTALL_DIR/upgrade.pending"
+fi
 
 if [ "$ACTION" = install ]; then
   log_stage "Stage 2/7: verify immutable release inputs and download configuration."
