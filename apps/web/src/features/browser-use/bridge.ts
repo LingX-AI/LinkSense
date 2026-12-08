@@ -36,10 +36,11 @@ export function browserExtensionRequest(
   }
 ): Promise<z.infer<typeof responseSchema>["result"]> {
   return new Promise((resolve) => {
+    const removeListener = window.removeEventListener.bind(window)
     const id = createRandomUuid()
     const finish = (result: z.infer<typeof responseSchema>["result"]) => {
       clearTimeout(timer)
-      window.removeEventListener("message", receive)
+      removeListener("message", receive)
       resolve(result)
     }
     const receive = (event: MessageEvent<unknown>) => {

@@ -1,6 +1,11 @@
 import { afterEach, expect, it, vi } from "vitest"
 import { browserExtensionRequest } from "./bridge"
-afterEach(() => vi.useRealTimers())
+
+afterEach(() => {
+  vi.useRealTimers()
+  vi.restoreAllMocks()
+})
+
 it("ignores spoofed messages from other origins and accepts only the matching request", async () => {
   vi.useFakeTimers()
   const send = vi.spyOn(window, "postMessage")
@@ -33,5 +38,25 @@ it("ignores spoofed messages from other origins and accepts only the matching re
     })
   )
   await expect(response).resolves.toEqual({ detected: true })
-  send.mockRestore()
+})
+
+it("settles an unanswered request when the browser global has been removed", async () => {
+  vi.useFakeTimers()
+  vi.spyOn(window, "postMessage").mockImplementation(() => {})
+  const remove = vi.spyOn(window, "removeEventListener")
+  const globals = ["window", "removeEventListener"] as const
+  const descriptors = Object.getOwnPropertyDescriptors(globalThis)
+  const response = browserExtensionRequest("detect")
+
+  try {
+    for (const name of globals)
+      expect(Reflect.deleteProperty(globalThis, name)).toBe(true)
+    vi.advanceTimersByTime(1_500)
+  } finally {
+    for (const name of globals)
+      Object.defineProperty(globalThis, name, descriptors[name])
+  }
+
+  await expect(response).resolves.toEqual({ detected: false })
+  expect(remove).toHaveBeenCalledExactlyOnceWith("message", expect.any(Function))
 })
