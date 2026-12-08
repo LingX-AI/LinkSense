@@ -99,4 +99,5 @@ export * from "./public-knowledge-output.js";
 export * from "./privacy-masking.js";
 export * from "./browser-panel.js";
 export * from "./browser-use.js";
+export * from "./desktop-remote.js";
 export * from "./local-browser.js";
