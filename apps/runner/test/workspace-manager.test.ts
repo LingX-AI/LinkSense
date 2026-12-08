@@ -868,7 +868,7 @@ describe("WorkspaceManager", () => {
       'env_key = "LINKSENSE_MODEL_GATEWAY_TOKEN"',
     )
     expect(config).toContain("supports_websockets = true")
-    expect(config).toContain("stream_max_retries = 2")
+    expect(config).toContain("stream_max_retries = 5")
     expect(config).toContain("websocket_connect_timeout_ms = 12000")
     expect(config).toContain("requires_openai_auth = false")
     expect(config).not.toContain("linksense-model-provider:")

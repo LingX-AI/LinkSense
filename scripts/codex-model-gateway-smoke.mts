@@ -176,7 +176,7 @@ try {
         'wire_api = "responses"',
         `env_key = ${JSON.stringify(modelGatewayEnvironmentKey)}`,
         `supports_websockets = ${mode !== "chat_completions_bridge"}`,
-        "stream_max_retries = 2",
+        "stream_max_retries = 5",
         "websocket_connect_timeout_ms = 12000",
         "requires_openai_auth = false",
         "",

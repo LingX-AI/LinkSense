@@ -22,6 +22,7 @@ import {
   userWorkspacePathSchema,
   coreMcpServerKey,
   DEFAULT_TASK_AUTO_NAMING,
+  linkSenseModelStreamMaxRetries,
   managedBrowserMcpServerKey,
   personalizationSettingsSchema,
   updatePersonalizationSettingsSchema,
@@ -576,7 +577,7 @@ export class WorkspaceManager {
         input.allowWebSockets !== false &&
         modelGatewaySupportsWebSockets(input.protocolMode)
       }`,
-      "stream_max_retries = 2",
+      `stream_max_retries = ${linkSenseModelStreamMaxRetries}`,
       "websocket_connect_timeout_ms = 12000",
       "requires_openai_auth = false",
       "",

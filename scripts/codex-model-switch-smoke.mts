@@ -116,7 +116,7 @@ try {
       'wire_api = "responses"',
       `env_key = ${JSON.stringify(modelGatewayEnvironmentKey)}`,
       "supports_websockets = false",
-      "stream_max_retries = 2",
+      "stream_max_retries = 5",
       "requires_openai_auth = false",
       "",
     ].join("\n"),

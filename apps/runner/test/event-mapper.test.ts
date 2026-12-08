@@ -256,6 +256,38 @@ describe("mapCodexNotification", () => {
     ).toEqual([]);
   });
 
+  it("preserves Codex's native retry count in its display-safe notification", () => {
+    expect(mapCodexNotification({
+      method: "error",
+      params: {
+        threadId: "thr_1",
+        turnId: "turn_1",
+        willRetry: true,
+        error: {
+          message: "Reconnecting... 2/5",
+          codexErrorInfo: {
+            responseStreamDisconnected: { httpStatusCode: null },
+          },
+          additionalDetails: "private-upstream-detail",
+        },
+      },
+    })).toEqual([{
+      method: "error",
+      visibility: "user_collapsed",
+      params: {
+        threadId: "thr_1",
+        turnId: "turn_1",
+        willRetry: true,
+        error: {
+          message: "Reconnecting... 2/5",
+          codexErrorInfo: {
+            responseStreamDisconnected: { httpStatusCode: null },
+          },
+        },
+      },
+    }]);
+  });
+
   it("forwards retryable and terminal errors with sanitized failure messages", () => {
     const retryable = mapCodexNotification({
       method: "error",
