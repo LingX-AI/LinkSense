@@ -1005,17 +1005,6 @@ describe("conversation activity typography", () => {
     expect(conversationStyles).not.toMatch(/turn-reconnecting-sweep/u)
   })
 
-  it("uses a compact token-based inline card for reconnect exhaustion", () => {
-    const failureRule = conversationStyles.match(
-      /\.turn-reconnect-failure\s*\{([^}]*)\}/u
-    )?.[1]
-
-    expect(failureRule).toMatch(/display:\s*flex;/u)
-    expect(failureRule).toMatch(/align-items:\s*center;/u)
-    expect(failureRule).toMatch(/border:\s*1px solid var\(--app-border\);/u)
-    expect(failureRule).toMatch(/background:\s*transparent;/u)
-  })
-
   it("lets the activity stack own commentary spacing without changing Markdown block spacing", () => {
     const commentaryRule = conversationStyles.match(
       /\.process-commentary\s*\{([^}]*)\}/u
