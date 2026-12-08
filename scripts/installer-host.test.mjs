@@ -781,6 +781,7 @@ ${fn("verify_file")}
 ${fn("download_verified")}
 fail() { echo "$*" >&2; exit 1; }
 host_download() { echo downloaded >> "$DIR/calls"; printf valid > "$2"; }
+ACTION=install
 INSTALL_DIR=$DIR/install
 TMP_ROOT=$DIR/tmp
 mkdir "$INSTALL_DIR" "$TMP_ROOT"
@@ -814,6 +815,7 @@ host_download() {
     *) printf valid > "$2" ;;
   esac
 }
+ACTION=install
 INSTALL_DIR=$DIR/install
 TMP_ROOT=$DIR/tmp
 mkdir "$INSTALL_DIR" "$TMP_ROOT"
@@ -838,6 +840,7 @@ fail() { echo "fail:$*" >&2; exit 1; }
 host_text() { :; }
 host_fail() { echo "hostfail:$1" >&2; exit 1; }
 host_download() { printf corrupt > "$2"; }
+ACTION=install
 INSTALL_DIR=$DIR/install
 TMP_ROOT=$DIR/tmp
 mkdir "$INSTALL_DIR" "$TMP_ROOT"
@@ -861,6 +864,7 @@ fail() { echo "fail:$*" >&2; exit 1; }
 host_text() { echo "help:$1" >&2; }
 host_fail() { echo "hostfail:$1" >&2; exit 1; }
 host_download() { return 28; }
+ACTION=install
 INSTALL_DIR=$DIR/install
 TMP_ROOT=$DIR/tmp
 mkdir "$INSTALL_DIR" "$TMP_ROOT"

@@ -1030,12 +1030,14 @@ echo "$IMAGE_LINKSENSE_API"
 test("pre-migration rollback starts the previous image even when the target used a mirror", t => {
   const dir = directory(t)
   const previous = {
+    LINKSENSE_EDITION: "core",
     LINKSENSE_API_IMAGE: image,
     LINKSENSE_WORKER_IMAGE_REVISION: digest,
     LINKSENSE_VERSION: "v0.3.13",
     LINKSENSE_CPU_QUOTA_MODE: "strict",
   }
   const target = {
+    LINKSENSE_EDITION: "core",
     LINKSENSE_API_IMAGE: mirror,
     LINKSENSE_WORKER_IMAGE_REVISION: `sha256:${"b".repeat(64)}`,
     LINKSENSE_VERSION: "v0.3.14",
@@ -1044,8 +1046,10 @@ test("pre-migration rollback starts the previous image even when the target used
   const envFile = entries => Object.entries(entries).map(([key, value]) => `${key}=${value}\n`).join("")
   writeFileSync(path.join(dir, ".env"), envFile(target))
   writeFileSync(path.join(dir, "previous.env"), envFile(previous))
+  writeFileSync(path.join(dir, "upgrade.pending"), "UPGRADE_MIGRATION_STARTED=false\n", { mode: 0o600 })
   const result = run(`${fn("restore_pre_migration_upgrade")}
-${fn("release_image_keys")}
+${fn("load_strict_env")}
+${fn("fail")}
 mkdir "$DIR/previous"
 cp "$DIR/previous.env" "$DIR/previous/.env"
 ACTION=upgrade
@@ -1057,14 +1061,28 @@ UPGRADE_MIGRATION_STARTED=false
 UPGRADE_PREVIOUS_DIR=$DIR/previous
 UPGRADE_BACKUP_URI=
 INSTALL_DIR=$DIR
-activate_release_services() {
-  for key in LINKSENSE_API_IMAGE LINKSENSE_WORKER_IMAGE_REVISION LINKSENSE_VERSION LINKSENSE_CPU_QUOTA_MODE; do
-    value=$(eval "printf '%s' \\"\\\${$key:-}\\"")
-    printf '%s=%s\\n' "$key" "\${value:-$(read_key "$INSTALL_DIR/.env" "$key")}"
-  done > "$DIR/activated"
+compose() {
+  printf '%s\\n' "$*" >> "$DIR/compose-calls"
+  case "$*" in
+    'up -d --remove-orphans')
+      for key in LINKSENSE_EDITION LINKSENSE_API_IMAGE LINKSENSE_WORKER_IMAGE_REVISION LINKSENSE_VERSION LINKSENSE_CPU_QUOTA_MODE; do
+        value=$(eval "printf '%s' \\"\\\${$key:-}\\"")
+        printf '%s=%s\\n' "$key" "$value"
+      done > "$DIR/activated" ;;
+    'up -d --no-deps --force-recreate gateway') : ;;
+    *) return 1 ;;
+  esac
 }
+wait_for_health() {
+  test -s "$DIR/activated" && test -f "$INSTALL_DIR/upgrade.pending"
+}
+load_strict_env "$INSTALL_DIR/.env" runtime
 restore_pre_migration_upgrade
-`, { DIR: dir, ...target })
+`, { DIR: dir })
   assert.equal(result.status, 0, result.stderr)
+  assert.match(result.stderr, /previous LinkSense configuration was restored/u)
   assert.equal(readFileSync(path.join(dir, "activated"), "utf8"), envFile(previous))
+  assert.equal(readFileSync(path.join(dir, ".env"), "utf8"), envFile(previous))
+  assert.equal(readFileSync(path.join(dir, "compose-calls"), "utf8"), "up -d --remove-orphans\nup -d --no-deps --force-recreate gateway\n")
+  assert.equal(existsSync(path.join(dir, "upgrade.pending")), false)
 })
