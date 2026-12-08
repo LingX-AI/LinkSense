@@ -59,6 +59,41 @@ function interpolationTokens(value: string): string[] {
 }
 
 describe("i18n resources", () => {
+  it.each(supportedLanguages)(
+    "provides the Docker CPU usage labels in %s with matching interpolation and Chinese fallback",
+    (locale) => {
+      const labels = {
+        cpuCores: "0.55 核",
+        cpuQuotaUsage: "0.55 / 4 核 · 13.8%",
+        cpuUnlimited: "0.55 核 · 未设上限",
+        cpuLimitUnavailable: "0.55 核 · 上限未知",
+        cpuSampleCoverage: "0.55 核 · 已采样 3/5",
+      }
+      const values = {
+        cores: "0.55",
+        used: "0.55",
+        limit: "4",
+        percent: "13.8%",
+        usage: "0.55 核",
+        sampled: "3",
+        running: "5",
+      }
+      const fallback = i18n.cloneInstance({ forkResourceStore: true })
+      if (locale !== "zh-CN") fallback.removeResourceBundle(locale, "translation")
+      for (const [name, chinese] of Object.entries(labels)) {
+        const key = `health.resources.${name}`
+        const localized = i18n.getResource(locale, "translation", key)
+        const source = i18n.getResource("zh-CN", "translation", key)
+        expect(localized).toBeTypeOf("string")
+        expect(interpolationTokens(localized)).toEqual(interpolationTokens(source))
+        expect(
+          interpolationTokens(i18n.t(key, { lng: locale, ...values }))
+        ).toEqual([])
+        expect(fallback.t(key, { lng: locale, ...values })).toBe(chinese)
+      }
+    }
+  )
+
   it.each([
     ["zh-CN", "包括大小写"],
     ["en-US", "case-sensitive"],

@@ -42,7 +42,11 @@ const healthStatus = {
         status: "available",
         container_count: 2,
         running_container_count: 2,
-        cpu_percent: 12.5,
+        cpu_used_cores: 0.55,
+        cpu_limit_cores: 4,
+        cpu_limit_status: "limited",
+        cpu_limit_usage_percent: 13.75,
+        cpu_sampled_container_count: 2,
         memory_used_bytes: 256 * 1024 * 1024,
         memory_limit_bytes: 1024 * 1024 * 1024,
         memory_percent: 25,
@@ -55,7 +59,11 @@ const healthStatus = {
         status: "not_observed",
         container_count: 0,
         running_container_count: 0,
-        cpu_percent: null,
+        cpu_used_cores: null,
+        cpu_limit_cores: null,
+        cpu_limit_status: "unavailable",
+        cpu_limit_usage_percent: null,
+        cpu_sampled_container_count: 0,
         memory_used_bytes: null,
         memory_limit_bytes: null,
         memory_percent: null,
@@ -188,7 +196,7 @@ describe("administrator health page", () => {
       resources: "服务资源占用",
       apiResource: "API 容器",
       workerResource: "Runner worker 池",
-      cpuValue: "13%",
+      cpuValue: "0.55 / 4 核 · 13.8%",
       memoryValue: "256 MB / 1 GB",
       containers: "2 / 2 个容器运行中",
       refresh: "刷新",
@@ -219,7 +227,7 @@ describe("administrator health page", () => {
       resources: "Service resource usage",
       apiResource: "API container",
       workerResource: "Runner worker pool",
-      cpuValue: "13%",
+      cpuValue: "0.55 / 4 vCPU · 13.8%",
       memoryValue: "256 MB / 1 GB",
       containers: "2 / 2 containers running",
       refresh: "Refresh",
@@ -393,7 +401,7 @@ describe("administrator health page", () => {
     ).toBeVisible()
   })
 
-  it("marks docker resource meters with usage pressure levels", async () => {
+  it("uses the share of the CPU limit for the meter value and pressure level", async () => {
     await i18n.changeLanguage("zh-CN")
     const [observedService, unobservedService] =
       healthStatus.docker_resource_usage.services
@@ -409,20 +417,31 @@ describe("administrator health page", () => {
             docker_resource_usage: {
               ...healthStatus.docker_resource_usage,
               services: [
-                {
-                  ...observedService,
-                  key: "api",
-                  cpu_percent: 12.5,
-                },
+                observedService,
                 {
                   ...observedService,
                   key: "runner",
-                  cpu_percent: 65,
+                  cpu_used_cores: 2.6,
+                  cpu_limit_usage_percent: 65,
                 },
                 {
                   ...observedService,
                   key: "web",
-                  cpu_percent: 88,
+                  cpu_used_cores: 3.52,
+                  cpu_limit_usage_percent: 88,
+                },
+                {
+                  ...observedService,
+                  key: "postgres",
+                  cpu_used_cores: 4,
+                  cpu_limit_usage_percent: 100,
+                },
+                {
+                  ...observedService,
+                  key: "redis",
+                  cpu_used_cores: 0,
+                  cpu_limit_cores: 0.5,
+                  cpu_limit_usage_percent: 0,
                 },
                 unobservedService,
               ],
@@ -434,21 +453,88 @@ describe("administrator health page", () => {
 
     renderHealth()
 
-    expect(
-      await screen.findByLabelText(formLabelPattern("CPU 13%"))
-    ).toHaveAttribute("data-usage-level", "low")
-    expect(screen.getByLabelText(formLabelPattern("CPU 65%"))).toHaveAttribute(
-      "data-usage-level",
-      "medium"
+    const api = await screen.findByRole("progressbar", {
+      name: "CPU 0.55 / 4 核 · 13.8%",
+    })
+    expect(api).toHaveAttribute("data-usage-level", "low")
+    expect(api).toHaveAttribute("aria-valuenow", "13.75")
+    for (const [value, level, percent] of [
+      ["2.6 / 4 核 · 65%", "medium", "65"],
+      ["3.52 / 4 核 · 88%", "high", "88"],
+      ["4 / 4 核 · 100%", "high", "100"],
+      ["0 / 0.5 核 · 0%", "low", "0"],
+    ]) {
+      const meter = screen.getByRole("progressbar", { name: `CPU ${value}` })
+      expect(meter).toHaveAttribute("data-usage-level", level)
+      expect(meter).toHaveAttribute("aria-valuenow", percent)
+    }
+    const unobserved = screen.getByRole("progressbar", { name: "CPU —" })
+    expect(unobserved).toHaveAttribute("data-usage-level", "unknown")
+    expect(unobserved).not.toHaveAttribute("aria-valuenow")
+  })
+
+  it("shows CPU cores without a percentage when the limit or samples are incomplete", async () => {
+    await i18n.changeLanguage("zh-CN")
+    const observedService = healthStatus.docker_resource_usage.services[0]
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        envelope({
+          ...healthStatus,
+          docker_resource_usage: {
+            ...healthStatus.docker_resource_usage,
+            services: [
+              {
+                ...observedService,
+                cpu_limit_cores: null,
+                cpu_limit_status: "unlimited",
+                cpu_limit_usage_percent: null,
+              },
+              {
+                ...observedService,
+                key: "runner",
+                cpu_limit_cores: null,
+                cpu_limit_status: "unavailable",
+                cpu_limit_usage_percent: null,
+              },
+              {
+                ...observedService,
+                key: "worker_pool",
+                service_type: "worker_pool",
+                container_count: 5,
+                running_container_count: 5,
+                cpu_sampled_container_count: 3,
+                cpu_limit_usage_percent: null,
+              },
+              {
+                ...observedService,
+                key: "postgres",
+                container_count: 1,
+                running_container_count: 1,
+                cpu_used_cores: null,
+                cpu_sampled_container_count: 0,
+                cpu_limit_usage_percent: null,
+              },
+            ],
+          },
+        })
+      )
     )
-    expect(screen.getByLabelText(formLabelPattern("CPU 88%"))).toHaveAttribute(
-      "data-usage-level",
-      "high"
-    )
-    expect(screen.getByLabelText(formLabelPattern("CPU —"))).toHaveAttribute(
-      "data-usage-level",
-      "unknown"
-    )
+
+    renderHealth()
+
+    for (const display of [
+      "0.55 核 · 未设上限",
+      "0.55 核 · 上限未知",
+      "0.55 核 · 已采样 3/5",
+      "— · 已采样 0/1",
+    ]) {
+      const meter = await screen.findByRole("progressbar", {
+        name: `CPU ${display}`,
+      })
+      expect(meter).toHaveAttribute("data-usage-level", "unknown")
+      expect(meter).not.toHaveAttribute("aria-valuenow")
+    }
   })
 
   it.each([
