@@ -628,8 +628,17 @@ func emitNativeWorkbenchArtifact(
 			Paths: []string{path},
 		},
 	})
+	d.emitLocalCodexEvent(run, LocalCodexEvent{
+		Kind:     "planUpdated",
+		ThreadID: threadID,
+		TurnID:   turnID,
+		Plan: &LocalCodexPlan{Steps: []LocalCodexPlanStep{
+			{Step: "Inspect the workspace", Status: "completed"},
+			{Step: "Write the report", Status: "inProgress"},
+		}},
+	})
 	whiteboxWait(t, page, `document.querySelector('[data-slot="desktop-local-file-change"]') !== null &&
-		document.querySelector('button[aria-controls="desktop-local-artifacts"], button[aria-controls="desktop-local-task-overview"]') !== null`)
+		document.querySelector('[data-slot="desktop-local-plan"][data-state="active"]') !== null`)
 }
 
 func assertNativeWorkbenchArtifactLayouts(t *testing.T, win *mygo.Window, name string) {
@@ -637,19 +646,40 @@ func assertNativeWorkbenchArtifactLayouts(t *testing.T, win *mygo.Window, name s
 	page := win.Page()
 	frame := win.Bounds()
 	previewLabel := strconv.Quote("Preview " + name)
+	const overviewToggle = `document.querySelector('[data-slot="desktop-local-task-overview-toggle"]')`
+	const overviewHeading = `document.getElementById('desktop-local-task-overview-heading')`
 	openPreview := `Array.from(document.querySelectorAll('button')).find(button => button.getAttribute('aria-label') === ` + previewLabel + `)`
-	closePreview := func() {
+	openOverview := func() {
+		t.Helper()
+		if _, err := page.Eval(`(` + overviewToggle + `)?.click()`); err != nil {
+			t.Fatal(err)
+		}
+		whiteboxWait(t, page, overviewHeading+` !== null && document.activeElement === `+overviewHeading+` && `+openPreview+` !== undefined`)
+	}
+	closePreview := func(focus string) {
 		t.Helper()
 		if _, err := page.Eval(`document.querySelector('[data-slot="desktop-local-artifact-preview"] button[aria-label="Close"]')?.click()`); err != nil {
 			t.Fatal(err)
 		}
-		whiteboxWait(t, page, `document.querySelector('[data-slot="desktop-local-artifact-preview"]') === null`)
+		whiteboxWait(t, page, `document.querySelector('[data-slot="desktop-local-artifact-preview"]') === null && document.activeElement === `+focus)
 	}
 
 	win.SetBounds(mygo.Rectangle{X: frame.X, Y: frame.Y, Width: desktopMinimumWindowWidth, Height: desktopMinimumWindowHeight})
 	whiteboxWait(t, page, fmt.Sprintf(`window.innerWidth === %d && window.innerHeight === %d`, desktopMinimumWindowWidth, desktopMinimumWindowHeight))
 	setNativeWorkbenchSidebar(t, page, true)
-	whiteboxWait(t, page, openPreview+` !== undefined`)
+	openOverview()
+	whiteboxWait(t, page, `document.querySelector('[data-slot="desktop-local-task-overview"][data-layout="inline"] [role="progressbar"][aria-valuenow="1"]') !== null`)
+	if _, err := page.Eval(`(` + openPreview + `).focus()`); err != nil {
+		t.Fatal(err)
+	}
+	whiteboxWait(t, page, `(() => {
+		const trigger = `+openPreview+`
+		const rect = trigger?.getBoundingClientRect()
+		const transcript = document.querySelector('[data-slot="desktop-local-transcript"]')?.getBoundingClientRect()
+		return rect && transcript && rect.top >= transcript.top && rect.bottom <= transcript.bottom &&
+			document.activeElement === trigger && trigger.contains(document.elementFromPoint(
+				rect.left + rect.width / 2, rect.top + rect.height / 2))
+	})()`)
 	if _, err := page.Eval(openPreview + `.click()`); err != nil {
 		t.Fatal(err)
 	}
@@ -673,16 +703,35 @@ func assertNativeWorkbenchArtifactLayouts(t *testing.T, win *mygo.Window, name s
 			hittable(close) && document.documentElement.scrollWidth <= innerWidth
 	})()`)
 	captureWorkbenchPage(t, win, "local-artifact-focused-720x540")
-	closePreview()
+	closePreview(openPreview)
+	if _, err := page.Eval(`(` + overviewToggle + `)?.click()`); err != nil {
+		t.Fatal(err)
+	}
+	whiteboxWait(t, page, overviewHeading+` === null && document.activeElement === `+overviewToggle)
 
 	win.SetBounds(mygo.Rectangle{X: frame.X, Y: frame.Y, Width: 1200, Height: 800})
 	whiteboxWait(t, page, `window.innerWidth === 1200 && window.innerHeight === 800`)
 	setNativeWorkbenchSidebar(t, page, true)
-	whiteboxWait(t, page, `document.querySelector('button[aria-controls="desktop-local-task-overview"]') !== null`)
-	if _, err := page.Eval(`document.querySelector('button[aria-controls="desktop-local-task-overview"]')?.click()`); err != nil {
-		t.Fatal(err)
-	}
-	whiteboxWait(t, page, `document.querySelector('[data-slot="desktop-local-task-overview"]') !== null && `+openPreview+` !== undefined`)
+	openOverview()
+	whiteboxWait(t, page, `(() => {
+		const rail = document.querySelector('[data-slot="desktop-local-task-overview"][data-layout="docked"]')
+		const pane = rail?.getBoundingClientRect()
+		const railTitle = rail?.querySelector('header')?.getBoundingClientRect()
+		const taskTitle = document.querySelector('[data-slot="desktop-workbench-task-titlebar"]')?.getBoundingClientRect()
+		const toggleLabel = (`+overviewToggle+`)?.querySelector('span')
+		const main = document.querySelector('main')?.getBoundingClientRect()
+		const sidebar = document.querySelector('#desktop-workbench-sidebar')?.getBoundingClientRect()
+		const composer = document.querySelector('[data-slot="desktop-local-composer"]')?.getBoundingClientRect()
+		const progress = rail?.querySelector('[role="progressbar"][aria-valuenow="1"]')
+		return pane && railTitle && taskTitle && main && sidebar && composer && progress &&
+			Math.abs(railTitle.bottom - taskTitle.bottom) <= 1 &&
+			toggleLabel?.clientWidth > 0 && toggleLabel.scrollWidth <= toggleLabel.clientWidth + 1 &&
+			Math.abs(pane.top - main.top) <= 1 && Math.abs(pane.bottom - main.bottom) <= 1 &&
+			Math.abs(pane.bottom - sidebar.bottom) <= 1 &&
+			Math.abs(pane.right - main.right) <= 1 && composer.right <= pane.left &&
+			document.documentElement.scrollWidth <= innerWidth
+	})()`)
+	captureWorkbenchPage(t, win, "local-overview-docked-1200x800")
 	if _, err := page.Eval(openPreview + `.click()`); err != nil {
 		t.Fatal(err)
 	}
@@ -710,7 +759,7 @@ func assertNativeWorkbenchArtifactLayouts(t *testing.T, win *mygo.Window, name s
 			document.documentElement.scrollWidth <= innerWidth
 	})()`)
 	captureWorkbenchPage(t, win, "local-artifact-docked-1200x800")
-	closePreview()
+	closePreview(overviewToggle)
 }
 
 func waitNativeWorkbench(

@@ -12,7 +12,12 @@ const zhCN = {
   homeDescription:
     "选择一个本机文件夹，然后描述你要完成的结果。LinkSense 会拆解任务、执行并汇报进展。",
   starterTitle: "从这些任务开始",
-  starterHint: "点击填入",
+  starterHint: "填入草稿，确认后发送",
+  overview: {
+    title: "任务概览",
+    close: "关闭任务概览",
+    execution: "执行环境",
+  },
   starters: {
     organizeFiles: {
       title: "整理文件夹",
@@ -237,7 +242,12 @@ export const desktopWorkbenchMessages = {
     homeDescription:
       "Choose a local folder, then describe the result you need. LinkSense breaks down the task, executes it, and reports progress.",
     starterTitle: "Start with a task",
-    starterHint: "Click to fill in",
+    starterHint: "Add to draft",
+    overview: {
+      title: "Task overview",
+      close: "Close task overview",
+      execution: "Execution context",
+    },
     starters: {
       organizeFiles: {
         title: "Organize a folder",
@@ -487,7 +497,12 @@ export const desktopWorkbenchMessages = {
     homeDescription:
       "Elige una carpeta local y describe el resultado que necesitas. LinkSense divide la tarea, la ejecuta e informa del avance.",
     starterTitle: "Empieza con una tarea",
-    starterHint: "Haz clic para completar",
+    starterHint: "Añadir al borrador",
+    overview: {
+      title: "Resumen de la tarea",
+      close: "Cerrar el resumen de la tarea",
+      execution: "Entorno de ejecución",
+    },
     starters: {
       organizeFiles: {
         title: "Organizar una carpeta",
@@ -750,7 +765,12 @@ export const desktopWorkbenchMessages = {
     homeDescription:
       "Escolha uma pasta local e descreva o resultado que precisa. O LinkSense divide a tarefa, executa o trabalho e informa o progresso.",
     starterTitle: "Comece com uma tarefa",
-    starterHint: "Clique para preencher",
+    starterHint: "Adicionar ao rascunho",
+    overview: {
+      title: "Visão geral da tarefa",
+      close: "Fechar a visão geral da tarefa",
+      execution: "Contexto de execução",
+    },
     starters: {
       organizeFiles: {
         title: "Organizar uma pasta",
@@ -1015,7 +1035,12 @@ export const desktopWorkbenchMessages = {
     homeDescription:
       "Choisissez un dossier local, puis décrivez le résultat attendu. LinkSense décompose la tâche, l’exécute et vous informe de son avancement.",
     starterTitle: "Démarrer avec une tâche",
-    starterHint: "Cliquez pour remplir",
+    starterHint: "Ajouter au brouillon",
+    overview: {
+      title: "Aperçu de la tâche",
+      close: "Fermer l’aperçu de la tâche",
+      execution: "Contexte d’exécution",
+    },
     starters: {
       organizeFiles: {
         title: "Organiser un dossier",
@@ -1281,7 +1306,12 @@ export const desktopWorkbenchMessages = {
     homeDescription:
       "ローカルフォルダーを選び、完成させたい結果を入力してください。LinkSense がタスクを分解し、実行して進捗を報告します。",
     starterTitle: "タスクから始める",
-    starterHint: "クリックして入力",
+    starterHint: "下書きに追加",
+    overview: {
+      title: "タスクの概要",
+      close: "タスクの概要を閉じる",
+      execution: "実行環境",
+    },
     starters: {
       organizeFiles: {
         title: "フォルダーを整理",

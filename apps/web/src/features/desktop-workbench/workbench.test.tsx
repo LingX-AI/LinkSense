@@ -264,7 +264,7 @@ function routeRequest(
   )
 }
 
-const title = (key: string, options?: { name: string }) =>
+const title = (key: string, options?: Record<string, string>) =>
   i18n.t(`desktopWorkbench.${key}`, options)
 
 async function findImageFileInput() {
@@ -649,13 +649,58 @@ describe("macOS desktop workbench", () => {
     const starter = within(starters).getByRole("button", {
       name: new RegExp(title("starters.organizeFiles.title"), "u"),
     })
+    const input = within(composer).getByRole("textbox", {
+      name: i18n.t("conversation.messageInput"),
+    })
+    const build = within(starters).getByRole("button", {
+      name: new RegExp(title("starters.build.title"), "u"),
+    })
     await userEvent.click(starter)
-    expect(
-      screen.getByRole("textbox", {
-        name: i18n.t("conversation.messageInput"),
-      })
-    ).toHaveValue(title("starters.organizeFiles.prompt"))
+    expect(input).toHaveValue(title("starters.organizeFiles.prompt"))
+    expect(input).toHaveFocus()
+    await userEvent.click(build)
+    expect(input).toHaveValue(title("starters.build.prompt"))
+
+    fireEvent.change(input, { target: { value: "Keep my draft" } })
+    starter.focus()
+    await userEvent.keyboard("{Enter}")
+    expect(input).toHaveValue(
+      `Keep my draft\n\n${title("starters.organizeFiles.prompt")}`
+    )
+    await userEvent.click(starter)
+    expect(input).toHaveValue(
+      `Keep my draft\n\n${title("starters.organizeFiles.prompt")}`
+    )
+    expect(input).toHaveFocus()
     expect(native.start).not.toHaveBeenCalled()
+  })
+
+  it("translates the desktop overview and starter guidance in all six locales", () => {
+    const keys = [
+      "overview.title",
+      "overview.close",
+      "overview.execution",
+      "starterHint",
+    ]
+    for (const key of keys) {
+      const messages = supportedLocales.map((locale) => {
+        const name = `desktopWorkbench.${key}`
+        const message = i18n.getResource(locale, "translation", name)
+        expect(message).toEqual(expect.any(String))
+        expect(i18n.getFixedT(locale)(name)).toBe(message)
+        return message
+      })
+      expect(new Set(messages).size).toBe(supportedLocales.length)
+      expect(i18n.getFixedT("xx")(`desktopWorkbench.${key}`)).toBe(
+        i18n.getResource("zh-CN", "translation", `desktopWorkbench.${key}`)
+      )
+    }
+    expect(JSON.stringify(desktopWorkbenchMessages["pt-BR"])).not.toMatch(
+      /\bequipo\b/u
+    )
+    expect(JSON.stringify(desktopWorkbenchMessages["ja-JP"])).not.toMatch(
+      /このコンピューター +[にの]/u
+    )
   })
 
   it("imports an image from the native file picker and sends its opaque id with a new task", async () => {
@@ -1046,9 +1091,7 @@ describe("macOS desktop workbench", () => {
     renderApp(`${desktopLocalPath}/${localId}`)
 
     await userEvent.click(
-      await screen.findByRole("button", {
-        name: i18n.t("conversation.taskOverview.changes"),
-      })
+      await screen.findByRole("button", { name: title("overview.title") })
     )
     await userEvent.click(
       screen.getByRole("button", { name: title("review.action") })
@@ -1115,7 +1158,7 @@ describe("macOS desktop workbench", () => {
 
     await userEvent.click(
       await screen.findByRole("button", {
-        name: i18n.t("conversation.taskOverview.changes"),
+        name: title("overview.title"),
       })
     )
     const review = screen.getByRole("button", {
@@ -1506,6 +1549,24 @@ describe("macOS desktop workbench", () => {
       ).toBeVisible()
     }
 
+    const overviewToggle = screen.getByRole("button", {
+      name: title("overview.title"),
+    })
+    await userEvent.click(overviewToggle)
+    const overview = await screen.findByRole("region", {
+      name: title("overview.title"),
+    })
+    expect(
+      within(overview).getByRole("progressbar", { name: title("plan.title") })
+    ).toHaveAttribute("aria-valuenow", "1")
+    expect(within(overview).getByText("Write the result")).toBeVisible()
+    expect(within(overview).queryByText("Verify the result")).toBeNull()
+    await userEvent.keyboard("{Escape}")
+    expect(overviewToggle).toHaveFocus()
+    expect(
+      screen.queryByRole("region", { name: title("overview.title") })
+    ).toBeNull()
+
     broadcast({
       kind: "itemCompleted",
       threadId: localId,
@@ -1598,7 +1659,16 @@ describe("macOS desktop workbench", () => {
       turnId: "completed-turn",
       tokenUsage: { usedTokens: 800, contextWindow: 1_000 },
     })
-    expect(await screen.findByText("Context 80% · 800 / 1,000")).toBeVisible()
+    expect(screen.queryByText("Context 80% · 800 / 1,000")).toBeNull()
+    await userEvent.click(
+      screen.getByRole("button", { name: title("overview.title") })
+    )
+    const overview = screen.getByRole("region", {
+      name: title("overview.title"),
+    })
+    expect(
+      await within(overview).findByText("Context 80% · 800 / 1,000")
+    ).toBeVisible()
   })
 
   it("keeps the latest output visible when approval reduces the viewport and the approval can be answered by keyboard", async () => {
@@ -2284,19 +2354,29 @@ describe("macOS desktop workbench", () => {
     native.reveal.mockResolvedValue(undefined)
     renderApp(`${desktopLocalPath}/${localId}`)
 
-    const changes = await screen.findByRole("button", {
+    const overviewToggle = await screen.findByRole("button", {
+      name: title("overview.title"),
+    })
+    expect(overviewToggle).toHaveAttribute("aria-expanded", "false")
+    expect(native.preview).not.toHaveBeenCalled()
+    overviewToggle.focus()
+    await userEvent.keyboard("{Enter}")
+    const overview = await screen.findByRole("region", {
+      name: title("overview.title"),
+    })
+    expect(overviewToggle).toHaveAttribute("aria-controls", overview.id)
+    expect(overviewToggle).toHaveAttribute("aria-expanded", "true")
+    expect(within(overview).getByRole("heading", { level: 2 })).toHaveFocus()
+    const files = within(overview).getByRole("region", {
       name: i18n.t("conversation.taskOverview.changes"),
     })
-    const files = screen.getByRole("region", { name: title("localFiles") })
-    expect(changes).toHaveAttribute("aria-controls", files.id)
-    expect(native.preview).not.toHaveBeenCalled()
-    changes.focus()
-    await userEvent.keyboard("{Enter}")
-    expect(within(files).getByRole("heading")).toHaveFocus()
-
     const trigger = within(files).getByRole("button", {
       name: title("previewFile", { name: "result.md" }),
     })
+    await userEvent.tab()
+    expect(
+      within(overview).getByRole("button", { name: title("overview.close") })
+    ).toHaveFocus()
     await userEvent.tab()
     expect(
       within(files).getByRole("button", { name: title("review.action") })
@@ -2331,6 +2411,171 @@ describe("macOS desktop workbench", () => {
     })
   })
 
+  it("opens and closes task overview even when the task has no changes", async () => {
+    native.recheck.mockResolvedValue(ready)
+    native.status.mockResolvedValue(ready)
+    native.thread.mockResolvedValue(localThread)
+    native.history.mockResolvedValue({ turns: [] })
+    renderApp(`${desktopLocalPath}/${localId}`)
+
+    const toggle = await screen.findByRole("button", {
+      name: title("overview.title"),
+    })
+    await userEvent.click(toggle)
+    const overview = await screen.findByRole("region", {
+      name: title("overview.title"),
+    })
+    expect(
+      within(overview).getByText(i18n.t("conversation.taskOverview.noChanges"))
+    ).toBeVisible()
+    expect(
+      within(overview).queryByRole("button", { name: title("review.action") })
+    ).toBeNull()
+    await userEvent.click(
+      within(overview).getByRole("button", { name: title("overview.close") })
+    )
+    expect(overview).not.toBeInTheDocument()
+    expect(toggle).toHaveFocus()
+  })
+
+  it("keeps focus and scroll outside the overview when the window crosses its docking breakpoint", async () => {
+    const query = "(min-width: 1120px)"
+    const originalMatchMedia = window.matchMedia
+    const media = Object.assign(new EventTarget(), {
+      matches: true,
+      media: query,
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+    })
+    window.matchMedia = (value) =>
+      value === query ? media : originalMatchMedia(value)
+    const resize = (next: boolean) => {
+      media.matches = next
+      act(() => media.dispatchEvent(new Event("change")))
+    }
+    const layout = mockTranscriptLayout()
+    native.recheck.mockResolvedValue(ready)
+    native.status.mockResolvedValue(ready)
+    native.thread.mockResolvedValue(localThread)
+    native.history.mockResolvedValue({ turns: [] })
+    try {
+      renderApp(`${desktopLocalPath}/${localId}`)
+      const toggle = await screen.findByRole("button", {
+        name: title("overview.title"),
+      })
+      const transcript = await screen.findByRole("region", {
+        name: localThread.title,
+      })
+      const scroll = layout.bind(transcript, 250, 800)
+      const composer = screen.getByRole("textbox", {
+        name: i18n.t("conversation.messageInput"),
+      })
+      await userEvent.click(toggle)
+      const docked = screen.getByRole("complementary", {
+        name: title("overview.title"),
+      })
+      expect(within(docked).getByRole("heading", { level: 2 })).toHaveFocus()
+      await userEvent.click(composer)
+      await userEvent.keyboard("Unsent draft")
+      scroll.scroll(150)
+
+      resize(false)
+      const inline = screen.getByRole("region", {
+        name: title("overview.title"),
+      })
+      expect(composer).toHaveFocus()
+      expect(composer).toHaveValue("Unsent draft")
+      expect(transcript.scrollTop).toBe(150)
+
+      const close = within(inline).getByRole("button", {
+        name: title("overview.close"),
+      })
+      close.focus()
+      resize(true)
+      const relocated = screen.getByRole("complementary", {
+        name: title("overview.title"),
+      })
+      expect(within(relocated).getByRole("heading", { level: 2 })).toHaveFocus()
+      await userEvent.keyboard("{Escape}")
+      expect(toggle).toHaveFocus()
+    } finally {
+      window.matchMedia = originalMatchMedia
+      layout.restore()
+    }
+  })
+
+  it("replaces the historical patch with the current turn's native diff and clears it for a net-zero update", async () => {
+    const path = "/fixture/workspace/result.txt"
+    const fileChange = {
+      id: "saved-file-change",
+      kind: "fileChange",
+      status: "completed",
+      paths: [path],
+      changes: [
+        { path, kind: "update", diff: "@@ -1 +1 @@\n-old\n+saved patch" },
+      ],
+    }
+    native.recheck.mockResolvedValue(ready)
+    native.status.mockResolvedValue(ready)
+    native.thread.mockResolvedValue(localThread)
+    native.history.mockResolvedValue({
+      turns: [{ id: "saved-turn", status: "completed", items: [fileChange] }],
+    })
+    renderApp(`${desktopLocalPath}/${localId}`)
+    await userEvent.click(
+      await screen.findByRole("button", { name: title("overview.title") })
+    )
+    const overview = within(
+      screen.getByRole("region", { name: title("overview.title") })
+    )
+    const patch = { name: title("diff.latest") }
+    const historicalFile = {
+      name: title("previewFile", { name: "result.txt" }),
+    }
+    await userEvent.click(await overview.findByRole("button", patch))
+    expect(overview.getByText("+saved patch")).toBeVisible()
+
+    broadcast({ kind: "turnStarted", threadId: localId, turnId: turn.id, turn })
+    expect(overview.queryByRole("button", patch)).toBeNull()
+    expect(overview.getByRole("button", historicalFile)).toBeVisible()
+
+    broadcast({
+      kind: "itemCompleted",
+      threadId: localId,
+      turnId: turn.id,
+      item: {
+        ...fileChange,
+        id: "current-file-change",
+        changes: [
+          { path, kind: "update", diff: "@@ -1 +1 @@\n-old\n+item patch" },
+        ],
+      },
+    })
+    await userEvent.click(overview.getByRole("button", patch))
+    expect(overview.getByText("+item patch")).toBeVisible()
+
+    broadcast({
+      kind: "turnDiffUpdated",
+      threadId: localId,
+      turnId: turn.id,
+      diff: "@@ -1 +1 @@\n-old\n+native aggregate",
+      truncated: true,
+    })
+    expect(overview.getByText("+native aggregate")).toBeVisible()
+    expect(overview.getByText(title("diff.truncated"))).toBeVisible()
+    expect(overview.queryByText("+item patch")).toBeNull()
+
+    broadcast({
+      kind: "turnDiffUpdated",
+      threadId: localId,
+      turnId: turn.id,
+      diff: "",
+    })
+    expect(overview.queryByRole("button", patch)).toBeNull()
+    expect(overview.getByRole("button", historicalFile)).toBeVisible()
+  })
+
   it("opens the docked local task overview and hands its files to the preview", async () => {
     const path = "/fixture/workspace/result.txt"
     native.recheck.mockResolvedValue(ready)
@@ -2348,6 +2593,13 @@ describe("macOS desktop workbench", () => {
               kind: "fileChange",
               status: "completed",
               paths: [path],
+              changes: [
+                {
+                  path,
+                  kind: "update",
+                  diff: "@@ -1 +1 @@\n-old\n+overview patch\n",
+                },
+              ],
             },
           ],
         },
@@ -2372,19 +2624,28 @@ describe("macOS desktop workbench", () => {
     try {
       renderApp(`${desktopLocalPath}/${localId}`)
       const toggle = await screen.findByRole("button", {
-        name: i18n.t("conversation.taskOverview.changes"),
+        name: title("overview.title"),
       })
       expect(screen.queryByText("Workspaces")).toBeNull()
       expect(toggle).toHaveAttribute("aria-expanded", "false")
       fireEvent.click(toggle)
       const overview = await screen.findByRole("complementary", {
-        name: title("localFiles"),
+        name: title("overview.title"),
       })
       expect(toggle).toHaveAttribute("aria-expanded", "true")
-      expect(within(overview).getByRole("heading")).toHaveFocus()
+      expect(within(overview).getByRole("heading", { level: 2 })).toHaveFocus()
       expect(
-        screen.queryByRole("region", { name: title("localFiles") })
-      ).toBeNull()
+        screen.getAllByRole("button", {
+          name: title("previewFile", { name: "result.txt" }),
+        })
+      ).toHaveLength(1)
+
+      expect(within(overview).queryByText("+overview patch")).toBeNull()
+      const diff = within(overview).getByRole("button", {
+        name: title("diff.latest"),
+      })
+      await userEvent.click(diff)
+      expect(within(overview).getByText("+overview patch")).toBeVisible()
 
       const viewport = overview.closest('[data-slot="desktop-local-task"]')
       if (!viewport) throw new Error("Task workspace was not rendered")
@@ -2401,9 +2662,12 @@ describe("macOS desktop workbench", () => {
         await within(preview).findByText("Local overview result")
       ).toBeVisible()
       expect(
-        screen.queryByRole("complementary", { name: title("localFiles") })
+        screen.queryByRole("complementary", { name: title("overview.title") })
       ).toBeNull()
       expect(native.preview).toHaveBeenCalledExactlyOnceWith(localId, path)
+      await userEvent.keyboard("{Escape}")
+      expect(toggle).toHaveFocus()
+      expect(toggle).toHaveAttribute("aria-expanded", "false")
     } finally {
       window.matchMedia = originalMatchMedia
     }
@@ -2974,35 +3238,36 @@ describe("macOS desktop workbench", () => {
     native.approvals.mockResolvedValue([])
     renderApp(`${desktopLocalPath}/${localId}`)
 
+    await userEvent.click(
+      await screen.findByRole("button", { name: title("overview.title") })
+    )
+    const overview = await screen.findByRole("region", {
+      name: title("overview.title"),
+    })
+    const context = within(overview).getByRole("region", {
+      name: title("overview.execution"),
+    })
     expect(
-      await screen.findByLabelText(
-        i18n.t("desktopWorkbench.context.folder", {
-          path: contextualThread.cwd,
-        })
+      await within(context).findByText(
+        title("context.folder", { path: contextualThread.cwd })
       )
     ).toBeVisible()
     expect(
-      screen.getByLabelText(
-        i18n.t("desktopWorkbench.context.branch", {
-          branch: contextualThread.gitBranch,
-        })
+      within(context).getByText(
+        title("context.branch", { branch: contextualThread.gitBranch })
       )
-    ).toHaveTextContent(contextualThread.gitBranch)
+    ).toBeVisible()
+    expect(within(context).getByText(title("context.dirty"))).toBeVisible()
     expect(
-      screen.getByText(title("context.dirty"), { selector: ".sr-only" })
-    ).toBeInTheDocument()
-    expect(
-      screen.getByLabelText(
-        i18n.t("desktopWorkbench.context.codex", {
-          version: minimumVersion,
-        })
+      within(context).getByText(
+        title("context.codex", { version: minimumVersion })
       )
     ).toBeVisible()
     expect(
-      screen.getByLabelText(
-        i18n.t("desktopWorkbench.context.executable", { path: codexPath })
+      within(context).getByText(
+        title("context.executable", { path: codexPath })
       )
-    ).toHaveTextContent("codex")
+    ).toBeVisible()
     expect(
       screen.getByRole("link", { name: title("newLocalTask") })
     ).toHaveAttribute("aria-keyshortcuts", "Meta+N Control+N")

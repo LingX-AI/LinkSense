@@ -1,19 +1,9 @@
-import {
-  memo,
-  useId,
-  useMemo,
-  useRef,
-  useState,
-  type FormEvent,
-  type Ref,
-} from "react"
+import { useId, useMemo, useRef, useState, type FormEvent } from "react"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import type { TFunction } from "i18next"
 import {
   ChevronDownIcon,
-  FileIcon,
   MessageCircleQuestionIcon,
-  ScanSearchIcon,
   ShieldCheckIcon,
 } from "lucide-react"
 import { useTranslation } from "react-i18next"
@@ -55,144 +45,15 @@ import { Spinner } from "@/components/ui/spinner"
 import {
   localCodex,
   type LocalCodexApproval,
-  type LocalCodexFileChange,
   type LocalCodexQuestionAnswer,
   type LocalCodexQuestionRequest,
-  type LocalCodexThread,
 } from "./local-codex-bridge"
-import { LocalFileChangeReview, LocalUnifiedDiff } from "./local-diff"
-import { localFileLabel } from "./local-file-label"
+import { LocalFileChangeReview } from "./local-diff"
 import { localTurnKey, type LocalCodexWorkbench } from "./use-local-codex"
 
 const otherQuestionChoice = "__linksense_local_other__"
 const questionOptionChoice = (index: number) => `option:${index}`
 const maxQuestionAnswerBytes = 4096
-
-export const LocalTaskFiles = memo(function LocalTaskFiles({
-  thread,
-  paths,
-  changes,
-  truncated,
-  diff,
-  diffTruncated,
-  headingRef,
-  reviewDisabled,
-  reviewPending,
-  onReview,
-  onPreview,
-  onReveal,
-}: {
-  thread: LocalCodexThread
-  paths: readonly string[]
-  changes: readonly LocalCodexFileChange[]
-  truncated?: boolean
-  diff?: string
-  diffTruncated?: boolean
-  headingRef: Ref<HTMLHeadingElement>
-  reviewDisabled: boolean
-  reviewPending: boolean
-  onReview: () => void
-  onPreview: (path: string, button: HTMLButtonElement) => void
-  onReveal: (path: string) => void
-}) {
-  const { t } = useTranslation()
-  return (
-    <section
-      id="desktop-local-artifacts"
-      aria-labelledby="desktop-local-artifacts-heading"
-      className="grid gap-2.5 border-t border-divider pt-4"
-    >
-      <div className="flex min-w-0 items-center justify-between gap-2">
-        <h2
-          ref={headingRef}
-          id="desktop-local-artifacts-heading"
-          tabIndex={-1}
-          className="w-fit rounded-sm text-sm font-semibold focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ring"
-        >
-          {t("desktopWorkbench.localFiles")}
-        </h2>
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          disabled={reviewDisabled}
-          aria-busy={reviewPending || undefined}
-          onClick={onReview}
-        >
-          {reviewPending ? (
-            <Spinner
-              data-icon="inline-start"
-              className="motion-reduce:animate-none"
-            />
-          ) : (
-            <ScanSearchIcon data-icon="inline-start" aria-hidden="true" />
-          )}
-          {t("desktopWorkbench.review.action")}
-        </Button>
-      </div>
-      <LocalTaskFileList
-        thread={thread}
-        paths={paths}
-        onPreview={onPreview}
-        onReveal={onReveal}
-      />
-      {changes.length > 0 ? (
-        <LocalFileChangeReview changes={changes} truncated={truncated} />
-      ) : diff ? (
-        <LocalUnifiedDiff diff={diff} truncated={diffTruncated} />
-      ) : null}
-    </section>
-  )
-})
-
-export const LocalTaskFileList = memo(function LocalTaskFileList({
-  thread,
-  paths,
-  onPreview,
-  onReveal,
-}: {
-  thread: LocalCodexThread
-  paths: readonly string[]
-  onPreview: (path: string, button: HTMLButtonElement) => void
-  onReveal: (path: string) => void
-}) {
-  const { t } = useTranslation()
-  if (paths.length === 0) return null
-  return (
-    <ul className="divide-y divide-divider rounded-xl border border-divider bg-card px-3">
-      {paths.map((path) => {
-        const name = localFileLabel(path, thread.cwd)
-        return (
-          <li
-            key={path}
-            className="flex flex-wrap items-center gap-x-3 gap-y-1.5 py-2"
-          >
-            <FileIcon
-              aria-hidden="true"
-              className="size-4 shrink-0 text-muted-foreground"
-            />
-            <span className="min-w-24 flex-1 text-sm wrap-anywhere">
-              {name}
-            </span>
-            <div className="ms-auto flex flex-wrap items-center justify-end gap-1">
-              <Button
-                variant="ghost"
-                size="sm"
-                aria-label={t("desktopWorkbench.previewFile", { name })}
-                onClick={(event) => onPreview(path, event.currentTarget)}
-              >
-                {t("common.view")}
-              </Button>
-              <Button variant="ghost" size="sm" onClick={() => onReveal(path)}>
-                {t("desktopWorkbench.showInFolder")}
-              </Button>
-            </div>
-          </li>
-        )
-      })}
-    </ul>
-  )
-})
 
 export function LocalTaskApprovals({
   threadId,

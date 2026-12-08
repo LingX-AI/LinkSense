@@ -22,6 +22,8 @@ import {
 import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual"
 import {
   ArrowDownIcon,
+  PlusIcon,
+  ScanSearchIcon,
   ArrowUpIcon,
   CheckIcon,
   CircleAlertIcon,
@@ -33,10 +35,8 @@ import {
   FilesIcon,
   FolderOpenIcon,
   FolderSearchIcon,
-  GitBranchIcon,
   PaperclipIcon,
   LaptopIcon,
-  ScanSearchIcon,
   ShieldCheckIcon,
   SquareIcon,
   TerminalIcon,
@@ -67,6 +67,7 @@ import {
   DropdownMenuRadioItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
+import { HeaderIcon } from "@/components/ui/header-icon-button"
 import { Input } from "@/components/ui/input"
 import {
   Select,
@@ -107,12 +108,8 @@ import { LocalComputerStatus } from "./local-computer-status"
 import { recordDesktopTranscriptItemCount } from "./desktop-performance"
 import { LocalFileChangeReview, LocalUnifiedDiff } from "./local-diff"
 import { localFileLabel } from "./local-file-label"
-import {
-  LocalTaskApprovals,
-  LocalTaskFileList,
-  LocalTaskFiles,
-  LocalTaskQuestions,
-} from "./local-task-actions"
+import { LocalTaskApprovals, LocalTaskQuestions } from "./local-task-actions"
+import { LocalTaskOverview } from "./local-task-overview"
 import { visibleLocalTurns } from "./local-live-turns"
 import { desktopLocalPath } from "./paths"
 import { useDesktopModelPreference } from "./use-desktop-model-preference"
@@ -153,12 +150,6 @@ const starterTasks = [
     surface: "bg-(--app-workbench-starter-lilac)",
   },
 ] as const
-
-function subscribeToTaskOverview(listener: () => void) {
-  const media = window.matchMedia(localTaskOverviewQuery)
-  media.addEventListener("change", listener)
-  return () => media.removeEventListener("change", listener)
-}
 
 function taskOverviewMatches() {
   return window.matchMedia(localTaskOverviewQuery).matches
@@ -203,10 +194,12 @@ export function LocalTask({
   const mounted = useRef(false)
   const scroll = useRef<HTMLDivElement>(null)
   const viewport = useRef<HTMLDivElement>(null)
-  const fileHeading = useRef<HTMLHeadingElement>(null)
+  const overviewPanel = useRef<HTMLElement>(null)
   const overviewHeading = useRef<HTMLHeadingElement>(null)
   const overviewToggle = useRef<HTMLButtonElement>(null)
+  const focusOverview = useRef(false)
   const composerInput = useRef<HTMLTextAreaElement>(null)
+  const lastStarter = useRef<string>(undefined)
   const imageInput = useRef<HTMLInputElement>(null)
   const imagesRef = useRef<LocalImageDraft[]>([])
   const importingImages = useRef(false)
@@ -258,27 +251,47 @@ export function LocalTask({
   const [stoppedTurnId, setStoppedTurnId] = useState<string>()
   const [artifact, setArtifact] = useState<LocalArtifactTarget>()
   const [overviewOpen, setOverviewOpen] = useState(false)
+  const subscribeToTaskOverview = useCallback((listener: () => void) => {
+    const media = window.matchMedia(localTaskOverviewQuery)
+    const onChange = () => {
+      focusOverview.current ||= Boolean(
+        overviewPanel.current?.contains(document.activeElement)
+      )
+      listener()
+    }
+    media.addEventListener("change", onChange)
+    return () => media.removeEventListener("change", onChange)
+  }, [])
   const taskOverviewWide = useSyncExternalStore(
     subscribeToTaskOverview,
     taskOverviewMatches,
     () => false
   )
+  const overviewExpanded = overviewOpen && !(taskOverviewWide && artifact)
   const openArtifact = useCallback(
     (path: string, trigger: HTMLButtonElement) => {
-      setOverviewOpen(false)
+      if (taskOverviewWide) setOverviewOpen(false)
       setArtifact({
         path,
-        trigger,
+        trigger: taskOverviewWide
+          ? (overviewToggle.current ?? trigger)
+          : trigger,
         docked: (viewport.current?.clientWidth ?? 0) >= localArtifactDockWidth,
       })
     },
-    [setArtifact, setOverviewOpen]
+    [setArtifact, setOverviewOpen, taskOverviewWide]
   )
   useLayoutEffect(() => {
-    if (taskOverviewWide && overviewOpen) {
-      overviewHeading.current?.focus({ preventScroll: true })
+    if (!focusOverview.current) return
+    focusOverview.current = false
+    const heading = overviewHeading.current
+    if (!heading) {
+      overviewToggle.current?.focus({ preventScroll: true })
+      return
     }
-  }, [overviewOpen, taskOverviewWide])
+    if (!taskOverviewWide) scrollToElement(heading)
+    heading.focus({ preventScroll: true })
+  }, [overviewExpanded, taskOverviewWide, scrollToElement])
   useLayoutEffect(() => {
     mounted.current = true
     return () => {
@@ -399,7 +412,6 @@ export function LocalTask({
         item.truncated
     )
   )
-  const latestTurnDiff = turns.findLast((turn) => turn.diff)
   const activeTurn = useMemo(
     () => turns.findLast((turn) => turn.status === "inProgress"),
     [turns]
@@ -420,18 +432,6 @@ export function LocalTask({
   const tokenUsage = codex.live.findLast(
     (entry) => entry.threadId === threadId && entry.tokenUsage
   )?.tokenUsage
-  const contextUsage =
-    tokenUsage &&
-    t("desktopWorkbench.contextUsage", {
-      used: new Intl.NumberFormat(i18n.language).format(tokenUsage.usedTokens),
-      total: new Intl.NumberFormat(i18n.language).format(
-        tokenUsage.contextWindow
-      ),
-      percent: Math.min(
-        100,
-        Math.round((tokenUsage.usedTokens / tokenUsage.contextWindow) * 100)
-      ),
-    })
 
   const previousModel = selection?.model ?? thread.data?.model
   const modelPreference = useMemo(() => {
@@ -939,7 +939,11 @@ export function LocalTask({
   const workspaceLabel = cwd ? localFileLabel(cwd) : workspace?.name
   const runtime =
     codex.status.data?.state === "ready" ? codex.status.data : undefined
-  const turnStatus = activeTurn ? "running" : latest?.status
+  const turnStatus = !readOnly
+    ? activeTurn
+      ? "running"
+      : latest?.status
+    : undefined
   const revealHistoryError = Boolean(
     threadId &&
     (thread.isError ||
@@ -948,15 +952,63 @@ export function LocalTask({
         !history.isFetchNextPageError))
   )
 
+  const overviewTurn = activeTurn ?? latest
+  const overviewDiff = overviewTurn?.diff
+  // A saved turn can omit the aggregate. Its newest patch item still has the native bounds.
+  const overviewPatch =
+    overviewDiff === undefined
+      ? overviewTurn?.items.findLast(
+          (item) =>
+            item.kind === "fileChange" &&
+            item.status === "completed" &&
+            item.changes?.some((change) => change.diff || change.movePath)
+        )
+      : undefined
+  const showOverview = Boolean(
+    threadId &&
+    (overviewExpanded ||
+      (!taskOverviewWide &&
+        thread.data &&
+        (hasReviewableChanges || overviewDiff)))
+  )
+  const closeOverview = () => {
+    setOverviewOpen(false)
+    overviewToggle.current?.focus({ preventScroll: true })
+  }
+  const overview = showOverview && (
+    <LocalTaskOverview
+      docked={taskOverviewWide}
+      expanded={overviewExpanded}
+      panelRef={overviewPanel}
+      headingRef={overviewHeading}
+      thread={thread.data}
+      runtime={runtime}
+      plan={overviewTurn && livePlans.get(overviewTurn.id)}
+      tokenUsage={tokenUsage}
+      hasReviewableChanges={hasReviewableChanges}
+      paths={changedFiles}
+      patchChanges={overviewPatch?.changes}
+      truncated={changesTruncated}
+      diff={overviewDiff}
+      diffTruncated={overviewTurn?.truncated}
+      reviewDisabled={!canReview}
+      reviewPending={reviewPending}
+      onReview={reviewChanges}
+      onPreview={openArtifact}
+      onReveal={(path) => void revealArtifact(path)}
+      onClose={closeOverview}
+    />
+  )
+
   const content = (
     <>
       {threadId && (
         <>
           <header
             data-slot="desktop-workbench-task-titlebar"
-            className="min-h-14 shrink-0 border-b border-(--app-workbench-divider) bg-(--app-workbench-canvas) px-4 py-1.5 sm:px-6"
+            className="flex min-h-14 shrink-0 items-center border-b border-(--app-workbench-divider) bg-(--app-workbench-canvas) px-4 sm:px-6"
           >
-            <div className="mx-auto grid w-full max-w-(--app-reading-width) grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 @min-[34rem]/local-task:grid-cols-[minmax(0,1fr)_minmax(0,3fr)_minmax(0,1fr)]">
+            <div className="mx-auto grid w-full max-w-(--app-reading-width) grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 @min-[34rem]/local-task:grid-cols-[minmax(0,1fr)_minmax(0,3fr)_minmax(max-content,1fr)]">
               <div className="min-w-0 text-start @min-[34rem]/local-task:col-start-2 @min-[34rem]/local-task:text-center">
                 <h1
                   className="truncate text-sm leading-4 font-semibold"
@@ -964,140 +1016,51 @@ export function LocalTask({
                 >
                   {title}
                 </h1>
-                <div className="mt-0.5 flex min-w-0 items-center gap-x-2 overflow-hidden text-[11px] leading-3 text-muted-foreground @min-[34rem]/local-task:justify-center">
-                  {cwd && (
+                {turnStatus && (
+                  <div
+                    role="status"
+                    className={cn(
+                      "mt-0.5 inline-flex min-w-0 items-center gap-1.5 text-xs leading-3 text-muted-foreground",
+                      activeTurn && "text-link-foreground"
+                    )}
+                  >
                     <span
-                      className="inline-flex min-w-0 items-center gap-1.5"
-                      title={cwd}
-                      aria-label={t("desktopWorkbench.context.folder", {
-                        path: cwd,
-                      })}
-                    >
-                      <FolderOpenIcon
-                        className="size-3.5 shrink-0"
-                        aria-hidden="true"
-                      />
-                      <span className="truncate">{workspaceLabel}</span>
+                      className="size-1.5 shrink-0 rounded-full bg-current"
+                      aria-hidden="true"
+                    />
+                    <span className="truncate">
+                      {t(`statuses.${turnStatus}`)}
                     </span>
-                  )}
-                  {thread.data?.gitRepository && (
-                    <span
-                      className="inline-flex min-w-0 items-center gap-1.5"
-                      aria-label={t("desktopWorkbench.context.branch", {
-                        branch: thread.data.gitBranch || "HEAD",
-                      })}
-                      title={`${thread.data.gitBranch || "HEAD"} · ${t(
-                        thread.data.gitDirty
-                          ? "desktopWorkbench.context.dirty"
-                          : "desktopWorkbench.context.clean"
-                      )}`}
-                    >
-                      <GitBranchIcon
-                        className="size-3.5 shrink-0"
-                        aria-hidden="true"
-                      />
-                      <span className="truncate">
-                        {thread.data.gitBranch || "HEAD"}
-                      </span>
-                      <span
-                        className={cn(
-                          "size-1.5 shrink-0 rounded-full",
-                          thread.data.gitDirty ? "bg-warning" : "bg-success"
-                        )}
-                        aria-hidden="true"
-                      />
-                      <span className="sr-only">
-                        {t(
-                          thread.data.gitDirty
-                            ? "desktopWorkbench.context.dirty"
-                            : "desktopWorkbench.context.clean"
-                        )}
-                      </span>
-                    </span>
-                  )}
-                  {runtime?.version && (
-                    <span
-                      className="inline-flex shrink-0 items-center gap-1.5"
-                      aria-label={t("desktopWorkbench.context.codex", {
-                        version: runtime.version,
-                      })}
-                    >
-                      <TerminalIcon
-                        className="size-3.5 shrink-0"
-                        aria-hidden="true"
-                      />
-                      <span>{runtime.version}</span>
-                    </span>
-                  )}
-                  {runtime?.path && (
-                    <span
-                      className="inline-flex min-w-0 items-center"
-                      title={runtime.path}
-                      aria-label={t("desktopWorkbench.context.executable", {
-                        path: runtime.path,
-                      })}
-                    >
-                      <span className="max-w-28 truncate font-mono">
-                        {localFileLabel(runtime.path)}
-                      </span>
-                    </span>
-                  )}
-                  {!readOnly && turnStatus && (
-                    <span
-                      role="status"
-                      className={cn(
-                        "inline-flex min-w-0 items-center gap-1.5",
-                        activeTurn && "text-link-foreground"
-                      )}
-                    >
-                      <span
-                        className="size-1.5 shrink-0 rounded-full bg-current"
-                        aria-hidden="true"
-                      />
-                      <span className="truncate">
-                        {t(`statuses.${turnStatus}`)}
-                      </span>
-                    </span>
-                  )}
-                  {contextUsage && (
-                    <span
-                      data-slot="desktop-local-context-usage"
-                      className="truncate font-mono tabular-nums"
-                      title={contextUsage}
-                    >
-                      {contextUsage}
-                    </span>
-                  )}
-                </div>
+                  </div>
+                )}
               </div>
-              {thread.data && hasReviewableChanges && (
-                <Button
-                  ref={overviewToggle}
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  aria-controls={
-                    taskOverviewWide
-                      ? "desktop-local-task-overview"
-                      : "desktop-local-artifacts"
+              <Button
+                ref={overviewToggle}
+                type="button"
+                variant="ghost"
+                size="sm"
+                data-slot="desktop-local-task-overview-toggle"
+                aria-controls={
+                  showOverview ? "desktop-local-task-overview" : undefined
+                }
+                aria-expanded={overviewExpanded}
+                aria-label={t("desktopWorkbench.overview.title")}
+                title={t("desktopWorkbench.overview.title")}
+                className="size-9 max-w-full min-w-0 justify-self-end px-0 motion-reduce:transition-none @min-[34rem]/local-task:col-start-3 @min-[34rem]/local-task:row-start-1 @min-[38rem]/local-task:w-auto @min-[38rem]/local-task:px-2.5"
+                onClick={() => {
+                  if (overviewExpanded) closeOverview()
+                  else {
+                    if (taskOverviewWide) setArtifact(undefined)
+                    focusOverview.current = true
+                    setOverviewOpen(true)
                   }
-                  aria-expanded={taskOverviewWide ? overviewOpen : undefined}
-                  className="h-8 min-w-0 justify-self-end motion-reduce:transition-none @min-[34rem]/local-task:col-start-3 @min-[34rem]/local-task:row-start-1"
-                  onClick={() => {
-                    if (taskOverviewWide) {
-                      setOverviewOpen((open) => !open)
-                      return
-                    }
-                    const heading = fileHeading.current
-                    if (!heading) return
-                    scrollToElement(heading)
-                    heading.focus({ preventScroll: true })
-                  }}
-                >
-                  <FilesIcon data-icon="inline-start" aria-hidden="true" />
-                  {t("conversation.taskOverview.changes")}
-                </Button>
-              )}
+                }}
+              >
+                <HeaderIcon name="overview" className="size-4" />
+                <span className="hidden @min-[38rem]/local-task:inline">
+                  {t("desktopWorkbench.overview.title")}
+                </span>
+              </Button>
             </div>
           </header>
           <div className="relative flex min-h-0 flex-1 flex-col">
@@ -1165,22 +1128,7 @@ export function LocalTask({
                     login={login}
                   />
                 )}
-                {!taskOverviewWide && thread.data && hasReviewableChanges && (
-                  <LocalTaskFiles
-                    thread={thread.data}
-                    paths={changedFiles}
-                    changes={completedChanges}
-                    truncated={changesTruncated}
-                    diff={latestTurnDiff?.diff}
-                    diffTruncated={latestTurnDiff?.truncated}
-                    headingRef={fileHeading}
-                    reviewDisabled={!canReview}
-                    reviewPending={reviewPending}
-                    onReview={reviewChanges}
-                    onPreview={openArtifact}
-                    onReveal={(path) => void revealArtifact(path)}
-                  />
-                )}
+                {!taskOverviewWide && overview}
               </div>
             </div>
             {showScrollToBottom && (
@@ -1208,7 +1156,7 @@ export function LocalTask({
             "min-h-0",
             threadId
               ? "shrink-0 px-4 py-3 sm:px-6 [@media(max-height:42rem)]:py-2"
-              : "flex flex-1 flex-col overflow-auto overscroll-contain px-5 py-5 sm:px-8 sm:py-8"
+              : "flex flex-1 flex-col overflow-auto overscroll-contain px-5 py-4 sm:px-8 [@media(min-height:42rem)]:py-8"
           )}
         >
           <div
@@ -1216,23 +1164,24 @@ export function LocalTask({
               "mx-auto grid w-full gap-3",
               threadId
                 ? "max-w-(--app-reading-width) [@media(max-height:42rem)]:gap-1.5"
-                : "my-auto max-w-[52rem] gap-5"
+                : "my-auto max-w-[52rem] gap-4 @min-[42rem]/local-task:gap-5"
             )}
           >
             {!threadId && (
-              <>
-                <header className="mx-auto grid max-w-[38rem] justify-items-center gap-2 text-center">
-                  <span className="grid size-10 place-items-center rounded-2xl bg-(--app-workbench-selected) text-link-foreground">
-                    <LaptopIcon className="size-5" aria-hidden="true" />
-                  </span>
-                  <h1 className="text-3xl leading-tight font-semibold tracking-[-0.025em] text-balance sm:text-4xl">
-                    {t("desktopWorkbench.homeTitle")}
-                  </h1>
-                  <p className="text-sm leading-relaxed text-pretty text-muted-foreground">
-                    {t("desktopWorkbench.homeDescription")}
-                  </p>
-                </header>
-              </>
+              <header className="mx-auto grid max-w-[36rem] justify-items-center gap-2 text-center">
+                <span className="grid size-8 place-items-center rounded-xl bg-(--app-workbench-icon-surface) text-link-foreground @min-[42rem]/local-task:size-11">
+                  <LaptopIcon
+                    className="size-4.5 @min-[42rem]/local-task:size-5.5"
+                    aria-hidden="true"
+                  />
+                </span>
+                <h1 className="text-3xl leading-tight font-semibold tracking-tight text-balance @min-[42rem]/local-task:text-4xl">
+                  {t("desktopWorkbench.homeTitle")}
+                </h1>
+                <p className="text-sm leading-relaxed text-pretty text-muted-foreground">
+                  {t("desktopWorkbench.homeDescription")}
+                </p>
+              </header>
             )}
             {threadId && computerTurn && (
               <LocalComputerStatus
@@ -1393,7 +1342,10 @@ export function LocalTask({
                 value={draft}
                 disabled={codex.submitting}
                 readOnly={Boolean(submission)}
-                onChange={(event) => onDraftChange(event.currentTarget.value)}
+                onChange={(event) => {
+                  lastStarter.current = undefined
+                  onDraftChange(event.currentTarget.value)
+                }}
                 onPaste={pastedImages}
                 onKeyDown={(event) => {
                   if (
@@ -1746,7 +1698,7 @@ export function LocalTask({
                 aria-labelledby="desktop-local-starters-heading"
                 className="grid gap-2.5"
               >
-                <div className="flex items-end justify-between gap-3 px-0.5">
+                <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 px-0.5">
                   <h2
                     id="desktop-local-starters-heading"
                     className="text-sm font-semibold"
@@ -1764,28 +1716,41 @@ export function LocalTask({
                       type="button"
                       variant="plain"
                       data-starter={key}
-                      className={cn(
-                        "group grid h-auto min-h-16 w-full grid-cols-[auto_minmax(0,1fr)] items-center gap-3 rounded-xl border border-(--app-workbench-starter-border) p-3 text-start whitespace-normal transition-[background-color,border-color,transform] duration-150 ease-out hover:border-(--app-workbench-selected-border) active:translate-y-0 active:scale-[0.98] motion-reduce:transition-none @min-[42rem]/local-task:min-h-32 @min-[42rem]/local-task:grid-cols-1 @min-[42rem]/local-task:content-between @min-[42rem]/local-task:items-stretch @min-[42rem]/local-task:gap-5 @min-[42rem]/local-task:rounded-2xl @min-[42rem]/local-task:p-4",
-                        surface
-                      )}
+                      className="grid h-auto min-h-12 w-full grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-2.5 gap-y-2 rounded-xl border border-(--app-workbench-starter-border) bg-card px-3 py-2 text-start whitespace-normal hover:border-(--app-workbench-selected-border) hover:bg-(--app-workbench-hover) active:translate-y-0 active:scale-[0.98] motion-reduce:transition-none motion-reduce:active:scale-100 @min-[42rem]/local-task:min-h-28 @min-[42rem]/local-task:grid-cols-[1fr_auto] @min-[42rem]/local-task:content-start @min-[42rem]/local-task:gap-y-3 @min-[42rem]/local-task:p-3.5"
+                      disabled={Boolean(submission) || codex.submitting}
                       onClick={() => {
-                        onDraftChange(
-                          t(`desktopWorkbench.starters.${key}.prompt`)
+                        const prompt = t(
+                          `desktopWorkbench.starters.${key}.prompt`
                         )
+                        if (!draft.trim() || draft === lastStarter.current) {
+                          onDraftChange(prompt)
+                        } else if (!draft.includes(prompt)) {
+                          onDraftChange(`${draft}\n\n${prompt}`)
+                        }
+                        lastStarter.current = prompt
                         composerInput.current?.focus()
                       }}
                     >
-                      <span className="grid size-9 place-items-center rounded-xl bg-(--app-workbench-starter-icon) text-(--app-text) shadow-[var(--app-workbench-starter-icon-shadow)]">
-                        <Icon className="size-4.5" aria-hidden="true" />
+                      <span
+                        className={cn(
+                          "grid size-8 place-items-center rounded-lg text-(--app-text) @min-[42rem]/local-task:size-9",
+                          surface
+                        )}
+                      >
+                        <Icon className="size-4" aria-hidden="true" />
                       </span>
-                      <span className="grid min-w-0 gap-1">
+                      <span className="grid min-w-0 gap-0.5 @min-[42rem]/local-task:col-span-2 @min-[42rem]/local-task:row-start-2">
                         <span className="text-sm font-semibold">
                           {t(`desktopWorkbench.starters.${key}.title`)}
                         </span>
-                        <span className="text-xs leading-relaxed text-(--app-control-foreground)">
+                        <span className="text-xs leading-snug text-muted-foreground">
                           {t(`desktopWorkbench.starters.${key}.description`)}
                         </span>
                       </span>
+                      <PlusIcon
+                        className="size-4 text-muted-foreground @min-[42rem]/local-task:col-start-2 @min-[42rem]/local-task:row-start-1"
+                        aria-hidden="true"
+                      />
                     </Button>
                   ))}
                 </div>
@@ -1805,113 +1770,7 @@ export function LocalTask({
       <div className="@container/local-task flex min-h-0 min-w-0 flex-1 flex-col">
         {content}
       </div>
-      {taskOverviewWide &&
-        overviewOpen &&
-        thread.data &&
-        hasReviewableChanges && (
-          <aside
-            id="desktop-local-task-overview"
-            data-slot="desktop-local-task-overview"
-            aria-labelledby="desktop-local-task-overview-heading"
-            className="flex min-h-0 w-[min(38%,20rem)] min-w-[17rem] shrink-0 flex-col border-s border-divider bg-card"
-          >
-            <header className="flex min-w-0 items-center gap-2 border-b border-divider px-4 py-2">
-              <h2
-                ref={overviewHeading}
-                id="desktop-local-task-overview-heading"
-                tabIndex={-1}
-                className="min-w-0 flex-1 text-sm leading-snug font-semibold wrap-anywhere focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ring"
-              >
-                {t("desktopWorkbench.localFiles")}
-              </h2>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                disabled={!canReview}
-                aria-busy={reviewPending || undefined}
-                onClick={reviewChanges}
-              >
-                {reviewPending ? (
-                  <Spinner
-                    data-icon="inline-start"
-                    className="motion-reduce:animate-none"
-                  />
-                ) : (
-                  <ScanSearchIcon data-icon="inline-start" aria-hidden="true" />
-                )}
-                {t("desktopWorkbench.review.action")}
-              </Button>
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                aria-label={t("conversation.taskOverview.close")}
-                onClick={() => {
-                  setOverviewOpen(false)
-                  overviewToggle.current?.focus({ preventScroll: true })
-                }}
-              >
-                <XIcon aria-hidden="true" />
-              </Button>
-            </header>
-            <div className="min-h-0 flex-1 overflow-auto overscroll-contain p-4">
-              <dl className="mb-4 grid gap-2 rounded-xl border border-divider bg-(--app-activity-surface) p-3 text-xs">
-                <div className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-2">
-                  <dt className="text-muted-foreground">
-                    {t("conversation.taskOverview.sources")}
-                  </dt>
-                  <dd className="flex min-w-0 items-center justify-end gap-1.5 font-medium">
-                    <LaptopIcon
-                      className="size-3.5 shrink-0"
-                      aria-hidden="true"
-                    />
-                    <span className="truncate">
-                      {t("desktopWorkbench.local")}
-                    </span>
-                  </dd>
-                </div>
-                <div className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-2">
-                  <dt className="text-muted-foreground">
-                    {t("conversation.taskOverview.context")}
-                  </dt>
-                  <dd
-                    className="flex min-w-0 items-center justify-end gap-1.5 font-medium"
-                    title={thread.data.cwd}
-                  >
-                    <FolderOpenIcon
-                      className="size-3.5 shrink-0"
-                      aria-hidden="true"
-                    />
-                    <span className="truncate">
-                      {localFileLabel(thread.data.cwd)}
-                    </span>
-                  </dd>
-                </div>
-              </dl>
-              <LocalTaskFileList
-                thread={thread.data}
-                paths={changedFiles}
-                onPreview={openArtifact}
-                onReveal={(path) => void revealArtifact(path)}
-              />
-              {completedChanges.length > 0 ? (
-                <LocalFileChangeReview
-                  changes={completedChanges}
-                  truncated={changesTruncated}
-                  className="mt-4"
-                />
-              ) : latestTurnDiff?.diff ? (
-                <div className="mt-4">
-                  <LocalUnifiedDiff
-                    diff={latestTurnDiff.diff}
-                    truncated={latestTurnDiff.truncated}
-                  />
-                </div>
-              ) : null}
-            </div>
-          </aside>
-        )}
+      {taskOverviewWide && overview}
       {artifact && thread.data && (
         <LocalArtifactPreview
           key={artifact.path}
