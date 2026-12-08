@@ -35,6 +35,9 @@ export function browserExtensionRequest(
     tab_id?: number
   }
 ): Promise<z.infer<typeof responseSchema>["result"]> {
+  if (typeof window === "undefined") {
+    return Promise.resolve({ detected: false })
+  }
   return new Promise((resolve) => {
     const removeListener = window.removeEventListener.bind(window)
     const id = createRandomUuid()

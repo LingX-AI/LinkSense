@@ -11,6 +11,8 @@ import {
   linksenseRuntimeIdentity,
   RUNNER_EVENT_OUTBOX_BATCH_MAX_COUNT,
   WORKER_CREATE_RECOVERY_WINDOW_MS,
+  type DockerResourceServiceUsage,
+  type DockerResourceUsageSnapshot,
 } from "@linksense/shared"
 
 import type { RunnerConfig } from "../config.js"
@@ -100,29 +102,6 @@ const resourceServiceOrder = new Map(
   ].map((key, index) => [key, index]),
 )
 
-type DockerResourceStatus = "available" | "unavailable" | "not_observed"
-
-type DockerResourceServiceUsage = {
-  key: string
-  service_type: "compose" | "worker_pool"
-  status: DockerResourceStatus
-  container_count: number
-  running_container_count: number
-  cpu_percent: number | null
-  memory_used_bytes: number | null
-  memory_limit_bytes: number | null
-  memory_percent: number | null
-  pids: number | null
-  state: string | null
-}
-
-type DockerResourceUsageSnapshot = {
-  status: DockerResourceStatus
-  checked_at: string
-  reason_code: string | null
-  services: DockerResourceServiceUsage[]
-}
-
 type ResourceAccumulator = {
   key: string
   serviceType: "compose" | "worker_pool"
@@ -131,10 +110,13 @@ type ResourceAccumulator = {
   observedStatsCount: number
   failedStatsCount: number
   cpuObservedCount: number
+  cpuLimitedCount: number
+  hasUnlimitedCpu: boolean
   memoryUsageObservedCount: number
   memoryLimitObservedCount: number
   pidsObservedCount: number
-  cpuPercent: number
+  cpuUsedCores: number
+  cpuLimitCores: number
   memoryUsedBytes: number
   memoryLimitBytes: number
   pids: number
@@ -512,11 +494,21 @@ export class DockerWorkerProvider implements WorkerProvider {
     container: DockerContainerSummary,
   ): Promise<void> {
     if (container.State !== "running") return
-    try {
-      const stats = await this.docker.inspectContainerResourceStats(container.Id)
-      applyContainerResourceStats(group, stats)
-    } catch {
+    const [stats, cpuLimit] = await Promise.allSettled([
+      this.docker.inspectContainerResourceStats(container.Id),
+      this.docker.inspectContainerCpuLimit(container.Id),
+    ])
+    if (stats.status === "fulfilled") {
+      applyContainerResourceStats(group, stats.value)
+    } else {
       group.failedStatsCount += 1
+    }
+    if (cpuLimit.status === "rejected") return
+    if (cpuLimit.value === null) {
+      group.hasUnlimitedCpu = true
+    } else {
+      group.cpuLimitedCount += 1
+      group.cpuLimitCores += cpuLimit.value
     }
   }
 }
@@ -761,10 +753,13 @@ function createResourceAccumulator(
     observedStatsCount: 0,
     failedStatsCount: 0,
     cpuObservedCount: 0,
+    cpuLimitedCount: 0,
+    hasUnlimitedCpu: false,
     memoryUsageObservedCount: 0,
     memoryLimitObservedCount: 0,
     pidsObservedCount: 0,
-    cpuPercent: 0,
+    cpuUsedCores: 0,
+    cpuLimitCores: 0,
     memoryUsedBytes: 0,
     memoryLimitBytes: 0,
     pids: 0,
@@ -777,9 +772,9 @@ function applyContainerResourceStats(
   stats: DockerContainerResourceStats,
 ): void {
   group.observedStatsCount += 1
-  if (stats.cpuPercent !== null) {
+  if (stats.cpuUsedCores !== null) {
     group.cpuObservedCount += 1
-    group.cpuPercent += stats.cpuPercent
+    group.cpuUsedCores += stats.cpuUsedCores
   }
   if (stats.memoryUsageBytes !== null) {
     group.memoryUsageObservedCount += 1
@@ -810,13 +805,30 @@ function toDockerResourceServiceUsage(
     group.memoryLimitBytes > 0
       ? (group.memoryUsedBytes / group.memoryLimitBytes) * 100
       : null
+  const cpuUsedCores = group.cpuObservedCount > 0 ? group.cpuUsedCores : null
+  const cpuLimitCores =
+    group.cpuLimitedCount > 0 && group.cpuLimitedCount === group.runningContainerCount
+      ? group.cpuLimitCores
+      : null
+  const cpuLimitStatus =
+    cpuLimitCores !== null ? "limited" : group.hasUnlimitedCpu ? "unlimited" : "unavailable"
+  const cpuLimitUsagePercent =
+    cpuUsedCores !== null &&
+    cpuLimitCores !== null &&
+    group.cpuObservedCount === group.runningContainerCount
+      ? (cpuUsedCores / cpuLimitCores) * 100
+      : null
   return {
     key: group.key,
     service_type: group.serviceType,
     status,
     container_count: group.containerCount,
     running_container_count: group.runningContainerCount,
-    cpu_percent: group.cpuObservedCount > 0 ? group.cpuPercent : null,
+    cpu_used_cores: cpuUsedCores,
+    cpu_limit_cores: cpuLimitCores,
+    cpu_limit_status: cpuLimitStatus,
+    cpu_limit_usage_percent: cpuLimitUsagePercent,
+    cpu_sampled_container_count: group.cpuObservedCount,
     memory_used_bytes:
       group.memoryUsageObservedCount > 0
         ? Math.round(group.memoryUsedBytes)

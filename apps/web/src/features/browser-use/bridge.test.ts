@@ -4,6 +4,15 @@ import { browserExtensionRequest } from "./bridge"
 afterEach(() => {
   vi.useRealTimers()
   vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+})
+
+it("reports no extension when no window is available", async () => {
+  vi.stubGlobal("window", undefined)
+
+  await expect(browserExtensionRequest("detect")).resolves.toEqual({
+    detected: false,
+  })
 })
 
 it("ignores spoofed messages from other origins and accepts only the matching request", async () => {

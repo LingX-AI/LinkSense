@@ -1,6 +1,6 @@
 import { browserPanelRequestSchema, browserPanelStateSchema, browserPanelErrorCodes, type BrowserPanelRequest, type BrowserPanelState } from "@linksense/shared";
 import { publicKnowledgeRunnerResultSchema, type PublicKnowledgeRunnerInput, type PublicKnowledgeRunnerResult } from "@linksense/shared";
-import { diskUsageSchema, runtimePlacementSchema, runtimeServiceSessionHeader, runtimeCleanupEnvironmentHeader, type RuntimePlacement } from "@linksense/shared";
+import { diskUsageSchema, dockerResourceUsageSchema, runtimePlacementSchema, runtimeServiceSessionHeader, runtimeCleanupEnvironmentHeader, type RuntimePlacement } from "@linksense/shared";
 import type { AppConfig } from "../config.js";
 import { AppError } from "../lib/errors.js";
 import {
@@ -57,30 +57,6 @@ const runnerComponentSchema = z.strictObject({
   reason_code: z.string().nullable(),
   checked_at: z.string(),
 });
-const runnerDockerResourceStatusSchema = z.enum([
-  "available",
-  "unavailable",
-  "not_observed",
-]);
-const runnerDockerResourceServiceSchema = z.strictObject({
-  key: z.string().min(1).max(80),
-  service_type: z.enum(["compose", "worker_pool"]),
-  status: runnerDockerResourceStatusSchema,
-  container_count: z.number().int().nonnegative(),
-  running_container_count: z.number().int().nonnegative(),
-  cpu_percent: z.number().nonnegative().nullable(),
-  memory_used_bytes: z.number().int().nonnegative().nullable(),
-  memory_limit_bytes: z.number().int().nonnegative().nullable(),
-  memory_percent: z.number().nonnegative().nullable(),
-  pids: z.number().int().nonnegative().nullable(),
-  state: z.string().max(120).nullable(),
-});
-const runnerDockerResourceUsageSchema = z.strictObject({
-  status: runnerDockerResourceStatusSchema,
-  checked_at: z.string(),
-  reason_code: z.string().nullable(),
-  services: z.array(runnerDockerResourceServiceSchema),
-});
 const runnerWorkerProviderSchema = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("docker"),
@@ -108,7 +84,7 @@ const runnerHealthSchema = z.strictObject({
   process_limit: z.number().int().positive(),
   turn_start_contract_version: z.literal(RUNNER_TURN_START_CONTRACT_VERSION),
   runner_instance_id: z.uuid().optional(),
-  docker_resource_usage: runnerDockerResourceUsageSchema.optional(),
+  docker_resource_usage: dockerResourceUsageSchema.optional(),
   disk_usage: diskUsageSchema.optional(),
   worker_provider: runnerWorkerProviderSchema.optional(),
 });

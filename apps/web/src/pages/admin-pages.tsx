@@ -51,6 +51,7 @@ import { InputGroupAddon } from "@/components/ui/input-group"
 import { useTranslation } from "react-i18next"
 import { useNavigate, useSearchParams } from "react-router-dom"
 import { z } from "zod"
+import type { DockerResourceServiceUsage } from "@linksense/shared"
 
 import { ApiError, apiRequest, downloadApiFile } from "@/api/client"
 import {
@@ -5659,8 +5660,8 @@ function DockerResourceUsageSection({
               </div>
               <DockerResourceMeter
                 label={t("health.resources.cpu")}
-                value={formatResourcePercent(service.cpu_percent, language)}
-                percent={service.cpu_percent}
+                value={formatResourceCpu(service, language, t)}
+                percent={service.cpu_limit_usage_percent}
               />
               <DockerResourceMeter
                 label={t("health.resources.memory")}
@@ -5684,16 +5685,13 @@ function DockerResourceMeter({
   value: string
   percent: number | null
 }) {
-  const boundedValue =
-    percent === null || Number.isNaN(percent)
-      ? 0
-      : Math.max(0, Math.min(percent, 100))
+  const boundedValue = percent === null ? null : Math.min(percent, 100)
   const usageLevel = dockerResourceUsageLevel(percent)
   return (
     <div className="docker-resource-meter">
       <div className="docker-resource-meter-label">
-        <span>{label}</span>
-        <strong>{value}</strong>
+        <span className="shrink-0">{label}</span>
+        <strong className="min-w-0 text-right wrap-anywhere">{value}</strong>
       </div>
       <Progress
         value={boundedValue}
@@ -5728,22 +5726,53 @@ function dockerResourceStatusKey(
   return status === "not_observed" ? "notObserved" : status
 }
 
-function formatResourcePercent(
-  value: number | null | undefined,
-  language: SupportedLanguage
+function formatResourceCpu(
+  service: DockerResourceServiceUsage,
+  language: SupportedLanguage,
+  t: ReturnType<typeof useTranslation>["t"]
 ) {
-  if (value === null || value === undefined || !Number.isFinite(value))
-    return "—"
-  return new Intl.NumberFormat(language, {
-    style: "percent",
-    maximumFractionDigits: value < 10 ? 1 : 0,
-  }).format(value / 100)
+  const {
+    running_container_count: running,
+    cpu_sampled_container_count: sampled,
+    cpu_used_cores: used,
+    cpu_limit_cores: limit,
+    cpu_limit_usage_percent: percent,
+  } = service
+  if (running === 0) return "—"
+  const formatNumber = new Intl.NumberFormat(language, {
+    maximumFractionDigits: 3,
+  }).format
+  const usage =
+    used === null
+      ? "—"
+      : t("health.resources.cpuCores", { cores: formatNumber(used) })
+  if (sampled < running) {
+    return t("health.resources.cpuSampleCoverage", {
+      usage,
+      sampled: formatNumber(sampled),
+      running: formatNumber(running),
+    })
+  }
+  if (used !== null && limit !== null && percent !== null) {
+    return t("health.resources.cpuQuotaUsage", {
+      used: formatNumber(used),
+      limit: formatNumber(limit),
+      percent: new Intl.NumberFormat(language, {
+        style: "percent",
+        maximumFractionDigits: 1,
+      }).format(percent / 100),
+    })
+  }
+  return t(
+    service.cpu_limit_status === "unlimited"
+      ? "health.resources.cpuUnlimited"
+      : "health.resources.cpuLimitUnavailable",
+    { usage }
+  )
 }
 
 function formatResourceMemory(
-  service: NonNullable<
-    HealthStatus["docker_resource_usage"]
-  >["services"][number],
+  service: DockerResourceServiceUsage,
   language: SupportedLanguage
 ) {
   const used = formatResourceBytes(service.memory_used_bytes, language)

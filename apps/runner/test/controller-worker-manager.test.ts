@@ -1413,16 +1413,29 @@ describe("controller worker lifecycle", () => {
 
   it("reports Docker Compose service and worker-pool resource usage without container identities", async () => {
     const config = createConfig()
+    const workerLabels = {
+      "com.linksense.runner.managed": "true",
+      "com.linksense.runner.instance": controllerInstanceKey(config),
+    }
     const docker = new FakeDocker(
       [
         {
           Id: "worker-container-secret-id",
           Names: ["/linksense-worker-secret-name"],
-          Labels: {
-            "com.linksense.runner.managed": "true",
-            "com.linksense.runner.instance": controllerInstanceKey(config),
-          },
+          Labels: workerLabels,
           State: "running",
+        },
+        {
+          Id: "second-worker-id",
+          Names: ["/second-worker"],
+          Labels: workerLabels,
+          State: "running",
+        },
+        {
+          Id: "exited-worker-id",
+          Names: ["/exited-worker"],
+          Labels: workerLabels,
+          State: "exited",
         },
       ],
       [
@@ -1448,18 +1461,28 @@ describe("controller worker lifecycle", () => {
     )
     docker.resourceStats.set("api-container-secret-id", {
       readAt: "2026-08-05T08:00:00.000Z",
-      cpuPercent: 12.5,
+      cpuUsedCores: 0.55,
       memoryUsageBytes: 128 * 1024 * 1024,
       memoryLimitBytes: 1024 * 1024 * 1024,
       pidsCurrent: 18,
     })
     docker.resourceStats.set("worker-container-secret-id", {
       readAt: "2026-08-05T08:00:01.000Z",
-      cpuPercent: 42,
+      cpuUsedCores: 0.5,
       memoryUsageBytes: 512 * 1024 * 1024,
       memoryLimitBytes: 2 * 1024 * 1024 * 1024,
       pidsCurrent: 64,
     })
+    docker.resourceStats.set("second-worker-id", {
+      readAt: "2026-08-05T08:00:01.000Z",
+      cpuUsedCores: 1.5,
+      memoryUsageBytes: 256 * 1024 * 1024,
+      memoryLimitBytes: 1024 * 1024 * 1024,
+      pidsCurrent: 32,
+    })
+    docker.cpuLimits.set("api-container-secret-id", 4)
+    docker.cpuLimits.set("worker-container-secret-id", 1)
+    docker.cpuLimits.set("second-worker-id", 4)
     const manager = createDockerWorkerManager(
       config,
       docker,
@@ -1471,6 +1494,7 @@ describe("controller worker lifecycle", () => {
     const readiness = await manager.health({ includeResourceUsage: false })
     expect(readiness.body).not.toHaveProperty("docker_resource_usage")
     expect(docker.inspectContainerResourceStats).not.toHaveBeenCalled()
+    expect(docker.inspectContainerCpuLimit).not.toHaveBeenCalled()
     const health = await manager.health()
     const cachedHealth = await manager.health()
 
@@ -1478,7 +1502,9 @@ describe("controller worker lifecycle", () => {
       "com.docker.compose.project=linksense",
     ])
     expect(docker.listContainersByLabels).toHaveBeenCalledTimes(1)
-    expect(docker.inspectContainerResourceStats).toHaveBeenCalledTimes(2)
+    expect(docker.inspectContainerResourceStats).toHaveBeenCalledTimes(3)
+    expect(docker.inspectContainerCpuLimit).toHaveBeenCalledTimes(3)
+    expect(docker.inspectContainerCpuLimit).not.toHaveBeenCalledWith("exited-worker-id")
     expect(health.body.docker_resource_usage).toMatchObject({
       status: "available",
       reason_code: null,
@@ -1489,7 +1515,11 @@ describe("controller worker lifecycle", () => {
           status: "available",
           container_count: 1,
           running_container_count: 1,
-          cpu_percent: 12.5,
+          cpu_used_cores: 0.55,
+          cpu_limit_cores: 4,
+          cpu_limit_status: "limited",
+          cpu_limit_usage_percent: expect.closeTo(13.75),
+          cpu_sampled_container_count: 1,
           memory_used_bytes: 128 * 1024 * 1024,
           memory_limit_bytes: 1024 * 1024 * 1024,
           memory_percent: 12.5,
@@ -1500,14 +1530,18 @@ describe("controller worker lifecycle", () => {
           key: "worker_pool",
           service_type: "worker_pool",
           status: "available",
-          container_count: 1,
-          running_container_count: 1,
-          cpu_percent: 42,
-          memory_used_bytes: 512 * 1024 * 1024,
-          memory_limit_bytes: 2 * 1024 * 1024 * 1024,
+          container_count: 3,
+          running_container_count: 2,
+          cpu_used_cores: 2,
+          cpu_limit_cores: 5,
+          cpu_limit_status: "limited",
+          cpu_limit_usage_percent: 40,
+          cpu_sampled_container_count: 2,
+          memory_used_bytes: 768 * 1024 * 1024,
+          memory_limit_bytes: 3 * 1024 * 1024 * 1024,
           memory_percent: 25,
-          pids: 64,
-          state: "running",
+          pids: 96,
+          state: "exited,running",
         },
       ],
     })
@@ -1519,6 +1553,91 @@ describe("controller worker lifecycle", () => {
     expect(serialized).not.toContain("linksense-worker-secret-name")
     expect(serialized).not.toContain(ownerId)
     expect(serialized).not.toContain("other-container-id")
+  })
+
+  it.each([
+    { condition: "a CPU sample is missing", secondLimit: 4, secondUsage: null, limit: 5, status: "limited", cores: 0.5, sampled: 1 },
+    { condition: "a worker has no CPU limit", secondLimit: null, secondUsage: 1.5, limit: null, status: "unlimited", cores: 2, sampled: 2 },
+    { condition: "a worker CPU limit is unavailable", secondLimit: undefined, secondUsage: 1.5, limit: null, status: "unavailable", cores: 2, sampled: 2 },
+  ])("reports measured cores without a pool percentage when $condition", async ({ secondLimit, secondUsage, limit, status, cores, sampled }) => {
+    const config = createConfig()
+    const docker = new FakeDocker(["first-worker", "second-worker"].map((id) => ({
+      Id: id,
+      Names: [`/${id}`],
+      Labels: { "com.linksense.runner.instance": controllerInstanceKey(config) },
+      State: "running",
+    })))
+    const stats = {
+      readAt: "2026-08-05T08:00:00.000Z",
+      cpuUsedCores: 0.5,
+      memoryUsageBytes: 128 * 1024 * 1024,
+      memoryLimitBytes: 1024 * 1024 * 1024,
+      pidsCurrent: 18,
+    }
+    docker.resourceStats.set("first-worker", stats)
+    docker.resourceStats.set("second-worker", { ...stats, cpuUsedCores: secondUsage })
+    docker.cpuLimits.set("first-worker", 1)
+    if (secondLimit !== undefined) docker.cpuLimits.set("second-worker", secondLimit)
+
+    const provider = new DockerWorkerProvider(config, docker, pino({ level: "silent" }))
+
+    await expect(provider.healthDetails(stats.readAt)).resolves.toMatchObject({
+      docker_resource_usage: {
+        services: [{
+          key: "worker_pool",
+          running_container_count: 2,
+          cpu_used_cores: cores,
+          cpu_limit_cores: limit,
+          cpu_limit_status: status,
+          cpu_limit_usage_percent: null,
+          cpu_sampled_container_count: sampled,
+          memory_percent: 12.5,
+        }],
+      },
+    })
+  })
+
+  it("reads an updated CPU limit for the same container when the snapshot expires", async () => {
+    const checkedAt = "2026-08-05T08:00:00.000Z"
+    const now = vi.spyOn(Date, "now").mockReturnValue(Date.parse(checkedAt))
+    try {
+      const config = createConfig()
+      const docker = new FakeDocker([{
+        Id: "worker",
+        Names: ["/worker"],
+        Labels: { "com.linksense.runner.instance": controllerInstanceKey(config) },
+        State: "running",
+      }])
+      docker.resourceStats.set("worker", {
+        readAt: checkedAt,
+        cpuUsedCores: 0.5,
+        memoryUsageBytes: null,
+        memoryLimitBytes: null,
+        pidsCurrent: null,
+      })
+      docker.cpuLimits.set("worker", 1)
+      const provider = new DockerWorkerProvider(config, docker, pino({ level: "silent" }))
+
+      const first = await provider.healthDetails(checkedAt)
+      expect(first).toMatchObject({
+        docker_resource_usage: { services: [{ cpu_limit_cores: 1, cpu_limit_usage_percent: 50 }] },
+      })
+      docker.cpuLimits.set("worker", 0.5)
+      const cached = await provider.healthDetails(checkedAt)
+      expect(cached.docker_resource_usage).toEqual(first.docker_resource_usage)
+
+      const refreshedAt = "2026-08-05T08:01:01.000Z"
+      now.mockReturnValue(Date.parse(refreshedAt))
+      await expect(provider.healthDetails(refreshedAt)).resolves.toMatchObject({
+        docker_resource_usage: {
+          checked_at: refreshedAt,
+          services: [{ cpu_limit_cores: 0.5, cpu_limit_usage_percent: 100 }],
+        },
+      })
+      expect(docker.inspectContainerCpuLimit).toHaveBeenCalledTimes(2)
+    } finally {
+      now.mockRestore()
+    }
   })
 
   it("reports unavailable before the first task when the user data root is unsafe", async () => {
@@ -2097,6 +2216,11 @@ class FakeDocker implements DockerEngine {
     if (!stats) throw new Error("missing resource stats")
     return stats
   })
+  readonly inspectContainerCpuLimit = vi.fn(async (id: string) => {
+    const limit = this.cpuLimits.get(id)
+    if (limit === undefined) throw new Error("missing CPU limit")
+    return limit
+  })
   readonly createContainer = vi.fn(
     async (name: string, body: DockerContainerCreate) => {
       void name
@@ -2109,6 +2233,7 @@ class FakeDocker implements DockerEngine {
   readonly removeContainer = vi.fn(async () => undefined)
   containerRunning = true
   readonly resourceStats = new Map<string, DockerContainerResourceStats>()
+  readonly cpuLimits = new Map<string, number | null>()
 
   constructor(
     private readonly containers: DockerContainerSummary[] = [],

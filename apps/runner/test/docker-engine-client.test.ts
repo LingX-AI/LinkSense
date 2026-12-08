@@ -309,7 +309,13 @@ describe("Docker Engine client", () => {
     }
   })
 
-  it("reads a container resource stats snapshot", async () => {
+  it.each([
+    { name: "online CPU count", totalUsage: 300, onlineCpus: 2, perCpuUsage: undefined, cpuUsedCores: 0.4 },
+    { name: "per-CPU counters", totalUsage: 300, onlineCpus: undefined, perCpuUsage: [0, 0], cpuUsedCores: 0.4 },
+    { name: "idle container", totalUsage: 100, onlineCpus: 2, perCpuUsage: undefined, cpuUsedCores: 0 },
+    { name: "reset counters", totalUsage: 99, onlineCpus: 2, perCpuUsage: undefined, cpuUsedCores: null },
+    { name: "missing CPU count", totalUsage: 300, onlineCpus: undefined, perCpuUsage: [], cpuUsedCores: null },
+  ])("reads resource stats with $name", async ({ totalUsage, onlineCpus, perCpuUsage, cpuUsedCores }) => {
     const root = await mkdtemp(path.join(tmpdir(), "linksense-docker-socket-"))
     roots.push(root)
     const socket = path.join(root, "docker.sock")
@@ -322,11 +328,11 @@ describe("Docker Engine client", () => {
           read: "2026-08-05T08:00:00.000Z",
           cpu_stats: {
             cpu_usage: {
-              total_usage: 300,
-              percpu_usage: [0, 0],
+              total_usage: totalUsage,
+              percpu_usage: perCpuUsage,
             },
             system_cpu_usage: 2_000,
-            online_cpus: 2,
+            online_cpus: onlineCpus,
           },
           precpu_stats: {
             cpu_usage: { total_usage: 100 },
@@ -352,7 +358,7 @@ describe("Docker Engine client", () => {
         client.inspectContainerResourceStats("container/id"),
       ).resolves.toEqual({
         readAt: "2026-08-05T08:00:00.000Z",
-        cpuPercent: 40,
+        cpuUsedCores,
         memoryUsageBytes: 96 * 1024 * 1024,
         memoryLimitBytes: 512 * 1024 * 1024,
         pidsCurrent: 17,
@@ -365,6 +371,35 @@ describe("Docker Engine client", () => {
         server.close((error) => (error ? reject(error) : resolve()))
       })
     }
+  })
+
+  it.each([
+    { name: "NanoCpus", config: { NanoCpus: 4_000_000_000 }, cores: 4 },
+    { name: "explicit CFS period", config: { CpuQuota: 25_000, CpuPeriod: 50_000 }, cores: 0.5 },
+    { name: "default CFS period", config: { CpuQuota: 50_000 }, cores: 0.5 },
+    { name: "overlapping CPU sets", config: { CpusetCpus: "8,0-3,2-5,8" }, cores: 7 },
+    { name: "CPU set below the quota", config: { NanoCpus: 4_000_000_000, CpusetCpus: "0,3" }, cores: 2 },
+    { name: "CPU set above the quota", config: { NanoCpus: 500_000_000, CpusetCpus: "0,3" }, cores: 0.5 },
+    { name: "no configured limit", config: { CpuQuota: -1, CpuShares: 1024 }, cores: null },
+  ])("reports the container CPU limit for $name", async ({ config, cores }) => {
+    await withDockerInspection({
+      NanoCpus: 0,
+      CpuQuota: 0,
+      CpuPeriod: 0,
+      CpusetCpus: "",
+      ...config,
+    }, async (client) => {
+      await expect(client.inspectContainerCpuLimit("container/id")).resolves.toBe(cores)
+    })
+  })
+
+  it.each([
+    { name: "missing CPU limit fields", config: {} },
+    { name: "an invalid CPU set", config: { NanoCpus: 0, CpuQuota: 0, CpuPeriod: 0, CpusetCpus: "5-3" } },
+  ])("rejects $name instead of reporting an unlimited CPU", async ({ config }) => {
+    await withDockerInspection(config, async (client) => {
+      await expect(client.inspectContainerCpuLimit("container/id")).rejects.toThrow()
+    })
   })
 
   it("fails a half-open Unix socket request within the configured deadline", async () => {
@@ -448,6 +483,34 @@ describe("Docker Engine client", () => {
     }
   })
 })
+
+async function withDockerInspection(
+  hostConfig: Record<string, unknown>,
+  run: (client: DockerEngineClient) => Promise<void>,
+): Promise<void> {
+  const root = await mkdtemp(path.join(tmpdir(), "linksense-docker-socket-"))
+  roots.push(root)
+  const socket = path.join(root, "docker.sock")
+  const server = createServer((request, response) => {
+    if (request.method !== "GET" || request.url !== "/v1.45/containers/container%2Fid/json") {
+      response.writeHead(404).end()
+      return
+    }
+    response.writeHead(200, { "content-type": "application/json" })
+    response.end(JSON.stringify({ HostConfig: hostConfig }))
+  })
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject)
+    server.listen(socket, resolve)
+  })
+  try {
+    await run(new DockerEngineClient(socket, "v1.45", 100))
+  } finally {
+    await new Promise<void>((resolve, reject) => {
+      server.close((error) => (error ? reject(error) : resolve()))
+    })
+  }
+}
 
 function managedUserDataVolumeLabels(
   overrides: Record<string, string> = {},
