@@ -5021,6 +5021,31 @@ test("task overview preserves message actions without moving the conversation", 
       5
     )
   }
+
+  const cdp = await page.context().newCDPSession(page)
+  for (const { viewportWidth, workspaceWidth, fontSize } of [
+    { viewportWidth: 1492, workspaceWidth: "1220px", fontSize: 14 },
+    { viewportWidth: 1440, workspaceWidth: "1168px", fontSize: 16 },
+  ]) {
+    await page.setViewportSize({ width: viewportWidth, height: 900 })
+    await cdp.send("Page.setFontSizes", {
+      fontSizes: { standard: fontSize },
+    })
+    await page.reload()
+    await expect(workspace).toHaveCSS("width", workspaceWidth)
+    await expect(openOverviewButton).toBeVisible()
+    await expect(composer).toBeVisible()
+
+    const compactClosedLayout = await measureHorizontalLayout()
+    await openOverviewButton.click()
+    await expect(overview).toBeVisible()
+    expect(await measureHorizontalLayout()).toEqual(compactClosedLayout)
+    await firstUserMessage.hover()
+    await firstUserMessage.getByRole("button", { name: "编辑消息" }).click()
+    await expect(
+      firstUserMessage.getByRole("textbox", { name: "编辑消息内容" })
+    ).toBeVisible()
+  }
 })
 
 test("assistant artifact cards use a transparent surface with hover feedback", async ({
