@@ -1,9 +1,10 @@
 import { randomUUID } from "node:crypto"
 import { mkdir, open, readFile, rename, rm } from "node:fs/promises"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 
 import { z } from "zod"
 
+import { resolveChildPath } from "./workspace/filesystem.js"
 import type { WorkspaceManager } from "./workspace/workspace-manager.js"
 
 const uuid = z.uuid()
@@ -93,7 +94,8 @@ export class SteerOperationStore {
   async createStarting(
     input: Omit<SteerOperationState, "status" | "createdAt" | "updatedAt">,
   ): Promise<SteerOperationState | null> {
-    const directory = this.operationDirectory(input.conversationId)
+    const destination = this.operationPath(input.conversationId, input.operationId)
+    const directory = dirname(destination)
     await mkdir(directory, { recursive: true, mode: 0o700 })
     const now = new Date().toISOString()
     const state: SteerOperationState = {
@@ -103,10 +105,7 @@ export class SteerOperationStore {
       updatedAt: now,
     }
     try {
-      await writeExclusiveDurable(
-        this.operationPath(input.conversationId, input.operationId),
-        serializeState(state),
-      )
+      await writeExclusiveDurable(destination, serializeState(state))
       await syncDirectory(directory)
       return state
     } catch (error) {
@@ -155,18 +154,18 @@ export class SteerOperationStore {
   }
 
   private operationPath(conversationId: string, operationId: string): string {
-    uuid.parse(operationId)
-    return join(this.operationDirectory(conversationId), `${operationId}.json`)
+    const id = uuid.parse(operationId)
+    return resolveChildPath(this.operationDirectory(conversationId), `${id}.json`)
   }
 
   private async replace(state: SteerOperationState): Promise<void> {
-    const directory = this.operationDirectory(state.conversationId)
-    await mkdir(directory, { recursive: true, mode: 0o700 })
     const destination = this.operationPath(
       state.conversationId,
       state.operationId,
     )
-    const temporary = join(directory, `.${state.operationId}.${randomUUID()}.tmp`)
+    const directory = dirname(destination)
+    await mkdir(directory, { recursive: true, mode: 0o700 })
+    const temporary = join(directory, `.${randomUUID()}.tmp`)
     try {
       await writeExclusiveDurable(temporary, serializeState(state))
       await rename(temporary, destination)

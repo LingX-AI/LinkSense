@@ -129,6 +129,21 @@ docker volume inspect linksense-user-data linksense-backups
 # 不要复制粘贴未核实的容器 ID，也不要运行 docker volume prune。
 ```
 
+## 公开站点的访客 IP
+
+宿主机 Nginx 和容器 Gateway 组成两层代理时，容器默认按直接连接地址给公开站点限流。同一宿主机代理后的访客会共享入口配额。要按访客分别计数，保持 Gateway 端口仅绑定本机，并将 [主站代理配置](host-nginx.example.conf) 和已有的 [独立应用域代理配置](dynamic-apps.nginx.example.conf) 中的 `X-Real-IP` 设置为 `$remote_addr`。宿主机 Nginx 也应只接收来自明确受信任上游的访客地址。
+
+在生产 checkout 查询 Gateway 容器地址和各网络的网桥地址。
+
+```sh
+gateway_id=$(docker compose -f deploy/compose/docker-compose.production-stack.yml --env-file .env.production ps -q gateway)
+docker inspect --format '{{range $name, $network := .NetworkSettings.Networks}}{{println $name $network.IPAddress $network.Gateway}}{{end}}' "$gateway_id"
+```
+
+通过宿主机 Nginx 发出一次公开站点请求，同时在宿主机查看发往 Gateway 容器地址、目的端口为 80 的连接，确认容器实际收到的源地址。使用 Docker 网桥发布端口时，该来源通常是对应的网桥地址。可用 `tcpdump -ni any -c 1 'dst host <容器地址> and tcp dst port 80 and tcp[tcpflags] & tcp-syn != 0'` 仅查看连接发起包。
+
+在 `.env.production` 中设置 `LINKSENSE_PUBLIC_SITE_TRUSTED_PROXY_IP` 为该单个 IP。Gateway 到受信来源之间的网络和本机发布端口应只允许受信代理使用。首次初始化时可把同名变量传给 `bootstrap-production.sh`，已有安装在下次 Git 发布时读取该配置并重载。若代理拓扑或网桥地址变化，重新确认连接来源并更新该值。单层网关和未经配置的外层代理使用直连来源。
+
 ## 日常发布
 
 没有 Prisma migration 的正常更新只需：

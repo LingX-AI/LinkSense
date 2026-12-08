@@ -29,7 +29,7 @@ async function requireWeb(origin, content) {
     } catch {}
     await delay(250)
   }
-  assert.fail("The gateway did not serve the expected Web container within its readiness deadline")
+  assert.fail(`The gateway did not serve ${new URL(origin).pathname} within its readiness deadline`)
 }
 
 try {
@@ -43,16 +43,25 @@ try {
   await new Promise(resolve => server.close(resolve))
   const origin = `http://127.0.0.1:${port}`
   const model = await readFile(path.join(root, "deploy/release/compose.common.yml"), "utf8")
+  const productionModel = await readFile(path.join(root, "deploy/compose/docker-compose.production.yml"), "utf8")
+  const productionImage = productionModel.match(/^  gateway:\n    image: (\S+)$/mu)?.[1]
+  assert.ok(productionImage, "The production smoke test must use the production gateway image")
   const releaseLabel = model.match(/^\s+com\.linksense\.release\.version:\s+(\$\{LINKSENSE_VERSION[^}]*\})$/mu)?.[1]
   assert.ok(releaseLabel, "Older upgrade scripts need a gateway config change for each release")
   await mkdir(path.join(directory, "html"))
   const index = path.join(directory, "html/index.html")
   await writeFile(index, "initial-web\n")
+  const sitePaths = ["/app/s/fixture", "/web/fixture", "/api/v1/public-app-gateway/fixture"]
+  for (const sitePath of sitePaths) {
+    const fixture = path.join(directory, "api", sitePath)
+    await mkdir(fixture, { recursive: true })
+    await writeFile(path.join(fixture, "index.html"), `${sitePath}\n`)
+  }
   await writeFile(path.join(directory, "compose.yml"), `services:
   web:
     image: ${images.BUSYBOX}
-    command: [httpd, -f, -p, '80', -h, /www]
-    volumes: [${JSON.stringify(`${directory}/html:/www:ro`)}]
+    command: [sh, -ec, 'httpd -p 4000 -h /api-fixture; exec httpd -f -p 80 -h /www']
+    volumes: [${JSON.stringify(`${directory}/html:/www:ro`)}, ${JSON.stringify(`${directory}/api:/api-fixture:ro`)}]
     networks:
       default:
         aliases: [api, minio]
@@ -66,6 +75,17 @@ try {
       NGINX_MINIO_UPSTREAM: http://minio:9000
     ports: ['127.0.0.1:${port}:80']
     volumes: [${JSON.stringify(`${root}/deploy/release/gateway.conf.template:/etc/nginx/templates/default.conf.template:ro`)}]
+    depends_on: [web]
+  production-gateway:
+    image: ${JSON.stringify(productionImage)}
+    profiles: [production-smoke]
+    environment:
+      NGINX_EXTERNAL_SCHEME: https
+      NGINX_CLIENT_MAX_BODY_SIZE: 210m
+      NGINX_MINIO_UPSTREAM: http://minio:9000
+      NGINX_PUBLIC_SITE_TRUSTED_PROXY_IP: 'unix:'
+    ports: ['127.0.0.1::80']
+    volumes: [${JSON.stringify(`${root}/deploy/nginx/production-gateway.conf.template:/etc/nginx/templates/default.conf.template:ro`)}]
     depends_on: [web]
 networks:
   default:
@@ -106,10 +126,18 @@ networks:
   compose(["up", "-d", "--remove-orphans"])
   await requireWeb(origin, "upgraded-web")
   process.stdout.write("Gateway replacement-IP regression passed.\n")
+
+  compose(["up", "-d", "production-gateway"])
+  const productionOrigin = `http://${compose(["port", "production-gateway", "80"])}`
+  await requireWeb(`${productionOrigin}/health/live`, '{"status":"available"}')
+  for (const sitePath of sitePaths) {
+    await requireWeb(`${productionOrigin}${sitePath}/index.html`, sitePath)
+  }
+  process.stdout.write("Production gateway startup and site routing passed.\n")
 } finally {
   try {
     for (const container of blockers) docker(["rm", "--force", container])
   } finally {
-    try { if (ownsStack) compose(["down"]) } finally { await rm(directory, { recursive: true, force: true }) }
+    try { if (ownsStack) compose(["--profile", "production-smoke", "down"]) } finally { await rm(directory, { recursive: true, force: true }) }
   }
 }

@@ -1,12 +1,16 @@
 import { randomUUID } from "node:crypto";
 
 import {
+  isWebSiteAccessChange,
+  linkedSiteSchema,
+  webSiteAccessTargetSchema,
   webSiteTargetSchema,
   type InternalWebSiteToolConfirm,
   type InternalWebSiteToolRequest,
   type LinkedWebSite,
   type Locale,
   type WebSite,
+  type WebSiteAccessChange,
   type WebSiteToolApproval,
   type WebSiteToolConfirmation,
   type WebSiteToolResult,
@@ -16,11 +20,11 @@ import type { PrismaClient } from "../../generated/prisma/client.js";
 import { AppError } from "../../lib/errors.js";
 import { translateBackend } from "../../lib/i18n.js";
 import { normalizeLocale } from "../../lib/locale.js";
-import { webSiteCursorSchema, type WebSiteService } from "./service.js";
+import { webSiteCursorSchema, withUrl, type WebSiteService } from "./service.js";
 
 type ToolPrisma = Pick<PrismaClient, "user" | "conversation" | "conversationTurn">;
 type SiteOperations = Pick<WebSiteService, "list" | "get" | "create" | "update" |
-  "publish" | "delete" | "taskSources" | "sourceDetails">;
+  "publish" | "delete" | "taskSources" | "sourceDetails" | "prepareBackend" | "configureBackend" | "inspectBackend">;
 
 export class WebSiteToolService {
   constructor(
@@ -47,7 +51,12 @@ export class WebSiteToolService {
           return { tool: request.tool, outcome: "sources", sources: await this.sites.taskSources(ownerId, conversationId) };
         }
         const { items: [existing] } = await this.sites.list(ownerId, { originFileId: request.site.file_id, limit: 1 });
-        if (existing) return { tool: request.tool, outcome: "existing", site: this.linkedSite(existing) };
+        if (existing) {
+          if (request.site.backend_id && existing.backend_id !== request.site.backend_id.toLowerCase()) {
+            throw new AppError("CONFLICT");
+          }
+          return { tool: request.tool, outcome: "existing", site: this.linkedSite(existing) };
+        }
         const source = await this.sites.sourceDetails(ownerId, request.site.file_id);
         const site = {
           ...request.site,
@@ -57,20 +66,28 @@ export class WebSiteToolService {
         return this.approval(locale, { tool: request.tool, site }, source);
       }
       case "update_site": {
+        if (isWebSiteAccessChange(request.changes)) {
+          const site = this.linkedSite(await this.sites.get(ownerId, request.site_id));
+          return this.accessApproval(locale, site, request.changes);
+        }
         if (!("file_id" in request.changes)) {
           const site = await this.sites.update(ownerId, request.site_id, request.changes);
           return { tool: request.tool, site: this.linkedSite(site) };
         }
         const site = await this.sites.get(ownerId, request.site_id);
         const expected = webSiteTargetSchema.parse(site);
-        const { file_id } = request.changes;
+        const { file_id, backend_id } = request.changes;
         if (expected.status === "disabled") {
           // Recheck the status under the write lock even for an unpublished site.
-          const updated = await this.sites.publish(ownerId, site.id, file_id, expected);
+          const updated = await this.sites.publish(ownerId, site.id, file_id, backend_id, expected);
           return { tool: request.tool, site: this.linkedSite(updated) };
         }
         const source = await this.sites.sourceDetails(ownerId, file_id);
-        return this.approval(locale, { tool: request.tool, site_id: site.id, file_id, expected: { ...expected, status: "published" } }, source);
+        return this.approval(locale, {
+          tool: request.tool, site_id: site.id, file_id,
+          ...(backend_id === undefined ? {} : { backend_id }),
+          expected: { ...expected, status: "published" },
+        }, source, this.linkedSite(site).url);
       }
       case "unpublish_site": {
         const site = await this.sites.update(ownerId, request.site_id, { status: "disabled" });
@@ -89,6 +106,12 @@ export class WebSiteToolService {
           rejectLabel: translateBackend("webSiteTool.reject", locale),
         };
       }
+      case "prepare_web_site_backend":
+        return { tool: request.tool, backend: await this.sites.prepareBackend(ownerId, conversationId, request) };
+      case "configure_web_site_backend":
+        return { tool: request.tool, resource: await this.sites.configureBackend(ownerId, request) };
+      case "inspect_web_site_backend":
+        return { tool: request.tool, backend: await this.sites.inspectBackend(ownerId, request.backend_id) };
     }
   }
 
@@ -100,7 +123,9 @@ export class WebSiteToolService {
       return { tool: confirmation.tool, site_id: confirmation.site_id };
     }
     if (confirmation.tool === "update_site") {
-      const site = await this.sites.publish(ownerId, confirmation.site_id, confirmation.file_id, confirmation.expected);
+      const site = "changes" in confirmation
+        ? await this.sites.update(ownerId, confirmation.site_id, confirmation.changes, confirmation.expected)
+        : await this.sites.publish(ownerId, confirmation.site_id, confirmation.file_id, confirmation.backend_id, confirmation.expected);
       return { tool: confirmation.tool, site: this.linkedSite(site) };
     }
     const site = await this.sites.create(ownerId, confirmation.site);
@@ -129,18 +154,18 @@ export class WebSiteToolService {
   }
 
   private linkedSite(site: WebSite): LinkedWebSite {
-    const { url_path, ...details } = site;
-    return { ...details, url: new URL(url_path, this.publicBaseUrl).href };
+    return linkedSiteSchema.parse(withUrl(site, this.publicBaseUrl));
   }
 
   private approval(
     locale: Locale,
-    confirmation: Exclude<WebSiteToolConfirmation, { tool: "delete_site" }>,
+    confirmation: Extract<WebSiteToolConfirmation, { tool: "publish_site" } | { file_id: string }>,
     source: { taskTitle: string; filename: string },
+    existingUrl?: string,
   ): WebSiteToolApproval {
     const creating = confirmation.tool === "publish_site";
     const target = creating ? confirmation.site : confirmation.expected;
-    const url = new URL(`/web/${target.slug}`, this.publicBaseUrl).href;
+    const url = existingUrl ?? new URL(`/web/${target.slug}`, this.publicBaseUrl).href;
     const description = creating ? confirmation.site.description : "";
     return {
       confirmation,
@@ -153,6 +178,19 @@ export class WebSiteToolService {
       }),
       decisionLabel: translateBackend("webSiteTool.decision", locale),
       approveLabel: translateBackend(creating ? "webSiteTool.approvePublish" : "webSiteTool.approveUpdate", locale),
+      rejectLabel: translateBackend("webSiteTool.reject", locale),
+    };
+  }
+
+  private accessApproval(locale: Locale, site: LinkedWebSite, changes: WebSiteAccessChange): WebSiteToolApproval {
+    const removingPasscode = "passcode" in changes;
+    return {
+      confirmation: { tool: "update_site", site_id: site.id, changes, expected: webSiteAccessTargetSchema.parse(site) },
+      message: translateBackend(removingPasscode ? "webSiteTool.confirmRemovePasscode" : "webSiteTool.confirmRepublish", locale, {
+        name: markdownText(site.name), url: markdownText(site.url),
+      }),
+      decisionLabel: translateBackend("webSiteTool.accessDecision", locale),
+      approveLabel: translateBackend(removingPasscode ? "webSiteTool.approveRemovePasscode" : "webSiteTool.approvePublish", locale),
       rejectLabel: translateBackend("webSiteTool.reject", locale),
     };
   }

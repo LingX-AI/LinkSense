@@ -93,4 +93,19 @@ describe("personal STDIO MCP runtime", () => {
       toolCount: 1,
     })
   })
+
+  it("rejects a probe timeout outside the HTTP contract before starting a client", async () => {
+    const fixture = fileURLToPath(
+      new URL("./fixtures/personal-stdio-server.mjs", import.meta.url)
+    )
+    await expect(
+      probePersonalStdioMcp({
+        command: process.execPath,
+        args: [fixture],
+        environment: {},
+        runtimeEnvironment: {},
+        timeoutMs: 0,
+      })
+    ).rejects.toThrow("personal STDIO probe timeout is out of range")
+  })
 })
