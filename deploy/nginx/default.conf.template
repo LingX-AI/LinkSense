@@ -234,6 +234,11 @@ server {
     try_files $uri =404;
   }
 
+  location /vendor/ {
+    gzip on;
+    try_files $uri =404;
+  }
+
   location / {
     try_files $uri $uri/ /index.html;
   }

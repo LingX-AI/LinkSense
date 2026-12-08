@@ -322,7 +322,10 @@ test("Web Nginx compresses static bundles without compressing proxied API respon
   assert.match(serverSettings, /\bgzip_types [^;]*\btext\/css\b[^;]*\bapplication\/javascript\b/u);
   assert.doesNotMatch(serverSettings, /\bgzip on;/u);
   assert.match(config, /location \/assets\/\s*\{\s*gzip on;/u);
+  assert.match(config, /location \/vendor\/\s*\{\s*gzip on;/u);
   assert.match(config, /location ~ \\\.mjs\$\s*\{\s*gzip on;/u);
+  const helpLocation = await readFile(resolve("deploy/nginx/help-location.conf"), "utf8");
+  assert.match(helpLocation, /location \^~ \/help\/\s*\{[\s\S]*\bgzip on;/u);
   assert.doesNotMatch(section(config, "location /api/", "location ^~ /api/v1/interactive-app-runtime/"), /\bgzip on;/u);
 });
 
