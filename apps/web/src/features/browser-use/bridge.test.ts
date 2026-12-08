@@ -57,3 +57,25 @@ it("cancels its message listener and timer when the caller aborts", async () => 
   remove.mockRestore()
   clear.mockRestore()
 })
+
+it("uses the listener cleanup captured when the request starts", async () => {
+  vi.useFakeTimers()
+  const send = vi.spyOn(window, "postMessage")
+  const originalRemove = window.removeEventListener
+  const response = browserExtensionRequest("detect")
+
+  Object.defineProperty(window, "removeEventListener", {
+    configurable: true,
+    value: undefined,
+  })
+  try {
+    vi.advanceTimersByTime(1500)
+    await expect(response).resolves.toEqual({ detected: false })
+  } finally {
+    Object.defineProperty(window, "removeEventListener", {
+      configurable: true,
+      value: originalRemove,
+    })
+    send.mockRestore()
+  }
+})

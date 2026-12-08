@@ -28,7 +28,7 @@ export function browserExtensionRequest(
   type: "detect" | "pair" | "preview" | "activate" | "open_extensions",
   pairing?: z.infer<typeof browserUsePairingSchema>,
   options?: {
-    owner_id: string
+    owner_id?: string
     automatic?: boolean
     resume?: boolean
     conversation_id?: string
@@ -39,14 +39,18 @@ export function browserExtensionRequest(
   return new Promise((resolve) => {
     const targetWindow = window
     const targetOrigin = location.origin
+    const addMessageListener = targetWindow.addEventListener.bind(targetWindow)
+    const removeMessageListener =
+      targetWindow.removeEventListener.bind(targetWindow)
     const { signal, ...messageOptions } = options ?? {}
     const id = createRandomUuid()
     let settled = false
+    let listening = false
     const finish = (result: z.infer<typeof responseSchema>["result"]) => {
       if (settled) return
       settled = true
       clearTimeout(timer)
-      targetWindow.removeEventListener("message", receive)
+      if (listening) removeMessageListener("message", receive)
       signal?.removeEventListener("abort", abort)
       resolve(result)
     }
@@ -66,7 +70,8 @@ export function browserExtensionRequest(
       return
     }
     signal?.addEventListener("abort", abort, { once: true })
-    targetWindow.addEventListener("message", receive)
+    addMessageListener("message", receive)
+    listening = true
     targetWindow.postMessage(
       {
         source: "linksense-web",

@@ -59,12 +59,16 @@ export function BrowserExtensionSettings({ userId }: { userId?: string }) {
   })
   useEffect(() => {
     if (!supportedBrowser) return
+    const controller = new AbortController()
     let active = true
-    void browserExtensionRequest("detect").then((result) => {
+    void browserExtensionRequest("detect", undefined, {
+      signal: controller.signal,
+    }).then((result) => {
       if (active) setDetected(result.detected === true)
     })
     return () => {
       active = false
+      controller.abort()
     }
   }, [supportedBrowser])
   const action = useMutation({

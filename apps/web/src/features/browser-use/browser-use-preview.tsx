@@ -54,10 +54,11 @@ export function BrowserUsePreview({
   const [dismissedTab, setDismissedTab] = useState<number | null>(null)
   const query = useQuery({
     queryKey: ["browser-use-preview", userId, conversationId],
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       browserExtensionRequest("preview", undefined, {
         owner_id: userId,
         conversation_id: conversationId,
+        signal,
       }),
     retry: false,
     gcTime: 0,
