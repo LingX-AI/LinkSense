@@ -4,9 +4,6 @@ import { webSiteSlugSchema } from "./web-sites.js";
 export const browserUseToolName = "browser_use";
 export const legacyLocalBrowserToolName = "local_browser";
 
-export const browserUseIntentRequestSchema = z.strictObject({ message_id: z.uuid() });
-export const browserUseIntentSchema = z.boolean();
-
 export const browserUseHelpPath = "/settings/general#browser-extension";
 export const browserUseUrlSchema = z
   .string()

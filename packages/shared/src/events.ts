@@ -30,7 +30,12 @@ import { coreMcpServerKey } from "./mcp.js";
 import { modelIdentifierSchema } from "./model-provider.js";
 import { modelTokenPricingSchema } from "./model-pricing.js";
 import { publicKnowledgeOutputLimit } from "./public-knowledge-output.js";
-import { browserUseApprovalSchema, browserUseToolName } from "./browser-use.js";
+import {
+  browserUseApprovalSchema,
+  browserUseFailureCodes,
+  browserUseToolName,
+  legacyLocalBrowserToolName,
+} from "./browser-use.js";
 
 export const conversationEventVisibilitySchema = z.enum([
   "user_visible",
@@ -1082,6 +1087,8 @@ const runnerCodexMcpToolCallItemSchema = z
     /** Registered image IDs only; raw generation arguments and results stay private. */
     generatedImageFileIds: z.array(z.uuid()).min(1).max(10).optional(),
     imageGenerationFailureCode: imageGenerationFailureCodeSchema.optional(),
+    /** Stable outcome of a terminal browser_use call; raw results stay private. */
+    browserUseFailureCode: z.enum(browserUseFailureCodes).optional(),
     browserApproval: browserUseApprovalSchema.optional(),
   })
   .superRefine((item, context) => {
@@ -1116,6 +1123,19 @@ const runnerCodexMcpToolCallItemSchema = z
         code: "custom",
         path: ["imageGenerationFailureCode"],
         message: "image_failure_requires_terminal_image_generation",
+      });
+    }
+    if (
+      item.browserUseFailureCode !== undefined &&
+      (item.server !== coreMcpServerKey ||
+        (item.tool !== browserUseToolName &&
+          item.tool !== legacyLocalBrowserToolName) ||
+        item.status === "inProgress")
+    ) {
+      context.addIssue({
+        code: "custom",
+        path: ["browserUseFailureCode"],
+        message: "browser_failure_requires_terminal_browser_use",
       });
     }
     if (item.failureCode === undefined) return;

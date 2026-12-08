@@ -57,7 +57,6 @@ export async function createBrowserExtensionFixture(owner: string, date: Date) {
     prisma,
     sharedSecret: "test-runner",
     socketPath: "/api/v1/browser-use/socket",
-    intent: { detect: async () => false },
   });
   const transports = new Set<Duplex>();
   api.server.on("upgrade", (request, socket) => {

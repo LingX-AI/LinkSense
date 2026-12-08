@@ -74,7 +74,6 @@ async function fixture(
     new MemoryBrowserStore(),
     endpoint,
   );
-  const intent = { detect: vi.fn().mockResolvedValue(true) };
   const webSites = { publishedSlugForOwner: vi.fn().mockResolvedValue("sample-site") };
   await registerBrowserUseRoutes(app, {
     redis: rateLimitRedis,
@@ -83,11 +82,10 @@ async function fixture(
     prisma: prisma as unknown as PrismaClient,
     sharedSecret: "runner-secret",
     socketPath: "/api/v1/browser-use/socket",
-    intent,
     webSites,
   });
   await app.ready();
-  return { app, service, prisma, intent, webSites };
+  return { app, service, prisma, webSites };
 }
 
 it("only dispatches a server-resolved site slug for the owner in a running Default turn", async () => {
@@ -246,18 +244,6 @@ it("rejects pairing when Redis is unavailable without consuming the pairing code
   expect(response.json()).toMatchObject({ error_code: "INTERNAL_ERROR" });
   expect(response.headers["cache-control"]).toBe("no-store");
   expect(pair).not.toHaveBeenCalled();
-});
-it("authenticates and validates the boolean intent request before calling the classifier", async () => {
-  const { app, intent } = await fixture();
-  const url = `/api/v1/conversations/${task}/browser-use-intent`;
-  const payload = { message_id: turnId };
-  expect((await app.inject({ method: "POST", url, payload })).statusCode).toBe(401);
-  expect((await app.inject({ method: "POST", url, headers: { authorization: "Bearer user" }, payload: { message_id: "bad" } })).statusCode).toBe(400);
-  expect(intent.detect).not.toHaveBeenCalled();
-  const response = await app.inject({ method: "POST", url, headers: { authorization: "Bearer user" }, payload });
-  expect(response.json()).toMatchObject({ data: true });
-  expect(response.headers["cache-control"]).toBe("private, no-store");
-  expect(intent.detect).toHaveBeenCalledExactlyOnceWith(owner, task, turnId);
 });
 it.each([
   ["http://127.0.0.1:5273", "http://127.0.0.1:5273"],

@@ -121,7 +121,7 @@ import {
   type NativeSubAgentActivityViewModel,
   type NativeSubAgentViewModel,
 } from "@/features/conversations/native-subagent-activity"
-import type { NativeReconnectDisplayState } from "@/features/conversations/native-reconnect-simulation"
+import type { CodexRetryNotice } from "@/features/conversations/use-codex-retry-notice"
 import { getNativeCodexPayload } from "@/api/contracts"
 import { CapabilityIcon } from "@/components/capabilities/capability-icon"
 import { capabilityPresentation } from "@/features/capabilities/built-in-presentation"
@@ -3728,7 +3728,7 @@ function TurnSummary({
   completedWithoutOutput,
   processedStartedAt,
   conversationGoal,
-  nativeReconnectStateOverride,
+  codexRetryNotice,
   selectedSubAgentId,
   onSubAgentSelect,
   onActivityDisclosureToggle,
@@ -3776,7 +3776,7 @@ function TurnSummary({
   completedWithoutOutput: boolean
   processedStartedAt?: string
   conversationGoal?: ThreadGoal | null
-  nativeReconnectStateOverride?: NativeReconnectDisplayState | null | undefined
+  codexRetryNotice?: CodexRetryNotice | undefined
   selectedSubAgentId?: string
   onSubAgentSelect?: (agent: NativeSubAgentViewModel) => void
   onActivityDisclosureToggle?: () => void
@@ -3842,23 +3842,18 @@ function TurnSummary({
   const nativeSubAgentCoordinationSettled =
     nativeSubAgentCoordinationActivities.length > 0 &&
     nativeSubAgentCoordinationActivities.every((activity) => !activity.running)
-  const nativeReconnectState =
-    nativeReconnectStateOverride?.phase === "failed"
-      ? nativeReconnectStateOverride
-      : running
-        ? (nativeReconnectStateOverride ?? null)
-        : null
-  const reconnectingState =
-    nativeReconnectState?.phase === "reconnecting" ? nativeReconnectState : null
-  const nativeReconnectFailed = nativeReconnectState?.phase === "failed"
-  const visuallyRunning = running && !nativeReconnectFailed
   const interruptPending = Boolean(running && interruptRequestedAt)
+  const retryLabel =
+    running && !interruptPending && codexRetryNotice
+      ? codexRetryNotice.count
+        ? t("conversation.activities.retryingAttempt", codexRetryNotice.count)
+        : t("conversation.activities.retrying")
+      : null
   const interruptedForDisplay =
-    nativeReconnectFailed ||
     (Boolean(interruptRequestedAt) && !running) ||
     turn.status === "interrupted"
   const contextCompactionRunning =
-    visuallyRunning &&
+    running &&
     !interruptedForDisplay &&
     !terminalErrorActivity &&
     nativeActivities.some(
@@ -3871,18 +3866,14 @@ function TurnSummary({
   const contextCompactionInProgress =
     rawRunning &&
     !interruptedForDisplay &&
-    !nativeReconnectFailed &&
     !terminalErrorActivity &&
     completedContextCompaction === undefined &&
     (isContextCompactionTurn || contextCompactionRunning)
   // The compaction result replaces the heading as soon as the native item
-  // completes, before the turn row catches up with its own completion. An
-  // exhausted stream cannot confirm that: neither claim the compaction
-  // finished nor keep reporting it as in progress while the turn may still run.
+  // completes, before the turn row catches up with its own completion.
   const contextCompactionSettled =
     completedContextCompaction !== undefined &&
     !interruptedForDisplay &&
-    !nativeReconnectFailed &&
     !terminalErrorActivity &&
     (rawRunning || turn.status === "completed")
   const savedTokens = contextCompactionSettled
@@ -3905,7 +3896,8 @@ function TurnSummary({
         )
     : null
   const contextCompactionLabel = contextCompactionInProgress
-    ? t("conversation.nativeActivities.contextCompactionRunning")
+    ? ((isContextCompactionTurn ? retryLabel : null) ??
+      t("conversation.nativeActivities.contextCompactionRunning"))
     : completedContextCompactionLabel
   // A compaction turn has nothing to expand: the status line is the whole result.
   const compactionOwnsSummary =
@@ -3995,7 +3987,7 @@ function TurnSummary({
     Boolean(priorityCapabilities?.length) ||
     Boolean(usedCapabilities?.length) ||
     Boolean(plan?.total) ||
-    Boolean(nativeReconnectState) ||
+    Boolean(retryLabel) ||
     // Reasoning only fills the panel when the reader asked to see it; otherwise
     // a reasoning-only turn would offer an expansion that reveals nothing.
     timeline.some(
@@ -4006,13 +3998,12 @@ function TurnSummary({
   const canCollapseActivity =
     hasActivityDetails &&
     activityCollapseAvailable &&
-    !nativeReconnectFailed &&
     !compactionOwnsSummary
   const progressAllowed =
-    visuallyRunning &&
+    running &&
     hasProcessedContent &&
     !finalAnswerVisible &&
-    !nativeReconnectState &&
+    !retryLabel &&
     !hasBlockingRequest &&
     !hasStreamingResponse &&
     !terminalErrorActivity
@@ -4046,13 +4037,11 @@ function TurnSummary({
   const showActivityPanel =
     (hasActivityDetails || showThinkingActivity) && !compactionOwnsSummary
 
-  const endedAt = nativeReconnectFailed
-    ? new Date(nativeReconnectState.stoppedAtMs ?? nowMs).toISOString()
-    : running
-      ? null
-      : interruptedForDisplay
-        ? (turn.interrupted_at ?? turn.completed_at ?? interruptRequestedAt)
-        : turn.completed_at
+  const endedAt = running
+    ? null
+    : interruptedForDisplay
+      ? (turn.interrupted_at ?? turn.completed_at ?? interruptRequestedAt)
+      : turn.completed_at
   const turnStartedAtMs = turn.started_at
     ? Date.parse(turn.started_at)
     : Number.NaN
@@ -4064,12 +4053,12 @@ function TurnSummary({
     Number.isFinite(explicitProcessingStartMs) &&
     (!Number.isFinite(turnStartedAtMs) ||
       explicitProcessingStartMs >= turnStartedAtMs) &&
-    (visuallyRunning ||
+    (running ||
       !Number.isFinite(endedAtMs) ||
       explicitProcessingStartMs <= endedAtMs)
   useEffect(() => {
     if (
-      !visuallyRunning ||
+      !running ||
       !hasProcessedContent ||
       hasReliableExplicitProcessingStart ||
       observedProcessingStart?.turnId === turn.id
@@ -4091,11 +4080,11 @@ function TurnSummary({
     hasProcessedContent,
     hasReliableExplicitProcessingStart,
     observedProcessingStart?.turnId,
-    visuallyRunning,
+    running,
     turn.id,
   ])
 
-  const processingStartedAtMs = visuallyRunning
+  const processingStartedAtMs = running
     ? hasReliableExplicitProcessingStart
       ? explicitProcessingStartMs
       : hasProcessedContent && observedProcessingStart?.turnId === turn.id
@@ -4120,7 +4109,7 @@ function TurnSummary({
 
   useEffect(() => {
     if (
-      !visuallyRunning ||
+      !running ||
       goalForDuration ||
       !Number.isFinite(processingStartedAtMs)
     ) {
@@ -4128,7 +4117,7 @@ function TurnSummary({
     }
     const timer = window.setInterval(() => setNowMs(Date.now()), 1_000)
     return () => window.clearInterval(timer)
-  }, [goalForDuration, processingStartedAtMs, visuallyRunning])
+  }, [goalForDuration, processingStartedAtMs, running])
 
   const duration =
     goalForDuration && hasProcessedContent
@@ -4143,10 +4132,10 @@ function TurnSummary({
           )
         : null
   const initialThinking =
-    visuallyRunning &&
+    running &&
     !contextCompactionRunning &&
     !hasProcessedContent &&
-    !nativeReconnectState &&
+    !retryLabel &&
     !hasBlockingRequest
   const completedDurationLabel =
     !rawRunning && turn.status === "completed"
@@ -4210,23 +4199,19 @@ function TurnSummary({
     // keeps its historical user-input heading.
     if (interruptPending)
       simpleStatus = t("conversation.interrupting")
-    else if (nativeReconnectFailed)
-      simpleStatus = t("conversation.streamDisconnectedBeforeCompletion")
-    else if (reconnectingState)
-      simpleStatus = t("conversation.activities.reconnecting")
+    else if (retryLabel) simpleStatus = retryLabel
     else if (hasBlockingRequest)
       simpleStatus = t("conversation.userInput.title")
     else if (failed) simpleStatus = t("statuses.failed")
     else if (interruptedForDisplay) simpleStatus = t("statuses.interrupted")
-    else if (visuallyRunning)
-      simpleStatus = t("conversation.activities.working")
+    else if (running) simpleStatus = t("conversation.activities.working")
     return (
       <section
         className="turn-summary"
         aria-label={t("conversation.activity")}
         data-testid={`turn-summary-${turn.id}`}
       >
-        <div role={failed || nativeReconnectFailed ? "alert" : "status"}>
+        <div role={failed ? "alert" : "status"}>
           <p className="text-sm text-muted-foreground">{simpleStatus}</p>
           {failed && (
             <p className="text-sm text-destructive">
@@ -4270,9 +4255,9 @@ function TurnSummary({
     )
   }
   const showThinkingOrb =
-    visuallyRunning &&
+    running &&
     !interruptRequestedAt &&
-    !nativeReconnectState &&
+    !retryLabel &&
     !hasBlockingRequest &&
     !terminalErrorActivity &&
     !finalAnswerVisible &&
@@ -4284,8 +4269,8 @@ function TurnSummary({
       className="turn-summary-heading"
       data-initial-thinking={initialThinking || undefined}
       data-context-compaction={compactionOwnsSummary || undefined}
-      aria-busy={visuallyRunning || undefined}
-      role={visuallyRunning ? "status" : undefined}
+      aria-busy={running || undefined}
+      role={running ? "status" : undefined}
     >
       {showThinkingOrb && <ConversationThinkingOrb />}
       <MarkerContent
@@ -4385,7 +4370,7 @@ function TurnSummary({
                   steps={plan.steps}
                   currentStepIndex={plan.currentStepIndex}
                   changedFileCount={plan.changedFileCount}
-                  running={visuallyRunning}
+                  running={running}
                   placement="inline"
                 />
               )}
@@ -4397,9 +4382,9 @@ function TurnSummary({
                     <ReasoningActivity
                       key={entry.id}
                       content={entry.activity.content}
-                      turnRunning={visuallyRunning}
-                      running={visuallyRunning && entry.activity.running}
-                      streaming={visuallyRunning && entry.activity.running}
+                      turnRunning={running}
+                      running={running && entry.activity.running}
+                      streaming={running && entry.activity.running}
                       shimmer={
                         progressAllowed &&
                         !showThinkingActivity &&
@@ -4474,7 +4459,6 @@ function TurnSummary({
                       progress={progress}
                       stopped={
                         !running ||
-                        nativeReconnectFailed ||
                         coordinationSettled ||
                         (entries.length > 0 &&
                           entries.every((activity) => activity.stopped))
@@ -4514,7 +4498,7 @@ function TurnSummary({
                 }
                 if (entry.kind === "message") {
                   const commentaryRunning =
-                    visuallyRunning &&
+                    running &&
                     !finalAnswerConfirmed &&
                     entry.message.streaming === true
                   return (
@@ -4546,7 +4530,6 @@ function TurnSummary({
                     <NativeSubAgentActivityItem
                       key={entry.id}
                       activity={entry.activity}
-                      stopped={nativeReconnectFailed}
                       selectedAgentId={selectedSubAgentId}
                       onAgentSelect={onSubAgentSelect}
                     />
@@ -4557,7 +4540,6 @@ function TurnSummary({
                     <NativeSubAgentActivityGroup
                       key={entry.id}
                       activities={entry.activities}
-                      stopped={nativeReconnectFailed}
                       selectedAgentId={selectedSubAgentId}
                       onAgentSelect={onSubAgentSelect}
                     />
@@ -4574,7 +4556,7 @@ function TurnSummary({
                   )
                 }
                 const activityRunning =
-                  visuallyRunning &&
+                  running &&
                   isRunningConversationActivity(entry.activity)
                 const activityFailed = entry.activity.type === "error"
                 return (
@@ -4614,7 +4596,7 @@ function TurnSummary({
                   </Marker>
                 )
               })}
-              {reconnectingState && (
+              {retryLabel && (
                 <Marker
                   className="activity-item live-reasoning-summary turn-reconnecting-activity conversation-marker"
                   data-running="true"
@@ -4627,23 +4609,9 @@ function TurnSummary({
                     <WifiIcon className="size-3.5" aria-hidden="true" />
                   </MarkerIcon>
                   <MarkerContent className="turn-reconnecting-label shimmer">
-                    {t("conversation.activities.reconnectingAttempt", {
-                      attempt: reconnectingState.attempt,
-                      total: reconnectingState.attemptsPerRound,
-                    })}
+                    {retryLabel}
                   </MarkerContent>
                 </Marker>
-              )}
-              {nativeReconnectFailed && (
-                <div className="turn-reconnect-failure" role="alert">
-                  <CircleAlertIcon
-                    className="turn-reconnect-failure-icon size-4"
-                    aria-hidden="true"
-                  />
-                  <span>
-                    {t("conversation.streamDisconnectedBeforeCompletion")}
-                  </span>
-                </div>
               )}
             </div>
           </CollapsibleContent>
@@ -4684,7 +4652,7 @@ export function ConversationThread({
   liveReasoningSummaries = emptyLiveReasoningSummaries,
   liveReasoningContentEvents = emptyLiveReasoningContentEvents,
   showReasoning = false,
-  nativeReconnectState,
+  codexRetryNotice,
   reconcilingCompletedTurnId,
   loadAttachmentPreview,
   loadArtifactPreview,
@@ -4740,7 +4708,7 @@ export function ConversationThread({
   liveReasoningSummaries?: StreamingReasoningSummaries
   liveReasoningContentEvents?: readonly ConversationEvent[]
   showReasoning?: boolean
-  nativeReconnectState?: NativeReconnectDisplayState | null
+  codexRetryNotice?: CodexRetryNotice | null
   reconcilingCompletedTurnId?: string
   loadAttachmentPreview?: LoadAttachmentPreview
   loadArtifactPreview?: LoadArtifactPreview
@@ -5210,13 +5178,7 @@ export function ConversationThread({
         }
         turnId={turn.id}
         turnStatus={turn.status}
-        running={
-          isTurnActiveRunning(turn) &&
-          !(
-            nativeReconnectState?.turnId === turn.id &&
-            nativeReconnectState.phase === "failed"
-          )
-        }
+        running={isTurnActiveRunning(turn)}
         filesById={conversationFilesById}
         loadPreview={loadArtifactPreview}
         onPreviewImage={onPreviewImage}
@@ -5512,12 +5474,8 @@ export function ConversationThread({
         nativeEvents={turnNativeEvents}
         contextEvents={conversation.events ?? []}
         subAgentSummaries={subAgentSummariesByTurnId?.get(turn.id)}
-        nativeReconnectStateOverride={
-          turnRunning ||
-          (nativeReconnectState?.phase === "failed" &&
-            nativeReconnectState.turnId === turn.id)
-            ? nativeReconnectState
-            : undefined
+        codexRetryNotice={
+          codexRetryNotice?.turnId === turn.id ? codexRetryNotice : undefined
         }
         hasProcessedContent={hasProcessedContent}
         startingTask={startingTaskTurnId === turn.id}

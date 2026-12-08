@@ -6,7 +6,6 @@ import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 
 import i18n, { supportedLanguages } from "@/i18n"
-import { apiRequest } from "@/api/client"
 import { browserExtensionRequest } from "./bridge"
 import { browserExtensionConnectionKey } from "./extension-state"
 import { BrowserUsePrompt } from "./browser-use-prompt"
@@ -14,7 +13,6 @@ import { browserUseMessages } from "./messages"
 import { browserUseBrowser } from "./browser-support"
 
 vi.mock("./bridge", () => ({ browserExtensionRequest: vi.fn() }))
-vi.mock("@/api/client", () => ({ apiRequest: vi.fn() }))
 vi.mock("./browser-support", () => ({
   browserUseBrowser: vi.fn(() => "chrome"),
 }))
@@ -23,21 +21,26 @@ beforeEach(async () => {
   vi.mocked(browserUseBrowser).mockReturnValue("chrome")
   sessionStorage.clear()
   await i18n.changeLanguage("zh-CN")
-  vi.mocked(apiRequest).mockResolvedValue(true)
   vi.mocked(browserExtensionRequest).mockResolvedValue({ detected: false })
 })
 afterEach(cleanup)
 
-it("never runs AI intent detection in an unsupported browser even when extension data is cached", () => {
-  vi.mocked(browserUseBrowser).mockReturnValue(null)
-  show()
-  expect(apiRequest).not.toHaveBeenCalled()
-  expect(screen.queryByText("Browser Use")).not.toBeInTheDocument()
-})
-
 type Messages = Parameters<typeof BrowserUsePrompt>[0]["messages"]
+const selectedBrowserUse = {
+  id: "builtin:capability:linksense-local-browser",
+  name: "linksense-local-browser",
+  type: "skill" as const,
+}
 const browserRequest: Messages = [
-  { id: "message-1", role: "user", content: "google 搜搜看看 guygubaby" },
+  {
+    id: "message-1",
+    role: "user",
+    content: "用我的浏览器打开公司 OA 后台",
+    selected_capabilities: [selectedBrowserUse],
+  },
+]
+const ordinaryRequest: Messages = [
+  { id: "message-ordinary", role: "user", content: "google 搜搜看看 guygubaby" },
 ]
 
 function Destination() {
@@ -49,21 +52,27 @@ function Destination() {
   )
 }
 
-function show(
-  messages: Messages = browserRequest,
+function show({
+  messages = browserRequest,
   userId = "user-1",
-  extension: Awaited<ReturnType<typeof browserExtensionRequest>> | null = {
-    detected: false,
-  }
-) {
+  extension = { detected: false } as Awaited<
+    ReturnType<typeof browserExtensionRequest>
+  > | null,
+  live = extension ?? { detected: false },
+  runtimeSetupRequired = false,
+}: {
+  messages?: Messages
+  userId?: string
+  extension?: Awaited<ReturnType<typeof browserExtensionRequest>> | null
+  live?: Awaited<ReturnType<typeof browserExtensionRequest>>
+  runtimeSetupRequired?: boolean
+} = {}) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   })
   client.setQueryData(browserExtensionConnectionKey(userId), extension)
-  vi.mocked(browserExtensionRequest).mockResolvedValue(
-    extension ?? { detected: false }
-  )
-  const tree = (messages: Messages) => (
+  vi.mocked(browserExtensionRequest).mockResolvedValue(live)
+  const tree = (nextMessages: Messages) => (
     <I18nextProvider i18n={i18n}>
       <QueryClientProvider client={client}>
         <MemoryRouter initialEntries={["/conversations/task-1?view=chat"]}>
@@ -75,8 +84,8 @@ function show(
                   <input aria-label="Draft" autoFocus />
                   <BrowserUsePrompt
                     userId={userId}
-                    conversationId="task-1"
-                    messages={messages}
+                    messages={nextMessages}
+                    runtimeSetupRequired={runtimeSetupRequired}
                   />
                 </>
               }
@@ -95,69 +104,92 @@ function show(
   }
 }
 
-it("does not classify an empty task or an unsent message", () => {
-  const empty = show([])
-  expect(apiRequest).not.toHaveBeenCalled()
-  empty.unmount()
-  show([{ ...browserRequest[0], delivery_status: "sending" }])
-  expect(apiRequest).not.toHaveBeenCalled()
+it("never checks the extension in an unsupported browser even when the message selected Browser Use", () => {
+  vi.mocked(browserUseBrowser).mockReturnValue(null)
+  show()
+  expect(browserExtensionRequest).not.toHaveBeenCalled()
+  expect(screen.queryByText("Browser Use")).not.toBeInTheDocument()
 })
 
-it("uses a boolean AI decision for an implicit Google search request", async () => {
+it("does not check without a manual selection or runtime failure", async () => {
+  show({ messages: ordinaryRequest })
+  expect(browserExtensionRequest).not.toHaveBeenCalled()
+  expect(screen.queryByText("Browser Use")).not.toBeInTheDocument()
+})
+
+it("does not check an unsent or optimistic message", () => {
+  show({
+    messages: [{ ...browserRequest[0], delivery_status: "sending" }],
+  })
+  expect(browserExtensionRequest).not.toHaveBeenCalled()
+  cleanup()
+  show({
+    messages: [{ ...browserRequest[0], id: "optimistic-1" }],
+  })
+  expect(browserExtensionRequest).not.toHaveBeenCalled()
+})
+
+it("offers installation for a manually selected Browser Use skill without an API request", async () => {
   show()
   expect(await screen.findByRole("link", { name: "前往安装" })).toBeVisible()
-  expect(apiRequest).toHaveBeenCalledExactlyOnceWith(
-    "/conversations/task-1/browser-use-intent",
-    expect.objectContaining({
-      method: "POST",
-      body: { message_id: "message-1" },
-    })
-  )
   expect(browserExtensionRequest).toHaveBeenCalledExactlyOnceWith(
     "detect",
     undefined,
     { owner_id: "user-1" }
   )
+  expect(screen.getByText(browserUseMessages["zh-CN"].setupMissing)).toBeVisible()
 })
 
-it("refreshes connection state before AI so a just-connected browser never triggers the model", async () => {
-  vi.mocked(browserExtensionRequest).mockResolvedValueOnce({
-    detected: true,
-    pairing_mode: "connected",
+it("triggers for a manually selected Browser Use skill even without text", async () => {
+  show({
+    messages: [{ ...browserRequest[0], content: "" }],
   })
-  const { client } = show()
+  expect(await screen.findByRole("link", { name: "前往安装" })).toBeVisible()
+})
+
+it("triggers on a runtime not-connected outcome for the latest turn", async () => {
+  show({ messages: ordinaryRequest, runtimeSetupRequired: true })
+  expect(await screen.findByRole("link", { name: "前往安装" })).toBeVisible()
+})
+
+it("hides the guide when the live check finds a connected browser", async () => {
+  const { client } = show({
+    extension: { detected: true, pairing_mode: "connected" },
+  })
   await waitFor(() =>
     expect(
       client.getQueryData(browserExtensionConnectionKey("user-1"))
     ).toEqual({ detected: true, pairing_mode: "connected" })
   )
-  expect(apiRequest).not.toHaveBeenCalled()
+  expect(browserExtensionRequest).not.toHaveBeenCalled()
+  expect(screen.queryByText("Browser Use")).not.toBeInTheDocument()
 })
 
-it.each([null, { detected: true, pairing_mode: "connected" }] as const)(
-  "does not call the intent model while the extension state is %j",
-  (extension) => {
-    show(browserRequest, "user-1", extension)
-    expect(apiRequest).not.toHaveBeenCalled()
-    expect(screen.queryByText("Browser Use")).not.toBeInTheDocument()
-  }
-)
-
-it("does not prompt when the model returns false for ordinary conversation", async () => {
-  vi.mocked(apiRequest).mockResolvedValue(false)
-  const { client } = show([{ id: "greeting", role: "user", content: "你好" }])
+it("uses a fresh detect and hides when the browser is already connected", async () => {
+  const { client } = show({
+    extension: { detected: false },
+    live: { detected: true, pairing_mode: "connected" },
+  })
   await waitFor(() =>
     expect(
-      client.getQueryData([
-        "browser-use-intent",
-        "user-1",
-        "task-1",
-        "greeting",
-      ])
-    ).toBe(false)
+      client.getQueryData(browserExtensionConnectionKey("user-1"))
+    ).toEqual({ detected: true, pairing_mode: "connected" })
   )
   expect(screen.queryByText("Browser Use")).not.toBeInTheDocument()
 })
+
+it.each(["pending", "blocked", "reconnecting"] as const)(
+  "offers connection for a browser in %s state",
+  async (pairing_mode) => {
+    show({
+      extension: { detected: true, pairing_mode },
+    })
+    expect(await screen.findByRole("link", { name: "前往连接" })).toBeVisible()
+    expect(
+      screen.getByText(browserUseMessages["zh-CN"].setupDisconnected)
+    ).toBeVisible()
+  }
+)
 
 it("offers installation without stealing composer focus and links directly to settings with a return path", async () => {
   show()
@@ -176,35 +208,7 @@ it("offers installation without stealing composer focus and links directly to se
   )
 })
 
-it.each(["pending", "blocked", "reconnecting"] as const)(
-  "offers connection for a browser in %s state",
-  async (pairing_mode) => {
-    show(browserRequest, "user-1", { detected: true, pairing_mode })
-    expect(await screen.findByRole("link", { name: "前往连接" })).toBeVisible()
-    expect(
-      screen.getByText(browserUseMessages["zh-CN"].setupDisconnected)
-    ).toBeVisible()
-  }
-)
-
-it("hides the guide as soon as the browser connects without another model call", async () => {
-  const { client } = show()
-  await screen.findByRole("link", { name: "前往安装" })
-  act(() =>
-    client.setQueryData(browserExtensionConnectionKey("user-1"), {
-      detected: true,
-      pairing_mode: "connected",
-    })
-  )
-  await waitFor(() =>
-    expect(
-      screen.queryByRole("link", { name: "前往安装" })
-    ).not.toBeInTheDocument()
-  )
-  expect(apiRequest).toHaveBeenCalledTimes(1)
-})
-
-it("does not reclassify on assistant streaming, extension polling or refocus; each new user message is classified once", async () => {
+it("does not re-check on assistant streaming, extension polling or refocus; each selected message checks once", async () => {
   const { client, updateMessages } = show()
   await screen.findByRole("link", { name: "前往安装" })
   for (let index = 0; index < 4; index++) {
@@ -223,80 +227,49 @@ it("does not reclassify on assistant streaming, extension polling or refocus; ea
     )
   }
   act(() => window.dispatchEvent(new Event("focus")))
-  expect(apiRequest).toHaveBeenCalledTimes(1)
-  vi.mocked(apiRequest).mockResolvedValue(false)
+  expect(browserExtensionRequest).toHaveBeenCalledTimes(1)
+  vi.mocked(browserExtensionRequest).mockResolvedValue({ detected: false })
   updateMessages([
     ...browserRequest,
-    { id: "next-request", role: "user", content: "接下来写一封信" },
+    {
+      id: "next-request",
+      role: "user",
+      content: "用我的 Chrome 打开我登录的后台",
+      selected_capabilities: [selectedBrowserUse],
+    },
   ])
-  await waitFor(() => expect(apiRequest).toHaveBeenCalledTimes(2))
-  expect(
-    screen.queryByRole("link", { name: "前往安装" })
-  ).not.toBeInTheDocument()
+  await waitFor(() =>
+    expect(browserExtensionRequest).toHaveBeenCalledTimes(2)
+  )
+  expect(await screen.findByRole("link", { name: "前往安装" })).toBeVisible()
 })
 
-it("silently skips failed detection without repeated requests or error UI", async () => {
-  vi.mocked(apiRequest).mockRejectedValue(new Error("unavailable"))
-  const { client } = show()
-  await waitFor(() =>
-    expect(
-      client.getQueryData([
-        "browser-use-intent",
-        "user-1",
-        "task-1",
-        "message-1",
-      ])
-    ).toBe(false)
-  )
+it("silently skips a failed detection without repeated requests or error UI", async () => {
+  vi.mocked(browserExtensionRequest).mockRejectedValue(new Error("unavailable"))
+  show()
+  await waitFor(() => expect(browserExtensionRequest).toHaveBeenCalledTimes(1))
   act(() => window.dispatchEvent(new Event("focus")))
-  expect(apiRequest).toHaveBeenCalledTimes(1)
+  expect(browserExtensionRequest).toHaveBeenCalledTimes(1)
+  expect(screen.queryByText("Browser Use")).not.toBeInTheDocument()
   expect(screen.queryByRole("alert")).not.toBeInTheDocument()
 })
 
-it("ignores a late positive response after the user changes topic", async () => {
-  let finish!: (value: boolean) => void
-  vi.mocked(apiRequest)
-    .mockImplementationOnce(
-      () =>
-        new Promise<boolean>((resolve) => {
-          finish = resolve
-        })
-    )
-    .mockResolvedValue(false)
-  const { updateMessages, client } = show()
-  await waitFor(() => expect(apiRequest).toHaveBeenCalledTimes(1))
-  updateMessages([{ id: "new-topic", role: "user", content: "写一封信" }])
-  await waitFor(() =>
-    expect(
-      client.getQueryData([
-        "browser-use-intent",
-        "user-1",
-        "task-1",
-        "new-topic",
-      ])
-    ).toBe(false)
-  )
-  await act(async () => finish(true))
-  expect(
-    screen.queryByRole("link", { name: "前往安装" })
-  ).not.toBeInTheDocument()
-})
-
-it("remembers dismissal for this account and browser session and stops classification", async () => {
+it("remembers dismissal for this account and browser session and stops checks", async () => {
   const page = show()
   await userEvent.click(await screen.findByRole("button", { name: "暂不需要" }))
   expect(screen.queryByText("Browser Use")).not.toBeInTheDocument()
   page.unmount()
   const reopened = show()
-  expect(apiRequest).toHaveBeenCalledTimes(1)
+  expect(browserExtensionRequest).toHaveBeenCalledTimes(1)
+  expect(screen.queryByText("Browser Use")).not.toBeInTheDocument()
   reopened.unmount()
-  show(browserRequest, "user-2")
+  show({ userId: "user-2" })
   expect(await screen.findByRole("link", { name: "前往安装" })).toBeVisible()
-  expect(apiRequest).toHaveBeenCalledTimes(2)
+  expect(browserExtensionRequest).toHaveBeenCalledTimes(2)
 })
 
-it("keeps a reopenable trigger after clicking the composer and still classifies the next request", async () => {
-  const { updateMessages } = show()
+it("keeps a reopenable trigger after clicking the composer", async () => {
+  show()
   await screen.findByRole("link", { name: "前往安装" })
   await userEvent.click(screen.getByRole("textbox", { name: "Draft" }))
   await waitFor(() =>
@@ -308,13 +281,6 @@ it("keeps a reopenable trigger after clicking the composer and still classifies 
   expect(trigger).toHaveAttribute("aria-expanded", "false")
   await userEvent.click(trigger)
   expect(await screen.findByRole("link", { name: "前往安装" })).toBeVisible()
-  await userEvent.click(screen.getByRole("textbox", { name: "Draft" }))
-  updateMessages([
-    ...browserRequest,
-    { id: "next-search", role: "user", content: "google 搜搜 guygubaby" },
-  ])
-  expect(await screen.findByRole("link", { name: "前往安装" })).toBeVisible()
-  expect(apiRequest).toHaveBeenCalledTimes(2)
 })
 
 it("ignores legacy dismissal flags that also recorded accidental outside clicks", async () => {
@@ -324,7 +290,7 @@ it("ignores legacy dismissal flags that also recorded accidental outside clicks"
   )
   show()
   expect(await screen.findByRole("link", { name: "前往安装" })).toBeVisible()
-  expect(apiRequest).toHaveBeenCalledTimes(1)
+  expect(browserExtensionRequest).toHaveBeenCalledTimes(1)
 })
 
 it("collapses with Escape while the composer retains focus and the trigger remains available", async () => {

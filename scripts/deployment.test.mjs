@@ -1672,7 +1672,7 @@ test("Codex template requires the isolated Responses provider and disables nativ
   assert.doesNotMatch(config, /x-opencodex-api-key"\s*=\s*"ocx_/u);
   assert.doesNotMatch(config, /^base_url = ".*\/responses\/?"$/mu);
   assert.match(config, /^supports_websockets = true$/mu);
-  assert.match(config, /^stream_max_retries = 2$/mu);
+  assert.match(config, /^stream_max_retries = 5$/mu);
   assert.match(config, /^websocket_connect_timeout_ms = 12000$/mu);
   assert.match(config, /^requires_openai_auth = false$/mu);
   assert.match(config, /^plugins = true$/mu);

@@ -1,6 +1,7 @@
 import {
   INTERACTIVE_APPLICATION_FILE_SOURCE,
   diskUsageSchema,
+  dockerResourceUsageSchema,
   conversationStartingTurnSchema,
   codexMessagePhaseSchema,
   skillDisplayNameSchema,
@@ -1415,37 +1416,6 @@ export const runningTurnRecoveryStatusSchema = z
     last_success_at: z.string().nullable(),
     last_failure_at: z.string().nullable(),
     reason_code: z.string().nullable(),
-  })
-  .strict()
-
-const dockerResourceStatusSchema = z.enum([
-  "available",
-  "unavailable",
-  "not_observed",
-])
-
-const dockerResourceServiceUsageSchema = z
-  .object({
-    key: z.string().min(1).max(80),
-    service_type: z.enum(["compose", "worker_pool"]),
-    status: dockerResourceStatusSchema,
-    container_count: z.number().int().nonnegative(),
-    running_container_count: z.number().int().nonnegative(),
-    cpu_percent: z.number().nonnegative().nullable(),
-    memory_used_bytes: z.number().int().nonnegative().nullable(),
-    memory_limit_bytes: z.number().int().nonnegative().nullable(),
-    memory_percent: z.number().nonnegative().nullable(),
-    pids: z.number().int().nonnegative().nullable(),
-    state: z.string().max(120).nullable(),
-  })
-  .strict()
-
-const dockerResourceUsageSchema = z
-  .object({
-    status: dockerResourceStatusSchema,
-    checked_at: z.string(),
-    reason_code: z.string().nullable(),
-    services: z.array(dockerResourceServiceUsageSchema),
   })
   .strict()
 
