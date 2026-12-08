@@ -364,6 +364,9 @@ describe.concurrent("UserHomeCapabilityMaterializer", () => {
     expect(browserSkill).toContain("ordinal")
     expect(browserSkill).toContain("mcp__linksense_core__browser_use")
     expect(await readFile(join(next.skillsRoot, "linksense-browser", "SKILL.md"), "utf8")).toContain("CLOUD managed Chromium")
+    const knowledgeSkill = await readFile(join(next.skillsRoot, "linksense-knowledge-base", "SKILL.md"), "utf8")
+    expect(knowledgeSkill).toContain("linksense_core.get_knowledge_document_download_url")
+    expect(knowledgeSkill).toContain("private credential and use it only within the current task")
     expect(await readFile(join(next.skillsRoot, "linksense-skill-creator", "SKILL.md"), "utf8")).toContain("## Install an existing Skill ZIP")
     // Subsequent starts reuse the freshly published snapshot.
     await materializer.resolvePublishedRuntimeWithinPublicationStartFence(input)

@@ -107,6 +107,7 @@ import { KnowledgeService } from "./modules/knowledge/service.js";
 import { createTurnKnowledgeScopeResolver } from "./modules/knowledge/turn-scope.js";
 import { MinioKnowledgeDocumentIngestionAdapter } from "./modules/knowledge/ingestion.js";
 import { PrismaMinioKnowledgeDocumentAccessAdapter } from "./modules/knowledge/access.js";
+import { KnowledgeDocumentDownloadService } from "./modules/knowledge/document-download.js";
 import {
   KnowledgeDocumentEventPublisher,
   RedisKnowledgeEventSource,
@@ -256,6 +257,7 @@ export type AppServices = {
   knowledgeSources: KnowledgeSourceService | null;
   knowledgeSourceRuntime: KnowledgeSourceRuntime | null;
   knowledgeSearch: InternalKnowledgeSearchService | null;
+  knowledgeDocumentDownloads: KnowledgeDocumentDownloadService | null;
   knowledgeTurnAssets: KnowledgeTurnAssetReadService | null;
   knowledgeRuntime: KnowledgeProcessingRuntime | null;
   knowledgeGovernance: KnowledgeGovernanceRuntime | null;
@@ -588,6 +590,7 @@ export function createServices(input: {
   let knowledgeSourceService: KnowledgeSourceService | null = null;
   let knowledgeSourceRuntime: KnowledgeSourceRuntime | null = null;
   let knowledgeSearch: InternalKnowledgeSearchService | null = null;
+  let knowledgeDocumentDownloads: KnowledgeDocumentDownloadService | null = null;
   const knowledgeTurnAssets = new KnowledgeTurnAssetReadService(input.prisma, input.storage);
   let knowledgeRuntime: KnowledgeProcessingRuntime | null = null;
   let knowledgeGovernance: KnowledgeGovernanceRuntime | null = null;
@@ -699,6 +702,12 @@ export function createServices(input: {
         jobs,
       ),
       knowledgeRuntime.maintenanceGate,
+    );
+    knowledgeDocumentDownloads = new KnowledgeDocumentDownloadService(
+      input.prisma,
+      input.redis.client,
+      knowledge,
+      knowledgeDocumentReferences,
     );
   }
   const conversationTitles = new ConversationTitleService(
@@ -950,6 +959,7 @@ export function createServices(input: {
     knowledgeSources: knowledgeSourceService,
     knowledgeSourceRuntime,
     knowledgeSearch,
+    knowledgeDocumentDownloads,
     knowledgeTurnAssets,
     knowledgeRuntime,
     knowledgeGovernance,

@@ -55,6 +55,22 @@ describe("PrismaMinioKnowledgeDocumentAccessAdapter", () => {
     );
   });
 
+  it("validates the original of a reprocessed version without opening a download stream", async () => {
+    const fixture = accessFixture();
+    fixture.version.sourceVersionId = originalRootVersionId;
+    fixture.originalHolder.versionId = originalRootVersionId;
+    const target = { knowledgeBaseId, documentId, documentVersionId };
+
+    await expect(fixture.adapter.getOriginalFilename(target)).resolves.toBe("report.docx");
+    expect(fixture.objectStore.getStream).not.toHaveBeenCalled();
+    fixture.objectStore.getSize.mockRejectedValueOnce(new Error("object missing"));
+    await expect(fixture.adapter.getOriginalFilename(target))
+      .rejects.toMatchObject({ code: "KNOWLEDGE_ORIGINAL_UNAVAILABLE" });
+    fixture.objectStore.getSize.mockResolvedValueOnce(4);
+    await expect(fixture.adapter.getOriginalFilename(target))
+      .rejects.toMatchObject({ code: "KNOWLEDGE_ORIGINAL_UNAVAILABLE" });
+  });
+
   it("fails closed when display Markdown integrity does not match", async () => {
     const fixture = accessFixture();
     fixture.markdownObject.checksumSha256 = "0".repeat(64);
@@ -222,6 +238,7 @@ function accessFixture(markdown = "# 已校验内容\n") {
     },
   };
   const objectStore = {
+    getSize: vi.fn(async () => originalBytes.length),
     getStream: vi.fn(async (key: string) =>
       Readable.from(
         key === markdownObject.objectKey
