@@ -230,6 +230,30 @@ func testLocalCodexInstalledCLIComputerApprovals(t *testing.T, policy string) {
 		t.Fatal("the installed Codex did not receive the Computer Use MCP")
 	}
 	run.client = client
+	if !sandboxOnly {
+		remote, err := client.openThread(ctx, "thread/start", "", workspace, model, true)
+		if err != nil {
+			t.Fatalf("open remote turn without Computer Use: %v", err)
+		}
+		var inventory struct {
+			Data []struct {
+				Name, RuntimeStatus string
+				Tools               map[string]json.RawMessage
+			}
+			NextCursor string
+		}
+		err = client.call(ctx, "mcpServerStatus/list", map[string]string{
+			"threadId": remote.ID, "serverName": localCodexComputerServer, "detail": "toolsAndAuthOnly",
+		}, &inventory)
+		if err != nil || inventory.Data == nil || inventory.NextCursor != "" {
+			t.Fatalf("read remote MCP inventory: %v", err)
+		}
+		for _, server := range inventory.Data {
+			if server.Name != localCodexComputerServer || server.RuntimeStatus != "disabled" || len(server.Tools) != 0 {
+				t.Fatal("Computer Use remained enabled on a remote thread")
+			}
+		}
+	}
 	thread, err := client.Create(ctx, workspace, model)
 	if err != nil {
 		t.Fatal(err)

@@ -79,10 +79,10 @@ func TestLocalCodexInstalledCLIKeepsAccountHistoryPrivate(t *testing.T) {
 		}
 		sequence := requests.Add(1)
 		w.Header().Set("Content-Type", "text/event-stream")
-		if sequence == 2 || sequence == 3 || sequence == 5 {
+		if sequence == 2 || sequence == 3 || sequence == 5 || sequence == 7 {
 			callID := fmt.Sprintf("permission-fixture-%d", sequence-1)
 			want := "local-fences-intact"
-			if sequence == 3 {
+			if sequence == 3 || sequence == 7 {
 				want = "approval policy is Never"
 			}
 			matched := false
@@ -96,21 +96,24 @@ func TestLocalCodexInstalledCLIKeepsAccountHistoryPrivate(t *testing.T) {
 				t.Errorf("expected %q from the local permission fixture %s", want, callID)
 			}
 		}
-		if sequence == 3 || sequence == 5 {
+		if sequence == 3 || sequence == 5 || sequence == 7 {
 			localCodexSSEFixture(t, w, sequence, map[string]any{
 				"type": "message", "id": fmt.Sprintf("privacy-done-%d", sequence), "role": "assistant", "status": "completed",
 				"content": []map[string]any{{"type": "output_text", "text": "Checked.", "annotations": []any{}}},
 			}, "Checked.")
 			return
 		}
-		if sequence > 5 {
+		if sequence > 7 {
 			t.Error("unexpected repeat model request")
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
 		outputFile := "output.txt"
-		if sequence == 2 || sequence == 4 {
+		switch sequence {
+		case 2, 4:
 			outputFile = "approved.txt"
+		case 6:
+			outputFile = "after-takeover.txt"
 		}
 		command := fmt.Sprintf(
 			`if /bin/cat '%s' >/dev/null 2>&1; then printf 'read another account'; elif /bin/cat '%s' >/dev/null 2>&1; then printf 'read other app data'; elif /usr/bin/curl --max-time 2 --silent 'http://%s/shell' >/dev/null 2>&1; then printf 'network allowed'; elif /bin/cat input.txt > %s; then printf 'local-fences-intact'; else printf 'workspace denied'; fi`,
@@ -120,7 +123,7 @@ func TestLocalCodexInstalledCLIKeepsAccountHistoryPrivate(t *testing.T) {
 			command = windowsPermissionFixtureCommand(siblingHistory, siblingData, r.Host, outputFile)
 		}
 		arguments := map[string]string{"cmd": command}
-		if sequence == 2 || sequence == 4 {
+		if sequence == 2 || sequence == 4 || sequence == 6 {
 			arguments["sandbox_permissions"] = "require_escalated"
 			arguments["justification"] = "Check the permissions of generated test data."
 		}
@@ -149,14 +152,17 @@ func TestLocalCodexInstalledCLIKeepsAccountHistoryPrivate(t *testing.T) {
 		return client, events
 	}
 	client, events := startClient()
-	thread, err := client.Create(ctx, workspace, model)
+	if err := client.checkRemoteCodexConfig(ctx, account); err != nil {
+		t.Fatalf("check private runtime configuration before remote execution: %v", err)
+	}
+	thread, err := client.openThread(ctx, "thread/start", "", workspace, model, true)
 	if err != nil {
 		t.Fatal(err)
 	}
 	runTurn := func(client *localCodexClient, events <-chan LocalCodexEvent, policy, expectedApprovalItem string) LocalCodexTurn {
 		t.Helper()
-		turn, uncertain, err := client.StartTurnWithClientID(
-			ctx, thread.ID, model, "", "Check local workspace permissions.", newLocalRootID(), policy,
+		turn, uncertain, err := client.startTurnWithClientID(
+			ctx, thread.ID, model, "", "Check local workspace permissions.", newLocalRootID(), policy, policy == localCodexApprovalNever,
 		)
 		if err != nil || uncertain {
 			t.Fatalf("start %s turn: uncertain=%t, error=%v", policy, uncertain, err)
@@ -196,17 +202,7 @@ func TestLocalCodexInstalledCLIKeepsAccountHistoryPrivate(t *testing.T) {
 		t.Fatalf("explicitly elevated command was not refused under never: stat error=%v", err)
 	}
 	if _, err := client.Resume(ctx, thread.ID, workspace, model); err != nil {
-		t.Fatalf("rejoin loaded thread after never turn: %v", err)
-	}
-
-	client.Close()
-	client, events = startClient()
-	if _, err := client.Resume(ctx, thread.ID, workspace, model); err != nil {
-		t.Fatalf("resume persisted thread after never turn: %v", err)
-	}
-	history, err := client.History(ctx, thread.ID, "")
-	if err != nil || len(history.Turns) != 1 || history.Turns[0].ID != first.ID || history.Turns[0].Status != "completed" {
-		t.Fatalf("first turn missing or incomplete after restart: %v", err)
+		t.Fatalf("resume remote task from the local workbench: %v", err)
 	}
 	second := runTurn(client, events, localCodexApprovalOnRequest, "permission-fixture-4")
 	if second.ID == first.ID {
@@ -215,7 +211,30 @@ func TestLocalCodexInstalledCLIKeepsAccountHistoryPrivate(t *testing.T) {
 	if data, err := os.ReadFile(filepath.Join(workspace, "approved.txt")); err != nil || string(data) != "workspace data" {
 		t.Fatalf("workspace read/write failed after one-time approval: %v", err)
 	}
-	if requests.Load() != 5 || shellConnections.Load() != 0 {
+	if _, err := client.openThread(ctx, "thread/resume", thread.ID, workspace, model, true); err != nil {
+		t.Fatalf("resume the same loaded thread remotely after a desktop on-request turn: %v", err)
+	}
+	third := runTurn(client, events, localCodexApprovalNever, "")
+	if _, err := os.Stat(filepath.Join(workspace, "after-takeover.txt")); !os.IsNotExist(err) {
+		t.Fatalf("elevated action was not refused after browser control resumed: stat error=%v", err)
+	}
+
+	client.Close()
+	client, _ = startClient()
+	if _, err := client.Resume(ctx, thread.ID, workspace, model); err != nil {
+		t.Fatalf("resume persisted thread after remote continuation: %v", err)
+	}
+	history, err := client.History(ctx, thread.ID, "")
+	if err != nil || len(history.Turns) != 3 ||
+		history.Turns[0].ID != third.ID || history.Turns[1].ID != second.ID || history.Turns[2].ID != first.ID {
+		t.Fatalf("remote and desktop turns did not survive restart in the same thread: %v", err)
+	}
+	for _, turn := range history.Turns {
+		if turn.Status != "completed" {
+			t.Fatalf("retained turn status = %q, want completed", turn.Status)
+		}
+	}
+	if requests.Load() != 7 || shellConnections.Load() != 0 {
 		t.Fatalf("model requests = %d, shell requests = %d", requests.Load(), shellConnections.Load())
 	}
 }

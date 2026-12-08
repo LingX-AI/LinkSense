@@ -29,6 +29,11 @@ const (
 	desktopClientBuild     = "0000000000000000000000000000000000000000000000000000000000000000"
 )
 
+var (
+	errDesktopAPIUnavailable     = errors.New("DESKTOP_API_UNAVAILABLE")
+	errDesktopNetworkUnavailable = errors.New("NETWORK_UNAVAILABLE")
+)
+
 func setDesktopProtocolHeaders(header http.Header) {
 	header.Set(desktopProtocolHeader, desktopProtocolVersion)
 	header.Set("X-Linksense-Client-Build", desktopClientBuild)
@@ -223,7 +228,7 @@ func (t *sessionTransport) roundTrip(request *http.Request, offline *accountLeas
 		if offline != nil && sentRefreshCookie {
 			*offline = t.restoreOfflineLease(request.Context(), authEpoch, session)
 		}
-		return nil, errors.New("DESKTOP_API_UNAVAILABLE")
+		return nil, errDesktopAPIUnavailable
 	}
 	// Sign-out can begin while this auth request is on the wire. Discard the
 	// response before storing a rotation or establishing a session; the
@@ -441,14 +446,17 @@ func (t *sessionTransport) refreshNativeAccount(ctx context.Context) error {
 	}
 	response, err := t.RoundTrip(request)
 	if err != nil {
-		return errors.New("NETWORK_UNAVAILABLE")
+		if errors.Is(err, errDesktopAPIUnavailable) {
+			return errDesktopNetworkUnavailable
+		}
+		return err
 	}
 	defer response.Body.Close()
 	if isUnnegotiatedDesktopResponse(response) {
 		return errors.New("DESKTOP_UPDATE_REQUIRED")
 	}
 	if isDesktopAPIOutage(response) {
-		return errors.New("NETWORK_UNAVAILABLE")
+		return errDesktopNetworkUnavailable
 	}
 	_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 64<<10))
 	if response.StatusCode != http.StatusOK {

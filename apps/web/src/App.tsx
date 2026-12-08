@@ -8,6 +8,7 @@ import { useTranslation } from "react-i18next"
 import { Navigate, Route, Routes, useSearchParams } from "react-router-dom"
 
 import { supportsDesktopWorkbench } from "@/adapters/desktop/desktop-adapter"
+import { desktopRemotePath } from "@/features/desktop-remote/paths"
 import { DesktopTaskSession } from "@/features/desktop-workbench/local-task-session"
 import {
   desktopLocalPath,
@@ -143,6 +144,9 @@ const DesktopWorkbench = lazy(
 )
 const DesktopSettings = lazy(
   () => import("@/features/desktop-workbench/desktop-settings")
+)
+const DesktopRemotePage = lazy(
+  () => import("@/features/desktop-remote/desktop-remote-page")
 )
 const SharedConversationPage = lazy(() =>
   import("@/pages/shared-conversation-page").then((module) => ({
@@ -515,6 +519,10 @@ export function App() {
             </Route>
             {!desktopWorkbench && (
               <Route element={<AppShell />}>
+                <Route
+                  path={desktopRemotePath}
+                  element={<DesktopRemotePage />}
+                />
                 <Route
                   index
                   element={<Navigate to="/conversations/new" replace />}

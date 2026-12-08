@@ -40,8 +40,12 @@ func localCodexFixture() error {
 	decisions := make(map[string]string)
 	questionAnswers := make(map[string]map[string][]string)
 	var lastSearch, renamed, steered, startedClientID, steeredClientID, historyClientID string
+	var startedPolicy, openedPolicy, interruptedTurnID string
+	var startedModel string
+	threadCwd := home
 	nativeThreadStatus := "idle"
 	sandboxReadiness := "ready"
+	var remoteConfig, managedRequirements json.RawMessage
 	sandboxProbeResult := map[string]any{"exitCode": 0, "stdout": "LINKSENSE_SANDBOX_READY\r\n", "stderr": ""}
 	var startedImages, steeredImages int
 	var deleted bool
@@ -62,6 +66,20 @@ func localCodexFixture() error {
 			result = map[string]string{"codexHome": home, "platformFamily": "unix"}
 		case "initialized":
 			continue
+		case "config/read":
+			result = map[string]any{
+				"layers": []any{
+					map[string]any{"name": map[string]string{"type": "sessionFlags"}},
+					map[string]any{"name": map[string]string{"type": "user", "file": filepath.Join(home, "config.toml")}, "config": remoteConfig},
+					map[string]any{"name": map[string]string{"type": "system", "file": filepath.Join(filepath.Dir(home), "system", "config.toml")}},
+				},
+			}
+		case "fixture/config":
+			remoteConfig = message.Params
+		case "configRequirements/read":
+			result = map[string]json.RawMessage{"requirements": managedRequirements}
+		case "fixture/config-requirements":
+			managedRequirements = message.Params
 		case "windowsSandbox/readiness":
 			result = map[string]string{"status": sandboxReadiness}
 		case "fixture/sandbox-readiness":
@@ -100,9 +118,13 @@ func localCodexFixture() error {
 				return errors.New("invalid thread read request")
 			}
 			result = map[string]any{"thread": map[string]any{
-				"id": localCodexFixtureThread, "cwd": home, "modelProvider": localCodexProviderID,
+				"id": localCodexFixtureThread, "cwd": threadCwd, "modelProvider": localCodexProviderID,
 				"status": map[string]string{"type": nativeThreadStatus},
 			}}
+		case "fixture/thread-cwd":
+			if json.Unmarshal(message.Params, &threadCwd) != nil || !filepath.IsAbs(threadCwd) {
+				return errors.New("invalid fixture thread cwd")
+			}
 		case "fixture/thread-status":
 			if json.Unmarshal(message.Params, &nativeThreadStatus) != nil ||
 				(nativeThreadStatus != "idle" && nativeThreadStatus != "active") {
@@ -153,7 +175,12 @@ func localCodexFixture() error {
 			if !ok {
 				return errors.New("invalid turn start input")
 			}
-			startedClientID = params.ClientUserMessageID
+			startedClientID, startedPolicy = params.ClientUserMessageID, params.ApprovalPolicy
+			startedModel = params.Model
+			if params.Model == "fixture-uncertain-start" {
+				// A reply without a valid turn cannot establish whether the submission ran.
+				break
+			}
 			if params.Model == "fixture-no-reply" {
 				continue
 			}
@@ -176,6 +203,33 @@ func localCodexFixture() error {
 			result = map[string]any{
 				"turn": map[string]any{"id": "turn", "status": "inProgress", "items": []any{}},
 			}
+		case "turn/interrupt":
+			var params struct{ ThreadID, TurnID string }
+			if json.Unmarshal(message.Params, &params) != nil ||
+				params.ThreadID != localCodexFixtureThread || params.TurnID != "turn" {
+				return errors.New("invalid interrupt")
+			}
+			interruptedTurnID = params.TurnID
+			switch startedModel {
+			case "fixture-interrupt-rejected":
+				if err := output.Encode(map[string]any{
+					"id": message.ID, "error": map[string]any{"code": -32600, "message": "no active turn to interrupt"},
+				}); err != nil {
+					return err
+				}
+				continue
+			case "fixture-interrupt-no-reply":
+				continue
+			}
+			if err := output.Encode(map[string]any{
+				"method": "turn/completed",
+				"params": map[string]any{
+					"threadId": localCodexFixtureThread,
+					"turn":     map[string]any{"id": params.TurnID, "status": "interrupted", "items": []any{}},
+				},
+			}); err != nil {
+				return err
+			}
 		case "review/start":
 			var params struct {
 				ThreadID, Delivery string
@@ -194,28 +248,44 @@ func localCodexFixture() error {
 					}},
 				},
 			}
+		case "thread/unsubscribe":
+			var params struct{ ThreadID string }
+			if json.Unmarshal(message.Params, &params) != nil || params.ThreadID != localCodexFixtureThread {
+				return errors.New("invalid unsubscribe request")
+			}
+			result = map[string]string{"status": "unsubscribed"}
 		case "thread/start", "thread/resume":
 			var params struct {
 				Cwd, Model, Sandbox, Permissions string
-				ApprovalPolicy                   json.RawMessage
 				RuntimeWorkspaceRoots            []string
-				Config                           struct {
-					Projects map[string]struct {
-						TrustLevel string `json:"trust_level"`
-					}
-				}
+				ApprovalPolicy                   json.RawMessage
+				Config                           map[string]json.RawMessage
 			}
 			if json.Unmarshal(message.Params, &params) != nil || params.Sandbox != "" ||
 				params.Permissions != localCodexPermissionID || len(params.RuntimeWorkspaceRoots) != 1 ||
 				params.RuntimeWorkspaceRoots[0] != params.Cwd {
 				return errors.New("unexpected thread permission request")
 			}
-			if (message.Method == "thread/start" && string(params.ApprovalPolicy) != `"on-request"`) ||
-				(message.Method == "thread/resume" && len(params.ApprovalPolicy) != 0) {
+			if len(params.ApprovalPolicy) == 0 && message.Method != "thread/resume" ||
+				len(params.ApprovalPolicy) != 0 && (json.Unmarshal(params.ApprovalPolicy, &openedPolicy) != nil ||
+					!validLocalCodexApprovalPolicy(openedPolicy)) {
 				return errors.New("unexpected thread approval policy override")
 			}
+			if openedPolicy == "never" {
+				for _, feature := range []string{"browser_use", "browser_use_external", "computer_use", "in_app_browser", "request_permissions_tool"} {
+					if string(params.Config["features."+feature]) != "false" {
+						return errors.New("unrestricted tool on remote thread")
+					}
+				}
+			}
+			var projects map[string]struct {
+				TrustLevel string `json:"trust_level"`
+			}
+			if json.Unmarshal(params.Config["projects"], &projects) != nil {
+				return errors.New("missing projects configuration")
+			}
 			for dir := params.Cwd; ; dir = filepath.Dir(dir) {
-				if params.Config.Projects[dir].TrustLevel != "untrusted" {
+				if projects[dir].TrustLevel != "untrusted" {
 					return errors.New("project configuration must remain untrusted")
 				}
 				if dir == filepath.Dir(dir) {
@@ -224,6 +294,12 @@ func localCodexFixture() error {
 			}
 			id, roots := localCodexPermissionID, params.RuntimeWorkspaceRoots
 			policy, reviewer, sandbox := any("on-request"), "user", "workspaceWrite"
+			threadCwd = params.Cwd
+			if len(params.ApprovalPolicy) != 0 {
+				policy = openedPolicy
+			} else {
+				openedPolicy = ""
+			}
 			var network bool
 			var additionalWritableRoots []string
 			switch params.Model {
@@ -253,7 +329,7 @@ func localCodexFixture() error {
 					"id": localCodexFixtureThread, "cwd": params.Cwd, "modelProvider": localCodexProviderID,
 					"status": map[string]string{"type": "idle"},
 				},
-				"cwd": params.Cwd, "approvalPolicy": policy, "approvalsReviewer": reviewer,
+				"cwd": params.Cwd, "approvalPolicy": policy, "approvalsReviewer": reviewer, "modelProvider": localCodexProviderID,
 				"runtimeWorkspaceRoots": roots, "activePermissionProfile": map[string]string{"id": id},
 				"sandbox": map[string]any{"type": sandbox, "networkAccess": network, "writableRoots": additionalWritableRoots},
 			}
@@ -415,6 +491,7 @@ func localCodexFixture() error {
 				"search": lastSearch, "renamed": renamed, "deleted": deleted, "steered": steered,
 				"startedClientId": startedClientID, "steeredClientId": steeredClientID,
 				"startedImages": startedImages, "steeredImages": steeredImages,
+				"startedPolicy": startedPolicy, "openedPolicy": openedPolicy, "interruptedTurnId": interruptedTurnID,
 			}
 		case "fixture/exit":
 			return nil
@@ -1000,7 +1077,7 @@ func TestLocalCodexProjectsBoundedDiffOutputAndTokenUsage(t *testing.T) {
 		!strings.Contains(event.Changes[0].Diff, "+new") {
 		t.Fatalf("file patch event = %+v", event)
 	}
-	if event := got["turnDiffUpdated"]; !strings.Contains(event.Diff, "diff --git") || event.Truncated {
+	if event := got["turnDiffUpdated"]; event.Diff == nil || !strings.Contains(*event.Diff, "diff --git") || event.Truncated {
 		t.Fatalf("turn diff event = %+v", event)
 	}
 	if event := got["commandOutputDelta"]; event.ItemID != "command" || event.Delta != "still running\n" {
@@ -1009,6 +1086,32 @@ func TestLocalCodexProjectsBoundedDiffOutputAndTokenUsage(t *testing.T) {
 	if event := got["tokenUsageUpdated"]; event.TokenUsage == nil ||
 		*event.TokenUsage != (LocalCodexTokenUsage{UsedTokens: 120, ContextWindow: 1000}) {
 		t.Fatalf("token usage event = %+v", event)
+	}
+}
+
+func TestLocalCodexSendsEmptyAggregateDiffThroughCompletion(t *testing.T) {
+	var events []LocalCodexEvent
+	client := &localCodexClient{publish: func(event LocalCodexEvent) { events = append(events, event) }}
+	client.handleNotification("turn/diff/updated", json.RawMessage(`{"threadId":"`+
+		localCodexFixtureThread+`","turnId":"turn","diff":""}`))
+	client.handleNotification("turn/completed", json.RawMessage(`{"threadId":"`+
+		localCodexFixtureThread+`","turn":{"id":"turn","status":"completed","items":[]}}`))
+	if len(events) != 2 || events[0].Kind != "turnDiffUpdated" ||
+		events[1].Kind != "turnCompleted" || events[1].Turn == nil {
+		t.Fatalf("missing update or completion: %+v", events)
+	}
+	for _, value := range []any{events[0], events[1].Turn} {
+		wire, err := json.Marshal(value)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var result struct{ Diff *string }
+		if err := json.Unmarshal(wire, &result); err != nil {
+			t.Fatal(err)
+		}
+		if result.Diff == nil || *result.Diff != "" {
+			t.Fatalf("expected a present empty aggregate diff: %s", wire)
+		}
 	}
 }
 

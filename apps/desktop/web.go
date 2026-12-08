@@ -46,6 +46,7 @@ type Desktop struct {
 	login                     *browserLoginAttempt
 	openBrowser               func(string) error
 	localCodex                desktopLocalCodex
+	remoteControl             desktopRemoteControl
 	localCodexNotifications   localCodexNotificationState
 	desktopWorkbench          bool
 	updates                   *desktopUpdates

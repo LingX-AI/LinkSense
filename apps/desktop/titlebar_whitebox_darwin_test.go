@@ -153,6 +153,8 @@ func assertTitlebarControls(t *testing.T, page *mygo.Page, nativeControls bool) 
 		const header = %s;
 		const bounds = header?.getBoundingClientRect();
 		const toggle = %s;
+		const collapsed = toggle?.getAttribute('aria-expanded') === 'false';
+		const remoteControl = header?.querySelector('button[aria-label="Desktop control"]');
 		const region = element => getComputedStyle(element).getPropertyValue('--app-region').trim();
 		const controls = Array.from(header?.querySelectorAll('a, button') ?? [], control => {
 			const rect = control.getBoundingClientRect();
@@ -163,7 +165,7 @@ func assertTitlebarControls(t *testing.T, page *mygo.Page, nativeControls bool) 
 		});
 		const valid = nativeLane && !!bounds && region(header) === 'drag' &&
 			Math.abs(bounds.height - Math.max(40, height)) <= 1 &&
-			controls.length === (toggle?.getAttribute('aria-expanded') === 'false' ? 4 : 2) &&
+			controls.length === (collapsed ? 5 : 2) && !!remoteControl === collapsed &&
 			controls.every(control => control.rect.left - 4 >= inset &&
 				control.rect.top >= bounds.top && control.rect.bottom <= bounds.bottom &&
 				control.tabIndex === 0 && !control.disabled && control.region === 'no-drag' && control.hit);

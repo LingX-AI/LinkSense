@@ -1,5 +1,6 @@
 import { workspaceUiDemoMessages } from "@/features/ui-demo/messages"
 import { desktopWorkbenchMessages } from "@/features/desktop-workbench/messages"
+import { desktopRemoteMessages } from "@/features/desktop-remote/messages"
 import { desktopLoginMessages } from "@/features/desktop-login/messages"
 import { desktopUpdateMessages } from "@/features/desktop-update/messages"
 import { desktopComputerPermissionMessages } from "@/features/desktop-computer-permissions/messages"
@@ -94,6 +95,7 @@ void i18n.use(initReactI18next).init({
         ...zhCN,
         desktopLogin: desktopLoginMessages["zh-CN"],
         desktopWorkbench: desktopWorkbenchMessages["zh-CN"],
+        desktopRemote: desktopRemoteMessages["zh-CN"],
         desktopUpdate: desktopUpdateMessages["zh-CN"],
         desktopComputerPermissions: desktopComputerPermissionMessages["zh-CN"],
         desktopComputerUse: desktopComputerUseMessages["zh-CN"],
@@ -120,6 +122,7 @@ void i18n.use(initReactI18next).init({
         ...enUS,
         desktopLogin: desktopLoginMessages["en-US"],
         desktopWorkbench: desktopWorkbenchMessages["en-US"],
+        desktopRemote: desktopRemoteMessages["en-US"],
         desktopUpdate: desktopUpdateMessages["en-US"],
         desktopComputerPermissions: desktopComputerPermissionMessages["en-US"],
         desktopComputerUse: desktopComputerUseMessages["en-US"],
@@ -146,6 +149,7 @@ void i18n.use(initReactI18next).init({
         ...esES,
         desktopLogin: desktopLoginMessages["es-ES"],
         desktopWorkbench: desktopWorkbenchMessages["es-ES"],
+        desktopRemote: desktopRemoteMessages["es-ES"],
         desktopUpdate: desktopUpdateMessages["es-ES"],
         desktopComputerPermissions: desktopComputerPermissionMessages["es-ES"],
         desktopComputerUse: desktopComputerUseMessages["es-ES"],
@@ -172,6 +176,7 @@ void i18n.use(initReactI18next).init({
         ...ptBR,
         desktopLogin: desktopLoginMessages["pt-BR"],
         desktopWorkbench: desktopWorkbenchMessages["pt-BR"],
+        desktopRemote: desktopRemoteMessages["pt-BR"],
         desktopUpdate: desktopUpdateMessages["pt-BR"],
         desktopComputerPermissions: desktopComputerPermissionMessages["pt-BR"],
         desktopComputerUse: desktopComputerUseMessages["pt-BR"],
@@ -198,6 +203,7 @@ void i18n.use(initReactI18next).init({
         ...frFR,
         desktopLogin: desktopLoginMessages["fr-FR"],
         desktopWorkbench: desktopWorkbenchMessages["fr-FR"],
+        desktopRemote: desktopRemoteMessages["fr-FR"],
         desktopUpdate: desktopUpdateMessages["fr-FR"],
         desktopComputerPermissions: desktopComputerPermissionMessages["fr-FR"],
         desktopComputerUse: desktopComputerUseMessages["fr-FR"],
@@ -224,6 +230,7 @@ void i18n.use(initReactI18next).init({
         ...jaJP,
         desktopLogin: desktopLoginMessages["ja-JP"],
         desktopWorkbench: desktopWorkbenchMessages["ja-JP"],
+        desktopRemote: desktopRemoteMessages["ja-JP"],
         desktopUpdate: desktopUpdateMessages["ja-JP"],
         desktopComputerPermissions: desktopComputerPermissionMessages["ja-JP"],
         desktopComputerUse: desktopComputerUseMessages["ja-JP"],

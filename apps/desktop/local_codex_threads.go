@@ -71,7 +71,7 @@ type LocalCodexTurn struct {
 	ID        string              `json:"id"`
 	Status    string              `json:"status"`
 	ErrorCode LocalCodexErrorCode `json:"errorCode,omitempty"`
-	Diff      string              `json:"diff,omitempty"`
+	Diff      *string             `json:"diff,omitempty"`
 	Truncated bool                `json:"truncated,omitempty"`
 	Items     []LocalCodexItem    `json:"items"`
 }
@@ -188,26 +188,28 @@ type LocalCodexSubmissionResolution struct {
 	ThreadID            string `json:"threadId"`
 	TurnID              string `json:"turnId,omitempty"`
 	ClientUserMessageID string `json:"clientUserMessageId"`
+	turnStatus          string
 }
 
 type LocalCodexEvent struct {
-	Kind       string                     `json:"kind"`
-	ThreadID   string                     `json:"threadId,omitempty"`
-	TurnID     string                     `json:"turnId,omitempty"`
-	Turn       *LocalCodexTurn            `json:"turn,omitempty"`
-	Item       *LocalCodexItem            `json:"item,omitempty"`
-	ItemID     string                     `json:"itemId,omitempty"`
-	Delta      string                     `json:"delta,omitempty"`
-	Approval   *LocalCodexApproval        `json:"approval,omitempty"`
-	ApprovalID string                     `json:"approvalId,omitempty"`
-	Question   *LocalCodexQuestionRequest `json:"question,omitempty"`
-	QuestionID string                     `json:"questionId,omitempty"`
-	Computer   *LocalCodexComputerStatus  `json:"computer,omitempty"`
-	Plan       *LocalCodexPlan            `json:"plan,omitempty"`
-	Diff       string                     `json:"diff,omitempty"`
-	Changes    []LocalCodexFileChange     `json:"changes,omitempty"`
-	TokenUsage *LocalCodexTokenUsage      `json:"tokenUsage,omitempty"`
-	Truncated  bool                       `json:"truncated,omitempty"`
+	Kind            string                     `json:"kind"`
+	ThreadID        string                     `json:"threadId,omitempty"`
+	TurnID          string                     `json:"turnId,omitempty"`
+	Turn            *LocalCodexTurn            `json:"turn,omitempty"`
+	Item            *LocalCodexItem            `json:"item,omitempty"`
+	ItemID          string                     `json:"itemId,omitempty"`
+	Delta           string                     `json:"delta,omitempty"`
+	Approval        *LocalCodexApproval        `json:"approval,omitempty"`
+	ApprovalID      string                     `json:"approvalId,omitempty"`
+	Question        *LocalCodexQuestionRequest `json:"question,omitempty"`
+	QuestionID      string                     `json:"questionId,omitempty"`
+	Computer        *LocalCodexComputerStatus  `json:"computer,omitempty"`
+	Plan            *LocalCodexPlan            `json:"plan,omitempty"`
+	Diff            *string                    `json:"diff,omitempty"`
+	Changes         []LocalCodexFileChange     `json:"changes,omitempty"`
+	TokenUsage      *LocalCodexTokenUsage      `json:"tokenUsage,omitempty"`
+	Truncated       bool                       `json:"truncated,omitempty"`
+	remoteCommandID string
 }
 
 type localCodexThreadWire struct {
@@ -427,7 +429,7 @@ func (c *localCodexClient) ReconcileSubmission(
 					c.finishSubmission(clientUserMessageID)
 					return LocalCodexSubmissionResolution{
 						State: "accepted", ThreadID: threadID, TurnID: turn.ID,
-						ClientUserMessageID: clientUserMessageID,
+						ClientUserMessageID: clientUserMessageID, turnStatus: turn.Status,
 					}, nil
 				}
 			}
@@ -486,26 +488,26 @@ func (c *localCodexClient) projectRecoveredTurn(threadID string, turn LocalCodex
 }
 
 func (c *localCodexClient) Create(ctx context.Context, cwd, model string) (LocalCodexThread, error) {
-	return c.openThread(ctx, "thread/start", "", cwd, model)
+	return c.openThread(ctx, "thread/start", "", cwd, model, false)
 }
 
 func (c *localCodexClient) Resume(ctx context.Context, threadID, cwd, model string) (LocalCodexThread, error) {
 	if !validUUID(threadID) {
 		return LocalCodexThread{}, errLocalCodexRequest
 	}
-	return c.openThread(ctx, "thread/resume", threadID, cwd, model)
+	return c.openThread(ctx, "thread/resume", threadID, cwd, model, false)
 }
 
 func validLocalCodexApprovalPolicy(policy string) bool {
 	return policy == localCodexApprovalOnRequest || policy == localCodexApprovalNever
 }
 
-func (c *localCodexClient) openThread(ctx context.Context, method, id, cwd, model string) (LocalCodexThread, error) {
+func (c *localCodexClient) openThread(ctx context.Context, method, id, cwd, model string, remote bool) (LocalCodexThread, error) {
 	if !validLocalCodexPath(cwd) || !localCodexModelID.MatchString(model) {
 		return LocalCodexThread{}, errLocalCodexRequest
 	}
 	cwd, err := filepath.EvalSymlinks(cwd)
-	if err != nil || !validLocalCodexPath(cwd) || cwd == string(filepath.Separator) {
+	if err != nil || !validLocalCodexPath(cwd) || isLocalFilesystemRoot(cwd) {
 		return LocalCodexThread{}, errLocalCodexRequest
 	}
 	// Writable threads can otherwise auto-trust a repository and reload its
@@ -517,25 +519,56 @@ func (c *localCodexClient) openThread(ctx context.Context, method, id, cwd, mode
 			break
 		}
 	}
+	config := map[string]any{"projects": projects}
 	params := map[string]any{
 		"cwd": cwd, "model": model, "modelProvider": localCodexProviderID,
 		"permissions": localCodexPermissionID, "runtimeWorkspaceRoots": []string{cwd},
 		"approvalsReviewer": "user",
-		"config":            map[string]any{"projects": projects},
+		"config":            config,
 	}
-	if id == "" {
-		params["approvalPolicy"] = localCodexApprovalOnRequest
-	} else {
-		// Preserve Codex's loaded or persisted policy until the next turn overrides it.
+	approvalPolicy := ""
+	if remote {
+		approvalPolicy = localCodexApprovalNever
+		// Override individual keys without replacing the process's hardening or MCP transport.
+		for _, name := range []string{
+			"browser_use", "browser_use_external", "browser_use_full_cdp_access",
+			"in_app_browser", "computer_use", "request_permissions_tool", "skill_mcp_dependency_install",
+		} {
+			config["features."+name] = false
+		}
+		// A remote thread must not invoke even the host's explicitly configured Computer MCP.
+		if c.computer != nil {
+			prefix := "mcp_servers." + localCodexComputerServer
+			config[prefix+".enabled"], config[prefix+".required"] = false, false
+		}
+	} else if id == "" {
+		approvalPolicy = localCodexApprovalOnRequest
+	}
+	if approvalPolicy != "" {
+		params["approvalPolicy"] = approvalPolicy
+	}
+	if id != "" {
 		params["threadId"] = id
 		params["excludeTurns"] = true
+		if remote {
+			// Codex reuses a subscribed thread's existing config rather than applying resume overrides.
+			var unsubscribed struct{ Status string }
+			if err := c.call(ctx, "thread/unsubscribe", map[string]string{"threadId": id}, &unsubscribed); err != nil {
+				return LocalCodexThread{}, err
+			}
+			switch unsubscribed.Status {
+			case "notLoaded", "notSubscribed", "unsubscribed":
+			default:
+				return LocalCodexThread{}, errLocalCodexRequest
+			}
+		}
 	}
 	var result struct {
-		Thread                                 localCodexThreadWire
-		Cwd, ApprovalPolicy, ApprovalsReviewer string
-		RuntimeWorkspaceRoots                  []string
-		ActivePermissionProfile                struct{ ID string }
-		Sandbox                                struct {
+		Thread                                                localCodexThreadWire
+		Cwd, ApprovalPolicy, ApprovalsReviewer, ModelProvider string
+		RuntimeWorkspaceRoots                                 []string
+		ActivePermissionProfile                               struct{ ID string }
+		Sandbox                                               struct {
 			Type          string
 			NetworkAccess bool
 			WritableRoots []string
@@ -549,9 +582,10 @@ func (c *localCodexClient) openThread(ctx context.Context, method, id, cwd, mode
 		!sameLocalCodexDirectory(cwd, result.Cwd) || result.ActivePermissionProfile.ID != localCodexPermissionID ||
 		len(result.RuntimeWorkspaceRoots) != 1 || !sameLocalCodexDirectory(cwd, result.RuntimeWorkspaceRoots[0]) ||
 		!validLocalCodexApprovalPolicy(result.ApprovalPolicy) ||
-		(id == "" && result.ApprovalPolicy != localCodexApprovalOnRequest) ||
+		(approvalPolicy != "" && result.ApprovalPolicy != approvalPolicy) ||
 		result.ApprovalsReviewer != "user" || result.Sandbox.Type != "workspaceWrite" ||
-		result.Sandbox.NetworkAccess || len(result.Sandbox.WritableRoots) > 0 {
+		result.Sandbox.NetworkAccess || len(result.Sandbox.WritableRoots) > 0 ||
+		(remote && result.ModelProvider != localCodexProviderID) {
 		return LocalCodexThread{}, errLocalCodexRequest
 	}
 	return thread, nil
@@ -576,10 +610,20 @@ func (c *localCodexClient) StartTurnWithClientID(
 	threadID, model, effort, prompt, clientUserMessageID, approvalPolicy string,
 	imagePaths ...string,
 ) (LocalCodexTurn, bool, error) {
+	return c.startTurnWithClientID(ctx, threadID, model, effort, prompt, clientUserMessageID, approvalPolicy, false, imagePaths...)
+}
+
+func (c *localCodexClient) startTurnWithClientID(
+	ctx context.Context,
+	threadID, model, effort, prompt, clientUserMessageID, approvalPolicy string,
+	remote bool,
+	imagePaths ...string,
+) (LocalCodexTurn, bool, error) {
 	input, ok := localCodexTurnInput(prompt, imagePaths)
 	if !ok || !validUUID(threadID) || !localCodexModelID.MatchString(model) ||
 		(effort != "" && !localCodexEffortID.MatchString(effort)) || !validUUID(clientUserMessageID) ||
-		!validLocalCodexApprovalPolicy(approvalPolicy) {
+		!validLocalCodexApprovalPolicy(approvalPolicy) ||
+		(remote && (approvalPolicy != localCodexApprovalNever || len(imagePaths) != 0)) {
 		return LocalCodexTurn{}, false, errLocalCodexRequest
 	}
 	params := map[string]any{
@@ -590,7 +634,7 @@ func (c *localCodexClient) StartTurnWithClientID(
 		params["effort"] = effort
 	}
 	submission := &localCodexSubmissionExecution{
-		clientUserMessageID: clientUserMessageID, threadID: threadID,
+		clientUserMessageID: clientUserMessageID, threadID: threadID, remote: remote,
 	}
 	message, uncertain, err := c.requestRPCWithSubmission(ctx, "turn/start", params, threadID, submission)
 	if err != nil {
@@ -868,6 +912,13 @@ func (c *localCodexClient) handleRequest(message localCodexRPCFrame) {
 		_ = c.writeApproval(ctx, message.ID, "decline")
 		return
 	}
+	c.mu.Lock()
+	remote := c.activeTurns[params.ThreadID].remoteCommandID != ""
+	c.mu.Unlock()
+	if remote {
+		_ = c.writeApproval(ctx, message.ID, "decline")
+		return
+	}
 	approval := LocalCodexApproval{ID: newLocalRootID(), ThreadID: params.ThreadID, TurnID: params.TurnID, ItemID: params.ItemID}
 	if isCommand && (params.Kind == "" || params.Kind == "command") &&
 		!nonNullLocalCodexJSON(params.NetworkApprovalContext) && !nonNullLocalCodexJSON(params.AdditionalPermissions) &&
@@ -986,14 +1037,16 @@ func (c *localCodexClient) handleNotification(method string, params json.RawMess
 		}
 		kind := "turnStarted"
 		scope := localCodexComputerScope{input.ThreadID, turn.ID}
+		remoteCommandID := ""
 		c.mu.Lock()
 		if method == "turn/completed" {
 			kind = "turnCompleted"
 			if diff, ok := c.turnDiffs[localCodexTurnKey{input.ThreadID, turn.ID}]; ok {
-				turn.Diff, turn.Truncated = diff.diff, diff.truncated
+				turn.Diff, turn.Truncated = &diff.diff, diff.truncated
 				delete(c.turnDiffs, localCodexTurnKey{input.ThreadID, turn.ID})
 			}
 			if execution, tracked := c.activeTurns[input.ThreadID]; tracked && execution.turnID == turn.ID {
+				remoteCommandID = execution.remoteCommandID
 				if execution.cancelComputer != nil {
 					execution.cancelComputer()
 				}
@@ -1021,12 +1074,15 @@ func (c *localCodexClient) handleNotification(method string, params json.RawMess
 			}
 		} else if turn.Status == "inProgress" {
 			c.bindTurnLocked(input.ThreadID, turn.ID)
+			if execution := c.activeTurns[input.ThreadID]; execution.turnID == turn.ID {
+				remoteCommandID = execution.remoteCommandID
+			}
 		}
 		c.mu.Unlock()
 		if method == "turn/completed" && c.computer != nil {
 			c.computer.session.stop(scope, false)
 		}
-		c.emit(LocalCodexEvent{Kind: kind, ThreadID: input.ThreadID, TurnID: turn.ID, Turn: &turn})
+		c.emit(LocalCodexEvent{Kind: kind, ThreadID: input.ThreadID, TurnID: turn.ID, Turn: &turn, remoteCommandID: remoteCommandID})
 	case "item/started", "item/completed":
 		var input struct {
 			ThreadID, TurnID string
@@ -1141,13 +1197,16 @@ func (c *localCodexClient) handleNotification(method string, params json.RawMess
 			Changes: append([]LocalCodexFileChange(nil), snapshot.changes...), Truncated: snapshot.truncated,
 		})
 	case "turn/diff/updated":
-		var input struct{ ThreadID, TurnID, Diff string }
+		var input struct {
+			ThreadID, TurnID string
+			Diff             *string
+		}
 		if json.Unmarshal(params, &input) != nil || !validUUID(input.ThreadID) ||
-			!validLocalCodexOpaque(input.TurnID, 256) {
+			!validLocalCodexOpaque(input.TurnID, 256) || input.Diff == nil {
 			c.failProtocol()
 			return
 		}
-		diff, truncated, ok := localCodexBoundedDiff(input.Diff, localCodexMaxDiffBytes, localCodexMaxDiffLines)
+		diff, truncated, ok := localCodexBoundedDiff(*input.Diff, localCodexMaxDiffBytes, localCodexMaxDiffLines)
 		if !ok {
 			c.failProtocol()
 			return
@@ -1162,7 +1221,7 @@ func (c *localCodexClient) handleNotification(method string, params json.RawMess
 		c.mu.Unlock()
 		c.emit(LocalCodexEvent{
 			Kind: "turnDiffUpdated", ThreadID: input.ThreadID, TurnID: input.TurnID,
-			Diff: diff, Truncated: truncated,
+			Diff: &diff, Truncated: truncated,
 		})
 	case "thread/tokenUsage/updated":
 		var input struct {

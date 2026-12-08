@@ -23,6 +23,7 @@ import { SettingsSectionHeader } from "@/components/settings/settings-section-he
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
+import { DesktopRemoteControl } from "@/features/desktop-remote/desktop-remote-control"
 import { DesktopUpdateControl } from "@/features/desktop-update/desktop-update-control"
 
 import { DesktopChangeServerButton } from "./desktop-change-server-button"
@@ -123,6 +124,7 @@ function ConnectionSettings({
                 {t("common.signOut")}
               </Button>
               {changeServerAvailable && <DesktopChangeServerButton compact />}
+              <DesktopRemoteControl login={login} />
             </div>
           </div>
         </SettingsCard>

@@ -12,7 +12,7 @@ import {
 } from "@/adapters/desktop/desktop-adapter"
 import { useAuth } from "@/app/auth-state"
 import { useBootstrap } from "@/app/bootstrap-state"
-import { rememberBrowserUseLoginReturn } from "@/app/external-login-destination"
+import { rememberExternalLoginReturn } from "@/app/external-login-destination"
 import { hasMaintenanceAdminEntry } from "@/app/maintenance-admin-entry"
 import { useProductName } from "@/app/product-branding"
 import {
@@ -205,9 +205,7 @@ export function PublicAuthRoute() {
     )
       return
     if (!isDesktopHost()) {
-      rememberBrowserUseLoginReturn(
-        status === "anonymous" ? location.state : null
-      )
+      rememberExternalLoginReturn(status === "anonymous" ? location.state : null)
     }
   }, [location.pathname, location.state, status])
 

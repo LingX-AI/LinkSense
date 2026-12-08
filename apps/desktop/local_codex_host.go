@@ -149,6 +149,7 @@ func (d *Desktop) cancelInvalidLocalCodex() {
 }
 
 func (d *Desktop) stopLocalCodex() {
+	remoteDone := d.stopRemoteControl(nil)
 	state := &d.localCodex
 	state.mu.Lock()
 	state.closed = true
@@ -162,6 +163,7 @@ func (d *Desktop) stopLocalCodex() {
 		d.closeLocalCodexNotificationsForRun(run.id)
 	}
 	d.releaseLocalCodexKeepRunning()
+	waitForRemoteControlDisconnect(context.Background(), remoteDone)
 }
 
 func (d *Desktop) localCodexHasActiveWork() bool {
@@ -446,6 +448,7 @@ func (d *Desktop) watchLocalCodex(run *desktopLocalCodexRun, relay *localCodexRe
 		break
 	}
 	run.cancel()
+	d.stopRemoteControl(run)
 	if relay != nil {
 		relay.close()
 	}
@@ -474,6 +477,7 @@ func (d *Desktop) emitLocalCodexEvent(run *desktopLocalCodexRun, event LocalCode
 		return
 	}
 	d.performance.noteEvent(event, time.Now())
+	d.recordRemoteControlTurn(run, event)
 	d.handleLocalCodexNotificationEvent(run, event)
 	switch event.Kind {
 	case "turnStarted", "turnCompleted", "approvalRequested", "approvalResolved",

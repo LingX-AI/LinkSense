@@ -104,6 +104,21 @@ A bounded offline proof can reopen the same account's local history for up to
 24 hours after the last successful refresh. Offline mode is read-only and ends
 when the proof, refresh session, or account lease expires.
 
+## Browser control
+
+In the signed-in Desktop workbench, open **Desktop control** and choose one
+local folder to allow browser requests. Open the control page in your browser
+or scan the QR code with your phone. Sign in with the same account on the
+same HTTPS instance. The browser can start a task, continue the most recent remote
+task, stop its active turn, and view its status. Keep the desktop app running
+while using browser control.
+
+Remote tasks use the selected folder and the **Sandbox only** policy. The Web
+page shows the folder name and the remote task status. It has no access to the
+local transcript, files, or other local tasks. Disconnect in the desktop app to
+stop accepting browser requests. A turn the app already accepted can finish
+locally or be stopped from the workbench.
+
 ## Renderer boundary
 
 The trusted renderer can call only these server routes through the MyGo fetch

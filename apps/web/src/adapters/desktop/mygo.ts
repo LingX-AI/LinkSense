@@ -61,6 +61,13 @@ export interface DesktopPerformanceSample {
   webViewMemoryHighWaterBytes: number | null;
 }
 
+export type DesktopRemoteControlState = "off" | "connecting" | "connected" | "unavailable";
+
+export interface DesktopRemoteControlStatus {
+  state: DesktopRemoteControlState;
+  folderName?: string;
+}
+
 /**
  * DesktopUpdateChannel is the update feed the app follows. It is a named
  * string so the generated client exposes the stable/beta union.
@@ -326,6 +333,9 @@ export const Desktop = {
   clearSession: bind<[], void>("Desktop.ClearSession", () => []),
   continueLocalCodexTask: bind<[string, string, string, string, string, string[], string], LocalCodexSubmission>("Desktop.ContinueLocalCodexTask", (threadID: string, model: string, effort: string, prompt: string, clientUserMessageID: string, imageIDs: string[], approvalPolicy: string) => [threadID, model, effort, prompt, clientUserMessageID, imageIDs, approvalPolicy]),
   deleteLocalCodexThread: bind<[string], void>("Desktop.DeleteLocalCodexThread", (threadID: string) => [threadID]),
+  disableRemoteControl: bind<[], DesktopRemoteControlStatus>("Desktop.DisableRemoteControl", () => []),
+  enableRemoteControl: bind<[], DesktopRemoteControlStatus | null>("Desktop.EnableRemoteControl", () => []),
+  getRemoteControl: bind<[], DesktopRemoteControlStatus>("Desktop.GetRemoteControl", () => []),
   getUpdateState: bind<[], DesktopUpdateResult>("Desktop.GetUpdateState", () => []),
   /**
    * GuideComputerPermission uses MyGo's permissionflow.Guide: it opens the

@@ -23,6 +23,7 @@ import { useAuth } from "@/app/auth-state"
 import { useSignOutConfirmation } from "@/components/auth/use-sign-out-confirmation"
 import { Button, buttonVariants } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
+import { DesktopRemoteControl } from "@/features/desktop-remote/desktop-remote-control"
 import { useSearchShortcut } from "@/lib/use-search-shortcut"
 import { cn } from "@/lib/utils"
 
@@ -187,6 +188,7 @@ export function SignedInWorkbench({
           <span className="truncate">{t("common.settings")}</span>
         </Link>
       )}
+      {!readOnly && <DesktopRemoteControl login={login} iconOnly />}
       <Button
         variant="ghost"
         size="icon-sm"

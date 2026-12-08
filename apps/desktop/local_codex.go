@@ -818,7 +818,11 @@ func (c *localCodexClient) requestRPCWithSubmission(
 			c.mu.Unlock()
 			return localCodexRPCFrame{}, false, errLocalCodexBusy
 		}
-		c.activeTurns[startingThread] = localCodexTurnExecution{requestID: id}
+		execution := localCodexTurnExecution{requestID: id}
+		if submission != nil && submission.remote {
+			execution.remoteCommandID = submission.clientUserMessageID
+		}
+		c.activeTurns[startingThread] = execution
 	}
 	if submission != nil {
 		submission.requestID = id

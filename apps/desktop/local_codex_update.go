@@ -9,10 +9,11 @@ import (
 var errLocalCodexBusy = errors.New("DESKTOP_CODEX_BUSY")
 
 type localCodexTurnExecution struct {
-	requestID      uint64
-	turnID         string
-	computerCtx    context.Context
-	cancelComputer context.CancelFunc
+	requestID       uint64
+	turnID          string
+	computerCtx     context.Context
+	cancelComputer  context.CancelFunc
+	remoteCommandID string
 }
 
 type localCodexSubmissionExecution struct {
@@ -22,6 +23,7 @@ type localCodexSubmissionExecution struct {
 	requestID           uint64
 	accepted            bool
 	observed            bool
+	remote              bool
 }
 
 // Replies are correlated even after the IPC caller timed out. A sent start
@@ -83,7 +85,7 @@ func (c *localCodexClient) bindTurnLocked(thread, turn string) {
 		return
 	}
 	execution.turnID = turn
-	if c.computer != nil && validUUID(turn) {
+	if execution.remoteCommandID == "" && c.computer != nil && validUUID(turn) {
 		execution.computerCtx, execution.cancelComputer = context.WithCancel(c.computer.run.ctx)
 	}
 	c.activeTurns[thread] = execution
