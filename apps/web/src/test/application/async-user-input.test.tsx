@@ -1,6 +1,6 @@
 import { screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 import {
   setupApplicationTests,
   conversation,
@@ -21,6 +21,7 @@ describe("asynchronous questions in the conversation page", () => {
   ] as const)(
     "allows answering while the source turn is %s with uncertain delivery=%s and keeps the composer available",
     async (status, uncertainFirst) => {
+      const postMessage = vi.spyOn(window, "postMessage")
       let submitted = false
       let attempts = 0
       const question = () => ({
@@ -156,6 +157,10 @@ describe("asynchronous questions in the conversation page", () => {
             request.method === "POST"
         )
       ).toHaveLength(0)
+      expect(postMessage).not.toHaveBeenCalledWith(
+        expect.objectContaining({ source: "linksense-web" }),
+        expect.any(String)
+      )
     }
   )
 })
