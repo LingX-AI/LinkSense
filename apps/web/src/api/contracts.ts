@@ -1,5 +1,6 @@
 import {
   INTERACTIVE_APPLICATION_FILE_SOURCE,
+  aiHarnessKindSchema,
   diskUsageSchema,
   conversationStartingTurnSchema,
   codexMessagePhaseSchema,
@@ -335,6 +336,7 @@ export const bootstrapSchema = z
     password_email: integrationStatusSchema.optional(),
     registration: sharedRegistrationAvailabilitySchema.optional(),
     knowledge: z.object({ enabled: z.boolean() }).optional(),
+    ai_harness: aiHarnessKindSchema.optional(),
     smtp: integrationStatusSchema.optional(),
     auth: z
       .object({

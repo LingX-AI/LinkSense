@@ -318,6 +318,12 @@ describe("API response contracts", () => {
     ).toBe(false)
   })
 
+  it("rejects a runtime outside the supported bootstrap contract", () => {
+    expect(bootstrapSchema.safeParse({ ai_harness: "other" }).success).toBe(
+      false
+    )
+  })
+
   it("normalizes current user token usage summaries", () => {
     const result = userSchema.parse({
       id: "user-1",

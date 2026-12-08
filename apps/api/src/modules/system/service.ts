@@ -145,6 +145,7 @@ export class SystemService {
       maintenance,
       registration,
       knowledge: { enabled: this.config.knowledge.enabled },
+      ai_harness: this.config.aiHarness,
       auth: {
         password: { status: "available" },
         oidc: {
