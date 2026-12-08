@@ -60,7 +60,7 @@ overrides:
   "uuid@<11.1.1": "11.1.1"
   "valibot@<1.4.2": "1.4.2"
   "exceljs>archiver": "7.0.1"
-  "exceljs>unzipper": "0.12.3"
+  "exceljs>unzipper": "0.12.5"
   "exceljs>uuid": "11.1.1"
 
 patchedDependencies:
