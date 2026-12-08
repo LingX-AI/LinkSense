@@ -2983,13 +2983,10 @@ export const jaJP = {
       working: "作業中",
       capability_use: "プラグインまたはスキルを使用中",
       system_capability_used: "ファイルサービスを使用しました",
-      reconnecting: "再接続中",
-      reconnectingAttempt: "再接続中 {{attempt}}/{{total}}",
+      retrying: "再試行中",
+      retryingAttempt: "再試行中（{{attempt}}/{{total}}）",
       error: "実行中に復旧可能な問題が発生しました",
     },
-    streamDisconnectedBeforeCompletion: "完了前にストリームが切断されました。",
-    streamDisconnectedWarning:
-      "応答ストリームが切断されたためタスクを停止しました",
     nativeActivities: {
       automationRunning: "自動化タスクを処理しています",
       automationFinished: "自動化の操作が終了しました",

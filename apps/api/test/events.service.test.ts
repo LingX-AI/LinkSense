@@ -2965,6 +2965,37 @@ describe("ConversationEventService sanitization and terminal semantics", () => {
     expect(fixture.prisma.pendingRequest.findFirst).not.toHaveBeenCalled();
   });
 
+  it("stores and publishes the native retry notification without changing the running turn", async () => {
+    const fixture = eventFixture();
+    const params = {
+      threadId: "codex-thread-1",
+      turnId: "codex-turn-1",
+      willRetry: true,
+      error: {
+        message: "Reconnecting... 2/5",
+        codexErrorInfo: {
+          responseStreamDisconnected: { httpStatusCode: null },
+        },
+      },
+    };
+
+    await expect(fixture.service.ingest(CONVERSATION_ID, {
+      method: "error",
+      visibility: "user_collapsed",
+      params,
+    })).resolves.toMatchObject({
+      accepted: true,
+      event: { turn_id: TURN_ID, event_type: "error", payload: { params } },
+    });
+    expect(fixture.redis.publishConversationEvent).toHaveBeenCalledWith(
+      CONVERSATION_ID,
+      expect.objectContaining({ turn_id: TURN_ID, payload: expect.objectContaining({ params }) }),
+    );
+    expect(fixture.tx.conversationTurn.updateMany).not.toHaveBeenCalled();
+    expect(fixture.redis.releaseTurnSlot).not.toHaveBeenCalled();
+    expect(fixture.conversations.startPending).not.toHaveBeenCalled();
+  });
+
   it("treats reconnect as the same running native turn without attempts, terminal transition, or input replay", async () => {
     const fixture = eventFixture();
 

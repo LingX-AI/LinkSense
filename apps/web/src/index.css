@@ -1457,8 +1457,7 @@ html[data-desktop-platform="darwin"] .app-shell .conversation-top-bar {
   );
 }
 
-.sidebar-conversation-item[data-running="true"] .sidebar-conversation-link,
-.sidebar-conversation-item[data-warning="true"] .sidebar-conversation-link {
+.sidebar-conversation-item[data-running="true"] .sidebar-conversation-link {
   padding-right: 30px;
 }
 
@@ -1484,10 +1483,7 @@ html[data-desktop-platform="darwin"] .app-shell .conversation-top-bar {
 
   .sidebar-conversation-scroll:has(.sidebar-conversation-item:hover)
     .sidebar-conversation-item:not(:hover):not(:has([data-popup-open]))
-    .sidebar-conversation-running,
-  .sidebar-conversation-scroll:has(.sidebar-conversation-item:hover)
-    .sidebar-conversation-item:not(:hover):not(:has([data-popup-open]))
-    .sidebar-conversation-warning {
+    .sidebar-conversation-running {
     opacity: 1;
   }
 }
@@ -1497,8 +1493,7 @@ html[data-desktop-platform="darwin"] .app-shell .conversation-top-bar {
     padding-right: var(--sidebar-conversation-actions-width);
   }
 
-  .sidebar-conversation-item[data-running="true"] .sidebar-conversation-link,
-  .sidebar-conversation-item[data-warning="true"] .sidebar-conversation-link {
+  .sidebar-conversation-item[data-running="true"] .sidebar-conversation-link {
     padding-right: calc(var(--sidebar-conversation-actions-width) + 22px);
   }
 
@@ -1507,8 +1502,7 @@ html[data-desktop-platform="darwin"] .app-shell .conversation-top-bar {
     opacity: 1;
   }
 
-  .sidebar-conversation-running,
-  .sidebar-conversation-warning {
+  .sidebar-conversation-running {
     right: var(--sidebar-conversation-actions-width);
     opacity: 1;
   }
@@ -7306,26 +7300,6 @@ button.annotation-hover-file:focus-visible {
 .turn-reconnecting-icon {
   display: inline-flex;
   align-items: center;
-}
-
-.turn-reconnect-failure {
-  display: flex;
-  width: min(100%, 48rem);
-  align-items: center;
-  gap: 12px;
-  margin-top: 0;
-  border: 1px solid var(--app-border);
-  border-radius: 16px;
-  padding: 14px 16px;
-  background: transparent;
-  color: var(--app-text);
-  font-size: var(--app-ui-font-size);
-  font-weight: 500;
-  line-height: var(--app-ui-copy-line-height);
-}
-
-.turn-reconnect-failure-icon {
-  flex: none;
 }
 
 .native-activity-collapsible {

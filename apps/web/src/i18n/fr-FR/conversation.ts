@@ -720,13 +720,10 @@ export const conversation = {
     working: "Travail en cours",
     capability_use: "Utilisation d’un plugin ou d’une compétence",
     system_capability_used: "Service de fichiers utilisé",
-    reconnecting: "Reconnexion",
-    reconnectingAttempt: "Reconnexion {{attempt}}/{{total}}",
+    retrying: "Nouvelle tentative",
+    retryingAttempt: "Nouvelle tentative ({{attempt}}/{{total}})",
     error: "Un problème récupérable est survenu pendant l’exécution",
   },
-  streamDisconnectedBeforeCompletion: "flux déconnecté avant la fin.",
-  streamDisconnectedWarning:
-    "Tâche arrêtée après la déconnexion du flux de réponse",
   nativeActivities: {
     automationRunning: "Gestion des automatisations",
     automationFinished: "Opération d’automatisation terminée",

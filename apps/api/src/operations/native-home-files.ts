@@ -4,7 +4,11 @@ import { copyFile, cp, lstat, mkdir, readFile, readdir, writeFile } from "node:f
 import { join, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { parse, stringify } from "smol-toml";
-import { coreMcpServerKey, managedBrowserMcpServerKey } from "@linksense/shared";
+import {
+  coreMcpServerKey,
+  linkSenseModelStreamMaxRetries,
+  managedBrowserMcpServerKey,
+} from "@linksense/shared";
 import { PERSONAL_PLUGIN_MARKETPLACE_NAME } from "../modules/capabilities/user-home-materializer.js";
 
 export const nativeHomeTemporaryEntries: ReadonlySet<string> = new Set(["tmp", ".tmp", "thread-writer-locks"]);
@@ -70,7 +74,7 @@ function portableConfiguration(source: string): Record<string, unknown> {
         wire_api: "responses",
         env_key: "LINKSENSE_MODEL_GATEWAY_TOKEN",
         supports_websockets: true,
-        stream_max_retries: 2,
+        stream_max_retries: linkSenseModelStreamMaxRetries,
         websocket_connect_timeout_ms: 12000,
         requires_openai_auth: false,
       },
