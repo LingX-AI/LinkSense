@@ -119,6 +119,21 @@ it("keeps a gateway outage retryable for the Desktop offline workbench", async (
 })
 
 it.each([
+  [200, "text/html"],
+  [404, "application/json"],
+] as const)("rejects an unrelated bootstrap response (%i, %s) without requiring an app update", async (status, contentType) => {
+  desktop.serverUrl = "https://instance.example.test"
+  desktop.fetch.mockResolvedValue(
+    new Response(null, { status, headers: { "Content-Type": contentType } })
+  )
+
+  await expect(
+    apiRequest("/system/bootstrap", { schema: z.unknown() })
+  ).rejects.toMatchObject({ status, errorCode: "API_RESPONSE_INVALID" })
+  expect(desktop.requireUpdate).not.toHaveBeenCalled()
+})
+
+it.each([
   ["native fetch", "plugin:fetch.Fetch", true, ""],
   ["another native method", "Desktop.other", true, ""],
   ["the browser", "plugin:fetch.Fetch", false, ""],

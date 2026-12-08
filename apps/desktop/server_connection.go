@@ -20,9 +20,14 @@ type serverConnectionFlow struct {
 	profile         *ServerProfile
 	errorCode       string
 	requiredVersion string
+	addressInput    ui.Ref
+	selectAddress   bool
+	switching       bool
 	verifying       bool
+	saving          bool
 	httpConfirmed   bool
 	generation      uint64
+	cancelVerify    context.CancelFunc
 }
 
 func (d *Desktop) presentDesktopWindow() {
@@ -30,11 +35,18 @@ func (d *Desktop) presentDesktopWindow() {
 	flow := d.connectionFlow
 	d.mu.RUnlock()
 	if flow != nil && flow.window != nil && !flow.window.IsDestroyed() {
-		flow.window.Show()
-		flow.window.Focus()
+		flow.present()
 		return
 	}
 	d.presentMainWindow()
+}
+
+func (flow *serverConnectionFlow) present() {
+	if flow.window.IsMinimized() {
+		flow.window.Restore()
+	}
+	flow.window.Show()
+	flow.window.Focus()
 }
 
 func (d *Desktop) activateServerProfile(profile ServerProfile, fixed bool, dataRoot string) error {
@@ -67,19 +79,21 @@ func (d *Desktop) openServerConnectionWindow(dataRoot, initialOrigin, initialErr
 		d.mu.Unlock()
 		if initialOrigin != "" {
 			flow.prefill(initialOrigin)
-		} else {
-			flow.window.Show()
-			flow.window.Focus()
 		}
+		flow.present()
 		return
 	}
 	if initialOrigin == "" {
 		initialOrigin = d.pendingConnectOrigin
 	}
+	if initialOrigin == "" {
+		initialOrigin = d.serverProfile.Origin
+	}
+	switching := d.session != nil
 	d.pendingConnectOrigin = ""
 	flow := &serverConnectionFlow{
 		desktop: d, dataRoot: dataRoot, origin: initialOrigin, errorCode: initialError,
-		requiredVersion: requiredVersion,
+		requiredVersion: requiredVersion, switching: switching, selectAddress: switching,
 	}
 	d.connectionFlow = flow
 	d.mu.Unlock()
@@ -88,75 +102,128 @@ func (d *Desktop) openServerConnectionWindow(dataRoot, initialOrigin, initialErr
 		Content: ui.View(flow.view),
 	})
 	flow.window = win
+	win.OnClose(func(event *mygo.CloseEvent) {
+		if flow.saving && !d.quitting.Load() {
+			event.PreventDefault()
+		}
+	})
+	win.OnClosed(func() {
+		flow.stopVerification()
+		d.mu.Lock()
+		current := d.connectionFlow == flow
+		if current {
+			d.connectionFlow = nil
+		}
+		d.mu.Unlock()
+		if current && switching {
+			d.presentMainWindow()
+		}
+	})
 }
 
 func (flow *serverConnectionFlow) view(c *ui.Context) {
 	tx := locales.In(desktopCurrentLocale())
-	theme := c.Theme()
-	ui.Column(c).Fill().Padding(28).Gap(16).Children(func() {
-		if flow.profile != nil {
-			ui.Text(c, tx.ServerConfirmTitle()).Role(ui.RoleHeading).Level(1)
-			ui.Text(c, tx.ServerConfirmDescription()).TextColor(theme.TextMuted)
-			ui.Column(c).Padding(16).Gap(12).Radius(10).Background(theme.Surface).Children(func() {
-				ui.Text(c, tx.ServerInstanceName()).TextColor(theme.TextMuted)
-				ui.Text(c, flow.profile.DisplayName).Selectable()
-				ui.Text(c, tx.ServerAddress()).TextColor(theme.TextMuted)
-				ui.Text(c, flow.profile.Origin).Selectable()
-			})
-			if strings.HasPrefix(flow.profile.Origin, "http://") {
-				ui.Text(c, tx.ServerHTTPWarning()).TextColor(theme.Warning).Role(ui.RoleStatus)
+	ui.Column(c).Fill().Children(func() {
+		ui.Scroll(c).Grow(1).Basis(0).Padding(24, 28, 12).Gap(12).Children(func() {
+			flow.connectionDetails(c, tx)
+		})
+		ui.Row(c).Padding(12, 28, 24).Gap(8).Wrap().Justify(ui.End).Children(func() {
+			if flow.switching {
+				ui.Button(c, tx.ServerCancel()).Disabled(flow.saving).OnClick(func() { flow.window.Close() })
+			} else if flow.profile == nil {
+				ui.Button(c, tx.Quit()).OnClick(func() { mygo.App.Quit() })
 			}
-			if flow.errorCode != "" {
-				ui.Text(c, flow.errorMessage(tx)).TextColor(theme.Danger).Role(ui.RoleAlert)
-			}
-			ui.Spacer(c)
-			ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
-				if ui.Button(c, tx.ServerBack()).Clicked() {
-					flow.profile = nil
-					flow.errorCode = ""
-					flow.requiredVersion = ""
-					flow.httpConfirmed = false
-					return
-				}
-				confirmLabel := tx.ServerConfirm()
-				if strings.HasPrefix(flow.profile.Origin, "http://") && !flow.httpConfirmed {
-					confirmLabel = tx.ServerConfirmHTTP()
-				}
-				if ui.PrimaryButton(c, confirmLabel).Clicked() {
-					flow.confirm()
-				}
-			})
-			return
-		}
-
-		ui.Text(c, tx.ServerConnectionTitle()).Role(ui.RoleHeading).Level(1)
-		ui.Text(c, tx.ServerConnectionDescription()).TextColor(theme.TextMuted)
-		input := ui.TextInput(c, &flow.origin).
-			Label(tx.ServerOriginLabel()).
-			Placeholder(tx.ServerOriginPlaceholder()).
-			AutoFocus()
-		if server, err := parseServerURL(flow.origin); err == nil && server.Scheme == "http" {
-			ui.Text(c, tx.ServerHTTPWarning()).TextColor(theme.Warning).Role(ui.RoleStatus)
-		}
-		if flow.errorCode != "" {
-			ui.Text(c, flow.errorMessage(tx)).TextColor(theme.Danger).Role(ui.RoleAlert)
-		}
-		if flow.verifying {
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Role(ui.RoleStatus).Children(func() {
-				ui.Spinner(c).Label(tx.ServerConnecting())
-				ui.Text(c, tx.ServerConnecting()).TextColor(theme.TextMuted)
-			})
-		}
-		ui.Spacer(c)
-		ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
-			ui.Button(c, tx.Quit()).OnClick(func() { mygo.App.Quit() })
-			if ui.PrimaryButton(c, tx.ServerConnect()).
-				Disabled(flow.verifying || strings.TrimSpace(flow.origin) == "").
-				Clicked() || input.Submitted() {
-				flow.verify()
+			if flow.profile != nil {
+				flow.confirmationActions(c, tx)
+			} else {
+				ui.PrimaryButton(c, tx.ServerConnect()).
+					Disabled(flow.verifying || strings.TrimSpace(flow.origin) == "").
+					OnClick(flow.verify)
 			}
 		})
 	})
+	if flow.switching && !flow.saving {
+		c.OnWindowShortcut(0, ui.KeyEscape, func() { flow.window.Close() })
+	}
+}
+
+func (flow *serverConnectionFlow) connectionDetails(c *ui.Context, tx locales.Messages) {
+	theme := c.Theme()
+	if flow.profile != nil {
+		ui.Text(c, tx.ServerConfirmTitle()).FontSize(20).Role(ui.RoleHeading).Level(1)
+		ui.Text(c, tx.ServerConfirmDescription()).TextColor(theme.TextMuted)
+		ui.Column(c).Padding(12).Gap(5).Radius(10).Background(theme.Surface).Children(func() {
+			ui.Text(c, tx.ServerInstanceName()).TextColor(theme.TextMuted)
+			ui.Text(c, flow.profile.DisplayName).Selectable()
+			ui.Text(c, tx.ServerAddress()).TextColor(theme.TextMuted)
+			ui.Text(c, flow.profile.Origin).Selectable()
+		})
+		if strings.HasPrefix(flow.profile.Origin, "http://") {
+			ui.Text(c, tx.ServerHTTPWarning()).TextColor(theme.Warning).Role(ui.RoleStatus)
+		}
+		if flow.switching {
+			ui.Text(c, tx.ServerChangeDescription()).TextColor(theme.TextMuted)
+		}
+	} else {
+		title := tx.ServerConnectionTitle()
+		if flow.switching {
+			title = tx.ServerChangeTitle()
+		}
+		ui.Text(c, title).FontSize(20).Role(ui.RoleHeading).Level(1)
+		ui.Text(c, tx.ServerConnectionDescription()).TextColor(theme.TextMuted)
+		field := ui.Field(c, tx.ServerOriginLabel(), func() {
+			ui.TextInput(c, &flow.origin).
+				Ref(&flow.addressInput).
+				Placeholder(tx.ServerOriginPlaceholder()).
+				Keyboard(ui.KeyboardURL).
+				ReadOnly(flow.verifying).
+				AutoFocus().
+				OnChange(func() {
+					flow.errorCode = ""
+					flow.requiredVersion = ""
+				}).
+				OnSubmit(flow.verify)
+			if flow.selectAddress {
+				flow.addressInput.SelectAll(c)
+				flow.selectAddress = false
+			}
+		})
+		if flow.errorCode == "DESKTOP_SERVER_URL_INVALID" {
+			field.Error(flow.errorMessage(tx))
+		}
+		if server, err := parseServerURL(flow.origin); err == nil && server.Scheme == "http" {
+			ui.Text(c, tx.ServerHTTPWarning()).TextColor(theme.Warning).Role(ui.RoleStatus)
+		}
+	}
+	if flow.errorCode != "" && flow.errorCode != "DESKTOP_SERVER_URL_INVALID" {
+		ui.Text(c, flow.errorMessage(tx)).TextColor(theme.Danger).Role(ui.RoleAlert)
+	}
+	if flow.verifying || flow.saving {
+		label := tx.ServerConnecting()
+		if flow.saving {
+			label = tx.ServerSaving()
+		}
+		ui.Row(c).Gap(8).AlignItems(ui.Center).Role(ui.RoleStatus).Children(func() {
+			ui.Spinner(c)
+			ui.Text(c, label).TextColor(theme.TextMuted)
+		})
+	}
+}
+
+func (flow *serverConnectionFlow) confirmationActions(c *ui.Context, tx locales.Messages) {
+	ui.Button(c.Key("edit-server-address"), tx.ServerBack()).Disabled(flow.saving).AutoFocus().
+		OnClick(func() {
+			flow.profile = nil
+			flow.errorCode = ""
+			flow.requiredVersion = ""
+			flow.httpConfirmed = false
+			flow.selectAddress = true
+		})
+	label := tx.ServerConfirm()
+	if strings.HasPrefix(flow.profile.Origin, "http://") && !flow.httpConfirmed {
+		label = tx.ServerConfirmHTTP()
+	}
+	ui.PrimaryButton(c, label).Disabled(flow.saving).OnClick(flow.confirm)
 }
 
 func (flow *serverConnectionFlow) errorMessage(tx locales.Messages) string {
@@ -169,6 +236,8 @@ func (flow *serverConnectionFlow) errorMessage(tx locales.Messages) string {
 		return tx.ServerSaveFailed()
 	case "DESKTOP_SIGN_OUT_REQUIRED":
 		return tx.ServerSignOutRequired()
+	case "DESKTOP_CREDENTIAL_STORE_UNAVAILABLE":
+		return tx.ServerSignOutFailed()
 	case "DESKTOP_UPDATE_REQUIRED":
 		return tx.ServerUpdateRequired(flow.requiredVersion)
 	default:
@@ -177,7 +246,7 @@ func (flow *serverConnectionFlow) errorMessage(tx locales.Messages) string {
 }
 
 func (flow *serverConnectionFlow) verify() {
-	if flow.verifying {
+	if flow.verifying || strings.TrimSpace(flow.origin) == "" {
 		return
 	}
 	origin, err := parseServerURL(flow.origin)
@@ -192,19 +261,22 @@ func (flow *serverConnectionFlow) verify() {
 	flow.profile = nil
 	flow.httpConfirmed = false
 	flow.verifying = true
-	flow.generation++
+	ctx, cancel := context.WithCancel(context.Background())
+	flow.cancelVerify = cancel
 	generation := flow.generation
 	go func() {
+		defer cancel()
 		currentVersion := ""
 		if !mygo.IsDev() {
 			currentVersion = desktopAppVersion()
 		}
-		profile, err := discoverServerProfile(context.Background(), origin, nil, currentVersion)
+		profile, err := discoverServerProfile(ctx, origin, nil, currentVersion)
 		flow.window.Update(func() {
 			if generation != flow.generation {
 				return
 			}
 			flow.verifying = false
+			flow.cancelVerify = nil
 			if err != nil {
 				flow.errorCode = err.Error()
 				flow.desktop.recordDiagnosticError(flow.errorCode)
@@ -219,15 +291,27 @@ func (flow *serverConnectionFlow) verify() {
 	}()
 }
 
+func (flow *serverConnectionFlow) stopVerification() {
+	flow.generation++
+	if flow.cancelVerify != nil {
+		flow.cancelVerify()
+		flow.cancelVerify = nil
+	}
+	flow.verifying = false
+}
+
 func (flow *serverConnectionFlow) prefill(origin string) {
 	update := func() {
-		flow.generation++
+		if flow.saving {
+			return
+		}
+		flow.stopVerification()
 		flow.origin = origin
 		flow.profile = nil
 		flow.errorCode = ""
 		flow.requiredVersion = ""
 		flow.httpConfirmed = false
-		flow.verifying = false
+		flow.selectAddress = true
 	}
 	if flow.window == nil {
 		update()
@@ -237,44 +321,87 @@ func (flow *serverConnectionFlow) prefill(origin string) {
 }
 
 func (flow *serverConnectionFlow) confirm() {
-	if flow.profile == nil {
+	if flow.profile == nil || flow.saving {
 		return
 	}
 	if strings.HasPrefix(flow.profile.Origin, "http://") && !flow.httpConfirmed {
 		flow.httpConfirmed = true
 		return
 	}
-	flow.desktop.mu.RLock()
-	previous, fixed := flow.desktop.session, flow.desktop.fixedServer
-	flow.desktop.mu.RUnlock()
-	if previous != nil {
-		if fixed {
-			return
-		}
-		if err := previous.admitServerChange(true); err != nil {
-			flow.errorCode = err.Error()
-			flow.desktop.recordDiagnosticError(flow.errorCode)
-			return
-		}
-	}
-	if err := newServerProfileStore(flow.dataRoot).Save(*flow.profile); err != nil {
-		if previous != nil {
-			previous.retired.Store(false)
-		}
+	previous, err := flow.desktop.beginServerChange()
+	if err != nil {
 		flow.errorCode = err.Error()
 		flow.desktop.recordDiagnosticError(flow.errorCode)
 		return
 	}
+	flow.saving = true
+	flow.errorCode = ""
 	profile := *flow.profile
+	go func() {
+		err := saveServerChange(flow.dataRoot, profile, previous)
+		if err == nil && previous != nil {
+			flow.desktop.deactivateServerForChange()
+		}
+		flow.window.Update(func() {
+			flow.saving = false
+			if flow.window.IsDestroyed() || flow.desktop.quitting.Load() {
+				return
+			}
+			if err != nil {
+				flow.errorCode = err.Error()
+				flow.desktop.recordDiagnosticError(flow.errorCode)
+				if previous != nil {
+					if win := flow.desktop.mainWindow(); win != nil && !win.IsDestroyed() {
+						win.Page().Reload()
+					}
+				}
+				return
+			}
+			if err := flow.desktop.activateServerProfile(profile, false, flow.dataRoot); err != nil {
+				flow.errorCode = err.Error()
+				return
+			}
+			// Keep the connection window until the new workbench exists.
+			flow.window.Destroy()
+		})
+	}()
+}
+
+func (d *Desktop) beginServerChange() (*sessionTransport, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.fixedServer {
+		return nil, errors.New("DESKTOP_SERVER_FIXED")
+	}
+	previous := d.session
 	if previous != nil {
-		flow.desktop.deactivateServerForChange()
+		if !previous.active() {
+			return nil, errors.New("DESKTOP_HOST_NOT_READY")
+		}
+		if previous.signOutPending.Load() {
+			return nil, errors.New("DESKTOP_SIGN_OUT_REQUIRED")
+		}
+		previous.markSignOut()
+		if d.login != nil {
+			d.login.cancel()
+		}
 	}
-	if err := flow.desktop.activateServerProfile(profile, false, flow.dataRoot); err != nil {
-		flow.errorCode = err.Error()
-		return
+	return previous, nil
+}
+
+func saveServerChange(dataRoot string, profile ServerProfile, previous *sessionTransport) (err error) {
+	if previous != nil {
+		defer func() {
+			if err != nil {
+				previous.signOutPending.Store(false)
+			}
+		}()
+		previous.clearAccount()
+		if err := previous.clearRefreshSession(); err != nil {
+			return err
+		}
 	}
-	// MyGo quits when the last window closes, so keep this one until the workbench opens.
-	flow.window.Destroy()
+	return newServerProfileStore(dataRoot).Save(profile)
 }
 
 func connectDeepLink(raw string) (*url.URL, error) {
@@ -294,70 +421,52 @@ func connectDeepLink(raw string) (*url.URL, error) {
 }
 
 func (d *Desktop) handleConnectOrigin(origin string) {
-	d.mu.RLock()
-	fixed := d.fixedServer
-	flow := d.connectionFlow
-	server := d.server
-	session := d.session
-	dataRoot := d.dataRoot
-	d.mu.RUnlock()
-	if fixed {
-		return
-	}
-	if flow != nil && flow.window != nil && !flow.window.IsDestroyed() {
-		flow.prefill(origin)
-		return
-	}
-	if server == nil || session == nil || dataRoot == "" {
-		d.mu.Lock()
-		d.pendingConnectOrigin = origin
-		d.mu.Unlock()
-		return
-	}
-	if session.admitServerChange(false) != nil {
-		return
-	}
 	mygo.App.WhenReady(func() {
 		d.mu.RLock()
-		current := d.session == session && session.active()
+		fixed, session, flow, dataRoot := d.fixedServer, d.session, d.connectionFlow, d.dataRoot
 		d.mu.RUnlock()
-		if current {
-			d.openServerConnectionWindow(dataRoot, origin, "", "")
+		if fixed || d.quitting.Load() || (flow != nil && flow.saving) {
+			return
 		}
+		if session != nil && !session.canPrefillServerChange() {
+			return
+		}
+		if session == nil && flow == nil {
+			d.mu.Lock()
+			d.pendingConnectOrigin = origin
+			d.mu.Unlock()
+			return
+		}
+		d.openServerConnectionWindow(dataRoot, origin, "", "")
 	})
 }
 
 func (d *Desktop) ChangeServer(ctx context.Context) error {
-	if err := d.checkCaller(ctx); err != nil {
-		return err
-	}
-	if err := d.ensureServerChangeAllowed(); err != nil {
-		return err
-	}
+	err := errors.New("DESKTOP_HOST_NOT_READY")
 	mygo.RunOnMain(func() {
-		d.mu.RLock()
-		callerErr, dataRoot := d.checkCallerLocked(ctx), d.dataRoot
-		d.mu.RUnlock()
-		if callerErr == nil {
-			d.openServerConnectionWindow(dataRoot, "", "", "")
+		err = d.checkCaller(ctx)
+		if err == nil {
+			err = d.showServerChangeWindow()
 		}
 	})
-	return nil
+	return err
 }
 
-func (d *Desktop) ensureServerChangeAllowed() error {
+func (d *Desktop) showServerChangeWindow() error {
 	d.mu.RLock()
 	fixed := d.fixedServer
 	session := d.session
+	flow := d.connectionFlow
 	dataRoot := d.dataRoot
 	d.mu.RUnlock()
 	if fixed {
 		return errors.New("DESKTOP_SERVER_FIXED")
 	}
-	if session == nil || dataRoot == "" {
+	if dataRoot == "" || d.quitting.Load() || (session == nil && flow == nil) {
 		return errors.New("DESKTOP_HOST_NOT_READY")
 	}
-	return session.admitServerChange(false)
+	d.openServerConnectionWindow(dataRoot, "", "", "")
+	return nil
 }
 
 func (d *Desktop) deactivateServerForChange() {

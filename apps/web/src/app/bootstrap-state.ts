@@ -5,6 +5,7 @@ import type { BootstrapStatus } from "@/api/contracts"
 export type BootstrapContextValue = {
   bootstrap?: BootstrapStatus
   isLoading: boolean
+  isRetrying?: boolean
   error: unknown
   refetch: () => void
 }

@@ -124,6 +124,10 @@ func (d *Desktop) ClearSession(ctx context.Context) error {
 		d.mu.Unlock()
 		return errors.New("DESKTOP_HOST_NOT_READY")
 	}
+	if session.signOutPending.Load() {
+		d.mu.Unlock()
+		return errors.New("DESKTOP_SIGN_OUT_REQUIRED")
+	}
 	session.markSignOut()
 	attempt := d.login
 	d.mu.Unlock()

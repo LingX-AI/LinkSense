@@ -508,10 +508,13 @@ func (t *sessionTransport) requestSignOut() {
 }
 
 func (t *sessionTransport) clearSession() error {
+	defer t.signOutPending.Store(false)
+	return t.clearRefreshSession()
+}
+
+func (t *sessionTransport) clearRefreshSession() error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	// Clear intent even if the transport was retired before acquiring mu.
-	defer t.signOutPending.Store(false)
 	if !t.active() {
 		return errors.New("DESKTOP_HOST_NOT_READY")
 	}
@@ -567,31 +570,17 @@ func (t *sessionTransport) sessionBlocked() (bool, error) {
 	return t.refreshBlocked()
 }
 
-// A native confirmation cannot wait for an exchange or secure-store write
-// on the UI thread. Once reserved, queued auth requests cannot start while
-// the new profile is saved.
-func (t *sessionTransport) admitServerChange(reserve bool) error {
+// An unsolicited deep link can prefill a configured client only after sign-out.
+func (t *sessionTransport) canPrefillServerChange() bool {
 	if !t.mu.TryLock() {
-		return errors.New("DESKTOP_SIGN_OUT_REQUIRED")
+		return false
 	}
 	defer t.mu.Unlock()
-	if !t.active() {
-		return errors.New("DESKTOP_HOST_NOT_READY")
+	if !t.active() || t.signOutPending.Load() {
+		return false
 	}
 	blocked, err := t.refreshBlocked()
-	if err != nil {
-		return errors.New("DESKTOP_CREDENTIAL_STORE_UNAVAILABLE")
-	}
-	// refreshBlocked also covers sign-out intent. A server switch requires
-	// the completed sign-out so its disk cleanup cannot race a later sign-in.
-	if !blocked || t.signOutPending.Load() {
-		return errors.New("DESKTOP_SIGN_OUT_REQUIRED")
-	}
-	if reserve {
-		t.retired.Store(true)
-		t.authEpoch.Add(1)
-	}
-	return nil
+	return err == nil && blocked && !t.signOutPending.Load()
 }
 
 func (t *sessionTransport) allowNewSession() error {

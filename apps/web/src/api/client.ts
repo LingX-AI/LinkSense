@@ -103,7 +103,7 @@ export function validateResponseBuild(headers: Headers): void {
   }
 }
 
-function validateHostResponse(response: Response): void {
+function validateHostResponse(response: Response, path?: string): void {
   if (!isDesktopHost()) {
     validateResponseBuild(response.headers)
     return
@@ -113,6 +113,16 @@ function validateHostResponse(response: Response): void {
   // Reverse proxies can return an outage before the request reaches the API.
   if (protocol === null && response.status >= 500) return
   void response.body?.cancel().catch(() => undefined)
+  if (
+    path === "/system/bootstrap" &&
+    protocol === null &&
+    !response.headers.has(SERVER_BUILD_HEADER) &&
+    (response.status === 404 ||
+      !/^application\/json\s*(?:;|$)/i.test(response.headers.get("Content-Type") ?? ""))
+  ) {
+    // The configured address answered, but it did not serve the Desktop API.
+    throw new ApiError({ status: response.status, errorCode: "API_RESPONSE_INVALID" })
+  }
   requireDesktopUpdate()
   throw new ApiError({ status: 409, errorCode: "DESKTOP_UPDATE_REQUIRED" })
 }
@@ -455,7 +465,7 @@ async function rawRequest<TSchema extends z.ZodType>(
   }
 
   assertResponseLoginSessionCurrent(response, responseBoundary)
-  validateHostResponse(response)
+  validateHostResponse(response, path)
   if (!response.ok) {
     await parseError(response, responseBoundary)
   }

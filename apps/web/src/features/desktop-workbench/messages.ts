@@ -179,6 +179,11 @@ const zhCN = {
     status: { pending: "待处理", inProgress: "进行中", completed: "已完成" },
   },
   modelUnavailable: "此任务的模型已不可用，请选择其他模型后继续。",
+  serverRecovery: {
+    title: "无法连接到服务器",
+    description: "请检查网络连接后重试。如果服务器地址已更改，请在这里更新。",
+    retrying: "正在重新连接服务器…",
+  },
   settings: {
     title: "桌面设置",
     connection: "LinkSense 连接",
@@ -186,7 +191,9 @@ const zhCN = {
     account: "账号",
     signedIn: "已登录",
     server: "服务器地址",
-    changeServer: "退出登录并更换服务器",
+    changeServer: "更换服务器地址",
+    changeServerOpening: "正在打开服务器连接窗口…",
+    changeServerOpenFailed: "无法打开服务器连接窗口，请重试。",
     models: "可用模型",
     modelsDescription: "本机任务使用当前 LinkSense 实例的模型配置进行推理。",
     refreshModels: "刷新模型列表",
@@ -412,6 +419,12 @@ export const desktopWorkbenchMessages = {
       },
     },
     modelUnavailable: "Choose another model to continue this task.",
+    serverRecovery: {
+      title: "Can’t connect to the server",
+      description:
+        "Check your network connection and try again. If the server address has changed, update it here.",
+      retrying: "Reconnecting to the server…",
+    },
     settings: {
       title: "Desktop settings",
       connection: "LinkSense connection",
@@ -419,7 +432,10 @@ export const desktopWorkbenchMessages = {
       account: "Account",
       signedIn: "Signed in",
       server: "Server address",
-      changeServer: "Sign out and change server",
+      changeServer: "Change server address",
+      changeServerOpening: "Opening the server connection window…",
+      changeServerOpenFailed:
+        "Couldn’t open the server connection window. Try again.",
       models: "Available models",
       modelsDescription:
         "Local tasks use your LinkSense instance’s model settings for inference.",
@@ -665,6 +681,12 @@ export const desktopWorkbenchMessages = {
       },
     },
     modelUnavailable: "Elige otro modelo para continuar con esta tarea.",
+    serverRecovery: {
+      title: "No se puede conectar con el servidor",
+      description:
+        "Comprueba la conexión de red y vuelve a intentarlo. Si ha cambiado la dirección del servidor, actualízala aquí.",
+      retrying: "Volviendo a conectar con el servidor…",
+    },
     settings: {
       title: "Configuración de escritorio",
       connection: "Conexión con LinkSense",
@@ -672,7 +694,10 @@ export const desktopWorkbenchMessages = {
       account: "Cuenta",
       signedIn: "Sesión iniciada",
       server: "Dirección del servidor",
-      changeServer: "Cerrar sesión y cambiar de servidor",
+      changeServer: "Cambiar dirección del servidor",
+      changeServerOpening: "Abriendo la ventana de conexión con el servidor…",
+      changeServerOpenFailed:
+        "No se pudo abrir la ventana de conexión con el servidor. Vuelve a intentarlo.",
       models: "Modelos disponibles",
       modelsDescription:
         "Las tareas locales usan la configuración de modelos de tu instancia de LinkSense para la inferencia.",
@@ -920,6 +945,12 @@ export const desktopWorkbenchMessages = {
       },
     },
     modelUnavailable: "Escolha outro modelo para continuar esta tarefa.",
+    serverRecovery: {
+      title: "Não foi possível conectar ao servidor",
+      description:
+        "Verifique a conexão de rede e tente novamente. Se o endereço do servidor mudou, atualize-o aqui.",
+      retrying: "Reconectando ao servidor…",
+    },
     settings: {
       title: "Configurações do aplicativo",
       connection: "Conexão com o LinkSense",
@@ -927,7 +958,10 @@ export const desktopWorkbenchMessages = {
       account: "Conta",
       signedIn: "Sessão iniciada",
       server: "Endereço do servidor",
-      changeServer: "Sair e trocar de servidor",
+      changeServer: "Alterar endereço do servidor",
+      changeServerOpening: "Abrindo a janela de conexão com o servidor…",
+      changeServerOpenFailed:
+        "Não foi possível abrir a janela de conexão com o servidor. Tente novamente.",
       models: "Modelos disponíveis",
       modelsDescription:
         "As tarefas locais usam as configurações de modelos da sua instância do LinkSense para a inferência.",
@@ -1178,6 +1212,12 @@ export const desktopWorkbenchMessages = {
       },
     },
     modelUnavailable: "Choisissez un autre modèle pour poursuivre cette tâche.",
+    serverRecovery: {
+      title: "Impossible de se connecter au serveur",
+      description:
+        "Vérifiez votre connexion réseau, puis réessayez. Si l’adresse du serveur a changé, mettez-la à jour ici.",
+      retrying: "Reconnexion au serveur…",
+    },
     settings: {
       title: "Paramètres de l’application",
       connection: "Connexion à LinkSense",
@@ -1185,7 +1225,10 @@ export const desktopWorkbenchMessages = {
       account: "Compte",
       signedIn: "Connecté",
       server: "Adresse du serveur",
-      changeServer: "Se déconnecter et changer de serveur",
+      changeServer: "Changer l’adresse du serveur",
+      changeServerOpening: "Ouverture de la fenêtre de connexion au serveur…",
+      changeServerOpenFailed:
+        "Impossible d’ouvrir la fenêtre de connexion au serveur. Réessayez.",
       models: "Modèles disponibles",
       modelsDescription:
         "Les tâches locales utilisent la configuration des modèles de votre instance LinkSense pour l’inférence.",
@@ -1423,6 +1466,12 @@ export const desktopWorkbenchMessages = {
       status: { pending: "未着手", inProgress: "進行中", completed: "完了" },
     },
     modelUnavailable: "このタスクを続けるには、別のモデルを選択してください。",
+    serverRecovery: {
+      title: "サーバーに接続できません",
+      description:
+        "ネットワーク接続を確認してから再試行してください。サーバーアドレスが変わった場合は、ここで更新できます。",
+      retrying: "サーバーに再接続しています…",
+    },
     settings: {
       title: "デスクトップアプリの設定",
       connection: "LinkSense への接続",
@@ -1430,7 +1479,10 @@ export const desktopWorkbenchMessages = {
       account: "アカウント",
       signedIn: "ログイン済み",
       server: "サーバーアドレス",
-      changeServer: "ログアウトしてサーバーを変更",
+      changeServer: "サーバーアドレスを変更",
+      changeServerOpening: "サーバー接続ウィンドウを開いています…",
+      changeServerOpenFailed:
+        "サーバー接続ウィンドウを開けませんでした。再試行してください。",
       models: "利用可能なモデル",
       modelsDescription:
         "ローカルタスクの推論には、接続先の LinkSense インスタンスのモデル設定が使われます。",

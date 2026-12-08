@@ -66,6 +66,16 @@ func (msgs Messages) ServerConnectionTitle() string {
 	return Catalog.Format(msgs.locale, "serverConnectionTitle", nil)
 }
 
+// ServerChangeTitle says "更换服务器地址"
+// in the language the app shows.
+func ServerChangeTitle() string { return In(i18n.Locale()).ServerChangeTitle() }
+
+// ServerChangeTitle says "更换服务器地址"
+// in the language of msgs.
+func (msgs Messages) ServerChangeTitle() string {
+	return Catalog.Format(msgs.locale, "serverChangeTitle", nil)
+}
+
 // ServerConnectionDescription says "输入组织或自托管 LinkSense 实例的完整地址。"
 // in the language the app shows.
 func ServerConnectionDescription() string { return In(i18n.Locale()).ServerConnectionDescription() }
@@ -166,6 +176,16 @@ func (msgs Messages) ServerConfirmDescription() string {
 	return Catalog.Format(msgs.locale, "serverConfirmDescription", nil)
 }
 
+// ServerChangeDescription says "…"
+// in the language the app shows.
+func ServerChangeDescription() string { return In(i18n.Locale()).ServerChangeDescription() }
+
+// ServerChangeDescription says "…"
+// in the language of msgs.
+func (msgs Messages) ServerChangeDescription() string {
+	return Catalog.Format(msgs.locale, "serverChangeDescription", nil)
+}
+
 // ServerInstanceName says "实例名称"
 // in the language the app shows.
 func ServerInstanceName() string { return In(i18n.Locale()).ServerInstanceName() }
@@ -216,6 +236,26 @@ func (msgs Messages) ServerBack() string {
 	return Catalog.Format(msgs.locale, "serverBack", nil)
 }
 
+// ServerCancel says "取消"
+// in the language the app shows.
+func ServerCancel() string { return In(i18n.Locale()).ServerCancel() }
+
+// ServerCancel says "取消"
+// in the language of msgs.
+func (msgs Messages) ServerCancel() string {
+	return Catalog.Format(msgs.locale, "serverCancel", nil)
+}
+
+// ServerSaving says "正在保存服务器地址…"
+// in the language the app shows.
+func ServerSaving() string { return In(i18n.Locale()).ServerSaving() }
+
+// ServerSaving says "正在保存服务器地址…"
+// in the language of msgs.
+func (msgs Messages) ServerSaving() string {
+	return Catalog.Format(msgs.locale, "serverSaving", nil)
+}
+
 // ServerProfileInvalid says "已保存的服务器配置无效，请重新连接。"
 // in the language the app shows.
 func ServerProfileInvalid() string { return In(i18n.Locale()).ServerProfileInvalid() }
@@ -236,14 +276,24 @@ func (msgs Messages) ServerSaveFailed() string {
 	return Catalog.Format(msgs.locale, "serverSaveFailed", nil)
 }
 
-// ServerSignOutRequired says "请先完成当前服务器的退出登录，再重试。"
+// ServerSignOutRequired says "正在退出登录，请稍候重试。"
 // in the language the app shows.
 func ServerSignOutRequired() string { return In(i18n.Locale()).ServerSignOutRequired() }
 
-// ServerSignOutRequired says "请先完成当前服务器的退出登录，再重试。"
+// ServerSignOutRequired says "正在退出登录，请稍候重试。"
 // in the language of msgs.
 func (msgs Messages) ServerSignOutRequired() string {
 	return Catalog.Format(msgs.locale, "serverSignOutRequired", nil)
+}
+
+// ServerSignOutFailed says "无法从系统凭据库清除原登录凭据。请解锁凭据库或允许访问，然后重试。"
+// in the language the app shows.
+func ServerSignOutFailed() string { return In(i18n.Locale()).ServerSignOutFailed() }
+
+// ServerSignOutFailed says "无法从系统凭据库清除原登录凭据。请解锁凭据库或允许访问，然后重试。"
+// in the language of msgs.
+func (msgs Messages) ServerSignOutFailed() string {
+	return Catalog.Format(msgs.locale, "serverSignOutFailed", nil)
 }
 
 // ServerUpdateRequired says "此 LinkSense 实例要求桌面客户端 {version} 或更高版本。请先升级客户端。"

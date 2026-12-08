@@ -130,7 +130,7 @@ func (d *Desktop) installShell(dataRoot string) {
 	mygo.App.OnLocaleChanged(setMenus)
 	mygo.App.OnActivate(func(hasVisibleWindows bool) {
 		if !hasVisibleWindows {
-			d.presentMainWindow()
+			d.presentDesktopWindow()
 		}
 	})
 	mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) { d.quitting.Store(true) })
@@ -142,9 +142,22 @@ func (d *Desktop) shellMenus(tx locales.Messages) (*mygo.Menu, *mygo.Menu) {
 }
 
 func (d *Desktop) shellMenusForPlatform(tx locales.Messages, platform string) (*mygo.Menu, *mygo.Menu) {
-	show := func(*mygo.MenuItem, *mygo.Window) { d.presentMainWindow() }
+	show := func(*mygo.MenuItem, *mygo.Window) { d.presentDesktopWindow() }
 	openSettings := func(*mygo.MenuItem, *mygo.Window) { d.navigateMainWindow("/settings/desktop") }
 	newTask := func(*mygo.MenuItem, *mygo.Window) { d.navigateMainWindow("/desktop/workbench/local") }
+	d.mu.RLock()
+	canChangeServer := !d.fixedServer && (d.session != nil || d.connectionFlow != nil)
+	d.mu.RUnlock()
+	changeServerItem := func() *mygo.MenuItem {
+		return &mygo.MenuItem{
+			ID: "change-server", Label: tx.ServerChangeTitle() + "…",
+			Click: func(*mygo.MenuItem, *mygo.Window) {
+				if err := d.showServerChangeWindow(); err != nil {
+					d.recordDiagnosticError(err.Error())
+				}
+			},
+		}
+	}
 	// The native menu targets the current selection without waiting on the main thread.
 	stopComputer := func(*mygo.MenuItem, *mygo.Window) {
 		go d.emergencyStopLocalCodexComputer("")
@@ -190,6 +203,9 @@ func (d *Desktop) shellMenusForPlatform(tx locales.Messages, platform string) (*
 		mygo.Separator(),
 		&mygo.MenuItem{ID: "settings", Label: settingsLabel, Accelerator: commandKey + "+,", Click: openSettings},
 	)
+	if canChangeServer && platform == "darwin" {
+		appSubmenu = append(appSubmenu, changeServerItem())
+	}
 	if platform == "darwin" {
 		appSubmenu = append(appSubmenu, &mygo.MenuItem{
 			ID: "stop-computer", Label: tx.StopComputerControl(),
@@ -207,13 +223,18 @@ func (d *Desktop) shellMenusForPlatform(tx locales.Messages, platform string) (*
 		&mygo.MenuItem{Role: mygo.RoleQuit},
 	)
 	appMenu := &mygo.MenuItem{Role: mygo.RoleAppMenu, Submenu: appSubmenu}
+	fileSubmenu := []*mygo.MenuItem{
+		{ID: "new-task", Label: tx.NewTask(), Accelerator: commandKey + "+N", Click: newTask},
+	}
+	if canChangeServer && platform == "windows" {
+		fileSubmenu = append(fileSubmenu, changeServerItem())
+	}
 	appItems := []*mygo.MenuItem{
 		appMenu,
-		{Role: mygo.RoleFileMenu, Submenu: []*mygo.MenuItem{
-			{ID: "new-task", Label: tx.NewTask(), Accelerator: commandKey + "+N", Click: newTask},
+		{Role: mygo.RoleFileMenu, Submenu: append(fileSubmenu,
 			mygo.Separator(),
-			{Role: mygo.RoleClose},
-		}},
+			&mygo.MenuItem{Role: mygo.RoleClose},
+		)},
 		{Role: mygo.RoleEditMenu},
 		// The native View role keeps its localized label, but MyGo would expand
 		// a bare role into page-zoom commands. Back and Forward use the WebView's
@@ -235,7 +256,12 @@ func (d *Desktop) shellMenusForPlatform(tx locales.Messages, platform string) (*
 		{ID: "show-window", Label: tx.ShowWindow(), Click: show},
 		{ID: "new-task", Label: tx.NewTask(), Click: newTask},
 		{ID: "settings", Label: settingsLabel, Click: openSettings},
-		{ID: "close-to-tray", Label: closeToTrayLabel, Type: mygo.MenuItemCheckbox, Checked: d.closeToTray,
+	}
+	if canChangeServer {
+		trayItems = append(trayItems, changeServerItem())
+	}
+	trayItems = append(trayItems,
+		&mygo.MenuItem{ID: "close-to-tray", Label: closeToTrayLabel, Type: mygo.MenuItemCheckbox, Checked: d.closeToTray,
 			Click: func(item *mygo.MenuItem, _ *mygo.Window) {
 				enabled := item.IsChecked()
 				if err := preferences.Set(closeToTrayPreference, enabled); err != nil {
@@ -246,7 +272,7 @@ func (d *Desktop) shellMenusForPlatform(tx locales.Messages, platform string) (*
 				d.closeToTray = enabled
 			}},
 		mygo.Separator(),
-		{Role: mygo.RoleQuit, Label: tx.Quit()},
-	}
+		&mygo.MenuItem{Role: mygo.RoleQuit, Label: tx.Quit()},
+	)
 	return mygo.NewMenu(appItems), mygo.NewMenu(trayItems)
 }

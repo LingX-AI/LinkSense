@@ -465,7 +465,55 @@ func TestServerConfirmationBackReturnsToEditableOrigin(t *testing.T) {
 	}
 }
 
-func TestServerChangeKeepsTheActiveInstanceUntilConfirmed(t *testing.T) {
+func TestServerChangeFormKeepsItsActionsVisibleAndSupportsKeyboardCorrection(t *testing.T) {
+	previousLocale := desktopCurrentLocale
+	t.Cleanup(func() { desktopCurrentLocale = previousLocale })
+	for _, locale := range locales.Catalog.Languages() {
+		t.Run(locale, func(t *testing.T) {
+			desktopCurrentLocale = func() string { return locale }
+			tx := locales.In(locale)
+			const width, height = 480, 350
+			origin := "http://127.0.0.1:1"
+			flow := &serverConnectionFlow{origin: origin, switching: true, selectAddress: true}
+			tester := ui.NewTester(flow.view, width, height)
+			if !tester.Focused(tx.ServerOriginLabel()) {
+				t.Fatal("the server address field did not receive focus")
+			}
+			tester.Type("not an origin")
+			if flow.origin != "not an origin" {
+				t.Fatalf("typing did not replace the prefilled origin: %q", flow.origin)
+			}
+			tester.Key(0, ui.KeyEnter)
+			if flow.errorCode != "DESKTOP_SERVER_URL_INVALID" || !tester.HasText(tx.ServerOriginInvalid()) {
+				t.Fatal("submitting an invalid origin did not explain the error")
+			}
+			tester.Type("x")
+			if flow.errorCode != "" || tester.HasText(tx.ServerOriginInvalid()) {
+				t.Fatal("editing did not clear the stale validation error")
+			}
+
+			profile := testServerProfile("http://" + strings.Repeat(strings.Repeat("a", 59)+".", 4) + "example")
+			profile.DisplayName = strings.Repeat("a", 120)
+			flow.origin, flow.profile = profile.Origin, &profile
+			tester.Frame()
+			for _, label := range []string{tx.ServerCancel(), tx.ServerBack(), tx.ServerConfirmHTTP()} {
+				box, ok := tester.Find(label)
+				if !ok || box.X < 0 || box.Y < 0 || box.X+box.W > width || box.Y+box.H > height {
+					t.Fatalf("%q is clipped at the minimum window size: %+v", label, box)
+				}
+			}
+			if !tester.Focused(tx.ServerBack()) {
+				t.Fatal("confirmation did not focus the edit action")
+			}
+			tester.Key(0, ui.KeyEnter)
+			if flow.profile != nil || !tester.Focused(tx.ServerOriginLabel()) {
+				t.Fatal("keyboard editing did not restore address focus")
+			}
+		})
+	}
+}
+
+func TestConfirmedServerChangeClearsLocalSignInAndKeepsHistoryIsolated(t *testing.T) {
 	root := t.TempDir()
 	oldProfile := testServerProfile("https://old.example.test")
 	if err := newServerProfileStore(root).Save(oldProfile); err != nil {
@@ -481,15 +529,18 @@ func TestServerChangeKeepsTheActiveInstanceUntilConfirmed(t *testing.T) {
 		desktopWorkbench: true,
 	}
 	desktop.configure(oldProfile, store, root)
-	desktop.session.signedOut = true
+	oldSession := desktop.session
+	seedRefreshSession(t, oldSession, strings.Repeat("s", 48), time.Now().Add(time.Hour))
 	desktop.account.set(accountFixture, time.Now().Add(time.Hour))
+	oldLease, _ := desktop.account.lease()
 	oldHome := filepath.Join(
 		root, localCodexDirectory,
 		serverCredentialKey(oldProfile.InstanceID, oldServer, accountFixture),
 	)
 
-	if err := desktop.ensureServerChangeAllowed(); err != nil {
-		t.Fatal(err)
+	previous, err := desktop.beginServerChange()
+	if err != nil || previous != oldSession {
+		t.Fatalf("could not confirm a new address without signing out first: %v", err)
 	}
 	if desktop.server == nil || desktop.session == nil || desktop.serverProfile != oldProfile ||
 		desktop.desktopLoginPath != oldProfile.DesktopLoginPath {
@@ -507,8 +558,11 @@ func TestServerChangeKeepsTheActiveInstanceUntilConfirmed(t *testing.T) {
 	if oldHome == newHome {
 		t.Fatal("different server instances share a Codex home")
 	}
-	if err := newServerProfileStore(root).Save(newProfile); err != nil {
+	if err := saveServerChange(root, newProfile, previous); err != nil {
 		t.Fatal(err)
+	}
+	if storeHasSession(store) || desktop.localCodexLeaseAuthorized(oldLease, true) {
+		t.Fatal("confirmed switch kept the old credential or lease usable")
 	}
 	desktop.deactivateServerForChange()
 	if desktop.server != nil || desktop.session != nil || desktop.serverProfile.Origin != "" ||
@@ -517,5 +571,10 @@ func TestServerChangeKeepsTheActiveInstanceUntilConfirmed(t *testing.T) {
 	}
 	if stored, err := newServerProfileStore(root).Load(); err != nil || *stored != newProfile {
 		t.Fatalf("confirmed switch lost the new profile: %+v, %v", stored, err)
+	}
+	desktop.configure(newProfile, store, root)
+	desktop.account.set(accountFixture, time.Now().Add(time.Hour))
+	if oldSession.active() || desktop.localCodexLeaseAuthorized(oldLease, true) {
+		t.Fatal("activating the new server revived a lease from the previous server")
 	}
 }

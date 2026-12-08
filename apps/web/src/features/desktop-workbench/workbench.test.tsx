@@ -16,17 +16,20 @@ import {
   type RenderOptions,
 } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
-import { MemoryRouter, useLocation } from "react-router-dom"
+import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { supportedLocales } from "@linksense/shared"
 
 import App from "@/App"
 import { initializeDesktopHost } from "@/adapters/desktop/desktop-adapter"
+import { ApiError } from "@/api/client"
 import { bootstrapSchema, userSchema } from "@/api/contracts"
 import { beginLoginSession, setAccessToken } from "@/api/session"
 import { AuthProvider } from "@/app/auth-context"
 import { AuthContext, type AuthContextValue } from "@/app/auth-state"
 import { BootstrapProvider } from "@/app/bootstrap-context"
 import { BootstrapContext } from "@/app/bootstrap-state"
+import { BootstrapGate, PublicAuthRoute } from "@/app/route-guards"
 import i18n from "@/i18n"
 
 import { maxLocalImagesTotalBytes } from "./local-codex-bridge"
@@ -38,6 +41,7 @@ const native = vi.hoisted(() => ({
   hostInfo: vi.fn(),
   request: vi.fn(),
   openExternal: vi.fn(),
+  changeServer: vi.fn(),
   recheck: vi.fn(),
   choose: vi.fn(),
   status: vi.fn(),
@@ -83,6 +87,7 @@ vi.mock("@/adapters/desktop/mygo", () => ({
     info: native.hostInfo,
     notificationsSupported: () => false,
     openExternal: native.openExternal,
+    changeServer: native.changeServer,
     checkLocalCodex: native.recheck,
     chooseLocalCodex: native.choose,
     localCodexStatus: native.status,
@@ -283,6 +288,17 @@ function Location() {
 }
 
 const activeBootstrap = bootstrapSchema.parse({ initialized: true })
+const hostInfo = {
+  bridgeVersion: 1,
+  serverUrl: "https://fixture.example",
+  platform: "darwin",
+  version: "1.0.0",
+  desktopWorkbench: true,
+}
+const unreachableServer = new ApiError({
+  status: 0,
+  errorCode: "NETWORK_UNAVAILABLE",
+})
 const fixtureUser = {
   name: "Verified fixture user",
   email: "fixture@example.test",
@@ -290,6 +306,63 @@ const fixtureUser = {
   status: "active",
   registration_source: "organization_invitation",
 } as const
+
+async function configureChangeableServer(serverUrl = hostInfo.serverUrl) {
+  native.hostInfo.mockResolvedValue({
+    ...hostInfo,
+    serverUrl,
+    canChangeServer: true,
+  })
+  native.changeServer.mockResolvedValue(undefined)
+  await initializeDesktopHost()
+}
+
+function renderStartupFailure({
+  error = unreachableServer,
+  credentialStoreUnavailable = false,
+}: {
+  error?: ApiError
+  credentialStoreUnavailable?: boolean
+} = {}) {
+  const retry = vi.fn()
+  const signOut = vi.fn()
+  render(
+    <BootstrapContext.Provider
+      value={{
+        bootstrap: credentialStoreUnavailable ? activeBootstrap : undefined,
+        error: credentialStoreUnavailable ? null : error,
+        isLoading: false,
+        refetch: retry,
+      }}
+    >
+      <AuthContext.Provider
+        value={{
+          status: credentialStoreUnavailable ? "error" : "anonymous",
+          user: null,
+          acceptSession: vi.fn(),
+          refreshUser: vi.fn(),
+          retryRestore: retry,
+          restoreCredentialStoreStatus: credentialStoreUnavailable
+            ? "unavailable"
+            : undefined,
+          desktopOfflineSuppressed: true,
+          signOut,
+        }}
+      >
+        <MemoryRouter initialEntries={["/login"]}>
+          <Routes>
+            <Route element={<BootstrapGate />}>
+              <Route element={<PublicAuthRoute />}>
+                <Route path="/login" element={<h1>Sign-in fixture</h1>} />
+              </Route>
+            </Route>
+          </Routes>
+        </MemoryRouter>
+      </AuthContext.Provider>
+    </BootstrapContext.Provider>
+  )
+  return { retry, signOut }
+}
 
 function renderApp(
   initialPath: string,
@@ -508,13 +581,7 @@ beforeEach(async () => {
   vi.resetAllMocks()
   await i18n.changeLanguage("en-US")
   native.present = true
-  native.hostInfo.mockResolvedValue({
-    bridgeVersion: 1,
-    serverUrl: "https://fixture.example",
-    platform: "darwin",
-    version: "1.0.0",
-    desktopWorkbench: true,
-  })
+  native.hostInfo.mockResolvedValue(hostInfo)
   native.listen.mockImplementation((listener: (event: unknown) => void) => {
     receive = listener
     return () => {
@@ -1740,6 +1807,7 @@ describe("macOS desktop workbench", () => {
   })
 
   it("shows desktop connection status, model reasoning effort, and Codex details and confirms sign-out", async () => {
+    await configureChangeableServer()
     const installed = { ...ready, path: "/fixture/bin/codex" }
     native.recheck.mockResolvedValue(installed)
     native.status.mockResolvedValue(installed)
@@ -1770,6 +1838,14 @@ describe("macOS desktop workbench", () => {
       screen.queryByRole("button", { name: i18n.t("settings.modelSettings") })
     ).toBeNull()
 
+    await userEvent.click(
+      screen.getByRole("button", { name: "Change server address" })
+    )
+    expect(native.changeServer).toHaveBeenCalledExactlyOnceWith()
+    expect(signOut).not.toHaveBeenCalled()
+    expect(screen.queryByRole("dialog")).toBeNull()
+    expect(screen.getByText(fixtureUser.email)).toBeVisible()
+
     const signOutButton = screen.getByRole("button", {
       name: i18n.t("common.signOut"),
     })
@@ -1782,6 +1858,179 @@ describe("macOS desktop workbench", () => {
       within(dialog).getByRole("button", { name: i18n.t("common.signOut") })
     )
     expect(signOut).toHaveBeenCalledExactlyOnceWith()
+  })
+
+  it("keeps the saved address and allows recovery after the native connection window fails to open", async () => {
+    const origin = "http://[2001:db8::1]:8080"
+    await configureChangeableServer(origin)
+    const pending = deferred()
+    native.changeServer.mockReturnValueOnce(
+      pending.promise.then(() => {
+        throw new Error("fixture bridge failure")
+      })
+    )
+    const { retry, signOut } = renderStartupFailure()
+    const interaction = userEvent.setup()
+    const changeServer = screen.getByRole("button", {
+      name: "Change server address",
+    })
+
+    expect(screen.getByText(origin)).toBeVisible()
+    expect(screen.queryByRole("link")).toBeNull()
+    await interaction.tab()
+    expect(changeServer).toHaveFocus()
+    await interaction.keyboard("{Enter}{Enter}")
+    expect(changeServer).toHaveFocus()
+    expect(changeServer).toHaveAttribute("aria-disabled", "true")
+    expect(changeServer).toHaveAttribute("aria-busy", "true")
+    expect(screen.getByText("Opening the server connection window…")).toHaveAttribute(
+      "role",
+      "status"
+    )
+    expect(native.changeServer).toHaveBeenCalledExactlyOnceWith()
+
+    await act(async () => pending.resolve(undefined))
+    expect(changeServer).toHaveFocus()
+    expect(changeServer).not.toHaveAttribute("aria-busy")
+    expect(
+      screen.getByText("Couldn’t open the server connection window. Try again.")
+    ).toHaveAttribute("role", "alert")
+    expect(screen.queryByText("fixture bridge failure")).toBeNull()
+    expect(screen.getByText(origin)).toBeVisible()
+
+    await interaction.keyboard("{Enter}")
+    expect(native.changeServer).toHaveBeenCalledTimes(2)
+    expect(screen.queryByText(/couldn’t open the server connection window/i)).toBeNull()
+    expect(retry).not.toHaveBeenCalled()
+    await interaction.tab()
+    expect(screen.getByRole("button", { name: "Retry" })).toHaveFocus()
+    await interaction.keyboard("{Enter}")
+    expect(retry).toHaveBeenCalledTimes(1)
+    expect(signOut).not.toHaveBeenCalled()
+    expect(native.clearSession).not.toHaveBeenCalled()
+  })
+
+  it("keeps both recovery actions and keyboard focus available during a server retry", async () => {
+    await configureChangeableServer()
+    const pending = deferred()
+    native.restoreLocal.mockResolvedValue(null)
+    native.request.mockResolvedValue(
+      new Response("<!doctype html><title>Server offline</title>", {
+        headers: { "Content-Type": "text/html" },
+      })
+    )
+    const client = new QueryClient()
+    const view = render(
+      <QueryClientProvider client={client}>
+        <BootstrapProvider>
+          <AuthProvider>
+            <MemoryRouter initialEntries={["/login"]}>
+              <App />
+            </MemoryRouter>
+          </AuthProvider>
+        </BootstrapProvider>
+      </QueryClientProvider>
+    )
+    try {
+      const retry = await screen.findByRole("button", { name: "Retry" }, {
+        timeout: 3000,
+      })
+      const change = screen.getByRole("button", { name: "Change server address" })
+      const calls = native.request.mock.calls.length
+      native.request.mockImplementationOnce(async () => {
+        await pending.promise
+        return new Response("Unavailable", { status: 503 })
+      })
+      const keyboard = userEvent.setup()
+      retry.focus()
+      await keyboard.keyboard("{Enter}{Enter}")
+      expect(native.request).toHaveBeenCalledTimes(calls + 1)
+      expect(retry).toHaveFocus()
+      expect(retry).toHaveAttribute("aria-busy", "true")
+      expect(change).toBeEnabled()
+      expect(screen.getByText(hostInfo.serverUrl)).toBeVisible()
+      expect(screen.getByText("Reconnecting to the server…")).toBeInTheDocument()
+
+      await act(async () => pending.resolve(undefined))
+      await waitFor(() => expect(retry).not.toHaveAttribute("aria-busy"), {
+        timeout: 3000,
+      })
+      expect(retry).toHaveFocus()
+      expect(change).toBeVisible()
+    } finally {
+      view.unmount()
+      client.clear()
+    }
+  })
+
+  it.each([
+    "fixed instance",
+    "Web browser",
+    "desktop update required",
+    "credential store unavailable",
+  ])("keeps recovery specific to a changeable Desktop server (%s)", async (kind) => {
+    if (kind !== "fixed instance") await configureChangeableServer()
+    if (kind === "Web browser") native.present = false
+    renderStartupFailure({
+      error:
+        kind === "desktop update required"
+          ? new ApiError({ status: 409, errorCode: "DESKTOP_UPDATE_REQUIRED" })
+          : undefined,
+      credentialStoreUnavailable: kind === "credential store unavailable",
+    })
+
+    expect(screen.getByRole("button", { name: "Retry" })).toBeVisible()
+    expect(screen.queryByRole("button", { name: "Change server address" })).toBeNull()
+    expect(screen.queryByText(hostInfo.serverUrl)).toBeNull()
+    expect(native.changeServer).not.toHaveBeenCalled()
+    if (kind === "desktop update required") {
+      expect(screen.getByRole("alert")).toHaveTextContent(
+        i18n.t("errors.desktopUpdateRequired")
+      )
+    }
+    if (kind === "credential store unavailable") {
+      expect(screen.getByRole("alert")).toHaveTextContent(
+        i18n.t("desktopLogin.credentialRestoreFailedDescription")
+      )
+    }
+  })
+
+  it.each([
+    ["zh-CN", "更换服务器地址"],
+    ["en-US", "Change server address"],
+    ["es-ES", "Cambiar dirección del servidor"],
+    ["pt-BR", "Alterar endereço do servidor"],
+    ["fr-FR", "Changer l’adresse du serveur"],
+    ["ja-JP", "サーバーアドレスを変更"],
+    ["xx", "更换服务器地址"],
+  ])("localizes the server recovery screen in %s", async (locale, action) => {
+    await configureChangeableServer()
+    await i18n.changeLanguage(locale)
+    renderStartupFailure()
+
+    expect(screen.getByRole("button", { name: action })).toBeVisible()
+    const keys = [
+      "serverRecovery.title",
+      "serverRecovery.description",
+      "serverRecovery.retrying",
+      "settings.changeServer",
+      "settings.changeServerOpening",
+      "settings.changeServerOpenFailed",
+    ]
+    for (const key of keys) {
+      const values = supportedLocales.map((language) =>
+        i18n.getResource(language, "translation", `desktopWorkbench.${key}`)
+      )
+      expect(new Set(values).size).toBe(supportedLocales.length)
+      for (const value of values) expect(value).toEqual(expect.any(String))
+      expect(i18n.t(`desktopWorkbench.${key}`)).toBe(
+        i18n.getResource(
+          locale === "xx" ? "zh-CN" : locale,
+          "translation",
+          `desktopWorkbench.${key}`
+        )
+      )
+    }
   })
 
   it("refreshes the model directory and scopes late results to the signed-in account", async () => {
@@ -2391,20 +2640,13 @@ describe("macOS desktop workbench", () => {
     "applies a native read-only grant on offline startup (%s)",
     async (outcome) => {
       setAccessToken(null)
+      await configureChangeableServer()
       const client = new QueryClient()
       const reconnect = deferred()
       const savedArtifact = "/fixture/workspace/result.txt"
       onlineManager.setOnline(false)
-      native.restoreLocal.mockResolvedValue(
-        outcome === "denied"
-          ? null
-          : {
-              ownerId: owner,
-              expiresAt: dayjs()
-                .add(outcome === "expired" ? -1 : 1, "minute")
-                .toISOString(),
-            }
-      )
+      const offlineGrant = deferred()
+      native.restoreLocal.mockReturnValue(offlineGrant.promise)
       native.clearSession.mockImplementation(async () => {
         native.restoreLocal.mockResolvedValue(null)
       })
@@ -2491,9 +2733,28 @@ describe("macOS desktop workbench", () => {
         </QueryClientProvider>
       )
       try {
+        expect(
+          await screen.findByRole("button", { name: "Change server address" })
+        ).toBeEnabled()
+        expect(screen.getByRole("button", { name: "Retry" })).toBeEnabled()
+        await act(async () =>
+          offlineGrant.resolve(
+            outcome === "denied"
+              ? null
+              : {
+                  ownerId: owner,
+                  expiresAt: dayjs()
+                    .add(outcome === "expired" ? -1 : 1, "minute")
+                    .toISOString(),
+                }
+          )
+        )
         if (granted) {
           expect(await screen.findByText(recordedMessage)).toBeVisible()
           expect(screen.getByText(title("offlineHistory"))).toBeVisible()
+          expect(
+            screen.queryByRole("button", { name: "Change server address" })
+          ).toBeNull()
           expect(
             screen.queryByRole("textbox", {
               name: i18n.t("conversation.messageInput"),
@@ -2528,10 +2789,16 @@ describe("macOS desktop workbench", () => {
           )
         } else {
           expect(await screen.findByRole("alert")).toHaveTextContent(
-            i18n.t("bootstrap.unavailableDescription", {
-              productName: "LinkSense",
-            })
+            "If the server address has changed, update it here."
           )
+          expect(screen.getByText("https://fixture.example")).toBeVisible()
+          expect(screen.queryByRole("link")).toBeNull()
+          await userEvent.click(
+            screen.getByRole("button", { name: "Change server address" })
+          )
+          expect(native.changeServer).toHaveBeenCalledExactlyOnceWith()
+          expect(native.clearSession).not.toHaveBeenCalled()
+          expect(screen.getByText("https://fixture.example")).toBeVisible()
           expect(native.recheck).not.toHaveBeenCalled()
           expect(native.history).not.toHaveBeenCalled()
           expect(screen.queryByText(recordedMessage)).toBeNull()

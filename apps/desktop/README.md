@@ -91,10 +91,14 @@ preferences. It contains no plaintext credential file. The `ServerProfile`
 contains only the instance ID, origin, display name, desktop login path, and
 minimum Desktop version.
 
-Signing out clears the Desktop refresh session and stops the local Codex
-runtime. A generic package can then open the connection window. It replaces the
-active profile only after the user verifies and confirms the new instance. The
-next account or server receives a different local Codex home and session lease.
+In a generic package, **Change Server Address…** opens the native connection
+window from the LinkSense menu on macOS, the File menu on Windows, the tray
+menu, or Desktop settings. When the saved address is unreachable before
+sign-in, the recovery screen shows it with **Change server address** and
+**Retry**. Confirming a verified address signs out on this device and stops
+the local Codex runtime without contacting the previous server. The active
+profile changes only after confirmation. Local history stays associated with
+its original server and account.
 
 A bounded offline proof can reopen the same account's local history for up to
 24 hours after the last successful refresh. Offline mode is read-only and ends

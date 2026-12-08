@@ -60,10 +60,12 @@ func TestShellWorkbenchComputerStopRetiresOnlyTheWindowGrant(t *testing.T) {
 }
 
 func TestShellTrayMenuIsCompactAndStandard(t *testing.T) {
+	desktop := &Desktop{}
+	desktop.configure(testServerProfile("https://fixture.example.test"), &memoryCredentialStore{}, t.TempDir())
 	for _, locale := range []string{"zh-CN", "en-US", "es-ES", "fr-FR", "ja-JP", "pt-BR"} {
 		t.Run(locale, func(t *testing.T) {
 			tx := locales.In(locale)
-			_, tray := (&Desktop{}).shellMenus(tx)
+			_, tray := desktop.shellMenus(tx)
 			items := tray.Items()
 			want := []struct {
 				id    string
@@ -72,6 +74,7 @@ func TestShellTrayMenuIsCompactAndStandard(t *testing.T) {
 				{"show-window", tx.ShowWindow()},
 				{"new-task", tx.NewTask()},
 				{"settings", tx.Preferences()},
+				{"change-server", tx.ServerChangeTitle() + "…"},
 				{"close-to-tray", tx.CloseToTray()},
 				{"", ""},
 				{"", tx.Quit()},

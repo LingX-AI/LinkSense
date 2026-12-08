@@ -9,7 +9,6 @@ import { useTranslation } from "react-i18next"
 
 import {
   canChangeDesktopServer,
-  changeDesktopServer,
   getDesktopInstanceName,
   getDesktopServerUrl,
   openDesktopExternal,
@@ -26,6 +25,7 @@ import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
 import { DesktopUpdateControl } from "@/features/desktop-update/desktop-update-control"
 
+import { DesktopChangeServerButton } from "./desktop-change-server-button"
 import { useDesktopModelPreference } from "./use-desktop-model-preference"
 import { useLocalCodex } from "./use-local-codex"
 import { useWorkbenchLogin } from "./workbench-session"
@@ -112,7 +112,7 @@ function ConnectionSettings({
                 <dd>{server ?? t("common.notAvailable")}</dd>
               </div>
             </dl>
-            <div className="flex flex-wrap gap-2">
+            <div className="flex flex-wrap items-start gap-2">
               <Button
                 type="button"
                 variant="outline"
@@ -122,17 +122,7 @@ function ConnectionSettings({
               >
                 {t("common.signOut")}
               </Button>
-              {changeServerAvailable && (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  aria-haspopup="dialog"
-                  onClick={() => openSignOutConfirmation(changeDesktopServer)}
-                >
-                  {t("desktopWorkbench.settings.changeServer")}
-                </Button>
-              )}
+              {changeServerAvailable && <DesktopChangeServerButton compact />}
             </div>
           </div>
         </SettingsCard>

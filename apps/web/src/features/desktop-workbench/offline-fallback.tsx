@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query"
 import dayjs from "dayjs"
 import { matchPath, useLocation } from "react-router-dom"
 
+import { canChangeDesktopServer } from "@/adapters/desktop/desktop-adapter"
 import { LoadingState } from "@/components/feedback/page-state"
 
 import { localCodex } from "./local-codex-bridge"
@@ -51,7 +52,9 @@ export default function DesktopOfflineFallback({
     return () => window.clearTimeout(timer)
   }, [cache, expiresAt, login, ownerId])
 
-  if (grant.isPending) return <LoadingState fullScreen />
+  // The OS credential prompt can outlast the offline probe's network timeout.
+  // Keep the connection recovery actions available while the prompt is open.
+  if (grant.isPending && !canChangeDesktopServer()) return <LoadingState fullScreen />
   if (!ownerId || !expiresAt || !dayjs(expiresAt).isAfter(dayjs())) {
     return fallback
   }

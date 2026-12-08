@@ -68,9 +68,6 @@ func TestServerSwitchFencesInFlightBrowserLoginCleanup(t *testing.T) {
 	// The desktop callback arrived before the native confirmation, but its
 	// already-dispatched worker has not sent the code exchange yet.
 	d.acceptLoginCallback(desktopLoginRedirectURI + "?state=" + state + "&code=" + strings.Repeat("c", 43))
-	if err := d.ensureServerChangeAllowed(); err != nil {
-		t.Fatalf("the signed-out server did not admit the pending confirmation: %v", err)
-	}
 	store.arm()
 	allowBrowser.Do(func() { close(continueBrowser) })
 	select {
@@ -79,22 +76,19 @@ func TestServerSwitchFencesInFlightBrowserLoginCleanup(t *testing.T) {
 		t.Fatal("the prior instance did not reach credential persistence")
 	}
 	newProfile := testServerProfile("https://new.example.test")
-	flow := &serverConnectionFlow{desktop: d, dataRoot: root, profile: &newProfile}
-	flow.confirm()
-	if flow.errorCode != "DESKTOP_SIGN_OUT_REQUIRED" {
-		t.Fatalf("confirmation during credential persistence returned %q", flow.errorCode)
+	previous, err := d.beginServerChange()
+	if err != nil || previous != oldSession || ctx.Err() == nil {
+		t.Fatalf("confirmation did not reserve the old session and cancel its pending browser login: %v", err)
 	}
 	if saved, err := profiles.Load(); err != nil || *saved != oldProfile {
-		t.Fatalf("the rejected confirmation changed the original profile: %+v, %v", saved, err)
+		t.Fatalf("reservation changed the original profile: %+v, %v", saved, err)
 	}
-	// The retirement fence also applies to teardown if a worker already
-	// entered the old instance's secure store.
-	d.deactivateServerForChange()
-	d.configure(newProfile, &memoryCredentialStore{}, root)
-	d.account.set(accountFixture, time.Now().Add(time.Hour))
-	newLease, ok := d.account.lease()
-	if !ok {
-		t.Fatal("the new instance did not establish its account")
+	saved := make(chan error, 1)
+	go func() { saved <- saveServerChange(root, newProfile, previous) }()
+	select {
+	case err := <-saved:
+		t.Fatalf("the switch finished before the old credential write settled: %v", err)
+	default:
 	}
 	allowStore.Do(func() { close(store.release) })
 	select {
@@ -105,15 +99,26 @@ func TestServerSwitchFencesInFlightBrowserLoginCleanup(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("the switch-canceled login did not finish")
 	}
+	select {
+	case err := <-saved:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("the new profile did not save after the old login finished")
+	}
 	if storeHasSession(store.memoryCredentialStore) {
 		t.Fatal("the old instance kept the canceled login credential")
 	}
-	if !d.account.matches(newLease) {
-		t.Fatal("cleanup for the canceled login cleared the new instance account")
+	if saved, err := profiles.Load(); err != nil || *saved != newProfile {
+		t.Fatalf("the confirmed server was not saved: %+v, %v", saved, err)
+	}
+	if oldSession.authRequestCurrent(oldSession.authEpoch.Load()) {
+		t.Fatal("old authentication was admitted between saving and retiring the instance")
 	}
 }
 
-func TestServerSwitchRequiresCompletedSignOut(t *testing.T) {
+func TestServerSwitchWaitsForAnExistingSignOut(t *testing.T) {
 	root := t.TempDir()
 	oldProfile := testServerProfile("https://old.example.test")
 	profiles := newServerProfileStore(root)
@@ -125,11 +130,8 @@ func TestServerSwitchRequiresCompletedSignOut(t *testing.T) {
 	session := d.session
 	session.requestSignOut()
 
-	newProfile := testServerProfile("https://new.example.test")
-	flow := &serverConnectionFlow{desktop: d, dataRoot: root, profile: &newProfile}
-	flow.confirm()
-	if flow.errorCode != "DESKTOP_SIGN_OUT_REQUIRED" || !session.active() {
-		t.Fatalf("confirmation before completed sign-out returned %q", flow.errorCode)
+	if _, err := d.beginServerChange(); err == nil || err.Error() != "DESKTOP_SIGN_OUT_REQUIRED" || !session.active() {
+		t.Fatalf("confirmation during sign-out returned %v", err)
 	}
 	if saved, err := profiles.Load(); err != nil || *saved != oldProfile {
 		t.Fatalf("the rejected confirmation changed the original profile: %+v, %v", saved, err)
@@ -137,7 +139,7 @@ func TestServerSwitchRequiresCompletedSignOut(t *testing.T) {
 	if err := session.clearSession(); err != nil {
 		t.Fatal(err)
 	}
-	if err := d.ensureServerChangeAllowed(); err != nil {
+	if session, err := d.beginServerChange(); err != nil || session != d.session {
 		t.Fatalf("completed sign-out did not admit a server switch: %v", err)
 	}
 }
@@ -159,11 +161,9 @@ func TestServerSwitchReservationRejectsQueuedAuthAndReopensOnProfileSaveFailure(
 	}
 	d.configure(oldProfile, &memoryCredentialStore{}, root)
 	session := d.session
-	if err := session.clearSession(); err != nil {
-		t.Fatal(err)
-	}
 	before := session.authEpoch.Load()
-	if err := session.admitServerChange(true); err != nil {
+	previous, err := d.beginServerChange()
+	if err != nil {
 		t.Fatal(err)
 	}
 	request := refreshRequest(t, upstream.URL)
@@ -174,19 +174,15 @@ func TestServerSwitchReservationRejectsQueuedAuthAndReopensOnProfileSaveFailure(
 	if session.authRequestCurrent(before) {
 		t.Fatal("reservation left a queued auth request current")
 	}
-	session.retired.Store(false)
-
 	// Force the actual profile save to fail without changing the active profile.
 	if err := os.Mkdir(profiles.path+".tmp", 0o700); err != nil {
 		t.Fatal(err)
 	}
-	before = session.authEpoch.Load()
 	newProfile := testServerProfile("https://new.example.test")
-	flow := &serverConnectionFlow{desktop: d, dataRoot: root, profile: &newProfile}
-	flow.confirm()
-	if flow.errorCode != "DESKTOP_SERVER_PROFILE_UNAVAILABLE" || d.session != session ||
-		!session.active() || session.authRequestCurrent(before) {
-		t.Fatalf("failed save did not restore admission or fenced the wrong transport: %q", flow.errorCode)
+	if err := saveServerChange(root, newProfile, previous); err == nil ||
+		err.Error() != "DESKTOP_SERVER_PROFILE_UNAVAILABLE" || d.session != session ||
+		!session.active() || session.authRequestCurrent(before) || session.signOutPending.Load() {
+		t.Fatalf("failed save did not restore admission or fenced the wrong transport: %v", err)
 	}
 	if saved, err := profiles.Load(); err != nil || *saved != oldProfile {
 		t.Fatalf("the failed save changed the original profile: %+v, %v", saved, err)
@@ -198,5 +194,45 @@ func TestServerSwitchReservationRejectsQueuedAuthAndReopensOnProfileSaveFailure(
 	response.Body.Close()
 	if requests != 1 {
 		t.Fatalf("upstream received %d requests, want only the fresh request", requests)
+	}
+}
+
+func TestServerSwitchCanRetryAfterCredentialStoreFailure(t *testing.T) {
+	root := t.TempDir()
+	oldProfile := testServerProfile("http://127.0.0.1:1")
+	newProfile := testServerProfile("https://new.example.test")
+	profiles := newServerProfileStore(root)
+	if err := profiles.Save(oldProfile); err != nil {
+		t.Fatal(err)
+	}
+	d := &Desktop{}
+	store := &memoryCredentialStore{}
+	d.configure(oldProfile, store, root)
+	seedRefreshSession(t, d.session, strings.Repeat("s", 48), time.Now().Add(time.Hour))
+	store.fail = true
+	previous, err := d.beginServerChange()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := saveServerChange(root, newProfile, previous); err == nil ||
+		err.Error() != "DESKTOP_CREDENTIAL_STORE_UNAVAILABLE" || previous.signOutPending.Load() {
+		t.Fatalf("credential failure did not leave the switch retryable: %v", err)
+	}
+	if saved, err := profiles.Load(); err != nil || *saved != oldProfile {
+		t.Fatalf("credential failure replaced the active server: %+v, %v", saved, err)
+	}
+	store.fail = false
+	if blocked, err := previous.sessionBlocked(); err != nil || !blocked {
+		t.Fatalf("failed credential deletion left the old session restorable: %v, %v", blocked, err)
+	}
+	previous, err = d.beginServerChange()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := saveServerChange(root, newProfile, previous); err != nil {
+		t.Fatal(err)
+	}
+	if storeHasSession(store) {
+		t.Fatal("retry left the old credential in the system store")
 	}
 }
