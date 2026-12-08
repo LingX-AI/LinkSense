@@ -2699,14 +2699,10 @@ export const enUS = {
       working: "Working",
       capability_use: "Using a plugin or Skill",
       system_capability_used: "Used the file service",
-      reconnecting: "Reconnecting",
-      reconnectingAttempt: "Reconnecting {{attempt}}/{{total}}",
+      retrying: "Retrying",
+      retryingAttempt: "Retrying ({{attempt}}/{{total}})",
       error: "The run encountered a recoverable issue",
     },
-    streamDisconnectedBeforeCompletion:
-      "stream disconnected before completion.",
-    streamDisconnectedWarning:
-      "Task stopped because the response stream disconnected",
     nativeActivities: {
       automationRunning: "Managing automations",
       automationFinished: "Automation operation finished",
@@ -5385,6 +5381,11 @@ export const enUS = {
         "Live CPU, memory, and process usage for Docker-deployed service containers.",
       empty: "No Docker service resource usage has been observed.",
       cpu: "CPU",
+      cpuCores: "{{cores}} vCPU",
+      cpuQuotaUsage: "{{used}} / {{limit}} vCPU · {{percent}}",
+      cpuUnlimited: "{{usage}} · No limit",
+      cpuLimitUnavailable: "{{usage}} · Limit unknown",
+      cpuSampleCoverage: "{{usage}} · Sampled {{sampled}}/{{running}}",
       memory: "Memory",
       containers: "{{running}} / {{total}} containers running",
       pids: "PIDs {{count}}",

@@ -166,6 +166,22 @@ export class PrismaMinioKnowledgeDocumentAccessAdapter
     }
   }
 
+  async getOriginalFilename(input: {
+    knowledgeBaseId: string;
+    documentId: string;
+    documentVersionId: string;
+  }): Promise<string> {
+    const resolved = await this.findOriginalVersionObject(input);
+    if (!resolved) throw new AppError("KNOWLEDGE_ORIGINAL_UNAVAILABLE");
+    const size = await this.objectStore.getSize(resolved.object.objectKey).catch(() => {
+      throw new AppError("KNOWLEDGE_ORIGINAL_UNAVAILABLE");
+    });
+    if (!Number.isSafeInteger(size) || BigInt(size) !== resolved.object.sizeBytes) {
+      throw new AppError("KNOWLEDGE_ORIGINAL_UNAVAILABLE");
+    }
+    return resolved.version.originalFilename;
+  }
+
   async getAsset(input: {
     actorId: string;
     knowledgeBaseId: string;

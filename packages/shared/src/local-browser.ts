@@ -11,8 +11,6 @@ import type { z } from "zod";
 export {
   browserUseToolName,
   legacyLocalBrowserToolName,
-  browserUseIntentRequestSchema,
-  browserUseIntentSchema,
   browserUseHelpPath as localBrowserHelpPath,
   browserUseUrlSchema as localBrowserUrlSchema,
   browserUseKeySchema as localBrowserKeySchema,

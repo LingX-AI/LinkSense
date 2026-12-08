@@ -73,7 +73,7 @@ env_key = "LINKSENSE_MODEL_GATEWAY_TOKEN"
 # 优先通过 Runner 本地网关建立 Responses WebSocket；上游握手失败时由 Codex
 # 原生传输层粘滞回退到 HTTP，网关本身不会重放整轮请求。
 supports_websockets = true
-stream_max_retries = 2
+stream_max_retries = 5
 websocket_connect_timeout_ms = 12000
 # Codex 只读取会话级网关令牌；真实上游密钥保留在 Runner supervisor 内存中。
 requires_openai_auth = false

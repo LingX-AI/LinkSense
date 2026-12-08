@@ -232,12 +232,10 @@ function nativeSubAgentStatusKey(status: NativeSubAgentDisplayStatus) {
 
 export function NativeSubAgentActivityGroup({
   activities,
-  stopped = false,
   selectedAgentId,
   onAgentSelect,
 }: {
   activities: readonly NativeSubAgentActivityViewModel[]
-  stopped?: boolean
   selectedAgentId?: string
   onAgentSelect?: (agent: NativeSubAgentViewModel) => void
 }) {
@@ -249,7 +247,7 @@ export function NativeSubAgentActivityGroup({
   const agents = [...agentsById.values()]
   const agentCount = agents.length
   const status = nativeSubAgentGroupStatus(agents.map((agent) => agent.status))
-  const running = !stopped && activities.some((activity) => activity.running)
+  const running = activities.some((activity) => activity.running)
   const statusLabel = t(nativeSubAgentStatusKey(status))
 
   if (agentCount === 0) return null
@@ -323,19 +321,16 @@ export function NativeSubAgentActivityGroup({
 
 export function NativeSubAgentActivityItem({
   activity,
-  stopped = false,
   selectedAgentId,
   onAgentSelect,
 }: {
   activity: NativeSubAgentActivityViewModel
-  stopped?: boolean
   selectedAgentId?: string
   onAgentSelect?: (agent: NativeSubAgentViewModel) => void
 }) {
   return (
     <NativeSubAgentActivityGroup
       activities={[activity]}
-      stopped={stopped}
       selectedAgentId={selectedAgentId}
       onAgentSelect={onAgentSelect}
     />

@@ -1,6 +1,7 @@
 import {
   conversationFormToolTimeoutSeconds,
   coreMcpServerKey,
+  linkSenseModelStreamMaxRetries,
   managedBrowserMcpServerKey,
   modelAutoCompactTokenLimitFor,
   type ModelProviderProtocolMode,
@@ -107,7 +108,7 @@ export function linkSenseModelProviderConfigOverrides(input: {
       input.allowWebSockets !== false &&
         modelGatewaySupportsWebSockets(input.protocolMode),
     )}`,
-    `${providerPrefix}.stream_max_retries=2`,
+    `${providerPrefix}.stream_max_retries=${linkSenseModelStreamMaxRetries}`,
     `${providerPrefix}.websocket_connect_timeout_ms=12000`,
     `${providerPrefix}.requires_openai_auth=false`,
     ...(input.modelContextWindow === undefined

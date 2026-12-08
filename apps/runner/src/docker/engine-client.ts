@@ -13,6 +13,15 @@ const createResponseSchema = z.object({ Id: z.string().min(1) })
 const containerInspectSchema = z.object({
   State: z.object({ Running: z.boolean() }),
 })
+const containerCpuConfigSchema = z.object({
+  HostConfig: z.object({
+    NanoCpus: z.number().int().nonnegative(),
+    CpuQuota: z.number().int(),
+    CpuPeriod: z.number().int().nonnegative(),
+    CpusetCpus: z.string().regex(/^(?:\d+(?:-\d+)?(?:,\d+(?:-\d+)?)*)?$/u),
+  }),
+})
+const DEFAULT_CPU_PERIOD_MICROSECONDS = 100_000
 const inspectedMountSchema = z.discriminatedUnion("Type", [
   z.object({
     Type: z.literal("bind"),
@@ -128,7 +137,7 @@ export type DockerContainerInspection = z.infer<typeof containerInspectionSchema
 
 export type DockerContainerResourceStats = {
   readAt: string | null
-  cpuPercent: number | null
+  cpuUsedCores: number | null
   memoryUsageBytes: number | null
   memoryLimitBytes: number | null
   pidsCurrent: number | null
@@ -186,6 +195,7 @@ export interface DockerEngine {
   listContainersByLabels(labels: string[]): Promise<DockerContainerSummary[]>
   inspectContainerRunning(id: string, signal?: AbortSignal): Promise<boolean>
   inspectContainerByName(name: string, signal?: AbortSignal): Promise<DockerContainerInspection | null>
+  inspectContainerCpuLimit(id: string): Promise<number | null>
   inspectContainerResourceStats(id: string): Promise<DockerContainerResourceStats>
   collectDiskUsage(input: DockerDiskUsageInput, signal?: AbortSignal): Promise<DiskUsage>
   createContainer(name: string, body: DockerContainerCreate): Promise<{ id: string; statusCode: number }>
@@ -284,6 +294,15 @@ export class DockerEngineClient implements DockerEngine {
     return mapContainerResourceStats(
       containerStatsSchema.parse(JSON.parse(response.body)),
     )
+  }
+
+  async inspectContainerCpuLimit(id: string): Promise<number | null> {
+    const response = await this.request(
+      "GET",
+      `${this.versionPath}/containers/${encodeURIComponent(id)}/json`,
+    )
+    const { HostConfig } = containerCpuConfigSchema.parse(JSON.parse(response.body))
+    return calculateCpuLimitCores(HostConfig)
   }
 
   async inspectImage(image: string): Promise<void> {
@@ -461,19 +480,19 @@ function hasRequiredUserDataVolumeLabels(
 function mapContainerResourceStats(
   stats: z.infer<typeof containerStatsSchema>,
 ): DockerContainerResourceStats {
-  const cpuPercent = calculateCpuPercent(stats)
+  const cpuUsedCores = calculateCpuUsedCores(stats)
   const memoryUsageBytes = calculateMemoryUsage(stats)
   const memoryLimitBytes = integerOrNull(stats.memory_stats?.limit)
   return {
     readAt: stats.read ?? null,
-    cpuPercent,
+    cpuUsedCores,
     memoryUsageBytes,
     memoryLimitBytes,
     pidsCurrent: integerOrNull(stats.pids_stats?.current),
   }
 }
 
-function calculateCpuPercent(
+function calculateCpuUsedCores(
   stats: z.infer<typeof containerStatsSchema>,
 ): number | null {
   const totalUsage = stats.cpu_stats?.cpu_usage?.total_usage
@@ -490,12 +509,56 @@ function calculateCpuPercent(
   }
   const cpuDelta = totalUsage - previousTotalUsage
   const systemDelta = systemUsage - previousSystemUsage
-  if (cpuDelta <= 0 || systemDelta <= 0) return null
+  if (cpuDelta < 0 || systemDelta <= 0) return null
   const cpuCount =
     stats.cpu_stats?.online_cpus ??
-    stats.cpu_stats?.cpu_usage?.percpu_usage?.length ??
-    1
-  return finiteNonNegativeOrNull((cpuDelta / systemDelta) * cpuCount * 100)
+    stats.cpu_stats?.cpu_usage?.percpu_usage?.length
+  return cpuCount
+    ? finiteNonNegativeOrNull((cpuDelta / systemDelta) * cpuCount)
+    : null
+}
+
+function calculateCpuLimitCores(
+  config: z.infer<typeof containerCpuConfigSchema>["HostConfig"],
+): number | null {
+  const quotaCores =
+    config.NanoCpus > 0
+      ? config.NanoCpus / 1_000_000_000
+      : config.CpuQuota > 0
+        ? config.CpuQuota / (config.CpuPeriod || DEFAULT_CPU_PERIOD_MICROSECONDS)
+        : null
+  if (!config.CpusetCpus) return quotaCores
+  const cpusetCores = countCpusetCores(config.CpusetCpus)
+  return quotaCores === null ? cpusetCores : Math.min(quotaCores, cpusetCores)
+}
+
+function countCpusetCores(cpuset: string): number {
+  const ranges = cpuset
+    .split(",")
+    .map((range) => {
+      const [lower, upper = lower] = range.split("-")
+      const start = Number(lower)
+      const end = Number(upper)
+      if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end + 1) || end < start) {
+        throw new DockerEngineError(
+          "Docker Engine returned an invalid CPU set",
+          undefined,
+          "invalid_response",
+        )
+      }
+      return { start, end }
+    })
+    .sort((left, right) => left.start - right.start)
+
+  // Count each CPU only once, even when configured ranges overlap.
+  let cores = 0
+  let countedThrough = -1
+  for (const { start, end } of ranges) {
+    if (end <= countedThrough) continue
+    cores += end - Math.max(start, countedThrough + 1) + 1
+    countedThrough = end
+  }
+  return cores
 }
 
 function calculateMemoryUsage(

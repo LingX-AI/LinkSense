@@ -3032,14 +3032,10 @@ export const ptBR = {
       working: "Trabalhando",
       capability_use: "Usando um plugin ou habilidade",
       system_capability_used: "Serviço de arquivos utilizado",
-      reconnecting: "Reconectando",
-      reconnectingAttempt: "Reconectando {{attempt}}/{{total}}",
+      retrying: "Tentando novamente",
+      retryingAttempt: "Tentando novamente ({{attempt}}/{{total}})",
       error: "A execução encontrou um problema recuperável",
     },
-    streamDisconnectedBeforeCompletion:
-      "o fluxo foi desconectado antes da conclusão.",
-    streamDisconnectedWarning:
-      "Tarefa interrompida porque o fluxo de resposta foi desconectado",
     nativeActivities: {
       automationRunning: "Gerenciando automações",
       automationFinished: "Operação de automação encerrada",
@@ -5772,6 +5768,11 @@ export const ptBR = {
         "Uso em tempo real de CPU, memória e processos dos contêineres de serviços implantados no Docker.",
       empty: "Nenhum uso de recursos de serviços Docker foi observado.",
       cpu: "CPU",
+      cpuCores: "{{cores}} vCPU",
+      cpuQuotaUsage: "{{used}} / {{limit}} vCPU · {{percent}}",
+      cpuUnlimited: "{{usage}} · Sem limite",
+      cpuLimitUnavailable: "{{usage}} · Limite desconhecido",
+      cpuSampleCoverage: "{{usage}} · Amostras de {{sampled}}/{{running}}",
       memory: "Memória",
       containers: "{{running}} / {{total}} contêineres em execução",
       pids: "PIDs {{count}}",

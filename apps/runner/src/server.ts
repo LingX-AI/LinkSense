@@ -29,9 +29,11 @@ import {
   conversationFormWaitingPolicySchema,
   nativeUserInputResponseSchema,
   emitInteractiveApplicationCustomEventInputSchema,
+  getKnowledgeDocumentDownloadUrlInputSchema,
   getKnowledgeDocumentMarkdownInputSchema,
   imageGenerationRequestSchema,
   imageEditingLimits,
+  knowledgeDocumentDownloadTokenSchema,
   listKnowledgeDocumentsInputSchema,
   memoryExtractionRuntimeSchema,
   modelContextWindowSchema,
@@ -68,6 +70,7 @@ import { ImageGenerationRequestError } from "./image-generation-error.js";
 import { InteractiveFormRequestError } from "./interactive-form-error.js";
 import { KnowledgeSearchRequestError } from "./knowledge-search-error.js";
 import { KnowledgeServiceRequestError } from "./knowledge-service-error.js";
+import { sendKnowledgeDownloadStream } from "./knowledge-download-relay.js";
 import { SkillCreatorRequestError } from "./skill-creator-error.js";
 import { SkillManagementRequestError } from "./skill-management-error.js";
 import { skillManagementRequestSchema, skillManagementResultSchema } from "@linksense/shared";
@@ -135,6 +138,9 @@ const mcpKnowledgeSearchBodySchema = searchKnowledgeBaseInputSchema;
 const mcpKnowledgeDocumentListBodySchema = listKnowledgeDocumentsInputSchema;
 const mcpKnowledgeDocumentMarkdownBodySchema =
   getKnowledgeDocumentMarkdownInputSchema;
+const mcpKnowledgeDownloadQuerySchema = z.strictObject({
+  download_token: knowledgeDocumentDownloadTokenSchema,
+});
 const mcpSkillCreatorPreviewBodySchema = z.strictObject({
   workspaceRelativePath: z.string().min(1).max(2_000),
 });
@@ -835,7 +841,9 @@ export function buildRunnerServer(
   publicEventSink?: Pick<RunnerEventSink, "publishBatch">,
 ) {
   const app = Fastify({
-    logController: new RunnerLogController(),
+    logController: new RunnerLogController({
+      disableRequestLogging: (request) => /[?&]download_token=/u.test(request.url),
+    }),
     logger: createLoggerOptions(),
   });
   const healthRoots = resolveHealthRoots(config);
@@ -1771,6 +1779,59 @@ export function buildRunnerServer(
       } finally {
         request.raw.off("aborted", abortRequest);
         reply.raw.off("close", abortDisconnectedReply);
+      }
+    },
+  );
+
+  app.post<{ Params: { conversationId: string } }>(
+    "/mcp-knowledge-service/:conversationId/document-download-url",
+    async (request, reply) => {
+      const conversationId = uuid.safeParse(request.params.conversationId);
+      const document = getKnowledgeDocumentDownloadUrlInputSchema.safeParse(request.body);
+      const token = request.headers.authorization?.replace(/^Bearer\s+/iu, "");
+      if (!token) {
+        return reply.code(401).send({ code: "KNOWLEDGE_DOCUMENT_DOWNLOAD_FORBIDDEN", retryable: false });
+      }
+      if (!conversationId.success || !document.success) {
+        return reply.code(400).send({ code: "KNOWLEDGE_DOCUMENT_DOWNLOAD_INVALID", retryable: false });
+      }
+      const controller = new AbortController();
+      reply.raw.once("close", () => controller.abort());
+      try {
+        const ticket = await pool.issueKnowledgeDocumentDownload(
+          conversationId.data,
+          token,
+          document.data,
+          controller.signal,
+        );
+        return reply.header("cache-control", "private, no-store").send(ticket);
+      } catch (error) {
+        return sendKnowledgeDownloadFailure(reply, error);
+      }
+    },
+  );
+
+  app.get<{ Params: { conversationId: string } }>(
+    "/mcp-knowledge-service/:conversationId/document-download",
+    { exposeHeadRoute: false, logLevel: "silent" },
+    async (request, reply) => {
+      reply.header("cache-control", "private, no-store");
+      const conversationId = uuid.safeParse(request.params.conversationId);
+      const query = mcpKnowledgeDownloadQuerySchema.safeParse(request.query);
+      if (!conversationId.success || !query.success) {
+        return reply.code(400).send({ code: "KNOWLEDGE_DOCUMENT_DOWNLOAD_INVALID", retryable: false });
+      }
+      const controller = new AbortController();
+      reply.raw.once("close", () => controller.abort());
+      try {
+        const download = await pool.downloadKnowledgeDocument(
+          conversationId.data,
+          query.data.download_token,
+          controller.signal,
+        );
+        return await sendKnowledgeDownloadStream(reply, download);
+      } catch (error) {
+        return sendKnowledgeDownloadFailure(reply, error);
       }
     },
   );
@@ -2896,6 +2957,17 @@ function resolveHealthRoots(config: RunnerConfig): {
     workspace: path.join(home, "workspace"),
     codexHome: path.join(home, ".codex"),
   };
+}
+
+function sendKnowledgeDownloadFailure(reply: FastifyReply, error: unknown) {
+  if (reply.raw.headersSent || reply.raw.destroyed) return reply;
+  const failure = error instanceof KnowledgeServiceRequestError
+    ? error
+    : new KnowledgeServiceRequestError("KNOWLEDGE_DOCUMENT_DOWNLOAD_UNAVAILABLE", true, 503);
+  return reply.code(failure.statusCode).send({
+    code: failure.code,
+    retryable: failure.retryable,
+  });
 }
 
 function safeEqual(left: string, right: string): boolean {

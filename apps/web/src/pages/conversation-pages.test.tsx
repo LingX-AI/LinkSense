@@ -29,7 +29,6 @@ import {
   readLocalConversationDraft,
   writeLocalConversationDraft,
 } from "@/features/conversations/conversation-local-draft"
-import { writeNativeReconnectSnapshot } from "@/features/conversations/native-reconnect-simulation"
 import { clearConversationAttachmentPreviewCacheForTests } from "@/features/conversations/conversation-attachment-preview-cache"
 import { webSiteKeys } from "@/features/web-sites/api"
 import i18n from "@/i18n"
@@ -153,23 +152,15 @@ function createDeferred<T>() {
  * Renders a real ConversationPage whose local/cloud turn is still running
  * while its native stream has exhausted every reconnect attempt.
  */
-function renderRunningTurnWithExhaustedStream({
-  showComposer = true,
-  showHeader = true,
-  completed = false,
-}: {
-  showComposer?: boolean
-  showHeader?: boolean
-  completed?: boolean
-}) {
-  const conversationId = "conversation-exhausted"
+function renderCloudTurn({ completed = false } = {}) {
+  const conversationId = "20000000-0000-4000-8000-000000000021"
   const turnId = "40000000-0000-4000-8000-000000000021"
   const startedAt = "2026-11-19T00:00:00.000Z"
-  const interruptedAt = "2026-11-19T00:00:04.000Z"
+  const failedAt = "2026-11-19T00:00:04.000Z"
   const completedAt = "2026-11-21T00:00:04.000Z"
   const interruptRequests: Array<{ method: string; path: string }> = []
   const turnStartRequests: Array<{ method: string; path: string }> = []
-  let terminal = false
+  let failed = false
   const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input)
     const path = new URL(url, window.location.origin).pathname
@@ -227,19 +218,16 @@ function renderRunningTurnWithExhaustedStream({
       )
     }
     if (path.endsWith(`/conversations/${conversationId}`)) {
+      const status = completed ? "completed" : failed ? "failed" : "running"
       const turn = {
         id: turnId,
-        status: completed
-          ? "completed"
-          : terminal
-            ? "interrupted"
-            : "running",
+        status,
         collaboration_mode: "default",
         started_at: startedAt,
         ...(completed
           ? { completed_at: completedAt }
-          : terminal
-            ? { completed_at: interruptedAt, interrupted_at: interruptedAt }
+          : failed
+            ? { completed_at: failedAt }
             : {}),
       }
       return Promise.resolve(
@@ -248,11 +236,7 @@ function renderRunningTurnWithExhaustedStream({
           id: conversationId,
           title: "本地运行任务",
           archived: false,
-          execution_status: completed
-            ? "completed"
-            : terminal
-              ? "interrupted"
-              : "running",
+          execution_status: status,
           updated_at: startedAt,
           messages: [
             {
@@ -275,7 +259,37 @@ function renderRunningTurnWithExhaustedStream({
               : []),
           ],
           turns: [turn],
-          running_turn: completed || terminal ? null : turn,
+          running_turn: status === "running" ? turn : null,
+          events: completed
+            ? []
+            : [
+                {
+                  id: "60000000-0000-4000-8000-000000000021",
+                  conversation_id: conversationId,
+                  turn_id: turnId,
+                  sse_event_id: `${conversationId}:1`,
+                  sequence_no: 1,
+                  event_type: "error",
+                  visibility: "user_collapsed",
+                  created_at: startedAt,
+                  payload: {
+                    schema_version: 2,
+                    source: "codex_app_server",
+                    method: "error",
+                    params: {
+                      threadId: "native-thread",
+                      turnId: "native-turn",
+                      willRetry: true,
+                      error: {
+                        message: "Reconnecting... 5/5",
+                        codexErrorInfo: {
+                          responseStreamDisconnected: { httpStatusCode: null },
+                        },
+                      },
+                    },
+                  },
+                },
+              ],
           pending_requests: [],
           attachments: [],
           artifacts: [],
@@ -285,17 +299,6 @@ function renderRunningTurnWithExhaustedStream({
     return Promise.resolve(new Response(null, { status: 404 }))
   })
   vi.stubGlobal("fetch", fetchMock)
-  if (!completed)
-    writeNativeReconnectSnapshot(window.localStorage, {
-      version: 2,
-      conversationId,
-      turnId,
-      phase: "failed",
-      round: 3,
-      attempt: 5,
-      startedAtMs: Date.now() - 75_000,
-      nextAttemptAtMs: null,
-    })
   const queryClient = new QueryClient({
     defaultOptions: {
       queries: { retry: false },
@@ -308,38 +311,28 @@ function renderRunningTurnWithExhaustedStream({
         <Routes>
           <Route
             path="/conversations/:conversationId"
-            element={
-              <ConversationPage
-                conversationId={conversationId}
-                showComposer={showComposer}
-                showHeader={showHeader}
-              />
-            }
+            element={<ConversationPage conversationId={conversationId} />}
           />
         </Routes>
       </QueryClientProvider>
     </MemoryRouter>
   )
   return {
-    conversationId,
     turnId,
-    interruptPath:
-      `/api/v1/conversations/${conversationId}/turns/${turnId}/interrupt`,
     interruptRequests,
     turnStartRequests,
-    markTurnInterrupted: () => {
-      terminal = true
-    },
-    refreshConversation: () =>
-      queryClient.invalidateQueries({
+    failTurn: async () => {
+      failed = true
+      await queryClient.invalidateQueries({
         queryKey: ["conversation", conversationId],
         exact: true,
-      }),
+      })
+    },
   }
 }
 
 function renderTerminalTask() {
-  return renderRunningTurnWithExhaustedStream({ completed: true })
+  return renderCloudTurn({ completed: true })
 }
 
 function conversation(id: string, title: string) {
@@ -1457,25 +1450,22 @@ describe("conversation knowledge base snapshots", () => {
     }
   )
 
-  it("keeps an exhausted cloud stream on its existing stop path", async () => {
-    const fixture = renderRunningTurnWithExhaustedStream({})
-    const disconnectText = i18n.t(
-      "conversation.streamDisconnectedBeforeCompletion"
-    )
+  it("waits for the cloud turn's failed status without interrupting or replaying it", async () => {
+    const fixture = renderCloudTurn()
+    const stopButton = { name: i18n.t("conversation.stop") }
+    expect(await screen.findByRole("button", stopButton)).toBeVisible()
+    expect(fixture.interruptRequests).toHaveLength(0)
 
-    await waitFor(() => expect(screen.getByText(disconnectText)).toBeVisible())
-    await waitFor(() => expect(fixture.interruptRequests).toHaveLength(1))
+    await act(fixture.failTurn)
     const summary = screen.getByTestId(`turn-summary-${fixture.turnId}`)
     expect(
-      within(summary).getByText(i18n.t("statuses.interrupted"), {
+      await within(summary).findByText(i18n.t("statuses.failed"), {
         exact: true,
       })
     ).toBeVisible()
-    expect(fixture.interruptRequests).toEqual([
-      { method: "POST", path: fixture.interruptPath },
-    ])
+    expect(screen.queryByRole("button", stopButton)).not.toBeInTheDocument()
+    expect(fixture.interruptRequests).toHaveLength(0)
     expect(fixture.turnStartRequests).toHaveLength(0)
-    expect(screen.getAllByText(disconnectText)).toHaveLength(1)
   })
 
   it("shows a Goal card immediately, waits for native timing, and yields to a fast completion", async () => {

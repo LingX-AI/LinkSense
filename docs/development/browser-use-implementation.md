@@ -17,7 +17,7 @@ LinkSense 的 Browser Use 不是单一浏览器工具，而是两套独立的浏
 
 需要先区分四件事：
 
-- `browser-use-intent` 只是判断是否展示安装、连接引导，不是强制选择浏览器后端的路由器。
+- 发现引导只由手动选择 Browser Use 或运行期 `BROWSER_USE_NOT_CONNECTED` 触发，不是强制选择浏览器后端的路由器。
 - 选用云端还是本机，主要由可信任务上下文、内置 Skill 和工具描述指导模型决定；用户明确选择优先。
 - 本机“已连接”不代表“全部标签页已授权”，共享标签页也不代表允许执行用户任务之外的操作。
 - **云端人工接管已接入完整、可交互的普通 Web 会话页：当前或最近一轮出现托管浏览器 CLI/MCP 活动时显示入口，并在会话预览位挂载既有 `BrowserPanel`；它不再按桌面平台或 `execution_target` 限制，具体范围和限制见 [§12](#12-云端人工接管会话页接入)。**
@@ -120,35 +120,29 @@ Runner 在当前 turn 的 `additionalContext` 中提供 `linksense.browser-selec
 
 ### 4.3 Browser Use 发现引导
 
-引导是一条独立的辅助链路：
+引导只由确定性信号触发：
 
 ```text
 普通聊天中出现最新一条已发送的用户消息
   -> 判断浏览器支持范围、交互状态、用户是否明确关闭提示
-  -> 按需检测一次扩展，刷新共享连接状态
-  -> 已连接：不调用意图模型
-  -> 尚未连接：请求 browser-use-intent
-  -> true：展示安装 / 连接引导
-  -> false 或失败：静默，不影响主任务
+  -> 手动选择 Browser Use：按需检测扩展；未连接则展示安装 / 连接引导
+  -> 该回合 browser_use 返回 BROWSER_USE_NOT_CONNECTED：展示同一引导
+  -> 其他消息：不检测、不展示
 ```
 
 前端只在普通可交互聊天中启用该引导。新空会话、未发送消息、只读、嵌入、应用运行和应用开发界面不触发相同提示流程。
 
-后端分类逻辑：
+触发来源：
 
-1. 接口只接收 `message_id`，不直接信任客户端提供的消息正文。
-2. 校验会话属于当前用户、未归档且不是应用会话。
-3. 从数据库读取最新用户消息；请求 ID 不是最新消息时返回 `false`。
-4. 只把前 2,000 个字符交给管理员配置的标题 chat 模型，要求严格输出小写 `true` 或 `false`。
-5. 单次模型调用总超时 5 秒，`maxRetries: 0`。无可用模型、调用失败、格式不符或缓存异常均静默返回 `false`。
-6. Redis 按 owner、conversation、message 和文本摘要去重；`pending` 标记有效 30 秒，结果缓存 24 小时。其他实例最多等待约 5 秒，不重复派发同一分类。
-7. 该调用按 `browser_use_intent` 单独记录用量，不创建 Codex turn、不执行工具、不改变原任务生命周期。
+1. **手动选择**：最新用户消息的 `selected_capabilities` 含内置 `builtin:capability:linksense-local-browser`。前端直接进入引导检测，不调用任何 API。
+2. **运行期未连接**：Runner 从终止的 `browser_use` MCP 结果中投影稳定的 `browserUseFailureCode`；Web 只接受最新用户消息所在回合的 `BROWSER_USE_NOT_CONNECTED`，因此普通工具失败、超时或其他回合的历史失败不会触发。
+3. 引导显示前按需 `detect` 一次扩展并更新共享连接状态；已连接不显示，检测失败静默处理。
 
-前端按账号、会话、消息 ID 缓存结果，禁用自动重试与聚焦重查，使用低网络优先级；助手流式输出不会反复触发分类。
+该链路不调用标题或其他模型、不写 Redis、不记录 `browser_use_intent` 用量，也不创建 Codex turn 或改变任务生命周期。历史 `browser_use_intent` 用量记录仍保留原分类，可继续读取和导出。
 
 提示采用非模态 Popover：点击外部或 Escape 只收起弹层，仍可重新展开；只有明确点击“暂不需要”或前往设置，才在当前账号的 `sessionStorage` 中保存 `explicit` 关闭标记。旧版 `true` 标记不再当作明确拒绝。
 
-源码依据：[引导组件][browser-prompt]、[意图分类服务][intent]、[当前会话页][conversation-page]。
+源码依据：[引导组件][browser-prompt]、[事件映射][event-mapper]、[当前会话页][conversation-page]。
 
 ## 5. 云端托管浏览器
 
@@ -335,7 +329,7 @@ Worker 重建会清理陈旧会话配额，不能把这解释为跨 Worker 重�
 
 设置页提供扩展 ZIP 下载、安装说明、连接状态和撤销入口。当前发放的是可解压加载的扩展包，而非通过代码接入扩展商店安装流程。
 
-浏览器支持判断优先使用低熵 User-Agent Client Hints，缺失时回退 UA。移动端、Safari、Firefox 和已识别的其他 Chromium 浏览器不启动扩展检测、配对或意图分类。此判断只影响界面引导，不承担服务端鉴权。
+浏览器支持判断优先使用低熵 User-Agent Client Hints，缺失时回退 UA。移动端、Safari、Firefox 和已识别的其他 Chromium 浏览器不启动扩展检测、配对或发现引导。此判断只影响界面引导，不承担服务端鉴权。
 
 全局 `BrowserExtensionConnection` 在用户登录后工作，按账号共享 Query 状态，每 30 秒检测，支持窗口聚焦和网络恢复续接。设置页的服务端连接状态另以 5 秒间隔更新。
 
@@ -763,7 +757,6 @@ BrowserPanel 组件
 | `POST /api/v1/browser-use/pair` | 扩展换 token / approval 续接 | 一次性 code、可选旧 approval、IP 限流 |
 | `DELETE /api/v1/browser-use` | 撤销本账号连接与授权 | 用户登录 |
 | `WS /api/v1/browser-use/socket` | 扩展接收命令、回包、心跳 | 扩展 Origin、首帧 token、用户状态 |
-| `POST /api/v1/conversations/:id/browser-use-intent` | 是否展示发现引导 | 用户与普通会话归属 |
 | `POST /mcp-current-user/:conversationId/browser-use` | Core MCP 到 Worker 的本地业务桥 | 当前任务 token、活动 turn |
 | `POST /internal/browser-use/execute` | Runner 到 API 的本机执行入口 | 内部凭据、owner、会话、running turn、scope |
 | `POST /api/v1/conversations/:id/browser` | 云端面板底层操作 | 用户、会话归属、应用权限、Plan / 归档限制 |
@@ -822,7 +815,6 @@ BrowserPanel 组件
 | `browser-use:<owner>:request` | 当前命令 JSON | 45 秒，回包与取消依据 |
 | `browser-use:<owner>:command` | 待投递命令 JSON | 45 秒，guard + GETDEL |
 | `browser-use:<owner>:reply:<id>` | 结果 JSON | 45 秒，NX 写入、调用方取走 |
-| `browser-use:intent:...` | 分类 pending 或布尔值 | pending 30 秒，结果 24 小时 |
 
 请求、结果还会在执行结束时主动清理，TTL 是异常退出兜底。账号连接、锁和命令协调不依赖某一个 API 进程的内存。
 
@@ -832,14 +824,14 @@ BrowserPanel 组件
 | --- | --- | --- |
 | 扩展 `storage.session` | token / session、grants、预览、当前连接状态等 | 浏览器 session 生命周期，不持久保存到下次重启 |
 | 扩展 `storage.local` | 当前可信 origin、owner、approval、新标签页偏好、自动连接开关 | 不保存连接 token |
-| Web Query 缓存 | 扩展连接状态、按消息的意图结果 | 按账号及相关资源隔离 |
+| Web Query 缓存 | 扩展连接状态、按触发源的连接检测 | 按账号及相关资源隔离 |
 | Web `sessionStorage` | 明确拒绝发现引导的 `explicit` 标记 | 当前账号的标签页会话 |
 | Web `localStorage` | 截图浮窗角落偏好 | 只保存 UI 偏好 |
 | 云端文件系统 | 浏览器会话状态、租约和输出 | 与本机扩展独立 |
 
-当前本机 Browser Use 没有专门的 Prisma 浏览器连接表或配对迁移；仍读取现有 user、conversation、turn 验证身份，意图分类按既有用量机制记录。
+当前本机 Browser Use 没有专门的 Prisma 浏览器连接表或配对迁移；仍读取现有 user、conversation、turn 验证身份，发现引导不记录模型用量。
 
-源码依据：[本机服务][local-service]、[Redis 存储][browser-store]、[扩展状态][extension-background]、[发现引导][browser-prompt]、[截图浮窗][local-preview]、[意图分类][intent]。
+源码依据：[本机服务][local-service]、[Redis 存储][browser-store]、[扩展状态][extension-background]、[发现引导][browser-prompt]、[截图浮窗][local-preview]、[事件映射][event-mapper]。
 
 ## 15. 安全、隐私与明确边界
 
@@ -925,7 +917,7 @@ pnpm --filter @linksense/api build:browser-extension
 - `0.4.6` 新增[独立窗口打开已发布站点](./web-site-sharing.md#对话内创建与发布)。新动作的能力标记和待执行命令绑定到当次连接，旧版 API 继续读取原有连接记录和命令队列。新动作只在新版扩展连接到新版 API 后可用；旧扩展可以继续使用已授权的既有操作，无需重新配对。
 - 引导旧 `true` 关闭标记不再表示明确拒绝，升级后可能再次提示，但不影响任务或配对数据。
 - 内置 Browser Use 保留 `linksense-local-browser` 的目录、slug 和 ID；原本合法的自定义 `linksense-browser-use` 继续可导入、发布和执行。
-- API / Web / Runner 的共享契约和 `browser_use_intent` 用量分类应同步发布。
+- API / Web / Runner 的共享契约应同步发布；`browser_use_intent` 仅保留为历史用量分类。
 
 本机浏览器功能本身无需新增数据库表；这不意味着其他功能的迁移可以跳过，也不意味着旧 Worker、旧扩展和新协议可以长期任意混用。
 
@@ -978,7 +970,7 @@ pnpm --filter @linksense/api build:browser-extension
 | 本机状态与 HTTP | `apps/api/test/browser-use.test.ts`、`browser-use-routes.test.ts` | 单次消费、哈希、替换、撤销、归属、Plan、限流 |
 | 扩展执行 | `apps/api/test/browser-use-extension.test.ts`、`browser-use-control.test.ts` | 取消、重连、账号隔离、来源、原生鼠标、导航竞态 |
 | 真 Redis | `apps/api/test/integration/browser-use-redis.ts` | 双客户端原子消费、互斥与连接替换 |
-| 意图分类 | `apps/api/test/browser-use-intent.test.ts` | 消息归属、去重、截断、无模型与失败降级 |
+| 运行期失败码 | `apps/runner/test/event-mapper.test.ts` | `browser_use` 结果投影、原始结果不泄漏 |
 | 本机 MCP / 运行上下文 | `apps/runner/test/browser-use-service.test.ts`、`context.test.ts` | 活动任务入口、MCP image、Plan、云端 / 本机分工 |
 | 云端包装器 / MCP | `apps/runner/test/browser-cli-wrapper.test.ts`、`managed-browser-service.test.ts`、`browser-init-page.test.ts` | 会话、路径、配额、命令白名单、网络方法、取消 |
 | 云端接管底层 | `apps/runner/test/browser-panel.test.ts`、`apps/api/test/conversation-browser-routes.test.ts` | 单控制者、续租、锁、文本转义、鉴权 |
@@ -1044,7 +1036,7 @@ pnpm --filter @linksense/api build:browser-extension
 [local-routes]: ../../apps/api/src/modules/browser-use/routes.ts
 [local-service]: ../../apps/api/src/modules/browser-use/service.ts
 [browser-store]: ../../apps/api/src/modules/browser-use/store.ts
-[intent]: ../../apps/api/src/modules/browser-use/intent.ts
+[event-mapper]: ../../apps/runner/src/codex/event-mapper.ts
 [extension-background]: ../../apps/api/browser-extension/background.ts
 [extension-content]: ../../apps/api/browser-extension/content.ts
 [extension-popup]: ../../apps/api/browser-extension/popup.ts
