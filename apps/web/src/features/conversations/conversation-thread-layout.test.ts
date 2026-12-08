@@ -988,13 +988,17 @@ describe("conversation activity typography", () => {
     )
   })
 
-  it("horizontally aligns reconnect content and delegates shimmer to shadcn", () => {
+  it("keeps inline retry progress compact and delegates shimmer to shadcn", () => {
     const reconnectRule = conversationStyles.match(
       /(?:^|\n)\.turn-reconnecting-activity\s*\{([^}]*)\}/u
     )?.[1]
 
     expect(reconnectRule).toMatch(/align-items:\s*center;/u)
     expect(reconnectRule).toMatch(/width:\s*fit-content;/u)
+    expect(reconnectRule).toMatch(/font-size:\s*var\(--app-ui-font-size\);/u)
+    expect(reconnectRule).toMatch(
+      /line-height:\s*var\(--app-ui-compact-line-height\);/u
+    )
     expect(conversationStyles).toMatch(
       /\.turn-reconnecting-activity\s*>\s*\[data-slot="marker-icon"\]\s*\{[^}]*margin-top:\s*0;/u
     )
@@ -1003,17 +1007,6 @@ describe("conversation activity typography", () => {
       /\.turn-reconnecting-activity::after/u
     )
     expect(conversationStyles).not.toMatch(/turn-reconnecting-sweep/u)
-  })
-
-  it("uses a compact token-based inline card for reconnect exhaustion", () => {
-    const failureRule = conversationStyles.match(
-      /\.turn-reconnect-failure\s*\{([^}]*)\}/u
-    )?.[1]
-
-    expect(failureRule).toMatch(/display:\s*flex;/u)
-    expect(failureRule).toMatch(/align-items:\s*center;/u)
-    expect(failureRule).toMatch(/border:\s*1px solid var\(--app-border\);/u)
-    expect(failureRule).toMatch(/background:\s*transparent;/u)
   })
 
   it("lets the activity stack own commentary spacing without changing Markdown block spacing", () => {
