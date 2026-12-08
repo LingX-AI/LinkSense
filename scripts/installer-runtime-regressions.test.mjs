@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import { spawnSync } from "node:child_process"
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { createHash } from "node:crypto"
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import test from "node:test"
@@ -339,6 +340,177 @@ exit 47
       assert.match(result.stderr, /configuration was restored/u)
     }
     if (!recovery.drained) assert.match(result.stderr, /volume:\/\/linksense-backups\/postgres\/fixture\.dump/u)
+  })
+}
+
+for (const linkedPath of ["bin", "bin/upgrade.sh"]) {
+  test(`upgrade configuration snapshot refuses a symbolic link at ${linkedPath}`, t => {
+    const root = directory(t)
+    const installDir = path.join(root, "install")
+    const link = path.join(installDir, linkedPath)
+    const target = path.join(root, "original")
+    mkdirSync(path.dirname(link), { recursive: true })
+    if (linkedPath === "bin") mkdirSync(target)
+    const script = linkedPath === "bin" ? path.join(target, "upgrade.sh") : target
+    writeFileSync(script, "original management script\n", { mode: 0o600 })
+    symlinkSync(target, link)
+
+    const result = spawnSync("sh", ["-c", `
+set -eu
+${["snapshot_upgrade_configuration", "management_script_paths", "upgrade_management_paths_safe", "host_fail", "host_text"].map(shellFunction).join("\n")}
+ACTION=upgrade
+EDITION=core
+INSTALL_DIR=$1
+TMP_ROOT=$2
+snapshot_upgrade_configuration
+`, "sh", installDir, root], { encoding: "utf8" })
+    assert.equal(result.status, 1, result.stderr)
+    assert.match(result.stderr, /\[LS_HOST_invalid_config\]/u)
+    assert.equal(existsSync(path.join(root, "previous")), false)
+    assert.equal(readlinkSync(link), target)
+    assert.equal(readFileSync(script, "utf8"), "original management script\n")
+    assert.equal(statSync(script).mode & 0o777, 0o600)
+  })
+}
+
+for (const [action, failure] of [
+  ["upgrade", "minio-init"],
+  ["convert", "minio-init"],
+  ["upgrade", "migrate"],
+]) {
+  test(`${action} keeps management scripts bound to the installed configuration after ${failure} fails`, t => {
+    const root = directory(t)
+    const installDir = path.join(root, "install")
+    const bin = path.join(installDir, "bin")
+    const tmp = path.join(root, "temporary")
+    const resources = path.join(tmp, "resources")
+    mkdirSync(bin, { recursive: true })
+    mkdirSync(resources, { recursive: true })
+
+    const version = "v0.3.15"
+    const sourceVersion = action === "upgrade" ? "v0.3.14" : version
+    const targetEdition = action === "upgrade" ? "core" : "full"
+    const targetRepair = `repair-${targetEdition}.sh`
+    const sourceScripts = ["linksense-cli.sh", "repair-core.sh", "upgrade.sh", ...(action === "convert" ? ["convert.sh"] : [])]
+    const targetScripts = ["linksense-cli.sh", targetRepair, "upgrade.sh", "convert.sh"]
+    const sha256 = contents => createHash("sha256").update(contents).digest("hex")
+    const script = (release, name) => `#!/bin/sh\nprintf '%s\\n' '${release} ${name}'\n`
+    const manifest = release => `RELEASE_VERSION=${release}\n` + Object.entries({
+      CLI: "linksense-cli.sh", REPAIR_CORE: "repair-core.sh", REPAIR_FULL: "repair-full.sh",
+      UPGRADE: "upgrade.sh", ...(release === version ? { CONVERT: "convert.sh" } : {}),
+    }).map(([role, name]) => `RESOURCE_${role}_SHA256=${sha256(script(release, name))}\n`).join("")
+    const sourceManifest = manifest(sourceVersion)
+    const targetManifest = manifest(version)
+    const sourceSha = sha256(sourceManifest)
+    const targetSha = sha256(targetManifest)
+    const sourceState = `STATE_FORMAT=2\nSTATE_EDITION=core\nSTATE_PLATFORM=linux-amd64\nSTATE_RELEASE_VERSION=${sourceVersion}\nSTATE_MANIFEST_SHA256=${sourceSha}\nSTATE_INSTALL_DIR=${installDir}\nSTATE_INSTALLED_AT=2026-12-06T00:00:00Z\n`
+    const environment = (edition, release) => `LINKSENSE_EDITION=${edition}\nLINKSENSE_VERSION=${release}\n`
+    const writeScript = (name, contents, mode) => {
+      writeFileSync(path.join(bin, name), contents)
+      chmodSync(path.join(bin, name), mode)
+    }
+    for (const name of sourceScripts) writeScript(name, script(sourceVersion, name), 0o750)
+    writeScript("keep-local", "local file\n", 0o600)
+    for (const name of targetScripts) writeFileSync(path.join(resources, name), script(version, name))
+    for (const name of [
+      "LICENSE", "LICENSE-EXCEPTIONS.md", "ATTRIBUTION.md", "TRADEMARK.md", "NOTICE",
+      "THIRD-PARTY-NOTICES.md", "compose.common.yml", `compose.${targetEdition}.yml`, "gateway.conf.template",
+    ]) writeFileSync(path.join(resources, name), `target ${name}\n`)
+    writeFileSync(path.join(installDir, ".env"), environment("core", sourceVersion), { mode: 0o600 })
+    writeFileSync(path.join(installDir, "install-state.env"), sourceState, { mode: 0o600 })
+    writeFileSync(path.join(installDir, "release-manifest.env"), sourceManifest)
+    writeFileSync(path.join(installDir, "release-manifest.env.sha256"), `${sourceSha}  release-manifest.env\n`)
+    writeFileSync(path.join(tmp, "release-manifest.env"), targetManifest)
+    writeFileSync(path.join(tmp, "target.env"), environment(targetEdition, version))
+
+    const result = spawnSync("sh", ["-c", `
+set -eu
+${["on_exit", "restore_pre_migration_upgrade", "snapshot_upgrade_configuration", "upgrade_management_paths_safe", "management_script_paths", "load_strict_env",
+  "require_loaded_keys", "verify_private_file", "file_owner_uid", "file_mode", "fail", "version_ge",
+  "upgrade_action", "convert_action", "install_resources", "write_upgrade_pending",
+  "activate_release_services", "remove_empty_knowledge_network"].map(shellFunction).join("\n")}
+INSTALL_OWNER_UID=$(id -u)
+EDITION=$FIXTURE_EDITION
+LINKSENSE_CONVERT_TO=$FIXTURE_EDITION
+LINKSENSE_CONVERT_CHECK=false
+LINKSENSE_PLATFORM=linux-amd64
+UPGRADE_RUNTIME_STOPPED=false
+UPGRADE_PENDING_EXISTED=false
+UPGRADE_CONFIG_CHANGED=false
+UPGRADE_MIGRATION_STARTED=false
+UPGRADE_BACKUP_URI=
+INSTALL_STARTED_EPOCH=
+DIAGNOSTICS_READY=false
+PROGRAM=test
+log_stage() { LAST_STAGE=$1; }
+log() { :; }
+host_text() { printf '%s\\n' "$*"; }
+cleanup() { :; }
+load_runtime_env() { load_strict_env "$INSTALL_DIR/.env" runtime; }
+release_base() { printf 'https://release.example'; }
+fetch_manifest() { RELEASE_VERSION=v0.3.15; MANIFEST_SHA256=$FIXTURE_TARGET_SHA; }
+${["verify_existing_volumes", "validate_resource_budget", "check_full_cpu", "fetch_release_resources",
+  "pull_release_images", "ensure_full_host_map_count", "check_upgrade_backup_storage", "generate_full_conversion_secrets",
+  "create_install_volumes", "publish_tokenizer"].map(name => `${name}() { :; }`).join("\n")}
+stop_upgrade_runtime() { UPGRADE_RUNTIME_STOPPED=true; }
+create_upgrade_backup() { UPGRADE_BACKUP_URI=volume://linksense-backups/postgres/fixture.dump; }
+write_and_activate_runtime_env() {
+  cp "$TMP_ROOT/target.env" "$INSTALL_DIR/.env"
+  load_runtime_env
+}
+compose() {
+  case "$*" in
+    'config --quiet'|'up -d postgres redis minio'|'up -d --remove-orphans'|'up -d --no-deps --force-recreate gateway') : ;;
+    'run --rm minio-init')
+      cmp "$TMP_ROOT/release-manifest.env" "$INSTALL_DIR/release-manifest.env"
+      for entry in linksense-cli.sh "repair-$EDITION.sh" upgrade.sh convert.sh; do
+        cmp "$TMP_ROOT/resources/$entry" "$INSTALL_DIR/bin/$entry"
+      done
+      if [ "$ACTION" = convert ]; then
+        test "$(file_mode "$INSTALL_DIR/bin/convert.sh")" = 750
+      fi
+      if [ "$FIXTURE_FAILURE" = minio-init ]; then return 47; fi ;;
+    'run --rm migrate') return 47 ;;
+    *) return 1 ;;
+  esac
+}
+wait_for_health() {
+  test -f "$INSTALL_DIR/upgrade.pending" || return 1
+  touch "$INSTALL_DIR/readiness"
+}
+docker() { [ "$*" = 'network ls --no-trunc --filter name=^linksense-knowledge-internal$ --format {{.ID}}' ]; }
+trap on_exit EXIT
+"\${ACTION}_action"
+`, "sh"], {
+      encoding: "utf8",
+      env: { ...process.env, ACTION: action, INSTALL_DIR: installDir, TMP_ROOT: tmp, FIXTURE_EDITION: targetEdition,
+        FIXTURE_FAILURE: failure, FIXTURE_TARGET_SHA: targetSha },
+    })
+    assert.equal(result.status, 47, result.stderr)
+    const rolledBack = failure === "minio-init"
+    assert.equal(readFileSync(path.join(installDir, "install-state.env"), "utf8"), sourceState)
+    assert.equal(readFileSync(path.join(installDir, ".env"), "utf8"), rolledBack ? environment("core", sourceVersion) : environment(targetEdition, version))
+    assert.equal(readFileSync(path.join(installDir, "release-manifest.env"), "utf8"), rolledBack ? sourceManifest : targetManifest)
+    assert.equal(readFileSync(path.join(installDir, "release-manifest.env.sha256"), "utf8"), `${rolledBack ? sourceSha : targetSha}  release-manifest.env\n`)
+    const pending = path.join(installDir, "upgrade.pending")
+    if (rolledBack) {
+      assert.match(result.stderr, /configuration was restored/u)
+      assert.equal(existsSync(pending), false)
+    } else {
+      assert.match(readFileSync(pending, "utf8"), /^UPGRADE_MIGRATION_STARTED=true$/mu)
+      assert.match(result.stderr, /did not automatically roll back/u)
+    }
+    assert.equal(existsSync(path.join(installDir, "readiness")), rolledBack)
+    const expectedScripts = rolledBack ? sourceScripts : targetScripts
+    for (const name of new Set([...sourceScripts, ...targetScripts])) {
+      const file = path.join(bin, name)
+      if (expectedScripts.includes(name)) {
+        assert.equal(readFileSync(file, "utf8"), script(rolledBack ? sourceVersion : version, name), name)
+        assert.equal(statSync(file).mode & 0o777, rolledBack ? 0o750 : 0o755, name)
+      } else assert.equal(existsSync(file), false, name)
+    }
+    assert.equal(readFileSync(path.join(bin, "keep-local"), "utf8"), "local file\n")
+    assert.equal(statSync(path.join(bin, "keep-local")).mode & 0o777, 0o600)
   })
 }
 

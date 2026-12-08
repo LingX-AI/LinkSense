@@ -25,6 +25,7 @@ UPGRADE_MIGRATION_STARTED=false
 UPGRADE_PENDING_EXISTED=false
 UPGRADE_BACKUP_URI=
 UPGRADE_PREVIOUS_DIR=
+UPGRADE_PREVIOUS_BIN_FILES=
 UPGRADE_PREVIOUS_TOKENIZER_REVISION=
 RELEASE_RESOURCE_BASE=
 
@@ -233,12 +234,15 @@ restore_pre_migration_upgrade() {
     EDITION=$previous_edition
     if [ "$UPGRADE_CONFIG_CHANGED" = true ]; then
       [ -n "$UPGRADE_PREVIOUS_DIR" ] || exit 1
-      for previous_file in .env LICENSE LICENSE-EXCEPTIONS.md ATTRIBUTION.md TRADEMARK.md NOTICE THIRD-PARTY-NOTICES.md compose.common.yml "compose.$EDITION.yml" gateway.conf.template release-manifest.env release-manifest.env.sha256; do
+      if [ -n "${UPGRADE_PREVIOUS_BIN_FILES:-}" ]; then
+        upgrade_management_paths_safe || exit 1
+      fi
+      for previous_file in .env LICENSE LICENSE-EXCEPTIONS.md ATTRIBUTION.md TRADEMARK.md NOTICE THIRD-PARTY-NOTICES.md compose.common.yml "compose.$EDITION.yml" gateway.conf.template release-manifest.env release-manifest.env.sha256 ${UPGRADE_PREVIOUS_BIN_FILES:-}; do
         if [ -f "$UPGRADE_PREVIOUS_DIR/$previous_file" ]; then
           cp -p "$UPGRADE_PREVIOUS_DIR/$previous_file" "$INSTALL_DIR/$previous_file" || exit 1
         else
           case "$previous_file" in
-            LICENSE-EXCEPTIONS.md|ATTRIBUTION.md|TRADEMARK.md|NOTICE|THIRD-PARTY-NOTICES.md)
+            bin/*|LICENSE-EXCEPTIONS.md|ATTRIBUTION.md|TRADEMARK.md|NOTICE|THIRD-PARTY-NOTICES.md)
               rm -f "$INSTALL_DIR/$previous_file" || exit 1
               ;;
           esac
@@ -1285,6 +1289,12 @@ validate_resource_budget() {
   fi
 }
 
+management_script_paths() {
+  printf '%s\n' bin/linksense-cli.sh "bin/repair-$1.sh" bin/upgrade.sh
+  # The installed convert entry is checked against the active release manifest.
+  if [ "$ACTION" != convert ]; then printf '%s\n' bin/convert.sh; fi
+}
+
 install_resources() {
   for resource in LICENSE LICENSE-EXCEPTIONS.md ATTRIBUTION.md TRADEMARK.md NOTICE THIRD-PARTY-NOTICES.md compose.common.yml "compose.$EDITION.yml" gateway.conf.template; do
     install -m 0644 "$TMP_ROOT/resources/$resource" "$INSTALL_DIR/$resource"
@@ -1293,10 +1303,9 @@ install_resources() {
   printf '%s  %s\n' "$MANIFEST_SHA256" release-manifest.env > "$INSTALL_DIR/release-manifest.env.sha256"
   chmod 0644 "$INSTALL_DIR/release-manifest.env.sha256"
   install -d -m 0700 "$INSTALL_DIR/bin"
-  install -m 0755 "$TMP_ROOT/resources/linksense-cli.sh" "$INSTALL_DIR/bin/linksense-cli.sh"
-  install -m 0755 "$TMP_ROOT/resources/repair-$EDITION.sh" "$INSTALL_DIR/bin/repair-$EDITION.sh"
-  install -m 0755 "$TMP_ROOT/resources/upgrade.sh" "$INSTALL_DIR/bin/upgrade.sh"
-  [ "$ACTION" = convert ] || install -m 0755 "$TMP_ROOT/resources/convert.sh" "$INSTALL_DIR/bin/convert.sh"
+  for resource in $(management_script_paths "$EDITION"); do
+    install -m 0755 "$TMP_ROOT/resources/${resource##*/}" "$INSTALL_DIR/$resource"
+  done
 }
 
 activate_management_cli() {
@@ -1827,11 +1836,24 @@ write_upgrade_pending() {
   mv "$pending_tmp" "$INSTALL_DIR/upgrade.pending"
 }
 
+upgrade_management_paths_safe() {
+  [ ! -L "$INSTALL_DIR/bin" ] || return 1
+  [ ! -e "$INSTALL_DIR/bin" ] || [ -d "$INSTALL_DIR/bin" ] || return 1
+  for managed_script in $UPGRADE_PREVIOUS_BIN_FILES; do
+    [ ! -L "$INSTALL_DIR/$managed_script" ] || return 1
+    [ ! -e "$INSTALL_DIR/$managed_script" ] || [ -f "$INSTALL_DIR/$managed_script" ] || return 1
+  done
+}
+
 snapshot_upgrade_configuration() {
   UPGRADE_PREVIOUS_DIR=$TMP_ROOT/previous
   UPGRADE_PREVIOUS_EDITION=$EDITION
-  mkdir "$UPGRADE_PREVIOUS_DIR"
-  for current_file in .env LICENSE LICENSE-EXCEPTIONS.md ATTRIBUTION.md TRADEMARK.md NOTICE THIRD-PARTY-NOTICES.md compose.common.yml "compose.$EDITION.yml" gateway.conf.template release-manifest.env release-manifest.env.sha256; do
+  target_edition=$EDITION
+  if [ "$ACTION" = convert ]; then target_edition=$LINKSENSE_CONVERT_TO; fi
+  UPGRADE_PREVIOUS_BIN_FILES=$(management_script_paths "$target_edition")
+  upgrade_management_paths_safe || host_fail invalid_config "$INSTALL_DIR/bin"
+  mkdir -p "$UPGRADE_PREVIOUS_DIR/bin"
+  for current_file in .env LICENSE LICENSE-EXCEPTIONS.md ATTRIBUTION.md TRADEMARK.md NOTICE THIRD-PARTY-NOTICES.md compose.common.yml "compose.$EDITION.yml" gateway.conf.template release-manifest.env release-manifest.env.sha256 $UPGRADE_PREVIOUS_BIN_FILES; do
     [ ! -f "$INSTALL_DIR/$current_file" ] || cp -p "$INSTALL_DIR/$current_file" "$UPGRADE_PREVIOUS_DIR/$current_file"
   done
 }
