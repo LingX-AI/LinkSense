@@ -35,3 +35,25 @@ it("ignores spoofed messages from other origins and accepts only the matching re
   await expect(response).resolves.toEqual({ detected: true })
   send.mockRestore()
 })
+
+it("cancels its message listener and timer when the caller aborts", async () => {
+  vi.useFakeTimers()
+  const send = vi.spyOn(window, "postMessage")
+  const remove = vi.spyOn(window, "removeEventListener")
+  const clear = vi.spyOn(globalThis, "clearTimeout")
+  const controller = new AbortController()
+  const response = browserExtensionRequest("detect", undefined, {
+    owner_id: "user-1",
+    signal: controller.signal,
+  })
+
+  controller.abort()
+
+  await expect(response).resolves.toEqual({ detected: false })
+  expect(remove).toHaveBeenCalledWith("message", expect.any(Function))
+  expect(clear).toHaveBeenCalledOnce()
+  expect(send.mock.calls[0]?.[0]).not.toHaveProperty("signal")
+  send.mockRestore()
+  remove.mockRestore()
+  clear.mockRestore()
+})
