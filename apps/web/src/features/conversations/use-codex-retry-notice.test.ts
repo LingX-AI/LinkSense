@@ -31,6 +31,63 @@ describe("Codex retry notice", () => {
     expect(result.current.notice?.count).toEqual({ attempt: 1, total: 5 })
   })
 
+  it("reveals a plain notice when a burst reaches the last retry during the delay", () => {
+    const { result } = renderHook(() => useCodexRetryNotice(scope))
+
+    act(() => result.current.observeEvent(retryEvent(1, "Reconnecting... 1/5")))
+    for (const [attempt, elapsedMs] of [
+      [2, 200],
+      [3, 400],
+      [4, 800],
+      [5, 1_600],
+    ] as const) {
+      act(() => vi.advanceTimersByTime(elapsedMs))
+      act(() =>
+        result.current.observeEvent(
+          retryEvent(attempt, `Reconnecting... ${attempt}/5`)
+        )
+      )
+    }
+    act(() => vi.advanceTimersByTime(1_999))
+    expect(result.current.notice).toBeNull()
+
+    act(() => vi.advanceTimersByTime(1))
+    expect(result.current.notice).toEqual({ turnId: scope.turnId, count: null })
+  })
+
+  it("begins numbering from an observed native restart after a late first notice", () => {
+    const { result } = renderHook(() => useCodexRetryNotice(scope))
+
+    act(() => result.current.observeEvent(retryEvent(1, "Reconnecting... 4/5")))
+    act(() => vi.advanceTimersByTime(5_000))
+    expect(result.current.notice).toEqual({ turnId: scope.turnId, count: null })
+
+    act(() => result.current.observeEvent(retryEvent(2, "Reconnecting... 5/5")))
+    expect(result.current.notice?.count).toBeNull()
+    act(() => result.current.observeEvent(retryEvent(3, "Reconnecting... 1/5")))
+    expect(result.current.notice?.count).toEqual({ attempt: 1, total: 5 })
+    act(() => result.current.observeEvent(retryEvent(4, "Reconnecting... 3/5")))
+    expect(result.current.notice?.count).toEqual({ attempt: 3, total: 5 })
+  })
+
+  it("keeps a replayed late count unnumbered until a starting count is displayed", () => {
+    const events = [
+      retryEvent(2, "Reconnecting... 4/5"),
+      retryEvent(3, "Reconnecting... 5/5"),
+    ]
+    const { result } = renderHook(() =>
+      useCodexRetryNotice({ ...scope, events })
+    )
+
+    act(() => vi.advanceTimersByTime(5_000))
+    expect(result.current.notice).toEqual({ turnId: scope.turnId, count: null })
+    act(() => {
+      result.current.observeEvent(retryEvent(4, "Reconnecting... 1/5"))
+      result.current.observeEvent(retryEvent(5, "Reconnecting... 5/5"))
+    })
+    expect(result.current.notice).toEqual({ turnId: scope.turnId, count: null })
+  })
+
   it("cancels a recovered retry before the delay and delays the next retry again", () => {
     const { result } = renderHook(() => useCodexRetryNotice(scope))
 
@@ -68,23 +125,32 @@ describe("Codex retry notice", () => {
     expect(result.current.notice).toBeNull()
   })
 
-  it("clears a visible notice at the Codex terminal event for the same turn", () => {
-    const { result } = renderHook(() => useCodexRetryNotice(scope))
+  it.each([1, 5])(
+    "clears the notice for attempt %i at the Codex terminal event for the same turn",
+    (attempt) => {
+      const { result } = renderHook(() => useCodexRetryNotice(scope))
 
-    act(() => result.current.observeEvent(retryEvent(1, "Reconnecting... 5/5")))
-    act(() => vi.advanceTimersByTime(5_000))
-    act(() => result.current.observeEvent(progressEvent(2, "old-turn")))
-    expect(result.current.notice?.count).toEqual({ attempt: 5, total: 5 })
-
-    act(() =>
-      result.current.observeEvent(
-        nativeEvent(3, "turn/completed", {
-          turn: { id: "native-turn", status: "failed" },
-        })
+      act(() =>
+        result.current.observeEvent(
+          retryEvent(1, `Reconnecting... ${attempt}/5`)
+        )
       )
-    )
-    expect(result.current.notice).toBeNull()
-  })
+      act(() => vi.advanceTimersByTime(5_000))
+      const retryingNotice = result.current.notice
+      expect(retryingNotice).not.toBeNull()
+      act(() => result.current.observeEvent(progressEvent(2, "old-turn")))
+      expect(result.current.notice).toEqual(retryingNotice)
+
+      act(() =>
+        result.current.observeEvent(
+          nativeEvent(3, "turn/completed", {
+            turn: { id: "native-turn", status: "failed" },
+          })
+        )
+      )
+      expect(result.current.notice).toBeNull()
+    }
+  )
 
   it.each([
     "Reconnecting... waiting for network",
