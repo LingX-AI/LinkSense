@@ -1,4 +1,4 @@
-import type { ChildProcessWithoutNullStreams } from "node:child_process";
+import { execFile, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { EventEmitter } from "node:events";
 import {
   mkdir,
@@ -12,23 +12,28 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { PassThrough } from "node:stream";
+import { promisify } from "node:util";
 
-import {
-  runnerEventBatchSchema,
-} from "@linksense/shared";
+import { knowledgeDocumentDownloadUrlSuccessSchema, runnerEventBatchSchema } from "@linksense/shared";
+import Fastify from "fastify";
 import pino, { type Logger } from "pino";
 import { z } from "zod";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 import type { ChildProcessFactory } from "../src/codex/json-rpc-client.js";
 import { opaqueAgentKey } from "../src/codex/event-mapper.js";
 import type { NativePluginActivation } from "../src/codex/native-plugin-manager.js";
 import type { CodexTurn } from "../src/codex/protocol.js";
+import { parseRunnerConfig } from "../src/config.js";
+import { buildControllerServer } from "../src/controller/server.js";
+import { ownerWorkerSecret } from "../src/controller/storage-key.js";
+import type { WorkerManager } from "../src/controller/worker-manager.js";
 import {
   HttpRunnerEventSink,
   type RunnerEventSink,
 } from "../src/event-sink.js";
 import { ImagePreviewRequestError } from "../src/image-preview-error.js";
+import { knowledgeDownloadCoreMcpModule } from "../src/mcp/core-services/knowledge-service.js";
 import {
   AppServerProcessPool,
   StartOperationIdempotencyConflictError,
@@ -40,6 +45,7 @@ import {
   type InteractiveFormRequestInput,
   type StartTurnInput,
 } from "../src/process-pool.js";
+import { buildRunnerServer } from "../src/server.js";
 import { StartOperationStore } from "../src/start-operation.js";
 import { SteerOperationStore } from "../src/steer-operation.js";
 import type {
@@ -2160,6 +2166,133 @@ trust_level = "trusted"
     });
     expect(eventSink.confirmSkillInstall).not.toHaveBeenCalled();
     await pool.closeAll();
+  });
+
+  it("downloads complete original bytes over HTTP from the task workspace and rejects the link after turn completion", async () => {
+    const root = await mkdtemp(join(tmpdir(), "linksense-knowledge-download-"));
+    roots.push(root);
+    const workspaceManager = createWorkspaceManager(root);
+    const controlled = createControlledAppServer();
+    const { pool, eventSink } = createStartOperationPool(root, controlled.factory, workspaceManager);
+    onTestFinished(() => pool.closeAll());
+    const sharedSecret = "runner-555555555555555555555555555555";
+    const input = startOperationInput();
+    const downloadToken = "a".repeat(43);
+    const document = { document_id: "01900000-0000-7000-8000-000000000019" };
+    const original = Buffer.alloc(1024 * 1024, 0xcc);
+    original.set([0x50, 0x4b, 0x03, 0x04, 0x00, 0xff]);
+    const apiRequests: Array<{ url: string; authorization: string | undefined; owner: unknown; body: unknown }> = [];
+    const api = Fastify();
+    onTestFinished(() => api.close());
+    let canDownload = true;
+    api.addHook("preHandler", async (request) => {
+      apiRequests.push({
+        url: request.url,
+        authorization: request.headers.authorization,
+        owner: request.headers["x-linksense-owner-id"],
+        body: request.body,
+      });
+    });
+    api.post("/internal/knowledge/document-download-url", async () => ({
+      success: true,
+      download_token: downloadToken,
+      filename: "report.xlsx",
+      expires_at: new Date(Date.now() + 300_000).toISOString(),
+    }));
+    api.post("/internal/knowledge/document-download", async (_request, reply) => {
+      if (!canDownload) {
+        return reply.code(403).send({ error_code: "KNOWLEDGE_BASE_ACCESS_DENIED" });
+      }
+      return reply
+        .type("application/octet-stream")
+        .header("content-disposition", 'attachment; filename="report.xlsx"')
+        .send(original);
+    });
+    const internalApi = await api.listen({ host: "127.0.0.1", port: 0 });
+    const config = parseRunnerConfig({
+      LINKSENSE_USER_DATA_ROOT: join(root, "users"),
+      LINKSENSE_RUNNER_SHARED_SECRET: sharedSecret,
+      LINKSENSE_API_INTERNAL_URL: internalApi,
+    });
+    const controller = buildControllerServer(config, {} as WorkerManager);
+    onTestFinished(() => controller.close());
+    const controllerOrigin = await controller.listen({ host: "127.0.0.1", port: 0 });
+    const runner = buildRunnerServer(config, pool, workspaceManager);
+    onTestFinished(() => runner.close());
+    const relay = new HttpRunnerEventSink(
+      controllerOrigin,
+      ownerWorkerSecret(input.ownerId, sharedSecret),
+      workspaceManager,
+    );
+    onTestFinished(() => relay.close());
+    eventSink.issueKnowledgeDocumentDownload.mockImplementation((request) => relay.issueKnowledgeDocumentDownload(request));
+    eventSink.downloadKnowledgeDocument.mockImplementation((request) => relay.downloadKnowledgeDocument(request));
+
+    const origin = await runner.listen({ host: "127.0.0.1", port: 0 });
+    await pool.startTurn(input);
+    const scope = `/mcp-knowledge-service/${input.conversationId}`;
+    const workspace = workspaceManager.pathsFor(input.conversationId).workspace;
+    const tool = knowledgeDownloadCoreMcpModule.create({
+      environment: {
+        ...controlled.environment,
+        LINKSENSE_KNOWLEDGE_SEARCH_ENDPOINT: `${origin}${scope}/search`,
+      },
+      workspaceRoot: workspace,
+    });
+    const result = await tool.callTool({
+      toolName: "get_knowledge_document_download_url",
+      argumentsValue: document,
+      signal: new AbortController().signal,
+    });
+    expect(result.isError).toBe(false);
+    const content = result.content[0];
+    if (content?.type !== "text") throw new Error("expected a download URL response");
+    const link = knowledgeDocumentDownloadUrlSuccessSchema.parse(JSON.parse(content.text));
+    expect(link.filename).toBe("report.xlsx");
+    expect(new URL(link.download_url).origin).toBe(origin);
+
+    await promisify(execFile)(process.execPath, [
+      "--input-type=module", "--eval",
+      `import { createWriteStream } from "node:fs";
+       import { pipeline } from "node:stream/promises";
+       const response = await fetch(process.argv[1]);
+       if (!response.ok || !response.body) throw new Error(String(response.status));
+       await pipeline(response.body, createWriteStream("report.xlsx"));`,
+      link.download_url,
+    ], { cwd: workspace, timeout: 5_000 });
+    expect(await readFile(join(workspace, "report.xlsx"))).toEqual(original);
+    const relayContext = { conversationId: input.conversationId, turnId: input.projectionTurnId };
+    const identity = { authorization: `Bearer ${sharedSecret}`, owner: input.ownerId };
+    expect(apiRequests).toEqual([
+      {
+        ...identity,
+        url: "/internal/knowledge/document-download-url",
+        body: { ...relayContext, document },
+      },
+      {
+        ...identity,
+        url: "/internal/knowledge/document-download",
+        body: { ...relayContext, downloadToken },
+      },
+    ]);
+    canDownload = false;
+    const revoked = await fetch(link.download_url);
+    expect(revoked.status).toBe(403);
+    expect(await revoked.json()).toMatchObject({ code: "KNOWLEDGE_DOCUMENT_DOWNLOAD_FORBIDDEN" });
+    expect(apiRequests).toHaveLength(3);
+
+    controlled.notify({
+      method: "turn/completed",
+      params: {
+        threadId: "thread-native-1",
+        turn: { id: "turn-native-1", status: "completed" },
+      },
+    });
+    await waitForFast(() => expect(pool.runningCount).toBe(0));
+    const denied = await fetch(link.download_url);
+    expect(denied.status).toBe(403);
+    expect(await denied.json()).toMatchObject({ code: "KNOWLEDGE_DOCUMENT_DOWNLOAD_FORBIDDEN" });
+    expect(apiRequests).toHaveLength(3);
   });
 
 	  it("binds knowledge searches to the active projection turn and MCP token", async () => {
@@ -12588,6 +12721,8 @@ function createStartOperationPool(
     searchKnowledge: vi.fn(async () => ({})),
     listKnowledgeDocuments: vi.fn(async () => ({})),
     getKnowledgeDocumentMarkdown: vi.fn(async () => ({})),
+    issueKnowledgeDocumentDownload: vi.fn<NonNullable<RunnerEventSink["issueKnowledgeDocumentDownload"]>>(),
+    downloadKnowledgeDocument: vi.fn<NonNullable<RunnerEventSink["downloadKnowledgeDocument"]>>(),
     getCurrentUserInfo: vi.fn(async () => ({})),
     searchWeb: vi.fn(async () => ({})),
     manageAutomation: vi.fn(async () => ({})),
