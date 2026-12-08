@@ -1,6 +1,11 @@
 import type { ReactNode } from "react"
 import { vi } from "vitest"
 
+// JSDOM has no extension to answer browser bridge messages.
+vi.mock("@/features/browser-use/bridge", () => ({
+  browserExtensionRequest: vi.fn().mockResolvedValue({ detected: false }),
+}))
+
 vi.mock(
   "@/components/media/presentation-preview/presentation-preview",
   async () => {

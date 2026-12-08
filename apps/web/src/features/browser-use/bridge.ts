@@ -36,6 +36,9 @@ export function browserExtensionRequest(
     signal?: AbortSignal
   }
 ): Promise<z.infer<typeof responseSchema>["result"]> {
+  if (typeof window === "undefined") {
+    return Promise.resolve({ detected: false })
+  }
   return new Promise((resolve) => {
     const targetWindow = window
     const targetOrigin = location.origin
