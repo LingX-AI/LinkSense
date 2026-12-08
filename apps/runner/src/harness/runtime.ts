@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { chown, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -51,6 +51,7 @@ export const dshBootstrapDirectory = "/opt/linksense/dsh";
 const childStartupTimeoutMs = 30_000;
 const childTurnTimeoutMs = 180_000;
 const childCancellationGraceMs = 2_000;
+const probeChildReapTimeoutMs = childCancellationGraceMs + 3_000;
 const checkpointSchema = z.strictObject({
   projectionTurnId: z.uuid(),
   resumeFrom: harnessResumeStateSchema,
@@ -86,6 +87,8 @@ export class HarnessRuntime {
   private readonly locks = new Map<string, Promise<void>>();
   private readonly operations: StartOperationStore;
   private accepting = true;
+  /** Health polling reuses the first probe, including its failure, for this Worker's lifetime. */
+  private startupProbe?: Promise<void>;
 
   constructor(private readonly options: HarnessRuntimeOptions) {
     this.operations = new StartOperationStore(options.workspaceManager);
@@ -223,6 +226,21 @@ export class HarnessRuntime {
       if (!run.finishing) run.cancellation.abort();
     }
     await Promise.all(runs.map(({ done }) => done));
+  }
+
+  /**
+   * Opens and destroys one fresh synthetic session before readiness succeeds.
+   * The ordinary turn path remains responsible for inference, prompts, and checkpoints.
+   */
+  probeStartup(): Promise<void> {
+    this.startupProbe ??= probeHarnessStartup(this.options).catch((error: unknown) => {
+      this.options.logger.warn({
+        harness: this.options.harness,
+        errorClass: error instanceof Error ? error.name : "unknown",
+      }, "harness startup probe failed");
+      throw error;
+    });
+    return this.startupProbe;
   }
 
   private async execute(input: HarnessStartInput, starting: StartOperationState, run: ActiveTurn): Promise<void> {
@@ -510,6 +528,70 @@ export class HarnessRuntime {
       resolve();
       if (this.locks.get(conversationId) === promise) this.locks.delete(conversationId);
     }
+  }
+}
+
+/** Opens and destroys a session as the task user without sending a prompt. */
+export async function probeHarnessStartup({
+  harness,
+  processIdentity,
+  spawnChild = spawnHarnessChild,
+}: Pick<HarnessRuntimeOptions, "harness" | "processIdentity" | "spawnChild">): Promise<void> {
+  const home = await mkdtemp(join(tmpdir(), "linksense-harness-probe-"));
+  const cancellation = new AbortController();
+  let child: ReturnType<typeof spawnHarnessChild> | undefined;
+  let spawning = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Error(`${harness} harness startup probe timed out`);
+  try {
+    if (processIdentity) await chown(home, processIdentity.uid, processIdentity.gid);
+    spawning = true;
+    const process = spawnChild(harness, home, cancellation.signal, processIdentity);
+    child = process;
+    const confirm = async () => {
+      await process.send({
+        type: "open", startupProbe: true, harness, sessionId: randomUUID(), runtimeHome: home,
+        workspace: harness === "dsh" ? join(dshBootstrapDirectory, "workspace") : home,
+        ...(harness === "dsh" ? { bootstrapDir: dshBootstrapDirectory } : {}),
+        gatewayBaseUrl: "http://127.0.0.1:9/v1", gatewayToken: "0".repeat(43),
+        model: "linksense-startup-probe", reasoningEffort: "low",
+      });
+      cancellation.signal.throwIfAborted();
+      let ready = false;
+      for await (const raw of readHarnessFrames(process.output)) {
+        if (ready || harnessChildOutputSchema.parse(raw).type !== "ready") throw new Error("Unexpected harness probe frame");
+        ready = true;
+      }
+      if (!ready || (await process.closed) !== 0) throw new Error("Harness probe did not exit cleanly");
+    };
+    await Promise.race([
+      confirm(),
+      new Promise<never>((_, reject) => { timer = setTimeout(() => reject(timeout), childStartupTimeoutMs); }),
+    ]);
+  } catch (cause) {
+    if (cause === timeout) throw timeout;
+    throw new Error(`${harness} harness startup probe failed`, { cause });
+  } finally {
+    clearTimeout(timer);
+    cancellation.abort();
+    child?.output.destroy();
+    // If the child cannot be reaped, leave the home intact until the probe worker is removed.
+    if (child ? await probeChildExited(child.closed) : !spawning) {
+      if (processIdentity) await makeDirectoryTreeRemovable(home, processIdentity);
+      await rm(home, { recursive: true, force: true });
+    }
+  }
+}
+
+async function probeChildExited(closed: Promise<number | null>): Promise<boolean> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      closed.then(() => true, () => false),
+      new Promise<boolean>((resolve) => { timer = setTimeout(() => resolve(false), probeChildReapTimeoutMs); }),
+    ]);
+  } finally {
+    clearTimeout(timer);
   }
 }
 

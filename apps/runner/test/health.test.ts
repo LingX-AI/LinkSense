@@ -17,6 +17,7 @@ import { KnowledgeServiceRequestError } from "../src/knowledge-service-error.js"
 import { SkillCreatorRequestError } from "../src/skill-creator-error.js";
 import { SkillManagementRequestError } from "../src/skill-management-error.js";
 import type { RunnerEventSink } from "../src/event-sink.js";
+import { HarnessRuntime } from "../src/harness/runtime.js";
 import {
   AppServerProcessPool,
   StartOperationIdempotencyConflictError,
@@ -994,6 +995,161 @@ describe("runner health", () => {
     await server.close();
   });
 
+  it("never runs the alternative harness probe from /health/state", async () => {
+    const userDataRoot = join(directory, "users");
+    const workspaceManager = new WorkspaceManager(userDataRoot);
+    const pool = createPool(workspaceManager, { childProcessFactory: fakeAppServer([], []) });
+    const config = parseRunnerConfig({
+      LINKSENSE_USER_DATA_ROOT: userDataRoot,
+      LINKSENSE_AI_HARNESS: "pi",
+      LINKSENSE_RUNNER_SHARED_SECRET: "runner-555555555555555555555555555555",
+      LINKSENSE_API_INTERNAL_URL: "http://127.0.0.1:4000/internal",
+    });
+    let spawns = 0;
+    const runtime = createHarnessRuntime(workspaceManager, () => {
+      spawns += 1;
+      return fakeHarnessChild('{"type":"ready"}\n');
+    });
+    const server = buildRunnerServer(config, pool, workspaceManager, undefined, undefined, undefined, undefined, runtime);
+
+    const response = await server.inject({
+      method: "GET",
+      url: "/health/state",
+      headers: { authorization: "Bearer runner-555555555555555555555555555555" },
+    });
+
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toMatchObject({ status: "available", ai_harness: "pi" });
+    expect(spawns).toBe(0);
+    await server.close();
+  });
+
+  it("fails ready closed when the alternative harness probe fails and reuses that failure", async () => {
+    const userDataRoot = join(directory, "users");
+    const workspaceManager = new WorkspaceManager(userDataRoot);
+    const pool = createPool(workspaceManager, { childProcessFactory: fakeAppServer([], []) });
+    const config = parseRunnerConfig({
+      LINKSENSE_USER_DATA_ROOT: userDataRoot,
+      LINKSENSE_AI_HARNESS: "pi",
+      LINKSENSE_RUNNER_SHARED_SECRET: "runner-555555555555555555555555555555",
+      LINKSENSE_API_INTERNAL_URL: "http://127.0.0.1:4000/internal",
+    });
+    let spawns = 0;
+    const runtime = createHarnessRuntime(workspaceManager, () => {
+      spawns += 1;
+      return fakeHarnessChild('{"type":"failed"}\n');
+    });
+    const server = buildRunnerServer(config, pool, workspaceManager, undefined, undefined, undefined, undefined, runtime);
+    const request = {
+      method: "GET" as const,
+      url: "/health/ready",
+      headers: { authorization: "Bearer runner-555555555555555555555555555555" },
+    };
+
+    const failed = await server.inject(request);
+    const cached = await server.inject(request);
+
+    expect(failed.statusCode).toBe(503);
+    expect(cached.statusCode).toBe(503);
+    expect(failed.json()).toMatchObject({
+      status: "unavailable",
+      ai_harness: "pi",
+      codex_app_server: { status: "available" },
+    });
+    expect(failed.body).not.toContain("failed");
+    expect(spawns).toBe(1);
+    await server.close();
+  });
+
+  it("fails ready when the alternative harness runtime is missing", async () => {
+    const userDataRoot = join(directory, "users");
+    const workspaceManager = new WorkspaceManager(userDataRoot);
+    const pool = createPool(workspaceManager, { childProcessFactory: fakeAppServer([], []) });
+    const config = parseRunnerConfig({
+      LINKSENSE_USER_DATA_ROOT: userDataRoot,
+      LINKSENSE_AI_HARNESS: "pi",
+      LINKSENSE_RUNNER_SHARED_SECRET: "runner-555555555555555555555555555555",
+      LINKSENSE_API_INTERNAL_URL: "http://127.0.0.1:4000/internal",
+    });
+    const server = buildRunnerServer(config, pool, workspaceManager);
+
+    const response = await server.inject({
+      method: "GET",
+      url: "/health/ready",
+      headers: { authorization: "Bearer runner-555555555555555555555555555555" },
+    });
+
+    expect(response.statusCode).toBe(503);
+    expect(response.json()).toMatchObject({
+      status: "unavailable",
+      ai_harness: "pi",
+      workspace: { status: "available" },
+      codex_home: { status: "available" },
+      codex_app_server: { status: "available" },
+    });
+    await server.close();
+  });
+
+  it("reuses one successful alternative harness probe across readiness polls", async () => {
+    const userDataRoot = join(directory, "users");
+    const workspaceManager = new WorkspaceManager(userDataRoot);
+    const pool = createPool(workspaceManager, { childProcessFactory: fakeAppServer([], []) });
+    const config = parseRunnerConfig({
+      LINKSENSE_USER_DATA_ROOT: userDataRoot,
+      LINKSENSE_AI_HARNESS: "pi",
+      LINKSENSE_RUNNER_SHARED_SECRET: "runner-555555555555555555555555555555",
+      LINKSENSE_API_INTERNAL_URL: "http://127.0.0.1:4000/internal",
+    });
+    let spawns = 0;
+    const runtime = createHarnessRuntime(workspaceManager, () => {
+      spawns += 1;
+      return fakeHarnessChild('{"type":"ready"}\n');
+    });
+    const server = buildRunnerServer(config, pool, workspaceManager, undefined, undefined, undefined, undefined, runtime);
+    const request = {
+      method: "GET" as const,
+      url: "/health/ready",
+      headers: { authorization: "Bearer runner-555555555555555555555555555555" },
+    };
+
+    const initial = await server.inject(request);
+    const cached = await server.inject(request);
+
+    expect(initial.statusCode).toBe(200);
+    expect(cached.statusCode).toBe(200);
+    expect(initial.json()).toMatchObject({ status: "available", ai_harness: "pi" });
+    expect(spawns).toBe(1);
+    await server.close();
+  });
+
+  it("does not probe the alternative harness runtime for Codex readiness", async () => {
+    const userDataRoot = join(directory, "users");
+    const workspaceManager = new WorkspaceManager(userDataRoot);
+    const pool = createPool(workspaceManager, { childProcessFactory: fakeAppServer([], []) });
+    const config = parseRunnerConfig({
+      LINKSENSE_USER_DATA_ROOT: userDataRoot,
+      LINKSENSE_RUNNER_SHARED_SECRET: "runner-555555555555555555555555555555",
+      LINKSENSE_API_INTERNAL_URL: "http://127.0.0.1:4000/internal",
+    });
+    let spawns = 0;
+    const runtime = createHarnessRuntime(workspaceManager, () => {
+      spawns += 1;
+      return fakeHarnessChild('{"type":"ready"}\n');
+    });
+    const server = buildRunnerServer(config, pool, workspaceManager, undefined, undefined, undefined, undefined, runtime);
+
+    const response = await server.inject({
+      method: "GET",
+      url: "/health/ready",
+      headers: { authorization: "Bearer runner-555555555555555555555555555555" },
+    });
+
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toMatchObject({ status: "available", ai_harness: "codex" });
+    expect(spawns).toBe(0);
+    await server.close();
+  });
+
   it("returns a safe artifact error contract without collapsing every failure to 403", async () => {
     const userDataRoot = join(directory, "users");
     const workspaceManager = new WorkspaceManager(userDataRoot);
@@ -1415,6 +1571,35 @@ describe("runner health", () => {
     await server.close();
   });
 });
+
+function createHarnessRuntime(
+  workspaceManager: WorkspaceManager,
+  spawnChild: () => {
+    send: () => Promise<void>;
+    output: PassThrough;
+    closed: Promise<number | null>;
+  },
+) {
+  return new HarnessRuntime({
+    harness: "pi",
+    processLimit: 1,
+    workspaceManager,
+    modelGateway: createModelGatewayMock(),
+    eventSink: {
+      publishBatch: async () => undefined,
+      readHarnessDeliveryState: async () => null,
+      reportStartSettled: async () => undefined,
+    },
+    logger: pino({ enabled: false }),
+    spawnChild,
+  });
+}
+
+function fakeHarnessChild(frame: string) {
+  const output = new PassThrough();
+  output.end(frame);
+  return { send: async () => undefined, output, closed: Promise.resolve(0) };
+}
 
 function createPool(
   workspaceManager: WorkspaceManager,

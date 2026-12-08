@@ -26,6 +26,8 @@ export const harnessResumeStateSchema = z.strictObject({
 export const harnessChildInputSchema = z.discriminatedUnion("type", [
   z.strictObject({
     type: z.literal("open"),
+    /** Destroys a fresh synthetic session instead of accepting a turn. */
+    startupProbe: z.literal(true).optional(),
     harness: alternativeAiHarnessSchema,
     sessionId: z.uuid(),
     workspace: z.string().refine(isAbsolute),

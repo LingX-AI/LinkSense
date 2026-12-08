@@ -1893,11 +1893,15 @@ export function buildRunnerServer(
       codexAppServer.status === "available"
         ? await pool.listCodexModels(healthRoots.home).catch(() => undefined)
         : undefined;
+    const harnessAvailable = config.LINKSENSE_AI_HARNESS === "codex"
+      ? true
+      : harnessRuntime !== undefined &&
+        await harnessRuntime.probeStartup().then(() => true, () => false);
     const available =
       workspace.status === "available" &&
       codexHome.status === "available" &&
       codexAppServer.status === "available" &&
-      (config.LINKSENSE_AI_HARNESS === "codex" || harnessRuntime !== undefined);
+      harnessAvailable;
     const response = {
       status: available ? ("available" as const) : ("unavailable" as const),
       checked_at: checkedAt,

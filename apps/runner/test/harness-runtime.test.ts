@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 
-import type { RunnerHarnessTurnEvent } from "@linksense/shared";
+import type { AlternativeAiHarness, RunnerHarnessTurnEvent } from "@linksense/shared";
 import pino from "pino";
 import { afterEach, expect, it, vi } from "vitest";
 
@@ -25,6 +25,104 @@ const cleanup: Array<() => Promise<void>> = [];
 afterEach(async () => {
   for (const dispose of cleanup.splice(0).reverse()) await dispose();
   vi.useRealTimers();
+});
+
+it.each([
+  { problem: "failed destruction", frames: '{"type":"failed"}\n' },
+  { problem: "invalid JSON", frames: '{\n' },
+  { problem: "malformed ready", frames: '{"type":"ready","unexpected":true}\n' },
+  { problem: "duplicate ready", frames: '{"type":"ready"}\n{"type":"ready"}\n' },
+  { problem: "truncated output", frames: '{"type":"ready"}', exitCode: 0 },
+  { problem: "missing ready", frames: '', exitCode: 0 },
+  { problem: "nonzero exit after ready", frames: '{"type":"ready"}\n', exitCode: 1 },
+  { problem: "signal exit after ready", frames: '{"type":"ready"}\n', exitCode: null },
+])("fails worker startup and removes the probe home on $problem", async ({ frames, exitCode }) => {
+  const { probe, launched, runtime, launches } = await launchProbe("dsh");
+  const child = await launched;
+  child.output.write(frames);
+  if (exitCode !== undefined) child.close(exitCode);
+
+  await expect(probe).rejects.toThrow("dsh harness startup probe failed");
+  await expect(runtime.probeStartup()).rejects.toThrow("dsh harness startup probe failed");
+  expect(runtime.probeStartup()).toBe(probe);
+  expect(launches()).toBe(1);
+  expect(child.messages).toEqual([expect.objectContaining({
+    type: "open", startupProbe: true, harness: "dsh",
+    runtimeHome: child.home, bootstrapDir: "/opt/linksense/dsh", workspace: "/opt/linksense/dsh/workspace",
+  })]);
+  await expect(stat(child.home)).rejects.toMatchObject({ code: "ENOENT" });
+  await expect(child.closed).resolves.toBe(exitCode === undefined ? null : exitCode);
+});
+
+it.each(["opening", "closing"] as const)("cancels a probe stalled while %s without sending a prompt", async (phase) => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const { probe, launched, runtime } = await launchProbe("pi");
+  const child = await launched;
+  await mkdir(join(child.home, "private"), { mode: 0o700 });
+  if (phase === "closing") {
+    child.emit({ type: "ready" });
+    child.output.end();
+  }
+
+  await vi.advanceTimersByTimeAsync(30_000);
+
+  await expect(probe).rejects.toThrow("pi harness startup probe timed out");
+  await expect(runtime.probeStartup()).rejects.toThrow("pi harness startup probe timed out");
+  expect(child.messages).toEqual([expect.objectContaining({
+    type: "open", startupProbe: true, harness: "pi", runtimeHome: child.home, workspace: child.home,
+  })]);
+  await expect(stat(child.home)).rejects.toMatchObject({ code: "ENOENT" });
+  await expect(child.closed).resolves.toBeNull();
+});
+
+it("accepts one ready acknowledgement and reuses the probe without sending a prompt", async () => {
+  const { probe, launched, runtime, launches } = await launchProbe("pi");
+  const child = await launched;
+  child.emit({ type: "ready" });
+  child.close(0);
+
+  await expect(probe).resolves.toBeUndefined();
+  await expect(runtime.probeStartup()).resolves.toBeUndefined();
+  expect(runtime.probeStartup()).toBe(probe);
+  expect(launches()).toBe(1);
+  expect(child.messages).toEqual([expect.objectContaining({
+    type: "open", startupProbe: true, harness: "pi", runtimeHome: child.home, workspace: child.home,
+  })]);
+  await expect(stat(child.home)).rejects.toMatchObject({ code: "ENOENT" });
+});
+
+it("fails a timed-out probe without deleting a home whose child never closes", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const { probe, launched, runtime } = await launchProbe("pi", { closeOnAbort: false });
+  const child = await launched;
+  cleanup.push(() => rm(child.home, { recursive: true, force: true }));
+
+  await vi.advanceTimersByTimeAsync(30_000 + 10_000);
+
+  await expect(probe).rejects.toThrow("pi harness startup probe timed out");
+  await expect(runtime.probeStartup()).rejects.toThrow("pi harness startup probe timed out");
+  await expect(stat(child.home)).resolves.toBeDefined();
+});
+
+it("keeps the probe home until a timed-out child is confirmed closed", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const { probe, launched } = await launchProbe("pi", { closeOnAbort: false });
+  const child = await launched;
+  child.emit({ type: "ready" });
+  child.output.end();
+
+  await vi.advanceTimersByTimeAsync(30_000);
+  await expect(stat(child.home)).resolves.toBeDefined();
+
+  child.close(0);
+  await expect(probe).rejects.toThrow("pi harness startup probe timed out");
+  await expect(stat(child.home)).rejects.toMatchObject({ code: "ENOENT" });
+});
+
+it("opens and destroys a real Pi session without prompting the model", { timeout: 60_000 }, async () => {
+  // The loopback placeholder has no provider; any prompt or inference attempt would fail.
+  const runtime = await createProbeRuntime("pi");
+  await expect(runtime.probeStartup()).resolves.toBeUndefined();
 });
 
 it("queues exactly one failure behind a crashed turn's pending deltas without rerunning its prompt", async () => {
@@ -216,7 +314,63 @@ async function fixture() {
   return { input, operations, outbox, runtime, children, sink, modelGateway, workspaceManager, createRuntime };
 }
 
-function createChild(home: string, signal: AbortSignal) {
+async function createProbeRuntime(
+  harness: AlternativeAiHarness,
+  spawnChild?: (
+    harness: AlternativeAiHarness,
+    runtimeHome: string,
+    signal: AbortSignal,
+  ) => ReturnType<typeof createChild>,
+) {
+  const root = await mkdtemp(join(tmpdir(), "linksense-test-probe-"));
+  cleanup.push(() => rm(root, { recursive: true, force: true }));
+  const workspaceManager = new WorkspaceManager(root);
+  const outbox = new RunnerEventOutboxStore(workspaceManager);
+  const runtime = new HarnessRuntime({
+    harness,
+    processLimit: 1,
+    workspaceManager,
+    modelGateway: createModelGatewayMock(),
+    eventSink: {
+      readHarnessDeliveryState: outbox.readHarnessDeliveryState.bind(outbox),
+      reportStartSettled: async () => undefined,
+      async publishBatch(conversationId, events) {
+        await outbox.appendBatch(conversationId, events);
+      },
+    },
+    logger: pino({ enabled: false }),
+    ...(spawnChild ? { spawnChild } : {}),
+  });
+  cleanup.push(() => runtime.closeAll());
+  return runtime;
+}
+
+async function launchProbe(
+  harness: AlternativeAiHarness,
+  options: { closeOnAbort?: boolean } = {},
+) {
+  const launched = deferred<ReturnType<typeof createChild>>();
+  let launches = 0;
+  const runtime = await createProbeRuntime(harness, (_harness, home, signal) => {
+    launches += 1;
+    const child = createChild(home, signal, options);
+    cleanup.push(async () => {
+      child.close(1);
+      await runtime.probeStartup().catch(() => undefined);
+    });
+    launched.resolve(child);
+    return child;
+  });
+  const probe = runtime.probeStartup();
+  void probe.catch(() => undefined);
+  return { probe, launched: launched.promise, runtime, launches: () => launches };
+}
+
+function createChild(
+  home: string,
+  signal: AbortSignal,
+  options: { closeOnAbort?: boolean } = {},
+) {
   const output = new PassThrough();
   const closed = deferred<number | null>();
   const messages: HarnessChildInput[] = [];
@@ -224,7 +378,9 @@ function createChild(home: string, signal: AbortSignal) {
     output.end();
     closed.resolve(code);
   };
-  signal.addEventListener("abort", () => close(null), { once: true });
+  if (options.closeOnAbort !== false) {
+    signal.addEventListener("abort", () => close(null), { once: true });
+  }
   return {
     home,
     messages,
