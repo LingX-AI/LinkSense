@@ -342,8 +342,8 @@ importers:
         specifier: ^14.1.1
         version: 14.1.1(supports-color@8.1.1)
       '@googleapis/drive':
-        specifier: ^26.0.2
-        version: 26.0.2(supports-color@8.1.1)
+        specifier: ^27.1.0
+        version: 27.1.0(supports-color@8.1.1)
       '@googleapis/gmail':
         specifier: ^22.1.0
         version: 22.1.0(supports-color@8.1.1)
@@ -423,8 +423,8 @@ importers:
         specifier: ^22.3.0
         version: 22.3.0(supports-color@8.1.1)
       gpt-tokenizer:
-        specifier: 3.4.0
-        version: 3.4.0
+        specifier: 4.1.2
+        version: 4.1.2
       i18next:
         specifier: ^25.10.10
         version: 25.10.10(typescript@6.0.3)
@@ -670,8 +670,8 @@ importers:
         specifier: 4.1.0
         version: 4.1.0
       gpt-tokenizer:
-        specifier: 3.4.0
-        version: 3.4.0
+        specifier: 4.1.2
+        version: 4.1.2
       ipaddr.js:
         specifier: ^2.5.0
         version: 2.5.0
@@ -3230,8 +3230,8 @@ packages:
     resolution: {integrity: sha512-trSnsaDWDIt+nZDUMn0sSuSwBzLvic2QOplmWogJgMX3pcDLadyw8G72UZKfmYQFZzt6ObUy5lcd95lJJUgajQ==}
     engines: {node: '>=22.0.0'}
 
-  '@googleapis/drive@26.0.2':
-    resolution: {integrity: sha512-VeKVZvzgH4ioczJZrZ5sy73RJbHrYLI1XZIZ3ZqGKQhC4U03XsOOOiBHKqvH4F9vbXrxR2LawmktoIJuTJhzYg==}
+  '@googleapis/drive@27.1.0':
+    resolution: {integrity: sha512-z+CMvbc9vBE/M3C2GtYI4JVUre/BWkr5UM1z/Qtun+NTVWmd8KKM+ZGAOj5Jv8XWjPEwmV438HlX8Kc3pz8qiw==}
     engines: {node: '>=22.0.0'}
 
   '@googleapis/gmail@22.1.0':
@@ -7624,8 +7624,8 @@ packages:
     resolution: {integrity: sha512-mThBblvlAF1d4O5oqyvN+ZxLAYwIJK7bpMxgYqPD9okW0C3qm5FFn7k811QrcuEBwaogR3ngOFoCfs6mRv7teQ==}
     engines: {node: '>=14.16'}
 
-  gpt-tokenizer@3.4.0:
-    resolution: {integrity: sha512-wxFLnhIXTDjYebd9A9pGl3e31ZpSypbpIJSOswbgop5jLte/AsZVDvjlbEuVFlsqZixVKqbcoNmRlFDf6pz/UQ==}
+  gpt-tokenizer@4.1.2:
+    resolution: {integrity: sha512-5GwcLcZd6IqCdrGTTPcoKqbJk8cCWHHsoTHR/uQGZKT29CFcnJEg69qisGbKesQpzxRq9yQO4lBgsaZ8SawcGQ==}
 
   graceful-fs@4.2.10:
     resolution: {integrity: sha512-9ByhssR2fPVsNZj478qUUbKfmL0+t5BDVyjShtyZZLiK7ZDAArFFfopyOTj0M05wE2tJPisA4iTnnXl2YoPvOA==}
@@ -15667,7 +15667,7 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  '@googleapis/drive@26.0.2(supports-color@8.1.1)':
+  '@googleapis/drive@27.1.0(supports-color@8.1.1)':
     dependencies:
       googleapis-common: 9.3.1(supports-color@8.1.1)
     transitivePeerDependencies:
@@ -20490,7 +20490,7 @@ snapshots:
       p-cancelable: 3.0.0
       responselike: 3.0.0
 
-  gpt-tokenizer@3.4.0: {}
+  gpt-tokenizer@4.1.2: {}
 
   graceful-fs@4.2.10: {}
 

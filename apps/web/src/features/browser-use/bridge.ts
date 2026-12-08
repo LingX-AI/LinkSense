@@ -35,11 +35,17 @@ export function browserExtensionRequest(
     tab_id?: number
   }
 ): Promise<z.infer<typeof responseSchema>["result"]> {
+  if (typeof window === "undefined") {
+    return Promise.resolve({ detected: false })
+  }
   return new Promise((resolve) => {
     const id = createRandomUuid()
     const finish = (result: z.infer<typeof responseSchema>["result"]) => {
       clearTimeout(timer)
-      window.removeEventListener("message", receive)
+      // The timeout can outlive test environments that tear down jsdom.
+      if (typeof window !== "undefined") {
+        window.removeEventListener("message", receive)
+      }
       resolve(result)
     }
     const receive = (event: MessageEvent<unknown>) => {
