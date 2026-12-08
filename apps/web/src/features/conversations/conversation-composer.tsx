@@ -2053,6 +2053,7 @@ export const ConversationComposer = forwardRef<
             setDismissedTaskReferenceValue(null)
             setTaskReferenceCaret(event.target.selectionStart)
             if (
+              !textOnly &&
               !onTaskReferencesChange &&
               !attachmentActionDisabled &&
               isCapabilityMenuShortcutInsertion(

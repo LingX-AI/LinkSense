@@ -5,6 +5,7 @@ import {
   applicationDevelopmentSchema,
   builtInCapabilityId,
   coreMcpServerKey,
+  type AiHarnessKind,
   type ApplicationAnnotationInput,
 } from "@linksense/shared"
 import type { ApplicationAnnotationSubmit } from "@/features/applications/application-annotation-submission"
@@ -21,7 +22,9 @@ import userEvent from "@testing-library/user-event"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { MemoryRouter, Route, Routes, useNavigate } from "react-router-dom"
 
+import { bootstrapSchema } from "@/api/contracts"
 import { beginLoginSession, setAccessToken } from "@/api/session"
+import { BootstrapContext } from "@/app/bootstrap-state"
 import { notify } from "@/components/feedback/notification"
 import { ApplicationTestHistory } from "@/features/applications/application-test-history"
 import { applicationIconArtwork } from "@/features/applications/application-icon-presets"
@@ -129,12 +132,14 @@ function seedLocalDraft(
     input?: string
     capabilityIds?: readonly string[]
     knowledgeBaseIds?: readonly string[]
+    taskReferences?: readonly { id: string; title: string }[]
   }
 ) {
   writeLocalConversationDraft(window.localStorage, "user-1", conversationId, {
     input: draft.input ?? "",
     capabilityIds: draft.capabilityIds ?? [],
     knowledgeBaseIds: draft.knowledgeBaseIds ?? [],
+    taskReferences: draft.taskReferences,
   })
 }
 
@@ -452,6 +457,43 @@ describe("archived conversation pagination", () => {
     await waitFor(() => expect(fixture.prewarms).toHaveLength(2))
     expect(fixture.prewarms[1]?.body).toEqual({ collaboration_mode: "default" })
   })
+
+  it.each(["pi", "dsh"] as const)(
+    "sends plain text instead of Codex-only commands or draft context for %s",
+    async (harness) => {
+      seedLocalDraft("new", {
+        input: "/compact",
+        capabilityIds: ["70000000-0000-4000-8000-000000000001"],
+        knowledgeBaseIds: ["71000000-0000-4000-8000-000000000001"],
+        taskReferences: [
+          { id: "72000000-0000-4000-8000-000000000001", title: "Earlier task" },
+        ],
+      })
+      const fixture = renderPrewarmPage(harness)
+      const interaction = userEvent.setup()
+      const input = await screen.findByRole("textbox", { name: "任务输入框" })
+      expect(screen.queryByRole("button", { name: "添加内容" })).toBeNull()
+      expect(screen.queryByLabelText("添加附件")).toBeNull()
+      expect(screen.queryByRole("group", { name: "常见任务建议" })).toBeNull()
+      expect(input).toHaveValue("/compact")
+      expect(screen.queryByRole("listbox")).toBeNull()
+      await interaction.click(input)
+      await interaction.keyboard("{Enter}")
+
+      await waitFor(() =>
+        expect(fixture.turnStartBodies).toEqual([
+          {
+            input_text: "/compact",
+            priority_capability_ids: [],
+            knowledge_base_ids: [],
+            idempotency_key: expect.any(String),
+            collaboration_mode: "default",
+          },
+        ])
+      )
+      expect(fixture.prewarms).toHaveLength(0)
+    }
+  )
 
   it("keeps the current new-task reservation when an earlier page replies late", async () => {
     const fixture = renderPrewarmPage()
@@ -4294,12 +4336,18 @@ function PrewarmProbePage() {
   )
 }
 
-function renderPrewarmPage() {
+function renderPrewarmPage(aiHarness?: AiHarnessKind) {
+  const createdId = "71000000-0000-4000-8000-000000000008"
+  const createdTask = {
+    ...conversation(createdId, "Text task"),
+    archived: false,
+  }
   const prewarms: Array<{
     body: unknown
     response: ReturnType<typeof createDeferred<Response>>
   }> = []
   const createdBodies: unknown[] = []
+  const turnStartBodies: unknown[] = []
   vi.stubGlobal(
     "fetch",
     vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
@@ -4326,8 +4374,27 @@ function renderPrewarmPage() {
         )
       if (path.endsWith("/conversations") && init?.method === "POST") {
         createdBodies.push(JSON.parse(String(init.body)) as unknown)
-        return Promise.resolve(errorEnvelope(503, "RUNNER_UNAVAILABLE"))
+        return Promise.resolve(
+          aiHarness
+            ? envelope(createdTask)
+            : errorEnvelope(503, "RUNNER_UNAVAILABLE")
+        )
       }
+      if (
+        path.endsWith(`/conversations/${createdId}/turns`) &&
+        init?.method === "POST"
+      ) {
+        turnStartBodies.push(JSON.parse(String(init.body)) as unknown)
+        return Promise.resolve(
+          envelope({
+            accepted: true,
+            turn_id: "40000000-0000-4000-8000-000000000008",
+            status: "starting",
+          })
+        )
+      }
+      if (path.endsWith(`/conversations/${createdId}`))
+        return Promise.resolve(envelope(createdTask))
       if (path.endsWith("/events"))
         return Promise.resolve(
           new Response("", { headers: { "content-type": "text/event-stream" } })
@@ -4357,18 +4424,31 @@ function renderPrewarmPage() {
   render(
     <MemoryRouter initialEntries={["/conversations/new"]}>
       <QueryClientProvider client={queryClient}>
-        <Routes>
-          <Route
-            path="/conversations/:conversationId"
-            element={<PrewarmProbePage />}
-          />
-        </Routes>
+        <BootstrapContext.Provider
+          value={{
+            bootstrap: bootstrapSchema.parse({
+              initialized: true,
+              ai_harness: aiHarness,
+            }),
+            isLoading: false,
+            error: null,
+            refetch: () => {},
+          }}
+        >
+          <Routes>
+            <Route
+              path="/conversations/:conversationId"
+              element={<PrewarmProbePage />}
+            />
+          </Routes>
+        </BootstrapContext.Provider>
       </QueryClientProvider>
     </MemoryRouter>
   )
   return {
     prewarms,
     createdBodies,
+    turnStartBodies,
     async resolvePrewarm(index: number, id: string) {
       const request = prewarms[index]
       if (!request) throw new Error("prewarm request missing")

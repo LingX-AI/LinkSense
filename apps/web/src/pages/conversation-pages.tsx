@@ -19,6 +19,7 @@ import { responseLatency } from "@/features/conversations/response-latency"
 import {
   Fragment,
   useCallback,
+  useContext,
   useDeferredValue,
   useEffect,
   useLayoutEffect,
@@ -59,6 +60,7 @@ import {
   useSearchParams,
 } from "react-router-dom"
 import {
+  DEFAULT_AI_HARNESS,
   buildOfficeAnnotationDisplay,
   isMeaninglessTemporaryUploadPath,
   officeAnnotationRequestText,
@@ -120,6 +122,7 @@ import {
 } from "@/api/contracts"
 import { getErrorMessage } from "@/api/error-message"
 import { useAuth } from "@/app/auth-state"
+import { BootstrapContext } from "@/app/bootstrap-state"
 import {
   TaskLocalModel,
   TaskLocalModelControl,
@@ -664,6 +667,9 @@ export function ConversationPage({
   const isNew = !conversationId || conversationId === "new"
   const { t } = useTranslation()
   const productName = useProductName()
+  const installedHarness =
+    useContext(BootstrapContext)?.bootstrap?.ai_harness ?? DEFAULT_AI_HARNESS
+  const textOnly = installedHarness !== "codex"
   const { user, refreshUser } = useAuth()
   const personalizationQuery = usePersonalization()
   const navigate = useNavigate()
@@ -1093,7 +1099,9 @@ export function ConversationPage({
     [setValue]
   )
 
-  const voiceTranscriptionAvailability = useVoiceTranscriptionAvailability()
+  const voiceTranscriptionAvailability = useVoiceTranscriptionAvailability({
+    enabled: !textOnly,
+  })
   const isApplicationConversation = Boolean(conversationQuery.data?.application)
   const isManagedApplicationConversation =
     conversationQuery.data?.application?.kind === "standard"
@@ -1549,12 +1557,14 @@ export function ConversationPage({
     acceptedTurnAwaitingProjection ||
     acceptedCompactionAwaitingProjection
   const latestConversationTurn = conversation?.turns?.at(-1)
-  const compactionAvailable = isConversationContextCompactionAvailable({
-    isNew,
-    archived: Boolean(conversation?.archived),
-    latestTurnStatus: latestConversationTurn?.status,
-    turnExecutionActive,
-  })
+  const compactionAvailable =
+    !textOnly &&
+    isConversationContextCompactionAvailable({
+      isNew,
+      archived: Boolean(conversation?.archived),
+      latestTurnStatus: latestConversationTurn?.status,
+      turnExecutionActive,
+    })
   const collaborationMode = isNew
     ? newTaskCollaborationMode
     : (conversation?.collaboration_mode ?? "default")
@@ -1623,9 +1633,10 @@ export function ConversationPage({
     sensitiveTaskId,
     visuallyRunning
   )
-  const runningMessageAction = sideChatReference
-    ? "queue"
-    : (user?.running_message_action ?? "queue")
+  const runningMessageAction =
+    textOnly || sideChatReference
+      ? "queue"
+      : (user?.running_message_action ?? "queue")
   const previewUpdateCandidate =
     conversation &&
     officePreviewUpdate &&
@@ -1645,6 +1656,7 @@ export function ConversationPage({
     projectId: isNew ? newProjectId : undefined,
     configurationKey: modelPreferenceQuery.data?.selected_model ?? undefined,
     enabled:
+      !textOnly &&
       !readOnly &&
       !turnExecutionActive &&
       !modelPreferenceMutation.isPending &&
@@ -5679,7 +5691,7 @@ export function ConversationPage({
 
   const submitComposer = (input: string) => {
     if (applicationSubmissionSending || applicationInteractionBlocked) return
-    if (isConversationContextCompactionCommand(input)) {
+    if (!textOnly && isConversationContextCompactionCommand(input)) {
       startContextCompaction(input)
       return
     }
@@ -5694,15 +5706,16 @@ export function ConversationPage({
     // Keep the draft and the selected target on every block; never switch to
     const submission: ComposerSubmission = {
       input,
-      ...(!goalMode &&
+      ...(!textOnly &&
+      !goalMode &&
       !isApplicationConversation &&
       !sideChatReference &&
       taskReferences.length
         ? { taskReferences: [...taskReferences] }
         : {}),
       ...(sideChatReference ? { referenceId: sideChatReference.id } : {}),
-      capabilityIds: [...selectedCapabilityIds],
-      knowledgeBaseIds: [...validSelectedKnowledgeBaseIds],
+      capabilityIds: textOnly ? [] : [...selectedCapabilityIds],
+      knowledgeBaseIds: textOnly ? [] : [...validSelectedKnowledgeBaseIds],
       attachments: [...attachments],
       collaborationMode,
     }
@@ -6760,7 +6773,7 @@ export function ConversationPage({
             loadContent={loadOfficeContent}
             loadHtmlPreview={loadHtmlPreview}
             loadPreviewSource={loadFilePreviewSource}
-            onAskSelection={askOfficeSelection}
+            onAskSelection={textOnly ? undefined : askOfficeSelection}
             selectionDisabled={
               officeQuestionPending ||
               regenerateMutation.isPending ||
@@ -7142,7 +7155,7 @@ export function ConversationPage({
                 mode: "return",
                 onSelect: (_message, text) => onReturnSideChatSelection(text),
               }
-            : !embedded && !developmentRole && !readOnly
+            : !textOnly && !embedded && !developmentRole && !readOnly
               ? {
                   label: t("sideChat.ask"),
                   tooltipLabel: t("sideChat.title"),
@@ -7244,7 +7257,9 @@ export function ConversationPage({
             </>
           ) : undefined
         }
-        onStarterQuestionSelect={handleStarterQuestionSelect}
+        onStarterQuestionSelect={
+          textOnly ? undefined : handleStarterQuestionSelect
+        }
         suppressEmptyState={suppressEmptyState}
         emptyNotice={emptyCreditQuotaNotice}
         blockingPanel={blockingPanel}
@@ -7253,8 +7268,9 @@ export function ConversationPage({
         onBlockingPanelReveal={handleScrollToBottom}
         scrollContainerRef={scrollContainerRef}
         contentRef={contentRef}
-        onRegenerateMessage={handleRegenerateMessage}
+        onRegenerateMessage={textOnly ? undefined : handleRegenerateMessage}
         onForkMessage={
+          textOnly ||
           developmentRole === "preview" ||
           executionBlocked ||
           sideChatReference
@@ -7300,7 +7316,7 @@ export function ConversationPage({
             requests={visiblePendingRequests}
             capabilities={availableCapabilities}
             knowledgeBases={availableKnowledgeBases}
-            canGuideCurrentTurn={running}
+            canGuideCurrentTurn={running && !textOnly}
             pendingActionId={
               pendingActionId ??
               (pendingOfficeQuestion?.request.id.startsWith("optimistic-")
@@ -7374,6 +7390,7 @@ export function ConversationPage({
           </Alert>
         )}
         {showConversationComposer &&
+          !textOnly &&
           user &&
           surfaceActive &&
           !embedded &&
@@ -7390,6 +7407,7 @@ export function ConversationPage({
         {showConversationComposer && (
           <ConversationDraftComposer
             ref={composerRef}
+            textOnly={textOnly}
             projectPicker={
               showComposer &&
               !readOnly &&
@@ -7425,7 +7443,7 @@ export function ConversationPage({
             capabilitiesLoading={capabilityQuery.isLoading}
             capabilitiesError={capabilityQuery.isError}
             onRetryCapabilities={() => void capabilityQuery.refetch()}
-            selectedIds={selectedCapabilityIds}
+            selectedIds={textOnly ? [] : selectedCapabilityIds}
             requiredIds={requiredCapabilityIds}
             onSelectedIdsChange={setSelectedCapabilityIds}
             showKnowledgeBaseButton={developmentRole !== "development"}
@@ -7447,7 +7465,7 @@ export function ConversationPage({
                 }
               })
             }}
-            selectedKnowledgeBaseIds={selectedKnowledgeBaseIds}
+            selectedKnowledgeBaseIds={textOnly ? [] : selectedKnowledgeBaseIds}
             knowledgeBaseSelectionStatusById={knowledgeBaseSelectionStatusById}
             onSelectedKnowledgeBaseIdsChange={setSelectedKnowledgeBaseIds}
             hasMoreKnowledgeBases={knowledgeBaseQuery.hasNextPage}
@@ -7520,9 +7538,12 @@ export function ConversationPage({
                 : undefined
             }
             onSubmit={submitComposer}
-            taskReferences={goalMode ? [] : taskReferences}
+            taskReferences={textOnly || goalMode ? [] : taskReferences}
             onTaskReferencesChange={
-              !goalMode && !isApplicationConversation && !sideChatReference
+              !textOnly &&
+              !goalMode &&
+              !isApplicationConversation &&
+              !sideChatReference
                 ? (items) =>
                     setTaskReferenceSelection({ scope: conversationId, items })
                 : undefined
