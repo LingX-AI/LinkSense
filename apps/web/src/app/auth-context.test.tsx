@@ -824,8 +824,10 @@ describe("AuthProvider session restoration", () => {
       pages: [{ items: [{ id: "account-a-task" }] }],
     })
 
-    renderAuthProvider(queryClient)
-    await expectAuthStatus("authenticated")
+    await act(async () => {
+      renderAuthProvider(queryClient)
+    })
+    expect(screen.getByTestId("auth-status")).toHaveTextContent("authenticated")
     const authenticatedBoundary = sessionState.loginSessionBoundary
 
     act(() => setAccessToken("rotated-access-token"))
