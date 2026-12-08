@@ -1573,25 +1573,29 @@ describe("i18n resources", () => {
     )
   })
 
-  it("keeps reconnect progress localized and the exhausted error text stable", () => {
-    expect(zhCN.conversation.activities.reconnectingAttempt).toBe(
-      "正在重新连接 {{attempt}}/{{total}}"
-    )
-    expect(enUS.conversation.activities.reconnectingAttempt).toBe(
-      "Reconnecting {{attempt}}/{{total}}"
-    )
-    expect(zhCN.conversation.streamDisconnectedBeforeCompletion).toBe(
-      "stream disconnected before completion."
-    )
-    expect(enUS.conversation.streamDisconnectedBeforeCompletion).toBe(
-      "stream disconnected before completion."
-    )
-    expect(zhCN.conversation.streamDisconnectedWarning).toBe(
-      "任务因流连接中断而终止"
-    )
-    expect(enUS.conversation.streamDisconnectedWarning).toBe(
-      "Task stopped because the response stream disconnected"
-    )
+  it.each([
+    ["zh-CN", "正在重试", "正在重试（2/5）"],
+    ["en-US", "Retrying", "Retrying (2/5)"],
+    ["es-ES", "Reintentando", "Reintentando (2/5)"],
+    ["pt-BR", "Tentando novamente", "Tentando novamente (2/5)"],
+    ["fr-FR", "Nouvelle tentative", "Nouvelle tentative (2/5)"],
+    ["ja-JP", "再試行中", "再試行中（2/5）"],
+  ])("localizes the native retry notice in %s", (lng, retrying, count) => {
+    expect(i18n.t("conversation.activities.retrying", { lng })).toBe(retrying)
+    expect(
+      i18n.t("conversation.activities.retryingAttempt", {
+        lng,
+        attempt: 2,
+        total: 5,
+      })
+    ).toBe(count)
+    expect(
+      i18n.t("conversation.activities.retryingAttempt", {
+        lng: "de-DE",
+        attempt: 2,
+        total: 5,
+      })
+    ).toBe("正在重试（2/5）")
   })
 
   it("uses generic public terminology instead of school-limited wording", () => {

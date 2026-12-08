@@ -2505,13 +2505,10 @@ export const zhCN = {
       working: "正在执行",
       capability_use: "正在使用插件或 Skill",
       system_capability_used: "已使用文件服务",
-      reconnecting: "正在重新连接",
-      reconnectingAttempt: "正在重新连接 {{attempt}}/{{total}}",
+      retrying: "正在重试",
+      retryingAttempt: "正在重试（{{attempt}}/{{total}}）",
       error: "执行遇到可恢复问题",
     },
-    streamDisconnectedBeforeCompletion:
-      "stream disconnected before completion.",
-    streamDisconnectedWarning: "任务因流连接中断而终止",
     nativeActivities: {
       automationRunning: "正在处理自动化任务",
       automationFinished: "自动化操作已结束",
