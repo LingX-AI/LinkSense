@@ -662,10 +662,11 @@ export async function buildApi(
   });
   await app.register(applicationDevelopmentRoutes, { prefix: "/api/v1/application-developments", service: services.applicationDevelopment });
   await app.register(internalApplicationBuilderRoutes, { prefix: "/internal/application-builder", service: services.applicationDevelopment, sharedSecret: services.config.runnerSharedSecret });
-  if (services.knowledgeSearch) {
+  if (services.knowledgeSearch && services.knowledgeDocumentDownloads) {
     await app.register(internalKnowledgeSearchRoutes, {
       prefix: "/internal",
       service: services.knowledgeSearch,
+      documentDownloads: services.knowledgeDocumentDownloads,
       sharedSecret: services.config.runnerSharedSecret,
     });
   }

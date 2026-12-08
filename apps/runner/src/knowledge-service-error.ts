@@ -5,6 +5,8 @@ import type {
 export type KnowledgeDocumentToolErrorCode =
   KnowledgeDocumentToolFailure["code"]
 
+type KnowledgeServiceOperation = "list" | "markdown" | "download"
+
 export class KnowledgeServiceRequestError extends Error {
   constructor(
     readonly code: KnowledgeDocumentToolErrorCode,
@@ -17,10 +19,11 @@ export class KnowledgeServiceRequestError extends Error {
 }
 
 export function knowledgeServiceErrorFromApi(
-  operation: "list" | "markdown",
+  operation: KnowledgeServiceOperation,
   statusCode: number,
   responseBody: unknown,
 ): KnowledgeServiceRequestError {
+  const codes = knowledgeOperationCodes[operation]
   const value = asRecord(responseBody)
   const apiCode = typeof value.error_code === "string" ? value.error_code : null
   if (apiCode === "RUNNER_OPERATION_UNCERTAIN") {
@@ -35,9 +38,7 @@ export function knowledgeServiceErrorFromApi(
   }
   if (apiCode === "VALIDATION_ERROR") {
     return new KnowledgeServiceRequestError(
-      operation === "list"
-        ? "KNOWLEDGE_DOCUMENT_LIST_INVALID"
-        : "KNOWLEDGE_DOCUMENT_MARKDOWN_INVALID",
+      codes.invalid,
       false,
       400,
     )
@@ -51,31 +52,53 @@ export function knowledgeServiceErrorFromApi(
     apiCode === "KNOWLEDGE_BASE_DISABLED"
   ) {
     return new KnowledgeServiceRequestError(
-      operation === "list"
-        ? "KNOWLEDGE_DOCUMENT_LIST_FORBIDDEN"
-        : "KNOWLEDGE_DOCUMENT_MARKDOWN_FORBIDDEN",
+      codes.forbidden,
       false,
       403,
     )
   }
   if (
-    operation === "markdown" &&
-    apiCode === "KNOWLEDGE_DOCUMENT_NOT_FOUND"
+    "notFound" in codes &&
+    (apiCode === "KNOWLEDGE_DOCUMENT_NOT_FOUND" ||
+      (operation === "download" && apiCode === "KNOWLEDGE_DOCUMENT_CONTENT_NOT_READY"))
   ) {
     return new KnowledgeServiceRequestError(
-      "KNOWLEDGE_DOCUMENT_MARKDOWN_NOT_FOUND",
+      codes.notFound,
       false,
       404,
     )
   }
   return new KnowledgeServiceRequestError(
-    operation === "list"
-      ? "KNOWLEDGE_DOCUMENT_LIST_UNAVAILABLE"
-      : "KNOWLEDGE_DOCUMENT_MARKDOWN_UNAVAILABLE",
+    codes.unavailable,
     statusCode >= 500,
     statusCode >= 500 ? 503 : 400,
   )
 }
+
+const knowledgeOperationCodes = {
+  list: {
+    invalid: "KNOWLEDGE_DOCUMENT_LIST_INVALID",
+    forbidden: "KNOWLEDGE_DOCUMENT_LIST_FORBIDDEN",
+    unavailable: "KNOWLEDGE_DOCUMENT_LIST_UNAVAILABLE",
+  },
+  markdown: {
+    invalid: "KNOWLEDGE_DOCUMENT_MARKDOWN_INVALID",
+    forbidden: "KNOWLEDGE_DOCUMENT_MARKDOWN_FORBIDDEN",
+    unavailable: "KNOWLEDGE_DOCUMENT_MARKDOWN_UNAVAILABLE",
+    notFound: "KNOWLEDGE_DOCUMENT_MARKDOWN_NOT_FOUND",
+  },
+  download: {
+    invalid: "KNOWLEDGE_DOCUMENT_DOWNLOAD_INVALID",
+    forbidden: "KNOWLEDGE_DOCUMENT_DOWNLOAD_FORBIDDEN",
+    unavailable: "KNOWLEDGE_DOCUMENT_DOWNLOAD_UNAVAILABLE",
+    notFound: "KNOWLEDGE_DOCUMENT_DOWNLOAD_NOT_FOUND",
+  },
+} as const satisfies Record<KnowledgeServiceOperation, {
+  invalid: KnowledgeDocumentToolErrorCode
+  forbidden: KnowledgeDocumentToolErrorCode
+  unavailable: KnowledgeDocumentToolErrorCode
+  notFound?: KnowledgeDocumentToolErrorCode
+}>
 
 function asRecord(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" && !Array.isArray(value)

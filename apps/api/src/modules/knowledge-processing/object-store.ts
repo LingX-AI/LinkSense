@@ -247,6 +247,14 @@ export class KnowledgeObjectStore {
     return this.transport.run(signal, () => this.client.getObject(this.config.bucket, key))
   }
 
+  async getSize(key: string): Promise<number> {
+    assertManagedKnowledgeObjectKey(key)
+    const object = await this.transport.run(
+      undefined, () => this.client.statObject(this.config.bucket, key),
+    )
+    return object.size
+  }
+
   getRangeStream(key: string, offset: number, length: number, signal?: AbortSignal): Promise<Readable> {
     assertManagedKnowledgeObjectKey(key)
     if (!Number.isSafeInteger(offset) || offset < 0) {

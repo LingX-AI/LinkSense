@@ -15,12 +15,15 @@ import {
   userWorkspacePathSchema,
   imagePreviewRegistrationSchema,
   imagePreviewRegistrationResultSchema,
+  knowledgeDocumentDownloadTicketSchema,
   runnerPrivacyMaskingCaptureSchema,
   WEB_SITE_BACKEND_PREPARE_TIMEOUT_MS,
   type BrowserUseRequest,
   type ImagePreviewRegistration,
   type InternalWebSiteToolConfirm,
   type InternalWebSiteToolRequest,
+  type KnowledgeDocumentDownloadInput,
+  type KnowledgeDocumentDownloadTicket,
   type RunnerStartSettled,
   type RunnerHarnessStatusInput,
   type SensitiveDataRelayInput,
@@ -41,6 +44,7 @@ import { ImagePreviewRequestError } from "./image-preview-error.js";
 import { imageGenerationErrorFromApi, imageGenerationErrorFromTransport } from "./image-generation-error.js";
 import { knowledgeSearchErrorFromApi } from "./knowledge-search-error.js";
 import { knowledgeServiceErrorFromApi } from "./knowledge-service-error.js";
+import { knowledgeDownloadInternalPath, knowledgeDownloadIssueInternalPath } from "./knowledge-download-relay.js";
 import { skillCreatorErrorFromApi } from "./skill-creator-error.js";
 import { skillManagementErrorFromApi } from "./skill-management-error.js";
 import type { InternalSkillManagementRequest } from "@linksense/shared";
@@ -133,6 +137,18 @@ export interface RunnerEventSink {
     cursor?: string;
     signal?: AbortSignal;
   }): Promise<unknown>;
+  issueKnowledgeDocumentDownload?(input: {
+    conversationId: string;
+    turnId: string;
+    document: KnowledgeDocumentDownloadInput;
+    signal: AbortSignal;
+  }): Promise<KnowledgeDocumentDownloadTicket>;
+  downloadKnowledgeDocument?(input: {
+    conversationId: string;
+    turnId: string;
+    downloadToken: string;
+    signal: AbortSignal;
+  }): Promise<Response>;
   getCurrentUserInfo?(input: {
     conversationId: string;
     turnId: string;
@@ -573,6 +589,42 @@ export class HttpRunnerEventSink implements RunnerEventSink {
     );
   }
 
+  async issueKnowledgeDocumentDownload(input: {
+    conversationId: string;
+    turnId: string;
+    document: KnowledgeDocumentDownloadInput;
+    signal: AbortSignal;
+  }): Promise<KnowledgeDocumentDownloadTicket> {
+    const { signal, ...body } = input;
+    const reply = await this.postKnowledgeService(
+      knowledgeDownloadIssueInternalPath,
+      "download",
+      body,
+      this.workspaceManager.ownerFor(input.conversationId),
+      signal,
+    );
+    return knowledgeDocumentDownloadTicketSchema.parse(reply);
+  }
+
+  async downloadKnowledgeDocument(input: {
+    conversationId: string;
+    turnId: string;
+    downloadToken: string;
+    signal: AbortSignal;
+  }): Promise<Response> {
+    const { signal, ...body } = input;
+    const response = await this.request(
+      knowledgeDownloadInternalPath,
+      body,
+      this.workspaceManager.ownerFor(input.conversationId),
+      signal,
+    );
+    if (!response.ok) {
+      throw knowledgeServiceErrorFromApi("download", response.status, await parseResponseBody(response));
+    }
+    return response;
+  }
+
   async manageAutomation(input: { conversationId: string; turnId: string; request: AutomationToolRequest; signal?: AbortSignal }): Promise<unknown> {
     const { signal, ...body } = input;
     const response = await this.request("/internal/automations/execute", body, this.workspaceManager.ownerFor(input.conversationId), signal);
@@ -719,8 +771,10 @@ export class HttpRunnerEventSink implements RunnerEventSink {
 
   private async postKnowledgeService(
     pathname:
-      "/internal/knowledge/documents" | "/internal/knowledge/document-markdown",
-    operation: "list" | "markdown",
+      | "/internal/knowledge/documents"
+      | "/internal/knowledge/document-markdown"
+      | typeof knowledgeDownloadIssueInternalPath,
+    operation: "list" | "markdown" | "download",
     body: unknown,
     ownerId: string,
     signal?: AbortSignal,
@@ -955,9 +1009,11 @@ export class HttpRunnerEventSink implements RunnerEventSink {
       new URL(pathname, this.apiUrl),
       {
         method: "POST",
+        ...(pathname === knowledgeDownloadInternalPath ? { redirect: "error" } : {}),
         headers: {
           authorization: `Bearer ${this.sharedSecret}`,
           "content-type": "application/json",
+          ...(pathname === knowledgeDownloadInternalPath ? { "accept-encoding": "identity" } : {}),
           "x-linksense-owner-id": ownerId,
           ...(this.options.serviceSessionId ? { "x-linksense-service-session": this.options.serviceSessionId } : {}),
         },

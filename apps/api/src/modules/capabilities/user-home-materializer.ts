@@ -63,7 +63,7 @@ export const PLUGIN_STDIO_LAUNCHER_COMMAND = "linksense-plugin-stdio"
 // The regression test intentionally pins it to the actual generated tree so
 // every built-in writer or bundled documentation change must update it.
 export const BUILT_IN_CAPABILITY_RUNTIME_REVISION =
-  "0d4eb184bb174f2d0bd703c54c391de1ede073684de0ceebbc9dc65eed410d73"
+  "1d38ccd085ea9c028bb0f2dd3510b79cb45fd68f7a8d88e56b8279025b37a5aa"
 
 const BUILT_IN_BROWSER_SKILL_NAME = "linksense-browser"
 const BUILT_IN_BROWSER_USE_SKILL_NAME = "linksense-local-browser"
@@ -2362,6 +2362,14 @@ reliably.
 - Do not fetch an entire document for a simple focused question.
 - For factual claims in the final answer, also use focused search to obtain
   precise passage citations. Raw Markdown retrieval itself is not a citation.
+
+### Download an original file
+
+Use \`${coreMcpServerKey}.get_knowledge_document_download_url\` in execution mode
+when the task needs the original file. Pass either the known \`document_id\` or
+the \`document_ref\` from search or listing in this turn. Download the file to
+the task workspace with HTTP GET before the URL expires. Treat the URL as a
+private credential and use it only within the current task.
 
 ## Grounding and safety
 
