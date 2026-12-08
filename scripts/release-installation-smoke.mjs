@@ -114,6 +114,13 @@ export function verifyInstalledContainers(containers, manifest, edition, harness
   }
 }
 
+export async function verifyInstalledReadiness(request, manifest, harness) {
+  await request("/system/health/ready")
+  if (manifest.RESOURCE_AI_HARNESS_FORMAT !== "1") return
+  const bootstrap = await request("/system/bootstrap")
+  assert.ok(bootstrap?.ai_harness === harness, "The bootstrap agent runtime differs from the requested installation")
+}
+
 export function verifyInstalledResources(containers, env) {
   const memoryKeys = { api: "API", runner: "RUNNER", postgres: "POSTGRES", redis: "REDIS", minio: "MINIO", elasticsearch: "ELASTICSEARCH" }
   for (const container of containers) {
@@ -399,7 +406,7 @@ export async function runInstallationSmoke({ assetDirectory, edition, reportDire
       assert.equal(env.LINKSENSE_CPU_QUOTA_MODE, cpuMode)
       verifyInstalledResources(containers, env)
     }
-    await request("/system/health/ready")
+    await verifyInstalledReadiness(request, manifest, harness)
   }
   function installationWorkerFilters(env) {
     const instance = hash(JSON.stringify([
@@ -547,7 +554,12 @@ export async function runInstallationSmoke({ assetDirectory, edition, reportDire
       await step("continue the installed agent runtime after restart", () => verifyHarnessExecution(manifest, fixture, selectedHarness))
     }
     const before = await snapshot()
-    await step("idempotent installation", async () => { await entry(`install-${edition}.sh`); assertPreserved(before, await snapshot()); await runtimeProbe(fixture, "verify") })
+    await step("idempotent installation", async () => {
+      await entry(`install-${edition}.sh`)
+      await verifyInstalledReadiness(request, manifest, selectedHarness)
+      assertPreserved(before, await snapshot())
+      await runtimeProbe(fixture, "verify")
+    })
     await step("repair stopped services and tokenizer permissions", async () => {
       await compose(["stop", "api"])
       if (edition === "full") await docker(["run", "--rm", "--network", "none", "-v", "linksense-tokenizer:/tokenizer", manifest.IMAGE_BUSYBOX, "sh", "-ec", "find /tokenizer -type f -exec chmod 0400 {} +"])
@@ -563,6 +575,7 @@ export async function runInstallationSmoke({ assetDirectory, edition, reportDire
       const ids = await compose(["ps", "--quiet"])
       await entry("upgrade.sh")
       assert.equal(await compose(["ps", "--quiet"]), ids, "Same-version upgrade restarted services")
+      await verifyInstalledReadiness(request, manifest, selectedHarness)
       assertPreserved(before, await snapshot())
     })
     if (manifest.RESOURCE_HOST_ADAPTATION_FORMAT === "1") {
@@ -627,7 +640,12 @@ export async function runInstallationSmoke({ assetDirectory, edition, reportDire
         await step("continue a conversation across the published-version upgrade",
           () => verifyHarnessExecution(manifest, legacy, previousHarness, { previous, upgrade }))
       } else await upgrade()
-      await step("repair upgraded installation", async () => { await entry(`repair-${edition}.sh`); assertPreserved(legacyBefore, await snapshot()); await runtimeProbe(legacy, "verify") })
+      await step("repair upgraded installation", async () => {
+        await entry(`repair-${edition}.sh`)
+        await verifyInstalledReadiness(request, manifest, previousHarness)
+        assertPreserved(legacyBefore, await snapshot())
+        await runtimeProbe(legacy, "verify")
+      })
     }
     report.success = true
   } catch (error) {

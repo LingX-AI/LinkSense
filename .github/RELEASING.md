@@ -117,7 +117,7 @@ test ! -e /absolute/path/to/linksense-github/design-qa.md
 
 ## 安装、修复和升级门禁
 
-`installation-smoke` 在原生 amd64 / arm64 上分别验证 Core、Full 的 Codex、Pi、DSH 安装。Codex 从两种 CPU 模式分别安装；Pi 和 DSH 从 strict 安装，在同版本升级时也验证切换到 compatible。安装门禁核对 API、Runner 与 `.env` 的运行时一致，并在重复安装、修复和升级后检查选择是否保留；旧版没有运行时选择时，升级仍使用 Codex。任务只读取本次候选镜像和安装附件，不创建 Release 或正式镜像标签。它通过本地 HTTPS 服务提供未经修改的候选附件，保留证书验证、清单校验和、真实 Docker Compose、数据库迁移和依赖服务。测试从仓库中的一键入口进入，实际下载并执行附件中的安装器，不以模拟 Docker 或 curl 代替安装。
+`installation-smoke` 在原生 amd64 / arm64 上分别验证 Core、Full 的 Codex、Pi、DSH 安装。Codex 从两种 CPU 模式分别安装；Pi 和 DSH 从 strict 安装，在同版本升级时也验证切换到 compatible。安装门禁核对 `.env`、API 和 Runner 容器配置，以及网关 `/api/v1/system/bootstrap` 返回的运行时，并在重复安装、修复和升级后检查选择是否保留；旧版没有运行时选择时，升级仍使用 Codex。任务只读取本次候选镜像和安装附件，不创建 Release 或正式镜像标签。它通过本地 HTTPS 服务提供未经修改的候选附件，保留证书验证、清单校验和、真实 Docker Compose、数据库迁移和依赖服务。测试从仓库中的一键入口进入，实际下载并执行附件中的安装器，不以模拟 Docker 或 curl 代替安装。
 
 验收包括：全新安装、管理员初始化和登录、未授权访问拒绝、重复安装、停止服务后的修复、损坏 tokenizer 权限后的修复、同版本升级不重启，以及上一已发布版本的数据升级。Full 还执行真实中英文 OCR、Hybrid Chunker、Elasticsearch 关键词和向量检索。修复及升级前后核对管理员身份、MinIO 对象、Redis 数据、用户文件、数据卷身份和密钥；升级产生的 PostgreSQL 备份必须可被 `pg_restore --list` 读取。
 

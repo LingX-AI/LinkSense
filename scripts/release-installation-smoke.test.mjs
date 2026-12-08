@@ -5,8 +5,32 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import test from "node:test"
-import { assertCleanDaemon, assertPreserved, parseEnvironment, publishedInstallationFixture, readSystemCaBundle, redactOutput, requireProbeCompletion, verificationPassword, verifyHarnessTurns, verifyInstalledContainers, verifyInstalledResources, verifyInstalledWorker } from "./release-installation-smoke.mjs"
+import { assertCleanDaemon, assertPreserved, parseEnvironment, publishedInstallationFixture, readSystemCaBundle, redactOutput, requireProbeCompletion, verificationPassword, verifyHarnessTurns, verifyInstalledContainers, verifyInstalledReadiness, verifyInstalledResources, verifyInstalledWorker } from "./release-installation-smoke.mjs"
 import { createHarnessModelFixture, harnessFixtureModel, harnessFixtureTurns } from "./fixtures/installed-harness-model.mjs"
+
+test("readiness alone is insufficient when bootstrap does not report the installed runtime", async () => {
+  const manifest = { RESOURCE_AI_HARNESS_FORMAT: "1" }
+  const request = aiHarness => async route => {
+    if (route === "/system/health/ready") return { status: "ready" }
+    assert.equal(route, "/system/bootstrap")
+    return aiHarness === undefined ? {} : { ai_harness: aiHarness }
+  }
+  for (const harness of ["codex", "pi", "dsh"]) {
+    await verifyInstalledReadiness(request(harness), manifest, harness)
+  }
+  for (const reported of [undefined, "codex", "unknown"]) {
+    await assert.rejects(
+      verifyInstalledReadiness(request(reported), manifest, "pi"),
+      /bootstrap agent runtime/u,
+    )
+  }
+})
+
+test("the published legacy fixture only needs the existing readiness endpoint", async () => {
+  await verifyInstalledReadiness(async route => {
+    assert.equal(route, "/system/health/ready")
+  }, {}, "codex")
+})
 
 test("the release task must use the selected installation's running Worker", () => {
   const image = `registry.example/worker@sha256:${"a".repeat(64)}`
