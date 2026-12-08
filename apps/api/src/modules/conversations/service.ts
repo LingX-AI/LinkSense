@@ -3769,6 +3769,18 @@ export class ConversationService {
   ) {
     return this.withActiveUserRuntimeLease(ownerId, async () => {
       const conversation = await this.assertOwner(ownerId, conversationId);
+      const harness = conversationHarness(conversation);
+      if (harness !== this.aiHarness || (harness !== "codex" && (
+        conversation.applicationId ||
+        conversation.collaborationMode === "plan" ||
+        input.collaborationMode === "plan" ||
+        submissionOfficeAnnotation(input) ||
+        input.idempotencyKey?.startsWith("automation:") ||
+        input.priorityCapabilityIds.length > 0 ||
+        Boolean(input.knowledgeBaseIds?.length)
+      ))) {
+        throw new AppError("AI_HARNESS_UNSUPPORTED");
+      }
       const collaborationMode = conversationCollaborationModeSchema.parse(
         conversation.collaborationMode,
       );
@@ -3810,7 +3822,7 @@ export class ConversationService {
     input: PendingTurnSubmission,
     context: AuditContext,
   ) {
-    await this.assertOwner(ownerId, conversationId);
+    const textOnly = isAlternativeConversation(await this.assertOwner(ownerId, conversationId));
     const officeAnnotation = submissionOfficeAnnotation(input);
     const preparedAnnotation = officeAnnotation
       ? await this.prepareOfficeAnnotation(conversationId, officeAnnotation)
@@ -3821,7 +3833,7 @@ export class ConversationService {
         ? input.inputText
         : "";
     const preservesStagedAttachments =
-      Boolean(officeAnnotation && officeAnnotation.kind !== "conversation_reference" && officeAnnotation.kind !== "task_references") || input.preserveStagedAttachments === true;
+      textOnly || Boolean(officeAnnotation && officeAnnotation.kind !== "conversation_reference" && officeAnnotation.kind !== "task_references") || input.preserveStagedAttachments === true;
     const lock = await this.acquireConversationLock(conversationId);
     try {
       const result = await this.prisma.$transaction(async (tx) => {
@@ -3862,6 +3874,7 @@ export class ConversationService {
         };
         const emptyInput = inputText.trim().length === 0;
         if (emptyInput) {
+          if (textOnly) throw new AppError("VALIDATION_ERROR");
           const attachment = await tx.conversationFile.findFirst({
             where: { ...stagedAttachments, kind: "attachment" },
             select: { id: true },

@@ -10168,6 +10168,55 @@ describe("ConversationService pending and turn materialization", () => {;;;
     },
   );
 
+  it.each(["pi", "dsh"] as const)(
+    "rejects queued Codex-only inputs for %s before creating a pending request",
+    async (harness) => {
+      const fixture = await conversationFixture();
+      const service = createService(fixture, fixture.root, undefined, undefined, harness);
+      fixture.prisma.conversation.findFirst.mockResolvedValue(conversationRow({ aiHarness: harness }));
+
+      for (const selection of [
+        { priorityCapabilityIds: [TEST_CAPABILITY_ID] },
+        { knowledgeBaseIds: [KNOWLEDGE_BASE_ID] },
+        { collaborationMode: "plan" as const },
+      ]) {
+        await expect(service.createPending(OWNER_ID, CONVERSATION_ID, {
+          inputText: "queued text",
+          priorityCapabilityIds: [],
+          ...selection,
+        }, {})).rejects.toMatchObject({ code: "AI_HARNESS_UNSUPPORTED" });
+      }
+      expect(fixture.prisma.$transaction).not.toHaveBeenCalled();
+      expect(fixture.runner.acceptStartTurn).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(["pi", "dsh"] as const)(
+    "queues a plain-text follow-up for %s without binding staged attachments",
+    async (harness) => {
+      const fixture = await conversationFixture();
+      const service = createService(fixture, fixture.root, undefined, undefined, harness);
+      fixture.prisma.conversation.findFirst.mockResolvedValue(conversationRow({ aiHarness: harness }));
+      const tx = transactionFixture();
+      tx.conversationTurn.findFirst.mockResolvedValueOnce({ id: TURN_ID });
+      tx.pendingRequest.create.mockImplementationOnce(async ({ data }) => pendingRow(data));
+      tx.conversationEvent.create.mockResolvedValueOnce(eventRow({ turnId: TURN_ID }));
+      fixture.prisma.$transaction.mockImplementationOnce(
+        async (action: (transaction: typeof tx) => Promise<unknown>) => action(tx),
+      );
+
+      await expect(service.createPending(OWNER_ID, CONVERSATION_ID, {
+        inputText: "follow up",
+        priorityCapabilityIds: [],
+      }, {})).resolves.toMatchObject({
+        input_text: "follow up",
+        status: "waiting_previous_turn",
+      });
+      expect(tx.conversationFile.updateMany).not.toHaveBeenCalled();
+      expect(fixture.runner.acceptStartTurn).not.toHaveBeenCalled();
+    },
+  );
+
   it("creates a pending request and rebinds staged attachments without creating a turn or message", async () => {
     const fixture = await conversationFixture();
     const pending = pendingRow();
