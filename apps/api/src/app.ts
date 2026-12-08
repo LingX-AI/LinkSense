@@ -12,7 +12,6 @@ import { applicationDevelopmentRoutes, internalApplicationBuilderRoutes } from "
 import { registerRunnerRuntimeScope } from "./modules/events/runtime-scope.js";
 import { registerBrowserUseRoutes } from "./modules/browser-use/routes.js";
 import { BrowserUseService } from "./modules/browser-use/service.js";
-import { BrowserUseIntentService } from "./modules/browser-use/intent.js";
 import { RedisBrowserStore } from "./modules/browser-use/store.js";
 import { finishTaskRequest, withTaskLatencyContext } from "./lib/task-latency.js";
 import cookie from "@fastify/cookie";
@@ -692,7 +691,6 @@ export async function buildApi(
     prisma: services.prisma,
     sharedSecret: services.config.runnerSharedSecret,
     socketPath: `${browserUseEndpoint.pathname}/socket`,
-    intent: new BrowserUseIntentService(services.prisma, browserStore, services.modelProviderSettings, services.usageAnalytics),
   });
   await app.register(internalAutomationRoutes, {
     prefix: "/internal/automations",

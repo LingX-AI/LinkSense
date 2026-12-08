@@ -857,6 +857,32 @@ describe("mapCodexNotification", () => {
     expect(completedItem(mapCodexNotification({ ...notification, params: { ...notification.params, item: { ...notification.params.item, server: "other_server" } } }))).not.toHaveProperty("imageGenerationFailureCode");
   });
 
+  it("projects only the safe failure code from a terminal browser_use result", () => {
+    const notification = {
+      method: "item/completed",
+      params: { threadId: "thr_1", turnId: "turn_1", item: {
+        type: "mcpToolCall", id: "browser-call", server: "linksense_core", tool: "browser_use", status: "completed",
+        result: { content: [{ type: "text", text: JSON.stringify({
+          ok: false, code: "BROWSER_USE_NOT_CONNECTED", retryable: false,
+          help_path: "/settings/general#browser-extension",
+        }) }] },
+      } },
+    };
+    expect(completedItem(mapCodexNotification(notification))).toMatchObject({
+      browserUseFailureCode: "BROWSER_USE_NOT_CONNECTED",
+    });
+    const unrelatedServer = mapCodexNotification({
+      ...notification,
+      params: { ...notification.params, item: { ...notification.params.item, server: "other_server" } },
+    });
+    expect(completedItem(unrelatedServer)).not.toHaveProperty("browserUseFailureCode");
+    const success = mapCodexNotification({
+      ...notification,
+      params: { ...notification.params, item: { ...notification.params.item, result: { content: [{ type: "text", text: JSON.stringify({ ok: true, browser: "local", data: {} }) }] } } },
+    });
+    expect(completedItem(success)).not.toHaveProperty("browserUseFailureCode");
+  });
+
   it("projects only the no-available-bases outcome from knowledge search results", () => {
     const noAvailableBases = mapCodexNotification({
       method: "item/completed",

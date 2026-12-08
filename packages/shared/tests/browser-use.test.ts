@@ -6,18 +6,10 @@ import {
   browserUsePairExchangeSchema,
   browserUsePairResponseSchema,
   browserUsePreviewSchema,
-  browserUseIntentSchema,
-  browserUseIntentRequestSchema,
 } from "../src/browser-use.js";
 it("exports browser contracts through the canonical browser-use module", () => {
   expect(browserUse.browserUseRequestSchema).toBe(browserUseRequestSchema);
   expect(browserUse.browserUseToolName).toBe("browser_use");
-});
-it("accepts only a boolean intent result and a persisted message identifier", () => {
-  expect(browserUseIntentSchema.parse(true)).toBe(true);
-  expect(browserUseIntentSchema.parse(false)).toBe(false);
-  expect(browserUseIntentSchema.safeParse("true").success).toBe(false);
-  expect(browserUseIntentRequestSchema.safeParse({ message_id: "invalid" }).success).toBe(false);
 });
 it("accepts bounded browser actions and rejects arbitrary execution, credentials and local files", () => {
   for (const url of [
