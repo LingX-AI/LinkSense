@@ -1569,10 +1569,6 @@ test("Docker dependency installs consistently use the official Node package regi
     );
   }
 
-  assert.match(
-    runtime,
-    /cp -a "\$\{COREPACK_HOME\}\/v1\/pnpm\/\$\{PNPM_VERSION\}\/\." \/opt\/linksense\/tooling\/pnpm\//u,
-  );
   assert.doesNotMatch(runnerDockerfile, /\/root\/\.cache\/node\/corepack/u);
 
   const registryUrl = "https://registry.npmjs.org/";
@@ -1938,7 +1934,7 @@ test("runner image separates the trusted controller from unprivileged task worke
   assert.doesNotMatch(worker, /chmod -R a-w/u);
   assert.match(
     worker,
-    /cp -a "\$\{COREPACK_HOME\}\/v1\/pnpm\/\$\{PNPM_VERSION\}\/\." \/opt\/linksense\/tooling\/pnpm\//u,
+    /RUN --network=none ln -sT "\$\{COREPACK_HOME\}\/v1\/pnpm\/\$\{PNPM_VERSION\}" \/opt\/linksense\/tooling\/pnpm \\/u,
   );
   assert.match(
     worker,

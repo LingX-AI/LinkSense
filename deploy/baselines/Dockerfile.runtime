@@ -225,8 +225,11 @@ RUN corepack_registry="${LINKSENSE_NODE_PACKAGE_REGISTRY_URL%/}" \
   && test "${installed_codex_version}" = "codex-cli ${codex_version}" \
   && node /opt/linksense/tooling/verify-kernel-headers.mjs > /opt/linksense/tooling/kernel-headers.evidence.json
 ENV LINKSENSE_PNPM_VERSION=${PNPM_VERSION}
-RUN mkdir -p /opt/linksense/tooling/pnpm \
-  && cp -a "${COREPACK_HOME}/v1/pnpm/${PNPM_VERSION}/." /opt/linksense/tooling/pnpm/
+# The task launchers use the same image-owned pnpm installed for Corepack.
+RUN --network=none ln -sT "${COREPACK_HOME}/v1/pnpm/${PNPM_VERSION}" /opt/linksense/tooling/pnpm \
+  && test -x /opt/linksense/tooling/pnpm/pnpm-native \
+  && installed_pnpm_version="$(setpriv --reuid=1001 --regid=1000 --clear-groups /usr/local/bin/node /opt/linksense/tooling/pnpm/bin/pnpm.mjs --version)" \
+  && test "$installed_pnpm_version" = "$PNPM_VERSION"
 ENV PATH=/opt/linksense/bin:/home/linksense/.local/share/linksense/python/.venv/bin:/home/linksense/.local/share/linksense/node/node_modules/.bin:/home/linksense/.local/share/linksense/pnpm-home/bin:/home/linksense/.local/share/linksense/pnpm-home:/opt/linksense/runtime/node/node_modules/.bin:/opt/linksense/runtime/python/bin:/pnpm/bin:/pnpm:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 COPY --from=python-runtime-build /usr/local/ /usr/local/
 COPY --from=python-runtime-build /opt/linksense/runtime/python /opt/linksense/runtime/python
