@@ -47,8 +47,9 @@ test("the Docker check rejects a missing supervisor SETPCAP, changed image entry
   }
   assert.throws(() => workerIsolationArguments("worker:local", { ...imageConfig, Entrypoint: ["unexpected"] }, specification));
 });
-test("the image check fails closed on Docker, task-isolation, Codex version or DSH runtime errors", async () => {
-  const proof = { capabilitiesCleared: true, privilegeEscalationDenied: true, codexVersionVerified: true, dshRuntimeVerified: true };
+test("the image check requires task isolation and all packaged harness proofs", async () => {
+  const proof = { capabilitiesCleared: true, privilegeEscalationDenied: true, codexVersionVerified: true,
+    alternativeHarnessStartupVerified: true, dshRuntimeVerified: true };
   const calls = [];
   const run = async args => {
     calls.push(args);

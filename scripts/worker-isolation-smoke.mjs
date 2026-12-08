@@ -46,7 +46,7 @@ export function workerIsolationArguments(image, imageConfig, specification) {
 }
 
 async function runDocker(args) {
-  return execute("docker", args, { encoding: "utf8", timeout: 60_000, maxBuffer: 1_048_576 });
+  return execute("docker", args, { encoding: "utf8", timeout: 130_000, maxBuffer: 1_048_576 });
 }
 
 export async function assertWorkerImageIsolation(image, run = runDocker) {
@@ -59,6 +59,7 @@ export async function assertWorkerImageIsolation(image, run = runDocker) {
   assert.equal(proof.capabilitiesCleared, true);
   assert.equal(proof.privilegeEscalationDenied, true);
   assert.equal(proof.codexVersionVerified, true);
+  assert.equal(proof.alternativeHarnessStartupVerified, true);
   assert.equal(proof.dshRuntimeVerified, true);
   return proof;
 }
