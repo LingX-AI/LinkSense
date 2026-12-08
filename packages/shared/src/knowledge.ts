@@ -638,6 +638,38 @@ export const knowledgeDocumentMarkdownSuccessSchema = z.strictObject({
   complete: z.boolean(),
 });
 
+export const getKnowledgeDocumentDownloadUrlInputSchema = z.union([
+  z.strictObject({ document_id: uuidSchema }),
+  z.strictObject({ document_ref: knowledgeDocumentReferenceSchema }),
+]);
+
+export const knowledgeDocumentDownloadTokenSchema = z
+  .string()
+  .regex(/^[A-Za-z0-9_-]{43}$/u);
+
+const knowledgeDocumentDownloadFields = {
+  success: z.literal(true),
+  filename: z.string().min(1).max(260),
+  expires_at: timestampSchema,
+};
+
+export const knowledgeDocumentDownloadTicketSchema = z.strictObject({
+  ...knowledgeDocumentDownloadFields,
+  download_token: knowledgeDocumentDownloadTokenSchema,
+});
+
+export const knowledgeDocumentDownloadUrlSuccessSchema = z.strictObject({
+  ...knowledgeDocumentDownloadFields,
+  download_url: z.url({ protocol: /^https?$/u }),
+});
+
+export type KnowledgeDocumentDownloadInput = z.infer<
+  typeof getKnowledgeDocumentDownloadUrlInputSchema
+>;
+export type KnowledgeDocumentDownloadTicket = z.infer<
+  typeof knowledgeDocumentDownloadTicketSchema
+>;
+
 export const knowledgeDocumentToolFailureCodeSchema = z.enum([
   "KNOWLEDGE_DOCUMENT_LIST_INVALID",
   "KNOWLEDGE_DOCUMENT_LIST_FORBIDDEN",
@@ -646,6 +678,10 @@ export const knowledgeDocumentToolFailureCodeSchema = z.enum([
   "KNOWLEDGE_DOCUMENT_MARKDOWN_FORBIDDEN",
   "KNOWLEDGE_DOCUMENT_MARKDOWN_NOT_FOUND",
   "KNOWLEDGE_DOCUMENT_MARKDOWN_UNAVAILABLE",
+  "KNOWLEDGE_DOCUMENT_DOWNLOAD_INVALID",
+  "KNOWLEDGE_DOCUMENT_DOWNLOAD_FORBIDDEN",
+  "KNOWLEDGE_DOCUMENT_DOWNLOAD_NOT_FOUND",
+  "KNOWLEDGE_DOCUMENT_DOWNLOAD_UNAVAILABLE",
   "KNOWLEDGE_NO_AVAILABLE_BASES",
 ]);
 

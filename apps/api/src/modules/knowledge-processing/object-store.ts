@@ -243,6 +243,11 @@ export class KnowledgeObjectStore {
     return this.client.getObject(this.config.bucket, key)
   }
 
+  async getSize(key: string): Promise<number> {
+    assertManagedKnowledgeObjectKey(key)
+    return (await this.client.statObject(this.config.bucket, key)).size
+  }
+
   getRangeStream(key: string, offset: number, length: number): Promise<Readable> {
     assertManagedKnowledgeObjectKey(key)
     if (!Number.isSafeInteger(offset) || offset < 0) {

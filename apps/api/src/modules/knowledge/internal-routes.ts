@@ -4,12 +4,16 @@ import type { FastifyPluginAsync } from "fastify"
 import { z } from "zod"
 
 import {
+  getKnowledgeDocumentDownloadUrlInputSchema,
   getKnowledgeDocumentMarkdownInputSchema,
+  knowledgeDocumentDownloadTokenSchema,
   listKnowledgeDocumentsInputSchema,
   searchKnowledgeBaseInputSchema,
 } from "@linksense/shared"
 
+import { attachmentContentDisposition } from "../../lib/content-disposition.js"
 import { AppError } from "../../lib/errors.js"
+import type { KnowledgeDocumentDownloadService } from "./document-download.js"
 import type { InternalKnowledgeSearchService } from "./internal-search.js"
 
 const ownerIdHeaderSchema = z.uuid()
@@ -35,9 +39,20 @@ const internalKnowledgeDocumentMarkdownInputSchema = z.strictObject({
     getKnowledgeDocumentMarkdownInputSchema.shape.document_ref,
   cursor: getKnowledgeDocumentMarkdownInputSchema.shape.cursor,
 })
+const internalKnowledgeDocumentDownloadInputSchema = z.strictObject({
+  conversationId: z.uuid(),
+  turnId: z.uuid(),
+  document: getKnowledgeDocumentDownloadUrlInputSchema,
+})
+const internalKnowledgeDocumentRedeemInputSchema = z.strictObject({
+  conversationId: z.uuid(),
+  turnId: z.uuid(),
+  downloadToken: knowledgeDocumentDownloadTokenSchema,
+})
 
 export const internalKnowledgeSearchRoutes: FastifyPluginAsync<{
   service: InternalKnowledgeSearchService
+  documentDownloads: Pick<KnowledgeDocumentDownloadService, "issue" | "download">
   sharedSecret: string
 }> = async (app, options) => {
   app.addHook("onRequest", async (request, reply) => {
@@ -124,6 +139,42 @@ export const internalKnowledgeSearchRoutes: FastifyPluginAsync<{
     } catch (error) {
       if (error instanceof AppError) throw error
       throw new AppError("KNOWLEDGE_PROCESSING_UNAVAILABLE")
+    }
+  })
+
+  app.post("/knowledge/document-download-url", async (request, reply) => {
+    const ownerId = ownerIdHeaderSchema.parse(request.headers["x-linksense-owner-id"])
+    const body = internalKnowledgeDocumentDownloadInputSchema.parse(request.body)
+    try {
+      return reply
+        .header("cache-control", "private, no-store")
+        .send(await options.documentDownloads.issue({ ownerId, ...body }))
+    } catch (error) {
+      if (error instanceof AppError) throw error
+      throw new AppError("KNOWLEDGE_ORIGINAL_UNAVAILABLE")
+    }
+  })
+
+  app.post("/knowledge/document-download", async (request, reply) => {
+    const ownerId = ownerIdHeaderSchema.parse(request.headers["x-linksense-owner-id"])
+    const body = internalKnowledgeDocumentRedeemInputSchema.parse(request.body)
+    try {
+      const file = await options.documentDownloads.download({ ownerId, ...body })
+      if (reply.raw.destroyed) {
+        file.stream.destroy()
+        return reply
+      }
+      reply.raw.once("close", () => file.stream.destroy())
+      return reply
+        .type(file.mimeType)
+        .header("cache-control", "private, no-store")
+        .header("content-length", file.sizeBytes.toString())
+        .header("content-disposition", attachmentContentDisposition(file.filename))
+        .header("x-content-type-options", "nosniff")
+        .send(file.stream)
+    } catch (error) {
+      if (error instanceof AppError) throw error
+      throw new AppError("KNOWLEDGE_ORIGINAL_UNAVAILABLE")
     }
   })
 }
