@@ -53,6 +53,7 @@ const resourcePaths = {
   REPAIR_CORE: "repair-core.sh",
   REPAIR_FULL: "repair-full.sh",
   UPGRADE: "upgrade.sh",
+  CONVERT: "convert.sh",
 }
 
 const tokenizerLock = JSON.parse(

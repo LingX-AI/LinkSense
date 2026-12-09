@@ -202,10 +202,12 @@ describe("persistent user runtime", () => {
       true,
     )
     const pathEntries = result.environment.PATH!.split(path.delimiter)
-    expect(pathEntries.slice(0, 3)).toEqual([
+    expect(pathEntries.slice(0, 5)).toEqual([
       runtimeToolBin,
       path.join(result.paths.pythonEnvironment, "bin"),
       path.join(result.paths.nodeModules, ".bin"),
+      path.join(result.paths.pnpmHome, "bin"),
+      result.paths.pnpmHome,
     ])
     expect(result.environment).toMatchObject({
       BASH_ENV: bashEnvironmentFile,
@@ -464,7 +466,16 @@ describe("persistent user runtime", () => {
     await writeFile(template, '{"name":"linksense-user-runtime","private":true}\n')
     await writeExecutable(
       fakePnpm,
-      '#!/bin/sh\ncase "$COREPACK_HOME" in /*) ;; *) exit 92 ;; esac\nif /usr/bin/env | /usr/bin/grep -q scoped-bypass.example.invalid; then exit 91; fi\nprintf \'%s\\n\' "$*" >> "$LINKSENSE_TEST_PNPM_LOG"\nprintf \'%s|%s|%s|%s|%s|%s|%s\\n\' "${NPM_CONFIG_REGISTRY:-}" "${NPM_CONFIG_USERCONFIG:-}" "${NPM_CONFIG_GLOBALCONFIG:-}" "${CC_ID:-}" "${CC_PASSWORD:-}" "${UNRELATED_SUPERVISOR_SECRET:-}" "${LINKSENSE_PNPM_PASSTHROUGH_ENV_NAMES:-}" >> "$LINKSENSE_TEST_PNPM_ENVIRONMENT_LOG"\n',
+      `#!/bin/sh
+case "$COREPACK_HOME" in /*) ;; *) exit 92 ;; esac
+if /usr/bin/env | /usr/bin/grep -q scoped-bypass.example.invalid; then exit 91; fi
+printf '%s\\n' "$*" >> "$LINKSENSE_TEST_PNPM_LOG"
+printf '%s|%s|%s|%s|%s|%s|%s|%s|%s\\n' \\
+  "$NPM_CONFIG_REGISTRY" "$pnpm_config_registry" "\${pnpm_config_pm_on_fail:-}" \\
+  "$NPM_CONFIG_USERCONFIG" "$NPM_CONFIG_GLOBALCONFIG" "\${CC_ID:-}" "\${CC_PASSWORD:-}" \\
+  "\${UNRELATED_SUPERVISOR_SECRET:-}" "\${LINKSENSE_PNPM_PASSTHROUGH_ENV_NAMES:-}" \\
+  >> "$LINKSENSE_TEST_PNPM_ENVIRONMENT_LOG"
+`,
     )
     await prepareManagedPackageSourceConfig(
       "https://python-packages.example.test/simple/",
@@ -484,6 +495,9 @@ describe("persistent user runtime", () => {
       LINKSENSE_TEST_PNPM_LOG: pnpmLog,
       LINKSENSE_TEST_PNPM_ENVIRONMENT_LOG: pnpmEnvironmentLog,
       NPM_CONFIG_REGISTRY: "https://fallback-node.example.test/",
+      PNPM_CONFIG_REGISTRY: "https://scoped-bypass.example.invalid/",
+      pnpm_config_registry: "https://scoped-bypass.example.invalid/",
+      pnpm_config_pm_on_fail: "download",
       "npm_config_@demo:registry": "https://scoped-bypass.example.invalid/",
       npm_config_store_dir: store,
       TMPDIR: temporaryDirectory,
@@ -497,7 +511,7 @@ describe("persistent user runtime", () => {
       `--dir ${project} --ignore-workspace --registry ${packageRegistry} add demo-package\n`,
     )
     expect(await readFile(pnpmEnvironmentLog, "utf8")).toBe(
-      `${packageRegistry}|/dev/null|/dev/null||||\n`,
+      `${packageRegistry}|${packageRegistry}||/dev/null|/dev/null||||\n`,
     )
     const dlxEnvironment = {
       ...environment,
@@ -519,20 +533,22 @@ describe("persistent user runtime", () => {
     )
     expect(invocationLines[1]).not.toContain("--registry")
     expect((await readFile(pnpmEnvironmentLog, "utf8")).trim().split("\n")[1]).toBe(
-      `${packageRegistry}|/dev/null|/dev/null|reader-id|reader-password||`,
+      `${packageRegistry}|${packageRegistry}||/dev/null|/dev/null|reader-id|reader-password||`,
     )
-    await expect(
-      execFileAsync(
-        "/bin/sh",
-        [nodeWrapper, "dlx", "blocked-environment-package"],
-        {
-          env: {
-            ...environment,
-            LINKSENSE_PNPM_PASSTHROUGH_ENV_NAMES: "PATH",
+    for (const blockedName of ["PATH", "PNPM_CONFIG_REGISTRY", "pnpm_config_registry"]) {
+      await expect(
+        execFileAsync(
+          "/bin/sh",
+          [nodeWrapper, "dlx", "blocked-environment-package"],
+          {
+            env: {
+              ...environment,
+              LINKSENSE_PNPM_PASSTHROUGH_ENV_NAMES: blockedName,
+            },
           },
-        },
-      ),
-    ).rejects.toMatchObject({ code: 2 })
+        ),
+      ).rejects.toMatchObject({ code: 2 })
+    }
     expect(await readFile(pnpmLog, "utf8")).not.toContain(
       "blocked-environment-package",
     )

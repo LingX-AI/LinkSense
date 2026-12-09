@@ -809,7 +809,8 @@ test("development reattach applies pending migrations without reseeding", () => 
     "run",
     "--rm",
     "migrate",
-    "pnpm",
+    "node",
+    "--run",
     "db:migrate:deploy",
   ]);
 });
@@ -1001,7 +1002,7 @@ async function withIsolatedImageInputs(check) {
   try {
     for (const path of [
       ".dockerignore", "deploy/docker/Dockerfile.api", "deploy/docker/Dockerfile.web", "LICENSE", "LICENSE-EXCEPTIONS.md", "ATTRIBUTION.md", "TRADEMARK.md", "NOTICE",
-      "deploy/baselines/images.lock.json", "deploy/docker/configure-debian-apt.sh", "deploy/docker/bootstrap-ubuntu-node.sh",
+      "deploy/baselines/images.lock.json", "deploy/docker/configure-debian-apt.sh", "deploy/docker/bootstrap-ubuntu-node.sh", "deploy/docker/deduplicate-web-assets.mjs",
       "deploy/docker/patch-tooling-libraries.mjs", "deploy/docker/verify-tooling-libraries.mjs", "deploy/runtime/tooling-security/package.json",
       "deploy/migration/package.json", "deploy/migration/pnpm-lock.yaml", "prisma/schema.prisma", "prisma.config.ts",
       "apps/api/src/lib/crypto.ts", "packages/shared/src/connection-settings.ts", "packages/shared/src/connections.ts",
@@ -1059,7 +1060,7 @@ test("Help Center reuse still detects its dependencies, package integrity and bu
     lockfile.snapshots["renderer@1.0.0"].dependencies = { sharp: "0.35.5" };
     await writeLockfile();
     assert.notEqual(docsImageFingerprint(root), previous);
-    for (const path of ["apps/docs/package.json", "apps/docs/docs/index.md", "apps/docs/i18n/en-US/index.md", "patches/example.patch", "package.json", "pnpm-workspace.yaml", "deploy/baselines/images.lock.json", "deploy/docker/Dockerfile.web", "deploy/nginx/help-location.conf"]) {
+    for (const path of ["apps/docs/package.json", "apps/docs/docs/index.md", "apps/docs/i18n/en-US/index.md", "patches/example.patch", "package.json", "pnpm-workspace.yaml", "deploy/baselines/images.lock.json", "deploy/docker/Dockerfile.web", "deploy/docker/deduplicate-web-assets.mjs", "deploy/nginx/help-location.conf"]) {
       previous = docsImageFingerprint(root);
       await writeFile(resolve(root, path), "changed input\n");
       assert.notEqual(docsImageFingerprint(root), previous, `${path} must invalidate the image`);

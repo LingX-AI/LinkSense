@@ -116,11 +116,16 @@ test("release entry scripts are self-contained and pinned to one mode and versio
       "repair-core.sh": ["repair", "core"],
       "repair-full.sh": ["repair", "full"],
       "upgrade.sh": ["upgrade", "", "latest"],
+      "convert.sh": ["convert", "${LINKSENSE_CONVERT_TO:-}", "v0.1.0"],
     })) {
       const output = path.join(directory, filename)
       const source = await readFile(output, "utf8")
       assert.match(source, new RegExp(`^ACTION=${action}$`, "mu"))
-      assert.match(source, new RegExp(`^EDITION=${edition}$`, "mu"))
+      if (filename === "convert.sh") {
+        assert.match(source, /^EDITION=\$\{LINKSENSE_CONVERT_TO:-\}$/mu)
+      } else {
+        assert.match(source, new RegExp(`^EDITION=${edition}$`, "mu"))
+      }
       assert.match(source, /^# RESOURCE_AI_HARNESS_FORMAT=1$/mu)
       const expectedSelector = selector ?? "v0.1.0"
       assert.match(
@@ -217,8 +222,7 @@ while [ "$#" -gt 0 ]; do
   case "$1" in -o) target=$2; shift 2 ;; *) url=$1; shift ;; esac
 done
 case "$url" in
-  https://ghcr.nju.edu.cn/v2/*) printf '200 0.100' ;;
-  https://ghcr.dockerproxy.net/v2/*) printf '200 0.200' ;;
+  https://linksense-registry.cn-shenzhen.cr.aliyuncs.com/v2/*) printf '200 0.100' ;;
   */linksense-host.sh) cp "$MOCK_HOST_HELPERS" "$target" ;;
   */install-core.sh|*/install-full.sh|*/repair-core.sh|*/repair-full.sh|*/upgrade.sh) cp "$MOCK_LEGACY_INSTALLER" "$target" ;;
   *)
@@ -240,6 +244,7 @@ esac
       { os: "Darwin", curl: 0, docker: 0 },
       { os: "Linux", curl: 0, docker: 0 },
       { os: "Darwin", curl: 0, docker: 0, entry: "upgrade.sh" },
+      { os: "Darwin", curl: 0, docker: 0, entry: "convert.sh", convertTo: "core" },
       { os: "Darwin", curl: 28, docker: 0 },
       { os: "Darwin", curl: 0, docker: 1 },
       { os: "Darwin", curl: 0, docker: 0, ghcr: 1 },
@@ -282,9 +287,10 @@ esac
           DOCKER_CONFIG: directory,
           PATH: `${bin}:/usr/bin:/bin`,
           LINKSENSE_INSTALL_DIR: installDirectory,
+          LINKSENSE_CONVERT_TO: scenario.convertTo ?? "",
           LINKSENSE_RELEASE_BASE_URL: "https://downloads.example/v0.1.0",
           LINKSENSE_CLI_LANGUAGE: "en-US",
-          LINKSENSE_IMAGE_MIRRORS: scenario.mirror ? "" : "off",
+          LINKSENSE_IMAGE_MIRROR: scenario.mirror ? "" : "off",
           LINKSENSE_NETWORK_LIGHT: scenario.networkLight ?? "",
           MOCK_OS: scenario.os,
           MOCK_CURL_STATUS: String(scenario.curl),
@@ -316,14 +322,28 @@ esac
       if (scenario.bootstrap) assert.match(calls, /https:\/\/linksense\.org\/raw\/LingX-AI\/linksense\/[0-9a-f]{40}\/deploy\/release\/linksense-host\.sh/u)
       else assert.doesNotMatch(calls, /raw\.githubusercontent\.com/u)
       if (scenario.docker === 0 && scenario.curl === 0 && !scenario.invalid) {
-        assert.match(calls, /docker pull docker\.io\/library\/busybox@sha256:/u)
-        if (scenario.bootstrap || scenario.legacyManifest || scenario.pull) {
-          assert.match(calls, /docker pull ghcr\.io\/lingx-ai\/linksense-api@sha256:/u)
-          assert.doesNotMatch(calls, /docker pull \S*\/linksense-gateway@sha256:/u)
-          if (scenario.mirror) assert.match(calls, /docker pull ghcr\.nju\.edu\.cn\/lingx-ai\/linksense-api@sha256:/u)
+        const acrPattern = RegExp.escape("linksense-registry.cn-shenzhen.cr.aliyuncs.com/rainbow/linksense")
+        const apiDigest = "b".repeat(64)
+        const gatewayDigest = "c".repeat(64)
+        if (scenario.mirror) {
+          assert.match(calls, new RegExp(`docker pull ${acrPattern}@sha256:${"a".repeat(64)}`, "u"))
+          if (scenario.bootstrap || scenario.legacyManifest || scenario.pull) {
+            assert.match(calls, new RegExp(`docker pull ${acrPattern}@sha256:${apiDigest}`, "u"))
+            assert.doesNotMatch(calls, new RegExp(`@sha256:${gatewayDigest}`, "u"))
+          } else {
+            assert.match(calls, new RegExp(`docker pull ${acrPattern}@sha256:${gatewayDigest}`, "u"))
+            assert.doesNotMatch(calls, new RegExp(`@sha256:${apiDigest}`, "u"))
+          }
+          assert.doesNotMatch(calls, /docker pull ghcr\.io\/lingx-ai/u)
         } else {
-          assert.match(calls, /docker pull ghcr\.io\/lingx-ai\/linksense-gateway@sha256:/u)
-          assert.doesNotMatch(calls, /docker pull ghcr\.io\/lingx-ai\/linksense-api@sha256:/u)
+          assert.match(calls, /docker pull docker\.io\/library\/busybox@sha256:/u)
+          if (scenario.bootstrap || scenario.legacyManifest || scenario.pull) {
+            assert.match(calls, /docker pull ghcr\.io\/lingx-ai\/linksense-api@sha256:/u)
+            assert.doesNotMatch(calls, /docker pull \S*\/linksense-gateway@sha256:/u)
+          } else {
+            assert.match(calls, /docker pull ghcr\.io\/lingx-ai\/linksense-gateway@sha256:/u)
+            assert.doesNotMatch(calls, /docker pull ghcr\.io\/lingx-ai\/linksense-api@sha256:/u)
+          }
         }
       } else if (scenario.docker === 0) {
         assert.match(result.stdout, /FAIL release-images/u)

@@ -315,6 +315,21 @@ test("Nginx revalidates stable embed assets and only caches fingerprinted assets
   assert.doesNotMatch(config, /\/assets\/app\.css "public,[^"]*immutable";/u);
 });
 
+test("Web Nginx compresses static bundles without compressing proxied API responses", async () => {
+  const config = await readFile(nginxConfigPath, "utf8");
+  const serverSettings = section(config, "server {", "location = /index.html");
+  assert.match(serverSettings, /\bgzip_vary on;/u);
+  assert.match(serverSettings, /\bgzip_proxied any;/u);
+  assert.match(serverSettings, /\bgzip_types [^;]*\btext\/css\b[^;]*\bapplication\/javascript\b/u);
+  assert.doesNotMatch(serverSettings, /\bgzip on;/u);
+  assert.match(config, /location \/assets\/\s*\{\s*gzip on;/u);
+  assert.match(config, /location \/vendor\/\s*\{\s*gzip on;/u);
+  assert.match(config, /location ~ \\\.mjs\$\s*\{\s*gzip on;/u);
+  const helpLocation = await readFile(resolve("deploy/nginx/help-location.conf"), "utf8");
+  assert.match(helpLocation, /location \^~ \/help\/\s*\{[\s\S]*\bgzip on;/u);
+  assert.doesNotMatch(section(config, "location /api/", "location ^~ /api/v1/interactive-app-runtime/"), /\bgzip on;/u);
+});
+
 test("Nginx never caches the application entry document or SPA fallbacks", async () => {
   const config = await readFile(nginxConfigPath, "utf8");
   const indexLocation = section(
@@ -1145,23 +1160,39 @@ test("Web image builds and serves the bilingual Help Center with the application
   assert.ok(buildDocsIndex < copyDocsBuildIndex);
 });
 
-test("Web image normalizes static asset permissions for the unprivileged Nginx worker", async () => {
+test("Web and Docs images normalize assets for Nginx before copying them into runtime layers", async () => {
   const dockerfile = await readFile(webDockerfilePath, "utf8");
+  const docsCopy = "COPY --from=docs-build /workspace/apps/docs/build /usr/share/nginx/html/help";
+  const docsCopyIndex = dockerfile.indexOf(docsCopy);
+  const releaseDocsCopyIndex = dockerfile.lastIndexOf(docsCopy);
   const webCopyIndex = dockerfile.indexOf(
     "COPY --from=build /workspace/apps/web/dist /usr/share/nginx/html",
   );
-  const docsCopyIndex = dockerfile.lastIndexOf(
-    "COPY --from=docs-build /workspace/apps/docs/build /usr/share/nginx/html/help",
+  const docsPermissionIndex = dockerfile.indexOf(
+    "chmod -R u=rwX,go=rX apps/docs/build",
   );
-  const permissionIndex = dockerfile.lastIndexOf(
-    "RUN chmod -R u=rwX,go=rX /usr/share/nginx/html",
+  const webPermissionIndex = dockerfile.indexOf(
+    "chmod -R u=rwX,go=rX apps/web/dist",
+  );
+  const docsDeduplicateIndex = dockerfile.indexOf(
+    "node deploy/docker/deduplicate-web-assets.mjs apps/docs/build",
+  );
+  const webDeduplicateIndex = dockerfile.indexOf(
+    "node deploy/docker/deduplicate-web-assets.mjs apps/web/dist",
   );
 
   assert.notEqual(webCopyIndex, -1);
   assert.notEqual(docsCopyIndex, -1);
-  assert.notEqual(permissionIndex, -1);
-  assert.ok(webCopyIndex < permissionIndex);
-  assert.ok(docsCopyIndex < permissionIndex);
+  assert.notEqual(webPermissionIndex, -1);
+  assert.notEqual(docsPermissionIndex, -1);
+  assert.notEqual(docsDeduplicateIndex, -1);
+  assert.notEqual(webDeduplicateIndex, -1);
+  assert.ok(docsDeduplicateIndex < docsPermissionIndex);
+  assert.ok(webDeduplicateIndex < webPermissionIndex);
+  assert.ok(docsPermissionIndex < docsCopyIndex);
+  assert.ok(docsCopyIndex < releaseDocsCopyIndex);
+  assert.ok(webPermissionIndex < webCopyIndex);
+  assert.doesNotMatch(dockerfile, /RUN chmod[^\n]*\/usr\/share\/nginx\/html/u);
 });
 
 test("API image bundles the bilingual Help Center into the built-in documentation Skill", async () => {
@@ -1352,7 +1383,7 @@ test("Docker builds configure a fast Debian mirror with bounded network retries"
   );
   assert.match(runnerDockerfile, /FROM \$\{BASELINE_WORKER_IMAGE\} AS worker/u);
   assert.doesNotMatch(runnerDockerfile, /worker-cached-browser|browser-runtime-cache|install-browser/u);
-  assert.match(apiDockerfile, /FROM \$\{BASELINE_API_IMAGE\} AS runtime[\s\S]*apt-get install --yes --no-install-recommends ffmpeg/u);
+  assert.match(apiDockerfile, /FROM \$\{BASELINE_API_IMAGE\} AS runtime[\s\S]*COPY --from=voice-ffmpeg/u);
   assert.doesNotMatch(apiDockerfile, /apt-get[^\n]*dist-upgrade/u);
   assert.match(developmentDockerfile, /apt-get install --yes --no-install-recommends[\s\S]*\n\s+ffmpeg \\/u);
 });
@@ -1482,6 +1513,7 @@ test("development serves the production bilingual Help Center from an independen
   assert.match(web, /LINKSENSE_DEV_DOCS_PROXY_TARGET: http:\/\/docs:80/u);
   assert.match(docs, /target: docs-runtime/u);
   assert.match(docs, /action: rebuild\s+path: \.\/apps\/docs/u);
+  assert.match(docs, /action: rebuild\s+path: \.\/deploy\/docker\/deduplicate-web-assets\.mjs/u);
   assert.match(docs, /\/help\/en-US\//u);
   assert.match(dockerfile, /FROM dependencies AS docs-build/u);
   assert.match(dockerfile, /RUN NODE_OPTIONS="\$\{DOCS_BUILD_NODE_OPTIONS\}" TERSER_PARALLEL="\$\{DOCS_BUILD_TERSER_PARALLEL\}"/u);
@@ -1541,10 +1573,6 @@ test("Docker dependency installs consistently use the official Node package regi
     );
   }
 
-  assert.match(
-    runtime,
-    /cp -a "\$\{COREPACK_HOME\}\/v1\/pnpm\/\$\{PNPM_VERSION\}\/\." \/opt\/linksense\/tooling\/pnpm\//u,
-  );
   assert.doesNotMatch(runnerDockerfile, /\/root\/\.cache\/node\/corepack/u);
 
   const registryUrl = "https://registry.npmjs.org/";
@@ -1921,7 +1949,7 @@ test("runner image separates the trusted controller from unprivileged task worke
   );
   assert.match(
     worker,
-    /COPY --from=build --chown=root:root \/opt\/linksense-runner \/app\//u,
+    /COPY --link --from=build --chown=root:root \/opt\/linksense-runner \/app\//u,
   );
   assert.match(
     build,
@@ -1930,7 +1958,7 @@ test("runner image separates the trusted controller from unprivileged task worke
   assert.doesNotMatch(worker, /chmod -R a-w/u);
   assert.match(
     worker,
-    /cp -a "\$\{COREPACK_HOME\}\/v1\/pnpm\/\$\{PNPM_VERSION\}\/\." \/opt\/linksense\/tooling\/pnpm\//u,
+    /RUN --network=none ln -sT "\$\{COREPACK_HOME\}\/v1\/pnpm\/\$\{PNPM_VERSION\}" \/opt\/linksense\/tooling\/pnpm \\/u,
   );
   assert.match(
     worker,
@@ -2160,20 +2188,15 @@ test("worker full Chromium capability is pinned, broad by default, Plan-read-onl
   assert.match(browserStage, /pnpm install --prod --frozen-lockfile/u);
   assert.match(
     browserStage,
-    /playwright-cli install-browser chromium;/u,
+    /createRequire\(require\.resolve\("@playwright\/cli\/package\.json"\)\)\.resolve\("playwright\/package\.json"\)/u,
   );
   assert.equal(
-    baseline.match(/install-browser chromium/gu)?.length,
-    4,
+    browserStage.match(/node \.\/playwright install chromium --no-shell/gu)?.length,
+    2,
   );
-  assert.doesNotMatch(
-    dockerfile,
-    /install-browser chromium --only-shell/u,
-  );
-  assert.doesNotMatch(
-    dockerfile,
-    /install-browser chromium --no-shell/u,
-  );
+  assert.match(baseline, /node \/opt\/linksense\/runtime\/browser\/playwright install-deps chromium/u);
+  assert.doesNotMatch(baseline, /install-browser chromium|install chromium --with-deps/u);
+  assert.doesNotMatch(dockerfile, /install-browser|playwright install/u);
   assert.match(
     browserStage,
     /Playwright mirror download failed; retrying with the default upstream\./u,
@@ -2207,10 +2230,6 @@ test("worker full Chromium capability is pinned, broad by default, Plan-read-onl
     /serviceWorkers: input\.readOnly \? "block" : "allow"/u,
   );
   assert.match(workerStage, /PLAYWRIGHT_BROWSERS_PATH=/u);
-  assert.match(
-    workerStage,
-    /Playwright mirror dependency install failed; retrying with the default upstream\./u,
-  );
   assert.match(
     workerStage,
     /CMD \["\/usr\/bin\/setpriv", "--reuid=1000", "--regid=1000", "--keep-groups", "--inh-caps=\+setuid,\+kill,\+dac_override,\+fowner,\+chown,\+setpcap", "--ambient-caps=\+setuid,\+kill,\+dac_override,\+fowner,\+chown,\+setpcap", "node", "dist\/index\.js"\]/u,
@@ -2259,6 +2278,12 @@ test("worker shell bootstrap restores managed PATH after a login profile", async
   const workerStage = baseline + "\n" + section(dockerfile, "FROM ${BASELINE_WORKER_IMAGE} AS worker", null);
   const managedPath = bootstrap.match(/^PATH=(.+)$/mu)?.[1];
   assert.ok(managedPath);
+  const pathEntries = managedPath.split(":");
+  const userPnpmHome = "/home/linksense/.local/share/linksense/pnpm-home";
+  assert.ok(pathEntries.includes(`${userPnpmHome}/bin`));
+  assert.ok(pathEntries.includes(userPnpmHome));
+  assert.ok(pathEntries.includes("/pnpm/bin"));
+  assert.ok(pathEntries.indexOf(`${userPnpmHome}/bin`) < pathEntries.indexOf(userPnpmHome));
 
   assert.ok(workerStage.includes(`ENV PATH=${managedPath}`));
   assert.match(
@@ -2413,8 +2438,9 @@ test("per-user package managers serialize writes and preserve immutable fallback
   assert.match(nodeWrapper, /\/usr\/bin\/flock 9/u);
   assert.match(
     nodeWrapper,
-    /\/usr\/local\/bin\/node \/opt\/linksense\/tooling\/pnpm\/bin\/pnpm\.mjs/u,
+    /pnpm_cli=\/opt\/linksense\/tooling\/pnpm\/bin\/pnpm\.mjs/u,
   );
+  assert.match(nodeWrapper, /\/usr\/local\/bin\/node "\$pnpm_cli"/u);
   assert.match(nodeWrapper, /cache\/pnpm\/store/u);
   assert.match(nodeWrapper, /export npm_config_store_dir="\$store"/u);
   assert.doesNotMatch(nodeWrapper, /--store-dir/u);

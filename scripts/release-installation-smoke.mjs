@@ -34,6 +34,9 @@ export function verificationPassword() {
 export function publishedInstallationFixture(source) {
   const position = source.indexOf('log_stage "Stage 1: run the read-only host preflight."')
   assert.ok(position > 0, "Unsupported previous installer fixture")
+  const install = /^install_action\(\) \{\n([\s\S]*?)^\}/mu.exec(source)
+  assert.ok(install, "Missing install action in previous installer fixture")
+  const tokenizerStep = /^  (prepare_tokenizer|publish_tokenizer)$/mu.exec(install[1])?.[1]
   // The candidate installation already verified the host's architecture and
   // socket. Preserve those identities while preparing the old persisted state.
   return `${source.slice(0, position)}
@@ -48,8 +51,7 @@ write_pending_state
 load_runtime_env
 install_resources
 pull_images
-create_install_volumes
-prepare_tokenizer
+create_install_volumes${tokenizerStep ? `\n${tokenizerStep}` : ""}
 start_stack
 activate_management_cli
 write_success_state "$STATE_STARTED_AT"
@@ -65,6 +67,21 @@ export function parseEnvironment(source) {
     result[match[1]] = match[2]
   }
   return result
+}
+
+export function parseInstallTimings(contents, action) {
+  const timings = parseEnvironment(contents)
+  assert.equal(timings.TIMINGS_FORMAT, "1")
+  assert.equal(timings.TIMINGS_ACTION, action)
+  assert.match(timings.TIMINGS_RELEASE_VERSION, /^v[0-9]+\.[0-9]+\.[0-9]+$/u)
+  assert.match(timings.TIMINGS_TOTAL_SECONDS, /^[0-9]+$/u)
+  const count = Number(timings.TIMINGS_STAGE_COUNT)
+  assert.ok(Number.isInteger(count) && count > 0, "Install timing file has no stages")
+  for (let index = 1; index <= count; index += 1) {
+    assert.ok(timings[`TIMINGS_STAGE_${index}_NAME`], `Install timing stage ${index} has no name`)
+    assert.match(timings[`TIMINGS_STAGE_${index}_SECONDS`], /^[0-9]+$/u, `Install timing stage ${index} is invalid`)
+  }
+  return timings
 }
 
 export function redactOutput(output, values) {
@@ -283,6 +300,16 @@ export async function runInstallationSmoke({ assetDirectory, edition, reportDire
 
   async function readInstalled(name) {
     return parseEnvironment(await readFile(path.join(installDirectory, name), "utf8"))
+  }
+  async function collectTimings(label, action = label) {
+    const source = path.join(installDirectory, "install-timings.env")
+    const contents = await readFile(source, "utf8")
+    assert.equal((await stat(source)).mode & 0o777, 0o600, "Install timing file is not owner-only")
+    const timings = parseInstallTimings(contents, action)
+    await writeFile(path.join(reportDirectory, `${edition}-${label}-install-timings.env`), contents, { mode: 0o600 })
+    report.timings ??= {}
+    report.timings[label] = timings
+    return timings
   }
   async function collectSecrets() {
     try {
@@ -537,7 +564,7 @@ export async function runInstallationSmoke({ assetDirectory, edition, reportDire
     const socket = process.env.DOCKER_HOST ?? await docker(["context", "inspect", "--format", "{{.Endpoints.docker.Host}}"])
     assert.ok(socket.startsWith("unix://"), "Installation tests require a local Unix socket")
     // Test the published origins; a public mirror must not mask a release that cannot be pulled.
-    const environment = { LINKSENSE_IMAGE_MIRRORS: "off", LINKSENSE_RELEASE_BASE_URL: base, LINKSENSE_VERSION: manifest.RELEASE_VERSION, LINKSENSE_INSTALL_DIR: installDirectory, LINKSENSE_HTTP_PORT: String(httpPort), CURL_CA_BUNDLE: caBundle, LINKSENSE_DOCKER_SOCKET_SOURCE: socket.slice(7), LINKSENSE_DOCKER_SOCKET_PATH: "/var/run/docker.sock" }
+    const environment = { LINKSENSE_IMAGE_MIRROR: "off", LINKSENSE_RELEASE_BASE_URL: base, LINKSENSE_VERSION: manifest.RELEASE_VERSION, LINKSENSE_INSTALL_DIR: installDirectory, LINKSENSE_HTTP_PORT: String(httpPort), CURL_CA_BUNDLE: caBundle, LINKSENSE_DOCKER_SOCKET_SOURCE: socket.slice(7), LINKSENSE_DOCKER_SOCKET_PATH: "/var/run/docker.sock" }
     async function entry(name, overrides = {}) {
       return run("sh", [path.join(root, "deploy/install", name)], { env: { ...environment, ...overrides }, timeout: 1800000 })
     }
@@ -548,6 +575,7 @@ export async function runInstallationSmoke({ assetDirectory, edition, reportDire
       })
       if (edition === "full") assert.match(output, /Full release probe passed\./u)
       await verifyInstallation(manifest)
+      await collectTimings("install")
     })
     const fixture = await step("initialize administrator and persistence fixtures", seedAccount)
     if (manifest.RESOURCE_AI_HARNESS_FORMAT === "1") {
@@ -567,6 +595,7 @@ export async function runInstallationSmoke({ assetDirectory, edition, reportDire
       await entry(`repair-${edition}.sh`)
       assert.ok((await readFile(path.join(installDirectory, `compose.${edition}.yml`))).equals(await readFile(path.join(assetDirectory, `compose.${edition}.yml`))), "Repair did not restore the release configuration")
       await verifyInstallation(manifest)
+      await collectTimings("repair")
       assertPreserved(before, await snapshot())
       await verifyAccount(fixture)
       await runtimeProbe(fixture, "verify")
@@ -587,6 +616,7 @@ export async function runInstallationSmoke({ assetDirectory, edition, reportDire
           delete modeBefore.resources.LINKSENSE_DOCLING_API_CPUS
           delete modeBefore.resources.LINKSENSE_DOCLING_WORKER_CPUS
           await entry("upgrade.sh", { LINKSENSE_CPU_QUOTA_MODE: mode })
+          await collectTimings("upgrade")
           await verifyInstallation(manifest, { cpuMode: mode })
           assertPreserved(modeBefore, await snapshot())
           await verifyAccount(fixture)
@@ -625,6 +655,7 @@ export async function runInstallationSmoke({ assetDirectory, edition, reportDire
         const enclosingPhase = phase
         const token = await step("upgrade persisted published-version data", async () => {
           await entry("upgrade.sh")
+          await collectTimings("upgrade-from-published", "upgrade")
           await verifyInstallation(manifest, { harness: previousHarness })
           assertPreserved(legacyBefore, await snapshot())
           const token = await verifyAccount(legacy)
@@ -642,6 +673,7 @@ export async function runInstallationSmoke({ assetDirectory, edition, reportDire
       } else await upgrade()
       await step("repair upgraded installation", async () => {
         await entry(`repair-${edition}.sh`)
+        await collectTimings("repair-after-published-upgrade", "repair")
         await verifyInstalledReadiness(request, manifest, previousHarness)
         assertPreserved(legacyBefore, await snapshot())
         await runtimeProbe(legacy, "verify")

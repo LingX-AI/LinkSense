@@ -32,8 +32,9 @@ Commands, resource requirements, and verification below are specific to LinkSens
 Check OS/architecture, Docker CLI and `docker info`, local disk availability, and
 the [deployment sizing table](https://linksense.org/doc/deploy/). On macOS, start
 Docker Desktop and use the current account **without sudo**. Its VM must report
-at least 8 GiB usable memory for Core or 24 GiB for a new Full installation;
-leave overhead above those thresholds. A 16 GiB Mac should start with Core.
+at least 8 GiB usable memory for Core or 10 GiB for Full, which is the
+installer's hard gate. Full's aggregate service budget is about 21 GiB, so plan
+for roughly 24 GiB and leave overhead. A 16 GiB Mac should start with Core.
 
 Linux x86_64/ARM64 and macOS Intel/Apple Silicon are supported. Mirror-enabled
 installers also require `script` (included in macOS; util-linux on Linux).
@@ -110,19 +111,17 @@ proxies are configured separately. Never infer one channel works from the other.
   official source before using it. Use `http://` for an HTTP proxy or `socks5h://`
   for SOCKS5 with remote DNS. Scope the proxy to the download command.
 - If GitHub files download but Docker pulls fail, check Docker Engine's own proxy
-  and run `--check-network`. A mirror-enabled release tries `ghcr.io` first for
-  LinkSense images, then ranks `ghcr.nju.edu.cn` and `ghcr.dockerproxy.net` from
-  that host and tries the same pinned digest. This includes service images
-  published by LinkSense on GHCR. A manifest response is not proof
-  that the image layers can be downloaded. Confirm actual Docker pull success.
-- If neither mirror works, look up other maintained, trusted HTTPS registry
-  mirrors. Confirm the registry and optional repository prefix, and verify the
-  exact release digest through an actual pull. Pass the mapping for the selected
-  installer through `LINKSENSE_IMAGE_MIRRORS` as shown in the
-  [mirror configuration](deploy/release/HOST-ADAPTATION.md#registry-mirrors-for-release-images).
-  For Docker Hub, Quay, or other dependencies, use the corresponding origin in
-  the mapping or a working Engine proxy. Never substitute `latest`, change the
-  manifest digest, disable TLS, or send upstream credentials to a mirror.
+  and run `--check-network`. The installer tries the exact digest in the company
+  Shenzhen ACR repository first, then falls back to the original GHCR or Docker
+  Hub registry if that pull fails. Both sources are pulled by the same digest,
+  so the image bytes are identical. No third-party registry mirror is used by
+  default. A registry response is not proof that the image layers can be
+  downloaded; confirm actual Docker pull success.
+- If the company mirror and the origin both fail, verify the exact release digest
+  with an actual pull, or pre-pull the images with Docker. Set
+  `LINKSENSE_IMAGE_MIRROR=off` to use only the original registries. Never
+  substitute `latest`, change the manifest digest, disable TLS, or send upstream
+  credentials to a mirror.
 - Older released installers do not gain mirror support by downloading a new
   bootstrap. For those releases use an existing working Docker Engine proxy or
   request approval for proxy configuration. Do not change global Docker settings
@@ -180,6 +179,8 @@ The installer pulls pinned images, initializes the selected deployment, starts
 services, runs readiness checks, and prints the real address and initialization
 credential. Direct the user to that private output instead of copying the
 credential into a public report. Verify `linksense status` and `linksense doctor`.
+If support needs the host environment, run `linksense diagnose`; add `--logs`
+only when sharing recent service logs is authorized.
 On macOS, add `$HOME/.local/bin` to the current PATH if necessary to locate
 `linksense`. Remove only the temporary files this setup created when finished.
 

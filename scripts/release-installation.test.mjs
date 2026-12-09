@@ -13,6 +13,7 @@ import {
   symlink,
   writeFile,
 } from "node:fs/promises"
+import { createRequire } from "node:module"
 import { tmpdir } from "node:os"
 import { createServer } from "node:net"
 import path from "node:path"
@@ -20,6 +21,7 @@ import test from "node:test"
 
 const root = path.resolve(import.meta.dirname, "..")
 const releaseDirectory = path.join(root, "deploy/release")
+const { parse: parseYaml } = createRequire(new URL("../apps/api/package.json", import.meta.url))("yaml")
 
 test("the release gateway preserves the public protocol reported by a reverse proxy", async () => {
   const gateway = await readFile(
@@ -122,13 +124,16 @@ test("the installer checks the host before creating persistent state", async () 
   )
   assert.match(
     source,
-    /for resource in LICENSE LICENSE-EXCEPTIONS\.md ATTRIBUTION\.md TRADEMARK\.md NOTICE THIRD-PARTY-NOTICES\.md compose\.common\.yml "compose\.\$EDITION\.yml" gateway\.conf\.template linksense-cli\.sh "repair-\$EDITION\.sh" upgrade\.sh/u,
+    /for resource in LICENSE LICENSE-EXCEPTIONS\.md ATTRIBUTION\.md TRADEMARK\.md NOTICE THIRD-PARTY-NOTICES\.md compose\.common\.yml "compose\.\$EDITION\.yml" gateway\.conf\.template linksense-cli\.sh "repair-\$EDITION\.sh" upgrade\.sh convert\.sh/u,
   )
   assert.match(source, /RESOURCE_LICENSE_SHA256/u)
   assert.match(source, /LICENSE-EXCEPTIONS\.md\|ATTRIBUTION\.md\|TRADEMARK\.md\|NOTICE\|THIRD-PARTY-NOTICES\.md\)\s+rm -f "\$INSTALL_DIR\/\$previous_file"/u)
   assert.match(source, /RESOURCE_THIRD_PARTY_NOTICES_SHA256/u)
   assert.match(source, /RESOURCE_CLI_SHA256/u)
   assert.match(source, /RESOURCE_UPGRADE_SHA256/u)
+  assert.match(source, /RESOURCE_CONVERT_SHA256/u)
+  assert.match(source, /\[ "\$ACTION" != convert \]; then printf '%s\\n' bin\/convert\.sh/u)
+  assert.match(source, /for resource in \$\(management_script_paths "\$EDITION"\); do\s+install -m 0755/u)
   assert.match(source, /activate_management_cli/u)
   assert.match(source, /STATE_RELEASE_BASE_URL=\$RELEASE_RESOURCE_BASE/u)
   assert.match(source, /\/usr\/local\/bin\/linksense/u)
@@ -138,6 +143,36 @@ test("the installer checks the host before creating persistent state", async () 
   assert.match(source, /LINKSENSE_RELEASE_BASE_URL=/u)
   assert.doesNotMatch(source, /^\s*\. "\$INSTALL_DIR\/\.env"/mu)
   assert.doesNotMatch(source, /docker\s+(?:system\s+)?prune|compose\s+down\s+-v|volume\s+rm|reset --hard/iu)
+})
+
+test("conversion --check leaves the installed download cache untouched", async () => {
+  const installer = await readFile(path.join(releaseDirectory, "linksense-installer.sh"), "utf8")
+  const download = installer.match(/^download_verified\(\) \{\n[\s\S]*?^\}/mu)
+  assert.ok(download)
+  const directory = await mkdtemp(path.join(tmpdir(), "linksense-convert-cache-"))
+  try {
+    await writeFile(path.join(directory, "install-state.env"), "STATE_FORMAT=2\n")
+    const result = spawnSync("sh", ["-c", `
+set -eu
+${download[0]}
+verify_file() { :; }
+host_download() { printf 'fixture\\n' > "$2"; }
+INSTALL_DIR=$1
+TMP_ROOT=$1/temporary
+mkdir "$TMP_ROOT"
+ACTION=convert
+LINKSENSE_CONVERT_CHECK=true
+download_verified https://example.invalid/fixture "$TMP_ROOT/downloaded" checked-digest
+test -f "$TMP_ROOT/downloaded"
+test ! -e "$INSTALL_DIR/cache" || { echo 'preflight wrote the persistent cache' >&2; exit 1; }
+LINKSENSE_CONVERT_CHECK=false
+download_verified https://example.invalid/fixture "$TMP_ROOT/downloaded" checked-digest
+test -f "$INSTALL_DIR/cache/checked-digest"
+`, "installer-fixture", directory], { encoding: "utf8" })
+    assert.equal(result.status, 0, result.stderr)
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
 })
 
 test("memory preflight keeps Core and Full limits and explains Docker VM allocation on supported hosts", async () => {
@@ -269,7 +304,7 @@ activate_management_cli
         LINKSENSE_CLI_LANGUAGE: "zh-CN",
         LINKSENSE_RELEASE_BASE_URL:
           "https://downloads.example/linksense-v0.3.0",
-        LINKSENSE_IMAGE_MIRRORS: "ghcr.io=mirror.example",
+        LINKSENSE_IMAGE_MIRROR: "off",
         LINKSENSE_HUGGINGFACE_MIRRORS: "huggingface.co=mirror.example",
         LINKSENSE_TEST_TRACE: trace,
         PATH: `${bin}:/usr/bin:/bin`,
@@ -280,7 +315,7 @@ activate_management_cli
     assert.match(userTrace, /^sudo --preserve-env=http_proxy,https_proxy,HTTP_PROXY,HTTPS_PROXY,ALL_PROXY,all_proxy,NO_PROXY,no_proxy env LINKSENSE_INSTALL_DIR=/mu)
     assert.match(userTrace, /LINKSENSE_CLI_LANGUAGE=zh-CN/u)
     assert.match(userTrace, /LINKSENSE_RELEASE_BASE_URL=https:\/\/downloads\.example\/linksense-v0\.3\.0/u)
-    assert.match(userTrace, /LINKSENSE_IMAGE_MIRRORS=ghcr\.io=mirror\.example/u)
+    assert.match(userTrace, /LINKSENSE_IMAGE_MIRROR=off/u)
     assert.match(userTrace, /LINKSENSE_HUGGINGFACE_MIRRORS=huggingface\.co=mirror\.example/u)
     assert.match(userTrace, /linksense-cli\.sh upgrade v0\.3\.0/u)
 
@@ -1110,6 +1145,32 @@ test("Core and Full keep distinct immutable server and client images with native
   }
 })
 
+test("release startup allows worker initialization to finish during slow cold installs", async () => {
+  const compose = parseYaml(
+    await readFile(
+      path.join(releaseDirectory, "compose.common.yml"),
+      "utf8",
+    ),
+  )
+
+  assert.equal(
+    compose.services.runner.environment.LINKSENSE_WORKER_READY_TIMEOUT_SECONDS,
+    "${LINKSENSE_WORKER_READY_TIMEOUT_SECONDS:-180}",
+  )
+  assert.equal(
+    compose.services.api.environment.LINKSENSE_WORKER_READY_TIMEOUT_SECONDS,
+    "${LINKSENSE_WORKER_READY_TIMEOUT_SECONDS:-180}",
+  )
+  const installer = await readFile(
+    path.join(releaseDirectory, "linksense-installer.sh"),
+    "utf8",
+  )
+  assert.match(
+    installer,
+    /LINKSENSE_WORKER_READY_TIMEOUT_SECONDS=\$\{LINKSENSE_WORKER_READY_TIMEOUT_SECONDS:-180\}/u,
+  )
+})
+
 test("Full enforces its configured Elasticsearch budget and keeps pre-change unlimited installations usable", () => {
   for (const limit of [undefined, "0", "2048"]) {
     const environment = composeEnvironment("full")
@@ -1246,14 +1307,24 @@ test("every LinkSense release image contains the CPAL license and separate permi
   assert.equal((web.match(licenseCopy) ?? []).length, 2)
   assert.equal((runner.match(licenseCopy) ?? []).length, 1)
   const baseline = await readFile(path.join(root, "deploy/baselines/Dockerfile.runtime"), "utf8")
-  assert.equal((baseline.match(licenseCopy) ?? []).length, 4)
+  const stages = new Map(
+    [...baseline.matchAll(/^FROM (\S+) AS (\S+)\n([\s\S]*?)(?=^FROM |\s*$\s*(?![\s\S]))/gmu)]
+      .map(([, parent, stage, body]) => [stage, { parent, body }]),
+  )
   assert.match(runner, /FROM \$\{BASELINE_WORKER_IMAGE\} AS worker/u)
   const supplementalCopy =
     /COPY --chmod=0444 LICENSE-EXCEPTIONS\.md ATTRIBUTION\.md TRADEMARK\.md NOTICE \/usr\/share\/licenses\/linksense\//gu
   assert.equal((api.match(supplementalCopy) ?? []).length, 2)
   assert.equal((web.match(supplementalCopy) ?? []).length, 2)
   assert.equal((runner.match(supplementalCopy) ?? []).length, 1)
-  assert.equal((baseline.match(supplementalCopy) ?? []).length, 4)
+  for (const runtime of ["node", "api", "worker", "web"]) {
+    let contents = ""
+    for (let stage = stages.get(runtime); stage; stage = stages.get(stage.parent)) {
+      contents += stage.body
+    }
+    assert.ok(contents.match(licenseCopy), `${runtime} is missing the CPAL license`)
+    assert.ok(contents.match(supplementalCopy), `${runtime} is missing the separate permissions`)
+  }
 })
 
 test("release installation uses native hosted runners by default without requiring dedicated runner variables", async () => {
@@ -1288,10 +1359,23 @@ test("the release workflow reuses verified main checks before promotion", async 
     path.join(root, ".github/workflows/release.yml"),
     "utf8",
   )
-  for (const image of ["api", "web", "migrate", "runner"]) {
-    assert.match(workflow, new RegExp(`name: ${image}`))
-    assert.match(workflow, new RegExp(`linksense-\\$\\{\\{ matrix\\.name \\}\\}`))
+  const { jobs } = parseYaml(workflow)
+  const images = jobs.images
+  const execution = jobs["worker-image"]
+  assert.deepEqual([...new Set(images.strategy.matrix.include.map(image => image.name))].sort(), ["api", "migrate", "web"])
+  const build = images.steps.find(step => step.id === "build")
+  assert.equal(
+    build.with.tags,
+    "ghcr.io/lingx-ai/linksense-${{ matrix.name }}:${{ needs.prepare.outputs.candidate_tag }}-${{ matrix.architecture }}",
+  )
+  for (const image of ["node", "api", "web", "worker"]) {
+    assert.ok(build.with["build-args"].includes(`BASELINE_${image.toUpperCase()}_IMAGE=\${{ needs.prepare.outputs.baseline_${image} }}`))
   }
+  const bake = execution.steps.find(step => step.id === "build")
+  for (const image of ["node", "worker"]) {
+    assert.equal(bake.env[`BASELINE_${image.toUpperCase()}_IMAGE`], `\${{ needs.prepare.outputs.baseline_${image} }}`)
+  }
+  assert.deepEqual(jobs["image-indexes"].needs, ["prepare", "images", "worker-image"])
   assert.match(workflow, /name: Publish release/u)
   assert.match(workflow, /workflow_dispatch:/u)
   assert.doesNotMatch(workflow, /push:\n\s+tags:/u)
@@ -1312,15 +1396,12 @@ test("the release workflow reuses verified main checks before promotion", async 
   assert.doesNotMatch(workflow, /pnpm (?:install|test|typecheck|lint|build)/u)
   assert.doesNotMatch(workflow, /scripts\/run-gitleaks\.sh/u)
   assert.match(workflow, /candidate-\$\{GITHUB_RUN_ID\}-\$\{GITHUB_RUN_ATTEMPT\}/u)
-  assert.match(workflow, /worker-image:/u)
-  assert.match(
-    workflow,
-    /linksense-worker:\$\{\{ needs\.prepare\.outputs\.candidate_tag \}\}-\$\{\{ matrix\.architecture \}\}/u,
-  )
   assert.match(workflow, /packages: write/u)
   assert.match(workflow, /GITHUB_TOKEN/u)
-  assert.match(workflow, /sbom: true/u)
-  assert.match(workflow, /provenance: mode=min/u)
+  for (const step of [build, bake]) {
+    assert.equal(step.with.sbom, true)
+    assert.equal(step.with.provenance, "mode=min")
+  }
   assert.match(workflow, /org\.opencontainers\.image\.source/u)
   assert.match(workflow, /Verify anonymous access to every LinkSense image/u)
   assert.match(workflow, /docker logout ghcr\.io/u)
@@ -1338,9 +1419,15 @@ test("the release workflow reuses verified main checks before promotion", async 
   assert.match(workflow, /release-inputs\/tokenizer release-assets/u)
   assert.match(workflow, /fail-fast: false/u)
   assert.doesNotMatch(workflow, /fail-fast: true/u)
-  assert.match(workflow, /type=gha,scope=migrate-\{0\}/u)
-  assert.equal((workflow.match(/timeout=2m,ignore-error=true/gu) ?? []).length, 2)
-  assert.equal((workflow.match(/overwrite: true/gu) ?? []).length, 7)
+  assert.match(build.with["cache-from"], /type=gha,scope=migrate-\{0\}/u)
+  assert.equal(build.with["cache-to"], "type=gha,mode=min,scope=${{ matrix.name }}-${{ matrix.architecture }},timeout=2m,ignore-error=true")
+  const uploads = Object.values(jobs).flatMap(job =>
+    job.steps.filter(step => step.uses?.startsWith("actions/upload-artifact@")),
+  )
+  for (const { with: artifact } of uploads) {
+    assert.equal(artifact.overwrite, true, artifact.name)
+    assert.equal(artifact["if-no-files-found"], "error", artifact.name)
+  }
   assert.doesNotMatch(workflow, /hardened-images:/u)
   assert.match(workflow, /pnpm --dir deploy\/baselines\/tools install --prod --frozen-lockfile --ignore-workspace/u)
   assert.match(workflow, /installation-smoke:/u)
@@ -1353,7 +1440,6 @@ test("the release workflow reuses verified main checks before promotion", async 
   assert.doesNotMatch(workflow, /environment: public-release/u)
   assert.doesNotMatch(workflow, /attestations: write/u)
   assert.doesNotMatch(workflow, /actions\/attest-build-provenance/u)
-  assert.doesNotMatch(workflow, /cache-to: type=gha,mode=max/u)
   assert.doesNotMatch(workflow, /uses: [^\n]+@(v|main|master)\b/u)
 })
 
@@ -1510,6 +1596,13 @@ test("the release manifest generator records immutable images and artifact hashe
       manifest,
       new RegExp(
         `RESOURCE_UPGRADE_SHA256=${createHash("sha256").update(upgrade).digest("hex")}`,
+      ),
+    )
+    const convert = await readFile(path.join(assetDirectory, "convert.sh"))
+    assert.match(
+      manifest,
+      new RegExp(
+        `RESOURCE_CONVERT_SHA256=${createHash("sha256").update(convert).digest("hex")}`,
       ),
     )
     const cli = await readFile(path.join(assetDirectory, "linksense-cli.sh"))

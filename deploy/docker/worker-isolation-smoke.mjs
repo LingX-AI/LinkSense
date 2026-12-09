@@ -42,13 +42,63 @@ export async function assertWorkerIsolation(runtimeRoot) {
   }
   const invocation = isolatedChildInvocation(process.execPath, ["--input-type=module", "--eval", `
     import assert from 'node:assert/strict';
-    import { readFile } from 'node:fs/promises';
+    import { execFileSync } from 'node:child_process';
+    import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+    import path from 'node:path';
     assert.throws(() => process.setuid(0), { code: 'EPERM' });
     assert.throws(() => process.setgid(0), { code: 'EPERM' });
+    const root = await mkdtemp('/tmp/linksense-pnpm-smoke-');
+    try {
+      const runtime = path.join(root, '.local/share/linksense');
+      const project = path.join(runtime, 'node');
+      const store = path.join(runtime, 'cache/pnpm/store');
+      async function packFixture(name) {
+        const directory = path.join(root, name);
+        const fixture = path.join(root, name + '.tgz');
+        await mkdir(path.join(directory, 'package'), { recursive: true });
+        await writeFile(path.join(directory, 'package/package.json'), JSON.stringify({ name, version: '1.0.0' }));
+        execFileSync('/usr/bin/tar', ['--format=ustar', '-czf', fixture, '-C', directory, 'package']);
+        return fixture;
+      }
+      const fixture = await packFixture('linksense-offline-smoke');
+      const env = {
+        PATH: process.env.PATH,
+        HOME: root,
+        TMPDIR: root,
+        LINKSENSE_USER_NODE_PROJECT: project,
+        LINKSENSE_NODE_PACKAGE_REGISTRY_URL: 'https://npm.example.test/',
+        XDG_CACHE_HOME: path.join(root, 'cache'),
+        PNPM_HOME: path.join(runtime, 'pnpm-home'),
+        npm_config_store_dir: store,
+      };
+      const managed = (args) => execFileSync('/opt/linksense/bin/linksense-pnpm', args, {
+        timeout: 6_000, encoding: 'utf8', env,
+      });
+      assert.equal(managed(['--version']).trim(), '12.25.1');
+      managed(['add', '--offline', fixture]);
+      const installed = await readFile(path.join(project, 'node_modules', 'linksense-offline-smoke', 'package.json'), 'utf8');
+      assert.equal(JSON.parse(installed).version, '1.0.0');
+      await rm(project, { recursive: true });
+      await mkdir(project);
+      const manifestPath = path.join(project, 'package.json');
+      await writeFile(manifestPath, JSON.stringify({ name: 'legacy-runtime', private: true }));
+      execFileSync(process.execPath, ['/opt/linksense/tooling/pnpm-legacy/bin/pnpm.cjs',
+        '--dir', project, 'add', '--offline', fixture], { env, timeout: 6_000 });
+      const manifest = JSON.parse(await readFile(manifestPath, 'utf8'));
+      // The Worker supervisor updates this field during startup.
+      await writeFile(manifestPath, JSON.stringify({ ...manifest, packageManager: 'pnpm@12.25.1' }));
+      assert.equal(managed(['--version']).trim(), '10.34.9');
+      const added = await packFixture('linksense-legacy-update');
+      managed(['add', '--offline', added]);
+      managed(['remove', 'linksense-legacy-update']);
+      assert.deepEqual(Object.keys(JSON.parse(await readFile(manifestPath, 'utf8')).dependencies), ['linksense-offline-smoke']);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
     console.log(await readFile('/proc/self/status', 'utf8'));
   `], identity);
   const { stdout } = await execute(invocation.command, invocation.args, {
-    encoding: "utf8", timeout: 10_000, maxBuffer: 16_384,
+    encoding: "utf8", timeout: 20_000, maxBuffer: 16_384,
   });
   assertTaskProcessStatus(stdout, identity);
   await assertCodexRuntimeVersion({ command: "codex", processIdentity: identity });

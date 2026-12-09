@@ -2,7 +2,7 @@ import { fireEvent, render } from "@testing-library/react"
 import { describe, expect, it } from "vitest"
 
 import mcpIconUrl from "@/assets/capabilities/mcp-icon.svg"
-import pluginIconUrl from "@/assets/capabilities/plugin-icon.png"
+import pluginIconUrl from "@/assets/capabilities/plugin-icon.webp"
 import skillIconUrl from "@/assets/capabilities/skill-icon.svg"
 import {
   CapabilityIcon,

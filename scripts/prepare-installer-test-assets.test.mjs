@@ -24,6 +24,7 @@ test("source installer tests preserve published runtime identity, reject corrupt
   const candidate = await readFile(path.join(output, "release-manifest.env"), "utf8")
   assert.ok(candidate.startsWith(manifest))
   assert.match(candidate, /RESOURCE_INSTALL_CORE_SHA256=[a-f0-9]{64}/u)
+  assert.match(candidate, /RESOURCE_CONVERT_SHA256=[a-f0-9]{64}/u)
   assert.match(candidate, /RESOURCE_COMPOSE_COMMON_SHA256=[a-f0-9]{64}/u)
   assert.equal(JSON.parse(await readFile(path.join(output, "installer-test.json"), "utf8")).installerSourceSha, "c".repeat(40))
   await writeFile(path.join(published, "compose.core.yml"), "corrupt")

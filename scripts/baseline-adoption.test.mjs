@@ -42,15 +42,20 @@ test("baseline adoption mechanically updates only Docker defaults and rejects mi
   assert.equal(baselineDockerfileDefaults(baseline, "deploy/docker/Dockerfile.runner", expected), expected);
   for (const invalid of [source.replace("ARG BASELINE_WORKER_IMAGE\n", ""), source + "ARG BASELINE_NODE_IMAGE=duplicate\n"]) assert.throws(() => baselineDockerfileDefaults(baseline, "deploy/docker/Dockerfile.runner", invalid));
 });
-test("application images inherit frozen environments and API installs only its FFmpeg feature dependency", () => {
+test("application images inherit frozen environments and API copies voice-only FFmpeg from a build stage", () => {
   for (const name of ["deploy/docker/Dockerfile.api", "deploy/docker/Dockerfile.web", "deploy/docker/Dockerfile.runner"]) {
     const source = readFileSync(name, "utf8");
-    const audioDependency = "RUN apt-get update \\\n  && apt-get install --yes --no-install-recommends ffmpeg \\\n  && ffmpeg -version \\\n  && rm -rf /var/lib/apt/lists/*";
+    const environmentSource = source.replace(/^FROM .+ AS voice-ffmpeg\n[\s\S]*?(?=^FROM )/mu, "");
     if (name === "deploy/docker/Dockerfile.api") {
-      assert.equal(source.split(audioDependency).length - 1, 1);
-      assert.ok(source.indexOf(audioDependency) > source.indexOf("FROM ${BASELINE_API_IMAGE} AS runtime"));
+      assert.match(source, /FROM \$\{BASELINE_NODE_IMAGE\} AS voice-ffmpeg[\s\S]+?ADD --checksum=sha256:[a-f0-9]{64} https:\/\/ffmpeg\.org\/releases\/ffmpeg-/u);
+      assert.match(environmentSource, /FROM \$\{BASELINE_API_IMAGE\} AS runtime\s+USER root\s+COPY --from=voice-ffmpeg \/opt\/linksense\/ffmpeg \/opt\/linksense\/ffmpeg/u);
+      assert.match(environmentSource, /ENV PATH=\/opt\/linksense\/unoserver\/bin:\/opt\/linksense\/ffmpeg\/bin:\$\{PATH\}/u);
+      const recipe = readFileSync("deploy/docker/build-voice-ffmpeg.sh", "utf8");
+      assert.match(recipe, /--disable-network --disable-everything/u);
+      assert.match(recipe, /--enable-protocol=file/u);
+      assert.match(recipe, /--enable-demuxer=aac,matroska,mov,mp3,ogg,wav/u);
+      assert.match(recipe, /install -m 0444 COPYING\.LGPLv2\.1 LICENSE\.md RELEASE "\$0"/u);
     }
-    const environmentSource = name === "deploy/docker/Dockerfile.api" ? source.replace(audioDependency, "") : source;
     assert.doesNotMatch(environmentSource, /apt-get|apk upgrade|uv sync|pip install|pnpm add --global|corepack prepare|install-browser|worker-cached-browser|SECURITY_REBUILD_ID/u);
     assert.match(source, /FROM \$\{BASELINE_NODE_IMAGE\}/u);
   }

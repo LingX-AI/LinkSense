@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import { spawnSync } from "node:child_process"
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { createHash } from "node:crypto"
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import test from "node:test"
@@ -27,6 +28,523 @@ function directory(t) {
   t.after(() => rmSync(value, { recursive: true, force: true }))
   return value
 }
+
+test("Core to Full conversion generates distinct Full secrets", () => {
+  const result = spawnSync("sh", ["-c", `
+set -eu
+${shellFunction("generate_full_conversion_secrets")}
+${shellFunction("random_hex")}
+EDITION=full
+unset ELASTICSEARCH_ROOT_PASSWORD ELASTICSEARCH_PASSWORD DOCLING_SERVE_API_KEY LINKSENSE_ELASTICSEARCH_MEMORY_MB
+generate_full_conversion_secrets
+test -n "$ELASTICSEARCH_ROOT_PASSWORD"
+test -n "$ELASTICSEARCH_PASSWORD"
+test -n "$DOCLING_SERVE_API_KEY"
+test "$ELASTICSEARCH_ROOT_PASSWORD" != "$ELASTICSEARCH_PASSWORD"
+test "$LINKSENSE_ELASTICSEARCH_MEMORY_MB" = 2048
+printf 'ok\\n'
+`, "sh"], { encoding: "utf8" })
+  assert.equal(result.status, 0, result.stderr)
+  assert.equal(result.stdout.trim(), "ok")
+})
+
+test("conversion reuses the installed version and tokenizer revision for backup state", t => {
+  const root = directory(t)
+  const installDirectory = path.join(root, "install")
+  mkdirSync(installDirectory)
+  writeFileSync(path.join(installDirectory, "install-state.env"), [
+    "STATE_FORMAT=2",
+    "STATE_EDITION=core",
+    "STATE_PLATFORM=linux-amd64",
+    "STATE_RELEASE_VERSION=v0.3.15",
+    `STATE_MANIFEST_SHA256=${"a".repeat(64)}`,
+    `STATE_INSTALL_DIR=${installDirectory}`,
+    "STATE_INSTALLED_AT=2026-12-06T00:00:00Z",
+    `STATE_TOKENIZER_REVISION=${"b".repeat(40)}`,
+    "",
+  ].join("\n"))
+  const result = spawnSync("sh", ["-c", `
+set -eu
+${shellFunction("convert_action")}
+log_stage() { :; }
+verify_private_file() { :; }
+load_strict_env() { . "$1"; }
+require_loaded_keys() { :; }
+load_runtime_env() { LINKSENSE_VERSION=$STATE_RELEASE_VERSION; }
+verify_existing_volumes() { :; }
+release_base() { printf https://release.example; }
+fetch_manifest() {
+  RELEASE_VERSION=$CONVERT_FROM_VERSION
+  MANIFEST_SHA256=$STATE_MANIFEST_SHA256
+}
+verify_upgrade_backup() { :; }
+validate_resource_budget() { :; }
+check_full_cpu() { :; }
+fetch_release_resources() { :; }
+pull_release_images() { :; }
+ensure_full_host_map_count() { :; }
+check_upgrade_backup_storage() { :; }
+snapshot_upgrade_configuration() { :; }
+stop_upgrade_runtime() { :; }
+create_upgrade_backup() {
+  test "$UPGRADE_FROM_VERSION" = "$CONVERT_FROM_VERSION"
+  test "$UPGRADE_PREVIOUS_TOKENIZER_REVISION" = "$CONVERT_PREVIOUS_TOKENIZER_REVISION"
+  printf 'conversion backup state ready\\n'
+  exit 88
+}
+generate_full_conversion_secrets() { :; }
+write_upgrade_pending() { :; }
+fail() { printf '%s\\n' "$*" >&2; exit 1; }
+INSTALL_DIR=$1
+LINKSENSE_PLATFORM=linux-amd64
+LINKSENSE_CONVERT_TO=full
+LINKSENSE_CONVERT_CHECK=false
+EDITION=full
+UPGRADE_PENDING_EXISTED=false
+UPGRADE_PREVIOUS_TOKENIZER_REVISION=
+UPGRADE_BACKUP_URI=
+convert_action
+`, "sh", installDirectory], { encoding: "utf8" })
+  assert.equal(result.status, 88, result.stderr)
+  assert.match(result.stdout, /conversion backup state ready/u)
+})
+
+test("a failed run prints the next step for its action", () => {
+  const onExit = shellFunction("on_exit")
+  for (const [action, key] of [
+    ["install", "stage_hint_install"],
+    ["repair", "stage_hint_repair"],
+    ["upgrade", "stage_hint_upgrade"],
+    ["convert", "stage_hint_convert"],
+  ]) {
+    const result = spawnSync("sh", ["-c", `
+set -u
+${onExit}
+host_text() { printf '%s|%s\\n' "$1" "$2"; }
+restore_pre_migration_upgrade() { :; }
+cleanup() { :; }
+PROGRAM=test
+ACTION=$1
+LAST_STAGE='Stage 4/7: pull immutable container images.'
+INSTALL_STARTED_EPOCH=
+DIAGNOSTICS_READY=false
+UPGRADE_MIGRATION_STARTED=false
+UPGRADE_BACKUP_URI=
+false
+on_exit
+`, "sh", action], { encoding: "utf8" })
+    assert.equal(result.status, 1)
+    assert.match(result.stderr, new RegExp(`${key}\\|Stage 4/7`, "u"))
+  }
+})
+
+for (const scenario of [
+  { action: "repair", target: "core", installed: "core", parked: true },
+  { action: "upgrade", target: "core", installed: "core", parked: true },
+  { action: "convert", target: "core", installed: "full", parked: true },
+  { action: "convert", target: "full", installed: "core", parked: true, missing: "linksense-elasticsearch" },
+  { action: "convert", target: "full", installed: "core", parked: true, missing: "linksense-tokenizer" },
+  { action: "convert", target: "full", installed: "core", parked: true, missing: "linksense-elasticsearch", afterPreflight: true },
+  { action: "convert", target: "full", installed: "core", parked: false },
+]) {
+  const { action, installed, target, parked, missing, afterPreflight } = scenario
+  test(`${action} ${installed} to ${target} ${missing ? `refuses to replace recorded ${missing}${afterPreflight ? " after preflight" : ""}` : parked ? "retains the Full volumes in trusted state" : "creates volumes on first promotion"}`, t => {
+    const root = directory(t)
+    const functions = ["required_volumes", "required_networks", "verify_existing_volumes", "create_install_volumes", "write_success_state", "fail"]
+    for (const optional of ["full_data_volumes", "recorded_full_volumes", "full_volume_was_installed"]) {
+      if (installer.includes(`\n${optional}() {\n`)) functions.push(optional)
+    }
+    const commonVolumes = "linksense-postgres,linksense-redis,linksense-minio,linksense-user-data,linksense-backups"
+    const fullVolumes = "linksense-elasticsearch,linksense-tokenizer"
+    const result = spawnSync("sh", ["-c", `
+set -eu
+${functions.map(shellFunction).join("\n")}
+docker() {
+  case "$1:$2" in
+    volume:inspect)
+      case "$3" in linksense-elasticsearch|linksense-tokenizer) [ "$3" != "$MISSING_VOLUME" ] || return 1 ;; esac
+      if [ "$FIRST_PROMOTION" = true ]; then
+        case "$3" in linksense-elasticsearch|linksense-tokenizer) return 1 ;; esac
+      fi ;;
+    volume:create) printf '%s\\n' "$3" >> "$INSTALL_DIR/created" ;;
+    *) return 91 ;;
+  esac
+}
+validate_managed_volume() { :; }
+ensure_managed_volume() { :; }
+INSTALL_DIR=$1
+ACTION=$2
+STATE_EDITION=$3
+STATE_DATA_VOLUMES=$4
+EDITION=$STATE_EDITION
+MISSING_VOLUME=$5
+FIRST_PROMOTION=$6
+LINKSENSE_CONVERT_TO=$8
+if [ "$7" = true ]; then MISSING_VOLUME=; fi
+verify_existing_volumes
+touch "$INSTALL_DIR/preflight-passed"
+EDITION=$8
+MISSING_VOLUME=$5
+if [ "$ACTION:$EDITION" = convert:full ]; then create_install_volumes; fi
+LINKSENSE_PLATFORM=linux-amd64
+HTTP_PORT=18081
+RELEASE_VERSION=v0.3.15
+RELEASE_RESOURCE_BASE=
+MANIFEST_FORMAT=2
+MANIFEST_SHA256=fixture-manifest
+RESOURCE_COMPOSE_CORE_SHA256=fixture-core
+RESOURCE_COMPOSE_FULL_SHA256=fixture-full
+RESOURCE_COMPOSE_COMMON_SHA256=fixture-common
+RESOURCE_GATEWAY_SHA256=fixture-gateway
+IMAGE_LINKSENSE_API=fixture-api IMAGE_LINKSENSE_WEB=fixture-web IMAGE_LINKSENSE_MIGRATE=fixture-migrate
+IMAGE_LINKSENSE_RUNNER=fixture-runner IMAGE_LINKSENSE_WORKER=fixture-worker IMAGE_POSTGRES=fixture-postgres
+IMAGE_REDIS=fixture-redis IMAGE_MINIO=fixture-minio IMAGE_MINIO_CLIENT=fixture-minio-client
+IMAGE_BUSYBOX=fixture-busybox IMAGE_GATEWAY=fixture-gateway
+IMAGE_ELASTICSEARCH=fixture-elasticsearch IMAGE_DOCLING=fixture-docling TOKENIZER_REVISION=fixture-tokenizer
+UPGRADE_FROM_VERSION=v0.3.14
+UPGRADE_BACKUP_URI=
+CONVERT_FROM_EDITION=$STATE_EDITION
+write_success_state '2026-12-06T00:00:00Z'
+`, "sh", root, action, installed, parked ? `${commonVolumes},${fullVolumes}` : commonVolumes,
+      missing ?? "", String(!parked), String(Boolean(afterPreflight)), target], { encoding: "utf8" })
+    assert.equal(result.status, missing ? 1 : 0, result.stderr)
+    assert.equal(existsSync(path.join(root, "preflight-passed")), !missing || Boolean(afterPreflight))
+    const created = path.join(root, "created")
+    const state = path.join(root, "install-state.env")
+    if (missing) {
+      assert.ok(result.stderr.includes(missing), result.stderr)
+      assert.equal(existsSync(created), false)
+      assert.equal(existsSync(state), false)
+      return
+    }
+    assert.ok(readFileSync(state, "utf8").includes(`STATE_DATA_VOLUMES=${commonVolumes},${fullVolumes}\n`))
+    if (parked) assert.equal(existsSync(created), false)
+    else assert.equal(readFileSync(created, "utf8"), fullVolumes.replace(",", "\n") + "\n")
+  })
+}
+
+for (const [state, removed] of [
+  ["linksense-knowledge-internal:linksense:knowledge-internal:0", true],
+  ["linksense-knowledge-internal:linksense:knowledge-internal:1", false],
+  ["linksense-knowledge-internal:another-project:knowledge-internal:0", false],
+  ["linksense-knowledge-internal:linksense:unrelated:0", false],
+  ["", false],
+]) {
+  test(`knowledge network cleanup ${removed ? "removes" : "preserves"} ${state || "an absent network"}`, t => {
+    const root = directory(t)
+    const result = spawnSync("sh", ["-c", `
+set -eu
+${shellFunction("remove_empty_knowledge_network")}
+docker() {
+  case "$1:$2" in
+    network:ls)
+      [ "$*" = 'network ls --no-trunc --filter name=^linksense-knowledge-internal$ --format {{.ID}}' ] || return 91
+      [ -z "$NETWORK_STATE" ] || printf 'fixture-network-id\\n' ;;
+    network:inspect)
+      [ "$5" = fixture-network-id ] || return 92
+      printf '%s\\n' "$NETWORK_STATE" ;;
+    network:rm)
+      [ "$3" = fixture-network-id ] || return 93
+      touch "$TRACE" ;;
+    *) return 94 ;;
+  esac
+}
+NETWORK_STATE=$1
+TRACE=$2
+COMPOSE_PROJECT_NAME=linksense
+remove_empty_knowledge_network
+`, "sh", state, path.join(root, "removed")], { encoding: "utf8" })
+    assert.equal(result.status, 0, result.stderr)
+    assert.equal(existsSync(path.join(root, "removed")), removed)
+  })
+}
+
+for (const recovery of [
+  { source: "core", target: "full" },
+  { source: "full", target: "core" },
+  { source: "core", target: "full", failure: "activation" },
+  { source: "core", target: "full", failure: "readiness" },
+  { source: "core", target: "core", legacy: true },
+  { source: "core", target: "core", drained: true, failure: "readiness" },
+]) {
+  test(`pre-migration recovery from ${recovery.target} to ${recovery.source}${recovery.legacy ? " with a legacy environment" : ""}${recovery.drained ? " before the pending checkpoint" : ""}${recovery.failure ? ` handles ${recovery.failure} failure` : ""}`, t => {
+    const root = directory(t)
+    const previous = path.join(root, "previous")
+    mkdirSync(previous)
+    const pending = path.join(root, "upgrade.pending")
+    const sourceEnv = [
+      `LINKSENSE_EDITION=${recovery.source}`,
+      `LINKSENSE_VERSION=${recovery.legacy ? "v0.1.0" : "v0.3.15"}`,
+      "LINKSENSE_API_IMAGE=fixture-source-api",
+      ...(!recovery.legacy ? ["LINKSENSE_CPU_QUOTA_MODE=strict"] : []),
+      "",
+    ].join("\n")
+    const targetEnv = `LINKSENSE_EDITION=${recovery.target}\nLINKSENSE_API_IMAGE=fixture-target-api\nLINKSENSE_CPU_QUOTA_MODE=compatible\n`
+    writeFileSync(path.join(previous, ".env"), sourceEnv)
+    writeFileSync(path.join(root, ".env"), recovery.drained ? sourceEnv : targetEnv)
+    const functions = ["on_exit", "restore_pre_migration_upgrade", "release_image_keys", "activate_release_services", "load_strict_env", "read_key", "fail"]
+    if (installer.includes("\nremove_empty_knowledge_network() {\n")) functions.push("remove_empty_knowledge_network")
+    if (!recovery.drained) writeFileSync(pending, "UPGRADE_MIGRATION_STARTED=false\n")
+    const result = spawnSync("sh", ["-c", `
+set -eu
+${functions.map(shellFunction).join("\n")}
+host_text() { printf '%s\\n' "$*"; }
+cleanup() { :; }
+compose() {
+  case "$*" in
+    'up -d --remove-orphans')
+      resolved_edition=\${LINKSENSE_EDITION:-$(read_key "$INSTALL_DIR/.env" LINKSENSE_EDITION)}
+      resolved_image=\${LINKSENSE_API_IMAGE:-$(read_key "$INSTALL_DIR/.env" LINKSENSE_API_IMAGE)}
+      printf '%s/%s/%s/%s\\n' "$EDITION" "$resolved_edition" "$resolved_image" "\${LINKSENSE_CPU_QUOTA_MODE:-strict}" > "$INSTALL_DIR/activation"
+      [ "$RECOVERY_FAILURE" != activation ] ;;
+    'up -d --no-deps --force-recreate gateway') : ;;
+    *) return 1 ;;
+  esac
+}
+wait_for_health() {
+  printf 'checked\\n' > "$INSTALL_DIR/readiness"
+  [ "$RECOVERY_FAILURE" != readiness ] || exit 31
+}
+docker() { [ "$*" = 'network ls --no-trunc --filter name=^linksense-knowledge-internal$ --format {{.ID}}' ]; }
+PROGRAM=test
+ACTION=$1
+EDITION=$2
+UPGRADE_PREVIOUS_EDITION=$3
+INSTALL_DIR=$4
+UPGRADE_PREVIOUS_DIR=$INSTALL_DIR/previous
+UPGRADE_PREVIOUS_TOKENIZER_REVISION=
+UPGRADE_RUNTIME_STOPPED=true
+UPGRADE_CONFIG_CHANGED=$5
+UPGRADE_PENDING_EXISTED=false
+UPGRADE_MIGRATION_STARTED=false
+UPGRADE_BACKUP_URI=$6
+RECOVERY_FAILURE=$7
+LAST_STAGE=configuration
+DIAGNOSTICS_READY=false
+INSTALL_STARTED_EPOCH=
+load_strict_env "$INSTALL_DIR/.env" runtime
+trap on_exit EXIT
+exit 47
+`, "sh", recovery.legacy || recovery.drained ? "upgrade" : "convert", recovery.target, recovery.source,
+      root, String(!recovery.drained), recovery.drained ? "" : "volume://linksense-backups/postgres/fixture.dump",
+      recovery.failure ?? ""], { encoding: "utf8" })
+    assert.equal(result.status, 47, result.stderr)
+    assert.equal(readFileSync(path.join(root, ".env"), "utf8"), sourceEnv)
+    assert.equal(readFileSync(path.join(root, "activation"), "utf8").trim(), `${recovery.source}/${recovery.source}/fixture-source-api/strict`)
+    assert.equal(existsSync(path.join(root, "readiness")), recovery.failure !== "activation")
+    assert.equal(existsSync(pending), Boolean(recovery.failure && !recovery.drained))
+    if (recovery.failure) {
+      assert.match(result.stderr, /rollback_failed/u)
+      assert.doesNotMatch(result.stderr, /configuration was restored/u)
+    } else {
+      assert.match(result.stderr, /configuration was restored/u)
+    }
+    if (!recovery.drained) assert.match(result.stderr, /volume:\/\/linksense-backups\/postgres\/fixture\.dump/u)
+  })
+}
+
+for (const linkedPath of ["bin", "bin/upgrade.sh"]) {
+  test(`upgrade configuration snapshot refuses a symbolic link at ${linkedPath}`, t => {
+    const root = directory(t)
+    const installDir = path.join(root, "install")
+    const link = path.join(installDir, linkedPath)
+    const target = path.join(root, "original")
+    mkdirSync(path.dirname(link), { recursive: true })
+    if (linkedPath === "bin") mkdirSync(target)
+    const script = linkedPath === "bin" ? path.join(target, "upgrade.sh") : target
+    writeFileSync(script, "original management script\n", { mode: 0o600 })
+    symlinkSync(target, link)
+
+    const result = spawnSync("sh", ["-c", `
+set -eu
+${["snapshot_upgrade_configuration", "management_script_paths", "upgrade_management_paths_safe", "host_fail", "host_text"].map(shellFunction).join("\n")}
+ACTION=upgrade
+EDITION=core
+INSTALL_DIR=$1
+TMP_ROOT=$2
+snapshot_upgrade_configuration
+`, "sh", installDir, root], { encoding: "utf8" })
+    assert.equal(result.status, 1, result.stderr)
+    assert.match(result.stderr, /\[LS_HOST_invalid_config\]/u)
+    assert.equal(existsSync(path.join(root, "previous")), false)
+    assert.equal(readlinkSync(link), target)
+    assert.equal(readFileSync(script, "utf8"), "original management script\n")
+    assert.equal(statSync(script).mode & 0o777, 0o600)
+  })
+}
+
+for (const [action, failure] of [
+  ["upgrade", "minio-init"],
+  ["convert", "minio-init"],
+  ["upgrade", "migrate"],
+]) {
+  test(`${action} keeps management scripts bound to the installed configuration after ${failure} fails`, t => {
+    const root = directory(t)
+    const installDir = path.join(root, "install")
+    const bin = path.join(installDir, "bin")
+    const tmp = path.join(root, "temporary")
+    const resources = path.join(tmp, "resources")
+    mkdirSync(bin, { recursive: true })
+    mkdirSync(resources, { recursive: true })
+
+    const version = "v0.3.15"
+    const sourceVersion = action === "upgrade" ? "v0.3.14" : version
+    const targetEdition = action === "upgrade" ? "core" : "full"
+    const targetRepair = `repair-${targetEdition}.sh`
+    const sourceScripts = ["linksense-cli.sh", "repair-core.sh", "upgrade.sh", ...(action === "convert" ? ["convert.sh"] : [])]
+    const targetScripts = ["linksense-cli.sh", targetRepair, "upgrade.sh", "convert.sh"]
+    const sha256 = contents => createHash("sha256").update(contents).digest("hex")
+    const script = (release, name) => `#!/bin/sh\nprintf '%s\\n' '${release} ${name}'\n`
+    const manifest = release => `RELEASE_VERSION=${release}\n` + Object.entries({
+      CLI: "linksense-cli.sh", REPAIR_CORE: "repair-core.sh", REPAIR_FULL: "repair-full.sh",
+      UPGRADE: "upgrade.sh", ...(release === version ? { CONVERT: "convert.sh" } : {}),
+    }).map(([role, name]) => `RESOURCE_${role}_SHA256=${sha256(script(release, name))}\n`).join("")
+    const sourceManifest = manifest(sourceVersion)
+    const targetManifest = manifest(version)
+    const sourceSha = sha256(sourceManifest)
+    const targetSha = sha256(targetManifest)
+    const sourceState = `STATE_FORMAT=2\nSTATE_EDITION=core\nSTATE_PLATFORM=linux-amd64\nSTATE_RELEASE_VERSION=${sourceVersion}\nSTATE_MANIFEST_SHA256=${sourceSha}\nSTATE_INSTALL_DIR=${installDir}\nSTATE_INSTALLED_AT=2026-12-06T00:00:00Z\n`
+    const environment = (edition, release) => `LINKSENSE_EDITION=${edition}\nLINKSENSE_VERSION=${release}\n`
+    const writeScript = (name, contents, mode) => {
+      writeFileSync(path.join(bin, name), contents)
+      chmodSync(path.join(bin, name), mode)
+    }
+    for (const name of sourceScripts) writeScript(name, script(sourceVersion, name), 0o750)
+    writeScript("keep-local", "local file\n", 0o600)
+    for (const name of targetScripts) writeFileSync(path.join(resources, name), script(version, name))
+    for (const name of [
+      "LICENSE", "LICENSE-EXCEPTIONS.md", "ATTRIBUTION.md", "TRADEMARK.md", "NOTICE",
+      "THIRD-PARTY-NOTICES.md", "compose.common.yml", `compose.${targetEdition}.yml`, "gateway.conf.template",
+    ]) writeFileSync(path.join(resources, name), `target ${name}\n`)
+    writeFileSync(path.join(installDir, ".env"), environment("core", sourceVersion), { mode: 0o600 })
+    writeFileSync(path.join(installDir, "install-state.env"), sourceState, { mode: 0o600 })
+    writeFileSync(path.join(installDir, "release-manifest.env"), sourceManifest)
+    writeFileSync(path.join(installDir, "release-manifest.env.sha256"), `${sourceSha}  release-manifest.env\n`)
+    writeFileSync(path.join(tmp, "release-manifest.env"), targetManifest)
+    writeFileSync(path.join(tmp, "target.env"), environment(targetEdition, version))
+
+    const result = spawnSync("sh", ["-c", `
+set -eu
+${["on_exit", "restore_pre_migration_upgrade", "snapshot_upgrade_configuration", "upgrade_management_paths_safe", "management_script_paths", "load_strict_env",
+  "require_loaded_keys", "verify_private_file", "file_owner_uid", "file_mode", "fail", "version_ge",
+  "upgrade_action", "convert_action", "install_resources", "write_upgrade_pending",
+  "activate_release_services", "remove_empty_knowledge_network"].map(shellFunction).join("\n")}
+INSTALL_OWNER_UID=$(id -u)
+EDITION=$FIXTURE_EDITION
+LINKSENSE_CONVERT_TO=$FIXTURE_EDITION
+LINKSENSE_CONVERT_CHECK=false
+LINKSENSE_PLATFORM=linux-amd64
+UPGRADE_RUNTIME_STOPPED=false
+UPGRADE_PENDING_EXISTED=false
+UPGRADE_CONFIG_CHANGED=false
+UPGRADE_MIGRATION_STARTED=false
+UPGRADE_BACKUP_URI=
+INSTALL_STARTED_EPOCH=
+DIAGNOSTICS_READY=false
+PROGRAM=test
+log_stage() { LAST_STAGE=$1; }
+log() { :; }
+host_text() { printf '%s\\n' "$*"; }
+cleanup() { :; }
+load_runtime_env() { load_strict_env "$INSTALL_DIR/.env" runtime; }
+release_base() { printf 'https://release.example'; }
+fetch_manifest() { RELEASE_VERSION=v0.3.15; MANIFEST_SHA256=$FIXTURE_TARGET_SHA; }
+${["verify_existing_volumes", "validate_resource_budget", "check_full_cpu", "fetch_release_resources",
+  "pull_release_images", "ensure_full_host_map_count", "check_upgrade_backup_storage", "generate_full_conversion_secrets",
+  "create_install_volumes", "publish_tokenizer"].map(name => `${name}() { :; }`).join("\n")}
+stop_upgrade_runtime() { UPGRADE_RUNTIME_STOPPED=true; }
+create_upgrade_backup() { UPGRADE_BACKUP_URI=volume://linksense-backups/postgres/fixture.dump; }
+write_and_activate_runtime_env() {
+  cp "$TMP_ROOT/target.env" "$INSTALL_DIR/.env"
+  load_runtime_env
+}
+compose() {
+  case "$*" in
+    'config --quiet'|'up -d postgres redis minio'|'up -d --remove-orphans'|'up -d --no-deps --force-recreate gateway') : ;;
+    'run --rm minio-init')
+      cmp "$TMP_ROOT/release-manifest.env" "$INSTALL_DIR/release-manifest.env"
+      for entry in linksense-cli.sh "repair-$EDITION.sh" upgrade.sh convert.sh; do
+        cmp "$TMP_ROOT/resources/$entry" "$INSTALL_DIR/bin/$entry"
+      done
+      if [ "$ACTION" = convert ]; then
+        test "$(file_mode "$INSTALL_DIR/bin/convert.sh")" = 750
+      fi
+      if [ "$FIXTURE_FAILURE" = minio-init ]; then return 47; fi ;;
+    'run --rm migrate') return 47 ;;
+    *) return 1 ;;
+  esac
+}
+wait_for_health() {
+  test -f "$INSTALL_DIR/upgrade.pending" || return 1
+  touch "$INSTALL_DIR/readiness"
+}
+docker() { [ "$*" = 'network ls --no-trunc --filter name=^linksense-knowledge-internal$ --format {{.ID}}' ]; }
+trap on_exit EXIT
+"\${ACTION}_action"
+`, "sh"], {
+      encoding: "utf8",
+      env: { ...process.env, ACTION: action, INSTALL_DIR: installDir, TMP_ROOT: tmp, FIXTURE_EDITION: targetEdition,
+        FIXTURE_FAILURE: failure, FIXTURE_TARGET_SHA: targetSha },
+    })
+    assert.equal(result.status, 47, result.stderr)
+    const rolledBack = failure === "minio-init"
+    assert.equal(readFileSync(path.join(installDir, "install-state.env"), "utf8"), sourceState)
+    assert.equal(readFileSync(path.join(installDir, ".env"), "utf8"), rolledBack ? environment("core", sourceVersion) : environment(targetEdition, version))
+    assert.equal(readFileSync(path.join(installDir, "release-manifest.env"), "utf8"), rolledBack ? sourceManifest : targetManifest)
+    assert.equal(readFileSync(path.join(installDir, "release-manifest.env.sha256"), "utf8"), `${rolledBack ? sourceSha : targetSha}  release-manifest.env\n`)
+    const pending = path.join(installDir, "upgrade.pending")
+    if (rolledBack) {
+      assert.match(result.stderr, /configuration was restored/u)
+      assert.equal(existsSync(pending), false)
+    } else {
+      assert.match(readFileSync(pending, "utf8"), /^UPGRADE_MIGRATION_STARTED=true$/mu)
+      assert.match(result.stderr, /did not automatically roll back/u)
+    }
+    assert.equal(existsSync(path.join(installDir, "readiness")), rolledBack)
+    const expectedScripts = rolledBack ? sourceScripts : targetScripts
+    for (const name of new Set([...sourceScripts, ...targetScripts])) {
+      const file = path.join(bin, name)
+      if (expectedScripts.includes(name)) {
+        assert.equal(readFileSync(file, "utf8"), script(rolledBack ? sourceVersion : version, name), name)
+        assert.equal(statSync(file).mode & 0o777, rolledBack ? 0o750 : 0o755, name)
+      } else assert.equal(existsSync(file), false, name)
+    }
+    assert.equal(readFileSync(path.join(bin, "keep-local"), "utf8"), "local file\n")
+    assert.equal(statSync(path.join(bin, "keep-local")).mode & 0o777, 0o600)
+  })
+}
+
+test("repair refuses to replace the state of a pending release operation", t => {
+  const root = directory(t)
+  const pending = path.join(root, "upgrade.pending")
+  const pendingContents = "UPGRADE_EDITION=full\nUPGRADE_MIGRATION_STARTED=false\n"
+  writeFileSync(pending, pendingContents)
+  writeFileSync(path.join(root, "install-state.env"), [
+    "STATE_FORMAT=2",
+    "STATE_EDITION=core",
+    "STATE_PLATFORM=linux-amd64",
+    "STATE_RELEASE_VERSION=v0.3.15",
+    `STATE_MANIFEST_SHA256=${"a".repeat(64)}`,
+    `STATE_INSTALL_DIR=${root}`,
+    "STATE_INSTALLED_AT=2026-12-06T00:00:00Z",
+    "",
+  ].join("\n"))
+  const result = spawnSync("sh", ["-c", `
+set -eu
+${["repair_action", "load_strict_env", "require_loaded_keys", "fail"].map(shellFunction).join("\n")}
+log_stage() { :; }
+verify_private_file() { :; }
+host_text() { printf '%s\\n' "$*"; }
+load_runtime_env() { exit 88; }
+EDITION=core
+LINKSENSE_PLATFORM=linux-amd64
+INSTALL_DIR=$1
+repair_action
+`, "sh", root], { encoding: "utf8" })
+  assert.equal(result.status, 1, result.stderr)
+  assert.match(result.stderr, /operation_pending/u)
+  assert.equal(readFileSync(pending, "utf8"), pendingContents)
+})
 
 for (const operation of ["start", "upgrade", "rollback"]) {
   for (const refreshFails of operation === "rollback" ? [false] : [false, true]) {
@@ -59,6 +577,7 @@ write_and_activate_runtime_env() { :; }
 install_resources() { :; }
 publish_tokenizer() { :; }
 write_upgrade_pending() { :; }
+wait_for_health() { :; }
 ACTION=upgrade
 UPGRADE_RUNTIME_STOPPED=true
 UPGRADE_MIGRATION_STARTED=false
@@ -76,6 +595,9 @@ echo complete > "$DIR/completed"
       const calls = readFileSync(path.join(root, "calls"), "utf8")
       assert.match(calls, /up -d --remove-orphans\nup -d --no-deps --force-recreate gateway/u)
       assert.doesNotMatch(calls, /down|prune|volume rm/u)
+      if (operation === "start") {
+        assert.equal(calls, "up -d --remove-orphans\nup -d --no-deps --force-recreate gateway\n")
+      }
     })
   }
 }
@@ -124,7 +646,7 @@ check_full_cpu
       assert.throws(() => readFileSync(trace), { code: "ENOENT" })
     } else {
       const recorded = readFileSync(trace, "utf8")
-      assert.match(recorded, /^run\n--rm\n--network\nnone\n--read-only\n--cap-drop\nALL\n--security-opt\nno-new-privileges\n--entrypoint\nawk\nfixture-busybox\n/u)
+      assert.match(recorded, /^run\n--pull=never\n--rm\n--network\nnone\n--read-only\n--cap-drop\nALL\n--security-opt\nno-new-privileges\n--entrypoint\nawk\nfixture-busybox\n/u)
       assert.match(recorded, /\n\/proc\/cpuinfo\n$/u)
       if (scenario.probeFailed) {
         assert.match(result.stderr, /Could not check CPU features inside Docker Engine/u)
@@ -179,6 +701,8 @@ ${cpuDockerStub}
 pull_image() { test "$1" = IMAGE_BUSYBOX; }
 log() { :; }
 log_stage() { :; }
+print_stage_timings() { :; }
+write_stage_timings() { :; }
 verify_private_file() { :; }
 verify_existing_volumes() { :; }
 validate_resource_budget() { :; }
