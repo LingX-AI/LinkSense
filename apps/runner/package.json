@@ -21,7 +21,7 @@
     "eventsource-parser": "^3.1.1",
     "fastify": "^5.12.8",
     "form-data-encoder": "4.1.0",
-    "gpt-tokenizer": "3.4.0",
+    "gpt-tokenizer": "4.1.2",
     "ipaddr.js": "^2.5.0",
     "jszip": "^3.10.2",
     "mdast-util-from-markdown": "^2.1.0",
