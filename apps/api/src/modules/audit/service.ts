@@ -15,6 +15,15 @@ export type AuditEntry = AuditContext & {
 };
 
 const AUDIT_METADATA_KEYS: Readonly<Record<string, readonly string[]>> = {
+  organization_memory_settings_updated: ["enabled"],
+  organization_memory_proposal_submitted: ["entry_id", "source", "previous_proposal_id"],
+  organization_memory_proposal_reviewed: ["entry_id", "status"],
+  organization_memory_withdrawal_requested: ["withdrawal_id"],
+  organization_memory_withdrawal_reviewed: ["withdrawal_id", "status"],
+  organization_memory_update_withdrawn: ["withdrawal_id"],
+  organization_memory_proposal_deleted: [],
+  organization_memory_entry_published: ["revision_id"],
+  organization_memory_entry_deleted: [],
   connection_authorized: ["provider"],
   connection_disconnected: ["provider"],
   connection_enabled: ["provider"],
@@ -363,7 +372,7 @@ const AUDIT_METADATA_KEYS: Readonly<Record<string, readonly string[]>> = {
 };
 
 export class AuditService {
-  constructor(private readonly prisma: PrismaClient) {}
+  constructor(private readonly prisma: Pick<PrismaClient, "auditLog">) {}
 
   async write(entry: AuditEntry): Promise<void> {
     const metadata = sanitizeAuditMetadata(entry.action, entry.metadata ?? {});
