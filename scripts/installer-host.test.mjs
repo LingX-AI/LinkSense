@@ -1251,9 +1251,34 @@ compose_bounded() { case "$*" in *pg_database_size*) echo 1073741824 ;; *) echo 
 docker() { echo "$FREE"; }
 check_upgrade_backup_storage`, { FREE: String(free) })
     assert.equal(result.status, status, result.stderr)
+    if (status !== 0) assert.match(result.stderr, /\[LS_HOST_storage\].*backup_available_kib=262143/u)
     assert.ok(installer.indexOf("check_upgrade_backup_storage\n") < installer.indexOf("stop_upgrade_runtime\n"))
   })
 }
+
+test("backup preflight distinguishes a failed PostgreSQL size probe from low disk space", () => {
+  for (const [probeStatus, output, reason] of [
+    [143, "1073741824", "query_exit=143"],
+    [1, "", "query_exit=1"],
+    [0, "invalid-size-response", "invalid_result"],
+  ]) {
+    const result = run(`
+${fn("check_upgrade_backup_storage")}
+LINKSENSE_BACKUP_VOLUME=fixture-backups
+validate_managed_volume() { test "$*" = 'fixture-backups backups'; }
+compose_bounded() {
+  case "$*" in
+    *pg_database_size*) printf '%s\\n' "$PROBE_OUTPUT"; return "$PROBE_STATUS" ;;
+    *) printf 'unexpected temporary storage check\\n' >&2; return 99 ;;
+  esac
+}
+docker() { printf 'unexpected backup volume check\\n' >&2; return 99; }
+check_upgrade_backup_storage`, { PROBE_STATUS: String(probeStatus), PROBE_OUTPUT: output })
+    assert.equal(result.status, 1, result.stderr)
+    assert.match(result.stderr, new RegExp(`\\[LS_HOST_postgres_backup_size\\].*${reason}`, "u"))
+    assert.doesNotMatch(result.stderr, /\[LS_HOST_storage\]|unexpected|invalid-size-response/u)
+  }
+})
 
 test("service snapshots check every replica and reject OOM, missing, starting and unhealthy services", () => {
   for (const state of ["healthy", "oom", "missing", "starting", "unhealthy", "stopped"]) {
