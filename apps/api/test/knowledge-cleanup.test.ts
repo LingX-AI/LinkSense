@@ -1395,6 +1395,66 @@ describe("KnowledgeCleanupWorker", () => {
     ]);
   });
 
+  it("scans stale derived objects every five minutes without delaying other cleanup work", async () => {
+    let now = NOW;
+    const enqueueStaleDerivedObjectCleanup = vi.fn(async () => 0);
+    const enqueueDueVersionCleanup = vi.fn(async () => 0);
+    const recoverExpired = vi.fn(async () => 0);
+    const claimDue = vi.fn(async () => null);
+    const worker = new KnowledgeCleanupWorker(
+      fakeRepository({
+        enqueueStaleDerivedObjectCleanup,
+        enqueueDueVersionCleanup,
+        recoverExpired,
+        claimDue,
+      }),
+      { remove: vi.fn(async () => undefined) },
+      { deleteDocument: vi.fn(), deleteDocumentVersion: vi.fn() },
+      { now: () => now },
+    );
+
+    await worker.runOnce();
+    now = new Date(NOW.getTime() + 5_000);
+    await worker.runOnce();
+    now = new Date(NOW.getTime() + 299_000);
+    await worker.runOnce();
+    now = new Date(NOW.getTime() + 300_000);
+    await worker.runOnce();
+
+    expect(enqueueStaleDerivedObjectCleanup.mock.calls).toEqual([
+      [NOW],
+      [new Date(NOW.getTime() + 300_000)],
+    ]);
+    expect(enqueueDueVersionCleanup).toHaveBeenCalledTimes(4);
+    expect(recoverExpired).toHaveBeenCalledTimes(4);
+    expect(claimDue).toHaveBeenCalledTimes(4);
+  });
+
+  it("honors the stale derived scan interval after a discovery failure", async () => {
+    let now = NOW;
+    const enqueueStaleDerivedObjectCleanup = vi
+      .fn<KnowledgeCleanupRepository["enqueueStaleDerivedObjectCleanup"]>()
+      .mockRejectedValueOnce(new Error("database unavailable"))
+      .mockResolvedValue(0);
+    const worker = new KnowledgeCleanupWorker(
+      fakeRepository({ enqueueStaleDerivedObjectCleanup }),
+      { remove: vi.fn(async () => undefined) },
+      { deleteDocument: vi.fn(), deleteDocumentVersion: vi.fn() },
+      { now: () => now, staleDerivedScanIntervalMs: 60_000 },
+    );
+
+    await worker.runOnce();
+    now = new Date(NOW.getTime() + 5_000);
+    await worker.runOnce();
+    now = new Date(NOW.getTime() + 60_000);
+    await worker.runOnce();
+
+    expect(enqueueStaleDerivedObjectCleanup.mock.calls).toEqual([
+      [NOW],
+      [new Date(NOW.getTime() + 60_000)],
+    ]);
+  });
+
   it("deducts a cleaned object's exact bytes only on the first transition", async () => {
     let lifecycleStatus = "pending_cleanup";
     const release = vi.fn(async () => 1);

@@ -10,6 +10,7 @@ const STORAGE_RESERVATION_REAPER_LEASE_MS = 5 * 60_000;
 const STORAGE_RESERVATION_REAPER_HEARTBEAT_MS = 60_000;
 const DEFAULT_LEDGER_RECONCILE_INTERVAL_MS = 5 * 60_000;
 const DEFAULT_LEDGER_RECONCILE_BATCH_SIZE = 100;
+const DEFAULT_STALE_DERIVED_SCAN_INTERVAL_MS = 5 * 60_000;
 
 export type KnowledgeCleanupTargetType =
   "knowledge_base" | "document" | "document_version" | "object";
@@ -114,6 +115,7 @@ export class KnowledgeCleanupWorker {
   private runController: AbortController | null = null;
   private started = false;
   private lastOrphanScanAt = Number.NEGATIVE_INFINITY;
+  private lastStaleDerivedScanAt = Number.NEGATIVE_INFINITY;
   private ledgerReconcileCursor: string | null = null;
   private nextLedgerReconcileAt = Number.NEGATIVE_INFINITY;
 
@@ -130,6 +132,7 @@ export class KnowledgeCleanupWorker {
       orphanScanBatchSize?: number;
       ledgerReconcileIntervalMs?: number;
       ledgerReconcileBatchSize?: number;
+      staleDerivedScanIntervalMs?: number;
       cleanupPageSize?: number;
       leaseHeartbeatMs?: number;
       now?: () => Date;
@@ -166,7 +169,7 @@ export class KnowledgeCleanupWorker {
       .catch(() => 0);
     await this.reconcileStorageLedger(now);
     await this.repository.enqueueDueVersionCleanup(now).catch(() => 0);
-    await this.repository.enqueueStaleDerivedObjectCleanup(now).catch(() => 0);
+    await this.reconcileStaleDerivedObjects(now);
     await this.reconcileUnregisteredObjects(now);
     await this.repository.recoverExpired(now);
     if (signal?.aborted) return 0;
@@ -222,6 +225,17 @@ export class KnowledgeCleanupWorker {
     } catch {
       // Preserve the cursor so the next worker cycle retries the same bounded page.
     }
+  }
+
+  private async reconcileStaleDerivedObjects(now: Date): Promise<void> {
+    const interval =
+      this.options.staleDerivedScanIntervalMs ??
+      DEFAULT_STALE_DERIVED_SCAN_INTERVAL_MS;
+    if (now.getTime() - this.lastStaleDerivedScanAt < interval) return;
+    // Keep failures from turning the expensive discovery query into a 5-second
+    // retry loop.
+    this.lastStaleDerivedScanAt = now.getTime();
+    await this.repository.enqueueStaleDerivedObjectCleanup(now).catch(() => 0);
   }
 
   private async reconcileUnregisteredObjects(now: Date): Promise<void> {
