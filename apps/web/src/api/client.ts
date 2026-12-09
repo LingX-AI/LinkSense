@@ -103,13 +103,34 @@ export function validateResponseBuild(headers: Headers): void {
   }
 }
 
-function validateHostResponse(response: Response, path?: string): void {
+function validateHostResponse(
+  response: Response,
+  path: string,
+  method = "GET"
+): void {
   if (!isDesktopHost()) {
     validateResponseBuild(response.headers)
     return
   }
   const protocol = response.headers.get(DESKTOP_PROTOCOL_HEADER)
   if (protocol === String(desktopProtocolVersion)) return
+  const [pathname] = path.replace(/^\/?/u, "/").split("?", 1)
+  if (
+    protocol === null &&
+    (pathname === "/conversations" ||
+      pathname?.startsWith("/conversations/") ||
+      (pathname === "/me/model-preference" && method === "PUT"))
+  ) {
+    // A mixed server rollout can serve bootstrap before every API worker supports cloud tasks.
+    void response.body?.cancel().catch(() => undefined)
+    throw new ApiError({
+      status: response.status,
+      errorCode:
+        response.status >= 500
+          ? "SERVICE_TEMPORARILY_UNAVAILABLE"
+          : "API_RESPONSE_INVALID",
+    })
+  }
   // Reverse proxies can return an outage before the request reaches the API.
   if (protocol === null && response.status >= 500) return
   void response.body?.cancel().catch(() => undefined)
@@ -465,7 +486,7 @@ async function rawRequest<TSchema extends z.ZodType>(
   }
 
   assertResponseLoginSessionCurrent(response, responseBoundary)
-  validateHostResponse(response, path)
+  validateHostResponse(response, path, options.method)
   if (!response.ok) {
     await parseError(response, responseBoundary)
   }
@@ -1111,7 +1132,7 @@ async function rawStreamRequest(
   }
 
   assertResponseLoginSessionCurrent(response, loginSessionBoundary)
-  validateHostResponse(response)
+  validateHostResponse(response, path, options.method)
   if (!response.ok) {
     await parseError(response)
   }
@@ -1249,7 +1270,7 @@ export function apiEventStreamRequest(
       // first also prevents a stale response from triggering the global
       // build/desktop-update side effects of validateHostResponse.
       assertResponseLoginSessionCurrent(response, loginSessionBoundary)
-      validateHostResponse(response)
+      validateHostResponse(response, path)
       if (response.status === 401) {
         throw new ApiError({ status: 401, errorCode: "AUTH_REQUIRED" })
       }
@@ -1297,7 +1318,7 @@ export async function downloadApiFile(
       void response.body?.cancel().catch(() => undefined)
       throw createSupersededLoginError()
     }
-    validateHostResponse(response)
+    validateHostResponse(response, path)
     return response
   }
 

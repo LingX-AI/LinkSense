@@ -14,7 +14,14 @@ vi.mock("@/adapters/desktop/desktop-adapter", () => ({
   requireDesktopUpdate: desktop.requireUpdate,
 }))
 
-import { apiRequest, buildApiUrl, isRetryableApiError } from "./client"
+import {
+  apiEventStreamRequest,
+  apiRequest,
+  buildApiUrl,
+  downloadApiFile,
+  isRetryableApiError,
+} from "./client"
+import { bootstrapSchema } from "./contracts"
 import { beginLoginSession } from "./session"
 
 beforeEach(() => {
@@ -58,6 +65,63 @@ it("accepts matching Desktop protocol even when the Web builds differ", async ()
     apiRequest("/system/bootstrap", { schema: z.string() })
   ).resolves.toBe("bootstrap")
   expect(desktop.requireUpdate).not.toHaveBeenCalled()
+})
+
+it.each([undefined, true] as const)("reads the optional Desktop cloud capability (%s)", async (capability) => {
+  desktop.serverUrl = "https://instance.example.test"
+  desktop.fetch.mockResolvedValue(Response.json(
+    { success: true, data: { initialized: true, desktop_cloud_tasks: capability } },
+    { headers: { "x-linksense-desktop-protocol": "1" } }
+  ))
+
+  const result = await apiRequest("/system/bootstrap", { schema: bootstrapSchema })
+  expect(result.initialized).toBe(true)
+  expect(result.desktop_cloud_tasks).toBe(capability)
+  expect(desktop.requireUpdate).not.toHaveBeenCalled()
+})
+
+const cloudTask = "/conversations/20000000-0000-4000-8000-000000000001"
+
+it.each([
+  ["cloud history", 200, () => apiRequest(cloudTask, { schema: z.unknown() })],
+  ["cloud list", 409, () => apiRequest("/conversations", { schema: z.unknown() })],
+  ["cloud events", 401, () => apiEventStreamRequest(`${cloudTask}/events`, {
+    signal: new AbortController().signal,
+  })],
+  ["cloud artifact", 200, () => downloadApiFile(`${cloudTask}/files/30000000-0000-4000-8000-000000000001/download`)],
+  ["cloud model choice", 503, () => apiRequest("/me/model-preference", { method: "PUT", schema: z.unknown() })],
+] as const)("rejects an unnegotiated %s response without blocking the workbench", async (_name, status, request) => {
+  desktop.serverUrl = "https://instance.example.test"
+  const cancel = vi.fn()
+  const response = new Response(new ReadableStream({ cancel }), { status })
+  desktop.fetch.mockResolvedValue(response)
+
+  await expect(request()).rejects.toMatchObject({
+    status,
+    errorCode: status >= 500 ? "SERVICE_TEMPORARILY_UNAVAILABLE" : "API_RESPONSE_INVALID",
+  })
+  expect(cancel).toHaveBeenCalledOnce()
+  expect(desktop.fetch).toHaveBeenCalledOnce()
+  expect(desktop.requireUpdate).not.toHaveBeenCalled()
+})
+
+it.each(["", "2", "1, 2"])("blocks a cloud response advertising an incompatible protocol (%s)", async (version) => {
+  desktop.serverUrl = "https://instance.example.test"
+  desktop.fetch.mockResolvedValue(new Response(null, {
+    status: 409,
+    headers: { "x-linksense-desktop-protocol": version },
+  }))
+
+  await expect(apiRequest(cloudTask, { schema: z.unknown() })).rejects.toMatchObject({ errorCode: "DESKTOP_UPDATE_REQUIRED" })
+  expect(desktop.requireUpdate).toHaveBeenCalledOnce()
+})
+
+it("retains the blocking check for the existing account model lookup", async () => {
+  desktop.serverUrl = "https://instance.example.test"
+  desktop.fetch.mockResolvedValue(new Response(null, { status: 409 }))
+
+  await expect(apiRequest("/me/model-preference", { schema: z.unknown() })).rejects.toMatchObject({ errorCode: "DESKTOP_UPDATE_REQUIRED" })
+  expect(desktop.requireUpdate).toHaveBeenCalledOnce()
 })
 
 it.each([

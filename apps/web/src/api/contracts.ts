@@ -336,6 +336,7 @@ export const bootstrapSchema = z
     password_email: integrationStatusSchema.optional(),
     registration: sharedRegistrationAvailabilitySchema.optional(),
     knowledge: z.object({ enabled: z.boolean() }).optional(),
+    desktop_cloud_tasks: z.literal(true).optional(),
     smtp: integrationStatusSchema.optional(),
     auth: z
       .object({

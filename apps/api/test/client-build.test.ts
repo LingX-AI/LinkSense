@@ -1,17 +1,36 @@
+import { EventEmitter } from "node:events";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Readable } from "node:stream";
 import { pathToFileURL } from "node:url";
 import Fastify from "fastify";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { PrismaClient } from "../src/generated/prisma/client.js";
+import { authenticationPlugin } from "../src/plugins/authentication.js";
 import { registerClientBuildGuard } from "../src/plugins/client-build.js";
 import { readRuntimeBuildId } from "../src/lib/build-info.js";
 import { sendAppError } from "../src/lib/http.js";
 import { AppError } from "../src/lib/errors.js";
 import { verifyWebBuild } from "../src/commands/verify-web-build.js";
+import { registerAuthentication } from "../src/modules/auth/routes.js";
+import { conversationRoutes } from "../src/modules/conversations/routes.js";
+import { ConversationService } from "../src/modules/conversations/service.js";
+import { sseRoutes } from "../src/modules/events/routes.js";
+import { fileRoutes } from "../src/modules/files/routes.js";
+import { FileService } from "../src/modules/files/service.js";
+import { sensitiveDataRoutes } from "../src/modules/sensitive-data/routes.js";
+import { systemRoutes } from "../src/modules/system/routes.js";
+import { meRoutes } from "../src/modules/users/routes.js";
+import type { AppServices } from "../src/services.js";
+import { testConfig } from "./test-config.js";
 
 const current = "b".repeat(64);
 const old = "a".repeat(64);
+const nativeHeaders = {
+  "x-linksense-desktop-protocol": "1",
+  "x-linksense-client-build": "0".repeat(64),
+};
 const applications: ReturnType<typeof Fastify>[] = [];
 const directories: string[] = [];
 
@@ -29,19 +48,21 @@ function createApp(buildId: string | null = current) {
 }
 
 describe("first-party page build handshake", () => {
-  const nativeHeaders = {
-    "x-linksense-desktop-protocol": "1",
-    "x-linksense-client-build": "0".repeat(64),
-  };
-
   it("admits the native workbench independently of the Web build and preserves route authentication", async () => {
     const app = createApp();
-    app.get("/api/v1/system/bootstrap", async () => ({ success: true }));
+    await app.register(systemRoutes, {
+      prefix: "/api/v1/system",
+      services: { system: { bootstrap: async () => ({ initialized: true }) } } as unknown as AppServices,
+    });
     app.get("/api/v1/me", { preHandler: async () => { throw new AppError("AUTH_REQUIRED"); } }, async () => ({}));
     const bootstrap = await app.inject({ url: "/api/v1/system/bootstrap", headers: nativeHeaders });
     expect(bootstrap.statusCode).toBe(200);
     expect(bootstrap.headers["x-linksense-desktop-protocol"]).toBe("1");
     expect(bootstrap.headers["x-linksense-build"]).toBeUndefined();
+    expect(bootstrap.json().data.desktop_cloud_tasks).toBe(true);
+    const webBootstrap = await app.inject({ url: "/api/v1/system/bootstrap", headers: { "x-linksense-client-build": current } });
+    expect(webBootstrap.json().data).toEqual({ initialized: true });
+    expect(webBootstrap.headers["x-linksense-build"]).toBe(current);
     const profile = await app.inject({ url: "/api/v1/me", headers: nativeHeaders });
     expect(profile.statusCode).toBe(401);
     expect(profile.headers["x-linksense-desktop-protocol"]).toBe("1");
@@ -136,6 +157,173 @@ describe("first-party page build handshake", () => {
       reply.raw.end("data: test\n\n");
     });
     expect((await app.inject("/api/v1/events")).headers["x-linksense-build"]).toBe(current);
+  });
+});
+
+const ownerId = "10000000-0000-4000-8000-000000000001";
+const otherId = "10000000-0000-4000-8000-000000000002";
+const conversationId = "20000000-0000-4000-8000-000000000001";
+const resourceId = "30000000-0000-4000-8000-000000000001";
+const conversationsPath = "/api/v1/conversations";
+const taskPath = `${conversationsPath}/${conversationId}`;
+const downloadPath = `${taskPath}/files/${resourceId}/download`;
+const accountModelPath = "/api/v1/me/model-preference";
+
+async function desktopCloudFixture() {
+  const app = createApp();
+  const config = testConfig();
+  const owner = {
+    id: ownerId, role: "user", email: "owner@example.test", status: "active",
+    name: "Owner", preferredLocale: "en-US", authValidAfter: new Date(0), avatarObjectKey: null,
+  } as const;
+  const other = { ...owner, id: otherId, role: "admin", email: "other@example.test" } as const;
+  const conversation = { id: conversationId, ownerId };
+  const fileBytes = Buffer.from([0, 8, 128, 255]);
+  const file = {
+    filename: "artifact.bin", mimeType: "application/octet-stream",
+    sizeBytes: BigInt(fileBytes.length), minioObjectKey: "artifact-object",
+  };
+  const prisma = {
+    user: { findUnique: async ({ where }: { where: { id: string } }) => [owner, other].find((user) => user.id === where.id) },
+    conversation: {
+      findFirst: vi.fn(async ({ where }: { where: { id: string; ownerId: string } }) =>
+        where.id === conversationId && where.ownerId === ownerId ? conversation : null),
+    },
+    conversationFile: { findFirst: vi.fn(async () => file) },
+  } as unknown as PrismaClient;
+  await registerAuthentication(app, { jwtSecret: config.jwtSecret });
+  await app.register(authenticationPlugin, { prisma });
+
+  const conversations = new ConversationService(prisma, {} as never, {} as never, {} as never, {} as never, "", {} as never);
+  const getObjectStream = vi.fn(async () => Readable.from([fileBytes]));
+  const files = new FileService(prisma, conversations, {
+    getObjectSize: async () => fileBytes.length,
+    getObjectStream,
+  } as never, { write: vi.fn(async () => undefined) } as never, config, {} as never, {} as never);
+  const subscriber = Object.assign(new EventEmitter(), {
+    connect: vi.fn(async () => undefined), subscribe: vi.fn(async () => undefined),
+    unsubscribe: vi.fn(async () => undefined), quit: vi.fn(async () => undefined),
+  });
+  const duplicate = vi.fn(() => subscriber);
+  const historyPage = vi.fn(async (_owner: string, _id: string, { afterSequence }: { afterSequence: bigint }) => ({
+    items: [], next_cursor: null, confirmed_sequence: afterSequence,
+  }));
+  const updatePreference = vi.fn(async () => ({ configured: true }));
+  const services = {
+    config, conversations, files,
+    events: { assertOwner: conversations.assertOwner.bind(conversations), historyPage },
+    redis: { duplicate },
+    modelProviderSettings: { updatePreference },
+  } as unknown as AppServices;
+  await app.register(conversationRoutes, { prefix: conversationsPath, services });
+  await app.register(fileRoutes, { prefix: conversationsPath, services });
+  await app.register(sseRoutes, { prefix: conversationsPath, services });
+  await app.register(sensitiveDataRoutes, { service: {} as AppServices["sensitiveData"] });
+  await app.register(meRoutes, {
+    prefix: "/api/v1/me", service: services.users, modelProviderSettings: services.modelProviderSettings,
+    authentication: {
+      authenticate: app.authenticate, requireAdmin: app.requireAdmin,
+      async getActor(request) {
+        if (!request.authUser) throw new AppError("AUTH_REQUIRED");
+        return request.authUser;
+      },
+    },
+  });
+
+  const sessionHeaders = (user: typeof owner | typeof other) => ({
+    ...nativeHeaders,
+    authorization: `Bearer ${app.jwt.sign({
+      sub: user.id, role: user.role, email: user.email, auth_valid_after: user.authValidAfter.toISOString(),
+    })}`,
+  });
+  return {
+    app, ownerHeaders: sessionHeaders(owner), otherHeaders: sessionHeaders(other),
+    subscriber, duplicate, historyPage, fileBytes, getObjectStream, updatePreference,
+  };
+}
+
+describe("Desktop cloud access through the registered API", () => {
+  it("negotiates only the selected methods and still authenticates every admitted route", async () => {
+    const { app } = await desktopCloudFixture();
+    const pending = `${taskPath}/pending-requests`;
+    for (const [method, url] of [
+      ["GET", conversationsPath], ["POST", conversationsPath], ["GET", taskPath],
+      ["GET", `${taskPath}/events`], ["GET", `${taskPath}/sources`], ["GET", `${taskPath}/sensitive-data`],
+      ["GET", `${taskPath}/model-preference`], ["PUT", `${taskPath}/model-preference`],
+      ["POST", `${taskPath}/turns`], ["POST", `${taskPath}/turns/${resourceId}/interrupt`],
+      ["POST", `${taskPath}/turns/${resourceId}/steer`], ["GET", pending], ["POST", pending],
+      ["PUT", `${pending}/order`], ["DELETE", `${pending}/${resourceId}`],
+      ["POST", `${pending}/${resourceId}/start`], ["POST", `${pending}/${resourceId}/steer`],
+      ["POST", `${pending}/${resourceId}/restore-input`],
+      ["POST", `${taskPath}/user-input-requests/${resourceId}/respond`],
+      ["POST", `${taskPath}/plan-reviews/${resourceId}/actions`],
+      ["GET", downloadPath], ["PUT", accountModelPath],
+    ] as const) {
+      const result = await app.inject({ method, url, headers: nativeHeaders });
+      expect(result.statusCode, `${method} ${url}`).toBe(401);
+      expect(result.json().error_code).toBe("AUTH_REQUIRED");
+      expect(result.headers["x-linksense-desktop-protocol"]).toBe("1");
+    }
+    for (const [method, url, headers] of [
+      ["POST", downloadPath, nativeHeaders],
+      ["POST", `${taskPath}/share`, nativeHeaders],
+      ["PUT", `${taskPath}/sensitive-data`, nativeHeaders],
+      ["HEAD", `${taskPath}/events`, nativeHeaders],
+      ["GET", taskPath, { ...nativeHeaders, origin: "https://example.test" }],
+    ] as const) {
+      const result = await app.inject({ method, url, headers });
+      expect(result.statusCode, `${method} ${url}`).toBe(409);
+      expect(result.headers["x-linksense-desktop-protocol"]).toBeUndefined();
+      expect(result.headers["x-linksense-build"]).toBe(current);
+    }
+  });
+
+  it("keeps history, streaming, interrupt and artifact bytes inaccessible to another authenticated account", async () => {
+    const { app, otherHeaders, ownerHeaders, duplicate, getObjectStream, fileBytes, updatePreference } = await desktopCloudFixture();
+    for (const [method, url] of [
+      ["GET", taskPath], ["GET", `${taskPath}/events`], ["GET", downloadPath],
+      ["POST", `${taskPath}/turns/${resourceId}/interrupt`],
+    ] as const) {
+      const response = await app.inject({ method, url, headers: otherHeaders });
+      expect(response.statusCode, `${method} ${url}`).toBe(404);
+      expect(response.json().error_code).toBe("CONVERSATION_NOT_FOUND");
+      expect(response.headers["x-linksense-desktop-protocol"]).toBe("1");
+    }
+    expect(duplicate).not.toHaveBeenCalled();
+    expect(getObjectStream).not.toHaveBeenCalled();
+
+    const artifact = await app.inject({ url: downloadPath, headers: ownerHeaders });
+    expect(artifact.statusCode).toBe(200);
+    expect(artifact.headers["x-linksense-desktop-protocol"]).toBe("1");
+    expect(artifact.headers["content-disposition"]).toMatch(/^attachment;/u);
+    expect(artifact.rawPayload).toEqual(fileBytes);
+
+    const payload = { selected_model: "test-model", selected_reasoning_effort: "medium" };
+    const preference = await app.inject({ method: "PUT", url: accountModelPath, headers: ownerHeaders, payload });
+    expect(preference.statusCode).toBe(200);
+    expect(updatePreference).toHaveBeenCalledExactlyOnceWith(ownerId, payload, expect.any(Object));
+  });
+
+  it("negotiates a real hijacked SSE response and replays from the owner's reconnect cursor", async () => {
+    const { app, ownerHeaders, historyPage, subscriber } = await desktopCloudFixture();
+    const origin = await app.listen({ host: "127.0.0.1", port: 0 });
+    const controller = new AbortController();
+    try {
+      const response = await fetch(`${origin}${taskPath}/events?last_event_id=${conversationId}:31`, {
+        headers: { ...ownerHeaders, "last-event-id": `${conversationId}:42` },
+        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(2_000)]),
+      });
+      expect(response.status).toBe(200);
+      expect(response.headers.get("content-type")).toContain("text/event-stream");
+      expect(response.headers.get("x-linksense-desktop-protocol")).toBe("1");
+      expect(response.headers.has("x-linksense-build")).toBe(false);
+      await vi.waitFor(() => expect(historyPage).toHaveBeenCalledExactlyOnceWith(ownerId, conversationId, {
+        afterSequence: 42n, limit: 250,
+      }));
+    } finally {
+      controller.abort();
+    }
+    await vi.waitFor(() => expect(subscriber.quit).toHaveBeenCalledOnce());
   });
 });
 

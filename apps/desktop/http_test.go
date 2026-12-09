@@ -81,8 +81,12 @@ func TestNativeHTTPWhitelistRejectsOtherServersAndInternalPaths(t *testing.T) {
 	}
 }
 
-func TestRendererHTTPWhitelistAllowsOnlyDesktopSessionEndpoints(t *testing.T) {
+func TestRendererHTTPWhitelistAllowsOnlyDesktopEndpoints(t *testing.T) {
 	server, _ := parseServerURL("https://example.com")
+	const resourceID = "10000000-0000-4000-8000-000000000001"
+	const childID = "20000000-0000-4000-8000-000000000002"
+	const conversations = "/api/v1/conversations"
+	const task = conversations + "/" + resourceID
 	allowed := []struct {
 		method string
 		path   string
@@ -90,8 +94,30 @@ func TestRendererHTTPWhitelistAllowsOnlyDesktopSessionEndpoints(t *testing.T) {
 		{http.MethodGet, "/api/v1/system/bootstrap"},
 		{http.MethodGet, "/api/v1/me"},
 		{http.MethodGet, "/api/v1/me/model-preference"},
+		{http.MethodPut, "/api/v1/me/model-preference"},
 		{http.MethodPost, "/api/v1/auth/refresh"},
 		{http.MethodPost, "/api/v1/auth/logout"},
+		{http.MethodGet, conversations + "?limit=10"},
+		{http.MethodPost, conversations},
+		{http.MethodGet, task},
+		{http.MethodPost, task + "/turns"},
+		{http.MethodPost, task + "/turns/" + childID + "/interrupt"},
+		{http.MethodPost, task + "/turns/" + childID + "/steer"},
+		{http.MethodGet, task + "/events?last_event_id=" + resourceID + "%3A10"},
+		{http.MethodGet, task + "/sources"},
+		{http.MethodGet, task + "/sensitive-data"},
+		{http.MethodGet, task + "/model-preference"},
+		{http.MethodPut, task + "/model-preference"},
+		{http.MethodGet, task + "/pending-requests"},
+		{http.MethodPost, task + "/pending-requests"},
+		{http.MethodPut, task + "/pending-requests/order"},
+		{http.MethodDelete, task + "/pending-requests/" + childID},
+		{http.MethodPost, task + "/pending-requests/" + childID + "/start"},
+		{http.MethodPost, task + "/pending-requests/" + childID + "/steer"},
+		{http.MethodPost, task + "/pending-requests/" + childID + "/restore-input"},
+		{http.MethodPost, task + "/user-input-requests/" + childID + "/respond"},
+		{http.MethodPost, task + "/plan-reviews/" + childID + "/actions"},
+		{http.MethodGet, task + "/files/" + childID + "/download"},
 	}
 	for _, test := range allowed {
 		request, _ := http.NewRequest(test.method, server.String()+test.path, nil)
@@ -108,10 +134,28 @@ func TestRendererHTTPWhitelistAllowsOnlyDesktopSessionEndpoints(t *testing.T) {
 		{http.MethodPatch, "/api/v1/me"},
 		{http.MethodPost, "/api/v1/me/model-preference"},
 		{http.MethodGet, "/api/v1/auth/refresh"},
-		{http.MethodGet, "/api/v1/conversations"},
-		{http.MethodPost, "/api/v1/conversations/10000000-0000-4000-8000-000000000001/turns"},
-		{http.MethodGet, "/api/v1/conversations/10000000-0000-4000-8000-000000000001/events"},
-		{http.MethodGet, "/api/v1/conversations/10000000-0000-4000-8000-000000000001/files/file-1"},
+		{http.MethodGet, "/api/v1/me/personalization"},
+		{http.MethodGet, conversations + "/"},
+		{http.MethodGet, conversations + "/artifacts"},
+		{http.MethodGet, conversations + "/%31" + resourceID[1:]},
+		{http.MethodGet, conversations + "/10000000-0000-0000-8000-000000000001"},
+		{http.MethodGet, task + "/events%2Fhistory"},
+		{http.MethodGet, task + "/events/history"},
+		{http.MethodHead, task + "/events"},
+		{http.MethodPost, task + "/events"},
+		{http.MethodDelete, task},
+		{http.MethodPost, task + "/share"},
+		{http.MethodGet, task + "/browser"},
+		{http.MethodPost, task + "/turns/not-a-turn/interrupt"},
+		{http.MethodPut, task + "/sensitive-data"},
+		{http.MethodPatch, task + "/sensitive-data"},
+		{http.MethodPost, task + "/pending-requests/order"},
+		{http.MethodDelete, task + "/pending-requests/order"},
+		{http.MethodPatch, task + "/pending-requests/" + childID},
+		{http.MethodPost, task + "/pending-requests/" + childID + "/retry"},
+		{http.MethodGet, task + "/files/file-1/download"},
+		{http.MethodGet, task + "/files/" + childID + "/content"},
+		{http.MethodPost, task + "/files/" + childID + "/download"},
 		{http.MethodDelete, "/api/v1/files/file-1"},
 		{http.MethodGet, "/api/v1/admin/users"},
 		{http.MethodPost, "/api/v1/desktop/devices/pair"},
@@ -124,6 +168,57 @@ func TestRendererHTTPWhitelistAllowsOnlyDesktopSessionEndpoints(t *testing.T) {
 		if allowsRendererAPIRequest(server, request) {
 			t.Fatalf("accepted renderer request %s %s", test.method, test.path)
 		}
+	}
+}
+
+func TestRendererTransportStreamsCloudEventsWithReplayCursor(t *testing.T) {
+	const id = "10000000-0000-4000-8000-000000000001"
+	const cursor = id + ":10"
+	const event = "id: " + id + ":11\ndata: ready\n\n"
+	closed := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Last-Event-ID") != cursor || r.URL.Query().Get("last_event_id") != cursor {
+			t.Error("Cloud conversation replay cursor was lost")
+		}
+		if r.Header.Get("Authorization") != "Bearer test-access" || r.Header.Get("Cookie") != "" {
+			t.Error("Cloud request did not receive Bearer-only authentication")
+		}
+		if r.Header.Get(desktopProtocolHeader) != desktopProtocolVersion {
+			t.Error("Cloud request did not negotiate Desktop protocol")
+		}
+		w.Header().Set(desktopProtocolHeader, desktopProtocolVersion)
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, event)
+		w.(http.Flusher).Flush()
+		<-r.Context().Done()
+		close(closed)
+	}))
+	defer server.Close()
+	desktop := &Desktop{}
+	desktop.configure(testServerProfile(server.URL), &memoryCredentialStore{}, t.TempDir())
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, server.URL+"/api/v1/conversations/"+id+"/events?last_event_id="+url.QueryEscape(cursor), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.Header.Set("Last-Event-ID", cursor)
+	request.Header.Set("Authorization", "Bearer test-access")
+	request.AddCookie(&http.Cookie{Name: refreshCookieName, Value: "test-refresh"})
+	response, err := desktop.session.roundTripRenderer(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	data := make([]byte, len(event))
+	if _, err := io.ReadFull(response.Body, data); err != nil || string(data) != event || !hasDesktopProtocolVersion(response.Header) {
+		t.Fatalf("Cloud replay did not stream with the negotiated protocol: %v", err)
+	}
+	cancel()
+	select {
+	case <-closed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("canceling the renderer request did not close its Cloud stream")
 	}
 }
 

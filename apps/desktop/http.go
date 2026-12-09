@@ -112,13 +112,68 @@ func allowsRendererAPIRequest(server *url.URL, request *http.Request) bool {
 		return false
 	}
 	switch request.URL.Path {
-	case "/api/v1/system/bootstrap", "/api/v1/me", "/api/v1/me/model-preference":
+	case "/api/v1/system/bootstrap", "/api/v1/me":
 		return request.Method == http.MethodGet
+	case "/api/v1/me/model-preference":
+		return request.Method == http.MethodGet || request.Method == http.MethodPut
 	case refreshSessionPath, "/api/v1/auth/logout":
 		return request.Method == http.MethodPost
-	default:
+	}
+	if request.URL.EscapedPath() != request.URL.Path {
 		return false
 	}
+	if request.URL.Path == "/api/v1/conversations" {
+		return request.Method == http.MethodGet || request.Method == http.MethodPost
+	}
+	suffix, ok := strings.CutPrefix(request.URL.Path, "/api/v1/conversations/")
+	if !ok {
+		return false
+	}
+	segments := strings.Split(suffix, "/")
+	if !validConversationAPIID(segments[0]) {
+		return false
+	}
+	switch len(segments) {
+	case 1:
+		return request.Method == http.MethodGet
+	case 2:
+		switch segments[1] {
+		case "events", "sources", "sensitive-data":
+			return request.Method == http.MethodGet
+		case "turns":
+			return request.Method == http.MethodPost
+		case "pending-requests":
+			return request.Method == http.MethodGet || request.Method == http.MethodPost
+		case "model-preference":
+			return request.Method == http.MethodGet || request.Method == http.MethodPut
+		}
+	case 3:
+		if segments[1] == "pending-requests" {
+			if segments[2] == "order" {
+				return request.Method == http.MethodPut
+			}
+			return request.Method == http.MethodDelete && validConversationAPIID(segments[2])
+		}
+	case 4:
+		if !validConversationAPIID(segments[2]) {
+			return false
+		}
+		switch segments[1] + "/" + segments[3] {
+		case "turns/interrupt", "turns/steer", "user-input-requests/respond", "plan-reviews/actions",
+			"pending-requests/start", "pending-requests/steer", "pending-requests/restore-input":
+			return request.Method == http.MethodPost
+		case "files/download":
+			return request.Method == http.MethodGet
+		}
+	}
+	return false
+}
+
+func validConversationAPIID(id string) bool {
+	// The API uses Zod's RFC UUID validation, including its nil and max values.
+	return id == "00000000-0000-0000-0000-000000000000" ||
+		id == "ffffffff-ffff-ffff-ffff-ffffffffffff" ||
+		(validUUID(id) && id[14] >= '1' && id[14] <= '8' && strings.ContainsRune("89abAB", rune(id[19])))
 }
 
 func effectivePort(u *url.URL) string {
