@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -83,11 +84,207 @@ func TestRemoteControlRequiresAnExplicitCurrentFolderSelection(t *testing.T) {
 				}
 				return []string{folder}, nil
 			}
-			view, err := d.pickRemoteControlFolder(t.Context(), run, d.session, func(context.Context) error { return callerErr })
+			view, err := d.pickRemoteControlFolder(t.Context(), run.lease, d.session, func(context.Context) error { return callerErr })
 			if view != nil || (action == "cancel") != (err == nil) || d.remoteControl.host != nil || requests.Load() != 0 {
 				t.Fatalf("picker %s returned %+v, %v and issued %d requests", action, view, err, requests.Load())
 			}
 		})
+	}
+}
+
+func TestRemoteControlStartsCodexAfterFolderConsentWhenRuntimeIsCold(t *testing.T) {
+	if runtime.GOOS != "darwin" && runtime.GOOS != "windows" {
+		t.Skip("desktop workbench is available on macOS and Windows")
+	}
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	input, err := os.Open(executable)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer input.Close()
+	bin := t.TempDir()
+	name := "codex"
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	output, err := os.OpenFile(filepath.Join(bin, name), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o700)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, copyErr := io.Copy(output, input)
+	if closeErr := output.Close(); copyErr != nil || closeErr != nil {
+		t.Fatalf("copy discoverable Codex fixture: %v, %v", copyErr, closeErr)
+	}
+
+	for _, scenario := range []string{"accept", "cancel", "disconnect", "account change", "server change", "caller change", "disconnect during startup"} {
+		t.Run(scenario, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+			defer cancel()
+			connected := make(chan struct{})
+			var connects atomic.Int32
+			d, original := remoteTestDesktop(t, nil, roundTripperFunc(func(request *http.Request) (*http.Response, error) {
+				switch request.URL.Path {
+				case desktopRemoteHostPath + "connect":
+					connects.Add(1)
+					close(connected)
+				case desktopRemoteHostPath + "sync":
+					return remoteTestResponse(`{"command":null}`), nil
+				case desktopRemoteHostPath + "connection":
+				default:
+					t.Error("unexpected remote route")
+					return nil, errors.New("unexpected remote route")
+				}
+				return remoteTestResponse("null"), nil
+			}))
+			d.localCodex.run = nil
+			d.localCodex.searchDirs = []string{bin}
+			t.Cleanup(d.stopLocalCodex)
+			session, folder := d.session, remoteTestSelectedFolder(t)
+			wantHome := filepath.Join(d.dataRoot, localCodexDirectory, serverCredentialKey(session.instanceID, session.server, original.lease.id))
+			var callerErr error
+			var picks int
+			d.localCodexWorkspaceDialog = func(mygo.OpenDialogOptions) ([]string, error) {
+				picks++
+				if d.localCodex.run != nil || connects.Load() != 0 {
+					t.Error("local startup or remote connection ran before folder consent")
+				}
+				switch scenario {
+				case "cancel":
+					return nil, nil
+				case "disconnect":
+					d.stopRemoteControl(nil)
+				case "account change":
+					d.account.set(otherAccountFixture, time.Now().Add(time.Hour))
+				case "server change":
+					d.mu.Lock()
+					d.session = &sessionTransport{server: session.server}
+					d.mu.Unlock()
+				case "caller change":
+					callerErr = errors.New("caller changed")
+				}
+				return []string{folder}, nil
+			}
+			if scenario == "disconnect during startup" {
+				if err := os.MkdirAll(wantHome, 0o700); err != nil {
+					t.Fatal(err)
+				}
+				marker := filepath.Join(wantHome, localCodexFixtureStallInitialize)
+				if err := os.WriteFile(marker, nil, 0o600); err != nil {
+					t.Fatal(err)
+				}
+				disconnected := make(chan time.Time, 1)
+				go func() {
+					ticker := time.NewTicker(10 * time.Millisecond)
+					defer ticker.Stop()
+					for {
+						select {
+						case <-ctx.Done():
+							disconnected <- time.Time{}
+							return
+						case <-ticker.C:
+							if content, _ := os.ReadFile(marker); string(content) == "received" {
+								requested := time.Now()
+								d.stopRemoteControl(nil)
+								disconnected <- requested
+								return
+							}
+						}
+					}
+				}()
+				view, err := d.pickRemoteControlFolder(ctx, original.lease, session, func(context.Context) error { return nil })
+				requested := <-disconnected
+				if requested.IsZero() || time.Since(requested) >= localCodexStartupTimeout/2 ||
+					picks != 1 || view != nil || err == nil ||
+					d.remoteControl.host != nil || d.localCodex.run != nil || connects.Load() != 0 {
+					t.Fatalf("disconnect during startup returned %+v, %v with %d connects and %d folder picks", view, err, connects.Load(), picks)
+				}
+				return
+			}
+			view, err := d.pickRemoteControlFolder(ctx, original.lease, session, func(context.Context) error { return callerErr })
+			if picks != 1 {
+				t.Fatalf("folder picker called %d times", picks)
+			}
+			if scenario != "accept" {
+				if view != nil || (err == nil) != (scenario == "cancel") ||
+					d.remoteControl.host != nil || d.localCodex.run != nil || connects.Load() != 0 {
+					t.Fatalf("%s started local or remote execution: result=%+v, err=%v, connects=%d", scenario, view, err, connects.Load())
+				}
+				return
+			}
+			if err != nil || view == nil || view.State != desktopRemoteConnecting || view.FolderName != filepath.Base(folder) {
+				t.Fatalf("cold opt-in returned %+v, %v", view, err)
+			}
+			select {
+			case <-connected:
+			case <-ctx.Done():
+				t.Fatal("cold runtime did not register the remote connection")
+			}
+			run, err := d.getLocalCodexRun(original.lease)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if run.lease.id != original.lease.id || run.lease.generation != original.lease.generation ||
+				run.id == "" || run.home != wantHome {
+				t.Fatal("startup did not use the current server and account runtime")
+			}
+			d.stateRemoteTestDone(t, d.stopRemoteControl(nil))
+			if !localCodexClientAlive(run.client) || connects.Load() != 1 {
+				t.Fatal("disconnect stopped local Codex or registered an extra remote connection")
+			}
+		})
+	}
+}
+
+func TestRemoteControlEnableDoesNotReturnThePreviousAccountFolder(t *testing.T) {
+	client, ctx := startLocalCodexFixture(t, nil)
+	syncStarted := make(chan struct{})
+	releaseSync := make(chan struct{})
+	d, run := remoteTestDesktop(t, client, roundTripperFunc(func(request *http.Request) (*http.Response, error) {
+		switch request.URL.Path {
+		case desktopRemoteHostPath + "connect", desktopRemoteHostPath + "connection":
+			return remoteTestResponse("null"), nil
+		case desktopRemoteHostPath + "sync":
+			close(syncStarted)
+			// Hold the old status until the request completes, even after sign-out.
+			<-releaseSync
+			return remoteTestResponse(`{"command":null}`), nil
+		}
+		return nil, errors.New("unexpected remote route")
+	}))
+	folder := remoteTestSelectedFolder(t)
+	picks := 0
+	d.localCodexWorkspaceDialog = func(mygo.OpenDialogOptions) ([]string, error) {
+		picks++
+		return []string{folder}, nil
+	}
+	checkCaller := func(context.Context) error { return nil }
+	view, err := d.pickRemoteControlFolder(ctx, run.lease, d.session, checkCaller)
+	defer func() {
+		done := d.stopRemoteControl(nil)
+		close(releaseSync)
+		if done != nil {
+			d.stateRemoteTestDone(t, done)
+		}
+	}()
+	if err != nil || view == nil || view.FolderName != filepath.Base(folder) {
+		t.Fatalf("initial consent returned %+v, %v", view, err)
+	}
+	select {
+	case <-syncStarted:
+	case <-ctx.Done():
+		t.Fatal("fixture did not enter sync")
+	}
+	d.account.set(otherAccountFixture, time.Now().Add(time.Hour))
+	current, ok := d.account.lease()
+	if !ok {
+		t.Fatal("new account was not active")
+	}
+	view, err = d.pickRemoteControlFolder(ctx, current, d.session, checkCaller)
+	if view != nil || !errors.Is(err, errDesktopRemoteUnavailable) || picks != 1 {
+		t.Fatalf("new account received status %+v, %v after %d picks", view, err, picks)
 	}
 }
 
@@ -185,7 +382,7 @@ func TestRemoteControlHostRunsOnlyTheExportedTaskAndDisconnects(t *testing.T) {
 	}))
 	folder := remoteTestSelectedFolder(t)
 	d.localCodexWorkspaceDialog = func(mygo.OpenDialogOptions) ([]string, error) { return []string{folder}, nil }
-	view, err := d.pickRemoteControlFolder(ctx, run, d.session, func(context.Context) error { return nil })
+	view, err := d.pickRemoteControlFolder(ctx, run.lease, d.session, func(context.Context) error { return nil })
 	if err != nil || view == nil || view.State != desktopRemoteConnecting || view.FolderName != filepath.Base(folder) {
 		t.Fatalf("opt-in returned %+v, %v", view, err)
 	}
@@ -223,7 +420,7 @@ func TestRemoteControlSeparatesInterruptRejectionFromLostReply(t *testing.T) {
 				t.Fatalf("start fixture: uncertain=%t, err=%v", uncertain, err)
 			}
 			host := &desktopRemoteHost{
-				ctx: run.ctx, run: run, session: d.session, commandID: remoteTestCommandID,
+				ctx: run.ctx, lease: run.lease, run: run, session: d.session, commandID: remoteTestCommandID,
 				task: &desktopRemoteTask{ThreadID: localCodexFixtureThread, TurnID: turn.ID, Status: "running"},
 			}
 			stopCtx, cancel := context.WithTimeout(ctx, 250*time.Millisecond)
@@ -265,7 +462,7 @@ func TestRemoteControlRejectsStaleScopesAndReconcilesUncertainTurn(t *testing.T)
 		t.Fatal(err)
 	}
 	host := &desktopRemoteHost{
-		ctx: run.ctx, run: run, session: d.session, folder: folder, folderInfo: info,
+		ctx: run.ctx, lease: run.lease, run: run, session: d.session, folder: folder, folderInfo: info,
 		task: &desktopRemoteTask{ThreadID: localCodexFixtureThread, Status: "completed"},
 	}
 	command := desktopRemoteCommand{ID: remoteTestCommandID, Kind: "continue", ThreadID: otherAccountFixture, Model: "fixture-model", Prompt: "Follow up"}
@@ -300,7 +497,7 @@ func TestRemoteControlRejectsStaleScopesAndReconcilesUncertainTurn(t *testing.T)
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.Remove(folder) })
-	if d.remoteFolderCurrent(host) {
+	if d.remoteFolderCurrent(host.folder, host.folderInfo) {
 		t.Fatal("a replacement directory inherited the revoked folder grant")
 	}
 	d.account.set(otherAccountFixture, time.Now().Add(time.Hour))
@@ -337,7 +534,7 @@ func TestRemoteControlRejectsCustomConfigUntilExplicitReconnect(t *testing.T) {
 	}
 	connect := func() <-chan struct{} {
 		t.Helper()
-		view, err := d.pickRemoteControlFolder(ctx, run, d.session, func(context.Context) error { return nil })
+		view, err := d.pickRemoteControlFolder(ctx, run.lease, d.session, func(context.Context) error { return nil })
 		if err != nil || view == nil || view.State != desktopRemoteConnecting {
 			t.Fatalf("opt-in returned %+v, %v", view, err)
 		}
@@ -415,7 +612,7 @@ func TestRemoteControlDoesNotRunACommandDeliveredDuringDisconnect(t *testing.T) 
 	}))
 	folder := remoteTestSelectedFolder(t)
 	d.localCodexWorkspaceDialog = func(mygo.OpenDialogOptions) ([]string, error) { return []string{folder}, nil }
-	if _, err := d.pickRemoteControlFolder(ctx, run, d.session, func(context.Context) error { return nil }); err != nil {
+	if _, err := d.pickRemoteControlFolder(ctx, run.lease, d.session, func(context.Context) error { return nil }); err != nil {
 		t.Fatal(err)
 	}
 	select {
@@ -477,7 +674,7 @@ func TestRemoteControlReportsLateResolutionForTheOriginalCommand(t *testing.T) {
 	}))
 	folder := remoteTestSelectedFolder(t)
 	d.localCodexWorkspaceDialog = func(mygo.OpenDialogOptions) ([]string, error) { return []string{folder}, nil }
-	if _, err := d.pickRemoteControlFolder(ctx, run, d.session, func(context.Context) error { return nil }); err != nil {
+	if _, err := d.pickRemoteControlFolder(ctx, run.lease, d.session, func(context.Context) error { return nil }); err != nil {
 		t.Fatal(err)
 	}
 	select {

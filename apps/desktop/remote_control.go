@@ -65,11 +65,11 @@ type desktopRemoteHost struct {
 	ctx     context.Context
 	cancel  context.CancelFunc
 	done    chan struct{}
-	run     *desktopLocalCodexRun
+	lease   accountLease
+	run     *desktopLocalCodexRun // nil until the folder is selected and Codex is ready
 	session *sessionTransport
 	desktopRemoteHostProof
 	// All mutable fields are guarded by desktopRemoteControl.mu.
-	started    bool
 	folder     string
 	folderInfo os.FileInfo
 	task       *desktopRemoteTask
@@ -114,9 +114,14 @@ func (d *Desktop) GetRemoteControl(ctx context.Context) (DesktopRemoteControlSta
 	state := &d.remoteControl
 	state.mu.Lock()
 	defer state.mu.Unlock()
-	if state.host != nil && state.status.State != desktopRemoteUnavailable && !d.remoteHostAuthorized(state.host) {
-		state.host.cancel()
-		return DesktopRemoteControlStatus{State: desktopRemoteOff}, nil
+	if host := state.host; host != nil {
+		if host.session != session {
+			return DesktopRemoteControlStatus{State: desktopRemoteOff}, nil
+		}
+		if state.status.State != desktopRemoteUnavailable && !d.remoteHostAuthorized(host) {
+			host.cancel()
+			return DesktopRemoteControlStatus{State: desktopRemoteOff}, nil
+		}
 	}
 	if state.status.State == "" {
 		return DesktopRemoteControlStatus{State: desktopRemoteOff}, nil
@@ -125,19 +130,18 @@ func (d *Desktop) GetRemoteControl(ctx context.Context) (DesktopRemoteControlSta
 }
 
 func (d *Desktop) EnableRemoteControl(ctx context.Context) (*DesktopRemoteControlStatus, error) {
-	lease, err := d.localCodexOwner(ctx, false)
+	session, err := d.localCodexCallerSession(ctx)
 	if err != nil {
 		return nil, err
 	}
-	run, err := d.getLocalCodexRun(lease)
-	if err != nil {
-		return nil, err
+	lease, ok := d.account.lease()
+	if !ok || d.localCodexSession(lease, false) != session {
+		return nil, errAccountRequired
 	}
-	session := d.localCodexSession(lease, false)
-	if session == nil || !desktopRemoteOriginAllowed(session.server, mygo.IsDev()) {
+	if !desktopRemoteOriginAllowed(session.server, mygo.IsDev()) {
 		return &DesktopRemoteControlStatus{State: desktopRemoteUnavailable}, nil
 	}
-	return d.pickRemoteControlFolder(ctx, run, session, d.checkLocalCodexCaller)
+	return d.pickRemoteControlFolder(ctx, lease, session, d.checkLocalCodexCaller)
 }
 
 func (d *Desktop) DisableRemoteControl(ctx context.Context) (DesktopRemoteControlStatus, error) {
@@ -158,40 +162,49 @@ func desktopRemoteOriginAllowed(origin *url.URL, development bool) bool {
 }
 
 func (d *Desktop) remoteHostAuthorized(host *desktopRemoteHost) bool {
-	return host.ctx.Err() == nil && !d.quitting.Load() && !host.run.lease.offline &&
-		localCodexClientAlive(host.run.client) &&
-		d.localCodexSession(host.run.lease, false) == host.session
+	return host.ctx.Err() == nil && !d.quitting.Load() &&
+		d.localCodexSession(host.lease, false) == host.session &&
+		(host.run == nil || localCodexClientAlive(host.run.client))
 }
 
 func (d *Desktop) pickRemoteControlFolder(
-	ctx context.Context, run *desktopLocalCodexRun, session *sessionTransport, checkCaller func(context.Context) error,
+	ctx context.Context, lease accountLease, session *sessionTransport, checkCaller func(context.Context) error,
 ) (*DesktopRemoteControlStatus, error) {
 	state := &d.remoteControl
 	state.mu.Lock()
+	if ctx.Err() != nil || d.quitting.Load() || d.localCodexSession(lease, false) != session {
+		state.mu.Unlock()
+		return nil, errDesktopRemoteUnavailable
+	}
 	if current := state.host; current != nil {
+		if current.session != session || current.lease.generation != lease.generation ||
+			!d.remoteHostAuthorized(current) {
+			state.mu.Unlock()
+			return nil, errDesktopRemoteUnavailable
+		}
 		view := state.status
 		state.mu.Unlock()
 		return &view, nil
 	}
-	hostCtx, cancel := context.WithCancel(run.ctx)
+	pendingCtx, cancel := context.WithCancel(lease.sessionCtx)
+	defer cancel()
+	defer context.AfterFunc(ctx, cancel)()
 	host := &desktopRemoteHost{
-		ctx: hostCtx, cancel: cancel, done: make(chan struct{}), run: run, session: session,
+		ctx: pendingCtx, cancel: cancel, done: make(chan struct{}), lease: lease, session: session,
 		desktopRemoteHostProof: desktopRemoteHostProof{
 			ConnectionID: newLocalRootID(), Secret: base64.RawURLEncoding.EncodeToString(randomLoginBytes()),
 		},
 	}
-	if host.ConnectionID == "" || !d.remoteHostAuthorized(host) {
+	if host.ConnectionID == "" {
 		state.mu.Unlock()
-		cancel()
 		return nil, errDesktopRemoteUnavailable
 	}
 	state.host, state.status = host, DesktopRemoteControlStatus{State: desktopRemoteConnecting}
 	state.mu.Unlock()
 	defer func() {
 		state.mu.Lock()
-		if state.host == host && !host.started {
+		if state.host == host && host.run == nil {
 			state.host, state.status = nil, DesktopRemoteControlStatus{State: desktopRemoteOff}
-			cancel()
 		}
 		state.mu.Unlock()
 	}()
@@ -207,7 +220,7 @@ func (d *Desktop) pickRemoteControlFolder(
 	if len(paths) == 0 {
 		return nil, nil
 	}
-	if len(paths) != 1 || checkCaller(ctx) != nil {
+	if len(paths) != 1 || checkCaller(ctx) != nil || !d.remoteHostAuthorized(host) {
 		return nil, errDesktopRemoteUnavailable
 	}
 	folder, err := d.localCodexWorkspacePath(paths[0])
@@ -230,12 +243,29 @@ func (d *Desktop) pickRemoteControlFolder(
 	if err != nil || !folderInfo.IsDir() {
 		return nil, errDesktopRemoteUnavailable
 	}
-	state.mu.Lock()
-	defer state.mu.Unlock()
-	if state.host != host || ctx.Err() != nil || !d.remoteHostAuthorized(host) {
+
+	run, err := d.getLocalCodexRun(lease)
+	if errors.Is(err, errLocalCodexUnavailable) {
+		if _, err := d.checkLocalCodex(pendingCtx, lease, ""); err != nil {
+			return nil, err
+		}
+		run, err = d.getLocalCodexRun(lease)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if checkCaller(ctx) != nil || !d.remoteFolderCurrent(folder, folderInfo) {
 		return nil, errDesktopRemoteUnavailable
 	}
-	host.started, host.folder, host.folderInfo = true, folder, folderInfo
+
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	if state.host != host || ctx.Err() != nil || !d.remoteHostAuthorized(host) ||
+		run.ctx.Err() != nil || !localCodexClientAlive(run.client) {
+		return nil, errDesktopRemoteUnavailable
+	}
+	host.ctx, host.cancel = context.WithCancel(run.ctx)
+	host.run, host.folder, host.folderInfo = run, folder, folderInfo
 	state.status.FolderName = folderName
 	view := state.status
 	go d.serveRemoteControl(host, folderName)
@@ -256,7 +286,7 @@ func (d *Desktop) stopRemoteControl(run *desktopLocalCodexRun) <-chan struct{} {
 	}
 	host.cancel()
 	host.task = nil
-	if !host.started {
+	if host.run == nil {
 		state.host = nil
 		return nil
 	}
@@ -416,13 +446,13 @@ func (t *desktopRemoteTask) active() bool {
 	return t != nil && (t.Status == "running" || t.Status == "waiting")
 }
 
-func (d *Desktop) remoteFolderCurrent(host *desktopRemoteHost) bool {
-	root, err := d.localCodexWorkspacePath(host.folder)
-	if err != nil || root != host.folder {
+func (d *Desktop) remoteFolderCurrent(folder string, original os.FileInfo) bool {
+	root, err := d.localCodexWorkspacePath(folder)
+	if err != nil || root != folder {
 		return false
 	}
 	info, err := os.Stat(root)
-	return err == nil && info.IsDir() && os.SameFile(info, host.folderInfo)
+	return err == nil && info.IsDir() && os.SameFile(info, original)
 }
 
 func (d *Desktop) runRemoteControlCommand(ctx context.Context, host *desktopRemoteHost, command desktopRemoteCommand) string {
@@ -453,7 +483,7 @@ func (d *Desktop) runRemoteControlCommand(ctx context.Context, host *desktopRemo
 	}
 	if unresolved != "" || priorTask.active() ||
 		(command.Kind == "continue" && (priorTask == nil || priorTask.ThreadID != command.ThreadID)) ||
-		!d.remoteFolderCurrent(host) {
+		!d.remoteFolderCurrent(host.folder, host.folderInfo) {
 		return "failed"
 	}
 	end, err := d.beginLocalCodexSubmit(host.run)
@@ -465,14 +495,14 @@ func (d *Desktop) runRemoteControlCommand(ctx context.Context, host *desktopRemo
 		d.stopRemoteControl(host.run)
 		return "failed"
 	}
-	if !d.remoteFolderCurrent(host) {
+	if !d.remoteFolderCurrent(host.folder, host.folderInfo) {
 		return "failed"
 	}
 	var thread LocalCodexThread
 	if command.Kind == "continue" {
 		existing, err := client.Read(ctx, command.ThreadID)
 		if err != nil || existing.Status == "active" || !sameLocalCodexDirectory(host.folder, existing.Cwd) ||
-			!d.remoteFolderCurrent(host) || !d.remoteHostAuthorized(host) {
+			!d.remoteFolderCurrent(host.folder, host.folderInfo) || !d.remoteHostAuthorized(host) {
 			return "failed"
 		}
 		thread, err = client.openThread(ctx, "thread/resume", existing.ID, host.folder, command.Model, true)
@@ -485,7 +515,7 @@ func (d *Desktop) runRemoteControlCommand(ctx context.Context, host *desktopRemo
 			return "failed"
 		}
 	}
-	if !d.remoteFolderCurrent(host) {
+	if !d.remoteFolderCurrent(host.folder, host.folderInfo) {
 		return "failed"
 	}
 	state.mu.Lock()

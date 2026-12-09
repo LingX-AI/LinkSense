@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -16,14 +17,23 @@ import (
 )
 
 const (
-	localCodexFixtureToken  = "linksense-stdio-test-fixture"
-	localCodexFixtureThread = "11111111-1111-7111-8111-111111111111"
+	localCodexFixtureToken           = "linksense-stdio-test-fixture"
+	localCodexFixtureThread          = "11111111-1111-7111-8111-111111111111"
+	localCodexFixtureStallInitialize = "fixture-stall-initialize"
 )
 
 // Run the same test executable as a private stdio peer. Routine tests do not
 // need a real Codex installation or account.
 func init() {
-	if len(os.Args) < 2 || os.Args[1] != "app-server" || os.Getenv(localCodexBearerEnv) != localCodexFixtureToken {
+	name := filepath.Base(os.Args[0])
+	discoverable := name == "codex" || name == "codex.exe"
+	if discoverable && len(os.Args) == 2 && os.Args[1] == "--version" {
+		fmt.Println("codex-cli", localCodexMinimumVersion)
+		os.Exit(0)
+	}
+	token := os.Getenv(localCodexBearerEnv)
+	if len(os.Args) < 2 || os.Args[1] != "app-server" || token == "" ||
+		(!discoverable && token != localCodexFixtureToken) {
 		return
 	}
 	if localCodexFixture() != nil {
@@ -57,6 +67,13 @@ func localCodexFixture() error {
 		var result any = struct{}{}
 		switch message.Method {
 		case "initialize":
+			marker := filepath.Join(home, localCodexFixtureStallInitialize)
+			if _, err := os.Stat(marker); err == nil {
+				if err := os.WriteFile(marker, []byte("received"), 0o600); err != nil {
+					return err
+				}
+				continue
+			}
 			var params struct {
 				Capabilities struct{ ExperimentalAPI bool }
 			}
