@@ -18,6 +18,13 @@ const requiredPackages = [
 
 test("the worker baseline installs verified fonts and the application rechecks them without reinstalling", async () => {
   const dockerfile = await readFile("deploy/baselines/Dockerfile.runtime", "utf8");
+  const office = dockerfile.match(/^FROM node-runtime AS office-runtime\n([\s\S]*?)^FROM office-runtime AS api$/mu)?.[1];
+  assert.ok(office);
+  assert.match(dockerfile, /^FROM office-runtime AS worker-base$/mu);
+  for (const command of ["libreoffice-calc", "libreoffice-writer", "libreoffice-impress", "libreoffice-draw"]) {
+    assert.equal(dockerfile.match(new RegExp(`^    ${command} \\\\$`, "gmu"))?.length, 1, `${command} must be installed once in the shared layer`);
+    assert.ok(office.includes(command));
+  }
   const workers = dockerfile
     .split(/FROM worker-base AS worker\n/u)
     .slice(1);
@@ -26,7 +33,7 @@ test("the worker baseline installs verified fonts and the application rechecks t
   for (const worker of workers) {
     assert.match(worker, /corepack enable pnpm/u);
     for (const packageName of requiredPackages) {
-      assert.match(worker, new RegExp(`^    ${packageName} \\\\`, "mu"));
+      assert.match(office + worker, new RegExp(`^    ${packageName} \\\\`, "mu"));
     }
     assert.match(worker, /COPY deploy\/runtime\/fonts \/opt\/linksense\/runtime\/fonts/u);
     assert.match(worker, /COPY --chmod=0644 deploy\/runtime\/fonts\/replacements\.conf \/etc\/fonts\/conf\.d\/99-linksense-replacements\.conf/u);

@@ -115,6 +115,12 @@ describe("local model switch notification", () => {
       await screen.findByRole("button", { name: hideNoticeLabel })
     )
     expect(window.localStorage.getItem(preferenceKey)).toBe("dismissed")
+    // Sonner removes the dismissed toast after its exit transition.
+    await waitFor(() =>
+      expect(
+        screen.queryByText(noticeTitle, { selector: "[data-title]" })
+      ).not.toBeInTheDocument()
+    )
     first.unmount()
 
     const second = render(
@@ -137,19 +143,11 @@ describe("local model switch notification", () => {
     second.rerender(
       <Task userId="owner-b" conversationId="task-c" status={localStatus} />
     )
-    // The dismissed toast keeps a hidden node in the DOM until its exit
-    // transition ends, and it carries the same title text. Wait for the new
-    // owner's mounted toast instead of matching the removed one.
-    await waitFor(() => {
-      const current = screen
-        .queryAllByText(noticeTitle, { selector: "[data-title]" })
-        .find(
-          (title) =>
-            title.closest("[data-sonner-toast]")?.getAttribute("data-removed") !==
-            "true"
-        )
-      expect(current).toBeVisible()
-    })
+    await waitFor(() =>
+      expect(
+        screen.getByText(noticeTitle, { selector: "[data-title]" })
+      ).toBeVisible()
+    )
   })
 
   it("shows the local model without announcing an already switched task when opened", () => {

@@ -83,7 +83,6 @@ ENV PNPM_HOME=/pnpm
 ENV COREPACK_HOME=/pnpm/corepack
 ENV PATH=${PNPM_HOME}:${PATH}
 WORKDIR /workspace
-RUN pnpm --version
 ARG MIGRATION_IMAGE_FINGERPRINT=unversioned
 LABEL com.linksense.migration.fingerprint=${MIGRATION_IMAGE_FINGERPRINT}
 COPY --chmod=0444 LICENSE /usr/share/licenses/linksense/LICENSE
@@ -95,22 +94,28 @@ COPY prisma ./prisma
 COPY --from=migration-dependencies /migration-runtime/apps/api/src/generated ./apps/api/src/generated
 COPY apps/api/src/lib/crypto.ts ./apps/api/src/lib/crypto.ts
 COPY packages/shared/src/connection-settings.ts packages/shared/src/connections.ts ./packages/shared/src/
-CMD ["sh", "-c", "pnpm db:migrate:deploy && pnpm db:seed"]
+# The image already contains both scripts' dependencies. Avoid runtime package resolution.
+CMD ["sh", "-c", "node --run db:migrate:deploy && node --run db:seed"]
 
-FROM ${BASELINE_API_IMAGE} AS runtime
-# Audio conversion is an application dependency; keep it in a separately
-# scanned application layer without changing the frozen runtime baseline.
+FROM ${BASELINE_NODE_IMAGE} AS voice-ffmpeg
 USER root
 RUN apt-get update \
-  && apt-get install --yes --no-install-recommends ffmpeg \
-  && ffmpeg -version \
+  && apt-get install --yes --no-install-recommends gcc make libc6-dev libbz2-dev zlib1g-dev nasm pkg-config xz-utils \
   && rm -rf /var/lib/apt/lists/*
+# FFmpeg's release signature was verified when pinning this digest.
+ADD --checksum=sha256:1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433 https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz /tmp/ffmpeg.tar.xz
+RUN --mount=type=bind,source=deploy/docker/build-voice-ffmpeg.sh,target=/tmp/build-voice-ffmpeg.sh \
+  sh /tmp/build-voice-ffmpeg.sh /tmp/ffmpeg.tar.xz
+
+FROM ${BASELINE_API_IMAGE} AS runtime
+USER root
+COPY --from=voice-ffmpeg /opt/linksense/ffmpeg /opt/linksense/ffmpeg
 COPY --chmod=0444 LICENSE /usr/share/licenses/linksense/LICENSE
 COPY --chmod=0444 LICENSE-EXCEPTIONS.md ATTRIBUTION.md TRADEMARK.md NOTICE /usr/share/licenses/linksense/
 WORKDIR /app
 COPY --from=build --chown=node:node /opt/linksense-api ./
 ENV NODE_ENV=production
-ENV PATH=/opt/linksense/unoserver/bin:${PATH}
+ENV PATH=/opt/linksense/unoserver/bin:/opt/linksense/ffmpeg/bin:${PATH}
 USER node
 EXPOSE 4000
 CMD ["node", "dist/index.js"]

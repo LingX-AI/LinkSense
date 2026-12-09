@@ -28,7 +28,7 @@ export const baselineSchema = z.object({
 
 const root = resolve(fileURLToPath(new URL("../../../", import.meta.url)));
 export const baselineInputs = [
-  "deploy/baselines/Dockerfile.runtime", "deploy/baselines/upstream-images.json", "deploy/baselines/tools",
+  "deploy/baselines/Dockerfile.runtime", "deploy/baselines/runtime-bake.hcl", "deploy/baselines/upstream-images.json", "deploy/baselines/tools",
   "deploy/hardened", "deploy/docker/bootstrap-ubuntu-node.sh", "deploy/docker/patch-tooling-libraries.mjs",
   "deploy/docker/verify-tooling-libraries.mjs", "deploy/docker/verify-kernel-headers.mjs",
   "deploy/runtime", "apps/runner/src/codex/runtime-version.json", "scripts/patch-elasticsearch-jars.py",
@@ -96,10 +96,10 @@ if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.ar
   else if (command === "service-env") process.stdout.write(serviceEnvironment(readBaseline(args[0], args[1])));
   else if (command === "scan-inputs") writeScanInputs(readBaseline(args[0], root, false), args[1]);
   else if (command === "freeze") {
-    const tags = exactObject(serviceNames, () => z.string().max(512).regex(/^[a-zA-Z0-9./:_-]+$/u)).parse(JSON.parse(readFileSync(join(root, "deploy/baselines/upstream-images.json"), "utf8")));
+    const sources = exactObject(serviceNames, () => z.string().max(512).regex(/^[a-zA-Z0-9./:_-]+(?:@sha256:[a-f0-9]{64})?$/u)).parse(JSON.parse(readFileSync(join(root, "deploy/baselines/upstream-images.json"), "utf8")));
     mkdirSync(args[0], { recursive: true });
     const lines = serviceNames.map(name => {
-      const frozen = execFileSync("sh", [join(root, "scripts/resolve-release-image.sh"), tags[name], "linux/amd64", "linux/arm64"], { encoding: "utf8", timeout: 180_000 }).trim();
+      const frozen = execFileSync("sh", [join(root, "scripts/resolve-release-image.sh"), sources[name], "linux/amd64", "linux/arm64"], { encoding: "utf8", timeout: 180_000 }).trim();
       return `IMAGE_${name}=${reference.parse(frozen)}`;
     });
     writeFileSync(join(args[0], "upstream-images.env"), lines.join("\n") + "\n");

@@ -25,6 +25,7 @@ UPGRADE_MIGRATION_STARTED=false
 UPGRADE_PENDING_EXISTED=false
 UPGRADE_BACKUP_URI=
 UPGRADE_PREVIOUS_DIR=
+UPGRADE_PREVIOUS_BIN_FILES=
 UPGRADE_PREVIOUS_TOKENIZER_REVISION=
 RELEASE_RESOURCE_BASE=
 
@@ -73,7 +74,7 @@ if [ "$ACTION" = upgrade ] && [ -z "$EDITION" ] && [ "${1:-}" != --check-network
 fi
 
 case "$EDITION:$ACTION" in
-  core:install|full:install|core:repair|full:repair|core:upgrade|full:upgrade) ;;
+  core:install|full:install|core:repair|full:repair|core:upgrade|full:upgrade|core:convert|full:convert) ;;
   :upgrade) [ "${1:-}" = --check-network ] || { printf '%s\n' "Invalid installer entry point." >&2; exit 64; } ;;
   *) printf '%s\n' "Invalid installer entry point." >&2; exit 64 ;;
 esac
@@ -89,6 +90,7 @@ if [ "$HOST_OS" = Darwin ] && [ "$INSTALL_OWNER_UID" -eq 0 ]; then
 fi
 
 TMP_ROOT=""
+RELEASE_DOWNLOAD_JOBS=
 cleanup() {
   host_unlock_installation
   if [ -n "${HOST_PROBE_ID:-}" ]; then docker rm -f -v "$HOST_PROBE_ID" >/dev/null 2>&1 || true; fi
@@ -101,21 +103,23 @@ check_release_storage() {
   disk_gib=20
   inode_reserve=100000
   if [ "$EDITION" = full ]; then disk_gib=60; inode_reserve=200000; fi
-  cached_images=true
+  disk_target_images=0
+  disk_uncached_images=0
   for disk_key in $(release_image_keys); do
+    disk_target_images=$((disk_target_images + 1))
     if reuse_installed_image "$disk_key"; then continue; fi
     disk_image=$(eval "printf '%s' \"\${$disk_key}\"")
     disk_mirrors=$(host_image_mirrors "$disk_image")
-    host_cached_image "$disk_image" $disk_mirrors || cached_images=false
+    host_cached_image "$disk_image" $disk_mirrors || disk_uncached_images=$((disk_uncached_images + 1))
   done
-  if [ "$cached_images" = true ]; then disk_gib=2; inode_reserve=10000; fi
+  if [ "$disk_uncached_images" -eq 0 ]; then disk_gib=2; inode_reserve=10000; fi
   docker_root=$(docker info --format '{{.DockerRootDir}}')
   if [ "$HOST_OS" = Linux ] && [ -d "$docker_root" ]; then
     host_storage "$docker_root" "$((disk_gib * 1024 * 1024))" "$inode_reserve"
     if [ -d /var/lib/containerd ]; then host_storage /var/lib/containerd "$((disk_gib * 1024 * 1024))" "$inode_reserve"; fi
   else
     pull_image IMAGE_BUSYBOX
-    disk_stats=$(docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges:true --memory 64m --pids-limit 16 "$IMAGE_BUSYBOX" sh -ec 'df -Pk /; df -Pi /') || host_fail storage Docker_VM
+    disk_stats=$(docker run --pull=never --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges:true --memory 64m --pids-limit 16 "$IMAGE_BUSYBOX" sh -ec 'df -Pk /; df -Pi /') || host_fail storage Docker_VM
     disk_free_kb=$(printf '%s\n' "$disk_stats" | awk 'NR == 2 {print $4}')
     disk_free_inodes=$(printf '%s\n' "$disk_stats" | awk 'NR == 4 {print $4}')
     printf '%s' "$disk_free_kb" | grep -Eq '^[0-9]+$' || host_fail storage Docker_VM_space_unknown
@@ -180,18 +184,20 @@ probe_host_runtime() {
   docker rm "$HOST_PROBE_ID" >/dev/null
   HOST_PROBE_ID=
   probe_postgres_runtime
-  if [ "$EDITION" = full ]; then
-    printf '%s' "$probe_map_count" | grep -Eq '^[0-9]+$' || host_fail sysctl unknown
-    if [ "$probe_map_count" -lt 262144 ]; then
-      if [ "$HOST_OS" != Linux ] || [ "$(id -u)" != 0 ]; then host_fail sysctl "current=$probe_map_count"; fi
-      sysctl_file=/etc/sysctl.d/90-linksense.conf
-      [ ! -L "$sysctl_file" ] || host_fail sysctl symlink
-      if [ -f "$sysctl_file" ]; then grep -Fx '# LinkSense managed vm.max_map_count' "$sysctl_file" >/dev/null || host_fail sysctl existing_unmanaged_file; fi
-      sysctl -w vm.max_map_count=262144 >/dev/null 2>&1 || host_fail sysctl "current=$probe_map_count"
-      install -d -m 0755 /etc/sysctl.d
-      printf '%s\n' '# LinkSense managed vm.max_map_count' 'vm.max_map_count=262144' > "$TMP_ROOT/linksense-sysctl.conf"
-      install -m 0644 "$TMP_ROOT/linksense-sysctl.conf" "$sysctl_file"
-    fi
+}
+
+ensure_full_host_map_count() {
+  [ "$EDITION" = full ] || return 0
+  printf '%s' "$probe_map_count" | grep -Eq '^[0-9]+$' || host_fail sysctl unknown
+  if [ "$probe_map_count" -lt 262144 ]; then
+    if [ "$HOST_OS" != Linux ] || [ "$(id -u)" != 0 ]; then host_fail sysctl "current=$probe_map_count"; fi
+    sysctl_file=/etc/sysctl.d/90-linksense.conf
+    [ ! -L "$sysctl_file" ] || host_fail sysctl symlink
+    if [ -f "$sysctl_file" ]; then grep -Fx '# LinkSense managed vm.max_map_count' "$sysctl_file" >/dev/null || host_fail sysctl existing_unmanaged_file; fi
+    sysctl -w vm.max_map_count=262144 >/dev/null 2>&1 || host_fail sysctl "current=$probe_map_count"
+    install -d -m 0755 /etc/sysctl.d
+    printf '%s\n' '# LinkSense managed vm.max_map_count' 'vm.max_map_count=262144' > "$TMP_ROOT/linksense-sysctl.conf"
+    install -m 0644 "$TMP_ROOT/linksense-sysctl.conf" "$sysctl_file"
   fi
 }
 
@@ -220,56 +226,95 @@ verify_service_stability() {
 }
 
 restore_pre_migration_upgrade() {
-  [ "$ACTION" = upgrade ] || return 0
+  case "$ACTION" in upgrade|convert) ;; *) return 0 ;; esac
   [ "$UPGRADE_RUNTIME_STOPPED" = true ] || return 0
   [ "$UPGRADE_MIGRATION_STARTED" = false ] || return 0
   [ "$UPGRADE_PENDING_EXISTED" = false ] || return 0
-  if [ "$UPGRADE_CONFIG_CHANGED" = true ] && [ -n "$UPGRADE_PREVIOUS_DIR" ]; then
-    for previous_file in .env LICENSE LICENSE-EXCEPTIONS.md ATTRIBUTION.md TRADEMARK.md NOTICE THIRD-PARTY-NOTICES.md compose.common.yml "compose.$EDITION.yml" gateway.conf.template release-manifest.env release-manifest.env.sha256; do
-      if [ -f "$UPGRADE_PREVIOUS_DIR/$previous_file" ]; then
-        cp -p "$UPGRADE_PREVIOUS_DIR/$previous_file" "$INSTALL_DIR/$previous_file"
-      else
-        case "$previous_file" in
-          LICENSE-EXCEPTIONS.md|ATTRIBUTION.md|TRADEMARK.md|NOTICE|THIRD-PARTY-NOTICES.md)
-            rm -f "$INSTALL_DIR/$previous_file"
-            ;;
-        esac
+  previous_edition=${UPGRADE_PREVIOUS_EDITION:-${EDITION:-}}
+  # Readiness failures can exit the shell. Preserve the original exit status.
+  if (
+    EDITION=$previous_edition
+    if [ "$UPGRADE_CONFIG_CHANGED" = true ]; then
+      [ -n "$UPGRADE_PREVIOUS_DIR" ] || exit 1
+      if [ -n "${UPGRADE_PREVIOUS_BIN_FILES:-}" ]; then
+        upgrade_management_paths_safe || exit 1
       fi
-    done
-    # Exported Compose variables override the restored env file.
-    for previous_key in $(release_image_keys); do unset "${previous_key#IMAGE_}_IMAGE"; done
-    unset LINKSENSE_VERSION LINKSENSE_WORKER_IMAGE_REVISION LINKSENSE_CPU_QUOTA_MODE LINKSENSE_DOCLING_API_CPUS LINKSENSE_DOCLING_WORKER_CPUS
-    if [ "$EDITION" = full ] && [ -n "$UPGRADE_PREVIOUS_TOKENIZER_REVISION" ]; then
-      previous_busybox=$(read_key "$INSTALL_DIR/.env" BUSYBOX_IMAGE 2>/dev/null || true)
-      host_pinned_image "$previous_busybox" && docker run --rm --network none \
-        -v linksense-tokenizer:/tokenizer \
-        "$previous_busybox" sh -ec '
-          test -d "/tokenizer/releases/$1"
-          ln -sfn "releases/$1" /tokenizer/.previous
-          mv -Tf /tokenizer/.previous /tokenizer/current
-        ' sh "$UPGRADE_PREVIOUS_TOKENIZER_REVISION" >/dev/null 2>&1 || true
+      for previous_file in .env LICENSE LICENSE-EXCEPTIONS.md ATTRIBUTION.md TRADEMARK.md NOTICE THIRD-PARTY-NOTICES.md compose.common.yml "compose.$EDITION.yml" gateway.conf.template release-manifest.env release-manifest.env.sha256 ${UPGRADE_PREVIOUS_BIN_FILES:-}; do
+        if [ -f "$UPGRADE_PREVIOUS_DIR/$previous_file" ]; then
+          cp -p "$UPGRADE_PREVIOUS_DIR/$previous_file" "$INSTALL_DIR/$previous_file" || exit 1
+        else
+          case "$previous_file" in
+            bin/*|LICENSE-EXCEPTIONS.md|ATTRIBUTION.md|TRADEMARK.md|NOTICE|THIRD-PARTY-NOTICES.md)
+              rm -f "$INSTALL_DIR/$previous_file" || exit 1
+              ;;
+          esac
+        fi
+      done
+      # Compose prefers exported variables to the restored env file.
+      for previous_key in $(printf '%s' "${RUNTIME_ENV_KEYS:-}" | tr '|' ' '); do unset "$previous_key"; done
+      unset LINKSENSE_CPU_QUOTA_MODE LINKSENSE_DOCLING_API_CPUS LINKSENSE_DOCLING_WORKER_CPUS
+      load_strict_env "$INSTALL_DIR/.env" runtime
+      [ "$LINKSENSE_EDITION" = "$EDITION" ] || exit 1
+      if [ "$ACTION:$EDITION" = upgrade:full ] && [ -n "$UPGRADE_PREVIOUS_TOKENIZER_REVISION" ]; then
+        host_pinned_image "$BUSYBOX_IMAGE" && docker volume inspect linksense-tokenizer >/dev/null || exit 1
+        docker run --rm --network none \
+          -v linksense-tokenizer:/tokenizer \
+          "$BUSYBOX_IMAGE" sh -ec '
+            test -d "/tokenizer/releases/$1"
+            ln -sfn "releases/$1" /tokenizer/.previous
+            mv -Tf /tokenizer/.previous /tokenizer/current
+          ' sh "$UPGRADE_PREVIOUS_TOKENIZER_REVISION" >/dev/null || exit 1
+      fi
     fi
+    activate_release_services >/dev/null || exit 1
+    wait_for_health || exit 1
+    if [ "$ACTION:$EDITION" = convert:core ]; then remove_empty_knowledge_network || exit 1; fi
+    rm -f "$INSTALL_DIR/upgrade.pending"
+  ); then
+    EDITION=$previous_edition
+    printf '%s\n' "The previous LinkSense configuration was restored because database migration had not started." >&2
+  else
+    host_text rollback_failed "$INSTALL_DIR/upgrade.pending" >&2
   fi
-  rm -f "$INSTALL_DIR/upgrade.pending"
-  activate_release_services >/dev/null 2>&1 || true
   if [ -n "$UPGRADE_BACKUP_URI" ]; then
     printf 'The validated database backup remains at %s\n' "$UPGRADE_BACKUP_URI" >&2
   fi
-  printf '%s\n' "The previous LinkSense configuration was restored because database migration had not started." >&2
 }
 
 on_exit() {
   status=$?
   trap - EXIT
   set +e
+  if [ -n "${RELEASE_DOWNLOAD_JOBS:-}" ]; then
+    # Let each job stop and reap its own client before releasing the lock.
+    trap '' HUP INT TERM
+    rm -f "$HOST_TRANSFER_ACTIVE_FILE"
+    for download_job in $RELEASE_DOWNLOAD_JOBS; do
+      wait "$download_job" 2>/dev/null || true
+    done
+    HOST_TRANSFER_ACTIVE_FILE=
+    # Catch repeat interrupts here so diagnostic watchdogs can receive SIGTERM.
+    trap ':' HUP INT TERM
+  fi
   if [ "$status" -ne 0 ]; then
     restore_pre_migration_upgrade
     printf 'FAILED: %s stopped during stage: %s\n' "$PROGRAM" "$LAST_STAGE" >&2
+    case "${ACTION:-install}" in
+      repair) host_text stage_hint_repair "$LAST_STAGE" >&2 ;;
+      upgrade) host_text stage_hint_upgrade "$LAST_STAGE" >&2 ;;
+      convert) host_text stage_hint_convert "$LAST_STAGE" >&2 ;;
+      *) host_text stage_hint_install "$LAST_STAGE" >&2 ;;
+    esac
     if [ -n "$INSTALL_STARTED_EPOCH" ]; then
       exit_epoch=$(date +%s 2>/dev/null || printf '%s' "$INSTALL_STARTED_EPOCH")
       host_text failure_elapsed "$(host_text duration_seconds "$((exit_epoch - INSTALL_STARTED_EPOCH))")" >&2
     fi
-    if [ "$ACTION" = upgrade ] && [ "$UPGRADE_MIGRATION_STARTED" = true ]; then
+    if [ "$ACTION" = convert ] && [ "$UPGRADE_MIGRATION_STARTED" = true ]; then
+      printf '%s\n' \
+        "Conversion stopped after database migration started, so LinkSense did not automatically roll back images or the database." \
+        "The validated backup and pending state were preserved. Rerun the same conversion after reviewing diagnostics." >&2
+      [ -z "$UPGRADE_BACKUP_URI" ] || printf 'Backup: %s\n' "$UPGRADE_BACKUP_URI" >&2
+    elif [ "$ACTION" = upgrade ] && [ "$UPGRADE_MIGRATION_STARTED" = true ]; then
       printf '%s\n' \
         "Database migration may have started, so LinkSense did not automatically roll back images or the database." \
         "The validated backup and upgrade.pending state were preserved. Run upgrade.sh again after reviewing diagnostics." >&2
@@ -380,6 +425,49 @@ print_stage_timings() {
       host_text stage_duration "$timing_stage" "$(format_duration "$timing_seconds")"
     done
   log "$(host_text total_elapsed "$(format_duration "$((total_epoch - INSTALL_STARTED_EPOCH))")")"
+}
+
+write_stage_timings() {
+  [ -n "$STAGE_TIMING_NAME" ] || return 0
+  [ -n "${INSTALL_STARTED_EPOCH:-}" ] || INSTALL_STARTED_EPOCH=$STAGE_TIMING_EPOCH
+  timings_total_epoch=$(date +%s 2>/dev/null) || timings_total_epoch=$STAGE_TIMING_EPOCH
+  timings_file=$INSTALL_DIR/install-timings.env
+  timings_tmp=$timings_file.tmp.$$
+  timings_version=${RELEASE_VERSION:-${state_release:-}}
+  if ! {
+    printf 'TIMINGS_FORMAT=1\n'
+    printf 'TIMINGS_ACTION=%s\n' "${ACTION:-install}"
+    printf 'TIMINGS_EDITION=%s\n' "$EDITION"
+    printf 'TIMINGS_RELEASE_VERSION=%s\n' "$timings_version"
+    printf 'TIMINGS_STARTED_EPOCH=%s\n' "$INSTALL_STARTED_EPOCH"
+    printf 'TIMINGS_RECORDED_AT=%s\n' "$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
+    printf 'TIMINGS_TOTAL_SECONDS=%s\n' "$((timings_total_epoch - INSTALL_STARTED_EPOCH))"
+    timings_index=0
+    while IFS='|' read -r timings_stage timings_seconds; do
+      [ -n "$timings_stage" ] || continue
+      timings_index=$((timings_index + 1))
+      printf 'TIMINGS_STAGE_%s_NAME=%s\n' "$timings_index" "$timings_stage"
+      printf 'TIMINGS_STAGE_%s_SECONDS=%s\n' "$timings_index" "$timings_seconds"
+    done <<EOF
+$(printf '%s%s|%s\n' "$STAGE_TIMINGS" "$STAGE_TIMING_NAME" "$((timings_total_epoch - STAGE_TIMING_EPOCH))")
+EOF
+    printf 'TIMINGS_STAGE_COUNT=%s\n' "$timings_index"
+  } > "$timings_tmp"; then
+    rm -f "$timings_tmp"
+    return 0
+  fi
+  chmod 0600 "$timings_tmp" 2>/dev/null || {
+    rm -f "$timings_tmp"
+    return 0
+  }
+  mv "$timings_tmp" "$timings_file" 2>/dev/null || rm -f "$timings_tmp"
+}
+
+open_public_url() {
+  [ "${HOST_OS:-$(uname -s)}" = Darwin ] || return 0
+  [ -n "${LINKSENSE_PUBLIC_BASE_URL:-}" ] || return 0
+  type open >/dev/null 2>&1 || return 0
+  open "$LINKSENSE_PUBLIC_BASE_URL" >/dev/null 2>&1 || true
 }
 
 print_initialization_credential() {
@@ -536,7 +624,7 @@ check_full_cpu() {
   log "Checking x86-64-v2 CPU features inside Docker Engine."
   pull_image IMAGE_BUSYBOX
   # Docker Desktop may expose a different CPU feature set than the CLI host.
-  missing_cpu_features=$(docker run --rm --network none --read-only \
+  missing_cpu_features=$(docker run --pull=never --rm --network none --read-only \
     --cap-drop ALL --security-opt no-new-privileges \
     --entrypoint awk "$IMAGE_BUSYBOX" '
       BEGIN {
@@ -559,7 +647,7 @@ check_full_cpu() {
           if (missing[required[i]]) print required[i]
         }
       }
-    ' /proc/cpuinfo) || fail "Could not check CPU features inside Docker Engine. Ensure Docker can pull and run the release BusyBox image and expose readable /proc/cpuinfo, then retry. CPU compatibility has not been established."
+    ' /proc/cpuinfo) || fail "Could not check CPU features inside Docker Engine. Ensure Docker can run the release BusyBox image and expose readable /proc/cpuinfo, then retry. CPU compatibility has not been established."
   [ -z "$missing_cpu_features" ] || fail "Full on linux/amd64 requires x86-64-v2 CPU features inside Docker Engine.
 Missing CPU features: $missing_cpu_features
 Shut down the Docker Engine VM and select host/host-passthrough or a supported x86-64-v2-AES CPU model, then power it on and retry. The physical host must also support these features.
@@ -687,7 +775,8 @@ download_verified() {
   verified_sha=$3
   shift 3
   verified_cache=$TMP_ROOT/cache
-  if [ -f "$INSTALL_DIR/install.pending" ] || [ -f "$INSTALL_DIR/install-state.env" ]; then
+  if [ "$ACTION:${LINKSENSE_CONVERT_CHECK:-false}" != convert:true ] &&
+    { [ -f "$INSTALL_DIR/install.pending" ] || [ -f "$INSTALL_DIR/install-state.env" ]; }; then
     verified_cache=$INSTALL_DIR/cache
   fi
   [ ! -L "$verified_cache" ] || host_fail invalid_config cache_symlink
@@ -708,6 +797,7 @@ download_verified() {
       for verified_source in "$verified_url" "$@"; do
         verified_status=0
         host_download "$verified_source" "$verified_entry" resume 2 quiet || verified_status=$?
+        [ "$verified_status" != 130 ] || return 130
         if [ "$verified_status" = 0 ]; then
           verified_actual=$(sha256_file "$verified_entry")
           if [ "$verified_actual" = "$verified_sha" ]; then
@@ -762,6 +852,7 @@ load_strict_env() {
     export "$key=$value"
     loaded_keys="$loaded_keys$key|"
   done < "$file"
+  if [ "$scope" = runtime ]; then RUNTIME_ENV_KEYS=$loaded_keys; fi
 }
 
 require_loaded_keys() {
@@ -821,7 +912,7 @@ fetch_manifest() {
     manifest_fresh_memory_gib=${RESOURCE_FULL_FRESH_MIN_MEMORY_GIB:-$FULL_MIN_MEMORY_GIB}
     [ "$manifest_memory_bytes" -ge "$((manifest_fresh_memory_gib * 1024 * 1024 * 1024))" ] || fail "This release requires at least $manifest_fresh_memory_gib GiB of Docker Engine memory."
   fi
-  for required_hash in RESOURCE_LICENSE_SHA256 RESOURCE_LICENSE_EXCEPTIONS_SHA256 RESOURCE_ATTRIBUTION_SHA256 RESOURCE_TRADEMARK_SHA256 RESOURCE_NOTICE_SHA256 RESOURCE_THIRD_PARTY_NOTICES_SHA256 RESOURCE_COMPOSE_COMMON_SHA256 RESOURCE_COMPOSE_CORE_SHA256 RESOURCE_COMPOSE_FULL_SHA256 RESOURCE_GATEWAY_SHA256 RESOURCE_CLI_SHA256 RESOURCE_INSTALLER_ENGINE_SHA256 RESOURCE_INSTALL_CORE_SHA256 RESOURCE_INSTALL_FULL_SHA256 RESOURCE_REPAIR_CORE_SHA256 RESOURCE_REPAIR_FULL_SHA256 RESOURCE_UPGRADE_SHA256; do
+  for required_hash in RESOURCE_LICENSE_SHA256 RESOURCE_LICENSE_EXCEPTIONS_SHA256 RESOURCE_ATTRIBUTION_SHA256 RESOURCE_TRADEMARK_SHA256 RESOURCE_NOTICE_SHA256 RESOURCE_THIRD_PARTY_NOTICES_SHA256 RESOURCE_COMPOSE_COMMON_SHA256 RESOURCE_COMPOSE_CORE_SHA256 RESOURCE_COMPOSE_FULL_SHA256 RESOURCE_GATEWAY_SHA256 RESOURCE_CLI_SHA256 RESOURCE_INSTALLER_ENGINE_SHA256 RESOURCE_INSTALL_CORE_SHA256 RESOURCE_INSTALL_FULL_SHA256 RESOURCE_REPAIR_CORE_SHA256 RESOURCE_REPAIR_FULL_SHA256 RESOURCE_UPGRADE_SHA256 RESOURCE_CONVERT_SHA256; do
     eval "hash_value=\${$required_hash:-}"
     printf '%s' "$hash_value" | grep -Eq '^[0-9a-f]{64}$' || fail "The release manifest is missing a valid $required_hash."
   done
@@ -867,7 +958,7 @@ fetch_release_resources() {
   RELEASE_RESOURCE_BASE=$base
   stage=$TMP_ROOT/resources
   mkdir "$stage"
-  for resource in LICENSE LICENSE-EXCEPTIONS.md ATTRIBUTION.md TRADEMARK.md NOTICE THIRD-PARTY-NOTICES.md compose.common.yml "compose.$EDITION.yml" gateway.conf.template linksense-cli.sh "repair-$EDITION.sh" upgrade.sh; do
+  for resource in LICENSE LICENSE-EXCEPTIONS.md ATTRIBUTION.md TRADEMARK.md NOTICE THIRD-PARTY-NOTICES.md compose.common.yml "compose.$EDITION.yml" gateway.conf.template linksense-cli.sh "repair-$EDITION.sh" upgrade.sh convert.sh; do
     case "$resource" in
       LICENSE) expected=$RESOURCE_LICENSE_SHA256 ;;
       LICENSE-EXCEPTIONS.md) expected=$RESOURCE_LICENSE_EXCEPTIONS_SHA256 ;;
@@ -883,6 +974,7 @@ fetch_release_resources() {
       repair-core.sh) expected=$RESOURCE_REPAIR_CORE_SHA256 ;;
       repair-full.sh) expected=$RESOURCE_REPAIR_FULL_SHA256 ;;
       upgrade.sh) expected=$RESOURCE_UPGRADE_SHA256 ;;
+      convert.sh) expected=$RESOURCE_CONVERT_SHA256 ;;
     esac
     download_verified "$base/$resource" "$stage/$resource" "$expected"
   done
@@ -984,7 +1076,7 @@ write_runtime_env() {
       "LINKSENSE_RUNNER_APP_SERVER_PROCESS_LIMIT=${LINKSENSE_RUNNER_APP_SERVER_PROCESS_LIMIT:-20}" \
       "LINKSENSE_CODEX_APP_SERVER_IDLE_TTL_SECONDS=${LINKSENSE_CODEX_APP_SERVER_IDLE_TTL_SECONDS:-900}" \
       "LINKSENSE_WORKER_IDLE_TTL_SECONDS=${LINKSENSE_WORKER_IDLE_TTL_SECONDS:-900}" \
-      "LINKSENSE_WORKER_READY_TIMEOUT_SECONDS=${LINKSENSE_WORKER_READY_TIMEOUT_SECONDS:-90}" \
+      "LINKSENSE_WORKER_READY_TIMEOUT_SECONDS=${LINKSENSE_WORKER_READY_TIMEOUT_SECONDS:-180}" \
       "LINKSENSE_WORKER_MEMORY_MB=${LINKSENSE_WORKER_MEMORY_MB:-4096}" \
       "LINKSENSE_WORKER_CPUS=${LINKSENSE_WORKER_CPUS:-2}" \
       "LINKSENSE_WORKER_PIDS_LIMIT=${LINKSENSE_WORKER_PIDS_LIMIT:-4096}" \
@@ -1199,6 +1291,12 @@ validate_resource_budget() {
   fi
 }
 
+management_script_paths() {
+  printf '%s\n' bin/linksense-cli.sh "bin/repair-$1.sh" bin/upgrade.sh
+  # The installed convert entry is checked against the active release manifest.
+  if [ "$ACTION" != convert ]; then printf '%s\n' bin/convert.sh; fi
+}
+
 install_resources() {
   for resource in LICENSE LICENSE-EXCEPTIONS.md ATTRIBUTION.md TRADEMARK.md NOTICE THIRD-PARTY-NOTICES.md compose.common.yml "compose.$EDITION.yml" gateway.conf.template; do
     install -m 0644 "$TMP_ROOT/resources/$resource" "$INSTALL_DIR/$resource"
@@ -1207,9 +1305,9 @@ install_resources() {
   printf '%s  %s\n' "$MANIFEST_SHA256" release-manifest.env > "$INSTALL_DIR/release-manifest.env.sha256"
   chmod 0644 "$INSTALL_DIR/release-manifest.env.sha256"
   install -d -m 0700 "$INSTALL_DIR/bin"
-  install -m 0755 "$TMP_ROOT/resources/linksense-cli.sh" "$INSTALL_DIR/bin/linksense-cli.sh"
-  install -m 0755 "$TMP_ROOT/resources/repair-$EDITION.sh" "$INSTALL_DIR/bin/repair-$EDITION.sh"
-  install -m 0755 "$TMP_ROOT/resources/upgrade.sh" "$INSTALL_DIR/bin/upgrade.sh"
+  for resource in $(management_script_paths "$EDITION"); do
+    install -m 0755 "$TMP_ROOT/resources/${resource##*/}" "$INSTALL_DIR/$resource"
+  done
 }
 
 activate_management_cli() {
@@ -1227,9 +1325,9 @@ activate_management_cli() {
         '  exit 1' \
         '}' \
         'if [ -n "${LINKSENSE_RELEASE_BASE_URL:-}" ]; then' \
-        "  exec sudo --preserve-env=http_proxy,https_proxy,HTTP_PROXY,HTTPS_PROXY,ALL_PROXY,all_proxy,NO_PROXY,no_proxy env LINKSENSE_INSTALL_DIR=$INSTALL_DIR \"LINKSENSE_CLI_LANGUAGE=\$cli_language\" \"LINKSENSE_IMAGE_MIRRORS=\${LINKSENSE_IMAGE_MIRRORS:-}\" \"LINKSENSE_HUGGINGFACE_MIRRORS=\${LINKSENSE_HUGGINGFACE_MIRRORS:-}\" \"LINKSENSE_RELEASE_BASE_URL=\$LINKSENSE_RELEASE_BASE_URL\" $INSTALL_DIR/bin/linksense-cli.sh \"\$@\"" \
+        "  exec sudo --preserve-env=http_proxy,https_proxy,HTTP_PROXY,HTTPS_PROXY,ALL_PROXY,all_proxy,NO_PROXY,no_proxy env LINKSENSE_INSTALL_DIR=$INSTALL_DIR \"LINKSENSE_CLI_LANGUAGE=\$cli_language\" \"LINKSENSE_IMAGE_MIRROR=\${LINKSENSE_IMAGE_MIRROR:-}\" \"LINKSENSE_HUGGINGFACE_MIRRORS=\${LINKSENSE_HUGGINGFACE_MIRRORS:-}\" \"LINKSENSE_RELEASE_BASE_URL=\$LINKSENSE_RELEASE_BASE_URL\" $INSTALL_DIR/bin/linksense-cli.sh \"\$@\"" \
         'fi' \
-        "exec sudo --preserve-env=http_proxy,https_proxy,HTTP_PROXY,HTTPS_PROXY,ALL_PROXY,all_proxy,NO_PROXY,no_proxy env LINKSENSE_INSTALL_DIR=$INSTALL_DIR \"LINKSENSE_CLI_LANGUAGE=\$cli_language\" \"LINKSENSE_IMAGE_MIRRORS=\${LINKSENSE_IMAGE_MIRRORS:-}\" \"LINKSENSE_HUGGINGFACE_MIRRORS=\${LINKSENSE_HUGGINGFACE_MIRRORS:-}\" $INSTALL_DIR/bin/linksense-cli.sh \"\$@\""
+        "exec sudo --preserve-env=http_proxy,https_proxy,HTTP_PROXY,HTTPS_PROXY,ALL_PROXY,all_proxy,NO_PROXY,no_proxy env LINKSENSE_INSTALL_DIR=$INSTALL_DIR \"LINKSENSE_CLI_LANGUAGE=\$cli_language\" \"LINKSENSE_IMAGE_MIRROR=\${LINKSENSE_IMAGE_MIRROR:-}\" \"LINKSENSE_HUGGINGFACE_MIRRORS=\${LINKSENSE_HUGGINGFACE_MIRRORS:-}\" $INSTALL_DIR/bin/linksense-cli.sh \"\$@\""
       launcher_path=/usr/local/bin/linksense
       install -d -m 0755 /usr/local/bin
     else
@@ -1296,8 +1394,13 @@ create_install_volumes() {
   ensure_managed_volume linksense-user-data user-data
   ensure_managed_volume linksense-backups backups
   if [ "$EDITION" = full ]; then
-    for volume in linksense-elasticsearch linksense-tokenizer; do
-      docker volume inspect "$volume" >/dev/null 2>&1 || docker volume create "$volume" >/dev/null
+    for volume in $(full_data_volumes); do
+      if ! docker volume inspect "$volume" >/dev/null 2>&1; then
+        if [ "$ACTION" = convert ] && full_volume_was_installed "$volume"; then
+          fail "Missing required data volume: $volume. Restore it from backup before converting."
+        fi
+        docker volume create "$volume" >/dev/null
+      fi
     done
   fi
 }
@@ -1316,10 +1419,13 @@ pull_images() {
 }
 
 release_image_keys() {
-  printf '%s\n' IMAGE_LINKSENSE_API IMAGE_LINKSENSE_WEB IMAGE_LINKSENSE_MIGRATE \
-    IMAGE_LINKSENSE_RUNNER IMAGE_LINKSENSE_WORKER IMAGE_POSTGRES IMAGE_REDIS \
-    IMAGE_MINIO IMAGE_MINIO_CLIENT IMAGE_BUSYBOX IMAGE_GATEWAY
-  if [ "$EDITION" = full ]; then printf '%s\n' IMAGE_ELASTICSEARCH IMAGE_DOCLING; fi
+  printf '%s\n' IMAGE_GATEWAY IMAGE_BUSYBOX
+  # Give the longest pulls a slot early so they can overlap the smaller ones.
+  if [ "$EDITION" = full ]; then printf '%s\n' IMAGE_DOCLING; fi
+  printf '%s\n' IMAGE_LINKSENSE_WORKER IMAGE_LINKSENSE_API IMAGE_LINKSENSE_WEB \
+    IMAGE_LINKSENSE_MIGRATE IMAGE_LINKSENSE_RUNNER IMAGE_POSTGRES IMAGE_REDIS \
+    IMAGE_MINIO IMAGE_MINIO_CLIENT
+  if [ "$EDITION" = full ]; then printf '%s\n' IMAGE_ELASTICSEARCH; fi
 }
 
 reuse_installed_image() {
@@ -1336,22 +1442,106 @@ reuse_installed_image() {
 pull_image() {
   if reuse_installed_image "$1"; then return 0; fi
   pull_reference=$(eval "printf '%s' \"\${$1}\"")
-  host_pull_image "$pull_reference" "${pull_deadline:-$(($(date +%s) + 2700))}" || {
-    [ "$?" -ne 130 ] || exit 130
-    host_fail pull "$pull_reference"
-  }
+  if [ "${ACTION:-}:${LINKSENSE_CONVERT_CHECK:-false}" = convert:true ]; then
+    host_pinned_image "$pull_reference" || host_fail invalid_config image_digest
+    pull_mirrors=$(host_image_mirrors "$pull_reference")
+    host_cached_image "$pull_reference" $pull_mirrors || host_fail convert_check_image_missing "$pull_reference"
+  else
+    host_pull_image "$pull_reference" "${pull_deadline:-$(($(date +%s) + 2700))}" || {
+      [ "$?" -ne 130 ] || exit 130
+      host_fail pull "$pull_reference"
+    }
+  fi
   export "$1=$HOST_PULLED_IMAGE"
 }
 
 pull_release_images() {
   pull_deadline=$(($(date +%s) + 2700))
   check_release_storage
-  pull_total=$(release_image_keys | wc -l | tr -d ' ')
+  release_keys=$(release_image_keys)
+  set -- $release_keys
+  pull_total=$#
   pull_index=0
-  for release_key in $(release_image_keys); do
-    pull_index=$((pull_index + 1))
-    host_text pull_image_index "$pull_index" "$pull_total" >&2
-    pull_image "$release_key"
+  pull_results=$TMP_ROOT/release-downloads
+  mkdir "$pull_results"
+
+  # Check the runtime before application-image extraction can saturate the disk.
+  pull_release_batch IMAGE_BUSYBOX IMAGE_POSTGRES
+  probe_host_runtime
+
+  set --
+  if [ "$ACTION" = install ]; then
+    ensure_full_host_map_count
+    log_stage "Stage 4/7: download remaining immutable images and edition assets."
+    if [ "$EDITION" = full ]; then
+      # Publish before bulk image extraction can delay Docker's mount teardown.
+      pull_release_batch tokenizer
+      publish_tokenizer
+    fi
+  elif [ "$EDITION" = full ]; then
+    set -- tokenizer
+  fi
+  for release_key in $release_keys; do
+    case "$release_key" in
+      IMAGE_BUSYBOX|IMAGE_POSTGRES) ;;
+      *) set -- "$@" "$release_key" ;;
+    esac
+  done
+  pull_release_batch "$@"
+}
+
+pull_release_batch() {
+  batch_keys=$*
+  HOST_TRANSFER_ACTIVE_FILE=$pull_results/active
+  : > "$HOST_TRANSFER_ACTIVE_FILE"
+  pull_interrupted=false
+  # Defer exit until each newly launched child has been registered.
+  trap 'pull_interrupted=true' HUP INT TERM
+  while [ "$#" -gt 0 ] || [ -n "$RELEASE_DOWNLOAD_JOBS" ]; do
+    [ "$pull_interrupted" = false ] || exit 130
+    pull_active=
+    pull_count=0
+    for download_job in $RELEASE_DOWNLOAD_JOBS; do
+      if kill -0 "$download_job" 2>/dev/null; then
+        pull_active="$pull_active $download_job"
+        pull_count=$((pull_count + 1))
+      else
+        wait "$download_job" || exit "$?"
+      fi
+    done
+    RELEASE_DOWNLOAD_JOBS=$pull_active
+    while [ "$#" -gt 0 ] && [ "$pull_count" -lt 4 ] && [ "$pull_interrupted" = false ]; do
+      release_key=$1
+      shift
+      if [ "$release_key" != tokenizer ]; then
+        pull_index=$((pull_index + 1))
+        host_text pull_image_index "$pull_index" "$pull_total" >&2
+      fi
+      (
+        trap - EXIT
+        trap '' HUP INT TERM
+        if [ "$release_key" = tokenizer ]; then
+          download_tokenizer
+        else
+          HOST_PULL_LABEL=${release_key#IMAGE_}
+          pull_image "$release_key"
+          eval "printf '%s\n' \"\${$release_key}\"" > "$pull_results/$release_key"
+        fi
+      ) &
+      RELEASE_DOWNLOAD_JOBS="$RELEASE_DOWNLOAD_JOBS $!"
+      pull_count=$((pull_count + 1))
+    done
+    [ -z "$RELEASE_DOWNLOAD_JOBS" ] || /bin/sleep 0.1 || [ "$pull_interrupted" = true ]
+  done
+  trap 'exit 130' HUP INT TERM
+  [ "$pull_interrupted" = false ] || exit 130
+  HOST_TRANSFER_ACTIVE_FILE=
+
+  # Install persists selected references only after all downloads succeed.
+  for release_key in $batch_keys; do
+    [ "$release_key" != tokenizer ] || continue
+    IFS= read -r pulled_reference < "$pull_results/$release_key"
+    export "$release_key=$pulled_reference"
   done
 }
 
@@ -1408,7 +1598,10 @@ download_tokenizer() (
 publish_tokenizer() {
   [ "$EDITION" = full ] || return 0
   token_stage=$TMP_ROOT/tokenizer
-  docker volume inspect linksense-tokenizer >/dev/null 2>&1 || docker volume create linksense-tokenizer >/dev/null
+  if ! docker volume inspect linksense-tokenizer >/dev/null 2>&1; then
+    [ "$ACTION" = install ] || fail "Missing required data volume: linksense-tokenizer. Restore it from backup."
+    docker volume create linksense-tokenizer >/dev/null
+  fi
   if [ "$ACTION" = repair ] || [ "$ACTION" = upgrade ]; then
     compose stop docling-api docling-worker >/dev/null 2>&1 || true
   fi
@@ -1432,15 +1625,28 @@ publish_tokenizer() {
     ' sh "$TOKENIZER_REVISION"
 }
 
-prepare_tokenizer() {
-  download_tokenizer
-  publish_tokenizer
+full_data_volumes() {
+  printf '%s\n' linksense-elasticsearch linksense-tokenizer
+}
+
+full_volume_was_installed() {
+  [ "${STATE_EDITION:-}" = full ] && return 0
+  case ",${STATE_DATA_VOLUMES:-}," in
+    *",$1,"*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+recorded_full_volumes() {
+  for full_volume in $(full_data_volumes); do
+    if full_volume_was_installed "$full_volume"; then printf '%s\n' "$full_volume"; fi
+  done
 }
 
 required_volumes() {
   printf '%s\n' linksense-postgres linksense-redis linksense-minio linksense-user-data linksense-backups
   if [ "$EDITION" = full ]; then
-    printf '%s\n' linksense-elasticsearch linksense-tokenizer
+    full_data_volumes
   fi
 }
 
@@ -1451,9 +1657,23 @@ required_networks() {
   fi
 }
 
+remove_empty_knowledge_network() {
+  knowledge_network_ids=$(docker network ls --no-trunc --filter 'name=^linksense-knowledge-internal$' --format '{{.ID}}') || return 1
+  for knowledge_network_id in $knowledge_network_ids; do
+    knowledge_network_identity=$(docker network inspect --format '{{.Name}}:{{index .Labels "com.docker.compose.project"}}:{{index .Labels "com.docker.compose.network"}}:{{len .Containers}}' "$knowledge_network_id") || return 1
+    if [ "$knowledge_network_identity" = "linksense-knowledge-internal:${COMPOSE_PROJECT_NAME:-linksense}:knowledge-internal:0" ]; then
+      docker network rm "$knowledge_network_id" >/dev/null || return 1
+    fi
+  done
+}
+
 verify_existing_volumes() {
   missing=false
-  for volume in $(required_volumes); do
+  existing_volumes=$(required_volumes)
+  if [ "$ACTION:$EDITION:${LINKSENSE_CONVERT_TO:-}" = convert:core:full ]; then
+    existing_volumes="$existing_volumes $(recorded_full_volumes)"
+  fi
+  for volume in $existing_volumes; do
     if ! docker volume inspect "$volume" >/dev/null 2>&1; then
       printf 'Missing required data volume: %s\n' "$volume" >&2
       missing=true
@@ -1480,9 +1700,8 @@ verify_fresh_targets() {
 }
 
 start_stack() {
-  compose up -d postgres redis minio
-  compose run --rm minio-init
-  compose run --rm migrate
+  # Compose can migrate PostgreSQL and initialize object storage concurrently.
+  # The API depends on both completing successfully.
   activate_release_services
 }
 
@@ -1541,15 +1760,16 @@ stop_upgrade_runtime() {
 }
 
 check_upgrade_backup_storage() {
-  backup_database_bytes=$(compose_bounded 30 exec -T postgres sh -ec 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Atc "SELECT pg_database_size(current_database())"')
+  validate_managed_volume "$LINKSENSE_BACKUP_VOLUME" backups
+  backup_database_bytes=$(compose_bounded 30 exec -T postgres sh -ec 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Atc "SELECT pg_database_size(current_database())"') || host_fail storage PostgreSQL_size_unknown
   printf '%s' "$backup_database_bytes" | grep -Eq '^[0-9]{1,15}$' || host_fail storage PostgreSQL_size_unknown
   # Both the temporary dump and final backup may share Docker's data filesystem.
   backup_required_kb=$((backup_database_bytes / 1024 * 2 + 262144))
-  backup_temporary_kb=$(compose_bounded 30 exec -T postgres sh -ec "df -Pk /tmp | awk 'END {print \$4}'")
-  backup_volume_kb=$(docker run --rm --network none --read-only --cap-drop ALL \
+  backup_temporary_kb=$(compose_bounded 30 exec -T postgres sh -ec "df -Pk /tmp | awk 'END {print \$4}'") || host_fail storage backup_space_unknown
+  backup_volume_kb=$(docker run --pull=never --rm --network none --read-only --cap-drop ALL \
     --security-opt no-new-privileges:true --memory 64m --pids-limit 16 \
-    --mount "type=volume,src=$LINKSENSE_BACKUP_VOLUME,dst=/backups,readonly" \
-    "$IMAGE_BUSYBOX" sh -ec "df -Pk /backups | awk 'END {print \$4}'")
+    --mount "type=volume,src=$LINKSENSE_BACKUP_VOLUME,dst=/backups,readonly,volume-nocopy" \
+    "$IMAGE_BUSYBOX" sh -ec "df -Pk /backups | awk 'END {print \$4}'") || host_fail storage backup_space_unknown
   for backup_free_kb in "$backup_temporary_kb" "$backup_volume_kb"; do
     printf '%s' "$backup_free_kb" | grep -Eq '^[0-9]+$' || host_fail storage backup_space_unknown
     [ "$backup_free_kb" -ge "$backup_required_kb" ] || host_fail storage "backup_available_kib=$backup_free_kb required_kib=$backup_required_kb"
@@ -1601,9 +1821,17 @@ verify_upgrade_backup() {
     fail "The interrupted upgrade contains an invalid backup reference."
   [ "$UPGRADE_BACKUP_URI" = "volume://$LINKSENSE_BACKUP_VOLUME/postgres/$backup_name" ] || \
     fail "The interrupted upgrade backup belongs to a different Docker volume."
-  docker run --rm --network none \
-    --mount "type=volume,src=$LINKSENSE_BACKUP_VOLUME,dst=/backups,readonly" \
-    "$POSTGRES_IMAGE" pg_restore --list "/backups/postgres/$backup_name" >/dev/null
+  backup_image=$POSTGRES_IMAGE
+  set --
+  if [ "${ACTION:-}:${LINKSENSE_CONVERT_CHECK:-false}" = convert:true ]; then
+    validate_managed_volume "$LINKSENSE_BACKUP_VOLUME" backups
+    pull_image IMAGE_POSTGRES
+    backup_image=$IMAGE_POSTGRES
+    set -- --pull=never --read-only
+  fi
+  docker run "$@" --rm --network none \
+    --mount "type=volume,src=$LINKSENSE_BACKUP_VOLUME,dst=/backups,readonly,volume-nocopy" \
+    "$backup_image" pg_restore --list "/backups/postgres/$backup_name" >/dev/null
 }
 
 write_upgrade_pending() {
@@ -1625,10 +1853,24 @@ write_upgrade_pending() {
   mv "$pending_tmp" "$INSTALL_DIR/upgrade.pending"
 }
 
+upgrade_management_paths_safe() {
+  [ ! -L "$INSTALL_DIR/bin" ] || return 1
+  [ ! -e "$INSTALL_DIR/bin" ] || [ -d "$INSTALL_DIR/bin" ] || return 1
+  for managed_script in $UPGRADE_PREVIOUS_BIN_FILES; do
+    [ ! -L "$INSTALL_DIR/$managed_script" ] || return 1
+    [ ! -e "$INSTALL_DIR/$managed_script" ] || [ -f "$INSTALL_DIR/$managed_script" ] || return 1
+  done
+}
+
 snapshot_upgrade_configuration() {
   UPGRADE_PREVIOUS_DIR=$TMP_ROOT/previous
-  mkdir "$UPGRADE_PREVIOUS_DIR"
-  for current_file in .env LICENSE LICENSE-EXCEPTIONS.md ATTRIBUTION.md TRADEMARK.md NOTICE THIRD-PARTY-NOTICES.md compose.common.yml "compose.$EDITION.yml" gateway.conf.template release-manifest.env release-manifest.env.sha256; do
+  UPGRADE_PREVIOUS_EDITION=$EDITION
+  target_edition=$EDITION
+  if [ "$ACTION" = convert ]; then target_edition=$LINKSENSE_CONVERT_TO; fi
+  UPGRADE_PREVIOUS_BIN_FILES=$(management_script_paths "$target_edition")
+  upgrade_management_paths_safe || host_fail invalid_config "$INSTALL_DIR/bin"
+  mkdir -p "$UPGRADE_PREVIOUS_DIR/bin"
+  for current_file in .env LICENSE LICENSE-EXCEPTIONS.md ATTRIBUTION.md TRADEMARK.md NOTICE THIRD-PARTY-NOTICES.md compose.common.yml "compose.$EDITION.yml" gateway.conf.template release-manifest.env release-manifest.env.sha256 $UPGRADE_PREVIOUS_BIN_FILES; do
     [ ! -f "$INSTALL_DIR/$current_file" ] || cp -p "$INSTALL_DIR/$current_file" "$UPGRADE_PREVIOUS_DIR/$current_file"
   done
 }
@@ -1699,6 +1941,9 @@ write_success_state() {
   for volume in $(required_volumes); do
     if [ -n "$volumes_csv" ]; then volumes_csv="$volumes_csv,$volume"; else volumes_csv=$volume; fi
   done
+  if [ "$EDITION" = core ] && [ "$ACTION" != install ]; then
+    for volume in $(recorded_full_volumes); do volumes_csv="$volumes_csv,$volume"; done
+  fi
   networks_csv=
   for network in $(required_networks); do
     if [ -n "$networks_csv" ]; then networks_csv="$networks_csv,$network"; else networks_csv=$network; fi
@@ -1744,6 +1989,12 @@ write_success_state() {
         "STATE_PREVIOUS_RELEASE_VERSION=$UPGRADE_FROM_VERSION" \
         "STATE_LAST_UPGRADE_BACKUP_URI=$UPGRADE_BACKUP_URI" \
         "STATE_LAST_UPGRADE_AT=$timestamp"
+    fi
+    if [ "$ACTION" = convert ]; then
+      printf '%s\n' \
+        "STATE_PREVIOUS_EDITION=$CONVERT_FROM_EDITION" \
+        "STATE_LAST_CONVERSION_BACKUP_URI=$UPGRADE_BACKUP_URI" \
+        "STATE_LAST_CONVERSION_AT=$timestamp"
     fi
   } > "$state_tmp"
   chmod 0600 "$state_tmp"
@@ -1806,7 +2057,7 @@ load_runtime_env() {
 }
 
 install_action() {
-  log_stage "Stage 3/7: validate installation identity and configuration."
+  log_stage "Stage 3/7: validate installation identity, configuration, and container runtime."
   state_file=$INSTALL_DIR/install-state.env
   if [ -f "$state_file" ]; then
     verify_private_file "$state_file" "The installation state"
@@ -1852,12 +2103,9 @@ install_action() {
   fi
   fetch_release_resources
   install_resources
-  log_stage "Stage 4/7: pull immutable container images."
   pull_images
-  log_stage "Stage 5/7: prepare persistent volumes and edition assets."
-  probe_host_runtime
+  log_stage "Stage 5/7: prepare persistent volumes."
   create_install_volumes
-  prepare_tokenizer
   log_stage "Stage 6/7: start services and run readiness checks."
   start_stack
   wait_for_health
@@ -1871,14 +2119,20 @@ install_action() {
   write_success_state "$installed_at"
   log "Installed LinkSense $EDITION $RELEASE_VERSION successfully."
   print_stage_timings
+  write_stage_timings
   host_text baseline
   log "Install directory: $INSTALL_DIR"
   log "Diagnostics: cd $INSTALL_DIR && docker compose --env-file .env -f compose.common.yml -f compose.$EDITION.yml ps"
   print_initialization_credential
+  open_public_url
 }
 
 repair_action() {
   log_stage "Stage 2/7: load the trusted installation identity."
+  if [ -e "$INSTALL_DIR/upgrade.pending" ] || [ -L "$INSTALL_DIR/upgrade.pending" ]; then
+    host_text operation_pending >&2
+    return 1
+  fi
   state_file=$INSTALL_DIR/install-state.env
   [ -f "$state_file" ] || fail "No trusted installation state exists at $state_file; repair will not guess an instance identity."
   verify_private_file "$state_file" "The installation state"
@@ -1902,14 +2156,14 @@ repair_action() {
   [ "$MANIFEST_SHA256" = "$state_manifest" ] || fail "The published manifest no longer matches the installed immutable version."
   check_full_cpu
   fetch_release_resources
-  log_stage "Stage 4/7: pull immutable container images."
+  log_stage "Stage 4/7: download immutable images and edition assets."
   pull_release_images
   write_and_activate_runtime_env
   install_resources
   compose config --quiet
   log_stage "Stage 5/7: repair edition assets without replacing data volumes."
-  prepare_tokenizer
-  probe_host_runtime
+  publish_tokenizer
+  ensure_full_host_map_count
   log_stage "Stage 6/7: recreate services and run readiness checks."
   start_stack
   wait_for_health
@@ -1919,6 +2173,8 @@ repair_action() {
   host_save_tools
   write_success_state "$STATE_INSTALLED_AT"
   log "Repaired LinkSense $EDITION $state_release successfully without changing secrets or data volumes."
+  print_stage_timings
+  write_stage_timings
   host_text baseline
   log "Open: $LINKSENSE_PUBLIC_BASE_URL"
 }
@@ -1948,7 +2204,7 @@ upgrade_action() {
   UPGRADE_PREVIOUS_TOKENIZER_REVISION=${STATE_TOKENIZER_REVISION:-}
   current_manifest_sha=$STATE_MANIFEST_SHA256
 
-  if [ -f "$INSTALL_DIR/upgrade.pending" ]; then
+  if [ -e "$INSTALL_DIR/upgrade.pending" ] || [ -L "$INSTALL_DIR/upgrade.pending" ]; then
     UPGRADE_PENDING_EXISTED=true
     verify_private_file "$INSTALL_DIR/upgrade.pending" "The interrupted upgrade state"
     load_strict_env "$INSTALL_DIR/upgrade.pending" upgrade
@@ -2003,8 +2259,7 @@ upgrade_action() {
 
   log_stage "Stage 4/9: pull and verify target images and edition assets."
   pull_release_images
-  probe_host_runtime
-  download_tokenizer
+  ensure_full_host_map_count
 
   if [ "$UPGRADE_PENDING_EXISTED" = false ]; then
     check_upgrade_backup_storage
@@ -2042,8 +2297,155 @@ upgrade_action() {
   host_save_tools
   write_success_state "$UPGRADE_INSTALLED_AT"
   log "Upgraded LinkSense $EDITION from $UPGRADE_FROM_VERSION to $RELEASE_VERSION successfully."
+  print_stage_timings
+  write_stage_timings
   host_text baseline
   log "Pre-upgrade database backup: $UPGRADE_BACKUP_URI"
+  log "Open: $LINKSENSE_PUBLIC_BASE_URL"
+}
+
+generate_full_conversion_secrets() {
+  [ "$EDITION" = full ] || return 0
+  ELASTICSEARCH_ROOT_PASSWORD=${ELASTICSEARCH_ROOT_PASSWORD:-$(random_hex)}
+  ELASTICSEARCH_PASSWORD=${ELASTICSEARCH_PASSWORD:-$(random_hex)}
+  DOCLING_SERVE_API_KEY=${DOCLING_SERVE_API_KEY:-$(random_hex)}
+  LINKSENSE_ELASTICSEARCH_MEMORY_MB=${LINKSENSE_ELASTICSEARCH_MEMORY_MB:-2048}
+}
+
+convert_action() {
+  convert_to=${LINKSENSE_CONVERT_TO:-}
+  case "$convert_to" in
+    full|core) ;;
+    *) fail "LINKSENSE_CONVERT_TO must be full or core." ;;
+  esac
+  log_stage "Stage 2/10: load the trusted installation identity."
+  state_file=$INSTALL_DIR/install-state.env
+  [ -f "$state_file" ] || fail "No trusted installation state exists at $state_file; conversion will not guess an instance identity."
+  verify_private_file "$state_file" "The installation state"
+  load_strict_env "$state_file" state
+  require_loaded_keys STATE_FORMAT STATE_EDITION STATE_RELEASE_VERSION STATE_MANIFEST_SHA256 STATE_INSTALL_DIR STATE_INSTALLED_AT
+  case "$STATE_FORMAT" in
+    2)
+      require_loaded_keys STATE_PLATFORM
+      [ "$STATE_PLATFORM" = "$LINKSENSE_PLATFORM" ] || fail "This installation targets $STATE_PLATFORM, not $LINKSENSE_PLATFORM."
+      ;;
+    *) fail "Unsupported installation state format." ;;
+  esac
+  CONVERT_FROM_EDITION=$STATE_EDITION
+  [ "$CONVERT_FROM_EDITION" != "$convert_to" ] || fail "This installation is already $convert_to."
+  [ "$STATE_INSTALL_DIR" = "$INSTALL_DIR" ] || fail "The installation state belongs to $STATE_INSTALL_DIR, not $INSTALL_DIR."
+  CONVERT_FROM_VERSION=$STATE_RELEASE_VERSION
+  CONVERT_INSTALLED_AT=$STATE_INSTALLED_AT
+  CONVERT_PREVIOUS_TOKENIZER_REVISION=${STATE_TOKENIZER_REVISION:-}
+  UPGRADE_FROM_VERSION=$CONVERT_FROM_VERSION
+  UPGRADE_PREVIOUS_TOKENIZER_REVISION=$CONVERT_PREVIOUS_TOKENIZER_REVISION
+  current_manifest_sha=$STATE_MANIFEST_SHA256
+
+  if { [ -e "$INSTALL_DIR/upgrade.pending" ] || [ -L "$INSTALL_DIR/upgrade.pending" ]; } &&
+    ! host_completed_checkpoint "$INSTALL_DIR"; then
+    UPGRADE_PENDING_EXISTED=true
+    verify_private_file "$INSTALL_DIR/upgrade.pending" "The interrupted upgrade state"
+    load_strict_env "$INSTALL_DIR/upgrade.pending" upgrade
+    require_loaded_keys UPGRADE_FORMAT UPGRADE_EDITION UPGRADE_PLATFORM UPGRADE_FROM_VERSION UPGRADE_TARGET_VERSION UPGRADE_TARGET_MANIFEST_SHA256 UPGRADE_BACKUP_URI UPGRADE_MIGRATION_STARTED UPGRADE_STARTED_AT
+    [ "$UPGRADE_FORMAT" = 1 ] || fail "Unsupported interrupted upgrade state format."
+    [ "$UPGRADE_EDITION" = "$convert_to" ] || fail "The interrupted operation belongs to a different target edition."
+    [ "$UPGRADE_PLATFORM" = "$LINKSENSE_PLATFORM" ] || fail "The interrupted operation targets a different platform."
+    [ "$UPGRADE_FROM_VERSION" = "$STATE_RELEASE_VERSION" ] || fail "The interrupted operation does not match the installed release state."
+    [ "$UPGRADE_TARGET_VERSION" = "$STATE_RELEASE_VERSION" ] || fail "The interrupted upgrade is not a same-version conversion."
+    RELEASE_SELECTOR=$UPGRADE_TARGET_VERSION
+    pending_manifest_sha=$UPGRADE_TARGET_MANIFEST_SHA256
+  else
+    UPGRADE_PENDING_EXISTED=false
+    pending_manifest_sha=
+  fi
+
+  EDITION=$CONVERT_FROM_EDITION
+  load_runtime_env "$STATE_FORMAT"
+  runtime_version=$LINKSENSE_VERSION
+  [ "$runtime_version" = "$CONVERT_FROM_VERSION" ] || fail "The environment version does not match the trusted installation state."
+  EDITION=$convert_to
+
+  log_stage "Stage 3/10: verify persistent data and the target edition release."
+  EDITION=$CONVERT_FROM_EDITION
+  verify_existing_volumes
+  EDITION=$convert_to
+  RELEASE_SELECTOR=$CONVERT_FROM_VERSION
+  fetch_manifest "$(release_base)"
+  [ "$RELEASE_VERSION" = "$CONVERT_FROM_VERSION" ] || fail "Conversion must stay on the installed release $CONVERT_FROM_VERSION."
+  [ "$MANIFEST_SHA256" = "$current_manifest_sha" ] || fail "The published manifest for installed release $RELEASE_VERSION changed unexpectedly."
+  if [ "$UPGRADE_PENDING_EXISTED" = true ]; then
+    [ "$MANIFEST_SHA256" = "$pending_manifest_sha" ] || fail "The interrupted conversion manifest changed unexpectedly."
+    verify_upgrade_backup
+  fi
+  validate_resource_budget
+  check_full_cpu
+  fetch_release_resources
+  if [ "${LINKSENSE_CONVERT_CHECK:-false}" = true ]; then
+    check_release_storage
+    if [ "$UPGRADE_PENDING_EXISTED" = false ]; then
+      pull_image IMAGE_BUSYBOX
+      EDITION=$CONVERT_FROM_EDITION
+      check_upgrade_backup_storage
+      EDITION=$convert_to
+    fi
+    download_tokenizer
+    host_text convert_check_ok "$CONVERT_FROM_EDITION" "$convert_to" "$RELEASE_VERSION" \
+      "$((disk_target_images - disk_uncached_images))" "$disk_uncached_images"
+    return 0
+  fi
+
+  log_stage "Stage 4/10: pull target images and edition assets."
+  pull_release_images
+  ensure_full_host_map_count
+
+  if [ "$UPGRADE_PENDING_EXISTED" = false ]; then
+    EDITION=$CONVERT_FROM_EDITION
+    check_upgrade_backup_storage
+    snapshot_upgrade_configuration
+    log_stage "Stage 5/10: drain active work and stop write-producing services."
+    stop_upgrade_runtime
+    log_stage "Stage 6/10: create and validate the pre-conversion PostgreSQL backup."
+    UPGRADE_STARTED_AT=$(date -u '+%Y-%m-%dT%H:%M:%SZ')
+    create_upgrade_backup
+    EDITION=$convert_to
+    generate_full_conversion_secrets
+    write_upgrade_pending false
+  else
+    EDITION=$CONVERT_FROM_EDITION
+    log_stage "Stage 5/10: resume the interrupted conversion safely."
+    stop_upgrade_runtime
+    EDITION=$convert_to
+    generate_full_conversion_secrets
+    log "Reusing validated backup: $UPGRADE_BACKUP_URI"
+  fi
+
+  log_stage "Stage 7/10: install target configuration and run database migration."
+  UPGRADE_CONFIG_CHANGED=true
+  write_and_activate_runtime_env
+  install_resources
+  create_install_volumes
+  publish_tokenizer
+  compose config --quiet
+  compose up -d postgres redis minio
+  compose run --rm minio-init
+  UPGRADE_MIGRATION_STARTED=true
+  write_upgrade_pending true
+  compose run --rm migrate
+  activate_release_services
+
+  log_stage "Stage 8/10: verify service readiness and edition capabilities."
+  wait_for_health
+  run_full_release_probe
+  if [ "$EDITION" = core ]; then remove_empty_knowledge_network; fi
+  log_stage "Stage 9/10: record the verified conversion state."
+  activate_management_cli
+  host_save_tools
+  write_success_state "$CONVERT_INSTALLED_AT"
+  log "Converted LinkSense from $CONVERT_FROM_EDITION to $convert_to at $RELEASE_VERSION successfully."
+  print_stage_timings
+  write_stage_timings
+  host_text baseline
+  log "Pre-conversion database backup: $UPGRADE_BACKUP_URI"
   log "Open: $LINKSENSE_PUBLIC_BASE_URL"
 }
 
@@ -2069,6 +2471,11 @@ resolve_http_port
 resolve_cpu_mode
 preflight
 
+if [ "$ACTION" != install ] && [ "$ACTION:${LINKSENSE_CONVERT_CHECK:-false}" != convert:true ] &&
+  host_completed_checkpoint "$INSTALL_DIR"; then
+  rm -f "$INSTALL_DIR/upgrade.pending"
+fi
+
 if [ "$ACTION" = install ]; then
   log_stage "Stage 2/7: verify immutable release inputs and download configuration."
   fetch_manifest "$(release_base)"
@@ -2076,6 +2483,8 @@ if [ "$ACTION" = install ]; then
   install_action
 elif [ "$ACTION" = repair ]; then
   repair_action
+elif [ "$ACTION" = convert ]; then
+  convert_action
 else
   upgrade_action
 fi

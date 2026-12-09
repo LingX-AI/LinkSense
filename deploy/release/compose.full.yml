@@ -20,6 +20,7 @@ services:
       timeout: 10s
       retries: 60
       start_period: 40s
+      start_interval: 2s
 
   elasticsearch-init:
     image: ${ELASTICSEARCH_IMAGE:?release manifest did not provide ELASTICSEARCH_IMAGE}
@@ -80,6 +81,7 @@ services:
       timeout: 10s
       retries: 60
       start_period: 60s
+      start_interval: 2s
 
   docling-worker:
     image: ${DOCLING_IMAGE:?release manifest did not provide DOCLING_IMAGE}

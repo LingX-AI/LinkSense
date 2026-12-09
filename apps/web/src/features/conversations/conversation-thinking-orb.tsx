@@ -1,7 +1,7 @@
 import { useId } from "react"
 
-import thinkingOrbAnimation from "@/assets/figma/thinking-orb.gif"
 import thinkingOrbStatic from "@/assets/figma/thinking-orb.svg"
+import thinkingOrbAnimation from "@/assets/figma/thinking-orb.webp"
 
 export function ConversationThinkingOrb() {
   const paletteId = useId()

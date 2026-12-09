@@ -83,8 +83,7 @@ inject_registry_argument=1
 case "$operation" in
   dlx)
     requires_registry=1
-    # dlx keeps the platform registry in its clean NPM_CONFIG_REGISTRY
-    # environment instead of receiving an injected --registry argument.
+    # dlx receives the platform registry through the sanitized environment.
     inject_registry_argument=0
     ;;
   add|install|i|update|up|upgrade|fetch|create|install-test|it|outdated|audit|info|view|search)
@@ -179,7 +178,7 @@ run_pnpm() {
           IFS=$previous_ifs
           return 2
           ;;
-        PATH|HOME|LOGNAME|USER|SHELL|BASH_ENV|NODE_OPTIONS|NODE_PATH|LD_PRELOAD|OPENAI_API_KEY|CODEX_API_KEY|AZURE_OPENAI_API_KEY|LINKSENSE_*|CODEX_*|DYLD_*|NPM_CONFIG_*|npm_config_*|PNPM_*|COREPACK_*)
+        PATH|HOME|LOGNAME|USER|SHELL|BASH_ENV|NODE_OPTIONS|NODE_PATH|LD_PRELOAD|OPENAI_API_KEY|CODEX_API_KEY|AZURE_OPENAI_API_KEY|LINKSENSE_*|CODEX_*|DYLD_*|NPM_CONFIG_*|npm_config_*|PNPM_*|pnpm_config_*|COREPACK_*)
           echo "linksense-pnpm cannot forward a reserved MCP environment name" >&2
           IFS=$previous_ifs
           return 2
@@ -222,6 +221,7 @@ run_pnpm() {
     npm_config_store_dir="$store" \
     NPM_CONFIG_PREFIX="${NPM_CONFIG_PREFIX:-}" \
     NPM_CONFIG_REGISTRY="${NPM_CONFIG_REGISTRY:-}" \
+    pnpm_config_registry="$package_registry" \
     NPM_CONFIG_USERCONFIG=/dev/null \
     NPM_CONFIG_GLOBALCONFIG=/dev/null \
     LINKSENSE_TEST_PNPM_LOG="${LINKSENSE_TEST_PNPM_LOG:-}" \
@@ -232,10 +232,25 @@ run_pnpm() {
 # The worker image keeps its root-owned pnpm CLI under /opt. Standalone mode
 # resolves a configured/host pnpm executable instead.
 if [ -d /opt/linksense/runtime/node ] && [ -x /usr/local/bin/node ] && [ -f /opt/linksense/tooling/pnpm/bin/pnpm.mjs ]; then
+  pnpm_cli=/opt/linksense/tooling/pnpm/bin/pnpm.mjs
+  # Startup can update package.json. The installed layout identifies the store
+  # that the managed user project can still use.
+  if [ "$operation" != "dlx" ] && [ "$project" = "$user_runtime_root/node" ] \
+    && [ "$store" = "$user_runtime_root/cache/pnpm/store" ]; then
+    pnpm_layout=$(/usr/bin/env -i /usr/local/bin/node \
+      /opt/linksense/runtime/node/pnpm-layout.mjs "$project" "$store")
+    if [ "$pnpm_layout" = "10" ]; then
+      pnpm_cli=/opt/linksense/tooling/pnpm-legacy/bin/pnpm.cjs
+    fi
+  fi
   if [ "$requires_registry" -eq 1 ] && [ "$inject_registry_argument" -eq 1 ]; then
     set -- --registry "$package_registry" "$@"
   fi
-  if run_pnpm /usr/local/bin/node /opt/linksense/tooling/pnpm/bin/pnpm.mjs \
+  # The image owns the pnpm version, even when its registry metadata is uncached.
+  if run_pnpm \
+    pnpm_config_pm_on_fail=ignore \
+    npm_config_manage_package_manager_versions=false \
+    /usr/local/bin/node "$pnpm_cli" \
     --dir "$project" \
     --ignore-workspace \
     "$@"; then

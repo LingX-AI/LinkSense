@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import test from "node:test"
-import { assertCleanDaemon, assertPreserved, parseEnvironment, publishedInstallationFixture, readSystemCaBundle, redactOutput, requireProbeCompletion, verificationPassword, verifyInstalledContainers, verifyInstalledResources } from "./release-installation-smoke.mjs"
+import { assertCleanDaemon, assertPreserved, parseEnvironment, parseInstallTimings, publishedInstallationFixture, readSystemCaBundle, redactOutput, requireProbeCompletion, verificationPassword, verifyInstalledContainers, verifyInstalledResources } from "./release-installation-smoke.mjs"
 
 test("installation HTTPS uses the distribution's available CA bundle and fails closed when none exists", async t => {
   const directory = mkdtempSync(path.join(tmpdir(), "linksense-ca-bundle-"))
@@ -26,21 +26,32 @@ test("installation accounts use random passwords within the application's 8–16
   }
 })
 
-test("published-version fixtures preserve the verified Docker identity and use the old state writer after service startup", t => {
-  const directory = mkdtempSync(path.join(tmpdir(), "linksense-published-fixture-"))
-  t.after(() => rmSync(directory, { recursive: true, force: true }))
-  const operations = ["fetch_manifest", "fetch_release_resources", "write_env", "write_pending_state", "load_runtime_env", "install_resources", "pull_images", "create_install_volumes", "prepare_tokenizer", "start_stack", "activate_management_cli", "write_success_state"]
-  const source = `set -eu
+for (const [tokenizerStep, earlyPublication] of [
+  ["prepare_tokenizer", false],
+  ["publish_tokenizer", false],
+  ["publish_tokenizer", true],
+]) {
+  test(`the published-version fixture preserves Docker identity and ${earlyPublication ? "early" : "late"} startup order with ${tokenizerStep}`, t => {
+    const directory = mkdtempSync(path.join(tmpdir(), "linksense-published-fixture-"))
+    t.after(() => rmSync(directory, { recursive: true, force: true }))
+    const operations = ["fetch_manifest", "fetch_release_resources", "write_env", "write_pending_state", "load_runtime_env", "install_resources", "pull_images", ...(earlyPublication ? [tokenizerStep, "create_install_volumes"] : ["create_install_volumes", tokenizerStep]), "start_stack", "activate_management_cli", "write_success_state"]
+    const source = `set -eu
 release_base() { printf 'https://fixture.example'; }
-${operations.map(name => `${name}() { printf '${name}\\n'; ${name === "write_pending_state" ? "STATE_STARTED_AT=fixture-started;" : name === "load_runtime_env" ? 'test "$docker_platform" = linux-arm64; test "$docker_endpoint" = unix:///var/run/docker.sock;' : name === "write_success_state" ? 'test "$1" = fixture-started;' : ""} }`).join("\n")}
+${operations.map(name => `${name}() {\n  printf '${name}\\n'; ${name === "write_pending_state" ? "STATE_STARTED_AT=fixture-started;" : name === "load_runtime_env" ? 'test "$docker_platform" = linux-arm64; test "$docker_endpoint" = unix:///var/run/docker.sock;' : name === "write_success_state" ? 'test "$1" = fixture-started;' : name === "pull_images" && earlyPublication ? tokenizerStep : ""}\n}`).join("\n")}
+install_action() {
+  pull_images
+  create_install_volumes
+${earlyPublication ? "" : `  ${tokenizerStep}\n`}  start_stack
+}
 log_stage "Stage 1: run the read-only host preflight."
 exit 77
 `
-  const result = spawnSync("sh", ["-c", publishedInstallationFixture(source)], { encoding: "utf8", env: { ...process.env, TMPDIR: directory, INSTALL_DIR: path.join(directory, "installation"), LINKSENSE_PLATFORM: "linux-arm64", LINKSENSE_DOCKER_SOCKET_SOURCE: "/var/run/docker.sock" } })
-  assert.equal(result.status, 0, result.stderr)
-  assert.deepEqual(result.stdout.trim().split("\n"), operations)
-  assert.throws(() => publishedInstallationFixture("unsupported installer"), /Unsupported/u)
-})
+    const result = spawnSync("sh", ["-c", publishedInstallationFixture(source)], { encoding: "utf8", env: { ...process.env, TMPDIR: directory, INSTALL_DIR: path.join(directory, "installation"), LINKSENSE_PLATFORM: "linux-arm64", LINKSENSE_DOCKER_SOCKET_SOURCE: "/var/run/docker.sock" } })
+    assert.equal(result.status, 0, result.stderr)
+    assert.deepEqual(result.stdout.trim().split("\n"), operations)
+    assert.throws(() => publishedInstallationFixture("unsupported installer"), /Unsupported/u)
+  })
+}
 
 test("the installation gate refuses any existing container, volume, or custom network", () => {
   const clean = { containers: "", volumes: "", networks: "bridge\nhost\nnone\n" }
@@ -54,6 +65,27 @@ test("environment parsing preserves complete values without executing shell expr
   assert.equal(parseEnvironment("# metadata\nPASSWORD=abc==\nCOMMAND=$(touch unexpected)\n").PASSWORD, "abc==")
   assert.equal(parseEnvironment("COMMAND=$(touch unexpected)\n").COMMAND, "$(touch unexpected)")
   for (const invalid of ["KEY=a\nKEY=b\n", "not an assignment\n", "KEY=value\rinjected"]) assert.throws(() => parseEnvironment(invalid))
+})
+
+test("installation timing files require a stable action, version, and stage list", () => {
+  const valid = [
+    "TIMINGS_FORMAT=1",
+    "TIMINGS_ACTION=install",
+    "TIMINGS_EDITION=core",
+    "TIMINGS_RELEASE_VERSION=v0.3.14",
+    "TIMINGS_TOTAL_SECONDS=803",
+    "TIMINGS_STAGE_1_NAME=Stage 1: preflight",
+    "TIMINGS_STAGE_1_SECONDS=11",
+    "TIMINGS_STAGE_2_NAME=Stage 2: pull",
+    "TIMINGS_STAGE_2_SECONDS=792",
+    "TIMINGS_STAGE_COUNT=2",
+    "",
+  ].join("\n")
+  const timings = parseInstallTimings(valid, "install")
+  assert.equal(timings.TIMINGS_STAGE_2_SECONDS, "792")
+  assert.throws(() => parseInstallTimings(valid, "repair"))
+  assert.throws(() => parseInstallTimings(valid.replace("TIMINGS_STAGE_COUNT=2", "TIMINGS_STAGE_COUNT=3"), "install"))
+  assert.throws(() => parseInstallTimings(valid.replace("TIMINGS_RELEASE_VERSION=v0.3.14", "TIMINGS_RELEASE_VERSION=latest"), "install"))
 })
 
 test("logs redact credentials, credential-bearing URLs, and bearer tokens", () => {

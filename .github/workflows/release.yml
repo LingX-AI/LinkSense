@@ -32,6 +32,7 @@ jobs:
       baseline_api: ${{ steps.baseline.outputs.BASELINE_API_IMAGE }}
       baseline_web: ${{ steps.baseline.outputs.BASELINE_WEB_IMAGE }}
       baseline_worker: ${{ steps.baseline.outputs.BASELINE_WORKER_IMAGE }}
+      compiled_ffmpeg: ${{ steps.ffmpeg.outputs.compiled }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -165,6 +166,21 @@ jobs:
         with:
           version: 12.25.1
           run_install: false
+      - name: Identify the frozen API audio package
+        id: ffmpeg
+        shell: bash
+        run: |
+          set -euo pipefail
+          if grep -Fxq "FROM \${BASELINE_NODE_IMAGE} AS voice-ffmpeg" deploy/docker/Dockerfile.api; then
+            test -f scripts/verify-voice-ffmpeg.sh
+            echo 'compiled=true' >> "$GITHUB_OUTPUT"
+          elif grep -Fxq "  && apt-get install --yes --no-install-recommends ffmpeg \\" deploy/docker/Dockerfile.api; then
+            # An explicitly selected older source used the Ubuntu APT package.
+            echo 'compiled=false' >> "$GITHUB_OUTPUT"
+          else
+            echo 'Unknown FFmpeg package in the frozen API build.' >&2
+            exit 1
+          fi
       - name: Validate and freeze release inputs before building images
         id: baseline
         env:
@@ -232,18 +248,6 @@ jobs:
             architecture: arm64
             platform: linux/arm64
             runner: ubuntu-24.04-arm
-          - name: runner
-            dockerfile: deploy/docker/Dockerfile.runner
-            target: controller
-            architecture: amd64
-            platform: linux/amd64
-            runner: ubuntu-24.04
-          - name: runner
-            dockerfile: deploy/docker/Dockerfile.runner
-            target: controller
-            architecture: arm64
-            platform: linux/arm64
-            runner: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -282,17 +286,34 @@ jobs:
             type=gha,scope=${{ matrix.name }}-${{ matrix.architecture }}
             ${{ matrix.name == 'api' && format('type=gha,scope=migrate-{0}', matrix.architecture) || '' }}
           cache-to: type=gha,mode=min,scope=${{ matrix.name }}-${{ matrix.architecture }},timeout=2m,ignore-error=true
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        if: matrix.name == 'api' && needs.prepare.outputs.compiled_ffmpeg == 'true'
+        with:
+          node-version: 24
+      - name: Install the API voice fixture encoder
+        if: matrix.name == 'api' && needs.prepare.outputs.compiled_ffmpeg == 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends ffmpeg
       - name: Smoke-test ${{ matrix.name }} candidate
         shell: bash
+        env:
+          COMPILED_FFMPEG: ${{ needs.prepare.outputs.compiled_ffmpeg }}
         run: |
           set -euo pipefail
           image="ghcr.io/lingx-ai/linksense-${{ matrix.name }}@${{ steps.build.outputs.digest }}"
           docker pull --platform "${{ matrix.platform }}" "$image"
           case "${{ matrix.name }}" in
-            api) docker run --rm --entrypoint node "$image" --version ;;
+            api)
+              if [ "$COMPILED_FFMPEG" = true ]; then
+                bash scripts/verify-voice-ffmpeg.sh smoke "$image"
+              else
+                test "$COMPILED_FFMPEG" = false
+                docker run --rm --entrypoint node "$image" --version
+              fi
+              ;;
             web) docker run --rm --entrypoint nginx "$image" -t ;;
-            migrate) docker run --rm --entrypoint pnpm "$image" --version ;;
-            runner) docker run --rm --entrypoint node "$image" --version ;;
+            migrate) docker run --rm --pull never --network none --env DATABASE_URL=postgresql://build:build@127.0.0.1:5432/build --entrypoint ./node_modules/.bin/prisma "$image" --version ;;
           esac
       - name: Record immutable ${{ matrix.platform }} candidate
         shell: bash
@@ -338,46 +359,122 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Build and publish worker candidate
-        id: build
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc
-        with:
-          context: .
-          file: deploy/docker/Dockerfile.runner
-          target: worker
-          platforms: ${{ matrix.platform }}
-          build-args: |
-            BASELINE_NODE_IMAGE=${{ needs.prepare.outputs.baseline_node }}
-            BASELINE_API_IMAGE=${{ needs.prepare.outputs.baseline_api }}
-            BASELINE_WEB_IMAGE=${{ needs.prepare.outputs.baseline_web }}
-            BASELINE_WORKER_IMAGE=${{ needs.prepare.outputs.baseline_worker }}
-          push: true
-          tags: ghcr.io/lingx-ai/linksense-worker:${{ needs.prepare.outputs.candidate_tag }}-${{ matrix.architecture }}
-          labels: |
-            org.opencontainers.image.source=https://github.com/${{ github.repository }}
-            org.opencontainers.image.revision=${{ needs.prepare.outputs.source_sha }}
-            org.opencontainers.image.version=${{ needs.prepare.outputs.release_version }}
-            org.opencontainers.image.licenses=${{ needs.prepare.outputs.license }}
-          provenance: mode=min
-          sbom: true
-          cache-from: type=gha,scope=worker-${{ matrix.architecture }}
-          cache-to: type=gha,mode=min,scope=worker-${{ matrix.architecture }},timeout=2m,ignore-error=true
-      - name: Smoke-test worker candidate
-        shell: bash
+      # The workflow may release a source commit that predates the Bake file.
+      - name: Load the dispatched Bake definition
         run: |
           set -euo pipefail
-          image="ghcr.io/lingx-ai/linksense-worker@${{ steps.build.outputs.digest }}"
-          docker pull --platform "${{ matrix.platform }}" "$image"
-          node scripts/worker-isolation-smoke.mjs "$image"
-          docker run --rm --network none --entrypoint node "$image" /opt/linksense/tooling/verify-kernel-headers.mjs
-      - name: Record immutable ${{ matrix.platform }} worker candidate
-        shell: bash
+          git fetch --no-tags --depth 1 origin "$GITHUB_SHA"
+          git show "$GITHUB_SHA:deploy/docker/runner-bake.hcl" > "$RUNNER_TEMP/linksense-runner-bake.hcl"
+      - name: Build and publish Runner and Worker together
+        id: build
+        uses: docker/bake-action@59cb1203cd42bcefd40a1b6d73b589e48c86040e # v7
+        env:
+          ARCHITECTURE: ${{ matrix.architecture }}
+          BASELINE_NODE_IMAGE: ${{ needs.prepare.outputs.baseline_node }}
+          BASELINE_WORKER_IMAGE: ${{ needs.prepare.outputs.baseline_worker }}
+          SOURCE_URL: https://github.com/${{ github.repository }}
+          SOURCE_REVISION: ${{ needs.prepare.outputs.source_sha }}
+          RELEASE_VERSION: ${{ needs.prepare.outputs.release_version }}
+          RELEASE_LICENSE: ${{ needs.prepare.outputs.license }}
+        with:
+          source: .
+          files: ${{ runner.temp }}/linksense-runner-bake.hcl
+          targets: runner,worker
+          set: |
+            runner.tags=ghcr.io/lingx-ai/linksense-runner:${{ needs.prepare.outputs.candidate_tag }}-${{ matrix.architecture }}
+            worker.tags=ghcr.io/lingx-ai/linksense-worker:${{ needs.prepare.outputs.candidate_tag }}-${{ matrix.architecture }}
+          push: true
+          provenance: mode=min
+          sbom: true
+      - name: Record immutable ${{ matrix.platform }} candidates
+        env:
+          ARCHITECTURE: ${{ matrix.architecture }}
+          BUILD_METADATA: ${{ steps.build.outputs.metadata }}
         run: |
           set -euo pipefail
           mkdir image-reference
-          printf '%s\n' \
-            "ghcr.io/lingx-ai/linksense-worker@${{ steps.build.outputs.digest }}" \
-            > "image-reference/worker-${{ matrix.architecture }}"
+          for component in runner worker; do
+            digest=$(jq -er --arg name "$component" \
+              '.[$name]["containerimage.digest"] | select(test("^sha256:[0-9a-f]{64}$"))' \
+              <<< "$BUILD_METADATA")
+            printf 'ghcr.io/lingx-ai/linksense-%s@%s\n' "$component" "$digest" > "image-reference/$component-$ARCHITECTURE"
+          done
+      - name: Verify the shared Runner application layer
+        env:
+          ARCHITECTURE: ${{ matrix.architecture }}
+        run: |
+          set -euo pipefail
+          recipe=deploy/docker/Dockerfile.runner
+          if grep -Fxq 'COPY --from=build --chown=root:root /opt/linksense-runner ./' "$recipe" &&
+             grep -Fxq 'COPY --from=build --chown=root:root /opt/linksense-runner /app/' "$recipe"; then
+            echo 'Frozen source uses the original Runner package recipe.'
+            exit 0
+          fi
+          scratch=$(mktemp -d)
+          trap 'rm -rf "$scratch"' EXIT
+          inspect_manifest() {
+            local reference=$1 actual
+            timeout --kill-after=15s 120 docker buildx imagetools inspect "$reference" --raw > "$scratch/manifest.json" || return
+            actual=$(sha256sum "$scratch/manifest.json") || return
+            if [ "sha256:${actual%% *}" != "${reference##*@}" ]; then
+              echo "Manifest bytes do not match $reference." >&2
+              return 1
+            fi
+          }
+          app_layer() {
+            local image=$1 digest config
+            inspect_manifest "$image" || return
+            if jq -e 'has("manifests")' "$scratch/manifest.json" >/dev/null; then
+              digest=$(jq -er --arg arch "$ARCHITECTURE" '
+                [.manifests[] | select(.platform.os == "linux" and .platform.architecture == $arch)]
+                | select(length == 1) | first | .digest | select(test("^sha256:[0-9a-f]{64}$"))
+              ' "$scratch/manifest.json") || return
+              image="${image%@*}@$digest"
+              inspect_manifest "$image" || return
+            fi
+            config=$(timeout --kill-after=15s 120 docker buildx imagetools inspect "$image" --format '{{json .Image}}') || return
+            jq -erc --arg arch "$ARCHITECTURE" --slurpfile manifests "$scratch/manifest.json" '
+              select(.os == "linux" and .architecture == $arch)
+              | $manifests[0].layers as $layers
+              | [.history[] | select(.empty_layer != true)] as $history
+              | select(($history | length) == ($layers | length) and ($history | length) == (.rootfs.diff_ids | length))
+              | ($history | map(.created_by | startswith("COPY --chown=root:root /opt/linksense-runner /app/ ")) | indices(true)) as $matches
+              | select(($matches | length) == 1) | $matches[0] as $i
+              | {digest: $layers[$i].digest, size: $layers[$i].size, diff_id: .rootfs.diff_ids[$i]}
+              | select((.digest | test("^sha256:[0-9a-f]{64}$")) and .size > 0 and (.diff_id | test("^sha256:[0-9a-f]{64}$")))
+            ' <<< "$config"
+          }
+          runner_layer=$(app_layer "$(cat "image-reference/runner-$ARCHITECTURE")")
+          worker_layer=$(app_layer "$(cat "image-reference/worker-$ARCHITECTURE")")
+          if [ "$runner_layer" != "$worker_layer" ]; then
+            echo 'Runner and Worker application layers differ.' >&2
+            exit 1
+          fi
+          printf 'linux/%s shared Runner application layer %s\n' "$ARCHITECTURE" "$runner_layer"
+      - name: Smoke-test Runner candidate
+        env:
+          ARCHITECTURE: ${{ matrix.architecture }}
+        run: |
+          set -euo pipefail
+          image=$(cat "image-reference/runner-$ARCHITECTURE")
+          docker pull --platform "linux/$ARCHITECTURE" "$image"
+          docker run --rm --entrypoint node "$image" --version
+      - name: Smoke-test worker candidate
+        env:
+          ARCHITECTURE: ${{ matrix.architecture }}
+        run: |
+          set -euo pipefail
+          image=$(cat "image-reference/worker-$ARCHITECTURE")
+          docker pull --platform "linux/$ARCHITECTURE" "$image"
+          node scripts/worker-isolation-smoke.mjs "$image"
+          docker run --rm --network none --entrypoint node "$image" /opt/linksense/tooling/verify-kernel-headers.mjs
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: image-platform-runner-${{ matrix.architecture }}
+          path: image-reference/runner-${{ matrix.architecture }}
+          if-no-files-found: error
+          retention-days: 3
+          overwrite: true
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: image-platform-worker-${{ matrix.architecture }}
@@ -536,6 +633,22 @@ jobs:
           node scripts/release-image-inventory.mjs upstream-env release-inputs/upstream-images.env > verified-inputs/upstream-images.env
           cp release-inputs/runtime-images.env verified-inputs/runtime-images.env
           sh scripts/scan-release-images.sh image-references verified-inputs image-security-reports "$SCAN_PLATFORM" application
+      - name: Scan the verified upstream FFmpeg source version
+        # The same source pin is verified by both native API build jobs.
+        if: ${{ !cancelled() && matrix.architecture == 'amd64' && needs.prepare.outputs.compiled_ffmpeg == 'true' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/linksense-grype"
+          curl --proto '=https' --tlsv1.2 --retry 3 --retry-all-errors --retry-delay 2 \
+            --connect-timeout 15 --max-time 300 -fsSL \
+            https://github.com/anchore/grype/releases/download/v0.121.3/grype_0.121.3_linux_amd64.tar.gz \
+            -o "$RUNNER_TEMP/linksense-grype/grype.tar.gz" >> image-security-reports/setup.log 2>&1
+          printf 'e9da18cc1429e786722e32161288103600efffd8e483c90761f90485bd1bec85  %s\n' \
+            "$RUNNER_TEMP/linksense-grype/grype.tar.gz" | sha256sum -c - >> image-security-reports/setup.log 2>&1
+          tar -xzf "$RUNNER_TEMP/linksense-grype/grype.tar.gz" -C "$RUNNER_TEMP/linksense-grype" grype
+          export PATH="$RUNNER_TEMP/linksense-grype:$PATH"
+          bash scripts/verify-voice-ffmpeg.sh scan "$(cat image-references/api)" image-security-reports
       - name: Save image vulnerability reports and failure diagnostics
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
@@ -618,9 +731,18 @@ jobs:
         cpu-mode: [strict, compatible]
         platform:
           - architecture: amd64
+            label: ubuntu-24
             runner: ${{ vars.LINKSENSE_INSTALLATION_RUNNER_AMD64 || 'ubuntu-24.04' }}
           - architecture: arm64
+            label: ubuntu-24
             runner: ${{ vars.LINKSENSE_INSTALLATION_RUNNER_ARM64 || 'ubuntu-24.04-arm' }}
+        include:
+          - edition: core
+            cpu-mode: strict
+            platform:
+              architecture: amd64
+              label: ubuntu-22
+              runner: ubuntu-22.04
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -676,14 +798,57 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: installation-${{ matrix.edition }}-${{ matrix.platform.architecture }}-${{ matrix.cpu-mode }}
+          name: installation-${{ matrix.edition }}-${{ matrix.platform.architecture }}-${{ matrix.platform.label }}-${{ matrix.cpu-mode }}
           path: installation-reports/
           if-no-files-found: error
           retention-days: 30
           overwrite: true
 
+  mirror-acr:
+    needs: [prepare, assets]
+    # GitHub-hosted runners can only reach the ACR public endpoint. Enable its
+    # access control whitelist for this runner, or mirror from inside the VPC
+    # outside this workflow.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ needs.prepare.outputs.source_sha }}
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: release-assets
+          path: release-assets
+      - name: Install skopeo
+        shell: bash
+        run: |
+          set -euo pipefail
+          command -v skopeo >/dev/null 2>&1 || {
+            sudo apt-get update
+            sudo apt-get install --yes skopeo
+          }
+      - name: Mirror verified images to the company ACR
+        shell: bash
+        env:
+          ACR_REGISTRY: ${{ vars.ACR_REGISTRY || 'linksense-registry.cn-shenzhen.cr.aliyuncs.com' }}
+          ACR_REPOSITORY: ${{ vars.ACR_REPOSITORY || 'rainbow/linksense' }}
+          ACR_USERNAME: ${{ secrets.ACR_USERNAME }}
+          ACR_PASSWORD: ${{ secrets.ACR_PASSWORD }}
+        run: |
+          set -euo pipefail
+          test -n "$ACR_USERNAME" && test -n "$ACR_PASSWORD" || {
+            echo "ACR_USERNAME and ACR_PASSWORD repository secrets are required." >&2
+            exit 1
+          }
+          node scripts/release-image-mirror.mjs --manifest release-assets/release-manifest.env --verify-anonymous
+
   release:
-    needs: [prepare, image-indexes, assets, image-security, storage-upgrade, installation-smoke]
+    needs: [prepare, image-indexes, assets, image-security, storage-upgrade, mirror-acr, installation-smoke]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -757,12 +922,15 @@ jobs:
         shell: bash
         env:
           RELEASE_VERSION: ${{ needs.prepare.outputs.release_version }}
+          ACR_REGISTRY: ${{ vars.ACR_REGISTRY || 'linksense-registry.cn-shenzhen.cr.aliyuncs.com' }}
+          ACR_REPOSITORY: ${{ vars.ACR_REPOSITORY || 'rainbow/linksense' }}
         run: |
           {
             echo "## LinkSense $RELEASE_VERSION published"
             echo
             echo "- GitHub Release access follows the repository's current visibility."
             echo "- Eleven GHCR images are public and anonymously pullable."
+            echo "- Verified image digests were mirrored to the company ACR: ${ACR_REGISTRY:-linksense-registry.cn-shenzhen.cr.aliyuncs.com}/${ACR_REPOSITORY:-rainbow/linksense}."
             echo "- Release assets have been downloaded and verified before publication."
             echo "- Core and Full installation, repair, and available prior-release upgrade checks passed on amd64 and arm64."
             echo "- Release: https://github.com/$GITHUB_REPOSITORY/releases/tag/$RELEASE_VERSION"

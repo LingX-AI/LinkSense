@@ -55,7 +55,7 @@ COPY --chmod=0444 LICENSE /usr/share/licenses/linksense/LICENSE
 COPY --chmod=0444 LICENSE-EXCEPTIONS.md ATTRIBUTION.md TRADEMARK.md NOTICE /usr/share/licenses/linksense/
 ENV LINKSENSE_PNPM_VERSION=${PNPM_VERSION}
 WORKDIR /app
-COPY --from=build --chown=root:root /opt/linksense-runner ./
+COPY --link --from=build --chown=root:root /opt/linksense-runner /app/
 ENV NODE_ENV=production
 ENV HOME=/home/node
 USER root
@@ -95,7 +95,7 @@ RUN install -d -o root -g root -m 0755 /opt/linksense/codex-home-template
 COPY --chown=root:root --chmod=0444 deploy/codex-home-template/config.toml /opt/linksense/codex-home-template/config.toml
 RUN setpriv --reuid=1000 --regid=1000 --clear-groups \
   test -r /opt/linksense/codex-home-template/config.toml
-COPY --from=build --chown=root:root /opt/linksense-runner /app/
+COPY --link --from=build --chown=root:root /opt/linksense-runner /app/
 COPY --chown=root:root --chmod=0444 deploy/docker/worker-isolation-smoke.mjs /opt/linksense/worker-isolation-smoke.mjs
 WORKDIR /app
 ENV NODE_ENV=production

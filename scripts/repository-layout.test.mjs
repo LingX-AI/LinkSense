@@ -44,9 +44,29 @@ test("release and verification workflows resolve every application Dockerfile fr
         if (entry.dockerfile) dockerfiles.add(entry.dockerfile);
       }
       for (const step of job.steps ?? []) {
-        if (!step.uses?.startsWith("docker/build-push-action@")) continue;
-        assert.equal(step.with.context, ".");
-        if (!step.with.file.startsWith("${{")) dockerfiles.add(step.with.file);
+        if (step.uses?.startsWith("docker/build-push-action@")) {
+          assert.equal(step.with.context, ".");
+          if (!step.with.file.startsWith("${{")) dockerfiles.add(step.with.file);
+        }
+        if (step.uses?.startsWith("docker/bake-action@")) {
+          assert.equal(step.with.source, ".");
+          const plan = JSON.parse(execFileSync("docker", [
+            "buildx", "bake", "--file", path.join(root, "deploy/docker/runner-bake.hcl"),
+            "--print", ...step.with.targets.split(","),
+          ], {
+            cwd: root, env: { ...process.env, ARCHITECTURE: "amd64" }, encoding: "utf8",
+            stdio: ["ignore", "pipe", "pipe"], timeout: 30_000,
+          }));
+          assert.deepEqual(Object.keys(plan.target).sort(), ["runner", "worker"]);
+          for (const [name, target] of Object.entries(plan.target)) {
+            assert.equal(path.resolve(root, target.context), root);
+            dockerfiles.add(target.dockerfile);
+            assert.deepEqual(target["cache-from"], [{ type: "gha", scope: `${name}-amd64` }]);
+            assert.deepEqual(target["cache-to"], [
+              { type: "gha", scope: `${name}-amd64`, mode: "min", timeout: "2m", "ignore-error": "true" },
+            ]);
+          }
+        }
       }
     }
     assert.deepEqual([...dockerfiles].sort(), expected, file);

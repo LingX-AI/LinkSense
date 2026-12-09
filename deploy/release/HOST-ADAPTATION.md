@@ -144,10 +144,10 @@ fall back to HTTP/1.1. Authentication, certificate and integrity failures stop.
 Digest-keyed cached resources are verified before reuse. Partial known-digest
 files can resume, but must pass the final hash; rejected ranges restart cleanly.
 
-Images are pinned by digest and reused when present. Pulls have a 20-minute
-per-attempt cap within a 45-minute phase deadline, with up to three attempts for
-transient failures when no fallback source is configured. Docker commands have
-deadlines, and readiness requests bypass shell proxies for loopback.
+Images are pinned by digest and reused when present. Up to four downloads run
+at once, including Full's tokenizer. Image pulls have a 20-minute per-source
+cap within a 45-minute phase deadline. Docker commands have deadlines, and
+readiness requests bypass shell proxies for loopback.
 
 ## Network and proxies
 
@@ -210,17 +210,20 @@ TLS checks, or print proxy credentials.
 
 ### Registry mirrors for release images
 
-In releases that include mirror fallback, the installer checks the local image
-cache and tries the origin from the verified release manifest. For public
-LinkSense application and service images from GHCR, `ghcr.nju.edu.cn` and
-`ghcr.dockerproxy.net` are default fallbacks. The installer ranks them using
-short HTTPS requests from the installation host and reuses a successful source
-for the remaining images from that origin. Using `script` (provided by macOS or util-linux), Docker's
-progress is observed: a pull without download or extraction progress for the first
-30 seconds is stopped, then the next source is tried. A cached layer alone
-does not count as progress. A progressing pull is not capped at 30 seconds.
-If `script` is missing, preflight asks for it before
-creating installation state rather than silently dropping the start timeout.
+The installer checks the local image cache before making network requests. For
+every other image it tries the company Shenzhen ACR repository
+`linksense-registry.cn-shenzhen.cr.aliyuncs.com/rainbow/linksense` first and
+falls back to the original GHCR or Docker Hub reference when that pull fails.
+Both references carry the same immutable digest, so either source pulls
+identical bytes. Gateway and BusyBox start alongside larger images so a
+registry failure can surface early while the longest downloads are underway.
+
+Using `script` (provided by macOS or util-linux), Docker's progress is observed:
+a pull without download or extraction progress for the first 30 seconds is
+stopped, then the original registry is tried. A cached layer alone does not
+count as progress. A progressing candidate may continue for up to 20 minutes.
+If `script` is missing, preflight asks for it before creating installation
+state rather than silently dropping the start timeout.
 
 The same immutable digest is required at every registry. The verified release
 manifest is unchanged; Compose and the Runner use the verified image reference
@@ -228,42 +231,33 @@ actually pulled. An interrupted install or repair can reuse a locally cached
 reference with the same digest. A failed pull does not switch the installed
 runtime to an unverified reference.
 
-To supply a trusted mirror, set `LINKSENSE_IMAGE_MIRRORS` to a semicolon-separated
-list of `origin=mirror-host[:port][/prefix]` mappings. This replaces the default
-list; include mappings for each origin you need. Use `off` to disable registry
-fallbacks. The mirror must serve the original repository path after its optional
-prefix, over HTTPS, and support the pinned digest. For example, given an
-organization mirror and an already downloaded Core bootstrap:
+Release automation mirrors all manifest images to the company ACR repository
+before publishing. See [ACR image mirror](../../docs/development/acr-image-mirror.md)
+for the required GitHub secrets, variables, endpoints, and verification steps.
 
-```sh
-# Linux (use only this block for Linux)
-sudo --preserve-env=http_proxy,https_proxy,HTTP_PROXY,HTTPS_PROXY,ALL_PROXY,all_proxy,NO_PROXY,no_proxy \
-  env LINKSENSE_IMAGE_MIRRORS='ghcr.io=mirror.example/ghcr;docker.io=mirror.example/hub' sh install-core.sh
-```
-
-```sh
-# macOS (without sudo)
-LINKSENSE_IMAGE_MIRRORS='ghcr.io=mirror.example/ghcr;docker.io=mirror.example/hub' sh install-core.sh
-```
-
-Replace the example mappings with real ones. The same setting works with
-`--check-network`; supply it again for an upgrade that needs your custom routes.
-Docker Hub, Quay, and other registries have no built-in fallback. If all sources
-fail, the installer reports `[LS_HOST_pull]` and asks for a working Engine proxy
-or trusted mirror. Registry mirrors do not mirror GitHub release files; Full
-tokenizer assets use the separate setting below. Older immutable installers do
-not support this option.
+Set `LINKSENSE_IMAGE_MIRROR=off` to pull only from the original registries, for
+example when the ACR endpoint is not reachable. No third-party registry mirror
+is configured. If all sources fail, the installer reports `[LS_HOST_pull]` and
+asks for a working Engine proxy or an approved mirror.
+Registry mirrors do not mirror GitHub release files; Full tokenizer assets use
+the separate setting below.
 
 ### Tokenizer asset mirrors for Full
 
 Full downloads the pinned tokenizer files listed in the verified release
-manifest. For each file the installer tries the manifest URL first, then
-mirrors configured for its host, and accepts a download only when it matches
-the manifest SHA-256.
-When `LINKSENSE_HUGGINGFACE_MIRRORS` is unset, `huggingface.co` falls back to
-`hf-mirror.com`. Use the same semicolon-separated `origin=mirror-host[:port][/prefix]`
-syntax as `LINKSENSE_IMAGE_MIRRORS`, or `off` to disable fallback. The mirror
+manifest. When `LINKSENSE_HUGGINGFACE_MIRRORS` is unset, the installer tries
+the company static mirror at `linksense.org/hf` first, then `hf-mirror.com`,
+then `huggingface.co`, and accepts a download only when it matches the manifest
+SHA-256.
+Set `LINKSENSE_HUGGINGFACE_MIRRORS` to a semicolon-separated
+`origin=mirror-host[:port][/prefix]` list to use different mirrors (explicit
+lists keep the manifest URL first), or `off` to disable fallback. A mirror
 must serve the original file path after its optional prefix, over HTTPS.
+On the linksense.org host, the company mirror is refreshed daily and on demand
+with `/www/wwwroot/linksense-static/sync-tokenizer.sh`; a revision that is not
+mirrored yet falls back to the sources above. See
+[linksense.org download mirrors](../../docs/development/linksense-org-mirrors.md)
+for the server-side proxy and mirror maintenance.
 
 ```sh
 # Linux: supply the setting through the same elevation used for the installer
@@ -273,7 +267,8 @@ sudo --preserve-env=http_proxy,https_proxy,HTTP_PROXY,HTTPS_PROXY,ALL_PROXY,all_
 
 The first file that downloads successfully selects the source used for the
 remaining tokenizer files. `--check-network` applies the same order and reports
-the source it would use. `LINKSENSE_IMAGE_MIRRORS` does not apply to these files.
+the source it would use. The image mirror setting (`LINKSENSE_IMAGE_MIRROR`)
+does not apply to these files.
 
 ### Run the network check
 
@@ -322,7 +317,8 @@ tools for `linksense doctor --network`.
 
 Network diagnostics report each channel independently and exit nonzero if any
 check fails. They GET the actual release manifest; the default GitHub release
-source also checks the bootstrap, first on linksense.org and then on GitHub raw.
+source also checks the bootstrap, first on linksense.org and then on GitHub raw
+(see [linksense.org download mirrors](../../docs/development/linksense-org-mirrors.md)).
 Custom sources with bundled diagnostics do not require GitHub connectivity; the
 fallback for older release installers needs the linksense.org mirror or
 raw.githubusercontent.com to download the shared diagnostic helper. Before
@@ -340,6 +336,57 @@ switch the running deployment to the working source. No containers are executed 
 services, credentials or volumes are changed; pulled images remain cached.
 This mode diagnoses download/pull connectivity, not deployed service health:
 run plain `linksense doctor` for local health checks.
+
+`linksense diagnose [--logs]` writes a support archive under
+`<install dir>/diagnostics/` with the installed version and release digest,
+Docker version/info, Compose status, plain `linksense doctor` output and any
+recorded install timings. It does not copy `.env`, `install-state.env` or
+service logs by default; `--logs` adds recent service logs, which may contain
+user content or credentials. Proxy credentials and common secret fields are
+redacted before packaging. The archive is created with owner-only permissions.
+`linksense diagnose --json` prints a machine-readable summary of the archive
+instead of the localized message; the archive also contains `summary.json`.
+Doctor failures are prefixed with the failing category (`[host]`, `[config]`,
+`[services]`) so support can route the report.
+
+Successful install, repair and upgrade runs write
+`<install dir>/install-timings.env` with owner-only permissions. The file uses
+stable `TIMINGS_*` fields for the action, edition, release, total duration and
+each stage. `linksense diagnose` includes it, and the installer lifecycle
+workflow copies it into the uploaded installation report.
+
+`linksense upgrade --check` fetches the latest release manifest and reports
+whether the installed version is current without changing state.
+`linksense uninstall` stops and removes the running services while keeping data
+volumes and the installation; `linksense uninstall --purge` asks for the word
+`purge`, then removes the data volumes, installation directory and launcher.
+When `--check-network` fails, the installer probes common local proxy ports
+(7890, 10808 and 10809) and prints a retry hint when one works.
+`linksense status --json` prints the installed version, edition, platform,
+port, public URL and readiness as JSON. `linksense backup list` lists the
+validated pre-upgrade PostgreSQL dumps in the backup volume without modifying
+them. On macOS, a successful install opens the public URL once with the system
+opener.
+
+`linksense convert --to full|core` switches editions without changing the
+release. `--check` checks the target edition's resources and Docker storage,
+the existing volumes and the space for the PostgreSQL dump and backup. The
+space check requires the installed PostgreSQL service to be running. For an
+interrupted conversion, `--check` verifies the existing backup instead. It
+verifies Full tokenizer checksums and sizes in temporary storage, uses cached
+digest-pinned images for its probes, and reports how many target images are
+cached and how many need pulling. Registry access is tested during actual
+pulls. A real conversion pulls missing images, drains active work, creates or
+reuses a verified PostgreSQL backup, switches the runtime environment and
+Compose edition, runs the migration and verifies readiness. Core→Full
+generates the Full secrets and creates the
+Elasticsearch and tokenizer volumes; Full→Core stops the knowledge services but
+preserves their volumes and data. Interrupted conversions resume from
+`upgrade.pending` by running the same conversion command. While the checkpoint
+exists, `linksense status --json` reports `ready: false` and service-management
+commands such as `start`, `repair`, and `uninstall` are blocked. The installed
+release must provide `convert.sh`; releases
+published before this command do not support conversion.
 
 Linux `sudo` normally removes proxy variables. Updated management launchers and
 CLI elevation preserve only `http_proxy`, `https_proxy`, `HTTP_PROXY`,

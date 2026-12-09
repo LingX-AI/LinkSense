@@ -98,8 +98,9 @@ test("the Docling baseline pins the CPU image and Core wheel expected by the API
   assert.ok(serveVersion, "docling serve version is missing from the API config")
   assert.ok(coreVersion, "docling core version is missing from the API config")
   const upstreamImage = JSON.parse(baselineSources).DOCLING
+  assert.match(upstreamImage, /@sha256:[a-f0-9]{64}$/u)
   assert.equal(
-    upstreamImage,
+    upstreamImage.slice(0, upstreamImage.indexOf("@")),
     `quay.io/docling-project/docling-serve-cpu:v${serveVersion}`,
   )
   assert.equal(/^ARG UPSTREAM_IMAGE=(.+)$/mu.exec(dockerfile)?.[1], upstreamImage)

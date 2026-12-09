@@ -988,13 +988,17 @@ describe("conversation activity typography", () => {
     )
   })
 
-  it("horizontally aligns reconnect content and delegates shimmer to shadcn", () => {
+  it("keeps inline retry progress compact and delegates shimmer to shadcn", () => {
     const reconnectRule = conversationStyles.match(
       /(?:^|\n)\.turn-reconnecting-activity\s*\{([^}]*)\}/u
     )?.[1]
 
     expect(reconnectRule).toMatch(/align-items:\s*center;/u)
     expect(reconnectRule).toMatch(/width:\s*fit-content;/u)
+    expect(reconnectRule).toMatch(/font-size:\s*var\(--app-ui-font-size\);/u)
+    expect(reconnectRule).toMatch(
+      /line-height:\s*var\(--app-ui-compact-line-height\);/u
+    )
     expect(conversationStyles).toMatch(
       /\.turn-reconnecting-activity\s*>\s*\[data-slot="marker-icon"\]\s*\{[^}]*margin-top:\s*0;/u
     )
