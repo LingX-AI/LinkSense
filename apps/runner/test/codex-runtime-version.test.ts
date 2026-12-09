@@ -1,3 +1,4 @@
+import { AI_HARNESS_VERSIONS } from "@linksense/ai-adapter";
 import { describe, expect, it, vi } from "vitest";
 
 import runtimeVersion from "../src/codex/runtime-version.json" with { type: "json" };
@@ -8,6 +9,10 @@ import {
 } from "../src/codex/runtime-version.js";
 
 describe("the repository-pinned Codex runtime", () => {
+  it("pins the native Worker to the same Codex version as the workspace adapter", () => {
+    expect(CODEX_SCHEMA_VERSION).toBe(AI_HARNESS_VERSIONS.runtimes.codex);
+  });
+
   it("checks the configured executable against the adapter version, ignoring environment version overrides", async () => {
     vi.stubEnv("CODEX_VERSION", "999.0.0");
     const run = vi.fn<CodexVersionCommand>().mockResolvedValue({

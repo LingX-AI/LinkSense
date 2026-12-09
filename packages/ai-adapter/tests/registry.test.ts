@@ -47,6 +47,21 @@ describe("@linksense/ai-adapter", () => {
     ).toBe(AI_HARNESS_VERSIONS.runtimes.codex);
   });
 
+  it("ships an exact release-age exception inside the standalone Codex bootstrap", async () => {
+    const recipe = await createHarness("codex").getBootstrap?.();
+    const config = recipe?.files.find(({ path }) =>
+      path === `${recipe.bootstrapDir}/pnpm-workspace.yaml`,
+    );
+    expect(config).toBeDefined();
+    if (!config) throw new Error("Codex bridge workspace policy is missing");
+    const version = AI_HARNESS_VERSIONS.runtimes.codex;
+    expect(JSON.parse(config.content)).toEqual({
+      minimumReleaseAgeExclude: [
+        `@openai/codex@${version} || ${version}-darwin-arm64 || ${version}-darwin-x64 || ${version}-linux-arm64 || ${version}-linux-x64 || ${version}-win32-arm64 || ${version}-win32-x64`,
+      ],
+    });
+  });
+
   it("bootstraps the locked latest DSH ACP runtime", async () => {
     const bootstrap = await createHarness("dsh").getBootstrap?.();
     const bridgePackage = bootstrap?.files.find(({ path }) =>
