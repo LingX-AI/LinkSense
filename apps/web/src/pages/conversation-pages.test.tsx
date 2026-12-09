@@ -495,6 +495,38 @@ describe("archived conversation pagination", () => {
     }
   )
 
+  it.each([
+    ["pi", "codex"],
+    ["codex", "pi"],
+  ] as const)(
+    "uses a saved %s task's capabilities independently of the %s default",
+    async (storedHarness, defaultHarness) => {
+      const fixture = renderPrewarmPage(defaultHarness, storedHarness)
+      const interaction = userEvent.setup()
+      if (defaultHarness === "codex")
+        await waitFor(() => expect(fixture.prewarms).toHaveLength(1))
+      await interaction.click(
+        screen.getByRole("button", { name: "测试切换已有任务" })
+      )
+      await screen.findByRole("textbox", { name: "任务输入框" })
+
+      if (storedHarness === "codex") {
+        expect(screen.getByRole("button", { name: "添加内容" })).toBeVisible()
+        await waitFor(() =>
+          expect(fixture.prewarms.map(({ body }) => body)).toContainEqual({
+            conversation_id: "existing-prewarm-task",
+            collaboration_mode: "default",
+          })
+        )
+      } else {
+        expect(screen.queryByRole("button", { name: "添加内容" })).toBeNull()
+        expect(fixture.prewarms.map(({ body }) => body)).toEqual([
+          { collaboration_mode: "default" },
+        ])
+      }
+    }
+  )
+
   it("keeps the current new-task reservation when an earlier page replies late", async () => {
     const fixture = renderPrewarmPage()
     const interaction = userEvent.setup()
@@ -4336,11 +4368,15 @@ function PrewarmProbePage() {
   )
 }
 
-function renderPrewarmPage(aiHarness?: AiHarnessKind) {
+function renderPrewarmPage(
+  aiHarness?: AiHarnessKind,
+  existingHarness: AiHarnessKind = "codex"
+) {
   const createdId = "71000000-0000-4000-8000-000000000008"
   const createdTask = {
     ...conversation(createdId, "Text task"),
     archived: false,
+    ai_harness: aiHarness ?? "codex",
   }
   const prewarms: Array<{
     body: unknown
@@ -4405,6 +4441,7 @@ function renderPrewarmPage(aiHarness?: AiHarnessKind) {
             project_id: null,
             id: "existing-prewarm-task",
             title: "已有任务",
+            ai_harness: existingHarness,
             archived: false,
             updated_at: "2026-09-08T00:00:00.000Z",
             execution_status: "idle",

@@ -4382,6 +4382,21 @@ export const zhCN = {
       login: "登录方式",
       maintenance: "系统维护",
     },
+    aiHarness: {
+      title: "默认 Agent",
+      description:
+        "此设置只能保存一次，仅对新建的普通任务生效。已有任务继续使用原来的 Agent。",
+      current: "当前默认 Agent",
+      choose: "选择 Agent",
+      fullFeatures: "支持文本任务以及文件、工具、计划和目标等功能。",
+      textTasks: "支持纯文本任务和续聊，不支持附件、工具、计划或目标。",
+      unavailable: "当前运行环境不可用。",
+      noneAvailable: "当前没有可选的 Agent。请检查执行服务后重新加载此页。",
+      environmentOverride: "默认 Agent 由环境变量指定，不能在此修改。",
+      locked: "默认 Agent 已保存，不能再次更改。",
+      save: "保存默认 Agent",
+      saved: "已保存默认 Agent。",
+    },
     concurrency: {
       title: "任务并发",
       description:

@@ -4704,6 +4704,22 @@ export const enUS = {
       login: "Sign-in methods",
       maintenance: "System maintenance",
     },
+    aiHarness: {
+      title: "Default Agent",
+      description:
+        "You can save this setting once. It applies to new regular tasks only. Existing tasks keep their original Agent.",
+      current: "Current default Agent",
+      choose: "Choose an Agent",
+      fullFeatures: "Supports text tasks, files, tools, plans, and goals.",
+      textTasks:
+        "Supports text-only tasks and follow-up messages, without attachments, tools, plans, or goals.",
+      unavailable: "Unavailable in the current runtime environment.",
+      noneAvailable: "No Agents are available. Check the execution service and reload this page.",
+      environmentOverride: "An environment variable sets the default Agent. You can’t change it here.",
+      locked: "The default Agent has been saved and can’t be changed.",
+      save: "Save Default Agent",
+      saved: "Default Agent saved.",
+    },
     concurrency: {
       title: "Task concurrency",
       description:

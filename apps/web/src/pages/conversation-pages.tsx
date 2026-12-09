@@ -669,9 +669,8 @@ export function ConversationPage({
   const isNew = !conversationId || conversationId === "new"
   const { t } = useTranslation()
   const productName = useProductName()
-  const installedHarness =
+  const defaultHarness =
     useContext(BootstrapContext)?.bootstrap?.ai_harness ?? DEFAULT_AI_HARNESS
-  const textOnly = installedHarness !== "codex"
   const { user, refreshUser } = useAuth()
   const personalizationQuery = usePersonalization()
   const navigate = useNavigate()
@@ -1056,6 +1055,10 @@ export function ConversationPage({
     ...conversationDetailQueryOptions(conversationId),
     enabled: !isNew,
   })
+  const textOnly =
+    (isNew
+      ? defaultHarness
+      : (conversationQuery.data?.ai_harness ?? DEFAULT_AI_HARNESS)) !== "codex"
   const [visibleMessageIds, setVisibleMessageIds] = useState<string[]>([])
   const handleVisibleMessageChange = useCallback((ids: string[]) => {
     setVisibleMessageIds((previous) =>
@@ -1567,16 +1570,21 @@ export function ConversationPage({
       latestTurnStatus: latestConversationTurn?.status,
       turnExecutionActive,
     })
-  const collaborationMode = isNew
-    ? newTaskCollaborationMode
-    : (conversation?.collaboration_mode ?? "default")
+  const collaborationMode = textOnly
+    ? "default"
+    : isNew
+      ? newTaskCollaborationMode
+      : (conversation?.collaboration_mode ?? "default")
   const planMode = collaborationMode === "plan"
   const goalMode =
-    goalModeState.conversationId === conversationId && goalModeState.enabled
+    !textOnly &&
+    goalModeState.conversationId === conversationId &&
+    goalModeState.enabled
   // The cloud browser preview is mounted into the shared conversation preview
   // slot and only after the current owner, conversation and surface have
   // loaded; the server still authorizes every frame and control request.
   const browserPanelAvailable = Boolean(
+    !textOnly &&
     user &&
     conversation &&
     conversation.id === conversationId &&
@@ -3117,7 +3125,7 @@ export function ConversationPage({
       if (suppressEmptyStateUntilFirstMessage) {
         setPendingFirstMessageConversationId(newConversationPlaceholderId)
       }
-      const prewarmedConversationId = claimPrewarm()
+      const prewarmedConversationId = textOnly ? null : claimPrewarm()
       const createdConversation = await apiRequest("/conversations", {
         method: "POST",
         body: {
@@ -7118,7 +7126,8 @@ export function ConversationPage({
         variant="error"
         onDismiss={dismissError}
       />
-      {!isNew &&
+      {!textOnly &&
+        !isNew &&
         conversationId &&
         user &&
         surfaceActive &&

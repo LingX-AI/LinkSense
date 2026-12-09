@@ -92,6 +92,7 @@ import {
 import { getErrorMessage } from "@/api/error-message"
 import { useAuth } from "@/app/auth-state"
 import { useBootstrap } from "@/app/bootstrap-state"
+import { DefaultAgentSettings } from "@/features/admin/default-agent-settings"
 import { ExecutionConcurrencySettingsForm } from "@/features/admin/execution-concurrency-settings-form"
 import {
   AuditConversationDetailDialog,
@@ -238,6 +239,7 @@ type AdminPage =
 type UsersAndGroupsTab = "groups" | "users"
 const systemSettingsSections = [
   "product",
+  "default-agent",
   "smtp",
   "login",
   "channels",
@@ -3718,6 +3720,9 @@ function ProductSettingsEditor({
         <TabsTrigger value="product">
           {t("admin.settingsTabs.product")}
         </TabsTrigger>
+        <TabsTrigger value="default-agent">
+          {t("admin.aiHarness.title")}
+        </TabsTrigger>
         <TabsTrigger value="smtp">{t("admin.settingsTabs.smtp")}</TabsTrigger>
         <TabsTrigger value="login">{t("admin.settingsTabs.login")}</TabsTrigger>
         <TabsTrigger value="channels">
@@ -3733,6 +3738,9 @@ function ProductSettingsEditor({
 
       <TabsContent value="channels" className="min-w-0">
         <AdminBotChannels />
+      </TabsContent>
+      <TabsContent value="default-agent" className="min-w-0">
+        <DefaultAgentSettings />
       </TabsContent>
       <TabsContent value="product" className="min-w-0" keepMounted>
         <NotificationToast id="product-settings-saved" message={message} />

@@ -182,6 +182,22 @@ export const admin = {
     login: "Modes de connexion",
     maintenance: "Maintenance du système",
   },
+  aiHarness: {
+    title: "Agent par défaut",
+    description:
+      "Vous ne pouvez enregistrer ce réglage qu’une seule fois. Il s’applique uniquement aux nouvelles tâches ordinaires. Les tâches existantes conservent leur agent d’origine.",
+    current: "Agent par défaut actuel",
+    choose: "Choisir un agent",
+    fullFeatures: "Prend en charge les tâches textuelles, les fichiers, les outils, les plans et les objectifs.",
+    textTasks:
+      "Prend en charge les tâches en texte seul et les messages de suivi, sans pièces jointes, outils, plans ni objectifs.",
+    unavailable: "Indisponible dans l’environnement d’exécution actuel.",
+    noneAvailable: "Aucun agent n’est disponible. Vérifiez le service d’exécution, puis rechargez cette page.",
+    environmentOverride: "Une variable d’environnement définit l’agent par défaut. Vous ne pouvez pas le modifier ici.",
+    locked: "L’agent par défaut a été enregistré et ne peut plus être modifié.",
+    save: "Enregistrer l’agent par défaut",
+    saved: "Agent par défaut enregistré.",
+  },
   concurrency: {
     title: "Simultanéité des tâches",
     description:

@@ -19,7 +19,7 @@ describe("LinkSense application", () => {
   setupApplicationTests()
 
   it.each(["pi", "dsh"] as const)(
-    "submits a restored draft as plain text when the installed harness is %s",
+    "submits a restored draft as plain text when the conversation uses %s and the default is Codex",
     async (aiHarness) => {
       const [knowledgeBase] = knowledgeUiDemoBases
       writeLocalConversationDraft(window.localStorage, "user-1", "c1", {
@@ -31,9 +31,10 @@ describe("LinkSense application", () => {
         ],
       })
       const { requests } = installApiMock({
-        aiHarness,
+        aiHarness: "codex",
         knowledgeBasesOverride: [knowledgeBase],
         conversationOverride: {
+          ai_harness: aiHarness,
           execution_status: "completed",
           running_turn: null,
           turns: [{ id: "turn-1", status: "completed" }],

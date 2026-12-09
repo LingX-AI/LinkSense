@@ -18,7 +18,7 @@ import {
 
 import { setAccessToken } from "@/api/session"
 import { bootstrapSchema } from "@/api/contracts"
-import { BootstrapContext } from "@/app/bootstrap-state"
+import { BootstrapContext, bootstrapQueryKey } from "@/app/bootstrap-state"
 import { ThemeProvider } from "@/app/theme-context"
 import { notify } from "@/components/feedback/notification"
 import { NotificationCenter } from "@/components/feedback/notification-toast"
@@ -1227,6 +1227,7 @@ describe("administrator authentication settings", () => {
     expect(productTab).toHaveAttribute("aria-selected", "true")
     expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual([
       "产品设置",
+      "默认 Agent",
       "认证邮件",
       "登录方式",
       "组织消息渠道",
@@ -4462,6 +4463,132 @@ describe("administrator authentication settings", () => {
     expect(passwordInput).toHaveValue("")
     expect(passwordInput).toHaveAttribute("placeholder", "••••••••••••")
     expect(await screen.findByText("认证配置已更新并立即生效")).toBeVisible()
+  })
+})
+
+describe("default Agent settings", () => {
+  const path = "/admin/settings?section=default-agent"
+  const initial = {
+    effective: "codex",
+    selected: null,
+    available: ["codex", "pi"],
+    environment_override: false,
+  }
+
+  function mockHarnessSettings(handler: (init?: RequestInit) => Response | Promise<Response>) {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const pathname = new URL(String(input), window.location.origin).pathname
+        return pathname.endsWith("/ai-harness-settings")
+          ? handler(init)
+          : envelope(settingsPayload(pathname))
+      })
+    )
+  }
+
+  beforeEach(async () => {
+    setAccessToken("settings-access-token")
+    await i18n.changeLanguage("zh-CN")
+  })
+
+  afterEach(() => {
+    notify.dismiss()
+    cleanup()
+    vi.unstubAllGlobals()
+  })
+
+  it("saves a keyboard-selected Agent once and updates the default for new tasks", async () => {
+    const put = vi.fn<(body: unknown) => Response>(() =>
+      envelope({
+        effective: "pi",
+        selected: "pi",
+        available: ["codex", "pi"],
+        environment_override: false,
+      })
+    )
+    mockHarnessSettings((init) =>
+      init?.method === "PUT" ? put(JSON.parse(String(init.body))) : envelope(initial)
+    )
+    const { queryClient } = renderSettings()
+    queryClient.setQueryData(
+      bootstrapQueryKey,
+      bootstrapSchema.parse({ initialized: true, ai_harness: "codex" })
+    )
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole("tab", { name: "默认 Agent" }))
+    const panel = within(screen.getByRole("tabpanel", { name: "默认 Agent" }))
+    const save = await panel.findByRole("button", { name: "保存默认 Agent" })
+    expect(save).toBeDisabled()
+    expect(panel.getByRole("radio", { name: "DSH" })).toHaveAttribute(
+      "aria-disabled",
+      "true"
+    )
+    await user.tab()
+    await user.tab()
+    expect(panel.getByRole("radio", { name: "Codex" })).toHaveFocus()
+    await user.keyboard("{ArrowRight}")
+    expect(panel.getByRole("radio", { name: "Pi" })).toBeChecked()
+    expect(put).not.toHaveBeenCalled()
+    await user.click(save)
+    await waitFor(() =>
+      expect(queryClient.getQueryData(bootstrapQueryKey)).toMatchObject({
+        ai_harness: "pi",
+      })
+    )
+    expect(put).toHaveBeenCalledExactlyOnceWith({ harness: "pi" })
+    expect(panel.getByText("Pi")).toBeVisible()
+    expect(panel.queryByRole("radio")).toBeNull()
+    expect(panel.queryByRole("button", { name: "保存默认 Agent" })).toBeNull()
+  })
+
+  it("does not offer a save when the environment sets the effective default", async () => {
+    mockHarnessSettings(() =>
+      envelope({ ...initial, effective: "pi", environment_override: true })
+    )
+    renderSettings("settings", path)
+    expect(await screen.findByText("默认 Agent 由环境变量指定，不能在此修改。")).toBeVisible()
+    const panel = within(screen.getByRole("tabpanel", { name: "默认 Agent" }))
+    expect(panel.getByText("Pi")).toBeVisible()
+    expect(panel.queryByRole("radiogroup")).toBeNull()
+    expect(panel.queryByRole("button", { name: "保存默认 Agent" })).toBeNull()
+  })
+
+  it("recovers when the settings request fails and marks every Agent unavailable", async () => {
+    const read = vi.fn()
+      .mockReturnValueOnce(new Response(null, { status: 503 }))
+      .mockImplementationOnce(() => envelope({ ...initial, available: [] }))
+    mockHarnessSettings(read)
+    const user = userEvent.setup()
+    renderSettings("settings", path)
+    await user.click(await screen.findByRole("button", { name: "重试" }))
+    expect(await screen.findByText(/当前没有可选的 Agent/)).toBeVisible()
+    expect(screen.getByRole("button", { name: "保存默认 Agent" })).toBeDisabled()
+    for (const option of screen.getAllByRole("radio")) {
+      expect(option).toHaveAttribute("aria-disabled", "true")
+    }
+  })
+
+  it("shows the other administrator's saved choice after a conflicting save", async () => {
+    let selected = false
+    mockHarnessSettings((init) => {
+      if (init?.method === "PUT") {
+        selected = true
+        return new Response(JSON.stringify({ success: false, error_code: "CONFLICT" }), {
+          status: 409,
+          headers: { "content-type": "application/json" },
+        })
+      }
+      return envelope(selected ? { ...initial, selected: "codex" } : initial)
+    })
+    const user = userEvent.setup()
+    renderSettings("settings", path)
+    await user.click(await screen.findByRole("radio", { name: "Pi" }))
+    await user.click(screen.getByRole("button", { name: "保存默认 Agent" }))
+    expect(await screen.findByText("默认 Agent 已保存，不能再次更改。")).toBeVisible()
+    expect(screen.getByRole("alert")).toHaveTextContent(i18n.t("errors.conflict"))
+    expect(screen.getByText("Codex")).toBeVisible()
+    expect(screen.queryByRole("radiogroup")).toBeNull()
   })
 })
 

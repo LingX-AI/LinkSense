@@ -1,5 +1,6 @@
-import { useId, useRef } from "react"
+import { useContext, useId, useRef } from "react"
 import { useTranslation } from "react-i18next"
+import { DEFAULT_AI_HARNESS } from "@linksense/shared"
 import {
   ArrowRightIcon,
   FileArchiveIcon,
@@ -8,6 +9,7 @@ import {
   SparklesIcon,
   BookOpenIcon,
 } from "lucide-react"
+import { BootstrapContext } from "@/app/bootstrap-state"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
@@ -36,6 +38,8 @@ export function ApplicationCreateDialog({
   onChoose: (method: ApplicationCreationMethod) => void
 }) {
   const { t } = useTranslation()
+  const defaultAgent =
+    useContext(BootstrapContext)?.bootstrap?.ai_harness ?? DEFAULT_AI_HARNESS
   const id = useId()
   const titleRef = useRef<HTMLHeadingElement>(null)
   const alternatives = [
@@ -81,22 +85,26 @@ export function ApplicationCreateDialog({
           </DialogDescription>
         </DialogHeader>
         <div className={dialogBodyStyles("flex flex-col gap-2")}>
-          <ApplicationCreationChoice
-            id={id}
-            method="development"
-            title={t("applications.creation.interactiveTitle")}
-            description={t("applications.creation.interactiveDescription")}
-            icon={SparklesIcon}
-            onChoose={onChoose}
-          />
-          <ApplicationCreationChoice
-            id={id}
-            method="public_site"
-            title={t("applications.creation.publicSiteTitle")}
-            description={t("applications.creation.publicSiteDescription")}
-            icon={GlobeIcon}
-            onChoose={onChoose}
-          />
+          {defaultAgent === "codex" && (
+            <>
+              <ApplicationCreationChoice
+                id={id}
+                method="development"
+                title={t("applications.creation.interactiveTitle")}
+                description={t("applications.creation.interactiveDescription")}
+                icon={SparklesIcon}
+                onChoose={onChoose}
+              />
+              <ApplicationCreationChoice
+                id={id}
+                method="public_site"
+                title={t("applications.creation.publicSiteTitle")}
+                description={t("applications.creation.publicSiteDescription")}
+                icon={GlobeIcon}
+                onChoose={onChoose}
+              />
+            </>
+          )}
           <div
             data-slot="application-creation-alternatives"
             className="flex shrink-0 flex-col gap-2"

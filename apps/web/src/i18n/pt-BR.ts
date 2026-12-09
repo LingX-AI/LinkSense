@@ -5073,6 +5073,22 @@ export const ptBR = {
       login: "Métodos de acesso",
       maintenance: "Manutenção do sistema",
     },
+    aiHarness: {
+      title: "Agente padrão",
+      description:
+        "Você só pode salvar esta configuração uma vez. Ela vale apenas para novas tarefas comuns. As tarefas existentes continuam usando o agente original.",
+      current: "Agente padrão atual",
+      choose: "Escolha um agente",
+      fullFeatures: "Oferece suporte a tarefas de texto, arquivos, ferramentas, planos e objetivos.",
+      textTasks:
+        "Oferece suporte a tarefas de texto e mensagens de acompanhamento, sem anexos, ferramentas, planos ou objetivos.",
+      unavailable: "Indisponível no ambiente de execução atual.",
+      noneAvailable: "Nenhum agente está disponível. Verifique o serviço de execução e recarregue esta página.",
+      environmentOverride: "Uma variável de ambiente define o agente padrão. Não é possível alterá-lo aqui.",
+      locked: "O agente padrão já foi salvo e não pode ser alterado.",
+      save: "Salvar agente padrão",
+      saved: "Agente padrão salvo.",
+    },
     concurrency: {
       title: "Tarefas simultâneas",
       description:

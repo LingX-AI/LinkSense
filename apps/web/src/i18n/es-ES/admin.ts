@@ -193,6 +193,22 @@ export const adminMessages = {
       login: "Métodos de inicio de sesión",
       maintenance: "Mantenimiento del sistema",
     },
+    aiHarness: {
+      title: "Agente predeterminado",
+      description:
+        "Solo puedes guardar este ajuste una vez. Se aplica únicamente a las nuevas tareas normales. Las tareas existentes conservan su agente original.",
+      current: "Agente predeterminado actual",
+      choose: "Elige un agente",
+      fullFeatures: "Admite tareas de texto, archivos, herramientas, planes y objetivos.",
+      textTasks:
+        "Admite tareas de solo texto y mensajes de seguimiento, pero no archivos adjuntos, herramientas, planes ni objetivos.",
+      unavailable: "No está disponible en el entorno de ejecución actual.",
+      noneAvailable: "No hay agentes disponibles. Comprueba el servicio de ejecución y vuelve a cargar esta página.",
+      environmentOverride: "Una variable de entorno establece el agente predeterminado. No puedes cambiarlo aquí.",
+      locked: "El agente predeterminado ya está guardado y no se puede cambiar.",
+      save: "Guardar agente predeterminado",
+      saved: "Se ha guardado el agente predeterminado.",
+    },
     concurrency: {
       title: "Tareas simultáneas",
       description:

@@ -888,6 +888,7 @@ export const conversationSchema = z
   .object({
     id: z.string(),
     title: z.string(),
+    ai_harness: aiHarnessKindSchema.optional(),
     title_source: z.enum(["generated", "fallback", "manual"]).optional(),
     archived: z.boolean().optional(),
     archive_status: z.enum(["active", "archived"]).optional(),
