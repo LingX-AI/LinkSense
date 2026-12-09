@@ -78,6 +78,10 @@ func (s serverProfileStore) Load() (*ServerProfile, error) {
 }
 
 func (s serverProfileStore) Save(profile ServerProfile) error {
+	return s.saveBeforePublishing(profile, nil)
+}
+
+func (s serverProfileStore) saveBeforePublishing(profile ServerProfile, beforePublish func() error) error {
 	validated, err := validateServerProfile(profile)
 	if err != nil {
 		return err
@@ -93,8 +97,13 @@ func (s serverProfileStore) Save(profile ServerProfile) error {
 	if err := os.WriteFile(temporary, data, 0o600); err != nil {
 		return errors.New("DESKTOP_SERVER_PROFILE_UNAVAILABLE")
 	}
+	defer os.Remove(temporary)
+	if beforePublish != nil {
+		if err := beforePublish(); err != nil {
+			return err
+		}
+	}
 	if err := os.Rename(temporary, s.path); err != nil {
-		_ = os.Remove(temporary)
 		return errors.New("DESKTOP_SERVER_PROFILE_UNAVAILABLE")
 	}
 	return nil

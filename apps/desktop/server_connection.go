@@ -435,26 +435,13 @@ func saveServerChange(dataRoot string, profile ServerProfile, previous *sessionT
 	if previous == nil {
 		return store.Save(profile)
 	}
-	previousProfile, err := store.Load()
-	if err != nil {
-		previous.signOutPending.Store(false)
-		return err
-	}
 	defer func() {
 		if err != nil {
 			previous.signOutPending.Store(false)
 		}
 	}()
-	if err = store.Save(profile); err != nil {
-		return err
-	}
-	if err = previous.clearRefreshSessionForServerChange(); err != nil {
-		if restoreErr := store.Save(*previousProfile); restoreErr != nil {
-			return restoreErr
-		}
-		return err
-	}
-	return nil
+	// A restart must never select the new server with the previous login intact.
+	return store.saveBeforePublishing(profile, previous.clearRefreshSessionForServerChange)
 }
 
 func (t *sessionTransport) clearRefreshSessionForServerChange() error {

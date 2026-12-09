@@ -259,6 +259,50 @@ func TestServerSwitchCanRetryAfterCredentialStoreFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	if storeHasSession(store) {
-		t.Fatal("retry left the old credential in the system store")
+		t.Fatal("retry left the old credential in the app store")
 	}
+}
+
+func TestServerSwitchPublishesProfileOnlyAfterDeletingOldCredential(t *testing.T) {
+	root := t.TempDir()
+	profiles := newServerProfileStore(root)
+	oldProfile := testServerProfile("https://old.example.test")
+	newProfile := testServerProfile("https://new.example.test")
+	if err := profiles.Save(oldProfile); err != nil {
+		t.Fatal(err)
+	}
+	store := newDesktopCredentialStore(root)
+	d := &Desktop{}
+	d.configure(oldProfile, serverSwitchObservingStore{
+		credentialStore: store,
+		beforeDelete: func() {
+			if saved, err := newServerProfileStore(root).Load(); err != nil || *saved != oldProfile {
+				t.Errorf("a restart before deleting the old credential would open the wrong server: %+v, %v", saved, err)
+			}
+		},
+	}, root)
+	seedRefreshSession(t, d.session, strings.Repeat("s", 48), time.Now().Add(time.Hour))
+	previous, err := d.beginServerChange()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := saveServerChange(root, newProfile, previous); err != nil {
+		t.Fatal(err)
+	}
+	if saved, err := newServerProfileStore(root).Load(); err != nil || *saved != newProfile {
+		t.Fatalf("confirmed server did not become active on disk: %+v, %v", saved, err)
+	}
+	if _, err := newDesktopCredentialStore(root).Get(previous.secretKey()); err != errDesktopCredentialNotFound {
+		t.Fatalf("the previous server could still restore its credential: %v", err)
+	}
+}
+
+type serverSwitchObservingStore struct {
+	credentialStore
+	beforeDelete func()
+}
+
+func (s serverSwitchObservingStore) Delete(slot string) error {
+	s.beforeDelete()
+	return s.credentialStore.Delete(slot)
 }
