@@ -805,6 +805,10 @@ jobs:
           sudo env "PATH=$PATH" "RELEASE_VERSION=$RELEASE_VERSION" "SOURCE_SHA=$SOURCE_SHA" \
             "RELEASE_WORKFLOW_ID=$RELEASE_WORKFLOW_ID" "LINKSENSE_CPU_QUOTA_MODE=$LINKSENSE_CPU_QUOTA_MODE" \
             "LINKSENSE_AI_HARNESS=$LINKSENSE_AI_HARNESS" node scripts/release-installation-smoke.mjs "$@"
+      - name: Return installation reports to the runner user
+        if: always()
+        run: |
+          if [ -d installation-reports ]; then sudo chown -hR "$(id -u):$(id -g)" installation-reports; fi
       - name: Save redacted installation verification reports
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
