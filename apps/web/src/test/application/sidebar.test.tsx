@@ -1825,6 +1825,9 @@ describe("LinkSense application", () => {
     expect(taskScroller?.contains(automationLink)).toBe(true)
     expect(taskScroller?.contains(capabilitiesLink)).toBe(true)
     expect(taskScroller?.contains(knowledgeBasesLink)).toBe(true)
+    expect(
+      within(sidebar).queryByRole("link", { name: "组织记忆" })
+    ).not.toBeInTheDocument()
     expect(taskScroller?.closest(".sidebar-conversation-region")).toHaveClass(
       "-mr-3"
     )
@@ -2022,7 +2025,10 @@ describe("LinkSense application", () => {
     const settingsNavigationLinks = settingsSidebar.querySelectorAll(
       ".settings-navigation-link"
     )
-    expect(settingsNavigationLinks).toHaveLength(27)
+    expect(settingsNavigationLinks).toHaveLength(28)
+    expect(
+      within(settingsSidebar).getByRole("link", { name: "组织记忆" })
+    ).toHaveAttribute("href", "/admin/organization-memory")
     expect(
       within(settingsSidebar)
         .getAllByRole("link", { name: "敏感数据处理" })

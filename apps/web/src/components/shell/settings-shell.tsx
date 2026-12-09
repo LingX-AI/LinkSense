@@ -12,6 +12,7 @@ import {
   GaugeIcon,
   HeartPulseIcon,
   LibraryBigIcon,
+  LockKeyholeIcon,
   MessageSquareTextIcon,
   MessagesSquareIcon,
   PanelLeftIcon,
@@ -22,6 +23,7 @@ import {
   Settings2Icon,
   ShieldCheckIcon,
   SlidersHorizontalIcon,
+  SparklesIcon,
   SunMoonIcon,
   UserRoundIcon,
   UserRoundCogIcon,
@@ -85,7 +87,7 @@ const personalSettingsItems: SettingsNavigationItem[] = [
     to: "/settings/personalization",
     labelKey: "settings.personalization",
     descriptionKey: "settings.personalizationDescription",
-    icon: BrainIcon,
+    icon: SparklesIcon,
   },
   {
     to: "/settings/appearance",
@@ -109,7 +111,7 @@ const personalSettingsItems: SettingsNavigationItem[] = [
     to: "/settings/sensitive-data",
     labelKey: "sensitiveData.title",
     descriptionKey: "sensitiveData.userDescription",
-    icon: ShieldCheckIcon,
+    icon: LockKeyholeIcon,
   },
   {
     to: "/settings/credentials",
@@ -177,6 +179,12 @@ const administratorItems: SettingsNavigationItem[] = [
     icon: LibraryBigIcon,
   },
   {
+    to: "/admin/organization-memory",
+    labelKey: "organizationMemory.title",
+    descriptionKey: "organizationMemory.adminDescription",
+    icon: BrainIcon,
+  },
+  {
     to: "/admin/models",
     labelKey: "settings.modelSettings",
     descriptionKey: "settings.modelSettingsDescription",
@@ -204,7 +212,7 @@ const administratorItems: SettingsNavigationItem[] = [
     to: "/admin/sensitive-data",
     labelKey: "sensitiveData.title",
     descriptionKey: "sensitiveData.adminDescription",
-    icon: ShieldCheckIcon,
+    icon: LockKeyholeIcon,
   },
   {
     to: "/admin/health",

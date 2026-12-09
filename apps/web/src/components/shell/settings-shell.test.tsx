@@ -88,6 +88,7 @@ describe("SettingsShell administrator navigation", () => {
     "/admin/connectors",
     "/admin/knowledge-bases",
     "/admin/knowledge-sources",
+    "/admin/organization-memory",
     "/admin/models",
     "/admin/quotas",
     "/admin/settings",
@@ -184,6 +185,23 @@ describe("SettingsShell administrator navigation", () => {
     expect(links[profile + 1]).toHaveAttribute("href", "/settings/quota")
     expect(links[profile + 1]).toHaveAccessibleName("额度使用")
     expect(links[profile + 1]?.querySelector("svg")).toHaveClass("lucide-gauge")
+  })
+
+  it.each([
+    ["个人", "个性化", "lucide-sparkles"],
+    ["个人", "安全", "lucide-shield-check"],
+    ["个人", "敏感数据处理", "lucide-lock-keyhole"],
+    ["管理", "敏感数据处理", "lucide-lock-keyhole"],
+  ])("renders the icon for %s / %s", (group, name, iconClass) => {
+    render(
+      <MemoryRouter initialEntries={["/settings/general"]}>
+        <SettingsShell />
+      </MemoryRouter>
+    )
+    const navigation = screen.getByRole("navigation", { name: group })
+    const link = within(navigation).getByRole("link", { name })
+
+    expect(link.querySelector("svg")).toHaveClass(iconClass)
   })
 
   it("keeps the return link and search outside the scrolling navigation", () => {
