@@ -6,8 +6,12 @@ import path from "node:path"
 import test from "node:test"
 import { runPlatformTests } from "./installer-platform-tests.mjs"
 
-for (const [availableGiB, succeeds] of [[120, true], [80, false]]) {
-  test(`Full VM allocation with ${availableGiB} GiB backing space reserves room for both runtime versions`, async t => {
+for (const [description, availableGiB, downloadExit, expectedExit] of [
+  ["Full VM allocation with sufficient backing space reserves room for both runtime versions", 120, 0, 0],
+  ["Full VM allocation rejects insufficient backing space", 80, 0, 1],
+  ["CentOS VM image download failure preserves the pinned image in the report", 120, 22, 22],
+]) {
+  test(description, async t => {
     const directory = await mkdtemp(path.join(tmpdir(), "linksense-vm-storage-"))
     t.after(() => rm(directory, { recursive: true, force: true }))
     const source = await readFile(new URL("./installer-centos-vm.sh", import.meta.url), "utf8")
@@ -18,17 +22,21 @@ for (const [availableGiB, succeeds] of [[120, true], [80, false]]) {
 uname() { case "$1" in -s) echo Linux ;; -m) echo x86_64 ;; esac; }
 realpath() { printf '%s\\n' "$2"; }
 test() { if [ "$#" -eq 2 ] && [ "$1" = -c ] && [ "$2" = /dev/kvm ]; then return 0; fi; builtin test "$@"; }
-curl() { :; }
+curl() { return "$DOWNLOAD_EXIT"; }
 sha256sum() { cat >/dev/null; }
 df() { printf 'Filesystem 1024-blocks Used Available Capacity Mounted\\nhost 999999999 1 %s 1%% /\\n' "$HOST_AVAILABLE_KIB"; }
 qemu-img() { printf '%s\\n' "$@" > "$QEMU_TRACE"; }
 ${source.slice(0, end)}
 `, "bash", "full", path.join(directory, "reports")], {
       encoding: "utf8", timeout: 10000,
-      env: { ...process.env, GITHUB_SHA: "a".repeat(40), RUNNER_ENVIRONMENT: "github-hosted", HOST_AVAILABLE_KIB: String(availableGiB * 1024 ** 2), QEMU_TRACE: trace },
+      env: { ...process.env, GITHUB_SHA: "a".repeat(40), RUNNER_ENVIRONMENT: "github-hosted", HOST_AVAILABLE_KIB: String(availableGiB * 1024 ** 2), DOWNLOAD_EXIT: String(downloadExit), QEMU_TRACE: trace },
     })
-    assert.equal(result.status, succeeds ? 0 : 1, result.stderr)
-    if (succeeds) {
+    assert.equal(result.status, expectedExit, result.stderr)
+    if (downloadExit) {
+      const report = await readFile(path.join(directory, "reports", "centos-image.txt"), "utf8")
+      assert.match(report, /^CentOS-Stream-GenericCloud-9-\d{8}\.\d+\.x86_64\.qcow2\n$/u)
+    }
+    if (expectedExit === 0) {
       const size = (await readFile(trace, "utf8")).trim().split("\n").at(-1)
       assert.match(size, /^\d+G$/u)
       const allocated = Number(size.slice(0, -1))
