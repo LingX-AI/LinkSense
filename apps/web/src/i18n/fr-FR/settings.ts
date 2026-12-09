@@ -286,7 +286,7 @@ export const settingsResources = {
       "Les modifications non enregistrées de vos instructions personnalisées seront perdues si vous quittez cette page.",
     stayOnPage: "Rester sur la page",
     discardChanges: "Abandonner les modifications",
-    memory: "Mémoire",
+    memory: "Mémoire personnelle",
     memoryDescription:
       "Configurez la création, la conservation et l’utilisation de vos souvenirs personnels.",
     enableMemories: "Activer la mémoire",

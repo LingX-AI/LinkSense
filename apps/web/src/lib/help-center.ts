@@ -114,6 +114,11 @@ const helpRoutes: readonly HelpRoute[] = [
     documentPath: "admin-guide/knowledge-governance",
   },
   {
+    matches: (pathname) =>
+      startsWithSegment(pathname, "/admin/organization-memory"),
+    documentPath: "admin-guide/organization-memory",
+  },
+  {
     matches: (pathname) => startsWithSegment(pathname, "/admin/models"),
     documentPath: "admin-guide/model-settings",
   },

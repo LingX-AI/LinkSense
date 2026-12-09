@@ -72,6 +72,11 @@ const KnowledgeBaseListPage = lazy(() =>
     default: module.KnowledgeBaseListPage,
   }))
 )
+const AdminOrganizationMemoryPage = lazy(() =>
+  import("@/pages/admin-organization-memory-page").then((module) => ({
+    default: module.AdminOrganizationMemoryPage,
+  }))
+)
 const KnowledgeBaseDetailPage = lazy(() =>
   import("@/pages/knowledge-base-pages").then((module) => ({
     default: module.KnowledgeBaseDetailPage,
@@ -345,6 +350,10 @@ export function App() {
                 <Route
                   path="/admin/knowledge-bases"
                   element={<AdminKnowledgeBasePage />}
+                />
+                <Route
+                  path="/admin/organization-memory"
+                  element={<AdminOrganizationMemoryPage />}
                 />
                 <Route
                   path="/admin/knowledge-sources"

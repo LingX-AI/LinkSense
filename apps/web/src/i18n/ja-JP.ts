@@ -740,7 +740,7 @@ export const jaJP = {
       "このページを離れると、未保存のカスタム指示は失われます。",
     stayOnPage: "ページにとどまる",
     discardChanges: "変更を破棄",
-    memory: "メモリ",
+    memory: "個人メモリ",
     memoryDescription: "個人用メモリの作成、保持、利用方法を設定します。",
     enableMemories: "メモリを有効にする",
     enableMemoriesDescription:

@@ -44,6 +44,7 @@ describe("help center routing", () => {
     ["/admin/capabilities", "admin-guide/plugin-governance"],
     ["/admin/knowledge-bases", "admin-guide/knowledge-governance"],
     ["/admin/knowledge-sources", "admin-guide/knowledge-sources"],
+    ["/admin/organization-memory", "admin-guide/organization-memory"],
     ["/admin/models", "admin-guide/model-settings"],
     ["/admin/quotas", "admin-guide/quota-settings"],
     ["/admin/settings", "admin-guide/system-settings"],

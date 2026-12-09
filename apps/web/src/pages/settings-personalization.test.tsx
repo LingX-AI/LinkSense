@@ -36,7 +36,7 @@ describe("personalization settings", () => {
           return envelope(settings)
         }
       )
-      vi.stubGlobal("fetch", fetchMock)
+      mockPersonalizationRequests(fetchMock)
       const user = userEvent.setup()
       const page = renderPage()
       const toggle = await screen.findByRole("switch", {
@@ -80,7 +80,7 @@ describe("personalization settings", () => {
           return envelope(settings)
         }
       )
-      vi.stubGlobal("fetch", fetchMock)
+      mockPersonalizationRequests(fetchMock)
       const user = userEvent.setup()
       const page = renderPage()
       const toggle = await screen.findByRole("switch", {
@@ -110,8 +110,7 @@ describe("personalization settings", () => {
   )
 
   it("keeps the saved reasoning setting when saving fails", async () => {
-    vi.stubGlobal(
-      "fetch",
+    mockPersonalizationRequests(
       vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) =>
         init?.method === "PATCH"
           ? envelope({ error_code: "RUNNER_UNAVAILABLE" }, 503)
@@ -144,8 +143,7 @@ describe("personalization settings", () => {
   })
 
   it("shows memory as off when personalization cannot be loaded", async () => {
-    vi.stubGlobal(
-      "fetch",
+    mockPersonalizationRequests(
       vi.fn(async () => envelope({ error_code: "RUNNER_UNAVAILABLE" }, 503))
     )
     renderPage()
@@ -159,8 +157,7 @@ describe("personalization settings", () => {
   })
 
   it("keeps the custom instructions editor background transparent", async () => {
-    vi.stubGlobal(
-      "fetch",
+    mockPersonalizationRequests(
       vi.fn(async () =>
         envelope({
           custom_instructions: "",
@@ -196,7 +193,7 @@ describe("personalization settings", () => {
           return envelope(settings)
         }
       )
-      vi.stubGlobal("fetch", fetchMock)
+      mockPersonalizationRequests(fetchMock)
       const user = userEvent.setup()
       renderPage()
 
@@ -226,7 +223,7 @@ describe("personalization settings", () => {
           task_auto_naming: "first_message",
         })
       )
-      vi.stubGlobal("fetch", fetchMock)
+      mockPersonalizationRequests(fetchMock)
       renderPage()
       expect(await screen.findByRole("textbox")).toHaveValue(
         "saved instructions"
@@ -279,7 +276,7 @@ describe("personalization settings", () => {
         return envelope({ error_code: "NOT_FOUND" }, 404)
       }
     )
-    vi.stubGlobal("fetch", fetchMock)
+    mockPersonalizationRequests(fetchMock)
     const user = userEvent.setup()
 
     renderPage()
@@ -387,7 +384,7 @@ describe("personalization settings", () => {
         return errorEnvelope("RUNNER_UNAVAILABLE", 503)
       }
     )
-    vi.stubGlobal("fetch", fetchMock)
+    mockPersonalizationRequests(fetchMock)
     const user = userEvent.setup()
 
     renderPage()
@@ -414,8 +411,7 @@ describe("personalization settings", () => {
   })
 
   it("blocks navigation and page unload while custom instructions are unsaved", async () => {
-    vi.stubGlobal(
-      "fetch",
+    mockPersonalizationRequests(
       vi.fn(async () =>
         envelope({
           custom_instructions: "",
@@ -485,7 +481,7 @@ describe("personalization settings", () => {
           return envelope(settings)
         }
       )
-      vi.stubGlobal("fetch", fetchMock)
+      mockPersonalizationRequests(fetchMock)
       const user = userEvent.setup()
       const { unmount } = renderPage()
       const select = await screen.findByRole("combobox")
@@ -533,8 +529,7 @@ describe("personalization settings", () => {
   )
 
   it("preserves the saved naming preference and permits retry when saving fails", async () => {
-    vi.stubGlobal(
-      "fetch",
+    mockPersonalizationRequests(
       vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) =>
         init?.method === "PATCH"
           ? errorEnvelope("RUNNER_UNAVAILABLE", 503)
@@ -556,6 +551,16 @@ describe("personalization settings", () => {
     expect(select).toBeEnabled()
   })
 })
+
+function mockPersonalizationRequests(fetchPersonalization: typeof fetch) {
+  vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {
+    const path = new URL(String(input), window.location.origin).pathname
+    if (path === "/api/v1/organization-memory") {
+      return Promise.resolve(envelope({ enabled: false, entries: [] }))
+    }
+    return fetchPersonalization(input, init)
+  })
+}
 
 function renderPage() {
   const queryClient = new QueryClient({

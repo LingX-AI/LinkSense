@@ -526,7 +526,7 @@ export const enUS = {
       "Your unsaved custom instructions will be lost if you leave this page.",
     stayOnPage: "Stay on Page",
     discardChanges: "Discard Changes",
-    memory: "Memory",
+    memory: "Personal memory",
     memoryDescription:
       "Configure how your personal memories are created, retained, and used.",
     enableMemories: "Enable memories",

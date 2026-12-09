@@ -25,6 +25,7 @@ import { accountAccessMessages } from "@/components/auth/account-access-messages
 import { workspaceHomeMessages } from "@/features/conversations/workspace-home-messages"
 import { settingsInterfaceMessages } from "@/components/settings/interface-messages"
 import { adminConnectionMessages } from "@/features/connections/admin-messages"
+import { organizationMemoryMessages } from "@/features/organization-memory/messages"
 
 export const supportedLanguages = supportedLocales
 export type SupportedLanguage = Locale
@@ -91,6 +92,7 @@ void i18n.use(initReactI18next).init({
         adminConnections: adminConnectionMessages["zh-CN"],
         onboarding: onboardingMessages["zh-CN"],
         workspaceUiDemo: workspaceUiDemoMessages["zh-CN"],
+        organizationMemory: organizationMemoryMessages["zh-CN"],
         auditValues: auditTranslationResource("zh-CN"),
       },
     },
@@ -110,6 +112,7 @@ void i18n.use(initReactI18next).init({
         adminConnections: adminConnectionMessages["en-US"],
         onboarding: onboardingMessages["en-US"],
         workspaceUiDemo: workspaceUiDemoMessages["en-US"],
+        organizationMemory: organizationMemoryMessages["en-US"],
         auditValues: auditTranslationResource("en-US"),
       },
     },
@@ -129,6 +132,7 @@ void i18n.use(initReactI18next).init({
         adminConnections: adminConnectionMessages["es-ES"],
         onboarding: onboardingMessages["es-ES"],
         workspaceUiDemo: workspaceUiDemoMessages["es-ES"],
+        organizationMemory: organizationMemoryMessages["es-ES"],
         auditValues: auditTranslationResource("es-ES"),
       },
     },
@@ -148,6 +152,7 @@ void i18n.use(initReactI18next).init({
         adminConnections: adminConnectionMessages["pt-BR"],
         onboarding: onboardingMessages["pt-BR"],
         workspaceUiDemo: workspaceUiDemoMessages["pt-BR"],
+        organizationMemory: organizationMemoryMessages["pt-BR"],
         auditValues: auditTranslationResource("pt-BR"),
       },
     },
@@ -167,6 +172,7 @@ void i18n.use(initReactI18next).init({
         adminConnections: adminConnectionMessages["fr-FR"],
         onboarding: onboardingMessages["fr-FR"],
         workspaceUiDemo: workspaceUiDemoMessages["fr-FR"],
+        organizationMemory: organizationMemoryMessages["fr-FR"],
         auditValues: auditTranslationResource("fr-FR"),
       },
     },
@@ -186,6 +192,7 @@ void i18n.use(initReactI18next).init({
         adminConnections: adminConnectionMessages["ja-JP"],
         onboarding: onboardingMessages["ja-JP"],
         workspaceUiDemo: workspaceUiDemoMessages["ja-JP"],
+        organizationMemory: organizationMemoryMessages["ja-JP"],
         auditValues: auditTranslationResource("ja-JP"),
       },
     },
