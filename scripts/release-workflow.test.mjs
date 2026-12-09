@@ -129,6 +129,17 @@ test("installer platform jobs distinguish native scripts, distribution container
   assert.doesNotMatch(JSON.stringify([platforms, lifecycle]), /"(?:contents|packages)":"write"|docker push|gh release create|publish-release\.mjs|self-hosted/u)
 })
 
+test("root-run installation reports return to the runner user before upload, even after a failed smoke", () => {
+  const lifecycle = parse(readFileSync(path.join(root, ".github/workflows/installer-smoke.yml"), "utf8"))
+  for (const job of [lifecycle.jobs.ubuntu, parse(workflow).jobs["installation-smoke"]]) {
+    const upload = job.steps.findIndex(step => step.uses?.startsWith("actions/upload-artifact@"))
+    const handoff = job.steps[upload - 1]
+    assert.equal(handoff.if, "always()")
+    assert.match(handoff.run, /sudo chown -hR "\$\(id -u\):\$\(id -g\)" installation-reports/u)
+    assert.doesNotMatch(handoff.run, /\bchmod\b/u)
+  }
+})
+
 test("CodeQL initialization and analysis use the same pinned release", () => {
   const security = parse(readFileSync(path.join(root, ".github/workflows/security.yml"), "utf8"))
   const actions = security.jobs.codeql.steps
@@ -230,6 +241,33 @@ test("an image that cannot be read anonymously still blocks release publication"
   assert.ok(result.inspected.includes(result.references[3]))
 })
 
+test("Migrate runs the local Prisma and tsx scripts in order without invoking pnpm", t => {
+  const directory = mkdtempSync(path.join(tmpdir(), "linksense-migrate-command-"))
+  t.after(() => rmSync(directory, { recursive: true, force: true }))
+  const recipe = readFileSync(path.join(root, "deploy/docker/Dockerfile.api"), "utf8")
+  const stage = recipe.split(" AS migration\n")[1].split(/^FROM /mu)[0]
+  const [command, ...args] = JSON.parse(stage.match(/^CMD (.+)$/mu)[1])
+  const bin = path.join(directory, "node_modules/.bin")
+  mkdirSync(bin, { recursive: true })
+  writeFileSync(path.join(directory, "package.json"), readFileSync(path.join(root, "deploy/migration/package.json")))
+  for (const tool of ["prisma", "tsx"]) {
+    writeFileSync(path.join(bin, tool), `#!/bin/sh\nprintf '%s\\n' "${tool} $*"\n`, { mode: 0o755 })
+  }
+  writeFileSync(path.join(bin, "pnpm"), "#!/bin/sh\nexit 42\n", { mode: 0o755 })
+  const result = spawnSync(command, args, {
+    cwd: directory,
+    env: { PATH: [bin, path.dirname(process.execPath), "/usr/bin", "/bin"].join(path.delimiter) },
+    encoding: "utf8",
+    timeout: 5_000,
+  })
+  assert.equal(result.status, 0, result.stderr)
+  assert.deepEqual(result.stdout.trim().split("\n"), [
+    "prisma migrate deploy",
+    "tsx --env-file-if-exists=.env prisma/initialize-connection-settings.ts",
+    "tsx prisma/seed.ts",
+  ])
+})
+
 test("native application verification builds every thin image without publishing images or product Releases", () => {
   const verification = parse(readFileSync(path.join(root, ".github/workflows/verify-application-images.yml"), "utf8"))
   assert.deepEqual(Object.keys(verification.on), ["workflow_dispatch"])
@@ -241,8 +279,15 @@ test("native application verification builds every thin image without publishing
   assert.deepEqual(verification.jobs.build.permissions, { contents: "read", packages: "read" })
   assert.equal(verification.jobs.identities.needs, "build")
   const smoke = verification.jobs.build.steps.find(step => step.name?.startsWith("Check inherited tools"))
-  assert.match(smoke.run, /migrate\) docker run --rm --network none --env DATABASE_URL=postgresql:\/\/build:build@127\.0\.0\.1:5432\/build --entrypoint pnpm "\$IMAGE" exec prisma --version/u)
-  assert.doesNotMatch(smoke.run, /db:migrate:deploy|migrate deploy|db:seed/u)
+  for (const [run, candidate] of [
+    [smoke.run, '"$IMAGE"'],
+    [parse(workflow).jobs.images.steps.find(step => step.name?.startsWith("Smoke-test")).run, '"$image"'],
+  ]) {
+    assert.ok(run.includes(
+      `migrate) docker run --rm --pull never --network none --env DATABASE_URL=postgresql://build:build@127.0.0.1:5432/build --entrypoint ./node_modules/.bin/prisma ${candidate} --version`,
+    ))
+    assert.doesNotMatch(run, /db:migrate:deploy|migrate deploy|db:seed/u)
+  }
   assert.doesNotMatch(JSON.stringify(verification), /packages":"write|contents":"write|gh release|publish-release\.mjs/u)
 })
 
@@ -275,6 +320,164 @@ test("both native worker gates verify the production supervisor-to-task capabili
   assert.deepEqual(release.jobs["worker-image"].strategy.matrix.include.map(platform => platform.architecture), ["amd64", "arm64"])
 })
 
+test("each release architecture bakes Runner and Worker in a single published solve", () => {
+  const { jobs } = parse(workflow)
+  assert.equal(jobs.images.strategy.matrix.include.some(image => image.name === "runner"), false)
+  const execution = jobs["worker-image"]
+  assert.deepEqual(execution.strategy.matrix.include.map(({ architecture, runner }) => [architecture, runner]), [
+    ["amd64", "ubuntu-24.04"], ["arm64", "ubuntu-24.04-arm"],
+  ])
+  const bake = execution.steps.find(step => step.uses?.startsWith("docker/bake-action@"))
+  assert.match(bake.uses, /@[0-9a-f]{40}$/u)
+  assert.deepEqual(bake.with, {
+    source: ".",
+    files: "${{ runner.temp }}/linksense-runner-bake.hcl",
+    targets: "runner,worker",
+    set: ["runner", "worker"].map(role => `${role}.tags=ghcr.io/lingx-ai/linksense-${role}:\${{ needs.prepare.outputs.candidate_tag }}-\${{ matrix.architecture }}\n`).join(""),
+    push: true,
+    provenance: "mode=min",
+    sbom: true,
+  })
+  const definition = execution.steps.find(step => step.name === "Load the dispatched Bake definition")
+  assert.match(definition.run, /git fetch --no-tags --depth 1 origin "\$GITHUB_SHA"/u)
+  assert.match(definition.run, /git show "\$GITHUB_SHA:deploy\/docker\/runner-bake\.hcl"/u)
+  const bakeDefinition = readFileSync(path.join(root, "deploy/docker/runner-bake.hcl"), "utf8")
+  for (const [role, target] of [["runner", "controller"], ["worker", "worker"]]) {
+    assert.match(bakeDefinition, new RegExp(`target "${role}" \\{[\\s\\S]*?target\\s*=\\s*"${target}"`, "u"))
+    const artifact = execution.steps.find(step => step.with?.name === `image-platform-${role}-\${{ matrix.architecture }}`)
+    assert.equal(artifact.with.path, `image-reference/${role}-\${{ matrix.architecture }}`)
+  }
+  assert.ok(execution.steps.indexOf(bake) < execution.steps.findIndex(step => step.name === "Verify the shared Runner application layer"))
+})
+
+test("the release requires a byte-identical Runner package for the linked layer recipe", t => {
+  const directory = mkdtempSync(path.join(tmpdir(), "linksense-shared-runner-"))
+  t.after(() => rmSync(directory, { recursive: true, force: true }))
+  const imageReferences = path.join(directory, "image-reference")
+  const dockerfile = path.join(directory, "deploy/docker/Dockerfile.runner")
+  const fakeDocker = path.join(directory, "docker")
+  writeFileSync(path.join(directory, "timeout"), '#!/bin/sh\n[ "$1" = "--kill-after=15s" ] && [ "$2" = 120 ] || exit 2\nshift 2\nexec "$@"\n', { mode: 0o755 })
+  const fixture = {}
+  const digest = character => "sha256:" + character.repeat(64)
+  const arch = "arm64"
+  const mediaType = "application/vnd.oci.image.layer.v1.tar+gzip"
+  mkdirSync(imageReferences)
+  mkdirSync(path.dirname(dockerfile), { recursive: true })
+  writeFileSync(fakeDocker, `#!/usr/bin/env node
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const fixture = JSON.parse(fs.readFileSync('registry.json'));
+const args = process.argv.slice(2);
+assert.deepEqual(args.slice(0, 3), ['buildx', 'imagetools', 'inspect']);
+const image = fixture[args[3]];
+assert.ok(image);
+if (args[4] === '--raw') process.stdout.write(image.manifest);
+else {
+  assert.deepEqual(args.slice(4), ['--format', '{{json .Image}}']);
+  process.stdout.write(JSON.stringify(image.config));
+}
+`, { mode: 0o755 })
+  const current = readFileSync(path.join(root, "deploy/docker/Dockerfile.runner"), "utf8")
+  const check = parse(workflow).jobs["worker-image"].steps.find(step => step.name === "Verify the shared Runner application layer")
+  const publishFixture = (role, changed) => {
+    const repository = `ghcr.io/lingx-ai/linksense-${role}`
+    const child = JSON.stringify({ schemaVersion: 2, layers: [
+      { mediaType, digest: digest(role === "runner" ? "a" : "b"), size: 256 },
+      { mediaType, digest: digest(changed ? "c" : "d"), size: 512 },
+    ] })
+    const childDigest = `sha256:${createHash("sha256").update(child).digest("hex")}`
+    const index = JSON.stringify({ schemaVersion: 2, manifests: [
+      { digest: digest("0"), platform: { os: "unknown", architecture: "unknown" } },
+      { digest: childDigest, platform: { os: "linux", architecture: arch, variant: "v8" } },
+    ] })
+    const indexRef = `${repository}@sha256:${createHash("sha256").update(index).digest("hex")}`
+    fixture[indexRef] = { manifest: index }
+    fixture[`${repository}@${childDigest}`] = {
+      manifest: child,
+      config: { os: "linux", architecture: arch, history: [
+        { created_by: "RUN base" }, { empty_layer: true, created_by: "ENV NODE_ENV=production" },
+        { created_by: "COPY --chown=root:root /opt/linksense-runner /app/ # buildkit" },
+      ], rootfs: { diff_ids: [digest("e"), digest("f")] } },
+    }
+    writeFileSync(path.join(imageReferences, `${role}-${arch}`), `${indexRef}\n`)
+  }
+  const run = () => spawnSync("bash", ["-c", check.run], {
+    cwd: directory, encoding: "utf8", timeout: 15_000,
+    env: { ...process.env, ARCHITECTURE: arch, PATH: `${directory}:${path.dirname(process.execPath)}:${process.env.PATH}` },
+  })
+  writeFileSync(dockerfile, current)
+  publishFixture("runner", false)
+  for (const broken of [false, true]) {
+    publishFixture("worker", broken)
+    writeFileSync(path.join(directory, "registry.json"), JSON.stringify(fixture))
+    const runResult = run()
+    if (broken) {
+      assert.notEqual(runResult.status, 0)
+      assert.match(runResult.stderr, /Runner and Worker application layers differ/u)
+    } else {
+      assert.equal(runResult.status, 0, runResult.stderr)
+      assert.match(runResult.stdout, /linux\/arm64 shared Runner application layer/u)
+    }
+  }
+  publishFixture("worker", false)
+  const workerReference = readFileSync(path.join(imageReferences, `worker-${arch}`), "utf8").trim()
+  fixture[workerReference].manifest += " "
+  writeFileSync(path.join(directory, "registry.json"), JSON.stringify(fixture))
+  assert.notEqual(run().status, 0)
+  writeFileSync(dockerfile, ["COPY --from=build --chown=root:root /opt/linksense-runner ./",
+    "COPY --from=build --chown=root:root /opt/linksense-runner /app/", ""].join("\n"))
+  const legacy = run()
+  assert.equal(legacy.status, 0, legacy.stderr)
+  assert.match(legacy.stdout, /Frozen source uses the original Runner package recipe/u)
+})
+
+test("release and verification run the packaged voice smoke before accepting both native API images", () => {
+  const { jobs } = parse(workflow)
+  const verification = parse(readFileSync(path.join(root, ".github/workflows/verify-application-images.yml"), "utf8"))
+  const releaseSmoke = jobs.images.steps.find(step => step.name?.startsWith("Smoke-test"))
+  const verifySmoke = verification.jobs.build.steps.find(step => step.name?.startsWith("Check inherited tools"))
+  const compiled = jobs.prepare.outputs.compiled_ffmpeg
+  assert.deepEqual(jobs.images.strategy.matrix.include.filter(build => build.name === "api").map(build => build.architecture), ["amd64", "arm64"])
+  assert.equal(compiled, "${{ steps.ffmpeg.outputs.compiled }}")
+  assert.equal(releaseSmoke.env.COMPILED_FFMPEG, "${{ needs.prepare.outputs.compiled_ffmpeg }}")
+  for (const check of [releaseSmoke, verifySmoke]) {
+    assert.match(check.run, /bash scripts\/verify-voice-ffmpeg\.sh smoke "\$(?:image|IMAGE)"/u)
+    assert.equal(check["continue-on-error"], undefined)
+  }
+  const scanner = jobs["image-security"].steps.find(step => step.name === "Scan the verified upstream FFmpeg source version")
+  assert.match(scanner.if, /matrix\.architecture == 'amd64' && needs\.prepare\.outputs\.compiled_ffmpeg == 'true'/u)
+  assert.match(scanner.run, /sha256sum -c -[\s\S]*tar -xzf[\s\S]*verify-voice-ffmpeg\.sh scan "\$\(cat image-references\/api\)"/u)
+  assert.equal(scanner["continue-on-error"], undefined)
+})
+
+test("release preparation selects audio checks by the frozen source recipe", t => {
+  const directory = mkdtempSync(path.join(tmpdir(), "linksense-frozen-audio-"))
+  t.after(() => rmSync(directory, { recursive: true, force: true }))
+  const output = path.join(directory, "output")
+  const dockerfile = path.join(directory, "deploy/docker/Dockerfile.api")
+  mkdirSync(path.dirname(dockerfile), { recursive: true })
+  mkdirSync(path.join(directory, "scripts"))
+  writeFileSync(path.join(directory, "scripts/verify-voice-ffmpeg.sh"), "")
+  const step = parse(workflow).jobs.prepare.steps.find(step => step.id === "ffmpeg")
+  const current = readFileSync(path.join(root, "deploy/docker/Dockerfile.api"), "utf8")
+  const previous = ["RUN apt-get update \\", "  && apt-get install --yes --no-install-recommends ffmpeg \\", "  && ffmpeg -version"].join("\n")
+  for (const [source, compiled] of [[current, "true"], [previous, "false"], ["FROM scratch", undefined]]) {
+    writeFileSync(dockerfile, source + "\n")
+    rmSync(output, { force: true })
+    const result = spawnSync("bash", ["-c", step.run], {
+      cwd: directory, encoding: "utf8", timeout: 10_000, env: { ...process.env, GITHUB_OUTPUT: output },
+    })
+    if (compiled === undefined) {
+      assert.equal(result.status, 1)
+      assert.match(result.stderr, /Unknown FFmpeg package/u)
+      assert.equal(existsSync(output), false)
+    } else {
+      assert.equal(result.status, 0, result.stderr)
+      assert.equal(readFileSync(output, "utf8"), `compiled=${compiled}\n`)
+    }
+  }
+})
+
 test("Docling import checks configure its RQ backend without accessing external services", () => {
   const dockerfile = readFileSync(path.join(root, "deploy/hardened/Dockerfile.docling"), "utf8")
   assert.match(dockerfile, /DOCLING_SERVE_ENG_KIND=rq DOCLING_SERVE_ENG_RQ_REDIS_URL=redis:\/\/127\.0\.0\.1:6379\/0/u)
@@ -290,6 +493,12 @@ test("publication requires real Core and Full installations on both native archi
   assert.deepEqual(gate.needs, ["prepare", "assets"])
   assert.deepEqual(gate.strategy.matrix.edition, ["core", "full"])
   assert.deepEqual(gate.strategy.matrix.platform.map(value => value.architecture), ["amd64", "arm64"])
+  const legacyUbuntu = gate.strategy.matrix.include.find(
+    entry => entry.platform?.runner === "ubuntu-22.04",
+  )
+  assert.equal(legacyUbuntu.edition, "core")
+  assert.equal(legacyUbuntu["cpu-mode"], "strict")
+  assert.equal(legacyUbuntu.platform.architecture, "amd64")
   assert.equal(gate.strategy["fail-fast"], false)
   assert.deepEqual(gate.permissions, { contents: "read", packages: "read" })
   assert.equal(gate.if, undefined)
@@ -462,4 +671,20 @@ for (const [name, overrides, message] of [
 
 test("a GitHub API failure blocks preparation", (t) => {
   assert.notEqual(check(t, { FAKE_API_FAILURE: "1" }).status, 0)
+})
+
+test("release publication waits for the company ACR mirror", () => {
+  const release = parse(workflow)
+  const mirror = release.jobs["mirror-acr"]
+  assert.ok(mirror)
+  assert.deepEqual(mirror.needs, ["prepare", "assets"])
+  assert.equal(mirror["runs-on"], "ubuntu-24.04")
+  assert.equal(mirror["timeout-minutes"], 180)
+  const step = mirror.steps.find(item => item.run?.includes("release-image-mirror.mjs"))
+  assert.ok(step)
+  assert.match(step.run, /--verify-anonymous/u)
+  assert.match(JSON.stringify(step.env), /ACR_USERNAME/u)
+  assert.match(JSON.stringify(step.env), /ACR_PASSWORD/u)
+  assert.ok(release.jobs.release.needs.includes("mirror-acr"))
+  assert.doesNotMatch(workflow, /self-hosted/u)
 })

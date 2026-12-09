@@ -2,16 +2,16 @@
 set -eu
 
 [ "$#" -ge 1 ] || {
-  printf '%s\n' "usage: resolve-release-image.sh <tagged-image-reference> [required-platform ...]" >&2
+  printf '%s\n' "usage: resolve-release-image.sh <image-reference> [required-platform ...]" >&2
   exit 64
 }
 
 reference=$1
 shift
-case "$reference" in
-  *@*) repository=${reference%@*} ;;
-  *:*) repository=${reference%:*} ;;
-  *) repository=$reference ;;
+name=${reference%@*}
+case "${name##*/}" in
+  *:*) repository=${name%:*} ;;
+  *) repository=$name ;;
 esac
 
 raw=$(mktemp)
@@ -61,4 +61,8 @@ else
   index_hash=$(shasum -a 256 "$raw" | awk '{print $1}')
 fi
 index_digest="sha256:$index_hash"
+if [ "$reference" != "$name" ] && [ "${reference##*@}" != "$index_digest" ]; then
+  printf 'Image index digest does not match the pinned reference.\n' >&2
+  exit 1
+fi
 printf '%s@%s\n' "$repository" "$index_digest"

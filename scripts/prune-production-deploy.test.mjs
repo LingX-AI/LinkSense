@@ -65,6 +65,35 @@ test("production deploys drop build-time Prisma peers and dead sources but keep 
   assert.equal(existsSync(path.join(directory, "package.json")), true)
 })
 
+test("production deploys retain the Node tokenizer and PostgreSQL compiler payloads", t => {
+  const { directory, store } = deployFixture(t)
+  const tokenizer = path.join(store, "gpt-tokenizer@3.4.0", "node_modules/gpt-tokenizer")
+  const prisma = path.join(store, "@prisma+client@7.8.0", "node_modules/@prisma/client/runtime")
+  const discarded = [
+    path.join(tokenizer, "src/bpeRanks/cl100k_base.js"),
+    path.join(tokenizer, "dist/cl100k_base.js"),
+    path.join(tokenizer, "data/cl100k_base.tiktoken"),
+    ...["cockroachdb", "mysql", "sqlite", "sqlserver"].map(provider =>
+      path.join(prisma, `query_compiler_fast_bg.${provider}.wasm-base64.mjs`)),
+  ]
+  const retained = [
+    path.join(tokenizer, "LICENSE"),
+    path.join(tokenizer, "esm/bpeRanks/cl100k_base.js"),
+    path.join(tokenizer, "cjs/bpeRanks/cl100k_base.js"),
+    path.join(prisma, "client.js"),
+    path.join(prisma, "query_compiler_fast_bg.postgresql.wasm-base64.mjs"),
+  ]
+  for (const entry of [...discarded, ...retained]) {
+    mkdirSync(path.dirname(entry), { recursive: true })
+    writeFileSync(entry, "fixture\n")
+  }
+
+  const result = spawnSync("/bin/sh", [script, directory], { encoding: "utf8" })
+  assert.equal(result.status, 0, result.stderr)
+  for (const entry of discarded) assert.equal(existsSync(entry), false, entry)
+  for (const entry of retained) assert.equal(readFileSync(entry, "utf8"), "fixture\n", entry)
+})
+
 test("pruning removes regular pnpm shims for deleted packages and preserves working shims", t => {
   const { directory, modules, store } = deployFixture(t)
   const writeShim = (binDirectory, name, target) => {

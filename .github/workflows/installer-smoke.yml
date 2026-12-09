@@ -72,6 +72,10 @@ jobs:
           sudo sysctl -w vm.max_map_count=262144
           sudo env "PATH=$PATH" "GITHUB_SHA=$GITHUB_SHA" "ImageOS=$ImageOS" "ImageVersion=$ImageVersion" \
             node scripts/release-installation-smoke.mjs release-assets "$EDITION" installation-reports previous-release-assets
+      - name: Return installation reports to the runner user
+        if: always()
+        run: |
+          if [ -d installation-reports ]; then sudo chown -hR "$(id -u):$(id -g)" installation-reports; fi
       - name: Save installation reports
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9

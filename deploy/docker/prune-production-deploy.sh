@@ -36,6 +36,18 @@ do
   rm -rf "$virtual_store"/"$dev_package"@*
 done
 
+# Node reads the tokenizer's compiled modules, which already embed their ranks.
+for tokenizer in "$virtual_store"/gpt-tokenizer@*/node_modules/gpt-tokenizer; do
+  rm -rf "$tokenizer/dist" "$tokenizer/src" "$tokenizer/data"
+done
+
+# The generated API client loads only PostgreSQL query compilers.
+for runtime in "$virtual_store"/@prisma+client@*/node_modules/@prisma/client/runtime; do
+  for provider in cockroachdb mysql sqlite sqlserver; do
+    rm -f "$runtime"/query_compiler_*_bg."$provider".*
+  done
+done
+
 # Drop dangling symlinks and inspect pnpm's regular shell shims for pruned bins.
 find "$deploy_root/node_modules" -type l ! -exec test -e {} \; -delete
 find "$deploy_root/node_modules" -type f \( \

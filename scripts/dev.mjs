@@ -410,6 +410,7 @@ export function docsImageFingerprint(rootDirectory = repositoryRoot) {
   // This deliberately avoids maintaining our own pnpm dependency-graph walker.
   const sources = sourceFingerprint(rootDirectory, [
     ".dockerignore", "deploy/docker/Dockerfile.web", "deploy/baselines/images.lock.json", "LICENSE", "LICENSE-EXCEPTIONS.md", "ATTRIBUTION.md", "TRADEMARK.md", "NOTICE", "package.json", "pnpm-workspace.yaml", "patches", "tsconfig.base.json",
+    "deploy/docker/deduplicate-web-assets.mjs",
     "apps/docs/package.json", "apps/docs/docusaurus.config.ts", "apps/docs/sidebars.ts", "apps/docs/tsconfig.json",
     "apps/docs/docs", "apps/docs/i18n", "apps/docs/src", "apps/docs/static",
     "deploy/nginx/development-docs.conf", "deploy/nginx/help-location.conf",
@@ -797,7 +798,7 @@ export function developmentMigrationDeployCommand() {
   // `migrate` normally runs its seed command as part of its container default
   // command. Reattaching an already-running development stack only needs the
   // idempotent Prisma migration step, so do not reseed on every `pnpm dev`.
-  return ["run", "--rm", "migrate", "pnpm", "db:migrate:deploy"];
+  return ["run", "--rm", "migrate", "node", "--run", "db:migrate:deploy"];
 }
 
 export function developmentInfrastructureStartCommand() {
@@ -1509,7 +1510,7 @@ export async function main(argumentsList = process.argv.slice(2)) {
       validationPath: `${preparationStatePath(repositoryRoot, environmentFile, composeEnvironment)}.${composeEnvironment.LINKSENSE_MIGRATION_IMAGE_FINGERPRINT}.database`,
       synchronizeCredentials: () => run("docker", composeArguments(developmentPostgresCredentialSyncCommand()), composeEnvironment),
       deploy: () => run("docker", composeArguments(developmentMigrationDeployCommand()), composeEnvironment),
-      seed: () => run("docker", composeArguments(["run", "--rm", "--no-deps", "migrate", "pnpm", "db:seed"]), composeEnvironment),
+      seed: () => run("docker", composeArguments(["run", "--rm", "--no-deps", "migrate", "node", "--run", "db:seed"]), composeEnvironment),
     });
   });
 

@@ -68,13 +68,13 @@ for (const [file, expectedInstalls, user] of [
   });
 }
 
-test("browser binaries survive an interrupted baseline build and are copied into the worker environment", async () => {
+test("worker copies only full Chromium and its recorder from the versioned browser download cache", async () => {
   const source = await readFile(new URL("../deploy/baselines/Dockerfile.runtime", import.meta.url), "utf8");
   const browserStage = source.split("FROM toolchain AS browser-runtime-build")[1].split("FROM node-runtime AS node")[0];
-  const install = browserStage.replace(/\\\r?\n/g, " ").split(/\r?\n/).find((line) => line.startsWith("RUN ") && line.includes("install-browser"));
+  const install = browserStage.replace(/\\\r?\n/g, " ").split(/\r?\n/).find((line) => line.startsWith("RUN ") && line.includes("install chromium"));
   assert.match(install, /--mount=type=cache,id=linksense-playwright-\$\{TARGETARCH\}\$\{TARGETVARIANT\},target=\/var\/cache\/linksense-playwright,sharing=locked/);
-  assert.match(install, /export PLAYWRIGHT_BROWSERS_PATH=\/var\/cache\/linksense-playwright/);
-  assert.match(install, /cp -a "\$\{PLAYWRIGHT_BROWSERS_PATH\}\/\." \/opt\/linksense\/runtime\/browser-browsers\//);
+  assert.match(install, /export PLAYWRIGHT_BROWSERS_PATH="\/var\/cache\/linksense-playwright\/chromium-only-\$\{playwright_version\}"/);
+  assert.match(install, /cp -a "\$\{PLAYWRIGHT_BROWSERS_PATH\}"\/chromium-\* "\$\{PLAYWRIGHT_BROWSERS_PATH\}"\/ffmpeg-\* \/opt\/linksense\/runtime\/browser-browsers\//);
   assert.doesNotMatch(install, /target=\/pnpm\/store/);
   const application = await readFile(new URL("../deploy/docker/Dockerfile.runner", import.meta.url), "utf8");
   assert.match(application, /FROM \$\{BASELINE_WORKER_IMAGE\} AS worker/u);

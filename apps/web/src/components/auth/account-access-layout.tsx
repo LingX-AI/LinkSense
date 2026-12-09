@@ -2,7 +2,7 @@ import { useId, type ReactNode } from "react"
 import { useTranslation } from "react-i18next"
 
 import { useProductName } from "@/app/product-branding"
-import accountAccessArt from "@/assets/brand/account-access-art.png"
+import accountAccessArt from "@/assets/brand/account-access-art.webp"
 import accountAccessLogo from "@/assets/brand/account-access-logo.svg"
 import { PoweredByLinkSense } from "@/components/brand/powered-by-linksense"
 import { ProductLogo } from "@/components/brand/product-logo"

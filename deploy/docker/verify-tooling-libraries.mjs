@@ -5,20 +5,28 @@ import { join } from "node:path";
 
 const [source, root, tool] = process.argv.slice(2);
 assert.ok(["pnpm", "npm"].includes(tool));
-if (tool === "pnpm") {
+const identity = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
+assert.equal(identity.name, tool);
+if (tool === "pnpm" && identity.version === "12.25.1") {
   // pnpm 12 is a native executable that no longer bundles
   // http-cache-semantics; there is nothing to pin or exercise in JS.
-  assert.equal(JSON.parse(readFileSync(join(root, "package.json"), "utf8")).version, "12.25.1");
   assert.equal(existsSync(join(root, "dist/node_modules/http-cache-semantics")), false);
   console.log("pnpm: native distribution is pinned and bundles no http-cache-semantics");
   process.exit(0);
 }
 const require = createRequire(join(root, "package.json"));
-const directory = join(root, "node_modules");
+assert.equal(identity.version, tool === "pnpm" ? "10.34.9" : "12.2.0");
+const directory = join(root, tool === "pnpm" ? "dist/node_modules" : "node_modules");
 const pins = JSON.parse(readFileSync(join(source, "package.json"), "utf8")).dependencies;
-const names = Object.keys(pins);
+const names = tool === "pnpm" ? ["http-cache-semantics"] : Object.keys(pins);
 for (const name of names) {
   assert.equal(JSON.parse(readFileSync(join(directory, name, "package.json"), "utf8")).version, pins[name]);
+}
+if (tool === "pnpm") {
+  for (const file of ["index.js", "LICENSE"]) {
+    const bundled = join(directory, "http-cache-semantics", file);
+    assert.deepEqual(readFileSync(bundled), readFileSync(join(source, "node_modules/http-cache-semantics", file)));
+  }
 }
 const Policy = require(join(directory, "http-cache-semantics"));
 class FrozenPolicy extends Policy { now() { return 1000; } }

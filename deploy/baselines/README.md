@@ -9,8 +9,11 @@ It never creates a product Git tag or GitHub Release.
 The four runtime packages contain Node/pnpm, API document-conversion tools,
 Nginx, and the Worker environment respectively. The Worker includes its pinned
 Codex CLI, Python and Node libraries, Chromium, native build tools and fonts,
-but not the LinkSense application server. The six vendor derivatives retain
-their existing patches, licenses and native startup checks. External SILO and
+but not the LinkSense application server. The API and Worker share the same
+LibreOffice and CJK font layer so a cold pull downloads these packages once.
+Maintenance builds Node, API and Worker together on each native runner and
+verifies the shared layer digest before accepting the indexes. The six vendor
+derivatives retain their existing patches, licenses and native startup checks. External SILO and
 BusyBox references are resolved once to dual-architecture index digests.
 
 Every candidate receives SBOM/provenance metadata. Acceptance requires both

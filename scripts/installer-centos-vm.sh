@@ -18,10 +18,11 @@ cleanup() {
 }
 trap cleanup EXIT
 
-image=CentOS-Stream-GenericCloud-9-20261013.0.x86_64.qcow2
+image=CentOS-Stream-GenericCloud-9-20261208.0.x86_64.qcow2
+printf '%s\n' "$image" > "$reports/centos-image.txt"
 curl --proto '=https' --tlsv1.2 --fail --location --retry 3 --connect-timeout 15 --max-time 600 \
   "https://cloud.centos.org/centos/9-stream/x86_64/images/$image" -o "$vm/base.qcow2"
-printf '%s  %s\n' 6178901e812a08e1c36e5adac2992be65a409dfb61812a6b630b2488fc0644b3 "$vm/base.qcow2" | sha256sum -c -
+printf '%s  %s\n' b66a028bfb1a7381e021a31af56b02749d663043a82552ca0312c54885d80989 "$vm/base.qcow2" | sha256sum -c -
 df -Pk "$vm" > "$reports/host-disk.txt"
 available_kib=$(awk 'NR == 2 { print $4 }' "$reports/host-disk.txt")
 [[ "$available_kib" =~ ^[0-9]+$ ]]

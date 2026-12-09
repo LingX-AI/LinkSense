@@ -11,7 +11,7 @@ host_discover_docker_tools
 SYSTEM_DOCKER_CLI=$(command -v docker || true)
 DOCKER_CLI=$SYSTEM_DOCKER_CLI
 COMPOSE_CLI=
-HOST_IMAGE_SOURCES=
+HOST_TRANSFER_ACTIVE_FILE=
 
 activate_release_services() {
   compose up -d --remove-orphans || return
@@ -124,12 +124,12 @@ host_text() {
     full_probe_start:pt-BR) host_message='Os serviços estão prontos. A verificação dos recursos da edição Full pode levar alguns minutos.' ;;
     full_probe_start:fr-FR) host_message='Les services sont prêts. La vérification des fonctionnalités de l’édition Full peut prendre quelques minutes.' ;;
     full_probe_start:ja-JP) host_message='サービスの準備ができました。Full 版の機能を確認しています。数分かかることがあります。' ;;
-    image_mirror_help:zh-CN) host_message='无法下载所需 Docker 镜像。请提供可访问且可信的镜像源，通过 LINKSENSE_IMAGE_MIRRORS="ghcr.io=镜像域名;docker.io=镜像域名;quay.io=镜像域名" 指定，或为 Docker Engine 配置可用代理。不会降低 digest 校验、关闭 TLS 或重启 Docker。' ;;
-    image_mirror_help:en-US) host_message='Unable to download the required Docker image. Provide an accessible, trusted mirror using LINKSENSE_IMAGE_MIRRORS="ghcr.io=mirror-host;docker.io=mirror-host;quay.io=mirror-host", or configure a working Docker Engine proxy. Digest verification and TLS remain enabled; Docker is not restarted.' ;;
-    image_mirror_help:es-ES) host_message='No se pudo descargar la imagen Docker requerida. Proporcione un espejo accesible y de confianza mediante LINKSENSE_IMAGE_MIRRORS="ghcr.io=servidor;docker.io=servidor;quay.io=servidor", o configure el proxy de Docker Engine. Se mantienen digest y TLS; Docker no se reinicia.' ;;
-    image_mirror_help:pt-BR) host_message='Não foi possível baixar a imagem Docker necessária. Forneça um espelho acessível e confiável com LINKSENSE_IMAGE_MIRRORS="ghcr.io=servidor;docker.io=servidor;quay.io=servidor", ou configure o proxy do Docker Engine. A verificação de digest e o TLS são mantidos; o Docker não é reiniciado.' ;;
-    image_mirror_help:fr-FR) host_message='Impossible de télécharger l’image Docker requise. Fournissez un miroir accessible et fiable via LINKSENSE_IMAGE_MIRRORS="ghcr.io=hôte;docker.io=hôte;quay.io=hôte", ou configurez le proxy Docker Engine. La vérification du digest et TLS restent actifs ; Docker ne redémarre pas.' ;;
-    image_mirror_help:ja-JP) host_message='必要な Docker イメージを取得できません。LINKSENSE_IMAGE_MIRRORS="ghcr.io=ミラーホスト;docker.io=ミラーホスト;quay.io=ミラーホスト" で利用可能な信頼できるミラーを指定するか、Docker Engine のプロキシを設定してください。digest 検証と TLS は維持され、Docker は再起動されません。' ;;
+    image_mirror_help:zh-CN) host_message='无法下载所需 Docker 镜像。安装器会先尝试公司 ACR 镜像仓库，失败后自动回退到原始仓库；设置 LINKSENSE_IMAGE_MIRROR=off 可只用原始仓库。仍会校验 digest 和 TLS；不会重启 Docker。' ;;
+    image_mirror_help:en-US) host_message='Unable to download the required Docker image. The installer tries the company ACR mirror first, then falls back to the original registry; set LINKSENSE_IMAGE_MIRROR=off to use the original registry only. Digest verification and TLS remain enabled; Docker is not restarted.' ;;
+    image_mirror_help:es-ES) host_message='No se pudo descargar la imagen Docker requerida. El instalador prueba primero el espejo ACR de la empresa y recurre al registro original si falla; use LINKSENSE_IMAGE_MIRROR=off para usar solo el registro original. Se mantienen la verificación de digest y TLS; Docker no se reinicia.' ;;
+    image_mirror_help:pt-BR) host_message='Não foi possível baixar a imagem Docker necessária. O instalador tenta primeiro o espelho ACR da empresa e recorre ao registro original em caso de falha; use LINKSENSE_IMAGE_MIRROR=off para usar apenas o registro original. A verificação de digest e o TLS são mantidos; o Docker não é reiniciado.' ;;
+    image_mirror_help:fr-FR) host_message='Impossible de télécharger l’image Docker requise. L’installateur essaie d’abord le miroir ACR de l’entreprise, puis revient au registre d’origine en cas d’échec ; définissez LINKSENSE_IMAGE_MIRROR=off pour utiliser uniquement le registre d’origine. La vérification du digest et TLS restent actives ; Docker ne redémarre pas.' ;;
+    image_mirror_help:ja-JP) host_message='必要な Docker イメージを取得できません。インストーラーはまず社内 ACR ミラーを試し、失敗すると元のレジストリにフォールバックします。元のレジストリのみを使うには LINKSENSE_IMAGE_MIRROR=off を設定してください。digest 検証と TLS は維持され、Docker は再起動されません。' ;;
     docker_engine_help:zh-CN) host_message='Docker CLI 或引擎不可用。macOS 请安装并启动 Docker Desktop；Linux 请检查 Docker Engine 服务和当前账号的访问权限。确认 docker info 成功后重试。' ;;
     docker_engine_help:en-US) host_message='Docker CLI or Engine is unavailable. On macOS, install and start Docker Desktop. On Linux, check the Docker Engine service and current account permissions. Retry after docker info succeeds.' ;;
     docker_engine_help:es-ES) host_message='Docker CLI o Engine no está disponible. En macOS, instale e inicie Docker Desktop. En Linux, compruebe el servicio Docker Engine y los permisos de la cuenta actual. Vuelva a intentarlo cuando docker info funcione.' ;;
@@ -268,6 +268,78 @@ host_text() {
     baseline:pt-BR) host_message='As verificações básicas da implantação foram concluídas. Se os modelos ainda não estiverem configurados, configure-os na administração antes de verificar tarefas reais de IA.' ;;
     baseline:fr-FR) host_message='Les vérifications de base du déploiement sont terminées. Si les modèles ne sont pas configurés, configurez-les dans l’administration avant de vérifier des tâches IA réelles.' ;;
     baseline:ja-JP) host_message='基本デプロイの確認が完了しました。モデルが未設定の場合は、管理画面で設定してから実際の AI タスクを別途検証してください。' ;;
+    diagnose_created:zh-CN) host_message='诊断包已生成：%s' ;;
+    diagnose_created:en-US) host_message='Diagnostics archive created: %s' ;;
+    diagnose_created:es-ES) host_message='Archivo de diagnóstico creado: %s' ;;
+    diagnose_created:pt-BR) host_message='Pacote de diagnóstico criado: %s' ;;
+    diagnose_created:fr-FR) host_message='Archive de diagnostic créée : %s' ;;
+    diagnose_created:ja-JP) host_message='診断アーカイブを作成しました：%s' ;;
+    diagnose_logs_warning:zh-CN) host_message='已包含服务日志。日志可能含用户内容或凭据，分享前请先检查。' ;;
+    diagnose_logs_warning:en-US) host_message='Service logs were included. They may contain user content or credentials; review the archive before sharing.' ;;
+    diagnose_logs_warning:es-ES) host_message='Se incluyeron registros de servicios. Pueden contener contenido de usuario o credenciales; revise el archivo antes de compartirlo.' ;;
+    diagnose_logs_warning:pt-BR) host_message='Os logs dos serviços foram incluídos. Eles podem conter conteúdo do usuário ou credenciais; revise o pacote antes de compartilhar.' ;;
+    diagnose_logs_warning:fr-FR) host_message='Les journaux des services ont été inclus. Ils peuvent contenir du contenu utilisateur ou des identifiants ; vérifiez l’archive avant de la partager.' ;;
+    diagnose_logs_warning:ja-JP) host_message='サービスのログを含めました。ユーザー内容や認証情報が含まれる可能性があります。共有前に確認してください。' ;;
+    diagnose_failed:zh-CN) host_message='无法生成诊断包。' ;;
+    diagnose_failed:en-US) host_message='Could not create the diagnostics archive.' ;;
+    diagnose_failed:es-ES) host_message='No se pudo crear el archivo de diagnóstico.' ;;
+    diagnose_failed:pt-BR) host_message='Não foi possível criar o pacote de diagnóstico.' ;;
+    diagnose_failed:fr-FR) host_message='Impossible de créer l’archive de diagnostic.' ;;
+    diagnose_failed:ja-JP) host_message='診断アーカイブを作成できませんでした。' ;;
+    stage_hint_install:zh-CN) host_message='阶段 %s 失败。先运行安装器的 --check-network 检查网络和镜像源；修复后重新运行同一个安装器可续装，不要删除安装目录。' ;;
+    stage_hint_install:en-US) host_message='Stage %s failed. Run the installer with --check-network to check network and image sources, then rerun the same installer to resume; do not delete the install directory.' ;;
+    stage_hint_install:es-ES) host_message='La etapa %s falló. Ejecute el instalador con --check-network para comprobar la red y las fuentes de imágenes; después vuelva a ejecutar el mismo instalador para reanudar. No elimine el directorio de instalación.' ;;
+    stage_hint_install:pt-BR) host_message='A etapa %s falhou. Execute o instalador com --check-network para verificar a rede e as fontes de imagens; depois execute o mesmo instalador novamente para retomar. Não exclua o diretório de instalação.' ;;
+    stage_hint_install:fr-FR) host_message='L’étape %s a échoué. Exécutez l’installateur avec --check-network pour vérifier le réseau et les sources d’images, puis relancez le même installateur pour reprendre. Ne supprimez pas le répertoire d’installation.' ;;
+    stage_hint_install:ja-JP) host_message='ステージ %s で失敗しました。インストーラーを --check-network 付きで実行してネットワークとイメージ取得元を確認し、同じインストーラーを再実行して続行してください。インストールディレクトリは削除しないでください。' ;;
+    proxy_hint:zh-CN) host_message='检测到本机代理 %s 可用。重试时设置 https_proxy 和 HTTPS_PROXY 为该地址；Docker Engine 的代理需单独配置。' ;;
+    proxy_hint:en-US) host_message='A local proxy is available at %s. Retry with https_proxy and HTTPS_PROXY set to that address; the Docker Engine proxy is configured separately.' ;;
+    proxy_hint:es-ES) host_message='Hay un proxy local disponible en %s. Reintente con https_proxy y HTTPS_PROXY establecidos en esa dirección; el proxy de Docker Engine se configura por separado.' ;;
+    proxy_hint:pt-BR) host_message='Há um proxy local disponível em %s. Tente novamente com https_proxy e HTTPS_PROXY definidos para esse endereço; o proxy do Docker Engine é configurado separadamente.' ;;
+    proxy_hint:fr-FR) host_message='Un proxy local est disponible à l’adresse %s. Réessayez avec https_proxy et HTTPS_PROXY définis sur cette adresse ; le proxy de Docker Engine se configure séparément.' ;;
+    proxy_hint:ja-JP) host_message='ローカルプロキシ %s が利用できます。https_proxy と HTTPS_PROXY をこのアドレスに設定して再試行してください。Docker Engine のプロキシは別途設定が必要です。' ;;
+    convert_check_ok:zh-CN) host_message='%s → %s（版本 %s）的转换预检已通过。目标镜像中，本地已缓存 %d 个，正式转换时需拉取 %d 个。转换会等待正在执行的任务结束，并创建或复用已验证的 PostgreSQL 备份。' ;;
+    convert_check_ok:en-US) host_message='Conversion preflight passed for %s → %s at %s. Target image counts are %d cached locally and %d to pull during conversion. Conversion waits for active work to finish and creates or reuses a verified PostgreSQL backup.' ;;
+    convert_check_ok:es-ES) host_message='Se completó la verificación previa de %s → %s en la versión %s. De las imágenes de destino, %d están en la caché local y quedan %d por descargar durante la conversión. La conversión espera a que terminen las tareas activas y crea o reutiliza una copia de seguridad de PostgreSQL verificada.' ;;
+    convert_check_ok:pt-BR) host_message='A verificação prévia de %s → %s na versão %s foi concluída com sucesso. Das imagens de destino, %d estão no cache local e %d precisam ser baixadas durante a conversão. A conversão aguarda a conclusão das tarefas em andamento e cria ou reutiliza um backup verificado do PostgreSQL.' ;;
+    convert_check_ok:fr-FR) host_message='La vérification préalable de %s → %s pour la version %s a réussi. Pour les images cibles, %d sont en cache local et %d restent à télécharger pendant la conversion. La conversion attend la fin des tâches en cours et crée ou réutilise une sauvegarde PostgreSQL vérifiée.' ;;
+    convert_check_ok:ja-JP) host_message='%s → %s（バージョン %s）の事前確認に合格しました。切り替え先のイメージは %d 件がローカルにキャッシュされており、残り %d 件は変換時に取得が必要です。変換では実行中の処理が完了してから、検証済みの PostgreSQL バックアップを作成または再利用します。' ;;
+    convert_check_image_missing:zh-CN) host_message='请将预检所需的固定摘要镜像 %s 加入 Docker 本地缓存，然后重新运行预检。' ;;
+    convert_check_image_missing:en-US) host_message='Cache the pinned probe image %s locally in Docker, then rerun the conversion preflight.' ;;
+    convert_check_image_missing:es-ES) host_message='Guarde localmente en Docker la imagen de comprobación %s, identificada por su resumen, y vuelva a ejecutar la verificación previa.' ;;
+    convert_check_image_missing:pt-BR) host_message='Carregue a imagem de verificação %s, fixada por digest, no cache local do Docker e execute novamente a verificação prévia.' ;;
+    convert_check_image_missing:fr-FR) host_message='Ajoutez l’image de vérification %s, épinglée par son empreinte, au cache local de Docker, puis relancez la vérification préalable.' ;;
+    convert_check_image_missing:ja-JP) host_message='ダイジェストで固定された検査用イメージ %s を Docker のローカルキャッシュに用意してから、事前確認を再実行してください。' ;;
+    stage_hint_repair:zh-CN) host_message='阶段 %s 失败。先运行 linksense diagnose 生成诊断包；修复后重新运行 linksense repair，已有数据和卷不会被删除。' ;;
+    stage_hint_repair:en-US) host_message='Stage %s failed. Run linksense diagnose to create a support bundle, then rerun linksense repair; existing data and volumes are preserved.' ;;
+    stage_hint_repair:es-ES) host_message='La etapa %s falló. Ejecute linksense diagnose para crear un paquete de diagnóstico y después vuelva a ejecutar linksense repair; los datos y volúmenes existentes se conservan.' ;;
+    stage_hint_repair:pt-BR) host_message='A etapa %s falhou. Execute linksense diagnose para criar um pacote de diagnóstico e depois execute linksense repair novamente; os dados e volumes existentes são preservados.' ;;
+    stage_hint_repair:fr-FR) host_message='L’étape %s a échoué. Exécutez linksense diagnose pour créer une archive de diagnostic, puis relancez linksense repair ; les données et volumes existants sont conservés.' ;;
+    stage_hint_repair:ja-JP) host_message='ステージ %s で失敗しました。linksense diagnose で診断アーカイブを作成し、linksense repair を再実行してください。既存のデータとボリュームは保持されます。' ;;
+    stage_hint_upgrade:zh-CN) host_message='阶段 %s 失败。先运行 linksense diagnose；备份和 upgrade.pending 状态会保留，修复后重新运行 linksense upgrade 可续跑。' ;;
+    stage_hint_upgrade:en-US) host_message='Stage %s failed. Run linksense diagnose first; the backup and upgrade.pending state are preserved, then rerun linksense upgrade to resume.' ;;
+    stage_hint_upgrade:es-ES) host_message='La etapa %s falló. Ejecute linksense diagnose primero; la copia de seguridad y el estado upgrade.pending se conservan, después vuelva a ejecutar linksense upgrade para reanudar.' ;;
+    stage_hint_upgrade:pt-BR) host_message='A etapa %s falhou. Execute linksense diagnose primeiro; o backup e o estado upgrade.pending são preservados, depois execute linksense upgrade novamente para retomar.' ;;
+    stage_hint_upgrade:fr-FR) host_message='L’étape %s a échoué. Exécutez d’abord linksense diagnose ; la sauvegarde et l’état upgrade.pending sont conservés, puis relancez linksense upgrade pour reprendre.' ;;
+    stage_hint_upgrade:ja-JP) host_message='ステージ %s で失敗しました。まず linksense diagnose を実行してください。バックアップと upgrade.pending の状態は保持されるため、linksense upgrade を再実行して続行できます。' ;;
+    stage_hint_convert:zh-CN) host_message='阶段 %s 失败。运行 linksense diagnose，排除故障后重新运行同一个 linksense convert 命令。' ;;
+    stage_hint_convert:en-US) host_message='Stage %s failed. Run linksense diagnose, resolve the failure, and rerun the same linksense convert command.' ;;
+    stage_hint_convert:es-ES) host_message='La etapa %s falló. Ejecute linksense diagnose, resuelva el problema y vuelva a ejecutar el mismo comando linksense convert.' ;;
+    stage_hint_convert:pt-BR) host_message='A etapa %s falhou. Execute linksense diagnose, corrija o problema e execute novamente o mesmo comando linksense convert.' ;;
+    stage_hint_convert:fr-FR) host_message='L’étape %s a échoué. Exécutez linksense diagnose, corrigez le problème, puis relancez la même commande linksense convert.' ;;
+    stage_hint_convert:ja-JP) host_message='ステージ %s で失敗しました。linksense diagnose を実行し、原因を解消してから同じ linksense convert コマンドを再実行してください。' ;;
+    operation_pending:zh-CN) host_message='请先继续未完成的升级或版型转换，再更改服务。' ;;
+    operation_pending:en-US) host_message='Resume the upgrade or edition conversion before changing services.' ;;
+    operation_pending:es-ES) host_message='Reanude la actualización o el cambio de edición antes de modificar los servicios.' ;;
+    operation_pending:pt-BR) host_message='Retome a atualização ou a mudança de edição antes de alterar os serviços.' ;;
+    operation_pending:fr-FR) host_message='Reprenez la mise à niveau ou le changement d’édition avant de modifier les services.' ;;
+    operation_pending:ja-JP) host_message='サービスを変更する前に、中断したアップグレードまたはエディションの切り替えを再開してください。' ;;
+    rollback_failed:zh-CN) host_message='无法验证原版服务已恢复。请保留续跑文件 %s（如存在）和数据库备份，先运行 linksense diagnose。' ;;
+    rollback_failed:en-US) host_message='Could not verify that the previous services recovered. Keep the checkpoint at %s if present and the database backup, then run linksense diagnose.' ;;
+    rollback_failed:es-ES) host_message='No se pudo verificar que los servicios anteriores se recuperaran. Conserve el archivo %s si existe y la copia de seguridad de la base de datos, y ejecute linksense diagnose.' ;;
+    rollback_failed:pt-BR) host_message='Não foi possível verificar se os serviços anteriores voltaram a funcionar. Guarde o arquivo %s, se existir, e o backup do banco de dados, depois execute linksense diagnose.' ;;
+    rollback_failed:fr-FR) host_message='Impossible de vérifier le rétablissement des services précédents. Conservez le fichier %s s’il existe et la sauvegarde de la base de données, puis exécutez linksense diagnose.' ;;
+    rollback_failed:ja-JP) host_message='以前のサービスが復旧したことを確認できませんでした。再開用ファイル %s がある場合はデータベースのバックアップとともに保存し、linksense diagnose を実行してください。' ;;
     *) host_message='%s' ;;
   esac
   printf "$host_message\n" "$@"
@@ -309,6 +381,75 @@ read_key() {
   ' "$file"
 }
 
+host_completed_checkpoint() {
+  [ -f "$1/upgrade.pending" ] || return 1
+  checkpoint_uid=$(id -u) || return 1
+  for checkpoint_file in "$1/upgrade.pending" "$1/install-state.env" "$1/.env"; do
+    [ -f "$checkpoint_file" ] && [ ! -L "$checkpoint_file" ] && [ -r "$checkpoint_file" ] &&
+      [ "$(file_owner_uid "$checkpoint_file" 2>/dev/null)" = "$checkpoint_uid" ] &&
+      [ "$(file_mode "$checkpoint_file" 2>/dev/null)" = 600 ] || return 1
+  done
+  # The verified state is committed before the checkpoint is deleted.
+  LC_ALL=C awk -v install_dir="$1" '
+    BEGIN {
+      split("FORMAT EDITION PLATFORM FROM_VERSION TARGET_VERSION TARGET_MANIFEST_SHA256 BACKUP_URI MIGRATION_STARTED STARTED_AT", fields, " ")
+      for (field in fields) allowed["UPGRADE_" fields[field]]=1
+    }
+    /^#/ || /^$/ { next }
+    {
+      separator=index($0, "=")
+      key=substr($0, 1, separator - 1)
+      value=substr($0, separator + 1)
+      if (!separator || key !~ /^[A-Z][A-Z0-9_]*$/ || seen[FILENAME, key]++ ||
+          value !~ /^[][A-Za-z0-9_.\/:@?&=+,-]*$/) invalid=1
+      if (FILENAME == ARGV[1]) {
+        if (!(key in allowed)) invalid=1
+        pending[key]=value
+      } else if (FILENAME == ARGV[2]) {
+        state[key]=value
+      } else {
+        runtime[key]=value
+      }
+    }
+    END {
+      edition=state["STATE_EDITION"]
+      platform=state["STATE_PLATFORM"]
+      version=state["STATE_RELEASE_VERSION"]
+      digest=state["STATE_MANIFEST_SHA256"]
+      source=pending["UPGRADE_FROM_VERSION"]
+      backup=pending["UPGRADE_BACKUP_URI"]
+      backup_volume=runtime["LINKSENSE_BACKUP_VOLUME"]
+      completed=state["STATE_LAST_SUCCESS_AT"]
+      started=pending["UPGRADE_STARTED_AT"]
+      # Use explicit digit groups for older mawk releases.
+      digits="[0-9][0-9]"
+      timestamp="^" digits digits "-" digits "-" digits "T" digits ":" digits ":" digits "Z$"
+      tag="^v[0-9]+[.][0-9]+[.][0-9]+$"
+      if (invalid || pending["UPGRADE_FORMAT"] != "1" || pending["UPGRADE_MIGRATION_STARTED"] != "true" ||
+          started !~ timestamp || completed !~ timestamp || started > completed ||
+          state["STATE_FORMAT"] != "2" || state["STATE_INSTALL_DIR"] != install_dir ||
+          edition !~ /^(core|full)$/ || platform !~ /^linux-(amd64|arm64)$/ ||
+          version !~ tag || source !~ tag || length(digest) != 64 || digest !~ /^[0-9a-f]+$/ ||
+          pending["UPGRADE_EDITION"] != edition || pending["UPGRADE_PLATFORM"] != platform ||
+          pending["UPGRADE_TARGET_VERSION"] != version || pending["UPGRADE_TARGET_MANIFEST_SHA256"] != digest ||
+          runtime["LINKSENSE_EDITION"] != edition || runtime["LINKSENSE_VERSION"] != version ||
+          runtime["LINKSENSE_PLATFORM"] != platform || backup_volume !~ /^[A-Za-z0-9_.-]+$/) exit 1
+
+      prefix="volume://" backup_volume "/postgres/linksense-preupgrade-" source "-to-" version "-"
+      backup_suffix="^" digits digits digits digits "T" digits digits digits "Z[.]dump$"
+      if (substr(backup, 1, length(prefix)) != prefix ||
+          substr(backup, length(prefix) + 1) !~ backup_suffix) exit 1
+
+      previous=state["STATE_PREVIOUS_EDITION"]
+      if (source == version && previous ~ /^(core|full)$/ && previous != edition &&
+          backup == state["STATE_LAST_CONVERSION_BACKUP_URI"] && completed == state["STATE_LAST_CONVERSION_AT"]) exit 0
+
+      exit !(source == state["STATE_PREVIOUS_RELEASE_VERSION"] &&
+             backup == state["STATE_LAST_UPGRADE_BACKUP_URI"] && completed == state["STATE_LAST_UPGRADE_AT"])
+    }
+  ' "$1/upgrade.pending" "$1/install-state.env" "$1/.env" 2>/dev/null
+}
+
 host_network_request() (
   host_network_url=$1
   host_network_target=${2:-/dev/null}
@@ -320,6 +461,19 @@ host_network_request() (
     *) return "$host_network_status" ;;
   esac
 )
+
+host_proxy_hint() {
+  [ "${LINKSENSE_PROXY_HINT:-auto}" != off ] || return 0
+  for host_proxy_port in 7890 10808 10809; do
+    host_proxy_url=http://127.0.0.1:$host_proxy_port
+    if curl --noproxy '' --connect-timeout 2 --max-time 6 -sS -o /dev/null \
+      -x "$host_proxy_url" https://github.com >/dev/null 2>&1; then
+      host_text proxy_hint "$host_proxy_url"
+      return 0
+    fi
+  done
+  return 0
+}
 
 host_network_diagnostics() (
   set -f
@@ -430,6 +584,9 @@ host_network_diagnostics() (
       host_network_failed=1
     fi
   done
+  if [ "$host_network_failed" -ne 0 ]; then
+    host_proxy_hint
+  fi
   return "$host_network_failed"
 )
 
@@ -468,46 +625,35 @@ host_mirror_mappings() (
 )
 
 host_image_mirrors() (
+  # Print the company ACR reference for an image. The digest is unchanged, so
+  # both sources pull identical bytes; the original registry stays the fallback.
   host_reference=${1:-}
-  host_registry=${host_reference%%/*}
-  host_path=${host_reference#*/}
-  host_mirrors=${LINKSENSE_IMAGE_MIRRORS:-}
-  if [ -z "$host_mirrors" ]; then
-    case "${host_reference%@*}" in
-      ghcr.io/lingx-ai/linksense-api|ghcr.io/lingx-ai/linksense-web|ghcr.io/lingx-ai/linksense-migrate|\
-      ghcr.io/lingx-ai/linksense-runner|ghcr.io/lingx-ai/linksense-worker|\
-      ghcr.io/lingx-ai/linksense-postgres|ghcr.io/lingx-ai/linksense-redis|ghcr.io/lingx-ai/linksense-minio-client|\
-      ghcr.io/lingx-ai/linksense-gateway|ghcr.io/lingx-ai/linksense-elasticsearch|ghcr.io/lingx-ai/linksense-docling)
-        host_mirrors='ghcr.io=ghcr.nju.edu.cn;ghcr.io=ghcr.dockerproxy.net' ;;
-      *) return 0 ;;
-    esac
-  fi
-  host_mappings=$(host_mirror_mappings "$host_mirrors" LINKSENSE_IMAGE_MIRRORS) || return 1
-  for host_mapping in $host_mappings; do
-    host_origin=${host_mapping%%=*}
-    host_mirror=${host_mapping#*=}
-    if [ "$host_origin" = "$host_registry" ] && [ "$host_mirror" != "$host_registry" ]; then
-      printf '%s\n' "$host_mirror/$host_path"
-    fi
-  done
+  [ "${LINKSENSE_IMAGE_MIRROR:-auto}" != off ] || return 0
+  # Keep in sync with ACR_REGISTRY and ACR_REPOSITORY in .github/workflows/release.yml.
+  host_repository=linksense-registry.cn-shenzhen.cr.aliyuncs.com/rainbow/linksense
+  [ "${host_reference%%/*}" != "${host_repository%%/*}" ] || return 0
+  printf '%s@%s\n' "$host_repository" "${host_reference##*@}"
 )
 
 host_tokenizer_sources() (
-  # Print the verified-manifest tokenizer URL first, then mirrors for its host.
-  # Mirrors only change where a file is fetched from; its manifest SHA-256
-  # remains the trust anchor.
+  # Print the pinned tokenizer URL and its mirrors in try order. Mirrors only
+  # change where a file is fetched from; its manifest SHA-256 remains the trust
+  # anchor.
   host_tokenizer_url=$1
   case "$host_tokenizer_url" in https://*) ;; *) return 0 ;; esac
   host_tokenizer_rest=${host_tokenizer_url#https://}
   host_tokenizer_origin=${host_tokenizer_rest%%/*}
   host_tokenizer_path=${host_tokenizer_rest#*/}
-  host_tokenizer_mirrors=${LINKSENSE_HUGGINGFACE_MIRRORS:-}
-  if [ -z "$host_tokenizer_mirrors" ]; then
-    case "$host_tokenizer_origin" in
-      huggingface.co) host_tokenizer_mirrors='huggingface.co=hf-mirror.com' ;;
-      *) host_tokenizer_mirrors=off ;;
-    esac
+  if [ -z "${LINKSENSE_HUGGINGFACE_MIRRORS:-}" ] && [ "$host_tokenizer_origin" = huggingface.co ]; then
+    # Prefer the company static mirror, then the public mirror, then the
+    # verified origin as the last resort.
+    printf 'https://linksense.org/hf/%s\n' "$host_tokenizer_path"
+    printf 'https://hf-mirror.com/%s\n' "$host_tokenizer_path"
+    printf '%s\n' "$host_tokenizer_url"
+    return 0
   fi
+  host_tokenizer_mirrors=${LINKSENSE_HUGGINGFACE_MIRRORS:-}
+  [ -n "$host_tokenizer_mirrors" ] || host_tokenizer_mirrors=off
   host_tokenizer_mappings=$(host_mirror_mappings "$host_tokenizer_mirrors" LINKSENSE_HUGGINGFACE_MIRRORS) || return 1
   printf '%s\n' "$host_tokenizer_url"
   for host_tokenizer_mapping in $host_tokenizer_mappings; do
@@ -529,30 +675,16 @@ host_cached_image() {
   return 1
 }
 
-host_rank_image_mirrors() (
-  host_probe_seconds=$1
-  shift
-  # The shell probe only orders candidates; Docker must still pull the digest.
-  {
-    for host_mirror_ref in "$@"; do
-      (
-        host_mirror_repo=${host_mirror_ref#*/}
-        host_probe=$(LC_ALL=C curl -q --proto '=https' --proto-redir '=https' \
-          --connect-timeout 3 --max-time "$host_probe_seconds" --max-redirs 3 -sSL -o /dev/null \
-          -H 'Accept: application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json' \
-          -w '%{http_code} %{time_starttransfer}' \
-          "https://${host_mirror_ref%%/*}/v2/${host_mirror_repo%@*}/manifests/${host_mirror_repo#*@}" 2>/dev/null || true)
-        case "$host_probe" in
-          200\ *) host_rank=0 ;;
-          401\ *) host_rank=1 ;;
-          *) host_rank=2; host_probe='000 0' ;;
-        esac
-        printf '%s %s %s\n' "$host_rank" "${host_probe#* }" "$host_mirror_ref"
-      ) &
-    done
-    wait
-  } | LC_ALL=C sort -k1,1n -k2,2n | cut -d' ' -f3-
-)
+host_transfer_cancelled() {
+  [ -n "$HOST_TRANSFER_ACTIVE_FILE" ] && [ ! -f "$HOST_TRANSFER_ACTIVE_FILE" ]
+}
+
+host_stop_transfer_client() {
+  if kill -TERM "$1" 2>/dev/null && kill -0 "$1" 2>/dev/null; then
+    /bin/sleep 1
+    kill -KILL "$1" 2>/dev/null || true
+  fi
+}
 
 host_pull_attempt() (
   host_reference=$1
@@ -560,64 +692,71 @@ host_pull_attempt() (
   host_log=$3
   host_start_seconds=${4:-30}
   command -v script >/dev/null 2>&1 || host_fail required_command 'script (util-linux)'
-  host_work=$(mktemp -d "${TMP_ROOT:-${TMPDIR:-/tmp}}/linksense-pull.XXXXXX")
-  host_watch_pid=
+  host_work=$(mktemp -d "${TMP_ROOT:-${TMPDIR:-/tmp}}/linksense-pull.XXXXXX") || return 1
   host_cancel_pull() {
-    if [ -s "$host_work/pid" ]; then
-      host_client_pid=$(cat "$host_work/pid")
-      kill -TERM "$host_client_pid" 2>/dev/null || true
-      if kill -0 "$host_client_pid" 2>/dev/null; then
-        /bin/sleep 1
-        kill -KILL "$host_client_pid" 2>/dev/null || true
-      fi
+    # A child that passed the launch gate has already published its PID.
+    rm -f "$host_work/active"
+    if [ -s "$host_work/pid" ] && IFS= read -r host_client_pid < "$host_work/pid"; then
+      host_stop_transfer_client "$host_client_pid"
     fi
-    kill -TERM "$host_script_pid" 2>/dev/null || true
+    # Allow the PTY wrapper to reap its child before stopping the wrapper itself.
+    if kill -0 "$host_script_pid" 2>/dev/null; then
+      /bin/sleep 0.1
+      kill -KILL "$host_script_pid" 2>/dev/null || true
+    fi
+    wait "$host_script_pid" 2>/dev/null || true
   }
-  trap 'if [ -n "$host_watch_pid" ]; then kill "$host_watch_pid" 2>/dev/null || true; wait "$host_watch_pid" 2>/dev/null || true; fi; rm -r "$host_work"' EXIT
-  export LINKSENSE_PULL_DOCKER="$DOCKER_CLI" LINKSENSE_PULL_IMAGE="$host_reference" LINKSENSE_PULL_PID="$host_work/pid"
+  host_interrupted=false
+  trap 'host_interrupted=true' INT TERM HUP
+  trap 'rm -r "$host_work"' EXIT
+  host_transfer_cancelled && return 130
+  : > "$host_work/active" || return 1
+  export LINKSENSE_PULL_DOCKER="$DOCKER_CLI" LINKSENSE_PULL_IMAGE="$host_reference"
+  export LINKSENSE_PULL_PID="$host_work/pid" LINKSENSE_PULL_ACTIVE="$host_work/active"
   # Docker suppresses byte progress without a PTY. exec keeps the client PID cancellable.
-  host_command='printf "%s\n" "$$" > "$LINKSENSE_PULL_PID"; exec "$LINKSENSE_PULL_DOCKER" pull "$LINKSENSE_PULL_IMAGE"'
+  host_command='printf "%s\n" "$$" > "$LINKSENSE_PULL_PID" || exit 1
+    [ -f "$LINKSENSE_PULL_ACTIVE" ] || exit 130
+    exec "$LINKSENSE_PULL_DOCKER" pull "$LINKSENSE_PULL_IMAGE"'
   if [ "${HOST_OS:-$(uname -s)}" = Darwin ]; then
     script -q -t 0 /dev/null /bin/sh -c "$host_command" </dev/null >"$host_log" 2>&1 &
   else
     SHELL=/bin/sh script -q -f -e -c "$host_command" /dev/null </dev/null >"$host_log" 2>&1 &
   fi
   host_script_pid=$!
-  trap 'host_cancel_pull; exit 130' INT TERM HUP
-  (
-    host_start=$(date +%s)
-    host_started=false
-    host_progress_last=0
-    while kill -0 "$host_script_pid" 2>/dev/null; do
-      /bin/sleep 1
-      kill -0 "$host_script_pid" 2>/dev/null || break
-      host_elapsed=$(($(date +%s) - host_start))
-      # Pull complete can be emitted for a snapshot that was already committed.
-      if [ "$host_started" = false ] && grep -Eq ': (Downloading([[:space:]]*\[[^]]*\])?[[:space:]]+([1-9][0-9.]*|0\.[0-9]*[1-9][0-9]*)[kMGTPE]?i?B|Download complete|Extracting[[:space:]])' "$host_log" 2>/dev/null; then
-        host_started=true
+  host_start=$(date +%s)
+  host_started=false
+  host_progress_last=0
+  while kill -0 "$host_script_pid" 2>/dev/null; do
+    /bin/sleep 1
+    kill -0 "$host_script_pid" 2>/dev/null || break
+    if [ "$host_interrupted" = true ] || host_transfer_cancelled; then
+      host_cancel_pull
+      return 130
+    fi
+    host_elapsed=$(($(date +%s) - host_start))
+    # Pull complete can be emitted for a snapshot that was already committed.
+    if [ "$host_started" = false ] && grep -Eq ': (Downloading([[:space:]]*\[[^]]*\])?[[:space:]]+([1-9][0-9.]*|0\.[0-9]*[1-9][0-9]*)[kMGTPE]?i?B|Download complete|Extracting[[:space:]])' "$host_log" 2>/dev/null; then
+      host_started=true
+    fi
+    # Strip terminal redraw sequences only from the displayed progress.
+    if [ "$host_elapsed" -le 2 ] || [ $((host_elapsed - host_progress_last)) -ge 5 ]; then
+      host_progress_line=$(tr '\r' '\n' < "$host_log" 2>/dev/null |
+        grep -E '(Downloading|Extracting|Verifying Checksum|Download complete|Pull complete)' 2>/dev/null |
+        tail -n 1 | LC_ALL=C sed -E "s/$(printf '\033')\\[[0-?]*[ -/]*[@-~]//g" |
+        tr -d '\000-\011\013-\037' | cut -c1-160)
+      if [ -n "$host_progress_line" ]; then
+        host_text pull_progress "$host_elapsed" "${HOST_PULL_LABEL:+[$HOST_PULL_LABEL] }$host_progress_line" >&2
+        host_progress_last=$host_elapsed
       fi
-      # Strip terminal redraw sequences only from the displayed progress.
-      if [ "$host_elapsed" -le 2 ] || [ $((host_elapsed - host_progress_last)) -ge 5 ]; then
-        host_progress_line=$(tr '\r' '\n' < "$host_log" 2>/dev/null |
-          grep -E '(Downloading|Extracting|Verifying Checksum|Download complete|Pull complete)' 2>/dev/null |
-          tail -n 1 | LC_ALL=C sed -E "s/$(printf '\033')\\[[0-?]*[ -/]*[@-~]//g" |
-          tr -d '\000-\011\013-\037' | cut -c1-160)
-        if [ -n "$host_progress_line" ]; then
-          host_text pull_progress "$host_elapsed" "$host_progress_line" >&2
-          host_progress_last=$host_elapsed
-        fi
-      fi
-      if [ "$host_elapsed" -ge "$host_seconds" ] || { [ "$host_started" = false ] && [ "$host_elapsed" -ge "$host_start_seconds" ]; }; then
-        touch "$host_work/timeout"
-        host_cancel_pull
-        exit 0
-      fi
-    done
-  ) >/dev/null &
-  host_watch_pid=$!
+    fi
+    if [ "$host_elapsed" -ge "$host_seconds" ] || { [ "$host_started" = false ] && [ "$host_elapsed" -ge "$host_start_seconds" ]; }; then
+      host_cancel_pull
+      return 124
+    fi
+  done
   host_status=0
   wait "$host_script_pid" || host_status=$?
-  [ ! -f "$host_work/timeout" ] || return 124
+  if [ "$host_interrupted" = true ] || host_transfer_cancelled; then return 130; fi
   return "$host_status"
 )
 
@@ -625,64 +764,35 @@ host_pull_image() {
   host_pull_reference=$1
   host_pull_deadline=${2:-$(($(date +%s) + 2700))}
   host_pull_mode=${3:-cached}
+  host_transfer_cancelled && return 130
   host_pinned_image "$host_pull_reference" || host_fail invalid_config image_digest
-  host_pull_mirrors=$(host_image_mirrors "$host_pull_reference") || return 1
-  host_pull_registry=${host_pull_reference%%/*}
-  host_pull_first=$host_pull_reference
-  if [ -n "$host_pull_mirrors" ]; then
-    host_pull_preferred=$(printf '%s\n' "$HOST_IMAGE_SOURCES" |
-      awk -F= -v registry="$host_pull_registry" '$1 == registry { chosen=$2 } END { print chosen }')
-    if [ -n "$host_pull_preferred" ]; then
-      host_pull_first=$host_pull_preferred/${host_pull_reference#*/}
-    fi
-  fi
-  if [ "$host_pull_mode" = cached ] && host_cached_image "$host_pull_reference" $host_pull_mirrors; then
-    HOST_IMAGE_SOURCES="$HOST_IMAGE_SOURCES
-$host_pull_registry=${HOST_PULLED_IMAGE%/"${host_pull_reference#*/}"}"
+  host_pull_mirror=$(host_image_mirrors "$host_pull_reference") || return 1
+  if [ "$host_pull_mode" = cached ] && host_cached_image "$host_pull_reference" $host_pull_mirror; then
     return 0
   fi
-  host_pull_queue=$host_pull_first
-  [ "$host_pull_first" = "$host_pull_reference" ] || host_pull_queue="$host_pull_first $host_pull_reference"
-  host_pull_log=$(mktemp "${TMP_ROOT:-${TMPDIR:-/tmp}}/linksense-pull-log.XXXXXX")
+  host_pull_log=$(mktemp "${TMP_ROOT:-${TMPDIR:-/tmp}}/linksense-pull-log.XXXXXX") || return 1
   host_pull_missing_helper=
   host_pull_tries=0
-  host_pull_retry_limit=3
-  [ -z "$host_pull_mirrors" ] || host_pull_retry_limit=1
-  while [ -n "$host_pull_queue" ]; do
-    for host_pull_candidate in $host_pull_queue; do
-      host_pull_remaining=$((host_pull_deadline - $(date +%s)))
-      [ "$host_pull_remaining" -gt 0 ] || break 2
-      [ "$host_pull_tries" -eq 0 ] || host_text image_retry >&2
-      [ "$host_pull_remaining" -le 1200 ] || host_pull_remaining=1200
-      host_text image_source "$host_pull_candidate" >&2
-      host_pull_tries=$((host_pull_tries + 1))
-      host_pull_status=0
-      host_pull_attempt "$host_pull_candidate" "$host_pull_remaining" "$host_pull_log" || host_pull_status=$?
-      case "$host_pull_status" in
-        129|130|143) rm -f "$host_pull_log"; return 130 ;;
-      esac
-      if [ "$host_pull_status" = 0 ] && host_cached_image "$host_pull_candidate"; then
-        rm -f "$host_pull_log"
-        HOST_IMAGE_SOURCES="$HOST_IMAGE_SOURCES
-$host_pull_registry=${host_pull_candidate%/"${host_pull_reference#*/}"}"
-        return 0
-      fi
-      host_pull_helper=$(sed -nE 's/.*(docker-credential-[a-zA-Z0-9_.-]+).*executable file not found.*/\1/p' "$host_pull_log" | head -n 1)
-      host_pull_missing_helper=${host_pull_helper:-$host_pull_missing_helper}
-    done
-    host_pull_queue=
-    if [ -n "$host_pull_mirrors" ]; then
-      host_probe_remaining=$((host_pull_deadline - $(date +%s)))
-      [ "$host_probe_remaining" -gt 0 ] || break
-      [ "$host_probe_remaining" -le 5 ] || host_probe_remaining=5
-      host_pull_queue=$(host_rank_image_mirrors "$host_probe_remaining" $host_pull_mirrors |
-        awk -v first="$host_pull_first" '$0 != first && !seen[$0]++')
-      host_pull_mirrors=
-    elif [ "$host_pull_tries" -lt "$host_pull_retry_limit" ] &&
-      [ "${host_pull_status:-124}" != 124 ] &&
-      grep -Eiq 'timeout|timed out|connection reset|connection refused|TLS handshake|unexpected EOF|no such host|429|502|503|504|http2' "$host_pull_log"; then
-      host_pull_queue=$host_pull_reference
+  # Ordered fallback: the company mirror first, then the original registry.
+  for host_pull_candidate in $host_pull_mirror $host_pull_reference; do
+    if host_transfer_cancelled; then rm -f "$host_pull_log"; return 130; fi
+    host_pull_remaining=$((host_pull_deadline - $(date +%s)))
+    [ "$host_pull_remaining" -gt 0 ] || break
+    [ "$host_pull_remaining" -le 1200 ] || host_pull_remaining=1200
+    [ "$host_pull_tries" -eq 0 ] || host_text image_retry >&2
+    host_text image_source "$host_pull_candidate" >&2
+    host_pull_tries=$((host_pull_tries + 1))
+    host_pull_status=0
+    host_pull_attempt "$host_pull_candidate" "$host_pull_remaining" "$host_pull_log" || host_pull_status=$?
+    case "$host_pull_status" in
+      129|130|143) rm -f "$host_pull_log"; return 130 ;;
+    esac
+    if [ "$host_pull_status" = 0 ] && host_cached_image "$host_pull_candidate"; then
+      rm -f "$host_pull_log"
+      return 0
     fi
+    host_pull_helper=$(sed -nE 's/.*(docker-credential-[a-zA-Z0-9_.-]+).*executable file not found.*/\1/p' "$host_pull_log" | head -n 1)
+    host_pull_missing_helper=${host_pull_helper:-$host_pull_missing_helper}
   done
   rm -f "$host_pull_log"
   if [ -n "$host_pull_missing_helper" ]; then
@@ -707,13 +817,39 @@ host_version_ge() {
 host_bounded() (
   host_seconds=$1
   shift
-  host_watchdog_ready=$(mktemp)
-  trap 'rm -f "$host_watchdog_ready"' EXIT
+  if [ -n "$HOST_TRANSFER_ACTIVE_FILE" ]; then
+    host_interrupted=false
+    trap 'host_interrupted=true' TERM INT HUP
+    host_transfer_cancelled && return 130
+    host_deadline=$(($(date +%s) + host_seconds))
+  else
+    host_watchdog_ready=$(mktemp)
+    trap 'rm -f "$host_watchdog_ready"' EXIT
+  fi
   # dash redirects background stdin before redirections; preserve the backup stream separately.
   exec 3<&0
-  "$@" <&3 3<&- &
+  (trap - TERM HUP; exec "$@") <&3 3<&- &
   host_command_pid=$!
   exec 3<&-
+  if [ -n "$HOST_TRANSFER_ACTIVE_FILE" ]; then
+    while kill -0 "$host_command_pid" 2>/dev/null; do
+      if [ "$host_interrupted" = true ] || host_transfer_cancelled; then
+        host_status=130
+      elif [ "$(date +%s)" -ge "$host_deadline" ]; then
+        host_status=124
+      else
+        /bin/sleep 0.1
+        continue
+      fi
+      host_stop_transfer_client "$host_command_pid"
+      wait "$host_command_pid" 2>/dev/null || true
+      return "$host_status"
+    done
+    host_status=0
+    wait "$host_command_pid" || host_status=$?
+    if [ "$host_interrupted" = true ] || host_transfer_cancelled; then return 130; fi
+    return "$host_status"
+  fi
   (
     /bin/sleep "$host_seconds" & host_timer_pid=$!
     trap 'kill "$host_timer_pid" 2>/dev/null || true; wait "$host_timer_pid" 2>/dev/null || true; exit 0' TERM INT HUP
@@ -744,13 +880,21 @@ host_download() (
   host_attempt=0
   host_protocol=
   while [ "$host_attempt" -lt "$host_attempts" ]; do
+    host_transfer_cancelled && return 130
     host_attempt=$((host_attempt + 1))
     host_result=0
     host_range=
     if [ "$host_resume" = resume ] && [ -s "$host_target.part" ]; then host_range='--continue-at -'; fi
-    curl --proto '=https' --proto-redir '=https' --tlsv1.2 --connect-timeout 15 \
+    set -- curl --proto '=https' --proto-redir '=https' --tlsv1.2 --connect-timeout 15 \
       --max-time 300 --speed-limit 1024 --speed-time 30 -fsSL $host_protocol \
-      $host_range "$host_url" -o "$host_target.part" 2>"$host_target.error" || host_result=$?
+      $host_range "$host_url" -o "$host_target.part"
+    if [ -n "$HOST_TRANSFER_ACTIVE_FILE" ]; then set -- host_bounded 301 "$@"; fi
+    "$@" 2>"$host_target.error" || host_result=$?
+    case "$host_result" in
+      124) host_result=28 ;;
+      129|130|143) rm -f "$host_target.error"; return 130 ;;
+    esac
+    if host_transfer_cancelled; then rm -f "$host_target.error"; return 130; fi
     if [ "$host_result" = 0 ]; then
       mv "$host_target.part" "$host_target"
       rm -f "$host_target.error"

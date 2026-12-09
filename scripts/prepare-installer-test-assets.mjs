@@ -25,7 +25,8 @@ export async function prepareInstallerTestAssets(publishedDirectory, outputDirec
     COMPOSE_COMMON: "compose.common.yml",
     CLI: "linksense-cli.sh", INSTALLER_ENGINE: "linksense-installer.sh",
     INSTALL_CORE: "install-core.sh", INSTALL_FULL: "install-full.sh",
-    REPAIR_CORE: "repair-core.sh", REPAIR_FULL: "repair-full.sh", UPGRADE: "upgrade.sh",
+    REPAIR_CORE: "repair-core.sh", REPAIR_FULL: "repair-full.sh",
+    UPGRADE: "upgrade.sh", CONVERT: "convert.sh",
   }
   for (const [key, file] of Object.entries(resources)) published[`RESOURCE_${key}_SHA256`] = sha256(await readFile(path.join(outputDirectory, file)))
   const manifest = Object.entries(published).map(([key, value]) => `${key}=${value}`).join("\n") + "\n"

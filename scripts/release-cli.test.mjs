@@ -8,6 +8,8 @@ import {
   mkdtemp,
   readFile,
   rm,
+  stat,
+  symlink,
   writeFile,
 } from "node:fs/promises"
 import { tmpdir } from "node:os"
@@ -120,11 +122,11 @@ describe("release management CLI", { concurrency: 4 }, () => {
       await appendFile(path.join(fixture.installDir, "install-state.env"), `STATE_MANIFEST_SHA256=${createHash("sha256").update(manifest).digest("hex")}\n`)
       await appendFile(runtimeFile, `BUSYBOX_IMAGE=${busybox}\nLINKSENSE_API_IMAGE=stale.example/lingx-ai/linksense-api@${digest}\n`)
       const before = await readFile(runtimeFile)
-      const environment = { MOCK_GHCR_BLOCKED: "true", LINKSENSE_IMAGE_MIRRORS: "ghcr.io=replacement.example" }
+      const environment = { MOCK_GHCR_BLOCKED: "true", LINKSENSE_IMAGE_MIRROR: "" }
       const result = await runCli(fixture, ["doctor", "--network"], { environment })
       assert.equal(result.status, 1, result.stderr)
       assert.match(result.stdout, /FAIL.*terminal-release/u)
-      assert.match(result.stdout, /PASS.*docker-pull:replacement\.example\/lingx-ai\/linksense-api/u)
+      assert.match(result.stdout, /PASS.*docker-pull:linksense-registry\.cn-shenzhen\.cr\.aliyuncs\.com\/rainbow\/linksense@sha256:/u)
       assert.deepEqual(await readFile(runtimeFile), before)
 
       await writeFile(manifestPath, manifest.replace("ghcr.io", "tampered.example"))
@@ -132,8 +134,10 @@ describe("release management CLI", { concurrency: 4 }, () => {
       const tampered = await runCli(fixture, ["doctor", "--network"], { environment })
       assert.equal(tampered.status, 1, tampered.stderr)
       const pulls = await readFile(fixture.dockerLog, "utf8")
-      assert.match(pulls, /pull stale\.example/u)
-      assert.doesNotMatch(pulls, /tampered\.example|replacement\.example/u)
+      // The installed runtime digest is pulled through the company mirror first;
+      // the tampered manifest host must never be contacted.
+      assert.match(pulls, /pull linksense-registry\.cn-shenzhen\.cr\.aliyuncs\.com\/rainbow\/linksense@sha256:/u)
+      assert.doesNotMatch(pulls, /tampered\.example/u)
     } finally {
       await fixture.cleanup()
     }
@@ -172,16 +176,21 @@ describe("release management CLI", { concurrency: 4 }, () => {
         const help = await runCli(fixture, ["--help"])
         assert.equal(help.status, 0, help.stderr)
         for (const command of [
-          "status",
+          "status [--json]",
           "start",
           "stop",
           "restart",
+          "open",
+          "backup list",
           "port <port>",
           "credential",
           "logs [service]",
           "doctor",
+          "diagnose [--logs] [--json]",
           "repair",
-          "upgrade [version]",
+          "upgrade [version|--check]",
+          "uninstall [--keep-data|--purge]",
+          "convert --to full|core [--check]",
         ]) {
           assert.ok(help.stdout.includes(command), `help is missing ${command}`)
         }
@@ -190,11 +199,443 @@ describe("release management CLI", { concurrency: 4 }, () => {
         assert.equal(menu.status, 0, menu.stderr)
         assert.match(menu.stdout, /LinkSense Control/u)
         assert.match(menu.stdout, /Change access port/u)
+        assert.match(menu.stdout, /Create diagnostics archive/u)
+        assert.match(menu.stdout, /Open in browser/u)
+        assert.match(menu.stdout, /Check for updates/u)
+        assert.match(menu.stdout, /Uninstall LinkSense/u)
+        assert.match(menu.stdout, /Convert deployment edition/u)
       } finally {
         await fixture.cleanup()
       }
     },
   )
+
+  cliTest("open prints the address on Linux and uses the system opener on macOS", async () => {
+    const linux = await createFixture()
+    try {
+      const result = await runCli(linux, ["open"])
+      assert.equal(result.status, 0, result.stderr)
+      assert.equal(result.stdout.trim(), "http://127.0.0.1:18081")
+    } finally {
+      await linux.cleanup()
+    }
+
+    const mac = await createFixture({
+      hostOs: "Darwin",
+      hostArchitecture: "arm64",
+      mockUid: "501",
+      statePlatform: "linux-arm64",
+    })
+    try {
+      const result = await runCli(mac, ["open"])
+      assert.equal(result.status, 0, result.stderr)
+      assert.match(
+        await readFile(mac.commandLog, "utf8"),
+        /^open http:\/\/127\.0\.0\.1:18081$/mu,
+      )
+    } finally {
+      await mac.cleanup()
+    }
+  })
+
+  cliTest("upgrade --check compares the installed version without changing state", async () => {
+    const fixture = await createFixture()
+    try {
+      const newer = await runCli(fixture, ["upgrade", "--check"], {
+        environment: { MOCK_LATEST_VERSION: "v0.3.0" },
+      })
+      assert.equal(newer.status, 0, newer.stderr)
+      assert.match(newer.stdout, /Installed v0\.2\.1; latest is v0\.3\.0/u)
+      assert.match(newer.stdout, /linksense upgrade/u)
+
+      const current = await runCli(fixture, ["upgrade", "--check"], {
+        environment: { MOCK_LATEST_VERSION: "v0.2.1" },
+      })
+      assert.equal(current.status, 0, current.stderr)
+      assert.match(current.stdout, /latest version, v0\.2\.1/u)
+
+      const offline = await runCli(fixture, ["upgrade", "--check"], {
+        environment: { MOCK_LATEST_VERSION: "v0.3.0", MOCK_NETWORK_OK: "false" },
+      })
+      assert.notEqual(offline.status, 0)
+      assert.match(offline.stderr, /Could not check the latest release/u)
+
+      assert.equal(await readFile(fixture.commandLog, "utf8"), "")
+      assert.equal(await readFile(fixture.dockerLog, "utf8"), "")
+    } finally {
+      await fixture.cleanup()
+    }
+  })
+
+  cliTest("uninstall keeps data by default and requires purge confirmation", async () => {
+    const kept = await createFixture()
+    try {
+      const result = await runCli(kept, ["uninstall"])
+      assert.equal(result.status, 0, result.stderr)
+      assert.match(result.stdout, /data volumes and the installation are preserved/u)
+      const log = await readFile(kept.dockerLog, "utf8")
+      assert.match(log, /down --remove-orphans/u)
+      assert.doesNotMatch(log, /volume rm/u)
+      await stat(path.join(kept.installDir, "install-state.env"))
+    } finally {
+      await kept.cleanup()
+    }
+
+    const cancelled = await createFixture()
+    try {
+      const result = await runCli(cancelled, ["uninstall", "--purge"], {
+        input: "no\n",
+      })
+      assert.equal(result.status, 0, result.stderr)
+      assert.match(result.stdout, /cancelled/u)
+      assert.doesNotMatch(await readFile(cancelled.dockerLog, "utf8"), /volume rm/u)
+      await stat(path.join(cancelled.installDir, "install-state.env"))
+    } finally {
+      await cancelled.cleanup()
+    }
+
+    const purged = await createFixture()
+    try {
+      const result = await runCli(purged, ["uninstall", "--purge"], {
+        input: "purge\n",
+      })
+      assert.equal(result.status, 0, result.stderr)
+      const log = await readFile(purged.dockerLog, "utf8")
+      assert.match(log, /down --remove-orphans/u)
+      for (const volume of [
+        "linksense-postgres",
+        "linksense-redis",
+        "linksense-minio",
+        "linksense-user-data",
+        "linksense-backups",
+        "linksense-elasticsearch",
+        "linksense-tokenizer",
+      ]) {
+        assert.match(log, new RegExp(`volume rm ${volume}`, "u"))
+      }
+      assert.match(result.stdout, /Removed LinkSense services/u)
+      await assert.rejects(
+        stat(path.join(purged.installDir, "install-state.env")),
+        { code: "ENOENT" },
+      )
+    } finally {
+      await purged.cleanup()
+    }
+  })
+
+  cliTest("purge removes knowledge volumes and networks left outside a converted Core state", async () => {
+    const fixture = await createFixture({ edition: "core" })
+    try {
+      const result = await runCli(fixture, ["uninstall", "--purge"], {
+        input: "purge\n",
+      })
+      assert.equal(result.status, 0, result.stderr)
+      const log = await readFile(fixture.dockerLog, "utf8")
+      for (const volume of ["linksense-elasticsearch", "linksense-tokenizer"]) {
+        assert.equal((log.match(new RegExp(`volume rm ${volume}\\n`, "gu")) ?? []).length, 1, log)
+      }
+      for (const network of [
+        "linksense-internal",
+        "linksense-worker-control",
+        "linksense-worker-egress",
+        "linksense-knowledge-internal",
+      ]) {
+        assert.match(log, new RegExp(`network rm ${network}`, "u"))
+      }
+    } finally {
+      await fixture.cleanup()
+    }
+  })
+
+  cliTest("purge refuses to delete a preserved knowledge volume still in use", async () => {
+    const fixture = await createFixture({ edition: "core" })
+    try {
+      const result = await runCli(fixture, ["uninstall", "--purge"], {
+        input: "purge\n",
+        environment: { MOCK_VOLUME_IN_USE: "linksense-elasticsearch" },
+      })
+      assert.notEqual(result.status, 0)
+      const log = await readFile(fixture.dockerLog, "utf8")
+      assert.match(log, /ps -aq --filter volume=linksense-elasticsearch/u)
+      assert.doesNotMatch(log, /volume rm|network rm/u)
+      await stat(path.join(fixture.installDir, "install-state.env"))
+    } finally {
+      await fixture.cleanup()
+    }
+  })
+
+  cliTest("uninstall refuses to start while another installation operation holds the lock", async () => {
+    const fixture = await createFixture()
+    try {
+      const lockDirectory = `${fixture.installDir}.install-lock`
+      await mkdir(lockDirectory)
+      await writeFile(path.join(lockDirectory, "owner"), `${process.pid}\nfixture\n`)
+      const result = await runCli(fixture, ["uninstall", "--purge"], {
+        input: "purge\n",
+      })
+      assert.notEqual(result.status, 0)
+      assert.match(result.stderr, /operation is running|lock is untrusted/u)
+      assert.doesNotMatch(await readFile(fixture.dockerLog, "utf8"), /down|volume rm/u)
+      await stat(path.join(fixture.installDir, "install-state.env"))
+    } finally {
+      await fixture.cleanup()
+      await rm(`${fixture.installDir}.install-lock`, { recursive: true, force: true })
+    }
+  })
+
+  cliTest("uninstall checks every target volume before deleting any data", async () => {
+    const fixture = await createFixture()
+    try {
+      const result = await runCli(fixture, ["uninstall", "--purge"], {
+        input: "purge\n",
+        environment: { MOCK_VOLUME_IN_USE: "linksense-user-data" },
+      })
+      assert.notEqual(result.status, 0)
+      const log = await readFile(fixture.dockerLog, "utf8")
+      assert.match(log, /stop -t 60 api runner/u)
+      assert.match(log, /label=com\.linksense\.runner\.managed=true/u)
+      assert.match(log, /down --remove-orphans/u)
+      assert.match(log, /ps -aq --filter volume=linksense-user-data/u)
+      assert.doesNotMatch(log, /volume rm/u)
+      await stat(path.join(fixture.installDir, "install-state.env"))
+    } finally {
+      await fixture.cleanup()
+    }
+  })
+
+  cliTest("uninstall rejects data volumes outside the managed release set", async () => {
+    const fixture = await createFixture()
+    try {
+      const stateFile = path.join(fixture.installDir, "install-state.env")
+      const state = await readFile(stateFile, "utf8")
+      await writeFile(
+        stateFile,
+        state.replace(
+          /^STATE_DATA_VOLUMES=.*$/mu,
+          "STATE_DATA_VOLUMES=linksense-postgres,customer-data",
+        ),
+        { mode: 0o600 },
+      )
+      const result = await runCli(fixture, ["uninstall", "--purge"], {
+        input: "purge\n",
+      })
+      assert.notEqual(result.status, 0)
+      assert.match(result.stderr, /invalid|unsafe/u)
+      assert.doesNotMatch(await readFile(fixture.dockerLog, "utf8"), /volume rm/u)
+      await stat(stateFile)
+    } finally {
+      await fixture.cleanup()
+    }
+  })
+
+  cliTest("status --json and backup list expose machine-readable lifecycle state", async () => {
+    const fixture = await createFixture()
+    try {
+      const status = await runCli(fixture, ["status", "--json"])
+      assert.equal(status.status, 0, status.stderr)
+      const payload = JSON.parse(status.stdout)
+      assert.equal(payload.version, "v0.2.1")
+      assert.equal(payload.edition, "full")
+      assert.equal(payload.platform, "linux-amd64")
+      assert.equal(payload.http_port, 18081)
+      assert.equal(payload.public_base_url, "http://127.0.0.1:18081")
+      assert.equal(payload.ready, true)
+
+      const down = await runCli(fixture, ["status", "--json"], {
+        environment: { MOCK_HEALTH_FAIL_PORT: "18081" },
+      })
+      assert.equal(down.status, 0, down.stderr)
+      assert.equal(JSON.parse(down.stdout).ready, false)
+
+      await appendFile(
+        path.join(fixture.installDir, ".env"),
+        `BUSYBOX_IMAGE=docker.io/library/busybox@sha256:${"d".repeat(64)}\n`,
+      )
+      const empty = await runCli(fixture, ["backup", "list"])
+      assert.equal(empty.status, 0, empty.stderr)
+      assert.match(empty.stdout, /No upgrade backups found/u)
+
+      const listed = await runCli(fixture, ["backup", "list"], {
+        environment: {
+          MOCK_BACKUPS: [
+            "linksense-preupgrade-v0.2.0-to-v0.2.1-20261201T000000Z.dump",
+            "linksense-preupgrade-v0.2.1-to-v0.3.0-20261202T000000Z.dump",
+          ].join("\n"),
+        },
+      })
+      assert.equal(listed.status, 0, listed.stderr)
+      assert.match(listed.stdout, /20261201T000000Z/u)
+      assert.match(listed.stdout, /20261202T000000Z/u)
+    } finally {
+      await fixture.cleanup()
+    }
+  })
+
+  cliTest("convert validates the target, preflights, and runs the verified installed script", async () => {
+    const fixture = await createFixture()
+    try {
+      const convertScript = [
+        "#!/bin/sh",
+        'printf "convert to=%s check=%s\\n" "$LINKSENSE_CONVERT_TO" "$LINKSENSE_CONVERT_CHECK" >> "$MOCK_COMMAND_LOG"',
+        "",
+      ].join("\n")
+      const manifest = `RESOURCE_CONVERT_SHA256=${createHash("sha256").update(convertScript).digest("hex")}\n`
+      await writeExecutable(path.join(fixture.installDir, "bin", "convert.sh"), convertScript)
+      await writeFile(path.join(fixture.installDir, "release-manifest.env"), manifest)
+      await appendFile(
+        path.join(fixture.installDir, "install-state.env"),
+        `STATE_MANIFEST_SHA256=${createHash("sha256").update(manifest).digest("hex")}\n`,
+      )
+
+      const same = await runCli(fixture, ["convert", "--to", "full"])
+      assert.notEqual(same.status, 0)
+      assert.match(same.stderr, /already full/u)
+
+      const check = await runCli(fixture, ["convert", "--to", "core", "--check"], {
+        environment: { MOCK_CONVERT_DOWNLOAD_FAIL: "true" },
+      })
+      assert.equal(check.status, 0, check.stderr)
+      assert.match(await readFile(fixture.commandLog, "utf8"), /convert to=core check=true/u)
+
+      const cancelled = await runCli(fixture, ["convert", "--to", "core"], {
+        input: "no\n",
+      })
+      assert.equal(cancelled.status, 0, cancelled.stderr)
+      assert.match(cancelled.stdout, /cancelled/u)
+
+      const actual = await runCli(fixture, ["convert", "--to", "core"], {
+        input: "convert\n",
+        environment: { MOCK_CONVERT_DOWNLOAD_FAIL: "true" },
+      })
+      assert.equal(actual.status, 0, actual.stderr)
+      assert.match(await readFile(fixture.commandLog, "utf8"), /convert to=core check=false/u)
+      assert.match(actual.stdout, /now core/u)
+
+      await writeFile(path.join(fixture.installDir, "bin", "convert.sh"), `${convertScript}printf tampered\\n`)
+      const tampered = await runCli(fixture, ["convert", "--to", "core", "--check"])
+      assert.notEqual(tampered.status, 0)
+      assert.match(tampered.stderr, /invalid|unsafe/u)
+    } finally {
+      await fixture.cleanup()
+    }
+  })
+
+  cliTest("an interrupted edition conversion blocks stack changes and does not report ready", async () => {
+    const fixture = await createFixture({ edition: "core" })
+    try {
+      const pending = path.join(fixture.installDir, "upgrade.pending")
+      const checkpoint = "UPGRADE_EDITION=full\nUPGRADE_MIGRATION_STARTED=true\n"
+      await writeFile(pending, checkpoint, { mode: 0o600 })
+      await appendFile(path.join(fixture.installDir, ".env"), "LINKSENSE_EDITION=full\n")
+
+      const status = await runCli(fixture, ["status", "--json"])
+      assert.equal(status.status, 0, status.stderr)
+      assert.equal(JSON.parse(status.stdout).edition, "core")
+      assert.equal(JSON.parse(status.stdout).ready, false)
+      const humanStatus = await runCli(fixture, ["status"])
+      assert.equal(humanStatus.status, 0, humanStatus.stderr)
+      assert.match(humanStatus.stdout, /Resume the upgrade or edition conversion/u)
+
+      for (const args of [
+        ["start"], ["stop"], ["restart"], ["port", "18082"], ["repair"], ["uninstall"],
+      ]) {
+        const result = await runCli(fixture, args)
+        assert.equal(result.status, 1, args.join(" "))
+        assert.match(result.stderr, /Resume the upgrade or edition conversion/u)
+      }
+      assert.equal(await readFile(pending, "utf8"), checkpoint)
+      assert.equal(await readFile(fixture.dockerLog, "utf8"), "")
+    } finally {
+      await fixture.cleanup()
+    }
+  })
+
+  cliTest("only a checkpoint matching the last verified release permits service management", async () => {
+    const manifest = "a".repeat(64)
+    for (const [scenario, ready] of [
+      ["completed conversion", true],
+      ["completed upgrade", true],
+      ["migration not started", false],
+      ["different edition", false],
+      ["different platform", false],
+      ["different source", false],
+      ["different version", false],
+      ["different manifest", false],
+      ["different backup", false],
+      ["malformed timestamp", false],
+      ["started after success", false],
+      ["runtime edition mismatch", false],
+      ["unsafe runtime value", false],
+      ["unrecognized field", false],
+      ["duplicate field", false],
+      ["symlink", false],
+      ["unsafe mode", false],
+      ["foreign owner", false],
+    ]) {
+      const fixture = await createFixture({ manifestSha256: manifest })
+      try {
+        const upgrade = scenario === "completed upgrade"
+        const source = upgrade ? "v0.2.0" : "v0.2.1"
+        const backup = `volume://linksense-backups/postgres/linksense-preupgrade-${source}-to-v0.2.1-20261206T000000Z.dump`
+        const completed = "2026-12-06T00:01:00Z"
+        const marker = {
+          FORMAT: "1",
+          EDITION: "full",
+          PLATFORM: "linux-amd64",
+          FROM_VERSION: source,
+          TARGET_VERSION: "v0.2.1",
+          TARGET_MANIFEST_SHA256: manifest,
+          BACKUP_URI: backup,
+          MIGRATION_STARTED: "true",
+          STARTED_AT: "2026-12-06T00:00:00Z",
+        }
+        const replacement = {
+          "migration not started": ["MIGRATION_STARTED", "false"],
+          "different edition": ["EDITION", "core"],
+          "different platform": ["PLATFORM", "linux-arm64"],
+          "different source": ["FROM_VERSION", "v0.2.0"],
+          "different version": ["TARGET_VERSION", "v0.2.2"],
+          "different manifest": ["TARGET_MANIFEST_SHA256", "b".repeat(64)],
+          "different backup": ["BACKUP_URI", backup.replace("T000000Z", "T000001Z")],
+          "malformed timestamp": ["STARTED_AT", "2026-1-06T00:00:00Z"],
+          "started after success": ["STARTED_AT", "2026-12-06T00:02:00Z"],
+          "unrecognized field": ["UNKNOWN", "value"],
+        }[scenario]
+        if (replacement) marker[replacement[0]] = replacement[1]
+        const checkpoint = Object.entries(marker).map(([key, value]) => `UPGRADE_${key}=${value}\n`).join("") +
+          (scenario === "duplicate field" ? "UPGRADE_FORMAT=1\n" : "")
+        await appendFile(path.join(fixture.installDir, "install-state.env"), [
+          `STATE_LAST_SUCCESS_AT=${completed}`,
+          ...(upgrade
+            ? [`STATE_PREVIOUS_RELEASE_VERSION=${source}`, `STATE_LAST_UPGRADE_BACKUP_URI=${backup}`, `STATE_LAST_UPGRADE_AT=${completed}`]
+            : ["STATE_PREVIOUS_EDITION=core", `STATE_LAST_CONVERSION_BACKUP_URI=${backup}`, `STATE_LAST_CONVERSION_AT=${completed}`]),
+          "",
+        ].join("\n"))
+        await appendFile(path.join(fixture.installDir, ".env"), [
+          `LINKSENSE_EDITION=${scenario === "runtime edition mismatch" ? "core" : "full"}`,
+          "LINKSENSE_VERSION=v0.2.1",
+          "LINKSENSE_PLATFORM=linux-amd64",
+          ...(scenario === "unsafe runtime value" ? ["LINKSENSE_API_NODE_OPTIONS=invalid value"] : []),
+          "",
+        ].join("\n"))
+        const pending = path.join(fixture.installDir, "upgrade.pending")
+        const target = scenario === "symlink" ? `${pending}.target` : pending
+        await writeFile(target, checkpoint, { mode: 0o600 })
+        if (scenario === "symlink") await symlink(target, pending)
+        const result = await runCli(fixture, ["status", "--json"], { environment: { MOCK_CHECKPOINT_FILE: scenario } })
+        assert.equal(result.status, 0, `${scenario}: ${result.stderr}`)
+        assert.equal(JSON.parse(result.stdout).ready, ready, scenario)
+        assert.equal(await readFile(pending, "utf8"), checkpoint)
+        const start = await runCli(fixture, ["start"], { environment: { MOCK_CHECKPOINT_FILE: scenario } })
+        assert.equal(start.status, ready ? 0 : 1, `${scenario}: ${start.stderr}`)
+        assert.equal(await readFile(pending, "utf8"), checkpoint)
+        if (ready) assert.match(await readFile(fixture.dockerLog, "utf8"), /up -d --remove-orphans/u)
+        else assert.equal(await readFile(fixture.dockerLog, "utf8"), "", scenario)
+      } finally {
+        await fixture.cleanup()
+      }
+    }
+  })
 
   cliTest("the management CLI provides a Chinese interface", async () => {
     const fixture = await createFixture()
@@ -251,6 +692,7 @@ describe("release management CLI", { concurrency: 4 }, () => {
           invalidVolume.stderr,
           /trusted LinkSense data labels/u,
         )
+        assert.match(invalidVolume.stderr, /\[config\]/u)
       } finally {
         await fixture.cleanup()
       }
@@ -363,6 +805,7 @@ describe("release management CLI", { concurrency: 4 }, () => {
           )
           assert.ok(result.stderr.includes(volume), result.stderr)
           assert.match(result.stderr, /trusted LinkSense data labels/u)
+          assert.match(result.stderr, /\[config\]/u)
         }
       }
       for (const environment of [{ MOCK_HEALTH_FAIL_PORT: "18081" }, { MOCK_WEB_FAIL_PORT: "18081" }]) {
@@ -374,6 +817,154 @@ describe("release management CLI", { concurrency: 4 }, () => {
         await readFile(fixture.dockerLog, "utf8"),
         /volume (?:create|rm)|prune/u,
       )
+    } finally {
+      await fixture.cleanup()
+    }
+  })
+
+  cliTest("diagnose writes a redacted support archive without copying environment secrets", async () => {
+    const fixture = await createFixture({ manifestSha256: "e".repeat(64) })
+    try {
+      const result = await runCli(fixture, ["diagnose"])
+      assert.equal(result.status, 0, result.stderr)
+      const archive = archiveFrom(result.stdout)
+      const entries = spawnSync("tar", ["-tzf", archive], { encoding: "utf8" })
+      assert.equal(entries.status, 0, entries.stderr)
+      for (const entry of [
+        "metadata.txt", "docker-info.txt", "compose-version.txt",
+        "compose-ps.txt", "doctor.txt", "timings.txt", "summary.json",
+      ]) {
+        assert.match(entries.stdout, new RegExp(`(^|/)${entry.replaceAll(".", "\\.")}$`, "mu"))
+      }
+      assert.doesNotMatch(entries.stdout, /logs\.txt/u)
+      assert.equal((await stat(archive)).mode & 0o777, 0o600)
+
+      const directory = await extractArchive(archive, path.join(fixture.directory, "diagnostics"))
+      const metadata = await readFile(path.join(directory, "metadata.txt"), "utf8")
+      assert.match(metadata, /^version=v0\.2\.1$/mu)
+      assert.match(metadata, /^edition=full$/mu)
+      assert.match(metadata, /^platform=linux-amd64$/mu)
+      assert.match(metadata, new RegExp(`^manifest_sha256=${"e".repeat(64)}$`, "mu"))
+
+      const summary = JSON.parse(
+        await readFile(path.join(directory, "summary.json"), "utf8"),
+      )
+      assert.equal(summary.format, 1)
+      assert.equal(summary.version, "v0.2.1")
+      assert.equal(summary.edition, "full")
+      assert.equal(summary.platform, "linux-amd64")
+      assert.equal(summary.http_port, 18081)
+      assert.equal(summary.doctor_exit_status, 0)
+      assert.equal(summary.compose_ps_exit_status, 0)
+      assert.equal(summary.timings_available, false)
+      assert.equal(summary.logs_included, false)
+
+      const contents = await Promise.all(
+        [
+          "metadata.txt", "docker-info.txt", "compose-version.txt",
+          "compose-ps.txt", "doctor.txt", "timings.txt", "summary.json",
+        ].map((name) => readFile(path.join(directory, name), "utf8")),
+      )
+      const combined = contents.join("\n")
+      assert.match(combined, /\[redacted\]@proxy\.example/u)
+      for (const secret of [
+        "test-initialization-credential", "test-jwt-secret-value",
+        "test-postgres-password", "test-minio-secret", "private-proxy-secret",
+      ]) {
+        assert.ok(!combined.includes(secret), secret)
+      }
+      for (const field of [
+        "LINKSENSE_INITIALIZATION_TOKEN", "LINKSENSE_JWT_SECRET",
+        "POSTGRES_PASSWORD", "MINIO_SECRET_KEY",
+      ]) {
+        assert.ok(!combined.includes(field), field)
+      }
+
+      const invalid = await runCli(fixture, ["diagnose", "--invalid"])
+      assert.notEqual(invalid.status, 0)
+    } finally {
+      await fixture.cleanup()
+    }
+  })
+
+  cliTest("diagnose still creates an archive when doctor fails", async () => {
+    const fixture = await createFixture()
+    try {
+      const result = await runCli(fixture, ["diagnose"], {
+        environment: { MOCK_HEALTH_FAIL_PORT: "18081" },
+      })
+      assert.equal(result.status, 0, result.stderr)
+      const directory = await extractArchive(
+        archiveFrom(result.stdout),
+        path.join(fixture.directory, "doctor-failure"),
+      )
+      const doctor = await readFile(path.join(directory, "doctor.txt"), "utf8")
+      assert.match(doctor, /exit_status=1/u)
+      assert.match(doctor, /readiness check/u)
+    } finally {
+      await fixture.cleanup()
+    }
+  })
+
+  cliTest("diagnose includes service logs only when --logs is explicit", async () => {
+    const fixture = await createFixture()
+    try {
+      const result = await runCli(fixture, ["diagnose", "--logs"], {
+        environment: { MOCK_LOG_SECRET: "test-log-secret" },
+      })
+      assert.equal(result.status, 0, result.stderr)
+      assert.match(result.stdout, /Service logs were included/u)
+      const directory = await extractArchive(
+        archiveFrom(result.stdout),
+        path.join(fixture.directory, "with-logs"),
+      )
+      const logs = await readFile(path.join(directory, "logs.txt"), "utf8")
+      assert.match(logs, /mock logs/u)
+      assert.match(logs, /INITIALIZATION_TOKEN=\[redacted\]/u)
+      assert.doesNotMatch(logs, /test-log-secret/u)
+    } finally {
+      await fixture.cleanup()
+    }
+  })
+
+  cliTest("diagnose reports its result in the selected locale", async () => {
+    const fixture = await createFixture()
+    try {
+      for (const [locale, expected] of [
+        ["zh-CN", "诊断包已生成"],
+        ["ja-JP", "診断アーカイブを作成しました"],
+      ]) {
+        const result = await runCli(fixture, ["diagnose"], {
+          environment: { LINKSENSE_CLI_LANGUAGE: locale },
+        })
+        assert.equal(result.status, 0, result.stderr)
+        assert.match(result.stdout, new RegExp(expected, "u"))
+      }
+    } finally {
+      await fixture.cleanup()
+    }
+  })
+
+  cliTest("diagnose --json returns a machine-readable summary and still writes the archive", async () => {
+    const fixture = await createFixture()
+    try {
+      const result = await runCli(fixture, ["diagnose", "--json"])
+      assert.equal(result.status, 0, result.stderr)
+      const payload = JSON.parse(result.stdout)
+      assert.match(payload.archive, /linksense-diagnostics-.*\.tar\.gz$/u)
+      assert.equal(payload.version, "v0.2.1")
+      assert.equal(payload.edition, "full")
+      assert.equal(payload.doctor_exit_status, 0)
+      assert.equal(payload.logs_included, false)
+      await stat(payload.archive)
+
+      const withLogs = await runCli(fixture, ["diagnose", "--json", "--logs"], {
+        environment: { MOCK_LOG_SECRET: "test-log-secret" },
+      })
+      assert.equal(withLogs.status, 0, withLogs.stderr)
+      const logsPayload = JSON.parse(withLogs.stdout)
+      assert.equal(logsPayload.logs_included, true)
+      assert.match(withLogs.stderr, /Service logs were included/u)
     } finally {
       await fixture.cleanup()
     }
@@ -654,6 +1245,10 @@ async function createFixture(overrides = {}) {
       `STATE_PLATFORM=${statePlatform}`,
       "STATE_RELEASE_VERSION=v0.2.1",
       `STATE_INSTALL_DIR=${installDir}`,
+      ...(overrides.manifestSha256
+        ? [`STATE_MANIFEST_SHA256=${overrides.manifestSha256}`]
+        : []),
+      `STATE_INSTALLED_AT=${overrides.installedAt ?? "2026-12-04T00:00:00Z"}`,
       "STATE_HTTP_PORT=18081",
       "STATE_RELEASE_BASE_URL=https://downloads.example/linksense-v0.2.1",
       `STATE_DATA_VOLUMES=${dataVolumes.join(",")}`,
@@ -668,6 +1263,9 @@ async function createFixture(overrides = {}) {
       `LINKSENSE_PUBLIC_BASE_URL=${publicBaseUrl}`,
       `MINIO_PUBLIC_URL=${publicBaseUrl}`,
       "LINKSENSE_INITIALIZATION_TOKEN=test-initialization-credential",
+      "LINKSENSE_JWT_SECRET=test-jwt-secret-value",
+      "POSTGRES_PASSWORD=test-postgres-password",
+      "MINIO_SECRET_KEY=test-minio-secret",
       "LINKSENSE_WORKER_CONTROL_NETWORK=linksense-worker-control",
       "LINKSENSE_USER_DATA_VOLUME=linksense-user-data",
       "LINKSENSE_BACKUP_VOLUME=linksense-backups",
@@ -718,6 +1316,8 @@ function runCli(fixture, arguments_, options = {}) {
         LINKSENSE_CLI_WAIT_ATTEMPTS: "1",
         LINKSENSE_CLI_WAIT_INTERVAL_SECONDS: "0",
         LINKSENSE_INSTALL_DIR: fixture.installDir,
+        LINKSENSE_IMAGE_MIRROR: "off",
+        LINKSENSE_PROXY_HINT: "off",
         MOCK_DOCKER_LOG: fixture.dockerLog,
         MOCK_COMMAND_LOG: fixture.commandLog,
         MOCK_HOST_ARCH: fixture.hostArchitecture,
@@ -753,6 +1353,21 @@ async function writeExecutable(file, source) {
   await chmod(file, 0o755)
 }
 
+function archiveFrom(output) {
+  const match = output.match(/(\/[^\s]+\.tar\.gz)/u)
+  assert.ok(match, output)
+  return match[1]
+}
+
+async function extractArchive(archive, directory) {
+  await mkdir(directory, { recursive: true })
+  const result = spawnSync("tar", ["-xzf", archive, "-C", directory], {
+    encoding: "utf8",
+  })
+  assert.equal(result.status, 0, result.stderr)
+  return directory
+}
+
 function escapeRegularExpression(value) {
   return value.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")
 }
@@ -769,8 +1384,26 @@ async function createCommandStubs(bin) {
     '#!/bin/sh\n[ "$1" = -u ] && printf "%s\\n" "$MOCK_UID"\n',
   )
   await writeExecutable(
+    path.join(bin, "open"),
+    '#!/bin/sh\nprintf "open %s\\n" "$1" >> "$MOCK_COMMAND_LOG"\n',
+  )
+  await writeExecutable(
     path.join(bin, "stat"),
-    '#!/bin/sh\ncase "$1:$2" in -c:%u|-f:%u) printf "%s\\n" "$MOCK_UID" ;; -c:%a|-f:%Lp) printf "600\\n" ;; *) exit 1 ;; esac\n',
+    `#!/bin/sh
+case "$1:$2" in
+  -c:%u|-f:%u)
+    case "$3:\${MOCK_CHECKPOINT_FILE:-}" in
+      */upgrade.pending:foreign\\ owner) printf '99999\\n' ;;
+      *) printf "%s\\n" "$MOCK_UID" ;;
+    esac ;;
+  -c:%a|-f:%Lp)
+    case "$3:\${MOCK_CHECKPOINT_FILE:-}" in
+      */upgrade.pending:unsafe\\ mode) printf '644\\n' ;;
+      *) printf '600\\n' ;;
+    esac ;;
+  *) exit 1 ;;
+esac
+`,
   )
   await writeExecutable(
     path.join(bin, "sudo"),
@@ -799,6 +1432,10 @@ case "$url" in
   */api/v1/system/health/ready) printf '%s\\n' '{"success":true,"data":{"status":"available"}}' ;;
   *:\${MOCK_WEB_FAIL_PORT:-none}/) exit 22 ;;
   http://127.0.0.1:*/) printf '%s\\n' '<html>fixture</html>' ;;
+  */releases/latest/download/release-manifest.env) [ "\${MOCK_NETWORK_OK:-true}" = true ] && printf 'RELEASE_VERSION=%s\\n' "\${MOCK_LATEST_VERSION:-v0.2.1}" ;;
+  */convert.sh)
+    [ "\${MOCK_CONVERT_DOWNLOAD_FAIL:-false}" = false ] || exit 22
+    printf '%s\\n' '#!/bin/sh' 'printf "convert to=%s check=%s\\n" "$LINKSENSE_CONVERT_TO" "$LINKSENSE_CONVERT_CHECK" >> "$MOCK_COMMAND_LOG"' > "$target" ;;
   */release-manifest.env.sha256) [ "\${MOCK_NETWORK_OK:-}" = true ] && printf '%s\\n' '${networkChecksum}  release-manifest.env' > "$target" ;;
   */release-manifest.env) [ "\${MOCK_NETWORK_OK:-}" = true ] && printf '%s' '${networkManifest}' > "$target" ;;
   *) exit 22 ;;
@@ -814,11 +1451,17 @@ case "$1:$2" in
   pull:*) exit 0 ;;
   image:inspect) grep -Fqx "pull $3" "$MOCK_DOCKER_LOG"; exit $? ;;
   info:*)
+    if [ -z "\${3:-}" ]; then
+      printf 'Server Version: mock\\n'
+      printf 'Http Proxy: http://proxy-user:private-proxy-secret@proxy.example:8080\\n'
+      exit 0
+    fi
     case "$3" in '{{.MemoryLimit}}'|'{{.PidsLimit}}'|'{{.CPUCfsQuota}}'|'{{.CPUCfsPeriod}}') printf true ;; esac
     exit 0 ;;
   compose:version) printf '2.40.3\\n'; exit 0 ;;
   ps:*)
     case "$*" in
+      *"--filter volume=$MOCK_VOLUME_IN_USE"*) [ -n "\${MOCK_VOLUME_IN_USE:-}" ] && printf 'foreign-container\\n' ;;
       *"publish=$MOCK_PORT_IN_USE"*) [ -n "\${MOCK_PORT_IN_USE:-}" ] && printf 'occupied\\n' ;;
     esac
     exit 0
@@ -889,6 +1532,12 @@ case "$1:$2" in
     done
     exit 0
     ;;
+  volume:rm)
+    for argument in "$@"; do volume=$argument; done
+    [ "$volume" != "\${MOCK_VOLUME_IN_USE:-}" ] || exit 1
+    exit 0
+    ;;
+  run:*) [ -n "\${MOCK_BACKUPS:-}" ] && printf '%s\\n' "$MOCK_BACKUPS"; exit 0 ;;
 esac
 case "$*" in
   *"config --services"*) printf '%s\\n' api web runner gateway postgres redis minio ;;
@@ -896,7 +1545,10 @@ case "$*" in
   *"ps -q api"*) printf 'api-id\\n' ;;
   *"ps -q "*) printf 'service-id\\n' ;;
   *"ps --all"*) printf 'mock compose status\\n' ;;
-  *"logs --tail"*) printf 'mock logs\\n' ;;
+  *"logs "*)
+    printf 'mock logs\\n'
+    [ -z "\${MOCK_LOG_SECRET:-}" ] || printf 'LINKSENSE_INITIALIZATION_TOKEN=%s\\n' "$MOCK_LOG_SECRET"
+    ;;
 esac
 exit 0
 `,

@@ -39,3 +39,10 @@ specific review.
 Baseline maintenance invokes the scanner with the explicit `baseline` scope:
 its images contain environment components, not the LinkSense application server.
 Product releases use the explicit `application` scope with frozen runtime inputs.
+
+The API's FFmpeg is compiled from a checksum-pinned upstream archive. Both
+native API smoke jobs verify that the executable versions and bundled source
+match that pin. The release security job scans the exact FFmpeg CPE with
+checksum-pinned Grype using a fresh advisory database, blocks HIGH/CRITICAL
+findings or scan errors, and retains the inventory, CycloneDX report and
+full findings with the API image index reference.

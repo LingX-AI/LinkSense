@@ -5,13 +5,13 @@ standalone images below are developed by third parties and retain their own
 licenses. LinkSense does not relicense them under CPAL-1.0. The release installer
 pulls the upstream server and BusyBox images and the LinkSense-hardened
 derivatives of the other components; the immutable image digests
-in each release manifest identify the exact images installed. The tags below
-describe the versions selected in `deploy/baselines/upstream-images.json`.
+in each release manifest identify the exact images installed. The upstream
+references below match `deploy/baselines/upstream-images.json`.
 The independently maintained environment and service baselines are frozen in
 `deploy/baselines/images.lock.json`; daily application releases reuse their
 verified digests without rebuilding the third-party components.
 
-| Component | Release image tag | Profile | Upstream license |
+| Component | Upstream image reference | Profile | Upstream license |
 | --- | --- | --- | --- |
 | PostgreSQL | `docker.io/library/postgres:16-alpine` | Core and Full | [PostgreSQL License](https://www.postgresql.org/about/licence/) |
 | Redis Community Edition | `docker.io/library/redis:7.4-alpine` | Core and Full | [RSALv2 or SSPLv1](https://redis.io/legal/licenses/) |
@@ -20,7 +20,7 @@ verified digests without rebuilding the third-party components.
 | BusyBox | `docker.io/library/busybox:1.37.0` | Core and Full, setup | [GPLv2](https://www.busybox.net/license.html) |
 | nginx | `docker.io/library/nginx:1.30-alpine` | Core and Full | [BSD 2-Clause](https://nginx.org/LICENSE) |
 | Elasticsearch official distribution | `docker.elastic.co/elasticsearch/elasticsearch-wolfi:8.19.22` | Full | [Elastic License 2.0](https://www.elastic.co/licensing/elastic-license) |
-| Docling Serve (CPU) | `quay.io/docling-project/docling-serve-cpu:v1.40.0` | Full | [MIT](https://github.com/docling-project/docling-serve/blob/v1.40.0/LICENSE) |
+| Docling Serve (CPU) | `quay.io/docling-project/docling-serve-cpu:v1.40.0@sha256:b41479e52136ae0d0d9aeb1fa68fcb49f022393b3b6472a080c3d7359c7052b6` | Full | [MIT](https://github.com/docling-project/docling-serve/blob/v1.40.0/LICENSE) |
 
 Redis 7.4 is source-available under RSALv2 or SSPLv1, rather than an
 OSI-approved open-source license. The AGPLv3 option added to some Elasticsearch
@@ -60,6 +60,14 @@ the upstream terms for your distribution and deployment model, especially if
 you modify or redistribute an upstream image or provide one of its services
 directly to others. The release manifest and the software inside each image
 remain the authority for the exact installed version and its notices.
+
+## FFmpeg voice conversion
+
+The API image runs the [FFmpeg](https://ffmpeg.org/) and FFprobe executables
+for voice recordings. They retain their LGPL-2.1-or-later license and
+link dynamically to the FFmpeg libraries. The image includes the corresponding
+upstream source archive, licenses, and build recipe in
+`/opt/linksense/ffmpeg/share/ffmpeg`.
 
 ## React Bits interface effects
 
