@@ -170,10 +170,15 @@ Keep the proxy allowlist from the preceding command if needed. Pi and DSH
 currently support personal text tasks: streaming replies, follow-up messages
 and cancellation. Choose Codex for tasks that need files, tools, Skills, MCP,
 Plans, Goals, or Applications. DSH is a preview. This setting applies to the
-whole installation, not individual tasks; history remains readable but tasks
-cannot switch runtimes. When rerunning a completed or interrupted installation,
-omit the override or pass the same saved runtime. Choose the model and
-configure its credentials separately in the administration UI.
+installation as its initial default, not to individual tasks. After
+initialization or upgrading to a version with **System Settings → Default Agent**,
+an administrator can save a default once from the Agents available in that
+environment. The choice applies immediately to new regular tasks and survives
+restarts. Existing tasks keep their original Agent; applications and scheduled
+automations still use Codex. Until an administrator saves the setting, the
+installation value is preserved. When rerunning a completed or interrupted
+installation, omit the override or pass the same installation value. Choose the
+model and configure its credentials separately in the administration UI.
 
 The installer pulls pinned images, initializes the selected deployment, starts
 services, runs readiness checks, and prints the real address and initialization

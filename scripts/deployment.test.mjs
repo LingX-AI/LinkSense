@@ -2566,7 +2566,6 @@ test("deployment keeps development host storage but production uses managed exte
     readFile(environmentExamplePath, "utf8"),
   ]);
   const defaults = {
-    LINKSENSE_AI_HARNESS: "codex",
     LINKSENSE_MAX_CONCURRENT_CONVERSATIONS: "500",
     LINKSENSE_RUNNER_APP_SERVER_PROCESS_LIMIT: "20",
     LINKSENSE_WORKER_IDLE_TTL_SECONDS: "900",
@@ -2596,6 +2595,9 @@ test("deployment keeps development host storage but production uses managed exte
         releaseCompose.includes(`\${${name}:-${value}}`),
     );
   }
+  assert.doesNotMatch(example, /^LINKSENSE_AI_HARNESS=/mu);
+  assert.match(compose, /LINKSENSE_AI_HARNESS: \$\{LINKSENSE_AI_HARNESS:-\}$/mu);
+  assert.match(releaseCompose, /LINKSENSE_AI_HARNESS: \$\{LINKSENSE_INSTALLED_AI_HARNESS:-codex\}$/mu);
   const portableUserDataRoot = "${PWD}/.data/users";
   const portableUserDataRootExpression =
     "${LINKSENSE_USER_DATA_ROOT:-${PWD}/.data/users}";

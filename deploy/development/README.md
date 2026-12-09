@@ -56,6 +56,14 @@ Local objects are persisted under
 `LINKSENSE_USER_DATA_ROOT/.object-storage`; the default root is
 `.data/users` inside the repository.
 
+To test Agent selection, leave `LINKSENSE_AI_HARNESS` unset and open
+**System Settings → Default Agent** after initialization. To override the
+default for new regular tasks during development, set `LINKSENSE_AI_HARNESS=codex` or
+`LINKSENSE_AI_HARNESS=pi` in `.env.host`. The file takes precedence over the
+shell. For `pnpm dev`, set it in `.env` instead; `dsh` requires a Linux Docker
+Worker and is not available with `pnpm dev:host`. Existing tasks keep their
+original Agent.
+
 ### Start and stop
 
 ```bash
