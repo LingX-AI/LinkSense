@@ -647,7 +647,10 @@ func TestLocalCodexFindsCompatibleNpmInstallFromFinderPath(t *testing.T) {
 	if _, compatible := parseLocalCodexVersion("codex-cli " + localCodexMinimumVersion + "-rc.1"); compatible {
 		t.Error("prereleases must not be treated as stable")
 	}
-	if _, compatible := parseLocalCodexVersion("codex-cli 0.175.0"); compatible {
+	if _, compatible := parseLocalCodexVersion("codex-cli 0.175.0"); !compatible {
+		t.Error("the verified current Codex release was rejected")
+	}
+	if _, compatible := parseLocalCodexVersion("codex-cli 0.176.0"); compatible {
 		t.Error("an unverified newer Codex release was accepted outside the compatibility matrix")
 	}
 }

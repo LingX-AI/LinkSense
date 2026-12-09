@@ -8,8 +8,8 @@ policy, provider credentials, authentication, and usage accounting.
 ## Product boundary
 
 - The workbench uses the Codex CLI installed by the user. The application
-  package excludes Codex. Desktop currently verifies Codex `0.174.0`. A later
-  version needs a compatibility-matrix entry and real protocol probes.
+  package excludes Codex. The compatibility list includes `0.174.0` and
+  `0.175.0`. Each new entry requires real protocol probes.
 - Codex App Server runs as a private stdio child process with an isolated
   `CODEX_HOME` for the selected instance ID, origin, and account.
 - Model requests pass through the LinkSense local-model gateway. Provider

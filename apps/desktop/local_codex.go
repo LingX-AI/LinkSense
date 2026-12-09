@@ -43,6 +43,7 @@ var (
 	localCodexVersionPattern        = regexp.MustCompile(`^codex(?:-cli)?\s+(\d+)\.(\d+)\.(\d+)([-+][A-Za-z0-9.+-]+)?$`)
 	localCodexVerifiedVersions      = map[string]struct{}{
 		localCodexMinimumVersion: {},
+		"0.175.0":                {},
 	}
 )
 
