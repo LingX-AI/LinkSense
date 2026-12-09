@@ -297,6 +297,103 @@ func TestNativeRefreshRejectsUnnegotiatedResponsesWithoutChangingCredentials(t *
 	}
 }
 
+func TestSavedDesktopProfileVerifiesInstanceBeforeUsingCredentials(t *testing.T) {
+	for _, scenario := range []struct {
+		name     string
+		change   func(*ServerProfile)
+		outage   bool
+		wantCode string
+	}{
+		{name: "same instance"},
+		{
+			name: "replacement at the same address",
+			change: func(profile *ServerProfile) {
+				profile.InstanceID = strings.Repeat("b", 64)
+			},
+			wantCode: "DESKTOP_SERVER_PROFILE_INVALID",
+		},
+		{
+			name: "higher live minimum version",
+			change: func(profile *ServerProfile) {
+				profile.MinimumDesktopVersion = "2.0.0"
+			},
+			wantCode: "DESKTOP_UPDATE_REQUIRED",
+		},
+		{name: "offline retains read-only history", outage: true},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			const currentVersion = "1.0.0"
+			var profile ServerProfile
+			var authRequests int
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case desktopInstancePath:
+					if r.Header.Get("Cookie") != "" || r.Header.Get("Authorization") != "" {
+						t.Error("instance verification disclosed authentication")
+					}
+					if scenario.outage {
+						w.WriteHeader(http.StatusServiceUnavailable)
+						return
+					}
+					live := profile
+					if scenario.change != nil {
+						scenario.change(&live)
+					}
+					writeTestInstanceDescriptor(w, live)
+				case refreshSessionPath:
+					authRequests++
+					w.Header().Set(desktopProtocolHeader, desktopProtocolVersion)
+					w.Header().Set("Set-Cookie", rotationCookie("fixture-rotated", 3600))
+					_, _ = io.WriteString(w, refreshSessionBody(accountFixture, time.Now().Add(time.Hour)))
+				default:
+					t.Errorf("unexpected request %s", r.URL.Path)
+					w.WriteHeader(http.StatusNotFound)
+				}
+			}))
+			defer server.Close()
+			profile = testServerProfile(server.URL)
+			root := t.TempDir()
+			store := newDesktopCredentialStore(root)
+			d := &Desktop{desktopWorkbench: true}
+			d.configure(profile, store, root)
+			session := d.session
+			session.appVersion = currentVersion
+			saved := storedRefreshSession{Token: "fixture-saved-refresh", ExpiresAt: time.Now().Add(time.Hour)}
+			saved.Offline = session.verifiedOfflineAccount(time.Now(), saved, &refreshAccount{
+				id: accountFixture, expiresAt: saved.ExpiresAt,
+			})
+			raw, err := json.Marshal(saved)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := store.Set(session.secretKey(), raw); err != nil {
+				t.Fatal(err)
+			}
+			if scenario.outage {
+				lease := session.probeLocalCodexOfflineAccount(t.Context())
+				if !lease.offline || lease.id != accountFixture || authRequests != 0 {
+					t.Fatalf("offline recovery did not remain local: offline=%v requests=%d", lease.offline, authRequests)
+				}
+				return
+			}
+			err = session.refreshNativeAccount(t.Context())
+			if scenario.wantCode == "" {
+				if err != nil || authRequests != 1 {
+					t.Fatalf("same instance refresh failed: %v, requests=%d", err, authRequests)
+				}
+				return
+			}
+			if err == nil || err.Error() != scenario.wantCode || authRequests != 0 {
+				t.Fatalf("incompatible instance reached authentication: %v, requests=%d", err, authRequests)
+			}
+			after, err := store.Get(session.secretKey())
+			if err != nil || string(raw) != string(after) || session.probeLocalCodexOfflineAccount(t.Context()).id != "" {
+				t.Fatal("incompatible server changed credentials or granted offline history")
+			}
+		})
+	}
+}
+
 func TestDefaultPortNormalizationKeepsNativeAdmissionAndExistingCredentialKey(t *testing.T) {
 	for _, origin := range []string{"https://example.com:443", "http://localhost:80"} {
 		server, err := parseServerURL(origin)

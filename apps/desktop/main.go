@@ -2,10 +2,13 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"io"
 	"log"
 	"net/http"
 	"runtime"
+	"strings"
 	"time"
 
 	"github.com/LingX-AI/linksense/apps/desktop/locales"
@@ -137,5 +140,22 @@ func (t *sessionTransport) roundTripRenderer(request *http.Request) (*http.Respo
 	}
 	out := request.Clone(request.Context())
 	setDesktopProtocolHeaders(out.Header)
-	return t.RoundTrip(out)
+	response, err := t.RoundTrip(out)
+	var upgrade desktopVersionRequiredError
+	if !errors.Is(err, errServerProfileInvalid) && !errors.As(err, &upgrade) {
+		return response, err
+	}
+	body, _ := json.Marshal(struct {
+		Success bool   `json:"success"`
+		Code    string `json:"error_code"`
+	}{Code: err.Error()})
+	return &http.Response{
+		StatusCode: http.StatusConflict,
+		Header: http.Header{
+			"Content-Type":        {"application/json"},
+			desktopProtocolHeader: {desktopProtocolVersion},
+		},
+		Body:          io.NopCloser(strings.NewReader(string(body))),
+		ContentLength: int64(len(body)),
+	}, nil
 }

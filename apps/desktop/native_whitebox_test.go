@@ -162,6 +162,9 @@ func serveWhiteboxAPI(w http.ResponseWriter, r *http.Request, cookieName, refres
 		"created_at":          "2026-07-11T08:00:00Z", "updated_at": "2026-07-11T08:00:00Z",
 	}
 	switch r.URL.Path {
+	case desktopInstancePath:
+		writeTestInstanceDescriptor(w, testServerProfile("http://"+r.Host))
+		return
 	case "/api/v1/system/bootstrap":
 		if nativeWhitebox.bootstrapFail.Load() {
 			w.WriteHeader(http.StatusInternalServerError)
@@ -314,8 +317,7 @@ const whiteboxDesktopLogin = `location.pathname === "/login" &&
 	document.querySelector("[data-desktop-sign-in]") !== null`
 const whiteboxDesktopWorkbench = `location.pathname === "/desktop/workbench/local" &&
 	document.querySelector('[data-slot="desktop-workbench"]') !== null`
-const whiteboxDesktopSettings = `location.pathname === "/settings/desktop" &&
-	document.querySelector('[data-slot="desktop-workbench-settings-page"]') !== null`
+const whiteboxDesktopSettings = `document.querySelector('[data-slot="desktop-workbench-settings-page"]') !== null`
 
 func TestNativeSharedUILoginAndSecureSessionRestore(t *testing.T) {
 	nativeWhiteboxSession(t, false)

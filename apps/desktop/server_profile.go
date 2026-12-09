@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"io"
@@ -29,9 +30,11 @@ const (
 )
 
 var (
-	instanceIDPattern = regexp.MustCompile(`^[a-f0-9]{64}$`)
-	versionPattern    = regexp.MustCompile(`^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$`)
-	errProfileMissing = errors.New("DESKTOP_SERVER_PROFILE_MISSING")
+	instanceIDPattern            = regexp.MustCompile(`^[a-f0-9]{64}$`)
+	versionPattern               = regexp.MustCompile(`^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$`)
+	errProfileMissing            = errors.New("DESKTOP_SERVER_PROFILE_MISSING")
+	errServerProfileInvalid      = errors.New("DESKTOP_SERVER_PROFILE_INVALID")
+	errInstanceDescriptorOffline = errors.New("DESKTOP_SERVER_VERIFICATION_FAILED")
 )
 
 // ServerProfile contains public instance metadata only. Authentication and
@@ -259,9 +262,16 @@ func discoverServerProfile(
 	}
 	response, err := verificationClient.Do(request)
 	if err != nil {
+		var certificateError *tls.CertificateVerificationError
+		if !errors.As(err, &certificateError) {
+			return nil, errInstanceDescriptorOffline
+		}
 		return nil, errors.New("DESKTOP_SERVER_VERIFICATION_FAILED")
 	}
 	defer response.Body.Close()
+	if isDesktopAPIOutage(response) {
+		return nil, errInstanceDescriptorOffline
+	}
 	if response.StatusCode != http.StatusOK {
 		return nil, errors.New("DESKTOP_SERVER_VERIFICATION_FAILED")
 	}

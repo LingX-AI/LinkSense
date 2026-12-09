@@ -72,6 +72,10 @@ func (d *Desktop) configure(profile ServerProfile, store credentialStore, dataRo
 	client := newDesktopHTTPClient(server, profile.InstanceID, store)
 	session := client.Transport.(*sessionTransport)
 	session.account = &d.account
+	session.verifyInstance = d.desktopWorkbench
+	if !mygo.IsDev() {
+		session.appVersion = desktopAppVersion()
+	}
 	session.offlineEnabled = d.desktopWorkbench
 	session.signedOutPath = filepath.Join(
 		dataRoot,

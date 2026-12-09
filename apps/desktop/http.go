@@ -69,6 +69,8 @@ type storedRefreshSession struct {
 type sessionTransport struct {
 	server         *url.URL
 	instanceID     string
+	appVersion     string
+	verifyInstance bool
 	store          credentialStore
 	base           http.RoundTripper
 	account        *workspaceAccount
@@ -277,6 +279,21 @@ func (t *sessionTransport) roundTrip(request *http.Request, offline *accountLeas
 			t.account.clearIf(true, t.active)
 		}
 	}
+	if t.verifyInstance && (authRequest || request.URL.Path == "/api/v1/system/bootstrap") {
+		if err := t.checkServerInstance(out.Context()); err != nil {
+			if errors.Is(err, errInstanceDescriptorOffline) {
+				if offline != nil && sentRefreshCookie {
+					*offline = t.restoreOfflineLease(request.Context(), authEpoch, session)
+				}
+				return nil, errDesktopAPIUnavailable
+			}
+			t.clearAccount()
+			return nil, err
+		}
+		if !t.active() || (authRequest && !t.authRequestCurrent(authEpoch)) {
+			return nil, errors.New("DESKTOP_REQUEST_FORBIDDEN")
+		}
+	}
 	response, err := t.base.RoundTrip(out)
 	if err != nil {
 		if offline != nil && sentRefreshCookie {
@@ -440,6 +457,18 @@ func (t *sessionTransport) roundTrip(request *http.Request, offline *accountLeas
 		return nil, errors.New("DESKTOP_REQUEST_FORBIDDEN")
 	}
 	return forwardResponse()
+}
+
+func (t *sessionTransport) checkServerInstance(ctx context.Context) error {
+	profile, err := discoverServerProfile(ctx, t.server, &http.Client{Transport: t.base}, "")
+	if errors.Is(err, errInstanceDescriptorOffline) {
+		return err
+	}
+	if err != nil || profile.InstanceID != t.instanceID {
+		return errServerProfileInvalid
+	}
+	_, err = validateServerProfileForVersion(*profile, t.appVersion)
+	return err
 }
 
 func validRefreshCookieValue(value string) bool {

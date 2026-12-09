@@ -40,6 +40,16 @@ func testServerProfile(origin string) ServerProfile {
 	}
 }
 
+func writeTestInstanceDescriptor(w http.ResponseWriter, profile ServerProfile) {
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(desktopInstanceDescriptor{
+		InstanceID:            profile.InstanceID,
+		DisplayName:           profile.DisplayName,
+		DesktopLoginPath:      profile.DesktopLoginPath,
+		MinimumDesktopVersion: profile.MinimumDesktopVersion,
+	})
+}
+
 func descriptorServer(t *testing.T, minimum string) *httptest.Server {
 	t.Helper()
 	mux := http.NewServeMux()
