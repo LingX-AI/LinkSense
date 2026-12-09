@@ -69,9 +69,9 @@ func TestNativeServerConfirmationKeepsWorkbenchOpen(t *testing.T) {
 				desktop.openServerConnectionWindow(root, profile.Origin, "", "")
 				flow := desktop.connectionFlow
 				connection = flow.window
-				flow.profile = &profile
+				flow.status.Set(serverConnectionStatus{profile: &profile})
 				flow.confirm()
-				warned = flow.httpConfirmed && !connection.IsDestroyed()
+				warned = flow.status.Peek().httpConfirmed && !connection.IsDestroyed()
 				savedBeforeConfirmation, earlySaveErr = store.Load()
 				flow.confirm()
 			})
@@ -200,7 +200,7 @@ func TestNativeServerRecoveryFromUnreachableOrigin(t *testing.T) {
 	}
 	waitNativeConnection(t, func() bool {
 		flow := desktop.connectionFlow
-		return flow != nil && flow.switching && flow.window.IsFocused() && flow.origin == old.Origin
+		return flow != nil && flow.switching && flow.window.IsFocused() && flow.origin.Peek() == old.Origin
 	})
 	mygo.RunOnMain(func() { desktop.connectionFlow.window.Close() })
 	waitNativeConnection(t, func() bool { return desktop.connectionFlow == nil && win.IsFocused() })
@@ -216,12 +216,16 @@ func TestNativeServerRecoveryFromUnreachableOrigin(t *testing.T) {
 	waitNativeConnection(t, func() bool { return desktop.connectionFlow != nil })
 	mygo.RunOnMain(func() {
 		flow := desktop.connectionFlow
-		flow.origin = invalid.URL
+		flow.origin.Set(invalid.URL)
 		flow.verify()
 	})
 	waitNativeConnection(t, func() bool {
 		flow := desktop.connectionFlow
-		return flow != nil && !flow.verifying && flow.errorCode == "DESKTOP_SERVER_VERIFICATION_FAILED"
+		if flow == nil {
+			return false
+		}
+		state := flow.status.Peek()
+		return !state.verifying && state.errorCode == "DESKTOP_SERVER_VERIFICATION_FAILED"
 	})
 	if saved, err := profiles.Load(); err != nil || *saved != old {
 		t.Fatalf("failed verification did not preserve the old address: %+v, %v", saved, err)
@@ -229,12 +233,16 @@ func TestNativeServerRecoveryFromUnreachableOrigin(t *testing.T) {
 	captureWorkbenchPage(t, mygo.FocusedWindow(), "server-recovery-invalid-address")
 	mygo.RunOnMain(func() {
 		flow := desktop.connectionFlow
-		flow.origin = next.URL
+		flow.origin.Set(next.URL)
 		flow.verify()
 	})
 	waitNativeConnection(t, func() bool {
 		flow := desktop.connectionFlow
-		return flow != nil && !flow.verifying && flow.profile != nil && flow.profile.Origin == next.URL
+		if flow == nil {
+			return false
+		}
+		state := flow.status.Peek()
+		return !state.verifying && state.profile != nil && state.profile.Origin == next.URL
 	})
 	captureWorkbenchPage(t, mygo.FocusedWindow(), "server-recovery-confirmation")
 	mygo.RunOnMain(func() {

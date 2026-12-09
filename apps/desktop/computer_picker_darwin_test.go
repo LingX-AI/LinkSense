@@ -10,10 +10,9 @@ import (
 )
 
 func newPickerTestModel(tx locales.Messages, options []computerPickerOption) *computerPickerModel {
-	model := &computerPickerModel{tx: tx, options: options, chosen: -1, done: make(chan computerPickerOutcome, 1)}
-	model.list.Selected = &model.chosen
-	model.list.Label = func(index int) string { return model.options[index].Label }
-	return model
+	return &computerPickerModel{
+		tx: tx, options: options, chosen: ui.NewSignal(-1), done: make(chan computerPickerOutcome, 1),
+	}
 }
 
 func pickerOutcome(model *computerPickerModel) (computerPickerOutcome, bool) {
@@ -31,6 +30,7 @@ func TestComputerPickerRequiresFocusSelectionAndExplicitConfirm(t *testing.T) {
 	focused := false
 	model.focused = func() bool { return focused }
 	tester := ui.NewTester(model.view, 620, 500)
+	t.Cleanup(tester.Close)
 	tx := locales.In("en-US")
 
 	// Confirm with no row chosen does nothing.
@@ -44,8 +44,8 @@ func TestComputerPickerRequiresFocusSelectionAndExplicitConfirm(t *testing.T) {
 	if err := tester.Click("Editor — Untitled"); err != nil {
 		t.Fatal(err)
 	}
-	if model.chosen != 0 {
-		t.Fatalf("the row was not chosen: %d", model.chosen)
+	if model.chosen.Peek() != 0 {
+		t.Fatalf("the row was not chosen: %d", model.chosen.Peek())
 	}
 	if err := tester.Click(tx.ComputerPickerConfirm()); err != nil {
 		t.Fatal(err)
@@ -68,6 +68,7 @@ func TestComputerPickerCancelAndEmptyInventory(t *testing.T) {
 	model := newPickerTestModel(locales.In("en-US"), nil)
 	model.focused = func() bool { return true }
 	tester := ui.NewTester(model.view, 620, 500)
+	t.Cleanup(tester.Close)
 	tx := locales.In("en-US")
 	if err := tester.Click(tx.ComputerPickerCancel()); err != nil {
 		t.Fatal(err)
@@ -92,13 +93,19 @@ func TestComputerPickerRowsAreUniqueAndBounded(t *testing.T) {
 	model := newPickerTestModel(locales.In("en-US"), options)
 	model.focused = func() bool { return true }
 	tester := ui.NewTester(model.view, 620, 500)
-	if err := tester.Click(options[1].Label); err != nil {
-		t.Fatal(err)
+	t.Cleanup(tester.Close)
+	row, ok := tester.Find(options[1].Label)
+	if !ok {
+		t.Fatal("the second row was not shown")
 	}
-	if model.chosen != 1 {
-		t.Fatalf("the second row was not chosen: %d", model.chosen)
+	tester.ClickCount(row.Center(), 2)
+	if model.chosen.Peek() != 1 {
+		t.Fatalf("the second row was not chosen: %d", model.chosen.Peek())
 	}
-	model.confirm()
+	if _, ok := pickerOutcome(model); ok {
+		t.Fatal("a double click confirmed the selection")
+	}
+	tester.Key(0, ui.KeyEnter)
 	outcome, ok := pickerOutcome(model)
 	if !ok || outcome.target.BundleID != "b" {
 		t.Fatalf("confirm chose %+v", outcome)

@@ -38,7 +38,9 @@ func In(locale string) Messages { return Messages{locale} }
 
 // BuildConfigurationTitle says "无法启动 LinkSense"
 // in the language the app shows.
-func BuildConfigurationTitle() string { return In(i18n.Locale()).BuildConfigurationTitle() }
+func BuildConfigurationTitle() string {
+	return i18n.Say(func(l string) string { return In(l).BuildConfigurationTitle() })
+}
 
 // BuildConfigurationTitle says "无法启动 LinkSense"
 // in the language of msgs.
@@ -48,7 +50,9 @@ func (msgs Messages) BuildConfigurationTitle() string {
 
 // BuildConfigurationInvalid says "此安装包未配置有效的服务地址。请联系管理员获取配置正确的安装包。"
 // in the language the app shows.
-func BuildConfigurationInvalid() string { return In(i18n.Locale()).BuildConfigurationInvalid() }
+func BuildConfigurationInvalid() string {
+	return i18n.Say(func(l string) string { return In(l).BuildConfigurationInvalid() })
+}
 
 // BuildConfigurationInvalid says "此安装包未配置有效的服务地址。请联系管理员获取配置正确的安装包。"
 // in the language of msgs.
@@ -58,7 +62,9 @@ func (msgs Messages) BuildConfigurationInvalid() string {
 
 // ServerConnectionTitle says "连接到 LinkSense"
 // in the language the app shows.
-func ServerConnectionTitle() string { return In(i18n.Locale()).ServerConnectionTitle() }
+func ServerConnectionTitle() string {
+	return i18n.Say(func(l string) string { return In(l).ServerConnectionTitle() })
+}
 
 // ServerConnectionTitle says "连接到 LinkSense"
 // in the language of msgs.
@@ -68,7 +74,9 @@ func (msgs Messages) ServerConnectionTitle() string {
 
 // ServerChangeTitle says "更换服务器地址"
 // in the language the app shows.
-func ServerChangeTitle() string { return In(i18n.Locale()).ServerChangeTitle() }
+func ServerChangeTitle() string {
+	return i18n.Say(func(l string) string { return In(l).ServerChangeTitle() })
+}
 
 // ServerChangeTitle says "更换服务器地址"
 // in the language of msgs.
@@ -78,7 +86,9 @@ func (msgs Messages) ServerChangeTitle() string {
 
 // ServerConnectionDescription says "输入组织或自托管 LinkSense 实例的完整地址。"
 // in the language the app shows.
-func ServerConnectionDescription() string { return In(i18n.Locale()).ServerConnectionDescription() }
+func ServerConnectionDescription() string {
+	return i18n.Say(func(l string) string { return In(l).ServerConnectionDescription() })
+}
 
 // ServerConnectionDescription says "输入组织或自托管 LinkSense 实例的完整地址。"
 // in the language of msgs.
@@ -88,7 +98,9 @@ func (msgs Messages) ServerConnectionDescription() string {
 
 // ServerOriginLabel says "服务器地址"
 // in the language the app shows.
-func ServerOriginLabel() string { return In(i18n.Locale()).ServerOriginLabel() }
+func ServerOriginLabel() string {
+	return i18n.Say(func(l string) string { return In(l).ServerOriginLabel() })
+}
 
 // ServerOriginLabel says "服务器地址"
 // in the language of msgs.
@@ -98,7 +110,9 @@ func (msgs Messages) ServerOriginLabel() string {
 
 // ServerOriginPlaceholder says "https://linksense.example.com"
 // in the language the app shows.
-func ServerOriginPlaceholder() string { return In(i18n.Locale()).ServerOriginPlaceholder() }
+func ServerOriginPlaceholder() string {
+	return i18n.Say(func(l string) string { return In(l).ServerOriginPlaceholder() })
+}
 
 // ServerOriginPlaceholder says "https://linksense.example.com"
 // in the language of msgs.
@@ -108,7 +122,9 @@ func (msgs Messages) ServerOriginPlaceholder() string {
 
 // ServerConnect says "验证服务器"
 // in the language the app shows.
-func ServerConnect() string { return In(i18n.Locale()).ServerConnect() }
+func ServerConnect() string {
+	return i18n.Say(func(l string) string { return In(l).ServerConnect() })
+}
 
 // ServerConnect says "验证服务器"
 // in the language of msgs.
@@ -118,7 +134,9 @@ func (msgs Messages) ServerConnect() string {
 
 // ServerConnecting says "正在验证服务器…"
 // in the language the app shows.
-func ServerConnecting() string { return In(i18n.Locale()).ServerConnecting() }
+func ServerConnecting() string {
+	return i18n.Say(func(l string) string { return In(l).ServerConnecting() })
+}
 
 // ServerConnecting says "正在验证服务器…"
 // in the language of msgs.
@@ -128,7 +146,9 @@ func (msgs Messages) ServerConnecting() string {
 
 // ServerOriginInvalid says "请输入不含账号、路径、查询参数或片段的 HTTP 或 HTTPS 地址。"
 // in the language the app shows.
-func ServerOriginInvalid() string { return In(i18n.Locale()).ServerOriginInvalid() }
+func ServerOriginInvalid() string {
+	return i18n.Say(func(l string) string { return In(l).ServerOriginInvalid() })
+}
 
 // ServerOriginInvalid says "请输入不含账号、路径、查询参数或片段的 HTTP 或 HTTPS 地址。"
 // in the language of msgs.
@@ -138,7 +158,9 @@ func (msgs Messages) ServerOriginInvalid() string {
 
 // ServerVerificationFailed says "无法验证此 LinkSense 实例。请检查地址、网络和服务器版本后重试。"
 // in the language the app shows.
-func ServerVerificationFailed() string { return In(i18n.Locale()).ServerVerificationFailed() }
+func ServerVerificationFailed() string {
+	return i18n.Say(func(l string) string { return In(l).ServerVerificationFailed() })
+}
 
 // ServerVerificationFailed says "无法验证此 LinkSense 实例。请检查地址、网络和服务器版本后重试。"
 // in the language of msgs.
@@ -148,7 +170,9 @@ func (msgs Messages) ServerVerificationFailed() string {
 
 // ServerHTTPWarning says "此地址使用未加密的 HTTP。仅在可信内网中继续。"
 // in the language the app shows.
-func ServerHTTPWarning() string { return In(i18n.Locale()).ServerHTTPWarning() }
+func ServerHTTPWarning() string {
+	return i18n.Say(func(l string) string { return In(l).ServerHTTPWarning() })
+}
 
 // ServerHTTPWarning says "此地址使用未加密的 HTTP。仅在可信内网中继续。"
 // in the language of msgs.
@@ -158,7 +182,9 @@ func (msgs Messages) ServerHTTPWarning() string {
 
 // ServerConfirmTitle says "确认 LinkSense 实例"
 // in the language the app shows.
-func ServerConfirmTitle() string { return In(i18n.Locale()).ServerConfirmTitle() }
+func ServerConfirmTitle() string {
+	return i18n.Say(func(l string) string { return In(l).ServerConfirmTitle() })
+}
 
 // ServerConfirmTitle says "确认 LinkSense 实例"
 // in the language of msgs.
@@ -168,7 +194,9 @@ func (msgs Messages) ServerConfirmTitle() string {
 
 // ServerConfirmDescription says "确认实例名称和完整地址后再保存。"
 // in the language the app shows.
-func ServerConfirmDescription() string { return In(i18n.Locale()).ServerConfirmDescription() }
+func ServerConfirmDescription() string {
+	return i18n.Say(func(l string) string { return In(l).ServerConfirmDescription() })
+}
 
 // ServerConfirmDescription says "确认实例名称和完整地址后再保存。"
 // in the language of msgs.
@@ -178,7 +206,9 @@ func (msgs Messages) ServerConfirmDescription() string {
 
 // ServerChangeDescription says "…"
 // in the language the app shows.
-func ServerChangeDescription() string { return In(i18n.Locale()).ServerChangeDescription() }
+func ServerChangeDescription() string {
+	return i18n.Say(func(l string) string { return In(l).ServerChangeDescription() })
+}
 
 // ServerChangeDescription says "…"
 // in the language of msgs.
@@ -188,7 +218,9 @@ func (msgs Messages) ServerChangeDescription() string {
 
 // ServerInstanceName says "实例名称"
 // in the language the app shows.
-func ServerInstanceName() string { return In(i18n.Locale()).ServerInstanceName() }
+func ServerInstanceName() string {
+	return i18n.Say(func(l string) string { return In(l).ServerInstanceName() })
+}
 
 // ServerInstanceName says "实例名称"
 // in the language of msgs.
@@ -198,7 +230,9 @@ func (msgs Messages) ServerInstanceName() string {
 
 // ServerAddress says "完整地址"
 // in the language the app shows.
-func ServerAddress() string { return In(i18n.Locale()).ServerAddress() }
+func ServerAddress() string {
+	return i18n.Say(func(l string) string { return In(l).ServerAddress() })
+}
 
 // ServerAddress says "完整地址"
 // in the language of msgs.
@@ -208,7 +242,9 @@ func (msgs Messages) ServerAddress() string {
 
 // ServerConfirm says "保存并继续"
 // in the language the app shows.
-func ServerConfirm() string { return In(i18n.Locale()).ServerConfirm() }
+func ServerConfirm() string {
+	return i18n.Say(func(l string) string { return In(l).ServerConfirm() })
+}
 
 // ServerConfirm says "保存并继续"
 // in the language of msgs.
@@ -218,7 +254,9 @@ func (msgs Messages) ServerConfirm() string {
 
 // ServerConfirmHTTP says "确认使用 HTTP"
 // in the language the app shows.
-func ServerConfirmHTTP() string { return In(i18n.Locale()).ServerConfirmHTTP() }
+func ServerConfirmHTTP() string {
+	return i18n.Say(func(l string) string { return In(l).ServerConfirmHTTP() })
+}
 
 // ServerConfirmHTTP says "确认使用 HTTP"
 // in the language of msgs.
@@ -228,7 +266,9 @@ func (msgs Messages) ServerConfirmHTTP() string {
 
 // ServerBack says "返回修改"
 // in the language the app shows.
-func ServerBack() string { return In(i18n.Locale()).ServerBack() }
+func ServerBack() string {
+	return i18n.Say(func(l string) string { return In(l).ServerBack() })
+}
 
 // ServerBack says "返回修改"
 // in the language of msgs.
@@ -238,7 +278,9 @@ func (msgs Messages) ServerBack() string {
 
 // ServerCancel says "取消"
 // in the language the app shows.
-func ServerCancel() string { return In(i18n.Locale()).ServerCancel() }
+func ServerCancel() string {
+	return i18n.Say(func(l string) string { return In(l).ServerCancel() })
+}
 
 // ServerCancel says "取消"
 // in the language of msgs.
@@ -248,7 +290,9 @@ func (msgs Messages) ServerCancel() string {
 
 // ServerSaving says "正在保存服务器地址…"
 // in the language the app shows.
-func ServerSaving() string { return In(i18n.Locale()).ServerSaving() }
+func ServerSaving() string {
+	return i18n.Say(func(l string) string { return In(l).ServerSaving() })
+}
 
 // ServerSaving says "正在保存服务器地址…"
 // in the language of msgs.
@@ -258,7 +302,9 @@ func (msgs Messages) ServerSaving() string {
 
 // ServerProfileInvalid says "已保存的服务器配置无效，请重新连接。"
 // in the language the app shows.
-func ServerProfileInvalid() string { return In(i18n.Locale()).ServerProfileInvalid() }
+func ServerProfileInvalid() string {
+	return i18n.Say(func(l string) string { return In(l).ServerProfileInvalid() })
+}
 
 // ServerProfileInvalid says "已保存的服务器配置无效，请重新连接。"
 // in the language of msgs.
@@ -268,7 +314,9 @@ func (msgs Messages) ServerProfileInvalid() string {
 
 // ServerSaveFailed says "无法保存服务器配置，请重试。"
 // in the language the app shows.
-func ServerSaveFailed() string { return In(i18n.Locale()).ServerSaveFailed() }
+func ServerSaveFailed() string {
+	return i18n.Say(func(l string) string { return In(l).ServerSaveFailed() })
+}
 
 // ServerSaveFailed says "无法保存服务器配置，请重试。"
 // in the language of msgs.
@@ -278,7 +326,9 @@ func (msgs Messages) ServerSaveFailed() string {
 
 // ServerSignOutRequired says "正在退出登录，请稍候重试。"
 // in the language the app shows.
-func ServerSignOutRequired() string { return In(i18n.Locale()).ServerSignOutRequired() }
+func ServerSignOutRequired() string {
+	return i18n.Say(func(l string) string { return In(l).ServerSignOutRequired() })
+}
 
 // ServerSignOutRequired says "正在退出登录，请稍候重试。"
 // in the language of msgs.
@@ -288,7 +338,9 @@ func (msgs Messages) ServerSignOutRequired() string {
 
 // ServerSignOutFailed says "无法从系统凭据库清除原登录凭据。请解锁凭据库或允许访问，然后重试。"
 // in the language the app shows.
-func ServerSignOutFailed() string { return In(i18n.Locale()).ServerSignOutFailed() }
+func ServerSignOutFailed() string {
+	return i18n.Say(func(l string) string { return In(l).ServerSignOutFailed() })
+}
 
 // ServerSignOutFailed says "无法从系统凭据库清除原登录凭据。请解锁凭据库或允许访问，然后重试。"
 // in the language of msgs.
@@ -299,7 +351,7 @@ func (msgs Messages) ServerSignOutFailed() string {
 // ServerUpdateRequired says "此 LinkSense 实例要求桌面客户端 {version} 或更高版本。请先升级客户端。"
 // in the language the app shows.
 func ServerUpdateRequired(version string) string {
-	return In(i18n.Locale()).ServerUpdateRequired(version)
+	return i18n.Say(func(l string) string { return In(l).ServerUpdateRequired(version) })
 }
 
 // ServerUpdateRequired says "此 LinkSense 实例要求桌面客户端 {version} 或更高版本。请先升级客户端。"
@@ -310,7 +362,9 @@ func (msgs Messages) ServerUpdateRequired(version string) string {
 
 // CloseToTray says "关闭后保留在菜单栏"
 // in the language the app shows.
-func CloseToTray() string { return In(i18n.Locale()).CloseToTray() }
+func CloseToTray() string {
+	return i18n.Say(func(l string) string { return In(l).CloseToTray() })
+}
 
 // CloseToTray says "关闭后保留在菜单栏"
 // in the language of msgs.
@@ -320,7 +374,9 @@ func (msgs Messages) CloseToTray() string {
 
 // CloseToTrayWindows says "关闭后保留在系统托盘"
 // in the language the app shows.
-func CloseToTrayWindows() string { return In(i18n.Locale()).CloseToTrayWindows() }
+func CloseToTrayWindows() string {
+	return i18n.Say(func(l string) string { return In(l).CloseToTrayWindows() })
+}
 
 // CloseToTrayWindows says "关闭后保留在系统托盘"
 // in the language of msgs.
@@ -330,7 +386,9 @@ func (msgs Messages) CloseToTrayWindows() string {
 
 // ComputerPickerTitle says "选择要控制的窗口"
 // in the language the app shows.
-func ComputerPickerTitle() string { return In(i18n.Locale()).ComputerPickerTitle() }
+func ComputerPickerTitle() string {
+	return i18n.Say(func(l string) string { return In(l).ComputerPickerTitle() })
+}
 
 // ComputerPickerTitle says "选择要控制的窗口"
 // in the language of msgs.
@@ -340,7 +398,9 @@ func (msgs Messages) ComputerPickerTitle() string {
 
 // ComputerPickerHint says "LinkSense 控制你选择的窗口。它可能会将该窗口的辅助功能标签发送给模型。"
 // in the language the app shows.
-func ComputerPickerHint() string { return In(i18n.Locale()).ComputerPickerHint() }
+func ComputerPickerHint() string {
+	return i18n.Say(func(l string) string { return In(l).ComputerPickerHint() })
+}
 
 // ComputerPickerHint says "LinkSense 控制你选择的窗口。它可能会将该窗口的辅助功能标签发送给模型。"
 // in the language of msgs.
@@ -350,7 +410,9 @@ func (msgs Messages) ComputerPickerHint() string {
 
 // ComputerPickerEmpty says "没有找到可控制的窗口。请打开要使用的应用后重试。"
 // in the language the app shows.
-func ComputerPickerEmpty() string { return In(i18n.Locale()).ComputerPickerEmpty() }
+func ComputerPickerEmpty() string {
+	return i18n.Say(func(l string) string { return In(l).ComputerPickerEmpty() })
+}
 
 // ComputerPickerEmpty says "没有找到可控制的窗口。请打开要使用的应用后重试。"
 // in the language of msgs.
@@ -360,7 +422,9 @@ func (msgs Messages) ComputerPickerEmpty() string {
 
 // ComputerPickerConfirm says "使用此窗口"
 // in the language the app shows.
-func ComputerPickerConfirm() string { return In(i18n.Locale()).ComputerPickerConfirm() }
+func ComputerPickerConfirm() string {
+	return i18n.Say(func(l string) string { return In(l).ComputerPickerConfirm() })
+}
 
 // ComputerPickerConfirm says "使用此窗口"
 // in the language of msgs.
@@ -370,7 +434,9 @@ func (msgs Messages) ComputerPickerConfirm() string {
 
 // ComputerPickerCancel says "取消"
 // in the language the app shows.
-func ComputerPickerCancel() string { return In(i18n.Locale()).ComputerPickerCancel() }
+func ComputerPickerCancel() string {
+	return i18n.Say(func(l string) string { return In(l).ComputerPickerCancel() })
+}
 
 // ComputerPickerCancel says "取消"
 // in the language of msgs.
@@ -380,7 +446,9 @@ func (msgs Messages) ComputerPickerCancel() string {
 
 // NewTask says "新建任务"
 // in the language the app shows.
-func NewTask() string { return In(i18n.Locale()).NewTask() }
+func NewTask() string {
+	return i18n.Say(func(l string) string { return In(l).NewTask() })
+}
 
 // NewTask says "新建任务"
 // in the language of msgs.
@@ -390,7 +458,9 @@ func (msgs Messages) NewTask() string {
 
 // GoBack says "后退"
 // in the language the app shows.
-func GoBack() string { return In(i18n.Locale()).GoBack() }
+func GoBack() string {
+	return i18n.Say(func(l string) string { return In(l).GoBack() })
+}
 
 // GoBack says "后退"
 // in the language of msgs.
@@ -400,7 +470,9 @@ func (msgs Messages) GoBack() string {
 
 // GoForward says "前进"
 // in the language the app shows.
-func GoForward() string { return In(i18n.Locale()).GoForward() }
+func GoForward() string {
+	return i18n.Say(func(l string) string { return In(l).GoForward() })
+}
 
 // GoForward says "前进"
 // in the language of msgs.
@@ -410,7 +482,9 @@ func (msgs Messages) GoForward() string {
 
 // StopComputerControl says "停止电脑控制"
 // in the language the app shows.
-func StopComputerControl() string { return In(i18n.Locale()).StopComputerControl() }
+func StopComputerControl() string {
+	return i18n.Say(func(l string) string { return In(l).StopComputerControl() })
+}
 
 // StopComputerControl says "停止电脑控制"
 // in the language of msgs.
@@ -420,7 +494,9 @@ func (msgs Messages) StopComputerControl() string {
 
 // Preferences says "偏好设置…"
 // in the language the app shows.
-func Preferences() string { return In(i18n.Locale()).Preferences() }
+func Preferences() string {
+	return i18n.Say(func(l string) string { return In(l).Preferences() })
+}
 
 // Preferences says "偏好设置…"
 // in the language of msgs.
@@ -430,7 +506,9 @@ func (msgs Messages) Preferences() string {
 
 // Settings says "设置…"
 // in the language the app shows.
-func Settings() string { return In(i18n.Locale()).Settings() }
+func Settings() string {
+	return i18n.Say(func(l string) string { return In(l).Settings() })
+}
 
 // Settings says "设置…"
 // in the language of msgs.
@@ -440,7 +518,9 @@ func (msgs Messages) Settings() string {
 
 // Quit says "退出"
 // in the language the app shows.
-func Quit() string { return In(i18n.Locale()).Quit() }
+func Quit() string {
+	return i18n.Say(func(l string) string { return In(l).Quit() })
+}
 
 // Quit says "退出"
 // in the language of msgs.
@@ -450,7 +530,9 @@ func (msgs Messages) Quit() string {
 
 // ShowWindow says "显示 LinkSense"
 // in the language the app shows.
-func ShowWindow() string { return In(i18n.Locale()).ShowWindow() }
+func ShowWindow() string {
+	return i18n.Say(func(l string) string { return In(l).ShowWindow() })
+}
 
 // ShowWindow says "显示 LinkSense"
 // in the language of msgs.
@@ -460,7 +542,9 @@ func (msgs Messages) ShowWindow() string {
 
 // DesktopUpdates says "桌面更新…"
 // in the language the app shows.
-func DesktopUpdates() string { return In(i18n.Locale()).DesktopUpdates() }
+func DesktopUpdates() string {
+	return i18n.Say(func(l string) string { return In(l).DesktopUpdates() })
+}
 
 // DesktopUpdates says "桌面更新…"
 // in the language of msgs.
@@ -471,7 +555,7 @@ func (msgs Messages) DesktopUpdates() string {
 // UpdateAvailableNotice says "版本 {version} 可用。"
 // in the language the app shows.
 func UpdateAvailableNotice(version string) string {
-	return In(i18n.Locale()).UpdateAvailableNotice(version)
+	return i18n.Say(func(l string) string { return In(l).UpdateAvailableNotice(version) })
 }
 
 // UpdateAvailableNotice says "版本 {version} 可用。"
@@ -482,7 +566,9 @@ func (msgs Messages) UpdateAvailableNotice(version string) string {
 
 // ExportDiagnostics says "导出 LinkSense 诊断信息…"
 // in the language the app shows.
-func ExportDiagnostics() string { return In(i18n.Locale()).ExportDiagnostics() }
+func ExportDiagnostics() string {
+	return i18n.Say(func(l string) string { return In(l).ExportDiagnostics() })
+}
 
 // ExportDiagnostics says "导出 LinkSense 诊断信息…"
 // in the language of msgs.
@@ -492,7 +578,9 @@ func (msgs Messages) ExportDiagnostics() string {
 
 // DiagnosticsExportTitle says "导出 LinkSense 诊断信息"
 // in the language the app shows.
-func DiagnosticsExportTitle() string { return In(i18n.Locale()).DiagnosticsExportTitle() }
+func DiagnosticsExportTitle() string {
+	return i18n.Say(func(l string) string { return In(l).DiagnosticsExportTitle() })
+}
 
 // DiagnosticsExportTitle says "导出 LinkSense 诊断信息"
 // in the language of msgs.
@@ -502,7 +590,9 @@ func (msgs Messages) DiagnosticsExportTitle() string {
 
 // DiagnosticsPrivacy says "报告仅包含应用与平台版本、Codex 和 App Server 状态、Computer Use …"
 // in the language the app shows.
-func DiagnosticsPrivacy() string { return In(i18n.Locale()).DiagnosticsPrivacy() }
+func DiagnosticsPrivacy() string {
+	return i18n.Say(func(l string) string { return In(l).DiagnosticsPrivacy() })
+}
 
 // DiagnosticsPrivacy says "报告仅包含应用与平台版本、Codex 和 App Server 状态、Computer Use …"
 // in the language of msgs.
@@ -513,7 +603,7 @@ func (msgs Messages) DiagnosticsPrivacy() string {
 // DiagnosticsExportFailedHeading says "诊断信息导出失败"
 // in the language the app shows.
 func DiagnosticsExportFailedHeading() string {
-	return In(i18n.Locale()).DiagnosticsExportFailedHeading()
+	return i18n.Say(func(l string) string { return In(l).DiagnosticsExportFailedHeading() })
 }
 
 // DiagnosticsExportFailedHeading says "诊断信息导出失败"
@@ -524,7 +614,9 @@ func (msgs Messages) DiagnosticsExportFailedHeading() string {
 
 // DiagnosticsExportFailedDetail says "无法保存诊断文件。未替换任何现有文件。请选择其他位置后重试。"
 // in the language the app shows.
-func DiagnosticsExportFailedDetail() string { return In(i18n.Locale()).DiagnosticsExportFailedDetail() }
+func DiagnosticsExportFailedDetail() string {
+	return i18n.Say(func(l string) string { return In(l).DiagnosticsExportFailedDetail() })
+}
 
 // DiagnosticsExportFailedDetail says "无法保存诊断文件。未替换任何现有文件。请选择其他位置后重试。"
 // in the language of msgs.
@@ -534,7 +626,9 @@ func (msgs Messages) DiagnosticsExportFailedDetail() string {
 
 // ViewCrashReports says "查看崩溃报告…"
 // in the language the app shows.
-func ViewCrashReports() string { return In(i18n.Locale()).ViewCrashReports() }
+func ViewCrashReports() string {
+	return i18n.Say(func(l string) string { return In(l).ViewCrashReports() })
+}
 
 // ViewCrashReports says "查看崩溃报告…"
 // in the language of msgs.
@@ -544,7 +638,9 @@ func (msgs Messages) ViewCrashReports() string {
 
 // CrashReportsOpenFailedHeading says "无法打开控制台"
 // in the language the app shows.
-func CrashReportsOpenFailedHeading() string { return In(i18n.Locale()).CrashReportsOpenFailedHeading() }
+func CrashReportsOpenFailedHeading() string {
+	return i18n.Say(func(l string) string { return In(l).CrashReportsOpenFailedHeading() })
+}
 
 // CrashReportsOpenFailedHeading says "无法打开控制台"
 // in the language of msgs.
@@ -554,7 +650,9 @@ func (msgs Messages) CrashReportsOpenFailedHeading() string {
 
 // CrashReportsOpenFailedDetail says "请从「应用程序」>「实用工具」打开「控制台」，再在边栏选择「崩溃报告」。"
 // in the language the app shows.
-func CrashReportsOpenFailedDetail() string { return In(i18n.Locale()).CrashReportsOpenFailedDetail() }
+func CrashReportsOpenFailedDetail() string {
+	return i18n.Say(func(l string) string { return In(l).CrashReportsOpenFailedDetail() })
+}
 
 // CrashReportsOpenFailedDetail says "请从「应用程序」>「实用工具」打开「控制台」，再在边栏选择「崩溃报告」。"
 // in the language of msgs.
@@ -564,7 +662,9 @@ func (msgs Messages) CrashReportsOpenFailedDetail() string {
 
 // ApprovalRequestNotice says "有一项任务正在等待你的审批。"
 // in the language the app shows.
-func ApprovalRequestNotice() string { return In(i18n.Locale()).ApprovalRequestNotice() }
+func ApprovalRequestNotice() string {
+	return i18n.Say(func(l string) string { return In(l).ApprovalRequestNotice() })
+}
 
 // ApprovalRequestNotice says "有一项任务正在等待你的审批。"
 // in the language of msgs.
@@ -574,7 +674,9 @@ func (msgs Messages) ApprovalRequestNotice() string {
 
 // LocalTaskCompletedNotice says "本机任务已完成。"
 // in the language the app shows.
-func LocalTaskCompletedNotice() string { return In(i18n.Locale()).LocalTaskCompletedNotice() }
+func LocalTaskCompletedNotice() string {
+	return i18n.Say(func(l string) string { return In(l).LocalTaskCompletedNotice() })
+}
 
 // LocalTaskCompletedNotice says "本机任务已完成。"
 // in the language of msgs.
@@ -584,7 +686,9 @@ func (msgs Messages) LocalTaskCompletedNotice() string {
 
 // QuitActiveWorkTitle says "仍有本机任务在运行"
 // in the language the app shows.
-func QuitActiveWorkTitle() string { return In(i18n.Locale()).QuitActiveWorkTitle() }
+func QuitActiveWorkTitle() string {
+	return i18n.Say(func(l string) string { return In(l).QuitActiveWorkTitle() })
+}
 
 // QuitActiveWorkTitle says "仍有本机任务在运行"
 // in the language of msgs.
@@ -594,7 +698,9 @@ func (msgs Messages) QuitActiveWorkTitle() string {
 
 // QuitActiveWorkDetail says "退出 LinkSense …"
 // in the language the app shows.
-func QuitActiveWorkDetail() string { return In(i18n.Locale()).QuitActiveWorkDetail() }
+func QuitActiveWorkDetail() string {
+	return i18n.Say(func(l string) string { return In(l).QuitActiveWorkDetail() })
+}
 
 // QuitActiveWorkDetail says "退出 LinkSense …"
 // in the language of msgs.
@@ -604,7 +710,9 @@ func (msgs Messages) QuitActiveWorkDetail() string {
 
 // QuitActiveWorkConfirm says "仍然退出"
 // in the language the app shows.
-func QuitActiveWorkConfirm() string { return In(i18n.Locale()).QuitActiveWorkConfirm() }
+func QuitActiveWorkConfirm() string {
+	return i18n.Say(func(l string) string { return In(l).QuitActiveWorkConfirm() })
+}
 
 // QuitActiveWorkConfirm says "仍然退出"
 // in the language of msgs.
@@ -614,7 +722,9 @@ func (msgs Messages) QuitActiveWorkConfirm() string {
 
 // QuitActiveWorkCancel says "取消"
 // in the language the app shows.
-func QuitActiveWorkCancel() string { return In(i18n.Locale()).QuitActiveWorkCancel() }
+func QuitActiveWorkCancel() string {
+	return i18n.Say(func(l string) string { return In(l).QuitActiveWorkCancel() })
+}
 
 // QuitActiveWorkCancel says "取消"
 // in the language of msgs.

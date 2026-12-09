@@ -11,6 +11,7 @@ import (
 	"github.com/LingX-AI/linksense/apps/desktop/locales"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/plugins/fetch"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -102,11 +103,11 @@ func openBuildConfigurationError(startupErr error) {
 	}
 	mygo.NewWindow(mygo.WindowOptions{
 		Title: "LinkSense", Width: 500, Height: 310, MinWidth: 420, MinHeight: 300,
-		Content: ui.View(func(c *ui.Context) {
-			ui.Column(c).Fill().Padding(28).Gap(16).Children(func() {
-				ui.Text(c, catalog.BuildConfigurationTitle()).Role(ui.RoleHeading).Level(1)
-				ui.Text(c, message)
-				ui.PrimaryButton(c, catalog.Quit()).OnClick(func() { mygo.App.Quit() })
+		Content: ui.View(func() {
+			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(28), s.Gap(16)).Children(func() {
+				ui.Text(catalog.BuildConfigurationTitle()).Role(ui.RoleHeading).Level(1)
+				ui.Text(message)
+				ui.PrimaryButton(catalog.Quit()).OnClick(func() { mygo.App.Quit() })
 			})
 		}),
 	})

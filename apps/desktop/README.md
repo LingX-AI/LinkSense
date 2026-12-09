@@ -1,9 +1,9 @@
 # LinkSense Desktop
 
-LinkSense Desktop embeds the shared React workbench in a Go and MyGo host. The
-application runs local Codex tasks on macOS and Windows while LinkSense keeps
-model policy, provider credentials, authentication, and usage accounting on the
-selected server.
+LinkSense Desktop embeds the shared React workbench in a Go and MyGo host. It
+can run tasks on macOS and Windows with the installed Codex CLI, or on the
+selected LinkSense server through its existing Runner. LinkSense manages model
+policy, provider credentials, authentication, and usage accounting.
 
 ## Product boundary
 
@@ -14,8 +14,9 @@ selected server.
   `CODEX_HOME` for the selected instance ID, origin, and account.
 - Model requests pass through the LinkSense local-model gateway. Provider
   credentials remain on the server.
-- Web conversations stay in the Web product. Desktop task history stays in the
-  local Codex home.
+- Choose **This computer** or **Cloud** when starting a task. Cloud tasks use the
+  same conversation ID in Desktop and Web on the same instance and account.
+  Local task history stays in the device's Codex home.
 - Computer Use is available on macOS through the checksum-pinned
   `agent-desktop` runtime. Windows reports this capability as unavailable while
   retaining local files, terminal tasks, history, approvals, and model access.
@@ -104,6 +105,14 @@ A bounded offline proof can reopen the same account's local history for up to
 24 hours after the last successful refresh. Offline mode is read-only and ends
 when the proof, refresh session, or account lease expires.
 
+## Cloud tasks
+
+Choose **Cloud** in the new-task composer or the sidebar to create a task or
+open an existing cloud conversation. Replies, execution status, and downloads
+come from the server. Use **Open in Web** for workflows that need the full Web
+interface. The cloud entry uses the `desktop_cloud_tasks` capability from the
+server bootstrap. It offers the Web entry when connected to an older server.
+
 ## Browser control
 
 In the signed-in Desktop workbench, open **Desktop control** and choose one
@@ -121,20 +130,13 @@ locally or be stopped from the workbench.
 
 ## Renderer boundary
 
-The trusted renderer can call only these server routes through the MyGo fetch
-plugin.
-
-- `GET /api/v1/system/bootstrap`
-- `GET /api/v1/me`
-- `GET /api/v1/me/model-preference`
-- `POST /api/v1/auth/refresh`
-- `POST /api/v1/auth/logout`
-
-The renderer admission check requires the exact configured origin, method, path,
-and main-window caller. The native client negotiates a versioned API contract
-for these routes and the one-time code exchange. The system browser requests
-the authorization code through the Web API. Native session transport also
-serves the local model relay.
+The MyGo fetch plugin admits the main-window renderer for the exact configured
+origin, HTTP method, and [allowed API path](http.go). The allowlist covers
+bootstrap, session, model preference, and the cloud conversation operations
+used in the workbench. The API still checks the account and resource for each
+operation. Desktop negotiates a versioned API contract for these routes and the
+one-time code exchange. The system browser requests the authorization code
+through the Web API. Native session transport serves the local model relay.
 
 ## Local Codex runtime
 
@@ -238,7 +240,7 @@ thread IDs, session IDs, timestamps, and raw logs.
 ## Development
 
 Use the repository Node and pnpm versions. The Desktop Go module pins Go
-`1.27.3` and MyGo `0.11.1`. The Web package uses matching MyGo runtime packages.
+`1.27.3` and MyGo `1.0.0-beta.8`. The Web package uses matching MyGo runtime packages.
 
 ```sh
 pnpm desktop:generate
@@ -255,8 +257,8 @@ pnpm desktop:build -- --server-url https://linksense.example.com
 ```
 
 `desktop:generate` refreshes the checked-in MyGo TypeScript binding from the
-exported Go host surface. Generated locale accessors outside that configured
-binding are build output and stay untracked.
+exported Go host surface and regenerates the native Go locale accessors. The
+unused TypeScript locale accessors stay untracked.
 
 `desktop:test` runs script contracts, Desktop Go tests, and selected Web suites.
 `desktop:whitebox` builds the shared Web UI and runs the native WebView suite.

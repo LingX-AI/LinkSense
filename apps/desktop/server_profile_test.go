@@ -436,21 +436,20 @@ func TestConnectDeepLinkOnlyPrefillsTheConfirmationFlow(t *testing.T) {
 		t.Fatal("a saved unauthenticated server rejected a deep-link prefill")
 	}
 	flow := &serverConnectionFlow{
-		origin: "https://old.example.test",
-		profile: func() *ServerProfile {
-			profile := testServerProfile("https://old.example.test")
-			return &profile
-		}(),
-		errorCode:       "DESKTOP_SERVER_VERIFICATION_FAILED",
-		requiredVersion: "9.9.9",
-		verifying:       true,
-		httpConfirmed:   true,
-		generation:      4,
+		origin: ui.NewSignal(profile.Origin),
+		status: ui.NewSignal(serverConnectionStatus{
+			profile:         &profile,
+			errorCode:       "DESKTOP_SERVER_VERIFICATION_FAILED",
+			requiredVersion: "9.9.9",
+			verifying:       true,
+			httpConfirmed:   true,
+		}),
+		generation: 4,
 	}
 	flow.prefill(origin.String())
-	if flow.origin != "https://example.com" || flow.profile != nil || flow.errorCode != "" ||
-		flow.requiredVersion != "" || flow.verifying || flow.httpConfirmed || flow.generation != 5 {
-		t.Fatalf("prefilled flow = %+v", flow)
+	if state := flow.status.Peek(); flow.origin.Peek() != "https://example.com" ||
+		state != (serverConnectionStatus{addressRevision: 1}) || flow.generation != 5 {
+		t.Fatalf("prefilled origin = %q, state = %+v, generation = %d", flow.origin.Peek(), state, flow.generation)
 	}
 	if requests != 0 {
 		t.Fatalf("deep-link prefill made %d server request(s) before confirmation", requests)
@@ -464,14 +463,16 @@ func TestServerConfirmationBackReturnsToEditableOrigin(t *testing.T) {
 
 	profile := testServerProfile("http://example.test")
 	flow := &serverConnectionFlow{
-		origin: profile.Origin, profile: &profile, httpConfirmed: true,
+		origin: ui.NewSignal(profile.Origin),
+		status: ui.NewSignal(serverConnectionStatus{profile: &profile, httpConfirmed: true}),
 	}
 	tx := locales.In("en-US")
 	tester := ui.NewTester(flow.view, 560, 430)
+	t.Cleanup(tester.Close)
 	if err := tester.Click(tx.ServerBack()); err != nil {
 		t.Fatal(err)
 	}
-	if flow.profile != nil || flow.httpConfirmed || flow.origin != profile.Origin {
+	if state := flow.status.Peek(); state.profile != nil || state.httpConfirmed || flow.origin.Peek() != profile.Origin {
 		t.Fatal("Going back did not discard confirmation while keeping the server address")
 	}
 	if _, ok := tester.Find(tx.ServerConnectionTitle()); !ok {
@@ -488,27 +489,31 @@ func TestServerChangeFormKeepsItsActionsVisibleAndSupportsKeyboardCorrection(t *
 			tx := locales.In(locale)
 			const width, height = 480, 350
 			origin := "http://127.0.0.1:1"
-			flow := &serverConnectionFlow{origin: origin, switching: true, selectAddress: true}
+			flow := &serverConnectionFlow{
+				origin: ui.NewSignal(origin), status: ui.NewSignal(serverConnectionStatus{}), switching: true,
+			}
 			tester := ui.NewTester(flow.view, width, height)
+			t.Cleanup(tester.Close)
 			if !tester.Focused(tx.ServerOriginLabel()) {
 				t.Fatal("the server address field did not receive focus")
 			}
 			tester.Type("not an origin")
-			if flow.origin != "not an origin" {
-				t.Fatalf("typing did not replace the prefilled origin: %q", flow.origin)
+			if flow.origin.Peek() != "not an origin" {
+				t.Fatalf("typing did not replace the prefilled origin: %q", flow.origin.Peek())
 			}
 			tester.Key(0, ui.KeyEnter)
-			if flow.errorCode != "DESKTOP_SERVER_URL_INVALID" || !tester.HasText(tx.ServerOriginInvalid()) {
+			if flow.status.Peek().errorCode != "DESKTOP_SERVER_URL_INVALID" || !tester.HasText(tx.ServerOriginInvalid()) {
 				t.Fatal("submitting an invalid origin did not explain the error")
 			}
 			tester.Type("x")
-			if flow.errorCode != "" || tester.HasText(tx.ServerOriginInvalid()) {
+			if flow.status.Peek().errorCode != "" || tester.HasText(tx.ServerOriginInvalid()) {
 				t.Fatal("editing did not clear the stale validation error")
 			}
 
 			profile := testServerProfile("http://" + strings.Repeat(strings.Repeat("a", 59)+".", 4) + "example")
 			profile.DisplayName = strings.Repeat("a", 120)
-			flow.origin, flow.profile = profile.Origin, &profile
+			flow.origin.Set(profile.Origin)
+			flow.status.Set(serverConnectionStatus{profile: &profile})
 			tester.Frame()
 			for _, label := range []string{tx.ServerCancel(), tx.ServerBack(), tx.ServerConfirmHTTP()} {
 				box, ok := tester.Find(label)
@@ -520,10 +525,32 @@ func TestServerChangeFormKeepsItsActionsVisibleAndSupportsKeyboardCorrection(t *
 				t.Fatal("confirmation did not focus the edit action")
 			}
 			tester.Key(0, ui.KeyEnter)
-			if flow.profile != nil || !tester.Focused(tx.ServerOriginLabel()) {
+			if flow.status.Peek().profile != nil || !tester.Focused(tx.ServerOriginLabel()) {
 				t.Fatal("keyboard editing did not restore address focus")
 			}
 		})
+	}
+}
+
+func TestServerFormSelectsNewOriginAfterDeepLinkPrefill(t *testing.T) {
+	previousLocale := desktopCurrentLocale
+	t.Cleanup(func() { desktopCurrentLocale = previousLocale })
+	desktopCurrentLocale = func() string { return "en-US" }
+	flow := &serverConnectionFlow{
+		origin: ui.NewSignal("https://previous.example.test"),
+		status: ui.NewSignal(serverConnectionStatus{}),
+	}
+	tester := ui.NewTester(flow.view, 560, 430)
+	t.Cleanup(tester.Close)
+	flow.prefill("http://127.0.0.1:1")
+	tester.Frame()
+	tx := locales.In("en-US")
+	if !tester.Focused(tx.ServerOriginLabel()) || !tester.HasText(tx.ServerHTTPWarning()) {
+		t.Fatal("the prefilled address field did not receive focus and show the HTTP warning")
+	}
+	tester.Type("https://replacement.example.test")
+	if flow.origin.Peek() != "https://replacement.example.test" || tester.HasText(tx.ServerHTTPWarning()) {
+		t.Fatal("typing did not replace the prefilled address and clear the HTTP warning")
 	}
 }
 

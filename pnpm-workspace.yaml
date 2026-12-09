@@ -17,6 +17,8 @@ minimumReleaseAgeExclude:
   - "@ai-sdk/gateway@4.0.159"
   - ai@7.0.186
   - html2canvas-pro@2.6.6
+  - "@mygo-plugins/fetch@1.0.0-beta.8"
+  - mygo-runtime@1.0.0-beta.8
 
 overrides:
   "@azure/msal-node@>=5.0.0 <7.1.0": "7.1.0"

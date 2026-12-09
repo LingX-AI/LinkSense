@@ -21,6 +21,7 @@ import (
 
 	"github.com/LingX-AI/linksense/apps/desktop/locales"
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -100,8 +101,7 @@ type computerPickerOutcome struct {
 type computerPickerModel struct {
 	tx      locales.Messages
 	options []computerPickerOption
-	list    ui.ListState
-	chosen  int
+	chosen  *ui.Signal[int]
 	focused func() bool
 	done    chan computerPickerOutcome
 	once    sync.Once
@@ -121,36 +121,41 @@ func (model *computerPickerModel) confirm() {
 	if model.focused == nil || !model.focused() {
 		return
 	}
-	if model.chosen < 0 || model.chosen >= len(model.options) {
+	chosen := model.chosen.Peek()
+	if chosen < 0 || chosen >= len(model.options) {
 		return
 	}
-	target := model.options[model.chosen].Target
+	target := model.options[chosen].Target
 	if target.validate() != nil {
 		return
 	}
 	model.finish(computerPickerOutcome{target: target, selected: true})
 }
 
-func (model *computerPickerModel) view(c *ui.Context) {
-	c.OnWindowShortcut(0, ui.KeyEscape, model.cancel)
-	ui.Column(c).Fill().Padding(20).Gap(12).Children(func() {
-		ui.Text(c, model.tx.ComputerPickerTitle()).FontSize(18).Bold()
-		ui.Text(c, model.tx.ComputerPickerHint()).FontSize(12).TextColor(c.Theme().TextMuted)
+func (model *computerPickerModel) view() {
+	ui.Shortcut(0, ui.KeyEscape, model.cancel)
+	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(20), s.Gap(12)).Children(func() {
+		ui.Text(model.tx.ComputerPickerTitle()).Style(s.FontSize(18), s.FontWeight(s.Bold))
+		ui.Text(model.tx.ComputerPickerHint()).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
 		if len(model.options) == 0 {
-			ui.Text(c, model.tx.ComputerPickerEmpty()).Grow(1)
+			ui.Text(model.tx.ComputerPickerEmpty()).Style(s.Grow(1))
 		} else {
-			list := ui.List(c, &model.list, len(model.options), func(index int) {
-				ui.Text(c, model.options[index].Label).Padding(8)
-			}).Grow(1)
-			if list.Submitted() {
-				model.confirm()
+			indices := make([]int, len(model.options))
+			for i := range indices {
+				indices[i] = i
 			}
+			ui.List(indices, func(index int) int { return index }, func(index int, _ ui.ListRow) {
+				ui.Text(model.options[index].Label).Style(s.Padding(8))
+			}).Select(model.chosen).
+				RowLabel(func(index int) string { return model.options[index].Label }).
+				Style(s.Grow(1), s.Basis(0)).
+				OnShortcut(0, ui.KeyEnter, model.confirm)
 		}
-		ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
-			ui.Button(c, model.tx.ComputerPickerCancel()).OnClick(model.cancel)
-			confirm := ui.PrimaryButton(c, model.tx.ComputerPickerConfirm()).
-				Disabled(len(model.options) == 0 || model.chosen < 0)
-			confirm.OnClick(model.confirm)
+		ui.Row().Style(s.Gap(8), s.Justify(s.End)).Children(func() {
+			ui.Button(model.tx.ComputerPickerCancel()).OnClick(model.cancel)
+			ui.PrimaryButton(model.tx.ComputerPickerConfirm()).
+				Disabled(func() bool { return model.chosen.Get() < 0 }).
+				OnClick(model.confirm)
 		})
 	})
 }
@@ -161,14 +166,7 @@ func showComputerTargetPicker(ctx context.Context, parent *mygo.Window, options 
 	}
 	tx := locales.In(mygo.App.Locale())
 	model := &computerPickerModel{
-		tx: tx, options: options, chosen: -1, done: make(chan computerPickerOutcome, 1),
-	}
-	model.list.Selected = &model.chosen
-	model.list.Label = func(index int) string {
-		if index < 0 || index >= len(model.options) {
-			return ""
-		}
-		return model.options[index].Label
+		tx: tx, options: options, chosen: ui.NewSignal(-1), done: make(chan computerPickerOutcome, 1),
 	}
 	windowOptions := mygo.WindowOptions{
 		Title: tx.ComputerPickerTitle(), Width: 620, Height: 500, MinWidth: 460, MinHeight: 320,
