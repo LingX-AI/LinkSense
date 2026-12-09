@@ -7,6 +7,7 @@ import remarkGfm from "remark-gfm"
 import { useTranslation } from "react-i18next"
 
 import { loadKnowledgeDocumentAsset } from "@/features/knowledge-bases/knowledge-base-api"
+import { cn } from "@/lib/utils"
 
 const knowledgeMarkdownSanitizeSchema = {
   ...defaultSchema,
@@ -88,18 +89,21 @@ export function KnowledgeMarkdown({
 export function KnowledgeCitationExcerpt({
   excerpt,
   className,
+  framed = true,
 }: {
   excerpt: string
   className?: string
+  framed?: boolean
 }) {
   return (
     <article
-      className={[
-        "knowledge-citation-excerpt knowledge-markdown assistant-markdown",
-        className,
-      ]
-        .filter(Boolean)
-        .join(" ")}
+      className={cn(
+        "assistant-markdown",
+        framed
+          ? "knowledge-citation-excerpt knowledge-markdown"
+          : "wrap-anywhere",
+        className
+      )}
     >
       <ReactMarkdown
         remarkPlugins={[remarkGfm]}

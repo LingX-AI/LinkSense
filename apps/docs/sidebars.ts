@@ -69,6 +69,7 @@ const sidebars: SidebarsConfig = {
           ],
         },
         "user-guide/mcp/connect-and-manage",
+        "user-guide/organization-memory",
         {
           type: "category",
           label: "知识库",
@@ -114,6 +115,7 @@ const sidebars: SidebarsConfig = {
           ],
         },
         "admin-guide/plugin-governance",
+        "admin-guide/organization-memory",
         {
           type: "category",
           label: "知识库治理",

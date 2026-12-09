@@ -13,6 +13,10 @@ import { imageGenerationCoreMcpModule } from "./core-services/image-generation-s
 import { interactiveFormCoreMcpModule } from "./core-services/interactive-form-service.js"
 import { richOutputCoreMcpModule } from "./core-services/rich-output-service.js"
 import { knowledgeCoreMcpModule, knowledgeDownloadCoreMcpModule } from "./core-services/knowledge-service.js"
+import {
+  organizationMemoryProposalCoreMcpModule,
+  organizationMemoryReadCoreMcpModule,
+} from "./core-services/organization-memory-service.js"
 import { skillCreatorCoreMcpModule } from "./core-services/skill-creator-service.js"
 import { skillManagementReadCoreMcpModule, skillManagementWriteCoreMcpModule } from "./core-services/skill-management-service.js"
 import { applicationBuilderCoreMcpModule } from "./core-services/application-builder-service.js"
@@ -39,6 +43,8 @@ export const coreMcpModuleRegistry: readonly CoreMcpModuleDefinition[] = [
   imageGenerationCoreMcpModule,
   knowledgeCoreMcpModule,
   knowledgeDownloadCoreMcpModule,
+  organizationMemoryReadCoreMcpModule,
+  organizationMemoryProposalCoreMcpModule,
   interactiveFormCoreMcpModule,
   richOutputCoreMcpModule,
   skillCreatorCoreMcpModule,

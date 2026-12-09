@@ -148,5 +148,21 @@ describe("knowledge Markdown", () => {
     expect(container.querySelector("script")).toBeNull()
     expect(container.textContent).not.toContain('alert("script")')
     expect(apiMocks.loadKnowledgeDocumentAsset).not.toHaveBeenCalled()
+    expect(screen.getByRole("article")).toHaveClass(
+      "knowledge-citation-excerpt",
+      "knowledge-markdown"
+    )
+  })
+
+  it("renders inline Markdown without adding a citation frame", () => {
+    render(
+      <KnowledgeCitationExcerpt excerpt="**Office hours**" framed={false} />
+    )
+
+    expect(screen.getByText("Office hours").tagName).toBe("STRONG")
+    expect(screen.getByRole("article")).not.toHaveClass(
+      "knowledge-citation-excerpt"
+    )
+    expect(screen.getByRole("article")).not.toHaveClass("knowledge-markdown")
   })
 })
