@@ -7,6 +7,7 @@ import {
   createHmac,
   randomBytes,
   randomInt,
+  randomUUID,
   timingSafeEqual,
 } from "node:crypto";
 import { ApplicationBuilderRequestError } from "./application-builder-error.js";
@@ -53,6 +54,10 @@ import {
   conversationFormUiHintsSchema,
   coreMcpServerKey,
   modelIdentifierSchema,
+  organizationMemoryConfirmationSchema,
+  organizationMemoryEntrySchema,
+  organizationMemoryProposalSchema,
+  organizationMemorySnapshotSchema,
   reasoningEffortSchema,
   runnerCodexPreviewLimits,
   RUNNER_EVENT_OUTBOX_BATCH_MAX_COUNT,
@@ -63,6 +68,13 @@ import {
   skillManagementRequestSchema,
   type SkillManagementRequest,
 } from "@linksense/shared";
+
+import {
+  OrganizationMemoryToolError,
+  organizationMemoryConfirmationForm,
+  type OrganizationMemoryToolRequest,
+  type OrganizationMemoryToolResult,
+} from "./organization-memory-tool.js";
 
 import {
   buildTurnCollaborationMode,
@@ -4627,6 +4639,52 @@ export class AppServerProcessPool {
     const result = await this.options.eventSink.searchWeb({ conversationId, turnId, request, ...(signal ? { signal } : {}) });
     if (!managed.activeTurnId || managed.activeProjectionTurnId !== turnId) throw new WebSearchRequestError("WEB_SEARCH_FORBIDDEN");
     return result;
+  }
+
+  async accessOrganizationMemory(
+    conversationId: string,
+    token: string,
+    request: OrganizationMemoryToolRequest,
+    signal: AbortSignal,
+  ): Promise<OrganizationMemoryToolResult> {
+    const managed = this.processes.get(conversationId);
+    const nativeTurnId = managed?.activeTurnId;
+    const turnId = managed?.activeProjectionTurnId;
+    if (!managed || !nativeTurnId || !turnId ||
+      !safeTokenEqual(token, managed.currentUserToken) ||
+      (request.operation === "propose" && managed.activeCollaborationMode !== "default")) {
+      throw new OrganizationMemoryToolError("FORBIDDEN", 403);
+    }
+
+    const sameTurn = () => !signal.aborted && !managed.closing &&
+      managed.activeTurnId === nativeTurnId && managed.activeProjectionTurnId === turnId &&
+      !managed.nativeTerminalTurnIds.has(nativeTurnId) && this.processes.get(conversationId) === managed;
+    if (!sameTurn()) throw new OrganizationMemoryToolError("FORBIDDEN", 409);
+    const sink = this.options.eventSink;
+    if (!sink.accessOrganizationMemory) throw new OrganizationMemoryToolError("INTERNAL_ERROR", 503);
+    const scope = { conversationId, turnId, signal };
+
+    if (request.operation !== "propose") {
+      const result = await sink.accessOrganizationMemory({ ...scope, ...request });
+      if (!sameTurn()) throw new OrganizationMemoryToolError("FORBIDDEN", 409);
+      const schema = request.operation === "full" ? organizationMemorySnapshotSchema : organizationMemoryEntrySchema;
+      return schema.parse(result);
+    }
+
+    const { change } = request;
+    const labels = organizationMemoryConfirmationSchema.parse(await sink.accessOrganizationMemory({
+      ...scope, operation: "prepare-proposal", change,
+    }));
+    if (!sameTurn()) return { outcome: "cancelled" } as const;
+    const form = organizationMemoryConfirmationForm(change, labels);
+    const response = await this.waitForUserForm(conversationId, managed, form, signal);
+    if (!sameTurn() || response.action !== "accept" ||
+      conversationFormAcceptedOutcome(form.responseSemantics, response.content) !== "approved") {
+      return { outcome: "cancelled" } as const;
+    }
+    return organizationMemoryProposalSchema.parse(await sink.accessOrganizationMemory({
+      ...scope, operation: "proposals", change, submissionId: randomUUID(),
+    }));
   }
 
   async getCurrentUserInfo(

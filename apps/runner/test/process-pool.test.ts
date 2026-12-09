@@ -14,7 +14,7 @@ import { dirname, join } from "node:path";
 import { PassThrough } from "node:stream";
 import { promisify } from "node:util";
 
-import { knowledgeDocumentDownloadUrlSuccessSchema, runnerEventBatchSchema } from "@linksense/shared";
+import { knowledgeDocumentDownloadUrlSuccessSchema, organizationMemorySnapshotSchema, runnerEventBatchSchema } from "@linksense/shared";
 import Fastify from "fastify";
 import pino, { type Logger } from "pino";
 import { z } from "zod";
@@ -34,6 +34,7 @@ import {
 } from "../src/event-sink.js";
 import { ImagePreviewRequestError } from "../src/image-preview-error.js";
 import { knowledgeDownloadCoreMcpModule } from "../src/mcp/core-services/knowledge-service.js";
+import { organizationMemoryReadCoreMcpModule } from "../src/mcp/core-services/organization-memory-service.js";
 import {
   AppServerProcessPool,
   StartOperationIdempotencyConflictError,
@@ -1677,6 +1678,138 @@ trust_level = "trusted"
           await expect(result).resolves.toEqual({ tool, outcome: "cancelled" });
           expect(eventSink.manageWebSite).toHaveBeenCalledTimes(1);
         }
+      } finally {
+        await pool.closeAll();
+      }
+    },
+  );
+
+  it("reads the complete snapshot through the worker and controller using the task owner and turn", async () => {
+    const root = await mkdtemp(join(tmpdir(), "linksense-organization-memory-relay-"));
+    roots.push(root);
+    const workspaceManager = createWorkspaceManager(root);
+    const controlled = createControlledAppServer();
+    const { pool, eventSink } = createStartOperationPool(root, controlled.factory, workspaceManager);
+    onTestFinished(() => pool.closeAll());
+    const input = startOperationInput();
+    const runnerSecret = "runner-555555555555555555555555555555";
+    const api = Fastify();
+    onTestFinished(() => api.close());
+    const snapshot = { enabled: true, entries: ["校名", "落款"].map((title, index) => ({
+      id: `10000000-0000-4000-8000-00000000000${index + 1}`,
+      revision_id: `20000000-0000-4000-8000-00000000000${index + 1}`,
+      title, body: `完整内容 ${index}`, applies_to: null, published_at: "2026-12-09T00:00:00.000Z",
+    })) };
+    const apiRequest = vi.fn();
+    api.post("/internal/organization-memory/full", async (request) => {
+      apiRequest(request.headers.authorization, request.headers["x-linksense-owner-id"], request.body);
+      return { success: true, data: snapshot };
+    });
+    const internalApi = await api.listen({ host: "127.0.0.1", port: 0 });
+    const config = parseRunnerConfig({
+      LINKSENSE_USER_DATA_ROOT: join(root, "users"),
+      LINKSENSE_RUNNER_SHARED_SECRET: runnerSecret,
+      LINKSENSE_API_INTERNAL_URL: internalApi,
+    });
+    const controller = buildControllerServer(config, {} as WorkerManager);
+    onTestFinished(() => controller.close());
+    const controllerOrigin = await controller.listen({ host: "127.0.0.1", port: 0 });
+    const workerSecret = ownerWorkerSecret(input.ownerId, runnerSecret);
+    const relay = new HttpRunnerEventSink(controllerOrigin, workerSecret, workspaceManager);
+    onTestFinished(() => relay.close());
+    eventSink.accessOrganizationMemory.mockImplementation((request) => relay.accessOrganizationMemory(request));
+    const runner = buildRunnerServer(config, pool, workspaceManager);
+    onTestFinished(() => runner.close());
+    const origin = await runner.listen({ host: "127.0.0.1", port: 0 });
+
+    await pool.startTurn(input);
+    const module = organizationMemoryReadCoreMcpModule.create({
+      environment: {
+        ...controlled.environment,
+        LINKSENSE_CURRENT_USER_ENDPOINT: `${origin}/mcp-current-user/${input.conversationId}/info`,
+      },
+      workspaceRoot: workspaceManager.pathsFor(input.conversationId).workspace,
+    });
+    const result = await module.callTool({
+      toolName: "get_full_organization_memory", argumentsValue: undefined, signal: new AbortController().signal,
+    });
+    expect(result).toEqual({ isError: false, content: [{ type: "text", text: JSON.stringify(organizationMemorySnapshotSchema.parse(snapshot)) }] });
+    expect(apiRequest).toHaveBeenCalledExactlyOnceWith(`Bearer ${runnerSecret}`, input.ownerId, {
+      conversationId: input.conversationId, turnId: input.projectionTurnId,
+    });
+
+    const serviceSessionId = "30000000-0000-4000-8000-000000000001";
+    const scoped = await controller.inject({
+      method: "POST", url: "/internal/organization-memory/full",
+      headers: {
+        authorization: `Bearer ${ownerWorkerSecret(input.ownerId, runnerSecret, serviceSessionId)}`,
+        "x-linksense-owner-id": input.ownerId,
+        "x-linksense-service-session": serviceSessionId,
+      },
+      payload: { conversationId: input.conversationId, turnId: input.projectionTurnId },
+    });
+    expect(scoped.statusCode).toBe(403);
+    expect(apiRequest).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["approve", "reject", "disabled", "disconnect"] as const)(
+    "requires a member decision before submitting an organization memory proposal (%s)",
+    async (decision) => {
+      const root = await mkdtemp(join(tmpdir(), "linksense-organization-memory-"));
+      roots.push(root);
+      const controlled = createControlledAppServer();
+      const { pool, eventSink } = createStartOperationPool(root, controlled.factory);
+      const input = startOperationInput();
+      const controller = new AbortController();
+      const entryId = "10000000-0000-4000-8000-000000000001";
+      const revisionId = "10000000-0000-4000-8000-000000000002";
+      const change = { entry_id: entryId, base_revision_id: revisionId, title: "学校对外统一称呼", body: "海川实验学校" };
+      const proposal = {
+        ...change, id: revisionId, applies_to: null, status: "pending", submitted_by: input.ownerId,
+        submitted_by_name: null, submitted_at: "2026-12-09T00:00:00.000Z", reviewed_at: null, review_comment: null,
+      };
+      const disabled = Object.assign(new Error("Disabled"), { code: "ORGANIZATION_MEMORY_DISABLED" });
+      eventSink.accessOrganizationMemory.mockResolvedValueOnce({
+        message: "是否提交给管理员？", decision_label: "是否提交申请", approve_label: "提交审批",
+        reject_label: "取消", applies_to_label: "适用场景",
+      });
+      if (decision === "disabled") eventSink.accessOrganizationMemory.mockRejectedValueOnce(disabled);
+      else eventSink.accessOrganizationMemory.mockResolvedValueOnce(proposal);
+
+      try {
+        await pool.startTurn(input);
+        const token = controlled.environment?.LINKSENSE_CURRENT_USER_TOKEN;
+        if (!token) throw new Error("missing current user tool token");
+        const request = { operation: "propose", change } as const;
+        await expect(pool.accessOrganizationMemory(input.conversationId, "wrong-token", request, controller.signal))
+          .rejects.toMatchObject({ code: "FORBIDDEN" });
+
+        const result = pool.accessOrganizationMemory(input.conversationId, token, request, controller.signal);
+        const checked = decision === "disabled"
+          ? expect(result).rejects.toBe(disabled)
+          : expect(result).resolves.toEqual(decision === "approve" ? proposal : { outcome: "cancelled" });
+        await waitForFast(() => expect(eventSink.publish).toHaveBeenCalledWith(input.conversationId, expect.objectContaining({ method: "linksense/form/request" })));
+        const event = eventSink.publish.mock.calls.find(([, entry]) => entry.method === "linksense/form/request")?.[1];
+        if (!event || event.method !== "linksense/form/request") throw new Error("expected organization memory form");
+        expect(event.params.message).toContain(change.title);
+        expect(event.params.message).toContain(change.body);
+        const scope = { conversationId: input.conversationId, turnId: input.projectionTurnId, signal: controller.signal };
+        expect(eventSink.accessOrganizationMemory).toHaveBeenCalledExactlyOnceWith({ ...scope, operation: "prepare-proposal", change });
+
+        if (decision === "disconnect") controller.abort();
+        else await pool.respondUserInputRequest({
+          conversationId: input.conversationId, ownerId: input.ownerId,
+          requestId: event.params.requestId, itemId: event.params.itemId,
+          codexThreadId: "thread-native-1", codexTurnId: "turn-native-1",
+          response: { action: "accept", content: { decision: decision === "reject" ? "reject" : "approve" } },
+        });
+        await checked;
+        if (decision === "approve" || decision === "disabled") {
+          expect(eventSink.accessOrganizationMemory).toHaveBeenCalledTimes(2);
+          expect(eventSink.accessOrganizationMemory).toHaveBeenLastCalledWith({
+            ...scope, operation: "proposals", change, submissionId: expect.stringMatching(/^[0-9a-f-]{36}$/u),
+          });
+        } else expect(eventSink.accessOrganizationMemory).toHaveBeenCalledTimes(1);
       } finally {
         await pool.closeAll();
       }
@@ -12270,6 +12403,7 @@ function createStartOperationPool(
     searchWeb: vi.fn(async () => ({})),
     manageAutomation: vi.fn(async () => ({})),
     manageWebSite: vi.fn<NonNullable<RunnerEventSink["manageWebSite"]>>(),
+    accessOrganizationMemory: vi.fn<NonNullable<RunnerEventSink["accessOrganizationMemory"]>>(),
     accessConnection: vi.fn(async () => ({ kind: "connections", items: [] })),
     alignConversationThread: vi.fn(async () => undefined),
   } satisfies RunnerEventSink;
