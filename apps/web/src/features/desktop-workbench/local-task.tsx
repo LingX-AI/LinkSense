@@ -82,6 +82,10 @@ import { Textarea } from "@/components/ui/textarea"
 import { ConversationModelSelector } from "@/features/conversations/conversation-model-selector"
 import type { ConversationThreadNavigation } from "@/features/conversations/conversation-message-list"
 import { useConversationScroll } from "@/features/conversations/use-conversation-scroll"
+import {
+  composerSendShortcuts,
+  matchesComposerSendShortcut,
+} from "@/lib/composer-send-shortcut"
 import { createRandomUuid } from "@/lib/random-uuid"
 import { cn } from "@/lib/utils"
 import { normalizeLanguage } from "@/i18n"
@@ -189,7 +193,9 @@ export function LocalTask({
   const { user } = useAuth()
   const navigate = useNavigate()
   const cache = useQueryClient()
-  const { approvalPolicies, setApprovalPolicies } = useDesktopTaskSession()
+  const { approvalPolicies, setApprovalPolicies, sendShortcut } =
+    useDesktopTaskSession()
+  const shortcut = sendShortcut ?? "modifier-enter"
   const approvalModeId = useId()
   const approvalKey = threadId ?? "new"
   const approvalPolicy = approvalPolicies[approvalKey] ?? "on-request"
@@ -1353,13 +1359,9 @@ export function LocalTask({
                 }}
                 onPaste={pastedImages}
                 onKeyDown={(event) => {
-                  if (
-                    event.key === "Enter" &&
-                    (event.metaKey || event.ctrlKey) &&
-                    !event.nativeEvent.isComposing
-                  ) {
+                  if (matchesComposerSendShortcut(event.nativeEvent, shortcut)) {
                     event.preventDefault()
-                    event.currentTarget.form?.requestSubmit()
+                    if (!event.repeat) event.currentTarget.form?.requestSubmit()
                   }
                 }}
               />
@@ -1675,7 +1677,7 @@ export function LocalTask({
                         ? "desktopWorkbench.sendSteer"
                         : "conversation.send"
                     )}
-                    aria-keyshortcuts="Meta+Enter Control+Enter"
+                    aria-keyshortcuts={composerSendShortcuts[shortcut]}
                     title={t(
                       activeTurn
                         ? "desktopWorkbench.sendSteer"

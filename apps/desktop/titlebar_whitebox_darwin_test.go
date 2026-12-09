@@ -59,43 +59,6 @@ func TestNativeImmersiveTitleBarKeepsLocalControlsAndTopAreaUsable(t *testing.T)
 	transitionNativeTitlebarFullscreen(t, win, false)
 	assertTitlebarControls(t, page, true)
 
-	const settingsTrigger = `document.querySelector('[data-slot="desktop-workbench-settings"]')`
-	const settingsDialog = `document.querySelector('[data-slot="desktop-workbench-settings-page"]')?.closest('[role="dialog"]')`
-	const closeSettings = settingsDialog + `?.querySelector('[data-slot="dialog-close"]')`
-	if _, err := page.Eval(`window.__settingsWorkbench = document.querySelector('[data-slot="desktop-workbench"]'); ` + settingsTrigger + `.click()`); err != nil {
-		t.Fatal(err)
-	}
-	whiteboxWait(t, page, whiteboxDesktopSettings+` && document.activeElement === `+settingsDialog+`?.querySelector('input[type="search"]')`)
-	for _, size := range [][2]int{{1200, 800}, {900, 600}, {720, 540}} {
-		win.SetSize(size[0], size[1])
-		whiteboxWait(t, page, fmt.Sprintf(`innerWidth === %d && innerHeight === %d && (() => {
-			const dialog = %s;
-			const content = dialog?.querySelector('[data-slot="desktop-settings-content"]');
-			if (!content) return false;
-			const bounds = dialog.getBoundingClientRect();
-			const pane = content.getBoundingClientRect();
-			const titlebarHeight = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--mygo-titlebar-height'));
-			const controls = Array.from(dialog.querySelectorAll('input[type="search"], [data-settings-section], [data-slot="dialog-close"]'));
-			const unreachable = controls.filter(control => {
-				const rect = control.getBoundingClientRect();
-				return rect.width === 0 || rect.height === 0 || control.tabIndex < 0 ||
-					!control.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
-			}).map(control => control.dataset.settingsSection || control.dataset.slot);
-			const valid = titlebarHeight > 0 && bounds.top >= titlebarHeight && bounds.left >= 0 &&
-				bounds.right <= innerWidth && bounds.bottom <= innerHeight &&
-				pane.width > 0 && pane.height > 0 && pane.left >= bounds.left && pane.right <= bounds.right &&
-				pane.top > bounds.top && pane.bottom <= bounds.bottom &&
-				getComputedStyle(content).overflowY === 'auto' && content.scrollWidth <= content.clientWidth + 1 &&
-				controls.length === 8 && unreachable.length === 0 && document.documentElement.scrollWidth <= innerWidth;
-			return valid || {bounds: bounds.toJSON(), pane: pane.toJSON(), titlebarHeight, unreachable, controls: controls.length, contentWidth: content.scrollWidth, contentViewport: content.clientWidth};
-		})()`, size[0], size[1], settingsDialog))
-	}
-	if _, err := page.Eval(closeSettings + `.click()`); err != nil {
-		t.Fatal(err)
-	}
-	whiteboxWait(t, page, whiteboxDesktopWorkbench+` && !`+settingsDialog+` &&
-		window.__settingsWorkbench === document.querySelector('[data-slot="desktop-workbench"]') &&
-		document.activeElement === `+settingsTrigger)
 	whiteboxSignOut(t, t.Context(), page)
 	const authLayout = `document.querySelector('[data-slot="account-access-layout"]')`
 	const authRow = `document.querySelector('.account-access-top-row')`
@@ -118,6 +81,74 @@ func TestNativeImmersiveTitleBarKeepsLocalControlsAndTopAreaUsable(t *testing.T)
 	t.Cleanup(func() { nativeWhitebox.bootstrapFail.Store(false) })
 	whiteboxReload(t, page)
 	assertPublicTitlebarDrag(t, page, `document.querySelector('[data-slot="public-failure-screen"]')`)
+}
+
+func TestNativeDesktopSettingsSearchAndLayout(t *testing.T) {
+	nativeWhiteboxSession(t, true)
+	d := nativeWhitebox.desktop
+	d.openMainWindowInSession(mygo.NewEphemeralSession())
+	win := d.mainWindow()
+	t.Cleanup(win.Destroy)
+	page := win.Page()
+	whiteboxWait(t, page, whiteboxDesktopWorkbench)
+
+	const settingsTrigger = `document.querySelector('[data-slot="desktop-workbench-settings"]')`
+	const settingsDialog = `document.querySelector('[data-slot="desktop-workbench-settings-page"]')?.closest('[role="dialog"]')`
+	const searchField = settingsDialog + `?.querySelector('input[type="search"]')`
+	const searchResult = settingsDialog + `?.querySelector('[role="option"]')`
+	const shortcutSelector = settingsDialog + `?.querySelector('[data-setting="desktopWorkbench.settings.sendShortcut"] button')`
+	const closeSettings = settingsDialog + `?.querySelector('[data-slot="dialog-close"]')`
+	if _, err := page.Eval(`window.__settingsWorkbench = document.querySelector('[data-slot="desktop-workbench"]'); ` + settingsTrigger + `.click()`); err != nil {
+		t.Fatal(err)
+	}
+	whiteboxWait(t, page, whiteboxDesktopSettings+` && document.activeElement === `+searchField)
+	const isHittable = `(control) => {
+		if (!control) return false;
+		const rect = control.getBoundingClientRect();
+		return rect.width > 0 && rect.height > 0 &&
+			control.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
+	}`
+	for _, size := range [][2]int{{1200, 800}, {900, 600}, {720, 540}} {
+		win.SetSize(size[0], size[1])
+		whiteboxWait(t, page, fmt.Sprintf(`innerWidth === %d && innerHeight === %d && (() => {
+			const dialog = %s;
+			const content = dialog?.querySelector('[data-slot="desktop-settings-content"]');
+			if (!content) return false;
+			const bounds = dialog.getBoundingClientRect();
+			const pane = content.getBoundingClientRect();
+			const titlebarHeight = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--mygo-titlebar-height'));
+			const controls = Array.from(dialog.querySelectorAll('input[type="search"], [data-settings-section], [data-slot="dialog-close"]'));
+			const hittable = %s;
+			const unreachable = controls.filter(control => control.tabIndex < 0 || !hittable(control))
+				.map(control => control.dataset.settingsSection || control.dataset.slot);
+			const valid = titlebarHeight > 0 && bounds.top >= titlebarHeight && bounds.left >= 0 &&
+				bounds.right <= innerWidth && bounds.bottom <= innerHeight &&
+				pane.width > 0 && pane.height > 0 && pane.left >= bounds.left && pane.right <= bounds.right &&
+				pane.top > bounds.top && pane.bottom <= bounds.bottom &&
+				getComputedStyle(content).overflowY === 'auto' && content.scrollWidth <= content.clientWidth + 1 &&
+				controls.length === 9 && unreachable.length === 0 && document.documentElement.scrollWidth <= innerWidth;
+			return valid || {bounds: bounds.toJSON(), pane: pane.toJSON(), titlebarHeight, unreachable, controls: controls.length, contentWidth: content.scrollWidth, contentViewport: content.clientWidth};
+		})()`, size[0], size[1], settingsDialog, isHittable))
+		if _, err := page.Eval(`(() => {
+			const input = ` + searchField + `;
+			input.focus();
+			Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(input, "Send shortcut");
+			input.dispatchEvent(new Event("input", { bubbles: true }));
+		})()`); err != nil {
+			t.Fatal(err)
+		}
+		whiteboxWait(t, page, `(`+isHittable+`)(`+searchResult+`)`)
+		if _, err := page.Eval(searchResult + `.click()`); err != nil {
+			t.Fatal(err)
+		}
+		whiteboxWait(t, page, `document.activeElement === `+shortcutSelector+` && (`+isHittable+`)(`+shortcutSelector+`)`)
+	}
+	if _, err := page.Eval(closeSettings + `.click()`); err != nil {
+		t.Fatal(err)
+	}
+	whiteboxWait(t, page, whiteboxDesktopWorkbench+` && !`+settingsDialog+` &&
+		window.__settingsWorkbench === document.querySelector('[data-slot="desktop-workbench"]') &&
+		document.activeElement === `+settingsTrigger)
 }
 
 func setDesktopMarker(t *testing.T, page *mygo.Page, platform string) {

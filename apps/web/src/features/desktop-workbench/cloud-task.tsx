@@ -25,7 +25,7 @@ export default function CloudTask({
   login: LoginSessionBoundary
 }) {
   const { t } = useTranslation()
-  const { cloudDraftStorage } = useDesktopTaskSession()
+  const { cloudDraftStorage, sendShortcut } = useDesktopTaskSession()
   const openInWeb = (path: string) => (
     <Button
       type="button"
@@ -74,6 +74,7 @@ export default function CloudTask({
       headerActions={conversationId ? openInWeb(`/conversations/${conversationId}`) : undefined}
       desktopCloud={{
         draftStorage: cloudDraftStorage,
+        sendShortcut: sendShortcut ?? "enter",
         executionPicker: <DesktopExecutionPicker cloud />,
         openInWeb,
       }}

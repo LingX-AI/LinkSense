@@ -2,6 +2,7 @@ import { useRef, useState, type ReactNode } from "react"
 
 import { isLoginSessionCurrent, type LoginSessionBoundary } from "@/api/session"
 import { useAuth } from "@/app/auth-state"
+import type { ComposerSendShortcut } from "@/lib/composer-send-shortcut"
 
 import {
   TaskSessionContext,
@@ -10,6 +11,18 @@ import {
   type TaskDrafts,
   type TaskSubmissions,
 } from "./workbench-session"
+
+const sendShortcutKey = "linksense.desktop.sendShortcut"
+
+function readSendShortcut(): ComposerSendShortcut | null {
+  try {
+    const stored = localStorage.getItem(sendShortcutKey)
+    if (stored === "enter" || stored === "modifier-enter") return stored
+  } catch {
+    // The shortcut can still be changed for this launch.
+  }
+  return null
+}
 
 export function DesktopTaskSession({ children }: { children: ReactNode }) {
   const { user } = useAuth()
@@ -44,6 +57,7 @@ function TaskSession({
   const [submissions, setSubmissions] = useState<TaskSubmissions>({})
   const [approvalPolicies, setApprovalPolicies] =
     useState<TaskApprovalPolicies>({})
+  const [sendShortcut, setSendShortcut] = useState(readSendShortcut)
   const [submitting, setSubmitting] = useState(false)
   const submissionLock = useRef(false)
 
@@ -69,6 +83,16 @@ function TaskSession({
         setSubmissions,
         approvalPolicies,
         setApprovalPolicies,
+        sendShortcut,
+        setSendShortcut: (shortcut) => {
+          setSendShortcut(shortcut)
+          try {
+            if (shortcut === null) localStorage.removeItem(sendShortcutKey)
+            else localStorage.setItem(sendShortcutKey, shortcut)
+          } catch {
+            // Keep the setting in memory when storage is unavailable.
+          }
+        },
         submitting,
         submit,
       }}

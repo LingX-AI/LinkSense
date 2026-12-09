@@ -14,6 +14,7 @@ import {
 } from "@/api/session"
 
 import type { ConversationDraftStorage } from "@/features/conversations/conversation-local-draft"
+import type { ComposerSendShortcut } from "@/lib/composer-send-shortcut"
 
 import type {
   LocalCodexApprovalPolicy,
@@ -34,6 +35,8 @@ export const TaskSessionContext = createContext<{
   setSubmissions: Dispatch<SetStateAction<TaskSubmissions>>
   approvalPolicies: TaskApprovalPolicies
   setApprovalPolicies: Dispatch<SetStateAction<TaskApprovalPolicies>>
+  sendShortcut: ComposerSendShortcut | null
+  setSendShortcut: (shortcut: ComposerSendShortcut | null) => void
   submitting: boolean
   submit: (operation: () => Promise<void>) => Promise<void>
 } | null>(null)

@@ -675,6 +675,7 @@ beforeEach(async () => {
 
 afterEach(() => {
   cleanup()
+  localStorage.removeItem("linksense.desktop.sendShortcut")
 })
 
 describe("desktop execution location", () => {
@@ -703,17 +704,27 @@ describe("desktop execution location", () => {
     ])
   })
 
-  it("creates and continues the same cloud task ID, streams events, and stops it without starting local Codex", async () => {
+  it("runs and stops the same cloud task, with a Web handoff for delivered documents", async () => {
     const writes: Array<{ path: string; input: unknown }> = []
     const contacted = new Set<string>()
     let created = false
     const creationResponse = deferred()
     const turns: Array<{
       id: string
-      status: "running" | "interrupted"
+      status: "running" | "interrupted" | "completed"
       idempotency_key: string
       input: string
     }> = []
+    const deliveredFile = {
+      id: "50000000-0000-4000-8000-000000000005",
+      filename: "cloud-report.docx",
+      mime_type:
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      kind: "artifact",
+      turn_id: secondTurnId,
+      downloadable: true,
+    }
+    const finalReply = "The cloud report is ready"
     let stream: ReadableStreamDefaultController<Uint8Array> | undefined
     routeRequest(
       (url) => {
@@ -729,13 +740,28 @@ describe("desktop execution location", () => {
                 running?.status ?? turns.at(-1)?.status ?? "idle",
               running_turn: running ?? null,
               turns,
-              messages: turns.map(({ id, input }) => ({
-                id: `user-${id}`,
-                role: "user",
-                content: input,
-                turn_id: id,
-                created_at: cloudTask.updated_at,
-              })),
+              messages: [
+                ...turns.map(({ id, input }) => ({
+                  id: `user-${id}`,
+                  role: "user",
+                  content: input,
+                  turn_id: id,
+                  created_at: cloudTask.updated_at,
+                })),
+                ...(turns.at(-1)?.status === "completed"
+                  ? [
+                      {
+                        id: "90000000-0000-4000-8000-000000000006",
+                        role: "assistant",
+                        phase: "final_answer",
+                        content: `${finalReply}: [cloud-report.docx](artifacts/cloud-report.docx)`,
+                        artifacts: [deliveredFile],
+                        turn_id: secondTurnId,
+                        created_at: cloudTask.updated_at,
+                      },
+                    ]
+                  : []),
+              ],
             }
           }
           case `/api/v1${taskPath}/model-preference`:
@@ -802,8 +828,7 @@ describe("desktop execution location", () => {
               status: "running",
             })
           }
-          case `/api/v1${taskPath}/turns/${firstTurnId}/interrupt`:
-          case `/api/v1${taskPath}/turns/${secondTurnId}/interrupt`: {
+          case `/api/v1${taskPath}/turns/${firstTurnId}/interrupt`: {
             const active = turns.find((turn) => turn.status === "running")
             expect(url.pathname).toBe(
               `/api/v1${taskPath}/turns/${active?.id}/interrupt`
@@ -822,16 +847,19 @@ describe("desktop execution location", () => {
       previousPath: desktopLocalPath,
     })
     try {
+      const send = async (input: HTMLElement, modifier = false) => {
+        const submit = screen.getByRole("button", {
+          name: i18n.t("conversation.send"),
+        })
+        await waitFor(() => expect(submit).toBeEnabled())
+        fireEvent.keyDown(input, { key: "Enter", metaKey: modifier })
+      }
       const typeAndSend = async (content: string) => {
         const input = await screen.findByRole("textbox", {
           name: messageLabel(),
         })
         fireEvent.change(input, { target: { value: content } })
-        const submit = screen.getByRole("button", {
-          name: i18n.t("conversation.send"),
-        })
-        await waitFor(() => expect(submit).toBeEnabled())
-        fireEvent.click(submit)
+        await send(input)
       }
       const stop = async () => {
         const button = await screen.findByRole("button", {
@@ -850,6 +878,23 @@ describe("desktop execution location", () => {
       await act(async () => creationResponse.resolve(null))
       await waitFor(() => expect(turns).toHaveLength(1))
       expect(settings).toBeVisible()
+      await userEvent.click(
+        within(settings).getByRole("button", {
+          name: i18n.t("settings.general"),
+        })
+      )
+      await userEvent.click(
+        within(settings).getByRole("combobox", {
+          name: title("settings.sendShortcut"),
+        })
+      )
+      await userEvent.click(
+        await screen.findByRole("option", {
+          name: i18n.t("desktopWorkbench.settings.sendOnModifierEnter", {
+            key: "⌘",
+          }),
+        })
+      )
       await userEvent.click(
         within(settings).getByRole("button", { name: i18n.t("common.close") })
       )
@@ -882,9 +927,60 @@ describe("desktop execution location", () => {
       )
       expect(await screen.findByText(streamedReply)).toBeVisible()
       await stop()
-      await typeAndSend("Continue the cloud task")
+      const continued = "Continue the cloud task"
+      const editor = await screen.findByRole("textbox", {
+        name: messageLabel(),
+      })
+      await userEvent.type(editor, `${continued}{Enter}Add a line`)
+      expect(editor).toHaveValue(`${continued}\nAdd a line`)
+      fireEvent.keyDown(editor, { key: "Enter", metaKey: true, repeat: true })
+      expect(turns).toHaveLength(1)
+      await send(editor, true)
       await waitFor(() => expect(turns).toHaveLength(2))
-      await stop()
+      expect(turns[1]?.input).toBe(`${continued}\nAdd a line`)
+      await screen.findByRole("button", { name: i18n.t("conversation.stop") })
+      await waitFor(() => expect(stream).toBeDefined())
+      turns[1].status = "completed"
+      stream?.enqueue(
+        new TextEncoder().encode(
+          `data: ${JSON.stringify({
+            ...event,
+            id: "90000000-0000-4000-8000-000000000005",
+            turn_id: secondTurnId,
+            sequence_no: 2,
+            event_type: "turn/completed",
+            payload: {
+              schema_version: 2,
+              source: "codex_app_server",
+              method: "turn/completed",
+              params: {
+                threadId: "native-cloud-thread",
+                turn: { id: "native-cloud-turn-2", status: "completed" },
+              },
+            },
+            sse_event_id: `${cloudId}:2`,
+          })}\n\n`
+        )
+      )
+      expect(await screen.findByText(new RegExp(finalReply))).toBeVisible()
+      await act(async () => {
+        await new Promise((resolve) => window.setTimeout(resolve, 0))
+      })
+      expect(
+        screen.queryByRole("region", { name: /preview.*cloud-report\.docx/i })
+      ).not.toBeInTheDocument()
+      const downloadButtons = screen.getAllByRole("button", {
+        name: i18n.t("conversation.downloadArtifact", {
+          name: deliveredFile.filename,
+        }),
+      })
+      for (const button of downloadButtons) expect(button).toBeEnabled()
+      await userEvent.click(
+        screen.getByRole("button", { name: title("openCloudInWeb") })
+      )
+      expect(native.openExternal).toHaveBeenCalledWith(
+        new URL(taskPath, "https://fixture.example").href
+      )
       expect(native.recheck).not.toHaveBeenCalled()
       expect(native.start).not.toHaveBeenCalled()
       await view.back()
@@ -897,7 +993,6 @@ describe("desktop execution location", () => {
         `/api/v1${taskPath}/turns`,
         `/api/v1${taskPath}/turns/${firstTurnId}/interrupt`,
         `/api/v1${taskPath}/turns`,
-        `/api/v1${taskPath}/turns/${secondTurnId}/interrupt`,
       ])
       expect(
         [...contacted].every(
@@ -912,7 +1007,6 @@ describe("desktop execution location", () => {
               "/sources",
               "/turns",
               `/turns/${firstTurnId}/interrupt`,
-              `/turns/${secondTurnId}/interrupt`,
             ].some((suffix) => path === `/api/v1${taskPath}${suffix}`)
         )
       ).toBe(true)
@@ -2300,9 +2394,7 @@ describe("macOS desktop workbench", () => {
       name: "Desktop settings",
     })
     expect(settings).toBeVisible()
-    expect(screen.getByTestId("location")).toHaveTextContent(
-      desktopLocalPath
-    )
+    expect(screen.getByTestId("location")).toHaveTextContent(desktopLocalPath)
     expect(screen.getByText(fixtureUser.email)).toBeVisible()
     expect(screen.getByText(title("settings.signedIn"))).toBeVisible()
     expect(screen.getByText("https://fixture.example")).toBeVisible()
@@ -3756,7 +3848,7 @@ describe("macOS desktop workbench", () => {
       name: title("settings.title"),
     })
     expect(screen.getByTestId("location").textContent).toBe(taskPath)
-    const search = within(settings).getByRole("searchbox", {
+    const search = within(settings).getByRole("combobox", {
       name: i18n.t("settings.search"),
     })
     await waitFor(() => expect(search).toHaveFocus())
@@ -3764,12 +3856,28 @@ describe("macOS desktop workbench", () => {
     expect(screen.getByTestId("location").textContent).toBe(taskPath)
     await user.type(search, "reasoning effort")
     expect(
-      within(settings).getByRole("heading", { name: title("settings.models") })
+      within(settings).getByRole("heading", {
+        name: title("settings.connection"),
+      })
     ).toBeVisible()
-    await user.keyboard("{Enter}")
     expect(
-      within(settings).getByRole("heading", { name: title("settings.models") })
-    ).toHaveFocus()
+      await screen.findByRole("option", {
+        name: /reasoning effort/i,
+      })
+    ).toBeVisible()
+    await user.keyboard("{ArrowDown}{Enter}")
+    expect(
+      await within(settings).findByRole("heading", {
+        name: title("settings.models"),
+      })
+    ).toBeVisible()
+    await waitFor(() =>
+      expect(
+        within(settings).getByRole("heading", {
+          name: title("settings.models"),
+        })
+      ).toHaveFocus()
+    )
     fireEvent.keyDown(document.activeElement ?? window, {
       key: "k",
       ctrlKey: true,
@@ -3777,8 +3885,25 @@ describe("macOS desktop workbench", () => {
     expect(search).toHaveFocus()
     await user.clear(search)
     await user.type(search, "no-match-for-desktop")
+    expect(await screen.findByText(i18n.t("settings.noResults"))).toBeVisible()
+    await user.keyboard("{Escape}")
+    expect(settings).toBeVisible()
+    expect(search).toHaveFocus()
+    expect(search).toHaveValue("")
+    await user.type(search, "account")
     expect(
-      within(settings).getByText(i18n.t("settings.noResults"))
+      await screen.findByRole("option", { name: /^account/i })
+    ).toBeVisible()
+    await user.tab()
+    expect(screen.queryByRole("listbox")).not.toBeInTheDocument()
+    expect(search).not.toHaveFocus()
+    await user.type(search, "account")
+    await user.click(
+      within(settings).getByRole("heading", { name: title("settings.models") })
+    )
+    expect(screen.queryByRole("listbox")).not.toBeInTheDocument()
+    expect(
+      within(settings).getByRole("heading", { name: title("settings.models") })
     ).toBeVisible()
 
     act(() => native.navigate?.(desktopUpdateSettingsHref))
@@ -3896,6 +4021,153 @@ describe("macOS desktop workbench", () => {
     )
     await waitFor(() => expect(trigger).toHaveFocus())
     localStorage.removeItem("linksense.theme")
+  })
+
+  it("finds the send shortcut, applies it to both task scopes, persists it and restores the defaults", async () => {
+    await import("./cloud-task")
+    native.recheck.mockResolvedValue(ready)
+    native.status.mockResolvedValue(ready)
+    native.threads.mockResolvedValue({ threads: [] })
+    native.workspace.mockResolvedValue({ id: "folder-grant", name: "Folder" })
+    const submission = deferred()
+    native.start.mockReturnValue(submission.promise)
+    const view = renderApp(desktopLocalPath, { cloudAvailable: true })
+    const user = userEvent.setup()
+    const settings = await openWorkbenchSettings()
+    const shortcutLabel = title("settings.sendShortcut")
+    const search = within(settings).getByRole("combobox", {
+      name: i18n.t("settings.search"),
+    })
+    await user.type(search, shortcutLabel)
+    await user.click(
+      await screen.findByRole("option", {
+        name: new RegExp(shortcutLabel, "iu"),
+      })
+    )
+    const optionControl = await within(settings).findByRole("combobox", {
+      name: shortcutLabel,
+    })
+    await waitFor(() => expect(optionControl).toHaveFocus())
+    expect(optionControl).toHaveTextContent(
+      title("settings.sendShortcutDefault")
+    )
+    expect(optionControl).toHaveAccessibleDescription(
+      i18n.t("desktopWorkbench.settings.sendShortcutDefaultDescription", {
+        key: "⌘",
+      })
+    )
+    await user.click(optionControl)
+    await user.click(
+      await screen.findByRole("option", {
+        name: title("settings.sendOnEnter"),
+      })
+    )
+    expect(optionControl).toHaveAccessibleDescription(
+      title("settings.sendNewlineWithShift")
+    )
+    await user.click(
+      within(settings).getByRole("button", { name: i18n.t("common.close") })
+    )
+
+    const send = () =>
+      screen.findByRole("button", { name: i18n.t("conversation.send") })
+    expect(await send()).toHaveAttribute("aria-keyshortcuts", "Enter")
+    await user.click(screen.getByRole("link", { name: title("cloud") }))
+    await user.type(
+      await screen.findByRole("textbox", {
+        name: i18n.t("conversation.messageInput"),
+      }),
+      "Cloud draft"
+    )
+    expect(await send()).toHaveAttribute("aria-keyshortcuts", "Enter")
+    view.unmount()
+
+    const relaunched = renderApp(desktopLocalPath)
+    const input = await screen.findByRole("textbox", {
+      name: i18n.t("conversation.messageInput"),
+    })
+    await user.click(
+      screen.getByRole("button", { name: title("chooseWorkspace") })
+    )
+    await screen.findByRole("button", { name: "Folder" })
+    await user.type(input, "测试{Shift>}{Enter}{/Shift}第二行")
+    expect(input).toHaveValue("测试\n第二行")
+    fireEvent.keyDown(input, { key: "Enter", isComposing: true })
+    fireEvent.keyDown(input, { key: "Enter", isComposing: false, keyCode: 229 })
+    fireEvent.keyDown(input, { key: "Enter", repeat: true })
+    expect(native.start).not.toHaveBeenCalled()
+    await user.keyboard("{Enter}")
+    expect(native.start).toHaveBeenCalledExactlyOnceWith(
+      "folder-grant",
+      "fixture-model",
+      "low",
+      "测试\n第二行",
+      expect.any(String),
+      [],
+      "on-request"
+    )
+    const messageId = native.start.mock.calls[0][4]
+    await act(async () =>
+      submission.resolve(
+        acceptedSubmission(localId, messageId, turn, localThread)
+      )
+    )
+    relaunched.unmount()
+
+    renderApp(desktopLocalPath, { cloudAvailable: true })
+    const reopened = await openWorkbenchSettings()
+    await user.click(
+      within(reopened).getByRole("button", { name: i18n.t("settings.general") })
+    )
+    const reopenedShortcut = within(reopened).getByRole("combobox", {
+      name: shortcutLabel,
+    })
+    expect(reopenedShortcut).toHaveTextContent(title("settings.sendOnEnter"))
+    await user.click(reopenedShortcut)
+    await user.click(
+      await screen.findByRole("option", {
+        name: title("settings.sendShortcutDefault"),
+      })
+    )
+    await user.click(
+      within(reopened).getByRole("button", { name: i18n.t("common.close") })
+    )
+    expect(await send()).toHaveAttribute(
+      "aria-keyshortcuts",
+      "Meta+Enter Control+Enter"
+    )
+    await user.click(screen.getByRole("link", { name: title("cloud") }))
+    expect(await send()).toHaveAttribute("aria-keyshortcuts", "Enter")
+  })
+
+  it("localizes send choices and newline instructions in all six languages", () => {
+    for (const key of [
+      "sendShortcut",
+      "sendShortcutDefault",
+      "sendOnEnter",
+      "sendOnModifierEnter",
+      "sendShortcutDefaultDescription",
+      "sendNewlineWithShift",
+      "sendNewlineWithEnter",
+    ] as const) {
+      const translationKey = `desktopWorkbench.settings.${key}`
+      const translations = supportedLocales.map((lng) => {
+        expect(i18n.getResource(lng, "translation", translationKey)).toEqual(
+          expect.any(String)
+        )
+        const text = i18n.t(translationKey, { lng, key: "Ctrl" })
+        if (
+          key === "sendOnModifierEnter" ||
+          key === "sendShortcutDefaultDescription"
+        )
+          expect(text).toContain("Ctrl")
+        return text
+      })
+      expect(new Set(translations).size).toBe(supportedLocales.length)
+      expect(i18n.t(translationKey, { lng: "xx", key: "Ctrl" })).toBe(
+        translations[supportedLocales.indexOf("zh-CN")]
+      )
+    }
   })
 
   it.each(["web", "older macOS host"])(

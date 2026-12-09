@@ -1,5 +1,6 @@
 import { openHtmlPreview } from "@/features/conversations/html-preview-api"
 import { createRandomUuid } from "@/lib/random-uuid"
+import type { ComposerSendShortcut } from "@/lib/composer-send-shortcut"
 import { useSideChat } from "@/features/conversations/use-side-chat"
 import { SideChatPanel } from "@/features/conversations/side-chat-panel"
 import {
@@ -670,6 +671,7 @@ export function ConversationPage({
   onReturnSideChatSelection?: (text: string) => void
   desktopCloud?: Readonly<{
     draftStorage: ConversationDraftStorage
+    sendShortcut: ComposerSendShortcut
     executionPicker: ReactNode
     openInWeb: (path: string) => ReactNode
   }>
@@ -2777,7 +2779,9 @@ export function ConversationPage({
       return
     }
     const previewFile =
-      reconciliation.status === "completed" && conversationQuery.data
+      !desktopCloudEnabled &&
+      reconciliation.status === "completed" &&
+      conversationQuery.data
         ? findFirstCompletedTurnPreviewFile(
             conversationQuery.data,
             reconciliation.turnId
@@ -2805,6 +2809,7 @@ export function ConversationPage({
     conversationId,
     conversationQuery.data,
     conversationQuery.isFetching,
+    desktopCloudEnabled,
     handlePreviewOfficeDocument,
     queryClient,
     terminalDetailReconciliation,
@@ -7541,6 +7546,7 @@ export function ConversationPage({
           <ConversationDraftComposer
             ref={composerRef}
             textOnly={Boolean(desktopCloud)}
+            sendShortcut={desktopCloud?.sendShortcut}
             toolbarStart={isNew ? desktopCloud?.executionPicker : undefined}
             projectPicker={
               !desktopCloud &&

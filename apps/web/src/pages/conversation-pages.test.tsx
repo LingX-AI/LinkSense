@@ -1197,6 +1197,7 @@ describe("existing task actions", () => {
                   <ConversationPage
                     desktopCloud={{
                       draftStorage,
+                      sendShortcut: "enter",
                       executionPicker: null,
                       openInWeb: () => null,
                     }}

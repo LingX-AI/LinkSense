@@ -6,10 +6,11 @@ import {
   RefreshCwIcon,
   SearchIcon,
   ServerIcon,
+  SettingsIcon,
   SunMoonIcon,
   TerminalIcon,
 } from "lucide-react"
-import { useRef, useState, type ReactNode } from "react"
+import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react"
 import { useTranslation } from "react-i18next"
 import type { ReasoningEffort } from "@linksense/shared"
 
@@ -17,6 +18,7 @@ import {
   canChangeDesktopServer,
   getDesktopInstanceName,
   getDesktopServerUrl,
+  isMacDesktopHost,
   openDesktopExternal,
 } from "@/adapters/desktop/desktop-adapter"
 import { apiRequest } from "@/api/client"
@@ -31,12 +33,14 @@ import { LoadingState } from "@/components/feedback/page-state"
 import { notify } from "@/components/feedback/notification"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
 import {
-  InputGroup,
-  InputGroupAddon,
-  InputGroupInput,
-} from "@/components/ui/input-group"
+  Combobox,
+  ComboboxInput,
+  ComboboxItem,
+  ComboboxList,
+} from "@/components/ui/combobox"
+import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
+import { InputGroupAddon } from "@/components/ui/input-group"
 import {
   Select,
   SelectContent,
@@ -49,6 +53,7 @@ import { Spinner } from "@/components/ui/spinner"
 import { ConversationModelSelector } from "@/features/conversations/conversation-model-selector"
 import { DesktopRemoteControl } from "@/features/desktop-remote/desktop-remote-control"
 import { DesktopUpdateControl } from "@/features/desktop-update/desktop-update-control"
+import type { ComposerSendShortcut } from "@/lib/composer-send-shortcut"
 import { cn } from "@/lib/utils"
 
 import { DesktopChangeServerButton } from "./desktop-change-server-button"
@@ -57,9 +62,18 @@ import {
   useDesktopModelPreference,
 } from "./use-desktop-model-preference"
 import { useLocalCodexStatus } from "./use-local-codex"
-import { forWorkbenchLogin, useWorkbenchLogin } from "./workbench-session"
+import {
+  forWorkbenchLogin,
+  useDesktopTaskSession,
+  useWorkbenchLogin,
+} from "./workbench-session"
 
 const sections = {
+  general: {
+    icon: SettingsIcon,
+    label: "settings.general",
+    keywords: ["desktopWorkbench.settings.sendShortcut"],
+  },
   connection: {
     icon: ServerIcon,
     label: "desktopWorkbench.settings.connection",
@@ -114,6 +128,30 @@ type Session = {
 
 const sectionIds = Object.keys(sections) as Section[]
 
+const searchTargets: Partial<Record<string, string>> = {
+  "common.signOut": "desktopWorkbench.settings.account",
+  "desktopWorkbench.settings.changeServer": "desktopWorkbench.settings.server",
+  "conversation.reasoningEffort": "desktopWorkbench.settings.defaultTaskModel",
+  "desktopRemote.enable": "desktopRemote.title",
+  "desktopRemote.phoneInstructions": "desktopRemote.title",
+  "settings.themeDark": "settings.theme",
+  "settings.themeLight": "settings.theme",
+}
+
+type SettingsResult = {
+  section: Section
+  key: string
+  label: string
+  category: string
+}
+
+type SettingsNavigation = {
+  key: number
+  section: Section
+  filter: string
+  result: SettingsResult | null
+}
+
 export default function DesktopSettings({
   navigationKey,
   requested,
@@ -151,33 +189,59 @@ function SettingsDialog({
   const { t } = useTranslation()
   const search = useRef<HTMLInputElement>(null)
   const heading = useRef<HTMLHeadingElement>(null)
-  const [navigation, setNavigation] = useState({
+  const content = useRef<HTMLDivElement>(null)
+  const [navigation, setNavigation] = useState<SettingsNavigation>({
     key: navigationKey,
     section: requested,
     filter: "",
+    result: null,
   })
   if (navigation.key !== navigationKey) {
-    setNavigation({ key: navigationKey, section: requested, filter: "" })
-  }
-  const filter = navigation.filter.trim().toLocaleLowerCase()
-  const matching = sectionIds.filter((id) => {
-    const { label, keywords } = sections[id]
-    return (
-      !filter ||
-      [label, ...keywords].some((key) =>
-        t(key).toLocaleLowerCase().includes(filter)
-      )
-    )
-  })
-  const section = matching.includes(navigation.section)
-    ? navigation.section
-    : matching[0]
-  const selectSection = (id: Section) =>
     setNavigation({
       key: navigationKey,
-      section: id,
-      filter: navigation.filter,
+      section: requested,
+      filter: "",
+      result: null,
     })
+  }
+  const { section, result } = navigation
+  const headingId =
+    section === "updates"
+      ? "desktop-update-heading"
+      : "desktop-settings-section-heading"
+  const query = navigation.filter.trim().toLocaleLowerCase()
+  const clearSearch = () => {
+    setNavigation((current) =>
+      current.filter ? { ...current, filter: "" } : current
+    )
+  }
+  const results = query
+    ? sectionIds.flatMap((id) => {
+        const { label, keywords } = sections[id]
+        return [label, ...keywords].flatMap((key): SettingsResult[] => {
+          if (
+            key === "desktopWorkbench.settings.changeServer" &&
+            !canChangeDesktopServer()
+          )
+            return []
+          const text = t(key)
+          return text.toLocaleLowerCase().includes(query)
+            ? [{ section: id, key, label: text, category: t(label) }]
+            : []
+        })
+      })
+    : []
+  useLayoutEffect(() => {
+    if (!result) return
+    const setting = content.current?.querySelector<HTMLElement>(
+      `[data-setting="${searchTargets[result.key] ?? result.key}"]`
+    )
+    const target = setting?.matches("button:enabled")
+      ? setting
+      : (setting?.querySelector<HTMLElement>("button:enabled") ??
+        (setting?.hasAttribute("tabindex") ? setting : heading.current))
+    target?.focus()
+  }, [result])
 
   return (
     <Dialog
@@ -188,7 +252,7 @@ function SettingsDialog({
       }}
     >
       <DialogContent
-        initialFocus={requested === "connection" ? search : heading}
+        initialFocus={requested === "updates" ? heading : search}
         closeLabel={t("common.close")}
         className="top-[calc(50%+var(--mygo-titlebar-height,0px)/2)] flex h-136 max-h-[calc(100dvh-var(--mygo-titlebar-height,0px)-2rem)] flex-col gap-0 overflow-hidden bg-(--app-canvas) p-0 sm:max-w-[min(52rem,calc(100%-2rem))] [&>button[data-slot=dialog-close]]:size-8"
         onKeyDown={(event) => {
@@ -212,135 +276,191 @@ function SettingsDialog({
       >
         <div
           data-slot="desktop-workbench-settings-page"
-          className="flex min-h-0 flex-1 flex-col"
+          className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)] sm:grid-cols-[minmax(12rem,27%)_minmax(0,1fr)] sm:grid-rows-[minmax(0,1fr)]"
         >
-          <header className="flex min-h-14 shrink-0 items-center border-b border-divider px-5 pe-14">
-            <DialogTitle
-              render={<h1 />}
-              className="text-lg font-medium wrap-anywhere"
-            >
-              {t("desktopWorkbench.settings.title")}
-            </DialogTitle>
-          </header>
-          <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)] sm:grid-cols-[12rem_minmax(0,1fr)] sm:grid-rows-[minmax(0,1fr)]">
-            <nav
-              aria-label={t("settings.navigation")}
-              className="flex min-h-0 min-w-0 flex-col gap-3 border-b border-divider bg-(--app-workbench-sidebar) p-3 sm:border-e sm:border-b-0"
-            >
-              <InputGroup>
-                <InputGroupAddon>
-                  <SearchIcon aria-hidden="true" />
-                </InputGroupAddon>
-                <InputGroupInput
+          <DialogTitle render={<h1 />} className="sr-only">
+            {t("desktopWorkbench.settings.title")}
+          </DialogTitle>
+          <nav
+            aria-label={t("settings.navigation")}
+            className="flex min-h-0 min-w-0 flex-col gap-3 border-b border-divider bg-(--app-workbench-sidebar) px-3 pt-3 pb-2 sm:border-e sm:border-b-0"
+          >
+            <div className="relative">
+              <Combobox<SettingsResult>
+                inline
+                items={results}
+                filter={null}
+                open={Boolean(query)}
+                openOnInputClick={false}
+                value={null}
+                itemToStringLabel={(item) => item.label}
+                itemToStringValue={(item) => `${item.section}:${item.key}`}
+                inputValue={navigation.filter}
+                onInputValueChange={(value, details) => {
+                  if (
+                    details.reason === "input-change" ||
+                    details.reason === "input-clear"
+                  ) {
+                    setNavigation((current) => ({ ...current, filter: value }))
+                  }
+                }}
+                onOpenChange={(open) => {
+                  if (!open) clearSearch()
+                }}
+                onValueChange={(item) => {
+                  if (item)
+                    setNavigation({
+                      key: navigationKey,
+                      section: item.section,
+                      filter: "",
+                      result: item,
+                    })
+                }}
+              >
+                <ComboboxInput
                   ref={search}
                   type="search"
                   maxLength={128}
+                  showTrigger={false}
+                  aria-expanded={Boolean(query)}
                   aria-label={t("settings.search")}
                   placeholder={t("settings.search")}
                   aria-keyshortcuts="Meta+K Control+K"
-                  value={navigation.filter}
-                  onChange={(event) =>
-                    setNavigation({
-                      ...navigation,
-                      filter: event.currentTarget.value,
-                    })
-                  }
+                  className="me-10 w-auto sm:me-0"
+                  onBlur={clearSearch}
                   onKeyDown={(event) => {
                     if (
-                      event.key !== "Enter" ||
-                      event.nativeEvent.isComposing ||
-                      !section
-                    )
-                      return
-                    event.preventDefault()
-                    heading.current?.focus({ preventScroll: true })
-                  }}
-                />
-              </InputGroup>
-              <div className="flex min-h-0 min-w-0 flex-wrap content-start gap-1 overflow-y-auto p-0.5 sm:flex-col sm:flex-nowrap">
-                {matching.map((id) => {
-                  const { icon: Icon, label } = sections[id]
-                  return (
-                    <Button
-                      key={id}
-                      type="button"
-                      variant="ghost"
-                      aria-current={section === id ? "true" : undefined}
-                      data-settings-section={id}
-                      className={cn(
-                        "h-auto min-h-9 max-w-full justify-start gap-2 px-2.5 py-1.5 text-start text-sm font-normal wrap-anywhere whitespace-normal motion-reduce:transition-none sm:w-full",
-                        section === id &&
-                          "bg-(--app-workbench-selected) text-foreground forced-colors:border-[Highlight]"
-                      )}
-                      onClick={() => selectSection(id)}
-                    >
-                      <Icon
-                        aria-hidden="true"
-                        className="text-muted-foreground"
-                      />
-                      {t(label)}
-                    </Button>
-                  )
-                })}
-              </div>
-            </nav>
-            <div
-              key={section ?? "empty"}
-              data-slot="desktop-settings-content"
-              className="min-h-0 min-w-0 overflow-y-auto overscroll-contain p-4 sm:p-5"
-            >
-              {section ? (
-                <section
-                  aria-labelledby={
-                    section === "updates"
-                      ? "desktop-update-heading"
-                      : "desktop-settings-section-heading"
-                  }
-                  className="grid min-w-0 gap-4"
-                >
-                  <h2
-                    ref={heading}
-                    tabIndex={-1}
-                    id={
-                      section === "updates"
-                        ? "desktop-update-heading"
-                        : "desktop-settings-section-heading"
+                      event.key === "Enter" &&
+                      (event.nativeEvent.isComposing || event.keyCode === 229)
+                    ) {
+                      event.preventBaseUIHandler()
                     }
-                    className="text-lg font-medium outline-offset-4 focus-visible:outline-ring"
-                  >
-                    {t(sections[section].label)}
-                  </h2>
-                  {section === "connection" && (
-                    <ConnectionSettings user={user} />
-                  )}
-                  {section === "models" && (
-                    <ModelSettings user={user} login={login} />
-                  )}
-                  {section === "remote" && (
-                    <div className="grid justify-items-start gap-4 rounded-xl border border-divider bg-card p-4">
-                      <p className="text-pretty text-muted-foreground">
-                        {t("desktopRemote.desktopSetup")}
+                    if (event.key === "Escape" && query) {
+                      event.preventBaseUIHandler()
+                      event.preventDefault()
+                      event.stopPropagation()
+                      clearSearch()
+                    }
+                  }}
+                >
+                  <InputGroupAddon>
+                    <SearchIcon aria-hidden="true" />
+                  </InputGroupAddon>
+                </ComboboxInput>
+                {query && (
+                  <div className="absolute inset-x-0 top-full z-10 mt-1 rounded-lg border border-border bg-popover text-popover-foreground shadow-lg">
+                    {results.length === 0 && (
+                      <p
+                        className="p-3 text-sm text-muted-foreground"
+                        role="status"
+                      >
+                        {t("settings.noResults")}
                       </p>
-                      <DesktopRemoteControl login={login} />
-                    </div>
-                  )}
-                  {section === "codex" && (
-                    <CodexSettings user={user} login={login} />
-                  )}
-                  {section === "appearance" && <AppearanceSettings />}
-                  {section === "updates" && (
-                    <div className="rounded-xl border border-divider bg-card p-4">
-                      <DesktopUpdateControl />
-                    </div>
-                  )}
-                </section>
-              ) : (
-                <p className="py-2 text-muted-foreground" role="status">
-                  {t("settings.noResults")}
-                </p>
+                    )}
+                    <ComboboxList
+                      aria-label={t("settings.search")}
+                      className="max-h-[min(18rem,50dvh)]"
+                    >
+                      {(item: SettingsResult) => (
+                        <ComboboxItem
+                          key={`${item.section}:${item.key}`}
+                          value={item}
+                          className="min-h-10"
+                        >
+                          <span className="flex min-w-0 flex-col">
+                            <span>{item.label}</span>
+                            {item.label !== item.category && (
+                              <span className="text-xs text-muted-foreground">
+                                {item.category}
+                              </span>
+                            )}
+                          </span>
+                        </ComboboxItem>
+                      )}
+                    </ComboboxList>
+                  </div>
+                )}
+              </Combobox>
+            </div>
+            <div className="flex min-h-0 min-w-0 flex-wrap content-start gap-1 overflow-y-auto p-0.5 sm:flex-col sm:flex-nowrap">
+              {sectionIds.map((id) => {
+                const { icon: Icon, label } = sections[id]
+                return (
+                  <Button
+                    key={id}
+                    type="button"
+                    variant="ghost"
+                    aria-current={section === id ? "true" : undefined}
+                    data-settings-section={id}
+                    className={cn(
+                      "h-auto min-h-10 max-w-full justify-start gap-2 px-2.5 py-1.5 text-start text-sm font-normal wrap-anywhere whitespace-normal motion-reduce:transition-none sm:w-full",
+                      section === id &&
+                        "bg-(--app-workbench-selected) text-foreground forced-colors:border-[Highlight]"
+                    )}
+                    onClick={() =>
+                      setNavigation({
+                        key: navigationKey,
+                        section: id,
+                        filter: "",
+                        result: null,
+                      })
+                    }
+                  >
+                    <Icon
+                      aria-hidden="true"
+                      className="text-muted-foreground"
+                    />
+                    {t(label)}
+                  </Button>
+                )
+              })}
+            </div>
+          </nav>
+          <section
+            aria-labelledby={headingId}
+            className="flex min-h-0 min-w-0 flex-col"
+          >
+            <h2
+              ref={heading}
+              tabIndex={-1}
+              id={headingId}
+              className="min-h-14 shrink-0 content-center border-b border-divider px-14 py-2 text-center text-lg font-medium wrap-anywhere focus-visible:outline-ring sm:py-3"
+            >
+              {t(sections[section].label)}
+            </h2>
+            <div
+              key={section}
+              ref={content}
+              data-slot="desktop-settings-content"
+              className="grid min-h-0 min-w-0 flex-1 content-start gap-4 overflow-y-auto overscroll-contain p-4 sm:p-5"
+            >
+              {section === "general" && <GeneralSettings />}
+              {section === "connection" && <ConnectionSettings user={user} />}
+              {section === "models" && (
+                <ModelSettings user={user} login={login} />
+              )}
+              {section === "remote" && (
+                <div
+                  data-setting="desktopRemote.title"
+                  className="grid min-w-0 justify-items-start gap-4 rounded-xl border border-divider bg-card p-4"
+                >
+                  <p className="text-pretty text-muted-foreground">
+                    {t("desktopRemote.desktopSetup")}
+                  </p>
+                  <DesktopRemoteControl login={login} />
+                </div>
+              )}
+              {section === "codex" && (
+                <CodexSettings user={user} login={login} />
+              )}
+              {section === "appearance" && <AppearanceSettings />}
+              {section === "updates" && (
+                <div className="min-w-0 rounded-xl border border-divider bg-card p-4">
+                  <DesktopUpdateControl />
+                </div>
               )}
             </div>
-          </div>
+          </section>
         </div>
       </DialogContent>
     </Dialog>
@@ -358,16 +478,85 @@ function SettingsRows({ children }: { children: ReactNode }) {
 function SettingsRow({
   label,
   children,
+  setting,
 }: {
   label: string
   children: ReactNode
+  setting?: string
 }) {
   return (
-    <div className="flex min-h-14 min-w-0 flex-wrap items-center justify-between gap-x-4 gap-y-2 py-3">
+    <div
+      data-setting={setting}
+      tabIndex={setting ? -1 : undefined}
+      className="flex min-h-14 min-w-0 flex-wrap items-center justify-between gap-x-4 gap-y-2 py-3 focus-visible:outline-ring"
+    >
       <dt className="min-w-0 font-medium wrap-anywhere">{label}</dt>
       <dd className="flex max-w-full min-w-0 flex-wrap items-center gap-2 wrap-anywhere text-muted-foreground [&>button]:h-auto [&>button]:min-h-7 [&>button]:max-w-full [&>button]:py-1 [&>button]:whitespace-normal">
         {children}
       </dd>
+    </div>
+  )
+}
+
+function GeneralSettings() {
+  const { t } = useTranslation()
+  const { sendShortcut, setSendShortcut } = useDesktopTaskSession()
+  const descriptionId = useId()
+  const label = t("desktopWorkbench.settings.sendShortcut")
+  const modifierKey = isMacDesktopHost() ? "⌘" : "Ctrl"
+  const labels: Record<ComposerSendShortcut | "default", string> = {
+    default: t("desktopWorkbench.settings.sendShortcutDefault"),
+    enter: t("desktopWorkbench.settings.sendOnEnter"),
+    "modifier-enter": t("desktopWorkbench.settings.sendOnModifierEnter", {
+      key: modifierKey,
+    }),
+  }
+
+  return (
+    <div className="grid min-w-0 gap-2">
+      <SettingsRows>
+        <SettingsRow
+          label={label}
+          setting="desktopWorkbench.settings.sendShortcut"
+        >
+          <Select
+            value={sendShortcut ?? "default"}
+            onValueChange={(value) => {
+              if (value === "enter" || value === "modifier-enter")
+                setSendShortcut(value)
+              else if (value === "default") setSendShortcut(null)
+            }}
+          >
+            <SelectTrigger
+              aria-label={label}
+              aria-describedby={descriptionId}
+              className="min-w-40"
+            >
+              <SelectValue>{labels[sendShortcut ?? "default"]}</SelectValue>
+            </SelectTrigger>
+            <SelectContent align="end">
+              <SelectGroup>
+                <SelectItem value="default">{labels.default}</SelectItem>
+                <SelectItem value="enter">{labels.enter}</SelectItem>
+                <SelectItem value="modifier-enter">
+                  {labels["modifier-enter"]}
+                </SelectItem>
+              </SelectGroup>
+            </SelectContent>
+          </Select>
+        </SettingsRow>
+      </SettingsRows>
+      <p id={descriptionId} className="px-1 text-pretty text-muted-foreground">
+        {sendShortcut === null
+          ? t("desktopWorkbench.settings.sendShortcutDefaultDescription", {
+              key: modifierKey,
+            })
+          : t(
+              sendShortcut === "enter"
+                ? "desktopWorkbench.settings.sendNewlineWithShift"
+                : "desktopWorkbench.settings.sendNewlineWithEnter"
+            )}
+      </p>
     </div>
   )
 }
@@ -379,7 +568,10 @@ function ConnectionSettings({ user }: Pick<Session, "user">) {
   return (
     <>
       <SettingsRows>
-        <SettingsRow label={t("desktopWorkbench.settings.account")}>
+        <SettingsRow
+          label={t("desktopWorkbench.settings.account")}
+          setting="desktopWorkbench.settings.account"
+        >
           <span className="min-w-0 select-text">{user.email}</span>
           <Badge variant="secondary">
             {t("desktopWorkbench.settings.signedIn")}
@@ -394,10 +586,16 @@ function ConnectionSettings({ user }: Pick<Session, "user">) {
             {t("common.signOut")}
           </Button>
         </SettingsRow>
-        <SettingsRow label={t("desktopWorkbench.settings.instance")}>
+        <SettingsRow
+          label={t("desktopWorkbench.settings.instance")}
+          setting="desktopWorkbench.settings.instance"
+        >
           {getDesktopInstanceName() ?? t("common.notAvailable")}
         </SettingsRow>
-        <SettingsRow label={t("desktopWorkbench.settings.server")}>
+        <SettingsRow
+          label={t("desktopWorkbench.settings.server")}
+          setting="desktopWorkbench.settings.server"
+        >
           <bdi className="min-w-0 select-text" dir="ltr">
             {server ? new URL(server).origin : t("common.notAvailable")}
           </bdi>
@@ -478,6 +676,7 @@ function ModelSettings({ user, login }: Session) {
         <Button
           size="sm"
           variant="outline"
+          data-setting="desktopWorkbench.settings.refreshModels"
           disabled={preference.isFetching || save.isPending}
           aria-busy={preference.isFetching || undefined}
           onClick={() => void preference.refetch()}
@@ -523,6 +722,7 @@ function ModelSettings({ user, login }: Session) {
               <SettingsRows>
                 <SettingsRow
                   label={t("desktopWorkbench.settings.defaultTaskModel")}
+                  setting="desktopWorkbench.settings.defaultTaskModel"
                 >
                   <ConversationModelSelector
                     preference={{ ...preference.data, models }}
@@ -589,10 +789,16 @@ function CodexSettings({ user, login }: Session) {
     <>
       {runtime?.state === "ready" ? (
         <SettingsRows>
-          <SettingsRow label={t("desktopWorkbench.settings.version")}>
+          <SettingsRow
+            label={t("desktopWorkbench.settings.version")}
+            setting="desktopWorkbench.settings.version"
+          >
             <span className="tabular-nums">{runtime.version}</span>
           </SettingsRow>
-          <SettingsRow label={t("desktopWorkbench.settings.path")}>
+          <SettingsRow
+            label={t("desktopWorkbench.settings.path")}
+            setting="desktopWorkbench.settings.path"
+          >
             <span className="min-w-0 font-mono text-xs select-text">
               {runtime.path ?? t("common.notAvailable")}
             </span>
@@ -625,6 +831,7 @@ function CodexSettings({ user, login }: Session) {
           <Button
             variant="ghost"
             size="sm"
+            data-setting="desktopWorkbench.chooseCodex"
             disabled={busy}
             onClick={() => void reviseStatus(true)}
           >
@@ -646,7 +853,7 @@ function AppearanceSettings() {
   }
   return (
     <SettingsRows>
-      <SettingsRow label={t("settings.theme")}>
+      <SettingsRow label={t("settings.theme")} setting="settings.theme">
         <Select
           value={theme}
           onValueChange={(value) => {
