@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"math"
+	"net/http"
 	"net/url"
 	"runtime"
 	"strings"
@@ -21,6 +22,7 @@ type serverConnectionFlow struct {
 	origin       *ui.Signal[string]
 	status       *ui.Signal[serverConnectionStatus]
 	switching    bool
+	fixedSession *sessionTransport
 	generation   uint64
 	cancelVerify context.CancelFunc
 }
@@ -94,10 +96,15 @@ func (d *Desktop) openServerConnectionWindow(dataRoot, initialOrigin, initialErr
 	if initialOrigin == "" {
 		initialOrigin = d.serverProfile.Origin
 	}
+	var fixedSession *sessionTransport
+	if d.fixedServer && d.session != nil {
+		fixedSession = d.session
+		initialOrigin = fixedSession.server.String()
+	}
 	switching := d.session != nil
 	d.pendingConnectOrigin = ""
 	flow := &serverConnectionFlow{
-		desktop: d, dataRoot: dataRoot, origin: ui.NewSignal(initialOrigin), switching: switching,
+		desktop: d, dataRoot: dataRoot, origin: ui.NewSignal(initialOrigin), switching: switching, fixedSession: fixedSession,
 		status: ui.NewSignal(serverConnectionStatus{errorCode: initialError, requiredVersion: requiredVersion}),
 	}
 	d.connectionFlow = flow
@@ -169,6 +176,15 @@ func (flow *serverConnectionFlow) view() {
 }
 
 func (flow *serverConnectionFlow) addressForm(tx locales.Messages) {
+	if flow.fixedSession != nil {
+		ui.Text(tx.ServerConfirmTitle()).Style(s.FontSize(20)).Role(ui.RoleHeading).Level(1)
+		ui.Text(tx.ServerAddress()).Style(s.TextColor(s.Palette.TextMuted))
+		ui.Text(flow.fixedSession.server.String()).Selectable()
+		if flow.fixedSession.server.Scheme == "http" {
+			ui.Text(tx.ServerHTTPWarning()).Style(s.TextColor(s.Palette.Warning)).Role(ui.RoleStatus)
+		}
+		return
+	}
 	title := tx.ServerConnectionTitle()
 	if flow.switching {
 		title = tx.ServerChangeTitle()
@@ -286,13 +302,21 @@ func (flow *serverConnectionFlow) verify() {
 	if state.verifying || strings.TrimSpace(raw) == "" {
 		return
 	}
-	origin, err := parseServerURL(raw)
-	if err != nil {
-		flow.status.Set(serverConnectionStatus{
-			addressRevision: state.addressRevision,
-			errorCode:       "DESKTOP_SERVER_URL_INVALID",
-		})
-		return
+	var origin *url.URL
+	var client *http.Client
+	if flow.fixedSession != nil {
+		origin = flow.fixedSession.server
+		client = &http.Client{Transport: flow.fixedSession.base}
+	} else {
+		var err error
+		origin, err = parseServerURL(raw)
+		if err != nil {
+			flow.status.Set(serverConnectionStatus{
+				addressRevision: state.addressRevision,
+				errorCode:       "DESKTOP_SERVER_URL_INVALID",
+			})
+			return
+		}
 	}
 	flow.origin.Set(origin.String())
 	flow.status.Set(serverConnectionStatus{addressRevision: state.addressRevision, verifying: true})
@@ -305,7 +329,7 @@ func (flow *serverConnectionFlow) verify() {
 		if !mygo.IsDev() {
 			currentVersion = desktopAppVersion()
 		}
-		profile, err := discoverServerProfile(ctx, origin, nil, currentVersion)
+		profile, err := discoverServerProfile(ctx, origin, client, currentVersion)
 		flow.window.Update(func() {
 			if generation != flow.generation {
 				return
@@ -320,6 +344,13 @@ func (flow *serverConnectionFlow) verify() {
 				if errors.As(err, &updateRequired) {
 					state.requiredVersion = updateRequired.Minimum
 				}
+			} else if flow.fixedSession != nil && profile.InstanceID == flow.fixedSession.instanceID {
+				// The existing instance came back while the recovery window was open.
+				flow.window.Close()
+				if win := flow.desktop.mainWindow(); win != nil && !win.IsDestroyed() {
+					win.Page().Reload()
+				}
+				return
 			} else {
 				state.profile = profile
 			}
@@ -337,6 +368,9 @@ func (flow *serverConnectionFlow) stopVerification() {
 }
 
 func (flow *serverConnectionFlow) prefill(origin string) {
+	if flow.fixedSession != nil {
+		return
+	}
 	update := func() {
 		state := flow.status.Peek()
 		if state.saving {
@@ -364,7 +398,7 @@ func (flow *serverConnectionFlow) confirm() {
 		flow.status.Set(state)
 		return
 	}
-	previous, err := flow.desktop.beginServerChange()
+	previous, err := flow.desktop.beginServerChange(*state.profile)
 	if err != nil {
 		state.errorCode = err.Error()
 		flow.desktop.recordDiagnosticError(state.errorCode)
@@ -397,7 +431,7 @@ func (flow *serverConnectionFlow) confirm() {
 				}
 				return
 			}
-			if err := flow.desktop.activateServerProfile(profile, false, flow.dataRoot); err != nil {
+			if err := flow.desktop.activateServerProfile(profile, flow.fixedSession != nil, flow.dataRoot); err != nil {
 				state.errorCode = err.Error()
 				flow.status.Set(state)
 				return
@@ -408,13 +442,14 @@ func (flow *serverConnectionFlow) confirm() {
 	}()
 }
 
-func (d *Desktop) beginServerChange() (*sessionTransport, error) {
+func (d *Desktop) beginServerChange(profile ServerProfile) (*sessionTransport, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if d.fixedServer {
+	previous := d.session
+	if d.fixedServer && (previous == nil || !previous.profileInvalid.Load() ||
+		profile.Origin != previous.server.String() || profile.InstanceID == previous.instanceID) {
 		return nil, errors.New("DESKTOP_SERVER_FIXED")
 	}
-	previous := d.session
 	if previous != nil {
 		if !previous.active() {
 			return nil, errors.New("DESKTOP_HOST_NOT_READY")
@@ -515,7 +550,7 @@ func (d *Desktop) showServerChangeWindow() error {
 	flow := d.connectionFlow
 	dataRoot := d.dataRoot
 	d.mu.RUnlock()
-	if fixed {
+	if fixed && (session == nil || !session.profileInvalid.Load()) {
 		return errors.New("DESKTOP_SERVER_FIXED")
 	}
 	if dataRoot == "" || d.quitting.Load() || (session == nil && flow == nil) {
@@ -549,7 +584,6 @@ func (d *Desktop) deactivateServerForChange() {
 	d.desktopLoginPath = ""
 	d.session = nil
 	d.updates = nil
-	d.fixedServer = false
 	d.mu.Unlock()
 	// The mutexes and power dispatcher can still be referenced by old IPC
 	// calls or queued power work. Reset only the retired server's state.

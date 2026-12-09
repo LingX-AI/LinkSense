@@ -50,7 +50,8 @@ func (t *sessionTransport) verifiedOfflineAccount(now time.Time, session storedR
 // Called with the auth mutex held, only after the same credential was sent to
 // the configured origin and its refresh request encountered an outage.
 func (t *sessionTransport) restoreOfflineLease(ctx context.Context, epoch uint64, session storedRefreshSession) accountLease {
-	if !t.offlineEnabled || t.account == nil || ctx.Err() != nil || !t.authRequestCurrent(epoch) {
+	if !t.offlineEnabled || t.account == nil || ctx.Err() != nil ||
+		t.profileInvalid.Load() || !t.authRequestCurrent(epoch) {
 		return accountLease{}
 	}
 	now := time.Now()

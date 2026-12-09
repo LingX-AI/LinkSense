@@ -142,7 +142,8 @@ func (t *sessionTransport) roundTripRenderer(request *http.Request) (*http.Respo
 	setDesktopProtocolHeaders(out.Header)
 	response, err := t.RoundTrip(out)
 	var upgrade desktopVersionRequiredError
-	if !errors.Is(err, errServerProfileInvalid) && !errors.As(err, &upgrade) {
+	if !errors.Is(err, errServerProfileInvalid) && !errors.Is(err, errDesktopCredentialStoreUnavailable) &&
+		!errors.As(err, &upgrade) {
 		return response, err
 	}
 	body, _ := json.Marshal(struct {

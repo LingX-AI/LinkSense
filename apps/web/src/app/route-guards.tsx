@@ -100,6 +100,9 @@ export function BootstrapGate({
   // A failed background check must not unmount an already initialized page.
   const desktopErrorCode =
     isDesktopHost() && error instanceof ApiError ? error.errorCode : undefined
+  if (desktopErrorCode === DESKTOP_CREDENTIAL_STORE_UNAVAILABLE) {
+    return <CredentialRestoreFailure onRetry={refetch} retrying={isRetrying} />
+  }
   const updateRequired = desktopErrorCode === "DESKTOP_UPDATE_REQUIRED"
   const profileInvalid = desktopErrorCode === DESKTOP_SERVER_PROFILE_INVALID
   // Retain the last bootstrap during an outage, but fence a known incompatible instance.
@@ -250,14 +253,7 @@ function SessionRestoreError() {
 
   if (isDesktopHost()) {
     if (desktopRestoreErrorCode === DESKTOP_CREDENTIAL_STORE_UNAVAILABLE) {
-      return (
-        <PublicFailureScreen
-          title={t("desktopLogin.credentialRestoreFailedTitle")}
-          message={t("desktopLogin.credentialRestoreFailedDescription")}
-          icon={KeyRoundIcon}
-          onRetry={onRetry}
-        />
-      )
+      return <CredentialRestoreFailure onRetry={onRetry} />
     }
     const fallback = (
       <PublicFailureScreen
@@ -295,6 +291,25 @@ function SessionRestoreError() {
   )
 }
 
+function CredentialRestoreFailure({
+  onRetry,
+  retrying,
+}: {
+  onRetry: () => void
+  retrying?: boolean
+}) {
+  const { t } = useTranslation()
+  return (
+    <PublicFailureScreen
+      title={t("desktopLogin.credentialRestoreFailedTitle")}
+      message={t("desktopLogin.credentialRestoreFailedDescription")}
+      icon={KeyRoundIcon}
+      onRetry={onRetry}
+      retrying={retrying}
+    />
+  )
+}
+
 // Full-screen failure page for states reached before the app shell exists,
 // mirroring the maintenance screen's centered, branded layout.
 function PublicFailureScreen({
@@ -316,8 +331,10 @@ function PublicFailureScreen({
 }) {
   const { t } = useTranslation()
   const productName = useProductName()
+  const canChangeServer = canChangeDesktopServer()
+  const reconnect = profileInvalid && !canChangeServer
   const serverOrigin =
-    (serverUnavailable || profileInvalid) && canChangeDesktopServer()
+    profileInvalid || (serverUnavailable && canChangeServer)
       ? getDesktopServerUrl()
       : null
 
@@ -355,11 +372,13 @@ function PublicFailureScreen({
           className="mt-2.5 text-sm leading-6 text-pretty wrap-anywhere text-muted-foreground"
           role="alert"
         >
-          {profileInvalid
-            ? t("desktopWorkbench.serverRecovery.profileInvalid")
-            : serverOrigin
-              ? t("desktopWorkbench.serverRecovery.description")
-              : message}
+          {reconnect
+            ? t("desktopWorkbench.serverRecovery.fixedProfileInvalid")
+            : profileInvalid
+              ? t("desktopWorkbench.serverRecovery.profileInvalid")
+              : serverOrigin
+                ? t("desktopWorkbench.serverRecovery.description")
+                : message}
         </p>
         {serverOrigin ? (
           <>
@@ -376,7 +395,7 @@ function PublicFailureScreen({
               </dd>
             </dl>
             <div className="mt-5 flex flex-wrap items-start justify-center gap-2.5">
-              <DesktopChangeServerButton />
+              <DesktopChangeServerButton reconnect={reconnect} />
               <Button
                 type="button"
                 variant="outline"

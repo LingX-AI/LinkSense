@@ -79,7 +79,11 @@ The link carries only the instance origin.
 Passing `--server-url` or `LINKSENSE_DESKTOP_SERVER_URL` builds a fixed-origin
 package. On first launch it fetches and saves the verified descriptor. Later
 offline launches can reuse the matching saved profile, subject to its minimum
-version. Fixed packages omit the server-change entry.
+version. If verification rejects the saved instance, the recovery screen
+lets the user verify and confirm a replacement at the compiled origin. The
+address stays locked, and the replacement requires a new sign-in. Offline
+history access for the rejected instance stays disabled until that instance
+passes verification again.
 
 ## Authentication and stored data
 

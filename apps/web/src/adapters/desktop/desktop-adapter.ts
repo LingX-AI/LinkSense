@@ -152,7 +152,7 @@ export function canChangeDesktopServer(): boolean {
 }
 
 export async function changeDesktopServer(): Promise<void> {
-  if (!canChangeDesktopServer()) throw new Error("DESKTOP_SERVER_FIXED")
+  if (!isDesktopHost()) throw new Error("DESKTOP_HOST_UNAVAILABLE")
   await Desktop.changeServer()
 }
 

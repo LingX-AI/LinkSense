@@ -8,8 +8,10 @@ import { cn } from "@/lib/utils"
 
 export function DesktopChangeServerButton({
   compact = false,
+  reconnect = false,
 }: {
   compact?: boolean
+  reconnect?: boolean
 }) {
   const { t } = useTranslation()
   const [state, setState] = useState<"idle" | "opening" | "failed">("idle")
@@ -49,7 +51,11 @@ export function DesktopChangeServerButton({
         {opening && (
           <Spinner data-icon="inline-start" className="motion-reduce:animate-none" />
         )}
-        {t("desktopWorkbench.settings.changeServer")}
+        {t(
+          reconnect
+            ? "desktopWorkbench.serverRecovery.reconnect"
+            : "desktopWorkbench.settings.changeServer"
+        )}
       </Button>
       <span role="status" className="sr-only">
         {opening ? t("desktopWorkbench.settings.changeServerOpening") : ""}

@@ -200,6 +200,8 @@ const zhCN = {
     title: "无法连接到服务器",
     description: "请检查网络连接后重试。如果服务器地址已更改，请在这里更新。",
     profileInvalid: "无法验证已保存的 LinkSense 实例。请重新确认服务器地址，或联系管理员。",
+    fixedProfileInvalid: "无法验证此地址上已保存的 LinkSense 实例。如果管理员更换了实例，请重新确认连接。",
+    reconnect: "确认服务器连接",
     retrying: "正在重新连接服务器…",
   },
   settings: {
@@ -471,6 +473,9 @@ export const desktopWorkbenchMessages = {
         "Check your network connection and try again. If the server address has changed, update it here.",
       profileInvalid:
         "We couldn’t verify the saved LinkSense instance. Confirm the server address again or contact your administrator.",
+      fixedProfileInvalid:
+        "We couldn’t verify the saved LinkSense instance at this address. If your administrator replaced it, confirm the connection again.",
+      reconnect: "Confirm server connection",
       retrying: "Reconnecting to the server…",
     },
     settings: {
@@ -763,6 +768,9 @@ export const desktopWorkbenchMessages = {
         "Comprueba la conexión de red y vuelve a intentarlo. Si ha cambiado la dirección del servidor, actualízala aquí.",
       profileInvalid:
         "No se pudo verificar la instancia de LinkSense guardada. Confirma de nuevo la dirección del servidor o contacta con tu administrador.",
+      fixedProfileInvalid:
+        "No se pudo verificar la instancia de LinkSense guardada en esta dirección. Si tu administrador la ha sustituido, confirma de nuevo la conexión.",
+      reconnect: "Confirmar la conexión con el servidor",
       retrying: "Volviendo a conectar con el servidor…",
     },
     settings: {
@@ -1058,6 +1066,9 @@ export const desktopWorkbenchMessages = {
         "Verifique a conexão de rede e tente novamente. Se o endereço do servidor mudou, atualize-o aqui.",
       profileInvalid:
         "Não foi possível verificar a instância salva do LinkSense. Confirme o endereço do servidor novamente ou fale com o administrador.",
+      fixedProfileInvalid:
+        "Não foi possível verificar a instância salva do LinkSense neste endereço. Se o administrador a substituiu, confirme a conexão novamente.",
+      reconnect: "Confirmar a conexão com o servidor",
       retrying: "Reconectando ao servidor…",
     },
     settings: {
@@ -1357,6 +1368,9 @@ export const desktopWorkbenchMessages = {
         "Vérifiez votre connexion réseau, puis réessayez. Si l’adresse du serveur a changé, mettez-la à jour ici.",
       profileInvalid:
         "Impossible de vérifier l’instance LinkSense enregistrée. Confirmez de nouveau l’adresse du serveur ou contactez votre administrateur.",
+      fixedProfileInvalid:
+        "Impossible de vérifier l’instance LinkSense enregistrée à cette adresse. Si votre administrateur l’a remplacée, confirmez de nouveau la connexion.",
+      reconnect: "Confirmer la connexion au serveur",
       retrying: "Reconnexion au serveur…",
     },
     settings: {
@@ -1642,6 +1656,9 @@ export const desktopWorkbenchMessages = {
         "ネットワーク接続を確認してから再試行してください。サーバーアドレスが変わった場合は、ここで更新できます。",
       profileInvalid:
         "保存済みの LinkSense インスタンスを確認できませんでした。サーバーアドレスを再確認するか、管理者にお問い合わせください。",
+      fixedProfileInvalid:
+        "このアドレスに保存されている LinkSense インスタンスを確認できませんでした。管理者がインスタンスを入れ替えた場合は、接続を再確認してください。",
+      reconnect: "サーバー接続を確認",
       retrying: "サーバーに再接続しています…",
     },
     settings: {

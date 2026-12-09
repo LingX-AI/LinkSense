@@ -595,7 +595,8 @@ func TestConfirmedServerChangeClearsLocalSignInAndKeepsHistoryIsolated(t *testin
 		serverCredentialKey(oldProfile.InstanceID, oldServer, accountFixture),
 	)
 
-	previous, err := desktop.beginServerChange()
+	newProfile := testServerProfile("https://new.example.test")
+	previous, err := desktop.beginServerChange(newProfile)
 	if err != nil || previous != oldSession {
 		t.Fatalf("could not confirm a new address without signing out first: %v", err)
 	}
@@ -606,7 +607,6 @@ func TestConfirmedServerChangeClearsLocalSignInAndKeepsHistoryIsolated(t *testin
 	if stored, err := newServerProfileStore(root).Load(); err != nil || *stored != oldProfile {
 		t.Fatalf("server profile changed before confirmation: %+v, %v", stored, err)
 	}
-	newProfile := testServerProfile("https://new.example.test")
 	newServer, _ := newProfile.ServerURL()
 	newHome := filepath.Join(
 		root, localCodexDirectory,

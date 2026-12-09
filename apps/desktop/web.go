@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/url"
+	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -77,11 +78,12 @@ func (d *Desktop) configure(profile ServerProfile, store credentialStore, dataRo
 		session.appVersion = desktopAppVersion()
 	}
 	session.offlineEnabled = d.desktopWorkbench
-	session.signedOutPath = filepath.Join(
-		dataRoot,
-		"sessions",
-		serverCredentialKey(profile.InstanceID, server, "refresh")+".signed-out",
-	)
+	sessionPath := filepath.Join(dataRoot, "sessions", session.secretKey())
+	session.signedOutPath = sessionPath + ".signed-out"
+	session.profileInvalidPath = sessionPath + ".profile-invalid"
+	if _, err := os.Stat(session.profileInvalidPath); !errors.Is(err, os.ErrNotExist) {
+		session.profileInvalid.Store(true)
+	}
 	d.account.setOnClear(func() {
 		d.cancelInvalidLocalCodex()
 		if updates := d.updateController(); updates != nil {

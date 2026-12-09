@@ -103,7 +103,7 @@ func (d *Desktop) localCodexSession(lease accountLease, allowOffline bool) *sess
 	session := d.session
 	d.mu.RUnlock()
 	if session == nil || !d.account.matchesLocal(lease, allowOffline) ||
-		!session.active() || session.signOutPending.Load() {
+		!session.active() || session.signOutPending.Load() || session.profileInvalid.Load() {
 		return nil
 	}
 	return session

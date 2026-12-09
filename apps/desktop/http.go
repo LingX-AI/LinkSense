@@ -29,8 +29,9 @@ const (
 )
 
 var (
-	errDesktopAPIUnavailable     = errors.New("DESKTOP_API_UNAVAILABLE")
-	errDesktopNetworkUnavailable = errors.New("NETWORK_UNAVAILABLE")
+	errDesktopAPIUnavailable             = errors.New("DESKTOP_API_UNAVAILABLE")
+	errDesktopNetworkUnavailable         = errors.New("NETWORK_UNAVAILABLE")
+	errDesktopCredentialStoreUnavailable = errors.New("DESKTOP_CREDENTIAL_STORE_UNAVAILABLE")
 )
 
 func setDesktopProtocolHeaders(header http.Header) {
@@ -82,9 +83,12 @@ type sessionTransport struct {
 	// shutdown, so a queued or in-flight refresh/exchange cannot revive the
 	// session. authEpoch increments with each request so a response that
 	// started under an older sign-out intent is discarded.
-	signOutPending atomic.Bool
-	authEpoch      atomic.Uint64
-	retired        atomic.Bool
+	signOutPending     atomic.Bool
+	authEpoch          atomic.Uint64
+	profileMu          sync.Mutex
+	profileInvalidPath string
+	profileInvalid     atomic.Bool
+	retired            atomic.Bool
 }
 
 func allowsAPIRequest(server *url.URL, request *http.Request) bool {
@@ -207,6 +211,10 @@ func (t *sessionTransport) roundTrip(request *http.Request, offline *accountLeas
 	}
 	authRequest := strings.HasPrefix(request.URL.Path, "/api/v1/auth/")
 	refresh := request.URL.Path == refreshSessionPath
+	verifyInstance := t.verifyInstance && (authRequest || request.URL.Path == "/api/v1/system/bootstrap")
+	if !verifyInstance && t.profileInvalid.Load() {
+		return nil, errServerProfileInvalid
+	}
 	if authRequest {
 		// A request that was issued, or is waiting for the auth mutex, while
 		// sign-out is pending must not establish or extend a session.
@@ -253,7 +261,7 @@ func (t *sessionTransport) roundTrip(request *http.Request, offline *accountLeas
 		var err error
 		blocked, err = t.refreshBlocked()
 		if err != nil {
-			return nil, errors.New("DESKTOP_CREDENTIAL_STORE_UNAVAILABLE")
+			return nil, errDesktopCredentialStoreUnavailable
 		}
 		var data []byte
 		if !blocked {
@@ -262,14 +270,14 @@ func (t *sessionTransport) roundTrip(request *http.Request, offline *accountLeas
 			err = errDesktopCredentialNotFound
 		}
 		if err != nil && !errors.Is(err, errDesktopCredentialNotFound) {
-			return nil, errors.New("DESKTOP_CREDENTIAL_STORE_UNAVAILABLE")
+			return nil, errDesktopCredentialStoreUnavailable
 		}
 		if err == nil {
 			if json.Unmarshal(data, &session) != nil || !session.ExpiresAt.After(time.Now()) ||
 				!validRefreshCookieValue(session.Token) {
 				t.clearAccount()
 				if err := t.store.Delete(t.secretKey()); err != nil {
-					return nil, errors.New("DESKTOP_CREDENTIAL_STORE_UNAVAILABLE")
+					return nil, errDesktopCredentialStoreUnavailable
 				}
 			} else {
 				out.AddCookie(&http.Cookie{Name: refreshCookieName, Value: session.Token})
@@ -279,7 +287,7 @@ func (t *sessionTransport) roundTrip(request *http.Request, offline *accountLeas
 			t.account.clearIf(true, t.active)
 		}
 	}
-	if t.verifyInstance && (authRequest || request.URL.Path == "/api/v1/system/bootstrap") {
+	if verifyInstance {
 		if err := t.checkServerInstance(out.Context()); err != nil {
 			if errors.Is(err, errInstanceDescriptorOffline) {
 				if offline != nil && sentRefreshCookie {
@@ -287,15 +295,20 @@ func (t *sessionTransport) roundTrip(request *http.Request, offline *accountLeas
 				}
 				return nil, errDesktopAPIUnavailable
 			}
-			t.clearAccount()
 			return nil, err
 		}
 		if !t.active() || (authRequest && !t.authRequestCurrent(authEpoch)) {
 			return nil, errors.New("DESKTOP_REQUEST_FORBIDDEN")
 		}
 	}
+	if t.profileInvalid.Load() {
+		return nil, errServerProfileInvalid
+	}
 	response, err := t.base.RoundTrip(out)
 	if err != nil {
+		if t.profileInvalid.Load() {
+			return nil, errServerProfileInvalid
+		}
 		if offline != nil && sentRefreshCookie {
 			*offline = t.restoreOfflineLease(request.Context(), authEpoch, session)
 		}
@@ -304,6 +317,10 @@ func (t *sessionTransport) roundTrip(request *http.Request, offline *accountLeas
 	// Sign-out can begin while this auth request is on the wire. Discard the
 	// response before storing a rotation or establishing a session; the
 	// sign-out that is waiting for the auth mutex proceeds next.
+	if t.profileInvalid.Load() {
+		response.Body.Close()
+		return nil, errServerProfileInvalid
+	}
 	if authRequest && !t.authRequestCurrent(authEpoch) {
 		response.Body.Close()
 		return nil, errors.New("DESKTOP_REQUEST_FORBIDDEN")
@@ -380,17 +397,11 @@ func (t *sessionTransport) roundTrip(request *http.Request, offline *accountLeas
 			if t.offlineEnabled && proof != nil {
 				replacement.Offline = t.verifiedOfflineAccount(now, replacement, proof)
 			}
-			var data []byte
-			data, err = json.Marshal(replacement)
-			if err == nil {
-				err = t.store.Set(t.secretKey(), data)
+			if err := t.storeRefreshSessionLocked(authEpoch, replacement); err != nil {
+				response.Body.Close()
+				return nil, err
 			}
-			if err == nil {
-				rotatedExpiry = expiry
-			} else {
-				// The server may already have invalidated the previous token.
-				_ = t.invalidateSessionLocked()
-			}
+			rotatedExpiry = expiry
 			if err == nil && !refresh {
 				if success {
 					err = t.allowNewSession()
@@ -409,7 +420,7 @@ func (t *sessionTransport) roundTrip(request *http.Request, offline *accountLeas
 		}
 		if err != nil {
 			response.Body.Close()
-			return nil, errors.New("DESKTOP_CREDENTIAL_STORE_UNAVAILABLE")
+			return nil, errDesktopCredentialStoreUnavailable
 		}
 	}
 	if loginExchange && !storedSession {
@@ -423,14 +434,9 @@ func (t *sessionTransport) roundTrip(request *http.Request, offline *accountLeas
 			if !deletedRefresh && rotatedExpiry.IsZero() && sentRefreshCookie && len(session.Offline) != 0 {
 				// An incomplete success cannot vouch for an older offline proof.
 				session.Offline = nil
-				data, storeErr := json.Marshal(session)
-				if storeErr == nil {
-					storeErr = t.store.Set(t.secretKey(), data)
-				}
-				if storeErr != nil {
-					_ = t.invalidateSessionLocked()
+				if err := t.storeRefreshSessionLocked(authEpoch, session); err != nil {
 					response.Body.Close()
-					return nil, errors.New("DESKTOP_CREDENTIAL_STORE_UNAVAILABLE")
+					return nil, err
 				}
 			}
 		case !t.account.setForRefreshIf(proof.id, proof.expiresAt, rotatedExpiry, func() bool {
@@ -460,15 +466,81 @@ func (t *sessionTransport) roundTrip(request *http.Request, offline *accountLeas
 }
 
 func (t *sessionTransport) checkServerInstance(ctx context.Context) error {
+	epoch := t.authEpoch.Load()
 	profile, err := discoverServerProfile(ctx, t.server, &http.Client{Transport: t.base}, "")
 	if errors.Is(err, errInstanceDescriptorOffline) {
+		if t.profileInvalid.Load() {
+			return errServerProfileInvalid
+		}
 		return err
 	}
+	t.profileMu.Lock()
+	defer t.profileMu.Unlock()
+	// A descriptor already in flight must not undo a newer instance decision.
+	if !t.authRequestCurrent(epoch) {
+		if t.profileInvalid.Load() {
+			return errServerProfileInvalid
+		}
+		return errors.New("DESKTOP_REQUEST_FORBIDDEN")
+	}
 	if err != nil || profile.InstanceID != t.instanceID {
+		t.profileInvalid.Store(true)
+		t.authEpoch.Add(1)
+		persistErr := t.persistProfileRejectionLocked()
+		t.clearAccount()
+		if persistErr != nil {
+			return persistErr
+		}
 		return errServerProfileInvalid
 	}
 	_, err = validateServerProfileForVersion(*profile, t.appVersion)
-	return err
+	if err != nil {
+		t.clearAccount()
+		return err
+	}
+	if t.profileInvalid.Swap(false) && t.profileInvalidPath != "" {
+		_ = os.Remove(t.profileInvalidPath)
+	}
+	return nil
+}
+
+// profileMu serializes rejection with refresh credential writes without
+// waiting for an auth request that's still on the network with mu held.
+func (t *sessionTransport) persistProfileRejectionLocked() error {
+	if t.profileInvalidPath != "" &&
+		os.MkdirAll(filepath.Dir(t.profileInvalidPath), 0o700) == nil &&
+		os.WriteFile(t.profileInvalidPath, []byte("profile-invalid\n"), 0o600) == nil {
+		return nil
+	}
+	// If a restart cannot see the marker, it must have no old proof to restore.
+	if err := t.store.Delete(t.secretKey()); err != nil {
+		return errDesktopCredentialStoreUnavailable
+	}
+	return nil
+}
+
+// Caller holds mu. A stale response must not write after rejection deleted its proof.
+func (t *sessionTransport) storeRefreshSessionLocked(epoch uint64, session storedRefreshSession) error {
+	data, err := json.Marshal(session)
+	if err == nil {
+		t.profileMu.Lock()
+		if t.profileInvalid.Load() {
+			t.profileMu.Unlock()
+			return errServerProfileInvalid
+		}
+		if !t.authRequestCurrent(epoch) {
+			t.profileMu.Unlock()
+			return errors.New("DESKTOP_REQUEST_FORBIDDEN")
+		}
+		err = t.store.Set(t.secretKey(), data)
+		t.profileMu.Unlock()
+	}
+	if err != nil {
+		// The server may already have invalidated the previous token.
+		_ = t.invalidateSessionLocked()
+		return errDesktopCredentialStoreUnavailable
+	}
+	return nil
 }
 
 func validRefreshCookieValue(value string) bool {
@@ -631,7 +703,7 @@ func (t *sessionTransport) invalidateSessionLocked() error {
 	}
 	deleteErr := t.store.Delete(t.secretKey())
 	if markerErr != nil || deleteErr != nil {
-		return errors.New("DESKTOP_CREDENTIAL_STORE_UNAVAILABLE")
+		return errDesktopCredentialStoreUnavailable
 	}
 	return nil
 }
