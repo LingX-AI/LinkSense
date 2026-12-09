@@ -18,6 +18,7 @@ export const errorMessages = {
   BROWSER_CONTROL_REQUIRED: "El control caducó o pertenece a otra ventana. Toma el control de nuevo.",
   WEB_SEARCH_NOT_CONFIGURED: "Un administrador debe configurar la búsqueda web.",
   WEB_SEARCH_DISABLED: "La búsqueda web está desactivada.",
+  ORGANIZATION_MEMORY_DISABLED: "La memoria de la organización está desactivada.",
   WEB_SEARCH_FORBIDDEN: "Esta tarea no tiene permiso para usar la búsqueda web.",
   WEB_SEARCH_INVALID: "Revisa la consulta y los ajustes de búsqueda.",
   WEB_SEARCH_UNAVAILABLE: "El servicio de búsqueda no está disponible temporalmente. Inténtalo más tarde.",
@@ -295,6 +296,15 @@ export const errorMessages = {
 export const auditMessages = {
   "actions": {
     "web_search_settings_updated": "Ajustes de búsqueda web actualizados",
+    organization_memory_settings_updated: "Configuración de la memoria de la organización actualizada",
+    organization_memory_proposal_submitted: "Propuesta de memoria de la organización enviada",
+    organization_memory_proposal_reviewed: "Propuesta de memoria de la organización revisada",
+    organization_memory_withdrawal_requested: "Retirada de memoria de la organización solicitada",
+    organization_memory_withdrawal_reviewed: "Retirada de memoria de la organización revisada",
+    organization_memory_proposal_deleted: "Solicitud de actualización de memoria eliminada",
+    organization_memory_entry_published: "Entrada de la memoria de la organización publicada",
+    organization_memory_entry_deleted: "Entrada de la memoria de la organización eliminada",
+    organization_memory_update_withdrawn: "Actualización de la memoria de la organización retirada",
     connection_settings_updated: "Configuración del conector actualizada",
     connection_authorized: "Conexión autorizada",
     connection_disconnected: "Conexión desconectada",
@@ -513,6 +523,7 @@ export const auditMessages = {
     "weixin_connection_updated": "Conexión de Weixin actualizada"
   },
   "targetTypes": {
+    organization_memory: "Memoria de la organización",
     "web_search": "Configuración de búsqueda web",
     connection_provider: "Conector",
     connection: "Conexión personal",

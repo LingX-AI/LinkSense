@@ -795,7 +795,7 @@ export const ptBR = {
       "Suas instruções personalizadas não salvas serão perdidas se você sair desta página.",
     stayOnPage: "Permanecer na página",
     discardChanges: "Descartar alterações",
-    memory: "Memória",
+    memory: "Memória pessoal",
     memoryDescription:
       "Configure como suas memórias pessoais são criadas, mantidas e usadas.",
     enableMemories: "Ativar memórias",

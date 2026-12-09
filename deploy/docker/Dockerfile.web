@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1.7
 
-ARG BASELINE_NODE_IMAGE=ghcr.io/lingx-ai/linksense-runtime-node@sha256:9413f3ec2faec1a34a395962c1784231b2c99aa443d3b0a5b2f0cd645604037b
-ARG BASELINE_WEB_IMAGE=ghcr.io/lingx-ai/linksense-runtime-web@sha256:d6105fd814a9f338b0ff9fdb820f39f7924ef4b4f68be4c44c57feaf06a81511
+ARG BASELINE_NODE_IMAGE=ghcr.io/lingx-ai/linksense-runtime-node@sha256:5c9b08b448e64e826f39abb50cb71cb3d4478b9c13225d035a0ff2b7ea2028e1
+ARG BASELINE_WEB_IMAGE=ghcr.io/lingx-ai/linksense-runtime-web@sha256:ff8daebf88138ad3974271d4d8811d15bde5fed60302fcfb1c5730316bffc6c7
 ARG LINKSENSE_NODE_PACKAGE_REGISTRY_URL=https://registry.npmjs.org/
 
 FROM ${BASELINE_NODE_IMAGE} AS dependencies

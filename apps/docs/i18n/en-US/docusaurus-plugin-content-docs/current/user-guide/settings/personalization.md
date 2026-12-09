@@ -32,7 +32,7 @@ Manually edited task names stay unchanged. This preference applies to future mes
 
 During a task, hover over **Thinking** and click the arrow on the right to expand that stage's tool calls. Click again to collapse them. The arrow is absent when there are no tool calls. After completion, you can revisit the records in the activity history.
 
-## Memory
+## Personal memory
 
 Memory is off by default, and you can enable it when needed. When enabled, LinkSense may derive personal memory from eligible tasks and use it in future work. Tasks involving external tools or web context do not create memory.
 
@@ -43,3 +43,7 @@ Disabling memory stops creating and using memory but does not automatically eras
 Resetting permanently deletes all personal memory and cannot be undone. It does not delete tasks, custom instructions, plugins, Skills, knowledge bases, or other settings.
 
 Confirm that you want **Reset**, rather than simply turning memory off.
+
+## Organization memory
+
+Use the **Organization memory** section to read your organization's current names, terms, and conventions, suggest additions or changes, and follow your proposals. [Learn more about organization memory](../organization-memory.md)

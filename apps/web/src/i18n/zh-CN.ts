@@ -485,7 +485,7 @@ export const zhCN = {
     unsavedChangesDescription: "离开此页面后，尚未保存的自定义指令将会丢失。",
     stayOnPage: "留在此页",
     discardChanges: "放弃修改",
-    memory: "记忆",
+    memory: "个人记忆",
     memoryDescription: "配置如何生成、保留和使用你的个人记忆。",
     enableMemories: "启用记忆",
     enableMemoriesDescription:

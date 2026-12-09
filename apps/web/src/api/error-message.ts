@@ -17,6 +17,7 @@ const errorCodeToKey: Record<string, string> = {
   BROWSER_CONTROL_REQUIRED: errorCatalog.BROWSER_CONTROL_REQUIRED.message_key,
   WEB_SEARCH_NOT_CONFIGURED: errorCatalog.WEB_SEARCH_NOT_CONFIGURED.message_key,
   WEB_SEARCH_DISABLED: errorCatalog.WEB_SEARCH_DISABLED.message_key,
+  ORGANIZATION_MEMORY_DISABLED: "organizationMemory.disabledTitle",
   WEB_SEARCH_FORBIDDEN: errorCatalog.WEB_SEARCH_FORBIDDEN.message_key,
   WEB_SEARCH_INVALID: errorCatalog.WEB_SEARCH_INVALID.message_key,
   WEB_SEARCH_UNAVAILABLE: errorCatalog.WEB_SEARCH_UNAVAILABLE.message_key,

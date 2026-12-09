@@ -56,6 +56,11 @@ import type { AutomationToolRequest } from "@linksense/shared";
 import { connectionErrorFromApi } from "./connection-error.js";
 import type { ConnectionInput } from "@linksense/shared";
 import {
+  organizationMemoryApiErrorSchema,
+  OrganizationMemoryToolError,
+  type OrganizationMemoryApiAction,
+} from "./organization-memory-tool.js";
+import {
   DEFAULT_KNOWLEDGE_SEARCH_TIMEOUT_MS,
   deriveKnowledgeSearchTimeouts,
 } from "./knowledge-search-timeout.js";
@@ -73,6 +78,11 @@ export interface RunnerEventSink {
     signal?: AbortSignal;
   }): Promise<unknown>;
   manageWebSite?(input: (InternalWebSiteToolRequest | InternalWebSiteToolConfirm) & { signal: AbortSignal }): Promise<unknown>;
+  accessOrganizationMemory?(input: OrganizationMemoryApiAction & {
+    conversationId: string;
+    turnId: string;
+    signal: AbortSignal;
+  }): Promise<unknown>;
   accessConnection?(input: {
     conversationId: string;
     turnId: string;
@@ -643,6 +653,26 @@ export class HttpRunnerEventSink implements RunnerEventSink {
     const result = await parseResponseBody(response);
     if (!response.ok) throw webSearchErrorFromApi(result);
     return result;
+  }
+
+  async accessOrganizationMemory(input: OrganizationMemoryApiAction & {
+    conversationId: string;
+    turnId: string;
+    signal: AbortSignal;
+  }): Promise<unknown> {
+    const { signal, operation, ...body } = input;
+    const response = await this.request(
+      `/internal/organization-memory/${operation}`,
+      body,
+      this.workspaceManager.ownerFor(input.conversationId),
+      signal,
+    );
+    const value = await parseResponseBody(response);
+    if (!response.ok) {
+      const failure = organizationMemoryApiErrorSchema.safeParse(value);
+      throw new OrganizationMemoryToolError(failure.success ? failure.data.error_code : "INTERNAL_ERROR", response.status);
+    }
+    return z.object({ success: z.literal(true), data: z.unknown() }).parse(value).data;
   }
 
   getCurrentUserInfo(input: {

@@ -107,6 +107,10 @@ import {
   KnowledgeBaseCreationCapabilityReader,
 } from "./modules/knowledge/creation-capability.js";
 import { internalKnowledgeSearchRoutes } from "./modules/knowledge/internal-routes.js";
+import { internalOrganizationMemoryRoutes } from "./modules/organization-memory/internal-routes.js";
+import { OrganizationMemoryRepository } from "./modules/organization-memory/repository.js";
+import { adminOrganizationMemoryRoutes, organizationMemoryRoutes } from "./modules/organization-memory/routes.js";
+import { OrganizationMemoryService } from "./modules/organization-memory/service.js";
 import { internalImageGenerationRoutes } from "./modules/system/image-generation-internal-routes.js";
 import { internalCurrentUserRoutes } from "./modules/users/internal-routes.js";
 import { knowledgeAdminRoutes } from "./modules/knowledge/admin-routes.js";
@@ -284,6 +288,9 @@ export async function buildApi(
 
   await app.register(desktopInstanceRoutes, { services });
   await app.register(systemRoutes, { prefix: "/api/v1/system", services });
+  const organizationMemory = new OrganizationMemoryService(new OrganizationMemoryRepository(services.prisma));
+  await app.register(organizationMemoryRoutes, { prefix: "/api/v1", service: organizationMemory });
+  await app.register(adminOrganizationMemoryRoutes, { prefix: "/api/v1/admin", service: organizationMemory });
   await app.register(sensitiveDataRoutes, { service: services.sensitiveData });
   app.post("/api/v1/system/initialize", async (request, reply) => {
     const result = await authService.initialize(request.body, {
@@ -657,6 +664,9 @@ export async function buildApi(
   await app.register(siteIconRoutes, { prefix: "/api/v1", services });
   await app.register(externalImageRoutes, { prefix: "/api/v1", services });
   await app.register(internalRunnerRoutes, { prefix: "/internal", services });
+  await app.register(internalOrganizationMemoryRoutes, {
+    prefix: "/internal/organization-memory", service: organizationMemory, sharedSecret: services.config.runnerSharedSecret,
+  });
   await app.register(internalWebSiteToolRoutes, {
     prefix: "/internal/web-sites",
     service: new WebSiteToolService(services.prisma, services.webSites, services.config.publicBaseUrl),

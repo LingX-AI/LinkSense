@@ -81,7 +81,8 @@ function skopeo(args, input) {
         return;
       }
       const failure = registryFailure(command, stderr);
-      reject(Object.assign(new Error(`skopeo ${command} failed with exit ${code}${failure ? ` (${failure})` : ""}`), { failure }));
+      const detail = stderr.replace(/\s+/gu, " ").trim().slice(0, 500);
+      reject(Object.assign(new Error(`skopeo ${command} failed with exit ${code}${failure ? ` (${failure})` : ""}${detail ? `: ${detail}` : ""}`), { failure }));
     });
     child.stdin.on("error", (error) => {
       if (error.code !== "EPIPE") reject(error);

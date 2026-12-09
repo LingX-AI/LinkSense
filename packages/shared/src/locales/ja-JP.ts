@@ -18,6 +18,7 @@ export const errorMessages: Record<ErrorCode, string> = {
   BROWSER_CONTROL_REQUIRED: "操作権が失効したか別のウィンドウが使用中です。もう一度引き継いでください。",
   WEB_SEARCH_NOT_CONFIGURED: "管理者によるウェブ検索の設定が必要です。",
   WEB_SEARCH_DISABLED: "ウェブ検索は無効になっています。",
+  ORGANIZATION_MEMORY_DISABLED: "組織メモリは無効になっています。",
   WEB_SEARCH_FORBIDDEN: "このタスクではウェブ検索を利用できません。",
   WEB_SEARCH_INVALID: "検索語と検索設定を確認してください。",
   WEB_SEARCH_UNAVAILABLE: "検索サービスを一時的に利用できません。しばらくしてから再試行してください。",
@@ -295,6 +296,15 @@ export const errorMessages: Record<ErrorCode, string> = {
 export const auditMessages = {
   actions: {
     web_search_settings_updated: "ウェブ検索設定を更新",
+    organization_memory_settings_updated: "組織メモリの設定を更新",
+    organization_memory_proposal_submitted: "組織メモリの提案を提出",
+    organization_memory_proposal_reviewed: "組織メモリの提案を審査",
+    organization_memory_withdrawal_requested: "組織メモリの取り下げを申請",
+    organization_memory_withdrawal_reviewed: "組織メモリの取り下げ申請を審査",
+    organization_memory_proposal_deleted: "組織メモリの更新申請を削除",
+    organization_memory_entry_published: "組織メモリの項目を公開",
+    organization_memory_entry_deleted: "組織メモリの項目を削除",
+    organization_memory_update_withdrawn: "組織メモリの更新を取り下げ",
     connection_settings_updated: "コネクタ設定を更新",
     connection_authorized: "接続を認証",
     connection_disconnected: "接続を解除",
@@ -513,6 +523,7 @@ export const auditMessages = {
     weixin_connection_updated: "Weixin の接続を更新",
   },
   targetTypes: {
+    organization_memory: "組織メモリ",
     web_search: "ウェブ検索設定",
     connection_provider: "コネクタ",
     connection: "個人用接続",

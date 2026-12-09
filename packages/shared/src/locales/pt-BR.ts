@@ -18,6 +18,7 @@ export const errorMessages: Record<ErrorCode, string> = {
   BROWSER_CONTROL_REQUIRED: "O controle expirou ou pertence a outra janela. Assuma o controle novamente.",
   WEB_SEARCH_NOT_CONFIGURED: "Um administrador precisa configurar a pesquisa na web.",
   WEB_SEARCH_DISABLED: "A pesquisa na web está desativada.",
+  ORGANIZATION_MEMORY_DISABLED: "A memória da organização está desativada.",
   WEB_SEARCH_FORBIDDEN: "Esta tarefa não tem permissão para pesquisar na web.",
   WEB_SEARCH_INVALID: "Verifique a consulta e as configurações de pesquisa.",
   WEB_SEARCH_UNAVAILABLE: "O serviço de pesquisa está indisponível no momento. Tente novamente mais tarde.",
@@ -295,6 +296,15 @@ export const errorMessages: Record<ErrorCode, string> = {
 export const auditMessages = {
   "actions": {
     "web_search_settings_updated": "Configurações de pesquisa na web atualizadas",
+    organization_memory_settings_updated: "Configurações da memória da organização atualizadas",
+    organization_memory_proposal_submitted: "Proposta de memória da organização enviada",
+    organization_memory_proposal_reviewed: "Proposta de memória da organização analisada",
+    organization_memory_withdrawal_requested: "Retirada de memória da organização solicitada",
+    organization_memory_withdrawal_reviewed: "Retirada de memória da organização analisada",
+    organization_memory_proposal_deleted: "Solicitação de atualização de memória excluída",
+    organization_memory_entry_published: "Registro da memória da organização publicado",
+    organization_memory_entry_deleted: "Registro da memória da organização excluído",
+    organization_memory_update_withdrawn: "Atualização da memória da organização retirada",
     connection_settings_updated: "Configuração do conector atualizada",
     connection_authorized: "Conexão autorizada",
     connection_disconnected: "Conexão desconectada",
@@ -513,6 +523,7 @@ export const auditMessages = {
     "weixin_connection_updated": "Conexão com o Weixin atualizada"
   },
   "targetTypes": {
+    organization_memory: "Memória da organização",
     "web_search": "Configuração de pesquisa na web",
     connection_provider: "Conector",
     connection: "Conexão pessoal",

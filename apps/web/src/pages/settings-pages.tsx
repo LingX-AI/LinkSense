@@ -98,6 +98,7 @@ import { Spinner } from "@/components/ui/spinner"
 import { Switch } from "@/components/ui/switch"
 import { Textarea } from "@/components/ui/textarea"
 import { ProfileOverview } from "@/features/profile/profile-overview"
+import { OrganizationMemorySettingsSection } from "@/features/organization-memory/organization-memory-settings-section"
 import { BrowserNotificationSettings } from "@/features/browser-notifications/browser-notification-settings"
 import { BrowserExtensionSettings } from "@/features/browser-use/browser-extension-settings"
 import { normalizeLanguage, supportedLanguages } from "@/i18n"
@@ -710,6 +711,8 @@ export function SettingsPersonalizationPage() {
               </SettingsFieldRow>
             </SettingsFieldGroup>
           </SettingsCard>
+
+          <OrganizationMemorySettingsSection />
 
           <SettingsCard
             header={

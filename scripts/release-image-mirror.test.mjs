@@ -380,11 +380,11 @@ test("a lost copy response does not repeat the committed immutable write", async
   assert.equal(copies.length, 1);
 });
 
-for (const [name, failureFile, detail, copies] of [
-  ["a credential helper error stops before any copy", "inspection-failure", "Error parsing image name: credential helper not found (StatusCode: 404)", 0],
-  ["a temporary inspection error stops before any copy", "inspection-failure", "pinging container registry: received unexpected HTTP status: 503", 0],
-  ["a copy authorization failure stops after one attempt", "copy-failure", "unauthorized: authentication required: unexpected EOF", 1],
-  ["a persistent unexpected EOF stops after three attempts", "copy-failure", "writing blob: unexpected EOF", 3],
+for (const [name, failureFile, detail, copies, expectedDetail] of [
+  ["a credential helper error stops before any copy", "inspection-failure", "Error parsing image name: credential helper not found (StatusCode: 404)", 0, "credential helper not found"],
+  ["a temporary inspection error stops before any copy", "inspection-failure", "pinging container registry: received unexpected HTTP status: 503", 0, "received unexpected HTTP status: 503"],
+  ["a copy authorization failure stops after one attempt", "copy-failure", "unauthorized: authentication required: unexpected EOF", 1, "unauthorized: authentication required"],
+  ["a persistent unexpected EOF stops after three attempts", "copy-failure", "writing blob: unexpected EOF", 3, "writing blob: unexpected EOF"],
 ]) {
   test(name, async (t) => {
     const fixture = await createSkopeoFixture(t, "linksense-mirror-failure-");
@@ -397,13 +397,37 @@ for (const [name, failureFile, detail, copies] of [
       repository,
       username: "ci-user",
       log: () => {},
-    }), /skopeo (?:inspect|copy) failed with exit 1/u);
+    }), (error) => {
+      assert.match(error.message, /skopeo (?:inspect|copy) failed with exit 1/u);
+      assert.ok(error.message.includes(expectedDetail), `failure message must keep the registry detail: ${error.message}`);
+      return true;
+    });
 
     const calls = await readFile(fixture.log, "utf8");
     assert.equal((calls.match(/^copy /gmu) ?? []).length, copies);
     await assert.rejects(readFile(path.join(fixture.state, "top-api-v0.3.14")), { code: "ENOENT" });
   });
 }
+
+test("registry failure details are bounded and credentials never reach the message", async (t) => {
+  const fixture = await createSkopeoFixture(t, "linksense-mirror-long-failure-");
+  t.after(installSkopeoEnvironment(fixture));
+  const echoedCredential = "ci-user";
+  await writeFile(path.join(fixture.state, "inspection-failure"), `denied:\n${"x".repeat(2000)} ${echoedCredential}`);
+
+  await assert.rejects(mirrorReleaseImages({
+    manifestPath: fixture.manifestPath,
+    registry,
+    repository,
+    username: "ci-user",
+    log: () => {},
+  }), (error) => {
+    assert.ok(error.message.length < 600, `failure message must stay bounded: ${error.message.length}`);
+    assert.ok(!error.message.includes(echoedCredential), "failure message must not echo credentials");
+    assert.ok(!error.message.includes("\n"), "failure message must stay on one line");
+    return true;
+  });
+});
 
 test("an index with two compatible arm64 descriptors fails before any copy", async (t) => {
   const fixture = await createSkopeoFixture(t, "linksense-mirror-duplicate-platform-");
