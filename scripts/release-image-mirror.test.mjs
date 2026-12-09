@@ -83,7 +83,12 @@ const readState = (name) => {
 const writeState = (name, value) => fs.writeFileSync(stateFile(name), value + "\\n");
 function missingManifest() {
   const repository = sourceReference ? reference.split("@")[0] : reference.slice(0, reference.lastIndexOf(":"));
-  console.error('Error parsing image name "docker://' + reference + '": reading manifest ' + (sourceReference ?? tag) + " in " + repository + ": manifest unknown");
+  const plain = 'Error parsing image name "docker://' + reference + '": reading manifest ' + (sourceReference ?? tag) + " in " + repository + ": manifest unknown";
+  // Real skopeo wraps the fatal message in a quoted logfmt field and escapes
+  // the inner quotes; reproduce that exact shape when requested.
+  console.error(process.env.SKOPEO_ESCAPED_MISSING === "1"
+    ? 'time="2026-12-09T08:06:52Z" level=fatal msg="' + plain.replaceAll('"', '\\\\"') + '"'
+    : plain);
   process.exit(1);
 }
 if (args[0] === "login") {
@@ -222,6 +227,7 @@ function installSkopeoEnvironment(fixture, {
     SKOPEO_FAIL_FIRST_COPY: failFirstCopy ? "1" : "0",
     SKOPEO_ANONYMOUS_INDEX_DENIED: denyAnonymousIndex ? "1" : "0",
     SKOPEO_ANONYMOUS_PLATFORM_DENIED: denyAnonymousPlatforms ? "1" : "0",
+    SKOPEO_ESCAPED_MISSING: process.env.SKOPEO_ESCAPED_MISSING,
   };
   const previous = new Map();
   for (const [key, value] of Object.entries(values)) {
@@ -302,6 +308,25 @@ test("mirroring logs in with the password on stdin and preserves the source dige
   } finally {
     restoreEnvironment();
   }
+});
+
+test("an absent destination tag reported in skopeo's escaped fatal format is treated as missing", async (t) => {
+  const fixture = await createSkopeoFixture(t, "linksense-mirror-escaped-missing-");
+  process.env.SKOPEO_ESCAPED_MISSING = "1";
+  t.after(() => { delete process.env.SKOPEO_ESCAPED_MISSING; });
+  t.after(installSkopeoEnvironment(fixture));
+  const output = [];
+  const targets = await mirrorReleaseImages({
+    manifestPath: fixture.manifestPath,
+    registry,
+    repository,
+    username: "ci-user",
+    verifyAnonymous: true,
+    log: (line) => output.push(line),
+  });
+  assert.equal(targets.length, 1);
+  assert.match(output.join("\n"), /copy api -> .*:api-v0\.3\.14/u);
+  assert.match(output.join("\n"), /anonymous api-v0\.3\.14: ok/u);
 });
 
 test("missing ACR platform children are retained and anonymous verification checks both architectures", async (t) => {
