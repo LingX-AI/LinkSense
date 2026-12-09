@@ -808,51 +808,8 @@ jobs:
           retention-days: 30
           overwrite: true
 
-  mirror-acr:
-    needs: [prepare, assets]
-    # GitHub-hosted runners can only reach the ACR public endpoint. Enable its
-    # access control whitelist for this runner, or mirror from inside the VPC
-    # outside this workflow.
-    runs-on: ubuntu-24.04
-    timeout-minutes: 180
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        with:
-          ref: ${{ needs.prepare.outputs.source_sha }}
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
-        with:
-          node-version: 24
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with:
-          name: release-assets
-          path: release-assets
-      - name: Install skopeo
-        shell: bash
-        run: |
-          set -euo pipefail
-          command -v skopeo >/dev/null 2>&1 || {
-            sudo apt-get update
-            sudo apt-get install --yes skopeo
-          }
-      - name: Mirror verified images to the company ACR
-        shell: bash
-        env:
-          ACR_REGISTRY: ${{ vars.ACR_REGISTRY || 'linksense-registry.cn-shenzhen.cr.aliyuncs.com' }}
-          ACR_REPOSITORY: ${{ vars.ACR_REPOSITORY || 'rainbow/linksense' }}
-          ACR_USERNAME: ${{ secrets.ACR_USERNAME }}
-          ACR_PASSWORD: ${{ secrets.ACR_PASSWORD }}
-        run: |
-          set -euo pipefail
-          test -n "$ACR_USERNAME" && test -n "$ACR_PASSWORD" || {
-            echo "ACR_USERNAME and ACR_PASSWORD repository secrets are required." >&2
-            exit 1
-          }
-          node scripts/release-image-mirror.mjs --manifest release-assets/release-manifest.env --verify-anonymous
-
   release:
-    needs: [prepare, image-indexes, assets, image-security, storage-upgrade, mirror-acr, installation-smoke]
+    needs: [prepare, image-indexes, assets, image-security, storage-upgrade, installation-smoke]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -934,7 +891,7 @@ jobs:
             echo
             echo "- GitHub Release access follows the repository's current visibility."
             echo "- Eleven GHCR images are public and anonymously pullable."
-            echo "- Verified image digests were mirrored to the company ACR: ${ACR_REGISTRY:-linksense-registry.cn-shenzhen.cr.aliyuncs.com}/${ACR_REPOSITORY:-rainbow/linksense}."
+            echo "- Image mirroring to the company ACR (${ACR_REGISTRY:-linksense-registry.cn-shenzhen.cr.aliyuncs.com}/${ACR_REPOSITORY:-rainbow/linksense}) is performed manually after publication."
             echo "- Release assets have been downloaded and verified before publication."
             echo "- Core and Full installation, repair, and available prior-release upgrade checks passed on amd64 and arm64."
             echo "- Release: https://github.com/$GITHUB_REPOSITORY/releases/tag/$RELEASE_VERSION"
