@@ -16,7 +16,6 @@ import (
 	"time"
 
 	"github.com/LingX-AI/linksense/apps/desktop/locales"
-	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -195,7 +194,7 @@ func TestServerInstanceIDScopesCredentialsNotificationsAndCodexHome(t *testing.T
 		}
 	}
 	root := t.TempDir()
-	store := &memoryCredentialStore{}
+	store := newDesktopCredentialStore(root)
 	firstDesktop := &Desktop{}
 	firstDesktop.configure(first, store, root)
 	secondDesktop := &Desktop{}
@@ -221,8 +220,15 @@ func TestServerInstanceIDScopesCredentialsNotificationsAndCodexHome(t *testing.T
 	if err := store.Set(firstDesktop.session.secretKey(), []byte("first-secret")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.Get(secondDesktop.session.secretKey()); !errors.Is(err, mygo.ErrSecretNotFound) {
+	if _, err := store.Get(secondDesktop.session.secretKey()); !errors.Is(err, errDesktopCredentialNotFound) {
 		t.Fatalf("second instance read the first refresh credential: %v", err)
+	}
+	otherOrigin := first
+	otherOrigin.Origin = "https://other-origin.example.test"
+	otherDesktop := &Desktop{}
+	otherDesktop.configure(otherOrigin, newDesktopCredentialStore(root), root)
+	if _, err := otherDesktop.session.store.Get(otherDesktop.session.secretKey()); !errors.Is(err, errDesktopCredentialNotFound) {
+		t.Fatalf("same instance ID at a different origin read the first refresh credential: %v", err)
 	}
 }
 
@@ -561,7 +567,7 @@ func TestConfirmedServerChangeClearsLocalSignInAndKeepsHistoryIsolated(t *testin
 		t.Fatal(err)
 	}
 	oldServer, _ := oldProfile.ServerURL()
-	store := &memoryCredentialStore{}
+	store := newDesktopCredentialStore(root)
 	desktop := &Desktop{
 		server:           oldServer,
 		serverProfile:    oldProfile,
@@ -602,7 +608,10 @@ func TestConfirmedServerChangeClearsLocalSignInAndKeepsHistoryIsolated(t *testin
 	if err := saveServerChange(root, newProfile, previous); err != nil {
 		t.Fatal(err)
 	}
-	if storeHasSession(store) || desktop.localCodexLeaseAuthorized(oldLease, true) {
+	if _, err := newDesktopCredentialStore(root).Get(oldSession.secretKey()); !errors.Is(err, errDesktopCredentialNotFound) {
+		t.Fatalf("confirmed switch kept the old credential: %v", err)
+	}
+	if desktop.localCodexLeaseAuthorized(oldLease, true) {
 		t.Fatal("confirmed switch kept the old credential or lease usable")
 	}
 	desktop.deactivateServerForChange()
@@ -613,7 +622,7 @@ func TestConfirmedServerChangeClearsLocalSignInAndKeepsHistoryIsolated(t *testin
 	if stored, err := newServerProfileStore(root).Load(); err != nil || *stored != newProfile {
 		t.Fatalf("confirmed switch lost the new profile: %+v, %v", stored, err)
 	}
-	desktop.configure(newProfile, store, root)
+	desktop.configure(newProfile, newDesktopCredentialStore(root), root)
 	desktop.account.set(accountFixture, time.Now().Add(time.Hour))
 	if oldSession.active() || desktop.localCodexLeaseAuthorized(oldLease, true) {
 		t.Fatal("activating the new server revived a lease from the previous server")

@@ -24,7 +24,7 @@
   "serverProfileInvalid": "已保存的服务器配置无效，请重新连接。",
   "serverSaveFailed": "无法保存服务器配置，请重试。",
   "serverSignOutRequired": "正在退出登录，请稍候重试。",
-  "serverSignOutFailed": "无法从系统凭据库清除原登录凭据。请解锁凭据库或允许访问，然后重试。",
+  "serverSignOutFailed": "无法清除原登录状态。请确认 LinkSense 可以读写应用数据目录，然后重试。",
   "serverUpdateRequired": "此 LinkSense 实例要求桌面客户端 {version} 或更高版本。请先升级客户端。",
   "closeToTray": "关闭后保留在菜单栏",
   "closeToTrayWindows": "关闭后保留在系统托盘",

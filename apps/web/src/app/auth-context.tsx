@@ -38,13 +38,11 @@ import { z } from "zod"
 import {
   clearDesktopSession,
   isDesktopHost,
-  isMacDesktopHost,
   supportsDesktopWorkbench,
 } from "@/adapters/desktop/desktop-adapter"
 
 const AUTH_RESTORE_RETRY_DELAY_MS = 2_000
 const AUTH_RESTORE_MAX_ATTEMPTS = 3
-const KEYCHAIN_HINT_DELAY_MS = 3_000
 type AccountIdentity = Pick<User, "id" | "role">
 
 function isAccountScopedQuery(query: Query) {
@@ -333,16 +331,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     let token = getAccessToken()
     let generation = 0
     let retryTimer: number | null = null
-    let keychainHintTimer: number | null = null
-    const clearKeychainHint = () => {
-      if (keychainHintTimer === null) return
-      window.clearTimeout(keychainHintTimer)
-      keychainHintTimer = null
-      setRestoreCredentialStoreStatus(undefined)
-    }
     const cancelRestore = () => {
       generation += 1
-      clearKeychainHint()
       if (retryTimer !== null) {
         window.clearTimeout(retryTimer)
         retryTimer = null
@@ -365,21 +355,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             return
           }
         } else {
-          if (
-            !skipRefresh &&
-            attempt === 1 &&
-            isMacDesktopHost() &&
-            supportsDesktopWorkbench()
-          ) {
-            keychainHintTimer = window.setTimeout(() => {
-              if (isLoginSessionCurrent(loginSessionBoundary) && isCurrent()) {
-                setRestoreCredentialStoreStatus("keychain-pending")
-              }
-            }, KEYCHAIN_HINT_DELAY_MS)
-          }
-          const session = await refreshSession().finally(() => {
-            if (restoreGeneration === generation) clearKeychainHint()
-          })
+          const session = await refreshSession()
           if (
             restoreGeneration !== generation ||
             !isLoginSessionCurrent(loginSessionBoundary)

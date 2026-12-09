@@ -150,7 +150,7 @@ export function BootstrapGate() {
       hasMaintenanceAdminEntry()
 
     if (isAdmin || isAdminEntryRoute) return content
-    if (status === "loading") return <SessionRestoreLoading />
+    if (status === "loading") return <LoadingState fullScreen />
     return <MaintenancePage maintenance={bootstrap.maintenance} />
   }
   return content
@@ -164,7 +164,7 @@ export function ProtectedRoute() {
   if (status === "authenticated" && user?.id && destinationUserId !== user.id) {
     setDestinationUserId(user.id)
   }
-  if (status === "loading") return <SessionRestoreLoading />
+  if (status === "loading") return <LoadingState fullScreen />
   if (status === "error") return <SessionRestoreError />
   if (status === "anonymous") {
     const from =
@@ -209,25 +209,12 @@ export function PublicAuthRoute() {
     }
   }, [location.pathname, location.state, status])
 
-  if (status === "loading") return <SessionRestoreLoading />
+  if (status === "loading") return <LoadingState fullScreen />
   if (status === "error") return <SessionRestoreError />
   if (status === "authenticated") {
     return <AuthenticatedRedirect state={location.state} />
   }
   return <Outlet />
-}
-
-function SessionRestoreLoading() {
-  const { t } = useTranslation()
-  const { restoreCredentialStoreStatus } = useAuth()
-  const showKeychainHint = restoreCredentialStoreStatus === "keychain-pending"
-  return (
-    <LoadingState
-      fullScreen
-      visibleLabel={showKeychainHint}
-      label={showKeychainHint ? t("desktopLogin.keychainRestoreHint") : undefined}
-    />
-  )
 }
 
 function SessionRestoreError() {

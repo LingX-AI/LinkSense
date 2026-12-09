@@ -17,7 +17,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/netproxy"
 )
 
@@ -258,9 +257,9 @@ func (t *sessionTransport) roundTrip(request *http.Request, offline *accountLeas
 		if !blocked {
 			data, err = t.store.Get(t.secretKey())
 		} else {
-			err = mygo.ErrSecretNotFound
+			err = errDesktopCredentialNotFound
 		}
-		if err != nil && !errors.Is(err, mygo.ErrSecretNotFound) {
+		if err != nil && !errors.Is(err, errDesktopCredentialNotFound) {
 			return nil, errors.New("DESKTOP_CREDENTIAL_STORE_UNAVAILABLE")
 		}
 		if err == nil {
@@ -597,7 +596,7 @@ func (t *sessionTransport) invalidateSessionLocked() error {
 	if t.signedOutPath != "" {
 		markerErr = os.MkdirAll(filepath.Dir(t.signedOutPath), 0o700)
 		if markerErr == nil {
-			// This non-secret marker prevents restoring a credential that the OS store could not delete.
+			// This non-secret marker prevents restoring a credential the store could not delete.
 			markerErr = os.WriteFile(t.signedOutPath, []byte("signed-out\n"), 0o600)
 		}
 	}

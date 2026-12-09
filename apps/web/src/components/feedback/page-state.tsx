@@ -24,13 +24,11 @@ export function LoadingState({
   variant = "default",
   fill = false,
   fullScreen = false,
-  visibleLabel = false,
 }: {
   label?: string
   variant?: "default" | "workspace"
   fill?: boolean
   fullScreen?: boolean
-  visibleLabel?: boolean
 }) {
   const { t } = useTranslation()
   const productName = useProductName()
@@ -68,18 +66,16 @@ export function LoadingState({
       </div>
     )
   }
-  const showFullScreenLabel = fullScreen && visibleLabel
   return (
     <div
       className={cn(
         "page-state page-state-loading",
         fill && "size-full",
         fullScreen &&
-          "page-state-loading-fullscreen fixed inset-0 z-50 bg-background",
-        showFullScreenLabel && "flex-col"
+          "page-state-loading-fullscreen fixed inset-0 z-50 bg-background"
       )}
       role="status"
-      aria-busy={showFullScreenLabel ? undefined : true}
+      aria-busy="true"
       aria-live="polite"
     >
       {fullScreen && (
@@ -88,15 +84,7 @@ export function LoadingState({
           className="h-6 motion-safe:animate-pulse sm:h-7"
         />
       )}
-      <span
-        className={
-          showFullScreenLabel
-            ? "max-w-md text-sm leading-6 wrap-anywhere text-muted-foreground"
-            : fullScreen
-              ? "sr-only"
-              : "shimmer"
-        }
-      >
+      <span className={fullScreen ? "sr-only" : "shimmer"}>
         {label ?? t("common.pageLoading")}
       </span>
     </div>

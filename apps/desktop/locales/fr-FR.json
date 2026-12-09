@@ -24,7 +24,7 @@
   "serverProfileInvalid": "La configuration de serveur enregistrée est invalide. Reconnectez-vous.",
   "serverSaveFailed": "Impossible d’enregistrer la configuration du serveur. Réessayez.",
   "serverSignOutRequired": "La déconnexion est en cours. Patientez un instant, puis réessayez.",
-  "serverSignOutFailed": "Impossible de supprimer les identifiants de la session précédente. Déverrouillez le gestionnaire d’identifiants du système ou autorisez l’accès, puis réessayez.",
+  "serverSignOutFailed": "Impossible d’effacer la session précédente. Vérifiez que LinkSense peut lire et écrire dans son dossier de données, puis réessayez.",
   "serverUpdateRequired": "Cette instance LinkSense nécessite la version {version} ou ultérieure de l’application. Mettez à jour l’application avant de vous connecter.",
   "closeToTray": "Conserver dans la barre des menus",
   "closeToTrayWindows": "Conserver dans la zone de notification",

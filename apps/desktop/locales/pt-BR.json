@@ -24,7 +24,7 @@
   "serverProfileInvalid": "A configuração de servidor salva é inválida. Conecte novamente.",
   "serverSaveFailed": "Não foi possível salvar a configuração do servidor. Tente novamente.",
   "serverSignOutRequired": "A sessão ainda está sendo encerrada. Aguarde um momento e tente novamente.",
-  "serverSignOutFailed": "Não foi possível apagar as credenciais da sessão anterior. Desbloqueie o gerenciador de credenciais do sistema ou permita o acesso e tente novamente.",
+  "serverSignOutFailed": "Não foi possível apagar a sessão anterior. Verifique se o LinkSense pode ler e gravar na pasta de dados do aplicativo e tente novamente.",
   "serverUpdateRequired": "Esta instância do LinkSense exige a versão {version} ou posterior do aplicativo. Atualize o aplicativo antes de conectar.",
   "closeToTray": "Manter na barra de menus",
   "closeToTrayWindows": "Manter na área de notificação",

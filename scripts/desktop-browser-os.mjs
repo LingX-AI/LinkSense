@@ -60,14 +60,15 @@ async function main() {
     const env = {
       LINKSENSE_DESKTOP_BROWSER_OS_DRIVER: helper,
       LINKSENSE_DESKTOP_BROWSER_RESTORE_ORIGIN: "",
+      LINKSENSE_DESKTOP_BROWSER_EXPECT_SIGNED_OUT: "",
       LINKSENSE_DESKTOP_WEB_DIST: path.join(root, "apps/web/dist"),
       TMPDIR: fixture,
     };
     const args = ["-test.v", "-test.run", "^TestNativeBrowserSignInRoundTrip$", "-test.timeout", "90s"];
-    await run(executable, args, { env: { ...env, LINKSENSE_DESKTOP_BROWSER_FORCE_EXIT_AFTER_STORE: "" } });
+    await run(executable, args, { env });
     try {
       await access(path.join(dataRoot, "credentials.json"));
-      throw new Error("The system credential test created a plaintext credential file");
+      throw new Error("The desktop sign-in created a legacy plaintext credential file");
     } catch (error) {
       if (!(error instanceof Error) || !("code" in error) || error.code !== "ENOENT") throw error;
     }

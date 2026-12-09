@@ -24,7 +24,7 @@
   "serverProfileInvalid": "The saved server configuration is invalid. Connect again.",
   "serverSaveFailed": "The server configuration could not be saved. Try again.",
   "serverSignOutRequired": "Sign-out is still in progress. Wait a moment and try again.",
-  "serverSignOutFailed": "Couldn’t clear the previous sign-in from your system credential store. Unlock it or allow access, then try again.",
+  "serverSignOutFailed": "Couldn’t clear the previous sign-in. Check that LinkSense can read and write its app data folder, then try again.",
   "serverUpdateRequired": "This LinkSense instance requires desktop version {version} or later. Update the app before connecting.",
   "closeToTray": "Keep in Menu Bar",
   "closeToTrayWindows": "Keep running in the notification area",

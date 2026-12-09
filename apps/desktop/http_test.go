@@ -14,8 +14,6 @@ import (
 	"sync"
 	"testing"
 	"time"
-
-	"github.com/egoist/mygo"
 )
 
 type memoryCredentialStore struct {
@@ -32,7 +30,7 @@ func (s *memoryCredentialStore) Get(key string) ([]byte, error) {
 	}
 	value, ok := s.values[key]
 	if !ok {
-		return nil, mygo.ErrSecretNotFound
+		return nil, errDesktopCredentialNotFound
 	}
 	return value, nil
 }

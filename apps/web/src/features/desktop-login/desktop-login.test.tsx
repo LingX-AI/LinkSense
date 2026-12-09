@@ -48,7 +48,6 @@ const request = {
 const search = `?${new URLSearchParams(request)}`
 const replace = vi.fn()
 const credentialRestoreKeys = [
-  "keychainRestoreHint",
   "credentialRestoreFailedTitle",
   "credentialRestoreFailedDescription",
 ] as const

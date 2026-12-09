@@ -3,10 +3,12 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -72,9 +74,17 @@ func TestNativeBrowserSignInRoundTrip(t *testing.T) {
 		if osDriver == "" || err != nil || server.Scheme != "http" || !net.ParseIP(server.Hostname()).IsLoopback() {
 			t.Fatal("session restore requires the parent-owned loopback fixture")
 		}
-		store := newDesktopCredentialStore()
+		store := newDesktopCredentialStore(dataRoot)
 		desktop.configure(testServerProfile(server.String()), store, dataRoot)
-		if _, err := store.Get(desktop.session.secretKey()); err != nil {
+		signedOut := os.Getenv("LINKSENSE_DESKTOP_BROWSER_EXPECT_SIGNED_OUT") == "1"
+		expected := signedIn
+		_, err = store.Get(desktop.session.secretKey())
+		if signedOut {
+			if !errors.Is(err, errDesktopCredentialNotFound) {
+				t.Fatal("the new app process could still read the signed-out session")
+			}
+			expected = whiteboxDesktopLogin
+		} else if err != nil {
 			t.Fatal("the fresh app process could not read the stored desktop session")
 		}
 		var browserCalls atomic.Int32
@@ -85,11 +95,11 @@ func TestNativeBrowserSignInRoundTrip(t *testing.T) {
 		desktop.openMainWindow()
 		win := desktop.mainWindow()
 		defer win.Destroy()
-		whiteboxWaitContext(t, ctx, win.Page(), signedIn)
+		whiteboxWaitContext(t, ctx, win.Page(), expected)
 		if browserCalls.Load() != 0 {
 			t.Fatal("the fresh app process opened the browser instead of restoring its session")
 		}
-		fmt.Printf("BROWSER_WHITEBOX_RESTORED_PID=%d\n", os.Getpid())
+		fmt.Printf("BROWSER_WHITEBOX_RESTARTED_PID=%d\n", os.Getpid())
 		return
 	}
 	var browserLogins atomic.Int32
@@ -208,6 +218,7 @@ func TestNativeBrowserSignInRoundTrip(t *testing.T) {
 	defer api.Close()
 	server, _ := url.Parse(api.URL)
 	var store credentialStore = &memoryCredentialStore{}
+	var encryptedSessionFile string
 	var bundle string
 	if osDriver != "" {
 		executable, err := os.Executable()
@@ -218,7 +229,10 @@ func TestNativeBrowserSignInRoundTrip(t *testing.T) {
 		if !strings.HasSuffix(bundle, ".app") {
 			t.Fatal("OS browser whitebox requires a macOS test bundle")
 		}
-		store = newDesktopCredentialStore()
+		encrypted := newDesktopCredentialStore(dataRoot)
+		store = encrypted
+		encryptedSessionFile = filepath.Join(encrypted.directory,
+			credentialFileName(serverCredentialKey(testServerProfile(server.String()).InstanceID, server, "refresh")))
 		t.Cleanup(mygo.App.OnOpenURL(desktop.handleOpenURL))
 	}
 	desktop.configure(testServerProfile(server.String()), store, dataRoot)
@@ -299,8 +313,11 @@ func TestNativeBrowserSignInRoundTrip(t *testing.T) {
 		if _, err := store.Get(desktop.session.secretKey()); err != nil {
 			t.Fatal("browser handoff did not populate the native credential store")
 		}
-		if osDriver != "" && os.Getenv("LINKSENSE_DESKTOP_BROWSER_FORCE_EXIT_AFTER_STORE") == "1" {
-			os.Exit(23) // Bypass t.Cleanup to verify the parent's crash cleanup.
+		if encryptedSessionFile != "" {
+			if raw, err := os.ReadFile(encryptedSessionFile); err != nil || len(raw) == 0 ||
+				bytes.Contains(raw, []byte(refreshToken)) {
+				t.Fatal("browser sign-in did not persist an encrypted session")
+			}
 		}
 		if logins := browserLogins.Load(); logins != 1 {
 			t.Fatalf("sign-in attempt %d: browser session starts=%d, want exactly one across both attempts", attempt, logins)
@@ -321,28 +338,36 @@ func TestNativeBrowserSignInRoundTrip(t *testing.T) {
 		if err != nil {
 			t.Fatal("the signed test executable is unavailable")
 		}
-		restoreContext, stop := context.WithTimeout(ctx, 20*time.Second)
-		command := exec.CommandContext(restoreContext, executable,
-			"-test.v", "-test.run", "^TestNativeBrowserSignInRoundTrip$", "-test.timeout", "30s")
-		command.Env = append(os.Environ(),
-			"LINKSENSE_DESKTOP_BROWSER_RESTORE_ORIGIN="+api.URL,
-			"LINKSENSE_DESKTOP_BROWSER_FORCE_EXIT_AFTER_STORE=")
-		command.WaitDelay = time.Second
-		output, err := command.CombinedOutput()
-		stop()
-		if err != nil {
-			t.Fatalf("the fresh app process did not restore its session: %s", output)
+		verifyRestart := func(expectSignedOut string) {
+			restoreContext, stop := context.WithTimeout(ctx, 20*time.Second)
+			defer stop()
+			command := exec.CommandContext(restoreContext, executable,
+				"-test.v", "-test.run", "^TestNativeBrowserSignInRoundTrip$", "-test.timeout", "30s")
+			command.Env = append(os.Environ(),
+				"LINKSENSE_DESKTOP_BROWSER_RESTORE_ORIGIN="+api.URL,
+				"LINKSENSE_DESKTOP_BROWSER_EXPECT_SIGNED_OUT="+expectSignedOut)
+			command.WaitDelay = time.Second
+			output, err := command.CombinedOutput()
+			if err != nil || !strings.Contains(string(output), "BROWSER_WHITEBOX_RESTARTED_PID=") {
+				t.Fatalf("the fresh app process did not reach the expected sign-in state: %s", output)
+			}
+			fmt.Print(string(output))
 		}
-		if !strings.Contains(string(output), "BROWSER_WHITEBOX_RESTORED_PID=") || nativeRefreshes.Load() <= before {
+		verifyRestart("0")
+		if nativeRefreshes.Load() <= before {
 			t.Fatal("the fresh app process did not authenticate with its stored session")
 		}
-		fmt.Print(string(output))
-		if browserLogins.Load() != 1 || browserAuthorizations.Load() != 2 {
-			t.Fatal("restoring the fresh app process created another browser authorization")
-		}
 		whiteboxSignOut(t, ctx, page)
-		if _, err := store.Get(desktop.session.secretKey()); err != mygo.ErrSecretNotFound {
-			t.Fatal("sign-out did not remove the persisted desktop session")
+		if _, err := os.Lstat(encryptedSessionFile); !errors.Is(err, os.ErrNotExist) {
+			t.Fatal("sign-out did not remove the encrypted session file")
+		}
+		before = nativeRefreshes.Load()
+		verifyRestart("1")
+		if nativeRefreshes.Load() != before {
+			t.Fatal("the fresh app process authenticated after sign-out")
+		}
+		if browserLogins.Load() != 1 || browserAuthorizations.Load() != 2 {
+			t.Fatal("restarting the fresh app process created another browser authorization")
 		}
 	}
 }

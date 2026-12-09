@@ -336,13 +336,13 @@ func (msgs Messages) ServerSignOutRequired() string {
 	return Catalog.Format(msgs.locale, "serverSignOutRequired", nil)
 }
 
-// ServerSignOutFailed says "无法从系统凭据库清除原登录凭据。请解锁凭据库或允许访问，然后重试。"
+// ServerSignOutFailed says "无法清除原登录状态。请确认 LinkSense 可以读写应用数据目录，然后重试。"
 // in the language the app shows.
 func ServerSignOutFailed() string {
 	return i18n.Say(func(l string) string { return In(l).ServerSignOutFailed() })
 }
 
-// ServerSignOutFailed says "无法从系统凭据库清除原登录凭据。请解锁凭据库或允许访问，然后重试。"
+// ServerSignOutFailed says "无法清除原登录状态。请确认 LinkSense 可以读写应用数据目录，然后重试。"
 // in the language of msgs.
 func (msgs Messages) ServerSignOutFailed() string {
 	return Catalog.Format(msgs.locale, "serverSignOutFailed", nil)

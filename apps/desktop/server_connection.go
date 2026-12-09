@@ -64,7 +64,7 @@ func (d *Desktop) activateServerProfile(profile ServerProfile, fixed bool, dataR
 	d.connectionFlow = nil
 	d.pendingConnectOrigin = ""
 	d.mu.Unlock()
-	d.configure(*validated, newDesktopCredentialStore(), dataRoot)
+	d.configure(*validated, newDesktopCredentialStore(dataRoot), dataRoot)
 	d.openMainWindow()
 	if runtime.GOOS == "darwin" || runtime.GOOS == "windows" {
 		if !d.shellInstalled {
@@ -463,7 +463,7 @@ func (t *sessionTransport) clearRefreshSessionForServerChange() error {
 	if !t.active() {
 		return errors.New("DESKTOP_HOST_NOT_READY")
 	}
-	// Keep the account and active task available unless the system store
+	// Keep the account and active task available unless the credential store
 	// confirms that the old refresh credential is gone.
 	if err := t.store.Delete(t.secretKey()); err != nil {
 		return errors.New("DESKTOP_CREDENTIAL_STORE_UNAVAILABLE")

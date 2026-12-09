@@ -85,12 +85,18 @@ flow uses a random state value and S256 PKCE. The browser returns a one-time cod
 to `linksense-desktop://auth/callback`, and Go exchanges it through
 `POST /api/v1/auth/desktop/exchange`.
 
-MyGo Secrets stores the refresh credential in macOS Keychain or Windows
-Credential Manager. The WebView keeps its access token in memory. The user-data
-directory stores public instance metadata, local Codex state, and public
-preferences. It contains no plaintext credential file. The `ServerProfile`
-contains only the instance ID, origin, display name, desktop login path, and
-minimum Desktop version.
+LinkSense stores the refresh credential and offline account proof in an
+encrypted file scoped to the server instance and origin. A random encryption
+key lives in the app's private data directory. Sign-in and session restoration
+require no access to macOS Keychain or Windows Credential Manager. The WebView
+keeps its access token in memory. A program running as the same OS user can
+read both the key and the encrypted session, so keep the private directory
+out of shared folders and backups distributed to others.
+
+The first launch after upgrading from a system credential store requires
+signing in again. Sign in to the same instance and account to reopen existing
+local task history. The `ServerProfile` contains only the instance ID, origin,
+display name, desktop login path, and minimum Desktop version.
 
 In a generic package, **Change Server Address…** opens the native connection
 window from the LinkSense menu on macOS, the File menu on Windows, the tray

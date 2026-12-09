@@ -40,7 +40,6 @@ vi.mock("@/adapters/desktop/desktop-adapter", async (original) => ({
   getDesktopServerUrl: () =>
     native.platform === "legacy" || native.platform === "web" ? null : server,
   isDesktopHost: () => native.platform !== "web",
-  isMacDesktopHost: () => native.platform === "darwin",
   supportsDesktopWorkbench: () =>
     native.platform === "darwin" || native.platform === "windows",
   clearDesktopSession: native.clear,
@@ -168,56 +167,35 @@ afterEach(() => {
 })
 
 describe("restoring a saved Desktop session", () => {
-  it("shows the Keychain hint only while a slow native refresh is pending", async () => {
-    native.platform = "darwin"
-    vi.useFakeTimers()
-    const refresh = deferredResponse()
-    const profile = deferredResponse()
-    const fetch = vi
-      .fn()
-      .mockReturnValueOnce(refresh.promise)
-      .mockReturnValueOnce(profile.promise)
-    vi.stubGlobal("fetch", fetch)
+  it.each(["darwin", "windows"])(
+    "restores the session on %s after a slow refresh and profile read",
+    async (platform) => {
+      native.platform = platform
+      vi.useFakeTimers()
+      const refresh = deferredResponse()
+      const profile = deferredResponse()
+      const fetch = vi
+        .fn()
+        .mockReturnValueOnce(refresh.promise)
+        .mockReturnValueOnce(profile.promise)
+      vi.stubGlobal("fetch", fetch)
 
-    renderRestore("/desktop/local")
-    expect(screen.queryByText(keychainHint)).not.toBeInTheDocument()
+      renderRestore("/desktop/local")
+      await act(() => vi.advanceTimersByTimeAsync(3_000))
+      expect(fetch).toHaveBeenCalledOnce()
+      expect(screen.getByRole("status")).toHaveAttribute("aria-busy", "true")
+      expect(screen.queryByText(keychainHint)).not.toBeInTheDocument()
 
-    await act(() => vi.advanceTimersByTimeAsync(3_000))
-    expect(fetch).toHaveBeenCalledOnce()
-    expect(screen.getByRole("status")).toHaveTextContent(keychainHint)
-    expect(screen.getByText(keychainHint)).toBeVisible()
-    expect(screen.getByRole("status")).not.toHaveAttribute("aria-busy", "true")
+      await act(async () => refresh.resolve(json(savedSession())))
+      expect(fetch).toHaveBeenCalledTimes(2)
+      expect(screen.getByRole("status")).toHaveAttribute("aria-busy", "true")
 
-    await act(async () => refresh.resolve(json(savedSession())))
-    expect(fetch).toHaveBeenCalledTimes(2)
-    expect(screen.getByRole("status")).toBeVisible()
-    expect(screen.queryByText(keychainHint)).not.toBeInTheDocument()
+      await act(async () => profile.resolve(json(user)))
+      expect(screen.getByRole("heading", { name: "Workbench" })).toBeVisible()
+    }
+  )
 
-    await act(async () => profile.resolve(json(user)))
-    expect(screen.getByRole("heading", { name: "Workbench" })).toBeVisible()
-  })
-
-  it("does not mention Keychain during a fast refresh or a slow profile read", async () => {
-    native.platform = "darwin"
-    vi.useFakeTimers()
-    const profile = deferredResponse()
-    const fetch = vi
-      .fn()
-      .mockResolvedValueOnce(json(savedSession()))
-      .mockReturnValueOnce(profile.promise)
-    vi.stubGlobal("fetch", fetch)
-
-    renderRestore("/desktop/local")
-    await act(() => vi.advanceTimersByTimeAsync(3_000))
-
-    expect(fetch).toHaveBeenCalledTimes(2)
-    expect(screen.getByRole("status")).toBeVisible()
-    expect(screen.queryByText(keychainHint)).not.toBeInTheDocument()
-    await act(async () => profile.resolve(json(user)))
-    expect(screen.getByRole("heading", { name: "Workbench" })).toBeVisible()
-  })
-
-  it("shows credential guidance after a refusal and retries only on request", async () => {
+  it("shows a local storage error and retries only on request", async () => {
     native.platform = "darwin"
     vi.useFakeTimers()
     const rejected = deferredResponse()
@@ -229,12 +207,10 @@ describe("restoring a saved Desktop session", () => {
 
     renderRestore()
     await act(() => vi.advanceTimersByTimeAsync(3_000))
-    expect(screen.getByText(keychainHint)).toBeVisible()
-
+    expect(fetch).toHaveBeenCalledOnce()
     await act(async () => rejected.reject(credentialStoreError()))
-    expect(screen.queryByText(keychainHint)).not.toBeInTheDocument()
     expect(screen.getByRole("heading", { name: restoreError })).toBeVisible()
-    expect(screen.getByRole("alert")).toHaveTextContent("系统凭据存储")
+    expect(screen.getByRole("alert")).toHaveTextContent("应用数据目录")
     await act(() => vi.advanceTimersByTimeAsync(8_000))
     expect(fetch).toHaveBeenCalledOnce()
 
@@ -245,23 +221,19 @@ describe("restoring a saved Desktop session", () => {
     expect(screen.queryByText(restoreError)).not.toBeInTheDocument()
   })
 
-  it.each(["web", "windows"])(
-    "does not show Keychain guidance during a slow refresh on %s",
-    async (platform) => {
-      native.platform = platform
-      vi.useFakeTimers()
-      const delayed = deferredResponse()
-      vi.stubGlobal("fetch", vi.fn().mockReturnValue(delayed.promise))
-      renderRestore()
-
-      await act(() => vi.advanceTimersByTimeAsync(3_000))
-      expect(screen.getByRole("status")).toBeVisible()
-      expect(screen.queryByText(keychainHint)).not.toBeInTheDocument()
-
-      await act(async () => delayed.resolve(json(null, 401)))
-      expect(screen.getByRole("heading", { name: "Login page" })).toBeVisible()
-    }
-  )
+  it("returns to Web sign-in when a delayed refresh finds no session", async () => {
+    native.platform = "web"
+    vi.useFakeTimers()
+    const delayed = deferredResponse()
+    const fetch = vi.fn().mockReturnValue(delayed.promise)
+    vi.stubGlobal("fetch", fetch)
+    renderRestore()
+    await act(() => vi.advanceTimersByTimeAsync(3_000))
+    expect(fetch).toHaveBeenCalledOnce()
+    expect(screen.getByRole("status")).toBeVisible()
+    await act(async () => delayed.resolve(json(null, 401)))
+    expect(screen.getByRole("heading", { name: "Login page" })).toBeVisible()
+  })
 })
 
 describe("desktop cancellation with real auth effects", () => {
