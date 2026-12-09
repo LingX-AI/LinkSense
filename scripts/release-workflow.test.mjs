@@ -129,6 +129,17 @@ test("installer platform jobs distinguish native scripts, distribution container
   assert.doesNotMatch(JSON.stringify([platforms, lifecycle]), /"(?:contents|packages)":"write"|docker push|gh release create|publish-release\.mjs|self-hosted/u)
 })
 
+test("root-run installation reports return to the runner user before upload, even after a failed smoke", () => {
+  const lifecycle = parse(readFileSync(path.join(root, ".github/workflows/installer-smoke.yml"), "utf8"))
+  for (const job of [lifecycle.jobs.ubuntu, parse(workflow).jobs["installation-smoke"]]) {
+    const upload = job.steps.findIndex(step => step.uses?.startsWith("actions/upload-artifact@"))
+    const handoff = job.steps[upload - 1]
+    assert.equal(handoff.if, "always()")
+    assert.match(handoff.run, /sudo chown -hR "\$\(id -u\):\$\(id -g\)" installation-reports/u)
+    assert.doesNotMatch(handoff.run, /\bchmod\b/u)
+  }
+})
+
 test("CodeQL initialization and analysis use the same pinned release", () => {
   const security = parse(readFileSync(path.join(root, ".github/workflows/security.yml"), "utf8"))
   const actions = security.jobs.codeql.steps
