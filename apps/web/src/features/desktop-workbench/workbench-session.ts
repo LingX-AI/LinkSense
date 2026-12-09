@@ -13,6 +13,8 @@ import {
   type LoginSessionBoundary,
 } from "@/api/session"
 
+import type { ConversationDraftStorage } from "@/features/conversations/conversation-local-draft"
+
 import type {
   LocalCodexApprovalPolicy,
   LocalCodexPendingSubmission,
@@ -26,6 +28,7 @@ export type TaskApprovalPolicies = Partial<
 
 export const TaskSessionContext = createContext<{
   drafts: TaskDrafts
+  cloudDraftStorage: ConversationDraftStorage
   setDrafts: Dispatch<SetStateAction<TaskDrafts>>
   submissions: TaskSubmissions
   setSubmissions: Dispatch<SetStateAction<TaskSubmissions>>

@@ -1,4 +1,12 @@
-import { Profiler, useCallback, useEffect, useRef, useState } from "react"
+import {
+  lazy,
+  Profiler,
+  Suspense,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react"
 import {
   LogOutIcon,
   PanelLeftCloseIcon,
@@ -20,6 +28,10 @@ import {
 import { isWindowsDesktopHost } from "@/adapters/desktop/desktop-adapter"
 import type { LoginSessionBoundary } from "@/api/session"
 import { useAuth } from "@/app/auth-state"
+import { useBootstrap } from "@/app/bootstrap-state"
+import { z } from "zod"
+
+import { LoadingState } from "@/components/feedback/page-state"
 import { useSignOutConfirmation } from "@/components/auth/use-sign-out-confirmation"
 import { Button, buttonVariants } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -33,17 +45,28 @@ import {
   recordDesktopInteractive,
   recordDesktopRendererCommit,
 } from "./desktop-performance"
-import { desktopLocalPath, desktopSettingsPath } from "./paths"
+import { desktopCloudPath, desktopLocalPath, desktopSettingsPath } from "./paths"
+import { DesktopExecutionPicker } from "./execution-picker"
 import { useLocalCodex } from "./use-local-codex"
 import { WorkbenchPane } from "./workbench-parts"
 import { useDesktopTaskSession, useWorkbenchLogin } from "./workbench-session"
 
+const CloudHistory = lazy(() =>
+  import("./cloud-history").then((module) => ({ default: module.CloudHistory }))
+)
+const CloudTask = lazy(() => import("./cloud-task"))
+
 export default function DesktopWorkbench() {
   const { user } = useAuth()
   const login = useWorkbenchLogin()
-  const { pane, selection } = useParams()
-  if (pane !== "local") {
+  const { bootstrap } = useBootstrap()
+  const { pane, selection, conversationId } = useParams()
+  const cloud = conversationId !== undefined
+  if (pane !== "local" && !cloud) {
     return <Navigate to={desktopLocalPath} replace />
+  }
+  if (cloud && conversationId !== "new" && !z.uuid().safeParse(conversationId).success) {
+    return <Navigate to={desktopCloudPath} replace />
   }
   if (!user) return null
   return (
@@ -51,7 +74,9 @@ export default function DesktopWorkbench() {
       key={`${user.id}:${login}`}
       ownerId={user.id}
       login={login}
-      selection={selection}
+      cloud={cloud}
+      cloudAvailable={bootstrap?.desktop_cloud_tasks === true}
+      selection={cloud && conversationId !== "new" ? conversationId : selection}
     />
   )
 }
@@ -60,11 +85,15 @@ export function SignedInWorkbench({
   ownerId,
   login,
   selection,
+  cloud = false,
+  cloudAvailable = false,
   offlineRetry,
 }: {
   ownerId: string
   login: LoginSessionBoundary
   selection: string | undefined
+  cloud?: boolean
+  cloudAvailable?: boolean
   offlineRetry?: () => void
 }) {
   const { t } = useTranslation()
@@ -72,7 +101,8 @@ export function SignedInWorkbench({
   const navigate = useNavigate()
   const { openSignOutConfirmation, signOutDialog } = useSignOutConfirmation()
   const readOnly = offlineRetry !== undefined
-  const codex = useLocalCodex(ownerId, login, readOnly)
+  const codex = useLocalCodex(ownerId, login, readOnly, !cloud)
+  const newTaskPath = cloud ? desktopCloudPath : desktopLocalPath
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
   const { drafts, setDrafts, submissions, setSubmissions } =
     useDesktopTaskSession()
@@ -81,7 +111,7 @@ export function SignedInWorkbench({
   )
   const searchTrigger = useRef<HTMLButtonElement>(null)
   const searchInput = useRef<HTMLInputElement>(null)
-  const searchScope = "local"
+  const searchScope = cloud ? "cloud" : "local"
   if (search && search.scope !== searchScope) setSearch(null)
   const searchValue = search?.value ?? ""
   const searchText = searchValue.trim()
@@ -144,7 +174,7 @@ export function SignedInWorkbench({
         !readOnly
       ) {
         event.preventDefault()
-        void navigate(desktopLocalPath)
+        void navigate(newTaskPath)
         return
       }
       if (event.key !== "F6" || !isWindowsDesktopHost()) return
@@ -167,7 +197,7 @@ export function SignedInWorkbench({
     }
     window.addEventListener("keydown", onKeyDown)
     return () => window.removeEventListener("keydown", onKeyDown)
-  }, [navigate, readOnly, sidebarCollapsed])
+  }, [navigate, newTaskPath, readOnly, sidebarCollapsed])
   const footer = (
     <div className="flex min-w-0 items-center justify-between gap-1">
       {!readOnly && (
@@ -206,7 +236,7 @@ export function SignedInWorkbench({
     <Profiler id="desktop-workbench" onRender={recordDesktopRendererCommit}>
       <div
         data-slot="desktop-workbench"
-        data-pane="local"
+        data-pane={searchScope}
         className="flex h-dvh min-h-0 flex-col overflow-hidden bg-(--app-canvas) font-interface text-sm text-foreground"
       >
         <a
@@ -275,7 +305,7 @@ export function SignedInWorkbench({
             <div className="flex shrink-0 flex-col gap-2 px-3 pt-2 pb-3">
               {!readOnly && (
                 <Link
-                  to={desktopLocalPath}
+                  to={newTaskPath}
                   aria-current={selection ? undefined : "page"}
                   aria-keyshortcuts="Meta+N Control+N"
                   className={cn(
@@ -287,11 +317,35 @@ export function SignedInWorkbench({
                   {t("desktopWorkbench.newLocalTask")}
                 </Link>
               )}
+              {!readOnly && (
+                <nav
+                  aria-label={t("desktopWorkbench.executionLocation")}
+                  className="grid grid-cols-2 gap-0.5 rounded-lg bg-(--app-workbench-context-surface) p-0.5"
+                >
+                  {[
+                    { to: desktopLocalPath, label: "device", current: !cloud },
+                    { to: desktopCloudPath, label: "cloud", current: cloud },
+                  ].map(({ to, label, current }) => (
+                    <Link
+                      key={label}
+                      to={to}
+                      aria-current={current ? "true" : undefined}
+                      className={cn(
+                        buttonVariants({ variant: "ghost", size: "sm" }),
+                        "h-auto min-h-8 min-w-0 rounded-md px-1 text-center text-xs leading-tight whitespace-normal motion-reduce:transition-none",
+                        current && "bg-(--app-composer) shadow-xs hover:bg-(--app-composer)"
+                      )}
+                    >
+                      {t(`desktopWorkbench.${label}`)}
+                    </Link>
+                  ))}
+                </nav>
+              )}
               {search !== null && (
                 <div
                   id="desktop-workbench-filter"
                   role="search"
-                  aria-label={t("desktopWorkbench.localHistory")}
+                  aria-label={t(cloud ? "desktopWorkbench.cloudHistory" : "desktopWorkbench.localHistory")}
                   className="flex min-w-0 items-center gap-1 rounded-xl border border-(--app-workbench-composer-border) bg-(--app-composer) p-1 shadow-[var(--app-workbench-primary-shadow)]"
                   onKeyDown={(event) => {
                     if (
@@ -334,11 +388,19 @@ export function SignedInWorkbench({
             </div>
           }
           sidebar={
-            <LocalHistory
-              codex={codex}
-              filter={searchText}
-              selectedThreadId={selection}
-            />
+            cloud ? (
+              cloudAvailable && (
+                <Suspense fallback={<LoadingState />}>
+                  <CloudHistory login={login} filter={searchText} />
+                </Suspense>
+              )
+            ) : (
+              <LocalHistory
+                codex={codex}
+                filter={searchText}
+                selectedThreadId={selection}
+              />
+            )
           }
         >
           {offlineRetry && (
@@ -351,17 +413,31 @@ export function SignedInWorkbench({
               </Button>
             </div>
           )}
-          <LocalWorkbench
-            threadId={selection}
-            codex={codex}
-            login={login}
-            readOnly={readOnly}
-            draft={readOnly ? "" : (drafts[draftKey] ?? "")}
-            onDraftChange={updateDraft}
-            submission={readOnly ? undefined : submissions[draftKey]}
-            onSubmissionUncertain={retainUncertainSubmission}
-            onSubmissionResolved={clearSubmission}
-          />
+          {cloud ? (
+            <Suspense fallback={<LoadingState fill />}>
+              <CloudTask
+                key={login}
+                conversationId={selection}
+                available={cloudAvailable}
+                login={login}
+              />
+            </Suspense>
+          ) : (
+            <LocalWorkbench
+              threadId={selection}
+              codex={codex}
+              login={login}
+              readOnly={readOnly}
+              executionPicker={
+                !readOnly && !selection ? <DesktopExecutionPicker cloud={false} /> : undefined
+              }
+              draft={readOnly ? "" : (drafts[draftKey] ?? "")}
+              onDraftChange={updateDraft}
+              submission={readOnly ? undefined : submissions[draftKey]}
+              onSubmissionUncertain={retainUncertainSubmission}
+              onSubmissionResolved={clearSubmission}
+            />
+          )}
         </WorkbenchPane>
         {signOutDialog}
       </div>

@@ -43,7 +43,8 @@ export const localTurnKey = (
 export function useLocalCodex(
   ownerId: string,
   login: LoginSessionBoundary,
-  readOnly: boolean
+  readOnly: boolean,
+  enabled = true
 ) {
   const cache = useQueryClient()
   const key = localCodexKeys(ownerId, login, readOnly)
@@ -64,6 +65,7 @@ export function useLocalCodex(
   const status = useQuery({
     queryKey: statusKey,
     queryFn: () => check(),
+    enabled,
     networkMode: "always",
     retry: false,
     refetchOnWindowFocus: (query) =>

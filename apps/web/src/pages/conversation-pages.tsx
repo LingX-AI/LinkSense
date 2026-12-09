@@ -222,10 +222,12 @@ import {
   type PendingConversationTurnSubmission,
 } from "@/features/conversations/conversation-pending-turn-submission"
 import {
+  browserConversationDraftStorage,
   clearLocalConversationDraft,
   consumeAcceptedLocalConversationDraft,
   readLocalConversationDraft,
   writeLocalConversationDraft,
+  type ConversationDraftStorage,
   type LocalConversationDraft,
 } from "@/features/conversations/conversation-local-draft"
 import { ConversationLineSidebar } from "@/features/conversations/conversation-line-sidebar"
@@ -257,6 +259,7 @@ import { getConversationMessageAnchorId } from "@/features/conversations/convers
 import type { ConversationThreadNavigation } from "@/features/conversations/conversation-message-list"
 import { useConversationHistory } from "@/features/conversations/use-conversation-history"
 import {
+  desktopCloudConversationListQueryKey,
   patchConversationTitle,
   patchSidebarConversationExecutionStatus,
   patchSidebarConversationTitle,
@@ -630,6 +633,10 @@ function isDefinitiveKnowledgeBaseSelectionError(error: unknown) {
   )
 }
 
+function canEditDesktopPendingRequest(request: PendingRequest): boolean {
+  return request.attachments.length === 0 && !request.attachment_count
+}
+
 export function ConversationPage({
   headerActions,
   showConversationActions = true,
@@ -645,6 +652,7 @@ export function ConversationPage({
   onApplicationEvent,
   sideChatReference,
   onReturnSideChatSelection,
+  desktopCloud,
 }: Readonly<{
   headerActions?: ReactNode
   showConversationActions?: boolean
@@ -660,6 +668,11 @@ export function ConversationPage({
   onApplicationEvent?: (event: ConversationEvent) => void
   sideChatReference?: SideChatReference
   onReturnSideChatSelection?: (text: string) => void
+  desktopCloud?: Readonly<{
+    draftStorage: ConversationDraftStorage
+    executionPicker: ReactNode
+    openInWeb: (path: string) => ReactNode
+  }>
 }> = {}) {
   const { conversationId: routeConversationId } = useParams()
   const conversationId = embeddedConversationId ?? routeConversationId
@@ -667,7 +680,10 @@ export function ConversationPage({
   const { t } = useTranslation()
   const productName = useProductName()
   const { user, refreshUser } = useAuth()
-  const personalizationQuery = usePersonalization()
+  const personalizationQuery = usePersonalization(!desktopCloud)
+  const draftStorage =
+    desktopCloud?.draftStorage ?? browserConversationDraftStorage
+  const desktopCloudEnabled = Boolean(desktopCloud)
   const navigate = useNavigate()
   const location = useLocation()
   const [newTaskResetVersion, setNewTaskResetVersion] = useState(0)
@@ -680,7 +696,7 @@ export function ConversationPage({
     isResolving: newProjectResolving,
     chooseProject: chooseNewProject,
     resetProject: resetNewProject,
-  } = useNewProject({ userId: user?.id, isNew })
+  } = useNewProject({ userId: user?.id, isNew, enabled: !desktopCloud })
   const [taskOverviewOpen, setTaskOverviewOpen] = useState(() =>
     embedded ? false : readTaskOverviewOpenPreference()
   )
@@ -1095,7 +1111,9 @@ export function ConversationPage({
     [setValue]
   )
 
-  const voiceTranscriptionAvailability = useVoiceTranscriptionAvailability()
+  const voiceTranscriptionAvailability = useVoiceTranscriptionAvailability({
+    enabled: !desktopCloud,
+  })
   const isApplicationConversation = Boolean(conversationQuery.data?.application)
   const isManagedApplicationConversation =
     conversationQuery.data?.application?.kind === "standard"
@@ -1117,6 +1135,7 @@ export function ConversationPage({
         signal,
       }),
     enabled:
+      !desktopCloud &&
       applicationDetailActorId.length > 0 &&
       applicationId.length > 0 &&
       !applicationDeleted,
@@ -1163,8 +1182,8 @@ export function ConversationPage({
         signal,
       }),
     enabled:
-      isNew ||
-      (conversationQuery.isSuccess && !isManagedApplicationConversation),
+      !desktopCloud &&
+      (isNew || (conversationQuery.isSuccess && !isManagedApplicationConversation)),
   })
 
   const modelPreferenceScope = isNew ? "new" : conversationId
@@ -1260,12 +1279,13 @@ export function ConversationPage({
     },
     {
       enabled:
-        isNew ||
-        (conversationQuery.isSuccess && !isManagedApplicationConversation),
+        !desktopCloud &&
+        (isNew || (conversationQuery.isSuccess && !isManagedApplicationConversation)),
     }
   )
   const knowledgeSearchCapability = useKnowledgeSearchCapability(
-    isNew || (conversationQuery.isSuccess && !isManagedApplicationConversation)
+    !desktopCloud &&
+      (isNew || (conversationQuery.isSuccess && !isManagedApplicationConversation))
   )
   const pagedKnowledgeBases = useMemo(
     () => knowledgeBaseQuery.data?.pages.flatMap((page) => page.items) ?? [],
@@ -1380,6 +1400,7 @@ export function ConversationPage({
   const conversation = conversationQuery.data
   // Published releases can outlive the source turn in the chat's file projection.
   const canShowSiteDeliveries = Boolean(
+    !desktopCloud &&
     user &&
     conversation &&
     conversation.id === conversationId &&
@@ -1397,7 +1418,8 @@ export function ConversationPage({
   })
   const sideChat = useSideChat(
     conversationId,
-    !isNew &&
+    !desktopCloud &&
+      !isNew &&
       !embedded &&
       !development &&
       !readOnly &&
@@ -1551,7 +1573,7 @@ export function ConversationPage({
     acceptedTurnAwaitingProjection ||
     acceptedCompactionAwaitingProjection
   const latestConversationTurn = conversation?.turns?.at(-1)
-  const compactionAvailable = isConversationContextCompactionAvailable({
+  const compactionAvailable = !desktopCloud && isConversationContextCompactionAvailable({
     isNew,
     archived: Boolean(conversation?.archived),
     latestTurnStatus: latestConversationTurn?.status,
@@ -1567,6 +1589,7 @@ export function ConversationPage({
   // slot and only after the current owner, conversation and surface have
   // loaded; the server still authorizes every frame and control request.
   const browserPanelAvailable = Boolean(
+    !desktopCloud &&
     user &&
     conversation &&
     conversation.id === conversationId &&
@@ -1647,6 +1670,7 @@ export function ConversationPage({
     projectId: isNew ? newProjectId : undefined,
     configurationKey: modelPreferenceQuery.data?.selected_model ?? undefined,
     enabled:
+      !desktopCloud &&
       !readOnly &&
       !turnExecutionActive &&
       !modelPreferenceMutation.isPending &&
@@ -1671,7 +1695,7 @@ export function ConversationPage({
     setPendingFirstMessageConversationId(null)
     resetPrewarm()
     setNewTaskPromotionConversationId(null)
-    if (user) clearLocalConversationDraft(window.localStorage, user.id, "new")
+    if (user) clearLocalConversationDraft(draftStorage, user.id, "new")
     hydratedDraftScopeRef.current = null
     setValue("")
     resetNewProject()
@@ -1692,6 +1716,7 @@ export function ConversationPage({
     navigate,
     resetPrewarm,
     resetNewProject,
+    draftStorage,
     setGoalMode,
     setNewTaskResetVersion,
     user,
@@ -1725,7 +1750,7 @@ export function ConversationPage({
       ),
     ]
     const acceptedDraft = consumeAcceptedLocalConversationDraft(
-      window.localStorage,
+      draftStorage,
       user.id,
       localDraftScope,
       keys
@@ -1739,7 +1764,7 @@ export function ConversationPage({
     )
       return
     const draft = readLocalConversationDraft(
-      window.localStorage,
+      draftStorage,
       user.id,
       localDraftScope
     )
@@ -1756,6 +1781,7 @@ export function ConversationPage({
     conversationId,
     isNewTaskPromotion,
     localDraftScope,
+    draftStorage,
     newTaskResetVersion,
     user,
     composerValue,
@@ -1785,7 +1811,7 @@ export function ConversationPage({
         skipUnchanged &&
         localConversationDraftMatches(
           readLocalConversationDraft(
-            window.localStorage,
+            draftStorage,
             user.id,
             localDraftScope
           ),
@@ -1794,7 +1820,7 @@ export function ConversationPage({
       )
         return
       writeLocalConversationDraft(
-        window.localStorage,
+        draftStorage,
         user.id,
         localDraftScope,
         draft
@@ -1807,6 +1833,7 @@ export function ConversationPage({
     isNew,
     isNewTaskPromotion,
     localDraftScope,
+    draftStorage,
     selectedCapabilityIds,
     selectedKnowledgeBaseIds,
     taskReferenceSelection.scope,
@@ -1816,10 +1843,10 @@ export function ConversationPage({
   ])
 
   const scheduleConversationRefresh = useCallback(
-    (scope: ConversationQueryRefreshScope) => {
+    (scope: ConversationQueryRefreshScope | "list") => {
       if (!conversationId || isNew || scope === "none") return
-      pendingDetailRefreshRef.current = true
-      if (scope === "detail-and-list") {
+      if (scope !== "list") pendingDetailRefreshRef.current = true
+      if (scope === "detail-and-list" || scope === "list") {
         pendingListRefreshRef.current = true
       }
       if (invalidateTimerRef.current) return
@@ -1835,11 +1862,15 @@ export function ConversationPage({
           })
         }
         if (refreshList) {
-          void queryClient.invalidateQueries({ queryKey: ["conversations"] })
+          void queryClient.invalidateQueries({
+            queryKey: desktopCloudEnabled
+              ? desktopCloudConversationListQueryKey
+              : ["conversations"],
+          })
         }
       }, 180)
     },
-    [conversationId, isNew, queryClient]
+    [conversationId, desktopCloudEnabled, isNew, queryClient]
   )
 
   const pendingSubmittedTurnNotProjected = Boolean(
@@ -2219,6 +2250,7 @@ export function ConversationPage({
               transitionedConversation !== currentConversation ||
               pendingTurnId === executionTransition.turnId)
           if (matchesCurrentTurn) {
+            if (desktopCloudEnabled) scheduleConversationRefresh("list")
             if (transitionedConversation) {
               queryClient.setQueryData<Conversation>(
                 ["conversation", conversationId],
@@ -2551,6 +2583,7 @@ export function ConversationPage({
                 current: { pages: Array<{ items: Conversation[] }> } | undefined
               ) => patchSidebarConversationTitle(current, conversationId, title)
             )
+            if (desktopCloudEnabled) scheduleConversationRefresh("list")
             void Promise.all([
               queryClient.invalidateQueries({
                 queryKey: ["conversation", conversationId],
@@ -2704,6 +2737,7 @@ export function ConversationPage({
         conversation?.running_turn?.id,
         conversation?.turns,
         conversationId,
+        desktopCloudEnabled,
         enqueueNativeMessageDelta,
         flushPendingNativeMessageDeltas,
         isNewTaskPromotion,
@@ -2980,11 +3014,10 @@ export function ConversationPage({
   // MutationObserver.setOptions can replace that mutationFn after the route or
   // account changed. Capture the submission origin before the pause so a
   // resumed fresh Mac create cannot reuse a new route ID or POST elsewhere.
-  const captureConversationCreationOrigin = (): ConversationCreationOrigin => ({
+  const captureConversationOrigin = (): ConversationCreationOrigin => ({
     routeEpoch: routeEpochRef.current,
     executionOwnerId: executionOwnerIdRef.current,
-    // The browser product has no local execution target to gate.
-    gated: false,
+    gated: Boolean(desktopCloud),
     routeConversationId: routeConversationIdRef.current,
     loginSessionBoundary: getLoginSessionBoundary(),
   })
@@ -2998,7 +3031,7 @@ export function ConversationPage({
       (targetConversationId
         ? routeConversationIdRef.current === targetConversationId
         : routeEpochRef.current === origin.routeEpoch))
-  const isConversationCreationOriginCurrent = (
+  const isConversationOriginCurrent = (
     origin: ConversationCreationOrigin | null | undefined
   ) =>
     !origin?.gated ||
@@ -3007,7 +3040,7 @@ export function ConversationPage({
   const assertConversationCreationOriginCurrent = (
     origin: ConversationCreationOrigin | null | undefined
   ) => {
-    if (isConversationCreationOriginCurrent(origin)) return
+    if (isConversationOriginCurrent(origin)) return
     throw new ApiError({
       status: 409,
       errorCode: "DESKTOP_EXECUTION_REQUEST_SUPERSEDED",
@@ -3074,7 +3107,7 @@ export function ConversationPage({
       ? (freshSendPlaceholder?.draft ??
         (user && user.id === creationOwnerId
           ? readLocalConversationDraft(
-              window.localStorage,
+              draftStorage,
               user.id,
               newConversationPlaceholderId
             )
@@ -3147,7 +3180,7 @@ export function ConversationPage({
           freshSendPlaceholder.optimisticId
       if (localDraftOwnerId) {
         writeLocalConversationDraft(
-          window.localStorage,
+          draftStorage,
           localDraftOwnerId,
           createdConversationId,
           {
@@ -3163,7 +3196,7 @@ export function ConversationPage({
             routeConversationIdRef.current ===
               creationOrigin.routeConversationId)
         const placeholderDraft = readLocalConversationDraft(
-          window.localStorage,
+          draftStorage,
           localDraftOwnerId,
           newConversationPlaceholderId
         )
@@ -3189,7 +3222,7 @@ export function ConversationPage({
               ))
         if (clearsPlaceholderDraft)
           clearLocalConversationDraft(
-            window.localStorage,
+            draftStorage,
             localDraftOwnerId,
             newConversationPlaceholderId
           )
@@ -3531,7 +3564,7 @@ export function ConversationPage({
 
   const sendMutation = useMutation({
     onMutate: async (submission): Promise<OptimisticTurnStart> => {
-      const creationOrigin = captureConversationCreationOrigin()
+      const creationOrigin = captureConversationOrigin()
       sendCreationOriginRef.current = creationOrigin
       const freshSendOptimisticId =
         isNew && submission.optimisticId ? submission.optimisticId : undefined
@@ -3590,7 +3623,7 @@ export function ConversationPage({
               : null,
           draft: user
             ? readLocalConversationDraft(
-                window.localStorage,
+                draftStorage,
                 user.id,
                 newConversationPlaceholderId
               )
@@ -3739,7 +3772,7 @@ export function ConversationPage({
         idempotencyKey,
       }))
       if (user) {
-        writeLocalConversationDraft(window.localStorage, user.id, id, {
+        writeLocalConversationDraft(draftStorage, user.id, id, {
           ...submission,
           idempotencyKey,
         })
@@ -3789,6 +3822,11 @@ export function ConversationPage({
         !isLoginSessionCurrent(optimisticTurnStart.loginSessionBoundary)
       )
         return
+      if (desktopCloudEnabled) {
+        void queryClient.invalidateQueries({
+          queryKey: desktopCloudConversationListQueryKey,
+        })
+      }
       const attachmentConsumption = optimisticTurnStart?.attachmentConsumption
       composerSubmissionInFlightRef.current = false
       setPendingFirstMessageConversationId(null)
@@ -3804,7 +3842,7 @@ export function ConversationPage({
         setPendingFirstMessageConversationId(null)
         if (user)
           consumeAcceptedLocalConversationDraft(
-            window.localStorage,
+            draftStorage,
             user.id,
             result.id,
             [result.idempotencyKey]
@@ -3815,7 +3853,7 @@ export function ConversationPage({
       sendSubmissionConversationIdRef.current = null
       if (user)
         consumeAcceptedLocalConversationDraft(
-          window.localStorage,
+          draftStorage,
           user.id,
           result.id,
           [result.idempotencyKey]
@@ -4054,13 +4092,13 @@ export function ConversationPage({
         if (currentInput === result.commandValue) setValue("")
         if (user) {
           const draft = readLocalConversationDraft(
-            window.localStorage,
+            draftStorage,
             user.id,
             result.conversationId
           )
           if (draft.input === result.commandValue) {
             writeLocalConversationDraft(
-              window.localStorage,
+              draftStorage,
               user.id,
               result.conversationId,
               {
@@ -4091,7 +4129,7 @@ export function ConversationPage({
 
   const goalStartMutation = useMutation({
     onMutate: async (submission: ComposerSubmission) => {
-      const creationOrigin = captureConversationCreationOrigin()
+      const creationOrigin = captureConversationOrigin()
       goalCreationOriginRef.current = creationOrigin
       responseLatency.begin(
         isNew
@@ -4194,7 +4232,7 @@ export function ConversationPage({
         },
       })
       if (user)
-        writeLocalConversationDraft(window.localStorage, user.id, id, {
+        writeLocalConversationDraft(draftStorage, user.id, id, {
           ...submission,
           idempotencyKey,
         })
@@ -4267,14 +4305,14 @@ export function ConversationPage({
         }
         goalStartSubmissionConversationIdRef.current = null
         if (user)
-          clearLocalConversationDraft(window.localStorage, user.id, result.id)
+          clearLocalConversationDraft(draftStorage, user.id, result.id)
         void refreshConversationList()
         return
       }
       setGoalMode(false)
       goalStartOperationRef.current = null
       if (user)
-        clearLocalConversationDraft(window.localStorage, user.id, result.id)
+        clearLocalConversationDraft(draftStorage, user.id, result.id)
       goalStartSubmissionConversationIdRef.current = null
       void refreshConversationList()
     },
@@ -4427,7 +4465,7 @@ export function ConversationPage({
     isPending: officeQuestionPending,
   } = useMutation({
     onMutate: () => {
-      const creationOrigin = captureConversationCreationOrigin()
+      const creationOrigin = captureConversationOrigin()
       officeCreationOriginRef.current = creationOrigin
       return {
         loginSessionBoundary: creationOrigin.gated
@@ -4791,7 +4829,7 @@ export function ConversationPage({
       return { id, previewResources }
     },
     onMutate: (files) => {
-      const creationOrigin = captureConversationCreationOrigin()
+      const creationOrigin = captureConversationOrigin()
       attachmentCreationOriginRef.current = creationOrigin
       const pendingUploads = files
         .filter(isMeaningfulComposerUploadFile)
@@ -4839,7 +4877,7 @@ export function ConversationPage({
 
   const referenceFileMutation = useMutation({
     onMutate: () => {
-      const creationOrigin = captureConversationCreationOrigin()
+      const creationOrigin = captureConversationOrigin()
       referenceCreationOriginRef.current = creationOrigin
       return {
         loginSessionBoundary: creationOrigin.gated
@@ -5119,10 +5157,23 @@ export function ConversationPage({
     },
   })
   const requestTurnInterrupt = interruptMutation.mutate
+  const interruptTargetStatus =
+    interruptTarget && interruptTarget.conversationId === conversation?.id
+      ? conversation.turns?.find((turn) => turn.id === interruptTarget.turnId)
+          ?.status
+      : undefined
 
   useEffect(() => {
     if (!interruptTarget) return
     const { conversationId: targetConversationId, turnId } = interruptTarget
+    if (isTerminalConversationExecutionStatus(interruptTargetStatus)) {
+      // Detail can confirm the stop before the terminal SSE event is delivered.
+      const settled = window.setTimeout(
+        () => clearInterruptingConversation(targetConversationId, turnId),
+        0
+      )
+      return () => window.clearTimeout(settled)
+    }
     const poll =
       turnId && targetConversationId !== newConversationPlaceholderId
         ? window.setInterval(() => {
@@ -5153,6 +5204,7 @@ export function ConversationPage({
     }
   }, [
     interruptTarget,
+    interruptTargetStatus,
     clearInterruptingConversation,
     clearPendingInterruptRequest,
     queryClient,
@@ -5203,7 +5255,7 @@ export function ConversationPage({
     onSuccess: async (result) => {
       composerSubmissionInFlightRef.current = false
       if (user)
-        clearLocalConversationDraft(window.localStorage, user.id, result.id)
+        clearLocalConversationDraft(draftStorage, user.id, result.id)
       if (routeConversationIdRef.current !== result.id) {
         steerOperationRef.current = null
         steerSubmissionConversationIdRef.current = null
@@ -5255,7 +5307,7 @@ export function ConversationPage({
       })
       if (user)
         writeLocalConversationDraft(
-          window.localStorage,
+          draftStorage,
           user.id,
           targetConversationId,
           {
@@ -5285,7 +5337,7 @@ export function ConversationPage({
       composerSubmissionInFlightRef.current = false
       if (user)
         consumeAcceptedLocalConversationDraft(
-          window.localStorage,
+          draftStorage,
           user.id,
           result.id,
           [result.idempotencyKey]
@@ -5412,29 +5464,69 @@ export function ConversationPage({
   })
 
   const restorePendingMutation = useMutation({
-    mutationFn: async (request: PendingRequest) => {
-      if (!conversationId) throw new Error("conversation id is required")
+    mutationFn: ({
+      request,
+      origin,
+    }: {
+      request: PendingRequest
+      origin: ConversationCreationOrigin
+    }) => {
+      const targetId = origin.routeConversationId
+      if (!targetId) throw new Error("conversation id is required")
+      assertConversationCreationOriginCurrent(origin)
       setError(null)
       setPendingActionId(request.id)
-      const restored = await apiRequest(
-        `/conversations/${conversationId}/pending-requests/${request.id}/restore-input`,
+      return apiRequest(
+        `/conversations/${targetId}/pending-requests/${request.id}/restore-input`,
         {
           method: "POST",
           schema: pendingRequestRestoreResultSchema,
+          loginSessionBoundary: origin.loginSessionBoundary,
+          beforeAttempt: () => assertConversationCreationOriginCurrent(origin),
         }
       )
-      await refreshSubmittedConversation(conversationId)
-      return restored
     },
-    onSettled: () => setPendingActionId(undefined),
-    onSuccess: async (restored) => {
-      setValue(restored.input_text)
-      setSelectedCapabilityIds(restored.priority_capability_ids)
-      setSelectedKnowledgeBaseIds(restored.knowledge_base_ids)
-      await refreshConversationList()
-      window.setTimeout(() => composerRef.current?.focus(), 0)
+    onSettled: (_result, _error, { request }) => {
+      setPendingActionId((current) =>
+        current === request.id ? undefined : current
+      )
     },
-    onError: (nextError) => setError(getErrorMessage(nextError, t)),
+    onSuccess: async (restored, { origin }) => {
+      const targetId = origin.routeConversationId
+      if (!targetId || !isLoginSessionCurrent(origin.loginSessionBoundary)) return
+      if (isConversationOriginCurrent(origin)) {
+        setValue(restored.input_text)
+        setSelectedCapabilityIds(restored.priority_capability_ids)
+        setSelectedKnowledgeBaseIds(restored.knowledge_base_ids)
+        window.setTimeout(() => {
+          if (
+            isConversationOriginCurrent(origin) &&
+            isLoginSessionCurrent(origin.loginSessionBoundary)
+          )
+            composerRef.current?.focus()
+        }, 0)
+      } else if (origin.executionOwnerId) {
+        // The server has removed the queue entry. Keep its text with the task that owned it.
+        writeLocalConversationDraft(
+          draftStorage,
+          origin.executionOwnerId,
+          targetId,
+          {
+            input: restored.input_text,
+            capabilityIds: restored.priority_capability_ids,
+            knowledgeBaseIds: restored.knowledge_base_ids,
+          }
+        )
+      }
+      await refreshAfterMutation(targetId)
+    },
+    onError: (nextError, { origin }) => {
+      if (
+        isConversationOriginCurrent(origin) &&
+        isLoginSessionCurrent(origin.loginSessionBoundary)
+      )
+        setError(getErrorMessage(nextError, t))
+    },
   })
 
   const showArchiveNotification = useConversationArchiveNotification()
@@ -6129,7 +6221,7 @@ export function ConversationPage({
     ...(liveStateBelongsToConversation ? liveEvents : []),
   ].filter((event) => event.turn_id !== subAgentProjectionReplacedTurnId)
   const subAgentSummariesByTurnId = useSubAgentSummaries({
-    conversationId: isNew ? undefined : conversation?.id,
+    conversationId: isNew || desktopCloud ? undefined : conversation?.id,
     events: subAgentProjectionEvents,
   })
 
@@ -6149,7 +6241,7 @@ export function ConversationPage({
       </div>
     )
   }
-  if (shouldRecoverUnavailableConversation && !embedded) {
+  if (shouldRecoverUnavailableConversation && !embedded && !desktopCloud) {
     return <Navigate to="/conversations/new" replace />
   }
   if (!isNew && conversationQuery.isError) {
@@ -6158,6 +6250,23 @@ export function ConversationPage({
         <ErrorState
           message={getErrorMessage(conversationQuery.error, t)}
           onRetry={() => void conversationQuery.refetch()}
+        />
+      </div>
+    )
+  }
+  if (desktopCloud && conversation && (
+    conversation.application ||
+    conversation.application_development_role ||
+    conversation.archived ||
+    (conversation.goal && conversation.goal.status !== "complete") ||
+    attachments.length > 0
+  )) {
+    return (
+      <div className="grid min-h-0 flex-1 place-items-center overflow-auto p-6">
+        <EmptyState
+          title={conversation.title || t("conversation.untitled")}
+          description={t("desktopWorkbench.cloudWebOnly")}
+          action={desktopCloud.openInWeb(conversationPath(conversation))}
         />
       </div>
     )
@@ -6495,7 +6604,9 @@ export function ConversationPage({
     : undefined
   const browserApproval =
     browserApprovalEvent && getNativeCodexPayload(browserApprovalEvent)
-  const blockingPanelKey = activeUserInputRequest
+  const blockingPanelKey = desktopCloud && sensitiveDataStatus?.status === "waiting"
+    ? `sensitive-data:${sensitiveDataStatus.turn_id}`
+    : activeUserInputRequest
     ? `user-input:${activeUserInputRequest.id}`
     : activePlanReview
       ? `plan-review:${activePlanReview.id}`
@@ -6507,7 +6618,15 @@ export function ConversationPage({
         ? "dismiss"
         : (planReviewActionMutation.variables?.action ?? null)
       : null
-  const blockingPanel = activeUserInputRequest ? (
+  const needsWebAction = Boolean(
+    desktopCloud && (browserApproval || sensitiveDataStatus?.status === "waiting")
+  )
+  const blockingPanel = needsWebAction && conversation && desktopCloud ? (
+    <div className="grid justify-items-start gap-2 rounded-xl border border-divider bg-(--app-composer) p-4 text-sm">
+      <p>{t("desktopWorkbench.cloudWebOnly")}</p>
+      {desktopCloud.openInWeb(conversationPath(conversation))}
+    </div>
+  ) : activeUserInputRequest ? (
     <ConversationUserInputRequestCard
       key={activeUserInputRequest.id}
       request={activeUserInputRequest}
@@ -6564,6 +6683,7 @@ export function ConversationPage({
     />
   ) : null
   const blockingPanelActive =
+    needsWebAction ||
     Boolean(activePlanReview) ||
     Boolean(
       activeUserInputRequest &&
@@ -6666,7 +6786,7 @@ export function ConversationPage({
   }
 
   const stopTurnButton =
-    (!showComposer || awaitingBrowserQuestion) &&
+    (!showComposer || awaitingBrowserQuestion || needsWebAction) &&
     !executionBlocked &&
     turnStoppable ? (
       <Button
@@ -7082,7 +7202,7 @@ export function ConversationPage({
         </div>
       </header>
 
-      {sensitiveTaskId && user && (
+      {!desktopCloud && sensitiveTaskId && user && (
         <TaskLocalModel
           ownerId={user.id}
           conversationId={sensitiveTaskId}
@@ -7105,7 +7225,8 @@ export function ConversationPage({
         variant="error"
         onDismiss={dismissError}
       />
-      {!isNew &&
+      {!desktopCloud &&
+        !isNew &&
         conversationId &&
         user &&
         surfaceActive &&
@@ -7162,7 +7283,7 @@ export function ConversationPage({
                 mode: "return",
                 onSelect: (_message, text) => onReturnSideChatSelection(text),
               }
-            : !embedded && !developmentRole && !readOnly
+            : !desktopCloud && !embedded && !developmentRole && !readOnly
               ? {
                   label: t("sideChat.ask"),
                   tooltipLabel: t("sideChat.title"),
@@ -7204,8 +7325,8 @@ export function ConversationPage({
             ? terminalDetailReconciliation.turnId
             : undefined
         }
-        loadAttachmentPreview={loadAttachmentPreview}
-        loadArtifactPreview={loadFilePreviewSource}
+        loadAttachmentPreview={desktopCloud ? undefined : loadAttachmentPreview}
+        loadArtifactPreview={desktopCloud ? undefined : loadFilePreviewSource}
         selectedSubAgent={
           activeSubAgent
             ? {
@@ -7215,11 +7336,11 @@ export function ConversationPage({
             : undefined
         }
         subAgentSummariesByTurnId={subAgentSummariesByTurnId}
-        onSubAgentSelect={handleSubAgentSelect}
+        onSubAgentSelect={desktopCloud ? undefined : handleSubAgentSelect}
         onActivityDisclosureToggle={pauseAutoFollow}
-        onPreviewOfficeDocument={handlePreviewOfficeDocument}
-        onPreviewHtmlCode={handlePreviewHtmlCode}
-        onPreviewImage={handlePreviewImage}
+        onPreviewOfficeDocument={desktopCloud ? undefined : handlePreviewOfficeDocument}
+        onPreviewHtmlCode={desktopCloud ? undefined : handlePreviewHtmlCode}
+        onPreviewImage={desktopCloud ? undefined : handlePreviewImage}
         onDownload={handleDownloadArtifact}
         downloadingFileId={downloadingFileId}
         editingDisabled={
@@ -7233,7 +7354,7 @@ export function ConversationPage({
         showNewTaskWelcome={isNew}
         newTaskUserName={user?.name}
         newTaskGuide={
-          isNew && !embedded && !development && !readOnly ? (
+          isNew && !desktopCloud && !embedded && !development && !readOnly ? (
             <>
               {user?.role === "admin" && user.status === "active" && (
                 <FirstUseGuide
@@ -7273,8 +7394,9 @@ export function ConversationPage({
         onBlockingPanelReveal={handleScrollToBottom}
         scrollContainerRef={scrollContainerRef}
         contentRef={contentRef}
-        onRegenerateMessage={handleRegenerateMessage}
+        onRegenerateMessage={desktopCloud ? undefined : handleRegenerateMessage}
         onForkMessage={
+          desktopCloud ||
           developmentRole === "preview" ||
           executionBlocked ||
           sideChatReference
@@ -7342,7 +7464,14 @@ export function ConversationPage({
               scrollToBottom("auto")
               pendingActionMutation.mutate({ request, action: "start" })
             }}
-            onEdit={(request) => restorePendingMutation.mutate(request)}
+            canEdit={desktopCloud ? canEditDesktopPendingRequest : undefined}
+            onEdit={(request) => {
+              if (desktopCloud && !canEditDesktopPendingRequest(request)) return
+              restorePendingMutation.mutate({
+                request,
+                origin: captureConversationOrigin(),
+              })
+            }}
             onCancel={(request) =>
               pendingActionMutation.mutate({ request, action: "cancel" })
             }
@@ -7394,6 +7523,7 @@ export function ConversationPage({
           </Alert>
         )}
         {showConversationComposer &&
+          !desktopCloud &&
           user &&
           surfaceActive &&
           !embedded &&
@@ -7410,7 +7540,10 @@ export function ConversationPage({
         {showConversationComposer && (
           <ConversationDraftComposer
             ref={composerRef}
+            textOnly={Boolean(desktopCloud)}
+            toolbarStart={isNew ? desktopCloud?.executionPicker : undefined}
             projectPicker={
+              !desktopCloud &&
               showComposer &&
               !readOnly &&
               !blockingPanelActive &&
@@ -7480,11 +7613,12 @@ export function ConversationPage({
             isRunning={visuallyRunning}
             interrupting={interrupting}
             goalMode={goalMode}
-            goalModeAvailable={!sideChatReference}
-            planModeAvailable={!sideChatReference}
+            goalModeAvailable={!desktopCloud && !sideChatReference}
+            planModeAvailable={!desktopCloud && !sideChatReference}
             onGoalModeChange={handleGoalModeChange}
             planMode={planMode}
             planModeDisabled={
+              Boolean(desktopCloud) ||
               patchConversationMutation.isPending ||
               Boolean(turnExecutionActive) ||
               visiblePendingRequests.length > 0 ||
@@ -7505,7 +7639,7 @@ export function ConversationPage({
             uploading={attachMutation.isPending}
             attachmentOperationPending={attachmentOperationPending}
             localModelControl={
-              sensitiveTaskId && user && sensitiveDataStatus?.status === "local" ? (
+              !desktopCloud && sensitiveTaskId && user && sensitiveDataStatus?.status === "local" ? (
                 <TaskLocalModelControl
                   key={`${user.id}:${sensitiveTaskId}`}
                   ownerId={user.id}
@@ -7542,7 +7676,7 @@ export function ConversationPage({
             onSubmit={submitComposer}
             taskReferences={goalMode ? [] : taskReferences}
             onTaskReferencesChange={
-              !goalMode && !isApplicationConversation && !sideChatReference
+              !desktopCloud && !goalMode && !isApplicationConversation && !sideChatReference
                 ? (items) =>
                     setTaskReferenceSelection({ scope: conversationId, items })
                 : undefined

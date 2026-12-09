@@ -12,6 +12,7 @@ import {
   type ClipboardEvent,
   type DragEvent,
   type FormEvent,
+  type ReactNode,
   type Ref,
 } from "react"
 import {
@@ -163,6 +164,7 @@ export function LocalTask({
   codex,
   login,
   readOnly,
+  executionPicker,
   draft,
   onDraftChange,
   submission,
@@ -173,6 +175,7 @@ export function LocalTask({
   codex: LocalCodexWorkbench
   login: LoginSessionBoundary
   readOnly: boolean
+  executionPicker?: ReactNode
   draft: string
   onDraftChange: (value: string) => void
   submission?: LocalCodexPendingSubmission
@@ -1389,6 +1392,7 @@ export function LocalTask({
                 className="flex min-w-0 flex-wrap items-center justify-between gap-x-2 gap-y-1.5 px-0.5"
               >
                 <div className="flex max-w-full min-w-0 flex-wrap items-center gap-0.5">
+                  {executionPicker}
                   <Input
                     ref={imageInput}
                     type="file"

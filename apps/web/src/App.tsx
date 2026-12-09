@@ -11,6 +11,7 @@ import { supportsDesktopWorkbench } from "@/adapters/desktop/desktop-adapter"
 import { desktopRemotePath } from "@/features/desktop-remote/paths"
 import { DesktopTaskSession } from "@/features/desktop-workbench/local-task-session"
 import {
+  desktopCloudPath,
   desktopLocalPath,
   desktopSettingsPath,
   desktopWorkbenchPath,
@@ -334,15 +335,11 @@ export function App() {
                 />
                 <Route
                   path="/conversations"
-                  element={<Navigate to={desktopLocalPath} replace />}
-                />
-                <Route
-                  path="/conversations/new"
-                  element={<Navigate to={desktopLocalPath} replace />}
+                  element={<Navigate to={desktopCloudPath} replace />}
                 />
                 <Route
                   path="/conversations/:conversationId"
-                  element={<Navigate to={desktopLocalPath} replace />}
+                  element={<DesktopWorkbench />}
                 />
                 <Route
                   path="/applications/:applicationId/run/:conversationId"

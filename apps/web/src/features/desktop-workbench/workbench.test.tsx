@@ -17,7 +17,7 @@ import {
 } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom"
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import { supportedLocales } from "@linksense/shared"
 
 import App from "@/App"
@@ -34,7 +34,7 @@ import i18n from "@/i18n"
 
 import { maxLocalImagesTotalBytes } from "./local-codex-bridge"
 import { desktopWorkbenchMessages } from "./messages"
-import { desktopLocalPath, desktopSettingsPath } from "./paths"
+import { desktopCloudPath, desktopLocalPath, desktopSettingsPath } from "./paths"
 
 const native = vi.hoisted(() => ({
   present: true,
@@ -366,7 +366,10 @@ function renderStartupFailure({
 
 function renderApp(
   initialPath: string,
-  options?: Pick<RenderOptions, "onCaughtError"> & { onRender?: () => void }
+  options?: Pick<RenderOptions, "onCaughtError"> & {
+    onRender?: () => void
+    cloudAvailable?: boolean
+  }
 ) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: 60_000 } },
@@ -376,7 +379,9 @@ function renderApp(
     <QueryClientProvider client={client}>
       <BootstrapContext.Provider
         value={{
-          bootstrap: activeBootstrap,
+          bootstrap: options?.cloudAvailable
+            ? { ...activeBootstrap, desktop_cloud_tasks: true }
+            : activeBootstrap,
           isLoading: false,
           error: null,
           refetch: vi.fn(),
@@ -614,6 +619,265 @@ beforeEach(async () => {
 
 afterEach(() => {
   cleanup()
+})
+
+describe("desktop execution location", () => {
+  const cloudId = "50000000-0000-4000-8000-000000000003"
+  const webOnlyId = "50000000-0000-4000-8000-000000000004"
+  const firstTurnId = "90000000-0000-4000-8000-000000000001"
+  const secondTurnId = "90000000-0000-4000-8000-000000000002"
+  const taskPath = `/conversations/${cloudId}`
+  const cloudTask = {
+    id: cloudId,
+    title: "Continue on either surface",
+    archived: false,
+    project_id: null,
+    updated_at: "2026-12-01T00:00:00.000Z",
+    messages: [],
+  }
+  const messageLabel = () => i18n.t("conversation.messageInput")
+  const caseBootstrap = { cloudAvailable: true }
+
+  beforeAll(async () => {
+    // Keep Vitest's cold transform of the lazy routes outside DOM query deadlines.
+    await Promise.all([
+      import("./workbench"),
+      import("./cloud-history"),
+      import("./cloud-task"),
+    ])
+  })
+
+  it("creates and continues the same cloud task ID, streams events, and stops it without starting local Codex", async () => {
+    const writes: Array<{ path: string; input: unknown }> = []
+    const contacted = new Set<string>()
+    let created = false
+    const turns: Array<{
+      id: string
+      status: "running" | "interrupted"
+      idempotency_key: string
+      input: string
+    }> = []
+    let stream: ReadableStreamDefaultController<Uint8Array> | undefined
+    routeRequest(
+      (url) => {
+        switch (url.pathname) {
+          case "/api/v1/conversations":
+            expect(url.searchParams.has("cursor")).toBe(false)
+            return { items: created ? [cloudTask] : [], next_cursor: null }
+          case `/api/v1${taskPath}`: {
+            const running = turns.find((turn) => turn.status === "running")
+            return {
+              ...cloudTask,
+              execution_status: running?.status ?? turns.at(-1)?.status ?? "idle",
+              running_turn: running ?? null,
+              turns,
+              messages: turns.map(({ id, input }) => ({
+                id: `user-${id}`,
+                role: "user",
+                content: input,
+                turn_id: id,
+                created_at: cloudTask.updated_at,
+              })),
+            }
+          }
+          case `/api/v1${taskPath}/model-preference`:
+            return modelPreference
+          case `/api/v1${taskPath}/sensitive-data`:
+            return { status: "idle" }
+          case `/api/v1${taskPath}/sources`:
+            return { items: [] }
+          default:
+            throw new Error(`Unexpected cloud GET ${url.pathname}`)
+        }
+      },
+      (url, init) => {
+        contacted.add(url.pathname)
+        if ((init?.method ?? "GET") === "GET") {
+          if (url.pathname !== `/api/v1${taskPath}/events`) return
+          return new Response(new ReadableStream<Uint8Array>({
+            start: (controller) => { stream = controller },
+            cancel: () => { stream = undefined },
+          }), {
+            headers: { "Content-Type": "text/event-stream", "x-linksense-desktop-protocol": "1" },
+          })
+        }
+        const input: unknown = typeof init?.body === "string" ? JSON.parse(init.body) : undefined
+        writes.push({ path: url.pathname, input })
+        switch (url.pathname) {
+          case "/api/v1/conversations":
+            expect(created).toBe(false)
+            created = true
+            return response(cloudTask)
+          case `/api/v1${taskPath}/turns`: {
+            expect(input).toEqual(expect.objectContaining({
+              input_text: expect.any(String), idempotency_key: expect.any(String),
+            }))
+            expect(init?.body).not.toMatch(/workspace|folder/u)
+            const turnId = turns.length ? secondTurnId : firstTurnId
+            const body = input as { input_text: string; idempotency_key: string }
+            turns.push({
+              id: turnId,
+              status: "running",
+              idempotency_key: body.idempotency_key,
+              input: body.input_text,
+            })
+            return response({ turn_id: turnId, accepted: true, status: "running" })
+          }
+          case `/api/v1${taskPath}/turns/${firstTurnId}/interrupt`:
+          case `/api/v1${taskPath}/turns/${secondTurnId}/interrupt`: {
+            const active = turns.find((turn) => turn.status === "running")
+            expect(url.pathname).toBe(`/api/v1${taskPath}/turns/${active?.id}/interrupt`)
+            if (active) active.status = "interrupted"
+            return response({ code: "TURN_INTERRUPT_REQUESTED" })
+          }
+          default:
+            throw new Error(`Unexpected cloud write ${url.pathname}`)
+        }
+      }
+    )
+    setAccessToken("cloud-fixture-access")
+    const view = renderApp(desktopCloudPath, caseBootstrap)
+    try {
+      const typeAndSend = async (content: string) => {
+        const input = await screen.findByRole("textbox", { name: messageLabel() })
+        fireEvent.change(input, { target: { value: content } })
+        const submit = screen.getByRole("button", { name: i18n.t("conversation.send") })
+        await waitFor(() => expect(submit).toBeEnabled())
+        fireEvent.click(submit)
+      }
+      const stop = async () => {
+        const button = await screen.findByRole("button", { name: i18n.t("conversation.stop") })
+        fireEvent.click(button)
+        await waitFor(() =>
+          expect(screen.getByRole("button", { name: i18n.t("conversation.send") })).toBeVisible()
+        )
+      }
+      await typeAndSend("Start the cloud task")
+      await waitFor(() => expect(screen.getByTestId("location").textContent).toBe(taskPath))
+      expect(await screen.findByRole("heading", { name: cloudTask.title })).toBeVisible()
+      await waitFor(() => expect(stream).toBeDefined())
+      const streamedReply = "A live cloud response"
+      const event = {
+        id: "90000000-0000-4000-8000-000000000003",
+        conversation_id: cloudId,
+        turn_id: firstTurnId,
+        sequence_no: 1,
+        event_type: "conversation.message.delta",
+        visibility: "user_visible",
+        payload: {
+          schema_version: 1,
+          message_id: "90000000-0000-4000-8000-000000000004",
+          delta: streamedReply,
+          role: "assistant",
+        },
+        sse_event_id: `${cloudId}:1`,
+        created_at: cloudTask.updated_at,
+      }
+      stream?.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(event)}\n\n`))
+      expect(await screen.findByText(streamedReply)).toBeVisible()
+      await stop()
+      await typeAndSend("Continue the cloud task")
+      await waitFor(() => expect(turns).toHaveLength(2))
+      await stop()
+      expect(writes.map(({ path }) => path)).toEqual([
+        "/api/v1/conversations",
+        `/api/v1${taskPath}/turns`,
+        `/api/v1${taskPath}/turns/${firstTurnId}/interrupt`,
+        `/api/v1${taskPath}/turns`,
+        `/api/v1${taskPath}/turns/${secondTurnId}/interrupt`,
+      ])
+      expect(native.recheck).not.toHaveBeenCalled()
+      expect(native.start).not.toHaveBeenCalled()
+      expect([...contacted].every((path) =>
+        path === "/api/v1/me/model-preference" ||
+        path === "/api/v1/conversations" ||
+        ["", "/model-preference", "/sensitive-data", "/events", "/sources", "/turns", `/turns/${firstTurnId}/interrupt`, `/turns/${secondTurnId}/interrupt`].some((suffix) => path === `/api/v1${taskPath}${suffix}`)
+      )).toBe(true)
+    } finally {
+      view.unmount()
+      view.client.clear()
+      setAccessToken(null)
+    }
+  })
+
+  it("switches with the keyboard, scopes drafts to the workbench login, and never writes them to Web storage", async () => {
+    localStorage.clear()
+    native.recheck.mockResolvedValue(ready)
+    native.status.mockResolvedValue(ready)
+    native.threads.mockResolvedValue({ threads: [] })
+    const user = userEvent.setup()
+    const view = renderApp(desktopLocalPath, caseBootstrap)
+    try {
+      const editor = () => screen.findByRole("textbox", { name: messageLabel() })
+      const button = (mode: "device" | "cloud") => screen.findByRole("button", {
+        name: `${title("executionLocation")} · ${title(mode)}`,
+      })
+      const menuItem = (mode: "device" | "cloud") => screen.findByRole("menuitemradio", {
+        name: new RegExp(`^${title(mode)}`, "u"),
+      })
+      fireEvent.change(await editor(), { target: { value: "The device draft" } })
+      const localPicker = await button("device")
+      localPicker.focus()
+      await user.keyboard("{ArrowDown}")
+      expect(await menuItem("device")).toHaveAttribute("aria-checked", "true")
+      await user.keyboard("{Escape}")
+      await waitFor(() => expect(localPicker).toHaveFocus())
+      await user.keyboard("{ArrowDown}")
+      const localOption = await menuItem("device")
+      await waitFor(() => expect(localOption).toHaveFocus())
+      await user.keyboard("{ArrowDown}")
+      const cloudOption = await menuItem("cloud")
+      await waitFor(() => expect(cloudOption).toHaveFocus())
+      await user.keyboard("{Enter}")
+      await waitFor(() => expect(screen.getByTestId("location").textContent).toBe(desktopCloudPath))
+      const cloudEditor = await editor()
+      expect(cloudEditor).toHaveValue("")
+      fireEvent.change(cloudEditor, { target: { value: "The cloud draft" } })
+      await user.click(await button("cloud"))
+      await user.click(await menuItem("device"))
+      expect(await editor()).toHaveValue("The device draft")
+      await user.click(screen.getByRole("link", { name: title("cloud") }))
+      expect(await editor()).toHaveValue("The cloud draft")
+      expect(Object.keys(localStorage).filter((key) => key.includes("conversation-draft"))).toEqual([])
+      act(() => {
+        beginLoginSession("sign-in")
+        view.switchAccount()
+      })
+      expect(await editor()).toHaveValue("")
+    } finally {
+      view.unmount()
+      view.client.clear()
+    }
+  })
+
+  it("offers the system browser for an unsupported cloud task or server while keeping local Codex available", async () => {
+    routeRequest((url) => {
+      if (url.pathname === `/api/v1/conversations/${webOnlyId}`) return {
+        ...cloudTask,
+        id: webOnlyId,
+        application: { id: "example-app", name: "Web application", kind: "interactive" },
+      }
+      if (url.pathname.endsWith("/sensitive-data")) return { status: "idle" }
+      return { items: [], next_cursor: null }
+    })
+    const supported = renderApp(`/conversations/${webOnlyId}`, caseBootstrap)
+    expect(await screen.findByText(title("cloudWebOnly"))).toBeVisible()
+    fireEvent.click(screen.getByRole("button", { name: title("openCloudInWeb") }))
+    await waitFor(() => expect(native.openExternal).toHaveBeenCalledWith(
+      `https://fixture.example/applications/example-app/run/${webOnlyId}`
+    ))
+    expect(screen.queryByRole("textbox", { name: messageLabel() })).toBeNull()
+    supported.unmount()
+    supported.client.clear()
+    native.request.mockClear()
+    const legacy = renderApp(desktopCloudPath)
+    expect(await screen.findByText(title("cloudUnavailable"))).toBeVisible()
+    expect(native.request).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole("link", { name: title("device") }))
+    expect(await screen.findByText(title("codexTitle.missing"))).toBeVisible()
+    legacy.unmount()
+    legacy.client.clear()
+  })
 })
 
 describe("macOS desktop workbench", () => {
@@ -3206,7 +3470,7 @@ describe("macOS desktop workbench", () => {
       desktopWorkbench: true,
     })
     await initializeDesktopHost()
-    renderApp("/conversations/new")
+    renderApp("/")
     expect(await screen.findByText(title("codexTitle.missing"))).toBeVisible()
     expect(screen.getByTestId("location")).toHaveTextContent(desktopLocalPath)
     expect(screen.queryByText("Existing conversation page")).toBeNull()
@@ -3279,7 +3543,7 @@ describe("macOS desktop workbench", () => {
   })
 
   it("shows installation and upgrade states", async () => {
-    renderApp("/conversations/new")
+    renderApp("/")
     expect(await screen.findByText(title("codexTitle.missing"))).toBeVisible()
     expect(screen.getByTestId("location")).toHaveTextContent(desktopLocalPath)
     fireEvent.click(screen.getByRole("button", { name: title("installCodex") }))

@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react"
+import { useState, type FormEvent, type ReactNode } from "react"
 import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query"
 import {
   CircleAlertIcon,
@@ -361,6 +361,7 @@ export function LocalWorkbench({
   login,
   readOnly,
   threadId,
+  executionPicker,
   draft,
   onDraftChange,
   submission,
@@ -371,6 +372,7 @@ export function LocalWorkbench({
   login: LoginSessionBoundary
   readOnly: boolean
   threadId: string | undefined
+  executionPicker?: ReactNode
   draft: string
   onDraftChange: (value: string) => void
   submission?: LocalCodexPendingSubmission
@@ -413,6 +415,7 @@ export function LocalWorkbench({
             codex={codex}
             login={login}
             readOnly={readOnly}
+            executionPicker={executionPicker}
             draft={draft}
             onDraftChange={onDraftChange}
             submission={submission}
@@ -452,6 +455,7 @@ export function LocalWorkbench({
               </p>
             </div>
             <div className="flex flex-wrap justify-center gap-2">
+              {executionPicker}
               {(status.data?.state === "missing" ||
                 status.data?.state === "outdated") && (
                 <Button onClick={() => void install()}>

@@ -29,6 +29,18 @@ function TaskSession({
   login: LoginSessionBoundary
 }) {
   const [drafts, setDrafts] = useState<TaskDrafts>({})
+  const [cloudDraftStorage] = useState(() => {
+    const drafts = new Map<string, string>()
+    return {
+      getItem: (key: string) => drafts.get(key) ?? null,
+      setItem: (key: string, value: string) => {
+        drafts.set(key, value)
+      },
+      removeItem: (key: string) => {
+        drafts.delete(key)
+      },
+    }
+  })
   const [submissions, setSubmissions] = useState<TaskSubmissions>({})
   const [approvalPolicies, setApprovalPolicies] =
     useState<TaskApprovalPolicies>({})
@@ -52,6 +64,7 @@ function TaskSession({
       value={{
         drafts,
         setDrafts,
+        cloudDraftStorage,
         submissions,
         setSubmissions,
         approvalPolicies,

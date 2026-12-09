@@ -523,6 +523,7 @@ type ConversationComposerProps = Readonly<{
   onSelectedIdsChange: (ids: string[]) => void
   showKnowledgeBaseButton?: boolean
   projectPicker?: ReactNode
+  toolbarStart?: ReactNode
   knowledgeBases?: KnowledgeBase[]
   knowledgeBasesLoading?: boolean
   knowledgeBasesError?: boolean
@@ -618,6 +619,7 @@ export const ConversationComposer = forwardRef<
     onSelectedIdsChange,
     showKnowledgeBaseButton = true,
     projectPicker,
+    toolbarStart,
     knowledgeBases = [],
     knowledgeBasesLoading,
     knowledgeBasesError,
@@ -2120,6 +2122,7 @@ export const ConversationComposer = forwardRef<
         data-slot="composer-toolbar"
       >
         <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2 @max-[28rem]/conversation-workspace:gap-x-1">
+          {toolbarStart}
           {!textOnly && (
             <Popover
               open={menuOpen}

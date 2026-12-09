@@ -42,9 +42,11 @@ function initialSelection(
 export function useNewProject({
   userId,
   isNew,
+  enabled = true,
 }: {
   userId: string | undefined
   isNew: boolean
+  enabled?: boolean
 }): {
   projectId: string | null
   isResolving: boolean
@@ -53,12 +55,12 @@ export function useNewProject({
 } {
   const location = useLocation()
   const navigate = useNavigate()
-  const sourceId = readNewTaskSource(location.state, userId)
-  const requestedProjectId = readNewTaskProject(location.state)
-  const projects = useProjects()
+  const sourceId = enabled ? readNewTaskSource(location.state, userId) : undefined
+  const requestedProjectId = enabled ? readNewTaskProject(location.state) : undefined
+  const projects = useProjects(enabled)
   const [selection, setSelection] = useState(() =>
     initialSelection(
-      userId,
+      enabled ? userId : undefined,
       isNew ? sourceId : undefined,
       isNew ? requestedProjectId : undefined
     )
@@ -74,13 +76,13 @@ export function useNewProject({
     ) {
       setSelection(
         initialSelection(
-          userId,
+          enabled ? userId : undefined,
           isNew ? sourceId : undefined,
           isNew ? requestedProjectId : undefined
         )
       )
     }
-  }, [userId, isNew, sourceId, requestedProjectId, location.key])
+  }, [enabled, userId, isNew, sourceId, requestedProjectId, location.key])
   useEffect(() => {
     if (!isNew || !requestedProjectId) return
     if (userId) rememberNewProject(userId, requestedProjectId)
@@ -105,7 +107,7 @@ export function useNewProject({
       : undefined
   const source = useQuery({
     ...conversationDetailQueryOptions(contextId),
-    enabled: isNew && contextId !== undefined,
+    enabled: enabled && isNew && contextId !== undefined,
     refetchOnMount: false,
     refetchOnWindowFocus: false,
     staleTime: Infinity,
@@ -121,14 +123,14 @@ export function useNewProject({
       ? candidate
       : null
   const isResolving =
-    isNew &&
+    enabled && isNew &&
     ((contextId !== undefined && source.isPending) ||
       (candidate !== null && projects.isPending))
 
   const chooseProject = useCallback(
     (nextId: string | null) => {
       setSelection({ userId, kind: "choice", projectId: nextId })
-      if (userId) rememberNewProject(userId, nextId)
+      if (enabled && userId) rememberNewProject(userId, nextId)
       // Once edited, a refreshed new-task page must restore the user's choice,
       // rather than replay the task context carried by the navigation entry.
       if (isNew && sourceId)
@@ -137,11 +139,11 @@ export function useNewProject({
           state: withoutNewTaskSource(location.state),
         })
     },
-    [userId, isNew, sourceId, navigate, location]
+    [enabled, userId, isNew, sourceId, navigate, location]
   )
   const resetProject = useCallback(
-    () => setSelection(initialSelection(userId)),
-    [userId]
+    () => setSelection(initialSelection(enabled ? userId : undefined)),
+    [enabled, userId]
   )
-  return { projectId, isResolving, chooseProject, resetProject }
+  return { projectId: enabled ? projectId : null, isResolving, chooseProject, resetProject }
 }
