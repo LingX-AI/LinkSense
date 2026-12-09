@@ -57,6 +57,19 @@ text() {
     zh-CN:cancelled) printf '操作已取消。' ;;
     zh-CN:repair_missing) printf '本次安装没有可用的 %s 修复脚本。' "$1" ;;
     zh-CN:upgrade_missing) printf '本次安装没有可用的升级脚本。' ;;
+    zh-CN:upgrade_available) printf '当前版本 %s，最新版本 %s。运行 linksense upgrade 升级。' "$1" "$2" ;;
+    zh-CN:upgrade_current) printf '已是最新版本 %s。' "$1" ;;
+    zh-CN:upgrade_ahead) printf '当前版本 %s 高于最新发布 %s。' "$1" "$2" ;;
+    zh-CN:upgrade_check_failed) printf '无法检查最新版本；请检查网络或设置 LINKSENSE_RELEASE_BASE_URL。' ;;
+    zh-CN:uninstall_prompt) printf '删除所有数据卷和安装目录？输入 purge 确认：' ;;
+    zh-CN:uninstall_kept) printf '服务已移除；数据卷和安装目录保留。运行 linksense start 可恢复，或使用 linksense uninstall --purge 删除全部数据。' ;;
+    zh-CN:uninstall_purged) printf '已删除 LinkSense 服务、数据卷和安装目录。' ;;
+    zh-CN:uninstall_failed) printf '无法完成卸载：%s' "$1" ;;
+    zh-CN:convert_same) printf '当前已经是 %s 版型。' "$1" ;;
+    zh-CN:convert_target_prompt) printf '输入目标版型（full 或 core）：' ;;
+    zh-CN:convert_prompt) printf '将 LinkSense 从 %s 转换为 %s？会排空任务并先创建 PostgreSQL 备份。输入 convert 确认：' "$1" "$2" ;;
+    zh-CN:convert_download) printf '无法下载转换脚本；请检查网络或设置 LINKSENSE_RELEASE_BASE_URL。' ;;
+    zh-CN:convert_done) printf 'LinkSense 已转换为 %s。' "$1" ;;
     zh-CN:menu_title) printf 'LinkSense 管理工具' ;;
     zh-CN:menu_status) printf '查看服务状态' ;;
     zh-CN:menu_start) printf '启动 LinkSense' ;;
@@ -69,11 +82,17 @@ text() {
     zh-CN:menu_doctor) printf '运行健康诊断' ;;
     zh-CN:menu_repair) printf '修复当前版本' ;;
     zh-CN:menu_upgrade) printf '升级 LinkSense' ;;
+    zh-CN:menu_upgrade_check) printf '检查更新' ;;
+    zh-CN:menu_uninstall) printf '卸载 LinkSense' ;;
+    zh-CN:menu_convert) printf '转换部署版型' ;;
+    zh-CN:menu_diagnose) printf '生成诊断包' ;;
+    zh-CN:backup_none) printf '没有找到升级备份。' ;;
+    zh-CN:menu_open) printf '在浏览器中打开' ;;
     zh-CN:menu_exit) printf '退出' ;;
     zh-CN:menu_prompt) printf '请输入命令编号：' ;;
     zh-CN:usage) printf '%s\n' \
       '用法：linksense [命令]' \
-      '命令：status、start、stop、restart、address、port <端口>、credential、logs [服务]、doctor [--network]、version、repair、upgrade [版本]' ;;
+      '命令：status [--json]、start、stop、restart、address、open、port <端口>、credential、logs [服务]、backup list、doctor [--network]、diagnose [--logs] [--json]、version、repair、upgrade [版本|--check]、uninstall [--keep-data|--purge]、convert --to full|core [--check]' ;;
     en-US:unsupported_host) printf 'Unsupported host operating system: %s.' "$1" ;;
     en-US:run_without_sudo) printf 'Run linksense from the current macOS account without sudo.' ;;
     en-US:sudo_missing) printf 'Managing LinkSense requires root privileges, but sudo is not installed.' ;;
@@ -116,6 +135,19 @@ text() {
     en-US:cancelled) printf 'Operation cancelled.' ;;
     en-US:repair_missing) printf 'The %s repair script is unavailable in this installation.' "$1" ;;
     en-US:upgrade_missing) printf 'The upgrade script is unavailable in this installation.' ;;
+    en-US:upgrade_available) printf 'Installed %s; latest is %s. Run linksense upgrade to update.' "$1" "$2" ;;
+    en-US:upgrade_current) printf 'Already on the latest version, %s.' "$1" ;;
+    en-US:upgrade_ahead) printf 'Installed %s is newer than the latest release, %s.' "$1" "$2" ;;
+    en-US:upgrade_check_failed) printf 'Could not check the latest release; check the network or set LINKSENSE_RELEASE_BASE_URL.' ;;
+    en-US:uninstall_prompt) printf 'Delete all data volumes and the installation? Type purge to confirm: ' ;;
+    en-US:uninstall_kept) printf 'Services removed; data volumes and the installation are preserved. Run linksense start to restore, or linksense uninstall --purge to delete everything.' ;;
+    en-US:uninstall_purged) printf 'Removed LinkSense services, data volumes, and the installation directory.' ;;
+    en-US:uninstall_failed) printf 'Uninstall failed: %s' "$1" ;;
+    en-US:convert_same) printf 'This installation is already %s.' "$1" ;;
+    en-US:convert_target_prompt) printf 'Enter the target edition (full or core): ' ;;
+    en-US:convert_prompt) printf 'Convert LinkSense from %s to %s? Active work is drained and a PostgreSQL backup is created first. Type convert to confirm: ' "$1" "$2" ;;
+    en-US:convert_download) printf 'Could not download the conversion script; check the network or set LINKSENSE_RELEASE_BASE_URL.' ;;
+    en-US:convert_done) printf 'LinkSense is now %s.' "$1" ;;
     en-US:menu_title) printf 'LinkSense Control' ;;
     en-US:menu_status) printf 'Show service status' ;;
     en-US:menu_start) printf 'Start LinkSense' ;;
@@ -128,11 +160,17 @@ text() {
     en-US:menu_doctor) printf 'Run diagnostics' ;;
     en-US:menu_repair) printf 'Repair the installed release' ;;
     en-US:menu_upgrade) printf 'Upgrade LinkSense' ;;
+    en-US:menu_upgrade_check) printf 'Check for updates' ;;
+    en-US:menu_uninstall) printf 'Uninstall LinkSense' ;;
+    en-US:menu_convert) printf 'Convert deployment edition' ;;
+    en-US:menu_diagnose) printf 'Create diagnostics archive' ;;
+    en-US:backup_none) printf 'No upgrade backups found.' ;;
+    en-US:menu_open) printf 'Open in browser' ;;
     en-US:menu_exit) printf 'Exit' ;;
     en-US:menu_prompt) printf 'Select a command: ' ;;
     en-US:usage) printf '%s\n' \
       'Usage: linksense [command]' \
-      'Commands: status, start, stop, restart, address, port <port>, credential, logs [service], doctor [--network], version, repair, upgrade [version]' ;;
+      'Commands: status [--json], start, stop, restart, address, open, port <port>, credential, logs [service], backup list, doctor [--network], diagnose [--logs] [--json], version, repair, upgrade [version|--check], uninstall [--keep-data|--purge], convert --to full|core [--check]' ;;
     *) printf 'Unknown message: %s' "$key" ;;
   esac
 }
@@ -143,6 +181,7 @@ say() {
 }
 
 die() {
+  [ -z "${DOCTOR_CATEGORY:-}" ] || printf '[%s] ' "$DOCTOR_CATEGORY" >&2
   say "$@" >&2
   exit 1
 }
@@ -161,7 +200,7 @@ case "$HOST_OS" in
         exec sudo --preserve-env=http_proxy,https_proxy,HTTP_PROXY,HTTPS_PROXY,ALL_PROXY,all_proxy,NO_PROXY,no_proxy env \
           "LINKSENSE_INSTALL_DIR=${LINKSENSE_INSTALL_DIR:-$DEFAULT_INSTALL_DIR}" \
           "LINKSENSE_CLI_LANGUAGE=$CLI_LANGUAGE" \
-          "LINKSENSE_IMAGE_MIRRORS=${LINKSENSE_IMAGE_MIRRORS:-}" \
+          "LINKSENSE_IMAGE_MIRROR=${LINKSENSE_IMAGE_MIRROR:-}" \
           "LINKSENSE_HUGGINGFACE_MIRRORS=${LINKSENSE_HUGGINGFACE_MIRRORS:-}" \
           "LINKSENSE_RELEASE_BASE_URL=$LINKSENSE_RELEASE_BASE_URL" \
           "$0" "$@"
@@ -169,7 +208,7 @@ case "$HOST_OS" in
       exec sudo --preserve-env=http_proxy,https_proxy,HTTP_PROXY,HTTPS_PROXY,ALL_PROXY,all_proxy,NO_PROXY,no_proxy env \
         "LINKSENSE_INSTALL_DIR=${LINKSENSE_INSTALL_DIR:-$DEFAULT_INSTALL_DIR}" \
         "LINKSENSE_CLI_LANGUAGE=$CLI_LANGUAGE" \
-        "LINKSENSE_IMAGE_MIRRORS=${LINKSENSE_IMAGE_MIRRORS:-}" \
+        "LINKSENSE_IMAGE_MIRROR=${LINKSENSE_IMAGE_MIRROR:-}" \
         "LINKSENSE_HUGGINGFACE_MIRRORS=${LINKSENSE_HUGGINGFACE_MIRRORS:-}" \
         "$0" "$@"
     fi
@@ -306,13 +345,42 @@ recreate_public_services() {
   wait_until_ready "$port"
 }
 
+operation_pending() {
+  { [ -e "$INSTALL_DIR/upgrade.pending" ] || [ -L "$INSTALL_DIR/upgrade.pending" ]; } &&
+    ! host_completed_checkpoint "$INSTALL_DIR"
+}
+
+require_completed_operation() {
+  if operation_pending; then
+    host_text operation_pending >&2
+    exit 1
+  fi
+}
+
 command_status() {
-  ensure_docker
+  status_ready=false
+  if operation_pending; then
+    status_pending=true
+  else
+    status_pending=false
+    ensure_docker
+    if ready "$HTTP_PORT"; then status_ready=true; fi
+  fi
+  if [ "${1:-}" = --json ]; then
+    printf '{"version":"%s","edition":"%s","platform":"%s","http_port":%s,"public_base_url":"%s","ready":%s}\n' \
+      "$(json_escape "$VERSION")" "$(json_escape "$EDITION")" "$(json_escape "$PLATFORM")" \
+      "$HTTP_PORT" "$(json_escape "$PUBLIC_BASE_URL")" "$status_ready"
+    return 0
+  fi
   printf '%s: %s\n' "$(text label_version)" "$VERSION"
   printf '%s: %s\n' "$(text label_edition)" "$EDITION"
   printf '%s: %s\n' "$(text label_platform)" "$PLATFORM"
   printf '%s: %s\n' "$(text label_address)" "$PUBLIC_BASE_URL"
-  if ready "$HTTP_PORT"; then
+  if [ "$status_pending" = true ]; then
+    printf '%s: ' "$(text label_status)"
+    host_text operation_pending
+    return 0
+  elif [ "$status_ready" = true ]; then
     printf '%s: %s\n' "$(text label_status)" "$(text status_ready)"
   else
     printf '%s: %s\n' "$(text label_status)" "$(text status_unavailable)"
@@ -323,6 +391,7 @@ command_status() {
 command_start() {
   host_lock_installation
   load_installation
+  require_completed_operation
   ensure_docker
   host_capabilities
   compose config --quiet
@@ -362,6 +431,7 @@ remove_task_workers() {
 command_stop() {
   host_lock_installation
   load_installation
+  require_completed_operation
   ensure_docker
   compose stop -t 60 api runner >/dev/null 2>&1 || true
   remove_task_workers
@@ -373,6 +443,7 @@ command_stop() {
 command_restart() {
   host_lock_installation
   load_installation
+  require_completed_operation
   ensure_docker
   host_capabilities
   compose config --quiet
@@ -533,9 +604,18 @@ command_port_unlocked() {
 command_port() {
   host_lock_installation
   load_installation
+  require_completed_operation
   (trap - EXIT; command_port_unlocked "$@")
   load_installation
   host_unlock_installation
+}
+
+command_open() {
+  if [ "$HOST_OS" = Darwin ] && command -v open >/dev/null 2>&1; then
+    open "$PUBLIC_BASE_URL"
+  else
+    printf '%s\n' "$PUBLIC_BASE_URL"
+  fi
 }
 
 command_credential() {
@@ -559,6 +639,22 @@ command_credential() {
   [ -n "$credential" ] || die invalid_install "$ENV_FILE"
   say credential_warning
   printf '\n%s:\n%s\n' "$(text credential_label)" "$credential"
+}
+
+command_backup() {
+  [ "${1:-}" = list ] || die invalid_command backup
+  ensure_docker
+  backup_volume=$(read_key "$ENV_FILE" LINKSENSE_BACKUP_VOLUME 2>/dev/null || true)
+  busybox_image=$(read_key "$ENV_FILE" BUSYBOX_IMAGE 2>/dev/null || true)
+  [ -n "$backup_volume" ] && [ -n "$busybox_image" ] || die invalid_install "$ENV_FILE"
+  backup_names=$(docker run --rm --network none --read-only --cap-drop ALL \
+    --mount "type=volume,src=$backup_volume,dst=/backups,readonly" \
+    "$busybox_image" sh -ec 'ls -1 /backups/postgres 2>/dev/null | grep -E "^linksense-preupgrade-v[0-9]+\.[0-9]+\.[0-9]+-to-v[0-9]+\.[0-9]+\.[0-9]+-[0-9]{8}T[0-9]{6}Z\.dump$" | sort' 2>/dev/null || true)
+  if [ -n "$backup_names" ]; then
+    printf '%s\n' "$backup_names"
+  else
+    say backup_none
+  fi
 }
 
 command_logs() {
@@ -586,8 +682,140 @@ validate_managed_volume() {
   [ "$managed" = linksense-production ] && [ "$persistence" = critical ] && [ "$role" = "$expected_role" ] || die volume_invalid "$volume"
 }
 
+redact_diagnostics() {
+  sed -E \
+    -e 's#([A-Za-z][A-Za-z0-9+.-]*://)[^/@[:space:]]+@#\1[redacted]@#g' \
+    -e 's/((^|[^A-Za-z0-9])([Pp][Aa][Ss][Ss][Ww][Oo][Rr][Dd]|[Ss][Ee][Cc][Rr][Ee][Tt]([_-][Kk][Ee][Yy])?|[Tt][Oo][Kk][Ee][Nn]|[Aa][Pp][Ii][_-]?[Kk][Ee][Yy]|[Aa][Cc][Cc][Ee][Ss][Ss][_-]?[Kk][Ee][Yy])[[:space:]]*[=:][[:space:]]*)[^[:space:]]+/\1[redacted]/g'
+}
+
+json_escape() {
+  printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'
+}
+
+command_diagnose() (
+  diagnose_logs=false
+  diagnose_json=false
+  for diagnose_arg in "$@"; do
+    case "$diagnose_arg" in
+      --logs) diagnose_logs=true ;;
+      --json) diagnose_json=true ;;
+      *) die invalid_command diagnose ;;
+    esac
+  done
+  umask 077
+  host_use_saved_tools
+  diagnose_root=$INSTALL_DIR/diagnostics
+  [ ! -L "$diagnose_root" ] || die invalid_install "$diagnose_root"
+  install -d -m 0700 "$diagnose_root"
+  diagnose_work=$(mktemp -d "${TMPDIR:-/tmp}/linksense-diagnostics.XXXXXX") || {
+    host_text diagnose_failed >&2
+    exit 1
+  }
+  trap 'rm -rf "$diagnose_work"' EXIT HUP INT TERM
+  diagnose_created_at=$(date -u '+%Y-%m-%dT%H:%M:%SZ')
+  diagnose_archive=$diagnose_root/linksense-diagnostics-$(date -u '+%Y%m%dT%H%M%SZ')-$$.tar.gz
+
+  {
+    printf 'created_at=%s\n' "$diagnose_created_at"
+    printf 'version=%s\n' "$VERSION"
+    printf 'edition=%s\n' "$EDITION"
+    printf 'platform=%s\n' "$PLATFORM"
+    printf 'http_port=%s\n' "$HTTP_PORT"
+    printf 'public_base_url=%s\n' "$PUBLIC_BASE_URL"
+    printf 'install_dir=%s\n' "$INSTALL_DIR"
+    printf 'manifest_sha256=%s\n' "$(read_key "$STATE_FILE" STATE_MANIFEST_SHA256 2>/dev/null || true)"
+    printf 'release_base_url=%s\n' "$(read_key "$STATE_FILE" STATE_RELEASE_BASE_URL 2>/dev/null || true)"
+    printf 'installed_at=%s\n' "$(read_key "$STATE_FILE" STATE_INSTALLED_AT 2>/dev/null || true)"
+  } > "$diagnose_work/metadata.txt"
+
+  if [ -n "$DOCKER_CLI" ]; then
+    {
+      docker version 2>&1 || printf 'docker version failed\n'
+      printf '\n'
+      docker info 2>&1 || printf 'docker info failed\n'
+    } | redact_diagnostics > "$diagnose_work/docker-info.txt"
+    host_compose version > "$diagnose_work/compose-version.txt" 2>&1 || \
+      printf 'compose version unavailable\n' >> "$diagnose_work/compose-version.txt"
+  else
+    printf 'Docker CLI unavailable\n' > "$diagnose_work/docker-info.txt"
+    printf 'Docker CLI unavailable\n' > "$diagnose_work/compose-version.txt"
+  fi
+
+  diagnose_ps_status=0
+  ( compose ps --all ) > "$diagnose_work/compose-ps.txt" 2>&1 || diagnose_ps_status=$?
+  printf 'exit_status=%s\n' "$diagnose_ps_status" >> "$diagnose_work/compose-ps.txt"
+
+  # command_doctor exits on failure; run it in a child shell so the archive is still produced.
+  diagnose_doctor_status=0
+  ( command_doctor ) > "$diagnose_work/doctor.txt" 2>&1 || diagnose_doctor_status=$?
+  printf 'exit_status=%s\n' "$diagnose_doctor_status" >> "$diagnose_work/doctor.txt"
+  redact_diagnostics < "$diagnose_work/doctor.txt" > "$diagnose_work/doctor.redacted.txt" || \
+    cp "$diagnose_work/doctor.txt" "$diagnose_work/doctor.redacted.txt"
+  mv "$diagnose_work/doctor.redacted.txt" "$diagnose_work/doctor.txt"
+
+  diagnose_timings_available=false
+  if [ -f "$INSTALL_DIR/install-timings.env" ] && [ ! -L "$INSTALL_DIR/install-timings.env" ]; then
+    cp "$INSTALL_DIR/install-timings.env" "$diagnose_work/timings.txt"
+    diagnose_timings_available=true
+  else
+    printf 'install-timings.env is not available for this installation.\n' > "$diagnose_work/timings.txt"
+  fi
+
+  {
+    printf '{\n'
+    printf '  "format": 1,\n'
+    printf '  "created_at": "%s",\n' "$(json_escape "$diagnose_created_at")"
+    printf '  "version": "%s",\n' "$(json_escape "$VERSION")"
+    printf '  "edition": "%s",\n' "$(json_escape "$EDITION")"
+    printf '  "platform": "%s",\n' "$(json_escape "$PLATFORM")"
+    printf '  "http_port": %s,\n' "$HTTP_PORT"
+    printf '  "public_base_url": "%s",\n' "$(json_escape "$PUBLIC_BASE_URL")"
+    printf '  "install_dir": "%s",\n' "$(json_escape "$INSTALL_DIR")"
+    printf '  "manifest_sha256": "%s",\n' "$(json_escape "$(read_key "$STATE_FILE" STATE_MANIFEST_SHA256 2>/dev/null || true)")"
+    printf '  "release_base_url": "%s",\n' "$(json_escape "$(read_key "$STATE_FILE" STATE_RELEASE_BASE_URL 2>/dev/null || true)")"
+    printf '  "installed_at": "%s",\n' "$(json_escape "$(read_key "$STATE_FILE" STATE_INSTALLED_AT 2>/dev/null || true)")"
+    printf '  "compose_ps_exit_status": %s,\n' "$diagnose_ps_status"
+    printf '  "doctor_exit_status": %s,\n' "$diagnose_doctor_status"
+    printf '  "timings_available": %s,\n' "$([ "$diagnose_timings_available" = true ] && printf true || printf false)"
+    printf '  "logs_included": %s\n' "$([ "$diagnose_logs" = true ] && printf true || printf false)"
+    printf '}\n'
+  } > "$diagnose_work/summary.json"
+
+  if [ "$diagnose_logs" = true ]; then
+    diagnose_logs_status=0
+    ( compose logs --no-color --tail 500 ) > "$diagnose_work/logs.txt" 2>&1 || diagnose_logs_status=$?
+    printf 'exit_status=%s\n' "$diagnose_logs_status" >> "$diagnose_work/logs.txt"
+    redact_diagnostics < "$diagnose_work/logs.txt" > "$diagnose_work/logs.redacted.txt" || \
+      cp "$diagnose_work/logs.txt" "$diagnose_work/logs.redacted.txt"
+    mv "$diagnose_work/logs.redacted.txt" "$diagnose_work/logs.txt"
+  fi
+
+  if ! COPYFILE_DISABLE=1 tar -czf "$diagnose_archive" -C "$diagnose_work" .; then
+    rm -f "$diagnose_archive"
+    host_text diagnose_failed >&2
+    exit 1
+  fi
+  chmod 0600 "$diagnose_archive"
+  if [ "$diagnose_json" = true ]; then
+    printf '{"archive":"%s","version":"%s","edition":"%s","doctor_exit_status":%s,"compose_ps_exit_status":%s,"logs_included":%s}\n' \
+      "$(json_escape "$diagnose_archive")" "$(json_escape "$VERSION")" "$(json_escape "$EDITION")" \
+      "$diagnose_doctor_status" "$diagnose_ps_status" \
+      "$([ "$diagnose_logs" = true ] && printf true || printf false)"
+  else
+    host_text diagnose_created "$diagnose_archive"
+  fi
+  if [ "$diagnose_logs" = true ]; then
+    if [ "$diagnose_json" = true ]; then
+      host_text diagnose_logs_warning >&2
+    else
+      host_text diagnose_logs_warning
+    fi
+  fi
+)
+
 command_doctor() {
   if [ "${1:-}" = --network ]; then
+    DOCTOR_CATEGORY=network
     host_use_saved_tools
     network_base=${LINKSENSE_RELEASE_BASE_URL:-$(read_key "$STATE_FILE" STATE_RELEASE_BASE_URL 2>/dev/null || true)}
     network_base=${network_base:-https://github.com/LingX-AI/linksense/releases/download/$VERSION}
@@ -607,11 +835,14 @@ command_doctor() {
     else
       host_network_diagnostics "$network_base"
     fi
+    DOCTOR_CATEGORY=
     return
   fi
+  DOCTOR_CATEGORY=host
   ensure_docker
   host_capabilities
   compose config --quiet
+  DOCTOR_CATEGORY=config
   volumes=$(read_key "$STATE_FILE" STATE_DATA_VOLUMES 2>/dev/null || true)
   [ -n "$volumes" ] || die invalid_install "$STATE_FILE"
   old_ifs=$IFS
@@ -631,13 +862,16 @@ command_doctor() {
   case ",$volumes," in *",$backup_volume,"*) ;; *) die invalid_install "$STATE_FILE" ;; esac
   validate_managed_volume "$user_data_volume" user-data
   validate_managed_volume "$backup_volume" backups
+  DOCTOR_CATEGORY=services
   host_service_snapshot >/dev/null
   ready "$HTTP_PORT" || die health_failed "$HTTP_PORT"
   compose ps --all
   say doctor_ok
+  DOCTOR_CATEGORY=
 }
 
 command_repair() {
+  require_completed_operation
   ensure_docker
   repair_script=$INSTALL_DIR/bin/repair-$EDITION.sh
   [ -x "$repair_script" ] || die repair_missing "$EDITION"
@@ -650,6 +884,29 @@ command_repair() {
 }
 
 command_upgrade() {
+  if [ "${1:-}" = --check ]; then
+    upgrade_check_base=${LINKSENSE_RELEASE_BASE_URL:-https://github.com/LingX-AI/linksense/releases/latest/download}
+    upgrade_check_base=${upgrade_check_base%/}
+    upgrade_check_manifest=$(curl --proto '=https' --proto-redir '=https' --tlsv1.2 \
+      --retry 2 --connect-timeout 10 --max-time 30 -fsSL \
+      "$upgrade_check_base/release-manifest.env" 2>/dev/null) || {
+      say upgrade_check_failed >&2
+      return 1
+    }
+    upgrade_latest=$(printf '%s\n' "$upgrade_check_manifest" | sed -n 's/^RELEASE_VERSION=//p' | head -n 1)
+    validate_version "$upgrade_latest" || {
+      say upgrade_check_failed >&2
+      return 1
+    }
+    if [ "$upgrade_latest" = "$VERSION" ]; then
+      say upgrade_current "$VERSION"
+    elif host_version_ge "$upgrade_latest" "$VERSION"; then
+      say upgrade_available "$VERSION" "$upgrade_latest"
+    else
+      say upgrade_ahead "$VERSION" "$upgrade_latest"
+    fi
+    return 0
+  fi
   ensure_docker
   upgrade_script=$INSTALL_DIR/bin/upgrade.sh
   [ -x "$upgrade_script" ] || die upgrade_missing
@@ -660,6 +917,130 @@ command_upgrade() {
   else
     LINKSENSE_INSTALL_DIR=$INSTALL_DIR "$upgrade_script"
   fi
+}
+
+command_convert() {
+  convert_target=
+  convert_check=false
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --to) [ "$#" -ge 2 ] || die invalid_command convert; convert_target=$2; shift 2 ;;
+      --check) convert_check=true; shift ;;
+      *) die invalid_command convert ;;
+    esac
+  done
+  case "$convert_target" in full|core) ;; *) die invalid_command convert ;; esac
+  [ "$convert_target" != "$EDITION" ] || die convert_same "$EDITION"
+  if [ "$convert_check" = false ]; then
+    text convert_prompt "$EDITION" "$convert_target"
+    IFS= read -r convert_confirmation || convert_confirmation=
+    [ "$convert_confirmation" = convert ] || { say cancelled; return 0; }
+  fi
+  convert_base=$(read_key "$STATE_FILE" STATE_RELEASE_BASE_URL 2>/dev/null || true)
+  convert_base=${convert_base:-https://github.com/LingX-AI/linksense/releases/download/$VERSION}
+  convert_manifest=$INSTALL_DIR/release-manifest.env
+  convert_script=$INSTALL_DIR/bin/convert.sh
+  convert_manifest_sha=$(read_key "$STATE_FILE" STATE_MANIFEST_SHA256 2>/dev/null || true)
+  printf '%s' "$convert_manifest_sha" | grep -Eq '^[0-9a-f]{64}$' || die invalid_install "$STATE_FILE"
+  [ -f "$convert_manifest" ] && [ ! -L "$convert_manifest" ] &&
+    [ "$(file_owner_uid "$convert_manifest" 2>/dev/null || true)" = "$CURRENT_UID" ] &&
+    [ "$(host_sha256 "$convert_manifest")" = "$convert_manifest_sha" ] ||
+    die invalid_install "$convert_manifest"
+  convert_script_sha=$(read_key "$convert_manifest" RESOURCE_CONVERT_SHA256 2>/dev/null || true)
+  printf '%s' "$convert_script_sha" | grep -Eq '^[0-9a-f]{64}$' || die invalid_install "$convert_manifest"
+  [ -f "$convert_script" ] && [ ! -L "$convert_script" ] &&
+    [ "$(file_owner_uid "$convert_script" 2>/dev/null || true)" = "$CURRENT_UID" ] &&
+    [ "$(host_sha256 "$convert_script")" = "$convert_script_sha" ] ||
+    die invalid_install "$convert_script"
+  LINKSENSE_INSTALL_DIR=$INSTALL_DIR \
+    LINKSENSE_CONVERT_TO=$convert_target \
+    LINKSENSE_CONVERT_CHECK=$convert_check \
+    LINKSENSE_RELEASE_BASE_URL=$convert_base \
+    sh "$convert_script"
+  [ "$convert_check" = true ] || say convert_done "$convert_target"
+}
+
+command_uninstall() {
+  mode=${1:---keep-data}
+  case "$mode" in
+    --keep-data|--purge) ;;
+    *) die invalid_command uninstall ;;
+  esac
+  if [ "$mode" = --purge ]; then
+    text uninstall_prompt
+    IFS= read -r confirmation || confirmation=
+    [ "$confirmation" = purge ] || { say cancelled; return 0; }
+  fi
+  host_lock_installation
+  load_installation
+  require_completed_operation
+  ensure_docker
+  if ! compose stop -t 60 api runner >/dev/null 2>&1; then
+    say uninstall_failed "compose stop" >&2
+    host_unlock_installation
+    return 1
+  fi
+  remove_task_workers
+  if ! compose down --remove-orphans; then
+    say uninstall_failed "compose down" >&2
+    host_unlock_installation
+    return 1
+  fi
+  if [ "$mode" = --keep-data ]; then
+    say uninstall_kept
+    host_unlock_installation
+    return 0
+  fi
+  volumes=$(read_key "$STATE_FILE" STATE_DATA_VOLUMES 2>/dev/null || true)
+  [ -n "$volumes" ] || die invalid_install "$STATE_FILE"
+  # A conversion can leave knowledge volumes or networks outside the current
+  # edition's state; purge the full managed set so a reinstall starts clean.
+  volumes="$volumes,linksense-elasticsearch,linksense-tokenizer"
+  purge_volumes=
+  blocked_volumes=
+  old_ifs=$IFS
+  IFS=,
+  for volume in $volumes; do
+    [ -z "$volume" ] && continue
+    case "$volume" in
+      linksense-postgres|linksense-redis|linksense-minio|linksense-user-data|linksense-backups|linksense-elasticsearch|linksense-tokenizer) ;;
+      *) die invalid_install "$STATE_FILE" ;;
+    esac
+    case " $purge_volumes " in *" $volume "*) continue ;; esac
+    docker volume inspect "$volume" >/dev/null 2>&1 || continue
+    purge_volumes="$purge_volumes $volume"
+    volume_users=$(docker ps -aq --filter "volume=$volume")
+    [ -z "$volume_users" ] || blocked_volumes="$blocked_volumes $volume"
+  done
+  IFS=$old_ifs
+  if [ -n "$blocked_volumes" ]; then
+    say uninstall_failed "${blocked_volumes# }" >&2
+    host_unlock_installation
+    return 1
+  fi
+  for volume in $purge_volumes; do
+    docker volume rm "$volume" >/dev/null || {
+      say uninstall_failed "$volume" >&2
+      host_unlock_installation
+      return 1
+    }
+  done
+  for network in linksense-internal linksense-worker-control linksense-worker-egress linksense-knowledge-internal; do
+    docker network inspect "$network" >/dev/null 2>&1 || continue
+    docker network rm "$network" >/dev/null 2>&1 || {
+      say uninstall_failed "$network" >&2
+      host_unlock_installation
+      return 1
+    }
+  done
+  launcher=/usr/local/bin/linksense
+  [ "$HOST_OS" = Darwin ] && launcher=$HOME/.local/bin/linksense
+  if [ -f "$launcher" ] && grep -Fq "$INSTALL_DIR" "$launcher" 2>/dev/null; then
+    rm -f "$launcher"
+  fi
+  rm -rf "$INSTALL_DIR"
+  host_unlock_installation
+  say uninstall_purged
 }
 
 show_menu() {
@@ -675,6 +1056,11 @@ show_menu() {
     printf '(4) %-24s (9) %s\n' "$(text menu_restart)" "$(text menu_doctor)"
     printf '(5) %-24s (10) %s\n' "$(text menu_address)" "$(text menu_repair)"
     printf '(11) %s\n' "$(text menu_upgrade)"
+    printf '(12) %s\n' "$(text menu_diagnose)"
+    printf '(13) %s\n' "$(text menu_open)"
+    printf '(14) %s\n' "$(text menu_upgrade_check)"
+    printf '(15) %s\n' "$(text menu_uninstall)"
+    printf '(16) %s\n' "$(text menu_convert)"
     printf '(0) %s\n\n' "$(text menu_exit)"
     text menu_prompt
     IFS= read -r selection || return 0
@@ -690,6 +1076,11 @@ show_menu() {
       9) command_doctor ;;
       10) command_repair ;;
       11) command_upgrade ;;
+      12) command_diagnose ;;
+      13) command_open ;;
+      14) command_upgrade --check ;;
+      15) command_uninstall ;;
+      16) text convert_target_prompt; IFS= read -r convert_selection || convert_selection=; command_convert --to "$convert_selection" ;;
       0) return 0 ;;
       *) say invalid_selection >&2 ;;
     esac
@@ -707,19 +1098,26 @@ trap 'exit 130' HUP INT TERM
 
 case "$command" in
   menu) show_menu ;;
-  status) command_status ;;
+  status) shift; command_status "${1:-}" ;;
   start) command_start ;;
   stop) command_stop ;;
   restart) command_restart ;;
   address) printf '%s\n' "$PUBLIC_BASE_URL" ;;
+  open) command_open ;;
   port) shift; command_port "${1:-}" ;;
   credential) command_credential false ;;
   logs) shift; command_logs "${1:-}" ;;
+  backup) shift; command_backup "${1:-}" ;;
   doctor)
     shift
     case "$#:${1:-}" in 0:|1:--network) command_doctor "${1:-}" ;; *) die invalid_command doctor ;; esac ;;
+  diagnose)
+    shift
+    command_diagnose "$@" ;;
   version) printf '%s (%s, %s)\n' "$VERSION" "$EDITION" "$PLATFORM" ;;
   repair) command_repair ;;
   upgrade) shift; command_upgrade "${1:-}" ;;
+  uninstall) shift; command_uninstall "${1:-}" ;;
+  convert) shift; command_convert "$@" ;;
   *) die invalid_command "$command" ;;
 esac

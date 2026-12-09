@@ -44,6 +44,12 @@ server {
   index index.html;
   client_max_body_size ${NGINX_CLIENT_MAX_BODY_SIZE};
 
+  # Opt in on static bundles so proxied responses keep their streaming behavior.
+  gzip_vary on;
+  gzip_proxied any;
+  gzip_min_length 1024;
+  gzip_types text/css application/javascript application/wasm image/svg+xml;
+
   add_header X-Content-Type-Options "nosniff" always;
   add_header Referrer-Policy "no-referrer" always;
   add_header Permissions-Policy "camera=(), microphone=(self), geolocation=()" always;
@@ -218,11 +224,18 @@ server {
   # The Alpine Nginx MIME table does not map ES module workers by default.
   # Keep nosniff enabled and serve .mjs files with an executable MIME type.
   location ~ \.mjs$ {
+    gzip on;
     default_type application/javascript;
     try_files $uri =404;
   }
 
   location /assets/ {
+    gzip on;
+    try_files $uri =404;
+  }
+
+  location /vendor/ {
+    gzip on;
     try_files $uri =404;
   }
 

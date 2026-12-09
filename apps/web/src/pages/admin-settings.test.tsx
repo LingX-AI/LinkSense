@@ -967,7 +967,9 @@ describe("administrator authentication settings", () => {
     await interaction.click(
       await screen.findByRole("switch", { name: "允许用户自行注册" })
     )
-    expect(await screen.findByText("开放注册设置已更新")).toBeVisible()
+    await waitFor(() =>
+      expect(screen.getByText("开放注册设置已更新")).toBeVisible()
+    )
     await interaction.click(screen.getByRole("tab", { name: "产品设置" }))
     await interaction.click(screen.getByRole("tab", { name: "登录方式" }))
     expect(
@@ -1042,7 +1044,9 @@ describe("administrator authentication settings", () => {
         },
       })
     )
-    expect(await screen.findByText("开放注册设置已更新")).toBeVisible()
+    await waitFor(() =>
+      expect(screen.getByText("开放注册设置已更新")).toBeVisible()
+    )
     expect(toggle).toBeChecked()
   })
 
@@ -1115,7 +1119,9 @@ describe("administrator authentication settings", () => {
           settings: { enabled: !initialEnabled },
         })
       )
-      expect(await screen.findByText("开放注册设置已更新")).toBeVisible()
+      await waitFor(() =>
+        expect(screen.getByText("开放注册设置已更新")).toBeVisible()
+      )
       await waitFor(() =>
         expect(toggle).not.toHaveAttribute("aria-busy", "true")
       )

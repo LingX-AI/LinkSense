@@ -18,11 +18,12 @@ services:
     volumes:
       - postgres-data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U $$POSTGRES_USER -d $$POSTGRES_DB"]
       interval: 5s
       timeout: 5s
       retries: 30
       start_period: 10s
+      start_interval: 1s
     logging: *default-logging
 
   redis:
@@ -45,6 +46,7 @@ services:
       timeout: 5s
       retries: 30
       start_period: 5s
+      start_interval: 1s
     logging: *default-logging
 
   minio:
@@ -63,6 +65,7 @@ services:
       timeout: 5s
       retries: 30
       start_period: 10s
+      start_interval: 1s
     logging: *default-logging
 
   minio-init:
@@ -162,7 +165,7 @@ services:
       LINKSENSE_CODEX_APP_SERVER_IDLE_TTL_SECONDS: ${LINKSENSE_CODEX_APP_SERVER_IDLE_TTL_SECONDS:-900}
       LINKSENSE_WORKER_IDLE_TTL_SECONDS: ${LINKSENSE_WORKER_IDLE_TTL_SECONDS:-900}
       LINKSENSE_REMOVE_WORKERS_ON_SHUTDOWN: "false"
-      LINKSENSE_WORKER_READY_TIMEOUT_SECONDS: ${LINKSENSE_WORKER_READY_TIMEOUT_SECONDS:-90}
+      LINKSENSE_WORKER_READY_TIMEOUT_SECONDS: ${LINKSENSE_WORKER_READY_TIMEOUT_SECONDS:-180}
       LINKSENSE_KNOWLEDGE_SEARCH_TIMEOUT_MS: ${LINKSENSE_KNOWLEDGE_SEARCH_TIMEOUT_MS:-200000}
       LINKSENSE_WORKER_MEMORY_MB: ${LINKSENSE_WORKER_MEMORY_MB:-4096}
       LINKSENSE_WORKER_CPUS: ${LINKSENSE_WORKER_CPUS:-2}
@@ -192,6 +195,7 @@ services:
       timeout: 5s
       retries: 30
       start_period: 20s
+      start_interval: 2s
     logging: *default-logging
 
   api:
@@ -236,7 +240,7 @@ services:
       LINKSENSE_ARTIFACT_DOWNLOAD_TTL_SECONDS: ${LINKSENSE_ARTIFACT_DOWNLOAD_TTL_SECONDS:-7200}
       LINKSENSE_USER_DATA_ROOT: /srv/linksense/users
       LINKSENSE_RUNNER_URL: http://runner:4010
-      LINKSENSE_WORKER_READY_TIMEOUT_SECONDS: ${LINKSENSE_WORKER_READY_TIMEOUT_SECONDS:-90}
+      LINKSENSE_WORKER_READY_TIMEOUT_SECONDS: ${LINKSENSE_WORKER_READY_TIMEOUT_SECONDS:-180}
       LINKSENSE_MANAGED_BROWSER_ENABLED: ${LINKSENSE_MANAGED_BROWSER_ENABLED:-true}
       LINKSENSE_RUNNER_SHARED_SECRET: ${LINKSENSE_RUNNER_SHARED_SECRET}
       LINKSENSE_TRUST_PROXY: "true"
@@ -267,6 +271,7 @@ services:
       timeout: 10s
       retries: 40
       start_period: 30s
+      start_interval: 2s
     logging: *default-logging
 
   web:
@@ -288,6 +293,7 @@ services:
       timeout: 5s
       retries: 20
       start_period: 5s
+      start_interval: 1s
     logging: *default-logging
 
   gateway:
@@ -320,6 +326,7 @@ services:
       timeout: 5s
       retries: 20
       start_period: 5s
+      start_interval: 1s
     logging: *default-logging
 
 volumes:

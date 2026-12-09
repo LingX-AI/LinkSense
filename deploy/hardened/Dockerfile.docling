@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1.7
-ARG UPSTREAM_IMAGE=quay.io/docling-project/docling-serve-cpu:v1.40.0
+ARG UPSTREAM_IMAGE=quay.io/docling-project/docling-serve-cpu:v1.40.0@sha256:b41479e52136ae0d0d9aeb1fa68fcb49f022393b3b6472a080c3d7359c7052b6
 FROM ghcr.io/astral-sh/uv:0.9.13 AS uv
 FROM ${UPSTREAM_IMAGE}
 USER 0

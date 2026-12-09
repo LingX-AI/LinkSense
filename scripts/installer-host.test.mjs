@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { spawnSync } from "node:child_process"
 import { createHash } from "node:crypto"
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import test from "node:test"
@@ -16,7 +16,7 @@ function fn(name) {
 }
 function run(source, environment = {}) {
   return spawnSync("/bin/sh", ["-c", `set -eu\n${helpers}\n${source}`], {
-    encoding: "utf8", timeout: 10000, env: { ...process.env, LINKSENSE_CLI_LANGUAGE: "en-US", ...environment },
+    encoding: "utf8", timeout: 10000, env: { ...process.env, LINKSENSE_CLI_LANGUAGE: "en-US", LINKSENSE_PROXY_HINT: "off", ...environment },
   })
 }
 function directory(t) {
@@ -33,6 +33,26 @@ local_url() { printf 'http://127.0.0.1:%s' "$1"; }
 curl() { for endpoint in "$@"; do :; done; case "$endpoint" in */api/v1/system/health/ready) return 0 ;; *) return 22 ;; esac; }
 ready 18081`)
   assert.equal(result.status, 22, result.stderr)
+})
+
+test("macOS opens the public URL after installation and other hosts do not", t => {
+  const macDir = directory(t)
+  const mac = run(`${fn("open_public_url")}
+open() { printf 'opened:%s\\n' "$1" > "$DIR/opened"; }
+HOST_OS=Darwin
+LINKSENSE_PUBLIC_BASE_URL=http://192.0.2.10:18081
+open_public_url`, { DIR: macDir })
+  assert.equal(mac.status, 0, mac.stderr)
+  assert.equal(readFileSync(path.join(macDir, "opened"), "utf8").trim(), "opened:http://192.0.2.10:18081")
+
+  const linuxDir = directory(t)
+  const linux = run(`${fn("open_public_url")}
+open() { printf 'opened:%s\\n' "$1" > "$DIR/opened"; }
+HOST_OS=Linux
+LINKSENSE_PUBLIC_BASE_URL=http://192.0.2.10:18081
+open_public_url`, { DIR: linuxDir })
+  assert.equal(linux.status, 0, linux.stderr)
+  assert.equal(existsSync(path.join(linuxDir, "opened")), false)
 })
 
 test("a minimal host without cmp is rejected before reading installation tools or modifying state", t => {
@@ -58,6 +78,188 @@ preflight`, { DIR: dir })
   assert.match(result.stderr, /LS_HOST_required_command.*script.*util-linux/u)
   assert.equal(existsSync(path.join(dir, "mutated")), false)
 })
+
+for (const [action, scenario] of [
+  ["repair", "complete"],
+  ["repair", "unsafe"],
+  ["repair", "locked"],
+  ["upgrade", "complete"],
+  ["upgrade", "unsafe"],
+  ["upgrade", "interrupted"],
+  ["convert", "complete"],
+  ["convert", "unsafe"],
+  ["convert", "interrupted"],
+  ["convert", "check"],
+  ["convert", "interrupted-check"],
+  ["convert", "interrupted-check-missing-image"],
+]) {
+  test(`${action} dispatch handles the ${scenario} checkpoint under the install lock`, t => {
+    const dir = directory(t)
+    const installDir = path.join(dir, "install")
+    const pending = path.join(installDir, "upgrade.pending")
+    mkdirSync(installDir)
+    const version = "v0.3.15"
+    const installed = "2026-12-04T00:00:00Z"
+    const completed = "2026-12-06T00:01:00Z"
+    const started = "2026-12-06T00:00:00Z"
+    const digest = "a".repeat(64)
+    const volumes = "linksense-backups"
+    const converting = action === "convert"
+    const interrupted = scenario.startsWith("interrupted")
+    const checking = scenario === "check" || scenario.startsWith("interrupted-check")
+    const missingImage = scenario === "interrupted-check-missing-image"
+    const releasePostgres = `docker.io/library/postgres@sha256:${"d".repeat(64)}`
+    const installedPostgres = releasePostgres.replace("docker.io/library", "fixture.example/mirror")
+    const checkpointTarget = interrupted && !converting ? "v0.3.16" : version
+    const checkpointSource = converting || interrupted ? version : "v0.3.14"
+    const checkpointEdition = interrupted && converting ? "core" : "full"
+    const checkpointDigest = checkpointTarget === version ? digest : "b".repeat(64)
+    const backup = (from, to, stamp) => `volume://${volumes}/postgres/linksense-preupgrade-${from}-to-${to}-${stamp}.dump`
+    const completedBackup = backup(converting ? version : "v0.3.14", version, "20261206T000005Z")
+    const checkpointBackup = interrupted ? backup(checkpointSource, checkpointTarget, "20261206T000105Z") : completedBackup
+    const contents = [
+      "UPGRADE_FORMAT=1",
+      `UPGRADE_EDITION=${checkpointEdition}`,
+      "UPGRADE_PLATFORM=linux-amd64",
+      `UPGRADE_FROM_VERSION=${checkpointSource}`,
+      `UPGRADE_TARGET_VERSION=${checkpointTarget}`,
+      `UPGRADE_TARGET_MANIFEST_SHA256=${checkpointDigest}`,
+      `UPGRADE_BACKUP_URI=${checkpointBackup}`,
+      "UPGRADE_MIGRATION_STARTED=true",
+      `UPGRADE_STARTED_AT=${interrupted ? completed : started}`,
+      "",
+    ].join("\n")
+    writeFileSync(pending, contents, { mode: 0o600 })
+    if (scenario === "unsafe") writeFileSync(pending, `${contents}UPGRADE_EDITION=core\n`)
+    const original = readFileSync(pending, "utf8")
+    writeFileSync(path.join(installDir, "install-state.env"), [
+      "STATE_FORMAT=2",
+      "STATE_EDITION=full",
+      "STATE_PLATFORM=linux-amd64",
+      `STATE_INSTALL_DIR=${installDir}`,
+      `STATE_RELEASE_VERSION=${version}`,
+      `STATE_MANIFEST_SHA256=${digest}`,
+      `STATE_INSTALLED_AT=${installed}`,
+      `STATE_LAST_SUCCESS_AT=${completed}`,
+      ...(converting
+        ? ["STATE_PREVIOUS_EDITION=core", `STATE_LAST_CONVERSION_BACKUP_URI=${completedBackup}`, `STATE_LAST_CONVERSION_AT=${completed}`]
+        : ["STATE_PREVIOUS_RELEASE_VERSION=v0.3.14", `STATE_LAST_UPGRADE_BACKUP_URI=${completedBackup}`, `STATE_LAST_UPGRADE_AT=${completed}`]),
+      "",
+    ].join("\n"), { mode: 0o600 })
+    writeFileSync(path.join(installDir, ".env"), [
+      `LINKSENSE_EDITION=${checkpointEdition}`,
+      "LINKSENSE_PLATFORM=linux-amd64",
+      `LINKSENSE_VERSION=${checkpointTarget}`,
+      `LINKSENSE_BACKUP_VOLUME=${volumes}`,
+      `POSTGRES_IMAGE=${installedPostgres}`,
+      "",
+    ].join("\n"), { mode: 0o600 })
+
+    const start = installer.lastIndexOf('\nlog_stage "Stage 1: run the read-only host preflight."')
+    assert.ok(start >= 0)
+    const result = run(`
+${["validate_install_dir", "file_owner_uid", "file_mode", "verify_private_file", "fail", "pull_image", "reuse_installed_image",
+  "load_strict_env", "require_loaded_keys", "version_ge", "verify_upgrade_backup", "repair_action", "upgrade_action", "convert_action"].map(fn).join("\n")}
+trap host_unlock_installation EXIT
+log_stage() { :; }
+resolve_http_port() { :; }
+resolve_cpu_mode() { :; }
+preflight() { test -f "$INSTALL_DIR.install-lock/owner"; }
+load_runtime_env() { load_strict_env "$INSTALL_DIR/.env" runtime; }
+verify_existing_volumes() { :; }
+validate_managed_volume() { test "$*" = 'linksense-backups backups'; }
+docker() {
+  case "$1:$2" in
+    image:inspect)
+      test "$LINKSENSE_CONVERT_CHECK" = true || return 99
+      case "$3" in
+        "$IMAGE_BUSYBOX") : ;;
+        "$POSTGRES_IMAGE") test "$SCENARIO" != interrupted-check-missing-image ;;
+        *) return 1 ;;
+      esac ;;
+    run:*)
+      shift
+      if [ "$LINKSENSE_CONVERT_CHECK" = true ]; then
+        test "$1:$2" = '--pull=never:--read-only' || return 99
+        shift 2
+      fi
+      test "$*" = "--rm --network none --mount type=volume,src=$LINKSENSE_BACKUP_VOLUME,dst=/backups,readonly,volume-nocopy $POSTGRES_IMAGE pg_restore --list /backups/postgres/\${FIXTURE_BACKUP##*/}" || return 99
+      test "$UPGRADE_MIGRATION_STARTED" = true && test -f "$INSTALL_DIR/upgrade.pending" || return 99
+      printf 'resume-backup\\n' >> "$TRACE" ;;
+    *) return 99 ;;
+  esac
+}
+host_pull_attempt() { printf 'unexpected pull\\n' >> "$TRACE"; return 99; }
+release_base() { printf 'https://release.example'; }
+fetch_manifest() {
+  RELEASE_VERSION=$FIXTURE_VERSION
+  MANIFEST_SHA256=$FIXTURE_DIGEST
+}
+validate_resource_budget() { :; }
+check_full_cpu() { :; }
+check_release_storage() {
+  printf 'storage %s\\n' "$EDITION" >> "$TRACE"
+  disk_target_images=11
+  disk_uncached_images=0
+}
+check_upgrade_backup_storage() { printf 'backup space %s\\n' "$EDITION" >> "$TRACE"; }
+download_tokenizer() { test "$EDITION" = core; }
+fetch_release_resources() {
+  case "$SCENARIO" in
+    complete) test ! -e "$INSTALL_DIR/upgrade.pending" ;;
+    check|interrupted*) test -f "$INSTALL_DIR/upgrade.pending" ;;
+    *) exit 90 ;;
+  esac
+  printf 'resources\\n' >> "$TRACE"
+  if [ "$LINKSENSE_CONVERT_CHECK" = false ]; then exit 88; fi
+}
+rm() {
+  if [ "$*" = "-f $INSTALL_DIR/upgrade.pending" ]; then
+    test "$HOST_LOCK_HELD" = true
+    test "$(sed -n '1p' "$INSTALL_DIR.install-lock/owner")" = "$$"
+    printf 'cleared\\n' >> "$TRACE"
+  fi
+  command rm "$@"
+}
+if [ "$SCENARIO" = locked ]; then
+  (umask 077; mkdir "$INSTALL_DIR.install-lock")
+  printf '%s\\n' "$PARENT_PID" "$(TZ=UTC LC_ALL=C ps -p "$PARENT_PID" -o lstart=)" > "$INSTALL_DIR.install-lock/owner"
+fi
+EDITION=full
+HTTP_PORT=18081
+LINKSENSE_PLATFORM=linux-amd64
+INSTALL_OWNER_UID=$(id -u)
+UPGRADE_PENDING_EXISTED=false
+UPGRADE_PREVIOUS_TOKENIZER_REVISION=
+${installer.slice(start)}`, {
+      ACTION: action, INSTALL_DIR: installDir, TRACE: path.join(dir, "trace"), TMPDIR: dir,
+      SCENARIO: scenario, PARENT_PID: String(process.pid), LINKSENSE_CONVERT_TO: "core",
+      LINKSENSE_CONVERT_CHECK: String(checking), LINKSENSE_IMAGE_MIRROR: "off",
+      IMAGE_BUSYBOX: `docker.io/library/busybox@sha256:${"e".repeat(64)}`, IMAGE_POSTGRES: releasePostgres,
+      FIXTURE_VERSION: action === "upgrade" && !interrupted ? "v0.3.16" : checkpointTarget,
+      FIXTURE_DIGEST: action === "upgrade" ? "b".repeat(64) : checkpointDigest,
+      FIXTURE_BACKUP: checkpointBackup,
+    })
+    assert.equal(result.status, ["unsafe", "locked"].includes(scenario) || missingImage ? 1 : checking ? 0 : 88, result.stderr)
+    assert.equal(existsSync(`${installDir}.install-lock`), scenario === "locked")
+    const trace = path.join(dir, "trace")
+    if (scenario === "complete") {
+      assert.equal(existsSync(pending), false)
+      assert.equal(readFileSync(trace, "utf8"), "cleared\nresources\n")
+    } else {
+      assert.equal(readFileSync(pending, "utf8"), original)
+      if (missingImage) {
+        assert.match(result.stderr, /\[LS_HOST_convert_check_image_missing\]/u)
+        assert.ok(result.stderr.includes(releasePostgres))
+        assert.equal(existsSync(trace), false)
+      } else if (scenario === "interrupted-check") {
+        assert.equal(readFileSync(trace, "utf8"), "resume-backup\nresources\nstorage core\n")
+      } else if (scenario === "check") assert.equal(readFileSync(trace, "utf8"), "resources\nstorage core\nbackup space full\n")
+      else if (interrupted) assert.equal(readFileSync(trace, "utf8"), "resume-backup\nresources\n")
+      else assert.equal(existsSync(trace), false)
+    }
+  })
+}
 
 for (const [value, status] of [["", 0], ["--max-old-space-size=1024", 0], ["bad value", 1], ["$(id)", 1]]) {
   test(`protected optional Node settings ${status === 0 ? "accept" : "reject"} ${JSON.stringify(value)}`, t => {
@@ -142,6 +344,14 @@ try {
   assert.equal(run('HOST_OS=Darwin\nhost_check_docker_credentials', environment).status, 0)
 })
 
+test("network failures suggest a reachable local proxy", () => {
+  const result = run(`
+curl() { case "$*" in *127.0.0.1:7890*) return 0 ;; *) return 28 ;; esac; }
+host_proxy_hint`, { LINKSENSE_PROXY_HINT: "auto" })
+  assert.equal(result.status, 0, result.stderr)
+  assert.match(result.stdout, /127\.0\.0\.1:7890/u)
+})
+
 test("network diagnostics report both channels, honor a custom release source and redact proxy errors", t => {
   const dir = directory(t)
   const result = run(`
@@ -203,8 +413,9 @@ host_network_diagnostics https://downloads.example/release hello-world:latest`,
       assert.doesNotMatch(calls, /huggingface/u)
     } else if (status === 0) {
       assert.match(result.stdout, mirror ? /PASS.*terminal-tokenizer:hf-mirror\.com/u : /PASS.*terminal-tokenizer:huggingface\.co/u)
-      assert.match(calls, /huggingface\.co.*config\.json/u)
+      assert.match(calls, /linksense\.org\/hf.*config\.json/u)
       if (mirror) assert.match(calls, /hf-mirror\.com.*config\.json/u)
+      else assert.match(calls, /huggingface\.co.*config\.json/u)
     } else {
       assert.match(result.stdout, /FAIL.*terminal-tokenizer/u)
       assert.match(result.stdout, /Full tokenizer asset source is unreachable/u)
@@ -213,11 +424,15 @@ host_network_diagnostics https://downloads.example/release hello-world:latest`,
   })
 }
 
-test("tokenizer sources keep the manifest URL first and map only the matching origin", () => {
+test("tokenizer sources prefer the company mirror, then the manifest URL, then the host mirror", () => {
   const url = "https://huggingface.co/Qwen/Qwen3-Embedding-4B/resolve/revision/config.json?download=true"
   const defaulted = run(`host_tokenizer_sources '${url}'`, { LINKSENSE_HUGGINGFACE_MIRRORS: "" })
   assert.equal(defaulted.status, 0, defaulted.stderr)
-  assert.deepEqual(defaulted.stdout.trim().split("\n"), [url, url.replace("huggingface.co", "hf-mirror.com")])
+  assert.deepEqual(defaulted.stdout.trim().split("\n"), [
+    url.replace("huggingface.co", "linksense.org/hf"),
+    url.replace("huggingface.co", "hf-mirror.com"),
+    url,
+  ])
 
   const configured = run(`host_tokenizer_sources '${url}'`, {
     LINKSENSE_HUGGINGFACE_MIRRORS: "huggingface.co=mirror.example/hf;example.test=other.example",
@@ -266,10 +481,57 @@ print_stage_timings`)
   ])
 })
 
+test("stage timings are persisted in a stable owner-only file", t => {
+  const dir = directory(t)
+  const result = run(`${fn("format_duration")}
+${fn("log_stage")}
+${fn("write_stage_timings")}
+log() { :; }
+INSTALL_DIR=$DIR/install
+mkdir -p "$INSTALL_DIR"
+ACTION=install
+EDITION=core
+RELEASE_VERSION=v0.1.0
+INSTALL_STARTED_EPOCH=
+STAGE_TIMING_NAME=
+STAGE_TIMING_EPOCH=
+STAGE_TIMINGS=
+date() {
+  case "$*" in
+    *%Y-%m-%dT%H:%M:%SZ*) printf '2026-01-01T00:00:00Z' ;;
+    *) printf '%s\\n' "$CLOCK" ;;
+  esac
+}
+CLOCK=100
+log_stage "Stage A"
+CLOCK=160
+log_stage "Stage B"
+CLOCK=175
+write_stage_timings
+cat "$INSTALL_DIR/install-timings.env"
+`, { DIR: dir })
+  assert.equal(result.status, 0, result.stderr)
+  assert.deepEqual(result.stdout.trimEnd().split("\n"), [
+    "TIMINGS_FORMAT=1",
+    "TIMINGS_ACTION=install",
+    "TIMINGS_EDITION=core",
+    "TIMINGS_RELEASE_VERSION=v0.1.0",
+    "TIMINGS_STARTED_EPOCH=100",
+    "TIMINGS_RECORDED_AT=2026-01-01T00:00:00Z",
+    "TIMINGS_TOTAL_SECONDS=75",
+    "TIMINGS_STAGE_1_NAME=Stage A",
+    "TIMINGS_STAGE_1_SECONDS=60",
+    "TIMINGS_STAGE_2_NAME=Stage B",
+    "TIMINGS_STAGE_2_SECONDS=15",
+    "TIMINGS_STAGE_COUNT=2",
+  ])
+  assert.equal(statSync(path.join(dir, "install", "install-timings.env")).mode & 0o777, 0o600)
+})
+
 test("Full install localizes its timing and readiness messages in all six locales and falls back to Chinese", t => {
   const dir = directory(t)
   const install = `
-${["install_action", "run_full_release_probe", "format_duration", "log_stage", "print_stage_timings", "on_exit", "log", "fail"].map(fn).join("\n")}
+${["install_action", "run_full_release_probe", "format_duration", "log_stage", "print_stage_timings", "write_stage_timings", "on_exit", "log", "fail", "open_public_url"].map(fn).join("\n")}
 PROGRAM=installer
 ACTION=install
 EDITION=full
@@ -283,10 +545,11 @@ STAGE_TIMING_EPOCH=
 STAGE_TIMINGS=
 date() { printf '%s\\n' "$CLOCK"; }
 ${["verify_fresh_targets", "install", "write_env", "load_runtime_env", "fetch_release_resources",
-    "install_resources", "pull_images", "probe_host_runtime", "create_install_volumes", "prepare_tokenizer",
+    "install_resources", "pull_images", "probe_host_runtime", "create_install_volumes", "publish_tokenizer",
     "start_stack", "activate_management_cli", "host_save_tools", "print_initialization_credential",
     "restore_pre_migration_upgrade", "cleanup"].map(name => `${name}() { :; }`).join("\n")}
 write_pending_state() { STATE_STARTED_AT=fixture; }
+write_stage_timings() { :; }
 wait_for_health() { CLOCK=160; printf 'healthy\\n'; }
 compose_bounded() { printf 'Full release probe passed.\\n'; return "$PROBE_STATUS"; }
 write_success_state() { CLOCK=175; }
@@ -497,6 +760,39 @@ done
   })
 }
 
+test("a failed parallel download prints Compose diagnostics and exits promptly", t => {
+  const dir = directory(t)
+  const start = performance.now()
+  const result = run(`${fn("pull_release_images")}
+${fn("pull_release_batch")}
+${fn("ensure_full_host_map_count")}
+${fn("on_exit")}
+TMP_ROOT=$DIR
+INSTALL_DIR=$DIR
+INSTALL_STARTED_EPOCH=
+PROGRAM=installer
+ACTION=install
+EDITION=core
+LAST_STAGE='Stage 4/7'
+DIAGNOSTICS_READY=true
+RELEASE_DOWNLOAD_JOBS=
+release_image_keys() { printf '%s\\n' IMAGE_BUSYBOX IMAGE_POSTGRES IMAGE_LINKSENSE_API; }
+check_release_storage() { :; }
+probe_host_runtime() { :; }
+log_stage() { LAST_STAGE=$1; }
+pull_image() { case "$1" in IMAGE_LINKSENSE_API) exit 7 ;; *) export "$1=fixture-probe-image" ;; esac; }
+restore_pre_migration_upgrade() { :; }
+compose() { test "$*" = ps && host_bounded 5 /bin/echo 'Compose diagnostics'; }
+cleanup() { printf 'Installation lock released\\n' >&2; }
+trap on_exit EXIT
+trap 'exit 130' HUP INT TERM
+pull_release_images`, { DIR: dir })
+  assert.equal(result.status, 7, result.stderr)
+  assert.match(result.stderr, /FAILED: installer stopped during stage: Stage 4\/7/u)
+  assert.match(result.stderr, /Compose diagnostics[\s\S]*Installation lock released/u)
+  assert.ok(performance.now() - start < 3000, "waited for the cancelled Compose watchdog")
+})
+
 test("bounded Docker clients preserve the PostgreSQL backup stream on standard input", t => {
   const dir = directory(t)
   writeFileSync(path.join(dir, "docker-cli"), '#!/bin/sh\ncat > "$DIR/backup.dump"\ntest -s "$DIR/backup.dump"\n', { mode: 0o700 })
@@ -523,6 +819,7 @@ ${fn("verify_file")}
 ${fn("download_verified")}
 fail() { echo "$*" >&2; exit 1; }
 host_download() { echo downloaded >> "$DIR/calls"; printf valid > "$2"; }
+ACTION=install
 INSTALL_DIR=$DIR/install
 TMP_ROOT=$DIR/tmp
 mkdir "$INSTALL_DIR" "$TMP_ROOT"
@@ -556,6 +853,7 @@ host_download() {
     *) printf valid > "$2" ;;
   esac
 }
+ACTION=install
 INSTALL_DIR=$DIR/install
 TMP_ROOT=$DIR/tmp
 mkdir "$INSTALL_DIR" "$TMP_ROOT"
@@ -580,6 +878,7 @@ fail() { echo "fail:$*" >&2; exit 1; }
 host_text() { :; }
 host_fail() { echo "hostfail:$1" >&2; exit 1; }
 host_download() { printf corrupt > "$2"; }
+ACTION=install
 INSTALL_DIR=$DIR/install
 TMP_ROOT=$DIR/tmp
 mkdir "$INSTALL_DIR" "$TMP_ROOT"
@@ -603,6 +902,7 @@ fail() { echo "fail:$*" >&2; exit 1; }
 host_text() { echo "help:$1" >&2; }
 host_fail() { echo "hostfail:$1" >&2; exit 1; }
 host_download() { return 28; }
+ACTION=install
 INSTALL_DIR=$DIR/install
 TMP_ROOT=$DIR/tmp
 mkdir "$INSTALL_DIR" "$TMP_ROOT"
@@ -946,6 +1246,7 @@ for (const [free, status] of [[5000000, 0], [262143, 1]]) {
 ${fn("check_upgrade_backup_storage")}
 LINKSENSE_BACKUP_VOLUME=fixture-backups
 IMAGE_BUSYBOX=fixture-image
+validate_managed_volume() { test "$*" = 'fixture-backups backups'; }
 compose_bounded() { case "$*" in *pg_database_size*) echo 1073741824 ;; *) echo "$FREE" ;; esac; }
 docker() { echo "$FREE"; }
 check_upgrade_backup_storage`, { FREE: String(free) })
@@ -1118,20 +1419,21 @@ write_env`, { PROFILE: edition, AVAILABLE: String(available) })
   })
 }
 
-for (const [behavior, attempts, status] of [["transient", 3, 0], ["permanent", 1, 1], ["cached", 0, 0]]) {
-  test(`image pulling handles ${behavior} failures with bounded retries and retains verified cached images`, t => {
+for (const [behavior, attempts, status] of [["fallback", 2, 0], ["permanent", 2, 1], ["cached", 0, 0]]) {
+  test(`image pulling falls back from the company mirror and retains verified cached images (${behavior})`, t => {
     const dir = directory(t)
+    const reference = `registry.example/image@sha256:${"a".repeat(64)}`
+    if (behavior === "cached") writeFileSync(path.join(dir, "cache"), `${reference}\n`)
     const result = run(`
 log() { :; }
 sleep() { :; }
 TMP_ROOT=$DIR
-LINKSENSE_IMAGE_MIRRORS=off
-docker() { [ "$BEHAVIOR" = cached ] || [ -f "$DIR/ready" ]; }
+docker() { [ "$1:$2" = image:inspect ] && grep -Fqx "$3" "$DIR/cache" 2>/dev/null; }
 host_pull_attempt() {
   echo call >> "$DIR/calls"
-  if [ "$BEHAVIOR" = permanent ]; then echo 'unauthorized' > "$3"; return 1; fi
-  if [ "$(wc -l < "$DIR/calls")" -lt 3 ]; then echo 'connection reset by peer' > "$3"; return 1; fi
-  touch "$DIR/ready"
+  if [ "$BEHAVIOR" = permanent ]; then echo 'connection reset by peer' > "$3"; return 1; fi
+  if [ "$(wc -l < "$DIR/calls")" -lt 2 ]; then echo 'connection reset by peer' > "$3"; return 1; fi
+  echo "$1" >> "$DIR/cache"
 }
 host_pull_image registry.example/image@sha256:${"a".repeat(64)} 9999999999`, { DIR: dir, BEHAVIOR: behavior })
     assert.equal(result.status, status, result.stderr)

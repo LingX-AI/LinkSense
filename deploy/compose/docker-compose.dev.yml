@@ -313,6 +313,8 @@ services:
         - action: rebuild
           path: ./deploy/docker/Dockerfile.web
         - action: rebuild
+          path: ./deploy/docker/deduplicate-web-assets.mjs
+        - action: rebuild
           path: ./deploy/nginx/help-location.conf
         - action: rebuild
           path: ./deploy/nginx/development-docs.conf

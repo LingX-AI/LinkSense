@@ -27,7 +27,7 @@ Both editions run the same product code and differ in whether built-in Knowledge
 | Edition | Includes | Suggested starting resources |
 | --- | --- | --- |
 | [Core](https://linksense.org/doc/deploy/core/) | Agent workspace, tasks, skills, plugins, MCP, applications, and organization management | 4 vCPU · 8 GiB Docker memory · 60 GiB SSD |
-| [Full](https://linksense.org/doc/deploy/full/) | Everything in Core, plus built-in Knowledge parsing, indexing, and retrieval (Elasticsearch + Docling) | 8 vCPU · 10 GiB Docker memory · 120 GiB SSD |
+| [Full](https://linksense.org/doc/deploy/full/) | Everything in Core, plus built-in Knowledge parsing, indexing, and retrieval (Elasticsearch + Docling) | 8 vCPU · 10 GiB Docker memory (24 GiB recommended) · 120 GiB SSD |
 
 ## Quick start
 
@@ -108,9 +108,10 @@ Thanks to all the developers who contribute to LinkSense.
 <!-- contributors:start -->
 <table role="presentation">
   <tr>
-    <td align="center"><a href="https://github.com/Metrolive"><img src="https://avatars.githubusercontent.com/u/44701445?s=128" width="64" height="64" alt="" /><br />@Metrolive</a></td>
     <td align="center"><a href="https://github.com/guygubaby"><img src="https://avatars.githubusercontent.com/u/21158055?s=128" width="64" height="64" alt="" /><br />@guygubaby</a></td>
+    <td align="center"><a href="https://github.com/Metrolive"><img src="https://avatars.githubusercontent.com/u/44701445?s=128" width="64" height="64" alt="" /><br />@Metrolive</a></td>
     <td align="center"><a href="https://github.com/Bo-infocare"><img src="https://avatars.githubusercontent.com/u/146154905?s=128" width="64" height="64" alt="" /><br />@Bo-infocare</a></td>
+    <td align="center"><a href="https://github.com/hoffmannlin"><img src="https://avatars.githubusercontent.com/u/12077388?s=128" width="64" height="64" alt="" /><br />@hoffmannlin</a></td>
     <td align="center"><a href="https://github.com/codezzzsleep"><img src="https://avatars.githubusercontent.com/u/98871471?s=128" width="64" height="64" alt="" /><br />@codezzzsleep</a></td>
   </tr>
 </table>

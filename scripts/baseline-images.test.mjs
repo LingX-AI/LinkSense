@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { cpSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync, symlinkSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import test from "node:test";
 import { createRequire } from "node:module";
 import { baselineSchema, baselineInputs, baselineFingerprint, readBaseline, runtimeNames, serviceNames, vendorComponents, runtimeEnvironment, serviceEnvironment, parseServiceEnvironment, validateMaintenanceProof, writeScanInputs } from "../deploy/baselines/tools/baseline-images.mjs";
+import { verifyOfficeLayers } from "../deploy/baselines/tools/verify-office-layer.mjs";
 const { parse } = createRequire(new URL("../apps/api/package.json", import.meta.url))("yaml");
 
 function fixture(t) {
@@ -29,7 +31,7 @@ test("business-only edits reuse the exact verified runtime and vendor baseline",
   assert.equal(readBaseline(file, directory).recipeFingerprint, baseline.recipeFingerprint);
 });
 test("Codex, dependency locks and runtime recipes must be maintained before an application build", t => {
-  for (const input of ["apps/runner/src/codex/runtime-version.json", "deploy/runtime/python/uv.lock", "deploy/runtime/node/pnpm-lock.yaml", "deploy/baselines/Dockerfile.runtime"]) {
+  for (const input of ["apps/runner/src/codex/runtime-version.json", "deploy/runtime/python/uv.lock", "deploy/runtime/node/pnpm-lock.yaml", "deploy/baselines/Dockerfile.runtime", "deploy/baselines/runtime-bake.hcl"]) {
     const { directory, file } = fixture(t);
     writeFileSync(join(directory, input), readFileSync(join(directory, input), "utf8") + "\nchanged");
     assert.throws(() => readBaseline(file, directory), /Maintain and verify a new baseline/u);
@@ -66,8 +68,32 @@ test("runtime baseline builds contain no application server payload or product R
 test("baseline maintenance builds all components natively and only accepts scanned, publicly readable images", () => {
   const workflow = parse(readFileSync(".github/workflows/maintain-baselines.yml", "utf8"));
   assert.deepEqual(Object.keys(workflow.on), ["workflow_dispatch"]);
-  assert.deepEqual(Object.keys(workflow.jobs), ["prepare", "build", "assemble", "security", "storage-upgrade", "verified"]);
-  assert.equal(workflow.jobs.build.strategy.matrix.component.length, 10);
+  assert.deepEqual(Object.keys(workflow.jobs), ["prepare", "build-runtime", "build", "assemble", "security", "storage-upgrade", "verified"]);
+  assert.deepEqual(
+    workflow.jobs.build.strategy.matrix.component.map(component => component.name).sort(),
+    ["runtime-web", ...Object.values(vendorComponents)].sort(),
+  );
+  const runtimes = workflow.jobs["build-runtime"];
+  assert.deepEqual(runtimes.strategy.matrix.platform, [
+    { architecture: "amd64", runner: "ubuntu-24.04" },
+    { architecture: "arm64", runner: "ubuntu-24.04-arm" },
+  ]);
+  const bake = runtimes.steps.find(step => step.id === "runtime");
+  assert.deepEqual(bake.with, {
+    source: ".",
+    files: "deploy/baselines/runtime-bake.hcl",
+    push: true,
+    provenance: "mode=min",
+    sbom: true,
+  });
+  assert.match(readFileSync(bake.with.files, "utf8"), /targets = \["runtime-node", "runtime-api", "runtime-worker"\]/u);
+  const verify = runtimes.steps.find(step => step.run?.includes("containerimage.digest"));
+  assert.match(verify.run, /for component in node api worker/u);
+  assert.match(verify.run, /verify-kernel-headers\.mjs/u);
+  assert.deepEqual(workflow.jobs.assemble.needs, ["prepare", "build", "build-runtime"]);
+  const assemble = workflow.jobs.assemble.steps.find(step => step.run?.includes("baseline-images.mjs assemble"));
+  assert.ok(assemble.run.indexOf("verify-office-layer.mjs") >= 0);
+  assert.ok(assemble.run.indexOf("verify-office-layer.mjs") < assemble.run.indexOf("baseline-images.mjs assemble"));
   const build = workflow.jobs.build.steps.find(s => s.id === "build");
   assert.match(build.with["build-args"], /matrix\.component\.name == 'runtime-web' && format\('NGINX_IMAGE=\{0\}', env\.UPSTREAM_IMAGE\)/u);
   assert.doesNotMatch(build.with["build-args"], /^\s*NGINX_IMAGE=\$\{\{ env\.UPSTREAM_IMAGE \}\}$/mu);
@@ -79,11 +105,109 @@ test("baseline maintenance builds all components natively and only accepts scann
   assert.match(workflow.jobs.prepare.steps.find(s => s.id === "identity").run, /CodeQL must pass/u);
   assert.doesNotMatch(JSON.stringify(workflow), /continue-on-error/u);
 });
+function officeManifests(changeLayers = ({ layers }) => layers) {
+  const manifestBytes = new Map();
+  const store = (repository, payload) => {
+    const raw = JSON.stringify({ schemaVersion: 2, ...payload });
+    const digest = `sha256:${createHash("sha256").update(raw).digest("hex")}`;
+    manifestBytes.set(`${repository}@${digest}`, raw);
+    return digest;
+  };
+  const layer = (name, size) => ({ digest: `sha256:${createHash("sha256").update(name).digest("hex")}`, size });
+  const references = ["node", "api", "worker"].map(component => {
+    const repository = `ghcr.io/lingx-ai/linksense-runtime-${component}`;
+    const manifests = ["amd64", "arm64"].map(architecture => {
+      const layers = [layer(`${architecture}-node`, 10)];
+      if (component !== "node") layers.push(layer(`${architecture}-office`, 200), layer(`${architecture}-${component}`, 5));
+      const digest = store(repository, { layers: changeLayers({ component, architecture, layers, layer }) });
+      return { digest, platform: { os: "linux", architecture, ...(architecture === "arm64" ? { variant: "v8" } : {}) } };
+    });
+    manifests.push({ digest: `sha256:${"0".repeat(64)}`, platform: { os: "unknown", architecture: "unknown" } });
+    return `${repository}@${store(repository, { manifests })}`;
+  });
+  return { references, manifestBytes, inspect: reference => manifestBytes.get(reference) };
+}
+test("the assembled manifests must share the compressed Office layer immediately after Node on both architectures", () => {
+  const { references, inspect } = officeManifests();
+  const shared = verifyOfficeLayers(references, inspect);
+  assert.deepEqual(shared.map(({ architecture, size }) => [architecture, size]), [["amd64", 200], ["arm64", 200]]);
+  assert.notEqual(shared[0].digest, shared[1].digest);
+
+  for (const changeLayers of [
+    ({ component, architecture, layers }) => component === "worker" && architecture === "arm64" ? layers.filter((_, i) => i !== 1) : layers,
+    ({ component, architecture, layers, layer }) => component === "worker" && architecture === "arm64" ? [layers[0], layer("rebuilt Office", 200), layers[2]] : layers,
+    ({ component, architecture, layers }) => component === "worker" && architecture === "arm64" ? [layers[1], layers[0], layers[2]] : layers,
+  ]) {
+    const changed = officeManifests(changeLayers);
+    assert.throws(() => verifyOfficeLayers(changed.references, changed.inspect), /linux\/arm64/u);
+  }
+});
+test("the Office layer gate hashes the returned index and manifest bytes", () => {
+  const { references, inspect, manifestBytes } = officeManifests();
+  for (const reference of manifestBytes.keys()) {
+    assert.throws(() => verifyOfficeLayers(references, candidate =>
+      candidate === reference ? `${inspect(candidate)}\n` : inspect(candidate),
+    ), /Manifest bytes do not match/u);
+  }
+});
 test("frozen service inputs reject duplicates, omitted roles and mutable references", t => {
   const { baseline } = fixture(t);
   const valid = serviceEnvironment(baseline);
   assert.deepEqual(parseServiceEnvironment(valid), baseline.services);
   for (const contents of [valid + valid.split("\n")[0] + "\n", valid.replace(/^IMAGE_POSTGRES=.+\n/u, ""), valid.replace(/@sha256:[a-f0-9]{64}/u, ":latest")]) assert.throws(() => parseServiceEnvironment(contents));
+});
+test("maintenance checks a digest-pinned vendor index and freezes its canonical reference", t => {
+  const { directory } = fixture(t);
+  const tool = "deploy/baselines/tools/baseline-images.mjs";
+  const require = createRequire(resolve(tool));
+  mkdirSync(join(directory, "node_modules"));
+  symlinkSync(dirname(require.resolve("zod/package.json")), join(directory, "node_modules/zod"), "dir");
+
+  const indexContents = JSON.stringify({
+    schemaVersion: 2,
+    mediaType: "application/vnd.oci.image.index.v1+json",
+    manifests: [
+      { digest: `sha256:${"a".repeat(64)}`, platform: { os: "linux", architecture: "amd64" } },
+      { digest: `sha256:${"b".repeat(64)}`, platform: { os: "linux", architecture: "arm64", variant: "v8" } },
+    ],
+  });
+  const digest = `sha256:${createHash("sha256").update(indexContents).digest("hex")}`;
+  const repository = "quay.io/docling-project/docling-serve-cpu";
+  const pinnedReference = `${repository}:v1.40.0@${digest}`;
+  const sources = join(directory, "deploy/baselines/upstream-images.json");
+  writeFileSync(sources, JSON.stringify({ ...JSON.parse(readFileSync(sources, "utf8")), DOCLING: pinnedReference }));
+
+  const index = join(directory, "index.json");
+  const requests = join(directory, "requests");
+  const bin = join(directory, "bin");
+  mkdirSync(bin);
+  writeFileSync(join(bin, "docker"), `#!/bin/sh
+set -eu
+test "$1 $2 $3 $4" = "buildx imagetools inspect --raw"
+printf '%s\\n' "$5" >> "$TEST_REGISTRY_REQUESTS"
+cat "$TEST_REGISTRY_INDEX"
+`, { mode: 0o700 });
+  writeFileSync(index, indexContents);
+  const freeze = output => spawnSync(process.execPath, [join(directory, tool), "freeze", output], {
+    encoding: "utf8",
+    env: {
+      ...process.env,
+      PATH: `${bin}:${process.env.PATH}`,
+      TEST_REGISTRY_INDEX: index,
+      TEST_REGISTRY_REQUESTS: requests,
+    },
+  });
+
+  const output = join(directory, "frozen");
+  const valid = freeze(output);
+  assert.equal(valid.status, 0, valid.stderr);
+  assert.equal(parseServiceEnvironment(readFileSync(join(output, "upstream-images.env"), "utf8")).DOCLING, `${repository}@${digest}`);
+  assert.ok(readFileSync(requests, "utf8").trim().split("\n").includes(pinnedReference));
+
+  writeFileSync(index, `${indexContents}\n`);
+  const mismatched = freeze(join(directory, "mismatched"));
+  assert.notEqual(mismatched.status, 0);
+  assert.match(mismatched.stderr, /Image index digest does not match the pinned reference\./u);
 });
 test("only successful maintenance of the exact main source can prove a baseline", t => {
   const { baseline } = fixture(t);

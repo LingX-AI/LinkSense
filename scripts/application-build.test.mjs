@@ -23,7 +23,7 @@ test("Web and API share a deterministic source identity that changes with code a
     writeFileSync(join(root, "apps/api/src/generated/prisma.ts"), "platform-specific code");
     assert.equal(applicationBuildId(root), first);
     let previous = first;
-    for (const input of ["apps/api/src/source.ts", "apps/api/browser-extension/source.ts", "apps/api/scripts/source.ts", "apps/web/src/source.ts", "packages/shared/src/source.ts", "pnpm-lock.yaml", "apps/api/tsconfig.json", pruneScript]) {
+    for (const input of ["apps/api/src/source.ts", "apps/api/browser-extension/source.ts", "apps/api/scripts/source.ts", "apps/web/src/source.ts", "packages/shared/src/source.ts", "pnpm-lock.yaml", "apps/api/tsconfig.json", pruneScript, "deploy/docker/deduplicate-web-assets.mjs", "deploy/docker/build-voice-ffmpeg.sh"]) {
       writeFileSync(join(root, input), "changed");
       const next = applicationBuildId(root);
       assert.notEqual(next, previous, `${input} must change the shared build identity`);

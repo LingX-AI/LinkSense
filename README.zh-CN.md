@@ -26,7 +26,7 @@ https://github.com/user-attachments/assets/5de21bc9-9bb7-4773-a67f-6421036a5720
 | 版本 | 包含能力 | 建议的评估起点 |
 | --- | --- | --- |
 | [Core](https://linksense.org/doc/zh-CN/deploy/core/) | Agent 工作空间、任务、技能、插件、MCP、应用与组织管理 | 4 vCPU · Docker 8 GiB 内存 · 60 GiB SSD |
-| [Full](https://linksense.org/doc/zh-CN/deploy/full/) | Core 的全部能力，加上内置知识库解析、索引与检索（Elasticsearch + Docling） | 8 vCPU · Docker 10 GiB 内存 · 120 GiB SSD |
+| [Full](https://linksense.org/doc/zh-CN/deploy/full/) | Core 的全部能力，加上内置知识库解析、索引与检索（Elasticsearch + Docling） | 8 vCPU · Docker 10 GiB 内存（建议 24 GiB）· 120 GiB SSD |
 
 ## 快速开始
 
@@ -112,9 +112,10 @@ LinkSense 自有代码采用 [CPAL-1.0](./LICENSE) 许可。内部部署、署�
 <!-- contributors:start -->
 <table role="presentation">
   <tr>
-    <td align="center"><a href="https://github.com/Metrolive"><img src="https://avatars.githubusercontent.com/u/44701445?s=128" width="64" height="64" alt="" /><br />@Metrolive</a></td>
     <td align="center"><a href="https://github.com/guygubaby"><img src="https://avatars.githubusercontent.com/u/21158055?s=128" width="64" height="64" alt="" /><br />@guygubaby</a></td>
+    <td align="center"><a href="https://github.com/Metrolive"><img src="https://avatars.githubusercontent.com/u/44701445?s=128" width="64" height="64" alt="" /><br />@Metrolive</a></td>
     <td align="center"><a href="https://github.com/Bo-infocare"><img src="https://avatars.githubusercontent.com/u/146154905?s=128" width="64" height="64" alt="" /><br />@Bo-infocare</a></td>
+    <td align="center"><a href="https://github.com/hoffmannlin"><img src="https://avatars.githubusercontent.com/u/12077388?s=128" width="64" height="64" alt="" /><br />@hoffmannlin</a></td>
     <td align="center"><a href="https://github.com/codezzzsleep"><img src="https://avatars.githubusercontent.com/u/98871471?s=128" width="64" height="64" alt="" /><br />@codezzzsleep</a></td>
   </tr>
 </table>

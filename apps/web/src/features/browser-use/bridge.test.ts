@@ -1,6 +1,25 @@
 import { afterEach, expect, it, vi } from "vitest"
 import { browserExtensionRequest } from "./bridge"
-afterEach(() => vi.useRealTimers())
+afterEach(() => {
+  vi.useRealTimers()
+  vi.unstubAllGlobals()
+})
+it("resolves the timeout without touching a window torn down with its environment", async () => {
+  vi.useFakeTimers()
+  const response = browserExtensionRequest("detect")
+  vi.stubGlobal("window", undefined)
+
+  await vi.runAllTimersAsync()
+
+  await expect(response).resolves.toEqual({ detected: false })
+})
+it("reports no extension when no window is available", async () => {
+  vi.stubGlobal("window", undefined)
+
+  await expect(browserExtensionRequest("detect")).resolves.toEqual({
+    detected: false,
+  })
+})
 it("ignores spoofed messages from other origins and accepts only the matching request", async () => {
   vi.useFakeTimers()
   const send = vi.spyOn(window, "postMessage")

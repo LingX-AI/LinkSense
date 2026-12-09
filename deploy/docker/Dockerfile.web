@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1.7
 
-ARG BASELINE_NODE_IMAGE=ghcr.io/lingx-ai/linksense-runtime-node@sha256:9413f3ec2faec1a34a395962c1784231b2c99aa443d3b0a5b2f0cd645604037b
-ARG BASELINE_WEB_IMAGE=ghcr.io/lingx-ai/linksense-runtime-web@sha256:d6105fd814a9f338b0ff9fdb820f39f7924ef4b4f68be4c44c57feaf06a81511
+ARG BASELINE_NODE_IMAGE=ghcr.io/lingx-ai/linksense-runtime-node@sha256:5c9b08b448e64e826f39abb50cb71cb3d4478b9c13225d035a0ff2b7ea2028e1
+ARG BASELINE_WEB_IMAGE=ghcr.io/lingx-ai/linksense-runtime-web@sha256:ff8daebf88138ad3974271d4d8811d15bde5fed60302fcfb1c5730316bffc6c7
 ARG LINKSENSE_NODE_PACKAGE_REGISTRY_URL=https://registry.npmjs.org/
 
 FROM ${BASELINE_NODE_IMAGE} AS dependencies
@@ -26,10 +26,14 @@ RUN --mount=type=cache,id=linksense-pnpm-node24-${TARGETARCH}${TARGETVARIANT}-ro
 
 FROM dependencies AS docs-build
 COPY apps/docs apps/docs
+COPY deploy/docker/deduplicate-web-assets.mjs deploy/docker/
 ARG DOCS_BUILD_NODE_OPTIONS=
 ARG DOCS_BUILD_TERSER_PARALLEL=true
+# Normalize asset modes before copying into a runtime layer.
 RUN NODE_OPTIONS="${DOCS_BUILD_NODE_OPTIONS}" TERSER_PARALLEL="${DOCS_BUILD_TERSER_PARALLEL}" \
-  pnpm --filter @linksense/docs build
+  pnpm --filter @linksense/docs build \
+  && node deploy/docker/deduplicate-web-assets.mjs apps/docs/build \
+  && chmod -R u=rwX,go=rX apps/docs/build
 
 # Development serves exactly the same bilingual static build as production.
 FROM ${BASELINE_WEB_IMAGE} AS docs-runtime
@@ -38,7 +42,6 @@ COPY --chmod=0444 LICENSE-EXCEPTIONS.md ATTRIBUTION.md TRADEMARK.md NOTICE /usr/
 COPY deploy/nginx/development-docs.conf /etc/nginx/conf.d/default.conf
 COPY deploy/nginx/help-location.conf /etc/nginx/linksense/help-location.conf
 COPY --from=docs-build /workspace/apps/docs/build /usr/share/nginx/html/help
-RUN chmod -R u=rwX,go=rX /usr/share/nginx/html
 ARG DOCS_IMAGE_FINGERPRINT=unversioned
 LABEL com.linksense.docs.fingerprint=${DOCS_IMAGE_FINGERPRINT}
 EXPOSE 80
@@ -52,10 +55,14 @@ COPY --from=build-identity /linksense-build-id /linksense-build-id
 COPY scripts/application-build.mjs scripts/source-fingerprint.mjs scripts/application-build.d.mts scripts/
 COPY apps/web apps/web
 COPY packages/shared packages/shared
+COPY deploy/docker/deduplicate-web-assets.mjs deploy/docker/
 ARG VITE_API_BASE_URL=
 ENV VITE_API_BASE_URL=${VITE_API_BASE_URL}
+# Vite preserves the mode of public files checked out with umask 077.
 RUN pnpm --filter @linksense/shared build \
-  && LINKSENSE_BUILD_ID="$(cat /linksense-build-id)" pnpm --filter @linksense/web build
+  && LINKSENSE_BUILD_ID="$(cat /linksense-build-id)" pnpm --filter @linksense/web build \
+  && node deploy/docker/deduplicate-web-assets.mjs apps/web/dist \
+  && chmod -R u=rwX,go=rX apps/web/dist
 
 FROM ${BASELINE_WEB_IMAGE} AS runtime
 ENV NGINX_ENVSUBST_FILTER=^NGINX_
@@ -66,8 +73,4 @@ COPY deploy/nginx/default.conf.template /etc/nginx/templates/default.conf.templa
 COPY deploy/nginx/help-location.conf /etc/nginx/linksense/help-location.conf
 COPY --from=build /workspace/apps/web/dist /usr/share/nginx/html
 COPY --from=docs-build /workspace/apps/docs/build /usr/share/nginx/html/help
-# Production Git checkout intentionally uses umask 077. Vite preserves the
-# source mode of copied public assets, so normalize the complete static tree
-# only after both Web and Help Center files have been copied.
-RUN chmod -R u=rwX,go=rX /usr/share/nginx/html
 EXPOSE 80
