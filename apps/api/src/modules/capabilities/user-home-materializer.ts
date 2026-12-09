@@ -59,7 +59,7 @@ export const PLUGIN_STDIO_LAUNCHER_COMMAND = "linksense-plugin-stdio"
 // The regression test intentionally pins it to the actual generated tree so
 // every built-in writer or bundled documentation change must update it.
 export const BUILT_IN_CAPABILITY_RUNTIME_REVISION =
-  "8d4ed25003b9281eb0c917d1cdb637b3019dc6d0a53693d1831a1b20d6f02987"
+  "1891e632de1395a68928696d2401f9d8ca43e17a03c05a8ef503a39139bf3aa6"
 
 const BUILT_IN_BROWSER_SKILL_NAME = "linksense-browser"
 const BUILT_IN_BROWSER_USE_SKILL_NAME = "linksense-local-browser"
