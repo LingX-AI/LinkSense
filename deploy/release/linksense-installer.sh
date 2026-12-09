@@ -1761,8 +1761,9 @@ stop_upgrade_runtime() {
 
 check_upgrade_backup_storage() {
   validate_managed_volume "$LINKSENSE_BACKUP_VOLUME" backups
-  backup_database_bytes=$(compose_bounded 30 exec -T postgres sh -ec 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Atc "SELECT pg_database_size(current_database())"') || host_fail storage PostgreSQL_size_unknown
-  printf '%s' "$backup_database_bytes" | grep -Eq '^[0-9]{1,15}$' || host_fail storage PostgreSQL_size_unknown
+  backup_database_bytes=$(compose_bounded 30 exec -T postgres sh -ec 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Atc "SELECT pg_database_size(current_database())"') ||
+    host_fail postgres_backup_size "query_exit=$?"
+  printf '%s' "$backup_database_bytes" | grep -Eq '^[0-9]{1,15}$' || host_fail postgres_backup_size invalid_result
   # Both the temporary dump and final backup may share Docker's data filesystem.
   backup_required_kb=$((backup_database_bytes / 1024 * 2 + 262144))
   backup_temporary_kb=$(compose_bounded 30 exec -T postgres sh -ec "df -Pk /tmp | awk 'END {print \$4}'") || host_fail storage backup_space_unknown
