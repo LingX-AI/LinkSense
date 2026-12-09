@@ -821,8 +821,8 @@ importers:
         specifier: ^2.59.0
         version: 2.59.0(supports-color@8.1.1)
       '@mygo-plugins/fetch':
-        specifier: 1.0.0-beta.8
-        version: 1.0.0-beta.8(mygo-runtime@1.0.0-beta.8)
+        specifier: 1.0.0-beta.9
+        version: 1.0.0-beta.9(mygo-runtime@1.0.0-beta.9)
       '@noble/hashes':
         specifier: 2.4.0
         version: 2.4.0
@@ -899,8 +899,8 @@ importers:
         specifier: 12.4.0
         version: 12.4.0
       mygo-runtime:
-        specifier: 1.0.0-beta.8
-        version: 1.0.0-beta.8
+        specifier: 1.0.0-beta.9
+        version: 1.0.0-beta.9
       papaparse:
         specifier: ^5.7.1
         version: 5.7.1
@@ -3792,10 +3792,10 @@ packages:
     cpu: [x64]
     os: [win32]
 
-  '@mygo-plugins/fetch@1.0.0-beta.8':
-    resolution: {integrity: sha512-ixkTnacNuFruN6j2ZtXWqUOjQpSvwIcnJIgP+tadXmM3Lz8gDLSuIkxLKVud2sjuiA6SXW55rAxWX3tBorXIkQ==}
+  '@mygo-plugins/fetch@1.0.0-beta.9':
+    resolution: {integrity: sha512-H/xX3VFSiggf9yoSY5V0goMbm2KpzFWV8SL84GIQUBvY1KImN2PFmEqWrLqsxLcUMPKw5TVNHSCQfGTjRctBlw==}
     peerDependencies:
-      mygo-runtime: ^1.0.0-beta.8
+      mygo-runtime: ^1.0.0-beta.9
 
   '@napi-rs/canvas-android-arm64@0.1.100':
     resolution: {integrity: sha512-hjhCKhntPv9+t4ckHymdx0phYNcVW+GKQR6Lzw2zE+pOVjOplSmtx9nNNknTjbEDLcuLZqA1y8ufKg1XfgftzQ==}
@@ -9199,8 +9199,8 @@ packages:
     resolution: {integrity: sha512-2eznPJP8z2BFLX50tf0LuODrpINqP1RVIm/CObbTcBRITQgmC/TjcREF1NeTBzIcR5XO/ukWo+YHOjBbFwIupg==}
     hasBin: true
 
-  mygo-runtime@1.0.0-beta.8:
-    resolution: {integrity: sha512-ll79/X56lzBJKIrncq+o+BqcqbMBFF2H7E6QR4YpTqbehPzYXSPwI0zCLDbaq2UzDt99e8R7Db+JSL/MzBFbWA==}
+  mygo-runtime@1.0.0-beta.9:
+    resolution: {integrity: sha512-AdYlQHvXmiaGjlOHV7OKqdY+lkkD8uNunxPl0LJhh13Mg+jASzPCvVRMkNkiBayvTz+BimFlXBt9KSdL5A8Yvg==}
 
   mysql2@3.22.0:
     resolution: {integrity: sha512-4jaJYBObj7FhD3lnZhqX1yDMuZN4mQNz+IolDySDXT7fbozMBpeGQNcuWXKUqo4ahkAEfkjUHPjnwuDI0/6VKw==}
@@ -16302,9 +16302,9 @@ snapshots:
   '@msgpackr-extract/msgpackr-extract-win32-x64@3.0.7':
     optional: true
 
-  '@mygo-plugins/fetch@1.0.0-beta.8(mygo-runtime@1.0.0-beta.8)':
+  '@mygo-plugins/fetch@1.0.0-beta.9(mygo-runtime@1.0.0-beta.9)':
     dependencies:
-      mygo-runtime: 1.0.0-beta.8
+      mygo-runtime: 1.0.0-beta.9
 
   '@napi-rs/canvas-android-arm64@0.1.100':
     optional: true
@@ -22351,7 +22351,7 @@ snapshots:
       dns-packet: 5.6.1
       thunky: 1.1.0
 
-  mygo-runtime@1.0.0-beta.8: {}
+  mygo-runtime@1.0.0-beta.9: {}
 
   mysql2@3.22.0(@types/node@24.19.4):
     dependencies:
