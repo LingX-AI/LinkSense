@@ -13,6 +13,7 @@ import { BootstrapContext } from "@/app/bootstrap-state"
 import { AppProviders } from "@/app/providers"
 import { ThemeProvider } from "@/app/theme-context"
 import { NotificationCenter } from "@/components/feedback/notification-toast"
+import { languageLabelKey } from "@/features/onboarding/language-labels"
 import i18n from "@/i18n"
 import {
   CompleteRegistrationPage,
@@ -359,6 +360,59 @@ describe("LoginPage session restoration", () => {
     await interaction.type(email, "owner@example.com")
     await interaction.click(screen.getByRole("button", { name: "登录" }))
     expect(password).toHaveFocus()
+  })
+
+  it("translates the displayed invalid-credentials error when the login language changes", async () => {
+    const login = vi.fn(() =>
+      json({ success: false, error_code: "AUTH_INVALID_CREDENTIALS" }, 401)
+    )
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) =>
+        String(input).endsWith("/auth/login") ? login() : json({}, 404)
+      )
+    )
+    const interaction = userEvent.setup()
+    renderLoginPageWithAuthStatus("anonymous")
+
+    await interaction.type(
+      screen.getByRole("textbox", { name: "邮箱" }),
+      "owner@example.com"
+    )
+    await interaction.type(
+      screen.getByLabelText(/^密码\s*\*?$/u),
+      "Demo-only-123!"
+    )
+    await interaction.click(screen.getByRole("button", { name: "登录" }))
+    expect(await screen.findByText("邮箱或密码错误。")).toBeVisible()
+
+    try {
+      const locales = [
+        ...supportedLocales.filter((locale) => locale !== "zh-CN"),
+        "zh-CN",
+      ] as const
+      for (const locale of locales) {
+        await interaction.click(
+          screen.getByRole("combobox", {
+            name: i18n.t("settings.interfaceLanguage"),
+          })
+        )
+        await interaction.click(
+          await screen.findByRole("option", {
+            name: i18n.t(languageLabelKey(locale)),
+          })
+        )
+        await screen.findByRole("combobox", {
+          name: i18n.t("settings.interfaceLanguage", { lng: locale }),
+        })
+        expect(screen.getByRole("alert")).toHaveTextContent(
+          i18n.t("errors.authInvalidCredentials", { lng: locale })
+        )
+      }
+      expect(login).toHaveBeenCalledOnce()
+    } finally {
+      localStorage.removeItem("linksense.language")
+    }
   })
 
   it("marks the login action busy and shows a spinner while submitting", async () => {
