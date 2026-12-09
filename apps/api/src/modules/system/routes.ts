@@ -1,6 +1,7 @@
 import type { FastifyPluginAsync } from "fastify"
 import {
   quotaSettingsSchema,
+  selectAiHarnessSchema,
   updateWebSearchSettingsSchema,
   testWebSearchSettingsSchema,
   maintenanceStatusSchema,
@@ -120,6 +121,22 @@ export const adminSystemRoutes: FastifyPluginAsync<{
   app.get("/product-settings", async (request, reply) =>
     reply.send(ok(await services.system.getProductSettings(), request.id))
   )
+
+  app.get("/ai-harness-settings", async (request, reply) =>
+    reply
+      .header("cache-control", "private, no-store")
+      .send(ok(await services.system.getAiHarnessSettings(), request.id))
+  )
+
+  app.put("/ai-harness-settings", async (request, reply) => {
+    const actor = (request as AuthenticatedRequest).authUser
+    const { harness } = selectAiHarnessSchema.parse(request.body)
+    const settings = await services.system.selectAiHarness(actor.id, harness, {
+      ipAddress: request.ip,
+      userAgent: request.headers["user-agent"] ?? null,
+    })
+    return reply.header("cache-control", "private, no-store").send(ok(settings, request.id))
+  })
 
   app.get("/execution-concurrency-settings", async (request, reply) =>
     reply.send(

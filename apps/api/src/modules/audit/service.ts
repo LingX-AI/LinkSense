@@ -15,6 +15,7 @@ export type AuditEntry = AuditContext & {
 };
 
 const AUDIT_METADATA_KEYS: Readonly<Record<string, readonly string[]>> = {
+  default_ai_harness_selected: ["harness"],
   connection_authorized: ["provider"],
   connection_disconnected: ["provider"],
   connection_enabled: ["provider"],

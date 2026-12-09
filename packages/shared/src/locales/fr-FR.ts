@@ -293,6 +293,7 @@ export const errorMessages: Record<ErrorCode, string> = {
 
 export const auditMessages = {
  actions: {
+   default_ai_harness_selected: "Agent par défaut sélectionné",
    web_search_settings_updated: "Paramètres de recherche web mis à jour",
     connection_settings_updated: "Configuration du connecteur mise à jour",
     connection_authorized: "Connexion autorisée",

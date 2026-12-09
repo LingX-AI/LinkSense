@@ -17,6 +17,7 @@ import {
   aiHarnessKindSchema,
   DEFAULT_AI_HARNESS,
   codexModelReasoningCatalogSchema,
+  runtimeAiHarnessHeader,
   runtimeWorkspaceHeader,
   runtimeEnvironmentPath,
   userWorkspacePathSchema,
@@ -25,6 +26,7 @@ import {
   managedProjectionProbeFileName,
   workspacePermissionPolicy,
   WORKER_HTTP_REQUEST_TIMEOUT_MS,
+  type AiHarnessKind,
   type CodexModelReasoningCatalog,
 } from "@linksense/shared"
 
@@ -83,8 +85,8 @@ const RETRYABLE_DIRECTORY_REMOVAL_CODES = new Set([
 const ownerIdSchema = z.uuid()
 const workerStateSchema = z
   .object({
-    // A pre-selection worker always runs Codex.
     ai_harness: aiHarnessKindSchema.default(DEFAULT_AI_HARNESS),
+    available_ai_harnesses: z.array(aiHarnessKindSchema).optional(),
     turn_start_contract_version: z.literal(TURN_START_CONTRACT_VERSION),
     status: z.enum(["available", "unavailable"]),
     checked_at: z.string(),
@@ -144,6 +146,7 @@ export class WorkerManager {
   private idleTimer: NodeJS.Timeout | undefined
   private runtimeProbeCheckedAt: string | undefined
   private runtimeModelCatalog: CodexModelReasoningCatalog | undefined
+  private availableHarnesses: AiHarnessKind[] = []
 
   constructor(
     private readonly config: RunnerConfig,
@@ -163,6 +166,7 @@ export class WorkerManager {
   async initialize(): Promise<void> {
     this.runtimeProbeCheckedAt = undefined
     this.runtimeModelCatalog = undefined
+    this.availableHarnesses = []
     await this.assertInfrastructure()
     if (this.options.repairExistingUserDirectories) {
       await this.options.repairExistingUserDirectories()
@@ -266,7 +270,9 @@ export class WorkerManager {
     workspacePath?: string,
     serviceSessionId?: string,
     trace?: WorkerRequestTrace,
+    harnessInput?: AiHarnessKind,
   ): Promise<WorkerHttpResponse> {
+    const harness = aiHarnessKindSchema.optional().parse(harnessInput)
     const storageRequest = method === "PUT"
       ? /^\/conversations\/([^/?]+)\/runtime$/u.exec(requestPath)
       : null
@@ -286,6 +292,7 @@ export class WorkerManager {
         {
           authorization: `Bearer ${ownerWorkerSecret(ownerId, this.config.LINKSENSE_RUNNER_SHARED_SECRET, serviceSessionId)}`,
           "x-linksense-owner-id": ownerId,
+          ...(harness === undefined ? {} : { [runtimeAiHarnessHeader]: harness }),
           ...(workspacePath === undefined ? {} : { [runtimeWorkspaceHeader]: userWorkspacePathSchema.parse(workspacePath) }),
           ...(body ? { "content-type": "application/json" } : {}),
         },
@@ -676,6 +683,7 @@ export class WorkerManager {
     const body = {
       status: available ? "available" : "unavailable",
       ai_harness: this.config.LINKSENSE_AI_HARNESS,
+      available_ai_harnesses: available ? this.availableHarnesses : [],
       turn_start_contract_version: TURN_START_CONTRACT_VERSION,
       checked_at: checkedAt,
       workspace: component("workspace"),
@@ -1118,6 +1126,7 @@ export class WorkerManager {
       workerRemoved = false
       const health = await this.waitUntilReady(worker)
       this.runtimeModelCatalog = health.model_catalog
+      this.availableHarnesses = health.available_ai_harnesses ?? []
     } finally {
       if (worker) {
         this.workers.set(worker.storageKey, worker)

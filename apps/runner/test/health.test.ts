@@ -1010,7 +1010,7 @@ describe("runner health", () => {
       spawns += 1;
       return fakeHarnessChild('{"type":"ready"}\n');
     });
-    const server = buildRunnerServer(config, pool, workspaceManager, undefined, undefined, undefined, undefined, runtime);
+    const server = buildRunnerServer(config, pool, workspaceManager, undefined, undefined, undefined, undefined, { pi: runtime });
 
     const response = await server.inject({
       method: "GET",
@@ -1039,7 +1039,7 @@ describe("runner health", () => {
       spawns += 1;
       return fakeHarnessChild('{"type":"failed"}\n');
     });
-    const server = buildRunnerServer(config, pool, workspaceManager, undefined, undefined, undefined, undefined, runtime);
+    const server = buildRunnerServer(config, pool, workspaceManager, undefined, undefined, undefined, undefined, { pi: runtime });
     const request = {
       method: "GET" as const,
       url: "/health/ready",
@@ -1105,7 +1105,7 @@ describe("runner health", () => {
       spawns += 1;
       return fakeHarnessChild('{"type":"ready"}\n');
     });
-    const server = buildRunnerServer(config, pool, workspaceManager, undefined, undefined, undefined, undefined, runtime);
+    const server = buildRunnerServer(config, pool, workspaceManager, undefined, undefined, undefined, undefined, { pi: runtime });
     const request = {
       method: "GET" as const,
       url: "/health/ready",
@@ -1136,7 +1136,7 @@ describe("runner health", () => {
       spawns += 1;
       return fakeHarnessChild('{"type":"ready"}\n');
     });
-    const server = buildRunnerServer(config, pool, workspaceManager, undefined, undefined, undefined, undefined, runtime);
+    const server = buildRunnerServer(config, pool, workspaceManager, undefined, undefined, undefined, undefined, { pi: runtime });
 
     const response = await server.inject({
       method: "GET",
@@ -1148,6 +1148,49 @@ describe("runner health", () => {
     expect(response.json()).toMatchObject({ status: "available", ai_harness: "codex" });
     expect(spawns).toBe(0);
     await server.close();
+  });
+
+  it("advertises only probed harnesses and keeps headerless native prewarm/fork available in a Pi host worker", async () => {
+    const userDataRoot = join(directory, "users");
+    const ownerId = "01900000-0000-7000-8000-000000000002";
+    const config = parseRunnerConfig({
+      LINKSENSE_USER_DATA_ROOT: userDataRoot,
+      LINKSENSE_RUNNER_MODE: "worker",
+      LINKSENSE_WORKER_PROVIDER: "local-process",
+      LINKSENSE_WORKER_OWNER_ID: ownerId,
+      LINKSENSE_WORKER_CONTROL_ROOT: join(directory, "control"),
+      LINKSENSE_AI_HARNESS: "pi",
+      LINKSENSE_RUNNER_SHARED_SECRET: "runner-555555555555555555555555555555",
+      LINKSENSE_API_INTERNAL_URL: "http://127.0.0.1:4000/internal",
+    });
+    const workspaceManager = new WorkspaceManager(userDataRoot);
+    const pool = createPool(workspaceManager, { childProcessFactory: fakeAppServer([], []) });
+    const spawnChild = vi.fn(() => fakeHarnessChild('{"type":"ready"}\n'));
+    const runtime = createHarnessRuntime(workspaceManager, spawnChild);
+    const server = buildRunnerServer(config, pool, workspaceManager, undefined, undefined, undefined, undefined, { pi: runtime });
+    const headers = { authorization: `Bearer ${config.LINKSENSE_RUNNER_SHARED_SECRET}`, "x-linksense-owner-id": ownerId };
+    try {
+      const shallow = await server.inject({ method: "GET", url: "/health/state", headers });
+      expect(shallow.statusCode).toBe(200);
+      expect(shallow.json()).not.toHaveProperty("available_ai_harnesses");
+      expect(spawnChild).not.toHaveBeenCalled();
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        const ready = await server.inject({ method: "GET", url: "/health/ready", headers });
+        expect(ready.statusCode).toBe(200);
+        expect(ready.json()).toMatchObject({ ai_harness: "pi", available_ai_harnesses: ["codex", "pi"] });
+      }
+      expect(spawnChild).toHaveBeenCalledOnce();
+
+      for (const route of ["runtime/prewarm", "fork"]) {
+        const missingBody = await server.inject({
+          method: "POST", url: `/conversations/01900000-0000-7000-8000-000000000001/${route}`, headers, payload: {},
+        });
+        expect(missingBody.statusCode).toBe(400);
+        expect(missingBody.json()).not.toEqual({ error_code: "AI_HARNESS_UNSUPPORTED" });
+      }
+    } finally {
+      await server.close();
+    }
   });
 
   it("returns a safe artifact error contract without collapsing every failure to 403", async () => {

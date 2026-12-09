@@ -423,7 +423,10 @@ const rawConfigSchema = z
       .string()
       .min(1)
       .refine(isAbsolute, "user_data_root_must_be_absolute"),
-    LINKSENSE_AI_HARNESS: aiHarnessKindSchema.default(DEFAULT_AI_HARNESS),
+    LINKSENSE_AI_HARNESS: z.preprocess(
+      (value) => (value === "" ? undefined : value),
+      aiHarnessKindSchema.optional(),
+    ),
     LINKSENSE_RUNNER_URL: z.url(),
     LINKSENSE_RUNNER_SHARED_SECRET: z.string().min(32),
     LINKSENSE_WORKER_READY_TIMEOUT_SECONDS: positiveInteger(DEFAULT_WORKER_READY_TIMEOUT_SECONDS),
@@ -643,7 +646,10 @@ export function parseConfig(env: NodeJS.ProcessEnv = process.env) {
     // They are not independently configurable.
     workspaceRoot: userDataRoot,
     capabilityRoot: join(userDataRoot, ".capabilities"),
-    aiHarness: raw.LINKSENSE_AI_HARNESS,
+    aiHarness: raw.LINKSENSE_AI_HARNESS ?? DEFAULT_AI_HARNESS,
+    // The release installer injects the same variable as the installation default.
+    aiHarnessEnvironmentOverride:
+      raw.NODE_ENV === "development" && raw.LINKSENSE_AI_HARNESS !== undefined,
     runnerUrl: raw.LINKSENSE_RUNNER_URL,
     runnerSharedSecret: raw.LINKSENSE_RUNNER_SHARED_SECRET,
     runnerWorkerReadyTimeoutSeconds: raw.LINKSENSE_WORKER_READY_TIMEOUT_SECONDS,

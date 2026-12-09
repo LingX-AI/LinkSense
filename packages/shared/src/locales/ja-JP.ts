@@ -293,6 +293,7 @@ export const errorMessages: Record<ErrorCode, string> = {
 
 export const auditMessages = {
   actions: {
+    default_ai_harness_selected: "既定のエージェントを選択",
     web_search_settings_updated: "ウェブ検索設定を更新",
     connection_settings_updated: "コネクタ設定を更新",
     connection_authorized: "接続を認証",

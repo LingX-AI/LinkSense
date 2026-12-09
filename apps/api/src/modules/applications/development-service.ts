@@ -50,7 +50,7 @@ export class ApplicationDevelopmentService {
     this.assertActor(actor);
     const data = applicationDevelopmentOpenSchema.parse(input);
     const project = await this.options.store.ensureProject(actor.id);
-    const conversation = await this.options.conversations.create(actor.id, { collaborationMode: "default", fallbackLocale: locale, projectId: project.id });
+    const conversation = await this.options.conversations.create(actor.id, { collaborationMode: "default", fallbackLocale: locale, projectId: project.id, requiresCodex: true });
     return this.open(actor, conversation.id, data, locale);
   }
 
@@ -63,6 +63,7 @@ export class ApplicationDevelopmentService {
   private async openLocked(actor: RequestActor, conversationId: string, input: ApplicationDevelopmentOpen, locale: Locale): Promise<ApplicationDevelopment> {
     const data = applicationDevelopmentOpenSchema.parse(input);
     const conversation = await this.options.store.conversation(actor.id, conversationId);
+    if (conversation.aiHarness !== "codex") throw new AppError("AI_HARNESS_UNSUPPORTED");
     if (conversation.collaborationMode !== "default") throw new AppError("FORBIDDEN");
     const existing = await this.options.store.byConversation(actor.id, conversationId);
     if (existing) {
@@ -99,7 +100,7 @@ export class ApplicationDevelopmentService {
     const existing = await this.options.store.byApplication(actor.id, applicationId);
     if (existing) return this.reopen(actor, existing.id, locale);
     const project = await this.options.store.ensureProject(actor.id);
-    const conversation = await this.options.conversations.create(actor.id, { collaborationMode: "default", fallbackLocale: locale, projectId: project.id });
+    const conversation = await this.options.conversations.create(actor.id, { collaborationMode: "default", fallbackLocale: locale, projectId: project.id, requiresCodex: true });
     const sourceConversation = await this.options.store.conversation(actor.id, conversation.id);
     const workspace = resolveConversationWorkspaceRoot(this.options.workspaceRoot, actor.id, sourceConversation.workspaceRelPath);
     const id = randomUUID();

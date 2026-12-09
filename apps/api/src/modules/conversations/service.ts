@@ -817,7 +817,7 @@ export class ConversationService {
       "runtimeForUser"
     >,
     private readonly runnerColdStartBudgetMs = workerColdStartTimeoutMs(DEFAULT_WORKER_READY_TIMEOUT_SECONDS),
-    private readonly aiHarness: AiHarnessKind = DEFAULT_AI_HARNESS,
+    private readonly resolveDefaultAiHarness: () => Promise<AiHarnessKind> = async () => DEFAULT_AI_HARNESS,
   ) {}
 
   private async executionConcurrencyForStart(): Promise<ResolvedExecutionConcurrencySettings> {
@@ -1107,10 +1107,13 @@ export class ConversationService {
     if (input.conversationId) {
       const existing = await this.prisma.conversation.findUnique({
         where: { id: conversationId },
-        select: { ownerId: true },
+        select: { ownerId: true, aiHarness: true },
       });
       if (existing && existing.ownerId !== ownerId) {
         throw new AppError("CONVERSATION_NOT_FOUND");
+      }
+      if ((existing ? conversationHarness(existing) : await this.resolveDefaultAiHarness()) !== "codex") {
+        throw new AppError("AI_HARNESS_UNSUPPORTED");
       }
       if (!existing) {
         reservationRevision = crypto.randomUUID();
@@ -1123,6 +1126,7 @@ export class ConversationService {
         }
       }
     } else {
+      if (await this.resolveDefaultAiHarness() !== "codex") throw new AppError("AI_HARNESS_UNSUPPORTED");
       reservationRevision = crypto.randomUUID();
       const reserved = await this.redis.reserveConversationPrewarm(
         { ownerId, conversationId, reservationRevision, projectId: input.projectId, collaborationMode: input.collaborationMode },
@@ -1143,7 +1147,6 @@ export class ConversationService {
   }
 
   async executePrewarm(input: ConversationPrewarmInput): Promise<void> {
-    if (this.aiHarness !== "codex") return;
     return this.withActiveUserRuntimeLease(input.ownerId, (assertCurrent) => this.executePrewarmForActiveUser(input, assertCurrent));
   }
 
@@ -1167,6 +1170,7 @@ export class ConversationService {
       where: { id: input.conversationId },
       select: {
         ownerId: true,
+        aiHarness: true,
         applicationId: true,
         codexThreadId: true,
         collaborationMode: true,
@@ -1183,6 +1187,7 @@ export class ConversationService {
     // A reservation only prepares an unclaimed task. Once claimed, the normal
     // task path resolves the current application, mode, and authorization.
     if (reservation ? existing !== null : existing === null) return;
+    if ((existing ? conversationHarness(existing) : await this.resolveDefaultAiHarness()) !== "codex") return;
     if (reservation && input.projectId) await this.assertPrewarmProject(input.ownerId, input.projectId);
     const placement = runtimePlacementForWorkspace(input.ownerId, existing?.workspaceRelPath
       ?? projectWorkspaceRelativePath(input.ownerId, input.projectId ?? null));
@@ -3372,6 +3377,7 @@ export class ConversationService {
       fallbackLocale?: Locale;
       prewarmedConversationId?: string;
       projectId?: string | null;
+      requiresCodex?: true;
     },
   ) {
     return this.withActiveUserRuntimeLease(ownerId, async () => {
@@ -3382,6 +3388,7 @@ export class ConversationService {
         {
           collaborationMode: input.collaborationMode,
           projectId: input.projectId ?? null,
+          ...(input.requiresCodex ? { requiresCodex: input.requiresCodex } : {}),
         },
         input.prewarmedConversationId,
       );
@@ -3401,6 +3408,7 @@ export class ConversationService {
   async openSideChat(ownerId: string, conversationId: string, selection: SideChatSelection): Promise<SideChat> {
     return this.withActiveUserRuntimeLease(ownerId, async () => {
       const parent = await this.assertOwner(ownerId, conversationId);
+      if (isAlternativeConversation(parent)) throw new AppError("AI_HARNESS_UNSUPPORTED");
       if (parent.sideChatParentId) throw new AppError("CONFLICT");
       const roles = await readConversationDevelopmentRoles(this.prisma, ownerId, [parent]);
       if (roles.has(parent.id)) throw new AppError("CONFLICT");
@@ -3497,7 +3505,7 @@ export class ConversationService {
       if (!lockedConversation || lockedConversation.ownerId !== ownerId) {
         throw new AppError("CONVERSATION_NOT_FOUND");
       }
-      if (input.collaborationMode === "plan" && (this.aiHarness !== "codex" || isAlternativeConversation(lockedConversation))) {
+      if (input.collaborationMode === "plan" && isAlternativeConversation(lockedConversation)) {
         throw new AppError("AI_HARNESS_UNSUPPORTED");
       }
       if (input.projectId !== undefined && input.projectId !== lockedConversation.projectId) {
@@ -3770,7 +3778,7 @@ export class ConversationService {
     return this.withActiveUserRuntimeLease(ownerId, async () => {
       const conversation = await this.assertOwner(ownerId, conversationId);
       const harness = conversationHarness(conversation);
-      if (harness !== this.aiHarness || (harness !== "codex" && (
+      if (harness !== "codex" && (
         conversation.applicationId ||
         conversation.collaborationMode === "plan" ||
         input.collaborationMode === "plan" ||
@@ -3778,7 +3786,7 @@ export class ConversationService {
         input.idempotencyKey?.startsWith("automation:") ||
         input.priorityCapabilityIds.length > 0 ||
         Boolean(input.knowledgeBaseIds?.length)
-      ))) {
+      )) {
         throw new AppError("AI_HARNESS_UNSUPPORTED");
       }
       const collaborationMode = conversationCollaborationModeSchema.parse(
@@ -4472,8 +4480,7 @@ export class ConversationService {
       if (normalizedKey.length === 0 || normalizedKey.length > 120) {
         throw new AppError("VALIDATION_ERROR");
       }
-      if (this.aiHarness !== "codex") {
-        await this.assertOwner(ownerId, conversationId);
+      if (isAlternativeConversation(await this.assertOwner(ownerId, conversationId))) {
         throw new AppError("AI_HARNESS_UNSUPPORTED");
       }
 
@@ -5201,7 +5208,7 @@ export class ConversationService {
   ) {
     return this.withActiveUserRuntimeLease(ownerId, async () => {
       const owned = await this.assertOwner(ownerId, conversationId);
-      if (this.aiHarness !== "codex" || isAlternativeConversation(owned)) {
+      if (isAlternativeConversation(owned)) {
         throw new AppError("AI_HARNESS_UNSUPPORTED");
       }
       const inputText = input.inputText.trim();
@@ -5344,7 +5351,7 @@ export class ConversationService {
   ) {
     return this.withActiveUserRuntimeLease(ownerId, async () => {
       const owned = await this.assertOwner(ownerId, conversationId);
-      if (this.aiHarness !== "codex" || isAlternativeConversation(owned)) {
+      if (isAlternativeConversation(owned)) {
         throw new AppError("AI_HARNESS_UNSUPPORTED");
       }
       const lock = await this.acquireConversationLock(conversationId);
@@ -5506,7 +5513,7 @@ export class ConversationService {
     context: AuditContext,
   ) {
     const owned = await this.assertOwner(ownerId, conversationId);
-    if (this.aiHarness !== "codex" || isAlternativeConversation(owned)) {
+    if (isAlternativeConversation(owned)) {
       throw new AppError("AI_HARNESS_UNSUPPORTED");
     }
     const messageId = deterministicUuid(pendingId, "pending-steer-message");
@@ -6874,7 +6881,7 @@ export class ConversationService {
     conversationId: string,
   ): Promise<void> {
     const conversation = await this.assertOwner(ownerId, conversationId);
-    if (this.aiHarness !== "codex" || isAlternativeConversation(conversation)) {
+    if (isAlternativeConversation(conversation)) {
       throw new AppError("AI_HARNESS_UNSUPPORTED");
     }
     if (conversation.archiveStatus !== "active" || !conversation.pinnedAt) {
@@ -6887,7 +6894,7 @@ export class ConversationService {
 
   async forkConversationAtMessage(ownerId: string, conversationId: string, messageId: string, idempotencyKey: string, context: AuditContext) {
     const source = await this.assertOwner(ownerId, conversationId);
-    if (this.aiHarness !== "codex" || isAlternativeConversation(source)) {
+    if (isAlternativeConversation(source)) {
       throw new AppError("AI_HARNESS_UNSUPPORTED");
     }
     const fork = () => this.forkInEnvironment(ownerId, conversationId, messageId, idempotencyKey, context);
@@ -7574,10 +7581,11 @@ export class ConversationService {
       const source = sourceConversationId
         ? await this.prisma.conversation.findFirst({
             where: { id: sourceConversationId, ownerId, archiveStatus: "active", pinnedAt: { not: null }, collaborationMode: "default" },
-            select: { projectId: true },
+            select: { projectId: true, aiHarness: true },
           })
         : null;
       if (sourceConversationId && !source) throw new AppError("AUTOMATION_TASK_NOT_PINNED");
+      if (source && isAlternativeConversation(source)) throw new AppError("AI_HARNESS_UNSUPPORTED");
       return this.createConversation(ownerId, fallbackLocale, undefined, {
         title,
         pinned: true,
@@ -7608,6 +7616,7 @@ export class ConversationService {
       pinned?: boolean;
       reusePinnedCreation?: boolean;
       collaborationMode?: ConversationCollaborationMode;
+      requiresCodex?: true;
       conversationId?: string;
       finalizeExternalInitialization?: (tx: Prisma.TransactionClient) => Promise<void>;
       projectId?: string | null;
@@ -7616,7 +7625,11 @@ export class ConversationService {
     },
     prewarmedConversationId?: string,
   ) {
-    if (this.aiHarness !== "codex" && (application || options?.developmentSource || options?.sideChat || options?.collaborationMode === "plan")) {
+    // These workflows require Codex; the default only applies to ordinary tasks.
+    const aiHarness = application || options?.developmentSource || options?.pinned || options?.sideChat || options?.requiresCodex
+      ? DEFAULT_AI_HARNESS
+      : await this.resolveDefaultAiHarness();
+    if (aiHarness !== "codex" && options?.collaborationMode === "plan") {
       throw new AppError("AI_HARNESS_UNSUPPORTED");
     }
     let id = options?.conversationId ?? prewarmedConversationId ?? crypto.randomUUID();
@@ -7638,7 +7651,7 @@ export class ConversationService {
       ? serviceWorkspaceRelativePath(ownerId, serviceSessionId)
       : projectWorkspaceRelativePath(ownerId, options?.projectId ?? null));
     let claimedPrewarm = false;
-    if (prewarmedConversationId && this.aiHarness !== "codex") {
+    if (prewarmedConversationId && aiHarness !== "codex") {
       id = options?.conversationId ?? crypto.randomUUID();
     } else if (prewarmedConversationId) {
       const collision = await this.prisma.conversation.findUnique({
@@ -7739,7 +7752,7 @@ export class ConversationService {
             workspaceRelPath,
             agentsTemplateVersion: runtime.agentsTemplateVersion,
             collaborationMode: options?.collaborationMode ?? "default",
-            ...(this.aiHarness === "codex" ? {} : { aiHarness: this.aiHarness }),
+            ...(aiHarness === "codex" ? {} : { aiHarness }),
             runtimeGeneration: runtime.runtimeGeneration,
             codexThreadId: prewarmedRuntime?.codexThreadId ?? null,
             applicationId: application?.id ?? null,
@@ -9476,11 +9489,8 @@ export class ConversationService {
     };
     try {
       const conversation = await this.assertOwner(ownerId, conversationId);
-      if (conversationHarness(conversation) !== this.aiHarness) {
-        throw new AppError("AI_HARNESS_UNSUPPORTED");
-      }
       if (!conversation.applicationId) return await start();
-      if (this.aiHarness !== "codex") throw new AppError("AI_HARNESS_UNSUPPORTED");
+      if (isAlternativeConversation(conversation)) throw new AppError("AI_HARNESS_UNSUPPORTED");
       if (!this.applicationResolver) throw new AppError("APPLICATION_NOT_FOUND");
       await this.applicationResolver.prepareDebugRuntime(ownerId, conversation.applicationId, conversation.interactiveApplicationPackageId);
       return await this.applicationResolver.withRuntimeStart(ownerId, conversation.applicationId, start);
@@ -9511,7 +9521,6 @@ export class ConversationService {
       const submittedAnnotation = submissionOfficeAnnotation(submission);
       const aiHarness = conversationHarness(conversation);
       const textOnly = aiHarness !== "codex";
-      if (aiHarness !== this.aiHarness) throw new AppError("AI_HARNESS_UNSUPPORTED");
       if (
         submission.expectedCodexThreadId !== undefined &&
         conversation.codexThreadId !== submission.expectedCodexThreadId
@@ -10460,6 +10469,7 @@ type ConversationProjection = {
   projectId: string | null;
   sortOrder: number | null;
   codexThreadId: string | null;
+  aiHarness: string;
   agentsTemplateVersion: string | null;
   collaborationMode: string;
   lastTurnStatus: string | null;
@@ -10546,6 +10556,7 @@ export function projectConversation(
     project_id: row.projectId,
     sort_order: row.sortOrder,
     codex_thread_id: row.codexThreadId,
+    ai_harness: conversationHarness(row),
     agents_template_version: row.agentsTemplateVersion,
     collaboration_mode: conversationCollaborationModeSchema.parse(
       row.collaborationMode,

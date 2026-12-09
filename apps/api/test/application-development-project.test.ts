@@ -16,7 +16,7 @@ describe("dedicated application development project", () => {
     const f = await setup();
     await f.service.create(actor, { name: "Example" }, locale);
     expect(f.store.ensureProject).toHaveBeenCalledWith(OWNER);
-    expect(f.conversations.create).toHaveBeenCalledWith(OWNER, { collaborationMode: "default", fallbackLocale: locale, projectId: DEVELOPMENT_PROJECT });
+    expect(f.conversations.create).toHaveBeenCalledWith(OWNER, { collaborationMode: "default", fallbackLocale: locale, projectId: DEVELOPMENT_PROJECT, requiresCodex: true });
     expect(f.row()).toMatchObject({ projectId: DEVELOPMENT_PROJECT, workspaceRelPath: `${OWNER}/home/projects/${DEVELOPMENT_PROJECT}` });
   });
 

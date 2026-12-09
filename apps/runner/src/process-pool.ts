@@ -1371,11 +1371,6 @@ export class AppServerProcessPool {
       input.conversationId,
       input.projectionTurnId,
     );
-    if (operation) assertStartOperationOwner(operation, input.ownerId);
-    await this.startOperationStore.requestInterrupt(
-      input.conversationId,
-      input.projectionTurnId,
-    );
     if (!operation) {
       operation =
         await this.startOperationStore.createSealed(
@@ -1387,8 +1382,14 @@ export class AppServerProcessPool {
       if (!operation) {
         throw new CodexProtocolError("start operation state is unavailable");
       }
-      assertStartOperationOwner(operation, input.ownerId);
     }
+    assertStartOperationOwner(operation, input.ownerId);
+    // Establish the receipt's runtime identity before publishing a stop into
+    // the shared store, even if another runtime raced to create the receipt.
+    await this.startOperationStore.requestInterrupt(
+      input.conversationId,
+      input.projectionTurnId,
+    );
     if (operation.status === "failed") return "not_active";
     const managed = this.processes.get(input.conversationId);
     if (
@@ -4929,7 +4930,7 @@ export class AppServerProcessPool {
     try {
       result = await this.startTurn(input, async (correlation) => {
         current = await this.startOperationStore.updateCorrelation(
-          current,
+          { ...current, runtimeGeneration: input.expectedRuntimeGeneration },
           correlation,
         );
       });
@@ -5039,10 +5040,25 @@ export class AppServerProcessPool {
     projectionTurnId: string,
   ): Promise<StartOperationState | null> {
     try {
-      return await this.startOperationStore.read(
+      const state = await this.startOperationStore.read(
         conversationId,
         projectionTurnId,
       );
+      if (!state) return null;
+      if (
+        state.harness ||
+        (state.result && "harness" in state.result) ||
+        (state.ownerId !== undefined &&
+          state.ownerId !== this.options.workspaceManager.ownerFor(conversationId))
+      ) {
+        throw new StartOperationIdempotencyConflictError();
+      }
+      // Older native receipts did not persist their runtime generation.
+      if (state.runtimeGeneration !== undefined &&
+          await this.options.workspaceManager.readRuntimeGeneration(conversationId) !== state.runtimeGeneration) {
+        throw new StartOperationRuntimeGenerationMismatchError();
+      }
+      return state;
     } catch (error) {
       if (!(error instanceof CorruptStartOperationError)) throw error;
       return this.startOperationStore.replaceCorruptWithUncertain(
@@ -7282,6 +7298,12 @@ export class AppServerProcessPool {
     if (!managed)
       throw new CodexProtocolError("conversation app-server is not loaded");
     return managed;
+  }
+
+  async reserveHarnessProcessSlot(processLimit: number): Promise<() => Promise<void>> {
+    this.assertAcceptingOperations();
+    await this.reserveProcessSlot(Math.min(processLimit, this.options.processLimit));
+    return () => this.releaseReservedProcessSlot();
   }
 
   private async reserveProcessSlot(processLimit: number): Promise<void> {

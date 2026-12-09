@@ -7,6 +7,7 @@ import { join } from "node:path";
 import {
   runnerEventBatchSchema,
   runnerStartSettledSchema,
+  runtimeAiHarnessHeader,
   type RunnerHarnessTurnEvent,
 } from "@linksense/shared";
 import pino from "pino";
@@ -19,6 +20,7 @@ import { HarnessRuntime } from "../src/harness/runtime.js";
 import { ModelGateway } from "../src/model-gateway/model-gateway.js";
 import { AppServerProcessPool } from "../src/process-pool.js";
 import { buildRunnerServer } from "../src/server.js";
+import { StartOperationStore } from "../src/start-operation.js";
 import { CapabilityRuntimeManager } from "../src/workspace/capability-runtime.js";
 import { WorkspaceManager } from "../src/workspace/workspace-manager.js";
 
@@ -38,12 +40,14 @@ const inferenceSchema = z.object({
   })),
 });
 
-it("masks and meters a real Pi turn, restores its reply, resumes cold, and cancels upstream inference", { timeout: 25_000 }, async () => {
+it("runs real Pi turns alongside Codex receipt routing, with masking, cold resume, and cancellation", { timeout: 25_000 }, async () => {
   const root = await mkdtemp(join(tmpdir(), "linksense-pi-worker-test-"));
   const logger = pino({ enabled: false });
+  const ownerId = randomUUID();
   const config = parseRunnerConfig({
     LINKSENSE_USER_DATA_ROOT: root,
-    LINKSENSE_AI_HARNESS: "pi",
+    LINKSENSE_RUNNER_MODE: "worker",
+    LINKSENSE_WORKER_OWNER_ID: ownerId,
     LINKSENSE_RUNNER_SHARED_SECRET: "synthetic-runner-worker-secret-not-a-credential",
     LINKSENSE_API_INTERNAL_URL: "http://127.0.0.1:4000",
   });
@@ -100,8 +104,9 @@ it("masks and meters a real Pi turn, restores its reply, resumes cold, and cance
   });
   const runtime = new HarnessRuntime({
     harness: "pi", processLimit: 1, workspaceManager: manager, modelGateway: gateway, eventSink: sink, logger,
+    reserveProcessSlot: (limit) => pool.reserveHarnessProcessSlot(limit),
   });
-  const worker = buildRunnerServer(config, pool, manager, undefined, undefined, undefined, sink, runtime);
+  const worker = buildRunnerServer(config, pool, manager, undefined, undefined, undefined, sink, { pi: runtime });
   try {
     await new Promise<void>((resolve, reject) => {
       upstream.once("error", reject);
@@ -110,11 +115,12 @@ it("masks and meters a real Pi turn, restores its reply, resumes cold, and cance
     await gateway.start();
     const address = upstream.address();
     if (!address || typeof address === "string") throw new Error("Fixture server has no port");
-    const ownerId = randomUUID();
     const conversationId = randomUUID();
     const url = `/conversations/${conversationId}`;
-    const headers = { authorization: `Bearer ${config.LINKSENSE_RUNNER_SHARED_SECRET}`, "x-linksense-owner-id": ownerId };
-    const prepare = await worker.inject({ method: "PUT", url: `${url}/runtime`, headers });
+    const headerless = { authorization: `Bearer ${config.LINKSENSE_RUNNER_SHARED_SECRET}`, "x-linksense-owner-id": ownerId };
+    const headers = { ...headerless, [runtimeAiHarnessHeader]: "pi" };
+    const codexHeaders = { ...headerless, [runtimeAiHarnessHeader]: "codex" };
+    const prepare = await worker.inject({ method: "PUT", url: `${url}/runtime`, headers: headerless });
     expect(prepare.statusCode).toBe(200);
     const { runtimeGeneration: expectedRuntimeGeneration } = z.object({ runtimeGeneration: z.uuid() }).parse(prepare.json());
     const first = {
@@ -149,8 +155,45 @@ it("masks and meters a real Pi turn, restores its reply, resumes cold, and cance
       const refused = await worker.inject({ method: "POST", url: `${url}/${nativeRoute}`, headers, payload: {} });
       expect(refused.json()).toEqual({ error_code: "AI_HARNESS_UNSUPPORTED" });
     }
-    expect((await worker.inject({ method: "POST", url: "/public-knowledge/turn", headers, payload: {} })).json())
-      .toEqual({ error_code: "AI_HARNESS_UNSUPPORTED" });
+    expect(requests).toHaveLength(0);
+
+    const store = new StartOperationStore(manager);
+    const receiptPayload = { ownerId, expectedRuntimeGeneration };
+    const nativeReceipt = await store.createStarting(conversationId, randomUUID(), ownerId);
+    if (!nativeReceipt) throw new Error("Missing legacy native receipt");
+    await store.update(nativeReceipt, {
+      status: "succeeded", result: { codexThreadId: "fixture-thread", codexTurnId: "fixture-turn" },
+    });
+    const assertWrongHarness = async (projectionTurnId: string, wrongHeaders: typeof headers) => {
+      const receiptPath = `${start.url}/${projectionTurnId}`;
+      const before = await store.read(conversationId, projectionTurnId);
+      for (const request of [
+        { method: "GET" as const, url: receiptPath },
+        ...["seal", "interrupt"].map((action) => ({
+          method: "POST" as const, url: `${receiptPath}/${action}`, payload: receiptPayload,
+        })),
+      ]) {
+        const rejected = await worker.inject({ ...request, headers: wrongHeaders });
+        expect(rejected.statusCode).toBe(409);
+        expect(rejected.json()).toEqual({ error_code: "RUNNER_START_OPERATION_CONFLICT" });
+      }
+      await expect(store.isInterruptRequested(conversationId, projectionTurnId)).resolves.toBe(false);
+      await expect(store.read(conversationId, projectionTurnId)).resolves.toEqual(before);
+    };
+    await assertWrongHarness(nativeReceipt.projectionTurnId, headers);
+    expect((await worker.inject({ method: "GET", url: `${start.url}/${nativeReceipt.projectionTurnId}`, headers: codexHeaders })).json())
+      .toMatchObject({ status: "succeeded", result: { codexThreadId: "fixture-thread" } });
+
+    for (const action of ["seal", "interrupt"]) {
+      const neverStarted = { ...first, projectionTurnId: randomUUID() };
+      const receiptPath = `${start.url}/${neverStarted.projectionTurnId}`;
+      const stop = await worker.inject({ method: "POST", url: `${receiptPath}/${action}`, headers, payload: receiptPayload });
+      expect(stop.statusCode).toBe(200);
+      const blocked = await worker.inject({ ...start, payload: neverStarted });
+      expect(blocked.statusCode).toBe(200);
+      expect(blocked.json()).toMatchObject({ status: "failed", errorCode: "RUNNER_TURN_START_SEALED" });
+      await expect(store.read(conversationId, neverStarted.projectionTurnId)).resolves.toMatchObject({ harness: "pi" });
+    }
     expect(requests).toHaveLength(0);
 
     expect((await worker.inject({ ...start, payload: first })).statusCode).toBe(202);
@@ -187,8 +230,17 @@ it("masks and meters a real Pi turn, restores its reply, resumes cold, and cance
         ["assistant", expect.stringMatching(/^Pi reply \{\{TERM_[0-9a-f]{16,32}\}\}$/u)],
         ["user", "Second turn"],
       ]);
-    const close = await worker.inject({ method: "DELETE", url: `${url}/runtime`, headers });
-    expect(close.json()).toMatchObject({ error_code: "CLEANUP_RUNTIME_ACTIVE", cleanup_stage: "stop_runtime" });
+    await assertWrongHarness(second.projectionTurnId, codexHeaders);
+    await expect(pool.reserveHarnessProcessSlot(1)).rejects.toThrow("runner app-server process limit reached");
+    for (const request of [
+      { method: "POST" as const, url: `${url}/runtime/close` },
+      { method: "DELETE" as const, url: `${url}/runtime` },
+    ]) {
+      const close = await worker.inject({ ...request, headers: headerless });
+      expect(close.statusCode).toBe(409);
+      expect(close.json()).toMatchObject({ error_code: "CLEANUP_RUNTIME_ACTIVE", cleanup_stage: "stop_runtime" });
+    }
+    expect(interruptedUpstream).toBe(false);
     const interrupt = await worker.inject({
       method: "POST", url: `${start.url}/${second.projectionTurnId}/interrupt`,
       headers, payload: { ownerId, expectedRuntimeGeneration },
@@ -204,6 +256,11 @@ it("masks and meters a real Pi turn, restores its reply, resumes cold, and cance
       payload: { ownerId, expectedRuntimeGeneration, projectionTurnId: second.projectionTurnId, harness: "pi" },
     });
     expect(status.json()).toEqual({ status: "interrupted" });
+    const release = await pool.reserveHarnessProcessSlot(1);
+    await release();
+    const removed = await worker.inject({ method: "DELETE", url: `${url}/runtime`, headers: headerless });
+    expect(removed.statusCode).toBe(200);
+    expect((await worker.inject({ method: "GET", url: `${url}/runtime`, headers: headerless })).statusCode).toBe(404);
     expect(forbiddenCodexStart).not.toHaveBeenCalled();
   } finally {
     await Promise.all([runtime.closeAll(), pool.closeAll(), worker.close()]);

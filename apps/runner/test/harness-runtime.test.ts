@@ -152,7 +152,7 @@ it("queues exactly one failure behind a crashed turn's pending deltas without re
   ]);
   await outbox.removeBatch(entries);
   await expect(runtime.status(input.conversationId, { ...input, harness: "pi" })).resolves.toEqual({ status: "failed" });
-  await expect(runtime.getStartOperation(input)).resolves.toMatchObject({ status: "succeeded", result: receipt });
+  await expect(runtime.getStartOperation(input.conversationId, input.projectionTurnId)).resolves.toMatchObject({ status: "succeeded", result: receipt });
   await expect(runtime.beginStartOperation(input)).resolves.toMatchObject({ status: "succeeded", result: receipt });
   expect(children).toHaveLength(0);
 });
@@ -193,7 +193,7 @@ it("seals a cancellation before prompting and removes the private runtime home",
   await expect(runtime.interruptStartOperation(input)).resolves.toBe("requested");
   await runtime.closeAll();
   expect(child.messages.map(({ type }) => type)).toEqual(["open"]);
-  await expect(runtime.getStartOperation(input)).resolves.toMatchObject({
+  await expect(runtime.getStartOperation(input.conversationId, input.projectionTurnId)).resolves.toMatchObject({
     status: "failed", errorCode: "RUNNER_TURN_START_SEALED",
   });
   await expect(stat(child.home)).rejects.toMatchObject({ code: "ENOENT" });

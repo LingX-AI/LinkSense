@@ -69,6 +69,29 @@ describe("RunnerClient start operation", () => {
     expect(new Headers(fetchMock.mock.calls[1]?.[1]?.headers).get("x-linksense-workspace")).toBe("workspace");
   });
 
+  it("routes cold receipt reads, sealing and cancellation by the persisted harness, not the install default", async () => {
+    const fetchMock = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(jsonResponse({}, 404))
+      .mockResolvedValueOnce(jsonResponse(sealedOperation()))
+      .mockResolvedValueOnce(jsonResponse({ code: "TURN_INTERRUPT_NOT_ACTIVE" }));
+    vi.stubGlobal("fetch", fetchMock);
+    const client = new RunnerClient(testConfig({ LINKSENSE_AI_HARNESS: "pi" }), async () => ({
+      workspacePath: "workspace",
+      aiHarness: "codex",
+    }));
+
+    await expect(client.inspectStartOperation(conversationId, projectionTurnId, ownerId)).resolves.toBeNull();
+    await client.sealStartOperation(conversationId, projectionTurnId, ownerId, runtimeGeneration);
+    await client.interruptStartOperation(conversationId, projectionTurnId, ownerId, runtimeGeneration);
+
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    for (const [, request] of fetchMock.mock.calls) {
+      const headers = new Headers(request?.headers);
+      expect(headers.get("x-linksense-owner-id")).toBe(ownerId);
+      expect(headers.get("x-linksense-ai-harness")).toBe("codex");
+    }
+  });
+
   it("rejects an invalid cwd before making a runner request", async () => {
     const fetchMock = vi.fn<typeof fetch>();
     vi.stubGlobal("fetch", fetchMock);

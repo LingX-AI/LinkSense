@@ -766,7 +766,7 @@ export function createServices(input: {
     },
     privacyMaskingSettings,
     input.runner.coldStartTimeoutMs,
-    input.config.aiHarness,
+    () => system.resolveDefaultAiHarness(),
   );
   jobs.registerConversationPrewarmProcessor((job) =>
     conversations.executePrewarm(job),

@@ -63,9 +63,9 @@ export const runnerStartSettledSchema = z.strictObject({
 export type RunnerStartSettled = z.infer<typeof runnerStartSettledSchema>;
 export const runnerStartSettledReceiptSchema = z.strictObject({ settled: z.boolean() });
 
-// v28 adds the installation harness and runtime-specific start receipts.
+// v29 routes task operations by the API-authenticated, persisted harness.
 export const RUNNER_TURN_START_CONTRACT_VERSION =
-  "user-project-runtime-v28" as const;
+  "user-project-runtime-v29" as const;
 
 /** Names are server-resolved display data; null means unavailable to this user. */
 export const runnerKnowledgeBaseSelectionSchema = z

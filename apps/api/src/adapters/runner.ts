@@ -5,6 +5,7 @@ import type { AppConfig } from "../config.js";
 import { AppError } from "../lib/errors.js";
 import {
   aiHarnessKindSchema,
+  runtimeAiHarnessHeader,
   runtimeWorkspaceHeader,
   runnerRequestIdHeader,
   workerColdStartTimeoutMs,
@@ -71,6 +72,7 @@ const runnerWorkerProviderSchema = z.discriminatedUnion("kind", [
 const runnerHealthSchema = z.strictObject({
   status: z.enum(["available", "unavailable"]),
   ai_harness: aiHarnessKindSchema.optional(),
+  available_ai_harnesses: z.array(aiHarnessKindSchema).optional(),
   checked_at: z.string(),
   workspace: runnerComponentSchema,
   codex_home: runnerComponentSchema,
@@ -404,7 +406,7 @@ export class RunnerClient {
   }
   constructor(
     private readonly config: AppConfig,
-    private readonly resolveWorkspace?: (ownerId: string, conversationId: string) => Promise<RuntimePlacement | null>,
+    private readonly resolveWorkspace?: (ownerId: string, conversationId: string) => Promise<(RuntimePlacement & { aiHarness?: AiHarnessKind }) | null>,
   ) {
     this.coldStartDispatcher = new Agent({ headersTimeout: this.coldStartTimeoutMs });
   }
@@ -417,10 +419,17 @@ export class RunnerClient {
     const conversationId = /^\/conversations\/([0-9a-f-]{36})(?:\/|$)/iu.exec(pathname)?.[1];
     if (!ownerId || !conversationId) return {};
     const resolved = await this.resolveWorkspace?.(ownerId, conversationId);
-    const selected = workspacePath === undefined ? resolved : { workspacePath, ...(serviceSessionId ? { serviceSessionId } : {}) };
+    const selected = workspacePath === undefined
+      ? resolved
+      : { workspacePath, ...(serviceSessionId ? { serviceSessionId } : {}) };
     if (selected == null) return {};
-    const placement = runtimePlacementSchema.parse(selected);
-    return { [runtimeWorkspaceHeader]: placement.workspacePath, ...(placement.serviceSessionId ? { [runtimeServiceSessionHeader]: placement.serviceSessionId } : {}) };
+    const { workspacePath: path, serviceSessionId: sessionId } = selected;
+    const placement = runtimePlacementSchema.parse({ workspacePath: path, serviceSessionId: sessionId });
+    return {
+      [runtimeWorkspaceHeader]: placement.workspacePath,
+      ...(placement.serviceSessionId ? { [runtimeServiceSessionHeader]: placement.serviceSessionId } : {}),
+      ...(resolved?.aiHarness ? { [runtimeAiHarnessHeader]: resolved.aiHarness } : {}),
+    };
   }
 
   /**

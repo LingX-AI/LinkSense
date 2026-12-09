@@ -293,6 +293,7 @@ export const errorMessages = {
 
 export const auditMessages = {
   "actions": {
+    default_ai_harness_selected: "Agente predeterminado seleccionado",
     "web_search_settings_updated": "Ajustes de búsqueda web actualizados",
     connection_settings_updated: "Configuración del conector actualizada",
     connection_authorized: "Conexión autorizada",

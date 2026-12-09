@@ -67,6 +67,7 @@ type ActiveTurn = {
   cancellation: AbortController;
   finishing: boolean;
   done: Promise<void>;
+  releaseProcessSlot: () => Promise<void>;
 };
 
 type HarnessRuntimeOptions = {
@@ -77,6 +78,7 @@ type HarnessRuntimeOptions = {
   eventSink: Pick<HttpRunnerEventSink, "publishBatch" | "readHarnessDeliveryState" | "reportStartSettled">;
   logger: Pick<Logger, "warn" | "error">;
   processIdentity?: ProcessIdentity;
+  reserveProcessSlot?: (limit: number) => Promise<() => Promise<void>>;
   /** A protocol peer for tests; production provisions the real pinned runtime child. */
   spawnChild?: typeof spawnHarnessChild;
 };
@@ -112,35 +114,45 @@ export class HarnessRuntime {
       ])).digest("hex");
       const existing = await this.operations.read(conversationId, projectionTurnId);
       if (existing) return this.existingStart(input, existing, fingerprint);
-      if (
-        !this.accepting || this.active.has(conversationId) ||
-        this.size >= Math.min(this.options.processLimit, input.appServerProcessLimit ?? this.options.processLimit)
-      ) {
+      const limit = Math.min(this.options.processLimit, input.appServerProcessLimit ?? this.options.processLimit);
+      if (!this.accepting || this.active.has(conversationId) || this.size >= limit) {
         throw new ConversationRuntimeActiveError();
       }
 
       let resolve: () => void = () => undefined;
       const done = new Promise<void>((finish) => { resolve = finish; });
+      let release = Promise.resolve();
+      let releaseReservation: (() => Promise<void>) | undefined;
       const run: ActiveTurn = {
         turnId: projectionTurnId,
         cancellation: new AbortController(),
         finishing: false,
         done,
+        releaseProcessSlot: () => {
+          if (releaseReservation) {
+            release = releaseReservation();
+            releaseReservation = undefined;
+          }
+          return release;
+        },
       };
       // Reserve synchronously before the next filesystem await, even across conversations.
       this.active.set(conversationId, run);
       try {
+        releaseReservation = await this.options.reserveProcessSlot?.(limit);
+        run.cancellation.signal.throwIfAborted();
         const starting = await this.operations.createStarting(
           conversationId, projectionTurnId, ownerId, fingerprint, expectedRuntimeGeneration, harness,
         );
         if (!starting) {
           const raced = await this.operations.read(conversationId, projectionTurnId);
           if (!raced) throw new Error("Harness start state is unavailable");
+          await run.releaseProcessSlot();
           if (this.active.get(conversationId) === run) this.active.delete(conversationId);
           resolve();
           return this.existingStart(input, raced, fingerprint);
         }
-        void this.execute(input, starting, run).catch((error: unknown) => {
+        void this.execute(input, starting, run).finally(run.releaseProcessSlot).catch((error: unknown) => {
           this.logFailure(input, error);
         }).finally(() => {
           if (this.active.get(conversationId) === run) this.active.delete(conversationId);
@@ -148,21 +160,27 @@ export class HarnessRuntime {
         });
         return starting;
       } catch (error) {
-        this.active.delete(conversationId);
-        resolve();
+        try {
+          await run.releaseProcessSlot();
+        } finally {
+          this.active.delete(conversationId);
+          resolve();
+        }
         throw error;
       }
     });
   }
 
-  getStartOperation(input: Omit<SealStartOperationInput, "expectedRuntimeGeneration">): Promise<StartOperationState | null> {
-    return this.withLock(input.conversationId, async () => {
-      this.assertOwner(input);
-      const state = await this.operations.read(input.conversationId, input.projectionTurnId);
+  getStartOperation(conversationId: string, projectionTurnId: string): Promise<StartOperationState | null> {
+    return this.withLock(conversationId, async () => {
+      const state = await this.operations.read(conversationId, projectionTurnId);
       if (!state) return null;
-      const generation = await this.options.workspaceManager.readRuntimeGeneration(input.conversationId);
+      const generation = await this.options.workspaceManager.readRuntimeGeneration(conversationId);
       if (!generation) throw new StartOperationRuntimeGenerationMismatchError();
-      return this.existingStart({ ...input, expectedRuntimeGeneration: generation }, state);
+      return this.existingStart({
+        conversationId, projectionTurnId, expectedRuntimeGeneration: generation,
+        ownerId: this.options.workspaceManager.ownerFor(conversationId),
+      }, state);
     });
   }
 
@@ -377,6 +395,7 @@ export class HarnessRuntime {
       release?.();
       try {
         await child?.closed;
+        await run.releaseProcessSlot();
         if (runtimeHome) {
           try {
             if (processIdentity) await makeDirectoryTreeRemovable(runtimeHome, processIdentity);

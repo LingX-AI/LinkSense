@@ -11879,6 +11879,44 @@ trust_level = "trusted"
     expect(controlled.methods).not.toContain("turn/start");
   });
 
+  it.each(["owner", "generation"] as const)(
+    "does not recover, seal or interrupt a native start receipt with a mismatched %s after restart",
+    async (mismatch) => {
+      const root = await mkdtemp(join(tmpdir(), "linksense-start-receipt-identity-"));
+      roots.push(root);
+      const controlled = createControlledAppServer();
+      const { pool, workspaceManager } = createStartOperationPool(root, controlled.factory);
+      const input = startOperationInput();
+      await workspaceManager.ensureConversation(input.conversationId);
+      const store = new StartOperationStore(workspaceManager);
+      const otherId = "01900000-0000-7000-8000-000000000004";
+      const starting = await store.createStarting(
+        input.conversationId,
+        input.projectionTurnId,
+        mismatch === "owner" ? otherId : input.ownerId,
+        "a".repeat(64),
+        mismatch === "generation" ? otherId : input.expectedRuntimeGeneration,
+      );
+      if (!starting) throw new Error("missing start receipt");
+      const correlated = await store.updateCorrelation(starting, {
+        codexThreadId: "thread-persisted",
+        baselineTurnIds: [],
+        preparedAt: starting.createdAt,
+      });
+      const failure = mismatch === "owner"
+        ? StartOperationIdempotencyConflictError
+        : StartOperationRuntimeGenerationMismatchError;
+
+      await expect(pool.getStartOperation(input.conversationId, input.projectionTurnId)).rejects.toBeInstanceOf(failure);
+      await expect(pool.sealStartOperation(input)).rejects.toBeInstanceOf(failure);
+      await expect(pool.interruptStartOperation(input)).rejects.toBeInstanceOf(failure);
+      await expect(store.read(input.conversationId, input.projectionTurnId)).resolves.toEqual(correlated);
+      await expect(store.isInterruptRequested(input.conversationId, input.projectionTurnId)).resolves.toBe(false);
+      expect(controlled.methods).toEqual([]);
+      await pool.closeAll();
+    },
+  );
+
   it("marks an interrupted persisted start uncertain after restart and never replays it", async () => {
     const root = await mkdtemp(join(tmpdir(), "linksense-start-uncertain-"));
     roots.push(root);

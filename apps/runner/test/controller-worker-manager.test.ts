@@ -1712,7 +1712,10 @@ describe("controller worker lifecycle", () => {
         },
       ],
     }
-    transport.ready = stateHealth({ modelCatalog })
+    transport.ready = {
+      ...stateHealth({ modelCatalog }),
+      available_ai_harnesses: ["codex", "pi", "dsh"],
+    }
     const prepareUserDirectories = vi.fn(async (owner: string) => {
       void owner
     })
@@ -1785,6 +1788,7 @@ describe("controller worker lifecycle", () => {
     expect(health.statusCode).toBe(200)
     expect(health.body).toMatchObject({
       status: "available",
+      available_ai_harnesses: ["codex", "pi", "dsh"],
       codex_app_server: {
         status: "available",
         reason_code: null,
