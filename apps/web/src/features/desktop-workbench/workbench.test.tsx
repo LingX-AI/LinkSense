@@ -16,13 +16,32 @@ import {
   type RenderOptions,
 } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
-import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom"
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
+import {
+  createMemoryRouter,
+  MemoryRouter,
+  Route,
+  RouterProvider,
+  Routes,
+  useLocation,
+} from "react-router-dom"
+import {
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest"
 import { supportedLocales } from "@linksense/shared"
 
 import App from "@/App"
 import { initializeDesktopHost } from "@/adapters/desktop/desktop-adapter"
-import { ApiError } from "@/api/client"
+import {
+  ApiError,
+  DESKTOP_CREDENTIAL_STORE_UNAVAILABLE,
+  DESKTOP_SERVER_PROFILE_INVALID,
+} from "@/api/client"
 import { bootstrapSchema, userSchema } from "@/api/contracts"
 import { beginLoginSession, setAccessToken } from "@/api/session"
 import { AuthProvider } from "@/app/auth-context"
@@ -30,11 +49,17 @@ import { AuthContext, type AuthContextValue } from "@/app/auth-state"
 import { BootstrapProvider } from "@/app/bootstrap-context"
 import { BootstrapContext } from "@/app/bootstrap-state"
 import { BootstrapGate, PublicAuthRoute } from "@/app/route-guards"
+import { ThemeProvider } from "@/app/theme-context"
 import i18n from "@/i18n"
 
 import { maxLocalImagesTotalBytes } from "./local-codex-bridge"
 import { desktopWorkbenchMessages } from "./messages"
-import { desktopCloudPath, desktopLocalPath, desktopSettingsPath } from "./paths"
+import {
+  desktopCloudPath,
+  desktopLocalPath,
+  desktopSettingsPath,
+} from "./paths"
+import { desktopUpdateSettingsHref } from "@/adapters/desktop/desktop-adapter"
 
 const native = vi.hoisted(() => ({
   present: true,
@@ -47,6 +72,7 @@ const native = vi.hoisted(() => ({
   status: vi.fn(),
   computerStatus: vi.fn(),
   computerStatusOptions: vi.fn(),
+  getRemoteControl: vi.fn(),
   stopComputer: vi.fn(),
   checkComputerPermission: vi.fn(),
   restoreLocal: vi.fn(),
@@ -91,6 +117,7 @@ vi.mock("@/adapters/desktop/mygo", () => ({
     checkLocalCodex: native.recheck,
     chooseLocalCodex: native.choose,
     localCodexStatus: native.status,
+    getRemoteControl: native.getRemoteControl,
     localCodexComputerStatus: {
       with: (options: { signal: AbortSignal }) => {
         native.computerStatusOptions(options)
@@ -277,12 +304,20 @@ async function findImageFileInput() {
   return input
 }
 
+async function openWorkbenchSettings() {
+  await userEvent.click(
+    await screen.findByRole("button", { name: i18n.t("common.settings") })
+  )
+  return screen.findByRole("dialog", { name: title("settings.title") })
+}
+
 function Location() {
   const location = useLocation()
   return (
     <output data-testid="location">
       {location.pathname}
       {location.search}
+      {location.hash}
     </output>
   )
 }
@@ -319,32 +354,35 @@ async function configureChangeableServer(serverUrl = hostInfo.serverUrl) {
 
 function renderStartupFailure({
   error = unreachableServer,
-  credentialStoreUnavailable = false,
+  desktopRestoreErrorCode,
+  hasCachedBootstrap = false,
 }: {
   error?: ApiError
-  credentialStoreUnavailable?: boolean
+  desktopRestoreErrorCode?: AuthContextValue["desktopRestoreErrorCode"]
+  hasCachedBootstrap?: boolean
 } = {}) {
   const retry = vi.fn()
   const signOut = vi.fn()
   render(
     <BootstrapContext.Provider
       value={{
-        bootstrap: credentialStoreUnavailable ? activeBootstrap : undefined,
-        error: credentialStoreUnavailable ? null : error,
+        bootstrap:
+          desktopRestoreErrorCode || hasCachedBootstrap
+            ? activeBootstrap
+            : undefined,
+        error: desktopRestoreErrorCode ? null : error,
         isLoading: false,
         refetch: retry,
       }}
     >
       <AuthContext.Provider
         value={{
-          status: credentialStoreUnavailable ? "error" : "anonymous",
+          status: desktopRestoreErrorCode ? "error" : "anonymous",
           user: null,
           acceptSession: vi.fn(),
           refreshUser: vi.fn(),
           retryRestore: retry,
-          restoreCredentialStoreStatus: credentialStoreUnavailable
-            ? "unavailable"
-            : undefined,
+          desktopRestoreErrorCode,
           desktopOfflineSuppressed: true,
           signOut,
         }}
@@ -369,12 +407,36 @@ function renderApp(
   options?: Pick<RenderOptions, "onCaughtError"> & {
     onRender?: () => void
     cloudAvailable?: boolean
+    previousPath?: string
   }
 ) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: 60_000 } },
   })
   const signOut = vi.fn()
+  const router = createMemoryRouter(
+    [
+      {
+        path: "*",
+        element: (
+          <Profiler
+            id="desktop-workbench"
+            onRender={() => options?.onRender?.()}
+          >
+            <Location />
+            <ThemeProvider>
+              <App />
+            </ThemeProvider>
+          </Profiler>
+        ),
+      },
+    ],
+    {
+      initialEntries: options?.previousPath
+        ? [options.previousPath, initialPath]
+        : [initialPath],
+    }
+  )
   const tree = (userId: string, status: AuthContextValue["status"]) => (
     <QueryClientProvider client={client}>
       <BootstrapContext.Provider
@@ -402,15 +464,7 @@ function renderApp(
             signOut,
           }}
         >
-          <MemoryRouter initialEntries={[initialPath]}>
-            <Profiler
-              id="desktop-workbench"
-              onRender={() => options?.onRender?.()}
-            >
-              <Location />
-              <App />
-            </Profiler>
-          </MemoryRouter>
+          <RouterProvider router={router} />
         </AuthContext.Provider>
       </BootstrapContext.Provider>
     </QueryClientProvider>
@@ -425,6 +479,7 @@ function renderApp(
     ...view,
     client,
     signOut,
+    back: () => act(async () => await router.navigate(-1)),
     switchAccount: () => view.rerender(tree(otherOwner, "authenticated")),
   }
 }
@@ -604,6 +659,7 @@ beforeEach(async () => {
   native.recheck.mockResolvedValue({ state: "missing", minimumVersion })
   native.reportPerformance.mockResolvedValue(undefined)
   native.computerStatus.mockResolvedValue({ state: "idle" })
+  native.getRemoteControl.mockResolvedValue({ state: "off" })
   native.questions.mockResolvedValue([])
   native.reconcile.mockImplementation(
     async (threadId: string, clientUserMessageId: string) => ({
@@ -651,6 +707,7 @@ describe("desktop execution location", () => {
     const writes: Array<{ path: string; input: unknown }> = []
     const contacted = new Set<string>()
     let created = false
+    const creationResponse = deferred()
     const turns: Array<{
       id: string
       status: "running" | "interrupted"
@@ -668,7 +725,8 @@ describe("desktop execution location", () => {
             const running = turns.find((turn) => turn.status === "running")
             return {
               ...cloudTask,
-              execution_status: running?.status ?? turns.at(-1)?.status ?? "idle",
+              execution_status:
+                running?.status ?? turns.at(-1)?.status ?? "idle",
               running_turn: running ?? null,
               turns,
               messages: turns.map(({ id, input }) => ({
@@ -694,39 +752,62 @@ describe("desktop execution location", () => {
         contacted.add(url.pathname)
         if ((init?.method ?? "GET") === "GET") {
           if (url.pathname !== `/api/v1${taskPath}/events`) return
-          return new Response(new ReadableStream<Uint8Array>({
-            start: (controller) => { stream = controller },
-            cancel: () => { stream = undefined },
-          }), {
-            headers: { "Content-Type": "text/event-stream", "x-linksense-desktop-protocol": "1" },
-          })
+          return new Response(
+            new ReadableStream<Uint8Array>({
+              start: (controller) => {
+                stream = controller
+              },
+              cancel: () => {
+                stream = undefined
+              },
+            }),
+            {
+              headers: {
+                "Content-Type": "text/event-stream",
+                "x-linksense-desktop-protocol": "1",
+              },
+            }
+          )
         }
-        const input: unknown = typeof init?.body === "string" ? JSON.parse(init.body) : undefined
+        const input: unknown =
+          typeof init?.body === "string" ? JSON.parse(init.body) : undefined
         writes.push({ path: url.pathname, input })
         switch (url.pathname) {
           case "/api/v1/conversations":
             expect(created).toBe(false)
             created = true
-            return response(cloudTask)
+            return creationResponse.promise.then(() => response(cloudTask))
           case `/api/v1${taskPath}/turns`: {
-            expect(input).toEqual(expect.objectContaining({
-              input_text: expect.any(String), idempotency_key: expect.any(String),
-            }))
+            expect(input).toEqual(
+              expect.objectContaining({
+                input_text: expect.any(String),
+                idempotency_key: expect.any(String),
+              })
+            )
             expect(init?.body).not.toMatch(/workspace|folder/u)
             const turnId = turns.length ? secondTurnId : firstTurnId
-            const body = input as { input_text: string; idempotency_key: string }
+            const body = input as {
+              input_text: string
+              idempotency_key: string
+            }
             turns.push({
               id: turnId,
               status: "running",
               idempotency_key: body.idempotency_key,
               input: body.input_text,
             })
-            return response({ turn_id: turnId, accepted: true, status: "running" })
+            return response({
+              turn_id: turnId,
+              accepted: true,
+              status: "running",
+            })
           }
           case `/api/v1${taskPath}/turns/${firstTurnId}/interrupt`:
           case `/api/v1${taskPath}/turns/${secondTurnId}/interrupt`: {
             const active = turns.find((turn) => turn.status === "running")
-            expect(url.pathname).toBe(`/api/v1${taskPath}/turns/${active?.id}/interrupt`)
+            expect(url.pathname).toBe(
+              `/api/v1${taskPath}/turns/${active?.id}/interrupt`
+            )
             if (active) active.status = "interrupted"
             return response({ code: "TURN_INTERRUPT_REQUESTED" })
           }
@@ -736,25 +817,48 @@ describe("desktop execution location", () => {
       }
     )
     setAccessToken("cloud-fixture-access")
-    const view = renderApp(desktopCloudPath, caseBootstrap)
+    const view = renderApp(desktopCloudPath, {
+      ...caseBootstrap,
+      previousPath: desktopLocalPath,
+    })
     try {
       const typeAndSend = async (content: string) => {
-        const input = await screen.findByRole("textbox", { name: messageLabel() })
+        const input = await screen.findByRole("textbox", {
+          name: messageLabel(),
+        })
         fireEvent.change(input, { target: { value: content } })
-        const submit = screen.getByRole("button", { name: i18n.t("conversation.send") })
+        const submit = screen.getByRole("button", {
+          name: i18n.t("conversation.send"),
+        })
         await waitFor(() => expect(submit).toBeEnabled())
         fireEvent.click(submit)
       }
       const stop = async () => {
-        const button = await screen.findByRole("button", { name: i18n.t("conversation.stop") })
+        const button = await screen.findByRole("button", {
+          name: i18n.t("conversation.stop"),
+        })
         fireEvent.click(button)
         await waitFor(() =>
-          expect(screen.getByRole("button", { name: i18n.t("conversation.send") })).toBeVisible()
+          expect(
+            screen.getByRole("button", { name: i18n.t("conversation.send") })
+          ).toBeVisible()
         )
       }
       await typeAndSend("Start the cloud task")
-      await waitFor(() => expect(screen.getByTestId("location").textContent).toBe(taskPath))
-      expect(await screen.findByRole("heading", { name: cloudTask.title })).toBeVisible()
+      await waitFor(() => expect(created).toBe(true))
+      const settings = await openWorkbenchSettings()
+      await act(async () => creationResponse.resolve(null))
+      await waitFor(() => expect(turns).toHaveLength(1))
+      expect(settings).toBeVisible()
+      await userEvent.click(
+        within(settings).getByRole("button", { name: i18n.t("common.close") })
+      )
+      await waitFor(() =>
+        expect(screen.getByTestId("location").textContent).toBe(taskPath)
+      )
+      expect(
+        await screen.findByRole("heading", { name: cloudTask.title })
+      ).toBeVisible()
       await waitFor(() => expect(stream).toBeDefined())
       const streamedReply = "A live cloud response"
       const event = {
@@ -773,12 +877,21 @@ describe("desktop execution location", () => {
         sse_event_id: `${cloudId}:1`,
         created_at: cloudTask.updated_at,
       }
-      stream?.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(event)}\n\n`))
+      stream?.enqueue(
+        new TextEncoder().encode(`data: ${JSON.stringify(event)}\n\n`)
+      )
       expect(await screen.findByText(streamedReply)).toBeVisible()
       await stop()
       await typeAndSend("Continue the cloud task")
       await waitFor(() => expect(turns).toHaveLength(2))
       await stop()
+      expect(native.recheck).not.toHaveBeenCalled()
+      expect(native.start).not.toHaveBeenCalled()
+      await view.back()
+      expect(screen.getByTestId("location").textContent).toBe(desktopLocalPath)
+      expect(
+        screen.queryByRole("dialog", { name: title("settings.title") })
+      ).not.toBeInTheDocument()
       expect(writes.map(({ path }) => path)).toEqual([
         "/api/v1/conversations",
         `/api/v1${taskPath}/turns`,
@@ -786,13 +899,23 @@ describe("desktop execution location", () => {
         `/api/v1${taskPath}/turns`,
         `/api/v1${taskPath}/turns/${secondTurnId}/interrupt`,
       ])
-      expect(native.recheck).not.toHaveBeenCalled()
-      expect(native.start).not.toHaveBeenCalled()
-      expect([...contacted].every((path) =>
-        path === "/api/v1/me/model-preference" ||
-        path === "/api/v1/conversations" ||
-        ["", "/model-preference", "/sensitive-data", "/events", "/sources", "/turns", `/turns/${firstTurnId}/interrupt`, `/turns/${secondTurnId}/interrupt`].some((suffix) => path === `/api/v1${taskPath}${suffix}`)
-      )).toBe(true)
+      expect(
+        [...contacted].every(
+          (path) =>
+            path === "/api/v1/me/model-preference" ||
+            path === "/api/v1/conversations" ||
+            [
+              "",
+              "/model-preference",
+              "/sensitive-data",
+              "/events",
+              "/sources",
+              "/turns",
+              `/turns/${firstTurnId}/interrupt`,
+              `/turns/${secondTurnId}/interrupt`,
+            ].some((suffix) => path === `/api/v1${taskPath}${suffix}`)
+        )
+      ).toBe(true)
     } finally {
       view.unmount()
       view.client.clear()
@@ -808,14 +931,19 @@ describe("desktop execution location", () => {
     const user = userEvent.setup()
     const view = renderApp(desktopLocalPath, caseBootstrap)
     try {
-      const editor = () => screen.findByRole("textbox", { name: messageLabel() })
-      const button = (mode: "device" | "cloud") => screen.findByRole("button", {
-        name: `${title("executionLocation")} · ${title(mode)}`,
+      const editor = () =>
+        screen.findByRole("textbox", { name: messageLabel() })
+      const button = (mode: "device" | "cloud") =>
+        screen.findByRole("button", {
+          name: `${title("executionLocation")} · ${title(mode)}`,
+        })
+      const menuItem = (mode: "device" | "cloud") =>
+        screen.findByRole("menuitemradio", {
+          name: new RegExp(`^${title(mode)}`, "u"),
+        })
+      fireEvent.change(await editor(), {
+        target: { value: "The device draft" },
       })
-      const menuItem = (mode: "device" | "cloud") => screen.findByRole("menuitemradio", {
-        name: new RegExp(`^${title(mode)}`, "u"),
-      })
-      fireEvent.change(await editor(), { target: { value: "The device draft" } })
       const localPicker = await button("device")
       localPicker.focus()
       await user.keyboard("{ArrowDown}")
@@ -829,7 +957,11 @@ describe("desktop execution location", () => {
       const cloudOption = await menuItem("cloud")
       await waitFor(() => expect(cloudOption).toHaveFocus())
       await user.keyboard("{Enter}")
-      await waitFor(() => expect(screen.getByTestId("location").textContent).toBe(desktopCloudPath))
+      await waitFor(() =>
+        expect(screen.getByTestId("location").textContent).toBe(
+          desktopCloudPath
+        )
+      )
       const cloudEditor = await editor()
       expect(cloudEditor).toHaveValue("")
       fireEvent.change(cloudEditor, { target: { value: "The cloud draft" } })
@@ -838,7 +970,11 @@ describe("desktop execution location", () => {
       expect(await editor()).toHaveValue("The device draft")
       await user.click(screen.getByRole("link", { name: title("cloud") }))
       expect(await editor()).toHaveValue("The cloud draft")
-      expect(Object.keys(localStorage).filter((key) => key.includes("conversation-draft"))).toEqual([])
+      expect(
+        Object.keys(localStorage).filter((key) =>
+          key.includes("conversation-draft")
+        )
+      ).toEqual([])
       act(() => {
         beginLoginSession("sign-in")
         view.switchAccount()
@@ -852,20 +988,29 @@ describe("desktop execution location", () => {
 
   it("offers the system browser for an unsupported cloud task or server while keeping local Codex available", async () => {
     routeRequest((url) => {
-      if (url.pathname === `/api/v1/conversations/${webOnlyId}`) return {
-        ...cloudTask,
-        id: webOnlyId,
-        application: { id: "example-app", name: "Web application", kind: "interactive" },
-      }
+      if (url.pathname === `/api/v1/conversations/${webOnlyId}`)
+        return {
+          ...cloudTask,
+          id: webOnlyId,
+          application: {
+            id: "example-app",
+            name: "Web application",
+            kind: "interactive",
+          },
+        }
       if (url.pathname.endsWith("/sensitive-data")) return { status: "idle" }
       return { items: [], next_cursor: null }
     })
     const supported = renderApp(`/conversations/${webOnlyId}`, caseBootstrap)
     expect(await screen.findByText(title("cloudWebOnly"))).toBeVisible()
-    fireEvent.click(screen.getByRole("button", { name: title("openCloudInWeb") }))
-    await waitFor(() => expect(native.openExternal).toHaveBeenCalledWith(
-      `https://fixture.example/applications/example-app/run/${webOnlyId}`
-    ))
+    fireEvent.click(
+      screen.getByRole("button", { name: title("openCloudInWeb") })
+    )
+    await waitFor(() =>
+      expect(native.openExternal).toHaveBeenCalledWith(
+        `https://fixture.example/applications/example-app/run/${webOnlyId}`
+      )
+    )
     expect(screen.queryByRole("textbox", { name: messageLabel() })).toBeNull()
     supported.unmount()
     supported.client.clear()
@@ -2149,38 +2294,55 @@ describe("macOS desktop workbench", () => {
     const { signOut } = renderApp(desktopLocalPath)
 
     await userEvent.click(
-      await screen.findByRole("link", { name: i18n.t("common.settings") })
+      await screen.findByRole("button", { name: i18n.t("common.settings") })
     )
-    expect(
-      await screen.findByRole("heading", { name: "Desktop settings" })
-    ).toBeVisible()
+    const settings = await screen.findByRole("dialog", {
+      name: "Desktop settings",
+    })
+    expect(settings).toBeVisible()
     expect(screen.getByTestId("location")).toHaveTextContent(
-      desktopSettingsPath
+      desktopLocalPath
     )
     expect(screen.getByText(fixtureUser.email)).toBeVisible()
     expect(screen.getByText(title("settings.signedIn"))).toBeVisible()
     expect(screen.getByText("https://fixture.example")).toBeVisible()
+    await userEvent.click(
+      within(settings).getByRole("button", { name: title("settings.codex") })
+    )
     expect(await screen.findByText("/fixture/bin/codex")).toBeVisible()
-    expect(await screen.findByText("Configured cloud model")).toBeVisible()
-    expect(screen.getByText(title("settings.accountModel"))).toBeVisible()
-    expect(screen.getByText(title("settings.defaultModel"))).toBeVisible()
+    await userEvent.click(
+      within(settings).getByRole("button", { name: title("settings.models") })
+    )
+    const models = within(
+      await within(settings).findByRole("list", {
+        name: title("settings.models"),
+      })
+    )
+    expect(models.getByText("Configured cloud model")).toBeVisible()
+    expect(models.getByText(title("settings.accountModel"))).toBeVisible()
+    expect(models.getByText(title("settings.defaultModel"))).toBeVisible()
     expect(
-      screen.getByText(i18n.t("conversation.reasoningEffort"))
+      models.getByText(i18n.t("conversation.reasoningEffort"))
     ).toBeVisible()
-    expect(screen.getByText(i18n.t("reasoningEffort.low"))).toBeVisible()
+    expect(models.getByText(i18n.t("reasoningEffort.low"))).toBeVisible()
     expect(
       screen.queryByRole("button", { name: i18n.t("settings.modelSettings") })
     ).toBeNull()
 
     await userEvent.click(
-      screen.getByRole("button", { name: "Change server address" })
+      within(settings).getByRole("button", {
+        name: title("settings.connection"),
+      })
+    )
+    await userEvent.click(
+      within(settings).getByRole("button", { name: "Change server address" })
     )
     expect(native.changeServer).toHaveBeenCalledExactlyOnceWith()
     expect(signOut).not.toHaveBeenCalled()
-    expect(screen.queryByRole("dialog")).toBeNull()
+    expect(screen.getAllByRole("dialog")).toEqual([settings])
     expect(screen.getByText(fixtureUser.email)).toBeVisible()
 
-    const signOutButton = screen.getByRole("button", {
+    const signOutButton = within(settings).getByRole("button", {
       name: i18n.t("common.signOut"),
     })
     await userEvent.click(signOutButton)
@@ -2217,10 +2379,9 @@ describe("macOS desktop workbench", () => {
     expect(changeServer).toHaveFocus()
     expect(changeServer).toHaveAttribute("aria-disabled", "true")
     expect(changeServer).toHaveAttribute("aria-busy", "true")
-    expect(screen.getByText("Opening the server connection window…")).toHaveAttribute(
-      "role",
-      "status"
-    )
+    expect(
+      screen.getByText("Opening the server connection window…")
+    ).toHaveAttribute("role", "status")
     expect(native.changeServer).toHaveBeenCalledExactlyOnceWith()
 
     await act(async () => pending.resolve(undefined))
@@ -2234,7 +2395,9 @@ describe("macOS desktop workbench", () => {
 
     await interaction.keyboard("{Enter}")
     expect(native.changeServer).toHaveBeenCalledTimes(2)
-    expect(screen.queryByText(/couldn’t open the server connection window/i)).toBeNull()
+    expect(
+      screen.queryByText(/couldn’t open the server connection window/i)
+    ).toBeNull()
     expect(retry).not.toHaveBeenCalled()
     await interaction.tab()
     expect(screen.getByRole("button", { name: "Retry" })).toHaveFocus()
@@ -2266,10 +2429,16 @@ describe("macOS desktop workbench", () => {
       </QueryClientProvider>
     )
     try {
-      const retry = await screen.findByRole("button", { name: "Retry" }, {
-        timeout: 3000,
+      const retry = await screen.findByRole(
+        "button",
+        { name: "Retry" },
+        {
+          timeout: 3000,
+        }
+      )
+      const change = screen.getByRole("button", {
+        name: "Change server address",
       })
-      const change = screen.getByRole("button", { name: "Change server address" })
       const calls = native.request.mock.calls.length
       native.request.mockImplementationOnce(async () => {
         await pending.promise
@@ -2283,7 +2452,9 @@ describe("macOS desktop workbench", () => {
       expect(retry).toHaveAttribute("aria-busy", "true")
       expect(change).toBeEnabled()
       expect(screen.getByText(hostInfo.serverUrl)).toBeVisible()
-      expect(screen.getByText("Reconnecting to the server…")).toBeInTheDocument()
+      expect(
+        screen.getByText("Reconnecting to the server…")
+      ).toBeInTheDocument()
 
       await act(async () => pending.resolve(undefined))
       await waitFor(() => expect(retry).not.toHaveAttribute("aria-busy"), {
@@ -2302,32 +2473,70 @@ describe("macOS desktop workbench", () => {
     "Web browser",
     "desktop update required",
     "credential store unavailable",
-  ])("keeps recovery specific to a changeable Desktop server (%s)", async (kind) => {
-    if (kind !== "fixed instance") await configureChangeableServer()
-    if (kind === "Web browser") native.present = false
-    renderStartupFailure({
-      error:
-        kind === "desktop update required"
-          ? new ApiError({ status: 409, errorCode: "DESKTOP_UPDATE_REQUIRED" })
-          : undefined,
-      credentialStoreUnavailable: kind === "credential store unavailable",
-    })
+  ])(
+    "keeps recovery specific to a changeable Desktop server (%s)",
+    async (kind) => {
+      if (kind !== "fixed instance") await configureChangeableServer()
+      if (kind === "Web browser") native.present = false
+      renderStartupFailure({
+        error:
+          kind === "desktop update required"
+            ? new ApiError({
+                status: 409,
+                errorCode: "DESKTOP_UPDATE_REQUIRED",
+              })
+            : undefined,
+        desktopRestoreErrorCode:
+          kind === "credential store unavailable"
+            ? DESKTOP_CREDENTIAL_STORE_UNAVAILABLE
+            : undefined,
+      })
 
-    expect(screen.getByRole("button", { name: "Retry" })).toBeVisible()
-    expect(screen.queryByRole("button", { name: "Change server address" })).toBeNull()
-    expect(screen.queryByText(hostInfo.serverUrl)).toBeNull()
-    expect(native.changeServer).not.toHaveBeenCalled()
-    if (kind === "desktop update required") {
-      expect(screen.getByRole("alert")).toHaveTextContent(
-        i18n.t("errors.desktopUpdateRequired")
-      )
+      expect(screen.getByRole("button", { name: "Retry" })).toBeVisible()
+      expect(
+        screen.queryByRole("button", { name: "Change server address" })
+      ).toBeNull()
+      expect(screen.queryByText(hostInfo.serverUrl)).toBeNull()
+      expect(native.changeServer).not.toHaveBeenCalled()
+      if (kind === "desktop update required") {
+        expect(screen.getByRole("alert")).toHaveTextContent(
+          i18n.t("errors.desktopUpdateRequired")
+        )
+      }
+      if (kind === "credential store unavailable") {
+        expect(screen.getByRole("alert")).toHaveTextContent(
+          i18n.t("desktopLogin.credentialRestoreFailedDescription")
+        )
+      }
     }
-    if (kind === "credential store unavailable") {
-      expect(screen.getByRole("alert")).toHaveTextContent(
-        i18n.t("desktopLogin.credentialRestoreFailedDescription")
+  )
+
+  it.each(["cached bootstrap", "session restore"] as const)(
+    "offers explicit reconnection after the saved instance fails verification during %s",
+    async (source) => {
+      await configureChangeableServer()
+      renderStartupFailure(
+        source === "session restore"
+          ? { desktopRestoreErrorCode: DESKTOP_SERVER_PROFILE_INVALID }
+          : {
+              hasCachedBootstrap: true,
+              error: new ApiError({
+                status: 409,
+                errorCode: DESKTOP_SERVER_PROFILE_INVALID,
+              }),
+            }
       )
+      expect(screen.getByRole("alert")).toHaveTextContent(
+        title("serverRecovery.profileInvalid")
+      )
+      expect(screen.getByText(hostInfo.serverUrl)).toBeVisible()
+      await userEvent.click(
+        screen.getByRole("button", { name: title("settings.changeServer") })
+      )
+      expect(native.changeServer).toHaveBeenCalledTimes(1)
+      expect(native.restoreLocal).not.toHaveBeenCalled()
     }
-  })
+  )
 
   it.each([
     ["zh-CN", "更换服务器地址"],
@@ -2346,10 +2555,13 @@ describe("macOS desktop workbench", () => {
     const keys = [
       "serverRecovery.title",
       "serverRecovery.description",
+      "serverRecovery.profileInvalid",
       "serverRecovery.retrying",
       "settings.changeServer",
       "settings.changeServerOpening",
       "settings.changeServerOpenFailed",
+      "settings.defaultTaskModel",
+      "settings.modelSaveFailed",
     ]
     for (const key of keys) {
       const values = supportedLocales.map((language) =>
@@ -2404,6 +2616,9 @@ describe("macOS desktop workbench", () => {
       }
     )
     const view = renderApp(desktopSettingsPath)
+    await userEvent.click(
+      await screen.findByRole("button", { name: title("settings.models") })
+    )
     expect(await screen.findByText("Configured cloud model")).toBeVisible()
     const refresh = screen.getByRole("button", {
       name: title("settings.refreshModels"),
@@ -2412,7 +2627,9 @@ describe("macOS desktop workbench", () => {
     expect(await screen.findByText(title("settings.noModels"))).toBeVisible()
     await userEvent.click(refresh)
     expect(await screen.findByText(title("modelsFailed"))).toBeVisible()
-    expect(screen.getByText(fixtureUser.email)).toBeVisible()
+    expect(
+      screen.getByRole("dialog", { name: title("settings.title") })
+    ).toBeVisible()
 
     await userEvent.click(refresh)
     await waitFor(() => expect(requestCount).toBe(4))
@@ -2423,12 +2640,113 @@ describe("macOS desktop workbench", () => {
       beginLoginSession("sign-in")
       view.switchAccount()
     })
+    expect(
+      screen.queryByRole("dialog", { name: title("settings.title") })
+    ).not.toBeInTheDocument()
+    await openWorkbenchSettings()
+    await userEvent.click(
+      await screen.findByRole("button", { name: title("settings.models") })
+    )
     expect(await screen.findByText("Current account only")).toBeVisible()
     expect(signal?.aborted).toBe(true)
     await act(async () => pending.resolve(null))
     expect(screen.queryByText("Old account only")).toBeNull()
     expect(requestCount).toBe(5)
   })
+
+  it.each(["same", "replacement"])(
+    "scopes a saved default model to the %s login",
+    async (account) => {
+      const pending = deferred()
+      const requests = vi.fn()
+      const alternative = {
+        ...modelPreference.models[0],
+        id: "other-model",
+        display_name: "Alternative model",
+        default_reasoning_effort: "high",
+        supported_reasoning_efforts: ["high"],
+      }
+      const preference = {
+        ...modelPreference,
+        models: [...modelPreference.models, alternative],
+      }
+      const saved = {
+        ...preference,
+        selected_model: alternative.id,
+        selected_reasoning_effort: "high",
+      }
+      routeRequest(
+        () => ({ items: [], next_cursor: null }),
+        (target, request) => {
+          if (target.pathname !== "/api/v1/me/model-preference") return
+          if (request?.method !== "PUT") return response(preference)
+          requests(JSON.parse(String(request.body)))
+          return pending.promise.then(() => response(saved))
+        }
+      )
+      native.recheck.mockResolvedValue(ready)
+      native.status.mockResolvedValue(ready)
+      native.threads.mockResolvedValue({ threads: [] })
+      const view = renderApp(desktopSettingsPath, { cloudAvailable: true })
+      const user = userEvent.setup()
+      const settings = await screen.findByRole("dialog", {
+        name: title("settings.title"),
+      })
+      await user.click(
+        within(settings).getByRole("button", { name: title("settings.models") })
+      )
+      const selector = await within(settings).findByRole("button", {
+        name: i18n.t("conversation.modelSelector"),
+      })
+      await user.click(selector)
+      await user.click(
+        screen.getByRole("button", { name: i18n.t("conversation.model") })
+      )
+      await user.click(
+        await screen.findByRole("menuitemradio", {
+          name: alternative.display_name,
+        })
+      )
+      await waitFor(() =>
+        expect(requests).toHaveBeenCalledExactlyOnceWith({
+          selected_model: alternative.id,
+          selected_reasoning_effort: "high",
+        })
+      )
+      expect(
+        within(settings).getByRole("button", {
+          name: title("settings.refreshModels"),
+        })
+      ).toBeDisabled()
+
+      if (account === "replacement") {
+        act(() => {
+          beginLoginSession("sign-in")
+          view.switchAccount()
+        })
+      }
+      await act(async () => pending.resolve(undefined))
+
+      if (account === "same") {
+        await user.click(
+          within(settings).getByRole("button", { name: i18n.t("common.close") })
+        )
+      } else {
+        expect(
+          screen.queryByRole("dialog", { name: title("settings.title") })
+        ).not.toBeInTheDocument()
+      }
+      const composerModel = await screen.findByRole("button", {
+        name: i18n.t("conversation.modelSelector"),
+      })
+      expect(composerModel).toHaveTextContent(
+        account === "same"
+          ? alternative.display_name
+          : preference.models[0].display_name
+      )
+      expect(requests).toHaveBeenCalledTimes(1)
+    }
+  )
 
   it("keeps the draft and requires a model choice when the native thread model is disabled", async () => {
     native.recheck.mockResolvedValue(ready)
@@ -3292,7 +3610,7 @@ describe("macOS desktop workbench", () => {
             screen.queryByRole("link", { name: title("cloud") })
           ).toBeNull()
           expect(
-            screen.queryByRole("link", { name: i18n.t("common.settings") })
+            screen.queryByRole("button", { name: i18n.t("common.settings") })
           ).toBeNull()
           expect(
             screen.queryByRole("link", { name: title("newLocalTask") })
@@ -3398,7 +3716,9 @@ describe("macOS desktop workbench", () => {
       native.approvals.mockResolvedValue([])
       renderApp(path)
       expect(await screen.findByText(currentView(), { selector })).toBeVisible()
-      expect(screen.getByTestId("location").textContent).toBe(path)
+      expect(screen.getByTestId("location").textContent).toBe(
+        path === desktopSettingsPath ? desktopLocalPath : path
+      )
       expect(native.navigate).toBeTypeOf("function")
 
       act(() => native.navigate?.("/conversations/new"))
@@ -3411,7 +3731,7 @@ describe("macOS desktop workbench", () => {
     }
   )
 
-  it("opens desktop settings from the native menu and preserves the local task return", async () => {
+  it("opens settings over the local task, searches sections, and restores focus and draft", async () => {
     const taskPath = `${desktopLocalPath}/${localId}`
     native.recheck.mockResolvedValue(ready)
     native.status.mockResolvedValue(ready)
@@ -3420,21 +3740,162 @@ describe("macOS desktop workbench", () => {
     native.history.mockResolvedValue({ turns: [] })
     native.approvals.mockResolvedValue([])
     renderApp(taskPath)
-    expect(
-      await screen.findByRole("heading", { name: localThread.title })
-    ).toBeVisible()
+    const user = userEvent.setup()
+    const input = await screen.findByRole("textbox", {
+      name: i18n.t("conversation.messageInput"),
+    })
+    const transcript = document.querySelector(
+      '[data-slot="desktop-local-transcript"]'
+    )
+    expect(transcript).not.toBeNull()
+    await user.type(input, "Keep this draft")
 
     act(() => native.navigate?.(desktopSettingsPath))
 
+    const settings = await screen.findByRole("dialog", {
+      name: title("settings.title"),
+    })
+    expect(screen.getByTestId("location").textContent).toBe(taskPath)
+    const search = within(settings).getByRole("searchbox", {
+      name: i18n.t("settings.search"),
+    })
+    await waitFor(() => expect(search).toHaveFocus())
+    fireEvent.keyDown(search, { ctrlKey: true, key: "n" })
+    expect(screen.getByTestId("location").textContent).toBe(taskPath)
+    await user.type(search, "reasoning effort")
     expect(
-      await screen.findByRole("heading", { name: title("settings.title") })
+      within(settings).getByRole("heading", { name: title("settings.models") })
     ).toBeVisible()
-    expect(screen.getByTestId("location").textContent).toBe(desktopSettingsPath)
+    await user.keyboard("{Enter}")
     expect(
-      screen.getByRole("link", {
-        name: i18n.t("settings.backToApp", { productName: "LinkSense" }),
+      within(settings).getByRole("heading", { name: title("settings.models") })
+    ).toHaveFocus()
+    fireEvent.keyDown(document.activeElement ?? window, {
+      key: "k",
+      ctrlKey: true,
+    })
+    expect(search).toHaveFocus()
+    await user.clear(search)
+    await user.type(search, "no-match-for-desktop")
+    expect(
+      within(settings).getByText(i18n.t("settings.noResults"))
+    ).toBeVisible()
+
+    act(() => native.navigate?.(desktopUpdateSettingsHref))
+    expect(
+      await within(settings).findByRole("heading", {
+        name: i18n.t("desktopUpdate.title"),
       })
-    ).toHaveAttribute("href", taskPath)
+    ).toBeVisible()
+    expect(screen.getByTestId("location").textContent).toBe(taskPath)
+    await user.keyboard("{Escape}")
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+    expect(screen.getByTestId("location").textContent).toBe(taskPath)
+    expect(
+      document.querySelector('[data-slot="desktop-local-transcript"]')
+    ).toBe(transcript)
+    expect(input).toHaveValue("Keep this draft")
+    await waitFor(() => expect(input).toHaveFocus())
+    expect(native.listen).toHaveBeenCalledTimes(1)
+  })
+
+  it.each(["accepted", "reconciled"] as const)(
+    "keeps settings open while a %s local task is promoted and Back returns to the composer",
+    async (receipt) => {
+      native.recheck.mockResolvedValue(ready)
+      native.status.mockResolvedValue(ready)
+      native.threads.mockResolvedValue({ threads: [] })
+      native.thread.mockResolvedValue(localThread)
+      native.history.mockResolvedValue({ turns: [] })
+      native.approvals.mockResolvedValue([])
+      native.workspace.mockResolvedValue({ id: "folder-grant", name: "Folder" })
+      const result = deferred()
+      native.start.mockImplementation(
+        async (
+          _workspace: string,
+          _model: string,
+          _effort: string,
+          _prompt: string,
+          clientUserMessageId: string
+        ) =>
+          receipt === "accepted"
+            ? await result.promise
+            : { state: "uncertain", threadId: localId, clientUserMessageId }
+      )
+      native.reconcile.mockReturnValue(result.promise)
+      const view = renderApp(desktopLocalPath)
+      const input = await screen.findByRole("textbox", {
+        name: i18n.t("conversation.messageInput"),
+      })
+      await userEvent.click(
+        screen.getByRole("button", { name: title("chooseWorkspace") })
+      )
+      await userEvent.type(input, "Open this task after Settings")
+      await userEvent.click(
+        screen.getByRole("button", { name: i18n.t("conversation.send") })
+      )
+      await waitFor(() => expect(native.start).toHaveBeenCalledTimes(1))
+      if (receipt === "reconciled") {
+        await waitFor(() => expect(native.reconcile).toHaveBeenCalledTimes(1))
+      }
+      const settings = await openWorkbenchSettings()
+      const messageId = native.start.mock.calls[0][4]
+      await act(async () =>
+        result.resolve(
+          receipt === "accepted"
+            ? acceptedSubmission(localId, messageId, turn, localThread)
+            : {
+                state: "accepted",
+                threadId: localId,
+                turnId: turn.id,
+                clientUserMessageId: messageId,
+              }
+        )
+      )
+      expect(settings).toBeVisible()
+      await userEvent.click(
+        within(settings).getByRole("button", { name: i18n.t("common.close") })
+      )
+      expect(
+        await screen.findByRole("heading", { name: localThread.title })
+      ).toBeVisible()
+      await view.back()
+      expect(screen.getByTestId("location").textContent).toBe(desktopLocalPath)
+      expect(
+        screen.queryByRole("dialog", { name: title("settings.title") })
+      ).not.toBeInTheDocument()
+      expect(native.start).toHaveBeenCalledTimes(1)
+    }
+  )
+
+  it("restores focus to the settings trigger and applies a theme on this device", async () => {
+    renderApp(desktopLocalPath)
+    const user = userEvent.setup()
+    const trigger = await screen.findByRole("button", {
+      name: i18n.t("common.settings"),
+    })
+    await user.click(trigger)
+    const settings = await screen.findByRole("dialog", {
+      name: title("settings.title"),
+    })
+    await user.click(
+      within(settings).getByRole("button", {
+        name: i18n.t("settings.appearance"),
+      })
+    )
+    await user.click(
+      within(settings).getByRole("combobox", { name: i18n.t("settings.theme") })
+    )
+    await user.click(
+      await screen.findByRole("option", { name: i18n.t("settings.themeDark") })
+    )
+    expect(document.documentElement.dataset.theme).toBe("dark")
+    expect(localStorage.getItem("linksense.theme")).toBe("dark")
+    await user.click(
+      within(settings).getByRole("button", { name: i18n.t("common.close") })
+    )
+    await waitFor(() => expect(trigger).toHaveFocus())
+    localStorage.removeItem("linksense.theme")
   })
 
   it.each(["web", "older macOS host"])(
@@ -3563,6 +4024,35 @@ describe("macOS desktop workbench", () => {
     expect(native.recheck).toHaveBeenCalledTimes(2)
   })
 
+  it("keeps one labeled Desktop control entry visible with either sidebar state", async () => {
+    const user = userEvent.setup()
+    renderApp(desktopLocalPath)
+
+    const desktopControl = { name: "Desktop control" }
+    const sidebar = await screen.findByRole("complementary")
+    const expanded = within(sidebar).getByRole("button", desktopControl)
+    expect(expanded).toHaveTextContent("Desktop control")
+    await waitFor(() =>
+      expect(expanded).toHaveAccessibleDescription("Not connected")
+    )
+    await user.click(
+      screen.getByRole("button", { name: i18n.t("nav.collapseSidebar") })
+    )
+    expect(screen.queryByRole("complementary")).toBeNull()
+    const collapsed = screen.getByRole("button", desktopControl)
+    expect(collapsed).toHaveTextContent("Desktop control")
+    expect(collapsed).toHaveAccessibleDescription("Not connected")
+
+    collapsed.focus()
+    await user.keyboard("{Enter}")
+    expect(await screen.findByRole("dialog", desktopControl)).toBeVisible()
+    await user.keyboard("{Escape}")
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog", desktopControl)).toBeNull()
+      expect(collapsed).toHaveFocus()
+    })
+  })
+
   it("reopens the sidebar with the search shortcut and searches native task history", async () => {
     native.recheck.mockResolvedValue(ready)
     native.status.mockResolvedValue(ready)
@@ -3586,7 +4076,7 @@ describe("macOS desktop workbench", () => {
       within(sidebar).getByRole("link", { name: title("newLocalTask") })
     ).toHaveAttribute("aria-current", "page")
     expect(
-      within(sidebar).getByRole("link", { name: i18n.t("common.settings") })
+      within(sidebar).getByRole("button", { name: i18n.t("common.settings") })
     ).toBeVisible()
 
     fireEvent.click(
@@ -3992,10 +4482,13 @@ describe("macOS desktop workbench", () => {
       expect(clientUserMessageId).toEqual(expect.any(String))
       broadcast({ kind: "runtimeClosed" })
       await userEvent.click(
-        screen.getByRole("link", { name: i18n.t("common.settings") })
+        screen.getByRole("button", { name: i18n.t("common.settings") })
       )
-      const back = await screen.findByRole("link", {
-        name: i18n.t("settings.backToApp", { productName: "LinkSense" }),
+      const settings = await screen.findByRole("dialog", {
+        name: title("settings.title"),
+      })
+      const back = within(settings).getByRole("button", {
+        name: i18n.t("common.close"),
       })
       const restarted = { ...ready, runtimeId: "local-runtime-2" }
       native.recheck.mockResolvedValue(restarted)

@@ -40,22 +40,19 @@ export const localTurnKey = (
   turnId: string | undefined
 ) => [...threadKey, "turn", turnId] as const
 
-export function useLocalCodex(
+export function useLocalCodexStatus(
   ownerId: string,
   login: LoginSessionBoundary,
   readOnly: boolean,
   enabled = true
 ) {
   const cache = useQueryClient()
-  const key = localCodexKeys(ownerId, login, readOnly)
-  const statusKey = [...key, "status"] as const
-  const [live, setLive] = useState<{
-    runtimeId: string
-    turns: readonly LocalLiveTurn[]
-  }>()
+  const statusKey = [
+    ...localCodexKeys(ownerId, login, readOnly),
+    "status",
+  ] as const
   const [checking, setChecking] = useState(false)
   const checkPending = useRef(false)
-  const { submitting, submit } = useDesktopTaskSession()
   const check = (choose = false) =>
     forWorkbenchLogin(login, async () => {
       const status = await (choose ? localCodex.choose() : localCodex.recheck())
@@ -73,6 +70,50 @@ export function useLocalCodex(
       (query.state.data?.state === "missing" ||
         query.state.data?.state === "outdated"),
   })
+  const reviseStatus = async (choose: boolean) => {
+    if (checkPending.current || !isLoginSessionCurrent(login)) return
+    checkPending.current = true
+    setChecking(true)
+    try {
+      const probe = await check(choose)
+      cache.setQueryData(statusKey, probe)
+    } catch {
+      if (isLoginSessionCurrent(login) && status.data) {
+        cache.setQueryData<LocalCodexStatus>(statusKey, {
+          state: "unavailable",
+          minimumVersion: status.data.minimumVersion,
+          path: status.data.path,
+          version: status.data.version,
+        })
+      }
+    } finally {
+      checkPending.current = false
+      setChecking(false)
+    }
+  }
+  return { status, checking, reviseStatus }
+}
+
+export function useLocalCodex(
+  ownerId: string,
+  login: LoginSessionBoundary,
+  readOnly: boolean,
+  enabled = true
+) {
+  const cache = useQueryClient()
+  const key = localCodexKeys(ownerId, login, readOnly)
+  const statusKey = [...key, "status"] as const
+  const [live, setLive] = useState<{
+    runtimeId: string
+    turns: readonly LocalLiveTurn[]
+  }>()
+  const { submitting, submit } = useDesktopTaskSession()
+  const { status, checking, reviseStatus } = useLocalCodexStatus(
+    ownerId,
+    login,
+    readOnly,
+    enabled
+  )
   const runtimeId =
     status.data?.state === "ready" ? status.data.runtimeId : undefined
   const activeKey = [...key, runtimeId] as const
@@ -384,30 +425,6 @@ export function useLocalCodex(
       unsubscribeStatus()
     }
   }, [ownerId, login, cache, readOnly])
-
-  const reviseStatus = async (choose: boolean) => {
-    if (checkPending.current || !isLoginSessionCurrent(login)) return
-    checkPending.current = true
-    setChecking(true)
-    try {
-      const probe = await check(choose)
-      cache.setQueryData(statusKey, probe)
-    } catch {
-      if (isLoginSessionCurrent(login)) {
-        if (status.data) {
-          cache.setQueryData<LocalCodexStatus>(statusKey, {
-            state: "unavailable",
-            minimumVersion: status.data.minimumVersion,
-            path: status.data.path,
-            version: status.data.version,
-          })
-        }
-      }
-    } finally {
-      checkPending.current = false
-      setChecking(false)
-    }
-  }
 
   const isActiveRuntime = () => {
     const current = cache.getQueryData<LocalCodexStatus>(statusKey)

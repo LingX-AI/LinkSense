@@ -1,4 +1,4 @@
-import { useEffect, useRef, useSyncExternalStore } from "react"
+import { useEffect, useEffectEvent, useRef, useSyncExternalStore } from "react"
 import { useTranslation } from "react-i18next"
 import { useNavigate } from "react-router-dom"
 import {
@@ -26,7 +26,11 @@ import { SystemNoticeDialogContent } from "./system-notice-dialog-content"
 
 const desktopUpdateToastId = "desktop-update-available"
 
-export function DesktopUpdateNotice() {
+export function DesktopUpdateNotice({
+  onOpenSettings,
+}: {
+  onOpenSettings?: () => void
+}) {
   const required = useSyncExternalStore(
     subscribeDesktopUpdate,
     getDesktopUpdateRequired,
@@ -34,7 +38,7 @@ export function DesktopUpdateNotice() {
   )
   if (required) return <RequiredDesktopUpdateNotice />
   if (!isMacDesktopHost()) return null
-  return <AvailableDesktopUpdateToast />
+  return <AvailableDesktopUpdateToast onOpenSettings={onOpenSettings} />
 }
 
 function RequiredDesktopUpdateNotice() {
@@ -91,9 +95,17 @@ function updateNotificationDeliveryId(version: string) {
 // content, steals focus, or grows a second dialog. Settings remains the place
 // to see staged/progress state. A separately opted-in background account also
 // gets one quiet native notice for the current signed candidate.
-function AvailableDesktopUpdateToast() {
+function AvailableDesktopUpdateToast({
+  onOpenSettings,
+}: {
+  onOpenSettings?: () => void
+}) {
   const { t } = useTranslation()
   const navigate = useNavigate()
+  const openUpdateSettings = useEffectEvent(() => {
+    if (onOpenSettings) onOpenSettings()
+    else void navigate(desktopUpdateSettingsHref)
+  })
   const { status, user } = useAuth()
   const preference = useBrowserNotificationPreference(user?.id)
   const state = useDesktopUpdateState()
@@ -129,7 +141,7 @@ function AvailableDesktopUpdateToast() {
           label: t("common.view"),
           onClick: () => {
             notify.dismiss(desktopUpdateToastId)
-            navigate(desktopUpdateSettingsHref)
+            openUpdateSettings()
           },
         },
       })
@@ -142,7 +154,7 @@ function AvailableDesktopUpdateToast() {
       notifiedVersion.current = null
       notify.dismiss(desktopUpdateToastId)
     }
-  }, [availableVersion, navigate, stateKind, t])
+  }, [availableVersion, stateKind, t])
 
   useEffect(() => {
     const abortAttempt = () => {

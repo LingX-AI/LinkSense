@@ -1,6 +1,6 @@
-import { useRef, useState } from "react"
+import { useId, useRef, useState } from "react"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
-import { ExternalLinkIcon, MonitorIcon } from "lucide-react"
+import { CopyIcon, ExternalLinkIcon, MonitorIcon } from "lucide-react"
 import { QRCodeSVG } from "qrcode.react"
 import { useTranslation } from "react-i18next"
 import { z } from "zod"
@@ -25,6 +25,8 @@ import {
 } from "@/components/ui/dialog"
 import { Spinner } from "@/components/ui/spinner"
 import { forWorkbenchLogin } from "@/features/desktop-workbench/workbench-session"
+import { copyTextToClipboard } from "@/lib/clipboard"
+import { cn } from "@/lib/utils"
 
 import { desktopRemotePath } from "./paths"
 
@@ -35,13 +37,16 @@ const controlSchema = z.strictObject({
 
 export function DesktopRemoteControl({
   login,
-  iconOnly = false,
+  sidebar = false,
+  active = true,
 }: {
   login: LoginSessionBoundary
-  iconOnly?: boolean
+  sidebar?: boolean
+  active?: boolean
 }) {
   const { t } = useTranslation()
   const cache = useQueryClient()
+  const id = useId()
   const [open, setOpen] = useState(false)
   const [busy, setBusy] = useState(false)
   const [failed, setFailed] = useState(false)
@@ -50,26 +55,28 @@ export function DesktopRemoteControl({
   const queryKey = ["desktop-remote-control", login] as const
   const control = useQuery({
     queryKey,
-    enabled: open && !busy,
+    enabled: active && !busy,
     queryFn: () =>
       forWorkbenchLogin(login, async () =>
         controlSchema.parse(await Desktop.getRemoteControl())
       ),
     refetchInterval: (query) =>
-      query.state.data?.state === "connected" ||
-      query.state.data?.state === "connecting"
+      query.state.status === "success" &&
+      (query.state.data?.state === "connected" ||
+        query.state.data?.state === "connecting")
         ? 3_000
         : false,
     staleTime: 0,
     networkMode: "always",
     retry: false,
   })
-  const state = control.data?.state
+  const lastState = control.data?.state
+  const state = control.isError ? "unavailable" : lastState
   const connected = state === "connected"
-  const connecting = state === "connecting"
-  const disconnect = connected || connecting
+  const disconnect = lastState === "connected" || lastState === "connecting"
   const unavailable = state === "unavailable"
-  const needsHttps = unavailable && server?.startsWith("http:")
+  const needsHttps = lastState === "unavailable" && server?.startsWith("http:")
+  const statusLabel = state ? t(`desktopRemote.status.${state}`) : undefined
   const webUrl =
     connected && server ? new URL(desktopRemotePath, server).href : null
 
@@ -107,33 +114,70 @@ export function DesktopRemoteControl({
     }
   }
 
+  async function copyLink() {
+    if (!webUrl || !isLoginSessionCurrent(login)) return
+    try {
+      await copyTextToClipboard(webUrl)
+      if (isLoginSessionCurrent(login)) notify.success(t("common.copied"))
+    } catch {
+      if (isLoginSessionCurrent(login)) notify.error(t("webSites.copyFailed"))
+    }
+  }
+
   return (
     <Dialog
       open={open}
       onOpenChange={(next) => {
-        if (next) setFailed(false)
+        if (next) {
+          setFailed(false)
+          if (!busy) void control.refetch({ cancelRefetch: false })
+        }
         setOpen(next)
       }}
     >
       <DialogTrigger
         render={
           <Button
-            variant={iconOnly ? "ghost" : "outline"}
-            size={iconOnly ? "icon-sm" : "sm"}
+            variant={sidebar ? "ghost" : "outline"}
+            size="sm"
+            className={cn(
+              "max-w-full min-w-0 gap-2 motion-reduce:transition-none",
+              sidebar &&
+                "h-auto min-h-12 w-full justify-start py-1.5 text-(--app-sidebar-action) hover:bg-(--app-workbench-hover)"
+            )}
             aria-label={t("desktopRemote.title")}
-            title={iconOnly ? t("desktopRemote.title") : undefined}
+            aria-describedby={statusLabel ? `${id}-status` : undefined}
           />
         }
       >
         <MonitorIcon aria-hidden="true" data-icon="inline-start" />
-        {!iconOnly && t("desktopRemote.title")}
+        <span
+          className={cn(
+            "min-w-0",
+            sidebar ? "grid text-left" : "inline-flex items-center gap-2"
+          )}
+        >
+          <span className="truncate">{t("desktopRemote.title")}</span>
+          {statusLabel && (
+            <span
+              id={`${id}-status`}
+              className={cn(
+                "truncate text-xs font-normal",
+                connected ? "text-foreground" : "text-muted-foreground",
+                !sidebar && "border-s border-border ps-2"
+              )}
+            >
+              {statusLabel}
+            </span>
+          )}
+        </span>
       </DialogTrigger>
       <DialogContent
         closeLabel={t("common.close")}
         className="max-h-[calc(100dvh-2rem)] gap-4 overflow-y-auto"
       >
         <DialogHeader>
-          <DialogTitle>{t("desktopRemote.title")}</DialogTitle>
+          <DialogTitle className="pe-8">{t("desktopRemote.title")}</DialogTitle>
           <DialogDescription>
             {t("desktopRemote.desktopSetup")}
           </DialogDescription>
@@ -144,25 +188,21 @@ export function DesktopRemoteControl({
             className="motion-reduce:animate-none"
           />
         )}
-        {(failed || unavailable || control.isError) && (
+        {(failed || unavailable) && (
           <p role="alert" className="text-sm text-destructive-text">
             {t(
               needsHttps
                 ? "desktopRemote.httpsRequired"
-                : "desktopRemote.unavailable"
+                : "desktopRemote.desktopUnavailable"
             )}
           </p>
         )}
-        {disconnect && (
+        {state && (
           <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
             <Badge variant={connected ? "secondary" : "outline"} role="status">
-              {t(
-                connected
-                  ? "desktopRemote.connected"
-                  : "desktopRemote.connecting"
-              )}
+              {statusLabel}
             </Badge>
-            {control.data?.folderName && (
+            {!unavailable && control.data?.folderName && (
               <dl className="flex min-w-0 gap-1.5 text-sm">
                 <dt className="text-muted-foreground">
                   {t("desktopRemote.folder")}
@@ -173,37 +213,54 @@ export function DesktopRemoteControl({
           </div>
         )}
         {open && webUrl && (
-          <div className="grid justify-items-center gap-2 rounded-xl border border-border bg-card p-3">
+          <figure className="grid min-w-0 justify-items-center gap-2 rounded-xl border border-border bg-card p-3">
             <QRCodeSVG
               value={webUrl}
               size={128}
               marginSize={4}
-              className="h-auto max-w-full rounded-md bg-white"
+              className="h-auto max-w-full rounded-md bg-white forced-color-adjust-none"
               role="img"
               aria-label={t("desktopRemote.phoneQr")}
             />
-            <p className="text-center text-sm text-muted-foreground">
-              {t("desktopRemote.phoneInstructions")}
-            </p>
-          </div>
+            <figcaption className="grid min-w-0 gap-2 text-center text-sm text-muted-foreground">
+              <span>{t("desktopRemote.phoneInstructions")}</span>
+              <span className="text-xs wrap-anywhere select-text">
+                {webUrl}
+              </span>
+            </figcaption>
+          </figure>
         )}
-        <DialogFooter className="gap-2">
-          {control.isError && !state && (
-            <Button variant="outline" onClick={() => void control.refetch()}>
+        <DialogFooter className="flex-wrap gap-2 max-sm:flex-col">
+          {control.isError && (
+            <Button
+              variant="outline"
+              disabled={control.isFetching || busy}
+              aria-busy={control.isFetching || undefined}
+              focusableWhenDisabled
+              onClick={() => void control.refetch({ cancelRefetch: false })}
+            >
               {t("common.retry")}
             </Button>
           )}
           {webUrl && (
-            <Button variant="outline" onClick={() => void openBrowser()}>
-              {t("desktopRemote.openWeb")}
-              <ExternalLinkIcon aria-hidden="true" data-icon="inline-end" />
-            </Button>
+            <>
+              <Button variant="outline" onClick={() => void copyLink()}>
+                <CopyIcon aria-hidden="true" data-icon="inline-start" />
+                {t("conversation.share.copyLink")}
+              </Button>
+              <Button variant="outline" onClick={() => void openBrowser()}>
+                {t("desktopRemote.openWeb")}
+                <ExternalLinkIcon aria-hidden="true" data-icon="inline-end" />
+              </Button>
+            </>
           )}
-          {state && !needsHttps && (
+          {(disconnect || (state && !control.isError && !needsHttps)) && (
             <Button
               type="button"
               variant={disconnect ? "outline" : "default"}
+              className="h-auto min-h-9 max-w-full py-2 whitespace-normal"
               disabled={busy}
+              focusableWhenDisabled
               onClick={() => void changeConnection()}
               aria-busy={busy || undefined}
             >
@@ -214,7 +271,11 @@ export function DesktopRemoteControl({
                 />
               )}
               {t(
-                disconnect ? "desktopRemote.disconnect" : "desktopRemote.enable"
+                disconnect
+                  ? "desktopRemote.disconnect"
+                  : unavailable
+                    ? "desktopRemote.reconnect"
+                    : "desktopRemote.enable"
               )}
             </Button>
           )}

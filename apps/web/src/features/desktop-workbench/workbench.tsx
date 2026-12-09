@@ -20,7 +20,6 @@ import { useTranslation } from "react-i18next"
 import {
   Link,
   Navigate,
-  useLocation,
   useNavigate,
   useParams,
 } from "react-router-dom"
@@ -45,7 +44,7 @@ import {
   recordDesktopInteractive,
   recordDesktopRendererCommit,
 } from "./desktop-performance"
-import { desktopCloudPath, desktopLocalPath, desktopSettingsPath } from "./paths"
+import { desktopCloudPath, desktopLocalPath } from "./paths"
 import { DesktopExecutionPicker } from "./execution-picker"
 import { useLocalCodex } from "./use-local-codex"
 import { WorkbenchPane } from "./workbench-parts"
@@ -56,7 +55,13 @@ const CloudHistory = lazy(() =>
 )
 const CloudTask = lazy(() => import("./cloud-task"))
 
-export default function DesktopWorkbench() {
+export default function DesktopWorkbench({
+  settingsOpen,
+  onOpenSettings,
+}: {
+  settingsOpen: boolean
+  onOpenSettings: () => void
+}) {
   const { user } = useAuth()
   const login = useWorkbenchLogin()
   const { bootstrap } = useBootstrap()
@@ -65,7 +70,11 @@ export default function DesktopWorkbench() {
   if (pane !== "local" && !cloud) {
     return <Navigate to={desktopLocalPath} replace />
   }
-  if (cloud && conversationId !== "new" && !z.uuid().safeParse(conversationId).success) {
+  if (
+    cloud &&
+    conversationId !== "new" &&
+    !z.uuid().safeParse(conversationId).success
+  ) {
     return <Navigate to={desktopCloudPath} replace />
   }
   if (!user) return null
@@ -76,6 +85,8 @@ export default function DesktopWorkbench() {
       login={login}
       cloud={cloud}
       cloudAvailable={bootstrap?.desktop_cloud_tasks === true}
+      settingsOpen={settingsOpen}
+      onOpenSettings={onOpenSettings}
       selection={cloud && conversationId !== "new" ? conversationId : selection}
     />
   )
@@ -87,6 +98,8 @@ export function SignedInWorkbench({
   selection,
   cloud = false,
   cloudAvailable = false,
+  settingsOpen = false,
+  onOpenSettings,
   offlineRetry,
 }: {
   ownerId: string
@@ -94,10 +107,11 @@ export function SignedInWorkbench({
   selection: string | undefined
   cloud?: boolean
   cloudAvailable?: boolean
+  settingsOpen?: boolean
+  onOpenSettings?: () => void
   offlineRetry?: () => void
 }) {
   const { t } = useTranslation()
-  const location = useLocation()
   const navigate = useNavigate()
   const { openSignOutConfirmation, signOutDialog } = useSignOutConfirmation()
   const readOnly = offlineRetry !== undefined
@@ -158,11 +172,12 @@ export function SignedInWorkbench({
     setSearch(null)
     searchTrigger.current?.focus()
   }
-  useSearchShortcut(openSearch)
+  useSearchShortcut(openSearch, !settingsOpen)
   useEffect(() => {
     recordDesktopInteractive()
   }, [])
   useEffect(() => {
+    if (settingsOpen) return
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.isComposing) return
       const modifier = event.metaKey || event.ctrlKey
@@ -197,28 +212,28 @@ export function SignedInWorkbench({
     }
     window.addEventListener("keydown", onKeyDown)
     return () => window.removeEventListener("keydown", onKeyDown)
-  }, [navigate, newTaskPath, readOnly, sidebarCollapsed])
+  }, [navigate, newTaskPath, readOnly, settingsOpen, sidebarCollapsed])
   const footer = (
     <div className="flex min-w-0 items-center justify-between gap-1">
-      {!readOnly && (
-        <Link
-          to={desktopSettingsPath}
-          state={{
-            settingsReturnTo: `${location.pathname}${location.search}${location.hash}`,
-          }}
-          className={cn(
-            buttonVariants({ variant: "ghost", size: "sm" }),
-            "h-9 min-w-0 flex-1 justify-start gap-2 rounded-lg font-normal text-(--app-sidebar-action) hover:bg-(--app-workbench-hover)"
-          )}
+      {!readOnly && onOpenSettings && (
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          className="h-9 min-w-0 flex-1 justify-start gap-2 rounded-lg font-normal text-(--app-sidebar-action) hover:bg-(--app-workbench-hover)"
           data-slot="desktop-workbench-settings"
           aria-label={t("common.settings")}
+          aria-haspopup="dialog"
           title={t("common.settings")}
+          onClick={(event) => {
+            event.currentTarget.focus({ preventScroll: true })
+            onOpenSettings()
+          }}
         >
           <SettingsIcon data-icon="inline-start" aria-hidden="true" />
           <span className="truncate">{t("common.settings")}</span>
-        </Link>
+        </Button>
       )}
-      {!readOnly && <DesktopRemoteControl login={login} iconOnly />}
       <Button
         variant="ghost"
         size="icon-sm"
@@ -254,6 +269,9 @@ export function SignedInWorkbench({
                 "flex min-w-0 flex-1 items-center justify-end gap-2.5"
               )}
             >
+              {!readOnly && sidebarCollapsed && (
+                <DesktopRemoteControl login={login} active={!settingsOpen} />
+              )}
               <div className="flex items-center gap-0.5">
                 <Button
                   ref={searchTrigger}
@@ -333,7 +351,8 @@ export function SignedInWorkbench({
                       className={cn(
                         buttonVariants({ variant: "ghost", size: "sm" }),
                         "h-auto min-h-8 min-w-0 rounded-md px-1 text-center text-xs leading-tight whitespace-normal motion-reduce:transition-none",
-                        current && "bg-(--app-composer) shadow-xs hover:bg-(--app-composer)"
+                        current &&
+                          "bg-(--app-composer) shadow-xs hover:bg-(--app-composer)"
                       )}
                     >
                       {t(`desktopWorkbench.${label}`)}
@@ -341,11 +360,22 @@ export function SignedInWorkbench({
                   ))}
                 </nav>
               )}
+              {!readOnly && !sidebarCollapsed && (
+                <DesktopRemoteControl
+                  login={login}
+                  sidebar
+                  active={!settingsOpen}
+                />
+              )}
               {search !== null && (
                 <div
                   id="desktop-workbench-filter"
                   role="search"
-                  aria-label={t(cloud ? "desktopWorkbench.cloudHistory" : "desktopWorkbench.localHistory")}
+                  aria-label={t(
+                    cloud
+                      ? "desktopWorkbench.cloudHistory"
+                      : "desktopWorkbench.localHistory"
+                  )}
                   className="flex min-w-0 items-center gap-1 rounded-xl border border-(--app-workbench-composer-border) bg-(--app-composer) p-1 shadow-[var(--app-workbench-primary-shadow)]"
                   onKeyDown={(event) => {
                     if (
@@ -428,8 +458,11 @@ export function SignedInWorkbench({
               codex={codex}
               login={login}
               readOnly={readOnly}
+              settingsOpen={settingsOpen}
               executionPicker={
-                !readOnly && !selection ? <DesktopExecutionPicker cloud={false} /> : undefined
+                !readOnly && !selection ? (
+                  <DesktopExecutionPicker cloud={false} />
+                ) : undefined
               }
               draft={readOnly ? "" : (drafts[draftKey] ?? "")}
               onDraftChange={updateDraft}

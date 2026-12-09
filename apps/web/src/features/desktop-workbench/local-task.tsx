@@ -164,6 +164,7 @@ export function LocalTask({
   codex,
   login,
   readOnly,
+  settingsOpen,
   executionPicker,
   draft,
   onDraftChange,
@@ -175,6 +176,7 @@ export function LocalTask({
   codex: LocalCodexWorkbench
   login: LoginSessionBoundary
   readOnly: boolean
+  settingsOpen: boolean
   executionPicker?: ReactNode
   draft: string
   onDraftChange: (value: string) => void
@@ -919,7 +921,7 @@ export function LocalTask({
     }
   }, [activeTurn, inRuntime, login, stoppedTurnId, threadId])
   useEffect(() => {
-    if (!activeTurn || readOnly) return
+    if (!activeTurn || readOnly || settingsOpen) return
     const onKeyDown = (event: KeyboardEvent) => {
       if (
         event.defaultPrevented ||
@@ -935,7 +937,7 @@ export function LocalTask({
     }
     window.addEventListener("keydown", onKeyDown)
     return () => window.removeEventListener("keydown", onKeyDown)
-  }, [activeTurn, readOnly, stop])
+  }, [activeTurn, readOnly, settingsOpen, stop])
 
   const title = thread.data?.title || t("conversation.untitled")
   const cwd = thread.data?.cwd

@@ -7,7 +7,8 @@ const zhCN = {
   cloud: "云端",
   executionLocation: "执行位置",
   deviceExecutionDescription: "在这台电脑上运行，可使用你选中的文件夹。",
-  cloudExecutionDescription: "在 LinkSense 服务器运行，在桌面和 Web 上继续同一任务。",
+  cloudExecutionDescription:
+    "在 LinkSense 服务器运行，在桌面和 Web 上继续同一任务。",
   cloudHistory: "云端任务",
   cloudEmpty: "还没有云端任务。",
   cloudLoadFailed: "无法读取云端任务。",
@@ -198,6 +199,7 @@ const zhCN = {
   serverRecovery: {
     title: "无法连接到服务器",
     description: "请检查网络连接后重试。如果服务器地址已更改，请在这里更新。",
+    profileInvalid: "无法验证已保存的 LinkSense 实例。请重新确认服务器地址，或联系管理员。",
     retrying: "正在重新连接服务器…",
   },
   settings: {
@@ -211,6 +213,8 @@ const zhCN = {
     changeServerOpening: "正在打开服务器连接窗口…",
     changeServerOpenFailed: "无法打开服务器连接窗口，请重试。",
     models: "可用模型",
+    defaultTaskModel: "新任务默认模型",
+    modelSaveFailed: "无法保存默认模型，请重试。",
     modelsDescription: "本机任务使用当前 LinkSense 实例的模型配置进行推理。",
     refreshModels: "刷新模型列表",
     noModels: "此 LinkSense 实例暂无可用模型。",
@@ -246,12 +250,15 @@ export const desktopWorkbenchMessages = {
     device: "Computer",
     cloud: "Cloud",
     executionLocation: "Run location",
-    deviceExecutionDescription: "Run on this computer with access to the folder you choose.",
-    cloudExecutionDescription: "Run on the LinkSense server and continue the same task on desktop or the web.",
+    deviceExecutionDescription:
+      "Run on this computer with access to the folder you choose.",
+    cloudExecutionDescription:
+      "Run on the LinkSense server and continue the same task on desktop or the web.",
     cloudHistory: "Cloud tasks",
     cloudEmpty: "No cloud tasks yet.",
     cloudLoadFailed: "Cloud tasks could not be loaded.",
-    cloudUnavailable: "This server does not offer cloud tasks in the desktop app yet. You can continue on the web.",
+    cloudUnavailable:
+      "This server does not offer cloud tasks in the desktop app yet. You can continue on the web.",
     cloudWebOnly: "Open this task on the web to use its features.",
     openCloudInWeb: "Open on the web",
     localHistory: "Recent tasks",
@@ -455,6 +462,8 @@ export const desktopWorkbenchMessages = {
       title: "Can’t connect to the server",
       description:
         "Check your network connection and try again. If the server address has changed, update it here.",
+      profileInvalid:
+        "We couldn’t verify the saved LinkSense instance. Confirm the server address again or contact your administrator.",
       retrying: "Reconnecting to the server…",
     },
     settings: {
@@ -469,6 +478,8 @@ export const desktopWorkbenchMessages = {
       changeServerOpenFailed:
         "Couldn’t open the server connection window. Try again.",
       models: "Available models",
+      defaultTaskModel: "Default model for new tasks",
+      modelSaveFailed: "Couldn’t save the default model. Try again.",
       modelsDescription:
         "Local tasks use your LinkSense instance’s model settings for inference.",
       refreshModels: "Refresh models",
@@ -512,12 +523,15 @@ export const desktopWorkbenchMessages = {
     device: "Equipo",
     cloud: "Nube",
     executionLocation: "Dónde ejecutar",
-    deviceExecutionDescription: "Ejecuta la tarea en este equipo con acceso a la carpeta elegida.",
-    cloudExecutionDescription: "Ejecuta la tarea en el servidor de LinkSense y continúala en la aplicación de escritorio o en la web.",
+    deviceExecutionDescription:
+      "Ejecuta la tarea en este equipo con acceso a la carpeta elegida.",
+    cloudExecutionDescription:
+      "Ejecuta la tarea en el servidor de LinkSense y continúala en la aplicación de escritorio o en la web.",
     cloudHistory: "Tareas en la nube",
     cloudEmpty: "Todavía no hay tareas en la nube.",
     cloudLoadFailed: "No se pudieron cargar las tareas en la nube.",
-    cloudUnavailable: "Este servidor aún no ofrece tareas en la nube en la aplicación de escritorio. Puedes continuar en la web.",
+    cloudUnavailable:
+      "Este servidor aún no ofrece tareas en la nube en la aplicación de escritorio. Puedes continuar en la web.",
     cloudWebOnly: "Abre esta tarea en la web para usar sus funciones.",
     openCloudInWeb: "Abrir en la web",
     localHistory: "Tareas recientes",
@@ -733,6 +747,8 @@ export const desktopWorkbenchMessages = {
       title: "No se puede conectar con el servidor",
       description:
         "Comprueba la conexión de red y vuelve a intentarlo. Si ha cambiado la dirección del servidor, actualízala aquí.",
+      profileInvalid:
+        "No se pudo verificar la instancia de LinkSense guardada. Confirma de nuevo la dirección del servidor o contacta con tu administrador.",
       retrying: "Volviendo a conectar con el servidor…",
     },
     settings: {
@@ -747,6 +763,9 @@ export const desktopWorkbenchMessages = {
       changeServerOpenFailed:
         "No se pudo abrir la ventana de conexión con el servidor. Vuelve a intentarlo.",
       models: "Modelos disponibles",
+      defaultTaskModel: "Modelo predeterminado para tareas nuevas",
+      modelSaveFailed:
+        "No se pudo guardar el modelo predeterminado. Vuelve a intentarlo.",
       modelsDescription:
         "Las tareas locales usan la configuración de modelos de tu instancia de LinkSense para la inferencia.",
       refreshModels: "Actualizar modelos",
@@ -791,12 +810,15 @@ export const desktopWorkbenchMessages = {
     device: "Computador",
     cloud: "Nuvem",
     executionLocation: "Onde executar",
-    deviceExecutionDescription: "Execute a tarefa neste computador com acesso à pasta escolhida.",
-    cloudExecutionDescription: "Execute a tarefa no servidor do LinkSense e continue no aplicativo para computador ou na web.",
+    deviceExecutionDescription:
+      "Execute a tarefa neste computador com acesso à pasta escolhida.",
+    cloudExecutionDescription:
+      "Execute a tarefa no servidor do LinkSense e continue no aplicativo para computador ou na web.",
     cloudHistory: "Tarefas na nuvem",
     cloudEmpty: "Ainda não há tarefas na nuvem.",
     cloudLoadFailed: "Não foi possível carregar as tarefas na nuvem.",
-    cloudUnavailable: "Este servidor ainda não oferece tarefas na nuvem no aplicativo para computador. Você pode continuar na web.",
+    cloudUnavailable:
+      "Este servidor ainda não oferece tarefas na nuvem no aplicativo para computador. Você pode continuar na web.",
     cloudWebOnly: "Abra esta tarefa na web para usar os recursos dela.",
     openCloudInWeb: "Abrir na web",
     localHistory: "Tarefas recentes",
@@ -1013,6 +1035,8 @@ export const desktopWorkbenchMessages = {
       title: "Não foi possível conectar ao servidor",
       description:
         "Verifique a conexão de rede e tente novamente. Se o endereço do servidor mudou, atualize-o aqui.",
+      profileInvalid:
+        "Não foi possível verificar a instância salva do LinkSense. Confirme o endereço do servidor novamente ou fale com o administrador.",
       retrying: "Reconectando ao servidor…",
     },
     settings: {
@@ -1027,6 +1051,9 @@ export const desktopWorkbenchMessages = {
       changeServerOpenFailed:
         "Não foi possível abrir a janela de conexão com o servidor. Tente novamente.",
       models: "Modelos disponíveis",
+      defaultTaskModel: "Modelo padrão para novas tarefas",
+      modelSaveFailed:
+        "Não foi possível salvar o modelo padrão. Tente novamente.",
       modelsDescription:
         "As tarefas locais usam as configurações de modelos da sua instância do LinkSense para a inferência.",
       refreshModels: "Atualizar modelos",
@@ -1071,13 +1098,17 @@ export const desktopWorkbenchMessages = {
     device: "Ordinateur",
     cloud: "Cloud",
     executionLocation: "Lieu d’exécution",
-    deviceExecutionDescription: "Exécutez la tâche sur cet ordinateur avec accès au dossier choisi.",
-    cloudExecutionDescription: "Exécutez la tâche sur le serveur LinkSense et poursuivez-la dans l’application ou sur le Web.",
+    deviceExecutionDescription:
+      "Exécutez la tâche sur cet ordinateur avec accès au dossier choisi.",
+    cloudExecutionDescription:
+      "Exécutez la tâche sur le serveur LinkSense et poursuivez-la dans l’application ou sur le Web.",
     cloudHistory: "Tâches dans le cloud",
     cloudEmpty: "Aucune tâche dans le cloud pour le moment.",
     cloudLoadFailed: "Impossible de charger les tâches dans le cloud.",
-    cloudUnavailable: "Ce serveur ne propose pas encore de tâches dans le cloud dans l’application. Vous pouvez continuer sur le Web.",
-    cloudWebOnly: "Ouvrez cette tâche sur le Web pour utiliser ses fonctionnalités.",
+    cloudUnavailable:
+      "Ce serveur ne propose pas encore de tâches dans le cloud dans l’application. Vous pouvez continuer sur le Web.",
+    cloudWebOnly:
+      "Ouvrez cette tâche sur le Web pour utiliser ses fonctionnalités.",
     openCloudInWeb: "Ouvrir sur le Web",
     localHistory: "Tâches récentes",
     offlineHistory:
@@ -1296,6 +1327,8 @@ export const desktopWorkbenchMessages = {
       title: "Impossible de se connecter au serveur",
       description:
         "Vérifiez votre connexion réseau, puis réessayez. Si l’adresse du serveur a changé, mettez-la à jour ici.",
+      profileInvalid:
+        "Impossible de vérifier l’instance LinkSense enregistrée. Confirmez de nouveau l’adresse du serveur ou contactez votre administrateur.",
       retrying: "Reconnexion au serveur…",
     },
     settings: {
@@ -1310,6 +1343,9 @@ export const desktopWorkbenchMessages = {
       changeServerOpenFailed:
         "Impossible d’ouvrir la fenêtre de connexion au serveur. Réessayez.",
       models: "Modèles disponibles",
+      defaultTaskModel: "Modèle par défaut des nouvelles tâches",
+      modelSaveFailed:
+        "Impossible d’enregistrer le modèle par défaut. Réessayez.",
       modelsDescription:
         "Les tâches locales utilisent la configuration des modèles de votre instance LinkSense pour l’inférence.",
       refreshModels: "Actualiser les modèles",
@@ -1354,12 +1390,15 @@ export const desktopWorkbenchMessages = {
     device: "この端末",
     cloud: "クラウド",
     executionLocation: "実行場所",
-    deviceExecutionDescription: "この端末で実行し、選択したフォルダーにアクセスします。",
-    cloudExecutionDescription: "LinkSense サーバーで実行し、デスクトップアプリと Web のどちらからでも同じタスクを続けられます。",
+    deviceExecutionDescription:
+      "この端末で実行し、選択したフォルダーにアクセスします。",
+    cloudExecutionDescription:
+      "LinkSense サーバーで実行し、デスクトップアプリと Web のどちらからでも同じタスクを続けられます。",
     cloudHistory: "クラウドタスク",
     cloudEmpty: "クラウドタスクはまだありません。",
     cloudLoadFailed: "クラウドタスクを読み込めませんでした。",
-    cloudUnavailable: "このサーバーはデスクトップアプリのクラウドタスクにまだ対応していません。Web で続けられます。",
+    cloudUnavailable:
+      "このサーバーはデスクトップアプリのクラウドタスクにまだ対応していません。Web で続けられます。",
     cloudWebOnly: "このタスクの機能を使うには Web で開いてください。",
     openCloudInWeb: "Web で開く",
     localHistory: "最近のタスク",
@@ -1566,6 +1605,8 @@ export const desktopWorkbenchMessages = {
       title: "サーバーに接続できません",
       description:
         "ネットワーク接続を確認してから再試行してください。サーバーアドレスが変わった場合は、ここで更新できます。",
+      profileInvalid:
+        "保存済みの LinkSense インスタンスを確認できませんでした。サーバーアドレスを再確認するか、管理者にお問い合わせください。",
       retrying: "サーバーに再接続しています…",
     },
     settings: {
@@ -1580,6 +1621,8 @@ export const desktopWorkbenchMessages = {
       changeServerOpenFailed:
         "サーバー接続ウィンドウを開けませんでした。再試行してください。",
       models: "利用可能なモデル",
+      defaultTaskModel: "新しいタスクの既定モデル",
+      modelSaveFailed: "既定モデルを保存できませんでした。再試行してください。",
       modelsDescription:
         "ローカルタスクの推論には、接続先の LinkSense インスタンスのモデル設定が使われます。",
       refreshModels: "モデル一覧を更新",

@@ -7,14 +7,21 @@ const en = {
   webSetup:
     "Open Desktop control in the LinkSense desktop app. Choose a folder and sign in here with the same account on the same server.",
   desktopSetup:
-    "Choose one folder to let this account send tasks to this computer from LinkSense in a browser. Tasks can change files in that folder.",
+    "Choose one folder to let this account send tasks to this computer from the browser. Tasks can change files in the selected folder. Keep LinkSense open while connected.",
   enable: "Choose folder and connect",
+  reconnect: "Choose folder and reconnect",
   disconnect: "Disconnect",
+  checkConnection: "Check connection",
   openWeb: "Open in browser",
   phoneQr: "QR code for the Desktop control page",
-  phoneInstructions: "Scan with your phone and sign in with the same account.",
-  connected: "Connected",
-  connecting: "Connecting…",
+  phoneInstructions:
+    "Scan with your phone and sign in to this server with the same account.",
+  status: {
+    off: "Not connected",
+    connecting: "Connecting…",
+    connected: "Connected",
+    unavailable: "Unavailable",
+  },
   folder: "Folder",
   noTask: "Ready for a task",
   localApproval: "Review the approval or question on the connected computer.",
@@ -34,7 +41,9 @@ const en = {
   modelUnavailable: "Configure a model in LinkSense before starting a task.",
   modelsFailed: "Couldn’t load models.",
   unavailable:
-    "Desktop control is unavailable. Check the connection and app version.",
+    "Desktop control is unavailable. Check your connection and whether this LinkSense server supports desktop control.",
+  desktopUnavailable:
+    "Desktop control is unavailable. Check that local Codex is ready and that the LinkSense server is reachable, then try again.",
   httpsRequired: "Desktop control requires an HTTPS server.",
   refused:
     "The request could not run. Check the connection and current task, then try again.",
@@ -53,14 +62,20 @@ export const desktopRemoteMessages = {
     webSetup:
       "在 LinkSense 桌面端打开「远程控制」并选择文件夹，再在这里登录同一服务器上的同一账号。",
     desktopSetup:
-      "选择一个文件夹后，可用此账号从 LinkSense 网页端向这台电脑派发任务。任务可修改所选文件夹内的文件。",
+      "选择一个文件夹后，可用此账号从网页向这台电脑派发任务。任务可修改所选文件夹内的文件。连接期间请保持 LinkSense 运行。",
     enable: "选择文件夹并连接",
+    reconnect: "选择文件夹并重新连接",
     disconnect: "断开连接",
+    checkConnection: "检查连接",
     openWeb: "在浏览器中打开",
     phoneQr: "远程控制页面二维码",
-    phoneInstructions: "用手机扫码打开网页，并登录同一账号。",
-    connected: "已连接",
-    connecting: "正在连接…",
+    phoneInstructions: "用手机扫码打开网页，在此服务器上登录同一账号。",
+    status: {
+      off: "未连接",
+      connecting: "正在连接…",
+      connected: "已连接",
+      unavailable: "不可用",
+    },
     folder: "文件夹",
     noTask: "可以开始任务",
     localApproval: "请到已连接的电脑上处理审批或回答问题。",
@@ -79,7 +94,10 @@ export const desktopRemoteMessages = {
     tooLong: "请缩短任务要求后再发送。",
     modelUnavailable: "开始任务前，请在 LinkSense 中配置模型。",
     modelsFailed: "无法加载模型。",
-    unavailable: "远程控制暂不可用，请检查网络连接和客户端版本。",
+    unavailable:
+      "远程控制暂不可用。请检查网络连接，并确认此 LinkSense 服务器支持远程控制。",
+    desktopUnavailable:
+      "远程控制暂不可用。请确认本机 Codex 已就绪且 LinkSense 服务器可以访问，然后重试。",
     httpsRequired: "远程控制需要通过 HTTPS 连接服务器。",
     refused: "任务请求未执行。请检查连接和任务状态，再重试。",
     pending: "正在发送到电脑…",
@@ -94,15 +112,21 @@ export const desktopRemoteMessages = {
     webSetup:
       "Abre Control remoto en la aplicación de escritorio de LinkSense y elige una carpeta. Inicia sesión aquí con la misma cuenta del mismo servidor.",
     desktopSetup:
-      "Elige una carpeta para que esta cuenta pueda enviar tareas a este ordenador desde LinkSense en el navegador. Las tareas pueden modificar archivos en esa carpeta.",
+      "Elige una carpeta para que esta cuenta pueda enviar tareas a este ordenador desde el navegador. Las tareas pueden modificar archivos en esa carpeta. Mantén LinkSense abierto mientras dure la conexión.",
     enable: "Elegir carpeta y conectar",
+    reconnect: "Elegir carpeta y volver a conectar",
     disconnect: "Desconectar",
+    checkConnection: "Comprobar conexión",
     openWeb: "Abrir en el navegador",
     phoneQr: "Código QR de la página de control remoto",
     phoneInstructions:
-      "Escanea el código con el móvil e inicia sesión con la misma cuenta.",
-    connected: "Conectado",
-    connecting: "Conectando…",
+      "Escanea el código con el móvil e inicia sesión en este servidor con la misma cuenta.",
+    status: {
+      off: "Sin conexión",
+      connecting: "Conectando…",
+      connected: "Conectado",
+      unavailable: "No disponible",
+    },
     folder: "Carpeta",
     noTask: "Todo listo para empezar",
     localApproval:
@@ -123,7 +147,9 @@ export const desktopRemoteMessages = {
     modelUnavailable: "Configura un modelo en LinkSense para empezar.",
     modelsFailed: "No se pudieron cargar los modelos.",
     unavailable:
-      "El control remoto no está disponible. Comprueba la conexión y la versión de la aplicación.",
+      "El control remoto no está disponible. Comprueba la conexión y si este servidor de LinkSense admite el control remoto.",
+    desktopUnavailable:
+      "El control remoto no está disponible. Comprueba que Codex esté listo en este ordenador y que el servidor de LinkSense sea accesible. Después, vuelve a intentarlo.",
     httpsRequired: "El control remoto requiere un servidor HTTPS.",
     refused:
       "No se pudo ejecutar la solicitud. Comprueba la conexión y el estado de la tarea antes de volver a intentarlo.",
@@ -139,15 +165,21 @@ export const desktopRemoteMessages = {
     webSetup:
       "Abra Controle remoto no aplicativo LinkSense para computador e escolha uma pasta. Entre aqui com a mesma conta no mesmo servidor.",
     desktopSetup:
-      "Escolha uma pasta para permitir que esta conta envie tarefas para este computador pelo LinkSense no navegador. As tarefas podem alterar arquivos nessa pasta.",
+      "Escolha uma pasta para permitir que esta conta envie tarefas para este computador pelo navegador. As tarefas podem alterar arquivos nessa pasta. Mantenha o LinkSense aberto enquanto a conexão estiver ativa.",
     enable: "Escolher pasta e conectar",
+    reconnect: "Escolher pasta e reconectar",
     disconnect: "Desconectar",
+    checkConnection: "Verificar conexão",
     openWeb: "Abrir no navegador",
     phoneQr: "Código QR da página de controle remoto",
     phoneInstructions:
-      "Escaneie o código com o celular e entre com a mesma conta.",
-    connected: "Conectado",
-    connecting: "Conectando…",
+      "Escaneie o código com o celular e entre neste servidor com a mesma conta.",
+    status: {
+      off: "Desconectado",
+      connecting: "Conectando…",
+      connected: "Conectado",
+      unavailable: "Indisponível",
+    },
     folder: "Pasta",
     noTask: "Tudo pronto para começar",
     localApproval:
@@ -168,7 +200,9 @@ export const desktopRemoteMessages = {
     modelUnavailable: "Configure um modelo no LinkSense para começar.",
     modelsFailed: "Não foi possível carregar os modelos.",
     unavailable:
-      "O controle remoto está indisponível. Verifique a conexão e a versão do aplicativo.",
+      "O controle remoto está indisponível. Verifique a conexão e confirme se este servidor do LinkSense oferece controle remoto.",
+    desktopUnavailable:
+      "O controle remoto está indisponível. Verifique se o Codex está pronto neste computador e se o servidor do LinkSense está acessível. Depois, tente novamente.",
     httpsRequired: "O controle remoto requer um servidor HTTPS.",
     refused:
       "Não foi possível executar a solicitação. Verifique a conexão e o estado da tarefa antes de tentar novamente.",
@@ -184,15 +218,21 @@ export const desktopRemoteMessages = {
     webSetup:
       "Ouvrez Contrôle à distance dans l’application LinkSense et choisissez un dossier. Connectez-vous ici avec le même compte sur le même serveur.",
     desktopSetup:
-      "Choisissez un dossier pour autoriser ce compte à envoyer des tâches à cet ordinateur depuis LinkSense dans le navigateur. Les tâches peuvent modifier les fichiers de ce dossier.",
+      "Choisissez un dossier pour autoriser ce compte à envoyer des tâches à cet ordinateur depuis le navigateur. Les tâches peuvent modifier les fichiers de ce dossier. Laissez LinkSense ouvert tant que la connexion est active.",
     enable: "Choisir un dossier et se connecter",
+    reconnect: "Choisir un dossier et se reconnecter",
     disconnect: "Déconnecter",
+    checkConnection: "Vérifier la connexion",
     openWeb: "Ouvrir dans le navigateur",
     phoneQr: "Code QR de la page de contrôle à distance",
     phoneInstructions:
-      "Scannez le code avec votre téléphone et connectez-vous avec le même compte.",
-    connected: "Connecté",
-    connecting: "Connexion en cours…",
+      "Scannez le code avec votre téléphone et connectez-vous à ce serveur avec le même compte.",
+    status: {
+      off: "Non connecté",
+      connecting: "Connexion en cours…",
+      connected: "Connecté",
+      unavailable: "Indisponible",
+    },
     folder: "Dossier",
     noTask: "Prêt pour une tâche",
     localApproval:
@@ -213,7 +253,9 @@ export const desktopRemoteMessages = {
     modelUnavailable: "Configurez un modèle dans LinkSense pour commencer.",
     modelsFailed: "Impossible de charger les modèles.",
     unavailable:
-      "Le contrôle à distance est indisponible. Vérifiez la connexion et la version de l’application.",
+      "Le contrôle à distance est indisponible. Vérifiez la connexion et assurez-vous que ce serveur LinkSense prend en charge le contrôle à distance.",
+    desktopUnavailable:
+      "Le contrôle à distance est indisponible. Vérifiez que Codex est prêt sur cet ordinateur et que le serveur LinkSense est accessible, puis réessayez.",
     httpsRequired: "Le contrôle à distance nécessite un serveur HTTPS.",
     refused:
       "La demande n’a pas pu être exécutée. Vérifiez la connexion et l’état de la tâche, puis réessayez.",
@@ -229,15 +271,21 @@ export const desktopRemoteMessages = {
     webSetup:
       "LinkSense のデスクトップアプリで「リモート操作」を開き、フォルダーを選択してください。ここでは同じサーバーに同じアカウントでログインします。",
     desktopSetup:
-      "フォルダーを選ぶと、このアカウントからブラウザー版 LinkSense を使ってタスクを送信できます。タスクは選択したフォルダー内のファイルを変更できます。",
+      "フォルダーを選ぶと、このアカウントでブラウザーからこのコンピューターにタスクを送信できます。タスクは選択したフォルダー内のファイルを変更できます。接続中は LinkSense を起動したままにしてください。",
     enable: "フォルダーを選択して接続",
+    reconnect: "フォルダーを選択して再接続",
     disconnect: "接続を解除",
+    checkConnection: "接続を確認",
     openWeb: "ブラウザーで開く",
     phoneQr: "リモート操作ページの QR コード",
     phoneInstructions:
-      "スマートフォンで読み取り、同じアカウントでログインしてください。",
-    connected: "接続済み",
-    connecting: "接続中…",
+      "スマートフォンで読み取り、このサーバーに同じアカウントでログインしてください。",
+    status: {
+      off: "未接続",
+      connecting: "接続中…",
+      connected: "接続済み",
+      unavailable: "利用不可",
+    },
     folder: "フォルダー",
     noTask: "タスクを開始できます",
     localApproval:
@@ -259,7 +307,9 @@ export const desktopRemoteMessages = {
       "タスクを開始するには LinkSense でモデルを設定してください。",
     modelsFailed: "モデルを読み込めませんでした。",
     unavailable:
-      "リモート操作を利用できません。接続とアプリのバージョンを確認してください。",
+      "リモート操作を利用できません。ネットワーク接続と、この LinkSense サーバーがリモート操作に対応しているかを確認してください。",
+    desktopUnavailable:
+      "リモート操作を利用できません。このコンピューターで Codex が使えることと、LinkSense サーバーに接続できることを確認してから、もう一度お試しください。",
     httpsRequired: "リモート操作には HTTPS サーバーが必要です。",
     refused:
       "リクエストを実行できませんでした。接続とタスクの状態を確認して、再試行してください。",

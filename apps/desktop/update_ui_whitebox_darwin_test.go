@@ -38,6 +38,9 @@ const (
 		const label = trigger.getAttribute("aria-labelledby");
 		return label !== null && document.getElementById(label)?.textContent.trim() === "Update channel";
 	})`
+	whiteboxDesktopUpdateSettings = whiteboxDesktopSettings + ` &&
+		document.querySelector('[data-settings-section="updates"][aria-current="true"]') !== null &&
+		document.querySelector("#desktop-update-heading") !== null`
 )
 
 type updateUIProgress struct {
@@ -150,11 +153,10 @@ func updateUIOpenSettings(t *testing.T, d *Desktop) *mygo.Page {
 	t.Cleanup(win.Destroy)
 	page := win.Page()
 	whiteboxWait(t, page, whiteboxDesktopWorkbench)
-	if err := page.LoadURL("/settings/desktop"); err != nil {
+	if err := page.LoadURL(desktopUpdateSettingsPath); err != nil {
 		t.Fatal(err)
 	}
-	whiteboxWait(t, page, whiteboxDesktopSettings+` &&
-		document.querySelector("#desktop-update-heading") !== null`)
+	whiteboxWait(t, page, whiteboxDesktopUpdateSettings)
 	return page
 }
 

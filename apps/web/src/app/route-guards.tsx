@@ -1,6 +1,17 @@
 import { CloudOffIcon, KeyRoundIcon } from "lucide-react"
-import { lazy, useEffect, useState } from "react"
-import { Navigate, Outlet, useLocation, useNavigate } from "react-router-dom"
+import {
+  lazy,
+  useEffect,
+  useEffectEvent,
+  useState,
+  type ReactNode,
+} from "react"
+import {
+  Navigate,
+  Outlet,
+  useLocation,
+  useNavigate,
+} from "react-router-dom"
 import { useTranslation } from "react-i18next"
 
 import {
@@ -27,7 +38,12 @@ import { MaintenancePage } from "@/pages/maintenance-page"
 import { MaintenanceIndicator } from "@/components/shell/maintenance-indicator"
 import { MaintenanceNoticeDialog } from "@/components/shell/maintenance-notice-dialog"
 import { KnowledgeUploadSessionProvider } from "@/features/knowledge-bases/knowledge-upload-session-provider"
-import { ApiError, isRetryableApiError } from "@/api/client"
+import {
+  ApiError,
+  DESKTOP_CREDENTIAL_STORE_UNAVAILABLE,
+  DESKTOP_SERVER_PROFILE_INVALID,
+  isRetryableApiError,
+} from "@/api/client"
 import { getErrorMessage } from "@/api/error-message"
 import { browserExtensionSettingsPath } from "@/features/browser-use/settings-path"
 import { desktopLoginReturn } from "@/features/desktop-login/return-destination"
@@ -51,37 +67,27 @@ const maintenanceAdminAuthPaths = new Set([
   "/auth/social/callback",
 ])
 
-export function BootstrapGate() {
+export function BootstrapGate({
+  handleDesktopNavigation,
+}: { handleDesktopNavigation?: (path: string) => boolean } = {}) {
   const { t } = useTranslation()
   const productName = useProductName()
   const { bootstrap, isLoading, error, refetch, isRetrying } = useBootstrap()
   const { status, user, desktopOfflineSuppressed } = useAuth()
   const location = useLocation()
   const navigate = useNavigate()
-  const { pathname, search, hash } = location
+  const navigateFromDesktop = useEffectEvent((path: string) => {
+    if (handleDesktopNavigation?.(path)) return
+    const workbench = supportsDesktopWorkbench()
+    const destination =
+      workbench && path === "/conversations/new" ? desktopLocalPath : path
+    void Promise.resolve(navigate(destination)).catch(() => {
+      console.error("DESKTOP_NAVIGATION_UNAVAILABLE")
+    })
+  })
   useEffect(
-    () =>
-      subscribeDesktopNavigation((path) => {
-        const workbench = supportsDesktopWorkbench()
-        const destination =
-          workbench && path === "/conversations/new" ? desktopLocalPath : path
-        const settingsReturnTo =
-          workbench &&
-          (path === desktopSettingsPath ||
-            path.startsWith(`${desktopSettingsPath}#`)) &&
-          (pathname === desktopLocalPath ||
-            pathname.startsWith(`${desktopLocalPath}/`))
-            ? `${pathname}${search}${hash}`
-            : undefined
-        void Promise.resolve(
-          navigate(destination, {
-            state: settingsReturnTo ? { settingsReturnTo } : undefined,
-          })
-        ).catch(() => {
-          console.error("DESKTOP_NAVIGATION_UNAVAILABLE")
-        })
-      }),
-    [navigate, pathname, search, hash]
+    () => subscribeDesktopNavigation((path) => navigateFromDesktop(path)),
+    []
   )
   const content = (
     <>
@@ -92,11 +98,13 @@ export function BootstrapGate() {
 
   if (isLoading) return <LoadingState fullScreen />
   // A failed background check must not unmount an already initialized page.
-  // TanStack Query retains the last successful status while polling recovers.
-  if (!bootstrap) {
+  const desktopErrorCode =
+    isDesktopHost() && error instanceof ApiError ? error.errorCode : undefined
+  const updateRequired = desktopErrorCode === "DESKTOP_UPDATE_REQUIRED"
+  const profileInvalid = desktopErrorCode === DESKTOP_SERVER_PROFILE_INVALID
+  // Retain the last bootstrap during an outage, but fence a known incompatible instance.
+  if (!bootstrap || updateRequired || profileInvalid) {
     const title = t("bootstrap.unavailableTitle", { productName })
-    const updateRequired =
-      error instanceof ApiError && error.errorCode === "DESKTOP_UPDATE_REQUIRED"
     const message = updateRequired
       ? getErrorMessage(error, t, { productName })
       : t("bootstrap.unavailableDescription", { productName })
@@ -106,7 +114,8 @@ export function BootstrapGate() {
       const serverUnavailable =
         !updateRequired &&
         (retryable ||
-          (error instanceof ApiError && error.errorCode === "API_RESPONSE_INVALID"))
+          (error instanceof ApiError &&
+            error.errorCode === "API_RESPONSE_INVALID"))
       const fallback = (
         <PublicFailureScreen
           title={title}
@@ -114,6 +123,7 @@ export function BootstrapGate() {
           onRetry={refetch}
           retrying={isRetrying}
           serverUnavailable={serverUnavailable}
+          profileInvalid={profileInvalid}
         />
       )
       return supportsDesktopWorkbench() &&
@@ -156,7 +166,9 @@ export function BootstrapGate() {
   return content
 }
 
-export function ProtectedRoute() {
+export function ProtectedRoute({
+  desktopSettings,
+}: { desktopSettings?: ReactNode } = {}) {
   const { status, user } = useAuth()
   const { bootstrap } = useBootstrap()
   const location = useLocation()
@@ -169,7 +181,8 @@ export function ProtectedRoute() {
   if (status === "anonymous") {
     const from =
       supportsDesktopWorkbench() &&
-      location.pathname.startsWith("/desktop/workbench/")
+      (location.pathname === desktopSettingsPath ||
+        location.pathname.startsWith("/desktop/workbench/"))
         ? `${location.pathname}${location.search}${location.hash}`
         : `${location.pathname}${location.hash}` ===
             browserExtensionSettingsPath
@@ -189,6 +202,7 @@ export function ProtectedRoute() {
   return (
     <KnowledgeUploadSessionProvider key={user?.id}>
       <Outlet />
+      {desktopSettings}
       <MaintenanceIndicator />
     </KnowledgeUploadSessionProvider>
   )
@@ -205,7 +219,9 @@ export function PublicAuthRoute() {
     )
       return
     if (!isDesktopHost()) {
-      rememberExternalLoginReturn(status === "anonymous" ? location.state : null)
+      rememberExternalLoginReturn(
+        status === "anonymous" ? location.state : null
+      )
     }
   }, [location.pathname, location.state, status])
 
@@ -224,7 +240,7 @@ function SessionRestoreError() {
     retryRestore,
     canRestoreLocalHistory,
     desktopOfflineSuppressed,
-    restoreCredentialStoreStatus,
+    desktopRestoreErrorCode,
   } = useAuth()
 
   const onRetry =
@@ -233,7 +249,7 @@ function SessionRestoreError() {
       : () => window.location.reload()
 
   if (isDesktopHost()) {
-    if (restoreCredentialStoreStatus === "unavailable") {
+    if (desktopRestoreErrorCode === DESKTOP_CREDENTIAL_STORE_UNAVAILABLE) {
       return (
         <PublicFailureScreen
           title={t("desktopLogin.credentialRestoreFailedTitle")}
@@ -246,9 +262,14 @@ function SessionRestoreError() {
     const fallback = (
       <PublicFailureScreen
         title={t("bootstrap.unavailableTitle", { productName })}
-        message={t("auth.sessionRestoreFailed")}
+        message={t(
+          desktopRestoreErrorCode === "DESKTOP_UPDATE_REQUIRED"
+            ? "errors.desktopUpdateRequired"
+            : "auth.sessionRestoreFailed"
+        )}
         onRetry={onRetry}
         serverUnavailable={canRestoreLocalHistory}
+        profileInvalid={desktopRestoreErrorCode === DESKTOP_SERVER_PROFILE_INVALID}
       />
     )
     return supportsDesktopWorkbench() &&
@@ -283,6 +304,7 @@ function PublicFailureScreen({
   retrying = false,
   icon: Icon = CloudOffIcon,
   serverUnavailable = false,
+  profileInvalid = false,
 }: {
   title: string
   message: string
@@ -290,11 +312,14 @@ function PublicFailureScreen({
   retrying?: boolean
   icon?: typeof CloudOffIcon
   serverUnavailable?: boolean
+  profileInvalid?: boolean
 }) {
   const { t } = useTranslation()
   const productName = useProductName()
   const serverOrigin =
-    serverUnavailable && canChangeDesktopServer() ? getDesktopServerUrl() : null
+    (serverUnavailable || profileInvalid) && canChangeDesktopServer()
+      ? getDesktopServerUrl()
+      : null
 
   return (
     <main
@@ -330,9 +355,11 @@ function PublicFailureScreen({
           className="mt-2.5 text-sm leading-6 text-pretty wrap-anywhere text-muted-foreground"
           role="alert"
         >
-          {serverOrigin
-            ? t("desktopWorkbench.serverRecovery.description")
-            : message}
+          {profileInvalid
+            ? t("desktopWorkbench.serverRecovery.profileInvalid")
+            : serverOrigin
+              ? t("desktopWorkbench.serverRecovery.description")
+              : message}
         </p>
         {serverOrigin ? (
           <>

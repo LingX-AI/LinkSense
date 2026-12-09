@@ -84,6 +84,7 @@ export class ApiError extends Error {
 
 export const DESKTOP_CREDENTIAL_STORE_UNAVAILABLE =
   "DESKTOP_CREDENTIAL_STORE_UNAVAILABLE"
+export const DESKTOP_SERVER_PROFILE_INVALID = "DESKTOP_SERVER_PROFILE_INVALID"
 
 export function prepareClientBuildRequest(
   headers: Headers,
@@ -410,6 +411,13 @@ async function parseError(
     })
   }
 
+  if (
+    isDesktopHost() &&
+    response.status === 409 &&
+    parsed.data.error_code === "DESKTOP_UPDATE_REQUIRED"
+  ) {
+    requireDesktopUpdate()
+  }
   throw new ApiError({
     status: response.status,
     errorCode: parsed.data.error_code,

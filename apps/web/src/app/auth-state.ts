@@ -1,5 +1,9 @@
 import { createContext, useContext } from "react"
 
+import type {
+  DESKTOP_CREDENTIAL_STORE_UNAVAILABLE,
+  DESKTOP_SERVER_PROFILE_INVALID,
+} from "@/api/client"
 import type { AccessSession, User } from "@/api/contracts"
 
 export type AuthContextValue = {
@@ -10,7 +14,10 @@ export type AuthContextValue = {
   // Optional only for state-only context fixtures; AuthProvider always supplies
   // the bounded retry routine used by the restore-error screen.
   retryRestore?: () => void
-  restoreCredentialStoreStatus?: "unavailable"
+  desktopRestoreErrorCode?:
+    | typeof DESKTOP_CREDENTIAL_STORE_UNAVAILABLE
+    | typeof DESKTOP_SERVER_PROFILE_INVALID
+    | "DESKTOP_UPDATE_REQUIRED"
   canRestoreLocalHistory?: boolean
   desktopOfflineSuppressed?: boolean
   signOut: () => Promise<void>

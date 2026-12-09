@@ -360,6 +360,7 @@ export function LocalWorkbench({
   codex,
   login,
   readOnly,
+  settingsOpen,
   threadId,
   executionPicker,
   draft,
@@ -371,6 +372,7 @@ export function LocalWorkbench({
   codex: LocalCodexWorkbench
   login: LoginSessionBoundary
   readOnly: boolean
+  settingsOpen: boolean
   threadId: string | undefined
   executionPicker?: ReactNode
   draft: string
@@ -415,6 +417,7 @@ export function LocalWorkbench({
             codex={codex}
             login={login}
             readOnly={readOnly}
+            settingsOpen={settingsOpen}
             executionPicker={executionPicker}
             draft={draft}
             onDraftChange={onDraftChange}

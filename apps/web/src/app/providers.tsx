@@ -13,7 +13,6 @@ import { BrowserNotificationPrompt } from "@/features/browser-notifications/brow
 import { ApiError } from "@/api/client"
 import { CreditQuotaRefreshCenter } from "@/features/usage/credit-quota-refresh-center"
 import { BrowserExtensionConnection } from "@/features/browser-use/browser-extension-connection"
-import { DesktopUpdateNotice } from "@/components/shell/desktop-update-notice"
 import { supportsDesktopWorkbench } from "@/adapters/desktop/desktop-adapter"
 
 export function AppProviders({ children }: { children: ReactNode }) {
@@ -53,7 +52,6 @@ export function AppProviders({ children }: { children: ReactNode }) {
                   <BrowserExtensionConnection />
                 </>
               )}
-              <DesktopUpdateNotice />
               {children}
               {!desktopWorkbench && <BrowserNotificationPrompt />}
             </TooltipProvider>

@@ -10,6 +10,7 @@ import {
   ApiError,
   apiRequest,
   DESKTOP_CREDENTIAL_STORE_UNAVAILABLE,
+  DESKTOP_SERVER_PROFILE_INVALID,
   isDefinitiveAuthenticationError,
   isRetryableApiError,
   refreshSession,
@@ -60,8 +61,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [status, setStatus] = useState<AuthContextValue["status"]>("loading")
   const [user, setUser] = useState<User | null>(null)
   const [canRestoreLocalHistory, setCanRestoreLocalHistory] = useState(false)
-  const [restoreCredentialStoreStatus, setRestoreCredentialStoreStatus] =
-    useState<AuthContextValue["restoreCredentialStoreStatus"]>()
+  const [desktopRestoreErrorCode, setDesktopRestoreErrorCode] =
+    useState<AuthContextValue["desktopRestoreErrorCode"]>()
   const [desktopOfflineSuppressed, setDesktopOfflineSuppressed] = useState(false)
   // Explicit Retry increments this revision so the same bounded restore effect
   // runs again without reloading the document that holds a pending launch link.
@@ -98,7 +99,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     queryClient.getMutationCache().clear()
     verifiedUser.current = null
     setUser(null)
-    setRestoreCredentialStoreStatus(undefined)
+    setDesktopRestoreErrorCode(undefined)
   }, [queryClient])
 
   const resetAccountState = useCallback(
@@ -113,7 +114,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // The status guard consumes one click and prevents a parallel restore.
     if (status !== "error") return
     setCanRestoreLocalHistory(false)
-    setRestoreCredentialStoreStatus(undefined)
+    setDesktopRestoreErrorCode(undefined)
     setStatus("loading")
     setRestoreRevision((revision) => revision + 1)
   }, [status])
@@ -402,10 +403,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             if (
               isDesktopHost() &&
               error instanceof ApiError &&
-              error.status === 0 &&
-              error.errorCode === DESKTOP_CREDENTIAL_STORE_UNAVAILABLE
+              (error.errorCode === DESKTOP_CREDENTIAL_STORE_UNAVAILABLE ||
+                error.errorCode === DESKTOP_SERVER_PROFILE_INVALID ||
+                error.errorCode === "DESKTOP_UPDATE_REQUIRED")
             ) {
-              setRestoreCredentialStoreStatus("unavailable")
+              setDesktopRestoreErrorCode(error.errorCode)
             }
             setStatus("error")
           }
@@ -485,7 +487,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       acceptSession,
       refreshUser,
       retryRestore,
-      restoreCredentialStoreStatus,
+      desktopRestoreErrorCode,
       canRestoreLocalHistory,
       desktopOfflineSuppressed,
       signOut,
@@ -497,7 +499,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       effectiveStatus,
       refreshUser,
       retryRestore,
-      restoreCredentialStoreStatus,
+      desktopRestoreErrorCode,
       signOut,
       user,
     ]

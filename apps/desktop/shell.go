@@ -193,7 +193,9 @@ func (d *Desktop) shellMenusForPlatform(tx locales.Messages, platform string) (*
 	}
 	appSubmenu := []*mygo.MenuItem{
 		{Role: mygo.RoleAbout},
-		{ID: "desktop-updates", Label: tx.DesktopUpdates(), Click: openSettings},
+		{ID: "desktop-updates", Label: tx.DesktopUpdates(), Click: func(*mygo.MenuItem, *mygo.Window) {
+			d.navigateMainWindow(desktopUpdateSettingsPath)
+		}},
 		{ID: "export-diagnostics", Label: tx.ExportDiagnostics(), Click: exportDiagnostics},
 	}
 	if platform == "darwin" {

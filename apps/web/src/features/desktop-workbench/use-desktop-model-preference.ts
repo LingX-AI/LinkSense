@@ -12,7 +12,7 @@ export function useDesktopModelPreference(
   enabled = true
 ) {
   return useQuery({
-    queryKey: ["me", "model-preference", "desktop-workbench", ownerId, login],
+    queryKey: desktopModelPreferenceKey(ownerId, login),
     enabled: enabled && Boolean(ownerId),
     queryFn: ({ signal }) =>
       forWorkbenchLogin(login, () =>
@@ -25,4 +25,17 @@ export function useDesktopModelPreference(
     networkMode: "always",
     retry: false,
   })
+}
+
+export function desktopModelPreferenceKey(
+  ownerId: string | undefined,
+  login: LoginSessionBoundary
+) {
+  return [
+    "me",
+    "model-preference",
+    "desktop-workbench",
+    ownerId,
+    login,
+  ] as const
 }

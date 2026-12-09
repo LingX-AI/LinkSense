@@ -6,7 +6,12 @@ import {
   type DesktopRemoteCommand,
 } from "@linksense/shared"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
-import { ArrowUpIcon, MonitorIcon, SquareIcon } from "lucide-react"
+import {
+  ArrowUpIcon,
+  MonitorIcon,
+  RefreshCwIcon,
+  SquareIcon,
+} from "lucide-react"
 import { useTranslation } from "react-i18next"
 
 import { ApiError, apiRequest } from "@/api/client"
@@ -27,6 +32,7 @@ import { Textarea } from "@/components/ui/textarea"
 import { useDesktopModelPreference } from "@/features/desktop-workbench/use-desktop-model-preference"
 import { useWorkbenchLogin } from "@/features/desktop-workbench/workbench-session"
 import { createRandomUuid } from "@/lib/random-uuid"
+import { cn } from "@/lib/utils"
 
 import { desktopRemotePath } from "./paths"
 
@@ -93,16 +99,11 @@ function RemoteTasks({
     retry: false,
     staleTime: 0,
     refetchInterval: (query) => {
-      if (
-        query.state.error instanceof ApiError &&
-        query.state.error.status === 404
-      )
-        return false
       const current = query.state.data
-      return current &&
-        (pending(current.request?.status) ||
-          current.task?.status === "running" ||
-          current.task?.status === "waiting")
+      if (query.state.status !== "success" || !current?.connection) return false
+      return pending(current.request?.status) ||
+        current.task?.status === "running" ||
+        current.task?.status === "waiting"
         ? 2_000
         : 8_000
     },
@@ -262,20 +263,35 @@ function RemoteTasks({
       className="h-full overflow-y-auto overscroll-contain"
     >
       <div className="mx-auto w-full max-w-2xl px-4 pt-14 pb-8 sm:px-6 sm:pt-12">
-        <header className="mb-6 grid gap-1.5">
-          <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">
-            {t("desktopRemote.title")}
-          </h1>
-          <p className="text-sm text-muted-foreground">
-            {t("desktopRemote.webDescription")}
-          </p>
+        <header className="mb-6 flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0 flex-1 basis-48 space-y-1.5">
+            <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">
+              {t("desktopRemote.title")}
+            </h1>
+            <p className="text-sm text-muted-foreground">
+              {t("desktopRemote.webDescription")}
+            </p>
+          </div>
+          <Button
+            type="button"
+            variant="outline"
+            className="min-h-11 max-w-full"
+            disabled={status.isFetching || sending}
+            focusableWhenDisabled
+            aria-busy={status.isFetching || undefined}
+            onClick={() => void status.refetch({ cancelRefetch: false })}
+          >
+            <RefreshCwIcon
+              aria-hidden="true"
+              data-icon="inline-start"
+              className={cn(status.isFetching && "motion-safe:animate-spin")}
+            />
+            {t("desktopRemote.checkConnection")}
+          </Button>
         </header>
         {status.isPending && !status.isPaused && <LoadingState />}
         {(status.isError || status.isPaused) && (
-          <ErrorState
-            message={t("desktopRemote.unavailable")}
-            onRetry={() => void status.refetch()}
-          />
+          <ErrorState message={t("desktopRemote.unavailable")} />
         )}
         {current && !connection && (
           <div className="flex items-start gap-3 rounded-xl border border-border bg-card p-4 sm:p-5">
@@ -315,7 +331,9 @@ function RemoteTasks({
                   </div>
                 </div>
               </div>
-              <Badge variant="secondary">{t("desktopRemote.connected")}</Badge>
+              <Badge variant="secondary">
+                {t("desktopRemote.status.connected")}
+              </Badge>
             </div>
             {task?.status === "waiting" && (
               <p className="text-sm text-muted-foreground">

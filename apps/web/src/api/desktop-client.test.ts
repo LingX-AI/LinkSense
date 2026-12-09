@@ -124,6 +124,19 @@ it("retains the blocking check for the existing account model lookup", async () 
   expect(desktop.requireUpdate).toHaveBeenCalledOnce()
 })
 
+it("signals a required app update even when the desktop protocol is compatible", async () => {
+  desktop.serverUrl = "https://instance.example.test"
+  desktop.fetch.mockResolvedValue(Response.json(
+    { success: false, error_code: "DESKTOP_UPDATE_REQUIRED" },
+    { status: 409, headers: { "x-linksense-desktop-protocol": "1" } }
+  ))
+
+  await expect(
+    apiRequest("/system/bootstrap", { schema: bootstrapSchema })
+  ).rejects.toMatchObject({ errorCode: "DESKTOP_UPDATE_REQUIRED" })
+  expect(desktop.requireUpdate).toHaveBeenCalledOnce()
+})
+
 it.each([
   ["missing", {}, 200, { success: true, data: null }],
   [

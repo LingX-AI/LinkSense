@@ -2,7 +2,12 @@ import { useEffect, useState, type ReactNode } from "react"
 import { useQuery } from "@tanstack/react-query"
 
 import { supportsDesktopWorkbench } from "@/adapters/desktop/desktop-adapter"
-import { apiRequest, ApiError, isRetryableApiError } from "@/api/client"
+import {
+  apiRequest,
+  ApiError,
+  DESKTOP_SERVER_PROFILE_INVALID,
+  isRetryableApiError,
+} from "@/api/client"
 import { bootstrapSchema } from "@/api/contracts"
 import { BootstrapContext, bootstrapQueryKey } from "@/app/bootstrap-state"
 import { applyProductMetadata } from "@/app/product-branding"
@@ -10,7 +15,9 @@ import { applyProductMetadata } from "@/app/product-branding"
 function canRecoverDesktopBootstrap(error: unknown) {
   return (
     isRetryableApiError(error) ||
-    (error instanceof ApiError && error.errorCode === "API_RESPONSE_INVALID")
+    (error instanceof ApiError &&
+      (error.errorCode === "API_RESPONSE_INVALID" ||
+        error.errorCode === DESKTOP_SERVER_PROFILE_INVALID))
   )
 }
 
@@ -40,7 +47,11 @@ export function BootstrapProvider({ children }: { children: ReactNode }) {
       count < 1 &&
       !(
         error instanceof ApiError &&
-        ["CLIENT_UPDATE_REQUIRED", "DESKTOP_UPDATE_REQUIRED"].includes(error.errorCode)
+        [
+          "CLIENT_UPDATE_REQUIRED",
+          "DESKTOP_UPDATE_REQUIRED",
+          DESKTOP_SERVER_PROFILE_INVALID,
+        ].includes(error.errorCode)
       ),
   })
   const systemName = query.data?.system_name

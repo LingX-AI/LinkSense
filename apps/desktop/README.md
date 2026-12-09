@@ -67,7 +67,10 @@ Descriptor requests have a 10 second timeout, a 64 KiB body limit, a required
 JSON content type, and redirect refusal. Production packages enforce
 `minimum_desktop_version`. Development builds skip the version comparison.
 After validation, the native page shows the complete normalized origin and
-instance name before saving the profile.
+instance name before saving the profile. Online bootstrap and session requests
+recheck the saved instance ID and live minimum version before sending
+credentials. If the instance at a saved address changes, confirm the connection
+again to use the new instance. Its local task history uses a separate directory.
 
 `linksense-desktop://connect?origin=...` only prefills the native connection
 window. Network validation begins after the user selects the connection action.
@@ -121,18 +124,27 @@ server bootstrap. It offers the Web entry when connected to an older server.
 
 ## Browser control
 
-In the signed-in Desktop workbench, open **Desktop control** and choose one
-local folder to allow browser requests. Open the control page in your browser
-or scan the QR code with your phone. Sign in with the same account on the
-same HTTPS instance. The browser can start a task, continue the most recent remote
-task, stop its active turn, and view its status. Keep the desktop app running
-while using browser control.
+Open **Desktop control** from the workbench or Desktop settings and choose one
+local folder to allow browser requests. The app can start the local Codex
+runtime after folder selection, including when you open control from a cloud
+task. Open the control page in your browser or scan the QR code with your
+phone. Sign in with the same account on the same HTTPS instance. The browser
+can start a task, continue the most recent remote task, stop its active turn,
+and view its status. Keep the desktop app running while using browser control.
 
 Remote tasks use the selected folder and the **Sandbox only** policy. The Web
 page shows the folder name and the remote task status. It has no access to the
 local transcript, files, or other local tasks. Disconnect in the desktop app to
 stop accepting browser requests. A turn the app already accepted can finish
 locally or be stopped from the workbench.
+
+## Desktop settings
+
+Settings open in a searchable dialog over the current task. Search for a
+section or browse connection, models, Desktop control, Codex, appearance, and
+updates. Closing settings returns you to the task and its draft. On a server
+with Desktop cloud tasks enabled, the default model and reasoning effort use
+the existing account preference shared with the Web app.
 
 ## Renderer boundary
 
@@ -246,7 +258,7 @@ thread IDs, session IDs, timestamps, and raw logs.
 ## Development
 
 Use the repository Node and pnpm versions. The Desktop Go module pins Go
-`1.27.3` and MyGo `1.0.0-beta.8`. The Web package uses matching MyGo runtime packages.
+`1.27.3` and MyGo `1.0.0-beta.9`. The Web package uses matching MyGo runtime packages.
 
 ```sh
 pnpm desktop:generate
@@ -273,8 +285,9 @@ workspace configuration and account isolation on macOS and Windows. A missing
 or skipped required test fails the gate.
 
 The native whitebox uses an in-memory credential store. The macOS OS whitebox
-uses an isolated browser session and real system credential storage. The engine
-whitebox checks the prepared agent-desktop runtime in an unlocked macOS login.
+uses an isolated browser session and the app's encrypted credential store.
+The engine whitebox checks the prepared agent-desktop runtime in an unlocked
+macOS login.
 
 ## Packaging and release boundary
 

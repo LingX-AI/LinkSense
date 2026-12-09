@@ -78,8 +78,12 @@ func TestNativeAppearanceKeepsMacUiFontSizeFixed(t *testing.T) {
 	if err := page.LoadURL("/settings/desktop"); err != nil {
 		t.Fatal(err)
 	}
-	whiteboxWait(t, page, `location.pathname === "/settings/desktop" &&
-		document.querySelector('[data-slot="desktop-workbench-settings-page"]') !== null`)
+	whiteboxWait(t, page, whiteboxDesktopSettings)
+	const appearance = `document.querySelector('[data-settings-section="appearance"]')`
+	if _, err := page.Eval(appearance + `.click()`); err != nil {
+		t.Fatal(err)
+	}
+	whiteboxWait(t, page, appearance+`?.getAttribute('aria-current') === 'true'`)
 	surface := appearanceSurface(t, page)
 	assertFixedAppearanceFontSize(t, "Desktop settings", surface)
 	if surface.FontControl || surface.FontPreview || surface.FontCopy || surface.SampleCopy {

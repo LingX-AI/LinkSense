@@ -32,10 +32,12 @@ func TestNativeDesktopWorkbenchShellUsesOnlyLocalRoutes(t *testing.T) {
 	whiteboxWait(t, page, `location.pathname === "/desktop/workbench/local"`)
 	app, tray := d.shellMenus(locales.In("en-US"))
 	clickNativeMenuItem(t, app, "settings")
-	whiteboxWait(t, page, `location.pathname === "/settings/desktop" &&
-		document.querySelector('[data-slot="desktop-workbench-settings-page"]') !== null`)
+	whiteboxWait(t, page, whiteboxDesktopSettings)
+	clickNativeMenuItem(t, app, "desktop-updates")
+	whiteboxWait(t, page, whiteboxDesktopUpdateSettings)
 	clickNativeMenuItem(t, tray, "new-task")
 	whiteboxWait(t, page, `location.pathname === "/desktop/workbench/local" &&
+		document.querySelector('[data-slot="desktop-workbench-settings-page"]') === null &&
 		document.querySelector('[data-slot="desktop-workbench-cloud-link"]') === null`)
 }
 

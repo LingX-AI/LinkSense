@@ -6,6 +6,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
@@ -22,9 +23,11 @@ import { desktopRemoteMessages } from "./messages"
 const fake = vi.hoisted(() => ({
   api: vi.fn(),
   openExternal: vi.fn(),
+  server: vi.fn(),
   get: vi.fn(),
   enable: vi.fn(),
   disable: vi.fn(),
+  copy: vi.fn(),
 }))
 
 vi.mock("@/api/client", async (importOriginal) => ({
@@ -42,8 +45,11 @@ vi.mock("@/adapters/desktop/mygo", () => ({
   },
 }))
 vi.mock("@/adapters/desktop/desktop-adapter", () => ({
-  getDesktopServerUrl: () => "https://desktop-remote.example.test",
+  getDesktopServerUrl: fake.server,
   openDesktopExternal: fake.openExternal,
+}))
+vi.mock("@/lib/clipboard", () => ({
+  copyTextToClipboard: fake.copy,
 }))
 vi.mock("qrcode.react", () => ({
   QRCodeSVG: ({
@@ -84,6 +90,7 @@ function refetchRemote() {
 beforeEach(async () => {
   vi.resetAllMocks()
   await i18n.changeLanguage("en-US")
+  fake.server.mockReturnValue("https://desktop-remote.example.test")
   remote = connected
   cache = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   fake.api.mockImplementation(async (path, { method } = {}) => {
@@ -112,6 +119,7 @@ afterEach(() => {
   cleanup()
   cache.clear()
   vi.unstubAllGlobals()
+  vi.useRealTimers()
 })
 
 describe("Web desktop control", () => {
@@ -121,6 +129,30 @@ describe("Web desktop control", () => {
     expect(await screen.findByText("No computer connected")).toBeVisible()
     expect(screen.queryByRole("button", { name: "Start task" })).toBeNull()
     expect(fake.api).toHaveBeenCalledTimes(1)
+  })
+
+  it("checks for a computer on demand and offers recovery after connection loss", async () => {
+    remote = { connection: null, task: null, request: null }
+    const user = userEvent.setup()
+    mount(<DesktopRemotePage />)
+    expect(await screen.findByText("No computer connected")).toBeVisible()
+    const check = screen.getByRole("button", { name: "Check connection" })
+
+    remote = connected
+    await user.click(check)
+    expect(await screen.findByText("Reports")).toBeVisible()
+    expect(
+      screen.getByRole("textbox", { name: "Task instructions" })
+    ).toBeVisible()
+
+    fake.api.mockRejectedValueOnce(new TypeError("connection lost"))
+    await user.click(check)
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Desktop control is unavailable"
+    )
+    expect(screen.queryByRole("button", { name: "Start task" })).toBeNull()
+    await user.click(check)
+    expect(await screen.findByText("Reports")).toBeVisible()
   })
 
   it("loads status and submits tasks without static AbortSignal methods", async () => {
@@ -320,7 +352,7 @@ describe("Web desktop control", () => {
 })
 
 describe("desktop remote connection", () => {
-  it("does not request native access until opened, allows cancelling the picker, and revokes access", async () => {
+  it("checks status without enabling access, allows cancelling the picker, and revokes access", async () => {
     fake.get.mockResolvedValue({ state: "off" })
     fake.enable.mockResolvedValueOnce(null).mockImplementationOnce(async () => {
       const state = { state: "connected", folderName: "Reports" }
@@ -330,8 +362,13 @@ describe("desktop remote connection", () => {
     fake.disable.mockResolvedValue({ state: "off" })
     const user = userEvent.setup()
     mount(<DesktopRemoteControl login={getLoginSessionBoundary()} />)
-    expect(fake.get).not.toHaveBeenCalled()
-    await user.click(screen.getByRole("button", { name: "Desktop control" }))
+    const trigger = screen.getByRole("button", { name: "Desktop control" })
+    await waitFor(() =>
+      expect(trigger).toHaveAccessibleDescription("Not connected")
+    )
+    expect(fake.get).toHaveBeenCalledOnce()
+    expect(fake.enable).not.toHaveBeenCalled()
+    await user.click(trigger)
     const connect = await screen.findByRole("button", {
       name: "Choose folder and connect",
     })
@@ -348,6 +385,13 @@ describe("desktop remote connection", () => {
       "data-value",
       "https://desktop-remote.example.test/desktop/remote"
     )
+    expect(
+      screen.getByText("https://desktop-remote.example.test/desktop/remote")
+    ).toBeVisible()
+    await user.click(screen.getByRole("button", { name: "Copy link" }))
+    expect(fake.copy).toHaveBeenCalledWith(
+      "https://desktop-remote.example.test/desktop/remote"
+    )
     await user.click(screen.getByRole("button", { name: "Open in browser" }))
     expect(fake.openExternal).toHaveBeenCalledWith(
       "https://desktop-remote.example.test/desktop/remote"
@@ -361,17 +405,78 @@ describe("desktop remote connection", () => {
     expect(screen.queryByRole("img", { name: /QR code/u })).toBeNull()
   })
 
+  it("shows live connection status with the dialog closed and stops polling when unavailable", async () => {
+    vi.useFakeTimers()
+    fake.get
+      .mockResolvedValueOnce({ state: "connecting", folderName: "Reports" })
+      .mockResolvedValueOnce({ state: "connected", folderName: "Reports" })
+      .mockResolvedValue({ state: "unavailable" })
+    mount(<DesktopRemoteControl login={getLoginSessionBoundary()} />)
+    const trigger = screen.getByRole("button", { name: "Desktop control" })
+    const advance = (ms: number) =>
+      act(async () => {
+        await vi.advanceTimersByTimeAsync(ms)
+      })
+
+    await advance(1)
+    expect(trigger).toHaveAccessibleDescription("Connecting…")
+    expect(screen.queryByText("Reports")).toBeNull()
+    expect(screen.queryByRole("dialog")).toBeNull()
+    await advance(3_001)
+    expect(trigger).toHaveAccessibleDescription("Connected")
+    await advance(3_001)
+    expect(trigger).toHaveAccessibleDescription("Unavailable")
+    await advance(15_000)
+    expect(fake.get).toHaveBeenCalledTimes(3)
+    expect(fake.enable).not.toHaveBeenCalled()
+
+    fireEvent.click(trigger)
+    await advance(1)
+    const dialog = screen.getByRole("dialog", { name: "Desktop control" })
+    expect(within(dialog).getByRole("alert")).toHaveTextContent(
+      "Desktop control is unavailable"
+    )
+    expect(
+      within(dialog).getByRole("button", {
+        name: "Choose folder and reconnect",
+      })
+    ).toBeEnabled()
+    expect(within(dialog).queryByRole("img", { name: /QR code/u })).toBeNull()
+  })
+
+  it("explains HTTPS when the desktop host rejects HTTP, without offering to enable it", async () => {
+    fake.server.mockReturnValue("http://desktop-remote.example.test")
+    fake.get.mockResolvedValue({ state: "unavailable" })
+    const user = userEvent.setup()
+    mount(<DesktopRemoteControl login={getLoginSessionBoundary()} />)
+
+    await user.click(screen.getByRole("button", { name: "Desktop control" }))
+    const dialog = await screen.findByRole("dialog", {
+      name: "Desktop control",
+    })
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(
+      "Desktop control requires an HTTPS server."
+    )
+    expect(
+      within(dialog).queryByRole("button", { name: /choose folder/u })
+    ).toBeNull()
+    expect(fake.enable).not.toHaveBeenCalled()
+  })
+
   it("registers the complete set of visible messages in all supported locales", () => {
-    const keys = Object.keys(desktopRemoteMessages["en-US"]).sort()
-    const statusKeys = Object.keys(desktopRemoteMessages["en-US"].task).sort()
     for (const locale of supportedLocales) {
-      expect(Object.keys(desktopRemoteMessages[locale]).sort()).toEqual(keys)
-      expect(Object.keys(desktopRemoteMessages[locale].task).sort()).toEqual(
-        statusKeys
+      expect(i18n.getResource(locale, "translation", "desktopRemote")).toEqual(
+        desktopRemoteMessages[locale]
       )
-      expect(
-        i18n.getResource(locale, "translation", "desktopRemote.title")
-      ).toBe(desktopRemoteMessages[locale].title)
+      for (const group of ["task", "status"] as const) {
+        expect(
+          Object.keys(desktopRemoteMessages[locale][group]).sort()
+        ).toEqual(Object.keys(desktopRemoteMessages["en-US"][group]).sort())
+      }
     }
+    expect(i18n.hasResourceBundle("unsupported", "translation")).toBe(false)
+    expect(i18n.getFixedT("unsupported")("desktopRemote.status.off")).toBe(
+      desktopRemoteMessages["zh-CN"].status.off
+    )
   })
 })

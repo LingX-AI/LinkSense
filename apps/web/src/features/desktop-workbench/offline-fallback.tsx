@@ -52,8 +52,7 @@ export default function DesktopOfflineFallback({
     return () => window.clearTimeout(timer)
   }, [cache, expiresAt, login, ownerId])
 
-  // The OS credential prompt can outlast the offline probe's network timeout.
-  // Keep the connection recovery actions available while the prompt is open.
+  // Keep the connection recovery actions available during the offline probe.
   if (grant.isPending && !canChangeDesktopServer()) return <LoadingState fullScreen />
   if (!ownerId || !expiresAt || !dayjs(expiresAt).isAfter(dayjs())) {
     return fallback
