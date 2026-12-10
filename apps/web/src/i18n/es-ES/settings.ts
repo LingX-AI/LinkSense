@@ -94,7 +94,7 @@ export const settingsMessages = {
       "Si sales de esta página, perderás las instrucciones personalizadas que no hayas guardado.",
     stayOnPage: "Permanecer en la página",
     discardChanges: "Descartar cambios",
-    memory: "Memoria",
+    memory: "Memoria personal",
     memoryDescription:
       "Configura cómo se crean, conservan y utilizan tus recuerdos personales.",
     enableMemories: "Activar recuerdos",

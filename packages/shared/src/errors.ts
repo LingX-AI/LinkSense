@@ -60,6 +60,7 @@ export const errorCatalog = {
   LOCAL_BROWSER_PAIR_RATE_LIMITED: browserUsePairRateLimitError,
   WEB_SEARCH_NOT_CONFIGURED: { message_key: "errors.webSearch.notConfigured", http_status: 503, messages: { "zh-CN": "管理员尚未配置联网搜索。", "en-US": "An administrator must configure web search first." } },
   WEB_SEARCH_DISABLED: { message_key: "errors.webSearch.disabled", http_status: 503, messages: { "zh-CN": "联网搜索已关闭。", "en-US": "Web search is disabled." } },
+  ORGANIZATION_MEMORY_DISABLED: { message_key: "errors.organizationMemory.disabled", http_status: 409, messages: { "zh-CN": "组织记忆已关闭。", "en-US": "Organization memory is turned off." } },
   WEB_SEARCH_FORBIDDEN: { message_key: "errors.webSearch.forbidden", http_status: 403, messages: { "zh-CN": "当前任务无权使用联网搜索。", "en-US": "This task is not authorized to use web search." } },
   WEB_SEARCH_INVALID: { message_key: "errors.webSearch.invalid", http_status: 400, messages: { "zh-CN": "请检查搜索词和搜索设置。", "en-US": "Check the search query and settings." } },
   WEB_SEARCH_UNAVAILABLE: { message_key: "errors.webSearch.unavailable", http_status: 503, messages: { "zh-CN": "搜索服务暂时不可用，请稍后重试。", "en-US": "The search service is temporarily unavailable. Try again later." } },

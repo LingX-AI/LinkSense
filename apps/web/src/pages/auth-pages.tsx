@@ -73,7 +73,6 @@ function WebLoginPage() {
   const [password, setPassword] = useState("")
   const [emailError, setEmailError] = useState<string | null>(null)
   const [passwordError, setPasswordError] = useState<string | null>(null)
-  const [formError, setFormError] = useState<string | null>(null)
   const [teamsState, setTeamsState] = useState<
     "idle" | "loading" | "not_configured" | "pending_approval" | "failed"
   >("idle")
@@ -93,8 +92,6 @@ function WebLoginPage() {
     onSuccess: async (session) => {
       await acceptSession(session)
     },
-    onError: (error) =>
-      setFormError(getErrorMessage(error, t, { productName })),
   })
 
   const exchangeTeamsToken = async () => {
@@ -157,7 +154,7 @@ function WebLoginPage() {
 
   const submit = (event: FormEvent) => {
     event.preventDefault()
-    setFormError(null)
+    if (loginMutation.isError) loginMutation.reset()
     const nextEmailError = emailSchema.safeParse(email.trim()).success
       ? null
       : t("validation.email")
@@ -176,7 +173,7 @@ function WebLoginPage() {
   }
 
   const startOidc = () => {
-    setFormError(null)
+    if (loginMutation.isError) loginMutation.reset()
     window.location.assign(buildApiUrl("/auth/oidc/start"))
   }
 
@@ -257,7 +254,11 @@ function WebLoginPage() {
             : undefined
         }
       />
-      {formError && <StatusBanner variant="error">{formError}</StatusBanner>}
+      {loginMutation.isError && (
+        <StatusBanner variant="error">
+          {getErrorMessage(loginMutation.error, t, { productName })}
+        </StatusBanner>
+      )}
       <form className="grid gap-5" onSubmit={submit} noValidate>
         <FieldShell
           id="login-email"

@@ -1,3 +1,4 @@
+import { OrganizationMemoryToolError, organizationMemoryToolRequestSchema } from "./organization-memory-tool.js";
 import { browserPanelRequestSchema } from "@linksense/shared";
 import { BrowserPanelError } from "./browser/session-control.js";
 import { webSearchRequestSchema } from "@linksense/shared";
@@ -1604,6 +1605,36 @@ export function buildRunnerServer(
     try { return await pool.requestMonitoringStop(conversationId.data, token); }
     catch (error) { return reply.code(error instanceof ConversationReferenceRequestError ? error.statusCode : 503).send({ code: "AUTOMATION_STOP_UNAVAILABLE", retryable: false }); }
   });
+
+  app.post<{ Params: { conversationId: string } }>(
+    "/mcp-current-user/:conversationId/organization-memory",
+    { bodyLimit: 24_000 },
+    async (request, reply) => {
+      reply.header("cache-control", "private, no-store");
+      const token = request.headers.authorization?.match(/^Bearer\s+(\S+)$/iu)?.[1];
+      if (!token) return reply.code(401).send({ code: "FORBIDDEN", retryable: false });
+      const conversationId = uuid.safeParse(request.params.conversationId);
+      const body = organizationMemoryToolRequestSchema.safeParse(request.body);
+      if (!conversationId.success || !body.success) {
+        return reply.code(400).send({ code: "VALIDATION_ERROR", retryable: false });
+      }
+
+      const controller = new AbortController();
+      const abort = () => { if (!reply.raw.writableEnded) controller.abort(); };
+      reply.raw.once("close", abort);
+      try {
+        return await pool.accessOrganizationMemory(conversationId.data, token, body.data, controller.signal);
+      } catch (error) {
+        const failure = error instanceof OrganizationMemoryToolError ? error : new OrganizationMemoryToolError("INTERNAL_ERROR", 503);
+        return reply.code(failure.statusCode).send({
+          code: failure.code,
+          retryable: failure.statusCode >= 500 && body.data.operation !== "propose",
+        });
+      } finally {
+        reply.raw.off("close", abort);
+      }
+    },
+  );
 
   for (const path of ["/mcp-current-user/:conversationId/browser-use", "/mcp-current-user/:conversationId/local-browser"]) app.post<{ Params: { conversationId: string } }>(path, { bodyLimit: 40_000 }, async (request, reply) => {
     const { browserUseRequestSchema, browserUseFailure, browserUseLegacyResult, browserUseResultSchema, runnerNativeIdSchema } = await import("@linksense/shared");

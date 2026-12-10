@@ -684,18 +684,9 @@ test("a GitHub API failure blocks preparation", (t) => {
   assert.notEqual(check(t, { FAKE_API_FAILURE: "1" }).status, 0)
 })
 
-test("release publication waits for the company ACR mirror", () => {
+test("release publication does not wait for the manual ACR mirror", () => {
   const release = parse(workflow)
-  const mirror = release.jobs["mirror-acr"]
-  assert.ok(mirror)
-  assert.deepEqual(mirror.needs, ["prepare", "assets"])
-  assert.equal(mirror["runs-on"], "ubuntu-24.04")
-  assert.equal(mirror["timeout-minutes"], 180)
-  const step = mirror.steps.find(item => item.run?.includes("release-image-mirror.mjs"))
-  assert.ok(step)
-  assert.match(step.run, /--verify-anonymous/u)
-  assert.match(JSON.stringify(step.env), /ACR_USERNAME/u)
-  assert.match(JSON.stringify(step.env), /ACR_PASSWORD/u)
-  assert.ok(release.jobs.release.needs.includes("mirror-acr"))
+  assert.equal(release.jobs["mirror-acr"], undefined)
+  assert.ok(!release.jobs.release.needs.includes("mirror-acr"))
   assert.doesNotMatch(workflow, /self-hosted/u)
 })

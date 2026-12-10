@@ -87,6 +87,9 @@ export function buildControllerServer(
     if (route.startsWith("/internal/browser-use/") || route.startsWith("/internal/local-browser/")) {
       return reply.code(403).send({ error_code: "FORBIDDEN" })
     }
+    if (route.startsWith("/internal/organization-memory/")) {
+      return reply.code(403).send({ error_code: "FORBIDDEN" })
+    }
     if (
       route.startsWith("/internal/skill-creator/") ||
       route.startsWith("/internal/skills/") ||
@@ -203,6 +206,10 @@ export function buildControllerServer(
     "/internal/skill-creator/confirm",
     "/internal/skills/execute",
     "/internal/current-user/info",
+    "/internal/organization-memory/full",
+    "/internal/organization-memory/entry",
+    "/internal/organization-memory/prepare-proposal",
+    "/internal/organization-memory/proposals",
     "/internal/browser-use/execute",
     "/internal/local-browser/execute",
     "/internal/local-tools/execute",
@@ -464,7 +471,7 @@ async function proxyToApi(
   serviceSessionId?: string,
 ) {
   const downloadsOriginal = requestPath === knowledgeDownloadInternalPath
-  if (downloadsOriginal || requestPath === knowledgeDownloadIssueInternalPath) {
+  if (downloadsOriginal || requestPath === knowledgeDownloadIssueInternalPath || requestPath.startsWith("/internal/organization-memory/")) {
     reply.header("cache-control", "private, no-store")
   }
   let response: Response

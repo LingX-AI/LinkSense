@@ -81,7 +81,8 @@ function skopeo(args, input) {
         return;
       }
       const failure = registryFailure(command, stderr);
-      reject(Object.assign(new Error(`skopeo ${command} failed with exit ${code}${failure ? ` (${failure})` : ""}`), { failure }));
+      const detail = stderr.replace(/\s+/gu, " ").trim().slice(0, 500);
+      reject(Object.assign(new Error(`skopeo ${command} failed with exit ${code}${failure ? ` (${failure})` : ""}${detail ? `: ${detail}` : ""}`), { failure }));
     });
     child.stdin.on("error", (error) => {
       if (error.code !== "EPIPE") reject(error);
@@ -92,7 +93,9 @@ function skopeo(args, input) {
 
 function registryFailure(command, stderr) {
   if (command === "inspect") {
-    const detail = /(?:parsing image name "docker:\/\/[^"\r\n]+":|retrieving manifest for image:) reading manifest \S+ in \S+: ([^\r\n]+)/iu.exec(stderr)?.[1];
+    // skopeo wraps the fatal message in quotes and escapes the inner image
+    // name, so the parser must accept both "docker://" and \"docker://\".
+    const detail = /(?:parsing image name \\?"docker:\/\/[^"\r\n]+?\\?":|retrieving manifest for image:) reading manifest \S+ in \S+: ([^\r\n]+)/iu.exec(stderr)?.[1];
     if (detail && /^(?:manifest unknown\b|name unknown\b|repository name not known to registry\b|StatusCode: 404,)/iu.test(detail)) {
       return "missing manifest";
     }

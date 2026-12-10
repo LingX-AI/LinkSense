@@ -214,6 +214,12 @@ host_text() {
     pull:pt-BR) host_message='Falha ao baixar a imagem. O proxy do daemon Docker é separado do proxy do script; verifique rede, proxy e disco e tente novamente. O Docker não será reiniciado automaticamente: %s' ;;
     pull:fr-FR) host_message='Échec du téléchargement de l’image. Le proxy du daemon Docker est distinct de celui du script ; vérifiez son réseau, son proxy et son disque. Docker ne sera pas redémarré automatiquement : %s' ;;
     pull:ja-JP) host_message='イメージ取得に失敗しました。Docker daemon のプロキシはスクリプトのプロキシとは別です。接続、プロキシ、ディスクを確認してください。Docker は自動再起動しません：%s' ;;
+    postgres_backup_size:zh-CN) host_message='无法读取用于备份的 PostgreSQL 数据库大小。请确认当前安装的 PostgreSQL 服务能响应查询后重试（%s）。' ;;
+    postgres_backup_size:en-US) host_message='Could not read the PostgreSQL database size for the backup. Verify that the installed PostgreSQL service responds to queries, then retry (%s).' ;;
+    postgres_backup_size:es-ES) host_message='No se pudo leer el tamaño de la base de datos PostgreSQL para la copia de seguridad. Compruebe que el servicio PostgreSQL instalado responde a las consultas y vuelva a intentarlo (%s).' ;;
+    postgres_backup_size:pt-BR) host_message='Não foi possível ler o tamanho do banco de dados PostgreSQL para o backup. Verifique se o serviço PostgreSQL instalado responde a consultas e tente novamente (%s).' ;;
+    postgres_backup_size:fr-FR) host_message='Impossible de lire la taille de la base de données PostgreSQL pour la sauvegarde. Vérifiez que le service PostgreSQL installé répond aux requêtes, puis réessayez (%s).' ;;
+    postgres_backup_size:ja-JP) host_message='バックアップに必要な PostgreSQL データベースのサイズを取得できませんでした。インストール済みの PostgreSQL サービスがクエリに応答することを確認してから、再試行してください（%s）。' ;;
     storage:zh-CN) host_message='Docker 存储空间或 inode 不足，或无法读取。不会删除现有数据或镜像：%s' ;;
     storage:en-US) host_message='Docker storage space/inodes are insufficient or unreadable. Existing data and images will not be deleted: %s' ;;
     storage:es-ES) host_message='El espacio o los inodos de Docker son insuficientes o no se pueden leer. No se eliminarán datos ni imágenes existentes: %s' ;;

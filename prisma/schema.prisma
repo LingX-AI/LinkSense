@@ -2454,6 +2454,52 @@ model UserPrivacyMaskingRecord {
   @@map("user_privacy_masking_records")
 }
 
+model OrganizationMemoryEntry {
+  id                String   @id @default(uuid()) @db.Uuid
+  currentRevisionId String   @unique(map: "organization_memory_entries_current_revision_key") @map("current_revision_id") @db.Uuid
+  createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  unpublishedAt     DateTime? @map("unpublished_at") @db.Timestamptz(6)
+
+  @@map("organization_memory_entries")
+}
+
+model OrganizationMemoryRevision {
+  id             String    @id @default(uuid()) @db.Uuid
+  entryId        String?   @map("entry_id") @db.Uuid
+  baseRevisionId String?   @map("base_revision_id") @db.Uuid
+  title          String    @db.Text
+  body           String    @db.Text
+  appliesTo      String?   @map("applies_to") @db.Text
+  status         String    @db.VarChar(16)
+  source         String    @db.VarChar(16)
+  originTurnId   String?   @map("origin_turn_id") @db.Uuid
+  submittedBy    String    @map("submitted_by") @db.Uuid
+  reviewerId     String?   @map("reviewer_id") @db.Uuid
+  reviewComment  String?   @map("review_comment") @db.Text
+  submittedAt    DateTime  @default(now()) @map("submitted_at") @db.Timestamptz(6)
+  reviewedAt     DateTime? @map("reviewed_at") @db.Timestamptz(6)
+  deletedAt      DateTime? @map("deleted_at") @db.Timestamptz(6)
+
+  @@index([status, submittedAt(sort: Desc), id], map: "organization_memory_revisions_status_submitted_idx")
+  @@index([submittedBy, submittedAt(sort: Desc), id], map: "organization_memory_revisions_submitter_submitted_idx")
+  @@index([entryId, submittedAt(sort: Desc), id], map: "organization_memory_revisions_entry_submitted_idx")
+  @@map("organization_memory_revisions")
+}
+
+model OrganizationMemoryWithdrawal {
+  id            String    @id @default(uuid()) @db.Uuid
+  revisionId    String    @map("revision_id") @db.Uuid
+  status        String    @db.VarChar(16)
+  submittedAt   DateTime  @default(now()) @map("submitted_at") @db.Timestamptz(6)
+  reviewerId    String?   @map("reviewer_id") @db.Uuid
+  reviewedAt    DateTime? @map("reviewed_at") @db.Timestamptz(6)
+  reviewComment String?   @map("review_comment") @db.Text
+
+  @@index([revisionId, submittedAt(sort: Desc), id], map: "organization_memory_withdrawals_revision_submitted_idx")
+  @@map("organization_memory_withdrawals")
+}
+
 model BotChannelConnection {
   id                   String    @id @default(uuid()) @db.Uuid
   ownerId              String?    @map("owner_id") @db.Uuid

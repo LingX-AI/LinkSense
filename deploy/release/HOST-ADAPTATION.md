@@ -231,9 +231,10 @@ actually pulled. An interrupted install or repair can reuse a locally cached
 reference with the same digest. A failed pull does not switch the installed
 runtime to an unverified reference.
 
-Release automation mirrors all manifest images to the company ACR repository
-before publishing. See [ACR image mirror](../../docs/development/acr-image-mirror.md)
-for the required GitHub secrets, variables, endpoints, and verification steps.
+All manifest images are mirrored to the company ACR repository manually after
+publication. See [ACR image mirror](../../docs/development/acr-image-mirror.md)
+for the required credentials, endpoints, and verification steps. Until the
+manual mirror completes, ACR pulls fall back to the original registries.
 
 Set `LINKSENSE_IMAGE_MIRROR=off` to pull only from the original registries, for
 example when the ACR endpoint is not reachable. No third-party registry mirror
