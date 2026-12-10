@@ -4472,6 +4472,7 @@ describe("default Agent settings", () => {
     effective: "codex",
     selected: null,
     available: ["codex", "pi"],
+    selection_required: false,
     environment_override: false,
   }
 
@@ -4498,12 +4499,13 @@ describe("default Agent settings", () => {
     vi.unstubAllGlobals()
   })
 
-  it("saves a keyboard-selected Agent once and updates the default for new tasks", async () => {
+  it("saves a keyboard-selected Agent and lets the administrator change it again", async () => {
     const put = vi.fn<(body: unknown) => Response>(() =>
       envelope({
         effective: "pi",
         selected: "pi",
         available: ["codex", "pi"],
+        selection_required: false,
         environment_override: false,
       })
     )
@@ -4537,21 +4539,56 @@ describe("default Agent settings", () => {
       })
     )
     expect(put).toHaveBeenCalledExactlyOnceWith({ harness: "pi" })
-    expect(panel.getByText("Pi")).toBeVisible()
-    expect(panel.queryByRole("radio")).toBeNull()
-    expect(panel.queryByRole("button", { name: "保存默认 Agent" })).toBeNull()
+    const current = panel.getByText("当前默认 Agent").closest("dl")
+    expect(current).not.toBeNull()
+    expect(current).toHaveTextContent("Pi")
+    // The choice stays editable: the saved Agent is selected and can be replaced.
+    expect(panel.getByRole("radio", { name: "Pi" })).toBeChecked()
+    expect(panel.getByRole("button", { name: "保存默认 Agent" })).toBeDisabled()
+    expect(
+      screen.queryByText("默认 Agent 已保存，不能再次更改。")
+    ).toBeNull()
   })
 
-  it("does not offer a save when the environment sets the effective default", async () => {
+  it("keeps a saved choice editable when the environment also supplies a default", async () => {
     mockHarnessSettings(() =>
-      envelope({ ...initial, effective: "pi", environment_override: true })
+      envelope({ ...initial, selected: "pi", effective: "pi", environment_override: true })
     )
     renderSettings("settings", path)
-    expect(await screen.findByText("默认 Agent 由环境变量指定，不能在此修改。")).toBeVisible()
+    // The environment only supplies the installation default; it no longer locks the setting.
+    expect(
+      screen.queryByText("默认 Agent 由环境变量指定，不能在此修改。")
+    ).toBeNull()
+    const current = (await screen.findByText("当前默认 Agent")).closest("dl")
+    expect(current).not.toBeNull()
+    expect(current).toHaveTextContent("Pi")
     const panel = within(screen.getByRole("tabpanel", { name: "默认 Agent" }))
-    expect(panel.getByText("Pi")).toBeVisible()
-    expect(panel.queryByRole("radiogroup")).toBeNull()
-    expect(panel.queryByRole("button", { name: "保存默认 Agent" })).toBeNull()
+    expect(panel.getByRole("radiogroup")).toBeVisible()
+    expect(panel.getByRole("radio", { name: "Pi" })).toBeChecked()
+  })
+
+  it("requires a fresh installation to choose before it can start", async () => {
+    mockHarnessSettings(() =>
+      envelope({ ...initial, selection_required: true })
+    )
+    renderSettings("settings", path)
+    expect(
+      await screen.findByText("请先选择默认 Agent，再开始使用 LinkSense。")
+    ).toBeVisible()
+    const panel = within(screen.getByRole("tabpanel", { name: "默认 Agent" }))
+    expect(panel.getByRole("radio", { name: "Codex" })).not.toBeChecked()
+    expect(panel.getByRole("radio", { name: "Pi" })).not.toBeChecked()
+    expect(screen.getByRole("button", { name: "保存默认 Agent" })).toBeDisabled()
+  })
+
+  it("tells an upgraded installation that it can switch away from Codex", async () => {
+    mockHarnessSettings(() => envelope(initial))
+    renderSettings("settings", path)
+    expect(
+      await screen.findByText(
+        i18n.t("admin.aiHarness.upgradeNotice", { current: "Codex" })
+      )
+    ).toBeVisible()
   })
 
   it("recovers when the settings request fails and marks every Agent unavailable", async () => {
@@ -4569,26 +4606,28 @@ describe("default Agent settings", () => {
     }
   })
 
-  it("shows the other administrator's saved choice after a conflicting save", async () => {
-    let selected = false
+  it("shows the saved choice and keeps the form usable after a conflicting save", async () => {
+    const selected = true
     mockHarnessSettings((init) => {
       if (init?.method === "PUT") {
-        selected = true
         return new Response(JSON.stringify({ success: false, error_code: "CONFLICT" }), {
           status: 409,
           headers: { "content-type": "application/json" },
         })
       }
-      return envelope(selected ? { ...initial, selected: "codex" } : initial)
+      return envelope(selected ? { ...initial, selected: "codex", effective: "codex" } : initial)
     })
     const user = userEvent.setup()
     renderSettings("settings", path)
     await user.click(await screen.findByRole("radio", { name: "Pi" }))
     await user.click(screen.getByRole("button", { name: "保存默认 Agent" }))
-    expect(await screen.findByText("默认 Agent 已保存，不能再次更改。")).toBeVisible()
-    expect(screen.getByRole("alert")).toHaveTextContent(i18n.t("errors.conflict"))
-    expect(screen.getByText("Codex")).toBeVisible()
-    expect(screen.queryByRole("radiogroup")).toBeNull()
+    expect(await screen.findByRole("alert")).toHaveTextContent(i18n.t("errors.conflict"))
+    // The conflict refetches the server's choice and keeps the form available.
+    await waitFor(() => {
+      const panel = within(screen.getByRole("tabpanel", { name: "默认 Agent" }))
+      expect(panel.getByRole("radio", { name: "Codex" })).toBeChecked()
+      expect(panel.getByRole("radiogroup")).toBeVisible()
+    })
   })
 })
 

@@ -338,6 +338,7 @@ export const bootstrapSchema = z
     registration: sharedRegistrationAvailabilitySchema.optional(),
     knowledge: z.object({ enabled: z.boolean() }).optional(),
     ai_harness: aiHarnessKindSchema.optional(),
+    default_ai_harness_selection_required: z.boolean().optional(),
     smtp: integrationStatusSchema.optional(),
     auth: z
       .object({

@@ -172,13 +172,15 @@ and cancellation. Choose Codex for tasks that need files, tools, Skills, MCP,
 Plans, Goals, or Applications. DSH is a preview. This setting applies to the
 installation as its initial default, not to individual tasks. After
 initialization or upgrading to a version with **System Settings → Default Agent**,
-an administrator can save a default once from the Agents available in that
-environment. The choice applies immediately to new regular tasks and survives
-restarts. Existing tasks keep their original Agent; applications and scheduled
-automations still use Codex. Until an administrator saves the setting, the
-installation value is preserved. When rerunning a completed or interrupted
-installation, omit the override or pass the same installation value. Choose the
-model and configure its credentials separately in the administration UI.
+an administrator can change the default at any time from the Agents available
+in that environment. A fresh installation must choose one before it creates its
+first task. An installation upgraded from an earlier version keeps the Agent it
+already used, and the page tells the administrator that it can be changed. The
+choice applies immediately to new regular tasks and survives restarts. Existing
+tasks keep their original Agent; applications and scheduled automations still
+use Codex. When rerunning a completed or interrupted installation, omit the
+override or pass the same installation value. Choose the model and configure its
+credentials separately in the administration UI.
 
 Host development (`pnpm dev:host`) offers the same three Agents. It freezes the
 pinned DSH installation under `LINKSENSE_USER_DATA_ROOT/.dsh-runtime` on first

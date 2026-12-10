@@ -669,8 +669,10 @@ export function ConversationPage({
   const isNew = !conversationId || conversationId === "new"
   const { t } = useTranslation()
   const productName = useProductName()
-  const defaultHarness =
-    useContext(BootstrapContext)?.bootstrap?.ai_harness ?? DEFAULT_AI_HARNESS
+  const bootstrap = useContext(BootstrapContext)?.bootstrap
+  const defaultHarness = bootstrap?.ai_harness ?? DEFAULT_AI_HARNESS
+  const defaultAgentSelectionRequired =
+    bootstrap?.default_ai_harness_selection_required === true
   const { user, refreshUser } = useAuth()
   const personalizationQuery = usePersonalization()
   const navigate = useNavigate()
@@ -7151,6 +7153,30 @@ export function ConversationPage({
           </div>
         </div>
       )}
+      {isNew &&
+        defaultAgentSelectionRequired &&
+        user?.role === "admin" &&
+        user.status === "active" && (
+          <div className="conversation-top-overlay-stack">
+            <div className="conversation-banner-stack">
+              <StatusBanner
+                variant="warning"
+                actions={
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    onClick={() => navigate("/admin/settings?section=default-agent")}
+                  >
+                    {t("admin.aiHarness.goToSettings")}
+                  </Button>
+                }
+              >
+                {t("admin.aiHarness.selectionRequired")}
+              </StatusBanner>
+            </div>
+          </div>
+        )}
 
       {!isNew && lineSidebarItems.length > 0 && (
         <ConversationLineSidebar

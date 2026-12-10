@@ -90,6 +90,7 @@ export function DefaultAgentSettings() {
         (error.status !== 409 && error.status !== 503)
       )
         return
+      setChoice(null)
       await Promise.all([
         queryClient.invalidateQueries({
           queryKey: settingsQueryKey,
@@ -104,10 +105,12 @@ export function DefaultAgentSettings() {
   })
 
   const settings = query.data
-  const canChoose =
-    settings && !settings.environment_override && !settings.selected
+  const canChoose = settings !== undefined
   const canSave =
-    canChoose && choice !== null && settings.available.includes(choice)
+    canChoose &&
+    choice !== null &&
+    choice !== settings.selected &&
+    settings.available.includes(choice)
 
   return (
     <SettingsCard
@@ -143,18 +146,24 @@ export function DefaultAgentSettings() {
               {getErrorMessage(mutation.error, t)}
             </StatusBanner>
           )}
-          {settings.environment_override ? (
-            <StatusBanner>
-              {t("admin.aiHarness.environmentOverride")}
+          {settings.selection_required && (
+            <StatusBanner variant="warning">
+              {t("admin.aiHarness.selectionRequired")}
             </StatusBanner>
-          ) : settings.selected ? (
-            <StatusBanner>{t("admin.aiHarness.locked")}</StatusBanner>
-          ) : (
-            settings.available.length === 0 && (
-              <StatusBanner variant="warning">
-                {t("admin.aiHarness.noneAvailable")}
-              </StatusBanner>
-            )
+          )}
+          {!settings.selection_required &&
+            settings.selected === null &&
+            settings.available.length > 0 && (
+            <StatusBanner>
+              {t("admin.aiHarness.upgradeNotice", {
+                current: harnessNames[settings.effective],
+              })}
+            </StatusBanner>
+            )}
+          {settings.available.length === 0 && (
+            <StatusBanner variant="warning">
+              {t("admin.aiHarness.noneAvailable")}
+            </StatusBanner>
           )}
           {canChoose && !query.isError && (
             <form
@@ -174,6 +183,11 @@ export function DefaultAgentSettings() {
                   id="default-agent-choices"
                   variant="label"
                   required
+                  className={
+                    settings.selection_required
+                      ? "text-destructive"
+                      : undefined
+                  }
                 >
                   {t("admin.aiHarness.choose")}
                 </FieldLegend>
@@ -182,7 +196,7 @@ export function DefaultAgentSettings() {
                   aria-labelledby="default-agent-choices"
                   aria-describedby={settingsDescriptionId}
                   required
-                  value={choice}
+                  value={choice ?? settings.selected}
                   disabled={mutation.isPending}
                   className="grid"
                   onValueChange={(value: unknown) => {
@@ -196,6 +210,7 @@ export function DefaultAgentSettings() {
                   {AI_HARNESS_KINDS.map((harness) => {
                     const id = `default-agent-${harness}`
                     const unavailable = !settings.available.includes(harness)
+                    const current = settings.selected === harness
                     return (
                       <RadioGroupOption
                         key={harness}
@@ -219,7 +234,9 @@ export function DefaultAgentSettings() {
                           >
                             {unavailable
                               ? t("admin.aiHarness.unavailable")
-                              : t(
+                              : current
+                                ? t("admin.aiHarness.currentChoice")
+                                : t(
                                   harness === "codex"
                                     ? "admin.aiHarness.fullFeatures"
                                     : "admin.aiHarness.textTasks"

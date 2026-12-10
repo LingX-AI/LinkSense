@@ -4707,8 +4707,9 @@ export const enUS = {
     aiHarness: {
       title: "Default Agent",
       description:
-        "You can save this setting once. It applies to new regular tasks only. Existing tasks keep their original Agent.",
+        "New regular tasks use the Agent chosen here. Existing tasks keep their original Agent.",
       current: "Current default Agent",
+      currentChoice: "This is the current default Agent.",
       choose: "Choose an Agent",
       fullFeatures: "Supports text tasks, files, tools, plans, and goals.",
       textTasks:
@@ -4716,7 +4717,9 @@ export const enUS = {
       unavailable: "Unavailable in the current runtime environment.",
       noneAvailable: "No Agents are available. Check the execution service and reload this page.",
       environmentOverride: "An environment variable sets the default Agent. You can’t change it here.",
-      locked: "The default Agent has been saved and can’t be changed.",
+      selectionRequired: "Choose a default Agent before you start using LinkSense.",
+      upgradeNotice: "LinkSense was upgraded. You can change the default Agent here; {{current}} stays selected until you do.",
+      goToSettings: "Choose Agent",
       save: "Save Default Agent",
       saved: "Default Agent saved.",
     },

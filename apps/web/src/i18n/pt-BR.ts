@@ -5076,8 +5076,9 @@ export const ptBR = {
     aiHarness: {
       title: "Agente padrão",
       description:
-        "Você só pode salvar esta configuração uma vez. Ela vale apenas para novas tarefas comuns. As tarefas existentes continuam usando o agente original.",
+        "Novas tarefas comuns usam o agente escolhido aqui. As tarefas existentes continuam usando o agente original.",
       current: "Agente padrão atual",
+      currentChoice: "Este é o agente padrão atual.",
       choose: "Escolha um agente",
       fullFeatures: "Oferece suporte a tarefas de texto, arquivos, ferramentas, planos e objetivos.",
       textTasks:
@@ -5085,7 +5086,9 @@ export const ptBR = {
       unavailable: "Indisponível no ambiente de execução atual.",
       noneAvailable: "Nenhum agente está disponível. Verifique o serviço de execução e recarregue esta página.",
       environmentOverride: "Uma variável de ambiente define o agente padrão. Não é possível alterá-lo aqui.",
-      locked: "O agente padrão já foi salvo e não pode ser alterado.",
+      selectionRequired: "Escolha um agente padrão antes de começar a usar o LinkSense.",
+      upgradeNotice: "O LinkSense foi atualizado. Você pode trocar o agente padrão aqui; {{current}} continua selecionado até você trocar.",
+      goToSettings: "Escolher",
       save: "Salvar agente padrão",
       saved: "Agente padrão salvo.",
     },

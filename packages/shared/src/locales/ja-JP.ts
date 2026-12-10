@@ -233,6 +233,7 @@ export const errorMessages: Record<ErrorCode, string> = {
   RUNNER_UNAVAILABLE: "実行サービスを利用できません。しばらくしてから再試行してください。",
   RUNNER_OPERATION_UNCERTAIN: "Macでこの操作が実行されたかはまだ確認できていません。再送信する前に、状態が更新されるまでお待ちください。",
   AI_HARNESS_UNSUPPORTED: "設定されている AI 実行環境は、この操作に対応していません。",
+  AI_HARNESS_SELECTION_REQUIRED: "タスクを作成する前に、既定のエージェントを選択してください。",
   AI_HARNESS_TURN_FAILED: "AI の実行が完了しませんでした。保存された内容を確認してから続行してください。",
   DEPLOYMENT_STOPPED: "システム更新のため、このタスクを停止しました。既存の内容は保持されています。進行状況を確認してから手動で続行してください。",
   EXECUTION_SERVICE_INCOMPATIBLE: "実行サービスのバージョンに互換性がありません。しばらくしてから再試行し、問題が続く場合は管理者にお問い合わせください。",

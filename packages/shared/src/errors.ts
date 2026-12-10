@@ -1633,6 +1633,14 @@ export const errorCatalog = {
       "en-US": "The configured AI harness does not support this action.",
     },
   },
+  AI_HARNESS_SELECTION_REQUIRED: {
+    message_key: "errors.runner.harnessSelectionRequired",
+    http_status: 409,
+    messages: {
+      "zh-CN": "请先选择默认 Agent，再创建任务。",
+      "en-US": "Choose a default Agent before creating a task.",
+    },
+  },
   AI_HARNESS_TURN_FAILED: {
     message_key: "errors.runner.harnessTurnFailed",
     http_status: 503,

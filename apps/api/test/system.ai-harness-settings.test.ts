@@ -87,37 +87,42 @@ function fixture(initial: Record<string, unknown> | null = null) {
 }
 
 describe("default AI harness settings", () => {
-  it("defaults to Codex on fresh state and keeps the production installation selection for existing rows", async () => {
-    const fresh = fixture()
-    await expect(fresh.service().bootstrap()).resolves.toMatchObject({ initialized: false, ai_harness: "codex" })
-    expect(fresh.health).not.toHaveBeenCalled()
+  it("requires a fresh installation to choose and keeps the installed Agent after an upgrade", async () => {
+    const fresh = fixture({ system_initialized: true, default_ai_harness_selection_required: true })
+    await expect(fresh.service().bootstrap()).resolves.toMatchObject({
+      initialized: true, ai_harness: "codex", default_ai_harness_selection_required: true,
+    })
+    await expect(fresh.service().resolveDefaultAiHarness()).rejects.toMatchObject({ code: "AI_HARNESS_SELECTION_REQUIRED" })
+    await expect(fresh.service().getAiHarnessSettings()).resolves.toEqual({
+      selected: null, effective: "codex", available: ["codex", "pi"], selection_required: true, environment_override: false,
+    })
 
-    const legacy = fixture({ system_initialized: true, organization_display_name: "Example" })
-    for (const harness of ["pi", "dsh"] as const) {
-      const service = legacy.service(testConfig({ NODE_ENV: "production", LINKSENSE_AI_HARNESS: harness }))
+    const upgraded = fixture({ system_initialized: true, organization_display_name: "Example" })
+    for (const harness of ["codex", "pi", "dsh"] as const) {
+      const service = upgraded.service(testConfig({ NODE_ENV: "production", LINKSENSE_AI_HARNESS: harness }))
       await expect(service.resolveDefaultAiHarness()).resolves.toBe(harness)
-      await expect(service.bootstrap()).resolves.toMatchObject({ initialized: true, ai_harness: harness })
+      await expect(service.bootstrap()).resolves.toMatchObject({
+        initialized: true, ai_harness: harness, default_ai_harness_selection_required: false,
+      })
     }
-    expect(legacy.health).not.toHaveBeenCalled()
+    expect(upgraded.health).not.toHaveBeenCalled()
   })
 
-  it("allows only one concurrent first choice, preserves settings and audit, and reads the result after recreation", async () => {
-    const initial = { system_initialized: true, organization_display_name: "Example" }
-    const { service, auditLog, systemSetting, acquireLock, health, available } = fixture(initial)
+  it("serializes concurrent changes and lets the administrator switch again", async () => {
+    const initial = { system_initialized: true, organization_display_name: "Example", default_ai_harness: "dsh" }
+    const { service, auditLog, systemSetting, acquireLock, health, runnerHealth, available } = fixture(initial)
     const config = testConfig({ NODE_ENV: "production", LINKSENSE_AI_HARNESS: "dsh" })
     const firstInstance = service(config)
     const choices = await Promise.allSettled([
       firstInstance.selectAiHarness(actorId, "pi", { userAgent: "test-browser" }),
       service(config).selectAiHarness(actorId, "codex", {}),
     ])
-    expect(choices[0]).toEqual({
-      status: "fulfilled",
-      value: { selected: "pi", effective: "pi", available, environment_override: false },
-    })
-    expect(choices[1]).toMatchObject({ status: "rejected", reason: { code: "CONFLICT" } })
+    // Both requests are valid changes; the advisory lock decides their order.
+    expect(choices[0]).toMatchObject({ status: "fulfilled", value: { selected: "pi", effective: "pi" } })
+    expect(choices[1]).toMatchObject({ status: "fulfilled", value: { selected: "codex", effective: "codex" } })
     expect(acquireLock).toHaveBeenCalledTimes(2)
     expect(systemSetting.upsert).toHaveBeenCalledWith(expect.objectContaining({
-      update: { settingsJson: { ...initial, default_ai_harness: "pi" }, updatedBy: actorId },
+      update: { settingsJson: expect.objectContaining({ default_ai_harness_selection_required: false }), updatedBy: actorId },
     }))
     expect(auditLog.create).toHaveBeenCalledWith({
       data: expect.objectContaining({
@@ -125,29 +130,37 @@ describe("default AI harness settings", () => {
       }),
     })
     expect(sanitizeAuditMetadata("default_ai_harness_selected", { harness: "pi", extra: "unrelated" })).toEqual({ harness: "pi" })
+    expect(systemSetting.upsert).toHaveBeenLastCalledWith(expect.objectContaining({
+      update: expect.objectContaining({ settingsJson: expect.objectContaining({ default_ai_harness: "codex" }) }),
+    }))
 
     health.mockRejectedValue(new Error("offline test runner"))
     const restarted = service(config)
-    await expect(restarted.resolveDefaultAiHarness()).resolves.toBe("pi")
-    await expect(restarted.bootstrap()).resolves.toMatchObject({ ai_harness: "pi" })
+    await expect(restarted.resolveDefaultAiHarness()).resolves.toBe("codex")
+    await expect(restarted.bootstrap()).resolves.toMatchObject({ ai_harness: "codex" })
+    // A change needs a reachable Runner; re-reading the saved choice does not.
+    await expect(restarted.selectAiHarness(actorId, "pi", {})).rejects.toMatchObject({ code: "RUNNER_UNAVAILABLE" })
+    health.mockResolvedValue({ ...runnerHealth, available_ai_harnesses: available })
     await expect(restarted.selectAiHarness(actorId, "pi", {})).resolves.toEqual({
-      selected: "pi", effective: "pi", available: [], environment_override: false,
+      selected: "pi", effective: "pi", available: ["codex", "pi"], selection_required: false, environment_override: false,
     })
-    expect(systemSetting.upsert).toHaveBeenCalledTimes(1)
-    expect(auditLog.create).toHaveBeenCalledTimes(1)
+    expect(systemSetting.upsert).toHaveBeenCalledTimes(3)
+    expect(auditLog.create).toHaveBeenCalledTimes(3)
   })
 
   it("honors a development override without replacing the stored selection", async () => {
-    const { service, systemSetting, auditLog, available } = fixture({ default_ai_harness: "pi" })
+    const { service, systemSetting, auditLog, available } = fixture({ default_ai_harness: "dsh" })
     const overridden = service(testConfig({ NODE_ENV: "development", LINKSENSE_AI_HARNESS: "codex" }))
-    await expect(overridden.resolveDefaultAiHarness()).resolves.toBe("codex")
-    await expect(overridden.bootstrap()).resolves.toMatchObject({ ai_harness: "codex" })
+    // A saved selection wins; the environment only supplies the installation default.
+    await expect(overridden.resolveDefaultAiHarness()).resolves.toBe("dsh")
+    await expect(overridden.bootstrap()).resolves.toMatchObject({ ai_harness: "dsh" })
     await expect(overridden.getAiHarnessSettings()).resolves.toEqual({
-      selected: "pi", effective: "codex", available, environment_override: true,
+      selected: "dsh", effective: "dsh", available, selection_required: false, environment_override: true,
     })
-    await expect(overridden.selectAiHarness(actorId, "codex", {})).rejects.toMatchObject({ code: "CONFLICT" })
-    expect(systemSetting.upsert).not.toHaveBeenCalled()
-    expect(auditLog.create).not.toHaveBeenCalled()
+    // The environment no longer blocks changes; an administrator can always switch.
+    await expect(overridden.selectAiHarness(actorId, "pi", {})).resolves.toMatchObject({ selected: "pi", effective: "pi" })
+    expect(systemSetting.upsert).toHaveBeenCalledTimes(1)
+    expect(auditLog.create).toHaveBeenCalledTimes(1)
   })
 
   it("rejects unprobed runtimes and does not infer availability from the installed harness", async () => {

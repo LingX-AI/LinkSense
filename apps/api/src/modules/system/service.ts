@@ -149,7 +149,8 @@ export class SystemService {
       maintenance,
       registration,
       knowledge: { enabled: this.config.knowledge.enabled },
-      ai_harness: this.effectiveAiHarness(selectedAiHarness(raw)),
+      ai_harness: selectedAiHarness(raw) ?? this.config.aiHarness,
+      default_ai_harness_selection_required: this.defaultAiHarnessSelectionRequired(raw),
       auth: {
         password: { status: "available" },
         oidc: {
@@ -190,16 +191,27 @@ export class SystemService {
   }
 
   async resolveDefaultAiHarness(): Promise<AiHarnessKind> {
-    if (this.config.aiHarnessEnvironmentOverride) return this.config.aiHarness
-    return this.effectiveAiHarness(await this.readSelectedAiHarness())
+    const row = await this.prisma.systemSetting.findUnique({
+      where: { id: SYSTEM_SETTINGS_ID },
+      select: { settingsJson: true },
+    })
+    const settings = asObject(row?.settingsJson)
+    const selected = selectedAiHarness(settings)
+    if (selected) return selected
+    // An installation that chose an Agent at install time, or was initialized
+    // before this setting existed, keeps that Agent until an administrator
+    // saves a selection here.
+    if (!this.defaultAiHarnessSelectionRequired(settings)) return this.config.aiHarness
+    throw new AppError("AI_HARNESS_SELECTION_REQUIRED")
   }
 
   async getAiHarnessSettings(): Promise<AiHarnessSettings> {
-    const [selected, available] = await Promise.all([
+    const [selected, available, selectionRequired] = await Promise.all([
       this.readSelectedAiHarness(),
       this.probeAvailableAiHarnesses(),
+      this.readDefaultAiHarnessSelectionRequired(),
     ])
-    return this.aiHarnessSettings(selected, available ?? [])
+    return this.aiHarnessSettings(selected, available ?? [], selectionRequired)
   }
 
   async selectAiHarness(
@@ -207,7 +219,6 @@ export class SystemService {
     harness: AiHarnessKind,
     context: AuditContext,
   ): Promise<AiHarnessSettings> {
-    if (this.config.aiHarnessEnvironmentOverride) throw new AppError("CONFLICT")
     const available = await this.probeAvailableAiHarnesses()
     return this.prisma.$transaction(async (tx) => {
       await tx.$executeRaw`
@@ -218,14 +229,15 @@ export class SystemService {
         select: { settingsJson: true },
       })
       const current = asObject(row?.settingsJson)
-      const selected = selectedAiHarness(current)
-      if (selected === harness) return this.aiHarnessSettings(selected, available ?? [])
-      if (selected !== null) throw new AppError("CONFLICT")
       if (!available) throw new AppError("RUNNER_UNAVAILABLE")
       if (!available.includes(harness)) throw new AppError("AI_HARNESS_UNSUPPORTED")
 
       const settings = {
-        settingsJson: { ...current, [DEFAULT_AI_HARNESS_SETTING_KEY]: harness },
+        settingsJson: {
+          ...current,
+          [DEFAULT_AI_HARNESS_SETTING_KEY]: harness,
+          default_ai_harness_selection_required: false,
+        },
         updatedBy: actorId,
       }
       await tx.systemSetting.upsert({
@@ -245,7 +257,7 @@ export class SystemService {
           userAgent: context.userAgent ?? null,
         },
       })
-      return this.aiHarnessSettings(harness, available)
+      return this.aiHarnessSettings(harness, available, false)
     })
   }
 
@@ -257,20 +269,29 @@ export class SystemService {
     return selectedAiHarness(asObject(row?.settingsJson))
   }
 
-  private effectiveAiHarness(selected: AiHarnessKind | null): AiHarnessKind {
-    return this.config.aiHarnessEnvironmentOverride
-      ? this.config.aiHarness
-      : selected ?? this.config.aiHarness
+  private defaultAiHarnessSelectionRequired(settings: Record<string, unknown>): boolean {
+    return settings.default_ai_harness_selection_required === true &&
+      selectedAiHarness(settings) === null
+  }
+
+  private async readDefaultAiHarnessSelectionRequired(): Promise<boolean> {
+    const row = await this.prisma.systemSetting.findUnique({
+      where: { id: SYSTEM_SETTINGS_ID },
+      select: { settingsJson: true },
+    })
+    return this.defaultAiHarnessSelectionRequired(asObject(row?.settingsJson))
   }
 
   private aiHarnessSettings(
     selected: AiHarnessKind | null,
     available: AiHarnessKind[],
+    selectionRequired: boolean,
   ): AiHarnessSettings {
     return {
       selected,
       available,
-      effective: this.effectiveAiHarness(selected),
+      effective: selected ?? this.config.aiHarness,
+      selection_required: selectionRequired,
       environment_override: this.config.aiHarnessEnvironmentOverride,
     }
   }

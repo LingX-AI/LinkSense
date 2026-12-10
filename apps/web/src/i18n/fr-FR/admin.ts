@@ -185,8 +185,9 @@ export const admin = {
   aiHarness: {
     title: "Agent par défaut",
     description:
-      "Vous ne pouvez enregistrer ce réglage qu’une seule fois. Il s’applique uniquement aux nouvelles tâches ordinaires. Les tâches existantes conservent leur agent d’origine.",
+      "Les nouvelles tâches ordinaires utilisent l’agent choisi ici. Les tâches existantes conservent leur agent d’origine.",
     current: "Agent par défaut actuel",
+    currentChoice: "C’est l’agent par défaut actuel.",
     choose: "Choisir un agent",
     fullFeatures: "Prend en charge les tâches textuelles, les fichiers, les outils, les plans et les objectifs.",
     textTasks:
@@ -194,7 +195,9 @@ export const admin = {
     unavailable: "Indisponible dans l’environnement d’exécution actuel.",
     noneAvailable: "Aucun agent n’est disponible. Vérifiez le service d’exécution, puis rechargez cette page.",
     environmentOverride: "Une variable d’environnement définit l’agent par défaut. Vous ne pouvez pas le modifier ici.",
-    locked: "L’agent par défaut a été enregistré et ne peut plus être modifié.",
+    selectionRequired: "Choisissez un agent par défaut avant de commencer à utiliser LinkSense.",
+    upgradeNotice: "LinkSense a été mis à niveau. Vous pouvez changer l’agent par défaut ici ; {{current}} reste sélectionné tant que vous ne le faites pas.",
+    goToSettings: "Choisir",
     save: "Enregistrer l’agent par défaut",
     saved: "Agent par défaut enregistré.",
   },

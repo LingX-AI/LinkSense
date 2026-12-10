@@ -15,6 +15,8 @@ export const aiHarnessSettingsSchema = z.strictObject({
   effective: aiHarnessKindSchema,
   selected: aiHarnessKindSchema.nullable(),
   available: z.array(aiHarnessKindSchema),
+  /** A fresh installation must choose before use; an upgrade keeps Codex until it does. */
+  selection_required: z.boolean(),
   environment_override: z.boolean(),
 });
 export type AiHarnessSettings = z.infer<typeof aiHarnessSettingsSchema>;

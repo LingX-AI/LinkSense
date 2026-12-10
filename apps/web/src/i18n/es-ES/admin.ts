@@ -196,8 +196,9 @@ export const adminMessages = {
     aiHarness: {
       title: "Agente predeterminado",
       description:
-        "Solo puedes guardar este ajuste una vez. Se aplica únicamente a las nuevas tareas normales. Las tareas existentes conservan su agente original.",
+        "Las nuevas tareas normales usan el agente elegido aquí. Las tareas existentes conservan su agente original.",
       current: "Agente predeterminado actual",
+      currentChoice: "Este es el agente predeterminado actual.",
       choose: "Elige un agente",
       fullFeatures: "Admite tareas de texto, archivos, herramientas, planes y objetivos.",
       textTasks:
@@ -205,7 +206,9 @@ export const adminMessages = {
       unavailable: "No está disponible en el entorno de ejecución actual.",
       noneAvailable: "No hay agentes disponibles. Comprueba el servicio de ejecución y vuelve a cargar esta página.",
       environmentOverride: "Una variable de entorno establece el agente predeterminado. No puedes cambiarlo aquí.",
-      locked: "El agente predeterminado ya está guardado y no se puede cambiar.",
+      selectionRequired: "Elige un agente predeterminado antes de empezar a usar LinkSense.",
+      upgradeNotice: "LinkSense se ha actualizado. Puedes cambiar el agente predeterminado aquí; {{current}} sigue seleccionado hasta que lo cambies.",
+      goToSettings: "Elegir",
       save: "Guardar agente predeterminado",
       saved: "Se ha guardado el agente predeterminado.",
     },

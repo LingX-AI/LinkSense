@@ -101,6 +101,9 @@ export class PrismaAuthRepository implements AuthPersistence {
       const settingsJson = mergeSettings(settings?.settingsJson, {
         system_initialized: true,
         initialized_at: input.now.toISOString(),
+        // A fresh installation must choose its Agent. Installations initialized
+        // before this setting existed keep their implicit Codex default.
+        default_ai_harness_selection_required: true,
       })
       await transaction.systemSetting.upsert({
         where: { id: SYSTEM_SETTINGS_ID },
