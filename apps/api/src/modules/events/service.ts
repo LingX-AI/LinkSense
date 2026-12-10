@@ -424,6 +424,28 @@ export class ConversationEventService {
           role: "assistant",
           item_id: input.payload.item_id,
         };
+      } else if (
+        input.eventType === "conversation.tool.started" ||
+        input.eventType === "conversation.tool.completed"
+      ) {
+        // The client maps these actions to its existing activity labels, so no
+        // free text from the harness ever reaches the event log.
+        const activityAction: Record<
+          typeof input.payload.activity,
+          string
+        > = {
+          command: "working_in_workspace",
+          read: "working_in_workspace",
+          write: "updating_file",
+          search: "working_in_workspace",
+          other: "using_platform_tool",
+        };
+        payload = {
+          schema_version: 1,
+          item_id: input.payload.item_id,
+          action: activityAction[input.payload.activity],
+          safe_summary: activityAction[input.payload.activity],
+        };
       } else {
         const status = input.payload.turn_status;
         const projected = await this.persistTerminalTurn(

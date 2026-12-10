@@ -399,6 +399,24 @@ const runnerProgressPayloadSchema = z.strictObject({
 });
 
 /**
+ * A Pi or DSH builtin tool call (read, write, edit, bash, search). Only the
+ * sanitized category crosses the boundary: never the tool name, arguments,
+ * paths, or results.
+ */
+const runnerHarnessToolActivitySchema = z.enum([
+  "command",
+  "read",
+  "write",
+  "search",
+  "other",
+]);
+const runnerHarnessToolPayloadSchema = z.strictObject({
+  ...runnerSchemaVersionShape,
+  item_id: z.string().min(1).max(160),
+  activity: runnerHarnessToolActivitySchema,
+});
+
+/**
  * Authenticated Runner -> API wire contract. Native Codex identifiers remain
  * strings here and are replaced with local UUID projections before SSE fan-out.
  */
@@ -507,6 +525,16 @@ export const runnerHarnessTurnEventSchema = z.discriminatedUnion("eventType", [
     eventType: z.literal("conversation.message.completed"),
     visibility: z.literal("user_visible"),
     payload: runnerMessageCompletedPayloadSchema,
+  }),
+  runnerHarnessTurnEventBaseSchema.extend({
+    eventType: z.literal("conversation.tool.started"),
+    visibility: z.literal("user_visible"),
+    payload: runnerHarnessToolPayloadSchema,
+  }),
+  runnerHarnessTurnEventBaseSchema.extend({
+    eventType: z.literal("conversation.tool.completed"),
+    visibility: z.literal("user_visible"),
+    payload: runnerHarnessToolPayloadSchema,
   }),
   runnerHarnessTurnEventBaseSchema.extend({
     eventType: z.literal("conversation.status.changed"),

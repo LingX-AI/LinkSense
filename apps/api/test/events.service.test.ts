@@ -67,6 +67,42 @@ describe("alternative harness event projection", () => {
     expect(fixture.redis.publishConversationEvent).toHaveBeenCalledOnce();
   });
 
+  it("projects harness tool activity without exposing any tool content", async () => {
+    const fixture = harnessEventFixture("pi");
+    const activity = (eventType: "conversation.tool.started" | "conversation.tool.completed") => ({
+      harness: "pi" as const,
+      turnId: TURN_ID,
+      runtimeGeneration: HARNESS_GENERATION,
+      visibility: "user_visible" as const,
+      eventType,
+      payload: { schema_version: 1 as const, item_id: "harness-tool:call-1", activity: "command" as const },
+    });
+
+    await expect(fixture.service.ingestHarnessEvent(
+      OWNER_ID, CONVERSATION_ID, activity("conversation.tool.started"), "90000000-0000-4000-8000-000000000003",
+    )).resolves.toMatchObject({ accepted: true, event: {
+      event_type: "conversation.tool.started",
+      payload: {
+        schema_version: 1, item_id: "harness-tool:call-1",
+        action: "working_in_workspace", safe_summary: "working_in_workspace",
+      },
+    } });
+    await expect(fixture.service.ingestHarnessEvent(
+      OWNER_ID, CONVERSATION_ID, activity("conversation.tool.completed"), "90000000-0000-4000-8000-000000000004",
+    )).resolves.toMatchObject({ accepted: true, event: {
+      event_type: "conversation.tool.completed",
+      payload: expect.objectContaining({ action: "working_in_workspace" }),
+    } });
+    // Only the sanitized category is stored: no tool name, argument, path, or
+    // result ever reaches the event payload.
+    for (const [created] of fixture.tx.conversationEvent.create.mock.calls) {
+      const { payloadJson } = created.data;
+      expect(Object.keys(payloadJson as Record<string, unknown>).sort()).toEqual(
+        ["action", "item_id", "safe_summary", "schema_version"],
+      );
+    }
+  });
+
   it("retains a delivery only while the exact start intent can project it", async () => {
     const fixture = harnessEventFixture("pi");
     fixture.transactionFindTurn.mockResolvedValue(null);
