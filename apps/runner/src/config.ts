@@ -190,6 +190,7 @@ const runnerConfigSchema = z
       .max(20)
       .default(2),
     LINKSENSE_MANAGED_BROWSER_ENABLED: booleanEnvironment(true),
+    LINKSENSE_PERSONAL_ASSISTANT_ENABLED: booleanEnvironment(false),
   })
   .superRefine((config, context) => {
     if (

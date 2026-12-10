@@ -1975,6 +1975,16 @@ describe("dynamic worker container contract", () => {
     ).toThrow()
   })
 
+  it("passes the assistant feature flag into an isolated worker contract", () => {
+    const disabled = createConfig()
+    const enabled = createConfig({ LINKSENSE_PERSONAL_ASSISTANT_ENABLED: "true" })
+    const spec = buildWorkerContainerSpec(enabled, ownerId, "storage-key")
+
+    expect(spec.Env).toContain("LINKSENSE_PERSONAL_ASSISTANT_ENABLED=true")
+    expect(spec.Env).toContain("LINKSENSE_MANAGED_BROWSER_ENABLED=true")
+    expect(workerContractKey(enabled)).not.toBe(workerContractKey(disabled))
+  })
+
   it("keeps owner-scoped bind mounts when no managed volume is configured", () => {
     const config = createConfig()
     const storageKey = ownerStorageKey(ownerId, secret)
