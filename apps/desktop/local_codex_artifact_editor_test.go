@@ -1,7 +1,9 @@
 package main
 
 import (
+	"context"
 	"errors"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -236,6 +238,59 @@ func TestLocalCodexArtifactEditorFencesUpdateAndNativeSaveInBothOrders(t *testin
 			t.Fatalf("an admitted update let a %s editor accept input: %v", editor, err)
 		}
 	}
+}
+
+func TestLocalCodexArtifactSaveReleasesItsGuardWhenTheRuntimeEnds(t *testing.T) {
+	d := &Desktop{session: &sessionTransport{}}
+	d.account.set(accountFixture, time.Now().Add(time.Hour))
+	lease, _ := d.account.lease()
+	ctx, cancel := context.WithCancel(t.Context())
+	input, childInput, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	childOutput, output, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := &localCodexClient{
+		input: childInput, output: output, stopProcess: func() {},
+		writeLock: make(chan struct{}, 1), done: make(chan struct{}), reaped: make(chan struct{}),
+		waiting: make(map[uint64]chan localCodexRPCFrame), approvals: make(map[string]localCodexPendingApproval),
+		questions: make(map[string]localCodexPendingQuestion), submissions: make(map[string]localCodexSubmissionExecution),
+		fileChanges:   make(map[localCodexItemKey]localCodexChangeSnapshot),
+		turnDiffs:     make(map[localCodexTurnKey]localCodexDiffSnapshot),
+		activeTurns:   make(map[string]localCodexTurnExecution),
+		computerItems: make(map[localCodexItemKey]localCodexComputerItem),
+	}
+	go client.readMessages()
+	go func() {
+		close(client.reaped)
+		_ = childInput.Close()
+		_ = childOutput.Close()
+	}()
+	run := &desktopLocalCodexRun{lease: lease, ctx: ctx, cancel: cancel, done: make(chan struct{}), client: client}
+	d.localCodex.run = run
+	if _, err := d.beginLocalCodexMutation(run, true); err != nil {
+		t.Fatal(err)
+	}
+	cancel()
+	d.watchLocalCodex(run, nil)
+	_ = input.Close()
+	_ = output.Close()
+
+	if update, err := d.acquireLocalCodexUpdate(t.Context()); update == nil || err != nil {
+		t.Fatalf("the ended runtime kept update admission blocked: %v, %v", update, err)
+	} else {
+		update.release()
+	}
+	next := &desktopLocalCodexRun{lease: lease, ctx: t.Context(), client: &localCodexClient{done: make(chan struct{})}}
+	d.localCodex.run = next
+	end, err := d.beginLocalCodexMutation(next, true)
+	if err != nil {
+		t.Fatalf("the ended runtime kept later saves blocked: %v", err)
+	}
+	end()
 }
 
 func TestLocalCodexArtifactEditorRetriesAfterCredentialDeletionFails(t *testing.T) {

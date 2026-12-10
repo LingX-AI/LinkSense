@@ -614,6 +614,7 @@ func (d *Desktop) deactivateServerForChange() {
 	state.status = LocalCodexStatus{}
 	state.lease = accountLease{}
 	state.submitting = false
+	state.artifactSaving = false
 	state.setArtifactEditorStateLocked(artifactEditorClean, accountLease{})
 	state.updateLease = nil
 	state.mu.Unlock()

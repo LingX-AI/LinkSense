@@ -464,6 +464,7 @@ func (d *Desktop) watchLocalCodex(run *desktopLocalCodexRun, relay *localCodexRe
 	state.mu.Lock()
 	state.run = nil
 	state.submitting = false
+	state.artifactSaving = false
 	state.status.State = LocalCodexUnavailable
 	state.status.RuntimeID = ""
 	if run.client.protocolInvalid.Load() {
