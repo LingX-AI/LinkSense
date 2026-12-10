@@ -148,6 +148,7 @@ for action in repair upgrade convert; do
   STATE_PREVIOUS_EDITION=full
   STATE_LAST_CONVERSION_BACKUP_URI=volume://linksense-backups/postgres/previous-conversion.dump
   STATE_LAST_CONVERSION_AT=2026-12-06T00:00:00Z
+  STATE_LAST_PORT_CHANGE_AT=2026-12-07T00:00:00Z
   UPGRADE_FROM_VERSION=v0.3.15
   UPGRADE_BACKUP_URI=volume://linksense-backups/postgres/current-upgrade.dump
   CONVERT_FROM_EDITION=core
@@ -157,23 +158,39 @@ done
   assert.equal(result.status, 0, result.stderr)
   const state = action => readFileSync(path.join(root, action, "install-state.env"), "utf8")
 
-  const repaired = state("repair")
-  assert.match(repaired, /^STATE_PREVIOUS_RELEASE_VERSION=v0\.3\.14$/mu)
-  assert.match(repaired, /^STATE_LAST_UPGRADE_BACKUP_URI=volume:\/\/linksense-backups\/postgres\/previous-upgrade\.dump$/mu)
-  assert.match(repaired, /^STATE_PREVIOUS_EDITION=full$/mu)
-  assert.match(repaired, /^STATE_LAST_CONVERSION_BACKUP_URI=volume:\/\/linksense-backups\/postgres\/previous-conversion\.dump$/mu)
-
-  const upgraded = state("upgrade")
-  assert.match(upgraded, /^STATE_PREVIOUS_EDITION=full$/mu)
-  assert.match(upgraded, /^STATE_LAST_CONVERSION_BACKUP_URI=volume:\/\/linksense-backups\/postgres\/previous-conversion\.dump$/mu)
-  assert.match(upgraded, /^STATE_PREVIOUS_RELEASE_VERSION=v0\.3\.15$/mu)
-  assert.match(upgraded, /^STATE_LAST_UPGRADE_BACKUP_URI=volume:\/\/linksense-backups\/postgres\/current-upgrade\.dump$/mu)
-
-  const converted = state("convert")
-  assert.match(converted, /^STATE_PREVIOUS_RELEASE_VERSION=v0\.3\.14$/mu)
-  assert.match(converted, /^STATE_LAST_UPGRADE_BACKUP_URI=volume:\/\/linksense-backups\/postgres\/previous-upgrade\.dump$/mu)
-  assert.match(converted, /^STATE_PREVIOUS_EDITION=core$/mu)
-  assert.match(converted, /^STATE_LAST_CONVERSION_BACKUP_URI=volume:\/\/linksense-backups\/postgres\/current-upgrade\.dump$/mu)
+  const expected = {
+    repair: {
+      STATE_PREVIOUS_RELEASE_VERSION: "v0.3.14",
+      STATE_LAST_UPGRADE_BACKUP_URI: "volume://linksense-backups/postgres/previous-upgrade.dump",
+      STATE_LAST_UPGRADE_AT: "2026-12-06T00:00:00Z",
+      STATE_PREVIOUS_EDITION: "full",
+      STATE_LAST_CONVERSION_BACKUP_URI: "volume://linksense-backups/postgres/previous-conversion.dump",
+      STATE_LAST_CONVERSION_AT: "2026-12-06T00:00:00Z",
+    },
+    upgrade: {
+      STATE_PREVIOUS_RELEASE_VERSION: "v0.3.15",
+      STATE_LAST_UPGRADE_BACKUP_URI: "volume://linksense-backups/postgres/current-upgrade.dump",
+      STATE_PREVIOUS_EDITION: "full",
+      STATE_LAST_CONVERSION_BACKUP_URI: "volume://linksense-backups/postgres/previous-conversion.dump",
+      STATE_LAST_CONVERSION_AT: "2026-12-06T00:00:00Z",
+    },
+    convert: {
+      STATE_PREVIOUS_RELEASE_VERSION: "v0.3.14",
+      STATE_LAST_UPGRADE_BACKUP_URI: "volume://linksense-backups/postgres/previous-upgrade.dump",
+      STATE_LAST_UPGRADE_AT: "2026-12-06T00:00:00Z",
+      STATE_PREVIOUS_EDITION: "core",
+      STATE_LAST_CONVERSION_BACKUP_URI: "volume://linksense-backups/postgres/current-upgrade.dump",
+    },
+  }
+  for (const [action, fields] of Object.entries(expected)) {
+    const contents = state(action)
+    for (const [key, value] of Object.entries(fields)) {
+      assert.match(contents, new RegExp(`^${key}=${value.replaceAll(".", "\\.")}$`, "mu"), `${action}: ${key}`)
+    }
+    assert.match(contents, /^STATE_LAST_PORT_CHANGE_AT=2026-12-07T00:00:00Z$/mu, `${action}: port change history`)
+  }
+  assert.match(state("upgrade"), /^STATE_LAST_UPGRADE_AT=2026-12-06T00:00:00Z$/mu)
+  assert.match(state("convert"), /^STATE_LAST_CONVERSION_AT=2026-12-06T00:00:00Z$/mu)
 })
 
 test("a failed run prints the next step for its action", () => {
