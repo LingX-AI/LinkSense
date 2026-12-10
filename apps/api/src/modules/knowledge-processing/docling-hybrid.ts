@@ -67,7 +67,10 @@ const hybridChunkWireSchema = z.strictObject({
   filename: z.string().trim().min(1).max(1_024),
   chunk_index: z.number().int().nonnegative(),
   text: z.string().min(1).max(maximumChunkTextLength),
-  raw_text: z.string().min(1).max(maximumChunkTextLength),
+  // Docling's HybridChunker may produce chunks where the underlying DocChunk.text
+  // is empty (e.g. caption-only items merged with heading context). In those cases
+  // raw_text is null. We accept null/empty and fall back to the contextualized text.
+  raw_text: z.string().max(maximumChunkTextLength).nullable().optional(),
   num_tokens: z.number().int().positive(),
   headings: z.array(z.string().max(maximumChunkTextLength)).nullable().optional(),
   captions: z.array(z.string().max(maximumChunkTextLength)).nullable().optional(),
@@ -252,7 +255,6 @@ export function parseHybridChunkResponse(
     if (
       chunk.chunk_index !== index ||
       chunk.text.trim() === "" ||
-      chunk.raw_text.trim() === "" ||
       chunk.num_tokens > options.maxTokens ||
       hasDuplicates(chunk.doc_items)
     ) {
@@ -262,10 +264,18 @@ export function parseHybridChunkResponse(
     if (!isSortedUnique(pageNumbers)) throw invalidHybridResult()
     if (chunk.metadata) assertMetadataBudget(chunk.metadata)
 
+    // Fall back to contextualized text when raw_text is null or empty.
+    // This handles Docling chunks where the underlying DocChunk.text is empty
+    // but the chunker added heading/caption context to the text field.
+    const rawText =
+      chunk.raw_text != null && chunk.raw_text.trim() !== ""
+        ? chunk.raw_text
+        : chunk.text
+
     return {
       chunkIndex: chunk.chunk_index,
       text: chunk.text,
-      rawText: chunk.raw_text,
+      rawText,
       numTokens: chunk.num_tokens,
       headings: chunk.headings ?? [],
       captions: chunk.captions ?? [],
