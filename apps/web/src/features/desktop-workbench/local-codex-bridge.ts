@@ -1,6 +1,12 @@
 import { z } from "zod"
 
+import {
+  setArtifactEditorState,
+  type LocalArtifactEditorState,
+} from "@/adapters/desktop/desktop-adapter"
 import { Desktop, events } from "@/adapters/desktop/mygo"
+
+export type { LocalArtifactEditorState }
 
 const id = z.string().min(1)
 export const localCodexThreadId = z.uuid()
@@ -28,6 +34,25 @@ const localHistoryGrant = z
   })
   .nullable()
 const workspaceSchema = z.object({ id, name: id }).nullish()
+const localFilePathSchema = z.string().min(1).max(4096).refine((path) =>
+  !/[\\\p{Cc}]/u.test(path) &&
+  path.split("/").every((part) => part && part !== "." && part !== "..")
+)
+const localFilesSchema = z.strictObject({
+  entries: z.array(z.strictObject({
+    path: localFilePathSchema,
+    kind: z.enum(["directory", "file"]),
+  })).max(256),
+  truncated: z.boolean(),
+})
+const localFileMatchesSchema = z.strictObject({
+  matches: z.array(z.strictObject({
+    path: localFilePathSchema,
+    line: z.int().positive().max(256 * 1024 + 1),
+    text: z.string().max(512),
+  })).max(100),
+  truncated: z.boolean(),
+})
 const threadSchema = z.object({
   id: localCodexThreadId,
   title: z.string(),
@@ -44,6 +69,7 @@ const fileChangeSchema = z.object({
   kind: z.enum(["add", "delete", "update"]),
   diff: z.string().optional(),
   movePath: id.optional(),
+  truncated: z.boolean().optional(),
 })
 const commandActionSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("read"), name: id, path: id }),
@@ -283,8 +309,22 @@ const submissionResolutionSchema = z.strictObject({
   clientUserMessageId: z.uuid(),
 })
 const artifactSchema = z.discriminatedUnion("state", [
-  z.object({ state: z.literal("text"), name: id, text: z.string() }),
+  z.object({
+    state: z.literal("text"),
+    name: id,
+    text: z.string(),
+    editable: z.boolean().optional(),
+    relativePath: id.max(4096).refine((path) =>
+      !/^[a-z]:\//iu.test(path) && !/[\\\p{Cc}]/u.test(path) &&
+      path.split("/").every((part) => part !== "" && part !== "." && part !== "..")
+    ).optional(),
+    revision: id.optional(),
+  }),
   z.object({ state: z.literal("unsupported"), name: id }),
+])
+const artifactSaveSchema = z.discriminatedUnion("state", [
+  z.object({ state: z.literal("saved"), revision: id }),
+  z.object({ state: z.enum(["conflict", "busy", "unavailable"]) }),
 ])
 export const maxLocalImageBytes = 5 * 1024 * 1024
 export const maxLocalImagesTotalBytes = 8 * 1024 * 1024
@@ -498,6 +538,31 @@ export const localCodex = {
   readArtifact: async (threadId: string, path: string, signal: AbortSignal) =>
     artifactSchema.parse(
       await Desktop.readLocalCodexArtifact.with({ signal })(threadId, path)
+    ),
+  pickArtifact: async (threadId: string) =>
+    z.string().max(4096).parse(await Desktop.pickLocalCodexArtifact(threadId)),
+  browseFiles: async (
+    threadId: string,
+    directory: string,
+    search: string,
+    signal: AbortSignal
+  ) =>
+    localFilesSchema.parse(
+      await Desktop.browseLocalCodexFiles.with({ signal })(threadId, directory, search)
+    ),
+  searchFileContents: async (threadId: string, search: string, signal: AbortSignal) =>
+    localFileMatchesSchema.parse(
+      await Desktop.searchLocalCodexFileContents.with({ signal })(threadId, search)
+    ),
+  setArtifactEditorState,
+  saveArtifact: async (
+    threadId: string,
+    path: string,
+    revision: string,
+    text: string
+  ) =>
+    artifactSaveSchema.parse(
+      await Desktop.saveLocalCodexArtifact(threadId, path, revision, text)
     ),
   revealArtifact: (threadId: string, path: string) =>
     Desktop.revealLocalCodexArtifact(threadId, path),

@@ -218,6 +218,7 @@ export default defineConfig({
   },
   build: {
     cssCodeSplit: false,
+    license: { fileName: "licenses/bundled-dependencies.md" },
     rollupOptions: {
       input: {
         main: path.resolve(import.meta.dirname, "index.html"),

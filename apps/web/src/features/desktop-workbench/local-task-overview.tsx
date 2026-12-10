@@ -2,6 +2,7 @@ import type { Ref } from "react"
 import {
   ChevronDownIcon,
   FileIcon,
+  FileDiffIcon,
   FolderOpenIcon,
   GitBranchIcon,
   ScanSearchIcon,
@@ -28,6 +29,7 @@ import type {
   LocalCodexTokenUsage,
 } from "./local-codex-bridge"
 import { LocalFileChangeReview, LocalUnifiedDiff } from "./local-diff"
+import { hasLocalFileDiff, localFileChangeKind } from "./local-file-change"
 import { localFileLabel } from "./local-file-label"
 
 export function LocalTaskOverview({
@@ -40,15 +42,17 @@ export function LocalTaskOverview({
   plan,
   tokenUsage,
   hasReviewableChanges,
-  paths,
+  changes,
   patchChanges,
   truncated,
   diff,
   diffTruncated,
   reviewDisabled,
   reviewPending,
+  artifactPickerPending,
   onReview,
   onPreview,
+  onPick,
   onReveal,
   onClose,
 }: {
@@ -61,15 +65,17 @@ export function LocalTaskOverview({
   plan?: LocalCodexPlan
   tokenUsage?: LocalCodexTokenUsage
   hasReviewableChanges: boolean
-  paths: readonly string[]
+  changes: readonly LocalCodexFileChange[]
   patchChanges?: readonly LocalCodexFileChange[]
   truncated?: boolean
   diff?: string
   diffTruncated?: boolean
   reviewDisabled: boolean
   reviewPending: boolean
+  artifactPickerPending: boolean
   onReview: () => void
-  onPreview: (path: string, button: HTMLButtonElement) => void
+  onPreview: (path: string, button: HTMLButtonElement, change?: LocalCodexFileChange) => void
+  onPick: (button: HTMLButtonElement) => void
   onReveal: (path: string) => void
   onClose: () => void
 }) {
@@ -292,62 +298,86 @@ export function LocalTaskOverview({
             >
               {t("conversation.taskOverview.changes")}
             </ChangesHeading>
-            {hasReviewableChanges && thread && (
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                disabled={reviewDisabled}
-                aria-busy={reviewPending || undefined}
-                onClick={onReview}
-              >
-                {reviewPending ? (
-                  <Spinner
-                    data-icon="inline-start"
-                    className="motion-reduce:animate-none"
-                  />
-                ) : (
-                  <ScanSearchIcon data-icon="inline-start" aria-hidden="true" />
+            {thread && (
+              <div className="flex flex-wrap items-center gap-1">
+                {expanded && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    disabled={artifactPickerPending}
+                    aria-busy={artifactPickerPending || undefined}
+                    onClick={(event) => onPick(event.currentTarget)}
+                  >
+                    {artifactPickerPending ? (
+                      <Spinner data-icon="inline-start" className="motion-reduce:animate-none" />
+                    ) : (
+                      <FolderOpenIcon data-icon="inline-start" aria-hidden="true" />
+                    )}
+                    {t("desktopWorkbench.editor.open")}
+                  </Button>
                 )}
-                {t("desktopWorkbench.review.action")}
-              </Button>
+                {hasReviewableChanges && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={reviewDisabled}
+                    aria-busy={reviewPending || undefined}
+                    onClick={onReview}
+                  >
+                    {reviewPending ? (
+                      <Spinner data-icon="inline-start" className="motion-reduce:animate-none" />
+                    ) : (
+                      <ScanSearchIcon data-icon="inline-start" aria-hidden="true" />
+                    )}
+                    {t("desktopWorkbench.review.action")}
+                  </Button>
+                )}
+              </div>
             )}
           </div>
-          {thread && paths.length > 0 ? (
-            <ul className="divide-y divide-divider rounded-xl border border-divider bg-card px-3">
-              {paths.map((path) => {
+          {thread && changes.length > 0 ? (
+            <ul className="divide-y divide-divider rounded-xl border border-divider bg-card px-1">
+              {changes.map((change) => {
+                const path = change.movePath ?? change.path
                 const name = localFileLabel(path, thread.cwd)
+                const opensPatch = hasLocalFileDiff(change)
                 return (
-                  <li
-                    key={path}
-                    className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 py-2"
-                  >
-                    <FileIcon
-                      className="size-4 shrink-0 text-muted-foreground"
-                      aria-hidden="true"
-                    />
-                    <span className="min-w-20 flex-1 text-xs wrap-anywhere">
-                      {name}
-                    </span>
-                    <div className="ms-auto flex flex-wrap items-center justify-end gap-1">
+                  <li key={path} className="flex min-w-0 items-center gap-1 py-1">
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      className="h-9 min-w-0 flex-1 justify-start gap-2 px-2 text-xs"
+                      aria-label={t(opensPatch ? "desktopWorkbench.editor.viewDiff" : "desktopWorkbench.previewFile", { name })}
+                      title={name}
+                      onClick={(event) => onPreview(path, event.currentTarget, change)}
+                    >
+                      {opensPatch ? (
+                        <FileDiffIcon className="size-4 text-muted-foreground" aria-hidden="true" />
+                      ) : (
+                        <FileIcon className="size-4 text-muted-foreground" aria-hidden="true" />
+                      )}
+                      <span className="min-w-0 flex-1 truncate text-start">{name}</span>
+                      {opensPatch && (
+                        <span className="shrink-0 font-normal text-muted-foreground">
+                          {t(`desktopWorkbench.diff.kind.${localFileChangeKind(change)}`)}
+                        </span>
+                      )}
+                    </Button>
+                    {change.kind !== "delete" && (
                       <Button
+                        type="button"
                         variant="ghost"
-                        size="sm"
-                        aria-label={t("desktopWorkbench.previewFile", { name })}
-                        onClick={(event) =>
-                          onPreview(path, event.currentTarget)
-                        }
-                      >
-                        {t("common.view")}
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        size="sm"
+                        size="icon"
+                        aria-label={t("desktopWorkbench.showInFolder")}
+                        title={t("desktopWorkbench.showInFolder")}
                         onClick={() => onReveal(path)}
                       >
-                        {t("desktopWorkbench.showInFolder")}
+                        <FolderOpenIcon aria-hidden="true" />
                       </Button>
-                    </div>
+                    )}
                   </li>
                 )
               })}

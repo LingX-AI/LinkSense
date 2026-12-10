@@ -20,6 +20,7 @@ import { useTranslation } from "react-i18next"
 import {
   Link,
   Navigate,
+  useBlocker,
   useNavigate,
   useParams,
 } from "react-router-dom"
@@ -38,6 +39,8 @@ import { DesktopRemoteControl } from "@/features/desktop-remote/desktop-remote-c
 import { useSearchShortcut } from "@/lib/use-search-shortcut"
 import { cn } from "@/lib/utils"
 
+import { LocalArtifactDiscardDialog } from "./local-artifact-discard-dialog"
+import { localFileLabel } from "./local-file-label"
 import { LocalHistory, LocalWorkbench } from "./local-workbench"
 import type { LocalCodexPendingSubmission } from "./local-codex-bridge"
 import {
@@ -113,13 +116,39 @@ export function SignedInWorkbench({
 }) {
   const { t } = useTranslation()
   const navigate = useNavigate()
-  const { openSignOutConfirmation, signOutDialog } = useSignOutConfirmation()
   const readOnly = offlineRetry !== undefined
   const codex = useLocalCodex(ownerId, login, readOnly, !cloud)
   const newTaskPath = cloud ? desktopCloudPath : desktopLocalPath
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
-  const { drafts, setDrafts, submissions, setSubmissions } =
-    useDesktopTaskSession()
+  const {
+    drafts,
+    setDrafts,
+    submissions,
+    setSubmissions,
+    artifactEditorState,
+    artifactRecovery,
+    discardArtifactEdit,
+  } = useDesktopTaskSession()
+  const routeBlocker = useBlocker(
+    ({ currentLocation, nextLocation }) =>
+      artifactEditorState !== "clean" &&
+      currentLocation.pathname !== nextLocation.pathname
+  )
+  const routeConfirmation = routeBlocker.state === "blocked" ? routeBlocker : undefined
+  useEffect(() => {
+    if (artifactEditorState === "clean") routeConfirmation?.reset()
+  }, [artifactEditorState, routeConfirmation])
+  const { openSignOutConfirmation, signOutDialog } = useSignOutConfirmation({
+    blocked: artifactEditorState === "saving",
+    destructiveNotice:
+      artifactEditorState === "clean"
+        ? undefined
+        : t(
+            artifactEditorState === "saving"
+              ? "desktopWorkbench.editor.savingBeforeLeaving"
+              : "desktopWorkbench.editor.signOutDiscard"
+          ),
+  })
   const [search, setSearch] = useState<{ scope: string; value: string } | null>(
     null
   )
@@ -473,6 +502,18 @@ export function SignedInWorkbench({
           )}
         </WorkbenchPane>
         {signOutDialog}
+        {routeConfirmation && (
+          <LocalArtifactDiscardDialog
+            name={localFileLabel(artifactRecovery.get()?.path ?? "")}
+            open
+            saving={artifactEditorState === "saving"}
+            onCancel={routeConfirmation.reset}
+            onDiscard={() => {
+              discardArtifactEdit()
+              routeConfirmation.proceed()
+            }}
+          />
+        )}
       </div>
     </Profiler>
   )

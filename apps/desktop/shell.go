@@ -2,11 +2,14 @@ package main
 
 import (
 	"bytes"
+	"context"
 	_ "embed"
+	"fmt"
 	"log"
 	"os"
 	"path/filepath"
 	"runtime"
+	"time"
 
 	"github.com/LingX-AI/linksense/apps/desktop/locales"
 	"github.com/egoist/mygo"
@@ -26,6 +29,7 @@ var (
 	openCrashReportsPath           = mygo.Shell.OpenPath
 	showCrashReportsMessage        = mygo.Dialog.Message
 	showActiveWorkQuitConfirmation = mygo.Dialog.Message
+	showArtifactHistoryNotice      = mygo.Dialog.Message
 )
 
 // presentMainWindow runs on the main thread and keeps the existing WebView
@@ -60,22 +64,84 @@ func (d *Desktop) navigateMainWindow(route string) {
 // destroyed main window and a WebView without the requested entry are no-ops.
 func (d *Desktop) stepMainWindowHistory(forward bool) {
 	win := d.mainWindow()
-	if win == nil || win.IsDestroyed() {
+	if win == nil || win.IsDestroyed() || d.quitting.Load() || d.artifactConfirming ||
+		d.artifactNavigationPending || d.artifactEditorPageGone {
 		return
 	}
 	page := win.Page()
 	if page == nil {
 		return
 	}
+	canStep, delta := page.CanGoBack, -1
 	if forward {
-		if page.CanGoForward() {
-			page.GoForward()
-		}
+		canStep, delta = page.CanGoForward, 1
+	}
+	if !canStep() {
 		return
 	}
-	if page.CanGoBack() {
-		page.GoBack()
+	editor, revision := d.artifactEditorState()
+	switch editor {
+	case artifactEditorClean:
+		revision := d.beginArtifactPageNavigation(win)
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		deadline, _ := ctx.Deadline()
+		// A same-document traversal never commits a new WebView document.
+		// For other traversals, keep the fence until the native callback.
+		settled, err := page.EvalContext(ctx, fmt.Sprintf(`new Promise(resolve => {
+			const remaining = %d - Date.now();
+			if (remaining <= 0) { resolve(false); return; }
+			const listener = new AbortController();
+			const finish = () => { clearTimeout(timeout); listener.abort(); resolve(true); };
+			const timeout = setTimeout(() => { listener.abort(); resolve(false); }, remaining);
+			addEventListener("popstate", finish, { signal: listener.signal });
+			addEventListener("hashchange", finish, { signal: listener.signal });
+			history.go(%d);
+		})`, deadline.UnixMilli(), delta))
+		if err == nil && settled == true {
+			d.finishArtifactPageNavigation(revision)
+		}
+	case artifactEditorEditing, artifactEditorDirty:
+		d.stepProtectedMainWindowHistory(win, page, delta, revision)
 	}
+}
+
+func (d *Desktop) stepProtectedMainWindowHistory(win *mygo.Window, page *mygo.Page, delta int, revision uint64) {
+	d.artifactConfirming = true
+	defer func() { d.artifactConfirming = false }()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	// MyGo skips OnWillNavigate for history. Delegate only a confirmed
+	// same-document entry to the renderer's existing route blocker.
+	started, err := page.EvalContext(ctx, fmt.Sprintf(`(() => {
+		const nav = window.navigation;
+		const current = nav?.currentEntry;
+		const target = current && nav.entries()[current.index + %d];
+		if (target?.sameDocument !== true || typeof nav.traverseTo !== "function") return false;
+		const result = nav.traverseTo(target.key);
+		result.committed.catch(() => {});
+		result.finished.catch(() => {});
+		return true;
+	})()`, delta))
+	if err == nil && started == true {
+		return
+	}
+	// Eval waits by pumping the UI event loop. The window or editor may have
+	// changed while it ran.
+	if d.mainWindow() != win || win.IsDestroyed() || d.quitting.Load() ||
+		d.artifactEditorPageGone || !win.IsVisible() || win.IsMinimized() {
+		return
+	}
+	if current, latest := d.artifactEditorState(); current == artifactEditorClean || current == artifactEditorSaving || latest != revision {
+		return
+	}
+	tx := locales.In(desktopCurrentLocale())
+	_, _ = showArtifactHistoryNotice(mygo.MessageOptions{
+		Parent:  win,
+		Type:    mygo.MessageWarning,
+		Message: tx.ArtifactEditorOpenTitle(),
+		Detail:  tx.ArtifactHistoryBlocked(),
+	})
 }
 
 func (d *Desktop) installShell(dataRoot string) {
@@ -135,8 +201,6 @@ func (d *Desktop) installShell(dataRoot string) {
 			d.presentDesktopWindow()
 		}
 	})
-	mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) { d.quitting.Store(true) })
-	mygo.App.OnQuitCanceled(func() { d.quitting.Store(false) })
 }
 
 func (d *Desktop) shellMenus(tx locales.Messages) (*mygo.Menu, *mygo.Menu) {
@@ -248,8 +312,12 @@ func (d *Desktop) shellMenusForPlatform(tx locales.Messages, platform string) (*
 			{ID: "history-back", Label: tx.GoBack(), Accelerator: commandKey + "+[", Click: goBack},
 			{ID: "history-forward", Label: tx.GoForward(), Accelerator: commandKey + "+]", Click: goForward},
 			mygo.Separator(),
-			{Role: mygo.RoleReload},
-			{Role: mygo.RoleForceReload},
+			{ID: "reload", Label: tx.ReloadPage(), Accelerator: "CmdOrCtrl+R", Click: func(*mygo.MenuItem, *mygo.Window) {
+				_ = d.reloadMainWindow(context.Background(), false)
+			}},
+			{ID: "force-reload", Label: tx.ForceReloadPage(), Accelerator: "Shift+CmdOrCtrl+R", Click: func(*mygo.MenuItem, *mygo.Window) {
+				_ = d.reloadMainWindow(context.Background(), true)
+			}},
 			{Role: mygo.RoleToggleDevTools},
 			mygo.Separator(),
 			{Role: mygo.RoleToggleFullScreen},

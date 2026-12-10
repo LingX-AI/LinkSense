@@ -6,7 +6,13 @@ import { useAuth } from "@/app/auth-state"
 import { useProductName } from "@/app/product-branding"
 import { ConfirmDialog } from "@/components/feedback/confirm-dialog"
 
-export function useSignOutConfirmation() {
+export function useSignOutConfirmation({
+  blocked = false,
+  destructiveNotice,
+}: {
+  blocked?: boolean
+  destructiveNotice?: string
+} = {}) {
   const { t } = useTranslation()
   const productName = useProductName()
   const navigate = useNavigate()
@@ -23,7 +29,7 @@ export function useSignOutConfirmation() {
   }
 
   const handleSignOut = async () => {
-    if (signOutPendingRef.current) return
+    if (blocked || signOutPendingRef.current) return
     signOutPendingRef.current = true
     setSignOutPending(true)
     try {
@@ -52,6 +58,8 @@ export function useSignOutConfirmation() {
       description={t("auth.signOutDescription", { productName })}
       confirmLabel={t("common.signOut")}
       destructive
+      destructiveNotice={destructiveNotice}
+      confirmDisabled={blocked}
       pending={signOutPending}
       onConfirm={() => void handleSignOut()}
     />

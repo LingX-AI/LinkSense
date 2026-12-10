@@ -1,10 +1,17 @@
-import { useEffect, useEffectEvent, useRef, useSyncExternalStore } from "react"
+import {
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react"
 import { useTranslation } from "react-i18next"
 import { useNavigate } from "react-router-dom"
 import {
   getDesktopUpdateRequired,
   desktopUpdateSettingsHref,
   isMacDesktopHost,
+  reloadDesktopPage,
   showDesktopUpdateNotification,
   subscribeDesktopUpdate,
 } from "@/adapters/desktop/desktop-adapter"
@@ -44,6 +51,32 @@ export function DesktopUpdateNotice({
 function RequiredDesktopUpdateNotice() {
   const { t } = useTranslation()
   const productName = useProductName()
+  const submitting = useRef(false)
+  const [retrying, setRetrying] = useState(false)
+  const [retryError, setRetryError] = useState<"saving" | "unknown" | null>(
+    null
+  )
+
+  async function retry() {
+    if (submitting.current) return
+    submitting.current = true
+    setRetrying(true)
+    setRetryError(null)
+    try {
+      await reloadDesktopPage()
+    } catch (error) {
+      const code = error instanceof Error ? error.message : null
+      if (code !== "DESKTOP_ARTIFACT_DISCARD_CANCELED") {
+        setRetryError(
+          code === "DESKTOP_ARTIFACT_SAVE_IN_PROGRESS" ? "saving" : "unknown"
+        )
+      }
+    } finally {
+      submitting.current = false
+      setRetrying(false)
+    }
+  }
+
   // The blocking compatibility dialog replaces any background availability
   // notice instead of stacking another update surface.
   useEffect(() => {
@@ -58,11 +91,24 @@ function RequiredDesktopUpdateNotice() {
           <div className="w-full min-w-0">
             <DesktopUpdateControl
               trailingAction={
-                <Button onClick={() => window.location.reload()}>
+                <Button
+                  type="button"
+                  className="aria-disabled:opacity-50"
+                  aria-disabled={retrying || undefined}
+                  aria-busy={retrying || undefined}
+                  onClick={() => void retry()}
+                >
                   {t("common.retry")}
                 </Button>
               }
             />
+            {retryError && (
+              <p role="alert" className="mt-2 text-sm text-destructive-text">
+                {retryError === "saving"
+                  ? t("desktopWorkbench.editor.savingBeforeLeaving")
+                  : t("errors.unknown")}
+              </p>
+            )}
           </div>
         }
       />

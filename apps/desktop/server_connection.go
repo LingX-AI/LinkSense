@@ -291,6 +291,10 @@ func (state serverConnectionStatus) errorMessage(tx locales.Messages) string {
 		return tx.ServerSignOutFailed()
 	case "DESKTOP_UPDATE_REQUIRED":
 		return tx.ServerUpdateRequired(state.requiredVersion)
+	case "DESKTOP_ARTIFACT_SAVE_IN_PROGRESS":
+		return tx.ArtifactSaveInProgress()
+	case "DESKTOP_ARTIFACT_EDITOR_OPEN":
+		return tx.ArtifactServerSwitchBlocked()
 	default:
 		return tx.ServerVerificationFailed()
 	}
@@ -346,11 +350,12 @@ func (flow *serverConnectionFlow) verify() {
 				}
 			} else if flow.fixedSession != nil && profile.InstanceID == flow.fixedSession.instanceID {
 				// The existing instance came back while the recovery window was open.
-				flow.window.Close()
-				if win := flow.desktop.mainWindow(); win != nil && !win.IsDestroyed() {
-					win.Page().Reload()
+				err := flow.desktop.reloadMainWindow(context.Background(), false)
+				if err == nil {
+					flow.window.Close()
+				} else if !errors.Is(err, errArtifactEditorCanceled) {
+					state.errorCode = err.Error()
 				}
-				return
 			} else {
 				state.profile = profile
 			}
@@ -398,14 +403,17 @@ func (flow *serverConnectionFlow) confirm() {
 		flow.status.Set(state)
 		return
 	}
+	// Keep this address pinned through the profile write.
+	state.saving = true
+	flow.status.Set(state)
 	previous, err := flow.desktop.beginServerChange(*state.profile)
 	if err != nil {
+		state.saving = false
 		state.errorCode = err.Error()
 		flow.desktop.recordDiagnosticError(state.errorCode)
 		flow.status.Set(state)
 		return
 	}
-	state.saving = true
 	state.errorCode = ""
 	flow.status.Set(state)
 	profile := *state.profile
@@ -424,10 +432,9 @@ func (flow *serverConnectionFlow) confirm() {
 				state.errorCode = err.Error()
 				flow.status.Set(state)
 				flow.desktop.recordDiagnosticError(state.errorCode)
-				if previous != nil {
-					if win := flow.desktop.mainWindow(); win != nil && !win.IsDestroyed() {
-						win.Page().Reload()
-					}
+				editor, _ := flow.desktop.artifactEditorState()
+				if previous != nil && editor == artifactEditorClean && !errors.Is(err, errDesktopCredentialStoreUnavailable) {
+					_ = flow.desktop.reloadMainWindow(context.Background(), false)
 				}
 				return
 			}
@@ -443,9 +450,23 @@ func (flow *serverConnectionFlow) confirm() {
 }
 
 func (d *Desktop) beginServerChange(profile ServerProfile) (*sessionTransport, error) {
+	// An edit admission and the server-switch reservation exclude one another
+	// while the credential store and profile write run on a worker.
+	state := &d.localCodex
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	if state.artifactSaving || state.artifactEditorState == artifactEditorSaving {
+		return nil, errArtifactEditorSaving
+	}
+	if state.artifactEditorState != artifactEditorClean {
+		return nil, errArtifactEditorOpen
+	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	previous := d.session
+	if d.quitting.Load() {
+		return nil, errors.New("DESKTOP_HOST_NOT_READY")
+	}
 	if d.fixedServer && (previous == nil || !previous.profileInvalid.Load() ||
 		profile.Origin != previous.server.String() || profile.InstanceID == previous.instanceID) {
 		return nil, errors.New("DESKTOP_SERVER_FIXED")
@@ -488,7 +509,7 @@ func (t *sessionTransport) clearRefreshSessionForServerChange() error {
 	// Keep the account and active task available unless the credential store
 	// confirms that the old refresh credential is gone.
 	if err := t.store.Delete(t.secretKey()); err != nil {
-		return errors.New("DESKTOP_CREDENTIAL_STORE_UNAVAILABLE")
+		return errDesktopCredentialStoreUnavailable
 	}
 	t.signedOut = true
 	t.clearAccount()
@@ -593,6 +614,7 @@ func (d *Desktop) deactivateServerForChange() {
 	state.status = LocalCodexStatus{}
 	state.lease = accountLease{}
 	state.submitting = false
+	state.setArtifactEditorStateLocked(artifactEditorClean, accountLease{})
 	state.updateLease = nil
 	state.mu.Unlock()
 	if win != nil && !win.IsDestroyed() {

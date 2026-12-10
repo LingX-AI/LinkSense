@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest"
 
 import type { LocalCodexEvent, LocalCodexTurn } from "./local-codex-bridge"
-import { applyLocalTurnEvent, visibleLocalTurns } from "./local-live-turns"
+import {
+  applyLocalTurnEvent,
+  applyLocalTurnEvents,
+  visibleLocalTurns,
+} from "./local-live-turns"
 
 const threadId = "fixture-thread"
 const turn = {
@@ -63,14 +67,90 @@ describe("local turn events", () => {
     ).toBe(false)
   })
 
-  it("uses final persisted items when a current turn outlives its first transcript read", () => {
-    const live = applyLocalTurnEvent([], delta)
+  it("uses refreshed terminal history over the same live turn and retains streamed-only fields", () => {
+    const live = applyLocalTurnEvents(
+      [],
+      [
+        delta,
+        {
+          ...identity,
+          kind: "itemCompleted",
+          item: { id: "command", kind: "command", output: "Finished" },
+        },
+        {
+          ...identity,
+          kind: "turnDiffUpdated",
+          diff: "diff --git a/note.txt b/note.txt",
+          truncated: true,
+        },
+      ]
+    )
+    const [running] = visibleLocalTurns([turn], live, threadId)
     const final = {
       ...turn,
       status: "interrupted",
       items: [{ id: delta.itemId, kind: "assistant", text: "Persisted text" }],
     } satisfies LocalCodexTurn
-    expect(visibleLocalTurns([final], live, threadId)).toEqual([final])
+    expect(visibleLocalTurns([final], live, threadId)).toEqual([
+      {
+        ...final,
+        diff: "diff --git a/note.txt b/note.txt",
+        truncated: true,
+        items: [
+          ...final.items,
+          { id: "command", kind: "command", output: "Finished" },
+        ],
+      },
+    ])
+    expect(running).toMatchObject({
+      status: "inProgress",
+      items: [
+        { id: delta.itemId, text: delta.delta },
+        { id: "command", output: "Finished" },
+      ],
+    })
+  })
+
+  it("reuses completed turn references across 50 streaming frames of a long transcript", () => {
+    const history = Array.from({ length: 100 }, (_, index): LocalCodexTurn => ({
+      id: `completed-${index}`,
+      status: "completed",
+      items: Array.from({ length: 10 }, (_, itemIndex) => ({
+        id: `item-${itemIndex}`,
+        kind: "assistant",
+        text: "Completed text",
+      })),
+    }))
+    const persisted = [...history, turn]
+    const recentlyCompleted = applyLocalTurnEvents(
+      [],
+      history.slice(-31).map((completedTurn) => ({
+        threadId,
+        turnId: completedTurn.id,
+        kind: "turnCompleted",
+        turn: completedTurn,
+      }))
+    )
+    let live = applyLocalTurnEvent(recentlyCompleted, delta)
+    const initial = visibleLocalTurns(persisted, live, threadId)
+    let projected = initial
+    let replacedCompletedTurns = 0
+    for (let frame = 0; frame < 50; frame++) {
+      live = applyLocalTurnEvent(live, { ...delta, delta: "+" })
+      projected = visibleLocalTurns(persisted, live, threadId)
+      replacedCompletedTurns += projected
+        .slice(0, -1)
+        .filter(
+          (completedTurn, index) => completedTurn !== initial[index]
+        ).length
+    }
+
+    expect(replacedCompletedTurns).toBe(0)
+    expect(projected.map((current) => current.id)).toEqual(
+      persisted.map((current) => current.id)
+    )
+    expect(projected.at(-1)?.items[0]?.text).toBe(delta.delta + "+".repeat(50))
+    expect(initial.at(-1)?.items[0]?.text).toBe(delta.delta)
   })
 
   it("keeps bounded command output, file patches, turn diff, and token usage on the native turn", () => {

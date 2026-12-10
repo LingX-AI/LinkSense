@@ -57,21 +57,25 @@ type LocalCodexSubmission struct {
 }
 
 type desktopLocalCodex struct {
-	checkMu            sync.Mutex
-	mu                 sync.Mutex
-	run                *desktopLocalCodexRun
-	status             LocalCodexStatus
-	lease              accountLease
-	closed             bool
-	submitting         bool
-	updateLease        *localCodexUpdateLease
-	activityScheduled  atomic.Bool
-	powerGeneration    uint64
-	dispatchActivity   func(func())
-	keepRunning        func()
-	acquireKeepRunning func() func()
-	computerPlatform   localCodexComputerPlatform
-	searchDirs         []string // nil uses the host's search directories
+	checkMu                sync.Mutex
+	mu                     sync.Mutex
+	run                    *desktopLocalCodexRun
+	status                 LocalCodexStatus
+	lease                  accountLease
+	closed                 bool
+	submitting             bool
+	artifactSaving         bool
+	artifactEditorState    localCodexArtifactEditorState
+	artifactEditorOwner    accountLease
+	artifactEditorRevision uint64
+	updateLease            *localCodexUpdateLease
+	activityScheduled      atomic.Bool
+	powerGeneration        uint64
+	dispatchActivity       func(func())
+	keepRunning            func()
+	acquireKeepRunning     func() func()
+	computerPlatform       localCodexComputerPlatform
+	searchDirs             []string // nil uses the host's search directories
 }
 
 type desktopLocalCodexRun struct {

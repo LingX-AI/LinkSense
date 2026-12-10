@@ -17,7 +17,9 @@ import type { ConversationDraftStorage } from "@/features/conversations/conversa
 import type { ComposerSendShortcut } from "@/lib/composer-send-shortcut"
 
 import type {
+  LocalArtifactEditorState,
   LocalCodexApprovalPolicy,
+  LocalCodexFileChange,
   LocalCodexPendingSubmission,
 } from "./local-codex-bridge"
 
@@ -26,6 +28,18 @@ export type TaskSubmissions = Record<string, LocalCodexPendingSubmission>
 export type TaskApprovalPolicies = Partial<
   Record<string, LocalCodexApprovalPolicy>
 >
+export type LocalArtifactEdit = {
+  original: string
+  draft: string
+  revision: string
+  lineBreak: "\n" | "\r\n" | "\r"
+}
+export type LocalArtifactRecovery = {
+  threadId: string
+  path: string
+  change?: LocalCodexFileChange
+  edit: LocalArtifactEdit
+}
 
 export const TaskSessionContext = createContext<{
   drafts: TaskDrafts
@@ -37,6 +51,15 @@ export const TaskSessionContext = createContext<{
   setApprovalPolicies: Dispatch<SetStateAction<TaskApprovalPolicies>>
   sendShortcut: ComposerSendShortcut | null
   setSendShortcut: (shortcut: ComposerSendShortcut | null) => void
+  artifactEditorState: LocalArtifactEditorState
+  setArtifactEditorState: Dispatch<SetStateAction<LocalArtifactEditorState>>
+  discardArtifactEdit: () => void
+  artifactRecovery: {
+    get: () => LocalArtifactRecovery | undefined
+    set: (draft: LocalArtifactRecovery | undefined) => void
+    hasPreview: () => boolean
+    setPreviewOpen: (open: boolean) => void
+  }
   submitting: boolean
   submit: (operation: () => Promise<void>) => Promise<void>
 } | null>(null)

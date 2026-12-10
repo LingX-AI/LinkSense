@@ -200,6 +200,32 @@ export function applyLocalTurnEvents(
   )
 }
 
+// Keep memoized transcript rows stable without retaining either immutable source.
+const visibleTurnMerges = new WeakMap<
+  LocalCodexTurn,
+  WeakMap<LocalCodexTurn, LocalCodexTurn>
+>()
+
+function mergeVisibleTurn(
+  persisted: LocalCodexTurn,
+  live: LocalCodexTurn
+): LocalCodexTurn {
+  let byLive = visibleTurnMerges.get(persisted)
+  if (!byLive) {
+    byLive = new WeakMap()
+    visibleTurnMerges.set(persisted, byLive)
+  }
+  const cached = byLive.get(live)
+  if (cached) return cached
+
+  const merged =
+    persisted.status === "inProgress"
+      ? mergeTurns(persisted, live)
+      : mergeTurns(live, persisted)
+  byLive.set(live, merged)
+  return merged
+}
+
 export function visibleLocalTurns(
   history: readonly LocalCodexTurn[],
   live: readonly LocalLiveTurn[],
@@ -210,10 +236,7 @@ export function visibleLocalTurns(
     if (entry.threadId !== threadId) continue
     const { turn } = entry
     const persisted = all.get(turn.id)
-    if (!persisted) all.set(turn.id, turn)
-    else if (persisted.status === "inProgress")
-      all.set(turn.id, mergeTurns(persisted, turn))
-    else all.set(turn.id, mergeTurns(turn, persisted))
+    all.set(turn.id, persisted ? mergeVisibleTurn(persisted, turn) : turn)
   }
   return [...all.values()]
 }

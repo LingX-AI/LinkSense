@@ -25,9 +25,13 @@ import (
 // The window picker and AX executor are synthetic and never touch a real window.
 func TestNativeWorkbenchComputerUse(t *testing.T) {
 	const (
-		model  = "gpt-5.5"
-		label  = "Synthetic Editor — Quarterly launch handoff, review notes and approvals"
-		prompt = "Run the approved fixture in my synthetic editor."
+		model        = "gpt-5.5"
+		label        = "Synthetic Editor — Quarterly launch handoff, review notes and approvals"
+		prompt       = "Run the approved fixture in my synthetic editor."
+		editorFile   = "native-workbench-editor-fixture.txt"
+		editorSeed   = "Original local fixture."
+		editorBefore = "Native Codex 文字."
+		editorReply  = "The editor fixture is ready."
 	)
 	input := "  Synthetic <note>" + strings.Repeat("\nContinuation 文字", 24) + "\nLast approved line."
 	cli, status := discoverLocalCodex(t.Context(), os.Getenv("LINKSENSE_TEST_CODEX_PATH"))
@@ -132,7 +136,7 @@ func TestNativeWorkbenchComputerUse(t *testing.T) {
 			if r.Method != http.MethodPost || r.Header.Get("Cookie") != "" ||
 				r.Header.Get("Authorization") != fmt.Sprintf("Bearer computer-fixture-%d", step) ||
 				json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<20)).Decode(&body) != nil ||
-				body.Model != model || !body.Stream || step < 1 || step > 7 {
+				body.Model != model || !body.Stream || step < 1 || step > 9 {
 				return fail("invalid desktop inference fixture request")
 			}
 			if step == 3 || step == 5 || step == 7 {
@@ -151,7 +155,8 @@ func TestNativeWorkbenchComputerUse(t *testing.T) {
 				}
 			}
 			w.Header().Set("Content-Type", "text/event-stream")
-			if step == 7 {
+			switch step {
+			case 7:
 				w.WriteHeader(http.StatusOK)
 				w.(http.Flusher).Flush()
 				parked.Store(true)
@@ -159,6 +164,18 @@ func TestNativeWorkbenchComputerUse(t *testing.T) {
 				case <-r.Context().Done():
 				case <-finish:
 				}
+				return true
+			case 8:
+				localCodexSSEFixture(t, w, step, map[string]any{
+					"type": "custom_tool_call", "id": "patch-item", "call_id": "patch-call", "name": "apply_patch",
+					"input": "*** Begin Patch\n*** Update File: " + editorFile + "\n@@\n-" + editorSeed + "\n+" + editorBefore + "\n*** End Patch",
+				}, "")
+				return true
+			case 9:
+				localCodexSSEFixture(t, w, step, map[string]any{
+					"type": "message", "id": "editor-reply", "role": "assistant", "status": "completed",
+					"content": []map[string]any{{"type": "output_text", "text": editorReply, "annotations": []any{}}},
+				}, editorReply)
 				return true
 			}
 			index := (step - 1) / 2
@@ -222,18 +239,22 @@ func TestNativeWorkbenchComputerUse(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	fillComposer := func(text string) {
+		t.Helper()
+		if _, err := page.Eval(`(() => {
+			const field = ` + composer + `;
+			Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), 'value').set.call(field, ` + strconv.Quote(text) + `);
+			field.dispatchEvent(new Event('input', {bubbles: true}));
+		})()`); err != nil {
+			t.Fatal(err)
+		}
+	}
 	approval := func(kind, action string) string {
 		return `document.querySelector('[data-slot="desktop-local-approval"][data-kind="` + kind + `"] button[data-action="` + action + `"]')`
 	}
 	click(`[...` + composer + `.form.querySelectorAll('button')].find(button => button.textContent.trim() === "Choose folder")`)
 	whiteboxWait(t, page, `[...document.querySelectorAll('button')].some(button => button.textContent.trim() === `+strconv.Quote(filepath.Base(workspace))+`)`)
-	if _, err := page.Eval(`(() => {
-		const field = ` + composer + `;
-		Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), 'value').set.call(field, ` + strconv.Quote(prompt) + `);
-		field.dispatchEvent(new Event('input', {bubbles: true}));
-	})()`); err != nil {
-		t.Fatal(err)
-	}
+	fillComposer(prompt)
 	const send = composer + `?.form.querySelector('button[type="submit"]')`
 	readyFrame := win.Bounds()
 	win.SetBounds(mygo.Rectangle{
@@ -326,6 +347,21 @@ func TestNativeWorkbenchComputerUse(t *testing.T) {
 			const composer = composerElement.getBoundingClientRect()
 			const toolbar = composerElement.querySelector('[data-slot="desktop-local-composer-toolbar"]')?.getBoundingClientRect()
 			const toolbarControls = Array.from(composerElement.querySelectorAll('[data-slot="desktop-local-composer-toolbar"] button, [data-slot="desktop-local-composer-toolbar"] [role="combobox"]'))
+			const stopTurn = composerElement.querySelector('[data-action="stop-turn"]')
+			const send = composerElement.querySelector('button[type="submit"]')
+			const model = composerElement.querySelector('button[aria-label="Choose model and reasoning effort"]')
+			const folder = composerElement.querySelector('[data-slot="desktop-local-composer-folder"]')
+			const centerY = control => {
+				const rect = control.getBoundingClientRect()
+				return rect.top + rect.height / 2
+			}
+			const fullSize = control => {
+				const rect = control?.getBoundingClientRect()
+				return rect && rect.width >= 40 && rect.height >= 40
+			}
+			const singleRow = stopTurn && send && model?.title === 'Fixture model' &&
+				folder?.textContent.trim() === `+strconv.Quote(filepath.Base(workspace))+` &&
+				toolbarControls.concat(folder).every(control => Math.abs(centerY(control) - centerY(send)) <= 1)
 			// Both decisions must be reachable without scrolling the review.
 			card.parentElement.scrollTop = 0
 			const deny = `+approval("computerType", "deny")+`;
@@ -349,6 +385,8 @@ func TestNativeWorkbenchComputerUse(t *testing.T) {
 				sidebarTitle && taskTitle && Math.abs(sidebarTitle.bottom - taskTitle.bottom) <= 1 &&
 				toolbar && toolbar.left >= composer.left && toolbar.right <= composer.right &&
 				toolbar.top >= composer.top && toolbar.bottom <= composer.bottom &&
+				(innerWidth !== `+strconv.Itoa(desktopMinimumWindowWidth)+` || singleRow) &&
+				fullSize(stopTurn) && fullSize(send) &&
 				document.querySelector('[data-slot^="desktop-workbench-brand"]') === null &&
 				transcript && !transcript.contains(button) && hittable(deny) && hittable(button) &&
 				hittable(`+stopComputer+`) && toolbarControls.every(ready);
@@ -434,6 +472,7 @@ func TestNativeWorkbenchComputerUse(t *testing.T) {
 		setNativeWorkbenchSidebar(t, page, true)
 	}
 	assertNativeWorkbenchArtifactLayouts(t, win, artifactName)
+	assertNativeWorkbenchTaskFiles(t, win, workspace)
 	click(typeAction)
 	waitNativeWorkbench(t, 15*time.Second, "the last inference stream", parked.Load)
 	if failed, err := page.Eval(`document.querySelector('[data-slot="desktop-local-transcript"]').innerText.includes("Could not load local chats.")`); err != nil || failed != false {
@@ -455,11 +494,155 @@ func TestNativeWorkbenchComputerUse(t *testing.T) {
 		t.Fatalf("after native interruption: update admission %v, %v", guard, err)
 	}
 	guard.release()
+	if err := os.WriteFile(filepath.Join(workspace, editorFile), []byte(editorSeed+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fillComposer("Update the local text fixture for review and editing.")
+	click(send)
+	whiteboxWait(t, page, `document.querySelector('[data-slot="desktop-local-transcript"]')?.innerText.includes(`+
+		strconv.Quote(editorReply)+`) === true && document.querySelector('[data-action="stop-turn"]') === null`)
+	assertNativeWorkbenchArtifactEditor(t, win, workspace, editorFile, editorSeed, editorBefore)
 	_, authorized, _ := executor.snapshot()
 	if workspacePicks.Load() != 1 || platform.picks.Load() != 1 || executor.observeCount() != 1 || authorized != 1 ||
-		grants.Load() != 7 || requests.Load() != 7 || cloudWrites.Load() != 0 {
+		grants.Load() != 9 || requests.Load() != 9 || cloudWrites.Load() != 0 {
 		t.Fatalf("got workspace picks=%d window picks=%d observes=%d authorizations=%d grants=%d inference=%d cloud writes=%d",
 			workspacePicks.Load(), platform.picks.Load(), executor.observeCount(), authorized, grants.Load(), requests.Load(), cloudWrites.Load())
+	}
+}
+
+func assertNativeWorkbenchTaskFiles(t *testing.T, win *mygo.Window, workspace string) {
+	t.Helper()
+	const name = "quick-open-unchanged.txt"
+	const contents = "Read from the selected task folder."
+	const matchedLine = "Source line found by task search."
+	const secondContents = "Another file in the same task folder."
+	const secondName = "long-document-name-for-checking-the-recent-file-switcher-and-preview-header.txt"
+	folder := filepath.Join(workspace, "documents")
+	if err := os.Mkdir(folder, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(folder, name), []byte(contents+"\n"+matchedLine+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(folder, secondName), []byte(secondContents+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	page := win.Page()
+	frame := win.Bounds()
+	defer win.SetBounds(frame)
+	const trigger = `document.querySelector('[data-slot="desktop-workbench-file-browser-toggle"]')`
+	const dialog = `document.querySelector('[data-slot="desktop-local-file-browser"]')`
+	const input = dialog + `?.querySelector('[role="combobox"]')`
+	const preview = `document.querySelector('[data-slot="desktop-local-artifact-preview"]')`
+	const explorerToggle = `document.querySelector('[data-slot="desktop-workbench-task-folder-toggle"]')`
+	const explorer = `document.querySelector('[data-slot="desktop-local-task-folder"]')`
+	const directory = explorer + `?.querySelector('button[title="documents"]')`
+	file := func(name string) string {
+		return explorer + `?.querySelector(` + strconv.Quote(`button[title="documents/`+name+`"]`) + `)`
+	}
+	eval := func(script string) {
+		t.Helper()
+		if _, err := page.Eval(script); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, size := range []struct{ width, height int }{
+		{desktopMinimumWindowWidth, desktopMinimumWindowHeight},
+		{900, 600},
+		{1200, 800},
+	} {
+		win.SetBounds(mygo.Rectangle{X: frame.X, Y: frame.Y, Width: size.width, Height: size.height})
+		whiteboxWait(t, page, fmt.Sprintf(`(() => {
+			const button = %s
+			const rect = button?.getBoundingClientRect()
+			return innerWidth === %d && innerHeight === %d && rect &&
+				button.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2))
+		})()`, trigger, size.width, size.height))
+		eval(`(() => {
+			const button = ` + trigger + `
+			button.focus();
+			button.dispatchEvent(new KeyboardEvent('keydown', {key: 'p', metaKey: true, bubbles: true, cancelable: true}))
+		})()`)
+		whiteboxWait(t, page, `(() => {
+			const popup = `+dialog+`;
+			const search = `+input+`
+			const rect = popup?.getBoundingClientRect()
+			const folder = [...(popup?.querySelectorAll('[role="option"]') ?? [])].find(item => item.title === "documents")
+			return rect && folder && search === document.activeElement &&
+				rect.left >= 0 && rect.top >= 0 && rect.right <= innerWidth && rect.bottom <= innerHeight &&
+				document.documentElement.scrollWidth <= innerWidth
+		})()`)
+		eval(`(() => {
+			const search = ` + input + `
+			Object.getOwnPropertyDescriptor(Object.getPrototypeOf(search), 'value').set.call(search, 'quick-open');
+			search.dispatchEvent(new Event('input', {bubbles: true}))
+		})()`)
+		whiteboxWait(t, page, dialog+`?.querySelector('[role="option"][aria-selected="true"]')?.title === `+strconv.Quote("documents/"+name))
+		eval(input + `.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true, cancelable: true}))`)
+		whiteboxWait(t, page, dialog+` === null && `+preview+`?.querySelector('.cm-line')?.textContent === `+strconv.Quote(contents))
+		eval(preview + `?.querySelector('button[aria-label="Close"]')?.click()`)
+		whiteboxWait(t, page, preview+` === null && document.activeElement === `+trigger)
+
+		eval(trigger + `.dispatchEvent(new KeyboardEvent('keydown', {key: 'F', metaKey: true, shiftKey: true, bubbles: true, cancelable: true}))`)
+		whiteboxWait(t, page, input+`?.placeholder === 'Search file contents' && document.activeElement === `+input)
+		eval(`(() => {
+			const search = ` + input + `
+			Object.getOwnPropertyDescriptor(Object.getPrototypeOf(search), 'value').set.call(search, 'found by task');
+			search.dispatchEvent(new Event('input', {bubbles: true}))
+		})()`)
+		whiteboxWait(t, page, dialog+`?.querySelector('[role="option"][aria-selected="true"]')?.textContent.includes(`+strconv.Quote(matchedLine)+`)`)
+		eval(input + `.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true, cancelable: true}))`)
+		whiteboxWait(t, page, `(() => {
+			const editor = `+preview+`?.querySelector('.cm-content');
+			const line = getSelection()?.anchorNode?.parentElement?.closest('.cm-line');
+			return `+dialog+` === null && editor && editor === document.activeElement &&
+				editor.contains(line) && line.textContent === `+strconv.Quote(matchedLine)+`
+		})()`)
+		eval(preview + `?.querySelector('button[aria-label="Close"]')?.click()`)
+		whiteboxWait(t, page, preview+` === null && document.activeElement === `+trigger)
+
+		eval(explorerToggle + `.click()`)
+		whiteboxWait(t, page, `Boolean(`+directory+`) && document.activeElement === `+explorer+`?.querySelector('h2')`)
+		eval(directory + `.click()`)
+		whiteboxWait(t, page, `Boolean(`+file(secondName)+`) && document.activeElement === `+explorer+`?.querySelector('h2') &&
+			document.activeElement.textContent === 'documents'`)
+		eval(file(secondName) + `.click()`)
+		layout := "focused"
+		if size.width == 1200 {
+			layout = "docked"
+		}
+		whiteboxWait(t, page, `(() => {
+			const pane = `+preview+`
+			const folder = `+explorer+`
+			const controls = Array.from(pane?.querySelectorAll(':scope > header button') ?? [])
+			const composer = document.querySelector('[data-slot="desktop-local-composer"]')
+			const paneBounds = pane?.getBoundingClientRect()
+			const centerIsHittable = element => {
+				const {left, right, top, bottom} = element.getBoundingClientRect()
+				return left >= 0 && right <= innerWidth && top >= 0 && bottom <= innerHeight &&
+					element.contains(document.elementFromPoint((left + right) / 2, (top + bottom) / 2))
+			}
+			return pane?.dataset.layout === `+strconv.Quote(layout)+` && pane.contains(folder) &&
+				controls.length >= 5 && controls.every(centerIsHittable) &&
+				pane.querySelector('.cm-line')?.textContent === `+strconv.Quote(secondContents)+` &&
+				(pane.dataset.layout !== 'docked' || composer?.getBoundingClientRect().right <= paneBounds.left) &&
+				`+file(secondName)+`?.getAttribute('aria-current') === 'true' &&
+				document.activeElement === pane.querySelector('button[aria-label="Close"]') &&
+				document.documentElement.scrollWidth <= innerWidth
+		})()`)
+		eval(preview + `?.querySelector('[data-slot="desktop-local-recent-files"]')?.click()`)
+		firstFile := `Array.from(document.querySelectorAll('[role="menuitemradio"]')).find(item => item.title === ` + strconv.Quote("documents/"+name) + `)`
+		whiteboxWait(t, page, `Boolean(`+firstFile+`)`)
+		eval(`(` + firstFile + `).click()`)
+		whiteboxWait(t, page, preview+`?.querySelector('.cm-line')?.textContent === `+strconv.Quote(contents)+` &&
+			`+preview+`?.contains(`+explorer+`) && `+file(name)+`?.getAttribute('aria-current') === 'true' &&
+			document.activeElement === `+preview+`?.querySelector('button[aria-label="Close"]')`)
+		eval(preview + `?.querySelector('button[aria-label="Close"]')?.click()`)
+		whiteboxWait(t, page, preview+` === null && document.activeElement === `+explorerToggle)
+		eval(explorer + `?.querySelector('button[aria-label="Go to parent folder"]')?.click()`)
+		whiteboxWait(t, page, `Boolean(`+directory+`) && document.activeElement === `+directory)
+		eval(explorer + `?.querySelector('button[aria-label="Collapse folder browser"]')?.click()`)
+		whiteboxWait(t, page, explorer+` === null && document.activeElement === `+explorerToggle)
 	}
 }
 
@@ -509,6 +692,7 @@ func assertNativeWorkbenchHomeLayout(t *testing.T, win *mygo.Window) {
 				const approval = form?.querySelector('[data-slot="desktop-local-approval-mode"]')
 				const model = form?.querySelector('button[aria-label="Choose model and reasoning effort"]')
 				const send = form?.querySelector('button[type="submit"]')
+				const inputPicker = form?.querySelector('input[type="file"]')
 				const main = document.querySelector('main')
 				const sidebar = document.querySelector('#desktop-workbench-sidebar')
 				const bounds = element => element?.getBoundingClientRect()
@@ -535,6 +719,7 @@ func assertNativeWorkbenchHomeLayout(t *testing.T, win *mygo.Window) {
 				})
 				return location.pathname === '/desktop/workbench/local' &&
 					controls.every(visible) && focusable.every(hittable) &&
+					inputPicker?.hidden && inputPicker.getClientRects().length === 0 &&
 					formBounds && toolbarBounds &&
 					toolbarBounds.left >= formBounds.left && toolbarBounds.right <= formBounds.right &&
 					toolbarBounds.top >= formBounds.top && toolbarBounds.bottom <= formBounds.bottom &&
@@ -760,6 +945,123 @@ func assertNativeWorkbenchArtifactLayouts(t *testing.T, win *mygo.Window, name s
 	})()`)
 	captureWorkbenchPage(t, win, "local-artifact-docked-1200x800")
 	closePreview(overviewToggle)
+}
+
+func assertNativeWorkbenchArtifactEditor(t *testing.T, win *mygo.Window, workspace, name, seed, before string) {
+	t.Helper()
+	page := win.Page()
+	assertFile := func(text string) {
+		t.Helper()
+		data, err := os.ReadFile(filepath.Join(workspace, name))
+		if err != nil || string(data) != text+"\n" {
+			t.Fatalf("unexpected local editor fixture bytes: got %q, want %q; err=%v", data, text+"\n", err)
+		}
+	}
+	assertFile(before)
+	click := func(control string) {
+		t.Helper()
+		whiteboxWait(t, page, `(`+control+`)?.disabled === false`)
+		if _, err := page.Eval(`(` + control + `).click()`); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const (
+		overviewToggle = `document.querySelector('[data-slot="desktop-local-task-overview-toggle"]')`
+		pane           = `document.querySelector('[data-slot="desktop-local-artifact-preview"]')`
+		editor         = pane + `?.querySelector('[data-slot="desktop-local-code-editor"] [contenteditable="true"]')`
+		save           = pane + `?.querySelector('button[aria-keyshortcuts="Meta+S Control+S"]')`
+		closePreview   = pane + `?.querySelector('button[aria-label="Close"]')`
+		confirmation   = `document.querySelector('[role="alertdialog"]')`
+	)
+	controlNamed := func(role, label string) string {
+		return `Array.from(` + pane + `?.querySelectorAll(` + strconv.Quote(role) + `) ?? []).find(
+			control => control.textContent.trim() === ` + strconv.Quote(label) + `)`
+	}
+	click(overviewToggle)
+	click(`Array.from(document.querySelectorAll('#desktop-local-artifacts button')).find(
+		button => button.getAttribute('aria-label') === ` + strconv.Quote("View diff for "+name) + `)`)
+	diffTab := controlNamed(`[role="tab"]`, "Diff")
+	whiteboxWait(t, page, `(() => {
+		const figure = Array.from(`+pane+`?.querySelectorAll('figure') ?? []).find(
+			figure => figure.querySelector('figcaption')?.textContent === 'Changes reported by Codex')
+		return (`+diffTab+`)?.getAttribute('aria-selected') === 'true' &&
+			figure?.querySelector('[data-kind="delete"]')?.textContent.includes(`+strconv.Quote("-"+seed)+`) === true &&
+			figure?.querySelector('[data-kind="add"]')?.textContent.includes(`+strconv.Quote("+"+before)+`) === true
+	})()`)
+	click(controlNamed(`[role="tab"]`, "File"))
+	whiteboxWait(t, page, pane+`?.querySelector('[data-slot="desktop-local-code-editor"] .cm-line')?.textContent === `+
+		strconv.Quote(before))
+	click(pane + `?.querySelector('button[aria-label="Find in file"]')`)
+	whiteboxWait(t, page, `document.activeElement === `+pane+`?.querySelector('.cm-search input[name="search"]')`)
+	if _, err := page.Eval(`document.activeElement.dispatchEvent(new KeyboardEvent('keydown', {
+		key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true, cancelable: true
+	}))`); err != nil {
+		t.Fatal(err)
+	}
+	whiteboxWait(t, page, pane+` !== null && `+pane+`?.querySelector('.cm-search') === null`)
+	click(controlNamed("button", "Edit"))
+	whiteboxWait(t, page, `(() => {
+		const panel = `+pane+`
+		const field = `+editor+`
+		const bounds = panel?.getBoundingClientRect()
+		const rect = field?.closest('.cm-editor')?.getBoundingClientRect()
+		return panel?.dataset.layout === 'docked' && document.activeElement === field &&
+			rect?.height > 40 && rect.left >= bounds.left && rect.right <= bounds.right &&
+			rect.top >= bounds.top && rect.bottom <= bounds.bottom + 1 &&
+			document.documentElement.scrollWidth <= innerWidth
+	})()`)
+
+	replaceDraft := func(text string) {
+		t.Helper()
+		if _, err := page.Eval(`(() => {
+			const field = ` + editor + `
+			field.focus()
+			field.dispatchEvent(new KeyboardEvent('keydown', {
+				key: 'a', code: 'KeyA', metaKey: true, bubbles: true, cancelable: true
+			}))
+			const clipboardData = new DataTransfer()
+			clipboardData.setData('text/plain', ` + strconv.Quote(text+"\n") + `)
+			field.dispatchEvent(new ClipboardEvent('paste', {clipboardData, bubbles: true, cancelable: true}))
+		})()`); err != nil {
+			t.Fatal(err)
+		}
+		whiteboxWait(t, page, editor+`?.querySelector('.cm-line')?.textContent === `+strconv.Quote(text)+` &&
+			(`+save+`)?.disabled === false`)
+	}
+	const after = "Saved in LinkSense 日本語."
+	replaceDraft(after)
+	assertFile(before)
+	if _, err := page.Eval(editor + `.dispatchEvent(new KeyboardEvent('keydown', {
+		key: 's', code: 'KeyS', metaKey: true, bubbles: true, cancelable: true
+	}))`); err != nil {
+		t.Fatal(err)
+	}
+	whiteboxWait(t, page, pane+`?.querySelector('[role="status"]')?.textContent === 'Saved on this computer.' &&
+		(`+save+`)?.disabled === true`)
+	assertFile(after)
+
+	click(diffTab)
+	whiteboxWait(t, page, `(() => {
+		const figure = Array.from(`+pane+`?.querySelectorAll('figure') ?? []).find(
+			figure => figure.querySelector('figcaption')?.textContent === 'Changes just saved')
+		return figure?.querySelector('[data-kind="delete"]')?.textContent.includes(`+strconv.Quote("-"+before)+`) === true &&
+			figure?.querySelector('[data-kind="add"]')?.textContent.includes(`+strconv.Quote("+"+after)+`) === true
+	})()`)
+	captureWorkbenchPage(t, win, "local-artifact-saved-diff")
+
+	click(controlNamed(`[role="tab"]`, "File"))
+	whiteboxWait(t, page, editor+`?.querySelector('.cm-line')?.textContent === `+strconv.Quote(after))
+	const draft = "Unsaved draft."
+	replaceDraft(draft)
+	click(closePreview)
+	click(confirmation + `?.querySelector('[data-slot="alert-dialog-cancel"]')`)
+	whiteboxWait(t, page, confirmation+` === null && `+editor+`?.querySelector('.cm-line')?.textContent === `+
+		strconv.Quote(draft)+` && (`+save+`)?.disabled === false`)
+	assertFile(after)
+	click(closePreview)
+	click(confirmation + `?.querySelector('[data-slot="alert-dialog-action"]')`)
+	whiteboxWait(t, page, pane+` === null && `+confirmation+` === null && document.activeElement === `+overviewToggle)
+	assertFile(after)
 }
 
 func waitNativeWorkbench(

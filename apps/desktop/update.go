@@ -1416,32 +1416,57 @@ func (d *Desktop) startUpdates() {
 }
 
 func (d *Desktop) beforeQuit(event *mygo.QuitEvent) {
+	if event.SessionEnding {
+		d.quitting.Store(true)
+	}
 	updates := d.updateController()
 	restarting := updates != nil && updates.restartingForQuit()
 	if updates != nil && !updates.beforeQuit(event.SessionEnding) {
 		event.PreventDefault()
 		return
 	}
-	if event.SessionEnding || restarting || !d.localCodexHasActiveWork() {
+	if event.SessionEnding {
 		return
 	}
-	tx := locales.In(desktopCurrentLocale())
-	result, err := showActiveWorkQuitConfirmation(mygo.MessageOptions{
-		Parent:             d.mainWindow(),
-		Type:               mygo.MessageWarning,
-		Message:            tx.QuitActiveWorkTitle(),
-		Detail:             tx.QuitActiveWorkDetail(),
-		Buttons:            []string{tx.QuitActiveWorkCancel(), tx.QuitActiveWorkConfirm()},
-		DefaultButton:      0,
-		CancelButton:       0,
-		DestructiveButtons: []int{1},
-	})
-	if err != nil || result.Button != 1 {
-		event.PreventDefault()
+	parent := d.mainWindow()
+	if parent != nil && parent.IsDestroyed() {
+		parent = nil
 	}
+	if d.confirmArtifactEditorDeparture(parent) != nil {
+		event.PreventDefault()
+		return
+	}
+	_, revision := d.artifactEditorState()
+	if !restarting && d.localCodexHasActiveWork() {
+		tx := locales.In(desktopCurrentLocale())
+		result, err := showActiveWorkQuitConfirmation(mygo.MessageOptions{
+			Parent:             parent,
+			Type:               mygo.MessageWarning,
+			Message:            tx.QuitActiveWorkTitle(),
+			Detail:             tx.QuitActiveWorkDetail(),
+			Buttons:            []string{tx.QuitActiveWorkCancel(), tx.QuitActiveWorkConfirm()},
+			DefaultButton:      0,
+			CancelButton:       0,
+			DestructiveButtons: []int{1},
+		})
+		if err != nil || result.Button != 1 {
+			event.PreventDefault()
+			return
+		}
+	}
+	state := &d.localCodex
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	if state.artifactSaving || state.artifactEditorState == artifactEditorSaving ||
+		(state.artifactEditorState != artifactEditorClean && state.artifactEditorRevision != revision) {
+		event.PreventDefault()
+		return
+	}
+	d.quitting.Store(true)
 }
 
 func (d *Desktop) updateQuitCanceled() {
+	d.quitting.Store(false)
 	if updates := d.updateController(); updates != nil {
 		updates.quitCanceled()
 	}

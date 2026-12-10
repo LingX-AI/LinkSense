@@ -59,6 +59,7 @@ import { LocalTask } from "./local-task"
 import { desktopLocalPath } from "./paths"
 import type { LocalCodexWorkbench } from "./use-local-codex"
 import { WorkbenchHistoryLink, WorkbenchLoadMore } from "./workbench-parts"
+import { useDesktopTaskSession } from "./workbench-session"
 
 const codexInstallGuide = "https://learn.chatgpt.com/docs/codex/cli"
 
@@ -75,6 +76,8 @@ export function LocalHistory({
   const cache = useQueryClient()
   const navigate = useNavigate()
   const { runtimeId, inRuntime } = codex
+  const { artifactEditorState } = useDesktopTaskSession()
+  const hasUnsavedArtifact = artifactEditorState !== "clean"
   const [renaming, setRenaming] = useState<LocalCodexThread>()
   const [deleting, setDeleting] = useState<LocalCodexThread>()
   const [renameValue, setRenameValue] = useState("")
@@ -136,7 +139,7 @@ export function LocalHistory({
   }
   const deleteThread = async () => {
     const thread = deleting
-    if (!thread || pending) return
+    if (!thread || pending || (hasUnsavedArtifact && selectedThreadId === thread.id)) return
     setPending("delete")
     setMutationFailed(false)
     try {
@@ -240,7 +243,10 @@ export function LocalHistory({
                     </DropdownMenuItem>
                     <DropdownMenuItem
                       variant="destructive"
-                      disabled={status === "running"}
+                      disabled={
+                        status === "running" ||
+                        (hasUnsavedArtifact && selectedThreadId === thread.id)
+                      }
                       onClick={() => {
                         setMutationFailed(false)
                         setDeleting(thread)
@@ -343,7 +349,10 @@ export function LocalHistory({
             </AlertDialogCancel>
             <AlertDialogAction
               variant="destructive"
-              disabled={pending === "delete"}
+              disabled={
+                pending === "delete" ||
+                (hasUnsavedArtifact && selectedThreadId === deleting?.id)
+              }
               onClick={() => void deleteThread()}
             >
               {pending === "delete" && <Spinner data-icon="inline-start" />}

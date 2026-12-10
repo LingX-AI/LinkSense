@@ -90,5 +90,14 @@
   "quitActiveWorkTitle": "Une tâche locale est toujours active",
   "quitActiveWorkDetail": "Quitter LinkSense arrête les étapes actives, les approbations en attente et Computer Use. Fermer la fenêtre laisse le travail continuer en arrière-plan.",
   "quitActiveWorkConfirm": "Quitter quand même",
-  "quitActiveWorkCancel": "Annuler"
+  "quitActiveWorkCancel": "Annuler",
+  "artifactUnsavedTitle": "Modifications non enregistrées",
+  "artifactEditorOpenTitle": "L’éditeur de fichiers est ouvert",
+  "artifactUnsavedDetail": "Si vous continuez, vos modifications seront perdues. Annulez pour revenir et les enregistrer.",
+  "artifactDiscardChanges": "Ignorer les modifications",
+  "artifactSaveInProgress": "Attendez la fin de l’enregistrement du fichier, puis réessayez.",
+  "artifactHistoryBlocked": "Enregistrez ou abandonnez les modifications, puis fermez l’éditeur de fichiers avant de revenir en arrière ou d’avancer.",
+  "artifactServerSwitchBlocked": "Enregistrez ou abandonnez les modifications, puis fermez l’éditeur de fichiers avant de changer de serveur.",
+  "reloadPage": "Recharger",
+  "forceReloadPage": "Forcer le rechargement"
 }

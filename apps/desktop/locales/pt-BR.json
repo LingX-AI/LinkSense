@@ -90,5 +90,14 @@
   "quitActiveWorkTitle": "Ainda há trabalho local ativo",
   "quitActiveWorkDetail": "Sair do LinkSense interrompe turnos ativos, aprovações pendentes e o Computer Use. Fechar a janela mantém o trabalho em segundo plano.",
   "quitActiveWorkConfirm": "Sair mesmo assim",
-  "quitActiveWorkCancel": "Cancelar"
+  "quitActiveWorkCancel": "Cancelar",
+  "artifactUnsavedTitle": "Alterações não salvas no arquivo",
+  "artifactEditorOpenTitle": "O editor de arquivos está aberto",
+  "artifactUnsavedDetail": "Se você continuar, as alterações serão perdidas. Cancele para voltar e salvá-las.",
+  "artifactDiscardChanges": "Descartar alterações",
+  "artifactSaveInProgress": "Aguarde o arquivo ser salvo e tente novamente.",
+  "artifactHistoryBlocked": "Salve ou descarte as alterações e feche o editor de arquivos antes de voltar ou avançar.",
+  "artifactServerSwitchBlocked": "Salve ou descarte as alterações e feche o editor de arquivos antes de trocar de servidor.",
+  "reloadPage": "Recarregar",
+  "forceReloadPage": "Forçar recarregamento"
 }

@@ -2,6 +2,7 @@ import {
   memo,
   useCallback,
   useEffect,
+  useEffectEvent,
   useId,
   useImperativeHandle,
   useLayoutEffect,
@@ -36,6 +37,7 @@ import {
   FilesIcon,
   FolderOpenIcon,
   FolderSearchIcon,
+  FolderTreeIcon,
   PaperclipIcon,
   LaptopIcon,
   ShieldCheckIcon,
@@ -79,6 +81,11 @@ import {
 } from "@/components/ui/select"
 import { Spinner } from "@/components/ui/spinner"
 import { Textarea } from "@/components/ui/textarea"
+import {
+  ActionTooltipContent,
+  Tooltip,
+  TooltipTrigger,
+} from "@/components/ui/tooltip"
 import { ConversationModelSelector } from "@/features/conversations/conversation-model-selector"
 import type { ConversationThreadNavigation } from "@/features/conversations/conversation-message-list"
 import { useConversationScroll } from "@/features/conversations/use-conversation-scroll"
@@ -94,6 +101,7 @@ import { formatFileSize } from "@/i18n/date"
 import {
   LocalArtifactPreview,
   localArtifactDockWidth,
+  type LocalArtifactPreviewActions,
   type LocalArtifactTarget,
 } from "./local-artifact-preview"
 import {
@@ -113,7 +121,10 @@ import { LocalComputerStatus } from "./local-computer-status"
 import { recordDesktopTranscriptItemCount } from "./desktop-performance"
 import { LocalFileChangeReview, LocalUnifiedDiff } from "./local-diff"
 import { localFileLabel } from "./local-file-label"
+import { LocalFileBrowser, type FileSearchMode } from "./local-file-browser"
+import { hasLocalFileDiff } from "./local-file-change"
 import { LocalTaskApprovals, LocalTaskQuestions } from "./local-task-actions"
+import { LocalRecentFiles, LocalTaskFolder } from "./local-task-folder"
 import { LocalTaskOverview } from "./local-task-overview"
 import { visibleLocalTurns } from "./local-live-turns"
 import { desktopLocalPath } from "./paths"
@@ -124,6 +135,7 @@ import { useDesktopTaskSession } from "./workbench-session"
 
 const maxPromptBytes = 128 * 1024
 const maxLocalImages = 4
+const maxRecentTaskFiles = 8
 const localTranscriptVirtualizationThreshold = 30
 const localTranscriptItemsPerRow = 8
 const localTranscriptStaticItemLimit = 64
@@ -162,6 +174,16 @@ function taskOverviewMatches() {
 
 type Selection = { model: string; effort: ReasoningEffort }
 type LocalImageDraft = LocalCodexImage & { previewUrl: string }
+type RecentTaskFile = Pick<LocalArtifactTarget, "path" | "change">
+
+function taskFileKey(path: string, cwd: string) {
+  // Browsing produces relative paths. Codex changes can use absolute paths.
+  const root = cwd.replaceAll("\\", "/").replace(/\/+$/u, "")
+  const normalized = path.replaceAll("\\", "/")
+  return normalized.startsWith(`${root}/`)
+    ? normalized.slice(root.length + 1)
+    : normalized
+}
 
 export function LocalTask({
   threadId,
@@ -193,7 +215,7 @@ export function LocalTask({
   const { user } = useAuth()
   const navigate = useNavigate()
   const cache = useQueryClient()
-  const { approvalPolicies, setApprovalPolicies, sendShortcut } =
+  const { approvalPolicies, setApprovalPolicies, sendShortcut, artifactRecovery } =
     useDesktopTaskSession()
   const shortcut = sendShortcut ?? "modifier-enter"
   const approvalModeId = useId()
@@ -208,6 +230,14 @@ export function LocalTask({
   const overviewPanel = useRef<HTMLElement>(null)
   const overviewHeading = useRef<HTMLHeadingElement>(null)
   const overviewToggle = useRef<HTMLButtonElement>(null)
+  const filesToggle = useRef<HTMLButtonElement>(null)
+  const folderToggle = useRef<HTMLButtonElement>(null)
+  const previewFolderToggle = useRef<HTMLButtonElement>(null)
+  const focusTaskFolder = useRef(false)
+  const fileBrowserReturnFocus = useRef<HTMLElement | null>(null)
+  const artifactPreview = useRef<LocalArtifactPreviewActions>(null)
+  const artifactOpenId = useRef(0)
+  const pickingArtifact = useRef(false)
   const focusOverview = useRef(false)
   const composerInput = useRef<HTMLTextAreaElement>(null)
   const lastStarter = useRef<string>(undefined)
@@ -260,7 +290,32 @@ export function LocalTask({
   const [reviewPending, setReviewPending] = useState(false)
   const [checkingSubmission, setCheckingSubmission] = useState(false)
   const [stoppedTurnId, setStoppedTurnId] = useState<string>()
-  const [artifact, setArtifact] = useState<LocalArtifactTarget>()
+  const [artifact, setArtifact] = useState<LocalArtifactTarget | undefined>(
+    () => {
+      if (readOnly) return
+      const recovered = artifactRecovery.get()
+      if (!recovered || recovered.threadId !== threadId) return
+      return {
+        openId: 0,
+        path: recovered.path,
+        change: recovered.change,
+        trigger: null,
+        docked: false,
+      }
+    }
+  )
+  const [recentFiles, setRecentFiles] = useState<RecentTaskFile[]>(() =>
+    artifact ? [{ path: artifact.path, change: artifact.change }] : []
+  )
+  const [folderOpen, setFolderOpen] = useState(false)
+  const [folderDirectory, setFolderDirectory] = useState("")
+  const onTaskFolderMount = useCallback((heading: HTMLHeadingElement) => {
+    if (!focusTaskFolder.current) return
+    focusTaskFolder.current = false
+    heading.focus({ preventScroll: true })
+  }, [])
+  const [artifactPickerPending, setArtifactPickerPending] = useState(false)
+  const [fileSearchMode, setFileSearchMode] = useState<FileSearchMode>()
   const [overviewOpen, setOverviewOpen] = useState(false)
   const subscribeToTaskOverview = useCallback((listener: () => void) => {
     const media = window.matchMedia(localTaskOverviewQuery)
@@ -279,19 +334,6 @@ export function LocalTask({
     () => false
   )
   const overviewExpanded = overviewOpen && !(taskOverviewWide && artifact)
-  const openArtifact = useCallback(
-    (path: string, trigger: HTMLButtonElement) => {
-      if (taskOverviewWide) setOverviewOpen(false)
-      setArtifact({
-        path,
-        trigger: taskOverviewWide
-          ? (overviewToggle.current ?? trigger)
-          : trigger,
-        docked: (viewport.current?.clientWidth ?? 0) >= localArtifactDockWidth,
-      })
-    },
-    [setArtifact, setOverviewOpen, taskOverviewWide]
-  )
   useLayoutEffect(() => {
     if (!focusOverview.current) return
     focusOverview.current = false
@@ -331,6 +373,84 @@ export function LocalTask({
     retry: false,
     networkMode: "always",
   })
+  const cwd = thread.data?.cwd
+  const activeFileKey = cwd && artifact ? taskFileKey(artifact.path, cwd) : undefined
+  const openArtifact = useCallback(
+    (path: string, trigger: HTMLElement | null, change?: LocalCodexFileChange, line?: number) => {
+      if (!cwd) return
+      const fileKey = taskFileKey(path, cwd)
+      if (!change && fileKey === activeFileKey) {
+        if (line !== undefined) artifactPreview.current?.showLine(line)
+        return
+      }
+      if (change && fileKey === activeFileKey) {
+        artifactPreview.current?.showDiff()
+        return
+      }
+      const open = () => {
+        if (!mounted.current || !isLoginSessionCurrent(login)) return
+        const fromDockedOverview = taskOverviewWide && overviewPanel.current?.contains(trigger)
+        const knownChange = change ?? recentFiles.find((file) => taskFileKey(file.path, cwd) === fileKey)?.change
+        if (taskOverviewWide) setOverviewOpen(false)
+        setRecentFiles((files) => [
+          { path, change: knownChange },
+          ...files.filter((file) => taskFileKey(file.path, cwd) !== fileKey),
+        ].slice(0, maxRecentTaskFiles))
+        setArtifact({
+          openId: ++artifactOpenId.current,
+          path,
+          trigger: fromDockedOverview ? (overviewToggle.current ?? trigger) : trigger,
+          docked: (viewport.current?.clientWidth ?? 0) >= localArtifactDockWidth,
+          change: knownChange,
+          preferFile: change === undefined,
+          line,
+        })
+      }
+      const preview = artifactPreview.current
+      if (preview) preview.guardTransition(open)
+      else open()
+    },
+    [activeFileKey, cwd, login, recentFiles, taskOverviewWide]
+  )
+  const openFileBrowser = (
+    trigger: HTMLElement | null,
+    mode: FileSearchMode = "name"
+  ) => {
+    if (fileSearchMode) return
+    fileBrowserReturnFocus.current = trigger ?? filesToggle.current
+    setFileSearchMode(mode)
+  }
+  const onOpenFilesShortcut = useEffectEvent((mode: FileSearchMode) => {
+    const active = document.activeElement
+    const modal = active?.closest('[role="dialog"], [role="alertdialog"]')
+    if (fileSearchMode) return true
+    if (modal && modal.getAttribute("data-slot") !== "desktop-local-artifact-preview")
+      return false
+    openFileBrowser(
+      active instanceof HTMLElement && active !== document.body ? active : null,
+      mode
+    )
+    return true
+  })
+  const canBrowseFiles = Boolean(thread.data && !settingsOpen)
+  useEffect(() => {
+    if (!canBrowseFiles) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (
+        event.defaultPrevented ||
+        event.isComposing ||
+        event.repeat ||
+        event.altKey ||
+        event.metaKey === event.ctrlKey
+      ) return
+      const key = event.key.toLowerCase()
+      if (event.shiftKey ? key !== "f" : key !== "p") return
+      if (onOpenFilesShortcut(event.shiftKey ? "contents" : "name"))
+        event.preventDefault()
+    }
+    window.addEventListener("keydown", onKeyDown)
+    return () => window.removeEventListener("keydown", onKeyDown)
+  }, [canBrowseFiles])
   const revealArtifact = async (path: string) => {
     const threadId = thread.data?.id
     if (!threadId || revealing.current) return
@@ -342,6 +462,21 @@ export function LocalTask({
         notify.error(t("taskArtifacts.revealFailed"))
     } finally {
       revealing.current = false
+    }
+  }
+  const pickArtifact = async (trigger: HTMLButtonElement) => {
+    if (!thread.data || pickingArtifact.current) return
+    pickingArtifact.current = true
+    setArtifactPickerPending(true)
+    try {
+      const path = await inRuntime(() => localCodex.pickArtifact(thread.data.id))
+      if (path && mounted.current && isLoginSessionCurrent(login)) openArtifact(path, trigger)
+    } catch {
+      if (mounted.current && isLoginSessionCurrent(login))
+        notify.error(t("desktopWorkbench.editor.openFailed"))
+    } finally {
+      pickingArtifact.current = false
+      if (mounted.current) setArtifactPickerPending(false)
     }
   }
   // The native history index can be absent during the first turn, which live events already render.
@@ -411,10 +546,6 @@ export function LocalTask({
     }
     return [...changes.values()]
   }, [turns])
-  const changedFiles = useMemo(
-    () => completedChanges.map((change) => change.movePath ?? change.path),
-    [completedChanges]
-  )
   const changesTruncated = turns.some((turn) =>
     turn.items.some(
       (item) =>
@@ -520,7 +651,7 @@ export function LocalTask({
   )
   const canSubmit = activeTurn ? canSteer : canStartTurn
   const hasReviewableChanges =
-    changedFiles.length > 0 || thread.data?.gitDirty === true
+    completedChanges.length > 0 || thread.data?.gitDirty === true
   const canReview = Boolean(
     threadId &&
     thread.data &&
@@ -946,8 +1077,82 @@ export function LocalTask({
   }, [activeTurn, readOnly, settingsOpen, stop])
 
   const title = thread.data?.title || t("conversation.untitled")
-  const cwd = thread.data?.cwd
   const workspaceLabel = cwd ? localFileLabel(cwd) : workspace?.name
+  const collapseTaskFolder = (trigger = previewFolderToggle.current ?? folderToggle.current) => {
+    setFolderOpen(false)
+    trigger?.focus({ preventScroll: true })
+  }
+  const toggleTaskFolder = (trigger: HTMLButtonElement) => {
+    if (folderOpen) collapseTaskFolder(trigger)
+    else {
+      focusTaskFolder.current = true
+      setFolderOpen(true)
+    }
+  }
+  const folderToggleButton = (inPreview: boolean) => (
+    <Button
+      ref={inPreview ? previewFolderToggle : folderToggle}
+      type="button"
+      variant="ghost"
+      size="icon-sm"
+      data-slot="desktop-workbench-task-folder-toggle"
+      aria-label={t("desktopWorkbench.files.explorer")}
+      aria-controls={folderOpen ? "desktop-local-task-folder" : undefined}
+      aria-expanded={folderOpen}
+      title={t("desktopWorkbench.files.explorer")}
+      className={inPreview ? "motion-reduce:transition-none" : "size-9 motion-reduce:transition-none"}
+      onClick={(event) => toggleTaskFolder(event.currentTarget)}
+    >
+      <FolderTreeIcon className="size-4" aria-hidden="true" />
+    </Button>
+  )
+  const taskFolder = folderOpen && thread.data && (
+    <LocalTaskFolder
+      threadId={thread.data.id}
+      runtimeKey={codex.activeKey}
+      folderName={workspaceLabel ?? thread.data.cwd}
+      directory={folderDirectory}
+      activePath={activeFileKey}
+      inRuntime={inRuntime}
+      onMount={onTaskFolderMount}
+      onDirectoryChange={setFolderDirectory}
+      onOpenFile={(path, trigger) => {
+        // The row can move into the preview or be replaced on a file switch.
+        openArtifact(path, folderToggle.current ?? artifact?.trigger ?? trigger)
+      }}
+      onClose={collapseTaskFolder}
+    />
+  )
+  const recentFileSwitcher = cwd && recentFiles.length > (artifact ? 1 : 0) && (
+    <LocalRecentFiles
+      files={recentFiles.map(({ path }) => ({ path, label: taskFileKey(path, cwd) }))}
+      activePath={artifact?.path}
+      onOpen={(path, trigger) => {
+        const file = recentFiles.find((file) => file.path === path)
+        if (file) openArtifact(file.path, artifact?.trigger ?? trigger, file.change)
+      }}
+    />
+  )
+  const fileBrowser = fileSearchMode && thread.data && (
+    <LocalFileBrowser
+      threadId={thread.data.id}
+      threadKey={threadKey}
+      folderName={workspaceLabel ?? thread.data.cwd}
+      initialMode={fileSearchMode}
+      returnFocus={fileBrowserReturnFocus}
+      inRuntime={inRuntime}
+      onClose={(selection) => {
+        setFileSearchMode(undefined)
+        if (!selection) return
+        const { path, line } = selection
+        const opener = fileBrowserReturnFocus.current
+        const trigger = opener?.closest('[data-slot="desktop-local-artifact-preview"]')
+          ? artifact?.trigger ?? filesToggle.current
+          : opener
+        openArtifact(path, trigger, undefined, line)
+      }}
+    />
+  )
   const runtime =
     codex.status.data?.state === "ready" ? codex.status.data : undefined
   const turnStatus = !readOnly
@@ -972,7 +1177,7 @@ export function LocalTask({
           (item) =>
             item.kind === "fileChange" &&
             item.status === "completed" &&
-            item.changes?.some((change) => change.diff || change.movePath)
+            item.changes?.some(hasLocalFileDiff)
         )
       : undefined
   const showOverview = Boolean(
@@ -997,15 +1202,17 @@ export function LocalTask({
       plan={overviewTurn && livePlans.get(overviewTurn.id)}
       tokenUsage={tokenUsage}
       hasReviewableChanges={hasReviewableChanges}
-      paths={changedFiles}
+      changes={completedChanges}
       patchChanges={overviewPatch?.changes}
       truncated={changesTruncated}
       diff={overviewDiff}
       diffTruncated={overviewTurn?.truncated}
       reviewDisabled={!canReview}
       reviewPending={reviewPending}
+      artifactPickerPending={artifactPickerPending}
       onReview={reviewChanges}
       onPreview={openArtifact}
+      onPick={(trigger) => void pickArtifact(trigger)}
       onReveal={(path) => void revealArtifact(path)}
       onClose={closeOverview}
     />
@@ -1045,7 +1252,27 @@ export function LocalTask({
                   </div>
                 )}
               </div>
-              <Button
+              <div className="flex min-w-0 items-center justify-self-end gap-0.5 @min-[34rem]/local-task:col-start-3 @min-[34rem]/local-task:row-start-1">
+                {thread.data && folderToggleButton(false)}
+                {!artifact && recentFileSwitcher}
+                {thread.data && (
+                  <Button
+                    ref={filesToggle}
+                    type="button"
+                    variant="ghost"
+                    size="icon-sm"
+                    data-slot="desktop-workbench-file-browser-toggle"
+                    aria-label={t("desktopWorkbench.files.title")}
+                    aria-haspopup="dialog"
+                    aria-keyshortcuts="Meta+P Control+P"
+                    title={t("desktopWorkbench.files.title")}
+                    className="size-9 motion-reduce:transition-none"
+                    onClick={(event) => openFileBrowser(event.currentTarget)}
+                  >
+                    <ScanSearchIcon className="size-4" aria-hidden="true" />
+                  </Button>
+                )}
+                <Button
                 ref={overviewToggle}
                 type="button"
                 variant="ghost"
@@ -1057,13 +1284,18 @@ export function LocalTask({
                 aria-expanded={overviewExpanded}
                 aria-label={t("desktopWorkbench.overview.title")}
                 title={t("desktopWorkbench.overview.title")}
-                className="size-9 max-w-full min-w-0 justify-self-end px-0 motion-reduce:transition-none @min-[34rem]/local-task:col-start-3 @min-[34rem]/local-task:row-start-1 @min-[38rem]/local-task:w-auto @min-[38rem]/local-task:px-2.5"
+                className="size-9 max-w-full min-w-0 px-0 motion-reduce:transition-none @min-[38rem]/local-task:w-auto @min-[38rem]/local-task:px-2.5"
                 onClick={() => {
                   if (overviewExpanded) closeOverview()
                   else {
-                    if (taskOverviewWide) setArtifact(undefined)
-                    focusOverview.current = true
-                    setOverviewOpen(true)
+                    const open = () => {
+                      if (taskOverviewWide) setArtifact(undefined)
+                      focusOverview.current = true
+                      setOverviewOpen(true)
+                    }
+                    const preview = taskOverviewWide && artifactPreview.current
+                    if (preview) preview.guardTransition(open)
+                    else open()
                   }
                 }}
               >
@@ -1072,8 +1304,10 @@ export function LocalTask({
                   {t("desktopWorkbench.overview.title")}
                 </span>
               </Button>
+              </div>
             </div>
           </header>
+          {!artifact && taskFolder}
           <div className="relative flex min-h-0 flex-1 flex-col">
             <div
               ref={registerTranscript}
@@ -1130,6 +1364,7 @@ export function LocalTask({
                   turns={turns}
                   plans={livePlans}
                   navigationRef={transcriptNavigation}
+                  onOpenArtifact={thread.data ? openArtifact : undefined}
                 />
                 {!readOnly && threadId && (
                   <LocalTaskQuestions
@@ -1257,7 +1492,7 @@ export function LocalTask({
               data-drag-active={draggingImages || undefined}
               aria-label={t("conversation.messageInput")}
               className={cn(
-                "grid min-w-0 gap-2.5 rounded-[1.65rem] border border-(--app-workbench-composer-border) bg-(--app-composer) p-3 shadow-[var(--app-workbench-composer-shadow)] transition-[border-color,box-shadow] duration-150 ease-out has-[textarea:focus-visible]:border-ring has-[textarea:focus-visible]:ring-2 has-[textarea:focus-visible]:ring-ring/20 has-[textarea[aria-invalid=true]]:border-destructive has-[textarea:focus-visible]:forced-colors:outline",
+                "@container/local-composer grid min-w-0 gap-2.5 rounded-[1.65rem] border border-(--app-workbench-composer-border) bg-(--app-composer) p-3 shadow-[var(--app-workbench-composer-shadow)] transition-[border-color,box-shadow] duration-150 ease-out has-[textarea:focus-visible]:border-ring has-[textarea:focus-visible]:ring-2 has-[textarea:focus-visible]:ring-ring/20 has-[textarea[aria-invalid=true]]:border-destructive motion-reduce:transition-none has-[textarea:focus-visible]:forced-colors:outline",
                 threadId &&
                   "[@media(max-height:42rem)]:gap-1 [@media(max-height:42rem)]:p-2"
               )}
@@ -1359,7 +1594,9 @@ export function LocalTask({
                 }}
                 onPaste={pastedImages}
                 onKeyDown={(event) => {
-                  if (matchesComposerSendShortcut(event.nativeEvent, shortcut)) {
+                  if (
+                    matchesComposerSendShortcut(event.nativeEvent, shortcut)
+                  ) {
                     event.preventDefault()
                     if (!event.repeat) event.currentTarget.form?.requestSubmit()
                   }
@@ -1393,14 +1630,19 @@ export function LocalTask({
                 )}
               <div
                 data-slot="desktop-local-composer-toolbar"
-                className="flex min-w-0 flex-wrap items-center justify-between gap-x-2 gap-y-1.5 px-0.5"
+                className={cn(
+                  "flex min-w-0 flex-wrap items-center justify-between gap-x-2 gap-y-1.5 px-0.5",
+                  threadId &&
+                    selectedModel &&
+                    "@min-[23rem]/local-composer:flex-nowrap"
+                )}
               >
-                <div className="flex max-w-full min-w-0 flex-wrap items-center gap-0.5">
+                <div className="flex max-w-full min-w-0 flex-wrap items-center gap-0.5 @min-[23rem]/local-composer:flex-nowrap">
                   {executionPicker}
                   <Input
                     ref={imageInput}
                     type="file"
-                    className="sr-only"
+                    hidden
                     accept={localImageMimeTypes.join(",")}
                     multiple
                     disabled={imageInputDisabled}
@@ -1416,7 +1658,7 @@ export function LocalTask({
                     type="button"
                     variant="ghost"
                     size="icon-sm"
-                    className="size-9 rounded-full"
+                    className="size-9 rounded-full motion-reduce:transition-none"
                     aria-label={t("desktopWorkbench.images.add")}
                     title={t(
                       selectedModel?.supports_image_input === true
@@ -1439,7 +1681,7 @@ export function LocalTask({
                       variant="ghost"
                       size="sm"
                       className={cn(
-                        "h-9 max-w-52 min-w-0 shrink rounded-full px-3 text-xs font-normal motion-reduce:transition-none",
+                        "h-9 max-w-52 min-w-16 shrink rounded-full px-3 text-xs font-normal motion-reduce:transition-none",
                         workspace
                           ? "bg-(--app-workbench-context-surface) text-foreground"
                           : "text-link-foreground hover:text-link-foreground"
@@ -1472,7 +1714,8 @@ export function LocalTask({
                     </Button>
                   ) : cwd ? (
                     <span
-                      className="inline-flex min-h-9 max-w-52 min-w-0 items-center gap-1.5 rounded-full bg-(--app-workbench-context-surface) px-3 text-xs text-muted-foreground"
+                      data-slot="desktop-local-composer-folder"
+                      className="inline-flex min-h-9 max-w-52 min-w-13 items-center gap-1.5 rounded-full bg-(--app-workbench-context-surface) px-3 text-xs text-muted-foreground"
                       title={cwd}
                     >
                       <FolderOpenIcon
@@ -1483,35 +1726,44 @@ export function LocalTask({
                     </span>
                   ) : null}
                   <DropdownMenu>
-                    <DropdownMenuTrigger
-                      render={
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="sm"
-                          data-slot="desktop-local-approval-mode"
-                          className="h-9 max-w-full min-w-0 shrink rounded-full px-3 text-xs font-normal motion-reduce:transition-none"
-                          aria-label={t(
-                            "desktopWorkbench.approvalPolicyControl",
-                            {
-                              mode: approvalLabel,
+                    <Tooltip>
+                      <TooltipTrigger
+                        render={
+                          <DropdownMenuTrigger
+                            render={
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="sm"
+                                data-slot="desktop-local-approval-mode"
+                                className="h-9 max-w-full min-w-9 shrink rounded-full px-3 text-xs font-normal motion-reduce:transition-none @max-[27rem]/local-composer:w-9 @max-[27rem]/local-composer:shrink-0 @max-[27rem]/local-composer:px-0"
+                                aria-label={t(
+                                  "desktopWorkbench.approvalPolicyControl",
+                                  { mode: approvalLabel }
+                                )}
+                              />
                             }
-                          )}
+                          />
+                        }
+                      >
+                        <ShieldCheckIcon
+                          data-icon="inline-start"
+                          className="size-3.5"
+                          aria-hidden="true"
                         />
-                      }
-                    >
-                      <ShieldCheckIcon
-                        data-icon="inline-start"
-                        className="size-3.5"
-                        aria-hidden="true"
-                      />
-                      <span className="truncate">{approvalLabel}</span>
-                      <ChevronDownIcon
-                        data-icon="inline-end"
-                        className="size-3 text-muted-foreground"
-                        aria-hidden="true"
-                      />
-                    </DropdownMenuTrigger>
+                        <span className="truncate @max-[27rem]/local-composer:hidden">
+                          {approvalLabel}
+                        </span>
+                        <ChevronDownIcon
+                          data-icon="inline-end"
+                          className="size-3 text-muted-foreground @max-[27rem]/local-composer:hidden"
+                          aria-hidden="true"
+                        />
+                      </TooltipTrigger>
+                      <ActionTooltipContent className="motion-reduce:animate-none">
+                        {approvalLabel}
+                      </ActionTooltipContent>
+                    </Tooltip>
                     <DropdownMenuContent
                       side="top"
                       className="w-72 motion-reduce:animate-none"
@@ -1611,11 +1863,17 @@ export function LocalTask({
                       >
                         <SelectTrigger
                           aria-label={t("conversation.modelSelector")}
+                          title={t("conversation.chooseReasoningModel")}
                           size="sm"
-                          className="max-w-full shrink rounded-full bg-(--app-workbench-context-surface) text-xs shadow-none"
+                          className="max-w-full min-w-20 shrink rounded-full bg-(--app-workbench-context-surface) text-xs shadow-none motion-reduce:transition-none"
                         >
                           <SelectValue
-                            placeholder={t("conversation.chooseReasoningModel")}
+                            className="min-w-0"
+                            placeholder={
+                              <span className="truncate">
+                                {t("conversation.chooseReasoningModel")}
+                              </span>
+                            }
                           />
                         </SelectTrigger>
                         <SelectContent
@@ -1634,6 +1892,7 @@ export function LocalTask({
                         preference={modelPreference}
                         pending={codex.submitting || preference.isFetching}
                         onChange={selectModel}
+                        triggerTitle={selectedModel?.display_name}
                       />
                     )
                   ) : null}
@@ -1779,15 +2038,36 @@ export function LocalTask({
         {content}
       </div>
       {taskOverviewWide && overview}
+      {!artifact && fileBrowser}
       {artifact && thread.data && (
         <LocalArtifactPreview
-          key={artifact.path}
+          key={artifact.openId}
+          ref={artifactPreview}
           target={artifact}
           thread={thread.data}
+          login={login}
           threadKey={threadKey}
           inRuntime={inRuntime}
           viewport={viewport}
           transcript={scroll}
+          readOnly={readOnly}
+          fileBrowser={fileBrowser}
+          taskFolder={taskFolder}
+          fileNavigation={
+            <>
+              {folderToggleButton(true)}
+              {recentFileSwitcher}
+            </>
+          }
+          onBrowseFiles={openFileBrowser}
+          onInsertPath={readOnly || submission || codex.submitting ? undefined : (path) => {
+            const input = composerInput.current
+            if (!input || input.disabled || input.readOnly) return null
+            const prefix = input.value && !/\s$/u.test(input.value) ? " " : ""
+            lastStarter.current = undefined
+            onDraftChange(`${input.value}${prefix}${JSON.stringify(path)} `)
+            return input
+          }}
           onReveal={() => void revealArtifact(artifact.path)}
           onDismiss={() => setArtifact(undefined)}
         />
@@ -1800,10 +2080,12 @@ const LocalTranscript = memo(function LocalTranscript({
   turns,
   plans,
   navigationRef,
+  onOpenArtifact,
 }: {
   turns: readonly LocalCodexTurn[]
   plans: ReadonlyMap<string, LocalCodexPlan | undefined>
   navigationRef: Ref<ConversationThreadNavigation>
+  onOpenArtifact?: (path: string, trigger: HTMLButtonElement, change?: LocalCodexFileChange) => void
 }) {
   return turns.length > localTranscriptVirtualizationThreshold ||
     turns.reduce((count, turn) => count + turn.items.length, 0) >
@@ -1813,12 +2095,14 @@ const LocalTranscript = memo(function LocalTranscript({
       turns={turns}
       plans={plans}
       navigationRef={navigationRef}
+      onOpenArtifact={onOpenArtifact}
     />
   ) : (
     <StaticLocalTranscript
       turns={turns}
       plans={plans}
       navigationRef={navigationRef}
+      onOpenArtifact={onOpenArtifact}
     />
   )
 })
@@ -1827,10 +2111,12 @@ function StaticLocalTranscript({
   turns,
   plans,
   navigationRef,
+  onOpenArtifact,
 }: {
   turns: readonly LocalCodexTurn[]
   plans: ReadonlyMap<string, LocalCodexPlan | undefined>
   navigationRef: Ref<ConversationThreadNavigation>
+  onOpenArtifact?: (path: string, trigger: HTMLButtonElement, change?: LocalCodexFileChange) => void
 }) {
   useImperativeHandle(
     navigationRef,
@@ -1842,7 +2128,7 @@ function StaticLocalTranscript({
     []
   )
   return turns.map((turn) => (
-    <LocalTurn key={turn.id} turn={turn} plan={plans.get(turn.id)} />
+    <LocalTurn key={turn.id} turn={turn} plan={plans.get(turn.id)} onOpenArtifact={onOpenArtifact} />
   ))
 }
 
@@ -1850,10 +2136,12 @@ function VirtualLocalTranscript({
   turns,
   plans,
   navigationRef,
+  onOpenArtifact,
 }: {
   turns: readonly LocalCodexTurn[]
   plans: ReadonlyMap<string, LocalCodexPlan | undefined>
   navigationRef: Ref<ConversationThreadNavigation>
+  onOpenArtifact?: (path: string, trigger: HTMLButtonElement, change?: LocalCodexFileChange) => void
 }) {
   "use no memo"
   const host = useRef<HTMLDivElement>(null)
@@ -2013,6 +2301,7 @@ function VirtualLocalTranscript({
               <LocalTurn
                 turn={turn}
                 plan={start === 0 ? plans.get(turn.id) : undefined}
+                onOpenArtifact={onOpenArtifact}
                 start={start}
                 end={end}
               />
@@ -2029,11 +2318,13 @@ const LocalTurn = memo(function LocalTurn({
   plan,
   start = 0,
   end = turn.items.length,
+  onOpenArtifact,
 }: {
   turn: LocalCodexTurn
   plan?: LocalCodexPlan
   start?: number
   end?: number
+  onOpenArtifact?: (path: string, trigger: HTMLButtonElement, change?: LocalCodexFileChange) => void
 }) {
   const { t } = useTranslation()
   const completedReview = turn.items.findLast(
@@ -2141,6 +2432,7 @@ const LocalTurn = memo(function LocalTurn({
                       <LocalFileChangeReview
                         changes={item.changes ?? []}
                         truncated={item.truncated}
+                        onOpenArtifact={item.status === "completed" ? onOpenArtifact : undefined}
                       />
                     ) : (
                       <ul className="grid gap-1 font-mono wrap-anywhere">

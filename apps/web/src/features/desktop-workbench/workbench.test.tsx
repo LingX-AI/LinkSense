@@ -1,3 +1,4 @@
+import { EditorView } from "@codemirror/view"
 import {
   onlineManager,
   QueryClient,
@@ -96,8 +97,13 @@ const native = vi.hoisted(() => ({
   removeImage: vi.fn(),
   review: vi.fn(),
   reportPerformance: vi.fn(),
+  pickArtifact: vi.fn(),
+  browseFiles: vi.fn(),
+  searchFileContents: vi.fn(),
   preview: vi.fn(),
   reveal: vi.fn(),
+  saveArtifact: vi.fn(),
+  setArtifactEditorState: vi.fn(),
   listen: vi.fn(),
   statusListen: vi.fn(),
   navigate: undefined as ((path: string) => void) | undefined,
@@ -110,6 +116,8 @@ vi.mock("mygo-runtime", () => ({
 vi.mock("@mygo-plugins/fetch", () => ({ fetch: native.request }))
 vi.mock("@/adapters/desktop/mygo", () => ({
   Desktop: {
+    browseLocalCodexFiles: { with: () => native.browseFiles },
+    searchLocalCodexFileContents: { with: () => native.searchFileContents },
     info: native.hostInfo,
     notificationsSupported: () => false,
     openExternal: native.openExternal,
@@ -147,8 +155,11 @@ vi.mock("@/adapters/desktop/mygo", () => ({
     removeLocalCodexImage: native.removeImage,
     reviewLocalCodexChanges: native.review,
     reportDesktopPerformance: native.reportPerformance,
+    pickLocalCodexArtifact: native.pickArtifact,
     readLocalCodexArtifact: { with: () => native.preview },
     revealLocalCodexArtifact: native.reveal,
+    saveLocalCodexArtifact: native.saveArtifact,
+    setLocalCodexArtifactEditorState: native.setArtifactEditorState,
     getUpdateState: () => Promise.resolve({ state: "idle" }),
   },
   events: {
@@ -293,6 +304,15 @@ function routeRequest(
 
 const title = (key: string, options?: Record<string, string>) =>
   i18n.t(`desktopWorkbench.${key}`, options)
+
+// jsdom has no text layout. CodeMirror still runs its real editor and keymaps.
+beforeAll(() => {
+  if (!Range.prototype.getClientRects)
+    Object.defineProperty(Range.prototype, "getClientRects", {
+      configurable: true,
+      value: () => [],
+    })
+})
 
 async function findImageFileInput() {
   const controls = await screen.findAllByLabelText(title("images.add"))
@@ -658,6 +678,7 @@ beforeEach(async () => {
   )
   native.recheck.mockResolvedValue({ state: "missing", minimumVersion })
   native.reportPerformance.mockResolvedValue(undefined)
+  native.setArtifactEditorState.mockResolvedValue(undefined)
   native.computerStatus.mockResolvedValue({ state: "idle" })
   native.getRemoteControl.mockResolvedValue({ state: "off" })
   native.questions.mockResolvedValue([])
@@ -3053,6 +3074,10 @@ describe("macOS desktop workbench", () => {
     ).toHaveFocus()
     await userEvent.tab()
     expect(
+      within(files).getByRole("button", { name: title("editor.open") })
+    ).toHaveFocus()
+    await userEvent.tab()
+    expect(
       within(files).getByRole("button", { name: title("review.action") })
     ).toHaveFocus()
     await userEvent.tab()
@@ -3110,6 +3135,425 @@ describe("macOS desktop workbench", () => {
     )
     expect(overview).not.toBeInTheDocument()
     expect(toggle).toHaveFocus()
+  })
+
+  it("browses the task folder by keyboard and opens an unchanged file without invoking Codex", async () => {
+    native.status.mockResolvedValue(ready)
+    native.recheck.mockResolvedValue(ready)
+    native.thread.mockResolvedValue(localThread)
+    native.history.mockResolvedValue({ turns: [] })
+    native.browseFiles
+      .mockResolvedValueOnce({
+        entries: [{ path: "src", kind: "directory" }, { path: "README.md", kind: "file" }],
+        truncated: false,
+      })
+      .mockResolvedValueOnce({
+        entries: [{ path: "src/index.ts", kind: "file" }],
+        truncated: false,
+      })
+    native.preview.mockResolvedValue({
+      state: "text",
+      name: "index.ts",
+      relativePath: "src/index.ts",
+      text: "export const value = 1",
+    })
+    renderApp(`${desktopLocalPath}/${localId}`)
+    const user = userEvent.setup()
+    const trigger = await screen.findByRole("button", { name: title("files.title") })
+    expect(native.browseFiles).not.toHaveBeenCalled()
+    trigger.focus()
+    await user.keyboard("{Control>}p{/Control}")
+
+    const browser = await screen.findByRole("dialog", { name: title("files.title") })
+    const picker = within(browser)
+    const search = picker.getByRole("combobox", { name: title("files.search") })
+    await waitFor(() => expect(search).toHaveFocus())
+    await picker.findByRole("option", { name: title("files.directory", { name: "src" }) })
+    await user.keyboard("{Enter}")
+    await picker.findByRole("option", { name: "src/index.ts" })
+    expect(search).toHaveFocus()
+    expect(picker.getByRole("button", { name: title("files.up") })).toBeEnabled()
+    expect(native.preview).not.toHaveBeenCalled()
+    await user.keyboard("{Enter}")
+    const file = await screen.findByRole("dialog", { name: "index.ts" })
+    expect(await within(file).findByRole("textbox", {
+      name: title("editor.source", { name: "index.ts" }),
+    })).toHaveTextContent("export const value = 1")
+    expect(native.browseFiles.mock.calls).toEqual([
+      [localId, "", ""],
+      [localId, "src", ""],
+    ])
+    expect(native.preview).toHaveBeenCalledExactlyOnceWith(localId, "src/index.ts")
+    expect(native.continue).not.toHaveBeenCalled()
+    await user.keyboard("{Escape}")
+    await waitFor(() => expect(trigger).toHaveFocus())
+  })
+
+  it("searches task files locally and opens the selected Markdown source line", async () => {
+    native.status.mockResolvedValue(ready)
+    native.recheck.mockResolvedValue(ready)
+    native.thread.mockResolvedValue(localThread)
+    native.history.mockResolvedValue({ turns: [] })
+    native.browseFiles.mockResolvedValue({ entries: [], truncated: false })
+    native.searchFileContents.mockResolvedValue({
+      matches: [
+        { path: "notes.md", line: 2, text: "search target" },
+        { path: "notes.md", line: 4, text: "search target again" },
+      ],
+      truncated: true,
+    })
+    native.preview.mockResolvedValue({
+      state: "text",
+      name: "notes.md",
+      relativePath: "notes.md",
+      text: "# Notes\nsearch target\n\nsearch target again\n",
+    })
+    renderApp(`${desktopLocalPath}/${localId}`)
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole("button", { name: title("files.title") }))
+    const picker = within(await screen.findByRole("dialog", { name: title("files.title") }))
+    await user.click(picker.getByRole("button", { name: title("files.contents") }))
+    const search = picker.getByRole("combobox", { name: title("files.searchContents") })
+    await user.type(search, "t")
+    expect(picker.getByText(title("files.contentsHint"))).toBeVisible()
+    expect(native.searchFileContents).not.toHaveBeenCalled()
+    await user.type(search, "arget")
+    await picker.findByRole("option", {
+      name: title("files.match", { path: "notes.md", line: "4", text: "search target again" }),
+    })
+    expect(picker.getByText(title("files.contentsTruncated"))).toBeVisible()
+    await user.keyboard("{ArrowDown}{Enter}")
+    const artifact = within(await screen.findByRole("dialog", { name: "notes.md" }))
+    const editor = await artifact.findByRole("textbox", {
+      name: title("editor.source", { name: "notes.md" }),
+    })
+    await waitFor(() => expect(editor).toHaveFocus())
+    const view = EditorView.findFromDOM(editor)
+    if (!view) throw new Error("Expected a CodeMirror editor")
+    expect(view.state.selection.main.head).toBe(view.state.doc.line(4).from)
+    expect(native.searchFileContents).toHaveBeenCalledExactlyOnceWith(localId, "target")
+    expect(native.continue).not.toHaveBeenCalled()
+  })
+
+  it("drops old file search results and keeps unsaved edits when canceling a file switch", async () => {
+    native.status.mockResolvedValue(ready)
+    native.recheck.mockResolvedValue(ready)
+    native.thread.mockResolvedValue(localThread)
+    native.history.mockResolvedValue({ turns: [] })
+    const stale = deferred()
+    const entry = (path: string) => ({ entries: [{ path, kind: "file" }], truncated: false })
+    native.browseFiles.mockImplementation((_thread, _directory, search) => {
+      if (search === "old") return stale.promise
+      return Promise.resolve(entry(search ? "src/target.ts" : "source.ts"))
+    })
+    native.preview.mockImplementation((_thread, path: string) => Promise.resolve({
+      state: "text",
+      name: path.split("/").at(-1),
+      relativePath: path,
+      text: "original",
+      editable: true,
+      revision: "fixture-revision",
+    }))
+    renderApp(`${desktopLocalPath}/${localId}`)
+    const user = userEvent.setup()
+    const ensureBrowser = async () =>
+      within(await screen.findByRole("dialog", { name: title("files.title") }))
+    const open = async (container: Pick<typeof screen, "findByRole"> = screen) =>
+      user.click(await container.findByRole("button", { name: title("files.title") }))
+    await open()
+    await user.click(await (await ensureBrowser()).findByRole("option", { name: "source.ts" }))
+    const source = within(await screen.findByRole("dialog", { name: "source.ts" }))
+    await user.click(await source.findByRole("button", { name: i18n.t("common.edit") }))
+    const editor = await source.findByRole("textbox", { name: title("editor.content", { name: "source.ts" }) })
+    await user.paste("draft")
+    await open(source)
+    const picker = await ensureBrowser()
+    const search = picker.getByRole("combobox", { name: title("files.search") })
+    await user.type(search, "old")
+    await waitFor(() => expect(native.browseFiles).toHaveBeenCalledWith(localId, "", "old"))
+    await user.clear(search)
+    await user.type(search, "target")
+    const target = await picker.findByRole("option", { name: "src/target.ts" })
+    await act(() => stale.resolve(entry("private-stale.ts")))
+    expect(picker.queryByRole("option", { name: "private-stale.ts" })).toBeNull()
+    await user.click(target)
+
+    const discard = within(await screen.findByRole("alertdialog"))
+    expect(native.preview).toHaveBeenCalledTimes(1)
+    await user.click(discard.getByRole("button", { name: i18n.t("settings.stayOnPage") }))
+    expect(editor).toBeVisible()
+    expect(editor).toHaveTextContent("draft")
+    expect(native.preview).toHaveBeenCalledExactlyOnceWith(localId, "source.ts")
+    await waitFor(() => expect(source.getByRole("button", { name: title("files.title") })).toHaveFocus())
+  })
+
+  it("keeps the task folder open across previews and restores keyboard focus after going up", async () => {
+    native.status.mockResolvedValue(ready)
+    native.recheck.mockResolvedValue(ready)
+    native.thread.mockResolvedValue(localThread)
+    native.history.mockResolvedValue({ turns: [] })
+    native.browseFiles.mockImplementation((_thread, directory) =>
+      Promise.resolve({
+        entries: directory
+          ? [{ path: "src/index.ts", kind: "file" }]
+          : [{ path: "src", kind: "directory" }, { path: "README.md", kind: "file" }],
+        truncated: false,
+      })
+    )
+    native.preview.mockResolvedValue({
+      state: "text",
+      name: "index.ts",
+      relativePath: "src/index.ts",
+      text: "export const value = 1",
+    })
+    renderApp(`${desktopLocalPath}/${localId}`)
+    const user = userEvent.setup()
+    const toggle = await screen.findByRole("button", { name: title("files.explorer") })
+    expect(native.browseFiles).not.toHaveBeenCalled()
+    await user.click(toggle)
+    const folder = () => within(screen.getByRole("region", { name: title("files.explorer") }))
+    const source = await folder().findByRole("button", { name: title("files.directory", { name: "src" }) })
+    expect(folder().getByRole("heading", { name: "workspace" })).toHaveFocus()
+    source.focus()
+    await user.keyboard("{ArrowDown}")
+    expect(folder().getByRole("button", { name: "README.md" })).toHaveFocus()
+    await user.keyboard("{ArrowUp}{Enter}")
+    const file = await folder().findByRole("button", { name: "index.ts" })
+    expect(folder().getByRole("heading", { name: "src" })).toHaveFocus()
+    file.focus()
+    await user.keyboard("{Enter}")
+    const preview = await screen.findByRole("dialog", { name: "index.ts" })
+    await within(preview).findByRole("textbox", { name: title("editor.source", { name: "index.ts" }) })
+    expect(within(preview).getByRole("region", { name: title("files.explorer") })).toBeVisible()
+    expect(folder().getByRole("button", { name: "index.ts" })).toHaveAttribute("aria-current", "true")
+    expect(native.browseFiles.mock.calls).toEqual([[localId, "", ""], [localId, "src", ""]])
+
+    broadcast({
+      kind: "turnCompleted",
+      threadId: localId,
+      turnId: turn.id,
+      turn: { ...turn, status: "completed" },
+    })
+    await waitFor(() => expect(native.thread).toHaveBeenCalledTimes(2))
+    expect(native.browseFiles).toHaveBeenCalledTimes(2)
+    await user.click(within(preview).getByRole("button", { name: i18n.t("common.close") }))
+    await waitFor(() => expect(toggle).toHaveFocus())
+    expect(folder().getByRole("heading", { name: "src" })).toBeVisible()
+    await user.click(folder().getByRole("button", { name: title("files.up") }))
+    await waitFor(() =>
+      expect(folder().getByRole("button", { name: title("files.directory", { name: "src" }) })).toHaveFocus()
+    )
+    const refresh = folder().getByRole("button", { name: i18n.t("common.refresh") })
+    const scans = native.browseFiles.mock.calls.length
+    await user.click(refresh)
+    expect(native.browseFiles).toHaveBeenCalledTimes(scans + 1)
+    expect(refresh).toHaveFocus()
+    await user.click(folder().getByRole("button", { name: title("files.closeBrowser") }))
+    expect(screen.queryByRole("region", { name: title("files.explorer") })).toBeNull()
+    expect(toggle).toHaveFocus()
+    expect(native.continue).not.toHaveBeenCalled()
+  })
+
+  it("keeps a known Codex patch when reopening the file by its relative path", async () => {
+    const path = `${localThread.cwd}/result.ts`
+    native.status.mockResolvedValue(ready)
+    native.recheck.mockResolvedValue(ready)
+    native.thread.mockResolvedValue(localThread)
+    native.history.mockResolvedValue({
+      turns: [
+        {
+          ...turn,
+          status: "completed",
+          items: [
+            {
+              id: "file-change",
+              kind: "fileChange",
+              status: "completed",
+              paths: [path],
+              changes: [
+                { path, kind: "update", diff: "@@ -1 +1 @@\n-old\n+new" },
+              ],
+            },
+          ],
+        },
+      ],
+    })
+    native.browseFiles.mockResolvedValue({
+      entries: [{ path: "result.ts", kind: "file" }],
+      truncated: false,
+    })
+    native.preview.mockResolvedValue({
+      state: "text",
+      name: "result.ts",
+      relativePath: "result.ts",
+      text: "new\n",
+    })
+    renderApp(`${desktopLocalPath}/${localId}`)
+    const user = userEvent.setup()
+    const fileChange = await screen.findByRole("button", {
+      name: new RegExp(title("fileChanges"), "u"),
+    })
+    await user.click(fileChange)
+    const card = fileChange.closest<HTMLElement>('[data-slot="desktop-local-file-change"]')
+    if (!card) throw new Error("File change was not rendered")
+    await user.click(within(card).getByRole("button", {
+      name: title("editor.viewDiff", { name: "result.ts" }),
+    }))
+    const preview = () => within(screen.getByRole("dialog", { name: "result.ts" }))
+    expect(preview().getByText("+new")).toBeVisible()
+    await user.click(preview().getByRole("button", { name: i18n.t("common.close") }))
+    await user.click(screen.getByRole("button", { name: title("files.explorer") }))
+    const folder = within(screen.getByRole("region", { name: title("files.explorer") }))
+    await user.click(await folder.findByRole("button", { name: "result.ts" }))
+    expect(await preview().findByRole("textbox", {
+      name: title("editor.source", { name: "result.ts" }),
+    })).toBeVisible()
+    expect(native.preview).toHaveBeenCalledExactlyOnceWith(localId, "result.ts")
+    await user.click(preview().getByRole("tab", { name: title("editor.changes") }))
+    expect(preview().getByText("+new")).toBeVisible()
+    expect(preview().queryByRole("button", { name: title("files.recent") })).toBeNull()
+  })
+
+  it("returns to the Codex patch when its change is opened again in the same preview", async () => {
+    const path = `${localThread.cwd}/result.ts`
+    native.status.mockResolvedValue(ready)
+    native.recheck.mockResolvedValue(ready)
+    native.thread.mockResolvedValue(localThread)
+    native.history.mockResolvedValue({
+      turns: [
+        {
+          ...turn,
+          status: "completed",
+          items: [
+            {
+              id: "file-change",
+              kind: "fileChange",
+              status: "completed",
+              paths: [path],
+              changes: [
+                { path, kind: "update", diff: "@@ -1 +1 @@\n-old\n+new" },
+              ],
+            },
+          ],
+        },
+      ],
+    })
+    native.preview.mockResolvedValue({
+      state: "text",
+      name: "result.ts",
+      relativePath: "result.ts",
+      text: "new\n",
+    })
+    renderApp(`${desktopLocalPath}/${localId}`)
+    const user = userEvent.setup()
+    const fileChange = await screen.findByRole("button", {
+      name: new RegExp(title("fileChanges"), "u"),
+    })
+    await user.click(fileChange)
+    const card = fileChange.closest<HTMLElement>('[data-slot="desktop-local-file-change"]')
+    if (!card) throw new Error("File change was not rendered")
+    const openPatch = () => within(card).getByRole("button", {
+      name: title("editor.viewDiff", { name: "result.ts" }),
+      hidden: true,
+    })
+    await user.click(openPatch())
+    const preview = () => within(screen.getByRole("dialog", { name: "result.ts" }))
+    expect(preview().getByText("+new")).toBeVisible()
+    await user.click(preview().getByRole("tab", { name: title("editor.file") }))
+    expect(await preview().findByRole("textbox", {
+      name: title("editor.source", { name: "result.ts" }),
+    })).toBeVisible()
+
+    await user.click(openPatch())
+    expect(preview().getByText("+new")).toBeVisible()
+    expect(native.preview).toHaveBeenCalledTimes(1)
+  })
+
+  it("switches recently opened files by keyboard and guards a dirty editor", async () => {
+    native.status.mockResolvedValue(ready)
+    native.recheck.mockResolvedValue(ready)
+    native.thread.mockResolvedValue(localThread)
+    native.history.mockResolvedValue({ turns: [] })
+    native.browseFiles.mockResolvedValue({
+      entries: [{ path: "first.ts", kind: "file" }, { path: "second.ts", kind: "file" }],
+      truncated: false,
+    })
+    native.preview.mockImplementation((_thread, path: string) => Promise.resolve({
+      state: "text",
+      name: path,
+      relativePath: path,
+      text: `original ${path}\n`,
+      editable: true,
+      revision: "fixture-revision",
+    }))
+    renderApp(`${desktopLocalPath}/${localId}`)
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole("button", { name: title("files.explorer") }))
+    await user.click(await screen.findByRole("button", { name: "first.ts" }))
+    const first = await screen.findByRole("dialog", { name: "first.ts" })
+    await within(first).findByRole("textbox", { name: title("editor.source", { name: "first.ts" }) })
+    await user.click(within(first).getByRole("button", { name: "second.ts" }))
+    const second = await screen.findByRole("dialog", { name: "second.ts" })
+    await user.click(await within(second).findByRole("button", { name: i18n.t("common.edit") }))
+    const editor = await within(second).findByRole("textbox", { name: title("editor.content", { name: "second.ts" }) })
+    await user.paste("draft ")
+    const switcher = within(second).getByRole("button", { name: title("files.recent") })
+    switcher.focus()
+    await user.keyboard("{ArrowDown}")
+    expect(await screen.findByRole("menuitemradio", { name: "second.ts" })).toHaveAttribute("aria-checked", "true")
+    await user.keyboard("{Home}{Enter}")
+    await waitFor(() => expect(switcher).toHaveFocus())
+    expect(screen.queryByRole("alertdialog")).toBeNull()
+    expect(editor).toHaveTextContent("draft original second.ts")
+
+    const switchToFirst = async () => {
+      switcher.focus()
+      await user.keyboard("{ArrowDown}")
+      expect(await screen.findByRole("menuitemradio", { name: "second.ts" })).toHaveAttribute("aria-checked", "true")
+      await user.keyboard("{End}")
+      expect(screen.getByRole("menuitemradio", { name: "first.ts" })).toHaveFocus()
+      await user.keyboard("{Enter}")
+      return within(await screen.findByRole("alertdialog"))
+    }
+    const confirm = await switchToFirst()
+    await user.click(confirm.getByRole("button", { name: i18n.t("settings.stayOnPage") }))
+    expect(editor).toHaveTextContent("draft original second.ts")
+    expect(native.preview.mock.calls).toEqual([[localId, "first.ts"], [localId, "second.ts"]])
+    await waitFor(() => expect(switcher).toHaveFocus())
+    const discard = await switchToFirst()
+    await user.click(discard.getByRole("button", { name: i18n.t("settings.discardChanges") }))
+    const reopened = await screen.findByRole("dialog", { name: "first.ts" })
+    const firstEditor = await within(reopened).findByRole("textbox", { name: title("editor.source", { name: "first.ts" }) })
+    expect(firstEditor).toHaveTextContent("original first.ts")
+    expect(within(reopened).getByRole("button", { name: i18n.t("common.close") })).toHaveFocus()
+    expect(editor).not.toBeInTheDocument()
+    expect(native.saveArtifact).not.toHaveBeenCalled()
+    await user.click(within(reopened).getByRole("button", { name: i18n.t("common.close") }))
+    const recent = await screen.findByRole("button", { name: title("files.recent") })
+    await user.click(recent)
+    expect(await screen.findByRole("menuitemradio", { name: "second.ts" })).toBeVisible()
+    await user.keyboard("{Escape}")
+
+    broadcast({ kind: "runtimeClosed" })
+    await waitFor(() => expect(screen.queryByRole("button", { name: title("files.recent") })).toBeNull())
+    broadcastStatus({ ...ready, runtimeId: "local-runtime-2" })
+    await screen.findByRole("button", { name: title("files.explorer") })
+    expect(screen.queryByRole("button", { name: title("files.recent") })).toBeNull()
+    expect(screen.queryByRole("region", { name: title("files.explorer") })).toBeNull()
+  })
+
+  it("translates folder browsing and recent files in all six locales", () => {
+    for (const key of ["files.explorer", "files.closeBrowser", "files.recent"]) {
+      const path = `desktopWorkbench.${key}`
+      const translations = supportedLocales.map((locale) => {
+        const resource = i18n.getResource(locale, "translation", path)
+        expect(resource).toEqual(expect.any(String))
+        expect(i18n.getFixedT(locale)(path)).toBe(resource)
+        return resource
+      })
+      expect(new Set(translations).size).toBe(supportedLocales.length)
+      expect(i18n.getFixedT("xx")(path)).toBe(i18n.getFixedT("zh-CN")(path))
+    }
   })
 
   it("keeps focus and scroll outside the overview when the window crosses its docking breakpoint", async () => {
@@ -3205,7 +3649,7 @@ describe("macOS desktop workbench", () => {
     )
     const patch = { name: title("diff.latest") }
     const historicalFile = {
-      name: title("previewFile", { name: "result.txt" }),
+      name: title("editor.viewDiff", { name: "result.txt" }),
     }
     await userEvent.click(await overview.findByRole("button", patch))
     expect(overview.getByText("+saved patch")).toBeVisible()
@@ -3271,7 +3715,8 @@ describe("macOS desktop workbench", () => {
                 {
                   path,
                   kind: "update",
-                  diff: "@@ -1 +1 @@\n-old\n+overview patch\n",
+                    diff: "@@ -1 +1 @@\n-old\n+overview patch\n",
+                    truncated: true,
                 },
               ],
             },
@@ -3310,7 +3755,7 @@ describe("macOS desktop workbench", () => {
       expect(within(overview).getByRole("heading", { level: 2 })).toHaveFocus()
       expect(
         screen.getAllByRole("button", {
-          name: title("previewFile", { name: "result.txt" }),
+          name: title("editor.viewDiff", { name: "result.txt" }),
         })
       ).toHaveLength(1)
 
@@ -3326,12 +3771,18 @@ describe("macOS desktop workbench", () => {
       vi.spyOn(viewport, "clientWidth", "get").mockReturnValue(1200)
       fireEvent.click(
         within(overview).getByRole("button", {
-          name: title("previewFile", { name: "result.txt" }),
+          name: title("editor.viewDiff", { name: "result.txt" }),
         })
       )
       const preview = await screen.findByRole("complementary", {
         name: "result.txt",
       })
+      expect(await within(preview).findByText("+overview patch")).toBeVisible()
+      expect(within(preview).getByText(title("diff.truncated"))).toBeVisible()
+      expect(native.preview).not.toHaveBeenCalled()
+      await userEvent.click(
+        within(preview).getByRole("tab", { name: title("editor.file") })
+      )
       expect(
         await within(preview).findByText("Local overview result")
       ).toBeVisible()
@@ -3345,6 +3796,639 @@ describe("macOS desktop workbench", () => {
     } finally {
       window.matchMedia = originalMatchMedia
     }
+  })
+
+  it.each([
+    {
+      name: "added.txt",
+      change: { path: "/fixture/workspace/added.txt", kind: "add" },
+      kind: "add",
+    },
+    {
+      name: "removed.txt",
+      change: { path: "/fixture/workspace/removed.txt", kind: "delete" },
+      kind: "delete",
+    },
+    {
+      name: "after.txt",
+      change: {
+        path: "/fixture/workspace/before.txt",
+        kind: "update",
+        movePath: "/fixture/workspace/after.txt",
+        diff: "\n\nMoved to: /fixture/workspace/after.txt",
+      },
+      kind: "move",
+    },
+    {
+      name: "after.txt",
+      change: {
+        path: "/fixture/workspace/before.txt",
+        kind: "update",
+        movePath: "/fixture/workspace/after.txt",
+        diff: "@@ -1 +1 @@\n-old\n+new\n\n\nMoved to: /fixture/workspace/after.txt",
+      },
+      kind: "move",
+      patchLine: "+new",
+    },
+  ])(
+    "opens the native $kind change for $name with patch line $patchLine",
+    async ({ name, change, kind, patchLine }) => {
+      native.recheck.mockResolvedValue(ready)
+      native.status.mockResolvedValue(ready)
+      native.thread.mockResolvedValue(localThread)
+      native.history.mockResolvedValue({
+        turns: [
+          {
+            ...turn,
+            status: "completed",
+            items: [
+              {
+                id: "file-change",
+                kind: "fileChange",
+                status: "completed",
+                changes: [change],
+              },
+            ],
+          },
+        ],
+      })
+      renderApp(`${desktopLocalPath}/${localId}`)
+      const user = userEvent.setup()
+      const fileChange = await screen.findByRole("button", {
+        name: new RegExp(title("fileChanges"), "u"),
+      })
+      await user.click(fileChange)
+      const openDiff = { name: title("editor.viewDiff", { name }) }
+      const card = fileChange.closest<HTMLElement>(
+        '[data-slot="desktop-local-file-change"]'
+      )
+      if (!card) throw new Error("File change was not rendered")
+
+      const reviewChange = async (button: HTMLElement) => {
+        await user.click(button)
+        const preview = await screen.findByRole("dialog", { name })
+        const diff = within(preview).getByRole("tabpanel", {
+          name: title("editor.changes"),
+        })
+        expect(within(diff).getByText(title(`diff.kind.${kind}`))).toBeVisible()
+        expect(
+          within(diff).getByText(patchLine ?? title("diff.noTextChanges"))
+        ).toBeVisible()
+        if (kind === "move") {
+          expect(diff).toHaveTextContent("before.txt → after.txt")
+          expect(diff).not.toHaveTextContent("Moved to:")
+        }
+        expect(native.preview).not.toHaveBeenCalled()
+        await user.keyboard("{Escape}")
+        await waitFor(() => expect(button).toHaveFocus())
+      }
+
+      await reviewChange(within(card).getByRole("button", openDiff))
+      await user.click(
+        screen.getByRole("button", { name: title("overview.title") })
+      )
+      const overview = within(
+        screen.getByRole("region", { name: title("overview.title") })
+      )
+      await reviewChange(overview.getByRole("button", openDiff))
+    }
+  )
+
+  async function openEditableFileFixture(secondPath?: string) {
+    const path = "/fixture/workspace/example.ts"
+    native.recheck.mockResolvedValue(ready)
+    native.status.mockResolvedValue(ready)
+    native.thread.mockResolvedValue(localThread)
+    native.history.mockResolvedValue({
+      turns: [{
+        ...turn,
+        status: "completed",
+        items: [{
+          id: "edited-file",
+          kind: "fileChange",
+          status: "completed",
+          paths: secondPath ? [path, secondPath] : [path],
+        }],
+      }],
+    })
+    native.preview.mockResolvedValue({
+      state: "text",
+      name: "example.ts",
+      text: "original\n",
+      editable: true,
+      revision: "original-revision",
+    })
+    renderApp(`${desktopLocalPath}/${localId}`)
+    const user = userEvent.setup()
+    const trigger = await screen.findByRole("button", {
+      name: title("previewFile", { name: "example.ts" }),
+    })
+    await user.click(trigger)
+    const preview = await screen.findByRole("dialog", { name: "example.ts" })
+    const edit = await within(preview).findByRole("button", { name: i18n.t("common.edit") })
+    return { path, user, trigger, preview, edit }
+  }
+
+  it("waits for native edit admission and keeps it through undo and a successful save", async () => {
+    const admission = deferred()
+    native.setArtifactEditorState.mockImplementation((state: string) =>
+      state === "editing" && native.setArtifactEditorState.mock.calls.filter(([state]) => state === "editing").length === 1
+        ? admission.promise
+        : Promise.resolve()
+    )
+    native.saveArtifact.mockResolvedValue({ state: "saved", revision: "next-revision" })
+    const { path, user, preview, edit } = await openEditableFileFixture()
+
+    await user.click(edit)
+    expect(native.setArtifactEditorState).toHaveBeenLastCalledWith("editing")
+    expect(edit).toBeDisabled()
+    const source = await within(preview).findByRole("textbox", {
+      name: title("editor.source", { name: "example.ts" }),
+    })
+    expect(source).toHaveAttribute("aria-readonly", "true")
+    await user.click(source)
+    await user.paste("ignored")
+    expect(source).toHaveTextContent("original")
+    expect(source).not.toHaveTextContent("ignored")
+
+    await act(() => admission.resolve(undefined))
+    const editor = await within(preview).findByRole("textbox", {
+      name: title("editor.content", { name: "example.ts" }),
+    })
+    await user.paste("draft\n")
+    await waitFor(() => expect(native.setArtifactEditorState).toHaveBeenLastCalledWith("dirty"))
+    await user.keyboard("{Control>}z{/Control}")
+    await waitFor(() => expect(native.setArtifactEditorState).toHaveBeenLastCalledWith("editing"))
+    expect(editor).not.toHaveTextContent("draft")
+    expect(editor).toHaveAttribute("contenteditable", "true")
+
+    await user.paste("saved\n")
+    await user.click(within(preview).getByRole("button", { name: i18n.t("common.save") }))
+    await waitFor(() => expect(native.setArtifactEditorState).toHaveBeenLastCalledWith("editing"))
+    expect(native.saveArtifact).toHaveBeenCalledExactlyOnceWith(localId, path, "original-revision", "saved\noriginal\n")
+    expect(editor).toHaveAttribute("contenteditable", "true")
+    await user.click(within(preview).getByRole("button", { name: i18n.t("common.close") }))
+    await waitFor(() => expect(native.setArtifactEditorState).toHaveBeenLastCalledWith("clean"))
+  })
+
+  it("retires a closed preview's late admission before admitting the next editor", async () => {
+    const firstAdmission = deferred()
+    const cleanup = deferred()
+    const nextAdmission = deferred()
+    native.setArtifactEditorState
+      .mockReturnValueOnce(firstAdmission.promise)
+      .mockReturnValueOnce(cleanup.promise)
+      .mockReturnValueOnce(nextAdmission.promise)
+    const { user, preview, edit } = await openEditableFileFixture("/fixture/workspace/next.ts")
+    await user.click(edit)
+    expect(native.setArtifactEditorState).toHaveBeenLastCalledWith("editing")
+    await user.click(within(preview).getByRole("button", { name: i18n.t("common.close") }))
+    await waitFor(() => expect(preview).not.toBeInTheDocument())
+
+    await user.click(screen.getByRole("button", {
+      name: title("previewFile", { name: "next.ts" }),
+    }))
+    const next = await screen.findByRole("dialog", { name: "next.ts" })
+    await user.click(await within(next).findByRole("button", { name: i18n.t("common.edit") }))
+    await act(() => firstAdmission.resolve(undefined))
+    expect(native.setArtifactEditorState.mock.calls).toEqual([["editing"], ["clean"]])
+    const source = await within(next).findByRole("textbox", {
+      name: title("editor.source", { name: "next.ts" }),
+    })
+    expect(source).toHaveAttribute("aria-readonly", "true")
+
+    await act(() => cleanup.resolve(undefined))
+    expect(native.setArtifactEditorState.mock.calls).toEqual([["editing"], ["clean"], ["editing"]])
+    expect(source).toHaveAttribute("aria-readonly", "true")
+    await act(() => nextAdmission.resolve(undefined))
+    const editor = await within(next).findByRole("textbox", {
+      name: title("editor.content", { name: "next.ts" }),
+    })
+    expect(editor).toHaveAttribute("contenteditable", "true")
+    await user.paste("next draft\n")
+    await waitFor(() => expect(native.setArtifactEditorState).toHaveBeenLastCalledWith("dirty"))
+    expect(editor).toHaveTextContent("next draft")
+    expect(native.setArtifactEditorState.mock.calls.filter(([state]) => state === "clean")).toHaveLength(1)
+  })
+
+  it("keeps the editor read-only after native admission is refused and lets the user retry", async () => {
+    native.setArtifactEditorState.mockImplementationOnce(async () => {
+      throw new Error("DESKTOP_SIGN_OUT_REQUIRED")
+    })
+    const { user, preview, edit } = await openEditableFileFixture()
+    await user.click(edit)
+    expect(await within(preview).findByRole("alert")).toHaveTextContent(title("editor.editUnavailable"))
+    expect(edit).toBeEnabled()
+    expect(within(preview).getByRole("textbox", {
+      name: title("editor.source", { name: "example.ts" }),
+    })).toHaveAttribute("aria-readonly", "true")
+
+    await user.click(edit)
+    const editor = await within(preview).findByRole("textbox", {
+      name: title("editor.content", { name: "example.ts" }),
+    })
+    expect(editor).toHaveAttribute("contenteditable", "true")
+    expect(within(preview).queryByRole("alert")).toBeNull()
+  })
+
+  it("retires late edit admission when the login changes", async () => {
+    const admission = deferred()
+    native.setArtifactEditorState.mockImplementationOnce(() => admission.promise)
+    const { user, preview, edit } = await openEditableFileFixture()
+    await user.click(edit)
+    expect(native.setArtifactEditorState).toHaveBeenLastCalledWith("editing")
+
+    act(() => { beginLoginSession("sign-in") })
+    await act(() => admission.resolve(undefined))
+    await waitFor(() => expect(native.setArtifactEditorState).toHaveBeenLastCalledWith("clean"))
+    expect(preview).not.toBeInTheDocument()
+    expect(screen.queryByRole("textbox", { name: title("editor.content", { name: "example.ts" }) })).toBeNull()
+  })
+
+  it("keeps the editor draft and shows the disk diff when a save conflicts", async () => {
+    const path = "/fixture/workspace/example.ts"
+    native.recheck.mockResolvedValue(ready)
+    native.status.mockResolvedValue(ready)
+    native.thread.mockResolvedValue(localThread)
+    native.history.mockResolvedValue({
+      turns: [
+        {
+          ...turn,
+          status: "completed",
+          items: [
+            {
+              id: "edited-file",
+              kind: "fileChange",
+              status: "completed",
+              paths: [path],
+            },
+          ],
+        },
+      ],
+    })
+    native.preview.mockResolvedValue({
+      state: "text",
+      name: "example.ts",
+      text: "original\r\n",
+      editable: true,
+      revision: "original-revision",
+    })
+    const saving = deferred()
+    native.saveArtifact.mockReturnValue(saving.promise)
+
+    renderApp(`${desktopLocalPath}/${localId}`)
+    const user = userEvent.setup()
+    const trigger = await screen.findByRole("button", {
+      name: title("previewFile", { name: "example.ts" }),
+    })
+    await user.click(trigger)
+    const preview = await screen.findByRole("dialog", { name: "example.ts" })
+    await user.click(
+      await within(preview).findByRole("button", { name: i18n.t("common.edit") })
+    )
+    const editor = await within(preview).findByRole("textbox", {
+      name: title("editor.content", { name: "example.ts" }),
+    })
+    await user.paste("draft\n")
+    expect(editor).toHaveTextContent("draft")
+    const save = within(preview).getByRole("button", {
+      name: i18n.t("common.save"),
+    })
+    await user.dblClick(save)
+    expect(native.setArtifactEditorState).toHaveBeenCalledWith("saving")
+    expect(native.saveArtifact).toHaveBeenCalledExactlyOnceWith(
+      localId,
+      path,
+      "original-revision",
+      "draft\r\noriginal\r\n"
+    )
+    await act(() => saving.resolve({ state: "conflict" }))
+    expect(within(preview).getByRole("alert")).toHaveTextContent(
+      title("editor.save.conflict")
+    )
+    expect(save).toBeDisabled()
+
+    native.preview.mockResolvedValue({
+      state: "text",
+      name: "example.ts",
+      text: "external\r\n",
+      editable: true,
+      revision: "external-revision",
+    })
+    await user.click(
+      within(preview).getByRole("button", { name: title("editor.compareDisk") })
+    )
+    const changes = within(preview).getByRole("tabpanel", {
+      name: title("editor.changes"),
+    })
+    expect(await within(changes).findByText("-external")).toBeVisible()
+    expect(within(changes).getByText("+draft")).toBeVisible()
+    await user.click(
+      within(preview).getByRole("tab", { name: title("editor.file") })
+    )
+    expect(editor).toHaveTextContent("draft")
+    const reload = within(preview).getByRole("button", {
+      name: title("editor.reload"),
+    })
+    await user.click(reload)
+    let discard = await screen.findByRole("alertdialog")
+    await user.click(
+      within(discard).getByRole("button", { name: i18n.t("settings.stayOnPage") })
+    )
+    expect(editor).toHaveTextContent("draft")
+    await user.click(reload)
+    discard = await screen.findByRole("alertdialog")
+    await user.click(
+      within(discard).getByRole("button", { name: i18n.t("settings.discardChanges") })
+    )
+    expect(await within(preview).findByText("external")).toBeVisible()
+    expect(native.saveArtifact).toHaveBeenCalledTimes(1)
+  })
+
+  it("blocks navigation while saving and permits a fresh navigation after the save", async () => {
+    native.status.mockResolvedValue(ready)
+    native.recheck.mockResolvedValue(ready)
+    native.thread.mockResolvedValue(localThread)
+    native.history.mockResolvedValue({ turns: [] })
+    native.browseFiles.mockResolvedValue({
+      entries: [{ path: "source.txt", kind: "file" }],
+      truncated: false,
+    })
+    native.preview.mockResolvedValue({
+      state: "text", name: "source.txt", text: "original", editable: true,
+      revision: "original-revision",
+    })
+    const saving = deferred()
+    native.saveArtifact.mockReturnValue(saving.promise)
+    const view = renderApp(`${desktopLocalPath}/${localId}`, {
+      previousPath: desktopLocalPath,
+    })
+
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole("button", { name: title("files.title") }))
+    await user.click(await screen.findByRole("option", { name: "source.txt" }))
+    let preview = within(await screen.findByRole("dialog", { name: "source.txt" }))
+    await user.click(await preview.findByRole("button", { name: i18n.t("common.edit") }))
+    await preview.findByRole("textbox", { name: title("editor.content", { name: "source.txt" }) })
+    await user.paste("draft")
+    await user.click(preview.getByRole("button", { name: i18n.t("common.save") }))
+    await waitFor(() => expect(native.saveArtifact).toHaveBeenCalledTimes(1))
+    await view.back()
+
+    const confirmation = within(await screen.findByRole("alertdialog"))
+    expect(confirmation.getByText(title("editor.savingBeforeLeaving"))).toBeVisible()
+    expect(confirmation.getByRole("button", { name: i18n.t("settings.discardChanges") })).toBeDisabled()
+    expect(screen.getByTestId("location").textContent).toBe(`${desktopLocalPath}/${localId}`)
+    await act(() => saving.resolve({ state: "saved", revision: "saved-revision" }))
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull())
+    preview = within(await screen.findByRole("dialog", { name: "source.txt" }))
+    expect(preview.getByText(title("editor.save.saved"))).toBeVisible()
+    expect(screen.getByTestId("location").textContent).toBe(`${desktopLocalPath}/${localId}`)
+
+    await view.back()
+    expect(screen.getByTestId("location").textContent).toBe(desktopLocalPath)
+  })
+
+  it("does not put a late file save or unsaved draft into a different login", async () => {
+    native.status.mockResolvedValue(ready)
+    native.recheck.mockResolvedValue(ready)
+    native.thread.mockResolvedValue(localThread)
+    native.history.mockResolvedValue({ turns: [] })
+    native.browseFiles.mockResolvedValue({
+      entries: [{ path: "source.txt", kind: "file" }],
+      truncated: false,
+    })
+    native.preview.mockResolvedValue({
+      state: "text", name: "source.txt", text: "original", editable: true,
+      revision: "original-revision",
+    })
+    const saving = deferred()
+    native.saveArtifact.mockReturnValue(saving.promise)
+    const view = renderApp(`${desktopLocalPath}/${localId}`)
+    const user = userEvent.setup()
+    const openFile = async () => {
+      await user.click(await screen.findByRole("button", { name: title("files.title") }))
+      await user.click(await screen.findByRole("option", { name: "source.txt" }))
+      return within(await screen.findByRole("dialog", { name: "source.txt" }))
+    }
+    const preview = await openFile()
+    await user.click(await preview.findByRole("button", { name: i18n.t("common.edit") }))
+    await preview.findByRole("textbox", { name: title("editor.content", { name: "source.txt" }) })
+    await user.paste("previous account")
+    await user.click(preview.getByRole("button", { name: i18n.t("common.save") }))
+    await waitFor(() => expect(native.saveArtifact).toHaveBeenCalledTimes(1))
+
+    native.preview.mockResolvedValue({
+      state: "text", name: "source.txt", text: "new account file",
+    })
+    act(() => {
+      beginLoginSession("sign-in")
+      view.switchAccount()
+    })
+    await act(() => saving.resolve({ state: "saved", revision: "old-account-revision" }))
+    expect(screen.queryByRole("dialog", { name: "source.txt" })).toBeNull()
+    const reopened = await openFile()
+    expect(await reopened.findByText("new account file")).toBeVisible()
+    expect(reopened.queryByText(/previous account/u)).toBeNull()
+    expect(reopened.queryByRole("status")).toBeNull()
+  })
+
+  it("keeps the reload view when a disk comparison returns after discarding the draft", async () => {
+    const path = "/fixture/workspace/example.ts"
+    native.status.mockResolvedValue(ready)
+    native.recheck.mockResolvedValue(ready)
+    native.thread.mockResolvedValue(localThread)
+    native.history.mockResolvedValue({
+      turns: [{
+        ...turn,
+        status: "completed",
+        items: [{ id: "edited-file", kind: "fileChange", status: "completed", paths: [path] }],
+      }],
+    })
+    const textFile = (text: string) => ({
+      state: "text",
+      name: "example.ts",
+      text,
+      editable: true,
+      revision: `${text}-revision`,
+    })
+    native.preview.mockResolvedValue(textFile("original"))
+    native.saveArtifact.mockResolvedValue({ state: "conflict" })
+    renderApp(`${desktopLocalPath}/${localId}`)
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole("button", {
+      name: title("previewFile", { name: "example.ts" }),
+    }))
+    const preview = within(await screen.findByRole("dialog", { name: "example.ts" }))
+    await user.click(await preview.findByRole("button", { name: i18n.t("common.edit") }))
+    await preview.findByRole("textbox", { name: title("editor.content", { name: "example.ts" }) })
+    await user.paste("draft")
+    await user.click(preview.getByRole("button", { name: i18n.t("common.save") }))
+    await preview.findByRole("alert")
+
+    const comparison = deferred()
+    const reload = deferred()
+    native.preview
+      .mockReturnValueOnce(comparison.promise)
+      .mockReturnValueOnce(reload.promise)
+    await user.click(preview.getByRole("button", { name: title("editor.compareDisk") }))
+    await user.click(preview.getByRole("button", { name: title("editor.reload") }))
+    const confirmation = within(await screen.findByRole("alertdialog"))
+    await user.click(confirmation.getByRole("button", { name: i18n.t("settings.discardChanges") }))
+    await act(() => {
+      comparison.resolve(textFile("old disk snapshot"))
+      reload.resolve(textFile("reloaded contents"))
+    })
+
+    const file = preview.getByRole("tabpanel", { name: title("editor.file") })
+    expect(await within(file).findByText("reloaded contents")).toBeVisible()
+    expect(preview.queryByRole("tabpanel", { name: title("editor.changes") })).toBeNull()
+    expect(native.preview).toHaveBeenCalledTimes(3)
+  })
+
+  it("finds text and jumps to a line in the file preview, then inserts the relative path without sending", async () => {
+    const path = "/fixture/workspace/src/example.ts"
+    native.status.mockResolvedValue(ready)
+    native.recheck.mockResolvedValue(ready)
+    native.thread.mockResolvedValue(localThread)
+    native.history.mockResolvedValue({
+      turns: [{
+        ...turn,
+        status: "completed",
+        items: [{ id: "source-file", kind: "fileChange", status: "completed", paths: [path] }],
+      }],
+    })
+    native.preview.mockResolvedValue({
+      state: "text",
+      name: "example.ts",
+      relativePath: "src/example.ts",
+      text: "const first = 1\nconst second = 2\nconst last = second\n",
+      editable: true,
+      revision: "fixture-revision",
+    })
+    renderApp(`${desktopLocalPath}/${localId}`)
+    const user = userEvent.setup()
+    const composer = await screen.findByRole("textbox", {
+      name: i18n.t("conversation.messageInput"),
+    })
+    await user.type(composer, "Explain")
+    await user.click(await screen.findByRole("button", {
+      name: title("previewFile", { name: "src/example.ts" }),
+    }))
+    const preview = await screen.findByRole("dialog", { name: "src/example.ts" })
+    const editor = await within(preview).findByRole("textbox", {
+      name: title("editor.source", { name: "src/example.ts" }),
+    })
+    expect(editor).toHaveAttribute("aria-readonly", "true")
+    await user.click(within(preview).getByRole("button", { name: title("editor.find") }))
+    const search = within(preview).getByRole("textbox", { name: title("editor.find") })
+    expect(search).toHaveFocus()
+    expect(within(preview).queryByRole("textbox", { name: title("editor.search.replaceText") })).toBeNull()
+    await user.type(search, "second")
+    expect(editor.querySelector(".cm-searchMatch")).toHaveTextContent("second")
+    await user.keyboard("{Escape}")
+    expect(preview).toBeVisible()
+    expect(search).not.toBeInTheDocument()
+    expect(editor).toHaveFocus()
+    await user.keyboard("{Control>}f{/Control}")
+    expect(within(preview).getByRole("textbox", { name: title("editor.find") })).toHaveFocus()
+    await user.keyboard("{Escape}")
+    await user.click(within(preview).getByRole("button", { name: title("editor.goToLine") }))
+    const line = within(preview).getByRole("textbox", { name: title("editor.goToLine") })
+    expect(line).toHaveFocus()
+    await user.clear(line)
+    await user.type(line, "3{Enter}")
+    await waitFor(() => expect(line).not.toBeInTheDocument())
+    expect(editor).toHaveFocus()
+    expect(native.saveArtifact).not.toHaveBeenCalled()
+    await user.keyboard("{Control>}{Alt>}g{/Alt}{/Control}")
+    expect(within(preview).getByRole("textbox", { name: title("editor.goToLine") })).toHaveFocus()
+
+    await user.click(within(preview).getByRole("button", { name: title("editor.insertPath") }))
+    await waitFor(() => expect(preview).not.toBeInTheDocument())
+    expect(composer).toHaveValue('Explain "src/example.ts" ')
+    await waitFor(() => expect(composer).toHaveFocus())
+    expect(native.continue).not.toHaveBeenCalled()
+  })
+
+  it("recovers the unsaved file in the same login after Codex restarts, then clears it on discard", async () => {
+    const path = "/fixture/workspace/example.ts"
+    native.status.mockResolvedValue(ready)
+    native.recheck.mockResolvedValue(ready)
+    native.thread.mockResolvedValue(localThread)
+    native.history.mockResolvedValue({
+      turns: [{
+        ...turn,
+        status: "completed",
+        items: [{ id: "edited-file", kind: "fileChange", status: "completed", paths: [path] }],
+      }],
+    })
+    native.preview.mockResolvedValue({
+      state: "text",
+      name: "example.ts",
+      text: "original\n",
+      editable: true,
+      revision: "original-revision",
+    })
+    renderApp(`${desktopLocalPath}/${localId}`)
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole("button", {
+      name: title("previewFile", { name: "example.ts" }),
+    }))
+    await user.click(await screen.findByRole("button", { name: i18n.t("common.edit") }))
+    const editorName = title("editor.content", { name: "example.ts" })
+    await screen.findByRole("textbox", { name: editorName })
+    await user.paste("local draft\n")
+    await waitFor(() =>
+      expect(native.setArtifactEditorState).toHaveBeenLastCalledWith("dirty")
+    )
+
+    broadcast({ kind: "runtimeClosed" })
+    await waitFor(() => expect(screen.queryByRole("textbox", { name: editorName })).toBeNull())
+    expect(native.setArtifactEditorState).toHaveBeenLastCalledWith("dirty")
+    const newTask = screen.getByRole("link", {
+      name: title("newLocalTask"),
+    })
+    await user.click(newTask)
+    const offlineConfirmation = await screen.findByRole("alertdialog")
+    expect(offlineConfirmation).toHaveTextContent("example.ts")
+    await user.click(
+      within(offlineConfirmation).getByRole("button", {
+        name: i18n.t("settings.stayOnPage"),
+      })
+    )
+    expect(newTask).not.toHaveAttribute("aria-current", "page")
+
+    const recoveryAdmission = deferred()
+    native.setArtifactEditorState.mockReturnValueOnce(recoveryAdmission.promise)
+    broadcastStatus({ ...ready, runtimeId: "local-runtime-2" })
+    const restored = await screen.findByRole("textbox", { name: editorName })
+    expect(restored).toHaveTextContent("local draft")
+    expect(restored).toHaveAttribute("aria-readonly", "true")
+    await user.click(restored)
+    await user.paste("unadmitted change")
+    expect(restored).not.toHaveTextContent("unadmitted change")
+    await act(() => recoveryAdmission.resolve(undefined))
+    await waitFor(() => expect(restored).toHaveAttribute("contenteditable", "true"))
+    await user.paste("resumed edit\n")
+    expect(restored).toHaveTextContent("resumed edit")
+    expect(native.saveArtifact).not.toHaveBeenCalled()
+
+    const preview = screen.getByRole("dialog", { name: "example.ts" })
+    await user.click(within(preview).getByRole("button", { name: i18n.t("common.close") }))
+    const confirmation = await screen.findByRole("alertdialog")
+    await user.click(within(confirmation).getByRole("button", {
+      name: i18n.t("settings.discardChanges"),
+    }))
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "example.ts" })).toBeNull())
+    await waitFor(() =>
+      expect(native.setArtifactEditorState).toHaveBeenLastCalledWith("clean")
+    )
+
+    broadcast({ kind: "runtimeClosed" }, owner, "local-runtime-2")
+    broadcastStatus({ ...ready, runtimeId: "local-runtime-3" })
+    await screen.findByRole("button", { name: title("previewFile", { name: "example.ts" }) })
+    expect(screen.queryByRole("textbox", { name: editorName })).toBeNull()
   })
 
   it("keeps the composer usable beside a wide local preview and handles a missing file", async () => {
@@ -3474,7 +4558,10 @@ describe("macOS desktop workbench", () => {
     expect(native.reveal).toHaveBeenCalledExactlyOnceWith(localId, path)
   })
 
-  it("keeps the same file and close focus when resizing an open local preview in either direction", async () => {
+  it.each(["preview", "diff with an unsaved edit"] as const)(
+    "keeps the content and focus when resizing the local %s in either direction",
+    async (mode) => {
+    const reviewingDiff = mode !== "preview"
     const path = "/fixture/workspace/result.txt"
     native.recheck.mockResolvedValue(ready)
     native.status.mockResolvedValue(ready)
@@ -3490,7 +4577,17 @@ describe("macOS desktop workbench", () => {
               id: "result",
               kind: "fileChange",
               status: "completed",
-              paths: [path],
+              ...(reviewingDiff
+                ? {
+                    changes: [
+                      {
+                        path,
+                        kind: "update",
+                        diff: "@@ -1 +1 @@\n-before\n+Local result",
+                      },
+                    ],
+                  }
+                : { paths: [path] }),
             },
           ],
         },
@@ -3500,6 +4597,8 @@ describe("macOS desktop workbench", () => {
       state: "text",
       name: "result.txt",
       text: "Local result",
+      editable: true,
+      revision: "resize-fixture-revision",
     })
     let resize: ((width: number) => void) | undefined
     const OriginalObserver = window.ResizeObserver
@@ -3538,41 +4637,89 @@ describe("macOS desktop workbench", () => {
     }
     try {
       renderApp(`${desktopLocalPath}/${localId}`)
-      const trigger = await screen.findByRole("button", {
-        name: title("previewFile", { name: "result.txt" }),
+      const user = userEvent.setup()
+      let findArtifactButton = screen.findByRole
+      if (reviewingDiff) {
+        const fileChange = await screen.findByRole("button", {
+          name: new RegExp(title("fileChanges"), "u"),
+        })
+        await user.click(fileChange)
+        const card = fileChange.closest<HTMLElement>(
+          '[data-slot="desktop-local-file-change"]'
+        )
+        if (!card) throw new Error("File change was not rendered")
+        findArtifactButton = within(card).findByRole
+      }
+      const trigger = await findArtifactButton("button", {
+        name: title(reviewingDiff ? "editor.viewDiff" : "previewFile", {
+          name: "result.txt",
+        }),
       })
-      await userEvent.click(trigger)
+      await user.click(trigger)
       const focused = await screen.findByRole("dialog", { name: "result.txt" })
-      expect(await within(focused).findByText("Local result")).toBeVisible()
+      const fileTab = { name: title("editor.file") }
+      const diffTab = { name: title("editor.changes") }
+      const editorLabel = { name: title("editor.content", { name: "result.txt" }) }
+      const closeLabel = { name: i18n.t("common.close") }
+      const expectContentAndFocus = async (pane: HTMLElement) => {
+        const control = reviewingDiff
+          ? within(pane).getByRole("tab", diffTab)
+          : within(pane).getByRole("button", closeLabel)
+        await waitFor(() => expect(control).toHaveFocus())
+        if (reviewingDiff) expect(control).toHaveAttribute("aria-selected", "true")
+        expect(
+          await within(pane).findByText(reviewingDiff ? "+Local result" : "Local result")
+        ).toBeVisible()
+      }
+      if (reviewingDiff) {
+        expect(await within(focused).findByText("+Local result")).toBeVisible()
+        await user.click(within(focused).getByRole("tab", fileTab))
+        await user.click(
+          await within(focused).findByRole("button", { name: i18n.t("common.edit") })
+        )
+        const editor = await within(focused).findByRole("textbox", editorLabel)
+        await waitFor(() => expect(editor).toHaveFocus())
+        await user.paste("Unsent edit ")
+        expect(editor).toHaveTextContent("Unsent edit Local result")
+        await user.click(within(focused).getByRole("tab", diffTab))
+      }
       if (!resize) throw new Error("No observer for the preview viewport")
       const resizePreview = resize
-      const closeLabel = { name: i18n.t("common.close") }
-      await waitFor(() =>
-        expect(within(focused).getByRole("button", closeLabel)).toHaveFocus()
-      )
+      await expectContentAndFocus(focused)
 
       act(() => resizePreview(1000))
       const docked = await screen.findByRole("complementary", {
         name: "result.txt",
       })
       expect(screen.queryByRole("dialog")).toBeNull()
-      expect(within(docked).getByRole("button", closeLabel)).toHaveFocus()
-      expect(within(docked).getByText("Local result")).toBeVisible()
+      await expectContentAndFocus(docked)
 
       act(() => resizePreview(750))
       const dialog = await screen.findByRole("dialog", { name: "result.txt" })
-      await waitFor(() =>
-        expect(within(dialog).getByRole("button", closeLabel)).toHaveFocus()
-      )
-      expect(within(dialog).getByText("Local result")).toBeVisible()
+      await expectContentAndFocus(dialog)
       expect(native.preview).toHaveBeenCalledExactlyOnceWith(localId, path)
       expect(native.reveal).not.toHaveBeenCalled()
-      await userEvent.keyboard("{Escape}")
+      if (reviewingDiff) {
+        await user.click(within(dialog).getByRole("tab", fileTab))
+        expect(await within(dialog).findByRole("textbox", editorLabel)).toHaveTextContent(
+          "Unsent edit Local result"
+        )
+        await user.click(within(dialog).getByRole("button", closeLabel))
+        const confirmation = await screen.findByRole("alertdialog")
+        await user.click(
+          within(confirmation).getByRole("button", {
+            name: i18n.t("settings.discardChanges"),
+          })
+        )
+      } else {
+        await user.keyboard("{Escape}")
+      }
       await waitFor(() => expect(trigger).toHaveFocus())
     } finally {
       window.ResizeObserver = OriginalObserver
     }
-  })
+    }
+  )
 
   it.each(["granted", "denied", "expired", "sign-out"] as const)(
     "applies a native read-only grant on offline startup (%s)",
@@ -3658,14 +4805,25 @@ describe("macOS desktop workbench", () => {
             throw new Error(`Unexpected request ${path}`)
         }
       })
+      const router = createMemoryRouter(
+        [
+          {
+            path: "*",
+            element: (
+              <>
+                <Location />
+                <App />
+              </>
+            ),
+          },
+        ],
+        { initialEntries: [`${desktopLocalPath}/${localId}`] }
+      )
       const view = render(
         <QueryClientProvider client={client}>
           <BootstrapProvider>
             <AuthProvider>
-              <MemoryRouter initialEntries={[`${desktopLocalPath}/${localId}`]}>
-                <Location />
-                <App />
-              </MemoryRouter>
+              <RouterProvider router={router} />
             </AuthProvider>
           </BootstrapProvider>
         </QueryClientProvider>
@@ -3716,6 +4874,9 @@ describe("macOS desktop workbench", () => {
             })
           )
           expect(await screen.findByText("Offline artifact")).toBeVisible()
+          expect(
+            screen.queryByRole("button", { name: i18n.t("common.edit") })
+          ).toBeNull()
           expect(native.preview).toHaveBeenCalledExactlyOnceWith(
             localId,
             savedArtifact
@@ -4167,6 +5328,90 @@ describe("macOS desktop workbench", () => {
       expect(i18n.t(translationKey, { lng: "xx", key: "Ctrl" })).toBe(
         translations[supportedLocales.indexOf("zh-CN")]
       )
+    }
+  })
+
+  it("localizes file-editing states and interpolates the filename", () => {
+    for (const key of [
+      "views",
+      "content",
+      "source",
+      "markdownPreview",
+      "markdownSource",
+      "find",
+      "goToLine",
+      "insertPath",
+      "search.next",
+      "search.previous",
+      "search.all",
+      "search.matchCase",
+      "search.regexp",
+      "search.wholeWord",
+      "search.replaceText",
+      "search.replace",
+      "search.replaceAll",
+      "search.currentMatch",
+      "search.onLine",
+      "search.replacedOnLine",
+      "search.replacedMatches",
+      "search.go",
+      "discard",
+      "signOutDiscard",
+      "savingBeforeLeaving",
+      "editUnavailable",
+      "savedDiff",
+      "diskDiff",
+      "save.conflict",
+      "save.busy",
+      "save.unavailable",
+    ]) {
+      const resourceKey = `desktopWorkbench.editor.${key}`
+      const messages = supportedLocales.map((lng) => {
+        expect(i18n.getResource(lng, "translation", resourceKey)).toEqual(
+          expect.any(String)
+        )
+        const message = i18n.t(resourceKey, { lng, name: "draft.txt" })
+        if (key === "content" || key === "discard" || key === "source")
+          expect(message).toContain("draft.txt")
+        if (key === "search.replacedOnLine" || key === "search.replacedMatches")
+          expect(message.match(/\$/gu)).toHaveLength(1)
+        return message
+      })
+      expect(i18n.t(resourceKey, { lng: "xx", name: "draft.txt" })).toBe(
+        messages[supportedLocales.indexOf("zh-CN")]
+      )
+    }
+  })
+
+  it("localizes file moves and absent text diffs in all six languages", () => {
+    for (const key of [
+      "desktopWorkbench.diff.kind.move",
+      "desktopWorkbench.diff.noTextChanges",
+    ]) {
+      for (const lng of supportedLocales) {
+        expect(i18n.getResource(lng, "translation", key)).toEqual(
+          expect.any(String)
+        )
+      }
+      expect(i18n.t(key, { lng: "xx" })).toBe(i18n.t(key, { lng: "zh-CN" }))
+    }
+  })
+
+  it("localizes task file navigation and its substitutions in all six languages", () => {
+    for (const key of Object.keys(desktopWorkbenchMessages["zh-CN"].files)) {
+      const resource = `desktopWorkbench.files.${key}`
+      for (const lng of supportedLocales) {
+        expect(i18n.getResource(lng, "translation", resource)).toEqual(expect.any(String))
+        const message = i18n.t(resource, { lng, folder: "project", name: "src", path: "src/a.txt", line: 23, text: "match" })
+        if (key === "description") expect(message).toContain("project")
+        if (key === "directory") expect(message).toContain("src")
+        if (key === "match") {
+          expect(message).toContain("src/a.txt")
+          expect(message).toContain("23")
+          expect(message).toContain("match")
+        }
+      }
+      expect(i18n.t(resource, { lng: "xx" })).toBe(i18n.t(resource, { lng: "zh-CN" }))
     }
   })
 

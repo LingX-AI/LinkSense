@@ -62,6 +62,11 @@ type Desktop struct {
 	shutdownOnce sync.Once
 	// closeToTray and preferencesWritable are used only on the main thread.
 	closeToTray bool
+	// Only the main window's UI callbacks access these fields.
+	artifactEditorPageGone     bool
+	artifactConfirming         bool
+	artifactNavigationPending  bool
+	artifactNavigationRevision uint64
 	// quitting is set by OnBeforeQuit and cleared by OnQuitCanceled. The
 	// diagnostics worker reads it off the main thread, so it is atomic.
 	quitting            atomic.Bool
@@ -294,8 +299,31 @@ func (d *Desktop) openMainWindowInSession(session *mygo.Session) {
 	d.window = win
 	d.mu.Unlock()
 	page := win.Page()
+	d.resetArtifactEditorPage(win, false)
+	page.OnDidNavigate(func(string) { d.resetArtifactEditorPage(win, false) })
+	page.OnDidFailLoad(func(*mygo.LoadError) {
+		if d.mainWindow() == win && !page.IsLoading() {
+			d.finishArtifactPageNavigation(d.artifactNavigationRevision)
+		}
+	})
+	page.OnRenderProcessGone(func(string) { d.resetArtifactEditorPage(win, true) })
+	page.OnContextMenu(removeUnguardedContextMenuNavigation)
 	page.OnWillNavigate(func(event *mygo.NavigateEvent) {
 		if frontendNavigation(event.URL) {
+			if d.quitting.Load() {
+				event.PreventDefault()
+				return
+			}
+			target, _, hasFragment := strings.Cut(event.URL, "#")
+			current, _, _ := strings.Cut(page.URL(), "#")
+			if d.artifactNavigationPending || (hasFragment && target == current) {
+				return
+			}
+			if d.confirmArtifactEditorDeparture(win) != nil {
+				event.PreventDefault()
+				return
+			}
+			d.beginArtifactPageNavigation(win)
 			return
 		}
 		event.PreventDefault()
@@ -309,10 +337,11 @@ func (d *Desktop) openMainWindowInSession(session *mygo.Session) {
 		}
 		return nil
 	})
-	win.OnClose(func(event *mygo.CloseEvent) {
-		if d.closeToTray && !d.quitting.Load() {
-			event.PreventDefault()
-			win.Hide()
-		}
-	})
+	win.OnClose(func(event *mygo.CloseEvent) { d.closeMainWindow(event, win.Hide) })
+	win.OnClosed(func() { d.resetArtifactEditorPage(win, true) })
+}
+
+func removeUnguardedContextMenuNavigation(event *mygo.ContextMenuEvent) {
+	// MyGo skips OnWillNavigate for native reload and history actions.
+	event.Menu.Remove(mygo.ContextMenuReload, mygo.ContextMenuBack, mygo.ContextMenuForward)
 }

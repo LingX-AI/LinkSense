@@ -127,10 +127,9 @@ export interface LocalCodexApproval {
   risk?: string;
 }
 
-export interface LocalCodexArtifact {
-  name: string;
+export interface LocalCodexArtifactSave {
   state: string;
-  text?: string;
+  revision?: string;
 }
 
 export interface LocalCodexCommandAction {
@@ -175,6 +174,28 @@ export interface LocalCodexFileChange {
   kind: string;
   diff?: string;
   movePath?: string;
+  truncated?: boolean;
+}
+
+export interface LocalCodexFileContentMatch {
+  path: string;
+  line: number;
+  text: string;
+}
+
+export interface LocalCodexFileContentSearch {
+  matches: LocalCodexFileContentMatch[];
+  truncated: boolean;
+}
+
+export interface LocalCodexFileEntry {
+  path: string;
+  kind: string;
+}
+
+export interface LocalCodexFileListing {
+  entries: LocalCodexFileEntry[];
+  truncated: boolean;
 }
 
 export interface LocalCodexImage {
@@ -319,6 +340,7 @@ export interface LocalCodexWorkspace {
 
 /** Desktop exposes only the capabilities used by the shared application UI. */
 export const Desktop = {
+  browseLocalCodexFiles: bind<[string, string, string], LocalCodexFileListing>("Desktop.BrowseLocalCodexFiles", (threadID: string, directory: string, search: string) => [threadID, directory, search]),
   cancelSignIn: bind<[], void>("Desktop.CancelSignIn", () => []),
   changeServer: bind<[], void>("Desktop.ChangeServer", () => []),
   /**
@@ -364,11 +386,14 @@ export const Desktop = {
   openComputerPermissionSettings: bind<[ComputerPermissionKind], void>("Desktop.OpenComputerPermissionSettings", (kind: ComputerPermissionKind) => [kind]),
   openExternal: bind<[string], void>("Desktop.OpenExternal", (raw: string) => [raw]),
   openUpdateInstaller: bind<[], void>("Desktop.OpenUpdateInstaller", () => []),
+  pickLocalCodexArtifact: bind<[string], string>("Desktop.PickLocalCodexArtifact", (threadID: string) => [threadID]),
   pickLocalWorkspace: bind<[], LocalCodexWorkspace | null>("Desktop.PickLocalWorkspace", () => []),
-  readLocalCodexArtifact: bind<[string, string], LocalCodexArtifact>("Desktop.ReadLocalCodexArtifact", (threadID: string, path: string) => [threadID, path]),
+  readLocalCodexArtifact: bind<[string, string], unknown>("Desktop.ReadLocalCodexArtifact", (threadID: string, path: string) => [threadID, path]),
   readLocalCodexHistory: bind<[string, string], LocalCodexTurnPage>("Desktop.ReadLocalCodexHistory", (threadID: string, cursor: string) => [threadID, cursor]),
   readLocalCodexThread: bind<[string], LocalCodexThread>("Desktop.ReadLocalCodexThread", (threadID: string) => [threadID]),
   reconcileLocalCodexSubmission: bind<[string, string], LocalCodexSubmissionResolution>("Desktop.ReconcileLocalCodexSubmission", (threadID: string, clientUserMessageID: string) => [threadID, clientUserMessageID]),
+  /** ReloadPage is also used by the sign-in screen, which has no workspace lease. */
+  reloadPage: bind<[], void>("Desktop.ReloadPage", () => []),
   removeLocalCodexImage: bind<[string], void>("Desktop.RemoveLocalCodexImage", (id: string) => [id]),
   renameLocalCodexThread: bind<[string, string], void>("Desktop.RenameLocalCodexThread", (threadID: string, name: string) => [threadID, name]),
   reportDesktopPerformance: bind<[DesktopPerformanceSample], void>("Desktop.ReportDesktopPerformance", (sample: DesktopPerformanceSample) => [sample]),
@@ -382,6 +407,13 @@ export const Desktop = {
   restoreLocalCodexAccount: bind<[], LocalCodexOfflineAccount | null>("Desktop.RestoreLocalCodexAccount", () => []),
   revealLocalCodexArtifact: bind<[string, string], void>("Desktop.RevealLocalCodexArtifact", (threadID: string, path: string) => [threadID, path]),
   reviewLocalCodexChanges: bind<[string, string], LocalCodexTurn>("Desktop.ReviewLocalCodexChanges", (threadID: string, model: string) => [threadID, model]),
+  saveLocalCodexArtifact: bind<[string, string, string, string], LocalCodexArtifactSave>("Desktop.SaveLocalCodexArtifact", (threadID: string, path: string, revision: string, text: string) => [threadID, path, revision, text]),
+  searchLocalCodexFileContents: bind<[string, string], LocalCodexFileContentSearch>("Desktop.SearchLocalCodexFileContents", (threadID: string, query: string) => [threadID, query]),
+  /**
+   * SetLocalCodexArtifactEditorState protects the document before the renderer
+   * enables input. No file information leaves the editor.
+   */
+  setLocalCodexArtifactEditorState: bind<[string], void>("Desktop.SetLocalCodexArtifactEditorState", (value: string) => [value]),
   /**
    * SetLocale makes the macOS app language follow an explicit language choice
    * made in the shared UI. The caller is checked before any work and again when

@@ -56,5 +56,14 @@
   "quitActiveWorkTitle": "Local work is still active",
   "quitActiveWorkDetail": "Quitting LinkSense stops active turns, pending approvals, and Computer Use. Closing the window keeps the work running in the background.",
   "quitActiveWorkConfirm": "Quit anyway",
-  "quitActiveWorkCancel": "Cancel"
+  "quitActiveWorkCancel": "Cancel",
+  "artifactUnsavedTitle": "Unsaved File Changes",
+  "artifactEditorOpenTitle": "File Editor Is Open",
+  "artifactUnsavedDetail": "Continuing discards your edits. Cancel to return and save them.",
+  "artifactDiscardChanges": "Discard Changes",
+  "artifactSaveInProgress": "Wait for the file to finish saving, then try again.",
+  "artifactHistoryBlocked": "Save or discard any changes and close the file editor before going back or forward.",
+  "artifactServerSwitchBlocked": "Save or discard any changes and close the file editor before switching servers.",
+  "reloadPage": "Reload",
+  "forceReloadPage": "Force Reload"
 }

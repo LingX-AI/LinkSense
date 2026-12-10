@@ -11,6 +11,8 @@ const native = vi.hoisted(() => ({
   changeServer: vi.fn(),
   clearSession: vi.fn(),
   openExternal: vi.fn(),
+  reloadPage: vi.fn(),
+  setArtifactEditorState: vi.fn(),
   checkForUpdate: vi.fn(),
   getUpdateState: vi.fn(),
   installUpdate: vi.fn(),
@@ -36,6 +38,8 @@ vi.mock("./mygo", () => ({
     changeServer: native.changeServer,
     clearSession: native.clearSession,
     openExternal: native.openExternal,
+    reloadPage: native.reloadPage,
+    setLocalCodexArtifactEditorState: native.setArtifactEditorState,
     checkForUpdate: native.checkForUpdate,
     getUpdateState: native.getUpdateState,
     installUpdate: native.installUpdate,
@@ -99,6 +103,8 @@ describe("desktop adapter", () => {
       native.changeServer,
       native.clearSession,
       native.openExternal,
+      native.reloadPage,
+      native.setArtifactEditorState,
       native.checkForUpdate,
       native.getUpdateState,
       native.installUpdate,
@@ -154,6 +160,10 @@ describe("desktop adapter", () => {
     await expect(
       adapter.openDesktopExternal("https://linksense.example")
     ).rejects.toThrow("DESKTOP_HOST_UNAVAILABLE")
+    await expect(adapter.reloadDesktopPage()).rejects.toThrow(
+      "DESKTOP_HOST_UNAVAILABLE"
+    )
+    expect(native.reloadPage).not.toHaveBeenCalled()
   })
 
   it("initializes the local workbench and exposes only trusted host metadata", async () => {
@@ -210,6 +220,79 @@ describe("desktop adapter", () => {
     unsubscribe()
     emitNavigation("/desktop/local/thread-2")
     expect(navigate).toHaveBeenCalledTimes(2)
+  })
+
+  it("uses guarded native reload on Windows and macOS, even before host initialization", async () => {
+    native.mygo = true
+    native.reloadPage.mockRejectedValue(
+      new Error("DESKTOP_ARTIFACT_DISCARD_CANCELED")
+    )
+    const adapter = await loadAdapter()
+    await expect(adapter.reloadDesktopPage()).rejects.toThrow(
+      "DESKTOP_ARTIFACT_DISCARD_CANCELED"
+    )
+    expect(native.reloadPage).toHaveBeenCalledOnce()
+  })
+
+  it("waits for the latest editor state before requesting a guarded reload", async () => {
+    native.mygo = true
+    const events: string[] = []
+    const pending = new Map<string, () => void>()
+    native.setArtifactEditorState.mockImplementation(async (state: string) => {
+      events.push(state)
+      await new Promise<void>((resolve) => pending.set(state, resolve))
+    })
+    native.reloadPage.mockImplementation(() => {
+      events.push("reload")
+    })
+    const adapter = await loadAdapter()
+
+    const dirty = adapter.setArtifactEditorState("dirty")
+    const reload = adapter.reloadDesktopPage()
+    const saving = adapter.setArtifactEditorState("saving")
+    await vi.waitFor(() => expect(events).toEqual(["dirty"]))
+    pending.get("dirty")?.()
+    await dirty
+    await vi.waitFor(() => expect(events).toEqual(["dirty", "saving"]))
+    pending.get("saving")?.()
+    await Promise.all([saving, reload])
+    expect(events).toEqual(["dirty", "saving", "reload"])
+  })
+
+  it("does not reload if the editor state could not be confirmed", async () => {
+    native.mygo = true
+    native.setArtifactEditorState.mockRejectedValue(new Error("TEST_BRIDGE_ERROR"))
+    const adapter = await loadAdapter()
+
+    await expect(adapter.setArtifactEditorState("dirty")).rejects.toThrow("TEST_BRIDGE_ERROR")
+    await expect(adapter.reloadDesktopPage()).rejects.toThrow("TEST_BRIDGE_ERROR")
+    expect(native.reloadPage).not.toHaveBeenCalled()
+  })
+
+  it("rejects pending edit admission and queued editor changes from a previous login", async () => {
+    native.mygo = true
+    const { beginLoginSession, getLoginSessionBoundary } = await import("@/api/session")
+    const adapter = await loadAdapter()
+    let finishFirst: () => void = () => {
+      throw new Error("First state update was not started")
+    }
+    native.setArtifactEditorState
+      .mockResolvedValue(undefined)
+      .mockImplementationOnce(() => new Promise<void>((resolve) => {
+        finishFirst = resolve
+      }))
+    const login = getLoginSessionBoundary()
+    const first = expect(adapter.setArtifactEditorState("editing", login)).rejects.toThrow("DESKTOP_LOGIN_CHANGED")
+    await vi.waitFor(() => expect(native.setArtifactEditorState).toHaveBeenCalledWith("editing"))
+    const stale = expect(adapter.setArtifactEditorState("saving", login)).rejects.toThrow("DESKTOP_LOGIN_CHANGED")
+    const nextLogin = beginLoginSession("sign-in")
+    const current = adapter.setArtifactEditorState("clean", nextLogin)
+
+    finishFirst()
+    await Promise.all([first, stale, current])
+    expect(native.setArtifactEditorState.mock.calls).toEqual([["editing"], ["clean"]])
+    await adapter.reloadDesktopPage()
+    expect(native.reloadPage).toHaveBeenCalledOnce()
   })
 
   it("validates update results and bounds release notes by UTF-8 bytes", async () => {

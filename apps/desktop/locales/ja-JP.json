@@ -56,5 +56,14 @@
   "quitActiveWorkTitle": "ローカル作業が実行中です",
   "quitActiveWorkDetail": "LinkSense を終了すると、実行中のターン、保留中の承認、Computer Use が停止します。ウィンドウを閉じるだけならバックグラウンドで続行します。",
   "quitActiveWorkConfirm": "終了する",
-  "quitActiveWorkCancel": "キャンセル"
+  "quitActiveWorkCancel": "キャンセル",
+  "artifactUnsavedTitle": "ファイルに未保存の変更があります",
+  "artifactEditorOpenTitle": "ファイルエディターが開いています",
+  "artifactUnsavedDetail": "続行すると、編集内容は破棄されます。保存するにはキャンセルして戻ってください。",
+  "artifactDiscardChanges": "変更を破棄",
+  "artifactSaveInProgress": "ファイルの保存が完了してから、もう一度お試しください。",
+  "artifactHistoryBlocked": "変更を保存するか破棄し、エディターを閉じてから、ページを戻るか進んでください。",
+  "artifactServerSwitchBlocked": "変更を保存するか破棄し、エディターを閉じてからサーバーを切り替えてください。",
+  "reloadPage": "再読み込み",
+  "forceReloadPage": "強制的に再読み込み"
 }

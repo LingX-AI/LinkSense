@@ -378,9 +378,40 @@ func TestNativeSharedUILoginAndSecureSessionRestore(t *testing.T) {
 		t.Fatal(err)
 	}
 	whiteboxWait(t, page, `document.body.innerText.includes("This installation cannot check for updates.")`)
+	const retryButton = `Array.from(document.querySelectorAll('[role="dialog"] button')).find(button => button.textContent.trim() === "Retry")`
+	var discard, prompts atomic.Int32
+	stubArtifactDiscardDialog(t, func(opts mygo.MessageOptions) int {
+		prompts.Add(1)
+		return int(discard.Load())
+	})
+	mygo.RunOnMain(func() {
+		desktop.localCodex.mu.Lock()
+		defer desktop.localCodex.mu.Unlock()
+		desktop.localCodex.setArtifactEditorStateLocked(artifactEditorDirty, accountLease{})
+	})
 	nativeWhitebox.protocol.Store(1)
-	whiteboxReload(t, page)
+	if _, err := page.Eval(`window.__nativeRetryProbe = true; ` + retryButton + `.click()`); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for prompts.Load() == 0 && time.Now().Before(deadline) {
+		time.Sleep(25 * time.Millisecond)
+	}
+	if prompts.Load() != 1 {
+		t.Fatalf("retry did not request one native discard confirmation: %d", prompts.Load())
+	}
+	whiteboxWait(t, page, `window.__nativeRetryProbe === true && `+retryButton+`?.hasAttribute("aria-busy") === false`)
+	if editor, _ := desktop.artifactEditorState(); editor != artifactEditorDirty {
+		t.Fatalf("canceling retry cleared the editor marker: %s", editor)
+	}
+	discard.Store(1)
+	if _, err := page.Eval(retryButton + `.click()`); err != nil {
+		t.Fatal(err)
+	}
 	whiteboxWait(t, page, whiteboxDesktopWorkbench)
+	if editor, _ := desktop.artifactEditorState(); editor != artifactEditorClean || prompts.Load() != 2 {
+		t.Fatalf("confirmed retry did not replace the document: editor=%s prompts=%d", editor, prompts.Load())
+	}
 	beforeLogout := nativeWhitebox.logouts.Load()
 	whiteboxSignOut(t, t.Context(), page)
 	if nativeWhitebox.logouts.Load() != beforeLogout+1 || storeHasSession(nativeWhitebox.store) {

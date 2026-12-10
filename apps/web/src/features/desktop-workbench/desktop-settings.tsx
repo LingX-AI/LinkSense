@@ -563,7 +563,18 @@ function GeneralSettings() {
 
 function ConnectionSettings({ user }: Pick<Session, "user">) {
   const { t } = useTranslation()
-  const { openSignOutConfirmation, signOutDialog } = useSignOutConfirmation()
+  const { artifactEditorState } = useDesktopTaskSession()
+  const { openSignOutConfirmation, signOutDialog } = useSignOutConfirmation({
+    blocked: artifactEditorState === "saving",
+    destructiveNotice:
+      artifactEditorState === "clean"
+        ? undefined
+        : t(
+            artifactEditorState === "saving"
+              ? "desktopWorkbench.editor.savingBeforeLeaving"
+              : "desktopWorkbench.editor.signOutDiscard"
+          ),
+  })
   const server = getDesktopServerUrl()
   return (
     <>

@@ -107,10 +107,11 @@ type LocalCodexItem struct {
 }
 
 type LocalCodexFileChange struct {
-	Path     string `json:"path"`
-	Kind     string `json:"kind"`
-	Diff     string `json:"diff,omitempty"`
-	MovePath string `json:"movePath,omitempty"`
+	Path      string `json:"path"`
+	Kind      string `json:"kind"`
+	Diff      string `json:"diff,omitempty"`
+	MovePath  string `json:"movePath,omitempty"`
+	Truncated bool   `json:"truncated,omitempty"`
 }
 
 type LocalCodexCommandAction struct {
@@ -1628,6 +1629,7 @@ func projectLocalCodexFileChanges(wire []localCodexFileChangeWire) (localCodexCh
 			return localCodexChangeSnapshot{}, false
 		}
 		projected.Diff = diff
+		projected.Truncated = truncated
 		snapshot.truncated = snapshot.truncated || truncated
 		remainingBytes -= len(diff)
 		remainingLines -= localCodexDiffLines(diff)

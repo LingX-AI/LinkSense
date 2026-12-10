@@ -92,26 +92,33 @@ func (c *localCodexClient) bindTurnLocked(thread, turn string) {
 }
 
 func (d *Desktop) beginLocalCodexSubmit(run *desktopLocalCodexRun) (func(), error) {
+	return d.beginLocalCodexMutation(run, false)
+}
+
+func (d *Desktop) beginLocalCodexMutation(run *desktopLocalCodexRun, artifactSave bool) (func(), error) {
 	state := &d.localCodex
 	state.mu.Lock()
-	if state.updateLease != nil || state.submitting {
+	if state.updateLease != nil || state.submitting || state.artifactSaving {
 		state.mu.Unlock()
 		return nil, errLocalCodexBusy
 	}
-	if state.closed || state.run != run || run.ctx.Err() != nil || !localCodexClientAlive(run.client) {
+	if state.closed || state.run != run || run.ctx.Err() != nil || !localCodexClientAlive(run.client) ||
+		(artifactSave && (d.quitting.Load() || !d.localCodexAuthorized(run.lease))) {
 		state.mu.Unlock()
 		return nil, errLocalCodexUnavailable
 	}
 	state.submitting = true
+	state.artifactSaving = artifactSave
 	state.mu.Unlock()
 	d.scheduleLocalCodexActivitySync()
 	return func() {
 		state.mu.Lock()
-		if state.run != run {
-			state.mu.Unlock()
-			return
+		if artifactSave {
+			state.artifactSaving = false
 		}
-		state.submitting = false
+		if state.run == run {
+			state.submitting = false
+		}
 		state.mu.Unlock()
 		d.scheduleLocalCodexActivitySync()
 	}, nil
@@ -124,7 +131,7 @@ func (d *Desktop) acquireLocalCodexUpdate(ctx context.Context) (updateLease, err
 	if ctx.Err() != nil || state.closed {
 		return nil, errUpdateAdmissionUnavailable
 	}
-	if state.updateLease != nil || state.submitting {
+	if state.updateLease != nil || state.submitting || state.artifactSaving || state.artifactEditorState != artifactEditorClean {
 		return nil, errUpdateAdmissionBusy
 	}
 	if run := state.run; run != nil {

@@ -195,6 +195,24 @@ Server methods. Active turns support native steering. Submitted messages carry
 a correlation ID, and uncertain responses are reconciled against native history
 before the user can retry.
 
+Open a changed file or its Codex diff from the task or the Changes panel.
+**Browse task folder** keeps the selected directory visible while opening files.
+Use **Recently opened files** to switch among files from the current task.
+**Task files** (`⌘P` or `Ctrl+P`) also searches by file name or relative path.
+Use **File contents** (`⌘⇧F` or `Ctrl+Shift+F`) to search supported text files
+on the device and open a matching source line.
+Content search skips hidden and generated folders and reports partial results
+when it reaches a scan limit. **Open file** in Changes uses the system picker.
+Source view supports syntax highlighting, find, and go to line. Markdown also
+has a rendered preview. **Insert file path into message** adds the task-relative
+path to the draft.
+
+Edit supported UTF-8 files up to 256 KiB and save with `⌘S` or `Ctrl+S`.
+Diff shows Codex's reported changes and the changes you just saved separately.
+If another app changed the file, compare with disk, copy your draft, or
+confirm a reload. Only supported regular files within the selected folder
+can be edited. Offline previews are read-only.
+
 Image input supports the native file picker, drag and drop, and clipboard
 screenshots. Attach up to four images per message, up to 5 MiB each and 8 MiB
 combined. Crop or resize an image to 1,600 × 1,600 pixels or less if its

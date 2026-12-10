@@ -1,12 +1,14 @@
-import { useRef, useState, type ReactNode } from "react"
+import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from "react"
 
 import { isLoginSessionCurrent, type LoginSessionBoundary } from "@/api/session"
 import { useAuth } from "@/app/auth-state"
 import type { ComposerSendShortcut } from "@/lib/composer-send-shortcut"
+import { localCodex, type LocalArtifactEditorState } from "./local-codex-bridge"
 
 import {
   TaskSessionContext,
   useWorkbenchLogin,
+  type LocalArtifactRecovery,
   type TaskApprovalPolicies,
   type TaskDrafts,
   type TaskSubmissions,
@@ -59,7 +61,41 @@ function TaskSession({
     useState<TaskApprovalPolicies>({})
   const [sendShortcut, setSendShortcut] = useState(readSendShortcut)
   const [submitting, setSubmitting] = useState(false)
+  const [artifactEditorState, setArtifactEditorState] =
+    useState<LocalArtifactEditorState>("clean")
+  const [artifactRecovery] = useState(() => {
+    // An App Server restart remounts the task, but never the signed-in session.
+    let draft: LocalArtifactRecovery | undefined
+    let previewOpen = false
+    return {
+      get: () => draft,
+      set: (next: LocalArtifactRecovery | undefined) => {
+        draft = next
+      },
+      hasPreview: () => previewOpen,
+      setPreviewOpen: (open: boolean) => {
+        previewOpen = open
+      },
+    }
+  })
   const submissionLock = useRef(false)
+
+  const discardArtifactEdit = useCallback(() => {
+    artifactRecovery.set(undefined)
+    setArtifactEditorState("clean")
+    // An attached editor releases its native guard after it stops accepting
+    // input. Without a preview, only the recovered in-memory draft was open.
+    if (!artifactRecovery.hasPreview())
+      void localCodex.setArtifactEditorState("clean", login).catch(() => undefined)
+  }, [artifactRecovery, login])
+
+  useLayoutEffect(
+    () => () => {
+      if (artifactRecovery.get())
+        void localCodex.setArtifactEditorState("clean").catch(() => undefined)
+    },
+    [artifactRecovery]
+  )
 
   const submit = async (operation: () => Promise<void>) => {
     if (submissionLock.current || !isLoginSessionCurrent(login)) return
@@ -93,6 +129,10 @@ function TaskSession({
             // Keep the setting in memory when storage is unavailable.
           }
         },
+        artifactEditorState,
+        setArtifactEditorState,
+        discardArtifactEdit,
+        artifactRecovery,
         submitting,
         submit,
       }}

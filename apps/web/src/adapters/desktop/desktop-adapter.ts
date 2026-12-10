@@ -2,6 +2,12 @@ import { fetch as nativeFetch } from "@mygo-plugins/fetch"
 import { isMyGo } from "mygo-runtime"
 import { z } from "zod"
 
+import {
+  getLoginSessionBoundary,
+  isLoginSessionCurrent,
+  type LoginSessionBoundary,
+} from "@/api/session"
+
 import { Desktop, events } from "./mygo"
 
 const hostInfoSchema = z.strictObject({
@@ -202,6 +208,48 @@ export function getDesktopUpdateRequired(): boolean {
 export function subscribeDesktopUpdate(listener: () => void): () => void {
   updateListeners.add(listener)
   return () => updateListeners.delete(listener)
+}
+
+export type LocalArtifactEditorState = "clean" | "dirty" | "saving"
+
+let artifactEditorUpdate: {
+  login: LoginSessionBoundary
+  pending: Promise<void>
+} | undefined
+
+export function setArtifactEditorState(
+  state: LocalArtifactEditorState | "editing",
+  login = getLoginSessionBoundary()
+): Promise<void> {
+  if (!isLoginSessionCurrent(login))
+    return Promise.reject(new Error("DESKTOP_LOGIN_CHANGED"))
+  // MyGo can dispatch concurrent bindings out of order.
+  const pending = (artifactEditorUpdate?.pending ?? Promise.resolve())
+    .catch(() => undefined)
+    .then(() => {
+      if (!isLoginSessionCurrent(login)) throw new Error("DESKTOP_LOGIN_CHANGED")
+      return Desktop.setLocalCodexArtifactEditorState(state).then(() => {
+        if (!isLoginSessionCurrent(login)) throw new Error("DESKTOP_LOGIN_CHANGED")
+      })
+    })
+  artifactEditorUpdate = { login, pending }
+  return pending
+}
+
+export async function reloadDesktopPage(): Promise<void> {
+  if (!isDesktopHost()) throw new Error("DESKTOP_HOST_UNAVAILABLE")
+  const login = getLoginSessionBoundary()
+  while (artifactEditorUpdate?.login === login) {
+    const current = artifactEditorUpdate
+    try {
+      await current.pending
+    } catch (error) {
+      if (current === artifactEditorUpdate) throw error
+    }
+    if (!isLoginSessionCurrent(login)) throw new Error("DESKTOP_LOGIN_CHANGED")
+    if (current === artifactEditorUpdate) break
+  }
+  await Desktop.reloadPage()
 }
 
 export async function checkDesktopUpdate(): Promise<DesktopUpdateResult> {

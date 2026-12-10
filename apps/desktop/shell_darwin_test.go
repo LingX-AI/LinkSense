@@ -116,8 +116,6 @@ func TestShellMenusKeepViewActionsWithoutPageZoom(t *testing.T) {
 		role        mygo.MenuRole
 		accelerator string
 	}{
-		{mygo.RoleReload, "CmdOrCtrl+R"},
-		{mygo.RoleForceReload, "Shift+CmdOrCtrl+R"},
 		{mygo.RoleToggleDevTools, "Alt+Cmd+I"},
 		{mygo.RoleToggleFullScreen, "Ctrl+Cmd+F"},
 		{mygo.RoleMinimize, "CmdOrCtrl+M"},
@@ -134,6 +132,9 @@ func TestShellMenusKeepViewActionsWithoutPageZoom(t *testing.T) {
 				for _, item := range items {
 					if pageZoomRoles[item.Role] {
 						t.Errorf("page zoom menu entry installed: role=%q accelerator=%q label=%q", item.Role, item.Accelerator, item.Label)
+					}
+					if item.Role == mygo.RoleReload || item.Role == mygo.RoleForceReload {
+						t.Errorf("unguarded reload role installed: %q", item.Role)
 					}
 					if pageZoomAccelerators[item.Accelerator] {
 						t.Errorf("page zoom shortcut installed: role=%q accelerator=%q label=%q", item.Role, item.Accelerator, item.Label)
@@ -162,6 +163,15 @@ func TestShellMenusKeepViewActionsWithoutPageZoom(t *testing.T) {
 			for _, want := range wanted {
 				if !seen[want.role] {
 					t.Errorf("menu role %q is missing", want.role)
+				}
+			}
+			for _, want := range []struct{ id, label, accelerator string }{
+				{"reload", tx.ReloadPage(), "CmdOrCtrl+R"},
+				{"force-reload", tx.ForceReloadPage(), "Shift+CmdOrCtrl+R"},
+			} {
+				item := app.ItemByID(want.id)
+				if item == nil || item.Click == nil || item.Label != want.label || item.Accelerator != want.accelerator {
+					t.Errorf("guarded reload menu %q does not preserve the localized label and shortcut", want.id)
 				}
 			}
 

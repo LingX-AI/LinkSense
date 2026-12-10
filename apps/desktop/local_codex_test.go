@@ -1361,19 +1361,42 @@ func TestLocalCodexReconcilesAbsentFirstTurnOnlyOnNativeMissingHistory(t *testin
 }
 
 func TestLocalCodexBoundsFileDiffsAndCommandOutput(t *testing.T) {
-	diff := strings.Repeat("+changed\n", localCodexMaxDiffLines+100)
-	snapshot, ok := projectLocalCodexFileChanges([]localCodexFileChangeWire{{
-		Path: "report.md",
-		Diff: diff,
-		Kind: struct {
-			Type     string
-			MovePath *string `json:"move_path"`
-		}{Type: "update"},
-	}})
-	if !ok || !snapshot.truncated || len(snapshot.changes) != 1 ||
-		localCodexDiffLines(snapshot.changes[0].Diff) > localCodexMaxDiffLines ||
-		len(snapshot.changes[0].Diff) > localCodexMaxDiffBytes {
-		t.Fatalf("bounded file changes = %+v, %v", snapshot, ok)
+	changes := []localCodexFileChangeWire{
+		{Path: "full.txt", Diff: "full\n"},
+		{Path: "partial.txt", Diff: strings.Repeat("changed\n", localCodexMaxDiffLines)},
+		{Path: "clipped.txt", Diff: "clipped\n"},
+		{Path: "empty.txt"},
+	}
+	for i := range changes {
+		changes[i].Kind.Type = "add"
+	}
+	turn, ok := projectLocalCodexTurn(localCodexTurnWire{
+		ID: "turn", Status: "completed",
+		Items: []localCodexItemWire{{ID: "patch", Type: "fileChange", Status: "completed", Changes: changes}},
+	})
+	if !ok || len(turn.Items) != 1 || !turn.Items[0].Truncated {
+		t.Fatalf("history did not report aggregate file-change truncation")
+	}
+	payload, err := json.Marshal(turn.Items[0].Changes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var projected []struct {
+		Path, Diff string
+		Truncated  *bool
+	}
+	if err := json.Unmarshal(payload, &projected); err != nil || len(projected) != len(changes) {
+		t.Fatalf("invalid projected file changes: count=%d, err=%v", len(projected), err)
+	}
+	wantDiff := []string{"full\n", strings.Repeat("changed\n", localCodexMaxDiffLines-1), "", ""}
+	for i, change := range projected {
+		wantTruncated := i == 1 || i == 2
+		if change.Path != changes[i].Path || change.Diff != wantDiff[i] ||
+			(wantTruncated && (change.Truncated == nil || !*change.Truncated)) ||
+			(!wantTruncated && change.Truncated != nil) {
+			t.Errorf("file %q: projected diff length=%d, truncated=%v; want length=%d, truncated=%t",
+				change.Path, len(change.Diff), change.Truncated != nil && *change.Truncated, len(wantDiff[i]), wantTruncated)
+		}
 	}
 	output := strings.Repeat("a", localCodexMaxText) + "tail"
 	item, ok := projectLocalCodexItem(localCodexItemWire{

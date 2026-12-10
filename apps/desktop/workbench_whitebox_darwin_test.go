@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -39,6 +40,130 @@ func TestNativeDesktopWorkbenchShellUsesOnlyLocalRoutes(t *testing.T) {
 	whiteboxWait(t, page, `location.pathname === "/desktop/workbench/local" &&
 		document.querySelector('[data-slot="desktop-workbench-settings-page"]') === null &&
 		document.querySelector('[data-slot="desktop-workbench-cloud-link"]') === null`)
+}
+
+func TestNativeDesktopWorkbenchHistoryProtectsAnEditedFile(t *testing.T) {
+	nativeWhiteboxSession(t, true)
+	d := nativeWhitebox.desktop
+	d.openMainWindow()
+	win := d.mainWindow()
+	t.Cleanup(win.Destroy)
+	page := win.Page()
+	whiteboxWait(t, page, whiteboxDesktopWorkbench)
+	app, _ := d.shellMenus(locales.In("en-US"))
+	const newTaskPath = "/desktop/workbench/local"
+	const threadPath = desktopLocalCodexRoute + notificationConversationID
+	threadRoute := fmt.Sprintf("location.pathname === %q", threadPath)
+	newTaskRoute := fmt.Sprintf("location.pathname === %q", newTaskPath)
+
+	setEditor := func(editor localCodexArtifactEditorState, saving bool) {
+		mygo.RunOnMain(func() {
+			d.localCodex.mu.Lock()
+			defer d.localCodex.mu.Unlock()
+			d.localCodex.setArtifactEditorStateLocked(editor, accountLease{})
+			d.localCodex.artifactSaving = saving
+		})
+	}
+	t.Cleanup(func() { setEditor(artifactEditorClean, false) })
+	eval := func(script string) {
+		t.Helper()
+		if _, err := page.Eval(script); err != nil {
+			t.Fatal(err)
+		}
+	}
+	eval(`window.__historyDocument = "original"`)
+	if err := desktopNavigate.Emit(win, threadPath); err != nil {
+		t.Fatal(err)
+	}
+	whiteboxWait(t, page, threadRoute+` && window.__historyDocument === "original"`)
+
+	previous := showArtifactHistoryNotice
+	t.Cleanup(func() { showArtifactHistoryNotice = previous })
+	var prompts atomic.Int32
+	showArtifactHistoryNotice = func(opts mygo.MessageOptions) (mygo.MessageResult, error) {
+		tx := locales.In(desktopCurrentLocale())
+		if opts.Parent != win || opts.Detail != tx.ArtifactHistoryBlocked() ||
+			len(opts.Buttons) > 1 || len(opts.DestructiveButtons) != 0 {
+			t.Errorf("history did not show an instruction to finish the edit: %+v", opts)
+		}
+		prompts.Add(1)
+		return mygo.MessageResult{}, nil
+	}
+
+	setEditor(artifactEditorDirty, false)
+	// Supply the Navigation API on older WebKit, but let WebKit and the
+	// Workbench router perform the real same-document traversal.
+	eval(fmt.Sprintf(`window.__historyTraversals = 0;
+		void Object.defineProperty(window, "navigation", { configurable: true, value: {
+			get currentEntry() { return { index: location.pathname === %q ? 1 : 0 }; },
+			entries: () => [{key: "new-task", sameDocument: true}, {key: "thread", sameDocument: true}],
+			traverseTo(key) {
+				window.__historyTraversals++;
+				if (key === "new-task") history.back();
+				else if (key === "thread") history.forward();
+				else throw new Error("unexpected entry");
+				return { committed: Promise.resolve(), finished: Promise.resolve() };
+			}
+		}});`, threadPath))
+	clickNativeMenuItem(t, app, "history-back")
+	whiteboxWait(t, page, newTaskRoute+` && window.__historyDocument === "original" && window.__historyTraversals === 1`)
+	clickNativeMenuItem(t, app, "history-forward")
+	whiteboxWait(t, page, threadRoute+` && window.__historyDocument === "original" && window.__historyTraversals === 2`)
+	if editor, _ := d.artifactEditorState(); editor != artifactEditorDirty || prompts.Load() != 0 {
+		t.Fatalf("same-document traversal disturbed the native draft marker: editor=%s prompts=%d", editor, prompts.Load())
+	}
+	setEditor(artifactEditorClean, true)
+	clickNativeMenuItem(t, app, "history-back")
+	whiteboxWait(t, page, threadRoute+` && window.__historyDocument === "original" && window.__historyTraversals === 2`)
+	if prompts.Load() != 0 {
+		t.Fatalf("a native save let history show an unsaved edit notice: %d", prompts.Load())
+	}
+	setEditor(artifactEditorClean, false)
+	if err := page.LoadURL(newTaskPath); err != nil {
+		t.Fatal(err)
+	}
+	whiteboxWait(t, page, whiteboxDesktopWorkbench+` && window.__historyDocument === undefined`)
+	setEditor(artifactEditorDirty, false)
+	eval(`window.__historyDocument = "replacement";
+		void Object.defineProperty(window, "navigation", { configurable: true, value: undefined });`)
+	clickNativeMenuItem(t, app, "history-back")
+	if prompts.Load() != 1 {
+		t.Fatalf("back with an unknown destination did not protect the draft: notices=%d", prompts.Load())
+	}
+	whiteboxWait(t, page, newTaskRoute+` && window.__historyDocument === "replacement"`)
+	if editor, _ := d.artifactEditorState(); editor != artifactEditorDirty {
+		t.Fatalf("blocking history traversal cleared the draft marker: %s", editor)
+	}
+
+	setEditor(artifactEditorClean, false)
+	clickNativeMenuItem(t, app, "history-back")
+	whiteboxWait(t, page, threadRoute)
+	setEditor(artifactEditorDirty, false)
+	eval(`void Object.defineProperty(window, "navigation", { configurable: true, value: {
+		currentEntry: { index: 0 },
+		entries: () => [{}, { sameDocument: false }],
+		traverseTo() { window.__unexpectedTraverse = true; }
+	}});`)
+	clickNativeMenuItem(t, app, "history-forward")
+	whiteboxWait(t, page, threadRoute+` && window.__unexpectedTraverse === undefined`)
+	if prompts.Load() != 2 {
+		t.Fatalf("forward across documents did not protect the draft: notices=%d", prompts.Load())
+	}
+	setEditor(artifactEditorClean, false)
+	clickNativeMenuItem(t, app, "history-forward")
+	whiteboxWait(t, page, whiteboxDesktopWorkbench)
+	if prompts.Load() != 2 {
+		t.Fatalf("clean traversal showed an unsaved edit notice: %d", prompts.Load())
+	}
+
+	// Dropped navigation requests do not produce a traversal or load event.
+	eval(`window.__historyGo = history.go.bind(history); history.go = () => {};`)
+	clickNativeMenuItem(t, app, "history-back")
+	whiteboxWait(t, page, newTaskRoute+` &&
+		mygo.call("Desktop.SetLocalCodexArtifactEditorState", "editing").then(() => true, () => false)`)
+	eval(`history.go = window.__historyGo; return mygo.call("Desktop.SetLocalCodexArtifactEditorState", "clean");`)
+	clickNativeMenuItem(t, app, "history-back")
+	whiteboxWait(t, page, threadRoute)
 }
 
 func TestNativeDesktopWorkbenchReportsRendererCommits(t *testing.T) {

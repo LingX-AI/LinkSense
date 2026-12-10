@@ -56,5 +56,14 @@
   "quitActiveWorkTitle": "仍有本机任务在运行",
   "quitActiveWorkDetail": "退出 LinkSense 会停止正在运行的回合、待审批操作和电脑控制。关闭窗口仍可让任务在后台继续。",
   "quitActiveWorkConfirm": "仍然退出",
-  "quitActiveWorkCancel": "取消"
+  "quitActiveWorkCancel": "取消",
+  "artifactUnsavedTitle": "文件有未保存的改动",
+  "artifactEditorOpenTitle": "文件编辑器尚未关闭",
+  "artifactUnsavedDetail": "继续会丢弃本次编辑。选择“取消”可返回并保存。",
+  "artifactDiscardChanges": "丢弃改动",
+  "artifactSaveInProgress": "文件正在保存，请等待保存完成后再试。",
+  "artifactHistoryBlocked": "请保存或丢弃文件改动并关闭编辑器，再后退或前进。",
+  "artifactServerSwitchBlocked": "请保存或丢弃文件改动并关闭编辑器，再切换服务器。",
+  "reloadPage": "重新载入",
+  "forceReloadPage": "强制重新载入"
 }

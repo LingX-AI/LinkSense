@@ -731,3 +731,111 @@ func QuitActiveWorkCancel() string {
 func (msgs Messages) QuitActiveWorkCancel() string {
 	return Catalog.Format(msgs.locale, "quitActiveWorkCancel", nil)
 }
+
+// ArtifactUnsavedTitle says "文件有未保存的改动"
+// in the language the app shows.
+func ArtifactUnsavedTitle() string {
+	return i18n.Say(func(l string) string { return In(l).ArtifactUnsavedTitle() })
+}
+
+// ArtifactUnsavedTitle says "文件有未保存的改动"
+// in the language of msgs.
+func (msgs Messages) ArtifactUnsavedTitle() string {
+	return Catalog.Format(msgs.locale, "artifactUnsavedTitle", nil)
+}
+
+// ArtifactEditorOpenTitle says "文件编辑器尚未关闭"
+// in the language the app shows.
+func ArtifactEditorOpenTitle() string {
+	return i18n.Say(func(l string) string { return In(l).ArtifactEditorOpenTitle() })
+}
+
+// ArtifactEditorOpenTitle says "文件编辑器尚未关闭"
+// in the language of msgs.
+func (msgs Messages) ArtifactEditorOpenTitle() string {
+	return Catalog.Format(msgs.locale, "artifactEditorOpenTitle", nil)
+}
+
+// ArtifactUnsavedDetail says "继续会丢弃本次编辑。选择“取消”可返回并保存。"
+// in the language the app shows.
+func ArtifactUnsavedDetail() string {
+	return i18n.Say(func(l string) string { return In(l).ArtifactUnsavedDetail() })
+}
+
+// ArtifactUnsavedDetail says "继续会丢弃本次编辑。选择“取消”可返回并保存。"
+// in the language of msgs.
+func (msgs Messages) ArtifactUnsavedDetail() string {
+	return Catalog.Format(msgs.locale, "artifactUnsavedDetail", nil)
+}
+
+// ArtifactDiscardChanges says "丢弃改动"
+// in the language the app shows.
+func ArtifactDiscardChanges() string {
+	return i18n.Say(func(l string) string { return In(l).ArtifactDiscardChanges() })
+}
+
+// ArtifactDiscardChanges says "丢弃改动"
+// in the language of msgs.
+func (msgs Messages) ArtifactDiscardChanges() string {
+	return Catalog.Format(msgs.locale, "artifactDiscardChanges", nil)
+}
+
+// ArtifactSaveInProgress says "文件正在保存，请等待保存完成后再试。"
+// in the language the app shows.
+func ArtifactSaveInProgress() string {
+	return i18n.Say(func(l string) string { return In(l).ArtifactSaveInProgress() })
+}
+
+// ArtifactSaveInProgress says "文件正在保存，请等待保存完成后再试。"
+// in the language of msgs.
+func (msgs Messages) ArtifactSaveInProgress() string {
+	return Catalog.Format(msgs.locale, "artifactSaveInProgress", nil)
+}
+
+// ArtifactHistoryBlocked says "请保存或丢弃文件改动并关闭编辑器，再后退或前进。"
+// in the language the app shows.
+func ArtifactHistoryBlocked() string {
+	return i18n.Say(func(l string) string { return In(l).ArtifactHistoryBlocked() })
+}
+
+// ArtifactHistoryBlocked says "请保存或丢弃文件改动并关闭编辑器，再后退或前进。"
+// in the language of msgs.
+func (msgs Messages) ArtifactHistoryBlocked() string {
+	return Catalog.Format(msgs.locale, "artifactHistoryBlocked", nil)
+}
+
+// ArtifactServerSwitchBlocked says "请保存或丢弃文件改动并关闭编辑器，再切换服务器。"
+// in the language the app shows.
+func ArtifactServerSwitchBlocked() string {
+	return i18n.Say(func(l string) string { return In(l).ArtifactServerSwitchBlocked() })
+}
+
+// ArtifactServerSwitchBlocked says "请保存或丢弃文件改动并关闭编辑器，再切换服务器。"
+// in the language of msgs.
+func (msgs Messages) ArtifactServerSwitchBlocked() string {
+	return Catalog.Format(msgs.locale, "artifactServerSwitchBlocked", nil)
+}
+
+// ReloadPage says "重新载入"
+// in the language the app shows.
+func ReloadPage() string {
+	return i18n.Say(func(l string) string { return In(l).ReloadPage() })
+}
+
+// ReloadPage says "重新载入"
+// in the language of msgs.
+func (msgs Messages) ReloadPage() string {
+	return Catalog.Format(msgs.locale, "reloadPage", nil)
+}
+
+// ForceReloadPage says "强制重新载入"
+// in the language the app shows.
+func ForceReloadPage() string {
+	return i18n.Say(func(l string) string { return In(l).ForceReloadPage() })
+}
+
+// ForceReloadPage says "强制重新载入"
+// in the language of msgs.
+func (msgs Messages) ForceReloadPage() string {
+	return Catalog.Format(msgs.locale, "forceReloadPage", nil)
+}
