@@ -48,7 +48,7 @@ class DoclingOcrDiagnosticsPatchTest(unittest.TestCase):
             namespace["convert"](page, [Rect()], image, lambda: None)
 
         message = captured.records[0].getMessage()
-        self.assertIn("page_index=3", message)
+        self.assertIn("page_no=3", message)
         self.assertIn("rect=(10, 20, 500, 800)", message)
         self.assertIn("image=6000x4000", message)
         self.assertIn("mode=I;16", message)

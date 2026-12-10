@@ -8,7 +8,7 @@ _EMPTY_RESULT = '                        if result is None:\n                   
 _DIAGNOSTIC_RESULT = '''                        if result is None:
                             _log.warning(
                                 "RapidOCR returned empty result "
-                                "(page_index=%s, rect=%s, image=%sx%s, mode=%s, "
+                                "(page_no=%s, rect=%s, image=%sx%s, mode=%s, "
                                 "backend=%s, scale=%s, rapidocr=%s)",
                                 page.page_no,
                                 ocr_rect.as_tuple(),
