@@ -166,10 +166,12 @@ sudo env LINKSENSE_AI_HARNESS=pi sh "$setup_dir/install-core.sh"
 LINKSENSE_AI_HARNESS=pi sh "$setup_dir/install-core.sh"
 ```
 
-Keep the proxy allowlist from the preceding command if needed. Pi and DSH
-currently support personal text tasks: streaming replies, follow-up messages
-and cancellation. Choose Codex for tasks that need files, tools, Skills, MCP,
-Plans, Goals, or Applications. DSH is a preview. This setting applies to the
+Keep the proxy allowlist from the preceding command if needed. All three
+Agents stream replies, accept follow-up messages, and can be cancelled. Pi and
+DSH read and write files and run commands in the task workspace through their
+builtin tools. Attachments, Skills, MCP, Plans, Goals, and Applications still
+require Codex until LinkSense capabilities are wired to Pi and DSH. DSH is a
+preview. This setting applies to the
 installation as its initial default, not to individual tasks. After
 initialization or upgrading to a version with **System Settings → Default Agent**,
 an administrator can change the default at any time from the Agents available

@@ -9873,8 +9873,9 @@ export class ConversationService {
       let modelRuntime: ResolvedModelRuntime;
       try {
       const placement = runtimePlacementForWorkspace(ownerId, conversation.workspaceRelPath);
-      // A Pi/DSH turn is plain text only: it resolves no capabilities, MCP
-      // servers, or environment, so no Codex-scoped scope reaches the runner.
+      // Pi and DSH run their own builtin tools inside the task workspace, but
+      // LinkSense capabilities and MCP servers are not wired to them yet, so
+      // no Codex-scoped scope reaches the runner for these turns.
       const authorizationPromise = textOnly
         ? this.preflight.ensureUserHome(ownerId, placement.serviceSessionId).then(() => null)
         : this.preflight.resolve({

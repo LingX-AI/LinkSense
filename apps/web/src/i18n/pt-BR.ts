@@ -5082,7 +5082,7 @@ export const ptBR = {
       choose: "Escolha um agente",
       fullFeatures: "Oferece suporte a tarefas de texto, arquivos, ferramentas, planos e objetivos.",
       textTasks:
-        "Oferece suporte a tarefas de texto e mensagens de acompanhamento, sem anexos, ferramentas, planos ou objetivos.",
+        "Oferece suporte a tarefas de texto, mensagens de acompanhamento e leitura, gravação e execução de comandos no espaço de trabalho; anexos, ferramentas do LinkSense, planos e metas ainda não estão disponíveis.",
       unavailable: "Indisponível no ambiente de execução atual.",
       noneAvailable: "Nenhum agente está disponível. Verifique o serviço de execução e recarregue esta página.",
       environmentOverride: "Uma variável de ambiente define o agente padrão. Não é possível alterá-lo aqui.",

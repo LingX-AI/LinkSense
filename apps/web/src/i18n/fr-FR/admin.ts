@@ -191,7 +191,7 @@ export const admin = {
     choose: "Choisir un agent",
     fullFeatures: "Prend en charge les tâches textuelles, les fichiers, les outils, les plans et les objectifs.",
     textTasks:
-      "Prend en charge les tâches en texte seul et les messages de suivi, sans pièces jointes, outils, plans ni objectifs.",
+      "Prend en charge les tâches textuelles, les messages de suivi et la lecture, l’écriture et l’exécution de commandes dans l’espace de travail ; les pièces jointes, les outils LinkSense, les plans et les objectifs ne sont pas encore disponibles.",
     unavailable: "Indisponible dans l’environnement d’exécution actuel.",
     noneAvailable: "Aucun agent n’est disponible. Vérifiez le service d’exécution, puis rechargez cette page.",
     environmentOverride: "Une variable d’environnement définit l’agent par défaut. Vous ne pouvez pas le modifier ici.",
