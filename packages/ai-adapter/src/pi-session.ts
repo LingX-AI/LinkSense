@@ -15,6 +15,7 @@ import {
 import { z } from "zod";
 
 import { createPi } from "./registry.js";
+import { createWorkspaceSandbox } from "./workspace-sandbox.js";
 
 type OpenPiSessionInput = {
   sessionId: string;
@@ -105,11 +106,14 @@ export async function openPiSession(
     resumeFrom = envelope.data;
   }
   input.signal.throwIfAborted();
+  // Pi's builtin read, write, edit, and bash tools run against the task
+  // workspace with the same permissive mode Codex uses. The Worker container
+  // provides the isolation boundary.
   const session = await harness.doStart({
     sessionId,
     sessionWorkDir: workspace,
-    sandboxSession: textOnlySandbox,
-    builtinToolFiltering: { mode: "allow", toolNames: [] },
+    sandboxSession: createWorkspaceSandbox(workspace),
+    permissionMode: "allow-all",
     abortSignal: input.signal,
     ...(resumeFrom === undefined ? {} : { resumeFrom }),
   });
@@ -127,12 +131,8 @@ export async function openPiSession(
     session: {
       ...session,
       async doPromptTurn(options) {
-        if (
-          (options.model !== undefined && options.model !== scopedModel) ||
-          options.skills.length !== 0 ||
-          options.tools.length !== 0
-        ) {
-          throw unsupported("Pi session only accepts the authorized model and no tools or skills");
+        if (options.model !== undefined && options.model !== scopedModel) {
+          throw unsupported("Pi session only accepts the authorized model");
         }
         const signal = options.abortSignal
           ? AbortSignal.any([input.signal, options.abortSignal])
@@ -152,26 +152,3 @@ export async function openPiSession(
 function unsupported(message: string): HarnessCapabilityUnsupportedError {
   return new HarnessCapabilityUnsupportedError({ harnessId: "pi", message });
 }
-
-async function denySandboxOperation(): Promise<never> {
-  throw unsupported("Pi text sessions have no workspace tools");
-}
-
-const textOnlySandbox: HarnessV1StartOptions["sandboxSession"] = {
-  description: "Text-only session",
-  // Pi treats failure to canonicalize the workspace as no project resources.
-  async run({ abortSignal }) {
-    abortSignal?.throwIfAborted();
-    return { exitCode: 1, stdout: "", stderr: "" };
-  },
-  spawn: denySandboxOperation,
-  readFile: denySandboxOperation,
-  readBinaryFile: denySandboxOperation,
-  readTextFile: denySandboxOperation,
-  writeFile: denySandboxOperation,
-  writeBinaryFile: denySandboxOperation,
-  writeTextFile: denySandboxOperation,
-  stat: denySandboxOperation,
-  listDirectory: denySandboxOperation,
-  deleteFile: denySandboxOperation,
-};

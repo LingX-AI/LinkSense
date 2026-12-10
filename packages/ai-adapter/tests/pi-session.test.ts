@@ -17,9 +17,31 @@ const requestSchema = z.object({
   input: z.array(z.json()),
   stream: z.literal(true),
   store: z.literal(false),
-  tools: z.array(z.never()).optional(),
+  tools: z.array(z.object({ name: z.string() })).optional(),
+  tool_choice: z.unknown().optional(),
   reasoning: z.object({ effort: z.literal("max") }),
 });
+
+/** Narrow a Responses input item that carries a discriminator `type`. */
+function typedInputItem(item: unknown): { type?: unknown } | undefined {
+  return typeof item === "object" && item !== null && !Array.isArray(item) &&
+    "type" in item && typeof item.type === "string"
+    ? { type: item.type }
+    : undefined;
+}
+
+/**
+ * The session advertises Pi's builtin tools under their native names and never
+ * restricts the model's choice: isolation comes from the Worker, as it does for
+ * Codex. The adapter maps them to the cross-harness names on the wire.
+ */
+function expectBuiltinTools(request: z.infer<typeof requestSchema>): void {
+  const names = request.tools?.map(({ name }) => name) ?? [];
+  for (const expected of ["read", "write", "edit", "bash", "grep", "find", "ls"]) {
+    expect(names).toContain(expected);
+  }
+  expect(request.tool_choice).not.toBe("none");
+}
 
 it("runs and resumes text turns through the authorized Responses model and aborts in-flight inference", {
   timeout: 15_000,
@@ -87,6 +109,7 @@ it("runs and resumes text turns through the authorized Responses model and abort
     const first = await session.doPromptTurn(turn("first prompt"));
     await first.done;
     expect(fixtureError).toBeUndefined();
+    expectBuiltinTools(requests[0]!);
     expect(parts.filter((part) => part.type === "error").map(({ error }) =>
       error instanceof Error ? error.message.replaceAll(token, "[redacted]") : "Pi stream error",
     )).toEqual([]);
@@ -106,6 +129,7 @@ it("runs and resumes text turns through the authorized Responses model and abort
     parts.length = 0;
     await (await session.doPromptTurn(turn("second prompt"))).done;
     expect(fixtureError).toBeUndefined();
+    expectBuiltinTools(requests[1]!);
     expect(parts.at(-1)).toMatchObject({ type: "finish" });
     expect(requests[1]?.input).toEqual(expect.arrayContaining([
       { role: "user", content: [{ type: "input_text", text: "first prompt" }] },
@@ -114,7 +138,14 @@ it("runs and resumes text turns through the authorized Responses model and abort
       ] }),
       { role: "user", content: [{ type: "input_text", text: "second prompt" }] },
     ]));
-    expect(JSON.stringify(requests)).not.toContain("fixture-private");
+    // Pi works in the task workspace like Codex: project instructions and the
+    // skill catalog are part of its context, while the gateway lease stays
+    // out of every model request.
+    expect(requests[1]?.input?.[0]).toMatchObject({
+      role: "developer",
+      content: expect.stringContaining("fixture-private-project-directive"),
+    });
+    expect(JSON.stringify(requests)).not.toContain(token);
 
     parts.length = 0;
     const pending = await session.doPromptTurn(turn("stop after the first delta"));
@@ -203,6 +234,127 @@ function respond(response: ServerResponse, number: number, holdOpen: boolean): v
     status: "completed",
     output: [completedItem],
     usage: { input_tokens: 6, output_tokens: 3, total_tokens: 9 },
+  } });
+  response.end();
+}
+
+it("runs Pi's builtin write and bash tools in the task workspace", { timeout: 15_000 }, async () => {
+  const workspace = await mkdtemp(join(tmpdir(), "linksense-pi-tools-"));
+  const token = randomBytes(32).toString("base64url");
+  const writtenFile = "pi-tool-fixture.txt";
+  const writtenText = "written by Pi's write tool\n";
+  const requests: Array<z.infer<typeof requestSchema>> = [];
+  let fixtureError: unknown;
+  const server = createServer(async (request, response) => {
+    try {
+      expect(request.headers.authorization).toBe(`Bearer ${token}`);
+      let body = "";
+      request.setEncoding("utf8");
+      for await (const chunk of request) body += chunk;
+      const parsed = requestSchema.parse(JSON.parse(body));
+      const index = requests.push(parsed) - 1;
+      expectBuiltinTools(parsed);
+      if (index === 0) {
+        respondWithToolCall(response, index, "write", { file_path: writtenFile, content: writtenText });
+        return;
+      }
+      if (index === 1) {
+        expect(parsed.input.some((item) => typedInputItem(item)?.type === "function_call_output"),
+          "the write result must return to the model");
+        respondWithToolCall(response, index, "bash", { command: `cat ${writtenFile}` });
+        return;
+      }
+      const outputs = parsed.input.filter((item) => typedInputItem(item)?.type === "function_call_output");
+      expect(outputs.some((item) => JSON.stringify(item).includes(writtenText.trim())),
+        "bash must read the file written in the workspace");
+      respond(response, index, false);
+    } catch (error) {
+      fixtureError = error;
+      if (response.headersSent) response.destroy();
+      else response.writeHead(400).end();
+    }
+  });
+
+  let session: HarnessV1Session | undefined;
+  try {
+    await new Promise<void>((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(0, "127.0.0.1", resolve);
+    });
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("Fixture has no TCP port");
+    session = (await openPiSession({
+      sessionId: randomUUID(),
+      workspace,
+      model,
+      signal: AbortSignal.timeout(10_000),
+      gatewayBaseUrl: `http://127.0.0.1:${address.port}/v1`,
+      gatewayToken: token,
+      reasoningEffort: "max",
+    })).session;
+    const parts: HarnessV1StreamPart[] = [];
+    await (await session.doPromptTurn({
+      prompt: "write a file and read it back",
+      skills: [],
+      tools: [],
+      emit: (part) => { parts.push(part); },
+    })).done;
+    expect(fixtureError).toBeUndefined();
+    expect(parts.filter((part) => part.type === "tool-call").map(({ toolName }) => toolName))
+      .toEqual(["write", "bash"]);
+    expect(parts.filter((part) => part.type === "tool-result").every((part) => part.isError !== true))
+      .toBe(true);
+    expect(parts).toContainEqual(expect.objectContaining({ type: "text-delta", delta: "reply" }));
+    // The tools ran against the task workspace through the sandbox session.
+    const { readFile } = await import("node:fs/promises");
+    expect(await readFile(join(workspace, writtenFile), "utf8")).toBe(writtenText);
+    expect(requests).toHaveLength(3);
+  } finally {
+    server.closeAllConnections();
+    const closed = new Promise<void>((resolve) => server.close(() => resolve()));
+    try {
+      await Promise.all([session?.doDestroy(), closed]);
+    } finally {
+      await rm(workspace, { recursive: true, force: true });
+    }
+  }
+});
+
+/** Stream one completed function call so Pi executes the named builtin tool. */
+function respondWithToolCall(
+  response: ServerResponse,
+  number: number,
+  toolName: string,
+  args: Record<string, unknown>,
+): void {
+  const item = {
+    id: `fc_${toolName}_${number}`,
+    call_id: `call_${toolName}_${number}`,
+    name: toolName,
+    type: "function_call",
+    status: "in_progress",
+    arguments: "",
+  };
+  const argumentsJson = JSON.stringify(args);
+  let sequence = 0;
+  const send = (type: string, data: object) => {
+    response.write(`event: ${type}\ndata: ${JSON.stringify({
+      type, sequence_number: sequence++, ...data,
+    })}\n\n`);
+  };
+  response.writeHead(200, { "content-type": "text/event-stream" });
+  send("response.created", { response: {
+    id: `resp_${number}`, object: "response", model, status: "in_progress", output: [],
+  } });
+  send("response.output_item.added", { output_index: 0, item });
+  send("response.function_call_arguments.done", {
+    item_id: item.id, output_index: 0, arguments: argumentsJson,
+  });
+  const completed = { ...item, status: "completed", arguments: argumentsJson };
+  send("response.output_item.done", { output_index: 0, item: completed });
+  send("response.completed", { response: {
+    id: `resp_${number}`, object: "response", model, status: "completed",
+    output: [completed], usage: { input_tokens: 6, output_tokens: 3, total_tokens: 9 },
   } });
   response.end();
 }

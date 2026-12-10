@@ -1,0 +1,203 @@
+import { spawn } from "node:child_process";
+import { createReadStream, createWriteStream } from "node:fs";
+import { lstat, mkdir, readdir, readFile, stat, unlink, writeFile } from "node:fs/promises";
+import { dirname, isAbsolute, resolve } from "node:path";
+import { Readable, Writable } from "node:stream";
+
+import type {
+  Experimental_SandboxProcess,
+  Experimental_SandboxSession,
+  Experimental_WritableSandboxProcess,
+} from "@ai-sdk/provider-utils";
+
+type ProcessOptions = Omit<Parameters<Experimental_SandboxSession["spawn"]>[0], "stdin"> & {
+  stdin?: boolean;
+};
+
+/**
+ * Runs an agent's builtin tools against one task workspace.
+ *
+ * Isolation comes from the Worker hosting this process, exactly as it does for
+ * Codex: the task runs as a low-privileged identity inside a container with a
+ * bounded filesystem and network. This object resolves paths and executes
+ * commands; it is a tool backend, not a security boundary.
+ */
+export function createWorkspaceSandbox(
+  workspace: string,
+  description = "Task workspace",
+): Experimental_SandboxSession {
+  const root = resolve(workspace);
+
+  const resolvePath = (target: string): string => {
+    if (target.includes("\0")) throw new Error("path contains a NUL byte");
+    return isAbsolute(target) ? resolve(target) : resolve(root, target);
+  };
+  const isMissing = (error: unknown): boolean =>
+    (error as NodeJS.ErrnoException).code === "ENOENT";
+
+  const startCommand = (input: ProcessOptions): Experimental_WritableSandboxProcess => {
+    input.abortSignal?.throwIfAborted();
+    const child = spawn("/bin/sh", ["-c", input.command], {
+      cwd: input.workingDirectory ? resolvePath(input.workingDirectory) : root,
+      env: { ...process.env, ...(input.env ?? {}) },
+      stdio: ["pipe", "pipe", "pipe"],
+    });
+    const exited = new Promise<{ exitCode: number }>((resolveExit, reject) => {
+      // A signal terminates the process and rejects wait() with the abort
+      // reason, so a cancelled command is never reported as a clean exit.
+      child.once("close", (code, signal) => {
+        if (input.abortSignal?.aborted) reject(input.abortSignal.reason);
+        else resolveExit({ exitCode: code ?? 0 });
+      });
+      child.once("error", reject);
+    });
+    exited.catch(() => undefined);
+    input.abortSignal?.addEventListener("abort", () => child.kill("SIGKILL"), { once: true });
+    if (input.abortSignal?.aborted) child.kill("SIGKILL");
+    return {
+      ...(child.pid === undefined ? {} : { pid: child.pid }),
+      stdout: Readable.toWeb(child.stdout!) as ReadableStream<Uint8Array>,
+      stderr: Readable.toWeb(child.stderr!) as ReadableStream<Uint8Array>,
+      stdin: Writable.toWeb(child.stdin) as WritableStream<Uint8Array>,
+      wait: () => exited,
+      kill: async () => { child.kill("SIGKILL"); },
+    };
+  };
+
+  return {
+    description,
+    async readFile(options) {
+      options.abortSignal?.throwIfAborted();
+      const path = resolvePath(options.path);
+      try {
+        await lstat(path);
+      } catch (error) {
+        if (isMissing(error)) return null;
+        throw error;
+      }
+      return Readable.toWeb(createReadStream(path)) as ReadableStream<Uint8Array>;
+    },
+    async readBinaryFile(options) {
+      options.abortSignal?.throwIfAborted();
+      try {
+        return new Uint8Array(await readFile(resolvePath(options.path)));
+      } catch (error) {
+        if (isMissing(error)) return null;
+        throw error;
+      }
+    },
+    async readTextFile(options) {
+      options.abortSignal?.throwIfAborted();
+      let text: string;
+      try {
+        text = await readFile(resolvePath(options.path), {
+          encoding: (options.encoding ?? "utf-8") as BufferEncoding,
+        });
+      } catch (error) {
+        if (isMissing(error)) return null;
+        throw error;
+      }
+      if (options.startLine === undefined && options.endLine === undefined) return text;
+      const lines = text.split("\n");
+      const start = Math.max((options.startLine ?? 1) - 1, 0);
+      const end = options.endLine === undefined ? lines.length : Math.min(options.endLine, lines.length);
+      return lines.slice(start, end).join("\n");
+    },
+    async writeFile(options) {
+      options.abortSignal?.throwIfAborted();
+      const path = resolvePath(options.path);
+      await mkdir(dirname(path), { recursive: true });
+      const output = createWriteStream(path);
+      const finished = new Promise<void>((resolveWrite, reject) => {
+        output.once("finish", resolveWrite);
+        output.once("error", reject);
+      });
+      await options.content.pipeTo(Writable.toWeb(output) as WritableStream<Uint8Array>);
+      await finished;
+    },
+    async writeBinaryFile(options) {
+      options.abortSignal?.throwIfAborted();
+      const path = resolvePath(options.path);
+      await mkdir(dirname(path), { recursive: true });
+      await writeFile(path, options.content);
+    },
+    async writeTextFile(options) {
+      options.abortSignal?.throwIfAborted();
+      const path = resolvePath(options.path);
+      await mkdir(dirname(path), { recursive: true });
+      await writeFile(path, options.content, options.encoding as BufferEncoding | undefined);
+    },
+    async stat(options) {
+      options.abortSignal?.throwIfAborted();
+      const path = resolvePath(options.path);
+      try {
+        // The contract follows symbolic links.
+        const info = await stat(path);
+        return {
+          type: info.isDirectory()
+            ? ("directory" as const)
+            : info.isFile()
+              ? ("file" as const)
+              : ("other" as const),
+          size: info.size,
+        };
+      } catch (error) {
+        if (isMissing(error)) return null;
+        throw error;
+      }
+    },
+    async listDirectory(options) {
+      options.abortSignal?.throwIfAborted();
+      let entries;
+      try {
+        entries = await readdir(resolvePath(options.path), { withFileTypes: true });
+      } catch (error) {
+        // The contract resolves to null for a missing directory and rejects
+        // only when the path exists but is not a directory.
+        if (isMissing(error)) return null;
+        throw error;
+      }
+      return entries.map((entry) => ({
+        name: entry.name,
+        type: entry.isSymbolicLink()
+          ? ("symlink" as const)
+          : entry.isDirectory()
+            ? ("directory" as const)
+            : entry.isFile()
+              ? ("file" as const)
+              : ("other" as const),
+      }));
+    },
+    async deleteFile(options) {
+      options.abortSignal?.throwIfAborted();
+      try {
+        await unlink(resolvePath(options.path));
+        return true;
+      } catch (error) {
+        if (isMissing(error)) return false;
+        throw error;
+      }
+    },
+    spawn: (async (options: ProcessOptions) => {
+      const started = startCommand(options);
+      // The contract only exposes a writable stdin when the caller asked for it.
+      if (options.stdin === true) return started;
+      const { stdin: _stdin, ...withoutStdin } = started;
+      return withoutStdin;
+    }) as Experimental_SandboxSession["spawn"],
+    async run(options) {
+      const child = startCommand(options);
+      let stdout = "";
+      let stderr = "";
+      child.stdin.close();
+      const readAll = (stream: ReadableStream<Uint8Array>): Promise<string> =>
+        new Response(stream).text();
+      const [exit, stdoutText, stderrText] = await Promise.all([
+        child.wait(),
+        readAll(child.stdout),
+        readAll(child.stderr),
+      ]);
+      return { exitCode: exit.exitCode, stdout: stdoutText, stderr: stderrText };
+    },
+  };
+}
