@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
 import { createPrismaClient } from "../../src/db.js";
+import { AppError } from "../../src/lib/errors.js";
 import { AssistantService } from "../../src/modules/assistant/service.js";
 
 // Disposable databases only. Never load the application .env or use an existing database.
@@ -52,18 +53,37 @@ function serviceHarness(db: ReturnType<typeof createPrismaClient>) {
       _fallbackLocale?: string,
       idempotentConversationId?: string,
     ) {
-      return db.conversation.create({
-        data: {
-          id: idempotentConversationId ?? randomUUID(),
-          ownerId,
-          title,
-          titleSource: "manual",
-          archiveStatus: "active",
-          pinnedAt: new Date(),
-          workspaceRelPath: `.assistant/${ownerId}`,
-          runtimeGeneration: randomUUID(),
-        },
-      });
+      if (idempotentConversationId) {
+        const existing = await db.conversation.findUnique({ where: { id: idempotentConversationId } });
+        if (existing) {
+          if (existing.ownerId !== ownerId || existing.applicationId || existing.archiveStatus !== "active" || !existing.pinnedAt || existing.collaborationMode !== "default") {
+            throw new AppError("CONFLICT");
+          }
+          return existing;
+        }
+      }
+      try {
+        return await db.conversation.create({
+          data: {
+            id: idempotentConversationId ?? randomUUID(),
+            ownerId,
+            title,
+            titleSource: "manual",
+            archiveStatus: "active",
+            pinnedAt: new Date(),
+            workspaceRelPath: `.assistant/${ownerId}`,
+            runtimeGeneration: randomUUID(),
+          },
+        });
+      } catch (error) {
+        if (idempotentConversationId) {
+          const existing = await db.conversation.findUnique({ where: { id: idempotentConversationId } });
+          if (existing?.ownerId === ownerId && !existing.applicationId && existing.archiveStatus === "active" && existing.pinnedAt && existing.collaborationMode === "default") {
+            return existing;
+          }
+        }
+        throw error;
+      }
     },
     async acceptTurn() {
       dispatchCount += 1;
@@ -85,6 +105,41 @@ async function verify(db: ReturnType<typeof createPrismaClient>) {
   assert.deepEqual(await a.service.bootstrap(ownerA.id), homeA);
   const homeB = await b.service.bootstrap(ownerB.id);
   assert.notEqual(homeA.conversation_id, homeB.conversation_id);
+
+  await db.conversation.update({
+    where: { id: homeA.conversation_id },
+    data: { archiveStatus: "archived", archivedAt: new Date() },
+  });
+  const recoveredHome = await a.service.bootstrap(ownerA.id);
+  assert.notEqual(recoveredHome.conversation_id, homeA.conversation_id);
+  const recoveredProfile = await db.assistantProfile.findUnique({
+    where: { ownerId: ownerA.id },
+    select: { conversationId: true },
+  });
+  assert.equal(recoveredProfile?.conversationId, recoveredHome.conversation_id);
+
+  await db.conversation.update({
+    where: { id: recoveredHome.conversation_id },
+    data: { archiveStatus: "archived", archivedAt: new Date() },
+  });
+  const [firstConcurrentHome, secondConcurrentHome] = await Promise.all([
+    a.service.bootstrap(ownerA.id),
+    a.service.bootstrap(ownerA.id),
+  ]);
+  assert.deepEqual(firstConcurrentHome, secondConcurrentHome);
+  assert.notEqual(firstConcurrentHome.conversation_id, recoveredHome.conversation_id);
+  const activeHomes = await db.conversation.findMany({
+    where: {
+      ownerId: ownerA.id,
+      title: "Personal Assistant",
+      archiveStatus: "active",
+      applicationId: null,
+      pinnedAt: { not: null },
+    },
+    select: { id: true },
+  });
+  assert.deepEqual(activeHomes, [{ id: firstConcurrentHome.conversation_id }]);
+  assert.equal(await db.conversation.count({ where: { ownerId: ownerA.id, title: "Personal Assistant" } }), 3);
 
   const createdTodo = await a.service.createTodo(ownerA.id, {
     title: "Private integration-check todo",
@@ -150,7 +205,7 @@ try {
       const beforeRepeat = await db.assistantTodo.findMany();
       await migrate(url, migrations);
       assert.deepEqual(await db.assistantTodo.findMany(), beforeRepeat);
-      console.log(`PASS ${mode}: migration, retained users, idempotent homes, private todos and single dispatch.`);
+      console.log(`PASS ${mode}: migration, retained users, archived-home recovery, concurrent bootstrap, private todos and single dispatch.`);
     } finally {
       await db.$disconnect();
     }

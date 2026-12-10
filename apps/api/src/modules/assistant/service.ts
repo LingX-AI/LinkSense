@@ -83,34 +83,46 @@ export class AssistantService {
       if (conversation) return { conversation_id: conversation.id };
     }
 
-    const deterministicId = uuidV5("personal-assistant-home", ownerId);
-    let conversation;
-    try {
-      conversation = await this.conversations.createPinnedConversation(
-        ownerId,
-        "Personal Assistant",
-        "en-US",
-        deterministicId,
-      );
-    } catch (error) {
-      if (!(error instanceof AppError) || error.code !== "CONFLICT") throw error;
-      conversation = await this.conversations.createPinnedConversation(
-        ownerId,
-        "Personal Assistant",
-        "en-US",
-        randomUUID(),
-      );
+    // Archived ids remain reserved. Every process walks the same recovery
+    // sequence so concurrent bootstraps converge instead of creating random orphans.
+    for (let attempt = 0; ; attempt += 1) {
+      const candidateId = attempt === 0
+        ? uuidV5("personal-assistant-home", ownerId)
+        : uuidV5(`personal-assistant-home:recovery:${attempt}`, ownerId);
+      let conversation: { id: string } | null;
+      try {
+        conversation = await this.conversations.createPinnedConversation(
+          ownerId,
+          "Personal Assistant",
+          "en-US",
+          candidateId,
+        );
+      } catch (error) {
+        if (!(error instanceof AppError) || error.code !== "CONFLICT") throw error;
+        conversation = await this.prisma.conversation.findFirst({
+          where: {
+            id: candidateId,
+            ownerId,
+            archiveStatus: "active",
+            applicationId: null,
+            pinnedAt: { not: null },
+            collaborationMode: "default",
+          },
+          select: { id: true },
+        });
+      }
+      if (!conversation) continue;
+      await this.prisma.assistantProfile.upsert({
+        where: { ownerId },
+        create: {
+          ownerId,
+          conversationId: conversation.id,
+          instructions: assistantInstructions,
+        },
+        update: { conversationId: conversation.id },
+      });
+      return { conversation_id: conversation.id };
     }
-    await this.prisma.assistantProfile.upsert({
-      where: { ownerId },
-      create: {
-        ownerId,
-        conversationId: conversation.id,
-        instructions: assistantInstructions,
-      },
-      update: { conversationId: conversation.id },
-    });
-    return { conversation_id: conversation.id };
   }
 
   async listTodos(

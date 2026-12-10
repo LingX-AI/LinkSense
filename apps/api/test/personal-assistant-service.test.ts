@@ -1,7 +1,9 @@
 import { randomUUID } from "node:crypto";
 
 import { describe, expect, it, vi } from "vitest";
+import { v5 as uuidV5 } from "uuid";
 
+import { AppError } from "../src/lib/errors.js";
 import { AssistantService } from "../src/modules/assistant/service.js";
 
 const ownerId = "10000000-0000-4000-8000-000000000001";
@@ -32,7 +34,7 @@ function fixture(enabled = true) {
   const prisma = {
     assistantProfile: {
       findUnique: vi.fn(async () => null),
-      upsert: vi.fn(async ({ create }: { create: unknown }) => create),
+      upsert: vi.fn(async ({ create }: { create: unknown; update?: unknown }) => create),
     },
     assistantTodo: {
       findMany: vi.fn(async () => [todoRow()]),
@@ -52,7 +54,12 @@ function fixture(enabled = true) {
     },
   };
   const conversations = {
-    createPinnedConversation: vi.fn(async () => ({ id: conversationId })),
+    createPinnedConversation: vi.fn<(
+      ownerId: string,
+      title: string,
+      fallbackLocale?: string,
+      idempotentConversationId?: string,
+    ) => Promise<{ id: string }>>(async () => ({ id: conversationId })),
     acceptTurn: vi.fn(async () => ({ pending_request_id: turnId, status: "running" as const })),
   };
   const service = new AssistantService(prisma as never, conversations as never, enabled);
@@ -77,6 +84,77 @@ describe("personal assistant service", () => {
       where: { ownerId },
       create: expect.objectContaining({ ownerId, conversationId }),
     }));
+  });
+
+  it("recovers deterministically after the home conversation is archived", async () => {
+    const f = fixture();
+    const homeId = uuidV5("personal-assistant-home", ownerId);
+    const recoveredId = uuidV5("personal-assistant-home:recovery:1", ownerId);
+    f.prisma.assistantProfile.findUnique.mockResolvedValue({ conversationId: homeId } as never);
+    f.prisma.conversation.findFirst.mockResolvedValue(null as never);
+    f.conversations.createPinnedConversation
+      .mockRejectedValueOnce(new AppError("CONFLICT"))
+      .mockResolvedValueOnce({ id: recoveredId } as never);
+
+    await expect(f.service.bootstrap(ownerId)).resolves.toEqual({ conversation_id: recoveredId });
+    expect(f.conversations.createPinnedConversation).toHaveBeenNthCalledWith(
+      1,
+      ownerId,
+      "Personal Assistant",
+      "en-US",
+      homeId,
+    );
+    expect(f.conversations.createPinnedConversation).toHaveBeenNthCalledWith(
+      2,
+      ownerId,
+      "Personal Assistant",
+      "en-US",
+      recoveredId,
+    );
+    expect(f.prisma.assistantProfile.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      update: { conversationId: recoveredId },
+    }));
+  });
+
+  it("converges concurrent archived-home bootstraps on one recovery conversation", async () => {
+    const f = fixture();
+    const homeId = uuidV5("personal-assistant-home", ownerId);
+    const recoveredId = uuidV5("personal-assistant-home:recovery:1", ownerId);
+    const createdIds: string[] = [];
+    let active: { id: string } | null = null;
+    let recoveryAttempts = 0;
+    let releaseRecovery!: () => void;
+    const bothRecovering = new Promise<void>((resolve) => { releaseRecovery = resolve; });
+    f.prisma.assistantProfile.findUnique.mockResolvedValue({ conversationId: homeId } as never);
+    f.prisma.conversation.findFirst.mockResolvedValue(null as never);
+    f.conversations.createPinnedConversation.mockImplementation(async (
+      _owner,
+      _title,
+      _locale,
+      candidateId: string | undefined,
+    ) => {
+      if (candidateId === homeId) throw new AppError("CONFLICT");
+      if (!candidateId) throw new Error("missing deterministic candidate id");
+      if (active?.id === candidateId) return active as never;
+      recoveryAttempts += 1;
+      if (recoveryAttempts === 2) releaseRecovery();
+      await bothRecovering;
+      if (active?.id === candidateId) return active as never;
+      active = { id: candidateId };
+      createdIds.push(candidateId);
+      return active as never;
+    });
+
+    const results = await Promise.all([f.service.bootstrap(ownerId), f.service.bootstrap(ownerId)]);
+    expect(results).toEqual([
+      { conversation_id: recoveredId },
+      { conversation_id: recoveredId },
+    ]);
+    expect(createdIds).toEqual([recoveredId]);
+    expect(f.prisma.assistantProfile.upsert).toHaveBeenCalledTimes(2);
+    for (const [input] of f.prisma.assistantProfile.upsert.mock.calls) {
+      expect(input.update).toEqual({ conversationId: recoveredId });
+    }
   });
 
   it("scopes list and owner reads to the current user", async () => {
