@@ -1985,13 +1985,47 @@ write_success_state() {
         "STATE_DOCLING_IMAGE=$IMAGE_DOCLING" \
         "STATE_TOKENIZER_REVISION=$TOKENIZER_REVISION"
     fi
+    if [ "$ACTION" = repair ]; then
+      if [ -n "${STATE_PREVIOUS_RELEASE_VERSION:-}" ] &&
+         [ -n "${STATE_LAST_UPGRADE_BACKUP_URI:-}" ] &&
+         [ -n "${STATE_LAST_UPGRADE_AT:-}" ]; then
+        printf '%s\n' \
+          "STATE_PREVIOUS_RELEASE_VERSION=$STATE_PREVIOUS_RELEASE_VERSION" \
+          "STATE_LAST_UPGRADE_BACKUP_URI=$STATE_LAST_UPGRADE_BACKUP_URI" \
+          "STATE_LAST_UPGRADE_AT=$STATE_LAST_UPGRADE_AT"
+      fi
+      if [ -n "${STATE_PREVIOUS_EDITION:-}" ] &&
+         [ -n "${STATE_LAST_CONVERSION_BACKUP_URI:-}" ] &&
+         [ -n "${STATE_LAST_CONVERSION_AT:-}" ]; then
+        printf '%s\n' \
+          "STATE_PREVIOUS_EDITION=$STATE_PREVIOUS_EDITION" \
+          "STATE_LAST_CONVERSION_BACKUP_URI=$STATE_LAST_CONVERSION_BACKUP_URI" \
+          "STATE_LAST_CONVERSION_AT=$STATE_LAST_CONVERSION_AT"
+      fi
+    fi
     if [ "$ACTION" = upgrade ]; then
+      if [ -n "${STATE_PREVIOUS_EDITION:-}" ] &&
+         [ -n "${STATE_LAST_CONVERSION_BACKUP_URI:-}" ] &&
+         [ -n "${STATE_LAST_CONVERSION_AT:-}" ]; then
+        printf '%s\n' \
+          "STATE_PREVIOUS_EDITION=$STATE_PREVIOUS_EDITION" \
+          "STATE_LAST_CONVERSION_BACKUP_URI=$STATE_LAST_CONVERSION_BACKUP_URI" \
+          "STATE_LAST_CONVERSION_AT=$STATE_LAST_CONVERSION_AT"
+      fi
       printf '%s\n' \
         "STATE_PREVIOUS_RELEASE_VERSION=$UPGRADE_FROM_VERSION" \
         "STATE_LAST_UPGRADE_BACKUP_URI=$UPGRADE_BACKUP_URI" \
         "STATE_LAST_UPGRADE_AT=$timestamp"
     fi
     if [ "$ACTION" = convert ]; then
+      if [ -n "${STATE_PREVIOUS_RELEASE_VERSION:-}" ] &&
+         [ -n "${STATE_LAST_UPGRADE_BACKUP_URI:-}" ] &&
+         [ -n "${STATE_LAST_UPGRADE_AT:-}" ]; then
+        printf '%s\n' \
+          "STATE_PREVIOUS_RELEASE_VERSION=$STATE_PREVIOUS_RELEASE_VERSION" \
+          "STATE_LAST_UPGRADE_BACKUP_URI=$STATE_LAST_UPGRADE_BACKUP_URI" \
+          "STATE_LAST_UPGRADE_AT=$STATE_LAST_UPGRADE_AT"
+      fi
       printf '%s\n' \
         "STATE_PREVIOUS_EDITION=$CONVERT_FROM_EDITION" \
         "STATE_LAST_CONVERSION_BACKUP_URI=$UPGRADE_BACKUP_URI" \
