@@ -7,7 +7,7 @@ import {
   type ACPHarnessSettings,
   type ACPToolCall,
 } from "@ai-sdk/harness-acp";
-import type { HarnessV1, HarnessV1Bootstrap } from "@ai-sdk/harness";
+import { commonTool, type HarnessV1, type HarnessV1Bootstrap } from "@ai-sdk/harness";
 import { z } from "zod";
 
 import { AI_HARNESS_VERSIONS } from "./versions.js";
@@ -33,6 +33,50 @@ const sourceStopHook = "onStop: () => session == null ? {} : { sessionId: sessio
 const sourceStartHook = "await runBridge({\n\tbridgeType,\n\tbridgeStateDir,";
 const sourceExitHook = "\t\t\tsession?.dispose();\n\t\t\tconnection?.close();\n\t\t\tchild?.kill();\n\t\t\tprocess.exit(0);";
 
+/**
+ * DSH's own read, write, edit, bash, grep, and glob tools. Declaring them
+ * lets the ACP bridge recognize the native calls and report them under the
+ * cross-harness names LinkSense already maps for the other agents. The schemas
+ * mirror the pinned runtime's tools, so the bridge never misclassifies a call.
+ */
+const dshBuiltinTools = {
+  read: commonTool("read", {
+    nativeName: "read",
+    toolUseKind: "readonly",
+    inputSchema: z.object({ file_path: z.string() }),
+  }),
+  write: commonTool("write", {
+    nativeName: "write",
+    toolUseKind: "edit",
+    inputSchema: z.object({ file_path: z.string(), content: z.string() }),
+  }),
+  edit: commonTool("edit", {
+    nativeName: "edit",
+    toolUseKind: "edit",
+    inputSchema: z.object({
+      file_path: z.string(),
+      old_string: z.string(),
+      new_string: z.string(),
+      replace_all: z.boolean().optional(),
+    }),
+  }),
+  bash: commonTool("bash", {
+    nativeName: "bash",
+    toolUseKind: "bash",
+    inputSchema: z.object({ command: z.string() }),
+  }),
+  grep: commonTool("grep", {
+    nativeName: "grep",
+    toolUseKind: "readonly",
+    inputSchema: z.object({ pattern: z.string() }),
+  }),
+  glob: commonTool("glob", {
+    nativeName: "glob",
+    toolUseKind: "readonly",
+    inputSchema: z.object({ pattern: z.string() }),
+  }),
+} as const;
+
 type FixedDshSettings =
   | "args"
   | "executable"
@@ -49,10 +93,11 @@ export type DshHarnessSettings = Omit<
 
 export function createDsh(
   settings: DshHarnessSettings = {},
-  profile: "acp" | "linksense-text" = "acp",
+  profile: "acp" | "linksense" = "acp",
 ): HarnessV1<Record<never, never>> {
   const harness = createACP({
     ...settings,
+    builtinTools: dshBuiltinTools,
     harnessId: "dsh",
     source: {
       type: "npm-locked",

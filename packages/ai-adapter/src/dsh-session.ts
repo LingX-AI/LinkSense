@@ -35,7 +35,7 @@ import { z } from "zod";
 import { assertDshRuntime, createDsh, dshCloseReceiptName } from "./dsh.js";
 import { AI_HARNESS_VERSIONS } from "./versions.js";
 
-const profileName = "linksense-text";
+const profileName = "linksense";
 const providerName = "linksense";
 const hostToolMcpTransport = "http"; // Avoid a stdio subprocess for the empty catalog.
 const sessionFile = "session.v4.jsonl";
@@ -48,10 +48,6 @@ const bridgeEnvironmentSchema = z.strictObject({
   AI_SDK_ACP_CLIENT_APP_VERSION: z.literal(AI_HARNESS_VERSIONS.adapters.dsh),
   [BRIDGE_AUTH_PUBLIC_KEY_ENV]: z.string().regex(/^[\w-]{43}$/u),
   BRIDGE_WS_PORT: z.literal("0"),
-});
-const acpToolUpdateSchema = z.object({
-  sessionUpdate: z.enum(["tool_call", "tool_call_update"]),
-  toolCallId: z.string(),
 });
 const pathSchema = z.string().refine((value) => isAbsolute(value) && !value.includes("\0"));
 const effortSchema = reasoningEffortSchema.exclude(["ultra"]);
@@ -67,6 +63,11 @@ const settingsSchema = z.object({
   model: modelIdentifierSchema,
   contextWindow: modelContextWindowSchema.optional(),
   reasoningEffort: reasoningEffortSchema,
+  /** The owner's toolchain for DSH's builtin bash, read, write, and search tools. */
+  toolEnvironment: z.strictObject({
+    PATH: z.string().min(1),
+    BASH_ENV: z.string().min(1).optional(),
+  }).optional(),
 });
 type Settings = z.infer<typeof settingsSchema>;
 type OpenDshSessionInput = Settings & {
@@ -159,7 +160,7 @@ export async function openDshSession(
       sessionWorkDir: settings.workspace,
       sandboxSession: runtime.sandbox,
       abortSignal: input.signal,
-      permissionMode: "allow-reads",
+      permissionMode: "allow-all",
       ...(checkpoint ? {
         resumeFrom: {
           type: "resume-session",
@@ -198,25 +199,18 @@ export async function openDshSession(
           typeof options.prompt !== "string" ||
           used
         ) {
-          throw unsupported("DSH session accepts one text prompt with the authorized model and no tools or skills");
+          // LinkSense business tools and skills are a later scope; the harness's
+          // own builtin tools (read, write, edit, bash, search) are enabled.
+          throw unsupported("DSH session accepts one text prompt with the authorized model and no host tools or skills");
         }
         used = true;
-        const guard = new AbortController();
         let finished = false;
         let failed = false;
         const control = await native.doPromptTurn({
           ...options,
           model,
-          abortSignal: AbortSignal.any([signal, guard.signal]),
+          abortSignal: signal,
           emit(part) {
-            if (
-              part.type.startsWith("tool-") || part.type === "file-change" ||
-              (part.type === "raw" && acpToolUpdateSchema.safeParse(part.rawValue).success)
-            ) {
-              // ACP translates tool notifications after async classification, so stop on the native update.
-              guard.abort(unsupported("A DSH text session attempted to use a tool"));
-              return;
-            }
             if (part.type === "finish") {
               finished = part.finishReason.unified === "stop" || part.finishReason.unified === "length";
             }
@@ -227,7 +221,6 @@ export async function openDshSession(
         return {
           ...control,
           done: Promise.resolve(control.done)
-            .finally(() => guard.signal.throwIfAborted())
             .then(() => { completed = !signal.aborted && !failed && finished; }),
         };
       },
@@ -275,6 +268,9 @@ function unsupported(message: string): HarnessCapabilityUnsupportedError {
 
 async function prepareHome(settings: Settings, checkpoint: Checkpoint | undefined) {
   const { runtimeHome, workspace, bootstrapDir, sessionId } = settings;
+  const toolEnvironment = settings.toolEnvironment ?? {
+    PATH: `${dirname(process.execPath)}:/usr/bin:/bin`,
+  };
   const harnessHome = harnessStateDirectoryPath({ sandboxHomeDir: runtimeHome });
   const profile = join(runtimeHome, "profiles", profileName);
   const sessionsRoot = join(runtimeHome, "sessions");
@@ -291,11 +287,11 @@ async function prepareHome(settings: Settings, checkpoint: Checkpoint | undefine
   await Promise.all([
     symlink(bootstrapDir, logicalBootstrap, "dir"),
     writeFile(join(profile, "package.json"), JSON.stringify({
-      name: "dsh-profile-linksense-text",
+      name: "dsh-profile-linksense",
       private: true,
       dsh: { profile: { bundles: [] } },
     }), { flag: "wx", mode: 0o600 }),
-    writeFile(join(profile, "cordis.patch.yml"), textProfile(settings, sessionsRoot, checkpoint?.model), { flag: "wx", mode: 0o600 }),
+    writeFile(join(profile, "cordis.patch.yml"), toolProfile(settings, sessionsRoot, checkpoint?.model), { flag: "wx", mode: 0o600 }),
   ]);
   if (checkpoint) {
     const sessionDir = join(sessionsRoot, checkpoint.projectDirectory, checkpoint.nativeState.acpSessionId);
@@ -336,7 +332,11 @@ async function prepareHome(settings: Settings, checkpoint: Checkpoint | undefine
       env: {
         HOME: runtimeHome,
         TMPDIR: temp,
-        PATH: `${dirname(process.execPath)}:/usr/bin:/bin`,
+        // DSH's builtin tools inherit this environment; the owner's toolchain
+        // makes the same programs available that Codex can run. No LinkSense
+        // secret is passed: the gateway token is scoped to this one session.
+        PATH: [dirname(process.execPath), toolEnvironment.PATH].join(":"),
+        ...(toolEnvironment.BASH_ENV ? { BASH_ENV: toolEnvironment.BASH_ENV } : {}),
         DSH_HOME: runtimeHome,
         DSH_TELEMETRY_DISABLED: "1",
         // Load native addons from the immutable installation, not the Worker's noexec /tmp.
@@ -395,7 +395,7 @@ async function prepareHome(settings: Settings, checkpoint: Checkpoint | undefine
   }
   const sandbox: Sandbox = {
     id: sessionId,
-    description: "DSH text runtime",
+    description: "DSH runtime", // Isolation comes from the Worker container.
     defaultWorkingDirectory: workspace,
     ports: [],
     getPortEndpoint: async ({ port }) => {
@@ -446,8 +446,9 @@ async function prepareHome(settings: Settings, checkpoint: Checkpoint | undefine
   return { sandbox, sessionsRoot, closeReceipt, kill: () => terminate(), started: () => detachStartAbort() };
 }
 
-function textProfile(settings: Settings, sessionsRoot: string, previousModel: string | undefined): string {
+function toolProfile(settings: Settings, sessionsRoot: string, previousModel: string | undefined): string {
   const { model, gatewayBaseUrl, contextWindow, reasoningEffort } = settings;
+  const { workspace } = settings;
   const reasoningEfforts = Object.fromEntries(effortSchema.options.map((effort) => [effort, effort]));
   const models = [...new Set([model, ...(previousModel ? [previousModel] : [])])].map((id) => ({
     id,
@@ -457,10 +458,26 @@ function textProfile(settings: Settings, sessionsRoot: string, previousModel: st
     input: ["text"],
     reasoningEfforts,
   }));
-  // Mount only the ACP text/session kernel, not the default base bundle with tool/provider discovery.
+  // Mount the session kernel plus the unsandboxed local toolchain, and leave out
+  // the default base bundle's provider discovery, permission, and sandbox
+  // services. Isolation comes from the Worker container, as it does for Codex.
   return JSON.stringify([{ insert: [
     ...["llm", "session", "session-projection", "agent", "system-prompt", "tools", "tool-executor-native", "agent-loop"]
       .map((id) => ({ id, name: `@deepseek-ai/dsh-${id}` })),
+    ...[
+      "subprocess-local",
+      "fs-local",
+      "shell-env",
+      "bash-local",
+    ].map((id) => ({ id, name: `@deepseek-ai/dsh-${id}` })),
+    {
+      id: "working-directory",
+      name: "@deepseek-ai/dsh-working-directory",
+      config: { defaultDirectory: workspace },
+    },
+    ...["tool-bash", "tool-fs", "tool-fs-search"].map((id) => ({
+      id, name: `@deepseek-ai/dsh-${id}`,
+    })),
     {
       id: "session-persistence-jsonl",
       name: "@deepseek-ai/dsh-session-persistence-jsonl",

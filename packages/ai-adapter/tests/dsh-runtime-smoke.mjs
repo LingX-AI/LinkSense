@@ -19,7 +19,9 @@ await assertDshRuntime(bootstrapDir);
 const root = await mkdtemp(join(tmpdir(), "linksense-dsh-test-"));
 const workspace = installedWorkspace ?? join(root, "workspace");
 const sessionId = randomUUID();
-const tokens = Array.from({ length: 7 }, () => randomBytes(32).toString("base64url"));
+const tokens = Array.from({ length: 10 }, () => randomBytes(32).toString("base64url"));
+// The session lease that owns each provider request, in request order.
+const requestSession = [0, 1, 2, 3, 4, 5, 5, 7, 7, 7];
 const requests = [];
 const turnAbort = new AbortController();
 const finishFirstResponse = Promise.withResolvers();
@@ -28,10 +30,12 @@ const heldText = Promise.withResolvers();
 const requestHeld = Promise.withResolvers();
 const responseClosed = Promise.withResolvers();
 const models = tokens.map((_, index) => index < 2 ? "fixture-model" : "second-fixture-model");
-const efforts = ["max", "high", "medium", "low", "low", "low", "low"];
+const efforts = ["max", "high", "medium", "low", "low", "low", "low", "low", "low", "low"];
 const unknownTool = "linksense_fixture_unregistered_noop";
+// The builtin tools the profile must advertise and execute in the workspace.
+const writtenFile = "dsh-smoke.txt";
+const writtenText = "written by the DSH write tool\n";
 const exec = promisify(execFile);
-let rejectedToolFollowups = 0;
 let providerError;
 const server = createServer(async (request, response) => {
   try {
@@ -39,37 +43,59 @@ const server = createServer(async (request, response) => {
     assert.equal(request.method, "POST");
     assert.equal(request.url, "/v1/responses");
     const body = JSON.parse(await new Response(request).text());
-    const authorized = request.headers.authorization === `Bearer ${tokens[index]}`;
-    if (!authorized && index === 6 && request.headers.authorization === `Bearer ${tokens[5]}`) {
-      // The native agent can try to continue before the ACP cancellation arrives.
-      // Reject at the loopback boundary; do not send a second provider response.
-      assert.equal(++rejectedToolFollowups, 1);
-      assert(body.input.some((item) => item.type === "function_call" && item.name === unknownTool));
-      assert(body.input.some((item) =>
-        item.type === "function_call_output" && typeof item.output === "string" &&
-        item.output.includes(`unknown tool "${unknownTool}"`),
-      ));
-      response.writeHead(400).end();
-      return;
+    // A tool turn continues with follow-up requests on the lease of the
+    // session that started it.
+    const session = requestSession[index];
+    assert(request.headers.authorization === `Bearer ${tokens[session]}`,
+      "DSH did not use the authorized fixture lease");
+    assert.equal(body.model, models[session]);
+    assert.equal(body.reasoning?.effort, efforts[session]);
+    const toolNames = (body.tools ?? []).map((tool) => tool.name ?? tool.function?.name);
+    // The profile mounts the unsandboxed local toolchain: the model always
+    // sees the builtin tools, exactly as it does for Codex.
+    for (const expected of ["read", "write", "edit", "bash"]) {
+      assert(toolNames.includes(expected), `DSH must advertise the builtin ${expected} tool; got ${toolNames.join(", ")}`);
     }
-    assert(authorized, "DSH did not use the authorized fixture lease");
-    assert.equal(body.model, models[index]);
-    assert.equal(body.reasoning?.effort, efforts[index]);
-    assert.equal(body.tools?.length ?? 0, 0);
+    assert.notEqual(body.tool_choice, "none", "tools must be selectable");
     assert.equal(body.store, false);
     assert.equal(body.previous_response_id, undefined);
-    assert(body.input.every((item) => item.type === "reasoning" ||
-      ((item.type == null || item.type === "message") && ["system", "developer", "user", "assistant"].includes(item.role)),
-    ), "DSH text requests must carry inline text history");
     requests.push(body.input);
     response.writeHead(200, { "content-type": "text/event-stream" });
     const hold = index === 2;
     if (hold) response.once("close", responseClosed.resolve);
-    if (index === 5) writeToolResponse(response, body.model);
-    else await writeResponse(response, body.model, index, hold ? "partial" : `reply ${index}`, hold);
+    if (index === 6) {
+      // The model continues after DSH reports the unknown tool as a tool error.
+      assert(body.input.some((item) => item.type === "function_call" && item.name === unknownTool));
+      assert(body.input.some((item) =>
+        item.type === "function_call_output" && typeof item.output === "string" &&
+        item.output.includes(`unknown tool "${unknownTool}"`),
+      ), "DSH must report an unknown tool to the model instead of failing the turn");
+    }
+    if (index === 7) {
+      writeToolCall(response, body.model, index, "write", {
+        // DSH's write tool takes `file_path`, not `path`.
+        file_path: writtenFile, content: writtenText,
+      });
+      return;
+    }
+    if (index === 8) {
+      assert(body.input.some((item) => item.type === "function_call_output"), "the write result must return to the model");
+      writeToolCall(response, body.model, index, "bash", {
+        command: `cat ${writtenFile}`, description: "Read the file written by the previous tool",
+      });
+      return;
+    }
+    if (index === 9) {
+      const outputs = body.input.filter((item) => item.type === "function_call_output");
+      assert(outputs.some((item) => String(item.output).includes(writtenText.trim())),
+        `bash must read the written file; got ${JSON.stringify(outputs.map((item) => item.output))}`);
+    }
+    if (index === 5) writeToolResponse(response, body.model, unknownTool);
+    else await writeResponse(response, body.model, index, index === 9 ? "tool reply" : hold ? "partial" : `reply ${index}`, hold);
     if (hold) requestHeld.resolve();
   } catch (error) {
     providerError = error;
+    if (process.env.LINKSENSE_DSH_SMOKE_DEBUG === "1") console.error("fixture rejection:", error);
     requestHeld.reject(error);
     if (response.headersSent) response.destroy();
     else response.writeHead(400).end();
@@ -206,33 +232,43 @@ try {
   const unknownToolOptions = await options(5);
   active = await openDshSession({ ...unknownToolOptions, resumeFrom: recovered });
   const rejectedTool = await prompt("fixture for an unregistered tool");
-  await assert.rejects(bounded(rejectedTool.result.done), /attempted to use a tool/);
+  await bounded(rejectedTool.result.done);
   assert.ifError(providerError);
-  assert.equal(streamedText(rejectedTool.parts), "");
+  // An unknown tool is reported to the model as a failed tool result; the
+  // turn then completes instead of failing like the former text-only guard.
+  assert.equal(streamedText(rejectedTool.parts), "reply 6");
+  // A tool the adapter cannot classify as a builtin is reported as a generic
+  // ACP call; the model-facing name is asserted on the provider wire below.
+  assert(rejectedTool.parts.some((part) => part.type === "tool-call"));
+  const unknownResult = rejectedTool.parts.find((part) => part.type === "tool-result" && part.isError === true);
+  assert(unknownResult, "an unknown tool must produce an errored tool result");
   const toolBridge = await readBridgeMetadata(join(bridgeDirectory(unknownToolOptions.runtimeHome), "bridge-meta.json"));
   const toolDshPid = await readDshPid(toolBridge.pid);
-  // Exercise the bounded kill path on this fixture child only.
-  process.kill(toolDshPid, "SIGSTOP");
-  await assert.rejects(bounded(active.session.doStop()), /Only a completed DSH turn/);
-  assert.equal(requests.length, 6);
+  const afterUnknownTool = await active.session.doStop();
+  assert.equal(requests.length, 7);
+
+  // The builtin tools run against the task workspace: write a file, read it
+  // back through bash, and answer. Isolation is the Worker's responsibility.
+  active = await openDshSession({ ...await options(7), resumeFrom: afterUnknownTool });
+  const tooled = await prompt("use the builtin tools in my workspace");
+  await bounded(tooled.result.done);
+  assert.ifError(providerError);
+  assert.equal(streamedText(tooled.parts), "tool reply");
+  assert.equal(await readFile(join(workspace, writtenFile), "utf8"), writtenText);
+  const toolCalls = tooled.parts.filter((part) => part.type === "tool-call").map(({ toolName }) => toolName);
+  // The declared builtin tools are reported under their cross-harness names,
+  // the same names the other agents use; the file content above proves the
+  // write reached the task workspace.
+  assert.deepEqual(toolCalls, ["write", "bash"]);
+  assert(tooled.parts.filter((part) => part.type === "tool-result").every((part) => part.isError !== true));
+  assert.equal(requests.length, 10);
+  await active.session.doStop();
+  assert.deepEqual((await readdir(workspace)).sort(), [writtenFile]);
+  // The fixture child must still exit cleanly after exercising real tools.
   assertExited(toolBridge.pid, toolDshPid);
   await assert.rejects(connectTo("127.0.0.1", toolBridge.port), { code: "ECONNREFUSED" });
 
-  active = await openDshSession({ ...await options(6), resumeFrom: recovered });
-  const afterFailure = await prompt("new prompt after failed turns");
-  await bounded(afterFailure.result.done);
-  assert.ifError(providerError);
-  assert.equal(streamedText(afterFailure.parts), "reply 6");
-  assertHistory(6, [
-    "first prompt", "reply 0", "second prompt", "reply 1", "new prompt after cancellation",
-    "[model changed: assistant turns above this point were generated by fixture-model; the session continues with second-fixture-model]",
-    "reply 3", "new prompt after failed turns",
-  ]);
-  assert.equal(requests.length, 7);
-  await active.session.doStop();
-  assert.deepEqual(await readdir(workspace), []);
-
-  process.stdout.write(`DSH runtime smoke passed: cold resume, model and lease changes, inline text history, no replay, rejected unregistered tool (${rejectedToolFollowups} loopback rejection), cancellation, bounded process cleanup, checkpoint flush enforcement, ${externalAddress ? "loopback-only listener" : "listener cleanup (no non-loopback interface to probe)"}\n`);
+  process.stdout.write(`DSH runtime smoke passed: cold resume, model and lease changes, inline text history, no replay, unknown tool reported to the model, builtin write and bash tools in the workspace, cancellation, bounded process cleanup, checkpoint flush enforcement, ${externalAddress ? "loopback-only listener" : "listener cleanup (no non-loopback interface to probe)"}\n`);
 } finally {
   turnAbort.abort();
   finishFirstResponse.resolve();
@@ -244,13 +280,14 @@ try {
 
 function assertHistory(index, expected) {
   const messages = requests[index].filter((item) => ["user", "assistant"].includes(item.role));
+  // The working-directory plugin adds a session context notice as a user
+  // message; it is harness guidance, not part of the conversation history.
   assert.deepEqual(messages.map(({ content }) =>
     typeof content === "string" ? content : content.map(({ text }) => text).join("")
-  ), expected);
+  ).filter((text) => !text.startsWith("<system-reminder>")), expected);
 }
 
 function streamedText(parts) {
-  assert.equal(parts.some(({ type }) => type.startsWith("tool-") || type === "file-change"), false);
   return parts.filter(({ type }) => type === "text-delta").map(({ delta }) => delta).join("");
 }
 
@@ -280,7 +317,7 @@ async function readDshPid(bridgePid) {
         const status = await readFile(`/proc/${pid}/status`, "utf8");
         if (Number(status.match(/^PPid:\s+(\d+)$/mu)?.[1]) !== bridgePid) continue;
         const args = await readFile(`/proc/${pid}/cmdline`, "utf8");
-        if (args.endsWith("\0--profile\0linksense-text\0")) children.push(Number(pid));
+        if (args.endsWith("\0--profile\0linksense\0")) children.push(Number(pid));
       } catch (error) {
         if (error.code !== "ENOENT" && error.code !== "ESRCH") throw error;
       }
@@ -293,7 +330,7 @@ async function readDshPid(bridgePid) {
   });
   const children = stdout.split("\n").map((line) => line.trim().split(/\s+/u))
     .filter(([, parent, ...args]) => Number(parent) === bridgePid &&
-      args.slice(-2).join(" ") === "--profile linksense-text");
+      args.slice(-2).join(" ") === "--profile linksense");
   assert.equal(children.length, 1, "Expected one DSH child of the fixture bridge");
   const pid = Number(children[0][0]);
   assert(Number.isInteger(pid) && pid > 1);
@@ -352,16 +389,32 @@ async function writeResponse(response, model, index, text, hold) {
   complete(completed);
 }
 
-function writeToolResponse(response, model) {
+function writeToolResponse(response, model, toolName) {
   const { send, early, complete } = responseStream(response, model, 5);
   const item = {
-    id: "fc_fixture", call_id: "call_fixture", name: unknownTool,
+    id: "fc_fixture", call_id: "call_fixture", name: toolName,
     type: "function_call", status: "in_progress", arguments: "",
   };
   send("response.created", { response: early });
   send("response.output_item.added", { output_index: 0, item });
   send("response.function_call_arguments.done", { item_id: item.id, output_index: 0, arguments: "{}" });
   const completed = { ...item, status: "completed", arguments: "{}" };
+  send("response.output_item.done", { output_index: 0, item: completed });
+  complete(completed);
+}
+
+/** Stream one completed function call so DSH executes the named builtin tool. */
+function writeToolCall(response, model, index, toolName, args) {
+  const { send, early, complete } = responseStream(response, model, index);
+  const argumentsJson = JSON.stringify(args);
+  const item = {
+    id: `fc_${toolName}_${index}`, call_id: `call_${toolName}_${index}`, name: toolName,
+    type: "function_call", status: "in_progress", arguments: "",
+  };
+  send("response.created", { response: early });
+  send("response.output_item.added", { output_index: 0, item });
+  send("response.function_call_arguments.done", { item_id: item.id, output_index: 0, arguments: argumentsJson });
+  const completed = { ...item, status: "completed", arguments: argumentsJson };
   send("response.output_item.done", { output_index: 0, item: completed });
   complete(completed);
 }

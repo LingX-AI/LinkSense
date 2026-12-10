@@ -18,11 +18,18 @@ process isolation.
 
 In LinkSense, Codex continues through the native `app-server` integration. The
 Runner uses `openPiSession` and `openDshSession` for the other two runtimes,
-with per-turn access to the existing model gateway and no workspace tools or
-host credentials. DSH uses the AI SDK ACP bridge and a frozen installation in
-the Docker Worker image. Stock DSH ACP only sends committed text; the pinned
-patch forwards native live text for LinkSense's text profile without replacing
-ACP cancellation or checkpointing. See
+with per-turn access to the existing model gateway and no host credentials.
+Each session runs its runtime's own builtin tools (read, write, edit, bash, and
+search) against the task workspace; isolation comes from the Worker container,
+not from a tool allowlist. LinkSense capabilities and MCP servers are not
+wired to these two runtimes yet.
+
+Pi runs in-process and reaches the workspace through `createWorkspaceSandbox`.
+DSH uses the AI SDK ACP bridge and a frozen installation in the Docker Worker
+image, with the unsandboxed local toolchain mounted and DSH's own permission
+and sandbox services left out. Stock DSH ACP only sends committed text; the
+pinned patch forwards native live text for LinkSense's profile without
+replacing ACP cancellation or checkpointing. See
 [installation-time selection](../../Install.md#choose-the-agent-runtime-at-installation)
 for supported task types and historical-session behavior.
 
