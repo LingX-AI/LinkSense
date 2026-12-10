@@ -1,3 +1,4 @@
+import { assistantMessages } from "@/features/assistant/messages"
 import { workspaceUiDemoMessages } from "@/features/ui-demo/messages"
 import { browserPanelMessages } from "@/features/browser-panel/messages"
 import { monitoringMessages } from "@/features/automations/monitoring-messages"
@@ -85,6 +86,7 @@ void i18n.use(initReactI18next).init({
         webSearch: webSearchMessages["zh-CN"],
         sensitiveData: sensitiveDataMessages["zh-CN"],
         ...zhCN,
+        assistant: assistantMessages["zh-CN"],
         accountAccess: accountAccessMessages["zh-CN"],
         workspaceHome: workspaceHomeMessages["zh-CN"],
         settingsInterface: settingsInterfaceMessages["zh-CN"],
@@ -107,6 +109,7 @@ void i18n.use(initReactI18next).init({
         webSearch: webSearchMessages["en-US"],
         sensitiveData: sensitiveDataMessages["en-US"],
         ...enUS,
+        assistant: assistantMessages["en-US"],
         accountAccess: accountAccessMessages["en-US"],
         workspaceHome: workspaceHomeMessages["en-US"],
         settingsInterface: settingsInterfaceMessages["en-US"],
@@ -129,6 +132,7 @@ void i18n.use(initReactI18next).init({
         webSearch: webSearchMessages["es-ES"],
         sensitiveData: sensitiveDataMessages["es-ES"],
         ...esES,
+        assistant: assistantMessages["es-ES"],
         accountAccess: accountAccessMessages["es-ES"],
         workspaceHome: workspaceHomeMessages["es-ES"],
         settingsInterface: settingsInterfaceMessages["es-ES"],
@@ -151,6 +155,7 @@ void i18n.use(initReactI18next).init({
         webSearch: webSearchMessages["pt-BR"],
         sensitiveData: sensitiveDataMessages["pt-BR"],
         ...ptBR,
+        assistant: assistantMessages["pt-BR"],
         accountAccess: accountAccessMessages["pt-BR"],
         workspaceHome: workspaceHomeMessages["pt-BR"],
         settingsInterface: settingsInterfaceMessages["pt-BR"],
@@ -173,6 +178,7 @@ void i18n.use(initReactI18next).init({
         webSearch: webSearchMessages["fr-FR"],
         sensitiveData: sensitiveDataMessages["fr-FR"],
         ...frFR,
+        assistant: assistantMessages["fr-FR"],
         accountAccess: accountAccessMessages["fr-FR"],
         workspaceHome: workspaceHomeMessages["fr-FR"],
         settingsInterface: settingsInterfaceMessages["fr-FR"],
@@ -195,6 +201,7 @@ void i18n.use(initReactI18next).init({
         webSearch: webSearchMessages["ja-JP"],
         sensitiveData: sensitiveDataMessages["ja-JP"],
         ...jaJP,
+        assistant: assistantMessages["ja-JP"],
         accountAccess: accountAccessMessages["ja-JP"],
         workspaceHome: workspaceHomeMessages["ja-JP"],
         settingsInterface: settingsInterfaceMessages["ja-JP"],
