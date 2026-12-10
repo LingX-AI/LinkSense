@@ -7,10 +7,12 @@ import {
   harnessChildInputSchema,
   harnessResumeStateSchema,
   maxHarnessDeltaCharacters,
+  maxHarnessToolEvents,
   maxHarnessTextCharacters,
   readHarnessFrames,
   writeHarnessFrame,
   type HarnessChildOutput,
+  type HarnessToolActivityKind,
 } from "./protocol.js";
 
 const controller = new AbortController();
@@ -23,10 +25,27 @@ const frames = readHarnessFrames(Readable.from(process.stdin));
 const abortOnSignal = () => controller.abort();
 process.on("SIGTERM", abortOnSignal);
 
+/**
+ * The activity category shown to the user, keyed by the cross-harness builtin
+ * tool names every adapter reports. Tool arguments, paths, and results never
+ * leave this process; only this sanitized kind is reported.
+ */
+const toolActivityKinds: Readonly<Record<string, HarnessToolActivityKind>> = {
+  bash: "command",
+  read: "read",
+  write: "write",
+  edit: "write",
+  grep: "search",
+  glob: "search",
+};
+function toolActivityKind(toolName: string): HarnessToolActivityKind {
+  return toolActivityKinds[toolName] ?? "other";
+}
+
 try {
   const first = harnessChildInputSchema.parse((await frames.next()).value);
   if (first.type !== "open") throw new Error("Unexpected first harness frame");
-  const { harness, contextWindow, resumeFrom, bootstrapDir, startupProbe, ...configuration } = first;
+  const { harness, contextWindow, resumeFrom, bootstrapDir, startupProbe, toolEnvironment, ...configuration } = first;
   void (async () => {
     let sentPrompt = false;
     for await (const raw of frames) {
@@ -52,6 +71,7 @@ try {
     : await adapter.openDshSession({
         ...sessionInput,
         bootstrapDir: bootstrapDir ?? "",
+        ...(toolEnvironment === undefined ? {} : { toolEnvironment }),
       });
   if (startupProbe) {
     // A rejected probe destruction is reported as-is; retrying it would mask
@@ -79,6 +99,24 @@ try {
       let textCharacters = 0;
       let finished = false;
       let failed = false;
+      let toolEvents = 0;
+      const reportTool = (
+        toolCallId: string,
+        status: "started" | "completed" | "failed",
+        kind: HarnessToolActivityKind,
+      ) => {
+        if (++toolEvents > maxHarnessToolEvents) {
+          failed = true;
+          controller.abort();
+          return;
+        }
+        pendingWrites = pendingWrites.then(() => writeHarnessFrame(output, {
+          type: "tool", toolCallId: toolCallId.slice(0, 200), status, kind,
+        })).catch(() => {
+          failed = true;
+          controller.abort();
+        });
+      };
       const emit = (part: HarnessV1StreamPart) => {
         if (part.type === "text-delta" && !signal.aborted && !failed) {
           const delta = part.delta;
@@ -107,9 +145,24 @@ try {
           }
         } else if (part.type === "finish") {
           finished = part.finishReason.unified === "stop" || part.finishReason.unified === "length";
+        } else if (part.type === "tool-call") {
+          reportTool(part.toolCallId, "started", toolActivityKind(part.toolName));
+        } else if (part.type === "tool-result") {
+          reportTool(
+            part.toolCallId,
+            part.isError === true ? "failed" : "completed",
+            toolActivityKind(part.toolName),
+          );
         } else if (
-          part.type === "error" || part.type === "file-change" || part.type.startsWith("tool-")
+          part.type === "tool-input-start" || part.type === "tool-input-delta" ||
+          part.type === "tool-input-end" || part.type === "file-change"
         ) {
+          // Streaming input fragments and file-change notices carry tool
+          // content; the call lifecycle above already reports the activity.
+          return;
+        } else if (part.type === "error" || part.type === "tool-approval-request") {
+          // An approval request means the harness did not auto-allow the call;
+          // LinkSense has no interactive approval flow for these runtimes.
           failed = true;
           controller.abort();
         }

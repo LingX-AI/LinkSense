@@ -74,6 +74,8 @@ type HarnessRuntimeOptions = {
   dshBootstrapDirectory: string;
   processLimit: number;
   workspaceManager: WorkspaceManager;
+  /** The same per-user runtime environment Codex receives for a turn. */
+  runtimeEnvironmentForOwner: (ownerId: string) => Promise<Record<string, string>>;
   modelGateway: ModelGatewayRuntime;
   eventSink: Pick<HttpRunnerEventSink, "publishBatch" | "readHarnessDeliveryState" | "reportStartSettled">;
   logger: Pick<Logger, "warn" | "error">;
@@ -300,7 +302,9 @@ export class HarnessRuntime {
           cached_input_price_per_million: "0",
           output_price_per_million: "0",
         },
-        toolPolicy: "none",
+        // Pi and DSH advertise their builtin tools and execute them inside
+        // the Worker container, under the harness permission mode.
+        toolPolicy: "harness-builtin",
         ...(input.modelProvider.privacyMasking
           ? { privacyMasking: input.modelProvider.privacyMasking } : {}),
         onHarnessUsage: async (payload) => {
@@ -312,13 +316,28 @@ export class HarnessRuntime {
       });
       release = lease.release;
       lease.setTurnCorrelation({ turnId: projectionTurnId, codexTurnId: null, modelTransitionNonce: null });
-      child = (this.options.spawnChild ?? spawnHarnessChild)(harness, runtimeHome, childSignal, processIdentity);
+      // Pi and DSH work in the task workspace with the same per-user runtime
+      // environment Codex receives. Isolation comes from the Worker container.
+      const taskWorkspace = this.options.workspaceManager.pathsFor(conversationId).workspace;
+      const runtimeEnvironment = await this.options.runtimeEnvironmentForOwner(ownerId);
+      signal.throwIfAborted();
+      child = (this.options.spawnChild ?? spawnHarnessChild)(
+        harness, runtimeHome, childSignal, processIdentity, taskWorkspace, runtimeEnvironment,
+      );
       childTimer = setTimeout(() => runtime.abort(), childStartupTimeoutMs);
       const dshBootstrapDirectory = this.options.dshBootstrapDirectory;
       await child.send({
         type: "open", harness, sessionId: conversationId, runtimeHome,
-        workspace: harness === "dsh" ? join(dshBootstrapDirectory, "workspace") : runtimeHome,
+        workspace: taskWorkspace,
         ...(harness === "dsh" ? { bootstrapDir: dshBootstrapDirectory } : {}),
+        ...(harness === "dsh"
+          ? {
+              toolEnvironment: {
+                PATH: runtimeEnvironment.PATH || `${dirname(process.execPath)}:/usr/bin:/bin`,
+                ...(runtimeEnvironment.BASH_ENV ? { BASH_ENV: runtimeEnvironment.BASH_ENV } : {}),
+              },
+            }
+          : {}),
         gatewayBaseUrl: modelGateway.baseUrl, gatewayToken: lease.token, model: input.model,
         ...(input.modelProvider.modelContextWindow === undefined
           ? {} : { contextWindow: input.modelProvider.modelContextWindow }),
@@ -362,6 +381,24 @@ export class HarnessRuntime {
           checkpoint = { projectionTurnId, resumeFrom: frame.resumeFrom };
           clearTimeout(childTimer);
           childTimer = setTimeout(() => runtime.abort(), childCancellationGraceMs);
+        } else if (frame.type === "tool") {
+          // One activity per harness tool call; the sanitized kind maps onto
+          // the activity labels the client already renders for Codex.
+          void queue.enqueue({
+            ...base,
+            eventType: frame.status === "started"
+              ? "conversation.tool.started"
+              : "conversation.tool.completed",
+            visibility: "user_visible",
+            payload: {
+              schema_version: 1,
+              item_id: `harness-tool:${frame.toolCallId}`.slice(0, 160),
+              activity: frame.kind,
+            },
+          }, projectionTurnId, 64).catch(() => {
+            deliveryFailure = true;
+            runtime.abort();
+          });
         } else {
           throw new Error("Unexpected harness child frame");
         }
@@ -567,23 +604,31 @@ export async function probeHarnessStartup({
   try {
     if (processIdentity) await chown(home, processIdentity.uid, processIdentity.gid);
     spawning = true;
-    const process = spawnChild(harness, home, cancellation.signal, processIdentity);
-    child = process;
+    // The probe owns no task, so it keeps an empty home and the bare toolchain.
+    const childProcess = spawnChild(
+      harness,
+      home,
+      cancellation.signal,
+      processIdentity,
+      home,
+      { PATH: `${dirname(process.execPath)}:/usr/bin:/bin` },
+    );
+    child = childProcess;
     const confirm = async () => {
-      await process.send({
+      await childProcess.send({
         type: "open", startupProbe: true, harness, sessionId: randomUUID(), runtimeHome: home,
-        workspace: harness === "dsh" ? join(dshBootstrapDirectory, "workspace") : home,
+        workspace: home,
         ...(harness === "dsh" ? { bootstrapDir: dshBootstrapDirectory } : {}),
         gatewayBaseUrl: "http://127.0.0.1:9/v1", gatewayToken: "0".repeat(43),
         model: "linksense-startup-probe", reasoningEffort: "low",
       });
       cancellation.signal.throwIfAborted();
       let ready = false;
-      for await (const raw of readHarnessFrames(process.output)) {
+      for await (const raw of readHarnessFrames(childProcess.output)) {
         if (ready || harnessChildOutputSchema.parse(raw).type !== "ready") throw new Error("Unexpected harness probe frame");
         ready = true;
       }
-      if (!ready || (await process.closed) !== 0) throw new Error("Harness probe did not exit cleanly");
+      if (!ready || (await childProcess.closed) !== 0) throw new Error("Harness probe did not exit cleanly");
     };
     await Promise.race([
       confirm(),
@@ -621,6 +666,8 @@ function spawnHarnessChild(
   runtimeHome: string,
   signal: AbortSignal,
   identity: ProcessIdentity | undefined,
+  workspace: string,
+  runtimeEnvironment: Record<string, string>,
 ): {
   send: (frame: HarnessChildInput) => Promise<void>;
   output: Readable;
@@ -634,9 +681,16 @@ function spawnHarnessChild(
     script,
   ], identity);
   const group = harness === "dsh"; // DSH starts an ACP bridge as a descendant.
+  const toolPath = runtimeEnvironment.PATH || `${dirname(process.execPath)}:/usr/bin:/bin`;
   const child = spawn(invocation.command, invocation.args, {
-    cwd: runtimeHome,
-    env: { HOME: runtimeHome, PATH: `${dirname(process.execPath)}:/usr/bin:/bin` },
+    cwd: workspace,
+    env: {
+      HOME: runtimeHome,
+      // The user runtime supplies the task toolchain; LinkSense secrets never
+      // reach the session, which authenticates through its per-turn lease.
+      PATH: toolPath,
+      ...(runtimeEnvironment.BASH_ENV ? { BASH_ENV: runtimeEnvironment.BASH_ENV } : {}),
+    },
     detached: group,
     stdio: ["pipe", "ignore", "ignore", "pipe"],
   });

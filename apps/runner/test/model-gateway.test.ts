@@ -311,6 +311,37 @@ describe("ModelGateway", () => {
     expect(received[1]).toMatchObject({ tools, tool_choice: "auto", parallel_tool_calls: true });
   });
 
+  it("passes builtin tools and tool results through for Pi and DSH leases", async () => {
+    const received: unknown[] = [];
+    const gateway = await startGateway({ fetch: async (_url, init) => {
+      received.push(JSON.parse(String(init?.body)) as unknown);
+      return Response.json({ id: "harness-tools-response", status: "completed", output: [] });
+    } });
+    const lease = gateway.issueLease({
+      ...leaseMetering, conversationId: "harness-tools", revision: 1,
+      upstreamBaseUrl: "https://provider.example.test/v1", apiKey: "provider-key",
+      protocolMode: "native_responses", model: "model-a", toolPolicy: "harness-builtin",
+    });
+    const tools = [
+      { type: "function", name: "bash", parameters: { type: "object", properties: { command: { type: "string" } } } },
+      { type: "function", name: "write", parameters: { type: "object", properties: { file_path: { type: "string" } } } },
+    ];
+    const toolResult = {
+      type: "function_call_output", call_id: "call-1", output: "written to the workspace",
+    };
+    const response = await requestGateway(gateway, lease.token, {
+      model: "model-a", input: [{ role: "user", content: "run it" }], tools, tool_choice: "auto",
+    });
+    expect(response.status).toBe(200);
+    const followUp = await requestGateway(gateway, lease.token, {
+      model: "model-a", input: [{ role: "user", content: "run it" }, toolResult],
+      tools, tool_choice: "auto",
+    });
+    expect(followUp.status).toBe(200);
+    expect(received[0]).toMatchObject({ tools, tool_choice: "auto" });
+    expect(received[1]).toMatchObject({ tools, input: expect.arrayContaining([toolResult]) });
+  });
+
   it("meters one terminal response for a text harness against the actually selected model", async () => {
     const usage = {
       input_tokens: 31, output_tokens: 9, total_tokens: 40,

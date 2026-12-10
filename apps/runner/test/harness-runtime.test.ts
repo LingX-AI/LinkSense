@@ -48,7 +48,7 @@ it.each([
   expect(launches()).toBe(1);
   expect(child.messages).toEqual([expect.objectContaining({
     type: "open", startupProbe: true, harness: "dsh",
-    runtimeHome: child.home, bootstrapDir: "/opt/linksense/dsh", workspace: "/opt/linksense/dsh/workspace",
+    runtimeHome: child.home, bootstrapDir: "/opt/linksense/dsh", workspace: child.home,
   })]);
   await expect(stat(child.home)).rejects.toMatchObject({ code: "ENOENT" });
   await expect(child.closed).resolves.toBe(exitCode === undefined ? null : exitCode);
@@ -264,6 +264,61 @@ it("starts a queued next turn after terminal delivery starts, retaining only com
 
 });
 
+it("reports harness tool calls as sanitized activity events and completes the turn", async () => {
+  const { input, runtime, outbox, children } = await fixture();
+  await runtime.beginStartOperation(input);
+  const child = await childAt(children, 0);
+  child.emit({ type: "ready" });
+  await vi.waitFor(() => expect(child.messages.map(({ type }) => type)).toEqual(["open", "prompt"]));
+  const resumeFrom = {
+    type: "resume-session", harnessId: "pi", specificationVersion: "harness-v1",
+    data: { fixture: "completed" },
+  } as const;
+  child.emit({
+    type: "tool", toolCallId: "call_bash_1", status: "started", kind: "command",
+  });
+  child.emit({ type: "text", delta: "Done" });
+  child.emit({
+    type: "tool", toolCallId: "call_bash_1", status: "completed", kind: "command",
+  });
+  child.emit({ type: "complete", resumeFrom });
+  child.close();
+
+  await vi.waitFor(async () => {
+    expect(await runtime.status(input.conversationId, { ...input, harness: "pi" }))
+      .toEqual({ status: "completed" });
+  });
+  const events = (await outbox.list(input.conversationId))
+    .map(({ event }) => event)
+    .filter((event): event is Extract<typeof event, { harness: "pi" | "dsh" }> => "harness" in event);
+  expect(events).toEqual(expect.arrayContaining([
+    expect.objectContaining({
+      eventType: "conversation.tool.started",
+      payload: expect.objectContaining({ item_id: "harness-tool:call_bash_1", activity: "command" }),
+    }),
+    expect.objectContaining({
+      eventType: "conversation.message.delta",
+      payload: expect.objectContaining({ delta: "Done" }),
+    }),
+    expect.objectContaining({
+      eventType: "conversation.message.completed",
+      payload: expect.objectContaining({ text: "Done" }),
+    }),
+    expect.objectContaining({
+      eventType: "conversation.tool.completed",
+      payload: expect.objectContaining({ item_id: "harness-tool:call_bash_1", activity: "command" }),
+    }),
+    expect.objectContaining({
+      eventType: "conversation.status.changed",
+      payload: expect.objectContaining({ turn_status: "completed" }),
+    }),
+  ]));
+  // Only the sanitized category is reported: no tool name, arguments, or output.
+  expect(JSON.stringify(events)).not.toContain("call_bash_1\"command");
+  expect(events.every((event) => !("command" in event.payload && typeof event.payload.command === "string")))
+    .toBe(true);
+});
+
 async function fixture() {
   const root = await mkdtemp(join(tmpdir(), "linksense-test-harness-"));
   cleanup.push(() => rm(root, { recursive: true, force: true }));
@@ -300,6 +355,7 @@ async function fixture() {
   const createRuntime = () => {
     const runtime = new HarnessRuntime({
       harness: "pi", dshBootstrapDirectory: "/opt/linksense/dsh", processLimit: 1, workspaceManager, modelGateway, eventSink: sink,
+      runtimeEnvironmentForOwner: async () => ({ PATH: "/usr/bin:/bin" }),
       logger: pino({ enabled: false }),
       spawnChild: (_harness, home, signal) => {
         const child = createChild(home, signal);
@@ -331,6 +387,7 @@ async function createProbeRuntime(
     dshBootstrapDirectory: "/opt/linksense/dsh",
     processLimit: 1,
     workspaceManager,
+    runtimeEnvironmentForOwner: async () => ({ PATH: "/usr/bin:/bin" }),
     modelGateway: createModelGatewayMock(),
     eventSink: {
       readHarnessDeliveryState: outbox.readHarnessDeliveryState.bind(outbox),

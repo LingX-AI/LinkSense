@@ -394,6 +394,8 @@ async function startExecutionRunner(config: RunnerConfig): Promise<void> {
       ),
       reserveProcessSlot: (limit) => pool.reserveHarnessProcessSlot(limit),
       workspaceManager,
+      runtimeEnvironmentForOwner: async (ownerId) =>
+        (await ensureUserRuntime(ownerId)).environment,
       modelGateway,
       eventSink,
       logger,

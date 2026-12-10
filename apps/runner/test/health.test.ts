@@ -1629,6 +1629,7 @@ function createHarnessRuntime(
     processLimit: 1,
     workspaceManager,
     modelGateway: createModelGatewayMock(),
+    runtimeEnvironmentForOwner: async () => ({ PATH: "/usr/bin:/bin" }),
     eventSink: {
       publishBatch: async () => undefined,
       readHarnessDeliveryState: async () => null,

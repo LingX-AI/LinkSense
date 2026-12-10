@@ -31,8 +31,10 @@ const maskedWordPattern = /\{\{TERM_[0-9a-f]{16,32}\}\}/u;
 const inferenceSchema = z.object({
   model: z.literal(model),
   reasoning: z.object({ effort: z.literal("max") }),
-  tools: z.array(z.never()),
-  tool_choice: z.literal("none"),
+  // Pi advertises its builtin tools; the Worker, not the gateway policy,
+  // provides isolation.
+  tools: z.array(z.object({ name: z.string() })),
+  tool_choice: z.unknown().optional().refine((value) => value !== "none"),
   stream: z.literal(true),
   input: z.array(z.object({
     role: z.string(),
@@ -104,6 +106,7 @@ it("runs real Pi turns alongside Codex receipt routing, with masking, cold resum
   });
   const runtime = new HarnessRuntime({
     harness: "pi", dshBootstrapDirectory: "/opt/linksense/dsh", processLimit: 1, workspaceManager: manager, modelGateway: gateway, eventSink: sink, logger,
+    runtimeEnvironmentForOwner: async () => ({ PATH: "/usr/bin:/bin" }),
     reserveProcessSlot: (limit) => pool.reserveHarnessProcessSlot(limit),
   });
   const worker = buildRunnerServer(config, pool, manager, undefined, undefined, undefined, sink, { pi: runtime });

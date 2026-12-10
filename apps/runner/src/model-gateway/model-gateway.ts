@@ -112,8 +112,12 @@ const CONTEXT_LENGTH_EXCEEDED_MESSAGE =
 type JsonObject = Record<string, unknown>;
 
 export type ModelGatewayLeaseInput = {
-  /** Text-only runtimes never expose executable tools to inference. */
-  toolPolicy?: "none";
+  /**
+   * `none` is for runtimes that never expose executable tools to inference.
+   * Builtin tools of Pi and DSH are passed through like Codex's; their
+   * execution is governed by the harness permission mode and the Worker.
+   */
+  toolPolicy?: "none" | "harness-builtin";
   /** Per-request metering for runtimes that do not emit Codex token snapshots. */
   onHarnessUsage?: (capture: RunnerHarnessUsage) => Promise<void>;
   conversationId: string;

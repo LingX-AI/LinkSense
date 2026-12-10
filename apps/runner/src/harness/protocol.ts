@@ -14,7 +14,13 @@ import { readPrivateRegularFile } from "../workspace/filesystem.js";
 export const maxHarnessStateBytes = 16 * 1024 * 1024;
 export const maxHarnessTextCharacters = 1_000_000;
 export const maxHarnessDeltaCharacters = 16 * 1024;
+/** Bounds tool activity per turn so a looping agent cannot flood the event log. */
+export const maxHarnessToolEvents = 2_000;
 const maxFrameBytes = maxHarnessStateBytes + 1024;
+
+/** Sanitized activity category; never derived from tool arguments or results. */
+export const harnessToolActivityKindSchema = z.enum(["command", "read", "write", "search", "other"]);
+export type HarnessToolActivityKind = z.infer<typeof harnessToolActivityKindSchema>;
 
 export const harnessResumeStateSchema = z.strictObject({
   type: z.literal("resume-session"),
@@ -33,6 +39,14 @@ export const harnessChildInputSchema = z.discriminatedUnion("type", [
     workspace: z.string().refine(isAbsolute),
     runtimeHome: z.string().refine(isAbsolute),
     bootstrapDir: z.string().refine(isAbsolute).optional(),
+    /**
+     * The owner's toolchain environment (PATH, BASH_ENV) for the harness's
+     * builtin tools. LinkSense secrets are never part of it.
+     */
+    toolEnvironment: z.strictObject({
+      PATH: z.string().min(1),
+      BASH_ENV: z.string().min(1).optional(),
+    }).optional(),
     gatewayBaseUrl: z.string().regex(/^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}\/v1$/u),
     gatewayToken: z.string().regex(/^[\w-]{43}$/u),
     model: modelIdentifierSchema,
@@ -46,6 +60,13 @@ export const harnessChildInputSchema = z.discriminatedUnion("type", [
 export const harnessChildOutputSchema = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("ready") }),
   z.strictObject({ type: z.literal("text"), delta: z.string().min(1).max(maxHarnessDeltaCharacters) }),
+  /** One builtin tool call started; the payload is a sanitized kind, never tool input. */
+  z.strictObject({
+    type: z.literal("tool"),
+    toolCallId: z.string().min(1).max(200),
+    status: z.enum(["started", "completed", "failed"]),
+    kind: harnessToolActivityKindSchema,
+  }),
   z.strictObject({ type: z.literal("complete"), resumeFrom: harnessResumeStateSchema }),
   z.strictObject({ type: z.literal("failed") }),
 ]);
