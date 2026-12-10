@@ -47,7 +47,6 @@ import {
   type HarnessChildInput,
 } from "./protocol.js";
 
-export const dshBootstrapDirectory = "/opt/linksense/dsh";
 const childStartupTimeoutMs = 30_000;
 const childTurnTimeoutMs = 180_000;
 const childCancellationGraceMs = 2_000;
@@ -72,6 +71,7 @@ type ActiveTurn = {
 
 type HarnessRuntimeOptions = {
   harness: AlternativeAiHarness;
+  dshBootstrapDirectory: string;
   processLimit: number;
   workspaceManager: WorkspaceManager;
   modelGateway: ModelGatewayRuntime;
@@ -314,6 +314,7 @@ export class HarnessRuntime {
       lease.setTurnCorrelation({ turnId: projectionTurnId, codexTurnId: null, modelTransitionNonce: null });
       child = (this.options.spawnChild ?? spawnHarnessChild)(harness, runtimeHome, childSignal, processIdentity);
       childTimer = setTimeout(() => runtime.abort(), childStartupTimeoutMs);
+      const dshBootstrapDirectory = this.options.dshBootstrapDirectory;
       await child.send({
         type: "open", harness, sessionId: conversationId, runtimeHome,
         workspace: harness === "dsh" ? join(dshBootstrapDirectory, "workspace") : runtimeHome,
@@ -553,9 +554,10 @@ export class HarnessRuntime {
 /** Opens and destroys a session as the task user without sending a prompt. */
 export async function probeHarnessStartup({
   harness,
+  dshBootstrapDirectory,
   processIdentity,
   spawnChild = spawnHarnessChild,
-}: Pick<HarnessRuntimeOptions, "harness" | "processIdentity" | "spawnChild">): Promise<void> {
+}: Pick<HarnessRuntimeOptions, "harness" | "dshBootstrapDirectory" | "processIdentity" | "spawnChild">): Promise<void> {
   const home = await mkdtemp(join(tmpdir(), "linksense-harness-probe-"));
   const cancellation = new AbortController();
   let child: ReturnType<typeof spawnHarnessChild> | undefined;

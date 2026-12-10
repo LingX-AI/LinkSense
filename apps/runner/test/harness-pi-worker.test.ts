@@ -103,7 +103,7 @@ it("runs real Pi turns alongside Codex receipt routing, with masking, cold resum
     childProcessFactory: forbiddenCodexStart,
   });
   const runtime = new HarnessRuntime({
-    harness: "pi", processLimit: 1, workspaceManager: manager, modelGateway: gateway, eventSink: sink, logger,
+    harness: "pi", dshBootstrapDirectory: "/opt/linksense/dsh", processLimit: 1, workspaceManager: manager, modelGateway: gateway, eventSink: sink, logger,
     reserveProcessSlot: (limit) => pool.reserveHarnessProcessSlot(limit),
   });
   const worker = buildRunnerServer(config, pool, manager, undefined, undefined, undefined, sink, { pi: runtime });

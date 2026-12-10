@@ -385,9 +385,9 @@ async function startExecutionRunner(config: RunnerConfig): Promise<void> {
   })
   const harnessEntries = alternativeAiHarnessSchema.options.flatMap((harness) => {
     if (!isWorker && config.LINKSENSE_AI_HARNESS !== harness) return []
-    if (harness === "dsh" && (!isWorker || isHostWorker || process.platform !== "linux")) return []
     const runtime = new HarnessRuntime({
       harness,
+      dshBootstrapDirectory: config.LINKSENSE_DSH_BOOTSTRAP_DIR,
       processLimit: Math.min(
         config.LINKSENSE_RUNNER_APP_SERVER_PROCESS_LIMIT,
         config.LINKSENSE_MAX_CONCURRENT_CONVERSATIONS,

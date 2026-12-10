@@ -1625,6 +1625,7 @@ function createHarnessRuntime(
 ) {
   return new HarnessRuntime({
     harness: "pi",
+    dshBootstrapDirectory: "/opt/linksense/dsh",
     processLimit: 1,
     workspaceManager,
     modelGateway: createModelGatewayMock(),

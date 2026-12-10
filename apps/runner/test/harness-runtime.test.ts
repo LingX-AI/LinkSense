@@ -299,7 +299,7 @@ async function fixture() {
   const modelGateway = createModelGatewayMock();
   const createRuntime = () => {
     const runtime = new HarnessRuntime({
-      harness: "pi", processLimit: 1, workspaceManager, modelGateway, eventSink: sink,
+      harness: "pi", dshBootstrapDirectory: "/opt/linksense/dsh", processLimit: 1, workspaceManager, modelGateway, eventSink: sink,
       logger: pino({ enabled: false }),
       spawnChild: (_harness, home, signal) => {
         const child = createChild(home, signal);
@@ -328,6 +328,7 @@ async function createProbeRuntime(
   const outbox = new RunnerEventOutboxStore(workspaceManager);
   const runtime = new HarnessRuntime({
     harness,
+    dshBootstrapDirectory: "/opt/linksense/dsh",
     processLimit: 1,
     workspaceManager,
     modelGateway: createModelGatewayMock(),

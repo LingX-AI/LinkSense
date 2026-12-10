@@ -92,17 +92,44 @@ describe("parseRunnerConfig", () => {
     }
   })
 
-  it("requires Docker workers for DSH", () => {
-    expect(() => parseRunnerConfig({
-      ...baseEnvironment,
-      LINKSENSE_AI_HARNESS: "dsh",
-    })).toThrow("dsh_requires_docker_worker")
-    expect(() => parseRunnerConfig({
-      ...baseEnvironment,
-      LINKSENSE_AI_HARNESS: "dsh",
-      LINKSENSE_RUNNER_MODE: "controller",
-      LINKSENSE_WORKER_PROVIDER: "local-process",
-    })).toThrow("dsh_requires_docker_worker")
+  it("accepts DSH in every runner mode and keeps its runtime location configurable", () => {
+    const dshEnvironments = [
+      { ...baseEnvironment, LINKSENSE_AI_HARNESS: "dsh" },
+      {
+        ...baseEnvironment,
+        LINKSENSE_AI_HARNESS: "dsh",
+        LINKSENSE_RUNNER_MODE: "worker",
+        LINKSENSE_WORKER_OWNER_ID: "01900000-0000-7000-8000-000000000001",
+      },
+      {
+        ...baseEnvironment,
+        NODE_ENV: "development",
+        LINKSENSE_AI_HARNESS: "dsh",
+        LINKSENSE_RUNNER_MODE: "controller",
+        LINKSENSE_RUNNER_HOST: "127.0.0.1",
+        LINKSENSE_WORKER_PROVIDER: "local-process",
+      },
+    ]
+    for (const environment of dshEnvironments) {
+      expect(parseRunnerConfig(environment)).toMatchObject({
+        LINKSENSE_AI_HARNESS: "dsh",
+        LINKSENSE_DSH_BOOTSTRAP_DIR: "/opt/linksense/dsh",
+      })
+    }
+
+    expect(
+      parseRunnerConfig({
+        ...baseEnvironment,
+        LINKSENSE_DSH_BOOTSTRAP_DIR: " /srv/linksense/dsh-runtime ",
+      }).LINKSENSE_DSH_BOOTSTRAP_DIR,
+    ).toBe("/srv/linksense/dsh-runtime")
+
+    expect(() =>
+      parseRunnerConfig({
+        ...baseEnvironment,
+        LINKSENSE_DSH_BOOTSTRAP_DIR: "relative/dsh",
+      }),
+    ).toThrow("absolute_directory_required")
   })
 
   it("can explicitly disable the managed browser runtime", () => {
