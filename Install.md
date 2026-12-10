@@ -180,6 +180,11 @@ installation value is preserved. When rerunning a completed or interrupted
 installation, omit the override or pass the same installation value. Choose the
 model and configure its credentials separately in the administration UI.
 
+Host development (`pnpm dev:host`) offers the same three Agents. It freezes the
+pinned DSH installation under `LINKSENSE_USER_DATA_ROOT/.dsh-runtime` on first
+start and reuses it while the pin is unchanged. That runtime then runs as your
+own user without container isolation, like every other host worker.
+
 The installer pulls pinned images, initializes the selected deployment, starts
 services, runs readiness checks, and prints the real address and initialization
 credential. Direct the user to that private output instead of copying the
