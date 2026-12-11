@@ -233,7 +233,7 @@ host_pull_attempt() {
     printf '\\033[1A\\033[2K\\rlayer: Downloading 50%% of 2MB\\r\\n'
     printf '\\r\\n'
     printf 'layer: Extracting\\r'
-    printf 'Error response from daemon: Get \\"https://registry.example/v2/\\": dial tcp: i/o timeout\\n'
+    printf '%s\\n' 'Error response from daemon: Get "https://registry.example/v2/": dial tcp: i/o timeout'
   } > "$3"
   return 1
 }
