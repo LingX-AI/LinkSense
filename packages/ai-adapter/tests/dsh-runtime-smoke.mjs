@@ -22,7 +22,7 @@ const workspace = installedWorkspace ?? join(root, "workspace");
 const sessionId = randomUUID();
 const tokens = Array.from({ length: 16 }, () => randomBytes(32).toString("base64url"));
 // The session lease that owns each provider request, in request order.
-const requestSession = [0, 1, 2, 3, 4, 5, 5, 7, 7, 7, 10, 10, 11, 11, 12, 13, 14, 15];
+const requestSession = [0, 1, 2, 3, 4, 5, 5, 7, 7, 7, 10, 10, 11, 11, 11, 12, 13, 14, 15];
 const requests = [];
 const turnAbort = new AbortController();
 const finishFirstResponse = Promise.withResolvers();
@@ -39,6 +39,7 @@ const writtenText = "written by the DSH write tool\n";
 // The core MCP fixture proves the session's native MCP support delivers a
 // LinkSense-style business tool to the model and returns its result.
 const coreMcpMarker = `core-${randomUUID()}`;
+const movedMcpMarker = `core-${randomUUID()}`;
 const coreMcpToolName = "mcp__linksense_core__fixture_core_tool";
 const coreMcpServer = {
   linksense_core: {
@@ -46,6 +47,9 @@ const coreMcpServer = {
     args: [fileURLToPath(new URL("./fixtures/core-mcp-fixture-server.mjs", import.meta.url))],
     env: { LINKSENSE_FIXTURE_MARKER: coreMcpMarker },
   },
+};
+const movedMcpServer = {
+  linksense_core: { ...coreMcpServer.linksense_core, env: { LINKSENSE_FIXTURE_MARKER: movedMcpMarker } },
 };
 const exec = promisify(execFile);
 let providerError;
@@ -118,12 +122,19 @@ const server = createServer(async (request, response) => {
     if (index === 12) {
       assert(body.input.some((item) => item.role === "assistant" && JSON.stringify(item).includes("core reply")),
         "moving the task must preserve the native conversation history");
+      writeToolCall(response, body.model, index, coreMcpToolName, { query: "new turn" });
+      return;
+    }
+    if (index === 13) {
+      const outputs = body.input.filter((item) => item.type === "function_call_output");
+      assert(outputs.some((item) => String(item.output).includes(movedMcpMarker)),
+        "the resumed session must call MCP with the new turn credentials");
       writeToolCall(response, body.model, index, "write", {
         file_path: writtenFile, content: writtenText,
       });
       return;
     }
-    if (index === 17) {
+    if (index === 18) {
       for (const marker of ["core reply", "history turn 12", "history turn 14"]) {
         assert(body.input.some((item) => JSON.stringify(item).includes(marker)),
           `resumed history must contain ${marker}`);
@@ -336,15 +347,16 @@ try {
   const movedWorkspace = join(root, "project café", "moved workspace");
   await mkdir(movedWorkspace, { recursive: true });
   active = await openDshSession({
-    ...await options(11), workspace: movedWorkspace, resumeFrom: beforeMove, mcpServers: coreMcpServer,
+    ...await options(11), workspace: movedWorkspace, resumeFrom: beforeMove, mcpServers: movedMcpServer,
   });
   const movedTurn = await prompt("continue the task in its new project");
   await bounded(movedTurn.result.done);
   assert.ifError(providerError);
-  assert.equal(streamedText(movedTurn.parts), "reply 13");
+  assert.equal(streamedText(movedTurn.parts), "reply 14");
   assert.equal(await readFile(join(movedWorkspace, writtenFile), "utf8"), writtenText);
   let history = await active.session.doStop();
-  assert.equal(requests.length, 14);
+  assert.equal(history.data.nativeState.acpSessionId, beforeMove.data.nativeState.acpSessionId);
+  assert.equal(requests.length, 15);
 
   let historyPath;
   let journalSize;
@@ -364,7 +376,7 @@ try {
     const next = await prompt(promptText);
     await bounded(next.result.done);
     assert.ifError(providerError);
-    assert.equal(streamedText(next.parts), `reply ${index + 2}`);
+    assert.equal(streamedText(next.parts), `reply ${index + 3}`);
     history = await active.session.doStop();
     journalSize = (await readFile(historyPath)).length;
     assert(!JSON.stringify(history).includes("x".repeat(32)), "the receipt must not carry the native log");
@@ -372,7 +384,7 @@ try {
   assert(journalSize > 4 * 1024 * 1024);
   assert.equal(JSON.parse((await readFile(historyPath, "utf8")).split("\n", 1)[0]).cwd,
     await realpath(finalWorkspace));
-  assert.equal(requests.length, 18);
+  assert.equal(requests.length, 19);
 
   process.stdout.write(`DSH runtime smoke passed: cold resume, model and lease changes, cross-project continuation, history beyond 4 MiB, no replay, unknown tool reported to the model, builtin write and bash tools in the workspace, core MCP business tool round-trip, cancellation, bounded process cleanup, checkpoint flush enforcement, ${externalAddress ? "loopback-only listener" : "listener cleanup (no non-loopback interface to probe)"}\n`);
 } finally {

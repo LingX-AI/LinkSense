@@ -28,10 +28,12 @@ const acpPatchName = `@deepseek-ai__dsh-acp@${AI_HARNESS_VERSIONS.runtimes.dsh}.
 const acpPatch = readFileSync(new URL(`./dsh-bridge/${acpPatchName}`, import.meta.url), "utf8");
 const bridgeName = "bridge.mjs";
 export const dshCloseReceiptName = "dsh-closed-session";
+export const dshCompletedSessionEnvironment = "LINKSENSE_DSH_COMPLETED_SESSION_ID";
 const sourceBindHost = 'host: "0.0.0.0"';
 const sourceStopHook = "onStop: () => session == null ? {} : { sessionId: session.sessionId },";
 const sourceStartHook = "await runBridge({\n\tbridgeType,\n\tbridgeStateDir,";
 const sourceExitHook = "\t\t\tsession?.dispose();\n\t\t\tconnection?.close();\n\t\t\tchild?.kill();\n\t\t\tprocess.exit(0);";
+const sourceColdRestoreHook = '} else if (start.recoveryMode?.type === "cold-restore") {\n\t\trecoveredSessionId = start.recoveryMode.acpSessionId;';
 
 /**
  * DSH's own read, write, edit, bash, grep, and glob tools. Declaring them
@@ -163,7 +165,13 @@ function reapDshChild() {
 }
 process.once("SIGTERM", reapDshChild);
 ${sourceStartHook}`);
-  const content = replaceBridgeHook(reapable, sourceExitHook, "\t\t\treapDshChild();");
+  const stopped = replaceBridgeHook(reapable, sourceExitHook, "\t\t\treapDshChild();");
+  // A completed private journal can resume through native ACP with freshly
+  // authorized MCP servers. It has no Vercel host tools or in-flight turn.
+  const content = replaceBridgeHook(stopped, sourceColdRestoreHook, `} else if (start.recoveryMode?.type === "cold-restore" || env.${dshCompletedSessionEnvironment} != null) {
+    recoveredSessionId = start.recoveryMode?.type === "cold-restore"
+      ? start.recoveryMode.acpSessionId
+      : env.${dshCompletedSessionEnvironment};`);
   return {
     ...recipe,
     files: [

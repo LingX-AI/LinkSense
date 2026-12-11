@@ -26,7 +26,8 @@ LinkSense's core business tools reach both runtimes through their native MCP
 support. The Runner launches the same core MCP stdio server Codex uses, with
 per-turn endpoints and tokens. `openPiSession` registers it as a Pi MCP server
 and `openDshSession` declares it on the ACP session, so DSH mounts its own
-`mcp-client` in the session's Agent scope. Tools keep the shared
+`mcp-client` in the session's Agent scope. Native ACP resume applies the new
+turn's server environment to the completed DSH journal. Tools keep the shared
 `mcp__<server>__<tool>` names. `request_user_form` is not offered to Pi and
 DSH, so a confirmation-gated write returns an explicit error instead of
 waiting.

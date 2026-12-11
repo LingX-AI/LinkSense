@@ -33,7 +33,7 @@ import {
 } from "@linksense/shared";
 import { z } from "zod";
 
-import { assertDshRuntime, createDsh, dshCloseReceiptName } from "./dsh.js";
+import { assertDshRuntime, createDsh, dshCloseReceiptName, dshCompletedSessionEnvironment } from "./dsh.js";
 import { AI_HARNESS_VERSIONS } from "./versions.js";
 
 const profileName = "linksense";
@@ -195,14 +195,6 @@ export async function openDshSession(
       sandboxSession: runtime.sandbox,
       abortSignal: input.signal,
       permissionMode: "allow-all",
-      ...(checkpoint ? {
-        resumeFrom: {
-          type: "resume-session",
-          harnessId: "dsh",
-          specificationVersion: "harness-v1",
-          data: checkpoint.nativeState,
-        } as const,
-      } : {}),
     });
     runtime.started();
     input.signal.throwIfAborted();
@@ -221,6 +213,7 @@ export async function openDshSession(
     model,
     session: {
       ...native,
+      isResume: checkpoint !== undefined,
       async doPromptTurn(options) {
         const signal = options.abortSignal
           ? AbortSignal.any([input.signal, options.abortSignal])
@@ -375,6 +368,7 @@ async function prepareHome(settings: Settings, checkpoint: Checkpoint | undefine
         // Load native addons from the immutable installation, not the Worker's noexec /tmp.
         NARB_DISABLE_NATIVE_CACHE: "1",
         LINKSENSE_DSH_GATEWAY_TOKEN: settings.gatewayToken,
+        ...(checkpoint ? { [dshCompletedSessionEnvironment]: checkpoint.nativeState.acpSessionId } : {}),
         ...bridgeEnvironment,
       },
       stdio: ["ignore", "pipe", "pipe"],
