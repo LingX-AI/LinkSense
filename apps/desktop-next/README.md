@@ -49,6 +49,9 @@ pnpm desktop-next:build
   Codex session can use the model configured on the LinkSense server without
   exposing the account access token or server provider credentials to the
   renderer.
+- Privacy-safe native notifications for a pending approval and a completed
+  local task. They are silent, never contain task content, and clicking one
+  brings the app forward.
 - Packaged macOS ARM64 application with the LinkSense core, Codex runtime,
   Browser Use dependencies, and Computer Use runtime bundled.
 
