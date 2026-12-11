@@ -268,8 +268,8 @@
 [Desktop parity 2026-12-11](../development/linksense-desktop-parity-2026-12-11.md)。
 
 当前结论：新端已补齐服务器模型回环代理，并用真实 Codex 子进程完成回合；
-审批/完成两类原生命名通知也已覆盖。删除旧 `apps/desktop` 前仍需明确本地
+审批/完成两类原生命名通知及点击定位本地任务也已覆盖。删除旧 `apps/desktop` 前仍需明确本地
 运行时的设备级/账号级范围、远程控制能力取舍，
-以及通知点击是否必须定位到具体任务。诊断导出基础已补；Developer ID、公证、静默更新和
+以及云端任务通知是否需要。诊断导出基础已补；Developer ID、公证、静默更新和
 电源保持也已覆盖，锁屏/休眠撤销 Computer Use 仍待补。Windows 仍按首发范围延后。Pi/DSH 的 capability gate 需在 PR #132 可运行
 版本上继续验证，不能硬编码不存在的 `textOnly` 字段。
