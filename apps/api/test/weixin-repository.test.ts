@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import type { CodexMessagePhase } from "@linksense/shared";
 
 import type { PrismaClient } from "../src/generated/prisma/client.js";
 import { PrismaWeixinRepository } from "../src/modules/weixin/repository.js";
@@ -8,6 +9,7 @@ const CONNECTION_ID = "20000000-0000-4000-8000-000000000001";
 const PEER_ID = "30000000-0000-4000-8000-000000000001";
 const TURN_ID = "50000000-0000-4000-8000-000000000001";
 const FINAL_MESSAGE_ID = "70000000-0000-4000-8000-000000000001";
+const OTHER_MESSAGE_ID = "70000000-0000-4000-8000-000000000002";
 const NOW = new Date("2026-08-13T08:00:00.000Z");
 
 const connection = {
@@ -29,6 +31,47 @@ const connection = {
   createdAt: NOW,
   updatedAt: NOW,
 };
+
+const nativeCompletion = { eventType: "turn/completed", sequenceNo: 229n };
+
+function assistantOutput(
+  sequenceNo: bigint,
+  phase: CodexMessagePhase | null,
+  messageId = FINAL_MESSAGE_ID,
+) {
+  return {
+    eventType: "item/completed",
+    sequenceNo,
+    itemType: "agentMessage",
+    phase,
+    delivery: null,
+    messageId,
+    supersededMessageId: null,
+  };
+}
+
+function projectedTurn(
+  events: readonly object[],
+  collaborationMode = "default",
+) {
+  const readMessage = vi.fn(async () => ({ contentText: "任务结果" }));
+  const prisma = {
+    conversationTurn: {
+      findUnique: vi.fn(async () => ({
+        status: "completed",
+        errorCode: null,
+        collaborationMode,
+        codexTurnId: "native-turn",
+      })),
+    },
+    $queryRaw: vi.fn(async () => events),
+    conversationMessage: { findFirst: readMessage },
+  };
+  const repository = new PrismaWeixinRepository(
+    prisma as unknown as PrismaClient,
+  );
+  return { repository, readMessage };
+}
 
 describe("PrismaWeixinRepository", () => {
   it("excludes inactive owners from polling and durable work", async () => {
@@ -178,91 +221,113 @@ describe("PrismaWeixinRepository", () => {
     ).resolves.toEqual({ status: "running" });
   });
 
-  it("waits for the native final answer event after the turn is terminal", async () => {
-    const prisma = {
-      conversationTurn: {
-        findUnique: vi.fn(async () => ({
-          status: "completed",
-          errorCode: null,
-          collaborationMode: "default",
-        })),
-      },
-      conversationEvent: {
-        findFirst: vi.fn(async () => null),
-      },
-      conversationMessage: {
-        findFirst: vi.fn(),
-      },
-    };
-    const repository = new PrismaWeixinRepository(
-      prisma as unknown as PrismaClient,
-    );
-
+  it("waits for native completion before sending an unphased update", async () => {
+    const { repository, readMessage } = projectedTurn([
+      assistantOutput(56n, null),
+    ]);
     await expect(repository.getTurnOutcome(TURN_ID)).resolves.toEqual({
       status: "running",
     });
-    expect(prisma.conversationEvent.findFirst).toHaveBeenCalledWith({
-      where: {
-        turnId: TURN_ID,
-        eventType: "item/completed",
-        payloadJson: {
-          path: ["params", "item", "phase"],
-          equals: "final_answer",
-        },
-      },
-      orderBy: [{ sequenceNo: "desc" }, { id: "desc" }],
-      select: { payloadJson: true },
-    });
-    expect(prisma.conversationMessage.findFirst).not.toHaveBeenCalled();
+    expect(readMessage).not.toHaveBeenCalled();
   });
 
-  it("returns only the native final answer message for Weixin delivery", async () => {
-    const prisma = {
-      conversationTurn: {
-        findUnique: vi.fn(async () => ({
-          status: "completed",
-          errorCode: null,
-          collaborationMode: "default",
-        })),
-      },
-      conversationEvent: {
-        findFirst: vi.fn(async () => ({
-          payloadJson: {
-            schema_version: 2,
-            source: "codex_app_server",
-            method: "item/completed",
-            params: {
-              threadId: "codex-thread-1",
-              turnId: "codex-turn-1",
-              item: {
-                type: "agentMessage",
-                id: "native-final-message",
-                text: "最终结果",
-                phase: "final_answer",
-              },
-            },
-            local: { message_id: FINAL_MESSAGE_ID },
-          },
-        })),
-      },
-      conversationMessage: {
-        findFirst: vi.fn(async (query: { where: unknown }) => {
-          expect(query.where).toEqual({
-            id: FINAL_MESSAGE_ID,
-            turnId: TURN_ID,
-            role: "assistant",
-          });
-          return { contentText: "最终结果" };
-        }),
-      },
-    };
-    const repository = new PrismaWeixinRepository(
-      prisma as unknown as PrismaClient,
-    );
-
+  it("prefers the explicit final answer over newer unphased output", async () => {
+    const { repository, readMessage } = projectedTurn([
+      nativeCompletion,
+      assistantOutput(227n, null, OTHER_MESSAGE_ID),
+      assistantOutput(226n, "final_answer"),
+    ]);
     await expect(repository.getTurnOutcome(TURN_ID)).resolves.toEqual({
       status: "completed",
-      text: "最终结果",
+      text: "任务结果",
     });
+    expect(readMessage).toHaveBeenCalledWith({
+      where: { id: FINAL_MESSAGE_ID, turnId: TURN_ID, role: "assistant" },
+      select: { contentText: true },
+    });
+  });
+
+  it("can send an explicit final answer when completion was reconciled", async () => {
+    const { repository } = projectedTurn([
+      assistantOutput(227n, "final_answer"),
+    ]);
+    await expect(repository.getTurnOutcome(TURN_ID)).resolves.toEqual({
+      status: "completed",
+      text: "任务结果",
+    });
+  });
+
+  it.each([null, "partial_answer"] as const)(
+    "delivers the latest assistant answer after native completion with phase %s",
+    async (phase) => {
+      const { repository, readMessage } = projectedTurn([
+        nativeCompletion,
+        assistantOutput(227n, phase),
+        assistantOutput(56n, null, OTHER_MESSAGE_ID),
+      ]);
+      await expect(repository.getTurnOutcome(TURN_ID)).resolves.toEqual({
+        status: "completed",
+        text: "任务结果",
+      });
+      expect(readMessage).toHaveBeenCalledWith({
+        where: { id: FINAL_MESSAGE_ID, turnId: TURN_ID, role: "assistant" },
+        select: { contentText: true },
+      });
+    },
+  );
+
+  it("ignores a final answer superseded by a stop hook", async () => {
+    const { repository, readMessage } = projectedTurn([
+      nativeCompletion,
+      assistantOutput(227n, null),
+      {
+        eventType: "hook/completed",
+        sequenceNo: 100n,
+        supersededMessageId: OTHER_MESSAGE_ID,
+      },
+      assistantOutput(56n, "final_answer", OTHER_MESSAGE_ID),
+    ]);
+    await expect(repository.getTurnOutcome(TURN_ID)).resolves.toEqual({
+      status: "completed",
+      text: "任务结果",
+    });
+    expect(readMessage).toHaveBeenCalledWith({
+      where: { id: FINAL_MESSAGE_ID, turnId: TURN_ID, role: "assistant" },
+      select: { contentText: true },
+    });
+  });
+
+  it("prefers the completed plan over unphased output in plan mode", async () => {
+    const { repository, readMessage } = projectedTurn(
+      [
+        nativeCompletion,
+        assistantOutput(227n, null, OTHER_MESSAGE_ID),
+        { ...assistantOutput(226n, null), itemType: "plan" },
+      ],
+      "plan",
+    );
+    await expect(repository.getTurnOutcome(TURN_ID)).resolves.toEqual({
+      status: "completed",
+      text: "任务结果",
+    });
+    expect(readMessage).toHaveBeenCalledWith({
+      where: { id: FINAL_MESSAGE_ID, turnId: TURN_ID, role: "assistant" },
+      select: { contentText: true },
+    });
+  });
+
+  it("reports completion without text when only progress or async messages preceded it", async () => {
+    const { repository, readMessage } = projectedTurn([
+      assistantOutput(230n, "final_answer"),
+      nativeCompletion,
+      { ...assistantOutput(227n, null), delivery: "async" },
+      assistantOutput(226n, "commentary"),
+      { ...assistantOutput(225n, null), itemType: "commandExecution" },
+    ]);
+    await expect(repository.getTurnOutcome(TURN_ID)).resolves.toEqual({
+      status: "completed",
+      text: null,
+    });
+    expect(readMessage).not.toHaveBeenCalled();
   });
 });

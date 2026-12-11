@@ -12,8 +12,7 @@
 
 <p align="center">⭐ <em>Help more people find LinkSense and grow the community. Star this repo!</em></p>
 
-LinkSense gives organizations one governed place to run agent tasks, share reusable Knowledge, Skills, Plugins, and Applications, and connect business systems without handing members the underlying credentials.
-Deploy it on your servers or private cloud, choose hosted or compatible local models, and keep task data and files on your own infrastructure.
+LinkSense is an open-source AI workspace for organizations, empowering teams with advanced AI agent capabilities while maintaining control over their technology, data, security, and governance.
 
 https://github.com/user-attachments/assets/5de21bc9-9bb7-4773-a67f-6421036a5720
 
@@ -41,12 +40,21 @@ For a manual installation, choose [Core](https://linksense.org/doc/deploy/core/)
 
 ## Key features
 
-- 🤖 **Agent execution and deliverables:** research sources, operate tools, run code, analyze data, and produce documents, spreadsheets, presentations, and other files in a user Worker.
-- 🧩 **Shared organizational capabilities:** publish governed Knowledge, Skills, Plugins, and Applications for specific users and groups.
-- 🔗 **Business system connections:** connect documents, email, ERP, CRM, and other systems through connectors or MCP within configured permissions.
-- 🛡️ **Access and governance:** manage members, model credentials, quotas, usage, and audit records from one administration surface.
-- 🏠 **Self-hosting and model choice:** use your own infrastructure, external model APIs, or compatible self-hosted endpoints with per-user runtime resource limits.
-- ⚡ **Flexible entry points:** start work from the web workspace, messaging channels, or scheduled tasks.
+- 🤖 **Advanced AI capabilities** — Multi-Harness (Codex, Pi, and DeepSeek Harness), with cloud or self-hosted models. Runs code, processes files, analyzes data, generates images, and delivers documents, spreadsheets, presentations, and interactive apps; start from the web workspace, messaging channels, or schedules.
+
+- 🔗 **Organizational knowledge and business systems** — Search internal documents through Knowledge, extend tooling with Plugins and MCP, and connect documents, email, ERP, and CRM within granted permissions.
+
+- 🧩 **Captured and shared organizational capabilities** — Turn knowledge and working methods into reusable capabilities, shared with specific users and groups. The open-source code can also be customized to fit:
+  - **Knowledge:** internal documents and business material, searchable by the AI.
+  - **Skills:** working methods and procedures captured as reusable task guidance.
+  - **Plugins:** packaged tools and integrations that extend what the AI can call.
+  - **Applications:** business needs built into interactive, reusable applications published through the organization application center.
+
+- 🛡️ **Data protection, execution, and access control** — Per-user execution isolation, credential protection, and access control for resources and tools; members use authorized connections without holding credentials. Sensitive-data detection and smart routing keep public work on cloud models while sensitive requests can use local models.
+
+- 🏢 **Unified administration of organizational AI** — Members, model credentials, permissions, tool access, and app publishing in one console, with usage statistics, quotas, resource limits, and audit records.
+
+- 🚀 **Self-hosting with a low starting bar** — Fully open source, enterprise governance included, on existing servers or private cloud. Start small and grow; no GPU purchase is required, and cloud and local models can be combined per task.
 
 ## Documentation
 

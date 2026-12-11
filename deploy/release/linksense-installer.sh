@@ -1985,18 +1985,43 @@ write_success_state() {
         "STATE_DOCLING_IMAGE=$IMAGE_DOCLING" \
         "STATE_TOKENIZER_REVISION=$TOKENIZER_REVISION"
     fi
+    if [ "$ACTION" = repair ]; then
+      STATE_PRESERVE_UPGRADE_HISTORY=true
+      STATE_PRESERVE_CONVERSION_HISTORY=true
+    fi
     if [ "$ACTION" = upgrade ]; then
+      STATE_PRESERVE_CONVERSION_HISTORY=true
       printf '%s\n' \
         "STATE_PREVIOUS_RELEASE_VERSION=$UPGRADE_FROM_VERSION" \
         "STATE_LAST_UPGRADE_BACKUP_URI=$UPGRADE_BACKUP_URI" \
         "STATE_LAST_UPGRADE_AT=$timestamp"
     fi
     if [ "$ACTION" = convert ]; then
+      STATE_PRESERVE_UPGRADE_HISTORY=true
       printf '%s\n' \
         "STATE_PREVIOUS_EDITION=$CONVERT_FROM_EDITION" \
         "STATE_LAST_CONVERSION_BACKUP_URI=$UPGRADE_BACKUP_URI" \
         "STATE_LAST_CONVERSION_AT=$timestamp"
     fi
+    if [ "${STATE_PRESERVE_UPGRADE_HISTORY:-false}" = true ] &&
+       [ -n "${STATE_PREVIOUS_RELEASE_VERSION:-}" ] &&
+       [ -n "${STATE_LAST_UPGRADE_BACKUP_URI:-}" ] &&
+       [ -n "${STATE_LAST_UPGRADE_AT:-}" ]; then
+      printf '%s\n' \
+        "STATE_PREVIOUS_RELEASE_VERSION=$STATE_PREVIOUS_RELEASE_VERSION" \
+        "STATE_LAST_UPGRADE_BACKUP_URI=$STATE_LAST_UPGRADE_BACKUP_URI" \
+        "STATE_LAST_UPGRADE_AT=$STATE_LAST_UPGRADE_AT"
+    fi
+    if [ "${STATE_PRESERVE_CONVERSION_HISTORY:-false}" = true ] &&
+       [ -n "${STATE_PREVIOUS_EDITION:-}" ] &&
+       [ -n "${STATE_LAST_CONVERSION_BACKUP_URI:-}" ] &&
+       [ -n "${STATE_LAST_CONVERSION_AT:-}" ]; then
+      printf '%s\n' \
+        "STATE_PREVIOUS_EDITION=$STATE_PREVIOUS_EDITION" \
+        "STATE_LAST_CONVERSION_BACKUP_URI=$STATE_LAST_CONVERSION_BACKUP_URI" \
+        "STATE_LAST_CONVERSION_AT=$STATE_LAST_CONVERSION_AT"
+    fi
+    [ -z "${STATE_LAST_PORT_CHANGE_AT:-}" ] || printf '%s\n' "STATE_LAST_PORT_CHANGE_AT=$STATE_LAST_PORT_CHANGE_AT"
   } > "$state_tmp"
   chmod 0600 "$state_tmp"
   mv "$state_tmp" "$INSTALL_DIR/install-state.env"
