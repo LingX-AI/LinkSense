@@ -74,6 +74,42 @@ describe("createWorkspaceSandbox", () => {
     expect(await readFile(join(root, "nested", "state.txt"), "utf8")).toBe("nested");
   });
 
+  it("drains both command pipes while keeping bounded, valid UTF-8 tails", async () => {
+    const { sandbox } = await fixture();
+    const limit = 1024 * 1024;
+    const result = await sandbox.run({
+      command: [
+        "printf 'stdout-prefix🚀'",
+        `head -c ${limit - 5} /dev/zero | tr '\\000' A`,
+        "printf '\\345'",
+        "sleep 0.01",
+        "printf '\\260\\276'",
+        "printf 'stderr-prefix' >&2",
+        `head -c ${limit} /dev/zero | tr '\\000' B >&2`,
+        "printf 'stderr-tail' >&2",
+        "exit 7",
+      ].join("\n"),
+    });
+
+    expect(result.exitCode).toBe(7);
+    expect(Buffer.byteLength(result.stdout, "utf8")).toBe(limit - 2);
+    expect(result.stdout.startsWith("A")).toBe(true);
+    expect(result.stdout.endsWith("尾")).toBe(true);
+    expect(result.stdout.includes("\ufffd")).toBe(false);
+    expect(Buffer.byteLength(result.stderr, "utf8")).toBe(limit);
+    expect(result.stderr.startsWith("B")).toBe(true);
+    expect(result.stderr.endsWith("stderr-tail")).toBe(true);
+  });
+
+  it("reports a signal-terminated command as a nonzero exit", async () => {
+    const { sandbox } = await fixture();
+
+    const command = 'kill -TERM "$$"';
+    await expect(sandbox.run({ command })).resolves.toMatchObject({ exitCode: 143 });
+    const child = await sandbox.spawn({ command });
+    await expect(child.wait()).resolves.toEqual({ exitCode: 143 });
+  });
+
   it("kills a running command when its abort signal fires", async () => {
     const { sandbox } = await fixture();
     const abort = new AbortController();

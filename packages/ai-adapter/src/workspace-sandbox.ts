@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { createReadStream, createWriteStream } from "node:fs";
 import { lstat, mkdir, readdir, readFile, stat, unlink, writeFile } from "node:fs/promises";
+import { constants } from "node:os";
 import { dirname, isAbsolute, resolve } from "node:path";
 import { Readable, Writable } from "node:stream";
 
@@ -13,6 +14,45 @@ import type {
 type ProcessOptions = Omit<Parameters<Experimental_SandboxSession["spawn"]>[0], "stdin"> & {
   stdin?: boolean;
 };
+
+const maxCommandOutputBytes = 1024 * 1024;
+
+// Drain the pipe while retaining a byte tail for Pi's own tool output truncation.
+async function readCommandOutput(stream: ReadableStream<Uint8Array>): Promise<string> {
+  const reader = stream.getReader();
+  let buffer: Buffer = Buffer.alloc(0);
+  let totalBytes = 0;
+  try {
+    for (;;) {
+      const chunk = await reader.read();
+      if (chunk.done) break;
+      const bytes = chunk.value;
+      const nextTotal = totalBytes + bytes.length;
+      const needed = Math.min(maxCommandOutputBytes, nextTotal);
+      if (needed > buffer.length) {
+        const grown = Buffer.allocUnsafe(Math.min(maxCommandOutputBytes, Math.max(needed, buffer.length * 2)));
+        buffer.copy(grown, 0, 0, totalBytes);
+        buffer = grown;
+      }
+      const retained = bytes.subarray(Math.max(0, bytes.length - maxCommandOutputBytes));
+      const writeOffset = (nextTotal - retained.length) % maxCommandOutputBytes;
+      const contiguous = Math.min(retained.length, maxCommandOutputBytes - writeOffset);
+      buffer.set(retained.subarray(0, contiguous), writeOffset);
+      buffer.set(retained.subarray(contiguous), 0);
+      totalBytes = nextTotal;
+    }
+  } finally {
+    reader.releaseLock();
+  }
+
+  if (totalBytes <= maxCommandOutputBytes) return buffer.toString("utf8", 0, totalBytes);
+  const start = totalBytes % maxCommandOutputBytes;
+  const tail = Buffer.concat([buffer.subarray(start), buffer.subarray(0, start)]);
+  let offset = 0;
+  // The first retained byte may be inside a UTF-8 character.
+  while (offset < 3 && (tail.readUInt8(offset) & 0xc0) === 0x80) offset += 1;
+  return tail.toString("utf8", offset);
+}
 
 /**
  * Runs an agent's builtin tools against one task workspace.
@@ -53,11 +93,13 @@ export function createWorkspaceSandbox(
       }
     };
     const exited = new Promise<{ exitCode: number }>((resolveExit, reject) => {
-      // A signal terminates the process and rejects wait() with the abort
-      // reason, so a cancelled command is never reported as a clean exit.
-      child.once("exit", (code) => {
-        if (input.abortSignal?.aborted) reject(input.abortSignal.reason);
-        else resolveExit({ exitCode: code ?? 0 });
+      child.once("exit", (code, signal) => {
+        if (input.abortSignal?.aborted) {
+          reject(input.abortSignal.reason);
+          return;
+        }
+        const signalNumber = signal === null ? undefined : constants.signals[signal];
+        resolveExit({ exitCode: code ?? (signalNumber === undefined ? 1 : 128 + signalNumber) });
       });
       child.once("error", reject);
     });
@@ -203,17 +245,22 @@ export function createWorkspaceSandbox(
     }) as Experimental_SandboxSession["spawn"],
     async run(options) {
       const child = startCommand(options);
-      let stdout = "";
-      let stderr = "";
-      child.stdin.close();
-      const readAll = (stream: ReadableStream<Uint8Array>): Promise<string> =>
-        new Response(stream).text();
-      const [exit, stdoutText, stderrText] = await Promise.all([
+      const result = [
         child.wait(),
-        readAll(child.stdout),
-        readAll(child.stderr),
-      ]);
-      return { exitCode: exit.exitCode, stdout: stdoutText, stderr: stderrText };
+        readCommandOutput(child.stdout),
+        readCommandOutput(child.stderr),
+        child.stdin.close(),
+      ] as const;
+      try {
+        const [exit, stdout, stderr] = await Promise.all(result);
+        options.abortSignal?.throwIfAborted();
+        return { exitCode: exit.exitCode, stdout, stderr };
+      } catch (error) {
+        await child.kill();
+        await Promise.allSettled(result);
+        options.abortSignal?.throwIfAborted();
+        throw error;
+      }
     },
   };
 }
