@@ -1,0 +1,126 @@
+# LinkSense Desktop：旧 Go 端与 Electron 端能力对齐审计（2026-12-11）
+
+## 结论
+
+`apps/desktop-next` 已经是独立的 Electron 桌面产品：原生窗口、本地 Codex 运行时、云任务、Browser Use、Computer Use、Capabilities/Sites/Automations/Knowledge 和六语言都由桌面端自己承载，不是 LinkSense Web 的 WebView 包装。
+
+但现在还不能删除 `apps/desktop`。旧端仍有三类能力没有被新端完整承接：
+
+1. **本地运行时的账号/服务器隔离**：旧端按 instance + origin + account 派生 `CODEX_HOME`，切换服务器或账号会停止本地运行时；新端目前是应用级 `CODEX_HOME`，本地历史和运行时上下文不随账号/服务器隔离。
+2. **系统级桌面能力**：审批/完成通知、电源保持、诊断导出、远程控制（浏览器/手机控制本机任务）仍未在新端落地。
+3. **分发与企业能力**：固定实例/托管配置、Developer ID 公证与静默更新、Windows 安装器仍未完成；这些可以按首发范围取舍，但必须在删除旧端前明确。
+
+本次已补齐服务器模型代理：新端登录 LinkSense 后，本地 Codex 可以通过主进程回环代理使用服务器上配置的模型，不再只是把模型名注入 Codex。该链路已用真实 Codex 子进程跑通一个完整回合（见“验证”）。
+
+## 对齐矩阵
+
+状态说明：
+
+- **已覆盖**：新端有可用的等价实现。
+- **部分覆盖**：主路径可用，但边界、隔离或运维能力不足。
+- **必须移植**：删除旧端前必须完成，否则会造成明确的功能/安全回退。
+- **有意调整**：新端的产品模型不同，旧行为不再适用，但需要记录为已接受的产品决策。
+- **延后**：不阻塞内部使用，但正式发布前应完成。
+
+| 能力 | 旧 `apps/desktop` | 新 `apps/desktop-next` | 状态 | 处理建议 |
+| --- | --- | --- | --- | --- |
+| 独立桌面壳 | Go + MyGo + WKWebView，承载 `apps/web` | Electron + React + Rust core，自带原生页面 | 已覆盖 | 保留新端 |
+| 本地 Codex 任务 | App Server、历史、续聊、审批、问题、stop/steer、文件变更 | 原生 Codex runtime worker，支持 thread/turn、审批、问题、计划、文件事件 | 已覆盖 | 保留新端；继续用真实 Codex 回归 |
+| 云任务 | 现有 LinkSense API/Runner、SSE、附件、工件 | 原生云工作区、SSE 重连、附件、工件、Stop、表单、Plan review | 已覆盖 | 保留新端 |
+| 本地/云端切换 | 早期为互斥页面；后期有混合列表 | Local/Cloud 段控、双工作区常驻、混合任务列表 | 已覆盖 | 保留新端 |
+| LinkSense 登录 | PKCE、加密刷新会话、实例校验、最低版本 | 同等 PKCE、AES-256-GCM 会话、实例校验、最低版本 | 已覆盖 | 保留新端 |
+| 服务器地址切换 | 原生连接窗口、固定实例、托管配置、切换时停本地运行时 | 设置页校验并登录新 origin；未停本地运行时，未清空旧账号上下文 | 部分覆盖 | 补“切换即停本地运行时 + 运行时上下文切换” |
+| `CODEX_HOME` 隔离 | 按 instance + origin + account 隔离 | 应用级 `userData/codex`，登录账号不改变路径 | 必须移植 | 增加按账号/服务器的运行时 home；至少做到切换账号/服务器后新会话隔离 |
+| 本地模型 | 通过服务器 `/desktop/local-model` 代理，provider 凭据留在服务器 | 支持本地 OpenAI-compatible provider；本次新增登录后服务器模型回环代理 | 已覆盖（本次补齐） | 保留两条路径：服务器模型优先，本地 provider 作为覆盖/回退 |
+| 服务器模型 | 旧端只走代理，不在本地保存 provider key | 本次新增 `local-model-relay.ts`，主进程持有 relay token，Codex 通过 127.0.0.1 回环调用 | 已覆盖（本次补齐） | 用真实实例复核计费、隐私保护和模型切换 |
+| 本地 provider 自定义 | 不支持（凭据在服务器） | 设置页支持 base URL、API key、模型发现和 active provider | 有意调整 | 符合用户“也可以加自己的模型提供商”的要求；文档说明 key 存在本机 |
+| 浏览器控制（Agent） | 有 Browser Use/扩展相关能力 | 独立 Chromium + Playwright MCP、快照/点击/输入/接管/多标签 | 已覆盖 | 保留新端 |
+| 远程控制（手机/浏览器控制本机任务） | 目录授权、二维码、Web 控制页、start/continue/stop | 未实现 | 必须移植或明确放弃 | 这是旧端独有能力；若产品仍需要，删除旧端前必须移植 |
+| Computer Use | `agent-desktop`、权限引导、审批、暂停/停止 | `agent-desktop 1.4.0`、权限状态、审批卡、Computer Use MCP | 已覆盖 | 保留新端；继续做真实 TCC/打包验收 |
+| 审批与问题卡 | 原生审批、问题、命令/文件/Computer Use 分类 | 原生审批、问题、Plan review、命令/网络/Computer Use 分类 | 已覆盖 | 保留新端 |
+| 系统通知 | 审批等待、任务完成、点击回到对应任务 | 未实现 | 必须移植 | 至少做审批/完成两类静默通知，正文不含任务内容 |
+| 电源/锁屏生命周期 | 活跃 turn 保持运行；锁屏/休眠撤销 Computer Use | 未实现 | 延后（首发前） | 补 `powerSaveBlocker` 和锁屏/休眠处理 |
+| 诊断导出 | 固定字段 JSON，无路径/内容/凭据 | 未实现 | 延后（正式发布前） | 补无内容诊断导出，供支持排障 |
+| 离线只读历史 | 24 小时离线证明，只读本地历史 | 本地任务本身不依赖登录，离线可继续使用本地 Codex | 有意调整 | 新端本地优先，旧“离线证明”不再是必需；需确认不要求账号级本地历史隔离 |
+| 托盘/菜单栏 | 有 | Electron Tray，打开/退出 | 已覆盖 | 可补“Stop Computer Use”等菜单项 |
+| 单实例/深链 | `linksense-desktop://connect`、`auth/callback` | `linksense-desktop://auth/callback`、单实例、`open-url` | 部分覆盖 | 补 `connect?origin=` 预填和固定实例深链 |
+| 固定实例/托管配置 | 编译期 `--server-url`、托管 profile、恢复页 | 设置页手填 origin；无编译期固定和托管源 | 延后（企业分发前） | 若继续支持内部/企业包，删除旧端前必须补 |
+| 应用内更新 | 签名 manifest、stable/beta、下载/暂存/安装/重启 | GitHub latest 检查 + 打开 release 页 | 部分覆盖（按决策延后） | 正式发布再接 electron-updater；签名材料未就绪前不阻塞内部使用 |
+| macOS 签名/公证 | Developer ID、notarization、staple 流程 | ad-hoc hardened runtime | 延后 | 用户已明确“签名先不急”；正式外部分发前完成 |
+| Windows | Go 端支持 Windows 本地任务/安装器 | Electron 有 win32 代码路径，但未打包/验收 | 延后（首发 macOS ARM64） | 若首发范围仍只有 macOS，可先不阻塞删除；否则必须补 Windows 安装与 sandbox 验收 |
+| Intel Mac | 旧端有 x64 构建路径 | 当前只验证 ARM64 | 延后 | 按首发范围决定 |
+| 文件浏览/预览 | 任务文件夹、最近文件、Markdown/源码预览 | 任务文件解析、文本/文档预览、系统打开/定位 | 已覆盖（预览范围） | 保留 |
+| 文件内容搜索/编辑 | `⌘⇧F` 内容搜索、UTF-8 编辑、保存冲突处理 | 只读预览 + 系统编辑器打开 | 部分覆盖 | 若产品要求内置编辑，删除旧端前补；否则记录为“用系统编辑器” |
+| 图片输入 | 4 张/5 MiB/合计 8 MiB、裁剪/缩放 | 附件、10 MB 限制、图片预览；无裁剪 | 部分覆盖 | 至少确认新限制可接受；裁剪可作为后续增强 |
+| Capabilities/Apps/Tools/Skills | 旧端通过 Web 工作台 | 原生 Apps & tools 页，安装/更新/启停/卸载 | 已覆盖 | 保留 |
+| Websites | 旧端通过 Web 工作台 | 原生 Websites 列表、发布/停用/删除 | 已覆盖 | 保留 |
+| Automations | 旧端通过 Web 工作台 | 原生列表、Run now、Pause/Resume、删除 | 已覆盖 | 保留 |
+| Knowledge | 旧端通过 Web 工作台 | 原生列表、范围/生命周期/搜索、归档/恢复/删除 | 已覆盖 | 保留 |
+| 六语言 | Web + Go locale | 桌面 renderer 六语言，`zh-CN` 默认/回退 | 已覆盖 | 保留 |
+| 主题/窗口外观 | 沉浸式标题栏、原生控件避让 | 原生标题栏、侧栏、Orca 风格、light/dark/system | 已覆盖 | 保留 |
+
+## 删除旧端的前置条件
+
+### P0：删除前必须完成
+
+1. **本地运行时隔离**：`CODEX_HOME`、运行时 home、本地历史至少按“当前 LinkSense 账号 + 服务器实例”隔离；切换账号或服务器时停止旧运行时，避免旧 turn 继续使用新账号的模型。
+2. **服务器切换语义**：设置页切换 origin 时，先停止本地 Codex/Computer Use/Browser 会话，再清空服务器模型缓存和旧账号上下文。
+3. **远程控制取舍**：要么把目录授权、二维码/Web 控制页、start/continue/stop 移植到 Electron；要么由产品明确接受删除后不再提供该能力。
+4. **系统通知**：至少审批等待和任务完成两类通知；点击回到对应任务，正文不包含任务内容。
+5. **根脚本/文档/CI 切换**：删除 `apps/desktop` 前把 `desktop:*` 脚本、release runbook、CI、资源清单、测试入口切到 `desktop-next`，避免删完才发现构建链断裂。
+
+### P1：正式外部分发前完成
+
+1. 诊断导出（固定字段、无内容、无路径、无凭据）。
+2. 电源保持与锁屏/休眠处理。
+3. Developer ID 签名、公证、Gatekeeper、TCC、安装/升级验收。
+4. 更新通道与失败恢复；若继续用“检查 + 下载页”，明确不使用静默安装。
+5. 固定实例/托管配置，如果企业分发仍在产品范围内。
+6. Windows/Intel 按实际首发范围决定。
+
+### P2：可以后续增强
+
+1. 文件内容搜索与内置编辑。
+2. 图片裁剪/缩放与更细的附件限制。
+3. 托盘菜单的 Computer Use 快捷停止。
+4. 远程控制之外的其他旧 Web 工作台快捷操作。
+
+## 本次已落地的服务器模型代理
+
+- 新增 `apps/desktop-next/src/main/local-model-relay.ts`：主进程启动仅监听 `127.0.0.1` 的 HTTP relay，使用每进程随机 bearer token；只接受 `POST /v1/responses`，限制 16 MiB，校验 JSON/model，代理 LinkSense `/api/v1/desktop/local-model/grant` 与 `/responses`，支持 SSE 流式转发。
+- `LinkSenseAuthClient.requestWithBearer()` 用于代理请求，避免把账号 access token 覆盖成 grant token。
+- `resolveCodexModelConfig()` 在 `followServerModel` 开启、存在服务器模型缓存且 relay 可用时，优先注入 `linksense_server` provider；否则继续使用本地 provider 或 Codex 默认 provider。
+- `index.ts` 在启动 core 前创建 relay，把 URL/token 放进 runtime worker 环境；退出时关闭。
+- 测试覆盖：grant/proxy、SSE、错误 token、未登录、非法 model/content-type，以及**真实 Codex 子进程完成一个 `relay-ok` 回合**。
+
+## 验证
+
+已执行：
+
+- `pnpm --filter @linksense/desktop-next typecheck`
+- `pnpm --filter @linksense/desktop-next test`：193/193 通过
+- `pnpm --filter @linksense/desktop-next build`
+- 真实 Codex 子进程回合：`linkSense` relay provider + `server-model` + 合成 Responses SSE，返回 `relay-ok`
+
+尚未验证：
+
+- 真实 LinkSense 实例上的服务器模型计费、隐私保护、敏感数据保护和切换账号后的隔离。
+- 删除旧端后的根脚本/CI/release runbook。
+- Windows、Intel Mac、Developer ID、公证、静默更新。
+
+## 关键文件
+
+- `apps/desktop-next/src/main/local-model-relay.ts`
+- `apps/desktop-next/src/main/linksense-auth.ts`
+- `apps/desktop-next/src/main/model-providers.ts`
+- `apps/desktop-next/src/main/index.ts`
+- `apps/desktop-next/test/localModelRelay.test.ts`
+- `apps/desktop-next/test/localModelRelayCodex.test.ts`
+- `apps/desktop/local_codex_relay.go`
+- `apps/desktop/local_codex_host.go`
+- `apps/desktop/remote_control.go`
+- `apps/desktop/diagnostics.go`
+- `apps/desktop/local_codex_notifications.go`
+- `apps/desktop/local_codex_power.go`
+- `apps/desktop/config.go`
+- `apps/desktop/server_profile.go`

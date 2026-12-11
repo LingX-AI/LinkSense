@@ -264,8 +264,11 @@
 
 ## 下一步边界
 
-在删除旧 `apps/desktop` 前，至少还需要：
+完整的旧端/新端对齐矩阵、删除前置条件和验证边界见
+[Desktop parity 2026-12-11](../development/linksense-desktop-parity-2026-12-11.md)。
 
-1. 用 Developer ID 固定签名，重新验证 TCC、安装、Gatekeeper 和 notarization。
-2. 明确并测试 Pi/DSH 的实际 capability gate，不硬编码不存在的 `textOnly` 字段。
-3. DMG 安装验收已完成；Windows 在范围内再验证 sandbox、安装器和更新。
+当前结论：新端已补齐服务器模型回环代理，并用真实 Codex 子进程完成回合；
+但删除旧 `apps/desktop` 前仍需完成本地运行时的账号/服务器隔离、服务器切换
+停止旧运行时、系统通知，以及远程控制能力的产品取舍。Developer ID、公证、
+静默更新和 Windows 仍按首发范围延后。Pi/DSH 的 capability gate 需在
+PR #132 可运行版本上继续验证，不能硬编码不存在的 `textOnly` 字段。

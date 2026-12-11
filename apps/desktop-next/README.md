@@ -45,8 +45,18 @@ pnpm desktop-next:build
   `org.linksense.desktop` permission identity.
 - Bootstrap capability gating for unavailable cloud tasks and required
   administrator harness selection.
+- A loopback OpenAI Responses relay in the main process, so a signed-in local
+  Codex session can use the model configured on the LinkSense server without
+  exposing the account access token or server provider credentials to the
+  renderer.
 - Packaged macOS ARM64 application with the LinkSense core, Codex runtime,
   Browser Use dependencies, and Computer Use runtime bundled.
+
+The old `apps/desktop` app is still the only implementation of account-scoped
+local history, system approval/completion notifications, diagnostics export,
+power lifecycle, remote control, and managed/fixed-instance packaging. The
+deletion gate and per-capability decisions are tracked in
+[`docs/development/linksense-desktop-parity-2026-12-11.md`](../../docs/development/linksense-desktop-parity-2026-12-11.md).
 
 `scripts/cloud-acceptance.mjs` covers real PKCE authorization, completion,
 relaunch recovery, interruption, attachment upload/restore/preview, artifact
