@@ -83,6 +83,27 @@ describe("createWorkspaceSandbox", () => {
     await expect(child.wait()).rejects.toThrow();
   });
 
+  it("settles a cancelled command even when a grandchild keeps the output pipes open", async () => {
+    const { sandbox } = await fixture();
+    const abort = new AbortController();
+    const child = await sandbox.spawn({
+      command: "sleep 10 & printf 'ready\\n'; wait",
+      abortSignal: abort.signal,
+    });
+    const stdout = child.stdout.getReader();
+    try {
+      expect(new TextDecoder().decode((await stdout.read()).value)).toBe("ready\n");
+
+      abort.abort();
+
+      await expect(child.wait()).rejects.toBe(abort.signal.reason);
+      await expect(stdout.read()).resolves.toMatchObject({ done: true });
+    } finally {
+      abort.abort();
+      stdout.releaseLock();
+    }
+  });
+
   it("rejects a path containing a NUL byte", async () => {
     const { sandbox } = await fixture();
 

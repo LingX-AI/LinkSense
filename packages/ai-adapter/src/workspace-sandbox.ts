@@ -40,27 +40,43 @@ export function createWorkspaceSandbox(
     const child = spawn("/bin/sh", ["-c", input.command], {
       cwd: input.workingDirectory ? resolvePath(input.workingDirectory) : root,
       env: { ...process.env, ...(input.env ?? {}) },
+      detached: true,
       stdio: ["pipe", "pipe", "pipe"],
     });
+    let closed = false;
+    const killGroup = (): void => {
+      if (closed || child.pid === undefined) return;
+      try {
+        process.kill(-child.pid, "SIGKILL");
+      } catch (error) {
+        if (!(error instanceof Error && "code" in error && error.code === "ESRCH")) throw error;
+      }
+    };
     const exited = new Promise<{ exitCode: number }>((resolveExit, reject) => {
       // A signal terminates the process and rejects wait() with the abort
       // reason, so a cancelled command is never reported as a clean exit.
-      child.once("close", (code, signal) => {
+      child.once("exit", (code) => {
         if (input.abortSignal?.aborted) reject(input.abortSignal.reason);
         else resolveExit({ exitCode: code ?? 0 });
       });
       child.once("error", reject);
     });
+    child.once("close", () => {
+      closed = true;
+      input.abortSignal?.removeEventListener("abort", killGroup);
+    });
     exited.catch(() => undefined);
-    input.abortSignal?.addEventListener("abort", () => child.kill("SIGKILL"), { once: true });
-    if (input.abortSignal?.aborted) child.kill("SIGKILL");
+    input.abortSignal?.addEventListener("abort", killGroup, { once: true });
+    if (input.abortSignal?.aborted) killGroup();
     return {
       ...(child.pid === undefined ? {} : { pid: child.pid }),
       stdout: Readable.toWeb(child.stdout!) as ReadableStream<Uint8Array>,
       stderr: Readable.toWeb(child.stderr!) as ReadableStream<Uint8Array>,
       stdin: Writable.toWeb(child.stdin) as WritableStream<Uint8Array>,
       wait: () => exited,
-      kill: async () => { child.kill("SIGKILL"); },
+      kill: async () => {
+        killGroup();
+      },
     };
   };
 
