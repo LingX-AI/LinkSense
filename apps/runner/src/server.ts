@@ -100,7 +100,7 @@ import {
   type SubAgentReadRuntimeInput,
 } from "./process-pool.js";
 import type { HarnessRuntime } from "./harness/runtime.js";
-import { harnessPromptBudgetExceeded } from "./harness/runtime.js";
+import { HarnessPromptTooLargeError } from "./harness/runtime.js";
 import { maxHarnessTextCharacters } from "./harness/protocol.js";
 import { RuntimeCleanupError } from "./runtime-cleanup.js";
 import type { StartOperationState } from "./start-operation.js";
@@ -354,23 +354,14 @@ export const startTurnBodySchema = z
       body.codexThreadId || body.forkFromCodexTurnId || body.goal ||
       body.collaborationMode !== "default" || body.modelTransitionSource ||
       body.reasoningEffort === "ultra" || body.modelProvider.memoryExtraction ||
-      body.context.userInput.trim().length === 0 ||
+      (body.context.userInput.trim().length === 0 && body.context.attachments.length === 0) ||
       body.context.userInput.length > maxHarnessTextCharacters ||
       body.context.approvedPlanImplementation || body.context.requireFinalResponse ||
       body.context.automationExecution || body.context.applicationInstructions ||
       body.context.officeSelectionContext ||
       body.context.priorityPlugins.length || body.context.prioritySkills.length ||
       body.capabilities.length ||
-      body.mcpServers.length || Object.keys(body.environment).length ||
-      // The composed prompt adds attachment and knowledge-selection sections
-      // to the user input; the whole prompt must stay within the child budget.
-      harnessPromptBudgetExceeded({
-        text: body.context.userInput,
-        attachments: body.context.attachments,
-        ...(body.context.selectedKnowledgeBases === undefined
-          ? {}
-          : { selectedKnowledgeBases: body.context.selectedKnowledgeBases }),
-      })
+      body.mcpServers.length || Object.keys(body.environment).length
     )) {
       context.addIssue({ code: "custom", path: ["harness"], message: "harness_turn_context_unsupported" });
     }
@@ -2218,6 +2209,9 @@ export function buildRunnerServer(
           .code(operation.status === "starting" ? 202 : 200)
           .send(projectStartOperation(operation));
       } catch (error) {
+        if (error instanceof HarnessPromptTooLargeError) {
+          return reply.code(400).send({ error_code: "RUNNER_TURN_START_INVALID" });
+        }
         if (error instanceof StartOperationIdempotencyConflictError) {
           return reply
             .code(409)

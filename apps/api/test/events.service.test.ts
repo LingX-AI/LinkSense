@@ -12,6 +12,7 @@ import {
   internalRunnerRoutes,
   sseRoutes,
 } from "../src/modules/events/routes.js";
+import { TurnKnowledgeSourceStore } from "../src/modules/events/knowledge-source-store.js";
 import { ConversationEventService } from "../src/modules/events/service.js";
 import type { AppServices } from "../src/services.js";
 import type { RunnerHarnessStatus, RunnerHarnessTurnEvent, RunnerTextDeltaEvent } from "@linksense/shared";
@@ -190,6 +191,51 @@ describe("alternative harness event projection", () => {
     expect(fixture.tx.conversationEvent.create).toHaveBeenCalledOnce();
     expect(fixture.tx.conversationMessage.create).toHaveBeenCalledOnce();
     expect(fixture.redis.publishConversationEvent).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(["pi", "dsh"] as const)("persists %s citations from the turn's registered knowledge sources", async (harness) => {
+    const sourceRef = "source_ref_1234567890abcdef";
+    const source = {
+      knowledgeBaseId: "81000000-0000-4000-8000-000000000001",
+      documentId: "82000000-0000-4000-8000-000000000001",
+      documentVersionId: "83000000-0000-4000-8000-000000000001",
+      parentId: "parent-1",
+      titlePath: ["Policy"],
+      matchedChildIds: ["child-1"],
+      pageNumbers: [1],
+    };
+    const knowledgeSources = new TurnKnowledgeSourceStore({
+      eval: vi.fn(),
+      hgetall: vi.fn(async () => ({ [sourceRef]: JSON.stringify(source) })),
+      del: vi.fn(),
+    });
+    const fixture = harnessEventFixture(harness, knowledgeSources);
+    const messageId = "70000000-0000-4000-8000-000000000001";
+    fixture.tx.knowledgeBaseDocumentVersion.findMany.mockResolvedValueOnce([{
+      id: source.documentVersionId,
+      knowledgeBaseId: source.knowledgeBaseId,
+      documentId: source.documentId,
+    }]);
+
+    const receipt = await fixture.service.ingestHarnessEvent(OWNER_ID, CONVERSATION_ID, {
+      ...harnessDelta(harness),
+      eventType: "conversation.message.completed",
+      payload: {
+        schema_version: 1, item_id: "assistant-item",
+        text: `Policy[[kb-source:${sourceRef}]][[kb-source:unknown_ref_1234567890]].`,
+      },
+    }, HARNESS_DELIVERY);
+
+    expect(receipt).toMatchObject({ accepted: true, event: { payload: { message_id: messageId } } });
+    expect(fixture.tx.conversationMessage.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ contentText: "Policy." }),
+    });
+    expect(fixture.tx.conversationMessageKnowledgeCitation.create).toHaveBeenCalledExactlyOnceWith({
+      data: expect.objectContaining({ messageId, turnId: TURN_ID, citationNo: 1, ...source }),
+    });
+    expect(fixture.tx.conversationMessageKnowledgeCitationAnchor.createMany).toHaveBeenCalledWith({
+      data: [expect.objectContaining({ messageId, occurrenceNo: 1, anchorAfterOffsetUtf16: 6 })],
+    });
   });
 
   it("preserves interruption, releasing only that turn slot and advancing the existing FIFO", async () => {
@@ -6729,7 +6775,7 @@ function harnessTerminal(
   };
 }
 
-function harnessEventFixture(harness: RunnerHarnessTurnEvent["harness"]) {
+function harnessEventFixture(harness: RunnerHarnessTurnEvent["harness"], knowledgeSources?: TurnKnowledgeSourceStore) {
   const fixture = eventFixture();
   const conversation = {
     id: CONVERSATION_ID,
@@ -6767,7 +6813,7 @@ function harnessEventFixture(harness: RunnerHarnessTurnEvent["harness"]) {
       runnerForRecovery: () => ({ confirmRecovery: fixture.confirmRecovery, readHarnessTurnState, reconcile }),
     } as never,
     undefined,
-    undefined,
+    knowledgeSources,
     { captureTokenUsage: vi.fn(), recordModelUsage },
   );
   const transactionFindTurn = vi.fn(async (): Promise<typeof running | null> => running);

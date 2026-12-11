@@ -248,8 +248,13 @@ function respond(response: ServerResponse, number: number, holdOpen: boolean): v
   response.end();
 }
 
-it("runs Pi's builtin write and bash tools in the task workspace", { timeout: 15_000 }, async () => {
-  const workspace = await mkdtemp(join(tmpdir(), "linksense-pi-tools-"));
+it("runs Pi's builtin tools in the task workspace and grants read-only access to a linked attachment", { timeout: 15_000 }, async () => {
+  const root = await mkdtemp(join(tmpdir(), "linksense-pi-tools-"));
+  const workspace = join(root, "workspace");
+  const linkedAttachment = join(root, "linked.txt");
+  const linkedText = "attachment from a previous workspace";
+  await mkdir(workspace);
+  await writeFile(linkedAttachment, linkedText);
   const token = randomBytes(32).toString("base64url");
   const writtenFile = "pi-tool-fixture.txt";
   const writtenText = "written by Pi's write tool\n";
@@ -277,6 +282,16 @@ it("runs Pi's builtin write and bash tools in the task workspace", { timeout: 15
       const outputs = parsed.input.filter((item) => typedInputItem(item)?.type === "function_call_output");
       expect(outputs.some((item) => JSON.stringify(item).includes(writtenText.trim())),
         "bash must read the file written in the workspace");
+      if (index === 2) {
+        respondWithToolCall(response, index, "read", { file_path: "../linked.txt" });
+        return;
+      }
+      expect(outputs.some((item) => JSON.stringify(item).includes(linkedText)),
+        "read must return the authorized attachment outside the current workspace");
+      if (index === 3) {
+        respondWithToolCall(response, index, "write", { file_path: "../linked.txt", content: "unwanted write" });
+        return;
+      }
       respond(response, index, false);
     } catch (error) {
       fixtureError = error;
@@ -296,6 +311,7 @@ it("runs Pi's builtin write and bash tools in the task workspace", { timeout: 15
     session = (await openPiSession({
       sessionId: randomUUID(),
       workspace,
+      readableAttachmentPaths: [linkedAttachment],
       model,
       signal: AbortSignal.timeout(10_000),
       gatewayBaseUrl: `http://127.0.0.1:${address.port}/v1`,
@@ -311,21 +327,22 @@ it("runs Pi's builtin write and bash tools in the task workspace", { timeout: 15
     })).done;
     expect(fixtureError).toBeUndefined();
     expect(parts.filter((part) => part.type === "tool-call").map(({ toolName }) => toolName))
-      .toEqual(["write", "bash"]);
+      .toEqual(["write", "bash", "read", "write"]);
     expect(parts.filter((part) => part.type === "tool-result" && part.isError === true))
-      .toEqual([]);
+      .toHaveLength(1);
     expect(parts).toContainEqual(expect.objectContaining({ type: "text-delta", delta: "reply" }));
     // The tools ran against the task workspace through the sandbox session.
     const { readFile } = await import("node:fs/promises");
     expect(await readFile(join(workspace, writtenFile), "utf8")).toBe(writtenText);
-    expect(requests).toHaveLength(3);
+    expect(await readFile(linkedAttachment, "utf8")).toBe(linkedText);
+    expect(requests).toHaveLength(5);
   } finally {
     server.closeAllConnections();
     const closed = new Promise<void>((resolve) => server.close(() => resolve()));
     try {
       await Promise.all([session?.doDestroy(), closed]);
     } finally {
-      await rm(workspace, { recursive: true, force: true });
+      await rm(root, { recursive: true, force: true });
     }
   }
 });

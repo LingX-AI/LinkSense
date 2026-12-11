@@ -8,7 +8,7 @@ import type { AlternativeAiHarness, RunnerHarnessTurnEvent } from "@linksense/sh
 import pino from "pino";
 import { afterEach, expect, it, vi } from "vitest";
 
-import { HarnessRuntime, harnessPromptBudgetExceeded } from "../src/harness/runtime.js";
+import { HarnessRuntime } from "../src/harness/runtime.js";
 import {
   maxHarnessTextCharacters,
   type HarnessChildInput,
@@ -377,21 +377,34 @@ it("launches the core MCP server with per-turn tokens and authorizes its request
   expect(runtime.activeDefaultCoreToolTurnIds(input.conversationId)).toEqual(new Set());
 });
 
-it("composes attachments and the knowledge selection into the single harness prompt", async () => {
-  const { input, runtime, children } = await fixture();
+it("links files from the current and shared workspaces relative to the harness working directory", async () => {
+  const workspacePath = `projects/${randomUUID()}`;
+  const { input, runtime, children, workspaceManager } = await fixture({ workspacePath });
+  const { home } = workspaceManager.pathsFor(input.conversationId);
+  await mkdir(join(home, "workspace/attachments"), { recursive: true });
+  await writeFile(join(home, workspacePath, "attachments/notes.txt"), "project notes");
+  await writeFile(join(home, "workspace/attachments/shared.txt"), "shared notes");
   await runtime.beginStartOperation({
     ...input,
-    attachments: [{ filename: "notes.txt", homeRelativePath: "workspace/attachments/notes.txt" }],
+    attachments: [
+      { filename: "notes.txt", homeRelativePath: `${workspacePath}/attachments/notes.txt` },
+      { filename: "shared.txt", homeRelativePath: "workspace/attachments/shared.txt" },
+    ],
     selectedKnowledgeBases: [{ id: randomUUID(), name: "Handbook" }],
   });
   const child = await childAt(children, 0);
   child.emit({ type: "ready" });
   await vi.waitFor(() => expect(child.messages.map(({ type }) => type)).toEqual(["open", "prompt"]));
-  const prompt = child.messages[1];
-  if (prompt?.type !== "prompt") throw new Error("missing prompt");
-  expect(prompt.text).toContain("[notes.txt](~/workspace/attachments/notes.txt)");
+  const [open, prompt] = child.messages;
+  if (open?.type !== "open" || prompt?.type !== "prompt") throw new Error("missing session or prompt");
+  expect(open).toMatchObject({ readableAttachmentPaths: [join(home, "workspace/attachments/shared.txt")] });
+  expect(prompt.text).toContain("[notes.txt](attachments/notes.txt)");
+  expect(prompt.text).toContain("[shared.txt](../../workspace/attachments/shared.txt)");
+  await expect(readFile(join(open.workspace, "attachments/notes.txt"), "utf8")).resolves.toBe("project notes");
+  await expect(readFile(join(open.workspace, "../../workspace/attachments/shared.txt"), "utf8")).resolves.toBe("shared notes");
   expect(prompt.text).toContain("Handbook");
   expect(prompt.text).toContain("search_knowledge_base");
+  expect(prompt.text).toContain("citation_marker");
   expect(prompt.text.endsWith(input.text)).toBe(true);
 });
 
@@ -404,14 +417,19 @@ it("states the missing request when a harness turn carries attachments but no te
   await vi.waitFor(() => expect(child.messages.map(({ type }) => type)).toEqual(["open", "prompt"]));
   const prompt = child.messages[1];
   if (prompt?.type !== "prompt") throw new Error("missing prompt");
-  expect(prompt.text).toContain("[notes.txt](~/workspace/attachments/notes.txt)");
+  expect(prompt.text).toContain("[notes.txt](attachments/notes.txt)");
   expect(prompt.text).toContain("without a written request");
-  // The server admits such a turn only when the composed prompt fits.
-  expect(harnessPromptBudgetExceeded({ text: "", attachments })).toBe(false);
-  expect(harnessPromptBudgetExceeded({
-    text: "", attachments,
-    selectedKnowledgeBases: [{ id: randomUUID(), name: "x".repeat(maxHarnessTextCharacters) }],
-  })).toBe(true);
+});
+
+it("rejects an oversized composed prompt before admitting a start", async () => {
+  const { input, runtime, children, operations } = await fixture();
+  await expect(runtime.beginStartOperation({
+    ...input,
+    text: "x".repeat(maxHarnessTextCharacters),
+    attachments: [{ filename: "notes.txt", homeRelativePath: "workspace/attachments/notes.txt" }],
+  })).rejects.toThrow("Harness text is too large");
+  expect(children).toEqual([]);
+  await expect(operations.read(input.conversationId, input.projectionTurnId)).resolves.toBeNull();
 });
 
 it("keeps the per-turn token comparison constant-time", () => {
@@ -421,6 +439,7 @@ it("keeps the per-turn token comparison constant-time", () => {
 });
 
 async function fixture(options: {
+  workspacePath?: string;
   coreMcpServer?: { command: string; args: string[] };
   coreToolEnvironmentFor?: (conversationId: string, tokens: CoreToolTokens) => Record<string, string>;
 } = {}) {
@@ -430,6 +449,7 @@ async function fixture(options: {
   const ownerId = randomUUID();
   const conversationId = randomUUID();
   workspaceManager.bindOwner(conversationId, ownerId);
+  if (options.workspacePath) workspaceManager.bindWorkspace(conversationId, options.workspacePath);
   const { runtimeGeneration } = await workspaceManager.ensureConversation(conversationId);
   const input = {
     conversationId,

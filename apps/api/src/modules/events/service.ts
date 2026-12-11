@@ -416,7 +416,7 @@ export class ConversationEventService {
         const message = await createProjectedAssistantMessage(tx, {
           conversationId,
           turnId: turn.id,
-          projection: projectKnowledgeCitations(input.payload.text, new Map()),
+          projection: await this.projectCompletedAssistantMessage(turn, input.payload.text),
         });
         payload = {
           schema_version: 1,

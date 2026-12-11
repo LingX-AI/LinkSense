@@ -46,7 +46,10 @@ function toolActivityKind(toolName: string): HarnessToolActivityKind {
 try {
   const first = harnessChildInputSchema.parse((await frames.next()).value);
   if (first.type !== "open") throw new Error("Unexpected first harness frame");
-  const { harness, contextWindow, resumeFrom, bootstrapDir, startupProbe, toolEnvironment, ...configuration } = first;
+  const {
+    harness, contextWindow, resumeFrom, bootstrapDir, startupProbe, toolEnvironment,
+    readableAttachmentPaths, ...configuration
+  } = first;
   void (async () => {
     let sentPrompt = false;
     for await (const raw of frames) {
@@ -79,6 +82,7 @@ try {
   const { session, model } = harness === "pi"
     ? await adapter.openPiSession({
         ...sessionInput,
+        ...(readableAttachmentPaths === undefined ? {} : { readableAttachmentPaths }),
         ...(coreMcpServers === undefined ? {} : { mcpServers: coreMcpServers }),
       })
     : await adapter.openDshSession({

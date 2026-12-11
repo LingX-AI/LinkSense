@@ -37,6 +37,7 @@ export const harnessChildInputSchema = z.discriminatedUnion("type", [
     harness: alternativeAiHarnessSchema,
     sessionId: z.uuid(),
     workspace: z.string().refine(isAbsolute),
+    readableAttachmentPaths: z.array(z.string().refine(isAbsolute)).optional(),
     runtimeHome: z.string().refine(isAbsolute),
     bootstrapDir: z.string().refine(isAbsolute).optional(),
     /**

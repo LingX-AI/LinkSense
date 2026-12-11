@@ -20,6 +20,7 @@ import { createWorkspaceSandbox } from "./workspace-sandbox.js";
 type OpenPiSessionInput = {
   sessionId: string;
   workspace: string;
+  readableAttachmentPaths?: readonly string[];
   gatewayBaseUrl: string;
   gatewayToken: string;
   model: string;
@@ -37,6 +38,7 @@ type OpenPiSessionInput = {
 const piSessionConfigurationSchema = z.object({
   sessionId: z.uuid(),
   workspace: z.string().refine(isAbsolute),
+  readableAttachmentPaths: z.array(z.string().refine(isAbsolute)).optional(),
   gatewayBaseUrl: z.string()
     .regex(/^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}\/v1$/u)
     .refine((url) => URL.canParse(url)),
@@ -65,7 +67,7 @@ export async function openPiSession(
   if (!parsed.success || parsed.data.model !== input.model) {
     throw new Error("Invalid Pi session configuration");
   }
-  const { sessionId, workspace, gatewayBaseUrl, gatewayToken, model, contextWindow, reasoningEffort } = parsed.data;
+  const { sessionId, workspace, readableAttachmentPaths, gatewayBaseUrl, gatewayToken, model, contextWindow, reasoningEffort } = parsed.data;
   if (reasoningEffort === "ultra") {
     throw unsupported("Pi 1.8 does not support the ultra reasoning level");
   }
@@ -74,6 +76,9 @@ export async function openPiSession(
     auth: {},
     reattachInProcess: false,
     thinkingLevel: reasoningEffort,
+    ...(readableAttachmentPaths?.length
+      ? { fileToolPathPolicy: { readableRoots: readableAttachmentPaths } }
+      : {}),
     ...(input.mcpServers === undefined
       ? {}
       : {
