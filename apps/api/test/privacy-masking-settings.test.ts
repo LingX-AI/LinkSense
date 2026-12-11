@@ -288,6 +288,22 @@ describe("privacy masking settings", () => {
     expect(f.rows.size).toBe(0);
   });
 
+  it("previews a masked custom word inside an independently allowed phrase", async () => {
+    const f = fixture();
+    const preview = await f.service.previewForUser(userA, {
+      text: "Project Nightjar",
+      settings: settings({
+        words: ["project nightjar", "nightjar"],
+        allow: ["Project Nightjar"],
+        words_any_case: true,
+      }),
+    });
+
+    expect(preview.text).toMatch(/^Project \{\{TERM_[a-f0-9]{16}\}\}$/u);
+    expect(preview.hits).toMatchObject([{ kind: "TERM", action: "mask" }]);
+    expect(f.rows.size).toBe(0);
+  });
+
   it("validates the settings before storing them", async () => {
     const f = fixture();
     await expect(

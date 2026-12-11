@@ -114,28 +114,17 @@ function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
 }
 
-function buildWordPattern(
-  words: readonly string[],
-  anyCase: boolean,
-  whole: boolean,
-): RegExp | null {
-  if (words.length === 0) return null;
-  const alternatives = [...words]
-    .sort((left, right) => right.length - left.length)
-    .map((word) => {
-      const literal = escapeRegExp(word);
-      if (!whole) return literal;
-      const runes = [...word];
-      const first = runes[0] ?? "";
-      const last = runes.at(-1) ?? "";
-      const left = wordRunePattern.test(first) ? `(?<!${wordRunePattern.source})` : "";
-      const right = wordRunePattern.test(last) ? `(?!${wordRunePattern.source})` : "";
-      const decimalLeft = digitRunePattern.test(first) ? String.raw`(?<!\p{Nd}\.)` : "";
-      const decimalRight = digitRunePattern.test(last) ? String.raw`(?!\.\p{Nd})` : "";
-      return `${left}${decimalLeft}${literal}${right}${decimalRight}`;
-    })
-    .join("|");
-  return new RegExp(`(?:${alternatives})`, anyCase ? "giu" : "gu");
+function wordPatternSource(word: string, whole: boolean): string {
+  const literal = escapeRegExp(word);
+  if (!whole) return literal;
+  const runes = [...word];
+  const first = runes[0] ?? "";
+  const last = runes.at(-1) ?? "";
+  const left = wordRunePattern.test(first) ? `(?<!${wordRunePattern.source})` : "";
+  const right = wordRunePattern.test(last) ? `(?!${wordRunePattern.source})` : "";
+  const decimalLeft = digitRunePattern.test(first) ? String.raw`(?<!\p{Nd}\.)` : "";
+  const decimalRight = digitRunePattern.test(last) ? String.raw`(?!\.\p{Nd})` : "";
+  return `${left}${decimalLeft}${literal}${right}${decimalRight}`;
 }
 
 function hasMarker(text: string, markers: readonly string[]): boolean {
@@ -196,6 +185,7 @@ export class PrivacyMasker {
   private readonly cache = new Map<string, CacheEntry>();
   private cacheChars = 0;
   private readonly wordPattern: RegExp | null;
+  private readonly wordAlternatives: RegExp[];
   private readonly allow: ReadonlySet<string>;
   private readonly actions: Readonly<Record<string, PrivacyMaskingAction>>;
   private readonly advancedRules: AdvancedDetector[] = [];
@@ -204,12 +194,17 @@ export class PrivacyMasker {
     const words = [...new Set(config.words.map((word) => word.trim()))].filter(
       (word) => word.length > 0,
     );
-    this.wordPattern = buildWordPattern(
-      words,
-      config.words_any_case,
-      config.words_whole,
-    );
     this.allow = new Set(config.allow.map((value) => value.trim()));
+    const wordPatterns = words
+      .sort((left, right) => right.length - left.length)
+      .map((word) => wordPatternSource(word, config.words_whole));
+    const caseFlag = config.words_any_case ? "i" : "";
+    this.wordPattern = wordPatterns.length > 0
+      ? new RegExp(wordPatterns.join("|"), caseFlag + "gu")
+      : null;
+    this.wordAlternatives = this.allow.size > 0
+      ? wordPatterns.map((pattern) => new RegExp(pattern, caseFlag + "uy"))
+      : [];
     this.actions = config.actions;
     const detectors = personalDetectors(config.phone_region);
     for (const kind of privacyMaskingPersonalKindValues) {
@@ -405,11 +400,19 @@ export class PrivacyMasker {
         spans.push({ start: 0, end: text.length, kind: "SECRET", value: text });
       }
     }
-    if (this.wordPattern) {
-      for (const match of text.matchAll(this.wordPattern)) {
-        const value = match[0];
+    const wordPattern = this.wordPattern;
+    if (wordPattern) {
+      wordPattern.lastIndex = 0;
+      for (let match = wordPattern.exec(text); match !== null; match = wordPattern.exec(text)) {
         const start = match.index;
-        spans.push({ start, end: start + value.length, kind: "TERM", value });
+        // Advance from the start by one code point so intersecting words can match.
+        wordPattern.lastIndex = start + ((text.codePointAt(start) ?? 0) > 0xffff ? 2 : 1);
+        const value = this.allow.has(match[0])
+          ? this.findNonExemptWordAt(text, start)
+          : match[0];
+        if (value !== undefined) {
+          spans.push({ start, end: start + value.length, kind: "TERM", value });
+        }
       }
     }
 
@@ -428,6 +431,17 @@ export class PrivacyMasker {
 
     spans.push(...known);
     return this.maskSpans(text, spans);
+  }
+
+  private findNonExemptWordAt(text: string, start: number): string | undefined {
+    // All words use the same action. The longest non-exempt word at this
+    // offset covers any shorter matches starting at the same character.
+    for (const pattern of this.wordAlternatives) {
+      pattern.lastIndex = start;
+      const value = pattern.exec(text)?.[0];
+      if (value !== undefined && !this.allow.has(value)) return value;
+    }
+    return undefined;
   }
 
   private maskSpans(text: string, spans: Span[]): CacheEntry {

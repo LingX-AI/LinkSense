@@ -71,6 +71,46 @@ describe("Cloudflare API credentials", () => {
   });
 });
 
+describe("overlapping custom words", () => {
+  it.each([
+    { word: "Nightjar", prefix: "Project ", suffix: "" },
+    { word: "Project", prefix: "", suffix: " Nightjar" },
+  ])("masks $word independently inside an allowlisted phrase", ({ word, prefix, suffix }) => {
+    const text = "Project Nightjar";
+    const mask = masker({ words: [text, word], allow: [text] });
+    const result = mask.maskText(text);
+
+    expect(result.hits).toHaveLength(1);
+    expect(result.hits[0]).toMatchObject({ kind: "TERM", action: "mask" });
+    expect(result.text).toBe(prefix + result.hits[0]?.placeholder + suffix);
+    expect(mask.restoreText(result.text)).toBe(text);
+  });
+
+  it.each([
+    { text: "alpha beta gamma", words: ["alpha beta", "beta gamma"], words_whole: true },
+    { text: "🦉🦉🦉", words: ["🦉🦉"], words_whole: false },
+  ])("masks the full overlapping range in $text", ({ text, ...settings }) => {
+    const mask = masker(settings);
+    const result = mask.maskText(text);
+
+    expect(result.text).toMatch(/^\{\{TERM_[a-f0-9]{16}\}\}$/u);
+    expect(mask.restoreText(result.text)).toBe(text);
+  });
+
+  it("keeps a blocking word inside an allowlisted phrase", () => {
+    const text = "Project Nightjar";
+    const mask = masker({
+      words: [text, "Nightjar"],
+      allow: [text],
+      actions: { TERM: "block" },
+    });
+
+    expect(mask.maskText(text).hits).toEqual([
+      expect.objectContaining({ kind: "TERM", action: "block", length: "Nightjar".length }),
+    ]);
+  });
+});
+
 describe("advanced privacy masking", () => {
   it("leaves new detectors off for an existing policy even if legacy reserved settings are populated", () => {
     const mask = masker({ personal: true, kinds: { EMAIL: true }, words: ["Nightjar"] });
