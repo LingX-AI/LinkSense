@@ -1180,9 +1180,9 @@ describe("runner health", () => {
       for (let attempt = 0; attempt < 2; attempt += 1) {
         const ready = await server.inject({ method: "GET", url: "/health/ready", headers });
         expect(ready.statusCode).toBe(200);
-        expect(ready.json()).toMatchObject({ ai_harness: "pi", available_ai_harnesses: ["codex", "pi"] });
+        expect(ready.json()).toMatchObject({ ai_harness: "pi", available_ai_harnesses: ["codex"] });
       }
-      expect(spawnChild).toHaveBeenCalledOnce();
+      expect(spawnChild).not.toHaveBeenCalled();
       expect(spawnDsh).not.toHaveBeenCalled();
 
       const choices = await server.inject({ url: "/health/ready?include_ai_harnesses=true", headers });
@@ -1198,6 +1198,48 @@ describe("runner health", () => {
         expect(missingBody.statusCode).toBe(400);
         expect(missingBody.json()).not.toEqual({ error_code: "AI_HARNESS_UNSUPPORTED" });
       }
+    } finally {
+      await server.close();
+    }
+  });
+
+  it("keeps a DSH-configured worker ready when its optional DSH probe fails", async () => {
+    const userDataRoot = join(directory, "users");
+    const config = parseRunnerConfig({
+      LINKSENSE_USER_DATA_ROOT: userDataRoot,
+      LINKSENSE_RUNNER_MODE: "worker",
+      LINKSENSE_WORKER_PROVIDER: "local-process",
+      LINKSENSE_WORKER_OWNER_ID: "01900000-0000-7000-8000-000000000002",
+      LINKSENSE_WORKER_CONTROL_ROOT: join(directory, "control"),
+      LINKSENSE_AI_HARNESS: "dsh",
+      LINKSENSE_RUNNER_SHARED_SECRET: "runner-555555555555555555555555555555",
+      LINKSENSE_API_INTERNAL_URL: "http://127.0.0.1:4000/internal",
+    });
+    const workspaceManager = new WorkspaceManager(userDataRoot);
+    const pool = createPool(workspaceManager, { childProcessFactory: fakeAppServer([], []) });
+    const spawnPi = vi.fn(() => fakeHarnessChild('{"type":"ready"}\n'));
+    const spawnDsh = vi.fn(() => fakeHarnessChild('{"type":"failed"}\n'));
+    const server = buildRunnerServer(config, pool, workspaceManager, undefined, undefined, undefined, undefined, {
+      pi: createHarnessRuntime(workspaceManager, spawnPi),
+      dsh: createHarnessRuntime(workspaceManager, spawnDsh, "dsh"),
+    });
+    const headers = { authorization: `Bearer ${config.LINKSENSE_RUNNER_SHARED_SECRET}` };
+
+    try {
+      const initial = await server.inject({ url: "/health/ready", headers });
+      expect(initial.statusCode).toBe(200);
+      expect(initial.json()).toMatchObject({ status: "available", ai_harness: "dsh", available_ai_harnesses: ["codex"] });
+      expect(spawnPi).not.toHaveBeenCalled();
+      expect(spawnDsh).not.toHaveBeenCalled();
+
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        const choices = await server.inject({ url: "/health/ready?include_ai_harnesses=true", headers });
+        expect(choices.statusCode).toBe(200);
+        expect(choices.json()).toMatchObject({ status: "available", ai_harness: "dsh", available_ai_harnesses: ["codex", "pi"] });
+      }
+      expect(spawnPi).toHaveBeenCalledOnce();
+      expect(spawnDsh).toHaveBeenCalledOnce();
+      expect((await server.inject({ url: "/health/ready", headers })).statusCode).toBe(200);
     } finally {
       await server.close();
     }

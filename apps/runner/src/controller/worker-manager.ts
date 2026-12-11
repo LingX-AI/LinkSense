@@ -1094,8 +1094,8 @@ export class WorkerManager {
   }
 
   private probeHarnessAvailability(): Promise<void> {
-    // Agent settings share one full probe. Controller startup and ordinary
-    // readiness only wait for the runtime configured at startup.
+    // Agent settings share one optional runtime probe. Controller startup
+    // checks the shared Worker dependencies and Codex handshake.
     this.harnessAvailabilityProbe ??= this.probeWorkerRuntime(true).then((health) => {
       this.availableHarnesses = health?.available_ai_harnesses ?? this.availableHarnesses
     }).catch((error: unknown) => {

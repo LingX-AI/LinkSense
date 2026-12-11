@@ -59,8 +59,8 @@ pnpm --filter @linksense/ai-adapter test
 
 For a built Worker image, `pnpm test:runtime:worker-isolation "$WORKER_IMAGE"`
 checks the Codex pin and opens and destroys real Pi and DSH sessions without
-inference, using the same probe as Worker readiness. It also runs a DSH
-conversation against a loopback model fixture. All checks run as the
+inference, using the same probes as the Worker's Agent availability check.
+It also runs a DSH conversation against a loopback model fixture. All checks run as the
 unprivileged task user with a read-only runtime and `noexec` temporary
 storage. The DSH fixture requires text before the model completes, unique
 final output, an upstream disconnect on cancellation, and continuation from

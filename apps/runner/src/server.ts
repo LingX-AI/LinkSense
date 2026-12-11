@@ -1942,6 +1942,8 @@ export function buildRunnerServer(
   app.get("/health/ready", { logLevel: "warn" }, async (request, reply) => {
     const query = z.object({ include_ai_harnesses: z.literal("true").optional() }).safeParse(request.query);
     if (!query.success) return reply.code(400).send({ error_code: "INVALID_INPUT" });
+    // Mixed Workers always serve Codex workflows, regardless of the install-time default.
+    const requiredHarness = mixedRuntimes ? DEFAULT_AI_HARNESS : fallbackHarness;
     const probeOptionalHarnesses = mixedRuntimes && query.data.include_ai_harnesses === "true";
     const checkedAt = new Date().toISOString();
     const [workspace, codexHome] = await Promise.all([
@@ -1960,7 +1962,7 @@ export function buildRunnerServer(
             cached: false,
           },
       Promise.all(alternativeAiHarnessSchema.options.map(async (harness) => {
-        if (!probeOptionalHarnesses && harness !== fallbackHarness) return null;
+        if (!probeOptionalHarnesses && harness !== requiredHarness) return null;
         return harnessRuntimes[harness]?.probeStartup().then(() => harness, () => null);
       })),
     ]);
@@ -1973,10 +1975,10 @@ export function buildRunnerServer(
       codexHome.status === "available" &&
       codexAppServer.status === "available";
     const availableAiHarnesses: AiHarnessKind[] = dependenciesAvailable ? [
-      ...(mixedRuntimes || fallbackHarness === DEFAULT_AI_HARNESS ? [DEFAULT_AI_HARNESS] as const : []),
+      ...(requiredHarness === DEFAULT_AI_HARNESS ? [DEFAULT_AI_HARNESS] as const : []),
       ...probedAlternatives.filter((harness) => harness != null),
     ] : [];
-    const available = availableAiHarnesses.includes(fallbackHarness);
+    const available = availableAiHarnesses.includes(requiredHarness);
     const response = {
       status: available ? ("available" as const) : ("unavailable" as const),
       checked_at: checkedAt,
