@@ -1,5 +1,7 @@
 # LinkSense 桌面端方案总览（2026-11-17）
 
+> **已取代（2026-12-11）。** 本文是 Go + MyGo 方案的整理稿。该方案对应的 `apps/desktop` 已于 2026-12-11 删除，现行实现是 `apps/desktop-next`（Electron），见 [Desktop README](../../apps/desktop-next/README.md) 与 [删除记录](./linksense-desktop-parity-2026-12-11.md)。文中指向 `apps/desktop` 的路径、任务编号与估时均为历史记录。
+
 > 这是当前最新方案的整理稿，供评审与沟通使用。权威细节以两份原文为准：
 > [方案 v2](../research/linksense-desktop-dual-mode-plan-2026-11-16.md) · [任务拆解](./linksense-desktop-dual-mode-task-breakdown-2026-11-16.md)。
 >

@@ -1,4 +1,4 @@
-# LinkSense Desktop：旧 Go 端与 Electron 端能力对齐审计（2026-12-11）
+# LinkSense Desktop：旧 Go 端删除记录与能力对齐审计（2026-12-11）
 
 ## 结论
 
@@ -6,16 +6,25 @@
 
 2026-12-11 产品决策：本地任务保持设备级，远程控制 v1 不做（不移植）。这两项已不再是删除旧端的阻塞项；剩余阻塞项见“删除旧端的前置条件”。
 
-但现在还不能删除 `apps/desktop`。旧端仍有两类能力没有被新端完整承接：
+2026-12-11 已删除旧端。`apps/desktop`（MyGo/Go 应用）、`apps/web` 中的旧宿主适配与内嵌工作台、服务端远程控制路由与契约、以及 `desktop:*` 根脚本均已移除，分四个提交落地：
+
+- `758e7c7c` refactor(api): remove the desktop remote control routes and contracts
+- `33a8d7ae` refactor(web): remove the Go desktop host integration
+- `5e577cb5` chore(scripts): remove the Go desktop build and release scripts
+- `d84e0b88` chore(desktop): remove the Go desktop app
+
+下文的对齐矩阵保留为删除依据；“前置条件”记录删除时各项的状态。仍未被新端承接的两类能力不再是删除阻塞项，而是后续工作：
 
 1. **系统级桌面能力**：审批/完成通知、电源保持、诊断导出已在本地任务上落地；云端任务通知、锁屏/休眠撤销 Computer Use 仍未完成。
-2. **分发与企业能力**：固定实例/托管配置、Developer ID 公证与静默更新、Windows 安装器仍未完成；这些可以按首发范围取舍，但必须在删除旧端前明确。
+2. **分发与企业能力**：固定实例/托管配置、Developer ID 公证与静默更新、Windows 安装器仍未完成；按首发范围取舍。
 
 本地任务范围已定为设备级：`CODEX_HOME` 和 core SQLite 归这台电脑，不随账号隔离，纯本地任务不随登录/退出/切换实例重启。旧端的账号级 `CODEX_HOME` 派生不再保留。
 
 本次已补齐服务器模型代理：新端登录 LinkSense 后，本地 Codex 可以通过主进程回环代理使用服务器上配置的模型，不再只是把模型名注入 Codex。该链路已用真实 Codex 子进程跑通一个完整回合（见“验证”）。
 
-## 对齐矩阵
+## 对齐矩阵（删除前的对比）
+
+“旧端”一列描述的是已删除的 `apps/desktop` 在删除前的行为，保留作为取舍依据，不再对应仓库中的代码。
 
 状态说明：
 
@@ -63,15 +72,19 @@
 | 六语言 | Web + Go locale | 桌面 renderer 六语言，`zh-CN` 默认/回退 | 已覆盖 | 保留 |
 | 主题/窗口外观 | 沉浸式标题栏、原生控件避让 | 原生标题栏、侧栏、Orca 风格、light/dark/system | 已覆盖 | 保留 |
 
-## 删除旧端的前置条件
+## 删除旧端的前置条件（删除时的状态）
 
-### P0：删除前必须完成
+### P0：删除前必须完成（已全部满足）
 
 1. **本地任务范围**：已拍板为设备级，保留现状，不再需要 per-account core DB + Codex home。
 2. **服务器切换语义**：服务器模型代理的切换安全已覆盖（relay 使用中会重启 core，旧回合不能继续使用新账号的服务器模型）。
 3. **远程控制**：已拍板 v1 不做，不移植。
 4. **系统通知**：本地任务的审批/完成通知与点击定位已覆盖；云端任务通知按产品需要再补。
-5. **根脚本/文档/CI 切换**：删除 `apps/desktop` 前把 `desktop:*` 脚本、release runbook、CI、资源清单、测试入口切到 `desktop-next`，避免删完才发现构建链断裂。
+5. **根脚本/文档/CI 切换**：已删除 `desktop:*` 脚本，入口统一为 `desktop-next:*`；CI 未引用任何 `desktop:*` 脚本，无需改动。带日期的旧方案稿与发布手册保留为历史记录并在文首标注已取代。
+
+### 删除时的已知遗留
+
+`scripts/deployment.test.mjs` 的 “workspace image installs receive every manifest” 用例要求 api/runner/web 三个 Dockerfile 在 `pnpm install` 前 COPY workspace 内每个 `package.json`。`apps/desktop-next/package.json` 自 `15a80598` 起进入 workspace 后该用例即为红。实测补上 COPY 会让三个服务端镜像的依赖层多装约 0.9 GB（`node_modules` 2.0 GB → 2.9 GB），并引入 electron、codex 原生二进制下载；不补 COPY 时 `pnpm install --frozen-lockfile` 退出码为 0，镜像构建不受影响。是否为服务端镜像引入桌面端依赖，待产品决定。
 
 ### P1：正式外部分发前完成
 
@@ -131,11 +144,3 @@
 - `apps/desktop-next/src/main/index.ts`
 - `apps/desktop-next/test/localModelRelay.test.ts`
 - `apps/desktop-next/test/localModelRelayCodex.test.ts`
-- `apps/desktop/local_codex_relay.go`
-- `apps/desktop/local_codex_host.go`
-- `apps/desktop/remote_control.go`
-- `apps/desktop/diagnostics.go`
-- `apps/desktop/local_codex_notifications.go`
-- `apps/desktop/local_codex_power.go`
-- `apps/desktop/config.go`
-- `apps/desktop/server_profile.go`

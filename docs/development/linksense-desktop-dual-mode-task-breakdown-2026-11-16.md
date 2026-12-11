@@ -1,5 +1,7 @@
 # LinkSense 桌面端双模式任务拆解
 
+> **已取代（2026-12-11）。** 本拆解对应的 `apps/desktop`（Go + MyGo）已于 2026-12-11 删除，`desktop:*` 脚本与 Web 内嵌工作台一并移除。现行实现是 `apps/desktop-next`（Electron），见 [Desktop README](../../apps/desktop-next/README.md) 与 [删除记录](./linksense-desktop-parity-2026-12-11.md)。下文的任务表、提交记录与 `apps/desktop` 路径仅作历史归档。
+
 日期：2026-11-16，2026-11-24 修订。依据：[桌面端双模式方案 v2](../research/linksense-desktop-dual-mode-plan-2026-11-16.md)。
 
 > 2026-11-17 修订：壳改为 Go + mygo；按"完整桌面客户端"重排任务，新增主窗口 webview、桌面宿主适配层、本地 runner supervisor；computer use 按已有初稿扩展而非重写。

@@ -1,5 +1,7 @@
 # LinkSense macOS 工作台发布与验收手册
 
+> **已取代（2026-12-11）。** 本手册描述的 `apps/desktop`（MyGo/Go）应用及其 `desktop:*` 构建、白盒、签名更新流程已随该应用删除，文中的 `../../apps/desktop/README.md` 链接不再有效。现行桌面应用是 `apps/desktop-next`（Electron），开发与打包入口见 [Desktop README](../../apps/desktop-next/README.md) 和根 `desktop-next:*` 脚本；删除范围与遗留见 [删除记录](./linksense-desktop-parity-2026-12-11.md)。本文仅保留为旧发布流程的历史记录，其中与签名、公证、Gatekeeper 验收相关的通用要求仍可参考。
+
 当前发布对象是 Apple Silicon 上的 LinkSense 工作台。产品行为、开发命令与更新源配置见 [Desktop README](../../apps/desktop/README.md#desktop-workbench)。[旧版云端工具桥接](linksense-desktop-v1-cloud-local-tools-2026-11-26.md) 有单独的历史验收记录。
 
 ## 1. 准备

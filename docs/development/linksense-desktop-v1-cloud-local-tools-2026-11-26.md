@@ -1,5 +1,7 @@
 # LinkSense Mac 客户端 v1：云 Codex + 本机工具（文件 / 命令 / 桌面 / 浏览器）
 
+> **2026-12-11 补充：** 下文“已被取代”声明里指向的 `apps/desktop/README.md` 与发布手册所描述的应用均已删除。现行桌面应用是 `apps/desktop-next`（Electron），见 [Desktop README](../../apps/desktop-next/README.md)。
+
 > **已被取代（2026-12-04）。** 本文仅保留旧云端工具桥的历史记录，不再作为
 > 当前桌面工作台的功能或验收依据。当前 macOS 方案使用用户已安装的本机 Codex，
 > 复用远程 LinkSense 模型配置；本机与云端会话相互隔离，本机历史不进入云端 Web，
