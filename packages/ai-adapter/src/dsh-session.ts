@@ -68,6 +68,20 @@ const settingsSchema = z.object({
     PATH: z.string().min(1),
     BASH_ENV: z.string().min(1).optional(),
   }).optional(),
+  /**
+   * LinkSense's core business-tool MCP servers, keyed by server name. Each is
+   * declared on the ACP session, so DSH mounts its native mcp-client plugin
+   * inside the session's own Agent scope and names the tools
+   * `mcp__<server>__<tool>`, as they are for Pi.
+   */
+  mcpServers: z.record(
+    z.string().regex(/^[A-Za-z0-9_-]{1,32}$/u),
+    z.strictObject({
+      command: z.string().min(1),
+      args: z.array(z.string()),
+      env: z.record(z.string().min(1), z.string()),
+    }),
+  ).optional(),
 });
 type Settings = z.infer<typeof settingsSchema>;
 type OpenDshSessionInput = Settings & {
@@ -137,6 +151,16 @@ export async function openDshSession(
     hostDisconnectTimeoutMs: disconnectTimeoutMs,
     startupTimeoutMs: 10_000,
     reconnect: { maxElapsedMs: disconnectTimeoutMs },
+    ...(settings.mcpServers === undefined ? {} : {
+      mcpServers: Object.fromEntries(Object.entries(settings.mcpServers).map(
+        ([name, server]) => [name, {
+          command: server.command,
+          args: server.args,
+          // ACP carries env as ordered name/value entries.
+          env: Object.entries(server.env).map(([key, value]) => ({ name: key, value })),
+        }],
+      )),
+    }),
   }, profileName);
   if (checkpoint) {
     const schema = harness.lifecycleStateSchema;
@@ -199,8 +223,9 @@ export async function openDshSession(
           typeof options.prompt !== "string" ||
           used
         ) {
-          // LinkSense business tools and skills are a later scope; the harness's
-          // own builtin tools (read, write, edit, bash, search) are enabled.
+          // Business tools arrive through the session's MCP servers and the
+          // harness's builtin tools stay enabled; host-supplied tools and
+          // skills are not part of this runtime's contract.
           throw unsupported("DSH session accepts one text prompt with the authorized model and no host tools or skills");
         }
         used = true;

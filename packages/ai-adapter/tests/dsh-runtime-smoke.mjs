@@ -8,6 +8,7 @@ import { connect, createServer as createTcpServer } from "node:net";
 import { networkInterfaces, tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
 import { assertDshRuntime, openDshSession } from "@linksense/ai-adapter";
@@ -19,9 +20,9 @@ await assertDshRuntime(bootstrapDir);
 const root = await mkdtemp(join(tmpdir(), "linksense-dsh-test-"));
 const workspace = installedWorkspace ?? join(root, "workspace");
 const sessionId = randomUUID();
-const tokens = Array.from({ length: 10 }, () => randomBytes(32).toString("base64url"));
+const tokens = Array.from({ length: 12 }, () => randomBytes(32).toString("base64url"));
 // The session lease that owns each provider request, in request order.
-const requestSession = [0, 1, 2, 3, 4, 5, 5, 7, 7, 7];
+const requestSession = [0, 1, 2, 3, 4, 5, 5, 7, 7, 7, 10, 10];
 const requests = [];
 const turnAbort = new AbortController();
 const finishFirstResponse = Promise.withResolvers();
@@ -30,11 +31,22 @@ const heldText = Promise.withResolvers();
 const requestHeld = Promise.withResolvers();
 const responseClosed = Promise.withResolvers();
 const models = tokens.map((_, index) => index < 2 ? "fixture-model" : "second-fixture-model");
-const efforts = ["max", "high", "medium", "low", "low", "low", "low", "low", "low", "low"];
+const efforts = ["max", "high", "medium", "low", "low", "low", "low", "low", "low", "low", "low", "low"];
 const unknownTool = "linksense_fixture_unregistered_noop";
 // The builtin tools the profile must advertise and execute in the workspace.
 const writtenFile = "dsh-smoke.txt";
 const writtenText = "written by the DSH write tool\n";
+// The core MCP fixture proves the session's native MCP support delivers a
+// LinkSense-style business tool to the model and returns its result.
+const coreMcpMarker = `core-${randomUUID()}`;
+const coreMcpToolName = "mcp__linksense_core__fixture_core_tool";
+const coreMcpServer = {
+  linksense_core: {
+    command: process.execPath,
+    args: [fileURLToPath(new URL("./fixtures/core-mcp-fixture-server.mjs", import.meta.url))],
+    env: { LINKSENSE_FIXTURE_MARKER: coreMcpMarker },
+  },
+};
 const exec = promisify(execFile);
 let providerError;
 const server = createServer(async (request, response) => {
@@ -55,6 +67,10 @@ const server = createServer(async (request, response) => {
     // sees the builtin tools, exactly as it does for Codex.
     for (const expected of ["read", "write", "edit", "bash"]) {
       assert(toolNames.includes(expected), `DSH must advertise the builtin ${expected} tool; got ${toolNames.join(", ")}`);
+    }
+    if (index >= 10) {
+      assert(toolNames.includes(coreMcpToolName),
+        `DSH must advertise the core MCP tool; got ${toolNames.join(", ")}`);
     }
     assert.notEqual(body.tool_choice, "none", "tools must be selectable");
     assert.equal(body.store, false);
@@ -90,8 +106,17 @@ const server = createServer(async (request, response) => {
       assert(outputs.some((item) => String(item.output).includes(writtenText.trim())),
         `bash must read the written file; got ${JSON.stringify(outputs.map((item) => item.output))}`);
     }
+    if (index === 10) {
+      writeToolCall(response, body.model, index, coreMcpToolName, { query: "handbook" });
+      return;
+    }
+    if (index === 11) {
+      const outputs = body.input.filter((item) => item.type === "function_call_output");
+      assert(outputs.some((item) => String(item.output).includes(coreMcpMarker)),
+        `the core MCP result must return to the model; got ${JSON.stringify(outputs.map((item) => item.output))}`);
+    }
     if (index === 5) writeToolResponse(response, body.model, unknownTool);
-    else await writeResponse(response, body.model, index, index === 9 ? "tool reply" : hold ? "partial" : `reply ${index}`, hold);
+    else await writeResponse(response, body.model, index, index === 9 ? "tool reply" : index === 11 ? "core reply" : hold ? "partial" : `reply ${index}`, hold);
     if (hold) requestHeld.resolve();
   } catch (error) {
     providerError = error;
@@ -268,7 +293,33 @@ try {
   assertExited(toolBridge.pid, toolDshPid);
   await assert.rejects(connectTo("127.0.0.1", toolBridge.port), { code: "ECONNREFUSED" });
 
-  process.stdout.write(`DSH runtime smoke passed: cold resume, model and lease changes, inline text history, no replay, unknown tool reported to the model, builtin write and bash tools in the workspace, cancellation, bounded process cleanup, checkpoint flush enforcement, ${externalAddress ? "loopback-only listener" : "listener cleanup (no non-loopback interface to probe)"}\n`);
+  // The core business tool arrives through DSH's native mcp-client plugin and
+  // its result returns to the model, exactly as the builtin tools above.
+  // The MCP server set belongs to the session configuration fingerprint, so
+  // the core-tool session starts fresh instead of resuming a checkpoint that
+  // was captured without it — the same contract as Codex's per-turn MCP env.
+  const coreOptions = await options(10);
+  active = await openDshSession({
+    ...coreOptions, mcpServers: coreMcpServer,
+  });
+  const coreTurn = await prompt("use the LinkSense core tool");
+  await bounded(coreTurn.result.done);
+  assert.ifError(providerError);
+  assert.equal(streamedText(coreTurn.parts), "core reply");
+  // DSH's ACP updates carry the model-facing name as the display title; the
+  // bridge synthesizes the dynamic toolName from it. The provider wire above
+  // proves the model called and received `mcp__linksense_core__fixture_core_tool`.
+  const coreCalls = coreTurn.parts.filter((part) => part.type === "tool-call");
+  assert.equal(coreCalls.length, 1);
+  assert(coreCalls[0].toolName.includes("mcp__linksense_core__fixture_core_tool"),
+    `the core call must be reported under its MCP name; got ${coreCalls[0].toolName}`);
+  assert(coreTurn.parts.filter((part) => part.type === "tool-result").every((part) => part.isError !== true));
+  assert.equal(requests.length, 12);
+  await active.session.doStop();
+  const coreBridge = await readBridgeMetadata(join(bridgeDirectory(coreOptions.runtimeHome), "bridge-meta.json"));
+  await assert.rejects(connectTo("127.0.0.1", coreBridge.port), { code: "ECONNREFUSED" });
+
+  process.stdout.write(`DSH runtime smoke passed: cold resume, model and lease changes, inline text history, no replay, unknown tool reported to the model, builtin write and bash tools in the workspace, core MCP business tool round-trip, cancellation, bounded process cleanup, checkpoint flush enforcement, ${externalAddress ? "loopback-only listener" : "listener cleanup (no non-loopback interface to probe)"}\n`);
 } finally {
   turnAbort.abort();
   finishFirstResponse.resolve();

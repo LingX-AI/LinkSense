@@ -25,6 +25,11 @@ type OpenPiSessionInput = {
   model: string;
   contextWindow?: number;
   reasoningEffort: ReasoningEffort;
+  /**
+   * Pi-native MCP server definitions, keyed by server name. LinkSense passes
+   * its core business-tool server here; tools are named `mcp__<server>__<tool>`.
+   */
+  mcpServers?: Record<string, unknown>;
   resumeFrom?: HarnessV1ResumeSessionState;
   signal: AbortSignal;
 };
@@ -69,6 +74,15 @@ export async function openPiSession(
     auth: {},
     reattachInProcess: false,
     thinkingLevel: reasoningEffort,
+    ...(input.mcpServers === undefined
+      ? {}
+      : {
+          // Match Codex's core tool budget: human-blocking calls (forms and
+          // confirmations) wait on the turn's cancellation, not a client timer.
+          mcpServers: Object.fromEntries(Object.entries(input.mcpServers).map(
+            ([name, server]) => [name, withPiCoreToolTimeout(server)],
+          )),
+        }),
     providers: {
       linksense: {
         baseUrl: gatewayBaseUrl,
@@ -151,4 +165,16 @@ export async function openPiSession(
 
 function unsupported(message: string): HarnessCapabilityUnsupportedError {
   return new HarnessCapabilityUnsupportedError({ harnessId: "pi", message });
+}
+
+/**
+ * Human-blocking core tools (forms, confirmations) wait on the turn's
+ * cancellation, matching Codex's effectively unbounded core tool timeout.
+ * Pi measures its per-request budget in seconds, but its timer must stay
+ * within Node's 32-bit millisecond range: 24 days is effectively unbounded
+ * for a turn, which the caller's abort signal ends.
+ */
+function withPiCoreToolTimeout(server: unknown): unknown {
+  if (typeof server !== "object" || server === null || Array.isArray(server)) return server;
+  return { ...server, timeout: 24 * 24 * 60 * 60 };
 }

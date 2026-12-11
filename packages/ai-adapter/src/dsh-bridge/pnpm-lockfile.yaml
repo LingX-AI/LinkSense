@@ -198,6 +198,9 @@ importers:
       '@deepseek-ai/dsh':
         specifier: 0.2.2-rc.5
         version: 0.2.2-rc.5(bebd6658495bc4cc6e5c71ade9e241e4)
+      '@deepseek-ai/dsh-mcp-client':
+        specifier: 0.2.2-rc.5
+        version: 0.2.2-rc.5(8d8be0b795e487b284dc18cb04e09599)
       '@modelcontextprotocol/sdk':
         specifier: 1.32.2
         version: 1.32.2(zod@4.6.7)

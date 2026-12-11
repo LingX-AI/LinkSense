@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createServer, type ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import type { HarnessV1Session, HarnessV1StreamPart } from "@ai-sdk/harness";
 import { expect, it } from "vitest";
@@ -309,6 +310,87 @@ it("runs Pi's builtin write and bash tools in the task workspace", { timeout: 15
     const { readFile } = await import("node:fs/promises");
     expect(await readFile(join(workspace, writtenFile), "utf8")).toBe(writtenText);
     expect(requests).toHaveLength(3);
+  } finally {
+    server.closeAllConnections();
+    const closed = new Promise<void>((resolve) => server.close(() => resolve()));
+    try {
+      await Promise.all([session?.doDestroy(), closed]);
+    } finally {
+      await rm(workspace, { recursive: true, force: true });
+    }
+  }
+});
+
+it("delivers a core business tool through Pi's native MCP support", { timeout: 15_000 }, async () => {
+  const workspace = await mkdtemp(join(tmpdir(), "linksense-pi-mcp-"));
+  const token = randomBytes(32).toString("base64url");
+  const marker = `core-${randomUUID()}`;
+  const coreToolName = "mcp__linksense_core__fixture_core_tool";
+  const requests: Array<z.infer<typeof requestSchema>> = [];
+  let fixtureError: unknown;
+  const server = createServer(async (request, response) => {
+    try {
+      expect(request.headers.authorization).toBe(`Bearer ${token}`);
+      let body = "";
+      request.setEncoding("utf8");
+      for await (const chunk of request) body += chunk;
+      const parsed = requestSchema.parse(JSON.parse(body));
+      const index = requests.push(parsed) - 1;
+      expectBuiltinTools(parsed);
+      expect(parsed.tools?.map(({ name }) => name)).toContain(coreToolName);
+      if (index === 0) {
+        respondWithToolCall(response, index, coreToolName, { query: "handbook" });
+        return;
+      }
+      const outputs = parsed.input.filter((item) => typedInputItem(item)?.type === "function_call_output");
+      expect(outputs.some((item) => JSON.stringify(item).includes(marker)),
+        "the core MCP result must return to the model");
+      respond(response, index, false);
+    } catch (error) {
+      fixtureError = error;
+      if (response.headersSent) response.destroy();
+      else response.writeHead(400).end();
+    }
+  });
+
+  let session: HarnessV1Session | undefined;
+  try {
+    await new Promise<void>((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(0, "127.0.0.1", resolve);
+    });
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("Fixture has no TCP port");
+    session = (await openPiSession({
+      sessionId: randomUUID(),
+      workspace,
+      model,
+      signal: AbortSignal.timeout(10_000),
+      gatewayBaseUrl: `http://127.0.0.1:${address.port}/v1`,
+      gatewayToken: token,
+      reasoningEffort: "max",
+      mcpServers: {
+        linksense_core: {
+          command: process.execPath,
+          args: [fileURLToPath(new URL("./fixtures/core-mcp-fixture-server.mjs", import.meta.url))],
+          env: { LINKSENSE_FIXTURE_MARKER: marker },
+        },
+      },
+    })).session;
+    const parts: HarnessV1StreamPart[] = [];
+    await (await session.doPromptTurn({
+      prompt: "use the LinkSense core tool",
+      skills: [],
+      tools: [],
+      emit: (part) => { parts.push(part); },
+    })).done;
+    expect(fixtureError).toBeUndefined();
+    expect(parts.filter((part) => part.type === "tool-call").map(({ toolName }) => toolName))
+      .toEqual([coreToolName]);
+    expect(parts.filter((part) => part.type === "tool-result").every((part) => part.isError !== true))
+      .toBe(true);
+    expect(parts).toContainEqual(expect.objectContaining({ type: "text-delta", delta: "reply" }));
+    expect(requests).toHaveLength(2);
   } finally {
     server.closeAllConnections();
     const closed = new Promise<void>((resolve) => server.close(() => resolve()));
