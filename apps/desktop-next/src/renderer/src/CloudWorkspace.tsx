@@ -1077,7 +1077,9 @@ export function CloudWorkspace({
             <div className="main-title">{title}</div>
             {signedIn && (
               <span className="cloud-title-meta">
-                <span className="execution-mode-badge">{t('mode.cloud')}</span>
+                {!sidebarOpen && (
+                  <span className="execution-mode-badge">{t('mode.cloud')}</span>
+                )}
                 {harness ?? t('cloud.meta.agent')}
                 {harness && harness !== 'codex'
                   ? t('cloud.meta.textSession')

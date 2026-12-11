@@ -564,6 +564,16 @@ export function Sidebar({
           >
             <IconSidebarToggle open size={18} />
           </button>
+          <ExecutionModeSwitch
+            mode="local"
+            tabIndex={open ? 0 : -1}
+            onChange={(mode) => {
+              if (mode === 'cloud') {
+                hideSidebarPreview()
+                onOpenCloud()
+              }
+            }}
+          />
         </div>
 
         <div
@@ -666,19 +676,6 @@ export function Sidebar({
                 <IconBookOpen size={16} />
                 <span className="nav-label">{t('nav.knowledge')}</span>
               </button>
-
-              <div className="execution-mode-switch-row">
-                <ExecutionModeSwitch
-                  mode="local"
-                  tabIndex={open ? 0 : -1}
-                  onChange={(mode) => {
-                    if (mode === 'cloud') {
-                      hideSidebarPreview()
-                      onOpenCloud()
-                    }
-                  }}
-                />
-              </div>
 
               {cloudTasksSignedIn && cloudTasks.length > 0 && (
                 <>

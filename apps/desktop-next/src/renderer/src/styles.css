@@ -358,6 +358,7 @@ body.sidebar-resize-active * {
   flex-direction: column;
 }
 .sidebar-titlebar {
+  gap: 8px;
   justify-content: flex-start;
   padding: 0 12px;
 }
@@ -1101,10 +1102,6 @@ body.sidebar-resize-active * {
 
 .cloud-title-meta .execution-mode-badge {
   margin-right: 6px;
-}
-
-.execution-mode-switch-row {
-  margin: 2px 10px 8px;
 }
 
 .execution-mode-switch {

@@ -1274,7 +1274,7 @@ export function App() {
           <IconSidebarToggle open={false} size={18} />
         </button>
       )}
-      {activeView === 'chat' && (
+      {activeView === 'chat' && !sidebarOpen && (
         <span className="execution-mode-badge">{t('mode.local')}</span>
       )}
       <div className="main-title">
