@@ -1,4 +1,4 @@
-export { PrivacyMasker } from "./masker.js";
+export { PrivacyMasker, partialPlaceholderTail } from "./masker.js";
 export type { MaskContext, PrivacyMaskHit } from "./masker.js";
 export {
   InvalidPrivacyMaskingRegex,

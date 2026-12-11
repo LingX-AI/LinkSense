@@ -647,6 +647,94 @@ describe("ModelGateway privacy masking", () => {
     expect(reports).toHaveLength(0);
   });
 
+  it.each([
+    { transport: "whole JSON", tool: "function_call", stream: false },
+    { transport: "SSE function call", tool: "function_call", stream: true },
+    { transport: "SSE MCP call", tool: "mcp_call", stream: true },
+  ])("restores rewritten tool arguments in $transport", async ({ tool, stream }) => {
+    const value = 'fixture"with\\slashes\nand a newline';
+    const unknown = "{{ term_0123456789ABCDEF }}";
+    const expectedArguments = JSON.stringify({
+      changedCase: value,
+      addedSpaces: value,
+      both: value,
+      unknown,
+    });
+    const deltaEvent = `response.${tool}_arguments.delta`;
+    const upstream = await startUpstream(async (request, response) => {
+      const placeholder = placeholderIn(await readJson(request));
+      if (placeholder === null) throw new Error("expected a masked value");
+      const separator = placeholder.lastIndexOf("_");
+      const changedCase =
+        placeholder.slice(0, separator).toLowerCase() +
+        placeholder.slice(separator).toUpperCase();
+      const args = JSON.stringify({
+        changedCase,
+        addedSpaces: `{{  ${placeholder.slice(2, -2)}   }}`,
+        both: `{{ ${changedCase.slice(2, -2)} }}`,
+        unknown,
+      });
+      const payload = {
+        id: "rewritten-arguments",
+        status: "completed",
+        output: [{ id: "item-1", type: tool, name: "run", arguments: args }],
+      };
+
+      if (!stream) {
+        writeJson(response, 200, payload);
+        return;
+      }
+      response.writeHead(200, { "content-type": "text/event-stream" });
+      for (const delta of args) {
+        writeSse(response, deltaEvent, {
+          type: deltaEvent,
+          output_index: 0,
+          item_id: "item-1",
+          delta,
+        });
+      }
+      writeSse(response, "response.completed", {
+        type: "response.completed",
+        response: payload,
+      });
+      response.end();
+    });
+    const gateway = await startGateway();
+    const lease = gateway.issueLease({
+      ...leaseMetering,
+      conversationId: "restore-rewritten-arguments",
+      revision: 1,
+      upstreamBaseUrl: `${upstream.baseUrl}/v1`,
+      apiKey: "provider-key",
+      protocolMode: "native_responses",
+      model: "model-a",
+      privacyMasking: { ...masking, words: [value] },
+    });
+
+    const response = await requestGateway(gateway, lease.token, {
+      model: "model-a",
+      input: value,
+      stream,
+    });
+
+    expect(response.status).toBe(200);
+    const expected = { output: [{ type: tool, arguments: expectedArguments }] };
+    if (!stream) {
+      expect(await response.json()).toMatchObject(expected);
+      return;
+    }
+    const events = await readSse(response);
+    const restoredArguments = events
+      .filter((entry) => entry.event === deltaEvent)
+      .map(({ data }) => data.delta)
+      .join("");
+    expect(restoredArguments).toBe(expectedArguments);
+    expect(events.at(-1)).toMatchObject({
+      event: "response.completed",
+      data: { response: expected },
+    });
+  });
+
   it("restores a placeholder split between two native stream deltas", async () => {
     let placeholder = "";
     const upstream = await startUpstream(async (request, response) => {

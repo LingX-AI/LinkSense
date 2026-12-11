@@ -3,6 +3,7 @@ import { createHmac } from "node:crypto";
 import {
   MAX_ADVANCED_PRIVACY_MASKING_HITS,
   MAX_ADVANCED_PRIVACY_MASKING_TEXT_LENGTH,
+  privacyMaskingKindValues,
   privacyMaskingPersonalKindValues,
   type PrivacyMaskingAction,
   type PrivacyMaskingKind,
@@ -66,11 +67,44 @@ const CACHE_MAX_CHARS = 8_000_000;
 
 // These detectors can depend on a label that is absent from a later echo.
 const contextualKinds = new Set<PrivacyMaskingKind>(["PASSWORD", "SECRET", "BANK_CARD"]);
-const placeholderPattern = /\{\{([A-Z][A-Z0-9_]*)_([0-9a-f]{16,32})\}\}/gu;
+const canonicalPlaceholderPattern = /\{\{([A-Z][A-Z0-9_]*)_([0-9a-f]{16,32})\}\}/gu;
+const placeholderPadding = " *";
+const placeholderHex = "[0-9a-fA-F]";
+const completePlaceholderHash = `${placeholderHex}{${HASH_LENGTH},${MAX_HASH_LENGTH}}`;
+const restorablePlaceholderPattern = new RegExp(
+  String.raw`\{\{${placeholderPadding}([A-Za-z][A-Za-z0-9_]*)_(${completePlaceholderHash})${placeholderPadding}\}\}`,
+  "gu",
+);
+const leadingPlaceholderPadding = new RegExp(`^${placeholderPadding}`, "u");
+const partialPlaceholderHashPattern = new RegExp(
+  String.raw`^(?:${placeholderHex}{0,${MAX_HASH_LENGTH}}|${completePlaceholderHash}${placeholderPadding}\}?)$`,
+  "u",
+);
 const jsonWhitespace = /[ \t\r\n]/u;
 const jsonDelimiter = /[ \t\r\n,:{}\[\]]/u;
 const wordRunePattern = /(?:(?![\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}])[\p{L}\p{N}_])/u;
 const digitRunePattern = /\p{Nd}/u;
+
+/** Hold a trailing prefix that could become a restorable placeholder in the next delta. */
+export function partialPlaceholderTail(text: string): number {
+  const braceTail = text.endsWith("{") ? 1 : 0;
+  const start = text.lastIndexOf("{{");
+  if (start < 0 || text.includes("}}", start + 2)) return braceTail;
+
+  const body = text.slice(start + 2).replace(leadingPlaceholderPadding, "");
+  if (/[^A-Za-z0-9_ }]/u.test(body)) return braceTail;
+  const upperBody = body.toUpperCase();
+  for (const kind of privacyMaskingKindValues) {
+    if (kind.startsWith(upperBody)) return text.length - start;
+    if (
+      upperBody.startsWith(`${kind}_`) &&
+      partialPlaceholderHashPattern.test(body.slice(kind.length + 1))
+    ) {
+      return text.length - start;
+    }
+  }
+  return braceTail;
+}
 
 function escapeJsonString(value: string): string {
   return JSON.stringify(value).slice(1, -1);
@@ -285,7 +319,7 @@ export class PrivacyMasker {
         }
       }
     };
-    for (const match of text.matchAll(placeholderPattern)) {
+    for (const match of text.matchAll(canonicalPlaceholderPattern)) {
       assertWithinScanBudget(deadline);
       collect(match.index);
       offset = match.index + match[0].length;
@@ -447,13 +481,15 @@ export class PrivacyMasker {
     context: MaskContext = "plain",
   ): string {
     if (text.length === 0 || !text.includes("{{")) return text;
-    return text.replace(placeholderPattern, (placeholder) => {
-      const value = this.values.get(placeholder)?.value;
-      if (value === undefined) return placeholder;
-      return context === "embedded-json"
-        ? escapeJsonString(value)
-        : value;
-    });
+    return text.replace(
+      restorablePlaceholderPattern,
+      (placeholder, kind: string, hash: string) => {
+        const canonical = `{{${kind.toUpperCase()}_${hash.toLowerCase()}}}`;
+        const value = this.values.get(canonical)?.value;
+        if (value === undefined) return placeholder;
+        return context === "embedded-json" ? escapeJsonString(value) : value;
+      },
+    );
   }
 
   /** The placeholders this run knows; restore leaves anything else alone. */

@@ -141,7 +141,9 @@ The gateway restores:
 - function and MCP argument strings, with one extra JSON escaping layer so values
   containing quotes, backslashes, or newlines remain valid JSON.
 
-An unknown placeholder is left as it is; the gateway never guesses a value.
+A registered placeholder still resolves if its ASCII letter case changes or
+spaces are added just inside its braces. Unknown placeholders are forwarded
+exactly as received.
 
 ## Failure behavior
 
