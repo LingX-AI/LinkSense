@@ -86,6 +86,12 @@ const api: LinkSenseApi = {
     return () => ipcRenderer.off('core:restarted', listener)
   },
 
+  onOpenTask(cb) {
+    const listener = (_e: Electron.IpcRendererEvent, taskId: string) => cb(taskId)
+    ipcRenderer.on('notifications:open-task', listener)
+    return () => ipcRenderer.off('notifications:open-task', listener)
+  },
+
   pickDirectory(): Promise<string | null> {
     return ipcRenderer.invoke('dialog:pick-directory') as Promise<string | null>
   },

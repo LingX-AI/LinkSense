@@ -470,7 +470,11 @@ function startCore(): CoreClient {
     ipcMain.on('core:permission-response', onResponse)
     pendingRequests.set(key, cleanup)
     win.webContents.send('core:permission-request', { key, params })
-    notifications?.approval(key)
+    const request = params as { task_id?: unknown }
+    notifications?.approval(
+      key,
+      typeof request.task_id === 'string' ? request.task_id : '',
+    )
   })
 
   client.on('exit', (code: number | null, signal: string | null) => {
@@ -1459,6 +1463,7 @@ app.whenReady().then(async () => {
   notifications = createSystemNotificationController({
     isFocused: () => win?.isFocused() === true,
     showWindow,
+    openTask: taskId => win?.webContents.send('notifications:open-task', taskId),
   })
   installApplicationMenu()
   powerMonitor.on('suspend', () => {

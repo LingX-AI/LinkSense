@@ -42,10 +42,14 @@ function setup(options: {
 } = {}) {
   FakeNotification.instances = []
   let windowShown = 0
+  const openedTasks: string[] = []
   const controller = createNotificationController({
     isFocused: () => options.focused === true,
     showWindow: () => {
       windowShown += 1
+    },
+    openTask: taskId => {
+      openedTasks.push(taskId)
     },
     supported: () => options.supported !== false,
     locale: () => options.locale ?? 'en-US',
@@ -55,6 +59,7 @@ function setup(options: {
     controller,
     notifications: FakeNotification.instances,
     shown: () => windowShown,
+    openedTasks,
   }
 }
 
@@ -70,25 +75,26 @@ test('notification copy follows the six supported language families', () => {
 
 test('notifications are suppressed while the window is focused', () => {
   const { controller, notifications } = setup({ focused: true })
-  controller.approval('request-1')
+  controller.approval('request-1', 'task-1')
   controller.completed('task-1')
   assert.equal(notifications.length, 0)
 })
 
-test('an approval notification focuses the app when clicked', () => {
-  const { controller, notifications, shown } = setup()
-  controller.approval('request-1')
+test('an approval notification focuses the app and opens its task when clicked', () => {
+  const { controller, notifications, shown, openedTasks } = setup()
+  controller.approval('request-1', 'task-1')
   assert.equal(notifications.length, 1)
   assert.equal(notifications[0]?.options.title, 'LinkSense')
   assert.equal(notifications[0]?.options.silent, true)
   notifications[0]?.clickNow()
   assert.equal(shown(), 1)
+  assert.deepEqual(openedTasks, ['task-1'])
   assert.equal(notifications[0]?.closed, 1)
 })
 
 test('resolving an approval closes its notification', () => {
   const { controller, notifications } = setup()
-  controller.approval('request-1')
+  controller.approval('request-1', 'task-1')
   controller.resolve('request-1')
   assert.equal(notifications[0]?.closed, 1)
   controller.resolve('request-1')
@@ -108,7 +114,7 @@ test('completion notifications are replaced and can be dismissed by a new turn',
 
 test('unsupported platforms never create a notification', () => {
   const { controller, notifications } = setup({ supported: false })
-  controller.approval('request-1')
+  controller.approval('request-1', 'task-1')
   controller.completed('task-1')
   assert.equal(notifications.length, 0)
 })

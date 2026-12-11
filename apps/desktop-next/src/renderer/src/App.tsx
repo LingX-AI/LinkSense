@@ -686,6 +686,10 @@ export function App() {
     [dropIfDraft],
   )
 
+  useEffect(() => {
+    return window.linksense.onOpenTask(selectTask)
+  }, [selectTask])
+
   const selectProject = useCallback(
     (pid: string | null) => {
       setActiveView('chat')

@@ -41,7 +41,7 @@ export interface NativeNotification {
 }
 
 export interface NotificationController {
-  approval(id: string): void
+  approval(id: string, taskId: string): void
   resolve(id: string): void
   completed(taskId: string): void
   dismissCompleted(taskId: string): void
@@ -57,6 +57,7 @@ export interface NotificationOptions {
 export function createNotificationController(options: {
   isFocused: () => boolean
   showWindow: () => void
+  openTask?: (taskId: string) => void
   locale: () => string
   supported: () => boolean
   create: (options: NotificationOptions) => NativeNotification
@@ -70,7 +71,7 @@ export function createNotificationController(options: {
     notification.close()
   }
 
-  const show = (key: string, kind: NotificationKind) => {
+  const show = (key: string, kind: NotificationKind, taskId: string) => {
     if (!options.supported() || options.isFocused()) return
     close(key)
     const notification = options.create({
@@ -81,15 +82,16 @@ export function createNotificationController(options: {
     notification.on('click', () => {
       close(key)
       options.showWindow()
+      if (taskId) options.openTask?.(taskId)
     })
     active.set(key, notification)
     notification.show()
   }
 
   return {
-    approval: id => show(`approval:${id}`, 'approval'),
+    approval: (id, taskId) => show(`approval:${id}`, 'approval', taskId),
     resolve: id => close(`approval:${id}`),
-    completed: taskId => show(`completed:${taskId}`, 'completed'),
+    completed: taskId => show(`completed:${taskId}`, 'completed', taskId),
     dismissCompleted: taskId => close(`completed:${taskId}`),
     closeAll: () => {
       for (const notification of active.values()) notification.close()
