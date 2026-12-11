@@ -258,6 +258,27 @@ describe("Core MCP module registry", () => {
     })
   })
 
+  it("hides the blocking user form from runtimes without a native form channel", async () => {
+    const request = formBrokerFetch({ action: "accept", content: { scope: "full" } })
+    const registry = createCoreMcpRegistry({
+      environment: defaultEnvironment(),
+      fetch: request,
+      unavailableToolNames: ["request_user_form"],
+    })
+    expect(registry.tools.map((tool) => tool.name)).not.toContain("request_user_form")
+    // The rest of the interactive-form module stays available.
+    expect(registry.tools.map((tool) => tool.name)).toContain("emit_application_event")
+    await expect(registry.callTool({
+      toolName: "request_user_form",
+      argumentsValue: {
+        message: "请选择范围",
+        fields: [{ id: "scope", label: "范围", control: "text", required: true }],
+      },
+      signal: new AbortController().signal,
+    })).rejects.toMatchObject({ name: "CoreMcpToolUnavailableError" })
+    expect(request).not.toHaveBeenCalled()
+  })
+
   it("guides file delivery through explicit final-answer links without promoting process files", () => {
     const registry = createCoreMcpRegistry({ mode: "default", environment: defaultEnvironment() })
     const description = registry.tools.find((tool) => tool.name === "register_artifact")?.description

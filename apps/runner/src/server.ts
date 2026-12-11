@@ -100,6 +100,7 @@ import {
   type SubAgentReadRuntimeInput,
 } from "./process-pool.js";
 import type { HarnessRuntime } from "./harness/runtime.js";
+import { harnessPromptBudgetExceeded } from "./harness/runtime.js";
 import { maxHarnessTextCharacters } from "./harness/protocol.js";
 import { RuntimeCleanupError } from "./runtime-cleanup.js";
 import type { StartOperationState } from "./start-operation.js";
@@ -357,12 +358,21 @@ export const startTurnBodySchema = z
       body.context.userInput.length > maxHarnessTextCharacters ||
       body.context.approvedPlanImplementation || body.context.requireFinalResponse ||
       body.context.automationExecution || body.context.applicationInstructions ||
-      body.context.officeSelectionContext || body.context.attachments.length ||
+      body.context.officeSelectionContext ||
       body.context.priorityPlugins.length || body.context.prioritySkills.length ||
-      body.context.selectedKnowledgeBases?.length || body.capabilities.length ||
-      body.mcpServers.length || Object.keys(body.environment).length
+      body.capabilities.length ||
+      body.mcpServers.length || Object.keys(body.environment).length ||
+      // The composed prompt adds attachment and knowledge-selection sections
+      // to the user input; the whole prompt must stay within the child budget.
+      harnessPromptBudgetExceeded({
+        text: body.context.userInput,
+        attachments: body.context.attachments,
+        ...(body.context.selectedKnowledgeBases === undefined
+          ? {}
+          : { selectedKnowledgeBases: body.context.selectedKnowledgeBases }),
+      })
     )) {
-      context.addIssue({ code: "custom", path: ["harness"], message: "harness_requires_plain_text_turn" });
+      context.addIssue({ code: "custom", path: ["harness"], message: "harness_turn_context_unsupported" });
     }
     validateAuthorizedRuntime(body, context);
     validateModelTransitionSource(body, context);
@@ -2033,6 +2043,12 @@ export function buildRunnerServer(
               expectedRuntimeGeneration: body.expectedRuntimeGeneration,
               appServerProcessLimit: body.appServerProcessLimit,
               text: body.context.userInput,
+              ...(body.context.attachments.length === 0
+                ? {}
+                : { attachments: body.context.attachments }),
+              ...(body.context.selectedKnowledgeBases === undefined
+                ? {}
+                : { selectedKnowledgeBases: body.context.selectedKnowledgeBases }),
               model: body.model,
               reasoningEffort: body.reasoningEffort,
               modelProvider: {

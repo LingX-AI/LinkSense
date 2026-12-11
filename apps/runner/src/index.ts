@@ -10,6 +10,7 @@ import { createLogger } from "./lib/logger.js"
 
 import { alternativeAiHarnessSchema, linksenseRuntimeIdentity } from "@linksense/shared"
 
+import type { CoreToolTurnAuthorizer } from "./core-tool-authorization.js"
 import { prepareManagedBrowserPolicy } from "./browser/policy.js"
 import { cleanupManagedBrowserSession } from "./browser/session-cleanup.js"
 import { loadCodexTemplateFeatureOverrides } from "./codex/template-features.js"
@@ -312,6 +313,9 @@ async function startExecutionRunner(config: RunnerConfig): Promise<void> {
     },
   })
   await modelGateway.start()
+  // Pi and DSH runtimes authorize their own turns' core tool requests; the
+  // array is filled below once the runtimes exist and read on every request.
+  const additionalCoreToolAuthorizers: CoreToolTurnAuthorizer[] = []
   const pool = new AppServerProcessPool({
     command: config.CODEX_BIN,
     processLimit: config.LINKSENSE_RUNNER_APP_SERVER_PROCESS_LIMIT,
@@ -351,6 +355,7 @@ async function startExecutionRunner(config: RunnerConfig): Promise<void> {
     interactiveFormMcpEndpointBase: `http://127.0.0.1:${config.LINKSENSE_RUNNER_PORT}/mcp-interactive-form`,
     knowledgeSearchTimeoutMs:
       config.LINKSENSE_KNOWLEDGE_SEARCH_TIMEOUT_MS,
+    additionalCoreToolAuthorizers,
     runtimeEnvironmentForOwner: async (ownerId) =>
       (await ensureUserRuntime(ownerId)).environment,
     nativeImageTemporaryRootsForOwner: (ownerId) =>
@@ -399,8 +404,12 @@ async function startExecutionRunner(config: RunnerConfig): Promise<void> {
       modelGateway,
       eventSink,
       logger,
+      coreToolEnvironmentFor: (conversationId, tokens) =>
+        pool.coreToolEnvironmentFor(conversationId, "default", tokens),
+      coreMcpServer: { command: process.execPath, args: [...process.execArgv, mcpScript] },
       ...(isWorker && !isHostWorker ? { processIdentity: containerTaskProcessIdentity } : {}),
     })
+    additionalCoreToolAuthorizers.push(runtime)
     return [[harness, runtime] as const]
   })
   const closeHarnesses = () => harnessEntries.map(([, runtime]) => runtime.closeAll())

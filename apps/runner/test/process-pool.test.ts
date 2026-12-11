@@ -1,4 +1,5 @@
 import { execFile, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import {
   mkdir,
@@ -21,6 +22,11 @@ import { z } from "zod";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 import type { ChildProcessFactory } from "../src/codex/json-rpc-client.js";
+import {
+  coreToolTokenMatches,
+  issueCoreToolTokens,
+  type CoreToolTurnAuthorizer,
+} from "../src/core-tool-authorization.js";
 import { opaqueAgentKey } from "../src/codex/event-mapper.js";
 import type { NativePluginActivation } from "../src/codex/native-plugin-manager.js";
 import type { CodexTurn } from "../src/codex/protocol.js";
@@ -1490,6 +1496,157 @@ trust_level = "trusted"
       retryable: false,
       statusCode: 403,
     });
+    await pool.closeAll();
+  });
+
+  it("authorizes Pi and DSH core tool requests through their own runtime and keeps Codex tokens separate", async () => {
+    const root = await mkdtemp(join(tmpdir(), "linksense-harness-core-tools-"));
+    roots.push(root);
+    const controlled = createControlledAppServer();
+    const harnessTokens = issueCoreToolTokens();
+    const harnessTurnId = randomUUID();
+    const harnessConversationId = randomUUID();
+    const authorizer: CoreToolTurnAuthorizer = {
+      authorizeCoreToolTurn: (conversationId, service, token) =>
+        conversationId === harnessConversationId &&
+        coreToolTokenMatches(harnessTokens[service], token)
+          ? { turnId: harnessTurnId, nativeTurnId: null, collaborationMode: "default" }
+          : null,
+      activeDefaultCoreToolTurnIds: (conversationId) =>
+        conversationId === harnessConversationId ? new Set([harnessTurnId]) : new Set(),
+    };
+    const { pool, eventSink, workspaceManager } = createStartOperationPool(
+      root,
+      controlled.factory,
+      undefined,
+      { additionalCoreToolAuthorizers: [authorizer] },
+    );
+    workspaceManager.bindOwner(harnessConversationId, startOperationInput().ownerId);
+    await workspaceManager.ensureConversation(harnessConversationId);
+
+    // A Pi/DSH turn's artifact registration uses its projection turn id.
+    await expect(
+      pool.registerArtifact(harnessConversationId, harnessTokens.fileService, {
+        workspaceRelativePath: "artifacts/report.txt",
+        displayName: "report.txt",
+      }),
+    ).resolves.toEqual({});
+    expect(eventSink.registerArtifact).toHaveBeenCalledWith(expect.objectContaining({
+      conversationId: harnessConversationId,
+      turnId: harnessTurnId,
+    }));
+    // The knowledge service resolves the same turn with its own token.
+    await expect(
+      pool.searchKnowledge(harnessConversationId, harnessTokens.knowledge, {
+        query: "handbook", finalTopK: 3, candidateMultiplier: 2, minScore: 0,
+      }),
+    ).resolves.toEqual({});
+    expect(eventSink.searchKnowledge).toHaveBeenCalledWith(expect.objectContaining({
+      conversationId: harnessConversationId,
+      turnId: harnessTurnId,
+    }));
+    // A token for another service, another conversation, or a wrong value fails.
+    await expect(
+      pool.registerArtifact(harnessConversationId, harnessTokens.knowledge, {
+        workspaceRelativePath: "artifacts/report.txt",
+        displayName: "report.txt",
+      }),
+    ).rejects.toMatchObject({ code: "FILE_SERVICE_TURN_INACTIVE", statusCode: 409 });
+    await expect(
+      pool.registerArtifact(randomUUID(), harnessTokens.fileService, {
+        workspaceRelativePath: "artifacts/report.txt",
+        displayName: "report.txt",
+      }),
+    ).rejects.toMatchObject({ statusCode: 409 });
+
+    // A live Codex turn still authorizes with its own native identity.
+    const input = startOperationInput();
+    await pool.startTurn(input);
+    const codexToken = controlled.environment?.LINKSENSE_FILE_SERVICE_TOKEN;
+    if (!codexToken) throw new Error("test app-server did not receive a file token");
+    await pool.registerArtifact(input.conversationId, codexToken, {
+      workspaceRelativePath: "artifacts/site/index.html",
+      displayName: "index.html",
+    });
+    expect(eventSink.registerArtifact).toHaveBeenLastCalledWith(expect.objectContaining({
+      conversationId: input.conversationId,
+      turnId: "turn-native-1",
+    }));
+    // The harness token does not authorize the Codex conversation.
+    await expect(
+      pool.registerArtifact(input.conversationId, harnessTokens.fileService, {
+        workspaceRelativePath: "artifacts/site/index.html",
+        displayName: "index.html",
+      }),
+    ).rejects.toMatchObject({ statusCode: 403 });
+    await pool.closeAll();
+  });
+
+  it("refuses core tool writes once Codex reports the turn terminal but before the process closes", async () => {
+    const root = await mkdtemp(join(tmpdir(), "linksense-terminal-core-tools-"));
+    roots.push(root);
+    const controlled = createControlledAppServer();
+    const { pool, eventSink } = createStartOperationPool(root, controlled.factory);
+    const input = startOperationInput();
+    await pool.startTurn(input);
+    const siteToken = controlled.environment?.LINKSENSE_WEB_SITE_TOKEN;
+    const memoryToken = controlled.environment?.LINKSENSE_CURRENT_USER_TOKEN;
+    if (!siteToken || !memoryToken) throw new Error("test app-server did not receive core tool tokens");
+    const siteRequest = {
+      tool: "update_site", site_id: randomUUID(), changes: { status: "published" },
+    } as const;
+    const memoryRequest = {
+      operation: "propose", change: { title: "Release", body: "Ship on Friday" },
+    } as const;
+
+    // Control: while the turn is live the same requests pass parsing, token,
+    // and mode checks and reach the API sink, so the rejections below come
+    // from the terminal-turn check alone. The sink's own error is the marker.
+    const reachedSink = new Error("reached the API sink");
+    eventSink.manageWebSite.mockRejectedValueOnce(reachedSink);
+    eventSink.accessOrganizationMemory.mockRejectedValueOnce(reachedSink);
+    const liveSiteWrite = pool.manageWebSite(
+      input.conversationId, siteToken, siteRequest, new AbortController().signal,
+    );
+    const liveMemoryWrite = pool.accessOrganizationMemory(
+      input.conversationId, memoryToken, memoryRequest, new AbortController().signal,
+    );
+    const settled = await Promise.allSettled([liveSiteWrite, liveMemoryWrite]);
+    expect(settled.every((outcome) => outcome.status === "rejected")).toBe(true);
+    for (const outcome of settled) {
+      if (outcome.status === "rejected") expect(outcome.reason).toBe(reachedSink);
+    }
+    expect(eventSink.manageWebSite).toHaveBeenCalledOnce();
+    expect(eventSink.accessOrganizationMemory).toHaveBeenCalledOnce();
+    eventSink.manageWebSite.mockClear();
+    eventSink.accessOrganizationMemory.mockClear();
+
+    // Hold the terminal event before it is durably published, so the turn is
+    // reported terminal while its active turn id and process are still live.
+    // Token checks alone would still pass in this window.
+    const terminalPublished = deferred<void>();
+    eventSink.publish.mockImplementation((conversationId, event) => {
+      if ("method" in event && event.method === "turn/completed") return terminalPublished.promise;
+      return Promise.resolve();
+    });
+    controlled.notify({
+      method: "turn/completed",
+      params: { threadId: "thread-native-1", turn: { id: "turn-native-1", status: "completed" } },
+    });
+    await waitForFast(() => expect(eventSink.publish).toHaveBeenCalledWith(
+      input.conversationId, expect.objectContaining({ method: "turn/completed" }),
+    ));
+    expect(pool.runningCount).toBe(1);
+
+    await expect(
+      pool.manageWebSite(input.conversationId, siteToken, siteRequest, new AbortController().signal),
+    ).rejects.toMatchObject({ code: "FORBIDDEN", statusCode: 409 });
+    expect(eventSink.manageWebSite).not.toHaveBeenCalled();
+    await expect(
+      pool.accessOrganizationMemory(input.conversationId, memoryToken, memoryRequest, new AbortController().signal),
+    ).rejects.toMatchObject({ code: "FORBIDDEN", statusCode: 409 });
+    expect(eventSink.accessOrganizationMemory).not.toHaveBeenCalled();
+    terminalPublished.resolve();
     await pool.closeAll();
   });
 
@@ -12858,6 +13015,7 @@ function createStartOperationPool(
     capabilityRuntimeManager?: ReturnType<
       typeof createCapabilityRuntimeManagerMock
     >;
+    additionalCoreToolAuthorizers?: readonly CoreToolTurnAuthorizer[];
     nativePluginManager?: ReturnType<typeof createNativePluginManagerMock>;
     modelGateway?: ReturnType<typeof createModelGatewayMock>;
     idleTtlMs?: number;
@@ -12943,6 +13101,9 @@ function createStartOperationPool(
       : {}),
     mcpEndpointBase: "http://127.0.0.1:4010/mcp-file-service",
     childProcessFactory,
+    ...(overrides.additionalCoreToolAuthorizers
+      ? { additionalCoreToolAuthorizers: overrides.additionalCoreToolAuthorizers }
+      : {}),
     ...(overrides.modelTransitionCompactionTimeoutMs !== undefined
       ? { modelTransitionCompactionTimeoutMs: overrides.modelTransitionCompactionTimeoutMs }
       : {}),

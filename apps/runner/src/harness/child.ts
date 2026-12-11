@@ -2,6 +2,7 @@ import { createWriteStream } from "node:fs";
 import { Readable } from "node:stream";
 
 import type { HarnessV1StreamPart } from "@linksense/ai-adapter";
+import { coreMcpServerKey } from "@linksense/shared";
 
 import {
   harnessChildInputSchema,
@@ -66,12 +67,25 @@ try {
   };
   const adapter = await import("@linksense/ai-adapter");
   if (harness === "dsh" && !bootstrapDir) throw new Error("Missing DSH bootstrap");
+  const coreMcpServers = configuration.coreMcpServer === undefined
+    ? undefined
+    : {
+        [coreMcpServerKey]: {
+          command: configuration.coreMcpServer.command,
+          args: configuration.coreMcpServer.args,
+          env: configuration.coreMcpServer.env,
+        },
+      };
   const { session, model } = harness === "pi"
-    ? await adapter.openPiSession(sessionInput)
+    ? await adapter.openPiSession({
+        ...sessionInput,
+        ...(coreMcpServers === undefined ? {} : { mcpServers: coreMcpServers }),
+      })
     : await adapter.openDshSession({
         ...sessionInput,
         bootstrapDir: bootstrapDir ?? "",
         ...(toolEnvironment === undefined ? {} : { toolEnvironment }),
+        ...(coreMcpServers === undefined ? {} : { mcpServers: coreMcpServers }),
       });
   if (startupProbe) {
     // A rejected probe destruction is reported as-is; retrying it would mask

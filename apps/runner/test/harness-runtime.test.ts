@@ -8,8 +8,13 @@ import type { AlternativeAiHarness, RunnerHarnessTurnEvent } from "@linksense/sh
 import pino from "pino";
 import { afterEach, expect, it, vi } from "vitest";
 
-import { HarnessRuntime } from "../src/harness/runtime.js";
-import type { HarnessChildInput, HarnessChildOutput } from "../src/harness/protocol.js";
+import { HarnessRuntime, harnessPromptBudgetExceeded } from "../src/harness/runtime.js";
+import {
+  maxHarnessTextCharacters,
+  type HarnessChildInput,
+  type HarnessChildOutput,
+} from "../src/harness/protocol.js";
+import { coreToolTokenMatches, type CoreToolTokens } from "../src/core-tool-authorization.js";
 import {
   ConversationRuntimeActiveError,
   StartOperationIdempotencyConflictError,
@@ -319,7 +324,106 @@ it("reports harness tool calls as sanitized activity events and completes the tu
     .toBe(true);
 });
 
-async function fixture() {
+it("launches the core MCP server with per-turn tokens and authorizes its requests only while the turn runs", async () => {
+  const { input, runtime, children } = await fixture({
+    coreMcpServer: { command: "/usr/bin/node", args: ["/opt/linksense/core-server.js"] },
+    coreToolEnvironmentFor: (conversationId, tokens) => ({
+      LINKSENSE_CONVERSATION_ID: conversationId,
+      LINKSENSE_FILE_SERVICE_TOKEN: tokens.fileService,
+      LINKSENSE_KNOWLEDGE_SERVICE_TOKEN: tokens.knowledge,
+    }),
+  });
+  await runtime.beginStartOperation(input);
+  const child = await childAt(children, 0);
+  const open = child.messages[0];
+  if (open?.type !== "open" || !open.coreMcpServer) throw new Error("missing core MCP configuration");
+  expect(open.coreMcpServer.command).toBe("/usr/bin/node");
+  expect(open.coreMcpServer.args).toEqual(["/opt/linksense/core-server.js"]);
+  expect(open.coreMcpServer.env.LINKSENSE_CONVERSATION_ID).toBe(input.conversationId);
+  expect(open.coreMcpServer.env.LINKSENSE_CORE_TOOL_PROFILE).toBe("harness");
+  const fileToken = open.coreMcpServer.env.LINKSENSE_FILE_SERVICE_TOKEN;
+  const knowledgeToken = open.coreMcpServer.env.LINKSENSE_KNOWLEDGE_SERVICE_TOKEN;
+  expect(fileToken).toBeTruthy();
+  expect(knowledgeToken).toBeTruthy();
+  expect(fileToken).not.toBe(knowledgeToken);
+
+  // The tokens work from the moment the child launches: the core server's
+  // startup handshake may list tools before the prompt is accepted.
+  expect(runtime.authorizeCoreToolTurn(input.conversationId, "fileService", fileToken ?? "")).toMatchObject({
+    turnId: input.projectionTurnId,
+  });
+  child.emit({ type: "ready" });
+  await vi.waitFor(() => expect(child.messages.map(({ type }) => type)).toEqual(["open", "prompt"]));
+  expect(runtime.authorizeCoreToolTurn(input.conversationId, "fileService", fileToken ?? "")).toEqual({
+    turnId: input.projectionTurnId, nativeTurnId: null, collaborationMode: "default",
+  });
+  // A token is bound to its own service and its own conversation.
+  expect(runtime.authorizeCoreToolTurn(input.conversationId, "knowledge", fileToken ?? "")).toBeNull();
+  expect(runtime.authorizeCoreToolTurn(randomUUID(), "fileService", fileToken ?? "")).toBeNull();
+  expect(runtime.authorizeCoreToolTurn(input.conversationId, "knowledge", knowledgeToken ?? "")).toMatchObject({
+    turnId: input.projectionTurnId,
+  });
+  expect(runtime.activeDefaultCoreToolTurnIds(input.conversationId)).toEqual(new Set([input.projectionTurnId]));
+
+  child.emit({ type: "text", delta: "Done" });
+  child.emit({
+    type: "complete",
+    resumeFrom: { type: "resume-session", harnessId: "pi", specificationVersion: "harness-v1", data: {} },
+  });
+  child.close();
+  await vi.waitFor(async () => expect(await runtime.status(input.conversationId, { ...input, harness: "pi" }))
+    .toEqual({ status: "completed" }));
+  expect(runtime.authorizeCoreToolTurn(input.conversationId, "fileService", fileToken ?? "")).toBeNull();
+  expect(runtime.activeDefaultCoreToolTurnIds(input.conversationId)).toEqual(new Set());
+});
+
+it("composes attachments and the knowledge selection into the single harness prompt", async () => {
+  const { input, runtime, children } = await fixture();
+  await runtime.beginStartOperation({
+    ...input,
+    attachments: [{ filename: "notes.txt", homeRelativePath: "workspace/attachments/notes.txt" }],
+    selectedKnowledgeBases: [{ id: randomUUID(), name: "Handbook" }],
+  });
+  const child = await childAt(children, 0);
+  child.emit({ type: "ready" });
+  await vi.waitFor(() => expect(child.messages.map(({ type }) => type)).toEqual(["open", "prompt"]));
+  const prompt = child.messages[1];
+  if (prompt?.type !== "prompt") throw new Error("missing prompt");
+  expect(prompt.text).toContain("[notes.txt](~/workspace/attachments/notes.txt)");
+  expect(prompt.text).toContain("Handbook");
+  expect(prompt.text).toContain("search_knowledge_base");
+  expect(prompt.text.endsWith(input.text)).toBe(true);
+});
+
+it("states the missing request when a harness turn carries attachments but no text", async () => {
+  const { input, runtime, children } = await fixture();
+  const attachments = [{ filename: "notes.txt", homeRelativePath: "workspace/attachments/notes.txt" }];
+  await runtime.beginStartOperation({ ...input, text: "", attachments });
+  const child = await childAt(children, 0);
+  child.emit({ type: "ready" });
+  await vi.waitFor(() => expect(child.messages.map(({ type }) => type)).toEqual(["open", "prompt"]));
+  const prompt = child.messages[1];
+  if (prompt?.type !== "prompt") throw new Error("missing prompt");
+  expect(prompt.text).toContain("[notes.txt](~/workspace/attachments/notes.txt)");
+  expect(prompt.text).toContain("without a written request");
+  // The server admits such a turn only when the composed prompt fits.
+  expect(harnessPromptBudgetExceeded({ text: "", attachments })).toBe(false);
+  expect(harnessPromptBudgetExceeded({
+    text: "", attachments,
+    selectedKnowledgeBases: [{ id: randomUUID(), name: "x".repeat(maxHarnessTextCharacters) }],
+  })).toBe(true);
+});
+
+it("keeps the per-turn token comparison constant-time", () => {
+  expect(coreToolTokenMatches("token-a", "token-a")).toBe(true);
+  expect(coreToolTokenMatches("token-a", "token-b")).toBe(false);
+  expect(coreToolTokenMatches("token-a", "token-a-longer")).toBe(false);
+});
+
+async function fixture(options: {
+  coreMcpServer?: { command: string; args: string[] };
+  coreToolEnvironmentFor?: (conversationId: string, tokens: CoreToolTokens) => Record<string, string>;
+} = {}) {
   const root = await mkdtemp(join(tmpdir(), "linksense-test-harness-"));
   cleanup.push(() => rm(root, { recursive: true, force: true }));
   const workspaceManager = new WorkspaceManager(root);
@@ -357,6 +461,10 @@ async function fixture() {
       harness: "pi", dshBootstrapDirectory: "/opt/linksense/dsh", processLimit: 1, workspaceManager, modelGateway, eventSink: sink,
       runtimeEnvironmentForOwner: async () => ({ PATH: "/usr/bin:/bin" }),
       logger: pino({ enabled: false }),
+      ...(options.coreMcpServer ? { coreMcpServer: options.coreMcpServer } : {}),
+      ...(options.coreToolEnvironmentFor
+        ? { coreToolEnvironmentFor: options.coreToolEnvironmentFor }
+        : {}),
       spawnChild: (_harness, home, signal) => {
         const child = createChild(home, signal);
         children.push(child);
