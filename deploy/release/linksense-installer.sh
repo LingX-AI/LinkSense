@@ -1494,6 +1494,9 @@ pull_release_batch() {
   batch_keys=$*
   HOST_TRANSFER_ACTIVE_FILE=$pull_results/active
   : > "$HOST_TRANSFER_ACTIVE_FILE"
+  # Concurrent pulls share one stall clock: a queued pull is not a failed source.
+  HOST_PULL_PROGRESS_DIR=$(mktemp -d "$pull_results/progress.XXXXXX")
+  export HOST_PULL_PROGRESS_DIR
   pull_interrupted=false
   # Defer exit until each newly launched child has been registered.
   trap 'pull_interrupted=true' HUP INT TERM
@@ -1510,7 +1513,8 @@ pull_release_batch() {
       fi
     done
     RELEASE_DOWNLOAD_JOBS=$pull_active
-    while [ "$#" -gt 0 ] && [ "$pull_count" -lt 4 ] && [ "$pull_interrupted" = false ]; do
+    # Docker downloads three layers per pull at most; two pulls keep every queue short.
+    while [ "$#" -gt 0 ] && [ "$pull_count" -lt 2 ] && [ "$pull_interrupted" = false ]; do
       release_key=$1
       shift
       if [ "$release_key" != tokenizer ]; then
@@ -1536,6 +1540,8 @@ pull_release_batch() {
   trap 'exit 130' HUP INT TERM
   [ "$pull_interrupted" = false ] || exit 130
   HOST_TRANSFER_ACTIVE_FILE=
+  rm -r "$HOST_PULL_PROGRESS_DIR"
+  HOST_PULL_PROGRESS_DIR=
 
   # Install persists selected references only after all downloads succeed.
   for release_key in $batch_keys; do

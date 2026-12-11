@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { spawnSync } from "node:child_process"
 import { createHash } from "node:crypto"
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import test from "node:test"
@@ -280,8 +280,11 @@ const stageEnvironment = {
   TOKENIZER_FILE_1_SHA256: createHash("sha256").update("fixture").digest("hex"),
 }
 
+// Each download finishes only once the given number of downloads has started,
+// which proves both that every slot is used and that a freed slot is refilled.
+const downloadSlots = 2
 for (const edition of ["core", "full"]) {
-  test(`${edition} fills four download slots, refills a free slot and returns the selected references`, t => {
+  test(`${edition} fills ${downloadSlots} download slots, refills a free slot and returns the selected references`, t => {
     const dir = directory(t)
     const result = run(`${downloadStage}
 fixture_work() {
@@ -298,13 +301,13 @@ docker() { [ "$1:$2" = image:inspect ] && [ -f "$DIR/\${3##*@}" ]; }
 host_pull_attempt() {
   case "$1" in
     *"@\${IMAGE_BUSYBOX##*@}"|*"@\${IMAGE_POSTGRES##*@}") ;;
-    "$ACR_IMAGE") fixture_work "$1" 5 ;;
-    *) fixture_work "$1" 4 ;;
+    "$ACR_IMAGE") fixture_work "$1" ${downloadSlots + 1} ;;
+    *) fixture_work "$1" ${downloadSlots} ;;
   esac
   touch "$DIR/\${1##*@}"
 }
 host_download() {
-  fixture_work tokenizer 4
+  fixture_work tokenizer ${downloadSlots}
   printf fixture > "$2"
 }
 pull_release_images
@@ -334,13 +337,17 @@ done`, { ...stageEnvironment, DIR: dir, EDITION: edition, ACR_IMAGE: acrImage })
       }
       maxActive = Math.max(maxActive, active.size)
     }
-    assert.equal(started.slice(0, 4).includes("tokenizer"), edition === "full")
+    assert.equal(started.slice(0, downloadSlots).includes("tokenizer"), edition === "full")
     assert.deepEqual(started.sort(), [...expectedImages.slice(2), ...(edition === "full" ? ["tokenizer"] : [])].sort())
-    assert.equal(maxActive, 4)
+    assert.equal(maxActive, downloadSlots)
     assert.equal(active.size, 0)
   })
 }
 
+// An upgrade starts the tokenizer download and the first image in the two
+// download slots, so the fixtures below wait for that image's client to prove
+// that both downloads are live at once.
+const upgradeFirstImage = "IMAGE_LINKSENSE_API"
 for (const [action, mode] of [
   ["upgrade", "signal"],
   ["upgrade", "image failure"],
@@ -360,11 +367,12 @@ case "$1" in
     exit 1 ;;
   pull)
     test -t 1
+    printf '%s\\n' "$$" > "$DIR/client.\${2##*@}"
     if [ "$MODE" = "image failure" ] && [ "$2" = "$IMAGE_LINKSENSE_API" ]; then
-      until [ -s "$DIR/client.curl" ] && [ -s "$DIR/client.\${IMAGE_WEB##*@}" ]; do /bin/sleep 0.05; done
+      # Fail only once the tokenizer download is live in the other slot.
+      until [ -s "$DIR/client.curl" ]; do /bin/sleep 0.05; done
       exit 1
     fi
-    printf '%s\\n' "$$" > "$DIR/client.\${2##*@}"
     exec /bin/sleep 7 ;;
 esac
 exit 99
@@ -375,7 +383,7 @@ printf '%s\\n' "$1" >> "$DIR/requests"
 printf '%s\\n' "$$" > "$DIR/client.curl"
 if [ "$MODE" = "tokenizer size mismatch" ]; then
   if [ "$TEST_ACTION" = upgrade ]; then
-    until [ -s "$DIR/client.\${IMAGE_WEB##*@}" ]; do /bin/sleep 0.05; done
+    until [ -s "$DIR/client.\${${upgradeFirstImage}##*@}" ]; do /bin/sleep 0.05; done
   fi
   for target do :; done
   printf fixture > "$target"
@@ -410,7 +418,7 @@ case "$MODE" in
     (
       until [ -s "$DIR/client.curl" ]; do /bin/sleep 0.05; done
       if [ "$ACTION" = upgrade ]; then
-        until [ -s "$DIR/client.\${IMAGE_WEB##*@}" ]; do /bin/sleep 0.05; done
+        until [ -s "$DIR/client.\${${upgradeFirstImage}##*@}" ]; do /bin/sleep 0.05; done
       fi
       kill -TERM "$$"
     ) & ;;
@@ -444,7 +452,7 @@ touch "$DIR/activated"
       assert.deepEqual(readdirSync(dir).filter(file => file.startsWith("client.")), [])
     } else {
       assert.equal(existsSync(path.join(dir, "client.curl")), true)
-      assert.equal(existsSync(path.join(dir, `client.${stageEnvironment.IMAGE_WEB.split("@")[1]}`)), action === "upgrade")
+      assert.equal(existsSync(path.join(dir, `client.${stageEnvironment[upgradeFirstImage].split("@")[1]}`)), action === "upgrade")
       assert.equal(readFileSync(path.join(dir, "requests"), "utf8").trim().split("\n").length, 1)
     }
     if (action === "install") {
@@ -472,6 +480,8 @@ fixture_wait_for_pull_client() {
 }
 `
 
+// A lone pull keeps a fixed cap: nothing else can vouch for a source that prints nothing.
+// Zero-byte, metadata-only and cached-layer lines are stopped by that cap only.
 for (const [scenario, expected] of [["progress", 0], ["cursor-movement", 0], ["unterminated-progress", 0], ["extracting", 0], ["zero-bytes", 124], ["metadata", 124], ["cached-layer", 124], ["ignores-term", 124], ["transfer-limit", 124], ["failure", 1]]) {
   test(`the PTY watchdog handles ${scenario} without using metadata as downloaded bytes`, async t => {
     const dir = directory(t)
@@ -489,7 +499,7 @@ case "$SCENARIO" in
   extracting) printf 'layer: Extracting 1 s\\r'; /bin/sleep 2; echo 'layer: Pull complete' ;;
   zero-bytes) echo 'layer: Downloading [>] 0B/2MB'; /bin/sleep 8 ;;
   metadata) echo 'layer: Pulling fs layer'; /bin/sleep 8 ;;
-  cached-layer) echo 'layer: Pull complete'; /bin/sleep 3 ;;
+  cached-layer) echo 'layer: Pull complete'; /bin/sleep 8 ;;
   ignores-term) trap '' TERM HUP; while :; do :; done ;;
   transfer-limit) echo 'layer: Downloading 1kB/2MB'; while :; do :; done ;;
   failure) exit 1 ;;
@@ -506,7 +516,7 @@ date() {
   command date "$@"
 }
 DOCKER_CLI="$DIR/docker"
-host_pull_attempt "$IMAGE" ${scenario === "transfer-limit" ? 1 : 5} "$DIR/pull.log" 1`, {
+host_pull_attempt "$IMAGE" ${scenario === "transfer-limit" ? 1 : 5} "$DIR/pull.log"`, {
       DIR: dir, SCENARIO: scenario, IMAGE: image,
     })
     assert.equal(result.status, expected, result.stderr)
@@ -521,65 +531,96 @@ host_pull_attempt "$IMAGE" ${scenario === "transfer-limit" ? 1 : 5} "$DIR/pull.l
   })
 }
 
-for (const [elapsed, expected] of [[1, 0], [5, 124]]) {
-  test(`the PTY watchdog checks fresh progress at elapsed second ${elapsed}`, async t => {
+// Inside a batch the cap becomes a stall budget shared by every concurrent pull.
+// The pull under test prints nothing after its first line, like an image that is
+// queued behind other downloads; the clock is scripted so the boundary is exact.
+// Without the last case the first one would also pass if the shared clock were
+// never read, because this pull's own last progress is older than the budget.
+for (const [peerProgress, expected] of [[4, 0], [3, 124], [null, 124]]) {
+  test(`a batched pull with no output of its own is ${expected === 0 ? "kept while a concurrent pull progressed 4s ago" : `stopped once no pull progressed for the whole 5s budget (peer ${peerProgress === null ? "absent" : `at +${peerProgress}s`})`}`, async t => {
     const dir = directory(t)
+    const progress = path.join(dir, "progress")
+    mkdirSync(progress)
+    // The peer last reported progress at 100 + peerProgress; the clock reads 108.
+    if (peerProgress !== null) writeFileSync(path.join(progress, "peer"), `${100 + peerProgress}\n`)
     writeFileSync(path.join(dir, "docker"), `#!/bin/sh
 echo $$ > "$DIR/client-pid"
+echo 'layer: Pulling fs layer'
 until [ -f "$DIR/sample-progress" ]; do /bin/sleep 0.05; done
-printf 'layer: Extracting 1 s\\r'
 exec /bin/sleep 2
 `, { mode: 0o755 })
     const result = run(`${waitForPullClient}
 date() {
   if [ ! -f "$DIR/clock" ]; then
-    fixture_wait_for_pull_client
     touch "$DIR/clock"
     printf '100\\n'
   else
     touch "$DIR/sample-progress"
-    fixture_wait=0
-    until grep -q 'layer: Extracting 1 s' "$DIR/pull.log"; do
-      fixture_wait=$((fixture_wait + 1))
-      [ "$fixture_wait" -lt 100 ] || return 1
-      /bin/sleep 0.05
-    done
-    printf '%s\\n' ${100 + elapsed}
+    printf '108\\n'
   fi
 }
 DOCKER_CLI="$DIR/docker"
-host_pull_attempt "$IMAGE" 5 "$DIR/pull.log" 1
+HOST_PULL_PROGRESS_DIR="$DIR/progress"
+host_pull_attempt "$IMAGE" 5 "$DIR/pull.log" "$((108 + 600))" || fixture_status=$?
+echo "status=\${fixture_status:-0}"
 `, { DIR: dir, IMAGE: image })
-    assert.equal(result.status, expected, result.stderr)
+    assert.equal(result.status, 0, result.stderr)
+    assert.equal(result.stdout.trim(), `status=${expected}`)
+    assert.deepEqual(readdirSync(progress), peerProgress === null ? [] : ["peer"])
     const pid = Number(readFileSync(path.join(dir, "client-pid"), "utf8").trim())
     await assertProcessExited(pid)
   })
 }
 
-test("the PTY watchdog gives a pull one polling interval to start across a clock-second boundary", async t => {
-  const dir = directory(t)
-  writeFileSync(path.join(dir, "docker"), `#!/bin/sh
+// Docker redraws a downloading layer ten times a second even when no byte moves,
+// and prints metadata for queued layers, so neither may keep a stalled batch alive.
+for (const [scenario, expected] of [["redrawn", 124], ["moving", 0], ["deadline", 124]]) {
+  test(`a batched pull printing ${scenario} progress lines is ${expected === 0 ? "kept" : "stopped"}`, async t => {
+    const dir = directory(t)
+    mkdirSync(path.join(dir, "progress"))
+    writeFileSync(path.join(dir, "docker"), `#!/bin/sh
 echo $$ > "$DIR/client-pid"
-/bin/sleep 0.3
-echo 'layer: Download complete'
+printf 'q: Pulling fs layer\\r\\n'
+fixture_i=0
+while [ ! -f "$DIR/release" ]; do
+  fixture_i=$((fixture_i + 1))
+  case "$SCENARIO" in
+    # Redrawn ten times a second, like Docker, without a byte moving.
+    redrawn) printf 'q: Downloading [=>                 ]  55.4kB/2MB\\r' ;;
+    moving) printf 'q: Downloading [=>                 ]  %s.4kB/2MB\\r' "$fixture_i" ;;
+    deadline) printf 'q: Downloading [=>                 ]  %s.4kB/2MB\\r' "$fixture_i" ;;
+  esac
+  /bin/sleep 0.1
+done
 `, { mode: 0o755 })
-  const result = run(`${waitForPullClient}
+    const result = run(`${waitForPullClient}
 date() {
   if [ ! -f "$DIR/clock" ]; then
-    fixture_wait_for_pull_client
-    touch "$DIR/clock"
-    printf '100\\n'
+    # Start at 100 and advance two seconds per reading, so a budget expires
+    # without a real wait and a pull that keeps moving keeps refreshing it.
+    echo 100 > "$DIR/clock"
   else
-    printf '101\\n'
+    echo $(( $(cat "$DIR/clock") + 2 )) > "$DIR/clock"
   fi
+  cat "$DIR/clock"
 }
 DOCKER_CLI="$DIR/docker"
-host_pull_attempt "$IMAGE" 5 "$DIR/pull.log" 1
-`, { DIR: dir, IMAGE: image })
-  assert.equal(result.status, 0, result.stderr)
-  const pid = Number(readFileSync(path.join(dir, "client-pid"), "utf8").trim())
-  await assertProcessExited(pid)
-})
+HOST_PULL_PROGRESS_DIR="$DIR/progress"
+( /bin/sleep 7; touch "$DIR/release" ) &
+host_pull_attempt "$IMAGE" 5 "$DIR/pull.log" "$DEADLINE" || fixture_status=$?
+echo "status=\${fixture_status:-0}"
+`, {
+      DIR: dir, IMAGE: image, SCENARIO: scenario,
+      // A deadline reached on the second reading stops a pull whose bytes keep moving.
+      DEADLINE: scenario === "deadline" ? "104" : "708",
+    })
+    assert.equal(result.status, 0, result.stderr)
+    assert.equal(result.stdout.trim(), `status=${expected}`)
+    assert.deepEqual(readdirSync(path.join(dir, "progress")), [])
+    const pid = Number(readFileSync(path.join(dir, "client-pid"), "utf8").trim())
+    await assertProcessExited(pid)
+  })
+}
 
 test("disk preflight counts exact mirror digests already cached before the runtime config was saved", t => {
   const dir = directory(t)

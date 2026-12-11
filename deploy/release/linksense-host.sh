@@ -52,12 +52,12 @@ host_text() {
     network_fail:pt-BR) host_message='FAIL %s: a verificação falhou; as demais continuam.' ;;
     network_fail:fr-FR) host_message='FAIL %s : échec ; les autres vérifications continuent.' ;;
     network_fail:ja-JP) host_message='FAIL %s：チェック失敗。他の項目の確認は続行します。' ;;
-    image_source:zh-CN) host_message='正在拉取 %s，最多等待 30 秒开始下载。' ;;
-    image_source:en-US) host_message='Pulling %s; waiting up to 30 seconds for download progress.' ;;
-    image_source:es-ES) host_message='Descargando %s; se espera hasta 30 segundos a que comience la transferencia.' ;;
-    image_source:pt-BR) host_message='Baixando %s; aguardando até 30 segundos pelo início da transferência.' ;;
-    image_source:fr-FR) host_message='Téléchargement de %s ; attente du début du transfert pendant 30 secondes maximum.' ;;
-    image_source:ja-JP) host_message='%s を取得中です。ダウンロードの開始を最大 30 秒待ちます。' ;;
+    image_source:zh-CN) host_message='正在拉取 %s。' ;;
+    image_source:en-US) host_message='Pulling %s.' ;;
+    image_source:es-ES) host_message='Descargando %s.' ;;
+    image_source:pt-BR) host_message='Baixando %s.' ;;
+    image_source:fr-FR) host_message='Téléchargement de %s.' ;;
+    image_source:ja-JP) host_message='%s を取得中です。' ;;
     image_retry:zh-CN) host_message='当前来源失败或超时，尝试下一个可用来源；保留已验证镜像。' ;;
     image_retry:en-US) host_message='Source failed or timed out; trying the next available source and retaining verified images.' ;;
     image_retry:es-ES) host_message='El origen falló o agotó el tiempo; se probará el siguiente conservando las imágenes verificadas.' ;;
@@ -692,11 +692,46 @@ host_stop_transfer_client() {
   fi
 }
 
+# While a batch pulls concurrently, each attempt records its own last progress
+# time in a file of its own. A pull is then cancelled only when no pull of the
+# batch has progressed for the stall budget, so a pull that is merely waiting
+# for shared bandwidth is not mistaken for a dead source.
+host_batch_progress() {
+  printf '%s\n' "$host_now" > "$host_progress_file" || true
+}
+
+host_batch_stalled() {
+  [ -n "${HOST_PULL_PROGRESS_DIR:-}" ] || return 1
+  host_batch_latest=0
+  for host_batch_file in "$HOST_PULL_PROGRESS_DIR"/*; do
+    [ -f "$host_batch_file" ] || continue
+    IFS= read -r host_batch_time < "$host_batch_file" || continue
+    [ "$host_batch_time" -le "$host_batch_latest" ] 2>/dev/null || host_batch_latest=$host_batch_time
+  done
+  [ $((host_now - host_batch_latest)) -ge "$host_seconds" ]
+}
+
+# The bytes of the newest line of each layer, as one stable text. Docker
+# redraws a downloading layer every 100ms even when its byte count has not
+# moved, and queued or already-complete layers print lines that say nothing
+# about the source, so only downloaded or extracted bytes count as progress.
+host_pull_progress_bytes() {
+  tr '\r' '\n' < "$host_log" 2>/dev/null |
+    LC_ALL=C sed -E "s/$(printf '\033')\\[[0-?]*[ -/]*[@-~]//g" | tr -d '\000-\011\013-\037' |
+    grep -E ': (Downloading([[:space:]]*\[[^]]*\])?[[:space:]]+([1-9][0-9.]*|0\.[0-9]*[1-9][0-9]*)[kMGTPE]?i?B|Download complete|Extracting[[:space:]])' 2>/dev/null |
+    awk '{ line[$1] = $0 } END { for (id in line) print line[id] }' | LC_ALL=C sort
+}
+
+host_pull_progress_bytes_changed() {
+  host_progress_bytes=$(host_pull_progress_bytes)
+  [ "$host_progress_bytes" != "${host_progress_seen:-}" ] || return 1
+  host_progress_seen=$host_progress_bytes
+}
+
 host_pull_attempt() (
   host_reference=$1
   host_seconds=$2
   host_log=$3
-  host_start_seconds=${4:-30}
   command -v script >/dev/null 2>&1 || host_fail required_command 'script (util-linux)'
   host_work=$(mktemp -d "${TMP_ROOT:-${TMPDIR:-/tmp}}/linksense-pull.XXXXXX") || return 1
   host_cancel_pull() {
@@ -714,9 +749,18 @@ host_pull_attempt() (
   }
   host_interrupted=false
   trap 'host_interrupted=true' INT TERM HUP
-  trap 'rm -r "$host_work"' EXIT
+  trap 'rm -r "$host_work" ${host_progress_file:+"$host_progress_file"}' EXIT
   host_transfer_cancelled && return 130
   : > "$host_work/active" || return 1
+  if [ -n "${HOST_PULL_PROGRESS_DIR:-}" ]; then
+    # Register before launch so a pull that is still starting counts as alive,
+    # and record the progress lines left in the log by an earlier source: they
+    # were not downloaded by this pull, so they must not count as its progress.
+    host_now=$(date +%s)
+    host_progress_file=$(mktemp "$HOST_PULL_PROGRESS_DIR/progress.XXXXXX") || return 1
+    host_batch_progress
+    host_progress_seen=$(host_pull_progress_bytes)
+  fi
   export LINKSENSE_PULL_DOCKER="$DOCKER_CLI" LINKSENSE_PULL_IMAGE="$host_reference"
   export LINKSENSE_PULL_PID="$host_work/pid" LINKSENSE_PULL_ACTIVE="$host_work/active"
   # Docker suppresses byte progress without a PTY. exec keeps the client PID cancellable.
@@ -730,7 +774,6 @@ host_pull_attempt() (
   fi
   host_script_pid=$!
   host_start=$(date +%s)
-  host_started=false
   host_progress_last=0
   while kill -0 "$host_script_pid" 2>/dev/null; do
     /bin/sleep 1
@@ -740,12 +783,11 @@ host_pull_attempt() (
       return 130
     fi
     host_elapsed=$(($(date +%s) - host_start))
-    # Pull complete can be emitted for a snapshot that was already committed.
-    if [ "$host_started" = false ] && grep -Eq ': (Downloading([[:space:]]*\[[^]]*\])?[[:space:]]+([1-9][0-9.]*|0\.[0-9]*[1-9][0-9]*)[kMGTPE]?i?B|Download complete|Extracting[[:space:]])' "$host_log" 2>/dev/null; then
-      host_started=true
-    fi
-    # Strip terminal redraw sequences only from the displayed progress.
+    # Reading the whole pull log is expensive once it holds many redrawn lines,
+    # so progress is sampled every five seconds for both the displayed line and
+    # the batch clock; a 20-minute budget does not need a finer resolution.
     if [ "$host_elapsed" -le 2 ] || [ $((host_elapsed - host_progress_last)) -ge 5 ]; then
+      # Strip terminal redraw sequences only from the displayed progress.
       host_progress_line=$(tr '\r' '\n' < "$host_log" 2>/dev/null |
         grep -E '(Downloading|Extracting|Verifying Checksum|Download complete|Pull complete)' 2>/dev/null |
         tail -n 1 | LC_ALL=C sed -E "s/$(printf '\033')\\[[0-?]*[ -/]*[@-~]//g" |
@@ -754,8 +796,20 @@ host_pull_attempt() (
         host_text pull_progress "$host_elapsed" "${HOST_PULL_LABEL:+[$HOST_PULL_LABEL] }$host_progress_line" >&2
         host_progress_last=$host_elapsed
       fi
+      if [ -n "${host_progress_file:-}" ] && host_pull_progress_bytes_changed; then
+        host_now=$(date +%s)
+        host_batch_progress
+      fi
     fi
-    if [ "$host_elapsed" -ge "$host_seconds" ] || { [ "$host_started" = false ] && [ "$host_elapsed" -ge "$host_start_seconds" ]; }; then
+    if [ -n "${host_progress_file:-}" ]; then
+      # The batch stall budget is the only early cancel; the phase deadline
+      # passed as the fourth argument still bounds the whole stage.
+      host_now=$(date +%s)
+      if [ "$host_now" -ge "${4:-0}" ] || host_batch_stalled; then
+        host_cancel_pull
+        return 124
+      fi
+    elif [ "$host_elapsed" -ge "$host_seconds" ]; then
       host_cancel_pull
       return 124
     fi
@@ -789,7 +843,7 @@ host_pull_image() {
     host_text image_source "$host_pull_candidate" >&2
     host_pull_tries=$((host_pull_tries + 1))
     host_pull_status=0
-    host_pull_attempt "$host_pull_candidate" "$host_pull_remaining" "$host_pull_log" || host_pull_status=$?
+    host_pull_attempt "$host_pull_candidate" "$host_pull_remaining" "$host_pull_log" "$host_pull_deadline" || host_pull_status=$?
     case "$host_pull_status" in
       129|130|143) rm -f "$host_pull_log"; return 130 ;;
     esac
