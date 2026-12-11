@@ -1462,7 +1462,7 @@ test("catalog scope follows the Figma geometry and installed rows remain continu
     await expect(indicator).toHaveCSS("border-radius", "6px")
     await expect(indicator).toHaveCSS(
       "background-color",
-      theme === "light" ? "rgb(255, 255, 255)" : "rgb(32, 32, 32)"
+      theme === "light" ? "rgb(233, 241, 255)" : "rgb(41, 51, 71)"
     )
     const [frames] = await Promise.all([
       list.evaluate(async (list) => {

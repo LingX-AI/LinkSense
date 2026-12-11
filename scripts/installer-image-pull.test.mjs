@@ -1009,7 +1009,7 @@ fi
             "check-disk": /Docker_VM_fixture/u,
             "check-backup": /backup_available_kib=262143 required_kib=2359296/u,
             "check-dump": /backup_available_kib=262143 required_kib=2359296/u,
-            "check-stopped": /PostgreSQL_size_unknown/u,
+            "check-stopped": /\[LS_HOST_postgres_backup_size\].*query_exit=1/u,
             "check-checksum": /Checksum mismatch for tokenizer\.json/u,
             "check-bytes": /Size mismatch for tokenizer file tokenizer\.json/u,
             "check-cache": /LS_HOST_convert_check_image_missing/u,

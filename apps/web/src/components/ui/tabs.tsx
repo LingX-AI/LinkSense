@@ -95,7 +95,7 @@ function TabsList({
                   aria-hidden="true"
                   className={cn(
                     "pointer-events-none absolute top-0 left-0 z-0",
-                    navigation ? "bg-primary" : "rounded-md bg-card"
+                    navigation ? "bg-primary" : "rounded-md bg-accent"
                   )}
                   initial={initialBackground}
                   animate={{

@@ -109,6 +109,90 @@ convert_action
   assert.match(result.stdout, /conversion backup state ready/u)
 })
 
+test("successful lifecycle actions preserve unrelated upgrade and conversion history", t => {
+  const root = directory(t)
+  const result = spawnSync("sh", ["-c", `
+set -eu
+${shellFunction("write_success_state")}
+required_volumes() { printf 'linksense-postgres\\n'; }
+recorded_full_volumes() { :; }
+for action in repair upgrade convert; do
+  INSTALL_DIR=$1/$action
+  mkdir "$INSTALL_DIR"
+  ACTION=$action
+  EDITION=core
+  LINKSENSE_PLATFORM=linux-amd64
+  RELEASE_VERSION=v0.3.16
+  MANIFEST_FORMAT=2
+  MANIFEST_SHA256=fixture-manifest
+  HTTP_PORT=18081
+  RELEASE_RESOURCE_BASE=https://release.example
+  RESOURCE_COMPOSE_COMMON_SHA256=fixture-common
+  RESOURCE_COMPOSE_CORE_SHA256=fixture-core
+  RESOURCE_GATEWAY_SHA256=fixture-gateway
+  IMAGE_LINKSENSE_API=fixture-api
+  IMAGE_LINKSENSE_WEB=fixture-web
+  IMAGE_LINKSENSE_MIGRATE=fixture-migrate
+  IMAGE_LINKSENSE_RUNNER=fixture-runner
+  IMAGE_LINKSENSE_WORKER=fixture-worker
+  IMAGE_POSTGRES=fixture-postgres
+  IMAGE_REDIS=fixture-redis
+  IMAGE_MINIO=fixture-minio
+  IMAGE_MINIO_CLIENT=fixture-minio-client
+  IMAGE_BUSYBOX=fixture-busybox
+  IMAGE_GATEWAY=fixture-gateway
+  STATE_INSTALLED_AT=2026-12-06T00:00:00Z
+  STATE_PREVIOUS_RELEASE_VERSION=v0.3.14
+  STATE_LAST_UPGRADE_BACKUP_URI=volume://linksense-backups/postgres/previous-upgrade.dump
+  STATE_LAST_UPGRADE_AT=2026-12-06T00:00:00Z
+  STATE_PREVIOUS_EDITION=full
+  STATE_LAST_CONVERSION_BACKUP_URI=volume://linksense-backups/postgres/previous-conversion.dump
+  STATE_LAST_CONVERSION_AT=2026-12-06T00:00:00Z
+  STATE_LAST_PORT_CHANGE_AT=2026-12-07T00:00:00Z
+  UPGRADE_FROM_VERSION=v0.3.15
+  UPGRADE_BACKUP_URI=volume://linksense-backups/postgres/current-upgrade.dump
+  CONVERT_FROM_EDITION=core
+  write_success_state '2026-12-06T00:00:00Z'
+done
+`, "sh", root], { encoding: "utf8" })
+  assert.equal(result.status, 0, result.stderr)
+  const state = action => readFileSync(path.join(root, action, "install-state.env"), "utf8")
+
+  const expected = {
+    repair: {
+      STATE_PREVIOUS_RELEASE_VERSION: "v0.3.14",
+      STATE_LAST_UPGRADE_BACKUP_URI: "volume://linksense-backups/postgres/previous-upgrade.dump",
+      STATE_LAST_UPGRADE_AT: "2026-12-06T00:00:00Z",
+      STATE_PREVIOUS_EDITION: "full",
+      STATE_LAST_CONVERSION_BACKUP_URI: "volume://linksense-backups/postgres/previous-conversion.dump",
+      STATE_LAST_CONVERSION_AT: "2026-12-06T00:00:00Z",
+    },
+    upgrade: {
+      STATE_PREVIOUS_RELEASE_VERSION: "v0.3.15",
+      STATE_LAST_UPGRADE_BACKUP_URI: "volume://linksense-backups/postgres/current-upgrade.dump",
+      STATE_PREVIOUS_EDITION: "full",
+      STATE_LAST_CONVERSION_BACKUP_URI: "volume://linksense-backups/postgres/previous-conversion.dump",
+      STATE_LAST_CONVERSION_AT: "2026-12-06T00:00:00Z",
+    },
+    convert: {
+      STATE_PREVIOUS_RELEASE_VERSION: "v0.3.14",
+      STATE_LAST_UPGRADE_BACKUP_URI: "volume://linksense-backups/postgres/previous-upgrade.dump",
+      STATE_LAST_UPGRADE_AT: "2026-12-06T00:00:00Z",
+      STATE_PREVIOUS_EDITION: "core",
+      STATE_LAST_CONVERSION_BACKUP_URI: "volume://linksense-backups/postgres/current-upgrade.dump",
+    },
+  }
+  for (const [action, fields] of Object.entries(expected)) {
+    const contents = state(action)
+    for (const [key, value] of Object.entries(fields)) {
+      assert.match(contents, new RegExp(`^${key}=${value.replaceAll(".", "\\.")}$`, "mu"), `${action}: ${key}`)
+    }
+    assert.match(contents, /^STATE_LAST_PORT_CHANGE_AT=2026-12-07T00:00:00Z$/mu, `${action}: port change history`)
+  }
+  assert.match(state("upgrade"), /^STATE_LAST_UPGRADE_AT=2026-12-06T00:00:00Z$/mu)
+  assert.match(state("convert"), /^STATE_LAST_CONVERSION_AT=2026-12-06T00:00:00Z$/mu)
+})
+
 test("a failed run prints the next step for its action", () => {
   const onExit = shellFunction("on_exit")
   for (const [action, key] of [

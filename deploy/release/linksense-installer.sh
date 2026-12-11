@@ -1761,8 +1761,9 @@ stop_upgrade_runtime() {
 
 check_upgrade_backup_storage() {
   validate_managed_volume "$LINKSENSE_BACKUP_VOLUME" backups
-  backup_database_bytes=$(compose_bounded 30 exec -T postgres sh -ec 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Atc "SELECT pg_database_size(current_database())"') || host_fail storage PostgreSQL_size_unknown
-  printf '%s' "$backup_database_bytes" | grep -Eq '^[0-9]{1,15}$' || host_fail storage PostgreSQL_size_unknown
+  backup_database_bytes=$(compose_bounded 30 exec -T postgres sh -ec 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Atc "SELECT pg_database_size(current_database())"') ||
+    host_fail postgres_backup_size "query_exit=$?"
+  printf '%s' "$backup_database_bytes" | grep -Eq '^[0-9]{1,15}$' || host_fail postgres_backup_size invalid_result
   # Both the temporary dump and final backup may share Docker's data filesystem.
   backup_required_kb=$((backup_database_bytes / 1024 * 2 + 262144))
   backup_temporary_kb=$(compose_bounded 30 exec -T postgres sh -ec "df -Pk /tmp | awk 'END {print \$4}'") || host_fail storage backup_space_unknown
@@ -1984,18 +1985,43 @@ write_success_state() {
         "STATE_DOCLING_IMAGE=$IMAGE_DOCLING" \
         "STATE_TOKENIZER_REVISION=$TOKENIZER_REVISION"
     fi
+    if [ "$ACTION" = repair ]; then
+      STATE_PRESERVE_UPGRADE_HISTORY=true
+      STATE_PRESERVE_CONVERSION_HISTORY=true
+    fi
     if [ "$ACTION" = upgrade ]; then
+      STATE_PRESERVE_CONVERSION_HISTORY=true
       printf '%s\n' \
         "STATE_PREVIOUS_RELEASE_VERSION=$UPGRADE_FROM_VERSION" \
         "STATE_LAST_UPGRADE_BACKUP_URI=$UPGRADE_BACKUP_URI" \
         "STATE_LAST_UPGRADE_AT=$timestamp"
     fi
     if [ "$ACTION" = convert ]; then
+      STATE_PRESERVE_UPGRADE_HISTORY=true
       printf '%s\n' \
         "STATE_PREVIOUS_EDITION=$CONVERT_FROM_EDITION" \
         "STATE_LAST_CONVERSION_BACKUP_URI=$UPGRADE_BACKUP_URI" \
         "STATE_LAST_CONVERSION_AT=$timestamp"
     fi
+    if [ "${STATE_PRESERVE_UPGRADE_HISTORY:-false}" = true ] &&
+       [ -n "${STATE_PREVIOUS_RELEASE_VERSION:-}" ] &&
+       [ -n "${STATE_LAST_UPGRADE_BACKUP_URI:-}" ] &&
+       [ -n "${STATE_LAST_UPGRADE_AT:-}" ]; then
+      printf '%s\n' \
+        "STATE_PREVIOUS_RELEASE_VERSION=$STATE_PREVIOUS_RELEASE_VERSION" \
+        "STATE_LAST_UPGRADE_BACKUP_URI=$STATE_LAST_UPGRADE_BACKUP_URI" \
+        "STATE_LAST_UPGRADE_AT=$STATE_LAST_UPGRADE_AT"
+    fi
+    if [ "${STATE_PRESERVE_CONVERSION_HISTORY:-false}" = true ] &&
+       [ -n "${STATE_PREVIOUS_EDITION:-}" ] &&
+       [ -n "${STATE_LAST_CONVERSION_BACKUP_URI:-}" ] &&
+       [ -n "${STATE_LAST_CONVERSION_AT:-}" ]; then
+      printf '%s\n' \
+        "STATE_PREVIOUS_EDITION=$STATE_PREVIOUS_EDITION" \
+        "STATE_LAST_CONVERSION_BACKUP_URI=$STATE_LAST_CONVERSION_BACKUP_URI" \
+        "STATE_LAST_CONVERSION_AT=$STATE_LAST_CONVERSION_AT"
+    fi
+    [ -z "${STATE_LAST_PORT_CHANGE_AT:-}" ] || printf '%s\n' "STATE_LAST_PORT_CHANGE_AT=$STATE_LAST_PORT_CHANGE_AT"
   } > "$state_tmp"
   chmod 0600 "$state_tmp"
   mv "$state_tmp" "$INSTALL_DIR/install-state.env"

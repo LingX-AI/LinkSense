@@ -76,4 +76,4 @@ The second command must match `TOKENIZER_FILE_<n>_SHA256` for
 
 - [Host adaptation and network troubleshooting](../../deploy/release/HOST-ADAPTATION.md)
 - [ACR image mirror](acr-image-mirror.md) for the container images, which are
-  mirrored by the release workflow instead of these routes.
+  mirrored manually after publication instead of these routes.
