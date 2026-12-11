@@ -1,4 +1,9 @@
-import { isLocale, richOutputMarkdownToText, type Locale } from "@linksense/shared";
+import {
+  isLocale,
+  richOutputMarkdownToText,
+  uuidSchema,
+  type Locale,
+} from "@linksense/shared";
 
 import type {
   PrismaClient,
@@ -39,6 +44,16 @@ export type WeixinTurnOutcome =
   | { status: "running" }
   | { status: "completed"; text: string | null }
   | { status: "failed"; errorCode: string | null };
+
+type WeixinReplyEvent = {
+  eventType: "turn/completed" | "item/completed" | "hook/completed";
+  sequenceNo: bigint;
+  itemType: string | null;
+  phase: string | null;
+  delivery: string | null;
+  messageId: string | null;
+  supersededMessageId: string | null;
+};
 
 type ReplaceWeixinConnectionInput = {
   id: string;
@@ -716,65 +731,100 @@ export class PrismaWeixinRepository {
   async getTurnOutcome(turnId: string): Promise<WeixinTurnOutcome> {
     const turn = await this.prisma.conversationTurn.findUnique({
       where: { id: turnId },
-      select: { status: true, errorCode: true, collaborationMode: true },
+      select: {
+        status: true,
+        errorCode: true,
+        collaborationMode: true,
+        codexTurnId: true,
+      },
     });
     if (!turn) return { status: "running" };
     if (turn.status === "failed" || turn.status === "interrupted") {
-      return { status: "failed", errorCode: turn?.errorCode ?? null };
+      return { status: "failed", errorCode: turn.errorCode };
     }
     if (turn.status !== "completed") return { status: "running" };
-    const finalAnswerEvent = await this.prisma.conversationEvent.findFirst({
-      where: {
-        turnId,
-        eventType: "item/completed",
-        payloadJson: {
-          path: ["params", "item", "phase"],
-          equals: "final_answer",
-        },
-      },
-      orderBy: [{ sequenceNo: "desc" }, { id: "desc" }],
-      select: { payloadJson: true },
-    });
-    const finalAnswerMessageId = nativeFinalAnswerMessageId(
-      finalAnswerEvent?.payloadJson,
+
+    const events = await this.#listReplyEvents(turnId, turn.codexTurnId);
+    const completion = events.find(
+      (event) => event.eventType === "turn/completed",
     );
-    if (finalAnswerMessageId) {
-      const finalAnswer = await this.prisma.conversationMessage.findFirst({
-        where: { id: finalAnswerMessageId, turnId, role: "assistant" },
+    const outputEvents = completion
+      ? events.filter((event) => event.sequenceNo < completion.sequenceNo)
+      : events;
+    const superseded = new Set(
+      outputEvents.map((event) => event.supersededMessageId),
+    );
+    const replies = outputEvents.filter(
+      (event) =>
+        event.eventType === "item/completed" &&
+        event.delivery !== "async" &&
+        !superseded.has(event.messageId) &&
+        uuidSchema.safeParse(event.messageId).success,
+    );
+
+    let reply = replies.find(
+      (event) => event.itemType === "agentMessage" && event.phase === "final_answer",
+    );
+    if (!reply && turn.collaborationMode === "plan") {
+      reply = replies.find((event) => event.itemType === "plan");
+    }
+    // Reconciliation can mark the turn completed while output is still in the
+    // runner outbox. Phase-optional replies require native completion itself.
+    if (!reply && completion) {
+      reply = replies.find(
+        (event) =>
+          event.itemType === "agentMessage" &&
+          (event.phase === null || event.phase === "partial_answer"),
+      );
+    }
+    if (reply?.messageId) {
+      const message = await this.prisma.conversationMessage.findFirst({
+        where: { id: reply.messageId, turnId, role: "assistant" },
         select: { contentText: true },
       });
-      if (finalAnswer) {
-        return {
-          status: "completed",
-          text: richOutputMarkdownToText(finalAnswer.contentText, "summary"),
-        };
+      if (message) {
+        const text =
+          reply.itemType === "plan"
+            ? message.contentText
+            : richOutputMarkdownToText(message.contentText, "summary");
+        return { status: "completed", text };
       }
     }
-    if (turn.collaborationMode === "plan") {
-      const planEvent = await this.prisma.conversationEvent.findFirst({
-        where: {
-          turnId,
-          eventType: "item/completed",
-          payloadJson: {
-            path: ["params", "item", "type"],
-            equals: "plan",
-          },
-        },
-        orderBy: [{ sequenceNo: "desc" }, { id: "desc" }],
-        select: { payloadJson: true },
-      });
-      const planMessageId = nativePlanMessageId(planEvent?.payloadJson);
-      if (planMessageId) {
-        const planMessage = await this.prisma.conversationMessage.findFirst({
-          where: { id: planMessageId, turnId, role: "assistant" },
-          select: { contentText: true },
-        });
-        if (planMessage) {
-          return { status: "completed", text: planMessage.contentText };
-        }
-      }
-    }
-    return { status: "running" };
+    return completion
+      ? { status: "completed", text: null }
+      : { status: "running" };
+  }
+
+  #listReplyEvents(
+    turnId: string,
+    codexTurnId: string,
+  ): Promise<WeixinReplyEvent[]> {
+    return this.prisma.$queryRaw<WeixinReplyEvent[]>`
+      SELECT
+        event_type AS "eventType",
+        sequence_no AS "sequenceNo",
+        payload_json #>> '{params,item,type}' AS "itemType",
+        payload_json #>> '{params,item,phase}' AS "phase",
+        payload_json #>> '{params,item,delivery}' AS "delivery",
+        payload_json #>> '{local,message_id}' AS "messageId",
+        payload_json #>> '{local,superseded_message_id}' AS "supersededMessageId"
+      FROM conversation_events
+      WHERE turn_id = ${turnId}::uuid
+        AND payload_json ->> 'source' = 'codex_app_server'
+        AND (
+          (event_type = 'turn/completed'
+            AND payload_json #>> '{params,turn,id}' = ${codexTurnId}
+            AND payload_json #>> '{params,turn,status}' = 'completed')
+          OR (payload_json #>> '{params,turnId}' = ${codexTurnId}
+            AND (
+              (event_type = 'item/completed' AND visibility = 'user_visible'
+                AND payload_json #>> '{local,message_id}' IS NOT NULL)
+              OR (event_type = 'hook/completed'
+                AND payload_json #>> '{local,superseded_message_id}' IS NOT NULL)
+            ))
+        )
+      ORDER BY sequence_no DESC
+    `;
   }
 
   async markDeliveryChunkSent(
@@ -873,52 +923,4 @@ function connectionCreateData(input: ReplaceWeixinConnectionInput) {
     encryptedState: input.encryptedState,
     encryptionKeyId: input.encryptionKeyId,
   };
-}
-
-function nativeFinalAnswerMessageId(payload: unknown): string | null {
-  const root = asObject(payload);
-  const params = asObject(root.params);
-  const item = asObject(params.item);
-  if (
-    root.source !== "codex_app_server" ||
-    root.method !== "item/completed" ||
-    item.type !== "agentMessage" ||
-    item.phase !== "final_answer"
-  ) {
-    return null;
-  }
-  return nativeLocalMessageId(root);
-}
-
-function nativePlanMessageId(payload: unknown): string | null {
-  const root = asObject(payload);
-  const params = asObject(root.params);
-  const item = asObject(params.item);
-  if (
-    root.source !== "codex_app_server" ||
-    root.method !== "item/completed" ||
-    item.type !== "plan"
-  ) {
-    return null;
-  }
-  return nativeLocalMessageId(root);
-}
-
-function nativeLocalMessageId(payload: Record<string, unknown>): string | null {
-  const local = asObject(payload.local);
-  return typeof local.message_id === "string" && isUuid(local.message_id)
-    ? local.message_id
-    : null;
-}
-
-function asObject(value: unknown): Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : {};
-}
-
-function isUuid(value: string): boolean {
-  return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu.test(
-    value,
-  );
 }
