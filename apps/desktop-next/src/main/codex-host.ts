@@ -25,18 +25,20 @@ interface JsonRpcMessage {
  */
 export class CodexHostClient {
   private child: ChildProcessWithoutNullStreams | null = null
+  private generation = 0
   private nextId = 1
   private pending = new Map<RequestId, PendingRequest>()
   private ready: Promise<void> | null = null
   private env: NodeJS.ProcessEnv = process.env
 
   setEnvironment(env: NodeJS.ProcessEnv): void {
-    if (this.child) throw new Error('Cannot change Codex host environment while it is running')
+    if (this.child) this.kill()
     this.env = env
   }
 
   private start(): Promise<void> {
     if (this.ready) return this.ready
+    const generation = ++this.generation
     this.ready = new Promise<void>((resolve, reject) => {
       const nativeBinary = this.env.LINKSENSE_CODEX_BIN
       const codexBin = nativeBinary
@@ -59,10 +61,12 @@ export class CodexHostClient {
         }
       })
       child.once('error', (error) => {
+        if (generation !== this.generation) return
         this.failAll(error)
         reject(error)
       })
       child.once('exit', (code, signal) => {
+        if (generation !== this.generation) return
         const error = new Error(`Codex App Server exited (code ${code ?? '-'}, signal ${signal ?? '-'})`)
         this.failAll(error)
         this.child = null
@@ -128,6 +132,8 @@ export class CodexHostClient {
   }
 
   kill(): void {
+    this.generation += 1
+    this.failAll(new Error('Codex App Server stopped'))
     this.child?.kill()
     this.child = null
     this.ready = null
