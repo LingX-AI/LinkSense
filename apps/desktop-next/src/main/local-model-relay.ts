@@ -109,6 +109,7 @@ function responseHeaders(upstream: Response): Record<string, string> {
   for (const [name, value] of upstream.headers) {
     if (
       name === 'content-length' ||
+      name === 'content-encoding' ||
       name === 'transfer-encoding' ||
       name === 'connection' ||
       name === 'keep-alive'

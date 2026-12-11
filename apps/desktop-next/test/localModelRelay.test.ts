@@ -187,3 +187,34 @@ test('relay rejects malformed models and content types', async () => {
     await relay.close()
   }
 })
+
+test('relay strips hop-by-hop and decompressed encoding headers', async () => {
+  const relay = await startLocalModelRelay(
+    auth({
+      requestWithBearer: async () =>
+        new Response(JSON.stringify({ ok: true }), {
+          status: 200,
+          headers: {
+            'content-type': 'application/json',
+            'content-encoding': 'gzip',
+            'content-length': '999',
+          },
+        }),
+    }),
+  )
+  try {
+    const response = await fetch(`${relay.url}/responses`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${relay.token}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ model: 'server-model' }),
+    })
+    assert.equal(response.status, 200)
+    assert.equal(response.headers.get('content-encoding'), null)
+    assert.equal(response.headers.get('content-length'), null)
+  } finally {
+    await relay.close()
+  }
+})
