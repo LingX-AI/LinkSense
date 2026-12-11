@@ -3,6 +3,7 @@ import { createHmac } from "node:crypto";
 import {
   MAX_ADVANCED_PRIVACY_MASKING_HITS,
   MAX_ADVANCED_PRIVACY_MASKING_TEXT_LENGTH,
+  privacyMaskingKindValues,
   privacyMaskingPersonalKindValues,
   type PrivacyMaskingAction,
   type PrivacyMaskingKind,
@@ -36,7 +37,7 @@ type Span = {
 type MaskSpan = Span & {
   ruleIds?: Set<string>;
   relatedKinds?: Set<PrivacyMaskingKind>;
-  constituents?: Span[];
+  constituents?: RegisteredValue[];
 };
 
 type CacheEntry = {
@@ -58,6 +59,7 @@ type AdvancedDetector = (
 
 const HASH_LENGTH = 16;
 const MAX_HASH_LENGTH = 32;
+const MAX_PARTIAL_PLACEHOLDER_CHARACTERS = 256;
 const MAX_VALUES = 200_000;
 const MAX_ADVANCED_VALUE_CHARS = 8_000_000;
 const MAX_SCAN_MS = 250;
@@ -66,11 +68,51 @@ const CACHE_MAX_CHARS = 8_000_000;
 
 // These detectors can depend on a label that is absent from a later echo.
 const contextualKinds = new Set<PrivacyMaskingKind>(["PASSWORD", "SECRET", "BANK_CARD"]);
-const placeholderPattern = /\{\{([A-Z][A-Z0-9_]*)_([0-9a-f]{16,32})\}\}/gu;
+const canonicalPlaceholderPattern = /\{\{([A-Z][A-Z0-9_]*)_([0-9a-f]{16,32})\}\}/gu;
+const placeholderPadding = " *";
+const placeholderHex = "[0-9a-fA-F]";
+const completePlaceholderHash = `${placeholderHex}{${HASH_LENGTH},${MAX_HASH_LENGTH}}`;
+const restorablePlaceholderPattern = new RegExp(
+  String.raw`\{\{${placeholderPadding}([A-Za-z][A-Za-z0-9_]*)_(${completePlaceholderHash})${placeholderPadding}\}\}`,
+  "gu",
+);
+const leadingPlaceholderPadding = new RegExp(`^${placeholderPadding}`, "u");
+const partialPlaceholderHashPattern = new RegExp(
+  String.raw`^(?:${placeholderHex}{0,${MAX_HASH_LENGTH}}|${completePlaceholderHash}${placeholderPadding}\}?)$`,
+  "u",
+);
 const jsonWhitespace = /[ \t\r\n]/u;
 const jsonDelimiter = /[ \t\r\n,:{}\[\]]/u;
 const wordRunePattern = /(?:(?![\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}])[\p{L}\p{N}_])/u;
 const digitRunePattern = /\p{Nd}/u;
+
+/** Hold a trailing prefix that could become a restorable placeholder in the next delta. */
+export function partialPlaceholderTail(text: string): number {
+  const braceTail = text.endsWith("{") ? 1 : 0;
+  const start = text.lastIndexOf("{{");
+  const tailLength = text.length - start;
+  if (
+    start < 0 ||
+    tailLength > MAX_PARTIAL_PLACEHOLDER_CHARACTERS ||
+    text.includes("}}", start + 2)
+  ) {
+    return braceTail;
+  }
+
+  const body = text.slice(start + 2).replace(leadingPlaceholderPadding, "");
+  if (/[^A-Za-z0-9_ }]/u.test(body)) return braceTail;
+  const upperBody = body.toUpperCase();
+  for (const kind of privacyMaskingKindValues) {
+    if (kind.startsWith(upperBody)) return tailLength;
+    if (
+      upperBody.startsWith(`${kind}_`) &&
+      partialPlaceholderHashPattern.test(body.slice(kind.length + 1))
+    ) {
+      return tailLength;
+    }
+  }
+  return braceTail;
+}
 
 function escapeJsonString(value: string): string {
   return JSON.stringify(value).slice(1, -1);
@@ -80,28 +122,17 @@ function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
 }
 
-function buildWordPattern(
-  words: readonly string[],
-  anyCase: boolean,
-  whole: boolean,
-): RegExp | null {
-  if (words.length === 0) return null;
-  const alternatives = [...words]
-    .sort((left, right) => right.length - left.length)
-    .map((word) => {
-      const literal = escapeRegExp(word);
-      if (!whole) return literal;
-      const runes = [...word];
-      const first = runes[0] ?? "";
-      const last = runes.at(-1) ?? "";
-      const left = wordRunePattern.test(first) ? `(?<!${wordRunePattern.source})` : "";
-      const right = wordRunePattern.test(last) ? `(?!${wordRunePattern.source})` : "";
-      const decimalLeft = digitRunePattern.test(first) ? String.raw`(?<!\p{Nd}\.)` : "";
-      const decimalRight = digitRunePattern.test(last) ? String.raw`(?!\.\p{Nd})` : "";
-      return `${left}${decimalLeft}${literal}${right}${decimalRight}`;
-    })
-    .join("|");
-  return new RegExp(`(?:${alternatives})`, anyCase ? "giu" : "gu");
+function wordPatternSource(word: string, whole: boolean): string {
+  const literal = escapeRegExp(word);
+  if (!whole) return literal;
+  const runes = [...word];
+  const first = runes[0] ?? "";
+  const last = runes.at(-1) ?? "";
+  const left = wordRunePattern.test(first) ? `(?<!${wordRunePattern.source})` : "";
+  const right = wordRunePattern.test(last) ? `(?!${wordRunePattern.source})` : "";
+  const decimalLeft = digitRunePattern.test(first) ? String.raw`(?<!\p{Nd}\.)` : "";
+  const decimalRight = digitRunePattern.test(last) ? String.raw`(?!\.\p{Nd})` : "";
+  return `${left}${decimalLeft}${literal}${right}${decimalRight}`;
 }
 
 function hasMarker(text: string, markers: readonly string[]): boolean {
@@ -118,17 +149,6 @@ function byStartAndLength(left: Span, right: Span): number {
   return left.start - right.start || right.end - left.end;
 }
 
-function resolveOverlaps(spans: Span[]): Span[] {
-  const selected: Span[] = [];
-  let lastEnd = -1;
-  for (const span of spans.sort(byStartAndLength)) {
-    if (span.start < lastEnd) continue;
-    selected.push(span);
-    lastEnd = span.end;
-  }
-  return selected;
-}
-
 function mergeMaskSpans(spans: Span[], text: string): MaskSpan[] {
   const merged: MaskSpan[] = [];
   for (const span of spans.sort(byStartAndLength)) {
@@ -137,7 +157,7 @@ function mergeMaskSpans(spans: Span[], text: string): MaskSpan[] {
       last.end = Math.max(last.end, span.end);
       if (span.ruleId) (last.ruleIds ??= new Set()).add(span.ruleId);
       if (span.kind !== last.kind) (last.relatedKinds ??= new Set()).add(span.kind);
-      (last.constituents ??= [{ ...last }]).push(span);
+      (last.constituents ??= [{ kind: last.kind, value: last.value }]).push(span);
     } else {
       merged.push({
         ...span,
@@ -173,6 +193,7 @@ export class PrivacyMasker {
   private readonly cache = new Map<string, CacheEntry>();
   private cacheChars = 0;
   private readonly wordPattern: RegExp | null;
+  private readonly wordAlternatives: RegExp[];
   private readonly allow: ReadonlySet<string>;
   private readonly actions: Readonly<Record<string, PrivacyMaskingAction>>;
   private readonly advancedRules: AdvancedDetector[] = [];
@@ -181,12 +202,17 @@ export class PrivacyMasker {
     const words = [...new Set(config.words.map((word) => word.trim()))].filter(
       (word) => word.length > 0,
     );
-    this.wordPattern = buildWordPattern(
-      words,
-      config.words_any_case,
-      config.words_whole,
-    );
     this.allow = new Set(config.allow.map((value) => value.trim()));
+    const wordPatterns = words
+      .sort((left, right) => right.length - left.length)
+      .map((word) => wordPatternSource(word, config.words_whole));
+    const caseFlag = config.words_any_case ? "i" : "";
+    this.wordPattern = wordPatterns.length > 0
+      ? new RegExp(wordPatterns.join("|"), caseFlag + "gu")
+      : null;
+    this.wordAlternatives = this.allow.size > 0
+      ? wordPatterns.map((pattern) => new RegExp(pattern, caseFlag + "uy"))
+      : [];
     this.actions = config.actions;
     const detectors = personalDetectors(config.phone_region);
     for (const kind of privacyMaskingPersonalKindValues) {
@@ -235,6 +261,10 @@ export class PrivacyMasker {
 
   get hasAdvancedRules(): boolean {
     return this.advancedRules.length > 0;
+  }
+
+  get hasRegisteredValues(): boolean {
+    return this.values.size > 0;
   }
 
   maskText(
@@ -296,7 +326,7 @@ export class PrivacyMasker {
         }
       }
     };
-    for (const match of text.matchAll(placeholderPattern)) {
+    for (const match of text.matchAll(canonicalPlaceholderPattern)) {
       assertWithinScanBudget(deadline);
       collect(match.index);
       offset = match.index + match[0].length;
@@ -382,15 +412,22 @@ export class PrivacyMasker {
         spans.push({ start: 0, end: text.length, kind: "SECRET", value: text });
       }
     }
-    if (this.wordPattern) {
-      for (const match of text.matchAll(this.wordPattern)) {
-        const value = match[0];
+    const wordPattern = this.wordPattern;
+    if (wordPattern) {
+      wordPattern.lastIndex = 0;
+      for (let match = wordPattern.exec(text); match !== null; match = wordPattern.exec(text)) {
         const start = match.index;
-        spans.push({ start, end: start + value.length, kind: "TERM", value });
+        // Advance from the start by one code point so intersecting words can match.
+        wordPattern.lastIndex = start + ((text.codePointAt(start) ?? 0) > 0xffff ? 2 : 1);
+        const value = this.allow.has(match[0])
+          ? this.findNonExemptWordAt(text, start)
+          : match[0];
+        if (value !== undefined) {
+          spans.push({ start, end: start + value.length, kind: "TERM", value });
+        }
       }
     }
 
-    const legacySpanCount = spans.length;
     if (this.hasAdvancedRules) {
       const add = (span: Span) => {
         if (spans.length >= MAX_ADVANCED_PRIVACY_MASKING_HITS) {
@@ -404,50 +441,22 @@ export class PrivacyMasker {
       }
     }
 
-    if (
-      known.length > 0 ||
-      spans.length > legacySpanCount ||
-      spans.some((span) => (this.actions[span.kind] ?? "mask") !== "mask")
-    ) {
-      return this.maskAdvancedSpans(text, spans.concat(known));
-    }
-
-    const hits: PrivacyMaskHit[] = [];
-    const chunks: string[] = [];
-    let lastEnd = 0;
-    for (const span of resolveOverlaps(spans)) {
-      const raw = span.value;
-      if (this.allow.has(raw)) continue;
-      const action = this.actions[span.kind] ?? "mask";
-      if (action === "warn") {
-        hits.push({
-          kind: span.kind,
-          placeholder: this.tag(span.kind, raw, HASH_LENGTH),
-          action,
-          length: raw.length,
-        });
-        continue;
-      }
-      const placeholder = action === "mask"
-        ? this.placeholder(span.kind, raw)
-        : this.tag(span.kind, raw, HASH_LENGTH);
-      chunks.push(text.slice(lastEnd, span.start), placeholder);
-      lastEnd = span.end;
-      hits.push({
-        kind: span.kind,
-        placeholder,
-        action,
-        length: raw.length,
-      });
-    }
-
-    return {
-      text: lastEnd === 0 ? text : chunks.concat(text.slice(lastEnd)).join(""),
-      hits,
-    };
+    spans.push(...known);
+    return this.maskSpans(text, spans);
   }
 
-  private maskAdvancedSpans(text: string, spans: Span[]): CacheEntry {
+  private findNonExemptWordAt(text: string, start: number): string | undefined {
+    // All words use the same action. The longest non-exempt word at this
+    // offset covers any shorter matches starting at the same character.
+    for (const pattern of this.wordAlternatives) {
+      pattern.lastIndex = start;
+      const value = pattern.exec(text)?.[0];
+      if (value !== undefined && !this.allow.has(value)) return value;
+    }
+    return undefined;
+  }
+
+  private maskSpans(text: string, spans: Span[]): CacheEntry {
     const masks: Span[] = [];
     const hits: PrivacyMaskHit[] = [];
     for (const span of spans) {
@@ -468,14 +477,13 @@ export class PrivacyMasker {
     const chunks: string[] = [];
     let lastEnd = 0;
     for (const span of mergeMaskSpans(masks, text)) {
-      const placeholder = this.placeholder(span.kind, span.value);
-      // Keep label-sensitive inner values discoverable in restored history,
-      // while the union keeps its existing placeholder and restoration value.
-      for (const constituent of span.constituents ?? []) {
-        if (contextualKinds.has(constituent.kind)) {
-          this.placeholder(constituent.kind, constituent.value);
+      // A provider can still echo a constituent's tag from an earlier response.
+      for (const { kind, value } of span.constituents ?? []) {
+        if (kind !== span.kind || value !== span.value) {
+          this.placeholder(kind, value);
         }
       }
+      const placeholder = this.placeholder(span.kind, span.value);
       chunks.push(text.slice(lastEnd, span.start), placeholder);
       lastEnd = span.end;
       hits.push({
@@ -497,14 +505,18 @@ export class PrivacyMasker {
     text: string,
     context: MaskContext = "plain",
   ): string {
-    if (text.length === 0 || !text.includes("{{")) return text;
-    return text.replace(placeholderPattern, (placeholder) => {
-      const value = this.values.get(placeholder)?.value;
-      if (value === undefined) return placeholder;
-      return context === "embedded-json"
-        ? escapeJsonString(value)
-        : value;
-    });
+    if (!text.includes("{{") || this.values.size === 0) return text;
+    return text.replace(
+      restorablePlaceholderPattern,
+      (placeholder, kind: string, hash: string) => {
+        const registered =
+          this.values.get(placeholder) ??
+          this.values.get(`{{${kind.toUpperCase()}_${hash.toLowerCase()}}}`);
+        const value = registered?.value;
+        if (value === undefined) return placeholder;
+        return context === "embedded-json" ? escapeJsonString(value) : value;
+      },
+    );
   }
 
   /** The placeholders this run knows; restore leaves anything else alone. */

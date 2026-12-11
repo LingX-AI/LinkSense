@@ -91,6 +91,29 @@ describe("PrivacyMasker", () => {
     expect(result.text).toContain("{{TERM_");
   });
 
+  it("masks a credential nested inside a separately allowlisted literal", () => {
+    const credential = `sk-proj-${"a".repeat(32)}`;
+    const text = `Check ${credential} today`;
+    const mask = masker({ words: [text], allow: [text] });
+
+    const result = mask.maskText(text);
+
+    expect(result.text).toMatch(/^Check \{\{API_KEY_[a-f0-9]{16}\}\} today$/u);
+    expect(mask.restoreText(result.text)).toBe(text);
+  });
+
+  it("masks the complete overlap when a literal covers only the start of a credential", () => {
+    const credentialStart = `sk-proj-${"a".repeat(12)}`;
+    const credential = credentialStart + "b".repeat(20);
+    const text = `Check ${credential} today`;
+    const mask = masker({ words: [`Check ${credentialStart}`], words_whole: false });
+
+    const result = mask.maskText(text);
+
+    expect(result.text).toMatch(/^\{\{TERM_[a-f0-9]{16}\}\} today$/u);
+    expect(mask.restoreText(result.text)).toBe(text);
+  });
+
   it("masks Authorization and Cookie values in JSON text", () => {
     const mask = masker();
     const text =
@@ -461,6 +484,27 @@ describe("PrivacyMasker", () => {
     expect(body.metadata.arguments).toBe(`${hit?.placeholder} rollout notes`);
   });
 
+  it.each([
+    { scenario: "without registered values", spaces: 1, register: false },
+    { scenario: "with extended template spacing", spaces: 300, register: true },
+  ])("forwards an ordinary tool template immediately $scenario", ({ spaces, register }) => {
+    const mask = masker({ words: ["Nightjar"] });
+    if (register) mask.maskText("Nightjar");
+    const restorer = new PrivacyRestorer(mask);
+    const event = "response.function_call_arguments.delta";
+    const templateStart = {
+      item_id: "call_template",
+      delta: '{"template":"{{' + " ".repeat(spaces),
+    };
+    const otherTool = { item_id: "call_other", delta: '{"value":"ordinary text"}' };
+    const templateEnd = { item_id: "call_template", delta: 'name }}"}' };
+
+    for (const payload of [templateStart, otherTool, templateEnd]) {
+      expect(restorer.restoreEvent(event, payload)).toEqual([{ event, payload }]);
+    }
+    expect(restorer.flush()).toEqual([]);
+  });
+
   it("restores a placeholder split between two deltas", () => {
     const mask = masker();
     const original = "my key is sk-proj-" + "z".repeat(32);
@@ -635,7 +679,9 @@ describe("PrivacyMasker", () => {
     "response.failed",
     "response.incomplete",
   ])("flushes an unfinished placeholder before %s", (eventName) => {
-    const restorer = new PrivacyRestorer(masker());
+    const mask = masker();
+    mask.maskText("sk-proj-" + "a".repeat(32));
+    const restorer = new PrivacyRestorer(mask);
     const delta = "unfinished {{API_KEY_";
     expect(
       restorer.restoreEvent("response.output_text.delta", {
@@ -651,6 +697,38 @@ describe("PrivacyMasker", () => {
       { event: eventName },
     ]);
     expect(restorer.flush()).toEqual([]);
+  });
+
+  it("keeps an own JSON key and the input object intact when restoring its value", () => {
+    const value = "Private project label";
+    const mask = masker({ words: [value] });
+    const placeholder = mask.maskText(value).text;
+    const input = { ["__proto__"]: { value: placeholder }, signature: placeholder };
+
+    const restored = restoreJsonValue(input, mask);
+
+    expect(Object.getPrototypeOf(restored)).toBe(Object.prototype);
+    expect(Object.getOwnPropertyDescriptor(restored, "__proto__")?.value).toEqual({ value });
+    expect(restored).toHaveProperty("signature", placeholder);
+    expect(input["__proto__"].value).toBe(placeholder);
+  });
+
+  it("keeps an unfinished tool argument suffix after restoring a complete placeholder", () => {
+    const value = 'fixture"with\\slashes\nand a newline';
+    const mask = masker({ words: [value] });
+    const tag = mask.maskText(value).text;
+    const rewritten = `{{ ${tag.slice(2, -2).toLowerCase()} }}`;
+    const suffix = "{{ api_key_0123";
+    const delta = JSON.stringify({ known: rewritten, pending: suffix }).slice(0, -2);
+    const expected = JSON.stringify({ known: value, pending: suffix }).slice(0, -2);
+    const event = "response.function_call_arguments.delta";
+    const restorer = new PrivacyRestorer(mask);
+    const payload = { item_id: "call_1", delta, metadata: { value: rewritten } };
+
+    expect(restorer.restoreEvent(event, payload)).toEqual([]);
+    expect(restorer.flush()).toEqual([
+      { event, payload: { ...payload, delta: expected, metadata: { value } } },
+    ]);
   });
 
   it("leaves an unknown placeholder as it came", () => {
