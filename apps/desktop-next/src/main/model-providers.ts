@@ -11,6 +11,8 @@ import type {
 import { readServerModel } from './server-model.ts'
 
 export const modelApiKeyEnvironmentKey = 'LINKSENSE_MODEL_API_KEY'
+export const modelRelayTokenEnvironmentKey = 'LINKSENSE_MODEL_RELAY_TOKEN'
+export const modelRelayUrlEnvironmentKey = 'LINKSENSE_MODEL_RELAY_URL'
 
 const providerIdPattern = /^[A-Za-z0-9][A-Za-z0-9_-]{0,119}$/
 const modelsFile = 'model-providers.json'
@@ -206,18 +208,45 @@ export function codexModelOverrides(
   ]
 }
 
+/** Codex overrides that route a server-selected model through the local relay. */
+export function codexRelayOverrides(url: string, model: string): string[] {
+  const entry = [
+    'name="LinkSense"',
+    `base_url=${tomlString(url)}`,
+    'wire_api="responses"',
+    'requires_openai_auth=false',
+    `env_key="${modelRelayTokenEnvironmentKey}"`,
+  ].join(',')
+  return [
+    'model_provider="linksense_server"',
+    `model_providers.linksense_server={${entry}}`,
+    `model=${tomlString(model)}`,
+  ]
+}
+
 export interface CodexModelConfig {
   args: string[]
   apiKey: string | null
 }
 
 /** Read the active provider for a runtime worker. Safe to call per session. */
-export function resolveCodexModelConfig(dataDir: string): CodexModelConfig {
+export function resolveCodexModelConfig(
+  dataDir: string,
+  env: NodeJS.ProcessEnv = process.env,
+): CodexModelConfig {
   const settings = loadModelProviderSettings(dataDir)
   const provider = activeModelProvider(settings)
   const serverModel = settings.followServerModel
     ? readServerModel(dataDir)?.model ?? null
     : null
+  const relayUrl = env[modelRelayUrlEnvironmentKey]
+  const relayToken = env[modelRelayTokenEnvironmentKey]
+  if (serverModel && relayUrl && relayToken) {
+    return {
+      args: codexRelayOverrides(relayUrl, serverModel),
+      apiKey: null,
+    }
+  }
   const providerSupportsServerModel =
     !provider ||
     serverModel === null ||

@@ -106,6 +106,13 @@ test('LinkSenseAuthClient completes PKCE login without exposing tokens', async (
         },
       })
     }
+    if (url.pathname === '/api/v1/desktop/local-model/responses') {
+      assert.equal(
+        (init?.headers as Record<string, string>).authorization,
+        'Bearer grant-token',
+      )
+      return json({ ok: true })
+    }
     if (url.pathname === '/api/v1/auth/logout') {
       assert.equal(init?.method, 'POST')
       return new Response(null, { status: 204 })
@@ -136,6 +143,12 @@ test('LinkSenseAuthClient completes PKCE login without exposing tokens', async (
   assert.equal((await store.load())?.refreshToken, rotatedRefreshToken)
   assert.ok(calls.includes('POST /api/v1/auth/desktop/exchange'))
   assert.ok(calls.includes('POST /api/v1/auth/refresh'))
+  const relayed = await client.requestWithBearer(
+    '/api/v1/desktop/local-model/responses',
+    'grant-token',
+    { method: 'POST', body: '{}' },
+  )
+  assert.deepEqual(await relayed.json(), { ok: true })
 
   await client.logout()
   assert.equal(client.status().signedIn, false)

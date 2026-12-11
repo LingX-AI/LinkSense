@@ -178,6 +178,42 @@ test('resolveCodexModelConfig honors the provider override and no-provider serve
   })
 })
 
+test('resolveCodexModelConfig prefers the local relay for a server model', async () => {
+  const dataDir = await mkdtemp(join(tmpdir(), 'linksense-server-relay-'))
+  saveModelProviderSettings(dataDir, {
+    activeId: 'magpie',
+    followServerModel: true,
+    providers: [provider],
+  })
+  saveServerModel(dataDir, 'server-model')
+  const result = resolveCodexModelConfig(dataDir, {
+    LINKSENSE_MODEL_RELAY_URL: 'http://127.0.0.1:3210/v1',
+    LINKSENSE_MODEL_RELAY_TOKEN: 'relay-token',
+  })
+  assert.equal(result.apiKey, null)
+  assert.deepEqual(result.args, [
+    'model_provider="linksense_server"',
+    'model_providers.linksense_server={name="LinkSense",base_url="http://127.0.0.1:3210/v1",wire_api="responses",requires_openai_auth=false,env_key="LINKSENSE_MODEL_RELAY_TOKEN"}',
+    'model="server-model"',
+  ])
+})
+
+test('resolveCodexModelConfig ignores the relay when the provider override is off', async () => {
+  const dataDir = await mkdtemp(join(tmpdir(), 'linksense-server-relay-'))
+  saveModelProviderSettings(dataDir, {
+    activeId: 'magpie',
+    followServerModel: false,
+    providers: [provider],
+  })
+  saveServerModel(dataDir, 'server-model')
+  const result = resolveCodexModelConfig(dataDir, {
+    LINKSENSE_MODEL_RELAY_URL: 'http://127.0.0.1:3210/v1',
+    LINKSENSE_MODEL_RELAY_TOKEN: 'relay-token',
+  })
+  assert.equal(result.apiKey, 'sk-secret')
+  assert.ok(result.args.includes('model="workbuddy-ai/deepseek-v4.1-flash"'))
+})
+
 test('discoverModelProviderModels maps an OpenAI-compatible model list', async () => {
   const dataDir = await mkdtemp(join(tmpdir(), 'linksense-discover-'))
   const models = await discoverModelProviderModels(

@@ -26,6 +26,10 @@ import {
 import { pruneCloudPreviewCache } from './cloud-file-transfer'
 import { inspectLinkSenseInstance } from './linksense-instance'
 import { LinkSenseSessionStore } from './linksense-session-store'
+import {
+  startLocalModelRelay,
+  type LocalModelRelay,
+} from './local-model-relay'
 import { saveDiagramSvg } from './save-diagram'
 import { saveImageAttachment } from './save-image'
 import { agentHostProfiles } from './agent-host-profiles'
@@ -87,6 +91,7 @@ let linkSenseSites: LinkSenseSitesClient | null = null
 let linkSenseAutomations: LinkSenseAutomationsClient | null = null
 let linkSenseKnowledge: LinkSenseKnowledgeClient | null = null
 let linkSenseModels: LinkSenseModelsClient | null = null
+let localModelRelay: LocalModelRelay | null = null
 let pendingLinkSenseUrl: string | null = null
 let cloudStream: {
   conversationId: string
@@ -333,6 +338,12 @@ function startCore(): CoreClient {
     LINKSENSE_DATA_DIR: dataDir,
     ...(codexBinary ? { LINKSENSE_CODEX_BIN: codexBinary } : {}),
     ...(resolvedClaudeBinary ? { LINKSENSE_CLAUDE_BIN: resolvedClaudeBinary } : {}),
+    ...(localModelRelay
+      ? {
+          LINKSENSE_MODEL_RELAY_URL: localModelRelay.url,
+          LINKSENSE_MODEL_RELAY_TOKEN: localModelRelay.token,
+        }
+      : {}),
     ...(existsSync(userGitConfig) ? { GIT_CONFIG_GLOBAL: userGitConfig } : {}),
     ...browserHost.environment(),
     ...computerHost.runtimeEnvironment(),
@@ -1264,7 +1275,6 @@ app.whenReady().then(async () => {
   ).catch(error => console.error('[main] Cloud preview cleanup failed:', error))
   installArtifactProtocol()
   installProjectFileProtocol()
-  core = startCore()
   linkSense = new LinkSenseAuthClient(
     new LinkSenseSessionStore(app.getPath('userData')),
     {
@@ -1272,6 +1282,22 @@ app.whenReady().then(async () => {
       appVersion: app.getVersion(),
     },
   )
+  try {
+    localModelRelay = await startLocalModelRelay({
+      hasSession: () => linkSense?.status().origin !== null,
+      authorizedRequest: (pathname, init) => {
+        if (!linkSense) throw new Error('LinkSense is not ready')
+        return linkSense.authorizedRequest(pathname, init)
+      },
+      requestWithBearer: (pathname, bearer, init) => {
+        if (!linkSense) throw new Error('LinkSense is not ready')
+        return linkSense.requestWithBearer(pathname, bearer, init)
+      },
+    })
+  } catch (error) {
+    console.error('[main] local model relay failed to start:', error)
+  }
+  core = startCore()
   linkSenseCloud = new LinkSenseCloudClient(linkSense)
   linkSenseCapabilities = new LinkSenseCapabilitiesClient(linkSense)
   linkSenseSites = new LinkSenseSitesClient(linkSense)
@@ -1310,6 +1336,8 @@ app.on('before-quit', event => {
   desktopShell?.dispose()
   desktopShell = null
   stopLinkSenseCloudEvents()
+  void localModelRelay?.close()
+  localModelRelay = null
   core?.kill()
   codexHost.kill()
   void browserHost.close().finally(() => app.quit())

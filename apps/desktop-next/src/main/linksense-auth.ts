@@ -318,6 +318,30 @@ export class LinkSenseAuthClient {
     return this.authorizedRequestInternal(pathname, init)
   }
 
+  /**
+   * Send a request to the signed-in origin with a caller-supplied bearer token.
+   * The desktop local-model relay uses this for one-time grants; the account
+   * access token must never replace the grant on the proxy request.
+   */
+  async requestWithBearer(
+    pathname: string,
+    bearer: string,
+    init: RequestInit = {},
+  ): Promise<Response> {
+    const stored = this.stored
+    if (!stored) throw new LinkSenseSessionExpiredError()
+    const headers = new Headers(init.headers)
+    if (!headers.has('accept')) headers.set('accept', 'application/json')
+    headers.set(DESKTOP_PROTOCOL_HEADER, String(desktopProtocolVersion))
+    headers.set('x-linksense-client-build', DESKTOP_LEGACY_BUILD_SENTINEL)
+    headers.set('authorization', `Bearer ${bearer}`)
+    return this.fetcher(new URL(pathname, stored.origin), {
+      ...init,
+      headers: Object.fromEntries(headers.entries()),
+      redirect: 'error',
+    })
+  }
+
   private cancelPending(error: Error): void {
     const pending = this.pending
     if (!pending) return
