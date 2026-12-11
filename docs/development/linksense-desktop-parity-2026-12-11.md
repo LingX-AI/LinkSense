@@ -101,6 +101,7 @@
 - `pnpm --filter @linksense/desktop-next typecheck`
 - `pnpm --filter @linksense/desktop-next test`：201/201 通过
 - `pnpm --filter @linksense/desktop-next build`
+- `pnpm --filter @linksense/desktop-next package:dir`：macOS ARM64 `.app` 约 762 MB，`codesign --verify --deep --strict` 通过
 - 真实 Codex 子进程回合：`linkSense` relay provider + `server-model` + 合成 Responses SSE，返回 `relay-ok`
 - 系统通知单测：六语言文案、前台抑制、审批/完成通知、点击聚焦、关闭与替换
 - 服务器模型 relay 切换：`relayTransitionRequiresCoreRestart` 单测覆盖“纯本地不重启、进入/退出 relay 均重启”
