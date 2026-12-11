@@ -480,12 +480,14 @@ export class PrivacyMasker {
     text: string,
     context: MaskContext = "plain",
   ): string {
-    if (text.length === 0 || !text.includes("{{")) return text;
+    if (!text.includes("{{") || this.values.size === 0) return text;
     return text.replace(
       restorablePlaceholderPattern,
       (placeholder, kind: string, hash: string) => {
-        const canonical = `{{${kind.toUpperCase()}_${hash.toLowerCase()}}}`;
-        const value = this.values.get(canonical)?.value;
+        const registered =
+          this.values.get(placeholder) ??
+          this.values.get(`{{${kind.toUpperCase()}_${hash.toLowerCase()}}}`);
+        const value = registered?.value;
         if (value === undefined) return placeholder;
         return context === "embedded-json" ? escapeJsonString(value) : value;
       },

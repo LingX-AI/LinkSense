@@ -80,10 +80,11 @@ function restorePayload(
     );
   }
   if (!isObject(value)) return value;
-  return Object.fromEntries(Object.entries(value).map(([childKey, childValue]) => [
-    childKey,
-    restorePayload(childValue, masker, eventName, childKey),
-  ]));
+  const restored = { ...value };
+  for (const childKey of Object.keys(restored)) {
+    restored[childKey] = restorePayload(restored[childKey], masker, eventName, childKey);
+  }
+  return restored;
 }
 
 export function restoreJsonValue(
@@ -160,7 +161,8 @@ export class PrivacyRestorer {
       return this.drainReady();
     }
 
-    const context = `${eventName}|${eventKey(payload)}|${field.key}`;
+    const streamKey = eventKey(payload);
+    const context = `${eventName}|${streamKey}|${field.key}`;
     const pending = this.pending.get(context);
     if (pending) {
       pending.slot.waiting = false;
@@ -176,23 +178,25 @@ export class PrivacyRestorer {
       ? combined.slice(combined.length - tailLength)
       : "";
 
-    const withText = (text: string): JsonObject => {
-      const next: JsonObject = { ...payload, [field.key]: text };
-      return restorePayload(next, this.masker, eventName) as JsonObject;
-    };
-
+    const restored = restorePayload(
+      { ...payload, [field.key]: head },
+      this.masker,
+      eventName,
+    ) as JsonObject;
+    const output = { event: eventName, payload: restored };
     if (tail.length > 0) {
-      const full = withText(combined);
-      const slot = this.enqueue({ event: eventName, payload: withText(head) }, full);
+      // The suffix is incomplete, so the full event only adds it back as written.
+      const full = { ...restored, [field.key]: String(restored[field.key]) + tail };
+      const slot = this.enqueue(output, full);
       this.pending.set(context, {
         itemKey: itemKey(payload),
-        streamKey: eventKey(payload),
+        streamKey,
         tail,
         full,
         slot,
       });
     } else {
-      this.enqueue({ event: eventName, payload: withText(combined) });
+      this.enqueue(output);
     }
     return this.drainReady();
   }

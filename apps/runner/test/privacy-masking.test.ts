@@ -676,6 +676,38 @@ describe("PrivacyMasker", () => {
     expect(restorer.flush()).toEqual([]);
   });
 
+  it("keeps an own JSON key and the input object intact when restoring its value", () => {
+    const value = "Private project label";
+    const mask = masker({ words: [value] });
+    const placeholder = mask.maskText(value).text;
+    const input = { ["__proto__"]: { value: placeholder }, signature: placeholder };
+
+    const restored = restoreJsonValue(input, mask);
+
+    expect(Object.getPrototypeOf(restored)).toBe(Object.prototype);
+    expect(Object.getOwnPropertyDescriptor(restored, "__proto__")?.value).toEqual({ value });
+    expect(restored).toHaveProperty("signature", placeholder);
+    expect(input["__proto__"].value).toBe(placeholder);
+  });
+
+  it("keeps an unfinished tool argument suffix after restoring a complete placeholder", () => {
+    const value = 'fixture"with\\slashes\nand a newline';
+    const mask = masker({ words: [value] });
+    const tag = mask.maskText(value).text;
+    const rewritten = `{{ ${tag.slice(2, -2).toLowerCase()} }}`;
+    const suffix = "{{ api_key_0123";
+    const delta = JSON.stringify({ known: rewritten, pending: suffix }).slice(0, -2);
+    const expected = JSON.stringify({ known: value, pending: suffix }).slice(0, -2);
+    const event = "response.function_call_arguments.delta";
+    const restorer = new PrivacyRestorer(mask);
+    const payload = { item_id: "call_1", delta, metadata: { value: rewritten } };
+
+    expect(restorer.restoreEvent(event, payload)).toEqual([]);
+    expect(restorer.flush()).toEqual([
+      { event, payload: { ...payload, delta: expected, metadata: { value } } },
+    ]);
+  });
+
   it("leaves an unknown placeholder as it came", () => {
     const mask = masker();
     const unknown = "{{API_KEY_0123456789abcdef}}";
