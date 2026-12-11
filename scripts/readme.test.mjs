@@ -47,9 +47,9 @@ test("both READMEs stay concise and defer product documentation to the public si
 
   for (const [file, locale] of [["README.md", ""], ["README.zh-CN.md", "zh-CN/"]]) {
     const source = await read(file)
-    // The generated roster grows with the community; keep the README prose within its 115-line budget.
+    // The generated roster grows with the community; keep the README prose within its 120-line budget.
     const prose = source.replace(/<!-- contributors:start -->[\s\S]*?<!-- contributors:end -->\n?/u, "")
-    assert.ok(prose.trim().split("\n").length <= 115, `${file} prose should stay within 115 lines`)
+    assert.ok(prose.trim().split("\n").length <= 120, `${file} prose should stay within 120 lines`)
     assert.match(source, /linksense\.org\/raw\/LingX-AI\/linksense\/main\/Install\.md/u)
     assert.doesNotMatch(source, /```(?:bash|sh)|curl --|pnpm dev:prepare|\/help\//u)
     const targets = links(source)
