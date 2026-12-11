@@ -599,11 +599,15 @@ export function App() {
         `Core exited (code ${exit.code ?? '-'}, signal ${exit.signal ?? '-'}). Restart LinkSense.`,
       )
     })
+    const offRestarted = window.linksense.onCoreRestarted(() => {
+      window.location.reload()
+    })
     return () => {
       offNotification()
       offPermission()
       offElicitation()
       offExit()
+      offRestarted()
     }
   }, [applyCommandEvent, bumpTask, markTaskWorking, setPermission, setElicitation])
 

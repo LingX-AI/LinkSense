@@ -424,6 +424,7 @@ export interface LinkSenseApi {
   onPermissionRequest(cb: (req: PermissionRequest) => Promise<PermissionResponse | null>): () => void
   onElicitationRequest(cb: (req: ElicitationRequest) => Promise<ElicitationResponse | null>): () => void
   onCoreExited(cb: (exit: CoreExit) => void): () => void
+  onCoreRestarted(cb: () => void): () => void
   pickDirectory(): Promise<string | null>
   /** Files and/or folders chosen in the OS dialog; empty when cancelled. */
   pickFiles(): Promise<string[]>

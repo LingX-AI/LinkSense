@@ -59,3 +59,15 @@ export function saveServerModel(dataDir: string, model: string): void {
 export function clearServerModel(dataDir: string): void {
   rmSync(serverModelPath(dataDir), { force: true })
 }
+
+/**
+ * A local turn can use the relay only while a server model is cached. A
+ * transition into or out of relay usage must restart the core so an older
+ * account's turn cannot keep using the newly signed-in account.
+ */
+export function relayTransitionRequiresCoreRestart(
+  hadServerModel: boolean,
+  hasServerModel: boolean,
+): boolean {
+  return hadServerModel || hasServerModel
+}

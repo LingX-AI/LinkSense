@@ -80,6 +80,12 @@ const api: LinkSenseApi = {
     return () => ipcRenderer.off('core:exited', listener)
   },
 
+  onCoreRestarted(cb) {
+    const listener = () => cb()
+    ipcRenderer.on('core:restarted', listener)
+    return () => ipcRenderer.off('core:restarted', listener)
+  },
+
   pickDirectory(): Promise<string | null> {
     return ipcRenderer.invoke('dialog:pick-directory') as Promise<string | null>
   },

@@ -14,7 +14,10 @@ import {
   saveModelProviderSettings,
   summarizeModelProviders,
 } from '../src/main/model-providers.ts'
-import { saveServerModel } from '../src/main/server-model.ts'
+import {
+  relayTransitionRequiresCoreRestart,
+  saveServerModel,
+} from '../src/main/server-model.ts'
 import { checkForUpdate, compareVersions } from '../src/main/updates.ts'
 
 const provider = {
@@ -212,6 +215,13 @@ test('resolveCodexModelConfig ignores the relay when the provider override is of
   })
   assert.equal(result.apiKey, 'sk-secret')
   assert.ok(result.args.includes('model="workbuddy-ai/deepseek-v4.1-flash"'))
+})
+
+test('relay transitions restart the local core, while pure-local tasks do not', () => {
+  assert.equal(relayTransitionRequiresCoreRestart(false, false), false)
+  assert.equal(relayTransitionRequiresCoreRestart(true, false), true)
+  assert.equal(relayTransitionRequiresCoreRestart(false, true), true)
+  assert.equal(relayTransitionRequiresCoreRestart(true, true), true)
 })
 
 test('discoverModelProviderModels maps an OpenAI-compatible model list', async () => {

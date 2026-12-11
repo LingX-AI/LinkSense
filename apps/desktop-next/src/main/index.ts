@@ -15,7 +15,12 @@ import { LinkSenseSitesClient } from './linksense-sites'
 import { LinkSenseAutomationsClient } from './linksense-automations'
 import { LinkSenseKnowledgeClient } from './linksense-knowledge'
 import { LinkSenseModelsClient } from './linksense-models'
-import { clearServerModel, saveServerModel } from './server-model'
+import {
+  clearServerModel,
+  readServerModel,
+  relayTransitionRequiresCoreRestart,
+  saveServerModel,
+} from './server-model'
 import {
   cloudFileMetadata,
   downloadCloudFile,
@@ -448,6 +453,21 @@ function startCore(): CoreClient {
   return client
 }
 
+/**
+ * A local turn started with the previous account's server model must not keep
+ * running after the account or instance changes. Local tasks that never used
+ * the relay keep running; only a relay transition restarts the core.
+ */
+function restartCoreForRelayChange(): void {
+  if (!core) return
+  const previous = core
+  core = null
+  previous.kill()
+  void browserHost.unwatchAll()
+  core = startCore()
+  win?.webContents.send('core:restarted')
+}
+
 // Window chrome matches the renderer's theme so there is no flash on launch and the
 // title-bar area (macOS traffic lights sit over the sidebar) blends in.
 const windowBackground = () => (nativeTheme.shouldUseDarkColors ? '#171717' : '#f7f7f8')
@@ -721,17 +741,28 @@ ipcMain.handle('linksense:status', () => linkSenseStatus())
 ipcMain.handle('linksense:login', async (_event, origin: unknown) => {
   if (typeof origin !== 'string') throw new Error('Invalid LinkSense server URL')
   if (!linkSense) throw new Error('LinkSense client is not ready')
+  const hadServerModel = readServerModel(app.getPath('userData')) !== null
   const state = await linkSense.login(origin)
   await refreshServerModel()
+  if (
+    relayTransitionRequiresCoreRestart(
+      hadServerModel,
+      readServerModel(app.getPath('userData')) !== null,
+    )
+  ) {
+    restartCoreForRelayChange()
+  }
   broadcastLinkSenseStatus()
   return state
 })
 
 ipcMain.handle('linksense:logout', async () => {
   if (!linkSense) return
+  const hadServerModel = readServerModel(app.getPath('userData')) !== null
   stopLinkSenseCloudEvents()
   await linkSense.logout()
   clearServerModel(app.getPath('userData'))
+  if (hadServerModel) restartCoreForRelayChange()
   broadcastLinkSenseStatus()
 })
 
