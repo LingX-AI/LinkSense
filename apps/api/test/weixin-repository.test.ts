@@ -53,24 +53,29 @@ function assistantOutput(
 function projectedTurn(
   events: readonly object[],
   collaborationMode = "default",
+  codexTurnId: string | null = "native-turn",
 ) {
   const readMessage = vi.fn(async () => ({ contentText: "任务结果" }));
+  const findEvent = vi.fn<
+    () => Promise<{ payloadJson: Record<string, unknown> } | null>
+  >(async () => null);
   const prisma = {
     conversationTurn: {
       findUnique: vi.fn(async () => ({
         status: "completed",
         errorCode: null,
         collaborationMode,
-        codexTurnId: "native-turn",
+        codexTurnId,
       })),
     },
     $queryRaw: vi.fn(async () => events),
     conversationMessage: { findFirst: readMessage },
+    conversationEvent: { findFirst: findEvent },
   };
   const repository = new PrismaWeixinRepository(
     prisma as unknown as PrismaClient,
   );
-  return { repository, readMessage };
+  return { repository, readMessage, prisma, findEvent };
 }
 
 describe("PrismaWeixinRepository", () => {
@@ -324,6 +329,51 @@ describe("PrismaWeixinRepository", () => {
       assistantOutput(226n, "commentary"),
       { ...assistantOutput(225n, null), itemType: "commandExecution" },
     ]);
+    await expect(repository.getTurnOutcome(TURN_ID)).resolves.toEqual({
+      status: "completed",
+      text: null,
+    });
+    expect(readMessage).not.toHaveBeenCalled();
+  });
+
+  it("delivers the projected reply of a Pi or DSH turn that has no native turn id", async () => {
+    const { repository, readMessage, prisma, findEvent } = projectedTurn([], "default", null);
+    findEvent.mockResolvedValue({
+      payloadJson: {
+        schema_version: 1,
+        message_id: FINAL_MESSAGE_ID,
+        role: "assistant",
+        item_id: TURN_ID,
+      },
+    });
+
+    await expect(repository.getTurnOutcome(TURN_ID)).resolves.toEqual({
+      status: "completed",
+      text: "任务结果",
+    });
+    expect(readMessage).toHaveBeenCalledWith({
+      where: { id: FINAL_MESSAGE_ID, turnId: TURN_ID, role: "assistant" },
+      select: { contentText: true },
+    });
+    // Codex event tables are irrelevant to a Pi or DSH turn.
+    expect(prisma.$queryRaw).not.toHaveBeenCalled();
+  });
+
+  it("keeps a Pi or DSH turn running until its reply and terminal status are persisted", async () => {
+    const { repository, readMessage } = projectedTurn([], "default", null);
+
+    await expect(repository.getTurnOutcome(TURN_ID)).resolves.toEqual({
+      status: "running",
+    });
+    expect(readMessage).not.toHaveBeenCalled();
+  });
+
+  it("sends the empty reply notice when a Pi or DSH turn ends without reply text", async () => {
+    const { repository, readMessage, findEvent } = projectedTurn([], "default", null);
+    findEvent.mockResolvedValueOnce(null).mockResolvedValueOnce({
+      payloadJson: { schema_version: 1, turn_status: "completed" },
+    });
+
     await expect(repository.getTurnOutcome(TURN_ID)).resolves.toEqual({
       status: "completed",
       text: null,

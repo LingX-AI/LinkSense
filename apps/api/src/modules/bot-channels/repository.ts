@@ -1,4 +1,5 @@
 import { Prisma } from "../../generated/prisma/client.js";
+import { findHarnessReplyMessage } from "../events/harness-reply.js";
 import type {
   BotChannelConnection,
   BotChannelInboundMessage,
@@ -634,7 +635,12 @@ export class PrismaBotChannelRepository {
   async getTurnOutcome(turnId: string): Promise<BotChannelTurnOutcome> {
     const turn = await this.prisma.conversationTurn.findUnique({
       where: { id: turnId },
-      select: { status: true, errorCode: true, collaborationMode: true },
+      select: {
+        status: true,
+        errorCode: true,
+        collaborationMode: true,
+        codexTurnId: true,
+      },
     });
     if (
       !turn ||
@@ -644,6 +650,18 @@ export class PrismaBotChannelRepository {
     }
     if (turn.status !== "completed") {
       return { status: "failed", errorCode: turn.errorCode };
+    }
+    if (turn.codexTurnId === null) {
+      // Pi and DSH turns have no native Codex turn id and project one reply.
+      const harnessMessageId = await findHarnessReplyMessage(this.prisma, turnId);
+      if (!harnessMessageId) return { status: "running" };
+      const message = await this.prisma.conversationMessage.findFirst({
+        where: { id: harnessMessageId, turnId, role: "assistant" },
+        select: { contentText: true },
+      });
+      return message
+        ? { status: "completed", text: message.contentText }
+        : { status: "running" };
     }
     const event = await this.prisma.conversationEvent.findFirst({
       where: {

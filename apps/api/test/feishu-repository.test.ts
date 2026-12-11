@@ -466,4 +466,70 @@ describe("PrismaFeishuRepository", () => {
     });
     expect(prisma.conversationMessage.findFirst).not.toHaveBeenCalled();
   });
+
+  it("delivers the projected reply of a Pi or DSH turn that has no native turn id", async () => {
+    const findEvent = vi.fn(async () => ({
+      payloadJson: {
+        schema_version: 1,
+        message_id: FINAL_MESSAGE_ID,
+        role: "assistant",
+        item_id: TURN_ID,
+      },
+    }));
+    const prisma = {
+      conversationTurn: {
+        findUnique: vi.fn(async () => ({
+          status: "completed",
+          errorCode: null,
+          collaborationMode: "default",
+          codexTurnId: null,
+        })),
+      },
+      conversationEvent: { findFirst: findEvent },
+      conversationMessage: {
+        findFirst: vi.fn(async () => ({ contentText: "最终结果" })),
+      },
+    };
+    const repository = new PrismaFeishuRepository(
+      prisma as unknown as PrismaClient,
+    );
+
+    await expect(repository.getTurnOutcome(TURN_ID)).resolves.toEqual({
+      status: "completed",
+      text: "最终结果",
+    });
+    expect(findEvent).toHaveBeenCalledTimes(1);
+    expect(findEvent).toHaveBeenCalledWith({
+      where: {
+        turnId: TURN_ID,
+        eventType: "conversation.message.completed",
+        payloadJson: { path: ["role"], equals: "assistant" },
+      },
+      orderBy: [{ sequenceNo: "desc" }, { id: "desc" }],
+      select: { payloadJson: true },
+    });
+  });
+
+  it("keeps a Pi or DSH turn running until its projected reply is persisted", async () => {
+    const prisma = {
+      conversationTurn: {
+        findUnique: vi.fn(async () => ({
+          status: "completed",
+          errorCode: null,
+          collaborationMode: "default",
+          codexTurnId: null,
+        })),
+      },
+      conversationEvent: { findFirst: vi.fn(async () => null) },
+      conversationMessage: { findFirst: vi.fn() },
+    };
+    const repository = new PrismaFeishuRepository(
+      prisma as unknown as PrismaClient,
+    );
+
+    await expect(repository.getTurnOutcome(TURN_ID)).resolves.toEqual({
+      status: "running",
+    });
+    expect(prisma.conversationMessage.findFirst).not.toHaveBeenCalled();
+  });
 });

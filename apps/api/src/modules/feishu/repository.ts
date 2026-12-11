@@ -1,5 +1,6 @@
 import { Prisma } from "../../generated/prisma/client.js";
 import { isLocale, richOutputMarkdownToText, type Locale } from "@linksense/shared";
+import { findHarnessReplyMessage } from "../events/harness-reply.js";
 import type {
   FeishuAppBinding,
   FeishuConnection,
@@ -660,7 +661,12 @@ export class PrismaFeishuRepository {
   ): Promise<FeishuTurnOutcome> {
     const turn = await this.prisma.conversationTurn.findUnique({
       where: { id: turnId },
-      select: { status: true, errorCode: true, collaborationMode: true },
+      select: {
+        status: true,
+        errorCode: true,
+        collaborationMode: true,
+        codexTurnId: true,
+      },
     });
     if (!turn && conversationId) {
       const conversation = await this.prisma.conversation.findUnique({
@@ -674,6 +680,18 @@ export class PrismaFeishuRepository {
     }
     if (turn.status !== "completed") {
       return { status: "failed", errorCode: turn.errorCode };
+    }
+    if (turn.codexTurnId === null) {
+      // Pi and DSH turns have no native Codex turn id and project one reply.
+      const harnessMessageId = await findHarnessReplyMessage(this.prisma, turnId);
+      if (!harnessMessageId) return { status: "running" };
+      const message = await this.prisma.conversationMessage.findFirst({
+        where: { id: harnessMessageId, turnId, role: "assistant" },
+        select: { contentText: true },
+      });
+      return message
+        ? { status: "completed", text: richOutputMarkdownToText(message.contentText, "summary") }
+        : { status: "running" };
     }
     const event = await this.prisma.conversationEvent.findFirst({
       where: {
