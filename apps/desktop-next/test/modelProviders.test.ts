@@ -198,6 +198,7 @@ test('resolveCodexModelConfig prefers the local relay for a server model', async
     'model_provider="linksense_server"',
     'model_providers.linksense_server={name="LinkSense",base_url="http://127.0.0.1:3210/v1",wire_api="responses",requires_openai_auth=false,env_key="LINKSENSE_MODEL_RELAY_TOKEN"}',
     'model="server-model"',
+    'web_search="disabled"',
   ])
 })
 

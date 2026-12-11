@@ -221,6 +221,9 @@ export function codexRelayOverrides(url: string, model: string): string[] {
     'model_provider="linksense_server"',
     `model_providers.linksense_server={${entry}}`,
     `model=${tomlString(model)}`,
+    // The LinkSense local relay only forwards tool calls; Codex's native
+    // provider-hosted web search is not available through the server model.
+    'web_search="disabled"',
   ]
 }
 
