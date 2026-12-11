@@ -90,6 +90,7 @@ import type {
 
 let win: BrowserWindow | null = null
 let core: CoreClient | null = null
+let coreGeneration = 0
 /** Resolved once at startup; null disables the Claude runtime in the UI. */
 let resolvedClaudeBinary: string | null = null
 let desktopShell: ReturnType<typeof createDesktopShell> | null = null
@@ -325,6 +326,7 @@ function withoutMissingClaude(result: unknown): unknown {
 }
 
 function startCore(): CoreClient {
+  const generation = ++coreGeneration
   const binary = resolveCoreBinary()
   const dataDir = app.getPath('userData')
   const codexHome = codexHomePath(dataDir)
@@ -445,6 +447,10 @@ function startCore(): CoreClient {
 
   client.on('exit', (code: number | null, signal: string | null) => {
     for (const cleanup of pendingRequests.values()) cleanup()
+    if (generation !== coreGeneration) {
+      console.error(`[main] previous core exited: code=${code} signal=${signal}`)
+      return
+    }
     notifications?.closeAll()
     console.error(`[main] core exited: code=${code} signal=${signal}`)
     win?.webContents.send('core:exited', { code, signal })
