@@ -164,6 +164,12 @@ export const privacyRules: readonly PrivacyRule[] = [
     markers: ["hf_", "gsk_", "xai-", "npm_", "pypi-", "dop_v1_", "sg."],
   },
   {
+    kind: "API_KEY",
+    // Detect the Cloudflare credential shape, including the checksum field.
+    pattern: tokenPattern(String.raw`(?:cfut|cfat|cfk)_[A-Za-z0-9]{40}[a-fA-F0-9]{8}`),
+    markers: ["cfut_", "cfat_", "cfk_"],
+  },
+  {
     kind: "TOKEN",
     pattern: tokenPattern(
       String.raw`eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}`,

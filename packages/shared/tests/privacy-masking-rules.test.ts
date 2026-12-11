@@ -24,6 +24,53 @@ function masker(overrides: Record<string, unknown> = {}): PrivacyMasker {
   );
 }
 
+describe("Cloudflare API credentials", () => {
+  const payload = "aB0cD1eF2g".repeat(4);
+  const suffix = "0a1B2c3D";
+  const credential = `cfut_${payload}${suffix}`;
+
+  it.each(["cfut_", "cfat_", "cfk_"])(
+    "masks and restores a standalone credential with prefix %s",
+    (prefix) => {
+      const mask = masker();
+      const text = `Use "${prefix}${payload}${suffix}", please.`;
+      const result = mask.maskText(text);
+
+      expect(result.text).toMatch(/^Use "\{\{API_KEY_[a-f0-9]{16}\}\}", please\.$/u);
+      expect(result.hits).toEqual([
+        expect.objectContaining({ kind: "API_KEY", action: "mask" }),
+      ]);
+      expect(mask.restoreText(result.text)).toBe(text);
+    },
+  );
+
+  it.each([
+    ["a short credential", credential.slice(0, -1)],
+    ["an overlong credential", `${credential}A`],
+    ["a non-hex suffix", `cfat_${payload}0123456G`],
+    ["a non-alphanumeric payload", `cfk_${payload.slice(0, -1)}-${suffix}`],
+    ["a credential embedded after an identifier prefix", `example_${credential}`],
+    ["a credential embedded before an identifier suffix", `${credential}-example`],
+    ["an uppercase prefix", `CFUT_${payload}${suffix}`],
+    ["a different Cloudflare prefix", `cfoat_${payload}${suffix}`],
+    ["an unprefixed legacy lookalike", payload],
+    ["an account ID", "d41d8cd98f00b204e9800998ecf8427e"],
+  ])("preserves %s", (_description, text) => {
+    expect(masker().maskText(text)).toEqual({ text, hits: [] });
+  });
+
+  it("honors the secrets switch and exact allowlist when API keys are blocked", () => {
+    const settings = { actions: { API_KEY: "block" } };
+    const unmasked = { text: credential, hits: [] };
+
+    expect(masker(settings).maskText(credential).hits).toEqual([
+      expect.objectContaining({ kind: "API_KEY", action: "block" }),
+    ]);
+    expect(masker({ ...settings, secrets: false }).maskText(credential)).toEqual(unmasked);
+    expect(masker({ ...settings, allow: [credential] }).maskText(credential)).toEqual(unmasked);
+  });
+});
+
 describe("advanced privacy masking", () => {
   it("leaves new detectors off for an existing policy even if legacy reserved settings are populated", () => {
     const mask = masker({ personal: true, kinds: { EMAIL: true }, words: ["Nightjar"] });

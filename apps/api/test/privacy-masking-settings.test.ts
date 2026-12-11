@@ -273,6 +273,21 @@ describe("privacy masking settings", () => {
     expect(f.rows.size).toBe(0);
   });
 
+  it("masks a Cloudflare credential inside an allowed literal in the draft preview", async () => {
+    const f = fixture();
+    const credential = `cfat_${"Ab7Ux3Zm6F".repeat(4)}deadbeef`;
+    const text = `Use ${credential} today`;
+
+    const preview = await f.service.previewForUser(userA, {
+      text,
+      settings: settings({ words: [text], allow: [text] }),
+    });
+
+    expect(preview.text).toMatch(/^Use \{\{API_KEY_[a-f0-9]{16}\}\} today$/u);
+    expect(preview.hits).toMatchObject([{ kind: "API_KEY", action: "mask" }]);
+    expect(f.rows.size).toBe(0);
+  });
+
   it("validates the settings before storing them", async () => {
     const f = fixture();
     await expect(

@@ -249,7 +249,10 @@ describe("ModelGateway privacy masking", () => {
     expect(fetchUpstream).not.toHaveBeenCalled();
   });
 
-  it("masks a native Responses request and restores the whole JSON reply", async () => {
+  it.each([
+    { provider: "OpenAI", credential: secret },
+    { provider: "Cloudflare", credential: `cfut_${"Ab7Ux3Zm6F".repeat(4)}deadbeef` },
+  ])("masks and restores a $provider credential with native Responses", async ({ credential }) => {
     const received: { body: JsonObject | null } = { body: null };
     const upstream = await startUpstream(async (request, response) => {
       received.body = await readJson(request);
@@ -281,26 +284,26 @@ describe("ModelGateway privacy masking", () => {
 
     const response = await requestGateway(gateway, lease.token, {
       model: "model-a",
-      input: `my key is ${secret}`,
+      input: `my key is ${credential}`,
       tools: [
         {
           type: "function",
           name: "lookup",
-          description: `find ${secret}`,
+          description: `find ${credential}`,
           parameters: { type: "object", properties: { q: { type: "string" } } },
         },
       ],
       prompt_cache_key: "cache-key",
-      metadata: { label: secret },
+      metadata: { label: credential },
     });
 
     expect(response.status).toBe(200);
     const payload = (await response.json()) as JsonObject;
     const upstreamBody = received.body;
     if (!upstreamBody) throw new Error("upstream body missing");
-    expect(JSON.stringify(payload)).toContain(secret);
-    expect(JSON.stringify(upstreamBody)).not.toContain(secret);
+    expect(JSON.stringify(upstreamBody)).not.toContain(credential);
     expect(JSON.stringify(upstreamBody)).toContain("{{API_KEY_");
+    expect(JSON.stringify(payload)).toContain(credential);
     expect(upstreamBody).toMatchObject({
       model: "model-a",
       prompt_cache_key: "cache-key",
@@ -313,8 +316,8 @@ describe("ModelGateway privacy masking", () => {
       ],
     });
     const tools = upstreamBody?.tools as Array<JsonObject>;
-    expect(String(tools[0]?.description)).not.toContain(secret);
-    expect(JSON.stringify(upstreamBody?.metadata)).not.toContain(secret);
+    expect(String(tools[0]?.description)).not.toContain(credential);
+    expect(JSON.stringify(upstreamBody?.metadata)).not.toContain(credential);
   });
 
   it.each([

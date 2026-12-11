@@ -51,6 +51,10 @@ The original rules still cover:
 - Chinese, Japanese, and Korean “password/key/token is …” phrases;
 - words the user adds on Settings → Privacy masking (`/settings/mask`).
 
+Cloudflare credentials with the `cfut_`, `cfat_`, and `cfk_` prefixes are
+recognized by their published format of 40 alphanumeric characters followed
+by eight hex digits. [Cloudflare credential formats](https://developers.cloudflare.com/cloudflare-one/data-loss-prevention/dlp-profiles/predefined-profiles/#credentials-and-secrets)
+
 Personal information detection is opt-in by category:
 
 | Category | What the built-in detector recognizes |
