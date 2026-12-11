@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import type { HarnessV1Session, HarnessV1StreamPart } from "@ai-sdk/harness";
-import { expect, it } from "vitest";
+import { beforeEach, expect, it, vi } from "vitest";
 import { z } from "zod";
 
 import { openPiSession } from "../src/pi-session.js";
@@ -21,6 +21,15 @@ const requestSchema = z.object({
   tools: z.array(z.object({ name: z.string() })).optional(),
   tool_choice: z.unknown().optional(),
   reasoning: z.object({ effort: z.literal("max") }),
+});
+
+beforeEach(async () => {
+  const sessionHome = await mkdtemp(join(tmpdir(), "linksense-pi-home-"));
+  vi.stubEnv("HOME", sessionHome);
+  return async () => {
+    vi.unstubAllEnvs();
+    await rm(sessionHome, { recursive: true, force: true });
+  };
 });
 
 /** Narrow a Responses input item that carries a discriminator `type`. */
@@ -262,7 +271,7 @@ it("runs Pi's builtin write and bash tools in the task workspace", { timeout: 15
       if (index === 1) {
         expect(parsed.input.some((item) => typedInputItem(item)?.type === "function_call_output"),
           "the write result must return to the model");
-        respondWithToolCall(response, index, "bash", { command: `cat ${writtenFile}` });
+        respondWithToolCall(response, index, "bash", { command: `set -o pipefail\ncat ${writtenFile}` });
         return;
       }
       const outputs = parsed.input.filter((item) => typedInputItem(item)?.type === "function_call_output");
@@ -303,8 +312,8 @@ it("runs Pi's builtin write and bash tools in the task workspace", { timeout: 15
     expect(fixtureError).toBeUndefined();
     expect(parts.filter((part) => part.type === "tool-call").map(({ toolName }) => toolName))
       .toEqual(["write", "bash"]);
-    expect(parts.filter((part) => part.type === "tool-result").every((part) => part.isError !== true))
-      .toBe(true);
+    expect(parts.filter((part) => part.type === "tool-result" && part.isError === true))
+      .toEqual([]);
     expect(parts).toContainEqual(expect.objectContaining({ type: "text-delta", delta: "reply" }));
     // The tools ran against the task workspace through the sandbox session.
     const { readFile } = await import("node:fs/promises");

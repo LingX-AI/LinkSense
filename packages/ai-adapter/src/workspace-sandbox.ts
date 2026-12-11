@@ -37,7 +37,7 @@ export function createWorkspaceSandbox(
 
   const startCommand = (input: ProcessOptions): Experimental_WritableSandboxProcess => {
     input.abortSignal?.throwIfAborted();
-    const child = spawn("/bin/sh", ["-c", input.command], {
+    const child = spawn("/bin/bash", ["-c", input.command], {
       cwd: input.workingDirectory ? resolvePath(input.workingDirectory) : root,
       env: { ...process.env, ...(input.env ?? {}) },
       detached: true,
