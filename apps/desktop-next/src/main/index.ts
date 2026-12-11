@@ -37,6 +37,10 @@ import { CodexHostClient } from './codex-host'
 import { BrowserHost } from './browser-host'
 import { ComputerHost } from './computer-host'
 import { createDesktopShell } from './desktop-shell'
+import {
+  createSystemNotificationController,
+  type NotificationController,
+} from './notifications'
 import type { BrowserCommand } from '../shared/browser'
 import { resolveProjectFile } from './project-file-host'
 import { taskFileRoot } from './task-file-context'
@@ -84,6 +88,7 @@ let core: CoreClient | null = null
 /** Resolved once at startup; null disables the Claude runtime in the UI. */
 let resolvedClaudeBinary: string | null = null
 let desktopShell: ReturnType<typeof createDesktopShell> | null = null
+let notifications: NotificationController | null = null
 let linkSense: LinkSenseAuthClient | null = null
 let linkSenseCloud: LinkSenseCloudClient | null = null
 let linkSenseCapabilities: LinkSenseCapabilitiesClient | null = null
@@ -372,6 +377,16 @@ function startCore(): CoreClient {
       const id = (params as { request_id: string }).request_id
       pendingRequests.get(id)?.()
     }
+    if (method === 'chat.update') {
+      const update = params as { task_id?: unknown }
+      if (typeof update.task_id === 'string') notifications?.dismissCompleted(update.task_id)
+    }
+    if (method === 'chat.done') {
+      const done = params as { task_id?: unknown; status?: unknown }
+      if (typeof done.task_id === 'string' && done.status === 'done') {
+        notifications?.completed(done.task_id)
+      }
+    }
     grantFromCoreNotification(method, params)
     win?.webContents.send('core:notification', { method, params })
   })
@@ -410,6 +425,7 @@ function startCore(): CoreClient {
     const cleanup = () => {
       ipcMain.off('core:permission-response', onResponse)
       pendingRequests.delete(key)
+        notifications?.resolve(key)
     }
     const onResponse = (_e: Electron.IpcMainEvent, payload: { key: string; result: unknown }) => {
       if (payload.key !== key || _e.sender !== win?.webContents) return
@@ -419,10 +435,12 @@ function startCore(): CoreClient {
     ipcMain.on('core:permission-response', onResponse)
     pendingRequests.set(key, cleanup)
     win.webContents.send('core:permission-request', { key, params })
+    notifications?.approval(key)
   })
 
   client.on('exit', (code: number | null, signal: string | null) => {
     for (const cleanup of pendingRequests.values()) cleanup()
+    notifications?.closeAll()
     console.error(`[main] core exited: code=${code} signal=${signal}`)
     win?.webContents.send('core:exited', { code, signal })
   })
@@ -468,6 +486,7 @@ function createWindow(): void {
     win = null
     void browserHost.unwatchAll()
   })
+  win.on('focus', () => notifications?.closeAll())
   win.webContents.on('render-process-gone', () => { void browserHost.unwatchAll() })
 
   if (process.env.ELECTRON_RENDERER_URL) {
@@ -1306,6 +1325,10 @@ app.whenReady().then(async () => {
   linkSenseModels = new LinkSenseModelsClient(linkSense)
   desktopShell = createDesktopShell(showWindow)
   createWindow()
+  notifications = createSystemNotificationController({
+    isFocused: () => win?.isFocused() === true,
+    showWindow,
+  })
   void linkSense
     .restore()
     .then(() => {
@@ -1335,6 +1358,8 @@ app.on('before-quit', event => {
   event.preventDefault()
   desktopShell?.dispose()
   desktopShell = null
+  notifications?.closeAll()
+  notifications = null
   stopLinkSenseCloudEvents()
   void localModelRelay?.close()
   localModelRelay = null
