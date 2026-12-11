@@ -12,7 +12,6 @@ import { applicationDevelopmentRoutes, internalApplicationBuilderRoutes } from "
 import { registerRunnerRuntimeScope } from "./modules/events/runtime-scope.js";
 import { registerBrowserUseRoutes } from "./modules/browser-use/routes.js";
 import { desktopLocalModelRoutes } from "./modules/model-proxy/local-routes.js";
-import { desktopRemoteRoutes } from "./modules/desktop-remote/routes.js";
 import { BrowserUseService } from "./modules/browser-use/service.js";
 import { RedisBrowserStore } from "./modules/browser-use/store.js";
 import { finishTaskRequest, withTaskLatencyContext } from "./lib/task-latency.js";
@@ -37,7 +36,6 @@ import multipart from "@fastify/multipart";
 import {
   FEEDBACK_MAX_TOTAL_IMAGE_SIZE_BYTES,
   DESKTOP_LOCAL_MODEL_PATH,
-  DESKTOP_REMOTE_PATH,
   initializeSystemResultSchema,
   knowledgeBaseCreationCapabilitySchema,
   knowledgeSearchCapabilitySchema,
@@ -728,13 +726,6 @@ export async function buildApi(
     usage: services.usageAnalytics,
     redis: services.redis.client,
     rateLimitSecret: services.config.loginRateLimitHmacSecret,
-  });
-  await app.register(desktopRemoteRoutes, {
-    prefix: DESKTOP_REMOTE_PATH,
-    redis: services.redis.client,
-    instanceId: () => services.system.getDesktopInstanceId(),
-    credentialMasterKey: services.config.credentialMasterKey,
-    credentialKeyId: services.config.credentialKeyId,
   });
   await app.register(internalAutomationRoutes, {
     prefix: "/internal/automations",
