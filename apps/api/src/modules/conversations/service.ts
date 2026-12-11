@@ -811,7 +811,7 @@ export class ConversationService {
       ConversationTitleService,
       "scheduleForUserMessage"
     >,
-    private readonly developmentInstructions?: (ownerId: string, conversationId: string) => Promise<string | null>,
+    private readonly developmentInstructions?: (ownerId: string, conversationId: string, harness: AiHarnessKind) => Promise<string | null>,
     private readonly privacyMaskingSettings?: Pick<
       PrivacyMaskingSettingsService,
       "runtimeForUser"
@@ -8357,7 +8357,7 @@ export class ConversationService {
       }
 
       const monitoringInstructions = await monitoringInstructionsForStart(tx, input.ownerId, input.conversationId, input.prepared.idempotencyKey);
-      const developmentInstructions = input.applicationRuntime ? null : await this.developmentInstructions?.(input.ownerId, input.conversationId) ?? null;
+      const developmentInstructions = input.applicationRuntime ? null : await this.developmentInstructions?.(input.ownerId, input.conversationId, input.aiHarness) ?? null;
       return parseTurnStartIntent(
         await tx.conversationTurnStartIntent.create({
           data: {
@@ -11623,7 +11623,7 @@ function buildRunnerStartInputFromIntent(
 ): RunnerStartInput {
   const runnerContext = buildOfficeAnnotationRunnerContext(intent.inputText);
   const isCompact = intent.taskKind === "compact";
-  const instructions = turnInstructionsForIntent(intent);
+  const instructions = intent.aiHarness === "codex" ? turnInstructionsForIntent(intent) : intent.developmentInstructions;
   const modelProvider = { ...modelRuntime.provider };
   if (intent.aiHarness !== "codex") delete modelProvider.memoryExtraction;
   // Pi and DSH execute LinkSense's core tools but not Codex-native plugins or

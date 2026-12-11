@@ -101,9 +101,13 @@ describe("ConversationService ownership and draft lifecycle", () => {
     expect(result.items[0]).toMatchObject({ id: CONVERSATION_ID, title: expect.any(String) });
   });;;
 
-  it("persists development instructions separately from an installed application snapshot", async () => {
+  it.each(["codex", "pi", "dsh"] as const)("dispatches the %s draft's next edit with its development instructions", async (harness) => {
     const fixture = await conversationFixture();
-    const developmentInstructions = vi.fn(async () => "Edit the existing application project.");
+    const conversation = conversationRow({ aiHarness: harness });
+    fixture.prisma.conversation.findFirst.mockResolvedValue(conversation);
+    fixture.prisma.conversation.findUnique.mockResolvedValue(conversation);
+    const developmentInstructions = vi.fn(async (_owner: string, _task: string, runtime: AiHarnessKind) => `Edit the existing application using ${runtime}.`);
+    const instructions = `Edit the existing application using ${harness}.`;
     const service = createService(fixture, fixture.root, developmentInstructions);
     vi.spyOn(service, "recoverStartIntent").mockResolvedValue("projected");
 
@@ -111,15 +115,16 @@ describe("ConversationService ownership and draft lifecycle", () => {
       inputText: "Improve the interface", priorityCapabilityIds: [], submitMode: "normal",
     }, {});
 
-    expect(developmentInstructions).toHaveBeenCalledExactlyOnceWith(OWNER_ID, CONVERSATION_ID);
+    expect(developmentInstructions).toHaveBeenCalledExactlyOnceWith(OWNER_ID, CONVERSATION_ID, harness);
     expect(fixture.prisma.conversationTurnStartIntent.create).toHaveBeenCalledWith({
       data: expect.objectContaining({
         applicationId: null, applicationUpdatedAt: null, applicationInstructions: null,
-        developmentInstructions: "Edit the existing application project.",
+        developmentInstructions: instructions,
       }),
     });
     expect(fixture.runner.acceptStartTurn).toHaveBeenCalledWith(expect.objectContaining({
-      context: expect.objectContaining({ applicationInstructions: "Edit the existing application project." }),
+      ...(harness === "codex" ? {} : { harness }),
+      context: expect.objectContaining({ applicationInstructions: instructions }),
     }), expect.any(Object));
   });
 
@@ -13916,7 +13921,7 @@ function createService(
     };
   },
   workspaceRoot: string,
-  developmentInstructions?: (ownerId: string, conversationId: string) => Promise<string | null>,
+  developmentInstructions?: (ownerId: string, conversationId: string, harness: AiHarnessKind) => Promise<string | null>,
   modelRuntimeSettingsOverride?: Record<string, unknown>,
   defaultAiHarness?: AiHarnessKind | (() => Promise<AiHarnessKind>),
 ) {

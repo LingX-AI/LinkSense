@@ -66,12 +66,13 @@ type HarnessStartInput = SealStartOperationInput & Pick<
   StartTurnInput, "appServerProcessLimit" | "model" | "modelProvider" | "reasoningEffort"
 > & {
   text: string;
+  applicationInstructions?: string;
   attachments?: Array<{ filename: string; homeRelativePath: string }>;
   selectedKnowledgeBases?: RunnerKnowledgeBaseSelection;
 };
 
 type HarnessPromptContext = Pick<
-  HarnessStartInput, "text" | "attachments" | "selectedKnowledgeBases"
+  HarnessStartInput, "text" | "applicationInstructions" | "attachments" | "selectedKnowledgeBases"
 >;
 
 /**
@@ -87,6 +88,13 @@ function prepareHarnessPrompt(
   const sections: string[] = [];
   const readableAttachmentPaths: string[] = [];
   const userInput = input.text.trim();
+  if (input.applicationInstructions) {
+    sections.push([
+      "<linksense_application_instructions>",
+      input.applicationInstructions,
+      "</linksense_application_instructions>",
+    ].join("\n"));
+  }
   if ((input.attachments?.length ?? 0) > 0) {
     sections.push([
       "# Files mentioned by the user:",
@@ -206,6 +214,7 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
         input.modelProvider.modelContextWindow, input.modelProvider.pricing,
         input.modelProvider.privacyMasking?.revision ?? null,
         input.attachments, input.selectedKnowledgeBases ?? [],
+        ...(input.applicationInstructions === undefined ? [] : [input.applicationInstructions]),
       ])).digest("hex");
       const existing = await this.operations.read(conversationId, projectionTurnId);
       if (existing) return this.existingStart(input, existing, fingerprint);
@@ -435,6 +444,9 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
             env: {
               ...coreToolEnvironmentFor(conversationId, run.coreToolTokens),
               LINKSENSE_CORE_TOOL_PROFILE: "harness",
+              LINKSENSE_CORE_TOOL_WORKSPACE_PATH: relative(
+                this.options.workspaceManager.pathsFor(conversationId).home, taskWorkspace,
+              ),
             },
           }
         : undefined;

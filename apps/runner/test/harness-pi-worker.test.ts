@@ -217,7 +217,11 @@ it("runs real Pi turns alongside Codex receipt routing, with masking, cold resum
       expect.objectContaining({ eventType: "conversation.message.completed", payload: expect.objectContaining({ text: `Pi reply ${privateWord}` }) }),
     ]));
     expect(events.filter(({ eventType }) => eventType === "linksense/harness/usage")).toHaveLength(1);
-    const second = { ...first, projectionTurnId: randomUUID(), context: { ...first.context, userInput: "Second turn" } };
+    const applicationInstructions = "Synchronize the existing draft preview after editing its files.";
+    const second = {
+      ...first, projectionTurnId: randomUUID(),
+      context: { ...first.context, userInput: "Revise the application", applicationInstructions },
+    };
     expect((await worker.inject({ ...start, payload: second })).statusCode).toBe(202);
     await vi.waitFor(() => {
       expect(errors).toEqual([]);
@@ -231,8 +235,14 @@ it("runs real Pi turns alongside Codex receipt routing, with masking, cold resum
       .toEqual([
         ["user", expect.stringMatching(/^First turn \{\{TERM_[0-9a-f]{16,32}\}\}$/u)],
         ["assistant", expect.stringMatching(/^Pi reply \{\{TERM_[0-9a-f]{16,32}\}\}$/u)],
-        ["user", "Second turn"],
+        ["user", expect.stringContaining(applicationInstructions)],
       ]);
+    expect(JSON.stringify(requests[1]?.input)).toContain("Revise the application");
+    const changedRetry = await worker.inject({
+      ...start, payload: { ...second, context: { ...second.context, applicationInstructions: "Different draft instructions." } },
+    });
+    expect(changedRetry.statusCode).toBe(409);
+    expect(changedRetry.json()).toEqual({ error_code: "RUNNER_START_OPERATION_CONFLICT" });
     await assertWrongHarness(second.projectionTurnId, codexHeaders);
     await expect(pool.reserveHarnessProcessSlot(1)).rejects.toThrow("runner app-server process limit reached");
     for (const request of [
@@ -259,6 +269,15 @@ it("runs real Pi turns alongside Codex receipt routing, with masking, cold resum
       payload: { ownerId, expectedRuntimeGeneration, projectionTurnId: second.projectionTurnId, harness: "pi" },
     });
     expect(status.json()).toEqual({ status: "interrupted" });
+    const finishedEdit = { ...second, projectionTurnId: randomUUID() };
+    expect((await worker.inject({ ...start, payload: finishedEdit })).statusCode).toBe(202);
+    await vi.waitFor(() => {
+      expect(errors).toEqual([]);
+      expect(events.some((event) => event.turnId === finishedEdit.projectionTurnId &&
+        event.eventType === "conversation.status.changed" && event.payload.turn_status === "completed")).toBe(true);
+    }, { timeout: 10_000 });
+    expect(requests).toHaveLength(3);
+    expect(JSON.stringify(requests[2]?.input)).toContain(applicationInstructions);
     const release = await pool.reserveHarnessProcessSlot(1);
     await release();
     const removed = await worker.inject({ method: "DELETE", url: `${url}/runtime`, headers: headerless });

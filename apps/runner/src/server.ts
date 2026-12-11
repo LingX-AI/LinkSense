@@ -357,7 +357,7 @@ export const startTurnBodySchema = z
       (body.context.userInput.trim().length === 0 && body.context.attachments.length === 0) ||
       body.context.userInput.length > maxHarnessTextCharacters ||
       body.context.approvedPlanImplementation || body.context.requireFinalResponse ||
-      body.context.automationExecution || body.context.applicationInstructions ||
+      body.context.automationExecution ||
       body.context.officeSelectionContext ||
       body.context.priorityPlugins.length || body.context.prioritySkills.length ||
       body.capabilities.length ||
@@ -2037,6 +2037,9 @@ export function buildRunnerServer(
               expectedRuntimeGeneration: body.expectedRuntimeGeneration,
               appServerProcessLimit: body.appServerProcessLimit,
               text: body.context.userInput,
+              ...(body.context.applicationInstructions === undefined
+                ? {}
+                : { applicationInstructions: body.context.applicationInstructions }),
               ...(body.context.attachments.length === 0
                 ? {}
                 : { attachments: body.context.attachments }),

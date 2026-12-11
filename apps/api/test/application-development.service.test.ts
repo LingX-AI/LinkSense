@@ -178,12 +178,20 @@ describe("conversational application development", () => {
     f.store.conversation.mockResolvedValue({ ...f.conversation, collaborationMode: "plan", projectId: null, workspaceRelPath: `${OWNER}/home/workspace` });
     await expect(f.service.open(actor, TASK, { name: "No" }, "en-US")).rejects.toMatchObject({ code: "FORBIDDEN" });
   });
-  it("registers an ordinary Pi task as an application development task", async () => {
+  it.each(["pi", "dsh"])("opens a %s draft and refreshes its preview from edits in the same task", async (harness) => {
     const f = await setup();
-    f.conversation.aiHarness = "pi";
-    const opened = await f.service.open(actor, TASK, { name: "Example" }, "en-US");
-    expect(opened).toMatchObject({ conversation_id: TASK, name: "Example" });
-    expect(f.store.create).toHaveBeenCalled();
+    Object.assign(f.conversation, { aiHarness: harness, projectId: null, workspaceRelPath: `${OWNER}/home/workspace` });
+    const opened = await f.service.toolForOwner(OWNER, TASK, OWNER, { operation: "open", name: "Example" }, "workspace");
+    if (!opened || !("directory" in opened)) throw new Error("missing development draft");
+    expect(opened).toMatchObject({ conversation_id: TASK, name: "Example", revision: 1, preview_current: true });
+    expect(f.conversation).toMatchObject({ aiHarness: harness, projectId: DEVELOPMENT_PROJECT });
+    await writeFile(join(f.workspace, opened.directory, "app.js"), 'document.title = "Revised"');
+    const edited = await f.service.toolForOwner(OWNER, TASK, OWNER, { operation: "inspect" }, `projects/${DEVELOPMENT_PROJECT}`);
+    expect(edited).toMatchObject({ conversation_id: TASK, revision: 2, preview_current: true, preview_conversation_id: opened.preview_conversation_id });
+    expect(f.store.assertActiveTurn).toHaveBeenCalledTimes(2);
+    expect(f.store.create).toHaveBeenCalledOnce();
+    expect(f.conversations.createDevelopmentPreview).toHaveBeenLastCalledWith(OWNER, expect.objectContaining({ kind: "interactive" }),
+      { id: opened.id, revision: 2, previousConversationId: opened.preview_conversation_id });
   });
   it("returns the winning snapshot when concurrent preview publication loses its optimistic write", async () => {
     const f = await setup(); const first = await f.service.create(actor, { name: "Example" }, "en-US");
