@@ -59,6 +59,9 @@ pnpm desktop-next:build
   (versions, platform, relay/model shape, Computer Use permissions, notification
   support, update source) with no URLs, IDs, paths, prompts, commands, output or
   credentials.
+- An active local task holds one Electron app-suspension blocker. Locking the
+  screen or suspending the machine stops browser frame capture; explicit
+  Computer Use revocation on those events is still pending.
 - Packaged macOS ARM64 application with the LinkSense core, Codex runtime,
   Browser Use dependencies, and Computer Use runtime bundled.
 
