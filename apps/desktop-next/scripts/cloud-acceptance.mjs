@@ -154,6 +154,21 @@ async function connectDesktop(application, page) {
   assert.ok(authorizationUrl, 'Electron did not request browser authorization')
   await completeBrowserAuthorization(authorizationUrl, application)
 
+  const signedInDeadline = Date.now() + 30_000
+  let signedIn = false
+  while (!signedIn && Date.now() < signedInDeadline) {
+    signedIn = await page.evaluate(async () => {
+      const status = await window.linksense.linksenseStatus()
+      return status.signedIn === true
+    })
+    if (!signedIn) await new Promise(resolve => setTimeout(resolve, 250))
+  }
+  assert.ok(signedIn, 'Desktop did not become signed in after authorization')
+
+  const openSettings = page.getByRole('button', { name: 'Open settings', exact: true })
+  if (await openSettings.isVisible().catch(() => false)) await openSettings.click()
+  await page.getByRole('button', { name: 'Check instance', exact: true }).click()
+  await page.getByText('Minimum desktop', { exact: true }).waitFor()
   await page.getByText(email, { exact: true }).waitFor()
   const available = page
     .locator('.linksense-instance')
@@ -164,8 +179,9 @@ async function connectDesktop(application, page) {
 }
 
 async function openCloud(page) {
-  await page.getByRole('button', { name: 'Back to app', exact: true }).click()
-  await page.getByText('Cloud tasks', { exact: true }).first().click()
+  const back = page.getByRole('button', { name: 'Back to app', exact: true })
+  if (await back.isVisible().catch(() => false)) await back.click()
+  await page.getByRole('button', { name: 'Cloud', exact: true }).first().click()
   await page.getByRole('textbox', { name: 'Message the cloud agent' }).waitFor()
 }
 
@@ -358,7 +374,7 @@ try {
   current = await launch()
   const restored = await current.page.evaluate(() => window.linksense.linksenseStatus())
   assert.equal(restored.signedIn, true, 'Desktop session was not restored after relaunch')
-  await current.page.getByText('Cloud tasks', { exact: true }).first().click()
+  await current.page.getByRole('button', { name: 'Cloud', exact: true }).first().click()
   await current.page.getByRole('textbox', { name: 'Message the cloud agent' }).waitFor()
   const restoredDetail = await current.page.evaluate(
     id => window.linksense.linksenseCloudGet(id),
@@ -492,7 +508,7 @@ try {
 
   await current.page.reload()
   await current.page.getByPlaceholder('Do anything').waitFor()
-  await current.page.getByText('Cloud tasks', { exact: true }).first().click()
+  await current.page.getByRole('button', { name: 'Cloud', exact: true }).first().click()
   await current.page.getByRole('textbox', { name: 'Message the cloud agent' }).waitFor()
   await current.page.locator('.cloud-history-item').first().click()
   const planCard = current.page.locator('.cloud-plan-review')
