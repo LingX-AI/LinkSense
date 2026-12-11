@@ -169,9 +169,14 @@ LINKSENSE_AI_HARNESS=pi sh "$setup_dir/install-core.sh"
 Keep the proxy allowlist from the preceding command if needed. All three
 Agents stream replies, accept follow-up messages, and can be cancelled. Pi and
 DSH read and write files and run commands in the task workspace through their
-builtin tools. Attachments, Skills, MCP, Plans, Goals, and Applications still
-require Codex until LinkSense capabilities are wired to Pi and DSH. DSH is a
-preview. This setting applies to the
+builtin tools, and they use the same LinkSense core business tools as Codex:
+attachments, knowledge-base selection, file delivery, web search, image
+generation, sites, and application development. A write that needs an
+in-chat confirmation form, such as deleting or publishing a site, returns an
+explicit error on Pi and DSH instead of opening the form. Codex-native features
+— Skills, personal MCP servers, Plans, Goals, scheduled automations, side
+chats, forking, and steering — still require Codex. DSH is a preview. This
+setting applies to the
 installation as its initial default, not to individual tasks. After
 initialization or upgrading to a version with **System Settings → Default Agent**,
 an administrator can change the default at any time from the Agents available

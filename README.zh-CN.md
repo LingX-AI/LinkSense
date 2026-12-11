@@ -39,7 +39,7 @@ Help me install and start LinkSense Core by following https://linksense.org/raw/
 手动安装时，可选择 [Core](https://linksense.org/doc/zh-CN/deploy/core/) 或
 [Full](https://linksense.org/doc/zh-CN/deploy/full/)。主机检查、Docker 要求、
 安装命令和[首次配置](https://linksense.org/doc/zh-CN/deploy/first-setup/)都在站点中维护。
-安装默认使用 Codex；如需 Pi 或 DSH，可在安装时通过 `LINKSENSE_AI_HARNESS` 选择。两者目前仅支持个人文本任务，详见[运行时选择](./Install.md#choose-the-agent-runtime-at-installation)。
+安装默认使用 Codex；如需 Pi 或 DSH，可在安装时通过 `LINKSENSE_AI_HARNESS` 选择。两者支持文本任务、附件、知识库与 LinkSense 业务工具；计划、目标等 Codex 专属功能除外，详见[运行时选择](./Install.md#choose-the-agent-runtime-at-installation)。
 
 ## 核心能力
 

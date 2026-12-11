@@ -21,8 +21,15 @@ Runner uses `openPiSession` and `openDshSession` for the other two runtimes,
 with per-turn access to the existing model gateway and no host credentials.
 Each session runs its runtime's own builtin tools (read, write, edit, bash, and
 search) against the task workspace; isolation comes from the Worker container,
-not from a tool allowlist. LinkSense capabilities and MCP servers are not
-wired to these two runtimes yet.
+not from a tool allowlist. Personal Skills and MCP servers stay Codex-only.
+LinkSense's core business tools reach both runtimes through their native MCP
+support. The Runner launches the same core MCP stdio server Codex uses, with
+per-turn endpoints and tokens. `openPiSession` registers it as a Pi MCP server
+and `openDshSession` declares it on the ACP session, so DSH mounts its own
+`mcp-client` in the session's Agent scope. Tools keep the shared
+`mcp__<server>__<tool>` names. `request_user_form` is not offered to Pi and
+DSH, so a confirmation-gated write returns an explicit error instead of
+waiting.
 
 Pi runs in-process and reaches the workspace through `createWorkspaceSandbox`.
 DSH uses the AI SDK ACP bridge and a frozen installation in the Docker Worker
