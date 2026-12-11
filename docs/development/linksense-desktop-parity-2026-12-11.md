@@ -92,6 +92,8 @@
 - 新增 `apps/desktop-next/src/main/local-model-relay.ts`：主进程启动仅监听 `127.0.0.1` 的 HTTP relay，使用每进程随机 bearer token；只接受 `POST /v1/responses`，限制 16 MiB，校验 JSON/model，代理 LinkSense `/api/v1/desktop/local-model/grant` 与 `/responses`，支持 SSE 流式转发。
 - `LinkSenseAuthClient.requestWithBearer()` 用于代理请求，避免把账号 access token 覆盖成 grant token。
 - `resolveCodexModelConfig()` 在 `followServerModel` 开启、存在服务器模型缓存且 relay 可用时，优先注入 `linksense_server` provider；否则继续使用本地 provider 或 Codex 默认 provider。
+- relay 模式显式设置 `web_search="disabled"`：LinkSense 本地 relay 只转发 Responses 工具调用，不支持 Codex 原生 provider 托管 web search；不禁用会让每个本地回合都携带 `web_search` 并被 relay 拒绝。
+- `CodexHostClient` 在 relay 环境变化时可以安全重启 inventory Codex host，并通过 generation 忽略旧进程的迟到退出，避免登录/退出时出现 “Cannot change Codex host environment while it is running”。
 - `index.ts` 在启动 core 前创建 relay，把 URL/token 放进 runtime worker 环境；退出时关闭。
 - 测试覆盖：grant/proxy、SSE、错误 token、未登录、非法 model/content-type，以及**真实 Codex 子进程完成一个 `relay-ok` 回合**。
 
@@ -108,10 +110,13 @@
 - 服务器模型 relay 切换：`relayTransitionRequiresCoreRestart` 单测覆盖“纯本地不重启、进入/退出 relay 均重启”
 - 诊断导出单测：固定字段、无 URL/ID/路径/凭据、六语言菜单文案
 - 电源生命周期单测：并发任务共用一个 blocker、重复完成不误释放、core 退出统一释放
+- 真实隔离实例云任务验收：独立 PostgreSQL 数据库、Redis DB 14、Web `127.0.0.1:15275`、API `:14020`、Runner `:14030`；模型 `codearts-token/deepseek-v4.1-flash-1017`；登录、首轮回复、附件、artifact、重启恢复、Stop、表单、Plan review 共 14 项检查全部通过。
+- 真实本地任务 relay：Electron 本地任务返回 `local-relay-1796969930206`；`POST /api/v1/desktop/local-model/responses` 返回 200；`model_usage_records` 记录 `assistant_response / provider / 1`。
+- 验收证据：`.data/desktop-accept/electron-20261211060754/acceptance-summary.json`、`cloud-acceptance-result.json` 和 `screenshots/`；隔离数据库、Redis DB 与临时服务已清理。
 
 尚未验证：
 
-- 真实 LinkSense 实例上的服务器模型计费、隐私保护、敏感数据保护和切换账号后的隔离。
+- 真实 LinkSense 实例上的隐私保护、敏感数据保护和切换账号后的本地历史隔离。
 - 删除旧端后的根脚本/CI/release runbook。
 - Windows、Intel Mac、Developer ID、公证、静默更新。
 
