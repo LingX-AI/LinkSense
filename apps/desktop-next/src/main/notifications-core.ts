@@ -1,6 +1,8 @@
+import { resolveLocale, type SupportedLocale } from './locale.ts'
+
 export type NotificationKind = 'approval' | 'completed'
 
-const messages: Record<string, Record<NotificationKind, string>> = {
+const messages: Record<SupportedLocale, Record<NotificationKind, string>> = {
   'zh-CN': {
     approval: '有任务在等待你的确认',
     completed: '本地任务已完成',
@@ -27,27 +29,9 @@ const messages: Record<string, Record<NotificationKind, string>> = {
   },
 }
 
-function normalizedLocale(value: string): string {
-  const language = value.trim().toLowerCase().split(/[-_]/u, 1)[0]
-  switch (language) {
-    case 'zh':
-      return 'zh-CN'
-    case 'es':
-      return 'es-ES'
-    case 'pt':
-      return 'pt-BR'
-    case 'fr':
-      return 'fr-FR'
-    case 'ja':
-      return 'ja-JP'
-    default:
-      return 'en-US'
-  }
-}
-
 /** User-visible notification copy. It never contains task content or paths. */
 export function notificationBody(locale: string, kind: NotificationKind): string {
-  return messages[normalizedLocale(locale)]?.[kind] ?? messages['en-US']![kind]
+  return messages[resolveLocale(locale)][kind]
 }
 
 export interface NativeNotification {

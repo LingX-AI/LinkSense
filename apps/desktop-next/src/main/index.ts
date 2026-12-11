@@ -1,7 +1,19 @@
-import { app, BrowserWindow, dialog, ipcMain, nativeTheme, protocol, shell } from 'electron'
+import {
+  app,
+  BrowserWindow,
+  dialog,
+  ipcMain,
+  Menu,
+  nativeTheme,
+  Notification,
+  protocol,
+  shell,
+  type MenuItemConstructorOptions,
+} from 'electron'
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync } from 'node:fs'
 import { writeFile } from 'node:fs/promises'
+import { createRequire } from 'node:module'
 import path from 'node:path'
 import { CoreClient, CoreError } from './core-client'
 import { codexHomePath, runtimeHomePath } from './desktop-paths'
@@ -58,6 +70,11 @@ import {
   summarizeModelProviders,
 } from './model-providers'
 import { checkForUpdate } from './updates'
+import {
+  diagnosticsMenuLabel,
+  type DiagnosticsSnapshot,
+} from './diagnostics-core'
+import { exportDiagnostics } from './diagnostics'
 import type {
   DiscoverModelsInput,
   LinkSenseServerModel,
@@ -103,6 +120,7 @@ let linkSenseAutomations: LinkSenseAutomationsClient | null = null
 let linkSenseKnowledge: LinkSenseKnowledgeClient | null = null
 let linkSenseModels: LinkSenseModelsClient | null = null
 let localModelRelay: LocalModelRelay | null = null
+const nodeRequire = createRequire(import.meta.url)
 let pendingLinkSenseUrl: string | null = null
 let cloudStream: {
   conversationId: string
@@ -472,6 +490,70 @@ function restartCoreForRelayChange(): void {
   void browserHost.unwatchAll()
   core = startCore()
   win?.webContents.send('core:restarted')
+}
+
+async function collectDiagnosticsSnapshot(): Promise<DiagnosticsSnapshot> {
+  const dataDir = app.getPath('userData')
+  const status = linkSenseStatus()
+  let codexVersion: string | null = null
+  try {
+    const manifest = nodeRequire('@openai/codex/package.json') as { version?: unknown }
+    if (typeof manifest.version === 'string') codexVersion = manifest.version
+  } catch {
+    // The packaged app always includes Codex; a missing manifest is reported as null.
+  }
+  const computer = await computerHost.status()
+  return {
+    appVersion: app.getVersion(),
+    platform: process.platform,
+    arch: process.arch,
+    codexVersion,
+    linkSenseConfigured: status.origin !== null,
+    linkSenseSignedIn: status.signedIn,
+    cloudTasks: status.bootstrap?.desktopCloudTasks === true,
+    relayActive: localModelRelay !== null,
+    serverModelConfigured: readServerModel(dataDir) !== null,
+    localProviderConfigured: loadModelProviderSettings(dataDir).activeId !== null,
+    notificationSupported: Notification.isSupported(),
+    computer: {
+      available: computer.available,
+      version: computer.version,
+      permissions: {
+        accessibility: computer.permissions.accessibility,
+        screenRecording: computer.permissions.screenRecording,
+        automation: computer.permissions.automation,
+      },
+    },
+  }
+}
+
+function installApplicationMenu(): void {
+  const label = (key: 'help' | 'exportDiagnostics') =>
+    diagnosticsMenuLabel(app.getLocale(), key)
+  const template: MenuItemConstructorOptions[] = []
+  if (process.platform === 'darwin') template.push({ role: 'appMenu' })
+  else template.push({ role: 'fileMenu' })
+  template.push(
+    { role: 'editMenu' },
+    { role: 'viewMenu' },
+    { role: 'windowMenu' },
+    {
+      label: label('help'),
+      submenu: [
+        {
+          label: label('exportDiagnostics'),
+          click: () => {
+            void collectDiagnosticsSnapshot()
+              .then(snapshot => exportDiagnostics(win, snapshot))
+              .catch(error => {
+                console.error('[main] diagnostics export failed:', error)
+              })
+          },
+        },
+      ],
+    },
+  )
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template))
 }
 
 // Window chrome matches the renderer's theme so there is no flash on launch and the
@@ -1366,6 +1448,7 @@ app.whenReady().then(async () => {
     isFocused: () => win?.isFocused() === true,
     showWindow,
   })
+  installApplicationMenu()
   void linkSense
     .restore()
     .then(() => {
