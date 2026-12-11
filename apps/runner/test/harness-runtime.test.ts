@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
@@ -267,6 +267,61 @@ it("starts a queued next turn after terminal delivery starts, retaining only com
   await restarted.beginStartOperation({ ...input, projectionTurnId: randomUUID() });
   expect((await childAt(children, 2)).messages[0]).toMatchObject({ type: "open", resumeFrom });
 
+});
+
+it("preserves native history beyond the pipe limit across a worker restart", async () => {
+  const { input, runtime, children, createRuntime } = await fixture();
+  const resumeFrom = {
+    type: "resume-session", harnessId: "pi", specificationVersion: "harness-v1",
+    data: { sessionId: input.conversationId, historyOnDisk: true },
+  } as const;
+  await runtime.beginStartOperation(input);
+  const child = await childAt(children, 0);
+  child.emit({ type: "ready" });
+  await vi.waitFor(() => expect(child.messages.map(({ type }) => type)).toEqual(["open", "prompt"]));
+  const history = Buffer.alloc(17 * 1024 * 1024, 97);
+  await writeFile(join(child.home, "native-history"), history, { mode: 0o600 });
+  child.emit({ type: "text", delta: "Done" });
+  child.emit({ type: "complete", resumeFrom, historyOnDisk: true });
+  child.close();
+  await vi.waitFor(async () => {
+    await expect(runtime.status(input.conversationId, { ...input, harness: "pi" }))
+      .resolves.toEqual({ status: "completed" });
+  });
+  await runtime.closeAll();
+  const restarted = createRuntime();
+  await restarted.beginStartOperation({ ...input, projectionTurnId: randomUUID() });
+  const next = await childAt(children, 1);
+  expect(next.messages[0]).toMatchObject({ type: "open", resumeFrom });
+  expect((await readFile(join(next.home, "native-history"))).equals(history)).toBe(true);
+});
+
+it("refuses a linked history file and restores the last successful checkpoint", async () => {
+  const { input, runtime, children, workspaceManager } = await fixture();
+  const previous = {
+    type: "resume-session", harnessId: "pi", specificationVersion: "harness-v1",
+    data: { retained: "previous turn" },
+  } as const;
+  const { taskControl } = workspaceManager.pathsFor(input.conversationId);
+  const stored = join(taskControl, `harness-pi-${input.expectedRuntimeGeneration}.json`);
+  await writeFile(stored, JSON.stringify({ projectionTurnId: randomUUID(), resumeFrom: previous }), { mode: 0o600 });
+  await runtime.beginStartOperation(input);
+  const child = await childAt(children, 0);
+  child.emit({ type: "ready" });
+  await vi.waitFor(() => expect(child.messages.map(({ type }) => type)).toEqual(["open", "prompt"]));
+  await symlink(stored, join(child.home, "native-history"));
+  child.emit({
+    type: "complete", historyOnDisk: true,
+    resumeFrom: { ...previous, data: { sessionId: input.conversationId, historyOnDisk: true } },
+  });
+  child.close();
+  await vi.waitFor(async () => {
+    await expect(runtime.status(input.conversationId, { ...input, harness: "pi" }))
+      .resolves.toEqual({ status: "failed" });
+  });
+  await runtime.beginStartOperation({ ...input, projectionTurnId: randomUUID() });
+  const next = await childAt(children, 1);
+  expect(next.messages[0]).toMatchObject({ type: "open", resumeFrom: previous });
 });
 
 it("reports harness tool calls as sanitized activity events and completes the turn", async () => {

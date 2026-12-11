@@ -1,4 +1,5 @@
 import { createWriteStream } from "node:fs";
+import { join } from "node:path";
 import { Readable } from "node:stream";
 
 import type { HarnessV1StreamPart } from "@linksense/ai-adapter";
@@ -6,6 +7,7 @@ import { coreMcpServerKey } from "@linksense/shared";
 
 import {
   harnessChildInputSchema,
+  harnessNativeHistoryFile,
   harnessResumeStateSchema,
   maxHarnessDeltaCharacters,
   maxHarnessToolEvents,
@@ -64,6 +66,7 @@ try {
 
   const sessionInput = {
     ...configuration,
+    ...(startupProbe ? {} : { nativeHistoryPath: join(configuration.runtimeHome, harnessNativeHistoryFile) }),
     ...(contextWindow === undefined ? {} : { contextWindow }),
     ...(resumeFrom === undefined ? {} : { resumeFrom }),
     signal,
@@ -193,7 +196,7 @@ try {
       const resumeFrom = harnessResumeStateSchema.parse(await session.doStop());
       stopped = true;
       signal.throwIfAborted();
-      await writeHarnessFrame(output, { type: "complete", resumeFrom });
+      await writeHarnessFrame(output, { type: "complete", resumeFrom, historyOnDisk: true });
     } finally {
       if (!stopped) await session.doDestroy();
     }

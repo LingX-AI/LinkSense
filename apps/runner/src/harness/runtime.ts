@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { chown, mkdtemp, rm } from "node:fs/promises";
+import { chown, mkdtemp, rename, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, relative, sep } from "node:path";
 import { Readable } from "node:stream";
@@ -44,15 +44,14 @@ import { StartOperationStore, type StartOperationState } from "../start-operatio
 import {
   makeDirectoryTreeRemovable,
   resolveChildPath,
-  writeSharedRegularFileAtomically,
+  syncDirectory,
 } from "../workspace/filesystem.js";
 import type { ConversationPaths, WorkspaceManager } from "../workspace/workspace-manager.js";
+import { readHarnessCheckpoint, restoreHarnessHistory, stageHarnessCheckpoint, type HarnessCheckpoint } from "./checkpoint.js";
 import {
   harnessChildOutputSchema,
-  harnessResumeStateSchema,
-  maxHarnessStateBytes,
+  harnessNativeHistoryFile,
   maxHarnessTextCharacters,
-  readHarnessCheckpoint,
   readHarnessFrames,
   writeHarnessFrame,
   type HarnessChildInput,
@@ -62,11 +61,6 @@ const childStartupTimeoutMs = 30_000;
 const childTurnTimeoutMs = 180_000;
 const childCancellationGraceMs = 2_000;
 const probeChildReapTimeoutMs = childCancellationGraceMs + 3_000;
-const checkpointSchema = z.strictObject({
-  projectionTurnId: z.uuid(),
-  resumeFrom: harnessResumeStateSchema,
-});
-type Checkpoint = z.infer<typeof checkpointSchema>;
 
 type HarnessStartInput = SealStartOperationInput & Pick<
   StartTurnInput, "appServerProcessLimit" | "model" | "modelProvider" | "reasoningEffort"
@@ -398,9 +392,10 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
 
     try {
       signal.throwIfAborted();
-      const resumeFrom = await this.readCompletedCheckpoint(input);
       runtimeHome = await mkdtemp(join(tmpdir(), "linksense-harness-"));
       if (processIdentity) await chown(runtimeHome, processIdentity.uid, processIdentity.gid);
+      const historyPath = join(runtimeHome, harnessNativeHistoryFile);
+      const resumeFrom = await this.readCompletedCheckpoint(input, historyPath, signal);
       signal.throwIfAborted();
       const lease = modelGateway.issueLease({
         conversationId, ownerId, model: input.model,
@@ -471,7 +466,7 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
         ...(resumeFrom ? { resumeFrom } : {}),
       });
 
-      let checkpoint: Checkpoint | undefined;
+      let checkpoint: HarnessCheckpoint | undefined;
       for await (const raw of readHarnessFrames(child.output)) {
         childSignal.throwIfAborted();
         const frame = harnessChildOutputSchema.parse(raw);
@@ -504,7 +499,10 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
             runtime.abort();
           });
         } else if (frame.type === "complete" && frame.resumeFrom.harnessId === harness) {
-          checkpoint = { projectionTurnId, resumeFrom: frame.resumeFrom };
+          checkpoint = {
+            projectionTurnId, resumeFrom: frame.resumeFrom,
+            ...(frame.historyOnDisk ? { historyOnDisk: true } : {}),
+          };
           clearTimeout(childTimer);
           childTimer = setTimeout(() => runtime.abort(), childCancellationGraceMs);
         } else if (frame.type === "tool") {
@@ -531,13 +529,15 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
       }
 
       if ((await child.closed) !== 0 || !checkpoint) throw new Error("Harness child exited without a checkpoint");
+      clearTimeout(childTimer);
       childSignal.throwIfAborted();
+      const completedCheckpoint = checkpoint;
       await queue.enqueueOperation(async () => {
         childSignal.throwIfAborted();
         run.finishing = true;
         const { staged } = this.checkpointPaths(input);
         // The next turn only promotes this checkpoint after finding a completed terminal.
-        await writeSharedRegularFileAtomically(staged, JSON.stringify(checkpoint), 0o600, undefined, maxHarnessStateBytes);
+        await stageHarnessCheckpoint(staged, completedCheckpoint, historyPath, childSignal, processIdentity);
       });
       outcome = "completed";
     } catch (error) {
@@ -607,22 +607,30 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
     };
   }
 
-  private async readCompletedCheckpoint(input: SealStartOperationInput): Promise<Checkpoint["resumeFrom"] | undefined> {
+  private async readCompletedCheckpoint(
+    input: SealStartOperationInput,
+    historyPath: string,
+    signal: AbortSignal,
+  ): Promise<HarnessCheckpoint["resumeFrom"] | undefined> {
     const { staged, current } = this.checkpointPaths(input);
-    const next = checkpointSchema.nullable().parse(await readHarnessCheckpoint(staged));
+    let saved = await readHarnessCheckpoint(staged);
     const { harness } = this.options;
-    if (next && await this.options.eventSink.readHarnessDeliveryState(input.conversationId, {
+    if (saved && await this.options.eventSink.readHarnessDeliveryState(input.conversationId, {
       ownerId: input.ownerId, expectedRuntimeGeneration: input.expectedRuntimeGeneration,
-      projectionTurnId: next.projectionTurnId, harness,
+      projectionTurnId: saved.checkpoint.projectionTurnId, harness,
     }) === "completed") {
-      if (next.resumeFrom.harnessId !== harness) throw new Error("Harness checkpoint identity mismatch");
-      await writeSharedRegularFileAtomically(current, JSON.stringify(next), 0o600, undefined, maxHarnessStateBytes);
-      await rm(staged, { force: true });
-      return next.resumeFrom;
+      if (saved.checkpoint.resumeFrom.harnessId !== harness) throw new Error("Harness checkpoint identity mismatch");
+      await rename(staged, current);
+      await syncDirectory(dirname(current));
+    } else {
+      saved = await readHarnessCheckpoint(current);
     }
-    const previous = checkpointSchema.nullable().parse(await readHarnessCheckpoint(current));
-    if (previous && previous.resumeFrom.harnessId !== harness) throw new Error("Harness checkpoint identity mismatch");
-    return previous?.resumeFrom;
+    if (!saved) return;
+    if (saved.checkpoint.resumeFrom.harnessId !== harness) throw new Error("Harness checkpoint identity mismatch");
+    if (saved.historyOffset !== null) {
+      await restoreHarnessHistory(current, saved.historyOffset, historyPath, signal, this.options.processIdentity);
+    }
+    return saved.checkpoint.resumeFrom;
   }
 
   private async sealIfMissing(input: SealStartOperationInput): Promise<StartOperationState> {

@@ -1,5 +1,5 @@
 import { randomBytes, randomUUID } from "node:crypto";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer, type ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -53,9 +53,9 @@ function expectBuiltinTools(request: z.infer<typeof requestSchema>): void {
   expect(request.tool_choice).not.toBe("none");
 }
 
-it("runs and resumes text turns through the authorized Responses model and aborts in-flight inference", {
+it.each(["inline", "disk"] as const)("resumes Pi's %s history and aborts in-flight inference", {
   timeout: 15_000,
-}, async () => {
+}, async (storage) => {
   const workspace = await mkdtemp(join(tmpdir(), "linksense-pi-session-"));
   const token = randomBytes(32).toString("base64url");
   const settle = new AbortController();
@@ -134,7 +134,9 @@ it("runs and resumes text turns through the authorized Responses model and abort
     expect(JSON.stringify(resumeFrom)).not.toContain(token);
     await expect(openPiSession({ ...options, sessionId: randomUUID(), resumeFrom }))
       .rejects.toThrow("Invalid Pi resume state");
-    session = (await openPiSession({ ...options, resumeFrom })).session;
+    const nativeHistoryPath = join(workspace, "native-history");
+    const resumeOptions = storage === "disk" ? { ...options, nativeHistoryPath } : options;
+    session = (await openPiSession({ ...resumeOptions, resumeFrom })).session;
     expect(session.isResume).toBe(true);
     parts.length = 0;
     await (await session.doPromptTurn(turn("second prompt"))).done;
@@ -156,6 +158,15 @@ it("runs and resumes text turns through the authorized Responses model and abort
       content: expect.stringContaining("fixture-private-project-directive"),
     });
     expect(JSON.stringify(requests)).not.toContain(token);
+
+    if (storage === "disk") {
+      const diskResume = await session.doStop();
+      session = undefined;
+      expect(diskResume.data).toEqual({ sessionId: options.sessionId, historyOnDisk: true });
+      expect(await readFile(nativeHistoryPath, "utf8")).toContain("second prompt");
+      await expect(openPiSession({ ...options, resumeFrom: diskResume })).rejects.toThrow("Invalid Pi resume state");
+      session = (await openPiSession({ ...resumeOptions, resumeFrom: diskResume })).session;
+    }
 
     parts.length = 0;
     const pending = await session.doPromptTurn(turn("stop after the first delta"));

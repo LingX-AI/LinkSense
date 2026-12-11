@@ -40,6 +40,11 @@ replacing ACP cancellation or checkpointing. See
 [installation-time selection](../../Install.md#choose-the-agent-runtime-at-installation)
 for supported task types and historical-session behavior.
 
+The Runner saves the native Pi history and DSH journal on disk with the
+completed turn receipt. It restores that history in the next private runtime
+home. When a DSH task moves projects, its restored journal uses the new
+working directory and retains the native events.
+
 The design borrows ordered stream events from AG-UI and explicit approval
 boundaries from CopilotKit. It does not add either SDK or expose an AG-UI
 endpoint. The LinkSense API still owns authorization, persistence, and its

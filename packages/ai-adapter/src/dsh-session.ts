@@ -10,8 +10,9 @@ import {
   rename,
   symlink,
   writeFile,
+  type FileHandle,
 } from "node:fs/promises";
-import { dirname, isAbsolute, join } from "node:path";
+import { basename, dirname, isAbsolute, join } from "node:path";
 
 import {
   HarnessCapabilityUnsupportedError,
@@ -40,6 +41,7 @@ const providerName = "linksense";
 const hostToolMcpTransport = "http"; // Avoid a stdio subprocess for the empty catalog.
 const sessionFile = "session.v4.jsonl";
 const sessionFormatVersion = 4;
+const maxJournalHeaderBytes = 8_192;
 const maxJournalBytes = 4 * 1024 * 1024;
 const disconnectTimeoutMs = 1_000;
 const bridgeEnvironmentSchema = z.strictObject({
@@ -55,6 +57,7 @@ const settingsSchema = z.object({
   sessionId: z.uuid(),
   workspace: pathSchema,
   runtimeHome: pathSchema,
+  nativeHistoryPath: pathSchema.optional(),
   bootstrapDir: pathSchema,
   gatewayBaseUrl: z.string()
     .regex(/^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}\/v1$/u)
@@ -101,7 +104,7 @@ const checkpointSchema = z.strictObject({
   model: modelIdentifierSchema,
   projectDirectory: z.string().regex(/^--[A-Za-z0-9._~-]{1,251}--$/u),
   journal: z.string().min(1).max(maxJournalBytes)
-    .refine((journal) => Buffer.byteLength(journal) <= maxJournalBytes),
+    .refine((journal) => Buffer.byteLength(journal) <= maxJournalBytes).nullable(),
   nativeState: nativeStateSchema,
 });
 const resumeSchema = z.strictObject({
@@ -111,7 +114,7 @@ const resumeSchema = z.strictObject({
   data: checkpointSchema,
 });
 type Checkpoint = z.infer<typeof checkpointSchema>;
-const nativeHeaderSchema = z.object({
+const nativeHeaderSchema = z.looseObject({
   type: z.literal("session"),
   version: z.literal(sessionFormatVersion),
   id: z.uuid(),
@@ -130,10 +133,15 @@ export async function openDshSession(
   if (input.reasoningEffort === "ultra") {
     throw unsupported("DSH does not support the ultra reasoning level");
   }
-  const settings = {
+  const runtimeHome = await realpath(parsed.data.runtimeHome);
+  const nativeHistoryPath = parsed.data.nativeHistoryPath;
+  if (nativeHistoryPath && await realpath(dirname(nativeHistoryPath)) !== runtimeHome) {
+    throw new Error("DSH native history must be inside its private runtime home");
+  }
+  const settings: Settings = {
     ...parsed.data,
     workspace: await realpath(parsed.data.workspace),
-    runtimeHome: await realpath(parsed.data.runtimeHome),
+    runtimeHome,
   };
   const resume = input.resumeFrom === undefined ? undefined : resumeSchema.safeParse(input.resumeFrom);
   if (
@@ -143,7 +151,6 @@ export async function openDshSession(
     throw new Error("Invalid DSH resume state");
   }
   const checkpoint = resume?.data.data;
-  if (checkpoint) verifyJournal(checkpoint, settings.workspace);
   const harness = createDsh({
     auth: {},
     hostToolMcpTransport,
@@ -173,8 +180,11 @@ export async function openDshSession(
     }
   }
   await assertDshRuntime(settings.bootstrapDir);
-  if ((await readdir(settings.runtimeHome)).length !== 0) {
-    throw new Error("DSH requires an empty private runtime home");
+  const homeEntries = await readdir(settings.runtimeHome);
+  if (checkpoint?.journal === null
+    ? !nativeHistoryPath || homeEntries.length !== 1 || homeEntries[0] !== basename(nativeHistoryPath)
+    : homeEntries.length !== 0) {
+    throw new Error("Invalid files in the DSH private runtime home");
   }
   const runtime = await prepareHome(settings, checkpoint);
   let native: HarnessV1Session;
@@ -319,9 +329,7 @@ async function prepareHome(settings: Settings, checkpoint: Checkpoint | undefine
     writeFile(join(profile, "cordis.patch.yml"), toolProfile(settings, sessionsRoot, checkpoint?.model), { flag: "wx", mode: 0o600 }),
   ]);
   if (checkpoint) {
-    const sessionDir = join(sessionsRoot, checkpoint.projectDirectory, checkpoint.nativeState.acpSessionId);
-    await mkdir(sessionDir, { recursive: true, mode: 0o700 });
-    await writeFile(join(sessionDir, sessionFile), checkpoint.journal, { flag: "wx", mode: 0o600 });
+    await restoreJournal(settings, checkpoint, sessionsRoot);
   }
 
   type Sandbox = Extract<HarnessV1StartOptions["sandboxSession"], { getPortEndpoint: unknown }>;
@@ -540,40 +548,109 @@ async function readCheckpoint(
   const projectDirectory = entries.length === 1 && entries[0]?.isDirectory() ? entries[0].name : undefined;
   if (!projectDirectory) throw new Error("Missing DSH session journal");
   const journalPath = join(root, projectDirectory, nativeState.acpSessionId, sessionFile);
-  const journalFile = await open(journalPath, constants.O_RDONLY | constants.O_NOFOLLOW);
-  let journal: string;
+  const journalFile = await openJournal(journalPath);
+  let journal: string | null = null;
   try {
-    const metadata = await journalFile.stat();
-    if (!metadata.isFile() || metadata.size > maxJournalBytes) {
-      throw new Error("DSH session journal exceeds the checkpoint limit");
+    const { header } = await readFileJournalHeader(journalFile);
+    verifyJournalIdentity(header, { projectDirectory, nativeState });
+    if (header.cwd !== settings.workspace) throw new Error("DSH checkpoint belongs to another workspace");
+    if (!settings.nativeHistoryPath) {
+      const { size } = await journalFile.stat();
+      if (size > maxJournalBytes) throw new Error("DSH session journal exceeds the inline checkpoint limit");
+      journal = await journalFile.readFile("utf8");
     }
-    const bytes = Buffer.alloc(metadata.size);
-    const { bytesRead } = await journalFile.read(bytes, 0, bytes.length, 0);
-    if (bytesRead !== metadata.size) throw new Error("Incomplete DSH journal read");
-    journal = bytes.toString("utf8");
   } finally {
     await journalFile.close();
   }
-  const checkpoint = checkpointSchema.parse({
+  if (settings.nativeHistoryPath) await rename(journalPath, settings.nativeHistoryPath);
+  return checkpointSchema.parse({
     sessionId: settings.sessionId,
     model: settings.model,
     projectDirectory,
     journal,
     nativeState,
   });
-  verifyJournal(checkpoint, settings.workspace);
-  return checkpoint;
 }
 
-function verifyJournal(checkpoint: Checkpoint, workspace: string): void {
-  const newline = checkpoint.journal.indexOf("\n");
-  if (newline < 0 || newline > 8_192 || !checkpoint.journal.endsWith("\n")) {
+async function openJournal(path: string): Promise<FileHandle> {
+  const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    if (!(await file.stat()).isFile()) throw new Error("DSH session journal is invalid");
+    return file;
+  } catch (error) {
+    await file.close();
+    throw error;
+  }
+}
+
+async function readFileJournalHeader(file: FileHandle) {
+  const prefix = Buffer.alloc(maxJournalHeaderBytes + 1);
+  const { bytesRead } = await file.read(prefix, 0, prefix.length, 0);
+  const newline = prefix.subarray(0, bytesRead).indexOf(10);
+  const { size } = await file.stat();
+  const last = Buffer.alloc(1);
+  if (newline < 0 || size <= newline || (await file.read(last, 0, 1, size - 1)).bytesRead !== 1 || last[0] !== 10) {
     throw new Error("Invalid DSH checkpoint journal");
   }
-  const header = nativeHeaderSchema.parse(JSON.parse(checkpoint.journal.slice(0, newline)));
-  if (header.id !== checkpoint.nativeState.acpSessionId || header.cwd !== workspace) {
-    throw new Error("DSH checkpoint belongs to another workspace or session");
+  return { header: nativeHeaderSchema.parse(JSON.parse(prefix.toString("utf8", 0, newline))), offset: newline + 1 };
+}
+
+function verifyJournalIdentity(header: z.infer<typeof nativeHeaderSchema>, checkpoint: Pick<Checkpoint, "projectDirectory" | "nativeState">): void {
+  if (header.id !== checkpoint.nativeState.acpSessionId || checkpoint.projectDirectory !== dshProjectDirectory(header.cwd)) {
+    throw new Error("DSH checkpoint journal identity is invalid");
   }
+}
+
+async function restoreJournal(settings: Settings, checkpoint: Checkpoint, root: string): Promise<void> {
+  const { workspace } = settings;
+  const sessionDir = join(root, dshProjectDirectory(workspace), checkpoint.nativeState.acpSessionId);
+  const target = join(sessionDir, sessionFile);
+  await mkdir(sessionDir, { recursive: true, mode: 0o700 });
+  if (checkpoint.journal !== null) {
+    const newline = checkpoint.journal.indexOf("\n");
+    if (newline < 0 || newline > maxJournalHeaderBytes || !checkpoint.journal.endsWith("\n")) {
+      throw new Error("Invalid DSH checkpoint journal");
+    }
+    const header = nativeHeaderSchema.parse(JSON.parse(checkpoint.journal.slice(0, newline)));
+    verifyJournalIdentity(header, checkpoint);
+    await writeFile(target, JSON.stringify({ ...header, cwd: workspace }) + checkpoint.journal.slice(newline), { flag: "wx", mode: 0o600 });
+    return;
+  }
+
+  const source = settings.nativeHistoryPath;
+  if (!source) throw new Error("DSH native history is missing");
+  const file = await openJournal(source);
+  try {
+    const { header, offset } = await readFileJournalHeader(file);
+    verifyJournalIdentity(header, checkpoint);
+    if (header.cwd === workspace) {
+      await rename(source, target);
+      return;
+    }
+    // ACP verifies cwd against the journal. Rebase the private copy while
+    // preserving the native events and their sequence numbers.
+    const restored = await open(target, "wx", 0o600);
+    try {
+      await restored.writeFile(`${JSON.stringify({ ...header, cwd: workspace })}\n`);
+      if ((await file.stat()).size > offset) {
+        for await (const chunk of file.createReadStream({ start: offset, autoClose: false })) {
+          await restored.writeFile(chunk);
+        }
+      }
+    } finally {
+      await restored.close();
+    }
+  } finally {
+    await file.close();
+  }
+}
+
+function dshProjectDirectory(workspace: string): string {
+  // Pinned DSH JSONL projectKey encodes UTF-16 code units and limits path components.
+  const slug = workspace.replace(/[/\\:]+/gu, "-")
+    .replace(/[^A-Za-z0-9._-]/g, (character) => `~${character.charCodeAt(0).toString(16).toUpperCase().padStart(4, "0")}`)
+    .replace(/^-+/u, "");
+  return `--${(slug || "root").slice(0, 251)}--`;
 }
 
 function isMissing(error: unknown): boolean {

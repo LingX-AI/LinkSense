@@ -1,3 +1,4 @@
+import { readFile, writeFile } from "node:fs/promises";
 import { isAbsolute } from "node:path";
 
 import {
@@ -20,6 +21,7 @@ import { createWorkspaceSandbox } from "./workspace-sandbox.js";
 type OpenPiSessionInput = {
   sessionId: string;
   workspace: string;
+  nativeHistoryPath?: string;
   readableAttachmentPaths?: readonly string[];
   gatewayBaseUrl: string;
   gatewayToken: string;
@@ -38,6 +40,7 @@ type OpenPiSessionInput = {
 const piSessionConfigurationSchema = z.object({
   sessionId: z.uuid(),
   workspace: z.string().refine(isAbsolute),
+  nativeHistoryPath: z.string().refine(isAbsolute).optional(),
   readableAttachmentPaths: z.array(z.string().refine(isAbsolute)).optional(),
   gatewayBaseUrl: z.string()
     .regex(/^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}\/v1$/u)
@@ -58,6 +61,10 @@ const piResumeSchema = z.strictObject({
 const piCompletedJournalSchema = z.strictObject({
   entries: z.tuple([z.object({ type: z.literal("session"), id: z.string() })], z.unknown()),
 });
+const piDiskHistorySchema = z.strictObject({
+  sessionId: z.uuid(),
+  historyOnDisk: z.literal(true),
+});
 
 export async function openPiSession(
   input: OpenPiSessionInput,
@@ -67,9 +74,9 @@ export async function openPiSession(
   if (!parsed.success || parsed.data.model !== input.model) {
     throw new Error("Invalid Pi session configuration");
   }
-  const { sessionId, workspace, readableAttachmentPaths, gatewayBaseUrl, gatewayToken, model, contextWindow, reasoningEffort } = parsed.data;
+  const { sessionId, workspace, nativeHistoryPath, readableAttachmentPaths, gatewayBaseUrl, gatewayToken, model, contextWindow, reasoningEffort } = parsed.data;
   if (reasoningEffort === "ultra") {
-    throw unsupported("Pi 1.8 does not support the ultra reasoning level");
+    throw unsupported("Pi does not support the ultra reasoning level");
   }
 
   const harness = createPi({
@@ -111,18 +118,24 @@ export async function openPiSession(
   if (input.resumeFrom !== undefined) {
     const envelope = piResumeSchema.safeParse(input.resumeFrom);
     if (!envelope.success) throw new Error("Invalid Pi resume state");
-    const journal = piCompletedJournalSchema.safeParse(envelope.data.data);
+    const receipt = piDiskHistorySchema.safeParse(envelope.data.data);
+    let history = envelope.data.data;
+    if (receipt.success) {
+      if (receipt.data.sessionId !== sessionId || !nativeHistoryPath) throw new Error("Invalid Pi resume state");
+      history = z.json().parse(JSON.parse(await readFile(nativeHistoryPath, "utf8")));
+    }
+    const journal = piCompletedJournalSchema.safeParse(history);
     const schema = harness.lifecycleStateSchema;
     if (
       !journal.success ||
       journal.data.entries[0].id !== sessionId ||
       !schema ||
       !("~standard" in schema) ||
-      (await schema["~standard"].validate(envelope.data.data)).issues !== undefined
+      (await schema["~standard"].validate(history)).issues !== undefined
     ) {
       throw new Error("Invalid Pi resume state");
     }
-    resumeFrom = envelope.data;
+    resumeFrom = { ...envelope.data, data: history };
   }
   input.signal.throwIfAborted();
   // Pi's builtin read, write, edit, and bash tools run against the task
@@ -158,6 +171,14 @@ export async function openPiSession(
           : input.signal;
         signal.throwIfAborted();
         return session.doPromptTurn({ ...options, model: scopedModel, abortSignal: signal });
+      },
+      async doStop() {
+        const checkpoint = await session.doStop();
+        if (!nativeHistoryPath) return checkpoint;
+        // Keep the full native journal in the runtime's private file. The
+        // Runner persists it atomically with the receipt once the turn settles.
+        await writeFile(nativeHistoryPath, JSON.stringify(checkpoint.data), { mode: 0o600 });
+        return { ...checkpoint, data: { sessionId, historyOnDisk: true } };
       },
       doContinueTurn: rejectContinuation,
       doSuspendTurn: rejectContinuation,

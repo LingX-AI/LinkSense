@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { connect, createServer as createTcpServer } from "node:net";
 import { networkInterfaces, tmpdir } from "node:os";
@@ -20,9 +20,9 @@ await assertDshRuntime(bootstrapDir);
 const root = await mkdtemp(join(tmpdir(), "linksense-dsh-test-"));
 const workspace = installedWorkspace ?? join(root, "workspace");
 const sessionId = randomUUID();
-const tokens = Array.from({ length: 12 }, () => randomBytes(32).toString("base64url"));
+const tokens = Array.from({ length: 16 }, () => randomBytes(32).toString("base64url"));
 // The session lease that owns each provider request, in request order.
-const requestSession = [0, 1, 2, 3, 4, 5, 5, 7, 7, 7, 10, 10];
+const requestSession = [0, 1, 2, 3, 4, 5, 5, 7, 7, 7, 10, 10, 11, 11, 12, 13, 14, 15];
 const requests = [];
 const turnAbort = new AbortController();
 const finishFirstResponse = Promise.withResolvers();
@@ -31,7 +31,7 @@ const heldText = Promise.withResolvers();
 const requestHeld = Promise.withResolvers();
 const responseClosed = Promise.withResolvers();
 const models = tokens.map((_, index) => index < 2 ? "fixture-model" : "second-fixture-model");
-const efforts = ["max", "high", "medium", "low", "low", "low", "low", "low", "low", "low", "low", "low"];
+const efforts = tokens.map((_, index) => ["max", "high", "medium"][index] ?? "low");
 const unknownTool = "linksense_fixture_unregistered_noop";
 // The builtin tools the profile must advertise and execute in the workspace.
 const writtenFile = "dsh-smoke.txt";
@@ -114,6 +114,20 @@ const server = createServer(async (request, response) => {
       const outputs = body.input.filter((item) => item.type === "function_call_output");
       assert(outputs.some((item) => String(item.output).includes(coreMcpMarker)),
         `the core MCP result must return to the model; got ${JSON.stringify(outputs.map((item) => item.output))}`);
+    }
+    if (index === 12) {
+      assert(body.input.some((item) => item.role === "assistant" && JSON.stringify(item).includes("core reply")),
+        "moving the task must preserve the native conversation history");
+      writeToolCall(response, body.model, index, "write", {
+        file_path: writtenFile, content: writtenText,
+      });
+      return;
+    }
+    if (index === 17) {
+      for (const marker of ["core reply", "history turn 12", "history turn 14"]) {
+        assert(body.input.some((item) => JSON.stringify(item).includes(marker)),
+          `resumed history must contain ${marker}`);
+      }
     }
     if (index === 5) writeToolResponse(response, body.model, unknownTool);
     else await writeResponse(response, body.model, index, index === 9 ? "tool reply" : index === 11 ? "core reply" : hold ? "partial" : `reply ${index}`, hold);
@@ -315,11 +329,52 @@ try {
     `the core call must be reported under its MCP name; got ${coreCalls[0].toolName}`);
   assert(coreTurn.parts.filter((part) => part.type === "tool-result").every((part) => part.isError !== true));
   assert.equal(requests.length, 12);
-  await active.session.doStop();
   const coreBridge = await readBridgeMetadata(join(bridgeDirectory(coreOptions.runtimeHome), "bridge-meta.json"));
+  const beforeMove = await active.session.doStop();
   await assert.rejects(connectTo("127.0.0.1", coreBridge.port), { code: "ECONNREFUSED" });
 
-  process.stdout.write(`DSH runtime smoke passed: cold resume, model and lease changes, inline text history, no replay, unknown tool reported to the model, builtin write and bash tools in the workspace, core MCP business tool round-trip, cancellation, bounded process cleanup, checkpoint flush enforcement, ${externalAddress ? "loopback-only listener" : "listener cleanup (no non-loopback interface to probe)"}\n`);
+  const movedWorkspace = join(root, "project café", "moved workspace");
+  await mkdir(movedWorkspace, { recursive: true });
+  active = await openDshSession({
+    ...await options(11), workspace: movedWorkspace, resumeFrom: beforeMove, mcpServers: coreMcpServer,
+  });
+  const movedTurn = await prompt("continue the task in its new project");
+  await bounded(movedTurn.result.done);
+  assert.ifError(providerError);
+  assert.equal(streamedText(movedTurn.parts), "reply 13");
+  assert.equal(await readFile(join(movedWorkspace, writtenFile), "utf8"), writtenText);
+  let history = await active.session.doStop();
+  assert.equal(requests.length, 14);
+
+  let historyPath;
+  let journalSize;
+  const finalWorkspace = join(root, "third workspace");
+  await mkdir(finalWorkspace);
+  for (let index = 12; index <= 15; index++) {
+    const sessionOptions = await options(index);
+    const previousHistoryPath = historyPath;
+    historyPath = join(sessionOptions.runtimeHome, "native-history");
+    if (previousHistoryPath) await writeFile(historyPath, await readFile(previousHistoryPath), { mode: 0o600 });
+    active = await openDshSession({
+      ...sessionOptions, workspace: index === 15 ? finalWorkspace : movedWorkspace,
+      resumeFrom: history, nativeHistoryPath: historyPath,
+      mcpServers: coreMcpServer, contextWindow: 1_000_000,
+    });
+    const promptText = index < 15 ? `history turn ${index}\n${"x".repeat(800_000)}` : "continue after the old checkpoint limit";
+    const next = await prompt(promptText);
+    await bounded(next.result.done);
+    assert.ifError(providerError);
+    assert.equal(streamedText(next.parts), `reply ${index + 2}`);
+    history = await active.session.doStop();
+    journalSize = (await readFile(historyPath)).length;
+    assert(!JSON.stringify(history).includes("x".repeat(32)), "the receipt must not carry the native log");
+  }
+  assert(journalSize > 4 * 1024 * 1024);
+  assert.equal(JSON.parse((await readFile(historyPath, "utf8")).split("\n", 1)[0]).cwd,
+    await realpath(finalWorkspace));
+  assert.equal(requests.length, 18);
+
+  process.stdout.write(`DSH runtime smoke passed: cold resume, model and lease changes, cross-project continuation, history beyond 4 MiB, no replay, unknown tool reported to the model, builtin write and bash tools in the workspace, core MCP business tool round-trip, cancellation, bounded process cleanup, checkpoint flush enforcement, ${externalAddress ? "loopback-only listener" : "listener cleanup (no non-loopback interface to probe)"}\n`);
 } finally {
   turnAbort.abort();
   finishFirstResponse.resolve();

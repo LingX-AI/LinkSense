@@ -359,7 +359,7 @@ export function isolatedIdentityCommandEnvironment(): NodeJS.ProcessEnv {
   return {}
 }
 
-async function syncDirectory(directory: string): Promise<void> {
+export async function syncDirectory(directory: string): Promise<void> {
   const handle = await open(directory, "r")
   try {
     await handle.sync()

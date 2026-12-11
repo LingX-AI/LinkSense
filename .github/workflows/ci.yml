@@ -71,6 +71,14 @@ jobs:
           pnpm --filter @linksense/web test:unit
           pnpm --filter @linksense/docs test
 
+      - name: Verify native DSH continuation
+        run: |
+          dsh_runtime=$(mktemp -d "${RUNNER_TEMP}/linksense-dsh-smoke.XXXXXXXX")
+          trap 'rm -r -- "$dsh_runtime"' EXIT
+          node --input-type=module -e 'import { writeDshBootstrap } from "./packages/ai-adapter/dist/index.js"; await writeDshBootstrap(process.argv[1]);' "$dsh_runtime"
+          pnpm --dir "$dsh_runtime" install --prod --frozen-lockfile --registry=https://registry.npmjs.org
+          node packages/ai-adapter/tests/dsh-runtime-smoke.mjs "$dsh_runtime"
+
       - name: Verify interactive upload database migrations
         run: pnpm test:interactive-files:postgres
 

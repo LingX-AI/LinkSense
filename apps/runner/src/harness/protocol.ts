@@ -9,9 +9,8 @@ import {
 } from "@linksense/shared";
 import { z } from "zod";
 
-import { readPrivateRegularFile } from "../workspace/filesystem.js";
-
 export const maxHarnessStateBytes = 16 * 1024 * 1024;
+export const harnessNativeHistoryFile = "native-history";
 export const maxHarnessTextCharacters = 1_000_000;
 export const maxHarnessDeltaCharacters = 16 * 1024;
 /** Bounds tool activity per turn so a looping agent cannot flood the event log. */
@@ -78,7 +77,11 @@ export const harnessChildOutputSchema = z.discriminatedUnion("type", [
     status: z.enum(["started", "completed", "failed"]),
     kind: harnessToolActivityKindSchema,
   }),
-  z.strictObject({ type: z.literal("complete"), resumeFrom: harnessResumeStateSchema }),
+  z.strictObject({
+    type: z.literal("complete"),
+    resumeFrom: harnessResumeStateSchema,
+    historyOnDisk: z.literal(true).optional(),
+  }),
   z.strictObject({ type: z.literal("failed") }),
 ]);
 
@@ -119,12 +122,4 @@ export function writeHarnessFrame(
   return new Promise((resolve, reject) => {
     output.write(line, (error) => error ? reject(error) : resolve());
   });
-}
-
-export async function readHarnessCheckpoint(
-  path: string,
-): Promise<unknown> {
-  const contents = await readPrivateRegularFile(path, maxHarnessStateBytes);
-  const data: unknown = contents === null ? null : JSON.parse(contents);
-  return data;
 }
