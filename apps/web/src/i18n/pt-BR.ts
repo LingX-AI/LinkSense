@@ -2448,6 +2448,7 @@ export const ptBR = {
     chooseReasoningModel: "Escolher modelo de raciocínio",
     resetReasoningEffort: "Redefinir esforço de raciocínio para o padrão",
     modelNotConfigured: "Serviço de modelos não configurado",
+    modelUnavailableForAgent: "Nenhum modelo disponível para este agente",
     reasoningEffort: "Esforço de raciocínio",
     modelContextUsagePercent: "{{percent}}% usados",
     modelContextUsageLabel: "Contexto {{used}} / {{total}} ({{percent}}%)",

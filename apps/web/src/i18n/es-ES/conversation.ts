@@ -150,6 +150,7 @@ export const conversationMessages = {
     resetReasoningEffort:
       "Restablecer el esfuerzo de razonamiento predeterminado",
     modelNotConfigured: "Servicio de modelos sin configurar",
+    modelUnavailableForAgent: "No hay modelos disponibles para este agente",
     reasoningEffort: "Esfuerzo de razonamiento",
     modelContextUsagePercent: "{{percent}} % utilizado",
     modelContextUsageLabel: "Contexto {{used}} / {{total}} ({{percent}} %)",

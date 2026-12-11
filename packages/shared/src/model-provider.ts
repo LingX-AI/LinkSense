@@ -35,6 +35,24 @@ export type ModelReasoningProfile = {
   default_reasoning_effort: ReasoningEffortValue
 }
 
+/** Pi and DSH use the configured model's profile within their native limits. */
+export function alternativeHarnessReasoningProfile(profile: ModelReasoningProfile): {
+  supported_reasoning_efforts: ReasoningEffortValue[]
+  default_reasoning_effort: ReasoningEffortValue
+} | null {
+  const supported: ReasoningEffortValue[] = reasoningEffortValues.filter(
+    (effort) => effort !== "ultra" && profile.supported_reasoning_efforts.includes(effort),
+  )
+  const highest = supported[supported.length - 1]
+  if (!highest) return null
+  return {
+    supported_reasoning_efforts: supported,
+    default_reasoning_effort: supported.includes(profile.default_reasoning_effort)
+      ? profile.default_reasoning_effort
+      : highest,
+  }
+}
+
 export const genericModelReasoningProfile = {
   supported_reasoning_efforts: genericReasoningEffortValues,
   default_reasoning_effort: "medium",

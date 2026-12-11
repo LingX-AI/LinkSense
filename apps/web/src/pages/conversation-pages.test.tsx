@@ -5,6 +5,7 @@ import {
   applicationDevelopmentSchema,
   builtInCapabilityId,
   coreMcpServerKey,
+  updateModelPreferenceSchema,
   type AiHarnessKind,
   type ApplicationAnnotationInput,
 } from "@linksense/shared"
@@ -487,6 +488,90 @@ describe("archived conversation pagination", () => {
       await screen.findByText("请等待管理员选择默认 Agent 后再创建任务。")
     ).toBeVisible()
     expect(screen.queryByRole("link", { name: "去选择" })).toBeNull()
+  })
+
+  it.each(["pi", "dsh"] as const)(
+    "shows the effective effort for a new %s task and retains ultra in an existing Codex task",
+    async (harness) => {
+      const preference = modelPreference()
+      preference.selected_reasoning_effort = "ultra"
+      preference.models[0]!.supported_reasoning_efforts = ["medium", "high", "ultra"]
+      renderPrewarmPage(harness, "codex", false, preference)
+      const user = userEvent.setup()
+      const openPicker = () => user.click(
+        screen.getByRole("button", { name: "选择模型与推理强度" })
+      )
+      expect(await screen.findByRole("button", { name: "选择模型与推理强度" })).toHaveTextContent("中")
+      await openPicker()
+      const alternativePicker = await screen.findByRole("dialog", { name: "选择模型与推理强度" })
+      expect(alternativePicker.querySelectorAll("[data-reasoning-effort-point]")).toHaveLength(2)
+      await user.keyboard("{Escape}")
+      await user.click(screen.getByRole("button", { name: "测试切换已有任务" }))
+      await screen.findByText("极致")
+      await openPicker()
+      const codexPicker = await screen.findByRole("dialog", { name: "选择模型与推理强度" })
+      expect(codexPicker.querySelectorAll("[data-reasoning-effort-point]")).toHaveLength(3)
+    }
+  )
+
+  it("filters efforts using the persisted Agent when the system default is Codex", async () => {
+    const preference = modelPreference()
+    preference.selected_reasoning_effort = "ultra"
+    preference.models[0]!.supported_reasoning_efforts = ["medium", "high", "ultra"]
+    renderPrewarmPage("codex", "dsh", false, preference)
+    const user = userEvent.setup()
+    await screen.findByText("极致")
+    await user.click(screen.getByRole("button", { name: "测试切换已有任务" }))
+    const picker = await screen.findByRole("button", { name: "选择模型与推理强度" })
+    expect(picker).toHaveTextContent("中")
+    await user.click(picker)
+    const options = await screen.findByRole("dialog", { name: "选择模型与推理强度" })
+    expect(options.querySelectorAll("[data-reasoning-effort-point]")).toHaveLength(2)
+  })
+
+  it("lets users explicitly choose a compatible model when the saved and default model only offers ultra", async () => {
+    const preference = modelPreference()
+    preference.selected_reasoning_effort = "ultra"
+    preference.models = [{
+      id: "model-a",
+      display_name: "Model A",
+      enabled: true,
+      supported_reasoning_efforts: ["ultra"],
+      default_reasoning_effort: "ultra",
+    }, {
+      id: "model-b",
+      display_name: "Model B",
+      enabled: true,
+      supported_reasoning_efforts: ["medium"],
+      default_reasoning_effort: "medium",
+    }]
+    const fixture = renderPrewarmPage("pi", "codex", false, preference)
+    const user = userEvent.setup()
+    await user.type(await screen.findByRole("textbox", { name: "任务输入框" }), "Question")
+    const picker = await screen.findByRole("button", { name: "选择模型与推理强度" })
+    expect(picker).not.toHaveTextContent("Model A")
+    expect(screen.getByRole("button", { name: "发送" })).toBeDisabled()
+    await user.click(picker)
+    await user.click(await screen.findByRole("button", { name: "模型" }))
+    expect(screen.queryByRole("menuitemradio", { name: "Model A" })).not.toBeInTheDocument()
+    await user.click(await screen.findByRole("menuitemradio", { name: "Model B" }))
+    expect(fixture.modelPreferenceUpdates).toEqual([{
+      selected_model: "model-b",
+      selected_reasoning_effort: "medium",
+    }])
+    await waitFor(() => expect(screen.getByRole("button", { name: "发送" })).toBeEnabled())
+  })
+
+  it("explains that the Agent has no compatible model when every model only offers ultra", async () => {
+    const preference = modelPreference()
+    preference.selected_reasoning_effort = "ultra"
+    preference.models[0]!.supported_reasoning_efforts = ["ultra"]
+    preference.models[0]!.default_reasoning_effort = "ultra"
+    renderPrewarmPage("dsh", "codex", false, preference)
+    const user = userEvent.setup()
+    await user.type(await screen.findByRole("textbox", { name: "任务输入框" }), "Question")
+    expect(await screen.findByRole("button", { name: "当前 Agent 没有可用模型" })).toBeDisabled()
+    expect(screen.getByRole("button", { name: "发送" })).toBeDisabled()
   })
 
   it.each(["pi", "dsh"] as const)(
@@ -4427,7 +4512,8 @@ function PrewarmProbePage() {
 function renderPrewarmPage(
   aiHarness?: AiHarnessKind,
   existingHarness: AiHarnessKind = "codex",
-  selectionRequired = false
+  selectionRequired = false,
+  preference = modelPreference()
 ) {
   const createdId = "71000000-0000-4000-8000-000000000008"
   const createdTask = {
@@ -4441,6 +4527,7 @@ function renderPrewarmPage(
   }> = []
   const createdBodies: unknown[] = []
   const turnStartBodies: unknown[] = []
+  const modelPreferenceUpdates: unknown[] = []
   vi.stubGlobal(
     "fetch",
     vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
@@ -4453,8 +4540,13 @@ function renderPrewarmPage(
         })
         return response.promise
       }
+      if (path.endsWith("/model-preference") && init?.method === "PUT") {
+        const update = updateModelPreferenceSchema.parse(JSON.parse(String(init.body)))
+        modelPreferenceUpdates.push(update)
+        return Promise.resolve(envelope({ ...preference, ...update }))
+      }
       if (path.endsWith("/model-preference"))
-        return Promise.resolve(envelope(modelPreference()))
+        return Promise.resolve(envelope(preference))
       if (path.endsWith("/capabilities") || path.endsWith("/knowledge-bases"))
         return Promise.resolve(envelope({ items: [], next_cursor: null }))
       if (path.endsWith("/knowledge-bases/search-capability"))
@@ -4544,6 +4636,7 @@ function renderPrewarmPage(
     prewarms,
     createdBodies,
     turnStartBodies,
+    modelPreferenceUpdates,
     async resolvePrewarm(index: number, id: string) {
       const request = prewarms[index]
       if (!request) throw new Error("prewarm request missing")

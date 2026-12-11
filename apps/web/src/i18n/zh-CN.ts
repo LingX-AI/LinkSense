@@ -1980,6 +1980,7 @@ export const zhCN = {
     chooseReasoningModel: "选择推理模型",
     resetReasoningEffort: "恢复默认推理强度",
     modelNotConfigured: "模型服务未配置",
+    modelUnavailableForAgent: "当前 Agent 没有可用模型",
     reasoningEffort: "推理强度",
     modelContextUsagePercent: "{{percent}}% 已用",
     modelContextUsageLabel: "上下文 {{used}} / {{total}}（{{percent}}%）",

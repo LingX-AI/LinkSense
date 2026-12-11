@@ -2136,6 +2136,7 @@ export const enUS = {
     chooseReasoningModel: "Choose reasoning model",
     resetReasoningEffort: "Reset reasoning effort to default",
     modelNotConfigured: "Model service not configured",
+    modelUnavailableForAgent: "No model available for this Agent",
     reasoningEffort: "Reasoning effort",
     modelContextUsagePercent: "{{percent}}% used",
     modelContextUsageLabel: "Context {{used}} / {{total}} ({{percent}}%)",

@@ -62,6 +62,7 @@ import {
 } from "react-router-dom"
 import {
   DEFAULT_AI_HARNESS,
+  alternativeHarnessReasoningProfile,
   buildOfficeAnnotationDisplay,
   isMeaninglessTemporaryUploadPath,
   officeAnnotationRequestText,
@@ -73,6 +74,7 @@ import {
   webSitePublicationMutationToolNames,
   type ConversationCollaborationMode,
   type ConversationUserInputResponse,
+  type ModelPreference,
   type SideChatReference,
 } from "@linksense/shared"
 import { z } from "zod"
@@ -632,6 +634,33 @@ function isDefinitiveKnowledgeBaseSelectionError(error: unknown) {
     error instanceof ApiError &&
     (error.status === 403 || error.status === 404 || error.status === 410)
   )
+}
+
+function modelPreferenceForAlternativeHarness(
+  preference: ModelPreference
+): ModelPreference {
+  const models = preference.models.flatMap((model) => {
+    if (!model.enabled) return []
+    const profile = alternativeHarnessReasoningProfile(model)
+    return profile ? [{ ...model, ...profile }] : []
+  })
+  const defaultModel = models.find((model) => model.id === preference.default_model)
+  const selectedModel =
+    models.find((model) => model.id === preference.selected_model) ?? defaultModel
+  const preferredEffort =
+    selectedModel?.id === preference.selected_model
+      ? preference.selected_reasoning_effort
+      : null
+  return {
+    ...preference,
+    models,
+    default_model: defaultModel?.id ?? null,
+    selected_model: selectedModel?.id ?? null,
+    selected_reasoning_effort:
+      preferredEffort && selectedModel?.supported_reasoning_efforts.includes(preferredEffort)
+        ? preferredEffort
+        : selectedModel?.default_reasoning_effort ?? null,
+  }
 }
 
 export function ConversationPage({
@@ -1207,6 +1236,14 @@ export function ConversationPage({
       ? (previousData) => previousData
       : undefined,
   })
+  const rawModelPreference = modelPreferenceQuery.data
+  // Preserve the account-wide saved preference when changing task Agent.
+  const modelPreference = useMemo(
+    () => textOnly && rawModelPreference
+      ? modelPreferenceForAlternativeHarness(rawModelPreference)
+      : rawModelPreference,
+    [textOnly, rawModelPreference]
+  )
   const modelPreferenceMutation = useMutation({
     mutationFn: async ({
       model,
@@ -6267,8 +6304,8 @@ export function ConversationPage({
   const modelContextUsage = selectConversationModelContextUsage(
     visibleEvents,
     displayConversation.model_context_usage,
-    modelPreferenceQuery.data?.models.find(
-      (model) => model.id === modelPreferenceQuery.data?.selected_model
+    modelPreference?.models.find(
+      (model) => model.id === modelPreference.selected_model
     )?.context_window
   )
   const modelContextBreakdown =
@@ -7577,7 +7614,7 @@ export function ConversationPage({
                 />
               ) : undefined
             }
-            modelPreference={modelPreferenceQuery.data}
+            modelPreference={modelPreference}
             modelPreferencePending={
               attachmentOperationPending ||
               (isApplicationConversation && applicationDetailQuery.isLoading) ||

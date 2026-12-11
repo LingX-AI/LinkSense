@@ -2411,6 +2411,7 @@ export const jaJP = {
     chooseReasoningModel: "推論モデルを選択",
     resetReasoningEffort: "推論の強度を既定値に戻す",
     modelNotConfigured: "モデルサービスは未設定です",
+    modelUnavailableForAgent: "この Agent で利用できるモデルがありません",
     reasoningEffort: "推論の強度",
     modelContextUsagePercent: "{{percent}}% 使用済み",
     modelContextUsageLabel: "コンテキスト {{used}} / {{total}}（{{percent}}%）",

@@ -4,6 +4,7 @@ import {
   DEFAULT_WORKER_READY_TIMEOUT_SECONDS,
   workerColdStartTimeoutMs,
   type AiHarnessKind,
+  type AlternativeAiHarness,
   type RunnerStartResult,
 } from "@linksense/shared";
 import { settleCancelledAutomationPending, monitoringInstructionsForStart } from "../automations/monitoring.js";
@@ -886,14 +887,14 @@ export class ConversationService {
   private async modelRuntimeForUser(
     userId: string,
     conversationId?: string,
+    alternativeHarness?: AlternativeAiHarness,
   ): Promise<ResolvedModelRuntime> {
     if (!this.modelRuntimeSettings) {
       throw new AppError("MODEL_PROVIDER_NOT_CONFIGURED");
     }
-    const runtime = await this.modelRuntimeSettings.resolveRuntime(
-      userId,
-      conversationId,
-    );
+    const runtime = alternativeHarness
+      ? await this.modelRuntimeSettings.resolveRuntime(userId, conversationId, alternativeHarness)
+      : await this.modelRuntimeSettings.resolveRuntime(userId, conversationId);
     return this.withPrivacyMasking(
       userId,
       await this.withObservedAutoCompaction(userId, conversationId, runtime),
@@ -906,15 +907,14 @@ export class ConversationService {
     model: string,
     reasoningEffort: ResolvedModelRuntime["reasoningEffort"],
     source?: ModelSelectionSource,
+    alternativeHarness?: AlternativeAiHarness,
   ): Promise<ResolvedModelRuntime> {
     if (!this.modelRuntimeSettings) {
       throw new AppError("MODEL_PROVIDER_NOT_CONFIGURED");
     }
-    const runtime = await this.modelRuntimeSettings.resolveRuntimeForSelection(
-      model,
-      reasoningEffort,
-      source,
-    );
+    const runtime = alternativeHarness
+      ? await this.modelRuntimeSettings.resolveRuntimeForSelection(model, reasoningEffort, source, alternativeHarness)
+      : await this.modelRuntimeSettings.resolveRuntimeForSelection(model, reasoningEffort, source);
     return this.withPrivacyMasking(
       userId,
       await this.withObservedAutoCompaction(userId, conversationId, runtime),
@@ -938,6 +938,7 @@ export class ConversationService {
   private async modelRuntimeForIntent(
     intent: TurnStartIntent,
   ): Promise<ResolvedModelRuntime> {
+    const alternativeHarness = intent.aiHarness === "codex" ? undefined : intent.aiHarness;
     if (intent.model && intent.reasoningEffort) {
       return this.modelRuntimeForSelection(
         intent.ownerId,
@@ -945,9 +946,10 @@ export class ConversationService {
         intent.model,
         intent.reasoningEffort,
         "persisted",
+        alternativeHarness,
       );
     }
-    return this.modelRuntimeForUser(intent.ownerId, intent.conversationId);
+    return this.modelRuntimeForUser(intent.ownerId, intent.conversationId, alternativeHarness);
   }
 
   private async withObservedAutoCompaction(
@@ -2566,14 +2568,19 @@ export class ConversationService {
     conversationId: string,
   ): Promise<ConversationSources> {
     const conversation = await this.assertOwner(ownerId, conversationId);
-    if (!conversation.codexThreadId) return { items: [] };
+    const alternativeHarness = isAlternativeConversation(conversation);
+    if (!conversation.codexThreadId && !alternativeHarness) return { items: [] };
     const turns = await this.prisma.conversationTurn.findMany({
-      where: { conversationId, codexThreadId: conversation.codexThreadId },
+      where: {
+        conversationId,
+        codexThreadId: conversation.codexThreadId,
+        ...(alternativeHarness ? { codexTurnId: null } : {}),
+      },
       select: { id: true },
     });
     const turnIds = turns.map((turn) => turn.id);
     if (!turnIds.length) return { items: [] };
-    const reviews = await this.prisma.conversationPlanReview.findMany({
+    const reviews = alternativeHarness ? [] : await this.prisma.conversationPlanReview.findMany({
       where: { conversationId, sourceTurnId: { in: turnIds } },
       select: { sourceTurnId: true },
     });
@@ -9517,7 +9524,7 @@ export class ConversationService {
       const conversation = await this.assertOwner(ownerId, conversationId);
       const submittedAnnotation = submissionOfficeAnnotation(submission);
       const aiHarness = conversationHarness(conversation);
-      const alternativeHarness = aiHarness !== "codex";
+      const alternativeHarness = aiHarness === "codex" ? undefined : aiHarness;
       if (
         submission.expectedCodexThreadId !== undefined &&
         conversation.codexThreadId !== submission.expectedCodexThreadId
@@ -9938,6 +9945,7 @@ export class ConversationService {
               applicationRuntime.model,
               applicationRuntime.reasoningEffort,
               "persisted",
+              alternativeHarness,
             )
           : submission.modelPreference
             ? this.modelRuntimeForSelection(
@@ -9945,8 +9953,10 @@ export class ConversationService {
                 conversationId,
                 submission.modelPreference.modelId,
                 submission.modelPreference.reasoningEffort,
+                undefined,
+                alternativeHarness,
               )
-            : this.modelRuntimeForUser(ownerId, conversationId),
+            : this.modelRuntimeForUser(ownerId, conversationId, alternativeHarness),
       ]);
       if (runtimeResult.status === "rejected") throw runtimeResult.reason;
       if (authorizationResult.status === "rejected") {
@@ -9964,9 +9974,6 @@ export class ConversationService {
       runtime = runtimeResult.value;
       resolved = authorizationResult.value;
       modelRuntime = modelRuntimeResult.value;
-      if (alternativeHarness && modelRuntime.reasoningEffort === "ultra") {
-        throw new AppError("AI_HARNESS_UNSUPPORTED");
-      }
       if (runtime.agentsTemplateVersion !== conversation.agentsTemplateVersion ||
           runtime.runtimeGeneration !== conversation.runtimeGeneration) {
         const refreshed = await this.prisma.conversation.updateMany({
