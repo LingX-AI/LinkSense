@@ -12,7 +12,7 @@ import type {
   WeixinOutboundDelivery,
   WeixinPeerSession,
 } from "../../generated/prisma/client.js";
-import { findHarnessReplyMessage } from "../events/harness-reply.js";
+import { readHarnessTurnOutcome } from "../events/harness-reply.js";
 
 export type WeixinConnectionState = {
   token: string;
@@ -745,7 +745,9 @@ export class PrismaWeixinRepository {
     }
     if (turn.status !== "completed") return { status: "running" };
     if (turn.codexTurnId === null) {
-      return this.#getHarnessTurnOutcome(turnId);
+      return readHarnessTurnOutcome(this.prisma, turnId, (text) =>
+        richOutputMarkdownToText(text, "summary"),
+      );
     }
 
     const events = await this.#listReplyEvents(turnId, turn.codexTurnId);
@@ -797,36 +799,6 @@ export class PrismaWeixinRepository {
     return completion
       ? { status: "completed", text: null }
       : { status: "running" };
-  }
-
-  /**
-   * Pi and DSH turns have no native Codex turn id. Their reply is one
-   * projected assistant message, published before the terminal status event,
-   * so a persisted terminal status guarantees the reply has been persisted too.
-   */
-  async #getHarnessTurnOutcome(turnId: string): Promise<WeixinTurnOutcome> {
-    const messageId = await findHarnessReplyMessage(this.prisma, turnId);
-    if (messageId) {
-      const message = await this.prisma.conversationMessage.findFirst({
-        where: { id: messageId, turnId, role: "assistant" },
-        select: { contentText: true },
-      });
-      if (message) {
-        return {
-          status: "completed",
-          text: richOutputMarkdownToText(message.contentText, "summary"),
-        };
-      }
-    }
-    const terminal = await this.prisma.conversationEvent.findFirst({
-      where: {
-        turnId,
-        eventType: "conversation.status.changed",
-        payloadJson: { path: ["turn_status"], equals: "completed" },
-      },
-      select: { id: true },
-    });
-    return terminal ? { status: "completed", text: null } : { status: "running" };
   }
 
   #listReplyEvents(

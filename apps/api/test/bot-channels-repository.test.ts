@@ -69,4 +69,23 @@ describe("PrismaBotChannelRepository.getTurnOutcome", () => {
     });
     expect(prisma.conversationMessage.findFirst).not.toHaveBeenCalled();
   });
+
+  it("settles an empty Pi or DSH reply once its terminal status is persisted", async () => {
+    const findEvent = vi.fn().mockResolvedValueOnce(null).mockResolvedValueOnce({ id: "terminal" });
+    const { repository, prisma } = completedTurn(findEvent);
+
+    await expect(repository.getTurnOutcome(TURN_ID)).resolves.toEqual({
+      status: "completed",
+      text: null,
+    });
+    expect(findEvent).toHaveBeenLastCalledWith({
+      where: {
+        turnId: TURN_ID,
+        eventType: "conversation.status.changed",
+        payloadJson: { path: ["turn_status"], equals: "completed" },
+      },
+      select: { id: true },
+    });
+    expect(prisma.conversationMessage.findFirst).not.toHaveBeenCalled();
+  });
 });

@@ -532,4 +532,28 @@ describe("PrismaFeishuRepository", () => {
     });
     expect(prisma.conversationMessage.findFirst).not.toHaveBeenCalled();
   });
+
+  it("settles an empty Pi or DSH reply once its terminal status is persisted", async () => {
+    const prisma = {
+      conversationTurn: {
+        findUnique: vi.fn(async () => ({
+          status: "completed",
+          errorCode: null,
+          collaborationMode: "default",
+          codexTurnId: null,
+        })),
+      },
+      conversationEvent: {
+        findFirst: vi.fn().mockResolvedValueOnce(null).mockResolvedValueOnce({ id: "terminal" }),
+      },
+      conversationMessage: { findFirst: vi.fn() },
+    };
+    const repository = new PrismaFeishuRepository(prisma as unknown as PrismaClient);
+
+    await expect(repository.getTurnOutcome(TURN_ID)).resolves.toEqual({
+      status: "completed",
+      text: null,
+    });
+    expect(prisma.conversationMessage.findFirst).not.toHaveBeenCalled();
+  });
 });
