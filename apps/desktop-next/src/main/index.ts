@@ -6,6 +6,7 @@ import {
   Menu,
   nativeTheme,
   Notification,
+  powerMonitor,
   protocol,
   shell,
   type MenuItemConstructorOptions,
@@ -75,6 +76,10 @@ import {
   type DiagnosticsSnapshot,
 } from './diagnostics-core'
 import { exportDiagnostics } from './diagnostics'
+import {
+  createSystemPowerLifecycle,
+  type PowerLifecycle,
+} from './power'
 import type {
   DiscoverModelsInput,
   LinkSenseServerModel,
@@ -120,6 +125,7 @@ let linkSenseAutomations: LinkSenseAutomationsClient | null = null
 let linkSenseKnowledge: LinkSenseKnowledgeClient | null = null
 let linkSenseModels: LinkSenseModelsClient | null = null
 let localModelRelay: LocalModelRelay | null = null
+let powerLifecycle: PowerLifecycle | null = null
 const nodeRequire = createRequire(import.meta.url)
 let pendingLinkSenseUrl: string | null = null
 let cloudStream: {
@@ -404,12 +410,16 @@ function startCore(): CoreClient {
     }
     if (method === 'chat.update') {
       const update = params as { task_id?: unknown }
-      if (typeof update.task_id === 'string') notifications?.dismissCompleted(update.task_id)
+      if (typeof update.task_id === 'string') {
+        notifications?.dismissCompleted(update.task_id)
+        powerLifecycle?.taskStarted(update.task_id)
+      }
     }
     if (method === 'chat.done') {
       const done = params as { task_id?: unknown; status?: unknown }
-      if (typeof done.task_id === 'string' && done.status === 'done') {
-        notifications?.completed(done.task_id)
+      if (typeof done.task_id === 'string') {
+        powerLifecycle?.taskFinished(done.task_id)
+        if (done.status === 'done') notifications?.completed(done.task_id)
       }
     }
     grantFromCoreNotification(method, params)
@@ -470,6 +480,7 @@ function startCore(): CoreClient {
       return
     }
     notifications?.closeAll()
+    powerLifecycle?.closeAll()
     console.error(`[main] core exited: code=${code} signal=${signal}`)
     win?.webContents.send('core:exited', { code, signal })
   })
@@ -1435,6 +1446,7 @@ app.whenReady().then(async () => {
   } catch (error) {
     console.error('[main] local model relay failed to start:', error)
   }
+  powerLifecycle = createSystemPowerLifecycle()
   core = startCore()
   linkSenseCloud = new LinkSenseCloudClient(linkSense)
   linkSenseCapabilities = new LinkSenseCapabilitiesClient(linkSense)
@@ -1449,6 +1461,12 @@ app.whenReady().then(async () => {
     showWindow,
   })
   installApplicationMenu()
+  powerMonitor.on('suspend', () => {
+    void browserHost.unwatchAll()
+  })
+  powerMonitor.on('lock-screen', () => {
+    void browserHost.unwatchAll()
+  })
   void linkSense
     .restore()
     .then(() => {
@@ -1480,6 +1498,8 @@ app.on('before-quit', event => {
   desktopShell = null
   notifications?.closeAll()
   notifications = null
+  powerLifecycle?.closeAll()
+  powerLifecycle = null
   stopLinkSenseCloudEvents()
   void localModelRelay?.close()
   localModelRelay = null
