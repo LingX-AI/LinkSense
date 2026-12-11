@@ -484,6 +484,27 @@ describe("PrivacyMasker", () => {
     expect(body.metadata.arguments).toBe(`${hit?.placeholder} rollout notes`);
   });
 
+  it.each([
+    { scenario: "without registered values", spaces: 1, register: false },
+    { scenario: "with extended template spacing", spaces: 300, register: true },
+  ])("forwards an ordinary tool template immediately $scenario", ({ spaces, register }) => {
+    const mask = masker({ words: ["Nightjar"] });
+    if (register) mask.maskText("Nightjar");
+    const restorer = new PrivacyRestorer(mask);
+    const event = "response.function_call_arguments.delta";
+    const templateStart = {
+      item_id: "call_template",
+      delta: '{"template":"{{' + " ".repeat(spaces),
+    };
+    const otherTool = { item_id: "call_other", delta: '{"value":"ordinary text"}' };
+    const templateEnd = { item_id: "call_template", delta: 'name }}"}' };
+
+    for (const payload of [templateStart, otherTool, templateEnd]) {
+      expect(restorer.restoreEvent(event, payload)).toEqual([{ event, payload }]);
+    }
+    expect(restorer.flush()).toEqual([]);
+  });
+
   it("restores a placeholder split between two deltas", () => {
     const mask = masker();
     const original = "my key is sk-proj-" + "z".repeat(32);
@@ -658,7 +679,9 @@ describe("PrivacyMasker", () => {
     "response.failed",
     "response.incomplete",
   ])("flushes an unfinished placeholder before %s", (eventName) => {
-    const restorer = new PrivacyRestorer(masker());
+    const mask = masker();
+    mask.maskText("sk-proj-" + "a".repeat(32));
+    const restorer = new PrivacyRestorer(mask);
     const delta = "unfinished {{API_KEY_";
     expect(
       restorer.restoreEvent("response.output_text.delta", {

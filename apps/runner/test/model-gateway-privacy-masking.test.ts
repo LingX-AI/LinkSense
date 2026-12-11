@@ -780,6 +780,70 @@ describe("ModelGateway privacy masking", () => {
     });
   });
 
+  it("delivers interleaved tool deltas in order when a literal prefix fills the restore queue", async () => {
+    const value = "Nightjar";
+    const deltaEvent = "response.function_call_arguments.delta";
+    const otherArguments = JSON.stringify({ output: "fixture ".repeat(40) });
+    const upstream = await startUpstream(async (request, response) => {
+      const placeholder = placeholderIn(await readJson(request));
+      if (placeholder === null) throw new Error("expected a masked value");
+
+      response.writeHead(200, { "content-type": "text/event-stream" });
+      let index = 0;
+      const writeDelta = (item: string, delta: string) => {
+        index++;
+        writeSse(response, deltaEvent, {
+          type: deltaEvent,
+          item_id: item,
+          sequence_number: index,
+          delta,
+        });
+      };
+      writeDelta("template", '{"template":"{{ ');
+      for (const delta of otherArguments) writeDelta("other", delta);
+      writeDelta("template", 'name }}"}');
+
+      const start = placeholder.slice(0, 6);
+      writeDelta("restored", '{"value":"' + start);
+      writeDelta("restored", placeholder.slice(start.length) + '"}');
+      writeSse(response, "response.completed", {
+        type: "response.completed",
+        response: { id: "completed", status: "completed", output: [] },
+      });
+      response.end();
+    });
+    const gateway = await startGateway();
+    const lease = gateway.issueLease({
+      ...leaseMetering,
+      conversationId: "interleaved-tool-template",
+      revision: 1,
+      upstreamBaseUrl: upstream.baseUrl + "/v1",
+      apiKey: "provider-key",
+      protocolMode: "native_responses",
+      model: "model-a",
+      privacyMasking: { ...masking, words: [value] },
+    });
+    const response = await requestGateway(gateway, lease.token, {
+      model: "model-a",
+      input: value,
+      stream: true,
+    });
+
+    const events = await readSse(response);
+    expect(events.at(-1)?.event).toBe("response.completed");
+    const deltas = events.filter(({ event }) => event === deltaEvent);
+    expect(deltas.map(({ data }) => data.sequence_number)).toEqual(
+      Array.from({ length: otherArguments.length + 4 }, (_, index) => index + 1),
+    );
+    const argumentsFor = (itemId: string) => deltas
+      .filter(({ data }) => data.item_id === itemId)
+      .map(({ data }) => data.delta)
+      .join("");
+    expect(argumentsFor("template")).toBe('{"template":"{{ name }}"}');
+    expect(argumentsFor("other")).toBe(otherArguments);
+    expect(argumentsFor("restored")).toBe(JSON.stringify({ value }));
+  });
+
   it("restores a placeholder split between two native stream deltas", async () => {
     let placeholder = "";
     const upstream = await startUpstream(async (request, response) => {

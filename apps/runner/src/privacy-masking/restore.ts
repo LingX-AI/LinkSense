@@ -135,6 +135,10 @@ export class PrivacyRestorer {
     eventName: string,
     payload: JsonObject,
   ): RestoredEvent[] {
+    if (!this.masker.hasRegisteredValues && this.queue.length === 0) {
+      return [{ event: eventName, payload }];
+    }
+
     const field = streamingField(eventName, payload);
     if (!field) {
       for (const [context, pending] of this.pending) {
@@ -202,12 +206,16 @@ export class PrivacyRestorer {
   }
 
   flush(): RestoredEvent[] {
+    this.releasePending();
+    return this.drainReady();
+  }
+
+  private releasePending(): void {
     for (const pending of this.pending.values()) {
       pending.slot.output.payload = pending.full;
       pending.slot.waiting = false;
     }
     this.pending.clear();
-    return this.drainReady();
   }
 
   private enqueue(output: RestoredEvent, full?: JsonObject): QueuedEvent {
@@ -227,10 +235,15 @@ export class PrivacyRestorer {
       ready++;
       this.queuedCharacters -= slot.characters;
     }
-    const output = this.queue.splice(0, ready).map((slot) => slot.output);
-    if (this.queue.length > maxQueuedEvents || this.queuedCharacters > MAX_SSE_EVENT_CHARACTERS) {
-      throw new Error("Privacy masking stream buffer limit exceeded");
+    if (
+      this.queue.length - ready > maxQueuedEvents ||
+      this.queuedCharacters > MAX_SSE_EVENT_CHARACTERS
+    ) {
+      // Release unresolved text in provider order and keep the stream running.
+      this.releasePending();
+      this.queuedCharacters = 0;
+      ready = this.queue.length;
     }
-    return output;
+    return this.queue.splice(0, ready).map((slot) => slot.output);
   }
 }

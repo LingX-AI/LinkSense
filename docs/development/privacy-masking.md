@@ -145,7 +145,9 @@ The gateway restores:
 
 A registered placeholder still resolves if its ASCII letter case changes or
 spaces are added just inside its braces. Unknown placeholders are forwarded
-exactly as received.
+exactly as received. A stream holds at most 256 characters of an incomplete
+placeholder. If that limit or the event queue budget is exceeded, the gateway
+forwards the unresolved text in event order and continues streaming.
 
 ## Failure behavior
 

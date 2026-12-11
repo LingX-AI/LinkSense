@@ -59,6 +59,7 @@ type AdvancedDetector = (
 
 const HASH_LENGTH = 16;
 const MAX_HASH_LENGTH = 32;
+const MAX_PARTIAL_PLACEHOLDER_CHARACTERS = 256;
 const MAX_VALUES = 200_000;
 const MAX_ADVANCED_VALUE_CHARS = 8_000_000;
 const MAX_SCAN_MS = 250;
@@ -89,18 +90,25 @@ const digitRunePattern = /\p{Nd}/u;
 export function partialPlaceholderTail(text: string): number {
   const braceTail = text.endsWith("{") ? 1 : 0;
   const start = text.lastIndexOf("{{");
-  if (start < 0 || text.includes("}}", start + 2)) return braceTail;
+  const tailLength = text.length - start;
+  if (
+    start < 0 ||
+    tailLength > MAX_PARTIAL_PLACEHOLDER_CHARACTERS ||
+    text.includes("}}", start + 2)
+  ) {
+    return braceTail;
+  }
 
   const body = text.slice(start + 2).replace(leadingPlaceholderPadding, "");
   if (/[^A-Za-z0-9_ }]/u.test(body)) return braceTail;
   const upperBody = body.toUpperCase();
   for (const kind of privacyMaskingKindValues) {
-    if (kind.startsWith(upperBody)) return text.length - start;
+    if (kind.startsWith(upperBody)) return tailLength;
     if (
       upperBody.startsWith(`${kind}_`) &&
       partialPlaceholderHashPattern.test(body.slice(kind.length + 1))
     ) {
-      return text.length - start;
+      return tailLength;
     }
   }
   return braceTail;
@@ -253,6 +261,10 @@ export class PrivacyMasker {
 
   get hasAdvancedRules(): boolean {
     return this.advancedRules.length > 0;
+  }
+
+  get hasRegisteredValues(): boolean {
+    return this.values.size > 0;
   }
 
   maskText(
