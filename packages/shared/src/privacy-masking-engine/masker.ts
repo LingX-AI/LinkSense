@@ -37,7 +37,7 @@ type Span = {
 type MaskSpan = Span & {
   ruleIds?: Set<string>;
   relatedKinds?: Set<PrivacyMaskingKind>;
-  constituents?: Span[];
+  constituents?: RegisteredValue[];
 };
 
 type CacheEntry = {
@@ -149,7 +149,7 @@ function mergeMaskSpans(spans: Span[], text: string): MaskSpan[] {
       last.end = Math.max(last.end, span.end);
       if (span.ruleId) (last.ruleIds ??= new Set()).add(span.ruleId);
       if (span.kind !== last.kind) (last.relatedKinds ??= new Set()).add(span.kind);
-      (last.constituents ??= [{ ...last }]).push(span);
+      (last.constituents ??= [{ kind: last.kind, value: last.value }]).push(span);
     } else {
       merged.push({
         ...span,
@@ -465,14 +465,13 @@ export class PrivacyMasker {
     const chunks: string[] = [];
     let lastEnd = 0;
     for (const span of mergeMaskSpans(masks, text)) {
-      const placeholder = this.placeholder(span.kind, span.value);
-      // Keep label-sensitive inner values discoverable in restored history,
-      // while the union keeps its existing placeholder and restoration value.
-      for (const constituent of span.constituents ?? []) {
-        if (contextualKinds.has(constituent.kind)) {
-          this.placeholder(constituent.kind, constituent.value);
+      // A provider can still echo a constituent's tag from an earlier response.
+      for (const { kind, value } of span.constituents ?? []) {
+        if (kind !== span.kind || value !== span.value) {
+          this.placeholder(kind, value);
         }
       }
+      const placeholder = this.placeholder(span.kind, span.value);
       chunks.push(text.slice(lastEnd, span.start), placeholder);
       lastEnd = span.end;
       hits.push({

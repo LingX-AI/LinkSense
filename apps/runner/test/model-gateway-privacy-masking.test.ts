@@ -647,6 +647,51 @@ describe("ModelGateway privacy masking", () => {
     expect(reports).toHaveLength(0);
   });
 
+  it("restores a previously emitted API key tag in tool arguments after rediscovering an overlap", async () => {
+    const previousResponseId = "resp-before-overlap-upgrade";
+    // The tag emitted for this fixture by the pre-merge overlap resolver.
+    const previousTag = "{{API_KEY_bbc9924c673bdba9}}";
+    const received: { request: JsonObject | null } = { request: null };
+    const upstream = await startUpstream(async (request, response) => {
+      received.request = await readJson(request);
+      writeJson(response, 200, {
+        id: "resp-after-overlap-upgrade",
+        status: "completed",
+        output: [{ type: "function_call", arguments: JSON.stringify({ value: previousTag }) }],
+      });
+    });
+
+    const gateway = await startGateway();
+    const lease = gateway.issueLease({
+      ...leaseMetering,
+      conversationId: "resume-after-overlap-upgrade",
+      revision: 1,
+      upstreamBaseUrl: upstream.baseUrl + "/v1",
+      apiKey: "provider-key",
+      protocolMode: "native_responses",
+      model: "model-a",
+      privacyMasking: {
+        ...masking,
+        words: [secret.slice(-8) + " test"],
+        words_whole: false,
+      },
+    });
+    const response = await requestGateway(gateway, lease.token, {
+      model: "model-a",
+      input: "Read " + secret + " test note",
+      previous_response_id: previousResponseId,
+    });
+
+    expect(received.request).toMatchObject({
+      previous_response_id: previousResponseId,
+      input: expect.stringMatching(/^Read \{\{API_KEY_[a-f0-9]{16}\}\} note$/u),
+    });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      output: [{ type: "function_call", arguments: JSON.stringify({ value: secret }) }],
+    });
+  });
+
   it.each([
     { transport: "whole JSON", tool: "function_call", stream: false },
     { transport: "SSE function call", tool: "function_call", stream: true },

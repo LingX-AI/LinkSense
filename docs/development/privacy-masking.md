@@ -110,7 +110,9 @@ masks exact occurrences of previously masked passwords, labeled secrets,
 and bank card numbers that appear in a reply without their labels.
 When a conversation resumes with a fresh registry, detectable values
 from the current request can seed it, including from user messages and
-tool output.
+tool output. The masked values that make up an overlap also seed their
+individual mappings, so provider-held replies can still use their earlier
+placeholders.
 
 ## Settings page
 
