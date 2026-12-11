@@ -4390,7 +4390,7 @@ export const zhCN = {
       currentChoice: "当前使用的默认 Agent。",
       choose: "选择 Agent",
       fullFeatures: "支持文本任务以及文件、工具、计划和目标等功能。",
-      textTasks: "支持文本任务、续聊，以及读写工作区文件和执行命令；暂不支持附件、LinkSense 工具、计划或目标。",
+      textTasks: "支持文本任务、续聊、附件、知识库和 LinkSense 业务工具，以及读写工作区文件和执行命令；计划、目标等高级任务功能暂不支持。",
       unavailable: "当前运行环境不可用。",
       noneAvailable: "当前没有可选的 Agent。请检查执行服务后重新加载此页。",
       environmentOverride: "默认 Agent 由环境变量指定，不能在此修改。",

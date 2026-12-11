@@ -5727,7 +5727,7 @@ export function ConversationPage({
         : {}),
       ...(sideChatReference ? { referenceId: sideChatReference.id } : {}),
       capabilityIds: textOnly ? [] : [...selectedCapabilityIds],
-      knowledgeBaseIds: textOnly ? [] : [...validSelectedKnowledgeBaseIds],
+      knowledgeBaseIds: [...validSelectedKnowledgeBaseIds],
       attachments: [...attachments],
       collaborationMode,
     }
@@ -7463,6 +7463,7 @@ export function ConversationPage({
           <ConversationDraftComposer
             ref={composerRef}
             textOnly={textOnly}
+            capabilitiesAvailable={!textOnly}
             projectPicker={
               showComposer &&
               !readOnly &&
@@ -7520,7 +7521,7 @@ export function ConversationPage({
                 }
               })
             }}
-            selectedKnowledgeBaseIds={textOnly ? [] : selectedKnowledgeBaseIds}
+            selectedKnowledgeBaseIds={selectedKnowledgeBaseIds}
             knowledgeBaseSelectionStatusById={knowledgeBaseSelectionStatusById}
             onSelectedKnowledgeBaseIdsChange={setSelectedKnowledgeBaseIds}
             hasMoreKnowledgeBases={knowledgeBaseQuery.hasNextPage}

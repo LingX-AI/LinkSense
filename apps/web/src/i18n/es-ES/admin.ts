@@ -202,7 +202,7 @@ export const adminMessages = {
       choose: "Elige un agente",
       fullFeatures: "Admite tareas de texto, archivos, herramientas, planes y objetivos.",
       textTasks:
-        "Admite tareas de texto, mensajes de seguimiento y leer, escribir y ejecutar comandos en el espacio de trabajo; los archivos adjuntos, las herramientas de LinkSense, los planes y los objetivos aún no están disponibles.",
+        "Admite tareas de texto, mensajes de seguimiento, archivos adjuntos, bases de conocimiento, herramientas de negocio de LinkSense y leer, escribir y ejecutar comandos en el espacio de trabajo; las funciones avanzadas de tarea, como los planes y los objetivos, aún no están disponibles.",
       unavailable: "No está disponible en el entorno de ejecución actual.",
       noneAvailable: "No hay agentes disponibles. Comprueba el servicio de ejecución y vuelve a cargar esta página.",
       environmentOverride: "Una variable de entorno establece el agente predeterminado. No puedes cambiarlo aquí.",

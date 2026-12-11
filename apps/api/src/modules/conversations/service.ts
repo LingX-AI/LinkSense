@@ -3377,7 +3377,6 @@ export class ConversationService {
       fallbackLocale?: Locale;
       prewarmedConversationId?: string;
       projectId?: string | null;
-      requiresCodex?: true;
     },
   ) {
     return this.withActiveUserRuntimeLease(ownerId, async () => {
@@ -3388,7 +3387,6 @@ export class ConversationService {
         {
           collaborationMode: input.collaborationMode,
           projectId: input.projectId ?? null,
-          ...(input.requiresCodex ? { requiresCodex: input.requiresCodex } : {}),
         },
         input.prewarmedConversationId,
       );
@@ -3783,9 +3781,7 @@ export class ConversationService {
         conversation.collaborationMode === "plan" ||
         input.collaborationMode === "plan" ||
         submissionOfficeAnnotation(input) ||
-        input.idempotencyKey?.startsWith("automation:") ||
-        input.priorityCapabilityIds.length > 0 ||
-        Boolean(input.knowledgeBaseIds?.length)
+        input.idempotencyKey?.startsWith("automation:")
       )) {
         throw new AppError("AI_HARNESS_UNSUPPORTED");
       }
@@ -3830,7 +3826,7 @@ export class ConversationService {
     input: PendingTurnSubmission,
     context: AuditContext,
   ) {
-    const textOnly = isAlternativeConversation(await this.assertOwner(ownerId, conversationId));
+    await this.assertOwner(ownerId, conversationId);
     const officeAnnotation = submissionOfficeAnnotation(input);
     const preparedAnnotation = officeAnnotation
       ? await this.prepareOfficeAnnotation(conversationId, officeAnnotation)
@@ -3841,7 +3837,7 @@ export class ConversationService {
         ? input.inputText
         : "";
     const preservesStagedAttachments =
-      textOnly || Boolean(officeAnnotation && officeAnnotation.kind !== "conversation_reference" && officeAnnotation.kind !== "task_references") || input.preserveStagedAttachments === true;
+      Boolean(officeAnnotation && officeAnnotation.kind !== "conversation_reference" && officeAnnotation.kind !== "task_references") || input.preserveStagedAttachments === true;
     const lock = await this.acquireConversationLock(conversationId);
     try {
       const result = await this.prisma.$transaction(async (tx) => {
@@ -3882,7 +3878,6 @@ export class ConversationService {
         };
         const emptyInput = inputText.trim().length === 0;
         if (emptyInput) {
-          if (textOnly) throw new AppError("VALIDATION_ERROR");
           const attachment = await tx.conversationFile.findFirst({
             where: { ...stagedAttachments, kind: "attachment" },
             select: { id: true },
@@ -7616,7 +7611,6 @@ export class ConversationService {
       pinned?: boolean;
       reusePinnedCreation?: boolean;
       collaborationMode?: ConversationCollaborationMode;
-      requiresCodex?: true;
       conversationId?: string;
       finalizeExternalInitialization?: (tx: Prisma.TransactionClient) => Promise<void>;
       projectId?: string | null;
@@ -7626,7 +7620,7 @@ export class ConversationService {
     prewarmedConversationId?: string,
   ) {
     // These workflows require Codex; the default only applies to ordinary tasks.
-    const aiHarness = application || options?.developmentSource || options?.pinned || options?.sideChat || options?.requiresCodex
+    const aiHarness = application || options?.developmentSource || options?.pinned || options?.sideChat
       ? DEFAULT_AI_HARNESS
       : await this.resolveDefaultAiHarness();
     if (aiHarness !== "codex" && options?.collaborationMode === "plan") {
@@ -9520,7 +9514,7 @@ export class ConversationService {
       const conversation = await this.assertOwner(ownerId, conversationId);
       const submittedAnnotation = submissionOfficeAnnotation(submission);
       const aiHarness = conversationHarness(conversation);
-      const textOnly = aiHarness !== "codex";
+      const alternativeHarness = aiHarness !== "codex";
       if (
         submission.expectedCodexThreadId !== undefined &&
         conversation.codexThreadId !== submission.expectedCodexThreadId
@@ -9552,13 +9546,15 @@ export class ConversationService {
         await this.assertInteractiveFileAccess(ownerId, conversationId);
       }
       const officeAnnotation = submittedAnnotation;
-      if (textOnly && (
+      // Codex-native turn features stay unavailable on Pi and DSH; ordinary
+      // attachments, knowledge selection, and capabilities now run on all
+      // three agents through the shared core tools.
+      if (alternativeHarness && (
         submission.expectedCodexThreadId || conversation.codexThreadId ||
         submission.goal || submission.collaborationMode === "plan" ||
         conversation.collaborationMode === "plan" || officeAnnotation ||
         regeneration || planReviewAction || fromInteractiveApplication ||
-        submission.idempotencyKey?.startsWith("automation:") ||
-        submission.priorityCapabilityIds.length || submission.knowledgeBaseIds?.length
+        submission.idempotencyKey?.startsWith("automation:")
       )) {
         throw new AppError("AI_HARNESS_UNSUPPORTED");
       }
@@ -9784,7 +9780,7 @@ export class ConversationService {
       ) {
         throw new AppError("ATTACHMENT_UPLOAD_INVALID");
       }
-      if (textOnly && (files.length > 0 || input.messageDisplay)) {
+      if (alternativeHarness && input.messageDisplay) {
         throw new AppError("AI_HARNESS_UNSUPPORTED");
       }
       if (input.inputText.trim().length === 0 && files.length === 0) {
@@ -9873,17 +9869,12 @@ export class ConversationService {
       let modelRuntime: ResolvedModelRuntime;
       try {
       const placement = runtimePlacementForWorkspace(ownerId, conversation.workspaceRelPath);
-      // Pi and DSH run their own builtin tools inside the task workspace, but
-      // LinkSense capabilities and MCP servers are not wired to them yet, so
-      // no Codex-scoped scope reaches the runner for these turns.
-      const authorizationPromise = textOnly
-        ? this.preflight.ensureUserHome(ownerId, placement.serviceSessionId).then(() => null)
-        : this.preflight.resolve({
-            userId: ownerId,
-            conversationId,
-            priorityCapabilityIds: input.priorityCapabilityIds,
-            ...applicationCapabilityScope(applicationRuntime, placement.serviceSessionId),
-          });
+      const authorizationPromise = this.preflight.resolve({
+        userId: ownerId,
+        conversationId,
+        priorityCapabilityIds: input.priorityCapabilityIds,
+        ...applicationCapabilityScope(applicationRuntime, placement.serviceSessionId),
+      });
       // Dynamic Worker creation must happen after the API has atomically
       // published managed/agents. Keeping the dependency in this promise
       // preserves parallel attachment/model checks without racing Subpath.
@@ -9970,7 +9961,7 @@ export class ConversationService {
       runtime = runtimeResult.value;
       resolved = authorizationResult.value;
       modelRuntime = modelRuntimeResult.value;
-      if (textOnly && modelRuntime.reasoningEffort === "ultra") {
+      if (alternativeHarness && modelRuntime.reasoningEffort === "ultra") {
         throw new AppError("AI_HARNESS_UNSUPPORTED");
       }
       if (runtime.agentsTemplateVersion !== conversation.agentsTemplateVersion ||
@@ -11632,6 +11623,9 @@ function buildRunnerStartInputFromIntent(
   const instructions = turnInstructionsForIntent(intent);
   const modelProvider = { ...modelRuntime.provider };
   if (intent.aiHarness !== "codex") delete modelProvider.memoryExtraction;
+  // Pi and DSH execute LinkSense's core tools but not Codex-native plugins or
+  // personal MCP servers; their credentials never reach these runtimes.
+  const harnessScoped = intent.aiHarness !== "codex";
   return {
     conversationId: intent.conversationId,
     ...(intent.aiHarness === "codex" ? {} : { harness: intent.aiHarness }),
@@ -11646,7 +11640,7 @@ function buildRunnerStartInputFromIntent(
       ? EMPTY_MCP_GENERATION
       : intent.capabilityGeneration,
     mcpGeneration: isCompact ? EMPTY_MCP_GENERATION : intent.mcpGeneration,
-    mcpServers: isCompact ? [] : intent.mcpServersJson,
+    mcpServers: isCompact || harnessScoped ? [] : intent.mcpServersJson,
     codexThreadId,
     ...(intent.regenerationJson
       ? { forkFromCodexTurnId: intent.regenerationJson.codexTurnId }
@@ -11692,14 +11686,14 @@ function buildRunnerStartInputFromIntent(
                 ]
               : [],
           ),
-      priorityPlugins: isCompact
+      priorityPlugins: isCompact || harnessScoped
         ? []
         : runnerPriorityCapabilities(
             intent.priorityCapabilityIdsJson,
             capabilities,
             "plugin",
           ),
-      prioritySkills: isCompact
+      prioritySkills: isCompact || harnessScoped
         ? []
         : runnerPriorityCapabilities(
             intent.priorityCapabilityIdsJson,
@@ -11707,8 +11701,8 @@ function buildRunnerStartInputFromIntent(
             "skill",
           ),
     },
-    capabilities: isCompact ? [] : projectRunnerCapabilities(capabilities),
-    environment: isCompact ? {} : environment,
+    capabilities: isCompact || harnessScoped ? [] : projectRunnerCapabilities(capabilities),
+    environment: isCompact || harnessScoped ? {} : environment,
     model: modelRuntime.model,
     reasoningEffort: modelRuntime.reasoningEffort,
     modelProvider,

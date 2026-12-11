@@ -10,9 +10,7 @@ import { basename, dirname, relative, resolve, sep } from "node:path";
 import type { Readable } from "node:stream";
 
 import {
-  aiHarnessKindSchema,
   conversationEventSchema,
-  DEFAULT_AI_HARNESS,
   INTERACTIVE_APPLICATION_FILE_SOURCE,
   interactiveApplicationFileSchema,
   type InteractiveApplicationFile,
@@ -284,9 +282,7 @@ export class FileService {
     sourceFileId: string,
     context: AuditContext,
   ): Promise<ReturnType<typeof projectFile>> {
-    assertCodexAttachmentConversation(
-      await this.conversations.assertOwner(ownerId, conversationId),
-    );
+    await this.conversations.assertOwner(ownerId, conversationId);
     const source = await this.prisma.conversationFile.findFirst({
       where: { id: sourceFileId },
     });
@@ -414,7 +410,6 @@ export class FileService {
       if (input.interactive) {
         await this.conversations.assertInteractiveFileAccess(ownerId, conversationId);
       }
-      assertCodexAttachmentConversation(conversation);
       const count = await this.prisma.conversationFile.count({
         where: { conversationId, kind: "attachment" },
       });
@@ -981,7 +976,12 @@ export class FileService {
       const turn = await this.prisma.conversationTurn.findFirst({
         where: {
           conversationId: input.conversationId,
-          codexTurnId: input.codexTurnId,
+          // Codex identifies its turns natively; Pi and DSH turns have no
+          // native id and are addressed by their projection id.
+          OR: [
+            { codexTurnId: input.codexTurnId },
+            { id: input.codexTurnId, codexTurnId: null },
+          ],
           submittedBy: input.ownerId,
           status: "running",
         },
@@ -2701,15 +2701,6 @@ function isUuid(value: string): boolean {
   return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu.test(
     value,
   );
-}
-
-const conversationAiHarnessSchema =
-  aiHarnessKindSchema.default(DEFAULT_AI_HARNESS);
-
-function assertCodexAttachmentConversation(row: { aiHarness?: string }): void {
-  if (conversationAiHarnessSchema.parse(row.aiHarness) !== "codex") {
-    throw new AppError("AI_HARNESS_UNSUPPORTED");
-  }
 }
 
 export const fileServiceTesting = {

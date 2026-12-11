@@ -322,7 +322,10 @@ describe("FileService workspace and MIME boundaries", () => {
     expect(fixture.prisma.conversationTurn.findFirst).toHaveBeenCalledWith({
       where: {
         conversationId: CONVERSATION_ID,
-        codexTurnId: "codex-turn-1",
+        OR: [
+          { codexTurnId: "codex-turn-1" },
+          { id: "codex-turn-1", codexTurnId: null },
+        ],
         submittedBy: OWNER_ID,
         status: "running",
       },
@@ -710,7 +713,10 @@ describe("FileService workspace and MIME boundaries", () => {
     expect(fixture.prisma.conversationTurn.findFirst).toHaveBeenCalledWith({
       where: {
         conversationId: CONVERSATION_ID,
-        codexTurnId: "codex-turn-1",
+        OR: [
+          { codexTurnId: "codex-turn-1" },
+          { id: "codex-turn-1", codexTurnId: null },
+        ],
         submittedBy: OTHER_ID,
         status: "running",
       },
@@ -746,7 +752,7 @@ describe("FileService workspace and MIME boundaries", () => {
   });
 
   it.each(["pi", "dsh"] as const)(
-    "rejects %s attachment uploads before quota or workspace writes",
+    "uploads %s attachments through the same quota and workspace pipeline",
     async (aiHarness) => {
       const fixture = await fileFixture();
       fixture.conversations.assertOwner.mockResolvedValueOnce({
@@ -755,6 +761,8 @@ describe("FileService workspace and MIME boundaries", () => {
         workspaceRelPath: `${OWNER_ID}/home/workspace`,
         aiHarness,
       });
+      const tx = attachmentUploadTransactionFixture();
+      fixture.prisma.$transaction.mockImplementationOnce(async (operation: (transaction: typeof tx) => Promise<unknown>) => operation(tx));
 
       await expect(
         fixture.service.uploadAttachment(
@@ -763,18 +771,17 @@ describe("FileService workspace and MIME boundaries", () => {
           { filename: "notes.txt", data: Buffer.from("notes") },
           {},
         ),
-      ).rejects.toMatchObject({ code: "AI_HARNESS_UNSUPPORTED" });
+      ).resolves.toMatchObject({ status: "staged" });
 
-      expect(fixture.prisma.conversationFile.count).not.toHaveBeenCalled();
-      expect(fixture.prisma.$transaction).not.toHaveBeenCalled();
-      await expect(
-        lstat(join(fixture.conversationRoot, "attachments")),
-      ).rejects.toMatchObject({ code: "ENOENT" });
+      expect(fixture.prisma.conversationFile.count).toHaveBeenCalled();
+      expect(tx.conversationFile.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({ createdBy: OWNER_ID, status: "staged" }),
+      });
     },
   );
 
   it.each(["pi", "dsh"] as const)(
-    "rejects %s interactive attachments after permission checks and before quota or workspace writes",
+    "uploads %s interactive attachments after the same permission checks",
     async (aiHarness) => {
       const fixture = await fileFixture();
       fixture.conversations.assertOwner.mockResolvedValueOnce({
@@ -783,6 +790,8 @@ describe("FileService workspace and MIME boundaries", () => {
         workspaceRelPath: `${OWNER_ID}/home/workspace`,
         aiHarness,
       });
+      const tx = attachmentUploadTransactionFixture();
+      fixture.prisma.$transaction.mockImplementationOnce(async (operation: (transaction: typeof tx) => Promise<unknown>) => operation(tx));
 
       await expect(
         fixture.service.uploadAttachment(
@@ -791,22 +800,18 @@ describe("FileService workspace and MIME boundaries", () => {
           { filename: "notes.txt", data: Buffer.from("notes"), interactive: true },
           {},
         ),
-      ).rejects.toMatchObject({ code: "AI_HARNESS_UNSUPPORTED" });
+      ).resolves.toMatchObject({ source: "interactive_application_upload", status: "staged" });
 
       expect(fixture.conversations.assertInteractiveFileAccess).toHaveBeenCalledWith(
         OWNER_ID,
         CONVERSATION_ID,
       );
-      expect(fixture.prisma.conversationFile.count).not.toHaveBeenCalled();
-      expect(fixture.prisma.$transaction).not.toHaveBeenCalled();
-      await expect(
-        lstat(join(fixture.conversationRoot, "attachments")),
-      ).rejects.toMatchObject({ code: "ENOENT" });
+      expect(fixture.prisma.conversationFile.count).toHaveBeenCalled();
     },
   );
 
   it.each(["pi", "dsh"] as const)(
-    "rejects referencing a file into a %s task before reading the source",
+    "references a file into a %s task with the same ownership checks",
     async (aiHarness) => {
       const fixture = await fileFixture();
       fixture.conversations.assertOwner.mockResolvedValueOnce({
@@ -818,17 +823,15 @@ describe("FileService workspace and MIME boundaries", () => {
 
       await expect(
         fixture.service.referenceFile(OWNER_ID, CONVERSATION_ID, FILE_ID, {}),
-      ).rejects.toMatchObject({ code: "AI_HARNESS_UNSUPPORTED" });
+      ).rejects.toMatchObject({ code: "NOT_FOUND" });
 
-      expect(fixture.conversations.assertOwner).toHaveBeenCalledExactlyOnceWith(
+      expect(fixture.conversations.assertOwner).toHaveBeenCalledWith(
         OWNER_ID,
         CONVERSATION_ID,
       );
-      expect(fixture.prisma.conversationFile.findFirst).not.toHaveBeenCalled();
-      expect(fixture.prisma.conversationFile.count).not.toHaveBeenCalled();
-      expect(fixture.storage.getObjectSize).not.toHaveBeenCalled();
-      expect(fixture.storage.getObjectStream).not.toHaveBeenCalled();
-      expect(fixture.prisma.$transaction).not.toHaveBeenCalled();
+      expect(fixture.prisma.conversationFile.findFirst).toHaveBeenCalledWith({
+        where: { id: FILE_ID },
+      });
     },
   );
 

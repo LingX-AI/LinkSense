@@ -178,13 +178,12 @@ describe("conversational application development", () => {
     f.store.conversation.mockResolvedValue({ ...f.conversation, collaborationMode: "plan", projectId: null, workspaceRelPath: `${OWNER}/home/workspace` });
     await expect(f.service.open(actor, TASK, { name: "No" }, "en-US")).rejects.toMatchObject({ code: "FORBIDDEN" });
   });
-  it("does not register an ordinary Pi task as an application development task", async () => {
+  it("registers an ordinary Pi task as an application development task", async () => {
     const f = await setup();
     f.conversation.aiHarness = "pi";
-    await expect(f.service.open(actor, TASK, { name: "Example" }, "en-US"))
-      .rejects.toMatchObject({ code: "AI_HARNESS_UNSUPPORTED" });
-    expect(f.store.ensureProject).not.toHaveBeenCalled();
-    expect(f.store.create).not.toHaveBeenCalled();
+    const opened = await f.service.open(actor, TASK, { name: "Example" }, "en-US");
+    expect(opened).toMatchObject({ conversation_id: TASK, name: "Example" });
+    expect(f.store.create).toHaveBeenCalled();
   });
   it("returns the winning snapshot when concurrent preview publication loses its optimistic write", async () => {
     const f = await setup(); const first = await f.service.create(actor, { name: "Example" }, "en-US");

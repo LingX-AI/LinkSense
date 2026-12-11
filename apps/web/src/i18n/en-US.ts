@@ -4713,7 +4713,7 @@ export const enUS = {
       choose: "Choose an Agent",
       fullFeatures: "Supports text tasks, files, tools, plans, and goals.",
       textTasks:
-        "Supports text tasks, follow-up messages, and reading, writing, and running commands in the workspace; attachments, LinkSense tools, plans, and goals are not available yet.",
+        "Supports text tasks, follow-up messages, attachments, knowledge bases, LinkSense business tools, and reading, writing, and running commands in the workspace; advanced task features such as plans and goals are not available yet.",
       unavailable: "Unavailable in the current runtime environment.",
       noneAvailable: "No Agents are available. Check the execution service and reload this page.",
       environmentOverride: "An environment variable sets the default Agent. You can’t change it here.",

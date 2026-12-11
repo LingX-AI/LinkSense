@@ -490,7 +490,7 @@ describe("text-only conversation composer", () => {
     cleanup()
     vi.clearAllMocks()
   })
-  it("uses the existing send form and keyboard interaction without attachment, voice or slash actions", async () => {
+  it("keeps attachments on the shared send form while voice and slash actions stay Codex-only", async () => {
     const { props } = renderStatefulComposer({
       textOnly: true,
       maxLength: 4000,
@@ -503,16 +503,16 @@ describe("text-only conversation composer", () => {
       })
     expect(input).toHaveAttribute("maxlength", "4000")
     expect(
-      screen.queryByRole("button", {
+      screen.getByRole("button", {
         name: i18n.t("conversation.addMenuTitle"),
       })
-    ).not.toBeInTheDocument()
+    ).toBeInTheDocument()
     expect(
       screen.queryByRole("button", { name: i18n.t("conversation.voice") })
     ).not.toBeInTheDocument()
-    expect(document.querySelector('input[type="file"]')).toBeNull()
-    await user.type(input, "@team")
-    expect(input).toHaveValue("@team")
+    expect(document.querySelector('input[type="file"]')).not.toBeNull()
+    await user.type(input, "hello team")
+    expect(input).toHaveValue("hello team")
     await user.clear(input)
     await user.type(input, "/compact")
     expect(screen.queryByRole("listbox")).not.toBeInTheDocument()
@@ -539,7 +539,7 @@ describe("text-only conversation composer", () => {
       { dataTransfer: transfer }
     )
     fireEvent.paste(input, { clipboardData: transfer })
-    expect(props.onAttach).not.toHaveBeenCalled()
+    expect(props.onAttach).toHaveBeenCalled()
   })
   it("keeps the shared stop action available while the text-only conversation is running", async () => {
     const { props } = renderComposer({

@@ -511,6 +511,12 @@ const noRequiredCapabilityIds: readonly string[] = []
 
 type ConversationComposerProps = Readonly<{
   textOnly?: boolean
+  /**
+   * Pi and DSH turns run LinkSense's core business tools but not Codex-native
+   * plugins or Skills; their capability picker stays hidden while attachments
+   * and knowledge selection work like Codex.
+   */
+  capabilitiesAvailable?: boolean
   maxLength?: number
   value: string
   onValueChange: (value: string) => void
@@ -606,6 +612,7 @@ export const ConversationComposer = forwardRef<
 >(function ConversationComposer(
   {
     textOnly = false,
+    capabilitiesAvailable = true,
     maxLength,
     value,
     onValueChange,
@@ -778,6 +785,7 @@ export const ConversationComposer = forwardRef<
   )
   const slashRootOpen =
     !textOnly &&
+    capabilitiesAvailable &&
     slashPanel === null &&
     slashTrigger !== null &&
     dismissedSlashValue !== value
@@ -788,6 +796,7 @@ export const ConversationComposer = forwardRef<
   )
   const skillMenuOpen =
     !textOnly &&
+    capabilitiesAvailable &&
     !managedApplicationName &&
     slashPanel === null &&
     skillTrigger !== null &&
@@ -1408,7 +1417,6 @@ export const ConversationComposer = forwardRef<
   }
 
   const handleDragEnter = (event: DragEvent<HTMLFormElement>) => {
-    if (textOnly) return
     if (!hasTransferredFiles(event.dataTransfer)) return
     event.preventDefault()
     event.stopPropagation()
@@ -1416,7 +1424,6 @@ export const ConversationComposer = forwardRef<
   }
 
   const handleDragOver = (event: DragEvent<HTMLFormElement>) => {
-    if (textOnly) return
     if (!hasTransferredFiles(event.dataTransfer)) return
     event.preventDefault()
     event.stopPropagation()
@@ -1442,7 +1449,7 @@ export const ConversationComposer = forwardRef<
     event.stopPropagation()
     setIsDraggingFiles(false)
 
-    if (textOnly || attachmentActionDisabled) return
+    if (attachmentActionDisabled) return
     const entries = getTransferredEntries(event.dataTransfer)
     if (entries.some((entry) => entry.isDirectory)) {
       void Promise.all(entries.map((entry) => readEntryFiles(entry)))
@@ -1512,7 +1519,7 @@ export const ConversationComposer = forwardRef<
   )
 
   const handlePaste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
-    if (textOnly || attachmentActionDisabled) return
+    if (attachmentActionDisabled) return
     const files = getTransferredFiles(event.clipboardData)
     if (files.length > 0) {
       const hasPlainText =
@@ -2053,7 +2060,7 @@ export const ConversationComposer = forwardRef<
             setDismissedTaskReferenceValue(null)
             setTaskReferenceCaret(event.target.selectionStart)
             if (
-              !textOnly &&
+              capabilitiesAvailable &&
               !onTaskReferencesChange &&
               !attachmentActionDisabled &&
               isCapabilityMenuShortcutInsertion(
@@ -2121,11 +2128,10 @@ export const ConversationComposer = forwardRef<
         data-slot="composer-toolbar"
       >
         <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2 @max-[28rem]/conversation-workspace:gap-x-1">
-          {!textOnly && (
-            <Popover
-              open={menuOpen}
-              onOpenChange={handleCapabilityMenuOpenChange}
-            >
+          <Popover
+            open={menuOpen}
+            onOpenChange={handleCapabilityMenuOpenChange}
+          >
               <PopoverTrigger
                 render={
                   <Button
@@ -2232,7 +2238,7 @@ export const ConversationComposer = forwardRef<
                           {t("conversation.attachFolderMenuLabel")}
                         </span>
                       </CommandItem>
-                      {!managedApplicationName && goalModeAvailable && (
+                    {!managedApplicationName && goalModeAvailable && !textOnly && (
                         <CommandItem
                           value={t("conversation.goal.menuSearchValue")}
                           title={t("conversation.goal.menuDescription")}
@@ -2252,7 +2258,7 @@ export const ConversationComposer = forwardRef<
                           </span>
                         </CommandItem>
                       )}
-                      {planModeAvailable && (
+                      {planModeAvailable && !textOnly && (
                         <CommandItem
                           value={t("conversation.plan.menuSearchValue")}
                           title={t("conversation.plan.menuDescription")}
@@ -2279,7 +2285,7 @@ export const ConversationComposer = forwardRef<
                         </CommandItem>
                       )}
                     </CommandGroup>
-                    {!managedApplicationName && (
+                    {!managedApplicationName && capabilitiesAvailable && (
                       <>
                         <CommandSeparator />
                         <div
@@ -2309,7 +2315,10 @@ export const ConversationComposer = forwardRef<
                             </CommandItem>
                           </CommandGroup>
                         </div>
-                        {showKnowledgeBaseButton &&
+                      </>
+                    )}
+                    {!managedApplicationName &&
+                      showKnowledgeBaseButton &&
                           !knowledgeBasesUnsupported && (
                             <div
                               ref={knowledgeRowRef}
@@ -2342,11 +2351,9 @@ export const ConversationComposer = forwardRef<
                               </CommandGroup>
                             </div>
                           )}
-                      </>
-                    )}
                   </CommandList>
                 </Command>
-                {!managedApplicationName && (
+                {!managedApplicationName && capabilitiesAvailable && (
                   <Popover
                     open={capabilityPanelOpen}
                     onOpenChange={setCapabilityPanelOpen}
@@ -2654,8 +2661,7 @@ export const ConversationComposer = forwardRef<
                     </Popover>
                   )}
               </PopoverContent>
-            </Popover>
-          )}
+          </Popover>
 
           {!managedApplicationName && goalMode && (
             <>
@@ -2719,28 +2725,26 @@ export const ConversationComposer = forwardRef<
               {projectPicker}
             </div>
           )}
-          {!textOnly && (
-            <>
-              <Input
-                ref={fileInputRef}
-                type="file"
-                multiple
-                aria-label={t("conversation.attach")}
-                className="sr-only"
-                disabled={attachmentActionDisabled}
-                onChange={handleAttachmentInputChange}
-              />
-              <Input
-                ref={directoryInputRef}
-                type="file"
-                multiple
-                aria-label={t("conversation.attachFolder")}
-                className="sr-only"
-                disabled={attachmentActionDisabled}
-                onChange={handleAttachmentInputChange}
-              />
-            </>
-          )}
+          <>
+            <Input
+              ref={fileInputRef}
+              type="file"
+              multiple
+              aria-label={t("conversation.attach")}
+              className="sr-only"
+              disabled={attachmentActionDisabled}
+              onChange={handleAttachmentInputChange}
+            />
+            <Input
+              ref={directoryInputRef}
+              type="file"
+              multiple
+              aria-label={t("conversation.attachFolder")}
+              className="sr-only"
+              disabled={attachmentActionDisabled}
+              onChange={handleAttachmentInputChange}
+            />
+          </>
         </div>
 
         <div

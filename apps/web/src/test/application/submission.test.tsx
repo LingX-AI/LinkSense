@@ -19,7 +19,7 @@ describe("LinkSense application", () => {
   setupApplicationTests()
 
   it.each(["pi", "dsh"] as const)(
-    "submits a restored draft as plain text when the conversation uses %s and the default is Codex",
+    "submits a restored draft with knowledge but without Codex-only selections when the conversation uses %s",
     async (aiHarness) => {
       const [knowledgeBase] = knowledgeUiDemoBases
       writeLocalConversationDraft(window.localStorage, "user-1", "c1", {
@@ -44,8 +44,8 @@ describe("LinkSense application", () => {
       const input = await screen.findByRole("textbox", { name: "任务输入框" })
       expect(input).toHaveValue("/compact")
       expect(
-        screen.queryByRole("button", { name: "添加内容" })
-      ).not.toBeInTheDocument()
+        screen.getByRole("button", { name: "添加内容" })
+      ).toBeInTheDocument()
       expect(screen.queryByText("旧任务引用")).not.toBeInTheDocument()
 
       await userEvent
@@ -65,7 +65,7 @@ describe("LinkSense application", () => {
             idempotency_key: expect.any(String),
             collaboration_mode: "default",
             priority_capability_ids: [],
-            knowledge_base_ids: [],
+            knowledge_base_ids: [knowledgeBase.id],
           },
         ])
       )

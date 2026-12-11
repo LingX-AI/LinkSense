@@ -472,8 +472,12 @@ describe("archived conversation pagination", () => {
       const fixture = renderPrewarmPage(harness)
       const interaction = userEvent.setup()
       const input = await screen.findByRole("textbox", { name: "任务输入框" })
-      expect(screen.queryByRole("button", { name: "添加内容" })).toBeNull()
-      expect(screen.queryByLabelText("添加附件")).toBeNull()
+      // Attachments and knowledge selection are shared with Codex; the add
+      // menu stays available while capabilities and slash commands do not.
+      expect(
+        screen.getByRole("button", { name: "添加内容" })
+      ).toBeInTheDocument()
+      expect(screen.queryByLabelText("添加附件")).not.toBeNull()
       expect(screen.queryByRole("group", { name: "常见任务建议" })).toBeNull()
       expect(input).toHaveValue("/compact")
       expect(screen.queryByRole("listbox")).toBeNull()
@@ -485,6 +489,8 @@ describe("archived conversation pagination", () => {
           {
             input_text: "/compact",
             priority_capability_ids: [],
+            // The draft's knowledge base is not in the available list, so it
+            // is filtered out; capability ids never reach a non-Codex turn.
             knowledge_base_ids: [],
             idempotency_key: expect.any(String),
             collaboration_mode: "default",
@@ -519,7 +525,8 @@ describe("archived conversation pagination", () => {
           })
         )
       } else {
-        expect(screen.queryByRole("button", { name: "添加内容" })).toBeNull()
+        // The add menu carries the shared attachment and knowledge entries.
+        expect(screen.getByRole("button", { name: "添加内容" })).toBeVisible()
         expect(fixture.prewarms.map(({ body }) => body)).toEqual([
           { collaboration_mode: "default" },
         ])
