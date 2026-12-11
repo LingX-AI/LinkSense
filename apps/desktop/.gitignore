@@ -1,6 +1,0 @@
-resources/
-mygo_frontend_gen.go
-mygo_frontend/
-mygo_windows_*.syso
-*.exe
-*.test

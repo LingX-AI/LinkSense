@@ -1,8 +1,8 @@
 # LinkSense Desktop
 
 The LinkSense Electron/React desktop app, derived from OpenYak's Apache-2.0
-application and core. It does not wrap LinkSense Web. The older `apps/desktop`
-implementation remains untouched until an explicit removal decision.
+application and core. It does not wrap LinkSense Web and is the only desktop
+implementation; the earlier Go app in `apps/desktop` was removed on 2026-12-11.
 
 The desktop owns local navigation and the native Codex App Server runtime.
 LinkSense API/Runner remains the authority for identity, cloud conversations,
@@ -65,10 +65,11 @@ pnpm desktop-next:build
 - Packaged macOS ARM64 application with the LinkSense core, Codex runtime,
   Browser Use dependencies, and Computer Use runtime bundled.
 
-The old `apps/desktop` app is still the only implementation of account-scoped
-local history, system approval/completion notifications, diagnostics export,
-power lifecycle, remote control, and managed/fixed-instance packaging. The
-deletion gate and per-capability decisions are tracked in
+Local tasks are device-scoped by decision: the Codex home and core database
+belong to this computer and do not switch with the signed-in account. Remote
+control (starting, continuing, or stopping a local task from a phone or browser)
+is not part of v1 and was not ported. Managed and fixed-instance packaging is
+still pending. The capability decisions are recorded in
 [`docs/development/linksense-desktop-parity-2026-12-11.md`](../../docs/development/linksense-desktop-parity-2026-12-11.md).
 
 `scripts/cloud-acceptance.mjs` covers real PKCE authorization, completion,
