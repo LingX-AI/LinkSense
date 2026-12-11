@@ -69,12 +69,13 @@ The literal word list is unchanged. Custom rules add up to 16 named entries:
   Lookarounds and backreferences are not enabled. The engine rejects patterns
   matching the empty input, and fails closed on contextual zero-length matches.
 
-Each new category or custom rule can replace and restore a match or block
-the entire request. A blocking match cannot be hidden by an overlapping
-replacement; overlapping replacements cover the whole matched span.
+Each personal category or custom rule can replace and restore a match or
+block the entire request. Blocking matches are evaluated independently.
+Overlapping replacements cover their full combined range.
 
-The allowlist exempts a detected value from masking or blocking only when the
-entire value matches an entry, including letter case. The case setting for
+The allowlist applies separately to each detected value, including letter
+case. The entire value must match an entry to be exempt. A separate match
+inside an allowed value still follows its own rule. The case setting for
 custom words does not affect the allowlist.
 
 The request walker keeps structural values intact: model ids, message and

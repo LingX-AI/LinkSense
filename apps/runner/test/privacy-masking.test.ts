@@ -91,6 +91,29 @@ describe("PrivacyMasker", () => {
     expect(result.text).toContain("{{TERM_");
   });
 
+  it("masks a credential nested inside a separately allowlisted literal", () => {
+    const credential = `sk-proj-${"a".repeat(32)}`;
+    const text = `Check ${credential} today`;
+    const mask = masker({ words: [text], allow: [text] });
+
+    const result = mask.maskText(text);
+
+    expect(result.text).toMatch(/^Check \{\{API_KEY_[a-f0-9]{16}\}\} today$/u);
+    expect(mask.restoreText(result.text)).toBe(text);
+  });
+
+  it("masks the complete overlap when a literal covers only the start of a credential", () => {
+    const credentialStart = `sk-proj-${"a".repeat(12)}`;
+    const credential = credentialStart + "b".repeat(20);
+    const text = `Check ${credential} today`;
+    const mask = masker({ words: [`Check ${credentialStart}`], words_whole: false });
+
+    const result = mask.maskText(text);
+
+    expect(result.text).toMatch(/^\{\{TERM_[a-f0-9]{16}\}\} today$/u);
+    expect(mask.restoreText(result.text)).toBe(text);
+  });
+
   it("masks Authorization and Cookie values in JSON text", () => {
     const mask = masker();
     const text =

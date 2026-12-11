@@ -118,17 +118,6 @@ function byStartAndLength(left: Span, right: Span): number {
   return left.start - right.start || right.end - left.end;
 }
 
-function resolveOverlaps(spans: Span[]): Span[] {
-  const selected: Span[] = [];
-  let lastEnd = -1;
-  for (const span of spans.sort(byStartAndLength)) {
-    if (span.start < lastEnd) continue;
-    selected.push(span);
-    lastEnd = span.end;
-  }
-  return selected;
-}
-
 function mergeMaskSpans(spans: Span[], text: string): MaskSpan[] {
   const merged: MaskSpan[] = [];
   for (const span of spans.sort(byStartAndLength)) {
@@ -390,7 +379,6 @@ export class PrivacyMasker {
       }
     }
 
-    const legacySpanCount = spans.length;
     if (this.hasAdvancedRules) {
       const add = (span: Span) => {
         if (spans.length >= MAX_ADVANCED_PRIVACY_MASKING_HITS) {
@@ -404,50 +392,11 @@ export class PrivacyMasker {
       }
     }
 
-    if (
-      known.length > 0 ||
-      spans.length > legacySpanCount ||
-      spans.some((span) => (this.actions[span.kind] ?? "mask") !== "mask")
-    ) {
-      return this.maskAdvancedSpans(text, spans.concat(known));
-    }
-
-    const hits: PrivacyMaskHit[] = [];
-    const chunks: string[] = [];
-    let lastEnd = 0;
-    for (const span of resolveOverlaps(spans)) {
-      const raw = span.value;
-      if (this.allow.has(raw)) continue;
-      const action = this.actions[span.kind] ?? "mask";
-      if (action === "warn") {
-        hits.push({
-          kind: span.kind,
-          placeholder: this.tag(span.kind, raw, HASH_LENGTH),
-          action,
-          length: raw.length,
-        });
-        continue;
-      }
-      const placeholder = action === "mask"
-        ? this.placeholder(span.kind, raw)
-        : this.tag(span.kind, raw, HASH_LENGTH);
-      chunks.push(text.slice(lastEnd, span.start), placeholder);
-      lastEnd = span.end;
-      hits.push({
-        kind: span.kind,
-        placeholder,
-        action,
-        length: raw.length,
-      });
-    }
-
-    return {
-      text: lastEnd === 0 ? text : chunks.concat(text.slice(lastEnd)).join(""),
-      hits,
-    };
+    spans.push(...known);
+    return this.maskSpans(text, spans);
   }
 
-  private maskAdvancedSpans(text: string, spans: Span[]): CacheEntry {
+  private maskSpans(text: string, spans: Span[]): CacheEntry {
     const masks: Span[] = [];
     const hits: PrivacyMaskHit[] = [];
     for (const span of spans) {
