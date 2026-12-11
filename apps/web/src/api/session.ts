@@ -2,7 +2,6 @@ import {
   accessTokenClaimsSchema,
   type AccessTokenClaims,
 } from "@linksense/shared"
-import { isMyGo } from "mygo-runtime"
 
 const ACCESS_SESSION_STORAGE_KEY = "linksense.auth.access-session"
 const DEFAULT_ACCESS_TOKEN_TTL_MS = 2 * 60 * 60 * 1000
@@ -119,7 +118,6 @@ function parsePersistedAccessSession(
 }
 
 function readStoredAccessSession(removeInvalid = true): StorageReadResult {
-  if (isMyGo()) return { status: "unavailable" }
   const storedValue = readStoredValue(getLocalStorage())
   if (storedValue === undefined || storedValue === failedWriteBackingValue) {
     return { status: "unavailable" }
@@ -214,7 +212,7 @@ function updateAccessSession(
   accessToken = token
   accessTokenExpiresAt = expiresAt
 
-  if (options.persist && !isMyGo()) {
+  if (options.persist) {
     persistAccessSession(
       token && expiresAt !== null ? { accessToken: token, expiresAt } : null
     )
@@ -420,10 +418,6 @@ function handleStorageEvent(event: StorageEvent) {
 }
 
 if (typeof window !== "undefined") {
-  if (isMyGo()) {
-    removeStoredAccessSession()
-  } else {
-    window.addEventListener("storage", handleStorageEvent)
-    restoreAccessTokenFromStorage()
-  }
+  window.addEventListener("storage", handleStorageEvent)
+  restoreAccessTokenFromStorage()
 }

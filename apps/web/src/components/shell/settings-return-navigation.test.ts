@@ -44,18 +44,6 @@ describe("settings return navigation", () => {
     expect(resolveSettingsReturn(state)).toBe(path)
   })
 
-  it("retains the local workbench only for an enabled host", () => {
-    const path = "/desktop/workbench/local/50000000-0000-4000-8000-000000000001"
-    expect(resolveSettingsReturn({ settingsReturnTo: path }, true)).toBe(path)
-    expect(resolveSettingsReturn({ settingsReturnTo: path })).toBeNull()
-    expect(
-      resolveSettingsReturn(
-        { settingsReturnTo: "//example.test/desktop/workbench/local" },
-        true
-      )
-    ).toBeNull()
-  })
-
   it("rejects external and unrelated return destinations", () => {
     expect(
       resolveSettingsReturn({

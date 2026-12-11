@@ -8,20 +8,11 @@ type ReturnableLocation = Pick<Location, "pathname" | "search" | "hash">
 
 const internalOrigin = "https://linksense.local"
 
-function normalizeConversationSettingsReturn(
-  value: string,
-  allowDesktopWorkbench = false
-): string | null {
+function normalizeConversationSettingsReturn(value: string): string | null {
   try {
     const target = new URL(value, internalOrigin)
     if (target.origin !== internalOrigin) return null
     if (
-      !(
-        allowDesktopWorkbench &&
-        /^\/desktop\/workbench\/local(?:\/[^/]+)?$/u.test(
-          target.pathname
-        )
-      ) &&
       target.pathname !== "/conversations/new" &&
       !/^\/conversations\/[^/]+$/u.test(target.pathname) &&
       !/^\/applications\/[^/]+\/run\/[^/]+$/u.test(target.pathname)
@@ -43,10 +34,7 @@ export function conversationSettingsReturnState(
   return settingsReturnTo ? { settingsReturnTo } : undefined
 }
 
-export function resolveSettingsReturn(
-  state: unknown,
-  allowDesktopWorkbench = false
-): string | null {
+export function resolveSettingsReturn(state: unknown): string | null {
   if (
     typeof state !== "object" ||
     state === null ||
@@ -57,9 +45,7 @@ export function resolveSettingsReturn(
   }
 
   return (
-    normalizeConversationSettingsReturn(
-      state.settingsReturnTo,
-      allowDesktopWorkbench
-    ) ?? resolveCapabilityCenterSettingsReturn(state)
+    normalizeConversationSettingsReturn(state.settingsReturnTo) ??
+    resolveCapabilityCenterSettingsReturn(state)
   )
 }

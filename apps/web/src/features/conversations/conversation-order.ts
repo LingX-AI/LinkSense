@@ -3,8 +3,6 @@ import { arrayMove } from "@dnd-kit/sortable"
 import type { Conversation } from "@/api/contracts"
 import type { SidebarTaskSortMode } from "./sidebar-task-sort-preference"
 
-export const desktopCloudConversationListQueryKey = ["conversations", "desktop"] as const
-
 type SidebarConversationOrder = Pick<
   Conversation,
   | "id"

@@ -28,7 +28,6 @@ import {
   LogOutIcon,
   MenuIcon,
   MessageSquarePlusIcon,
-  MonitorIcon,
   Settings2Icon,
 } from "lucide-react"
 import { useTranslation } from "react-i18next"
@@ -54,7 +53,6 @@ import {
 import { getErrorMessage } from "@/api/error-message"
 import { useAuth } from "@/app/auth-state"
 import { useProductName } from "@/app/product-branding"
-import { desktopRemotePath } from "@/features/desktop-remote/paths"
 import { useSignOutConfirmation } from "@/components/auth/use-sign-out-confirmation"
 import { PoweredByLinkSense } from "@/components/brand/powered-by-linksense"
 import { ProductLogo } from "@/components/brand/product-logo"
@@ -1051,24 +1049,6 @@ function AppSidebarContent({
                   </span>
                 </NavLink>
               ))}
-            <NavLink
-              to={desktopRemotePath}
-              onClick={onNavigate}
-              className={({ isActive }) =>
-                cn(
-                  "sidebar-link h-(--app-sidebar-row-height) font-normal",
-                  isActive && "sidebar-link-active"
-                )
-              }
-            >
-              <MonitorIcon
-                className="size-(--app-font-15) shrink-0"
-                aria-hidden="true"
-              />
-              <span className="text-[length:var(--app-font-13)]">
-                {t("desktopRemote.title")}
-              </span>
-            </NavLink>
           </nav>
           <div className="h-px shrink-0 bg-border" role="separator" />
           {conversationsQuery.isLoading && (

@@ -108,33 +108,6 @@ describe("access token session storage", () => {
     })
   })
 
-  it("keeps the Desktop session in memory through storage events and expiry", () => {
-    vi.stubGlobal("mygo", {})
-    try {
-      setAccessToken("desktop-access-token", NOW.getTime() + 60_000)
-
-      const isCurrent = captureAccessSessionGuard()
-      expect(window.localStorage.getItem(STORAGE_KEY)).toBeNull()
-      expect(restoreAccessTokenFromStorage()).toBe("desktop-access-token")
-
-      const unrelatedSession = JSON.stringify({
-        access_token: "unrelated-token",
-        expires_at: NOW.getTime() + 120_000,
-      })
-      window.localStorage.setItem(STORAGE_KEY, unrelatedSession)
-      dispatchStorageChange(unrelatedSession)
-      expect(getStoredAccessSession()).toBeNull()
-      expect(getAccessToken()).toBe("desktop-access-token")
-      expect(isCurrent()).toBe(true)
-
-      vi.advanceTimersByTime(60_000)
-      expect(getAccessToken()).toBeNull()
-      expect(hasUsableAccessToken()).toBe(false)
-    } finally {
-      vi.unstubAllGlobals()
-    }
-  })
-
   it("accepts an explicit ISO expiration while keeping existing calls compatible", () => {
     const expiresAt = new Date(NOW.getTime() + 10 * 60 * 1000)
 

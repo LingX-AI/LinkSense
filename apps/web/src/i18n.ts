@@ -1,10 +1,4 @@
 import { workspaceUiDemoMessages } from "@/features/ui-demo/messages"
-import { desktopWorkbenchMessages } from "@/features/desktop-workbench/messages"
-import { desktopRemoteMessages } from "@/features/desktop-remote/messages"
-import { desktopLoginMessages } from "@/features/desktop-login/messages"
-import { desktopUpdateMessages } from "@/features/desktop-update/messages"
-import { desktopComputerPermissionMessages } from "@/features/desktop-computer-permissions/messages"
-import { desktopComputerUseMessages } from "@/features/desktop-computer-use/messages"
 import { browserPanelMessages } from "@/features/browser-panel/messages"
 import { monitoringMessages } from "@/features/automations/monitoring-messages"
 import { automationNotificationMessages } from "@/features/conversations/automation-notification-messages"
@@ -76,14 +70,11 @@ function readStoredLanguage(): string | null {
 
 export function resolveInitialLanguage(input: {
   stored?: string | null
-  native?: string | null
   languages?: readonly string[]
   language?: string | null
 }): SupportedLanguage {
   const stored = normalizeLanguage(input.stored)
   if (stored) return stored
-  const native = normalizeLanguage(input.native)
-  if (native) return native
   return resolveBrowserLanguage(input.languages, input.language)
 }
 
@@ -94,12 +85,6 @@ void i18n.use(initReactI18next).init({
         webSearch: webSearchMessages["zh-CN"],
         sensitiveData: sensitiveDataMessages["zh-CN"],
         ...zhCN,
-        desktopLogin: desktopLoginMessages["zh-CN"],
-        desktopWorkbench: desktopWorkbenchMessages["zh-CN"],
-        desktopRemote: desktopRemoteMessages["zh-CN"],
-        desktopUpdate: desktopUpdateMessages["zh-CN"],
-        desktopComputerPermissions: desktopComputerPermissionMessages["zh-CN"],
-        desktopComputerUse: desktopComputerUseMessages["zh-CN"],
         accountAccess: accountAccessMessages["zh-CN"],
         workspaceHome: workspaceHomeMessages["zh-CN"],
         settingsInterface: settingsInterfaceMessages["zh-CN"],
@@ -122,12 +107,6 @@ void i18n.use(initReactI18next).init({
         webSearch: webSearchMessages["en-US"],
         sensitiveData: sensitiveDataMessages["en-US"],
         ...enUS,
-        desktopLogin: desktopLoginMessages["en-US"],
-        desktopWorkbench: desktopWorkbenchMessages["en-US"],
-        desktopRemote: desktopRemoteMessages["en-US"],
-        desktopUpdate: desktopUpdateMessages["en-US"],
-        desktopComputerPermissions: desktopComputerPermissionMessages["en-US"],
-        desktopComputerUse: desktopComputerUseMessages["en-US"],
         accountAccess: accountAccessMessages["en-US"],
         workspaceHome: workspaceHomeMessages["en-US"],
         settingsInterface: settingsInterfaceMessages["en-US"],
@@ -150,12 +129,6 @@ void i18n.use(initReactI18next).init({
         webSearch: webSearchMessages["es-ES"],
         sensitiveData: sensitiveDataMessages["es-ES"],
         ...esES,
-        desktopLogin: desktopLoginMessages["es-ES"],
-        desktopWorkbench: desktopWorkbenchMessages["es-ES"],
-        desktopRemote: desktopRemoteMessages["es-ES"],
-        desktopUpdate: desktopUpdateMessages["es-ES"],
-        desktopComputerPermissions: desktopComputerPermissionMessages["es-ES"],
-        desktopComputerUse: desktopComputerUseMessages["es-ES"],
         accountAccess: accountAccessMessages["es-ES"],
         workspaceHome: workspaceHomeMessages["es-ES"],
         settingsInterface: settingsInterfaceMessages["es-ES"],
@@ -178,12 +151,6 @@ void i18n.use(initReactI18next).init({
         webSearch: webSearchMessages["pt-BR"],
         sensitiveData: sensitiveDataMessages["pt-BR"],
         ...ptBR,
-        desktopLogin: desktopLoginMessages["pt-BR"],
-        desktopWorkbench: desktopWorkbenchMessages["pt-BR"],
-        desktopRemote: desktopRemoteMessages["pt-BR"],
-        desktopUpdate: desktopUpdateMessages["pt-BR"],
-        desktopComputerPermissions: desktopComputerPermissionMessages["pt-BR"],
-        desktopComputerUse: desktopComputerUseMessages["pt-BR"],
         accountAccess: accountAccessMessages["pt-BR"],
         workspaceHome: workspaceHomeMessages["pt-BR"],
         settingsInterface: settingsInterfaceMessages["pt-BR"],
@@ -206,12 +173,6 @@ void i18n.use(initReactI18next).init({
         webSearch: webSearchMessages["fr-FR"],
         sensitiveData: sensitiveDataMessages["fr-FR"],
         ...frFR,
-        desktopLogin: desktopLoginMessages["fr-FR"],
-        desktopWorkbench: desktopWorkbenchMessages["fr-FR"],
-        desktopRemote: desktopRemoteMessages["fr-FR"],
-        desktopUpdate: desktopUpdateMessages["fr-FR"],
-        desktopComputerPermissions: desktopComputerPermissionMessages["fr-FR"],
-        desktopComputerUse: desktopComputerUseMessages["fr-FR"],
         accountAccess: accountAccessMessages["fr-FR"],
         workspaceHome: workspaceHomeMessages["fr-FR"],
         settingsInterface: settingsInterfaceMessages["fr-FR"],
@@ -234,12 +195,6 @@ void i18n.use(initReactI18next).init({
         webSearch: webSearchMessages["ja-JP"],
         sensitiveData: sensitiveDataMessages["ja-JP"],
         ...jaJP,
-        desktopLogin: desktopLoginMessages["ja-JP"],
-        desktopWorkbench: desktopWorkbenchMessages["ja-JP"],
-        desktopRemote: desktopRemoteMessages["ja-JP"],
-        desktopUpdate: desktopUpdateMessages["ja-JP"],
-        desktopComputerPermissions: desktopComputerPermissionMessages["ja-JP"],
-        desktopComputerUse: desktopComputerUseMessages["ja-JP"],
         accountAccess: accountAccessMessages["ja-JP"],
         workspaceHome: workspaceHomeMessages["ja-JP"],
         settingsInterface: settingsInterfaceMessages["ja-JP"],
@@ -260,7 +215,6 @@ void i18n.use(initReactI18next).init({
   },
   lng: resolveInitialLanguage({
     stored: readStoredLanguage(),
-    native: window.mygo?.platform === "darwin" ? window.mygo.locale : null,
     languages: window.navigator.languages,
     language: window.navigator.language,
   }),

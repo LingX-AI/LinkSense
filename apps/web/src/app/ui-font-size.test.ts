@@ -68,24 +68,6 @@ describe("UI font-size preferences", () => {
     expect(document.documentElement.dataset.uiFontSize).toBe("18")
   })
 
-  it("keeps the Mac app at the default size without rewriting a stored preference", () => {
-    window.localStorage.setItem(UI_FONT_SIZE_STORAGE_KEY, "18")
-    vi.stubGlobal("mygo", { platform: "darwin" })
-
-    expect(initializeUiFontSize()).toBe(DEFAULT_UI_FONT_SIZE)
-    applyUiFontSize(12)
-    expect(document.documentElement.dataset.uiFontSize).toBe("14")
-    expect(window.localStorage.getItem(UI_FONT_SIZE_STORAGE_KEY)).toBe("18")
-  })
-
-  it("applies the saved font size on Windows", () => {
-    window.localStorage.setItem(UI_FONT_SIZE_STORAGE_KEY, "18")
-    vi.stubGlobal("mygo", { platform: "win32" })
-
-    expect(initializeUiFontSize()).toBe(18)
-    expect(document.documentElement.dataset.uiFontSize).toBe("18")
-  })
-
   it("initializes and applies the saved value to the document root", () => {
     window.localStorage.setItem(UI_FONT_SIZE_STORAGE_KEY, "18")
 

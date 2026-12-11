@@ -7,10 +7,7 @@ import {
 } from "@tanstack/react-query"
 
 import {
-  ApiError,
   apiRequest,
-  DESKTOP_CREDENTIAL_STORE_UNAVAILABLE,
-  DESKTOP_SERVER_PROFILE_INVALID,
   isDefinitiveAuthenticationError,
   isRetryableApiError,
   refreshSession,
@@ -36,11 +33,6 @@ import { AuthContext, type AuthContextValue } from "@/app/auth-state"
 import { useBootstrap } from "@/app/bootstrap-state"
 import { setAppLanguage } from "@/i18n"
 import { z } from "zod"
-import {
-  clearDesktopSession,
-  isDesktopHost,
-  supportsDesktopWorkbench,
-} from "@/adapters/desktop/desktop-adapter"
 
 const AUTH_RESTORE_RETRY_DELAY_MS = 2_000
 const AUTH_RESTORE_MAX_ATTEMPTS = 3
@@ -60,10 +52,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const bootstrapInitialized = bootstrap?.initialized
   const [status, setStatus] = useState<AuthContextValue["status"]>("loading")
   const [user, setUser] = useState<User | null>(null)
-  const [canRestoreLocalHistory, setCanRestoreLocalHistory] = useState(false)
-  const [desktopRestoreErrorCode, setDesktopRestoreErrorCode] =
-    useState<AuthContextValue["desktopRestoreErrorCode"]>()
-  const [desktopOfflineSuppressed, setDesktopOfflineSuppressed] = useState(false)
   // Explicit Retry increments this revision so the same bounded restore effect
   // runs again without reloading the document that holds a pending launch link.
   const [restoreRevision, setRestoreRevision] = useState(0)
@@ -83,11 +71,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // An in-flight sign-out still owns the ending login, so a definitive clear
   // during it must invalidate admitted work for that same login.
   const signOutInFlightRef = useRef(false)
-  const statusRef = useRef(status)
-
-  useEffect(() => {
-    statusRef.current = status
-  }, [status])
 
   const clearAccount = useCallback(() => {
     // Removal is synchronous: QueryCache.remove destroys each matched query
@@ -99,7 +82,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     queryClient.getMutationCache().clear()
     verifiedUser.current = null
     setUser(null)
-    setDesktopRestoreErrorCode(undefined)
   }, [queryClient])
 
   const resetAccountState = useCallback(
@@ -113,8 +95,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const retryRestore = useCallback(() => {
     // The status guard consumes one click and prevents a parallel restore.
     if (status !== "error") return
-    setCanRestoreLocalHistory(false)
-    setDesktopRestoreErrorCode(undefined)
     setStatus("loading")
     setRestoreRevision((revision) => revision + 1)
   }, [status])
@@ -174,8 +154,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         const snapshot = replaceEqualDeep(verifiedUser.current, nextUser)
         verifiedUser.current = snapshot
         setUser(snapshot)
-        setCanRestoreLocalHistory(false)
-        setDesktopOfflineSuppressed(false)
         setStatus("authenticated")
       })().catch((error: unknown) => {
         if (canApplyProfile()) throw error
@@ -212,11 +190,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const acceptSession = useCallback(
     async (session: AccessSession) => {
-      if (supportsDesktopWorkbench()) {
-        // Close the previous account's workbench before verifying the new login.
-        clearAccount()
-        setStatus("loading")
-      }
       const loginSessionBoundary = beginLoginSession("sign-in")
       lastAcceptedLoginRef.current = loginSessionBoundary
       // An explicitly accepted login owns its incoming profile; this is not a
@@ -232,27 +205,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (getAccessToken() !== session.access_token) return
       await refreshUser()
     },
-    [applySessionCredentials, clearAccount, refreshUser]
+    [applySessionCredentials, refreshUser]
   )
 
   const signOut = useCallback(
     async () => {
       if (signOutInFlightRef.current) return
-      const closesLocally = supportsDesktopWorkbench()
       const signedOutToken = getAccessToken()
-      // Offline history has no cloud session to log out. Clear the native grant
-      // and stored refresh credential without waiting for an unreachable API.
-      const localOnly =
-        supportsDesktopWorkbench() &&
-        (bootstrapInitialized !== true || statusRef.current === "error")
-      if (supportsDesktopWorkbench()) setDesktopOfflineSuppressed(true)
-      // Sign-out intent invalidates admitted work immediately, before the logout
-      // request or native cleanup can pause. A later explicit login advances the
-      // boundary again, so this older flow must not clear its credentials.
+      // Sign-out intent invalidates admitted work immediately, before the
+      // logout request can pause. A later explicit login advances the boundary
+      // again, so this older flow must not clear its credentials.
       const loginSessionBoundary = beginLoginSession("sign-out")
-      // A definitive token clear during the logout request ends this same login,
-      // so native cleanup still belongs to it. Only an explicitly accepted
-      // replacement makes the native session belong to someone else.
       const replacementAccepted = () => {
         const acceptedBoundary = lastAcceptedLoginRef.current
         return (
@@ -266,33 +229,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         const currentToken = getAccessToken()
         return currentToken === null || currentToken === signedOutToken
       }
-      // The desktop keeps the protected view and the login control closed until the
-      // logout request and native ClearSession both settle. Closing happens in
-      // the same turn as the intent so menu navigation that was already
-      // delivered cannot admit a new task.
-      if (closesLocally) {
-        void resetAccountState("loading")
-      }
       signOutInFlightRef.current = true
       let request: Promise<unknown>
       try {
-        request = localOnly
-          ? Promise.resolve()
-          : apiRequest("/auth/logout", {
-              method: "POST",
-              schema: z.unknown(),
-              skipRefresh: true,
-              loginSessionBoundary,
-            })
+        request = apiRequest("/auth/logout", {
+          method: "POST",
+          schema: z.unknown(),
+          skipRefresh: true,
+          loginSessionBoundary,
+        })
       } catch (error) {
         signOutInFlightRef.current = false
         throw error
       }
-      if (
-        !closesLocally &&
-        signedOutToken &&
-        isLoginSessionCurrent(loginSessionBoundary)
-      ) {
+      if (signedOutToken && isLoginSessionCurrent(loginSessionBoundary)) {
         // Browsers drop the bearer immediately. The listener owns the account
         // reset, but this clear must not count as another login replacement.
         signOutClearRef.current = true
@@ -307,23 +257,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       } finally {
         try {
           if (ownsCurrentSession()) {
-            try {
-              await clearDesktopSession()
-            } finally {
-              if (ownsCurrentSession() && getAccessToken() !== null) {
-                // Notifying an already-cleared token would re-enter the account
-                // reset from the token listener.
-                setAccessToken(null)
-              }
-              if (ownsCurrentSession()) await resetAccountState()
+            if (getAccessToken() !== null) {
+              // Notifying an already-cleared token would re-enter the account
+              // reset from the token listener.
+              setAccessToken(null)
             }
+            await resetAccountState()
           }
         } finally {
           signOutInFlightRef.current = false
         }
       }
     },
-    [bootstrapInitialized, resetAccountState]
+    [resetAccountState]
   )
 
   useEffect(() => {
@@ -345,7 +291,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const loginSessionBoundary = getLoginSessionBoundary()
       const currentToken = getAccessToken()
       const restoreGeneration = generation
-      let isCurrent = captureAccessSessionGuard()
+      const isCurrent = captureAccessSessionGuard()
       try {
         if (currentToken) {
           await refreshUser({ skipRefresh })
@@ -375,14 +321,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           ) {
             return
           }
-          // The native desktop host does not react to a published token, so
-          // finish the restore here instead of waiting for the listener.
-          if (isDesktopHost()) {
-            if (getAccessToken() !== session.access_token) return
-            // Expected credential rotation must not hide a transient profile failure.
-            if (supportsDesktopWorkbench()) isCurrent = captureAccessSessionGuard()
-            await refreshUser({ skipRefresh })
-          }
         }
       } catch (error) {
         if (restoreGeneration !== generation || !isCurrent()) return
@@ -398,19 +336,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           !isRetryableApiError(error) ||
           attempt >= AUTH_RESTORE_MAX_ATTEMPTS
         ) {
-          if (!verifiedUser.current) {
-            setCanRestoreLocalHistory(isRetryableApiError(error))
-            if (
-              isDesktopHost() &&
-              error instanceof ApiError &&
-              (error.errorCode === DESKTOP_CREDENTIAL_STORE_UNAVAILABLE ||
-                error.errorCode === DESKTOP_SERVER_PROFILE_INVALID ||
-                error.errorCode === "DESKTOP_UPDATE_REQUIRED")
-            ) {
-              setDesktopRestoreErrorCode(error.errorCode)
-            }
-            setStatus("error")
-          }
+          if (!verifiedUser.current) setStatus("error")
           return
         }
 
@@ -423,9 +349,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     const unsubscribe = subscribeToAccessToken((nextToken, reason) => {
       if (nextToken && nextToken === token) return
-      // The native desktop host owns credential writes, so a published token
-      // is applied by acceptSession or restoreSession rather than here.
-      if (nextToken && isDesktopHost()) return
       const previousIdentity = readAccessTokenIdentity(token)
       token = nextToken
       cancelRestore()
@@ -487,22 +410,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       acceptSession,
       refreshUser,
       retryRestore,
-      desktopRestoreErrorCode,
-      canRestoreLocalHistory,
-      desktopOfflineSuppressed,
       signOut,
     }),
-    [
-      acceptSession,
-      canRestoreLocalHistory,
-      desktopOfflineSuppressed,
-      effectiveStatus,
-      refreshUser,
-      retryRestore,
-      desktopRestoreErrorCode,
-      signOut,
-      user,
-    ]
+    [acceptSession, effectiveStatus, refreshUser, retryRestore, signOut, user]
   )
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>

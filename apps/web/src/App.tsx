@@ -2,34 +2,15 @@ import {
   loadConversationWorkspace,
   loadInteractiveApplicationPage,
 } from "@/features/applications/application-page-loaders"
-import { lazy, Suspense, useCallback, useEffect, useState } from "react"
+import { lazy, Suspense } from "react"
 import { SocialCallbackPage } from "@/features/social-auth/social-callback-page"
 import { useTranslation } from "react-i18next"
 import {
   Navigate,
   Route,
   Routes,
-  useLocation,
-  useNavigate,
   useSearchParams,
 } from "react-router-dom"
-
-import {
-  desktopUpdateSettingsHref,
-  supportsDesktopWorkbench,
-} from "@/adapters/desktop/desktop-adapter"
-import { useAuth } from "@/app/auth-state"
-import { DesktopUpdateNotice } from "@/components/shell/desktop-update-notice"
-import { desktopRemotePath } from "@/features/desktop-remote/paths"
-import { DesktopTaskSession } from "@/features/desktop-workbench/local-task-session"
-import { useWorkbenchLogin } from "@/features/desktop-workbench/workbench-session"
-import {
-  desktopCloudPath,
-  desktopLocalPath,
-  desktopSettingsPath,
-  desktopWorkbenchPath,
-  isDesktopTaskPath,
-} from "@/features/desktop-workbench/paths"
 
 import {
   AdminRoute,
@@ -61,16 +42,6 @@ const AdminPages = lazy(() =>
 )
 const LoginPage = lazy(() =>
   import("@/pages/auth-pages").then((module) => ({ default: module.LoginPage }))
-)
-const DesktopAuthorizePage = lazy(() =>
-  import("@/features/desktop-login/desktop-login-page").then((module) => ({
-    default: module.DesktopAuthorizePage,
-  }))
-)
-const DesktopSignInPage = lazy(() =>
-  import("@/features/desktop-login/desktop-login-page").then((module) => ({
-    default: module.DesktopSignInPage,
-  }))
 )
 const ForgotPasswordPage = lazy(() =>
   import("@/pages/auth-pages").then((module) => ({
@@ -158,15 +129,6 @@ const AdminFeedbackPage = lazy(() =>
   }))
 )
 const ConversationPage = lazy(loadConversationWorkspace)
-const DesktopWorkbench = lazy(
-  () => import("@/features/desktop-workbench/workbench")
-)
-const DesktopSettings = lazy(
-  () => import("@/features/desktop-workbench/desktop-settings")
-)
-const DesktopRemotePage = lazy(
-  () => import("@/features/desktop-remote/desktop-remote-page")
-)
 const SharedConversationPage = lazy(() =>
   import("@/pages/shared-conversation-page").then((module) => ({
     default: module.SharedConversationPage,
@@ -301,87 +263,14 @@ function ResourceLibraryRoute() {
   )
 }
 
-function DesktopSettingsEntry({
-  openSettings,
-}: {
-  openSettings: (href: string) => void
-}) {
-  const { hash } = useLocation()
-  const navigate = useNavigate()
-  useEffect(() => {
-    openSettings(`${desktopSettingsPath}${hash}`)
-    void navigate(desktopLocalPath, { replace: true })
-  }, [hash, navigate, openSettings])
-  return null
-}
-
 export function App() {
-  const desktopWorkbench = supportsDesktopWorkbench()
-  const { pathname } = useLocation()
-  const { user } = useAuth()
-  const login = useWorkbenchLogin()
-  const settingsOwner = `${user?.id ?? ""}:${login}`
-  const [settingsRequest, setSettingsRequest] = useState<{
-    owner: string
-    revision: number
-    updates: boolean
-  }>()
-  const openSettings = useCallback(
-    (href = desktopSettingsPath) => {
-      setSettingsRequest((current) => ({
-        owner: settingsOwner,
-        revision: (current?.revision ?? 0) + 1,
-        updates: href === desktopUpdateSettingsHref,
-      }))
-    },
-    [settingsOwner]
-  )
-  const closeSettings = () => setSettingsRequest(undefined)
-  const handleDesktopNavigation = (path: string) => {
-    if (
-      path.split("#", 1)[0] === desktopSettingsPath &&
-      isDesktopTaskPath(pathname)
-    ) {
-      openSettings(path)
-      return true
-    }
-    closeSettings()
-    return false
-  }
-  const settingsOpen =
-    desktopWorkbench && settingsRequest?.owner === settingsOwner
-  // The dialog follows the current task without adding a task-history entry.
-  const settings = settingsOpen && (
-    <Suspense fallback={null}>
-      <DesktopSettings
-        navigationKey={settingsRequest.revision}
-        requested={settingsRequest.updates ? "updates" : "connection"}
-        onClose={closeSettings}
-      />
-    </Suspense>
-  )
-  const workbench = (
-    <DesktopWorkbench settingsOpen={settingsOpen} onOpenSettings={openSettings} />
-  )
   const routes = (
     <Suspense fallback={<LoadingState fullScreen />}>
       <Routes>
-        <Route
-          element={
-            <BootstrapGate
-              handleDesktopNavigation={
-                desktopWorkbench ? handleDesktopNavigation : undefined
-              }
-            />
-          }
-        >
-          <Route path="/desktop/authorize" element={<DesktopAuthorizePage />} />
+        <Route element={<BootstrapGate />}>
           <Route path="/initialize" element={<InitializePage />} />
           <Route element={<PublicAuthRoute />}>
-            <Route
-              path="/login"
-              element={desktopWorkbench ? <DesktopSignInPage /> : <LoginPage />}
-            />
+            <Route path="/login" element={<LoginPage />} />
             <Route path="/register" element={<RegistrationPage />} />
             <Route
               path="/register/activate"
@@ -404,305 +293,220 @@ export function App() {
           />
           <Route path="/share/:shareId" element={<SharedConversationPage />} />
 
-          <Route element={<ProtectedRoute desktopSettings={settings} />}>
-            {desktopWorkbench && (
-              <>
-                <Route
-                  index
-                  element={<Navigate to={desktopLocalPath} replace />}
-                />
-                <Route
-                  path={desktopWorkbenchPath}
-                  element={<Navigate to={desktopLocalPath} replace />}
-                />
-                <Route
-                  path={`${desktopWorkbenchPath}/:pane/:selection?`}
-                  element={workbench}
-                />
-                <Route
-                  path="/conversations"
-                  element={<Navigate to={desktopCloudPath} replace />}
-                />
-                <Route
-                  path="/conversations/:conversationId"
-                  element={workbench}
-                />
-                <Route
-                  path={desktopSettingsPath}
-                  element={<DesktopSettingsEntry openSettings={openSettings} />}
-                />
-                <Route
-                  path="/applications/:applicationId/run/:conversationId"
-                  element={<Navigate to={desktopLocalPath} replace />}
-                />
-                <Route
-                  path="/archived"
-                  element={<Navigate to={desktopLocalPath} replace />}
-                />
-                <Route
-                  path="/settings/*"
-                  element={<Navigate to={desktopSettingsPath} replace />}
-                />
-                <Route
-                  path="/admin/*"
-                  element={<Navigate to={desktopSettingsPath} replace />}
-                />
-                <Route
-                  path="*"
-                  element={<Navigate to={desktopLocalPath} replace />}
-                />
-              </>
-            )}
+          <Route element={<ProtectedRoute />}>
             <Route
               path="/credentials"
-              element={
-                <Navigate
-                  to={
-                    desktopWorkbench
-                      ? desktopSettingsPath
-                      : "/settings/credentials"
-                  }
-                  replace
-                />
-              }
+              element={<Navigate to="/settings/credentials" replace />}
             />
             <Route
               path="/mcp"
-              element={
-                <Navigate
-                  to={desktopWorkbench ? desktopSettingsPath : "/settings/mcp"}
-                  replace
-                />
-              }
+              element={<Navigate to="/settings/mcp" replace />}
             />
-            {!desktopWorkbench && (
-              <Route element={<SettingsShell />}>
-                <Route
-                  path="/settings"
-                  element={<Navigate to="/settings/general" replace />}
-                />
-                <Route
-                  path="/settings/general"
-                  element={<SettingsGeneralPage />}
-                />
-                <Route
-                  path="/settings/profile"
-                  element={<SettingsProfilePage />}
-                />
-                <Route path="/settings/quota" element={<PersonalQuotaPage />} />
-                <Route
-                  path="/settings/personalization"
-                  element={<SettingsPersonalizationPage />}
-                />
-                <Route
-                  path="/settings/sensitive-data"
-                  element={<PersonalSensitiveDataPage />}
-                />
-                <Route
-                  path="/settings/appearance"
-                  element={<SettingsAppearancePage />}
-                />
-                <Route
-                  path="/settings/security"
-                  element={<SettingsSecurityPage />}
-                />
-                <Route path="/settings/mask" element={<SettingsMaskPage />} />
-                <Route
-                  path="/settings/credentials"
-                  element={<CredentialManagementPage />}
-                />
-                <Route path="/settings/feedback" element={<MyFeedbackPage />} />
-                <Route path="/settings/mcp" element={<McpManagementPage />} />
-                <Route
-                  path="/settings/weixin"
-                  element={<WeixinChannelPage />}
-                />
-                <Route
-                  path="/archived"
-                  element={<ArchivedConversationListPage />}
-                />
-                <Route
-                  path="/settings/*"
-                  element={<Navigate to="/settings/general" replace />}
-                />
+            <Route element={<SettingsShell />}>
+              <Route
+                path="/settings"
+                element={<Navigate to="/settings/general" replace />}
+              />
+              <Route
+                path="/settings/general"
+                element={<SettingsGeneralPage />}
+              />
+              <Route
+                path="/settings/profile"
+                element={<SettingsProfilePage />}
+              />
+              <Route path="/settings/quota" element={<PersonalQuotaPage />} />
+              <Route
+                path="/settings/personalization"
+                element={<SettingsPersonalizationPage />}
+              />
+              <Route
+                path="/settings/sensitive-data"
+                element={<PersonalSensitiveDataPage />}
+              />
+              <Route
+                path="/settings/appearance"
+                element={<SettingsAppearancePage />}
+              />
+              <Route
+                path="/settings/security"
+                element={<SettingsSecurityPage />}
+              />
+              <Route path="/settings/mask" element={<SettingsMaskPage />} />
+              <Route
+                path="/settings/credentials"
+                element={<CredentialManagementPage />}
+              />
+              <Route path="/settings/feedback" element={<MyFeedbackPage />} />
+              <Route path="/settings/mcp" element={<McpManagementPage />} />
+              <Route
+                path="/settings/weixin"
+                element={<WeixinChannelPage />}
+              />
+              <Route
+                path="/archived"
+                element={<ArchivedConversationListPage />}
+              />
+              <Route
+                path="/settings/*"
+                element={<Navigate to="/settings/general" replace />}
+              />
 
-                <Route element={<AdminRoute />}>
-                  <Route
-                    path="/admin/connectors"
-                    element={<AdminConnectorsPage />}
-                  />
-                  <Route
-                    path="/admin/users"
-                    element={<AdminPages page="users" />}
-                  />
-                  <Route path="/admin/usage" element={<UsageAnalyticsPage />} />
-                  <Route path="/admin/quotas" element={<AdminQuotaPage />} />
-                  <Route
-                    path="/admin/roles"
-                    element={<AdminPages page="roles" />}
-                  />
-                  <Route
-                    path="/admin/groups"
-                    element={<AdminPages page="groups" />}
-                  />
-                  <Route
-                    path="/admin/capabilities"
-                    element={<AdminCapabilityManagementPage />}
-                  />
-                  <Route
-                    path="/admin/knowledge-bases"
-                    element={<AdminKnowledgeBasePage />}
-                  />
-                  <Route
-                    path="/admin/organization-memory"
-                    element={<AdminOrganizationMemoryPage />}
-                  />
-                  <Route
-                    path="/admin/knowledge-sources"
-                    element={<AdminKnowledgeSourcePage />}
-                  />
-                  <Route
-                    path="/admin/audit"
-                    element={<AdminPages page="audit" />}
-                  />
-                  <Route
-                    path="/admin/feedback"
-                    element={<AdminFeedbackPage />}
-                  />
-                  <Route
-                    path="/admin/models"
-                    element={<AdminPages page="models" />}
-                  />
-                  <Route
-                    path="/admin/sensitive-data"
-                    element={<AdminSensitiveDataPage />}
-                  />
-                  <Route
-                    path="/admin/settings"
-                    element={<AdminPages page="settings" />}
-                  />
-                  <Route
-                    path="/admin/health"
-                    element={<AdminPages page="health" />}
-                  />
-                  <Route
-                    path="/admin/system-update"
-                    element={<AdminPages page="updates" />}
-                  />
-                </Route>
+              <Route element={<AdminRoute />}>
+                <Route
+                  path="/admin/connectors"
+                  element={<AdminConnectorsPage />}
+                />
+                <Route
+                  path="/admin/users"
+                  element={<AdminPages page="users" />}
+                />
+                <Route path="/admin/usage" element={<UsageAnalyticsPage />} />
+                <Route path="/admin/quotas" element={<AdminQuotaPage />} />
+                <Route
+                  path="/admin/roles"
+                  element={<AdminPages page="roles" />}
+                />
+                <Route
+                  path="/admin/groups"
+                  element={<AdminPages page="groups" />}
+                />
+                <Route
+                  path="/admin/capabilities"
+                  element={<AdminCapabilityManagementPage />}
+                />
+                <Route
+                  path="/admin/knowledge-bases"
+                  element={<AdminKnowledgeBasePage />}
+                />
+                <Route
+                  path="/admin/organization-memory"
+                  element={<AdminOrganizationMemoryPage />}
+                />
+                <Route
+                  path="/admin/knowledge-sources"
+                  element={<AdminKnowledgeSourcePage />}
+                />
+                <Route
+                  path="/admin/audit"
+                  element={<AdminPages page="audit" />}
+                />
+                <Route
+                  path="/admin/feedback"
+                  element={<AdminFeedbackPage />}
+                />
+                <Route
+                  path="/admin/models"
+                  element={<AdminPages page="models" />}
+                />
+                <Route
+                  path="/admin/sensitive-data"
+                  element={<AdminSensitiveDataPage />}
+                />
+                <Route
+                  path="/admin/settings"
+                  element={<AdminPages page="settings" />}
+                />
+                <Route
+                  path="/admin/health"
+                  element={<AdminPages page="health" />}
+                />
+                <Route
+                  path="/admin/system-update"
+                  element={<AdminPages page="updates" />}
+                />
               </Route>
-            )}
-            {!desktopWorkbench && (
-              <Route element={<AppShell />}>
-                <Route
-                  path={desktopRemotePath}
-                  element={<DesktopRemotePage />}
-                />
-                <Route
-                  index
-                  element={<Navigate to="/conversations/new" replace />}
-                />
-                <Route
-                  path="/conversations/new"
-                  element={
-                    <Suspense fallback={<LoadingState fill />}>
-                      <ConversationPage />
-                    </Suspense>
-                  }
-                />
-                <Route path="/automations" element={<AutomationPage />} />
-                <Route
-                  path="/conversations/:conversationId"
-                  element={
-                    <Suspense fallback={<LoadingState fill />}>
-                      <ConversationPage />
-                    </Suspense>
-                  }
-                />
-                <Route
-                  path="/conversations"
-                  element={<Navigate to="/conversations/new" replace />}
-                />
-                <Route
-                  path="/capabilities"
-                  element={<CapabilityManagementPage />}
-                />
-                <Route
-                  path="/capabilities/applications/new"
-                  element={<ApplicationCreatePage />}
-                />
-                <Route
-                  path="/capabilities/applications/:applicationId/external-access"
-                  element={<ApplicationExternalAccessPage />}
-                />
-                <Route
-                  path="/capabilities/applications/:applicationId/public-knowledge"
-                  element={<PublicKnowledgeManagementPage />}
-                />
-                <Route
-                  path="/capabilities/applications/:applicationId/public-knowledge/usage"
-                  element={<PublicKnowledgeUsagePage />}
-                />
-                <Route
-                  path="/capabilities/applications/:applicationId/public-knowledge/embed"
-                  element={<PublicKnowledgeEmbedPage />}
-                />
-                <Route
-                  path="/capabilities/applications/:applicationId/usage"
-                  element={<ApplicationUsagePage />}
-                />
-                <Route
-                  path="/applications/open/:openingId"
-                  element={<ApplicationOpeningPage />}
-                />
-                <Route
-                  path="/applications/:applicationId/run/:conversationId"
-                  element={
-                    <Suspense fallback={<LoadingState fill />}>
-                      <InteractiveApplicationPage />
-                    </Suspense>
-                  }
-                />
-                <Route
-                  path="/knowledge-bases"
-                  element={<ResourceLibraryRoute />}
-                />
-                <Route
-                  path="/knowledge-bases/:knowledgeBaseId"
-                  element={<KnowledgeBaseDetailPage />}
-                />
-                <Route
-                  path="/knowledge-bases/:knowledgeBaseId/documents/:documentId/preview"
-                  element={<KnowledgeDocumentPreviewPage />}
-                />
-                <Route
-                  path="/knowledge-citations/:citationId"
-                  element={<KnowledgeCitationPage />}
-                />
-                <Route path="*" element={<NotFoundPage />} />
-              </Route>
-            )}
+            </Route>
+            <Route element={<AppShell />}>
+              <Route
+                index
+                element={<Navigate to="/conversations/new" replace />}
+              />
+              <Route
+                path="/conversations/new"
+                element={
+                  <Suspense fallback={<LoadingState fill />}>
+                    <ConversationPage />
+                  </Suspense>
+                }
+              />
+              <Route path="/automations" element={<AutomationPage />} />
+              <Route
+                path="/conversations/:conversationId"
+                element={
+                  <Suspense fallback={<LoadingState fill />}>
+                    <ConversationPage />
+                  </Suspense>
+                }
+              />
+              <Route
+                path="/conversations"
+                element={<Navigate to="/conversations/new" replace />}
+              />
+              <Route
+                path="/capabilities"
+                element={<CapabilityManagementPage />}
+              />
+              <Route
+                path="/capabilities/applications/new"
+                element={<ApplicationCreatePage />}
+              />
+              <Route
+                path="/capabilities/applications/:applicationId/external-access"
+                element={<ApplicationExternalAccessPage />}
+              />
+              <Route
+                path="/capabilities/applications/:applicationId/public-knowledge"
+                element={<PublicKnowledgeManagementPage />}
+              />
+              <Route
+                path="/capabilities/applications/:applicationId/public-knowledge/usage"
+                element={<PublicKnowledgeUsagePage />}
+              />
+              <Route
+                path="/capabilities/applications/:applicationId/public-knowledge/embed"
+                element={<PublicKnowledgeEmbedPage />}
+              />
+              <Route
+                path="/capabilities/applications/:applicationId/usage"
+                element={<ApplicationUsagePage />}
+              />
+              <Route
+                path="/applications/open/:openingId"
+                element={<ApplicationOpeningPage />}
+              />
+              <Route
+                path="/applications/:applicationId/run/:conversationId"
+                element={
+                  <Suspense fallback={<LoadingState fill />}>
+                    <InteractiveApplicationPage />
+                  </Suspense>
+                }
+              />
+              <Route
+                path="/knowledge-bases"
+                element={<ResourceLibraryRoute />}
+              />
+              <Route
+                path="/knowledge-bases/:knowledgeBaseId"
+                element={<KnowledgeBaseDetailPage />}
+              />
+              <Route
+                path="/knowledge-bases/:knowledgeBaseId/documents/:documentId/preview"
+                element={<KnowledgeDocumentPreviewPage />}
+              />
+              <Route
+                path="/knowledge-citations/:citationId"
+                element={<KnowledgeCitationPage />}
+              />
+              <Route path="*" element={<NotFoundPage />} />
+            </Route>
           </Route>
         </Route>
       </Routes>
     </Suspense>
   )
-  return (
-    <>
-      <DesktopUpdateNotice
-        onOpenSettings={
-          desktopWorkbench
-            ? () => openSettings(desktopUpdateSettingsHref)
-            : undefined
-        }
-      />
-      {desktopWorkbench ? (
-        <DesktopTaskSession>{routes}</DesktopTaskSession>
-      ) : (
-        routes
-      )}
-    </>
-  )
+  return routes
 }
 
 export default App

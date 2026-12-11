@@ -1,6 +1,5 @@
 import { openHtmlPreview } from "@/features/conversations/html-preview-api"
 import { createRandomUuid } from "@/lib/random-uuid"
-import type { ComposerSendShortcut } from "@/lib/composer-send-shortcut"
 import { useSideChat } from "@/features/conversations/use-side-chat"
 import { SideChatPanel } from "@/features/conversations/side-chat-panel"
 import {
@@ -228,7 +227,6 @@ import {
   consumeAcceptedLocalConversationDraft,
   readLocalConversationDraft,
   writeLocalConversationDraft,
-  type ConversationDraftStorage,
   type LocalConversationDraft,
 } from "@/features/conversations/conversation-local-draft"
 import { ConversationLineSidebar } from "@/features/conversations/conversation-line-sidebar"
@@ -260,7 +258,6 @@ import { getConversationMessageAnchorId } from "@/features/conversations/convers
 import type { ConversationThreadNavigation } from "@/features/conversations/conversation-message-list"
 import { useConversationHistory } from "@/features/conversations/use-conversation-history"
 import {
-  desktopCloudConversationListQueryKey,
   patchConversationTitle,
   patchSidebarConversationExecutionStatus,
   patchSidebarConversationTitle,
@@ -634,10 +631,6 @@ function isDefinitiveKnowledgeBaseSelectionError(error: unknown) {
   )
 }
 
-function canEditDesktopPendingRequest(request: PendingRequest): boolean {
-  return request.attachments.length === 0 && !request.attachment_count
-}
-
 export function ConversationPage({
   headerActions,
   showConversationActions = true,
@@ -653,7 +646,6 @@ export function ConversationPage({
   onApplicationEvent,
   sideChatReference,
   onReturnSideChatSelection,
-  desktopCloud,
 }: Readonly<{
   headerActions?: ReactNode
   showConversationActions?: boolean
@@ -669,12 +661,6 @@ export function ConversationPage({
   onApplicationEvent?: (event: ConversationEvent) => void
   sideChatReference?: SideChatReference
   onReturnSideChatSelection?: (text: string) => void
-  desktopCloud?: Readonly<{
-    draftStorage: ConversationDraftStorage
-    sendShortcut: ComposerSendShortcut
-    executionPicker: ReactNode
-    openInWeb: (path: string) => ReactNode
-  }>
 }> = {}) {
   const { conversationId: routeConversationId } = useParams()
   const conversationId = embeddedConversationId ?? routeConversationId
@@ -682,10 +668,8 @@ export function ConversationPage({
   const { t } = useTranslation()
   const productName = useProductName()
   const { user, refreshUser } = useAuth()
-  const personalizationQuery = usePersonalization(!desktopCloud)
-  const draftStorage =
-    desktopCloud?.draftStorage ?? browserConversationDraftStorage
-  const desktopCloudEnabled = Boolean(desktopCloud)
+  const personalizationQuery = usePersonalization(true)
+  const draftStorage = browserConversationDraftStorage
   const navigate = useNavigate()
   const location = useLocation()
   const [newTaskResetVersion, setNewTaskResetVersion] = useState(0)
@@ -698,7 +682,7 @@ export function ConversationPage({
     isResolving: newProjectResolving,
     chooseProject: chooseNewProject,
     resetProject: resetNewProject,
-  } = useNewProject({ userId: user?.id, isNew, enabled: !desktopCloud })
+  } = useNewProject({ userId: user?.id, isNew, enabled: true })
   const [taskOverviewOpen, setTaskOverviewOpen] = useState(() =>
     embedded ? false : readTaskOverviewOpenPreference()
   )
@@ -1114,7 +1098,7 @@ export function ConversationPage({
   )
 
   const voiceTranscriptionAvailability = useVoiceTranscriptionAvailability({
-    enabled: !desktopCloud,
+    enabled: true,
   })
   const isApplicationConversation = Boolean(conversationQuery.data?.application)
   const isManagedApplicationConversation =
@@ -1137,7 +1121,6 @@ export function ConversationPage({
         signal,
       }),
     enabled:
-      !desktopCloud &&
       applicationDetailActorId.length > 0 &&
       applicationId.length > 0 &&
       !applicationDeleted,
@@ -1184,8 +1167,7 @@ export function ConversationPage({
         signal,
       }),
     enabled:
-      !desktopCloud &&
-      (isNew || (conversationQuery.isSuccess && !isManagedApplicationConversation)),
+      isNew || (conversationQuery.isSuccess && !isManagedApplicationConversation),
   })
 
   const modelPreferenceScope = isNew ? "new" : conversationId
@@ -1281,13 +1263,11 @@ export function ConversationPage({
     },
     {
       enabled:
-        !desktopCloud &&
-        (isNew || (conversationQuery.isSuccess && !isManagedApplicationConversation)),
+        isNew || (conversationQuery.isSuccess && !isManagedApplicationConversation),
     }
   )
   const knowledgeSearchCapability = useKnowledgeSearchCapability(
-    !desktopCloud &&
-      (isNew || (conversationQuery.isSuccess && !isManagedApplicationConversation))
+    isNew || (conversationQuery.isSuccess && !isManagedApplicationConversation)
   )
   const pagedKnowledgeBases = useMemo(
     () => knowledgeBaseQuery.data?.pages.flatMap((page) => page.items) ?? [],
@@ -1402,7 +1382,6 @@ export function ConversationPage({
   const conversation = conversationQuery.data
   // Published releases can outlive the source turn in the chat's file projection.
   const canShowSiteDeliveries = Boolean(
-    !desktopCloud &&
     user &&
     conversation &&
     conversation.id === conversationId &&
@@ -1420,8 +1399,7 @@ export function ConversationPage({
   })
   const sideChat = useSideChat(
     conversationId,
-    !desktopCloud &&
-      !isNew &&
+    !isNew &&
       !embedded &&
       !development &&
       !readOnly &&
@@ -1575,7 +1553,7 @@ export function ConversationPage({
     acceptedTurnAwaitingProjection ||
     acceptedCompactionAwaitingProjection
   const latestConversationTurn = conversation?.turns?.at(-1)
-  const compactionAvailable = !desktopCloud && isConversationContextCompactionAvailable({
+  const compactionAvailable = isConversationContextCompactionAvailable({
     isNew,
     archived: Boolean(conversation?.archived),
     latestTurnStatus: latestConversationTurn?.status,
@@ -1591,7 +1569,6 @@ export function ConversationPage({
   // slot and only after the current owner, conversation and surface have
   // loaded; the server still authorizes every frame and control request.
   const browserPanelAvailable = Boolean(
-    !desktopCloud &&
     user &&
     conversation &&
     conversation.id === conversationId &&
@@ -1672,7 +1649,6 @@ export function ConversationPage({
     projectId: isNew ? newProjectId : undefined,
     configurationKey: modelPreferenceQuery.data?.selected_model ?? undefined,
     enabled:
-      !desktopCloud &&
       !readOnly &&
       !turnExecutionActive &&
       !modelPreferenceMutation.isPending &&
@@ -1865,14 +1841,12 @@ export function ConversationPage({
         }
         if (refreshList) {
           void queryClient.invalidateQueries({
-            queryKey: desktopCloudEnabled
-              ? desktopCloudConversationListQueryKey
-              : ["conversations"],
+            queryKey: ["conversations"],
           })
         }
       }, 180)
     },
-    [conversationId, desktopCloudEnabled, isNew, queryClient]
+    [conversationId, isNew, queryClient]
   )
 
   const pendingSubmittedTurnNotProjected = Boolean(
@@ -2252,7 +2226,6 @@ export function ConversationPage({
               transitionedConversation !== currentConversation ||
               pendingTurnId === executionTransition.turnId)
           if (matchesCurrentTurn) {
-            if (desktopCloudEnabled) scheduleConversationRefresh("list")
             if (transitionedConversation) {
               queryClient.setQueryData<Conversation>(
                 ["conversation", conversationId],
@@ -2585,7 +2558,6 @@ export function ConversationPage({
                 current: { pages: Array<{ items: Conversation[] }> } | undefined
               ) => patchSidebarConversationTitle(current, conversationId, title)
             )
-            if (desktopCloudEnabled) scheduleConversationRefresh("list")
             void Promise.all([
               queryClient.invalidateQueries({
                 queryKey: ["conversation", conversationId],
@@ -2739,7 +2711,6 @@ export function ConversationPage({
         conversation?.running_turn?.id,
         conversation?.turns,
         conversationId,
-        desktopCloudEnabled,
         enqueueNativeMessageDelta,
         flushPendingNativeMessageDeltas,
         isNewTaskPromotion,
@@ -2779,7 +2750,6 @@ export function ConversationPage({
       return
     }
     const previewFile =
-      !desktopCloudEnabled &&
       reconciliation.status === "completed" &&
       conversationQuery.data
         ? findFirstCompletedTurnPreviewFile(
@@ -2809,7 +2779,6 @@ export function ConversationPage({
     conversationId,
     conversationQuery.data,
     conversationQuery.isFetching,
-    desktopCloudEnabled,
     handlePreviewOfficeDocument,
     queryClient,
     terminalDetailReconciliation,
@@ -3022,7 +2991,9 @@ export function ConversationPage({
   const captureConversationOrigin = (): ConversationCreationOrigin => ({
     routeEpoch: routeEpochRef.current,
     executionOwnerId: executionOwnerIdRef.current,
-    gated: Boolean(desktopCloud),
+    // Submissions are no longer created from a desktop-hosted cloud task, so
+    // the gated origin checks stay available but never engage.
+    gated: false,
     routeConversationId: routeConversationIdRef.current,
     loginSessionBoundary: getLoginSessionBoundary(),
   })
@@ -3827,11 +3798,6 @@ export function ConversationPage({
         !isLoginSessionCurrent(optimisticTurnStart.loginSessionBoundary)
       )
         return
-      if (desktopCloudEnabled) {
-        void queryClient.invalidateQueries({
-          queryKey: desktopCloudConversationListQueryKey,
-        })
-      }
       const attachmentConsumption = optimisticTurnStart?.attachmentConsumption
       composerSubmissionInFlightRef.current = false
       setPendingFirstMessageConversationId(null)
@@ -6226,7 +6192,7 @@ export function ConversationPage({
     ...(liveStateBelongsToConversation ? liveEvents : []),
   ].filter((event) => event.turn_id !== subAgentProjectionReplacedTurnId)
   const subAgentSummariesByTurnId = useSubAgentSummaries({
-    conversationId: isNew || desktopCloud ? undefined : conversation?.id,
+    conversationId: isNew ? undefined : conversation?.id,
     events: subAgentProjectionEvents,
   })
 
@@ -6246,7 +6212,7 @@ export function ConversationPage({
       </div>
     )
   }
-  if (shouldRecoverUnavailableConversation && !embedded && !desktopCloud) {
+  if (shouldRecoverUnavailableConversation && !embedded) {
     return <Navigate to="/conversations/new" replace />
   }
   if (!isNew && conversationQuery.isError) {
@@ -6255,23 +6221,6 @@ export function ConversationPage({
         <ErrorState
           message={getErrorMessage(conversationQuery.error, t)}
           onRetry={() => void conversationQuery.refetch()}
-        />
-      </div>
-    )
-  }
-  if (desktopCloud && conversation && (
-    conversation.application ||
-    conversation.application_development_role ||
-    conversation.archived ||
-    (conversation.goal && conversation.goal.status !== "complete") ||
-    attachments.length > 0
-  )) {
-    return (
-      <div className="grid min-h-0 flex-1 place-items-center overflow-auto p-6">
-        <EmptyState
-          title={conversation.title || t("conversation.untitled")}
-          description={t("desktopWorkbench.cloudWebOnly")}
-          action={desktopCloud.openInWeb(conversationPath(conversation))}
         />
       </div>
     )
@@ -6609,9 +6558,7 @@ export function ConversationPage({
     : undefined
   const browserApproval =
     browserApprovalEvent && getNativeCodexPayload(browserApprovalEvent)
-  const blockingPanelKey = desktopCloud && sensitiveDataStatus?.status === "waiting"
-    ? `sensitive-data:${sensitiveDataStatus.turn_id}`
-    : activeUserInputRequest
+  const blockingPanelKey = activeUserInputRequest
     ? `user-input:${activeUserInputRequest.id}`
     : activePlanReview
       ? `plan-review:${activePlanReview.id}`
@@ -6623,15 +6570,7 @@ export function ConversationPage({
         ? "dismiss"
         : (planReviewActionMutation.variables?.action ?? null)
       : null
-  const needsWebAction = Boolean(
-    desktopCloud && (browserApproval || sensitiveDataStatus?.status === "waiting")
-  )
-  const blockingPanel = needsWebAction && conversation && desktopCloud ? (
-    <div className="grid justify-items-start gap-2 rounded-xl border border-divider bg-(--app-composer) p-4 text-sm">
-      <p>{t("desktopWorkbench.cloudWebOnly")}</p>
-      {desktopCloud.openInWeb(conversationPath(conversation))}
-    </div>
-  ) : activeUserInputRequest ? (
+  const blockingPanel = activeUserInputRequest ? (
     <ConversationUserInputRequestCard
       key={activeUserInputRequest.id}
       request={activeUserInputRequest}
@@ -6688,7 +6627,6 @@ export function ConversationPage({
     />
   ) : null
   const blockingPanelActive =
-    needsWebAction ||
     Boolean(activePlanReview) ||
     Boolean(
       activeUserInputRequest &&
@@ -6791,7 +6729,7 @@ export function ConversationPage({
   }
 
   const stopTurnButton =
-    (!showComposer || awaitingBrowserQuestion || needsWebAction) &&
+    (!showComposer || awaitingBrowserQuestion) &&
     !executionBlocked &&
     turnStoppable ? (
       <Button
@@ -7207,7 +7145,7 @@ export function ConversationPage({
         </div>
       </header>
 
-      {!desktopCloud && sensitiveTaskId && user && (
+      {sensitiveTaskId && user && (
         <TaskLocalModel
           ownerId={user.id}
           conversationId={sensitiveTaskId}
@@ -7230,8 +7168,7 @@ export function ConversationPage({
         variant="error"
         onDismiss={dismissError}
       />
-      {!desktopCloud &&
-        !isNew &&
+      {!isNew &&
         conversationId &&
         user &&
         surfaceActive &&
@@ -7288,7 +7225,7 @@ export function ConversationPage({
                 mode: "return",
                 onSelect: (_message, text) => onReturnSideChatSelection(text),
               }
-            : !desktopCloud && !embedded && !developmentRole && !readOnly
+            : !embedded && !developmentRole && !readOnly
               ? {
                   label: t("sideChat.ask"),
                   tooltipLabel: t("sideChat.title"),
@@ -7330,8 +7267,8 @@ export function ConversationPage({
             ? terminalDetailReconciliation.turnId
             : undefined
         }
-        loadAttachmentPreview={desktopCloud ? undefined : loadAttachmentPreview}
-        loadArtifactPreview={desktopCloud ? undefined : loadFilePreviewSource}
+        loadAttachmentPreview={loadAttachmentPreview}
+        loadArtifactPreview={loadFilePreviewSource}
         selectedSubAgent={
           activeSubAgent
             ? {
@@ -7341,11 +7278,11 @@ export function ConversationPage({
             : undefined
         }
         subAgentSummariesByTurnId={subAgentSummariesByTurnId}
-        onSubAgentSelect={desktopCloud ? undefined : handleSubAgentSelect}
+        onSubAgentSelect={handleSubAgentSelect}
         onActivityDisclosureToggle={pauseAutoFollow}
-        onPreviewOfficeDocument={desktopCloud ? undefined : handlePreviewOfficeDocument}
-        onPreviewHtmlCode={desktopCloud ? undefined : handlePreviewHtmlCode}
-        onPreviewImage={desktopCloud ? undefined : handlePreviewImage}
+        onPreviewOfficeDocument={handlePreviewOfficeDocument}
+        onPreviewHtmlCode={handlePreviewHtmlCode}
+        onPreviewImage={handlePreviewImage}
         onDownload={handleDownloadArtifact}
         downloadingFileId={downloadingFileId}
         editingDisabled={
@@ -7359,7 +7296,7 @@ export function ConversationPage({
         showNewTaskWelcome={isNew}
         newTaskUserName={user?.name}
         newTaskGuide={
-          isNew && !desktopCloud && !embedded && !development && !readOnly ? (
+          isNew && !embedded && !development && !readOnly ? (
             <>
               {user?.role === "admin" && user.status === "active" && (
                 <FirstUseGuide
@@ -7399,9 +7336,8 @@ export function ConversationPage({
         onBlockingPanelReveal={handleScrollToBottom}
         scrollContainerRef={scrollContainerRef}
         contentRef={contentRef}
-        onRegenerateMessage={desktopCloud ? undefined : handleRegenerateMessage}
+        onRegenerateMessage={handleRegenerateMessage}
         onForkMessage={
-          desktopCloud ||
           developmentRole === "preview" ||
           executionBlocked ||
           sideChatReference
@@ -7469,9 +7405,7 @@ export function ConversationPage({
               scrollToBottom("auto")
               pendingActionMutation.mutate({ request, action: "start" })
             }}
-            canEdit={desktopCloud ? canEditDesktopPendingRequest : undefined}
             onEdit={(request) => {
-              if (desktopCloud && !canEditDesktopPendingRequest(request)) return
               restorePendingMutation.mutate({
                 request,
                 origin: captureConversationOrigin(),
@@ -7528,7 +7462,6 @@ export function ConversationPage({
           </Alert>
         )}
         {showConversationComposer &&
-          !desktopCloud &&
           user &&
           surfaceActive &&
           !embedded &&
@@ -7545,11 +7478,7 @@ export function ConversationPage({
         {showConversationComposer && (
           <ConversationDraftComposer
             ref={composerRef}
-            textOnly={Boolean(desktopCloud)}
-            sendShortcut={desktopCloud?.sendShortcut}
-            toolbarStart={isNew ? desktopCloud?.executionPicker : undefined}
             projectPicker={
-              !desktopCloud &&
               showComposer &&
               !readOnly &&
               !blockingPanelActive &&
@@ -7619,12 +7548,11 @@ export function ConversationPage({
             isRunning={visuallyRunning}
             interrupting={interrupting}
             goalMode={goalMode}
-            goalModeAvailable={!desktopCloud && !sideChatReference}
-            planModeAvailable={!desktopCloud && !sideChatReference}
+            goalModeAvailable={!sideChatReference}
+            planModeAvailable={!sideChatReference}
             onGoalModeChange={handleGoalModeChange}
             planMode={planMode}
             planModeDisabled={
-              Boolean(desktopCloud) ||
               patchConversationMutation.isPending ||
               Boolean(turnExecutionActive) ||
               visiblePendingRequests.length > 0 ||
@@ -7645,7 +7573,7 @@ export function ConversationPage({
             uploading={attachMutation.isPending}
             attachmentOperationPending={attachmentOperationPending}
             localModelControl={
-              !desktopCloud && sensitiveTaskId && user && sensitiveDataStatus?.status === "local" ? (
+              sensitiveTaskId && user && sensitiveDataStatus?.status === "local" ? (
                 <TaskLocalModelControl
                   key={`${user.id}:${sensitiveTaskId}`}
                   ownerId={user.id}
@@ -7682,7 +7610,7 @@ export function ConversationPage({
             onSubmit={submitComposer}
             taskReferences={goalMode ? [] : taskReferences}
             onTaskReferencesChange={
-              !desktopCloud && !goalMode && !isApplicationConversation && !sideChatReference
+              !goalMode && !isApplicationConversation && !sideChatReference
                 ? (items) =>
                     setTaskReferenceSelection({ scope: conversationId, items })
                 : undefined

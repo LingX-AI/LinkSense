@@ -800,11 +800,10 @@ describe("i18n resources", () => {
     }
   })
 
-  it("prefers a validated saved preference over native and browser languages", () => {
+  it("prefers a validated saved preference over browser languages", () => {
     expect(
       resolveInitialLanguage({
         stored: "fr-CA",
-        native: "zh-CN",
         languages: ["pt-BR"],
         language: "pt-BR",
       })
@@ -831,12 +830,6 @@ describe("i18n resources", () => {
         language: undefined,
       })
     ).toBe("en-US")
-  })
-
-  it("uses the macOS app language before browser preferences", () => {
-    expect(
-      resolveInitialLanguage({ native: "ja-JP", languages: ["en-US"] })
-    ).toBe("ja-JP")
   })
 
   it("reads only a validated saved preference", () => {

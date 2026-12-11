@@ -1,4 +1,3 @@
-import { isCallError } from "mygo-runtime"
 import { z } from "zod"
 import { createRandomUuid } from "@/lib/random-uuid"
 import {
@@ -7,9 +6,7 @@ import {
 } from "@/features/ui-demo/workspace-ui-demo-mode"
 import {
   CLIENT_BUILD_HEADER,
-  DESKTOP_PROTOCOL_HEADER,
   SERVER_BUILD_HEADER,
-  desktopProtocolVersion,
   isLocale,
 } from "@linksense/shared"
 import {
@@ -17,12 +14,6 @@ import {
   getPendingClientBuild,
   observeServerBuild,
 } from "@/app/client-build"
-import {
-  getDesktopServerUrl,
-  hostFetch,
-  isDesktopHost,
-  requireDesktopUpdate,
-} from "@/adapters/desktop/desktop-adapter"
 
 import { authSessionSchema, type AccessSession } from "@/api/contracts"
 import {
@@ -82,15 +73,10 @@ export class ApiError extends Error {
   }
 }
 
-export const DESKTOP_CREDENTIAL_STORE_UNAVAILABLE =
-  "DESKTOP_CREDENTIAL_STORE_UNAVAILABLE"
-export const DESKTOP_SERVER_PROFILE_INVALID = "DESKTOP_SERVER_PROFILE_INVALID"
-
 export function prepareClientBuildRequest(
   headers: Headers,
   path?: string
 ): void {
-  if (isDesktopHost()) return // The native transport supplies its protocol.
   if (getPendingClientBuild() && path !== "/system/bootstrap") {
     throw new ApiError({ status: 409, errorCode: "CLIENT_UPDATE_REQUIRED" })
   }
@@ -104,51 +90,6 @@ export function validateResponseBuild(headers: Headers): void {
   }
 }
 
-function validateHostResponse(
-  response: Response,
-  path: string,
-  method = "GET"
-): void {
-  if (!isDesktopHost()) {
-    validateResponseBuild(response.headers)
-    return
-  }
-  const protocol = response.headers.get(DESKTOP_PROTOCOL_HEADER)
-  if (protocol === String(desktopProtocolVersion)) return
-  const [pathname] = path.replace(/^\/?/u, "/").split("?", 1)
-  if (
-    protocol === null &&
-    (pathname === "/conversations" ||
-      pathname?.startsWith("/conversations/") ||
-      (pathname === "/me/model-preference" && method === "PUT"))
-  ) {
-    // A mixed server rollout can serve bootstrap before every API worker supports cloud tasks.
-    void response.body?.cancel().catch(() => undefined)
-    throw new ApiError({
-      status: response.status,
-      errorCode:
-        response.status >= 500
-          ? "SERVICE_TEMPORARILY_UNAVAILABLE"
-          : "API_RESPONSE_INVALID",
-    })
-  }
-  // Reverse proxies can return an outage before the request reaches the API.
-  if (protocol === null && response.status >= 500) return
-  void response.body?.cancel().catch(() => undefined)
-  if (
-    path === "/system/bootstrap" &&
-    protocol === null &&
-    !response.headers.has(SERVER_BUILD_HEADER) &&
-    (response.status === 404 ||
-      !/^application\/json\s*(?:;|$)/i.test(response.headers.get("Content-Type") ?? ""))
-  ) {
-    // The configured address answered, but it did not serve the Desktop API.
-    throw new ApiError({ status: response.status, errorCode: "API_RESPONSE_INVALID" })
-  }
-  requireDesktopUpdate()
-  throw new ApiError({ status: 409, errorCode: "DESKTOP_UPDATE_REQUIRED" })
-}
-
 export function validateUploadResponseBuild(request: XMLHttpRequest): void {
   if (!getClientBuildId()) return
   const headers = new Headers()
@@ -160,7 +101,7 @@ export function validateUploadResponseBuild(request: XMLHttpRequest): void {
 export type QueryValue = string | number | boolean | null | undefined
 
 export function buildApiUrl(path: string, query?: Record<string, QueryValue>) {
-  const baseUrl = getDesktopServerUrl() ?? API_BASE_URL
+  const baseUrl = API_BASE_URL
   const normalizedPath = path.startsWith("/") ? path : `/${path}`
   const url = new URL(
     `${baseUrl}/api/v1${normalizedPath}`,
@@ -319,9 +260,7 @@ export function isDefinitiveAuthenticationError(error: unknown) {
 export function isRetryableApiError(error: unknown) {
   return (
     error instanceof ApiError &&
-    (error.status >= 500 ||
-      (error.status === 0 &&
-        error.errorCode !== DESKTOP_CREDENTIAL_STORE_UNAVAILABLE))
+    (error.status >= 500 || error.status === 0)
   )
 }
 
@@ -411,13 +350,6 @@ async function parseError(
     })
   }
 
-  if (
-    isDesktopHost() &&
-    response.status === 409 &&
-    parsed.data.error_code === "DESKTOP_UPDATE_REQUIRED"
-  ) {
-    requireDesktopUpdate()
-  }
   throw new ApiError({
     status: response.status,
     errorCode: parsed.data.error_code,
@@ -433,10 +365,6 @@ async function rawRequest<TSchema extends z.ZodType>(
   accessTokenOverride?: string | null,
   loginSessionBoundary?: LoginSessionBoundary
 ) {
-  // A stale Desktop response must not block the current renderer session.
-  const responseBoundary =
-    loginSessionBoundary ??
-    (isDesktopHost() ? getLoginSessionBoundary() : undefined)
   const headers = new Headers({ Accept: "application/json" })
   prepareClientBuildRequest(headers, path)
   const language = document.documentElement.lang
@@ -458,10 +386,8 @@ async function rawRequest<TSchema extends z.ZodType>(
   }
 
   let response: Response
-  let requestUrl: string | undefined
   try {
-    requestUrl = buildApiUrl(path, options.query)
-    response = await hostFetch(requestUrl, {
+    response = await fetch(buildApiUrl(path, options.query), {
       method: options.method ?? "GET",
       headers,
       body,
@@ -474,29 +400,13 @@ async function rawRequest<TSchema extends z.ZodType>(
     if (error instanceof DOMException && error.name === "AbortError") {
       throw error
     }
-    // MyGo's fetch wraps the Go http.Client error in a CallError cause.
-    if (
-      path === "/auth/refresh" &&
-      isDesktopHost() &&
-      requestUrl &&
-      error instanceof TypeError &&
-      isCallError(error.cause) &&
-      error.cause.method === "plugin:fetch.Fetch" &&
-      error.cause.message ===
-        `Post "${requestUrl}": ${DESKTOP_CREDENTIAL_STORE_UNAVAILABLE}`
-    ) {
-      throw new ApiError({
-        status: 0,
-        errorCode: DESKTOP_CREDENTIAL_STORE_UNAVAILABLE,
-      })
-    }
     throw new ApiError({ status: 0, errorCode: "NETWORK_UNAVAILABLE" })
   }
 
-  assertResponseLoginSessionCurrent(response, responseBoundary)
-  validateHostResponse(response, path, options.method)
+  assertResponseLoginSessionCurrent(response, loginSessionBoundary)
+  validateResponseBuild(response.headers)
   if (!response.ok) {
-    await parseError(response, responseBoundary)
+    await parseError(response, loginSessionBoundary)
   }
 
   let payload: unknown
@@ -506,13 +416,13 @@ async function rawRequest<TSchema extends z.ZodType>(
         ? { success: true, data: null }
         : await response.json()
   } catch {
-    assertResponseBodyLoginSessionCurrent(responseBoundary)
+    assertResponseBodyLoginSessionCurrent(loginSessionBoundary)
     throw new ApiError({
       status: response.status,
       errorCode: "API_RESPONSE_INVALID",
     })
   }
-  assertResponseBodyLoginSessionCurrent(responseBoundary)
+  assertResponseBodyLoginSessionCurrent(loginSessionBoundary)
   const envelope = successEnvelopeSchema.safeParse(payload)
   if (!envelope.success) {
     throw new ApiError({
@@ -1124,7 +1034,7 @@ async function rawStreamRequest(
 
   let response: Response
   try {
-    response = await hostFetch(buildApiUrl(path), {
+    response = await fetch(buildApiUrl(path), {
       method: options.method ?? "GET",
       headers,
       body,
@@ -1140,7 +1050,7 @@ async function rawStreamRequest(
   }
 
   assertResponseLoginSessionCurrent(response, loginSessionBoundary)
-  validateHostResponse(response, path, options.method)
+  validateResponseBuild(response.headers)
   if (!response.ok) {
     await parseError(response)
   }
@@ -1265,7 +1175,7 @@ export function apiEventStreamRequest(
         headers.set("Last-Event-ID", options.lastEventId)
       }
 
-      const response = await hostFetch(
+      const response = await fetch(
         buildApiUrl(path, { last_event_id: options.lastEventId }),
         {
           headers,
@@ -1276,9 +1186,9 @@ export function apiEventStreamRequest(
       )
       // The response belongs to the login that sent the request. Checking
       // first also prevents a stale response from triggering the global
-      // build/desktop-update side effects of validateHostResponse.
+      // build side effects of validateResponseBuild.
       assertResponseLoginSessionCurrent(response, loginSessionBoundary)
-      validateHostResponse(response, path)
+      validateResponseBuild(response.headers)
       if (response.status === 401) {
         throw new ApiError({ status: 401, errorCode: "AUTH_REQUIRED" })
       }
@@ -1313,7 +1223,7 @@ export async function downloadApiFile(
   }
 
   const fetchFile = async () => {
-    const response = await hostFetch(buildApiUrl(path, query), {
+    const response = await fetch(buildApiUrl(path, query), {
       headers,
       credentials: "include",
       signal,
@@ -1322,11 +1232,11 @@ export async function downloadApiFile(
     // Check ownership before the build observer or a retry can act on A's
     // response after a replacement login owns the session.
     if (!isLoginSessionCurrent(loginSessionBoundary)) {
-      // Cancel the unread body so native fetch can close its channel.
+      // Cancel the unread body so the connection can be released.
       void response.body?.cancel().catch(() => undefined)
       throw createSupersededLoginError()
     }
-    validateHostResponse(response, path)
+    validateResponseBuild(response.headers)
     return response
   }
 

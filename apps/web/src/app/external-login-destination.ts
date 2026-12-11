@@ -1,9 +1,7 @@
 import { browserExtensionSettingsPath } from "@/features/browser-use/settings-path"
-import { desktopRemotePath } from "@/features/desktop-remote/paths"
 
 const setupReturnKeys = {
   [browserExtensionSettingsPath]: "linksense.browser-use-login-return",
-  [desktopRemotePath]: "linksense.desktop-remote-login-return",
 }
 const setupReturnLifetimeMs = 15 * 60_000
 

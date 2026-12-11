@@ -15,7 +15,6 @@ import {
   LockKeyholeIcon,
   MessageSquareTextIcon,
   MessagesSquareIcon,
-  MonitorIcon,
   PanelLeftIcon,
   PlugIcon,
   PuzzleIcon,
@@ -35,14 +34,6 @@ import {
 import { useTranslation } from "react-i18next"
 import { NavLink, Outlet, useLocation } from "react-router-dom"
 
-import {
-  isMacDesktopHost,
-  supportsDesktopWorkbench,
-} from "@/adapters/desktop/desktop-adapter"
-import {
-  desktopLocalPath,
-  desktopSettingsPath,
-} from "@/features/desktop-workbench/paths"
 import { useAuth } from "@/app/auth-state"
 import { useProductName } from "@/app/product-branding"
 import { PoweredByLinkSense } from "@/components/brand/powered-by-linksense"
@@ -71,13 +62,6 @@ type SettingsNavigationItem = {
   labelKey: string
   descriptionKey: string
   icon: LucideIcon
-}
-
-const desktopSettingsItem: SettingsNavigationItem = {
-  to: desktopSettingsPath,
-  labelKey: "desktopWorkbench.settings.title",
-  descriptionKey: "desktopWorkbench.settings.connection",
-  icon: MonitorIcon,
 }
 
 const personalSettingsItems: SettingsNavigationItem[] = [
@@ -259,7 +243,6 @@ const administratorItems: SettingsNavigationItem[] = [
 export function SettingsShell() {
   const { t } = useTranslation()
   const productName = useProductName()
-  const macDesktopHost = isMacDesktopHost()
   const { user } = useAuth()
   const location = useLocation()
   const [search, setSearch] = useState("")
@@ -283,10 +266,8 @@ export function SettingsShell() {
   const mainRef = useRef<HTMLElement>(null)
   const normalizedSearch = search.trim().toLocaleLowerCase()
   const isActiveAdmin = user?.role === "admin" && user.status === "active"
-  const workbench = supportsDesktopWorkbench()
-  const settingsReturnTo = resolveSettingsReturn(location.state, workbench)
-  const appReturnTo =
-    settingsReturnTo ?? (workbench ? desktopLocalPath : "/conversations/new")
+  const settingsReturnTo = resolveSettingsReturn(location.state)
+  const appReturnTo = settingsReturnTo ?? "/conversations/new"
   const settingsNavigationState: SettingsReturnState | undefined =
     settingsReturnTo ? { settingsReturnTo } : undefined
 
@@ -298,15 +279,15 @@ export function SettingsShell() {
     )
   const personalItems = useMemo(
     () =>
-      filterItems(workbench ? [desktopSettingsItem] : personalSettingsItems),
+      filterItems(personalSettingsItems),
     // Translation changes re-render the component through useTranslation.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [normalizedSearch, t, workbench]
+    [normalizedSearch, t]
   )
   const adminItems = useMemo(
-    () => filterItems(workbench ? [] : administratorItems),
+    () => filterItems(administratorItems),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [normalizedSearch, t, workbench]
+    [normalizedSearch, t]
   )
 
   useEffect(() => {
@@ -323,12 +304,10 @@ export function SettingsShell() {
     <div className="settings-navigation-body">
       <div className="settings-navigation-header">
         <div className="settings-brand-bar -mx-4 hidden h-(--conversation-top-bar-height) items-center border-b border-border px-4 md:flex">
-          {!macDesktopHost && (
-            <ProductLogo
+          <ProductLogo
               productName={productName}
               className="sidebar-brand-logo min-w-0"
-            />
-          )}
+              />
         </div>
         <NavLink
           to={appReturnTo}
@@ -360,7 +339,7 @@ export function SettingsShell() {
           navigationState={settingsNavigationState}
           onNavigate={() => setMobileOpen(false)}
         />
-        {isActiveAdmin && !workbench && (
+        {isActiveAdmin && (
           <SettingsNavigationGroup
             title={t("settings.administrationGroup")}
             items={adminItems}
@@ -464,13 +443,13 @@ export function SettingsShell() {
                 "settings-content-administration"
             )}
           >
-            {!workbench && location.pathname !== "/admin/system-update" && (
+            {location.pathname !== "/admin/system-update" && (
               <SystemUpdateNotice />
             )}
             <Outlet />
           </div>
         </main>
-        {!workbench && <PoweredByLinkSense />}
+        <PoweredByLinkSense />
       </div>
     </div>
   )

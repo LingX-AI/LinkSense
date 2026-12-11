@@ -7,7 +7,6 @@ import {
   rememberExternalLoginReturn,
 } from "@/app/external-login-destination"
 import { browserExtensionSettingsPath } from "@/features/browser-use/settings-path"
-import { desktopRemotePath } from "@/features/desktop-remote/paths"
 
 describe("external sign-in destinations", () => {
   afterEach(() => {
@@ -15,7 +14,7 @@ describe("external sign-in destinations", () => {
     vi.useRealTimers()
   })
 
-  it.each([desktopRemotePath, browserExtensionSettingsPath])(
+  it.each([browserExtensionSettingsPath])(
     "returns to the public setup entry %s after external sign-in",
     (from) => {
       rememberExternalLoginReturn({ from })
@@ -26,16 +25,16 @@ describe("external sign-in destinations", () => {
 
   it("discards account-specific, external, and expired destinations", () => {
     rememberExternalLoginReturn({
-      from: desktopRemotePath,
+      from: browserExtensionSettingsPath,
       fromUserId: "previous-account",
     })
     expect(externalLoginDestination()).toBe("/conversations/new")
 
-    rememberExternalLoginReturn({ from: "//other.example.test/desktop/remote" })
+    rememberExternalLoginReturn({ from: "//other.example.test/browser-extension" })
     expect(externalLoginDestination()).toBe("/conversations/new")
 
     vi.useFakeTimers()
-    rememberExternalLoginReturn({ from: desktopRemotePath })
+    rememberExternalLoginReturn({ from: browserExtensionSettingsPath })
     vi.advanceTimersByTime(15 * 60_000)
     expect(externalLoginDestination()).toBe("/conversations/new")
   })
