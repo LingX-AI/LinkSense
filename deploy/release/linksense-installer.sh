@@ -122,7 +122,15 @@ check_release_storage() {
   docker_root=$(docker info --format '{{.DockerRootDir}}')
   if [ "$HOST_OS" = Linux ] && [ -d "$docker_root" ]; then
     host_storage "$docker_root" "$((disk_gib * 1024 * 1024))" "$inode_reserve"
-    if [ -d /var/lib/containerd ]; then host_storage /var/lib/containerd "$((disk_gib * 1024 * 1024))" "$inode_reserve"; fi
+    # Docker 29 can keep its images in a containerd root outside the default
+    # directory. A configuration that cannot be read, or that failed on the way
+    # out, falls back to that default rather than trusting a partial dump; a
+    # missing directory is still not checked.
+    containerd_root=
+    containerd_config=$(containerd config dump 2>/dev/null) && \
+      containerd_root=$(printf '%s\n' "$containerd_config" | sed -nE "s/^root = ['\"]([^'\"]+)['\"]\$/\\1/p" | head -n 1)
+    containerd_root=${containerd_root:-/var/lib/containerd}
+    if [ -d "$containerd_root" ]; then host_storage "$containerd_root" "$((disk_gib * 1024 * 1024))" "$inode_reserve"; fi
   else
     pull_image IMAGE_BUSYBOX
     disk_stats=$(docker run --pull=never --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges:true --memory 64m --pids-limit 16 "$IMAGE_BUSYBOX" sh -ec 'df -Pk /; df -Pi /') || host_fail storage Docker_VM
@@ -1513,6 +1521,9 @@ pull_release_batch() {
   batch_keys=$*
   HOST_TRANSFER_ACTIVE_FILE=$pull_results/active
   : > "$HOST_TRANSFER_ACTIVE_FILE"
+  # Concurrent pulls share one stall clock: a queued pull is not a failed source.
+  HOST_PULL_PROGRESS_DIR=$(mktemp -d "$pull_results/progress.XXXXXX")
+  export HOST_PULL_PROGRESS_DIR
   pull_interrupted=false
   # Defer exit until each newly launched child has been registered.
   trap 'pull_interrupted=true' HUP INT TERM
@@ -1529,7 +1540,8 @@ pull_release_batch() {
       fi
     done
     RELEASE_DOWNLOAD_JOBS=$pull_active
-    while [ "$#" -gt 0 ] && [ "$pull_count" -lt 4 ] && [ "$pull_interrupted" = false ]; do
+    # Docker downloads three layers per pull at most; two pulls keep every queue short.
+    while [ "$#" -gt 0 ] && [ "$pull_count" -lt 2 ] && [ "$pull_interrupted" = false ]; do
       release_key=$1
       shift
       if [ "$release_key" != tokenizer ]; then
@@ -1555,6 +1567,8 @@ pull_release_batch() {
   trap 'exit 130' HUP INT TERM
   [ "$pull_interrupted" = false ] || exit 130
   HOST_TRANSFER_ACTIVE_FILE=
+  rm -r "$HOST_PULL_PROGRESS_DIR"
+  HOST_PULL_PROGRESS_DIR=
 
   # Install persists selected references only after all downloads succeed.
   for release_key in $batch_keys; do

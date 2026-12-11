@@ -144,10 +144,12 @@ fall back to HTTP/1.1. Authentication, certificate and integrity failures stop.
 Digest-keyed cached resources are verified before reuse. Partial known-digest
 files can resume, but must pass the final hash; rejected ranges restart cleanly.
 
-Images are pinned by digest and reused when present. Up to four downloads run
-at once, including Full's tokenizer. Image pulls have a 20-minute per-source
-cap within a 45-minute phase deadline. Docker commands have deadlines, and
-readiness requests bypass shell proxies for loopback.
+Images are pinned by digest and reused when present. Up to two downloads run
+at once, including Full's tokenizer. Image pulls are bounded by the stall and
+deadline rules described under
+[Registry mirrors for release images](#registry-mirrors-for-release-images).
+Docker commands have deadlines, and readiness requests bypass shell proxies for
+loopback.
 
 ## Network and proxies
 
@@ -206,7 +208,7 @@ every existing property (the example address must be replaced):
 
 Engine-level Docker Hub mirrors do not automatically accelerate GHCR or GitHub
 downloads. The installer does not change Engine settings, restart Docker, disable
-TLS checks, or print proxy credentials.
+TLS checks, or read proxy credentials itself.
 
 ### Registry mirrors for release images
 
@@ -218,12 +220,26 @@ Both references carry the same immutable digest, so either source pulls
 identical bytes. Gateway and BusyBox start alongside larger images so a
 registry failure can surface early while the longest downloads are underway.
 
-Using `script` (provided by macOS or util-linux), Docker's progress is observed:
-a pull without download or extraction progress for the first 30 seconds is
-stopped, then the original registry is tried. A cached layer alone does not
-count as progress. A progressing candidate may continue for up to 20 minutes.
-If `script` is missing, preflight asks for it before creating installation
-state rather than silently dropping the start timeout.
+Using `script` (provided by macOS or util-linux), Docker's progress is observed.
+When several images download together, they share one stall budget: a pull is
+stopped only when none of them has reported new downloaded or extracted bytes
+for 20 minutes, and the original registry is then tried. Docker downloads three
+layers per pull at most and prints nothing for a layer that is waiting its
+turn, so a pull that is merely queued behind another is no longer mistaken for
+a dead source on a slow link. Metadata lines and already-cached layers do not
+count as progress, and neither does a redraw of an unchanged byte count. The
+same budget bounds a pull on its own. Every batch still ends at the 45-minute
+phase deadline. If `script` is missing, preflight asks for it before creating
+installation state.
+
+When a source fails, the installer prints the last lines of that pull's output
+before it tries the next source, so that the Docker error, or the layer and byte
+count a stalled pull stopped at, can be read from the install log. Terminal
+control sequences and blank lines are removed, each line is cut at 200
+characters, and an unavailable credential helper keeps its own message. The
+lines are Docker's own output and are shown as Docker printed them: an Engine
+proxy whose credentials appear in its error text appears in the install log too,
+so such logs should be shared with care.
 
 The same immutable digest is required at every registry. The verified release
 manifest is unchanged; Compose and the Runner use the verified image reference
