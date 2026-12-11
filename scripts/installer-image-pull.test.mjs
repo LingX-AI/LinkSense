@@ -25,7 +25,9 @@ function directory(t) {
   return dir
 }
 function run(source, environment = {}, args = []) {
-  return spawnSync(process.env.LINKSENSE_TEST_SHELL ?? "/bin/sh", ["-c", `set -eu\n${helpers}\n${source}`, "sh", ...args], {
+  // Large fixtures can exceed Linux's per-argument size limit.
+  return spawnSync(process.env.LINKSENSE_TEST_SHELL ?? "/bin/sh", ["-s", "--", ...args], {
+    input: `set -eu\n${helpers}\n${source}`,
     encoding: "utf8", timeout: 15000,
     env: {
       ...process.env,
