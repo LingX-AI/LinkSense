@@ -31,6 +31,24 @@ afterEach(async () => {
 });
 
 describe("Weixin typing lifecycle", () => {
+  it("sends the completion notice and cancels typing when there is no reply text", async () => {
+    const harness = createHarness();
+    const runtime = harness.createRuntime();
+    await runtime.start();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(harness.typingStatuses()).toEqual(["typing"]);
+
+    harness.state.outcome = { status: "completed", text: null };
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(harness.client.sendText).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        text: "任务已完成，但没有可发送的文本回复，请在 LinkSense 中查看详情。",
+      }),
+    );
+    expect(harness.repository.markDeliverySent).toHaveBeenCalledOnce();
+    expect(harness.typingStatuses()).toEqual(["typing", "cancel"]);
+  });
+
   it("does not send a queued keepalive after the final reply and cancellation", async () => {
     const harness = createHarness();
     const runtime = harness.createRuntime();
