@@ -298,7 +298,7 @@ export class SystemService {
 
   private async probeAvailableAiHarnesses(): Promise<AiHarnessKind[] | null> {
     const { value: health } = await probeValue(
-      () => this.runner.health({ includeResourceUsage: false }),
+      () => this.runner.health({ includeResourceUsage: false, includeAiHarnesses: true }),
       "RUNNER_UNAVAILABLE",
     )
     return health?.status === "available" ? health.available_ai_harnesses ?? null : null

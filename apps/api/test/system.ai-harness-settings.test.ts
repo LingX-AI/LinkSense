@@ -96,6 +96,7 @@ describe("default AI harness settings", () => {
     await expect(fresh.service().getAiHarnessSettings()).resolves.toEqual({
       selected: null, effective: "codex", available: ["codex", "pi"], selection_required: true, environment_override: false,
     })
+    expect(fresh.health).toHaveBeenCalledWith({ includeResourceUsage: false, includeAiHarnesses: true })
 
     const upgraded = fixture({ system_initialized: true, organization_display_name: "Example" })
     for (const harness of ["codex", "pi", "dsh"] as const) {

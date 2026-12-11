@@ -1939,7 +1939,10 @@ export function buildRunnerServer(
     },
   );
 
-  app.get("/health/ready", { logLevel: "warn" }, async (_request, reply) => {
+  app.get("/health/ready", { logLevel: "warn" }, async (request, reply) => {
+    const query = z.object({ include_ai_harnesses: z.literal("true").optional() }).safeParse(request.query);
+    if (!query.success) return reply.code(400).send({ error_code: "INVALID_INPUT" });
+    const probeOptionalHarnesses = mixedRuntimes && query.data.include_ai_harnesses === "true";
     const checkedAt = new Date().toISOString();
     const [workspace, codexHome] = await Promise.all([
       probeDirectories(
@@ -1957,7 +1960,7 @@ export function buildRunnerServer(
             cached: false,
           },
       Promise.all(alternativeAiHarnessSchema.options.map(async (harness) => {
-        if (!mixedRuntimes && harness !== fallbackHarness) return null;
+        if (!probeOptionalHarnesses && harness !== fallbackHarness) return null;
         return harnessRuntimes[harness]?.probeStartup().then(() => harness, () => null);
       })),
     ]);

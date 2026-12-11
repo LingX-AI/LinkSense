@@ -1136,12 +1136,14 @@ export class RunnerClient {
     }).then((result) => runnerMcpStdioProbeResultSchema.parse(result));
   }
 
-  health(options: { includeResourceUsage?: boolean } = {}) {
-    const pathname = options.includeResourceUsage === false
-      ? "/health/ready"
-      : "/health/ready?include_resource_usage=true";
+  health(options: { includeResourceUsage?: boolean; includeAiHarnesses?: boolean } = {}) {
+    const query = new URLSearchParams();
+    if (options.includeResourceUsage !== false) query.set("include_resource_usage", "true");
+    if (options.includeAiHarnesses) query.set("include_ai_harnesses", "true");
+    const pathname = query.size ? `/health/ready?${query}` : "/health/ready";
     return this.request<unknown>(pathname, "GET", undefined, {
       acceptErrorResponse: true,
+      ...(options.includeAiHarnesses ? { coldStart: true } : {}),
     }).then((result) => runnerHealthSchema.parse(result));
   }
 

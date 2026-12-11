@@ -699,7 +699,11 @@ describe("RunnerClient health", () => {
     expect(fetchMock).toHaveBeenCalledOnce();
   });
 
-  it.each([true, false])("requests resource diagnostics only when enabled (%s)", async (includeResourceUsage) => {
+  it.each([
+    { includeResourceUsage: true },
+    { includeResourceUsage: false },
+    { includeResourceUsage: false, includeAiHarnesses: true },
+  ])("requests only enabled readiness checks (%o)", async (options) => {
     const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(jsonResponse({
       status: "available",
       checked_at: "2026-07-16T00:00:00.000Z",
@@ -714,9 +718,10 @@ describe("RunnerClient health", () => {
       turn_start_contract_version: RUNNER_TURN_START_CONTRACT_VERSION,
     }));
     vi.stubGlobal("fetch", fetchMock);
-    await new RunnerClient(testConfig()).health({ includeResourceUsage });
+    await new RunnerClient(testConfig()).health(options);
     const url = new URL(String(fetchMock.mock.calls[0]?.[0]));
-    expect(url.searchParams.get("include_resource_usage")).toBe(includeResourceUsage ? "true" : null);
+    expect(url.searchParams.get("include_resource_usage")).toBe(options.includeResourceUsage ? "true" : null);
+    expect(url.searchParams.get("include_ai_harnesses")).toBe(options.includeAiHarnesses ? "true" : null);
   });
 
   it("accepts the development runner instance identifier and measured CPU quota usage", async () => {

@@ -111,9 +111,15 @@ export function buildControllerServer(
     "/health/ready",
     { logLevel: "warn" },
     async (request, reply) => {
-      const query = z.object({ include_resource_usage: z.literal("true").optional() }).safeParse(request.query)
+      const query = z.object({
+        include_resource_usage: z.literal("true").optional(),
+        include_ai_harnesses: z.literal("true").optional(),
+      }).safeParse(request.query)
       if (!query.success) return reply.code(400).send({ error_code: "INVALID_INPUT" })
-      const result = await workers.health({ includeResourceUsage: query.data.include_resource_usage === "true" })
+      const result = await workers.health({
+        includeResourceUsage: query.data.include_resource_usage === "true",
+        ...(query.data.include_ai_harnesses ? { includeAiHarnesses: true } : {}),
+      })
       return reply.code(result.statusCode).send({
         ...result.body,
         ...(config.LINKSENSE_RUNNER_INSTANCE_ID

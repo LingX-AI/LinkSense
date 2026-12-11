@@ -360,6 +360,19 @@ describe("controller authentication and routing", () => {
     await server.close()
   })
 
+  it("requests harness availability only with an authenticated explicit query", async () => {
+    const { server, health } = await createServer()
+    const url = "/health/ready?include_ai_harnesses=true"
+    const headers = { authorization: `Bearer ${secret}` }
+    expect((await server.inject({ url })).statusCode).toBe(401)
+    expect(health).not.toHaveBeenCalled()
+    expect((await server.inject({ url, headers })).statusCode).toBe(200)
+    expect(health).toHaveBeenCalledWith({ includeResourceUsage: false, includeAiHarnesses: true })
+    expect((await server.inject({ url: "/health/ready?include_ai_harnesses=invalid", headers })).statusCode).toBe(400)
+    expect(health).toHaveBeenCalledOnce()
+    await server.close()
+  })
+
   it("serves the model catalog captured by the startup app-server probe", async () => {
     const catalog = {
       models: [

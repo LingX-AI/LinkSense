@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 
+import type { AlternativeAiHarness } from "@linksense/shared";
 import pino from "pino";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -1167,7 +1168,9 @@ describe("runner health", () => {
     const pool = createPool(workspaceManager, { childProcessFactory: fakeAppServer([], []) });
     const spawnChild = vi.fn(() => fakeHarnessChild('{"type":"ready"}\n'));
     const runtime = createHarnessRuntime(workspaceManager, spawnChild);
-    const server = buildRunnerServer(config, pool, workspaceManager, undefined, undefined, undefined, undefined, { pi: runtime });
+    const spawnDsh = vi.fn(() => fakeHarnessChild('{"type":"ready"}\n'));
+    const dsh = createHarnessRuntime(workspaceManager, spawnDsh, "dsh");
+    const server = buildRunnerServer(config, pool, workspaceManager, undefined, undefined, undefined, undefined, { pi: runtime, dsh });
     const headers = { authorization: `Bearer ${config.LINKSENSE_RUNNER_SHARED_SECRET}`, "x-linksense-owner-id": ownerId };
     try {
       const shallow = await server.inject({ method: "GET", url: "/health/state", headers });
@@ -1180,6 +1183,13 @@ describe("runner health", () => {
         expect(ready.json()).toMatchObject({ ai_harness: "pi", available_ai_harnesses: ["codex", "pi"] });
       }
       expect(spawnChild).toHaveBeenCalledOnce();
+      expect(spawnDsh).not.toHaveBeenCalled();
+
+      const choices = await server.inject({ url: "/health/ready?include_ai_harnesses=true", headers });
+      expect(choices.statusCode).toBe(200);
+      expect(choices.json()).toMatchObject({ available_ai_harnesses: ["codex", "pi", "dsh"] });
+      expect(spawnChild).toHaveBeenCalledOnce();
+      expect(spawnDsh).toHaveBeenCalledOnce();
 
       for (const route of ["runtime/prewarm", "fork"]) {
         const missingBody = await server.inject({
@@ -1622,9 +1632,10 @@ function createHarnessRuntime(
     output: PassThrough;
     closed: Promise<number | null>;
   },
+  harness: AlternativeAiHarness = "pi",
 ) {
   return new HarnessRuntime({
-    harness: "pi",
+    harness,
     dshBootstrapDirectory: "/opt/linksense/dsh",
     processLimit: 1,
     workspaceManager,

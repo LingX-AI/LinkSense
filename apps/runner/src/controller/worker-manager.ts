@@ -147,6 +147,7 @@ export class WorkerManager {
   private runtimeProbeCheckedAt: string | undefined
   private runtimeModelCatalog: CodexModelReasoningCatalog | undefined
   private availableHarnesses: AiHarnessKind[] = []
+  private harnessAvailabilityProbe: Promise<void> | undefined
 
   constructor(
     private readonly config: RunnerConfig,
@@ -167,6 +168,7 @@ export class WorkerManager {
     this.runtimeProbeCheckedAt = undefined
     this.runtimeModelCatalog = undefined
     this.availableHarnesses = []
+    this.harnessAvailabilityProbe = undefined
     await this.assertInfrastructure()
     if (this.options.repairExistingUserDirectories) {
       await this.options.repairExistingUserDirectories()
@@ -207,7 +209,9 @@ export class WorkerManager {
       tasks,
       Math.min(20, this.config.LINKSENSE_MAX_CONCURRENT_CONVERSATIONS),
     )
-    await this.probeWorkerRuntime()
+    const startup = await this.probeWorkerRuntime()
+    this.runtimeModelCatalog = startup?.model_catalog
+    this.availableHarnesses = startup?.available_ai_harnesses ?? []
     this.runtimeProbeCheckedAt = new Date().toISOString()
   }
 
@@ -621,7 +625,7 @@ export class WorkerManager {
     return this.runtimeModelCatalog
   }
 
-  async health(options: { includeResourceUsage?: boolean } = {}): Promise<{
+  async health(options: { includeResourceUsage?: boolean; includeAiHarnesses?: boolean } = {}): Promise<{
     statusCode: 200 | 503
     body: Record<string, unknown>
   }> {
@@ -631,6 +635,9 @@ export class WorkerManager {
       await this.assertInfrastructure()
     } catch {
       dependenciesAvailable = false
+    }
+    if (dependenciesAvailable && this.runtimeProbeCheckedAt !== undefined && options.includeAiHarnesses) {
+      await this.probeHarnessAvailability()
     }
     const healthResults = await Promise.all(
       [...this.workers.values()].map(async (worker) => {
@@ -1086,7 +1093,19 @@ export class WorkerManager {
     }
   }
 
-  private async probeWorkerRuntime(): Promise<void> {
+  private probeHarnessAvailability(): Promise<void> {
+    // Agent settings share one full probe. Controller startup and ordinary
+    // readiness only wait for the runtime configured at startup.
+    this.harnessAvailabilityProbe ??= this.probeWorkerRuntime(true).then((health) => {
+      this.availableHarnesses = health?.available_ai_harnesses ?? this.availableHarnesses
+    }).catch((error: unknown) => {
+      this.harnessAvailabilityProbe = undefined
+      this.logger.warn({ errorClass: error instanceof Error ? error.name : "unknown" }, "optional harness probe failed")
+    })
+    return this.harnessAvailabilityProbe
+  }
+
+  private async probeWorkerRuntime(includeAiHarnesses = false): Promise<WorkerHealth | undefined> {
     if (this.options.probeWorkerRuntime) {
       await this.options.probeWorkerRuntime()
       return
@@ -1124,9 +1143,7 @@ export class WorkerManager {
         cleanupPending: false,
       }
       workerRemoved = false
-      const health = await this.waitUntilReady(worker)
-      this.runtimeModelCatalog = health.model_catalog
-      this.availableHarnesses = health.available_ai_harnesses ?? []
+      return await this.waitForHealthPath(worker, includeAiHarnesses ? "/health/ready?include_ai_harnesses=true" : "/health/ready")
     } finally {
       if (worker) {
         this.workers.set(worker.storageKey, worker)
@@ -1137,17 +1154,13 @@ export class WorkerManager {
     }
   }
 
-  private async waitUntilReady(worker: ManagedWorker): Promise<WorkerHealth> {
-    return this.waitForHealthPath(worker, "/health/ready")
-  }
-
   private async waitUntilStateReady(worker: ManagedWorker, trace?: WorkerRequestTrace): Promise<WorkerHealth> {
     return this.waitForHealthPath(worker, "/health/state", trace)
   }
 
   private async waitForHealthPath(
     worker: ManagedWorker,
-    healthPath: "/health/ready" | "/health/state",
+    healthPath: "/health/ready" | "/health/ready?include_ai_harnesses=true" | "/health/state",
     trace?: WorkerRequestTrace,
   ): Promise<WorkerHealth> {
     return measureWorkerStage(this.logger, worker.name, trace, "ready", async () => {
