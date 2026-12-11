@@ -14,10 +14,20 @@ function fn(name) {
   assert.ok(match, name)
   return match[0]
 }
+// Run from a file: Linux limits one `sh -c` argument to 128 KiB, and exec then
+// fails with E2BIG before the shell starts. The bundled helpers are near that
+// limit, so a larger argument string would silently lose every fixture.
 function run(source, environment = {}) {
-  return spawnSync("/bin/sh", ["-c", `set -eu\n${helpers}\n${source}`], {
-    encoding: "utf8", timeout: 10000, env: { ...process.env, LINKSENSE_CLI_LANGUAGE: "en-US", LINKSENSE_PROXY_HINT: "off", ...environment },
-  })
+  const dir = mkdtempSync(path.join(tmpdir(), "linksense-host-script-"))
+  const script = path.join(dir, "fixture.sh")
+  writeFileSync(script, `set -eu\n${helpers}\n${source}`)
+  try {
+    return spawnSync("/bin/sh", [script], {
+      encoding: "utf8", timeout: 10000, env: { ...process.env, LINKSENSE_CLI_LANGUAGE: "en-US", LINKSENSE_PROXY_HINT: "off", ...environment },
+    })
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
 }
 function directory(t) {
   const dir = mkdtempSync(path.join(tmpdir(), "linksense-host-"))

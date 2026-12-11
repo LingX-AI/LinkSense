@@ -24,17 +24,28 @@ function directory(t) {
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   return dir
 }
+// The helpers are too large for a single `sh -c` argument: Linux limits one
+// argument string to 128 KiB (MAX_ARG_STRLEN) and exec fails with E2BIG, which
+// spawnSync reports as a null status without any stderr. A script file has no
+// such limit, so the bundled helpers and every fixture keep working as they grow.
 function run(source, environment = {}, args = []) {
-  return spawnSync(process.env.LINKSENSE_TEST_SHELL ?? "/bin/sh", ["-c", `set -eu\n${helpers}\n${source}`, "sh", ...args], {
-    encoding: "utf8", timeout: 15000,
-    env: {
-      ...process.env,
-      LINKSENSE_CLI_LANGUAGE: "en-US",
-      LINKSENSE_IMAGE_MIRROR: "",
-      LINKSENSE_PROXY_HINT: "off",
-      ...environment,
-    },
-  })
+  const dir = mkdtempSync(path.join(tmpdir(), "linksense-image-pull-script-"))
+  const script = path.join(dir, "fixture.sh")
+  writeFileSync(script, `set -eu\n${helpers}\n${source}`)
+  try {
+    return spawnSync(process.env.LINKSENSE_TEST_SHELL ?? "/bin/sh", [script, ...args], {
+      encoding: "utf8", timeout: 15000,
+      env: {
+        ...process.env,
+        LINKSENSE_CLI_LANGUAGE: "en-US",
+        LINKSENSE_IMAGE_MIRROR: "",
+        LINKSENSE_PROXY_HINT: "off",
+        ...environment,
+      },
+    })
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
 }
 // A killed PTY client can linger as a zombie until the system reaps it, so
 // assert that it never survives the attempt rather than that it is already
