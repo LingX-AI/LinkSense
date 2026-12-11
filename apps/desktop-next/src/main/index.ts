@@ -1,0 +1,1327 @@
+import { app, BrowserWindow, dialog, ipcMain, nativeTheme, protocol, shell } from 'electron'
+import { execFileSync } from 'node:child_process'
+import { existsSync, mkdirSync } from 'node:fs'
+import { writeFile } from 'node:fs/promises'
+import path from 'node:path'
+import { CoreClient, CoreError } from './core-client'
+import { codexHomePath, runtimeHomePath } from './desktop-paths'
+import {
+  LinkSenseAuthClient,
+  LinkSenseSessionExpiredError,
+} from './linksense-auth'
+import { LinkSenseCloudClient } from './linksense-cloud'
+import { LinkSenseCapabilitiesClient } from './linksense-capabilities'
+import { LinkSenseSitesClient } from './linksense-sites'
+import { LinkSenseAutomationsClient } from './linksense-automations'
+import { LinkSenseKnowledgeClient } from './linksense-knowledge'
+import { LinkSenseModelsClient } from './linksense-models'
+import { clearServerModel, saveServerModel } from './server-model'
+import {
+  cloudFileMetadata,
+  downloadCloudFile,
+  inspectCloudFile,
+  parseFileReference,
+  uploadCloudFile,
+} from './linksense-file-host'
+import { pruneCloudPreviewCache } from './cloud-file-transfer'
+import { inspectLinkSenseInstance } from './linksense-instance'
+import { LinkSenseSessionStore } from './linksense-session-store'
+import { saveDiagramSvg } from './save-diagram'
+import { saveImageAttachment } from './save-image'
+import { agentHostProfiles } from './agent-host-profiles'
+import { CodexHostClient } from './codex-host'
+import { BrowserHost } from './browser-host'
+import { ComputerHost } from './computer-host'
+import { createDesktopShell } from './desktop-shell'
+import type { BrowserCommand } from '../shared/browser'
+import { resolveProjectFile } from './project-file-host'
+import { taskFileRoot } from './task-file-context'
+import { resolveClaudeBinary } from './claude-binary'
+import {
+  applyModelProviderInput,
+  discoverModelProviderModels,
+  loadModelProviderSettings,
+  saveModelProviderSettings,
+  summarizeModelProviders,
+} from './model-providers'
+import { checkForUpdate } from './updates'
+import type {
+  DiscoverModelsInput,
+  LinkSenseServerModel,
+  SaveModelProvidersInput,
+} from '../shared/model-providers'
+import type {
+  LinkSenseCapabilityListInput,
+  LinkSenseMarketplaceListInput,
+} from '../shared/capabilities'
+import type { LinkSenseSiteListInput } from '../shared/sites'
+import type { LinkSenseKnowledgeListInput } from '../shared/knowledge'
+import {
+  inspectProjectFilePreview,
+  installProjectFileProtocol,
+  projectFileScheme,
+} from './project-file-preview'
+import {
+  artifactScheme,
+  forgetArtifactGrants,
+  grantArtifactPath,
+  inspectArtifact,
+  installArtifactProtocol,
+  resolveArtifactPath,
+} from './artifact-host'
+import type {
+  CodexHostCapabilities,
+  CodexMcpServerSummary,
+  CodexSkillSummary,
+} from '../shared/protocol'
+
+let win: BrowserWindow | null = null
+let core: CoreClient | null = null
+/** Resolved once at startup; null disables the Claude runtime in the UI. */
+let resolvedClaudeBinary: string | null = null
+let desktopShell: ReturnType<typeof createDesktopShell> | null = null
+let linkSense: LinkSenseAuthClient | null = null
+let linkSenseCloud: LinkSenseCloudClient | null = null
+let linkSenseCapabilities: LinkSenseCapabilitiesClient | null = null
+let linkSenseSites: LinkSenseSitesClient | null = null
+let linkSenseAutomations: LinkSenseAutomationsClient | null = null
+let linkSenseKnowledge: LinkSenseKnowledgeClient | null = null
+let linkSenseModels: LinkSenseModelsClient | null = null
+let pendingLinkSenseUrl: string | null = null
+let cloudStream: {
+  conversationId: string
+  controller: AbortController
+  generation: number
+} | null = null
+let cloudStreamGeneration = 0
+const codexHost = new CodexHostClient()
+const browserHost = new BrowserHost(
+  state => win?.webContents.send('browser:state', state),
+  frame => win?.webContents.send('browser:frame', frame),
+)
+const computerHost = new ComputerHost()
+
+app.setName('LinkSense')
+if (process.platform === 'win32') app.setAppUserModelId('org.linksense.desktop')
+
+// Allows isolated desktop integration tests without touching the user's Chats.
+if (process.env.LINKSENSE_DATA_DIR) app.setPath('userData', path.resolve(process.env.LINKSENSE_DATA_DIR))
+
+protocol.registerSchemesAsPrivileged([artifactScheme(), projectFileScheme()])
+
+function linkSenseStatus() {
+  return linkSense?.status() ?? {
+    origin: null,
+    instance: null,
+    user: null,
+    signedIn: false,
+    bootstrap: null,
+  }
+}
+
+function broadcastLinkSenseStatus(): void {
+  win?.webContents.send('linksense:status', linkSenseStatus())
+}
+
+function stopLinkSenseCloudEvents(): void {
+  cloudStreamGeneration += 1
+  cloudStream?.controller.abort()
+  cloudStream = null
+}
+
+async function withLinkSenseSession<T>(operation: () => Promise<T>): Promise<T> {
+  try {
+    return await operation()
+  } catch (error) {
+    if (error instanceof LinkSenseSessionExpiredError) {
+      stopLinkSenseCloudEvents()
+      broadcastLinkSenseStatus()
+    }
+    throw error
+  }
+}
+
+async function refreshServerModel(): Promise<LinkSenseServerModel | null> {
+  const dataDir = app.getPath('userData')
+  if (!linkSenseModels || !linkSense?.status().signedIn) {
+    clearServerModel(dataDir)
+    return null
+  }
+  try {
+    const preference = await linkSenseModels.preference()
+    if (preference.configured && preference.model) {
+      saveServerModel(dataDir, preference.model)
+    } else {
+      clearServerModel(dataDir)
+    }
+    return preference
+  } catch (error) {
+    console.error('[main] LinkSense server model refresh failed:', error)
+    return null
+  }
+}
+
+function handleLinkSenseUrl(rawUrl: string): void {
+  if (!linkSense) {
+    pendingLinkSenseUrl = rawUrl
+    return
+  }
+  void linkSense
+    .handleCallback(rawUrl)
+    .then((handled) => {
+      if (handled) broadcastLinkSenseStatus()
+    })
+    .catch((error) => {
+      console.error('[main] LinkSense callback failed:', error)
+    })
+}
+
+app.on('open-url', (event, url) => {
+  event.preventDefault()
+  handleLinkSenseUrl(url)
+})
+
+function grantFromArtifactPart(taskId: unknown, partValue: unknown): void {
+  if (typeof taskId !== 'string' || partValue == null || typeof partValue !== 'object') return
+  const part = partValue as { type?: unknown; kind?: unknown; data?: unknown }
+  if (part.type !== 'event' || typeof part.kind !== 'string' || !part.kind.startsWith('artifact.')) return
+  if (part.data == null || typeof part.data !== 'object') return
+  const data = part.data as { artifact?: { path?: unknown }; artifacts?: Array<{ path?: unknown }> }
+  grantArtifactPath(taskId, data.artifact?.path)
+  for (const artifact of Array.isArray(data.artifacts) ? data.artifacts : []) {
+    grantArtifactPath(taskId, artifact.path)
+  }
+}
+
+function grantFromCoreNotification(method: string, params: unknown): void {
+  if (method !== 'chat.update' || params == null || typeof params !== 'object') return
+  const update = params as { task_id?: unknown; part?: unknown }
+  grantFromArtifactPart(update.task_id, update.part)
+}
+
+function grantFromHistory(result: unknown): void {
+  if (!Array.isArray(result)) return
+  for (const messageValue of result) {
+    if (messageValue == null || typeof messageValue !== 'object') continue
+    const message = messageValue as { task_id?: unknown; parts?: unknown[] }
+    for (const part of Array.isArray(message.parts) ? message.parts : []) {
+      grantFromArtifactPart(message.task_id, part)
+    }
+  }
+}
+
+// Only the application main frame can control browsers; never preview iframes.
+function assertBrowserSender(event: Electron.IpcMainInvokeEvent) {
+  if (!win || event.sender !== win.webContents || event.senderFrame !== win.webContents.mainFrame)
+    throw new Error('Untrusted browser controller')
+}
+ipcMain.handle('browser:list', event => { assertBrowserSender(event); return browserHost.list() })
+ipcMain.handle('browser:create', async (event, taskId: string) => {
+  assertBrowserSender(event)
+  const root = await fileRoot(taskId)
+  browserHost.ensure(taskId, root)
+  return browserHost.command(taskId, { type: 'new' })
+})
+ipcMain.handle('browser:command', async (event, taskId: string, command: BrowserCommand) => {
+  assertBrowserSender(event)
+  return browserHost.command(taskId, command)
+})
+ipcMain.handle('computer:status', event => {
+  assertBrowserSender(event)
+  return computerHost.status()
+})
+ipcMain.handle('computer:request-permissions', event => {
+  assertBrowserSender(event)
+  return computerHost.requestPermissions()
+})
+ipcMain.handle('computer:open-permission-guide', event => {
+  assertBrowserSender(event)
+  return computerHost.openPermissionGuide()
+})
+
+function resolveCoreBinary(): string {
+  if (process.env.LINKSENSE_CORE_BIN) return process.env.LINKSENSE_CORE_BIN
+  const dev = path.resolve(app.getAppPath(), 'core', 'target', 'release', 'linksense-core')
+  if (!app.isPackaged && existsSync(dev)) return dev
+  return path.join(process.resourcesPath, 'linksense-core')
+}
+
+/**
+ * PATH as the user's login shell sees it. An app launched from the Dock or Finder gets a
+ * bare one, which is where the agents look for `git` and the tools they run.
+ */
+function shellPath(): string | null {
+  if (process.platform === 'win32') return null
+  const sh = process.env.SHELL || '/bin/zsh'
+  try {
+    const out = execFileSync(sh, ['-ilc', 'echo -n "$PATH"'], {
+      encoding: 'utf8',
+      timeout: 5000,
+      stdio: ['ignore', 'pipe', 'ignore'],
+    }).trim()
+    return out || null
+  } catch {
+    return null
+  }
+}
+
+function packagedCodexBinary(): string | null {
+  if (!app.isPackaged) return null
+  const target =
+    process.platform === 'darwin' && process.arch === 'arm64'
+      ? ['@openai/codex-darwin-arm64', 'aarch64-apple-darwin']
+      : process.platform === 'darwin' && process.arch === 'x64'
+        ? ['@openai/codex-darwin-x64', 'x86_64-apple-darwin']
+        : process.platform === 'linux' && process.arch === 'arm64'
+          ? ['@openai/codex-linux-arm64', 'aarch64-unknown-linux-musl']
+          : process.platform === 'linux' && process.arch === 'x64'
+            ? ['@openai/codex-linux-x64', 'x86_64-unknown-linux-musl']
+            : process.platform === 'win32' && process.arch === 'arm64'
+              ? ['@openai/codex-win32-arm64', 'aarch64-pc-windows-msvc']
+              : process.platform === 'win32' && process.arch === 'x64'
+                ? ['@openai/codex-win32-x64', 'x86_64-pc-windows-msvc']
+                : null
+  if (!target) return null
+  const binary = path.join(
+    process.resourcesPath,
+    'app.asar.unpacked',
+    'node_modules',
+    target[0]!,
+    'vendor',
+    target[1]!,
+    'bin',
+    process.platform === 'win32' ? 'codex.exe' : 'codex',
+  )
+  return existsSync(binary) ? binary : null
+}
+
+/**
+ * Core lists every registered runtime as available without probing its binary. Claude Code
+ * is no longer bundled, so it is unavailable when no executable was resolved at startup.
+ */
+function withoutMissingClaude(result: unknown): unknown {
+  if (resolvedClaudeBinary || !Array.isArray(result)) return result
+  for (const agent of result as Array<Record<string, unknown>>)
+    if (agent?.id === 'claude') {
+      agent.available = false
+      agent.hint = 'Install Claude Code to use it in LinkSense.'
+    }
+  return result
+}
+
+function startCore(): CoreClient {
+  const binary = resolveCoreBinary()
+  const dataDir = app.getPath('userData')
+  const codexHome = codexHomePath(dataDir)
+  const runtimeHome = runtimeHomePath(dataDir)
+  mkdirSync(codexHome, { recursive: true })
+  mkdirSync(runtimeHome, { recursive: true })
+  process.env.CODEX_HOME = codexHome
+  const userGitConfig = path.join(app.getPath('home'), '.gitconfig')
+  const shPath = shellPath()
+  if (shPath) process.env.PATH = shPath
+  resolvedClaudeBinary = resolveClaudeBinary({ home: app.getPath('home') })
+  const codexBinary =
+    typeof process.env.LINKSENSE_CODEX_BIN === 'string'
+      ? process.env.LINKSENSE_CODEX_BIN
+      : packagedCodexBinary()
+  const runtimeEnv = {
+    ELECTRON_RUN_AS_NODE: '1',
+    CODEX_HOME: codexHome,
+    HOME: runtimeHome,
+    USERPROFILE: runtimeHome,
+    LINKSENSE_DATA_DIR: dataDir,
+    ...(codexBinary ? { LINKSENSE_CODEX_BIN: codexBinary } : {}),
+    ...(resolvedClaudeBinary ? { LINKSENSE_CLAUDE_BIN: resolvedClaudeBinary } : {}),
+    ...(existsSync(userGitConfig) ? { GIT_CONFIG_GLOBAL: userGitConfig } : {}),
+    ...browserHost.environment(),
+    ...computerHost.runtimeEnvironment(),
+  }
+  codexHost.setEnvironment(runtimeEnv)
+  const args = [
+    '--data-dir',
+    dataDir,
+    '--session-profiles',
+    JSON.stringify(agentHostProfiles()),
+    '--runtimes',
+    JSON.stringify(process.env.LINKSENSE_AGENT_TRANSPORT === 'acp' ? {} : Object.fromEntries(
+      ['codex', 'claude'].map(agent => [agent, {
+        command: process.execPath,
+        args: [path.join(__dirname, 'runtime-worker.js'), agent],
+        env: runtimeEnv,
+      }]),
+    )),
+  ]
+  if (import.meta.env.DEV) console.log(`[main] spawning core: ${binary} ${args.join(' ')}`)
+  const client = new CoreClient(binary, args)
+  const pendingRequests = new Map<string, () => void>()
+
+  client.on('notification', (method: string, params: unknown) => {
+    if (method === 'runtime.request.closed') {
+      const id = (params as { request_id: string }).request_id
+      pendingRequests.get(id)?.()
+    }
+    grantFromCoreNotification(method, params)
+    win?.webContents.send('core:notification', { method, params })
+  })
+
+  client.on('request', (id: number | string, method: string, params: unknown) => {
+    if (!win) {
+      client.respondError(id, -32601, `Method not found: ${method}`)
+      return
+    }
+    if (method === 'elicitation.request') {
+      const request = params as { mode?: unknown; url?: unknown }
+      if (request.mode !== 'form' && request.mode !== 'url') {
+        client.respond(id, { action: 'cancel' })
+        return
+      }
+      const key = String(id)
+      const cleanup = () => {
+        ipcMain.off('core:elicitation-response', onResponse)
+        pendingRequests.delete(key)
+      }
+      const onResponse = (_e: Electron.IpcMainEvent, payload: { key: string; result: unknown }) => {
+        if (payload.key !== key || _e.sender !== win?.webContents) return
+        cleanup()
+        client.respond(id, payload.result ?? { action: 'cancel' })
+      }
+      ipcMain.on('core:elicitation-response', onResponse)
+      pendingRequests.set(key, cleanup)
+      win.webContents.send('core:elicitation-request', { key, params })
+      return
+    }
+    if (method !== 'permission.request') {
+      client.respondError(id, -32601, `Method not found: ${method}`)
+      return
+    }
+    const key = String(id)
+    const cleanup = () => {
+      ipcMain.off('core:permission-response', onResponse)
+      pendingRequests.delete(key)
+    }
+    const onResponse = (_e: Electron.IpcMainEvent, payload: { key: string; result: unknown }) => {
+      if (payload.key !== key || _e.sender !== win?.webContents) return
+      cleanup()
+      client.respond(id, payload.result ?? { option_id: null })
+    }
+    ipcMain.on('core:permission-response', onResponse)
+    pendingRequests.set(key, cleanup)
+    win.webContents.send('core:permission-request', { key, params })
+  })
+
+  client.on('exit', (code: number | null, signal: string | null) => {
+    for (const cleanup of pendingRequests.values()) cleanup()
+    console.error(`[main] core exited: code=${code} signal=${signal}`)
+    win?.webContents.send('core:exited', { code, signal })
+  })
+
+  return client
+}
+
+// Window chrome matches the renderer's theme so there is no flash on launch and the
+// title-bar area (macOS traffic lights sit over the sidebar) blends in.
+const windowBackground = () => (nativeTheme.shouldUseDarkColors ? '#171717' : '#f7f7f8')
+
+function createWindow(): void {
+  win = new BrowserWindow({
+    width: 1200,
+    height: 800,
+    minWidth: 760,
+    minHeight: 520,
+    title: 'LinkSense',
+    icon: desktopShell?.icon,
+    backgroundColor: windowBackground(),
+    titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
+    trafficLightPosition: { x: 16, y: 18 },
+    webPreferences: {
+      preload: path.join(__dirname, '../preload/index.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  })
+
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (url.startsWith('https://')) void shell.openExternal(url)
+    return { action: 'deny' }
+  })
+
+  if (import.meta.env.DEV) {
+    win.webContents.on('console-message', (event) => {
+      console.log(`[renderer:${event.level}] ${event.message}`)
+    })
+  }
+
+  win.on('closed', () => {
+    win = null
+    void browserHost.unwatchAll()
+  })
+  win.webContents.on('render-process-gone', () => { void browserHost.unwatchAll() })
+
+  if (process.env.ELECTRON_RENDERER_URL) {
+    void win.loadURL(process.env.ELECTRON_RENDERER_URL)
+  } else {
+    void win.loadFile(path.join(__dirname, '../renderer/index.html'))
+  }
+}
+
+function showWindow(): void {
+  if (!win || win.isDestroyed()) createWindow()
+  if (win!.isMinimized()) win!.restore()
+  win!.show()
+  win!.focus()
+}
+
+nativeTheme.on('updated', () => {
+  win?.setBackgroundColor(windowBackground())
+})
+
+ipcMain.handle('core:request', async (_e, method: string, params: unknown) => {
+  if (!core) throw new Error('core is not running')
+  try {
+    const result = await core.request(method, params)
+    if (method === 'chat.history') grantFromHistory(result)
+    if (method === 'agent.list') return withoutMissingClaude(result)
+    if (method === 'task.delete' && params != null && typeof params === 'object') {
+      forgetArtifactGrants((params as { task_id?: unknown }).task_id)
+      const taskId = (params as { task_id?: unknown }).task_id
+      if (typeof taskId === 'string') await browserHost.forget(taskId)
+    }
+    return result
+  } catch (err) {
+    // Errors crossing IPC lose their fields; flatten to a message string.
+    if (err instanceof CoreError) throw new Error(`${err.message} (code ${err.code})`)
+    throw err
+  }
+})
+
+ipcMain.handle('dialog:pick-directory', async () => {
+  const opts: Electron.OpenDialogOptions = { properties: ['openDirectory', 'createDirectory'] }
+  const r = win ? await dialog.showOpenDialog(win, opts) : await dialog.showOpenDialog(opts)
+  return r.canceled || r.filePaths.length === 0 ? null : r.filePaths[0]
+})
+
+ipcMain.handle('dialog:pick-files', async () => {
+  const opts: Electron.OpenDialogOptions = {
+    properties: ['openFile', 'openDirectory', 'multiSelections'],
+  }
+  const r = win ? await dialog.showOpenDialog(win, opts) : await dialog.showOpenDialog(opts)
+  return r.canceled ? [] : r.filePaths
+})
+
+ipcMain.handle('linksense:cloud:file-metadata', async (_event, filePath: unknown) =>
+  cloudFileMetadata(filePath),
+)
+
+ipcMain.handle('diagram:save', async (_event, value: unknown) => {
+  const options: Electron.SaveDialogOptions = {
+    title: 'Save diagram',
+    defaultPath: 'diagram.svg',
+    filters: [{ name: 'SVG image', extensions: ['svg'] }],
+  }
+  return saveDiagramSvg(
+    value,
+    () => (win ? dialog.showSaveDialog(win, options) : dialog.showSaveDialog(options)),
+    (filePath, data) => writeFile(filePath, data, 'utf8'),
+  )
+})
+
+ipcMain.handle('image:save', async (_event, value: unknown) => {
+  return saveImageAttachment(
+    value,
+    (image) => {
+      const options: Electron.SaveDialogOptions = {
+        title: 'Save image',
+        defaultPath: image.suggestedName,
+        filters: [{ name: 'Image', extensions: [image.extension] }],
+      }
+      return win ? dialog.showSaveDialog(win, options) : dialog.showSaveDialog(options)
+    },
+    (filePath, data) => writeFile(filePath, data),
+  )
+})
+
+ipcMain.handle('shell:open-external', async (_event, value: unknown) => {
+  if (typeof value !== 'string') throw new Error('Expected an HTTPS URL')
+  const url = new URL(value)
+  const instanceOrigin = linkSense?.status().origin ?? null
+  const isLocalInstance =
+    url.protocol === 'http:' &&
+    instanceOrigin !== null &&
+    url.origin === new URL(instanceOrigin).origin
+  if (url.protocol !== 'https:' && !isLocalInstance) {
+    throw new Error('Only HTTPS URLs or the signed-in LinkSense server can be opened')
+  }
+  await shell.openExternal(url.toString())
+})
+
+const fileRoot = (task: unknown) => taskFileRoot(task, (method, params) => {
+  if (!core) throw new Error('Core is not running')
+  return core.request(method, params)
+})
+
+ipcMain.handle('file:resolve', async (_event, task: unknown, reference: unknown) =>
+  resolveProjectFile(await fileRoot(task), reference),
+)
+
+ipcMain.handle('file:inspect', async (_event, task: unknown, reference: unknown) =>
+  inspectProjectFilePreview(await fileRoot(task), reference),
+)
+
+ipcMain.handle('file:open', async (_event, task: unknown, reference: unknown) => {
+  const file = await resolveProjectFile(await fileRoot(task), reference)
+  if (!file) throw new Error('File is not available in the active project')
+  const error = await shell.openPath(file.path)
+  if (error) throw new Error(error)
+})
+
+ipcMain.handle('file:reveal', async (_event, task: unknown, reference: unknown) => {
+  const file = await resolveProjectFile(await fileRoot(task), reference)
+  if (!file) throw new Error('File is not available in the active project')
+  shell.showItemInFolder(file.path)
+})
+
+const record = (value: unknown): Record<string, unknown> =>
+  value != null && typeof value === 'object' ? (value as Record<string, unknown>) : {}
+
+const list = (value: unknown): unknown[] => (Array.isArray(value) ? value : [])
+
+async function collectCodexPages(method: string, params: Record<string, unknown>): Promise<{ data: unknown[] }> {
+  const data: unknown[] = []
+  const cursors = new Set<string>()
+  let cursor: string | null = null
+  do {
+    const result = record(await codexHost.request(method, { ...params, cursor }))
+    data.push(...list(result.data))
+    cursor = typeof result.nextCursor === 'string' ? result.nextCursor : null
+    if (cursor && cursors.has(cursor)) throw new Error(`${method} returned a repeated cursor`)
+    if (cursor) cursors.add(cursor)
+  } while (cursor)
+  return { data }
+}
+
+ipcMain.handle('codex:capabilities', async (_event, projectPath: unknown) => {
+  const cwds = typeof projectPath === 'string' && projectPath ? [projectPath] : []
+  const calls = await Promise.allSettled([
+    codexHost.request('skills/list', { cwds, forceReload: true }),
+    collectCodexPages('mcpServerStatus/list', { detail: 'toolsAndAuthOnly' }),
+    codexHost.request('app/installed', { forceRefresh: false }),
+  ])
+  const errors = calls.flatMap((result) =>
+    result.status === 'rejected' ? [result.reason instanceof Error ? result.reason.message : String(result.reason)] : [],
+  )
+
+  const skillsResult = calls[0].status === 'fulfilled' ? record(calls[0].value) : {}
+  const skills: CodexSkillSummary[] = list(skillsResult.data).flatMap((entryValue) =>
+    list(record(entryValue).skills).map((skillValue) => {
+      const skill = record(skillValue)
+      return {
+        name: typeof skill.name === 'string' ? skill.name : '',
+        description: typeof skill.description === 'string' ? skill.description : '',
+        path: typeof skill.path === 'string' ? skill.path : '',
+        enabled: skill.enabled !== false,
+        pluginId: typeof skill.pluginId === 'string' ? skill.pluginId : null,
+      }
+    }),
+  )
+
+  const mcpResult = calls[1].status === 'fulfilled' ? record(calls[1].value) : {}
+  const mcpServers: CodexMcpServerSummary[] = list(mcpResult.data).map((serverValue) => {
+    const server = record(serverValue)
+    return {
+      name: typeof server.name === 'string' ? server.name : '',
+      pluginId: typeof server.pluginId === 'string' ? server.pluginId : null,
+      status: typeof server.runtimeStatus === 'string' ? server.runtimeStatus : 'notStarted',
+      toolCount: Object.keys(record(server.tools)).length,
+    }
+  })
+  const appsResult = calls[2].status === 'fulfilled' ? record(calls[2].value) : {}
+  const capability: CodexHostCapabilities = {
+    skills,
+    mcpServers,
+    appCount: list(appsResult.apps).length,
+    errors,
+  }
+  return capability
+})
+
+ipcMain.handle('codex:skill-enabled', async (_event, pathValue: unknown, enabled: unknown) => {
+  if (typeof pathValue !== 'string' || typeof enabled !== 'boolean') throw new Error('Invalid skill update')
+  const result = await codexHost.request<{ effectiveEnabled?: unknown }>('skills/config/write', {
+    path: pathValue,
+    enabled,
+  })
+  return result.effectiveEnabled === true
+})
+
+ipcMain.handle('model-providers:get', () =>
+  summarizeModelProviders(loadModelProviderSettings(app.getPath('userData'))),
+)
+
+ipcMain.handle('model-providers:save', (_event, input: unknown) => {
+  if (!input || typeof input !== 'object') throw new Error('Invalid model provider settings')
+  const dataDir = app.getPath('userData')
+  const next = applyModelProviderInput(
+    loadModelProviderSettings(dataDir),
+    input as SaveModelProvidersInput,
+  )
+  saveModelProviderSettings(dataDir, next)
+  return summarizeModelProviders(next)
+})
+
+ipcMain.handle('model-providers:discover', (_event, input: unknown) => {
+  if (!input || typeof input !== 'object') throw new Error('Invalid model provider URL')
+  return discoverModelProviderModels(
+    app.getPath('userData'),
+    input as DiscoverModelsInput,
+  )
+})
+
+ipcMain.handle('app:version', () => app.getVersion())
+ipcMain.handle('app:check-update', () => checkForUpdate(app.getVersion()))
+
+ipcMain.handle('linksense:inspect-instance', async (_event, origin: unknown) => {
+  if (typeof origin !== 'string') throw new Error('Invalid LinkSense server URL')
+  return inspectLinkSenseInstance(origin, fetch, app.getVersion())
+})
+
+ipcMain.handle('linksense:status', () => linkSenseStatus())
+
+ipcMain.handle('linksense:login', async (_event, origin: unknown) => {
+  if (typeof origin !== 'string') throw new Error('Invalid LinkSense server URL')
+  if (!linkSense) throw new Error('LinkSense client is not ready')
+  const state = await linkSense.login(origin)
+  await refreshServerModel()
+  broadcastLinkSenseStatus()
+  return state
+})
+
+ipcMain.handle('linksense:logout', async () => {
+  if (!linkSense) return
+  stopLinkSenseCloudEvents()
+  await linkSense.logout()
+  clearServerModel(app.getPath('userData'))
+  broadcastLinkSenseStatus()
+})
+
+ipcMain.handle('linksense:bootstrap', async () => {
+  if (!linkSense) throw new Error('LinkSense client is not ready')
+  const state = await linkSense.bootstrap()
+  await refreshServerModel()
+  broadcastLinkSenseStatus()
+  return state
+})
+
+ipcMain.handle('linksense:server-model', async (event) => {
+  assertBrowserSender(event)
+  if (!linkSense?.status().signedIn) return null
+  return withLinkSenseSession(refreshServerModel)
+})
+
+ipcMain.handle('linksense:capabilities:list', async (event, input: unknown) => {
+  assertBrowserSender(event)
+  if (!linkSenseCapabilities) throw new Error('LinkSense client is not ready')
+  if (!input || typeof input !== 'object') throw new Error('Invalid capability query')
+  const value = input as Record<string, unknown>
+  if (value.view !== 'available' && value.view !== 'managed') {
+    throw new Error('Invalid capability view')
+  }
+  if (value.type !== undefined && value.type !== 'plugin' && value.type !== 'skill') {
+    throw new Error('Invalid capability type')
+  }
+  if (value.search !== undefined && typeof value.search !== 'string') {
+    throw new Error('Invalid capability search')
+  }
+  const query: LinkSenseCapabilityListInput = {
+    view: value.view,
+    ...(value.type ? { type: value.type } : {}),
+    ...(value.search ? { search: value.search } : {}),
+  }
+  return withLinkSenseSession(() => linkSenseCapabilities!.listCapabilities(query))
+})
+
+ipcMain.handle('linksense:capabilities:marketplace', async (event, input: unknown) => {
+  assertBrowserSender(event)
+  if (!linkSenseCapabilities) throw new Error('LinkSense client is not ready')
+  const value = input && typeof input === 'object' ? (input as Record<string, unknown>) : {}
+  if (value.type !== undefined && value.type !== 'plugin' && value.type !== 'skill') {
+    throw new Error('Invalid capability type')
+  }
+  if (value.search !== undefined && typeof value.search !== 'string') {
+    throw new Error('Invalid capability search')
+  }
+  const query: LinkSenseMarketplaceListInput = {
+    ...(value.type ? { type: value.type } : {}),
+    ...(value.search ? { search: value.search } : {}),
+  }
+  return withLinkSenseSession(() => linkSenseCapabilities!.listMarketplace(query))
+})
+
+ipcMain.handle('linksense:capabilities:install', async (event, listingId: unknown) => {
+  assertBrowserSender(event)
+  if (!linkSenseCapabilities) throw new Error('LinkSense client is not ready')
+  if (typeof listingId !== 'string' || !listingId) throw new Error('Invalid marketplace listing')
+  return withLinkSenseSession(() => linkSenseCapabilities!.install(listingId))
+})
+
+ipcMain.handle('linksense:capabilities:update', async (event, listingId: unknown) => {
+  assertBrowserSender(event)
+  if (!linkSenseCapabilities) throw new Error('LinkSense client is not ready')
+  if (typeof listingId !== 'string' || !listingId) throw new Error('Invalid marketplace listing')
+  return withLinkSenseSession(() => linkSenseCapabilities!.update(listingId))
+})
+
+ipcMain.handle(
+  'linksense:capabilities:preference',
+  async (event, capabilityId: unknown, enabled: unknown) => {
+    assertBrowserSender(event)
+    if (!linkSenseCapabilities) throw new Error('LinkSense client is not ready')
+    if (typeof capabilityId !== 'string' || !capabilityId) throw new Error('Invalid capability')
+    if (typeof enabled !== 'boolean') throw new Error('Invalid capability preference')
+    await withLinkSenseSession(() =>
+      linkSenseCapabilities!.setPreference(capabilityId, enabled),
+    )
+    return {}
+  },
+)
+
+ipcMain.handle('linksense:capabilities:remove', async (event, capabilityId: unknown) => {
+  assertBrowserSender(event)
+  if (!linkSenseCapabilities) throw new Error('LinkSense client is not ready')
+  if (typeof capabilityId !== 'string' || !capabilityId) throw new Error('Invalid capability')
+  await withLinkSenseSession(() => linkSenseCapabilities!.remove(capabilityId))
+  return {}
+})
+
+ipcMain.handle('linksense:sites:list', async (event, input: unknown) => {
+  assertBrowserSender(event)
+  if (!linkSenseSites) throw new Error('LinkSense client is not ready')
+  const value = input && typeof input === 'object' ? (input as Record<string, unknown>) : {}
+  if (value.search !== undefined && typeof value.search !== 'string') {
+    throw new Error('Invalid site search')
+  }
+  if (
+    value.status !== undefined &&
+    value.status !== 'published' &&
+    value.status !== 'disabled'
+  ) {
+    throw new Error('Invalid site status')
+  }
+  if (
+    value.limit !== undefined &&
+    (typeof value.limit !== 'number' || !Number.isInteger(value.limit) || value.limit < 1)
+  ) {
+    throw new Error('Invalid site page size')
+  }
+  const query: LinkSenseSiteListInput = {
+    ...(typeof value.search === 'string' ? { search: value.search } : {}),
+    ...(value.status === 'published' || value.status === 'disabled'
+      ? { status: value.status }
+      : {}),
+    ...(typeof value.limit === 'number' ? { limit: value.limit } : {}),
+  }
+  return withLinkSenseSession(() => linkSenseSites!.list(query))
+})
+
+ipcMain.handle(
+  'linksense:sites:status',
+  async (event, siteId: unknown, status: unknown) => {
+    assertBrowserSender(event)
+    if (!linkSenseSites) throw new Error('LinkSense client is not ready')
+    if (typeof siteId !== 'string' || !siteId) throw new Error('Invalid site')
+    if (status !== 'published' && status !== 'disabled') throw new Error('Invalid site status')
+    await withLinkSenseSession(() => linkSenseSites!.setStatus(siteId, status))
+    return {}
+  },
+)
+
+ipcMain.handle('linksense:sites:remove', async (event, siteId: unknown) => {
+  assertBrowserSender(event)
+  if (!linkSenseSites) throw new Error('LinkSense client is not ready')
+  if (typeof siteId !== 'string' || !siteId) throw new Error('Invalid site')
+  await withLinkSenseSession(() => linkSenseSites!.remove(siteId))
+  return {}
+})
+
+ipcMain.handle('linksense:automations:list', async (event) => {
+  assertBrowserSender(event)
+  if (!linkSenseAutomations) throw new Error('LinkSense client is not ready')
+  return withLinkSenseSession(() => linkSenseAutomations!.list())
+})
+
+ipcMain.handle(
+  'linksense:automations:status',
+  async (event, automationId: unknown, status: unknown) => {
+    assertBrowserSender(event)
+    if (!linkSenseAutomations) throw new Error('LinkSense client is not ready')
+    if (typeof automationId !== 'string' || !automationId) {
+      throw new Error('Invalid automation')
+    }
+    if (status !== 'active' && status !== 'paused') {
+      throw new Error('Invalid automation status')
+    }
+    await withLinkSenseSession(() =>
+      linkSenseAutomations!.setStatus(automationId, status),
+    )
+    return {}
+  },
+)
+
+ipcMain.handle('linksense:automations:run', async (event, automationId: unknown) => {
+  assertBrowserSender(event)
+  if (!linkSenseAutomations) throw new Error('LinkSense client is not ready')
+  if (typeof automationId !== 'string' || !automationId) {
+    throw new Error('Invalid automation')
+  }
+  await withLinkSenseSession(() => linkSenseAutomations!.runNow(automationId))
+  return {}
+})
+
+ipcMain.handle('linksense:automations:remove', async (event, automationId: unknown) => {
+  assertBrowserSender(event)
+  if (!linkSenseAutomations) throw new Error('LinkSense client is not ready')
+  if (typeof automationId !== 'string' || !automationId) {
+    throw new Error('Invalid automation')
+  }
+  await withLinkSenseSession(() => linkSenseAutomations!.remove(automationId))
+  return {}
+})
+
+ipcMain.handle('linksense:knowledge:list', async (event, input: unknown) => {
+  assertBrowserSender(event)
+  if (!linkSenseKnowledge) throw new Error('LinkSense client is not ready')
+  const value = input && typeof input === 'object' ? (input as Record<string, unknown>) : {}
+  if (
+    value.scope !== undefined &&
+    value.scope !== 'all' &&
+    value.scope !== 'owned' &&
+    value.scope !== 'shared'
+  ) {
+    throw new Error('Invalid knowledge scope')
+  }
+  if (
+    value.lifecycleStatus !== undefined &&
+    value.lifecycleStatus !== 'all' &&
+    value.lifecycleStatus !== 'active' &&
+    value.lifecycleStatus !== 'archived'
+  ) {
+    throw new Error('Invalid knowledge lifecycle')
+  }
+  if (value.search !== undefined && typeof value.search !== 'string') {
+    throw new Error('Invalid knowledge search')
+  }
+  if (
+    value.limit !== undefined &&
+    (typeof value.limit !== 'number' || !Number.isInteger(value.limit) || value.limit < 1)
+  ) {
+    throw new Error('Invalid knowledge page size')
+  }
+  const query: LinkSenseKnowledgeListInput = {
+    ...(value.scope === 'all' || value.scope === 'owned' || value.scope === 'shared'
+      ? { scope: value.scope }
+      : {}),
+    ...(value.lifecycleStatus === 'all' ||
+    value.lifecycleStatus === 'active' ||
+    value.lifecycleStatus === 'archived'
+      ? { lifecycleStatus: value.lifecycleStatus }
+      : {}),
+    ...(typeof value.search === 'string' ? { search: value.search } : {}),
+    ...(typeof value.limit === 'number' ? { limit: value.limit } : {}),
+  }
+  return withLinkSenseSession(() => linkSenseKnowledge!.list(query))
+})
+
+ipcMain.handle(
+  'linksense:knowledge:archive',
+  async (event, knowledgeBaseId: unknown) => {
+    assertBrowserSender(event)
+    if (!linkSenseKnowledge) throw new Error('LinkSense client is not ready')
+    if (typeof knowledgeBaseId !== 'string' || !knowledgeBaseId) {
+      throw new Error('Invalid knowledge base')
+    }
+    await withLinkSenseSession(() => linkSenseKnowledge!.archive(knowledgeBaseId))
+    return {}
+  },
+)
+
+ipcMain.handle(
+  'linksense:knowledge:restore',
+  async (event, knowledgeBaseId: unknown) => {
+    assertBrowserSender(event)
+    if (!linkSenseKnowledge) throw new Error('LinkSense client is not ready')
+    if (typeof knowledgeBaseId !== 'string' || !knowledgeBaseId) {
+      throw new Error('Invalid knowledge base')
+    }
+    await withLinkSenseSession(() => linkSenseKnowledge!.restore(knowledgeBaseId))
+    return {}
+  },
+)
+
+ipcMain.handle(
+  'linksense:knowledge:remove',
+  async (event, knowledgeBaseId: unknown) => {
+    assertBrowserSender(event)
+    if (!linkSenseKnowledge) throw new Error('LinkSense client is not ready')
+    if (typeof knowledgeBaseId !== 'string' || !knowledgeBaseId) {
+      throw new Error('Invalid knowledge base')
+    }
+    await withLinkSenseSession(() => linkSenseKnowledge!.remove(knowledgeBaseId))
+    return {}
+  },
+)
+
+ipcMain.handle('linksense:cloud:list', async (event, input: unknown) => {
+  assertBrowserSender(event)
+  if (!linkSenseCloud) throw new Error('LinkSense client is not ready')
+  const value = input && typeof input === 'object' ? input as Record<string, unknown> : {}
+  if (value.cursor !== undefined && typeof value.cursor !== 'string') {
+    throw new Error('Invalid conversation cursor')
+  }
+  if (value.search !== undefined && typeof value.search !== 'string') {
+    throw new Error('Invalid conversation search')
+  }
+  if (value.limit !== undefined && typeof value.limit !== 'number') {
+    throw new Error('Invalid conversation page size')
+  }
+  const cursor = typeof value.cursor === 'string' ? value.cursor : undefined
+  const search = typeof value.search === 'string' ? value.search : undefined
+  const limit = typeof value.limit === 'number' ? value.limit : undefined
+  return withLinkSenseSession(() =>
+    linkSenseCloud!.list({
+      ...(cursor ? { cursor } : {}),
+      ...(search ? { search } : {}),
+      ...(limit ? { limit } : {}),
+    }),
+  )
+})
+
+ipcMain.handle('linksense:cloud:create', async (event) => {
+  assertBrowserSender(event)
+  if (!linkSenseCloud) throw new Error('LinkSense client is not ready')
+  return withLinkSenseSession(() => linkSenseCloud!.create())
+})
+
+ipcMain.handle('linksense:cloud:get', async (event, conversationId: unknown) => {
+  assertBrowserSender(event)
+  if (!linkSenseCloud) throw new Error('LinkSense client is not ready')
+  if (typeof conversationId !== 'string') throw new Error('Invalid conversation')
+  return withLinkSenseSession(() => linkSenseCloud!.get(conversationId))
+})
+
+ipcMain.handle('linksense:cloud:upload-attachment', async (
+  event,
+  conversationId: unknown,
+  filePath: unknown,
+) => {
+  assertBrowserSender(event)
+  if (!linkSenseCloud) throw new Error('LinkSense client is not ready')
+  if (typeof conversationId !== 'string') throw new Error('Invalid conversation')
+  return withLinkSenseSession(() =>
+    uploadCloudFile(linkSenseCloud!, conversationId, filePath),
+  )
+})
+
+ipcMain.handle('linksense:cloud:remove-attachment', async (
+  event,
+  conversationId: unknown,
+  fileId: unknown,
+) => {
+  assertBrowserSender(event)
+  if (!linkSenseCloud) throw new Error('LinkSense client is not ready')
+  if (typeof conversationId !== 'string' || typeof fileId !== 'string') {
+    throw new Error('Invalid cloud attachment')
+  }
+  await withLinkSenseSession(() =>
+    linkSenseCloud!.deleteAttachment(conversationId, fileId),
+  )
+})
+
+ipcMain.handle('linksense:cloud:inspect-file', async (event, value: unknown) => {
+  assertBrowserSender(event)
+  if (!linkSenseCloud) throw new Error('LinkSense client is not ready')
+  const file = parseFileReference(value)
+  return withLinkSenseSession(() =>
+    inspectCloudFile(
+      linkSenseCloud!,
+      path.join(app.getPath('userData'), 'cloud-preview'),
+      file,
+    ),
+  )
+})
+
+ipcMain.handle('linksense:cloud:save-file', async (event, value: unknown) => {
+  assertBrowserSender(event)
+  if (!linkSenseCloud) throw new Error('LinkSense client is not ready')
+  const file = parseFileReference(value)
+  const options: Electron.SaveDialogOptions = {
+    title: 'Save cloud file',
+    defaultPath: path.join(app.getPath('downloads'), path.basename(file.filename)),
+  }
+  const result = win
+    ? await dialog.showSaveDialog(win, options)
+    : await dialog.showSaveDialog(options)
+  if (result.canceled || !result.filePath) return false
+  await withLinkSenseSession(() =>
+    downloadCloudFile(linkSenseCloud!, file, result.filePath!),
+  )
+  return true
+})
+
+ipcMain.handle('linksense:cloud:send', async (event, input: unknown) => {
+  assertBrowserSender(event)
+  if (!linkSenseCloud) throw new Error('LinkSense client is not ready')
+  if (!input || typeof input !== 'object') throw new Error('Invalid conversation submission')
+  const value = input as Record<string, unknown>
+  if (typeof value.conversationId !== 'string' || typeof value.text !== 'string') {
+    throw new Error('Invalid conversation submission')
+  }
+  const text = value.text.trim()
+  if (!text || text.length > 1_000_000) throw new Error('Message is empty or too long')
+  if (value.collaborationMode !== undefined &&
+      value.collaborationMode !== 'default' && value.collaborationMode !== 'plan') {
+    throw new Error('Invalid collaboration mode')
+  }
+  if (value.idempotencyKey !== undefined &&
+      (typeof value.idempotencyKey !== 'string' || value.idempotencyKey.length > 120)) {
+    throw new Error('Invalid idempotency key')
+  }
+  const conversationId = value.conversationId
+  const collaborationMode =
+    value.collaborationMode === 'default' || value.collaborationMode === 'plan'
+      ? value.collaborationMode
+      : undefined
+  const idempotencyKey =
+    typeof value.idempotencyKey === 'string' ? value.idempotencyKey : undefined
+  return withLinkSenseSession(() =>
+    linkSenseCloud!.send(conversationId, text, {
+      ...(collaborationMode
+        ? { collaborationMode }
+        : {}),
+      ...(idempotencyKey
+        ? { idempotencyKey }
+        : {}),
+    }),
+  )
+})
+
+ipcMain.handle('linksense:cloud:interrupt', async (event, conversationId: unknown, turnId: unknown) => {
+  assertBrowserSender(event)
+  if (!linkSenseCloud) throw new Error('LinkSense client is not ready')
+  if (typeof conversationId !== 'string' || typeof turnId !== 'string') {
+    throw new Error('Invalid conversation turn')
+  }
+  await withLinkSenseSession(() => linkSenseCloud!.interrupt(conversationId, turnId))
+})
+
+ipcMain.handle('linksense:cloud:respond-input', async (
+  event,
+  conversationId: unknown,
+  requestId: unknown,
+  response: unknown,
+) => {
+  assertBrowserSender(event)
+  if (!linkSenseCloud) throw new Error('LinkSense client is not ready')
+  if (typeof conversationId !== 'string' || typeof requestId !== 'string') {
+    throw new Error('Invalid user input request')
+  }
+  if (!response || typeof response !== 'object') {
+    throw new Error('Invalid user input response')
+  }
+  await withLinkSenseSession(() =>
+    linkSenseCloud!.respondToUserInput(
+      conversationId,
+      requestId,
+      response as import('@linksense/shared').ConversationUserInputResponse,
+    ),
+  )
+})
+
+ipcMain.handle('linksense:cloud:review-plan', async (event, input: unknown) => {
+  assertBrowserSender(event)
+  if (!linkSenseCloud) throw new Error('LinkSense client is not ready')
+  if (!input || typeof input !== 'object') throw new Error('Invalid plan review')
+  const value = input as Record<string, unknown>
+  if (typeof value.conversationId !== 'string' || typeof value.reviewId !== 'string') {
+    throw new Error('Invalid plan review')
+  }
+  if (
+    value.action !== 'implement' &&
+    value.action !== 'revise' &&
+    value.action !== 'skip' &&
+    value.action !== 'exit'
+  ) {
+    throw new Error('Invalid plan review action')
+  }
+  if (value.feedback !== undefined && typeof value.feedback !== 'string') {
+    throw new Error('Invalid plan review feedback')
+  }
+  if (
+    value.idempotencyKey !== undefined &&
+    (typeof value.idempotencyKey !== 'string' || value.idempotencyKey.length > 120)
+  ) {
+    throw new Error('Invalid plan review idempotency key')
+  }
+  await withLinkSenseSession(() =>
+    linkSenseCloud!.reviewPlan({
+      conversationId: value.conversationId as string,
+      reviewId: value.reviewId as string,
+      action: value.action as 'implement' | 'revise' | 'skip' | 'exit',
+      ...(typeof value.feedback === 'string' ? { feedback: value.feedback } : {}),
+      ...(typeof value.idempotencyKey === 'string'
+        ? { idempotencyKey: value.idempotencyKey }
+        : {}),
+    }),
+  )
+})
+
+ipcMain.handle('linksense:cloud:start-events', async (event, conversationId: unknown, lastEventId: unknown) => {
+  assertBrowserSender(event)
+  if (!linkSenseCloud) throw new Error('LinkSense client is not ready')
+  if (typeof conversationId !== 'string') throw new Error('Invalid conversation')
+  if (lastEventId !== null && typeof lastEventId !== 'string') {
+    throw new Error('Invalid event cursor')
+  }
+  if (typeof lastEventId === 'string' && lastEventId.length > 160) {
+    throw new Error('Invalid event cursor')
+  }
+  stopLinkSenseCloudEvents()
+  const generation = ++cloudStreamGeneration
+  const controller = new AbortController()
+  cloudStream = { conversationId, controller, generation }
+  const sendState = (
+    state: 'connected' | 'reconnecting' | 'stopped',
+    error: string | null,
+  ) => {
+    if (generation !== cloudStreamGeneration) return
+    win?.webContents.send('linksense:cloud-stream-state', {
+      conversationId,
+      state,
+      error,
+    })
+  }
+  void linkSenseCloud.stream(
+    conversationId,
+    typeof lastEventId === 'string' ? lastEventId : null,
+    controller.signal,
+    cloudEvent => {
+      if (generation !== cloudStreamGeneration) return
+      win?.webContents.send('linksense:cloud-event', { conversationId, event: cloudEvent })
+    },
+    sendState,
+  ).catch(error => {
+    if (generation !== cloudStreamGeneration) return
+    if (error instanceof LinkSenseSessionExpiredError) {
+      stopLinkSenseCloudEvents()
+      broadcastLinkSenseStatus()
+      sendState('stopped', 'LinkSense session expired')
+      return
+    }
+    sendState('stopped', error instanceof Error ? error.message : String(error))
+  })
+})
+
+ipcMain.handle('linksense:cloud:stop-events', async (event) => {
+  assertBrowserSender(event)
+  stopLinkSenseCloudEvents()
+})
+
+ipcMain.handle('artifact:inspect', async (_event, task: unknown, artifact: unknown) =>
+  inspectArtifact(task, await fileRoot(task), artifact),
+)
+
+ipcMain.handle('artifact:open', async (_event, task: unknown, file: unknown) => {
+  const error = await shell.openPath(resolveArtifactPath(task, await fileRoot(task), file))
+  if (error) throw new Error(error)
+})
+
+ipcMain.handle('artifact:reveal', async (_event, task: unknown, file: unknown) => {
+  shell.showItemInFolder(resolveArtifactPath(task, await fileRoot(task), file))
+})
+
+ipcMain.handle('theme:set', (_event, value: unknown) => {
+  if (value !== 'system' && value !== 'light' && value !== 'dark') {
+    throw new Error('Invalid theme preference')
+  }
+  nativeTheme.themeSource = value
+})
+
+app.whenReady().then(async () => {
+  if (process.defaultApp) {
+    const entry = process.argv[1]
+    if (entry) {
+      app.setAsDefaultProtocolClient('linksense-desktop', process.execPath, [
+        path.resolve(entry),
+      ])
+    }
+  } else {
+    app.setAsDefaultProtocolClient('linksense-desktop')
+  }
+
+  await browserHost.start()
+  void pruneCloudPreviewCache(
+    path.join(app.getPath('userData'), 'cloud-preview'),
+  ).catch(error => console.error('[main] Cloud preview cleanup failed:', error))
+  installArtifactProtocol()
+  installProjectFileProtocol()
+  core = startCore()
+  linkSense = new LinkSenseAuthClient(
+    new LinkSenseSessionStore(app.getPath('userData')),
+    {
+      openExternal: (url) => shell.openExternal(url),
+      appVersion: app.getVersion(),
+    },
+  )
+  linkSenseCloud = new LinkSenseCloudClient(linkSense)
+  linkSenseCapabilities = new LinkSenseCapabilitiesClient(linkSense)
+  linkSenseSites = new LinkSenseSitesClient(linkSense)
+  linkSenseAutomations = new LinkSenseAutomationsClient(linkSense)
+  linkSenseKnowledge = new LinkSenseKnowledgeClient(linkSense)
+  linkSenseModels = new LinkSenseModelsClient(linkSense)
+  desktopShell = createDesktopShell(showWindow)
+  createWindow()
+  void linkSense
+    .restore()
+    .then(() => {
+      broadcastLinkSenseStatus()
+      return refreshServerModel()
+    })
+    .catch((error) => console.error('[main] LinkSense restore failed:', error))
+  if (pendingLinkSenseUrl) {
+    const url = pendingLinkSenseUrl
+    pendingLinkSenseUrl = null
+    handleLinkSenseUrl(url)
+  }
+
+  app.on('activate', showWindow)
+})
+
+app.on('window-all-closed', () => {
+  // In development, quit with the window: a lingering windowless process keeps
+  // stale main code alive and later hot-loads renderer code it has no handlers for.
+  if (process.platform !== 'darwin' || !app.isPackaged) app.quit()
+})
+
+let shuttingDown = false
+app.on('before-quit', event => {
+  if (shuttingDown) return
+  shuttingDown = true
+  event.preventDefault()
+  desktopShell?.dispose()
+  desktopShell = null
+  stopLinkSenseCloudEvents()
+  core?.kill()
+  codexHost.kill()
+  void browserHost.close().finally(() => app.quit())
+})
+
+const gotSingleInstanceLock = app.requestSingleInstanceLock()
+if (!gotSingleInstanceLock) {
+  app.quit()
+} else {
+  app.on('second-instance', (_event, argv) => {
+    const url = argv.find((entry) => entry.startsWith('linksense-desktop://'))
+    if (url) handleLinkSenseUrl(url)
+    showWindow()
+  })
+}

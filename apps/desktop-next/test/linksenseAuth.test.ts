@@ -1,0 +1,143 @@
+import assert from 'node:assert/strict'
+import { mkdtemp } from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
+import test from 'node:test'
+
+import { desktopLoginRedirectUri } from '@linksense/shared/desktop-login'
+
+import { createPkcePair, LinkSenseAuthClient } from '../src/main/linksense-auth.ts'
+import { LinkSenseSessionStore } from '../src/main/linksense-session-store.ts'
+
+const userId = '00000000-0000-4000-8000-000000000001'
+const descriptor = {
+  instance_id: 'c'.repeat(64),
+  display_name: 'Fixture LinkSense',
+  desktop_login_path: '/desktop/authorize',
+  minimum_desktop_version: '0.1.0',
+}
+const refreshToken = 'r'.repeat(43)
+const rotatedRefreshToken = 's'.repeat(43)
+const accessToken = 'a'.repeat(43)
+const now = Date.parse('2026-12-10T12:00:00.000Z')
+const user = {
+  id: userId,
+  email: 'user@example.com',
+  name: 'Fixture User',
+  avatar_object_key: null,
+  role: 'user',
+  status: 'active',
+  preferred_locale: 'en-US',
+  running_message_action: 'queue',
+  last_login_at: null,
+  last_login_method: 'password',
+  password_updated_at: null,
+  created_at: '2026-01-01T00:00:00.000Z',
+  updated_at: '2026-01-01T00:00:00.000Z',
+}
+
+function json(data: unknown, headers: Record<string, string> = {}): Response {
+  return new Response(JSON.stringify(data), {
+    status: 200,
+    headers: {
+      'content-type': 'application/json',
+      'x-linksense-desktop-protocol': '1',
+      ...headers,
+    },
+  })
+}
+
+test('createPkcePair produces a valid S256 verifier and challenge', () => {
+  const pair = createPkcePair()
+  assert.equal(pair.verifier.length, 43)
+  assert.equal(pair.challenge.length, 43)
+})
+
+test('LinkSenseAuthClient completes PKCE login without exposing tokens', async () => {
+  const dataDir = await mkdtemp(path.join(os.tmpdir(), 'linksense-auth-'))
+  const store = new LinkSenseSessionStore(dataDir)
+  const calls: string[] = []
+  let client!: LinkSenseAuthClient
+
+  const fetcher: typeof fetch = async (input, init) => {
+    const url = new URL(String(input))
+    calls.push(`${init?.method ?? 'GET'} ${url.pathname}`)
+    if (url.pathname === '/api/v1/system/desktop-instance') {
+      return json(descriptor)
+    }
+    if (url.pathname === '/api/v1/auth/desktop/exchange') {
+      const body = JSON.parse(String(init?.body)) as Record<string, string>
+      assert.equal(body.redirect_uri, desktopLoginRedirectUri)
+      assert.equal(body.code_verifier.length, 43)
+      return new Response(null, {
+        status: 204,
+        headers: {
+          'x-linksense-desktop-protocol': '1',
+          'set-cookie': `linksense_refresh=${refreshToken}; Path=/api/v1/auth; HttpOnly`,
+        },
+      })
+    }
+    if (url.pathname === '/api/v1/auth/refresh') {
+      assert.equal(init?.headers && (init.headers as Record<string, string>).cookie, `linksense_refresh=${refreshToken}`)
+      return json(
+        {
+          data: {
+            access_token: accessToken,
+            access_token_expires_at: '2026-12-10T13:00:00.000Z',
+            refresh_session_expires_at: '2027-01-10T12:00:00.000Z',
+            user,
+          },
+        },
+        {
+          'set-cookie': `linksense_refresh=${rotatedRefreshToken}; Path=/api/v1/auth; HttpOnly`,
+        },
+      )
+    }
+    if (url.pathname === '/api/v1/system/bootstrap') {
+      assert.match(String((init?.headers as Record<string, string>).authorization), /^Bearer /u)
+      return json({
+        data: {
+          initialized: true,
+          system_name: 'Fixture LinkSense',
+          desktop_cloud_tasks: true,
+          ai_harness: 'codex',
+          available_ai_harnesses: ['codex', 'pi'],
+          selection_required: false,
+        },
+      })
+    }
+    if (url.pathname === '/api/v1/auth/logout') {
+      assert.equal(init?.method, 'POST')
+      return new Response(null, { status: 204 })
+    }
+    throw new Error(`Unexpected request: ${init?.method ?? 'GET'} ${url.pathname}`)
+  }
+
+  client = new LinkSenseAuthClient(store, {
+    fetcher,
+    now: () => now,
+    openExternal: async (url) => {
+      const authorization = new URL(url)
+      const state = authorization.searchParams.get('state')
+      assert.ok(state)
+      await client.handleCallback(
+        `linksense-desktop://auth/callback?state=${encodeURIComponent(state)}&code=${'d'.repeat(43)}`,
+      )
+    },
+  })
+
+  const status = await client.login('https://linksense.example.com')
+  assert.equal(status.signedIn, true)
+  assert.equal(status.user?.email, 'user@example.com')
+  assert.equal(status.bootstrap?.systemName, 'Fixture LinkSense')
+  assert.equal(status.bootstrap?.aiHarness, 'codex')
+  assert.equal(JSON.stringify(status).includes(accessToken), false)
+  assert.equal(JSON.stringify(status).includes(refreshToken), false)
+  assert.equal((await store.load())?.refreshToken, rotatedRefreshToken)
+  assert.ok(calls.includes('POST /api/v1/auth/desktop/exchange'))
+  assert.ok(calls.includes('POST /api/v1/auth/refresh'))
+
+  await client.logout()
+  assert.equal(client.status().signedIn, false)
+  assert.equal(await store.load(), null)
+})

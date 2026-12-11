@@ -32,6 +32,30 @@
       "development": "./src/logging.ts",
       "import": "./dist/logging.js"
     },
+    "./desktop-device": {
+      "types": "./src/desktop-device.ts",
+      "development": "./src/desktop-device.ts",
+      "import": "./dist/desktop-device.js",
+      "require": "./dist/desktop-device.js"
+    },
+    "./auth": {
+      "types": "./src/auth.ts",
+      "development": "./src/auth.ts",
+      "import": "./dist/auth.js",
+      "require": "./dist/auth.js"
+    },
+    "./desktop-login": {
+      "types": "./src/desktop-login.ts",
+      "development": "./src/desktop-login.ts",
+      "import": "./dist/desktop-login.js",
+      "require": "./dist/desktop-login.js"
+    },
+    "./client-build": {
+      "types": "./src/client-build.ts",
+      "development": "./src/client-build.ts",
+      "import": "./dist/client-build.js",
+      "require": "./dist/client-build.js"
+    },
     ".": {
       "types": "./src/index.ts",
       "development": "./src/index.ts",
