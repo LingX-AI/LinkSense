@@ -116,7 +116,15 @@ check_release_storage() {
   docker_root=$(docker info --format '{{.DockerRootDir}}')
   if [ "$HOST_OS" = Linux ] && [ -d "$docker_root" ]; then
     host_storage "$docker_root" "$((disk_gib * 1024 * 1024))" "$inode_reserve"
-    if [ -d /var/lib/containerd ]; then host_storage /var/lib/containerd "$((disk_gib * 1024 * 1024))" "$inode_reserve"; fi
+    # Docker 29 can keep its images in a containerd root outside the default
+    # directory. A configuration that cannot be read, or that failed on the way
+    # out, falls back to that default rather than trusting a partial dump; a
+    # missing directory is still not checked.
+    containerd_root=
+    containerd_config=$(containerd config dump 2>/dev/null) && \
+      containerd_root=$(printf '%s\n' "$containerd_config" | sed -nE "s/^root = ['\"]([^'\"]+)['\"]\$/\\1/p" | head -n 1)
+    containerd_root=${containerd_root:-/var/lib/containerd}
+    if [ -d "$containerd_root" ]; then host_storage "$containerd_root" "$((disk_gib * 1024 * 1024))" "$inode_reserve"; fi
   else
     pull_image IMAGE_BUSYBOX
     disk_stats=$(docker run --pull=never --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges:true --memory 64m --pids-limit 16 "$IMAGE_BUSYBOX" sh -ec 'df -Pk /; df -Pi /') || host_fail storage Docker_VM

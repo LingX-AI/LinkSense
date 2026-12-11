@@ -645,6 +645,54 @@ echo "$IMAGE_LINKSENSE_API"
   assert.ok(result.stdout.endsWith(`${image}\n`))
 })
 
+// Docker 29 can keep its images in a containerd root outside the default
+// directory, so the space check has to follow the configured root (#140).
+// A dump that cannot be read falls back to the default directory instead of
+// skipping the check, so the custom root is not checked in those cases.
+for (const [name, dump, exit, checksCustomRoot] of [
+  ["a single-quoted root after a migration warning", "WARN[0000] migrated\nversion = 4\nroot = '$CUSTOM'\nstate = '/run/containerd'\n", 0, true],
+  ["a double-quoted root", 'version = 4\nroot = "$CUSTOM"\n', 0, true],
+  ["output without a root", "version = 4\nstate = '/run/containerd'\n", 0, false],
+  ["a failed dump", "root = '$CUSTOM'\n", 1, false],
+  ["a missing containerd command", null, 0, false],
+]) {
+  test(`disk preflight checks the containerd root from ${name}`, t => {
+    const dir = directory(t)
+    const customRoot = path.join(dir, "custom-root")
+    mkdirSync(path.join(dir, "docker"))
+    mkdirSync(customRoot)
+    if (dump !== null) {
+      writeFileSync(path.join(dir, "containerd"), `#!/bin/sh
+[ "$1:$2" = config:dump ] || exit 2
+printf '%s' "$DUMP"
+exit "$EXIT"
+`, { mode: 0o755 })
+    }
+    const result = run(`
+${fn("check_release_storage")}
+${fn("reuse_installed_image")}
+release_image_keys() { echo IMAGE_LINKSENSE_API; }
+host_storage() { echo "$1"; }
+docker() {
+  case "$1:$2" in
+    info:--format) echo "$DIR/docker" ;;
+    *) return 1 ;;
+  esac
+}
+check_release_storage
+`, {
+      DIR: dir, EDITION: "full", HOST_OS: "Linux", IMAGE_LINKSENSE_API: image,
+      PATH: `${dir}:${process.env.PATH}`,
+      DUMP: dump === null ? "" : dump.replaceAll("$CUSTOM", customRoot),
+      EXIT: String(exit),
+    })
+    assert.equal(result.status, 0, result.stderr)
+    const checked = result.stdout.trim().split("\n")
+    assert.equal(checked[0], path.join(dir, "docker"))
+    assert.equal(checked.includes(customRoot), checksCustomRoot)
+  })
+}
+
 for (const [edition, resume, failure] of [
   ["core", false, ""],
   ["full", false, ""],
