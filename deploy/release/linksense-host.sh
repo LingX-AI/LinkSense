@@ -208,6 +208,12 @@ host_text() {
     pull:pt-BR) host_message='Falha ao baixar a imagem. O proxy do daemon Docker é separado do proxy do script; verifique rede, proxy e disco e tente novamente. O Docker não será reiniciado automaticamente: %s' ;;
     pull:fr-FR) host_message='Échec du téléchargement de l’image. Le proxy du daemon Docker est distinct de celui du script ; vérifiez son réseau, son proxy et son disque. Docker ne sera pas redémarré automatiquement : %s' ;;
     pull:ja-JP) host_message='イメージ取得に失敗しました。Docker daemon のプロキシはスクリプトのプロキシとは別です。接続、プロキシ、ディスクを確認してください。Docker は自動再起動しません：%s' ;;
+    pull_detail:zh-CN) host_message='Docker 拉取输出的最后几行（%s）：' ;;
+    pull_detail:en-US) host_message='Last lines of the Docker pull output (%s):' ;;
+    pull_detail:es-ES) host_message='Últimas líneas de la salida de descarga de Docker (%s):' ;;
+    pull_detail:pt-BR) host_message='Últimas linhas da saída de download do Docker (%s):' ;;
+    pull_detail:fr-FR) host_message='Dernières lignes de la sortie de téléchargement Docker (%s) :' ;;
+    pull_detail:ja-JP) host_message='Docker の取得出力の最終行（%s）：' ;;
     postgres_backup_size:zh-CN) host_message='无法读取用于备份的 PostgreSQL 数据库大小。请确认当前安装的 PostgreSQL 服务能响应查询后重试（%s）。' ;;
     postgres_backup_size:en-US) host_message='Could not read the PostgreSQL database size for the backup. Verify that the installed PostgreSQL service responds to queries, then retry (%s).' ;;
     postgres_backup_size:es-ES) host_message='No se pudo leer el tamaño de la base de datos PostgreSQL para la copia de seguridad. Compruebe que el servicio PostgreSQL instalado responde a las consultas y vuelva a intentarlo (%s).' ;;
@@ -852,6 +858,20 @@ host_pull_image() {
       return 0
     fi
     host_pull_helper=$(sed -nE 's/.*(docker-credential-[a-zA-Z0-9_.-]+).*executable file not found.*/\1/p' "$host_pull_log" | head -n 1)
+    if [ -z "$host_pull_helper" ]; then
+      # The output of a failed source is the only evidence of why the pull
+      # failed, so show its tail before the next source replaces it in the
+      # log. A missing credential helper gets its own, fuller message instead.
+      # macOS `script` records the end-of-file echo of a client that stopped
+      # reading as "^D" followed by backspaces; drop that artefact as well.
+      host_pull_tail=$(tr '\r' '\n' < "$host_pull_log" | LC_ALL=C sed -E "s/$(printf '\033')\\[[0-?]*[ -/]*[@-~]//g" |
+        tr -d '\000-\010\013-\014\016-\037' | sed -E 's/^\^D//' |
+        grep -v '^[[:space:]]*$' | tail -n 8 | cut -c1-200 | sed 's/^/  /')
+      if [ -n "$host_pull_tail" ]; then
+        host_text pull_detail "$host_pull_candidate" >&2
+        printf '%s\n' "$host_pull_tail" >&2
+      fi
+    fi
     host_pull_missing_helper=${host_pull_helper:-$host_pull_missing_helper}
   done
   rm -f "$host_pull_log"

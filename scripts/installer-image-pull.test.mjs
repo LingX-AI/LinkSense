@@ -183,11 +183,62 @@ test("all failed sources report the fallback hint and never accept a missing dig
     assert.equal(result.status, 1, result.stderr)
     assert.match(result.stderr, /Unable to download.*Docker image/u)
     assert.match(result.stderr, /LINKSENSE_IMAGE_MIRROR=off/u)
-    assert.doesNotMatch(result.stderr, /private-proxy-value/u)
     const attempts = readFileSync(path.join(dir, "pulls"), "utf8").trim().split("\n")
     assert.deepEqual(attempts, [acrImage, image])
     for (const reference of attempts) assert.ok(reference.endsWith(`@${digest}`))
+    // Each failed source shows the tail of its own output, so that the cause can be read.
+    const detail = new RegExp(`^Last lines of the Docker pull output \\(([^)]*)\\):\\n((?:  .*\\n)*)`, "gmu")
+    const shown = [...result.stderr.matchAll(detail)].map(([, reference, lines]) => [reference, lines])
+    if (mode === "failed") {
+      assert.deepEqual(shown, [
+        [acrImage, "  connection refused private-proxy-value\n"],
+        [image, "  connection refused private-proxy-value\n"],
+      ])
+    } else {
+      assert.deepEqual(shown, [], result.stderr)
+    }
   }
+})
+
+test("a failed company mirror shows its output before the original registry succeeds", t => {
+  const dir = directory(t)
+  const result = run(`${pulls}\nhost_pull_image "$IMAGE"\necho "$HOST_PULLED_IMAGE"`, {
+    DIR: dir, MODE: "acr-fail", IMAGE: image,
+  })
+  assert.equal(result.status, 0, result.stderr)
+  assert.equal(result.stdout.trim(), image)
+  const shown = [...result.stderr.matchAll(/^Last lines of the Docker pull output \(([^)]*)\):\n((?:  .*\n)*)/gmu)]
+    .map(([, reference, lines]) => [reference, lines])
+  assert.deepEqual(shown, [[acrImage, "  connection refused private-proxy-value\n"]])
+})
+
+test("a failed pull shows the last lines of its output without escape sequences or blank lines", t => {
+  const dir = directory(t)
+  const result = run(`
+docker() { return 1; }
+host_pull_attempt() {
+  {
+    printf 'layer: Pulling fs layer\\r\\n'
+    printf '\\033[1A\\033[2K\\rlayer: Downloading 50%% of 2MB\\r\\n'
+    printf '\\r\\n'
+    printf 'layer: Extracting\\r'
+    printf 'Error response from daemon: Get \\"https://registry.example/v2/\\": dial tcp: i/o timeout\\n'
+  } > "$3"
+  return 1
+}
+host_pull_image "$IMAGE" "$(($(date +%s) + 600))"
+`, { DIR: dir, IMAGE: image, LINKSENSE_IMAGE_MIRROR: "off" })
+  assert.equal(result.status, 1, result.stderr)
+  const detail = result.stderr.match(/^Last lines of the Docker pull output \([^)]*\):\n((?:  .*\n)*)/mu)
+  assert.ok(detail, result.stderr)
+  assert.equal(detail[1], [
+    "  layer: Pulling fs layer",
+    "  layer: Downloading 50% of 2MB",
+    "  layer: Extracting",
+    '  Error response from daemon: Get "https://registry.example/v2/": dial tcp: i/o timeout',
+    "",
+  ].join("\n"))
+  assert.equal(result.stderr.includes("\r"), false)
 })
 
 test("all release images map to the company ACR repository by digest", () => {
@@ -621,6 +672,31 @@ echo "status=\${fixture_status:-0}"
     await assertProcessExited(pid)
   })
 }
+
+test("a pull stopped by the watchdog shows the progress it stopped at", async t => {
+  const dir = directory(t)
+  writeFileSync(path.join(dir, "docker"), `#!/bin/sh
+test -t 1 || exit 99
+echo $$ > "$DIR/client-pid"
+printf 'layer: Pulling fs layer\\r\\n'
+printf 'layer: Downloading [=>                 ]  1kB/2MB\\r'
+exec /bin/sleep 20
+`, { mode: 0o755 })
+  // A deadline three seconds away caps this lone attempt at three seconds.
+  const result = run(`
+docker() { return 1; }
+DOCKER_CLI="$DIR/docker"
+host_pull_image "$IMAGE" "$(($(date +%s) + 3))"
+`, { DIR: dir, IMAGE: image, LINKSENSE_IMAGE_MIRROR: "off" })
+  assert.equal(result.status, 1, result.stderr)
+  const shown = [...result.stderr.matchAll(/^Last lines of the Docker pull output \(([^)]*)\):\n((?:  .*\n)*)/gmu)]
+    .map(([, reference, lines]) => [reference, lines])
+  assert.deepEqual(shown, [[image, "  layer: Pulling fs layer\n  layer: Downloading [=>                 ]  1kB/2MB\n"]])
+  // The pull is reported as failed after its output has been shown.
+  assert.ok(result.stderr.indexOf("Last lines of the Docker pull output") < result.stderr.search(/Unable to download.*Docker image/u))
+  const pid = Number(readFileSync(path.join(dir, "client-pid"), "utf8").trim())
+  await assertProcessExited(pid)
+})
 
 test("disk preflight counts exact mirror digests already cached before the runtime config was saved", t => {
   const dir = directory(t)

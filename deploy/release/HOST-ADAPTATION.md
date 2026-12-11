@@ -208,7 +208,7 @@ every existing property (the example address must be replaced):
 
 Engine-level Docker Hub mirrors do not automatically accelerate GHCR or GitHub
 downloads. The installer does not change Engine settings, restart Docker, disable
-TLS checks, or print proxy credentials.
+TLS checks, or read proxy credentials itself.
 
 ### Registry mirrors for release images
 
@@ -231,6 +231,15 @@ count as progress, and neither does a redraw of an unchanged byte count. The
 same budget bounds a pull on its own. Every batch still ends at the 45-minute
 phase deadline. If `script` is missing, preflight asks for it before creating
 installation state.
+
+When a source fails, the installer prints the last lines of that pull's output
+before it tries the next source, so that the Docker error, or the layer and byte
+count a stalled pull stopped at, can be read from the install log. Terminal
+control sequences and blank lines are removed, each line is cut at 200
+characters, and an unavailable credential helper keeps its own message. The
+lines are Docker's own output and are shown as Docker printed them: an Engine
+proxy whose credentials appear in its error text appears in the install log too,
+so such logs should be shared with care.
 
 The same immutable digest is required at every registry. The verified release
 manifest is unchanged; Compose and the Runner use the verified image reference
