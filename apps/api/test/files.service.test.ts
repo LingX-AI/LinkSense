@@ -32,6 +32,7 @@ const OTHER_ID = "10000000-0000-4000-8000-000000000002";
 const CONVERSATION_ID = "20000000-0000-4000-8000-000000000001";
 const SOURCE_CONVERSATION_ID = "20000000-0000-4000-8000-000000000002";
 const FILE_ID = "30000000-0000-4000-8000-000000000001";
+const ARTIFACT_TURN_ID = "40000000-0000-4000-8000-000000000001";
 const PNG = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
   "base64",
@@ -273,7 +274,23 @@ describe("FileService workspace and MIME boundaries", () => {
     expect(query?.values.slice(-2)).toEqual(["word", 2]);
   });
 
-  it("registers a valid workspace artifact and emits its capability and download-card events", async () => {
+  it.each([
+    {
+      kind: "Codex native turn",
+      reference: "codex-turn-1",
+      turnMatch: { codexTurnId: "codex-turn-1" },
+    },
+    {
+      kind: "non-Codex projection turn",
+      reference: ARTIFACT_TURN_ID,
+      turnMatch: {
+        OR: [
+          { codexTurnId: ARTIFACT_TURN_ID },
+          { id: ARTIFACT_TURN_ID, codexTurnId: null },
+        ],
+      },
+    },
+  ])("registers a workspace artifact and emits its events for a $kind", async ({ reference, turnMatch }) => {
     const fixture = await fileFixture();
     await writeFile(join(fixture.conversationRoot, "report.txt"), "artifact");
     const tx = artifactTransactionFixture();
@@ -285,7 +302,7 @@ describe("FileService workspace and MIME boundaries", () => {
     const result = await fixture.service.registerArtifact({
       ownerId: OWNER_ID,
       conversationId: CONVERSATION_ID,
-      codexTurnId: "codex-turn-1",
+      codexTurnId: reference,
       workspaceRelativePath: "report.txt",
       displayName: "report.txt",
       mimeType: "text/plain",
@@ -322,10 +339,7 @@ describe("FileService workspace and MIME boundaries", () => {
     expect(fixture.prisma.conversationTurn.findFirst).toHaveBeenCalledWith({
       where: {
         conversationId: CONVERSATION_ID,
-        OR: [
-          { codexTurnId: "codex-turn-1" },
-          { id: "codex-turn-1", codexTurnId: null },
-        ],
+        ...turnMatch,
         submittedBy: OWNER_ID,
         status: "running",
       },
@@ -713,10 +727,7 @@ describe("FileService workspace and MIME boundaries", () => {
     expect(fixture.prisma.conversationTurn.findFirst).toHaveBeenCalledWith({
       where: {
         conversationId: CONVERSATION_ID,
-        OR: [
-          { codexTurnId: "codex-turn-1" },
-          { id: "codex-turn-1", codexTurnId: null },
-        ],
+        codexTurnId: "codex-turn-1",
         submittedBy: OTHER_ID,
         status: "running",
       },
@@ -2942,7 +2953,7 @@ async function fileFixture(
           where: Record<string, unknown>;
         }) => Promise<{ id: string; submittedBy: string } | null>
       >(async () => ({
-        id: "40000000-0000-4000-8000-000000000001",
+        id: ARTIFACT_TURN_ID,
         submittedBy: OWNER_ID,
       })),
     },
@@ -3088,7 +3099,7 @@ function artifactTransactionFixture() {
   const artifact = {
     id: FILE_ID,
     conversationId: CONVERSATION_ID,
-    turnId: "40000000-0000-4000-8000-000000000001",
+    turnId: ARTIFACT_TURN_ID,
     filename: "report.txt",
     mimeType: "text/plain",
     sizeBytes: 8n,
