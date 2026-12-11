@@ -5010,6 +5010,8 @@ export const jaJP = {
       noneAvailable: "利用できるエージェントがありません。実行サービスを確認してから、このページを再読み込みしてください。",
       environmentOverride: "既定のエージェントは環境変数で指定されているため、ここでは変更できません。",
       selectionRequired: "LinkSense を使い始める前に、既定のエージェントを選択してください。",
+      waitingForAdministrator:
+        "管理者が既定のエージェントを選択すると、タスクを作成できるようになります。",
       upgradeNotice: "システムが更新されました。ここで既定のエージェントを変更できます。変更しない間は {{current}} が使われます。",
       goToSettings: "選択する",
       save: "既定のエージェントを保存",

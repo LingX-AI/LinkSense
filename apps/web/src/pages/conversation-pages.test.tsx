@@ -42,6 +42,7 @@ import {
 
 const authMock = vi.hoisted(() => ({
   runningMessageAction: "queue" as "queue" | "steer",
+  isAdmin: false,
 }))
 
 vi.mock("@/app/auth-state", async (importOriginal) => ({
@@ -49,6 +50,8 @@ vi.mock("@/app/auth-state", async (importOriginal) => ({
   useAuth: () => ({
     user: {
       id: "user-1",
+      role: authMock.isAdmin ? "admin" : "user",
+      status: "active",
       running_message_action: authMock.runningMessageAction,
     },
   }),
@@ -421,6 +424,7 @@ describe("archived conversation pagination", () => {
 
   afterEach(() => {
     authMock.runningMessageAction = "queue"
+    authMock.isAdmin = false
     cleanup()
     setAccessToken(null)
     vi.unstubAllGlobals()
@@ -458,6 +462,52 @@ describe("archived conversation pagination", () => {
     expect(fixture.prewarms[1]?.body).toEqual({ collaboration_mode: "default" })
   })
 
+  it("keeps the first administrator's draft and waits for Agent selection before creating or prewarming a task", async () => {
+    authMock.isAdmin = true
+    const fixture = renderPrewarmPage("codex", "codex", true)
+    const user = userEvent.setup()
+    const input = await screen.findByRole("textbox", { name: "任务输入框" })
+    await screen.findByRole("button", { name: "选择模型与推理强度" })
+    await user.type(input, "起草一份任务总结{Enter}")
+
+    expect(input).toHaveValue("起草一份任务总结")
+    expect(screen.getByRole("button", { name: "发送" })).toBeDisabled()
+    expect(fixture.prewarms).toHaveLength(0)
+    expect(fixture.createdBodies).toHaveLength(0)
+    expect(screen.getByRole("link", { name: "去选择" })).toHaveAttribute(
+      "href",
+      "/admin/settings?section=default-agent"
+    )
+  })
+
+  it("explains to members who can unblock their first task", async () => {
+    renderPrewarmPage("codex", "codex", true)
+
+    expect(
+      await screen.findByText("请等待管理员选择默认 Agent 后再创建任务。")
+    ).toBeVisible()
+    expect(screen.queryByRole("link", { name: "去选择" })).toBeNull()
+  })
+
+  it.each(["pi", "dsh"] as const)(
+    "fills and focuses the composer from a starter prompt for %s",
+    async (harness) => {
+      renderPrewarmPage(harness)
+      const user = userEvent.setup()
+      const suggestions = screen.getByRole("group", { name: "常见任务建议" })
+      await user.click(
+        within(suggestions).getByRole("button", {
+          name: new RegExp(i18n.t("conversation.starterQuestions.analyzeFile.title")),
+        })
+      )
+      const input = await screen.findByRole("textbox", { name: "任务输入框" })
+      expect(input).toHaveValue(
+        i18n.t("conversation.starterQuestions.analyzeFile.prompt")
+      )
+      await waitFor(() => expect(input).toHaveFocus())
+    }
+  )
+
   it.each(["pi", "dsh"] as const)(
     "sends plain text instead of Codex-only commands or draft context for %s",
     async (harness) => {
@@ -478,7 +528,6 @@ describe("archived conversation pagination", () => {
         screen.getByRole("button", { name: "添加内容" })
       ).toBeInTheDocument()
       expect(screen.queryByLabelText("添加附件")).not.toBeNull()
-      expect(screen.queryByRole("group", { name: "常见任务建议" })).toBeNull()
       expect(input).toHaveValue("/compact")
       expect(screen.queryByRole("listbox")).toBeNull()
       await interaction.click(input)
@@ -4377,7 +4426,8 @@ function PrewarmProbePage() {
 
 function renderPrewarmPage(
   aiHarness?: AiHarnessKind,
-  existingHarness: AiHarnessKind = "codex"
+  existingHarness: AiHarnessKind = "codex",
+  selectionRequired = false
 ) {
   const createdId = "71000000-0000-4000-8000-000000000008"
   const createdTask = {
@@ -4473,6 +4523,7 @@ function renderPrewarmPage(
             bootstrap: bootstrapSchema.parse({
               initialized: true,
               ai_harness: aiHarness,
+              default_ai_harness_selection_required: selectionRequired,
             }),
             isLoading: false,
             error: null,

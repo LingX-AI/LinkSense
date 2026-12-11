@@ -5087,6 +5087,8 @@ export const ptBR = {
       noneAvailable: "Nenhum agente está disponível. Verifique o serviço de execução e recarregue esta página.",
       environmentOverride: "Uma variável de ambiente define o agente padrão. Não é possível alterá-lo aqui.",
       selectionRequired: "Escolha um agente padrão antes de começar a usar o LinkSense.",
+      waitingForAdministrator:
+        "Você poderá criar tarefas assim que um administrador escolher o agente padrão.",
       upgradeNotice: "O LinkSense foi atualizado. Você pode trocar o agente padrão aqui; {{current}} continua selecionado até você trocar.",
       goToSettings: "Escolher",
       save: "Salvar agente padrão",

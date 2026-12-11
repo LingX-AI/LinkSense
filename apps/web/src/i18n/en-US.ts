@@ -4718,6 +4718,8 @@ export const enUS = {
       noneAvailable: "No Agents are available. Check the execution service and reload this page.",
       environmentOverride: "An environment variable sets the default Agent. You can’t change it here.",
       selectionRequired: "Choose a default Agent before you start using LinkSense.",
+      waitingForAdministrator:
+        "An administrator must choose a default Agent before you can create tasks.",
       upgradeNotice: "LinkSense was upgraded. You can change the default Agent here; {{current}} stays selected until you do.",
       goToSettings: "Choose Agent",
       save: "Save Default Agent",

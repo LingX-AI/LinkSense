@@ -6919,6 +6919,7 @@ export class ConversationService {
         return this.projectWithDevelopmentRole(idempotent);
       }
 
+      await this.resolveDefaultAiHarness();
       const lock = await this.acquireConversationLock(conversationId);
       const forkConversationId = crypto.randomUUID();
       let forkRuntimePrepared = false;
@@ -7619,14 +7620,6 @@ export class ConversationService {
     },
     prewarmedConversationId?: string,
   ) {
-    // These workflows require Codex; the default only applies to ordinary tasks.
-    const aiHarness = application || options?.developmentSource || options?.pinned || options?.sideChat
-      ? DEFAULT_AI_HARNESS
-      : await this.resolveDefaultAiHarness();
-    if (aiHarness !== "codex" && options?.collaborationMode === "plan") {
-      throw new AppError("AI_HARNESS_UNSUPPORTED");
-    }
-    let id = options?.conversationId ?? prewarmedConversationId ?? crypto.randomUUID();
     const applicationRuntime = options?.resolvedApplicationRuntime ?? (application
       ? options?.development && this.applicationResolver
         ? await this.applicationResolver.resolvePreviewRuntime(ownerId, application.id)
@@ -7640,6 +7633,16 @@ export class ConversationService {
       });
       if (reused) return reused;
     }
+    // All newly created tasks require an initial Agent choice. Only ordinary
+    // tasks use the selected default.
+    const defaultAiHarness = await this.resolveDefaultAiHarness();
+    const aiHarness = application || options?.developmentSource || options?.pinned || options?.sideChat
+      ? DEFAULT_AI_HARNESS
+      : defaultAiHarness;
+    if (aiHarness !== "codex" && options?.collaborationMode === "plan") {
+      throw new AppError("AI_HARNESS_UNSUPPORTED");
+    }
+    let id = options?.conversationId ?? prewarmedConversationId ?? crypto.randomUUID();
     const serviceSessionId = application?.id;
     const workspaceRelPath = options?.sideChat?.workspaceRelPath ?? (serviceSessionId
       ? serviceWorkspaceRelativePath(ownerId, serviceSessionId)

@@ -3521,8 +3521,17 @@ function formatDuration(value: number, language: SupportedLanguage): string {
 
 function ProductSettingsPage() {
   const { t } = useTranslation()
+  const [searchParams, setSearchParams] = useSearchParams()
+  const requestedSection = searchParams.get("section")
+  const activeSection: SystemSettingsSection = isSystemSettingsSection(
+    requestedSection
+  )
+    ? requestedSection
+    : "product"
+  const showLegacySettings = activeSection !== "default-agent"
   const productQuery = useQuery({
     queryKey: ["admin", "product-settings"],
+    enabled: showLegacySettings,
     queryFn: ({ signal }) =>
       apiRequest("/admin/product-settings", {
         schema: productSettingsSchema,
@@ -3531,6 +3540,7 @@ function ProductSettingsPage() {
   })
   const authenticationQuery = useQuery({
     queryKey: ["admin", "authentication-settings"],
+    enabled: showLegacySettings,
     queryFn: ({ signal }) =>
       apiRequest("/admin/authentication-settings", {
         schema: authenticationSettingsSchema,
@@ -3539,6 +3549,7 @@ function ProductSettingsPage() {
   })
   const registrationQuery = useQuery({
     queryKey: ["admin", "registration-settings"],
+    enabled: showLegacySettings,
     queryFn: ({ signal }) =>
       apiRequest("/admin/registration-settings", {
         schema: registrationSettingsSchema,
@@ -3547,6 +3558,7 @@ function ProductSettingsPage() {
   })
   const executionConcurrencyQuery = useQuery({
     queryKey: ["admin", "execution-concurrency-settings"],
+    enabled: showLegacySettings,
     queryFn: ({ signal }) =>
       apiRequest("/admin/execution-concurrency-settings", {
         schema: executionConcurrencySettingsSchema,
@@ -3563,33 +3575,77 @@ function ProductSettingsPage() {
       title={t("admin.managementTitle")}
       description={t("settings.systemSettingsDescription")}
     >
-      {(productQuery.isLoading ||
-        authenticationQuery.isLoading ||
-        registrationQuery.isLoading ||
-        executionConcurrencyQuery.isLoading) && <LoadingState />}
-      {Boolean(error) && (
-        <ErrorState
-          message={getErrorMessage(error, t)}
-          onRetry={() => {
-            void productQuery.refetch()
-            void authenticationQuery.refetch()
-            void registrationQuery.refetch()
-            void executionConcurrencyQuery.refetch()
-          }}
-        />
-      )}
-      {productQuery.data &&
-        authenticationQuery.data &&
-        registrationQuery.data &&
-        executionConcurrencyQuery.data && (
-          <ProductSettingsEditor
-            key={`${productQuery.data.system_name}:${productQuery.data.logo_url ?? ""}`}
-            settings={productQuery.data}
-            authenticationSettings={authenticationQuery.data}
-            registrationSettings={registrationQuery.data}
-            executionConcurrencySettings={executionConcurrencyQuery.data}
+      <Tabs
+        value={activeSection}
+        className="gap-4"
+        onValueChange={(value) => {
+          setSearchParams(
+            (current) => {
+              const next = new URLSearchParams(current)
+              if (value === "product") next.delete("section")
+              else next.set("section", value)
+              return next
+            },
+            { replace: true }
+          )
+        }}
+      >
+        <TabsList
+          aria-label={t("admin.settingsTabsLabel")}
+          className="max-w-full justify-start overflow-x-auto"
+        >
+          <TabsTrigger value="product">
+            {t("admin.settingsTabs.product")}
+          </TabsTrigger>
+          <TabsTrigger value="default-agent">
+            {t("admin.aiHarness.title")}
+          </TabsTrigger>
+          <TabsTrigger value="smtp">{t("admin.settingsTabs.smtp")}</TabsTrigger>
+          <TabsTrigger value="login">{t("admin.settingsTabs.login")}</TabsTrigger>
+          <TabsTrigger value="channels">
+            {t("botChannels.adminTitle")}
+          </TabsTrigger>
+          <TabsTrigger value="concurrency">
+            {t("admin.settingsTabs.concurrency")}
+          </TabsTrigger>
+          <TabsTrigger value="maintenance">
+            {t("admin.settingsTabs.maintenance")}
+          </TabsTrigger>
+        </TabsList>
+
+        <TabsContent value="default-agent" className="min-w-0">
+          <DefaultAgentSettings />
+        </TabsContent>
+
+        {showLegacySettings &&
+          (productQuery.isLoading ||
+            authenticationQuery.isLoading ||
+            registrationQuery.isLoading ||
+            executionConcurrencyQuery.isLoading) && <LoadingState />}
+        {showLegacySettings && error && (
+          <ErrorState
+            message={getErrorMessage(error, t)}
+            onRetry={() => {
+              void productQuery.refetch()
+              void authenticationQuery.refetch()
+              void registrationQuery.refetch()
+              void executionConcurrencyQuery.refetch()
+            }}
           />
         )}
+        {productQuery.data &&
+          authenticationQuery.data &&
+          registrationQuery.data &&
+          executionConcurrencyQuery.data && (
+            <ProductSettingsEditor
+              key={`${productQuery.data.system_name}:${productQuery.data.logo_url ?? ""}`}
+              settings={productQuery.data}
+              authenticationSettings={authenticationQuery.data}
+              registrationSettings={registrationQuery.data}
+              executionConcurrencySettings={executionConcurrencyQuery.data}
+            />
+          )}
+      </Tabs>
     </PageLayout>
   )
 }
@@ -3619,13 +3675,6 @@ function ProductSettingsEditor({
 }) {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
-  const [searchParams, setSearchParams] = useSearchParams()
-  const requestedSection = searchParams.get("section")
-  const activeSection: SystemSettingsSection = isSystemSettingsSection(
-    requestedSection
-  )
-    ? requestedSection
-    : "product"
   const [name, setName] = useState(settings.system_name)
   const [logoUrl, setLogoUrl] = useState(settings.logo_url)
   const [message, setMessage] = useState<string | null>(null)
@@ -3698,49 +3747,9 @@ function ProductSettingsEditor({
   })
   const logoBusy = uploadLogoMutation.isPending || deleteLogoMutation.isPending
   return (
-    <Tabs
-      value={activeSection}
-      className="gap-4"
-      onValueChange={(value) => {
-        setSearchParams(
-          (current) => {
-            const next = new URLSearchParams(current)
-            if (value === "product") next.delete("section")
-            else next.set("section", value)
-            return next
-          },
-          { replace: true }
-        )
-      }}
-    >
-      <TabsList
-        aria-label={t("admin.settingsTabsLabel")}
-        className="max-w-full justify-start overflow-x-auto"
-      >
-        <TabsTrigger value="product">
-          {t("admin.settingsTabs.product")}
-        </TabsTrigger>
-        <TabsTrigger value="default-agent">
-          {t("admin.aiHarness.title")}
-        </TabsTrigger>
-        <TabsTrigger value="smtp">{t("admin.settingsTabs.smtp")}</TabsTrigger>
-        <TabsTrigger value="login">{t("admin.settingsTabs.login")}</TabsTrigger>
-        <TabsTrigger value="channels">
-          {t("botChannels.adminTitle")}
-        </TabsTrigger>
-        <TabsTrigger value="concurrency">
-          {t("admin.settingsTabs.concurrency")}
-        </TabsTrigger>
-        <TabsTrigger value="maintenance">
-          {t("admin.settingsTabs.maintenance")}
-        </TabsTrigger>
-      </TabsList>
-
+    <>
       <TabsContent value="channels" className="min-w-0">
         <AdminBotChannels />
-      </TabsContent>
-      <TabsContent value="default-agent" className="min-w-0">
-        <DefaultAgentSettings />
       </TabsContent>
       <TabsContent value="product" className="min-w-0" keepMounted>
         <NotificationToast id="product-settings-saved" message={message} />
@@ -3912,7 +3921,7 @@ function ProductSettingsEditor({
           </SettingsCard>
         </div>
       </TabsContent>
-    </Tabs>
+    </>
   )
 }
 

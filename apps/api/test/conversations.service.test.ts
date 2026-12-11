@@ -663,6 +663,9 @@ describe("ConversationService ownership and draft lifecycle", () => {
 
   it("returns the same fork for a repeated idempotency key", async () => {
     const fixture = await conversationFixture();
+    const resolveDefaultAiHarness = vi.fn<() => Promise<AiHarnessKind>>()
+      .mockRejectedValue(new AppError("AI_HARNESS_SELECTION_REQUIRED"));
+    const service = createService(fixture, fixture.root, undefined, undefined, resolveDefaultAiHarness);
     fixture.prisma.conversation.findFirst.mockResolvedValue(
       conversationRow({
         id: SECOND_CONVERSATION_ID,
@@ -679,7 +682,7 @@ describe("ConversationService ownership and draft lifecycle", () => {
     );
 
     await expect(
-      fixture.service.forkConversationAtMessage(
+      service.forkConversationAtMessage(
         OWNER_ID,
         CONVERSATION_ID,
         MESSAGE_ID,
@@ -690,6 +693,7 @@ describe("ConversationService ownership and draft lifecycle", () => {
       id: SECOND_CONVERSATION_ID,
       title: "Task(2)",
     });
+    expect(resolveDefaultAiHarness).not.toHaveBeenCalled();
     expect(fixture.runner.prepareRuntime).not.toHaveBeenCalled();
     expect(fixture.runner.forkThread).not.toHaveBeenCalled();
   });
@@ -1167,6 +1171,44 @@ describe("ConversationService ownership and draft lifecycle", () => {
     expect(fixture.prisma.conversation.create).toHaveBeenCalledWith({
       data: expect.objectContaining({ id: created.id, aiHarness: "pi" }),
     });
+  });
+
+  it.each([
+    { name: "regular task", create: (service: ConversationService) =>
+      service.create(OWNER_ID, { collaborationMode: "default" }) },
+    { name: "installed application task", create: (service: ConversationService) =>
+      service.createApplicationConversation(OWNER_ID, { id: APPLICATION_ID }) },
+    { name: "external application task", create: (service: ConversationService) =>
+      service.createExternalApplicationConversation(OWNER_ID, {
+        id: APPLICATION_ID, name: "Assistant", kind: "standard", interactivePackageId: null,
+      }) },
+    { name: "application preview", create: (service: ConversationService) =>
+      service.createDevelopmentPreview(
+        OWNER_ID,
+        { id: APPLICATION_ID, name: "Preview", kind: "interactive", interactivePackageId: APPLICATION_ID },
+        { id: APPLICATION_ID, revision: 1, previousConversationId: null },
+      ) },
+    { name: "task for detached development source", create: (service: ConversationService) =>
+      service.createDevelopmentConversation(OWNER_ID, {
+        id: APPLICATION_ID, workspaceRelPath: projectWorkspaceRelativePath(OWNER_ID, null), projectId: null,
+      }, "en-US") },
+    { name: "pinned automation task", create: (service: ConversationService) =>
+      service.createPinnedConversation(OWNER_ID, "Monitor") },
+    { name: "forked conversation", create: (service: ConversationService) =>
+      service.forkConversationAtMessage(OWNER_ID, CONVERSATION_ID, MESSAGE_ID, REGENERATION_ID, {}) },
+  ])("blocks a new $name until the first Agent is selected", async ({ create }) => {
+    const fixture = await conversationFixture();
+    fixture.prisma.conversation.findFirst.mockImplementation(async (input) =>
+      input?.where?.forkIdempotencyKey ? null : conversationRow({ codexThreadId: "codex-thread-1" }),
+    );
+    const resolveDefaultAiHarness = vi.fn<() => Promise<AiHarnessKind>>()
+      .mockRejectedValue(new AppError("AI_HARNESS_SELECTION_REQUIRED"));
+    const service = createService(fixture, fixture.root, undefined, undefined, resolveDefaultAiHarness);
+
+    await expect(create(service)).rejects.toMatchObject({ code: "AI_HARNESS_SELECTION_REQUIRED" });
+    expect(fixture.preflight.ensureUserHome).not.toHaveBeenCalled();
+    expect(fixture.runner.prepareRuntime).not.toHaveBeenCalled();
+    expect(fixture.prisma.conversation.create).not.toHaveBeenCalled();
   });
 
   it("recovers the persisted running-turn capability generation and snapshot without using current preflight state", async () => {
@@ -2158,9 +2200,11 @@ describe("ConversationService ownership and draft lifecycle", () => {
     recover.mockRestore();
   });
 
-  it("reuses a pre-selection Codex preview after choosing Pi without preparing extra runtimes", async () => {
+  it.each([false, true])("reuses a stored Codex preview without new runtimes when Agent selection is pending (%s)", async (selectionPending) => {
     const fixture = await conversationFixture();
-    const service = createService(fixture, fixture.root, undefined, undefined, "pi");
+    const resolveDefaultAiHarness = vi.fn<() => Promise<AiHarnessKind>>().mockResolvedValue("pi");
+    if (selectionPending) resolveDefaultAiHarness.mockRejectedValue(new AppError("AI_HARNESS_SELECTION_REQUIRED"));
+    const service = createService(fixture, fixture.root, undefined, undefined, resolveDefaultAiHarness);
     fixture.defaultTransaction.$queryRaw.mockResolvedValue([{ id: SECOND_CONVERSATION_ID, used: false }]);
     fixture.defaultTransaction.conversation.update.mockImplementation(async input => conversationRow({ ...input?.data, id: SECOND_CONVERSATION_ID }));
     const runtime = await fixture.applicationResolver.resolveRuntime(OWNER_ID, APPLICATION_ID);
@@ -2172,6 +2216,7 @@ describe("ConversationService ownership and draft lifecycle", () => {
     expect(created.aiHarness).toBe("codex");
     expect(created.interactiveApplicationPackageId).toBe(APPLICATION_ID);
     expect(created.applicationNameSnapshot).toBe("Updated preview");
+    expect(resolveDefaultAiHarness).not.toHaveBeenCalled();
     expect(fixture.prisma.conversation.create).not.toHaveBeenCalled();
     expect(fixture.runner.prepareRuntime).not.toHaveBeenCalled();
     expect(fixture.defaultTransaction.applicationDevelopment.update).not.toHaveBeenCalled();

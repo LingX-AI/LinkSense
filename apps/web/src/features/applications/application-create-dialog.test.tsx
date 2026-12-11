@@ -166,7 +166,7 @@ describe.each(["zh-CN", "en-US"])(
 )
 
 it.each(["pi", "dsh"] as const)(
-  "keeps manual creation available without advertising chat creation when the default Agent is %s",
+  "opens chat creation by keyboard and keeps the Codex-only Web app action gated for %s",
   async (harness) => {
     await i18n.changeLanguage("en-US")
     const onChoose = vi.fn()
@@ -194,14 +194,16 @@ it.each(["pi", "dsh"] as const)(
     const dialog = screen.getByRole("dialog", {
       name: i18n.t("applications.createTitle"),
     })
-    for (const key of [
-      "applications.creation.interactiveTitle",
-      "applications.creation.publicSiteTitle",
-    ]) {
-      expect(
-        within(dialog).queryByRole("button", { name: i18n.t(key) })
-      ).not.toBeInTheDocument()
-    }
+    expect(
+      within(dialog).queryByRole("button", {
+        name: i18n.t("applications.creation.publicSiteTitle"),
+      })
+    ).not.toBeInTheDocument()
+    expect(
+      within(dialog).getByRole("button", {
+        name: i18n.t("applications.createStandardApp"),
+      })
+    ).toBeVisible()
     await waitFor(() =>
       expect(
         within(dialog).getByRole("heading", {
@@ -212,11 +214,11 @@ it.each(["pi", "dsh"] as const)(
     await user.tab()
     expect(
       within(dialog).getByRole("button", {
-        name: i18n.t("applications.createStandardApp"),
+        name: i18n.t("applications.creation.interactiveTitle"),
       })
     ).toHaveFocus()
     await user.keyboard("{Enter}")
-    expect(onChoose).toHaveBeenCalledExactlyOnceWith("standard")
+    expect(onChoose).toHaveBeenCalledExactlyOnceWith("development")
   }
 )
 

@@ -4395,6 +4395,7 @@ export const zhCN = {
       noneAvailable: "当前没有可选的 Agent。请检查执行服务后重新加载此页。",
       environmentOverride: "默认 Agent 由环境变量指定，不能在此修改。",
       selectionRequired: "请先选择默认 Agent，再开始使用 LinkSense。",
+      waitingForAdministrator: "请等待管理员选择默认 Agent 后再创建任务。",
       upgradeNotice: "系统已升级，可以在此更换默认 Agent。不更换时继续使用 {{current}}。",
       goToSettings: "去选择",
       save: "保存默认 Agent",

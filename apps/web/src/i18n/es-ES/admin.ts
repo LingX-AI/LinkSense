@@ -207,6 +207,8 @@ export const adminMessages = {
       noneAvailable: "No hay agentes disponibles. Comprueba el servicio de ejecución y vuelve a cargar esta página.",
       environmentOverride: "Una variable de entorno establece el agente predeterminado. No puedes cambiarlo aquí.",
       selectionRequired: "Elige un agente predeterminado antes de empezar a usar LinkSense.",
+      waitingForAdministrator:
+        "Podrás crear tareas cuando un administrador elija el agente predeterminado.",
       upgradeNotice: "LinkSense se ha actualizado. Puedes cambiar el agente predeterminado aquí; {{current}} sigue seleccionado hasta que lo cambies.",
       goToSettings: "Elegir",
       save: "Guardar agente predeterminado",

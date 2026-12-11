@@ -196,6 +196,8 @@ export const admin = {
     noneAvailable: "Aucun agent n’est disponible. Vérifiez le service d’exécution, puis rechargez cette page.",
     environmentOverride: "Une variable d’environnement définit l’agent par défaut. Vous ne pouvez pas le modifier ici.",
     selectionRequired: "Choisissez un agent par défaut avant de commencer à utiliser LinkSense.",
+    waitingForAdministrator:
+      "Vous pourrez créer des tâches dès qu’un administrateur aura choisi un agent par défaut.",
     upgradeNotice: "LinkSense a été mis à niveau. Vous pouvez changer l’agent par défaut ici ; {{current}} reste sélectionné tant que vous ne le faites pas.",
     goToSettings: "Choisir",
     save: "Enregistrer l’agent par défaut",

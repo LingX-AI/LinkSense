@@ -74,7 +74,13 @@ export function DefaultAgentSettings() {
       if (!isLoginSessionCurrent(loginSessionBoundary)) return
       queryClient.setQueryData(settingsQueryKey, settings)
       queryClient.setQueryData<BootstrapStatus>(bootstrapQueryKey, (current) =>
-        current ? { ...current, ai_harness: settings.effective } : current
+        current
+          ? {
+              ...current,
+              ai_harness: settings.effective,
+              default_ai_harness_selection_required: settings.selection_required,
+            }
+          : current
       )
       notify.success(t("admin.aiHarness.saved"), { id: "default-agent-saved" })
       await queryClient.invalidateQueries({

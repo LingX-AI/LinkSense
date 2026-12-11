@@ -16,7 +16,7 @@ import {
   voiceTranscriptionProviderDefinitions,
 } from "@linksense/shared"
 
-import { setAccessToken } from "@/api/session"
+import { beginLoginSession, setAccessToken } from "@/api/session"
 import { bootstrapSchema } from "@/api/contracts"
 import { BootstrapContext, bootstrapQueryKey } from "@/app/bootstrap-state"
 import { ThemeProvider } from "@/app/theme-context"
@@ -846,7 +846,9 @@ describe("administrator authentication settings", () => {
         "aria-selected",
         "true"
       )
-      const enterpriseGroup = screen.getByRole("region", { name: enterprise })
+      const enterpriseGroup = await screen.findByRole("region", {
+        name: enterprise,
+      })
       expect(
         within(enterpriseGroup).getByRole("heading", {
           name: i18n.t("admin.authSettings.oidcTitle"),
@@ -4579,6 +4581,103 @@ describe("default Agent settings", () => {
     expect(panel.getByRole("radio", { name: "Codex" })).not.toBeChecked()
     expect(panel.getByRole("radio", { name: "Pi" })).not.toBeChecked()
     expect(screen.getByRole("button", { name: "保存默认 Agent" })).toBeDisabled()
+  })
+
+  it("saves the first Agent when authentication settings are unavailable", async () => {
+    const put = vi.fn(() =>
+      envelope({ ...initial, selected: "pi", effective: "pi" })
+    )
+    const readAuthenticationSettings = vi.fn(() =>
+      new Response(null, { status: 503 })
+    )
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+        const pathname = new URL(String(input), window.location.origin).pathname
+        if (pathname.endsWith("/admin/authentication-settings")) {
+          return readAuthenticationSettings()
+        }
+        if (pathname.endsWith("/ai-harness-settings")) {
+          return init?.method === "PUT"
+            ? put()
+            : envelope({ ...initial, selection_required: true })
+        }
+        return envelope(settingsPayload(pathname))
+      })
+    )
+    const { queryClient } = renderSettings("settings", path)
+    queryClient.setQueryData(
+      bootstrapQueryKey,
+      bootstrapSchema.parse({
+        initialized: true,
+        ai_harness: "codex",
+        default_ai_harness_selection_required: true,
+      })
+    )
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole("radio", { name: "Pi" }))
+    await user.click(screen.getByRole("button", { name: "保存默认 Agent" }))
+    await waitFor(() =>
+      expect(queryClient.getQueryData(bootstrapQueryKey)).toMatchObject({
+        ai_harness: "pi",
+        default_ai_harness_selection_required: false,
+      })
+    )
+    expect(put).toHaveBeenCalledOnce()
+    expect(readAuthenticationSettings).not.toHaveBeenCalled()
+
+    await user.click(screen.getByRole("tab", { name: "登录方式" }))
+    expect(await screen.findByRole("button", { name: "重试" })).toBeVisible()
+  })
+
+  it("keeps the product name draft when switching to Default Agent and back", async () => {
+    mockHarnessSettings(() => envelope(initial))
+    renderSettings()
+    const user = userEvent.setup()
+    const name = await screen.findByRole("textbox", { name: /系统显示名称/ })
+    await user.clear(name)
+    await user.type(name, "Unsaved product name")
+
+    await user.click(screen.getByRole("tab", { name: "默认 Agent" }))
+    expect(await screen.findByRole("radio", { name: "Pi" })).toBeVisible()
+    await user.click(screen.getByRole("tab", { name: "产品设置" }))
+
+    expect(screen.getByRole("textbox", { name: /系统显示名称/ })).toHaveValue(
+      "Unsaved product name"
+    )
+  })
+
+  it("keeps the current bootstrap data when a previous login's save replies late", async () => {
+    let resolveSave!: (response: Response) => void
+    const pendingSave = new Promise<Response>((resolve) => {
+      resolveSave = resolve
+    })
+    const put = vi.fn(() => pendingSave)
+    mockHarnessSettings((init) =>
+      init?.method === "PUT"
+        ? put()
+        : envelope({ ...initial, selection_required: true })
+    )
+    const { queryClient } = renderSettings("settings", path)
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole("radio", { name: "Pi" }))
+    await user.click(screen.getByRole("button", { name: "保存默认 Agent" }))
+    await waitFor(() => expect(put).toHaveBeenCalledOnce())
+    expect(
+      screen.getByRole("button", { name: i18n.t("common.saving") })
+    ).toBeDisabled()
+
+    beginLoginSession("sign-in")
+    const bootstrap = bootstrapSchema.parse({
+      initialized: true,
+      ai_harness: "dsh",
+      default_ai_harness_selection_required: false,
+    })
+    queryClient.setQueryData(bootstrapQueryKey, bootstrap)
+    resolveSave(envelope({ ...initial, selected: "pi", effective: "pi" }))
+
+    await screen.findByRole("button", { name: "保存默认 Agent" })
+    expect(queryClient.getQueryData(bootstrapQueryKey)).toEqual(bootstrap)
   })
 
   it("tells an upgraded installation that it can switch away from Codex", async () => {

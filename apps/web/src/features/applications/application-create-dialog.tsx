@@ -85,25 +85,23 @@ export function ApplicationCreateDialog({
           </DialogDescription>
         </DialogHeader>
         <div className={dialogBodyStyles("flex flex-col gap-2")}>
+          <ApplicationCreationChoice
+            id={id}
+            method="development"
+            title={t("applications.creation.interactiveTitle")}
+            description={t("applications.creation.interactiveDescription")}
+            icon={SparklesIcon}
+            onChoose={onChoose}
+          />
           {defaultAgent === "codex" && (
-            <>
-              <ApplicationCreationChoice
-                id={id}
-                method="development"
-                title={t("applications.creation.interactiveTitle")}
-                description={t("applications.creation.interactiveDescription")}
-                icon={SparklesIcon}
-                onChoose={onChoose}
-              />
-              <ApplicationCreationChoice
-                id={id}
-                method="public_site"
-                title={t("applications.creation.publicSiteTitle")}
-                description={t("applications.creation.publicSiteDescription")}
-                icon={GlobeIcon}
-                onChoose={onChoose}
-              />
-            </>
+            <ApplicationCreationChoice
+              id={id}
+              method="public_site"
+              title={t("applications.creation.publicSiteTitle")}
+              description={t("applications.creation.publicSiteDescription")}
+              icon={GlobeIcon}
+              onChoose={onChoose}
+            />
           )}
           <div
             data-slot="application-creation-alternatives"

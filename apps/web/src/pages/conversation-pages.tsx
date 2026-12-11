@@ -53,6 +53,7 @@ import {
 import { TbPinFilled } from "react-icons/tb"
 import { useTranslation } from "react-i18next"
 import {
+  Link,
   Navigate,
   useLocation,
   useNavigate,
@@ -672,8 +673,9 @@ export function ConversationPage({
   const bootstrap = useContext(BootstrapContext)?.bootstrap
   const defaultHarness = bootstrap?.ai_harness ?? DEFAULT_AI_HARNESS
   const defaultAgentSelectionRequired =
-    bootstrap?.default_ai_harness_selection_required === true
+    isNew && bootstrap?.default_ai_harness_selection_required === true
   const { user, refreshUser } = useAuth()
+  const isActiveAdmin = user?.role === "admin" && user.status === "active"
   const personalizationQuery = usePersonalization()
   const navigate = useNavigate()
   const location = useLocation()
@@ -1669,6 +1671,7 @@ export function ConversationPage({
     configurationKey: modelPreferenceQuery.data?.selected_model ?? undefined,
     enabled:
       !textOnly &&
+      !defaultAgentSelectionRequired &&
       !readOnly &&
       !turnExecutionActive &&
       !modelPreferenceMutation.isPending &&
@@ -5702,7 +5705,12 @@ export function ConversationPage({
   }
 
   const submitComposer = (input: string) => {
-    if (applicationSubmissionSending || applicationInteractionBlocked) return
+    if (
+      defaultAgentSelectionRequired ||
+      applicationSubmissionSending ||
+      applicationInteractionBlocked
+    )
+      return
     if (!textOnly && isConversationContextCompactionCommand(input)) {
       startContextCompaction(input)
       return
@@ -7153,30 +7161,32 @@ export function ConversationPage({
           </div>
         </div>
       )}
-      {isNew &&
-        defaultAgentSelectionRequired &&
-        user?.role === "admin" &&
-        user.status === "active" && (
-          <div className="conversation-top-overlay-stack">
-            <div className="conversation-banner-stack">
-              <StatusBanner
-                variant="warning"
-                actions={
+      {defaultAgentSelectionRequired && (
+        <div className="conversation-top-overlay-stack">
+          <div className="conversation-banner-stack">
+            <StatusBanner
+              variant="warning"
+              actions={
+                isActiveAdmin && (
                   <Button
-                    type="button"
+                    nativeButton={false}
+                    role="link"
                     size="sm"
                     variant="secondary"
-                    onClick={() => navigate("/admin/settings?section=default-agent")}
+                    render={<Link to="/admin/settings?section=default-agent" />}
                   >
                     {t("admin.aiHarness.goToSettings")}
                   </Button>
-                }
-              >
-                {t("admin.aiHarness.selectionRequired")}
-              </StatusBanner>
-            </div>
+                )
+              }
+            >
+              {isActiveAdmin
+                ? t("admin.aiHarness.selectionRequired")
+                : t("admin.aiHarness.waitingForAdministrator")}
+            </StatusBanner>
           </div>
-        )}
+        </div>
+      )}
 
       {!isNew && lineSidebarItems.length > 0 && (
         <ConversationLineSidebar
@@ -7283,11 +7293,11 @@ export function ConversationPage({
         newTaskGuide={
           isNew && !embedded && !development && !readOnly ? (
             <>
-              {user?.role === "admin" && user.status === "active" && (
+              {isActiveAdmin && (
                 <FirstUseGuide
                   key={user.id}
                   userId={user.id}
-                  isAdmin={user.role === "admin" && user.status === "active"}
+                  isAdmin={isActiveAdmin}
                   preference={modelPreferenceQuery.data}
                   loading={modelPreferenceQuery.isPending}
                   failed={modelPreferenceQuery.isError}
@@ -7312,9 +7322,7 @@ export function ConversationPage({
             </>
           ) : undefined
         }
-        onStarterQuestionSelect={
-          textOnly ? undefined : handleStarterQuestionSelect
-        }
+        onStarterQuestionSelect={handleStarterQuestionSelect}
         suppressEmptyState={suppressEmptyState}
         emptyNotice={emptyCreditQuotaNotice}
         blockingPanel={blockingPanel}
@@ -7495,6 +7503,7 @@ export function ConversationPage({
             draft={composerValue}
             interactionBlocked={applicationInteractionBlocked}
             unavailableMessage={applicationUnavailableMessage}
+            submissionBlocked={defaultAgentSelectionRequired}
             capabilities={availableCapabilities}
             capabilitiesLoading={capabilityQuery.isLoading}
             capabilitiesError={capabilityQuery.isError}
