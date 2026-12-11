@@ -55,6 +55,10 @@ pnpm desktop-next:build
 - When a server model relay is in use, signing in, signing out, or switching
   instances restarts the local core so a previous account's turn cannot keep
   using the new account's server model. Pure-local tasks are not restarted.
+- **Help → Export Diagnostics…** writes a fixed, content-free JSON report
+  (versions, platform, relay/model shape, Computer Use permissions, notification
+  support, update source) with no URLs, IDs, paths, prompts, commands, output or
+  credentials.
 - Packaged macOS ARM64 application with the LinkSense core, Codex runtime,
   Browser Use dependencies, and Computer Use runtime bundled.
 

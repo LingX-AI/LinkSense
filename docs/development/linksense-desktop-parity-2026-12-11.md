@@ -41,7 +41,7 @@
 | 审批与问题卡 | 原生审批、问题、命令/文件/Computer Use 分类 | 原生审批、问题、Plan review、命令/网络/Computer Use 分类 | 已覆盖 | 保留新端 |
 | 系统通知 | 审批等待、任务完成、点击回到对应任务 | 审批等待、任务完成两类静默通知；点击聚焦应用 | 部分覆盖 | 正文不含任务内容；若要完全对齐，补“点击定位到具体任务” |
 | 电源/锁屏生命周期 | 活跃 turn 保持运行；锁屏/休眠撤销 Computer Use | 未实现 | 延后（首发前） | 补 `powerSaveBlocker` 和锁屏/休眠处理 |
-| 诊断导出 | 固定字段 JSON，无路径/内容/凭据 | 未实现 | 延后（正式发布前） | 补无内容诊断导出，供支持排障 |
+| 诊断导出 | 固定字段 JSON，无路径/内容/凭据 | Help 菜单导出固定字段 JSON：版本/平台/架构/Codex/登录状态/模型代理/Computer Use/通知/更新源；无路径、ID、URL、内容、凭据 | 部分覆盖 | 基础已覆盖；可选补稳定错误码和无内容性能计数器 |
 | 离线只读历史 | 24 小时离线证明，只读本地历史 | 本地任务本身不依赖登录，离线可继续使用本地 Codex | 有意调整 | 新端本地优先，旧“离线证明”不再是必需；需确认不要求账号级本地历史隔离 |
 | 托盘/菜单栏 | 有 | Electron Tray，打开/退出 | 已覆盖 | 可补“Stop Computer Use”等菜单项 |
 | 单实例/深链 | `linksense-desktop://connect`、`auth/callback` | `linksense-desktop://auth/callback`、单实例、`open-url` | 部分覆盖 | 补 `connect?origin=` 预填和固定实例深链 |
@@ -72,7 +72,7 @@
 
 ### P1：正式外部分发前完成
 
-1. 诊断导出（固定字段、无内容、无路径、无凭据）。
+1. 诊断导出基础已覆盖；可选补稳定错误码和无内容性能计数器。
 2. 电源保持与锁屏/休眠处理。
 3. 通知点击定位到具体任务，以及云端任务完成通知（如果产品需要）。
 4. Developer ID 签名、公证、Gatekeeper、TCC、安装/升级验收。
@@ -100,12 +100,13 @@
 已执行：
 
 - `pnpm --filter @linksense/desktop-next typecheck`
-- `pnpm --filter @linksense/desktop-next test`：201/201 通过
+- `pnpm --filter @linksense/desktop-next test`：204/204 通过
 - `pnpm --filter @linksense/desktop-next build`
 - `pnpm --filter @linksense/desktop-next package:dir`：macOS ARM64 `.app` 约 762 MB，`codesign --verify --deep --strict` 通过
 - 真实 Codex 子进程回合：`linkSense` relay provider + `server-model` + 合成 Responses SSE，返回 `relay-ok`
 - 系统通知单测：六语言文案、前台抑制、审批/完成通知、点击聚焦、关闭与替换
 - 服务器模型 relay 切换：`relayTransitionRequiresCoreRestart` 单测覆盖“纯本地不重启、进入/退出 relay 均重启”
+- 诊断导出单测：固定字段、无 URL/ID/路径/凭据、六语言菜单文案
 
 尚未验证：
 
