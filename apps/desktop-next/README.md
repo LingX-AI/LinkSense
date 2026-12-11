@@ -52,6 +52,9 @@ pnpm desktop-next:build
 - Privacy-safe native notifications for a pending approval and a completed
   local task. They are silent, never contain task content, and clicking one
   brings the app forward.
+- When a server model relay is in use, signing in, signing out, or switching
+  instances restarts the local core so a previous account's turn cannot keep
+  using the new account's server model. Pure-local tasks are not restarted.
 - Packaged macOS ARM64 application with the LinkSense core, Codex runtime,
   Browser Use dependencies, and Computer Use runtime bundled.
 

@@ -29,7 +29,7 @@
 | 云任务 | 现有 LinkSense API/Runner、SSE、附件、工件 | 原生云工作区、SSE 重连、附件、工件、Stop、表单、Plan review | 已覆盖 | 保留新端 |
 | 本地/云端切换 | 早期为互斥页面；后期有混合列表 | Local/Cloud 段控、双工作区常驻、混合任务列表 | 已覆盖 | 保留新端 |
 | LinkSense 登录 | PKCE、加密刷新会话、实例校验、最低版本 | 同等 PKCE、AES-256-GCM 会话、实例校验、最低版本 | 已覆盖 | 保留新端 |
-| 服务器地址切换 | 原生连接窗口、固定实例、托管配置、切换时停本地运行时 | 设置页校验并登录新 origin；未停本地运行时，未清空旧账号上下文 | 部分覆盖 | 补“切换即停本地运行时 + 运行时上下文切换” |
+| 服务器地址切换 | 原生连接窗口、固定实例、托管配置、切换时停本地运行时 | 设置页校验并登录新 origin；服务器模型代理使用时，登录/退出/切换实例会重启 local core 并重载渲染器 | 部分覆盖 | 固定/托管配置仍缺；纯本地任务不随账号重启，需确认设备级本地任务的产品范围 |
 | `CODEX_HOME` 隔离 | 按 instance + origin + account 隔离 | 应用级 `userData/codex`，登录账号不改变路径 | 必须移植 | 增加按账号/服务器的运行时 home；至少做到切换账号/服务器后新会话隔离 |
 | 本地模型 | 通过服务器 `/desktop/local-model` 代理，provider 凭据留在服务器 | 支持本地 OpenAI-compatible provider；本次新增登录后服务器模型回环代理 | 已覆盖（本次补齐） | 保留两条路径：服务器模型优先，本地 provider 作为覆盖/回退 |
 | 服务器模型 | 旧端只走代理，不在本地保存 provider key | 本次新增 `local-model-relay.ts`，主进程持有 relay token，Codex 通过 127.0.0.1 回环调用 | 已覆盖（本次补齐） | 用真实实例复核计费、隐私保护和模型切换 |
@@ -64,7 +64,7 @@
 ### P0：删除前必须完成
 
 1. **本地运行时隔离**：`CODEX_HOME`、运行时 home、本地历史至少按“当前 LinkSense 账号 + 服务器实例”隔离；切换账号或服务器时停止旧运行时，避免旧 turn 继续使用新账号的模型。
-2. **服务器切换语义**：设置页切换 origin 时，先停止本地 Codex/Computer Use/Browser 会话，再清空服务器模型缓存和旧账号上下文。
+2. **服务器切换语义**：服务器模型代理的切换安全已覆盖（relay 使用中会重启 core，旧回合不能继续使用新账号的服务器模型）；若要求“所有本地任务也按账号隔离”，需要单独设计 per-account core DB + Codex home。
 3. **远程控制取舍**：要么把目录授权、二维码/Web 控制页、start/continue/stop 移植到 Electron；要么由产品明确接受删除后不再提供该能力。
 4. **系统通知**：审批等待和任务完成两类通知已覆盖；删除前确认“点击只聚焦应用”是否可接受，若不可接受再补任务定位。
 5. **根脚本/文档/CI 切换**：删除 `apps/desktop` 前把 `desktop:*` 脚本、release runbook、CI、资源清单、测试入口切到 `desktop-next`，避免删完才发现构建链断裂。
@@ -99,10 +99,11 @@
 已执行：
 
 - `pnpm --filter @linksense/desktop-next typecheck`
-- `pnpm --filter @linksense/desktop-next test`：200/200 通过
+- `pnpm --filter @linksense/desktop-next test`：201/201 通过
 - `pnpm --filter @linksense/desktop-next build`
 - 真实 Codex 子进程回合：`linkSense` relay provider + `server-model` + 合成 Responses SSE，返回 `relay-ok`
 - 系统通知单测：六语言文案、前台抑制、审批/完成通知、点击聚焦、关闭与替换
+- 服务器模型 relay 切换：`relayTransitionRequiresCoreRestart` 单测覆盖“纯本地不重启、进入/退出 relay 均重启”
 
 尚未验证：
 
