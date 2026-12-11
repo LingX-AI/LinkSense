@@ -12,8 +12,7 @@
 
 <p align="center">⭐ <em>Help more people find LinkSense and grow the community. Star this repo!</em></p>
 
-LinkSense gives organizations one governed place to run agent tasks, share reusable Knowledge, Skills, Plugins, and Applications, and connect business systems without handing members the underlying credentials.
-Deploy it on your servers or private cloud, choose hosted or compatible local models, and keep task data and files on your own infrastructure.
+LinkSense is an open-source AI workspace for organizations, empowering teams with advanced AI agent capabilities while maintaining control over their technology, data, security, and governance.
 
 https://github.com/user-attachments/assets/5de21bc9-9bb7-4773-a67f-6421036a5720
 

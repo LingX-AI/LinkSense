@@ -12,7 +12,7 @@
 
 <p align="center">⭐ <em>帮助更多人发现 LinkSense，一起壮大社区。欢迎为仓库点亮 Star！</em></p>
 
-LinkSense 为组织提供统一、可治理的 Agent 工作空间。成员可以执行任务，按权限共享知识库、技能、插件和应用，并通过受控连接访问业务系统，无需获取底层凭据。你可以将 LinkSense 部署在自有服务器或私有云中，接入云端模型或兼容的自建模型端点，并让任务数据与文件保留在自己的基础设施上。
+LinkSense 是面向组织的开源 AI 工作空间，让团队充分利用先进的 AI Agent 能力，同时掌握技术、数据、安全与治理的控制权。
 
 https://github.com/user-attachments/assets/5de21bc9-9bb7-4773-a67f-6421036a5720
 
