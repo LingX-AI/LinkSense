@@ -1781,6 +1781,14 @@ test("Codex installation and its adapter share a repository pin with no deployme
   assert.match(workerIsolation, /await assertCodexRuntimeVersion\(\{ command: "codex", processIdentity: identity \}\)/u);
 });
 
+test("the Worker image can run its DSH isolation smoke with a read-only root filesystem", async () => {
+  const workerImage = await readFile(resolve("deploy/docker/Dockerfile.runner"), "utf8");
+  const isolationSmoke = await readFile(resolve("deploy/docker/worker-isolation-smoke.mjs"), "utf8");
+  assert.match(workerImage, /COPY .* packages\/ai-adapter\/tests\/fixtures\/core-mcp-fixture-server\.mjs \/app\/fixtures\/core-mcp-fixture-server\.mjs/u);
+  assert.match(isolationSmoke, /probeHarnessStartup\(\{ harness, dshBootstrapDirectory, processIdentity: identity \}\)/u);
+  assert.match(isolationSmoke, /path\.join\(runtimeRoot, "dsh-runtime-smoke\.mjs"\),\s*dshBootstrapDirectory,\s*\], identity\)/u);
+});
+
 test("production worker reuse follows the committed Codex pin and packaging helper", async () => {
   const root = await mkdtemp(resolve(tmpdir(), "linksense-production-codex-pin-"));
   const pinPath = "apps/runner/src/codex/runtime-version.json";

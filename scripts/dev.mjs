@@ -453,6 +453,7 @@ export function workerImageFingerprint(rootDirectory = repositoryRoot) {
     "packages/ai-adapter/package.json",
     "packages/ai-adapter/src",
     "packages/ai-adapter/tests/dsh-runtime-smoke.mjs",
+    "packages/ai-adapter/tests/fixtures/core-mcp-fixture-server.mjs",
     "packages/ai-adapter/tsconfig.json",
     "packages/shared/package.json",
     "packages/shared/src",

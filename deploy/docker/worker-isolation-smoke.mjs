@@ -103,12 +103,11 @@ export async function assertWorkerIsolation(runtimeRoot) {
   assertTaskProcessStatus(stdout, identity);
   await assertCodexRuntimeVersion({ command: "codex", processIdentity: identity });
   for (const harness of ["pi", "dsh"]) {
-    await probeHarnessStartup({ harness, processIdentity: identity });
+    await probeHarnessStartup({ harness, dshBootstrapDirectory, processIdentity: identity });
   }
   const dsh = isolatedChildInvocation(process.execPath, [
     path.join(runtimeRoot, "dsh-runtime-smoke.mjs"),
     dshBootstrapDirectory,
-    path.join(dshBootstrapDirectory, "workspace"),
   ], identity);
   const dshResult = await execute(dsh.command, dsh.args, {
     env: { PATH: `${path.dirname(process.execPath)}:/usr/bin:/bin` },
