@@ -23,7 +23,6 @@ interface Props {
   /** False until a project exists; sessions (and so models) need one. */
   hasChat: boolean
   busy: boolean
-  onAgentChange: (id: AgentId) => void
   onSetConfig: (agent: AgentId, configId: string, value: string | boolean) => void
 }
 
@@ -49,11 +48,7 @@ const currentName = (o: SelectOption) => displayName(current(o)?.name ?? o.curre
 const currentModelName = (agent: AgentId, option: SelectOption) =>
   displayName(displayedCurrentModel(agent, option)?.name ?? option.current_value)
 
-/**
- * One pill for "who answers and how hard they think". The card shows the current model
- * and an effort slider; the model list groups every installed agent's models, so picking
- * a model from another agent is how you switch agents.
- */
+/** Configures the model and effort for the current task's runtime. */
 export function ModelPicker({
   agents,
   agent,
@@ -61,7 +56,6 @@ export function ModelPicker({
   statusByAgent,
   hasChat,
   busy,
-  onAgentChange,
   onSetConfig,
 }: Props) {
   const { t } = useTranslation()
@@ -96,9 +90,6 @@ export function ModelPicker({
       {effort && <span className="mp-accent">{currentName(effort)}</span>}
     </>
   )
-
-  // Current agent first, then the others, each with its models.
-  const ordered = [...available].sort((a, b) => (a.id === agent ? -1 : b.id === agent ? 1 : 0))
 
   return (
     <div className="menu" ref={ref}>
@@ -209,62 +200,29 @@ export function ModelPicker({
             </>
           ) : (
             <div className="mp-model-list">
-              {ordered.map((a) => {
-                const opts = optionsByAgent[a.id]
-                const m = findSelect(opts, 'model')
-                const status = statusByAgent[a.id]
-                const isCurrent = a.id === agent
-                const pick = (value?: string) => {
-                  setOpen(false)
-                  if (!isCurrent) onAgentChange(a.id)
-                  if (m && value !== undefined && value !== m.current_value)
-                    onSetConfig(a.id, m.id, value)
-                }
+              {model ? displayedModelChoices(agent, model).map(choice => {
+                const isDefault = isDefaultModelChoice(choice)
                 return (
-                  <div key={a.id} className="mp-agent">
-                    <div className="mp-agent-name">{a.name}</div>
-                    {m ? (
-                      displayedModelChoices(a.id, m).map((o) => {
-                        const isDefault = isDefaultModelChoice(o)
-                        const displayedCurrentValue = displayedCurrentModel(a.id, m)?.value
-                        return (
-                          <Fragment key={o.value}>
-                            <ModelItem
-                              label={
-                                isDefault
-                                  ? t('chat.model.defaultModel')
-                                  : displayName(o.name)
-                              }
-                              description={isDefault ? o.description : undefined}
-                              title={o.description}
-                              checked={isCurrent && o.value === displayedCurrentValue}
-                              disabled={o.disabled}
-                              onSelect={() => pick(o.value)}
-                            />
-                            {isDefault && <div className="popover-separator" />}
-                          </Fragment>
-                        )
-                      })
-                    ) : opts ? (
-                      <ModelItem label={a.name} checked={isCurrent} onSelect={() => pick()} />
-                    ) : (
-                      <ModelItem
-                        label={a.name}
-                        description={
-                          !hasChat
-                            ? t('chat.model.addProject')
-                            : status?.state === 'exited'
-                              ? t('chat.model.notAvailable')
-                              : t('chat.model.starting')
-                        }
-                        checked={isCurrent}
-                        disabled={!hasChat || status?.state === 'exited'}
-                        onSelect={() => pick()}
-                      />
-                    )}
-                  </div>
+                  <Fragment key={choice.value}>
+                    <ModelItem
+                      label={isDefault ? t('chat.model.defaultModel') : displayName(choice.name)}
+                      description={isDefault ? choice.description : undefined}
+                      title={choice.description}
+                      checked={choice.value === displayedCurrentModel(agent, model)?.value}
+                      disabled={choice.disabled}
+                      onSelect={() => {
+                        setOpen(false)
+                        if (choice.value !== model.current_value) onSetConfig(agent, model.id, choice.value)
+                      }}
+                    />
+                    {isDefault && <div className="popover-separator" />}
+                  </Fragment>
                 )
-              })}
+              }) : (
+                <div className="mp-note">
+                  {statusByAgent[agent]?.state === 'exited' ? t('chat.model.notAvailable') : t('chat.model.starting')}
+                </div>
+              )}
             </div>
           )}
         </div>

@@ -25,7 +25,7 @@ import type {
 import { request } from './api'
 import { Sidebar } from './Sidebar'
 import { Thread } from './Thread'
-import { Composer } from './Composer'
+import { Composer, type LocalComposerDraft } from './Composer'
 import { ChatSurface } from './ChatSurface'
 import { IconClose, IconSidebarToggle, IconDesktop } from './icons'
 import type { BrowserState } from '../../shared/browser'
@@ -35,7 +35,7 @@ import type {
 } from '../../shared/linksense'
 import { titleFrom } from './format'
 import { ButtonTooltip } from './ButtonTooltip'
-import { Settings } from './Settings'
+import { Settings, SettingsNavigation, type SettingsCategory } from './Settings'
 import { CloudWorkspace } from './CloudWorkspace'
 import { CapabilitiesPage } from './CapabilitiesPage'
 import { SitesPage } from './SitesPage'
@@ -147,9 +147,13 @@ export function App() {
   const [activeView, setActiveView] = useState<
     'chat' | 'settings' | 'capabilities' | 'sites' | 'automations' | 'knowledge'
   >('chat')
+  const [settingsCategory, setSettingsCategory] = useState<SettingsCategory>('connection')
   const [cloudOpen, setCloudOpen] = useState(false)
   const [cloudMounted, setCloudMounted] = useState(false)
   const [cloudTaskId, setCloudTaskId] = useState<string | null>(null)
+  const [cloudDraftTransfer, setCloudDraftTransfer] = useState<{ text: string } | null>(null)
+  const [localDraftTransfer, setLocalDraftTransfer] = useState<{ text: string } | null>(null)
+  const consumeLocalDraftTransfer = useCallback(() => setLocalDraftTransfer(null), [])
   const [cloudTasks, setCloudTasks] = useState<LinkSenseCloudConversation[]>([])
   const [cloudTasksSignedIn, setCloudTasksSignedIn] = useState(false)
   const [settingsReturnToCloud, setSettingsReturnToCloud] = useState(false)
@@ -162,8 +166,6 @@ export function App() {
   const [tasksByProject, setTasksByProject] = useState<Record<string, Task[]>>({})
   const [taskId, setTaskId] = useState<string | null>(null)
   const [messages, setMessages] = useState<Message[]>([])
-  // Agent explicitly picked per task; else the task's last-used agent.
-  const [agentChoice, setAgentChoice] = useState<Record<string, AgentId>>({})
   const [statuses, setStatuses] = useState<Record<string, AgentStatus>>({})
   const [configs, setConfigs] = useState<Record<string, AgentConfigOption[]>>({})
   const [commands, setCommands] = useState<Record<string, AvailableCommand[]>>({})
@@ -180,6 +182,18 @@ export function App() {
   const [error, setError] = useState<string | null>(null)
   const [sidebarOpen, setSidebarOpen] = useState(readSidebar)
   const [workbench, setWorkbench] = useState(emptyWorkbenchState)
+  const composerDrafts = useRef(new Map<string, LocalComposerDraft>())
+  const threadPositions = useRef(new Map<string, number>())
+  const rememberComposerDraft = useCallback((update: (previous: LocalComposerDraft) => LocalComposerDraft) => {
+    if (!taskId) return
+    const previous = composerDrafts.current.get(taskId)
+    if (previous) composerDrafts.current.set(taskId, update(previous))
+  }, [taskId])
+  const rememberThreadScroll = useCallback((top: number | null) => {
+    if (!taskId) return
+    if (top === null) threadPositions.current.delete(taskId)
+    else threadPositions.current.set(taskId, top)
+  }, [taskId])
   const [browsers, setBrowsers] = useState<Record<string, BrowserState>>({})
 
   useEffect(() => {
@@ -236,10 +250,14 @@ export function App() {
   // Latest values, readable from handlers and callbacks without re-creating them.
   const taskRef = useRef<string | null>(null)
   const setPermission = useCallback((pending: PendingPermission | null) => {
-    setPermissions(previous => pending ? [...previous, pending] : previous.filter((_, index) => index !== previous.findIndex(q => q.request.task_id === taskRef.current)))
+    setPermissions(previous => pending
+      ? [...previous.filter(item => item.request.request_id !== pending.request.request_id), pending]
+      : previous.filter((_, index) => index !== previous.findIndex(item => item.request.task_id === taskRef.current)))
   }, [])
   const setElicitation = useCallback((pending: PendingElicitation | null) => {
-    setElicitations(previous => pending ? [...previous, pending] : previous.filter((_, index) => index !== previous.findIndex(q => q.request.task_id === taskRef.current)))
+    setElicitations(previous => pending
+      ? [...previous.filter(item => item.request.request_id !== pending.request.request_id), pending]
+      : previous.filter((_, index) => index !== previous.findIndex(item => item.request.task_id === taskRef.current)))
   }, [])
   const agentRef = useRef<AgentId | null>(null)
   const optimisticSequence = useRef(0)
@@ -335,15 +353,6 @@ export function App() {
     }
   }, [agents, defaultProvider, enabledProviders, fail])
 
-  const updateDefaultProvider = useCallback((id: AgentId) => {
-    setDefaultProvider(id)
-    try {
-      localStorage.setItem(DEFAULT_PROVIDER_KEY, id)
-    } catch {
-      // The preference still applies for this app session.
-    }
-  }, [])
-
   const rescanProviders = useCallback(async () => {
     const startedAt = performance.now()
     setScanningProviders(true)
@@ -403,6 +412,7 @@ export function App() {
         [bucket]: [created, ...(prev[bucket] ?? [])],
       }))
     }
+    composerDrafts.current.set(task.id, { text: '', attachments: [] })
     taskRef.current = task.id
     setTaskId(task.id)
     setMessages([])
@@ -414,6 +424,8 @@ export function App() {
       .flat()
       .find((t) => t.id === id)
     if (!task || !isDraft(task)) return
+    composerDrafts.current.delete(task.id)
+    threadPositions.current.delete(task.id)
     const bucket = taskBucket(task.project_id)
     setTasksByProject((prev) => ({
       ...prev,
@@ -521,12 +533,6 @@ export function App() {
     const offNotification = window.linksense.onNotification((n) => {
       if (import.meta.env.DEV) console.log(`[rpc ⇠] ${n.method}`, JSON.stringify(n.params))
       switch (n.method) {
-        case 'runtime.request.closed': {
-          const id = (n.params as { request_id: string }).request_id
-          setPermissions(previous => previous.filter(p => p.request.request_id !== id))
-          setElicitations(previous => previous.filter(p => p.request.request_id !== id))
-          return
-        }
         case 'chat.update': {
           const u = n.params as ChatUpdate
           markTaskWorking(u.task_id, true)
@@ -612,8 +618,7 @@ export function App() {
   }, [applyCommandEvent, bumpTask, markTaskWorking, setPermission, setElicitation])
 
   // Disabled providers remain visible in Settings but are neither started nor offered in
-  // the composer. The next message uses an explicit choice, then chat history, then the
-  // user's default provider, and finally the first enabled installation.
+  // the composer. Keep the current session's runtime or use the device's default for a new task.
   const composerAgents = agents.map((candidate) => ({
     ...candidate,
     available: candidate.available && enabledProviders[candidate.id],
@@ -621,29 +626,19 @@ export function App() {
   const available = composerAgents.filter((candidate) => candidate.available)
   const isAvailable = (id: AgentId | null | undefined): id is AgentId =>
     !!id && available.some((a) => a.id === id)
-  const chosen = agentChoice[taskId ?? NO_TASK]
-  const lastUsed = [...messages].reverse().find((m) => isAvailable(m.agent))?.agent
-  const agent: AgentId | null = isAvailable(chosen)
-    ? chosen
-    : isAvailable(lastUsed)
-      ? lastUsed
-      : isAvailable(defaultProvider)
-        ? defaultProvider
-        : (available[0]?.id ?? null)
+  const lastUsed = messages.findLast(message => message.agent !== null)?.agent
+  const agent: AgentId | null = lastUsed
+    ? isAvailable(lastUsed) ? lastUsed : null
+    : isAvailable(defaultProvider) ? defaultProvider : (available[0]?.id ?? null)
 
   useEffect(() => {
     agentRef.current = agent
   }, [agent])
 
-  // Bring every installed agent's session up for the selected chat, so their models are
-  // all listed in the picker and switching costs nothing.
-  const availableIds = available.map((a) => a.id).join(',')
   useEffect(() => {
-    if (!taskId || !availableIds) return
-    for (const id of availableIds.split(',')) {
-      request('agent.connect', { task_id: taskId, agent: id }).catch(fail)
-    }
-  }, [taskId, availableIds, fail])
+    if (!taskId || !agent) return
+    request('agent.connect', { task_id: taskId, agent }).catch(fail)
+  }, [taskId, agent, fail])
 
   const toggleSidebar = useCallback(() => {
     setSidebarOpen((o) => {
@@ -680,6 +675,9 @@ export function App() {
       dropIfDraft(taskRef.current)
       setCancelling(false)
       setEditingMessage(null)
+      if (!composerDrafts.current.has(id)) {
+        composerDrafts.current.set(id, { text: '', attachments: [] })
+      }
       setTaskId(id)
       setMessages([])
     },
@@ -778,15 +776,16 @@ export function App() {
             Object.entries(prev).filter(([key]) => ![...deletedIds].some((taskId) => key.startsWith(`${taskId}/`))),
           ),
         )
-        setAgentChoice((prev) =>
-          Object.fromEntries(Object.entries(prev).filter(([key]) => !deletedIds.has(key))),
-        )
         setWorkingTasks((prev) => {
           const next = new Set(prev)
           for (const taskId of deletedIds) next.delete(taskId)
           return next
         })
         setWorkbench((prev) => removeTaskWorkbenchTabs(prev, deletedIds))
+        for (const deletedId of deletedIds) {
+          composerDrafts.current.delete(deletedId)
+          threadPositions.current.delete(deletedId)
+        }
 
         if (permission && deletedIds.has(permission.request.task_id)) {
           permission.resolve(null)
@@ -834,13 +833,11 @@ export function App() {
         setConfigs((prev) =>
           Object.fromEntries(Object.entries(prev).filter(([key]) => !key.startsWith(`${id}/`))),
         )
-        setAgentChoice((prev) => {
-          const next = { ...prev }
-          delete next[id]
-          return next
-        })
+
         markTaskWorking(id, false)
         setWorkbench((prev) => removeTaskWorkbenchTabs(prev, new Set([id])))
+        composerDrafts.current.delete(id)
+        threadPositions.current.delete(id)
         if (permission?.request.task_id === id) {
           permission.resolve(null)
           setPermission(null)
@@ -864,10 +861,7 @@ export function App() {
     [elicitation, fail, markTaskWorking, openDraft, permission, setPermission, setElicitation],
   )
 
-  const chooseAgent = useCallback(
-    (id: AgentId) => setAgentChoice((prev) => ({ ...prev, [taskId ?? NO_TASK]: id })),
-    [taskId],
-  )
+
 
   // Not memoized: the React Compiler lint cannot prove `agent` stable across the
   // attachment handling below, and nothing downstream is memoized anyway.
@@ -990,12 +984,7 @@ export function App() {
     }
   }
 
-  const reconnectOtherAgents = (id: string, active: AgentId) => {
-    for (const candidate of available) {
-      if (candidate.id === active) continue
-      void request('agent.connect', { task_id: id, agent: candidate.id }).catch(fail)
-    }
-  }
+
 
   /** Replace a user turn and replay from there. Later transcript turns are intentionally
    * replaced; working-tree edits are not rolled back. */
@@ -1071,7 +1060,6 @@ export function App() {
         ),
       )
       setEditingMessage(null)
-      reconnectOtherAgents(id, agent)
       if (nextTitle) {
         void request<Task>('task.rename', { task_id: id, title: nextTitle }).catch(fail)
       }
@@ -1121,7 +1109,6 @@ export function App() {
       setMessages((prev) =>
         reconcileAssistant(prev, temporaryAssistantId, result.assistant_message_id, targetAgent),
       )
-      reconnectOtherAgents(id, targetAgent)
     } catch (err) {
       markTaskWorking(id, false)
       setMessages(originalMessages)
@@ -1274,7 +1261,7 @@ export function App() {
           <IconSidebarToggle open={false} size={18} />
         </button>
       )}
-      {activeView === 'chat' && !sidebarOpen && (
+      {activeView === 'chat' && task && !draft && (
         <span className="execution-mode-badge">{t('mode.local')}</span>
       )}
       <div className="main-title">
@@ -1313,6 +1300,9 @@ export function App() {
         open={sidebarOpen}
         onToggle={toggleSidebar}
         settingsOpen={activeView === 'settings'}
+        settingsNavigation={sidebarOpen && (
+          <SettingsNavigation category={settingsCategory} onChange={setSettingsCategory} />
+        )}
         capabilitiesOpen={activeView === 'capabilities'}
         sitesOpen={activeView === 'sites'}
         automationsOpen={activeView === 'automations'}
@@ -1362,13 +1352,6 @@ export function App() {
           setCloudMounted(true)
           setCloudOpen(true)
         }}
-        onOpenCloud={() => {
-          setSettingsReturnToCloud(false)
-          setEditingMessage(null)
-          setCloudTaskId(null)
-          setCloudMounted(true)
-          setCloudOpen(true)
-        }}
         onSelectTask={selectTask}
         onAddProject={addProject}
         onUpdateProject={updateProject}
@@ -1385,13 +1368,15 @@ export function App() {
             <Settings
               agents={agents}
               enabled={enabledProviders}
-              defaultProvider={defaultProvider}
+              category={settingsCategory}
+              fallbackNavigation={!sidebarOpen && (
+                <SettingsNavigation category={settingsCategory} onChange={setSettingsCategory} />
+              )}
               statusByAgent={providerStatusByAgent}
               scanning={scanningProviders}
               providerChangesLocked={workingTasks.size > 0}
               theme={theme}
               onEnabledChange={updateProviderEnabled}
-              onDefaultChange={updateDefaultProvider}
               onRescan={() => void rescanProviders()}
               onOpenSetup={openProviderSetup}
               onThemeChange={updateTheme}
@@ -1448,6 +1433,9 @@ export function App() {
                 thread={
                   <Thread
                     key={`thread-${taskId ?? NO_TASK}`}
+                    visible={!cloudOpen}
+                    savedScrollTop={taskId ? threadPositions.current.get(taskId) : undefined}
+                    onRememberScroll={rememberThreadScroll}
                     backgroundParts={backgroundEvents.filter(event => event.task_id === taskId).map(event => ({ type: 'event', kind: event.kind, data: event.data }))}
                     messages={messages}
                     agents={agents}
@@ -1479,7 +1467,17 @@ export function App() {
                   !editingMessage ? (
                     <Composer
                       key={taskId ?? NO_TASK}
+                      savedDraft={taskId ? composerDrafts.current.get(taskId) : undefined}
+                      onRememberDraft={rememberComposerDraft}
                       draft={draft}
+                      incomingDraft={localDraftTransfer}
+                      onReceiveDraft={consumeLocalDraftTransfer}
+                      onChooseCloud={(text) => {
+                        setCloudTaskId(null)
+                        setCloudDraftTransfer({ text })
+                        setCloudMounted(true)
+                        setCloudOpen(true)
+                      }}
                       hasChat={task !== null}
                       projects={projects}
                       draftProjectId={draftProjectId}
@@ -1487,7 +1485,6 @@ export function App() {
                       onAddProject={addProject}
                       agents={composerAgents}
                       agent={agent}
-                      onAgentChange={chooseAgent}
                       optionsByAgent={optionsByAgent}
                       statusByAgent={statusByAgent}
                       settingConfig={settingConfig}
@@ -1561,13 +1558,20 @@ export function App() {
     {cloudMounted && (
       <CloudWorkspace
         initialConversationId={cloudTaskId}
+        incomingDraft={cloudDraftTransfer}
         visible={cloudOpen}
+        onChooseLocal={(text) => {
+          setCloudOpen(false)
+          setLocalDraftTransfer({ text })
+          newChat()
+        }}
         onBackToLocal={() => {
           setCloudOpen(false)
           setActiveView('chat')
         }}
         onOpenSettings={() => {
           setSettingsReturnToCloud(true)
+          setSettingsCategory('connection')
           setCloudOpen(false)
           setEditingMessage(null)
           setActiveView('settings')

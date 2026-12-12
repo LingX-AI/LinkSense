@@ -268,6 +268,13 @@ export const ptBR: Messages = {
     languageAria: 'Idioma',
   },
   settings: {
+    categories: {
+      connection: 'Servidor e conta',
+      models: 'Modelos',
+      appearance: 'Aparência e idioma',
+      device: 'Dispositivo e permissões',
+      updates: 'Sobre e atualizações',
+    },
     general: 'Geral',
     linksense: {
       heading: 'LinkSense',

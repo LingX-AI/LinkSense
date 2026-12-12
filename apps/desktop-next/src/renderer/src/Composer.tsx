@@ -1,4 +1,5 @@
-import { useRef, useState, type ClipboardEvent } from 'react'
+import { ExecutionModeSwitch } from './ExecutionModeSwitch'
+import { useEffect, useLayoutEffect, useRef, useState, type ClipboardEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import type {
   Agent,
@@ -60,7 +61,14 @@ function modeIcon(kind: string | undefined, size = 15) {
   }
 }
 
+export interface LocalComposerDraft {
+  text: string
+  attachments: AttachmentDraft[]
+}
+
 interface Props {
+  savedDraft?: LocalComposerDraft
+  onRememberDraft?: (update: (previous: LocalComposerDraft) => LocalComposerDraft) => void
   /** The chat has no messages yet: the project can still be changed. */
   draft: boolean
   /** A chat (task) exists to attach sessions to. */
@@ -71,7 +79,9 @@ interface Props {
   onAddProject: () => void
   agents: Agent[]
   agent: AgentId | null
-  onAgentChange: (id: AgentId) => void
+  incomingDraft: { text: string } | null
+  onReceiveDraft: () => void
+  onChooseCloud: (text: string) => void
   /** Session options per agent for this task; null until that session reports them. */
   optionsByAgent: Partial<Record<AgentId, AgentConfigOption[] | null>>
   statusByAgent: Partial<Record<AgentId, AgentStatus | null>>
@@ -86,6 +96,8 @@ interface Props {
 
 export function Composer({
   draft,
+  savedDraft,
+  onRememberDraft,
   hasChat,
   projects,
   draftProjectId,
@@ -93,7 +105,9 @@ export function Composer({
   onAddProject,
   agents,
   agent,
-  onAgentChange,
+  incomingDraft,
+  onReceiveDraft,
+  onChooseCloud,
   optionsByAgent,
   statusByAgent,
   settingConfig,
@@ -105,19 +119,30 @@ export function Composer({
   onCancel,
 }: Props) {
   const { t } = useTranslation()
-  const [text, setText] = useState('')
+  const [text, setText] = useState(() => savedDraft?.text ?? '')
   const options = agent ? (optionsByAgent[agent] ?? null) : null
   const status = agent ? (statusByAgent[agent] ?? null) : null
   const set = (configId: string, value: string | boolean) => {
     if (agent) onSetConfig(agent, configId, value)
   }
-  const [attachments, setAttachments] = useState<AttachmentDraft[]>([])
+  const [attachments, setAttachments] = useState<AttachmentDraft[]>(() => savedDraft?.attachments ?? [])
   const [attachmentNotice, setAttachmentNotice] = useState<string | null>(null)
   const [addOpen, setAddOpen] = useState(false)
   const [commandOpen, setCommandOpen] = useState(false)
   const [commandIndex, setCommandIndex] = useState(0)
   const composerAreaRef = useRef<HTMLDivElement>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
+
+  useLayoutEffect(() => {
+    onRememberDraft?.(() => ({ text, attachments }))
+  }, [attachments, onRememberDraft, text])
+
+  useEffect(() => {
+    if (!draft || !incomingDraft) return
+    setText(incomingDraft.text)
+    onReceiveDraft()
+    textareaRef.current?.focus()
+  }, [draft, incomingDraft, onReceiveDraft])
 
   useDismiss(composerAreaRef, addOpen || commandOpen, () => {
     setAddOpen(false)
@@ -184,9 +209,13 @@ export function Composer({
         streaming,
       )
       if (!sent) {
-        // A failed send should never eat the draft. Preserve anything typed meanwhile.
+        // A send can fail after the user has moved to a different task.
+        onRememberDraft?.(previous => ({
+          text: previous.text || draftText,
+          attachments: mergeDrafts(previous.attachments, draftAttachments).drafts,
+        }))
         setText((current) => current || draftText)
-        setAttachments((current) => [...draftAttachments, ...current])
+        setAttachments((current) => mergeDrafts(current, draftAttachments).drafts)
       }
       return sent
     },
@@ -210,8 +239,7 @@ export function Composer({
     ? t('chat.composer.unavailable')
     : t('chat.composer.placeholder')
 
-  // The agent's options, placed by category: mode on the left; model and effort (and the
-  // agent itself) share one picker on the right; anything else sits behind "more".
+  // Permissions sit on the left. Model and effort share a picker on the right.
   // Values go back to the agent untouched.
   const select = (category: string): SelectOption | undefined =>
     options?.find((o): o is SelectOption => o.type === 'select' && o.category === category)
@@ -499,6 +527,13 @@ export function Composer({
             >
               <IconPlus size={17} />
             </button>
+            {draft && (
+              <ExecutionModeSwitch
+                mode="local"
+                onChange={mode => { if (mode === 'cloud') onChooseCloud(text) }}
+                disabled={streaming || submitting}
+              />
+            )}
             {modeOpt && (
               <Menu
                 plain
@@ -528,7 +563,6 @@ export function Composer({
               statusByAgent={statusByAgent}
               hasChat={hasChat}
               busy={settingConfig !== null || streaming || submitting}
-              onAgentChange={onAgentChange}
               onSetConfig={onSetConfig}
             />
             {restEntries.length > 0 && (

@@ -266,6 +266,13 @@ export const zhCN: Messages = {
     languageAria: '语言',
   },
   settings: {
+    categories: {
+      connection: '服务器与账号',
+      models: '模型',
+      appearance: '外观与语言',
+      device: '设备与权限',
+      updates: '关于与更新',
+    },
     general: '通用',
     linksense: {
       heading: 'LinkSense',

@@ -82,7 +82,7 @@ export class CodexDriver implements NativeDriver {
   }
   async open(p: OpenParams) {
     this.cwd = p.cwd
-    this.values = p.config ?? {}
+    this.values = { ...(p.sessionId ? {} : { mode: 'auto' }), ...p.config }
     const binary = process.env.LINKSENSE_CODEX_BIN
     const modelConfig = process.env.LINKSENSE_DATA_DIR
       ? resolveCodexModelConfig(process.env.LINKSENSE_DATA_DIR)

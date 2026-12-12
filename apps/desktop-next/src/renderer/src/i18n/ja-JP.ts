@@ -266,6 +266,13 @@ export const jaJP: Messages = {
     languageAria: '言語',
   },
   settings: {
+    categories: {
+      connection: 'サーバーとアカウント',
+      models: 'モデル',
+      appearance: '外観と言語',
+      device: 'デバイスと権限',
+      updates: '概要とアップデート',
+    },
     general: '一般',
     linksense: {
       heading: 'LinkSense',

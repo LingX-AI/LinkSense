@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { type ReactNode, useCallback, useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type {
   Agent,
@@ -17,17 +17,43 @@ import { LanguageSetting } from './LanguageSetting'
 interface Props {
   agents: Agent[]
   enabled: Record<AgentId, boolean>
-  defaultProvider: AgentId
   statusByAgent: Partial<Record<AgentId, AgentStatus | null>>
   scanning: boolean
   providerChangesLocked: boolean
   theme: ThemePreference
   onEnabledChange: (id: AgentId, enabled: boolean) => void
-  onDefaultChange: (id: AgentId) => void
   onRescan: () => void
   onOpenSetup: (id: AgentId) => void
   onThemeChange: (theme: ThemePreference) => void
   projectPath: string | null
+  category: SettingsCategory
+  fallbackNavigation?: ReactNode
+}
+
+const categories = ['connection', 'models', 'appearance', 'device', 'updates'] as const
+export type SettingsCategory = typeof categories[number]
+
+export function SettingsNavigation({ category, onChange }: {
+  category: SettingsCategory
+  onChange(category: SettingsCategory): void
+}) {
+  const { t } = useTranslation()
+  return (
+    <nav className="settings-category-list" aria-label={t('nav.settings')}>
+      {categories.map((entry) => (
+        <button
+          key={entry}
+          className="nav-item"
+          aria-pressed={category === entry}
+          aria-controls={`settings-panel-${entry}`}
+          type="button"
+          onClick={() => onChange(entry)}
+        >
+          {t(`settings.categories.${entry}`)}
+        </button>
+      ))}
+    </nav>
+  )
 }
 
 const LINKSENSE_ORIGIN_KEY = 'linksense.server.origin'
@@ -43,17 +69,17 @@ function readLinkSenseOrigin(): string {
 export function Settings({
   agents,
   enabled,
-  defaultProvider,
   statusByAgent,
   scanning,
   providerChangesLocked,
   theme,
   onEnabledChange,
-  onDefaultChange,
   onRescan,
   onOpenSetup,
   onThemeChange,
   projectPath,
+  category,
+  fallbackNavigation,
 }: Props) {
   const { t } = useTranslation()
   const providerDescription = (agent: Agent) =>
@@ -74,7 +100,6 @@ export function Settings({
     if (status?.state === 'ready') return t('settings.localProviders.ready')
     return t('settings.localProviders.installed')
   }
-  const defaultChoices = agents.filter((agent) => agent.available && enabled[agent.id])
   const [capabilities, setCapabilities] = useState<CodexHostCapabilities | null>(null)
   const [capabilityError, setCapabilityError] = useState<string | null>(null)
   const [loadingCapabilities, setLoadingCapabilities] = useState(false)
@@ -119,8 +144,8 @@ export function Settings({
   }, [])
 
   useEffect(() => {
-    void refreshComputer()
-  }, [refreshComputer])
+    if (category === 'device') void refreshComputer()
+  }, [category, refreshComputer])
 
   const inspectInstance = useCallback(async () => {
     const origin = serverOrigin.trim()
@@ -194,10 +219,10 @@ export function Settings({
   }, [projectPath])
 
   useEffect(() => {
-    if (!agents.some((agent) => agent.id === 'codex' && agent.available)) return
+    if (category !== 'device' || !agents.some((agent) => agent.id === 'codex' && agent.available)) return
     const timer = window.setTimeout(() => void refreshCapabilities(), 0)
     return () => window.clearTimeout(timer)
-  }, [agents, refreshCapabilities])
+  }, [agents, category, refreshCapabilities])
 
   const mutate = async (key: string, action: () => Promise<unknown>) => {
     setChangingCapability(key)
@@ -215,7 +240,9 @@ export function Settings({
   return (
     <div className="settings-page">
       <div className="settings-content">
-        <h1>{t('settings.general')}</h1>
+        <h1 className="sr-only">{t('nav.settings')}</h1>
+        {fallbackNavigation}
+        <div className="settings-panel" id="settings-panel-connection" hidden={category !== 'connection'}>
 
         <section className="settings-section" aria-labelledby="settings-linksense-heading">
           <h2 id="settings-linksense-heading">
@@ -375,8 +402,13 @@ export function Settings({
           </div>
         </section>
 
-        <ModelProviderSettings />
+        </div>
 
+        <div className="settings-panel" id="settings-panel-models" hidden={category !== 'models'}>
+          <ModelProviderSettings />
+        </div>
+
+        <div className="settings-panel" id="settings-panel-appearance" hidden={category !== 'appearance'}>
         <section className="settings-section" aria-labelledby="settings-appearance-heading">
           <h2 id="settings-appearance-heading">{t('appearance.heading')}</h2>
           <div className="settings-card">
@@ -413,6 +445,8 @@ export function Settings({
           </div>
         </section>
 
+        </div>
+        <div className="settings-panel" id="settings-panel-device" hidden={category !== 'device'}>
         <section className="settings-section" aria-labelledby="settings-computer-heading">
           <div className="settings-section-heading">
             <div>
@@ -532,41 +566,6 @@ export function Settings({
               </button>
             </div>
             {computerError && <div className="settings-inline-error" role="alert">{computerError}</div>}
-          </div>
-        </section>
-
-        <section className="settings-section" aria-labelledby="settings-defaults-heading">
-          <h2 id="settings-defaults-heading">
-            {t('settings.defaults.heading')}
-          </h2>
-          <div className="settings-card">
-            <div className="settings-row">
-              <div className="settings-copy">
-                <strong>{t('settings.defaults.defaultProvider')}</strong>
-                <span>{t('settings.defaults.description')}</span>
-              </div>
-              <div
-                className="settings-segmented"
-                aria-label={t('settings.defaults.providerAria')}
-              >
-                {agents.map((agent) => {
-                  const selectable = defaultChoices.some((choice) => choice.id === agent.id)
-                  return (
-                    <button
-                      key={agent.id}
-                      type="button"
-                      className={defaultProvider === agent.id ? 'selected' : ''}
-                      data-tooltip-ignore="true"
-                      aria-pressed={defaultProvider === agent.id}
-                      disabled={!selectable}
-                      onClick={() => onDefaultChange(agent.id)}
-                    >
-                      {agent.id === 'claude' ? 'Claude' : 'Codex'}
-                    </button>
-                  )
-                })}
-              </div>
-            </div>
           </div>
         </section>
 
@@ -772,7 +771,10 @@ export function Settings({
           </section>
         )}
 
-        <UpdateSettings />
+        </div>
+        <div className="settings-panel" id="settings-panel-updates" hidden={category !== 'updates'}>
+          <UpdateSettings />
+        </div>
       </div>
     </div>
   )

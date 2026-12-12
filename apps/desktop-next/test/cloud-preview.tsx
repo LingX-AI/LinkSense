@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client'
 import type {
   LinkSenseCloudConversation,
   LinkSenseCloudDetail,
+  LinkSenseCloudFile,
   LinkSenseConnectionState,
 } from '../src/shared/linksense'
 import '../src/renderer/src/styles.css'
@@ -61,8 +62,24 @@ const conversations: LinkSenseCloudConversation[] = [
   },
 ]
 
+const report: LinkSenseCloudFile = {
+  id: '00000000-0000-4000-8000-000000000501',
+  conversation_id: conversationId,
+  turn_id: turnId,
+  kind: 'artifact',
+  source: 'agent_generated',
+  status: 'registered',
+  filename: 'review.md',
+  mime_type: 'text/markdown',
+  size_bytes: 50,
+  downloadable: true,
+  created_at: '2026-12-10T11:56:00.000Z',
+  updated_at: '2026-12-10T11:56:00.000Z',
+}
+
 const detail: LinkSenseCloudDetail = {
   conversation: conversations[0],
+  files: [report],
   messages: [
     {
       id: '00000000-0000-4000-8000-000000000401',
@@ -82,7 +99,8 @@ const detail: LinkSenseCloudDetail = {
       role: 'assistant',
       content_text:
         'The desktop app should own **native navigation, local Codex sessions, and the interaction shell**. The server keeps identity, resource authorization, model credentials, audit, and cloud execution.\n\n' +
-        'That boundary lets the app feel like a real desktop product without duplicating the runner or wrapping the Web app.',
+        'That boundary lets the app feel like a real desktop product without duplicating the runner or wrapping the Web app.\n\n' +
+        Array.from({ length: 44 }, (_, index) => 'Review item ' + (index + 1)).join('\n\n'),
       created_at: '2026-12-10T11:56:00.000Z',
       updated_at: '2026-12-10T11:56:00.000Z',
     },
@@ -176,7 +194,13 @@ const api = {
     title: 'New cloud task',
     execution_status: 'idle' as const,
   }),
-  linksenseCloudGet: async () => detail,
+  linksenseCloudGet: async (id: string) => id === conversationId ? detail : {
+    ...detail, conversation: conversations[1], messages: [], files: [], userInputRequests: [], turns: [],
+  },
+  linksenseCloudInspectFile: async () => ({
+    name: report.filename, extension: 'md', content: '# Reviewed desktop design',
+    truncated: false, previewUrl: null,
+  }),
   linksenseCloudSend: async () => ({ turnId, status: 'running' as const }),
   linksenseCloudInterrupt: async () => undefined,
   linksenseCloudRespondToInput: async () => undefined,
@@ -210,6 +234,11 @@ Object.assign(window, { linksense: api })
 
 void import('../src/renderer/src/CloudWorkspace').then(({ CloudWorkspace }) => {
   createRoot(document.getElementById('root')!).render(
-    <CloudWorkspace onBackToLocal={() => undefined} onOpenSettings={() => undefined} />,
+    <CloudWorkspace
+      incomingDraft={null}
+      onBackToLocal={() => undefined}
+      onChooseLocal={() => undefined}
+      onOpenSettings={() => undefined}
+    />,
   )
 })

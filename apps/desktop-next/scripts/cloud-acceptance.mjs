@@ -181,7 +181,7 @@ async function connectDesktop(application, page) {
 async function openCloud(page) {
   const back = page.getByRole('button', { name: 'Back to app', exact: true })
   if (await back.isVisible().catch(() => false)) await back.click()
-  await page.getByRole('button', { name: 'Cloud', exact: true }).first().click()
+  await page.getByRole('combobox', { name: 'Task execution mode' }).selectOption('cloud')
   await page.getByRole('textbox', { name: 'Message the cloud agent' }).waitFor()
 }
 
@@ -374,8 +374,7 @@ try {
   current = await launch()
   const restored = await current.page.evaluate(() => window.linksense.linksenseStatus())
   assert.equal(restored.signedIn, true, 'Desktop session was not restored after relaunch')
-  await current.page.getByRole('button', { name: 'Cloud', exact: true }).first().click()
-  await current.page.getByRole('textbox', { name: 'Message the cloud agent' }).waitFor()
+  await openCloud(current.page)
   const restoredDetail = await current.page.evaluate(
     id => window.linksense.linksenseCloudGet(id),
     result.checks.firstConversation.id,
@@ -508,8 +507,7 @@ try {
 
   await current.page.reload()
   await current.page.getByPlaceholder('Do anything').waitFor()
-  await current.page.getByRole('button', { name: 'Cloud', exact: true }).first().click()
-  await current.page.getByRole('textbox', { name: 'Message the cloud agent' }).waitFor()
+  await openCloud(current.page)
   await current.page.locator('.cloud-history-item').first().click()
   const planCard = current.page.locator('.cloud-plan-review')
   await planCard.waitFor({ timeout: 60_000 })

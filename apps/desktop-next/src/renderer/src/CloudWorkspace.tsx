@@ -2,6 +2,7 @@ import {
   useCallback,
   useDeferredValue,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
 } from 'react'
@@ -126,11 +127,19 @@ function cloudFileReference(
   }
 }
 
+interface CloudTaskView {
+  draft: string
+  localAttachments: CloudAttachmentDraft[]
+  previewFileId: string | null
+}
+
 interface Props {
   initialConversationId?: string | null
   /** Kept mounted while false so switching execution modes preserves cloud state. */
   visible?: boolean
   onBackToLocal: () => void
+  onChooseLocal: (text: string) => void
+  incomingDraft: { text: string } | null
   onOpenSettings: () => void
 }
 
@@ -138,6 +147,8 @@ export function CloudWorkspace({
   initialConversationId = null,
   visible = true,
   onBackToLocal,
+  onChooseLocal,
+  incomingDraft,
   onOpenSettings,
 }: Props) {
   const { t, i18n } = useTranslation()
@@ -178,9 +189,15 @@ export function CloudWorkspace({
   const pendingEvents = useRef<ConversationEvent[]>([])
   const eventFrame = useRef<number | null>(null)
   const previewGeneration = useRef(0)
+  const rememberedViews = useRef(new Map<string, CloudTaskView>())
+  const threadPositions = useRef(new Map<string, number>())
+  const previousScope = useRef<string | null>(null)
 
   const signedIn =
     connection?.signedIn === true && connection.user !== null && connection.origin !== null
+  const connectionScope = signedIn
+    ? JSON.stringify([connection.origin, connection.instance?.id, connection.user?.id])
+    : null
   const cloudTasksAvailable =
     signedIn && connection?.bootstrap?.desktopCloudTasks === true
   const selectionRequired =
@@ -224,23 +241,52 @@ export function CloudWorkspace({
   }, [])
 
   useEffect(() => {
-    if (signedIn) return
+    const previous = previousScope.current
+    previousScope.current = connectionScope
+    if (connectionScope !== null && previous === null) return
+    rememberedViews.current.clear()
+    threadPositions.current.clear()
     ++detailGeneration.current
+    ++previewGeneration.current
     selectedRef.current = null
     setSelectedId(null)
     setItems([])
     setNextCursor(null)
     nextCursorRef.current = null
+    setDraft('')
     setAttachments([])
     setPreviewFile(null)
     setPreview(null)
+    setPreviewLoading(false)
+    setPreviewError(null)
     commitTranscript(EMPTY_TRANSCRIPT)
     setDetailLoading(false)
     setStreamState(null)
     streamConversation.current = null
     streamCursor.current = null
     void window.linksense.linksenseCloudStopEvents().catch(() => undefined)
-  }, [commitTranscript, signedIn])
+  }, [commitTranscript, connectionScope])
+
+  useLayoutEffect(() => {
+    if (!selectedId || selectedRef.current !== selectedId || detailLoading ||
+        !connectionScope || previousScope.current !== connectionScope) return
+    const unsent = attachments.filter(file => !file.fileId)
+    if (!draft && !unsent.length && !previewFile) {
+      rememberedViews.current.delete(selectedId)
+      return
+    }
+    rememberedViews.current.set(selectedId, {
+      draft,
+      localAttachments: unsent,
+      previewFileId: previewFile?.id ?? null,
+    })
+  }, [attachments, connectionScope, detailLoading, draft, previewFile, selectedId])
+
+  const rememberThreadScroll = useCallback((top: number | null) => {
+    if (!selectedId) return
+    if (top === null) threadPositions.current.delete(selectedId)
+    else threadPositions.current.set(selectedId, top)
+  }, [selectedId])
 
   const updateSummary = useCallback(
     (conversationId: string, patch: Partial<LinkSenseCloudConversation>) => {
@@ -425,6 +471,26 @@ export function CloudWorkspace({
     }
   }, [queueEvent])
 
+  const openCloudFile = useCallback(async (file: LinkSenseCloudFile) => {
+    const reference = cloudFileReference(file)
+    if (!reference || file.conversation_id !== selectedRef.current) return
+    const generation = ++previewGeneration.current
+    setPreviewFile(file)
+    setPreview(null)
+    setPreviewError(null)
+    setPreviewLoading(true)
+    try {
+      const result = await window.linksense.linksenseCloudInspectFile(reference)
+      if (generation === previewGeneration.current) setPreview(result)
+    } catch (error) {
+      if (generation === previewGeneration.current) {
+        setPreviewError(readableError(error))
+      }
+    } finally {
+      if (generation === previewGeneration.current) setPreviewLoading(false)
+    }
+  }, [])
+
   const selectConversation = useCallback(
     async (conversationId: string) => {
       if (conversationId === selectedRef.current) {
@@ -432,12 +498,16 @@ export function CloudWorkspace({
         return
       }
       const generation = ++detailGeneration.current
+      const remembered = rememberedViews.current.get(conversationId)
+      ++previewGeneration.current
       selectedRef.current = conversationId
       setSelectedId(conversationId)
-      setDraft('')
-      setAttachments([])
+      setDraft(remembered?.draft ?? '')
+      setAttachments(remembered?.localAttachments ?? [])
       setPreviewFile(null)
       setPreview(null)
+      setPreviewLoading(false)
+      setPreviewError(null)
       setError(null)
       setDetailLoading(true)
       commitTranscript(EMPTY_TRANSCRIPT)
@@ -447,7 +517,9 @@ export function CloudWorkspace({
         const detail = await window.linksense.linksenseCloudGet(conversationId)
         if (generation !== detailGeneration.current) return
         commitTranscript(transcriptFromCloud(detail))
-        setAttachments(stagedCloudAttachments(detail.files))
+        setAttachments([...stagedCloudAttachments(detail.files), ...(remembered?.localAttachments ?? [])])
+        const previousFile = detail.files.find(file => file.id === remembered?.previewFileId)
+        if (previousFile) void openCloudFile(previousFile)
         await startStream(conversationId, detail.lastEventId)
       } catch (error) {
         if (generation === detailGeneration.current) setError(readableError(error))
@@ -455,7 +527,7 @@ export function CloudWorkspace({
         if (generation === detailGeneration.current) setDetailLoading(false)
       }
     },
-    [commitTranscript, startStream, stopStream],
+    [commitTranscript, openCloudFile, startStream, stopStream],
   )
 
   useEffect(() => {
@@ -466,18 +538,27 @@ export function CloudWorkspace({
 
   const newConversation = useCallback(async () => {
     ++detailGeneration.current
+    ++previewGeneration.current
     selectedRef.current = null
     setSelectedId(null)
     setDraft('')
     setAttachments([])
     setPreviewFile(null)
     setPreview(null)
+    setPreviewLoading(false)
+    setPreviewError(null)
     setError(null)
     setDetailLoading(false)
     commitTranscript(EMPTY_TRANSCRIPT)
     if (window.innerWidth < 760) setSidebarOpen(false)
     await stopStream()
   }, [commitTranscript, stopStream])
+
+  useEffect(() => {
+    if (!incomingDraft) return
+    if (selectedRef.current !== null) void newConversation()
+    setDraft(incomingDraft.text)
+  }, [incomingDraft, newConversation])
 
   const addPickedFiles = useCallback(
     (picked: LinkSenseCloudPickedFile[]) => {
@@ -538,26 +619,6 @@ export function CloudWorkspace({
     [attachments],
   )
 
-  const openCloudFile = useCallback(async (file: LinkSenseCloudFile) => {
-    const reference = cloudFileReference(file)
-    if (!reference) return
-    const generation = ++previewGeneration.current
-    setPreviewFile(file)
-    setPreview(null)
-    setPreviewError(null)
-    setPreviewLoading(true)
-    try {
-      const result = await window.linksense.linksenseCloudInspectFile(reference)
-      if (generation === previewGeneration.current) setPreview(result)
-    } catch (error) {
-      if (generation === previewGeneration.current) {
-        setPreviewError(readableError(error))
-      }
-    } finally {
-      if (generation === previewGeneration.current) setPreviewLoading(false)
-    }
-  }, [])
-
   const saveCloudFile = useCallback(async (file: LinkSenseCloudFile) => {
     const reference = cloudFileReference(file)
     if (!reference) return false
@@ -588,6 +649,10 @@ export function CloudWorkspace({
     const userMessageId = `cloud-local-user-${crypto.randomUUID()}`
     const assistantMessageId = `cloud-local-assistant-${crypto.randomUUID()}`
     let conversationId = selectedRef.current
+    const generation = detailGeneration.current
+    const sameAccount = () => previousScope.current === connectionScope
+    const sameView = () => sameAccount() && generation === detailGeneration.current
+    const outgoingIds = new Set(outgoingAttachments.map(file => file.id))
     if (terminalTimer.current !== null) {
       window.clearTimeout(terminalTimer.current)
       terminalTimer.current = null
@@ -637,17 +702,21 @@ export function CloudWorkspace({
       if (!conversationId) {
         const created = await window.linksense.linksenseCloudCreate()
         conversationId = created.id
-        selectedRef.current = created.id
-        setSelectedId(created.id)
+        if (!sameAccount()) return false
+        if (sameView()) {
+          selectedRef.current = created.id
+          setSelectedId(created.id)
+        }
         setItems(current => [
           created,
           ...current.filter(item => item.id !== created.id),
         ])
-        await startStream(created.id, null)
-      } else if (streamConversation.current !== conversationId) {
+        if (sameView()) await startStream(created.id, null)
+      } else if (sameView() && streamConversation.current !== conversationId) {
         await startStream(conversationId, streamCursor.current)
       }
       for (const attachment of outgoingAttachments) {
+        if (!sameAccount()) return false
         if (attachment.fileId) {
           continue
         }
@@ -655,47 +724,55 @@ export function CloudWorkspace({
           throw new Error(t('cloud.errors.chooseLocalFile'))
         }
         uploadingId = attachment.id
-        setAttachments(current =>
-          current.map(item =>
-            item.id === attachment.id ? { ...item, state: 'uploading' } : item,
-          ),
-        )
+        if (sameView()) {
+          setAttachments(current =>
+            current.map(item =>
+              item.id === attachment.id ? { ...item, state: 'uploading' } : item,
+            ),
+          )
+        }
         const uploaded = await window.linksense.linksenseCloudUploadAttachment(
           conversationId,
           attachment.path,
         )
-        setAttachments(current =>
-          current.map(item =>
-            item.id === attachment.id
-              ? { ...item, state: 'uploaded', fileId: uploaded.id }
-              : item,
-          ),
-        )
+        if (sameView()) {
+          setAttachments(current =>
+            current.map(item =>
+              item.id === attachment.id
+                ? { ...item, state: 'uploaded', fileId: uploaded.id }
+                : item,
+            ),
+          )
+        }
         uploadingId = null
       }
+      if (!sameAccount()) return false
       const receipt = await window.linksense.linksenseCloudSend({
         conversationId,
         text,
         collaborationMode: 'default',
         idempotencyKey: crypto.randomUUID(),
       })
-      setAttachments([])
-      commitTranscript({
-        ...transcriptRef.current,
-        activeTurnId: receipt.turnId,
-        status:
-          transcriptRef.current.status === 'completed' ||
-          transcriptRef.current.status === 'failed' ||
-          transcriptRef.current.status === 'interrupted'
-            ? transcriptRef.current.status
-            : 'running',
-        busy:
-          transcriptRef.current.status === 'completed' ||
-          transcriptRef.current.status === 'failed' ||
-          transcriptRef.current.status === 'interrupted'
-            ? false
-            : true,
-      })
+      if (!sameAccount()) return true
+      if (sameView()) {
+        setAttachments(current => current.filter(file => !outgoingIds.has(file.id)))
+        const status = transcriptRef.current.status
+        const terminal = status === 'completed' || status === 'failed' || status === 'interrupted'
+        commitTranscript({
+          ...transcriptRef.current,
+          activeTurnId: receipt.turnId,
+          status: terminal ? transcriptRef.current.status : 'running',
+          busy: !terminal,
+        })
+      } else {
+        const remembered = rememberedViews.current.get(conversationId)
+        if (remembered) {
+          rememberedViews.current.set(conversationId, {
+            ...remembered,
+            localAttachments: remembered.localAttachments.filter(file => !outgoingIds.has(file.id)),
+          })
+        }
+      }
       updateSummary(conversationId, {
         execution_status: 'running',
         last_run_at: now,
@@ -703,6 +780,18 @@ export function CloudWorkspace({
       })
       return true
     } catch (error) {
+      if (!sameAccount()) return false
+      if (!sameView()) {
+        if (conversationId) {
+          const remembered = rememberedViews.current.get(conversationId)
+          rememberedViews.current.set(conversationId, {
+            draft: remembered?.draft || originalDraft,
+            localAttachments: remembered?.localAttachments ?? outgoingAttachments.filter(file => !file.fileId),
+            previewFileId: remembered?.previewFileId ?? null,
+          })
+        }
+        return false
+      }
       if (uploadingId) {
         setAttachments(current =>
           current.map(item =>
@@ -717,7 +806,7 @@ export function CloudWorkspace({
         ),
         busy: false,
       })
-      setDraft(originalDraft)
+      setDraft(current => current || originalDraft)
       setError(readableError(error))
       return false
     } finally {
@@ -727,6 +816,7 @@ export function CloudWorkspace({
     attachments,
     cloudTasksAvailable,
     commitTranscript,
+    connectionScope,
     draft,
     cloudBlocker,
     sending,
@@ -917,17 +1007,10 @@ export function CloudWorkspace({
             >
               <IconSidebarToggle open size={18} />
             </button>
-            <ExecutionModeSwitch
-              mode="cloud"
-              tabIndex={sidebarOpen ? 0 : -1}
-              onChange={(mode) => {
-                if (mode === 'local') onBackToLocal()
-              }}
-            />
           </div>
           <div className="sidebar-scroll">
             <div className="sidebar-brand-row">
-              <div className="brand">LinkSense Cloud</div>
+              <div className="brand">{t('mode.cloud')}</div>
               <button
                 type="button"
                 className="icon-btn sidebar-settings-trigger"
@@ -939,6 +1022,9 @@ export function CloudWorkspace({
                 <IconSettings size={16} />
               </button>
             </div>
+            <button type="button" className="nav-item" onClick={onBackToLocal} tabIndex={sidebarOpen ? 0 : -1}>
+              {t('nav.backToApp')}
+            </button>
             <button
               type="button"
               className={`nav-item${selectedId === null ? ' selected' : ''}`}
@@ -1077,9 +1163,7 @@ export function CloudWorkspace({
             <div className="main-title">{title}</div>
             {signedIn && (
               <span className="cloud-title-meta">
-                {!sidebarOpen && (
-                  <span className="execution-mode-badge">{t('mode.cloud')}</span>
-                )}
+                {selectedId && <span className="execution-mode-badge">{t('mode.cloud')}</span>}
                 {harness ?? t('cloud.meta.agent')}
                 {harness && harness !== 'codex'
                   ? t('cloud.meta.textSession')
@@ -1123,7 +1207,7 @@ export function CloudWorkspace({
                 <button type="button" className="cloud-primary" onClick={onOpenSettings}>
                   {t('cloud.gate.connect')}
                 </button>
-                <button type="button" className="cloud-secondary" onClick={onBackToLocal}>
+                <button type="button" className="cloud-secondary" onClick={() => onChooseLocal(draft)}>
                   {t('cloud.gate.continueLocal')}
                 </button>
               </div>
@@ -1170,6 +1254,9 @@ export function CloudWorkspace({
               ) : (
                 <Thread
                   key={`cloud-${selectedId ?? 'new'}`}
+                  visible={visible}
+                  savedScrollTop={selectedId ? threadPositions.current.get(selectedId) : undefined}
+                  onRememberScroll={rememberThreadScroll}
                   backgroundParts={[]}
                   messages={transcript.messages}
                   agents={[{ id: 'codex', name: harness ?? t('cloud.meta.agent'), available: true, command: '' }]}
@@ -1206,6 +1293,9 @@ export function CloudWorkspace({
             composer={
               <CloudComposer
                 value={draft}
+                runLocation={selectedId === null && (
+                  <ExecutionModeSwitch mode="cloud" onChange={mode => { if (mode === 'local') onChooseLocal(draft) }} />
+                )}
                 busy={transcript.busy}
                 cancelling={cancelling}
                 disabledReason={composerBlocker}
@@ -1227,7 +1317,9 @@ export function CloudWorkspace({
 
         {previewFile && (
           <CloudFilePanel
+            key={previewFile.id}
             file={previewFile}
+            visible={visible}
             preview={preview}
             loading={previewLoading}
             error={previewError}

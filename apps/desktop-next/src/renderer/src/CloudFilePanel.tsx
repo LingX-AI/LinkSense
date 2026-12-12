@@ -8,6 +8,7 @@ import { cloudFileSize } from './cloudAttachments'
 
 interface Props {
   file: LinkSenseCloudFile
+  visible: boolean
   preview: ArtifactPreview | null
   loading: boolean
   error: string | null
@@ -22,6 +23,7 @@ function extensionOf(filename: string): string {
 
 export function CloudFilePanel({
   file,
+  visible,
   preview,
   loading,
   error,
@@ -32,12 +34,13 @@ export function CloudFilePanel({
   const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle')
 
   useEffect(() => {
+    if (!visible) return
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') onClose()
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [onClose])
+  }, [onClose, visible])
 
   const save = async () => {
     if (saveState === 'saving') return

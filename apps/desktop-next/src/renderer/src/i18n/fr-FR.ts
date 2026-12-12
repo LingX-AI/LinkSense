@@ -269,6 +269,13 @@ export const frFR: Messages = {
     languageAria: 'Langue',
   },
   settings: {
+    categories: {
+      connection: 'Serveur et compte',
+      models: 'Modèles',
+      appearance: 'Apparence et langue',
+      device: 'Appareil et autorisations',
+      updates: 'À propos et mises à jour',
+    },
     general: 'Général',
     linksense: {
       heading: 'LinkSense',

@@ -4,6 +4,7 @@ import {
   useRef,
   useState,
   type CSSProperties,
+  type ReactNode,
   type FormEvent,
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
@@ -14,7 +15,6 @@ import { useTranslation } from 'react-i18next'
 import type { Project, Task } from '../../shared/protocol'
 import type { LinkSenseCloudConversation } from '../../shared/linksense'
 import { ContextMenu, Menu, type MenuEntry } from './Menu'
-import { ExecutionModeSwitch } from './ExecutionModeSwitch'
 import {
   IconChat,
   IconBolt,
@@ -124,6 +124,7 @@ interface Props {
   open: boolean
   onToggle: () => void
   settingsOpen: boolean
+  settingsNavigation?: ReactNode
   capabilitiesOpen: boolean
   sitesOpen: boolean
   automationsOpen: boolean
@@ -146,7 +147,6 @@ interface Props {
   cloudTasks: LinkSenseCloudConversation[]
   cloudTasksSignedIn: boolean
   onSelectCloudTask: (id: string) => void
-  onOpenCloud: () => void
   onSelectTask: (id: string) => void
   onAddProject: () => void
   onUpdateProject: (id: string, name: string, path: string) => Promise<void>
@@ -159,6 +159,7 @@ export function Sidebar({
   open,
   onToggle,
   settingsOpen,
+  settingsNavigation,
   capabilitiesOpen,
   sitesOpen,
   automationsOpen,
@@ -179,7 +180,6 @@ export function Sidebar({
   cloudTasks,
   cloudTasksSignedIn,
   onSelectCloudTask,
-  onOpenCloud,
   onSelectTask,
   onAddProject,
   onUpdateProject,
@@ -564,16 +564,6 @@ export function Sidebar({
           >
             <IconSidebarToggle open size={18} />
           </button>
-          <ExecutionModeSwitch
-            mode="local"
-            tabIndex={open ? 0 : -1}
-            onChange={(mode) => {
-              if (mode === 'cloud') {
-                hideSidebarPreview()
-                onOpenCloud()
-              }
-            }}
-          />
         </div>
 
         <div
@@ -581,18 +571,21 @@ export function Sidebar({
           onScroll={hideSidebarPreview}
         >
           {settingsOpen ? (
-            <button
-              type="button"
-              className="nav-item sidebar-back-to-app"
-              data-tooltip-ignore="true"
-              onClick={() => {
-                hideSidebarPreview()
-                onBackToApp()
-              }}
-            >
-              <IconChevronRight size={16} className="sidebar-back-icon" />
-              <span className="nav-label">{t('nav.backToApp')}</span>
-            </button>
+            <>
+              <button
+                type="button"
+                className="nav-item sidebar-back-to-app"
+                data-tooltip-ignore="true"
+                onClick={() => {
+                  hideSidebarPreview()
+                  onBackToApp()
+                }}
+              >
+                <IconChevronRight size={16} className="sidebar-back-icon" />
+                <span className="nav-label">{t('nav.backToApp')}</span>
+              </button>
+              {settingsNavigation}
+            </>
           ) : (
             <>
               <div className="sidebar-brand-row">

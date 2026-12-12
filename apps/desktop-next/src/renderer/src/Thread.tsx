@@ -43,6 +43,9 @@ interface Props {
   onContinue: () => void
   hideMessageActions?: boolean
   footerContent?: ReactNode
+  visible?: boolean
+  savedScrollTop?: number
+  onRememberScroll?: (scrollTop: number | null) => void
   onOpenArtifact?: (artifact: ArtifactReference) => void
   onOpenFile?: (reference: ProjectFileReference) => void
   onOpenCloudFile?: (file: LinkSenseCloudFile) => void
@@ -124,6 +127,9 @@ export function Thread({
   onContinue,
   hideMessageActions = false,
   footerContent,
+  visible = true,
+  savedScrollTop,
+  onRememberScroll,
   onOpenArtifact,
   onOpenFile,
   onOpenCloudFile,
@@ -136,6 +142,8 @@ export function Thread({
   const stick = useRef(true)
   const positioned = useRef(false)
   const previousCount = useRef(0)
+  const restoringScrollTop = useRef<number | null>(null)
+  const restoreTimer = useRef<number | null>(null)
   const [showJump, setShowJump] = useState(false)
   const [showMinimap, setShowMinimap] = useState(false)
   const [activeTurnId, setActiveTurnId] = useState<string | null>(null)
@@ -192,19 +200,44 @@ export function Thread({
     setActiveTurnId((current) => (current === active ? current : active))
   }, [turns])
 
+  const restoreScroll = useCallback((el: HTMLDivElement, allowClamp = false) => {
+    const top = restoringScrollTop.current
+    const max = el.scrollHeight - el.clientHeight
+    if (top === null || el.clientHeight === 0 || (!allowClamp && top > max)) return
+    restoringScrollTop.current = null
+    el.scrollTop = top
+    stick.current = max - el.scrollTop < 80
+    setShowJump(!stick.current)
+  }, [])
+
+  useEffect(() => () => {
+    if (restoreTimer.current !== null) window.clearTimeout(restoreTimer.current)
+  }, [])
+
   useLayoutEffect(() => {
     const el = ref.current
-    if (!el) return
+    if (!el || !visible) return
     const firstContent = !positioned.current && messages.length > 0
+    const restorePosition = firstContent && savedScrollTop !== undefined
     const addedMessage = messages.length > previousCount.current
     const newest = messages[messages.length - 1]
     // Sending a message is an explicit return to the live edge. Token updates only
     // follow when the reader was already there.
-    if (addedMessage && newest?.role === 'assistant') {
+    if (!firstContent && addedMessage && newest?.role === 'assistant') {
       const userBeforeIt = messages[messages.length - 2]
       if (userBeforeIt?.role === 'user') stick.current = true
     }
-    if (stick.current) {
+    if (restorePosition) {
+      stick.current = false
+      restoringScrollTop.current = savedScrollTop
+      restoreScroll(el)
+      // Off-screen messages start at their intrinsic size until Chromium lays them out.
+      if (restoringScrollTop.current !== null) {
+        restoreTimer.current = window.setTimeout(() => restoreScroll(el, true), 250)
+      }
+    } else if (restoringScrollTop.current !== null) {
+      restoreScroll(el)
+    } else if (stick.current) {
       if (firstContent || !addedMessage) {
         // Token chunks already arrive as small increments. Jumping to each new edge keeps
         // them visually continuous; restarting smooth scrolling per chunk causes stutter.
@@ -217,18 +250,21 @@ export function Thread({
     previousCount.current = messages.length
     const frame = requestAnimationFrame(updateMinimap)
     return () => cancelAnimationFrame(frame)
-  }, [messages, permission, updateMinimap])
+  }, [messages, permission, restoreScroll, savedScrollTop, updateMinimap, visible])
 
   useEffect(() => {
     const scroller = ref.current
     const inner = innerRef.current
     if (!scroller || !inner) return
-    const observer = new ResizeObserver(updateMinimap)
+    const observer = new ResizeObserver(() => {
+      if (visible) restoreScroll(scroller)
+      updateMinimap()
+    })
     observer.observe(scroller)
     observer.observe(inner)
     updateMinimap()
     return () => observer.disconnect()
-  }, [updateMinimap])
+  }, [restoreScroll, updateMinimap, visible])
 
   const name = (id: string) => agents.find((a) => a.id === id)?.name ?? id
   const minimapNaturalHeight = Math.max(18, (turns.length - 1) * 10 + 8)
@@ -242,10 +278,13 @@ export function Thread({
         className={`thread${messages.length === 0 ? ' thread-empty' : ''}`}
         ref={ref}
         aria-busy={messages.some((message) => message.status === 'streaming')}
+        onWheel={() => { restoringScrollTop.current = null }}
         onScroll={() => {
           const el = ref.current
-          if (!el) return
+          if (!el || !visible || !positioned.current || el.clientHeight === 0 ||
+              restoringScrollTop.current !== null) return
           stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80
+          onRememberScroll?.(stick.current ? null : el.scrollTop)
           setShowJump(!stick.current)
           updateMinimap()
         }}

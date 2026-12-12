@@ -3,6 +3,7 @@ import {
   useRef,
   type FormEvent,
   type KeyboardEvent,
+  type ReactNode,
 } from 'react'
 import { useTranslation } from 'react-i18next'
 import { IconArrowUp, IconClose, IconFile, IconPaperclip, IconStop } from './icons'
@@ -18,6 +19,7 @@ import {
 
 interface Props {
   value: string
+  runLocation?: ReactNode
   busy: boolean
   cancelling: boolean
   disabledReason: string | null
@@ -32,6 +34,7 @@ interface Props {
 
 export function CloudComposer({
   value,
+  runLocation,
   busy,
   cancelling,
   disabledReason,
@@ -179,6 +182,7 @@ export function CloudComposer({
           >
             <IconPaperclip size={16} />
           </button>
+          {runLocation}
           <span className="cloud-composer-hint" aria-hidden="true">
             {dragging ? t('cloud.composer.dropHint') : t('cloud.composer.enterHint')}
           </span>

@@ -268,6 +268,13 @@ export const esES: Messages = {
     languageAria: 'Idioma',
   },
   settings: {
+    categories: {
+      connection: 'Servidor y cuenta',
+      models: 'Modelos',
+      appearance: 'Apariencia e idioma',
+      device: 'Dispositivo y permisos',
+      updates: 'Información y actualizaciones',
+    },
     general: 'General',
     linksense: {
       heading: 'LinkSense',

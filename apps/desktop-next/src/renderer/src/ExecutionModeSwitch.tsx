@@ -1,48 +1,26 @@
 import { useTranslation } from 'react-i18next'
 
-export type ExecutionMode = 'local' | 'cloud'
+type ExecutionMode = 'local' | 'cloud'
 
 interface Props {
   mode: ExecutionMode
   onChange: (mode: ExecutionMode) => void
-  tabIndex?: number
   disabled?: boolean
 }
 
-/** One product, two execution backends: local native agents and LinkSense Cloud tasks. */
-export function ExecutionModeSwitch({
-  mode,
-  onChange,
-  tabIndex,
-  disabled = false,
-}: Props) {
+export function ExecutionModeSwitch({ mode, onChange, disabled = false }: Props) {
   const { t } = useTranslation()
   return (
-    <div
-      className="execution-mode-switch"
-      role="group"
+    <select
+      className="pill execution-mode-switch"
       aria-label={t('mode.label')}
+      title={t('mode.label')}
+      value={mode}
+      disabled={disabled}
+      onChange={event => onChange(event.target.value === 'cloud' ? 'cloud' : 'local')}
     >
-      <button
-        type="button"
-        className={mode === 'local' ? 'is-active' : ''}
-        aria-pressed={mode === 'local'}
-        tabIndex={tabIndex}
-        disabled={disabled}
-        onClick={() => onChange('local')}
-      >
-        {t('mode.local')}
-      </button>
-      <button
-        type="button"
-        className={mode === 'cloud' ? 'is-active' : ''}
-        aria-pressed={mode === 'cloud'}
-        tabIndex={tabIndex}
-        disabled={disabled}
-        onClick={() => onChange('cloud')}
-      >
-        {t('mode.cloud')}
-      </button>
-    </div>
+      <option value="local">{t('mode.local')}</option>
+      <option value="cloud">{t('mode.cloud')}</option>
+    </select>
   )
 }

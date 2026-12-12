@@ -267,6 +267,13 @@ export const enUS = {
     languageAria: 'Language',
   },
   settings: {
+    categories: {
+      connection: 'Server & account',
+      models: 'Models',
+      appearance: 'Appearance & language',
+      device: 'Device & permissions',
+      updates: 'About & updates',
+    },
     general: 'General',
     linksense: {
       heading: 'LinkSense',
