@@ -7,7 +7,7 @@
   "license": "Apache-2.0",
   "main": "./out/main/index.js",
   "engines": {
-    "node": ">=24.9"
+    "node": "^24.15.0 || >=26.0.0"
   },
   "scripts": {
     "prepare:computer": "node scripts/prepare-computer-runtime.mjs",
@@ -48,7 +48,7 @@
     "@types/react-dom": "^19.2.5",
     "@vitejs/plugin-react": "^5.2.0",
     "electron": "^44.1.1",
-    "electron-builder": "26.18.0",
+    "electron-builder": "26.18.1",
     "electron-vite": "^5.0.0",
     "eslint": "^9.37.0",
     "eslint-plugin-react-hooks": "^7.1.1",
