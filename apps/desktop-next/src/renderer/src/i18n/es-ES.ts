@@ -275,6 +275,18 @@ export const esES: Messages = {
       device: 'Dispositivo y permisos',
       updates: 'Información y actualizaciones',
     },
+    handoff: {
+      heading: "Continuidad entre dispositivos",
+      label: "Continuar tareas locales desde la web",
+      description: "Esta cuenta de LinkSense podrá ver los mensajes y el progreso de las nuevas tareas locales. Los archivos y las aprobaciones permanecen en este equipo.",
+      signIn: "Inicia sesión en LinkSense para autorizar este equipo.",
+      connected: "{{name}} está disponible para continuar tareas.",
+      disconnected: "{{name}} no está conectado.",
+      revocation: "Al desactivar esta función, se eliminan las copias sincronizadas en la web.",
+      enable: "Permitir continuar desde la web",
+      disable: "Desactivar la continuidad web",
+      error: "No se pudo actualizar la autorización. Comprueba que puedes acceder a este servidor de LinkSense por HTTPS.",
+    },
     general: 'General',
     linksense: {
       heading: 'LinkSense',

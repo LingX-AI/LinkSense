@@ -141,6 +141,9 @@ CREATE TABLE IF NOT EXISTS messages (
     role TEXT NOT NULL, agent TEXT, parts TEXT NOT NULL, status TEXT NOT NULL,
     created_at TEXT NOT NULL, duration_ms INTEGER, stop_reason TEXT, usage TEXT);
 CREATE INDEX IF NOT EXISTS messages_task ON messages(task_id);
+CREATE TABLE IF NOT EXISTS handoff_receipts (
+    task_id TEXT NOT NULL, request_id TEXT NOT NULL, user_message_id TEXT NOT NULL,
+    assistant_message_id TEXT NOT NULL, PRIMARY KEY (task_id, request_id));
 CREATE TABLE IF NOT EXISTS agent_events (
     id TEXT PRIMARY KEY, task_id TEXT NOT NULL REFERENCES tasks(id), agent TEXT NOT NULL,
     kind TEXT NOT NULL, data TEXT NOT NULL, created_at TEXT NOT NULL);
@@ -156,8 +159,76 @@ CREATE TABLE IF NOT EXISTS agent_config (
     PRIMARY KEY (task_id, agent, config_id));
 ";
 
+#[derive(Serialize)]
+pub struct HandoffMessage {
+    id: String,
+    role: String,
+    text: String,
+    agent: Option<String>,
+    status: String,
+}
+
+#[derive(Deserialize)]
+pub struct HandoffSend {
+    pub request_id: String,
+    pub last_message_id: String,
+}
+
+pub struct TurnMessages {
+    pub user_message_id: String,
+    pub assistant_message_id: String,
+    pub is_new: bool,
+}
+
 pub struct Store {
     conn: Mutex<Connection>,
+}
+
+fn new_message(
+    task_id: &str,
+    role: &str,
+    agent: Option<&str>,
+    parts: &[Part],
+    status: &str,
+) -> Message {
+    Message {
+        id: new_id(),
+        task_id: task_id.to_string(),
+        role: role.to_string(),
+        agent: agent.map(str::to_string),
+        parts: parts.to_vec(),
+        created_at: now(),
+        status: status.to_string(),
+        duration_ms: None,
+        stop_reason: None,
+        usage: None,
+    }
+}
+
+fn persist_message(
+    connection: &Connection,
+    message: &Message,
+    parts: &str,
+) -> rusqlite::Result<()> {
+    connection.execute(
+        "INSERT INTO messages (id, task_id, role, agent, parts, status, created_at, duration_ms) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+        params![
+            message.id,
+            message.task_id,
+            message.role,
+            message.agent,
+            parts,
+            message.status,
+            message.created_at,
+            message.duration_ms
+        ],
+    )?;
+    connection.execute(
+        "UPDATE tasks SET updated_at = ?1 WHERE id = ?2",
+        params![message.created_at, message.task_id],
+    )?;
+    Ok(())
 }
 
 /// Bring a database created by an earlier core up to the current schema.
@@ -361,6 +432,7 @@ impl Store {
                 "agent_sessions",
                 "agent_config",
                 "agent_events",
+                "handoff_receipts",
                 "messages",
             ] {
                 c.execute(
@@ -457,6 +529,7 @@ impl Store {
                 "agent_sessions",
                 "agent_config",
                 "agent_events",
+                "handoff_receipts",
                 "messages",
             ] {
                 c.execute(&format!("DELETE FROM {table} WHERE task_id = ?1"), [id])?;
@@ -492,6 +565,56 @@ impl Store {
         })
     }
 
+    /// The Web handoff consumes recent visible text, never the native tool event log.
+    pub fn handoff_messages(
+        &self,
+        task_id: &str,
+        max_parts: usize,
+    ) -> Result<(Vec<HandoffMessage>, bool)> {
+        self.with(|connection| {
+            let mut statement = connection.prepare(
+                "SELECT id, role, agent, status, (
+                   SELECT substr(group_concat(substr(json_extract(part.value, '$.text'), 1, 64001), char(10)), 1, 64001)
+                   FROM json_each(messages.parts) AS part WHERE json_extract(part.value, '$.type') = 'text'
+                 )
+                 FROM messages WHERE task_id = ?1 AND role IN ('user', 'assistant')
+                 ORDER BY rowid DESC LIMIT ?2",
+            )?;
+            let rows = statement.query_map(params![task_id, (max_parts + 1) as i64], |row| {
+                Ok(HandoffMessage {
+                    id: row.get(0)?,
+                    role: row.get(1)?,
+                    agent: row.get(2)?,
+                    status: row.get(3)?,
+                    text: row.get::<_, Option<String>>(4)?.unwrap_or_default(),
+                })
+            })?;
+            let mut messages = Vec::new();
+            let mut bytes_left = 160_000;
+            let mut truncated = false;
+            for row in rows {
+                if messages.len() == max_parts || bytes_left == 0 {
+                    truncated = true;
+                    break;
+                }
+                let mut message = row?;
+                let limit = bytes_left.min(64_000);
+                if message.text.len() > limit {
+                    let mut boundary = limit;
+                    while !message.text.is_char_boundary(boundary) {
+                        boundary -= 1;
+                    }
+                    message.text.truncate(boundary);
+                    truncated = true;
+                }
+                bytes_left -= message.text.len();
+                messages.push(message);
+            }
+            messages.reverse();
+            Ok((messages, truncated))
+        })
+    }
+
     pub fn insert_message(
         &self,
         task_id: &str,
@@ -500,40 +623,72 @@ impl Store {
         parts: &[Part],
         status: &str,
     ) -> Result<Message> {
-        let m = Message {
-            id: new_id(),
-            task_id: task_id.to_string(),
-            role: role.to_string(),
-            agent: agent.map(str::to_string),
-            parts: parts.to_vec(),
-            created_at: now(),
-            status: status.to_string(),
-            duration_ms: None,
-            stop_reason: None,
-            usage: None,
-        };
-        let parts_json = serde_json::to_string(&m.parts)?;
-        self.with(|c| {
-            c.execute(
-                "INSERT INTO messages (id, task_id, role, agent, parts, status, created_at, duration_ms) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-                params![
-                    m.id,
-                    m.task_id,
-                    m.role,
-                    m.agent,
-                    parts_json,
-                    m.status,
-                    m.created_at,
-                    m.duration_ms
-                ],
-            )?;
-            c.execute(
-                "UPDATE tasks SET updated_at = ?1 WHERE id = ?2",
-                params![m.created_at, m.task_id],
-            )
+        let message = new_message(task_id, role, agent, parts, status);
+        let encoded = serde_json::to_string(parts)?;
+        self.with(|connection| persist_message(connection, &message, &encoded))?;
+        Ok(message)
+    }
+
+    /// Commit both messages and any handoff receipt before scheduling work.
+    /// A Web follow-up requires the same idle conversation tail checked by Electron.
+    pub fn append_turn(
+        &self,
+        task_id: &str,
+        agent: &str,
+        parts: &[Part],
+        handoff: Option<&HandoffSend>,
+    ) -> Result<Option<TurnMessages>> {
+        let user = new_message(task_id, "user", Some(agent), parts, "done");
+        let assistant = new_message(task_id, "assistant", Some(agent), &[], "streaming");
+        let user_parts = serde_json::to_string(parts)?;
+        let messages = self.with(|connection| {
+            let transaction = connection.unchecked_transaction()?;
+            if let Some(handoff) = handoff {
+                let existing = transaction
+                    .query_row(
+                        "SELECT user_message_id, assistant_message_id FROM handoff_receipts \
+                         WHERE task_id = ?1 AND request_id = ?2",
+                        params![task_id, &handoff.request_id],
+                        |row| Ok(TurnMessages {
+                            user_message_id: row.get(0)?,
+                            assistant_message_id: row.get(1)?,
+                            is_new: false,
+                        }),
+                    )
+                    .optional()?;
+                if let Some(existing) = existing {
+                    return Ok(Some(existing));
+                }
+                let at_expected_tail = transaction
+                    .query_row(
+                        "SELECT id = ?2 AND status != 'streaming' FROM messages \
+                         WHERE task_id = ?1 AND role IN ('user', 'assistant') \
+                         ORDER BY rowid DESC LIMIT 1",
+                        params![task_id, &handoff.last_message_id],
+                        |row| row.get::<_, bool>(0),
+                    )
+                    .optional()?;
+                if at_expected_tail != Some(true) {
+                    return Ok(None);
+                }
+            }
+            persist_message(&transaction, &user, &user_parts)?;
+            persist_message(&transaction, &assistant, "[]")?;
+            if let Some(handoff) = handoff {
+                transaction.execute(
+                    "INSERT INTO handoff_receipts \
+                     (task_id, request_id, user_message_id, assistant_message_id) VALUES (?1, ?2, ?3, ?4)",
+                    params![task_id, &handoff.request_id, user.id, assistant.id],
+                )?;
+            }
+            transaction.commit()?;
+            Ok(Some(TurnMessages {
+                user_message_id: user.id,
+                assistant_message_id: assistant.id,
+                is_new: true,
+            }))
         })?;
-        Ok(m)
+        Ok(messages)
     }
 
     /// Write the parts of a streaming Message as received so far; its status is untouched.
@@ -1008,6 +1163,90 @@ mod tests {
         assert_eq!(json["type"], "tool_call");
         assert_eq!(json["output"], "a b");
         assert_eq!(json["_meta"]["contextCompaction"], serde_json::json!({}));
+    }
+
+    #[test]
+    fn handoff_history_is_recent_and_excludes_non_text_parts() {
+        let store = Store::in_memory().unwrap();
+        let task = store.create_task(None, "Handoff").unwrap();
+        store
+            .insert_message(&task.id, "user", Some("codex"), &text("older"), "done")
+            .unwrap();
+        let mut parts = text("visible");
+        parts.push(Part::File {
+            path: "/private/synthetic".into(),
+            name: "private".into(),
+        });
+        store
+            .insert_message(&task.id, "assistant", Some("codex"), &parts, "streaming")
+            .unwrap();
+
+        let (messages, truncated) = store.handoff_messages(&task.id, 1).unwrap();
+        assert!(truncated);
+        assert_eq!(messages.len(), 1);
+        assert_eq!(messages[0].text, "visible");
+        assert_eq!(messages[0].status, "streaming");
+    }
+
+    #[test]
+    fn handoff_receipt_prevents_restarting_a_turn_after_core_reopens() {
+        let path = std::env::temp_dir().join(format!("linksense-handoff-{}.sqlite", new_id()));
+        let first = Store::open(&path).unwrap();
+        let task = first.create_task(None, "Handoff").unwrap();
+        let previous = first
+            .insert_message(&task.id, "assistant", Some("codex"), &text("ready"), "done")
+            .unwrap();
+        let handoff = HandoffSend {
+            request_id: "request-1".into(),
+            last_message_id: previous.id,
+        };
+        let sent = first
+            .append_turn(&task.id, "codex", &text("continue"), Some(&handoff))
+            .unwrap()
+            .unwrap();
+        assert!(sent.is_new);
+        drop(first);
+
+        let reopened = Store::open(&path).unwrap();
+        let duplicate = reopened
+            .append_turn(&task.id, "codex", &text("continue"), Some(&handoff))
+            .unwrap()
+            .unwrap();
+        assert!(!duplicate.is_new);
+        assert_eq!(sent.user_message_id, duplicate.user_message_id);
+        assert_eq!(sent.assistant_message_id, duplicate.assistant_message_id);
+        assert_eq!(reopened.list_messages(&task.id).unwrap().len(), 3);
+        assert_eq!(
+            reopened.list_messages(&task.id).unwrap()[2].status,
+            "cancelled"
+        );
+        drop(reopened);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn handoff_rejects_a_changed_or_streaming_conversation_without_adding_messages() {
+        let store = Store::in_memory().unwrap();
+        let task = store.create_task(None, "Handoff").unwrap();
+        let previous = store
+            .insert_message(&task.id, "assistant", Some("codex"), &text("ready"), "done")
+            .unwrap();
+        let local = store
+            .append_turn(&task.id, "codex", &text("Local send"), None)
+            .unwrap()
+            .unwrap();
+
+        for last_message_id in [previous.id, local.assistant_message_id] {
+            let handoff = HandoffSend {
+                request_id: "request-2".into(),
+                last_message_id,
+            };
+            assert!(store
+                .append_turn(&task.id, "codex", &text("Web follow-up"), Some(&handoff))
+                .unwrap()
+                .is_none());
+        }
+        assert_eq!(store.list_messages(&task.id).unwrap().len(), 3);
     }
 
     #[test]

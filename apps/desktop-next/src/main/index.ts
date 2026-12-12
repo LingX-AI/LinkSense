@@ -8,10 +8,12 @@ import {
   Notification,
   powerMonitor,
   protocol,
+  safeStorage,
   shell,
   type MenuItemConstructorOptions,
 } from 'electron'
 import { execFileSync } from 'node:child_process'
+import { hostname } from 'node:os'
 import { existsSync, mkdirSync } from 'node:fs'
 import { writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
@@ -20,8 +22,11 @@ import { CoreClient, CoreError } from './core-client'
 import { codexHomePath, runtimeHomePath } from './desktop-paths'
 import {
   LinkSenseAuthClient,
+  linkSenseAccountScope,
   LinkSenseSessionExpiredError,
 } from './linksense-auth'
+import { DesktopHandoff } from './desktop-handoff'
+import { HandoffAuthorizationStore } from './handoff-authorization-store'
 import { LinkSenseCloudClient } from './linksense-cloud'
 import { LinkSenseCapabilitiesClient } from './linksense-capabilities'
 import { LinkSenseSitesClient } from './linksense-sites'
@@ -106,6 +111,7 @@ import {
 } from './artifact-host'
 import type {
   CodexHostCapabilities,
+  Task,
   CodexMcpServerSummary,
   CodexSkillSummary,
 } from '../shared/protocol'
@@ -118,6 +124,17 @@ let resolvedClaudeBinary: string | null = null
 let desktopShell: ReturnType<typeof createDesktopShell> | null = null
 let notifications: NotificationController | null = null
 let linkSense: LinkSenseAuthClient | null = null
+let desktopHandoff: DesktopHandoff | null = null
+const createdLocalDrafts = new Set<string>()
+type LocalApprovalKind = 'permission' | 'elicitation'
+const approvalSubscribers = new Set<LocalApprovalKind>()
+const pendingLocalApprovals = new Map<string, {
+  kind: LocalApprovalKind
+  taskId: string
+  deliver(): void
+}>()
+let pendingOpenTask: string | null = null
+let openTaskSubscribed = false
 let linkSenseCloud: LinkSenseCloudClient | null = null
 let linkSenseCapabilities: LinkSenseCapabilitiesClient | null = null
 let linkSenseSites: LinkSenseSitesClient | null = null
@@ -160,7 +177,12 @@ function linkSenseStatus() {
 }
 
 function broadcastLinkSenseStatus(): void {
-  win?.webContents.send('linksense:status', linkSenseStatus())
+  const state = linkSenseStatus()
+  win?.webContents.send('linksense:status', state)
+  const scope = linkSenseAccountScope(state)
+  void desktopHandoff?.setAccount(scope).catch(() => {
+    console.warn('[main] Failed to load device handoff authorization')
+  })
 }
 
 function stopLinkSenseCloudEvents(): void {
@@ -404,6 +426,7 @@ function startCore(): CoreClient {
   const pendingRequests = new Map<string, () => void>()
 
   client.on('notification', (method: string, params: unknown) => {
+    if (generation !== coreGeneration) return
     if (method === 'runtime.request.closed') {
       const id = (params as { request_id: string }).request_id
       pendingRequests.get(id)?.()
@@ -413,12 +436,14 @@ function startCore(): CoreClient {
       if (typeof update.task_id === 'string') {
         notifications?.dismissCompleted(update.task_id)
         powerLifecycle?.taskStarted(update.task_id)
+        desktopHandoff?.changed(update.task_id)
       }
     }
     if (method === 'chat.done') {
       const done = params as { task_id?: unknown; status?: unknown }
       if (typeof done.task_id === 'string') {
         powerLifecycle?.taskFinished(done.task_id)
+        desktopHandoff?.changed(done.task_id)
         if (done.status === 'done') notifications?.completed(done.task_id)
       }
     }
@@ -427,54 +452,41 @@ function startCore(): CoreClient {
   })
 
   client.on('request', (id: number | string, method: string, params: unknown) => {
-    if (!win) {
-      client.respondError(id, -32601, `Method not found: ${method}`)
+    if (generation !== coreGeneration || (method !== 'permission.request' && method !== 'elicitation.request')) {
+      client.respondError(id, -32601, 'Unsupported local runtime request')
       return
     }
-    if (method === 'elicitation.request') {
-      const request = params as { mode?: unknown; url?: unknown }
-      if (request.mode !== 'form' && request.mode !== 'url') {
-        client.respond(id, { action: 'cancel' })
-        return
-      }
-      const key = String(id)
-      const cleanup = () => {
-        ipcMain.off('core:elicitation-response', onResponse)
-        pendingRequests.delete(key)
-      }
-      const onResponse = (_e: Electron.IpcMainEvent, payload: { key: string; result: unknown }) => {
-        if (payload.key !== key || _e.sender !== win?.webContents) return
-        cleanup()
-        client.respond(id, payload.result ?? { action: 'cancel' })
-      }
-      ipcMain.on('core:elicitation-response', onResponse)
-      pendingRequests.set(key, cleanup)
-      win.webContents.send('core:elicitation-request', { key, params })
-      return
-    }
-    if (method !== 'permission.request') {
-      client.respondError(id, -32601, `Method not found: ${method}`)
+    const request = params as { mode?: unknown; task_id?: unknown }
+    const kind = method === 'permission.request' ? 'permission' : 'elicitation'
+    if (kind === 'elicitation' && request.mode !== 'form' && request.mode !== 'url') {
+      client.respond(id, { action: 'cancel' })
       return
     }
     const key = String(id)
+    const taskId = typeof request.task_id === 'string' ? request.task_id : ''
+    const channel = 'core:' + kind + '-response'
     const cleanup = () => {
-      ipcMain.off('core:permission-response', onResponse)
+      ipcMain.off(channel, onResponse)
       pendingRequests.delete(key)
-        notifications?.resolve(key)
+      pendingLocalApprovals.delete(key)
+      if (kind === 'permission') notifications?.resolve(key)
+      if (taskId) desktopHandoff?.changed(taskId)
     }
-    const onResponse = (_e: Electron.IpcMainEvent, payload: { key: string; result: unknown }) => {
-      if (payload.key !== key || _e.sender !== win?.webContents) return
+    const onResponse = (event: Electron.IpcMainEvent, payload: { key: string; result: unknown }) => {
+      if (!payload || payload.key !== key || !win || event.sender !== win.webContents ||
+          event.senderFrame !== win.webContents.mainFrame) return
       cleanup()
-      client.respond(id, payload.result ?? { option_id: null })
+      client.respond(id, payload.result ?? (kind === 'permission' ? { option_id: null } : { action: 'cancel' }))
     }
-    ipcMain.on('core:permission-response', onResponse)
+    const deliver = () => {
+      if (approvalSubscribers.has(kind)) win?.webContents.send('core:' + kind + '-request', { key, params })
+    }
     pendingRequests.set(key, cleanup)
-    win.webContents.send('core:permission-request', { key, params })
-    const request = params as { task_id?: unknown }
-    notifications?.approval(
-      key,
-      typeof request.task_id === 'string' ? request.task_id : '',
-    )
+    pendingLocalApprovals.set(key, { kind, taskId, deliver })
+    ipcMain.on(channel, onResponse)
+    deliver()
+    if (kind === 'permission') notifications?.approval(key, taskId)
+    if (taskId) desktopHandoff?.changed(taskId)
   })
 
   client.on('exit', (code: number | null, signal: string | null) => {
@@ -483,6 +495,9 @@ function startCore(): CoreClient {
       console.error(`[main] previous core exited: code=${code} signal=${signal}`)
       return
     }
+    core = null
+    createdLocalDrafts.clear()
+    desktopHandoff?.coreChanged()
     notifications?.closeAll()
     powerLifecycle?.closeAll()
     console.error(`[main] core exited: code=${code} signal=${signal}`)
@@ -501,9 +516,12 @@ function restartCoreForRelayChange(): void {
   if (!core) return
   const previous = core
   core = null
+  createdLocalDrafts.clear()
+  desktopHandoff?.coreChanged()
   previous.kill()
   void browserHost.unwatchAll()
   core = startCore()
+  desktopHandoff?.coreChanged()
   win?.webContents.send('core:restarted')
 }
 
@@ -605,12 +623,21 @@ function createWindow(): void {
     })
   }
 
+  const clearSubscribers = () => {
+    approvalSubscribers.clear()
+    openTaskSubscribed = false
+  }
   win.on('closed', () => {
     win = null
+    clearSubscribers()
     void browserHost.unwatchAll()
   })
   win.on('focus', () => notifications?.closeAll())
-  win.webContents.on('render-process-gone', () => { void browserHost.unwatchAll() })
+  win.webContents.on('did-start-loading', clearSubscribers)
+  win.webContents.on('render-process-gone', () => {
+    clearSubscribers()
+    void browserHost.unwatchAll()
+  })
 
   if (process.env.ELECTRON_RENDERER_URL) {
     void win.loadURL(process.env.ELECTRON_RENDERER_URL)
@@ -630,10 +657,72 @@ nativeTheme.on('updated', () => {
   win?.setBackgroundColor(windowBackground())
 })
 
-ipcMain.handle('core:request', async (_e, method: string, params: unknown) => {
-  if (!core) throw new Error('core is not running')
+ipcMain.on('core:approval-listen', (event, kind: unknown) => {
+  if (!win || event.sender !== win.webContents || event.senderFrame !== win.webContents.mainFrame ||
+      (kind !== 'permission' && kind !== 'elicitation')) return
+  approvalSubscribers.add(kind)
+  for (const request of pendingLocalApprovals.values()) {
+    if (request.kind === kind) request.deliver()
+  }
+})
+
+function openRequestedTask(): void {
+  if (win && openTaskSubscribed && pendingOpenTask) {
+    win.webContents.send('notifications:open-task', pendingOpenTask)
+    pendingOpenTask = null
+  }
+}
+
+ipcMain.on('notifications:listen-open-task', (event) => {
+  if (!win || event.sender !== win.webContents || event.senderFrame !== win.webContents.mainFrame) return
+  openTaskSubscribed = true
+  openRequestedTask()
+})
+
+ipcMain.handle('core:request', async (event, method: string, params: unknown) => {
+  assertBrowserSender(event)
+  const client = core
+  if (!client) throw new Error('core is not running')
+  const input = params as { task_id?: unknown; agent?: unknown; project_id?: unknown } | null
+  const taskId = typeof input?.task_id === 'string' ? input.task_id : null
+  const scope = linkSenseAccountScope(linkSenseStatus())
   try {
-    const result = await core.request(method, params)
+    if (method === 'chat.send' && taskId && createdLocalDrafts.delete(taskId) &&
+        (input?.agent === 'codex' || input?.agent === 'claude')) {
+      await desktopHandoff?.enroll(taskId, input.agent).catch(() => {
+        console.warn('[main] Unable to mark a new device handoff session')
+      })
+    }
+    const removedProject = method === 'project.delete' && typeof input?.project_id === 'string'
+      ? await client.request('task.list', { project_id: input.project_id }) as Task[]
+      : []
+    if (core !== client) throw new Error('core session changed')
+    const result = await client.request(method, params)
+    if (method === 'task.create' && result && typeof (result as Task).id === 'string') {
+      createdLocalDrafts.add((result as Task).id)
+    }
+    if (taskId) {
+      if (method === 'chat.send' || method === 'chat.edit' || method === 'chat.retry') {
+        await desktopHandoff?.recordMessages(scope, taskId, result).catch(() => {
+          console.warn('[main] Unable to record device handoff messages')
+        })
+      } else if (method === 'task.rename' && result && typeof (result as Task).title === 'string') {
+        void desktopHandoff?.renameTask(scope, taskId, (result as Task).title).catch(() => {
+          console.warn('[main] Unable to update device handoff title')
+        })
+      } else if (method === 'task.delete') {
+        createdLocalDrafts.delete(taskId)
+        void desktopHandoff?.removeTask(taskId).catch(() => {
+          console.warn('[main] Unable to remove device handoff task')
+        })
+      }
+    }
+    for (const removed of removedProject) {
+      createdLocalDrafts.delete(removed.id)
+      void desktopHandoff?.removeTask(removed.id).catch(() => {
+        console.warn('[main] Unable to remove a device handoff project task')
+      })
+    }
     if (method === 'chat.history') grantFromHistory(result)
     if (method === 'agent.list') return withoutMissingClaude(result)
     if (method === 'task.delete' && params != null && typeof params === 'object') {
@@ -841,11 +930,30 @@ ipcMain.handle('linksense:inspect-instance', async (_event, origin: unknown) => 
 
 ipcMain.handle('linksense:status', () => linkSenseStatus())
 
+ipcMain.handle('linksense:handoff:status', (event) => {
+  assertBrowserSender(event)
+  return desktopHandoff?.state() ?? { enabled: false, connected: false, deviceName: null }
+})
+
+ipcMain.handle('linksense:handoff:set-enabled', (event, enabled: unknown) => {
+  assertBrowserSender(event)
+  const handoff = desktopHandoff
+  if (!handoff || typeof enabled !== 'boolean') throw new Error('Invalid handoff request')
+  return withLinkSenseSession(() => handoff.setEnabled(enabled, hostname().trim().slice(0, 120) || 'LinkSense'))
+})
+
 ipcMain.handle('linksense:login', async (_event, origin: unknown) => {
   if (typeof origin !== 'string') throw new Error('Invalid LinkSense server URL')
   if (!linkSense) throw new Error('LinkSense client is not ready')
   const hadServerModel = readServerModel(app.getPath('userData')) !== null
-  const state = await linkSense.login(origin)
+  await desktopHandoff?.setAccount(null)
+  let state
+  try {
+    state = await linkSense.login(origin)
+  } catch (error) {
+    broadcastLinkSenseStatus()
+    throw error
+  }
   await refreshServerModel()
   if (
     relayTransitionRequiresCoreRestart(
@@ -863,6 +971,7 @@ ipcMain.handle('linksense:logout', async () => {
   if (!linkSense) return
   const hadServerModel = readServerModel(app.getPath('userData')) !== null
   stopLinkSenseCloudEvents()
+  await desktopHandoff?.setAccount(null)
   await linkSense.logout()
   clearServerModel(app.getPath('userData'))
   if (hadServerModel) restartCoreForRelayChange()
@@ -1452,6 +1561,18 @@ app.whenReady().then(async () => {
   }
   powerLifecycle = createSystemPowerLifecycle()
   core = startCore()
+  desktopHandoff = new DesktopHandoff({
+    auth: linkSense,
+    store: new HandoffAuthorizationStore(path.join(app.getPath('userData'), 'desktop-handoff'), safeStorage),
+    getCore: () => core,
+    waitingForApproval: taskId =>
+      [...pendingLocalApprovals.values()].some(request => request.taskId === taskId),
+    onState: state => win?.webContents.send('linksense:handoff:status', state),
+    onAccepted: taskId => win?.webContents.send('core:notification', {
+      method: 'handoff.messages.accepted',
+      params: { task_id: taskId },
+    }),
+  })
   linkSenseCloud = new LinkSenseCloudClient(linkSense)
   linkSenseCapabilities = new LinkSenseCapabilitiesClient(linkSense)
   linkSenseSites = new LinkSenseSitesClient(linkSense)
@@ -1463,12 +1584,17 @@ app.whenReady().then(async () => {
   notifications = createSystemNotificationController({
     isFocused: () => win?.isFocused() === true,
     showWindow,
-    openTask: taskId => win?.webContents.send('notifications:open-task', taskId),
+    openTask: taskId => {
+      pendingOpenTask = taskId
+      openRequestedTask()
+    },
   })
   installApplicationMenu()
   powerMonitor.on('suspend', () => {
+    desktopHandoff?.disconnect()
     void browserHost.unwatchAll()
   })
+  powerMonitor.on('resume', () => desktopHandoff?.coreChanged())
   powerMonitor.on('lock-screen', () => {
     void browserHost.unwatchAll()
   })
@@ -1506,6 +1632,7 @@ app.on('before-quit', event => {
   powerLifecycle?.closeAll()
   powerLifecycle = null
   stopLinkSenseCloudEvents()
+  desktopHandoff?.disconnect()
   void localModelRelay?.close()
   localModelRelay = null
   core?.kill()

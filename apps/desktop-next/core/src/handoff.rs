@@ -68,12 +68,40 @@ fn render_parts(parts: &[Part]) -> String {
 
 /// The full prompt text: handoff block (if any) followed by the user's message.
 pub fn build_prompt(transcript: &[Message], cursor: i64, user_message: &Message) -> String {
-    let text = render_parts(&user_message.parts);
+    with_history(user_message, &missed(transcript, cursor, &user_message.id))
+}
+
+/// Keep interrupted Codex turns in local history and out of the next native request.
+/// The original Codex thread already owns any portion that reached the runtime.
+pub fn build_codex_prompt(transcript: &[Message], cursor: i64, user_message: &Message) -> String {
     let missed = missed(transcript, cursor, &user_message.id);
-    if missed.is_empty() {
+    let interrupted = |message: &Message| {
+        message.role == "assistant"
+            && message.agent.as_deref() == Some("codex")
+            && message.status == "cancelled"
+    };
+    let history: Vec<_> = missed
+        .iter()
+        .copied()
+        .enumerate()
+        .filter_map(|(index, message)| {
+            let interrupted_input = message.role == "user"
+                && message.agent.as_deref() == Some("codex")
+                && missed
+                    .get(index + 1)
+                    .is_some_and(|reply| interrupted(reply));
+            (!interrupted(message) && !interrupted_input).then_some(message)
+        })
+        .collect();
+    with_history(user_message, &history)
+}
+
+fn with_history(user_message: &Message, history: &[&Message]) -> String {
+    let text = render_parts(&user_message.parts);
+    if history.is_empty() {
         text
     } else {
-        format!("{}\n\n{text}", render(&missed))
+        format!("{}\n\n{text}", render(history))
     }
 }
 

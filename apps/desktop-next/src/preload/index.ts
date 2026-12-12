@@ -47,6 +47,7 @@ const api: LinkSenseApi = {
   },
 
   onPermissionRequest(cb) {
+    let active = true
     const listener = (
       _e: Electron.IpcRendererEvent,
       msg: { key: string; params: PermissionRequest },
@@ -54,13 +55,20 @@ const api: LinkSenseApi = {
       void cb(msg.params)
         .then((res: PermissionResponse | null) => res ?? { option_id: null })
         .catch(() => ({ option_id: null }))
-        .then((result) => ipcRenderer.send('core:permission-response', { key: msg.key, result }))
+        .then((result) => {
+          if (active) ipcRenderer.send('core:permission-response', { key: msg.key, result })
+        })
     }
     ipcRenderer.on('core:permission-request', listener)
-    return () => ipcRenderer.off('core:permission-request', listener)
+    ipcRenderer.send('core:approval-listen', 'permission')
+    return () => {
+      active = false
+      ipcRenderer.off('core:permission-request', listener)
+    }
   },
 
   onElicitationRequest(cb) {
+    let active = true
     const listener = (
       _e: Electron.IpcRendererEvent,
       msg: { key: string; params: ElicitationRequest },
@@ -68,10 +76,16 @@ const api: LinkSenseApi = {
       void cb(msg.params)
         .then((res: ElicitationResponse | null) => res ?? { action: 'cancel' })
         .catch(() => ({ action: 'cancel' as const }))
-        .then((result) => ipcRenderer.send('core:elicitation-response', { key: msg.key, result }))
+        .then((result) => {
+          if (active) ipcRenderer.send('core:elicitation-response', { key: msg.key, result })
+        })
     }
     ipcRenderer.on('core:elicitation-request', listener)
-    return () => ipcRenderer.off('core:elicitation-request', listener)
+    ipcRenderer.send('core:approval-listen', 'elicitation')
+    return () => {
+      active = false
+      ipcRenderer.off('core:elicitation-request', listener)
+    }
   },
 
   onCoreExited(cb) {
@@ -89,6 +103,7 @@ const api: LinkSenseApi = {
   onOpenTask(cb) {
     const listener = (_e: Electron.IpcRendererEvent, taskId: string) => cb(taskId)
     ipcRenderer.on('notifications:open-task', listener)
+    ipcRenderer.send('notifications:listen-open-task')
     return () => ipcRenderer.off('notifications:open-task', listener)
   },
 
@@ -158,6 +173,20 @@ const api: LinkSenseApi = {
 
   linksenseStatus() {
     return ipcRenderer.invoke('linksense:status')
+  },
+
+  desktopHandoffStatus() {
+    return ipcRenderer.invoke('linksense:handoff:status')
+  },
+
+  setDesktopHandoffEnabled(enabled) {
+    return ipcRenderer.invoke('linksense:handoff:set-enabled', enabled)
+  },
+
+  onDesktopHandoffStatus(cb) {
+    const listener = (_event: Electron.IpcRendererEvent, state: import('../shared/linksense').DesktopHandoffState) => cb(state)
+    ipcRenderer.on('linksense:handoff:status', listener)
+    return () => ipcRenderer.off('linksense:handoff:status', listener)
   },
 
   linksenseLogin(origin: string) {

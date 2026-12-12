@@ -18,14 +18,17 @@ interface Pending {
   reject: (err: Error) => void
 }
 
+export const CORE_HANDOFF_TASK_CHANGED = -32009
+
 export class CoreError extends Error {
-  constructor(
-    public readonly code: number,
-    message: string,
-    public readonly data?: unknown,
-  ) {
+  readonly code: number
+  readonly data?: unknown
+
+  constructor(code: number, message: string, data?: unknown) {
     super(message)
     this.name = 'CoreError'
+    this.code = code
+    this.data = data
   }
 }
 

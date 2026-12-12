@@ -459,6 +459,9 @@ export interface LinkSenseApi {
   inspectLinkSenseInstance(origin: string): Promise<LinkSenseInstance>
   /** Current native LinkSense session; never contains tokens. */
   linksenseStatus(): Promise<import('./linksense').LinkSenseConnectionState>
+  desktopHandoffStatus(): Promise<import('./linksense').DesktopHandoffState>
+  setDesktopHandoffEnabled(enabled: boolean): Promise<import('./linksense').DesktopHandoffState>
+  onDesktopHandoffStatus(cb: (state: import('./linksense').DesktopHandoffState) => void): () => void
   /** Open the system browser and finish PKCE login after the app callback. */
   linksenseLogin(origin: string): Promise<import('./linksense').LinkSenseConnectionState>
   linksenseLogout(): Promise<void>

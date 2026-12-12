@@ -1,3 +1,9 @@
+export interface DesktopHandoffState {
+  enabled: boolean
+  connected: boolean
+  deviceName: string | null
+}
+
 export interface LinkSenseUserSummary {
   id: string
   name: string

@@ -273,6 +273,18 @@ export const jaJP: Messages = {
       device: 'デバイスと権限',
       updates: '概要とアップデート',
     },
+    handoff: {
+      heading: "デバイス間での引き継ぎ",
+      label: "ローカルタスクを Web から続ける",
+      description: "新しく作成したローカルタスクのメッセージと進捗を、この LinkSense アカウントで確認できます。ファイルと承認はこのコンピューターに残ります。",
+      signIn: "LinkSense にサインインして、このコンピューターを許可してください。",
+      connected: "{{name}} は引き継ぎ可能です。",
+      disconnected: "{{name}} は接続されていません。",
+      revocation: "引き継ぎを無効にすると、Web に同期されたコピーが削除されます。",
+      enable: "Web からの引き継ぎを許可",
+      disable: "Web からの引き継ぎを無効にする",
+      error: "デバイスの許可を更新できませんでした。LinkSense サーバーに HTTPS で接続できることを確認してください。",
+    },
     general: '一般',
     linksense: {
       heading: 'LinkSense',

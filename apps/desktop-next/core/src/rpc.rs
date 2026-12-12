@@ -7,7 +7,7 @@ use serde_json::{json, Value};
 use tokio::sync::mpsc;
 
 use crate::agents::{self, Job};
-use crate::store::{Part, Task};
+use crate::store::{HandoffSend, Part, Task};
 use crate::Ctx;
 
 /// Sender of complete JSON lines to the app; a single writer task drains it to stdout.
@@ -146,6 +146,7 @@ struct ChatSend {
     task_id: String,
     agent: String,
     text: String,
+    handoff: Option<HandoffSend>,
     #[serde(default)]
     attachments: Vec<Attachment>,
 }
@@ -262,6 +263,19 @@ async fn handle(ctx: &Arc<Ctx>, method: &str, params: Value) -> Result<Value, Rp
                 return Err(RpcError::invalid_params("unknown task_id"));
             }
             json!({})
+        }
+        "handoff.history" => {
+            let p: TaskId = parse(params)?;
+            let task = store
+                .get_task(&p.task_id)?
+                .ok_or_else(|| RpcError::invalid_params("unknown task_id"))?;
+            let (messages, history_truncated) = store.handoff_messages(&p.task_id, 60)?;
+            json!({
+                "title": task.title,
+                "message_count": task.message_count,
+                "messages": messages,
+                "history_truncated": history_truncated,
+            })
         }
         "chat.history" => {
             let p: TaskId = parse(params)?;
@@ -431,23 +445,41 @@ async fn chat_send(ctx: &Arc<Ctx>, p: ChatSend) -> Result<Value, RpcError> {
     let store = &ctx.store;
     let (task, cwd) = locate(ctx, &p.task_id, &p.agent)?;
 
+    if let Some(handoff) = &p.handoff {
+        if handoff.request_id.is_empty()
+            || handoff.request_id.len() > 128
+            || handoff.last_message_id.is_empty()
+            || handoff.last_message_id.len() > 128
+            || !p.attachments.is_empty()
+        {
+            return Err(RpcError::invalid_params("invalid text handoff request"));
+        }
+    }
+
     let parts = message_parts(p.text, p.attachments)?;
-    let user = store.insert_message(&task.id, "user", Some(&p.agent), &parts, "done")?;
-    let assistant =
-        store.insert_message(&task.id, "assistant", Some(&p.agent), &[], "streaming")?;
-    // The prompt text (handoff + message) is assembled by the agent connection once it
-    // knows which session it is talking to; see agents::Connection::build_prompt.
-    ctx.agents.send(
-        ctx,
-        &task.id,
-        &p.agent,
-        &cwd,
-        Job {
-            user_message_id: user.id.clone(),
-            assistant_message_id: assistant.id.clone(),
-        },
-    );
-    Ok(json!({ "user_message_id": user.id, "assistant_message_id": assistant.id }))
+    let messages = store
+        .append_turn(&task.id, &p.agent, &parts, p.handoff.as_ref())?
+        .ok_or_else(|| RpcError {
+            code: -32009,
+            message: "handoff task changed".into(),
+        })?;
+    if messages.is_new {
+        // The agent connection assembles the prompt against its existing session.
+        ctx.agents.send(
+            ctx,
+            &task.id,
+            &p.agent,
+            &cwd,
+            Job {
+                user_message_id: messages.user_message_id.clone(),
+                assistant_message_id: messages.assistant_message_id.clone(),
+            },
+        );
+    }
+    Ok(json!({
+        "user_message_id": messages.user_message_id,
+        "assistant_message_id": messages.assistant_message_id
+    }))
 }
 
 /// Edit a user turn by rewinding the transcript to that point and replaying it. The

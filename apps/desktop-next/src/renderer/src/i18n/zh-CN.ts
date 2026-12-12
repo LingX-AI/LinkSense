@@ -273,6 +273,18 @@ export const zhCN: Messages = {
       device: '设备与权限',
       updates: '关于与更新',
     },
+    handoff: {
+      heading: "设备接力",
+      label: "从网页继续本机任务",
+      description: "授权后，当前 LinkSense 账号可以在网页查看新建本机任务的消息和进度。文件和审批都留在这台电脑。",
+      signIn: "登录 LinkSense 后可授权这台电脑。",
+      connected: "{{name}} 可以接力。",
+      disconnected: "{{name}} 当前未连接。",
+      revocation: "关闭接力会移除网页端已同步的副本。",
+      enable: "允许网页接力",
+      disable: "关闭网页接力",
+      error: "无法更新设备授权。请检查能否通过 HTTPS 访问当前 LinkSense 服务器。",
+    },
     general: '通用',
     linksense: {
       heading: 'LinkSense',

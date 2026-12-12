@@ -12,6 +12,7 @@ import type {
 } from '../../shared/protocol'
 import { ModelProviderSettings } from './ModelProviderSettings'
 import { UpdateSettings } from './UpdateSettings'
+import { DesktopHandoffSettings } from './DesktopHandoffSettings'
 import { LanguageSetting } from './LanguageSetting'
 
 interface Props {
@@ -447,6 +448,7 @@ export function Settings({
 
         </div>
         <div className="settings-panel" id="settings-panel-device" hidden={category !== 'device'}>
+        <DesktopHandoffSettings signedIn={connection?.signedIn === true} />
         <section className="settings-section" aria-labelledby="settings-computer-heading">
           <div className="settings-section-heading">
             <div>

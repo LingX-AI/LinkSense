@@ -172,7 +172,7 @@ async function readError(response: Response): Promise<unknown> {
   return readJson(response).catch(() => null)
 }
 
-function parseFrame(frame: string): {
+export function parseFrame(frame: string): {
   id?: string
   event?: string
   data?: string

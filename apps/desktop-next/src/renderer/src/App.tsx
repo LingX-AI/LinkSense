@@ -533,6 +533,28 @@ export function App() {
     const offNotification = window.linksense.onNotification((n) => {
       if (import.meta.env.DEV) console.log(`[rpc ⇠] ${n.method}`, JSON.stringify(n.params))
       switch (n.method) {
+        case 'handoff.messages.accepted': {
+          const { task_id: incomingTaskId } = n.params as { task_id: string }
+          bumpTask(incomingTaskId, 2)
+          if (incomingTaskId === taskRef.current) {
+            void request<Message[]>('chat.history', { task_id: incomingTaskId }).then(history => {
+              if (incomingTaskId !== taskRef.current) return
+              setMessages(previous => {
+                const current = new Map(previous.map(message => [message.id, message]))
+                const known = new Set(history.map(message => message.id))
+                return [...history.map(message => current.get(message.id) ?? message),
+                  ...previous.filter(message => !known.has(message.id))]
+              })
+            }).catch(fail)
+          }
+          return
+        }
+        case 'runtime.request.closed': {
+          const id = (n.params as { request_id: string }).request_id
+          setPermissions(previous => previous.filter(p => p.request.request_id !== id))
+          setElicitations(previous => previous.filter(p => p.request.request_id !== id))
+          return
+        }
         case 'chat.update': {
           const u = n.params as ChatUpdate
           markTaskWorking(u.task_id, true)

@@ -275,6 +275,18 @@ export const ptBR: Messages = {
       device: 'Dispositivo e permissões',
       updates: 'Sobre e atualizações',
     },
+    handoff: {
+      heading: "Continuidade entre dispositivos",
+      label: "Continuar tarefas locais pela web",
+      description: "Esta conta do LinkSense poderá ver as mensagens e o andamento das novas tarefas locais. Os arquivos e as aprovações ficam neste computador.",
+      signIn: "Entre no LinkSense para autorizar este computador.",
+      connected: "{{name}} está disponível para continuar tarefas.",
+      disconnected: "{{name}} não está conectado.",
+      revocation: "Ao desativar o recurso, as cópias sincronizadas na web são removidas.",
+      enable: "Permitir continuar pela web",
+      disable: "Desativar a continuidade pela web",
+      error: "Não foi possível atualizar a autorização. Verifique se o servidor do LinkSense está acessível via HTTPS.",
+    },
     general: 'Geral',
     linksense: {
       heading: 'LinkSense',

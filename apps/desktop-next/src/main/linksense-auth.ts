@@ -70,6 +70,11 @@ export interface LinkSenseAuthClientOptions {
   appVersion?: string
 }
 
+export function linkSenseAccountScope(state: LinkSenseConnectionState): string | null {
+  if (!state.origin || !state.instance || !state.user) return null
+  return JSON.stringify([state.origin, state.instance.id, state.user.id])
+}
+
 export class LinkSenseSessionExpiredError extends Error {
   constructor() {
     super('LinkSense session expired')
@@ -314,8 +319,8 @@ export class LinkSenseAuthClient {
     return { ...this.bootstrapState }
   }
 
-  async authorizedRequest(pathname: string, init: RequestInit = {}): Promise<Response> {
-    return this.authorizedRequestInternal(pathname, init)
+  async authorizedRequest(pathname: string, init: RequestInit = {}, scope?: string): Promise<Response> {
+    return this.authorizedRequestInternal(pathname, init, scope)
   }
 
   /**
@@ -357,6 +362,10 @@ export class LinkSenseAuthClient {
     verifier: string,
   ): Promise<LinkSenseConnectionState> {
     const refreshToken = await this.exchangeCode(origin, code, verifier)
+    this.user = null
+    this.accessToken = null
+    this.accessExpiresAt = 0
+    this.bootstrapState = null
     this.stored = {
       version: 1,
       origin,
@@ -410,6 +419,11 @@ export class LinkSenseAuthClient {
       },
       redirect: 'error',
     })
+    if (this.stored !== stored) {
+      if (this.stored?.origin === stored.origin && this.stored.instanceId === stored.instanceId &&
+          this.accessToken && this.accessExpiresAt > this.now()) return
+      throw new LinkSenseSessionExpiredError()
+    }
     if (response.status === 401 || response.status === 403) {
       await this.clearSession()
       throw new LinkSenseSessionExpiredError()
@@ -420,10 +434,13 @@ export class LinkSenseAuthClient {
 
     const parsed = apiEnvelopeSchema.parse(await readJson(response))
     const session = authSessionSchema.parse(parsed.data)
+    if (this.stored !== stored) throw new LinkSenseSessionExpiredError()
     const rotated = refreshTokenFrom(response.headers)
     if (rotated) {
       this.stored = { ...stored, refreshToken: rotated }
-      await this.store.save(this.stored)
+      const next = this.stored
+      await this.store.save(next)
+      if (this.stored !== next) throw new LinkSenseSessionExpiredError()
     }
     this.user = session.user
     this.accessToken = session.access_token
@@ -441,11 +458,18 @@ export class LinkSenseAuthClient {
     await this.refreshAccessToken()
   }
 
-  private async authorizedRequestInternal(pathname: string, init: RequestInit = {}): Promise<Response> {
+  private async authorizedRequestInternal(pathname: string, init: RequestInit = {}, scope?: string): Promise<Response> {
+    const assertScope = () => {
+      if (scope !== undefined && linkSenseAccountScope(this.status()) !== scope)
+        throw new LinkSenseSessionExpiredError()
+      init.signal?.throwIfAborted()
+    }
+    assertScope()
     await this.ensureAccessToken()
     const stored = this.stored
     if (!stored || !this.accessToken) throw new LinkSenseSessionExpiredError()
     const request = () => {
+      assertScope()
       const headers = new Headers(init.headers)
       if (!headers.has('accept')) headers.set('accept', 'application/json')
       headers.set(DESKTOP_PROTOCOL_HEADER, String(desktopProtocolVersion))
@@ -458,7 +482,8 @@ export class LinkSenseAuthClient {
       })
     }
     let response = await request()
-    if (response.status === 401 || response.status === 403) {
+    if (response.status === 401 || (response.status === 403 && scope === undefined)) {
+      assertScope()
       await this.refreshAccessToken()
       response = await request()
     }

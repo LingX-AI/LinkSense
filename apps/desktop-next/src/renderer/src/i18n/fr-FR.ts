@@ -276,6 +276,18 @@ export const frFR: Messages = {
       device: 'Appareil et autorisations',
       updates: 'À propos et mises à jour',
     },
+    handoff: {
+      heading: "Reprise sur un autre appareil",
+      label: "Reprendre les tâches locales sur le Web",
+      description: "Les messages et la progression des nouvelles tâches locales seront accessibles à ce compte LinkSense. Les fichiers et les autorisations restent sur cet ordinateur.",
+      signIn: "Connectez-vous à LinkSense pour autoriser cet ordinateur.",
+      connected: "{{name}} est disponible pour la reprise.",
+      disconnected: "{{name}} est actuellement déconnecté.",
+      revocation: "Désactiver la reprise supprime les copies synchronisées sur le Web.",
+      enable: "Autoriser la reprise sur le Web",
+      disable: "Désactiver la reprise sur le Web",
+      error: "Impossible de modifier la reprise. Vérifiez que ce serveur LinkSense est accessible en HTTPS.",
+    },
     general: 'Général',
     linksense: {
       heading: 'LinkSense',

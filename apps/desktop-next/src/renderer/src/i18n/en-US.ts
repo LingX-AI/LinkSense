@@ -274,6 +274,18 @@ export const enUS = {
       device: 'Device & permissions',
       updates: 'About & updates',
     },
+    handoff: {
+      heading: "Device handoff",
+      label: "Continue local tasks from the web",
+      description: "New local task messages and progress will be available to this LinkSense account. Local files and approvals stay on this computer.",
+      signIn: "Sign in to LinkSense to authorize this computer.",
+      connected: "{{name}} is available for handoff.",
+      disconnected: "{{name}} is currently disconnected.",
+      revocation: "Disabling handoff removes the synced copies from the web.",
+      enable: "Allow Web handoff",
+      disable: "Disable Web handoff",
+      error: "Unable to update device handoff. Check that this LinkSense server is reachable over HTTPS.",
+    },
     general: 'General',
     linksense: {
       heading: 'LinkSense',

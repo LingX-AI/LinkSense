@@ -980,7 +980,11 @@ impl Connection {
         let cursor = store
             .cursor(&self.task_id, cursor_agent)
             .map_err(|e| format!("{e:#}"))?;
-        let text = handoff::build_prompt(&transcript, cursor, user);
+        let text = if self.agent == "codex" && cursor_agent != self.agent {
+            handoff::build_codex_prompt(&transcript, cursor, user)
+        } else {
+            handoff::build_prompt(&transcript, cursor, user)
+        };
         // Native calls can fail before the provider accepts the input. A completed
         // reply commits their cursor; an uncertain/failed turn is handed off next time.
         if cursor_agent == self.agent {
@@ -2284,6 +2288,59 @@ mod tests {
         let v = permission_json("req-2", "task", "claude", &plain);
         assert_eq!(v["title"], "tc2");
         assert!(v.get("_meta").is_none());
+    }
+
+    #[test]
+    fn resumed_codex_starts_with_the_followup_without_replaying_interrupted_input() {
+        let (ctx, _rx) = test_ctx();
+        let task = ctx.store.create_task(None, "Resumed task").unwrap();
+        let text = |value: &str| Part::Text {
+            text: value.into(),
+            meta: None,
+            message_id: None,
+        };
+        for (role, status, body) in [
+            ("user", "done", "Prior command"),
+            ("assistant", "cancelled", "Partially executed"),
+        ] {
+            ctx.store
+                .insert_message(&task.id, role, Some("codex"), &[text(body)], status)
+                .unwrap();
+        }
+        let next = ctx
+            .store
+            .append_turn(&task.id, "codex", &[text("New follow-up")], None)
+            .unwrap()
+            .unwrap();
+        ctx.store
+            .begin_session(&task.id, "codex:native-v1", "original-thread", false)
+            .unwrap();
+        let connection = Connection {
+            ctx: ctx.clone(),
+            task_id: task.id,
+            agent: "codex".into(),
+            cwd: "/tmp/demo".into(),
+            live: Arc::default(),
+            options: Arc::default(),
+            loading: Arc::default(),
+        };
+        let blocks = connection
+            .build_prompt_for(
+                &Job {
+                    user_message_id: next.user_message_id,
+                    assistant_message_id: next.assistant_message_id,
+                },
+                "codex:native-v1",
+            )
+            .unwrap();
+        assert_eq!(
+            blocks,
+            vec![ContentBlock::Text(TextContent::new("New follow-up"))]
+        );
+        assert_eq!(
+            ctx.store.list_messages(&connection.task_id).unwrap().len(),
+            4
+        );
     }
 
     #[test]
