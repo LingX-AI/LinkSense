@@ -1,5 +1,6 @@
 import { useCallback, useDeferredValue, useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { LinkSenseManagementHeading } from './LinkSenseManagementHeading'
 import type {
   CapabilityType,
   LinkSenseCapability,
@@ -129,7 +130,12 @@ export function CapabilitiesPage({ onOpenSettings }: Props) {
   return (
     <div className="settings-page capabilities-page">
       <div className="settings-content">
-        <h1>{t('capabilities.title')}</h1>
+        <LinkSenseManagementHeading
+          title={t('capabilities.title')}
+          editor="applications"
+          signedIn={signedIn}
+          onReturn={load}
+        />
 
         <section className="settings-section">
           <div className="capabilities-toolbar">

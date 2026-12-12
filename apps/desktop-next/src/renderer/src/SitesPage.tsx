@@ -1,5 +1,6 @@
 import { useCallback, useDeferredValue, useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { LinkSenseManagementHeading } from './LinkSenseManagementHeading'
 import type { LinkSenseConnectionState } from '../../shared/linksense'
 import type { LinkSenseSite, LinkSenseSiteStatus } from '../../shared/sites'
 import { errorMessage as message, formatBytes, formatDate } from './format'
@@ -100,7 +101,12 @@ export function SitesPage({ onOpenSettings }: Props) {
   return (
     <div className="settings-page capabilities-page">
       <div className="settings-content">
-        <h1>{t('sites.title')}</h1>
+        <LinkSenseManagementHeading
+          title={t('sites.title')}
+          editor="sites"
+          signedIn={signedIn}
+          onReturn={load}
+        />
 
         <section className="settings-section">
           <div className="capabilities-toolbar">

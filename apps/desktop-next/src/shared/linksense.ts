@@ -1,3 +1,6 @@
+export const LINK_SENSE_WEB_EDITORS = ['applications', 'sites', 'automations', 'knowledge'] as const
+export type LinkSenseWebEditor = typeof LINK_SENSE_WEB_EDITORS[number]
+
 export interface DesktopHandoffState {
   enabled: boolean
   connected: boolean

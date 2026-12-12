@@ -1,5 +1,6 @@
 import { useCallback, useDeferredValue, useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { LinkSenseManagementHeading } from './LinkSenseManagementHeading'
 import {
   type LinkSenseAutomation,
   type LinkSenseAutomationStatus,
@@ -99,7 +100,12 @@ export function AutomationsPage({ onOpenSettings }: Props) {
   return (
     <div className="settings-page capabilities-page">
       <div className="settings-content">
-        <h1>{t('automations.title')}</h1>
+        <LinkSenseManagementHeading
+          title={t('automations.title')}
+          editor="automations"
+          signedIn={signedIn}
+          onReturn={load}
+        />
 
         <section className="settings-section">
           <div className="capabilities-toolbar">

@@ -59,6 +59,8 @@ export const enUS = {
     projectItemActions: 'Actions for project {{name}}',
   },
   common: {
+    openLinkSenseEditor: "Edit in LinkSense",
+    linkSenseEditorError: "Unable to open the editor. Check your LinkSense connection.",
     all: 'All',
     active: 'Active',
     paused: 'Paused',

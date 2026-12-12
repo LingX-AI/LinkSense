@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { mkdtemp } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
@@ -6,7 +7,7 @@ import test from 'node:test'
 
 import { desktopLoginRedirectUri } from '@linksense/shared/desktop-login'
 
-import { createPkcePair, LinkSenseAuthClient } from '../src/main/linksense-auth.ts'
+import { createPkcePair, linkSenseAccountScope, LinkSenseAuthClient } from '../src/main/linksense-auth.ts'
 import { LinkSenseSessionStore } from '../src/main/linksense-session-store.ts'
 
 const userId = '00000000-0000-4000-8000-000000000001'
@@ -17,6 +18,8 @@ const descriptor = {
   minimum_desktop_version: '0.1.0',
 }
 const refreshToken = 'r'.repeat(43)
+const editorToken = 'e'.repeat(43)
+const editorCode = 'w'.repeat(43)
 const rotatedRefreshToken = 's'.repeat(43)
 const accessToken = 'a'.repeat(43)
 const now = Date.parse('2026-12-10T12:00:00.000Z')
@@ -53,10 +56,11 @@ test('createPkcePair produces a valid S256 verifier and challenge', () => {
   assert.equal(pair.challenge.length, 43)
 })
 
-test('LinkSenseAuthClient completes PKCE login without exposing tokens', async () => {
+test('PKCE login and a separate editor session leave the desktop credential isolated', async () => {
   const dataDir = await mkdtemp(path.join(os.tmpdir(), 'linksense-auth-'))
   const store = new LinkSenseSessionStore(dataDir)
   const calls: string[] = []
+  let editorChallenge = ''
   let client!: LinkSenseAuthClient
 
   const fetcher: typeof fetch = async (input, init) => {
@@ -65,15 +69,23 @@ test('LinkSenseAuthClient completes PKCE login without exposing tokens', async (
     if (url.pathname === '/api/v1/system/desktop-instance') {
       return json(descriptor)
     }
+    if (url.pathname === '/api/v1/auth/desktop/authorize') {
+      assert.equal(new Headers(init?.headers).get('authorization'), 'Bearer ' + accessToken)
+      editorChallenge = JSON.parse(String(init?.body)).code_challenge
+      return json({ data: { code: editorCode } })
+    }
     if (url.pathname === '/api/v1/auth/desktop/exchange') {
       const body = JSON.parse(String(init?.body)) as Record<string, string>
       assert.equal(body.redirect_uri, desktopLoginRedirectUri)
       assert.equal(body.code_verifier.length, 43)
+      if (body.code === editorCode) {
+        assert.equal(createHash('sha256').update(body.code_verifier).digest('base64url'), editorChallenge)
+      }
       return new Response(null, {
         status: 204,
         headers: {
           'x-linksense-desktop-protocol': '1',
-          'set-cookie': `linksense_refresh=${refreshToken}; Path=/api/v1/auth; HttpOnly`,
+          'set-cookie': `linksense_refresh=${body.code === editorCode ? editorToken : refreshToken}; Path=/api/v1/auth; HttpOnly`,
         },
       })
     }
@@ -150,6 +162,18 @@ test('LinkSenseAuthClient completes PKCE login without exposing tokens', async (
   )
   assert.deepEqual(await relayed.json(), { ok: true })
 
+  const scope = linkSenseAccountScope(status)
+  assert.ok(status.origin && scope)
+  const editor = await client.createEditorSession(status.origin, scope, AbortSignal.timeout(1_000))
+  assert.equal(editor, editorToken)
+  assert.equal((await store.load())?.refreshToken, rotatedRefreshToken)
+  await client.revokeRefreshSession(status.origin, editor)
+  assert.equal(client.status().signedIn, true)
+  assert.equal((await store.load())?.refreshToken, rotatedRefreshToken)
+  await assert.rejects(
+    client.createEditorSession(status.origin, 'other account', AbortSignal.timeout(1_000)),
+    { name: 'LinkSenseSessionExpiredError' },
+  )
   await client.logout()
   assert.equal(client.status().signedIn, false)
   assert.equal(await store.load(), null)

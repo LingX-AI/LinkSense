@@ -61,6 +61,8 @@ export const jaJP: Messages = {
     projectItemActions: 'プロジェクト {{name}} の操作',
   },
   common: {
+    openLinkSenseEditor: "LinkSense で編集",
+    linkSenseEditorError: "エディターを開けません。LinkSense との接続を確認してください。",
     all: 'すべて',
     active: '有効',
     paused: '一時停止',

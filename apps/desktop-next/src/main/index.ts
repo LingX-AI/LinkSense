@@ -26,6 +26,7 @@ import {
   LinkSenseSessionExpiredError,
 } from './linksense-auth'
 import { DesktopHandoff } from './desktop-handoff'
+import { LinkSenseWebEditorWindow } from './linksense-web-editor'
 import { HandoffAuthorizationStore } from './handoff-authorization-store'
 import { LinkSenseCloudClient } from './linksense-cloud'
 import { LinkSenseCapabilitiesClient } from './linksense-capabilities'
@@ -124,6 +125,7 @@ let resolvedClaudeBinary: string | null = null
 let desktopShell: ReturnType<typeof createDesktopShell> | null = null
 let notifications: NotificationController | null = null
 let linkSense: LinkSenseAuthClient | null = null
+let linkSenseEditor: LinkSenseWebEditorWindow | null = null
 let desktopHandoff: DesktopHandoff | null = null
 const createdLocalDrafts = new Set<string>()
 type LocalApprovalKind = 'permission' | 'elicitation'
@@ -180,6 +182,7 @@ function broadcastLinkSenseStatus(): void {
   const state = linkSenseStatus()
   win?.webContents.send('linksense:status', state)
   const scope = linkSenseAccountScope(state)
+  linkSenseEditor?.accountChanged(scope)
   void desktopHandoff?.setAccount(scope).catch(() => {
     console.warn('[main] Failed to load device handoff authorization')
   })
@@ -930,6 +933,14 @@ ipcMain.handle('linksense:inspect-instance', async (_event, origin: unknown) => 
 
 ipcMain.handle('linksense:status', () => linkSenseStatus())
 
+ipcMain.handle('linksense:editor:open', (event, target: unknown) => {
+  assertBrowserSender(event)
+  const editor = linkSenseEditor
+  if (!editor || !win) throw new Error('LinkSense editor is unavailable')
+  const parent = win
+  return withLinkSenseSession(() => editor.open(target, parent))
+})
+
 ipcMain.handle('linksense:handoff:status', (event) => {
   assertBrowserSender(event)
   return desktopHandoff?.state() ?? { enabled: false, connected: false, deviceName: null }
@@ -946,6 +957,7 @@ ipcMain.handle('linksense:login', async (_event, origin: unknown) => {
   if (typeof origin !== 'string') throw new Error('Invalid LinkSense server URL')
   if (!linkSense) throw new Error('LinkSense client is not ready')
   const hadServerModel = readServerModel(app.getPath('userData')) !== null
+  linkSenseEditor?.close()
   await desktopHandoff?.setAccount(null)
   let state
   try {
@@ -968,6 +980,7 @@ ipcMain.handle('linksense:login', async (_event, origin: unknown) => {
 })
 
 ipcMain.handle('linksense:logout', async () => {
+  linkSenseEditor?.close()
   if (!linkSense) return
   const hadServerModel = readServerModel(app.getPath('userData')) !== null
   stopLinkSenseCloudEvents()
@@ -1573,6 +1586,7 @@ app.whenReady().then(async () => {
       params: { task_id: taskId },
     }),
   })
+  linkSenseEditor = new LinkSenseWebEditorWindow(linkSense)
   linkSenseCloud = new LinkSenseCloudClient(linkSense)
   linkSenseCapabilities = new LinkSenseCapabilitiesClient(linkSense)
   linkSenseSites = new LinkSenseSitesClient(linkSense)
@@ -1633,6 +1647,7 @@ app.on('before-quit', event => {
   powerLifecycle = null
   stopLinkSenseCloudEvents()
   desktopHandoff?.disconnect()
+  linkSenseEditor?.close()
   void localModelRelay?.close()
   localModelRelay = null
   core?.kill()

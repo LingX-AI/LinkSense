@@ -61,6 +61,8 @@ export const zhCN: Messages = {
     projectItemActions: '项目 {{name}} 的操作',
   },
   common: {
+    openLinkSenseEditor: "在 LinkSense 中编辑",
+    linkSenseEditorError: "无法打开编辑窗口。请检查 LinkSense 连接。",
     all: '全部',
     active: '启用',
     paused: '已暂停',

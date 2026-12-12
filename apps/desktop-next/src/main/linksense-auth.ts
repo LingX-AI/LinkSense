@@ -10,7 +10,9 @@ import {
 } from '@linksense/shared/client-build'
 import type { DesktopInstanceDescriptor } from '@linksense/shared/desktop-device'
 import {
+  desktopLoginAuthorizeInputSchema,
   desktopLoginChallengeSchema,
+  desktopLoginCodeSchema,
   desktopLoginExchangeInputSchema,
   desktopLoginRedirectUri,
 } from '@linksense/shared/desktop-login'
@@ -29,7 +31,7 @@ import {
 const LOGIN_TIMEOUT_MS = 5 * 60_000
 const ACCESS_TOKEN_SKEW_MS = 60_000
 const JSON_RESPONSE_MAX_BYTES = 2 * 1024 * 1024
-const REFRESH_COOKIE = 'linksense_refresh'
+export const REFRESH_COOKIE = 'linksense_refresh'
 
 const apiEnvelopeSchema = z
   .object({
@@ -297,20 +299,48 @@ export class LinkSenseAuthClient {
     const stored = this.stored
     if (stored) {
       try {
-        await this.fetcher(new URL('/api/v1/auth/logout', stored.origin), {
-          method: 'POST',
-          headers: {
-            ...desktopHeaders(true),
-            cookie: `${REFRESH_COOKIE}=${stored.refreshToken}`,
-          },
-          body: '{}',
-          redirect: 'error',
-        })
+        await this.revokeRefreshSession(stored.origin, stored.refreshToken)
       } catch {
         // Local sign-out is authoritative even if the server is unreachable.
       }
     }
     await this.clearSession()
+  }
+
+  async revokeRefreshSession(origin: string, refreshToken: string): Promise<void> {
+    const response = await this.fetcher(new URL('/api/v1/auth/logout', origin), {
+      method: 'POST',
+      headers: { ...desktopHeaders(true), cookie: REFRESH_COOKIE + '=' + refreshToken },
+      body: '{}',
+      redirect: 'error',
+      signal: AbortSignal.timeout(5_000),
+    })
+    await response.body?.cancel()
+  }
+
+  async createEditorSession(origin: string, scope: string, signal: AbortSignal): Promise<string> {
+    const { verifier, challenge } = createPkcePair()
+    const body = desktopLoginAuthorizeInputSchema.parse({
+      redirect_uri: desktopLoginRedirectUri,
+      state: randomProof(),
+      code_challenge: challenge,
+      code_challenge_method: 'S256',
+    })
+    const response = await this.authorizedRequest('/api/v1/auth/desktop/authorize', {
+      method: 'POST',
+      headers: desktopHeaders(true),
+      body: JSON.stringify(body),
+      signal,
+    }, scope)
+    if (!response.ok) {
+      await response.body?.cancel()
+      throw new Error('LinkSense could not authorize the editor')
+    }
+    const data = apiEnvelopeSchema.parse(await readJson(response)).data
+    const { code } = desktopLoginCodeSchema.parse(data)
+    signal.throwIfAborted()
+    if (linkSenseAccountScope(this.status()) !== scope) throw new LinkSenseSessionExpiredError()
+    return this.exchangeCode(origin, code, verifier, signal)
   }
 
   async bootstrap(): Promise<LinkSenseBootstrapState> {
@@ -388,7 +418,7 @@ export class LinkSenseAuthClient {
     return this.status()
   }
 
-  private async exchangeCode(origin: string, code: string, verifier: string): Promise<string> {
+  private async exchangeCode(origin: string, code: string, verifier: string, signal?: AbortSignal): Promise<string> {
     const input = desktopLoginExchangeInputSchema.parse({
       code,
       code_verifier: verifier,
@@ -399,6 +429,7 @@ export class LinkSenseAuthClient {
       headers: desktopHeaders(true),
       body: JSON.stringify(input),
       redirect: 'error',
+      signal,
     })
     if (response.status !== 204 || !hasDesktopProtocol(response)) {
       throw new Error('LinkSense desktop login exchange failed')

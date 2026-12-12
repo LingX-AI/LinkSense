@@ -127,6 +127,10 @@ const api: LinkSenseApi = {
     return ipcRenderer.invoke('image:save', image) as Promise<boolean>
   },
 
+  openLinkSenseEditor(target) {
+    return ipcRenderer.invoke('linksense:editor:open', target)
+  },
+
   openExternal(url: string): Promise<void> {
     return ipcRenderer.invoke('shell:open-external', url) as Promise<void>
   },

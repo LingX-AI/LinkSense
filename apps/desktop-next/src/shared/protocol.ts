@@ -438,6 +438,7 @@ export interface LinkSenseApi {
   saveImage(image: { mimeType: string; data: string; suggestedName?: string }): Promise<boolean>
   /** Open a trusted HTTPS setup page in the user's default browser. */
   openExternal(url: string): Promise<void>
+  openLinkSenseEditor(target: import('./linksense').LinkSenseWebEditor): Promise<void>
   /** Resolve inside the Task's execution cwd, determined by Core (including projectless Chats). */
   resolveProjectFile(
     taskId: string,

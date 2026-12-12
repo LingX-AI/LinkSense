@@ -61,6 +61,8 @@ export const ptBR: Messages = {
     projectItemActions: 'Ações do projeto {{name}}',
   },
   common: {
+    openLinkSenseEditor: "Editar no LinkSense",
+    linkSenseEditorError: "Não foi possível abrir o editor. Verifique sua conexão com o LinkSense.",
     all: 'Todos',
     active: 'Ativas',
     paused: 'Pausadas',
