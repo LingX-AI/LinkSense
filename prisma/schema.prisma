@@ -2604,3 +2604,51 @@ model BotChannelOutboundDelivery {
   @@index([conversationId], map: "bot_channel_outbound_deliveries_conversation_idx")
   @@map("bot_channel_outbound_deliveries")
 }
+
+model DesktopHandoffDevice {
+  id        String    @id @default(uuid()) @db.Uuid
+  ownerId   String    @map("owner_id") @db.Uuid
+  keyHash   String    @map("key_hash") @db.VarChar(64)
+  name      String    @db.VarChar(120)
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  revokedAt DateTime? @map("revoked_at") @db.Timestamptz(6)
+
+  @@unique([ownerId, keyHash], map: "desktop_handoff_devices_owner_key_idx")
+  @@map("desktop_handoff_devices")
+}
+
+model DesktopHandoffTask {
+  id               String   @id @default(uuid()) @db.Uuid
+  ownerId          String   @map("owner_id") @db.Uuid
+  deviceId         String   @map("device_id") @db.Uuid
+  localTaskId      String   @map("local_task_id") @db.VarChar(128)
+  title            String   @db.VarChar(240)
+  status           String   @db.VarChar(24)
+  messagesJson     Json     @map("messages_json") @db.JsonB
+  historyTruncated Boolean  @map("history_truncated")
+  updatedAt        DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@unique([deviceId, localTaskId], map: "desktop_handoff_tasks_device_task_idx")
+  @@index([ownerId, updatedAt(sort: Desc), id], map: "desktop_handoff_tasks_owner_updated_idx")
+  @@map("desktop_handoff_tasks")
+}
+
+model DesktopHandoffCommand {
+  ownerId     String    @map("owner_id") @db.Uuid
+  requestId   String    @map("request_id") @db.Uuid
+  deviceId    String    @map("device_id") @db.Uuid
+  taskId      String    @map("task_id") @db.Uuid
+  leaseId     String    @map("lease_id") @db.Uuid
+  text        String?   @db.Text
+  textHash    String    @map("text_hash") @db.VarChar(64)
+  status      String    @db.VarChar(16)
+  claimedAt   DateTime? @map("claimed_at") @db.Timestamptz(6)
+  expiresAt   DateTime  @map("expires_at") @db.Timestamptz(6)
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@id([ownerId, requestId], map: "desktop_handoff_commands_pkey")
+  @@index([deviceId, leaseId, status, claimedAt, createdAt], map: "desktop_handoff_commands_delivery_idx")
+  @@index([deviceId, status, expiresAt], map: "desktop_handoff_commands_expiration_idx")
+  @@index([taskId], map: "desktop_handoff_commands_task_idx")
+  @@map("desktop_handoff_commands")
+}

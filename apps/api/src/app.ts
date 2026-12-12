@@ -12,6 +12,7 @@ import { applicationDevelopmentRoutes, internalApplicationBuilderRoutes } from "
 import { registerRunnerRuntimeScope } from "./modules/events/runtime-scope.js";
 import { registerBrowserUseRoutes } from "./modules/browser-use/routes.js";
 import { desktopLocalModelRoutes } from "./modules/model-proxy/local-routes.js";
+import { desktopHandoffRoutes } from "./modules/desktop-handoff/routes.js";
 import { BrowserUseService } from "./modules/browser-use/service.js";
 import { RedisBrowserStore } from "./modules/browser-use/store.js";
 import { finishTaskRequest, withTaskLatencyContext } from "./lib/task-latency.js";
@@ -36,6 +37,8 @@ import multipart from "@fastify/multipart";
 import {
   FEEDBACK_MAX_TOTAL_IMAGE_SIZE_BYTES,
   DESKTOP_LOCAL_MODEL_PATH,
+  DESKTOP_HANDOFF_PATH,
+  DESKTOP_HANDOFF_KEY_HEADER,
   initializeSystemResultSchema,
   knowledgeBaseCreationCapabilitySchema,
   knowledgeSearchCapabilitySchema,
@@ -149,6 +152,9 @@ export const SENSITIVE_REQUEST_LOG_PATHS = [
   'req.headers["x-fallback-cookies"]',
   'req.headers["x-linksense-app-capability"]',
   'req.headers["x-linksense-file-name"]',
+  `req.headers["${DESKTOP_HANDOFF_KEY_HEADER}"]`,
+  "req.body.messages[*].text",
+  "req.body.text",
   "req.headers.authorization",
   "req.headers.cookie",
   "req.body.passcode",
@@ -714,6 +720,12 @@ export async function buildApi(
     prisma: services.prisma,
     sharedSecret: services.config.runnerSharedSecret,
     socketPath: `${browserUseEndpoint.pathname}/socket`,
+  });
+  await app.register(desktopHandoffRoutes, {
+    prefix: DESKTOP_HANDOFF_PATH,
+    prisma: services.prisma,
+    redis: services.redis,
+    publicBaseUrl: services.config.publicBaseUrl,
   });
   await app.register(desktopLocalModelRoutes, {
     prefix: DESKTOP_LOCAL_MODEL_PATH,

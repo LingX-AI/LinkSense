@@ -101,3 +101,4 @@ export * from "./privacy-masking.js";
 export * from "./browser-panel.js";
 export * from "./browser-use.js";
 export * from "./local-browser.js";
+export * from "./desktop-handoff.js";
