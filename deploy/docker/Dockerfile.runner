@@ -18,6 +18,7 @@ FROM toolchain AS dependencies
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json ./
 COPY patches patches
 COPY apps/api/package.json apps/api/package.json
+COPY apps/desktop-next/package.json apps/desktop-next/package.json
 COPY apps/docs/package.json apps/docs/package.json
 COPY apps/runner/package.json apps/runner/package.json
 COPY apps/web/package.json apps/web/package.json
@@ -26,7 +27,7 @@ COPY packages/shared/package.json packages/shared/package.json
 ARG TARGETARCH
 ARG TARGETVARIANT
 RUN --mount=type=cache,id=linksense-pnpm-node24-${TARGETARCH}${TARGETVARIANT}-root,target=/pnpm/store,sharing=locked \
-  pnpm install --frozen-lockfile --prefer-offline --store-dir=/pnpm/store --package-import-method=copy
+  pnpm install --frozen-lockfile --prefer-offline --store-dir=/pnpm/store --package-import-method=copy --filter link-sense --filter @linksense/runner...
 
 FROM dependencies AS build
 COPY apps/runner apps/runner

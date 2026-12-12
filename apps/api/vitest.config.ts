@@ -13,6 +13,7 @@ const isolatedTests = [
   "test/deployment-task-settlement.test.ts",
   "test/application-development-recovery.test.ts",
   "test/application-development-deletion.test.ts",
+  "test/desktop-handoff.test.ts",
 ]
 
 export default defineConfig({

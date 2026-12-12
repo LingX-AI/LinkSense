@@ -278,7 +278,8 @@ export function SettingsShell() {
         .includes(normalizedSearch)
     )
   const personalItems = useMemo(
-    () => filterItems(personalSettingsItems),
+    () =>
+      filterItems(personalSettingsItems),
     // Translation changes re-render the component through useTranslation.
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [normalizedSearch, t]
@@ -304,9 +305,9 @@ export function SettingsShell() {
       <div className="settings-navigation-header">
         <div className="settings-brand-bar -mx-4 hidden h-(--conversation-top-bar-height) items-center border-b border-border px-4 md:flex">
           <ProductLogo
-            productName={productName}
-            className="sidebar-brand-logo min-w-0"
-          />
+              productName={productName}
+              className="sidebar-brand-logo min-w-0"
+              />
         </div>
         <NavLink
           to={appReturnTo}

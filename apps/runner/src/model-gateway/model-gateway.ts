@@ -50,7 +50,10 @@ import {
   buildChatCompletionRequest,
   chatCompletionStreamToResponses,
   chatCompletionToResponse,
-} from "./chat-completions-bridge.js";
+  rewriteResponsesPayload,
+  translateResponsesRequest,
+  type ToolCompatibilityContext,
+} from "@linksense/shared/model-gateway";
 import {
   ModelRequestBodyTooLargeError,
   ModelRequestImageError,
@@ -62,11 +65,6 @@ import {
   writeResponseChunk,
   writeSseEvent,
 } from "./sse.js";
-import {
-  rewriteResponsesPayload,
-  translateResponsesRequest,
-  type ToolCompatibilityContext,
-} from "./tool-compat.js";
 import {
   PrivacyMasker,
   PrivacyRestorer,
@@ -1870,6 +1868,9 @@ export class ModelGateway implements ModelGatewayRuntime {
         ),
         { headers: upstream.headers, status: upstream.status },
       );
+      if (!timedResponse.body) {
+        throw new Error("model provider returned an empty stream");
+      }
       const restorer = masker ? new PrivacyRestorer(masker) : null;
       const writeEvents = async (events: readonly RestoredEvent[]) => {
         for (const event of events) {
@@ -1893,7 +1894,7 @@ export class ModelGateway implements ModelGatewayRuntime {
         }
       };
       for await (const event of chatCompletionStreamToResponses(
-        timedResponse,
+        parseSseStream(timedResponse.body),
         lease.model,
       )) {
         const rewritten = rewriteResponsesPayload(event.data, context);

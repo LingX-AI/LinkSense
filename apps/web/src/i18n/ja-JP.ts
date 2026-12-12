@@ -1205,8 +1205,10 @@ export const jaJP = {
         draft: "開発中の下書き",
         shared: "組織内で共有中のバージョン",
         center: "アプリセンターで公開中のバージョン",
-        shared_installation: "組織内共有で引き続き使えるインストール済みバージョン",
-        center_installation: "アプリセンターで引き続き使えるインストール済みバージョン",
+        shared_installation:
+          "組織内共有で引き続き使えるインストール済みバージョン",
+        center_installation:
+          "アプリセンターで引き続き使えるインストール済みバージョン",
       },
       installedVersionHint:
         "古いバージョンを利用中のメンバーがいる場合は、更新を依頼するか、該当する共有または公開を停止してください。",
@@ -2474,8 +2476,7 @@ export const jaJP = {
     voiceDemoTranscript:
       "【音声デモ】今日の会議の要点をまとめ、対応事項のリストを作成してください。",
     voiceNotConfigured: "音声文字起こしは未設定です",
-    voiceNotConfiguredHint:
-      "音声文字起こしを<configure>設定</configure>",
+    voiceNotConfiguredHint: "音声文字起こしを<configure>設定</configure>",
     voiceServiceUnavailable:
       "音声文字起こしを一時的に利用できません。しばらくしてから再試行してください。",
     voiceStop: "音声入力を停止",
@@ -5851,6 +5852,10 @@ export const jaJP = {
         "ja-JP"
       ),
     },
+    desktopPrivacyMaskingUnavailable: localizedErrorMessage(
+      "DESKTOP_PRIVACY_MASKING_UNAVAILABLE",
+      "ja-JP"
+    ),
     skillManagement: {
       uninstallNotAllowed: localizedErrorMessage(
         "SKILL_UNINSTALL_NOT_ALLOWED",
@@ -5891,8 +5896,7 @@ export const jaJP = {
         "管理者がサイト統計サービスを設定する必要があります",
       analyticsUnavailable:
         "統計サービスは一時的に利用できません。しばらくしてから再試行してください",
-      analyticsUnpublished:
-        "公開中のサイトのみアクセス統計を有効にできます",
+      analyticsUnpublished: "公開中のサイトのみアクセス統計を有効にできます",
     },
     feishu: {
       connectionNotFound: "Feishu の接続が見つかりません。再接続してください。",
@@ -5923,6 +5927,10 @@ export const jaJP = {
       "サービスから無効なデータが返されました。管理者にお問い合わせください。",
     clientUpdateRequired:
       "システムが更新されました。このページを更新して続行してください。",
+    desktopUpdateRequired: localizedErrorMessage(
+      "DESKTOP_UPDATE_REQUIRED",
+      "ja-JP"
+    ),
     serviceTemporarilyUnavailable:
       "システムを一時的に利用できません。少し待ってから再試行してください。",
     imageUnderstanding: {
@@ -6003,7 +6011,8 @@ export const jaJP = {
         "別のタスクが進行中です。少し待ってからもう一度ドロップしてください。",
     },
     mcp: {
-      inUse: "該当するアプリでこのサーバーとの連携を解除し、使用中のバージョンを更新してから、もう一度削除してください。",
+      inUse:
+        "該当するアプリでこのサーバーとの連携を解除し、使用中のバージョンを更新してから、もう一度削除してください。",
       insecureHttpAcknowledgementRequired:
         "HTTP では認証情報やツールのデータが暗号化されません。先にリスクを確認してください。",
       credentialRequired: "選択した認証方法には認証情報が必要です。",

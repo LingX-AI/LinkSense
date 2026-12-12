@@ -672,7 +672,9 @@ function ConversationOfficePreviewContent({
         mimeType={file.mime_type ?? "application/octet-stream"}
         onClose={onClose}
         onDownload={
-          genericDocument.status === "ready" && genericDocument.content
+          genericDocument.status === "ready" &&
+          genericDocument.content &&
+          onDownload
             ? handleGenericContentDownload
             : genericDocument.status === "ready" &&
                 genericDocument.source &&

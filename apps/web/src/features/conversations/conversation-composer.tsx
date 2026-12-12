@@ -150,6 +150,11 @@ import type { VoiceWaveformHistorySample } from "@/features/conversations/voice-
 import { normalizeLanguage } from "@/i18n"
 import { formatFileSize } from "@/i18n/date"
 import { cn } from "@/lib/utils"
+import {
+  composerSendShortcuts,
+  matchesComposerSendShortcut,
+  type ComposerSendShortcut,
+} from "@/lib/composer-send-shortcut"
 
 const voiceWaveHeightClasses = [
   "h-1",
@@ -511,6 +516,7 @@ const noRequiredCapabilityIds: readonly string[] = []
 
 type ConversationComposerProps = Readonly<{
   textOnly?: boolean
+  sendShortcut?: ComposerSendShortcut
   maxLength?: number
   value: string
   onValueChange: (value: string) => void
@@ -523,6 +529,7 @@ type ConversationComposerProps = Readonly<{
   onSelectedIdsChange: (ids: string[]) => void
   showKnowledgeBaseButton?: boolean
   projectPicker?: ReactNode
+  toolbarStart?: ReactNode
   knowledgeBases?: KnowledgeBase[]
   knowledgeBasesLoading?: boolean
   knowledgeBasesError?: boolean
@@ -606,6 +613,7 @@ export const ConversationComposer = forwardRef<
 >(function ConversationComposer(
   {
     textOnly = false,
+    sendShortcut,
     maxLength,
     value,
     onValueChange,
@@ -618,6 +626,7 @@ export const ConversationComposer = forwardRef<
     onSelectedIdsChange,
     showKnowledgeBaseButton = true,
     projectPicker,
+    toolbarStart,
     knowledgeBases = [],
     knowledgeBasesLoading,
     knowledgeBasesError,
@@ -1349,6 +1358,13 @@ export const ConversationComposer = forwardRef<
         )
         return
       }
+    }
+    if (sendShortcut) {
+      if (matchesComposerSendShortcut(event.nativeEvent, sendShortcut)) {
+        event.preventDefault()
+        if (!event.repeat) trySubmitValue(latestValueRef.current)
+      }
+      return
     }
     if (
       event.key === "Enter" &&
@@ -2120,6 +2136,7 @@ export const ConversationComposer = forwardRef<
         data-slot="composer-toolbar"
       >
         <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2 @max-[28rem]/conversation-workspace:gap-x-1">
+          {toolbarStart}
           {!textOnly && (
             <Popover
               open={menuOpen}
@@ -2857,6 +2874,7 @@ export const ConversationComposer = forwardRef<
               size="icon"
               className="send-button size-8 rounded-full"
               aria-label={t("conversation.send")}
+              aria-keyshortcuts={sendShortcut && composerSendShortcuts[sendShortcut]}
               aria-disabled={!canSend}
               disabled={sendButtonDisabled}
               aria-busy={submitting || undefined}

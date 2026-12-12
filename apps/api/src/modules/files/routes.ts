@@ -26,6 +26,7 @@ const fileParams = z.strictObject({
   id: z.string().uuid(),
   fileId: z.string().uuid(),
 });
+const emptyQuerySchema = z.strictObject({});
 export const fileRoutes: FastifyPluginAsync<{ services: AppServices }> = async (
   app,
   { services },
@@ -235,6 +236,7 @@ export const fileRoutes: FastifyPluginAsync<{ services: AppServices }> = async (
     async (request, reply) => {
       const user = (request as AuthenticatedRequest).authUser;
       const { id, fileId } = fileParams.parse(request.params);
+      emptyQuerySchema.parse(request.query);
       const result = await services.files.createArtifactPreviewLink(
         user.id,
         id,
@@ -269,6 +271,7 @@ export const fileRoutes: FastifyPluginAsync<{ services: AppServices }> = async (
     async (request, reply) => {
       const user = (request as AuthenticatedRequest).authUser;
       const { id, fileId } = fileParams.parse(request.params);
+      emptyQuerySchema.parse(request.query);
       const previewDocument = await services.files.readArtifactPreviewDocument(
         user.id,
         id,
@@ -350,14 +353,12 @@ export const fileRoutes: FastifyPluginAsync<{ services: AppServices }> = async (
     async (request, reply) => {
       const user = (request as AuthenticatedRequest).authUser;
       const { id, fileId } = fileParams.parse(request.params);
+      emptyQuerySchema.parse(request.query);
       const result = await services.files.createDownloadLink(
         user.id,
         id,
         fileId,
-        {
-          ipAddress: request.ip,
-          userAgent: request.headers["user-agent"] ?? null,
-        },
+        auditContext(request),
       );
       return reply.send(ok(result, request.id));
     },
@@ -369,6 +370,7 @@ export const fileRoutes: FastifyPluginAsync<{ services: AppServices }> = async (
     async (request, reply) => {
       const user = (request as AuthenticatedRequest).authUser;
       const { id, fileId } = fileParams.parse(request.params);
+      emptyQuerySchema.parse(request.query);
       const artifact = await services.files.readArtifactDownload(
         user.id,
         id,

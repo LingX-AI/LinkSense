@@ -1,11 +1,9 @@
 import { randomBytes } from "node:crypto";
 import {
-  modelGatewayErrorMessages,
+  nativeProviderFailureCode,
   nativeProviderSpendLimitCode,
-  splitModelContentParts,
-} from "@linksense/shared";
-
-import { parseSseStream } from "./sse.js";
+} from "../model-gateway-errors.js";
+import { splitModelContentParts } from "../model-image-policy.js";
 
 type JsonObject = Record<string, unknown>;
 
@@ -133,10 +131,10 @@ export function chatCompletionToResponse(
 }
 
 export async function* chatCompletionStreamToResponses(
-  upstream: Response,
+  events: AsyncIterable<{ data: string }>,
   model: string,
+  desktopProxy = false,
 ): AsyncGenerator<ResponsesStreamEvent> {
-  if (!upstream.body) throw new Error("model provider returned an empty stream");
   const id = responseId();
   const createdAt = Math.floor(Date.now() / 1_000);
   let sequence = 0;
@@ -169,7 +167,7 @@ export async function* chatCompletionStreamToResponses(
     },
   };
 
-  for await (const event of parseSseStream(upstream.body)) {
+  for await (const event of events) {
     if (event.data.trim() === "[DONE]") {
       terminal ??= "completed";
       break;
@@ -180,28 +178,29 @@ export async function* chatCompletionStreamToResponses(
     } catch {
       throw new Error("model provider returned malformed SSE JSON");
     }
-    if (!isRecord(payload)) {
-      throw new Error("model provider returned an invalid stream event");
-    }
-    if (isRecord(payload.error)) {
-      const code = nativeProviderSpendLimitCode(payload);
-      if (!code) throw new Error("model provider returned an invalid stream event");
+    if (
+      isRecord(payload) &&
+      (isRecord(payload.error) ||
+        (desktopProxy && payload.type === "response.failed"))
+    ) {
+      const code = desktopProxy
+        ? nativeProviderFailureCode(payload) ?? "model_provider_error"
+        : nativeProviderSpendLimitCode(payload);
+      if (!code) {
+        throw new Error("model provider returned an invalid stream event");
+      }
       yield {
         event: "response.failed",
         data: {
           type: "response.failed",
           sequence_number: sequence,
-          response: {
-            ...inProgressResponse(id, createdAt, model),
-            status: "failed",
-            error: {
-              code,
-              message: modelGatewayErrorMessages.model_provider_rate_limited,
-            },
-          },
+          response: { id, status: "failed", error: { code } },
         },
       };
       return;
+    }
+    if (!isRecord(payload) || isRecord(payload.error)) {
+      throw new Error("model provider returned an invalid stream event");
     }
     if (payload.usage !== undefined) usage = payload.usage;
     const choices = Array.isArray(payload.choices) ? payload.choices : [];

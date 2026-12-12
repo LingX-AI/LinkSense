@@ -5,7 +5,12 @@ import {
 import { lazy, Suspense } from "react"
 import { SocialCallbackPage } from "@/features/social-auth/social-callback-page"
 import { useTranslation } from "react-i18next"
-import { Navigate, Route, Routes, useSearchParams } from "react-router-dom"
+import {
+  Navigate,
+  Route,
+  Routes,
+  useSearchParams,
+} from "react-router-dom"
 
 import {
   AdminRoute,
@@ -124,6 +129,11 @@ const AdminFeedbackPage = lazy(() =>
   }))
 )
 const ConversationPage = lazy(loadConversationWorkspace)
+const DesktopTasksPage = lazy(() =>
+  import("@/features/desktop-handoff/desktop-tasks-page").then((module) => ({
+    default: module.DesktopTasksPage,
+  }))
+)
 const SharedConversationPage = lazy(() =>
   import("@/pages/shared-conversation-page").then((module) => ({
     default: module.SharedConversationPage,
@@ -259,7 +269,7 @@ function ResourceLibraryRoute() {
 }
 
 export function App() {
-  return (
+  const routes = (
     <Suspense fallback={<LoadingState fullScreen />}>
       <Routes>
         <Route element={<BootstrapGate />}>
@@ -334,7 +344,10 @@ export function App() {
               />
               <Route path="/settings/feedback" element={<MyFeedbackPage />} />
               <Route path="/settings/mcp" element={<McpManagementPage />} />
-              <Route path="/settings/weixin" element={<WeixinChannelPage />} />
+              <Route
+                path="/settings/weixin"
+                element={<WeixinChannelPage />}
+              />
               <Route
                 path="/archived"
                 element={<ArchivedConversationListPage />}
@@ -383,7 +396,10 @@ export function App() {
                   path="/admin/audit"
                   element={<AdminPages page="audit" />}
                 />
-                <Route path="/admin/feedback" element={<AdminFeedbackPage />} />
+                <Route
+                  path="/admin/feedback"
+                  element={<AdminFeedbackPage />}
+                />
                 <Route
                   path="/admin/models"
                   element={<AdminPages page="models" />}
@@ -416,6 +432,14 @@ export function App() {
                 element={
                   <Suspense fallback={<LoadingState fill />}>
                     <ConversationPage />
+                  </Suspense>
+                }
+              />
+              <Route
+                path="/desktop-tasks/:taskId?"
+                element={
+                  <Suspense fallback={<LoadingState fill />}>
+                    <DesktopTasksPage />
                   </Suspense>
                 }
               />
@@ -495,6 +519,7 @@ export function App() {
       </Routes>
     </Suspense>
   )
+  return routes
 }
 
 export default App

@@ -274,7 +274,10 @@ describe("ModelProviderSettingsService", () => {
       metadataClient,
     )
     const alpha = pricedModel("alpha", ["medium"], "medium")
-    const beta = pricedModel("beta", ["medium"], "medium")
+    const beta = {
+      ...pricedModel("beta", ["medium"], "medium"),
+      supports_image_input: true,
+    }
     const hidden = {
       ...pricedModel("hidden", ["medium"], "medium"),
       enabled: false,
@@ -331,6 +334,9 @@ describe("ModelProviderSettingsService", () => {
     expect(preference.models.map((model) => model.id)).toEqual([
       "gamma", "beta", "alpha",
     ])
+    expect(preference.models.find((model) => model.id === "beta")).toMatchObject(
+      { supports_image_input: true }
+    )
     expect(preference).toMatchObject({
       default_model: "alpha", selected_model: "beta",
       selected_reasoning_effort: "medium",

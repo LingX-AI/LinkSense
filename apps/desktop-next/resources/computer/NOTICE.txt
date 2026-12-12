@@ -1,0 +1,5 @@
+agent-desktop 1.4.0
+Copyright Vercel Labs and contributors
+Licensed under the Apache License, Version 2.0.
+Source: https://github.com/vercel-labs/agent-desktop/releases/download/v1.4.0/agent-desktop-v1.4.0-aarch64-apple-darwin.tar.gz
+SHA-256: 39f611c44c6e1b3619356bc081f535030b3e096df7e8a39994eb9667417a6fb2

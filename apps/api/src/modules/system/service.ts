@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto"
+import { randomBytes, randomUUID } from "node:crypto"
 import { access, constants, mkdir } from "node:fs/promises"
 import type { Readable } from "node:stream"
 import {
@@ -52,6 +52,7 @@ import {
 } from "./authentication-settings.js"
 
 const SYSTEM_SETTINGS_ID = "00000000-0000-4000-8000-000000000001"
+const DESKTOP_INSTANCE_ID_SETTING_KEY = "desktop_instance_id"
 const PRODUCT_LOGO_MAX_BYTES = 2 * 1024 * 1024
 const PRODUCT_LOGO_SETTING_KEY = "organization_logo"
 const PRODUCT_LOGO_OBJECT_PREFIX = "system/product-logo"
@@ -182,6 +183,41 @@ export class SystemService {
     const settings = productSettings(asObject(row?.settingsJson))
     this.defaultLocaleCache = settings.default_locale
     return settings
+  }
+
+  async getDesktopInstanceId(): Promise<string> {
+    const row = await this.prisma.systemSetting.findUnique({
+      where: { id: SYSTEM_SETTINGS_ID },
+      select: { settingsJson: true },
+    })
+    const current = asObject(row?.settingsJson)
+    const existing = desktopInstanceId(current)
+    if (existing) return existing
+
+    return this.prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`
+        SELECT pg_advisory_xact_lock(hashtextextended('linksense-system-settings', 0))
+      `
+      const latest = await tx.systemSetting.findUnique({
+        where: { id: SYSTEM_SETTINGS_ID },
+        select: { settingsJson: true },
+      })
+      const settings = asObject(latest?.settingsJson)
+      const persisted = desktopInstanceId(settings)
+      if (persisted) return persisted
+
+      const instanceId = randomBytes(32).toString("hex")
+      const settingsJson = {
+        ...settings,
+        [DESKTOP_INSTANCE_ID_SETTING_KEY]: instanceId,
+      }
+      await tx.systemSetting.upsert({
+        where: { id: SYSTEM_SETTINGS_ID },
+        create: { id: SYSTEM_SETTINGS_ID, settingsJson },
+        update: { settingsJson },
+      })
+      return instanceId
+    })
   }
 
   async resolveExecutionConcurrencySettings(): Promise<ResolvedExecutionConcurrencySettings> {
@@ -1117,6 +1153,13 @@ function productSettings(raw: Record<string, unknown>): ProductSettings {
     logo_url: productLogoUrl(logoMetadata),
     logo_updated_at: logoMetadata?.updatedAt ?? null,
   }
+}
+
+function desktopInstanceId(raw: Record<string, unknown>): string | null {
+  const value = raw[DESKTOP_INSTANCE_ID_SETTING_KEY]
+  return typeof value === "string" && /^[a-f0-9]{64}$/u.test(value)
+    ? value
+    : null
 }
 
 export function executionConcurrencySettings(

@@ -1,0 +1,220 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+
+import {
+  startLocalModelRelay,
+  type LocalModelRelayAuth,
+} from '../src/main/local-model-relay.ts'
+
+function auth(overrides: Partial<LocalModelRelayAuth> = {}): LocalModelRelayAuth {
+  return {
+    hasSession: () => true,
+    authorizedRequest: async () =>
+      new Response(JSON.stringify({ success: true, data: { token: 'grant-token' } }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      }),
+    requestWithBearer: async (_pathname, bearer) => {
+      assert.equal(bearer, 'grant-token')
+      return new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      })
+    },
+    ...overrides,
+  }
+}
+
+test('relay grants a server model and forwards the response', async () => {
+  const relay = await startLocalModelRelay(auth())
+  try {
+    const response = await fetch(`${relay.url}/responses`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${relay.token}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ model: 'server-model', input: 'hello' }),
+    })
+    assert.equal(response.status, 200)
+    assert.deepEqual(await response.json(), { ok: true })
+  } finally {
+    await relay.close()
+  }
+})
+
+test('relay forwards a streaming response without buffering it', async () => {
+  const encoder = new TextEncoder()
+  const relay = await startLocalModelRelay(
+    auth({
+      requestWithBearer: async () =>
+        new Response(
+          new ReadableStream({
+            start(controller) {
+              controller.enqueue(encoder.encode('event: response.output_text.delta\n'))
+              controller.enqueue(encoder.encode('data: {"delta":"hi"}\n\n'))
+              controller.close()
+            },
+          }),
+          {
+            status: 200,
+            headers: { 'content-type': 'text/event-stream' },
+          },
+        ),
+    }),
+  )
+  try {
+    const response = await fetch(`${relay.url}/responses`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${relay.token}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ model: 'server-model' }),
+    })
+    assert.equal(response.status, 200)
+    assert.equal(response.headers.get('content-type'), 'text/event-stream')
+    assert.match(await response.text(), /response\.output_text\.delta/)
+  } finally {
+    await relay.close()
+  }
+})
+
+test('relay rejects an unknown local bearer before contacting LinkSense', async () => {
+  let called = false
+  const relay = await startLocalModelRelay(
+    auth({
+      authorizedRequest: async () => {
+        called = true
+        return new Response('{}')
+      },
+    }),
+  )
+  try {
+    const response = await fetch(`${relay.url}/responses`, {
+      method: 'POST',
+      headers: {
+        authorization: 'Bearer wrong',
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ model: 'server-model' }),
+    })
+    assert.equal(response.status, 404)
+    assert.equal(called, false)
+  } finally {
+    await relay.close()
+  }
+})
+
+test('relay refuses a server model when the account is signed out', async () => {
+  let called = false
+  const relay = await startLocalModelRelay(
+    auth({
+      hasSession: () => false,
+      authorizedRequest: async () => {
+        called = true
+        return new Response('{}')
+      },
+    }),
+  )
+  try {
+    const response = await fetch(`${relay.url}/responses`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${relay.token}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ model: 'server-model' }),
+    })
+    assert.equal(response.status, 401)
+    assert.equal(called, false)
+  } finally {
+    await relay.close()
+  }
+})
+
+test('relay preserves a bounded grant failure instead of turning it into auth', async () => {
+  const relay = await startLocalModelRelay(
+    auth({
+      authorizedRequest: async () =>
+        new Response(
+          JSON.stringify({ error: { code: 'RUNNER_UNAVAILABLE', message: 'busy' } }),
+          { status: 429, headers: { 'content-type': 'application/json' } },
+        ),
+    }),
+  )
+  try {
+    const response = await fetch(`${relay.url}/responses`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${relay.token}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ model: 'server-model' }),
+    })
+    assert.equal(response.status, 429)
+    assert.deepEqual(await response.json(), {
+      error: { code: 'RUNNER_UNAVAILABLE', message: 'RUNNER_UNAVAILABLE' },
+    })
+  } finally {
+    await relay.close()
+  }
+})
+
+test('relay rejects malformed models and content types', async () => {
+  const relay = await startLocalModelRelay(auth())
+  try {
+    const wrongType = await fetch(`${relay.url}/responses`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${relay.token}`,
+        'content-type': 'text/plain',
+      },
+      body: 'x',
+    })
+    assert.equal(wrongType.status, 400)
+
+    const wrongModel = await fetch(`${relay.url}/responses`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${relay.token}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ model: 'bad model' }),
+    })
+    assert.equal(wrongModel.status, 400)
+  } finally {
+    await relay.close()
+  }
+})
+
+test('relay strips hop-by-hop and decompressed encoding headers', async () => {
+  const relay = await startLocalModelRelay(
+    auth({
+      requestWithBearer: async () =>
+        new Response(JSON.stringify({ ok: true }), {
+          status: 200,
+          headers: {
+            'content-type': 'application/json',
+            'content-encoding': 'gzip',
+            'content-length': '999',
+          },
+        }),
+    }),
+  )
+  try {
+    const response = await fetch(`${relay.url}/responses`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${relay.token}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ model: 'server-model' }),
+    })
+    assert.equal(response.status, 200)
+    assert.equal(response.headers.get('content-encoding'), null)
+    assert.equal(response.headers.get('content-length'), null)
+  } finally {
+    await relay.close()
+  }
+})

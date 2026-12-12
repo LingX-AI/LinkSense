@@ -3075,7 +3075,7 @@ export class ConversationEventService {
     conversationId: string,
     input: { afterSequence: bigint; limit: number },
   ) {
-    await this.conversations.assertOwner(ownerId, conversationId);
+    await this.assertOwner(ownerId, conversationId);
     const snapshot = await readConversationEventHistory(
       this.prisma,
       ownerId,

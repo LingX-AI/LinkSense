@@ -1,0 +1,444 @@
+import { contextBridge, ipcRenderer, webUtils } from 'electron'
+import type {
+  CoreExit,
+  ElicitationRequest,
+  ElicitationResponse,
+  Notification,
+  LinkSenseApi,
+  PermissionRequest,
+  PermissionResponse,
+} from '../shared/protocol'
+import type {
+  DiscoverModelsInput,
+  SaveModelProvidersInput,
+} from '../shared/model-providers'
+import type {
+  LinkSenseCapabilityListInput,
+  LinkSenseMarketplaceListInput,
+} from '../shared/capabilities'
+import type {
+  LinkSenseSiteListInput,
+  LinkSenseSiteStatus,
+} from '../shared/sites'
+import type { LinkSenseKnowledgeListInput } from '../shared/knowledge'
+
+const api: LinkSenseApi = {
+  browserList: () => ipcRenderer.invoke('browser:list'),
+  browserCreate: taskId => ipcRenderer.invoke('browser:create', taskId),
+  browserCommand: (taskId, command) => ipcRenderer.invoke('browser:command', taskId, command),
+  onBrowserState(cb) {
+    const listener = (_event: Electron.IpcRendererEvent, state: import('../shared/browser').BrowserState) => cb(state)
+    ipcRenderer.on('browser:state', listener)
+    return () => ipcRenderer.off('browser:state', listener)
+  },
+  onBrowserFrame(cb) {
+    const listener = (_event: Electron.IpcRendererEvent, frame: import('../shared/browser').BrowserFrame) => cb(frame)
+    ipcRenderer.on('browser:frame', listener)
+    return () => ipcRenderer.off('browser:frame', listener)
+  },
+  request<T>(method: string, params: unknown = {}): Promise<T> {
+    return ipcRenderer.invoke('core:request', method, params) as Promise<T>
+  },
+
+  onNotification(cb) {
+    const listener = (_e: Electron.IpcRendererEvent, n: Notification) => cb(n)
+    ipcRenderer.on('core:notification', listener)
+    return () => ipcRenderer.off('core:notification', listener)
+  },
+
+  onPermissionRequest(cb) {
+    let active = true
+    const listener = (
+      _e: Electron.IpcRendererEvent,
+      msg: { key: string; params: PermissionRequest },
+    ) => {
+      void cb(msg.params)
+        .then((res: PermissionResponse | null) => res ?? { option_id: null })
+        .catch(() => ({ option_id: null }))
+        .then((result) => {
+          if (active) ipcRenderer.send('core:permission-response', { key: msg.key, result })
+        })
+    }
+    ipcRenderer.on('core:permission-request', listener)
+    ipcRenderer.send('core:approval-listen', 'permission')
+    return () => {
+      active = false
+      ipcRenderer.off('core:permission-request', listener)
+    }
+  },
+
+  onElicitationRequest(cb) {
+    let active = true
+    const listener = (
+      _e: Electron.IpcRendererEvent,
+      msg: { key: string; params: ElicitationRequest },
+    ) => {
+      void cb(msg.params)
+        .then((res: ElicitationResponse | null) => res ?? { action: 'cancel' })
+        .catch(() => ({ action: 'cancel' as const }))
+        .then((result) => {
+          if (active) ipcRenderer.send('core:elicitation-response', { key: msg.key, result })
+        })
+    }
+    ipcRenderer.on('core:elicitation-request', listener)
+    ipcRenderer.send('core:approval-listen', 'elicitation')
+    return () => {
+      active = false
+      ipcRenderer.off('core:elicitation-request', listener)
+    }
+  },
+
+  onCoreExited(cb) {
+    const listener = (_e: Electron.IpcRendererEvent, exit: CoreExit) => cb(exit)
+    ipcRenderer.on('core:exited', listener)
+    return () => ipcRenderer.off('core:exited', listener)
+  },
+
+  onCoreRestarted(cb) {
+    const listener = () => cb()
+    ipcRenderer.on('core:restarted', listener)
+    return () => ipcRenderer.off('core:restarted', listener)
+  },
+
+  onOpenTask(cb) {
+    const listener = (_e: Electron.IpcRendererEvent, taskId: string) => cb(taskId)
+    ipcRenderer.on('notifications:open-task', listener)
+    ipcRenderer.send('notifications:listen-open-task')
+    return () => ipcRenderer.off('notifications:open-task', listener)
+  },
+
+  pickDirectory(): Promise<string | null> {
+    return ipcRenderer.invoke('dialog:pick-directory') as Promise<string | null>
+  },
+
+  pickFiles(): Promise<string[]> {
+    return ipcRenderer.invoke('dialog:pick-files') as Promise<string[]>
+  },
+
+  linksenseCloudFileMetadata(path) {
+    return ipcRenderer.invoke('linksense:cloud:file-metadata', path)
+  },
+
+  saveDiagram(svg: string): Promise<boolean> {
+    return ipcRenderer.invoke('diagram:save', svg) as Promise<boolean>
+  },
+
+  saveImage(image): Promise<boolean> {
+    return ipcRenderer.invoke('image:save', image) as Promise<boolean>
+  },
+
+  openLinkSenseEditor(target) {
+    return ipcRenderer.invoke('linksense:editor:open', target)
+  },
+
+  openExternal(url: string): Promise<void> {
+    return ipcRenderer.invoke('shell:open-external', url) as Promise<void>
+  },
+
+  resolveProjectFile(taskId, reference) {
+    return ipcRenderer.invoke('file:resolve', taskId, reference)
+  },
+
+  inspectProjectFile(taskId, reference) {
+    return ipcRenderer.invoke('file:inspect', taskId, reference)
+  },
+
+  openProjectFile(taskId, reference) {
+    return ipcRenderer.invoke('file:open', taskId, reference) as Promise<void>
+  },
+
+  revealProjectFile(taskId, reference) {
+    return ipcRenderer.invoke('file:reveal', taskId, reference) as Promise<void>
+  },
+
+  codexCapabilities(projectPath = null) {
+    return ipcRenderer.invoke('codex:capabilities', projectPath)
+  },
+
+  setCodexSkillEnabled(path, enabled) {
+    return ipcRenderer.invoke('codex:skill-enabled', path, enabled) as Promise<boolean>
+  },
+
+  computerStatus() {
+    return ipcRenderer.invoke('computer:status')
+  },
+
+  computerRequestPermissions() {
+    return ipcRenderer.invoke('computer:request-permissions')
+  },
+
+  computerOpenPermissionGuide() {
+    return ipcRenderer.invoke('computer:open-permission-guide')
+  },
+
+  inspectLinkSenseInstance(origin: string) {
+    return ipcRenderer.invoke('linksense:inspect-instance', origin)
+  },
+
+  linksenseStatus() {
+    return ipcRenderer.invoke('linksense:status')
+  },
+
+  desktopHandoffStatus() {
+    return ipcRenderer.invoke('linksense:handoff:status')
+  },
+
+  setDesktopHandoffEnabled(enabled) {
+    return ipcRenderer.invoke('linksense:handoff:set-enabled', enabled)
+  },
+
+  onDesktopHandoffStatus(cb) {
+    const listener = (_event: Electron.IpcRendererEvent, state: import('../shared/linksense').DesktopHandoffState) => cb(state)
+    ipcRenderer.on('linksense:handoff:status', listener)
+    return () => ipcRenderer.off('linksense:handoff:status', listener)
+  },
+
+  linksenseLogin(origin: string) {
+    return ipcRenderer.invoke('linksense:login', origin)
+  },
+
+  linksenseLogout() {
+    return ipcRenderer.invoke('linksense:logout') as Promise<void>
+  },
+
+  linksenseBootstrap() {
+    return ipcRenderer.invoke('linksense:bootstrap')
+  },
+
+  linksenseCapabilities(input: LinkSenseCapabilityListInput) {
+    return ipcRenderer.invoke('linksense:capabilities:list', input)
+  },
+
+  linksenseMarketplace(input?: LinkSenseMarketplaceListInput) {
+    return ipcRenderer.invoke('linksense:capabilities:marketplace', input)
+  },
+
+  linksenseInstallCapability(listingId: string) {
+    return ipcRenderer.invoke('linksense:capabilities:install', listingId)
+  },
+
+  linksenseUpdateCapability(listingId: string) {
+    return ipcRenderer.invoke('linksense:capabilities:update', listingId)
+  },
+
+  linksenseSetCapabilityEnabled(capabilityId: string, enabled: boolean) {
+    return ipcRenderer.invoke(
+      'linksense:capabilities:preference',
+      capabilityId,
+      enabled,
+    ) as Promise<void>
+  },
+
+  linksenseRemoveCapability(capabilityId: string) {
+    return ipcRenderer.invoke(
+      'linksense:capabilities:remove',
+      capabilityId,
+    ) as Promise<void>
+  },
+
+  linksenseSites(input?: LinkSenseSiteListInput) {
+    return ipcRenderer.invoke('linksense:sites:list', input)
+  },
+
+  linksenseSetSiteStatus(siteId: string, status: LinkSenseSiteStatus) {
+    return ipcRenderer.invoke('linksense:sites:status', siteId, status) as Promise<void>
+  },
+
+  linksenseRemoveSite(siteId: string) {
+    return ipcRenderer.invoke('linksense:sites:remove', siteId) as Promise<void>
+  },
+
+  linksenseAutomations() {
+    return ipcRenderer.invoke('linksense:automations:list')
+  },
+
+  linksenseSetAutomationStatus(
+    automationId: string,
+    status: import('../shared/automations').LinkSenseAutomationStatus,
+  ) {
+    return ipcRenderer.invoke(
+      'linksense:automations:status',
+      automationId,
+      status,
+    ) as Promise<void>
+  },
+
+  linksenseRunAutomation(automationId: string) {
+    return ipcRenderer.invoke(
+      'linksense:automations:run',
+      automationId,
+    ) as Promise<void>
+  },
+
+  linksenseRemoveAutomation(automationId: string) {
+    return ipcRenderer.invoke(
+      'linksense:automations:remove',
+      automationId,
+    ) as Promise<void>
+  },
+
+  linksenseKnowledge(input?: LinkSenseKnowledgeListInput) {
+    return ipcRenderer.invoke('linksense:knowledge:list', input)
+  },
+
+  linksenseArchiveKnowledge(knowledgeBaseId: string) {
+    return ipcRenderer.invoke(
+      'linksense:knowledge:archive',
+      knowledgeBaseId,
+    ) as Promise<void>
+  },
+
+  linksenseRestoreKnowledge(knowledgeBaseId: string) {
+    return ipcRenderer.invoke(
+      'linksense:knowledge:restore',
+      knowledgeBaseId,
+    ) as Promise<void>
+  },
+
+  linksenseRemoveKnowledge(knowledgeBaseId: string) {
+    return ipcRenderer.invoke(
+      'linksense:knowledge:remove',
+      knowledgeBaseId,
+    ) as Promise<void>
+  },
+
+  linksenseCloudList(input) {
+    return ipcRenderer.invoke('linksense:cloud:list', input)
+  },
+
+  linksenseCloudCreate() {
+    return ipcRenderer.invoke('linksense:cloud:create')
+  },
+
+  linksenseCloudGet(conversationId) {
+    return ipcRenderer.invoke('linksense:cloud:get', conversationId)
+  },
+
+  linksenseCloudSend(input) {
+    return ipcRenderer.invoke('linksense:cloud:send', input)
+  },
+
+  linksenseCloudInterrupt(conversationId, turnId) {
+    return ipcRenderer.invoke(
+      'linksense:cloud:interrupt',
+      conversationId,
+      turnId,
+    ) as Promise<void>
+  },
+
+  linksenseCloudRespondToInput(conversationId, requestId, response) {
+    return ipcRenderer.invoke(
+      'linksense:cloud:respond-input',
+      conversationId,
+      requestId,
+      response,
+    ) as Promise<void>
+  },
+
+  linksenseCloudReviewPlan(input) {
+    return ipcRenderer.invoke(
+      'linksense:cloud:review-plan',
+      input,
+    ) as Promise<void>
+  },
+
+  linksenseCloudUploadAttachment(conversationId, path) {
+    return ipcRenderer.invoke(
+      'linksense:cloud:upload-attachment',
+      conversationId,
+      path,
+    )
+  },
+
+  linksenseCloudRemoveAttachment(conversationId, fileId) {
+    return ipcRenderer.invoke(
+      'linksense:cloud:remove-attachment',
+      conversationId,
+      fileId,
+    ) as Promise<void>
+  },
+
+  linksenseCloudInspectFile(file) {
+    return ipcRenderer.invoke('linksense:cloud:inspect-file', file)
+  },
+
+  linksenseCloudSaveFile(file) {
+    return ipcRenderer.invoke('linksense:cloud:save-file', file) as Promise<boolean>
+  },
+
+  linksenseCloudStartEvents(conversationId, lastEventId) {
+    return ipcRenderer.invoke(
+      'linksense:cloud:start-events',
+      conversationId,
+      lastEventId,
+    ) as Promise<void>
+  },
+
+  linksenseCloudStopEvents() {
+    return ipcRenderer.invoke('linksense:cloud:stop-events') as Promise<void>
+  },
+
+  onLinkSenseCloudEvent(cb) {
+    const listener = (
+      _event: Electron.IpcRendererEvent,
+      message: import('../shared/linksense').LinkSenseCloudEventMessage,
+    ) => cb(message)
+    ipcRenderer.on('linksense:cloud-event', listener)
+    return () => ipcRenderer.off('linksense:cloud-event', listener)
+  },
+
+  onLinkSenseCloudStreamState(cb) {
+    const listener = (
+      _event: Electron.IpcRendererEvent,
+      state: import('../shared/linksense').LinkSenseCloudStreamState,
+    ) => cb(state)
+    ipcRenderer.on('linksense:cloud-stream-state', listener)
+    return () => ipcRenderer.off('linksense:cloud-stream-state', listener)
+  },
+
+  onLinkSenseStatus(cb) {
+    const listener = (
+      _event: Electron.IpcRendererEvent,
+      state: import('../shared/linksense').LinkSenseConnectionState,
+    ) => cb(state)
+    ipcRenderer.on('linksense:status', listener)
+    return () => ipcRenderer.off('linksense:status', listener)
+  },
+
+  inspectArtifact(taskId, artifact) {
+    return ipcRenderer.invoke('artifact:inspect', taskId, artifact)
+  },
+
+  openArtifact(taskId, filePath) {
+    return ipcRenderer.invoke('artifact:open', taskId, filePath) as Promise<void>
+  },
+
+  revealArtifact(taskId, filePath) {
+    return ipcRenderer.invoke('artifact:reveal', taskId, filePath) as Promise<void>
+  },
+
+  setTheme(theme): Promise<void> {
+    return ipcRenderer.invoke('theme:set', theme) as Promise<void>
+  },
+
+  // Sandboxed renderers do not see File.path; the preload resolves dropped or pasted
+  // files to their on-disk path so the agent can be pointed at them.
+  pathForFile(file: File): string {
+    try {
+      return webUtils.getPathForFile(file)
+    } catch {
+      return ''
+    }
+  },
+
+  modelProviders: () => ipcRenderer.invoke('model-providers:get'),
+  saveModelProviders: (input: SaveModelProvidersInput) =>
+    ipcRenderer.invoke('model-providers:save', input),
+  discoverModels: (input: DiscoverModelsInput) =>
+    ipcRenderer.invoke('model-providers:discover', input),
+  linksenseServerModel: () => ipcRenderer.invoke('linksense:server-model'),
+  appVersion: () => ipcRenderer.invoke('app:version'),
+  checkForUpdate: () => ipcRenderer.invoke('app:check-update'),
+}
+
+contextBridge.exposeInMainWorld('linksense', api)

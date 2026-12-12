@@ -6,26 +6,40 @@ import { useAuth } from "@/app/auth-state"
 import { useProductName } from "@/app/product-branding"
 import { ConfirmDialog } from "@/components/feedback/confirm-dialog"
 
-export function useSignOutConfirmation() {
+export function useSignOutConfirmation({
+  blocked = false,
+  destructiveNotice,
+}: {
+  blocked?: boolean
+  destructiveNotice?: string
+} = {}) {
   const { t } = useTranslation()
   const productName = useProductName()
   const navigate = useNavigate()
   const { signOut } = useAuth()
   const [signOutConfirmationOpen, setSignOutConfirmationOpen] = useState(false)
+  const afterSignOutRef = useRef<(() => Promise<void>) | undefined>(undefined)
   const [signOutPending, setSignOutPending] = useState(false)
   const signOutPendingRef = useRef(false)
 
-  const openSignOutConfirmation = () => {
+  const openSignOutConfirmation = (afterSignOut?: () => Promise<void>) => {
     if (signOutPendingRef.current) return
+    afterSignOutRef.current = afterSignOut
     setSignOutConfirmationOpen(true)
   }
 
   const handleSignOut = async () => {
-    if (signOutPendingRef.current) return
+    if (blocked || signOutPendingRef.current) return
     signOutPendingRef.current = true
     setSignOutPending(true)
     try {
       await signOut()
+      const afterSignOut = afterSignOutRef.current
+      afterSignOutRef.current = undefined
+      if (afterSignOut) {
+        await afterSignOut()
+        return
+      }
       navigate("/login", { replace: true })
     } finally {
       signOutPendingRef.current = false
@@ -44,6 +58,8 @@ export function useSignOutConfirmation() {
       description={t("auth.signOutDescription", { productName })}
       confirmLabel={t("common.signOut")}
       destructive
+      destructiveNotice={destructiveNotice}
+      confirmDisabled={blocked}
       pending={signOutPending}
       onConfirm={() => void handleSignOut()}
     />

@@ -52,6 +52,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const bootstrapInitialized = bootstrap?.initialized
   const [status, setStatus] = useState<AuthContextValue["status"]>("loading")
   const [user, setUser] = useState<User | null>(null)
+  // Explicit Retry increments this revision so the same bounded restore effect
+  // runs again without reloading the document that holds a pending launch link.
+  const [restoreRevision, setRestoreRevision] = useState(0)
   const verifiedUser = useRef<User | null>(null)
   const acceptingToken = useRef<string | null>(null)
   const profileRequest = useRef<{
@@ -62,17 +65,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // Explicitly accepted replacement logins are recorded independently of the
   // token so a definitive clear can be distinguished from a new login.
   const lastAcceptedLoginRef = useRef<LoginSessionBoundary | null>(null)
-  // A definitive clear can arrive while an explicit sign-out owns the ending
-  // login; this records that the clear belongs to the sign-out intent.
+  // A browser sign-out clears its bearer immediately; that clear belongs to the
+  // sign-out intent rather than to a second login replacement.
   const signOutClearRef = useRef(false)
   // An in-flight sign-out still owns the ending login, so a definitive clear
   // during it must invalidate admitted work for that same login.
   const signOutInFlightRef = useRef(false)
-  const statusRef = useRef(status)
-
-  useEffect(() => {
-    statusRef.current = status
-  }, [status])
 
   const clearAccount = useCallback(() => {
     // Removal is synchronous: QueryCache.remove destroys each matched query
@@ -93,6 +91,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     },
     [clearAccount]
   )
+
+  const retryRestore = useCallback(() => {
+    // The status guard consumes one click and prevents a parallel restore.
+    if (status !== "error") return
+    setStatus("loading")
+    setRestoreRevision((revision) => revision + 1)
+  }, [status])
 
   const refreshUser = useCallback(
     async (
@@ -203,68 +208,69 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [applySessionCredentials, refreshUser]
   )
 
-  const signOut = useCallback(async () => {
-    const signedOutToken = getAccessToken()
-    // Sign-out intent invalidates admitted work immediately, before the logout
-    // request can pause. A later explicit login advances the boundary again, so
-    // this older flow must not clear its credentials.
-    const loginSessionBoundary = beginLoginSession("sign-out")
-    // A definitive token clear during the logout request ends this same login.
-    // Only an explicitly accepted replacement makes the session belong to
-    // someone else.
-    const replacementAccepted = () => {
-      const acceptedBoundary = lastAcceptedLoginRef.current
-      return (
-        acceptedBoundary !== null && acceptedBoundary > loginSessionBoundary
-      )
-    }
-    // A replacement login (or a newer token in this tab) owns the session
-    // after it appears; this sign-out must not clear or reset it.
-    const ownsCurrentSession = () => {
-      if (replacementAccepted()) return false
-      const currentToken = getAccessToken()
-      return currentToken === null || currentToken === signedOutToken
-    }
-    signOutInFlightRef.current = true
-    let request: Promise<unknown>
-    try {
-      request = apiRequest("/auth/logout", {
-        method: "POST",
-        schema: z.unknown(),
-        skipRefresh: true,
-        loginSessionBoundary,
-      })
-    } catch (error) {
-      signOutInFlightRef.current = false
-      throw error
-    }
-    if (signedOutToken && isLoginSessionCurrent(loginSessionBoundary)) {
-      // Browsers drop the bearer immediately. The listener owns the account
-      // reset, but this clear must not count as another login replacement.
-      signOutClearRef.current = true
-      try {
-        setAccessToken(null)
-      } finally {
-        signOutClearRef.current = false
+  const signOut = useCallback(
+    async () => {
+      if (signOutInFlightRef.current) return
+      const signedOutToken = getAccessToken()
+      // Sign-out intent invalidates admitted work immediately, before the
+      // logout request can pause. A later explicit login advances the boundary
+      // again, so this older flow must not clear its credentials.
+      const loginSessionBoundary = beginLoginSession("sign-out")
+      const replacementAccepted = () => {
+        const acceptedBoundary = lastAcceptedLoginRef.current
+        return (
+          acceptedBoundary !== null && acceptedBoundary > loginSessionBoundary
+        )
       }
-    }
-    try {
-      await request
-    } finally {
+      // A replacement login (or a newer token in this tab) owns the session
+      // after it appears; this sign-out must not clear or reset it.
+      const ownsCurrentSession = () => {
+        if (replacementAccepted()) return false
+        const currentToken = getAccessToken()
+        return currentToken === null || currentToken === signedOutToken
+      }
+      signOutInFlightRef.current = true
+      let request: Promise<unknown>
       try {
-        if (ownsCurrentSession()) {
-          if (ownsCurrentSession() && getAccessToken() !== null) {
-            // Notifying an already-cleared token would re-enter the account
-            // reset from the token listener.
-            setAccessToken(null)
-          }
-          if (ownsCurrentSession()) await resetAccountState()
-        }
-      } finally {
+        request = apiRequest("/auth/logout", {
+          method: "POST",
+          schema: z.unknown(),
+          skipRefresh: true,
+          loginSessionBoundary,
+        })
+      } catch (error) {
         signOutInFlightRef.current = false
+        throw error
       }
-    }
-  }, [resetAccountState])
+      if (signedOutToken && isLoginSessionCurrent(loginSessionBoundary)) {
+        // Browsers drop the bearer immediately. The listener owns the account
+        // reset, but this clear must not count as another login replacement.
+        signOutClearRef.current = true
+        try {
+          setAccessToken(null)
+        } finally {
+          signOutClearRef.current = false
+        }
+      }
+      try {
+        await request
+      } finally {
+        try {
+          if (ownsCurrentSession()) {
+            if (getAccessToken() !== null) {
+              // Notifying an already-cleared token would re-enter the account
+              // reset from the token listener.
+              setAccessToken(null)
+            }
+            await resetAccountState()
+          }
+        } finally {
+          signOutInFlightRef.current = false
+        }
+      }
+    },
+    [resetAccountState]
+  )
 
   useEffect(() => {
     if (bootstrapInitialized !== true) return
@@ -359,7 +365,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         // in the loading state.
         if (
           reason === "session" &&
-          (statusRef.current === "authenticated" || signOutInFlightRef.current)
+          (verifiedUser.current !== null || signOutInFlightRef.current)
         ) {
           beginLoginSession("sign-out")
         }
@@ -392,6 +398,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     clearAccount,
     refreshUser,
     resetAccountState,
+    restoreRevision,
   ])
 
   const effectiveStatus =
@@ -402,9 +409,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       user,
       acceptSession,
       refreshUser,
+      retryRestore,
       signOut,
     }),
-    [acceptSession, effectiveStatus, refreshUser, signOut, user]
+    [acceptSession, effectiveStatus, refreshUser, retryRestore, signOut, user]
   )
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>

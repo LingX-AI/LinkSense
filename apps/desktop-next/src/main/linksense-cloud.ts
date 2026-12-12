@@ -1,0 +1,563 @@
+import {
+  conversationEventSchema,
+  conversationFileSchema,
+  conversationMessageSchema,
+  conversationPlanReviewSchema,
+  conversationSchema,
+  conversationStartingTurnSchema,
+  conversationTurnSchema,
+  conversationUserInputRequestSchema,
+  conversationUserInputResponseSchema,
+  type ConversationUserInputResponse,
+  type ConversationEvent,
+} from '@linksense/shared'
+import { z } from 'zod'
+
+import type {
+  LinkSenseCloudConversation,
+  LinkSenseCloudConversationPage,
+  LinkSenseCloudDetail,
+  LinkSenseCloudFile,
+  LinkSenseCloudMessage,
+  LinkSenseCloudSendReceipt,
+  LinkSenseCloudStreamState,
+  LinkSenseCloudTurn,
+} from '../shared/linksense'
+import {
+  LinkSenseAuthClient,
+  LinkSenseSessionExpiredError,
+} from './linksense-auth.ts'
+
+const JSON_LIMIT = 16 * 1024 * 1024
+const SSE_LIMIT = 4 * 1024 * 1024
+const UUID = z.uuid()
+
+const envelopeSchema = z.object({ data: z.unknown() }).passthrough()
+
+const conversationPageSchema = z
+  .object({
+    items: z.array(conversationSchema),
+    next_cursor: z.string().min(1).max(320).nullable().optional(),
+    total_count: z.number().int().nonnegative().optional(),
+  })
+  .passthrough()
+
+const conversationDetailSchema = z
+  .object({
+    conversation: conversationSchema,
+    messages: z.array(conversationMessageSchema).default([]),
+    turns: z.array(conversationTurnSchema).default([]),
+    starting_turn: conversationStartingTurnSchema.nullable().optional(),
+    user_input_requests: z.array(conversationUserInputRequestSchema).default([]),
+    plan_reviews: z.array(conversationPlanReviewSchema).default([]),
+    files: z.array(conversationFileSchema).default([]),
+    events: z.array(conversationEventSchema).default([]),
+    last_event_id: z.string().min(1).max(160).optional(),
+  })
+  .passthrough()
+
+const sendReceiptSchema = z.strictObject({
+  turn_id: z.string().uuid(),
+  accepted: z.literal(true),
+  status: z.enum(['starting', 'running']),
+})
+
+type CloudInput = {
+  cursor?: string
+  search?: string
+  limit?: number
+}
+
+function projectConversation(
+  value: z.infer<typeof conversationSchema>,
+): LinkSenseCloudConversation {
+  return {
+    id: value.id,
+    title: value.title,
+    project_id: value.project_id,
+    execution_status: value.execution_status,
+    last_turn_status: value.last_turn_status,
+    has_unread_completion: value.has_unread_completion,
+    needs_attention: value.needs_attention,
+    last_run_at: value.last_run_at,
+    created_at: value.created_at,
+    updated_at: value.updated_at,
+  }
+}
+
+function projectMessage(
+  value: z.infer<typeof conversationMessageSchema>,
+): LinkSenseCloudMessage {
+  return {
+    id: value.id,
+    conversation_id: value.conversation_id,
+    turn_id: value.turn_id,
+    sequence_no: value.sequence_no,
+    role: value.role,
+    content_text: value.content_text,
+    created_at: value.created_at,
+    updated_at: value.updated_at,
+  }
+}
+
+function projectTurn(
+  value: z.infer<typeof conversationTurnSchema>,
+): LinkSenseCloudTurn {
+  return {
+    id: value.id,
+    conversation_id: value.conversation_id,
+    sequence_no: value.sequence_no,
+    status: value.status,
+    task_kind: value.task_kind,
+    error_code: value.error_code,
+    error_message: value.error_message,
+    started_at: value.started_at,
+    completed_at: value.completed_at,
+  }
+}
+
+function projectFile(
+  value: z.infer<typeof conversationFileSchema>,
+): LinkSenseCloudFile {
+  return {
+    id: value.id,
+    conversation_id: value.conversation_id,
+    turn_id: value.turn_id,
+    kind: value.kind,
+    source: value.source,
+    status: value.status,
+    filename: value.filename,
+    mime_type: value.mime_type,
+    size_bytes: value.size_bytes,
+    downloadable: value.downloadable,
+    created_at: value.created_at,
+    updated_at: value.updated_at,
+  }
+}
+
+async function readJson(response: Response): Promise<unknown> {
+  const contentLength = Number(response.headers.get('content-length') ?? '0')
+  if (Number.isFinite(contentLength) && contentLength > JSON_LIMIT) {
+    throw new Error('LinkSense response is too large')
+  }
+  const text = await response.text()
+  if (Buffer.byteLength(text, 'utf8') > JSON_LIMIT) {
+    throw new Error('LinkSense response is too large')
+  }
+  if (!text) throw new Error('LinkSense returned an empty response')
+  try {
+    return JSON.parse(text)
+  } catch {
+    throw new Error('LinkSense returned invalid JSON')
+  }
+}
+
+function errorMessage(status: number, payload: unknown): string {
+  if (payload && typeof payload === 'object') {
+    const record = payload as Record<string, unknown>
+    const code = typeof record.error_code === 'string' ? record.error_code : null
+    const message =
+      typeof record.message === 'string'
+        ? record.message
+        : typeof record.error === 'string'
+          ? record.error
+          : null
+    if (code) return `${code}: ${message ?? `HTTP ${status}`}`
+    if (message) return message
+  }
+  return `LinkSense request failed (HTTP ${status})`
+}
+
+async function readError(response: Response): Promise<unknown> {
+  return readJson(response).catch(() => null)
+}
+
+export function parseFrame(frame: string): {
+  id?: string
+  event?: string
+  data?: string
+  retry?: number
+} | null {
+  const parsed: {
+    id?: string
+    event?: string
+    data?: string
+    retry?: number
+  } = {}
+  const data: string[] = []
+  for (const line of frame.split(/\r?\n/u)) {
+    if (!line || line.startsWith(':')) continue
+    const separator = line.indexOf(':')
+    const field = separator === -1 ? line : line.slice(0, separator)
+    let value = separator === -1 ? '' : line.slice(separator + 1)
+    if (value.startsWith(' ')) value = value.slice(1)
+    if (field === 'data') data.push(value)
+    if (field === 'event') parsed.event = value
+    if (field === 'id' && !value.includes('\u0000')) parsed.id = value
+    if (field === 'retry' && /^\d+$/u.test(value)) parsed.retry = Number(value)
+  }
+  if (data.length) parsed.data = data.join('\n')
+  return Object.keys(parsed).length ? parsed : null
+}
+
+function wait(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal.aborted) {
+      reject(signal.reason)
+      return
+    }
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', abort)
+      resolve()
+    }, ms)
+    const abort = () => {
+      clearTimeout(timer)
+      reject(signal.reason)
+    }
+    signal.addEventListener('abort', abort, { once: true })
+  })
+}
+
+export class LinkSenseCloudClient {
+  private readonly auth: LinkSenseAuthClient
+
+  constructor(auth: LinkSenseAuthClient) {
+    this.auth = auth
+  }
+
+  async list(input: CloudInput = {}): Promise<LinkSenseCloudConversationPage> {
+    const query = new URLSearchParams()
+    if (input.cursor) query.set('cursor', input.cursor)
+    if (input.search) query.set('search', input.search.slice(0, 240))
+    if (input.limit) query.set('limit', String(Math.max(1, Math.min(100, input.limit))))
+    const path = `/api/v1/conversations${query.size ? `?${query}` : ''}`
+    const response = await this.auth.authorizedRequest(path)
+    if (!response.ok) throw new Error(errorMessage(response.status, await readError(response)))
+    const page = conversationPageSchema.parse(
+      envelopeSchema.parse(await readJson(response)).data,
+    )
+    return {
+      items: page.items.map(projectConversation),
+      nextCursor: page.next_cursor ?? null,
+      totalCount: page.total_count ?? null,
+    }
+  }
+
+  async create(): Promise<LinkSenseCloudConversation> {
+    const response = await this.auth.authorizedRequest('/api/v1/conversations', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ collaboration_mode: 'default' }),
+    })
+    if (response.status !== 201) {
+      throw new Error(errorMessage(response.status, await readError(response)))
+    }
+    const value = conversationSchema.parse(
+      envelopeSchema.parse(await readJson(response)).data,
+    )
+    return projectConversation(value)
+  }
+
+  async get(conversationId: string): Promise<LinkSenseCloudDetail> {
+    const id = UUID.parse(conversationId)
+    const response = await this.auth.authorizedRequest(`/api/v1/conversations/${id}`)
+    if (!response.ok) throw new Error(errorMessage(response.status, await readError(response)))
+    const detail = conversationDetailSchema.parse(
+      envelopeSchema.parse(await readJson(response)).data,
+    )
+    return {
+      conversation: projectConversation(detail.conversation),
+      messages: detail.messages.map(projectMessage),
+      turns: detail.turns.map(projectTurn),
+      startingTurn: detail.starting_turn
+        ? {
+            id: detail.starting_turn.turn_id,
+            inputText: detail.starting_turn.input_text,
+            createdAt: detail.starting_turn.created_at,
+          }
+        : null,
+      userInputRequests: detail.user_input_requests,
+      planReviews: detail.plan_reviews,
+      files: detail.files.map(projectFile),
+      events: detail.events,
+      lastEventId: detail.last_event_id ?? null,
+    }
+  }
+
+  async send(
+    conversationId: string,
+    text: string,
+    options: {
+      collaborationMode?: 'default' | 'plan'
+      idempotencyKey?: string
+    } = {},
+  ): Promise<LinkSenseCloudSendReceipt> {
+    const id = UUID.parse(conversationId)
+    const response = await this.auth.authorizedRequest(
+      `/api/v1/conversations/${id}/turns`,
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          input_text: text,
+          priority_capability_ids: [],
+          knowledge_base_ids: [],
+          collaboration_mode: options.collaborationMode ?? 'default',
+          ...(options.idempotencyKey
+            ? { idempotency_key: options.idempotencyKey }
+            : {}),
+        }),
+      },
+    )
+    if (response.status !== 202) {
+      throw new Error(errorMessage(response.status, await readError(response)))
+    }
+    const receipt = sendReceiptSchema.parse(
+      envelopeSchema.parse(await readJson(response)).data,
+    )
+    return { turnId: receipt.turn_id, status: receipt.status }
+  }
+
+  async uploadAttachment(
+    conversationId: string,
+    filename: string,
+    data: Blob,
+  ): Promise<LinkSenseCloudFile> {
+    const id = UUID.parse(conversationId)
+    const form = new FormData()
+    form.append('file', data, filename)
+    const response = await this.auth.authorizedRequest(
+      `/api/v1/conversations/${id}/attachments`,
+      { method: 'POST', body: form },
+    )
+    if (response.status !== 201) {
+      throw new Error(errorMessage(response.status, await readError(response)))
+    }
+    return projectFile(
+      conversationFileSchema.parse(
+        envelopeSchema.parse(await readJson(response)).data,
+      ),
+    )
+  }
+
+  async deleteAttachment(
+    conversationId: string,
+    fileId: string,
+  ): Promise<void> {
+    const conversation = UUID.parse(conversationId)
+    const file = UUID.parse(fileId)
+    const response = await this.auth.authorizedRequest(
+      `/api/v1/conversations/${conversation}/attachments/${file}`,
+      { method: 'DELETE' },
+    )
+    if (response.status !== 204) {
+      throw new Error(errorMessage(response.status, await readError(response)))
+    }
+  }
+
+  async fileContent(
+    conversationId: string,
+    fileId: string,
+    kind: 'attachment' | 'artifact',
+  ): Promise<Response> {
+    const conversation = UUID.parse(conversationId)
+    const file = UUID.parse(fileId)
+    return this.auth.authorizedRequest(
+      kind === 'attachment'
+        ? `/api/v1/conversations/${conversation}/attachments/${file}/content`
+        : `/api/v1/conversations/${conversation}/files/${file}/content`,
+    )
+  }
+
+  async fileDownload(
+    conversationId: string,
+    fileId: string,
+    kind: 'attachment' | 'artifact',
+  ): Promise<Response> {
+    const conversation = UUID.parse(conversationId)
+    const file = UUID.parse(fileId)
+    return this.auth.authorizedRequest(
+      kind === 'attachment'
+        ? `/api/v1/conversations/${conversation}/attachments/${file}/content`
+        : `/api/v1/conversations/${conversation}/files/${file}/download`,
+    )
+  }
+
+  async interrupt(conversationId: string, turnId: string): Promise<void> {
+    const conversation = UUID.parse(conversationId)
+    const turn = UUID.parse(turnId)
+    const response = await this.auth.authorizedRequest(
+      `/api/v1/conversations/${conversation}/turns/${turn}/interrupt`,
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: '{}',
+      },
+    )
+    if (response.status !== 202) {
+      throw new Error(errorMessage(response.status, await readError(response)))
+    }
+  }
+
+  async respondToUserInput(
+    conversationId: string,
+    requestId: string,
+    response: ConversationUserInputResponse,
+  ): Promise<void> {
+    const conversation = UUID.parse(conversationId)
+    const request = UUID.parse(requestId)
+    const body = conversationUserInputResponseSchema.parse(response)
+    const result = await this.auth.authorizedRequest(
+      `/api/v1/conversations/${conversation}/user-input-requests/${request}/respond`,
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      },
+    )
+    if (!result.ok) {
+      throw new Error(errorMessage(result.status, await readError(result)))
+    }
+  }
+
+  async reviewPlan(input: {
+    conversationId: string
+    reviewId: string
+    action: 'implement' | 'revise' | 'skip' | 'exit'
+    feedback?: string
+    idempotencyKey?: string
+  }): Promise<void> {
+    const conversation = UUID.parse(input.conversationId)
+    const review = UUID.parse(input.reviewId)
+    let body: Record<string, unknown>
+    if (input.action === 'implement' || input.action === 'revise') {
+      if (!input.idempotencyKey || input.idempotencyKey.length > 120) {
+        throw new Error('Plan review idempotency key is required')
+      }
+      if (input.action === 'revise') {
+        const feedback = input.feedback?.trim() ?? ''
+        if (!feedback || feedback.length > 1_000_000) {
+          throw new Error('Plan revision feedback is required')
+        }
+        body = {
+          action: input.action,
+          feedback,
+          idempotency_key: input.idempotencyKey,
+        }
+      } else {
+        body = {
+          action: input.action,
+          idempotency_key: input.idempotencyKey,
+        }
+      }
+    } else {
+      body = { action: input.action }
+    }
+    const result = await this.auth.authorizedRequest(
+      `/api/v1/conversations/${conversation}/plan-reviews/${review}/actions`,
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      },
+    )
+    if (!result.ok) {
+      throw new Error(errorMessage(result.status, await readError(result)))
+    }
+  }
+
+  async stream(
+    conversationId: string,
+    initialEventId: string | null,
+    signal: AbortSignal,
+    onEvent: (event: ConversationEvent) => void,
+    onState: (state: LinkSenseCloudStreamState['state'], error: string | null) => void,
+  ): Promise<void> {
+    const id = UUID.parse(conversationId)
+    let lastEventId = initialEventId ?? ''
+    let reconnectDelay = 1_000
+    while (!signal.aborted) {
+      try {
+        const headers = new Headers({ accept: 'text/event-stream' })
+        if (lastEventId) headers.set('Last-Event-ID', lastEventId)
+        const query = lastEventId
+          ? `?last_event_id=${encodeURIComponent(lastEventId)}`
+          : ''
+        const response = await this.auth.authorizedRequest(
+          `/api/v1/conversations/${id}/events${query}`,
+          { headers, signal },
+        )
+        if (response.status === 401 || response.status === 403) {
+          onState('stopped', 'LinkSense session expired')
+          return
+        }
+        if (response.status === 404) {
+          onState('stopped', 'Conversation not found')
+          return
+        }
+        if (!response.ok || !response.body) {
+          throw new Error(
+            errorMessage(
+              response.status,
+              await readError(response),
+            ),
+          )
+        }
+        onState('connected', null)
+        reconnectDelay = 1_000
+        const reader = response.body.getReader()
+        const decoder = new TextDecoder()
+        let buffer = ''
+        try {
+          while (!signal.aborted) {
+            const chunk = await reader.read()
+            if (chunk.done) break
+            buffer += decoder.decode(chunk.value, { stream: true })
+            const frames = buffer.split(/\r?\n\r?\n/u)
+            buffer = frames.pop() ?? ''
+            if (buffer.length > SSE_LIMIT) {
+              await reader.cancel()
+              throw new Error('LinkSense event frame is too large')
+            }
+            for (const rawFrame of frames) {
+              if (rawFrame.length > SSE_LIMIT) {
+                throw new Error('LinkSense event frame is too large')
+              }
+              const frame = parseFrame(rawFrame)
+              if (!frame?.data) continue
+              let payload: unknown
+              try {
+                payload = JSON.parse(frame.data)
+              } catch {
+                continue
+              }
+              const parsed = conversationEventSchema.safeParse(payload)
+              if (!parsed.success || parsed.data.conversation_id !== id) continue
+              if (frame.id !== undefined && frame.id !== parsed.data.sse_event_id) {
+                continue
+              }
+              if (parsed.data.sse_event_id === lastEventId) continue
+              lastEventId = parsed.data.sse_event_id
+              onEvent(parsed.data)
+            }
+          }
+        } finally {
+          await reader.cancel().catch(() => undefined)
+        }
+      } catch (error) {
+        if (signal.aborted) break
+        if (error instanceof LinkSenseSessionExpiredError) throw error
+        if (!(error instanceof DOMException && error.name === 'AbortError')) {
+          onState('reconnecting', error instanceof Error ? error.message : String(error))
+        }
+      }
+      try {
+        await wait(reconnectDelay, signal)
+      } catch {
+        break
+      }
+      reconnectDelay = Math.min(reconnectDelay * 2, 15_000)
+    }
+    if (!signal.aborted) onState('stopped', null)
+  }
+}

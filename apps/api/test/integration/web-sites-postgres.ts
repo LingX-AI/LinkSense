@@ -92,7 +92,7 @@ try {
     }
   }
   assert.equal((await db.$queryRaw<Array<{ count: bigint }>>`SELECT count(*) FROM information_schema.columns WHERE table_name='web_sites' AND column_name='deleted_at'`)[0]?.count, 0n);
-  assert.deepEqual(await db.$queryRaw`SELECT to_jsonb(c)-ARRAY['execution_target','desktop_device_id'] AS row FROM conversations c WHERE id=${task.id}::uuid`, oldTask);
+  assert.deepEqual(await db.$queryRaw`SELECT to_jsonb(c) AS row FROM conversations c WHERE id=${task.id}::uuid`, oldTask);
   assert.deepEqual(await db.$queryRaw`SELECT to_jsonb(f)-'workspace_path_digest' AS row FROM conversation_files f WHERE id=${legacy.id}::uuid`, oldFile);
   assert.equal((await db.$queryRaw<Array<{ count: bigint }>>`SELECT count(*) FROM information_schema.table_constraints WHERE constraint_type='FOREIGN KEY' AND table_name IN ('web_sites','web_site_addresses','web_site_releases','web_artifact_bundles')`)[0]?.count, 0n);
 

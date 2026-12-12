@@ -1085,6 +1085,24 @@ describe("existing task actions", () => {
     ).not.toBeInTheDocument()
   })
 
+  it("keeps the Web composer usable when getting localStorage throws", async () => {
+    const storage = vi
+      .spyOn(window, "localStorage", "get")
+      .mockImplementation(() => {
+        throw new DOMException("Storage is unavailable", "SecurityError")
+      })
+    try {
+      renderExistingTask()
+      const editor = await screen.findByRole("textbox", {
+        name: i18n.t("conversation.messageInput"),
+      })
+      await userEvent.setup().type(editor, "Unsaved text")
+      expect(editor).toHaveValue("Unsaved text")
+    } finally {
+      storage.mockRestore()
+    }
+  })
+
   it("does not move a project task while its turn is running", async () => {
     const { patch } = renderExistingTask({ running: true })
     const user = userEvent.setup()

@@ -5,8 +5,9 @@ import { personalizationSettingsSchema } from "@/api/contracts"
 
 export const personalizationQueryKey = ["me", "personalization"] as const
 
-export function usePersonalization() {
+export function usePersonalization(enabled = true) {
   return useQuery({
+    enabled,
     queryKey: personalizationQueryKey,
     queryFn: ({ signal }) =>
       apiRequest("/me/personalization", {

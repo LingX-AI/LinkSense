@@ -2040,8 +2040,7 @@ export const zhCN = {
     voiceDemoTranscript:
       "【语音演示】请帮我整理今天的会议重点，并生成一份待办事项清单。",
     voiceNotConfigured: "语音转文字服务尚未配置",
-    voiceNotConfiguredHint:
-      "<configure>配置</configure>语音转文字服务",
+    voiceNotConfiguredHint: "<configure>配置</configure>语音转文字服务",
     voiceServiceUnavailable: "语音转文字服务暂时不可用，请稍后重试。",
     voiceStop: "停止语音输入",
     voiceRecording: "正在录音",
@@ -5165,6 +5164,10 @@ export const zhCN = {
         "zh-CN"
       ),
     },
+    desktopPrivacyMaskingUnavailable: localizedErrorMessage(
+      "DESKTOP_PRIVACY_MASKING_UNAVAILABLE",
+      "zh-CN"
+    ),
     skillManagement: {
       uninstallNotAllowed: localizedErrorMessage(
         "SKILL_UNINSTALL_NOT_ALLOWED",
@@ -5220,6 +5223,8 @@ export const zhCN = {
     networkUnavailable: "无法连接服务，请检查网络后重试。",
     invalidResponse: "服务返回了无法识别的数据，请联系管理员。",
     clientUpdateRequired: errorCatalog.CLIENT_UPDATE_REQUIRED.messages["zh-CN"],
+    desktopUpdateRequired:
+      errorCatalog.DESKTOP_UPDATE_REQUIRED.messages["zh-CN"],
     serviceTemporarilyUnavailable:
       errorCatalog.SERVICE_TEMPORARILY_UNAVAILABLE.messages["zh-CN"],
     imageUnderstanding: {

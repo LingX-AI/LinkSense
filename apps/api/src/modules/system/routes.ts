@@ -1,5 +1,7 @@
 import type { FastifyPluginAsync } from "fastify"
 import {
+  DESKTOP_PROTOCOL_HEADER,
+  desktopProtocolVersion,
   quotaSettingsSchema,
   updateWebSearchSettingsSchema,
   testWebSearchSettingsSchema,
@@ -68,7 +70,12 @@ export const systemRoutes: FastifyPluginAsync<{
   app.get("/bootstrap", async (request, reply) =>
     reply
       .header("cache-control", "no-store")
-      .send(ok(await services.system.bootstrap(), request.id))
+      .send(ok({
+        ...await services.system.bootstrap(),
+        ...(reply.getHeader(DESKTOP_PROTOCOL_HEADER) === String(desktopProtocolVersion)
+          ? { desktop_cloud_tasks: true }
+          : {}),
+      }, request.id))
   )
 
   app.get("/logo", async (_request, reply) => {

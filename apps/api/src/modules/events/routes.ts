@@ -286,7 +286,10 @@ export const sseRoutes: FastifyPluginAsync<{ services: AppServices }> = async (
         pageSize: SSE_HISTORY_PAGE_SIZE,
         gapRetryDelaysMs: SSE_REPLAY_GAP_RETRY_DELAYS_MS,
         loadPage: ({ afterSequence, limit }) =>
-          services.events.historyPage(user.id, id, { afterSequence, limit }),
+          services.events.historyPage(user.id, id, {
+            afterSequence,
+            limit,
+          }),
         writeEvent: (event) => writeEventWithBackpressure(response, event),
         isDestroyed: () => response.destroyed,
         closeStream: (destroy) => {

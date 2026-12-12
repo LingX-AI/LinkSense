@@ -62,6 +62,7 @@ export function PendingRequests({
   taskStartDisabled = false,
   onGuide,
   onStart,
+  canEdit,
   onEdit,
   onCancel,
   onReorder,
@@ -75,6 +76,7 @@ export function PendingRequests({
   taskStartDisabled?: boolean
   onGuide: (request: PendingRequest) => void
   onStart?: (request: PendingRequest) => void
+  canEdit?: (request: PendingRequest) => boolean
   onEdit: (request: PendingRequest) => void
   onCancel: (request: PendingRequest) => void
   onReorder?: (requestIds: string[]) => void | Promise<void>
@@ -334,16 +336,18 @@ export function PendingRequests({
                         className="min-w-56"
                       >
                         <DropdownMenuGroup>
-                          <DropdownMenuItem
-                            disabled={
-                              lockedForSteering ||
-                              Boolean(request.display) ||
-                              pendingActionId === request.id
-                            }
-                            onClick={() => onEdit(request)}
-                          >
-                            {t("conversation.editPending")}
-                          </DropdownMenuItem>
+                          {(!canEdit || canEdit(request)) && (
+                            <DropdownMenuItem
+                              disabled={
+                                lockedForSteering ||
+                                Boolean(request.display) ||
+                                pendingActionId === request.id
+                              }
+                              onClick={() => onEdit(request)}
+                            >
+                              {t("conversation.editPending")}
+                            </DropdownMenuItem>
+                          )}
                           <DropdownMenuItem
                             disabled={pendingActionId === request.id}
                             onClick={() => onCancel(request)}

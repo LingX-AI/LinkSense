@@ -56,6 +56,19 @@ describe("backend error translations", () => {
     expect(backendI18n.t("errors.conversation.creditLimitExceeded", { lng: "de-DE" })).toBe(chinese)
   })
 
+  it.each(supportedLocales)(
+    "localizes the desktop privacy-masking policy block in %s",
+    (locale) => {
+      expect(
+        translateError("DESKTOP_PRIVACY_MASKING_UNAVAILABLE", locale),
+      ).toBe(
+        backendI18n.t("errors.desktopPrivacyMaskingUnavailable", {
+          lng: locale,
+        }),
+      )
+    },
+  )
+
   it("describes unavailable access without requiring an input-box selection in both locales and fallback", () => {
     expect(translateError("KNOWLEDGE_NO_AVAILABLE_BASES", "zh-CN")).toBe("当前没有可访问且可用的知识库。")
     expect(translateError("KNOWLEDGE_NO_AVAILABLE_BASES", "en-US")).toBe("No knowledge bases are currently accessible and available.")

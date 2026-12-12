@@ -27,6 +27,7 @@ import {
   LoaderCircleIcon,
   LogOutIcon,
   MenuIcon,
+  MonitorIcon,
   MessageSquarePlusIcon,
   Settings2Icon,
 } from "lucide-react"
@@ -52,6 +53,7 @@ import {
 } from "@/api/contracts"
 import { getErrorMessage } from "@/api/error-message"
 import { useAuth } from "@/app/auth-state"
+import { SidebarDesktopTasks } from "@/features/desktop-handoff/sidebar-desktop-tasks"
 import { useProductName } from "@/app/product-branding"
 import { useSignOutConfirmation } from "@/components/auth/use-sign-out-confirmation"
 import { PoweredByLinkSense } from "@/components/brand/powered-by-linksense"
@@ -1029,6 +1031,25 @@ function AppSidebarContent({
             <p className="mb-0.5 text-xs leading-[var(--app-line-18)] text-muted-foreground">
               {t("workspaceHome.workspace")}
             </p>
+            <NavLink
+              to="/desktop-tasks"
+              end
+              onClick={onNavigate}
+              className={({ isActive }) =>
+                cn(
+                  "sidebar-link h-(--app-sidebar-row-height) font-normal",
+                  isActive && "sidebar-link-active"
+                )
+              }
+            >
+              <MonitorIcon
+                aria-hidden="true"
+                className="size-(--app-font-15) shrink-0"
+              />
+              <span className="text-[length:var(--app-font-13)]">
+                {t("desktopHandoff.title")}
+              </span>
+            </NavLink>
             {userItems
               .slice(1)
               .map(({ to, labelKey, icon, activeClassName }) => (
@@ -1068,6 +1089,9 @@ function AppSidebarContent({
             >
               {actionError}
             </p>
+          )}
+          {user && (
+            <SidebarDesktopTasks accountId={user.id} onNavigate={onNavigate} />
           )}
           <SidebarConversationDnd
             conversations={sidebarConversations}
@@ -1453,7 +1477,7 @@ function AppSidebarContent({
               <DropdownMenuGroup>
                 <DropdownMenuItem
                   className="text-[length:var(--app-ui-font-size)]"
-                  onClick={openSignOutConfirmation}
+                  onClick={() => openSignOutConfirmation()}
                 >
                   <LogOutIcon className="size-3.5" aria-hidden="true" />
                   {t("common.signOut")}

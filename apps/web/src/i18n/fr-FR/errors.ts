@@ -2,23 +2,30 @@ import { localizedErrorMessage } from "@linksense/shared"
 import { modelGatewayMessages } from "@/lib/model-gateway-messages"
 
 export const errors = {
-    webSearch: {
-      notConfigured: localizedErrorMessage("WEB_SEARCH_NOT_CONFIGURED", "fr-FR"),
-      disabled: localizedErrorMessage("WEB_SEARCH_DISABLED", "fr-FR"),
-      forbidden: localizedErrorMessage("WEB_SEARCH_FORBIDDEN", "fr-FR"),
-      invalid: localizedErrorMessage("WEB_SEARCH_INVALID", "fr-FR"),
-      unavailable: localizedErrorMessage("WEB_SEARCH_UNAVAILABLE", "fr-FR"),
-      authFailed: localizedErrorMessage("WEB_SEARCH_AUTH_FAILED", "fr-FR"),
-      rateLimited: localizedErrorMessage("WEB_SEARCH_RATE_LIMITED", "fr-FR"),
-      responseInvalid: localizedErrorMessage("WEB_SEARCH_RESPONSE_INVALID", "fr-FR"),
-      timeout: localizedErrorMessage("WEB_SEARCH_TIMEOUT", "fr-FR"),
-    },
-    privacyMasking: {
-      unavailable: localizedErrorMessage(
-        "PRIVACY_MASKING_SETTINGS_UNAVAILABLE",
-        "fr-FR"
-      ),
-    },
+  webSearch: {
+    notConfigured: localizedErrorMessage("WEB_SEARCH_NOT_CONFIGURED", "fr-FR"),
+    disabled: localizedErrorMessage("WEB_SEARCH_DISABLED", "fr-FR"),
+    forbidden: localizedErrorMessage("WEB_SEARCH_FORBIDDEN", "fr-FR"),
+    invalid: localizedErrorMessage("WEB_SEARCH_INVALID", "fr-FR"),
+    unavailable: localizedErrorMessage("WEB_SEARCH_UNAVAILABLE", "fr-FR"),
+    authFailed: localizedErrorMessage("WEB_SEARCH_AUTH_FAILED", "fr-FR"),
+    rateLimited: localizedErrorMessage("WEB_SEARCH_RATE_LIMITED", "fr-FR"),
+    responseInvalid: localizedErrorMessage(
+      "WEB_SEARCH_RESPONSE_INVALID",
+      "fr-FR"
+    ),
+    timeout: localizedErrorMessage("WEB_SEARCH_TIMEOUT", "fr-FR"),
+  },
+  privacyMasking: {
+    unavailable: localizedErrorMessage(
+      "PRIVACY_MASKING_SETTINGS_UNAVAILABLE",
+      "fr-FR"
+    ),
+  },
+  desktopPrivacyMaskingUnavailable: localizedErrorMessage(
+    "DESKTOP_PRIVACY_MASKING_UNAVAILABLE",
+    "fr-FR"
+  ),
   skillManagement: {
     uninstallNotAllowed: localizedErrorMessage(
       "SKILL_UNINSTALL_NOT_ALLOWED",
@@ -36,7 +43,8 @@ export const errors = {
       "Un test est encore actif. Arrêtez-le et traitez les demandes en attente dans l’historique des tests avant de continuer.",
     testChanged:
       "La session de test a changé. Continuez depuis le dernier aperçu.",
-    projectNameFixed: "Ce projet regroupe les tâches de développement d’applications. Son nom ne peut pas être modifié.",
+    projectNameFixed:
+      "Ce projet regroupe les tâches de développement d’applications. Son nom ne peut pas être modifié.",
     workspaceBound:
       "Ce projet contient des sources d’applications. Supprimez ces applications dans Mes applications avant de supprimer le projet. Les tâches de développement doivent rester dans leur projet actuel.",
     notFound: "Cette application est indisponible. Revenez à Mes applications.",
@@ -87,6 +95,10 @@ export const errors = {
     "Le service a renvoyé des données invalides. Contactez un administrateur.",
   clientUpdateRequired:
     "Le système a été mis à jour. Actualisez cette page pour continuer.",
+  desktopUpdateRequired: localizedErrorMessage(
+    "DESKTOP_UPDATE_REQUIRED",
+    "fr-FR"
+  ),
   serviceTemporarilyUnavailable:
     "Le système est temporairement indisponible. Réessayez dans un instant.",
   imageUnderstanding: {
@@ -94,8 +106,10 @@ export const errors = {
       "Le modèle d’analyse d’images a échoué à la validation des images en entrée, de la sortie structurée ou de la désactivation du raisonnement. Vérifiez la configuration du modèle et du fournisseur.",
   },
   imageGeneration: {
-    inputInvalid: "Impossible de lire l’image à modifier. Utilisez des images PNG, JPEG ou WebP de 8 Mo maximum chacune et 10 Mo au total, masque compris. Le masque doit être un PNG transparent aux mêmes dimensions que la première image.",
-    editUnsupported: "Le modèle actuel ne prend pas en charge cette modification. Réduisez le nombre d’images de référence, retirez le masque ou demandez à un administrateur de choisir un modèle compatible.",
+    inputInvalid:
+      "Impossible de lire l’image à modifier. Utilisez des images PNG, JPEG ou WebP de 8 Mo maximum chacune et 10 Mo au total, masque compris. Le masque doit être un PNG transparent aux mêmes dimensions que la première image.",
+    editUnsupported:
+      "Le modèle actuel ne prend pas en charge cette modification. Réduisez le nombre d’images de référence, retirez le masque ou demandez à un administrateur de choisir un modèle compatible.",
     notConfigured:
       "Le modèle de génération d’images n’est pas configuré ou n’est pas activé.",
     forbidden: "Cette tâche ne peut pas utiliser la génération d’images.",
@@ -162,7 +176,8 @@ export const errors = {
       "Une autre tâche est en cours. Redéposez les fichiers dans un instant.",
   },
   mcp: {
-    inUse: "Retirez ce serveur des applications concernées et mettez à jour les versions qui l’utilisent encore, puis réessayez de le supprimer.",
+    inUse:
+      "Retirez ce serveur des applications concernées et mettez à jour les versions qui l’utilisent encore, puis réessayez de le supprimer.",
     insecureHttpAcknowledgementRequired:
       "Vous devez accepter le risque lié au transfert non chiffré avant d’utiliser un serveur MCP HTTP.",
     credentialRequired:

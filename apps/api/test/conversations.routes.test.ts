@@ -156,6 +156,35 @@ describe("conversation list route", () => {
     expect(response.statusCode).toBe(404);
     expect(response.json()).not.toHaveProperty("data.messages");
   });
+
+  it("keeps ordinary authenticated list and history reads valid", async () => {
+    const { app, list, get } = await conversationRouteFixture();
+    const page = await app.inject({
+      method: "GET", url: "/conversations?archived=true&search=meeting&limit=1",
+    });
+    expect(page.statusCode).toBe(200);
+    expect(list).toHaveBeenCalledExactlyOnceWith(OWNER_ID, {
+      archived: true, search: "meeting", limit: 1,
+    });
+    const detail = await app.inject({
+      method: "GET", url: `/conversations/${CONVERSATION_ID}?around_turn=26`,
+    });
+    expect(detail.statusCode).toBe(200);
+    expect(get).toHaveBeenCalledExactlyOnceWith(OWNER_ID, CONVERSATION_ID, { around_turn: 26 });
+  });
+
+  it("rejects the removed execution target query before reading conversations", async () => {
+    const authenticated = await conversationRouteFixture();
+    for (const path of ["/conversations", `/conversations/${CONVERSATION_ID}`]) {
+      expect((await authenticated.app.inject({
+        method: "GET",
+        url: `${path}?execution_target=cloud`,
+      })).statusCode).toBe(400);
+    }
+    expect(authenticated.list).not.toHaveBeenCalled();
+    expect(authenticated.get).not.toHaveBeenCalled();
+  });
+
   it.each([
     ["缺省值", "/conversations", false],
     ["false 字面量", "/conversations?archived=false", false],

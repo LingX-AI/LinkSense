@@ -943,8 +943,10 @@ export const enUS = {
         draft: "Development draft",
         shared: "Version shared with the organization",
         center: "Version listed in App Center",
-        shared_installation: "Installed version still available through organization sharing",
-        center_installation: "Installed version still available through App Center",
+        shared_installation:
+          "Installed version still available through organization sharing",
+        center_installation:
+          "Installed version still available through App Center",
       },
       installedVersionHint:
         "If members still use an older installed version, ask them to update or stop offering the app through that channel.",
@@ -2198,8 +2200,7 @@ export const enUS = {
     voiceDemoTranscript:
       "[Voice demo] Summarize the key points from today’s meeting and create a list of action items.",
     voiceNotConfigured: "Speech-to-text has not been configured",
-    voiceNotConfiguredHint:
-      "<configure>Configure</configure> speech-to-text",
+    voiceNotConfiguredHint: "<configure>Configure</configure> speech-to-text",
     voiceServiceUnavailable:
       "Speech-to-text is temporarily unavailable. Try again later.",
     voiceStop: "Stop voice input",
@@ -5556,6 +5557,10 @@ export const enUS = {
         "en-US"
       ),
     },
+    desktopPrivacyMaskingUnavailable: localizedErrorMessage(
+      "DESKTOP_PRIVACY_MASKING_UNAVAILABLE",
+      "en-US"
+    ),
     skillManagement: {
       uninstallNotAllowed: localizedErrorMessage(
         "SKILL_UNINSTALL_NOT_ALLOWED",
@@ -5623,6 +5628,8 @@ export const enUS = {
     invalidResponse:
       "The service returned invalid data. Contact an administrator.",
     clientUpdateRequired: errorCatalog.CLIENT_UPDATE_REQUIRED.messages["en-US"],
+    desktopUpdateRequired:
+      errorCatalog.DESKTOP_UPDATE_REQUIRED.messages["en-US"],
     serviceTemporarilyUnavailable:
       errorCatalog.SERVICE_TEMPORARILY_UNAVAILABLE.messages["en-US"],
     imageUnderstanding: {
@@ -5700,7 +5707,8 @@ export const enUS = {
       dropBusy: "Another task is in progress. Drop the files again shortly.",
     },
     mcp: {
-      inUse: "Remove this server from the affected apps and update any versions still using it. Then try deleting it again.",
+      inUse:
+        "Remove this server from the affected apps and update any versions still using it. Then try deleting it again.",
       insecureHttpAcknowledgementRequired:
         "You must acknowledge the unencrypted transport risk before using an HTTP MCP server.",
       credentialRequired:

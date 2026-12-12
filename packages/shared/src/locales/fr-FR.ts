@@ -27,6 +27,7 @@ export const errorMessages: Record<ErrorCode, string> = {
   WEB_SEARCH_RESPONSE_INVALID: "Le service a renvoyé des résultats inutilisables. Contactez un administrateur.",
   WEB_SEARCH_TIMEOUT: "La recherche a expiré. Réessayez plus tard.",
   PRIVACY_MASKING_SETTINGS_UNAVAILABLE: "Les paramètres de masquage de confidentialité sont temporairement indisponibles. Pour éviter d’envoyer du contenu non masqué, réessayez plus tard ou contactez un administrateur.",
+  DESKTOP_PRIVACY_MASKING_UNAVAILABLE: "Le masquage de confidentialité est activé. Les tâches locales de l’application ne peuvent donc pas utiliser le modèle distant. Demandez à un administrateur d’ajuster la politique de masquage.",
 
   CONNECTION_CLIENT_SECRET_REQUIRED: "Saisissez le secret de l’application. Si vous changez son identifiant, saisissez aussi le secret de la nouvelle application.",
   CONNECTION_CLIENT_CHANGE_REQUIRES_CONFIRMATION: "Comptes autorisés : {{count}}. Changer l’identifiant de l’application impose à ces utilisateurs de se reconnecter. Confirmez cet effet avant d’enregistrer.",
@@ -60,6 +61,7 @@ export const errorMessages: Record<ErrorCode, string> = {
  WEB_SITE_RESOURCES_MISSING: "Une ressource de la page manque ({{path}}). Demandez à l’assistant de la tâche source d’enregistrer la page avec ses ressources avant de publier",
  WEB_SITE_BUNDLE_INVALID: "Le paquet de la page est incomplet ou contient des fichiers non pris en charge. Corrigez-le dans la tâche source et réessayez",
  CLIENT_UPDATE_REQUIRED: "Le système a été mis à jour. Actualisez cette page pour continuer.",
+ DESKTOP_UPDATE_REQUIRED: "Cette version de LinkSense Desktop est incompatible avec le serveur. Mettez l’application à jour pour continuer.",
 
  SERVICE_TEMPORARILY_UNAVAILABLE: "Le système est temporairement indisponible. Réessayez dans un instant.",
  APPLICATION_VERSION_TOO_LOW: "La version doit être supérieure à la dernière version existante v{{version}}. Choisissez une version supérieure.",

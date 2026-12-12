@@ -1014,7 +1014,7 @@ describe("conversation activity typography", () => {
       /\.process-commentary\s*\{([^}]*)\}/u
     )?.[1]
     const markdownBlocksRule = conversationStyles.match(
-      /\.assistant-markdown\s+:is\(p, ul, ol, pre, blockquote, table\):where\(:not\(\[data-slot="rich-output"\] \*\)\)\s*\{([^}]*)\}/u
+      /\.assistant-markdown\s+:is\(p, ul, ol, pre, blockquote, table\):where\(\s*:not\(\[data-slot="rich-output"\] \*\)\s*\)\s*\{([^}]*)\}/u
     )?.[1]
 
     expect(commentaryRule).toMatch(/margin-block:\s*0;/u)

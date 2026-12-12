@@ -64,6 +64,83 @@ test.beforeEach(async ({ page }) => {
   await mockApi(page)
 })
 
+test("desktop control returns after sign-in and fits narrow and wide browsers", async ({ page }) => {
+  const connection = {
+    id: "30000000-0000-4000-8000-000000000001",
+    platform: "darwin",
+    folder_name: "Project".repeat(16),
+  }
+  const threadId = "30000000-0000-4000-8000-000000000002"
+  const turnId = "turn-remote"
+  let status: unknown = { connection: null, task: null, request: null }
+  let signedIn = false
+  let anonymousConnectionRequests = 0
+  await mockTaskHomeApi(page, "Long model name ".repeat(4).trim())
+  await page.route("**/api/v1/auth/refresh", (route) =>
+    signedIn
+      ? ok(route, createE2EAuthSession())
+      : route.fulfill({
+          status: 401,
+          json: { success: false, error_code: "AUTH_SESSION_EXPIRED" },
+        })
+  )
+  await page.route("**/api/v1/auth/login", (route) => {
+    signedIn = true
+    return ok(route, createE2EAuthSession())
+  })
+  await page.route("**/api/v1/desktop/remote/connection", (route) => {
+    if (!signedIn) anonymousConnectionRequests++
+    return ok(route, status)
+  })
+  await page.route("**/api/v1/desktop/remote/commands", (route) => {
+    const { command } = route.request().postDataJSON()
+    status = {
+      connection,
+      task: { thread_id: threadId, turn_id: turnId, status: command.kind === "stop" ? "interrupted" : "running" },
+      request: { id: command.id, status: "accepted" },
+    }
+    return ok(route, status)
+  })
+
+  await page.setViewportSize({ width: 320, height: 568 })
+  await page.emulateMedia({ reducedMotion: "reduce" })
+  await page.goto("/desktop/remote")
+  await expect(page).toHaveURL(/\/login$/u)
+  await expectNoHorizontalOverflow(page)
+  await page.getByLabel(/^邮箱\s*\*?$/u).fill(ADMIN.email)
+  await page.getByLabel(/^密码\s*\*?$/u).fill("test-password")
+  await page.getByRole("button", { name: "登录", exact: true }).click()
+  await expect(page).toHaveURL(/\/desktop\/remote$/u)
+  await expect(page.getByText("尚未连接电脑")).toBeVisible()
+  expect(anonymousConnectionRequests).toBe(0)
+  await page.getByRole("button", { name: "打开导航" }).click()
+  await page.getByRole("link", { name: "远程控制" }).click()
+  await expect(page.getByRole("heading", { name: "远程控制" })).toBeVisible()
+  await expect(page.getByRole("link", { name: "远程控制" })).toBeHidden()
+  status = { connection, task: null, request: null }
+  await page.reload()
+  const prompt = page.getByRole("textbox", { name: "任务要求" })
+  await prompt.fill("整理选中文件夹")
+  const start = page.getByRole("button", { name: "开始任务" })
+  await expect(start).toBeEnabled()
+  await start.scrollIntoViewIfNeeded()
+  await expect(start).toBeInViewport()
+  await expectNoHorizontalOverflow(page)
+  expect((await createAxeBuilder(page).include('[data-slot="desktop-remote-web"]').analyze()).violations).toEqual([])
+  await start.click()
+  await expect(page.getByText("正在电脑上运行")).toBeVisible()
+  await page.getByRole("button", { name: "停止任务" }).click()
+  await expect(page.getByText("已停止")).toBeVisible()
+  await expect(prompt).toHaveValue("")
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await prompt.fill("继续处理剩下的文件")
+  const followUp = page.getByRole("button", { name: "继续任务" })
+  await expect(followUp).toBeInViewport()
+  await expectNoHorizontalOverflow(page)
+  await followUp.click()
+  await expect(page.getByText("正在电脑上运行")).toBeVisible()
+})
+
 test("goal-based application creation stays accessible on desktop and mobile", async ({
   page,
 }) => {

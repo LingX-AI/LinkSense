@@ -1,10 +1,15 @@
 import { useEffect, useState } from "react"
-import { Navigate, Outlet, useLocation, useNavigate } from "react-router-dom"
+import {
+  Navigate,
+  Outlet,
+  useLocation,
+  useNavigate,
+} from "react-router-dom"
 import { useTranslation } from "react-i18next"
 
 import { useAuth } from "@/app/auth-state"
 import { useBootstrap } from "@/app/bootstrap-state"
-import { rememberBrowserUseLoginReturn } from "@/app/external-login-destination"
+import { rememberExternalLoginReturn } from "@/app/external-login-destination"
 import { hasMaintenanceAdminEntry } from "@/app/maintenance-admin-entry"
 import { useProductName } from "@/app/product-branding"
 import {
@@ -17,8 +22,6 @@ import { MaintenancePage } from "@/pages/maintenance-page"
 import { MaintenanceIndicator } from "@/components/shell/maintenance-indicator"
 import { MaintenanceNoticeDialog } from "@/components/shell/maintenance-notice-dialog"
 import { KnowledgeUploadSessionProvider } from "@/features/knowledge-bases/knowledge-upload-session-provider"
-import { ApiError } from "@/api/client"
-import { getErrorMessage } from "@/api/error-message"
 import { browserExtensionSettingsPath } from "@/features/browser-use/settings-path"
 
 const maintenanceAdminAuthPaths = new Set([
@@ -33,7 +36,7 @@ const maintenanceAdminAuthPaths = new Set([
 export function BootstrapGate() {
   const { t } = useTranslation()
   const productName = useProductName()
-  const { bootstrap, isLoading, error, refetch } = useBootstrap()
+  const { bootstrap, isLoading, refetch } = useBootstrap()
   const { status, user } = useAuth()
   const location = useLocation()
   const content = (
@@ -44,21 +47,13 @@ export function BootstrapGate() {
   )
 
   if (isLoading) return <LoadingState fullScreen />
-  // A failed background check must not unmount an already initialized page.
-  // TanStack Query retains the last successful status while polling recovers.
   if (!bootstrap) {
+    const title = t("bootstrap.unavailableTitle", { productName })
+    const message = t("bootstrap.unavailableDescription", { productName })
     return (
       <AccountAccessLayout>
         <div role="alert" className="grid gap-6">
-          <AccountAccessHeading
-            title={t("bootstrap.unavailableTitle", { productName })}
-            description={
-              error instanceof ApiError &&
-              error.errorCode === "CLIENT_UPDATE_REQUIRED"
-                ? getErrorMessage(error, t, { productName })
-                : t("bootstrap.unavailableDescription", { productName })
-            }
-          />
+          <AccountAccessHeading title={title} description={message} />
           <Button type="button" className="w-full" onClick={refetch}>
             {t("common.retry")}
           </Button>
@@ -130,9 +125,7 @@ export function PublicAuthRoute() {
       (status !== "anonymous" && status !== "authenticated")
     )
       return
-    rememberBrowserUseLoginReturn(
-      status === "anonymous" ? location.state : null
-    )
+    rememberExternalLoginReturn(status === "anonymous" ? location.state : null)
   }, [location.pathname, location.state, status])
 
   if (status === "loading") return <LoadingState fullScreen />

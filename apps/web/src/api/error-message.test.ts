@@ -48,12 +48,28 @@ describe("getErrorMessage", () => {
       for (const locale of supportedLocales) {
         const message = getErrorMessage(error, i18n.getFixedT(locale))
         expect(message).toBe(localizedErrorMessage(code, locale))
-        expect(message).not.toBe(localizedErrorMessage("RUNNER_UNAVAILABLE", locale))
+        expect(message).not.toBe(
+          localizedErrorMessage("RUNNER_UNAVAILABLE", locale)
+        )
       }
       const instance = i18n.cloneInstance({ forkResourceStore: true })
       instance.removeResourceBundle("en-US", "translation")
       expect(getErrorMessage(error, instance.getFixedT("en-US"))).toBe(
         localizedErrorMessage(code, "zh-CN")
+      )
+    }
+  )
+
+  it.each(supportedLocales)(
+    "localizes the desktop privacy-masking policy block in %s",
+    (locale) => {
+      const error = new ApiError({
+        status: 403,
+        errorCode: "DESKTOP_PRIVACY_MASKING_UNAVAILABLE",
+        messageKey: "errors.desktopPrivacyMaskingUnavailable",
+      })
+      expect(getErrorMessage(error, i18n.getFixedT(locale))).toBe(
+        localizedErrorMessage("DESKTOP_PRIVACY_MASKING_UNAVAILABLE", locale)
       )
     }
   )

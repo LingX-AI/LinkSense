@@ -3,7 +3,9 @@ import Fastify, { type FastifyRequest } from "fastify"
 import { describe, expect, it, vi } from "vitest"
 
 import { AppError, errorDetails, normalizeError } from "../src/lib/errors.js"
+import { desktopInstanceRoutes } from "../src/modules/system/desktop-instance-routes.js"
 import { adminSystemRoutes, systemRoutes } from "../src/modules/system/routes.js"
+import { SystemService } from "../src/modules/system/service.js"
 import type { AppServices } from "../src/services.js"
 
 const ONE_PIXEL_PNG = Buffer.from(
@@ -12,6 +14,78 @@ const ONE_PIXEL_PNG = Buffer.from(
 )
 
 describe("system routes", () => {
+  it("publishes a stable public descriptor for desktop instance discovery", async () => {
+    const app = Fastify()
+    await app.register(desktopInstanceRoutes, {
+      services: {
+        system: {
+          getDesktopInstanceId: vi.fn().mockResolvedValue("a".repeat(64)),
+          getProductSettings: vi.fn().mockResolvedValue({
+            organization_display_name: "Acme LinkSense",
+          }),
+        },
+      } as unknown as AppServices,
+    })
+    try {
+      const response = await app.inject({
+        method: "GET",
+        url: "/api/v1/system/desktop-instance",
+      })
+      expect(response.statusCode).toBe(200)
+      expect(response.headers["content-type"]).toMatch(/^application\/json\b/u)
+      expect(response.headers["cache-control"]).toBe("no-store")
+      expect(response.json()).toEqual({
+        instance_id: "a".repeat(64),
+        display_name: "Acme LinkSense",
+        desktop_login_path: "/desktop/authorize",
+        minimum_desktop_version: "0.1.0",
+      })
+    } finally {
+      await app.close()
+    }
+  })
+
+  it("persists one desktop instance identity across restarts and public-origin changes", async () => {
+    let settingsJson: Record<string, unknown> = {}
+    const systemSetting = {
+      findUnique: vi.fn(async () => ({ settingsJson })),
+      upsert: vi.fn(async ({ create, update }: {
+        create: { settingsJson: Record<string, unknown> }
+        update: { settingsJson: Record<string, unknown> }
+      }) => {
+        settingsJson = (Object.keys(settingsJson).length ? update : create).settingsJson
+        return { settingsJson }
+      }),
+    }
+    const prisma = {
+      systemSetting,
+      $transaction: vi.fn(async (run: (tx: unknown) => Promise<unknown>) =>
+        run({
+          $executeRaw: vi.fn(async () => 1),
+          systemSetting,
+        }),
+      ),
+    }
+    const service = (publicBaseUrl: string) => new SystemService(
+      prisma as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      { publicBaseUrl } as never,
+      {} as never,
+    )
+
+    const fresh = await service("https://first.example.test").getDesktopInstanceId()
+    const restarted = await service("https://renamed.example.test").getDesktopInstanceId()
+
+    expect(fresh).toMatch(/^[a-f0-9]{64}$/u)
+    expect(restarted).toBe(fresh)
+    expect(settingsJson).toMatchObject({ desktop_instance_id: fresh })
+    expect(systemSetting.upsert).toHaveBeenCalledOnce()
+  })
+
   it("denies access to deployment disk diagnostics before invoking the health service", async () => {
     const health = vi.fn()
     const app = Fastify()

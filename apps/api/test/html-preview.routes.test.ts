@@ -31,6 +31,29 @@ async function setup() {
 }
 
 describe("private HTML preview HTTP boundary", () => {
+  it("opens and renews an ordinary authenticated preview without an execution scope", async () => {
+    const f = await setup();
+    const url = `/api/v1/conversations/${taskId}/files/${fileId}/html-preview`;
+    const headers = { authorization: "Bearer test-owner" };
+    const open = (payload: { session_id?: string } = {}) =>
+      f.app.inject({ method: "POST", url, payload, headers });
+
+    expect((await f.app.inject({ method: "POST", url: `${url}?execution_target=cloud`, payload: {} })).statusCode).toBe(401);
+    expect((await f.app.inject({
+      method: "POST",
+      url: `${url}?execution_target=cloud`,
+      payload: {},
+      headers,
+    })).statusCode).toBe(400);
+    expect(f.store.source).not.toHaveBeenCalled();
+
+    const preview = await open();
+    expect(preview.statusCode).toBe(200);
+    const sessionId = preview.json().data.session_id;
+    expect((await open({ session_id: sessionId })).statusCode).toBe(200);
+    expect(f.store.source).toHaveBeenCalled();
+  });
+
   it("requires authentication to issue sessions and exposes neither storage keys nor account tokens", async () => {
     const f = await setup();
     const url = `/api/v1/conversations/${taskId}/files/${fileId}/html-preview`;

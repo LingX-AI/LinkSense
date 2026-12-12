@@ -2143,6 +2143,12 @@ export class ConversationService {
     const archiveStatus = input.archived ? "archived" : "active";
     const ascending = input.sort === "updated_asc";
     const visible = await ordinaryConversationFilter(this.prisma, ownerId);
+    const scope: Prisma.ConversationWhereInput = {
+      ownerId,
+      archiveStatus,
+      AND: visible,
+      ...(input.projectId ? { projectId: input.projectId } : {}),
+    };
     const [rows, totalCount] = await Promise.all([
       input.search
         ? this.searchConversations(ownerId, {
@@ -2155,10 +2161,7 @@ export class ConversationService {
           })
         : this.prisma.conversation.findMany({
             where: {
-              ownerId,
-              archiveStatus,
-              AND: visible,
-              ...(input.projectId ? { projectId: input.projectId } : {}),
+              ...scope,
               ...(cursor
                 ? {
                     OR: [
@@ -2183,14 +2186,7 @@ export class ConversationService {
           }),
       input.search || !input.archived
         ? Promise.resolve(undefined)
-        : this.prisma.conversation.count({
-            where: {
-              ownerId,
-              archiveStatus,
-              AND: visible,
-              ...(input.projectId ? { projectId: input.projectId } : {}),
-            },
-          }),
+        : this.prisma.conversation.count({ where: scope }),
     ]);
     const selected = rows.slice(0, input.limit);
     const ids = selected.map((row) => row.id);

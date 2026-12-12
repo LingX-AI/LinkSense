@@ -1,0 +1,244 @@
+import React from 'react'
+import { createRoot } from 'react-dom/client'
+
+import type {
+  LinkSenseCloudConversation,
+  LinkSenseCloudDetail,
+  LinkSenseCloudFile,
+  LinkSenseConnectionState,
+} from '../src/shared/linksense'
+import '../src/renderer/src/styles.css'
+
+const conversationId = '00000000-0000-4000-8000-000000000101'
+const secondId = '00000000-0000-4000-8000-000000000102'
+const turnId = '00000000-0000-4000-8000-000000000201'
+
+const connection: LinkSenseConnectionState = {
+  origin: 'https://linksense.example.com',
+  instance: {
+    id: 'a'.repeat(64),
+    displayName: 'Northstar LinkSense',
+    minimumDesktopVersion: '0.1.0',
+  },
+  user: {
+    id: '00000000-0000-4000-8000-000000000301',
+    name: 'Bryce',
+    email: 'bryce@example.com',
+    role: 'admin',
+  },
+  signedIn: true,
+  bootstrap: {
+    initialized: true,
+    systemName: 'Northstar LinkSense',
+    desktopCloudTasks: true,
+    aiHarness: 'codex',
+    availableAiHarnesses: ['codex', 'pi', 'dsh'],
+    selectionRequired: false,
+  },
+}
+
+const conversations: LinkSenseCloudConversation[] = [
+  {
+    id: conversationId,
+    title: 'Desktop architecture review',
+    project_id: null,
+    execution_status: 'completed',
+    last_turn_status: 'completed',
+    has_unread_completion: false,
+    last_run_at: '2026-12-10T11:56:00.000Z',
+    created_at: '2026-12-10T10:10:00.000Z',
+    updated_at: '2026-12-10T11:56:00.000Z',
+  },
+  {
+    id: secondId,
+    title: 'Release notes for the desktop build',
+    project_id: null,
+    execution_status: 'running',
+    last_turn_status: 'running',
+    has_unread_completion: false,
+    last_run_at: '2026-12-10T11:49:00.000Z',
+    created_at: '2026-12-10T09:00:00.000Z',
+    updated_at: '2026-12-10T11:49:00.000Z',
+  },
+]
+
+const report: LinkSenseCloudFile = {
+  id: '00000000-0000-4000-8000-000000000501',
+  conversation_id: conversationId,
+  turn_id: turnId,
+  kind: 'artifact',
+  source: 'agent_generated',
+  status: 'registered',
+  filename: 'review.md',
+  mime_type: 'text/markdown',
+  size_bytes: 50,
+  downloadable: true,
+  created_at: '2026-12-10T11:56:00.000Z',
+  updated_at: '2026-12-10T11:56:00.000Z',
+}
+
+const detail: LinkSenseCloudDetail = {
+  conversation: conversations[0],
+  files: [report],
+  messages: [
+    {
+      id: '00000000-0000-4000-8000-000000000401',
+      conversation_id: conversationId,
+      turn_id: turnId,
+      sequence_no: 1,
+      role: 'user',
+      content_text: 'What should this desktop app own, and what stays on the server?',
+      created_at: '2026-12-10T11:54:00.000Z',
+      updated_at: '2026-12-10T11:54:00.000Z',
+    },
+    {
+      id: '00000000-0000-4000-8000-000000000402',
+      conversation_id: conversationId,
+      turn_id: turnId,
+      sequence_no: 2,
+      role: 'assistant',
+      content_text:
+        'The desktop app should own **native navigation, local Codex sessions, and the interaction shell**. The server keeps identity, resource authorization, model credentials, audit, and cloud execution.\n\n' +
+        'That boundary lets the app feel like a real desktop product without duplicating the runner or wrapping the Web app.\n\n' +
+        Array.from({ length: 44 }, (_, index) => 'Review item ' + (index + 1)).join('\n\n'),
+      created_at: '2026-12-10T11:56:00.000Z',
+      updated_at: '2026-12-10T11:56:00.000Z',
+    },
+  ],
+  turns: [
+    {
+      id: turnId,
+      conversation_id: conversationId,
+      sequence_no: 1,
+      status: 'completed',
+      task_kind: 'turn',
+      error_code: null,
+      error_message: null,
+      started_at: '2026-12-10T11:54:00.000Z',
+      completed_at: '2026-12-10T11:56:00.000Z',
+    },
+  ],
+  startingTurn: null,
+  userInputRequests: [
+    {
+      id: '00000000-0000-4000-8000-000000000601',
+      conversation_id: conversationId,
+      turn_id: turnId,
+      item_id: 'approval-1',
+      status: 'pending',
+      auto_resolve_at: null,
+      resolved_at: null,
+      resolved_action: null,
+      created_at: '2026-12-10T11:58:30.000Z',
+      updated_at: '2026-12-10T11:58:30.000Z',
+      kind: 'form',
+      server_name: 'workspace',
+      message: 'Allow the cloud agent to publish the reviewed desktop build?',
+      requested_schema: {
+        type: 'object',
+        properties: {
+          decision: {
+            type: 'string',
+            title: 'Decision',
+            enum: ['allow', 'deny'],
+          },
+          note: {
+            type: 'string',
+            title: 'Note',
+            description: 'Optional context for the audit trail.',
+            maxLength: 500,
+          },
+        },
+        required: ['decision'],
+      },
+      ui_hints: {
+        decision: { control: 'radio' },
+        note: { control: 'text', placeholder: 'Optional note' },
+      },
+      response_semantics: {
+        kind: 'approval',
+        decision_field_id: 'decision',
+        approve_value: 'allow',
+        reject_value: 'deny',
+      },
+      waiting_policy: null,
+      response_source: null,
+      response_content: null,
+    },
+  ],
+  planReviews: [],
+  events: [],
+  lastEventId: `${conversationId}:8`,
+}
+
+const statusListeners = new Set<(state: LinkSenseConnectionState) => void>()
+const eventListeners = new Set<(event: { conversationId: string; event: never }) => void>()
+const streamListeners = new Set<
+  (state: { conversationId: string; state: 'connected'; error: null }) => void
+>()
+
+const api = {
+  linksenseStatus: async () => connection,
+  onLinkSenseStatus: (listener: (state: LinkSenseConnectionState) => void) => {
+    statusListeners.add(listener)
+    return () => statusListeners.delete(listener)
+  },
+  linksenseCloudList: async () => ({
+    items: conversations,
+    nextCursor: null,
+    totalCount: conversations.length,
+  }),
+  linksenseCloudCreate: async () => ({
+    ...conversations[0],
+    id: '00000000-0000-4000-8000-000000000103',
+    title: 'New cloud task',
+    execution_status: 'idle' as const,
+  }),
+  linksenseCloudGet: async (id: string) => id === conversationId ? detail : {
+    ...detail, conversation: conversations[1], messages: [], files: [], userInputRequests: [], turns: [],
+  },
+  linksenseCloudInspectFile: async () => ({
+    name: report.filename, extension: 'md', content: '# Reviewed desktop design',
+    truncated: false, previewUrl: null,
+  }),
+  linksenseCloudSend: async () => ({ turnId, status: 'running' as const }),
+  linksenseCloudInterrupt: async () => undefined,
+  linksenseCloudRespondToInput: async () => undefined,
+  linksenseCloudReviewPlan: async () => undefined,
+  linksenseCloudStartEvents: async (id: string) => {
+    setTimeout(() => {
+      for (const listener of streamListeners) {
+        listener({ conversationId: id, state: 'connected', error: null })
+      }
+    }, 20)
+  },
+  linksenseCloudStopEvents: async () => undefined,
+  onLinkSenseCloudEvent: (
+    listener: (event: { conversationId: string; event: never }) => void,
+  ) => {
+    eventListeners.add(listener)
+    return () => eventListeners.delete(listener)
+  },
+  onLinkSenseCloudStreamState: (listener: (state: {
+    conversationId: string
+    state: 'connected'
+    error: null
+  }) => void) => {
+    streamListeners.add(listener)
+    return () => streamListeners.delete(listener)
+  },
+  openExternal: async () => undefined,
+}
+
+Object.assign(window, { linksense: api })
+
+void import('../src/renderer/src/CloudWorkspace').then(({ CloudWorkspace }) => {
+  createRoot(document.getElementById('root')!).render(
+    <CloudWorkspace
+      incomingDraft={null}
+      onBackToLocal={() => undefined}
+      onChooseLocal={() => undefined}
+      onOpenSettings={() => undefined}
+    />,
+  )
+})

@@ -48,6 +48,7 @@ import {
   type ModelServiceProvider,
   type TestModelProviderConnectionInput,
   type DiscoverModelProviderResult,
+  type DesktopModelPurpose,
   type TestModelProviderConnectionResult,
 } from "@linksense/shared"
 import { z } from "zod"
@@ -1178,6 +1179,65 @@ export class ModelProviderSettingsService
     })
   }
 
+  async resolveDesktopLocalModelGrant(modelId: string): Promise<{
+    revision: number
+    protocolMode: ModelProviderProtocolMode
+  }> {
+    const stored = await this.readStoredSettings()
+    if (!stored) throw new AppError("MODEL_PROVIDER_NOT_CONFIGURED")
+    const resolved = findManagedRuntime(stored, modelId, "chat")
+    if (!resolved?.model.enabled || !resolved.channel.apiKey) {
+      throw new AppError("MODEL_SELECTION_INVALID")
+    }
+    return {
+      revision: stored.revision,
+      protocolMode: resolved.channel.protocolMode,
+    }
+  }
+
+  async resolveDesktopProxyProvider(input: {
+    model: string
+    revision: number
+    protocolMode: ModelProviderProtocolMode
+    purpose: DesktopModelPurpose
+  }): Promise<{
+    baseUrl: string
+    apiKey: string
+    supportsImageInput: boolean
+    provider: ModelServiceProvider
+    pricing: ModelTokenPricing
+  }> {
+    const stored = await this.readStoredSettings()
+    if (!stored || stored.revision !== input.revision) {
+      throw new AppError("MODEL_SELECTION_INVALID")
+    }
+    const resolved = findManagedRuntime(stored, input.model, "chat")
+    if (!resolved) throw new AppError("MODEL_SELECTION_INVALID")
+    const { channel, model } = resolved
+    if (
+      !channel.apiKey ||
+      channel.protocolMode !== input.protocolMode ||
+      (input.purpose === "primary" && !model.enabled) ||
+      (input.purpose === "memory_extraction" &&
+        stored.memoryExtractionModel !== null &&
+        stored.memoryExtractionModel !== input.model)
+    ) {
+      throw new AppError("MODEL_SELECTION_INVALID")
+    }
+    if (model.kind !== "chat") throw new AppError("MODEL_SELECTION_INVALID")
+    return {
+      baseUrl: channel.baseUrl,
+      apiKey: channel.apiKey,
+      supportsImageInput: model.supports_image_input === true,
+      provider: channel.provider,
+      pricing: {
+        input_price_per_million: model.input_price_per_million,
+        cached_input_price_per_million: model.cached_input_price_per_million,
+        output_price_per_million: model.output_price_per_million,
+      },
+    }
+  }
+
   async resolveTaskTitleModel(): Promise<ResolvedManagedModelRuntime | null> {
     const stored = await this.readStoredSettings()
     if (!stored?.titleModel) return null
@@ -2069,6 +2129,7 @@ function projectSelectableModel(model: ManagedConversationModel): ManagedModel {
     display_name: model.display_name,
     enabled: model.enabled,
     context_window: model.context_window,
+    supports_image_input: model.supports_image_input,
     supported_reasoning_efforts: model.supported_reasoning_efforts,
     default_reasoning_effort: model.default_reasoning_effort,
   }

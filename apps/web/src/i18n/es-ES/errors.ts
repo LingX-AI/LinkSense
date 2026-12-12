@@ -6,14 +6,20 @@ import { modelGatewayMessages } from "@/lib/model-gateway-messages"
 export const errorMessages = {
   errors: {
     webSearch: {
-      notConfigured: localizedErrorMessage("WEB_SEARCH_NOT_CONFIGURED", "es-ES"),
+      notConfigured: localizedErrorMessage(
+        "WEB_SEARCH_NOT_CONFIGURED",
+        "es-ES"
+      ),
       disabled: localizedErrorMessage("WEB_SEARCH_DISABLED", "es-ES"),
       forbidden: localizedErrorMessage("WEB_SEARCH_FORBIDDEN", "es-ES"),
       invalid: localizedErrorMessage("WEB_SEARCH_INVALID", "es-ES"),
       unavailable: localizedErrorMessage("WEB_SEARCH_UNAVAILABLE", "es-ES"),
       authFailed: localizedErrorMessage("WEB_SEARCH_AUTH_FAILED", "es-ES"),
       rateLimited: localizedErrorMessage("WEB_SEARCH_RATE_LIMITED", "es-ES"),
-      responseInvalid: localizedErrorMessage("WEB_SEARCH_RESPONSE_INVALID", "es-ES"),
+      responseInvalid: localizedErrorMessage(
+        "WEB_SEARCH_RESPONSE_INVALID",
+        "es-ES"
+      ),
       timeout: localizedErrorMessage("WEB_SEARCH_TIMEOUT", "es-ES"),
     },
     privacyMasking: {
@@ -22,6 +28,10 @@ export const errorMessages = {
         "es-ES"
       ),
     },
+    desktopPrivacyMaskingUnavailable: localizedErrorMessage(
+      "DESKTOP_PRIVACY_MASKING_UNAVAILABLE",
+      "es-ES"
+    ),
     skillManagement: {
       uninstallNotAllowed: localizedErrorMessage(
         "SKILL_UNINSTALL_NOT_ALLOWED",
@@ -39,7 +49,8 @@ export const errorMessages = {
         "Todavía hay una prueba activa. Detenla y resuelve las solicitudes pendientes en el historial de pruebas antes de continuar.",
       testChanged:
         "La sesión de prueba ha cambiado. Continúa desde la vista previa más reciente.",
-      projectNameFixed: "Este proyecto reúne las tareas de desarrollo de aplicaciones. No se puede cambiar su nombre.",
+      projectNameFixed:
+        "Este proyecto reúne las tareas de desarrollo de aplicaciones. No se puede cambiar su nombre.",
       workspaceBound:
         "Este proyecto contiene archivos de aplicaciones. Elimina esas aplicaciones en Mis aplicaciones antes de eliminar el proyecto. Las tareas de desarrollo deben permanecer en su proyecto actual.",
       notFound:
@@ -93,6 +104,10 @@ export const errorMessages = {
       "El servicio devolvió datos no válidos. Contacta con un administrador.",
     clientUpdateRequired:
       "El sistema se ha actualizado. Actualiza esta página para continuar.",
+    desktopUpdateRequired: localizedErrorMessage(
+      "DESKTOP_UPDATE_REQUIRED",
+      "es-ES"
+    ),
     serviceTemporarilyUnavailable:
       "El sistema no está disponible temporalmente. Inténtalo de nuevo en unos instantes.",
     imageUnderstanding: {
@@ -100,8 +115,10 @@ export const errorMessages = {
         "El modelo de comprensión de imágenes no superó la validación de entrada de imágenes, salida estructurada o desactivación del razonamiento. Comprueba la configuración del modelo y del proveedor.",
     },
     imageGeneration: {
-      inputInvalid: "No se puede leer la imagen para editarla. Usa PNG, JPEG o WebP de hasta 8 MB por imagen y 10 MB en total, incluida la máscara. La máscara debe ser un PNG transparente del mismo tamaño que la primera imagen.",
-      editUnsupported: "El modelo actual no admite esta edición. Usa menos imágenes de referencia, elimina la máscara o pide al administrador que seleccione un modelo compatible.",
+      inputInvalid:
+        "No se puede leer la imagen para editarla. Usa PNG, JPEG o WebP de hasta 8 MB por imagen y 10 MB en total, incluida la máscara. La máscara debe ser un PNG transparente del mismo tamaño que la primera imagen.",
+      editUnsupported:
+        "El modelo actual no admite esta edición. Usa menos imágenes de referencia, elimina la máscara o pide al administrador que seleccione un modelo compatible.",
       notConfigured:
         "El modelo de generación de imágenes no está configurado o activado.",
       forbidden: "Esta tarea no puede usar la generación de imágenes.",
@@ -171,7 +188,8 @@ export const errorMessages = {
         "Hay otra tarea en curso. Vuelve a arrastrar los archivos en unos instantes.",
     },
     mcp: {
-      inUse: "Quita el servidor de las aplicaciones afectadas y actualiza las versiones que aún lo usan. Después, vuelve a intentar eliminarlo.",
+      inUse:
+        "Quita el servidor de las aplicaciones afectadas y actualiza las versiones que aún lo usan. Después, vuelve a intentar eliminarlo.",
       insecureHttpAcknowledgementRequired:
         "Debes aceptar el riesgo de transmisión sin cifrar antes de usar un servidor MCP HTTP.",
       credentialRequired:

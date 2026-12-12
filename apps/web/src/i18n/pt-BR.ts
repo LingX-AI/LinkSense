@@ -1220,7 +1220,8 @@ export const ptBR = {
         shared: "Versão compartilhada com a organização",
         center: "Versão publicada na Central de Aplicativos",
         shared_installation: "Versão instalada acessível por compartilhamento",
-        center_installation: "Versão instalada acessível pela Central de Aplicativos",
+        center_installation:
+          "Versão instalada acessível pela Central de Aplicativos",
       },
       installedVersionHint:
         "Se houver membros usando uma versão anterior, peça que a atualizem ou deixe de oferecer o aplicativo por esse canal.",
@@ -5946,6 +5947,10 @@ export const ptBR = {
         "pt-BR"
       ),
     },
+    desktopPrivacyMaskingUnavailable: localizedErrorMessage(
+      "DESKTOP_PRIVACY_MASKING_UNAVAILABLE",
+      "pt-BR"
+    ),
     skillManagement: {
       uninstallNotAllowed: localizedErrorMessage(
         "SKILL_UNINSTALL_NOT_ALLOWED",
@@ -6019,6 +6024,10 @@ export const ptBR = {
       "O serviço retornou dados inválidos. Entre em contato com um administrador.",
     clientUpdateRequired:
       "O sistema foi atualizado. Atualize esta página para continuar.",
+    desktopUpdateRequired: localizedErrorMessage(
+      "DESKTOP_UPDATE_REQUIRED",
+      "pt-BR"
+    ),
     serviceTemporarilyUnavailable:
       "O sistema está temporariamente indisponível. Tente novamente em breve.",
     imageUnderstanding: {
@@ -6099,7 +6108,8 @@ export const ptBR = {
         "Outra tarefa está em andamento. Arraste os arquivos novamente em breve.",
     },
     mcp: {
-      inUse: "Remova o servidor dos aplicativos afetados e atualize as versões que ainda o utilizam. Depois, tente excluí-lo novamente.",
+      inUse:
+        "Remova o servidor dos aplicativos afetados e atualize as versões que ainda o utilizam. Depois, tente excluí-lo novamente.",
       insecureHttpAcknowledgementRequired:
         "Você deve reconhecer o risco da transmissão sem criptografia antes de usar um servidor MCP HTTP.",
       credentialRequired:
