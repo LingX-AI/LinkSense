@@ -13,7 +13,7 @@ const imageConfig = { User: "0:1000", Cmd: ["/usr/bin/setpriv", "--reuid=1000", 
   "--ambient-caps=+setuid,+kill,+dac_override,+fowner,+chown,+setpcap", "node", "dist/index.js"] };
 const specification = { User: "0:1000", HostConfig: { ReadonlyRootfs: true, Init: true,
   CapDrop: ["ALL"], CapAdd: caps, SecurityOpt: ["no-new-privileges:true"],
-  Tmpfs: { "/tmp": "rw,nosuid,nodev,mode=1777" }, Mounts: [{ Source: "/private/user-data" }], NetworkMode: "private-control" } };
+  Tmpfs: { "/tmp": "rw,nosuid,nodev,noexec,mode=1777" }, Mounts: [{ Source: "/private/user-data" }], NetworkMode: "private-control" } };
 
 test("the Linux task proof accepts only the expected identity with all five capability sets cleared", () => {
   assertTaskProcessStatus(status, identity);
@@ -37,17 +37,19 @@ test("the Docker check retains the exact image supervisor command and production
   assert.equal(args[args.indexOf("--user") + 1], "0:1000");
   assert.equal(args[args.indexOf("--network") + 1], "none");
   assert.deepEqual(args.filter((_, index) => args[index - 1] === "--cap-add"), caps);
+  assert.equal(args[args.indexOf("--tmpfs") + 1], `/tmp:${specification.HostConfig.Tmpfs["/tmp"]}`);
   assert.ok(args.includes("--read-only") && args.includes("--init") && args.includes("no-new-privileges:true"));
   assert.ok(!args.includes("--volume") && !args.includes("--mount") && !args.includes("--privileged"));
 });
 test("the Docker check rejects a missing supervisor SETPCAP, changed image entrypoint or weakened privilege policy", () => {
-  for (const host of [{ CapAdd: caps.filter(cap => cap !== "SETPCAP") }, { CapDrop: [] }, { Privileged: true }, { SecurityOpt: [] }]) {
+  for (const host of [{ CapAdd: caps.filter(cap => cap !== "SETPCAP") }, { CapDrop: [] }, { Privileged: true }, { SecurityOpt: [] }, { Tmpfs: { "/tmp": "rw,nosuid,nodev,mode=1777" } }]) {
     assert.throws(() => workerIsolationArguments("worker:local", imageConfig, { ...specification, HostConfig: { ...specification.HostConfig, ...host } }));
   }
   assert.throws(() => workerIsolationArguments("worker:local", { ...imageConfig, Entrypoint: ["unexpected"] }, specification));
 });
-test("the image check fails closed on Docker, task-isolation or Codex version errors", async () => {
-  const proof = { capabilitiesCleared: true, privilegeEscalationDenied: true, codexVersionVerified: true };
+test("the image check requires task isolation and all packaged harness proofs", async () => {
+  const proof = { capabilitiesCleared: true, privilegeEscalationDenied: true, codexVersionVerified: true,
+    alternativeHarnessStartupVerified: true, dshRuntimeVerified: true };
   const calls = [];
   const run = async args => {
     calls.push(args);

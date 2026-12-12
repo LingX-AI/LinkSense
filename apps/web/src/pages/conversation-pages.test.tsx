@@ -5,6 +5,8 @@ import {
   applicationDevelopmentSchema,
   builtInCapabilityId,
   coreMcpServerKey,
+  updateModelPreferenceSchema,
+  type AiHarnessKind,
   type ApplicationAnnotationInput,
 } from "@linksense/shared"
 import type { ApplicationAnnotationSubmit } from "@/features/applications/application-annotation-submission"
@@ -21,7 +23,9 @@ import userEvent from "@testing-library/user-event"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { MemoryRouter, Route, Routes, useNavigate } from "react-router-dom"
 
+import { bootstrapSchema } from "@/api/contracts"
 import { beginLoginSession, setAccessToken } from "@/api/session"
+import { BootstrapContext } from "@/app/bootstrap-state"
 import { notify } from "@/components/feedback/notification"
 import { ApplicationTestHistory } from "@/features/applications/application-test-history"
 import { applicationIconArtwork } from "@/features/applications/application-icon-presets"
@@ -39,6 +43,7 @@ import {
 
 const authMock = vi.hoisted(() => ({
   runningMessageAction: "queue" as "queue" | "steer",
+  isAdmin: false,
 }))
 
 vi.mock("@/app/auth-state", async (importOriginal) => ({
@@ -46,6 +51,8 @@ vi.mock("@/app/auth-state", async (importOriginal) => ({
   useAuth: () => ({
     user: {
       id: "user-1",
+      role: authMock.isAdmin ? "admin" : "user",
+      status: "active",
       running_message_action: authMock.runningMessageAction,
     },
   }),
@@ -129,12 +136,14 @@ function seedLocalDraft(
     input?: string
     capabilityIds?: readonly string[]
     knowledgeBaseIds?: readonly string[]
+    taskReferences?: readonly { id: string; title: string }[]
   }
 ) {
   writeLocalConversationDraft(window.localStorage, "user-1", conversationId, {
     input: draft.input ?? "",
     capabilityIds: draft.capabilityIds ?? [],
     knowledgeBaseIds: draft.knowledgeBaseIds ?? [],
+    taskReferences: draft.taskReferences,
   })
 }
 
@@ -416,6 +425,7 @@ describe("archived conversation pagination", () => {
 
   afterEach(() => {
     authMock.runningMessageAction = "queue"
+    authMock.isAdmin = false
     cleanup()
     setAccessToken(null)
     vi.unstubAllGlobals()
@@ -452,6 +462,211 @@ describe("archived conversation pagination", () => {
     await waitFor(() => expect(fixture.prewarms).toHaveLength(2))
     expect(fixture.prewarms[1]?.body).toEqual({ collaboration_mode: "default" })
   })
+
+  it("keeps the first administrator's draft and waits for Agent selection before creating or prewarming a task", async () => {
+    authMock.isAdmin = true
+    const fixture = renderPrewarmPage("codex", "codex", true)
+    const user = userEvent.setup()
+    const input = await screen.findByRole("textbox", { name: "任务输入框" })
+    await screen.findByRole("button", { name: "选择模型与推理强度" })
+    await user.type(input, "起草一份任务总结{Enter}")
+
+    expect(input).toHaveValue("起草一份任务总结")
+    expect(screen.getByRole("button", { name: "发送" })).toBeDisabled()
+    expect(fixture.prewarms).toHaveLength(0)
+    expect(fixture.createdBodies).toHaveLength(0)
+    expect(screen.getByRole("link", { name: "去选择" })).toHaveAttribute(
+      "href",
+      "/admin/settings?section=default-agent"
+    )
+  })
+
+  it("explains to members who can unblock their first task", async () => {
+    renderPrewarmPage("codex", "codex", true)
+
+    expect(
+      await screen.findByText("请等待管理员选择默认 Agent 后再创建任务。")
+    ).toBeVisible()
+    expect(screen.queryByRole("link", { name: "去选择" })).toBeNull()
+  })
+
+  it.each(["pi", "dsh"] as const)(
+    "shows the effective effort for a new %s task and retains ultra in an existing Codex task",
+    async (harness) => {
+      const preference = modelPreference()
+      preference.selected_reasoning_effort = "ultra"
+      preference.models[0]!.supported_reasoning_efforts = ["medium", "high", "ultra"]
+      renderPrewarmPage(harness, "codex", false, preference)
+      const user = userEvent.setup()
+      const openPicker = () => user.click(
+        screen.getByRole("button", { name: "选择模型与推理强度" })
+      )
+      expect(await screen.findByRole("button", { name: "选择模型与推理强度" })).toHaveTextContent("中")
+      await openPicker()
+      const alternativePicker = await screen.findByRole("dialog", { name: "选择模型与推理强度" })
+      expect(alternativePicker.querySelectorAll("[data-reasoning-effort-point]")).toHaveLength(2)
+      await user.keyboard("{Escape}")
+      await user.click(screen.getByRole("button", { name: "测试切换已有任务" }))
+      await screen.findByText("极致")
+      await openPicker()
+      const codexPicker = await screen.findByRole("dialog", { name: "选择模型与推理强度" })
+      expect(codexPicker.querySelectorAll("[data-reasoning-effort-point]")).toHaveLength(3)
+    }
+  )
+
+  it("filters efforts using the persisted Agent when the system default is Codex", async () => {
+    const preference = modelPreference()
+    preference.selected_reasoning_effort = "ultra"
+    preference.models[0]!.supported_reasoning_efforts = ["medium", "high", "ultra"]
+    renderPrewarmPage("codex", "dsh", false, preference)
+    const user = userEvent.setup()
+    await screen.findByText("极致")
+    await user.click(screen.getByRole("button", { name: "测试切换已有任务" }))
+    const picker = await screen.findByRole("button", { name: "选择模型与推理强度" })
+    expect(picker).toHaveTextContent("中")
+    await user.click(picker)
+    const options = await screen.findByRole("dialog", { name: "选择模型与推理强度" })
+    expect(options.querySelectorAll("[data-reasoning-effort-point]")).toHaveLength(2)
+  })
+
+  it("lets users explicitly choose a compatible model when the saved and default model only offers ultra", async () => {
+    const preference = modelPreference()
+    preference.selected_reasoning_effort = "ultra"
+    preference.models = [{
+      id: "model-a",
+      display_name: "Model A",
+      enabled: true,
+      supported_reasoning_efforts: ["ultra"],
+      default_reasoning_effort: "ultra",
+    }, {
+      id: "model-b",
+      display_name: "Model B",
+      enabled: true,
+      supported_reasoning_efforts: ["medium"],
+      default_reasoning_effort: "medium",
+    }]
+    const fixture = renderPrewarmPage("pi", "codex", false, preference)
+    const user = userEvent.setup()
+    await user.type(await screen.findByRole("textbox", { name: "任务输入框" }), "Question")
+    const picker = await screen.findByRole("button", { name: "选择模型与推理强度" })
+    expect(picker).not.toHaveTextContent("Model A")
+    expect(screen.getByRole("button", { name: "发送" })).toBeDisabled()
+    await user.click(picker)
+    await user.click(await screen.findByRole("button", { name: "模型" }))
+    expect(screen.queryByRole("menuitemradio", { name: "Model A" })).not.toBeInTheDocument()
+    await user.click(await screen.findByRole("menuitemradio", { name: "Model B" }))
+    expect(fixture.modelPreferenceUpdates).toEqual([{
+      selected_model: "model-b",
+      selected_reasoning_effort: "medium",
+    }])
+    await waitFor(() => expect(screen.getByRole("button", { name: "发送" })).toBeEnabled())
+  })
+
+  it("explains that the Agent has no compatible model when every model only offers ultra", async () => {
+    const preference = modelPreference()
+    preference.selected_reasoning_effort = "ultra"
+    preference.models[0]!.supported_reasoning_efforts = ["ultra"]
+    preference.models[0]!.default_reasoning_effort = "ultra"
+    renderPrewarmPage("dsh", "codex", false, preference)
+    const user = userEvent.setup()
+    await user.type(await screen.findByRole("textbox", { name: "任务输入框" }), "Question")
+    expect(await screen.findByRole("button", { name: "当前 Agent 没有可用模型" })).toBeDisabled()
+    expect(screen.getByRole("button", { name: "发送" })).toBeDisabled()
+  })
+
+  it.each(["pi", "dsh"] as const)(
+    "fills and focuses the composer from a starter prompt for %s",
+    async (harness) => {
+      renderPrewarmPage(harness)
+      const user = userEvent.setup()
+      const suggestions = screen.getByRole("group", { name: "常见任务建议" })
+      await user.click(
+        within(suggestions).getByRole("button", {
+          name: new RegExp(i18n.t("conversation.starterQuestions.analyzeFile.title")),
+        })
+      )
+      const input = await screen.findByRole("textbox", { name: "任务输入框" })
+      expect(input).toHaveValue(
+        i18n.t("conversation.starterQuestions.analyzeFile.prompt")
+      )
+      await waitFor(() => expect(input).toHaveFocus())
+    }
+  )
+
+  it.each(["pi", "dsh"] as const)(
+    "sends plain text instead of Codex-only commands or draft context for %s",
+    async (harness) => {
+      seedLocalDraft("new", {
+        input: "/compact",
+        capabilityIds: ["70000000-0000-4000-8000-000000000001"],
+        knowledgeBaseIds: ["71000000-0000-4000-8000-000000000001"],
+        taskReferences: [
+          { id: "72000000-0000-4000-8000-000000000001", title: "Earlier task" },
+        ],
+      })
+      const fixture = renderPrewarmPage(harness)
+      const interaction = userEvent.setup()
+      const input = await screen.findByRole("textbox", { name: "任务输入框" })
+      // Attachments and knowledge selection are shared with Codex; the add
+      // menu stays available while capabilities and slash commands do not.
+      expect(
+        screen.getByRole("button", { name: "添加内容" })
+      ).toBeInTheDocument()
+      expect(screen.queryByLabelText("添加附件")).not.toBeNull()
+      expect(input).toHaveValue("/compact")
+      expect(screen.queryByRole("listbox")).toBeNull()
+      await interaction.click(input)
+      await interaction.keyboard("{Enter}")
+
+      await waitFor(() =>
+        expect(fixture.turnStartBodies).toEqual([
+          {
+            input_text: "/compact",
+            priority_capability_ids: [],
+            // The draft's knowledge base is not in the available list, so it
+            // is filtered out; capability ids never reach a non-Codex turn.
+            knowledge_base_ids: [],
+            idempotency_key: expect.any(String),
+            collaboration_mode: "default",
+          },
+        ])
+      )
+      expect(fixture.prewarms).toHaveLength(0)
+    }
+  )
+
+  it.each([
+    ["pi", "codex"],
+    ["codex", "pi"],
+  ] as const)(
+    "uses a saved %s task's capabilities independently of the %s default",
+    async (storedHarness, defaultHarness) => {
+      const fixture = renderPrewarmPage(defaultHarness, storedHarness)
+      const interaction = userEvent.setup()
+      if (defaultHarness === "codex")
+        await waitFor(() => expect(fixture.prewarms).toHaveLength(1))
+      await interaction.click(
+        screen.getByRole("button", { name: "测试切换已有任务" })
+      )
+      await screen.findByRole("textbox", { name: "任务输入框" })
+
+      if (storedHarness === "codex") {
+        expect(screen.getByRole("button", { name: "添加内容" })).toBeVisible()
+        await waitFor(() =>
+          expect(fixture.prewarms.map(({ body }) => body)).toContainEqual({
+            conversation_id: "existing-prewarm-task",
+            collaboration_mode: "default",
+          })
+        )
+      } else {
+        // The add menu carries the shared attachment and knowledge entries.
+        expect(screen.getByRole("button", { name: "添加内容" })).toBeVisible()
+        expect(fixture.prewarms.map(({ body }) => body)).toEqual([
+          { collaboration_mode: "default" },
+        ])
+      }
+    }
+  )
 
   it("keeps the current new-task reservation when an earlier page replies late", async () => {
     const fixture = renderPrewarmPage()
@@ -4294,12 +4509,25 @@ function PrewarmProbePage() {
   )
 }
 
-function renderPrewarmPage() {
+function renderPrewarmPage(
+  aiHarness?: AiHarnessKind,
+  existingHarness: AiHarnessKind = "codex",
+  selectionRequired = false,
+  preference = modelPreference()
+) {
+  const createdId = "71000000-0000-4000-8000-000000000008"
+  const createdTask = {
+    ...conversation(createdId, "Text task"),
+    archived: false,
+    ai_harness: aiHarness ?? "codex",
+  }
   const prewarms: Array<{
     body: unknown
     response: ReturnType<typeof createDeferred<Response>>
   }> = []
   const createdBodies: unknown[] = []
+  const turnStartBodies: unknown[] = []
+  const modelPreferenceUpdates: unknown[] = []
   vi.stubGlobal(
     "fetch",
     vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
@@ -4312,8 +4540,13 @@ function renderPrewarmPage() {
         })
         return response.promise
       }
+      if (path.endsWith("/model-preference") && init?.method === "PUT") {
+        const update = updateModelPreferenceSchema.parse(JSON.parse(String(init.body)))
+        modelPreferenceUpdates.push(update)
+        return Promise.resolve(envelope({ ...preference, ...update }))
+      }
       if (path.endsWith("/model-preference"))
-        return Promise.resolve(envelope(modelPreference()))
+        return Promise.resolve(envelope(preference))
       if (path.endsWith("/capabilities") || path.endsWith("/knowledge-bases"))
         return Promise.resolve(envelope({ items: [], next_cursor: null }))
       if (path.endsWith("/knowledge-bases/search-capability"))
@@ -4326,8 +4559,27 @@ function renderPrewarmPage() {
         )
       if (path.endsWith("/conversations") && init?.method === "POST") {
         createdBodies.push(JSON.parse(String(init.body)) as unknown)
-        return Promise.resolve(errorEnvelope(503, "RUNNER_UNAVAILABLE"))
+        return Promise.resolve(
+          aiHarness
+            ? envelope(createdTask)
+            : errorEnvelope(503, "RUNNER_UNAVAILABLE")
+        )
       }
+      if (
+        path.endsWith(`/conversations/${createdId}/turns`) &&
+        init?.method === "POST"
+      ) {
+        turnStartBodies.push(JSON.parse(String(init.body)) as unknown)
+        return Promise.resolve(
+          envelope({
+            accepted: true,
+            turn_id: "40000000-0000-4000-8000-000000000008",
+            status: "starting",
+          })
+        )
+      }
+      if (path.endsWith(`/conversations/${createdId}`))
+        return Promise.resolve(envelope(createdTask))
       if (path.endsWith("/events"))
         return Promise.resolve(
           new Response("", { headers: { "content-type": "text/event-stream" } })
@@ -4338,6 +4590,7 @@ function renderPrewarmPage() {
             project_id: null,
             id: "existing-prewarm-task",
             title: "已有任务",
+            ai_harness: existingHarness,
             archived: false,
             updated_at: "2026-09-08T00:00:00.000Z",
             execution_status: "idle",
@@ -4357,18 +4610,33 @@ function renderPrewarmPage() {
   render(
     <MemoryRouter initialEntries={["/conversations/new"]}>
       <QueryClientProvider client={queryClient}>
-        <Routes>
-          <Route
-            path="/conversations/:conversationId"
-            element={<PrewarmProbePage />}
-          />
-        </Routes>
+        <BootstrapContext.Provider
+          value={{
+            bootstrap: bootstrapSchema.parse({
+              initialized: true,
+              ai_harness: aiHarness,
+              default_ai_harness_selection_required: selectionRequired,
+            }),
+            isLoading: false,
+            error: null,
+            refetch: () => {},
+          }}
+        >
+          <Routes>
+            <Route
+              path="/conversations/:conversationId"
+              element={<PrewarmProbePage />}
+            />
+          </Routes>
+        </BootstrapContext.Provider>
       </QueryClientProvider>
     </MemoryRouter>
   )
   return {
     prewarms,
     createdBodies,
+    turnStartBodies,
+    modelPreferenceUpdates,
     async resolvePrewarm(index: number, id: string) {
       const request = prewarms[index]
       if (!request) throw new Error("prewarm request missing")

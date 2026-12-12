@@ -24,6 +24,7 @@ import {
   type RunnerCodexSubAgentDetail,
   type RunnerCodexTurn,
   type RunnerConversationEvent,
+  type RunnerHarnessTurnEvent,
   type RunnerLinkSenseEvent,
   type ImageGenerationMcpFailure,
   type LocalModelUsage,
@@ -49,7 +50,10 @@ export const linkSenseRunnerEventSchema = runnerConversationEventSchema;
 export const linkSenseCodexEventSchema = runnerCodexEventSchema;
 export type LinkSenseRunnerEvent = RunnerConversationEvent;
 export type LinkSenseCodexEvent = RunnerCodexEvent;
-export type LinkSensePublishedEvent = RunnerCodexEvent | RunnerLinkSenseEvent;
+export type LinkSensePublishedEvent =
+  | RunnerCodexEvent
+  | RunnerLinkSenseEvent
+  | RunnerHarnessTurnEvent;
 export type CodexEventPreviewContext = {
   workspace?: string;
   codexHome?: string;

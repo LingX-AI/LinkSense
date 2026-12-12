@@ -856,6 +856,7 @@ describe("controller worker lifecycle", () => {
     expect(health.statusCode).toBe(503)
     expect(health.body).toMatchObject({
       status: "unavailable",
+      ai_harness: "codex",
       turn_start_contract_version: TURN_START_CONTRACT_VERSION,
     })
   })
@@ -1711,7 +1712,10 @@ describe("controller worker lifecycle", () => {
         },
       ],
     }
-    transport.ready = stateHealth({ modelCatalog })
+    transport.ready = {
+      ...stateHealth({ modelCatalog }),
+      available_ai_harnesses: ["codex", "pi", "dsh"],
+    }
     const prepareUserDirectories = vi.fn(async (owner: string) => {
       void owner
     })
@@ -1784,6 +1788,7 @@ describe("controller worker lifecycle", () => {
     expect(health.statusCode).toBe(200)
     expect(health.body).toMatchObject({
       status: "available",
+      available_ai_harnesses: ["codex", "pi", "dsh"],
       codex_app_server: {
         status: "available",
         reason_code: null,
@@ -1821,6 +1826,34 @@ describe("controller worker lifecycle", () => {
     expect(removeUserDirectories).toHaveBeenCalledWith(
       "00000000-0000-7000-8000-000000000000",
     )
+  })
+
+  it("probes optional harnesses on demand with one shared worker and caches the result", async () => {
+    const docker = new FakeDocker()
+    const transport = new FakeTransport()
+    transport.ready = { ...stateHealth({}), available_ai_harnesses: ["codex"] }
+    transport.harnessAvailability = { ...stateHealth({}), available_ai_harnesses: ["codex", "pi", "dsh"] }
+    const removeUserDirectories = vi.fn(async () => undefined)
+    const manager = createDockerWorkerManager(createConfig(), docker, transport, pino({ level: "silent" }), {
+      assertUserDataRoot: async () => undefined,
+      prepareUserDirectories: async () => undefined,
+      removeUserDirectories,
+    })
+
+    await manager.initialize()
+    const baseline = await manager.health()
+    expect(baseline.body).toMatchObject({ status: "available", available_ai_harnesses: ["codex"] })
+    expect(docker.createContainer).toHaveBeenCalledTimes(1)
+
+    const choices = () => manager.health({ includeAiHarnesses: true })
+    for (const result of await Promise.all([choices(), choices()])) {
+      expect(result.body).toMatchObject({ status: "available", available_ai_harnesses: ["codex", "pi", "dsh"] })
+    }
+    await expect(choices()).resolves.toMatchObject({ statusCode: 200 })
+    expect(transport.calls.map(({ path }) => path)).toEqual(["/health/ready", "/health/ready?include_ai_harnesses=true"])
+    expect(docker.createContainer).toHaveBeenCalledTimes(2)
+    expect(docker.removeContainer).toHaveBeenCalledTimes(2)
+    expect(removeUserDirectories).toHaveBeenCalledTimes(2)
   })
 
   it("does not adopt a stale probe label or delete its non-reserved owner data", async () => {
@@ -2039,6 +2072,7 @@ describe("dynamic worker container contract", () => {
     expect(spec.Env).toContain("LINKSENSE_PNPM_VERSION=12.25.1")
     expect(spec.Env).toContain("LINKSENSE_BROWSER_SESSION_LIMIT=2")
     expect(spec.Env).toContain("LINKSENSE_MANAGED_BROWSER_ENABLED=true")
+    expect(spec.Env).toContain("LINKSENSE_AI_HARNESS=codex")
     expect(spec.Env).toContain("LINKSENSE_KNOWLEDGE_SEARCH_TIMEOUT_MS=200000")
     expect(spec.HostConfig.Tmpfs["/tmp"]).toBe(
       "rw,nosuid,nodev,noexec,size=4096m,uid=1000,gid=1000,mode=1777",
@@ -2074,6 +2108,12 @@ describe("dynamic worker container contract", () => {
       controllerInstanceKey({
         ...config,
         LINKSENSE_USER_DATA_VOLUME: "linksense-user-data-next",
+      }),
+    )
+    expect(workerContractKey(config)).not.toBe(
+      workerContractKey({
+        ...config,
+        LINKSENSE_AI_HARNESS: "pi",
       }),
     )
     expect(workerContractKey(config)).not.toBe(
@@ -2240,6 +2280,7 @@ class FakeTransport implements WorkerTransport {
   }> = []
   state: unknown = stateHealth({})
   ready: unknown = stateHealth({})
+  harnessAvailability: unknown = undefined
   readyStatusCode = 200
   failNextApplicationRequest = false
   failNextStateRequest = false
@@ -2269,6 +2310,9 @@ class FakeTransport implements WorkerTransport {
     }
     if (path === "/health/ready") {
       return jsonResponse(this.ready, this.readyStatusCode)
+    }
+    if (path === "/health/ready?include_ai_harnesses=true") {
+      return jsonResponse(this.harnessAvailability)
     }
     if (this.failNextApplicationRequest) {
       this.failNextApplicationRequest = false
@@ -2385,6 +2429,7 @@ function stateHealth(
 ) {
   const checkedAt = new Date().toISOString()
   return {
+    ai_harness: "codex",
     turn_start_contract_version: TURN_START_CONTRACT_VERSION,
     status: "available",
     checked_at: checkedAt,

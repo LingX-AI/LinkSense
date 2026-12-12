@@ -140,6 +140,8 @@ services:
       LOG_LEVEL: ${LOG_LEVEL:-info}
       HOME: /home/node
       CODEX_BIN: codex
+      # Older upgrade scripts may still inherit the caller's install option.
+      LINKSENSE_AI_HARNESS: ${LINKSENSE_INSTALLED_AI_HARNESS:-codex}
       LINKSENSE_RUNNER_MODE: controller
       LINKSENSE_CODEX_APP_SERVER_LISTEN: stdio://
       LINKSENSE_USER_DATA_ROOT: /srv/linksense/users
@@ -214,6 +216,7 @@ services:
       PORT: 4000
       LINKSENSE_EDITION: ${LINKSENSE_EDITION}
       LINKSENSE_VERSION: ${LINKSENSE_VERSION}
+      LINKSENSE_AI_HARNESS: ${LINKSENSE_INSTALLED_AI_HARNESS:-codex}
       DATABASE_URL: ${DATABASE_URL}
       REDIS_URL: ${REDIS_URL}
       LINKSENSE_PUBLIC_BASE_URL: ${LINKSENSE_PUBLIC_BASE_URL}

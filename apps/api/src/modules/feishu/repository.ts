@@ -1,5 +1,6 @@
 import { Prisma } from "../../generated/prisma/client.js";
 import { isLocale, richOutputMarkdownToText, type Locale } from "@linksense/shared";
+import { readHarnessTurnOutcome } from "../events/harness-reply.js";
 import type {
   FeishuAppBinding,
   FeishuConnection,
@@ -660,7 +661,12 @@ export class PrismaFeishuRepository {
   ): Promise<FeishuTurnOutcome> {
     const turn = await this.prisma.conversationTurn.findUnique({
       where: { id: turnId },
-      select: { status: true, errorCode: true, collaborationMode: true },
+      select: {
+        status: true,
+        errorCode: true,
+        collaborationMode: true,
+        codexTurnId: true,
+      },
     });
     if (!turn && conversationId) {
       const conversation = await this.prisma.conversation.findUnique({
@@ -674,6 +680,11 @@ export class PrismaFeishuRepository {
     }
     if (turn.status !== "completed") {
       return { status: "failed", errorCode: turn.errorCode };
+    }
+    if (turn.codexTurnId === null) {
+      return readHarnessTurnOutcome(this.prisma, turnId, (text) =>
+        richOutputMarkdownToText(text, "summary"),
+      );
     }
     const event = await this.prisma.conversationEvent.findFirst({
       where: {

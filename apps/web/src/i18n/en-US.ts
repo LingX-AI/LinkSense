@@ -2136,6 +2136,7 @@ export const enUS = {
     chooseReasoningModel: "Choose reasoning model",
     resetReasoningEffort: "Reset reasoning effort to default",
     modelNotConfigured: "Model service not configured",
+    modelUnavailableForAgent: "No model available for this Agent",
     reasoningEffort: "Reasoning effort",
     modelContextUsagePercent: "{{percent}}% used",
     modelContextUsageLabel: "Context {{used}} / {{total}} ({{percent}}%)",
@@ -4703,6 +4704,27 @@ export const enUS = {
       registration: "Open registration",
       login: "Sign-in methods",
       maintenance: "System maintenance",
+    },
+    aiHarness: {
+      title: "Default Agent",
+      description:
+        "New regular tasks use the Agent chosen here. Existing tasks keep their original Agent.",
+      current: "Current default Agent",
+      currentChoice: "This is the current default Agent.",
+      choose: "Choose an Agent",
+      fullFeatures: "Supports text tasks, files, tools, plans, and goals.",
+      textTasks:
+        "Supports text tasks, follow-up messages, attachments, knowledge bases, LinkSense business tools, and reading, writing, and running commands in the workspace; advanced task features such as plans and goals are not available yet.",
+      unavailable: "Unavailable in the current runtime environment.",
+      noneAvailable: "No Agents are available. Check the execution service and reload this page.",
+      environmentOverride: "An environment variable sets the default Agent. You can’t change it here.",
+      selectionRequired: "Choose a default Agent before you start using LinkSense.",
+      waitingForAdministrator:
+        "An administrator must choose a default Agent before you can create tasks.",
+      upgradeNotice: "LinkSense was upgraded. You can change the default Agent here; {{current}} stays selected until you do.",
+      goToSettings: "Choose Agent",
+      save: "Save Default Agent",
+      saved: "Default Agent saved.",
     },
     concurrency: {
       title: "Task concurrency",

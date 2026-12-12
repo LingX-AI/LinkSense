@@ -122,7 +122,8 @@ try {
         await migrate(url, migrations);
         const after = await snapshot(db);
         assert.deepEqual(after.map(({ row }) => {
-          const { development_instructions: development, ...previous } = row;
+          const { ai_harness: harness, development_instructions: development, ...previous } = row;
+          assert.equal(harness, "codex");
           if (previous.projection_turn_id === legacyId) {
             assert.equal(previous.application_instructions, null);
             assert.equal(development, "Preserve accepted development instructions");

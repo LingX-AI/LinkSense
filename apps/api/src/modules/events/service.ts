@@ -4,6 +4,9 @@ import { Ajv2020 } from "ajv/dist/2020.js";
 import { z } from "zod";
 
 import {
+  AI_HARNESS_TURN_FAILED,
+  DEFAULT_AI_HARNESS,
+  alternativeAiHarnessSchema,
   conversationCollaborationModeSchema,
   conversationFormRecommendationDelayMs,
   conversationFormWaitingPolicySchema,
@@ -20,15 +23,18 @@ import {
   runnerCodexGoalSchema,
   runnerCodexEventSchema,
   runnerEventBatchSchema,
+  runnerHarnessTurnEventSchema,
   runnerTextDeltaBatchKey,
   isRunnerTextDeltaEvent,
   runnerCodexErrorMessageSchema,
   threadGoalStatusSchema,
+  type RunnerHarnessTurnEvent,
   type RunnerHeartbeat,
 } from "@linksense/shared";
 import {
   Prisma,
   type ConversationEvent,
+  type ConversationTurn,
   type PrismaClient,
 } from "../../generated/prisma/client.js";
 import {
@@ -54,6 +60,7 @@ import { methodEventPayload } from "./method-event-payload.js";
 import { persistTextDeltaBatch, type TextDeltaDelivery } from "./text-delta-batch.js";
 import { readConversationEventHistory } from "./history.js";
 import { isStoppedDeploymentEvent } from "./deployment-fence.js";
+import { projectRunnerUsageMeasurement } from "../usage/model-usage.js";
 import type { UsageAnalyticsService } from "../usage/service.js";
 import { upsertConversationGoal } from "../conversations/goals.js";
 import { upsertAsyncUserInputRequest } from "./async-user-input.js";
@@ -106,10 +113,9 @@ type RecoverySlot = {
 };
 
 const ACTIVE_START_INTENT_STATUSES = ["prepared", "runner_succeeded"];
+const PROJECTABLE_START_INTENT_STATUSES = ["slot_pending", ...ACTIVE_START_INTENT_STATUSES];
 const UNRESOLVED_START_INTENT_STATUSES = [
-  "slot_pending",
-  "prepared",
-  "runner_succeeded",
+  ...PROJECTABLE_START_INTENT_STATUSES,
   "release_pending",
 ];
 const TERMINAL_TURN_STATUSES = new Set(["completed", "failed", "interrupted"]);
@@ -141,6 +147,8 @@ type GroundedTurn = {
 
 type CompletedAutomationOutcome =
   "not_automation" | "completed" | "empty_result";
+
+type TerminalTurnStatus = Extract<RunnerHarnessTurnEvent, { eventType: "conversation.status.changed" }>["payload"]["turn_status"];
 
 type PlanOutputMissingEvent = {
   event: ConversationEvent;
@@ -177,7 +185,7 @@ export class ConversationEventService {
     private readonly knowledgeSources?: TurnKnowledgeSourceStore,
     private readonly usageAnalytics?: Pick<
       UsageAnalyticsService,
-      "captureTokenUsage"
+      "captureTokenUsage" | "recordModelUsage"
     >,
   ) {}
 
@@ -320,6 +328,186 @@ export class ConversationEventService {
       .filter(row => row.visibility !== "internal_sanitized")
       .map(row => projectEvent(row, asObject(row.payloadJson))));
     return { accepted: true };
+  }
+
+  async ingestHarnessEvent(
+    ownerId: string,
+    conversationId: string,
+    rawInput: RunnerHarnessTurnEvent,
+    deliveryId: string = randomUUID(),
+  ) {
+    const input = runnerHarnessTurnEventSchema.parse(rawInput);
+    const terminalStatus =
+      input.eventType === "conversation.status.changed" ? input.payload.turn_status : null;
+    const result = await this.prisma.$transaction(async (tx) => {
+      // Start projection uses this same conversation lock before consuming the
+      // intent. An early event cannot miss both the intent and its new turn.
+      const branch = await tx.$queryRaw<Array<{ id: string }>>`
+        SELECT id
+        FROM conversations
+        WHERE id = ${conversationId}::uuid
+          AND owner_id = ${ownerId}::uuid
+          AND ai_harness = ${input.harness}
+          AND runtime_generation = ${input.runtimeGeneration}::uuid
+          AND codex_thread_id IS NULL
+          AND application_id IS NULL
+        FOR NO KEY UPDATE
+      `;
+      if (!branch.length) return { status: "stale" } as const;
+      const turn = await tx.conversationTurn.findUnique({ where: { id: input.turnId } });
+      if (!turn) {
+        const intent = await tx.conversationTurnStartIntent.findFirst({
+          where: {
+            projectionTurnId: input.turnId,
+            ownerId,
+            conversationId,
+            aiHarness: input.harness,
+            runtimeGeneration: input.runtimeGeneration,
+            runnerStatus: { in: PROJECTABLE_START_INTENT_STATUSES },
+          },
+          select: { projectionTurnId: true },
+        });
+        return { status: intent ? "pending" : "stale" } as const;
+      }
+      if (
+        turn.conversationId !== conversationId ||
+        turn.submittedBy !== ownerId ||
+        turn.codexThreadId !== null ||
+        turn.codexTurnId !== null ||
+        turn.errorCode === "DEPLOYMENT_STOPPED"
+      ) {
+        return { status: "stale" } as const;
+      }
+      if (input.eventType === "linksense/harness/usage") {
+        return { status: "usage", measurement: input.payload } as const;
+      }
+      const existing = await tx.conversationEvent.findUnique({ where: { id: deliveryId } });
+      if (existing) {
+        if (
+          existing.conversationId !== conversationId ||
+          existing.turnId !== turn.id ||
+          existing.eventType !== input.eventType
+        ) {
+          throw new Error("runner event delivery id collision");
+        }
+        return { status: "persisted", event: existing, becameTerminal: false } as const;
+      }
+      if (turn.status !== "running") return { status: "stale" } as const;
+
+      let payload: Prisma.InputJsonObject;
+      let automationOutcome: CompletedAutomationOutcome = "not_automation";
+      if (input.eventType === "conversation.message.delta") {
+        payload = {
+          schema_version: 1,
+          message_id: stableStreamingMessageId(turn.id),
+          role: "assistant",
+          delta: input.payload.delta,
+        };
+      } else if (input.eventType === "conversation.message.completed") {
+        const previous = await tx.conversationEvent.findFirst({
+          where: {
+            conversationId,
+            turnId: turn.id,
+            eventType: input.eventType,
+            payloadJson: { path: ["item_id"], equals: input.payload.item_id },
+          },
+        });
+        if (previous) return { status: "persisted", event: previous, becameTerminal: false } as const;
+        const message = await createProjectedAssistantMessage(tx, {
+          conversationId,
+          turnId: turn.id,
+          projection: await this.projectCompletedAssistantMessage(turn, input.payload.text),
+        });
+        payload = {
+          schema_version: 1,
+          message_id: message.id,
+          role: "assistant",
+          item_id: input.payload.item_id,
+        };
+      } else if (
+        input.eventType === "conversation.tool.started" ||
+        input.eventType === "conversation.tool.completed"
+      ) {
+        // The client maps these actions to its existing activity labels, so no
+        // free text from the harness ever reaches the event log.
+        const activityAction: Record<
+          typeof input.payload.activity,
+          string
+        > = {
+          command: "working_in_workspace",
+          read: "working_in_workspace",
+          write: "updating_file",
+          search: "working_in_workspace",
+          other: "using_platform_tool",
+        };
+        payload = {
+          schema_version: 1,
+          item_id: input.payload.item_id,
+          action: activityAction[input.payload.activity],
+          safe_summary: activityAction[input.payload.activity],
+        };
+      } else {
+        const status = input.payload.turn_status;
+        const projected = await this.persistTerminalTurn(
+          tx,
+          conversationId,
+          turn,
+          status,
+          { failureCode: AI_HARNESS_TURN_FAILED },
+        );
+        if (!projected.becameTerminal) return { status: "stale" } as const;
+        automationOutcome = projected.automationOutcome;
+        payload = {
+          schema_version: 1,
+          turn_id: turn.id,
+          turn_status: status,
+          conversation_execution_status: status,
+        };
+      }
+      const sequenceNo = await nextConversationEventSequence(tx, conversationId);
+      const event = await tx.conversationEvent.create({
+        data: {
+          id: deliveryId,
+          conversationId,
+          turnId: turn.id,
+          sequenceNo,
+          eventType: input.eventType,
+          visibility: input.visibility,
+          payloadJson: payload,
+          sseEventId: `${conversationId}:${sequenceNo}`,
+        },
+      });
+      if (automationOutcome === "empty_result") {
+        await this.createAutomationEmptyResultEvent(tx, conversationId, turn.id);
+      }
+      return { status: "persisted", event, becameTerminal: terminalStatus !== null } as const;
+    });
+    if (result.status === "usage") {
+      if (!this.usageAnalytics) throw new Error("harness usage recorder is not configured");
+      await this.usageAnalytics.recordModelUsage({
+        ...projectRunnerUsageMeasurement(result.measurement),
+        ownerId,
+        conversationId,
+        turnId: input.turnId,
+        workload: "assistant_response",
+        modelKind: "generation",
+      });
+      return { accepted: true };
+    }
+    if (result.status !== "persisted") {
+      return result.status === "pending"
+        ? { accepted: false, reason_code: "TURN_PROJECTION_PENDING" }
+        : { accepted: true, ignored: true, reason_code: "STALE_BRANCH" };
+    }
+    const event = projectEvent(result.event, asObject(result.event.payloadJson));
+    await this.redis.publishConversationEvent(conversationId, event);
+    if (terminalStatus) {
+      await this.runTerminalPostActions(conversationId, input.turnId, ownerId);
+    }
+    if (terminalStatus === "completed" && result.becameTerminal) {
+      this.titleRefresh?.schedule(conversationId);
+    }
+    return { accepted: true, event };
   }
 
   async ingest(
@@ -552,85 +740,17 @@ export class ConversationEventService {
       let becameTerminal = false;
       let automationOutcome: CompletedAutomationOutcome = "not_automation";
       if (terminalStatus) {
-        const terminalAt = new Date();
-        const update = await tx.conversationTurn.updateMany({
-          where: { id: turn.id, status: "running" },
-          data: {
-            status: terminalStatus,
-            completedAt: terminalStatus === "interrupted" ? null : terminalAt,
-            ...(terminalStatus === "interrupted"
-              ? {
-                  interruptRequestedAt: turn.interruptRequestedAt ?? terminalAt,
-                  interruptedAt: terminalAt,
-                }
-              : {}),
-            ...(terminalStatus === "failed"
-              ? {
-                  errorCode:
-                    typeof input.payload.error_code === "string"
-                      ? input.payload.error_code
-                      : "CODEX_TURN_FAILED",
-                }
-              : {}),
+        ({ becameTerminal, automationOutcome } = await this.persistTerminalTurn(
+          tx,
+          conversationId,
+          turn,
+          terminalStatus,
+          {
+            failureCode: typeof input.payload.error_code === "string"
+              ? input.payload.error_code : "CODEX_TURN_FAILED",
+            settleCodexInteractions: true,
           },
-        });
-        becameTerminal = update.count === 1;
-        if (becameTerminal) {
-          if (terminalStatus !== "completed") await settleMonitoringStop(tx, conversationId, turn);
-          await tx.conversationUserInputRequest.updateMany({
-            where: {
-              turnId: turn.id,
-              requestKind: { not: "async_questions" },
-              status: { in: ["pending", "answering"] },
-            },
-            data: {
-              status: "cancelled",
-              resolvedAt: terminalAt,
-              responseContentJson: Prisma.DbNull,
-            },
-          });
-          await settlePreparingPlanReview(
-            tx,
-            conversationId,
-            turn.id,
-            terminalStatus,
-            terminalAt,
-          );
-          if (terminalStatus === "completed") {
-            automationOutcome = await this.settleCompletedAutomationRun(
-              tx,
-              conversationId,
-              turn,
-              terminalAt,
-            );
-          }
-          await tx.conversation.update({
-            where: { id: conversationId },
-            data: {
-              lastTurnStatus: terminalStatus,
-              ...(terminalStatus === "failed" ||
-              (terminalStatus === "completed" &&
-                automationOutcome !== "empty_result")
-                ? { completionUnread: true }
-                : {}),
-            },
-          });
-          await tx.auditLog.create({
-            data: {
-              actorId: turn.submittedBy,
-              action:
-                terminalStatus === "interrupted"
-                  ? "conversation_turn_interrupted"
-                  : terminalStatus === "failed"
-                    ? "conversation_turn_failed"
-                    : "conversation_turn_completed",
-              targetType: "conversation_turn",
-              targetId: turn.id,
-              result: terminalStatus === "failed" ? "failure" : "success",
-              metadataJson: { conversation_id: conversationId },
-            },
-          });
-        }
+        ));
       }
 
       const event = await tx.conversationEvent.create({
@@ -674,31 +794,7 @@ export class ConversationEventService {
     const projectedEvent = projectEvent(result.event, result.payload);
     await this.redis.publishConversationEvent(conversationId, projectedEvent);
     if (terminalStatus) {
-      // A terminal delivery may be retried after the database transaction commits
-      // but before capacity release or FIFO advancement completes. The slot is
-      // tokenized by the local turn id, so replaying these post-actions cannot
-      // release a newer turn that already occupies the same conversation.
-      await this.redis.releaseTurnSlot(conversationId, turn.id);
-      const head = await this.prisma.pendingRequest.findFirst({
-        where: { conversationId },
-        orderBy: { queueNo: "asc" },
-      });
-      if (head?.status === "waiting_previous_turn") {
-        try {
-          await this.conversations.startPending(
-            turn.submittedBy,
-            conversationId,
-            head.id,
-            {},
-          );
-        } catch (error) {
-          // Deterministic domain failures (a newer turn won the lock, the head
-          // changed, the user was disabled, or preflight blocked) are already
-          // represented in current state. Infrastructure failures must reject
-          // the delivery so the runner's durable outbox retries it.
-          if (!(error instanceof AppError)) throw error;
-        }
-      }
+      await this.runTerminalPostActions(conversationId, turn.id, turn.submittedBy);
     }
     if (terminalStatus === "completed" && result.becameTerminal) {
       this.titleRefresh?.schedule(conversationId);
@@ -1902,6 +1998,7 @@ export class ConversationEventService {
     turnId: string,
     submittedBy: string,
   ): Promise<void> {
+    // A terminal delivery may retry after commit; only its own slot is released.
     await this.redis.releaseTurnSlot(conversationId, turnId);
     const head = await this.prisma.pendingRequest.findFirst({
       where: { conversationId },
@@ -1918,6 +2015,72 @@ export class ConversationEventService {
     } catch (error) {
       if (!(error instanceof AppError)) throw error;
     }
+  }
+
+  private async persistTerminalTurn(
+    tx: Prisma.TransactionClient,
+    conversationId: string,
+    turn: Pick<ConversationTurn, "id" | "submittedBy" | "interruptRequestedAt" | "idempotencyKey">,
+    terminalStatus: TerminalTurnStatus,
+    options: { failureCode: string; settleCodexInteractions?: true },
+  ): Promise<{ becameTerminal: boolean; automationOutcome: CompletedAutomationOutcome }> {
+    const terminalAt = new Date();
+    const update = await tx.conversationTurn.updateMany({
+      where: { id: turn.id, status: "running" },
+      data: {
+        status: terminalStatus,
+        completedAt: terminalStatus === "interrupted" ? null : terminalAt,
+        ...(terminalStatus === "interrupted"
+          ? {
+              interruptRequestedAt: turn.interruptRequestedAt ?? terminalAt,
+              interruptedAt: terminalAt,
+            }
+          : {}),
+        ...(terminalStatus === "failed" ? { errorCode: options.failureCode } : {}),
+      },
+    });
+    if (update.count !== 1) return { becameTerminal: false, automationOutcome: "not_automation" };
+    if (terminalStatus !== "completed") await settleMonitoringStop(tx, conversationId, turn);
+    if (options.settleCodexInteractions) {
+      await tx.conversationUserInputRequest.updateMany({
+        where: {
+          turnId: turn.id,
+          requestKind: { not: "async_questions" },
+          status: { in: ["pending", "answering"] },
+        },
+        data: { status: "cancelled", resolvedAt: terminalAt, responseContentJson: Prisma.DbNull },
+      });
+      await settlePreparingPlanReview(tx, conversationId, turn.id, terminalStatus, terminalAt);
+    }
+    const automationOutcome = terminalStatus === "completed"
+      ? await this.settleCompletedAutomationRun(tx, conversationId, turn, terminalAt)
+      : "not_automation";
+    await tx.conversation.update({
+      where: { id: conversationId },
+      data: {
+        lastTurnStatus: terminalStatus,
+        ...(terminalStatus === "failed" ||
+          (terminalStatus === "completed" && automationOutcome !== "empty_result")
+          ? { completionUnread: true }
+          : {}),
+      },
+    });
+    await tx.auditLog.create({
+      data: {
+        actorId: turn.submittedBy,
+        action:
+          terminalStatus === "interrupted"
+            ? "conversation_turn_interrupted"
+            : terminalStatus === "failed"
+              ? "conversation_turn_failed"
+              : "conversation_turn_completed",
+        targetType: "conversation_turn",
+        targetId: turn.id,
+        result: terminalStatus === "failed" ? "failure" : "success",
+        metadataJson: { conversation_id: conversationId },
+      },
+    });
+    return { becameTerminal: true, automationOutcome };
   }
 
   private async confirmTerminalRecovery(
@@ -2457,6 +2620,7 @@ export class ConversationEventService {
     rawInput: { conversationId: string; projectionTurnId: string; capabilityGeneration: string },
   ): Promise<ProcessExitRecoveryResult> {
     const conversationId = rawInput.conversationId;
+    let codexRecovery = true;
     try {
       const input = processExitRecoveryInputSchema.parse(rawInput);
       const conversation = await this.prisma.conversation.findUnique({
@@ -2475,6 +2639,48 @@ export class ConversationEventService {
       }
       if (running.submittedBy !== conversation.ownerId) {
         throw new AppError("CONVERSATION_NOT_FOUND");
+      }
+      const harness = conversation.aiHarness ?? DEFAULT_AI_HARNESS;
+      codexRecovery = harness === DEFAULT_AI_HARNESS;
+      if (!codexRecovery) {
+        const alternative = alternativeAiHarnessSchema.safeParse(harness);
+        if (
+          !alternative.success ||
+          conversation.codexThreadId !== null ||
+          running.codexThreadId !== null ||
+          running.codexTurnId !== null
+        ) {
+          throw new AppError("RUNNER_UNAVAILABLE");
+        }
+        if (TERMINAL_TURN_STATUSES.has(running.status)) {
+          await this.runTerminalPostActions(conversationId, running.id, running.submittedBy);
+          if (running.status === "completed" && conversation.titleSource === "fallback") {
+            this.titleRefresh?.schedule(conversationId);
+          }
+          return { outcome: "not_applicable" };
+        }
+        if (running.status !== "running") throw new AppError("RUNNER_UNAVAILABLE");
+        const runtimeGeneration = recoveryRuntimeGenerationSchema.parse(conversation.runtimeGeneration);
+        const { status } = await this.conversations.runnerForRecovery().readHarnessTurnState({
+          conversationId,
+          ownerId: conversation.ownerId,
+          projectionTurnId: running.id,
+          expectedRuntimeGeneration: runtimeGeneration,
+          harness: alternative.data,
+        });
+        // The Worker owns authoritative terminal delivery. Only definitive
+        // loss without a durable terminal is projected here, with no replay.
+        if (status !== "lost") return { outcome: "succeeded" };
+        const receipt = await this.ingestHarnessEvent(conversation.ownerId, conversationId, {
+          harness: alternative.data,
+          turnId: running.id,
+          runtimeGeneration,
+          visibility: "user_visible",
+          eventType: "conversation.status.changed",
+          payload: { schema_version: 1, turn_status: "failed", error_code: AI_HARNESS_TURN_FAILED },
+        });
+        if (!receipt.accepted) throw new AppError("RUNNER_UNAVAILABLE");
+        return { outcome: receipt.ignored ? "not_applicable" : "succeeded" };
       }
       if (TERMINAL_TURN_STATUSES.has(running.status)) {
         if (
@@ -2501,7 +2707,7 @@ export class ConversationEventService {
         }
         return { outcome: "not_applicable" };
       }
-      if (!conversation.codexThreadId || running.status !== "running") {
+      if (!conversation.codexThreadId || !running.codexThreadId || !running.codexTurnId || running.status !== "running") {
         throw new AppError("RUNNER_UNAVAILABLE");
       }
       const recoveryRuntime = await this.conversations.resolveRecoveryRuntime(
@@ -2584,7 +2790,7 @@ export class ConversationEventService {
       ) {
         const terminalProjection = await this.reconcileTerminalProjection(
           conversationId,
-          running,
+          { ...running, codexThreadId: running.codexThreadId, codexTurnId: running.codexTurnId },
           nativeStatus,
           nativeStatus === "failed"
             ? nativeTurnFailureMessage(nativeTurn)
@@ -2643,11 +2849,11 @@ export class ConversationEventService {
       await this.prisma.auditLog.create({
         data: {
           actorId: null,
-          action: "codex_thread_recovery_failed",
+          action: codexRecovery ? "codex_thread_recovery_failed" : "ai_harness_turn_recovery_failed",
           targetType: "conversation",
           targetId: conversationId,
           result: "failure",
-          metadataJson: { reason_code: "CODEX_THREAD_RECOVERY_UNAVAILABLE" },
+          metadataJson: { reason_code: codexRecovery ? "CODEX_THREAD_RECOVERY_UNAVAILABLE" : reasonCode },
         },
       });
       return { outcome: "failed", reasonCode };
@@ -3282,13 +3488,15 @@ export class ConversationEventService {
     const [conversation, persistedAttempt] = await Promise.all([
       this.prisma.conversation.findUnique({
         where: { id: conversationId },
-        select: { codexThreadId: true },
+        select: { codexThreadId: true, aiHarness: true },
       }),
       this.prisma.conversationTurnAttempt.findUnique({
         where: { codexTurnId: turnId },
       }),
     ]);
-    if (!conversation) return { status: "stale" } as const;
+    if (!conversation || (conversation.aiHarness ?? DEFAULT_AI_HARNESS) !== "codex") {
+      return { status: "stale" } as const;
+    }
 
     const turn = persistedAttempt
       ? await this.prisma.conversationTurn.findFirst({
@@ -3315,7 +3523,7 @@ export class ConversationEventService {
       }
       return { status: "pending" } as const;
     }
-    if (turn.errorCode === "DEPLOYMENT_STOPPED") {
+    if (!turn.codexThreadId || !turn.codexTurnId || turn.errorCode === "DEPLOYMENT_STOPPED") {
       return { status: "stale" } as const;
     }
     const attempt =
@@ -3349,7 +3557,7 @@ export class ConversationEventService {
     }
     return {
       status: "active",
-      turn,
+      turn: { ...turn, codexThreadId: turn.codexThreadId, codexTurnId: turn.codexTurnId },
       attempt,
       attemptPersisted: persistedAttempt !== null,
     } as const;

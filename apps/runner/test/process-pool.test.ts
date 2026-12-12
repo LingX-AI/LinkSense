@@ -1,4 +1,5 @@
 import { execFile, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import {
   mkdir,
@@ -21,6 +22,11 @@ import { z } from "zod";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 import type { ChildProcessFactory } from "../src/codex/json-rpc-client.js";
+import {
+  coreToolTokenMatches,
+  issueCoreToolTokens,
+  type CoreToolTurnAuthorizer,
+} from "../src/core-tool-authorization.js";
 import { opaqueAgentKey } from "../src/codex/event-mapper.js";
 import type { NativePluginActivation } from "../src/codex/native-plugin-manager.js";
 import type { CodexTurn } from "../src/codex/protocol.js";
@@ -198,12 +204,12 @@ describe("AppServerProcessPool", () => {
       durable.resolve();
       await waitForFast(() => expect(pool.runningCount).toBe(0));
       const events = eventSink.publish.mock.calls.map(([, event]) => event);
-      expect(events.map(event => event.method)).toEqual([
+      expect(events.map(event => "method" in event ? event.method : event.eventType)).toEqual([
         ...Array.from({ length: 5 }, () => "item/agentMessage/delta"),
         "item/tool/requestUserInput",
         "item/agentMessage/delta", "item/agentMessage/delta", "item/completed", "turn/completed",
       ]);
-      expect(events.filter(event => event.method === "item/agentMessage/delta").map(event => event.params.delta).join("")).toBe("甲乙🙂丙丁戊己");
+      expect(events.filter(event => "method" in event && event.method === "item/agentMessage/delta").map(event => event.params.delta).join("")).toBe("甲乙🙂丙丁戊己");
       expect(eventSink.publishBatch.mock.calls.map(([, events]) => events.length)).toEqual([3, 2, 2]);
       await waitForFast(() => expect(controlled.requests.some(request => request.id === 77 && "result" in request)).toBe(true));
     } finally {
@@ -1493,6 +1499,157 @@ trust_level = "trusted"
     await pool.closeAll();
   });
 
+  it("authorizes Pi and DSH core tool requests through their own runtime and keeps Codex tokens separate", async () => {
+    const root = await mkdtemp(join(tmpdir(), "linksense-harness-core-tools-"));
+    roots.push(root);
+    const controlled = createControlledAppServer();
+    const harnessTokens = issueCoreToolTokens();
+    const harnessTurnId = randomUUID();
+    const harnessConversationId = randomUUID();
+    const authorizer: CoreToolTurnAuthorizer = {
+      authorizeCoreToolTurn: (conversationId, service, token) =>
+        conversationId === harnessConversationId &&
+        coreToolTokenMatches(harnessTokens[service], token)
+          ? { turnId: harnessTurnId, nativeTurnId: null, collaborationMode: "default" }
+          : null,
+      activeDefaultCoreToolTurnIds: (conversationId) =>
+        conversationId === harnessConversationId ? new Set([harnessTurnId]) : new Set(),
+    };
+    const { pool, eventSink, workspaceManager } = createStartOperationPool(
+      root,
+      controlled.factory,
+      undefined,
+      { additionalCoreToolAuthorizers: [authorizer] },
+    );
+    workspaceManager.bindOwner(harnessConversationId, startOperationInput().ownerId);
+    await workspaceManager.ensureConversation(harnessConversationId);
+
+    // A Pi/DSH turn's artifact registration uses its projection turn id.
+    await expect(
+      pool.registerArtifact(harnessConversationId, harnessTokens.fileService, {
+        workspaceRelativePath: "artifacts/report.txt",
+        displayName: "report.txt",
+      }),
+    ).resolves.toEqual({});
+    expect(eventSink.registerArtifact).toHaveBeenCalledWith(expect.objectContaining({
+      conversationId: harnessConversationId,
+      turnId: harnessTurnId,
+    }));
+    // The knowledge service resolves the same turn with its own token.
+    await expect(
+      pool.searchKnowledge(harnessConversationId, harnessTokens.knowledge, {
+        query: "handbook", finalTopK: 3, candidateMultiplier: 2, minScore: 0,
+      }),
+    ).resolves.toEqual({});
+    expect(eventSink.searchKnowledge).toHaveBeenCalledWith(expect.objectContaining({
+      conversationId: harnessConversationId,
+      turnId: harnessTurnId,
+    }));
+    // A token for another service, another conversation, or a wrong value fails.
+    await expect(
+      pool.registerArtifact(harnessConversationId, harnessTokens.knowledge, {
+        workspaceRelativePath: "artifacts/report.txt",
+        displayName: "report.txt",
+      }),
+    ).rejects.toMatchObject({ code: "FILE_SERVICE_TURN_INACTIVE", statusCode: 409 });
+    await expect(
+      pool.registerArtifact(randomUUID(), harnessTokens.fileService, {
+        workspaceRelativePath: "artifacts/report.txt",
+        displayName: "report.txt",
+      }),
+    ).rejects.toMatchObject({ statusCode: 409 });
+
+    // A live Codex turn still authorizes with its own native identity.
+    const input = startOperationInput();
+    await pool.startTurn(input);
+    const codexToken = controlled.environment?.LINKSENSE_FILE_SERVICE_TOKEN;
+    if (!codexToken) throw new Error("test app-server did not receive a file token");
+    await pool.registerArtifact(input.conversationId, codexToken, {
+      workspaceRelativePath: "artifacts/site/index.html",
+      displayName: "index.html",
+    });
+    expect(eventSink.registerArtifact).toHaveBeenLastCalledWith(expect.objectContaining({
+      conversationId: input.conversationId,
+      turnId: "turn-native-1",
+    }));
+    // The harness token does not authorize the Codex conversation.
+    await expect(
+      pool.registerArtifact(input.conversationId, harnessTokens.fileService, {
+        workspaceRelativePath: "artifacts/site/index.html",
+        displayName: "index.html",
+      }),
+    ).rejects.toMatchObject({ statusCode: 403 });
+    await pool.closeAll();
+  });
+
+  it("refuses core tool writes once Codex reports the turn terminal but before the process closes", async () => {
+    const root = await mkdtemp(join(tmpdir(), "linksense-terminal-core-tools-"));
+    roots.push(root);
+    const controlled = createControlledAppServer();
+    const { pool, eventSink } = createStartOperationPool(root, controlled.factory);
+    const input = startOperationInput();
+    await pool.startTurn(input);
+    const siteToken = controlled.environment?.LINKSENSE_WEB_SITE_TOKEN;
+    const memoryToken = controlled.environment?.LINKSENSE_CURRENT_USER_TOKEN;
+    if (!siteToken || !memoryToken) throw new Error("test app-server did not receive core tool tokens");
+    const siteRequest = {
+      tool: "update_site", site_id: randomUUID(), changes: { status: "published" },
+    } as const;
+    const memoryRequest = {
+      operation: "propose", change: { title: "Release", body: "Ship on Friday" },
+    } as const;
+
+    // Control: while the turn is live the same requests pass parsing, token,
+    // and mode checks and reach the API sink, so the rejections below come
+    // from the terminal-turn check alone. The sink's own error is the marker.
+    const reachedSink = new Error("reached the API sink");
+    eventSink.manageWebSite.mockRejectedValueOnce(reachedSink);
+    eventSink.accessOrganizationMemory.mockRejectedValueOnce(reachedSink);
+    const liveSiteWrite = pool.manageWebSite(
+      input.conversationId, siteToken, siteRequest, new AbortController().signal,
+    );
+    const liveMemoryWrite = pool.accessOrganizationMemory(
+      input.conversationId, memoryToken, memoryRequest, new AbortController().signal,
+    );
+    const settled = await Promise.allSettled([liveSiteWrite, liveMemoryWrite]);
+    expect(settled.every((outcome) => outcome.status === "rejected")).toBe(true);
+    for (const outcome of settled) {
+      if (outcome.status === "rejected") expect(outcome.reason).toBe(reachedSink);
+    }
+    expect(eventSink.manageWebSite).toHaveBeenCalledOnce();
+    expect(eventSink.accessOrganizationMemory).toHaveBeenCalledOnce();
+    eventSink.manageWebSite.mockClear();
+    eventSink.accessOrganizationMemory.mockClear();
+
+    // Hold the terminal event before it is durably published, so the turn is
+    // reported terminal while its active turn id and process are still live.
+    // Token checks alone would still pass in this window.
+    const terminalPublished = deferred<void>();
+    eventSink.publish.mockImplementation((conversationId, event) => {
+      if ("method" in event && event.method === "turn/completed") return terminalPublished.promise;
+      return Promise.resolve();
+    });
+    controlled.notify({
+      method: "turn/completed",
+      params: { threadId: "thread-native-1", turn: { id: "turn-native-1", status: "completed" } },
+    });
+    await waitForFast(() => expect(eventSink.publish).toHaveBeenCalledWith(
+      input.conversationId, expect.objectContaining({ method: "turn/completed" }),
+    ));
+    expect(pool.runningCount).toBe(1);
+
+    await expect(
+      pool.manageWebSite(input.conversationId, siteToken, siteRequest, new AbortController().signal),
+    ).rejects.toMatchObject({ code: "FORBIDDEN", statusCode: 409 });
+    expect(eventSink.manageWebSite).not.toHaveBeenCalled();
+    await expect(
+      pool.accessOrganizationMemory(input.conversationId, memoryToken, memoryRequest, new AbortController().signal),
+    ).rejects.toMatchObject({ code: "FORBIDDEN", statusCode: 409 });
+    expect(eventSink.accessOrganizationMemory).not.toHaveBeenCalled();
+    terminalPublished.resolve();
+    await pool.closeAll();
+  });
+
   it("rejects artifact registration while the active native turn is in Plan mode", async () => {
     const root = await mkdtemp(join(tmpdir(), "linksense-plan-artifact-"));
     roots.push(root);
@@ -1857,8 +2014,10 @@ trust_level = "trusted"
           ...(tool === "delete_site" ? { requiresDeleteApproval: true } : {}),
           ...(operation === "bind backend" ? { requiresBackendBinding: true } : {}),
         });
-        const event = eventSink.publish.mock.calls.find(([, entry]) => entry.method === "linksense/form/request")?.[1];
-        if (!event || event.method !== "linksense/form/request") throw new Error("expected site approval");
+        const event = eventSink.publish.mock.calls
+          .map(([, entry]) => entry)
+          .find((entry) => "method" in entry && entry.method === "linksense/form/request");
+        if (!event) throw new Error("expected site approval");
         expect(event.params.requestedSchema.properties.decision).toMatchObject({
           title: approval.decisionLabel,
           oneOf: [{ const: "approve", title: approval.approveLabel }, { const: "reject", title: "Cancel" }],
@@ -2008,8 +2167,10 @@ trust_level = "trusted"
           ? expect(result).rejects.toBe(disabled)
           : expect(result).resolves.toEqual(decision === "approve" ? proposal : { outcome: "cancelled" });
         await waitForFast(() => expect(eventSink.publish).toHaveBeenCalledWith(input.conversationId, expect.objectContaining({ method: "linksense/form/request" })));
-        const event = eventSink.publish.mock.calls.find(([, entry]) => entry.method === "linksense/form/request")?.[1];
-        if (!event || event.method !== "linksense/form/request") throw new Error("expected organization memory form");
+        const event = eventSink.publish.mock.calls
+          .map(([, entry]) => entry)
+          .find((entry) => "method" in entry && entry.method === "linksense/form/request");
+        if (!event) throw new Error("expected organization memory form");
         expect(event.params.message).toContain(change.title);
         expect(event.params.message).toContain(change.body);
         const scope = { conversationId: input.conversationId, turnId: input.projectionTurnId, signal: controller.signal };
@@ -3068,10 +3229,10 @@ trust_level = "trusted"
     } finally {
       vi.useRealTimers();
     }
-    const formEvent = eventSink.publish.mock.calls.find(
-      ([, event]) => event.method === "linksense/form/request",
-    )?.[1];
-    if (!formEvent || formEvent.method !== "linksense/form/request") {
+    const formEvent = eventSink.publish.mock.calls
+      .map(([, event]) => event)
+      .find((event) => "method" in event && event.method === "linksense/form/request");
+    if (!formEvent) {
       throw new Error("expected a LinkSense form request event");
     }
 
@@ -3151,7 +3312,7 @@ trust_level = "trusted"
       ).rejects.toMatchObject({ code: "INTERACTIVE_FORM_FORBIDDEN" });
 
       eventSink.publish.mockImplementation(async (conversationId, event) => {
-        if (event.method !== "linksense/form/request") return;
+        if (!("method" in event) || event.method !== "linksense/form/request") return;
         const { requestId, threadId, turnId, itemId } = event.params;
         await pool.respondUserInputRequest({
           conversationId,
@@ -12010,6 +12171,44 @@ trust_level = "trusted"
     expect(controlled.methods).not.toContain("turn/start");
   });
 
+  it.each(["owner", "generation"] as const)(
+    "does not recover, seal or interrupt a native start receipt with a mismatched %s after restart",
+    async (mismatch) => {
+      const root = await mkdtemp(join(tmpdir(), "linksense-start-receipt-identity-"));
+      roots.push(root);
+      const controlled = createControlledAppServer();
+      const { pool, workspaceManager } = createStartOperationPool(root, controlled.factory);
+      const input = startOperationInput();
+      await workspaceManager.ensureConversation(input.conversationId);
+      const store = new StartOperationStore(workspaceManager);
+      const otherId = "01900000-0000-7000-8000-000000000004";
+      const starting = await store.createStarting(
+        input.conversationId,
+        input.projectionTurnId,
+        mismatch === "owner" ? otherId : input.ownerId,
+        "a".repeat(64),
+        mismatch === "generation" ? otherId : input.expectedRuntimeGeneration,
+      );
+      if (!starting) throw new Error("missing start receipt");
+      const correlated = await store.updateCorrelation(starting, {
+        codexThreadId: "thread-persisted",
+        baselineTurnIds: [],
+        preparedAt: starting.createdAt,
+      });
+      const failure = mismatch === "owner"
+        ? StartOperationIdempotencyConflictError
+        : StartOperationRuntimeGenerationMismatchError;
+
+      await expect(pool.getStartOperation(input.conversationId, input.projectionTurnId)).rejects.toBeInstanceOf(failure);
+      await expect(pool.sealStartOperation(input)).rejects.toBeInstanceOf(failure);
+      await expect(pool.interruptStartOperation(input)).rejects.toBeInstanceOf(failure);
+      await expect(store.read(input.conversationId, input.projectionTurnId)).resolves.toEqual(correlated);
+      await expect(store.isInterruptRequested(input.conversationId, input.projectionTurnId)).resolves.toBe(false);
+      expect(controlled.methods).toEqual([]);
+      await pool.closeAll();
+    },
+  );
+
   it("marks an interrupted persisted start uncertain after restart and never replays it", async () => {
     const root = await mkdtemp(join(tmpdir(), "linksense-start-uncertain-"));
     roots.push(root);
@@ -12816,6 +13015,7 @@ function createStartOperationPool(
     capabilityRuntimeManager?: ReturnType<
       typeof createCapabilityRuntimeManagerMock
     >;
+    additionalCoreToolAuthorizers?: readonly CoreToolTurnAuthorizer[];
     nativePluginManager?: ReturnType<typeof createNativePluginManagerMock>;
     modelGateway?: ReturnType<typeof createModelGatewayMock>;
     idleTtlMs?: number;
@@ -12901,6 +13101,9 @@ function createStartOperationPool(
       : {}),
     mcpEndpointBase: "http://127.0.0.1:4010/mcp-file-service",
     childProcessFactory,
+    ...(overrides.additionalCoreToolAuthorizers
+      ? { additionalCoreToolAuthorizers: overrides.additionalCoreToolAuthorizers }
+      : {}),
     ...(overrides.modelTransitionCompactionTimeoutMs !== undefined
       ? { modelTransitionCompactionTimeoutMs: overrides.modelTransitionCompactionTimeoutMs }
       : {}),

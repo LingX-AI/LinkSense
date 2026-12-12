@@ -1,0 +1,125 @@
+import { isAbsolute } from "node:path";
+import type { Readable, Writable } from "node:stream";
+
+import {
+  alternativeAiHarnessSchema,
+  modelContextWindowSchema,
+  modelIdentifierSchema,
+  reasoningEffortSchema,
+} from "@linksense/shared";
+import { z } from "zod";
+
+export const maxHarnessStateBytes = 16 * 1024 * 1024;
+export const harnessNativeHistoryFile = "native-history";
+export const maxHarnessTextCharacters = 1_000_000;
+export const maxHarnessDeltaCharacters = 16 * 1024;
+/** Bounds tool activity per turn so a looping agent cannot flood the event log. */
+export const maxHarnessToolEvents = 2_000;
+const maxFrameBytes = maxHarnessStateBytes + 1024;
+
+/** Sanitized activity category; never derived from tool arguments or results. */
+export const harnessToolActivityKindSchema = z.enum(["command", "read", "write", "search", "other"]);
+export type HarnessToolActivityKind = z.infer<typeof harnessToolActivityKindSchema>;
+
+export const harnessResumeStateSchema = z.strictObject({
+  type: z.literal("resume-session"),
+  harnessId: alternativeAiHarnessSchema,
+  specificationVersion: z.literal("harness-v1"),
+  data: z.json(),
+});
+
+export const harnessChildInputSchema = z.discriminatedUnion("type", [
+  z.strictObject({
+    type: z.literal("open"),
+    /** Destroys a fresh synthetic session instead of accepting a turn. */
+    startupProbe: z.literal(true).optional(),
+    harness: alternativeAiHarnessSchema,
+    sessionId: z.uuid(),
+    workspace: z.string().refine(isAbsolute),
+    readableAttachmentPaths: z.array(z.string().refine(isAbsolute)).optional(),
+    runtimeHome: z.string().refine(isAbsolute),
+    bootstrapDir: z.string().refine(isAbsolute).optional(),
+    /**
+     * The owner's toolchain environment (PATH, BASH_ENV) for the harness's
+     * builtin tools. LinkSense secrets are never part of it.
+     */
+    toolEnvironment: z.strictObject({
+      PATH: z.string().min(1),
+      BASH_ENV: z.string().min(1).optional(),
+    }).optional(),
+    /**
+     * LinkSense's core business-tool MCP server for this turn. Its environment
+     * carries the endpoints and the per-turn tokens the active turn issued;
+     * they stop working when the turn ends.
+     */
+    coreMcpServer: z.strictObject({
+      command: z.string().min(1),
+      args: z.array(z.string()),
+      env: z.record(z.string().min(1), z.string()),
+    }).optional(),
+    gatewayBaseUrl: z.string().regex(/^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}\/v1$/u),
+    gatewayToken: z.string().regex(/^[\w-]{43}$/u),
+    model: modelIdentifierSchema,
+    contextWindow: modelContextWindowSchema.optional(),
+    reasoningEffort: reasoningEffortSchema,
+    resumeFrom: harnessResumeStateSchema.optional(),
+  }),
+  z.strictObject({ type: z.literal("prompt"), text: z.string().min(1).max(maxHarnessTextCharacters) }),
+]);
+
+export const harnessChildOutputSchema = z.discriminatedUnion("type", [
+  z.strictObject({ type: z.literal("ready") }),
+  z.strictObject({ type: z.literal("text"), delta: z.string().min(1).max(maxHarnessDeltaCharacters) }),
+  /** One builtin tool call started; the payload is a sanitized kind, never tool input. */
+  z.strictObject({
+    type: z.literal("tool"),
+    toolCallId: z.string().min(1).max(200),
+    status: z.enum(["started", "completed", "failed"]),
+    kind: harnessToolActivityKindSchema,
+  }),
+  z.strictObject({
+    type: z.literal("complete"),
+    resumeFrom: harnessResumeStateSchema,
+    historyOnDisk: z.literal(true).optional(),
+  }),
+  z.strictObject({ type: z.literal("failed") }),
+]);
+
+export type HarnessChildInput = z.infer<typeof harnessChildInputSchema>;
+export type HarnessChildOutput = z.infer<typeof harnessChildOutputSchema>;
+
+export async function* readHarnessFrames(input: Readable): AsyncGenerator<unknown> {
+  let length = 0;
+  let fragments: Buffer[] = [];
+  for await (const chunk of input as AsyncIterable<Buffer>) {
+    let offset = 0;
+    while (offset < chunk.length) {
+      const newline = chunk.indexOf(10, offset);
+      const end = newline === -1 ? chunk.length : newline;
+      const fragment = chunk.subarray(offset, end);
+      length += fragment.length;
+      if (length > maxFrameBytes) throw new Error("Harness protocol frame is too large");
+      if (fragment.length) fragments.push(fragment);
+      if (newline === -1) break;
+      const data: unknown = JSON.parse(Buffer.concat(fragments, length).toString("utf8"));
+      fragments = [];
+      length = 0;
+      offset = newline + 1;
+      yield data;
+    }
+  }
+  if (length !== 0) throw new Error("Harness protocol frame did not terminate");
+}
+
+export function writeHarnessFrame(
+  output: Writable,
+  frame: HarnessChildInput | HarnessChildOutput,
+): Promise<void> {
+  const line = `${JSON.stringify(frame)}\n`;
+  if (Buffer.byteLength(line) > maxFrameBytes) {
+    return Promise.reject(new Error("Harness protocol frame is too large"));
+  }
+  return new Promise((resolve, reject) => {
+    output.write(line, (error) => error ? reject(error) : resolve());
+  });
+}

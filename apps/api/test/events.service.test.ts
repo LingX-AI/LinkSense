@@ -12,9 +12,10 @@ import {
   internalRunnerRoutes,
   sseRoutes,
 } from "../src/modules/events/routes.js";
+import { TurnKnowledgeSourceStore } from "../src/modules/events/knowledge-source-store.js";
 import { ConversationEventService } from "../src/modules/events/service.js";
 import type { AppServices } from "../src/services.js";
-import type { RunnerTextDeltaEvent } from "@linksense/shared";
+import type { RunnerHarnessStatus, RunnerHarnessTurnEvent, RunnerTextDeltaEvent } from "@linksense/shared";
 
 const OWNER_ID = "10000000-0000-4000-8000-000000000001";
 const OTHER_ID = "10000000-0000-4000-8000-000000000002";
@@ -24,6 +25,8 @@ const PLAN_REVIEW_ID = "32000000-0000-4000-8000-000000000001";
 const ATTEMPT_ID = "31000000-0000-4000-8000-000000000001";
 const RECOVERY_ATTEMPT_ID = "31000000-0000-4000-8000-000000000002";
 const CAPABILITY_GENERATION = "d".repeat(64);
+const HARNESS_GENERATION = "90000000-0000-4000-8000-000000000001";
+const HARNESS_DELIVERY = "90000000-0000-4000-8000-000000000002";
 const TEST_MODEL_RUNTIME = {
   model: "test-model",
   reasoningEffort: "medium" as const,
@@ -51,6 +54,259 @@ function preparationEvent() {
 afterEach(async () => {
   vi.useRealTimers();
   await Promise.all(apps.splice(0).map((app) => app.close()));
+});
+
+describe("alternative harness event projection", () => {
+  it.each(["pi", "dsh"] as const)("publishes %s text without consulting Codex ids", async (harness) => {
+    const fixture = harnessEventFixture(harness);
+    await expect(fixture.service.ingestHarnessEvent(OWNER_ID, CONVERSATION_ID, harnessDelta(harness), HARNESS_DELIVERY))
+      .resolves.toMatchObject({ accepted: true, event: {
+        turn_id: TURN_ID, event_type: "conversation.message.delta",
+        payload: { schema_version: 1, message_id: expect.any(String), role: "assistant", delta: "正文🙂" },
+      } });
+    expect(fixture.prisma.conversationTurnAttempt.findUnique).not.toHaveBeenCalled();
+    expect(fixture.redis.publishConversationEvent).toHaveBeenCalledOnce();
+  });
+
+  it("projects harness tool activity without exposing any tool content", async () => {
+    const fixture = harnessEventFixture("pi");
+    const activity = (eventType: "conversation.tool.started" | "conversation.tool.completed") => ({
+      harness: "pi" as const,
+      turnId: TURN_ID,
+      runtimeGeneration: HARNESS_GENERATION,
+      visibility: "user_visible" as const,
+      eventType,
+      payload: { schema_version: 1 as const, item_id: "harness-tool:call-1", activity: "command" as const },
+    });
+
+    await expect(fixture.service.ingestHarnessEvent(
+      OWNER_ID, CONVERSATION_ID, activity("conversation.tool.started"), "90000000-0000-4000-8000-000000000003",
+    )).resolves.toMatchObject({ accepted: true, event: {
+      event_type: "conversation.tool.started",
+      payload: {
+        schema_version: 1, item_id: "harness-tool:call-1",
+        action: "working_in_workspace", safe_summary: "working_in_workspace",
+      },
+    } });
+    await expect(fixture.service.ingestHarnessEvent(
+      OWNER_ID, CONVERSATION_ID, activity("conversation.tool.completed"), "90000000-0000-4000-8000-000000000004",
+    )).resolves.toMatchObject({ accepted: true, event: {
+      event_type: "conversation.tool.completed",
+      payload: expect.objectContaining({ action: "working_in_workspace" }),
+    } });
+    // Only the sanitized category is stored: no tool name, argument, path, or
+    // result ever reaches the event payload.
+    for (const [created] of fixture.tx.conversationEvent.create.mock.calls) {
+      const { payloadJson } = created.data;
+      expect(Object.keys(payloadJson as Record<string, unknown>).sort()).toEqual(
+        ["action", "item_id", "safe_summary", "schema_version"],
+      );
+    }
+  });
+
+  it("retains a delivery only while the exact start intent can project it", async () => {
+    const fixture = harnessEventFixture("pi");
+    fixture.transactionFindTurn.mockResolvedValue(null);
+    fixture.tx.conversationTurnStartIntent.findFirst.mockResolvedValueOnce({ projectionTurnId: TURN_ID });
+    const event = harnessDelta("pi");
+    await expect(fixture.service.ingestHarnessEvent(OWNER_ID, CONVERSATION_ID, event, HARNESS_DELIVERY))
+      .resolves.toEqual({ accepted: false, reason_code: "TURN_PROJECTION_PENDING" });
+    expect(fixture.tx.conversationTurnStartIntent.findFirst).toHaveBeenCalledExactlyOnceWith({
+      where: {
+        projectionTurnId: TURN_ID, ownerId: OWNER_ID, conversationId: CONVERSATION_ID,
+        aiHarness: "pi", runtimeGeneration: HARNESS_GENERATION,
+        runnerStatus: { in: ["slot_pending", "prepared", "runner_succeeded"] },
+      },
+      select: { projectionTurnId: true },
+    });
+    await expect(fixture.service.ingestHarnessEvent(OWNER_ID, CONVERSATION_ID, event, HARNESS_DELIVERY))
+      .resolves.toEqual({ accepted: true, ignored: true, reason_code: "STALE_BRANCH" });
+    expect(fixture.tx.conversationEvent.create).not.toHaveBeenCalled();
+  });
+
+  it("acknowledges a stale scope without reading its turn or publishing", async () => {
+    const fixture = harnessEventFixture("dsh");
+    fixture.tx.$queryRaw.mockResolvedValueOnce([]);
+    await expect(fixture.service.ingestHarnessEvent(OTHER_ID, CONVERSATION_ID, harnessDelta("dsh")))
+      .resolves.toMatchObject({ accepted: true, ignored: true });
+    expect(fixture.tx.$queryRaw).toHaveBeenCalledWith(expect.any(Array), CONVERSATION_ID, OTHER_ID, "dsh", HARNESS_GENERATION);
+    expect(fixture.transactionFindTurn).not.toHaveBeenCalled();
+    expect(fixture.redis.publishConversationEvent).not.toHaveBeenCalled();
+  });
+
+  it("records provider usage for a completed turn without exposing it in the timeline", async () => {
+    const fixture = harnessEventFixture("pi");
+    fixture.transactionFindTurn.mockResolvedValue({ ...fixture.running, status: "completed" });
+    await expect(fixture.service.ingestHarnessEvent(OWNER_ID, CONVERSATION_ID, harnessUsage("pi"), HARNESS_DELIVERY))
+      .resolves.toEqual({ accepted: true });
+    expect(fixture.recordModelUsage).toHaveBeenCalledExactlyOnceWith({
+      requestId: "50000000-0000-4000-8000-000000000001",
+      ownerId: OWNER_ID,
+      conversationId: CONVERSATION_ID,
+      turnId: TURN_ID,
+      workload: "assistant_response",
+      modelKind: "generation",
+      model: "gpt-memory",
+      measurementMethod: "provider",
+      tokenUsage: {
+        totalTokens: 50,
+        inputTokens: 40,
+        cachedInputTokens: 10,
+        outputTokens: 10,
+        reasoningOutputTokens: 2,
+      },
+      pricing: {
+        input_price_per_million: "5",
+        cached_input_price_per_million: "1",
+        output_price_per_million: "8",
+      },
+      observedAt: new Date("2026-07-31T03:00:00.000Z"),
+    });
+    expect(fixture.tx.conversationEvent.create).not.toHaveBeenCalled();
+    expect(fixture.redis.publishConversationEvent).not.toHaveBeenCalled();
+  });
+
+  it("stores the assistant aggregate once and never publishes its full body in the completion event", async () => {
+    const fixture = harnessEventFixture("dsh");
+    const event = {
+      ...harnessDelta("dsh"),
+      eventType: "conversation.message.completed",
+      payload: { schema_version: 1, item_id: "assistant-item", text: "第一句。第二句🙂" },
+    } as const;
+    const receipt = await fixture.service.ingestHarnessEvent(OWNER_ID, CONVERSATION_ID, event, HARNESS_DELIVERY);
+    expect(receipt).toMatchObject({
+      accepted: true, event: { id: HARNESS_DELIVERY, payload: {
+        schema_version: 1, item_id: "assistant-item", role: "assistant",
+        message_id: "70000000-0000-4000-8000-000000000001",
+      } },
+    });
+    expect(receipt).not.toHaveProperty("event.payload.text");
+    expect(fixture.tx.conversationMessage.create).toHaveBeenCalledExactlyOnceWith({
+      data: { conversationId: CONVERSATION_ID, turnId: TURN_ID, sequenceNo: 1, role: "assistant", contentText: "第一句。第二句🙂" },
+    });
+    fixture.tx.conversationEvent.findUnique.mockResolvedValueOnce(
+      await fixture.tx.conversationEvent.create.mock.results[0]?.value ?? null,
+    );
+    await expect(fixture.service.ingestHarnessEvent(OWNER_ID, CONVERSATION_ID, event, HARNESS_DELIVERY)).resolves.toEqual(receipt);
+    expect(fixture.tx.conversationEvent.create).toHaveBeenCalledOnce();
+    expect(fixture.tx.conversationMessage.create).toHaveBeenCalledOnce();
+    expect(fixture.redis.publishConversationEvent).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(["pi", "dsh"] as const)("persists %s citations from the turn's registered knowledge sources", async (harness) => {
+    const sourceRef = "source_ref_1234567890abcdef";
+    const source = {
+      knowledgeBaseId: "81000000-0000-4000-8000-000000000001",
+      documentId: "82000000-0000-4000-8000-000000000001",
+      documentVersionId: "83000000-0000-4000-8000-000000000001",
+      parentId: "parent-1",
+      titlePath: ["Policy"],
+      matchedChildIds: ["child-1"],
+      pageNumbers: [1],
+    };
+    const knowledgeSources = new TurnKnowledgeSourceStore({
+      eval: vi.fn(),
+      hgetall: vi.fn(async () => ({ [sourceRef]: JSON.stringify(source) })),
+      del: vi.fn(),
+    });
+    const fixture = harnessEventFixture(harness, knowledgeSources);
+    const messageId = "70000000-0000-4000-8000-000000000001";
+    fixture.tx.knowledgeBaseDocumentVersion.findMany.mockResolvedValueOnce([{
+      id: source.documentVersionId,
+      knowledgeBaseId: source.knowledgeBaseId,
+      documentId: source.documentId,
+    }]);
+
+    const receipt = await fixture.service.ingestHarnessEvent(OWNER_ID, CONVERSATION_ID, {
+      ...harnessDelta(harness),
+      eventType: "conversation.message.completed",
+      payload: {
+        schema_version: 1, item_id: "assistant-item",
+        text: `Policy[[kb-source:${sourceRef}]][[kb-source:unknown_ref_1234567890]].`,
+      },
+    }, HARNESS_DELIVERY);
+
+    expect(receipt).toMatchObject({ accepted: true, event: { payload: { message_id: messageId } } });
+    expect(fixture.tx.conversationMessage.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ contentText: "Policy." }),
+    });
+    expect(fixture.tx.conversationMessageKnowledgeCitation.create).toHaveBeenCalledExactlyOnceWith({
+      data: expect.objectContaining({ messageId, turnId: TURN_ID, citationNo: 1, ...source }),
+    });
+    expect(fixture.tx.conversationMessageKnowledgeCitationAnchor.createMany).toHaveBeenCalledWith({
+      data: [expect.objectContaining({ messageId, occurrenceNo: 1, anchorAfterOffsetUtf16: 6 })],
+    });
+  });
+
+  it("preserves interruption, releasing only that turn slot and advancing the existing FIFO", async () => {
+    const fixture = harnessEventFixture("pi");
+    fixture.tx.conversationTurn.updateMany.mockResolvedValueOnce({ count: 1 });
+    fixture.prisma.pendingRequest.findFirst.mockResolvedValueOnce({
+      id: "pending-head",
+      status: "waiting_previous_turn",
+    });
+    const event = harnessTerminal("pi", "interrupted");
+    await expect(fixture.service.ingestHarnessEvent(OWNER_ID, CONVERSATION_ID, event, HARNESS_DELIVERY))
+      .resolves.toMatchObject({ event: { payload: {
+        schema_version: 1, turn_id: TURN_ID,
+        turn_status: "interrupted", conversation_execution_status: "interrupted",
+      } } });
+    expect(fixture.tx.conversationTurn.updateMany).toHaveBeenCalledExactlyOnceWith({
+      where: { id: TURN_ID, status: "running" },
+      data: {
+        status: "interrupted", completedAt: null,
+        interruptRequestedAt: expect.any(Date), interruptedAt: expect.any(Date),
+      },
+    });
+    expect(fixture.confirmRecovery).not.toHaveBeenCalled();
+    expect(fixture.redis.releaseTurnSlot).toHaveBeenCalledExactlyOnceWith(CONVERSATION_ID, TURN_ID);
+    expect(fixture.conversations.startPending).toHaveBeenCalledExactlyOnceWith(OWNER_ID, CONVERSATION_ID, "pending-head", {});
+  });
+
+  it.each(["running", "completed", "interrupted", "failed"] as const)(
+    "leaves %s Worker state to its authoritative outbox",
+    async (status) => {
+      const fixture = harnessEventFixture("pi");
+      fixture.readHarnessTurnState.mockResolvedValue({ status });
+      await expect(fixture.service.reconcileAfterProcessExit(processExitPayload())).resolves.toEqual({ outcome: "succeeded" });
+      expect(fixture.readHarnessTurnState).toHaveBeenCalledExactlyOnceWith({
+        conversationId: CONVERSATION_ID, ownerId: OWNER_ID, projectionTurnId: TURN_ID,
+        expectedRuntimeGeneration: HARNESS_GENERATION, harness: "pi",
+      });
+      expect(fixture.prisma.$transaction).not.toHaveBeenCalled();
+      expect(fixture.redis.releaseTurnSlot).not.toHaveBeenCalled();
+      expect(fixture.confirmRecovery).not.toHaveBeenCalled();
+      expect(fixture.reconcile).not.toHaveBeenCalled();
+      expect(fixture.resolveRecoveryRuntime).not.toHaveBeenCalled();
+    },
+  );
+
+  it("fails a proven lost turn once, without calling a Codex recovery method", async () => {
+    const fixture = harnessEventFixture("dsh");
+    fixture.readHarnessTurnState.mockResolvedValue({ status: "lost" });
+    fixture.tx.conversationTurn.updateMany.mockResolvedValueOnce({ count: 1 });
+    await expect(fixture.service.reconcileAfterProcessExit(processExitPayload())).resolves.toEqual({ outcome: "succeeded" });
+    fixture.findTurn.mockResolvedValueOnce({ ...fixture.running, status: "failed", errorCode: "AI_HARNESS_TURN_FAILED" });
+    await expect(fixture.service.reconcileAfterProcessExit(processExitPayload())).resolves.toEqual({ outcome: "not_applicable" });
+    expect(fixture.readHarnessTurnState).toHaveBeenCalledOnce();
+    expect(fixture.tx.conversationTurn.updateMany).toHaveBeenCalledExactlyOnceWith({
+      where: { id: TURN_ID, status: "running" },
+      data: { status: "failed", completedAt: expect.any(Date), errorCode: "AI_HARNESS_TURN_FAILED" },
+    });
+    expect(fixture.tx.conversationEvent.create).toHaveBeenCalledOnce();
+    expect(fixture.tx.auditLog.create).toHaveBeenCalledOnce();
+    expect(fixture.confirmRecovery).not.toHaveBeenCalled();
+    expect(fixture.reconcile).not.toHaveBeenCalled();
+  });
+
+  it("does not overwrite a Worker terminal that commits while loss is being probed", async () => {
+    const fixture = harnessEventFixture("dsh");
+    fixture.readHarnessTurnState.mockResolvedValue({ status: "lost" });
+    fixture.transactionFindTurn.mockResolvedValueOnce({ ...fixture.running, status: "completed" });
+    await expect(fixture.service.reconcileAfterProcessExit(processExitPayload())).resolves.toEqual({ outcome: "not_applicable" });
+    expect(fixture.tx.conversationTurn.updateMany).not.toHaveBeenCalled();
+    expect(fixture.tx.conversationEvent.create).not.toHaveBeenCalled();
+  });
 });
 
 describe("ConversationEventService sanitization and terminal semantics", () => {
@@ -390,7 +646,7 @@ describe("ConversationEventService sanitization and terminal semantics", () => {
       fixture.conversations as never,
       undefined,
       undefined,
-      { captureTokenUsage },
+      { captureTokenUsage, recordModelUsage: vi.fn() },
     );
     const params = {
       threadId: "codex-thread-1",
@@ -472,7 +728,7 @@ describe("ConversationEventService sanitization and terminal semantics", () => {
       fixture.conversations as never,
       undefined,
       undefined,
-      { captureTokenUsage },
+      { captureTokenUsage, recordModelUsage: vi.fn() },
     );
     const tokens = { totalTokens: 30, inputTokens: 20, cachedInputTokens: 5, outputTokens: 10, reasoningOutputTokens: 3 };
     await expect(service.ingest(CONVERSATION_ID, {
@@ -3716,7 +3972,7 @@ describe("ConversationEventService SSE replay privacy", () => {
     await fixture.service.historyPage(OWNER_ID, CONVERSATION_ID, { afterSequence: 0n, limit: 200 });
 
     const query = fixture.prisma.$queryRaw.mock.calls[0]![0];
-    expect(query.values).toEqual([0n, 0n, 0n, OWNER_ID, "prepared", "runner_succeeded", 201, CONVERSATION_ID, OWNER_ID]);
+    expect(query.values).toEqual([0n, 0n, 0n, "pi", "dsh", OWNER_ID, "prepared", "runner_succeeded", "pi", "dsh", 201, CONVERSATION_ID, OWNER_ID]);
     expect(query.sql).toContain("candidate.visibility IN ('user_visible', 'user_collapsed')");
     expect(query.sql).toContain("intent.projection_turn_id = candidate.turn_id");
     expect(query.sql).toContain("intent.conversation_id = conversation.id");
@@ -3726,6 +3982,8 @@ describe("ConversationEventService SSE replay privacy", () => {
     expect(query.sql).toContain("candidate.payload_json #> '{params,item,type}' = '\"contextCompaction\"'::jsonb");
     expect(query.sql).toContain("turn.conversation_id = conversation.id");
     expect(query.sql).toContain("turn.codex_thread_id = NULLIF(conversation.codex_thread_id, '')");
+    expect(query.sql).toContain("turn.codex_turn_id IS NULL");
+    expect(query.sql).toContain("turn.submitted_by = conversation.owner_id");
     expect(query.sql).toContain("candidate.event_type NOT IN ('thread/name/updated', 'conversation.title.updated')");
     expect(query.sql).toContain("candidate.payload_json #> '{params,threadId}' = to_jsonb(NULLIF(conversation.codex_thread_id, ''))");
     expect(query.sql).toContain("candidate.payload_json -> 'thread_id' = to_jsonb(NULLIF(conversation.codex_thread_id, ''))");
@@ -3785,10 +4043,10 @@ describe("ConversationEventService SSE replay privacy", () => {
     expect(finalPage.items.map((event) => event.sequence_no)).toEqual([201]);
     expect(finalPage.next_cursor).toBeNull();
     expect(fixture.prisma.$queryRaw.mock.calls[0]![0].values).toEqual([
-      0n, 0n, 0n, OWNER_ID, "prepared", "runner_succeeded", 201, CONVERSATION_ID, OWNER_ID,
+      0n, 0n, 0n, "pi", "dsh", OWNER_ID, "prepared", "runner_succeeded", "pi", "dsh", 201, CONVERSATION_ID, OWNER_ID,
     ]);
     expect(fixture.prisma.$queryRaw.mock.calls[1]![0].values).toEqual([
-      200n, 200n, 200n, OWNER_ID, "prepared", "runner_succeeded", 201, CONVERSATION_ID, OWNER_ID,
+      200n, 200n, 200n, "pi", "dsh", OWNER_ID, "prepared", "runner_succeeded", "pi", "dsh", 201, CONVERSATION_ID, OWNER_ID,
     ]);
     expect(fixture.conversations.assertOwner).toHaveBeenCalledTimes(2);
   });
@@ -4638,6 +4896,7 @@ describe("ConversationEventService SSE replay privacy", () => {
           collaborationMode: "default",
           capabilityGeneration: CAPABILITY_GENERATION,
           capabilitiesJson: [persistedCapability],
+          codexThreadId: "codex-thread-1",
         }),
       },
       auditLog: { create: auditCreate },
@@ -4709,6 +4968,7 @@ describe("ConversationEventService SSE replay privacy", () => {
           id: TURN_ID,
           conversationId: CONVERSATION_ID,
           submittedBy: OWNER_ID,
+          codexThreadId: "codex-thread-1",
           codexTurnId: "codex-turn-1",
           status: "running",
           capabilityGeneration: CAPABILITY_GENERATION,
@@ -4941,6 +5201,7 @@ describe("ConversationEventService SSE replay privacy", () => {
           id: TURN_ID,
           conversationId: CONVERSATION_ID,
           submittedBy: OWNER_ID,
+          codexThreadId: "codex-thread-1",
           codexTurnId: "codex-turn-1",
           status: "running",
           taskKind: "turn",
@@ -5331,6 +5592,7 @@ describe("ConversationEventService SSE replay privacy", () => {
       id: TURN_ID,
       conversationId: CONVERSATION_ID,
       submittedBy: OWNER_ID,
+      codexThreadId: "codex-thread-1",
       codexTurnId: "codex-turn-1",
       status: "running",
       taskKind: "turn",
@@ -6446,7 +6708,7 @@ function memoryUsagePayload() {
     conversation_id: CONVERSATION_ID,
     operation: "extract",
     model: "gpt-memory",
-    measurement_method: "provider",
+    measurement_method: "provider" as const,
     token_usage: {
       total_tokens: 50,
       input_tokens: 40,
@@ -6475,6 +6737,88 @@ function textDeltaRows(entries: ReturnType<typeof textDeltaEntry>[]): StoredEven
     ...eventRow(BigInt(index + 1)), id: deliveryId, eventType: event.method,
     payloadJson: { schema_version: 2, source: "codex_app_server", method: event.method, params: event.params },
   }));
+}
+
+function harnessDelta(harness: RunnerHarnessTurnEvent["harness"]): Extract<RunnerHarnessTurnEvent, { eventType: "conversation.message.delta" }> {
+  return {
+    harness,
+    turnId: TURN_ID,
+    runtimeGeneration: HARNESS_GENERATION,
+    visibility: "user_visible",
+    eventType: "conversation.message.delta",
+    payload: { schema_version: 1, item_id: "assistant-item", delta: "正文🙂" },
+  };
+}
+
+function harnessUsage(harness: RunnerHarnessTurnEvent["harness"]): Extract<RunnerHarnessTurnEvent, { eventType: "linksense/harness/usage" }> {
+  const { request_id, model, measurement_method, token_usage, pricing, observed_at } = memoryUsagePayload();
+  return {
+    harness,
+    turnId: TURN_ID,
+    runtimeGeneration: HARNESS_GENERATION,
+    visibility: "internal_sanitized",
+    eventType: "linksense/harness/usage",
+    payload: { request_id, model, measurement_method, token_usage, pricing, observed_at },
+  };
+}
+
+type HarnessTerminalEvent = Extract<RunnerHarnessTurnEvent, { eventType: "conversation.status.changed" }>;
+
+function harnessTerminal(
+  harness: RunnerHarnessTurnEvent["harness"],
+  status: HarnessTerminalEvent["payload"]["turn_status"],
+): HarnessTerminalEvent {
+  return {
+    ...harnessDelta(harness),
+    eventType: "conversation.status.changed",
+    payload: { schema_version: 1, turn_status: status },
+  };
+}
+
+function harnessEventFixture(harness: RunnerHarnessTurnEvent["harness"], knowledgeSources?: TurnKnowledgeSourceStore) {
+  const fixture = eventFixture();
+  const conversation = {
+    id: CONVERSATION_ID,
+    ownerId: OWNER_ID,
+    codexThreadId: null,
+    aiHarness: harness,
+    runtimeGeneration: HARNESS_GENERATION,
+  };
+  const running: Omit<ReturnType<typeof turnRow>, "codexThreadId" | "codexTurnId" | "idempotencyKey"> & {
+    codexThreadId: null;
+    codexTurnId: null;
+    idempotencyKey: null;
+  } = {
+    ...turnRow(),
+    codexThreadId: null,
+    codexTurnId: null,
+    idempotencyKey: null,
+  };
+  const readHarnessTurnState = vi.fn<() => Promise<RunnerHarnessStatus>>().mockResolvedValue({ status: "running" });
+  const reconcile = vi.fn();
+  const resolveRecoveryRuntime = vi.fn();
+  const findTurn = vi.fn(async (): Promise<typeof running | null> => running);
+  const recordModelUsage = vi.fn(async () => ({ recorded: true }));
+  const service = new ConversationEventService(
+    {
+      ...fixture.prisma,
+      auditLog: { ...fixture.prisma.auditLog, create: fixture.tx.auditLog.create },
+      conversation: { findUnique: vi.fn(async () => conversation) },
+      conversationTurn: { ...fixture.prisma.conversationTurn, findUnique: findTurn },
+    } as never,
+    fixture.redis as never,
+    {
+      ...fixture.conversations,
+      resolveRecoveryRuntime,
+      runnerForRecovery: () => ({ confirmRecovery: fixture.confirmRecovery, readHarnessTurnState, reconcile }),
+    } as never,
+    undefined,
+    knowledgeSources,
+    { captureTokenUsage: vi.fn(), recordModelUsage },
+  );
+  const transactionFindTurn = vi.fn(async (): Promise<typeof running | null> => running);
+  Object.assign(fixture.tx.conversationTurn, { findUnique: transactionFindTurn });
+  return { ...fixture, service, conversation, findTurn, transactionFindTurn, running, readHarnessTurnState, reconcile, resolveRecoveryRuntime, recordModelUsage };
 }
 
 function eventFixture(

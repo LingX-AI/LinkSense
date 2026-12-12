@@ -117,18 +117,20 @@ test ! -e /absolute/path/to/linksense-github/design-qa.md
 
 ## 安装、修复和升级门禁
 
-`installation-smoke` 的八个任务覆盖 Core / Full × 原生 amd64 / arm64 × strict / compatible CPU 模式。任务只读取本次候选镜像和安装附件，不创建 Release 或正式镜像标签。它通过本地 HTTPS 服务提供未经修改的候选附件，保留证书验证、清单校验和、真实 Docker Compose、数据库迁移和依赖服务。测试从仓库中的一键入口进入，实际下载并执行附件中的安装器，不以模拟 Docker 或 curl 代替安装。
+`installation-smoke` 在原生 amd64 / arm64 上分别验证 Core、Full 的 Codex、Pi、DSH 安装。Codex 从两种 CPU 模式分别安装；Pi 和 DSH 从 strict 安装，在同版本升级时也验证切换到 compatible。安装门禁核对 `.env`、API 和 Runner 容器配置，以及网关 `/api/v1/system/bootstrap` 返回的运行时，并在重复安装、修复和升级后检查选择是否保留；旧版没有运行时选择时，升级仍使用 Codex。任务只读取本次候选镜像和安装附件，不创建 Release 或正式镜像标签。它通过本地 HTTPS 服务提供未经修改的候选附件，保留证书验证、清单校验和、真实 Docker Compose、数据库迁移和依赖服务。测试从仓库中的一键入口进入，实际下载并执行附件中的安装器，不以模拟 Docker 或 curl 代替安装。
 
 验收包括：全新安装、管理员初始化和登录、未授权访问拒绝、重复安装、停止服务后的修复、损坏 tokenizer 权限后的修复、同版本升级不重启，以及上一已发布版本的数据升级。Full 还执行真实中英文 OCR、Hybrid Chunker、Elasticsearch 关键词和向量检索。修复及升级前后核对管理员身份、MinIO 对象、Redis 数据、用户文件、数据卷身份和密钥；升级产生的 PostgreSQL 备份必须可被 `pg_restore --list` 读取。
+
+全新安装支持运行时选择的候选版本后，通过公开 API 完成首轮，再用已安装的 `linksense restart` 替换 Worker。重启后核对旧回复和数据卷，验证生成中收到正文、停止后上游模型连接关闭，以及在原会话继续追问。跨版本验收在上一正式版本完成首轮，执行真实升级后检查旧回复，再在同一会话追问。两项验收都要求追问在新的 Worker 上运行，核对其镜像摘要和运行时，并验证追问仍携带首轮的输入与回复；Codex 还必须沿用原生线程 ID。推理由隔离的测试模型提供，不使用外部模型凭据；这项检查不替代正式模型服务的业务验收。
 
 准备阶段固定上一正式版本。升级夹具使用该版本未经修改的镜像、配置、数据库迁移和状态写入函数，建立管理员与持久化测试数据，再通过本次真实 `upgrade.sh` 升级。夹具初始化不执行旧版有缺陷的 Full readiness / OCR 判断，因此它用于验证既有状态的升级，不代表旧版一键安装通过。目标版本的全新安装、升级和修复始终执行全部原生检查。首次发布没有上一正式版本时仅无升级夹具，其他检查照常执行。
 
 Full 的 Docling 基线使用 Serve 1.40.0、Core 2.108.0 和 Jobkit 3.10.0，文档契约固定为 DoclingDocument 1.12.0。Core 2.108.0 保留表格切分时计足标题 token 的修复，并包含后续的标题上下文保留修复；Full 安装验收会用一份带标题的长表格检查片段是否超限。基线镜像与后端契约必须一起更新。既有已索引文档保留原有索引与切块来源，解析器摘要变化后重试或重新处理会从原文件重新解析。索引重建沿用文档自身已保存的来源信息。
 
-失败报告保存在 `installation-<edition>-<architecture>` artifact 中，包含阶段结果和脱敏输出，不上传 `.env`、初始化凭据、数据库备份或用户数据。验收程序仅允许空的专用 Docker daemon，并清理自己创建的测试资源。独立测试主机可复用相同入口：
+失败报告保存在 `installation-<edition>-<architecture>-<cpu-mode>-<harness>` artifact 中，包含阶段结果和脱敏输出，不上传 `.env`、初始化凭据、数据库备份或用户数据。验收程序仅允许空的专用 Docker daemon，并清理自己创建的测试资源。独立测试主机可复用相同入口；不指定运行时则验证默认的 Codex：
 
 ```bash
-sudo env PATH="$PATH" node scripts/release-installation-smoke.mjs \
+sudo env PATH="$PATH" LINKSENSE_AI_HARNESS=pi node scripts/release-installation-smoke.mjs \
   /path/to/candidate-assets full /path/to/reports /path/to/previous-release-assets
 ```
 

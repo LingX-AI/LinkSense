@@ -2,7 +2,8 @@ import { randomUUID } from "node:crypto";
 import Fastify, { type FastifyReply } from "fastify";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AppError } from "../src/lib/errors.js";
-import { RUNNER_EVENT_BATCH_MAX_COUNT } from "@linksense/shared";
+import { sendAppError } from "../src/lib/http.js";
+import { RUNNER_EVENT_BATCH_MAX_COUNT, runtimeServiceSessionHeader } from "@linksense/shared";
 import { internalRunnerRoutes } from "../src/modules/events/routes.js";
 import type { AppServices } from "../src/services.js";
 
@@ -25,23 +26,46 @@ function batch() {
 
 async function fixture(onRequest?: (reply: FastifyReply) => void) {
   const ingest = vi.fn<(...args: unknown[]) => Promise<{ accepted: boolean }>>().mockResolvedValue({ accepted: true });
+  const ingestHarnessEvent = vi.fn<(...args: unknown[]) => Promise<{ accepted: boolean }>>().mockResolvedValue({ accepted: true });
   const ingestTextDeltaBatch = vi.fn<(...args: unknown[]) => Promise<{ accepted: boolean }>>().mockResolvedValue({ accepted: true });
   const assertOwner = vi.fn<(...args: unknown[]) => Promise<void>>().mockResolvedValue(undefined);
   const settleStartOperation = vi.fn().mockResolvedValue(true);
   const app = Fastify();
   apps.push(app);
+  app.setErrorHandler((error, request, reply) => sendAppError(reply, request, error));
   app.addHook("onRequest", async (_request, reply) => { onRequest?.(reply); });
   await app.register(internalRunnerRoutes, { services: {
-    config: { runnerSharedSecret: secret }, conversations: { assertOwner, settleStartOperation }, events: { ingest, ingestTextDeltaBatch },
+    config: { runnerSharedSecret: secret }, conversations: { assertOwner, settleStartOperation }, events: { ingest, ingestTextDeltaBatch, ingestHarnessEvent },
   } as unknown as AppServices });
   const send = (payload: Record<string, unknown>, headers: Record<string, string> = {}) => app.inject({
     method: "POST", url: "/runner/events", payload,
     headers: { authorization: `Bearer ${secret}`, "x-linksense-owner-id": ownerId, ...headers },
   });
-  return { app, ingest, ingestTextDeltaBatch, assertOwner, settleStartOperation, send };
+  return { app, ingest, ingestTextDeltaBatch, ingestHarnessEvent, assertOwner, settleStartOperation, send };
 }
 
 describe("ordered runner event batches", () => {
+  it("accepts alternative harness events only from the personal worker", async () => {
+    const { ingest, ingestHarnessEvent, assertOwner, send } = await fixture();
+    const deliveryId = randomUUID();
+    const event = {
+      harness: "dsh", turnId: randomUUID(), runtimeGeneration: randomUUID(),
+      eventType: "conversation.message.delta", visibility: "user_visible",
+      payload: { schema_version: 1, item_id: "assistant-item", delta: "正文" },
+    };
+    const payload = { conversationId, events: [{ deliveryId, event }] };
+    const denied = await send(payload, { [runtimeServiceSessionHeader]: randomUUID() });
+    expect(denied.statusCode).toBe(403);
+    expect(denied.json().error_code).toBe("FORBIDDEN");
+    expect(assertOwner).not.toHaveBeenCalled();
+    expect(ingestHarnessEvent).not.toHaveBeenCalled();
+
+    const accepted = await send(payload);
+    expect(accepted.json().data.accepted_delivery_ids).toEqual([deliveryId]);
+    expect(ingestHarnessEvent).toHaveBeenCalledExactlyOnceWith(ownerId, conversationId, event, deliveryId);
+    expect(ingest).not.toHaveBeenCalled();
+  });
+
   it("authenticates and scopes startup notifications independently of blocked event ingestion", async () => {
     const { app, assertOwner, settleStartOperation, ingest } = await fixture();
     const payload = { conversationId, projectionTurnId: randomUUID(), runtimeGeneration: randomUUID() };

@@ -232,7 +232,9 @@ export const errorMessages: Record<ErrorCode, string> = {
   "TURN_START_CLOSED": "O envio anterior foi encerrado. Esta solicitação não foi executada. Envie-a novamente.",
   "RUNNER_UNAVAILABLE": "O serviço de execução está indisponível. Tente novamente mais tarde.",
   "RUNNER_OPERATION_UNCERTAIN": "Ainda não foi confirmado se o seu Mac executou esta operação. Aguarde a atualização do status antes de enviá-la novamente.",
-
+  "AI_HARNESS_UNSUPPORTED": "O ambiente de execução de IA configurado não oferece suporte a esta ação.",
+  "AI_HARNESS_SELECTION_REQUIRED": "Escolha um agente padrão antes de criar uma tarefa.",
+  "AI_HARNESS_TURN_FAILED": "A execução da IA não foi concluída. Revise o conteúdo salvo antes de continuar.",
   "DEPLOYMENT_STOPPED": "Esta tarefa foi interrompida para uma atualização do sistema. O conteúdo existente foi mantido. Revise o progresso antes de continuar manualmente.",
   "EXECUTION_SERVICE_INCOMPATIBLE": "As versões do serviço de execução são incompatíveis. Tente novamente mais tarde. Se o problema persistir, entre em contato com um administrador.",
   "AUTH_INVALID_CREDENTIALS": "E-mail ou senha inválidos.",
@@ -293,6 +295,7 @@ export const errorMessages: Record<ErrorCode, string> = {
 
 export const auditMessages = {
   "actions": {
+    default_ai_harness_selected: "Agente padrão selecionado",
     "web_search_settings_updated": "Configurações de pesquisa na web atualizadas",
     organization_memory_settings_updated: "Configurações da memória da organização atualizadas",
     organization_memory_proposal_submitted: "Proposta de memória da organização enviada",

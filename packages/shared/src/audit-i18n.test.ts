@@ -8,8 +8,15 @@ import {
   auditTranslationKey,
   auditTranslationResource,
 } from "./audit-i18n.js"
+import { supportedLocales } from "./common.js"
 
 describe("audit i18n catalog", () => {
+  it.each(supportedLocales)("localizes the default agent audit entry in %s", (locale) => {
+    const key = auditTranslationKey("actions", "default_ai_harness_selected")
+    expect(auditActionCodes).toContain("default_ai_harness_selected")
+    expect(auditFlatTranslations(locale)[key]).toBeTruthy()
+  })
+
   it.each(["zh-CN", "en-US"] as const)("localizes all application distribution actions and their target in %s", (locale) => {
     const translations = auditFlatTranslations(locale)
     const actions = ["application_installed", "application_installation_updated", "application_share_modes_updated",

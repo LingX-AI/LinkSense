@@ -46,6 +46,13 @@ cp deploy/development/env.host.example .env.host
 最小配置不要填写 MinIO、Elasticsearch 或 Docling 变量。本地对象保存在
 `LINKSENSE_USER_DATA_ROOT/.object-storage`；默认根目录是仓库内的 `.data/users`。
 
+要验证 Agent 选择，请不要设置 `LINKSENSE_AI_HARNESS`，初始化后打开
+**系统设置 → 默认 Agent**。如需覆盖新建普通任务的默认 Agent，在 `.env.host` 中把
+`LINKSENSE_AI_HARNESS` 设为 `codex`、`pi` 或 `dsh`。文件值优先于终端环境变量。
+使用 `pnpm dev` 时改在 `.env` 中设置。`pnpm dev:host` 首次启动时会把锁定版本的
+DSH 安装到 `LINKSENSE_USER_DATA_ROOT/.dsh-runtime`，后续启动会复用该安装。
+已有任务仍使用自己的 Agent。
+
 ### 启动和停止
 
 ```bash

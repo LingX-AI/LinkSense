@@ -22,6 +22,7 @@ COPY apps/docs/package.json apps/docs/package.json
 COPY apps/runner/package.json apps/runner/package.json
 COPY apps/web/package.json apps/web/package.json
 COPY packages/shared/package.json packages/shared/package.json
+COPY packages/ai-adapter/package.json packages/ai-adapter/package.json
 # Share downloaded packages across root-owned builds even after a lockfile edit.
 ARG TARGETARCH
 ARG TARGETVARIANT
@@ -31,9 +32,10 @@ RUN --mount=type=cache,id=linksense-pnpm-node24-${TARGETARCH}${TARGETVARIANT}-ro
 FROM dependencies AS build
 COPY apps/runner apps/runner
 COPY packages/shared packages/shared
+COPY packages/ai-adapter packages/ai-adapter
 COPY --chmod=0644 deploy/docker/runner-runtime-smoke.mjs /tmp/runner-runtime-smoke.mjs
 COPY --chmod=0755 deploy/docker/prune-production-deploy.sh /usr/local/bin/prune-production-deploy
-RUN pnpm --filter @linksense/shared build \
+RUN pnpm --filter '@linksense/ai-adapter...' build \
   && pnpm --filter @linksense/runner build
 # Legacy deploy also installs packages; keep access to the same download store.
 # The workspace-root Prisma CLI and its peers are build-time only and are not
@@ -46,6 +48,23 @@ RUN --mount=type=cache,id=linksense-pnpm-node24-${TARGETARCH}${TARGETVARIANT}-ro
   && cd /opt/linksense-runner \
   && setpriv --reuid=1001 --regid=1000 --clear-groups \
     env NODE_OPTIONS= node /tmp/runner-runtime-smoke.mjs /opt/linksense-runner
+
+FROM build AS dsh-bootstrap
+RUN node --input-type=module -e 'import { writeDshBootstrap } from "./packages/ai-adapter/dist/index.js"; await writeDshBootstrap("/opt/linksense/dsh");'
+
+# Install native dependencies on the same OS and architecture as the Worker.
+# Nothing in this prefix is writable by the task identity or installed at runtime.
+FROM ${BASELINE_WORKER_IMAGE} AS dsh-runtime
+ARG LINKSENSE_NODE_PACKAGE_REGISTRY_URL
+ARG TARGETARCH
+ARG TARGETVARIANT
+WORKDIR /opt/linksense/dsh
+COPY --from=dsh-bootstrap /opt/linksense/dsh ./
+RUN --mount=type=cache,id=linksense-pnpm-node24-${TARGETARCH}${TARGETVARIANT}-root,target=/pnpm/store,sharing=locked \
+  NPM_CONFIG_REGISTRY="${LINKSENSE_NODE_PACKAGE_REGISTRY_URL}" \
+  pnpm install --prod --frozen-lockfile --prefer-offline --store-dir=/pnpm/store --package-import-method=copy \
+  && install -d -m 0755 workspace \
+  && chmod -R u=rwX,go=rX /opt/linksense/dsh
 
 # The controller is trusted infrastructure. It owns the Docker Engine socket
 # and never executes Codex, skill scripts, or user package managers.
@@ -96,11 +115,16 @@ COPY --chown=root:root --chmod=0444 deploy/codex-home-template/config.toml /opt/
 RUN setpriv --reuid=1000 --regid=1000 --clear-groups \
   test -r /opt/linksense/codex-home-template/config.toml
 COPY --link --from=build --chown=root:root /opt/linksense-runner /app/
+COPY --from=dsh-runtime --chown=root:root /opt/linksense/dsh /opt/linksense/dsh
 COPY --chown=root:root --chmod=0444 deploy/docker/worker-isolation-smoke.mjs /opt/linksense/worker-isolation-smoke.mjs
+COPY --chown=root:root --chmod=0444 packages/ai-adapter/tests/dsh-runtime-smoke.mjs /app/dsh-runtime-smoke.mjs
+COPY --chown=root:root --chmod=0444 packages/ai-adapter/tests/fixtures/core-mcp-fixture-server.mjs /app/fixtures/core-mcp-fixture-server.mjs
+RUN chmod 0555 /app/fixtures
 WORKDIR /app
 ENV NODE_ENV=production
 ENV HOME=/home/linksense
 ENV CODEX_HOME=/home/linksense/.codex
+ENV LINKSENSE_DSH_BOOTSTRAP_DIR=/opt/linksense/dsh
 ENV PYTHON_BASE_VENV=/opt/linksense/runtime/python
 ENV LINKSENSE_PYTHON_BASE_SITE_PACKAGES=/opt/linksense/runtime/python/lib/python3.12/site-packages
 ENV LINKSENSE_USER_PYTHON_VENV=/home/linksense/.local/share/linksense/python/.venv
@@ -113,6 +137,9 @@ ENV MPLCONFIGDIR=/tmp/matplotlib
 ENV XDG_CACHE_HOME=/tmp/cache
 RUN setpriv --reuid=1001 --regid=1000 --clear-groups env NODE_OPTIONS= \
   node --input-type=module -e 'import { assertCodexRuntimeVersion } from "./dist/codex/runtime-version.js"; await assertCodexRuntimeVersion({ command: "codex" });'
+RUN setpriv --reuid=1001 --regid=1000 --clear-groups env NODE_OPTIONS= \
+  node --input-type=module -e 'import { assertDshRuntime } from "@linksense/ai-adapter"; await assertDshRuntime("/opt/linksense/dsh");' \
+  && setpriv --reuid=1001 --regid=1000 --clear-groups sh -eu -c 'test -x /opt/linksense/dsh/node_modules/.bin/dsh && test ! -w /opt/linksense/dsh && test ! -w /opt/linksense/dsh/workspace'
 RUN uv venv --python /opt/linksense/runtime/python/bin/python /tmp/linksense-user-python-smoke \
   && printf '%s\n' "$LINKSENSE_PYTHON_BASE_SITE_PACKAGES" > /tmp/linksense-user-python-smoke/lib/python3.12/site-packages/linksense-public-runtime.pth \
   && /tmp/linksense-user-python-smoke/bin/python -c "import bs4, docx, httpx, jinja2, lxml, matplotlib, numpy, openpyxl, pandas, pdfplumber, PIL, pptx, pypdf, reportlab, requests, xlsxwriter, yaml" \

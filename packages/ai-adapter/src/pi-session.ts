@@ -1,0 +1,206 @@
+import { readFile, writeFile } from "node:fs/promises";
+import { isAbsolute } from "node:path";
+
+import {
+  HarnessCapabilityUnsupportedError,
+  type HarnessV1ResumeSessionState,
+  type HarnessV1Session,
+  type HarnessV1StartOptions,
+} from "@ai-sdk/harness";
+import {
+  modelContextWindowSchema,
+  modelIdentifierSchema,
+  reasoningEffortSchema,
+  type ReasoningEffort,
+} from "@linksense/shared";
+import { z } from "zod";
+
+import { createPi } from "./registry.js";
+import { createWorkspaceSandbox } from "./workspace-sandbox.js";
+
+type OpenPiSessionInput = {
+  sessionId: string;
+  workspace: string;
+  nativeHistoryPath?: string;
+  readableAttachmentPaths?: readonly string[];
+  gatewayBaseUrl: string;
+  gatewayToken: string;
+  model: string;
+  contextWindow?: number;
+  reasoningEffort: ReasoningEffort;
+  /**
+   * Pi-native MCP server definitions, keyed by server name. LinkSense passes
+   * its core business-tool server here; tools are named `mcp__<server>__<tool>`.
+   */
+  mcpServers?: Record<string, unknown>;
+  resumeFrom?: HarnessV1ResumeSessionState;
+  signal: AbortSignal;
+};
+
+const piSessionConfigurationSchema = z.object({
+  sessionId: z.uuid(),
+  workspace: z.string().refine(isAbsolute),
+  nativeHistoryPath: z.string().refine(isAbsolute).optional(),
+  readableAttachmentPaths: z.array(z.string().refine(isAbsolute)).optional(),
+  gatewayBaseUrl: z.string()
+    .regex(/^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}\/v1$/u)
+    .refine((url) => URL.canParse(url)),
+  gatewayToken: z.string().regex(/^[\w-]{43}$/u),
+  model: modelIdentifierSchema,
+  contextWindow: modelContextWindowSchema.optional(),
+  reasoningEffort: reasoningEffortSchema,
+});
+
+const piResumeSchema = z.strictObject({
+  type: z.literal("resume-session"),
+  harnessId: z.literal("pi"),
+  specificationVersion: z.literal("harness-v1"),
+  data: z.json(),
+});
+
+const piCompletedJournalSchema = z.strictObject({
+  entries: z.tuple([z.object({ type: z.literal("session"), id: z.string() })], z.unknown()),
+});
+const piDiskHistorySchema = z.strictObject({
+  sessionId: z.uuid(),
+  historyOnDisk: z.literal(true),
+});
+
+export async function openPiSession(
+  input: OpenPiSessionInput,
+): Promise<{ session: HarnessV1Session; model: string }> {
+  input.signal.throwIfAborted();
+  const parsed = piSessionConfigurationSchema.safeParse(input);
+  if (!parsed.success || parsed.data.model !== input.model) {
+    throw new Error("Invalid Pi session configuration");
+  }
+  const { sessionId, workspace, nativeHistoryPath, readableAttachmentPaths, gatewayBaseUrl, gatewayToken, model, contextWindow, reasoningEffort } = parsed.data;
+  if (reasoningEffort === "ultra") {
+    throw unsupported("Pi does not support the ultra reasoning level");
+  }
+
+  const harness = createPi({
+    auth: {},
+    reattachInProcess: false,
+    thinkingLevel: reasoningEffort,
+    ...(readableAttachmentPaths?.length
+      ? { fileToolPathPolicy: { readableRoots: readableAttachmentPaths } }
+      : {}),
+    ...(input.mcpServers === undefined
+      ? {}
+      : {
+          // Match Codex's core tool budget: human-blocking calls (forms and
+          // confirmations) wait on the turn's cancellation, not a client timer.
+          mcpServers: Object.fromEntries(Object.entries(input.mcpServers).map(
+            ([name, server]) => [name, withPiCoreToolTimeout(server)],
+          )),
+        }),
+    providers: {
+      linksense: {
+        baseUrl: gatewayBaseUrl,
+        api: "openai-responses",
+        apiKey: gatewayToken,
+        models: [{
+          id: model,
+          name: model,
+          reasoning: true,
+          thinkingLevelMap: { xhigh: "xhigh", max: "max" },
+          input: ["text"],
+          // The programmatic registration requires fields that models.json defaults.
+          contextWindow: contextWindow ?? 128_000,
+          maxTokens: 16_384,
+          cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+        }],
+      },
+    },
+  });
+  let resumeFrom: HarnessV1ResumeSessionState | undefined;
+  if (input.resumeFrom !== undefined) {
+    const envelope = piResumeSchema.safeParse(input.resumeFrom);
+    if (!envelope.success) throw new Error("Invalid Pi resume state");
+    const receipt = piDiskHistorySchema.safeParse(envelope.data.data);
+    let history = envelope.data.data;
+    if (receipt.success) {
+      if (receipt.data.sessionId !== sessionId || !nativeHistoryPath) throw new Error("Invalid Pi resume state");
+      history = z.json().parse(JSON.parse(await readFile(nativeHistoryPath, "utf8")));
+    }
+    const journal = piCompletedJournalSchema.safeParse(history);
+    const schema = harness.lifecycleStateSchema;
+    if (
+      !journal.success ||
+      journal.data.entries[0].id !== sessionId ||
+      !schema ||
+      !("~standard" in schema) ||
+      (await schema["~standard"].validate(history)).issues !== undefined
+    ) {
+      throw new Error("Invalid Pi resume state");
+    }
+    resumeFrom = { ...envelope.data, data: history };
+  }
+  input.signal.throwIfAborted();
+  // Pi's builtin read, write, edit, and bash tools run against the task
+  // workspace with the same permissive mode Codex uses. The Worker container
+  // provides the isolation boundary.
+  const session = await harness.doStart({
+    sessionId,
+    sessionWorkDir: workspace,
+    sandboxSession: createWorkspaceSandbox(workspace),
+    permissionMode: "allow-all",
+    abortSignal: input.signal,
+    ...(resumeFrom === undefined ? {} : { resumeFrom }),
+  });
+  if (input.signal.aborted) {
+    await session.doDestroy();
+    input.signal.throwIfAborted();
+  }
+
+  const scopedModel = `linksense/${model}`;
+  const rejectContinuation = async (): Promise<never> => {
+    throw unsupported("Continuing an unfinished Pi turn is not supported");
+  };
+  return {
+    model: scopedModel,
+    session: {
+      ...session,
+      async doPromptTurn(options) {
+        if (options.model !== undefined && options.model !== scopedModel) {
+          throw unsupported("Pi session only accepts the authorized model");
+        }
+        const signal = options.abortSignal
+          ? AbortSignal.any([input.signal, options.abortSignal])
+          : input.signal;
+        signal.throwIfAborted();
+        return session.doPromptTurn({ ...options, model: scopedModel, abortSignal: signal });
+      },
+      async doStop() {
+        const checkpoint = await session.doStop();
+        if (!nativeHistoryPath) return checkpoint;
+        // Keep the full native journal in the runtime's private file. The
+        // Runner persists it atomically with the receipt once the turn settles.
+        await writeFile(nativeHistoryPath, JSON.stringify(checkpoint.data), { mode: 0o600 });
+        return { ...checkpoint, data: { sessionId, historyOnDisk: true } };
+      },
+      doContinueTurn: rejectContinuation,
+      doSuspendTurn: rejectContinuation,
+      async doCompact() {
+        throw unsupported("Manual Pi compaction is not supported");
+      },
+    },
+  };
+}
+
+function unsupported(message: string): HarnessCapabilityUnsupportedError {
+  return new HarnessCapabilityUnsupportedError({ harnessId: "pi", message });
+}
+
+/**
+ * Human-blocking core tools (forms, confirmations) wait on the turn's
+ * cancellation, matching Codex's effectively unbounded core tool timeout.
+ * Pi measures its per-request budget in seconds, but its timer must stay
+ * within Node's 32-bit millisecond range: 24 days is effectively unbounded
+ * for a turn, which the caller's abort signal ends.
+ */
+function withPiCoreToolTimeout(server: unknown): unknown {
+  if (typeof server !== "object" || server === null || Array.isArray(server)) return server;
+  return { ...server, timeout: 24 * 24 * 60 * 60 };
+}

@@ -23,6 +23,19 @@ bootstrap_download() {
   esac
 }
 bootstrap_download "$base/install-core.sh" "$tmp/install-core.sh"
+if [ "${1:-}" != --check-network ] && [ "${LINKSENSE_AI_HARNESS:-codex}" != codex ] &&
+    ! grep -Fqx '# RESOURCE_AI_HARNESS_FORMAT=1' "$tmp/install-core.sh"; then
+  case "${LINKSENSE_CLI_LANGUAGE:-${LANG:-zh-CN}}" in
+    en*) message='This release does not support LINKSENSE_AI_HARNESS. Choose a release that supports your runtime, or use Codex.' ;;
+    es*) message='Esta versión no admite LINKSENSE_AI_HARNESS. Elige una versión compatible con el entorno de ejecución seleccionado o usa Codex.' ;;
+    pt*) message='Esta versão não aceita LINKSENSE_AI_HARNESS. Escolha uma versão compatível com o ambiente de execução selecionado ou use o Codex.' ;;
+    fr*) message='Cette version ne prend pas en charge LINKSENSE_AI_HARNESS. Choisissez une version compatible avec le moteur sélectionné ou utilisez Codex.' ;;
+    ja*) message='このリリースは LINKSENSE_AI_HARNESS に対応していません。選択したランタイムに対応するリリースを選ぶか、Codex を使用してください。' ;;
+    *) message='此版本不支持 LINKSENSE_AI_HARNESS。请选择支持所选运行时的版本，或使用 Codex。' ;;
+  esac
+  printf '%s\n' "$message" >&2
+  exit 64
+fi
 if [ "${1:-}" = --check-network ] && ! grep -q -- '--check-network)' "$tmp/install-core.sh"; then
   if bootstrap_download https://linksense.org/raw/LingX-AI/linksense/d995c7929f5ebae655921359fed341c10c68e8cc/deploy/release/linksense-host.sh "$tmp/linksense-host.sh" 2>/dev/null ||
     bootstrap_download https://raw.githubusercontent.com/LingX-AI/linksense/d995c7929f5ebae655921359fed341c10c68e8cc/deploy/release/linksense-host.sh "$tmp/linksense-host.sh" 2>/dev/null; then

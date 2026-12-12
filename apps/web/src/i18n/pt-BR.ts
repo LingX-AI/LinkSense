@@ -2448,6 +2448,7 @@ export const ptBR = {
     chooseReasoningModel: "Escolher modelo de raciocínio",
     resetReasoningEffort: "Redefinir esforço de raciocínio para o padrão",
     modelNotConfigured: "Serviço de modelos não configurado",
+    modelUnavailableForAgent: "Nenhum modelo disponível para este agente",
     reasoningEffort: "Esforço de raciocínio",
     modelContextUsagePercent: "{{percent}}% usados",
     modelContextUsageLabel: "Contexto {{used}} / {{total}} ({{percent}}%)",
@@ -5072,6 +5073,27 @@ export const ptBR = {
       registration: "Cadastro aberto",
       login: "Métodos de acesso",
       maintenance: "Manutenção do sistema",
+    },
+    aiHarness: {
+      title: "Agente padrão",
+      description:
+        "Novas tarefas comuns usam o agente escolhido aqui. As tarefas existentes continuam usando o agente original.",
+      current: "Agente padrão atual",
+      currentChoice: "Este é o agente padrão atual.",
+      choose: "Escolha um agente",
+      fullFeatures: "Oferece suporte a tarefas de texto, arquivos, ferramentas, planos e objetivos.",
+      textTasks:
+        "Oferece suporte a tarefas de texto, mensagens de acompanhamento, anexos, bases de conhecimento, ferramentas de negócio do LinkSense e leitura, gravação e execução de comandos no espaço de trabalho; recursos avançados de tarefa, como planos e metas, ainda não estão disponíveis.",
+      unavailable: "Indisponível no ambiente de execução atual.",
+      noneAvailable: "Nenhum agente está disponível. Verifique o serviço de execução e recarregue esta página.",
+      environmentOverride: "Uma variável de ambiente define o agente padrão. Não é possível alterá-lo aqui.",
+      selectionRequired: "Escolha um agente padrão antes de começar a usar o LinkSense.",
+      waitingForAdministrator:
+        "Você poderá criar tarefas assim que um administrador escolher o agente padrão.",
+      upgradeNotice: "O LinkSense foi atualizado. Você pode trocar o agente padrão aqui; {{current}} continua selecionado até você trocar.",
+      goToSettings: "Escolher",
+      save: "Salvar agente padrão",
+      saved: "Agente padrão salvo.",
     },
     concurrency: {
       title: "Tarefas simultâneas",

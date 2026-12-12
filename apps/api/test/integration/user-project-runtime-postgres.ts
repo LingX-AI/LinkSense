@@ -14,6 +14,7 @@ import { executionPrincipalStatus } from "../../src/lib/execution-principal.js";
 import { ProjectRepository } from "../../src/modules/projects/repository.js";
 import { ProjectService } from "../../src/modules/projects/service.js";
 import { convertApplicationEnvironments, recoverApplicationEnvironments } from "../../src/operations/application-environment-conversion.js";
+import { convertApplicationInstallations } from "../../src/operations/application-installation-conversion.js";
 
 // This test owns a disposable database and never reads application .env files.
 const execute = promisify(execFile);
@@ -58,8 +59,10 @@ try {
   const snapshot = { conversation: { id: task, category_id: project, title: 'Existing task' }, messages: [{ content: 'Preserved message' }] };
   await db.$executeRaw`INSERT INTO conversation_shares (id, conversation_id, owner_id, title_snapshot, snapshot_json, updated_at)
     VALUES (${share}::uuid, ${task}::uuid, ${owner}::uuid, 'Existing task', ${JSON.stringify(snapshot)}::jsonb, now())`;
-  await db.conversationTurnStartIntent.create({ data: { projectionTurnId: intent, conversationId: task, ownerId: owner, runtimeGeneration: generation,
-    capabilityGeneration: 'a'.repeat(64), submitMode: 'normal', inputText: 'Pending input', attachmentsJson: [{ id: file, storageBackend: 'workspace', workspaceRelativePath: 'attachments/history.txt' }] } });
+  await db.$executeRaw`INSERT INTO conversation_turn_start_intents
+    (projection_turn_id, conversation_id, owner_id, runtime_generation, capability_generation, submit_mode, input_text, attachments_json)
+    VALUES (${intent}::uuid, ${task}::uuid, ${owner}::uuid, ${generation}::uuid, ${'a'.repeat(64)}, 'normal', 'Pending input',
+      ${JSON.stringify([{ id: file, storageBackend: 'workspace', workspaceRelativePath: 'attachments/history.txt' }])}::jsonb)`;
   const appId = randomUUID(), visitor = randomUUID(), externalTask = randomUUID(), externalAccess = randomUUID(), session = randomUUID();
   await db.$executeRaw`INSERT INTO users (id, email, name, role, status, account_type, updated_at) VALUES (${owner}::uuid, 'owner@example.test', 'Author', 'user', 'active', 'member', now())`;
   await db.$executeRaw`INSERT INTO users (id, email, name, role, status, account_type, preferred_locale, total_credit_limit_micros, updated_at) VALUES (${visitor}::uuid, 'visitor@example.test', 'Existing visitor', 'user', 'active', 'application_external', 'en-US', 2500000, now())`;
@@ -95,7 +98,15 @@ try {
   assert.equal(converted.sortOrder, 9);
   assert.equal(converted.workspaceRelPath, oldWorkspace);
   const after = await db.$queryRaw<Array<{ row: Record<string, unknown> }>>`SELECT to_jsonb(c) AS row FROM conversations c WHERE id = ${task}::uuid`;
-  const expectedRow: Record<string, unknown> = { ...before[0]!.row, project_id: project, application_version_id: null, application_channel: null };
+  const expectedRow: Record<string, unknown> = {
+    ...before[0]!.row,
+    project_id: project,
+    application_version_id: null,
+    application_channel: null,
+    side_chat_parent_id: null,
+    side_chat_reference_json: null,
+    ai_harness: 'codex',
+  };
   delete expectedRow.category_id;
   assert.deepEqual(after[0]?.row, expectedRow);
   assert.deepEqual(await db.$queryRaw`SELECT migration_name, checksum FROM _prisma_migrations WHERE migration_name < ${migrationName} ORDER BY migration_name`, checksums);
@@ -117,8 +128,13 @@ try {
   assert.equal((await db.conversationFile.findUniqueOrThrow({ where: { id: file } })).workspaceRootRelPath, oldWorkspace);
   assert.deepEqual((await db.conversationShare.findUniqueOrThrow({ where: { id: share } })).snapshotJson,
     { ...snapshot, conversation: { id: task, project_id: project, title: 'Existing task' } });
-  assert.deepEqual((await db.conversationTurnStartIntent.findUniqueOrThrow({ where: { projectionTurnId: intent } })).attachmentsJson,
-    [{ id: file, storageBackend: 'workspace', workspaceRelativePath: 'attachments/history.txt', workspaceRootRelPath: oldWorkspace }]);
+  assert.deepEqual(await db.conversationTurnStartIntent.findUniqueOrThrow({
+    where: { projectionTurnId: intent },
+    select: { aiHarness: true, attachmentsJson: true },
+  }), {
+    aiHarness: 'codex',
+    attachmentsJson: [{ id: file, storageBackend: 'workspace', workspaceRelativePath: 'attachments/history.txt', workspaceRootRelPath: oldWorkspace }],
+  });
   assert.equal(await db.user.count(), 1);
   const externalSession = await db.applicationExternalSession.findUniqueOrThrow({ where: { id: session } });
   assert.equal(externalSession.runtimePrincipalId, visitor);
@@ -170,7 +186,7 @@ try {
   assert.equal((await db.application.findUniqueOrThrow({ where: { id: appId } })).publishedVersionId, pinnedVersion);
   assert.equal((await db.applicationVersion.findUniqueOrThrow({ where: { id: pinnedVersion } })).assetsReady, true);
   assert.equal(await executionPrincipalStatus(db, visitor), 'active');
-  await assertRuntimeLayoutReady(db, usersRoot);
+  await assert.rejects(assertRuntimeLayoutReady(db, usersRoot), /MIGRATION_APPLICATION_ENVIRONMENT_REQUIRED/);
   const extraServiceId = randomUUID(), extraFileId = randomUUID();
   const oldServiceWorkspace = `${visitor}/services/${extraServiceId}/home/workspace`;
   await db.conversation.create({ data: { id: extraServiceId, ownerId: visitor, applicationId: appId, applicationNameSnapshot: "Existing app", applicationVersionId: pinnedVersion, title: "Another application task", titleSource: "manual", archiveStatus: "active", workspaceRelPath: oldServiceWorkspace, runtimeGeneration: randomUUID() } });
@@ -182,6 +198,8 @@ try {
   assert.equal((await db.conversation.findUniqueOrThrow({ where: { id: extraServiceId } })).workspaceRelPath, oldServiceWorkspace);
   const appOutput = join(root, "application-conversion");
   await convertApplicationEnvironments({ prisma: db, userDataRoot: usersRoot, outputRoot: appOutput, apply: true });
+  await convertApplicationInstallations({ prisma: db, capabilityRoot, apply: true });
+  await assertRuntimeLayoutReady(db, usersRoot);
   const appWorkspace = `${visitor}/services/${appId}/home/workspace`;
   assert.equal((await db.conversation.findUniqueOrThrow({ where: { id: externalTask } })).workspaceRelPath, appWorkspace);
   assert.equal((await db.conversation.findUniqueOrThrow({ where: { id: extraServiceId } })).workspaceRelPath, appWorkspace);

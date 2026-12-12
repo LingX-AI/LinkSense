@@ -60,6 +60,21 @@ function interpolationTokens(value: string): string[] {
 
 describe("i18n resources", () => {
   it.each(supportedLanguages)(
+    "translates the default Agent settings in %s with Chinese fallback",
+    (locale) => {
+      const fallback = i18n.cloneInstance({ forkResourceStore: true })
+      if (locale !== "zh-CN") fallback.removeResourceBundle(locale, "translation")
+      for (const [key, chinese] of Object.entries(zhCN.admin.aiHarness)) {
+        const path = `admin.aiHarness.${key}`
+        const translated = i18n.getResource(locale, "translation", path)
+        expect(translated, path).toBeTypeOf("string")
+        if (locale !== "zh-CN") expect(translated, path).not.toBe(chinese)
+        expect(fallback.t(path, { lng: locale })).toBe(chinese)
+      }
+    }
+  )
+
+  it.each(supportedLanguages)(
     "provides the Docker CPU usage labels in %s with matching interpolation and Chinese fallback",
     (locale) => {
       const labels = {

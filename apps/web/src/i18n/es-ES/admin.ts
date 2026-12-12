@@ -193,6 +193,27 @@ export const adminMessages = {
       login: "Métodos de inicio de sesión",
       maintenance: "Mantenimiento del sistema",
     },
+    aiHarness: {
+      title: "Agente predeterminado",
+      description:
+        "Las nuevas tareas normales usan el agente elegido aquí. Las tareas existentes conservan su agente original.",
+      current: "Agente predeterminado actual",
+      currentChoice: "Este es el agente predeterminado actual.",
+      choose: "Elige un agente",
+      fullFeatures: "Admite tareas de texto, archivos, herramientas, planes y objetivos.",
+      textTasks:
+        "Admite tareas de texto, mensajes de seguimiento, archivos adjuntos, bases de conocimiento, herramientas de negocio de LinkSense y leer, escribir y ejecutar comandos en el espacio de trabajo; las funciones avanzadas de tarea, como los planes y los objetivos, aún no están disponibles.",
+      unavailable: "No está disponible en el entorno de ejecución actual.",
+      noneAvailable: "No hay agentes disponibles. Comprueba el servicio de ejecución y vuelve a cargar esta página.",
+      environmentOverride: "Una variable de entorno establece el agente predeterminado. No puedes cambiarlo aquí.",
+      selectionRequired: "Elige un agente predeterminado antes de empezar a usar LinkSense.",
+      waitingForAdministrator:
+        "Podrás crear tareas cuando un administrador elija el agente predeterminado.",
+      upgradeNotice: "LinkSense se ha actualizado. Puedes cambiar el agente predeterminado aquí; {{current}} sigue seleccionado hasta que lo cambies.",
+      goToSettings: "Elegir",
+      save: "Guardar agente predeterminado",
+      saved: "Se ha guardado el agente predeterminado.",
+    },
     concurrency: {
       title: "Tareas simultáneas",
       description:

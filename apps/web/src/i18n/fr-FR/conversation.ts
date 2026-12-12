@@ -144,6 +144,7 @@ export const conversation = {
   chooseReasoningModel: "Choisir le modèle de raisonnement",
   resetReasoningEffort: "Rétablir l’effort de raisonnement par défaut",
   modelNotConfigured: "Service de modèles non configuré",
+  modelUnavailableForAgent: "Aucun modèle disponible pour cet agent",
   reasoningEffort: "Effort de raisonnement",
   modelContextUsagePercent: "{{percent}} % utilisés",
   modelContextUsageLabel: "Contexte {{used}} / {{total}} ({{percent}} %)",

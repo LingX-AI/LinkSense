@@ -1,10 +1,262 @@
 import assert from "node:assert/strict"
 import { spawnSync } from "node:child_process"
+import { once } from "node:events"
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import test from "node:test"
-import { assertCleanDaemon, assertPreserved, parseEnvironment, parseInstallTimings, publishedInstallationFixture, readSystemCaBundle, redactOutput, requireProbeCompletion, verificationPassword, verifyInstalledContainers, verifyInstalledResources } from "./release-installation-smoke.mjs"
+import { assertCleanDaemon, assertPreserved, parseEnvironment, parseInstallTimings, publishedInstallationFixture, readSystemCaBundle, redactOutput, requireProbeCompletion, verificationPassword, verifyHarnessTurns, verifyInstalledContainers, verifyInstalledReadiness, verifyInstalledResources, verifyInstalledWorker } from "./release-installation-smoke.mjs"
+import { createHarnessModelFixture, harnessFixtureModel, harnessFixtureTurns } from "./fixtures/installed-harness-model.mjs"
+
+test("readiness alone is insufficient when bootstrap does not report the installed runtime", async () => {
+  const manifest = { RESOURCE_AI_HARNESS_FORMAT: "1" }
+  const request = aiHarness => async route => {
+    if (route === "/system/health/ready") return { status: "ready" }
+    assert.equal(route, "/system/bootstrap")
+    return aiHarness === undefined ? {} : { ai_harness: aiHarness }
+  }
+  for (const harness of ["codex", "pi", "dsh"]) {
+    await verifyInstalledReadiness(request(harness), manifest, harness)
+  }
+  for (const reported of [undefined, "codex", "unknown"]) {
+    await assert.rejects(
+      verifyInstalledReadiness(request(reported), manifest, "pi"),
+      /bootstrap agent runtime/u,
+    )
+  }
+})
+
+test("the published legacy fixture only needs the existing readiness endpoint", async () => {
+  await verifyInstalledReadiness(async route => {
+    assert.equal(route, "/system/health/ready")
+  }, {}, "codex")
+})
+
+test("the release task must use the selected installation's running Worker", () => {
+  const image = `registry.example/worker@sha256:${"a".repeat(64)}`
+  const manifest = { IMAGE_LINKSENSE_WORKER: image, RESOURCE_AI_HARNESS_FORMAT: "1" }
+  const worker = { Config: { Image: image, Env: ["LINKSENSE_AI_HARNESS=dsh"] }, State: { Status: "running" } }
+  assert.doesNotThrow(() => verifyInstalledWorker([worker], manifest, "dsh"))
+  for (const containers of [[], [worker, worker], [
+    { ...worker, Config: { ...worker.Config, Env: ["LINKSENSE_AI_HARNESS=codex"] } },
+  ], [{ ...worker, State: { Status: "exited" } }], [
+    { ...worker, Config: { ...worker.Config, Image: "registry.example/other" } },
+  ]]) assert.throws(() => verifyInstalledWorker(containers, manifest, "dsh"))
+
+  const previous = { IMAGE_LINKSENSE_WORKER: image }
+  const legacyWorker = { ...worker, Config: { Image: image, Env: [] } }
+  assert.doesNotThrow(() => verifyInstalledWorker([legacyWorker], previous, "codex"))
+  assert.throws(() => verifyInstalledWorker([legacyWorker], manifest, "codex"), /runtime/u)
+  assert.throws(() => verifyInstalledWorker([legacyWorker], previous, "dsh"), /runtime/u)
+})
+
+for (const [scenario, failure] of [
+  ["retained history", null],
+  ["lost reply", /expected model reply was not retained/u],
+  ["replaced native turn ID", /original native turn ID changed/u],
+  ["new Codex thread on follow-up", /did not continue its native thread/u],
+]) test(`the upgrade probe handles ${scenario}`, async () => {
+  const id = "01900000-0000-7000-8000-000000000001"
+  const conversation = `/conversations/${id}`
+  const turns = harnessFixtureTurns(id).map(({ prompt, reply }, index) => ({
+    prompt, reply,
+    id: `01900000-0000-7000-8000-00000000000${index + 2}`,
+    status: "completed",
+    codex_thread_id: "original-thread",
+    codex_turn_id: `native-turn-${index + 1}`,
+  }))
+  let submitted = 0
+  let upgraded = false
+  let verifiedOldReply = false
+  const request = async (route, { body, token }) => {
+    assert.equal(token, upgraded ? "updated-session" : "original-session")
+    if (route === "/conversations") {
+      assert.equal(upgraded, false, "The probe must not create a new conversation after upgrade")
+      return { id }
+    }
+    if (route === `${conversation}/turns`) {
+      assert.equal(upgraded, submitted === 1, "The follow-up must run on the upgraded release")
+      if (upgraded) assert.ok(verifiedOldReply)
+      const turn = turns[submitted++]
+      assert.equal(body.input_text, turn.prompt)
+      return { turn_id: turn.id }
+    }
+    assert.equal(route, conversation)
+    if (upgraded && submitted === 1) verifiedOldReply = true
+    const visible = turns.slice(0, submitted)
+    return {
+      turns: visible.map((turn, index) => {
+        if (upgraded && scenario === "replaced native turn ID" && index === 0) return { ...turn, codex_turn_id: "replacement" }
+        if (scenario === "new Codex thread on follow-up" && index === 1) return { ...turn, codex_thread_id: "new-thread" }
+        return turn
+      }),
+      messages: upgraded && scenario === "lost reply" ? []
+        : visible.map(turn => ({ turn_id: turn.id, role: "assistant", content_text: turn.reply })),
+    }
+  }
+  const run = verifyHarnessTurns(request, "original-session", "codex", id, {
+    afterFirstTurn: async () => {
+      assert.equal(submitted, 1)
+      upgraded = true
+      return "updated-session"
+    },
+  })
+  if (failure) await assert.rejects(run, failure)
+  else await run
+  assert.equal(submitted, ["lost reply", "replaced native turn ID"].includes(scenario) ? 1 : 2)
+})
+
+for (const streamMatchesTurn of [true, false]) {
+  test(`after restart the installation probe ${streamMatchesTurn ? "stops a live reply and follows up" : "does not stop on another turn's text"}`, async () => {
+    const id = "01900000-0000-7000-8000-000000000001"
+    const conversation = `/conversations/${id}`
+    const expected = [
+      harnessFixtureTurns(id)[0],
+      { prompt: "Start the installation cancellation check." },
+      harnessFixtureTurns(id)[1],
+    ]
+    const submitted = []
+    let restarted = false
+    let checkedRetainedHistory = false
+    let confirmedCancellation = false
+    const request = async (route, { method, body, stream }) => {
+      if (route === "/conversations") return { id }
+      if (route === `${conversation}/turns`) {
+        const index = submitted.length
+        assert.equal(body.input_text, expected[index].prompt)
+        assert.equal(restarted, index > 0)
+        if (index > 0) assert.ok(checkedRetainedHistory)
+        if (index === 2) assert.ok(confirmedCancellation)
+        const turn = {
+          id: `01900000-0000-7000-8000-00000000000${index + 2}`,
+          status: index === 1 ? "running" : "completed",
+          codex_thread_id: null,
+          codex_turn_id: null,
+        }
+        submitted.push(turn)
+        return { turn_id: turn.id }
+      }
+      if (route === `${conversation}/events`) {
+        assert.equal(stream, true)
+        const event = {
+          conversation_id: id, turn_id: submitted[streamMatchesTurn ? 1 : 0].id,
+          event_type: "conversation.message.delta",
+          payload: { role: "assistant", delta: "Streaming before cancellation." },
+        }
+        const bytes = new TextEncoder().encode(`: keepalive\n\ndata: ${JSON.stringify(event)}\n\n`)
+        return new Response(new ReadableStream({
+          start(controller) {
+            controller.enqueue(bytes.slice(0, 18))
+            controller.enqueue(bytes.slice(18))
+            controller.close()
+          },
+        }), { headers: { "content-type": "text/event-stream" } })
+      }
+      if (route === `${conversation}/turns/${submitted[1]?.id}/interrupt`) {
+        assert.equal(method, "POST")
+        assert.equal(submitted[1].status, "running")
+        submitted[1].status = "interrupted"
+        return { code: "TURN_INTERRUPT_REQUESTED", turn_id: submitted[1].id }
+      }
+      assert.equal(route, conversation)
+      if (restarted && submitted.length === 1) checkedRetainedHistory = true
+      return { turns: submitted, messages: submitted.flatMap((turn, index) => expected[index].reply
+        ? [{ turn_id: turn.id, role: "assistant", content_text: expected[index].reply }] : []) }
+    }
+    const probe = verifyHarnessTurns(request, "fixture-session", "pi", id, {
+      afterFirstTurn: async () => {
+        assert.deepEqual(submitted.map(turn => turn.status), ["completed"])
+        restarted = true
+        return "fixture-session"
+      },
+      assertModelCancelled: async () => {
+        assert.equal(submitted[1].status, "interrupted")
+        confirmedCancellation = true
+      },
+    })
+    if (streamMatchesTurn) {
+      await probe
+      assert.deepEqual(submitted.map(turn => turn.status), ["completed", "interrupted", "completed"])
+    } else {
+      await assert.rejects(probe, /live assistant text/u)
+      assert.equal(submitted[1].status, "running")
+      assert.equal(confirmedCancellation, false)
+    }
+  })
+}
+
+test("the isolated model fixture requires authorization and prior context to answer a follow-up", async t => {
+  const id = "01900000-0000-7000-8000-000000000001"
+  const key = "b".repeat(64)
+  const server = createHarnessModelFixture(id, key).listen(0, "127.0.0.1")
+  t.after(() => new Promise(resolve => {
+    server.close(resolve)
+    server.closeAllConnections()
+  }))
+  await once(server, "listening")
+  const [first, second] = harnessFixtureTurns(id)
+  const user = content => ({ role: "user", content })
+  const request = (messages, token = key) => fetch(`http://127.0.0.1:${server.address().port}/v1/chat/completions`, {
+    method: "POST",
+    headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
+    body: JSON.stringify({ model: harnessFixtureModel, stream: true, messages }),
+    signal: AbortSignal.timeout(2000),
+  })
+  assert.equal((await request([user(first.prompt)], "incorrect")).status, 401)
+  for (const messages of [[user(second.prompt)], [user(first.prompt), user(second.prompt)]]) {
+    assert.equal((await request(messages)).status, 400)
+  }
+  const begun = await request([user(first.prompt)])
+  assert.equal(begun.status, 200)
+  assert.ok((await begun.text()).includes(first.reply))
+  const resumed = await request([user(first.prompt), { role: "assistant", content: first.reply }, user(second.prompt)])
+  assert.equal(resumed.status, 200)
+  const body = await resumed.text()
+  assert.ok(body.includes(second.reply))
+  assert.ok(body.includes('"total_tokens":16'))
+})
+
+test("the model fixture holds a partial reply open until the client cancels", { timeout: 5000 }, async t => {
+  const id = "01900000-0000-7000-8000-000000000001"
+  const key = "b".repeat(64)
+  const cancelled = Promise.withResolvers()
+  const server = createHarnessModelFixture(id, key, { onCancellation: cancelled.resolve }).listen(0, "127.0.0.1")
+  t.after(() => new Promise(resolve => {
+    server.close(resolve)
+    server.closeAllConnections()
+  }))
+  await once(server, "listening")
+  const abort = new AbortController()
+  const first = harnessFixtureTurns(id)[0]
+  const response = await fetch(`http://127.0.0.1:${server.address().port}/v1/chat/completions`, {
+    method: "POST",
+    headers: { "content-type": "application/json", authorization: `Bearer ${key}` },
+    body: JSON.stringify({
+      model: harnessFixtureModel, stream: true, messages: [
+        { role: "user", content: first.prompt },
+        { role: "assistant", content: first.reply },
+        { role: "user", content: "Start the installation cancellation check." },
+      ],
+    }),
+    signal: AbortSignal.any([abort.signal, AbortSignal.timeout(4000)]),
+  })
+  assert.equal(response.status, 200)
+  const reader = response.body.getReader()
+  try {
+    let data = ""
+    while (!data.includes("Streaming before cancellation.")) {
+      const { value, done } = await reader.read()
+      assert.equal(done, false)
+      data += new TextDecoder().decode(value)
+    }
+    assert.doesNotMatch(data, /finish_reason":"stop"|\[DONE\]/u)
+    abort.abort()
+    await cancelled.promise
+  } finally {
+    abort.abort()
+    reader.releaseLock()
+  }
+})
 
 test("installation HTTPS uses the distribution's available CA bundle and fails closed when none exists", async t => {
   const directory = mkdtempSync(path.join(tmpdir(), "linksense-ca-bundle-"))
@@ -127,6 +379,21 @@ for (const edition of ["core", "full"]) {
     const changed = structuredClone(containers)
     changed[0].Config.Image = "registry.example/unverified:latest"
     assert.throws(() => verifyInstalledContainers(changed, manifest, edition), /image/u)
+
+    const supportingRelease = { ...manifest, RESOURCE_AI_HARNESS_FORMAT: "1" }
+    const selected = edition === "core" ? "pi" : "dsh"
+    for (const service of ["api", "runner"]) {
+      containers.find(container => container.Config.Labels["com.docker.compose.service"] === service)
+        .Config.Env = [`LINKSENSE_AI_HARNESS=${selected}`]
+    }
+    assert.doesNotThrow(() => verifyInstalledContainers(containers, supportingRelease, edition, selected))
+    for (const [service, value] of [["api", undefined], ["runner", "codex"]]) {
+      const misconfigured = structuredClone(containers)
+      misconfigured.find(container => container.Config.Labels["com.docker.compose.service"] === service)
+        .Config.Env = value ? [`LINKSENSE_AI_HARNESS=${value}`] : []
+      assert.throws(() => verifyInstalledContainers(misconfigured, supportingRelease, edition, selected), /agent runtime/u)
+    }
+    assert.throws(() => verifyInstalledContainers(containers, manifest, edition, selected), /agent runtime/u)
   })
 }
 

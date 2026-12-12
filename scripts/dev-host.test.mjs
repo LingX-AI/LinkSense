@@ -11,6 +11,7 @@ import {
   buildHostDevelopmentEnvironment,
   hostDevelopmentCommands,
   hostPreparationCommands,
+  readDshInstallState,
   waitForHostDevelopmentApplicationReadiness,
 } from "./dev-host.mjs";
 
@@ -121,6 +122,39 @@ test("host development selects the non-isolated provider and preserves the confi
     "/tmp/linksense/.data/host-users",
   );
   assert.equal(environment.LINKSENSE_USER_DATA_VOLUME, undefined);
+});
+
+test("host development keeps the DSH runtime inside the user data root", () => {
+  const environment = buildHostDevelopmentEnvironment({
+    ...dependencies,
+    LINKSENSE_USER_DATA_ROOT: "${PWD}/.data/host-users",
+  }, "/tmp/linksense");
+
+  assert.equal(
+    environment.LINKSENSE_DSH_BOOTSTRAP_DIR,
+    "/tmp/linksense/.data/host-users/.dsh-runtime",
+  );
+});
+
+test("the DSH installation is current only for an unchanged pinned installation", async (context) => {
+  const root = await mkdtemp(join(tmpdir(), "linksense-host-dsh-"));
+  context.after(() => rm(root, { recursive: true, force: true }));
+  const bootstrap = join(root, "dsh");
+  await mkdir(join(bootstrap, "node_modules/@deepseek-ai/dsh"), { recursive: true });
+  await writeFile(join(bootstrap, "node_modules/@deepseek-ai/dsh/package.json"), "{}");
+  await writeFile(join(bootstrap, "pnpm-lockfile.yaml"), "lockfile: v9\n");
+
+  const before = readDshInstallState(bootstrap);
+  assert.equal(before.current, false);
+  await writeFile(join(bootstrap, ".linksense-install.json"), JSON.stringify({ fingerprint: before.fingerprint }));
+  assert.equal(readDshInstallState(bootstrap).current, true);
+
+  // A changed pin must invalidate the stamp, or stale dependencies stay installed.
+  await writeFile(join(bootstrap, "pnpm-lockfile.yaml"), "lockfile: v9\nchanged\n");
+  assert.equal(readDshInstallState(bootstrap).current, false);
+
+  await rm(join(bootstrap, "node_modules"), { recursive: true, force: true });
+  assert.equal(readDshInstallState(bootstrap).current, false);
 });
 
 test("host development sends browser API requests through the same-origin Vite proxy", () => {

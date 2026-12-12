@@ -1,12 +1,15 @@
 import { spawn, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { randomUUID } from "node:crypto";
 import {
   copyFileSync,
   existsSync,
   mkdirSync,
   readFileSync,
+  readdirSync,
+  writeFileSync,
 } from "node:fs";
-import { dirname, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseEnv } from "node:util";
 
@@ -53,6 +56,11 @@ export function buildHostDevelopmentEnvironment(
   rootDirectory = repositoryRoot,
 ) {
   const development = buildDevelopmentEnvironment(source, { https: false });
+  const userDataRoot = resolvePortableUserDataRoot(
+    source.LINKSENSE_USER_DATA_ROOT,
+    source,
+    rootDirectory,
+  );
   const runnerOrigin = loopbackOrigin(
     development.LINKSENSE_DEV_RUNNER_BIND_ADDRESS,
     development.LINKSENSE_DEV_RUNNER_PORT,
@@ -81,11 +89,8 @@ export function buildHostDevelopmentEnvironment(
     LINKSENSE_CONTROLLER_INTERNAL_URL: runnerOrigin,
     LINKSENSE_ENABLE_DEVELOPMENT_ENDPOINTS: "true",
     LINKSENSE_REMOVE_WORKERS_ON_SHUTDOWN: "true",
-    LINKSENSE_USER_DATA_ROOT: resolvePortableUserDataRoot(
-      source.LINKSENSE_USER_DATA_ROOT,
-      source,
-      rootDirectory,
-    ),
+    LINKSENSE_USER_DATA_ROOT: userDataRoot,
+    LINKSENSE_DSH_BOOTSTRAP_DIR: join(userDataRoot, ".dsh-runtime"),
     LINKSENSE_CODEX_HOME_TEMPLATE: resolve(
       rootDirectory,
       "deploy/codex-home-template",
@@ -97,6 +102,79 @@ export function buildHostDevelopmentEnvironment(
   };
   delete environment.LINKSENSE_USER_DATA_VOLUME;
   return environment;
+}
+
+const dshInstallStamp = ".linksense-install.json";
+
+/** The pinned manifest and lockfile decide when the frozen installation is stale. */
+export function readDshInstallState(bootstrapDirectory) {
+  const hash = createHash("sha256");
+  for (const name of readdirSync(bootstrapDirectory).sort()) {
+    if (["node_modules", "workspace", dshInstallStamp].includes(name)) continue;
+    hash.update(name).update("\0");
+    hash.update(readFileSync(join(bootstrapDirectory, name)));
+    hash.update("\0");
+  }
+  const fingerprint = hash.digest("hex");
+  const stampFile = join(bootstrapDirectory, dshInstallStamp);
+  const installed =
+    existsSync(join(bootstrapDirectory, "node_modules/@deepseek-ai/dsh/package.json")) &&
+    existsSync(stampFile);
+  const current =
+    installed &&
+    JSON.parse(readFileSync(stampFile, "utf8")).fingerprint === fingerprint;
+  return { fingerprint, current };
+}
+
+/**
+ * Freezes the pinned DSH installation under the host data root. The release
+ * Worker image bakes the same files and installation at build time.
+ */
+export function prepareHostDshRuntime(environment, rootDirectory = repositoryRoot) {
+  const bootstrapDirectory = environment.LINKSENSE_DSH_BOOTSTRAP_DIR;
+  // Package-manager and toolchain lookups need the developer's real PATH.
+  const hostEnvironment = { ...process.env, ...environment };
+  const materialize = spawnSync(
+    process.execPath,
+    [
+      "--import",
+      import.meta.resolve("tsx"),
+      "--input-type=module",
+      "--eval",
+      `import { writeDshBootstrap } from "./packages/ai-adapter/src/index.ts";
+       await writeDshBootstrap(${JSON.stringify(bootstrapDirectory)});`,
+    ],
+    { cwd: rootDirectory, env: hostEnvironment, stdio: "inherit" },
+  );
+  if (materialize.error) throw materialize.error;
+  if (materialize.status !== 0) {
+    throw new Error(
+      `Writing the DSH runtime exited with ${materialize.status ?? "no status"}`,
+    );
+  }
+  const { fingerprint, current } = readDshInstallState(bootstrapDirectory);
+  if (current) return;
+  const registry = environment.LINKSENSE_NODE_PACKAGE_REGISTRY_URL?.trim();
+  const install = spawnSync("pnpm", ["install", "--prod", "--frozen-lockfile"], {
+    cwd: bootstrapDirectory,
+    env: {
+      ...hostEnvironment,
+      ...(registry ? { NPM_CONFIG_REGISTRY: registry } : {}),
+    },
+    stdio: "inherit",
+  });
+  if (install.error) throw install.error;
+  if (install.status !== 0) {
+    throw new Error(
+      `Installing the DSH runtime exited with ${install.status ?? "no status"}`,
+    );
+  }
+  mkdirSync(join(bootstrapDirectory, "workspace"), { recursive: true });
+  writeFileSync(
+    join(bootstrapDirectory, dshInstallStamp),
+    JSON.stringify({ fingerprint }),
+    { mode: 0o600 },
+  );
 }
 
 export function assertHostDependencyEndpoints(environment) {
@@ -344,6 +422,7 @@ export async function main(argumentsList = process.argv.slice(2)) {
     assertWebPortAvailable(environment),
   ]);
   runPreparation(environment, repositoryRoot);
+  prepareHostDshRuntime(environment, repositoryRoot);
 
   // The Help Center is optional for application work; start it only on demand.
   const docs = argumentsList.includes("--docs");

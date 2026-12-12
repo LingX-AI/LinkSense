@@ -228,6 +228,8 @@ esac
 INSTALL_DIR=${LINKSENSE_INSTALL_DIR:-$DEFAULT_INSTALL_DIR}
 STATE_FILE=$INSTALL_DIR/install-state.env
 ENV_FILE=$INSTALL_DIR/.env
+# Compose gives the invoking environment precedence over the saved .env.
+unset LINKSENSE_INSTALLED_AI_HARNESS
 
 file_owner_uid() {
   stat -c '%u' "$1" 2>/dev/null || stat -f '%u' "$1" 2>/dev/null

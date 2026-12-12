@@ -12,6 +12,7 @@ import type {
   WeixinOutboundDelivery,
   WeixinPeerSession,
 } from "../../generated/prisma/client.js";
+import { readHarnessTurnOutcome } from "../events/harness-reply.js";
 
 export type WeixinConnectionState = {
   token: string;
@@ -743,6 +744,11 @@ export class PrismaWeixinRepository {
       return { status: "failed", errorCode: turn.errorCode };
     }
     if (turn.status !== "completed") return { status: "running" };
+    if (turn.codexTurnId === null) {
+      return readHarnessTurnOutcome(this.prisma, turnId, (text) =>
+        richOutputMarkdownToText(text, "summary"),
+      );
+    }
 
     const events = await this.#listReplyEvents(turnId, turn.codexTurnId);
     const completion = events.find(

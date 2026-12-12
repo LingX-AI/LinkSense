@@ -2,7 +2,7 @@ import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 
-import { WEB_SITE_BACKEND_PREPARE_TIMEOUT_MS, type InternalWebSiteToolConfirm, type InternalWebSiteToolRequest } from "@linksense/shared"
+import { runtimeAiHarnessHeader, WEB_SITE_BACKEND_PREPARE_TIMEOUT_MS, type AiHarnessKind, type InternalWebSiteToolConfirm, type InternalWebSiteToolRequest } from "@linksense/shared"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { parseRunnerConfig } from "../src/config.js"
@@ -43,6 +43,20 @@ afterEach(async () => {
 })
 
 describe("published service routing", () => {
+  it("keeps public Knowledge on Codex when the installation fallback is Pi", async () => {
+    const { server, requestPublicKnowledge } = await createServer({ fallbackHarness: "pi" })
+    try {
+      const response = await server.inject({
+        url: `/public-knowledge/conversations/${otherOwnerId}/operations/${ownerId}`,
+        headers: { authorization: `Bearer ${secret}`, "x-linksense-owner-id": ownerId },
+      })
+      expect(response.statusCode).toBe(200)
+      expect(requestPublicKnowledge).toHaveBeenCalledOnce()
+    } finally {
+      await server.close()
+    }
+  })
+
   it.each(["browser-use", "local-browser"])("keeps %s private from external service sessions", async (channel) => {
     const { server } = await createServer();
     const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ ok: true, browser: "local", data: { tabs: [] } }));
@@ -226,6 +240,39 @@ describe("published service routing", () => {
     },
   )
 })
+
+describe("authenticated conversation harness routing", () => {
+  it("rejects unauthenticated, invalid, and conflicting harnesses before dispatch", async () => {
+    const { server, request } = await createServer()
+    const url = `/conversations/${otherOwnerId}/turns/start`
+    const headers = { authorization: `Bearer ${secret}`, "x-linksense-owner-id": ownerId }
+    const payload = {
+      ownerId, projectionTurnId: ownerId, appServerProcessLimit: 2, expectedRuntimeGeneration, capabilityGeneration,
+      ...modelRuntimeInput, capabilities: [],
+      context: { userInput: "hello", attachments: [], priorityPlugins: [], prioritySkills: [] },
+      harness: "pi",
+    }
+    try {
+      expect((await server.inject({ method: "POST", url, payload, headers: { [runtimeAiHarnessHeader]: "pi" } })).statusCode).toBe(401)
+      for (const invalid of ["unsupported", ["pi", "dsh"]]) {
+        expect((await server.inject({ method: "POST", url, payload, headers: { ...headers, [runtimeAiHarnessHeader]: invalid } })).statusCode).toBe(400)
+      }
+      expect((await server.inject({ method: "POST", url, payload, headers: { ...headers, [runtimeAiHarnessHeader]: "dsh" } })).json())
+        .toEqual({ error_code: "RUNNER_HARNESS_MISMATCH" })
+      expect(request).not.toHaveBeenCalled()
+      expect((await server.inject({ method: "POST", url, payload, headers: { ...headers, [runtimeAiHarnessHeader]: "pi" } })).statusCode).toBe(200)
+      expect(request).toHaveBeenCalledWith(ownerId, url, "POST", expect.any(Buffer), undefined, undefined, undefined, { requestId: expect.any(String) }, "pi")
+      const sealUrl = `${url}/${ownerId}/seal`
+      expect((await server.inject({
+        method: "POST", url: sealUrl, payload: { ownerId, expectedRuntimeGeneration },
+        headers: { ...headers, [runtimeAiHarnessHeader]: "codex" },
+      })).statusCode).toBe(200)
+      expect(request).toHaveBeenLastCalledWith(ownerId, sealUrl, "POST", expect.any(Buffer), undefined, undefined, undefined, { requestId: expect.any(String) }, "codex")
+    } finally {
+      await server.close()
+    }
+  })
+})
 describe("controller authentication and routing", () => {
   it.each(["GET", "PUT"] as const)("does not expose the removed environment settings endpoint (%s)", async (method) => {
     const { server } = await createServer()
@@ -310,6 +357,19 @@ describe("controller authentication and routing", () => {
     expect(health).toHaveBeenCalledWith({ includeResourceUsage: true })
     expect((await server.inject({ url: "/health/ready?include_resource_usage=invalid", headers: { authorization: `Bearer ${secret}` } })).statusCode).toBe(400)
     expect(health).toHaveBeenCalledTimes(1)
+    await server.close()
+  })
+
+  it("requests harness availability only with an authenticated explicit query", async () => {
+    const { server, health } = await createServer()
+    const url = "/health/ready?include_ai_harnesses=true"
+    const headers = { authorization: `Bearer ${secret}` }
+    expect((await server.inject({ url })).statusCode).toBe(401)
+    expect(health).not.toHaveBeenCalled()
+    expect((await server.inject({ url, headers })).statusCode).toBe(200)
+    expect(health).toHaveBeenCalledWith({ includeResourceUsage: false, includeAiHarnesses: true })
+    expect((await server.inject({ url: "/health/ready?include_ai_harnesses=invalid", headers })).statusCode).toBe(400)
+    expect(health).toHaveBeenCalledOnce()
     await server.close()
   })
 
@@ -1340,12 +1400,14 @@ async function createServer(
     requestError?: Error
     knowledgeSearchTimeoutMs?: number
     modelCatalog?: ReturnType<WorkerManager["getModelCatalog"]>
+    fallbackHarness?: AiHarnessKind
   } = {},
 ) {
   const root = await mkdtemp(path.join(tmpdir(), "linksense-controller-server-"))
   roots.push(root)
   const config = parseRunnerConfig({
     LINKSENSE_RUNNER_MODE: "controller",
+    LINKSENSE_AI_HARNESS: options.fallbackHarness,
     LINKSENSE_USER_DATA_ROOT: path.join(root, "users"),
     LINKSENSE_RUNNER_SHARED_SECRET: secret,
     LINKSENSE_RUNNER_INSTANCE_ID: runnerInstanceId,

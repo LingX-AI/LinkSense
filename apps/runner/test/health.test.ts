@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 
+import type { AlternativeAiHarness } from "@linksense/shared";
 import pino from "pino";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -17,6 +18,7 @@ import { KnowledgeServiceRequestError } from "../src/knowledge-service-error.js"
 import { SkillCreatorRequestError } from "../src/skill-creator-error.js";
 import { SkillManagementRequestError } from "../src/skill-management-error.js";
 import type { RunnerEventSink } from "../src/event-sink.js";
+import { HarnessRuntime } from "../src/harness/runtime.js";
 import {
   AppServerProcessPool,
   StartOperationIdempotencyConflictError,
@@ -953,6 +955,7 @@ describe("runner health", () => {
     expect(unavailable.statusCode).toBe(503);
     expect(unavailable.json()).toMatchObject({
       status: "unavailable",
+      ai_harness: "codex",
       turn_start_contract_version: TURN_START_CONTRACT_VERSION,
       workspace: { status: "available" },
       codex_home: { status: "available" },
@@ -991,6 +994,255 @@ describe("runner health", () => {
     });
     expect(healthProbe).toHaveBeenCalledTimes(2);
     await server.close();
+  });
+
+  it("never runs the alternative harness probe from /health/state", async () => {
+    const userDataRoot = join(directory, "users");
+    const workspaceManager = new WorkspaceManager(userDataRoot);
+    const pool = createPool(workspaceManager, { childProcessFactory: fakeAppServer([], []) });
+    const config = parseRunnerConfig({
+      LINKSENSE_USER_DATA_ROOT: userDataRoot,
+      LINKSENSE_AI_HARNESS: "pi",
+      LINKSENSE_RUNNER_SHARED_SECRET: "runner-555555555555555555555555555555",
+      LINKSENSE_API_INTERNAL_URL: "http://127.0.0.1:4000/internal",
+    });
+    let spawns = 0;
+    const runtime = createHarnessRuntime(workspaceManager, () => {
+      spawns += 1;
+      return fakeHarnessChild('{"type":"ready"}\n');
+    });
+    const server = buildRunnerServer(config, pool, workspaceManager, undefined, undefined, undefined, undefined, { pi: runtime });
+
+    const response = await server.inject({
+      method: "GET",
+      url: "/health/state",
+      headers: { authorization: "Bearer runner-555555555555555555555555555555" },
+    });
+
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toMatchObject({ status: "available", ai_harness: "pi" });
+    expect(spawns).toBe(0);
+    await server.close();
+  });
+
+  it("fails ready closed when the alternative harness probe fails and reuses that failure", async () => {
+    const userDataRoot = join(directory, "users");
+    const workspaceManager = new WorkspaceManager(userDataRoot);
+    const pool = createPool(workspaceManager, { childProcessFactory: fakeAppServer([], []) });
+    const config = parseRunnerConfig({
+      LINKSENSE_USER_DATA_ROOT: userDataRoot,
+      LINKSENSE_AI_HARNESS: "pi",
+      LINKSENSE_RUNNER_SHARED_SECRET: "runner-555555555555555555555555555555",
+      LINKSENSE_API_INTERNAL_URL: "http://127.0.0.1:4000/internal",
+    });
+    let spawns = 0;
+    const runtime = createHarnessRuntime(workspaceManager, () => {
+      spawns += 1;
+      return fakeHarnessChild('{"type":"failed"}\n');
+    });
+    const server = buildRunnerServer(config, pool, workspaceManager, undefined, undefined, undefined, undefined, { pi: runtime });
+    const request = {
+      method: "GET" as const,
+      url: "/health/ready",
+      headers: { authorization: "Bearer runner-555555555555555555555555555555" },
+    };
+
+    const failed = await server.inject(request);
+    const cached = await server.inject(request);
+
+    expect(failed.statusCode).toBe(503);
+    expect(cached.statusCode).toBe(503);
+    expect(failed.json()).toMatchObject({
+      status: "unavailable",
+      ai_harness: "pi",
+      codex_app_server: { status: "available" },
+    });
+    expect(failed.body).not.toContain("failed");
+    expect(spawns).toBe(1);
+    await server.close();
+  });
+
+  it("fails ready when the alternative harness runtime is missing", async () => {
+    const userDataRoot = join(directory, "users");
+    const workspaceManager = new WorkspaceManager(userDataRoot);
+    const pool = createPool(workspaceManager, { childProcessFactory: fakeAppServer([], []) });
+    const config = parseRunnerConfig({
+      LINKSENSE_USER_DATA_ROOT: userDataRoot,
+      LINKSENSE_AI_HARNESS: "pi",
+      LINKSENSE_RUNNER_SHARED_SECRET: "runner-555555555555555555555555555555",
+      LINKSENSE_API_INTERNAL_URL: "http://127.0.0.1:4000/internal",
+    });
+    const server = buildRunnerServer(config, pool, workspaceManager);
+
+    const response = await server.inject({
+      method: "GET",
+      url: "/health/ready",
+      headers: { authorization: "Bearer runner-555555555555555555555555555555" },
+    });
+
+    expect(response.statusCode).toBe(503);
+    expect(response.json()).toMatchObject({
+      status: "unavailable",
+      ai_harness: "pi",
+      workspace: { status: "available" },
+      codex_home: { status: "available" },
+      codex_app_server: { status: "available" },
+    });
+    await server.close();
+  });
+
+  it("reuses one successful alternative harness probe across readiness polls", async () => {
+    const userDataRoot = join(directory, "users");
+    const workspaceManager = new WorkspaceManager(userDataRoot);
+    const pool = createPool(workspaceManager, { childProcessFactory: fakeAppServer([], []) });
+    const config = parseRunnerConfig({
+      LINKSENSE_USER_DATA_ROOT: userDataRoot,
+      LINKSENSE_AI_HARNESS: "pi",
+      LINKSENSE_RUNNER_SHARED_SECRET: "runner-555555555555555555555555555555",
+      LINKSENSE_API_INTERNAL_URL: "http://127.0.0.1:4000/internal",
+    });
+    let spawns = 0;
+    const runtime = createHarnessRuntime(workspaceManager, () => {
+      spawns += 1;
+      return fakeHarnessChild('{"type":"ready"}\n');
+    });
+    const server = buildRunnerServer(config, pool, workspaceManager, undefined, undefined, undefined, undefined, { pi: runtime });
+    const request = {
+      method: "GET" as const,
+      url: "/health/ready",
+      headers: { authorization: "Bearer runner-555555555555555555555555555555" },
+    };
+
+    const initial = await server.inject(request);
+    const cached = await server.inject(request);
+
+    expect(initial.statusCode).toBe(200);
+    expect(cached.statusCode).toBe(200);
+    expect(initial.json()).toMatchObject({ status: "available", ai_harness: "pi" });
+    expect(spawns).toBe(1);
+    await server.close();
+  });
+
+  it("does not probe the alternative harness runtime for Codex readiness", async () => {
+    const userDataRoot = join(directory, "users");
+    const workspaceManager = new WorkspaceManager(userDataRoot);
+    const pool = createPool(workspaceManager, { childProcessFactory: fakeAppServer([], []) });
+    const config = parseRunnerConfig({
+      LINKSENSE_USER_DATA_ROOT: userDataRoot,
+      LINKSENSE_RUNNER_SHARED_SECRET: "runner-555555555555555555555555555555",
+      LINKSENSE_API_INTERNAL_URL: "http://127.0.0.1:4000/internal",
+    });
+    let spawns = 0;
+    const runtime = createHarnessRuntime(workspaceManager, () => {
+      spawns += 1;
+      return fakeHarnessChild('{"type":"ready"}\n');
+    });
+    const server = buildRunnerServer(config, pool, workspaceManager, undefined, undefined, undefined, undefined, { pi: runtime });
+
+    const response = await server.inject({
+      method: "GET",
+      url: "/health/ready",
+      headers: { authorization: "Bearer runner-555555555555555555555555555555" },
+    });
+
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toMatchObject({ status: "available", ai_harness: "codex" });
+    expect(spawns).toBe(0);
+    await server.close();
+  });
+
+  it("advertises only probed harnesses and keeps headerless native prewarm/fork available in a Pi host worker", async () => {
+    const userDataRoot = join(directory, "users");
+    const ownerId = "01900000-0000-7000-8000-000000000002";
+    const config = parseRunnerConfig({
+      LINKSENSE_USER_DATA_ROOT: userDataRoot,
+      LINKSENSE_RUNNER_MODE: "worker",
+      LINKSENSE_WORKER_PROVIDER: "local-process",
+      LINKSENSE_WORKER_OWNER_ID: ownerId,
+      LINKSENSE_WORKER_CONTROL_ROOT: join(directory, "control"),
+      LINKSENSE_AI_HARNESS: "pi",
+      LINKSENSE_RUNNER_SHARED_SECRET: "runner-555555555555555555555555555555",
+      LINKSENSE_API_INTERNAL_URL: "http://127.0.0.1:4000/internal",
+    });
+    const workspaceManager = new WorkspaceManager(userDataRoot);
+    const pool = createPool(workspaceManager, { childProcessFactory: fakeAppServer([], []) });
+    const spawnChild = vi.fn(() => fakeHarnessChild('{"type":"ready"}\n'));
+    const runtime = createHarnessRuntime(workspaceManager, spawnChild);
+    const spawnDsh = vi.fn(() => fakeHarnessChild('{"type":"ready"}\n'));
+    const dsh = createHarnessRuntime(workspaceManager, spawnDsh, "dsh");
+    const server = buildRunnerServer(config, pool, workspaceManager, undefined, undefined, undefined, undefined, { pi: runtime, dsh });
+    const headers = { authorization: `Bearer ${config.LINKSENSE_RUNNER_SHARED_SECRET}`, "x-linksense-owner-id": ownerId };
+    try {
+      const shallow = await server.inject({ method: "GET", url: "/health/state", headers });
+      expect(shallow.statusCode).toBe(200);
+      expect(shallow.json()).not.toHaveProperty("available_ai_harnesses");
+      expect(spawnChild).not.toHaveBeenCalled();
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        const ready = await server.inject({ method: "GET", url: "/health/ready", headers });
+        expect(ready.statusCode).toBe(200);
+        expect(ready.json()).toMatchObject({ ai_harness: "pi", available_ai_harnesses: ["codex"] });
+      }
+      expect(spawnChild).not.toHaveBeenCalled();
+      expect(spawnDsh).not.toHaveBeenCalled();
+
+      const choices = await server.inject({ url: "/health/ready?include_ai_harnesses=true", headers });
+      expect(choices.statusCode).toBe(200);
+      expect(choices.json()).toMatchObject({ available_ai_harnesses: ["codex", "pi", "dsh"] });
+      expect(spawnChild).toHaveBeenCalledOnce();
+      expect(spawnDsh).toHaveBeenCalledOnce();
+
+      for (const route of ["runtime/prewarm", "fork"]) {
+        const missingBody = await server.inject({
+          method: "POST", url: `/conversations/01900000-0000-7000-8000-000000000001/${route}`, headers, payload: {},
+        });
+        expect(missingBody.statusCode).toBe(400);
+        expect(missingBody.json()).not.toEqual({ error_code: "AI_HARNESS_UNSUPPORTED" });
+      }
+    } finally {
+      await server.close();
+    }
+  });
+
+  it("keeps a DSH-configured worker ready when its optional DSH probe fails", async () => {
+    const userDataRoot = join(directory, "users");
+    const config = parseRunnerConfig({
+      LINKSENSE_USER_DATA_ROOT: userDataRoot,
+      LINKSENSE_RUNNER_MODE: "worker",
+      LINKSENSE_WORKER_PROVIDER: "local-process",
+      LINKSENSE_WORKER_OWNER_ID: "01900000-0000-7000-8000-000000000002",
+      LINKSENSE_WORKER_CONTROL_ROOT: join(directory, "control"),
+      LINKSENSE_AI_HARNESS: "dsh",
+      LINKSENSE_RUNNER_SHARED_SECRET: "runner-555555555555555555555555555555",
+      LINKSENSE_API_INTERNAL_URL: "http://127.0.0.1:4000/internal",
+    });
+    const workspaceManager = new WorkspaceManager(userDataRoot);
+    const pool = createPool(workspaceManager, { childProcessFactory: fakeAppServer([], []) });
+    const spawnPi = vi.fn(() => fakeHarnessChild('{"type":"ready"}\n'));
+    const spawnDsh = vi.fn(() => fakeHarnessChild('{"type":"failed"}\n'));
+    const server = buildRunnerServer(config, pool, workspaceManager, undefined, undefined, undefined, undefined, {
+      pi: createHarnessRuntime(workspaceManager, spawnPi),
+      dsh: createHarnessRuntime(workspaceManager, spawnDsh, "dsh"),
+    });
+    const headers = { authorization: `Bearer ${config.LINKSENSE_RUNNER_SHARED_SECRET}` };
+
+    try {
+      const initial = await server.inject({ url: "/health/ready", headers });
+      expect(initial.statusCode).toBe(200);
+      expect(initial.json()).toMatchObject({ status: "available", ai_harness: "dsh", available_ai_harnesses: ["codex"] });
+      expect(spawnPi).not.toHaveBeenCalled();
+      expect(spawnDsh).not.toHaveBeenCalled();
+
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        const choices = await server.inject({ url: "/health/ready?include_ai_harnesses=true", headers });
+        expect(choices.statusCode).toBe(200);
+        expect(choices.json()).toMatchObject({ status: "available", ai_harness: "dsh", available_ai_harnesses: ["codex", "pi"] });
+      }
+      expect(spawnPi).toHaveBeenCalledOnce();
+      expect(spawnDsh).toHaveBeenCalledOnce();
+      expect((await server.inject({ url: "/health/ready", headers })).statusCode).toBe(200);
+    } finally {
+      await server.close();
+    }
   });
 
   it("returns a safe artifact error contract without collapsing every failure to 403", async () => {
@@ -1414,6 +1666,38 @@ describe("runner health", () => {
     await server.close();
   });
 });
+
+function createHarnessRuntime(
+  workspaceManager: WorkspaceManager,
+  spawnChild: () => {
+    send: () => Promise<void>;
+    output: PassThrough;
+    closed: Promise<number | null>;
+  },
+  harness: AlternativeAiHarness = "pi",
+) {
+  return new HarnessRuntime({
+    harness,
+    dshBootstrapDirectory: "/opt/linksense/dsh",
+    processLimit: 1,
+    workspaceManager,
+    modelGateway: createModelGatewayMock(),
+    runtimeEnvironmentForOwner: async () => ({ PATH: "/usr/bin:/bin" }),
+    eventSink: {
+      publishBatch: async () => undefined,
+      readHarnessDeliveryState: async () => null,
+      reportStartSettled: async () => undefined,
+    },
+    logger: pino({ enabled: false }),
+    spawnChild,
+  });
+}
+
+function fakeHarnessChild(frame: string) {
+  const output = new PassThrough();
+  output.end(frame);
+  return { send: async () => undefined, output, closed: Promise.resolve(0) };
+}
 
 function createPool(
   workspaceManager: WorkspaceManager,

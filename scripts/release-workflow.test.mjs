@@ -486,18 +486,25 @@ test("Docling import checks configure its RQ backend without accessing external 
   assert.match(smoke.run, /docling\) docker run --rm --network none --env DOCLING_SERVE_ENG_KIND=rq --env DOCLING_SERVE_ENG_RQ_REDIS_URL=redis:\/\/127\.0\.0\.1:6379\/0/u)
 })
 
-test("publication requires real Core and Full installations on both native architectures", () => {
+test("publication requires all three agent runtimes in Core and Full on both native architectures", () => {
   const { jobs } = parse(workflow)
   assert.ok(jobs.release.needs.includes("installation-smoke"))
   const gate = jobs["installation-smoke"]
   assert.deepEqual(gate.needs, ["prepare", "assets"])
   assert.deepEqual(gate.strategy.matrix.edition, ["core", "full"])
   assert.deepEqual(gate.strategy.matrix.platform.map(value => value.architecture), ["amd64", "arm64"])
+  assert.deepEqual(gate.strategy.matrix.harness, ["codex", "pi", "dsh"])
+  assert.deepEqual(gate.strategy.matrix["cpu-mode"], ["strict", "compatible"])
+  assert.deepEqual(gate.strategy.matrix.exclude, [
+    { harness: "pi", "cpu-mode": "compatible" },
+    { harness: "dsh", "cpu-mode": "compatible" },
+  ])
   const legacyUbuntu = gate.strategy.matrix.include.find(
     entry => entry.platform?.runner === "ubuntu-22.04",
   )
   assert.equal(legacyUbuntu.edition, "core")
   assert.equal(legacyUbuntu["cpu-mode"], "strict")
+  assert.equal(legacyUbuntu.harness, "codex")
   assert.equal(legacyUbuntu.platform.architecture, "amd64")
   assert.equal(gate.strategy["fail-fast"], false)
   assert.deepEqual(gate.permissions, { contents: "read", packages: "read" })
@@ -509,9 +516,13 @@ test("publication requires real Core and Full installations on both native archi
   assert.match(smoke.run, /previous-release-assets/u)
   assert.equal(smoke.env.RELEASE_VERSION, "${{ needs.prepare.outputs.release_version }}")
   assert.equal(smoke.env.SOURCE_SHA, "${{ needs.prepare.outputs.source_sha }}")
+  assert.equal(smoke.env.LINKSENSE_AI_HARNESS, "${{ matrix.harness }}")
+  assert.match(smoke.run, /"LINKSENSE_AI_HARNESS=\$LINKSENSE_AI_HARNESS"/u)
   const upload = gate.steps.find(step => step.uses?.startsWith("actions/upload-artifact@"))
   assert.equal(upload.if, "always()")
   assert.equal(upload.with.path, "installation-reports/")
+  assert.ok(upload.with.name.includes("${{ matrix.platform.label }}"))
+  assert.ok(upload.with.name.includes("${{ matrix.harness }}"))
   assert.doesNotMatch(JSON.stringify(gate), /packages":"write|contents":"write|publish-release\.mjs|docker push/u)
 })
 

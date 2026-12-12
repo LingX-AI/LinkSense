@@ -21,6 +21,7 @@ import { AppError } from "../../lib/errors.js"
 import { ok } from "../../lib/http.js"
 import type { AuthenticatedRequest } from "../../plugins/authentication.js"
 import type { AppServices } from "../../services.js"
+import { projectRunnerUsageMeasurement } from "../usage/model-usage.js"
 import { createReplayPump } from "./replay-pump.js"
 import { projectRunnerEventBatch } from "./runner-batch.js"
 
@@ -90,6 +91,9 @@ export const internalRunnerRoutes: FastifyPluginAsync<{ services: AppServices }>
     app.post("/runner/events", async (request, reply) => {
       const body = runnerEventBatchSchema.parse(request.body)
       const ownerId = parseRunnerOwnerId(request)
+      if (request.headers[runtimeServiceSessionHeader] !== undefined && body.events.some(({ event }) => "harness" in event)) {
+        throw new AppError("FORBIDDEN")
+      }
       if (body.events.some(({ event }) => "method" in event && event.method === "linksense/publicKnowledge/progress")) {
         const session = request.headers[runtimeServiceSessionHeader];
         if (session !== undefined && session !== ownerId) throw new AppError("FORBIDDEN");
@@ -103,7 +107,9 @@ export const internalRunnerRoutes: FastifyPluginAsync<{ services: AppServices }>
           if (request.raw.aborted || reply.raw.destroyed) return false
           const result = textEntries.length > 1
             ? await services.events.ingestTextDeltaBatch(body.conversationId, textEntries)
-            : await services.events.ingest(body.conversationId, entry.event, entry.deliveryId)
+            : "harness" in entry.event
+              ? await services.events.ingestHarnessEvent(ownerId, body.conversationId, entry.event, entry.deliveryId)
+              : await services.events.ingest(body.conversationId, entry.event, entry.deliveryId)
           return result.accepted === true
         },
         (error, deliveryId) => request.log.error({
@@ -164,24 +170,12 @@ export const internalRunnerRoutes: FastifyPluginAsync<{ services: AppServices }>
         throw new AppError("FORBIDDEN")
       }
       const result = await services.usageAnalytics.recordModelUsage({
-        requestId: body.request_id,
+        ...projectRunnerUsageMeasurement(body),
         ownerId: body.owner_id,
         conversationId: body.conversation_id,
         operation: body.operation,
         workload: "memory_generation",
         modelKind: "generation",
-        model: body.model,
-        measurementMethod: body.measurement_method,
-        tokenUsage: {
-          totalTokens: body.token_usage.total_tokens,
-          inputTokens: body.token_usage.input_tokens,
-          cachedInputTokens: body.token_usage.cached_input_tokens,
-          outputTokens: body.token_usage.output_tokens,
-          reasoningOutputTokens:
-            body.token_usage.reasoning_output_tokens,
-        },
-        pricing: body.pricing,
-        observedAt: new Date(body.observed_at),
       })
       return reply.send(ok(result, request.id))
     })

@@ -24,19 +24,28 @@ function directory(t) {
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   return dir
 }
+// The helpers are too large for a single `sh -c` argument: Linux limits one
+// argument string to 128 KiB (MAX_ARG_STRLEN) and exec fails with E2BIG, which
+// spawnSync reports as a null status without any stderr. A script file has no
+// such limit, so the bundled helpers and every fixture keep working as they grow.
 function run(source, environment = {}, args = []) {
-  // Large fixtures can exceed Linux's per-argument size limit.
-  return spawnSync(process.env.LINKSENSE_TEST_SHELL ?? "/bin/sh", ["-s", "--", ...args], {
-    input: `set -eu\n${helpers}\n${source}`,
-    encoding: "utf8", timeout: 15000,
-    env: {
-      ...process.env,
-      LINKSENSE_CLI_LANGUAGE: "en-US",
-      LINKSENSE_IMAGE_MIRROR: "",
-      LINKSENSE_PROXY_HINT: "off",
-      ...environment,
-    },
-  })
+  const dir = mkdtempSync(path.join(tmpdir(), "linksense-image-pull-script-"))
+  const script = path.join(dir, "fixture.sh")
+  writeFileSync(script, `set -eu\n${helpers}\n${source}`)
+  try {
+    return spawnSync(process.env.LINKSENSE_TEST_SHELL ?? "/bin/sh", [script, ...args], {
+      encoding: "utf8", timeout: 15000,
+      env: {
+        ...process.env,
+        LINKSENSE_CLI_LANGUAGE: "en-US",
+        LINKSENSE_IMAGE_MIRROR: "",
+        LINKSENSE_PROXY_HINT: "off",
+        ...environment,
+      },
+    })
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
 }
 // A killed PTY client can linger as a zombie until the system reaps it, so
 // assert that it never survives the attempt rather than that it is already
@@ -224,7 +233,7 @@ host_pull_attempt() {
     printf '\\033[1A\\033[2K\\rlayer: Downloading 50%% of 2MB\\r\\n'
     printf '\\r\\n'
     printf 'layer: Extracting\\r'
-    printf 'Error response from daemon: Get "https://registry.example/v2/": dial tcp: i/o timeout\\n'
+    printf '%s\\n' 'Error response from daemon: Get "https://registry.example/v2/": dial tcp: i/o timeout'
   } > "$3"
   return 1
 }

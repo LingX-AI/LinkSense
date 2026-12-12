@@ -4,7 +4,10 @@ import { join } from "node:path"
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
-import { RUNNER_TURN_START_CONTRACT_VERSION } from "@linksense/shared"
+import {
+  RUNNER_TURN_START_CONTRACT_VERSION,
+  type AiHarnessKind,
+} from "@linksense/shared"
 
 import type { PrismaClient } from "../src/generated/prisma/client.js"
 import type { LinkSenseRedis } from "../src/adapters/redis.js"
@@ -159,6 +162,23 @@ describe("system health", () => {
       knowledge: { enabled: edition === "full" },
     })
   })
+
+  it.each([
+    [undefined, "codex"],
+    ["pi", "pi"],
+    ["dsh", "dsh"],
+  ] as const)(
+    "advertises the installed runtime for configuration %s",
+    async (aiHarness, expected) => {
+      const { service } = createSystemService(
+        directory,
+        aiHarness === undefined ? {} : { aiHarness },
+      )
+      await expect(service.bootstrap()).resolves.toMatchObject({
+        ai_harness: expected,
+      })
+    },
+  )
 
   it("exposes Docker resource usage from the runner without affecting readiness", async () => {
     const runnerMetadata = {
@@ -717,6 +737,7 @@ function createSystemService(
   directory: string,
   overrides: {
     edition?: "core" | "full"
+    aiHarness?: AiHarnessKind
     redisPing?: LinkSenseRedis["ping"]
     redisRunningTurnCount?: LinkSenseRedis["runningTurnCount"]
     redisRunningTurnRecoveryStatus?: LinkSenseRedis["runningTurnRecoveryStatus"]
@@ -787,6 +808,7 @@ function createSystemService(
   } as unknown as BackgroundJobs
   const config = testConfig({
     LINKSENSE_EDITION: overrides.edition ?? "full",
+    LINKSENSE_AI_HARNESS: overrides.aiHarness,
     LINKSENSE_USER_DATA_ROOT: join(directory, "users"),
     ...(overrides.publicBaseUrl
       ? { LINKSENSE_PUBLIC_BASE_URL: overrides.publicBaseUrl }

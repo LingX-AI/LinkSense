@@ -1,0 +1,669 @@
+import { randomUUID } from "node:crypto";
+import { mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { PassThrough } from "node:stream";
+
+import type { AlternativeAiHarness, RunnerHarnessTurnEvent } from "@linksense/shared";
+import pino from "pino";
+import { afterEach, expect, it, vi } from "vitest";
+
+import { HarnessRuntime } from "../src/harness/runtime.js";
+import {
+  maxHarnessTextCharacters,
+  type HarnessChildInput,
+  type HarnessChildOutput,
+} from "../src/harness/protocol.js";
+import { coreToolTokenMatches, type CoreToolTokens } from "../src/core-tool-authorization.js";
+import {
+  ConversationRuntimeActiveError,
+  StartOperationIdempotencyConflictError,
+  StartOperationRuntimeGenerationMismatchError,
+} from "../src/process-pool.js";
+import { StartOperationStore } from "../src/start-operation.js";
+import { RunnerEventOutboxStore } from "../src/workspace/event-outbox.js";
+import { WorkspaceManager } from "../src/workspace/workspace-manager.js";
+import { createModelGatewayMock } from "./model-gateway-mock.js";
+import { deferred } from "./deferred.js";
+
+const cleanup: Array<() => Promise<void>> = [];
+afterEach(async () => {
+  for (const dispose of cleanup.splice(0).reverse()) await dispose();
+  vi.useRealTimers();
+});
+
+it.each([
+  { problem: "failed destruction", frames: '{"type":"failed"}\n' },
+  { problem: "invalid JSON", frames: '{\n' },
+  { problem: "malformed ready", frames: '{"type":"ready","unexpected":true}\n' },
+  { problem: "duplicate ready", frames: '{"type":"ready"}\n{"type":"ready"}\n' },
+  { problem: "truncated output", frames: '{"type":"ready"}', exitCode: 0 },
+  { problem: "missing ready", frames: '', exitCode: 0 },
+  { problem: "nonzero exit after ready", frames: '{"type":"ready"}\n', exitCode: 1 },
+  { problem: "signal exit after ready", frames: '{"type":"ready"}\n', exitCode: null },
+])("fails worker startup and removes the probe home on $problem", async ({ frames, exitCode }) => {
+  const { probe, launched, runtime, launches } = await launchProbe("dsh");
+  const child = await launched;
+  child.output.write(frames);
+  if (exitCode !== undefined) child.close(exitCode);
+
+  await expect(probe).rejects.toThrow("dsh harness startup probe failed");
+  await expect(runtime.probeStartup()).rejects.toThrow("dsh harness startup probe failed");
+  expect(runtime.probeStartup()).toBe(probe);
+  expect(launches()).toBe(1);
+  expect(child.messages).toEqual([expect.objectContaining({
+    type: "open", startupProbe: true, harness: "dsh",
+    runtimeHome: child.home, bootstrapDir: "/opt/linksense/dsh", workspace: child.home,
+  })]);
+  await expect(stat(child.home)).rejects.toMatchObject({ code: "ENOENT" });
+  await expect(child.closed).resolves.toBe(exitCode === undefined ? null : exitCode);
+});
+
+it.each(["opening", "closing"] as const)("cancels a probe stalled while %s without sending a prompt", async (phase) => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const { probe, launched, runtime } = await launchProbe("pi");
+  const child = await launched;
+  await mkdir(join(child.home, "private"), { mode: 0o700 });
+  if (phase === "closing") {
+    child.emit({ type: "ready" });
+    child.output.end();
+  }
+
+  await vi.advanceTimersByTimeAsync(30_000);
+
+  await expect(probe).rejects.toThrow("pi harness startup probe timed out");
+  await expect(runtime.probeStartup()).rejects.toThrow("pi harness startup probe timed out");
+  expect(child.messages).toEqual([expect.objectContaining({
+    type: "open", startupProbe: true, harness: "pi", runtimeHome: child.home, workspace: child.home,
+  })]);
+  await expect(stat(child.home)).rejects.toMatchObject({ code: "ENOENT" });
+  await expect(child.closed).resolves.toBeNull();
+});
+
+it("accepts one ready acknowledgement and reuses the probe without sending a prompt", async () => {
+  const { probe, launched, runtime, launches } = await launchProbe("pi");
+  const child = await launched;
+  child.emit({ type: "ready" });
+  child.close(0);
+
+  await expect(probe).resolves.toBeUndefined();
+  await expect(runtime.probeStartup()).resolves.toBeUndefined();
+  expect(runtime.probeStartup()).toBe(probe);
+  expect(launches()).toBe(1);
+  expect(child.messages).toEqual([expect.objectContaining({
+    type: "open", startupProbe: true, harness: "pi", runtimeHome: child.home, workspace: child.home,
+  })]);
+  await expect(stat(child.home)).rejects.toMatchObject({ code: "ENOENT" });
+});
+
+it("fails a timed-out probe without deleting a home whose child never closes", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const { probe, launched, runtime } = await launchProbe("pi", { closeOnAbort: false });
+  const child = await launched;
+  cleanup.push(() => rm(child.home, { recursive: true, force: true }));
+
+  await vi.advanceTimersByTimeAsync(30_000 + 10_000);
+
+  await expect(probe).rejects.toThrow("pi harness startup probe timed out");
+  await expect(runtime.probeStartup()).rejects.toThrow("pi harness startup probe timed out");
+  await expect(stat(child.home)).resolves.toBeDefined();
+});
+
+it("keeps the probe home until a timed-out child is confirmed closed", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const { probe, launched } = await launchProbe("pi", { closeOnAbort: false });
+  const child = await launched;
+  child.emit({ type: "ready" });
+  child.output.end();
+
+  await vi.advanceTimersByTimeAsync(30_000);
+  await expect(stat(child.home)).resolves.toBeDefined();
+
+  child.close(0);
+  await expect(probe).rejects.toThrow("pi harness startup probe timed out");
+  await expect(stat(child.home)).rejects.toMatchObject({ code: "ENOENT" });
+});
+
+it("opens and destroys a real Pi session without prompting the model", { timeout: 60_000 }, async () => {
+  // The loopback placeholder has no provider; any prompt or inference attempt would fail.
+  const runtime = await createProbeRuntime("pi");
+  await expect(runtime.probeStartup()).resolves.toBeUndefined();
+});
+
+it("queues exactly one failure behind a crashed turn's pending deltas without rerunning its prompt", async () => {
+  const { input, operations, outbox, runtime, children } = await fixture();
+  const starting = await operations.createStarting(
+    input.conversationId, input.projectionTurnId, input.ownerId,
+    undefined, input.expectedRuntimeGeneration, "pi",
+  );
+  if (!starting) throw new Error("start record fixture was not created");
+  const receipt = { harness: "pi", codexThreadId: null, codexTurnId: null } as const;
+  await operations.update(starting, { status: "succeeded", result: receipt });
+  await outbox.append(input.conversationId, {
+    harness: "pi",
+    runtimeGeneration: input.expectedRuntimeGeneration,
+    turnId: input.projectionTurnId,
+    eventType: "conversation.message.delta",
+    visibility: "user_visible",
+    payload: { schema_version: 1, item_id: input.projectionTurnId, delta: "Partial text" },
+  });
+  for (let attempt = 0; attempt < 2; attempt++) {
+    await expect(runtime.status(input.conversationId, { ...input, harness: "pi" })).resolves.toEqual({ status: "failed" });
+  }
+  const entries = await outbox.list(input.conversationId);
+  expect(entries.map(({ event }) => event)).toMatchObject([
+    { eventType: "conversation.message.delta", payload: { delta: "Partial text" } },
+    { eventType: "conversation.status.changed", payload: { turn_status: "failed", error_code: "AI_HARNESS_TURN_FAILED" } },
+  ]);
+  await outbox.removeBatch(entries);
+  await expect(runtime.status(input.conversationId, { ...input, harness: "pi" })).resolves.toEqual({ status: "failed" });
+  await expect(runtime.getStartOperation(input.conversationId, input.projectionTurnId)).resolves.toMatchObject({ status: "succeeded", result: receipt });
+  await expect(runtime.beginStartOperation(input)).resolves.toMatchObject({ status: "succeeded", result: receipt });
+  expect(children).toHaveLength(0);
+});
+
+it("reserves only one launch, saves acceptance before prompting, and rejects a different request for the same turn", async () => {
+  const { input, operations, runtime, workspaceManager, children } = await fixture();
+  const secondConversationId = randomUUID();
+  workspaceManager.bindOwner(secondConversationId, input.ownerId);
+  const second = await workspaceManager.ensureConversation(secondConversationId);
+  const repeated = await Promise.all(Array.from({ length: 4 }, () => runtime.beginStartOperation(input)));
+  expect(repeated.every(({ status }) => status === "starting")).toBe(true);
+  await expect(runtime.beginStartOperation({
+    ...input, conversationId: secondConversationId, expectedRuntimeGeneration: second.runtimeGeneration,
+  })).rejects.toBeInstanceOf(ConversationRuntimeActiveError);
+  await expect(runtime.beginStartOperation({ ...input, text: "Different text" })).rejects.toBeInstanceOf(
+    StartOperationIdempotencyConflictError,
+  );
+  await expect(runtime.beginStartOperation({
+    ...input, expectedRuntimeGeneration: randomUUID(),
+  })).rejects.toBeInstanceOf(StartOperationRuntimeGenerationMismatchError);
+  const child = await childAt(children, 0);
+  expect(child.messages.map(({ type }) => type)).toEqual(["open"]);
+  child.emit({ type: "ready" });
+  await vi.waitFor(() => expect(child.messages.map(({ type }) => type)).toEqual(["open", "prompt"]));
+  await expect(operations.read(input.conversationId, input.projectionTurnId)).resolves.toMatchObject({
+    status: "succeeded", result: { harness: "pi", codexThreadId: null, codexTurnId: null },
+  });
+  expect(children).toHaveLength(1);
+});
+
+it("seals a cancellation before prompting and removes the private runtime home", async () => {
+  const { input, runtime, outbox, children } = await fixture();
+  await runtime.beginStartOperation(input);
+  const child = await childAt(children, 0);
+  const nested = join(child.home, "private", "journal");
+  await mkdir(nested, { recursive: true, mode: 0o700 });
+  await writeFile(join(nested, "state"), "synthetic journal", { mode: 0o600 });
+  await expect(runtime.interruptStartOperation(input)).resolves.toBe("requested");
+  await runtime.closeAll();
+  expect(child.messages.map(({ type }) => type)).toEqual(["open"]);
+  await expect(runtime.getStartOperation(input.conversationId, input.projectionTurnId)).resolves.toMatchObject({
+    status: "failed", errorCode: "RUNNER_TURN_START_SEALED",
+  });
+  await expect(stat(child.home)).rejects.toMatchObject({ code: "ENOENT" });
+  await expect(outbox.list(input.conversationId)).resolves.toEqual([]);
+});
+
+it("starts a queued next turn after terminal delivery starts, retaining only completed history after cancellation", async () => {
+  const { input, runtime, outbox, children, sink, createRuntime, workspaceManager } = await fixture();
+  const { taskControl } = workspaceManager.pathsFor(input.conversationId);
+  const currentCheckpoint = join(taskControl, `harness-pi-${input.expectedRuntimeGeneration}.json`);
+  const sentinel = join(taskControl, "unrelated-state.json");
+  await writeFile(sentinel, '"keep"', { mode: 0o600 });
+  const followUp = { ...input, projectionTurnId: randomUUID(), text: "Second message" };
+  const started = deferred<ReturnType<HarnessRuntime["beginStartOperation"]>>();
+  const append = sink.publishBatch;
+  sink.publishBatch = async (conversationId, events) => {
+    await append(conversationId, events);
+    if (events.some((event) => event.turnId === input.projectionTurnId && event.eventType === "conversation.status.changed")) {
+      started.resolve(runtime.beginStartOperation(followUp));
+    }
+  };
+  await runtime.beginStartOperation(input);
+  const first = await childAt(children, 0);
+  first.emit({ type: "ready" });
+  await vi.waitFor(() => expect(first.messages.at(-1)?.type).toBe("prompt"));
+  first.emit({ type: "text", delta: "First reply" });
+  const resumeFrom = {
+    type: "resume-session", harnessId: "pi", specificationVersion: "harness-v1",
+    data: { fixture: "completed" },
+  } as const;
+  first.emit({ type: "complete", resumeFrom });
+  first.close();
+  await expect(started.promise).resolves.toMatchObject({ status: "starting" });
+  const second = await childAt(children, 1);
+  expect(second.messages[0]).toMatchObject({ type: "open", resumeFrom });
+  await expect(stat(`${currentCheckpoint}.pending`)).rejects.toMatchObject({ code: "ENOENT" });
+  expect(JSON.parse(await readFile(currentCheckpoint, "utf8"))).toEqual({
+    projectionTurnId: input.projectionTurnId, resumeFrom,
+  });
+  await expect(readFile(sentinel, "utf8")).resolves.toBe('"keep"');
+  second.emit({ type: "ready" });
+  await vi.waitFor(() => expect(second.messages.at(-1)?.type).toBe("prompt"));
+  second.emit({ type: "text", delta: "Partial reply" });
+  await vi.waitFor(async () => {
+    const events = await outbox.list(input.conversationId);
+    expect(events.some(({ event }) => "harness" in event && event.turnId === followUp.projectionTurnId &&
+      event.eventType === "conversation.message.delta")).toBe(true);
+  });
+  await expect(runtime.interruptStartOperation(followUp)).resolves.toBe("requested");
+  await vi.waitFor(async () => expect(await runtime.status(input.conversationId, {
+    ...followUp, harness: "pi",
+  })).toEqual({ status: "interrupted" }));
+  const events = await outbox.list(input.conversationId);
+  expect(events.filter(({ event }) => "harness" in event && event.turnId === followUp.projectionTurnId).map(({ event }) => event))
+    .toMatchObject([
+      { eventType: "conversation.message.delta", payload: { delta: "Partial reply" } },
+      { eventType: "conversation.message.completed", payload: { text: "Partial reply" } },
+      { eventType: "conversation.status.changed", payload: { turn_status: "interrupted" } },
+    ]);
+  const terminals = events.filter(({ event }) => "harness" in event && event.eventType === "conversation.status.changed");
+  await outbox.removeBatch(terminals);
+  await runtime.closeAll();
+  const restarted = createRuntime();
+  await expect(restarted.status(input.conversationId, { ...input, harness: "pi" })).resolves.toEqual({ status: "completed" });
+  await expect(restarted.status(input.conversationId, { ...followUp, harness: "pi" })).resolves.toEqual({ status: "interrupted" });
+  await restarted.beginStartOperation({ ...input, projectionTurnId: randomUUID() });
+  expect((await childAt(children, 2)).messages[0]).toMatchObject({ type: "open", resumeFrom });
+
+});
+
+it("preserves native history beyond the pipe limit across a worker restart", async () => {
+  const { input, runtime, children, createRuntime } = await fixture();
+  const resumeFrom = {
+    type: "resume-session", harnessId: "pi", specificationVersion: "harness-v1",
+    data: { sessionId: input.conversationId, historyOnDisk: true },
+  } as const;
+  await runtime.beginStartOperation(input);
+  const child = await childAt(children, 0);
+  child.emit({ type: "ready" });
+  await vi.waitFor(() => expect(child.messages.map(({ type }) => type)).toEqual(["open", "prompt"]));
+  const history = Buffer.alloc(17 * 1024 * 1024, 97);
+  await writeFile(join(child.home, "native-history"), history, { mode: 0o600 });
+  child.emit({ type: "text", delta: "Done" });
+  child.emit({ type: "complete", resumeFrom, historyOnDisk: true });
+  child.close();
+  await vi.waitFor(async () => {
+    await expect(runtime.status(input.conversationId, { ...input, harness: "pi" }))
+      .resolves.toEqual({ status: "completed" });
+  });
+  await runtime.closeAll();
+  const restarted = createRuntime();
+  await restarted.beginStartOperation({ ...input, projectionTurnId: randomUUID() });
+  const next = await childAt(children, 1);
+  expect(next.messages[0]).toMatchObject({ type: "open", resumeFrom });
+  expect((await readFile(join(next.home, "native-history"))).equals(history)).toBe(true);
+});
+
+it("refuses a linked history file and restores the last successful checkpoint", async () => {
+  const { input, runtime, children, workspaceManager } = await fixture();
+  const previous = {
+    type: "resume-session", harnessId: "pi", specificationVersion: "harness-v1",
+    data: { retained: "previous turn" },
+  } as const;
+  const { taskControl } = workspaceManager.pathsFor(input.conversationId);
+  const stored = join(taskControl, `harness-pi-${input.expectedRuntimeGeneration}.json`);
+  await writeFile(stored, JSON.stringify({ projectionTurnId: randomUUID(), resumeFrom: previous }), { mode: 0o600 });
+  await runtime.beginStartOperation(input);
+  const child = await childAt(children, 0);
+  child.emit({ type: "ready" });
+  await vi.waitFor(() => expect(child.messages.map(({ type }) => type)).toEqual(["open", "prompt"]));
+  await symlink(stored, join(child.home, "native-history"));
+  child.emit({
+    type: "complete", historyOnDisk: true,
+    resumeFrom: { ...previous, data: { sessionId: input.conversationId, historyOnDisk: true } },
+  });
+  child.close();
+  await vi.waitFor(async () => {
+    await expect(runtime.status(input.conversationId, { ...input, harness: "pi" }))
+      .resolves.toEqual({ status: "failed" });
+  });
+  await runtime.beginStartOperation({ ...input, projectionTurnId: randomUUID() });
+  const next = await childAt(children, 1);
+  expect(next.messages[0]).toMatchObject({ type: "open", resumeFrom: previous });
+});
+
+it("reports harness tool calls as sanitized activity events and completes the turn", async () => {
+  const { input, runtime, outbox, children } = await fixture();
+  await runtime.beginStartOperation(input);
+  const child = await childAt(children, 0);
+  child.emit({ type: "ready" });
+  await vi.waitFor(() => expect(child.messages.map(({ type }) => type)).toEqual(["open", "prompt"]));
+  const resumeFrom = {
+    type: "resume-session", harnessId: "pi", specificationVersion: "harness-v1",
+    data: { fixture: "completed" },
+  } as const;
+  child.emit({
+    type: "tool", toolCallId: "call_bash_1", status: "started", kind: "command",
+  });
+  child.emit({ type: "text", delta: "Done" });
+  child.emit({
+    type: "tool", toolCallId: "call_bash_1", status: "completed", kind: "command",
+  });
+  child.emit({ type: "complete", resumeFrom });
+  child.close();
+
+  await vi.waitFor(async () => {
+    expect(await runtime.status(input.conversationId, { ...input, harness: "pi" }))
+      .toEqual({ status: "completed" });
+  });
+  const events = (await outbox.list(input.conversationId))
+    .map(({ event }) => event)
+    .filter((event): event is Extract<typeof event, { harness: "pi" | "dsh" }> => "harness" in event);
+  expect(events).toEqual(expect.arrayContaining([
+    expect.objectContaining({
+      eventType: "conversation.tool.started",
+      payload: expect.objectContaining({ item_id: "harness-tool:call_bash_1", activity: "command" }),
+    }),
+    expect.objectContaining({
+      eventType: "conversation.message.delta",
+      payload: expect.objectContaining({ delta: "Done" }),
+    }),
+    expect.objectContaining({
+      eventType: "conversation.message.completed",
+      payload: expect.objectContaining({ text: "Done" }),
+    }),
+    expect.objectContaining({
+      eventType: "conversation.tool.completed",
+      payload: expect.objectContaining({ item_id: "harness-tool:call_bash_1", activity: "command" }),
+    }),
+    expect.objectContaining({
+      eventType: "conversation.status.changed",
+      payload: expect.objectContaining({ turn_status: "completed" }),
+    }),
+  ]));
+  // Only the sanitized category is reported: no tool name, arguments, or output.
+  expect(JSON.stringify(events)).not.toContain("call_bash_1\"command");
+  expect(events.every((event) => !("command" in event.payload && typeof event.payload.command === "string")))
+    .toBe(true);
+});
+
+it("launches the core MCP server with per-turn tokens and authorizes its requests only while the turn runs", async () => {
+  const { input, runtime, children } = await fixture({
+    coreMcpServer: { command: "/usr/bin/node", args: ["/opt/linksense/core-server.js"] },
+    coreToolEnvironmentFor: (conversationId, tokens) => ({
+      LINKSENSE_CONVERSATION_ID: conversationId,
+      LINKSENSE_FILE_SERVICE_TOKEN: tokens.fileService,
+      LINKSENSE_KNOWLEDGE_SERVICE_TOKEN: tokens.knowledge,
+    }),
+  });
+  await runtime.beginStartOperation(input);
+  const child = await childAt(children, 0);
+  const open = child.messages[0];
+  if (open?.type !== "open" || !open.coreMcpServer) throw new Error("missing core MCP configuration");
+  expect(open.coreMcpServer.command).toBe("/usr/bin/node");
+  expect(open.coreMcpServer.args).toEqual(["/opt/linksense/core-server.js"]);
+  expect(open.coreMcpServer.env.LINKSENSE_CONVERSATION_ID).toBe(input.conversationId);
+  expect(open.coreMcpServer.env.LINKSENSE_CORE_TOOL_PROFILE).toBe("harness");
+  const fileToken = open.coreMcpServer.env.LINKSENSE_FILE_SERVICE_TOKEN;
+  const knowledgeToken = open.coreMcpServer.env.LINKSENSE_KNOWLEDGE_SERVICE_TOKEN;
+  expect(fileToken).toBeTruthy();
+  expect(knowledgeToken).toBeTruthy();
+  expect(fileToken).not.toBe(knowledgeToken);
+
+  // The tokens work from the moment the child launches: the core server's
+  // startup handshake may list tools before the prompt is accepted.
+  expect(runtime.authorizeCoreToolTurn(input.conversationId, "fileService", fileToken ?? "")).toMatchObject({
+    turnId: input.projectionTurnId,
+  });
+  child.emit({ type: "ready" });
+  await vi.waitFor(() => expect(child.messages.map(({ type }) => type)).toEqual(["open", "prompt"]));
+  expect(runtime.authorizeCoreToolTurn(input.conversationId, "fileService", fileToken ?? "")).toEqual({
+    turnId: input.projectionTurnId, nativeTurnId: null, collaborationMode: "default",
+  });
+  // A token is bound to its own service and its own conversation.
+  expect(runtime.authorizeCoreToolTurn(input.conversationId, "knowledge", fileToken ?? "")).toBeNull();
+  expect(runtime.authorizeCoreToolTurn(randomUUID(), "fileService", fileToken ?? "")).toBeNull();
+  expect(runtime.authorizeCoreToolTurn(input.conversationId, "knowledge", knowledgeToken ?? "")).toMatchObject({
+    turnId: input.projectionTurnId,
+  });
+  expect(runtime.activeDefaultCoreToolTurnIds(input.conversationId)).toEqual(new Set([input.projectionTurnId]));
+
+  child.emit({ type: "text", delta: "Done" });
+  child.emit({
+    type: "complete",
+    resumeFrom: { type: "resume-session", harnessId: "pi", specificationVersion: "harness-v1", data: {} },
+  });
+  child.close();
+  await vi.waitFor(async () => expect(await runtime.status(input.conversationId, { ...input, harness: "pi" }))
+    .toEqual({ status: "completed" }));
+  expect(runtime.authorizeCoreToolTurn(input.conversationId, "fileService", fileToken ?? "")).toBeNull();
+  expect(runtime.activeDefaultCoreToolTurnIds(input.conversationId)).toEqual(new Set());
+});
+
+it.each(["pi", "dsh"] as const)("initializes an empty destination project before resuming a %s conversation", async (harness) => {
+  const original = `projects/${randomUUID()}`;
+  const target = `projects/${randomUUID()}`;
+  const { input, runtime, children, workspaceManager } = await fixture({ workspacePath: original, harness });
+  const { home, taskControl } = workspaceManager.pathsFor(input.conversationId);
+
+  await runtime.beginStartOperation(input);
+  const first = await childAt(children, 0);
+  first.emit({ type: "ready" });
+  await vi.waitFor(() => expect(first.messages.map(({ type }) => type)).toEqual(["open", "prompt"]));
+  const resumeFrom = { type: "resume-session", harnessId: harness, specificationVersion: "harness-v1", data: {} } as const;
+  first.emit({ type: "complete", resumeFrom });
+  first.close();
+  await vi.waitFor(() => expect(runtime.size).toBe(0));
+  await expect(runtime.status(input.conversationId, { ...input, harness })).resolves.toEqual({ status: "completed" });
+
+  workspaceManager.bindWorkspace(input.conversationId, target);
+  await expect(stat(join(home, target))).rejects.toMatchObject({ code: "ENOENT" });
+  await runtime.beginStartOperation({ ...input, projectionTurnId: randomUUID(), text: "Continue in the new project" });
+  const next = await childAt(children, 1);
+
+  expect(next.messages[0]).toMatchObject({ type: "open", workspace: join(home, target), resumeFrom });
+  expect((await stat(join(home, target, "attachments"))).isDirectory()).toBe(true);
+  expect(JSON.parse(await readFile(join(taskControl, "workspace.json"), "utf8"))).toBe(target);
+  await expect(workspaceManager.readRuntimeGeneration(input.conversationId)).resolves.toBe(input.expectedRuntimeGeneration);
+});
+
+it("links files from the current and shared workspaces relative to the harness working directory", async () => {
+  const workspacePath = `projects/${randomUUID()}`;
+  const { input, runtime, children, workspaceManager } = await fixture({ workspacePath });
+  const { home } = workspaceManager.pathsFor(input.conversationId);
+  await mkdir(join(home, "workspace/attachments"), { recursive: true });
+  await writeFile(join(home, workspacePath, "attachments/notes.txt"), "project notes");
+  await writeFile(join(home, "workspace/attachments/shared.txt"), "shared notes");
+  await runtime.beginStartOperation({
+    ...input,
+    attachments: [
+      { filename: "notes.txt", homeRelativePath: `${workspacePath}/attachments/notes.txt` },
+      { filename: "shared.txt", homeRelativePath: "workspace/attachments/shared.txt" },
+    ],
+    selectedKnowledgeBases: [{ id: randomUUID(), name: "Handbook" }],
+  });
+  const child = await childAt(children, 0);
+  child.emit({ type: "ready" });
+  await vi.waitFor(() => expect(child.messages.map(({ type }) => type)).toEqual(["open", "prompt"]));
+  const [open, prompt] = child.messages;
+  if (open?.type !== "open" || prompt?.type !== "prompt") throw new Error("missing session or prompt");
+  expect(open).toMatchObject({ readableAttachmentPaths: [join(home, "workspace/attachments/shared.txt")] });
+  expect(prompt.text).toContain("[notes.txt](attachments/notes.txt)");
+  expect(prompt.text).toContain("[shared.txt](../../workspace/attachments/shared.txt)");
+  await expect(readFile(join(open.workspace, "attachments/notes.txt"), "utf8")).resolves.toBe("project notes");
+  await expect(readFile(join(open.workspace, "../../workspace/attachments/shared.txt"), "utf8")).resolves.toBe("shared notes");
+  expect(prompt.text).toContain("Handbook");
+  expect(prompt.text).toContain("search_knowledge_base");
+  expect(prompt.text).toContain("citation_marker");
+  expect(prompt.text.endsWith(input.text)).toBe(true);
+});
+
+it("states the missing request when a harness turn carries attachments but no text", async () => {
+  const { input, runtime, children } = await fixture();
+  const attachments = [{ filename: "notes.txt", homeRelativePath: "workspace/attachments/notes.txt" }];
+  await runtime.beginStartOperation({ ...input, text: "", attachments });
+  const child = await childAt(children, 0);
+  child.emit({ type: "ready" });
+  await vi.waitFor(() => expect(child.messages.map(({ type }) => type)).toEqual(["open", "prompt"]));
+  const prompt = child.messages[1];
+  if (prompt?.type !== "prompt") throw new Error("missing prompt");
+  expect(prompt.text).toContain("[notes.txt](attachments/notes.txt)");
+  expect(prompt.text).toContain("without a written request");
+});
+
+it("rejects an oversized composed prompt before admitting a start", async () => {
+  const { input, runtime, children, operations } = await fixture();
+  await expect(runtime.beginStartOperation({
+    ...input,
+    text: "x".repeat(maxHarnessTextCharacters),
+    attachments: [{ filename: "notes.txt", homeRelativePath: "workspace/attachments/notes.txt" }],
+  })).rejects.toThrow("Harness text is too large");
+  expect(children).toEqual([]);
+  await expect(operations.read(input.conversationId, input.projectionTurnId)).resolves.toBeNull();
+});
+
+it("keeps the per-turn token comparison constant-time", () => {
+  expect(coreToolTokenMatches("token-a", "token-a")).toBe(true);
+  expect(coreToolTokenMatches("token-a", "token-b")).toBe(false);
+  expect(coreToolTokenMatches("token-a", "token-a-longer")).toBe(false);
+});
+
+async function fixture(options: {
+  workspacePath?: string;
+  harness?: AlternativeAiHarness;
+  coreMcpServer?: { command: string; args: string[] };
+  coreToolEnvironmentFor?: (conversationId: string, tokens: CoreToolTokens) => Record<string, string>;
+} = {}) {
+  const root = await mkdtemp(join(tmpdir(), "linksense-test-harness-"));
+  cleanup.push(() => rm(root, { recursive: true, force: true }));
+  const workspaceManager = new WorkspaceManager(root);
+  const ownerId = randomUUID();
+  const conversationId = randomUUID();
+  workspaceManager.bindOwner(conversationId, ownerId);
+  if (options.workspacePath) workspaceManager.bindWorkspace(conversationId, options.workspacePath);
+  const { runtimeGeneration } = await workspaceManager.ensureConversation(conversationId);
+  const input = {
+    conversationId,
+    ownerId,
+    projectionTurnId: randomUUID(),
+    expectedRuntimeGeneration: runtimeGeneration,
+    appServerProcessLimit: 1,
+    model: "fixture-model",
+    reasoningEffort: "max" as const,
+    modelProvider: {
+      revision: 1, baseUrl: "https://models.example.test/v1",
+      protocolMode: "native_responses" as const, apiKey: "fixture-provider-key",
+    },
+    text: "Test prompt",
+  };
+  const children: Array<ReturnType<typeof createChild>> = [];
+  const outbox = new RunnerEventOutboxStore(workspaceManager);
+  const operations = new StartOperationStore(workspaceManager);
+  const sink = {
+    readHarnessDeliveryState: outbox.readHarnessDeliveryState.bind(outbox),
+    reportStartSettled: vi.fn(async () => undefined),
+    async publishBatch(id: string, events: readonly RunnerHarnessTurnEvent[]) {
+      await outbox.appendBatch(id, events);
+    },
+  };
+  const modelGateway = createModelGatewayMock();
+  const createRuntime = () => {
+    const runtime = new HarnessRuntime({
+      harness: options.harness ?? "pi", dshBootstrapDirectory: "/opt/linksense/dsh", processLimit: 1, workspaceManager, modelGateway, eventSink: sink,
+      runtimeEnvironmentForOwner: async () => ({ PATH: "/usr/bin:/bin" }),
+      logger: pino({ enabled: false }),
+      ...(options.coreMcpServer ? { coreMcpServer: options.coreMcpServer } : {}),
+      ...(options.coreToolEnvironmentFor
+        ? { coreToolEnvironmentFor: options.coreToolEnvironmentFor }
+        : {}),
+      spawnChild: (_harness, home, signal) => {
+        const child = createChild(home, signal);
+        children.push(child);
+        return child;
+      },
+    });
+    cleanup.push(() => runtime.closeAll());
+    return runtime;
+  };
+  const runtime = createRuntime();
+  return { input, operations, outbox, runtime, children, sink, modelGateway, workspaceManager, createRuntime };
+}
+
+async function createProbeRuntime(
+  harness: AlternativeAiHarness,
+  spawnChild?: (
+    harness: AlternativeAiHarness,
+    runtimeHome: string,
+    signal: AbortSignal,
+  ) => ReturnType<typeof createChild>,
+) {
+  const root = await mkdtemp(join(tmpdir(), "linksense-test-probe-"));
+  cleanup.push(() => rm(root, { recursive: true, force: true }));
+  const workspaceManager = new WorkspaceManager(root);
+  const outbox = new RunnerEventOutboxStore(workspaceManager);
+  const runtime = new HarnessRuntime({
+    harness,
+    dshBootstrapDirectory: "/opt/linksense/dsh",
+    processLimit: 1,
+    workspaceManager,
+    runtimeEnvironmentForOwner: async () => ({ PATH: "/usr/bin:/bin" }),
+    modelGateway: createModelGatewayMock(),
+    eventSink: {
+      readHarnessDeliveryState: outbox.readHarnessDeliveryState.bind(outbox),
+      reportStartSettled: async () => undefined,
+      async publishBatch(conversationId, events) {
+        await outbox.appendBatch(conversationId, events);
+      },
+    },
+    logger: pino({ enabled: false }),
+    ...(spawnChild ? { spawnChild } : {}),
+  });
+  cleanup.push(() => runtime.closeAll());
+  return runtime;
+}
+
+async function launchProbe(
+  harness: AlternativeAiHarness,
+  options: { closeOnAbort?: boolean } = {},
+) {
+  const launched = deferred<ReturnType<typeof createChild>>();
+  let launches = 0;
+  const runtime = await createProbeRuntime(harness, (_harness, home, signal) => {
+    launches += 1;
+    const child = createChild(home, signal, options);
+    cleanup.push(async () => {
+      child.close(1);
+      await runtime.probeStartup().catch(() => undefined);
+    });
+    launched.resolve(child);
+    return child;
+  });
+  const probe = runtime.probeStartup();
+  void probe.catch(() => undefined);
+  return { probe, launched: launched.promise, runtime, launches: () => launches };
+}
+
+function createChild(
+  home: string,
+  signal: AbortSignal,
+  options: { closeOnAbort?: boolean } = {},
+) {
+  const output = new PassThrough();
+  const closed = deferred<number | null>();
+  const messages: HarnessChildInput[] = [];
+  const close = (code: number | null = 0) => {
+    output.end();
+    closed.resolve(code);
+  };
+  if (options.closeOnAbort !== false) {
+    signal.addEventListener("abort", () => close(null), { once: true });
+  }
+  return {
+    home,
+    messages,
+    output,
+    closed: closed.promise,
+    async send(frame: HarnessChildInput) { messages.push(frame); },
+    emit(frame: HarnessChildOutput) { output.write(`${JSON.stringify(frame)}\n`); },
+    close,
+  };
+}
+
+async function childAt(children: Array<ReturnType<typeof createChild>>, index: number) {
+  await vi.waitFor(() => expect(children[index]?.messages[0]?.type).toBe("open"));
+  const child = children[index];
+  if (!child) throw new Error("harness child was not started");
+  return child;
+}

@@ -49,23 +49,35 @@ jobs:
       - name: Audit production dependencies
         run: pnpm audit --registry=https://registry.npmjs.org --prod --audit-level high
 
+      - name: Audit DSH Worker dependencies
+        run: sh scripts/audit-dsh-dependencies.sh
+
       - name: Validate types and lint
         env:
           NODE_OPTIONS: --max-old-space-size=4096
         run: |
+          pnpm --filter '@linksense/ai-adapter...' build
           pnpm typecheck
           pnpm lint
 
       - name: Run unit and deployment tests
         run: |
-          pnpm --filter @linksense/shared build
           pnpm test:deployment
           PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s scripts -p 'test_patch_*.py'
           pnpm --filter @linksense/shared test
+          pnpm --filter @linksense/ai-adapter test
           pnpm --filter @linksense/api test
           pnpm --filter @linksense/runner test
           pnpm --filter @linksense/web test:unit
           pnpm --filter @linksense/docs test
+
+      - name: Verify native DSH continuation
+        run: |
+          dsh_runtime=$(mktemp -d "${RUNNER_TEMP}/linksense-dsh-smoke.XXXXXXXX")
+          trap 'rm -r -- "$dsh_runtime"' EXIT
+          node --input-type=module -e 'import { writeDshBootstrap } from "./packages/ai-adapter/dist/index.js"; await writeDshBootstrap(process.argv[1]);' "$dsh_runtime"
+          pnpm --dir "$dsh_runtime" install --prod --frozen-lockfile --registry=https://registry.npmjs.org
+          node packages/ai-adapter/tests/dsh-runtime-smoke.mjs "$dsh_runtime"
 
       - name: Verify interactive upload database migrations
         run: pnpm test:interactive-files:postgres

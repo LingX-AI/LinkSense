@@ -5942,7 +5942,7 @@ describe("conversation turn responses", () => {
     expect(within(summary).getByText("正在思考", { exact: true })).toBeVisible()
   })
 
-  it("renders the actual failed turn without a stale retry notice", () => {
+  it("renders native retry exhaustion as a normal failed turn without a retry notice", () => {
     render(
       <ConversationThread
         conversation={{
@@ -5972,7 +5972,10 @@ describe("conversation turn responses", () => {
     )
 
     const summary = screen.getByTestId("turn-summary-turn-1")
-    expect(within(summary).getByText("执行失败", { exact: true })).toBeVisible()
+    const failedStatus = within(summary).getByText("执行失败", { exact: true })
+    expect(failedStatus).toBeVisible()
+    expect(failedStatus).toHaveClass("turn-status")
+    expect(summary.querySelector(".turn-reconnect-failure")).toBeNull()
     expect(within(summary).queryByText(/正在重试/u)).not.toBeInTheDocument()
     expect(
       within(summary).queryByText("正在思考", { exact: true })

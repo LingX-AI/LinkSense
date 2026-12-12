@@ -2411,6 +2411,7 @@ export const jaJP = {
     chooseReasoningModel: "推論モデルを選択",
     resetReasoningEffort: "推論の強度を既定値に戻す",
     modelNotConfigured: "モデルサービスは未設定です",
+    modelUnavailableForAgent: "この Agent で利用できるモデルがありません",
     reasoningEffort: "推論の強度",
     modelContextUsagePercent: "{{percent}}% 使用済み",
     modelContextUsageLabel: "コンテキスト {{used}} / {{total}}（{{percent}}%）",
@@ -4995,6 +4996,27 @@ export const jaJP = {
       registration: "一般登録",
       login: "ログイン方法",
       maintenance: "システムメンテナンス",
+    },
+    aiHarness: {
+      title: "既定のエージェント",
+      description:
+        "新規の通常タスクは、ここで選択したエージェントを使用します。既存のタスクは元のエージェントを使い続けます。",
+      current: "現在の既定のエージェント",
+      currentChoice: "現在使用中の既定のエージェントです。",
+      choose: "エージェントを選択",
+      fullFeatures: "テキストタスク、ファイル、ツール、プラン、目標に対応します。",
+      textTasks:
+        "テキストタスク、追加メッセージ、添付ファイル、ナレッジベース、LinkSense の業務ツール、ワークスペース内のファイルの読み書きとコマンド実行に対応します。プランや目標などの高度なタスク機能はまだ利用できません。",
+      unavailable: "現在の実行環境では利用できません。",
+      noneAvailable: "利用できるエージェントがありません。実行サービスを確認してから、このページを再読み込みしてください。",
+      environmentOverride: "既定のエージェントは環境変数で指定されているため、ここでは変更できません。",
+      selectionRequired: "LinkSense を使い始める前に、既定のエージェントを選択してください。",
+      waitingForAdministrator:
+        "管理者が既定のエージェントを選択すると、タスクを作成できるようになります。",
+      upgradeNotice: "システムが更新されました。ここで既定のエージェントを変更できます。変更しない間は {{current}} が使われます。",
+      goToSettings: "選択する",
+      save: "既定のエージェントを保存",
+      saved: "既定のエージェントを保存しました。",
     },
     concurrency: {
       title: "タスクの同時実行数",

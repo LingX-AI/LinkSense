@@ -14,7 +14,10 @@ import type { Logger } from "pino"
 import { z } from "zod"
 
 import {
+  aiHarnessKindSchema,
+  DEFAULT_AI_HARNESS,
   codexModelReasoningCatalogSchema,
+  runtimeAiHarnessHeader,
   runtimeWorkspaceHeader,
   runtimeEnvironmentPath,
   userWorkspacePathSchema,
@@ -23,6 +26,7 @@ import {
   managedProjectionProbeFileName,
   workspacePermissionPolicy,
   WORKER_HTTP_REQUEST_TIMEOUT_MS,
+  type AiHarnessKind,
   type CodexModelReasoningCatalog,
 } from "@linksense/shared"
 
@@ -81,6 +85,8 @@ const RETRYABLE_DIRECTORY_REMOVAL_CODES = new Set([
 const ownerIdSchema = z.uuid()
 const workerStateSchema = z
   .object({
+    ai_harness: aiHarnessKindSchema.default(DEFAULT_AI_HARNESS),
+    available_ai_harnesses: z.array(aiHarnessKindSchema).optional(),
     turn_start_contract_version: z.literal(TURN_START_CONTRACT_VERSION),
     status: z.enum(["available", "unavailable"]),
     checked_at: z.string(),
@@ -140,6 +146,8 @@ export class WorkerManager {
   private idleTimer: NodeJS.Timeout | undefined
   private runtimeProbeCheckedAt: string | undefined
   private runtimeModelCatalog: CodexModelReasoningCatalog | undefined
+  private availableHarnesses: AiHarnessKind[] = []
+  private harnessAvailabilityProbe: Promise<void> | undefined
 
   constructor(
     private readonly config: RunnerConfig,
@@ -159,6 +167,8 @@ export class WorkerManager {
   async initialize(): Promise<void> {
     this.runtimeProbeCheckedAt = undefined
     this.runtimeModelCatalog = undefined
+    this.availableHarnesses = []
+    this.harnessAvailabilityProbe = undefined
     await this.assertInfrastructure()
     if (this.options.repairExistingUserDirectories) {
       await this.options.repairExistingUserDirectories()
@@ -199,7 +209,9 @@ export class WorkerManager {
       tasks,
       Math.min(20, this.config.LINKSENSE_MAX_CONCURRENT_CONVERSATIONS),
     )
-    await this.probeWorkerRuntime()
+    const startup = await this.probeWorkerRuntime()
+    this.runtimeModelCatalog = startup?.model_catalog
+    this.availableHarnesses = startup?.available_ai_harnesses ?? []
     this.runtimeProbeCheckedAt = new Date().toISOString()
   }
 
@@ -262,7 +274,9 @@ export class WorkerManager {
     workspacePath?: string,
     serviceSessionId?: string,
     trace?: WorkerRequestTrace,
+    harnessInput?: AiHarnessKind,
   ): Promise<WorkerHttpResponse> {
+    const harness = aiHarnessKindSchema.optional().parse(harnessInput)
     const storageRequest = method === "PUT"
       ? /^\/conversations\/([^/?]+)\/runtime$/u.exec(requestPath)
       : null
@@ -282,6 +296,7 @@ export class WorkerManager {
         {
           authorization: `Bearer ${ownerWorkerSecret(ownerId, this.config.LINKSENSE_RUNNER_SHARED_SECRET, serviceSessionId)}`,
           "x-linksense-owner-id": ownerId,
+          ...(harness === undefined ? {} : { [runtimeAiHarnessHeader]: harness }),
           ...(workspacePath === undefined ? {} : { [runtimeWorkspaceHeader]: userWorkspacePathSchema.parse(workspacePath) }),
           ...(body ? { "content-type": "application/json" } : {}),
         },
@@ -610,7 +625,7 @@ export class WorkerManager {
     return this.runtimeModelCatalog
   }
 
-  async health(options: { includeResourceUsage?: boolean } = {}): Promise<{
+  async health(options: { includeResourceUsage?: boolean; includeAiHarnesses?: boolean } = {}): Promise<{
     statusCode: 200 | 503
     body: Record<string, unknown>
   }> {
@@ -620,6 +635,9 @@ export class WorkerManager {
       await this.assertInfrastructure()
     } catch {
       dependenciesAvailable = false
+    }
+    if (dependenciesAvailable && this.runtimeProbeCheckedAt !== undefined && options.includeAiHarnesses) {
+      await this.probeHarnessAvailability()
     }
     const healthResults = await Promise.all(
       [...this.workers.values()].map(async (worker) => {
@@ -655,7 +673,11 @@ export class WorkerManager {
       dependenciesAvailable && this.runtimeProbeCheckedAt !== undefined
     const available =
       runtimeProbeAvailable &&
-      healthResults.every((result) => result.health?.status === "available")
+      healthResults.every(
+        (result) =>
+          result.health?.status === "available" &&
+          result.health.ai_harness === this.config.LINKSENSE_AI_HARNESS,
+      )
     const component = (name: "workspace" | "codex_home") => ({
       status: available ? "available" : "unavailable",
       reason_code: available
@@ -667,6 +689,8 @@ export class WorkerManager {
     })
     const body = {
       status: available ? "available" : "unavailable",
+      ai_harness: this.config.LINKSENSE_AI_HARNESS,
+      available_ai_harnesses: available ? this.availableHarnesses : [],
       turn_start_contract_version: TURN_START_CONTRACT_VERSION,
       checked_at: checkedAt,
       workspace: component("workspace"),
@@ -1069,7 +1093,19 @@ export class WorkerManager {
     }
   }
 
-  private async probeWorkerRuntime(): Promise<void> {
+  private probeHarnessAvailability(): Promise<void> {
+    // Agent settings share one optional runtime probe. Controller startup
+    // checks the shared Worker dependencies and Codex handshake.
+    this.harnessAvailabilityProbe ??= this.probeWorkerRuntime(true).then((health) => {
+      this.availableHarnesses = health?.available_ai_harnesses ?? this.availableHarnesses
+    }).catch((error: unknown) => {
+      this.harnessAvailabilityProbe = undefined
+      this.logger.warn({ errorClass: error instanceof Error ? error.name : "unknown" }, "optional harness probe failed")
+    })
+    return this.harnessAvailabilityProbe
+  }
+
+  private async probeWorkerRuntime(includeAiHarnesses = false): Promise<WorkerHealth | undefined> {
     if (this.options.probeWorkerRuntime) {
       await this.options.probeWorkerRuntime()
       return
@@ -1107,8 +1143,7 @@ export class WorkerManager {
         cleanupPending: false,
       }
       workerRemoved = false
-      const health = await this.waitUntilReady(worker)
-      this.runtimeModelCatalog = health.model_catalog
+      return await this.waitForHealthPath(worker, includeAiHarnesses ? "/health/ready?include_ai_harnesses=true" : "/health/ready")
     } finally {
       if (worker) {
         this.workers.set(worker.storageKey, worker)
@@ -1119,17 +1154,13 @@ export class WorkerManager {
     }
   }
 
-  private async waitUntilReady(worker: ManagedWorker): Promise<WorkerHealth> {
-    return this.waitForHealthPath(worker, "/health/ready")
-  }
-
   private async waitUntilStateReady(worker: ManagedWorker, trace?: WorkerRequestTrace): Promise<WorkerHealth> {
     return this.waitForHealthPath(worker, "/health/state", trace)
   }
 
   private async waitForHealthPath(
     worker: ManagedWorker,
-    healthPath: "/health/ready" | "/health/state",
+    healthPath: "/health/ready" | "/health/ready?include_ai_harnesses=true" | "/health/state",
     trace?: WorkerRequestTrace,
   ): Promise<WorkerHealth> {
     return measureWorkerStage(this.logger, worker.name, trace, "ready", async () => {
@@ -1147,9 +1178,18 @@ export class WorkerManager {
             undefined,
             Math.min(WORKER_HTTP_REQUEST_TIMEOUT_MS, remainingMs),
           )
-          if (response.statusCode === 200) return parseWorkerState(response)
+          if (response.statusCode === 200) {
+            const health = parseWorkerState(response)
+            if (health.ai_harness !== this.config.LINKSENSE_AI_HARNESS) {
+              throw new WorkerHarnessMismatchError()
+            }
+            return health
+          }
         } catch (error) {
-          if (error instanceof WorkerContractVersionMismatchError) throw error
+          if (
+            error instanceof WorkerContractVersionMismatchError ||
+            error instanceof WorkerHarnessMismatchError
+          ) throw error
           // Provider networking and app startup become available asynchronously.
         }
         remainingMs = Math.ceil(deadline - performance.now())
@@ -1272,6 +1312,13 @@ class WorkerReadinessTimeoutError extends Error {
   constructor() {
     super("worker readiness timed out")
     this.name = "WorkerReadinessTimeoutError"
+  }
+}
+
+class WorkerHarnessMismatchError extends Error {
+  constructor() {
+    super("worker AI harness mismatch")
+    this.name = "WorkerHarnessMismatchError"
   }
 }
 

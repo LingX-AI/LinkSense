@@ -19,6 +19,7 @@ import { responseLatency } from "@/features/conversations/response-latency"
 import {
   Fragment,
   useCallback,
+  useContext,
   useDeferredValue,
   useEffect,
   useLayoutEffect,
@@ -52,6 +53,7 @@ import {
 import { TbPinFilled } from "react-icons/tb"
 import { useTranslation } from "react-i18next"
 import {
+  Link,
   Navigate,
   useLocation,
   useNavigate,
@@ -59,6 +61,8 @@ import {
   useSearchParams,
 } from "react-router-dom"
 import {
+  DEFAULT_AI_HARNESS,
+  alternativeHarnessReasoningProfile,
   buildOfficeAnnotationDisplay,
   isMeaninglessTemporaryUploadPath,
   officeAnnotationRequestText,
@@ -70,6 +74,7 @@ import {
   webSitePublicationMutationToolNames,
   type ConversationCollaborationMode,
   type ConversationUserInputResponse,
+  type ModelPreference,
   type SideChatReference,
 } from "@linksense/shared"
 import { z } from "zod"
@@ -122,6 +127,7 @@ import {
 } from "@/api/contracts"
 import { getErrorMessage } from "@/api/error-message"
 import { useAuth } from "@/app/auth-state"
+import { BootstrapContext } from "@/app/bootstrap-state"
 import {
   TaskLocalModel,
   TaskLocalModelControl,
@@ -630,6 +636,33 @@ function isDefinitiveKnowledgeBaseSelectionError(error: unknown) {
   )
 }
 
+function modelPreferenceForAlternativeHarness(
+  preference: ModelPreference
+): ModelPreference {
+  const models = preference.models.flatMap((model) => {
+    if (!model.enabled) return []
+    const profile = alternativeHarnessReasoningProfile(model)
+    return profile ? [{ ...model, ...profile }] : []
+  })
+  const defaultModel = models.find((model) => model.id === preference.default_model)
+  const selectedModel =
+    models.find((model) => model.id === preference.selected_model) ?? defaultModel
+  const preferredEffort =
+    selectedModel?.id === preference.selected_model
+      ? preference.selected_reasoning_effort
+      : null
+  return {
+    ...preference,
+    models,
+    default_model: defaultModel?.id ?? null,
+    selected_model: selectedModel?.id ?? null,
+    selected_reasoning_effort:
+      preferredEffort && selectedModel?.supported_reasoning_efforts.includes(preferredEffort)
+        ? preferredEffort
+        : selectedModel?.default_reasoning_effort ?? null,
+  }
+}
+
 export function ConversationPage({
   headerActions,
   showConversationActions = true,
@@ -666,7 +699,12 @@ export function ConversationPage({
   const isNew = !conversationId || conversationId === "new"
   const { t } = useTranslation()
   const productName = useProductName()
+  const bootstrap = useContext(BootstrapContext)?.bootstrap
+  const defaultHarness = bootstrap?.ai_harness ?? DEFAULT_AI_HARNESS
+  const defaultAgentSelectionRequired =
+    isNew && bootstrap?.default_ai_harness_selection_required === true
   const { user, refreshUser } = useAuth()
+  const isActiveAdmin = user?.role === "admin" && user.status === "active"
   const personalizationQuery = usePersonalization()
   const navigate = useNavigate()
   const location = useLocation()
@@ -1050,6 +1088,10 @@ export function ConversationPage({
     ...conversationDetailQueryOptions(conversationId),
     enabled: !isNew,
   })
+  const textOnly =
+    (isNew
+      ? defaultHarness
+      : (conversationQuery.data?.ai_harness ?? DEFAULT_AI_HARNESS)) !== "codex"
   const [visibleMessageIds, setVisibleMessageIds] = useState<string[]>([])
   const handleVisibleMessageChange = useCallback((ids: string[]) => {
     setVisibleMessageIds((previous) =>
@@ -1095,7 +1137,9 @@ export function ConversationPage({
     [setValue]
   )
 
-  const voiceTranscriptionAvailability = useVoiceTranscriptionAvailability()
+  const voiceTranscriptionAvailability = useVoiceTranscriptionAvailability({
+    enabled: !textOnly,
+  })
   const isApplicationConversation = Boolean(conversationQuery.data?.application)
   const isManagedApplicationConversation =
     conversationQuery.data?.application?.kind === "standard"
@@ -1192,6 +1236,14 @@ export function ConversationPage({
       ? (previousData) => previousData
       : undefined,
   })
+  const rawModelPreference = modelPreferenceQuery.data
+  // Preserve the account-wide saved preference when changing task Agent.
+  const modelPreference = useMemo(
+    () => textOnly && rawModelPreference
+      ? modelPreferenceForAlternativeHarness(rawModelPreference)
+      : rawModelPreference,
+    [textOnly, rawModelPreference]
+  )
   const modelPreferenceMutation = useMutation({
     mutationFn: async ({
       model,
@@ -1551,22 +1603,29 @@ export function ConversationPage({
     acceptedTurnAwaitingProjection ||
     acceptedCompactionAwaitingProjection
   const latestConversationTurn = conversation?.turns?.at(-1)
-  const compactionAvailable = isConversationContextCompactionAvailable({
-    isNew,
-    archived: Boolean(conversation?.archived),
-    latestTurnStatus: latestConversationTurn?.status,
-    turnExecutionActive,
-  })
-  const collaborationMode = isNew
-    ? newTaskCollaborationMode
-    : (conversation?.collaboration_mode ?? "default")
+  const compactionAvailable =
+    !textOnly &&
+    isConversationContextCompactionAvailable({
+      isNew,
+      archived: Boolean(conversation?.archived),
+      latestTurnStatus: latestConversationTurn?.status,
+      turnExecutionActive,
+    })
+  const collaborationMode = textOnly
+    ? "default"
+    : isNew
+      ? newTaskCollaborationMode
+      : (conversation?.collaboration_mode ?? "default")
   const planMode = collaborationMode === "plan"
   const goalMode =
-    goalModeState.conversationId === conversationId && goalModeState.enabled
+    !textOnly &&
+    goalModeState.conversationId === conversationId &&
+    goalModeState.enabled
   // The cloud browser preview is mounted into the shared conversation preview
   // slot and only after the current owner, conversation and surface have
   // loaded; the server still authorizes every frame and control request.
   const browserPanelAvailable = Boolean(
+    !textOnly &&
     user &&
     conversation &&
     conversation.id === conversationId &&
@@ -1625,9 +1684,10 @@ export function ConversationPage({
     sensitiveTaskId,
     visuallyRunning
   )
-  const runningMessageAction = sideChatReference
-    ? "queue"
-    : (user?.running_message_action ?? "queue")
+  const runningMessageAction =
+    textOnly || sideChatReference
+      ? "queue"
+      : (user?.running_message_action ?? "queue")
   const previewUpdateCandidate =
     conversation &&
     officePreviewUpdate &&
@@ -1647,6 +1707,8 @@ export function ConversationPage({
     projectId: isNew ? newProjectId : undefined,
     configurationKey: modelPreferenceQuery.data?.selected_model ?? undefined,
     enabled:
+      !textOnly &&
+      !defaultAgentSelectionRequired &&
       !readOnly &&
       !turnExecutionActive &&
       !modelPreferenceMutation.isPending &&
@@ -3105,7 +3167,7 @@ export function ConversationPage({
       if (suppressEmptyStateUntilFirstMessage) {
         setPendingFirstMessageConversationId(newConversationPlaceholderId)
       }
-      const prewarmedConversationId = claimPrewarm()
+      const prewarmedConversationId = textOnly ? null : claimPrewarm()
       const createdConversation = await apiRequest("/conversations", {
         method: "POST",
         body: {
@@ -5680,8 +5742,13 @@ export function ConversationPage({
   }
 
   const submitComposer = (input: string) => {
-    if (applicationSubmissionSending || applicationInteractionBlocked) return
-    if (isConversationContextCompactionCommand(input)) {
+    if (
+      defaultAgentSelectionRequired ||
+      applicationSubmissionSending ||
+      applicationInteractionBlocked
+    )
+      return
+    if (!textOnly && isConversationContextCompactionCommand(input)) {
       startContextCompaction(input)
       return
     }
@@ -5696,14 +5763,15 @@ export function ConversationPage({
     // Keep the draft and the selected target on every block; never switch to
     const submission: ComposerSubmission = {
       input,
-      ...(!goalMode &&
+      ...(!textOnly &&
+      !goalMode &&
       !isApplicationConversation &&
       !sideChatReference &&
       taskReferences.length
         ? { taskReferences: [...taskReferences] }
         : {}),
       ...(sideChatReference ? { referenceId: sideChatReference.id } : {}),
-      capabilityIds: [...selectedCapabilityIds],
+      capabilityIds: textOnly ? [] : [...selectedCapabilityIds],
       knowledgeBaseIds: [...validSelectedKnowledgeBaseIds],
       attachments: [...attachments],
       collaborationMode,
@@ -6236,8 +6304,8 @@ export function ConversationPage({
   const modelContextUsage = selectConversationModelContextUsage(
     visibleEvents,
     displayConversation.model_context_usage,
-    modelPreferenceQuery.data?.models.find(
-      (model) => model.id === modelPreferenceQuery.data?.selected_model
+    modelPreference?.models.find(
+      (model) => model.id === modelPreference.selected_model
     )?.context_window
   )
   const modelContextBreakdown =
@@ -6780,7 +6848,7 @@ export function ConversationPage({
             loadContent={loadOfficeContent}
             loadHtmlPreview={loadHtmlPreview}
             loadPreviewSource={loadFilePreviewSource}
-            onAskSelection={askOfficeSelection}
+            onAskSelection={textOnly ? undefined : askOfficeSelection}
             selectionDisabled={
               officeQuestionPending ||
               regenerateMutation.isPending ||
@@ -7105,7 +7173,8 @@ export function ConversationPage({
         variant="error"
         onDismiss={dismissError}
       />
-      {!isNew &&
+      {!textOnly &&
+        !isNew &&
         conversationId &&
         user &&
         surfaceActive &&
@@ -7125,6 +7194,32 @@ export function ConversationPage({
           <div className="conversation-banner-stack">
             <StatusBanner variant="warning">
               {t("conversation.reconnecting")}
+            </StatusBanner>
+          </div>
+        </div>
+      )}
+      {defaultAgentSelectionRequired && (
+        <div className="conversation-top-overlay-stack">
+          <div className="conversation-banner-stack">
+            <StatusBanner
+              variant="warning"
+              actions={
+                isActiveAdmin && (
+                  <Button
+                    nativeButton={false}
+                    role="link"
+                    size="sm"
+                    variant="secondary"
+                    render={<Link to="/admin/settings?section=default-agent" />}
+                  >
+                    {t("admin.aiHarness.goToSettings")}
+                  </Button>
+                )
+              }
+            >
+              {isActiveAdmin
+                ? t("admin.aiHarness.selectionRequired")
+                : t("admin.aiHarness.waitingForAdministrator")}
             </StatusBanner>
           </div>
         </div>
@@ -7162,7 +7257,7 @@ export function ConversationPage({
                 mode: "return",
                 onSelect: (_message, text) => onReturnSideChatSelection(text),
               }
-            : !embedded && !developmentRole && !readOnly
+            : !textOnly && !embedded && !developmentRole && !readOnly
               ? {
                   label: t("sideChat.ask"),
                   tooltipLabel: t("sideChat.title"),
@@ -7235,11 +7330,11 @@ export function ConversationPage({
         newTaskGuide={
           isNew && !embedded && !development && !readOnly ? (
             <>
-              {user?.role === "admin" && user.status === "active" && (
+              {isActiveAdmin && (
                 <FirstUseGuide
                   key={user.id}
                   userId={user.id}
-                  isAdmin={user.role === "admin" && user.status === "active"}
+                  isAdmin={isActiveAdmin}
                   preference={modelPreferenceQuery.data}
                   loading={modelPreferenceQuery.isPending}
                   failed={modelPreferenceQuery.isError}
@@ -7273,8 +7368,9 @@ export function ConversationPage({
         onBlockingPanelReveal={handleScrollToBottom}
         scrollContainerRef={scrollContainerRef}
         contentRef={contentRef}
-        onRegenerateMessage={handleRegenerateMessage}
+        onRegenerateMessage={textOnly ? undefined : handleRegenerateMessage}
         onForkMessage={
+          textOnly ||
           developmentRole === "preview" ||
           executionBlocked ||
           sideChatReference
@@ -7320,7 +7416,7 @@ export function ConversationPage({
             requests={visiblePendingRequests}
             capabilities={availableCapabilities}
             knowledgeBases={availableKnowledgeBases}
-            canGuideCurrentTurn={running}
+            canGuideCurrentTurn={running && !textOnly}
             pendingActionId={
               pendingActionId ??
               (pendingOfficeQuestion?.request.id.startsWith("optimistic-")
@@ -7394,6 +7490,7 @@ export function ConversationPage({
           </Alert>
         )}
         {showConversationComposer &&
+          !textOnly &&
           user &&
           surfaceActive &&
           !embedded &&
@@ -7410,6 +7507,8 @@ export function ConversationPage({
         {showConversationComposer && (
           <ConversationDraftComposer
             ref={composerRef}
+            textOnly={textOnly}
+            capabilitiesAvailable={!textOnly}
             projectPicker={
               showComposer &&
               !readOnly &&
@@ -7441,11 +7540,12 @@ export function ConversationPage({
             draft={composerValue}
             interactionBlocked={applicationInteractionBlocked}
             unavailableMessage={applicationUnavailableMessage}
+            submissionBlocked={defaultAgentSelectionRequired}
             capabilities={availableCapabilities}
             capabilitiesLoading={capabilityQuery.isLoading}
             capabilitiesError={capabilityQuery.isError}
             onRetryCapabilities={() => void capabilityQuery.refetch()}
-            selectedIds={selectedCapabilityIds}
+            selectedIds={textOnly ? [] : selectedCapabilityIds}
             requiredIds={requiredCapabilityIds}
             onSelectedIdsChange={setSelectedCapabilityIds}
             showKnowledgeBaseButton={developmentRole !== "development"}
@@ -7514,7 +7614,7 @@ export function ConversationPage({
                 />
               ) : undefined
             }
-            modelPreference={modelPreferenceQuery.data}
+            modelPreference={modelPreference}
             modelPreferencePending={
               attachmentOperationPending ||
               (isApplicationConversation && applicationDetailQuery.isLoading) ||
@@ -7540,9 +7640,12 @@ export function ConversationPage({
                 : undefined
             }
             onSubmit={submitComposer}
-            taskReferences={goalMode ? [] : taskReferences}
+            taskReferences={textOnly || goalMode ? [] : taskReferences}
             onTaskReferencesChange={
-              !goalMode && !isApplicationConversation && !sideChatReference
+              !textOnly &&
+              !goalMode &&
+              !isApplicationConversation &&
+              !sideChatReference
                 ? (items) =>
                     setTaskReferenceSelection({ scope: conversationId, items })
                 : undefined

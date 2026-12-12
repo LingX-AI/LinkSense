@@ -232,7 +232,9 @@ export const errorMessages = {
   "TURN_START_CLOSED": "El envío anterior ha finalizado. Esta solicitud no se ha ejecutado. Vuelve a enviarla.",
   "RUNNER_UNAVAILABLE": "El servicio de ejecución no está disponible. Inténtalo más tarde.",
   "RUNNER_OPERATION_UNCERTAIN": "Aún no se ha confirmado si tu Mac ejecutó esta operación. Espera a que se actualice el estado antes de volver a enviarla.",
-
+  "AI_HARNESS_UNSUPPORTED": "El entorno de ejecución de IA configurado no admite esta acción.",
+  "AI_HARNESS_SELECTION_REQUIRED": "Elige un agente predeterminado antes de crear una tarea.",
+  "AI_HARNESS_TURN_FAILED": "La ejecución de IA no terminó. Revisa el contenido guardado antes de continuar.",
   "DEPLOYMENT_STOPPED": "Esta tarea se detuvo por una actualización del sistema. Se conservó el contenido existente. Revisa su progreso antes de continuar manualmente.",
   "EXECUTION_SERVICE_INCOMPATIBLE": "Las versiones del servicio de ejecución son incompatibles. Inténtalo más tarde. Si el problema persiste, contacta con un administrador.",
   "AUTH_INVALID_CREDENTIALS": "Correo o contraseña incorrectos.",
@@ -293,6 +295,7 @@ export const errorMessages = {
 
 export const auditMessages = {
   "actions": {
+    default_ai_harness_selected: "Agente predeterminado seleccionado",
     "web_search_settings_updated": "Ajustes de búsqueda web actualizados",
     organization_memory_settings_updated: "Configuración de la memoria de la organización actualizada",
     organization_memory_proposal_submitted: "Propuesta de memoria de la organización enviada",

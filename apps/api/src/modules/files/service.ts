@@ -973,10 +973,15 @@ export class FileService {
     webRootRelativePath?: string;
   }) {
     return this.withConversationLock(input.conversationId, async () => {
+      const nativeTurn = { codexTurnId: input.codexTurnId };
       const turn = await this.prisma.conversationTurn.findFirst({
         where: {
           conversationId: input.conversationId,
-          codexTurnId: input.codexTurnId,
+          // Codex identifies its turns natively; Pi and DSH turns have no
+          // native id and are addressed by their projection id.
+          ...(isUuid(input.codexTurnId)
+            ? { OR: [nativeTurn, { id: input.codexTurnId, codexTurnId: null }] }
+            : nativeTurn),
           submittedBy: input.ownerId,
           status: "running",
         },

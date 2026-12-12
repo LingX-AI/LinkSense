@@ -5,6 +5,7 @@ import {
   usageModelKindValues,
   usageMeasurementMethodSchema,
   type ModelTokenPricing,
+  type runnerUsageMeasurementSchema,
 } from "@linksense/shared"
 import { z } from "zod"
 
@@ -64,7 +65,8 @@ export const modelUsageCaptureSchema = z
         ? "image"
         : usage.workload === "rerank"
         ? "rerank"
-        : usage.workload === "memory_generation" ||
+        : usage.workload === "assistant_response" ||
+            usage.workload === "memory_generation" ||
             usage.workload === "task_title_generation" ||
             usage.workload === "browser_use_intent"
           ? "generation"
@@ -79,6 +81,28 @@ export const modelUsageCaptureSchema = z
   })
 
 export type ModelUsageCapture = z.output<typeof modelUsageCaptureSchema>
+
+export function projectRunnerUsageMeasurement(
+  input: z.output<typeof runnerUsageMeasurementSchema>,
+): Pick<
+  ModelUsageCapture,
+  "requestId" | "model" | "measurementMethod" | "tokenUsage" | "pricing" | "observedAt"
+> {
+  return {
+    requestId: input.request_id,
+    model: input.model,
+    measurementMethod: input.measurement_method,
+    tokenUsage: {
+      totalTokens: input.token_usage.total_tokens,
+      inputTokens: input.token_usage.input_tokens,
+      cachedInputTokens: input.token_usage.cached_input_tokens,
+      outputTokens: input.token_usage.output_tokens,
+      reasoningOutputTokens: input.token_usage.reasoning_output_tokens,
+    },
+    pricing: input.pricing,
+    observedAt: new Date(input.observed_at),
+  }
+}
 
 export type MeasuredModelTokenUsage = ModelUsageCapture["tokenUsage"] & {
   measurementMethod: ModelUsageCapture["measurementMethod"]

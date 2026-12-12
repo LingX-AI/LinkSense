@@ -729,6 +729,7 @@ jobs:
       matrix:
         edition: [core, full]
         cpu-mode: [strict, compatible]
+        harness: [codex, pi, dsh]
         platform:
           - architecture: amd64
             label: ubuntu-24
@@ -736,9 +737,17 @@ jobs:
           - architecture: arm64
             label: ubuntu-24
             runner: ${{ vars.LINKSENSE_INSTALLATION_RUNNER_ARM64 || 'ubuntu-24.04-arm' }}
+        # Each strict job also exercises a same-version switch to compatible mode.
+        exclude:
+          - harness: pi
+            cpu-mode: compatible
+          - harness: dsh
+            cpu-mode: compatible
+        # An additional strict Core check on the older hosted Ubuntu image.
         include:
           - edition: core
             cpu-mode: strict
+            harness: codex
             platform:
               architecture: amd64
               label: ubuntu-22
@@ -787,13 +796,15 @@ jobs:
           RELEASE_WORKFLOW_ID: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           EDITION: ${{ matrix.edition }}
           LINKSENSE_CPU_QUOTA_MODE: ${{ matrix.cpu-mode }}
+          LINKSENSE_AI_HARNESS: ${{ matrix.harness }}
           PREVIOUS_VERSION: ${{ needs.prepare.outputs.previous_version }}
         run: |
           set -eu
           set -- release-assets "$EDITION" installation-reports
           if [ -n "$PREVIOUS_VERSION" ]; then set -- "$@" previous-release-assets; fi
           sudo env "PATH=$PATH" "RELEASE_VERSION=$RELEASE_VERSION" "SOURCE_SHA=$SOURCE_SHA" \
-            "RELEASE_WORKFLOW_ID=$RELEASE_WORKFLOW_ID" "LINKSENSE_CPU_QUOTA_MODE=$LINKSENSE_CPU_QUOTA_MODE" node scripts/release-installation-smoke.mjs "$@"
+            "RELEASE_WORKFLOW_ID=$RELEASE_WORKFLOW_ID" "LINKSENSE_CPU_QUOTA_MODE=$LINKSENSE_CPU_QUOTA_MODE" \
+            "LINKSENSE_AI_HARNESS=$LINKSENSE_AI_HARNESS" node scripts/release-installation-smoke.mjs "$@"
       - name: Return installation reports to the runner user
         if: always()
         run: |
@@ -802,7 +813,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: installation-${{ matrix.edition }}-${{ matrix.platform.architecture }}-${{ matrix.platform.label }}-${{ matrix.cpu-mode }}
+          name: installation-${{ matrix.edition }}-${{ matrix.platform.architecture }}-${{ matrix.platform.label }}-${{ matrix.cpu-mode }}-${{ matrix.harness }}
           path: installation-reports/
           if-no-files-found: error
           retention-days: 30

@@ -11,6 +11,16 @@ import {
   timingSafeEqual,
 } from "node:crypto";
 import { ApplicationBuilderRequestError } from "./application-builder-error.js";
+import {
+  coreToolEndpoints,
+  coreToolEnvironment,
+  coreToolTokenMatches,
+  issueCoreToolTokens,
+  type AuthorizedCoreToolTurn,
+  type CoreToolService,
+  type CoreToolTokens,
+  type CoreToolTurnAuthorizer,
+} from "./core-tool-authorization.js";
 import { WebSiteRequestError } from "./web-site-error.js";
 import {
   chmod,
@@ -201,7 +211,7 @@ import {
   isSealedStartOperation,
   StartOperationInterruptedError,
   StartOperationStore,
-  type StartOperationResult,
+  type CodexStartOperationResult,
   type StartOperationState,
 } from "./start-operation.js";
 import {
@@ -872,7 +882,7 @@ type PreparedCapabilityRuntimeLease = {
   leaseToken: TaskCapabilityLeaseToken;
 };
 
-export class AppServerProcessPool {
+export class AppServerProcessPool implements CoreToolTurnAuthorizer {
   private readonly prewarmContext = new AsyncLocalStorage<boolean>();
   private readonly nativePluginManager: NativePluginRuntimeManager;
   private readonly runtimeFingerprintSecret = randomBytes(32);
@@ -908,6 +918,62 @@ export class AppServerProcessPool {
   private modelCatalogCache:
     { expiresAt: number; catalog: CodexModelReasoningCatalog } | undefined;
   private readonly codexModelCatalog: CodexModelCatalogWriter;
+
+  /**
+   * Resolve the turn a core tool request belongs to across every runtime.
+   * Codex turns live in this pool; Pi and DSH turns authorize themselves.
+   */
+  private authorizeCoreToolRequest(
+    conversationId: string,
+    service: CoreToolService,
+    token: string,
+  ): AuthorizedCoreToolTurn | null {
+    const own = this.authorizeCoreToolTurn(conversationId, service, token);
+    if (own) return own;
+    for (const authorizer of this.options.additionalCoreToolAuthorizers ?? []) {
+      const turn = authorizer.authorizeCoreToolTurn(conversationId, service, token);
+      if (turn) return turn;
+    }
+    return null;
+  }
+
+  activeDefaultCoreToolTurnIds(conversationId: string): ReadonlySet<string> {
+    const managed = this.processes.get(conversationId);
+    return managed?.activeTurnId && managed.activeProjectionTurnId &&
+      !managed.closing && managed.activeCollaborationMode === "default"
+      ? new Set([managed.activeProjectionTurnId])
+      : new Set();
+  }
+
+  authorizeCoreToolTurn(
+    conversationId: string,
+    service: CoreToolService,
+    token: string,
+  ): AuthorizedCoreToolTurn | null {
+    const managed = this.processes.get(conversationId);
+    if (!managed?.activeTurnId || !managed.activeProjectionTurnId) return null;
+    const tokens: CoreToolTokens = {
+      fileService: managed.fileServiceToken,
+      imageGeneration: managed.imageGenerationToken,
+      knowledge: managed.knowledgeServiceToken,
+      skillCreator: managed.skillCreatorToken,
+      skillManagement: managed.skillManagementToken,
+      interactiveForm: managed.interactiveFormToken,
+      currentUser: managed.currentUserToken,
+      webSearch: managed.webSearchToken,
+      automation: managed.automationToken,
+      webSite: managed.webSiteToken,
+      connection: managed.connectionToken,
+    };
+    return coreToolTokenMatches(tokens[service], token)
+      ? {
+          turnId: managed.activeProjectionTurnId,
+          nativeTurnId: managed.activeTurnId,
+          collaborationMode: managed.activeCollaborationMode ?? "default",
+        }
+      : null;
+  }
+
   constructor(
     private readonly options: {
       command: string;
@@ -937,6 +1003,11 @@ export class AppServerProcessPool {
       interactiveFormMcpEndpointBase?: string;
       currentUserMcpEndpointBase?: string;
       knowledgeSearchTimeoutMs?: number;
+      /**
+        * Runtimes that run turns outside this pool, such as Pi and DSH. Their
+        * tool requests are authorized against their own active turn.
+        */
+      additionalCoreToolAuthorizers?: readonly CoreToolTurnAuthorizer[];
       childProcessFactory?: ChildProcessFactory;
       codexRequestTimeoutMs?: number;
       nativeTurnRegistrationTimeoutMs?: number;
@@ -1383,11 +1454,6 @@ export class AppServerProcessPool {
       input.conversationId,
       input.projectionTurnId,
     );
-    if (operation) assertStartOperationOwner(operation, input.ownerId);
-    await this.startOperationStore.requestInterrupt(
-      input.conversationId,
-      input.projectionTurnId,
-    );
     if (!operation) {
       operation =
         await this.startOperationStore.createSealed(
@@ -1399,8 +1465,14 @@ export class AppServerProcessPool {
       if (!operation) {
         throw new CodexProtocolError("start operation state is unavailable");
       }
-      assertStartOperationOwner(operation, input.ownerId);
     }
+    assertStartOperationOwner(operation, input.ownerId);
+    // Establish the receipt's runtime identity before publishing a stop into
+    // the shared store, even if another runtime raced to create the receipt.
+    await this.startOperationStore.requestInterrupt(
+      input.conversationId,
+      input.projectionTurnId,
+    );
     if (operation.status === "failed") return "not_active";
     const managed = this.processes.get(input.conversationId);
     if (
@@ -1416,7 +1488,7 @@ export class AppServerProcessPool {
       return this.interrupt(input.conversationId, managed.activeTurnId);
     }
     if (operation.status === "succeeded") {
-      if (!operation.result) {
+      if (!operation.result || "harness" in operation.result) {
         throw new CodexProtocolError("start operation has no native result");
       }
       return this.interrupt(input.conversationId, operation.result.codexTurnId);
@@ -1517,7 +1589,7 @@ export class AppServerProcessPool {
       preparedAt: string;
       operationKind: "turn" | "goal" | "compact";
     }) => Promise<void>,
-  ): Promise<StartOperationResult> {
+  ): Promise<CodexStartOperationResult> {
     this.assertAcceptingOperations();
     return this.withTaskCapabilityLock(input.conversationId, () =>
       this.withProcessLifecycleLock(input.conversationId, async () => {
@@ -1552,7 +1624,7 @@ export class AppServerProcessPool {
       preparedAt: string;
       operationKind: "turn" | "goal" | "compact";
     }) => Promise<void>,
-  ): Promise<StartOperationResult> {
+  ): Promise<CodexStartOperationResult> {
     this.options.workspaceManager.bindOwner(
       input.conversationId,
       input.ownerId,
@@ -1728,17 +1800,7 @@ export class AppServerProcessPool {
           paths,
           capabilityRuntime,
         );
-        const fileServiceToken = randomBytes(32).toString("base64url");
-        const imageGenerationToken = randomBytes(32).toString("base64url");
-        const knowledgeServiceToken = randomBytes(32).toString("base64url");
-        const skillCreatorToken = randomBytes(32).toString("base64url");
-        const skillManagementToken = randomBytes(32).toString("base64url");
-        const interactiveFormToken = randomBytes(32).toString("base64url");
-        const currentUserToken = randomBytes(32).toString("base64url");
-        const webSearchToken = randomBytes(32).toString("base64url");
-        const automationToken = randomBytes(32).toString("base64url");
-        const webSiteToken = randomBytes(32).toString("base64url");
-        const connectionToken = randomBytes(32).toString("base64url");
+        const coreToolTokens = issueCoreToolTokens();
         const transferredReservation = reservedProcessSlot;
         reservedProcessSlot = false;
         managed = await this.getOrCreate(
@@ -1746,37 +1808,7 @@ export class AppServerProcessPool {
             ...input,
             environment: {
               ...input.environment,
-              LINKSENSE_FILE_SERVICE_ENDPOINT: this.artifactRegistrationEndpoint(input.conversationId),
-              LINKSENSE_IMAGE_GENERATION_ENDPOINT: `${this.imageGenerationMcpEndpointBase}/${input.conversationId}/generate`,
-              LINKSENSE_KNOWLEDGE_SEARCH_ENDPOINT: `${this.knowledgeMcpEndpointBase}/${input.conversationId}/search`,
-              LINKSENSE_KNOWLEDGE_SEARCH_TIMEOUT_MS: String(
-                this.knowledgeSearchTimeoutMs,
-              ),
-              LINKSENSE_FILE_SERVICE_TOKEN: fileServiceToken,
-              LINKSENSE_FORM_SERVICE_ENDPOINT: `${this.interactiveFormMcpEndpointBase}/${input.conversationId}/request`,
-              LINKSENSE_FORM_SERVICE_TOKEN: interactiveFormToken,
-              LINKSENSE_IMAGE_GENERATION_TOKEN: imageGenerationToken,
-              LINKSENSE_KNOWLEDGE_SERVICE_TOKEN: knowledgeServiceToken,
-              LINKSENSE_SKILL_CREATOR_ENDPOINT: `${this.skillCreatorMcpEndpointBase}/${input.conversationId}`,
-              LINKSENSE_SKILL_CREATOR_TOKEN: skillCreatorToken,
-              LINKSENSE_SKILL_MANAGEMENT_ENDPOINT: `${this.skillManagementMcpEndpointBase}/${input.conversationId}/execute`,
-              LINKSENSE_SKILL_MANAGEMENT_TOKEN: skillManagementToken,
-              LINKSENSE_APPLICATION_BUILDER_ENDPOINT: `${new URL(this.options.mcpEndpointBase).origin}/mcp-application-builder/${input.conversationId}`,
-              LINKSENSE_APPLICATION_BUILDER_TOKEN: skillCreatorToken,
-              LINKSENSE_CURRENT_USER_ENDPOINT: `${this.currentUserMcpEndpointBase}/${input.conversationId}/info`,
-              LINKSENSE_CONVERSATION_REFERENCES_ENDPOINT: `${this.currentUserMcpEndpointBase}/${input.conversationId}/referenced-conversation`,
-              LINKSENSE_AUTOMATION_STOP_ENDPOINT: `${this.currentUserMcpEndpointBase}/${input.conversationId}/stop-monitor`,
-              LINKSENSE_CURRENT_USER_TOKEN: currentUserToken,
-              LINKSENSE_WEB_SEARCH_ENDPOINT: `${new URL(this.options.mcpEndpointBase).origin}/mcp-web-search/${input.conversationId}/search`,
-              LINKSENSE_WEB_SEARCH_TOKEN: webSearchToken,
-              LINKSENSE_AUTOMATION_ENDPOINT: `${new URL(this.options.mcpEndpointBase).origin}/mcp-automations/${input.conversationId}/execute`,
-              LINKSENSE_AUTOMATION_TOKEN: automationToken,
-              LINKSENSE_WEB_SITE_ENDPOINT: `${new URL(this.options.mcpEndpointBase).origin}/mcp-web-sites/${input.conversationId}/execute`,
-              LINKSENSE_WEB_SITE_TOKEN: webSiteToken,
-              LINKSENSE_CONNECTION_ENDPOINT: `${new URL(this.options.mcpEndpointBase).origin}/mcp-connections/${input.conversationId}/execute`,
-              LINKSENSE_CONNECTION_TOKEN: connectionToken,
-              LINKSENSE_CONVERSATION_ID: input.conversationId,
-              LINKSENSE_COLLABORATION_MODE: input.collaborationMode,
+              ...this.coreToolEnvironmentFor(input.conversationId, input.collaborationMode, coreToolTokens),
               ...managedBrowserTurnEnvironment(
                 input.collaborationMode,
                 this.options.managedBrowserMcpArgs,
@@ -2814,10 +2846,19 @@ export class AppServerProcessPool {
 
   private async waitForUserForm(
     conversationId: string,
-    managed: ManagedProcess,
+    managed: ManagedProcess | undefined,
     input: InteractiveFormRequestInput,
     signal?: AbortSignal,
   ): Promise<ConversationUserInputResponse> {
+    // Asking the user mid-turn uses Codex's native form request. Pi and DSH
+    // have no such channel, so a confirmation-gated tool cannot proceed there.
+    if (!managed) {
+      throw new InteractiveFormRequestError(
+        "INTERACTIVE_FORM_TURN_INACTIVE",
+        false,
+        409,
+      );
+    }
     const threadId = managed.codexThreadId;
     const turnId = managed.activeTurnId;
     if (!threadId || !turnId || managed.closing) {
@@ -3912,54 +3953,17 @@ export class AppServerProcessPool {
           paths,
           capabilityRuntime,
         );
-        const fileServiceToken = randomBytes(32).toString("base64url");
-        const imageGenerationToken = randomBytes(32).toString("base64url");
-        const knowledgeServiceToken = randomBytes(32).toString("base64url");
-        const skillCreatorToken = randomBytes(32).toString("base64url");
-        const skillManagementToken = randomBytes(32).toString("base64url");
-        const interactiveFormToken = randomBytes(32).toString("base64url");
-        const currentUserToken = randomBytes(32).toString("base64url");
-        const webSearchToken = randomBytes(32).toString("base64url");
-        const automationToken = randomBytes(32).toString("base64url");
-        const webSiteToken = randomBytes(32).toString("base64url");
-        const connectionToken = randomBytes(32).toString("base64url");
+        const coreToolTokens = issueCoreToolTokens();
         managed = await this.getOrCreate(
           {
             ...recoveryStartInput,
             environment: {
               ...input.environment,
-              LINKSENSE_FILE_SERVICE_ENDPOINT: this.artifactRegistrationEndpoint(input.conversationId),
-              LINKSENSE_IMAGE_GENERATION_ENDPOINT: `${this.imageGenerationMcpEndpointBase}/${input.conversationId}/generate`,
-              LINKSENSE_KNOWLEDGE_SEARCH_ENDPOINT: `${this.knowledgeMcpEndpointBase}/${input.conversationId}/search`,
-              LINKSENSE_KNOWLEDGE_SEARCH_TIMEOUT_MS: String(
-                this.knowledgeSearchTimeoutMs,
-              ),
-              LINKSENSE_FILE_SERVICE_TOKEN: fileServiceToken,
-              LINKSENSE_FORM_SERVICE_ENDPOINT: `${this.interactiveFormMcpEndpointBase}/${input.conversationId}/request`,
-              LINKSENSE_FORM_SERVICE_TOKEN: interactiveFormToken,
-              LINKSENSE_IMAGE_GENERATION_TOKEN: imageGenerationToken,
-              LINKSENSE_KNOWLEDGE_SERVICE_TOKEN: knowledgeServiceToken,
-              LINKSENSE_SKILL_CREATOR_ENDPOINT: `${this.skillCreatorMcpEndpointBase}/${input.conversationId}`,
-              LINKSENSE_SKILL_CREATOR_TOKEN: skillCreatorToken,
-              LINKSENSE_SKILL_MANAGEMENT_ENDPOINT: `${this.skillManagementMcpEndpointBase}/${input.conversationId}/execute`,
-              LINKSENSE_SKILL_MANAGEMENT_TOKEN: skillManagementToken,
-              LINKSENSE_APPLICATION_BUILDER_ENDPOINT: `${new URL(this.options.mcpEndpointBase).origin}/mcp-application-builder/${input.conversationId}`,
-              LINKSENSE_APPLICATION_BUILDER_TOKEN: skillCreatorToken,
-              LINKSENSE_CURRENT_USER_ENDPOINT: `${this.currentUserMcpEndpointBase}/${input.conversationId}/info`,
-              LINKSENSE_CONVERSATION_REFERENCES_ENDPOINT: `${this.currentUserMcpEndpointBase}/${input.conversationId}/referenced-conversation`,
-              LINKSENSE_AUTOMATION_STOP_ENDPOINT: `${this.currentUserMcpEndpointBase}/${input.conversationId}/stop-monitor`,
-              LINKSENSE_CURRENT_USER_TOKEN: currentUserToken,
-              LINKSENSE_WEB_SEARCH_ENDPOINT: `${new URL(this.options.mcpEndpointBase).origin}/mcp-web-search/${input.conversationId}/search`,
-              LINKSENSE_WEB_SEARCH_TOKEN: webSearchToken,
-              LINKSENSE_AUTOMATION_ENDPOINT: `${new URL(this.options.mcpEndpointBase).origin}/mcp-automations/${input.conversationId}/execute`,
-              LINKSENSE_AUTOMATION_TOKEN: automationToken,
-              LINKSENSE_WEB_SITE_ENDPOINT: `${new URL(this.options.mcpEndpointBase).origin}/mcp-web-sites/${input.conversationId}/execute`,
-              LINKSENSE_WEB_SITE_TOKEN: webSiteToken,
-              LINKSENSE_CONNECTION_ENDPOINT: `${new URL(this.options.mcpEndpointBase).origin}/mcp-connections/${input.conversationId}/execute`,
-              LINKSENSE_CONNECTION_TOKEN: connectionToken,
-              LINKSENSE_CONVERSATION_ID: input.conversationId,
-              LINKSENSE_COLLABORATION_MODE:
+              ...this.coreToolEnvironmentFor(
+                input.conversationId,
                 recoveryStartInput.collaborationMode ?? "default",
+                coreToolTokens,
+              ),
               ...managedBrowserTurnEnvironment(
                 recoveryStartInput.collaborationMode ?? "default",
                 this.options.managedBrowserMcpArgs,
@@ -4306,27 +4310,21 @@ export class AppServerProcessPool {
     signal?: AbortSignal,
   ): Promise<unknown> {
     const managed = this.processes.get(conversationId);
-    if (!managed?.activeTurnId) {
+    const turn = this.authorizeCoreToolRequest(conversationId, "fileService", token);
+    if (!managed?.activeTurnId && !turn) {
       throw new FileServiceRequestError(
         "FILE_SERVICE_TURN_INACTIVE",
         false,
         409,
       );
     }
-    if (!safeTokenEqual(token, managed.fileServiceToken)) {
+    if (!turn) {
       throw new FileServiceRequestError("FILE_SERVICE_FORBIDDEN", false, 403);
     }
-    if (managed.activeCollaborationMode === "plan") {
+    if (turn.collaborationMode === "plan") {
       throw new FileServiceRequestError("FILE_SERVICE_FORBIDDEN", false, 403);
     }
-    const turnId = managed.activeTurnId;
-    if (!turnId) {
-      throw new FileServiceRequestError(
-        "FILE_SERVICE_TURN_INACTIVE",
-        false,
-        409,
-      );
-    }
+    const turnId = turn.nativeTurnId ?? turn.turnId;
     try {
       this.options.workspaceManager.resolveWorkspacePath(
         conversationId,
@@ -4358,21 +4356,22 @@ export class AppServerProcessPool {
     signal?: AbortSignal,
   ): Promise<unknown> {
     const managed = this.processes.get(conversationId);
-    if (!managed?.activeTurnId || !managed.activeProjectionTurnId) {
+    const turn = this.authorizeCoreToolRequest(conversationId, "imageGeneration", token);
+    if (!managed?.activeTurnId && !turn) {
       throw new ImageGenerationRequestError(
         "IMAGE_GENERATION_TURN_INACTIVE",
         false,
         409,
       );
     }
-    if (!safeTokenEqual(token, managed.imageGenerationToken)) {
+    if (!turn) {
       throw new ImageGenerationRequestError(
         "IMAGE_GENERATION_FORBIDDEN",
         false,
         403,
       );
     }
-    if (managed.activeCollaborationMode === "plan") {
+    if (turn.collaborationMode === "plan") {
       throw new ImageGenerationRequestError(
         "IMAGE_GENERATION_FORBIDDEN",
         false,
@@ -4388,7 +4387,7 @@ export class AppServerProcessPool {
     }
     return this.options.eventSink.generateImage({
       conversationId,
-      turnId: managed.activeProjectionTurnId,
+      turnId: turn.turnId,
       request,
       ...(signal ? { signal } : {}),
     });
@@ -4400,14 +4399,15 @@ export class AppServerProcessPool {
     input: { workspaceRelativePath: string },
   ): Promise<unknown> {
     const managed = this.processes.get(conversationId);
-    if (!managed?.activeTurnId) {
+    const turn = this.authorizeCoreToolRequest(conversationId, "skillCreator", token);
+    if (!managed?.activeTurnId && !turn) {
       throw new SkillCreatorRequestError(
         "SKILL_CREATOR_TURN_INACTIVE",
         false,
         409,
       );
     }
-    if (!safeTokenEqual(token, managed.skillCreatorToken)) {
+    if (!turn) {
       throw new SkillCreatorRequestError("SKILL_CREATOR_FORBIDDEN", false, 403);
     }
     const parsedPath = skillCreatorArchivePathSchema.safeParse(
@@ -4433,26 +4433,28 @@ export class AppServerProcessPool {
     }
     return this.options.eventSink.previewSkillZip({
       conversationId,
-      turnId: managed.activeTurnId,
+      turnId: turn.nativeTurnId ?? turn.turnId,
       workspaceRelativePath: parsedPath.data,
     });
   }
 
   async applicationBuilder(conversationId: string, token: string, request: import("@linksense/shared").ApplicationBuilderRequest): Promise<unknown> {
     const managed = this.processes.get(conversationId);
-    if (!managed?.activeTurnId || !managed.activeProjectionTurnId) throw new ApplicationBuilderRequestError("APPLICATION_DEVELOPMENT_TURN_INACTIVE", false, 409);
-    if (!safeTokenEqual(token, managed.skillCreatorToken) || managed.activeCollaborationMode === "plan") throw new ApplicationBuilderRequestError("APPLICATION_DEVELOPMENT_FORBIDDEN", false, 403);
+    const turn = this.authorizeCoreToolRequest(conversationId, "skillCreator", token);
+    if (!managed?.activeTurnId && !turn) throw new ApplicationBuilderRequestError("APPLICATION_DEVELOPMENT_TURN_INACTIVE", false, 409);
+    if (!turn || turn.collaborationMode === "plan") throw new ApplicationBuilderRequestError("APPLICATION_DEVELOPMENT_FORBIDDEN", false, 403);
     if (!this.options.eventSink.applicationBuilder) throw new ApplicationBuilderRequestError("APPLICATION_DEVELOPMENT_UNAVAILABLE", true, 503);
-    return this.options.eventSink.applicationBuilder({ conversationId, turnId: managed.activeProjectionTurnId, request });
+    return this.options.eventSink.applicationBuilder({ conversationId, turnId: turn.turnId, request });
   }
 
   async webSite(conversationId: string, token: string, request: import("@linksense/shared").WebSiteLegacyToolRequest): Promise<unknown> {
     const managed = this.processes.get(conversationId);
-    if (!managed?.activeTurnId || !managed.activeProjectionTurnId) throw new WebSiteRequestError("WEB_SITE_TURN_INACTIVE", false, 409);
-    if (!safeTokenEqual(token, managed.webSiteToken) || managed.activeCollaborationMode === "plan") throw new WebSiteRequestError("WEB_SITE_FORBIDDEN", false, 403);
+    const turn = this.authorizeCoreToolRequest(conversationId, "webSite", token);
+    if (!managed?.activeTurnId && !turn) throw new WebSiteRequestError("WEB_SITE_TURN_INACTIVE", false, 409);
+    if (!turn || turn.collaborationMode === "plan") throw new WebSiteRequestError("WEB_SITE_FORBIDDEN", false, 403);
     if (!isAllowedLegacyWebSiteToolRequest(request)) throw new WebSiteRequestError("WEB_SITE_FORBIDDEN", false, 403);
     if (!this.options.eventSink.webSite) throw new WebSiteRequestError("WEB_SITE_UNAVAILABLE", true, 503);
-    return this.options.eventSink.webSite({ conversationId, turnId: managed.activeProjectionTurnId, request });
+    return this.options.eventSink.webSite({ conversationId, turnId: turn.turnId, request });
   }
 
   async confirmSkillInstall(
@@ -4461,17 +4463,18 @@ export class AppServerProcessPool {
     input: { installToken: string },
   ): Promise<unknown> {
     const managed = this.processes.get(conversationId);
-    if (!managed?.activeTurnId) {
+    const turn = this.authorizeCoreToolRequest(conversationId, "skillCreator", token);
+    if (!managed?.activeTurnId && !turn) {
       throw new SkillCreatorRequestError(
         "SKILL_CREATOR_TURN_INACTIVE",
         false,
         409,
       );
     }
-    if (!safeTokenEqual(token, managed.skillCreatorToken)) {
+    if (!turn) {
       throw new SkillCreatorRequestError("SKILL_CREATOR_FORBIDDEN", false, 403);
     }
-    if (managed.activeCollaborationMode === "plan") {
+    if (turn.collaborationMode === "plan") {
       throw new SkillCreatorRequestError("SKILL_CREATOR_FORBIDDEN", false, 403);
     }
     if (!this.options.eventSink.confirmSkillInstall) {
@@ -4483,23 +4486,24 @@ export class AppServerProcessPool {
     }
     return this.options.eventSink.confirmSkillInstall({
       conversationId,
-      turnId: managed.activeTurnId,
+      turnId: turn.nativeTurnId ?? turn.turnId,
       installToken: input.installToken,
     });
   }
 
   async manageSkills(conversationId: string, token: string, rawRequest: SkillManagementRequest, signal?: AbortSignal): Promise<unknown> {
     const managed = this.processes.get(conversationId);
-    if (!managed?.activeTurnId || !managed.activeProjectionTurnId) throw new SkillManagementRequestError("FORBIDDEN", false, 409);
-    if (!safeTokenEqual(token, managed.skillManagementToken)) throw new SkillManagementRequestError("FORBIDDEN", false, 403);
+    const turn = this.authorizeCoreToolRequest(conversationId, "skillManagement", token);
+    if (!managed?.activeTurnId && !turn) throw new SkillManagementRequestError("FORBIDDEN", false, 409);
+    if (!turn) throw new SkillManagementRequestError("FORBIDDEN", false, 403);
     const request = skillManagementRequestSchema.parse(rawRequest);
-    if (request.operation === "uninstall" && managed.activeCollaborationMode !== "default") {
+    if (request.operation === "uninstall" && turn.collaborationMode !== "default") {
       throw new SkillManagementRequestError("COLLABORATION_MODE_UNAVAILABLE", false, 403);
     }
     if (!this.options.eventSink.manageSkills) throw new SkillManagementRequestError("INTERNAL_ERROR", false, 503);
     return this.options.eventSink.manageSkills({
       conversationId,
-      turnId: managed.activeProjectionTurnId,
+      turnId: turn.turnId,
       request,
       ...(signal ? { signal } : {}),
     });
@@ -4518,14 +4522,15 @@ export class AppServerProcessPool {
     signal?: AbortSignal,
   ): Promise<unknown> {
     const managed = this.processes.get(conversationId);
-    if (!managed?.activeTurnId || !managed.activeProjectionTurnId) {
+    const turn = this.authorizeCoreToolRequest(conversationId, "knowledge", token);
+    if (!managed?.activeTurnId && !turn) {
       throw new KnowledgeSearchRequestError(
         "KNOWLEDGE_SEARCH_FORBIDDEN",
         false,
         409,
       );
     }
-    if (!safeTokenEqual(token, managed.knowledgeServiceToken)) {
+    if (!turn) {
       throw new KnowledgeSearchRequestError(
         "KNOWLEDGE_SEARCH_FORBIDDEN",
         false,
@@ -4541,7 +4546,7 @@ export class AppServerProcessPool {
     }
     return this.options.eventSink.searchKnowledge({
       conversationId,
-      turnId: managed.activeProjectionTurnId,
+      turnId: turn.turnId,
       query: input.query,
       finalTopK: input.finalTopK,
       candidateMultiplier: input.candidateMultiplier,
@@ -4560,14 +4565,15 @@ export class AppServerProcessPool {
     signal?: AbortSignal,
   ): Promise<unknown> {
     const managed = this.processes.get(conversationId);
-    if (!managed?.activeTurnId || !managed.activeProjectionTurnId) {
+    const turn = this.authorizeCoreToolRequest(conversationId, "knowledge", token);
+    if (!managed?.activeTurnId && !turn) {
       throw new KnowledgeServiceRequestError(
         "KNOWLEDGE_DOCUMENT_LIST_FORBIDDEN",
         false,
         409,
       );
     }
-    if (!safeTokenEqual(token, managed.knowledgeServiceToken)) {
+    if (!turn) {
       throw new KnowledgeServiceRequestError(
         "KNOWLEDGE_DOCUMENT_LIST_FORBIDDEN",
         false,
@@ -4583,7 +4589,7 @@ export class AppServerProcessPool {
     }
     return this.options.eventSink.listKnowledgeDocuments({
       conversationId,
-      turnId: managed.activeProjectionTurnId,
+      turnId: turn.turnId,
       ...(input.cursor === undefined ? {} : { cursor: input.cursor }),
       ...(signal ? { signal } : {}),
     });
@@ -4596,14 +4602,15 @@ export class AppServerProcessPool {
     signal?: AbortSignal,
   ): Promise<unknown> {
     const managed = this.processes.get(conversationId);
-    if (!managed?.activeTurnId || !managed.activeProjectionTurnId) {
+    const turn = this.authorizeCoreToolRequest(conversationId, "knowledge", token);
+    if (!managed?.activeTurnId && !turn) {
       throw new KnowledgeServiceRequestError(
         "KNOWLEDGE_DOCUMENT_MARKDOWN_FORBIDDEN",
         false,
         409,
       );
     }
-    if (!safeTokenEqual(token, managed.knowledgeServiceToken)) {
+    if (!turn) {
       throw new KnowledgeServiceRequestError(
         "KNOWLEDGE_DOCUMENT_MARKDOWN_FORBIDDEN",
         false,
@@ -4619,7 +4626,7 @@ export class AppServerProcessPool {
     }
     return this.options.eventSink.getKnowledgeDocumentMarkdown({
       conversationId,
-      turnId: managed.activeProjectionTurnId,
+      turnId: turn.turnId,
       documentRef: input.documentRef,
       ...(input.cursor === undefined ? {} : { cursor: input.cursor }),
       ...(signal ? { signal } : {}),
@@ -4632,11 +4639,11 @@ export class AppServerProcessPool {
     document: KnowledgeDocumentDownloadInput,
     signal: AbortSignal,
   ): Promise<KnowledgeDocumentDownloadTicket> {
-    const active = this.activeKnowledgeDownloadTurn(conversationId);
-    if (!active || !safeTokenEqual(token, active.managed.knowledgeServiceToken)) {
+    const turn = this.authorizeCoreToolRequest(conversationId, "knowledge", token);
+    if (!turn || turn.collaborationMode !== "default") {
       throw new KnowledgeServiceRequestError("KNOWLEDGE_DOCUMENT_DOWNLOAD_FORBIDDEN", false, 403);
     }
-    const { turnId } = active;
+    const { turnId } = turn;
     if (!this.options.eventSink.issueKnowledgeDocumentDownload) {
       throw new KnowledgeServiceRequestError("KNOWLEDGE_DOCUMENT_DOWNLOAD_UNAVAILABLE", true, 503);
     }
@@ -4646,7 +4653,7 @@ export class AppServerProcessPool {
       document,
       signal,
     });
-    if (this.activeKnowledgeDownloadTurn(conversationId)?.turnId !== turnId) {
+    if (this.activeCoreToolTurnIds(conversationId).has(turnId) === false) {
       throw new KnowledgeServiceRequestError("KNOWLEDGE_DOCUMENT_DOWNLOAD_FORBIDDEN", false, 403);
     }
     return ticket;
@@ -4657,11 +4664,14 @@ export class AppServerProcessPool {
     downloadToken: string,
     signal: AbortSignal,
   ): Promise<Response> {
-    const active = this.activeKnowledgeDownloadTurn(conversationId);
-    if (!active) {
+    const activeTurnIds = this.activeCoreToolTurnIds(conversationId);
+    if (activeTurnIds.size === 0) {
       throw new KnowledgeServiceRequestError("KNOWLEDGE_DOCUMENT_DOWNLOAD_FORBIDDEN", false, 403);
     }
-    const { turnId } = active;
+    const turnId = activeTurnIds.values().next().value;
+    if (turnId === undefined) {
+      throw new KnowledgeServiceRequestError("KNOWLEDGE_DOCUMENT_DOWNLOAD_FORBIDDEN", false, 403);
+    }
     if (!this.options.eventSink.downloadKnowledgeDocument) {
       throw new KnowledgeServiceRequestError("KNOWLEDGE_DOCUMENT_DOWNLOAD_UNAVAILABLE", true, 503);
     }
@@ -4671,27 +4681,66 @@ export class AppServerProcessPool {
       downloadToken,
       signal,
     });
-    if (this.activeKnowledgeDownloadTurn(conversationId)?.turnId !== turnId) {
+    if (!this.activeCoreToolTurnIds(conversationId).has(turnId)) {
       await response.body?.cancel();
       throw new KnowledgeServiceRequestError("KNOWLEDGE_DOCUMENT_DOWNLOAD_FORBIDDEN", false, 403);
     }
     return response;
   }
 
-  private activeKnowledgeDownloadTurn(conversationId: string) {
+  /** Turn ids that currently hold a default-mode turn in any runtime. */
+  private activeCoreToolTurnIds(conversationId: string): Set<string> {
+    const ids = new Set<string>();
+    for (const turnId of this.activeDefaultCoreToolTurnIds(conversationId)) ids.add(turnId);
+    for (const authorizer of this.options.additionalCoreToolAuthorizers ?? []) {
+      for (const turnId of authorizer.activeDefaultCoreToolTurnIds(conversationId)) ids.add(turnId);
+    }
+    return ids;
+  }
+
+  /**
+   * Re-check that the exact turn a tool request started with is still live.
+   * Read-only tools keep working in Plan mode, so this accepts either mode.
+   */
+  private coreToolTurnStillActive(conversationId: string, turnId: string): boolean {
     const managed = this.processes.get(conversationId);
-    return managed?.activeTurnId && managed.activeProjectionTurnId &&
-      !managed.closing && managed.activeCollaborationMode === "default"
-      ? { managed, turnId: managed.activeProjectionTurnId }
-      : null;
+    if (managed?.activeTurnId && managed.activeProjectionTurnId === turnId) {
+      return true;
+    }
+    for (const authorizer of this.options.additionalCoreToolAuthorizers ?? []) {
+      if (turnId === managed?.activeProjectionTurnId) continue;
+      if (authorizer.activeDefaultCoreToolTurnIds(conversationId).has(turnId)) return true;
+    }
+    return false;
+  }
+
+  /**
+   * Re-check that the exact default-mode turn a tool request started with is
+   * still live in any runtime. A Codex turn stops being live as soon as Codex
+   * reports it terminal, even before the pool clears its active turn or starts
+   * closing the process.
+   */
+  private liveCoreToolTurn(conversationId: string, turnId: string): boolean {
+    const managed = this.processes.get(conversationId);
+    if (managed) {
+      // A Codex turn owns the conversation slot here; another runtime's turn
+      // cannot be active in the same conversation at the same time.
+      return managed.activeProjectionTurnId === turnId && !!managed.activeTurnId &&
+        !managed.closing && !managed.nativeTerminalTurnIds.has(managed.activeTurnId);
+    }
+    for (const authorizer of this.options.additionalCoreToolAuthorizers ?? []) {
+      if (authorizer.activeDefaultCoreToolTurnIds(conversationId).has(turnId)) return true;
+    }
+    return false;
   }
 
   async manageAutomation(conversationId: string, token: string, request: AutomationToolRequest, signal?: AbortSignal): Promise<unknown> {
     const managed = this.processes.get(conversationId);
-    if (!managed?.activeTurnId || !managed.activeProjectionTurnId) throw new AutomationRequestError("FORBIDDEN", false, 409);
-    if (!safeTokenEqual(token, managed.automationToken) || managed.activeCollaborationMode !== "default") throw new AutomationRequestError("FORBIDDEN", false, 403);
+    const turn = this.authorizeCoreToolRequest(conversationId, "automation", token);
+    if (!managed?.activeTurnId && !turn) throw new AutomationRequestError("FORBIDDEN", false, 409);
+    if (!turn || turn.collaborationMode !== "default") throw new AutomationRequestError("FORBIDDEN", false, 403);
     if (!this.options.eventSink.manageAutomation) throw new AutomationRequestError("INTERNAL_ERROR", true, 503);
-    return this.options.eventSink.manageAutomation({ conversationId, turnId: managed.activeProjectionTurnId, request, ...(signal ? { signal } : {}) });
+    return this.options.eventSink.manageAutomation({ conversationId, turnId: turn.turnId, request, ...(signal ? { signal } : {}) });
   }
 
   async manageWebSite(
@@ -4701,20 +4750,19 @@ export class AppServerProcessPool {
     signal: AbortSignal,
   ): Promise<WebSiteToolResult> {
     const managed = this.processes.get(conversationId);
-    if (!managed?.activeTurnId || !managed.activeProjectionTurnId || managed.closing) {
+    const turn = this.authorizeCoreToolRequest(conversationId, "webSite", token);
+    if (!managed?.activeTurnId && !turn) {
       throw new WebSiteToolRequestError("FORBIDDEN", 409);
     }
-    if (!safeTokenEqual(token, managed.webSiteToken) || managed.activeCollaborationMode !== "default") {
+    if (!turn || turn.collaborationMode !== "default") {
       throw new WebSiteToolRequestError("FORBIDDEN", 403);
     }
     const sink = this.options.eventSink;
     if (!sink.manageWebSite) throw new WebSiteToolRequestError("INTERNAL_ERROR", 503);
-    const turnId = managed.activeProjectionTurnId;
-    const nativeTurnId = managed.activeTurnId;
+    const turnId = turn.turnId;
     const scope = { conversationId, turnId, signal };
-    const sameTurn = () => !signal.aborted && !managed.closing &&
-      managed.activeTurnId === nativeTurnId && managed.activeProjectionTurnId === turnId &&
-      !managed.nativeTerminalTurnIds.has(nativeTurnId) && this.processes.get(conversationId) === managed;
+    const sameTurn = () => !signal.aborted &&
+      this.liveCoreToolTurn(conversationId, turnId);
     if (!sameTurn()) throw new WebSiteToolRequestError("FORBIDDEN", 409);
 
     const requiresBackendBinding = request.tool === "update_site" && "backend_id" in request.changes && request.changes.backend_id !== undefined;
@@ -4769,13 +4817,15 @@ export class AppServerProcessPool {
 
   async searchWeb(conversationId: string, token: string, request: WebSearchRequest, signal?: AbortSignal): Promise<unknown> {
     const managed = this.processes.get(conversationId);
-    if (!managed?.activeTurnId || !managed.activeProjectionTurnId || !safeTokenEqual(token, managed.webSearchToken)) {
+    const turn = this.authorizeCoreToolRequest(conversationId, "webSearch", token);
+    if (!managed?.activeTurnId && !turn) {
       throw new WebSearchRequestError("WEB_SEARCH_FORBIDDEN");
     }
+    if (!turn) throw new WebSearchRequestError("WEB_SEARCH_FORBIDDEN");
     if (!this.options.eventSink.searchWeb) throw new WebSearchRequestError("WEB_SEARCH_UNAVAILABLE");
-    const turnId = managed.activeProjectionTurnId;
+    const turnId = turn.turnId;
     const result = await this.options.eventSink.searchWeb({ conversationId, turnId, request, ...(signal ? { signal } : {}) });
-    if (!managed.activeTurnId || managed.activeProjectionTurnId !== turnId) throw new WebSearchRequestError("WEB_SEARCH_FORBIDDEN");
+    if (!this.coreToolTurnStillActive(conversationId, turnId)) throw new WebSearchRequestError("WEB_SEARCH_FORBIDDEN");
     return result;
   }
 
@@ -4786,17 +4836,15 @@ export class AppServerProcessPool {
     signal: AbortSignal,
   ): Promise<OrganizationMemoryToolResult> {
     const managed = this.processes.get(conversationId);
-    const nativeTurnId = managed?.activeTurnId;
-    const turnId = managed?.activeProjectionTurnId;
-    if (!managed || !nativeTurnId || !turnId ||
-      !safeTokenEqual(token, managed.currentUserToken) ||
-      (request.operation === "propose" && managed.activeCollaborationMode !== "default")) {
+    const turn = this.authorizeCoreToolRequest(conversationId, "currentUser", token);
+    if (!turn ||
+      (request.operation === "propose" && turn.collaborationMode !== "default")) {
       throw new OrganizationMemoryToolError("FORBIDDEN", 403);
     }
+    const turnId = turn.turnId;
 
-    const sameTurn = () => !signal.aborted && !managed.closing &&
-      managed.activeTurnId === nativeTurnId && managed.activeProjectionTurnId === turnId &&
-      !managed.nativeTerminalTurnIds.has(nativeTurnId) && this.processes.get(conversationId) === managed;
+    const sameTurn = () => !signal.aborted &&
+      this.liveCoreToolTurn(conversationId, turnId);
     if (!sameTurn()) throw new OrganizationMemoryToolError("FORBIDDEN", 409);
     const sink = this.options.eventSink;
     if (!sink.accessOrganizationMemory) throw new OrganizationMemoryToolError("INTERNAL_ERROR", 503);
@@ -4830,14 +4878,15 @@ export class AppServerProcessPool {
     token: string,
   ): Promise<unknown> {
     const managed = this.processes.get(conversationId);
-    if (!managed?.activeTurnId || !managed.activeProjectionTurnId) {
+    const turn = this.authorizeCoreToolRequest(conversationId, "currentUser", token);
+    if (!managed?.activeTurnId && !turn) {
       throw new CurrentUserInfoRequestError(
         "CURRENT_USER_FORBIDDEN",
         false,
         409,
       );
     }
-    if (!safeTokenEqual(token, managed.currentUserToken)) {
+    if (!turn) {
       throw new CurrentUserInfoRequestError(
         "CURRENT_USER_FORBIDDEN",
         false,
@@ -4853,7 +4902,7 @@ export class AppServerProcessPool {
     }
     return this.options.eventSink.getCurrentUserInfo({
       conversationId,
-      turnId: managed.activeProjectionTurnId,
+      turnId: turn.turnId,
     });
   }
 
@@ -4863,30 +4912,30 @@ export class AppServerProcessPool {
     input: import("@linksense/shared").ReadConversationReferenceInput,
     signal?: AbortSignal,
   ): Promise<unknown> {
-    const managed = this.processes.get(conversationId);
-    if (!managed?.activeTurnId || !managed.activeProjectionTurnId || !safeTokenEqual(token, managed.currentUserToken)) throw new ConversationReferenceRequestError(403);
+    const turn = this.authorizeCoreToolRequest(conversationId, "currentUser", token);
+    if (!turn) throw new ConversationReferenceRequestError(403);
     if (!this.options.eventSink.readConversationReference) throw new ConversationReferenceRequestError(503);
     const result = await this.options.eventSink.readConversationReference({
-      conversationId, turnId: managed.activeProjectionTurnId, input, ...(signal ? { signal } : {}),
+      conversationId, turnId: turn.turnId, input, ...(signal ? { signal } : {}),
     });
     signal?.throwIfAborted();
     return result;
   }
 
   async requestMonitoringStop(conversationId: string, token: string): Promise<unknown> {
-    const managed = this.processes.get(conversationId);
-    if (!managed?.activeTurnId || !managed.activeProjectionTurnId || managed.activeCollaborationMode === "plan" || !safeTokenEqual(token, managed.currentUserToken)) throw new ConversationReferenceRequestError(403);
+    const turn = this.authorizeCoreToolRequest(conversationId, "currentUser", token);
+    if (!turn || turn.collaborationMode === "plan") throw new ConversationReferenceRequestError(403);
     if (!this.options.eventSink.requestMonitoringStop) throw new ConversationReferenceRequestError(503);
-    return this.options.eventSink.requestMonitoringStop({ conversationId, turnId: managed.activeProjectionTurnId });
+    return this.options.eventSink.requestMonitoringStop({ conversationId, turnId: turn.turnId });
   }
 
   async browserUse(conversationId: string, token: string, input: import("@linksense/shared").BrowserUseRequest, signal: AbortSignal): Promise<unknown> {
-    const managed = this.processes.get(conversationId);
-    if (!managed?.activeTurnId || !managed.activeProjectionTurnId || !safeTokenEqual(token, managed.currentUserToken)) throw new ConversationReferenceRequestError(403);
+    const turn = this.authorizeCoreToolRequest(conversationId, "currentUser", token);
+    if (!turn) throw new ConversationReferenceRequestError(403);
     const { browserUseReadOnly, browserUseFailure } = await import("@linksense/shared");
-    if (managed.activeCollaborationMode === "plan" && !browserUseReadOnly(input)) return browserUseFailure("BROWSER_USE_ACCESS_DENIED");
+    if (turn.collaborationMode === "plan" && !browserUseReadOnly(input)) return browserUseFailure("BROWSER_USE_ACCESS_DENIED");
     if (!this.options.eventSink.browserUse) return browserUseFailure("BROWSER_USE_NOT_CONNECTED");
-    const turnId = managed.activeProjectionTurnId;
+    const turnId = turn.turnId;
     return this.options.eventSink.browserUse({ conversationId, turnId, input, signal });
   }
 
@@ -4907,26 +4956,57 @@ export class AppServerProcessPool {
     signal?: AbortSignal,
   ): Promise<unknown> {
     const managed = this.processes.get(conversationId);
-    if (
-      !managed?.activeTurnId ||
-      !managed.activeProjectionTurnId ||
-      !safeTokenEqual(token, managed.connectionToken)
-    )
+    const turn = this.authorizeCoreToolRequest(conversationId, "connection", token);
+    if (!managed?.activeTurnId && !turn)
       throw new ConnectionRequestError("CONNECTION_ACCESS_DENIED", false, 403);
-    if (managed.activeCollaborationMode === "plan" && isConnectionWrite(input))
+    if (!turn) throw new ConnectionRequestError("CONNECTION_ACCESS_DENIED", false, 403);
+    if (turn.collaborationMode === "plan" && isConnectionWrite(input))
       throw new ConnectionRequestError("CONNECTION_ACCESS_DENIED", false, 403);
     if (!this.options.eventSink.accessConnection)
       throw new ConnectionRequestError("CONNECTION_UNAVAILABLE", true, 503);
-    const turnId = managed.activeProjectionTurnId;
+    const turnId = turn.turnId;
     const result = await this.options.eventSink.accessConnection({
       conversationId,
       turnId,
       input,
       ...(signal ? { signal } : {}),
     });
-    if (managed.activeProjectionTurnId !== turnId || !managed.activeTurnId)
+    if (!(isConnectionWrite(input)
+      ? this.liveCoreToolTurn(conversationId, turnId)
+      : this.coreToolTurnStillActive(conversationId, turnId)))
       throw new ConnectionRequestError("CONNECTION_ACCESS_DENIED", false, 403);
     return result;
+  }
+
+  /**
+   * Endpoints and tokens for one conversation's core tools. Codex and the
+   * Pi/DSH runtimes build this the same way so every agent reaches the same
+   * services under the same per-turn authorization.
+   */
+  coreToolEnvironmentFor(
+    conversationId: string,
+    collaborationMode: "default" | "plan",
+    tokens: CoreToolTokens,
+  ): Record<string, string> {
+    return coreToolEnvironment({
+      conversationId,
+      collaborationMode,
+      tokens,
+      knowledgeSearchTimeoutMs: this.knowledgeSearchTimeoutMs,
+      endpoints: coreToolEndpoints({
+        conversationId,
+        runnerOrigin: new URL(this.options.mcpEndpointBase).origin,
+        overrides: {
+          fileService: this.artifactRegistrationEndpoint(conversationId),
+          imageGeneration: `${this.imageGenerationMcpEndpointBase}/${conversationId}/generate`,
+          knowledge: `${this.knowledgeMcpEndpointBase}/${conversationId}/search`,
+          skillCreator: `${this.skillCreatorMcpEndpointBase}/${conversationId}`,
+          skillManagement: `${this.skillManagementMcpEndpointBase}/${conversationId}/execute`,
+          interactiveForm: `${this.interactiveFormMcpEndpointBase}/${conversationId}/request`,
+          currentUser: `${this.currentUserMcpEndpointBase}/${conversationId}`,
+        },
+      }),
+    });
   }
 
   private artifactRegistrationEndpoint(conversationId: string): string {
@@ -4981,13 +5061,13 @@ export class AppServerProcessPool {
     input: StartTurnInput,
     starting: StartOperationState,
   ): Promise<void> {
-    let result: StartOperationResult;
+    let result: CodexStartOperationResult;
     const startedAt = performance.now();
     let current = starting;
     try {
       result = await this.startTurn(input, async (correlation) => {
         current = await this.startOperationStore.updateCorrelation(
-          current,
+          { ...current, runtimeGeneration: input.expectedRuntimeGeneration },
           correlation,
         );
       });
@@ -5097,10 +5177,25 @@ export class AppServerProcessPool {
     projectionTurnId: string,
   ): Promise<StartOperationState | null> {
     try {
-      return await this.startOperationStore.read(
+      const state = await this.startOperationStore.read(
         conversationId,
         projectionTurnId,
       );
+      if (!state) return null;
+      if (
+        state.harness ||
+        (state.result && "harness" in state.result) ||
+        (state.ownerId !== undefined &&
+          state.ownerId !== this.options.workspaceManager.ownerFor(conversationId))
+      ) {
+        throw new StartOperationIdempotencyConflictError();
+      }
+      // Older native receipts did not persist their runtime generation.
+      if (state.runtimeGeneration !== undefined &&
+          await this.options.workspaceManager.readRuntimeGeneration(conversationId) !== state.runtimeGeneration) {
+        throw new StartOperationRuntimeGenerationMismatchError();
+      }
+      return state;
     } catch (error) {
       if (!(error instanceof CorruptStartOperationError)) throw error;
       return this.startOperationStore.replaceCorruptWithUncertain(
@@ -7342,6 +7437,12 @@ export class AppServerProcessPool {
     return managed;
   }
 
+  async reserveHarnessProcessSlot(processLimit: number): Promise<() => Promise<void>> {
+    this.assertAcceptingOperations();
+    await this.reserveProcessSlot(Math.min(processLimit, this.options.processLimit));
+    return () => this.releaseReservedProcessSlot();
+  }
+
   private async reserveProcessSlot(processLimit: number): Promise<void> {
     for (;;) {
       let evictionTarget: ManagedProcess | undefined;
@@ -8139,7 +8240,7 @@ function validateUserInputAnswers(
   );
 }
 
-function startRequestFingerprint(input: StartTurnInput): string {
+export function startRequestFingerprint(input: StartTurnInput): string {
   return hashCanonicalValue({
     ownerId: input.ownerId,
     operationKind: input.operationKind ?? "turn",

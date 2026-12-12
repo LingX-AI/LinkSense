@@ -151,6 +151,9 @@ services:
           path: ./apps/runner/src
           target: /workspace/apps/runner/src
         - action: sync+restart
+          path: ./packages/ai-adapter/src
+          target: /workspace/packages/ai-adapter/src
+        - action: sync+restart
           path: ./packages/shared/src
           target: /workspace/packages/shared/src
         - action: sync+restart
@@ -158,6 +161,8 @@ services:
           target: /workspace/apps/runner/tsconfig.json
         - action: rebuild
           path: ./apps/runner/package.json
+        - action: rebuild
+          path: ./packages/ai-adapter/package.json
         - action: rebuild
           path: ./packages/shared/package.json
         - action: rebuild

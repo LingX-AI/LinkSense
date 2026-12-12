@@ -79,8 +79,11 @@ export const ConversationModelSelector = memo(
       (model) => model.id === preference.selected_model
     )
     const selectedReasoningEffort = preference.selected_reasoning_effort
+    const hasSelection = selectedModel !== undefined && selectedReasoningEffort !== null
+    const pickerModel = hasSelection ? selectedModel : preference.models[0]
+    const pickerEffort = hasSelection ? selectedReasoningEffort : pickerModel?.default_reasoning_effort
 
-    if (!preference.configured || !selectedModel || !selectedReasoningEffort) {
+    if (!preference.configured || !pickerModel || !pickerEffort) {
       if (auth?.user?.role === "admin" && auth.user.status === "active") {
         return (
           <Button
@@ -103,7 +106,9 @@ export const ConversationModelSelector = memo(
           className="h-8 rounded-full px-3 text-xs"
           disabled
         >
-          {t("conversation.modelNotConfigured")}
+          {t(preference.configured
+            ? "conversation.modelUnavailableForAgent"
+            : "conversation.modelNotConfigured")}
         </Button>
       )
     }
@@ -137,17 +142,17 @@ export const ConversationModelSelector = memo(
               />
             }
           >
-            {selectorOpen ? (
+            {selectorOpen || !hasSelection ? (
               <span className="min-w-0 flex-1 truncate text-start">
                 {t("conversation.chooseReasoningModel")}
               </span>
             ) : (
               <span className="flex min-w-0 flex-1 items-center gap-1.5">
                 <span className="min-w-0 truncate text-start">
-                  {selectedModel.display_name}
+                  {pickerModel.display_name}
                 </span>
                 <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-xs text-muted-foreground">
-                  {t(`reasoningEffort.${selectedReasoningEffort}`)}
+                  {t(`reasoningEffort.${pickerEffort}`)}
                 </span>
               </span>
             )}
@@ -166,10 +171,11 @@ export const ConversationModelSelector = memo(
               {t("conversation.modelSelector")}
             </PopoverTitle>
             <ModelReasoningControls
-              key={selectedModel.id}
+              key={pickerModel.id}
               models={preference.models}
-              model={selectedModel}
-              effort={selectedReasoningEffort}
+              model={pickerModel}
+              effort={pickerEffort}
+              hasSelection={hasSelection}
               pending={pending}
               onChange={onChange}
             />
@@ -196,12 +202,14 @@ function ModelReasoningControls({
   models,
   model,
   effort,
+  hasSelection,
   pending,
   onChange,
 }: {
   models: ModelPreference["models"]
   model: ModelPreference["models"][number]
   effort: ReasoningEffort
+  hasSelection: boolean
   pending: boolean
   onChange: (model: string, reasoningEffort: ReasoningEffort) => void
 }) {
@@ -228,7 +236,7 @@ function ModelReasoningControls({
   const selectedIndex = efforts.indexOf(previewEffort)
 
   function commitEffort(nextEffort: ReasoningEffort): void {
-    if (pending || nextEffort === effort) return
+    if (pending || (hasSelection && nextEffort === effort)) return
     setPreviewEffort(nextEffort)
     onChange(model.id, nextEffort)
   }
@@ -270,12 +278,12 @@ function ModelReasoningControls({
             <DropdownMenuGroup>
               <DropdownMenuLabel>{t("conversation.model")}</DropdownMenuLabel>
               <DropdownMenuRadioGroup
-                value={model.id}
+                value={hasSelection ? model.id : ""}
                 onValueChange={(modelId) => {
                   const nextModel = models.find(
                     (candidate) => candidate.id === modelId
                   )
-                  if (pending || !nextModel || nextModel.id === model.id) return
+                  if (pending || !nextModel || (hasSelection && nextModel.id === model.id)) return
                   onChange(
                     nextModel.id,
                     nextModel.supported_reasoning_efforts.includes(effort)

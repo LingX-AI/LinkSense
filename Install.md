@@ -153,6 +153,47 @@ whole user environment. If sudo policy refuses this, report the blocker and have
 the host administrator configure the elevated environment's proxy. Updated Linux
 management launchers use the same proxy allowlist for diagnostics and upgrades.
 
+### Choose the agent runtime at installation
+
+Codex is the default. To install a release that supports Pi or DeepSeek Harness
+(DSH), pass `LINKSENSE_AI_HARNESS=pi` or `LINKSENSE_AI_HARNESS=dsh` on the
+installation command. This works with either edition:
+
+```sh
+# Linux
+sudo env LINKSENSE_AI_HARNESS=pi sh "$setup_dir/install-core.sh"
+# macOS: run this instead, without sudo
+LINKSENSE_AI_HARNESS=pi sh "$setup_dir/install-core.sh"
+```
+
+Keep the proxy allowlist from the preceding command if needed. All three
+Agents stream replies, accept follow-up messages, and can be cancelled. Pi and
+DSH read and write files and run commands in the task workspace through their
+builtin tools, and they use the same LinkSense core business tools as Codex:
+attachments, knowledge-base selection, file delivery, web search, image
+generation, sites, and application development. A write that needs an
+in-chat confirmation form, such as deleting or publishing a site, returns an
+explicit error on Pi and DSH instead of opening the form. Codex-native features
+— Skills, personal MCP servers, Plans, Goals, scheduled automations, side
+chats, forking, and steering — still require Codex. DSH is a preview. This
+setting applies to the
+installation as its initial default, not to individual tasks. After
+initialization or upgrading to a version with **System Settings → Default Agent**,
+an administrator can change the default at any time from the Agents available
+in that environment. A fresh installation must choose one before it creates its
+first task. An installation upgraded from an earlier version keeps the Agent it
+already used, and the page tells the administrator that it can be changed. The
+choice applies immediately to new regular tasks and survives restarts. Existing
+tasks keep their original Agent; applications and scheduled automations still
+use Codex. When rerunning a completed or interrupted installation, omit the
+override or pass the same installation value. Choose the model and configure its
+credentials separately in the administration UI.
+
+Host development (`pnpm dev:host`) offers the same three Agents. It freezes the
+pinned DSH installation under `LINKSENSE_USER_DATA_ROOT/.dsh-runtime` on first
+start and reuses it while the pin is unchanged. That runtime then runs as your
+own user without container isolation, like every other host worker.
+
 The installer pulls pinned images, initializes the selected deployment, starts
 services, runs readiness checks, and prints the real address and initialization
 credential. Direct the user to that private output instead of copying the
@@ -196,8 +237,9 @@ This path is for development; production uses verified release images.
 The user creates the first administrator with the initialization credential and
 configures at least one model channel in the administration UI. Link to the
 [first task guide](apps/docs/docs/user-guide/getting-started/first-task.md).
-Provider validation should cover a short chat and a task with tools; only run
-provider-backed requests when authorized, as they can incur charges.
+Provider validation should cover a short chat and a follow-up; for Codex, also
+run a task with tools. Only run provider-backed requests when authorized, as
+they can incur charges.
 
 Return a concise report with:
 

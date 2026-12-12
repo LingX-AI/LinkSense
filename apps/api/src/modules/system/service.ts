@@ -2,11 +2,14 @@ import { randomUUID } from "node:crypto"
 import { access, constants, mkdir } from "node:fs/promises"
 import type { Readable } from "node:stream"
 import {
+  aiHarnessKindSchema,
   maintenanceStatusSchema,
   unavailableDiskUsage,
   maintenanceStateSchema,
   isLocale,
   supportedLocales,
+  type AiHarnessKind,
+  type AiHarnessSettings,
   type Locale,
   type MaintenanceState,
   resolveOrganizationDisplayName,
@@ -56,6 +59,7 @@ const PRODUCT_LOGO_MAX_BYTES = 2 * 1024 * 1024
 const PRODUCT_LOGO_SETTING_KEY = "organization_logo"
 const PRODUCT_LOGO_OBJECT_PREFIX = "system/product-logo"
 const EXECUTION_CONCURRENCY_SETTING_KEY = "execution_concurrency"
+const DEFAULT_AI_HARNESS_SETTING_KEY = "default_ai_harness"
 const EMPTY_MAINTENANCE_SETTINGS = {
   maintenance_id: null,
   enabled: false,
@@ -101,7 +105,7 @@ export class SystemService {
   constructor(
     private readonly prisma: PrismaClient,
     private readonly redis: LinkSenseRedis,
-    private readonly runner: RunnerClient,
+    private readonly runner: Pick<RunnerClient, "health">,
     private readonly storage: ObjectStorage,
     private readonly mailer: Mailer,
     private readonly audit: AuditService,
@@ -145,6 +149,8 @@ export class SystemService {
       maintenance,
       registration,
       knowledge: { enabled: this.config.knowledge.enabled },
+      ai_harness: selectedAiHarness(raw) ?? this.config.aiHarness,
+      default_ai_harness_selection_required: this.defaultAiHarnessSelectionRequired(raw),
       auth: {
         password: { status: "available" },
         oidc: {
@@ -182,6 +188,120 @@ export class SystemService {
     const settings = productSettings(asObject(row?.settingsJson))
     this.defaultLocaleCache = settings.default_locale
     return settings
+  }
+
+  async resolveDefaultAiHarness(): Promise<AiHarnessKind> {
+    const row = await this.prisma.systemSetting.findUnique({
+      where: { id: SYSTEM_SETTINGS_ID },
+      select: { settingsJson: true },
+    })
+    const settings = asObject(row?.settingsJson)
+    const selected = selectedAiHarness(settings)
+    if (selected) return selected
+    // An installation that chose an Agent at install time, or was initialized
+    // before this setting existed, keeps that Agent until an administrator
+    // saves a selection here.
+    if (!this.defaultAiHarnessSelectionRequired(settings)) return this.config.aiHarness
+    throw new AppError("AI_HARNESS_SELECTION_REQUIRED")
+  }
+
+  async getAiHarnessSettings(): Promise<AiHarnessSettings> {
+    const [selected, available, selectionRequired] = await Promise.all([
+      this.readSelectedAiHarness(),
+      this.probeAvailableAiHarnesses(),
+      this.readDefaultAiHarnessSelectionRequired(),
+    ])
+    return this.aiHarnessSettings(selected, available ?? [], selectionRequired)
+  }
+
+  async selectAiHarness(
+    actorId: string,
+    harness: AiHarnessKind,
+    context: AuditContext,
+  ): Promise<AiHarnessSettings> {
+    const available = await this.probeAvailableAiHarnesses()
+    return this.prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`
+        SELECT pg_advisory_xact_lock(hashtextextended('linksense-system-settings', 0))
+      `
+      const row = await tx.systemSetting.findUnique({
+        where: { id: SYSTEM_SETTINGS_ID },
+        select: { settingsJson: true },
+      })
+      const current = asObject(row?.settingsJson)
+      if (!available) throw new AppError("RUNNER_UNAVAILABLE")
+      if (!available.includes(harness)) throw new AppError("AI_HARNESS_UNSUPPORTED")
+
+      const settings = {
+        settingsJson: {
+          ...current,
+          [DEFAULT_AI_HARNESS_SETTING_KEY]: harness,
+          default_ai_harness_selection_required: false,
+        },
+        updatedBy: actorId,
+      }
+      await tx.systemSetting.upsert({
+        where: { id: SYSTEM_SETTINGS_ID },
+        create: { id: SYSTEM_SETTINGS_ID, ...settings },
+        update: settings,
+      })
+      await tx.auditLog.create({
+        data: {
+          actorId,
+          action: "default_ai_harness_selected",
+          targetType: "system_settings",
+          targetId: SYSTEM_SETTINGS_ID,
+          result: "success",
+          metadataJson: { harness },
+          ipAddress: context.ipAddress ?? null,
+          userAgent: context.userAgent ?? null,
+        },
+      })
+      return this.aiHarnessSettings(harness, available, false)
+    })
+  }
+
+  private async readSelectedAiHarness(): Promise<AiHarnessKind | null> {
+    const row = await this.prisma.systemSetting.findUnique({
+      where: { id: SYSTEM_SETTINGS_ID },
+      select: { settingsJson: true },
+    })
+    return selectedAiHarness(asObject(row?.settingsJson))
+  }
+
+  private defaultAiHarnessSelectionRequired(settings: Record<string, unknown>): boolean {
+    return settings.default_ai_harness_selection_required === true &&
+      selectedAiHarness(settings) === null
+  }
+
+  private async readDefaultAiHarnessSelectionRequired(): Promise<boolean> {
+    const row = await this.prisma.systemSetting.findUnique({
+      where: { id: SYSTEM_SETTINGS_ID },
+      select: { settingsJson: true },
+    })
+    return this.defaultAiHarnessSelectionRequired(asObject(row?.settingsJson))
+  }
+
+  private aiHarnessSettings(
+    selected: AiHarnessKind | null,
+    available: AiHarnessKind[],
+    selectionRequired: boolean,
+  ): AiHarnessSettings {
+    return {
+      selected,
+      available,
+      effective: selected ?? this.config.aiHarness,
+      selection_required: selectionRequired,
+      environment_override: this.config.aiHarnessEnvironmentOverride,
+    }
+  }
+
+  private async probeAvailableAiHarnesses(): Promise<AiHarnessKind[] | null> {
+    const { value: health } = await probeValue(
+      () => this.runner.health({ includeResourceUsage: false, includeAiHarnesses: true }),
+      "RUNNER_UNAVAILABLE",
+    )
+    return health?.status === "available" ? health.available_ai_harnesses ?? null : null
   }
 
   async resolveExecutionConcurrencySettings(): Promise<ResolvedExecutionConcurrencySettings> {
@@ -1230,6 +1350,10 @@ function validTimestamp(value: unknown): string | null {
   if (typeof value !== "string") return null
   const parsed = Date.parse(value)
   return Number.isFinite(parsed) ? new Date(parsed).toISOString() : null
+}
+
+function selectedAiHarness(settings: Record<string, unknown>): AiHarnessKind | null {
+  return aiHarnessKindSchema.safeParse(settings[DEFAULT_AI_HARNESS_SETTING_KEY]).data ?? null
 }
 
 function asObject(value: unknown): Record<string, unknown> {

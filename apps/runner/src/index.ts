@@ -8,8 +8,9 @@ import { flushCompileCache } from "node:module"
 import type { Logger } from "pino"
 import { createLogger } from "./lib/logger.js"
 
-import { linksenseRuntimeIdentity } from "@linksense/shared"
+import { alternativeAiHarnessSchema, linksenseRuntimeIdentity } from "@linksense/shared"
 
+import type { CoreToolTurnAuthorizer } from "./core-tool-authorization.js"
 import { prepareManagedBrowserPolicy } from "./browser/policy.js"
 import { cleanupManagedBrowserSession } from "./browser/session-cleanup.js"
 import { loadCodexTemplateFeatureOverrides } from "./codex/template-features.js"
@@ -129,6 +130,7 @@ async function startExecutionRunner(config: RunnerConfig): Promise<void> {
   const [
     { HttpRunnerEventSink },
     { ConversationOwnerRegistry },
+    { HarnessRuntime },
     { ModelGateway },
     { AppServerProcessPool },
     { buildRunnerServer },
@@ -137,6 +139,7 @@ async function startExecutionRunner(config: RunnerConfig): Promise<void> {
   ] = await Promise.all([
     import("./event-sink.js"),
     import("./owner-binding.js"),
+    import("./harness/runtime.js"),
     import("./model-gateway/model-gateway.js"),
     import("./process-pool.js"),
     import("./server.js"),
@@ -310,6 +313,9 @@ async function startExecutionRunner(config: RunnerConfig): Promise<void> {
     },
   })
   await modelGateway.start()
+  // Pi and DSH runtimes authorize their own turns' core tool requests; the
+  // array is filled below once the runtimes exist and read on every request.
+  const additionalCoreToolAuthorizers: CoreToolTurnAuthorizer[] = []
   const pool = new AppServerProcessPool({
     command: config.CODEX_BIN,
     processLimit: config.LINKSENSE_RUNNER_APP_SERVER_PROCESS_LIMIT,
@@ -349,6 +355,7 @@ async function startExecutionRunner(config: RunnerConfig): Promise<void> {
     interactiveFormMcpEndpointBase: `http://127.0.0.1:${config.LINKSENSE_RUNNER_PORT}/mcp-interactive-form`,
     knowledgeSearchTimeoutMs:
       config.LINKSENSE_KNOWLEDGE_SEARCH_TIMEOUT_MS,
+    additionalCoreToolAuthorizers,
     runtimeEnvironmentForOwner: async (ownerId) =>
       (await ensureUserRuntime(ownerId)).environment,
     nativeImageTemporaryRootsForOwner: (ownerId) =>
@@ -381,11 +388,37 @@ async function startExecutionRunner(config: RunnerConfig): Promise<void> {
         }
       : {}),
   })
+  const harnessEntries = alternativeAiHarnessSchema.options.flatMap((harness) => {
+    if (!isWorker && config.LINKSENSE_AI_HARNESS !== harness) return []
+    const runtime = new HarnessRuntime({
+      harness,
+      dshBootstrapDirectory: config.LINKSENSE_DSH_BOOTSTRAP_DIR,
+      processLimit: Math.min(
+        config.LINKSENSE_RUNNER_APP_SERVER_PROCESS_LIMIT,
+        config.LINKSENSE_MAX_CONCURRENT_CONVERSATIONS,
+      ),
+      reserveProcessSlot: (limit) => pool.reserveHarnessProcessSlot(limit),
+      workspaceManager,
+      runtimeEnvironmentForOwner: async (ownerId) =>
+        (await ensureUserRuntime(ownerId)).environment,
+      modelGateway,
+      eventSink,
+      logger,
+      coreToolEnvironmentFor: (conversationId, tokens) =>
+        pool.coreToolEnvironmentFor(conversationId, "default", tokens),
+      coreMcpServer: { command: process.execPath, args: [...process.execArgv, mcpScript] },
+      ...(isWorker && !isHostWorker ? { processIdentity: containerTaskProcessIdentity } : {}),
+    })
+    additionalCoreToolAuthorizers.push(runtime)
+    return [[harness, runtime] as const]
+  })
+  const closeHarnesses = () => harnessEntries.map(([, runtime]) => runtime.closeAll())
   try {
     await eventSink.restore()
   } catch (error) {
     await Promise.allSettled([
       pool.closeAll(),
+      ...closeHarnesses(),
       modelGateway.close(),
       eventSink.close(),
     ])
@@ -393,9 +426,15 @@ async function startExecutionRunner(config: RunnerConfig): Promise<void> {
   }
   const ownerRegistry = new ConversationOwnerRegistry(workerOwnerId)
   const heartbeat = new RunnerHeartbeatReporter(
-    () => workerOwnerId ? [workerOwnerId] : pool.ownerIds,
+    () => {
+      if (workerOwnerId) return [workerOwnerId]
+      return harnessEntries.length ? workspaceManager.listOwnerIds() : pool.ownerIds
+    },
     (ownerId, input) => eventSink.reportHeartbeat(ownerId, input),
-    (ownerId) => logger.warn({ ownerId }, "Runner heartbeat delivery failed"),
+    (ownerId) => {
+      if (ownerId === null) logger.warn("Runner heartbeat owner discovery failed")
+      else logger.warn({ ownerId }, "Runner heartbeat delivery failed")
+    },
   )
   const server = buildRunnerServer(
     config,
@@ -409,12 +448,13 @@ async function startExecutionRunner(config: RunnerConfig): Promise<void> {
       ? countUserProcesses(containerTaskProcessIdentity.uid)
       : 0,
     eventSink,
+    Object.fromEntries(harnessEntries),
   )
   installSignalHandlers(logger, async () => {
     // Trigger native cancellation immediately, including blocked HTTP starts.
     // Waiting for server.close first can deadlock on those same requests.
     const closingPool = pool.closeAll();
-    const closed = Promise.all([server.close(), closingPool]);
+    const closed = Promise.all([server.close(), closingPool, ...closeHarnesses()]);
     // Attach a rejection handler before waiting for heartbeat shutdown.
     const closing = Promise.all([heartbeat.close(), closed]);
     await closing
@@ -431,6 +471,7 @@ async function startExecutionRunner(config: RunnerConfig): Promise<void> {
   } catch (error) {
     await Promise.allSettled([
       pool.closeAll(),
+      ...closeHarnesses(),
       modelGateway.close(),
       eventSink.close(),
     ])

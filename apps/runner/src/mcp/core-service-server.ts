@@ -13,7 +13,13 @@ import {
   createCoreMcpRegistry,
 } from "./core-service-registry.js"
 
-const registry = createCoreMcpRegistry()
+// Pi and DSH have no native blocking-form channel, so their core server does
+// not advertise the form tool; a model call would otherwise wait forever.
+const registry = createCoreMcpRegistry({
+  ...(process.env.LINKSENSE_CORE_TOOL_PROFILE === "harness"
+    ? { unavailableToolNames: ["request_user_form"] }
+    : {}),
+})
 const server = new Server(
   { name: coreMcpServerKey, version: "0.1.0" },
   {

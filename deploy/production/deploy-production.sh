@@ -1231,6 +1231,7 @@ worker_source_fingerprint() {
       apps/docs/package.json \
       apps/runner \
       apps/web/package.json \
+      packages/ai-adapter \
       packages/shared \
       deploy/codex-home-template/config.toml \
       deploy/codex-system/requirements.toml \
@@ -1263,6 +1264,7 @@ worker_runtime_changed_paths() {
     apps/docs/package.json \
     apps/runner \
     apps/web/package.json \
+    packages/ai-adapter \
     packages/shared \
     deploy/codex-home-template/config.toml \
     deploy/codex-system/requirements.toml \
@@ -1294,6 +1296,7 @@ worker_rebuild_changed_paths() {
     apps/docs/package.json \
     apps/runner \
     apps/web/package.json \
+    packages/ai-adapter \
     packages/shared \
     deploy/codex-home-template/config.toml \
     deploy/codex-system/requirements.toml \
