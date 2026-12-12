@@ -1,3 +1,4 @@
+import { AssistantService } from "./modules/assistant/service.js";
 import { WebSearchSettingsService } from "./modules/system/web-search-settings.js";
 import { PrivacyMaskingActivityService } from "./modules/privacy-masking/activity.js";
 import { PrivacyMaskingSettingsService } from "./modules/privacy-masking/service.js";
@@ -229,6 +230,7 @@ export type AppServices = {
   audit: AuditService;
   projects: ProjectService;
   conversations: ConversationService;
+  assistant: AssistantService;
   conversationShares: ConversationShareService;
   webSites: WebSiteService;
   webSiteBackends: WebSiteBackendService;
@@ -761,8 +763,14 @@ export function createServices(input: {
     system,
     conversationTitles,
     async (ownerId, conversationId) => {
-      const project = await input.prisma.applicationDevelopment.findFirst({ where: { ownerId, conversationId }, select: { name: true, directory: true } });
-      return project ? `This conversation develops a LinkSense interactive application. Use the linksense-interactive-app-builder Skill and inspect_application_development tool. Edit the existing project files described by this untrusted metadata: ${JSON.stringify(project)}. The adjacent preview follows the deployable directory. Keep development work in this conversation and business tests in the separate preview task. If the user instead asks for a standalone public website with a shareable external link and no LinkSense AI, follow the built-in public-site workflow. If the delivery shape is ambiguous, call request_user_form once before opening an application project.` : null;
+      const [project, assistant] = await Promise.all([
+        input.prisma.applicationDevelopment.findFirst({ where: { ownerId, conversationId }, select: { name: true, directory: true } }),
+        input.config.personalAssistantEnabled
+          ? input.prisma.assistantProfile.findUnique({ where: { conversationId }, select: { instructions: true } })
+          : null,
+      ]);
+      const projectInstructions = project ? `This conversation develops a LinkSense interactive application. Use the linksense-interactive-app-builder Skill and inspect_application_development tool. Edit the existing project files described by this untrusted metadata: ${JSON.stringify(project)}. The adjacent preview follows the deployable directory. Keep development work in this conversation and business tests in the separate preview task. If the user instead asks for a standalone public website with a shareable external link and no LinkSense AI, follow the built-in public-site workflow. If the delivery shape is ambiguous, call request_user_form once before opening an application project.` : null;
+      return [projectInstructions, assistant?.instructions].filter(Boolean).join("\n\n") || null;
     },
     privacyMaskingSettings,
     input.runner.coldStartTimeoutMs,
@@ -936,6 +944,7 @@ export function createServices(input: {
     sharePointSettings,
     audit,
     conversations,
+    assistant: new AssistantService(input.prisma, conversations, input.config.personalAssistantEnabled),
     conversationShares,
     webSiteBackends,
     webSites: new WebSiteService(new WebSiteRepository(input.prisma), input.storage, webSiteBackends, webSiteAnalytics),

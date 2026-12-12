@@ -326,6 +326,10 @@ const rawConfigSchema = z
       .enum(["true", "false"])
       .default("true")
       .transform((value) => value === "true"),
+    LINKSENSE_PERSONAL_ASSISTANT_ENABLED: z
+      .enum(["true", "false"])
+      .default("false")
+      .transform((value) => value === "true"),
     LINKSENSE_MANAGED_BROWSER_ENABLED: z
       .enum(["true", "false"])
       .default("true")
@@ -565,6 +569,7 @@ export function parseConfig(env: NodeJS.ProcessEnv = process.env) {
     clawHubSyncTransactionTimeoutMs:
       raw.LINKSENSE_CLAWHUB_SYNC_TRANSACTION_TIMEOUT_MS,
     adminModelManagementEnabled: raw.LINKSENSE_ADMIN_MODEL_MANAGEMENT_ENABLED,
+    personalAssistantEnabled: raw.LINKSENSE_PERSONAL_ASSISTANT_ENABLED,
     managedBrowserEnabled: raw.LINKSENSE_MANAGED_BROWSER_ENABLED,
     publicBaseUrl: raw.LINKSENSE_PUBLIC_BASE_URL,
     appwrite,

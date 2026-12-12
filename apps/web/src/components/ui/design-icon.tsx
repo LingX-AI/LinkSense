@@ -5,6 +5,7 @@ const masks = {
   plus: "mask-[url(./assets/figma/icons/plus.svg)]",
   "composer-add": "mask-[url(./assets/figma/icons/composer-add.svg)]",
   search: "mask-[url(./assets/figma/icons/search.svg)]",
+  sparkles: "mask-[url(./assets/figma/icons/sparkles.svg)]",
   automations: "mask-[url(./assets/figma/icons/automations.svg)]",
   plugins: "mask-[url(./assets/figma/icons/plugins.svg)]",
   library: "mask-[url(./assets/figma/icons/library.svg)]",

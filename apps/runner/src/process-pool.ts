@@ -163,7 +163,7 @@ import type {
 import type { RunnerEventSink } from "./event-sink.js";
 import { CurrentUserInfoRequestError } from "./current-user-error.js";
 import { AutomationRequestError } from "./automation-error.js";
-import type { AutomationToolRequest } from "@linksense/shared";
+import type { AutomationToolRequest, AssistantTodoToolRequest } from "@linksense/shared";
 import {
   conversationFormAcceptedOutcome,
   internalWebSiteToolResultSchema,
@@ -1771,6 +1771,9 @@ export class AppServerProcessPool {
               LINKSENSE_WEB_SEARCH_TOKEN: webSearchToken,
               LINKSENSE_AUTOMATION_ENDPOINT: `${new URL(this.options.mcpEndpointBase).origin}/mcp-automations/${input.conversationId}/execute`,
               LINKSENSE_AUTOMATION_TOKEN: automationToken,
+              LINKSENSE_PERSONAL_ASSISTANT_ENABLED: process.env.LINKSENSE_PERSONAL_ASSISTANT_ENABLED === "true" ? "true" : "false",
+              LINKSENSE_ASSISTANT_ENDPOINT: `${new URL(this.options.mcpEndpointBase).origin}/mcp-assistant/${input.conversationId}/execute`,
+              LINKSENSE_ASSISTANT_TOKEN: automationToken,
               LINKSENSE_WEB_SITE_ENDPOINT: `${new URL(this.options.mcpEndpointBase).origin}/mcp-web-sites/${input.conversationId}/execute`,
               LINKSENSE_WEB_SITE_TOKEN: webSiteToken,
               LINKSENSE_CONNECTION_ENDPOINT: `${new URL(this.options.mcpEndpointBase).origin}/mcp-connections/${input.conversationId}/execute`,
@@ -3953,6 +3956,9 @@ export class AppServerProcessPool {
               LINKSENSE_WEB_SEARCH_TOKEN: webSearchToken,
               LINKSENSE_AUTOMATION_ENDPOINT: `${new URL(this.options.mcpEndpointBase).origin}/mcp-automations/${input.conversationId}/execute`,
               LINKSENSE_AUTOMATION_TOKEN: automationToken,
+              LINKSENSE_PERSONAL_ASSISTANT_ENABLED: process.env.LINKSENSE_PERSONAL_ASSISTANT_ENABLED === "true" ? "true" : "false",
+              LINKSENSE_ASSISTANT_ENDPOINT: `${new URL(this.options.mcpEndpointBase).origin}/mcp-assistant/${input.conversationId}/execute`,
+              LINKSENSE_ASSISTANT_TOKEN: automationToken,
               LINKSENSE_WEB_SITE_ENDPOINT: `${new URL(this.options.mcpEndpointBase).origin}/mcp-web-sites/${input.conversationId}/execute`,
               LINKSENSE_WEB_SITE_TOKEN: webSiteToken,
               LINKSENSE_CONNECTION_ENDPOINT: `${new URL(this.options.mcpEndpointBase).origin}/mcp-connections/${input.conversationId}/execute`,
@@ -4692,6 +4698,15 @@ export class AppServerProcessPool {
     if (!safeTokenEqual(token, managed.automationToken) || managed.activeCollaborationMode !== "default") throw new AutomationRequestError("FORBIDDEN", false, 403);
     if (!this.options.eventSink.manageAutomation) throw new AutomationRequestError("INTERNAL_ERROR", true, 503);
     return this.options.eventSink.manageAutomation({ conversationId, turnId: managed.activeProjectionTurnId, request, ...(signal ? { signal } : {}) });
+  }
+
+  async manageAssistant(conversationId: string, token: string, request: AssistantTodoToolRequest, signal?: AbortSignal): Promise<unknown> {
+    const managed = this.processes.get(conversationId);
+    if (!managed?.activeTurnId || !managed.activeProjectionTurnId) throw new AutomationRequestError("FORBIDDEN", false, 409);
+    const modeAllowed = managed.activeCollaborationMode === "default" || request.operation === "list";
+    if (!safeTokenEqual(token, managed.automationToken) || !modeAllowed) throw new AutomationRequestError("FORBIDDEN", false, 403);
+    if (!this.options.eventSink.manageAssistant) throw new AutomationRequestError("INTERNAL_ERROR", true, 503);
+    return this.options.eventSink.manageAssistant({ conversationId, turnId: managed.activeProjectionTurnId, request, ...(signal ? { signal } : {}) });
   }
 
   async manageWebSite(

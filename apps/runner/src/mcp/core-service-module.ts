@@ -26,6 +26,7 @@ export type CoreMcpModuleDefinition = {
   key: string
   modes: readonly CoreMcpCollaborationMode[]
   toolNames: readonly string[]
+  enabled?: (environment: Readonly<NodeJS.ProcessEnv>) => boolean
   create: (context: CoreMcpModuleContext) => CoreMcpToolModule
 }
 

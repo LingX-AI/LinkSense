@@ -32,6 +32,7 @@ export type WorkerContractDomain = {
   LINKSENSE_WORKER_SHM_MB: number
   LINKSENSE_BROWSER_SESSION_LIMIT: number
   LINKSENSE_MANAGED_BROWSER_ENABLED: boolean
+  LINKSENSE_PERSONAL_ASSISTANT_ENABLED: boolean
   LINKSENSE_KNOWLEDGE_SEARCH_TIMEOUT_MS: number
 }
 
@@ -50,6 +51,8 @@ export function workerContractKey(domain: WorkerContractDomain): string {
         domain.LINKSENSE_BROWSER_SESSION_LIMIT,
         domain.LINKSENSE_MANAGED_BROWSER_ENABLED,
         domain.LINKSENSE_KNOWLEDGE_SEARCH_TIMEOUT_MS,
+        // Keep the default-off contract stable while preventing reuse across feature toggles.
+        ...(domain.LINKSENSE_PERSONAL_ASSISTANT_ENABLED ? ["personal-assistant"] : []),
         // Preserve existing strict contracts; compatibility workers must not be reused in strict mode.
         ...(domain.LINKSENSE_CPU_QUOTA_MODE === "compatible" ? ["cpu-compatible"] : []),
       ]),

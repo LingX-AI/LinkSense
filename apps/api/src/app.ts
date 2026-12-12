@@ -1,3 +1,5 @@
+import { assistantRoutes } from "./modules/assistant/routes.js";
+import { internalAssistantRoutes } from "./modules/assistant/internal-routes.js";
 import { internalAutomationMonitoringRoutes, internalAutomationRoutes } from "./modules/automations/internal-routes.js";
 import { conversationBrowserRoutes } from "./modules/conversations/browser-routes.js";
 import { internalWebSearchRoutes } from "./modules/system/web-search-internal-routes.js";
@@ -582,6 +584,12 @@ export async function buildApi(
     prefix: "/api/v1/projects",
     service: services.projects,
   });
+  if (services.config.personalAssistantEnabled) {
+    await app.register(assistantRoutes, {
+      prefix: "/api/v1/assistant",
+      service: services.assistant,
+    });
+  }
   await app.register(conversationRoutes, {
     prefix: "/api/v1/conversations",
     services,
@@ -705,6 +713,11 @@ export async function buildApi(
   await app.register(internalAutomationRoutes, {
     prefix: "/internal/automations",
     service: services.conversationAutomations,
+    sharedSecret: services.config.runnerSharedSecret,
+  });
+  await app.register(internalAssistantRoutes, {
+    prefix: "/internal/assistant",
+    service: services.assistant,
     sharedSecret: services.config.runnerSharedSecret,
   });
   await app.register(auditRoutes, { prefix: "/api/v1/admin/audit", services });
