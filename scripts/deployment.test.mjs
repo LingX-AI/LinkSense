@@ -1785,6 +1785,8 @@ test("the Worker image can run its DSH isolation smoke with a read-only root fil
   const workerImage = await readFile(resolve("deploy/docker/Dockerfile.runner"), "utf8");
   const isolationSmoke = await readFile(resolve("deploy/docker/worker-isolation-smoke.mjs"), "utf8");
   assert.match(workerImage, /COPY .* packages\/ai-adapter\/tests\/fixtures\/core-mcp-fixture-server\.mjs \/app\/fixtures\/core-mcp-fixture-server\.mjs/u);
+  assert.match(workerImage, /^ENV LINKSENSE_DSH_BOOTSTRAP_DIR=\/opt\/linksense\/dsh$/mu);
+  assert.match(isolationSmoke, /const dshBootstrapDirectory = process\.env\.LINKSENSE_DSH_BOOTSTRAP_DIR;/u);
   assert.match(isolationSmoke, /probeHarnessStartup\(\{ harness, dshBootstrapDirectory, processIdentity: identity \}\)/u);
   assert.match(isolationSmoke, /path\.join\(runtimeRoot, "dsh-runtime-smoke\.mjs"\),\s*dshBootstrapDirectory,\s*\], identity\)/u);
 });

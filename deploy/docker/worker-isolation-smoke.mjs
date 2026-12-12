@@ -30,7 +30,9 @@ export async function assertWorkerIsolation(runtimeRoot) {
   const { linksenseRuntimeIdentity } = await load("node_modules/@linksense/shared/dist/index.js");
   const { isolatedChildInvocation } = await load("dist/child-process-isolation.js");
   const { assertCodexRuntimeVersion } = await load("dist/codex/runtime-version.js");
-  const { dshBootstrapDirectory, probeHarnessStartup } = await load("dist/harness/runtime.js");
+  const { probeHarnessStartup } = await load("dist/harness/runtime.js");
+  const dshBootstrapDirectory = process.env.LINKSENSE_DSH_BOOTSTRAP_DIR;
+  assert.ok(dshBootstrapDirectory, "Worker image must configure the DSH bootstrap directory");
   const identity = { uid: linksenseRuntimeIdentity.taskUid, gid: linksenseRuntimeIdentity.sharedGid };
   assert.equal(process.getuid(), linksenseRuntimeIdentity.apiUid, "smoke must start as the trusted supervisor");
   assert.equal(process.getgid(), identity.gid);

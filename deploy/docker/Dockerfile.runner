@@ -123,6 +123,7 @@ WORKDIR /app
 ENV NODE_ENV=production
 ENV HOME=/home/linksense
 ENV CODEX_HOME=/home/linksense/.codex
+ENV LINKSENSE_DSH_BOOTSTRAP_DIR=/opt/linksense/dsh
 ENV PYTHON_BASE_VENV=/opt/linksense/runtime/python
 ENV LINKSENSE_PYTHON_BASE_SITE_PACKAGES=/opt/linksense/runtime/python/lib/python3.12/site-packages
 ENV LINKSENSE_USER_PYTHON_VENV=/home/linksense/.local/share/linksense/python/.venv
