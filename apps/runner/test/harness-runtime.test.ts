@@ -432,6 +432,33 @@ it("launches the core MCP server with per-turn tokens and authorizes its request
   expect(runtime.activeDefaultCoreToolTurnIds(input.conversationId)).toEqual(new Set());
 });
 
+it.each(["pi", "dsh"] as const)("initializes an empty destination project before resuming a %s conversation", async (harness) => {
+  const original = `projects/${randomUUID()}`;
+  const target = `projects/${randomUUID()}`;
+  const { input, runtime, children, workspaceManager } = await fixture({ workspacePath: original, harness });
+  const { home, taskControl } = workspaceManager.pathsFor(input.conversationId);
+
+  await runtime.beginStartOperation(input);
+  const first = await childAt(children, 0);
+  first.emit({ type: "ready" });
+  await vi.waitFor(() => expect(first.messages.map(({ type }) => type)).toEqual(["open", "prompt"]));
+  const resumeFrom = { type: "resume-session", harnessId: harness, specificationVersion: "harness-v1", data: {} } as const;
+  first.emit({ type: "complete", resumeFrom });
+  first.close();
+  await vi.waitFor(() => expect(runtime.size).toBe(0));
+  await expect(runtime.status(input.conversationId, { ...input, harness })).resolves.toEqual({ status: "completed" });
+
+  workspaceManager.bindWorkspace(input.conversationId, target);
+  await expect(stat(join(home, target))).rejects.toMatchObject({ code: "ENOENT" });
+  await runtime.beginStartOperation({ ...input, projectionTurnId: randomUUID(), text: "Continue in the new project" });
+  const next = await childAt(children, 1);
+
+  expect(next.messages[0]).toMatchObject({ type: "open", workspace: join(home, target), resumeFrom });
+  expect((await stat(join(home, target, "attachments"))).isDirectory()).toBe(true);
+  expect(JSON.parse(await readFile(join(taskControl, "workspace.json"), "utf8"))).toBe(target);
+  await expect(workspaceManager.readRuntimeGeneration(input.conversationId)).resolves.toBe(input.expectedRuntimeGeneration);
+});
+
 it("links files from the current and shared workspaces relative to the harness working directory", async () => {
   const workspacePath = `projects/${randomUUID()}`;
   const { input, runtime, children, workspaceManager } = await fixture({ workspacePath });
@@ -495,6 +522,7 @@ it("keeps the per-turn token comparison constant-time", () => {
 
 async function fixture(options: {
   workspacePath?: string;
+  harness?: AlternativeAiHarness;
   coreMcpServer?: { command: string; args: string[] };
   coreToolEnvironmentFor?: (conversationId: string, tokens: CoreToolTokens) => Record<string, string>;
 } = {}) {
@@ -533,7 +561,7 @@ async function fixture(options: {
   const modelGateway = createModelGatewayMock();
   const createRuntime = () => {
     const runtime = new HarnessRuntime({
-      harness: "pi", dshBootstrapDirectory: "/opt/linksense/dsh", processLimit: 1, workspaceManager, modelGateway, eventSink: sink,
+      harness: options.harness ?? "pi", dshBootstrapDirectory: "/opt/linksense/dsh", processLimit: 1, workspaceManager, modelGateway, eventSink: sink,
       runtimeEnvironmentForOwner: async () => ({ PATH: "/usr/bin:/bin" }),
       logger: pino({ enabled: false }),
       ...(options.coreMcpServer ? { coreMcpServer: options.coreMcpServer } : {}),

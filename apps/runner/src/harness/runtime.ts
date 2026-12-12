@@ -218,7 +218,10 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
       ])).digest("hex");
       const existing = await this.operations.read(conversationId, projectionTurnId);
       if (existing) return this.existingStart(input, existing, fingerprint);
-      const paths = this.options.workspaceManager.pathsFor(conversationId);
+      const paths = await this.options.workspaceManager.ensureConversation(conversationId);
+      if (paths.runtimeGeneration !== expectedRuntimeGeneration) {
+        throw new StartOperationRuntimeGenerationMismatchError();
+      }
       const prompt = prepareHarnessPrompt(input, paths);
       if (prompt.text.length > maxHarnessTextCharacters) {
         throw new HarnessPromptTooLargeError("Harness text is too large");
