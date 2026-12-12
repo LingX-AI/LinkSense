@@ -119,6 +119,7 @@ COPY --from=dsh-runtime --chown=root:root /opt/linksense/dsh /opt/linksense/dsh
 COPY --chown=root:root --chmod=0444 deploy/docker/worker-isolation-smoke.mjs /opt/linksense/worker-isolation-smoke.mjs
 COPY --chown=root:root --chmod=0444 packages/ai-adapter/tests/dsh-runtime-smoke.mjs /app/dsh-runtime-smoke.mjs
 COPY --chown=root:root --chmod=0444 packages/ai-adapter/tests/fixtures/core-mcp-fixture-server.mjs /app/fixtures/core-mcp-fixture-server.mjs
+RUN chmod 0555 /app/fixtures
 WORKDIR /app
 ENV NODE_ENV=production
 ENV HOME=/home/linksense
