@@ -34,8 +34,14 @@ pnpm desktop-next:build
   implement/revise/skip/exit, rendered as native desktop attention cards.
 - Staged cloud attachments, streamed upload, persisted attachment restore,
   authenticated preview/download, and artifact preview in the task workbench.
-- Native local/cloud workspace switching. Cloud conversations never enter the
-  local SQLite transcript.
+- One execution location picker on new tasks. Existing tasks show their location.
+  Cloud conversations use the LinkSense API and local transcripts use SQLite.
+  Switching tasks in the same window keeps each task's draft, reading position,
+  and open preview.
+- Settings groups server URL and account, models, appearance and language,
+  device permissions, and updates. The Apps & Tools, Websites, Automations and
+  Knowledge pages open advanced editing in a separate LinkSense window with a
+  window-scoped sign-in and the selected instance's origin.
 - A shared task browser with real navigation, snapshots, clicks, typing,
   user takeover, multiple tabs, and packaged Playwright MCP access.
 - Computer Use through the checksum-pinned `agent-desktop 1.4.0` runtime,
@@ -65,12 +71,20 @@ pnpm desktop-next:build
 - Packaged macOS ARM64 application with the LinkSense core, Codex runtime,
   Browser Use dependencies, and Computer Use runtime bundled.
 
-Local tasks are device-scoped by decision: the Codex home and core database
-belong to this computer and do not switch with the signed-in account. Remote
-control (starting, continuing, or stopping a local task from a phone or browser)
-is not part of v1 and was not ported. Managed and fixed-instance packaging is
-still pending. The capability decisions are recorded in
-[`docs/development/linksense-desktop-parity-2026-12-11.md`](../../docs/development/linksense-desktop-parity-2026-12-11.md).
+Local tasks use this computer's Codex home and Core database. To continue them
+from Web, connect to a LinkSense server, then open **Settings → Device &
+permissions → Allow Web handoff**. New local tasks share recent message text and
+progress with the authorized account on that instance. Files and approvals stay
+on the original computer. In **Web → Local tasks**, an online device accepts
+text follow-ups and an offline device shows the last synced history. While the
+original computer is running a turn, Web keeps the draft editable and waits
+before enabling Send. Approval requests stay on the original computer.
+Disabling handoff removes the device's synced copies.
+
+The server needs the desktop handoff migration. Device authorization uses HTTPS
+for server connections and accepts local HTTP loopback for development.
+Managed and fixed-instance packaging is still pending. The Go migration history
+is recorded in [desktop parity](../../docs/development/linksense-desktop-parity-2026-12-11.md).
 
 `scripts/cloud-acceptance.mjs` covers real PKCE authorization, completion,
 relaunch recovery, interruption, attachment upload/restore/preview, artifact

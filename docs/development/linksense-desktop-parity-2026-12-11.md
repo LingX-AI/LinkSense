@@ -4,7 +4,11 @@
 
 `apps/desktop-next` 已经是独立的 Electron 桌面产品：原生窗口、本地 Codex 运行时、云任务、Browser Use、Computer Use、Capabilities/Sites/Automations/Knowledge 和六语言都由桌面端自己承载，不是 LinkSense Web 的 WebView 包装。
 
-2026-12-11 产品决策：本地任务保持设备级，远程控制 v1 不做（不移植）。这两项已不再是删除旧端的阻塞项；剩余阻塞项见“删除旧端的前置条件”。
+2026-12-11 清理决策：本地任务保持设备级，旧远控功能随 Go 桌面端一起移除。
+
+2026-12-12 桌面新增按设备授权的 [Web 接力](../../apps/desktop-next/README.md#implemented-slice)。同实例同账号可以查看已同步的本机会话，在原电脑在线时发文本续聊，离线时查看上次同步的历史。审批和本机文件留在原电脑。下方对齐矩阵记录的是旧端删除时的状态。
+
+本轮在隔离 PostgreSQL 与 Redis 上验证了新增迁移、设备授权和撤销、Web 续聊去重、离线历史及账号归属。macOS Electron 与 Chrome 联调覆盖新建任务、连续两条 Web 续聊、原机审批、关窗重开、进程退出后恢复原 Codex thread、草稿及预览保留，以及 1440×900 与 390×844 的 Web 只读状态。回合使用确定性运行时测试夹具，打包版关窗测试使用隔离钥匙串夹具。macOS ARM64 的临时本地包通过 ad-hoc 签名校验。正式签名、公证及实际更新通道仍按发布阶段验收。
 
 2026-12-11 已删除旧端。`apps/desktop`（MyGo/Go 应用）、`apps/web` 中的旧宿主适配与内嵌工作台、服务端远程控制路由与契约、以及 `desktop:*` 根脚本均已移除，分四个提交落地：
 
