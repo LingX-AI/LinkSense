@@ -129,6 +129,11 @@ const AdminFeedbackPage = lazy(() =>
   }))
 )
 const ConversationPage = lazy(loadConversationWorkspace)
+const DesktopTasksPage = lazy(() =>
+  import("@/features/desktop-handoff/desktop-tasks-page").then((module) => ({
+    default: module.DesktopTasksPage,
+  }))
+)
 const SharedConversationPage = lazy(() =>
   import("@/pages/shared-conversation-page").then((module) => ({
     default: module.SharedConversationPage,
@@ -427,6 +432,14 @@ export function App() {
                 element={
                   <Suspense fallback={<LoadingState fill />}>
                     <ConversationPage />
+                  </Suspense>
+                }
+              />
+              <Route
+                path="/desktop-tasks/:taskId?"
+                element={
+                  <Suspense fallback={<LoadingState fill />}>
+                    <DesktopTasksPage />
                   </Suspense>
                 }
               />
