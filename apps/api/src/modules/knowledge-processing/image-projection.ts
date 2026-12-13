@@ -42,6 +42,7 @@ const projectedChunkSchema = z.strictObject({
   chunkIndex: z.number().int().nonnegative(),
   text: z.string().min(1),
   rawText: z.string().min(1),
+  rawTextFromContext: z.literal(true).optional(),
   numTokens: z.number().int().positive(),
   headings: z.array(z.string()),
   captions: z.array(z.string()),

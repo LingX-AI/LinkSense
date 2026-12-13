@@ -7,6 +7,7 @@ export type HybridChunkForParenting = {
   chunkIndex: number
   text: string
   rawText: string
+  rawTextFromContext?: true | undefined
   numTokens: number
   headings: string[]
   captions: string[]
@@ -15,7 +16,10 @@ export type HybridChunkForParenting = {
   hardBoundaryKey?: string | null | undefined
 }
 
-export type BuiltKnowledgeChild = HybridChunkForParenting & {
+export type BuiltKnowledgeChild = Omit<
+  HybridChunkForParenting,
+  "rawTextFromContext"
+> & {
   childId: string
   contentHash: string
 }
@@ -43,8 +47,8 @@ export type ParentBuilderOptions = {
  *
  * Hybrid's contextualized `text` remains a child-only embedding input. Parent
  * context is intentionally composed from one heading path followed by the
- * ordered `rawText` values, so Hybrid's repeated heading context is never
- * duplicated in the text sent to reranking or generation.
+ * ordered raw bodies. A contextualized fallback contributes only the text
+ * after Docling's heading prefix.
  */
 export function buildKnowledgeParents(
   chunks: readonly HybridChunkForParenting[],
@@ -83,7 +87,7 @@ export function buildKnowledgeParents(
   if (current.length > 0) groups.push(current)
 
   return groups.map((group, parentOrder) =>
-    createParent(group, parentOrder, options.documentVersionId),
+    createParent(group, parentOrder, options.documentVersionId, chunks),
   )
 }
 
@@ -121,9 +125,10 @@ function normalizeChild(
     throw invalidParentingInput()
   }
   const normalized = {
-    ...chunk,
+    chunkIndex: chunk.chunkIndex,
     text: chunk.text.trim(),
     rawText: chunk.rawText.trim(),
+    numTokens: chunk.numTokens,
     // Docling can emit empty headings when a title contains inline formatting.
     headings: chunk.headings.filter((heading) => heading.trim() !== ""),
     captions: [...chunk.captions],
@@ -155,19 +160,23 @@ function createParent(
   children: BuiltKnowledgeChild[],
   parentOrder: number,
   documentVersionId: string,
+  sourceChunks: readonly HybridChunkForParenting[],
 ): BuiltKnowledgeParent {
   const titlePath = [...children[0]!.headings]
   const pageNumbers = [
     ...new Set(children.flatMap((child) => child.pageNumbers)),
   ].sort((left, right) => left - right)
-  const body = children.map((child) => child.rawText).join("\n\n")
+  const body = children
+    .map((child) => parentBody(child.rawText, sourceChunks[child.chunkIndex]!))
+    .filter(Boolean)
+    .join("\n\n")
   const heading = titlePath
     .map(
       (title, index) =>
         `${"#".repeat(Math.min(index + 1, 6))} ${title.trim()}`,
     )
     .join("\n")
-  const parentText = heading === "" ? body : `${heading}\n\n${body}`
+  const parentText = [heading, body].filter(Boolean).join("\n\n")
   const childIds = children.map((child) => child.childId)
   const estimatedTokens = children.reduce(
     (total, child) => total + child.numTokens,
@@ -199,6 +208,17 @@ function createParent(
     estimatedTokens,
     children,
   }
+}
+
+function parentBody(rawText: string, chunk: HybridChunkForParenting): string {
+  if (chunk.rawTextFromContext && chunk.headings.length > 0) {
+    // Docling joins the original headings, captions, and body with newlines.
+    const headingPrefix = `${chunk.headings.join("\n")}\n`
+    if (chunk.rawText.startsWith(headingPrefix)) {
+      return chunk.rawText.slice(headingPrefix.length).trim()
+    }
+  }
+  return rawText
 }
 
 function validateBuilderOptions(options: ParentBuilderOptions): void {

@@ -16,6 +16,11 @@ const hybridOptions = {
   includeRawText: true as const,
 }
 
+const parentOptions = {
+  documentVersionId: "00000000-0000-4000-8000-000000000001",
+  maximumTokens: 100,
+}
+
 describe("Docling Hybrid chunk protocol", () => {
   it("submits the exact Docling JSON through the pinned async Hybrid contract", async () => {
     const json = Buffer.from(JSON.stringify(doclingDocumentFixture()))
@@ -156,6 +161,104 @@ describe("Docling Hybrid chunk protocol", () => {
   })
 
   it.each([
+    ["empty", { raw_text: "" }],
+    ["whitespace-only", { raw_text: "\u3000\n" }],
+    ["null", { raw_text: null }],
+    ["omitted", {}],
+  ])(
+    "keeps a heading-only child with %s raw text without repeating the parent heading",
+    (_scenario, raw) => {
+      const response = hybridResponseFixture()
+      const chunk = {
+        ...response.chunks[0]!,
+        ...raw,
+        text: "单相电源\n",
+        headings: ["单相电源"],
+        page_numbers: [42],
+      }
+      if (!("raw_text" in raw)) Reflect.deleteProperty(chunk, "raw_text")
+      const parsed = parseHybridChunkResponse(
+        { ...response, chunks: [chunk] },
+        hybridOptions,
+      )
+
+      expect(parsed.chunks[0]).toMatchObject({
+        text: "单相电源\n",
+        rawText: "单相电源\n",
+        docItems: chunk.doc_items,
+        pageNumbers: [42],
+      })
+      expect(buildKnowledgeParents(parsed.chunks, parentOptions)[0]).toMatchObject({
+        parentText: "# 单相电源",
+        childCount: 1,
+      })
+    },
+  )
+
+  it("preserves captions and literal heading lines in neighboring raw text", () => {
+    const response = hybridResponseFixture()
+    const original = response.chunks[0]!
+    const headings = ["Manual", "", "Power"]
+    const parsed = parseHybridChunkResponse(
+      {
+        ...response,
+        chunks: [
+          {
+            ...original,
+            headings,
+            captions: ["Figure 1"],
+            text: "Manual\n\nPower\nFigure 1\n",
+            raw_text: "",
+          },
+          {
+            ...original,
+            chunk_index: 1,
+            doc_items: ["#/texts/1"],
+            headings,
+            text: "Manual\n\nPower\nManual\n\nPower\nSafety instructions",
+            raw_text: "Manual\n\nPower\nSafety instructions",
+          },
+        ],
+      },
+      hybridOptions,
+    )
+
+    expect(buildKnowledgeParents(parsed.chunks, parentOptions)[0]).toMatchObject({
+      parentText: "# Manual\n## Power\n\nFigure 1\n\nManual\n\nPower\nSafety instructions",
+      childCount: 2,
+    })
+  })
+
+  it.each([
+    ["missing", {}, false],
+    ["null", { raw_text: null }, false],
+    ["empty", { raw_text: "" }, false],
+    ["whitespace-only", { raw_text: " " }, false],
+    ["valid", { raw_text: "Password requirements" }, true],
+  ])("checks %s raw text in the Hybrid probe response", async (_scenario, raw, ok) => {
+    const response = hybridResponseFixture()
+    const chunk = { ...response.chunks[0]!, ...raw }
+    if (!("raw_text" in raw)) Reflect.deleteProperty(chunk, "raw_text")
+    const status = { ...taskStatus("chunk"), task_status: "success" }
+    const client = new DoclingServeClient(
+      { baseUrl: "https://docling.example.test", apiKey: "secret" },
+      vi.fn<typeof fetch>()
+        .mockResolvedValueOnce(Response.json(status))
+        .mockResolvedValueOnce(Response.json(status))
+        .mockResolvedValueOnce(Response.json({ ...response, chunks: [chunk] })),
+    )
+
+    const verified = client.verifyHybridChunker(hybridOptions)
+    if (ok) {
+      await expect(verified).resolves.toBeUndefined()
+    } else {
+      await expect(verified).rejects.toMatchObject({
+        code: "KNOWLEDGE_DOCLING_RESULT_INVALID",
+      })
+    }
+  })
+
+  it.each([
     {
       scenario: "omitted metadata",
       metadata: {},
@@ -205,10 +308,7 @@ describe("Docling Hybrid chunk protocol", () => {
         },
         hybridOptions,
       )
-      const parents = buildKnowledgeParents(result.chunks, {
-        documentVersionId: "00000000-0000-4000-8000-000000000001",
-        maximumTokens: 100,
-      })
+      const parents = buildKnowledgeParents(result.chunks, parentOptions)
 
       expect(parents).toHaveLength(1)
       expect(parents[0]).toMatchObject({
@@ -223,6 +323,13 @@ describe("Docling Hybrid chunk protocol", () => {
   )
 
   it.each([
+    [
+      "blank contextualized text",
+      (response: ReturnType<typeof hybridResponseFixture>) => {
+        response.chunks[0]!.text = "\u3000\n"
+        response.chunks[0]!.raw_text = ""
+      },
+    ],
     [
       "non-contiguous chunk indexes",
       (response: ReturnType<typeof hybridResponseFixture>) => {
