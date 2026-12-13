@@ -4478,6 +4478,12 @@ function SmtpAuthenticationSettingsForm({
   const secretCanBePreserved =
     settings.mode === "managed" && settings.password_configured
   const parsedPort = Number(port)
+  // Mirror the API-side SMTP format rules so the form can point out the exact
+  // field instead of relying on the generic backend validation error.
+  const hostFormatInvalid =
+    mode === "managed" && host.trim().length > 0 && !isSmtpHostValueValid(host)
+  const fromFormatInvalid =
+    mode === "managed" && from.trim().length > 0 && !isSmtpFromValueValid(from)
   const valid =
     mode !== "managed" ||
     (host.trim().length > 0 &&
@@ -4485,6 +4491,8 @@ function SmtpAuthenticationSettingsForm({
       parsedPort >= 1 &&
       parsedPort <= 65_535 &&
       from.trim().length > 0 &&
+      !hostFormatInvalid &&
+      !fromFormatInvalid &&
       (!username.trim() || password.length > 0 || secretCanBePreserved))
 
   const submit = () => {
@@ -4556,6 +4564,11 @@ function SmtpAuthenticationSettingsForm({
                 label={t("admin.authSettings.smtpHost")}
                 required
                 controlWidth="wide"
+                error={
+                  hostFormatInvalid
+                    ? t("admin.authSettings.smtpHostInvalid")
+                    : undefined
+                }
               >
                 <Input
                   id="smtp-host"
@@ -4612,6 +4625,11 @@ function SmtpAuthenticationSettingsForm({
                 label={t("admin.authSettings.smtpFrom")}
                 required
                 controlWidth="wide"
+                error={
+                  fromFormatInvalid
+                    ? t("admin.authSettings.smtpFromInvalid")
+                    : undefined
+                }
               >
                 <Input
                   id="smtp-from"
@@ -5065,6 +5083,35 @@ function isHttpsUrl(value: string): boolean {
   } catch {
     return false
   }
+}
+
+// Mirrors the API validation in apps/api authentication-settings: the host
+// must not contain whitespace, and the sender must resolve to exactly one
+// mailbox, optionally prefixed with a display name in half-width angle
+// brackets. Keeping both sides aligned prevents confusing generic
+// VALIDATION_ERROR responses after the form already looked valid.
+function isSmtpHostValueValid(value: string): boolean {
+  const trimmed = value.trim()
+  return trimmed.length > 0 && trimmed.length <= 253 && !/\s/u.test(trimmed)
+}
+
+function isSmtpFromValueValid(value: string): boolean {
+  if (/[\r\n]/u.test(value)) return false
+  const trimmed = value.trim()
+  if (trimmed.length === 0 || trimmed.length > 320) return false
+  const open = trimmed.indexOf("<")
+  const close = trimmed.indexOf(">")
+  if (open === -1 && close === -1) return isSmtpMailboxValueValid(trimmed)
+  if (open === -1 || close < open) return false
+  if (trimmed.indexOf("<", open + 1) !== -1) return false
+  if (trimmed.indexOf(">", close + 1) !== -1) return false
+  const outside = `${trimmed.slice(0, open)}${trimmed.slice(close + 1)}`
+  if (outside.includes("@")) return false
+  return isSmtpMailboxValueValid(trimmed.slice(open + 1, close).trim())
+}
+
+function isSmtpMailboxValueValid(value: string): boolean {
+  return z.email().max(320).safeParse(value).success
 }
 
 function HealthPage() {
