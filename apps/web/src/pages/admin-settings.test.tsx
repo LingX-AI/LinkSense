@@ -1374,6 +1374,81 @@ describe("administrator authentication settings", () => {
     expect(passwordInput).toHaveAttribute("type", "password")
   })
 
+  it("flags malformed SMTP host and sender values with field-level errors before submitting", async () => {
+    const configuredAuthenticationSettings = {
+      ...authenticationSettings,
+      smtp: {
+        mode: "managed",
+        status: "configured",
+        source: "system",
+        revision: 1,
+        host: "smtp.example.com",
+        port: 587,
+        security: "starttls",
+        username: "mailer@example.com",
+        from: "mailer@example.com",
+        password_configured: true,
+      },
+    }
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: RequestInfo | URL) => {
+        const path = new URL(String(input), window.location.origin).pathname
+        return Promise.resolve(
+          envelope(
+            path.endsWith("/authentication-settings")
+              ? configuredAuthenticationSettings
+              : settingsPayload(path)
+          )
+        )
+      })
+    )
+
+    const interaction = userEvent.setup()
+    renderSettings()
+
+    await interaction.click(
+      await screen.findByRole("tab", { name: "认证邮件" })
+    )
+    const smtpSection = screen
+      .getByRole("heading", { name: "认证邮件功能" })
+      .closest("section")
+    expect(smtpSection).not.toBeNull()
+    const saveButton = within(smtpSection!).getByRole("button", {
+      name: i18n.t("common.save"),
+    })
+    expect(saveButton).toBeEnabled()
+
+    const fromInput = within(smtpSection!).getByLabelText(
+      formLabelPattern(i18n.t("admin.authSettings.smtpFrom"))
+    )
+    await interaction.clear(fromInput)
+    await interaction.type(fromInput, "通知邮箱")
+    expect(smtpSection).toHaveTextContent(
+      i18n.t("admin.authSettings.smtpFromInvalid")
+    )
+    expect(saveButton).toBeDisabled()
+
+    await interaction.clear(fromInput)
+    await interaction.type(fromInput, "客服中心 <service@example.test>")
+    expect(
+      within(smtpSection!).queryByText(
+        i18n.t("admin.authSettings.smtpFromInvalid")
+      )
+    ).not.toBeInTheDocument()
+    expect(saveButton).toBeEnabled()
+
+    const hostInput = within(smtpSection!).getByLabelText(
+      formLabelPattern(i18n.t("admin.authSettings.smtpHost"))
+    )
+    await interaction.clear(hostInput)
+    await interaction.type(hostInput, "smtp .example.com")
+    expect(smtpSection).toHaveTextContent(
+      i18n.t("admin.authSettings.smtpHostInvalid")
+    )
+    expect(saveButton).toBeDisabled()
+  })
+
   it("updates the shared bootstrap cache immediately after saving the product name", async () => {
     let currentProductSettings: Record<string, unknown> = productSettings
     vi.stubGlobal(
