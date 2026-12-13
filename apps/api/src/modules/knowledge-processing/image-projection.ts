@@ -270,7 +270,12 @@ function collectImageContexts(
     const matches = chunks.filter((chunk) =>
       chunk.docItems.includes(candidate.selfRef),
     )
-    if (matches.length === 0 && candidate.contentLayer !== "body") {
+    if (matches.length === 0) {
+      // Docling's hybrid chunker can render an image placeholder without
+      // linking the picture item to any chunk (observed for small figures
+      // embedded in table groups). Such images never reach retrieval
+      // content, so drop them instead of failing the whole document. Their
+      // assets remain reconciled because `candidates` stays complete.
       continue
     }
     if (matches.length !== 1) throw invalidPosition()
@@ -329,15 +334,33 @@ function projectChunk(
   descriptions: ReadonlyMap<string, ImageUnderstandingDescription>,
   maximumTokens: number,
 ): HybridChunk {
-  if (contexts.length === 0) return { ...chunk }
+  if (contexts.length === 0) {
+    // Chunks without linked images normally carry no placeholders, but
+    // Docling can render a placeholder for an image it failed to link.
+    // Strip those surplus placeholders so no raw placeholder survives into
+    // retrieval content; leave clean chunks untouched.
+    const rawText = replacePlaceholders(chunk.rawText, [])
+    const text = replacePlaceholders(chunk.text, [])
+    if (rawText === chunk.rawText && text === chunk.text) return { ...chunk }
+    return {
+      ...chunk,
+      rawText,
+      text,
+      numTokens: Math.max(1, cl100kTokenEstimator.count(text)),
+    }
+  }
   const imageSelfRefs = chunk.docItems.filter((selfRef) =>
     contexts.some((context) => context.selfRef === selfRef),
   )
   if (
     imageSelfRefs.length !== contexts.length ||
-    countPlaceholders(chunk.rawText) !== contexts.length ||
-    countPlaceholders(chunk.text) !== contexts.length
+    countPlaceholders(chunk.rawText) < contexts.length ||
+    countPlaceholders(chunk.text) < contexts.length
   ) {
+    // Fewer placeholders than linked images would force guessing where each
+    // description belongs, so that direction stays strict. Surplus
+    // placeholders are tolerated: Docling can render a placeholder for an
+    // image it failed to link, and those are stripped during replacement.
     throw invalidPosition()
   }
   const ordered = imageSelfRefs.map((selfRef) => {
@@ -407,7 +430,7 @@ function replacePlaceholders(value: string, replacements: readonly string[]): st
   let index = 0
   const result = value.replaceAll(
     DOCLING_HYBRID_IMAGE_PLACEHOLDER,
-    () => replacements[index++] ?? "",
+    () => (index < replacements.length ? (replacements[index++] ?? "") : ""),
   )
   if (index !== replacements.length) throw invalidPosition()
   return result

@@ -414,7 +414,7 @@ describe("knowledge image projection", () => {
     expect(projection.chunks[0]?.text).not.toContain("![IMAGE]")
   })
 
-  it("still rejects an unchunked body image", async () => {
+  it("drops an unchunked body image instead of failing the document", async () => {
     const input = projectionFixture()
     const bodyUri = "artifacts/unpositioned-body.png"
     const pictures = Reflect.get(input.doclingJson, "pictures")
@@ -428,6 +428,90 @@ describe("knowledge image projection", () => {
       }),
       safeSha256: THIRD_SAFE_SHA256,
       bytes: Buffer.from("body-image"),
+    })
+    const client = disabledClient()
+
+    const projection = await buildImageProjection({
+      ...input,
+      snapshot: createImageUnderstandingSnapshot(null),
+      runtime: null,
+      client,
+      concurrency: 2,
+      projectionMaximumTokens: 3_000,
+    })
+
+    expect(client.describe).not.toHaveBeenCalled()
+    expect(projection.images.map((image) => image.selfRef)).toEqual([
+      "#/pictures/0",
+      "#/pictures/1",
+    ])
+    expect(projection.chunks[0]?.text).not.toContain("![IMAGE]")
+  })
+
+  it("strips the orphan placeholder left by an image Docling never linked to a chunk", async () => {
+    // Regression shape from H3C whitepapers: a table-only chunk renders the
+    // ![IMAGE] placeholder, but the picture item is absent from every
+    // chunk's docItems. The document must still process, with the unlinked
+    // image dropped and the surplus placeholder stripped.
+    const input = projectionFixture()
+    const tableFigureUri = "artifacts/table-figure.png"
+    const pictures = Reflect.get(input.doclingJson, "pictures")
+    if (!Array.isArray(pictures)) throw new Error("Missing fixture pictures")
+    pictures.push(picture(2, tableFigureUri, 3))
+    input.assets.push({
+      assetReferenceId: createAssetReferenceId({
+        originalSha256: ORIGINAL_SHA256,
+        sourceUri: tableFigureUri,
+        safeSha256: THIRD_SAFE_SHA256,
+      }),
+      safeSha256: THIRD_SAFE_SHA256,
+      bytes: Buffer.from("table-figure"),
+    })
+    input.hybrid.chunks.push({
+      chunkIndex: 1,
+      text: "| 项目 | 说明 |\n| --- | --- |\n| ![IMAGE] | 环境参数 |",
+      rawText: "| 项目 | 说明 |\n| ![IMAGE] | 环境参数 |",
+      numTokens: 20,
+      headings: ["表60 环境参数"],
+      captions: [],
+      docItems: ["#/tables/88"],
+      pageNumbers: [3],
+      metadata: {},
+    })
+    const client = disabledClient()
+
+    const projection = await buildImageProjection({
+      ...input,
+      snapshot: createImageUnderstandingSnapshot(null),
+      runtime: null,
+      client,
+      concurrency: 2,
+      projectionMaximumTokens: 3_000,
+    })
+
+    expect(client.describe).not.toHaveBeenCalled()
+    expect(projection.images.map((image) => image.selfRef)).toEqual([
+      "#/pictures/0",
+      "#/pictures/1",
+    ])
+    expect(projection.chunks[0]?.text).not.toContain("![IMAGE]")
+    expect(projection.chunks[1]?.text).not.toContain("![IMAGE]")
+    expect(projection.chunks[1]?.rawText).not.toContain("![IMAGE]")
+    expect(projection.chunks[1]?.text).toContain("环境参数")
+  })
+
+  it("still rejects an image linked to multiple chunks", async () => {
+    const input = projectionFixture()
+    input.hybrid.chunks.push({
+      chunkIndex: 1,
+      text: "Second mention",
+      rawText: "Second mention",
+      numTokens: 4,
+      headings: [],
+      captions: [],
+      docItems: ["#/pictures/0"],
+      pageNumbers: [2],
+      metadata: {},
     })
 
     await expect(
