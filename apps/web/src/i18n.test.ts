@@ -60,6 +60,24 @@ function interpolationTokens(value: string): string[] {
 
 describe("i18n resources", () => {
   it.each(supportedLanguages)(
+    "translates initial setup and keeps step interpolation and Chinese fallback in %s",
+    (locale) => {
+      const fallback = i18n.cloneInstance({ forkResourceStore: true })
+      if (locale !== "zh-CN")
+        fallback.removeResourceBundle(locale, "translation")
+      for (const [key, source] of leafEntries(zhCN.initialize, "initialize")) {
+        const translation = i18n.getResource(locale, "translation", key)
+        expect(translation, key).toBeTypeOf("string")
+        expect(interpolationTokens(translation), key).toEqual(
+          interpolationTokens(source)
+        )
+        if (locale !== "zh-CN") expect(translation, key).not.toBe(source)
+        expect(fallback.t(key, { lng: locale })).toBe(source)
+      }
+    }
+  )
+
+  it.each(supportedLanguages)(
     "localizes runtime updates and falls back to Chinese in %s",
     (locale) => {
       const fallback = i18n.cloneInstance({ forkResourceStore: true })

@@ -447,14 +447,30 @@ export const settingsResources = {
   initialize: {
     title: "Initialiser {{productName}}",
     description:
-      "Créez le premier administrateur. L’infrastructure et les secrets restent gérés par le déploiement.",
+      "Créez le premier compte administrateur, puis choisissez un agent et connectez un modèle de dialogue.",
     adminName: "Nom de l’administrateur",
     credential: "Identifiant d’initialisation à usage unique",
     credentialHint:
       "Saisissez l’identifiant à usage unique affiché dans le terminal après l’installation. Il devient invalide après la création de l’administrateur.",
     systemName: "Nom du système",
-    submit: "Créer l’administrateur et terminer la configuration",
+    submit: "Créer le compte et continuer",
     completed:
-      "Initialisation terminée. Connectez-vous avec le compte administrateur.",
+      "Compte administrateur créé. Connectez-vous pour poursuivre la configuration.",
+    step: "Étape {{step}} sur 3",
+    agentTitle: "Choisir un agent par défaut",
+    agentDescription:
+      "Choisissez un agent pour les nouvelles tâches. Vous pourrez le modifier dans les paramètres.",
+    configureModel: "Configurer le modèle",
+    preparing: "Préparation de l’agent…",
+    modelTitle: "Connecter un modèle de dialogue",
+    modelDescription:
+      "Ajoutez un fournisseur et un modèle de dialogue ou utilisez le modèle par défaut déjà configuré. Une courte requête de test sera envoyée.",
+    changeAgent: "Revenir au choix de l’agent",
+    finish: "Tester la connexion et terminer",
+    testing: "Test de la connexion…",
+    ready: "Connexion réussie. Configuration terminée.",
+    waiting: "Patientez pendant qu’un administrateur termine la configuration.",
+    locked:
+      "La gestion des modèles est verrouillée. Demandez à l’administrateur du déploiement de l’activer ou de configurer un modèle de dialogue par défaut.",
   },
 } as const

@@ -1,6 +1,9 @@
 import {
   agentRuntimeActionSchema,
+  agentPackageProgressSchema,
+  prepareAgentPackageSchema,
   agentRuntimeStatusSchema,
+  aiHarnessSettingsSchema,
   type AgentRuntimeAction,
   type AgentRuntimeStatus,
   type AiHarnessKind,
@@ -22,6 +25,48 @@ export const harnessNames: Record<AiHarnessKind, string> = {
 
 const runtimePath = "/admin/agent-runtime"
 export const agentRuntimeQueryKey = ["admin", "agent-runtime"] as const
+export const aiHarnessSettingsPath = "/admin/ai-harness-settings"
+export class AgentPackageError extends Error {}
+
+// Only the first request starts work. A late response from another login or
+// an abandoned screen must not save a different administrator's selection.
+export async function prepareAgentPackage(
+  harness: AiHarnessKind,
+  loginSessionBoundary: LoginSessionBoundary,
+  signal: AbortSignal
+): Promise<void> {
+  const deadline = AbortSignal.any([signal, AbortSignal.timeout(15 * 60_000)])
+  for (let start = true; ; start = false) {
+    deadline.throwIfAborted()
+    if (!isLoginSessionCurrent(loginSessionBoundary))
+      throw new AgentPackageError()
+    const result = await apiRequest(aiHarnessSettingsPath + "/prepare", {
+      method: "POST",
+      body: prepareAgentPackageSchema.parse({ harness, start }),
+      schema: agentPackageProgressSchema,
+      loginSessionBoundary,
+      signal: deadline,
+    })
+    if (result.status === "ready") return
+    if (result.status === "failed") throw new AgentPackageError()
+    await new Promise((resolve) => setTimeout(resolve, 2000))
+  }
+}
+export const aiHarnessSettingsQueryKey = [
+  "admin",
+  "ai-harness-settings",
+] as const
+
+export function useAiHarnessSettings() {
+  return useQuery({
+    queryKey: aiHarnessSettingsQueryKey,
+    queryFn: ({ signal }) =>
+      apiRequest(aiHarnessSettingsPath, {
+        schema: aiHarnessSettingsSchema,
+        signal,
+      }),
+  })
+}
 
 export function runtimeBusy({ phase }: AgentRuntimeStatus) {
   return phase !== "idle" && phase !== "failed"

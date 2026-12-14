@@ -965,14 +965,29 @@ export const zhCN = {
   },
   initialize: {
     title: "初始化 {{productName}}",
-    description: "创建首个管理员账号。基础设施和敏感配置继续由部署环境管理。",
+    description: "创建首个管理员账号，然后选择 Agent 并连接聊天模型。",
     adminName: "管理员姓名",
     credential: "一次性初始化凭据",
     credentialHint:
       "请输入安装成功时终端显示的一次性凭据。创建管理员后该凭据立即失效。",
     systemName: "系统名称",
-    submit: "创建管理员并完成初始化",
-    completed: "初始化已完成，请使用管理员账号登录。",
+    submit: "创建管理员并继续",
+    completed: "管理员账号已创建。请登录以继续设置。",
+    step: "第 {{step}} 步，共 3 步",
+    agentTitle: "选择默认 Agent",
+    agentDescription: "为新任务选择一个 Agent。以后可以在设置里更换。",
+    configureModel: "继续配置模型",
+    preparing: "正在准备 Agent…",
+    modelTitle: "连接聊天模型",
+    modelDescription:
+      "添加模型渠道和聊天模型，或使用已配置的默认模型。系统会发送一条简短的测试请求。",
+    changeAgent: "返回选择 Agent",
+    finish: "测试连接并完成设置",
+    testing: "正在测试连接…",
+    ready: "连接成功，初始化已完成。",
+    waiting: "请等待管理员完成初始设置。",
+    locked:
+      "当前部署已锁定模型管理。请让部署管理员先启用模型管理或配置默认聊天模型。",
   },
   knowledgeSources: {
     title: "知识库数据源",
@@ -4421,6 +4436,8 @@ export const zhCN = {
       },
     },
     aiHarness: {
+      downloadNotice:
+        "首次使用时，系统会从 LinkSense 下载所选 Agent，后续可直接复用。",
       title: "默认 Agent",
       description:
         "新建的普通任务会使用此处选择的 Agent。已有任务继续使用原来的 Agent。",

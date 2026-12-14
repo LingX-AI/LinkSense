@@ -6,8 +6,8 @@ import {
   type AgentRuntimeVersion,
   type AiHarnessKind,
 } from "@linksense/shared"
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { useState } from "react"
+import { useMutation, useQueryClient } from "@tanstack/react-query"
+import { useEffect, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 
 import { ApiError, apiRequest } from "@/api/client"
@@ -33,16 +33,23 @@ import {
   RadioGroupOption,
 } from "@/components/ui/radio-group"
 import { Spinner } from "@/components/ui/spinner"
-import { harnessNames, useAgentRuntimeStatus } from "./agent-runtime"
+import {
+  aiHarnessSettingsPath as settingsPath,
+  aiHarnessSettingsQueryKey as settingsQueryKey,
+  AgentPackageError,
+  prepareAgentPackage,
+  harnessNames,
+  useAgentRuntimeStatus,
+  useAiHarnessSettings,
+} from "./agent-runtime"
 import { AgentRuntimeSettings } from "./agent-runtime-settings"
 
-const settingsPath = "/admin/ai-harness-settings"
-const settingsQueryKey = ["admin", "ai-harness-settings"] as const
 const settingsDescriptionId = "default-agent-settings-description"
 
 export function DefaultAgentSettingsPage() {
   const { t } = useTranslation()
   const runtime = useAgentRuntimeStatus()
+  const query = useAiHarnessSettings()
   return (
     <PageLayout
       title={t("admin.aiHarness.title")}
@@ -50,40 +57,58 @@ export function DefaultAgentSettingsPage() {
       descriptionId={settingsDescriptionId}
     >
       <div className="grid min-w-0 gap-6">
-        <DefaultAgentSettings runtime={runtime.data?.current} />
+        <DefaultAgentSettings query={query} runtime={runtime.data?.current} />
         <AgentRuntimeSettings query={runtime} />
       </div>
     </PageLayout>
   )
 }
 
-function DefaultAgentSettings({
+export function DefaultAgentSettings({
+  query,
   runtime,
+  onContinue,
+  descriptionId = settingsDescriptionId,
 }: {
+  query: ReturnType<typeof useAiHarnessSettings>
   runtime: AgentRuntimeVersion | undefined
+  onContinue?: () => void
+  descriptionId?: string
 }) {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
   const [choice, setChoice] = useState<AiHarnessKind | null>(null)
-  const query = useQuery({
-    queryKey: settingsQueryKey,
-    queryFn: ({ signal }) =>
-      apiRequest(settingsPath, { schema: aiHarnessSettingsSchema, signal }),
-  })
+  const preparation = useRef<AbortController | null>(null)
+  useEffect(() => () => preparation.current?.abort(), [])
   const mutation = useMutation({
-    mutationFn: ({
+    mutationFn: async ({
       harness,
       loginSessionBoundary,
     }: {
       harness: AiHarnessKind
       loginSessionBoundary: LoginSessionBoundary
-    }) =>
-      apiRequest(settingsPath, {
+    }) => {
+      if (query.data?.downloadable?.includes(harness)) {
+        const controller = new AbortController()
+        preparation.current = controller
+        try {
+          await prepareAgentPackage(
+            harness,
+            loginSessionBoundary,
+            controller.signal
+          )
+          controller.signal.throwIfAborted()
+        } finally {
+          preparation.current = null
+        }
+      }
+      return apiRequest(settingsPath, {
         method: "PUT",
         body: selectAiHarnessSchema.parse({ harness }),
         schema: aiHarnessSettingsSchema,
         loginSessionBoundary,
-      }),
+      })
+    },
     onSuccess: async (settings, { loginSessionBoundary }) => {
       if (!isLoginSessionCurrent(loginSessionBoundary)) return
       await Promise.all([
@@ -102,7 +127,11 @@ function DefaultAgentSettings({
             }
           : current
       )
-      notify.success(t("admin.aiHarness.saved"), { id: "default-agent-saved" })
+      if (onContinue) onContinue()
+      else
+        notify.success(t("admin.aiHarness.saved"), {
+          id: "default-agent-saved",
+        })
       await queryClient.invalidateQueries({
         queryKey: bootstrapQueryKey,
         exact: true,
@@ -116,7 +145,7 @@ function DefaultAgentSettings({
         (error.status !== 409 && error.status !== 503)
       )
         return
-      setChoice(null)
+      if (!onContinue) setChoice(null)
       await Promise.all([
         queryClient.invalidateQueries({
           queryKey: settingsQueryKey,
@@ -131,12 +160,14 @@ function DefaultAgentSettings({
   })
 
   const settings = query.data
-  const canChoose = settings !== undefined
+  const selected = choice ?? settings?.selected
+  const downloadable = settings?.downloadable ?? []
+  const needsDownload = selected && downloadable.includes(selected)
   const canSave =
-    canChoose &&
-    choice !== null &&
-    choice !== settings.selected &&
-    settings.available.includes(choice)
+    settings &&
+    selected &&
+    (onContinue || needsDownload || selected !== settings.selected) &&
+    (settings.available.includes(selected) || needsDownload)
 
   return (
     <SettingsCard>
@@ -151,39 +182,44 @@ function DefaultAgentSettings({
         <>
           {mutation.isError && (
             <StatusBanner variant="error">
-              {getErrorMessage(mutation.error, t)}
+              {mutation.error instanceof AgentPackageError
+                ? t("admin.agentRuntime.errors.download_failed")
+                : getErrorMessage(mutation.error, t)}
             </StatusBanner>
           )}
-          {settings.selection_required && (
+          {!onContinue && settings.selection_required && (
             <StatusBanner variant="warning">
               {t("admin.aiHarness.selectionRequired")}
             </StatusBanner>
           )}
-          {!settings.selection_required &&
+          {!onContinue &&
+            !settings.selection_required &&
             settings.selected === null &&
-            settings.available.length > 0 && (
+            (settings.available.length > 0 || downloadable.length > 0) && (
               <StatusBanner>
                 {t("admin.aiHarness.upgradeNotice", {
                   current: harnessNames[settings.effective],
                 })}
               </StatusBanner>
             )}
-          {settings.available.length === 0 && (
+          {settings.available.length === 0 && downloadable.length === 0 && (
             <StatusBanner variant="warning">
               {t("admin.aiHarness.noneAvailable")}
             </StatusBanner>
           )}
-          {canChoose && !query.isError && (
+          {!query.isError && (
             <form
               aria-label={t("admin.aiHarness.title")}
               className="grid min-w-0 gap-4"
               onSubmit={(event) => {
                 event.preventDefault()
-                if (canSave && !mutation.isPending)
-                  mutation.mutate({
-                    harness: choice,
-                    loginSessionBoundary: getLoginSessionBoundary(),
-                  })
+                if (!canSave || mutation.isPending || !selected) return
+                if (selected === settings.selected && !needsDownload)
+                  return onContinue?.()
+                mutation.mutate({
+                  harness: selected,
+                  loginSessionBoundary: getLoginSessionBoundary(),
+                })
               }}
             >
               <FieldSet className="@container/agent-picker min-w-0">
@@ -192,7 +228,9 @@ function DefaultAgentSettings({
                   variant="label"
                   required
                   className={
-                    settings.selection_required ? "text-destructive" : undefined
+                    settings.selection_required && !onContinue
+                      ? "text-destructive"
+                      : undefined
                   }
                 >
                   {t("admin.aiHarness.choose")}
@@ -200,7 +238,7 @@ function DefaultAgentSettings({
                 <RadioGroup
                   name="harness"
                   aria-labelledby="default-agent-choices"
-                  aria-describedby={settingsDescriptionId}
+                  aria-describedby={descriptionId}
                   required
                   value={choice ?? settings.selected}
                   disabled={mutation.isPending}
@@ -215,7 +253,9 @@ function DefaultAgentSettings({
                 >
                   {AI_HARNESS_KINDS.map((harness) => {
                     const id = `default-agent-${harness}`
-                    const unavailable = !settings.available.includes(harness)
+                    const unavailable =
+                      !settings.available.includes(harness) &&
+                      !downloadable.includes(harness)
                     const current =
                       !settings.selection_required &&
                       settings.effective === harness
@@ -297,17 +337,31 @@ function DefaultAgentSettings({
                   })}
                 </RadioGroup>
               </FieldSet>
-              <div className="flex justify-end">
+              {needsDownload && (
+                <p role="status" className="text-sm text-muted-foreground">
+                  {t("admin.aiHarness.downloadNotice")}
+                </p>
+              )}
+              <div className="flex min-w-0 justify-end">
                 <Button
                   type="submit"
+                  className={
+                    onContinue
+                      ? "h-auto min-h-11 whitespace-normal max-sm:w-full"
+                      : undefined
+                  }
                   disabled={!canSave || mutation.isPending}
                   aria-busy={mutation.isPending || undefined}
                 >
                   {mutation.isPending && <Spinner data-icon="inline-start" />}
                   {t(
                     mutation.isPending
-                      ? "common.saving"
-                      : "admin.aiHarness.save"
+                      ? needsDownload || onContinue
+                        ? "initialize.preparing"
+                        : "common.saving"
+                      : onContinue
+                        ? "initialize.configureModel"
+                        : "admin.aiHarness.save"
                   )}
                 </Button>
               </div>

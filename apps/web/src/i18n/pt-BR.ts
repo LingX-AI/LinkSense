@@ -1328,15 +1328,31 @@ export const ptBR = {
   initialize: {
     title: "Inicializar {{productName}}",
     description:
-      "Crie o primeiro administrador. A infraestrutura e os segredos continuam sendo gerenciados pela implantação.",
+      "Crie a primeira conta de administrador, escolha um agente e conecte um modelo de chat.",
     adminName: "Nome do administrador",
     credential: "Credencial de inicialização de uso único",
     credentialHint:
       "Insira a credencial de uso único exibida no terminal após a instalação. Ela perde a validade após a criação do administrador.",
     systemName: "Nome do sistema",
-    submit: "Criar administrador e concluir configuração",
+    submit: "Criar administrador e continuar",
     completed:
-      "A inicialização foi concluída. Entre com a conta de administrador.",
+      "Conta de administrador criada. Entre para continuar a configuração.",
+    step: "Etapa {{step}} de 3",
+    agentTitle: "Escolha o agente padrão",
+    agentDescription:
+      "Escolha um agente para as novas tarefas. Você poderá alterá-lo depois nas configurações.",
+    configureModel: "Configurar o modelo",
+    preparing: "Preparando o agente…",
+    modelTitle: "Conecte um modelo de chat",
+    modelDescription:
+      "Adicione um provedor e um modelo de chat ou use o modelo padrão já configurado. Enviaremos uma breve solicitação de teste.",
+    changeAgent: "Voltar à escolha do agente",
+    finish: "Testar conexão e concluir",
+    testing: "Testando a conexão…",
+    ready: "Conexão bem-sucedida. Configuração concluída.",
+    waiting: "Aguarde um administrador concluir a configuração inicial.",
+    locked:
+      "O gerenciamento de modelos está bloqueado. Peça ao administrador da implantação que o ative ou configure um modelo de chat padrão.",
   },
   knowledgeSources: {
     title: "Fontes de conhecimento",
@@ -5112,6 +5128,8 @@ export const ptBR = {
       },
     },
     aiHarness: {
+      downloadNotice:
+        "No primeiro uso, o sistema baixa o agente escolhido do LinkSense e o reutiliza nas próximas tarefas.",
       title: "Agente padrão",
       description:
         "Novas tarefas comuns usam o agente escolhido aqui. As tarefas existentes continuam usando o agente original.",

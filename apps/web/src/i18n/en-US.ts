@@ -1051,15 +1051,30 @@ export const enUS = {
   initialize: {
     title: "Initialize {{productName}}",
     description:
-      "Create the first administrator. Infrastructure and secrets remain deployment-managed.",
+      "Create the first administrator account, then choose an Agent and connect a chat model.",
     adminName: "Administrator name",
     credential: "One-time initialization credential",
     credentialHint:
       "Enter the one-time credential shown in the terminal after installation. It becomes invalid after the administrator is created.",
     systemName: "System name",
-    submit: "Create administrator and finish setup",
-    completed:
-      "Initialization is complete. Sign in with the administrator account.",
+    submit: "Create administrator and continue",
+    completed: "Administrator account created. Sign in to continue setup.",
+    step: "Step {{step}} of 3",
+    agentTitle: "Choose a default Agent",
+    agentDescription:
+      "Choose an Agent for new tasks. You can change it later in Settings.",
+    configureModel: "Continue to model setup",
+    preparing: "Preparing Agent…",
+    modelTitle: "Connect a chat model",
+    modelDescription:
+      "Add a provider and a chat model, or use the configured default. We’ll send a short test request.",
+    changeAgent: "Back to Agent selection",
+    finish: "Test connection and finish setup",
+    testing: "Testing connection…",
+    ready: "Connection successful. Setup complete.",
+    waiting: "Please wait for an administrator to complete setup.",
+    locked:
+      "Model management is locked. Ask your deployment administrator to enable it or configure a default chat model.",
   },
   knowledgeSources: {
     title: "Knowledge sources",
@@ -4743,6 +4758,8 @@ export const enUS = {
       },
     },
     aiHarness: {
+      downloadNotice:
+        "LinkSense downloads the selected Agent on first use and reuses it for future tasks.",
       title: "Default Agent",
       description:
         "New regular tasks use the Agent chosen here. Existing tasks keep their original Agent.",

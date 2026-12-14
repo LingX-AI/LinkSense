@@ -205,6 +205,11 @@ const InitializePage = lazy(() =>
     default: module.InitializePage,
   }))
 )
+const InitialSetupPage = lazy(() =>
+  import("@/pages/initial-setup-page").then((module) => ({
+    default: module.InitialSetupPage,
+  }))
+)
 const SettingsGeneralPage = lazy(() =>
   import("@/pages/settings-pages").then((module) => ({
     default: module.SettingsGeneralPage,
@@ -309,6 +314,7 @@ export function App() {
           <Route path="/share/:shareId" element={<SharedConversationPage />} />
 
           <Route element={<ProtectedRoute />}>
+            <Route path="/initial-setup" element={<InitialSetupPage />} />
             <Route
               path="/credentials"
               element={<Navigate to="/settings/credentials" replace />}

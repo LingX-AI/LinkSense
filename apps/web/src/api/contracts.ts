@@ -323,6 +323,7 @@ const integrationStatusSchema = z
 export const bootstrapSchema = z
   .object({
     initialized: z.boolean().optional(),
+    initial_setup_required: z.boolean().optional(),
     initialization_credential_required: z.boolean().optional(),
     is_initialized: z.boolean().optional(),
     system_initialized: z.boolean().optional(),
@@ -372,6 +373,10 @@ export const bootstrapSchema = z
   }))
 
 export type BootstrapStatus = z.infer<typeof bootstrapSchema>
+
+export const initialSetupResultSchema = z.strictObject({
+  completed: z.literal(true),
+})
 
 export const registrationSettingsSchema = sharedRegistrationSettingsSchema
 export const registrationSettingsUpdateResultSchema = z.strictObject({
