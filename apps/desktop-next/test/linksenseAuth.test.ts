@@ -56,6 +56,38 @@ test('createPkcePair produces a valid S256 verifier and challenge', () => {
   assert.equal(pair.challenge.length, 43)
 })
 
+test('only a matching cancellation at the fixed callback can end the pending login', async () => {
+  const store = new LinkSenseSessionStore(await mkdtemp(path.join(os.tmpdir(), 'linksense-auth-')))
+  const calls: string[] = []
+  let client: LinkSenseAuthClient
+  client = new LinkSenseAuthClient(store, {
+    fetcher: async input => {
+      calls.push(new URL(String(input)).pathname)
+      return json(descriptor)
+    },
+    openExternal: async url => {
+      const state = new URL(url).searchParams.get('state')
+      assert.ok(state)
+      const cancel = desktopLoginRedirectUri + '?error=access_denied&state=' + state
+      for (const other of [
+        cancel.replace(state, 'z'.repeat(43)),
+        cancel.replace('access_denied', 'other'),
+        cancel.replace('//auth/', '//user@auth/'),
+        cancel.replace('/callback', '/other/../callback'),
+        cancel + '#unexpected',
+        cancel + '&state=' + state,
+        cancel + '&code=' + 'd'.repeat(43),
+      ]) assert.equal(await client.handleCallback(other), false)
+      assert.equal(await client.handleCallback(cancel), true)
+      assert.equal(await client.handleCallback(cancel), false)
+    },
+  })
+  await assert.rejects(client.login('https://linksense.example.com'), /DESKTOP_LOGIN_CANCELLED/)
+  assert.deepEqual(calls, ['/api/v1/system/desktop-instance'])
+  assert.equal(client.status().signedIn, false)
+  assert.equal(await store.load(), null)
+})
+
 test('PKCE login and a separate editor session leave the desktop credential isolated', async () => {
   const dataDir = await mkdtemp(path.join(os.tmpdir(), 'linksense-auth-'))
   const store = new LinkSenseSessionStore(dataDir)

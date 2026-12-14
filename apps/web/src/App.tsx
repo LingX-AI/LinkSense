@@ -19,6 +19,7 @@ import {
   PublicAuthRoute,
 } from "@/app/route-guards"
 import { ApplicationOpeningPage } from "@/features/applications/application-opening-page"
+import { desktopAuthorizePath } from "@/features/desktop-login/request"
 import { webSiteManagementPath } from "@/features/web-sites/site-navigation"
 import { AppShell } from "@/components/shell/app-shell"
 import { SettingsShell } from "@/components/shell/settings-shell"
@@ -42,6 +43,11 @@ const AdminPages = lazy(() =>
 )
 const LoginPage = lazy(() =>
   import("@/pages/auth-pages").then((module) => ({ default: module.LoginPage }))
+)
+const DesktopAuthorizePage = lazy(() =>
+  import("@/features/desktop-login/desktop-login-page").then((module) => ({
+    default: module.DesktopAuthorizePage,
+  }))
 )
 const ForgotPasswordPage = lazy(() =>
   import("@/pages/auth-pages").then((module) => ({
@@ -274,6 +280,7 @@ export function App() {
       <Routes>
         <Route element={<BootstrapGate />}>
           <Route path="/initialize" element={<InitializePage />} />
+          <Route path={desktopAuthorizePath} element={<DesktopAuthorizePage />} />
           <Route element={<PublicAuthRoute />}>
             <Route path="/login" element={<LoginPage />} />
             <Route path="/register" element={<RegistrationPage />} />

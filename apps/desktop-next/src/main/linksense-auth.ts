@@ -245,43 +245,29 @@ export class LinkSenseAuthClient {
       }
     })
 
-    try {
-      await this.options.openExternal(authorization.toString())
-    } catch (error) {
-      this.cancelPending(error instanceof Error ? error : new Error(String(error)))
-      await codePromise.catch(() => {})
+    // A browser can answer (or cancel) before openExternal resolves.
+    const [code] = await Promise.all([
+      codePromise,
+      Promise.resolve().then(() => this.options.openExternal(authorization.toString())),
+    ]).catch(error => {
+      this.cancelPending(state, error instanceof Error ? error : new Error(String(error)))
       throw error
-    }
-
-    const code = await codePromise
+    })
     return this.finishLogin(inspected.origin, inspected.descriptor, code, verifier)
   }
 
   async handleCallback(rawUrl: string): Promise<boolean> {
+    if (!rawUrl.startsWith(desktopLoginRedirectUri + '?') || rawUrl.includes('#')) return false
     let callback: URL
     try {
       callback = new URL(rawUrl)
     } catch {
       return false
     }
-    if (
-      callback.protocol !== 'linksense-desktop:' ||
-      callback.host !== 'auth' ||
-      callback.pathname !== '/callback' ||
-      callback.hash
-    ) {
-      return false
-    }
-
-    const keys = [...callback.searchParams.keys()]
-    if (keys.length !== 2 || !keys.includes('state') || !keys.includes('code')) {
-      return false
-    }
+    if (callback.searchParams.size !== 2) return false
     const state = callback.searchParams.get('state')
     const code = callback.searchParams.get('code')
-    if (!state || !code) return false
-    if (!desktopLoginChallengeSchema.safeParse(state).success) return false
-    if (!desktopLoginChallengeSchema.safeParse(code).success) return false
+    if (!state || !desktopLoginChallengeSchema.safeParse(state).success) return false
 
     const pending = this.pending
     if (!pending) return false
@@ -289,6 +275,11 @@ export class LinkSenseAuthClient {
     const actual = Buffer.from(state)
     if (expected.length !== actual.length || !timingSafeEqual(expected, actual)) return false
 
+    if (callback.searchParams.get('error') === 'access_denied') {
+      this.cancelPending(state, new Error('DESKTOP_LOGIN_CANCELLED'))
+      return true
+    }
+    if (!code || !desktopLoginChallengeSchema.safeParse(code).success) return false
     clearTimeout(pending.timer)
     this.pending = null
     pending.resolve(code)
@@ -377,9 +368,9 @@ export class LinkSenseAuthClient {
     })
   }
 
-  private cancelPending(error: Error): void {
+  private cancelPending(state: string, error: Error): void {
     const pending = this.pending
-    if (!pending) return
+    if (!pending || pending.state !== state) return
     clearTimeout(pending.timer)
     this.pending = null
     pending.reject(error)

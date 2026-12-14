@@ -28,6 +28,7 @@ import { settingsInterfaceMessages } from "@/components/settings/interface-messa
 import { privacyMaskingRuleMessages } from "@/features/privacy-masking/rule-messages"
 import { adminConnectionMessages } from "@/features/connections/admin-messages"
 import { desktopHandoffMessages } from "@/features/desktop-handoff/messages"
+import { desktopLoginMessages } from "@/features/desktop-login/messages"
 import { organizationMemoryMessages } from "@/features/organization-memory/messages"
 
 export const supportedLanguages = supportedLocales
@@ -101,6 +102,7 @@ void i18n.use(initReactI18next).init({
         workspaceUiDemo: workspaceUiDemoMessages["zh-CN"],
         organizationMemory: organizationMemoryMessages["zh-CN"],
         desktopHandoff: desktopHandoffMessages["zh-CN"],
+        desktopLogin: desktopLoginMessages["zh-CN"],
         auditValues: auditTranslationResource("zh-CN"),
       },
     },
@@ -124,6 +126,7 @@ void i18n.use(initReactI18next).init({
         workspaceUiDemo: workspaceUiDemoMessages["en-US"],
         organizationMemory: organizationMemoryMessages["en-US"],
         desktopHandoff: desktopHandoffMessages["en-US"],
+        desktopLogin: desktopLoginMessages["en-US"],
         auditValues: auditTranslationResource("en-US"),
       },
     },
@@ -147,6 +150,7 @@ void i18n.use(initReactI18next).init({
         workspaceUiDemo: workspaceUiDemoMessages["es-ES"],
         organizationMemory: organizationMemoryMessages["es-ES"],
         desktopHandoff: desktopHandoffMessages["es-ES"],
+        desktopLogin: desktopLoginMessages["es-ES"],
         auditValues: auditTranslationResource("es-ES"),
       },
     },
@@ -170,6 +174,7 @@ void i18n.use(initReactI18next).init({
         workspaceUiDemo: workspaceUiDemoMessages["pt-BR"],
         organizationMemory: organizationMemoryMessages["pt-BR"],
         desktopHandoff: desktopHandoffMessages["pt-BR"],
+        desktopLogin: desktopLoginMessages["pt-BR"],
         auditValues: auditTranslationResource("pt-BR"),
       },
     },
@@ -193,6 +198,7 @@ void i18n.use(initReactI18next).init({
         workspaceUiDemo: workspaceUiDemoMessages["fr-FR"],
         organizationMemory: organizationMemoryMessages["fr-FR"],
         desktopHandoff: desktopHandoffMessages["fr-FR"],
+        desktopLogin: desktopLoginMessages["fr-FR"],
         auditValues: auditTranslationResource("fr-FR"),
       },
     },
@@ -216,6 +222,7 @@ void i18n.use(initReactI18next).init({
         workspaceUiDemo: workspaceUiDemoMessages["ja-JP"],
         organizationMemory: organizationMemoryMessages["ja-JP"],
         desktopHandoff: desktopHandoffMessages["ja-JP"],
+        desktopLogin: desktopLoginMessages["ja-JP"],
         auditValues: auditTranslationResource("ja-JP"),
       },
     },
