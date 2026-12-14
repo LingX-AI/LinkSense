@@ -32,6 +32,7 @@ import {
 } from "./storage-key.js"
 import type {
   WorkerAcquireInput,
+  WorkerImage,
   WorkerInstance,
   WorkerOwnerPaths,
   WorkerProvider,
@@ -125,6 +126,7 @@ type ResourceAccumulator = {
 
 export class DockerWorkerProvider implements WorkerProvider {
   private readonly diskUsage: DiskUsageMonitor
+  private drainingRevision: string | undefined
   readonly kind = "docker" as const
   readonly capabilities: PosixWorkerProviderCapabilities = {
     isolation: "container",
@@ -144,7 +146,7 @@ export class DockerWorkerProvider implements WorkerProvider {
     | undefined
 
   constructor(
-    private readonly config: RunnerConfig,
+    private config: RunnerConfig,
     private readonly docker: DockerEngine,
     private readonly logger: Logger,
   ) {
@@ -156,6 +158,11 @@ export class DockerWorkerProvider implements WorkerProvider {
       userDataVolume: this.config.LINKSENSE_USER_DATA_VOLUME,
       cpuQuotaMode: this.config.LINKSENSE_CPU_QUOTA_MODE,
     }, signal))
+  }
+
+  configureRuntimeImages(current: WorkerImage, draining?: WorkerImage): void {
+    this.config = configWithImage(this.config, current)
+    this.drainingRevision = draining?.revision
   }
 
   async initialize(): Promise<void> {
@@ -178,6 +185,14 @@ export class DockerWorkerProvider implements WorkerProvider {
     const containers = await this.docker.listManagedContainers()
     const instanceKey = controllerInstanceKey(this.config)
     const seenStorageKeys = new Set<string>()
+    // Recompute the full contract for each admitted digest. Only the image
+    // revision may differ, never the mount layout, protocol or security policy.
+    const revisions = new Map([[workerContractKey(this.config), this.config.LINKSENSE_WORKER_IMAGE_REVISION]])
+    if (this.drainingRevision) {
+      revisions.set(workerContractKey({
+        ...this.config, LINKSENSE_WORKER_IMAGE_REVISION: this.drainingRevision,
+      }), this.drainingRevision)
+    }
     const workers: WorkerInstance[] = []
     for (const container of containers) {
       if (container.Labels[INSTANCE_LABEL] !== instanceKey) continue
@@ -185,23 +200,26 @@ export class DockerWorkerProvider implements WorkerProvider {
       const ownerId = ownerIdSchema.safeParse(container.Labels[OWNER_ID_LABEL])
       const serviceSession = ownerIdSchema.optional().safeParse(container.Labels[SERVICE_SESSION_LABEL])
       const probe = container.Labels[PROBE_LABEL] === "true"
+      const revision = revisions.get(container.Labels[CONTRACT_LABEL] ?? "")
       const compatible =
         storageKey !== undefined &&
         ownerId.success && serviceSession.success &&
-        container.Labels[CONTRACT_LABEL] === workerContractKey(this.config) &&
+        revision !== undefined &&
         storageKey ===
           ownerStorageKey(
             ownerId.data,
             this.config.LINKSENSE_RUNNER_SHARED_SECRET,
             serviceSession.data,
-          ) &&
-        !seenStorageKeys.has(storageKey)
+          )
       if (probe || !compatible) {
         await this.releaseContainer(container.Id, container.State)
         continue
       }
+      if (seenStorageKeys.has(storageKey)) {
+        throw new DockerEngineError("Multiple workers occupy one storage key", 409, "state_conflict")
+      }
       seenStorageKeys.add(storageKey)
-      workers.push(toWorkerInstance(container, ownerId.data, storageKey, this.config))
+      workers.push({ ...toWorkerInstance(container, ownerId.data, storageKey, this.config), imageRevision: revision })
     }
     return workers
   }
@@ -239,8 +257,13 @@ export class DockerWorkerProvider implements WorkerProvider {
   }
 
   async acquire(input: WorkerAcquireInput): Promise<WorkerInstance> {
+    // Capture the exact image before the first await. A concurrent promotion
+    // must never make an in-flight old creation look like a new worker.
+    const config = input.probe && input.probeImage
+      ? configWithImage(this.config, input.probeImage)
+      : this.config
     const spec = buildWorkerContainerSpec(
-      this.config,
+      config,
       input.ownerId,
       input.storageKey,
       input.name,
@@ -291,6 +314,7 @@ export class DockerWorkerProvider implements WorkerProvider {
     }
     return {
       id: containerId,
+      imageRevision: config.LINKSENSE_WORKER_IMAGE_REVISION,
       name: input.name,
       endpoint: `http://${input.name}:${this.config.LINKSENSE_WORKER_PORT}`,
       storageKey: input.storageKey,
@@ -510,6 +534,14 @@ export class DockerWorkerProvider implements WorkerProvider {
       group.cpuLimitedCount += 1
       group.cpuLimitCores += cpuLimit.value
     }
+  }
+}
+
+function configWithImage(config: RunnerConfig, image: WorkerImage): RunnerConfig {
+  return {
+    ...config,
+    LINKSENSE_WORKER_IMAGE: image.image,
+    LINKSENSE_WORKER_IMAGE_REVISION: image.revision,
   }
 }
 

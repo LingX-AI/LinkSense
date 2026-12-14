@@ -173,6 +173,7 @@ const runnerConfigSchema = z
       .trim()
       .min(1)
       .default("unversioned"),
+    LINKSENSE_AGENT_RUNTIME_PUBLIC_KEY: z.union([z.literal(""), z.base64().max(128)]).optional(),
     LINKSENSE_WORKER_CONTROL_NETWORK: z
       .string()
       .trim()

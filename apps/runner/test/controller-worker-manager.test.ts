@@ -5,6 +5,7 @@ import path from "node:path"
 
 import pino from "pino"
 import { afterEach, describe, expect, it, vi } from "vitest"
+import { AI_HARNESS_VERSIONS } from "@linksense/ai-adapter"
 
 import { parseRunnerConfig } from "../src/config.js"
 import {
@@ -1996,6 +1997,235 @@ describe("controller worker lifecycle", () => {
 
     expect(docker.inspectVolume).toHaveBeenCalledWith("linksense-user-data")
     expect(docker.createContainer).not.toHaveBeenCalled()
+  })
+})
+
+describe("Agent Runtime worker cutover", () => {
+  const original = { image: "registry.example/worker@sha256:" + "1".repeat(64), revision: "sha256:" + "1".repeat(64) }
+  const candidate = { image: "registry.example/worker@sha256:" + "2".repeat(64), revision: "sha256:" + "2".repeat(64) }
+  const expected = { version: "1.2.3", components: AI_HARNESS_VERSIONS }
+  const anotherOwner = "01900000-0000-7000-8000-000000000003"
+  const candidateCatalog = {
+    models: [{ id: "new", supported_reasoning_efforts: ["low" as const], default_reasoning_effort: "low" as const }],
+  }
+  const ready = {
+    ...stateHealth({ modelCatalog: candidateCatalog }),
+    available_ai_harnesses: ["codex", "pi", "dsh"],
+    runtime_version: expected,
+  }
+
+  function fixture(containers: DockerContainerSummary[] = []) {
+    const docker = new FakeDocker(containers)
+    const transport = new FakeTransport()
+    const manager = createDockerWorkerManager(createConfig(), docker, transport, pino({ level: "silent" }), {
+      assertUserDataRoot: async () => undefined,
+      prepareUserDirectories: async () => undefined,
+      removeUserDirectories: async () => undefined,
+    })
+    manager.configureRuntimeImages(original)
+    return { manager, docker, transport }
+  }
+
+  it("checks all harnesses in an isolated candidate before switching the catalog or serving users", async () => {
+    const { manager, docker, transport } = fixture()
+    transport.harnessAvailability = ready
+    await manager.initialize()
+    await manager.verifyRuntimeImage(candidate, expected)
+    expect(manager.getModelCatalog()).toBeUndefined()
+    expect(docker.createContainer.mock.calls[1]?.[1]).toMatchObject({
+      Image: candidate.image,
+      Labels: { "com.linksense.runner.probe": "true" },
+    })
+    expect(transport.calls.at(-1)?.path).toBe("/health/ready?include_ai_harnesses=true")
+    expect(docker.removeContainer).toHaveBeenCalledWith("container-2")
+    await manager.prewarm(ownerId)
+    expect(docker.createContainer.mock.calls[2]?.[1].Image).toBe(original.image)
+    manager.configureRuntimeImages(candidate, original)
+    expect(manager.getModelCatalog()).toEqual(candidateCatalog)
+    const { body } = await manager.health({ includeAiHarnesses: true })
+    expect(body.available_ai_harnesses).toEqual(ready.available_ai_harnesses)
+    expect(docker.inspectImage).toHaveBeenLastCalledWith(candidate.image)
+    await manager.prewarm(anotherOwner)
+    expect(docker.createContainer.mock.calls.map(([, body]) => body.Image)).toEqual([
+      original.image, candidate.image, original.image, candidate.image,
+    ])
+  })
+
+  it("serializes the settings probe with verification and keeps readiness available during candidate removal", async () => {
+    const { manager, docker, transport } = fixture()
+    transport.harnessAvailability = ready
+    await manager.initialize()
+    const removing = deferred<void>()
+    const finish = deferred<undefined>()
+    docker.removeContainer.mockImplementationOnce(async () => {
+      removing.resolve()
+      return finish.promise
+    })
+    const verify = manager.verifyRuntimeImage(candidate, expected)
+    await removing.promise
+    const settings = manager.health({ includeAiHarnesses: true })
+    const health = await manager.health()
+    expect(docker.createContainer).toHaveBeenCalledTimes(2)
+    finish.resolve(undefined)
+    await verify
+    await settings
+    expect(health.statusCode).toBe(200)
+    expect(docker.createContainer.mock.calls.map(([, body]) => body.Image)).toEqual([
+      original.image, candidate.image, original.image,
+    ])
+  })
+
+  it("rechecks the installed version on restart before accepting a runtime", async () => {
+    const { manager, docker, transport } = fixture()
+    transport.harnessAvailability = { ...ready, runtime_version: { ...expected, version: "0.0.1" } }
+    manager.configureRuntimeImages(candidate, original, expected)
+    await expect(manager.initialize()).rejects.toThrow("does not match")
+    expect(docker.removeContainer).toHaveBeenCalledWith("container-1")
+  })
+
+  it.each([
+    { runtime_version: undefined },
+    { runtime_version: { ...expected, version: "1.2.2" } },
+    { runtime_version: { ...expected, components: { ...expected.components, specification: "1.3.0" } } },
+    { available_ai_harnesses: ["codex", "pi"] },
+    { turn_start_contract_version: "unexpected" },
+    { ai_harness: "pi" },
+    { status: "unavailable" },
+  ])("rejects an incompatible runtime and keeps using the original image (%j)", async (override) => {
+    const { manager, docker, transport } = fixture()
+    transport.harnessAvailability = { ...ready, ...override }
+    await manager.initialize()
+    await expect(manager.verifyRuntimeImage(candidate, expected)).rejects.toThrow()
+    expect(docker.removeContainer).toHaveBeenCalledWith("container-2")
+    expect(manager.getModelCatalog()).toBeUndefined()
+    await manager.prewarm(ownerId)
+    expect(docker.createContainer.mock.calls[2]?.[1].Image).toBe(original.image)
+  })
+
+  it("keeps an occupied worker, drains at idle, and adopts the new image once for concurrent requests", async () => {
+    const { manager, docker, transport } = fixture()
+    await manager.prewarm(ownerId)
+    manager.configureRuntimeImages(candidate, original)
+    for (const busy of [
+      { running_turns: 1 }, { app_server_processes: 1 }, { user_processes: 1 }, { status: "unavailable" },
+    ]) {
+      transport.state = { ...stateHealth({}), ...busy }
+      expect(await manager.drainRuntimeWorkers()).toBe(1)
+    }
+    transport.failNextStateRequest = true
+    expect(await manager.drainRuntimeWorkers()).toBe(1)
+    await manager.request(ownerId, "/conversations/one/runtime", "GET")
+    expect(docker.createContainer).toHaveBeenCalledOnce()
+    expect(docker.stopContainer).not.toHaveBeenCalled()
+    transport.state = stateHealth({})
+    expect(await manager.drainRuntimeWorkers()).toBe(0)
+    expect(docker.removeContainer).toHaveBeenCalledWith("container-1")
+    await Promise.all([manager.prewarm(ownerId), manager.prewarm(ownerId)])
+    expect(docker.createContainer.mock.calls.map(([, body]) => body.Image)).toEqual([original.image, candidate.image])
+    expect(await manager.drainRuntimeWorkers()).toBe(0)
+    expect(docker.removeContainer).toHaveBeenCalledOnce()
+  })
+
+  it("counts in-flight old acquisitions and preserves the owner when a turn begins during a drain", async () => {
+    const { manager, docker, transport } = fixture()
+    const started = deferred<void>()
+    const wait = deferred<void>()
+    transport.nextStateRequestStarted = started.resolve
+    transport.nextStateRequestGate = wait.promise
+    const acquiring = manager.prewarm(ownerId)
+    await started.promise
+    manager.configureRuntimeImages(candidate, original)
+    expect(await manager.drainRuntimeWorkers()).toBe(1)
+    wait.resolve()
+    await acquiring
+    const turnStarted = deferred<void>()
+    const finishTurn = deferred<void>()
+    transport.nextApplicationRequestStarted = turnStarted.resolve
+    transport.nextApplicationRequestGate = finishTurn.promise
+    const turn = manager.request(ownerId, "/conversations/one/turn", "POST")
+    await turnStarted.promise
+    expect(await manager.drainRuntimeWorkers()).toBe(1)
+    expect(docker.stopContainer).not.toHaveBeenCalled()
+    finishTurn.resolve()
+    await turn
+    expect(await manager.drainRuntimeWorkers()).toBe(0)
+  })
+
+  it("keeps the controller ready while an idle old worker is being retired", async () => {
+    const { manager, docker } = fixture()
+    await manager.initialize()
+    await manager.prewarm(ownerId)
+    manager.configureRuntimeImages(candidate, original)
+    const removing = deferred<void>()
+    const finish = deferred<undefined>()
+    docker.removeContainer.mockImplementationOnce(async () => {
+      removing.resolve()
+      return finish.promise
+    })
+    const drain = manager.drainRuntimeWorkers()
+    await removing.promise
+    const health = await manager.health()
+    finish.resolve(undefined)
+    expect(await drain).toBe(0)
+    expect(health.statusCode).toBe(200)
+  })
+
+  it("rejects an idle snapshot if a request came and went while it was in flight", async () => {
+    const { manager, docker, transport } = fixture()
+    await manager.prewarm(ownerId)
+    manager.configureRuntimeImages(candidate, original)
+    const started = deferred<void>()
+    const wait = deferred<void>()
+    transport.nextStateRequestStarted = started.resolve
+    transport.nextStateRequestGate = wait.promise
+    const drain = manager.drainRuntimeWorkers()
+    await started.promise
+    await manager.request(ownerId, "/conversations/one/turn", "POST")
+    wait.resolve()
+    expect(await drain).toBe(1)
+    expect(docker.stopContainer).not.toHaveBeenCalled()
+  })
+
+  it("re-adopts only the signed previous revision during a restart and switches at idle", async () => {
+    const first = fixture()
+    await first.manager.prewarm(ownerId)
+    const [name, spec] = first.docker.createContainer.mock.calls[0]!
+    const containers = [{ Id: "persisted", Names: ["/" + name], Labels: spec.Labels, State: "running" }]
+    const { manager, docker, transport } = fixture(containers)
+    manager.configureRuntimeImages(candidate, { ...original, image: "mirror.example/worker@" + original.revision })
+    transport.state = stateHealth({ runningTurns: 1 })
+    await manager.initialize()
+    await manager.prewarm(ownerId)
+    expect(docker.createContainer).toHaveBeenCalledOnce()
+    expect(await manager.drainRuntimeWorkers()).toBe(1)
+    expect(docker.stopContainer).not.toHaveBeenCalledWith("persisted")
+    transport.state = stateHealth({})
+    expect(await manager.drainRuntimeWorkers()).toBe(0)
+    expect(docker.removeContainer).toHaveBeenCalledWith("persisted")
+    await manager.prewarm(ownerId)
+    expect(docker.createContainer.mock.calls.at(-1)?.[1].Image).toBe(candidate.image)
+    const unrelated = fixture(containers)
+    unrelated.manager.configureRuntimeImages(candidate)
+    await unrelated.manager.initialize()
+    expect(unrelated.docker.removeContainer).toHaveBeenCalledWith("persisted")
+  })
+
+  it("leaves compatible workers in place if discovery is ambiguous or the state contract cannot be verified", async () => {
+    const first = fixture()
+    await first.manager.prewarm(ownerId)
+    const [name, spec] = first.docker.createContainer.mock.calls[0]!
+    const running = { Id: "persisted", Names: ["/" + name], Labels: spec.Labels, State: "running" }
+    const duplicated = fixture([running, { ...running, Id: "duplicate" }])
+    duplicated.manager.configureRuntimeImages(candidate, original)
+    await expect(duplicated.manager.initialize()).rejects.toThrow("Multiple workers")
+    expect(duplicated.docker.stopContainer).not.toHaveBeenCalled()
+    expect(duplicated.docker.removeContainer).not.toHaveBeenCalled()
+    const unconfirmed = fixture([running])
+    unconfirmed.manager.configureRuntimeImages(candidate, original)
+    unconfirmed.transport.state = { ...stateHealth({}), turn_start_contract_version: "bad" }
+    await expect(unconfirmed.manager.initialize()).rejects.toThrow("contract version mismatch")
+    expect(unconfirmed.docker.stopContainer).not.toHaveBeenCalled()
+    expect(unconfirmed.docker.removeContainer).not.toHaveBeenCalled()
   })
 })
 

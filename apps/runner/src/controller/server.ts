@@ -4,6 +4,8 @@ import { timingSafeEqual } from "node:crypto"
 import Fastify, { type FastifyReply, type FastifyRequest } from "fastify"
 import { createLoggerOptions, RunnerLogController } from "../lib/logger.js"
 import { z } from "zod"
+import { agentRuntimeActionSchema } from "@linksense/shared"
+import { bundledAgentRuntime, type AgentRuntimeUpdater } from "./agent-runtime-updater.js"
 import { aiHarnessKindSchema, runnerHarnessStatusInputSchema, RUNNER_HARNESS_MISMATCH, runnerRequestIdHeader, runtimeAiHarnessHeader, runtimeWorkspaceHeader, runtimeServiceSessionHeader, runtimeCleanupEnvironmentHeader, userWorkspacePathSchema } from "@linksense/shared"
 
 import type { RunnerConfig } from "../config.js"
@@ -39,6 +41,7 @@ function workerRequestTrace(request: FastifyRequest): WorkerRequestTrace {
 export function buildControllerServer(
   config: RunnerConfig,
   workers: WorkerManager,
+  runtime?: Pick<AgentRuntimeUpdater, "status" | "execute">,
 ) {
   const knowledgeSearchTimeouts = deriveKnowledgeSearchTimeouts(
     config.LINKSENSE_KNOWLEDGE_SEARCH_TIMEOUT_MS,
@@ -128,6 +131,17 @@ export function buildControllerServer(
       })
     },
   )
+
+  app.get("/agent-runtime", async (_request, reply) =>
+    reply.header("cache-control", "no-store").send(runtime?.status() ?? bundledAgentRuntime()),
+  )
+  app.post("/agent-runtime", { bodyLimit: 1024 }, async (request, reply) => {
+    const command = agentRuntimeActionSchema.safeParse(request.body)
+    if (!command.success) return reply.code(400).send({ error_code: "INVALID_INPUT" })
+    const status = await runtime?.execute(command.data)
+    if (!status) return reply.code(409).send({ error_code: "CONFLICT" })
+    return reply.header("cache-control", "no-store").send(status)
+  })
 
   app.get("/model-catalog", async (_request, reply) => {
     const catalog = workers.getModelCatalog()

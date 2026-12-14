@@ -42,6 +42,30 @@ afterEach(async () => {
   )
 })
 
+describe("Agent Runtime management", () => {
+  it("authenticates the controller independently of user workers and makes Host read only", async () => {
+    const { server } = await createServer()
+    try {
+      const url = "/agent-runtime"
+      const headers = { authorization: `Bearer ${secret}` }
+      const worker = { authorization: `Bearer ${ownerWorkerSecret(ownerId, secret)}` }
+      for (const method of ["GET", "POST"] as const) {
+        expect((await server.inject({ method, url })).statusCode).toBe(401)
+        expect((await server.inject({ method, url, headers: worker })).statusCode).toBe(401)
+      }
+      const response = await server.inject({ url, headers })
+      expect(response.statusCode).toBe(200)
+      expect(response.json()).toMatchObject({ supported: false, phase: "idle" })
+      expect((await server.inject({ url, method: "POST", headers, payload: {
+        action: "install", version: "1.1.0", image: "untrusted",
+      } })).statusCode).toBe(400)
+      expect((await server.inject({ url, method: "POST", headers, payload: { action: "check" } })).statusCode).toBe(409)
+    } finally {
+      await server.close()
+    }
+  })
+})
+
 describe("published service routing", () => {
   it("keeps public Knowledge on Codex when the installation fallback is Pi", async () => {
     const { server, requestPublicKnowledge } = await createServer({ fallbackHarness: "pi" })

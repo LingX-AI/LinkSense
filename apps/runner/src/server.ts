@@ -1,3 +1,4 @@
+import { AGENT_RUNTIME_VERSION } from "@linksense/ai-adapter/versions";
 import { OrganizationMemoryToolError, organizationMemoryToolRequestSchema } from "./organization-memory-tool.js";
 import { browserPanelRequestSchema } from "@linksense/shared";
 import { BrowserPanelError } from "./browser/session-control.js";
@@ -1984,6 +1985,7 @@ export function buildRunnerServer(
       checked_at: checkedAt,
       ai_harness: config.LINKSENSE_AI_HARNESS,
       available_ai_harnesses: availableAiHarnesses,
+      ...(probeOptionalHarnesses ? { runtime_version: AGENT_RUNTIME_VERSION } : {}),
       workspace: { ...workspace, checked_at: checkedAt },
       codex_home: { ...codexHome, checked_at: checkedAt },
       codex_app_server: codexAppServer,

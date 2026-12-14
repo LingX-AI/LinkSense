@@ -1,11 +1,11 @@
 import { createHash, createHmac } from "node:crypto"
 import {
+  AGENT_RUNTIME_COMPATIBILITY,
   RUNNER_TURN_START_CONTRACT_VERSION,
   type AiHarnessKind,
 } from "@linksense/shared"
 
-export const WORKER_RUNTIME_LAYOUT =
-  "shared-user-home-projects-service-sessions"
+export const WORKER_RUNTIME_LAYOUT = AGENT_RUNTIME_COMPATIBILITY.runtime_layout
 
 export function ownerStorageKey(ownerId: string, secret: string, serviceSessionId?: string): string {
   return createHmac("sha256", secret)

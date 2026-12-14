@@ -17,6 +17,7 @@ import { loadCodexTemplateFeatureOverrides } from "./codex/template-features.js"
 import { assertCodexRuntimeVersion } from "./codex/runtime-version.js"
 import { parseRunnerConfig, type RunnerConfig } from "./config.js"
 import { FetchWorkerTransport } from "./controller/worker-http-client.js"
+import { createAgentRuntimeUpdater } from "./controller/agent-runtime-updater.js"
 import { WorkerManager } from "./controller/worker-manager.js"
 import { createWorkerProvider } from "./controller/worker-provider-registry.js"
 import { RunnerHeartbeatReporter } from "./heartbeat.js"
@@ -108,22 +109,25 @@ async function startController(config: RunnerConfig): Promise<void> {
     new FetchWorkerTransport(),
     logger,
   )
+  const runtime = createAgentRuntimeUpdater(config, workers, logger)
   // The controller's HTTP schemas load the execution module graph. Load it
   // while the production worker performs its real startup/handshake probe.
   const [{ buildControllerServer }] = await Promise.all([
     import("./controller/server.js"),
-    workers.initialize(),
+    runtime ? runtime.restore().then(() => workers.initialize()) : workers.initialize(),
   ])
   workers.startIdleReaper()
-  const server = buildControllerServer(config, workers)
+  const server = buildControllerServer(config, workers, runtime)
   installSignalHandlers(logger, async () => {
     await server.close()
+    await runtime?.close()
     await workers.shutdown(config.LINKSENSE_REMOVE_WORKERS_ON_SHUTDOWN)
   })
   await server.listen({
     host: config.LINKSENSE_RUNNER_HOST,
     port: config.LINKSENSE_RUNNER_PORT,
   })
+  runtime?.start()
 }
 
 async function startExecutionRunner(config: RunnerConfig): Promise<void> {
