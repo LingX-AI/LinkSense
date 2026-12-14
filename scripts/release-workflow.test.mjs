@@ -484,6 +484,7 @@ test("Docling import checks configure its RQ backend without accessing external 
   const { jobs } = parse(readFileSync(path.join(root, ".github/workflows/maintain-baselines.yml"), "utf8"))
   const smoke = jobs.build.steps.find((step) => step.name === "Verify the patched component entrypoint")
   assert.match(smoke.run, /docling\) docker run --rm --network none --env DOCLING_SERVE_ENG_KIND=rq --env DOCLING_SERVE_ENG_RQ_REDIS_URL=redis:\/\/127\.0\.0\.1:6379\/0/u)
+  assert.match(smoke.run.replaceAll("\\\n", ""), /--read-only --tmpfs \/tmp .*"\$IMAGE" - < deploy\/hardened\/verify-docling-runtime\.py/u)
 })
 
 test("publication requires real Core and Full installations on both native architectures", () => {
