@@ -456,8 +456,18 @@ fresh command through the first `status --json` check and compares
 Every candidate entry point must immediately report its expected edition and
 version, `ready=true` and `pending=false`. Later convergence cannot mask an
 early exit. The timing check cannot interrupt a migration.
-The smoke test serves release files over local HTTPS and pulls original images.
-Measure public bootstrap and registry performance separately on a clean host.
+The manual `Installer lifecycle` workflow tests both editions on native AMD64
+and ARM64 Ubuntu hosts. It serves release files over local HTTPS and pulls
+published images from their original registries by default. Enable
+`source_images` to build the matching API and Web images, plus Docling for Full.
+Each Ubuntu job pulls these candidate images by digest from a read-only loopback
+endpoint on its own runner. The report identifies them in `installerTest.localImages`.
+Other images and the previous version used for upgrades stay pinned to published
+digests. The optional CentOS VM always uses published images.
+
+The timer includes image pulls and unpacking. It excludes building the test
+images and downloading the initial entry point. Measure public bootstrap and
+registry performance separately on a clean host.
 
 `linksense upgrade --check` fetches the latest release manifest and reports
 whether the installed version is current without changing state.
