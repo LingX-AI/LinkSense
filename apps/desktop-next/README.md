@@ -23,6 +23,35 @@ pnpm desktop-next:test
 pnpm desktop-next:build
 ```
 
+### Windows x64
+
+Use native x64 Windows, Node 24, the workspace pnpm version, rustup with
+the MSVC toolchain pinned in `rust-toolchain.toml`, Visual Studio C++ Build
+Tools and a Windows SDK. From the repository root, after installing dependencies:
+
+```powershell
+pnpm --filter @linksense/desktop-next exec node -e "require('electron')"
+pnpm desktop-next:package:win
+```
+
+The per-user NSIS installer in `apps/desktop-next/dist` includes the Rust Core,
+Codex, Computer Use, and the original OPPO Sans font and notice. It registers
+the browser sign-in callback for the current user. Uninstalling leaves local
+tasks and settings intact. Claude Code remains an optional separate install.
+Press Alt to access the Windows application menu.
+
+Computer Use checks UI Automation and screen capture in the current Windows
+session. Each action still requires task approval. Unlock the desktop and
+use **Check again** if a capability is unavailable. The macOS permission
+helper is only included in Mac builds.
+
+The Windows desktop workflow installs the EXE on a clean runner, verifies
+the callback registration and bundled executables, then uninstalls it.
+To exercise either installed client from this directory, run
+`node scripts/packaged-smoke.mjs "<path to LinkSense executable>"`. The test
+uses a temporary profile, a project with a Unicode path, and a loopback
+Responses fixture to check real Codex turns across a restart.
+
 ### Desktop typography
 
 macOS uses the system UI fonts, including PingFang SC for Simplified Chinese.
@@ -128,7 +157,7 @@ swift test --package-path native/permission-guide --disable-xctest --force-resol
   screen or suspending the machine stops browser frame capture, revokes
   pending computer actions and closes the task's computer tool process.
   Quitting while local tasks are running requires confirmation.
-- Packaged macOS ARM64 application with the LinkSense core, Codex runtime,
+- Packaged macOS ARM64 and Windows x64 applications with the LinkSense core, Codex runtime,
   Browser Use dependencies, and Computer Use runtime bundled.
 
 Local tasks use this computer's Codex home and Core database. To continue them
@@ -159,12 +188,13 @@ this directory after building. It uses an isolated Electron profile, exercises
 Web consent and two text follow-ups, then revokes the test device.
 
 The desktop update check recognizes published stable `desktop-vX.Y.Z` tags
-with a matching `LinkSense-X.Y.Z-arm64.dmg` or `.zip` in GitHub Releases.
+with a matching `LinkSense-X.Y.Z-arm64.dmg` or `.zip` for Apple Silicon,
+or `LinkSense-X.Y.Z-x64.exe` for Windows x64 in GitHub Releases.
 It opens the release page for manual download.
 
-The current package is an ad-hoc signed local build. It is not Developer ID
-signed or notarized, has no auto-update channel, and has not been validated on
-Windows or Intel Macs. Cloud harness selection remains server-owned.
+Acceptance builds use ad hoc signing on macOS and an unsigned installer on
+Windows. Developer ID signing, notarization and automatic installation of
+updates remain out of scope. Cloud harness selection remains server-owned.
 
 ## Upstream
 
