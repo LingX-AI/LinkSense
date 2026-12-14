@@ -111,9 +111,14 @@ describe("PrismaMinioKnowledgePipelineWorkspace immutable artifacts", () => {
     expect(fixture.state.objects).toHaveLength(3)
   })
 
-  it("validates Hybrid JSON before persistence and round-trips the accepted artifact", async () => {
+  it.each([false, true])("validates and round-trips Hybrid JSON with contextualized fallback %s", async (useFallback) => {
     const fixture = workspaceFixture()
     const valid = hybridChunks()
+    if (useFallback) {
+      const chunk = valid.chunks[0]!
+      chunk.rawText = chunk.text
+      chunk.rawTextFromContext = true
+    }
 
     await expect(
       fixture.workspace.saveHybridChunks(job(), {

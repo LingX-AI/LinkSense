@@ -5280,11 +5280,15 @@ export const enUS = {
         invalid: "Invalid configuration",
       },
       smtpHost: "SMTP host",
+      smtpHostInvalid:
+        "The SMTP host must not contain spaces. Enter a hostname such as smtp.example.com.",
       smtpPort: "SMTP port",
       smtpSecurity: "Connection security",
       starttls: "STARTTLS",
       tls: "Direct TLS",
       smtpFrom: "From address",
+      smtpFromInvalid:
+        "Enter a single email address. To add a display name, use half-width angle brackets, for example: Support <service@example.com>.",
       smtpUsername: "Username",
       smtpUsernameHint:
         "Leave blank when the SMTP service requires no authentication.",

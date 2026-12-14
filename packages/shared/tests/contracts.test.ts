@@ -75,6 +75,8 @@ import {
   userMessageDisplaySchema,
   wordAnnotationInputSchema,
   runnerConversationEventSchema,
+  smtpFromHeaderSchema,
+  smtpHostSchema,
   updateOidcAuthenticationSettingsSchema,
   updateSharePointConnectionSettingsSchema,
   updateImageGenerationSettingsSchema,
@@ -2319,6 +2321,23 @@ describe("shared boundary contracts", () => {
         end_at: null,
       }).success,
     ).toBe(true);
+  });
+
+  it("validates the SMTP host and a single parsed mailbox without rewriting its display name", () => {
+    const quoted = '"Support @ Acme" <mailer@example.com>';
+    expect(smtpFromHeaderSchema.parse("  " + quoted + "  ")).toBe(quoted);
+    expect(smtpHostSchema.parse("  smtp.example.com  ")).toBe("smtp.example.com");
+    expect(smtpHostSchema.safeParse("smtp .example.com").success).toBe(false);
+    expect(smtpHostSchema.safeParse("a".repeat(254)).success).toBe(false);
+  });
+
+  it.each([
+    "Support <mailer@example.com>, Operations",
+    "mailer@example.com, other@example.com",
+    "Support\r\n <mailer@example.com>",
+    "x".repeat(320) + " <mailer@example.com>",
+  ])("rejects an invalid SMTP From header (case %#)", (from) => {
+    expect(smtpFromHeaderSchema.safeParse(from).success).toBe(false);
   });
 
   it("validates strict provider-specific authentication settings", () => {

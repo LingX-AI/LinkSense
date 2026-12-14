@@ -38,7 +38,7 @@
     "@fastify/cookie": "^11.1.5",
     "@fastify/cors": "^11.4.3",
     "@fastify/jwt": "^10.2.9",
-    "@fastify/multipart": "^9.4.0",
+    "@fastify/multipart": "^10.1.9",
     "@fastify/rate-limit": "11.3.0",
     "@file-type/cfbf": "^0.2.2",
     "@googleapis/docs": "^14.1.1",

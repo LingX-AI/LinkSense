@@ -5658,11 +5658,15 @@ export const ptBR = {
         invalid: "Configuração inválida",
       },
       smtpHost: "Host SMTP",
+      smtpHostInvalid:
+        "O host SMTP não pode conter espaços. Informe um nome de host como smtp.example.com.",
       smtpPort: "Porta SMTP",
       smtpSecurity: "Segurança da conexão",
       starttls: "STARTTLS",
       tls: "TLS direto",
       smtpFrom: "Endereço do remetente",
+      smtpFromInvalid:
+        "Informe um único endereço de e-mail. Para um nome de exibição, use sinais de menor e maior meia largura, por exemplo: Suporte <service@example.com>.",
       smtpUsername: "Nome de usuário",
       smtpUsernameHint:
         "Deixe em branco quando o serviço SMTP não exigir autenticação.",

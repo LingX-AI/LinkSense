@@ -404,6 +404,49 @@ describe("knowledge processing pipeline", () => {
     })
   })
 
+  it("carries contextualized fallbacks through image projection without repeating the parent heading", async () => {
+    const workspace = memoryWorkspace({ parsed: true })
+    const docling = doclingClient()
+    vi.spyOn(docling, "submitHybridChunk").mockResolvedValue(
+      taskStatus("hybrid-task", "chunk")
+    )
+    vi.spyOn(docling, "waitForSuccess").mockResolvedValue(
+      taskStatus("hybrid-task", "chunk")
+    )
+    const text = "Policy\n"
+    vi.spyOn(docling, "getHybridChunkResult").mockResolvedValue({
+      ...hybridChunks,
+      chunks: [
+        ...hybridChunks.chunks,
+        {
+          ...hybridChunks.chunks[1]!,
+          chunkIndex: 2,
+          docItems: ["#/texts/2"],
+          text,
+          rawText: text,
+          rawTextFromContext: true,
+        },
+      ],
+    })
+    const pipeline = processor({ state: stateStore(), workspace, docling })
+
+    await pipeline.process(job(), "chunking")
+    await pipeline.process(job(), "image_understanding")
+    await pipeline.process(job(), "parenting")
+
+    const [parent] = await workspace.loadRetrievalManifest(job())
+    expect(parent).toMatchObject({
+      parentText: "# Policy\n\nFirst requirement.\n\nSecond requirement.",
+      childCount: 3,
+    })
+    expect(parent?.children[2]).toMatchObject({
+      text: "Policy",
+      rawText: "Policy",
+      docItems: ["#/texts/2"],
+    })
+    expect(parent?.children[2]).not.toHaveProperty("rawTextFromContext")
+  })
+
   it("indexes new Hybrid chunks with blank headings through candidate verification", async () => {
     const state = stateStore()
     const workspace = memoryWorkspace({ parsed: true })

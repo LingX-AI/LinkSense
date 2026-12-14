@@ -51,6 +51,10 @@ The original rules still cover:
 - Chinese, Japanese, and Korean “password/key/token is …” phrases;
 - words the user adds on Settings → Privacy masking (`/settings/mask`).
 
+Cloudflare credentials with the `cfut_`, `cfat_`, and `cfk_` prefixes are
+recognized by their published format of 40 alphanumeric characters followed
+by eight hex digits. [Cloudflare credential formats](https://developers.cloudflare.com/cloudflare-one/data-loss-prevention/dlp-profiles/predefined-profiles/#credentials-and-secrets)
+
 Personal information detection is opt-in by category:
 
 | Category | What the built-in detector recognizes |
@@ -69,12 +73,13 @@ The literal word list is unchanged. Custom rules add up to 16 named entries:
   Lookarounds and backreferences are not enabled. The engine rejects patterns
   matching the empty input, and fails closed on contextual zero-length matches.
 
-Each new category or custom rule can replace and restore a match or block
-the entire request. A blocking match cannot be hidden by an overlapping
-replacement; overlapping replacements cover the whole matched span.
+Each personal category or custom rule can replace and restore a match or
+block the entire request. Blocking matches are evaluated independently.
+Overlapping replacements cover their full combined range.
 
-The allowlist exempts a detected value from masking or blocking only when the
-entire value matches an entry, including letter case. The case setting for
+The allowlist applies separately to each detected value, including letter
+case. The entire value must match an entry to be exempt. A separate match
+inside an allowed value still follows its own rule. The case setting for
 custom words does not affect the allowlist.
 
 The request walker keeps structural values intact: model ids, message and
@@ -105,7 +110,9 @@ masks exact occurrences of previously masked passwords, labeled secrets,
 and bank card numbers that appear in a reply without their labels.
 When a conversation resumes with a fresh registry, detectable values
 from the current request can seed it, including from user messages and
-tool output.
+tool output. The masked values that make up an overlap also seed their
+individual mappings, so provider-held replies can still use their earlier
+placeholders.
 
 ## Settings page
 
@@ -136,7 +143,11 @@ The gateway restores:
 - function and MCP argument strings, with one extra JSON escaping layer so values
   containing quotes, backslashes, or newlines remain valid JSON.
 
-An unknown placeholder is left as it is; the gateway never guesses a value.
+A registered placeholder still resolves if its ASCII letter case changes or
+spaces are added just inside its braces. Unknown placeholders are forwarded
+exactly as received. A stream holds at most 256 characters of an incomplete
+placeholder. If that limit or the event queue budget is exceeded, the gateway
+forwards the unresolved text in event order and continues streaming.
 
 ## Failure behavior
 

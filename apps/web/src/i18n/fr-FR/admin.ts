@@ -727,11 +727,15 @@ export const admin = {
       invalid: "Configuration invalide",
     },
     smtpHost: "Hôte SMTP",
+    smtpHostInvalid:
+      "L’hôte SMTP ne peut pas contenir d’espaces. Saisissez un nom d’hôte comme smtp.example.com.",
     smtpPort: "Port SMTP",
     smtpSecurity: "Sécurité de la connexion",
     starttls: "STARTTLS",
     tls: "TLS direct",
     smtpFrom: "Adresse d’expédition",
+    smtpFromInvalid:
+      "Saisissez une seule adresse e-mail. Pour un nom d’affichage, utilisez des chevrons demi-large, par exemple : Support <service@example.com>.",
     smtpUsername: "Nom d’utilisateur",
     smtpUsernameHint:
       "Laissez vide si le service SMTP ne nécessite pas d’authentification.",
