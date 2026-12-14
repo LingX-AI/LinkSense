@@ -108,3 +108,19 @@ test("the release Worker and Controller contain only the shared application and 
     assert.match(readFileSync(file, "utf8"), /target: worker-dev\n/u);
   }
 });
+
+test("native package staging reads private Buildx output as its owner without privilege or network", t => {
+  const { root } = fixture(t);
+  const output = execFileSync("bash", ["-ec", `
+    sudo() { echo "staging must not take ownership" >&2; exit 1; }
+    docker() {
+      if [[ "$*" == *"--entrypoint sh"* ]]; then return 0; fi
+      [[ "$*" == *"--user $(id -u):$(id -g)"* ]] || exit 1
+      [[ "$*" == *"--cap-drop ALL"* && "$*" == *"--network none"* ]] || exit 1
+      [[ "$*" == *"target=/inputs,readonly"* ]] || exit 1
+      echo ".agent-runtime/packages/1.2.3-arm64"
+    }
+    source scripts/stage-agent-packages.sh worker:local "$RUNNER_TEMP"
+  `], { env: { ...process.env, RUNNER_TEMP: root }, encoding: "utf8", stdio: "pipe" });
+  assert.match(output.trim(), /\/\.agent-runtime\/packages\/1\.2\.3-arm64$/u);
+});
