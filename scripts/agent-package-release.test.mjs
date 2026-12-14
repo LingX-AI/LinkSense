@@ -10,7 +10,30 @@ import test from "node:test";
 import { AGENT_RUNTIME_VERSION } from "../packages/ai-adapter/src/versions.ts";
 import { packageManifest } from "./agent-package-release.mjs";
 
-const { parse } = createRequire(new URL("../apps/api/package.json", import.meta.url))("yaml");
+const { parse, parseAllDocuments } = createRequire(new URL("../apps/api/package.json", import.meta.url))("yaml");
+
+test("the DeepSeek Harness lock keeps ACP and MCP without bundling standalone apps, Office or speech engines", () => {
+  const lock = readFileSync("packages/ai-adapter/src/dsh-bridge/pnpm-lockfile.yaml", "utf8");
+  const { packages } = parseAllDocuments(lock).at(-1).toJS();
+  const names = Object.keys(packages).map(key => key.slice(0, key.lastIndexOf("@")));
+  assert(names.includes("@deepseek-ai/dsh-acp"));
+  assert(names.includes("@deepseek-ai/dsh-mcp-client"));
+  const excluded = [
+    "@deepseek-ai/dsh-web-frontend",
+    "@deepseek-ai/dsh-client-ui-sidebar-documentpreview",
+    "@deepseek-ai/dsh-experimental-inspector",
+    "@deepseek-ai/dsh-sdk-app",
+    "@deepseek-ai/dsh-sdk-minimal",
+    "@deepseek-ai/libreoffice-kit",
+    "sherpa-onnx-",
+  ];
+  assert.deepEqual(names.filter(name => excluded.some(prefix => name.startsWith(prefix))), []);
+});
+
+test("Dev Host drops orphaned DeepSeek Harness packages on a frozen reinstall", () => {
+  const workspace = parse(readFileSync("packages/ai-adapter/src/dsh-bridge/pnpm-workspace.yaml", "utf8"));
+  assert.equal(workspace.modulesCacheMaxAge, 0);
+});
 
 function fixture(t) {
   const root = mkdtempSync(join(tmpdir(), "agent-package-release-"));

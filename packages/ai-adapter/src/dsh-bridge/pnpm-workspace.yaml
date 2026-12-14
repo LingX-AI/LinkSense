@@ -1,3 +1,6 @@
+# Dev Host reuses this directory. Drop unused packages when the lock changes.
+modulesCacheMaxAge: 0
+
 allowBuilds:
   "@deepseek-ai/dsh-subprocess-local": true
   koffi: true
@@ -5,6 +8,15 @@ allowBuilds:
   protobufjs: true
 
 overrides:
+  # LinkSense only launches the ACP profile. Review excluded CLI bundles on each upgrade.
+  "@deepseek-ai/dsh@0.2.2-rc.5>@deepseek-ai/dsh-web-app": "-"
+  "@deepseek-ai/dsh@0.2.2-rc.5>@deepseek-ai/dsh-sdk-app": "-"
+  "@deepseek-ai/dsh@0.2.2-rc.5>@deepseek-ai/dsh-sdk-minimal": "-"
+  "@deepseek-ai/dsh@0.2.2-rc.5>@deepseek-ai/dsh-experimental-voice-input-bundle": "-"
+  "@deepseek-ai/dsh@0.2.2-rc.5>@deepseek-ai/dsh-experimental-inspector-profile": "-"
+  "@deepseek-ai/dsh@0.2.2-rc.5>@deepseek-ai/dsh-skill-office": "-"
+  "@deepseek-ai/dsh@0.2.2-rc.5>@deepseek-ai/dsh-client-ui-agent-preset": "-"
+  "@deepseek-ai/dsh@0.2.2-rc.5>@deepseek-ai/dsh-client-ui-cordis": "-"
   "undici@>=8.0.0 <8.14.1": "8.14.1"
   "ws@>=8.0.0 <8.23.1": "8.23.1"
 

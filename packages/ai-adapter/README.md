@@ -52,6 +52,14 @@ replacing ACP cancellation or checkpointing. See
 [installation-time selection](../../Install.md#choose-the-agent-runtime-at-installation)
 for supported task types and historical-session behavior.
 
+The [standalone pnpm workspace](src/dsh-bridge/pnpm-workspace.yaml) excludes
+the DeepSeek Harness CLI's unused Web, SDK, inspector, Office and speech
+bundles before installation. On a CLI upgrade, review the version-scoped
+overrides and regenerate the lock in a temporary directory created by
+`writeDshBootstrap`. Run `pnpm install --lockfile-only --no-frozen-lockfile`
+there and copy `pnpm-lock.yaml` back as `src/dsh-bridge/pnpm-lockfile.yaml`.
+Verify the frozen install and the native session checks below.
+
 The Runner saves the native Pi history and DSH journal on disk with the
 completed turn receipt. It restores that history in the next private runtime
 home. When a DSH task moves projects, its restored journal uses the new
