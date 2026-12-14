@@ -382,6 +382,10 @@ export class ConversationEventService {
       if (input.eventType === "linksense/harness/usage") {
         return { status: "usage", measurement: input.payload } as const;
       }
+      // A native compaction summary is internal session state, never a reply.
+      if (turn.taskKind === "compact" && input.eventType !== "conversation.status.changed") {
+        return { status: "stale" } as const;
+      }
       const existing = await tx.conversationEvent.findUnique({ where: { id: deliveryId } });
       if (existing) {
         if (

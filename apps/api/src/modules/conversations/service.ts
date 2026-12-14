@@ -36,7 +36,7 @@ import { basename, join } from "node:path";
 import { z } from "zod";
 import { v5 as uuidv5 } from "uuid";
 
-import { Prisma, type PrismaClient } from "../../generated/prisma/client.js";
+import { Prisma, type Conversation, type ConversationTurn, type PrismaClient } from "../../generated/prisma/client.js";
 
 import {
   RunnerStartOperationUncertainError,
@@ -4487,9 +4487,11 @@ export class ConversationService {
       if (normalizedKey.length === 0 || normalizedKey.length > 120) {
         throw new AppError("VALIDATION_ERROR");
       }
-      if (isAlternativeConversation(await this.assertOwner(ownerId, conversationId))) {
+      const harness = conversationHarness(await this.assertOwner(ownerId, conversationId));
+      if (aiHarnessCapabilities(harness).compact === "unsupported") {
         throw new AppError("AI_HARNESS_UNSUPPORTED");
       }
+      const alternativeHarness = harness === "codex" ? undefined : harness;
 
       const lock = await this.acquireConversationLock(conversationId);
       try {
@@ -4504,6 +4506,7 @@ export class ConversationService {
           if (
             existingTurn.conversationId !== conversationId ||
             existingTurn.submittedBy !== ownerId ||
+            (harness === "pi" && (existingTurn.codexThreadId !== null || existingTurn.codexTurnId !== null)) ||
             existingTurn.taskKind !== "compact" ||
             existingTurn.idempotencyKey !== normalizedKey
           ) {
@@ -4521,16 +4524,13 @@ export class ConversationService {
           if (
             activeIntent.projectionTurnId !== projectionTurnId ||
             activeIntent.ownerId !== ownerId ||
+            activeIntent.aiHarness !== harness ||
             activeIntent.taskKind !== "compact" ||
             activeIntent.idempotencyKey !== normalizedKey
           ) {
             throw new AppError("CONVERSATION_COMPACTION_UNAVAILABLE");
           }
-          if (
-            activeIntent.runnerStatus === "runner_succeeded" &&
-            activeIntent.codexThreadId &&
-            activeIntent.codexTurnId
-          ) {
+          if (activeIntent.runnerStatus === "runner_succeeded") {
             const projection = await this.publishStartProjection(
               activeIntent,
               await this.startedTurnForSucceededIntent(activeIntent),
@@ -4585,7 +4585,7 @@ export class ConversationService {
             !conversation ||
             conversation.ownerId !== ownerId ||
             conversation.archiveStatus !== "active" ||
-            !conversation.codexThreadId
+            (harness === "codex" && !conversation.codexThreadId)
           ) {
             throw new AppError("CONVERSATION_NOT_FOUND");
           }
@@ -4595,6 +4595,8 @@ export class ConversationService {
               latestTurn.status as (typeof TERMINAL_TURN_STATUSES)[number],
             ) ||
             latestTurn.codexThreadId !== conversation.codexThreadId ||
+            conversationHarness(conversation) !== harness ||
+            (harness === "pi" && !await piJournalCanCompact(tx, conversation, latestTurn)) ||
             runningCount > 0 ||
             startIntent
           ) {
@@ -4622,8 +4624,9 @@ export class ConversationService {
                 persistedState.model,
                 persistedState.reasoningEffort,
                 "persisted",
+                alternativeHarness,
               )
-            : this.modelRuntimeForUser(ownerId, conversationId),
+            : this.modelRuntimeForUser(ownerId, conversationId, alternativeHarness),
           this.applicationRuntimeForConversation(
             ownerId,
             source.conversation.applicationId,
@@ -4635,6 +4638,8 @@ export class ConversationService {
             id: conversationId,
             ownerId,
             codexThreadId: source.conversation.codexThreadId,
+            aiHarness: harness,
+            runtimeGeneration: source.conversation.runtimeGeneration,
           },
           data: {
             agentsTemplateVersion: runtime.agentsTemplateVersion,
@@ -4684,6 +4689,8 @@ export class ConversationService {
               latestTurn.status as (typeof TERMINAL_TURN_STATUSES)[number],
             ) ||
             latestTurn.codexThreadId !== conversation.codexThreadId ||
+            conversationHarness(conversation) !== harness ||
+            (harness === "pi" && !await piJournalCanCompact(tx, conversation, latestTurn)) ||
             runningCount > 0 ||
             existingIntent
           ) {
@@ -4696,6 +4703,7 @@ export class ConversationService {
                 projectionTurnId,
                 ownerId,
                 conversationId,
+                ...(alternativeHarness ? { aiHarness: alternativeHarness } : {}),
                 runtimeGeneration: runtime.runtimeGeneration,
                 capabilityGeneration: persistedState.capabilityGeneration,
                 mcpGeneration: persistedState.mcpGeneration,
@@ -4708,7 +4716,7 @@ export class ConversationService {
                 inputText: "",
                 taskKind: "compact",
                 collaborationMode: conversationCollaborationModeSchema.parse(
-                  latestTurn.collaborationMode,
+                  harness === "pi" ? conversation.collaborationMode : latestTurn.collaborationMode,
                 ),
                 goalObjective: null,
                 goalTokenBudget: null,
@@ -5454,7 +5462,8 @@ export class ConversationService {
   ) {
     return this.withActiveUserRuntimeLease(ownerId, async () => {
       const owned = await this.assertOwner(ownerId, conversationId);
-      if (isAlternativeConversation(owned)) {
+      const harness = conversationHarness(owned);
+      if (aiHarnessCapabilities(harness).steer === "unsupported") {
         throw new AppError("AI_HARNESS_UNSUPPORTED");
       }
       const lock = await this.acquireConversationLock(conversationId);
@@ -5462,7 +5471,8 @@ export class ConversationService {
         const turn = await this.prisma.conversationTurn.findFirst({
           where: { id: localTurnId, conversationId },
         });
-        if (!turn?.codexTurnId) {
+        const target = turn && steerTarget(harness, turn, ownerId, conversationId);
+        if (!turn || !target) {
           throw new AppError("TURN_STEER_REQUEST_FAILED");
         }
 
@@ -5493,15 +5503,21 @@ export class ConversationService {
           }
           return { turn_id: localTurnId, accepted: true };
         }
+        // A lost HTTP response can be recovered from its persisted message
+        // even when the original turn has since ended. Never submit a new
+        // instruction to that finished turn.
+        if (harness === "pi" && (!piTurnIsRunning(turn) || !await piSessionControlAllowed(this.prisma, owned))) {
+          throw new AppError("TURN_STEER_REQUEST_FAILED");
+        }
         const accepted = await this.runner.steer({
           conversationId,
           operationId,
           projectionTurnId: turn.id,
           ownerId,
-          expectedCodexTurnId: turn.codexTurnId,
+          ...target,
           text,
         });
-        if (accepted.turnId !== turn.codexTurnId) {
+        if (accepted.turnId !== (turn.codexTurnId ?? turn.id)) {
           throw new AppError("TURN_STEER_REQUEST_UNCERTAIN");
         }
 
@@ -5616,7 +5632,8 @@ export class ConversationService {
     context: AuditContext,
   ) {
     const owned = await this.assertOwner(ownerId, conversationId);
-    if (isAlternativeConversation(owned)) {
+    const harness = conversationHarness(owned);
+    if (aiHarnessCapabilities(harness).steer === "unsupported") {
       throw new AppError("AI_HARNESS_UNSUPPORTED");
     }
     const messageId = deterministicUuid(pendingId, "pending-steer-message");
@@ -5641,6 +5658,7 @@ export class ConversationService {
         ownerId,
         conversationId,
         pendingId,
+        harness,
       });
       if (reservation.event) {
         await this.redis
@@ -5652,15 +5670,19 @@ export class ConversationService {
       }
 
       try {
-        const accepted = await this.runner.steer({
+        const request = {
           conversationId,
           operationId: reservation.operationId,
           projectionTurnId: reservation.turnId,
           ownerId,
-          expectedCodexTurnId: reservation.codexTurnId,
+          ...reservation.target,
           text: reservation.text,
-        });
-        if (accepted.turnId !== reservation.codexTurnId) {
+        };
+        const accepted = reservation.inspectOnly
+          ? await this.runner.steer(request, "inspect")
+          : await this.runner.steer(request);
+        const expected = "harness" in request ? request.projectionTurnId : request.expectedCodexTurnId;
+        if (accepted.turnId !== expected) {
           throw new RunnerSteerOperationUncertainError();
         }
 
@@ -5741,6 +5763,7 @@ export class ConversationService {
     ownerId: string;
     conversationId: string;
     pendingId: string;
+    harness: AiHarnessKind;
   }) {
     return this.prisma.$transaction(async (tx) => {
       await tx.$queryRaw<Array<{ id: string }>>`
@@ -5769,11 +5792,13 @@ export class ConversationService {
             submittedBy: input.ownerId,
           },
         });
-        if (!turn?.codexTurnId) throw new AppError("CONFLICT");
+        const target = turn && steerTarget(input.harness, turn, input.ownerId, input.conversationId);
+        if (!turn || !target) throw new AppError("CONFLICT");
         return {
           operationId: pending.steerOperationId,
           turnId: turn.id,
-          codexTurnId: turn.codexTurnId,
+          inspectOnly: input.harness === "pi",
+          target,
           text: pending.inputText,
           event: null,
         };
@@ -5808,6 +5833,7 @@ export class ConversationService {
           select: { projectionTurnId: true },
         }),
       ]);
+      const target = running && steerTarget(input.harness, running, input.ownerId, input.conversationId);
       if (
         head?.id !== pending.id ||
         pending.status !== "waiting_previous_turn" ||
@@ -5817,9 +5843,17 @@ export class ConversationService {
         jsonStringArray(pending.knowledgeBaseIdsJson).length > 0 ||
         attachment ||
         startIntent ||
-        !running?.codexTurnId
+        !running || !target
       ) {
         throw new AppError("TURN_STEER_REQUEST_FAILED");
+      }
+      if (input.harness === "pi") {
+        const conversation = await tx.conversation.findUnique({ where: { id: input.conversationId } });
+        if (!conversation || conversation.ownerId !== input.ownerId ||
+          pending.collaborationMode !== "default" || pending.idempotencyKey?.startsWith("automation:") ||
+          !piTurnIsRunning(running) || !await piSessionControlAllowed(tx, conversation)) {
+          throw new AppError("TURN_STEER_REQUEST_FAILED");
+        }
       }
 
       const operationId = crypto.randomUUID();
@@ -5856,7 +5890,8 @@ export class ConversationService {
       return {
         operationId,
         turnId: running.id,
-        codexTurnId: running.codexTurnId,
+        inspectOnly: false,
+        target,
         text: reserved.inputText,
         event,
       };
@@ -8876,13 +8911,14 @@ export class ConversationService {
         ? []
         : attachedCapabilitiesForStartIntent(intent);
       const attachedEvents: TurnStartProjectionResult["attachedEvents"] = [];
+      const publishRunning = managedGoal || (isCompact && intent.aiHarness === "pi");
       let eventSequence =
-        attachedCapabilities.length > 0 || intent.messageDisplayJson || managedGoal
+        attachedCapabilities.length > 0 || intent.messageDisplayJson || publishRunning
           ? await nextConversationEventSequence(tx, intent.conversationId)
           : null;
-      if (managedGoal && eventSequence !== null) {
-        // A 202 receipt can precede projection. All Goal rounds need a
-        // post-commit refresh, including manual resumes of a paused Goal.
+      if (publishRunning && eventSequence !== null) {
+        // A 202 can precede projection. Neither a Goal resume nor a Pi
+        // compaction gets a native running event to refresh that snapshot.
         attachedEvents.push(await tx.conversationEvent.create({
           data: {
             conversationId: intent.conversationId,
@@ -12148,6 +12184,51 @@ function conversationHarness(row: { aiHarness?: string }): AiHarnessKind {
 
 function isAlternativeConversation(row: { aiHarness?: string }): boolean {
   return conversationHarness(row) !== "codex";
+}
+
+async function piSessionControlAllowed(
+  db: Pick<Prisma.TransactionClient, "conversationGoal">,
+  conversation: Conversation,
+): Promise<boolean> {
+  if (
+    conversation.aiHarness !== "pi" || conversation.codexThreadId !== null ||
+    conversation.archiveStatus !== "active" || conversation.collaborationMode !== "default" ||
+    conversation.applicationId !== null || conversation.sideChatParentId !== null
+  ) return false;
+  const goal = await db.conversationGoal.findUnique({
+    where: { conversationId: conversation.id }, select: { status: true },
+  });
+  return !goal || goal.status === "complete";
+}
+
+async function piJournalCanCompact(
+  db: Prisma.TransactionClient,
+  conversation: Conversation,
+  latest: ConversationTurn,
+): Promise<boolean> {
+  // The Runner verifies the actual journal before invoking native compaction.
+  return latest.conversationId === conversation.id && latest.submittedBy === conversation.ownerId &&
+    latest.status === "completed" && latest.taskKind !== "compact" &&
+    latest.codexThreadId === null && latest.codexTurnId === null &&
+    piSessionControlAllowed(db, conversation);
+}
+
+function steerTarget(
+  harness: AiHarnessKind,
+  turn: ConversationTurn,
+  ownerId: string,
+  conversationId: string,
+): { harness: "pi" } | { expectedCodexTurnId: string } | null {
+  if (turn.submittedBy !== ownerId || turn.conversationId !== conversationId) return null;
+  if (harness === "codex") return turn.codexTurnId ? { expectedCodexTurnId: turn.codexTurnId } : null;
+  if (harness !== "pi" || turn.codexThreadId !== null || turn.codexTurnId !== null ||
+    turn.taskKind !== "turn" || turn.collaborationMode !== "default") return null;
+  return { harness };
+}
+
+function piTurnIsRunning(turn: ConversationTurn): boolean {
+  return turn.status === "running" && turn.interruptRequestedAt === null &&
+    turn.interruptedAt === null && turn.completedAt === null;
 }
 
 /**

@@ -182,7 +182,8 @@ const runnerSteerOperationBaseSchema = z.strictObject({
   operationId: z.uuid(),
   conversationId: z.uuid(),
   projectionTurnId: z.uuid(),
-  expectedCodexTurnId: z.string().min(1),
+  expectedCodexTurnId: z.string().min(1).optional(),
+  harness: z.literal("pi").optional(),
   createdAt: z.iso.datetime(),
   updatedAt: z.iso.datetime(),
 });
@@ -191,7 +192,10 @@ const runnerSteerOperationSchema = z.discriminatedUnion("status", [
   runnerSteerOperationBaseSchema.extend({ status: z.literal("starting") }),
   runnerSteerOperationBaseSchema.extend({
     status: z.literal("succeeded"),
-    result: z.strictObject({ codexTurnId: z.string().min(1) }),
+    result: z.union([
+      z.strictObject({ codexTurnId: z.string().min(1) }),
+      z.strictObject({ turnId: z.uuid() }),
+    ]),
   }),
   runnerSteerOperationBaseSchema.extend({
     status: z.literal("failed"),
@@ -284,9 +288,19 @@ export type RunnerSteerInput = {
   operationId: string;
   projectionTurnId: string;
   ownerId: string;
-  expectedCodexTurnId: string;
   text: string;
-};
+} & ({ expectedCodexTurnId: string } | { harness: "pi" });
+
+function assertSteerOperationIdentity(input: RunnerSteerInput, operation: RunnerSteerOperation): void {
+  if (
+    operation.operationId !== input.operationId ||
+    operation.conversationId !== input.conversationId ||
+    operation.projectionTurnId !== input.projectionTurnId ||
+    ("harness" in input
+      ? operation.harness !== input.harness || operation.expectedCodexTurnId !== undefined
+      : operation.harness !== undefined || operation.expectedCodexTurnId !== input.expectedCodexTurnId)
+  ) throw new RunnerSteerOperationUncertainError();
+}
 
 export type RunnerReconcileInput = {
   conversationId: string;
@@ -700,20 +714,20 @@ export class RunnerClient {
     }
   }
 
-  async steer(input: RunnerSteerInput): Promise<{ turnId: string }> {
+  async steer(input: RunnerSteerInput, mode: "submit" | "inspect" = "submit"): Promise<{ turnId: string }> {
     const waitDeadline = Date.now() + START_OPERATION_WAIT_LIMIT_MS;
     const { conversationId, ...steerBody } = input;
     const startPath = `/conversations/${conversationId}/turns/steer`;
     const operationPath = `${startPath}/${input.operationId}`;
     let operation: RunnerSteerOperation;
     try {
-      operation = await this.requestSteerOperation(
-        startPath,
-        "POST",
-        input.ownerId,
-        steerBody,
-      );
+      operation = mode === "inspect"
+        ? await this.requestSteerOperation(operationPath, "GET", input.ownerId)
+        : await this.requestSteerOperation(startPath, "POST", input.ownerId, steerBody);
     } catch (error) {
+      // A saved reservation may already have been delivered. A missing status
+      // cannot prove it is safe to let this text advance as a new turn.
+      if (mode === "inspect") throw new RunnerSteerOperationUncertainError();
       if (
         error instanceof RunnerHttpError &&
         error.status === 409 &&
@@ -732,7 +746,10 @@ export class RunnerClient {
           operationPath,
           input.ownerId,
         );
-        if (!queried) throw new AppError("TURN_STEER_REQUEST_FAILED");
+        if (!queried) {
+          if ("harness" in input) throw new RunnerSteerOperationUncertainError();
+          throw new AppError("TURN_STEER_REQUEST_FAILED");
+        }
         operation = queried;
       } catch (queryError) {
         if (queryError instanceof AppError) throw queryError;
@@ -741,6 +758,7 @@ export class RunnerClient {
     }
 
     let consecutiveQueryFailures = 0;
+    assertSteerOperationIdentity(input, operation);
     while (operation.status === "starting") {
       if (Date.now() >= waitDeadline) {
         throw new RunnerSteerOperationUncertainError();
@@ -752,6 +770,7 @@ export class RunnerClient {
           input.ownerId,
         );
         if (!queried) throw new RunnerSteerOperationUncertainError();
+        assertSteerOperationIdentity(input, queried);
         operation = queried;
         consecutiveQueryFailures = 0;
       } catch (error) {
@@ -769,6 +788,15 @@ export class RunnerClient {
     }
 
     if (operation.status === "succeeded") {
+      if ("harness" in input) {
+        if (!("turnId" in operation.result) || operation.result.turnId !== input.projectionTurnId) {
+          throw new RunnerSteerOperationUncertainError();
+        }
+        return operation.result;
+      }
+      if (!("codexTurnId" in operation.result) || operation.result.codexTurnId !== input.expectedCodexTurnId) {
+        throw new RunnerSteerOperationUncertainError();
+      }
       return { turnId: operation.result.codexTurnId };
     }
     if (operation.status === "uncertain") {

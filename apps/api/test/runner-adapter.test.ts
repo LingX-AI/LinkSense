@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { RUNNER_TURN_START_CONTRACT_VERSION } from "@linksense/shared";
+import { RUNNER_TURN_START_CONTRACT_VERSION, runtimeAiHarnessHeader } from "@linksense/shared";
 
 import {
   RunnerClient,
@@ -905,6 +905,54 @@ describe("RunnerClient thread fork", () => {
 });
 
 describe("RunnerClient steer operation", () => {
+  const piInput = {
+    harness: "pi" as const, conversationId, operationId: steerOperationId,
+    projectionTurnId, ownerId, text: "focus on the next step",
+  };
+  const piResult = {
+    harness: "pi", conversationId, operationId: steerOperationId, projectionTurnId,
+    createdAt: "2026-07-11T00:00:00.000Z", updatedAt: "2026-07-11T00:00:01.000Z",
+    status: "succeeded", result: { turnId: projectionTurnId },
+  };
+
+  it("queries a lost Pi steer by the same operation without posting again", async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockRejectedValueOnce(new Error("lost"))
+      .mockResolvedValueOnce(jsonResponse(piResult));
+    vi.stubGlobal("fetch", fetchMock);
+    const client = new RunnerClient(testConfig(), async () => ({
+      workspacePath: "workspace", aiHarness: "pi",
+    }));
+    await expect(client.steer(piInput)).resolves.toEqual({ turnId: projectionTurnId });
+    expect(fetchMock.mock.calls.map(call => call[1]?.method)).toEqual(["POST", "GET"]);
+    expect(JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body))).toEqual({
+      harness: "pi", operationId: steerOperationId, projectionTurnId, ownerId, text: piInput.text,
+    });
+    for (const [, init] of fetchMock.mock.calls) {
+      expect(new Headers(init?.headers).get(runtimeAiHarnessHeader)).toBe("pi");
+    }
+  });
+
+  it.each([
+    { operationId: ownerId },
+    { conversationId: ownerId },
+    { projectionTurnId: ownerId },
+    { result: { turnId: ownerId } },
+    succeededSteerOperation(),
+  ])("never accepts a mismatched Pi steer receipt %j", async (overrides) => {
+    const response = "expectedCodexTurnId" in overrides ? overrides : { ...piResult, ...overrides };
+    const fetchMock = vi.fn<typeof fetch>().mockImplementation(async () => jsonResponse(response));
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(new RunnerClient(testConfig()).steer(piInput)).rejects.toBeInstanceOf(RunnerSteerOperationUncertainError);
+    expect(fetchMock.mock.calls.filter(call => call[1]?.method === "POST")).toHaveLength(1);
+  });
+
+  it("preserves an uncertain Pi reservation if a status-only lookup cannot find the result", async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValueOnce(jsonResponse({}, 404));
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(new RunnerClient(testConfig()).steer(piInput, "inspect")).rejects.toBeInstanceOf(RunnerSteerOperationUncertainError);
+    expect(fetchMock.mock.calls.map(call => call[1]?.method)).toEqual(["GET"]);
+  });
+
   it("keeps the conversation identifier in the URL instead of the strict steer body", async () => {
     const fetchMock = vi
       .fn<typeof fetch>()

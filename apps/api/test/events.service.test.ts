@@ -57,6 +57,31 @@ afterEach(async () => {
 });
 
 describe("alternative harness event projection", () => {
+  it("keeps a Pi compact out of the transcript while recording its usage and successful terminal", async () => {
+    const fixture = harnessEventFixture("pi");
+    fixture.running.taskKind = "compact";
+    fixture.tx.conversationTurn.updateMany.mockResolvedValueOnce({ count: 1 });
+    const ingest = (event: RunnerHarnessTurnEvent, deliveryId: string) =>
+      fixture.service.ingestHarnessEvent(OWNER_ID, CONVERSATION_ID, event, deliveryId);
+    await expect(ingest(harnessDelta("pi"), HARNESS_DELIVERY))
+      .resolves.toMatchObject({ accepted: true, ignored: true });
+    await expect(ingest({
+      ...harnessDelta("pi"), eventType: "conversation.message.completed",
+      payload: { schema_version: 1, item_id: "summary", text: "private compact summary" },
+    }, "90000000-0000-4000-8000-000000000004")).resolves.toMatchObject({ accepted: true, ignored: true });
+    await ingest(harnessUsage("pi"), "90000000-0000-4000-8000-000000000005");
+    expect(fixture.recordModelUsage).toHaveBeenCalledOnce();
+    expect(fixture.tx.conversationMessage.create).not.toHaveBeenCalled();
+    expect(fixture.redis.publishConversationEvent).not.toHaveBeenCalled();
+    await expect(ingest(harnessTerminal("pi", "completed"), "90000000-0000-4000-8000-000000000006"))
+      .resolves.toMatchObject({ accepted: true, event: { event_type: "conversation.status.changed" } });
+    fixture.transactionFindTurn.mockResolvedValue({ ...fixture.running, status: "completed" });
+    await expect(ingest(harnessTerminal("pi", "completed"), "90000000-0000-4000-8000-000000000007"))
+      .resolves.toMatchObject({ accepted: true, ignored: true });
+    expect(fixture.tx.conversationEvent.create).toHaveBeenCalledOnce();
+    expect(fixture.redis.releaseTurnSlot).toHaveBeenCalledOnce();
+  });
+
   it.each(["pi", "dsh"] as const)("publishes %s text without consulting Codex ids", async (harness) => {
     const fixture = harnessEventFixture(harness);
     await expect(fixture.service.ingestHarnessEvent(OWNER_ID, CONVERSATION_ID, harnessDelta(harness), HARNESS_DELIVERY))
