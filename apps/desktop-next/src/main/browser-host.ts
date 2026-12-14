@@ -11,7 +11,7 @@ import { CallToolRequestSchema, ListToolsRequestSchema, ListRootsRequestSchema }
 import { pathToFileURL } from 'node:url'
 import { join } from 'node:path'
 import type { BrowserCommand, BrowserFrame, BrowserState } from '../shared/browser'
-import { BrowserControl, browserUrl } from './browser-control.ts'
+import { BrowserControl, browserUrl, taskBrowserTarget } from './browser-control.ts'
 import { ComputerSession, DeviceAvailability } from './computer-mcp.ts'
 
 interface PageEntry {
@@ -63,11 +63,7 @@ class TaskBrowser {
 
   private context(): Promise<BrowserContext> {
     this.contextPromise ??= (async () => {
-      // Use installed Chrome, or the administrator-selected Playwright executable.
-      const browser = await chromium.launch({ headless: true,
-        ...(process.env.LINKSENSE_BROWSER_EXECUTABLE
-          ? { executablePath: process.env.LINKSENSE_BROWSER_EXECUTABLE } : { channel: 'chrome' }),
-        chromiumSandbox: true })
+      const browser = await chromium.launch({ ...taskBrowserTarget(), headless: true, chromiumSandbox: true })
       this.browser = browser
       if (this.closed) { await browser.close(); throw new Error('Browser session closed') }
       const context = await browser.newContext({ viewport: { width: 1100, height: 800 },

@@ -1,3 +1,17 @@
+import { existsSync } from 'node:fs'
+import { win32 } from 'node:path'
+
+/** Use Playwright's stable channel in an isolated profile, without requiring another browser install. */
+export function taskBrowserTarget(platform = process.platform, env = process.env, exists = existsSync) {
+  if (env.LINKSENSE_BROWSER_EXECUTABLE) return { executablePath: env.LINKSENSE_BROWSER_EXECUTABLE }
+  if (platform === 'win32') {
+    const roots = [env.LOCALAPPDATA, env.PROGRAMFILES, env['PROGRAMFILES(X86)']]
+    if (roots.some(root => root && exists(win32.join(root, 'Microsoft', 'Edge', 'Application', 'msedge.exe'))))
+      return { channel: 'msedge' }
+  }
+  return { channel: 'chrome' }
+}
+
 /** User takeover is a barrier: reject new calls and drain in-flight work first. */
 export class BrowserControl {
   mode: 'agent' | 'taking-over' | 'user' = 'agent'

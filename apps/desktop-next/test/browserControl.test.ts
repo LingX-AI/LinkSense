@@ -1,6 +1,17 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { BrowserControl, browserUrl } from '../src/main/browser-control.ts'
+import { BrowserControl, browserUrl, taskBrowserTarget } from '../src/main/browser-control.ts'
+
+test('Windows uses the installed Edge channel unless the administrator chose a browser', () => {
+  const env = { 'PROGRAMFILES(X86)': 'C:\\Program Files (x86)' }
+  const installed = (path: string) => path === 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe'
+  assert.deepEqual(taskBrowserTarget('win32', env, installed), { channel: 'msedge' })
+  assert.deepEqual(taskBrowserTarget('win32', env, () => false), { channel: 'chrome' })
+  assert.deepEqual(taskBrowserTarget('darwin', env, installed), { channel: 'chrome' })
+  const executablePath = 'D:\\Managed Browser\\browser.exe'
+  assert.deepEqual(taskBrowserTarget('win32', { ...env, LINKSENSE_BROWSER_EXECUTABLE: executablePath }, installed),
+    { executablePath })
+})
 
 test('takeover drains work and refuses new calls until explicit resume', async () => {
   const gate = new BrowserControl(() => {})
