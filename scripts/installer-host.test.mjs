@@ -1335,22 +1335,54 @@ printf '%s/%s/%s\\n' "$LINKSENSE_API_MEMORY_MB" "$LINKSENSE_ELASTICSEARCH_MEMORY
   }
 }
 
-test("Core still rejects a fresh aggregate budget above available memory", () => {
-  const result = run(`${fn("validate_resource_budget")}
+for (const [kind, available, accepted] of [["fresh", 6144, true], ["fresh", 6143, false], ["existing", 0, true]]) {
+  test(`Full ${kind} checks remaining RAM only before initial startup (${available} MiB)`, () => {
+    const result = run(`${fn("validate_resource_budget")}
+EDITION=full
+docker() { echo 10737418240; }
+host_available_memory_mib() { test "$KIND" = fresh || exit 98; echo "$AVAILABLE"; }
+LINKSENSE_API_MEMORY_MB=2048
+LINKSENSE_RUNNER_MEMORY_MB=512
+LINKSENSE_POSTGRES_MEMORY_MB=768
+LINKSENSE_REDIS_MEMORY_MB=512
+LINKSENSE_MINIO_MEMORY_MB=512
+LINKSENSE_ELASTICSEARCH_MEMORY_MB=2048
+validate_resource_budget "$KIND"`, { AVAILABLE: String(available), KIND: kind })
+    assert.equal(result.status, accepted ? 0 : 1, result.stderr)
+    if (!accepted) assert.match(result.stderr, /available_mib=6143 required_mib=6144 missing_mib=1/u)
+    else assert.match(result.stderr, /LS_HOST_memory_budget_warning/u)
+  })
+}
+
+for (const [available, worker, expected] of [
+  [7168, 4096, /LS_HOST_memory_budget_warning.*7168.*8192/u],
+  [4096, 4096, /LS_HOST_memory_budget_warning.*4096.*8192/u],
+  [4095, 4096, /available_mib=4095 required_mib=4096 missing_mib=1/u],
+  [8192, 5120, /engine_mib=8192 required_mib=9216 missing_mib=1024/u],
+]) {
+  test(`Core checks services against free RAM and one on-demand Worker against Engine capacity (${available}, ${worker})`, () => {
+    const result = run(`${fn("validate_resource_budget")}
 EDITION=core
-docker() { echo 17179869184; }
-host_available_memory_mib() { echo 7168; }
+docker() { echo 8589934592; }
+host_available_memory_mib() { echo "$AVAILABLE"; }
 LINKSENSE_API_MEMORY_MB=1536
 LINKSENSE_RUNNER_MEMORY_MB=512
 LINKSENSE_POSTGRES_MEMORY_MB=512
 LINKSENSE_REDIS_MEMORY_MB=256
 LINKSENSE_MINIO_MEMORY_MB=512
-validate_resource_budget fresh`)
-  assert.equal(result.status, 1)
-  assert.match(result.stderr, /available_mib=7168 required_mib=8192/u)
-})
+validate_resource_budget fresh`, { AVAILABLE: String(available), LINKSENSE_WORKER_MEMORY_MB: String(worker) })
+    assert.equal(result.status, available >= 4096 && worker === 4096 ? 0 : 1, result.stderr)
+    assert.match(result.stderr, expected)
+  })
+}
 
 for (const locale of ["zh-CN", "en-US", "es-ES", "pt-BR", "fr-FR", "ja-JP"]) {
+  test(`preflight shows the engine, available and startup memory in ${locale}`, () => {
+    const result = run("host_text memory_plan 12288 7000 6144", { LINKSENSE_CLI_LANGUAGE: locale })
+    assert.equal(result.status, 0, result.stderr)
+    assert.match(result.stdout, /12288 MiB.*7000 MiB.*6144 MiB/u)
+    assert.doesNotMatch(result.stdout, /%s/u)
+  })
   test(`Full overcommit warning in ${locale} includes both budgets and keeps the operation successful`, () => {
     const result = run('host_text memory_budget_warning 10240 21504', { LINKSENSE_CLI_LANGUAGE: locale })
     assert.equal(result.status, 0, result.stderr)
@@ -1803,20 +1835,20 @@ host_service_snapshot`)
   assert.match(result.stdout, /docling-worker docling-worker-1 started 0 true false none/u)
 })
 
-for (const [edition, available, api, heap, budget] of [["core", 7680, 1280, 896, 7488], ["core", 12288, 1536, 1024, 8192], ["full", 10240, 2048, 1536, 21504], ["full", 24576, 2048, 1536, 21504]]) {
+for (const [edition, available, api, heap, budget] of [["core", 3392, 1280, 896, 7488], ["core", 7680, 1280, 896, 7488], ["core", 12288, 1536, 1024, 8192], ["full", 10240, 2048, 1536, 21504], ["full", 24576, 2048, 1536, 21504]]) {
   test(`${edition} fresh profile accepts ${available} MiB while preserving a 4 GiB Worker and a bounded Node heap`, () => {
     const result = run(`
 ${fn("write_env")}
 ${fn("configure_full_resources")}
 ${fn("validate_resource_budget")}
 host_available_memory_mib() { echo memory-sample >&2; echo "$AVAILABLE"; }
-docker() { case "$3" in '{{.NCPU}}') echo 2 ;; '{{.MemTotal}}') echo "$((AVAILABLE * 1024 * 1024))" ;; *) exit 9 ;; esac; }
+docker() { case "$3" in '{{.NCPU}}') echo 2 ;; '{{.MemTotal}}') echo "$((ENGINE * 1024 * 1024))" ;; *) exit 9 ;; esac; }
 random_hex() { printf fixture; }
 detect_public_url() { echo http://localhost:18081; }
 write_and_activate_runtime_env() { echo "$LINKSENSE_API_MEMORY_MB $LINKSENSE_API_NODE_OPTIONS $budget_mib $LINKSENSE_RUNNER_APP_SERVER_PROCESS_LIMIT $LINKSENSE_WORKER_CPUS \${LINKSENSE_ELASTICSEARCH_MEMORY_MB:-0}"; }
 EDITION=$PROFILE
 HOST_OS=Darwin
-write_env`, { PROFILE: edition, AVAILABLE: String(available) })
+write_env`, { PROFILE: edition, AVAILABLE: String(available), ENGINE: String(Math.max(8192, available)) })
     assert.equal(result.status, 0, result.stderr)
     assert.equal(result.stdout.trim(), `${api} --max-old-space-size=${heap} ${budget} 2 2 ${edition === "full" ? 2048 : 0}`)
     assert.equal(result.stderr.match(/memory-sample/gu)?.length, 1, "Profile and admission must use the same sample")

@@ -45,7 +45,7 @@ for (const failure of ["budget", "url", "checkpoint"]) {
     const script = `
 host_lock_installation
 verify_fresh_targets() { :; }
-host_available_memory_mib() { if [ "$BAD" = budget ]; then echo 7000; else echo 9000; fi; }
+host_available_memory_mib() { if [ "$BAD" = budget ]; then echo 1024; else echo 7000; fi; }
 docker() { case "$3" in '{{.NCPU}}') echo 4 ;; '{{.MemTotal}}') echo 10737418240 ;; *) exit 99 ;; esac; }
 if [ "$BAD" = url ]; then LINKSENSE_PUBLIC_BASE_URL=https://example.org/path; fi
 if [ "$BAD" = checkpoint ]; then write_pending_state() { return 55; }; fi
@@ -55,6 +55,7 @@ fetch_release_resources() { exit 0; }
 install_action`
     const result = run(dir, script, { BAD: failure })
     assert.notEqual(result.status, 0)
+    if (failure === "budget") assert.match(result.stderr, /available_mib=1024 required_mib=3392 missing_mib=2368/u)
     assert.equal(existsSync(path.join(dir, "install")), false, result.stderr)
     assert.doesNotMatch(result.stderr, /--check-network|Stage Stage/u)
     assert.deepEqual(readdirSync(dir), [])

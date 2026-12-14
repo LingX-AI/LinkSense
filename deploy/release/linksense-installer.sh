@@ -1409,7 +1409,8 @@ validate_resource_budget() {
     budget_mib=$((budget_mib + budget_value))
   done
   printf '%s' "${LINKSENSE_WORKER_MEMORY_MB:-4096}" | grep -Eq '^[1-9][0-9]{0,6}$' || host_fail invalid_config LINKSENSE_WORKER_MEMORY_MB
-  # shortcut: budget one Worker; guaranteed multi-user capacity needs runtime admission control.
+  # A task Worker starts on demand. Keep it in capacity planning, not startup.
+  budget_startup_mib=$budget_mib
   budget_mib=$((budget_mib + ${LINKSENSE_WORKER_MEMORY_MB:-4096}))
   if [ "$EDITION" = full ]; then
     budget_mib=$((budget_mib + 10240))
@@ -1434,19 +1435,25 @@ validate_resource_budget() {
   fi
   budget_engine_bytes=$(host_engine_memory_bytes)
   budget_engine_mib=$((budget_engine_bytes / 1024 / 1024))
+  # Core must still fit one Worker. Full permits overcommit of its service limits.
+  budget_required_mib=$budget_mib
+  if [ "$EDITION" = full ]; then budget_required_mib=10240; fi
+  [ "$budget_engine_mib" -ge "$budget_required_mib" ] || host_fail memory "engine_mib=$budget_engine_mib required_mib=$budget_required_mib missing_mib=$((budget_required_mib - budget_engine_mib))"
+
   budget_available_mib=$budget_engine_mib
-  if [ "$budget_kind" = fresh ]; then budget_available_mib=${2:-$(host_available_memory_mib)}; fi
-  if [ "$EDITION" = full ]; then
-    # Full admits intentional overcommit without lowering any container limit.
-    # Capacity planning is advisory; invalid settings and real OOM/readiness
-    # failures remain blocking, including during repair and upgrade.
-    [ "$budget_engine_mib" -ge 10240 ] || host_fail memory "available_mib=$budget_engine_mib required_mib=10240"
-    if [ "$budget_available_mib" -lt "$budget_mib" ]; then
-      printf '[LS_HOST_memory_budget_warning] ' >&2
-      host_text memory_budget_warning "$budget_available_mib" "$budget_mib" >&2
+  if [ "$budget_kind" = fresh ]; then
+    # Existing services already occupy memory during repair, resume and upgrade.
+    # Cold-start floors include headroom over both native architectures' peaks.
+    budget_available_mib=${2:-$(host_available_memory_mib)}
+    if [ "$EDITION" = full ]; then budget_startup_mib=6144
+    elif [ "$budget_startup_mib" -lt 2048 ]; then budget_startup_mib=2048
     fi
-  else
-    [ "$budget_available_mib" -ge "$budget_mib" ] || host_fail memory "available_mib=$budget_available_mib required_mib=$budget_mib"
+    host_text memory_plan "$budget_engine_mib" "$budget_available_mib" "$budget_startup_mib" >&2
+    [ "$budget_available_mib" -ge "$budget_startup_mib" ] || host_fail memory "available_mib=$budget_available_mib required_mib=$budget_startup_mib missing_mib=$((budget_startup_mib - budget_available_mib))"
+  fi
+  if [ "$budget_available_mib" -lt "$budget_mib" ]; then
+    printf '[LS_HOST_memory_budget_warning] ' >&2
+    host_text memory_budget_warning "$budget_available_mib" "$budget_mib" >&2
   fi
 }
 
