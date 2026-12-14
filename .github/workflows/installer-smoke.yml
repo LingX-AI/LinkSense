@@ -134,6 +134,11 @@ jobs:
           # Each row counts a whole image, including any layers shared with others.
           while IFS=$'\t' read -r key image; do
             if [[ "$EDITION" == core && "$key" =~ ^IMAGE_(DOCLING|ELASTICSEARCH)$ ]]; then continue; fi
+            read -r reserve_mib reserve_inodes < <(sh -ec '
+              . ./deploy/release/linksense-host.sh
+              host_image_reserve "$1"
+              echo "$host_image_mib $host_image_inodes"
+            ' sh "$key")
             size=$(docker image inspect --format '{{.Size}}' "$image")
             blocks=null
             inodes=null
@@ -145,9 +150,15 @@ jobs:
               inodes=$(sudo du -sc --inodes -- "${layers[@]}" | tail -1 | cut -f1)
             fi
             jq -n --arg role "$key" --arg driver "$driver" --argjson size "$size" --argjson blocks "$blocks" --argjson inodes "$inodes" \
-              '{role:$role,driver:$driver,engineBytes:$size,allocatedKiB:$blocks,inodes:$inodes}'
+              --argjson mib "$reserve_mib" --argjson count "$reserve_inodes" \
+              '{role:$role,driver:$driver,engineBytes:$size,allocatedKiB:$blocks,inodes:$inodes,reserveMiB:$mib,reserveInodes:$count}'
           done < <(sudo jq -er '.images | to_entries[] | [.key, .value] | @tsv' "$report") |
             jq -es 'select(length > 0)' | sudo tee installation-reports/image-footprints.json >/dev/null
+          sudo jq -e 'all(.[];
+            .engineBytes <= .reserveMiB * 1048576 and
+            (.driver != "overlay2" or
+              (.allocatedKiB > 0 and .allocatedKiB <= .reserveMiB * 1024 and
+               .inodes > 0 and .inodes <= .reserveInodes)))' installation-reports/image-footprints.json
       - name: Return installation reports to the runner user
         if: always()
         run: |

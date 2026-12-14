@@ -143,6 +143,9 @@ test("installer platform jobs distinguish native scripts, distribution container
   const footprint = ubuntu.steps.find(step => step.name === "Measure installed image footprints")
   assert.match(footprint.run, /docker image inspect/u)
   assert.match(footprint.run, /--inodes/u)
+  assert.match(footprint.run, /host_image_reserve "\$1"/u)
+  assert.match(footprint.run, /\.inodes <= \.reserveInodes/u)
+  assert.match(footprint.run, /\.allocatedKiB <= \.reserveMiB \* 1024/u)
   assert.doesNotMatch(footprint.run, /docker (?:pull|create|run|rm|system)|prune/u)
   for (const job of [lifecycle.jobs.ubuntu, lifecycle.jobs.centos]) {
     assert.deepEqual(job.strategy.matrix.edition, ["core", "full"])
