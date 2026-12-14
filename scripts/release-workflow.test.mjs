@@ -119,7 +119,15 @@ test("installer platform jobs distinguish native scripts, distribution container
   const lifecycle = parse(readFileSync(path.join(root, ".github/workflows/installer-smoke.yml"), "utf8"))
   assert.deepEqual(Object.keys(lifecycle.on), ["workflow_dispatch"])
   assert.deepEqual(lifecycle.permissions, { contents: "read" })
-  assert.equal(lifecycle.jobs.ubuntu["runs-on"], "ubuntu-22.04")
+  const ubuntu = lifecycle.jobs.ubuntu
+  assert.equal(ubuntu["runs-on"], "${{ matrix.platform.runner }}")
+  assert.deepEqual(ubuntu.strategy.matrix.platform, [
+    { runner: "ubuntu-22.04", machine: "x86_64" },
+    { runner: "ubuntu-24.04-arm", machine: "aarch64" },
+  ])
+  assert.equal(ubuntu.strategy["fail-fast"], false)
+  assert.match(ubuntu.steps.find(step => step.env?.MACHINE).run, /test "\$\(uname -m\)" = "\$MACHINE"/u)
+  assert.equal(ubuntu.steps.at(-1).with.name, "installer-${{ matrix.platform.runner }}-${{ matrix.edition }}")
   for (const job of [lifecycle.jobs.ubuntu, lifecycle.jobs.centos]) {
     assert.deepEqual(job.strategy.matrix.edition, ["core", "full"])
     assert.equal(job["continue-on-error"], undefined)
