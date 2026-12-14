@@ -5865,7 +5865,7 @@ trust_level = "trusted"
       expect.objectContaining({
         threadId: "thread-model-b",
         model: "model-b",
-        lastTurnId: turnBefore.id,
+        beforeTurnId: turnBeingRegenerated.id,
       }),
       expect.objectContaining({
         threadId: "thread-model-b-branch",
@@ -8187,7 +8187,7 @@ trust_level = "trusted"
       codexTurnId: "turn-native-1",
     });
     expect(controlled.requests.find((request) => request.method === "thread/fork")?.params)
-      .toMatchObject({ threadId: "thread-source", lastTurnId: "turn-before" });
+      .toMatchObject({ threadId: "thread-source", beforeTurnId: "turn-interrupted" });
     expect(controlled.methods).not.toContain("thread/rollback");
     expect(onPrepared).toHaveBeenCalledWith({
       codexThreadId: "thread-forked-1",
@@ -8198,7 +8198,7 @@ trust_level = "trusted"
     await pool.closeAll();
   });
 
-  it("forks through the turn preceding the edited message before starting", async () => {
+  it("forks before the edited turn by its native ID and excludes later turns", async () => {
     const root = await mkdtemp(join(tmpdir(), "linksense-fork-turn-"));
     roots.push(root);
     const sourceTurns: CodexTurn[] = [
@@ -8250,7 +8250,7 @@ trust_level = "trusted"
         ?.params,
     ).toEqual({
       threadId: "thread-source",
-      lastTurnId: "turn-before",
+      beforeTurnId: "turn-target",
       model: "test-model",
       modelProvider: "link-sense",
       cwd: join(root, "home", "workspace"),
@@ -8273,6 +8273,38 @@ trust_level = "trusted"
       preparedAt: expect.any(String),
     });
     await pool.closeAll();
+  });
+
+  it("does not start or retry regeneration when the server ignores beforeTurnId", async () => {
+    const root = await mkdtemp(join(tmpdir(), "linksense-invalid-fork-"));
+    roots.push(root);
+    const turns: CodexTurn[] = [
+      { id: "turn-before", status: "completed", items: [], error: null },
+      { id: "turn-target", status: "completed", items: [], error: null },
+    ];
+    const controlled = createControlledAppServer({
+      threadReadTurns: turns,
+      threadForkTurns: turns,
+    });
+    const { pool, eventSink } = createStartOperationPool(root, controlled.factory);
+    try {
+      await expect(pool.startTurn({
+        ...startOperationInput(),
+        codexThreadId: "thread-source",
+        forkFromCodexTurnId: "turn-target",
+      })).rejects.toThrow("native turn start result is uncertain");
+      expect(controlled.requests.find((request) => request.method === "thread/fork")?.params)
+        .toMatchObject({ beforeTurnId: "turn-target" });
+      expect(eventSink.alignConversationThread).not.toHaveBeenCalledWith(
+        startOperationInput().conversationId,
+        "thread-forked-1",
+      );
+      expect(controlled.methods.filter((method) => method === "thread/fork")).toHaveLength(1);
+      expect(controlled.methods).not.toContain("turn/start");
+      expect(controlled.methods).not.toContain("thread/rollback");
+    } finally {
+      await pool.closeAll();
+    }
   });
 
   it("forks an independent thread through the selected terminal turn without starting a turn", async () => {
@@ -13741,15 +13773,20 @@ function createControlledAppServer(
               options.forkThreadId ??
               "thread-forked-1";
             const sourceTurns = options.threadReadTurns ?? [];
+            const beforeTurnIndex = sourceTurns.findIndex(
+              (turn) => turn.id === message.params?.beforeTurnId,
+            );
             const lastTurnIndex = sourceTurns.findIndex(
               (turn) => turn.id === message.params?.lastTurnId,
             );
             const forkTurns =
               options.threadForkTurnsByCall?.[forkIndex] ??
               options.threadForkTurns ??
-              (lastTurnIndex >= 0
-                ? sourceTurns.slice(0, lastTurnIndex + 1)
-                : sourceTurns);
+              (beforeTurnIndex >= 0
+                ? sourceTurns.slice(0, beforeTurnIndex)
+                : lastTurnIndex >= 0
+                  ? sourceTurns.slice(0, lastTurnIndex + 1)
+                  : sourceTurns);
             stdout.write(
               `${JSON.stringify({ id: message.id, result: { thread: { id: forkThreadId, ...(options.threadForkedFromId ? { forkedFromId: options.threadForkedFromId } : {}), modelProvider, turns: forkTurns }, model, modelProvider } })}\n`,
             );

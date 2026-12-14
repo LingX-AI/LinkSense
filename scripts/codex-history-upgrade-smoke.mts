@@ -22,7 +22,7 @@ import {
 
 const model = "gpt-6-astra";
 const outputText = "HISTORY_UPGRADE_FIXTURE_OK";
-const previousInputs = ["HISTORY_BEFORE_UPGRADE_FIRST", "HISTORY_BEFORE_UPGRADE_SECOND"];
+const previousInputs = ["HISTORY_BEFORE_UPGRADE_FIRST", "HISTORY_BEFORE_UPGRADE_SECOND"] as const;
 const currentInput = "HISTORY_AFTER_UPGRADE";
 const forkInput = "HISTORY_FORK_AFTER_UPGRADE";
 const execFileAsync = promisify(execFile);
@@ -302,6 +302,23 @@ async function main(): Promise<void> {
       assert(inferenceContext.includes(JSON.stringify(entry.value).slice(1, -1)), "Missing native context content");
     }
 
+    // Regeneration excludes the selected historical turn. A normal branch includes it.
+    const target = original[1];
+    assert(target);
+    const before = threadResponseSchema.parse(await current.client.request("thread/fork", {
+      ...runtimeParams, threadId, beforeTurnId: target.id, deferGoalContinuation: true,
+    }));
+    assert.notEqual(before.thread.id, threadId);
+    const expectedPrefix = original.slice(0, 1).map((turn) => turn.id);
+    assert.deepEqual(before.thread.turns?.map((turn) => turn.id), expectedPrefix);
+    const prefix = await readHistory(current, before.thread.id);
+    assert.deepEqual(prefix.map((turn) => turn.id), expectedPrefix);
+    await completeTurn(current, before.thread.id, "HISTORY_REGENERATION_AFTER_UPGRADE");
+    const regeneratedInput = JSON.stringify(requests.at(-1)?.input);
+    assert(regeneratedInput.includes(previousInputs[0]));
+    assert(!regeneratedInput.includes(previousInputs[1]));
+    assert(!regeneratedInput.includes(currentInput));
+
     const forked = threadResponseSchema.parse(await current.client.request("thread/fork", {
       ...runtimeParams, threadId, lastTurnId: original.at(-1)?.id, deferGoalContinuation: true,
     }));
@@ -314,7 +331,10 @@ async function main(): Promise<void> {
     const continuedFork = await readHistory(current, forkId);
     assert.equal(continuedFork.length, 3);
     assertUserInput(continuedFork, forkInput);
-    assert.equal((await readHistory(current, threadId)).length, 3);
+    const source = await readHistory(current, threadId);
+    assert.deepEqual(source.map((turn) => turn.id), continued.map((turn) => turn.id));
+    assertPreviousHistory(source, clientIds);
+    assertUserInput(source, currentInput);
 
     const goalSchema = z.object({ goal: z.object({
       objective: z.literal("Synthetic historical upgrade check"),
@@ -353,7 +373,7 @@ async function main(): Promise<void> {
       status: "ok", previousVersion, version: CODEX_SCHEMA_VERSION,
       oldTurns: original.length, historicalClientIdsPreserved: true,
       oldContextUsedByInference: true, nativeContextIntact: true, continuedAfterUpgrade: true,
-      forkContinuedIndependently: true, goalSetReadCleared: true,
+      regeneratedBeforeTarget: true, forkContinuedIndependently: true, goalSetReadCleared: true,
       activeInferenceInterrupted: true, restartRecovered: true,
       fixtureModelRequests: requests.length, externalModelRequests: 0,
     }));

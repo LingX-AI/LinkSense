@@ -1922,14 +1922,14 @@ export class AppServerProcessPool implements CoreToolTurnAuthorizer {
       }
       const regenerationTargetIndex = input.forkFromCodexTurnId
         ? sourceTurns.findIndex((turn) => turn.id === input.forkFromCodexTurnId)
-        : null;
+        : undefined;
       if (regenerationTargetIndex === -1) {
         throw new CodexProtocolError("fork source turn was not found");
       }
-      if (
-        regenerationTargetIndex !== null &&
-        !isTerminalTurn(sourceTurns[regenerationTargetIndex]!)
-      ) {
+      const regenerationTarget = regenerationTargetIndex === undefined
+        ? undefined
+        : sourceTurns[regenerationTargetIndex];
+      if (regenerationTarget && !isTerminalTurn(regenerationTarget)) {
         throw new CodexProtocolError("fork source turn is not terminal");
       }
       const regeneratesInitialTurn = regenerationTargetIndex === 0;
@@ -1969,8 +1969,7 @@ export class AppServerProcessPool implements CoreToolTurnAuthorizer {
         );
         baselineTurnIds = [];
         managed.knownTurnIds = new Set();
-      } else if (regenerationTargetIndex !== null) {
-        const precedingTurnId = sourceTurns[regenerationTargetIndex - 1]!.id;
+      } else if (regenerationTarget) {
         const expectedBaselineTurnIds = sourceTurns
           .slice(0, regenerationTargetIndex)
           .map((turn) => turn.id);
@@ -1980,7 +1979,7 @@ export class AppServerProcessPool implements CoreToolTurnAuthorizer {
           isModelSwitch ? sourceThreadModel! : input.model,
           paths.workspace,
           {
-            lastTurnId: precedingTurnId,
+            beforeTurnId: regenerationTarget.id,
             modelConfig:
               (isModelSwitch
                 ? input.modelTransitionSource?.provider
@@ -2405,7 +2404,7 @@ export class AppServerProcessPool implements CoreToolTurnAuthorizer {
     model: string,
     workspace: string,
     options: {
-      lastTurnId?: string;
+      beforeTurnId?: string;
       modelConfig?: ThreadModelConfig;
     } = {},
   ): Promise<ThreadForkResponse> {
@@ -2417,7 +2416,7 @@ export class AppServerProcessPool implements CoreToolTurnAuthorizer {
       "thread/fork",
       {
         threadId: sourceThreadId,
-        ...(options.lastTurnId ? { lastTurnId: options.lastTurnId } : {}),
+        ...(options.beforeTurnId ? { beforeTurnId: options.beforeTurnId } : {}),
         deferGoalContinuation: true,
         ...linkSenseThreadRuntimeOverrides(
           model,
