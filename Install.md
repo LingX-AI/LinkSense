@@ -156,7 +156,7 @@ management launchers use the same proxy allowlist for diagnostics and upgrades.
 ### Choose the agent runtime at installation
 
 For a new Core or Full installation, open the site and create the first
-administrator. Choose Codex, Pi, or DeepSeek Harness (DSH), then configure a
+administrator. Choose Codex, Pi, or DeepSeek Harness, then configure a
 default chat model and test the connection. The setup resumes from saved
 settings if interrupted. No Agent environment variable is required.
 
@@ -169,21 +169,22 @@ package read-only and tests startup before saving your choice. If preparation
 fails, restore connectivity and retry in the same screen. Cached packages are
 reused across restarts. No CLI or package manager setup is required on the host.
 
-All three
-Agents stream replies, accept follow-up messages, and can be cancelled. Pi and
-DSH read and write files and run commands in the task workspace through their
-builtin tools, and they use the same LinkSense core business tools as Codex:
-attachments, knowledge-base selection, file delivery, web search, image
-generation, sites, and application development. A write that needs an
-in-chat confirmation form, such as deleting or publishing a site, returns an
-explicit error on Pi and DSH instead of opening the form. Codex-native features
-— Skills, personal MCP servers, Plans, Goals, scheduled automations, side
-chats, forking, and steering — still require Codex. DSH is a preview.
+All three Agents stream replies, accept follow-up messages, and can be cancelled.
+Pi and DeepSeek Harness can read and write files and run commands in the task
+workspace. All three support attachments, knowledge-base selection, file
+delivery, web search, image generation, sites, and application development.
+Actions that need an in-chat confirmation form, such as deleting or publishing
+a site, return an explicit error on Pi and DeepSeek Harness. Skills, personal
+MCP servers, Plans, Goals, scheduled automations, side chats, forking, and
+steering still require Codex. DeepSeek Harness is a preview.
 
 After an upgrade, existing installations skip setup and retain the saved
 default, falling back to the installed `LINKSENSE_AI_HARNESS` value or Codex.
 The Controller prepares that Agent automatically. When rerunning an installer,
-preserve any existing installation override. Administrators can switch under
+preserve any existing installation override. Administrators upgrading from a
+single-Agent installation see a guide with the current default and a link to
+settings. Closing the guide or following the link dismisses it for that
+administrator in that browser without changing the default. Switch under
 **Settings → Administration → Default Agent**. New tasks use the new default.
 Existing tasks keep their original Agent and download its package if needed.
 
@@ -203,10 +204,11 @@ and retains the update preferences. Older installations need a product upgrade
 to gain this feature. Host development and installations without a verification
 key display the bundled versions in read-only mode.
 
-Host development (`pnpm dev:host`) offers the same three Agents. It freezes the
-pinned DSH installation under `LINKSENSE_USER_DATA_ROOT/.dsh-runtime` on first
-start and reuses it while the pin is unchanged. That runtime then runs as your
-own user without container isolation, like every other host worker.
+Host development (`pnpm dev:host`) offers the same three Agents. On first start
+it installs the pinned DeepSeek Harness version under
+`LINKSENSE_USER_DATA_ROOT/.dsh-runtime` and reuses it while the pin is unchanged.
+That runtime runs as your own user without container isolation, like every
+other host worker.
 
 The installer pulls pinned images, initializes the selected deployment, starts
 services, runs readiness checks, and prints the real address and initialization

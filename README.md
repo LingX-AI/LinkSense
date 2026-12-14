@@ -37,7 +37,7 @@ Help me install and start LinkSense Core by following https://linksense.org/raw/
 ```
 
 For a manual installation, choose [Core](https://linksense.org/doc/deploy/core/) or [Full](https://linksense.org/doc/deploy/full/). The site covers host checks, Docker requirements, installation commands, and [first-time setup](https://linksense.org/doc/deploy/first-setup/).
-After installation, the first administrator [chooses Codex, Pi, or DSH](./Install.md#choose-the-agent-runtime-at-installation) and tests a default chat model. The server downloads and verifies the selected Agent on demand. Upgrades keep the existing default.
+After installation, the first administrator [chooses Codex, Pi, or DeepSeek Harness](./Install.md#choose-the-agent-runtime-at-installation) and tests a default chat model. The server downloads and verifies the selected Agent on demand. Upgrades keep the existing default.
 
 ## Key features
 
