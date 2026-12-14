@@ -41,6 +41,12 @@ test("the Docker check retains the exact image supervisor command and production
   assert.ok(args.includes("--read-only") && args.includes("--init") && args.includes("no-new-privileges:true"));
   assert.ok(!args.includes("--volume") && !args.includes("--mount") && !args.includes("--privileged"));
 });
+test("the package smoke mounts only the verified directory and keeps it read-only", () => {
+  const args = workerIsolationArguments("worker:local", imageConfig, specification, "/cache/packages");
+  assert.deepEqual(args.filter((_, i) => args[i - 1] === "--mount"),
+    ["type=bind,source=/cache/packages,target=/opt/linksense/agents,readonly"]);
+  assert.throws(() => workerIsolationArguments("worker:local", imageConfig, specification, "/cache,rw"));
+});
 test("the Docker check rejects a missing supervisor SETPCAP, changed image entrypoint or weakened privilege policy", () => {
   for (const host of [{ CapAdd: caps.filter(cap => cap !== "SETPCAP") }, { CapDrop: [] }, { Privileged: true }, { SecurityOpt: [] }, { Tmpfs: { "/tmp": "rw,nosuid,nodev,mode=1777" } }]) {
     assert.throws(() => workerIsolationArguments("worker:local", imageConfig, { ...specification, HostConfig: { ...specification.HostConfig, ...host } }));

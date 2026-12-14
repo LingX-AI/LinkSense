@@ -152,6 +152,7 @@ jobs:
           sbom: true
       - name: Test isolation, native continuation and reverse compatibility
         env:
+          LINKSENSE_AGENT_RUNTIME_PUBLIC_KEY: ${{ vars.LINKSENSE_AGENT_RUNTIME_PUBLIC_KEY }}
           METADATA: ${{ steps.build.outputs.metadata }}
           PRODUCT: ${{ needs.prepare.outputs.product }}
           PREVIOUS: ${{ needs.prepare.outputs.previous }}
@@ -162,6 +163,8 @@ jobs:
           digest=$(jq -er '.worker["containerimage.digest"] | select(test("^sha256:[0-9a-f]{64}$"))' <<< "$METADATA")
           image="ghcr.io/lingx-ai/linksense-worker@$digest"
           docker pull "$image"
+          export LINKSENSE_SMOKE_AGENTS
+          LINKSENSE_SMOKE_AGENTS=$(bash scripts/stage-agent-packages.sh "$image")
           node scripts/worker-isolation-smoke.mjs "$image"
           docker run --rm --network none --entrypoint node "$image" /opt/linksense/tooling/verify-kernel-headers.mjs
           for old in "$PRODUCT" "$PREVIOUS"; do

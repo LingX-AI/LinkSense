@@ -528,7 +528,7 @@ test("publication requires all three agent runtimes in Core and Full on both nat
 
 for (const [version, apiStatus, accepted, expected = version] of [
   ["v0.3.5", 0, true], ["", 0, true], ["", 1, false], ["invalid-tag", 0, false],
-  ["agent-runtime-v0.8.1\nagent-runtime-v0.8.0\nv0.3.5\nv0.3.4", 0, true, "v0.3.5"],
+  ["agent-packages-v0.8.2\nagent-runtime-v0.8.1\nagent-runtime-v0.8.0\nv0.3.5\nv0.3.4", 0, true, "v0.3.5"],
   ["agent-runtime-v0.8.1\nv0.3.5", 1, false],
 ]) {
   test(`upgrade baseline discovery handles ${JSON.stringify(version)} with API status ${apiStatus}`, t => {

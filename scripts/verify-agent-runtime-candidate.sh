@@ -36,6 +36,14 @@ docker image inspect "$prefix-worker" "$image" | jq -e --arg arch "$native" '
   .[0].RootFS.Layers as $base | ($base | length) > 0 and
   .[1].RootFS.Layers[:($base | length)] == $base and all(.[]; .Architecture == $arch)'
 docker image inspect --format '{{.Architecture}} {{.Id}} {{.Size}}' "$prefix-node" "$prefix-worker" "$prefix-controller" "$image"
+stage_packages() {
+  docker buildx build --builder default --platform "linux/$native" -f "$2/deploy/docker/Dockerfile.runner" \
+    --build-arg "BASELINE_NODE_IMAGE=$prefix-node" --build-arg "BASELINE_WORKER_IMAGE=$prefix-worker" \
+    --target agent-packages --output "type=local,dest=$RUNNER_TEMP/$1-packages" "$2" >&2
+  bash scripts/stage-agent-packages.sh "$1" "$RUNNER_TEMP/$1-packages"
+}
+export LINKSENSE_SMOKE_AGENTS LINKSENSE_SMOKE_PREVIOUS_AGENTS
+LINKSENSE_SMOKE_AGENTS=$(stage_packages "$image" .)
 node scripts/worker-isolation-smoke.mjs "$image"
 if [[ -z "$previous" ]]; then exit 0; fi
 
@@ -64,5 +72,6 @@ writeFileSync(join(root, "src/versions.ts"),
   'export const AGENT_RUNTIME_VERSION = {version: metadata.version, components: AI_HARNESS_VERSIONS} as const;\n');
 JS
 "${runtime[@]}" --target worker -t "$prefix-before" "$scratch"
+LINKSENSE_SMOKE_PREVIOUS_AGENTS=$(stage_packages "$prefix-before" "$scratch")
 version=$(node -p 'require("./packages/ai-adapter/package.json").version')
 bash scripts/agent-runtime-history-smoke.sh "$prefix-before" "$image" "$version"

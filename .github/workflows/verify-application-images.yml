@@ -124,6 +124,7 @@ jobs:
           sudo apt-get install --yes --no-install-recommends ffmpeg
       - name: Check inherited tools, native libraries and packaged application identity
         env:
+          LINKSENSE_AGENT_RUNTIME_PUBLIC_KEY: ${{ vars.LINKSENSE_AGENT_RUNTIME_PUBLIC_KEY }}
           ROLE: ${{ matrix.application.name }}
           ARCHITECTURE: ${{ matrix.platform.architecture }}
           IMAGE: linksense-preflight-${{ matrix.application.name }}:local
@@ -143,6 +144,8 @@ jobs:
             migrate) docker run --rm --pull never --network none --env DATABASE_URL=postgresql://build:build@127.0.0.1:5432/build --entrypoint ./node_modules/.bin/prisma "$IMAGE" --version ;;
             runner) docker run --rm --network none --entrypoint node "$IMAGE" --version ;;
             worker)
+              export LINKSENSE_SMOKE_AGENTS
+              LINKSENSE_SMOKE_AGENTS=$(bash scripts/stage-agent-packages.sh "$IMAGE")
               node scripts/worker-isolation-smoke.mjs "$IMAGE"
               docker run --rm --network none --entrypoint node "$IMAGE" /opt/linksense/tooling/verify-kernel-headers.mjs
               ;;

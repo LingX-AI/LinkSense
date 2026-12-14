@@ -18,7 +18,7 @@ const specificationProbe = `
   console.log(JSON.stringify({ User, HostConfig }));
 `;
 
-export function workerIsolationArguments(image, imageConfig, specification) {
+export function workerIsolationArguments(image, imageConfig, specification, packages) {
   assert.equal(imageConfig.User, specification.User);
   assert.equal(specification.User, "0:1000");
   assert.ok(Array.isArray(imageConfig.Cmd) && imageConfig.Cmd.every(value => typeof value === "string"));
@@ -40,6 +40,10 @@ export function workerIsolationArguments(image, imageConfig, specification) {
   for (const cap of host.CapAdd) args.push("--cap-add", cap);
   for (const option of host.SecurityOpt) args.push("--security-opt", option);
   for (const [target, options] of Object.entries(host.Tmpfs)) args.push("--tmpfs", `${target}:${options}`);
+  if (packages !== undefined) {
+    assert.ok(path.isAbsolute(packages) && !/[,\r\n]/u.test(packages), "Invalid Agent package source");
+    args.push("--mount", "type=bind,source=" + packages + ",target=/opt/linksense/agents,readonly");
+  }
   args.push("--entrypoint", imageConfig.Cmd[0], image,
     ...imageConfig.Cmd.slice(1, -1), "/opt/linksense/worker-isolation-smoke.mjs", "/app");
   return args;
@@ -49,12 +53,12 @@ async function runDocker(args) {
   return execute("docker", args, { encoding: "utf8", timeout: 130_000, maxBuffer: 1_048_576 });
 }
 
-export async function assertWorkerImageIsolation(image, run = runDocker) {
+export async function assertWorkerImageIsolation(image, run = runDocker, packages) {
   assert.ok(typeof image === "string" && image.length > 0 && !image.startsWith("-"), "a local Worker image is required");
   const { stdout: config } = await run(["image", "inspect", "--format", "{{json .Config}}", image]);
   const { stdout: specification } = await run(["run", "--rm", "--pull", "never", "--network", "none",
     "--entrypoint", "node", image, "--input-type=module", "--eval", specificationProbe]);
-  const result = await run(workerIsolationArguments(image, JSON.parse(config), JSON.parse(specification)));
+  const result = await run(workerIsolationArguments(image, JSON.parse(config), JSON.parse(specification), packages));
   const proof = JSON.parse(result.stdout);
   assert.equal(proof.capabilitiesCleared, true);
   assert.equal(proof.privilegeEscalationDenied, true);
@@ -65,5 +69,5 @@ export async function assertWorkerImageIsolation(image, run = runDocker) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
-  console.log(JSON.stringify(await assertWorkerImageIsolation(process.argv[2])));
+  console.log(JSON.stringify(await assertWorkerImageIsolation(process.argv[2], runDocker, process.env.LINKSENSE_SMOKE_AGENTS)));
 }
