@@ -39,6 +39,7 @@ func TestLocaleAndOutput(t *testing.T) {
 	}
 	for _, lang := range languages {
 		for _, e := range []event{
+			{Type: "startup", Available: 6120, Required: 6144}, {Type: "startup", Available: 7000, Required: 3392},
 			{Type: "layer", Image: "DOCLING", Layer: "aaaa", Rate: 14332, Bytes: 338800, Size: 1000000},
 			{Type: "stage", Step: 4, Total: 7}, {Type: "stage", Step: 8, Total: 9},
 			{Type: "network", Code: "credentials", Source: "fail"}, {Type: "image", Image: "GATEWAY", Source: "cache"},

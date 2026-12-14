@@ -84,7 +84,7 @@ func (m *managerUI) details(width int) []string {
 		if f.Type == "status" {
 			status = true
 		}
-		if m.screen == result && m.exit == 0 && (f.Type == "images" || f.Type == "memory" || f.Type == "storage") {
+		if m.screen == result && m.exit == 0 && (f.Type == "images" || f.Type == "memory" || f.Type == "startup" || f.Type == "storage") {
 			continue
 		}
 		if m.target.Action == "install" && (f.Type == "release" || f.Type == "port") {

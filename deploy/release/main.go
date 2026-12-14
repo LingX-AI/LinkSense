@@ -156,6 +156,10 @@ func runManager(args []string) int {
 	if outputErr != nil && code == 0 {
 		return 74
 	}
+	if !o.json && code == 0 && o.Action == "install" {
+		fmt.Fprintln(os.Stdout, uiLabels["address"].get(o.lang), " linksense address")
+		fmt.Fprintln(os.Stdout, labels["credential"].get(o.lang))
+	}
 	return code
 }
 

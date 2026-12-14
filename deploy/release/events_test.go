@@ -8,6 +8,11 @@ import (
 )
 
 func TestEventBoundary(t *testing.T) {
+	if e, ok := parseEvent("startup 3391 3392"); !ok || e.Available != 3391 || e.Required != 3392 {
+		t.Error("cold-start admission must be distinct from Docker allocation")
+	} else if !strings.Contains(formatEvent("zh-CN", e), "还差 1 MiB") {
+		t.Error("show how much memory to free before retrying")
+	}
 	good := []string{"stage 2 7", "stage 9 9", "memory 8100 8192", "storage 0 2048", "release v0.3.16 " + strings.Repeat("f", 64), "images 0 11", "image LINKSENSE_API cache", "pull DOCLING origin", "network credentials fail", "failure postgres_backup", "probe full", "port 18081", "deferred storage", "layer GATEWAY 0badbee1 12345 5000000"}
 	for _, s := range good {
 		if _, ok := parseEvent(s); !ok {
@@ -53,6 +58,7 @@ func TestMachineEventsIncludeMeaningfulZeros(t *testing.T) {
 		key string
 	}{
 		{event{Type: "finish"}, "exit_code"}, {event{Type: "images"}, "missing"}, {event{Type: "storage"}, "available_mib"},
+		{event{Type: "startup"}, "available_mib"},
 	} {
 		var out strings.Builder
 		if err := writeEvent(json.NewEncoder(&out), tc.e); err != nil || !strings.Contains(out.String(), `"`+tc.key+`":0`) {

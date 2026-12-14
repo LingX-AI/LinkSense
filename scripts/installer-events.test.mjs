@@ -68,6 +68,7 @@ case "$1:$2:$3" in
   info:--format:'{{.Architecture}}') echo x86_64 ;;
   info:--format:'{{.DockerRootDir}}') echo "$DIR" ;;
   info:--format:'{{.Driver}}') echo overlay2 ;;
+  info:--format:'{{.NCPU}}') echo 4 ;;
   info:--format:'{{.MemTotal}}') echo "\${MEMORY:-17179869184}" ;;
   info:--format:*) echo true ;;
   version:--format:*) echo 1.45 ;;
@@ -106,14 +107,33 @@ esac`)
 for (const host of ["Linux", "Darwin"]) {
   test(`${host} plan verifies immutable inputs and local cache without creating locks, pulling images or touching state`, async t => {
     const env = await planFixture(t, host)
-    const result = run([installer, "--plan"], env)
+    const result = host === "Linux" ? linuxPreview(env, 7000) : run([installer, "--plan"], env)
     assert.equal(result.status, 0, result.stderr)
     assert.deepEqual(result.events, [
       "stage 1 7", `memory 16384 ${host === "Linux" ? 8192 : 10240}`, "port 18081", "stage 2 7", `release v0.3.16 ${checksum}`, "stage 3 7",
+      ...(host === "Linux" ? ["startup 7000 3392"] : []),
       host === "Linux" ? "images 10 11" : "images 12 13", host === "Linux" ? "storage 32768 11904" : "deferred storage",
     ])
   })
 }
+
+function linuxPreview(env, availableMiB) {
+  // Exercise the same Linux memory reader on machines without /proc.
+  const script = path.join(env.DIR, "preview.sh")
+  writeFileSync(script, source.replace("host_mem_available_mib < /proc/meminfo", 'host_mem_available_mib < "$DIR/meminfo"'))
+  writeFileSync(path.join(env.DIR, "linksense-host.sh"), readFileSync(path.join(release, "linksense-host.sh")))
+  writeFileSync(path.join(env.DIR, "meminfo"), `MemAvailable: ${availableMiB * 1024} kB\n`)
+  return run([script, "--plan"], env)
+}
+
+test("Linux preview refuses a cold start with sufficient Docker allocation but insufficient free memory", async t => {
+  const env = await planFixture(t, "Linux")
+  for (const [edition, floor] of [["core", 3392], ["full", 6144]]) {
+    const result = linuxPreview({ ...env, LINKSENSE_INSTALL_EDITION: edition }, floor - 1)
+    assert.notEqual(result.status, 0)
+    assert.deepEqual(result.events.slice(-2), [`startup ${floor - 1} ${floor}`, "failure memory"])
+  }
+})
 
 test("a manager plan never treats an invalid checksum, low memory or unknown arguments as permission to install", async t => {
   const env = await planFixture(t, "Linux")
@@ -254,7 +274,7 @@ LINKSENSE_ELASTICSEARCH_MEMORY_MB=2048
 validate_resource_budget fresh 1000`, {}, ["validate_resource_budget"])
   assert.notEqual(result.status, 0)
   assert.match(result.stderr, /available_mib=1000 required_mib=6144/u)
-  assert.deepEqual(result.events, ["failure memory"])
+  assert.deepEqual(result.events, ["startup 1000 6144", "failure memory"])
 })
 
 test("network diagnostics combine results without disclosing registries or credentials", () => {

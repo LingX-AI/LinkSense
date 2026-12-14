@@ -1353,7 +1353,7 @@ configure_full_resources() {
   done
 }
 
-write_env() {
+configure_fresh_resources() {
   fresh_available_mib=$(host_available_memory_mib)
   api_default_memory=1536
   api_default_heap=1024
@@ -1385,6 +1385,10 @@ write_env() {
   LINKSENSE_WORKER_CPUS=${LINKSENSE_WORKER_CPUS:-$worker_cpus}
   configure_full_resources "$cpu_count"
   validate_resource_budget fresh "$fresh_available_mib"
+}
+
+write_env() {
+  configure_fresh_resources
   LINKSENSE_PUBLIC_BASE_URL=$(detect_public_url)
   case "$LINKSENSE_PUBLIC_BASE_URL" in
     https://*) LINKSENSE_PUBLIC_SCHEME=https ;;
@@ -1477,6 +1481,7 @@ validate_resource_budget() {
     if [ "$EDITION" = full ]; then budget_startup_mib=6144
     elif [ "$budget_startup_mib" -lt 2048 ]; then budget_startup_mib=2048
     fi
+    if [ "${LINKSENSE_MANAGER_EVENTS:-}" = 1 ]; then host_event startup "$budget_available_mib" "$budget_startup_mib"; fi
     host_text memory_plan "$budget_engine_mib" "$budget_available_mib" "$budget_startup_mib" >&2
     [ "$budget_available_mib" -ge "$budget_startup_mib" ] || host_fail memory "available_mib=$budget_available_mib required_mib=$budget_startup_mib missing_mib=$((budget_startup_mib - budget_available_mib))"
   fi
@@ -2549,6 +2554,8 @@ install_action() {
     install_fresh=true
   fi
   if [ "${1:-}" = --plan ]; then
+    # Docker Desktop needs a container to read its VM's available memory.
+    if [ "$install_fresh" = true ] && [ "$HOST_OS" = Linux ]; then configure_fresh_resources; fi
     check_release_storage --plan
     return
   fi

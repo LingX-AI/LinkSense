@@ -441,7 +441,7 @@ export async function runInstallationSmoke({ assetDirectory, edition, reportDire
           const plan = await managed("plan")
           assert.ok(plan.some(event => event.type === "release" && event.version === report.version), "Plan changed release")
           assert.ok(plan.some(event => event.type === "port" && event.port === httpPort), "Plan changed port")
-          for (const type of ["memory", "storage", "images"]) assert.ok(plan.some(event => event.type === type), `Plan lacks ${type}`)
+          for (const type of ["memory", "startup", "storage", "images"]) assert.ok(plan.some(event => event.type === type), `Plan lacks ${type}`)
           assert.ok(!plan.some(event => ["image", "pull", "layer"].includes(event.type)), "Plan touched image transfers")
           await assert.rejects(lstat(installDirectory), { code: "ENOENT" })
           await checkDaemon()

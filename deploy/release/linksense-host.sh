@@ -459,7 +459,7 @@ host_text() {
 host_event() {
   [ "${LINKSENSE_MANAGER_EVENTS:-}" = 1 ] || return 0
   case "$1:$#" in
-    stage:3|memory:3|storage:3|images:3|port:2)
+    stage:3|memory:3|startup:3|storage:3|images:3|port:2)
       case "$2${3:-}" in ''|*[!0-9]*) return 0 ;; esac ;;
     release:3)
       case "$2" in *[!v0-9.]*) return 0 ;; esac

@@ -1854,6 +1854,7 @@ test("resource plans fall back to Simplified Chinese for unsupported languages",
 for (const [edition, available, api, heap, budget] of [["core", 3392, 1280, 896, 7488], ["core", 7680, 1280, 896, 7488], ["core", 12288, 1536, 1024, 8192], ["full", 10240, 2048, 1536, 21504], ["full", 24576, 2048, 1536, 21504]]) {
   test(`${edition} fresh profile accepts ${available} MiB while preserving a 4 GiB Worker and a bounded Node heap`, () => {
     const result = run(`
+${fn("configure_fresh_resources")}
 ${fn("write_env")}
 ${fn("configure_full_resources")}
 ${fn("validate_resource_budget")}

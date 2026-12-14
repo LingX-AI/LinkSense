@@ -60,7 +60,7 @@ func parseEvent(line string) (event, bool) {
 		}
 		e.Port = int(number(f[1]))
 		return e, e.Port > 0 && e.Port <= 65535
-	case "memory", "storage":
+	case "memory", "startup", "storage":
 		if len(f) != 3 {
 			break
 		}
@@ -105,10 +105,12 @@ func parseEvent(line string) (event, bool) {
 
 // Docker reports individual layer samples, not an aggregate byte total.
 // Drop the old attempt when a registry changes or a transfer restarts.
-type progress map[string]map[string]struct {
+type layerSample struct {
 	at    time.Time
 	bytes int64
 }
+
+type progress map[string]map[string]layerSample
 
 func (p progress) measure(e *event, now time.Time) {
 	switch e.Type {
@@ -117,19 +119,13 @@ func (p progress) measure(e *event, now time.Time) {
 	case "layer":
 		layers := p[e.Image]
 		if layers == nil || len(layers) > 512 {
-			layers = make(map[string]struct {
-				at    time.Time
-				bytes int64
-			})
+			layers = make(map[string]layerSample)
 			p[e.Image] = layers
 		}
 		if prev, ok := layers[e.Layer]; ok && e.Bytes > prev.bytes && now.Sub(prev.at) >= time.Second {
 			e.Rate = int64(float64(e.Bytes-prev.bytes) / now.Sub(prev.at).Seconds())
 		}
-		layers[e.Layer] = struct {
-			at    time.Time
-			bytes int64
-		}{now, e.Bytes}
+		layers[e.Layer] = layerSample{now, e.Bytes}
 	}
 }
 
@@ -146,7 +142,7 @@ func writeEvent(w *json.Encoder, e event) error {
 			event
 			Missing int `json:"missing"`
 		}{e, e.Missing})
-	case "memory", "storage":
+	case "memory", "startup", "storage":
 		return w.Encode(struct {
 			event
 			Available int64 `json:"available_mib"`

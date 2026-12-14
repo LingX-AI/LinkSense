@@ -58,9 +58,11 @@ var labels = map[string]translations{
 	"migrate":     {"应用配置并执行迁移", "Apply configuration and migrate", "Aplicar configuración y migrar", "Aplicar configuração e migrar", "Appliquer la configuration et migrer", "設定を適用して移行"},
 	"port":        {"访问端口", "HTTP port", "Puerto HTTP", "Porta HTTP", "Port HTTP", "HTTP ポート"},
 	"memory":      {"Docker 内存", "Docker memory", "Memoria de Docker", "Memória do Docker", "Mémoire Docker", "Docker メモリ"},
+	"startup":     {"当前可用内存", "Available memory", "Memoria disponible", "Memória disponível", "Mémoire disponible", "空きメモリ"},
+	"shortfall":   {"还差", "Short by", "Faltan", "Faltam", "Il manque", "不足"},
 	"storage":     {"可用磁盘", "Free disk", "Disco libre", "Disco livre", "Disque libre", "ディスク空き容量"},
 	"required":    {"需要", "required", "necesarios", "necessários", "requis", "必要"},
-	"deferred":    {"将在安装时检查虚拟机磁盘", "VM disk check deferred until installation", "El disco de la VM se comprobará al instalar", "O disco da VM será verificado na instalação", "Le disque de la VM sera vérifié à l’installation", "仮想マシンのディスクはインストール時に確認"},
+	"deferred":    {"安装时检查虚拟机可用内存和磁盘", "VM free memory and disk checked during installation", "La memoria y el disco libres de la VM se comprobarán al instalar", "A memória e o disco livres da VM serão verificados na instalação", "La mémoire et le disque disponibles dans la VM seront vérifiés à l’installation", "仮想マシンの空きメモリとディスクはインストール時に確認"},
 	"missing":     {"需要下载的镜像", "Images to fetch", "Imágenes por descargar", "Imagens para baixar", "Images à télécharger", "取得するイメージ"},
 	"mirror":      {"镜像源", "Mirror", "Réplica", "Espelho", "Miroir", "ミラー"},
 	"origin":      {"原仓库", "Origin", "Origen", "Origem", "Origine", "配布元"},
@@ -97,7 +99,10 @@ func formatEvent(lang string, e event) string {
 		return strings.TrimSpace(actionLabel(lang, e.Action) + " " + e.Edition)
 	case "stage":
 		return fmt.Sprintf("%d/%d  %s", e.Step, e.Total, t(stageKey(e)))
-	case "memory", "storage":
+	case "memory", "startup", "storage":
+		if e.Required > e.Available {
+			return fmt.Sprintf("%s  %s %d MiB  ·  %d/%d MiB", t(e.Type), t("shortfall"), e.Required-e.Available, e.Available, e.Required)
+		}
 		return fmt.Sprintf("%s  %d MiB  ·  %s %d MiB", t(e.Type), e.Available, t("required"), e.Required)
 	case "release":
 		return t("release") + "  " + e.Version
