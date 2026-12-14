@@ -315,6 +315,102 @@ describe("knowledge image projection", () => {
     )
   })
 
+  it("recovers ordered body images when Hybrid omits their docItems but retains placeholders", async () => {
+    const input = projectionFixture()
+    input.hybrid.chunks[0] = {
+      ...input.hybrid.chunks[0]!,
+      docItems: ["#/texts/0"],
+    }
+
+    const projection = await buildImageProjection({
+      ...input,
+      snapshot: createImageUnderstandingSnapshot(null),
+      runtime: null,
+      client: disabledClient(),
+      concurrency: 2,
+      projectionMaximumTokens: 3_000,
+    })
+
+    expect(projection.images.map((image) => image.childChunkIndex)).toEqual([0, 0])
+    const text = projection.chunks[0]!.text
+    const firstPosition = text.indexOf(input.assets[0]!.assetReferenceId)
+    const secondPosition = text.indexOf(input.assets[1]!.assetReferenceId)
+    expect(firstPosition).toBeGreaterThan(-1)
+    expect(secondPosition).toBeGreaterThan(firstPosition)
+    expect(text).not.toContain("![IMAGE]")
+  })
+
+  it("bounds recovered images by the surrounding exact chunk anchors", async () => {
+    const input = projectionFixture()
+    const thirdUri = "artifacts/third.png"
+    const pictures = Reflect.get(input.doclingJson, "pictures")
+    if (!Array.isArray(pictures)) throw new Error("Missing fixture pictures")
+    pictures.push(picture(2, thirdUri, 3))
+    input.assets.push({
+      assetReferenceId: createAssetReferenceId({
+        originalSha256: ORIGINAL_SHA256,
+        sourceUri: thirdUri,
+        safeSha256: THIRD_SAFE_SHA256,
+      }),
+      safeSha256: THIRD_SAFE_SHA256,
+      bytes: Buffer.from("third"),
+    })
+    input.hybrid.chunks = [
+      {
+        chunkIndex: 0,
+        text: "First ![IMAGE]",
+        rawText: "First ![IMAGE]",
+        numTokens: 3,
+        headings: ["First section"],
+        captions: [],
+        docItems: ["#/pictures/0"],
+        pageNumbers: [1],
+        metadata: {},
+      },
+      {
+        chunkIndex: 1,
+        text: "Recovered ![IMAGE]",
+        rawText: "Recovered ![IMAGE]",
+        numTokens: 3,
+        headings: ["Recovered section"],
+        captions: ["Recovered caption"],
+        docItems: ["#/texts/0"],
+        pageNumbers: [2],
+        metadata: {},
+      },
+      {
+        chunkIndex: 2,
+        text: "Third ![IMAGE]",
+        rawText: "Third ![IMAGE]",
+        numTokens: 3,
+        headings: ["Third section"],
+        captions: [],
+        docItems: ["#/pictures/2"],
+        pageNumbers: [3],
+        metadata: {},
+      },
+    ]
+
+    const projection = await buildImageProjection({
+      ...input,
+      snapshot: createImageUnderstandingSnapshot(null),
+      runtime: null,
+      client: disabledClient(),
+      concurrency: 2,
+      projectionMaximumTokens: 3_000,
+    })
+
+    expect(projection.images.map((image) => image.childChunkIndex)).toEqual([0, 1, 2])
+    expect(projection.images[1]).toMatchObject({
+      selfRef: "#/pictures/1",
+      pageNumber: 2,
+      headings: ["Recovered section"],
+      captions: ["Recovered caption"],
+    })
+    expect(projection.chunks[1]?.text).toContain(input.assets[1]!.assetReferenceId)
+    expect(projection.chunks[1]?.text).not.toContain("![IMAGE]")
+  })
+
   it("adds one objective multimodal description per image at that image's exact position", async () => {
     const input = projectionFixture()
     const client: ImageUnderstandingClient = {

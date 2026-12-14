@@ -263,18 +263,34 @@ function collectImageContexts(
   }
 
   const seen = new Set<string>()
-  const contexts: ImageContext[] = []
+  const exactChunks = new Map<string, HybridChunk>()
+  const unchunkedBody: ImageCandidate[] = []
   for (const candidate of candidates) {
     if (seen.has(candidate.selfRef)) throw invalidPosition()
     seen.add(candidate.selfRef)
     const matches = chunks.filter((chunk) =>
       chunk.docItems.includes(candidate.selfRef),
     )
-    if (matches.length === 0 && candidate.contentLayer !== "body") {
+    if (matches.length > 1) throw invalidPosition()
+    if (matches.length === 0) {
+      if (candidate.contentLayer === "body") unchunkedBody.push(candidate)
       continue
     }
-    if (matches.length !== 1) throw invalidPosition()
-    const chunk = matches[0]!
+    exactChunks.set(candidate.selfRef, matches[0]!)
+  }
+
+  const recoveredChunks = recoverUnchunkedBodyImages(
+    candidates,
+    exactChunks,
+    unchunkedBody,
+    chunks,
+  )
+  const contexts: ImageContext[] = []
+  for (const candidate of candidates) {
+    const chunk =
+      exactChunks.get(candidate.selfRef) ??
+      recoveredChunks.get(candidate.selfRef)
+    if (!chunk) continue
     contexts.push({
       selfRef: candidate.selfRef,
       sourceUri: candidate.sourceUri,
@@ -285,6 +301,73 @@ function collectImageContexts(
     })
   }
   return { candidates, contexts }
+}
+
+/**
+ * Some Hybrid results retain image placeholders but omit the corresponding
+ * picture docItems. Recover only placeholder-only chunks whose total coverage
+ * and document order are unambiguous; every other shape remains fail-closed.
+ */
+function recoverUnchunkedBodyImages(
+  candidates: readonly ImageCandidate[],
+  exactChunks: ReadonlyMap<string, HybridChunk>,
+  unchunkedBody: readonly ImageCandidate[],
+  chunks: readonly HybridChunk[],
+): Map<string, HybridChunk> {
+  const recovered = new Map<string, HybridChunk>()
+  if (unchunkedBody.length === 0) return recovered
+
+  const placeholderChunks: HybridChunk[] = []
+  for (const chunk of chunks) {
+    const hasExactImage = chunk.docItems.some((selfRef) =>
+      exactChunks.has(selfRef),
+    )
+    const rawCount = countPlaceholders(chunk.rawText)
+    const textCount = countPlaceholders(chunk.text)
+    if (!hasExactImage && rawCount > 0) {
+      if (rawCount !== textCount) throw invalidPosition()
+      for (let index = 0; index < rawCount; index += 1) {
+        placeholderChunks.push(chunk)
+      }
+    }
+  }
+  if (placeholderChunks.length !== unchunkedBody.length) {
+    throw invalidPosition()
+  }
+
+  const unchunkedRefs = new Set(
+    unchunkedBody.map((candidate) => candidate.selfRef),
+  )
+  const nextExactChunkIndexes = new Array<number | null>(candidates.length)
+  let nextExactChunkIndex: number | null = null
+  for (let index = candidates.length - 1; index >= 0; index -= 1) {
+    nextExactChunkIndexes[index] = nextExactChunkIndex
+    const exact = exactChunks.get(candidates[index]!.selfRef)
+    if (exact) nextExactChunkIndex = exact.chunkIndex
+  }
+
+  let previousExactChunkIndex: number | null = null
+  let placeholderIndex = 0
+  for (const [index, candidate] of candidates.entries()) {
+    const exact = exactChunks.get(candidate.selfRef)
+    if (exact) {
+      previousExactChunkIndex = exact.chunkIndex
+      continue
+    }
+    if (!unchunkedRefs.has(candidate.selfRef)) continue
+    const chunk = placeholderChunks[placeholderIndex]!
+    placeholderIndex += 1
+    const next = nextExactChunkIndexes[index] ?? null
+    if (
+      (previousExactChunkIndex !== null &&
+        chunk.chunkIndex <= previousExactChunkIndex) ||
+      (next !== null && chunk.chunkIndex >= next)
+    ) {
+      throw invalidPosition()
+    }
+    recovered.set(candidate.selfRef, chunk)
+  }
+  return recovered
 }
 
 function mapAssets(
@@ -330,9 +413,13 @@ function projectChunk(
   maximumTokens: number,
 ): HybridChunk {
   if (contexts.length === 0) return { ...chunk }
-  const imageSelfRefs = chunk.docItems.filter((selfRef) =>
+  const documentedSelfRefs = chunk.docItems.filter((selfRef) =>
     contexts.some((context) => context.selfRef === selfRef),
   )
+  const imageSelfRefs =
+    documentedSelfRefs.length === 0
+      ? contexts.map((context) => context.selfRef)
+      : documentedSelfRefs
   if (
     imageSelfRefs.length !== contexts.length ||
     countPlaceholders(chunk.rawText) !== contexts.length ||
