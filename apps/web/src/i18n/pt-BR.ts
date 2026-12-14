@@ -5145,6 +5145,9 @@ export const ptBR = {
       selectionRequired: "Escolha um agente padrão antes de começar a usar o LinkSense.",
       waitingForAdministrator:
         "Você poderá criar tarefas assim que um administrador escolher o agente padrão.",
+      guideTitle: "Agora você pode trocar o agente padrão",
+      guideDescription: "O agente padrão continua sendo {{current}}. Você pode trocá-lo a qualquer momento nas configurações. As tarefas existentes mantêm o agente original.",
+      guideAction: "Configurar agente",
       upgradeNotice: "O LinkSense foi atualizado. Você pode trocar o agente padrão aqui; {{current}} continua selecionado até você trocar.",
       goToSettings: "Escolher",
       save: "Salvar agente padrão",

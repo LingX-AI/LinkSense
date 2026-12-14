@@ -4775,6 +4775,9 @@ export const enUS = {
       selectionRequired: "Choose a default Agent before you start using LinkSense.",
       waitingForAdministrator:
         "An administrator must choose a default Agent before you can create tasks.",
+      guideTitle: "You can now switch the default Agent",
+      guideDescription: "Your default is still {{current}}. You can change it anytime in Settings. Existing tasks keep their original Agent.",
+      guideAction: "View Agent settings",
       upgradeNotice: "LinkSense was upgraded. You can change the default Agent here; {{current}} stays selected until you do.",
       goToSettings: "Choose Agent",
       save: "Save Default Agent",

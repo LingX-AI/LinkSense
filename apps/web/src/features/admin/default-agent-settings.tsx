@@ -122,6 +122,7 @@ export function DefaultAgentSettings({
           ? {
               ...current,
               ai_harness: settings.effective,
+              default_ai_harness_inherited: false,
               default_ai_harness_selection_required:
                 settings.selection_required,
             }

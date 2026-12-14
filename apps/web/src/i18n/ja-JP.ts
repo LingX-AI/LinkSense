@@ -5068,6 +5068,9 @@ export const jaJP = {
       selectionRequired: "LinkSense を使い始める前に、既定のエージェントを選択してください。",
       waitingForAdministrator:
         "管理者が既定のエージェントを選択すると、タスクを作成できるようになります。",
+      guideTitle: "既定のエージェントを変更できます",
+      guideDescription: "現在の既定は {{current}} です。設定からいつでも変更できます。既存のタスクでは引き続き元のエージェントを使用します。",
+      guideAction: "エージェント設定を見る",
       upgradeNotice: "システムが更新されました。ここで既定のエージェントを変更できます。変更しない間は {{current}} が使われます。",
       goToSettings: "選択する",
       save: "既定のエージェントを保存",

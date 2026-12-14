@@ -237,6 +237,9 @@ export const admin = {
     selectionRequired: "Choisissez un agent par défaut avant de commencer à utiliser LinkSense.",
     waitingForAdministrator:
       "Vous pourrez créer des tâches dès qu’un administrateur aura choisi un agent par défaut.",
+    guideTitle: "Vous pouvez changer d’agent par défaut",
+    guideDescription: "Votre agent par défaut reste {{current}}. Vous pouvez le changer à tout moment dans les paramètres. Les tâches existantes conservent leur agent d’origine.",
+    guideAction: "Paramètres de l’agent",
     upgradeNotice: "LinkSense a été mis à niveau. Vous pouvez changer l’agent par défaut ici ; {{current}} reste sélectionné tant que vous ne le faites pas.",
     goToSettings: "Choisir",
     save: "Enregistrer l’agent par défaut",

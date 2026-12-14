@@ -101,6 +101,9 @@ describe("i18n resources", () => {
         const path = `admin.aiHarness.${key}`
         const translated = i18n.getResource(locale, "translation", path)
         expect(translated, path).toBeTypeOf("string")
+        expect(interpolationTokens(translated), path).toEqual(
+          interpolationTokens(chinese)
+        )
         if (locale !== "zh-CN") expect(translated, path).not.toBe(chinese)
         expect(fallback.t(path, { lng: locale })).toBe(chinese)
       }

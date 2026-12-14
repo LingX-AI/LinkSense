@@ -4533,7 +4533,11 @@ describe("default Agent settings", () => {
     const { queryClient } = renderSettings("default-agent")
     queryClient.setQueryData(
       bootstrapQueryKey,
-      bootstrapSchema.parse({ initialized: true, ai_harness: "codex" })
+      bootstrapSchema.parse({
+        initialized: true,
+        ai_harness: "codex",
+        default_ai_harness_inherited: true,
+      })
     )
     const user = userEvent.setup()
     const save = await screen.findByRole("button", { name: "保存默认 Agent" })
@@ -4551,6 +4555,7 @@ describe("default Agent settings", () => {
     await waitFor(() =>
       expect(queryClient.getQueryData(bootstrapQueryKey)).toMatchObject({
         ai_harness: "pi",
+        default_ai_harness_inherited: false,
       })
     )
     expect(put).toHaveBeenCalledExactlyOnceWith({ harness: "pi" })

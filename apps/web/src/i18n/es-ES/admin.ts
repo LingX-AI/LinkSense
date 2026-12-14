@@ -248,6 +248,9 @@ export const adminMessages = {
       selectionRequired: "Elige un agente predeterminado antes de empezar a usar LinkSense.",
       waitingForAdministrator:
         "Podrás crear tareas cuando un administrador elija el agente predeterminado.",
+      guideTitle: "Ya puedes cambiar el agente predeterminado",
+      guideDescription: "{{current}} sigue siendo el agente predeterminado. Puedes cambiarlo cuando quieras en Ajustes. Las tareas existentes conservarán su agente original.",
+      guideAction: "Ver ajustes del agente",
       upgradeNotice: "LinkSense se ha actualizado. Puedes cambiar el agente predeterminado aquí; {{current}} sigue seleccionado hasta que lo cambies.",
       goToSettings: "Elegir",
       save: "Guardar agente predeterminado",
