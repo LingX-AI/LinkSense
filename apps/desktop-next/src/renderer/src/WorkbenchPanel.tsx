@@ -82,7 +82,7 @@ export function WorkbenchPanel({
                 <span>{t('workbench.published')}</span>
               </button>
             )}
-            <button type="button" className="icon-btn small" onClick={() => onReveal(active)} aria-label={t('workbench.revealInFinder')} title={t('workbench.revealInFinder')}>
+            <button type="button" className="icon-btn small" onClick={() => onReveal(active)} aria-label={t('workbench.revealInFolder')} title={t('workbench.revealInFolder')}>
               <FolderOpenIcon size={16} />
             </button>
             <button type="button" className="workbench-open" title={t('workbench.open')} aria-label={t('workbench.open')} onClick={() => onOpen(active)}>

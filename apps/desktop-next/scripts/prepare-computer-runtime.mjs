@@ -15,19 +15,24 @@ import { fileURLToPath } from 'node:url'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const target = join(root, 'resources', 'computer')
-const binary = join(target, 'bin', 'agent-desktop')
+const windows = process.platform === 'win32'
+const binary = join(target, 'bin', windows ? 'agent-desktop.exe' : 'agent-desktop')
 
 const runtimeUrl =
   'https://github.com/vercel-labs/agent-desktop/releases/download/v1.4.0/agent-desktop-v1.4.0'
 
 const artifacts = {
-  arm64: {
+  'darwin-arm64': {
     url: `${runtimeUrl}-aarch64-apple-darwin.tar.gz`,
     sha256: '39f611c44c6e1b3619356bc081f535030b3e096df7e8a39994eb9667417a6fb2',
   },
-  x64: {
+  'darwin-x64': {
     url: `${runtimeUrl}-x86_64-apple-darwin.tar.gz`,
     sha256: '4ebddfbb7f0bb46d6ae08a46f30a02a14943cef0a6bbdefcc5aa9508018c59f6',
+  },
+  'win32-x64': {
+    url: `${runtimeUrl}-x86_64-pc-windows-msvc.tar.gz`,
+    sha256: 'd06458d3780ff3e39816940d863e3e81cb3b5150ce35d9da482b36f0f832dcad',
   },
 }
 
@@ -40,7 +45,7 @@ async function ensureAttribution(artifact) {
   if (!existsSync(licensePath)) {
     const license = await fetch(
       'https://raw.githubusercontent.com/vercel-labs/agent-desktop/v1.4.0/LICENSE',
-      { redirect: 'follow' },
+      { redirect: 'follow', signal: AbortSignal.timeout(30_000) },
     )
     if (!license.ok) throw new Error(`License download failed: HTTP ${license.status}`)
     writeFileSync(licensePath, await license.text())
@@ -59,16 +64,19 @@ async function ensureAttribution(artifact) {
   }
 }
 
-if (process.platform !== 'darwin') {
-  console.log('[computer] agent-desktop runtime is currently prepared for macOS only')
+if (process.platform !== 'darwin' && !windows) {
+  console.log('[computer] agent-desktop runtime is prepared on macOS and Windows x64')
   process.exit(0)
 }
 
+const artifact = artifacts[`${process.platform}-${process.arch}`]
+if (!artifact) throw new Error(`Unsupported desktop target: ${process.platform}-${process.arch}`)
+
 if (existsSync(binary)) {
   try {
-    const version = execFileSync(binary, ['--version'], { encoding: 'utf8' }).trim()
+    const version = execFileSync(binary, ['--version'], { encoding: 'utf8', windowsHide: true, timeout: 10_000 }).trim()
     if (version === 'agent-desktop 1.4.0') {
-      await ensureAttribution(artifacts[process.arch])
+      await ensureAttribution(artifact)
       console.log('[computer] agent-desktop 1.4.0 is ready')
       process.exit(0)
     }
@@ -77,16 +85,11 @@ if (existsSync(binary)) {
   }
 }
 
-const artifact = artifacts[process.arch]
-if (!artifact) {
-  throw new Error(`Unsupported macOS architecture: ${process.arch}`)
-}
-
 mkdirSync(join(target, 'bin'), { recursive: true })
 const work = mkdtempSync(join(tmpdir(), 'linksense-computer-runtime-'))
 try {
   console.log(`[computer] downloading agent-desktop 1.4.0 for ${process.arch}`)
-  const response = await fetch(artifact.url, { redirect: 'follow' })
+  const response = await fetch(artifact.url, { redirect: 'follow', signal: AbortSignal.timeout(120_000) })
   if (!response.ok) throw new Error(`Download failed: HTTP ${response.status}`)
   const bytes = Buffer.from(await response.arrayBuffer())
   const digest = createHash('sha256').update(bytes).digest('hex')
@@ -96,12 +99,13 @@ try {
   const archive = join(work, 'agent-desktop.tar.gz')
   writeFileSync(archive, bytes)
   execFileSync('tar', ['-xzf', archive, '-C', work], { stdio: 'inherit' })
-  for (const name of ['agent-desktop', 'agent-desktop-macos-helper']) {
+  const executables = windows ? ['agent-desktop.exe'] : ['agent-desktop', 'agent-desktop-macos-helper']
+  for (const name of executables) {
     const source = join(work, name)
     if (!existsSync(source)) throw new Error(`Runtime archive is missing ${name}`)
     const destination = join(target, 'bin', name)
     copyFileSync(source, destination)
-    chmodSync(destination, 0o755)
+    if (!windows) chmodSync(destination, 0o755)
   }
   await ensureAttribution(artifact)
   console.log('[computer] agent-desktop 1.4.0 prepared')

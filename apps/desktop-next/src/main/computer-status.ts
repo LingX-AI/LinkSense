@@ -14,6 +14,7 @@ export const emptyComputerPermissions = (): ComputerPermissions => ({
 
 function permissionState(value: unknown): ComputerPermissionState {
   if (value === 'granted') return 'granted'
+  if (value === 'not_required') return 'notRequired'
   if (
     value === 'missing' ||
     value === 'denied' ||

@@ -42,6 +42,16 @@ test('parses Markdown file destinations without hard-coding repository names', (
   assert.equal(markdownFileReference('#overview'), null)
 })
 
+test('Windows file links retain drive letters, Unicode, spaces and source locations', () => {
+  assert.deepEqual(markdownFileReference('file:///C:/My%20Project/文件.txt#L12C4'), {
+    path: 'C:/My Project/文件.txt', line: 12, column: 4,
+  })
+  assert.deepEqual(markdownFileReference('D:\\My Project\\文件.txt:7'), {
+    path: 'D:\\My Project\\文件.txt', line: 7,
+  })
+  assert.equal(markdownFileReference('file://remote/share/file.txt'), null)
+})
+
 test('inline code only offers path-shaped tokens to the authoritative project resolver', () => {
   assert.deepEqual(inlineFileReference('SUMMARY.md'), { path: 'SUMMARY.md' })
   assert.deepEqual(inlineFileReference('src/auth.js:42'), { path: 'src/auth.js', line: 42 })

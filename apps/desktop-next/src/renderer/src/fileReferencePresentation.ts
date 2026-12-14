@@ -24,7 +24,9 @@ export function markdownFileReference(value: string): ProjectFileReference | nul
   if (target.startsWith('file://')) {
     try {
       const url = new URL(target)
-      target = `${url.pathname}${url.hash}`
+      if (url.hostname) return null
+      // file:///C:/... includes a URL prefix slash that is not part of the drive path.
+      target = url.pathname.replace(/^\/(?=[a-z]:\/)/i, '') + url.hash
     } catch {
       return null
     }

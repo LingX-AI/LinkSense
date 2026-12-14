@@ -487,7 +487,7 @@ export const ptBR: Messages = {
       feedback: "Acompanhe o andamento dos comentários enviados.",
       connection: "Conecte-se a uma instância do LinkSense e entre.",
       models: "Use o modelo do servidor ou configure um provedor para tarefas locais.",
-      device: "Gerencie a continuidade, os ambientes locais e as permissões do macOS.",
+      device: "Gerencie a continuidade, os ambientes locais e as permissões do sistema.",
       updates: "Confira a versão instalada e procure atualizações.",
     },
     notifications: {
@@ -573,7 +573,12 @@ export const ptBR: Messages = {
       guideFailed:
         'Não foi possível abrir o guia. Ative esta permissão nos Ajustes do Sistema.',
       blocked: 'Desbloqueie este Mac e tente novamente.',
-      nonMac: '“Uso do computador” só está disponível no macOS.',
+      windowsDescription: 'Confira se esta sessão do Windows permite controlar aplicativos e capturar a tela. Cada ação requer sua aprovação.',
+      windowsAutomation: 'Automação da interface',
+      windowsCapture: 'Captura de tela',
+      windowsRecovery: 'Desbloqueie a área de trabalho do Windows e verifique novamente. Se o acesso continuar indisponível, contate o administrador.',
+      windowsReady: 'Disponível',
+      windowsUnavailable: 'Indisponível',
       checkFailed: 'Não foi possível verificar as permissões do sistema. Tente novamente.',
       review: 'Escolha se deseja permitir esta ação.',
       taskNeeds: 'Ative “{{permission}}” no macOS antes de confirmar esta ação.',
@@ -876,8 +881,7 @@ export const ptBR: Messages = {
   filePreview: {
     truncated: 'Prévia truncada em 1 MB',
     unavailable: 'Este tipo de arquivo não pode ser pré-visualizado',
-    unavailableHint:
-      'Abra no aplicativo padrão ou mostre no Finder.',
+    unavailableHint: 'Abra o arquivo no aplicativo padrão ou mostre-o na pasta.',
     openFile: 'Abrir {{name}}',
     cloudAria: 'Prévia do arquivo na nuvem',
     saved: 'Arquivo salvo',
@@ -900,7 +904,7 @@ export const ptBR: Messages = {
     closeTab: 'Fechar {{name}}',
     newBrowserTab: 'Nova aba do navegador',
     published: 'Publicado',
-    revealInFinder: 'Mostrar no Finder',
+    revealInFolder: 'Mostrar na pasta',
     open: 'Abrir',
     hidePanel: 'Ocultar painel de prévia',
   },

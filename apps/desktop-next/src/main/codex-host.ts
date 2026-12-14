@@ -46,10 +46,12 @@ export class CodexHostClient {
         : nodeRequire.resolve('@openai/codex/bin/codex.js')
       const child = nativeBinary
         ? spawn(nativeBinary, ['app-server'], {
+            windowsHide: true,
             env: this.env,
             stdio: ['pipe', 'pipe', 'pipe'],
           })
         : spawn(process.execPath, [codexBin, 'app-server'], {
+            windowsHide: true,
             env: { ...this.env, ELECTRON_RUN_AS_NODE: '1' },
             stdio: ['pipe', 'pipe', 'pipe'],
           })

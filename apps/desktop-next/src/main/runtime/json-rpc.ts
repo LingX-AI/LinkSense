@@ -27,6 +27,7 @@ export class JsonRpcProcess {
     this.receive = receive
     this.onExit = onExit
     this.child = spawn(command, args, {
+      windowsHide: true,
       stdio: ['pipe', 'pipe', 'pipe'],
       env: { ...env, ELECTRON_RUN_AS_NODE: '1' },
     })

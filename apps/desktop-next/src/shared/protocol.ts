@@ -128,7 +128,7 @@ export interface CodexHostCapabilities {
 }
 
 export type ComputerGuideResult = 'granted' | 'closed' | 'failed' | 'busy' | 'blocked'
-export type ComputerPermissionState = 'granted' | 'missing' | 'unknown'
+export type ComputerPermissionState = 'granted' | 'notRequired' | 'missing' | 'unknown'
 
 export interface ComputerPermissions {
   accessibility: ComputerPermissionState

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import type { ComputerPermissionTarget } from '../../shared/computer-permissions'
+import { computerPermissionReady, type ComputerPermissionTarget } from '../../shared/computer-permissions'
 import type { ComputerStatus } from '../../shared/protocol'
 import { normalizeLanguage } from './i18n/language'
 
@@ -30,7 +30,7 @@ export function useComputerAccess(target: 'settings' | ComputerPermissionTarget 
     latestCheck.current = null
     setStatus(next)
     setChecking(false)
-    if (target && target !== 'settings' && next?.permissions[target] !== 'granted') setNeeded(true)
+    if (target && target !== 'settings' && !computerPermissionReady(next, target)) setNeeded(true)
     const panel = active.current
     if (panel && next?.permissions[panel.permission] === 'granted') void dismiss(panel.id)
   }, [target])
@@ -78,7 +78,7 @@ export function useComputerAccess(target: 'settings' | ComputerPermissionTarget 
 
   const message = !status
     ? checking ? 'checking' : 'checkFailed'
-    : status.platform !== 'darwin' ? 'nonMac' : !status.available ? 'unavailable' : null
+    : !status.available ? 'unavailable' : null
 
   return { status, checking, guiding, error, message, needed, guide, stop, recheck }
 }

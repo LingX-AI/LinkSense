@@ -1,9 +1,8 @@
 import { resolveLocale, type SupportedLocale } from './locale.ts'
 
-export type DiagnosticPermission =
-  | 'granted'
-  | 'missing'
-  | 'unknown'
+import type { ComputerPermissionState } from '../shared/protocol'
+
+export type DiagnosticPermission = ComputerPermissionState
 
 export interface DiagnosticsSnapshot {
   appVersion: string

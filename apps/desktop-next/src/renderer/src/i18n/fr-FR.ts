@@ -488,7 +488,7 @@ export const frFR: Messages = {
       feedback: "Suivez les commentaires que vous avez envoyés.",
       connection: "Connectez une instance LinkSense et identifiez-vous.",
       models: "Suivez le modèle du serveur ou configurez un fournisseur pour les tâches locales.",
-      device: "Gérez la reprise des tâches, les runtimes locaux et les autorisations macOS.",
+      device: "Gérez la reprise des tâches, les runtimes locaux et les autorisations du système.",
       updates: "Consultez la version installée et recherchez des mises à jour.",
     },
     notifications: {
@@ -574,7 +574,12 @@ export const frFR: Messages = {
       guideFailed:
         'Impossible d’ouvrir le guide. Activez cette autorisation dans Réglages Système.',
       blocked: 'Déverrouillez ce Mac et réessayez.',
-      nonMac: 'La fonction « Utilisation de l’ordinateur » est réservée à macOS.',
+      windowsDescription: 'Vérifiez si cette session Windows permet de contrôler les applications et de capturer l’écran. Chaque action nécessite votre accord.',
+      windowsAutomation: 'Automatisation de l’interface',
+      windowsCapture: 'Capture d’écran',
+      windowsRecovery: 'Réessayez après avoir déverrouillé Windows. Si l’accès reste impossible, contactez votre administrateur.',
+      windowsReady: 'Disponible',
+      windowsUnavailable: 'Indisponible',
       checkFailed: 'Impossible de vérifier les autorisations système. Réessayez.',
       review: 'Indiquez si vous autorisez cette action.',
       taskNeeds: 'Activez « {{permission}} » dans macOS avant de confirmer cette action.',
@@ -877,8 +882,7 @@ export const frFR: Messages = {
   filePreview: {
     truncated: 'Aperçu tronqué à 1 Mo',
     unavailable: 'Ce type de fichier ne peut pas être prévisualisé',
-    unavailableHint:
-      'Ouvrez-le dans l’application par défaut ou affichez-le dans le Finder.',
+    unavailableHint: 'Ouvrez le fichier dans l’application par défaut ou affichez-le dans son dossier.',
     openFile: 'Ouvrir {{name}}',
     cloudAria: 'Aperçu du fichier cloud',
     saved: 'Fichier enregistré',
@@ -901,7 +905,7 @@ export const frFR: Messages = {
     closeTab: 'Fermer {{name}}',
     newBrowserTab: 'Nouvel onglet du navigateur',
     published: 'Publié',
-    revealInFinder: 'Afficher dans le Finder',
+    revealInFolder: 'Afficher dans le dossier',
     open: 'Ouvrir',
     hidePanel: 'Masquer le panneau d’aperçu',
   },

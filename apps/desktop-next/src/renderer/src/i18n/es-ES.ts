@@ -487,7 +487,7 @@ export const esES: Messages = {
       feedback: "Consulta el progreso de tus comentarios enviados.",
       connection: "Conecta una instancia de LinkSense e inicia sesión.",
       models: "Usa el modelo del servidor o configura un proveedor para tareas locales.",
-      device: "Gestiona la continuidad, los entornos locales y los permisos de macOS.",
+      device: "Gestiona la continuidad, los entornos locales y los permisos del sistema.",
       updates: "Consulta la versión instalada y busca actualizaciones.",
     },
     notifications: {
@@ -573,7 +573,12 @@ export const esES: Messages = {
       guideFailed:
         'No se pudo abrir la guía. Activa este permiso en Ajustes del Sistema.',
       blocked: 'Desbloquea este Mac y vuelve a intentarlo.',
-      nonMac: '«Uso del ordenador» solo está disponible en macOS.',
+      windowsDescription: 'Comprueba si esta sesión de Windows permite controlar aplicaciones y hacer capturas de pantalla. Cada acción requiere tu aprobación.',
+      windowsAutomation: 'Automatización de la interfaz',
+      windowsCapture: 'Captura de pantalla',
+      windowsRecovery: 'Vuelve a comprobarlo con el escritorio de Windows desbloqueado. Si sigue sin funcionar, contacta con tu administrador.',
+      windowsReady: 'Disponible',
+      windowsUnavailable: 'No disponible',
       checkFailed: 'No se pudieron comprobar los permisos del sistema. Vuelve a intentarlo.',
       review: 'Elige si permites esta acción.',
       taskNeeds: 'Activa «{{permission}}» en macOS antes de confirmar esta acción.',
@@ -876,8 +881,7 @@ export const esES: Messages = {
   filePreview: {
     truncated: 'Vista previa truncada a 1 MB',
     unavailable: 'Este tipo de archivo no se puede previsualizar',
-    unavailableHint:
-      'Ábrelo en la aplicación predeterminada o muéstralo en Finder.',
+    unavailableHint: 'Ábrelo en la aplicación predeterminada o muéstralo en su carpeta.',
     openFile: 'Abrir {{name}}',
     cloudAria: 'Vista previa del archivo en la nube',
     saved: 'Archivo guardado',
@@ -900,7 +904,7 @@ export const esES: Messages = {
     closeTab: 'Cerrar {{name}}',
     newBrowserTab: 'Nueva pestaña del navegador',
     published: 'Publicado',
-    revealInFinder: 'Mostrar en Finder',
+    revealInFolder: 'Mostrar en la carpeta',
     open: 'Abrir',
     hidePanel: 'Ocultar panel de vista previa',
   },

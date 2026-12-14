@@ -51,7 +51,7 @@ export class CoreClient extends EventEmitter {
 
   constructor(binary: string, args: string[]) {
     super()
-    this.child = spawn(binary, args, { stdio: ['pipe', 'pipe', 'pipe'] })
+    this.child = spawn(binary, args, { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] })
     // A simultaneous exit can close the pipe before stdin.end() is flushed.
     this.child.stdin?.on('error', () => this.kill())
 

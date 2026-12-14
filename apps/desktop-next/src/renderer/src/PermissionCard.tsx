@@ -5,6 +5,7 @@ import { IconFile, IconHand, IconTerminal } from './icons'
 import { approvalDiffRuns, permissionPresentation } from './permissionPresentation'
 import { ComputerApprovalAccess } from './ComputerAccess'
 import { useComputerAccess } from './useComputerAccess'
+import { computerPermissionReady } from '../../shared/computer-permissions'
 import './decisionCards.css'
 
 // Approval payloads can contain a large patch. Only materialize expanded previews.
@@ -44,7 +45,7 @@ export function PermissionCard({ request, agentName, onChoose }: {
   const access = useComputerAccess(computerPermission)
   const needsAccess = computerPermission !== null && (
     access.message !== null || access.guiding !== null || access.checking ||
-    access.status?.permissions[computerPermission] !== 'granted'
+    !computerPermissionReady(access.status, computerPermission)
   )
   const disabled = (option: typeof model.options[number]) =>
     option.disabled || (needsAccess && option.kind.startsWith('allow_'))

@@ -1,6 +1,6 @@
 import { CheckIcon, MonitorCogIcon, RefreshCwIcon, ShieldCheckIcon } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import type { ComputerPermissionTarget } from '../../shared/computer-permissions'
+import { computerPermissionReady, type ComputerPermissionTarget } from '../../shared/computer-permissions'
 import { SettingsSection } from './SettingsSection'
 import { type ComputerAccess, useComputerAccess } from './useComputerAccess'
 
@@ -33,15 +33,39 @@ export function ComputerAccessSettings() {
   const { t } = useTranslation()
   const access = useComputerAccess('settings')
   const { status, message, guiding, error } = access
+  const windows = status?.platform === 'win32'
   return (
     <SettingsSection id="settings-computer-heading" icon={MonitorCogIcon}
-      title={t('settings.computer.heading')} description={t('settings.computer.description')}>
+      title={t('settings.computer.heading')}
+      description={t(windows ? 'settings.computer.windowsDescription' : 'settings.computer.description')}>
       <div className="settings-card computer-permissions" aria-busy={access.checking}>
         {message || !status ? (
           <div className="settings-row">
             <div className="settings-copy" role="status"><span>{message && t(`settings.computer.${message}`)}</span></div>
-            {message !== 'nonMac' && <Recheck access={access} />}
+            <Recheck access={access} />
           </div>
+        ) : windows ? (
+          <>
+            {(['accessibility', 'screenRecording'] as const).map(permission => {
+              const ready = computerPermissionReady(status, permission)
+              return (
+                <div className="settings-row" key={permission} data-permission={permission}>
+                  <div className="settings-copy">
+                    <strong>{t(permission === 'accessibility' ? 'settings.computer.windowsAutomation' : 'settings.computer.windowsCapture')}</strong>
+                    {!ready && <span>{t('settings.computer.windowsRecovery')}</span>}
+                  </div>
+                  <span role="status" className={ready ? 'computer-granted' : 'computer-optional'}>
+                    {ready && <CheckIcon size={14} aria-hidden="true" />}
+                    {t(ready ? 'settings.computer.windowsReady' : 'settings.computer.windowsUnavailable')}
+                  </span>
+                </div>
+              )
+            })}
+            <div className="settings-row computer-identity">
+              {status.version && <span>agent-desktop {status.version}</span>}
+              <Recheck access={access} />
+            </div>
+          </>
         ) : (
           <>
             {(['accessibility', 'screenRecording', 'automation'] as const).map(permission => {
@@ -90,13 +114,15 @@ export function ComputerApprovalAccess({ permission, access }: {
   const { t } = useTranslation()
   const name = t(`settings.computer.${permission}`)
   const { status, guiding, message, error } = access
-  const granted = !message && status?.permissions[permission] === 'granted' && !guiding
+  const windows = status?.platform === 'win32'
+  const granted = !message && computerPermissionReady(status, permission) && !guiding
+  if (windows && granted) return null
   if (granted && !access.needed) return null
   return (
     <div className="approval-access">
       <ShieldCheckIcon size={15} aria-hidden="true" />
       <div role="status">
-        {message ? t(`settings.computer.${message}`) : granted ? (
+        {message ? t(`settings.computer.${message}`) : windows ? t('settings.computer.windowsRecovery') : granted ? (
           <>
             <strong>{t('settings.computer.taskGranted', { permission: name })}</strong>
             <span>{t('settings.computer.review')}</span>
@@ -109,8 +135,8 @@ export function ComputerApprovalAccess({ permission, access }: {
           </>
         )}
       </div>
-      {!message && !granted && <GuideAction access={access} permission={permission} />}
-      {message !== 'nonMac' && !granted && <Recheck access={access} />}
+      {!windows && !message && !granted && <GuideAction access={access} permission={permission} />}
+      {!granted && <Recheck access={access} />}
     </div>
   )
 }

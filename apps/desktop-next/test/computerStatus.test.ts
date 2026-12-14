@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { parseComputerStatus } from '../src/main/computer-status.ts'
+import { computerPermissionReady } from '../src/shared/computer-permissions.ts'
 import { questionForm } from '../src/main/runtime/protocol.ts'
 
 test('computer status maps macOS permission names to the product contract', () => {
@@ -26,6 +27,31 @@ test('computer status maps macOS permission names to the product contract', () =
       },
     },
   )
+})
+
+test('Windows reports capture without a permission prompt separately from UI Automation', () => {
+  const status = parseComputerStatus({ ok: true, data: {
+    permissions: {
+      accessibility: { state: 'denied' },
+      screen_recording: { state: 'not_required' },
+      automation: { state: 'not_required' },
+    },
+  } })
+  assert.deepEqual(status.permissions, {
+    accessibility: 'missing', screenRecording: 'notRequired', automation: 'notRequired',
+  })
+})
+
+test('only Windows capture may proceed to a user decision without an OS grant', () => {
+  const status = {
+    available: true, platform: 'win32', version: '1.4.0', bundleIdentifier: 'org.linksense.desktop',
+    permissions: { accessibility: 'notRequired', screenRecording: 'notRequired', automation: 'unknown' },
+  } as const
+  assert.equal(computerPermissionReady(status, 'screenRecording'), true)
+  assert.equal(computerPermissionReady(status, 'accessibility'), false)
+  assert.equal(computerPermissionReady({ ...status, platform: 'darwin' }, 'screenRecording'), false)
+  assert.equal(computerPermissionReady({ ...status, available: false }, 'screenRecording'), false)
+  assert.equal(computerPermissionReady(null, 'screenRecording'), false)
 })
 
 test('computer status fails closed on an unavailable runtime envelope', () => {

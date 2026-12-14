@@ -1,6 +1,6 @@
 import { localeSchema } from '@linksense/shared'
 import { z } from 'zod'
-import type { PermissionDetails } from './protocol'
+import type { ComputerStatus, PermissionDetails } from './protocol'
 
 export const computerGuideRequest = z.strictObject({
   id: z.uuid(),
@@ -9,6 +9,14 @@ export const computerGuideRequest = z.strictObject({
 })
 export type ComputerGuideRequest = z.infer<typeof computerGuideRequest>
 export type ComputerPermissionTarget = ComputerGuideRequest['permission']
+
+/** OS readiness never substitutes for the task's one-shot approval. */
+export function computerPermissionReady(status: ComputerStatus | null, target: ComputerPermissionTarget): boolean {
+  if (!status?.available) return false
+  const state = status.permissions[target]
+  return state === 'granted' ||
+    (status.platform === 'win32' && target === 'screenRecording' && state === 'notRequired')
+}
 
 /** Codex identifies the server separately. Claude includes it in the MCP tool name. */
 export function computerToolName(tool: PermissionDetails['tool']): string | null {

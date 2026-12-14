@@ -19,22 +19,19 @@ const maxOutputBytes = 2 * 1024 * 1024
  */
 export class ComputerHost {
   private binary(): string | null {
-    if (process.platform !== 'darwin') return null
+    if (process.platform !== 'darwin' && !(process.platform === 'win32' && process.arch === 'x64')) return null
     if (process.env.LINKSENSE_COMPUTER_BIN) {
       return existsSync(process.env.LINKSENSE_COMPUTER_BIN)
         ? process.env.LINKSENSE_COMPUTER_BIN
         : null
     }
-    const candidates = [
-      app.isPackaged
-        ? path.join(process.resourcesPath, 'computer', 'bin', 'agent-desktop')
-        : path.join(app.getAppPath(), 'resources', 'computer', 'bin', 'agent-desktop'),
-      path.resolve(
-        app.getAppPath(),
-        '../../.data/desktop-accept/computer-runtime/extracted/agent-desktop',
-      ),
-    ]
-    return candidates.find((candidate) => existsSync(candidate)) ?? null
+    const resources = app.isPackaged ? process.resourcesPath : path.join(app.getAppPath(), 'resources')
+    const name = process.platform === 'win32' ? 'agent-desktop.exe' : 'agent-desktop'
+    const file = path.join(resources, 'computer', 'bin', name)
+    if (existsSync(file)) return file
+    if (app.isPackaged || process.platform !== 'darwin') return null
+    const fixture = path.resolve(app.getAppPath(), '../../.data/desktop-accept/computer-runtime/extracted/agent-desktop')
+    return existsSync(fixture) ? fixture : null
   }
 
   private environment(): NodeJS.ProcessEnv {
@@ -70,14 +67,11 @@ export class ComputerHost {
   private async readStatus(): Promise<ComputerStatus> {
     const binary = this.binary()
     if (!binary) {
-      return this.unavailable(
-        process.platform === 'darwin'
-          ? 'Computer runtime is not installed'
-          : 'Computer Use is available on macOS only',
-      )
+      return this.unavailable('Computer runtime is not installed')
     }
     try {
       const { stdout } = await execFileAsync(binary, ['status'], {
+        windowsHide: true,
         env: this.environment(),
         timeout: 12_000,
         maxBuffer: maxOutputBytes,
