@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
@@ -171,6 +172,35 @@ func TestUIProgressCountsOnlyVerifiedImages(t *testing.T) {
 	}
 	if len(m.progress.verified) != 1 {
 		t.Fatal("verified image counted twice")
+	}
+}
+
+func TestUIReplacesThePreviewCountWithLiveProgressAndRetainsVerifiedProbes(t *testing.T) {
+	m := newUI(t.Context(), "zh-CN", request{}, nil)
+	m.target = request{Action: "install", Edition: "full", Port: 18081, Version: "v0.3.16"}
+	m.screen = confirm
+	m.progress.record(event{Type: "images", Missing: 12, Total: 13})
+	if !strings.Contains(m.View().Content, "12/13") {
+		t.Fatal("show the download estimate before confirmation")
+	}
+	m.screen, m.started = running, time.Now()
+	m.progress.record(event{Type: "image", Image: "BUSYBOX", Source: "cache"})
+	m.progress.record(event{Type: "image", Image: "POSTGRES", Source: "origin"})
+	for _, step := range []int{4, 6} {
+		m.progress.record(event{Type: "stage", Step: step, Total: 7})
+		if v := m.View().Content; strings.Contains(v, "12/13") || !strings.Contains(v, " 2/13") {
+			t.Errorf("stale preview during stage %d", step)
+		}
+	}
+	for _, observed := range []bool{false, true} {
+		if observed {
+			m.progress.record(event{Type: "probe", Code: "full"})
+		}
+		m.screen = result
+		m.progress.record(event{Type: "finish"})
+		if strings.Contains(m.View().Content, "OCR · Docling") != observed {
+			t.Errorf("Full capability result must reflect an observed probe, got observed=%v", observed)
+		}
 	}
 }
 

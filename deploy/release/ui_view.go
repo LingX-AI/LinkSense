@@ -84,6 +84,11 @@ func (m *managerUI) details(width int) []string {
 		if f.Type == "status" {
 			status = true
 		}
+		// The missing count is a one-time cache snapshot. Only the verified
+		// counter below reflects progress once transfers have started.
+		if f.Type == "images" && len(p.transfers) > 0 {
+			continue
+		}
 		if m.screen == result && m.exit == 0 && (f.Type == "images" || f.Type == "memory" || f.Type == "startup" || f.Type == "storage") {
 			continue
 		}
@@ -115,7 +120,7 @@ func (m *managerUI) details(width int) []string {
 		}
 	}
 	for _, f := range p.facts {
-		if f.Type == "failure" || (f.Type == "probe" && m.screen == running) {
+		if f.Type == "failure" || (f.Type == "probe" && (m.screen == running || m.screen == result && m.exit == 0)) {
 			add(formatEvent(m.lang, f))
 		}
 	}
