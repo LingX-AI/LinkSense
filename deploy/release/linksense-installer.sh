@@ -113,9 +113,9 @@ cleanup() {
 }
 
 check_release_storage() {
-  disk_gib=20
-  inode_reserve=100000
-  if [ "$EDITION" = full ]; then disk_gib=60; inode_reserve=200000; fi
+  # Writable layers, volumes, tokenizer, extraction and control files.
+  disk_required_mib=2048
+  inode_reserve=10000
   disk_target_images=0
   disk_uncached_images=0
   for disk_key in $(release_image_keys); do
@@ -125,14 +125,19 @@ check_release_storage() {
     disk_mirrors=$(host_image_mirrors "$disk_image")
     if ! host_cached_image "$disk_image" $disk_mirrors; then
       disk_uncached_images=$((disk_uncached_images + 1))
-      # One miss requires the full reserve. Only convert --check reports counts.
-      [ "${ACTION:-}:${LINKSENSE_CONVERT_CHECK:-false}" = convert:true ] || break
+      host_image_reserve "$disk_key"
+      disk_required_mib=$((disk_required_mib + host_image_mib))
+      inode_reserve=$((inode_reserve + host_image_inodes))
     fi
   done
-  if [ "$disk_uncached_images" -eq 0 ]; then disk_gib=2; inode_reserve=10000; fi
-  docker_root=$(docker info --format '{{.DockerRootDir}}')
+  host_text storage_plan "$disk_uncached_images" "$disk_target_images" "$disk_required_mib" "$inode_reserve" >&2
+  disk_required_kib=$((disk_required_mib * 1024))
+  docker_root=$(docker info --format '{{.DockerRootDir}}') || host_fail storage DockerRootDir_unknown
   if [ "$HOST_OS" = Linux ] && [ -d "$docker_root" ]; then
-    host_storage "$docker_root" "$((disk_gib * 1024 * 1024))" "$inode_reserve"
+    host_storage "$docker_root" "$disk_required_kib" "$inode_reserve"
+    # The classic overlay2 image store keeps image layers under DockerRootDir.
+    disk_driver=$(docker info --format '{{.Driver}}' 2>/dev/null) || disk_driver=
+    if [ "$disk_driver" = overlay2 ]; then return 0; fi
     # Docker 29 can keep its images in a containerd root outside the default
     # directory. A configuration that cannot be read, or that failed on the way
     # out, falls back to that default rather than trusting a partial dump; a
@@ -141,11 +146,11 @@ check_release_storage() {
     containerd_config=$(containerd config dump 2>/dev/null) && \
       containerd_root=$(printf '%s\n' "$containerd_config" | sed -nE "s/^root = ['\"]([^'\"]+)['\"]\$/\\1/p" | head -n 1)
     containerd_root=${containerd_root:-/var/lib/containerd}
-    if [ -d "$containerd_root" ]; then host_storage "$containerd_root" "$((disk_gib * 1024 * 1024))" "$inode_reserve"; fi
+    if [ -d "$containerd_root" ]; then host_storage "$containerd_root" "$disk_required_kib" "$inode_reserve"; fi
   else
     pull_image IMAGE_BUSYBOX probe
     disk_stats=$(docker run --pull=never --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges:true --memory 64m --pids-limit 16 "$HOST_PULLED_IMAGE" sh -ec 'df -Pk /; df -Pi /') || host_fail storage Docker_VM
-    host_check_storage Docker_VM "$((disk_gib * 1024 * 1024))" "$inode_reserve" "$disk_stats"
+    host_check_storage Docker_VM "$disk_required_kib" "$inode_reserve" "$disk_stats"
   fi
 }
 

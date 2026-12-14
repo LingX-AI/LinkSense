@@ -831,6 +831,12 @@ host_download https://example.test/file "$DIR/file" resume`, { DIR: dir, REJECT:
   assert.equal(readFileSync(path.join(dir, "file"), "utf8"), "complete\n")
 })
 
+test("a new image without a measured storage reserve cannot silently contribute zero", () => {
+  const result = run("host_image_reserve IMAGE_UNKNOWN")
+  assert.equal(result.status, 1, result.stderr)
+  assert.match(result.stderr, /LS_HOST_invalid_config.*image_reserve=IMAGE_UNKNOWN/u)
+})
+
 for (const [free, inodes, status] of [[1000, "100", 0], [999, "100", 1], [1000, "99", 1], [1000, "-", 0]]) {
   test(`storage preflight space=${free} inodes=${inodes} checks the actual Docker filesystem`, () => {
     const result = run(`
@@ -1377,10 +1383,11 @@ validate_resource_budget fresh`, { AVAILABLE: String(available), LINKSENSE_WORKE
 }
 
 for (const locale of ["zh-CN", "en-US", "es-ES", "pt-BR", "fr-FR", "ja-JP"]) {
-  test(`preflight shows the engine, available and startup memory in ${locale}`, () => {
-    const result = run("host_text memory_plan 12288 7000 6144", { LINKSENSE_CLI_LANGUAGE: locale })
+  test(`preflight shows memory and cache-aware storage estimates in ${locale}`, () => {
+    const result = run("host_text memory_plan 12288 7000 6144\nhost_text storage_plan 2 13 12544 145000", { LINKSENSE_CLI_LANGUAGE: locale })
     assert.equal(result.status, 0, result.stderr)
     assert.match(result.stdout, /12288 MiB.*7000 MiB.*6144 MiB/u)
+    assert.match(result.stdout, /2\/13.*12544 MiB.*145000/u)
     assert.doesNotMatch(result.stdout, /%s/u)
   })
   test(`Full overcommit warning in ${locale} includes both budgets and keeps the operation successful`, () => {
@@ -1833,6 +1840,15 @@ service_state() {
 host_service_snapshot`)
   assert.equal(result.status, 0, result.stderr)
   assert.match(result.stdout, /docling-worker docling-worker-1 started 0 true false none/u)
+})
+
+test("resource plans fall back to Simplified Chinese for unsupported languages", () => {
+  const script = "host_text memory_plan 12288 7000 6144\nhost_text storage_plan 2 13 12544 145000"
+  const chinese = run(script, { LINKSENSE_CLI_LANGUAGE: "zh-CN" })
+  const fallback = run(script, { LINKSENSE_CLI_LANGUAGE: "xx" })
+  assert.equal(fallback.status, 0)
+  assert.match(chinese.stdout, /内存.*\n.*镜像/u)
+  assert.equal(fallback.stdout, chinese.stdout)
 })
 
 for (const [edition, available, api, heap, budget] of [["core", 3392, 1280, 896, 7488], ["core", 7680, 1280, 896, 7488], ["core", 12288, 1536, 1024, 8192], ["full", 10240, 2048, 1536, 21504], ["full", 24576, 2048, 1536, 21504]]) {

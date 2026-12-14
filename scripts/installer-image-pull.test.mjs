@@ -789,7 +789,7 @@ host_pull_image "$IMAGE" "$(($(date +%s) + 3))"
 })
 
 for (const check of [false, true]) {
-  test(`disk preflight ${check ? "counts every cache hit for conversion --check" : "stops inspecting after the first uncached image"}`, t => {
+  test(`disk preflight reserves only missing images for ${check ? "conversion --check" : "a fresh installation"}`, t => {
     const dir = directory(t)
     const result = run(`
 ${fn("check_release_storage")}
@@ -807,11 +807,37 @@ check_release_storage
 if [ "$LINKSENSE_CONVERT_CHECK" = true ]; then echo "count=$disk_uncached_images/$disk_target_images"; fi
 `, { ...stageEnvironment, DIR: dir, HOST_OS: "Linux", EDITION: "full", ACTION: check ? "convert" : "install", LINKSENSE_CONVERT_CHECK: String(check), LINKSENSE_IMAGE_MIRROR: "off" })
     assert.equal(result.status, 0, result.stderr)
-    assert.match(result.stdout, /^limits=62914560,200000$/mu)
+    assert.match(result.stdout, /^limits=4202496,80256$/mu)
+    assert.match(result.stderr, /2\/3.*4104 MiB.*80256/u)
     if (check) assert.match(result.stdout, /^count=2\/3$/mu)
     assert.deepEqual(readFileSync(path.join(dir, "inspections"), "utf8").trim().split("\n"), [
-      stageEnvironment.IMAGE_BUSYBOX, ...(check ? [stageEnvironment.IMAGE_POSTGRES, image] : []),
+      stageEnvironment.IMAGE_BUSYBOX, stageEnvironment.IMAGE_POSTGRES, image,
     ])
+  })
+}
+
+for (const [edition, missing, mib, inodes] of [
+  ["core", "all", 11912, 227756],
+  ["full", "all", 22408, 362756],
+  ["full", "IMAGE_BUSYBOX", 2056, 10256],
+  ["full", "IMAGE_DOCLING", 10240, 140000],
+  ["core", "IMAGE_LINKSENSE_WORKER", 6912, 85000],
+  ["full", "none", 2048, 10000],
+]) {
+  test(`${edition} takes disk and inode reserves from missing roles (${missing}), ignoring inactive containerd`, t => {
+    const result = run(`
+${fn("check_release_storage")}
+${fn("release_image_keys")}
+for key in $(release_image_keys); do export "$key=$key"; done
+reuse_installed_image() { return 1; }
+host_image_mirrors() { :; }
+host_cached_image() { [ "$MISSING" != all ] && [ "$1" != "$MISSING" ]; }
+docker() { case "$3" in '{{.DockerRootDir}}') echo "$DIR" ;; '{{.Driver}}') echo overlay2 ;; *) exit 90 ;; esac; }
+containerd() { echo "root = '$DIR'"; }
+host_storage() { echo "$2 $3"; }
+check_release_storage`, { DIR: directory(t), HOST_OS: "Linux", EDITION: edition, MISSING: missing })
+    assert.equal(result.status, 0, result.stderr)
+    assert.equal(result.stdout.trim(), `${mib * 1024} ${inodes}`)
   })
 }
 
@@ -1211,10 +1237,11 @@ check_full_cpu() { record "check CPU $EDITION"; }
 fetch_release_resources() { record fetch; }
 host_storage() {
   [ "$1" = "$DIR" ] || return 0
-  case "$EDITION:$LINKSENSE_CONVERT_CHECK" in
-    full:*) test "$2 $3" = '62914560 200000' || return 99 ;;
-    core:true) test "$2 $3" = '2097152 10000' || return 99 ;;
-    core:false) test "$2 $3" = '20971520 100000' || return 99 ;;
+  case "$EDITION:$LINKSENSE_CONVERT_CHECK:$SCENARIO" in
+    full:true:check-cache) test "$2 $3" = '22945792 362756' || return 99 ;;
+    full:true:*) test "$2 $3" = '12845056 145000' || return 99 ;;
+    core:true:*) test "$2 $3" = '2097152 10000' || return 99 ;;
+    *:false:*) test "$2 $3" = '4661248 85256' || return 99 ;;
   esac
   record "storage $EDITION"
   [ "$SCENARIO" != check-disk ] || host_fail storage Docker_VM_fixture

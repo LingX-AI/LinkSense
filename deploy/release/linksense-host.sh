@@ -262,6 +262,12 @@ host_text() {
     postgres_backup_size:pt-BR) host_message='Não foi possível ler o tamanho do banco de dados PostgreSQL para o backup. Verifique se o serviço PostgreSQL instalado responde a consultas e tente novamente (%s).' ;;
     postgres_backup_size:fr-FR) host_message='Impossible de lire la taille de la base de données PostgreSQL pour la sauvegarde. Vérifiez que le service PostgreSQL installé répond aux requêtes, puis réessayez (%s).' ;;
     postgres_backup_size:ja-JP) host_message='バックアップに必要な PostgreSQL データベースのサイズを取得できませんでした。インストール済みの PostgreSQL サービスがクエリに応答することを確認してから、再試行してください（%s）。' ;;
+    storage_plan:zh-CN) host_message='待下载镜像 %s/%s，预计需预留 %s MiB 磁盘空间和 %s 个 inode。' ;;
+    storage_plan:en-US) host_message='Images to download %s/%s. Reserve %s MiB of disk space and %s inodes.' ;;
+    storage_plan:es-ES) host_message='Imágenes por descargar %s/%s. Reserve %s MiB de espacio en disco y %s inodos.' ;;
+    storage_plan:pt-BR) host_message='Imagens a baixar %s/%s. Reserve %s MiB de espaço em disco e %s inodes.' ;;
+    storage_plan:fr-FR) host_message='Images à télécharger %s/%s. Prévoyez %s MiB d’espace disque et %s inœuds.' ;;
+    storage_plan:ja-JP) host_message='ダウンロードが必要なイメージは %s/%s 件です。ディスクの空き容量 %s MiB と inode %s 個を確保してください。' ;;
     storage:zh-CN) host_message='Docker 存储空间或 inode 不足，或无法读取。不会删除现有数据或镜像：%s' ;;
     storage:en-US) host_message='Docker storage space/inodes are insufficient or unreadable. Existing data and images will not be deleted: %s' ;;
     storage:es-ES) host_message='El espacio o los inodos de Docker son insuficientes o no se pueden leer. No se eliminarán datos ni imágenes existentes: %s' ;;
@@ -1310,6 +1316,28 @@ host_mem_available_mib() {
       if (bad || !seen) exit 1
       printf "%.0f\n", int(kib / 1024)
     }'
+}
+
+# Per-image allowance for unpacked files plus compressed layers, rounded up
+# across both architectures. Count shared layers conservatively on cache misses.
+# The native installer smoke workflow measures these roles on every release test.
+host_image_reserve() {
+  case "$1" in
+    IMAGE_BUSYBOX) host_image_mib=8; host_image_inodes=256 ;;
+    IMAGE_POSTGRES) host_image_mib=448; host_image_inodes=5000 ;;
+    IMAGE_LINKSENSE_API) host_image_mib=2048; host_image_inodes=70000 ;;
+    IMAGE_LINKSENSE_MIGRATE) host_image_mib=1024; host_image_inodes=24000 ;;
+    IMAGE_LINKSENSE_WEB) host_image_mib=256; host_image_inodes=5000 ;;
+    IMAGE_LINKSENSE_RUNNER) host_image_mib=768; host_image_inodes=30000 ;;
+    IMAGE_LINKSENSE_WORKER) host_image_mib=4864; host_image_inodes=75000 ;;
+    IMAGE_GATEWAY) host_image_mib=128; host_image_inodes=3000 ;;
+    IMAGE_REDIS) host_image_mib=80; host_image_inodes=2000 ;;
+    IMAGE_MINIO) host_image_mib=160; host_image_inodes=2000 ;;
+    IMAGE_MINIO_CLIENT) host_image_mib=80; host_image_inodes=1500 ;;
+    IMAGE_ELASTICSEARCH) host_image_mib=2304; host_image_inodes=5000 ;;
+    IMAGE_DOCLING) host_image_mib=8192; host_image_inodes=130000 ;;
+    *) host_fail invalid_config "image_reserve=$1" ;;
+  esac
 }
 
 host_storage() {
