@@ -457,7 +457,7 @@ export const zhCN = {
     interfaceLanguageDescription: "应用UI语言",
     runningMessageAction: "执行中发送新消息",
     runningMessageActionDescription:
-      "当前任务仍在执行时，新消息会按此偏好自动处理，不再弹出选择窗口。",
+      "新消息会按此偏好处理。当前 Agent 或任务不支持引导时，消息会排队。",
     runningMessageActionSteer: "引导当前执行",
     runningMessageActionQueue: "排队为下一条请求",
     profilePageDescription: "更新你的显示姓名和头像。",
@@ -2310,6 +2310,10 @@ export const zhCN = {
     steer: "引导当前执行",
     steerContextUnavailable:
       "引导当前执行只追加文字，不会重新装配附件或本轮优先插件/Skill。移除这些内容后才能选择此操作。",
+    steerTextOnlyQueued:
+      "引导当前执行只支持纯文本。带附件或知识库的消息已排队。",
+    compactRequiresSession:
+      "压缩上下文需要处于普通模式，最近一轮执行已成功完成，且没有未完成的目标。",
     steerFallbackQueued:
       "当前补充包含附件或指定插件/Skill，已自动排队为下一条请求。",
     addPending: "作为下一条请求",
@@ -2484,6 +2488,8 @@ export const zhCN = {
       untilAutoCompact: "距自动压缩 {{tokens}}",
       readyToCompact: "已达到自动压缩阈值",
       compactSession: "压缩会话",
+      piCompactionHint:
+        "Pi 会保留最近的消息。历史消息较少时，可能没有可压缩的内容。",
       compacting: "压缩中…",
       changes: "变更",
       changedFiles_one: "已变更 {{count}} 个文件",

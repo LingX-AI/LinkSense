@@ -3,7 +3,7 @@ import type { VirtualElement } from "@floating-ui/react-dom"
 import { ChevronRightIcon, LoaderCircleIcon } from "lucide-react"
 import { useTranslation } from "react-i18next"
 
-import { modelAutoCompactTokenLimitFor } from "@linksense/shared"
+import { modelAutoCompactTokenLimitFor, type AiHarnessKind } from "@linksense/shared"
 
 import type {
   ConversationEvent,
@@ -62,6 +62,7 @@ type ConversationTaskOverviewPanelProps = {
   contextUsage?: ConversationModelContextUsage | null
   changedFileCount?: number
   compactAvailable?: boolean
+  harness?: AiHarnessKind
   compacting?: boolean
   onCompact?: () => void
   onDownload: (file: ConversationFile) => void
@@ -80,6 +81,7 @@ export function ConversationTaskOverviewPanel({
   contextUsage,
   changedFileCount,
   compactAvailable = false,
+  harness = "codex",
   compacting = false,
   onCompact,
   onDownload,
@@ -135,13 +137,36 @@ export function ConversationTaskOverviewPanel({
       ? Math.round((usedTokens / totalTokens) * 100)
       : null
   const autoCompactLimit =
-    totalTokens === null ? null : modelAutoCompactTokenLimitFor(totalTokens)
+    harness !== "codex" || totalTokens === null
+      ? null
+      : modelAutoCompactTokenLimitFor(totalTokens)
   const untilAutoCompact =
     autoCompactLimit === null || usedTokens === null
       ? null
       : Math.max(0, autoCompactLimit - usedTokens)
   const formatContextTokens = (value: number) =>
     formatCompactTokenCount(value, language)
+  const compactButton = onCompact ? (
+    <Button
+      type="button"
+      size="xs"
+      variant="secondary"
+      disabled={!compactAvailable || compacting}
+      aria-busy={compacting || undefined}
+      onClick={onCompact}
+    >
+      {t(
+        compacting
+          ? "conversation.taskOverview.compacting"
+          : "conversation.taskOverview.compactSession"
+      )}
+    </Button>
+  ) : null
+  const compactHint = harness === "pi" && compactButton && (
+    <p className="text-xs leading-relaxed text-(--app-task-overview-muted)">
+      {t("conversation.taskOverview.piCompactionHint")}
+    </p>
+  )
   const contextRowLabels: Record<ConversationContextRow["key"], string> = {
     input: t("conversation.taskOverview.tokenInput"),
     cached: t("conversation.taskOverview.tokenCachedInput"),
@@ -316,33 +341,38 @@ export function ConversationTaskOverviewPanel({
                       formatTokens={formatContextTokens}
                     />
                   ) : null}
-                  <div className="flex items-center justify-between gap-2 pt-1">
-                    <span className="text-xs text-(--app-task-overview-muted)">
-                      {untilAutoCompact !== null && untilAutoCompact > 0
-                        ? t("conversation.taskOverview.untilAutoCompact", {
-                            tokens: formatContextTokens(untilAutoCompact),
-                          })
-                        : t("conversation.taskOverview.readyToCompact")}
-                    </span>
-                    {onCompact ? (
-                      <Button
-                        type="button"
-                        size="xs"
-                        variant="secondary"
-                        disabled={!compactAvailable || compacting}
-                        aria-busy={compacting || undefined}
-                        onClick={onCompact}
-                      >
-                        {t(
-                          compacting
-                            ? "conversation.taskOverview.compacting"
-                            : "conversation.taskOverview.compactSession"
-                        )}
-                      </Button>
-                    ) : null}
-                  </div>
+                  {untilAutoCompact !== null ? (
+                    <div className="flex items-center justify-between gap-2 pt-1">
+                      <span className="text-xs text-(--app-task-overview-muted)">
+                        {untilAutoCompact > 0
+                          ? t("conversation.taskOverview.untilAutoCompact", {
+                              tokens: formatContextTokens(untilAutoCompact),
+                            })
+                          : t("conversation.taskOverview.readyToCompact")}
+                      </span>
+                      {compactButton}
+                    </div>
+                  ) : (
+                    <>
+                      {compactHint}
+                      {compactButton}
+                    </>
+                  )}
                 </>
               )}
+            </section>
+          ) : compactHint ? (
+            <section
+              aria-label={t("conversation.taskOverview.context")}
+              className="flex flex-col gap-1.5"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-[length:var(--app-font-13)] leading-[var(--app-line-18)] font-medium text-foreground">
+                  {t("conversation.taskOverview.context")}
+                </h3>
+                {compactButton}
+              </div>
+              {compactHint}
             </section>
           ) : null}
 

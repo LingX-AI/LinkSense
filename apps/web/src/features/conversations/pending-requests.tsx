@@ -57,6 +57,7 @@ export function PendingRequests({
   capabilities,
   knowledgeBases = [],
   canGuideCurrentTurn = false,
+  canGuidePlanRequests = true,
   pendingActionId,
   reorderDisabled = false,
   taskStartDisabled = false,
@@ -70,6 +71,7 @@ export function PendingRequests({
   capabilities: CapabilitySummary[]
   knowledgeBases?: KnowledgeBase[]
   canGuideCurrentTurn?: boolean
+  canGuidePlanRequests?: boolean
   pendingActionId?: string
   reorderDisabled?: boolean
   taskStartDisabled?: boolean
@@ -202,6 +204,7 @@ export function PendingRequests({
               const canGuide =
                 request.status === "steering" ||
                 (canGuideCurrentTurn &&
+                  (canGuidePlanRequests || request.collaboration_mode !== "plan") &&
                   index === 0 &&
                   request.status === "waiting_previous_turn" &&
                   !request.display &&

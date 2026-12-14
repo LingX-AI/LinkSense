@@ -494,7 +494,7 @@ export const enUS = {
     interfaceLanguageDescription: "App UI language",
     runningMessageAction: "New messages during a run",
     runningMessageActionDescription:
-      "When a task is still running, new messages follow this preference automatically instead of opening a choice dialog.",
+      "New messages follow this preference. If the current Agent or task doesn’t support guidance, messages are queued.",
     runningMessageActionSteer: "Guide the current run",
     runningMessageActionQueue: "Queue as the next request",
     profilePageDescription: "Update your display name and avatar.",
@@ -2489,6 +2489,10 @@ export const enUS = {
     steer: "Guide current run",
     steerContextUnavailable:
       "Guiding the current run only adds text; it does not reload attachments or priority plugins/Skills. Remove them to use this action.",
+    steerTextOnlyQueued:
+      "Only plain text can guide the current run. Messages with attachments or knowledge bases are queued.",
+    compactRequiresSession:
+      "To compact context, use normal mode with no unfinished goal and a successfully completed last turn.",
     steerFallbackQueued:
       "This follow-up includes attachments or selected plugins/Skills, so it was queued as the next request.",
     addPending: "Add as next request",
@@ -2672,6 +2676,8 @@ export const enUS = {
       untilAutoCompact: "{{tokens}} until auto-compact",
       readyToCompact: "Ready to auto-compact",
       compactSession: "Compact session",
+      piCompactionHint:
+        "Pi keeps recent messages. Short conversations may have nothing to compact.",
       compacting: "Compacting…",
       changes: "Changes",
       changedFiles_one: "{{count}} file changed",

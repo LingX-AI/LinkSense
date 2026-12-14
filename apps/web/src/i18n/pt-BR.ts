@@ -764,7 +764,7 @@ export const ptBR = {
     interfaceLanguageDescription: "Idioma da interface do aplicativo",
     runningMessageAction: "Novas mensagens durante uma execução",
     runningMessageActionDescription:
-      "Quando uma tarefa ainda está em execução, as novas mensagens seguem esta preferência automaticamente, sem abrir uma caixa de seleção.",
+      "As novas mensagens seguem esta preferência. Se o Agent ou a tarefa atual não aceitar orientações, as mensagens entram na fila.",
     runningMessageActionSteer: "Orientar a execução atual",
     runningMessageActionQueue: "Colocar na fila como próxima solicitação",
     profilePageDescription: "Atualize seu nome de exibição e avatar.",
@@ -2818,6 +2818,10 @@ export const ptBR = {
     steer: "Orientar execução atual",
     steerContextUnavailable:
       "Orientar a execução atual adiciona apenas texto; não recarrega anexos nem plugins ou habilidades prioritários. Remova-os para usar esta ação.",
+    steerTextOnlyQueued:
+      "Só é possível orientar a execução com texto simples. Mensagens com anexos ou bases de conhecimento entram na fila.",
+    compactRequiresSession:
+      "Para compactar o contexto, use o modo normal. A última execução deve ter sido concluída com sucesso e não pode haver metas pendentes.",
     steerFallbackQueued:
       "Esta mensagem inclui anexos ou plugins ou habilidades selecionados, por isso foi colocada na fila como a próxima solicitação.",
     addPending: "Adicionar como próxima solicitação",
@@ -3008,6 +3012,8 @@ export const ptBR = {
       untilAutoCompact: "{{tokens}} até a compactação automática",
       readyToCompact: "Pronto para a compactação automática",
       compactSession: "Compactar sessão",
+      piCompactionHint:
+        "O Pi mantém as mensagens recentes. Conversas curtas podem não ter conteúdo para compactar.",
       compacting: "Compactando…",
       changes: "Alterações",
       changedFiles_one: "{{count}} arquivo alterado",

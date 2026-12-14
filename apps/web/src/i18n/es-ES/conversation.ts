@@ -508,6 +508,10 @@ export const conversationMessages = {
     steer: "Orientar la ejecución actual",
     steerContextUnavailable:
       "Orientar la ejecución actual solo añade texto; no vuelve a cargar los adjuntos ni los plugins o Skills prioritarios. Quítalos para usar esta acción.",
+    steerTextOnlyQueued:
+      "Solo el texto sin formato permite orientar la ejecución. Los mensajes con adjuntos o bases de conocimiento se añaden a la cola.",
+    compactRequiresSession:
+      "Para compactar el contexto, usa el modo normal. La última ejecución debe haber finalizado correctamente y no debe haber objetivos pendientes.",
     steerFallbackQueued:
       "Este mensaje incluye adjuntos o plugins o Skills seleccionados, por lo que se ha añadido a la cola como la siguiente solicitud.",
     addPending: "Añadir como siguiente solicitud",
@@ -700,6 +704,8 @@ export const conversationMessages = {
       untilAutoCompact: "{{tokens}} para la compactación automática",
       readyToCompact: "Listo para la compactación automática",
       compactSession: "Compactar sesión",
+      piCompactionHint:
+        "Pi conserva los mensajes recientes. En una conversación breve puede que no haya nada que compactar.",
       compacting: "Compactando…",
       changes: "Cambios",
       changedFiles_one: "{{count}} archivo modificado",

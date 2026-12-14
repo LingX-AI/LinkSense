@@ -23,7 +23,7 @@ describe("LinkSense application", () => {
     async (aiHarness) => {
       const [knowledgeBase] = knowledgeUiDemoBases
       writeLocalConversationDraft(window.localStorage, "user-1", "c1", {
-        input: "/compact",
+        input: "/compact 是什么？",
         capabilityIds: ["s1"],
         knowledgeBaseIds: [knowledgeBase.id],
         taskReferences: [
@@ -42,7 +42,7 @@ describe("LinkSense application", () => {
       })
       renderApp()
       const input = await screen.findByRole("textbox", { name: "任务输入框" })
-      expect(input).toHaveValue("/compact")
+      expect(input).toHaveValue("/compact 是什么？")
       expect(
         screen.getByRole("button", { name: "添加内容" })
       ).toBeInTheDocument()
@@ -61,7 +61,7 @@ describe("LinkSense application", () => {
             .map(({ body }) => body)
         ).toEqual([
           {
-            input_text: "/compact",
+            input_text: "/compact 是什么？",
             idempotency_key: expect.any(String),
             collaboration_mode: "default",
             priority_capability_ids: [],
@@ -401,48 +401,59 @@ describe("LinkSense application", () => {
     ).toBeNull()
   })
 
-  it("guides the first plain-text queued request without creating a new turn", async () => {
-    const { requests } = installApiMock({
-      conversationOverride: {
-        pending_requests: [
-          {
-            id: "pending-guide-1",
-            sequence_no: 1,
-            status: "waiting_previous_turn",
-            input_text: "优先检查 AirPods 断开后的麦克风切换。",
-            priority_capability_ids: [],
-            attachments: [],
+  it.each(["codex", "pi"] as const)(
+    "guides the first plain-text queued %s request without creating a new turn",
+    async (harness) => {
+      const { requests } = installApiMock({
+        conversationOverride: {
+          ai_harness: harness,
+          running_turn: {
+            ...conversation.running_turn,
+            task_kind: "turn",
+            collaboration_mode: "default",
           },
-        ],
-      },
-    })
-    const interaction = userEvent.setup()
-    renderApp()
+          pending_requests: [
+            {
+              id: "pending-guide-1",
+              sequence_no: 1,
+              status: "waiting_previous_turn",
+              input_text: "优先检查 AirPods 断开后的麦克风切换。",
+              priority_capability_ids: [],
+              attachments: [],
+            },
+          ],
+        },
+      })
+      const interaction = userEvent.setup()
+      renderApp()
 
-    await interaction.click(await screen.findByRole("button", { name: "引导" }))
+      await interaction.click(
+        await screen.findByRole("button", { name: "引导" })
+      )
 
-    await waitFor(() =>
+      await waitFor(() =>
+        expect(
+          requests.some(
+            (request) =>
+              request.path ===
+                "/api/v1/conversations/c1/pending-requests/pending-guide-1/steer" &&
+              request.method === "POST"
+          )
+        ).toBe(true)
+      )
       expect(
         requests.some(
           (request) =>
-            request.path ===
-              "/api/v1/conversations/c1/pending-requests/pending-guide-1/steer" &&
+            request.path === "/api/v1/conversations/c1/turns" &&
             request.method === "POST"
         )
-      ).toBe(true)
-    )
-    expect(
-      requests.some(
-        (request) =>
-          request.path === "/api/v1/conversations/c1/turns" &&
-          request.method === "POST"
+      ).toBe(false)
+      await waitFor(() =>
+        expect(screen.queryByRole("region", { name: "后续请求" })).toBeNull()
       )
-    ).toBe(false)
-    await waitFor(() =>
-      expect(screen.queryByRole("region", { name: "后续请求" })).toBeNull()
-    )
-    expect(screen.queryByText("已将队首后续请求引导到当前执行。")).toBeNull()
-  })
+      expect(screen.queryByText("已将队首后续请求引导到当前执行。")).toBeNull()
+    }
+  )
 
   it("closes a queued request from the details menu", async () => {
     const { requests } = installApiMock({
@@ -487,38 +498,150 @@ describe("LinkSense application", () => {
     ).toBeNull()
   })
 
-  it("automatically guides a running follow-up when the saved default is steer", async () => {
+  it.each(["codex", "pi"] as const)(
+    "automatically guides a running %s follow-up when the saved default is steer",
+    async (harness) => {
+      const { requests } = installApiMock({
+        userOverride: { running_message_action: "steer" },
+        conversationOverride: {
+          ai_harness: harness,
+          running_turn: {
+            ...conversation.running_turn,
+            task_kind: "turn",
+            collaboration_mode: "default",
+          },
+        },
+      })
+      const interaction = userEvent.setup()
+      renderApp()
+      await interaction.type(
+        await screen.findByRole("textbox", { name: "任务输入框" }),
+        "优先补充风险阈值"
+      )
+      await interaction.keyboard("{Enter}")
+
+      await waitFor(() =>
+        expect(
+          requests.find(
+            (request) =>
+              request.path === "/api/v1/conversations/c1/turns/turn-1/steer" &&
+              request.method === "POST"
+          )?.body
+        ).toEqual({
+          text: "优先补充风险阈值",
+          idempotency_key: expect.any(String),
+        })
+      )
+      expect(
+        requests.some(
+          (request) =>
+            request.path === "/api/v1/conversations/c1/pending-requests" &&
+            request.method === "POST"
+        )
+      ).toBe(false)
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument()
+    }
+  )
+
+  it.each([
+    ["dsh", { task_kind: "turn" }],
+    ["pi", { task_kind: "turn", collaboration_mode: "plan" }],
+    ["pi", { task_kind: "goal" }],
+    ["pi", { task_kind: "compact" }],
+    [
+      "pi",
+      { task_kind: "turn", interrupt_requested_at: "2026-03-22T00:00:00.000Z" },
+    ],
+  ] as const)(
+    "queues instead of steering a restricted %s turn %o",
+    async (harness, turn) => {
+      const runningTurn = { ...conversation.running_turn, ...turn }
+      const { requests } = installApiMock({
+        userOverride: { running_message_action: "steer" },
+        conversationOverride: {
+          ai_harness: harness,
+          running_turn: runningTurn,
+          turns: [runningTurn],
+          pending_requests: [
+            {
+              id: "pending-1",
+              sequence_no: 1,
+              status: "waiting_previous_turn",
+              input_text: "先检查范围",
+            },
+          ],
+        },
+      })
+      renderApp()
+      const input = await screen.findByRole("textbox", { name: "任务输入框" })
+      expect(
+        screen.queryByRole("button", { name: "引导" })
+      ).not.toBeInTheDocument()
+      await userEvent.setup().type(input, "检查结果{Enter}")
+      await waitFor(() =>
+        expect(
+          requests.some(
+            ({ path, method }) =>
+              path === "/api/v1/conversations/c1/pending-requests" &&
+              method === "POST"
+          )
+        ).toBe(true)
+      )
+      expect(requests.some(({ path }) => path.endsWith("/steer"))).toBe(false)
+    }
+  )
+
+  it("preserves selected knowledge by queueing a Pi follow-up even with steering enabled", async () => {
+    const [knowledgeBase] = knowledgeUiDemoBases
+    writeLocalConversationDraft(window.localStorage, "user-1", "c1", {
+      input: "用选中的知识库回答",
+      capabilityIds: [],
+      knowledgeBaseIds: [knowledgeBase.id],
+    })
     const { requests } = installApiMock({
       userOverride: { running_message_action: "steer" },
+      knowledgeBasesOverride: [knowledgeBase],
+      conversationOverride: {
+        ai_harness: "pi",
+        running_turn: { ...conversation.running_turn, task_kind: "turn" },
+      },
     })
-    const interaction = userEvent.setup()
     renderApp()
-    await interaction.type(
-      await screen.findByRole("textbox", { name: "任务输入框" }),
-      "优先补充风险阈值"
-    )
-    await interaction.keyboard("{Enter}")
-
+    const input = await screen.findByRole("textbox", { name: "任务输入框" })
+    expect(input).toHaveValue("用选中的知识库回答")
+    await userEvent.click(screen.getByRole("button", { name: "发送" }))
     await waitFor(() =>
       expect(
         requests.find(
-          (request) =>
-            request.path === "/api/v1/conversations/c1/turns/turn-1/steer" &&
-            request.method === "POST"
+          ({ path, method }) =>
+            path.endsWith("/pending-requests") && method === "POST"
         )?.body
-      ).toEqual({
-        text: "优先补充风险阈值",
-        idempotency_key: expect.any(String),
-      })
+      ).toMatchObject({ knowledge_base_ids: [knowledgeBase.id] })
     )
+    expect(requests.some(({ path }) => path.endsWith("/steer"))).toBe(false)
+    expect(await screen.findByText(/引导当前执行只支持纯文本/)).toBeVisible()
+  })
+
+  it("keeps a Pi Plan request queued during a normal turn", async () => {
+    installApiMock({
+      conversationOverride: {
+        ai_harness: "pi",
+        running_turn: { ...conversation.running_turn, task_kind: "turn" },
+        pending_requests: [
+          {
+            id: "pending-plan",
+            status: "waiting_previous_turn",
+            collaboration_mode: "plan",
+            input_text: "请拟定计划",
+          },
+        ],
+      },
+    })
+    renderApp()
+    await screen.findByRole("region", { name: "后续请求" })
     expect(
-      requests.some(
-        (request) =>
-          request.path === "/api/v1/conversations/c1/pending-requests" &&
-          request.method === "POST"
-      )
-    ).toBe(false)
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument()
+      screen.queryByRole("button", { name: "引导" })
+    ).not.toBeInTheDocument()
   })
 
   it("keeps Send visible for an attachment-only draft", async () => {

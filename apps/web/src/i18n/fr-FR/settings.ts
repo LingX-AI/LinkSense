@@ -255,7 +255,7 @@ export const settingsResources = {
     interfaceLanguageDescription: "Langue d’affichage de l’application",
     runningMessageAction: "Nouveaux messages pendant une exécution",
     runningMessageActionDescription:
-      "Lorsqu’une tâche est en cours, les nouveaux messages suivent automatiquement cette préférence, sans demander de choisir une action.",
+      "Les nouveaux messages suivent cette préférence. Si l’Agent ou la tâche en cours ne permet pas de guider l’exécution, les messages sont mis en attente.",
     runningMessageActionSteer: "Orienter l’exécution en cours",
     runningMessageActionQueue: "Mettre en attente pour la prochaine demande",
     profilePageDescription: "Modifiez votre nom d’affichage et votre avatar.",

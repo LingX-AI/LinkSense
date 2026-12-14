@@ -494,6 +494,10 @@ export const conversation = {
   steer: "Orienter l’exécution actuelle",
   steerContextUnavailable:
     "Orienter l’exécution ajoute uniquement du texte, sans recharger les pièces jointes ni les plugins ou compétences prioritaires. Retirez-les pour utiliser cette action.",
+  steerTextOnlyQueued:
+    "Seul le texte brut peut guider l’exécution en cours. Les messages avec des pièces jointes ou des bases de connaissances sont mis en attente.",
+  compactRequiresSession:
+    "Pour compacter le contexte, passez en mode normal. La dernière exécution doit avoir abouti et aucun objectif ne doit rester en attente.",
   steerFallbackQueued:
     "Cette demande contient des pièces jointes ou des plugins ou compétences sélectionnés ; elle a donc été mise en attente pour la prochaine exécution.",
   addPending: "Ajouter comme prochaine demande",
@@ -680,6 +684,8 @@ export const conversation = {
     untilAutoCompact: "{{tokens}} avant la compaction automatique",
     readyToCompact: "Prêt pour la compaction automatique",
     compactSession: "Compacter la session",
+    piCompactionHint:
+      "Pi conserve les messages récents. Une courte conversation peut ne rien avoir à compacter.",
     compacting: "Compaction en cours…",
     changes: "Modifications",
     changedFiles_one: "{{count}} fichier modifié",

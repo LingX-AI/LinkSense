@@ -633,7 +633,7 @@ describe("archived conversation pagination", () => {
   )
 
   it.each(["pi", "dsh"] as const)(
-    "sends plain text instead of Codex-only commands or draft context for %s",
+    "keeps unavailable native commands out of a new %s turn and strips Codex-only draft context",
     async (harness) => {
       seedLocalDraft("new", {
         input: "/compact",
@@ -656,11 +656,18 @@ describe("archived conversation pagination", () => {
       expect(screen.queryByRole("listbox")).toBeNull()
       await interaction.click(input)
       await interaction.keyboard("{Enter}")
+      if (harness === "pi") {
+        expect(input).toHaveValue("/compact")
+        expect(fixture.createdBodies).toEqual([])
+        expect(fixture.turnStartBodies).toEqual([])
+        await interaction.clear(input)
+        await interaction.type(input, "/custom-command{Enter}")
+      }
 
       await waitFor(() =>
         expect(fixture.turnStartBodies).toEqual([
           {
-            input_text: "/compact",
+            input_text: harness === "pi" ? "/custom-command" : "/compact",
             priority_capability_ids: [],
             // The draft's knowledge base is not in the available list, so it
             // is filtered out; capability ids never reach a non-Codex turn.
@@ -1121,21 +1128,50 @@ describe("existing task actions", () => {
     windowSize = 128_000,
     running = false,
     eventStream,
+    harness = "codex",
+    status = running ? "running" : "completed",
+    mode = "default",
+    previousMode = mode,
+    taskKind = "turn",
+    usageAvailable = true,
+    pausedGoal = false,
   }: {
     windowSize?: number | null
     running?: boolean
     eventStream?: ReadableStream<Uint8Array>
+    harness?: AiHarnessKind
+    status?: "running" | "completed" | "failed" | "interrupted"
+    mode?: "default" | "plan"
+    previousMode?: "default" | "plan"
+    taskKind?: "turn" | "compact"
+    usageAvailable?: boolean
+    pausedGoal?: boolean
   } = {}) {
     let currentProjectId: string | null = projectId
     const turn = {
       id: completedTurnId,
-      status: running ? "running" : "completed",
-      collaboration_mode: "default",
+      status,
+      collaboration_mode: previousMode,
+      task_kind: taskKind,
       started_at: updatedAt,
     }
     const detail = {
       id,
       title: "Existing task",
+      ai_harness: harness,
+      collaboration_mode: mode,
+      goal: pausedGoal
+        ? {
+            thread_id: id,
+            status: "paused",
+            objective: "Finish the report",
+            tokens_used: 10,
+            token_budget: null,
+            time_used_seconds: 2,
+            created_at: updatedAt,
+            updated_at: updatedAt,
+          }
+        : null,
       archived: false,
       updated_at: updatedAt,
       execution_status: running ? "running" : "idle",
@@ -1150,11 +1186,13 @@ describe("existing task actions", () => {
       ],
       turns: [turn],
       running_turn: running ? turn : null,
-      model_context_usage: {
-        used_tokens: 10_000,
-        model_context_window: windowSize,
-        updated_at: updatedAt,
-      },
+      model_context_usage: usageAvailable
+        ? {
+            used_tokens: 10_000,
+            model_context_window: windowSize,
+            updated_at: updatedAt,
+          }
+        : null,
     }
     const preference = modelPreference()
     const compact = vi.fn(() =>
@@ -1304,6 +1342,113 @@ describe("existing task actions", () => {
     expect(readLocalConversationDraft(window.localStorage, "user-1", id).input)
       .toBe("")
   })
+
+  it.each(["/compact", "/压缩", "/"] as const)(
+    "offers only native compaction in the Pi slash menu and runs %s without a message turn",
+    async (command) => {
+      const { compact, queryClient } = renderExistingTask({ harness: "pi" })
+      const interaction = userEvent.setup()
+      const composer = await screen.findByRole("textbox", {
+        name: "任务输入框",
+      })
+      await interaction.type(composer, command)
+      const options = await screen.findAllByRole("option")
+      expect(options).toHaveLength(1)
+      expect(options[0]).toHaveTextContent(
+        i18n.t("conversation.slashCommands.compact")
+      )
+      await interaction.keyboard("{Enter}")
+      await waitFor(() => expect(compact).toHaveBeenCalledOnce())
+      await waitFor(() => expect(queryClient.isMutating()).toBe(0))
+      expect(composer).toHaveValue("")
+      expect(
+        vi
+          .mocked(fetch)
+          .mock.calls.some(
+            ([url, init]) =>
+              String(url).endsWith("/turns") && init?.method === "POST"
+          )
+      ).toBe(false)
+    }
+  )
+
+  it.each([
+    { status: "failed" },
+    { status: "interrupted" },
+    { mode: "plan" },
+    { pausedGoal: true },
+    { taskKind: "compact" },
+    { running: true },
+  ] as const)(
+    "does not submit /compact as a Pi prompt while unavailable %o",
+    async (state) => {
+      const { compact } = renderExistingTask({ harness: "pi", ...state })
+      const composer = await screen.findByRole("textbox", {
+        name: "任务输入框",
+      })
+      const interaction = userEvent.setup()
+      await interaction.type(composer, "/compact{Enter}")
+      expect(compact).not.toHaveBeenCalled()
+      expect(composer).toHaveValue("/compact")
+      expect(composer).toHaveAccessibleDescription(
+        i18n.t("conversation.compactRequiresSession")
+      )
+      expect(
+        vi
+          .mocked(fetch)
+          .mock.calls.some(
+            ([url, init]) =>
+              /\/(turns|pending-requests|steer)$/.test(String(url)) &&
+              init?.method === "POST"
+          )
+      ).toBe(false)
+    }
+  )
+
+  it("hides manual compaction in the DeepSeek Harness overview", async () => {
+    renderExistingTask({ harness: "dsh" })
+    const overview = await screen.findByRole("region", {
+      name: i18n.t("conversation.taskOverview.title"),
+    })
+    expect(
+      within(overview).queryByRole("button", {
+        name: i18n.t("conversation.taskOverview.compactSession"),
+      })
+    ).not.toBeInTheDocument()
+    expect(within(overview).queryByText(/自动压缩/)).not.toBeInTheDocument()
+  })
+
+  it.each([false, true])(
+    "can compact Pi after leaving Plan without needing Codex usage events (usage %s)",
+    async (usageAvailable) => {
+      const draft = "复核结果"
+      seedLocalDraft(id, { input: draft })
+      const { compact, queryClient } = renderExistingTask({
+        harness: "pi",
+        previousMode: "plan",
+        usageAvailable,
+      })
+      const overview = await screen.findByRole("region", {
+        name: i18n.t("conversation.taskOverview.title"),
+      })
+      expect(within(overview).queryByText(/自动压缩/)).not.toBeInTheDocument()
+      expect(
+        within(overview).getByText(/Pi 会保留最近的消息/)
+      ).toBeVisible()
+      const composer = await screen.findByRole("textbox", {
+        name: "任务输入框",
+      })
+      await waitFor(() => expect(composer).toHaveValue(draft))
+      await userEvent.click(
+        within(overview).getByRole("button", {
+          name: i18n.t("conversation.taskOverview.compactSession"),
+        })
+      )
+      await waitFor(() => expect(compact).toHaveBeenCalledOnce())
+      await waitFor(() => expect(queryClient.isMutating()).toBe(0))
+      expect(composer).toHaveValue(draft)
+    }
+  )
 
   it("uses the model catalog window for the overview when the usage window is missing", async () => {
     renderExistingTask({ windowSize: null })

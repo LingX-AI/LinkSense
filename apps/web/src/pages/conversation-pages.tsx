@@ -1609,14 +1609,6 @@ export function ConversationPage({
     acceptedTurnAwaitingProjection ||
     acceptedCompactionAwaitingProjection
   const latestConversationTurn = conversation?.turns?.at(-1)
-  const compactionAvailable =
-    !textOnly &&
-    isConversationContextCompactionAvailable({
-      isNew,
-      archived: Boolean(conversation?.archived),
-      latestTurnStatus: latestConversationTurn?.status,
-      turnExecutionActive,
-    })
   const taskModesAvailable =
     !sideChatReference && (!textOnly || !isApplicationConversation)
   const planModeAvailable =
@@ -1633,6 +1625,37 @@ export function ConversationPage({
     goalModeAvailable &&
     goalModeState.conversationId === conversationId &&
     goalModeState.enabled
+  // Pi can steer its ordinary turn and compact an idle, completed session.
+  // Do not confuse the current mode with a previously completed Plan turn.
+  const ordinarySession =
+    !sideChatReference &&
+    !isApplicationConversation &&
+    !planMode &&
+    !goalMode &&
+    !conversation?.starting_turn &&
+    (!conversation?.goal || conversation.goal.status === "complete")
+  const compactSupported = harnessCapabilities.compact === "native"
+  const compactionAvailable =
+    compactSupported &&
+    (activeHarness === "codex" ||
+      (ordinarySession &&
+        latestConversationTurn?.status === "completed" &&
+        latestConversationTurn.task_kind !== "compact")) &&
+    isConversationContextCompactionAvailable({
+      isNew,
+      archived: Boolean(conversation?.archived),
+      latestTurnStatus: latestConversationTurn?.status,
+      turnExecutionActive,
+    })
+  const canGuideCurrentTurn =
+    harnessCapabilities.steer === "native" &&
+    running &&
+    (activeHarness === "codex" ||
+      (ordinarySession &&
+        !interrupting &&
+        !conversation?.running_turn?.interrupt_requested_at &&
+        conversation?.running_turn?.task_kind === "turn" &&
+        conversation.running_turn.collaboration_mode !== "plan"))
   // The cloud browser preview is mounted into the shared conversation preview
   // slot and only after the current owner, conversation and surface have
   // loaded; the server still authorizes every frame and control request.
@@ -1697,7 +1720,7 @@ export function ConversationPage({
     visuallyRunning
   )
   const runningMessageAction =
-    textOnly || sideChatReference
+    sideChatReference || (textOnly && !canGuideCurrentTurn)
       ? "queue"
       : (user?.running_message_action ?? "queue")
   const previewUpdateCandidate =
@@ -5787,7 +5810,7 @@ export function ConversationPage({
       applicationInteractionBlocked
     )
       return
-    if (!textOnly && isConversationContextCompactionCommand(input)) {
+    if (compactSupported && isConversationContextCompactionCommand(input)) {
       startContextCompaction(input)
       return
     }
@@ -5904,8 +5927,9 @@ export function ConversationPage({
     }
 
     const canSteer =
-      running &&
+      canGuideCurrentTurn &&
       !submission.taskReferences?.length &&
+      (!textOnly || submission.knowledgeBaseIds.length === 0) &&
       attachments.length === 0 &&
       submission.capabilityIds.length === 0
     if (runningMessageAction === "steer" && canSteer) {
@@ -5922,9 +5946,16 @@ export function ConversationPage({
     }
 
     if (runningMessageAction === "steer") {
-      notify.info(t("conversation.steerFallbackQueued"), {
-        id: "conversation-steer-fallback-queued",
-      })
+      notify.info(
+        t(
+          textOnly
+            ? "conversation.steerTextOnlyQueued"
+            : "conversation.steerFallbackQueued"
+        ),
+        {
+          id: "conversation-steer-fallback-queued",
+        }
+      )
     }
     scrollToBottom("auto")
     composerSubmissionInFlightRef.current = true
@@ -7161,9 +7192,10 @@ export function ConversationPage({
               panelRef={setTaskOverviewElement}
               contextUsage={modelContextUsage}
               changedFileCount={changedFileCount}
+              harness={activeHarness}
               compactAvailable={compactionAvailable}
               compacting={contextCompactionMutation.isPending}
-              onCompact={() => startContextCompaction()}
+              onCompact={compactSupported ? () => startContextCompaction() : undefined}
               subAgentSummariesByTurnId={subAgentSummariesByTurnId}
               downloadingFileId={downloadingFileId}
               onDownload={handleDownloadArtifact}
@@ -7459,7 +7491,8 @@ export function ConversationPage({
             requests={visiblePendingRequests}
             capabilities={availableCapabilities}
             knowledgeBases={availableKnowledgeBases}
-            canGuideCurrentTurn={running && !textOnly}
+            canGuideCurrentTurn={canGuideCurrentTurn}
+            canGuidePlanRequests={activeHarness === "codex"}
             pendingActionId={
               pendingActionId ??
               (pendingOfficeQuestion?.request.id.startsWith("optimistic-")
@@ -7693,6 +7726,7 @@ export function ConversationPage({
                 : undefined
             }
             onCompact={startContextCompaction}
+            compactSupported={compactSupported}
             compactAvailable={compactionAvailable}
             compacting={contextCompactionMutation.isPending}
             taskStartDisabled={

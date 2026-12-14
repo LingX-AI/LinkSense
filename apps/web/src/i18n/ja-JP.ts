@@ -754,7 +754,7 @@ export const jaJP = {
     interfaceLanguageDescription: "アプリの表示言語",
     runningMessageAction: "実行中の新しいメッセージ",
     runningMessageActionDescription:
-      "タスクの実行中に新しいメッセージを送信した場合、選択ダイアログを開かず、この設定に従って自動的に処理します。",
+      "新しいメッセージはこの設定に従って処理されます。現在の Agent またはタスクで実行中に指示を追加できない場合は、待機一覧に入ります。",
     runningMessageActionSteer: "現在の実行に指示を追加",
     runningMessageActionQueue: "次のリクエストとして待機",
     profilePageDescription: "表示名とアバターを更新します。",
@@ -2765,6 +2765,10 @@ export const jaJP = {
     steer: "現在の実行に指示を追加",
     steerContextUnavailable:
       "現在の実行への指示追加ではテキストのみ追加され、添付ファイルや優先プラグイン・スキルは再読み込みされません。この操作を使うにはそれらを解除してください。",
+    steerTextOnlyQueued:
+      "実行中に追加できる指示はテキストのみです。添付ファイルやナレッジベースを含むメッセージを待機一覧に追加しました。",
+    compactRequiresSession:
+      "コンテキストの圧縮には、通常モードで、直前の実行が正常に完了し、未完了の目標がないことが必要です。",
     steerFallbackQueued:
       "この追加依頼には添付ファイルまたは選択したプラグイン・スキルが含まれるため、次のリクエストとして待機一覧に追加しました。",
     addPending: "次のリクエストとして追加",
@@ -2954,6 +2958,8 @@ export const jaJP = {
       untilAutoCompact: "自動圧縮まで {{tokens}}",
       readyToCompact: "自動圧縮のしきい値に達しました",
       compactSession: "セッションを圧縮",
+      piCompactionHint:
+        "Pi は最近のメッセージを保持します。短い会話には圧縮できる内容がない場合があります。",
       compacting: "圧縮中…",
       changes: "変更",
       changedFiles_one: "{{count}} 件のファイルを変更",

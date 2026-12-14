@@ -116,6 +116,7 @@ import {
   findConversationTaskReferenceTrigger,
   findConversationSlashCommandTrigger,
   isConversationContextCompactionCommand,
+  isConversationContextCompactionPrefix,
   removeConversationSkillCommandTrigger,
   removeConversationTaskReferenceTrigger,
   removeConversationSlashCommandTrigger,
@@ -511,6 +512,8 @@ const noRequiredCapabilityIds: readonly string[] = []
 
 type ConversationComposerProps = Readonly<{
   textOnly?: boolean
+  /** Public Q&A permits typed text only, without file uploads or the add menu. */
+  addContentAvailable?: boolean
   /**
    * Pi and DSH turns run LinkSense's core business tools but not Codex-native
    * plugins or Skills; their capability picker stays hidden while attachments
@@ -573,6 +576,7 @@ type ConversationComposerProps = Readonly<{
   taskReferences?: TaskReference[]
   onTaskReferencesChange?: (references: TaskReference[]) => void
   onCompact?: (commandValue: string) => void
+  compactSupported?: boolean
   compactAvailable?: boolean
   compacting?: boolean
   taskStartDisabled?: boolean
@@ -612,6 +616,7 @@ export const ConversationComposer = forwardRef<
 >(function ConversationComposer(
   {
     textOnly = false,
+    addContentAvailable = true,
     capabilitiesAvailable = true,
     maxLength,
     value,
@@ -664,6 +669,7 @@ export const ConversationComposer = forwardRef<
     taskReferences = [],
     onTaskReferencesChange,
     onCompact = () => undefined,
+    compactSupported = !textOnly,
     compactAvailable = false,
     compacting = false,
     taskStartDisabled = false,
@@ -783,13 +789,16 @@ export const ConversationComposer = forwardRef<
     () => findConversationSlashCommandTrigger(value),
     [value]
   )
+  const fullSlashMenu = !textOnly && capabilitiesAvailable
   const slashRootOpen =
-    !textOnly &&
-    capabilitiesAvailable &&
     slashPanel === null &&
     slashTrigger !== null &&
-    dismissedSlashValue !== value
-  const slashMenuOpen = slashPanel !== null || slashRootOpen
+    dismissedSlashValue !== value &&
+    (fullSlashMenu ||
+      (compactSupported &&
+        compactAvailable &&
+        isConversationContextCompactionPrefix(value)))
+  const slashMenuOpen = (fullSlashMenu && slashPanel !== null) || slashRootOpen
   const skillTrigger = useMemo(
     () => findConversationSkillCommandTrigger(value),
     [value]
@@ -1081,7 +1090,12 @@ export const ConversationComposer = forwardRef<
         return status === "loading" || status === "verification_failed"
       }))
   const isCompactionValue = (nextValue: string) =>
-    !textOnly && isConversationContextCompactionCommand(nextValue)
+    compactSupported && isConversationContextCompactionCommand(nextValue)
+  const submissionHint =
+    submissionBlockedMessage ??
+    (textOnly && !compactAvailable && !compacting && isCompactionValue(value)
+      ? t("conversation.compactRequiresSession")
+      : undefined)
   const canSendValue = (nextValue: string) =>
     (isCompactionValue(nextValue)
       ? compactAvailable
@@ -1114,6 +1128,7 @@ export const ConversationComposer = forwardRef<
     !modelReady ||
     knowledgeBaseSelectionPending
   const attachmentActionUnavailable =
+    !addContentAvailable ||
     submitting ||
     uploading ||
     attachmentOperationPending ||
@@ -1743,6 +1758,7 @@ export const ConversationComposer = forwardRef<
       {slashMenuOpen && !skillMenuOpen && (
         <ConversationSlashCommandMenu
           ref={commandMenuRef}
+          compactOnly={!fullSlashMenu}
           panel={slashPanel ?? "root"}
           query={slashPanel === null ? (slashTrigger?.query ?? "") : ""}
           capabilities={capabilities}
@@ -2036,9 +2052,9 @@ export const ConversationComposer = forwardRef<
           {unavailableMessage}
         </FieldDescription>
       )}
-      {submissionBlockedMessage && (
+      {submissionHint && (
         <FieldDescription id={submissionBlockedMessageId} role="status">
-          {submissionBlockedMessage}
+          {submissionHint}
         </FieldDescription>
       )}
       <div className="composer-input-layer -mr-3">
@@ -2085,7 +2101,7 @@ export const ConversationComposer = forwardRef<
           }}
           aria-label={t("conversation.messageInput")}
           aria-describedby={
-            submissionBlockedMessage ? submissionBlockedMessageId : undefined
+            submissionHint ? submissionBlockedMessageId : undefined
           }
           maxLength={maxLength}
           aria-controls={
@@ -2128,10 +2144,11 @@ export const ConversationComposer = forwardRef<
         data-slot="composer-toolbar"
       >
         <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2 @max-[28rem]/conversation-workspace:gap-x-1">
-          <Popover
-            open={menuOpen}
-            onOpenChange={handleCapabilityMenuOpenChange}
-          >
+          {addContentAvailable && (
+            <Popover
+              open={menuOpen}
+              onOpenChange={handleCapabilityMenuOpenChange}
+            >
               <PopoverTrigger
                 render={
                   <Button
@@ -2661,7 +2678,8 @@ export const ConversationComposer = forwardRef<
                     </Popover>
                   )}
               </PopoverContent>
-          </Popover>
+            </Popover>
+          )}
 
           {!managedApplicationName && goalMode && (
             <>
@@ -2725,26 +2743,28 @@ export const ConversationComposer = forwardRef<
               {projectPicker}
             </div>
           )}
-          <>
-            <Input
-              ref={fileInputRef}
-              type="file"
-              multiple
-              aria-label={t("conversation.attach")}
-              className="sr-only"
-              disabled={attachmentActionDisabled}
-              onChange={handleAttachmentInputChange}
-            />
-            <Input
-              ref={directoryInputRef}
-              type="file"
-              multiple
-              aria-label={t("conversation.attachFolder")}
-              className="sr-only"
-              disabled={attachmentActionDisabled}
-              onChange={handleAttachmentInputChange}
-            />
-          </>
+          {addContentAvailable && (
+            <>
+              <Input
+                ref={fileInputRef}
+                type="file"
+                multiple
+                aria-label={t("conversation.attach")}
+                className="sr-only"
+                disabled={attachmentActionDisabled}
+                onChange={handleAttachmentInputChange}
+              />
+              <Input
+                ref={directoryInputRef}
+                type="file"
+                multiple
+                aria-label={t("conversation.attachFolder")}
+                className="sr-only"
+                disabled={attachmentActionDisabled}
+                onChange={handleAttachmentInputChange}
+              />
+            </>
+          )}
         </div>
 
         <div

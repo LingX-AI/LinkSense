@@ -395,6 +395,7 @@ export function PublicKnowledgeVisitorApp({
             <div className="embed-error empty:hidden">{feedback}</div>
             <ConversationComposer
               textOnly
+              addContentAvailable={false}
               maxLength={4000}
               value={question}
               onValueChange={setQuestion}
