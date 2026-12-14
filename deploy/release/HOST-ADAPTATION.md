@@ -64,15 +64,15 @@ without `RESOURCE_HOST_ADAPTATION_FORMAT=1` cannot be used in compatible mode.
 
 ## Fresh resource profiles
 
-Full installations require at least **10 GiB reported by Docker Engine**.
-The installer warns when the aggregate upper-bound budget exceeds available
-memory, including Linux `MemAvailable` for new installations, but allows Full
-to continue without lowering individual container limits. This intentional
-overcommit can exhaust memory during concurrent tasks or large-document processing;
-the floor is not a peak-capacity guarantee. Docker Desktop allocations should
-leave space above the exact byte threshold. Both `FULL_MIN_MEMORY_GIB` and
-`RESOURCE_FULL_FRESH_MIN_MEMORY_GIB` record 10 for new releases. Older published
-release manifests remain immutable and retain their own fresh-install floor.
+Docker Engine must report at least **8 GiB for Core or 10 GiB for Full**.
+Allocate extra memory in Docker Desktop to cover VM overhead. Older published
+manifests retain their own fresh-install floor. New releases record 10 in
+`FULL_MIN_MEMORY_GIB` and `RESOURCE_FULL_FRESH_MIN_MEMORY_GIB`.
+
+A fresh installation uses one sample of Linux `MemAvailable`, capped at Engine
+memory, to choose a profile and check startup capacity. On macOS the pinned
+BusyBox image reads this value inside the Docker VM without network access.
+Missing, invalid or failed probes stop setup. The check excludes swap.
 
 | Limit (MiB) | Core | Core with less than 8 GiB currently free | Full |
 | --- | ---: | ---: | ---: |
@@ -84,7 +84,22 @@ release manifests remain immutable and retain their own fresh-install floor.
 | One task Worker | 4096 | 4096 | 4096 |
 | Elasticsearch + Docling API + Docling Worker | — | — | 2048 + 2048 + 8192 |
 | Host/control headroom | 768 | 768 | 768 |
+| Required available memory at first startup | 4096 | 3392 | 6144 |
 | Aggregate upper-bound budget | 8192 | 7488 | 21504 (warning only above available memory) |
+
+Core checks service limits plus headroom against available RAM, with a 2048 MiB
+floor for custom profiles. One on-demand Worker must also fit within total
+Engine capacity. Full checks a 6144 MiB startup reserve and allows overcommit.
+Both editions warn when available memory falls below the aggregate budget.
+Concurrent tasks and large documents may still run out of memory. Reduce load
+or increase capacity before running heavy workloads.
+
+In the [native calibration run](https://github.com/LingX-AI/LinkSense/actions/runs/49272545049)
+with v0.3.16 images, peak observed reductions in available memory through
+first readiness were about 1.2 GiB for Core and 4.5 GiB for Full on Linux
+x86_64 and ARM64. The smoke test samples once per second. It includes Docker
+and other host activity and can miss shorter spikes. The startup reserves
+include additional room above these observations.
 
 Fresh defaults allow one concurrent conversation, two app-server processes per
 Worker, 60-second idle TTLs, and one job per Knowledge processing stage. CPU
@@ -543,14 +558,29 @@ configuration, and Full tokenizer assets still need trusted sources.
 
 ## Storage and kernel settings
 
-Preflight checks free bytes and finite inodes on the actual Docker storage
-filesystem (and containerd's standard storage when present), or inside the
-Docker VM. With uncached images the staging reserves are 20 GiB/100,000 inodes
-for Core and 60 GiB/200,000 for Full; with all images cached, 2 GiB/10,000.
-These staging reserves are separate from the recommended operational SSD sizes.
-Before stopping services for an upgrade, the installer checks PostgreSQL dump
-and backup space using twice the current database size plus 256 MiB. It never
-prunes images, deletes volumes, or removes unrelated data to create space.
+Preflight checks free bytes and finite inodes on the Docker storage filesystem
+or inside the Docker VM. Classic `overlay2` uses the Docker root. For other
+drivers the installer also checks the configured containerd root when present,
+falling back to `/var/lib/containerd` if the configuration cannot be read.
+
+Start with 2 GiB and 10,000 inodes for writable files, volumes and staging.
+For each missing digest, add a rounded allowance for unpacked files, compressed
+layers and inodes. Exact local matches at the origin, a configured mirror or a
+saved runtime alias count as cached. Shared layers can make the actual cost
+lower. The current cold estimates are 11,912 MiB and 227,756 inodes for Core,
+or 22,408 MiB and 362,756 inodes for Full. A Core to Full conversion missing
+only Elasticsearch and Docling needs 12,544 MiB and 145,000 inodes.
+
+The [native installer workflow](../../.github/workflows/installer-smoke.yml)
+records filesystem peaks and checks each image against `host_image_reserve`.
+Review `image-footprints.json` and compressed layer sizes when images change.
+Keep additional SSD capacity for user data and routine operations.
+
+Before draining work for an upgrade or conversion, the installer checks both
+PostgreSQL temporary storage and the backup volume. Each must have twice the
+database size rounded up to KiB plus 256 MiB, and at least three available
+inodes when finite. These files can share a filesystem. The installer never
+prunes images, deletes volumes or removes unrelated data to create space.
 
 Full requires `vm.max_map_count >= 262144`. On Linux, a lower value is raised and
 persisted in the dedicated `/etc/sysctl.d/90-linksense.conf`; existing higher
