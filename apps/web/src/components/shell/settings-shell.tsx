@@ -455,7 +455,7 @@ export function SettingsShell() {
             <Outlet />
           </div>
         </main>
-        <PoweredByLinkSense />
+        <PoweredByLinkSense className="@max-[48rem]/shell-content:static @max-[48rem]/shell-content:mr-[var(--attribution-inset)] @max-[48rem]/shell-content:mb-[var(--attribution-inset)] @max-[48rem]/shell-content:self-end" />
       </div>
     </div>
   )
