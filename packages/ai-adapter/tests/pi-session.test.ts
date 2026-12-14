@@ -1,5 +1,5 @@
 import { randomBytes, randomUUID } from "node:crypto";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { createServer, type ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -358,7 +358,78 @@ it("runs Pi's builtin tools in the task workspace and grants read-only access to
   }
 });
 
-it("delivers a core business tool through Pi's native MCP support", { timeout: 15_000 }, async () => {
+it("exposes only read tools while planning and blocks escapes, including symlinks", { timeout: 15_000 }, async () => {
+  const root = await mkdtemp(join(tmpdir(), "linksense-pi-plan-"));
+  const workspace = join(root, "workspace");
+  await mkdir(workspace);
+  const token = randomBytes(32).toString("base64url");
+  const privateText = randomUUID();
+  const publicText = randomUUID();
+  const attachmentPath = join(root, "attachment.txt");
+  await writeFile(join(root, "private.txt"), privateText);
+  await symlink(join(root, "private.txt"), join(workspace, "linked.txt"));
+  await writeFile(attachmentPath, publicText);
+  const calls = [
+    ["read", { file_path: "../attachment.txt" }],
+    ["read", { file_path: "../private.txt" }],
+    ["read", { file_path: "linked.txt" }],
+    ["write", { file_path: "created.txt", content: "unexpected" }],
+  ] as const;
+  const tools: string[][] = [];
+  const toolResults: string[] = [];
+  const server = createServer(async (request, response) => {
+    try {
+      let body = "";
+      for await (const chunk of request) body += String(chunk);
+      const parsed = requestSchema.parse(JSON.parse(body));
+      const index = tools.push(parsed.tools?.map(({ name }) => name) ?? []) - 1;
+      toolResults.push(JSON.stringify(parsed.input.filter((item) => typedInputItem(item)?.type === "function_call_output")));
+      const call = calls[index];
+      if (call) respondWithToolCall(response, index, call[0], call[1]);
+      else respond(response, index, false);
+    } catch {
+      response.writeHead(400).end();
+    }
+  });
+  let session: HarnessV1Session | undefined;
+  try {
+    await new Promise<void>((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(0, "127.0.0.1", resolve);
+    });
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("Missing fixture port");
+    session = (await openPiSession({
+      sessionId: randomUUID(), workspace, model, collaborationMode: "plan",
+      readableAttachmentPaths: [attachmentPath], signal: AbortSignal.timeout(10_000),
+      gatewayBaseUrl: `http://127.0.0.1:${address.port}/v1`,
+      gatewayToken: token, reasoningEffort: "max",
+    })).session;
+    const parts: HarnessV1StreamPart[] = [];
+    await (await session.doPromptTurn({
+      prompt: "Inspect the attachment", skills: [], tools: [], emit: part => { parts.push(part); },
+    })).done;
+    expect(tools).toHaveLength(calls.length + 1);
+    for (const names of tools) {
+      expect(names).toContain("read");
+      expect(names.filter(name => !["read", "grep", "ls", "find", "glob"].includes(name))).toEqual([]);
+    }
+    expect(toolResults[1]).toContain(publicText);
+    expect(toolResults.join("")).not.toContain(privateText);
+    await expect(readFile(join(workspace, "created.txt"))).rejects.toMatchObject({ code: "ENOENT" });
+    expect(parts.some(part => part.type === "tool-approval-request")).toBe(false);
+  } finally {
+    server.closeAllConnections();
+    const closed = new Promise<void>((resolve) => server.close(() => resolve()));
+    try {
+      await Promise.all([session?.doDestroy(), closed]);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  }
+});
+
+it.each(["default", "plan"] as const)("delivers a core business tool through Pi's native MCP support in %s mode", { timeout: 15_000 }, async (collaborationMode) => {
   const workspace = await mkdtemp(join(tmpdir(), "linksense-pi-mcp-"));
   const token = randomBytes(32).toString("base64url");
   const marker = `core-${randomUUID()}`;
@@ -373,7 +444,8 @@ it("delivers a core business tool through Pi's native MCP support", { timeout: 1
       for await (const chunk of request) body += chunk;
       const parsed = requestSchema.parse(JSON.parse(body));
       const index = requests.push(parsed) - 1;
-      expectBuiltinTools(parsed);
+      if (collaborationMode === "default") expectBuiltinTools(parsed);
+      else expect(parsed.tools?.map(({ name }) => name).sort()).toEqual(["find", "grep", "ls", coreToolName, "read"]);
       expect(parsed.tools?.map(({ name }) => name)).toContain(coreToolName);
       if (index === 0) {
         respondWithToolCall(response, index, coreToolName, { query: "handbook" });
@@ -406,6 +478,7 @@ it("delivers a core business tool through Pi's native MCP support", { timeout: 1
       gatewayBaseUrl: `http://127.0.0.1:${address.port}/v1`,
       gatewayToken: token,
       reasoningEffort: "max",
+      collaborationMode,
       mcpServers: {
         linksense_core: {
           command: process.execPath,

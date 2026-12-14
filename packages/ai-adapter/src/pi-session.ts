@@ -1,5 +1,6 @@
 import { readFile, writeFile } from "node:fs/promises";
-import { isAbsolute } from "node:path";
+import { homedir } from "node:os";
+import { isAbsolute, join } from "node:path";
 
 import {
   HarnessCapabilityUnsupportedError,
@@ -23,6 +24,8 @@ type OpenPiSessionInput = {
   workspace: string;
   nativeHistoryPath?: string;
   readableAttachmentPaths?: readonly string[];
+  collaborationMode?: "default" | "plan";
+  goal?: { objective: string; tokenBudget?: number | null };
   gatewayBaseUrl: string;
   gatewayToken: string;
   model: string;
@@ -42,6 +45,11 @@ const piSessionConfigurationSchema = z.object({
   workspace: z.string().refine(isAbsolute),
   nativeHistoryPath: z.string().refine(isAbsolute).optional(),
   readableAttachmentPaths: z.array(z.string().refine(isAbsolute)).optional(),
+  collaborationMode: z.enum(["default", "plan"]).optional(),
+  goal: z.strictObject({
+    objective: z.string().trim().min(1).max(4_000),
+    tokenBudget: z.number().int().positive().safe().nullable().optional(),
+  }).optional(),
   gatewayBaseUrl: z.string()
     .regex(/^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}\/v1$/u)
     .refine((url) => URL.canParse(url)),
@@ -79,12 +87,21 @@ export async function openPiSession(
     throw unsupported("Pi does not support the ultra reasoning level");
   }
 
+  const planning = parsed.data.collaborationMode === "plan";
+  if (planning && parsed.data.goal) throw unsupported("A Pi planning turn cannot execute a goal");
+
   const harness = createPi({
     auth: {},
     reattachInProcess: false,
     thinkingLevel: reasoningEffort,
-    ...(readableAttachmentPaths?.length
-      ? { fileToolPathPolicy: { readableRoots: readableAttachmentPaths } }
+    ...(planning || readableAttachmentPaths?.length
+      ? {
+          fileToolPathPolicy: {
+            readableRoots: readableAttachmentPaths ?? [],
+            // Pi additionally allows this global skill root by default.
+            ...(planning ? { deniedRoots: [join(homedir(), ".agents", "skills")] } : {}),
+          },
+        }
       : {}),
     ...(input.mcpServers === undefined
       ? {}
@@ -138,17 +155,20 @@ export async function openPiSession(
     resumeFrom = { ...envelope.data, data: history };
   }
   input.signal.throwIfAborted();
-  // Pi's builtin read, write, edit, and bash tools run against the task
-  // workspace with the same permissive mode Codex uses. The Worker container
-  // provides the isolation boundary.
-  const session = await harness.doStart({
+  // Remove write-capable tools entirely. Permission mode alone could still
+  // open an approval channel during a read-only planning turn.
+  const start: HarnessV1StartOptions = {
     sessionId,
     sessionWorkDir: workspace,
     sandboxSession: createWorkspaceSandbox(workspace),
-    permissionMode: "allow-all",
+    permissionMode: planning ? "allow-reads" : "allow-all",
+    ...(planning ? {
+      builtinToolFiltering: { mode: "allow", toolNames: ["read", "grep", "glob", "ls"] },
+    } : {}),
     abortSignal: input.signal,
     ...(resumeFrom === undefined ? {} : { resumeFrom }),
-  });
+  };
+  const session = await harness.doStart(start);
   if (input.signal.aborted) {
     await session.doDestroy();
     input.signal.throwIfAborted();
@@ -163,6 +183,9 @@ export async function openPiSession(
     session: {
       ...session,
       async doPromptTurn(options) {
+        if (planning && (options.skills.length || options.tools.length)) {
+          throw unsupported("A Pi planning turn cannot inject tools or skills");
+        }
         if (options.model !== undefined && options.model !== scopedModel) {
           throw unsupported("Pi session only accepts the authorized model");
         }

@@ -58,6 +58,12 @@ const settingsSchema = z.object({
   workspace: pathSchema,
   runtimeHome: pathSchema,
   nativeHistoryPath: pathSchema.optional(),
+  readableAttachmentPaths: z.array(pathSchema).optional(),
+  collaborationMode: z.enum(["default", "plan"]).optional(),
+  goal: z.strictObject({
+    objective: z.string().trim().min(1).max(4_000),
+    tokenBudget: z.number().int().positive().safe().nullable().optional(),
+  }).optional(),
   bootstrapDir: pathSchema,
   gatewayBaseUrl: z.string()
     .regex(/^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}\/v1$/u)
@@ -130,6 +136,9 @@ export async function openDshSession(
   if (!parsed.success || parsed.data.model !== input.model) {
     throw new Error("Invalid DSH session configuration");
   }
+  if (parsed.data.collaborationMode === "plan" && parsed.data.goal) {
+    throw unsupported("A DeepSeek Harness planning turn cannot execute a goal");
+  }
   if (input.reasoningEffort === "ultra") {
     throw unsupported("DSH does not support the ultra reasoning level");
   }
@@ -194,7 +203,7 @@ export async function openDshSession(
       sessionWorkDir: settings.workspace,
       sandboxSession: runtime.sandbox,
       abortSignal: input.signal,
-      permissionMode: "allow-all",
+      permissionMode: settings.collaborationMode === "plan" ? "allow-reads" : "allow-all",
     });
     runtime.started();
     input.signal.throwIfAborted();
@@ -476,6 +485,7 @@ async function prepareHome(settings: Settings, checkpoint: Checkpoint | undefine
 function toolProfile(settings: Settings, sessionsRoot: string, previousModel: string | undefined): string {
   const { model, gatewayBaseUrl, contextWindow, reasoningEffort } = settings;
   const { workspace } = settings;
+  const plan = settings.collaborationMode === "plan";
   const reasoningEfforts = Object.fromEntries(effortSchema.options.map((effort) => [effort, effort]));
   const models = [...new Set([model, ...(previousModel ? [previousModel] : [])])].map((id) => ({
     id,
@@ -502,9 +512,23 @@ function toolProfile(settings: Settings, sessionsRoot: string, previousModel: st
       name: "@deepseek-ai/dsh-working-directory",
       config: { defaultDirectory: workspace },
     },
-    ...["tool-bash", "tool-fs", "tool-fs-search"].map((id) => ({
-      id, name: `@deepseek-ai/dsh-${id}`,
-    })),
+    ...(plan
+      ? [{ id: "tool-fs", name: "@deepseek-ai/dsh-tool-fs",
+        config: { read: true, readImage: false, edit: false, write: false, applyPatch: false } }]
+      : ["tool-bash", "tool-fs", "tool-fs-search"].map((id) => ({ id, name: `@deepseek-ai/dsh-${id}` }))),
+    {
+      id: "plan-mode", name: "@deepseek-ai/dsh-plan-mode",
+      config: { section: "Read-only. Return the requested <proposed_plan> for LinkSense review. Do not execute changes." },
+    },
+    { id: "goal", name: "@deepseek-ai/dsh-goal" },
+    {
+      id: "linksense-modes",
+      name: new URL("./dsh-bridge/linksense-modes.mjs", import.meta.url).href,
+      // Keep arbitrary goal text and paths out of profile expression evaluation.
+      config: { settings: Buffer.from(JSON.stringify({
+        plan, workspace, attachments: settings.readableAttachmentPaths ?? [], objective: settings.goal?.objective,
+      })).toString("base64url") },
+    },
     {
       id: "session-persistence-jsonl",
       name: "@deepseek-ai/dsh-session-persistence-jsonl",
@@ -527,7 +551,7 @@ function toolProfile(settings: Settings, sessionsRoot: string, previousModel: st
     {
       id: "acp",
       name: "@deepseek-ai/dsh-acp",
-      inject: ["acpAppStartup"],
+      inject: ["acpAppStartup", "linksenseModes"],
       config: { provider: providerName, model, streamAssistantText: true },
     },
   ] }]);

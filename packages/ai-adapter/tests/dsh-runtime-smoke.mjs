@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { connect, createServer as createTcpServer } from "node:net";
 import { networkInterfaces, tmpdir } from "node:os";
@@ -20,9 +20,9 @@ await assertDshRuntime(bootstrapDir);
 const root = await mkdtemp(join(tmpdir(), "linksense-dsh-test-"));
 const workspace = installedWorkspace ?? join(root, "workspace");
 const sessionId = randomUUID();
-const tokens = Array.from({ length: 16 }, () => randomBytes(32).toString("base64url"));
+const tokens = Array.from({ length: 20 }, () => randomBytes(32).toString("base64url"));
 // The session lease that owns each provider request, in request order.
-const requestSession = [0, 1, 2, 3, 4, 5, 5, 7, 7, 7, 10, 10, 11, 11, 11, 12, 13, 14, 15];
+const requestSession = [0, 1, 2, 3, 4, 5, 5, 7, 7, 7, 10, 10, 11, 11, 11, 12, 13, 14, 15, 16, 16, 16, 16, 16, 17, 17, 18, 19];
 const requests = [];
 const turnAbort = new AbortController();
 const finishFirstResponse = Promise.withResolvers();
@@ -34,6 +34,10 @@ const models = tokens.map((_, index) => index < 2 ? "fixture-model" : "second-fi
 const efforts = tokens.map((_, index) => ["max", "high", "medium"][index] ?? "low");
 const unknownTool = "linksense_fixture_unregistered_noop";
 // The builtin tools the profile must advertise and execute in the workspace.
+const outside = join(root, "unrelated");
+const attachment = join(root, "shared.txt");
+const canary = randomUUID();
+const planResponse = "<proposed_plan>\n# New file\nCreate a reviewed file.\n</proposed_plan>";
 const writtenFile = "dsh-smoke.txt";
 const writtenText = "written by the DSH write tool\n";
 // The core MCP fixture proves the session's native MCP support delivers a
@@ -67,9 +71,10 @@ const server = createServer(async (request, response) => {
     assert.equal(body.model, models[session]);
     assert.equal(body.reasoning?.effort, efforts[session]);
     const toolNames = (body.tools ?? []).map((tool) => tool.name ?? tool.function?.name);
-    // The profile mounts the unsandboxed local toolchain: the model always
-    // sees the builtin tools, exactly as it does for Codex.
-    for (const expected of ["read", "write", "edit", "bash"]) {
+    if (session === 16) {
+      assert.deepEqual(toolNames.toSorted(), [coreMcpToolName, "read"], "Plan is read-only and approval belongs to LinkSense");
+    }
+    for (const expected of session === 16 ? ["read"] : ["read", "write", "edit", "bash"]) {
       assert(toolNames.includes(expected), `DSH must advertise the builtin ${expected} tool; got ${toolNames.join(", ")}`);
     }
     if (index >= 10) {
@@ -139,6 +144,30 @@ const server = createServer(async (request, response) => {
         assert(body.input.some((item) => JSON.stringify(item).includes(marker)),
           `resumed history must contain ${marker}`);
       }
+    }
+    if (index === 19) return writeToolCall(response, body.model, index, "read", { file_path: "outside-link" });
+    const lastToolResult = () => String(body.input.filter((item) => item.type === "function_call_output").at(-1)?.output);
+    if (index === 20) {
+      assert(!lastToolResult().includes(canary), "read through a symlink must not expose an outside file");
+      assert.match(lastToolResult(), /denied|outside/i);
+      return writeToolCall(response, body.model, index, "read", { file_path: attachment });
+    }
+    if (index === 21) {
+      assert.match(lastToolResult(), /selected attachment/);
+      return writeToolCall(response, body.model, index, "read", { file_path: writtenFile });
+    }
+    if (index === 22) {
+      assert(lastToolResult().includes(writtenText.trim()));
+      return writeToolCall(response, body.model, index, "write", { file_path: writtenFile, content: "not approved" });
+    }
+    if (index === 23) {
+      assert.match(lastToolResult(), /unknown tool|denied/i);
+      return await writeResponse(response, body.model, index, planResponse, false);
+    }
+    if (index === 24) return writeToolCall(response, body.model, index, "write", { file_path: writtenFile, content: "approved" });
+    if (index === 26 || index === 27) {
+      return await writeResponse(response, body.model, index,
+        `Round ${index}\n<goal_outcome>${index === 26 ? "continue" : "complete"}</goal_outcome>`, false);
     }
     if (index === 5) writeToolResponse(response, body.model, unknownTool);
     else await writeResponse(response, body.model, index, index === 9 ? "tool reply" : index === 11 ? "core reply" : hold ? "partial" : `reply ${index}`, hold);
@@ -386,7 +415,46 @@ try {
     await realpath(finalWorkspace));
   assert.equal(requests.length, 19);
 
-  process.stdout.write(`DSH runtime smoke passed: cold resume, model and lease changes, cross-project continuation, history beyond 4 MiB, no replay, unknown tool reported to the model, builtin write and bash tools in the workspace, core MCP business tool round-trip, cancellation, bounded process cleanup, checkpoint flush enforcement, ${externalAddress ? "loopback-only listener" : "listener cleanup (no non-loopback interface to probe)"}\n`);
+  await writeFile(outside, canary);
+  await symlink(outside, join(movedWorkspace, "outside-link"));
+  await writeFile(attachment, "selected attachment");
+  const modes = { workspace: movedWorkspace, mcpServers: coreMcpServer };
+  const planOptions = await options(16);
+  await assert.rejects(openDshSession({
+    ...planOptions, collaborationMode: "plan", goal: { objective: "Run without approval" },
+  }), /planning turn cannot execute a goal/);
+  active = await openDshSession({
+    ...planOptions, ...modes, collaborationMode: "plan", readableAttachmentPaths: [attachment],
+  });
+  const proposal = await prompt("propose a change");
+  await bounded(proposal.result.done);
+  assert.ifError(providerError);
+  assert.equal(streamedText(proposal.parts), planResponse);
+  assert.equal(await readFile(join(movedWorkspace, writtenFile), "utf8"), writtenText);
+  let saved = await active.session.doStop();
+  const events = (type) => saved.data.journal.trim().split("\n").map((line) => JSON.parse(line))
+    .filter((event) => event.type === type).map((event) => event.data);
+  assert.deepEqual(events("plan/mode"), [{ active: true }]);
+  active = await openDshSession({ ...await options(17), ...modes, resumeFrom: saved, collaborationMode: "default" });
+  const approved = await prompt("implement the approved proposal");
+  await bounded(approved.result.done);
+  assert.ifError(providerError);
+  assert.equal(await readFile(join(movedWorkspace, writtenFile), "utf8"), "approved");
+  saved = await active.session.doStop();
+  assert.deepEqual(events("plan/mode"), [{ active: true }, { active: false }]);
+  for (const index of [18, 19]) {
+    active = await openDshSession({
+      ...await options(index), ...modes, resumeFrom: saved, goal: { objective: "Check the reviewed change" },
+    });
+    const round = await prompt("perform one round");
+    await bounded(round.result.done);
+    assert.ifError(providerError);
+    saved = await active.session.doStop();
+    assert.equal(requests.length, index + 9, "only LinkSense can dispatch the next round");
+  }
+  assert.deepEqual(events("goal/change").map((change) => change.operation), ["create", "resume", "complete"]);
+
+  process.stdout.write(`DSH runtime smoke passed: native Plan and Goal, cold resume, model and lease changes, cross-project continuation, history beyond 4 MiB, no replay, unknown tool reported to the model, builtin write and bash tools in the workspace, core MCP business tool round-trip, cancellation, bounded process cleanup, checkpoint flush enforcement, ${externalAddress ? "loopback-only listener" : "listener cleanup (no non-loopback interface to probe)"}\n`);
 } finally {
   turnAbort.abort();
   finishFirstResponse.resolve();
