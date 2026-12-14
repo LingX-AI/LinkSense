@@ -69,7 +69,7 @@
     "mermaid": "12.4.0",
     "mygo-runtime": "0.10.0",
     "papaparse": "^5.7.1",
-    "pdfjs-dist": "5.4.296",
+    "pdfjs-dist": "6.5.438",
     "pptx-react-viewer": "1.17.0",
     "prosemirror-view": "1.42.3",
     "qrcode.react": "^4.2.0",
