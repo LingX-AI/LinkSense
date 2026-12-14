@@ -12,6 +12,8 @@ services:
       args:
         WORKER_IMAGE_FINGERPRINT: ${LINKSENSE_WORKER_IMAGE_REVISION}
   runner:
+    environment:
+      LINKSENSE_AGENT_PACKAGES: "false"
     build:
       context: ${LINKSENSE_SOURCE_ROOT}
       dockerfile: deploy/docker/Dockerfile.runner

@@ -122,11 +122,12 @@ test("proxy-loaded baseline aliases keep the frozen image digests in their ident
   assert.equal(cached.POSTGRES_PASSWORD, original.POSTGRES_PASSWORD);
 });
 
-test("UAT builds use relocated Dockerfiles without changing source roots or build targets", () => {
+test("source UAT builds use local Agent packages without a production release key", () => {
   const compose = parse(readFileSync(new URL("../deploy/uat/compose.yml", import.meta.url), "utf8"));
+  assert.equal(compose.services.runner.environment?.LINKSENSE_AGENT_PACKAGES, "false");
   for (const [service, dockerfile, target] of [
     ["migrate", "api", "migration"],
-    ["worker-image", "runner", "worker"],
+    ["worker-image", "runner", "worker-dev"],
     ["runner", "runner", "controller"],
     ["api", "api", "runtime"],
     ["web", "web", "runtime"],
