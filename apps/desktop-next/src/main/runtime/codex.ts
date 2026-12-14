@@ -1,9 +1,12 @@
 import { createRequire } from 'node:module'
+import { z } from 'zod'
 import { JsonRpcProcess } from './json-rpc.ts'
 import { codexApproval } from './approval.ts'
+import { computerPreapprovedTools, computerTools } from '../computer-tools.ts'
 import {
-  modelApiKeyEnvironmentKey,
-  resolveCodexModelConfig,
+  type CodexModelConfig,
+  codexModelConfigSchema,
+  codexModelEnvironment,
 } from '../model-providers.ts'
 import {
   array,
@@ -20,35 +23,6 @@ import type { Part } from '../../shared/protocol'
 
 const require = createRequire(import.meta.url)
 
-const computerTools = [
-  'desktop_status',
-  'desktop_list_apps',
-  'desktop_list_windows',
-  'desktop_list_displays',
-  'desktop_snapshot',
-  'desktop_find',
-  'desktop_get',
-  'desktop_is',
-  'desktop_screenshot',
-  'desktop_focus_window',
-  'desktop_click',
-  'desktop_type',
-  'desktop_press',
-  'desktop_set_value',
-  'desktop_select',
-  'desktop_scroll',
-  'desktop_wait',
-  'desktop_skills_get',
-]
-
-const computerPreapprovedTools = new Set([
-  'desktop_status',
-  'desktop_list_apps',
-  'desktop_list_windows',
-  'desktop_list_displays',
-  'desktop_skills_get',
-])
-
 const computerApproval = {
   title: 'Allow LinkSense to use Computer Use?',
   reason: 'The active local task requested another desktop action.',
@@ -59,12 +33,54 @@ const browserApproval = {
   reason: 'The task requested another action in its isolated browser.',
 }
 
+const inputModalities = z.array(z.enum(['text', 'image', 'audio'])).nonempty()
+
+// Only the selected endpoint can describe its inputs and limits. A matching built-in
+// ID can still supply the same reasoning options as before.
+export function providerModelChoices(
+  native: ObjectValue[],
+  catalog: CodexModelConfig['catalog'],
+  nativeProvider = true,
+): ObjectValue[] {
+  if (!catalog) return native.map(({ _meta, ...model }) => {
+    if (!nativeProvider) return model
+    const inputs = inputModalities.safeParse(model.inputModalities)
+    return inputs.success
+      ? { ...model, _meta: { supportsImageInput: inputs.data.includes('image') } }
+      : model
+  })
+  const byId = new Map(native.map(model => [model.id, model]))
+  return catalog.map(choice => {
+    const { _meta, inputModalities: _inputs, ...defaults } = byId.get(choice.id) ?? {}
+    const model: ObjectValue = { ...defaults, id: choice.id, displayName: choice.name || choice.id }
+    const meta: ObjectValue = {}
+    for (const key of ['contextWindow', 'maxOutputTokens'] as const) {
+      const count = key in choice ? object(choice)[key] : undefined
+      if (typeof count === 'number' && Number.isSafeInteger(count) && count > 0) meta[key] = count
+    }
+    if ('supportsImageInput' in choice && typeof choice.supportsImageInput === 'boolean') {
+      meta.supportsImageInput = choice.supportsImageInput
+    }
+    if (Object.keys(meta).length) model._meta = meta
+    if (!('supported_reasoning_efforts' in choice)) return model
+    // LinkSense IDs need not occur in model/list. The relay defines their supported levels.
+    return {
+      ...model,
+      supportedReasoningEfforts: choice.supported_reasoning_efforts.map(reasoningEffort => ({ reasoningEffort })),
+      defaultReasoningEffort: choice.default_reasoning_effort,
+      selectedReasoningEffort: choice.selected_reasoning_effort,
+    }
+  })
+}
+
 export class CodexDriver implements NativeDriver {
   private rpc: JsonRpcProcess | null = null
   private threadId = ''
   private turnId = ''
   private cwd = ''
   private values: ObjectValue = {}
+  // Only user choices are persisted by Core. Automatic fallbacks on other models are temporary.
+  private explicitEffort: string | undefined
   private defaultPolicy: ObjectValue = {}
   private models: ObjectValue[] = []
   private skills: ObjectValue[] = []
@@ -84,11 +100,11 @@ export class CodexDriver implements NativeDriver {
     this.cwd = p.cwd
     this.values = { ...(p.sessionId ? {} : { mode: 'auto' }), ...p.config }
     const binary = process.env.LINKSENSE_CODEX_BIN
-    const modelConfig = process.env.LINKSENSE_DATA_DIR
-      ? resolveCodexModelConfig(process.env.LINKSENSE_DATA_DIR)
-      : { args: [], apiKey: null }
-    if (modelConfig.apiKey) process.env[modelApiKeyEnvironmentKey] = modelConfig.apiKey
-    else delete process.env[modelApiKeyEnvironmentKey]
+    const resolved = codexModelConfigSchema.safeParse(process.env.LINKSENSE_DATA_DIR
+      ? await this.sink.request('model-provider.resolve', {}, AbortSignal.timeout(60_000))
+      : { args: [], apiKey: null })
+    if (!resolved.success) throw new Error('MODEL_PROVIDER_KEY_UNAVAILABLE')
+    const modelConfig = resolved.data
     const serverArgs = [
       'app-server',
       ...modelConfig.args.flatMap((arg) => ['-c', arg]),
@@ -106,6 +122,7 @@ export class CodexDriver implements NativeDriver {
         this.pending = null
         this.abortRequests()
       },
+      codexModelEnvironment(modelConfig, process.env),
     )
     const init = await this.rpc.request('initialize', {
       clientInfo: {
@@ -128,23 +145,29 @@ export class CodexDriver implements NativeDriver {
       this.models.push(...array(models.data))
       cursor = models.nextCursor
     } while (cursor)
+    // Custom providers with no catalog still receive model/list, but those modalities
+    // describe the built-in endpoint, not the user's URL.
+    this.models = providerModelChoices(this.models, modelConfig.catalog,
+      !modelConfig.args.some(arg => arg.startsWith('model_provider=')))
+    if (this.values.model && !this.models.some(m => m.id === this.values.model || m.model === this.values.model)) {
+      delete this.values.model
+      delete this.values.thought_level
+    }
     const opened = await this.rpc.request(
       p.sessionId ? 'thread/resume' : 'thread/start',
       {
         ...(p.sessionId ? { threadId: p.sessionId } : {}),
         cwd: p.cwd,
-        ...(p.browserMcpUrl || p.computerMcp
+        ...(p.browserMcpUrl || p.computerMcpUrl
           ? {
               config: {
                 ...(p.browserMcpUrl
                   ? { 'mcp_servers.linksense_browser': { url: p.browserMcpUrl } }
                   : {}),
-                ...(p.computerMcp
+                ...(p.computerMcpUrl
                   ? {
                       'mcp_servers.linksense_computer': {
-                        command: p.computerMcp.command,
-                        args: p.computerMcp.args,
-                        env: p.computerMcp.env,
+                        url: p.computerMcpUrl,
                         startup_timeout_sec: 10,
                         tool_timeout_sec: 180,
                         enabled_tools: computerTools,
@@ -178,8 +201,9 @@ export class CodexDriver implements NativeDriver {
       opened.model ??
       this.models.find((m) => m.isDefault)?.id ??
       this.models[0]?.id
-    this.values.thought_level ??=
-      opened.reasoningEffort ?? this.model().defaultReasoningEffort
+    this.explicitEffort = string(this.values.thought_level) || undefined
+    const useThreadEffort = !modelConfig.relayToken || (p.sessionId && opened.model === this.values.model)
+    this.values.thought_level = this.resolveEffort(useThreadEffort ? opened.reasoningEffort : undefined)
     this.emitConfig()
     await this.loadSkills()
     return { sessionId: this.threadId }
@@ -207,6 +231,13 @@ export class CodexDriver implements NativeDriver {
       ) ?? {}
     )
   }
+  private resolveEffort(threadEffort?: unknown) {
+    const model = this.model()
+    const levels = array(model.supportedReasoningEfforts)
+    if (!levels.length) return threadEffort
+    return [this.explicitEffort, threadEffort, model.selectedReasoningEffort, model.defaultReasoningEffort]
+      .find(value => typeof value === 'string' && levels.some(level => level.reasoningEffort === value))
+  }
   private threadOptions() {
     const mode = this.values.mode
     return {
@@ -221,16 +252,18 @@ export class CodexDriver implements NativeDriver {
     }
   }
   private emitConfig() {
-    const efforts = array(this.model().supportedReasoningEfforts)
+    const selected = this.model()
+    const efforts = array(selected.supportedReasoningEfforts)
     this.sink.config([
       selectOption(
         'model',
         'Model',
         'model',
-        string(this.values.model),
+        string(selected.id) || string(this.values.model),
         this.models.map((m) => ({
           value: string(m.id),
           name: string(m.displayName) || string(m.id),
+          ...(m._meta ? { _meta: m._meta } : {}),
         })),
       ),
       selectOption(
@@ -282,8 +315,8 @@ export class CodexDriver implements NativeDriver {
     )
       throw new Error('Unsupported permission mode')
     this.values[id] = value
-    if (id === 'model')
-      this.values.thought_level = this.model().defaultReasoningEffort
+    if (id === 'thought_level') this.explicitEffort = string(value)
+    if (id === 'model') this.values.thought_level = this.resolveEffort()
     this.emitConfig()
   }
   async prompt(blocks: ObjectValue[]): Promise<ObjectValue> {
@@ -312,6 +345,8 @@ export class CodexDriver implements NativeDriver {
     const completion = new Promise<ObjectValue>((resolve, reject) => {
       this.pending = { resolve, reject }
     })
+    const pending = this.pending
+    const isCurrent = () => this.pending === pending
     const options = this.threadOptions()
     const sandbox = options.sandbox
     // turn/start uses SandboxPolicy, while thread/start uses SandboxMode.
@@ -343,6 +378,7 @@ export class CodexDriver implements NativeDriver {
         : {}),
     })
       .then((r) => {
+        if (!isCurrent()) return
         this.turnId = string(object(r.turn).id)
         if (this.cancelRequested)
           void this.cancel().catch((e) =>
@@ -350,10 +386,24 @@ export class CodexDriver implements NativeDriver {
           )
       })
       .catch((e) => {
+        if (!isCurrent()) return
         this.pending?.reject(e)
         this.pending = null
       })
     return completion
+  }
+  async steer(text: string): Promise<void> {
+    const expectedTurnId = this.turnId
+    if (
+      !this.rpc || !this.pending || !expectedTurnId || !text.trim() ||
+      this.cancelRequested || this.approvals.size > 0
+    ) throw new Error('STEER_UNAVAILABLE')
+    const result = await this.rpc.request('turn/steer', {
+      threadId: this.threadId,
+      expectedTurnId,
+      input: [{ type: 'text', text }],
+    })
+    if (result.turnId !== expectedTurnId) throw new Error('STEER_UNCONFIRMED')
   }
   private receive(m: ObjectValue) {
     const p = object(m.params),

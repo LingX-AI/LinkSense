@@ -81,15 +81,8 @@ export class ClaudeDriver implements NativeDriver {
       ...(p.browserMcpUrl
         ? { linksense_browser: { type: 'http' as const, url: p.browserMcpUrl } }
         : {}),
-      ...(p.computerMcp
-        ? {
-            linksense_computer: {
-              type: 'stdio' as const,
-              command: p.computerMcp.command,
-              args: p.computerMcp.args,
-              env: p.computerMcp.env,
-            },
-          }
+      ...(p.computerMcpUrl
+        ? { linksense_computer: { type: 'http' as const, url: p.computerMcpUrl } }
         : {}),
     }
     const options: Options = {

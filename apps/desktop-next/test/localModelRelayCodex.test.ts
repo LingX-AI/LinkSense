@@ -8,6 +8,11 @@ import { createInterface } from 'node:readline'
 import test from 'node:test'
 
 import { startLocalModelRelay } from '../src/main/local-model-relay.ts'
+import { CodexDriver } from '../src/main/runtime/codex.ts'
+import { LinkSenseModelsClient } from '../src/main/linksense-models.ts'
+import { resolveCodexModelConfig } from '../src/main/model-providers.ts'
+import { saveServerModel } from '../src/main/server-model.ts'
+import { object, array } from '../src/main/runtime/protocol.ts'
 
 const require = createRequire(import.meta.url)
 
@@ -182,4 +187,72 @@ test('the local relay completes a real Codex turn with a server model', async (t
   )
   await completed
   assert.equal(text, 'relay-ok')
+})
+
+test('choosing a LinkSense-only model sends the selected effort through the real Codex relay', { timeout: 30_000 }, async t => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'linksense-effort-'))
+  const env = process.env
+  process.env = { ...env, HOME: dir, USERPROFILE: dir, CODEX_HOME: dir, LINKSENSE_DATA_DIR: dir, RUST_LOG: 'error' }
+  delete process.env.LINKSENSE_CODEX_BIN
+  t.after(async () => {
+    process.env = env
+    await rm(dir, { recursive: true, force: true, maxRetries: 5 })
+  })
+  const serverModel = {
+    id: 'team/flash', display_name: 'Flash', enabled: true,
+    supported_reasoning_efforts: ['medium', 'high', 'low'], default_reasoning_effort: 'medium',
+  }
+  const client = new LinkSenseModelsClient({
+    status: () => ({ signedIn: false, instance: null, user: null, origin: null, bootstrap: null }),
+    authorizedRequest: async () => Response.json({ data: {
+      configured: true, default_model: 'fixed', selected_model: 'fixed', selected_reasoning_effort: 'low',
+      models: [serverModel, {
+        ...serverModel, id: 'fixed', display_name: 'Fixed',
+        supported_reasoning_efforts: ['low'], default_reasoning_effort: 'low',
+      }],
+    } }),
+  })
+  const { models } = await client.preference()
+  saveServerModel(dir, 'fixed')
+  const sent: unknown[] = []
+  const relay = await startLocalModelRelay({
+    hasSession: () => true,
+    authorizedRequest: async () => Response.json({ success: true, data: { token: 'test-only' } }),
+    requestWithBearer: async (_path, _token, init) => {
+      const body = object(await new Response(init?.body).json())
+      sent.push({ model: body.model, effort: object(body.reasoning).effort })
+      return new Response(sseResponse('ok'), { headers: { 'content-type': 'text/event-stream' } })
+    },
+  })
+  let options: unknown[] = []
+  const effort = () => object(options.find(o => object(o).id === 'thought_level'))
+  const driver = new CodexDriver({
+    part() {}, event() {}, config: next => { options = next },
+    request: async method => {
+      assert.equal(method, 'model-provider.resolve')
+      return resolveCodexModelConfig(dir, {
+        LINKSENSE_MODEL_RELAY_URL: relay.url,
+        LINKSENSE_MODEL_RELAY_TOKEN: relay.token,
+      }, undefined, models)
+    },
+  })
+  try {
+    await driver.open({ cwd: dir })
+    assert.equal(effort().currentValue, 'low')
+    await driver.configure('model', serverModel.id)
+    assert.deepEqual(array(effort().options).map(choice => choice.value), ['low', 'medium', 'high'])
+    assert.equal(effort().currentValue, 'medium')
+    await assert.rejects(driver.configure('thought_level', 'ultra'), /Unsupported reasoning effort/)
+    await driver.configure('thought_level', 'high')
+    assert.equal(effort().currentValue, 'high')
+    await driver.prompt([{ type: 'text', text: 'return ok' }])
+    assert.deepEqual(sent, [{ model: serverModel.id, effort: 'high' }])
+    await driver.configure('model', 'fixed')
+    assert.equal(effort().currentValue, 'low')
+    await driver.configure('model', serverModel.id)
+    assert.equal(effort().currentValue, 'high', 'a fixed-level model must not erase the explicit choice')
+  } finally {
+    driver.close()
+    await relay.close()
+  }
 })

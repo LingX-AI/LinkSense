@@ -1,8 +1,9 @@
-import { useMemo, useState } from 'react'
+import { useId, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { ElicitationRequest, ElicitationResponse } from '../../shared/protocol'
 import { IconHand } from './icons'
 import { elicitationFields } from './elicitationPresentation'
+import './decisionCards.css'
 
 type FormValue = string | number | boolean | string[]
 
@@ -16,6 +17,15 @@ export function ElicitationCard({
   onRespond: (response: ElicitationResponse) => void
 }) {
   const { t } = useTranslation()
+  const id = useId()
+  const sent = useRef(false)
+  const [pending, setPending] = useState(false)
+  const respond = (response: ElicitationResponse) => {
+    if (sent.current) return
+    sent.current = true
+    setPending(true)
+    onRespond(response)
+  }
   const fields = useMemo(
     () => (request.mode === 'form' ? elicitationFields(request) : []),
     [request],
@@ -42,7 +52,7 @@ export function ElicitationCard({
         ([, value]) => value !== '' && (!Array.isArray(value) || value.length > 0),
       ),
     )
-    onRespond({ action: 'accept', content })
+    respond({ action: 'accept', content })
   }
 
   if (request.mode === 'url') {
@@ -53,31 +63,37 @@ export function ElicitationCard({
       // The main process validates the URL again before opening it.
     }
     return (
-      <div className="permission elicitation">
+      <div className="permission elicitation" role="group" aria-labelledby={id} aria-busy={pending}>
         <div className="permission-head">
           <IconHand size={15} />
           <span>{t('permission.question.securePage', { agent: agentName })}</span>
         </div>
-        <div className="permission-title">{request.message}</div>
+        <div id={id} className="permission-title">{request.message}</div>
         <div className="elicitation-url-host">{host}</div>
         <div className="permission-actions">
+          <button type="button" className="btn btn-ghost" disabled={pending} onClick={() => respond({ action: 'cancel' })}>
+            {t('common.cancel')}
+          </button>
+          <button type="button" className="btn" disabled={pending} onClick={() => respond({ action: 'decline' })}>
+            {t('permission.question.notNow')}
+          </button>
           <button
             type="button"
             className="btn btn-primary"
+            disabled={pending}
             onClick={() => {
+              if (sent.current) return
+              sent.current = true
+              setPending(true)
               void window.linksense
                 .openExternal(request.url)
-                .then(() => onRespond({ action: 'accept' }))
-                .catch(() => onRespond({ action: 'cancel' }))
+                .then(
+                  () => onRespond({ action: 'accept' }),
+                  () => onRespond({ action: 'cancel' }),
+                )
             }}
           >
             {t('permission.question.openPage')}
-          </button>
-          <button type="button" className="btn" onClick={() => onRespond({ action: 'decline' })}>
-            {t('permission.question.notNow')}
-          </button>
-          <button type="button" className="btn btn-ghost" onClick={() => onRespond({ action: 'cancel' })}>
-            {t('common.cancel')}
           </button>
         </div>
       </div>
@@ -87,6 +103,8 @@ export function ElicitationCard({
   return (
     <form
       className="permission elicitation"
+      aria-labelledby={id}
+      aria-busy={pending}
       onSubmit={(event) => {
         event.preventDefault()
         if (!missingRequired) submit()
@@ -96,14 +114,14 @@ export function ElicitationCard({
         <IconHand size={15} />
         <span>{t('permission.question.hasQuestion', { agent: agentName })}</span>
       </div>
-      <div className="permission-title">
+      <div id={id} className="permission-title">
         {request.presentation === 'linksense'
           ? t('permission.question.defaultMessage')
           : request.message}
       </div>
       <div className="elicitation-fields">
         {fields.map((field) => (
-          <fieldset key={field.key} className="elicitation-field">
+          <fieldset key={field.key} className="elicitation-field" disabled={pending}>
             <legend>
               {field.label}
               {field.required && <span aria-label={t('permission.question.required')}> *</span>}
@@ -149,7 +167,23 @@ export function ElicitationCard({
                   </label>
                 )
               })}
-            {field.kind === 'boolean' && (
+            {field.kind === 'boolean' && field.required && (
+              <div className="elicitation-boolean">
+                {[true, false].map(answer => (
+                  <label className="elicitation-choice" key={String(answer)}>
+                    <input
+                      type="radio"
+                      name={field.key}
+                      value={String(answer)}
+                      checked={values[field.key] === answer}
+                      onChange={() => setValue(field.key, answer)}
+                    />
+                    <span>{t(answer ? 'permission.question.yes' : 'decisionForm.no')}</span>
+                  </label>
+                ))}
+              </div>
+            )}
+            {field.kind === 'boolean' && !field.required && (
               <label className="elicitation-choice">
                 <input
                   type="checkbox"
@@ -162,6 +196,7 @@ export function ElicitationCard({
             {field.kind === 'text' && (
               <input
                 className="elicitation-input"
+                aria-label={field.label}
                 value={
                   typeof values[field.key] === 'string' ? (values[field.key] as string) : ''
                 }
@@ -172,8 +207,9 @@ export function ElicitationCard({
             {field.kind === 'number' && (
               <input
                 className="elicitation-input"
+                aria-label={field.label}
                 type="number"
-                step="any"
+                step={request.requestedSchema.properties?.[field.key]?.type === 'integer' ? 1 : 'any'}
                 value={
                   typeof values[field.key] === 'number' ? (values[field.key] as number) : ''
                 }
@@ -187,14 +223,14 @@ export function ElicitationCard({
         ))}
       </div>
       <div className="permission-actions">
-        <button type="submit" className="btn btn-primary" disabled={missingRequired}>
-          {t('permission.question.submit')}
+        <button type="button" className="btn btn-ghost" disabled={pending} onClick={() => respond({ action: 'cancel' })}>
+          {t('common.cancel')}
         </button>
-        <button type="button" className="btn" onClick={() => onRespond({ action: 'decline' })}>
+        <button type="button" className="btn" disabled={pending} onClick={() => respond({ action: 'decline' })}>
           {t('permission.question.skip')}
         </button>
-        <button type="button" className="btn btn-ghost" onClick={() => onRespond({ action: 'cancel' })}>
-          {t('common.cancel')}
+        <button type="submit" className="btn btn-primary" disabled={pending || missingRequired}>
+          {t(pending ? 'permission.card.submitting' : 'permission.question.submit')}
         </button>
       </div>
     </form>

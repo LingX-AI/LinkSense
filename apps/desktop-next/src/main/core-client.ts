@@ -14,6 +14,8 @@ interface JsonRpcMessage {
 }
 
 interface Pending {
+  taskId?: string
+  previousMessageId?: string
   resolve: (value: unknown) => void
   reject: (err: Error) => void
 }
@@ -45,10 +47,13 @@ export class CoreClient extends EventEmitter {
   private nextId = 1
   private pending = new Map<JsonRpcId, Pending>()
   private exited = false
+  private closing = false
 
   constructor(binary: string, args: string[]) {
     super()
     this.child = spawn(binary, args, { stdio: ['pipe', 'pipe', 'pipe'] })
+    // A simultaneous exit can close the pipe before stdin.end() is flushed.
+    this.child.stdin?.on('error', () => this.kill())
 
     this.child.stderr?.on('data', (chunk: Buffer) => {
       process.stderr.write(`[core] ${chunk.toString()}`)
@@ -70,10 +75,19 @@ export class CoreClient extends EventEmitter {
   }
 
   request(method: string, params: unknown = {}): Promise<unknown> {
-    if (this.exited) return Promise.reject(new Error('core is not running'))
+    if (this.exited || this.closing) return Promise.reject(new Error('core is not running'))
     const id = this.nextId++
     return new Promise((resolve, reject) => {
-      this.pending.set(id, { resolve, reject })
+      const pending: Pending = { resolve, reject }
+      if ((method === 'chat.send' || method === 'chat.edit' || method === 'chat.retry') &&
+          params && typeof params === 'object' && 'task_id' in params && typeof params.task_id === 'string') {
+        pending.taskId = params.task_id
+        if ('handoff' in params && params.handoff && typeof params.handoff === 'object' &&
+            'last_message_id' in params.handoff && typeof params.handoff.last_message_id === 'string') {
+          pending.previousMessageId = params.handoff.last_message_id
+        }
+      }
+      this.pending.set(id, pending)
       this.write({ jsonrpc: '2.0', id, method, params })
     })
   }
@@ -88,6 +102,24 @@ export class CoreClient extends EventEmitter {
 
   kill(): void {
     if (!this.exited) this.child.kill()
+  }
+
+  get startingTurn(): boolean {
+    return [...this.pending.values()].some(request => request.taskId !== undefined)
+  }
+
+  /** Core owns the adapters and shuts them down on EOF. Bound a stalled child. */
+  close(): Promise<void> {
+    if (this.exited) return Promise.resolve()
+    this.closing = true
+    return new Promise(resolve => {
+      const timer = setTimeout(() => this.kill(), 1_000)
+      this.once('exit', () => {
+        clearTimeout(timer)
+        resolve()
+      })
+      this.child.stdin?.end()
+    })
   }
 
   private write(msg: JsonRpcMessage): void {
@@ -108,6 +140,12 @@ export class CoreClient extends EventEmitter {
 
     if (msg.method !== undefined) {
       if (msg.id === undefined || msg.id === null) {
+        // Completion may race the reply for a very short turn.
+        if (msg.method === 'chat.done' && msg.params && typeof msg.params === 'object' && 'task_id' in msg.params) {
+          for (const pending of this.pending.values()) {
+            if (pending.taskId === msg.params.task_id) delete pending.taskId
+          }
+        }
         this.emit('notification', msg.method, msg.params)
       } else {
         this.emit('request', msg.id, msg.method, msg.params)
@@ -120,6 +158,12 @@ export class CoreClient extends EventEmitter {
     if (!p) return
     this.pending.delete(msg.id)
     if (msg.error) p.reject(new CoreError(msg.error.code, msg.error.message, msg.error.data))
-    else p.resolve(msg.result)
+    else {
+      if (p.taskId && msg.result && typeof msg.result === 'object' && 'assistant_message_id' in msg.result &&
+          typeof msg.result.assistant_message_id === 'string' && msg.result.assistant_message_id !== p.previousMessageId) {
+        this.emit('turn-accepted', p.taskId)
+      }
+      p.resolve(msg.result)
+    }
   }
 }

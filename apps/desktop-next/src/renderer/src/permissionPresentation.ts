@@ -1,4 +1,5 @@
 import type { TFunction } from 'i18next'
+import { computerToolName, type ComputerPermissionTarget } from '../../shared/computer-permissions.ts'
 
 import type {
   PermissionDetails,
@@ -32,6 +33,21 @@ function computerCategory(tool: string) {
   if (computerRead.has(tool)) return 'read'
   if (computerInteract.has(tool)) return 'interact'
   return 'other'
+}
+
+function requiredComputerPermission(details: PermissionDetails): ComputerPermissionTarget | null {
+  const name = details.kind === 'tool' && computerToolName(details.tool)
+  if (!name) return null
+  const category = computerCategory(name)
+  if (category === 'capture') return 'screenRecording'
+  if (category === 'read' || category === 'interact') return 'accessibility'
+  if (name === 'desktop_wait') {
+    // Waiting for a duration or an application to launch needs no UI tree.
+    const input = object(details.input)
+    if (input.element || input.menu || input.menu_closed || input.surface || input.text || input.notification)
+      return 'accessibility'
+  }
+  return null
 }
 
 function browserCategory(tool: string) {
@@ -70,9 +86,9 @@ function titleFor(
         : t('permission.title.command')
     case 'permissions':
       return details.reason || t('permission.title.permissions')
-    case 'tool':
-      if (details.tool?.server === 'linksense_computer')
-        return t(`permission.title.computer.${computerCategory(details.tool.name)}`)
+    case 'tool': {
+      const computer = computerToolName(details.tool)
+      if (computer) return t(`permission.title.computer.${computerCategory(computer)}`)
       if (details.tool?.server === 'linksense_browser')
         return t(`permission.title.browser.${browserCategory(details.tool.name)}`)
       if (details.tool?.server)
@@ -82,6 +98,7 @@ function titleFor(
         })
       if (details.tool) return t('permission.title.tool', { tool: details.tool.name })
       return t('permission.title.operation')
+    }
     default:
       return t('permission.title.operation')
   }
@@ -94,8 +111,8 @@ function reasonFor(
 ) {
   if (request.presentation !== 'linksense' || !request.details) return details.reason
   if (details.kind !== 'tool' || !details.tool) return details.reason
-  if (details.tool.server === 'linksense_computer')
-    return t(`permission.reason.computer.${computerCategory(details.tool.name)}`)
+  const computer = computerToolName(details.tool)
+  if (computer) return t(`permission.reason.computer.${computerCategory(computer)}`)
   if (details.tool.server === 'linksense_browser')
     return t(`permission.reason.browser.${browserCategory(details.tool.name)}`)
   return details.tool.server ? t('permission.reason.tool') : undefined
@@ -276,6 +293,7 @@ export function permissionPresentation(request: PermissionRequest, t: TFunction)
           : t('permission.category.permission')
   return {
     details,
+    computerPermission: requiredComputerPermission(details),
     title: titleFor(request, details, t),
     reason: reasonFor(request, details, t),
     category,
@@ -290,4 +308,29 @@ export function permissionPresentation(request: PermissionRequest, t: TFunction)
     initialOptionId:
       options.find((option) => option.kind === 'allow_once')?.id ?? null,
   }
+}
+
+interface ApprovalDiffRun {
+  offset: number
+  kind: 'addition' | 'deletion' | 'context'
+  text: string
+}
+
+/** Keep the patch byte-for-byte intact without creating one DOM element per line. */
+export function approvalDiffRuns(diff: string): ApprovalDiffRun[] {
+  const runs: ApprovalDiffRun[] = []
+  let offset = 0
+  while (offset < diff.length) {
+    const kind = diff[offset] === '+' ? 'addition' : diff[offset] === '-' ? 'deletion' : 'context'
+    const previous = runs.at(-1)
+    if (previous?.kind !== kind) {
+      if (previous) previous.text = diff.slice(previous.offset, offset)
+      runs.push({ kind, offset, text: '' })
+    }
+    const newline = diff.indexOf('\n', offset)
+    offset = newline < 0 ? diff.length : newline + 1
+  }
+  const last = runs.at(-1)
+  if (last) last.text = diff.slice(last.offset)
+  return runs
 }

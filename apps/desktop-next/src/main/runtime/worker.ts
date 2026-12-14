@@ -6,6 +6,7 @@ import {
   array,
   object,
   string,
+  type NativeDriver,
   type RuntimeSink,
   type OpenParams,
 } from './protocol'
@@ -17,8 +18,6 @@ const epoch = randomUUID()
 // Never pass the host-wide registration secret into agent subprocesses/tools.
 const browserHostOrigin = process.env.LINKSENSE_BROWSER_HOST
 const browserHostSecret = process.env.LINKSENSE_BROWSER_SECRET
-const computerBinary = process.env.LINKSENSE_COMPUTER_BIN
-const computerHome = process.env.LINKSENSE_COMPUTER_HOME
 delete process.env.LINKSENSE_BROWSER_HOST
 delete process.env.LINKSENSE_BROWSER_SECRET
 delete process.env.LINKSENSE_COMPUTER_BIN
@@ -68,7 +67,7 @@ const sink: RuntimeSink = {
       send({ id, method, params })
     }),
 }
-const driver =
+const driver: NativeDriver =
   provider === 'codex' ? new CodexDriver(sink) : new ClaudeDriver(sink)
 const lines = createInterface({ input: process.stdin })
 lines.on('line', (line) => {
@@ -100,15 +99,12 @@ lines.on('line', (line) => {
             signal: AbortSignal.timeout(10_000),
           })
           if (!response.ok) throw new Error('Cannot connect the task browser host')
-          p.browserMcpUrl = object(await response.json()).url
-        }
-        if (computerBinary && computerHome && typeof p.taskId === 'string') {
-          const session = p.taskId.replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 64)
-          p.computerMcp = {
-            command: computerBinary,
-            args: ['mcp', '--session', session, '--agent-id', 'linksense'],
-            env: { AGENT_DESKTOP_HOME: computerHome },
-          }
+          const { url, computerUrl } = object(await response.json())
+          if (typeof url !== 'string' || !url.startsWith(`${host}/mcp/`)) throw new Error('BROWSER_SESSION_INVALID')
+          p.browserMcpUrl = url
+          p.computerMcpUrl = typeof computerUrl === 'string' && computerUrl.startsWith(`${host}/computer/`)
+            ? computerUrl
+            : undefined
         }
         return driver.open(p as unknown as OpenParams)
       }
@@ -117,6 +113,10 @@ lines.on('line', (line) => {
         return {}
       case 'turn.start':
         return driver.prompt(array(p.input))
+      case 'turn.steer':
+        if (!driver.steer) throw new Error('STEER_UNAVAILABLE')
+        await driver.steer(string(p.text))
+        return { accepted: true }
       case 'turn.cancel':
         await driver.cancel()
         return {}

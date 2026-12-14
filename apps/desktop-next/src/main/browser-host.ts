@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { chromium, type Browser, type BrowserContext, type Page, type CDPSession, type Dialog } from 'playwright'
 import { createConnection } from '@playwright/mcp'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
+import type { StdioServerParameters } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { Server } from '@modelcontextprotocol/sdk/server/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
@@ -10,7 +11,8 @@ import { CallToolRequestSchema, ListToolsRequestSchema, ListRootsRequestSchema }
 import { pathToFileURL } from 'node:url'
 import { join } from 'node:path'
 import type { BrowserCommand, BrowserFrame, BrowserState } from '../shared/browser'
-import { BrowserControl, browserUrl } from './browser-control'
+import { BrowserControl, browserUrl } from './browser-control.ts'
+import { ComputerSession, DeviceAvailability } from './computer-mcp.ts'
 
 interface PageEntry {
   page: Page
@@ -26,6 +28,7 @@ class TaskBrowser {
   readonly control = new BrowserControl(() => this.publish())
   readonly pages = new Map<string, PageEntry>()
   readonly connections = new Map<string, StreamableHTTPServerTransport>()
+  private computerConnections = new Map<string, StreamableHTTPServerTransport>()
   private browser?: Browser
   private contextPromise?: Promise<BrowserContext>
   private clientPromise?: Promise<Client>
@@ -35,9 +38,19 @@ class TaskBrowser {
   private closed = false
   private error?: string
   private watchSequence = 0
-  constructor(readonly taskId: string, readonly cwd: string,
-    private emit: (state: BrowserState) => void,
-    private frame: (frame: BrowserFrame) => void) {}
+  readonly taskId: string
+  readonly cwd: string
+  readonly computer: ComputerSession | null
+  private emit: (state: BrowserState) => void
+  private frame: (frame: BrowserFrame) => void
+  constructor(taskId: string, cwd: string, emit: (state: BrowserState) => void,
+    frame: (frame: BrowserFrame) => void, computer: ComputerSession | null) {
+    this.taskId = taskId
+    this.cwd = cwd
+    this.emit = emit
+    this.frame = frame
+    this.computer = computer
+  }
 
   state(): BrowserState {
     const pending = [...this.pages].find(([, entry]) => entry.dialog)
@@ -140,37 +153,47 @@ class TaskBrowser {
     return this.clientPromise
   }
 
-  async connect(req: IncomingMessage, res: ServerResponse) {
+  async connect(req: IncomingMessage, res: ServerResponse, computer: ComputerSession | null) {
+    const connections = computer ? this.computerConnections : this.connections
     const sessionId = req.headers['mcp-session-id']
-    let transport = typeof sessionId === 'string' ? this.connections.get(sessionId) : undefined
+    let transport = typeof sessionId === 'string' ? connections.get(sessionId) : undefined
     if (!transport) {
       if (sessionId || req.method !== 'POST') { res.writeHead(404).end(); return }
-      const client = await this.client()
-      const proxy = new Server({ name: 'linksense-browser', version: '1.0.0' }, { capabilities: { tools: {} } })
-      // Official schemas and descriptions are forwarded unchanged. No tool-name guessing.
-      proxy.setRequestHandler(ListToolsRequestSchema, () => client.listTools())
-      proxy.setRequestHandler(CallToolRequestSchema, async (request, extra) => {
-        try {
-          return await this.control.run(async () => {
-            const result = await client.callTool(request.params, undefined, { timeout: 120_000, signal: extra.signal }).catch(async error => {
-              // A transport timeout is not proof that the operation stopped.
-              // Close its isolated browser before releasing the takeover barrier.
-              await this.browser?.close().catch(() => {})
-              throw error
-            })
-            this.publish()
-            return result
-          })
-        } catch (error) { return { isError: true, content: [{ type: 'text', text: String(error) }] } }
-      })
+      const proxy = new Server({ name: computer ? 'linksense-computer' : 'linksense-browser', version: '1.0.0' }, { capabilities: { tools: {} } })
+      if (computer) {
+        proxy.setRequestHandler(ListToolsRequestSchema, () => computer.list())
+        proxy.setRequestHandler(CallToolRequestSchema, (request, extra) => computer.call(request.params, extra.signal))
+      } else {
+        await this.registerBrowserTools(proxy)
+      }
       const created: StreamableHTTPServerTransport = new StreamableHTTPServerTransport({ sessionIdGenerator: randomUUID,
-        onsessioninitialized: id => { this.connections.set(id, created) } })
+        onsessioninitialized: id => { connections.set(id, created) } })
       await proxy.connect(created)
       const onClose = created.onclose
-      created.onclose = () => { onClose?.(); if (created.sessionId) this.connections.delete(created.sessionId) }
+      created.onclose = () => { onClose?.(); if (created.sessionId) connections.delete(created.sessionId) }
       transport = created
     }
     await transport.handleRequest(req, res)
+  }
+
+  private async registerBrowserTools(proxy: Server) {
+    const client = await this.client()
+    // Official schemas and descriptions are forwarded unchanged. No tool-name guessing.
+    proxy.setRequestHandler(ListToolsRequestSchema, () => client.listTools())
+    proxy.setRequestHandler(CallToolRequestSchema, async (request, extra) => {
+      try {
+        return await this.control.run(async () => {
+          const result = await client.callTool(request.params, undefined, { timeout: 120_000, signal: extra.signal }).catch(async error => {
+            // A transport timeout is not proof that the operation stopped.
+            // Close its isolated browser before releasing the takeover barrier.
+            await this.browser?.close().catch(() => {})
+            throw error
+          })
+          this.publish()
+          return result
+        })
+      } catch (error) { return { isError: true, content: [{ type: 'text', text: String(error) }] } }
+    })
   }
 
   private page(id: string): Page {
@@ -229,8 +252,6 @@ class TaskBrowser {
   }
 
   private async watch(id: string | null, width = 1100, height = 800, deviceScaleFactor = 2) {
-    const sequence = ++this.watchSequence
-    this.watching = id
     const entry = id ? this.pages.get(id) : undefined
     const density = Number.isFinite(deviceScaleFactor) ? Math.max(1, Math.min(3, deviceScaleFactor)) : 2
     const size = {
@@ -239,6 +260,7 @@ class TaskBrowser {
     }
     if (
       id &&
+      this.watching === id &&
       entry?.cdp &&
       entry.watch?.width === size.width &&
       entry.watch.height === size.height &&
@@ -246,22 +268,30 @@ class TaskBrowser {
     ) {
       return
     }
+    const sequence = ++this.watchSequence
+    this.watching = id
+    // Retire old capture handles synchronously. A late detach after an unlock
+    // must never clear the newly selected tab's CDP session.
+    const detached: Promise<void>[] = []
     for (const entry of this.pages.values()) {
-      if (entry.cdp) { await entry.cdp.detach().catch(() => {}); entry.cdp = undefined }
+      if (entry.cdp) detached.push(entry.cdp.detach().catch(() => {}))
+      entry.cdp = undefined
       entry.watch = undefined
     }
+    await Promise.all(detached)
     if (!id || sequence !== this.watchSequence) return
     const page = this.page(id)
     await page.setViewportSize(size)
     if (sequence !== this.watchSequence) return
     const cdp = await page.context().newCDPSession(page)
-    if (sequence !== this.watchSequence) { await cdp.detach(); return }
-    this.pages.get(id)!.cdp = cdp
+    if (sequence !== this.watchSequence || !entry || entry !== this.pages.get(id)) { await cdp.detach(); return }
+    entry.cdp = cdp
     // Screencast maxWidth/maxHeight are only ceilings: Chrome still emits 1x
     // frames on Retina. Capture from the compositor surface at the host DPR.
     await cdp.send('Emulation.setDeviceMetricsOverride', { ...size, deviceScaleFactor: density, mobile: false })
-    this.pages.get(id)!.watch = { ...size, dpr: density }
     const current = () => sequence === this.watchSequence && this.watching === id && !this.closed && this.pages.get(id)?.cdp === cdp
+    if (!current()) return
+    entry.watch = { ...size, dpr: density }
     let capturing = false
     let dirty = false
     const capture = async () => {
@@ -294,18 +324,31 @@ class TaskBrowser {
   }
   async close() {
     this.closed = true
-    for (const transport of this.connections.values()) await transport.close().catch(() => {})
-    await this.official?.close().catch(() => {})
-    await this.browser?.close().catch(() => {})
+    await Promise.allSettled([
+      this.computer?.close(),
+      this.official?.close(),
+      this.browser?.close(),
+      ...[...this.connections.values(), ...this.computerConnections.values()].map(transport => transport.close()),
+    ])
   }
 }
 
 export class BrowserHost {
+  readonly device = new DeviceAvailability()
   private tasks = new Map<string, TaskBrowser>()
   private secret = randomUUID()
   private server = createServer((req, res) => { void this.http(req, res).catch(() => { if (!res.headersSent) res.writeHead(500); res.end() }) })
   private origin = ''
-  constructor(private emit: (state: BrowserState) => void, private frame: (frame: BrowserFrame) => void) {}
+  private emit: (state: BrowserState) => void
+  private frame: (frame: BrowserFrame) => void
+  private computerLaunch?: (taskId: string) => StdioServerParameters | null
+  constructor(emit: (state: BrowserState) => void, frame: (frame: BrowserFrame) => void,
+    computerLaunch?: (taskId: string) => StdioServerParameters | null) {
+    this.emit = emit
+    this.frame = frame
+    this.computerLaunch = computerLaunch
+    this.device.onBlock(() => { void this.unwatchAll() })
+  }
   async start() {
     await new Promise<void>(resolve => this.server.listen(0, '127.0.0.1', resolve))
     const address = this.server.address()
@@ -315,8 +358,18 @@ export class BrowserHost {
   environment() { return { LINKSENSE_BROWSER_HOST: this.origin, LINKSENSE_BROWSER_SECRET: this.secret } }
   ensure(taskId: string, cwd: string) {
     let task = this.tasks.get(taskId)
-    if (!task) { task = new TaskBrowser(taskId, cwd, this.emit, this.frame); this.tasks.set(taskId, task) }
+    if (!task) {
+      const launch = this.computerLaunch?.(taskId)
+      task = new TaskBrowser(taskId, cwd, this.emit, frame => {
+        if (this.device.available) this.frame(frame)
+      }, launch ? new ComputerSession(this.device, launch) : null)
+      this.tasks.set(taskId, task)
+    }
     return task
+  }
+  computer(taskId: string) { return this.tasks.get(taskId)?.computer }
+  revokeComputers() {
+    for (const task of this.tasks.values()) void task.computer?.revoke()
   }
   list() { return [...this.tasks.values()].map(task => task.state()) }
   async unwatchAll() {
@@ -325,6 +378,7 @@ export class BrowserHost {
   async command(taskId: string, command: BrowserCommand) {
     const task = this.tasks.get(taskId)
     if (!task) throw new Error('No browser session for this task')
+    if (!this.device.available && command.type === 'watch' && command.pageId) return task.state()
     await task.command(command)
     return task.state()
   }
@@ -341,17 +395,25 @@ export class BrowserHost {
       if (typeof taskId !== 'string' || !taskId || typeof cwd !== 'string') { res.writeHead(400).end(); return }
       const task = this.ensure(taskId, cwd)
       res.setHeader('Content-Type', 'application/json')
-      res.end(JSON.stringify({ url: `${this.origin}/mcp/${task.token}` }))
+      res.end(JSON.stringify({
+        url: `${this.origin}/mcp/${task.token}`,
+        ...(task.computer ? { computerUrl: `${this.origin}/computer/${task.computer.token}` } : {}),
+      }))
       return
     }
-    const task = [...this.tasks.values()].find(task => url.pathname === `/mcp/${task.token}`)
+    const computer = url.pathname.startsWith('/computer/')
+    const task = [...this.tasks.values()].find(task => computer
+      ? task.computer && url.pathname === `/computer/${task.computer.token}`
+      : url.pathname === `/mcp/${task.token}`)
     if (!task) { res.writeHead(404).end(); return }
-    await task.connect(req, res)
+    await task.connect(req, res, computer ? task.computer : null)
   }
   async close() {
-    await Promise.all([...this.tasks.values()].map(task => task.close()))
+    this.device.block('quit')
+    const closing = [...this.tasks.values()].map(task => task.close())
     this.tasks.clear()
-    this.server.closeAllConnections()
     this.server.close()
+    this.server.closeAllConnections()
+    await Promise.allSettled(closing)
   }
 }

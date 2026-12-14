@@ -1,4 +1,4 @@
-import { execFile, spawn } from 'node:child_process'
+import { execFile } from 'node:child_process'
 import { existsSync, mkdirSync } from 'node:fs'
 import path from 'node:path'
 import { promisify } from 'node:util'
@@ -43,15 +43,6 @@ export class ComputerHost {
     return { ...process.env, AGENT_DESKTOP_HOME: home }
   }
 
-  runtimeEnvironment(): Record<string, string> {
-    const binary = this.binary()
-    if (!binary) return {}
-    return {
-      LINKSENSE_COMPUTER_BIN: binary,
-      LINKSENSE_COMPUTER_HOME: this.environment().AGENT_DESKTOP_HOME!,
-    }
-  }
-
   mcpLaunch(taskId: string): { command: string; args: string[]; env: Record<string, string> } | null {
     const binary = this.binary()
     if (!binary) return null
@@ -76,7 +67,7 @@ export class ComputerHost {
     }
   }
 
-  private async run(args: string[]): Promise<ComputerStatus> {
+  private async readStatus(): Promise<ComputerStatus> {
     const binary = this.binary()
     if (!binary) {
       return this.unavailable(
@@ -86,46 +77,30 @@ export class ComputerHost {
       )
     }
     try {
-      const { stdout } = await execFileAsync(binary, args, {
+      const { stdout } = await execFileAsync(binary, ['status'], {
         env: this.environment(),
         timeout: 12_000,
         maxBuffer: maxOutputBytes,
         encoding: 'utf8',
       })
+      const status = parseComputerStatus(JSON.parse(stdout))
+      if (!status.available) return this.unavailable('Computer runtime status is unavailable')
       return {
-        ...parseComputerStatus(JSON.parse(stdout)),
+        ...status,
         platform: process.platform,
         bundleIdentifier: computerBundleIdentifier,
       }
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error)
-      return this.unavailable(message)
+    } catch {
+      // Native stderr and exec errors can contain local paths. Keep them out of IPC.
+      return this.unavailable('Computer runtime status is unavailable')
     }
   }
 
+  private pendingStatus?: Promise<ComputerStatus>
+
+  // Coalesce overlapping focus, settings and approval reads. Never cache a completed check.
   status(): Promise<ComputerStatus> {
-    return this.run(['status'])
-  }
-
-  private launch(args: string[]): Promise<ComputerStatus> {
-    const binary = this.binary()
-    if (!binary) return Promise.resolve(this.unavailable('Computer runtime is not installed'))
-    const child = spawn(binary, args, {
-      env: this.environment(),
-      detached: true,
-      stdio: 'ignore',
-    })
-    child.unref()
-    return new Promise((resolve) => {
-      setTimeout(() => void this.status().then(resolve), 350)
-    })
-  }
-
-  requestPermissions(): Promise<ComputerStatus> {
-    return this.launch(['permissions', '--request'])
-  }
-
-  openPermissionGuide(): Promise<ComputerStatus> {
-    return this.launch(['permissions', '--guide'])
+    this.pendingStatus ??= this.readStatus().finally(() => { this.pendingStatus = undefined })
+    return this.pendingStatus
   }
 }

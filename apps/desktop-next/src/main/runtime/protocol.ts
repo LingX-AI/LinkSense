@@ -15,11 +15,7 @@ export function string(value: unknown): string {
 export interface OpenParams {
   taskId?: string
   browserMcpUrl?: string
-  computerMcp?: {
-    command: string
-    args: string[]
-    env: Record<string, string>
-  }
+  computerMcpUrl?: string
   cwd: string
   sessionId?: string
   config?: Record<string, unknown>
@@ -28,7 +24,7 @@ export interface RuntimeSink {
   part(key: string, part: Part): void
   event(type: string, data: unknown, sourceSessionId?: string): void
   request(
-    method: 'permission.request' | 'elicitation.request',
+    method: 'permission.request' | 'elicitation.request' | 'model-provider.resolve',
     params: unknown,
     signal?: AbortSignal,
   ): Promise<unknown>
@@ -37,6 +33,7 @@ export interface RuntimeSink {
 export interface NativeDriver {
   open(params: OpenParams): Promise<{ sessionId: string }>
   prompt(input: ObjectValue[]): Promise<ObjectValue>
+  steer?(text: string): Promise<void>
   configure(id: string, value: unknown): Promise<void>
   cancel(): Promise<void>
   close(): void

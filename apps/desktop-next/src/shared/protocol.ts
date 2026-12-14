@@ -127,6 +127,7 @@ export interface CodexHostCapabilities {
   errors: string[]
 }
 
+export type ComputerGuideResult = 'granted' | 'closed' | 'failed' | 'busy' | 'blocked'
 export type ComputerPermissionState = 'granted' | 'missing' | 'unknown'
 
 export interface ComputerPermissions {

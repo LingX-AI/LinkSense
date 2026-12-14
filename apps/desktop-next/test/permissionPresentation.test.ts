@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import i18next from 'i18next'
 import { codexApproval } from '../src/main/runtime/approval.ts'
-import { permissionPresentation } from '../src/renderer/src/permissionPresentation.ts'
+import { approvalDiffRuns, permissionPresentation } from '../src/renderer/src/permissionPresentation.ts'
 import { enUS } from '../src/renderer/src/i18n/en-US.ts'
 import { zhCN } from '../src/renderer/src/i18n/zh-CN.ts'
 import type { PermissionRequest } from '../src/shared/protocol.ts'
@@ -121,6 +121,37 @@ test('command-prefix and network amendments keep their exact scope in Chinese', 
   assert.equal(model.options[1].label, '拒绝以后访问 example.com')
 })
 
+test('only local tool requests that need a specific macOS permission show its guide', () => {
+  const gate = (name: string, server?: string, input = {}) =>
+    permissionPresentation(request({
+      agent: server ? 'codex' : 'claude',
+      presentation: 'linksense',
+      details: { kind: 'tool', files: [], tool: { server, name }, input },
+    }), chinese.t)
+  const computer = 'linksense_computer'
+  for (const name of ['desktop_snapshot', 'desktop_click', 'desktop_type', 'desktop_get', 'desktop_press']) {
+    const codex = gate(name, computer)
+    const claude = gate('mcp__linksense_computer__' + name)
+    assert.equal(codex.computerPermission, 'accessibility')
+    assert.equal(claude.computerPermission, 'accessibility')
+    assert.equal(claude.title, codex.title)
+    assert.equal(claude.reason, codex.reason)
+  }
+  assert.equal(gate('desktop_screenshot', computer).computerPermission, 'screenRecording')
+  assert.equal(gate('mcp__linksense_computer__desktop_screenshot').computerPermission, 'screenRecording')
+  for (const condition of [{ element: 'ref' }, { text: 'Save' }, { notification: true },
+    { menu_closed: true }, { event: 'surface-appeared', surface: 'menu' }])
+    assert.equal(gate('desktop_wait', computer, condition).computerPermission, 'accessibility')
+  assert.equal(gate('desktop_wait', computer, { event: 'app-launched' }).computerPermission, null)
+  assert.equal(gate('desktop_wait', computer, { ms: 300 }).computerPermission, null)
+  for (const name of ['desktop_list_apps', 'desktop_list_displays', 'desktop_status', 'desktop_skills_get'])
+    assert.equal(gate(name, computer).computerPermission, null)
+  assert.equal(gate('desktop_click', 'linksense_browser').computerPermission, null)
+  assert.equal(gate('desktop_screenshot').computerPermission, null)
+  assert.equal(gate('mcp__linksense_computer__desktop_click', 'other').computerPermission, null)
+  assert.equal(permissionPresentation(request({ title: 'desktop_click' }), chinese.t).computerPermission, null)
+})
+
 test('Computer Use gates use friendly categories instead of tool names', () => {
   const model = permissionPresentation(request({
     presentation: 'linksense',
@@ -147,4 +178,12 @@ test('permission grants use message scope instead of one-time command wording', 
   assert.equal(model.title, '授予请求的权限')
   assert.equal(model.options[0].label, '仅允许此消息')
   assert.equal(model.options[1].label, '拒绝')
+})
+
+test('grouping approval diffs preserves original text and keeps consecutive additions together', () => {
+  const patch = '@@ -1 +1 @@\r\n-old\r\n' + '+new\n'.repeat(20_000) + '\n end'
+  const runs = approvalDiffRuns(patch)
+  assert.deepEqual(runs.map(run => run.kind), ['context', 'deletion', 'addition', 'context'])
+  assert.equal(runs.map(run => run.text).join(''), patch)
+  assert.deepEqual(approvalDiffRuns(''), [])
 })

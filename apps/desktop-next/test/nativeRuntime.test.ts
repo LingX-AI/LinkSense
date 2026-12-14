@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { JsonRpcProcess } from '../src/main/runtime/json-rpc.ts'
-import { CodexDriver } from '../src/main/runtime/codex.ts'
+import { CodexDriver, providerModelChoices } from '../src/main/runtime/codex.ts'
 import { ClaudeDriver } from '../src/main/runtime/claude.ts'
 import { childAgents } from '../src/renderer/src/runtimePresentation.ts'
 import { questionForm, type RuntimeSink } from '../src/main/runtime/protocol.ts'
@@ -82,6 +82,45 @@ test('Codex reconciles streaming text with authoritative completion and preserve
     params: { item: { id: 'new', type: 'futureProviderItem', value: 42 } },
   })
   assert.ok(h.events.some((e) => e.type === 'provider.unknown'))
+})
+
+test('Codex steers only a live turn, without restarting or interrupting it', async () => {
+  const { sink } = harness()
+  const driver = new CodexDriver(sink)
+  const calls: { method: string; params: unknown }[] = []
+  let accepted = 'current'
+  const runtime = driver as unknown as {
+    threadId: string
+    rpc: { request(method: string, params: unknown): Promise<unknown> }
+    receive(message: unknown): void
+  }
+  runtime.threadId = 'thread'
+  runtime.rpc = {
+    async request(method, params) {
+      calls.push({ method, params })
+      if (method === 'turn/start') return { turn: { id: 'current' } }
+      return { turnId: accepted }
+    },
+  }
+  await assert.rejects(driver.steer('idle'))
+  const completion = driver.prompt([{ type: 'text', text: 'original' }])
+  await assert.rejects(driver.steer('   '))
+  await driver.steer('Use the latest file')
+  assert.deepEqual(calls.map(call => call.method), ['turn/start', 'turn/steer'])
+  assert.deepEqual(calls[1].params, {
+    threadId: 'thread',
+    expectedTurnId: 'current',
+    input: [{ type: 'text', text: 'Use the latest file' }],
+  })
+  accepted = 'different'
+  await assert.rejects(driver.steer('do not replay'))
+  runtime.receive({
+    method: 'turn/completed',
+    params: { threadId: 'thread', turn: { id: 'current', status: 'completed' } },
+  })
+  assert.deepEqual(await completion, { stopReason: 'end_turn' })
+  await assert.rejects(driver.steer('late'))
+  assert.deepEqual(calls.map(call => call.method), ['turn/start', 'turn/steer', 'turn/steer'])
 })
 test('Codex collaboration counts actual child threads, not the spawn/wait tool calls', () => {
   const h = harness(),
@@ -322,4 +361,48 @@ test('subagent status updates preserve history and never create duplicate cards'
       activities: [{ text: 'a' }],
     },
   ])
+})
+
+test('a provider catalog restricts native suggestions without inventing reasoning support for a relay model', () => {
+  const metadata = { id: 'matched', displayName: 'Builtin', supportedReasoningEfforts: [{ reasoningEffort: 'low' }] }
+  const native = [{ id: 'not-on-server' }, metadata]
+  const provider = [{ id: 'relay', name: 'Team model' }, { id: 'matched', name: 'Shared' }]
+  assert.deepEqual(providerModelChoices(native, provider), [
+    { id: 'relay', displayName: 'Team model' },
+    { ...metadata, displayName: 'Shared' },
+  ])
+  assert.deepEqual(providerModelChoices(native, undefined), native)
+})
+
+test('custom models keep explicit capabilities and native reasoning without inferring from matching model IDs', () => {
+  const native = {
+    id: 'matched', inputModalities: ['text', 'image'], supportedReasoningEfforts: [{ reasoningEffort: 'high' }],
+    _meta: { unrelated: true },
+  }
+  const capabilities = { contextWindow: 128000, maxOutputTokens: 8192, supportsImageInput: false }
+  const [model, other] = providerModelChoices([native], [
+    { id: 'matched', name: 'Team', ...capabilities },
+    { id: 'other', name: 'Other', supportsImageInput: true },
+  ])
+  assert.deepEqual(model._meta, capabilities)
+  assert.deepEqual(model.supportedReasoningEfforts, native.supportedReasoningEfforts)
+  assert.deepEqual(other._meta, { supportsImageInput: true })
+  const [legacy] = providerModelChoices([native], [{ id: 'matched', name: 'Without metadata' }])
+  assert.equal(legacy._meta, undefined)
+  assert.equal(legacy.inputModalities, undefined)
+})
+
+test('only an unmodified native entry with known nonempty input modalities advertises image support', () => {
+  const native = [
+    { id: 'text', inputModalities: ['text'] },
+    { id: 'image', inputModalities: ['text', 'image'] },
+    { id: 'unknown', inputModalities: [] },
+    { id: 'future', inputModalities: ['other'] },
+    { id: 'missing', _meta: { supportsImageInput: false, extra: true } },
+  ]
+  const choices = providerModelChoices(native, undefined)
+  assert.deepEqual(choices.map(model => model._meta), [
+    { supportsImageInput: false }, { supportsImageInput: true }, undefined, undefined, undefined,
+  ])
+  assert.ok(providerModelChoices(native, undefined, false).every(model => !model._meta))
 })
