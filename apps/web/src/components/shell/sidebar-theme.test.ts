@@ -2,6 +2,7 @@
 
 import sidebarStyles from "@/index.css?raw"
 import appShellSource from "@/components/shell/app-shell.tsx?raw"
+import { expectThemeColor } from "@/test/theme-color"
 import { describe, expect, it } from "vitest"
 
 function cssRule(selector: string) {
@@ -71,7 +72,7 @@ describe("sidebar theme", () => {
     const darkTheme = cssRule(".dark")
 
     expect(lightTheme).toContain("--sidebar: #f7f8fa;")
-    expect(lightTheme).toContain("--app-sidebar: #f7f8fa;")
+    expectThemeColor("light", "--app-sidebar", "--ls-sidebar", "#f7f8fa")
     expect(lightTheme).toContain("--app-sidebar-muted: #64728b;")
     expect(lightTheme).toContain("--sidebar-accent: #e9f1ff;")
     expect(lightTheme).toContain(
@@ -82,7 +83,7 @@ describe("sidebar theme", () => {
       "--app-sidebar-active: color-mix(in srgb, var(--app-brand) 6%, transparent);"
     )
     expect(lightTheme).toContain("--app-user-surface: #f2f7ff;")
-    expect(lightTheme).toContain("--primary: #0874ff;")
+    expectThemeColor("light", "--primary", "--ls-primary", "#0874ff")
     expect(lightTheme).toContain("--app-brand: var(--primary);")
     expect(lightTheme).toContain(
       "--app-brand-foreground: var(--primary-foreground);"
@@ -96,7 +97,7 @@ describe("sidebar theme", () => {
       "--app-mobile-sidebar-edge: rgb(32 32 32 / 8%);"
     )
     expect(darkTheme).toContain("--sidebar: #202020;")
-    expect(darkTheme).toContain("--app-sidebar: #202020;")
+    expectThemeColor("dark", "--app-sidebar", "--ls-sidebar", "#202020")
     expect(darkTheme).toContain("--sidebar-accent: #293347;")
     expect(darkTheme).toContain(
       "--app-sidebar-hover: color-mix(in srgb, var(--app-brand) 10%, transparent);"
@@ -129,10 +130,10 @@ describe("sidebar theme", () => {
   it("uses a soft charcoal dark canvas with matching topbar and elevated surfaces", () => {
     const darkTheme = cssRule(".dark")
 
-    expect(darkTheme).toContain("--background: #141414;")
-    expect(darkTheme).toContain("--app-canvas: #141414;")
+    expectThemeColor("dark", "--background", "--ls-canvas", "#141414")
+    expectThemeColor("dark", "--app-canvas", "--ls-canvas", "#141414")
     expect(darkTheme).toContain("--app-topbar: #202020;")
-    expect(darkTheme).toContain("--card: #202020;")
+    expectThemeColor("dark", "--card", "--ls-card", "#202020")
     expect(darkTheme).toContain("--app-composer: #202020;")
     expect(darkTheme).toContain("--app-popover: #202020;")
     expect(darkTheme).toContain("--app-control-surface: #282828;")
