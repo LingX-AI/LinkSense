@@ -51,7 +51,7 @@ jobs:
         run: |
           pnpm typecheck
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          node --test test/claudeBinary.test.ts test/desktopFonts.test.ts test/computerStatus.test.ts test/computerGuide.test.ts test/quit.test.ts test/i18n.test.ts
+          node --test test/browserControl.test.ts test/claudeBinary.test.ts test/desktopFonts.test.ts test/computerStatus.test.ts test/computerGuide.test.ts test/quit.test.ts test/windowsSandbox.test.ts test/i18n.test.ts
       - name: Install, run a local task, resume after restart and uninstall
         working-directory: apps/desktop-next
         timeout-minutes: 8

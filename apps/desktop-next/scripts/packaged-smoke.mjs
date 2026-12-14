@@ -102,6 +102,11 @@ try {
     await page.locator('.settings-category-list button[title="设备与权限"]').click()
     await page.locator('.computer-permissions [data-permission=accessibility]').waitFor()
     assert.equal(await page.locator('.computer-guide-action').count(), 0)
+    const sandbox = page.locator('.windows-sandbox[aria-busy=false]')
+    await sandbox.waitFor()
+    const readiness = await sandbox.getAttribute('data-status')
+    assert.ok(['ready', 'notConfigured', 'updateRequired'].includes(readiness), 'Native sandbox readiness unavailable')
+    console.log('Codex Windows sandbox status:', readiness)
   }
   console.log('Checked title bar, sidebar and device-specific presentation')
   const port = server.address().port
@@ -119,6 +124,15 @@ try {
     window.linksense.inspectProjectFile(id, { path: '报告 1.md' }), task.id)
   assert.equal(preview.content, 'preview-ok')
   console.log('Core opened a Unicode workspace and returned a file preview')
+  const browser = await page.evaluate(id => window.linksense.browserCreate(id), task.id)
+  assert.ok(browser.activePageId)
+  assert.equal(browser.pages.length, 1)
+  await page.evaluate(async ({ id, pageId }) => {
+    await window.linksense.browserCommand(id, { type: 'takeover' })
+    await window.linksense.browserCommand(id, { type: 'close', pageId })
+    await window.linksense.browserCommand(id, { type: 'resume' })
+  }, { id: task.id, pageId: browser.activePageId })
+  console.log('Opened and closed an isolated task browser tab')
   await send(page, task.id, 1)
   console.log('Bundled Codex completed the first turn')
   await app.close()

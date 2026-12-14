@@ -38,7 +38,15 @@ The per-user NSIS installer in `apps/desktop-next/dist` includes the Rust Core,
 Codex, Computer Use, and the original OPPO Sans font and notice. It registers
 the browser sign-in callback for the current user. Uninstalling leaves local
 tasks and settings intact. Claude Code remains an optional separate install.
-Press Alt to access the Windows application menu.
+Press Alt to access the Windows application menu. Browser tasks open a separate
+Playwright profile in installed Microsoft Edge on Windows, falling back to
+Chrome if Edge is absent. `LINKSENSE_BROWSER_EXECUTABLE` takes precedence.
+
+**Settings → Device & permissions** reads Codex's Windows sandbox readiness.
+When setup or an update is needed, review the system changes and start the
+native setup explicitly. Windows may request administrator approval. New
+tasks use the updated configuration. Setup never changes a running task's
+permissions or silently falls back to full access.
 
 Computer Use checks UI Automation and screen capture in the current Windows
 session. Each action still requires task approval. Unlock the desktop and
