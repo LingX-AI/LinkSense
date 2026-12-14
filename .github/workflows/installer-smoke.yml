@@ -23,11 +23,37 @@ jobs:
   assets:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      docling: ${{ steps.docling.outputs.plan }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        if: inputs.source_images
+        with:
+          version: 12.25.1
+          run_install: false
+      - name: Check the recorded baseline and freeze Docling candidate inputs
+        id: docling
+        if: inputs.source_images
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          pnpm --dir deploy/baselines/tools install --prod --frozen-lockfile --ignore-workspace --registry=https://registry.npmjs.org/
+          recorded=$(jq -er '.sourceCommit | select(test("^[a-f0-9]{40}$"))' deploy/baselines/images.lock.json)
+          git fetch --no-tags --depth=1 origin "$recorded"
+          plan=$(node scripts/installer-docling-baseline.mjs)
+          pinned=$(jq -er .upstream <<< "$plan")
+          upstream=$(sh scripts/resolve-release-image.sh "$pinned" linux/amd64 linux/arm64)
+          plan=$(jq -c --arg image "$upstream" '.upstream = $image' <<< "$plan")
+          printf 'plan=%s\n' "$plan" >> "$GITHUB_OUTPUT"
       - name: Freeze published runtime and previous release, then bundle source installers
         env:
           GH_TOKEN: ${{ github.token }}
@@ -85,24 +111,34 @@ jobs:
         if: inputs.source_images
         env:
           EDITION: ${{ matrix.edition }}
+          DOCLING_PLAN: ${{ needs.assets.outputs.docling }}
         shell: bash
         run: |
           set -euo pipefail
           docker buildx create --name installer-candidate --driver docker-container
           trap 'docker buildx rm installer-candidate' EXIT
           build() {
-            docker buildx build --builder installer-candidate --file "$2" \
+            docker buildx build --builder installer-candidate --file "$2" "${@:3}" \
               --provenance=false --sbom=false \
               --output "type=oci,tar=false,dest=$RUNNER_TEMP/oci/$1" .
           }
           mkdir "$RUNNER_TEMP/oci"
           build api deploy/docker/Dockerfile.api
           build web deploy/docker/Dockerfile.web
-          if [ "$EDITION" = full ]; then build docling deploy/hardened/Dockerfile.docling; fi
+          if [ "$EDITION" = full ]; then
+            upstream=$(jq -er .upstream <<< "$DOCLING_PLAN")
+            recipe=$(jq -er .recipeFingerprint <<< "$DOCLING_PLAN")
+            build docling deploy/hardened/Dockerfile.docling \
+              --build-arg "UPSTREAM_IMAGE=$upstream" \
+              --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+              --label "com.linksense.baseline.recipe=$recipe" \
+              --label "org.linksense.upstream.reference=$upstream"
+          fi
       - name: Verify install, repair and persisted-data upgrade on a disposable host
         env:
           EDITION: ${{ matrix.edition }}
           SOURCE_IMAGES: ${{ inputs.source_images }}
+          DOCLING_PLAN: ${{ needs.assets.outputs.docling }}
         shell: bash
         run: |
           set -euo pipefail
@@ -112,7 +148,7 @@ jobs:
             smoke=scripts/installer-candidate-smoke.mjs
             args+=("$RUNNER_TEMP/oci")
           fi
-          sudo env "PATH=$PATH" "GITHUB_SHA=$GITHUB_SHA" "ImageOS=$ImageOS" "ImageVersion=$ImageVersion" \
+          sudo env "PATH=$PATH" "GITHUB_SHA=$GITHUB_SHA" "DOCLING_PLAN=$DOCLING_PLAN" "ImageOS=$ImageOS" "ImageVersion=$ImageVersion" \
             node "$smoke" "${args[@]}"
       - name: Verify the installed Docling candidate offline
         if: inputs.source_images && matrix.edition == 'full'

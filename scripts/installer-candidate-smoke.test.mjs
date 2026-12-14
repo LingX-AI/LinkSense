@@ -6,10 +6,10 @@ import path from "node:path"
 import test from "node:test"
 import { candidateRegistry } from "./installer-candidate-smoke.mjs"
 
-test("a native OCI candidate can only be pulled by its verified digest on loopback", async t => {
+async function layout(t, name) {
   const root = await mkdtemp(path.join(tmpdir(), "linksense-oci-"))
   t.after(() => rm(root, { recursive: true, force: true }))
-  const directory = path.join(root, "api")
+  const directory = path.join(root, name)
   const blobs = path.join(directory, "blobs", "sha256")
   await mkdir(blobs, { recursive: true })
   async function blob(value, type) {
@@ -18,10 +18,15 @@ test("a native OCI candidate can only be pulled by its verified digest on loopba
     await writeFile(path.join(blobs, hash), data)
     return { digest: "sha256:" + hash, size: data.length, mediaType: "application/vnd.oci.image." + type }
   }
+  const index = manifests => writeFile(path.join(directory, "index.json"), JSON.stringify({ manifests }))
+  return { root, blobs, blob, index }
+}
+
+test("a native OCI candidate can only be pulled by its verified digest on loopback", async t => {
+  const { root, blobs, blob, index } = await layout(t, "api")
   const config = await blob({ os: "linux", architecture: "amd64" }, "config.v1+json")
   const layer = await blob("sample layer", "layer.v1.tar+gzip")
   const manifest = await blob({ schemaVersion: 2, config, layers: [layer] }, "manifest.v1+json")
-  const index = manifests => writeFile(path.join(directory, "index.json"), JSON.stringify({ manifests }))
   await index([manifest])
   await assert.rejects(candidateRegistry(root, ["api"], "arm64"), /architecture/u)
   const { images, server } = await candidateRegistry(root, ["api"], "amd64")
@@ -49,4 +54,26 @@ test("a native OCI candidate can only be pulled by its verified digest on loopba
   await assert.rejects(candidateRegistry(root, ["api"], "amd64"), /size/u)
   await writeFile(path.join(blobs, manifest.digest.slice(7)), " ".repeat(manifest.size))
   await assert.rejects(candidateRegistry(root, ["api"], "amd64"), /digest/u)
+})
+
+test("the served Docling manifest must bind the exact source revision, recipe and upstream digest", async t => {
+  const { root, blob, index } = await layout(t, "docling")
+  const source = "a".repeat(40)
+  const plan = { recipeFingerprint: "b".repeat(64), upstream: "vendor/image@sha256:" + "c".repeat(64) }
+  const labels = {
+    "org.opencontainers.image.revision": source,
+    "com.linksense.baseline.recipe": plan.recipeFingerprint,
+    "org.linksense.upstream.reference": plan.upstream,
+  }
+  const docling = await blob({ os: "linux", architecture: "amd64", config: { Labels: labels } }, "config.v1+json")
+  const layer = await blob("test layer", "layer.v1.tar+gzip")
+  const candidate = await blob({ schemaVersion: 2, config: docling, layers: [layer] }, "manifest.v1+json")
+  await index([candidate])
+  const load = (sha, metadata) => candidateRegistry(root, ["docling"], "amd64", { sourceSha: sha, docling: metadata })
+  await assert.rejects(load(source, undefined), /Docling baseline/u)
+  await assert.rejects(load("d".repeat(40), plan), /revision/u)
+  await assert.rejects(load(source, { ...plan, recipeFingerprint: "e".repeat(64) }), /recipe/u)
+  await assert.rejects(load(source, { ...plan, upstream: "vendor/image@sha256:" + "f".repeat(64) }), /upstream/u)
+  const verified = await load(source, plan)
+  assert.deepEqual(verified.images.docling, { digest: candidate.digest, bytes: layer.size, baseline: plan })
 })

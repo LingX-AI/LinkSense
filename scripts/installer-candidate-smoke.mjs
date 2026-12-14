@@ -12,7 +12,7 @@ import { runInstallationSmoke } from "./release-installation-smoke.mjs"
 
 // Serve the Buildx OCI layouts directly. Loading them into Docker would skip
 // the installer's pull and unpack, and a registry container would dirty the host.
-export async function candidateRegistry(root, names, architecture) {
+export async function candidateRegistry(root, names, architecture, { sourceSha, docling } = {}) {
   const routes = new Map()
   const images = {}
   for (const name of names) {
@@ -40,12 +40,24 @@ export async function candidateRegistry(root, names, architecture) {
     const config = await metadata(manifest.config, false)
     assert.equal(config.os, "linux")
     assert.equal(config.architecture, architecture, "Unexpected OCI architecture")
+    if (name === "docling") {
+      // Check the hashed config of the exact manifest served to both Docling services.
+      assert.ok(docling && sourceSha, "Missing Docling baseline inputs")
+      assert.match(sourceSha, /^[a-f0-9]{40}$/u)
+      assert.match(docling.recipeFingerprint, /^[a-f0-9]{64}$/u)
+      assert.match(docling.upstream, /@sha256:[a-f0-9]{64}$/u)
+      const labels = config.config?.Labels
+      assert.equal(labels?.["org.opencontainers.image.revision"], sourceSha, "Unexpected Docling revision")
+      assert.equal(labels?.["com.linksense.baseline.recipe"], docling.recipeFingerprint, "Unexpected Docling recipe")
+      assert.equal(labels?.["org.linksense.upstream.reference"], docling.upstream, "Unexpected Docling upstream")
+    }
     let bytes = 0
     for (const layer of manifest.layers) {
       await register(layer) // The engine verifies layer digests on the real pull.
       bytes += layer.size
     }
     images[name] = { digest: descriptor.digest, bytes }
+    if (name === "docling") images[name].baseline = docling
   }
   const server = createServer(async (request, response) => {
     if (!["GET", "HEAD"].includes(request.method)) return response.writeHead(405).end()
@@ -68,7 +80,10 @@ if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.ar
   const [assets, edition, reports, previous, root] = process.argv.slice(2)
   assert.ok(["core", "full"].includes(edition) && previous && root)
   const names = edition === "full" ? ["api", "web", "docling"] : ["api", "web"]
-  const { images, server } = await candidateRegistry(root, names, process.arch === "x64" ? "amd64" : process.arch)
+  const { images, server } = await candidateRegistry(root, names, process.arch === "x64" ? "amd64" : process.arch, {
+    sourceSha: process.env.GITHUB_SHA,
+    docling: edition === "full" && JSON.parse(process.env.DOCLING_PLAN || "null"),
+  })
   const directory = await mkdtemp(path.join(tmpdir(), "linksense-candidate-"))
   try {
     const assetDirectory = path.join(directory, "assets")

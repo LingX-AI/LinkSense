@@ -480,6 +480,17 @@ endpoint on its own runner. The report identifies them in `installerTest.localIm
 Other images and the previous version used for upgrades stay pinned to published
 digests. The optional CentOS VM always uses published images.
 
+With `source_images` enabled the workflow checks the original maintenance run,
+recomputes the locked fingerprint at its source commit and verifies the Docker
+defaults. Docling is the only baseline service rebuilt in this test. Changes to
+other baseline inputs stop the preview because their images would stay frozen.
+The workflow resolves the pinned Docling upstream for both architectures and
+checks the candidate manifest's revision, recipe and upstream labels before it
+serves the image. See `installerTest.localImages.docling.baseline` in `full.json`
+for the recorded and current fingerprints and changed files. The preview never
+writes the lock or pushes an image. A changed recipe still requires
+[verified baseline maintenance](../baselines/README.md) before release.
+
 The timer includes image pulls and unpacking. It excludes building the test
 images and downloading the initial entry point. Measure public bootstrap and
 registry performance separately on a clean host.
