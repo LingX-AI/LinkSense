@@ -174,12 +174,22 @@ Pi and DeepSeek Harness can read and write files and run commands in the task
 workspace. All three support attachments, knowledge-base selection, file
 delivery, web search, image generation, sites, and application development.
 Actions that need an in-chat confirmation form, such as deleting or publishing
-a site, return an explicit error on Pi and DeepSeek Harness. Skills, personal
-MCP servers, scheduled automations, side chats, forking, and steering still
+a site, return an explicit error on Pi and DeepSeek Harness. Personal Skills,
+personal MCP servers, scheduled automations, side chats and forking still
 require Codex. DeepSeek Harness is a preview.
 
+Codex and Pi support steering and manual context compaction. In an ordinary
+running Pi task you can steer with text. A new attachment or knowledge-base
+selection requires a queued turn. To compact a Pi session, wait for a normal
+turn to finish and close any unfinished Goal. Pi keeps recent messages and
+may decline to compact short conversations. A failed compaction leaves the
+prior history available. DeepSeek Harness queues follow-ups and does not
+offer manual compaction through its current ACP session.
+
 For ordinary tasks all three Agents offer **Plan mode** and **Goal** in the
-composer. Plans on Pi and DeepSeek Harness can read the workspace and selected
+composer. Pi uses native tool restrictions and LinkSense-managed Goal rounds.
+DeepSeek Harness uses its native Plan and Goal plugins. Plans on Pi and
+DeepSeek Harness can read the workspace and selected
 attachments and use the permitted read-only LinkSense tools. Review the
 proposal, suggest changes, or explicitly approve implementation. Skipping a
 proposal keeps Plan mode on. Exiting returns to ordinary chat without executing
