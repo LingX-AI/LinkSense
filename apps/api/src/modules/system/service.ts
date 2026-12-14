@@ -136,6 +136,8 @@ export class SystemService {
     const registration = registrationAvailability(raw)
     const authentication = await this.resolveAuthenticationSettings()
     const initialized = raw.system_initialized === true
+    const selected = selectedAiHarness(raw)
+    const selectionRequired = this.defaultAiHarnessSelectionRequired(raw)
     this.defaultLocaleCache = settings.default_locale
     return {
       initialized,
@@ -151,8 +153,10 @@ export class SystemService {
       maintenance,
       registration,
       knowledge: { enabled: this.config.knowledge.enabled },
-      ai_harness: selectedAiHarness(raw) ?? this.config.aiHarness,
-      default_ai_harness_selection_required: this.defaultAiHarnessSelectionRequired(raw),
+      ai_harness: selected ?? this.config.aiHarness,
+      default_ai_harness_selection_required: selectionRequired,
+      // Installations predating the setup wizard inherit their configured Agent until an admin saves a choice.
+      default_ai_harness_inherited: initialized && raw.initial_setup_required == null && !selectionRequired && selected === null,
       auth: {
         password: { status: "available" },
         oidc: {

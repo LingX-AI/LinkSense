@@ -340,6 +340,7 @@ export const bootstrapSchema = z
     knowledge: z.object({ enabled: z.boolean() }).optional(),
     ai_harness: aiHarnessKindSchema.optional(),
     default_ai_harness_selection_required: z.boolean().optional(),
+    default_ai_harness_inherited: z.boolean().optional(),
     smtp: integrationStatusSchema.optional(),
     auth: z
       .object({

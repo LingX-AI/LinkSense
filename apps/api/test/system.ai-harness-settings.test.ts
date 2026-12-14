@@ -271,6 +271,29 @@ describe("default AI harness settings", () => {
     expect(upgraded.health).not.toHaveBeenCalled()
   })
 
+  it.each([
+    [{}, false],
+    [{ system_initialized: true }, true],
+    [{ system_initialized: true, default_ai_harness: null, initial_setup_required: null }, true],
+    [{ system_initialized: true, initial_setup_required: true }, false],
+    [{ system_initialized: true, default_ai_harness_selection_required: true }, false],
+    [{ system_initialized: true, initial_setup_required: false, default_ai_harness: "pi" }, false],
+    [{ system_initialized: true, default_ai_harness: "codex" }, false],
+  ] as const)("identifies inherited Agent defaults during bootstrap without contacting the Runner (%j)", async (settings, inherited) => {
+    const state = fixture(settings)
+    await expect(state.service().bootstrap()).resolves.toMatchObject({ default_ai_harness_inherited: inherited })
+    expect(state.health).not.toHaveBeenCalled()
+    expect(state.systemSetting.upsert).not.toHaveBeenCalled()
+  })
+
+  it("stops announcing the inherited default once an admin explicitly keeps it", async () => {
+    const state = fixture({ system_initialized: true })
+    const service = state.service(testConfig({ NODE_ENV: "production", LINKSENSE_AI_HARNESS: "pi" }))
+    await expect(service.bootstrap()).resolves.toMatchObject({ ai_harness: "pi", default_ai_harness_inherited: true })
+    await service.selectAiHarness(actorId, "pi", {})
+    await expect(service.bootstrap()).resolves.toMatchObject({ ai_harness: "pi", default_ai_harness_inherited: false })
+  })
+
   it("serializes concurrent changes and lets the administrator switch again", async () => {
     const initial = { system_initialized: true, organization_display_name: "Example", default_ai_harness: "dsh" }
     const { service, auditLog, systemSetting, acquireLock, health, runnerHealth, available } = fixture(initial)
