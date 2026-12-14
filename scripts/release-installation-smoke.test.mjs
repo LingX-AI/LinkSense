@@ -4,7 +4,19 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import test from "node:test"
+import { resourcePeaks } from "./release-installation-smoke.mjs"
 import { runSmokeCommand, verifyReadyStatus, installationBudget, assertCleanDaemon, assertPreserved, parseEnvironment, parseInstallTimings, publishedInstallationFixture, readSystemCaBundle, redactOutput, requireProbeCompletion, verificationPassword, verifyInstalledContainers, verifyInstalledResources } from "./release-installation-smoke.mjs"
+
+test("cold install peaks count the largest drop in each available resource, including transient pressure", () => {
+  const initial = { availableKiB: 8000, diskKiB: 20000, inodes: 500 }
+  assert.deepEqual(resourcePeaks([initial, { availableKiB: 4000, diskKiB: 15000, inodes: 510 },
+    { availableKiB: 8500, diskKiB: 12000, inodes: 150 }, initial]), {
+    samples: 4, memoryKiB: 4000, diskKiB: 8000, inodes: 350,
+  })
+  assert.deepEqual(resourcePeaks([initial, { ...initial, availableKiB: 8100 }]), {
+    samples: 2, memoryKiB: 0, diskKiB: 0, inodes: 0,
+  })
+})
 
 test("CPU compatibility warnings stay out of machine-readable installation status", async () => {
   const host = path.resolve(import.meta.dirname, "../deploy/release/linksense-host.sh")

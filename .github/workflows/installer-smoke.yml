@@ -122,6 +122,32 @@ jobs:
             --env DOCLING_SERVE_ENG_RQ_REDIS_URL=redis://127.0.0.1:6379/0 --env HF_HUB_OFFLINE=1 --env TRANSFORMERS_OFFLINE=1 \
             --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges \
             --entrypoint /opt/app-root/bin/python -i "$image" - < deploy/hardened/verify-docling-runtime.py
+      - name: Measure installed image footprints
+        env:
+          EDITION: ${{ matrix.edition }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          report="installation-reports/$EDITION.json"
+          driver=$(docker info --format '{{.Driver}}')
+          # Only the disposable runner inspects overlay2 layer directories.
+          # Each row counts a whole image, including any layers shared with others.
+          while IFS=$'\t' read -r key image; do
+            if [[ "$EDITION" == core && "$key" =~ ^IMAGE_(DOCLING|ELASTICSEARCH)$ ]]; then continue; fi
+            size=$(docker image inspect --format '{{.Size}}' "$image")
+            blocks=null
+            inodes=null
+            if [[ "$driver" == overlay2 ]]; then
+              dirs=$(docker image inspect --format '{{json .GraphDriver.Data}}' "$image" |
+                jq -er '[.UpperDir, .LowerDir] | map(select(. != null and . != "")) | join(":")')
+              IFS=: read -ra layers <<< "$dirs"
+              blocks=$(sudo du -skc -- "${layers[@]}" | tail -1 | cut -f1)
+              inodes=$(sudo du -sc --inodes -- "${layers[@]}" | tail -1 | cut -f1)
+            fi
+            jq -n --arg role "$key" --arg driver "$driver" --argjson size "$size" --argjson blocks "$blocks" --argjson inodes "$inodes" \
+              '{role:$role,driver:$driver,engineBytes:$size,allocatedKiB:$blocks,inodes:$inodes}'
+          done < <(sudo jq -er '.images | to_entries[] | [.key, .value] | @tsv' "$report") |
+            jq -es 'select(length > 0)' | sudo tee installation-reports/image-footprints.json >/dev/null
       - name: Return installation reports to the runner user
         if: always()
         run: |

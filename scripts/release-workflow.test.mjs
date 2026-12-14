@@ -140,6 +140,10 @@ test("installer platform jobs distinguish native scripts, distribution container
   assert.equal(check.env.SOURCE_IMAGES, "${{ inputs.source_images }}")
   assert.match(check.run, /release-installation-smoke\.mjs/u)
   assert.match(JSON.stringify(ubuntu), /verify-docling-runtime\.py/u)
+  const footprint = ubuntu.steps.find(step => step.name === "Measure installed image footprints")
+  assert.match(footprint.run, /docker image inspect/u)
+  assert.match(footprint.run, /--inodes/u)
+  assert.doesNotMatch(footprint.run, /docker (?:pull|create|run|rm|system)|prune/u)
   for (const job of [lifecycle.jobs.ubuntu, lifecycle.jobs.centos]) {
     assert.deepEqual(job.strategy.matrix.edition, ["core", "full"])
     assert.equal(job["continue-on-error"], undefined)

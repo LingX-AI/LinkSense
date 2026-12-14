@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
 import { createHash, randomBytes, randomUUID } from "node:crypto"
+import { readFileSync, statfsSync } from "node:fs"
 import { appendFile, chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { createServer } from "node:net"
 import { release, tmpdir, version } from "node:os"
@@ -72,6 +73,18 @@ export function verifyReadyStatus(status, edition, version) {
   assert.equal(status.version, version)
   assert.equal(status.pending, false, "Installer returned with an unfinished operation")
   assert.equal(status.ready, true, "Installer returned before the instance was ready")
+}
+
+export function resourcePeaks(samples) {
+  const drop = key => samples[0][key] - Math.min(...samples.map(sample => sample[key]))
+  return { samples: samples.length, memoryKiB: drop("availableKiB"), diskKiB: drop("diskKiB"), inodes: drop("inodes") }
+}
+
+function sampleResources(directory) {
+  const disk = statfsSync(directory)
+  const memory = /^MemAvailable:\s+(\d+) kB$/mu.exec(readFileSync("/proc/meminfo", "utf8"))
+  assert.ok(memory, "Missing Linux memory availability")
+  return { availableKiB: Number(memory[1]), diskKiB: Math.floor(disk.bavail * disk.bsize / 1024), inodes: disk.ffree }
 }
 
 export function installationBudget(edition, elapsedMs) {
@@ -361,11 +374,26 @@ export async function runInstallationSmoke({ assetDirectory, edition, reportDire
     }
     await step("fresh installation", async () => {
       ownsInstallation = true
+      const storage = await docker(["info", "--format", "{{.DockerRootDir}}"])
+      const samples = [sampleResources(storage)]
+      // Sample the disposable host through first readiness. These are observed
+      // deltas including the engine, not the sum of container memory limits.
+      let samplingError
+      const timer = setInterval(() => {
+        try { samples.push(sampleResources(storage)) } catch (error) { samplingError = error; clearInterval(timer) }
+      }, 1000)
       // Include bootstrap and final state publication. A missed target must never interrupt a migration.
-      const started = performance.now()
-      const output = await entry(`install-${edition}.sh`)
-      report.freshInstall = installationBudget(edition, performance.now() - started)
-      if (edition === "full") assert.match(output, /Full release probe passed\./u)
+      try {
+        const started = performance.now()
+        const output = await entry(`install-${edition}.sh`)
+        report.freshInstall = installationBudget(edition, performance.now() - started)
+        if (samplingError) throw samplingError
+        samples.push(sampleResources(storage))
+        if (edition === "full") assert.match(output, /Full release probe passed\./u)
+      } finally {
+        clearInterval(timer)
+        report.resourcePeaks = resourcePeaks(samples)
+      }
       await verifyInstallation(manifest)
       await collectTimings("install")
       const { passed, elapsedMs, limitMs } = report.freshInstall
