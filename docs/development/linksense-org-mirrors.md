@@ -74,6 +74,8 @@ The second command must match `TOKENIZER_FILE_<n>_SHA256` for
 
 ## Related documentation
 
+- [Terminal manager preview and signed download testing](../../deploy/release/MANAGER.md)
+  describes the proposed `/manager/` path. It is separate from the live routes above.
 - [Host adaptation and network troubleshooting](../../deploy/release/HOST-ADAPTATION.md)
 - [ACR image mirror](acr-image-mirror.md) for the container images, which are
   mirrored manually after publication instead of these routes.
