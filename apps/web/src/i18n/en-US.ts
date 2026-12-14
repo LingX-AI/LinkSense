@@ -2350,9 +2350,20 @@ export const enUS = {
       detailsTitle: "Goal Details",
       objective: "Objective",
       tokenBudget: "Token budget",
+      editAndPauseDescription:
+        "Saving pauses the goal and keeps the time and tokens already used.",
+      budgetExhausted:
+        "Budget reached. Edit the goal to raise or remove the limit.",
+      resumeAfterTurn: "You can resume when the current turn ends.",
+      budgetHint: "{{used}} tokens used. Enter a larger whole number or leave blank for no limit.",
+      invalidBudget:
+        "Enter a whole number above {{used}} and up to {{max}}, or leave blank for no limit.",
       noTokenBudget: "No limit",
       tokensUsed: "Tokens used",
       completedInline: "Reached the Goal within {{duration}}",
+      resuming: "Resuming Goal",
+      clearManagedDescription:
+        "Clearing the Goal stops the current run and removes the Goal status and usage record from this task.",
       clearTitle: "Clear this Goal?",
       clearDescription:
         "The Goal status and usage record will be removed from this task. The current native run will not be force-stopped.",
@@ -2364,7 +2375,7 @@ export const enUS = {
       modeLabel: "Plan",
       disableMode: "Exit Plan mode",
       placeholder:
-        "Describe the task to analyze and plan. LinkSense will ask questions and draft a plan first.",
+        "Describe the task to analyze and plan. Work starts after you approve the plan.",
     },
     proposedPlan: {
       title: "Plan",
@@ -4768,7 +4779,7 @@ export const enUS = {
       choose: "Choose an Agent",
       fullFeatures: "Supports text tasks, files, tools, plans, and goals.",
       textTasks:
-        "Supports files, knowledge bases, LinkSense tools, and workspace commands. Plans and goals are unavailable.",
+        "Supports plans, goals, files, knowledge bases, LinkSense tools, and workspace commands.",
       unavailable: "Unavailable in the current runtime environment.",
       noneAvailable: "No Agents are available. Check the execution service and reload this page.",
       environmentOverride: "An environment variable sets the default Agent. You can’t change it here.",

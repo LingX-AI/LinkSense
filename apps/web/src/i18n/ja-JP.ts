@@ -2628,9 +2628,17 @@ export const jaJP = {
       detailsTitle: "目標の詳細",
       objective: "達成したいこと",
       tokenBudget: "トークン予算",
+      editAndPauseDescription: "保存すると目標は一時停止します。経過時間と使用済みトークン数は引き継がれます。",
+      budgetExhausted: "予算に達しました。目標を編集して上限を引き上げるか、解除してください。",
+      resumeAfterTurn: "現在の処理が終了すると目標を再開できます。",
+      budgetHint: "使用済みトークン数は {{used}} です。これより大きい整数を入力するか、空欄にして上限を解除してください。",
+      invalidBudget: "{{used}} を超え {{max}} 以下の整数を入力してください。空欄にすると上限を解除できます。",
       noTokenBudget: "上限なし",
       tokensUsed: "使用済みトークン",
       completedInline: "{{duration}} で目標を達成しました",
+      resuming: "目標を再開中",
+      clearManagedDescription:
+        "目標を消去すると現在の実行が停止し、このタスクから目標の状態と使用量の記録が削除されます。",
       clearTitle: "この目標を消去しますか？",
       clearDescription:
         "このタスクから目標の状態と使用量の記録を削除します。現在の実行は強制停止されません。",
@@ -2642,7 +2650,7 @@ export const jaJP = {
       modeLabel: "計画",
       disableMode: "計画モードを終了",
       placeholder:
-        "分析・計画したいタスクを記述してください。LinkSense がまず質問し、計画を作成します。",
+        "分析・計画したいタスクを入力してください。計画を承認すると実行が始まります。",
     },
     proposedPlan: {
       title: "計画",
@@ -5061,7 +5069,7 @@ export const jaJP = {
       choose: "エージェントを選択",
       fullFeatures: "テキストタスク、ファイル、ツール、プラン、目標に対応します。",
       textTasks:
-        "ファイル、ナレッジベース、LinkSense のツール、ワークスペースでのコマンド実行に対応します。プランと目標はまだ利用できません。",
+        "プラン、目標、ファイル、ナレッジベース、LinkSense のツール、ワークスペースでのコマンド実行に対応します。",
       unavailable: "現在の実行環境では利用できません。",
       noneAvailable: "利用できるエージェントがありません。実行サービスを確認してから、このページを再読み込みしてください。",
       environmentOverride: "既定のエージェントは環境変数で指定されているため、ここでは変更できません。",

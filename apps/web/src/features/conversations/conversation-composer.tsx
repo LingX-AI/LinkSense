@@ -2238,7 +2238,7 @@ export const ConversationComposer = forwardRef<
                           {t("conversation.attachFolderMenuLabel")}
                         </span>
                       </CommandItem>
-                    {!managedApplicationName && goalModeAvailable && !textOnly && (
+                      {!managedApplicationName && goalModeAvailable && (
                         <CommandItem
                           value={t("conversation.goal.menuSearchValue")}
                           title={t("conversation.goal.menuDescription")}
@@ -2258,7 +2258,7 @@ export const ConversationComposer = forwardRef<
                           </span>
                         </CommandItem>
                       )}
-                      {planModeAvailable && !textOnly && (
+                      {planModeAvailable && (
                         <CommandItem
                           value={t("conversation.plan.menuSearchValue")}
                           title={t("conversation.plan.menuDescription")}

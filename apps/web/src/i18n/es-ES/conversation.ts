@@ -360,9 +360,22 @@ export const conversationMessages = {
       detailsTitle: "Detalles del objetivo",
       objective: "Finalidad",
       tokenBudget: "Presupuesto de tokens",
+      editAndPauseDescription:
+        "Al guardar, el objetivo se pausará y se conservarán el tiempo y los tokens consumidos.",
+      budgetExhausted:
+        "Presupuesto agotado. Edita el objetivo para aumentar o quitar el límite.",
+      resumeAfterTurn:
+        "Podrás reanudar el objetivo cuando termine el turno actual.",
+      budgetHint:
+        "Has usado {{used}} tokens. Introduce un entero mayor o deja el campo vacío para quitar el límite.",
+      invalidBudget:
+        "Introduce un número entero mayor que {{used}} y no superior a {{max}}, o deja el campo vacío para quitar el límite.",
       noTokenBudget: "Sin límite",
       tokensUsed: "Tokens utilizados",
       completedInline: "Objetivo alcanzado en {{duration}}",
+      resuming: "Reanudando el objetivo",
+      clearManagedDescription:
+        "Al borrar el objetivo se detendrá la ejecución actual y se eliminarán el estado del objetivo y su registro de uso en esta tarea.",
       clearTitle: "¿Borrar este objetivo?",
       clearDescription:
         "El estado del objetivo y su registro de uso se eliminarán de esta tarea. La ejecución nativa actual no se detendrá de forma forzada.",
@@ -374,7 +387,7 @@ export const conversationMessages = {
       modeLabel: "Plan",
       disableMode: "Salir del modo Planificación",
       placeholder:
-        "Describe la tarea que quieres analizar y planificar. LinkSense hará preguntas y redactará un plan primero.",
+        "Describe la tarea que quieres analizar y planificar. La ejecución comenzará cuando apruebes el plan.",
     },
     proposedPlan: {
       title: "Plan",

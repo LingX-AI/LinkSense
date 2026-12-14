@@ -491,6 +491,10 @@ function installApiMock(options?: {
   regenerateResponse?: () => Response | Promise<Response>
   forkStart?: Promise<void>
   forkResponse?: () => Response | undefined
+  goalActionResponse?: (
+    method: string,
+    body: unknown
+  ) => Response | Promise<Response>
   planReviewActionResponse?: (
     reviewId: string,
     body: unknown
@@ -1087,6 +1091,13 @@ function installApiMock(options?: {
         if (options?.userInputResponse)
           return options.userInputResponse(requestBody)
         return json({ success: true, data: null })
+      }
+      if (
+        options?.goalActionResponse &&
+        (path === "/api/v1/conversations/c1/goal" ||
+          path === "/api/v1/conversations/c1/goal/resume")
+      ) {
+        return options.goalActionResponse(method, requestBody)
       }
       const planReviewActionMatch = path.match(
         /^\/api\/v1\/conversations\/c1\/plan-reviews\/([^/]+)\/actions$/u

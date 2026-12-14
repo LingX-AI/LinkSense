@@ -2178,9 +2178,17 @@ export const zhCN = {
       detailsTitle: "目标详情",
       objective: "目标",
       tokenBudget: "Token 预算",
+      editAndPauseDescription: "保存后会暂停目标，保留已用时间和 Token。",
+      budgetExhausted: "预算已用尽，请编辑目标以提高或移除预算。",
+      resumeAfterTurn: "当前执行结束后可继续目标。",
+      budgetHint: "已使用 {{used}} 个 Token。请输入更大的整数，或留空取消限制。",
+      invalidBudget: "请输入大于 {{used}} 且不超过 {{max}} 的整数，或留空取消限制。",
       noTokenBudget: "不限制",
       tokensUsed: "已用 Token",
       completedInline: "已在 {{duration}} 内达成目标",
+      resuming: "正在恢复目标",
+      clearManagedDescription:
+        "清除目标会停止当前执行，并移除目标状态和用量记录。",
       clearTitle: "清除这个目标？",
       clearDescription:
         "目标状态和用量记录将从此任务中移除；正在运行的当前执行不会被强制中断。",
@@ -2192,7 +2200,7 @@ export const zhCN = {
       modeLabel: "计划",
       disableMode: "退出计划模式",
       placeholder:
-        "描述需要分析和规划的任务，LinkSense 会先提出问题并形成计划。",
+        "描述需要分析和规划的任务。确认方案后再执行。",
     },
     proposedPlan: {
       title: "方案",
@@ -4446,7 +4454,7 @@ export const zhCN = {
       choose: "选择 Agent",
       fullFeatures: "支持文本任务以及文件、工具、计划和目标等功能。",
       textTasks:
-        "支持文件、知识库、LinkSense 工具和工作区命令。暂不支持计划和目标。",
+        "支持计划、目标、文件、知识库、LinkSense 工具和工作区命令。",
       unavailable: "当前运行环境不可用。",
       noneAvailable: "当前没有可选的 Agent。请检查执行服务后重新加载此页。",
       environmentOverride: "默认 Agent 由环境变量指定，不能在此修改。",

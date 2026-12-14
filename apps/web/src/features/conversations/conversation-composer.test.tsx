@@ -919,7 +919,7 @@ describe("conversation voice input", () => {
     expect(planChip).toHaveTextContent("计划")
     expect(screen.getByRole("textbox", { name: "任务输入框" })).toHaveAttribute(
       "placeholder",
-      "描述需要分析和规划的任务，LinkSense 会先提出问题并形成计划。"
+      "描述需要分析和规划的任务。确认方案后再执行。"
     )
 
     await interaction.click(planChip)

@@ -93,6 +93,31 @@ describe("i18n resources", () => {
   )
 
   it.each(supportedLanguages)(
+    "localizes goal budget actions in %s and falls back to Chinese",
+    (locale) => {
+      const fallback = i18n.cloneInstance({ forkResourceStore: true })
+      if (locale !== "zh-CN") fallback.removeResourceBundle(locale, "translation")
+      for (const key of [
+        "editAndPauseDescription",
+        "budgetExhausted",
+        "resumeAfterTurn",
+        "resuming",
+        "clearManagedDescription",
+        "budgetHint",
+        "invalidBudget",
+      ]) {
+        const path = `conversation.goal.${key}`
+        const values = { used: "800", max: "900" }
+        const chinese = i18n.t(path, { lng: "zh-CN", ...values })
+        const translated = i18n.t(path, { lng: locale, ...values })
+        expect(translated, path).not.toBe(path)
+        if (locale !== "zh-CN") expect(translated, path).not.toBe(chinese)
+        expect(fallback.t(path, { lng: locale, ...values })).toBe(chinese)
+      }
+    }
+  )
+
+  it.each(supportedLanguages)(
     "translates the default Agent settings in %s with Chinese fallback",
     (locale) => {
       const fallback = i18n.cloneInstance({ forkResourceStore: true })

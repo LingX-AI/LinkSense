@@ -2671,9 +2671,22 @@ export const ptBR = {
       detailsTitle: "Detalhes do objetivo",
       objective: "Finalidade",
       tokenBudget: "Orçamento de tokens",
+      editAndPauseDescription:
+        "Ao salvar, a meta será pausada e o tempo e os tokens já usados serão mantidos.",
+      budgetExhausted:
+        "Orçamento esgotado. Edite a meta para aumentar ou remover o limite.",
+      resumeAfterTurn:
+        "Você poderá retomar a meta quando a execução atual terminar.",
+      budgetHint:
+        "{{used}} tokens usados. Digite um número inteiro maior ou deixe em branco para remover o limite.",
+      invalidBudget:
+        "Digite um número inteiro maior que {{used}} e menor ou igual a {{max}}, ou deixe em branco para remover o limite.",
       noTokenBudget: "Sem limite",
       tokensUsed: "Tokens usados",
       completedInline: "Objetivo alcançado em {{duration}}",
+      resuming: "Retomando o objetivo",
+      clearManagedDescription:
+        "Limpar o objetivo interrompe a execução atual e remove o status e o registro de uso do objetivo desta tarefa.",
       clearTitle: "Limpar este objetivo?",
       clearDescription:
         "O status e o registro de uso do objetivo serão removidos desta tarefa. A execução nativa atual não será interrompida à força.",
@@ -2685,7 +2698,7 @@ export const ptBR = {
       modeLabel: "Plano",
       disableMode: "Sair do modo Planejamento",
       placeholder:
-        "Descreva a tarefa a analisar e planejar. O LinkSense fará perguntas e elaborará um plano primeiro.",
+        "Descreva a tarefa que deseja analisar e planejar. A execução começa após a aprovação do plano.",
     },
     proposedPlan: {
       title: "Plano",
@@ -5138,7 +5151,7 @@ export const ptBR = {
       choose: "Escolha um agente",
       fullFeatures: "Oferece suporte a tarefas de texto, arquivos, ferramentas, planos e objetivos.",
       textTasks:
-        "Oferece suporte a arquivos, bases de conhecimento, ferramentas do LinkSense e comandos do espaço de trabalho. Planos e metas ainda não estão disponíveis.",
+        "Oferece suporte a planos, metas, arquivos, bases de conhecimento, ferramentas do LinkSense e comandos do espaço de trabalho.",
       unavailable: "Indisponível no ambiente de execução atual.",
       noneAvailable: "Nenhum agente está disponível. Verifique o serviço de execução e recarregue esta página.",
       environmentOverride: "Uma variável de ambiente define o agente padrão. Não é possível alterá-lo aqui.",

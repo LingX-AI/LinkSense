@@ -351,9 +351,22 @@ export const conversation = {
     detailsTitle: "Détails de l’objectif",
     objective: "Objectif",
     tokenBudget: "Budget de jetons",
+    editAndPauseDescription:
+      "L’enregistrement suspend l’objectif et conserve le temps et les jetons déjà utilisés.",
+    budgetExhausted:
+      "Budget épuisé. Modifiez l’objectif pour augmenter ou supprimer la limite.",
+    resumeAfterTurn:
+      "Vous pourrez reprendre une fois le tour en cours terminé.",
+    budgetHint:
+      "{{used}} jetons utilisés. Saisissez un entier supérieur ou laissez ce champ vide pour supprimer la limite.",
+    invalidBudget:
+      "Saisissez un nombre entier supérieur à {{used}} et inférieur ou égal à {{max}}, ou laissez ce champ vide pour supprimer la limite.",
     noTokenBudget: "Sans limite",
     tokensUsed: "Jetons utilisés",
     completedInline: "Objectif atteint en {{duration}}",
+    resuming: "Reprise de l’objectif",
+    clearManagedDescription:
+      "Effacer l’objectif arrête l’exécution en cours et supprime de cette tâche l’état de l’objectif et son historique d’utilisation.",
     clearTitle: "Effacer cet objectif ?",
     clearDescription:
       "L’état de l’objectif et son historique d’utilisation seront retirés de cette tâche. L’exécution native actuelle ne sera pas arrêtée de force.",
@@ -365,7 +378,7 @@ export const conversation = {
     modeLabel: "Plan",
     disableMode: "Quitter le mode Plan",
     placeholder:
-      "Décrivez la tâche à analyser et à planifier. LinkSense posera d’abord des questions et rédigera un plan.",
+      "Décrivez la tâche à analyser et à planifier. L’exécution commencera après votre approbation du plan.",
   },
   proposedPlan: { title: "Plan" },
   planDecision: {

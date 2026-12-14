@@ -594,6 +594,45 @@ describe("archived conversation pagination", () => {
   )
 
   it.each(["pi", "dsh"] as const)(
+    "starts a new %s task in Plan mode without Codex prewarm or personal capabilities",
+    async (harness) => {
+      seedLocalDraft("new", {
+        input: "整理实施步骤",
+        capabilityIds: ["70000000-0000-4000-8000-000000000001"],
+      })
+      const fixture = renderPrewarmPage(harness)
+      const interaction = userEvent.setup()
+      await interaction.click(
+        await screen.findByRole("button", { name: "添加内容" })
+      )
+      expect(
+        screen.queryByRole("option", { name: i18n.t("conversation.skillGroup") })
+      ).toBeNull()
+      expect(
+        screen.queryByRole("option", { name: i18n.t("taskReferences.title") })
+      ).toBeNull()
+      await interaction.click(screen.getByRole("option", { name: /计划模式/ }))
+      expect(screen.getByRole("button", { name: "退出计划模式" })).toBeVisible()
+      await interaction.click(screen.getByRole("button", { name: "发送" }))
+      await waitFor(() =>
+        expect(fixture.turnStartBodies).toEqual([
+          {
+            input_text: "整理实施步骤",
+            priority_capability_ids: [],
+            knowledge_base_ids: [],
+            idempotency_key: expect.any(String),
+            collaboration_mode: "plan",
+          },
+        ])
+      )
+      expect(fixture.createdBodies).toEqual([
+        { project_id: null, collaboration_mode: "plan" },
+      ])
+      expect(fixture.prewarms).toHaveLength(0)
+    }
+  )
+
+  it.each(["pi", "dsh"] as const)(
     "sends plain text instead of Codex-only commands or draft context for %s",
     async (harness) => {
       seedLocalDraft("new", {

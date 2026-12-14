@@ -62,6 +62,7 @@ import {
 } from "react-router-dom"
 import {
   DEFAULT_AI_HARNESS,
+  aiHarnessCapabilities,
   alternativeHarnessReasoningProfile,
   buildOfficeAnnotationDisplay,
   isMeaninglessTemporaryUploadPath,
@@ -1092,10 +1093,11 @@ export function ConversationPage({
     ...conversationDetailQueryOptions(conversationId),
     enabled: !isNew,
   })
-  const textOnly =
-    (isNew
-      ? defaultHarness
-      : (conversationQuery.data?.ai_harness ?? DEFAULT_AI_HARNESS)) !== "codex"
+  const activeHarness = isNew
+    ? defaultHarness
+    : (conversationQuery.data?.ai_harness ?? DEFAULT_AI_HARNESS)
+  const textOnly = activeHarness !== "codex"
+  const harnessCapabilities = aiHarnessCapabilities(activeHarness)
   const [visibleMessageIds, setVisibleMessageIds] = useState<string[]>([])
   const handleVisibleMessageChange = useCallback((ids: string[]) => {
     setVisibleMessageIds((previous) =>
@@ -1615,14 +1617,20 @@ export function ConversationPage({
       latestTurnStatus: latestConversationTurn?.status,
       turnExecutionActive,
     })
-  const collaborationMode = textOnly
+  const taskModesAvailable =
+    !sideChatReference && (!textOnly || !isApplicationConversation)
+  const planModeAvailable =
+    taskModesAvailable && harnessCapabilities.plan !== "unsupported"
+  const goalModeAvailable =
+    taskModesAvailable && harnessCapabilities.goal !== "unsupported"
+  const collaborationMode = !planModeAvailable
     ? "default"
     : isNew
       ? newTaskCollaborationMode
       : (conversation?.collaboration_mode ?? "default")
   const planMode = collaborationMode === "plan"
   const goalMode =
-    !textOnly &&
+    goalModeAvailable &&
     goalModeState.conversationId === conversationId &&
     goalModeState.enabled
   // The cloud browser preview is mounted into the shared conversation preview
@@ -4443,6 +4451,9 @@ export function ConversationPage({
         ["conversation", conversationId],
         (current) => (current ? { ...current, goal } : current)
       )
+      // Non-Codex sessions do not emit thread/goal/updated. Reconcile the
+      // queue and execution status along with the returned goal.
+      if (textOnly && conversationId) await refreshAfterMutation(conversationId)
     },
     onError: (nextError) => setError(getErrorMessage(nextError, t)),
     onSettled: () => setGoalPendingAction(null),
@@ -4459,7 +4470,18 @@ export function ConversationPage({
       })
     },
     onSuccess: () => {
-      if (conversationId) void refreshAfterMutation(conversationId)
+      if (!conversationId) return
+      // The accepted resume can still be waiting for the runner. Keep the
+      // button pending until the detail query reflects that handoff.
+      if (!textOnly) {
+        void refreshAfterMutation(conversationId)
+        return
+      }
+      void refreshConversationList()
+      return queryClient.invalidateQueries({
+        queryKey: ["conversation", conversationId],
+        exact: true,
+      })
     },
     onError: (nextError) => setError(getErrorMessage(nextError, t)),
     onSettled: () => setGoalPendingAction(null),
@@ -5518,6 +5540,13 @@ export function ConversationPage({
       ]),
     }),
     onSuccess: async (nextConversation, variables, context) => {
+      if ("collaboration_mode" in variables) {
+        // A pending Plan decision refresh may still carry the former mode.
+        await queryClient.cancelQueries({
+          queryKey: ["conversation", nextConversation.id],
+          exact: true,
+        })
+      }
       if (typeof variables.title === "string") {
         await Promise.all([
           queryClient.cancelQueries({
@@ -5653,6 +5682,12 @@ export function ConversationPage({
         }
       )
       scrollToBottom("auto")
+      if (!result.turn) {
+        // Skip/exit did not start a turn. A subsequent mode change can
+        // supersede this background refresh without failing the decision.
+        await refreshAfterMutation(conversationId)
+        return
+      }
       await Promise.all([
         refreshSubmittedConversation(conversationId),
         refreshConversationList(),
@@ -6277,6 +6312,10 @@ export function ConversationPage({
   const displayGoalSynchronizing = Boolean(
     currentOptimisticGoal && !persistedGoalHasReconciled
   )
+  const goalResumeStarting =
+    textOnly &&
+    displayConversation.starting_turn?.task_kind === "goal" &&
+    displayGoal?.status !== "active"
   const persistedPendingRequests = displayConversation.pending_requests ?? []
   const pendingOfficeQuestionProjected = Boolean(
     pendingOfficeQuestion?.conversationId === displayConversation.id &&
@@ -7456,14 +7495,13 @@ export function ConversationPage({
         {!executionBlocked && !blockingPanelActive && displayGoal && (
           <ConversationGoalBar
             goal={displayGoal}
+            editableBudget={activeHarness !== "codex"}
+            turnInProgress={turnExecutionActive}
             synchronizing={displayGoalSynchronizing}
-            pendingAction={goalPendingAction}
-            onEdit={({ objective }) =>
-              updateGoalMutation.mutate({
-                action: "edit",
-                body: { objective },
-              })
+            pendingAction={
+              goalPendingAction ?? (goalResumeStarting ? "resume" : null)
             }
+            onEdit={(body) => updateGoalMutation.mutate({ action: "edit", body })}
             onPause={() =>
               updateGoalMutation.mutate({
                 action: "pause",
@@ -7584,8 +7622,8 @@ export function ConversationPage({
             isRunning={visuallyRunning}
             interrupting={interrupting}
             goalMode={goalMode}
-            goalModeAvailable={!sideChatReference}
-            planModeAvailable={!sideChatReference}
+            goalModeAvailable={goalModeAvailable}
+            planModeAvailable={planModeAvailable}
             onGoalModeChange={handleGoalModeChange}
             planMode={planMode}
             planModeDisabled={
