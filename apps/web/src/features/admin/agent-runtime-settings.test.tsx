@@ -133,7 +133,7 @@ describe("Agent runtime updates", () => {
     expect(document.querySelector("script")).toBeNull()
     const table = within(screen.getByRole("table"))
     expect(table.getByRole("rowheader", { name: "Pi" })).toBeVisible()
-    expect(table.queryByRole("rowheader", { name: "DSH" })).toBeNull()
+    expect(table.queryByRole("rowheader", { name: "DeepSeek Harness" })).toBeNull()
     expect(table.getByText("1.10.0")).toBeVisible()
     await user.click(
       screen.getByRole("button", { name: i18n.t("admin.agentRuntime.install") })

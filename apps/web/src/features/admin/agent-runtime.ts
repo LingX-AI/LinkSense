@@ -21,7 +21,7 @@ import {
 export const harnessNames: Record<AiHarnessKind, string> = {
   codex: "Codex",
   pi: "Pi",
-  dsh: "DSH",
+  dsh: "DeepSeek Harness",
 }
 
 const runtimePath = "/admin/agent-runtime"

@@ -202,6 +202,7 @@ describe("first administrator setup", () => {
         expect(reads).not.toContain("/api/v1/admin/ai-harness-settings")
       } else {
         expect(await agentStep()).toBeDisabled()
+        expect(screen.getByRole("radio", { name: "DeepSeek Harness" })).toBeVisible()
         expect(reads).not.toContain("/api/v1/admin/model-provider-settings")
       }
       expect(

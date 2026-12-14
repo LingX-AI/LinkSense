@@ -669,12 +669,12 @@ describe("LinkSense application", () => {
     expect(
       await screen.findByRole("heading", { level: 1, name: "默认 Agent" })
     ).toBeVisible()
-    await screen.findByRole("radio", { name: "DSH" })
+    await screen.findByRole("radio", { name: "DeepSeek Harness" })
     await screen.findByText("0.170.1")
     for (const [name, asset, version] of [
       ["Codex", "codex.svg", "0.170.1"],
       ["Pi", "pi.svg", "1.9.0"],
-      ["DSH", "dsh.svg", "0.2.2-rc.5"],
+      ["DeepSeek Harness", "dsh.svg", "0.2.2-rc.5"],
     ]) {
       const card = screen.getByRole("radio", { name }).closest("label")
       expect(card).toHaveTextContent(version)
@@ -683,8 +683,8 @@ describe("LinkSense application", () => {
         `/provider-logos/${asset}`
       )
     }
-    await interaction.click(screen.getByText("DSH", { exact: true }))
-    expect(screen.getByRole("radio", { name: "DSH" })).toBeChecked()
+    await interaction.click(screen.getByText("DeepSeek Harness", { exact: true }))
+    expect(screen.getByRole("radio", { name: "DeepSeek Harness" })).toBeChecked()
     expect(screen.getByRole("button", { name: "保存默认 Agent" })).toBeEnabled()
     expect(
       screen.getByText("当前默认 Agent").closest("label")
