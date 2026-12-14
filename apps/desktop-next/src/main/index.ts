@@ -20,7 +20,7 @@ import { writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import path from 'node:path'
 import { CoreClient, CoreError } from './core-client'
-import { closeDraftWindow, createQuitHandler, quitPrompt } from './quit'
+import { closeDraftWindow, createQuitHandler, quitOnWindowClose, quitPrompt } from './quit'
 import { codexHomePath, runtimeHomePath } from './desktop-paths'
 import {
   LinkSenseAuthClient,
@@ -331,9 +331,10 @@ ipcMain.handle('computer:close-permission-guide', (event, id: unknown) => {
 
 function resolveCoreBinary(): string {
   if (process.env.LINKSENSE_CORE_BIN) return process.env.LINKSENSE_CORE_BIN
-  const dev = path.resolve(app.getAppPath(), 'core', 'target', 'release', 'linksense-core')
+  const name = process.platform === 'win32' ? 'linksense-core.exe' : 'linksense-core'
+  const dev = path.resolve(app.getAppPath(), 'core', 'target', 'release', name)
   if (!app.isPackaged && existsSync(dev)) return dev
-  return path.join(process.resourcesPath, 'linksense-core')
+  return path.join(process.resourcesPath, name)
 }
 
 /**
@@ -655,6 +656,12 @@ function installApplicationMenu(): void {
 // Window chrome matches the renderer's theme so there is no flash on launch and the
 // title-bar area (macOS traffic lights sit over the sidebar) blends in.
 const windowBackground = () => (nativeTheme.shouldUseDarkColors ? '#171717' : '#f7f7f8')
+const windowsClose = quitOnWindowClose(() => app.quit())
+const windowsCaption = () => ({
+  color: '#00000000',
+  symbolColor: nativeTheme.shouldUseDarkColors ? '#f5f5f5' : '#20242c',
+  height: 46,
+})
 
 function createWindow(): void {
   win = new BrowserWindow({
@@ -665,9 +672,16 @@ function createWindow(): void {
     title: 'LinkSense',
     icon: desktopShell?.icon,
     backgroundColor: windowBackground(),
-    titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
-    // Center the 16 pt macOS window buttons in the 46 pt desktop title bar.
-    trafficLightPosition: { x: 16, y: 15 },
+    ...(process.platform === 'darwin' && {
+      titleBarStyle: 'hiddenInset',
+      // Center the 16 pt macOS window buttons in the 46 pt desktop title bar.
+      trafficLightPosition: { x: 16, y: 15 },
+    }),
+    ...(process.platform === 'win32' && {
+      titleBarStyle: 'hidden',
+      titleBarOverlay: windowsCaption(),
+      autoHideMenuBar: true,
+    }),
     webPreferences: {
       preload: path.join(__dirname, '../preload/index.js'),
       contextIsolation: true,
@@ -676,6 +690,7 @@ function createWindow(): void {
     },
   })
 
+  if (process.platform === 'win32') win.on('close', windowsClose.onClose)
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (url.startsWith('https://')) void shell.openExternal(url)
     return { action: 'deny' }
@@ -721,6 +736,7 @@ function showWindow(): void {
 
 nativeTheme.on('updated', () => {
   win?.setBackgroundColor(windowBackground())
+  if (process.platform === 'win32') win?.setTitleBarOverlay(windowsCaption())
 })
 
 ipcMain.on('core:approval-listen', (event, kind: unknown) => {
@@ -1681,7 +1697,8 @@ app.whenReady().then(async () => {
         path.resolve(entry),
       ])
     }
-  } else {
+  } else if (process.platform !== 'win32') {
+    // NSIS registers the quoted callback at installation and removes only its own handler.
     app.setAsDefaultProtocolClient('linksense-desktop')
   }
 
@@ -1806,7 +1823,10 @@ app.on('before-quit', createQuitHandler({
     stopLinkSenseCloudEvents,
     () => desktopHandoff?.disconnect(),
     () => linkSenseEditor?.close(),
-    () => closeDraftWindow(win),
+    () => {
+      windowsClose.allowClose()
+      return closeDraftWindow(win)
+    },
     () => localModelRelay?.close(),
     () => {
       const current = core

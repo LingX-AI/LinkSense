@@ -34,6 +34,7 @@
     "desktop-next:test": "pnpm --filter @linksense/desktop-next test",
     "desktop-next:package:dir": "pnpm --filter @linksense/desktop-next package:dir",
     "desktop-next:package:mac": "pnpm --filter @linksense/desktop-next package:mac",
+    "desktop-next:package:win": "pnpm --filter @linksense/desktop-next package:win",
     "desktop-next:acceptance": "pnpm --filter @linksense/desktop-next cloud-acceptance",
     "build": "pnpm -r --filter './apps/**' --filter './packages/**' --if-present build",
     "db:generate": "prisma generate",

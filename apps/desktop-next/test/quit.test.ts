@@ -1,8 +1,27 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { closeDraftWindow, createQuitHandler, quitPrompt } from '../src/main/quit.ts'
+import { closeDraftWindow, createQuitHandler, quitOnWindowClose, quitPrompt } from '../src/main/quit.ts'
 import { supportedLocales } from '../src/main/locale.ts'
 import { CoreClient } from '../src/main/core-client.ts'
+
+test('Windows close keeps the task window alive through confirmation and allows the final close', async () => {
+  const events: string[] = []
+  let quitRequested = Promise.resolve()
+  const event = { preventDefault: () => events.push('prevent') }
+  const guard = quitOnWindowClose(() => { quitRequested = quit({ preventDefault() {} }) })
+  const quit = createQuitHandler({
+    isActive: () => true,
+    confirm: async () => events.length > 1,
+    cleanup: () => [() => { guard.allowClose(); guard.onClose(event); events.push('closed') }],
+    exit: () => { events.push('exit') },
+  })
+  guard.onClose(event)
+  await quitRequested
+  assert.deepEqual(events, ['prevent'])
+  guard.onClose(event)
+  await quitRequested
+  assert.deepEqual(events, ['prevent', 'prevent', 'closed', 'exit'])
+})
 
 test('idle quit prevents the native default and completes cleanup before exiting once', async () => {
   const calls: string[] = []

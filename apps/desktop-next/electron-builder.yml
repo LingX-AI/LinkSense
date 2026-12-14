@@ -72,6 +72,27 @@ mac:
         - LICENSE
         - NOTICE.txt
 
+win:
+  icon: src/main/assets/linksense.png
+  target:
+    - target: nsis
+      arch: [x64]
+  extraResources:
+    - from: core/target/release/linksense-core.exe
+      to: linksense-core.exe
+    - from: resources/computer
+      to: computer
+      filter:
+        - bin/agent-desktop.exe
+        - LICENSE
+        - NOTICE.txt
+
+nsis:
+  oneClick: true
+  perMachine: false
+  include: scripts/windows-installer.nsh
+  deleteAppDataOnUninstall: false
+
 dmg:
   artifactName: LinkSense-${version}-${arch}.${ext}
   title: ${productName} ${version}

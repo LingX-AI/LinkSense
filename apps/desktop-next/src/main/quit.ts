@@ -53,6 +53,19 @@ type DraftWindow = {
   close(): void
 }
 
+/** On Windows the last native window would otherwise disappear before before-quit. */
+export function quitOnWindowClose(quit: () => void) {
+  let closing = false
+  return {
+    onClose(event: { preventDefault(): void }) {
+      if (closing) return
+      event.preventDefault()
+      quit()
+    },
+    allowClose() { closing = true },
+  }
+}
+
 /** Give the renderer its pagehide event before forcing an exit. */
 export async function closeDraftWindow(window: DraftWindow | null): Promise<void> {
   if (!window || window.isDestroyed()) return

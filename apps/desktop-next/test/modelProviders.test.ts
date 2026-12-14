@@ -473,6 +473,18 @@ test('Web, prerelease, draft, unpublished, malformed and missing or incompatible
   })
 })
 
+test('Windows x64 only offers an uploaded installer of the same release and architecture', async () => {
+  const setup = (version: string) => release(version, `LinkSense-${version}-x64.exe`)
+  const result = await checkForUpdate('0.1.0', async () => Response.json([
+    setup('0.2.0'), release('0.4.0'), release('0.5.0', 'LinkSense-0.5.0-arm64.exe'),
+    release('0.6.0', 'LinkSense-0.6.0-x64.zip'), release('0.7.0', 'LinkSense-0.6.0-x64.exe'),
+    { ...setup('0.8.0'), draft: true }, { ...setup('0.9.0'), prerelease: true },
+  ]), { platform: 'win32', arch: 'x64' })
+  assert.equal(result.latestVersion, '0.2.0')
+  assert.equal(result.available, true)
+  assert.equal(result.releaseUrl, 'https://github.com/LingX-AI/linksense/releases/tag/desktop-v0.2.0')
+})
+
 test('no upgrade or download for older versions or unsupported platforms', async () => {
   const result = await checkForUpdate('0.3.0', async () => Response.json([release('0.1.0')]), mac)
   assert.equal(result.available, false)

@@ -22,6 +22,7 @@
     "test": "node --test --experimental-strip-types test/*.test.ts",
     "package:dir": "pnpm build && electron-builder --dir",
     "package:mac": "pnpm build && electron-builder --mac dmg zip --publish never",
+    "package:win": "pnpm build && electron-builder --win nsis --x64 --publish never",
     "cloud-acceptance": "node scripts/cloud-acceptance.mjs"
   },
   "dependencies": {

@@ -1105,6 +1105,10 @@ dialog.confirm-dialog:is(.settings-discard, .provider-remove) button:focus-visib
 .main-titlebar.with-traffic-lights {
   padding-left: 84px;
 }
+:root[data-desktop-os='windows'] .main-titlebar {
+  /* Keep the workbench actions out of the native caption buttons at every DPI. */
+  padding-right: calc(14px + max(0px, 100vw - env(titlebar-area-width, calc(100vw - 138px))));
+}
 .main-title {
   min-width: 0;
   font-size: 13px;

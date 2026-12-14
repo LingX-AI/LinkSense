@@ -34,7 +34,8 @@ export async function checkForUpdate(
   target: Pick<NodeJS.Process, 'platform' | 'arch'> = process,
 ): Promise<UpdateCheckResult> {
   const empty = { currentVersion, latestVersion: null, available: false, releaseUrl: null, error: null }
-  if (target.platform !== 'darwin' || target.arch !== 'arm64') return empty
+  const windows = target.platform === 'win32' && target.arch === 'x64'
+  if (!windows && !(target.platform === 'darwin' && target.arch === 'arm64')) return empty
   const failed = { ...empty, error: 'UPDATE_CHECK_FAILED' }
   if (!parseVersion(currentVersion)) return failed
   let latestVersion: string | null = null
@@ -61,7 +62,7 @@ export async function checkForUpdate(
         const file = `LinkSense-${version}-${target.arch}`
         const compatible = release.assets.some(asset =>
           asset.state === 'uploaded' && asset.size > 0 &&
-          (asset.name === `${file}.dmg` || asset.name === `${file}.zip`))
+          (windows ? asset.name === `${file}.exe` : asset.name === `${file}.dmg` || asset.name === `${file}.zip`))
         if (compatible && (!latestVersion || compareVersions(version, latestVersion) > 0)) latestVersion = version
       }
       if (!response.headers.get('link')?.includes('rel="next"')) break
