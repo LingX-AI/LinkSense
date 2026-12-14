@@ -840,6 +840,35 @@ host_storage /docker 1000 100`, { FREE: String(free), INODES: inodes })
   })
 }
 
+for (const [name, mode] of [["free blocks", "blocks"], ["free inodes", "inodes"], ["invalid inode count", "invalid"]]) {
+  test(`storage preflight rejects an incomplete ${name} measurement even with plausible numbers`, () => {
+    const result = run(`
+df() {
+  echo 'Filesystem blocks used available capacity mounted'
+  if [ "$1:$MODE" = -Pi:invalid ]; then echo 'filesystem 2000 0 broken 0% /'; return; fi
+  echo 'filesystem 2000 0 2000 0% /'
+  case "$1:$MODE" in -Pk:blocks|-Pi:inodes) return 1 ;; esac
+}
+host_storage /docker 1000 100`, { MODE: mode })
+    assert.equal(result.status, 1, result.stderr)
+    assert.match(result.stderr, /\[LS_HOST_storage\].*unknown/u)
+  })
+}
+
+test("disk shortages identify the affected filesystem, missing MiB and inodes, including Docker VM probes", () => {
+  for (const [free, inodes, expected] of [[2047, 200, /missing_mib=1/u], [2048, 29, /missing_inodes=71/u]]) {
+    const result = run(`
+df() { exit 99; }
+host_check_storage Docker_VM 2048 100 'blocks
+/ x x ${free}
+inodes
+/ x x ${inodes}'`)
+    assert.equal(result.status, 1, result.stderr)
+    assert.match(result.stderr, /LS_HOST_storage.*Docker_VM/u)
+    assert.match(result.stderr, expected)
+  }
+})
+
 test("bounded clients finish normally and hanging clients are terminated", () => {
   assert.equal(run("host_bounded 2 /bin/echo completed").stdout, "completed\n")
   const start = Date.now()
@@ -1383,18 +1412,27 @@ test("persisted CPU mode is reused, and changing it requires an explicit upgrade
   }
 })
 
-for (const [free, status] of [[5000000, 0], [262143, 1]]) {
-  test(`upgrade checks database-sized dump/backup space before stopping writes, available=${free} KiB`, () => {
+for (const [free, tmpInodes, volumeInodes, failure] of [
+  [5000000, 50, 50, ""], [262143, 50, 50, "available_kib=262143"],
+  [2359296, 50, 50, "required_kib=2359298"], [2359298, 50, 50, ""],
+  [5000000, 0, 50, "postgres:/tmp available_inodes=0"],
+  [5000000, 50, 1, "backups:/backups available_inodes=1"],
+]) {
+  test(`upgrade checks dump and backup filesystems before stopping writes, KiB=${free} inodes=${tmpInodes}/${volumeInodes}`, () => {
     const result = run(`
 ${fn("check_upgrade_backup_storage")}
 LINKSENSE_BACKUP_VOLUME=fixture-backups
 IMAGE_BUSYBOX=fixture-image
 validate_managed_volume() { test "$*" = 'fixture-backups backups'; }
-compose_bounded() { case "$*" in *pg_database_size*) echo 1073741824 ;; *) echo "$FREE" ;; esac; }
-docker() { echo "$FREE"; }
+stats() { printf 'blocks\\ndisk x x %s\\ninodes\\ndisk x x %s\\n' "$FREE" "$1"; }
+compose_bounded() { case "$*" in *pg_database_size*) echo 1073741825 ;; *) stats ${tmpInodes} ;; esac; }
+docker() { stats ${volumeInodes}; }
 check_upgrade_backup_storage`, { FREE: String(free) })
-    assert.equal(result.status, status, result.stderr)
-    if (status !== 0) assert.match(result.stderr, /\[LS_HOST_storage\].*backup_available_kib=262143/u)
+    assert.equal(result.status, failure ? 1 : 0, result.stderr)
+    if (failure) {
+      assert.match(result.stderr, /\[LS_HOST_storage\]/u)
+      assert.ok(result.stderr.includes(failure), result.stderr)
+    }
     assert.ok(installer.indexOf("check_upgrade_backup_storage\n") < installer.indexOf("stop_upgrade_runtime\n"))
   })
 }

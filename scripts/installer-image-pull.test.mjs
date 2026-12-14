@@ -1231,9 +1231,10 @@ docker() {
       case "$3" in '{{.DockerRootDir}}') printf '%s\\n' "$DIR" ;; *) printf 'true\\n' ;; esac ;;
     image:inspect) grep -Fqx "$3" "$DIR/cache" ;;
     run:--pull=never)
-      test "$*" = "run --pull=never --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges:true --memory 64m --pids-limit 16 --mount type=volume,src=fixture-backups,dst=/backups,readonly,volume-nocopy $IMAGE_BUSYBOX sh -ec df -Pk /backups | awk 'END {print \\$4}'" || return 99
+      test "$*" = "run --pull=never --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges:true --memory 64m --pids-limit 16 --mount type=volume,src=fixture-backups,dst=/backups,readonly,volume-nocopy $IMAGE_BUSYBOX sh -ec df -Pk /backups; df -Pi /backups" || return 99
       record "backup volume $EDITION"
-      case "$SCENARIO" in check-backup) echo 262143 ;; *) echo 5000000 ;; esac ;;
+      case "$SCENARIO" in check-backup) free=262143 ;; *) free=5000000 ;; esac
+      printf 'blocks\\nvolume x x %s\\ninodes\\nvolume x x 12000\\n' "$free" ;;
     create:--label)
       for argument do
         case "$argument" in
@@ -1269,7 +1270,8 @@ host_bounded() {
         echo 1073741824 ;;
       *'df -Pk /tmp'*)
         record "temporary dump $EDITION"
-        case "$SCENARIO" in check-dump) echo 262143 ;; *) echo 5000000 ;; esac ;;
+        case "$SCENARIO" in check-dump) free=262143 ;; *) free=5000000 ;; esac
+        printf 'blocks\\npostgres x x %s\\ninodes\\npostgres x x 12000\\n' "$free" ;;
       *) return 99 ;;
     esac
     return
@@ -1349,8 +1351,8 @@ fi
           assert.doesNotMatch(result.stdout, /Conversion preflight passed/u)
           const error = {
             "check-disk": /Docker_VM_fixture/u,
-            "check-backup": /backup_available_kib=262143 required_kib=2359296/u,
-            "check-dump": /backup_available_kib=262143 required_kib=2359296/u,
+            "check-backup": /backups:\/backups available_kib=262143 required_kib=2359296/u,
+            "check-dump": /postgres:\/tmp available_kib=262143 required_kib=2359296/u,
             "check-stopped": /\[LS_HOST_postgres_backup_size\].*query_exit=1/u,
             "check-checksum": /Checksum mismatch for tokenizer\.json/u,
             "check-bytes": /Size mismatch for tokenizer file tokenizer\.json/u,

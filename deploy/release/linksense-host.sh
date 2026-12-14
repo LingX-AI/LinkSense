@@ -1288,16 +1288,25 @@ host_save_tools() {
 }
 
 host_storage() {
+  # Keep df's exit status. A failed probe can still have printed a data row.
+  host_disk_stats=$(LC_ALL=C df -Pk "$1" 2>/dev/null && LC_ALL=C df -Pi "$1" 2>/dev/null) ||
+    host_fail storage "path=$1 space_or_inodes=unknown"
+  host_check_storage "$1" "$2" "$3" "$host_disk_stats"
+}
+
+host_check_storage() {
   host_storage_path=$1
   host_required_kb=$2
   host_required_inodes=$3
-  host_free_kb=$(df -Pk "$host_storage_path" 2>/dev/null | awk 'END {print $4}')
-  host_free_inodes=$(df -Pi "$host_storage_path" 2>/dev/null | awk 'END {print $4}')
+  host_free_kb=$(printf '%s\n' "$4" | awk 'NR == 2 { print $4 }')
+  host_free_inodes=$(printf '%s\n' "$4" | awk 'NR == 4 { print $4 }')
   case "$host_free_kb" in ''|*[!0-9]*) host_fail storage "path=$host_storage_path space=unknown" ;; esac
-  [ "$host_free_kb" -ge "$host_required_kb" ] || host_fail storage "path=$host_storage_path available_kib=$host_free_kb required_kib=$host_required_kb"
+  [ "$host_free_kb" -ge "$host_required_kb" ] || host_fail storage "path=$host_storage_path available_kib=$host_free_kb required_kib=$host_required_kb missing_mib=$(((host_required_kb - host_free_kb + 1023) / 1024))"
   # Filesystems without a finite inode count must not be rejected for reporting '-'.
-  case "$host_free_inodes" in ''|-|*[!0-9]*) ;;
-    *) [ "$host_free_inodes" -ge "$host_required_inodes" ] || host_fail storage "path=$host_storage_path available_inodes=$host_free_inodes required_inodes=$host_required_inodes" ;;
+  case "$host_free_inodes" in
+    -) ;;
+    ''|*[!0-9]*) host_fail storage "path=$host_storage_path inodes=unknown" ;;
+    *) [ "$host_free_inodes" -ge "$host_required_inodes" ] || host_fail storage "path=$host_storage_path available_inodes=$host_free_inodes required_inodes=$host_required_inodes missing_inodes=$((host_required_inodes - host_free_inodes))" ;;
   esac
 }
 

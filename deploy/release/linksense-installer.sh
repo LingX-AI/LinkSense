@@ -145,11 +145,7 @@ check_release_storage() {
   else
     pull_image IMAGE_BUSYBOX probe
     disk_stats=$(docker run --pull=never --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges:true --memory 64m --pids-limit 16 "$HOST_PULLED_IMAGE" sh -ec 'df -Pk /; df -Pi /') || host_fail storage Docker_VM
-    disk_free_kb=$(printf '%s\n' "$disk_stats" | awk 'NR == 2 {print $4}')
-    disk_free_inodes=$(printf '%s\n' "$disk_stats" | awk 'NR == 4 {print $4}')
-    printf '%s' "$disk_free_kb" | grep -Eq '^[0-9]+$' || host_fail storage Docker_VM_space_unknown
-    [ "$disk_free_kb" -ge "$((disk_gib * 1024 * 1024))" ] || host_fail storage "Docker_VM available_kib=$disk_free_kb required_gib=$disk_gib"
-    case "$disk_free_inodes" in ''|-|*[!0-9]*) ;; *) [ "$disk_free_inodes" -ge "$inode_reserve" ] || host_fail storage "Docker_VM available_inodes=$disk_free_inodes required_inodes=$inode_reserve" ;; esac
+    host_check_storage Docker_VM "$((disk_gib * 1024 * 1024))" "$inode_reserve" "$disk_stats"
   fi
 }
 
@@ -2030,16 +2026,15 @@ check_upgrade_backup_storage() {
     host_fail postgres_backup_size "query_exit=$?"
   printf '%s' "$backup_database_bytes" | grep -Eq '^[0-9]{1,15}$' || host_fail postgres_backup_size invalid_result
   # Both the temporary dump and final backup may share Docker's data filesystem.
-  backup_required_kb=$((backup_database_bytes / 1024 * 2 + 262144))
-  backup_temporary_kb=$(compose_bounded 30 exec -T postgres sh -ec "df -Pk /tmp | awk 'END {print \$4}'") || host_fail storage backup_space_unknown
-  backup_volume_kb=$(docker run --pull=never --rm --network none --read-only --cap-drop ALL \
+  backup_required_kb=$(((backup_database_bytes + 1023) / 1024 * 2 + 262144))
+  backup_temporary_stats=$(compose_bounded 30 exec -T postgres sh -ec 'df -Pk /tmp; df -Pi /tmp') || host_fail storage dump_space_unknown
+  backup_volume_stats=$(docker run --pull=never --rm --network none --read-only --cap-drop ALL \
     --security-opt no-new-privileges:true --memory 64m --pids-limit 16 \
     --mount "type=volume,src=$LINKSENSE_BACKUP_VOLUME,dst=/backups,readonly,volume-nocopy" \
-    "$IMAGE_BUSYBOX" sh -ec "df -Pk /backups | awk 'END {print \$4}'") || host_fail storage backup_space_unknown
-  for backup_free_kb in "$backup_temporary_kb" "$backup_volume_kb"; do
-    printf '%s' "$backup_free_kb" | grep -Eq '^[0-9]+$' || host_fail storage backup_space_unknown
-    [ "$backup_free_kb" -ge "$backup_required_kb" ] || host_fail storage "backup_available_kib=$backup_free_kb required_kib=$backup_required_kb"
-  done
+    "$IMAGE_BUSYBOX" sh -ec 'df -Pk /backups; df -Pi /backups') || host_fail storage backup_space_unknown
+  # The temporary dump, destination directory and partial archive can coexist.
+  host_check_storage postgres:/tmp "$backup_required_kb" 3 "$backup_temporary_stats"
+  host_check_storage backups:/backups "$backup_required_kb" 3 "$backup_volume_stats"
 }
 
 create_upgrade_backup() {
