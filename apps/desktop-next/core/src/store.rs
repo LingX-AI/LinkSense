@@ -331,12 +331,22 @@ impl Store {
         })
     }
 
+    const EMPTY_TASKS: &'static str =
+        "SELECT id FROM tasks WHERE id NOT IN (SELECT task_id FROM messages)";
+
+    pub fn empty_task_ids(&self) -> Result<Vec<String>> {
+        self.with(|c| {
+            let mut query = c.prepare(Self::EMPTY_TASKS)?;
+            let ids = query.query_map([], |row| row.get(0))?;
+            Ok(ids.collect::<rusqlite::Result<Vec<String>>>()?)
+        })
+    }
+
     /// Tasks that never got a message belong to a previous run's unsent new chat; drop
     /// them (and their agent state) so they do not pile up.
     pub fn purge_empty_tasks(&self) -> Result<usize> {
         self.with(|c| {
-            const EMPTY: &str =
-                "SELECT id FROM tasks WHERE id NOT IN (SELECT task_id FROM messages)";
+            const EMPTY: &str = Store::EMPTY_TASKS;
             for table in [
                 "agent_cursors",
                 "agent_sessions",
@@ -689,6 +699,30 @@ impl Store {
             }))
         })?;
         Ok(messages)
+    }
+
+    /// Keep accepted input with the original prompt, preserving user/reply pairs, cursors
+    /// and handoff IDs. The turn may already have completed by the time its receipt arrives.
+    pub fn append_steer(
+        &self,
+        task_id: &str,
+        assistant_id: &str,
+        part: &Part,
+    ) -> Result<(String, usize)> {
+        let encoded = serde_json::to_string(part)?;
+        self.with(|c| {
+            c.query_row(
+                "UPDATE messages SET parts = json_insert(parts, '$[#]', json(?3))
+                 WHERE task_id = ?1 AND role = 'user' AND rowid = (
+                   SELECT MAX(rowid) FROM messages WHERE task_id = ?1 AND rowid < (
+                     SELECT rowid FROM messages WHERE task_id = ?1 AND id = ?2
+                       AND role = 'assistant' AND agent = 'codex'
+                   )
+                 ) RETURNING id, json_array_length(parts) - 1",
+                params![task_id, assistant_id, encoded],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+        })
     }
 
     /// Write the parts of a streaming Message as received so far; its status is untouched.

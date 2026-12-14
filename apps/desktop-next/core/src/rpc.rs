@@ -151,6 +151,13 @@ struct ChatSend {
     attachments: Vec<Attachment>,
 }
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ChatSteer {
+    task_id: String,
+    assistant_message_id: String,
+    text: String,
+}
+#[derive(Deserialize)]
 struct ChatEdit {
     task_id: String,
     message_id: String,
@@ -307,6 +314,25 @@ async fn handle(ctx: &Arc<Ctx>, method: &str, params: Value) -> Result<Value, Rp
             let p: ChatSend = parse(params)?;
             chat_send(ctx, p).await?
         }
+        "chat.steer" => {
+            let p: ChatSteer = parse(params)?;
+            if p.text.trim().is_empty() || p.assistant_message_id.is_empty() {
+                return Err(RpcError::invalid_params("STEER_INVALID_INPUT"));
+            }
+            ctx.agents
+                .steer(&p.task_id, &p.assistant_message_id, &p.text)
+                .await
+                .map_err(RpcError::failed)?;
+            let part = Part::Text {
+                text: format!("\n\n{}", p.text),
+                meta: Some(serde_json::Map::from_iter([("steer".into(), json!(true))])),
+                message_id: None,
+            };
+            let (user_id, index) = store
+                .append_steer(&p.task_id, &p.assistant_message_id, &part)
+                .map_err(|_| RpcError::failed("STEER_ACCEPTED_STORAGE_FAILED"))?;
+            json!({"task_id":p.task_id, "message_id":user_id, "part_index":index, "part":part})
+        }
         "chat.edit" => {
             let p: ChatEdit = parse(params)?;
             chat_edit(ctx, p).await?
@@ -324,6 +350,10 @@ async fn handle(ctx: &Arc<Ctx>, method: &str, params: Value) -> Result<Value, Rp
             let p: TaskAgent = parse(params)?;
             let (task, cwd) = locate(ctx, &p.task_id, &p.agent)?;
             ctx.agents.connect(ctx, &task.id, &p.agent, &cwd);
+            json!({})
+        }
+        "agent.refresh_model_drafts" => {
+            ctx.agents.refresh_model_drafts(ctx)?;
             json!({})
         }
         "agent.disconnect" => {
@@ -393,6 +423,39 @@ fn task_context(ctx: &Arc<Ctx>, task_id: &str) -> Result<(Task, String), RpcErro
 mod file_context_tests {
     use super::*;
     use std::sync::Mutex;
+
+    #[tokio::test]
+    async fn steer_rejects_invalid_or_inactive_requests_without_scheduling_work() {
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let ctx = Arc::new(Ctx {
+            store: crate::store::Store::in_memory().unwrap(),
+            out: Outbound(tx),
+            agents: crate::agents::AgentPool::default(),
+            projectless_dir: String::new(),
+            permissions: Mutex::default(),
+            elicitations: Mutex::default(),
+        });
+        let task = ctx.store.create_task(None, "report").unwrap();
+        for (params, code) in [
+            (
+                json!({"task_id":task.id,"assistant_message_id":"stale","text":" "}),
+                -32602,
+            ),
+            (
+                json!({"task_id":task.id,"assistant_message_id":"stale","text":"x","attachments":[]}),
+                -32602,
+            ),
+            (
+                json!({"task_id":task.id,"assistant_message_id":"stale","text":"x"}),
+                -32000,
+            ),
+        ] {
+            let err = handle(&ctx, "chat.steer", params).await.unwrap_err();
+            assert_eq!(err.code, code);
+        }
+        assert!(ctx.store.list_messages(&task.id).unwrap().is_empty());
+        assert!(rx.try_recv().is_err());
+    }
 
     #[tokio::test]
     async fn preview_context_matches_execution_and_legacy_history_is_enriched_without_rewriting() {

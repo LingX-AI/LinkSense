@@ -1,6 +1,6 @@
 // Deterministic Core/worker integration, or opt-in live provider check.
-// cargo build --manifest-path core/Cargo.toml && npm run build -w app
-// node app/scripts/native-core-smoke.mjs [fake|codex|claude]
+// pnpm --filter @linksense/desktop-next build
+// node scripts/native-core-smoke.mjs [fake|codex|claude]
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { createInterface } from 'node:readline'
@@ -16,7 +16,7 @@ import console from 'node:console'
 const mode = process.argv[2] || 'fake'
 const agent = mode === 'claude' ? 'claude' : 'codex'
 const directory = await mkdtemp(join(tmpdir(), 'linksense-core-smoke-'))
-const root = fileURLToPath(new URL('../../', import.meta.url))
+const root = fileURLToPath(new URL('../', import.meta.url))
 const fixture = `
 const rl = require('node:readline').createInterface({ input: process.stdin });
 let active, answers = new Set(), session, holding = false;
@@ -25,7 +25,8 @@ const event = (type,data) => send({method:'runtime.event',params:{schemaVersion:
 const done = stopReason => { send({id:active,result:{stopReason}}); active=undefined; };
 rl.on('line', line => {
  const m=JSON.parse(line), p=m.params||{};
- if (m.method==='session.open') { session=p.sessionId||'fixture-session'; event('fixture.open',{resumed:!!p.sessionId,session}); send({id:m.id,result:{sessionId:session}}); }
+ if (m.method==='session.open') { session=p.sessionId||'fixture-session'; event('fixture.open',{resumed:!!p.sessionId,session,config:p.config}); send({id:m.id,result:{sessionId:session}}); }
+ else if(m.method==='session.configure') send({id:m.id,result:{}});
  else if(m.method==='turn.start') {
    active=m.id; const text=p.input.map(b=>b.text||'').join(' ');
    event('provider.raw',{input:p.input});
@@ -39,6 +40,10 @@ rl.on('line', line => {
      event('agent.updated',{id:'child',parentId:session,status:'completed',name:'Fixture child'});
      done('end_turn'); answers.clear();
    }
+ } else if(m.method==='turn.steer') {
+   if (holding && p.text==='include totals') send({id:m.id,result:{accepted:true}});
+   else if (p.text==='declined') send({id:m.id,error:{message:'STEER_UNAVAILABLE'}});
+   else send({id:m.id,error:{message:'turn/steer timed out'}});
  } else if(m.method==='turn.cancel' && holding) { holding=false; done('cancelled'); }
 });
 rl.on('close',()=>process.exit(0));
@@ -48,7 +53,7 @@ const spec = {
   args:
     mode === 'fake'
       ? ['-e', fixture]
-      : [join(root, 'app/out/main/runtime-worker.js'), agent],
+      : [join(root, 'out/main/runtime-worker.js'), agent],
   env: { CLAUDECODE: '' },
 }
 let child,
@@ -59,7 +64,7 @@ let child,
 function start() {
   notifications = []
   child = spawn(
-    process.env.LINKSENSE_CORE_BIN || join(root, 'core/target/debug/linksense-core'),
+    process.env.LINKSENSE_CORE_BIN || join(root, 'core/target/release/linksense-core'),
     ['--data-dir', directory, '--runtimes', JSON.stringify({ [agent]: spec })],
     { stdio: ['pipe', 'pipe', 'inherit'] },
   )
@@ -169,6 +174,8 @@ try {
     assert.ok(notifications.some(m => m.method === 'chat.update' && m.params.part?.kind === 'file.output'))
     assert.equal(requests.length, 2)
     assert.notEqual(requests[0].id, requests[1].id)
+    await request('agent.set_config', { ...args, config_id: 'model', value: 'team-model' })
+    await request('agent.set_config', { ...args, config_id: 'thought_level', value: 'high' })
   }
   await stop()
   running = false
@@ -186,6 +193,9 @@ try {
     assert.ok(
       events.some((e) => e.kind === 'fixture.open' && e.data.resumed === true),
     )
+    const resumed = events.find(e => e.kind === 'fixture.open' && e.data.resumed)
+    assert.equal(resumed.data.config.model, 'team-model')
+    assert.equal(resumed.data.config.thought_level, 'high')
     const next = await request('runtime.events', {
       task_id: task.id,
       after: raw.next_cursor,
@@ -200,6 +210,30 @@ try {
       (m) =>
         m.method === 'chat.update' && m.params.part?.kind === 'fixture.holding',
     )
+    const steer = {
+      task_id: task.id,
+      assistant_message_id: held.assistant_message_id,
+      text: 'include totals',
+    }
+    await assert.rejects(
+      request('chat.steer', { ...steer, assistant_message_id: history[3].id }),
+      /STEER_UNAVAILABLE/,
+    )
+    await assert.rejects(request('chat.steer', { ...steer, text: 'declined' }), /STEER_UNAVAILABLE/)
+    await assert.rejects(request('chat.steer', { ...steer, text: 'timeout' }), /STEER_UNCONFIRMED/)
+    const update = await request('chat.steer', steer)
+    assert.deepEqual(update, {
+      task_id: task.id,
+      message_id: held.user_message_id,
+      part_index: 1,
+      part: { type: 'text', text: '\n\ninclude totals', _meta: { steer: true } },
+    })
+    const steered = await request('chat.history', { task_id: task.id })
+    assert.equal(steered.length, 6)
+    assert.deepEqual(steered[4].parts, [{ type: 'text', text: 'hold' }, update.part])
+    assert.equal(steered[5].status, 'streaming')
+    const snapshot = await request('handoff.history', { task_id: task.id })
+    assert.ok(snapshot.messages[4].text.includes('include totals'))
     await request('chat.cancel', { task_id: task.id })
     const cancelled = await until(
       (m) =>
@@ -207,6 +241,7 @@ try {
         m.params.message_id === held.assistant_message_id,
     )
     assert.equal(cancelled.params.status, 'cancelled')
+    await assert.rejects(request('chat.steer', steer), /STEER_UNAVAILABLE/)
     const crashed = await request('chat.send', { ...args, text: 'crash' })
     const failed = await until(
       (m) =>
@@ -226,7 +261,7 @@ try {
         'restart',
         'resume',
         ...(mode === 'fake'
-          ? ['concurrent questions', 'cursor isolation', 'cancel', 'crash']
+          ? ['concurrent questions', 'cursor isolation', 'steer', 'cancel', 'crash']
           : []),
       ],
     }),

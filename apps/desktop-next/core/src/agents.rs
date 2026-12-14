@@ -97,6 +97,11 @@ pub struct Job {
 
 enum Command {
     Prompt(Job),
+    Steer {
+        assistant_message_id: String,
+        text: String,
+        reply: oneshot::Sender<Result<Value, String>>,
+    },
     SetConfig {
         config_id: String,
         value: Value,
@@ -105,6 +110,8 @@ enum Command {
     /// Re-send `agent.status` and `agent.config` for a session that is already up, so a
     /// renderer that (re)loaded after the session started still learns its options.
     Announce,
+    /// Reload provider configuration for a prewarmed, unsent local draft only.
+    RefreshDraft,
 }
 
 struct Handle {
@@ -290,6 +297,36 @@ impl AgentPool {
         }
     }
 
+    /// Steering targets an already running Codex reply. Never connect or enqueue a prompt here.
+    pub async fn steer(
+        &self,
+        task_id: &str,
+        assistant_message_id: &str,
+        text: &str,
+    ) -> Result<(), String> {
+        if !self.runtimes.contains_key("codex") {
+            return Err("STEER_UNAVAILABLE".into());
+        }
+        let (reply, answer) = oneshot::channel();
+        self.handles
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&(task_id.into(), "codex".into()))
+            .ok_or("STEER_UNAVAILABLE")?
+            .commands
+            .send(Command::Steer {
+                assistant_message_id: assistant_message_id.into(),
+                text: text.into(),
+                reply,
+            })
+            .map_err(|_| "STEER_UNAVAILABLE")?;
+        match tokio::time::timeout(Duration::from_secs(65), answer).await {
+            Ok(Ok(Ok(receipt))) if receipt["accepted"] == true => Ok(()),
+            Ok(Ok(Err(code))) if code == "STEER_UNAVAILABLE" => Err(code),
+            _ => Err("STEER_UNCONFIRMED".into()),
+        }
+    }
+
     /// Change one session config option on the running adapter for `(task, agent)`.
     pub async fn set_config(
         &self,
@@ -322,6 +359,17 @@ impl AgentPool {
             Ok(Err(_)) => Err("agent exited".into()),
             Err(_) => Err(SET_CONFIG_TIMED_OUT.into()),
         }
+    }
+
+    pub fn refresh_model_drafts(&self, ctx: &Ctx) -> anyhow::Result<()> {
+        let drafts = ctx.store.empty_task_ids()?;
+        let handles = self.handles.lock().unwrap_or_else(|e| e.into_inner());
+        for id in drafts {
+            if let Some(handle) = handles.get(&(id, "codex".into())) {
+                let _ = handle.commands.send(Command::RefreshDraft);
+            }
+        }
+        Ok(())
     }
 
     /// Forget every connection serving the task. Dropping the handles closes their
@@ -552,15 +600,23 @@ fn select_option_json(o: &SessionConfigSelectOption, group: Option<&str>) -> Val
     if let Some(g) = group {
         v["group"] = json!(g);
     }
-    // Agents tag modes with a kind (standard, auto_review, full_access, plan, …) in
-    // `_meta`; the app uses it only for the icon and colour of the mode pill.
-    if let Some(kind) = o
-        .meta
-        .as_ref()
-        .and_then(|m| m.get("kind"))
-        .and_then(Value::as_str)
-    {
-        v["kind"] = json!(kind);
+    // Never forward the adapter's raw metadata to the renderer.
+    if let Some(meta) = &o.meta {
+        if let Some(kind) = meta.get("kind").and_then(Value::as_str) {
+            v["kind"] = json!(kind);
+        }
+        for key in ["contextWindow", "maxOutputTokens"] {
+            if let Some(tokens) = meta
+                .get(key)
+                .and_then(Value::as_u64)
+                .filter(|count| (1..=9_007_199_254_740_991).contains(count))
+            {
+                v[key] = json!(tokens);
+            }
+        }
+        if let Some(images) = meta.get("supportsImageInput").and_then(Value::as_bool) {
+            v["supportsImageInput"] = json!(images);
+        }
     }
     v
 }
@@ -683,7 +739,7 @@ impl Connection {
                 Command::SetConfig { reply, .. } => {
                     let _ = reply.send(Err(reason.clone()));
                 }
-                Command::Announce => {}
+                Command::RefreshDraft | Command::Announce | Command::Steer { .. } => {}
             }
         }
         self.status("exited", detail);
@@ -715,6 +771,7 @@ impl Connection {
                 Some(job) => job,
                 None => match commands.recv().await {
                     None => return Ok(()),
+                    Some(Command::Steer { .. } | Command::RefreshDraft) => continue,
                     Some(Command::Prompt(job)) => job,
                     Some(Command::SetConfig {
                         config_id,
@@ -934,6 +991,7 @@ impl Connection {
                 }
                 Some(cmd) = commands.recv() => match cmd {
                     Command::Prompt(next) => queued.push_back(next),
+                    Command::Steer { .. } | Command::RefreshDraft => continue,
                     Command::SetConfig { config_id, value, reply } => {
                         let _ = reply.send(
                             self.apply_config(connection, session_id, &config_id, &value).await,
@@ -1695,6 +1753,45 @@ mod tests {
                 "codex".into(),
                 serde_json::json!({ "phase": phase }),
             )]))
+    }
+
+    #[test]
+    fn provider_changes_refresh_only_prepared_empty_codex_drafts() {
+        let (ctx, _out) = test_ctx();
+        let mut receivers = Vec::new();
+        for (generation, agent, started) in [
+            (1, "codex", false),
+            (2, "codex", true),
+            (3, "claude", false),
+        ] {
+            let task = ctx.store.create_task(None, "Draft").unwrap();
+            if started {
+                ctx.store
+                    .insert_message(&task.id, "assistant", Some(agent), &[], "streaming")
+                    .unwrap();
+            }
+            let (commands, rx) = mpsc::unbounded_channel();
+            let (cancel, cancel_rx) = mpsc::unbounded_channel();
+            ctx.agents.handles.lock().unwrap().insert(
+                (task.id.clone(), agent.into()),
+                Handle {
+                    generation,
+                    task_id: task.id,
+                    commands,
+                    cancel,
+                },
+            );
+            receivers.push((rx, cancel_rx));
+        }
+        ctx.agents.refresh_model_drafts(&ctx).unwrap();
+        assert!(matches!(
+            receivers[0].0.try_recv(),
+            Ok(Command::RefreshDraft)
+        ));
+        for (mut commands, mut cancel) in receivers {
+            assert!(commands.try_recv().is_err());
+            assert!(cancel.try_recv().is_err());
+        }
     }
 
     #[test]
@@ -2521,6 +2618,37 @@ mod tests {
         assert_eq!(v["value"], "agent-full-access");
         let plain = select_option_json(&SessionConfigSelectOption::new("x", "X"), None);
         assert!(plain.get("kind").is_none());
+    }
+
+    #[test]
+    fn model_capability_metadata_is_allowlisted_for_the_renderer() {
+        let option: SessionConfigOption = serde_json::from_value(json!({
+            "id": "model", "name": "Model", "category": "model", "type": "select",
+            "currentValue": "text",
+            "options": [
+                { "value": "text", "name": "Text", "_meta": {
+                    "contextWindow": 128000, "maxOutputTokens": 32000, "supportsImageInput": false,
+                    "extraField": "unused"
+                }},
+                { "value": "unverified", "name": "Unverified", "_meta": {
+                    "contextWindow": 0, "maxOutputTokens": 9007199254740992_u64, "supportsImageInput": "false"
+                }},
+                { "value": "image", "name": "Image", "_meta": {
+                    "contextWindow": -1, "maxOutputTokens": 1.5, "supportsImageInput": true
+                }}
+            ]
+        }))
+        .unwrap();
+        let options = config_option_json(&option);
+        assert_eq!(
+            options["options"],
+            json!([
+                { "value": "text", "name": "Text", "contextWindow": 128000,
+                  "maxOutputTokens": 32000, "supportsImageInput": false },
+                { "value": "unverified", "name": "Unverified" },
+                { "value": "image", "name": "Image", "supportsImageInput": true }
+            ])
+        );
     }
 
     fn model_option() -> SessionConfigOption {

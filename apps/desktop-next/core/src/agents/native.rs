@@ -20,23 +20,28 @@ struct NativeClient {
 }
 impl NativeClient {
     async fn request(&self, method: &str, params: Value) -> Result<Value, String> {
-        let id = new_id();
         let (tx, rx) = oneshot::channel();
-        self.pending.lock().unwrap().insert(id.clone(), tx);
-        if *self.closed.borrow() {
-            self.pending.lock().unwrap().remove(&id);
-            return Err("native runtime exited".into());
-        }
-        if self
-            .tx
-            .send(json!({"id": id, "method": method, "params": params}))
-            .is_err()
-        {
-            self.pending.lock().unwrap().remove(&id);
-            return Err("native runtime exited".into());
-        }
+        self.dispatch(method, params, tx);
         rx.await.map_err(|_| "native runtime exited".to_string())?
     }
+
+    fn dispatch(&self, method: &str, params: Value, reply: oneshot::Sender<Result<Value, String>>) {
+        let id = new_id();
+        self.pending.lock().unwrap().insert(id.clone(), reply);
+        if *self.closed.borrow()
+            || self
+                .tx
+                .send(json!({"id": id, "method": method, "params": params}))
+                .is_err()
+        {
+            self.pending.lock().unwrap().remove(&id);
+        }
+    }
+}
+
+enum WorkerExit {
+    Closed,
+    RefreshDraft,
 }
 
 impl Connection {
@@ -46,6 +51,25 @@ impl Connection {
         commands: &mut mpsc::UnboundedReceiver<Command>,
         cancels: &mut mpsc::UnboundedReceiver<()>,
     ) -> Result<(), String> {
+        let mut refreshing = false;
+        loop {
+            match self.run_worker(spec, commands, cancels, refreshing).await? {
+                WorkerExit::Closed => return Ok(()),
+                WorkerExit::RefreshDraft => {
+                    refreshing = true;
+                    self.status("starting", None);
+                }
+            }
+        }
+    }
+
+    async fn run_worker(
+        &self,
+        spec: &RuntimeSpec,
+        commands: &mut mpsc::UnboundedReceiver<Command>,
+        cancels: &mut mpsc::UnboundedReceiver<()>,
+        refreshing: bool,
+    ) -> Result<WorkerExit, String> {
         let mut child = tokio::process::Command::new(&spec.command)
             .args(&spec.args)
             .envs(&spec.env)
@@ -150,7 +174,7 @@ impl Connection {
         let mut closed = closed;
         let mut queued = VecDeque::new();
         let result = tokio::select! {
-            result = self.serve_native(&client, commands, cancels, &mut queued) => result,
+            result = self.serve_native(&client, commands, cancels, &mut queued, refreshing) => result,
             _ = closed.changed() => Err("native runtime exited".to_string()),
         };
         for job in queued {
@@ -184,20 +208,31 @@ impl Connection {
         commands: &mut mpsc::UnboundedReceiver<Command>,
         cancels: &mut mpsc::UnboundedReceiver<()>,
         queued: &mut VecDeque<Job>,
-    ) -> Result<(), String> {
+        refreshing: bool,
+    ) -> Result<WorkerExit, String> {
         // ACP adapter IDs are not assumed to be native provider IDs. Migrating to a
         // native session replays the canonical Chat through the existing Handoff.
         let key = format!("{}:native-v1", self.agent);
-        let saved = self
-            .ctx
-            .store
-            .session_id(&self.task_id, &key)
-            .map_err(|e| e.to_string())?;
-        let configs = self
+        // An empty prewarmed thread can still carry the previous endpoint's
+        // default. Open a fresh worker before consuming the next queued prompt.
+        let saved = if refreshing {
+            None
+        } else {
+            self.ctx
+                .store
+                .session_id(&self.task_id, &key)
+                .map_err(|e| e.to_string())?
+        };
+        // The worker reads named model settings. Keep native approval and sandbox
+        // policy on the provider thread instead of replaying persisted permissions.
+        let configs: serde_json::Map<String, Value> = self
             .ctx
             .store
             .config_values(&self.task_id, &self.agent)
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| e.to_string())?
+            .into_iter()
+            .filter(|(id, _)| matches!(id.as_str(), "model" | "thought_level"))
+            .collect();
         let opened = tokio::time::timeout(
             Duration::from_secs(90),
             client.request(
@@ -222,13 +257,14 @@ impl Connection {
                 commands.recv().await
             };
             let Some(cmd) = cmd else {
-                return Ok(());
+                return Ok(WorkerExit::Closed);
             };
             match cmd {
+                Command::RefreshDraft => return Ok(WorkerExit::RefreshDraft),
                 Command::Prompt(job) => {
                     while cancels.try_recv().is_ok() {}
                     let input = self.build_prompt_for(&job, &key)?;
-                    let mut live = Live::new(job.assistant_message_id);
+                    let mut live = Live::new(job.assistant_message_id.clone());
                     live.cursor_agent = Some(key.clone());
                     *self.live.lock().unwrap() = Some(live);
                     let prompt = client.request("turn.start", json!({"input":input}));
@@ -249,7 +285,18 @@ impl Connection {
                             } => return Err("native runtime did not acknowledge cancellation; session closed".into()),
                             cmd = commands.recv() => match cmd {
                                 Some(Command::Prompt(job)) => queued.push_back(job),
+                                Some(Command::Steer { assistant_message_id, text, reply }) => {
+                                    if assistant_message_id != job.assistant_message_id || cancel_deadline.is_some() {
+                                        let _ = reply.send(Err("STEER_UNAVAILABLE".into()));
+                                    } else if !reply.is_closed() {
+                                        // Dispatch in FIFO order before a later turn.start, without
+                                        // holding up cancellation or the active prompt's reader.
+                                        client.dispatch("turn.steer", json!({"text":text}), reply);
+                                    }
+                                }
                                 Some(Command::SetConfig{reply,..}) => { let _ = reply.send(Err("Wait for the active message to finish before changing runtime settings".into())); },
+                                // A prompt won the race with settings. Never interrupt or replay it.
+                                Some(Command::RefreshDraft) => {},
                                 Some(Command::Announce) => { self.status("ready",None); self.emit_config(); },
                                 None => return Err("task closed".into()),
                             }
@@ -264,6 +311,9 @@ impl Connection {
                             }),
                         );
                     }
+                }
+                Command::Steer { reply, .. } => {
+                    let _ = reply.send(Err("STEER_UNAVAILABLE".into()));
                 }
                 Command::SetConfig {
                     config_id,
