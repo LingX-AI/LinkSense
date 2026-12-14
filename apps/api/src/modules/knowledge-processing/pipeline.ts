@@ -696,6 +696,7 @@ export class KnowledgePipelineProcessor {
         chunkIndex: chunk.chunkIndex,
         text: chunk.text,
         rawText: chunk.rawText,
+        rawTextFromContext: chunk.rawTextFromContext,
         numTokens: chunk.numTokens,
         headings: chunk.headings,
         captions: chunk.captions,
