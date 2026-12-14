@@ -226,9 +226,9 @@ function DefaultAgentSettings({
                       <RadioGroupOption
                         key={harness}
                         htmlFor={id}
-                        className="relative min-w-0 flex-col items-start gap-3 p-4 hover:border-input-hover has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring/40 has-[[aria-checked=true]]:border-primary has-[[aria-checked=true]]:bg-accent/50 motion-reduce:transition-none"
+                        className="relative min-w-0 flex-col items-start p-3 hover:border-input-hover has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring/40 has-[[aria-checked=true]]:border-primary has-[[aria-checked=true]]:bg-accent/50 motion-reduce:transition-none @min-[42rem]/agent-picker:gap-3 @min-[42rem]/agent-picker:p-4"
                       >
-                        <span className="grid size-10 shrink-0 place-items-center rounded-lg border border-border bg-background">
+                        <span className="grid size-8 shrink-0 place-items-center rounded-lg border border-border bg-background @min-[42rem]/agent-picker:size-10">
                           <img
                             src={`/provider-logos/${harness}.svg`}
                             alt=""
@@ -249,7 +249,7 @@ function DefaultAgentSettings({
                           ]
                             .filter(Boolean)
                             .join(" ")}
-                          className="absolute end-4 top-4"
+                          className="absolute end-3 top-3 @min-[42rem]/agent-picker:end-4 @min-[42rem]/agent-picker:top-4"
                         />
                         <span className="grid min-w-0 gap-1.5">
                           <span className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
