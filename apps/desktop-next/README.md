@@ -23,6 +23,52 @@ pnpm desktop-next:test
 pnpm desktop-next:build
 ```
 
+### Desktop typography
+
+macOS uses the system UI fonts, including PingFang SC for Simplified Chinese.
+On Windows, the development and build scripts prepare the original
+[OPPO Sans 4.0](https://www.coloros.com/article/A00000074/) variable font and
+license in the ignored `resources/fonts/` directory. For an offline build, set
+`LINKSENSE_OPPO_SANS_ARCHIVE` to the original ZIP. The preparation step checks
+the archive and both files against pinned SHA-256 digests before bundling.
+The app loads the font locally for Simplified Chinese and shows the notice in
+Settings → About & updates. Leave the original font and notice together.
+
+### macOS Computer Use permissions
+
+macOS development and packaging require Swift 6.1 or later. On macOS,
+`pnpm prepare:permission-guide` builds the small Swift helper with the pinned
+[PermissionFlow v2.11.4](https://github.com/jaywcjlove/PermissionFlow/tree/v2.11.4)
+revision. Both dev and build run this step. The binary, resource bundle and
+MIT license ship together in `Contents/Resources/permission-guide`. The
+packaged application targets macOS 13 or later.
+
+Use **Settings → Device & permissions → Computer Use** to grant Accessibility
+or Screen Recording separately. Local Codex and Claude tool approvals also
+offer the missing permission in place. Automation is only needed on demand.
+The main process selects the enclosing app bundle, so test the installed
+LinkSense.app when verifying the macOS identity. A development launch uses
+Electron.app.
+
+Only `agent-desktop status` determines access. LinkSense checks when the
+window regains focus, when the guide closes and every two seconds while
+guiding, with a five-minute limit. The original operation still needs an
+explicit decision. Rejecting it, leaving the view or locking the device
+ends the guide. No operation is replayed.
+
+After building, run `node scripts/permission-guide-gui-smoke.mjs` from this
+directory on macOS to exercise the real UI, IPC and Core with isolated status
+and panel fixtures. The smoke test does not change system permissions.
+With Xcode, run `swift test --package-path native/permission-guide` for the
+native tests. With only Command Line Tools, run
+
+```sh
+frameworks="$(xcode-select -p)/Library/Developer/Frameworks"
+swift test --package-path native/permission-guide --disable-xctest --force-resolved-versions \
+  -Xswiftc "-F$frameworks" -Xlinker -rpath -Xlinker "$frameworks" \
+  -Xswiftc -Xfrontend -Xswiftc -disable-cross-import-overlays
+```
+
 ## Implemented slice
 
 - Isolated `CODEX_HOME` and runtime home under the desktop userData directory.
@@ -34,21 +80,34 @@ pnpm desktop-next:build
   implement/revise/skip/exit, rendered as native desktop attention cards.
 - Staged cloud attachments, streamed upload, persisted attachment restore,
   authenticated preview/download, and artifact preview in the task workbench.
-- One execution location picker on new tasks. Existing tasks show their location.
-  Cloud conversations use the LinkSense API and local transcripts use SQLite.
-  Switching tasks in the same window keeps each task's draft, reading position,
-  and open preview.
-- Settings groups server URL and account, models, appearance and language,
-  device permissions, and updates. The Apps & Tools, Websites, Automations and
-  Knowledge pages open advanced editing in a separate LinkSense window with a
-  window-scoped sign-in and the selected instance's origin.
+- A single recent task list spans both locations. Choose the execution location
+  before sending the first message. Switching locations moves draft text only.
+  After relaunch, reselect attachments before sending. Cloud drafts are scoped
+  to the signed-in account and instance. Local history stays on this computer.
+- Running Codex tasks accept text guidance on the active turn. When guidance
+  is unavailable the draft stays editable. No automatic resubmission occurs.
+- Cloud tasks can use enabled skills and knowledge bases. Standard apps open
+  cloud conversations. Interactive apps open in the current workspace.
+- The preview panel renders CSV, TSV and XLSX in a worker on demand. Reviews
+  can include a selection or a cell address. For local files, requesting a
+  revision keeps the latest supported preview per file and task, up to eight
+  reviewed files on this computer. Deleting a task removes its previews.
+  Spreadsheets show stored values. No formulas are executed.
+- Personal settings open directly beside the desktop sidebar. Server connection,
+  models, device permissions and updates remain local controls. The optional
+  provider check sends one short Responses request only when requested.
+  Cmd/Ctrl+K focuses settings search even from an embedded form. Before a
+  settings switch or return to the workspace, a modified form can ask to keep
+  or discard the draft. Only the decision crosses the view boundary.
+- Apps & Tools, Websites, Automations and Knowledge open advanced editors in
+  the same workspace. Back returns to the filtered list. These editors and
+  account forms use a sandboxed view with a temporary sign-in scoped to the
+  selected account and instance. Leaving the view closes its session.
 - A shared task browser with real navigation, snapshots, clicks, typing,
   user takeover, multiple tabs, and packaged Playwright MCP access.
 - Computer Use through the checksum-pinned `agent-desktop 1.4.0` runtime,
-  injected into local Codex sessions as the `linksense_computer` MCP server.
-  Accessibility, Screen Recording, and Automation state are visible in
-  Settings; write actions use the native approval card and a stable
-  `org.linksense.desktop` permission identity.
+  exposed to local Codex and Claude sessions as `linksense_computer`.
+  See [macOS Computer Use permissions](#macos-computer-use-permissions).
 - Bootstrap capability gating for unavailable cloud tasks and required
   administrator harness selection.
 - A loopback OpenAI Responses relay in the main process, so a signed-in local
@@ -66,8 +125,9 @@ pnpm desktop-next:build
   support, update source) with no URLs, IDs, paths, prompts, commands, output or
   credentials.
 - An active local task holds one Electron app-suspension blocker. Locking the
-  screen or suspending the machine stops browser frame capture; explicit
-  Computer Use revocation on those events is still pending.
+  screen or suspending the machine stops browser frame capture, revokes
+  pending computer actions and closes the task's computer tool process.
+  Quitting while local tasks are running requires confirmation.
 - Packaged macOS ARM64 application with the LinkSense core, Codex runtime,
   Browser Use dependencies, and Computer Use runtime bundled.
 
@@ -90,6 +150,17 @@ is recorded in [desktop parity](../../docs/development/linksense-desktop-parity-
 relaunch recovery, interruption, attachment upload/restore/preview, artifact
 preview, a submitted cloud form, and a plan review decision against an
 initialized LinkSense instance.
+
+For a local end-to-end test, use a disposable initialized loopback instance
+with a working server model. Set `LINKSENSE_ACCEPTANCE_ORIGIN` and point
+`LINKSENSE_ACCEPTANCE_CREDENTIAL_FILE` to a private test fixture containing
+the email and password fields. Run `node scripts/web-handoff-smoke.mjs` from
+this directory after building. It uses an isolated Electron profile, exercises
+Web consent and two text follow-ups, then revokes the test device.
+
+The desktop update check recognizes published stable `desktop-vX.Y.Z` tags
+with a matching `LinkSense-X.Y.Z-arm64.dmg` or `.zip` in GitHub Releases.
+It opens the release page for manual download.
 
 The current package is an ad-hoc signed local build. It is not Developer ID
 signed or notarized, has no auto-update channel, and has not been validated on
