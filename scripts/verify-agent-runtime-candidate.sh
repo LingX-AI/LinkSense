@@ -15,8 +15,6 @@ if [[ -n "$previous" ]]; then
   git merge-base --is-ancestor "$previous" "$GITHUB_SHA"
 fi
 node scripts/agent-runtime-release.mjs verify-key
-command -v docker >/dev/null
-test "$(docker buildx inspect default --format '{{.Driver}}')" = docker
 prefix="linksense-check-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
 build=(docker buildx build --builder default --load --platform "linux/$native" --progress plain)
 for target in node worker; do

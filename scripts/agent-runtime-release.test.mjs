@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { generateKeyPairSync, sign } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -69,6 +70,28 @@ test("production signing is restricted to the gated main dispatch and its isolat
   const signing = jobs.publish.steps.find(step => step.env?.LINKSENSE_AGENT_RUNTIME_SIGNING_KEY);
   assert.equal(signing?.env.LINKSENSE_AGENT_RUNTIME_SIGNING_KEY, "${{ secrets.LINKSENSE_AGENT_RUNTIME_SIGNING_KEY }}");
   assert.equal(signing.run, 'node scripts/agent-runtime-release.mjs sign "$TAG"');
+});
+
+test("both native preflights reach the local Docker build without requiring Buildx inspect formatting", () => {
+  for (const [cpu, arch] of [["aarch64", "arm64"], ["x86_64", "amd64"]]) {
+    const check = spawnSync("bash", ["-c", `
+      uname() { echo "Linux $CPU"; }
+      git() { test "$*" = "rev-parse HEAD" && echo "$GITHUB_SHA"; }
+      docker() {
+        if [[ "$*" = "buildx inspect default" ]]; then echo "Driver: docker"; return; fi
+        if [[ "$*" != "buildx build "* ]]; then exit 2; fi
+        echo "$*"
+        exit 32
+      }
+      source scripts/verify-agent-runtime-candidate.sh
+    `], {
+      encoding: "utf8", timeout: 5_000,
+      env: { PATH: process.env.PATH, CPU: cpu, ARCHITECTURE: arch, GITHUB_SHA: "a".repeat(40),
+        GITHUB_RUN_ID: "101", GITHUB_RUN_ATTEMPT: "1", LINKSENSE_AGENT_RUNTIME_PUBLIC_KEY: publicKey },
+    });
+    assert.equal(check.status, 32, check.stderr);
+    assert.ok(check.stdout.startsWith(`buildx build --builder default --load --platform linux/${arch} `));
+  }
 });
 
 test("branch checks build native runtime candidates without publishing or obtaining production secrets", () => {
