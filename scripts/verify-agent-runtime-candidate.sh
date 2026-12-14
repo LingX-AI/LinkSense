@@ -40,6 +40,7 @@ stage_packages() {
   docker buildx build --builder default --platform "linux/$native" -f "$2/deploy/docker/Dockerfile.runner" \
     --build-arg "BASELINE_NODE_IMAGE=$prefix-node" --build-arg "BASELINE_WORKER_IMAGE=$prefix-worker" \
     --target agent-packages --output "type=local,dest=$RUNNER_TEMP/$1-packages" "$2" >&2
+  wc -c "$RUNNER_TEMP/$1-packages/"*.tar.gz >&2
   bash scripts/stage-agent-packages.sh "$1" "$RUNNER_TEMP/$1-packages"
 }
 export LINKSENSE_SMOKE_AGENTS LINKSENSE_SMOKE_PREVIOUS_AGENTS
@@ -53,7 +54,7 @@ scratch=$(mktemp -d "$RUNNER_TEMP/runtime-check.XXXXXXXX")
 git archive "$GITHUB_SHA" | tar -x -C "$scratch"
 git archive "$previous" pnpm-lock.yaml pnpm-workspace.yaml patches \
   apps/runner/src/codex/runtime-version.json packages/ai-adapter/package.json \
-  packages/ai-adapter/src/versions.ts | tar -x -C "$scratch"
+  packages/ai-adapter/src/versions.ts packages/ai-adapter/src/dsh-bridge | tar -x -C "$scratch"
 node --input-type=module - "$scratch" <<'JS'
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";

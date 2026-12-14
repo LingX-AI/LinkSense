@@ -109,6 +109,7 @@ test("branch checks build native runtime candidates without publishing or obtain
   assert.match(JSON.stringify(job), /verify-agent-runtime-candidate\.sh/u);
   assert.doesNotMatch(JSON.stringify(job) + script, /secrets\.|docker push|--push|gh release|type=registry|SIGNING_KEY|--write/u);
   assert.match(script, /git merge-base --is-ancestor/u);
+  assert.match(script, /git archive "\$previous"[^|]*packages\/ai-adapter\/src\/dsh-bridge/u);
   assert.match(script, /deploy\/baselines\/Dockerfile.runtime/u);
   assert.match(script, /deploy\/docker\/Dockerfile.runner/u);
   assert.match(script, /! command -v codex/u);
