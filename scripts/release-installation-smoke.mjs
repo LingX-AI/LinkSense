@@ -151,6 +151,28 @@ export function verifyInstalledResources(containers, env) {
   }
 }
 
+export function runSmokeCommand(command, args, { input, env = {}, timeout = 120000 } = {}) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(command, args, { env: { ...process.env, ...env }, detached: true, stdio: ["pipe", "pipe", "pipe"] })
+    let stdout = ""
+    let stderr = ""
+    let timedOut = false
+    const limit = 2 * 1024 * 1024
+    child.stdout.setEncoding("utf8").on("data", chunk => { stdout = (stdout + chunk).slice(-limit) })
+    child.stderr.setEncoding("utf8").on("data", chunk => { stderr = (stderr + chunk).slice(-limit) })
+    child.stdin.on("error", () => {})
+    child.stdin.end(input)
+    let forced
+    const timer = setTimeout(() => {
+      timedOut = true
+      try { process.kill(-child.pid, "SIGTERM") } catch {}
+      forced = setTimeout(() => { try { process.kill(-child.pid, "SIGKILL") } catch {} }, 10000)
+    }, timeout)
+    child.once("error", error => { clearTimeout(timer); reject(error) })
+    child.once("close", code => { clearTimeout(timer); clearTimeout(forced); resolve({ code, stdout, stderr, timedOut }) })
+  })
+}
+
 async function availablePort() {
   const server = createServer()
   await new Promise((resolve, reject) => { server.once("error", reject); server.listen(0, "127.0.0.1", resolve) })
@@ -199,29 +221,15 @@ export async function runInstallationSmoke({ assetDirectory, edition, reportDire
       for (const [key, value] of Object.entries(env)) if (secretKey.test(key)) secrets.add(value)
     } catch (error) { if (error.code !== "ENOENT") throw error }
   }
-  async function run(command, args, { input, env = {}, timeout = 120000, quiet = false } = {}) {
-    const result = await new Promise((resolve, reject) => {
-      const child = spawn(command, args, { env: { ...process.env, ...env }, detached: true, stdio: ["pipe", "pipe", "pipe"] })
-      let output = ""
-      let timedOut = false
-      const append = chunk => { output = (output + chunk.toString()).slice(-2 * 1024 * 1024) }
-      child.stdout.on("data", append)
-      child.stderr.on("data", append)
-      child.stdin.on("error", () => {})
-      child.stdin.end(input)
-      let forced
-      const timer = setTimeout(() => {
-        timedOut = true
-        try { process.kill(-child.pid, "SIGTERM") } catch {}
-        forced = setTimeout(() => { try { process.kill(-child.pid, "SIGKILL") } catch {} }, 10000)
-      }, timeout)
-      child.once("error", error => { clearTimeout(timer); reject(error) })
-      child.once("close", code => { clearTimeout(timer); clearTimeout(forced); resolve({ code, output, timedOut }) })
-    })
+  async function run(command, args, { quiet = false, ...options } = {}) {
+    const result = await runSmokeCommand(command, args, options)
     await collectSecrets()
-    if (!quiet || result.code !== 0) await appendFile(logPath, `[${phase}] ${command}\n${redactOutput(result.output, secrets)}\n`)
+    if (!quiet || result.code !== 0) {
+      const output = [result.stdout, result.stderr].filter(Boolean).join("\n")
+      await appendFile(logPath, `[${phase}] ${command}\n${redactOutput(output, secrets)}\n`)
+    }
     assert.ok(result.code === 0 && !result.timedOut, `${phase}: ${command} ${result.timedOut ? "timed out" : "failed"}; see the redacted installation report`)
-    return result.output.trim()
+    return result.stdout.trim()
   }
   const docker = (args, options = {}) => run("docker", args, { quiet: true, ...options })
   const composeArgs = ["compose", "--project-directory", installDirectory, "--env-file", path.join(installDirectory, ".env"), "-f", path.join(installDirectory, "compose.common.yml"), "-f", path.join(installDirectory, `compose.${edition}.yml`)]

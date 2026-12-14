@@ -4,7 +4,22 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import test from "node:test"
-import { verifyReadyStatus, installationBudget, assertCleanDaemon, assertPreserved, parseEnvironment, parseInstallTimings, publishedInstallationFixture, readSystemCaBundle, redactOutput, requireProbeCompletion, verificationPassword, verifyInstalledContainers, verifyInstalledResources } from "./release-installation-smoke.mjs"
+import { runSmokeCommand, verifyReadyStatus, installationBudget, assertCleanDaemon, assertPreserved, parseEnvironment, parseInstallTimings, publishedInstallationFixture, readSystemCaBundle, redactOutput, requireProbeCompletion, verificationPassword, verifyInstalledContainers, verifyInstalledResources } from "./release-installation-smoke.mjs"
+
+test("CPU compatibility warnings stay out of machine-readable installation status", async () => {
+  const host = path.resolve(import.meta.dirname, "../deploy/release/linksense-host.sh")
+  const result = await runSmokeCommand("sh", ["-ec", `
+    . "$1"
+    host_cpu_mode
+    printf '%s\\n' '{"version":"v0.3.16","edition":"core","ready":true,"pending":false}'
+  `, "sh", host], { env: { LINKSENSE_CLI_LANGUAGE: "zh-CN", LINKSENSE_CPU_QUOTA_MODE: "compatible" } })
+  assert.equal(result.code, 0)
+  verifyReadyStatus(JSON.parse(result.stdout), "core", "v0.3.16")
+  assert.match(result.stderr, /CPU 兼容模式/u)
+  const malformed = await runSmokeCommand("sh", ["-c", "echo broken; echo '{}' >&2; exit 7"])
+  assert.equal(malformed.code, 7)
+  assert.throws(() => JSON.parse(malformed.stdout))
+})
 
 test("only a completed install at or below the edition deadline meets the budget", () => {
   for (const [edition, limitMs] of [["core", 300_000], ["full", 600_000]]) {
