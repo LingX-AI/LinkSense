@@ -84,7 +84,7 @@
     "nodemailer": "^10.6.1",
     "openid-client": "^6.9.1",
     "p-limit": "7.3.3",
-    "p-retry": "6.2.1",
+    "p-retry": "9.0.0",
     "parse5": "8.1.1",
     "pg": "^8.23.1",
     "pino": "^9.14.0",
