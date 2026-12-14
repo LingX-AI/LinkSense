@@ -14,7 +14,11 @@ const harness = createHarness(kind);
 The package's stable SemVer also identifies a separately released Agent
 Runtime. The Controller imports `@linksense/ai-adapter/versions` to read the
 bundled version without loading the execution SDKs. Each runtime is delivered
-as a signed Worker image digest. A change to the turn contract, runtime layout,
+as a signed Worker image digest with separately signed downloads for each
+Agent and native Linux architecture. The Controller checks the version and pins
+before exposing the selected package read-only under `/opt/linksense/agents`.
+The release Worker imports only the chosen session entry point. A change to
+the turn contract, runtime layout,
 tool protocol, or compatible history format requires a matching product
 release. See the [release procedure](../../.github/RELEASING.md#独立发布-agent-runtime).
 
@@ -40,8 +44,8 @@ DSH, so a confirmation-gated write returns an explicit error instead of
 waiting.
 
 Pi runs in-process and reaches the workspace through `createWorkspaceSandbox`.
-DSH uses the AI SDK ACP bridge and a frozen installation in the Docker Worker
-image, with the unsandboxed local toolchain mounted and DSH's own permission
+DSH uses the AI SDK ACP bridge and a frozen package mounted in the Docker
+Worker, with the unsandboxed local toolchain mounted and DSH's own permission
 and sandbox services left out. Stock DSH ACP only sends committed text; the
 pinned patch forwards native live text for LinkSense's profile without
 replacing ACP cancellation or checkpointing. See
@@ -65,7 +69,11 @@ pnpm --filter '@linksense/ai-adapter...' build
 pnpm --filter @linksense/ai-adapter test
 ```
 
-For a built Worker image, `pnpm test:runtime:worker-isolation "$WORKER_IMAGE"`
+For a release Worker, export `LINKSENSE_SMOKE_AGENTS` from
+`bash scripts/stage-agent-packages.sh "$WORKER_IMAGE" "$ARCHIVE_DIR"` on a
+native Linux runner with `RUNNER_TEMP` set. Source builds use `worker-dev`
+with the packages already installed. The command
+`pnpm test:runtime:worker-isolation "$WORKER_IMAGE"`
 checks the Codex pin and opens and destroys real Pi and DSH sessions without
 inference, using the same probes as the Worker's Agent availability check.
 It also runs a DSH conversation against a loopback model fixture. All checks run as the

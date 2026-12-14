@@ -155,18 +155,21 @@ management launchers use the same proxy allowlist for diagnostics and upgrades.
 
 ### Choose the agent runtime at installation
 
-Codex is the default. To install a release that supports Pi or DeepSeek Harness
-(DSH), pass `LINKSENSE_AI_HARNESS=pi` or `LINKSENSE_AI_HARNESS=dsh` on the
-installation command. This works with either edition:
+For a new Core or Full installation, open the site and create the first
+administrator. Choose Codex, Pi, or DeepSeek Harness (DSH), then configure a
+default chat model and test the connection. The setup resumes from saved
+settings if interrupted. No Agent environment variable is required.
 
-```sh
-# Linux
-sudo env LINKSENSE_AI_HARNESS=pi sh "$setup_dir/install-core.sh"
-# macOS: run this instead, without sudo
-LINKSENSE_AI_HARNESS=pi sh "$setup_dir/install-core.sh"
-```
+The release Worker contains the shared execution service. On first use, the
+Controller downloads only the requested Agent for its Linux architecture from
+LinkSense GitHub Releases. Allow HTTPS access to `github.com`,
+`release-assets.githubusercontent.com` and `objects.githubusercontent.com`.
+It checks the signed manifest, archive size and SHA-256, mounts the cached
+package read-only and tests startup before saving your choice. If preparation
+fails, restore connectivity and retry in the same screen. Cached packages are
+reused across restarts. No CLI or package manager setup is required on the host.
 
-Keep the proxy allowlist from the preceding command if needed. All three
+All three
 Agents stream replies, accept follow-up messages, and can be cancelled. Pi and
 DSH read and write files and run commands in the task workspace through their
 builtin tools, and they use the same LinkSense core business tools as Codex:
@@ -175,26 +178,22 @@ generation, sites, and application development. A write that needs an
 in-chat confirmation form, such as deleting or publishing a site, returns an
 explicit error on Pi and DSH instead of opening the form. Codex-native features
 — Skills, personal MCP servers, Plans, Goals, scheduled automations, side
-chats, forking, and steering — still require Codex. DSH is a preview. This
-setting applies to the
-installation as its initial default, not to individual tasks. After
-initialization or an upgrade, an administrator can change the default at any
-time under **Settings → Administration → Default Agent**. A fresh installation
-must choose an Agent available in that environment before it creates its
-first task. An installation upgraded from an earlier version keeps the Agent it
-already used, and the page tells the administrator that it can be changed. The
-choice applies immediately to new regular tasks and survives restarts. Existing
-tasks keep their original Agent; applications and scheduled automations still
-use Codex. When rerunning a completed or interrupted installation, omit the
-override or pass the same installation value. Choose the model and configure its
-credentials separately in the administration UI.
+chats, forking, and steering — still require Codex. DSH is a preview.
+
+After an upgrade, existing installations skip setup and retain the saved
+default, falling back to the installed `LINKSENSE_AI_HARNESS` value or Codex.
+The Controller prepares that Agent automatically. When rerunning an installer,
+preserve any existing installation override. Administrators can switch under
+**Settings → Administration → Default Agent**. New tasks use the new default.
+Existing tasks keep their original Agent and download its package if needed.
 
 ### Update the Agent runtime
 
 On a Docker installation with a trusted runtime signing key, open **Settings →
 Administration → Default Agent** to review component changes, install a verified
 runtime or return to the previous compatible version. The Controller checks for
-updates every six hours by default. Automatic installation is opt-in. New
+updates every six hours by default. Automatic installation is opt-in. Before a
+change or rollback it verifies the target packages for previously installed Agents. New
 workers use the verified image while existing workspaces finish their tasks
 before switching. A rollback also turns off automatic installation.
 
