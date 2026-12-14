@@ -12,9 +12,11 @@ import { promisify } from "node:util";
 import pino from "../apps/runner/node_modules/pino/pino.js";
 import { z } from "zod";
 
+import { prepareCodexAdditionalContext } from "../apps/runner/src/codex/additional-context.ts";
 import { CodexJsonRpcClient } from "../apps/runner/src/codex/json-rpc-client.ts";
 import {
   CODEX_SCHEMA_VERSION,
+  type CodexAdditionalContext,
   type JsonRpcNotification,
 } from "../apps/runner/src/codex/protocol.ts";
 
@@ -95,11 +97,13 @@ async function startTurn(
   threadId: string,
   text: string,
   clientId: string,
+  additionalContext?: CodexAdditionalContext,
 ): Promise<string> {
   const result = turnResponseSchema.parse(await session.client.request("turn/start", {
     threadId,
     model,
     clientUserMessageId: clientId,
+    additionalContext,
     input: [{ type: "text", text, text_elements: [] }],
     approvalPolicy: "never",
     sandboxPolicy: { type: "dangerFullAccess" },
@@ -112,8 +116,9 @@ async function completeTurn(
   threadId: string,
   text: string,
   clientId = randomUUID(),
+  additionalContext?: CodexAdditionalContext,
 ): Promise<string> {
-  const turnId = await startTurn(session, threadId, text, clientId);
+  const turnId = await startTurn(session, threadId, text, clientId, additionalContext);
   const turn = await waitForTurn(session, threadId, turnId, "turn/completed");
   assert.equal(turn.status, "completed");
   return turnId;
@@ -179,6 +184,8 @@ async function main(): Promise<void> {
 
   async function respond(request: IncomingMessage, response: ServerResponse): Promise<void> {
     assert.equal(request.headers.authorization, "Bearer history-upgrade-fixture-key");
+    // A multibyte character can straddle two HTTP chunks.
+    request.setEncoding("utf8");
     let body = "";
     for await (const chunk of request) {
       body += String(chunk);
@@ -277,7 +284,12 @@ async function main(): Promise<void> {
       ...runtimeParams, threadId, excludeTurns: true,
     }));
     assert.equal(resumed.thread.id, threadId);
-    await completeTurn(current, threadId, currentInput);
+    const atLimit = "应用🙂".repeat(4_000);
+    const context = prepareCodexAdditionalContext({
+      instructions: { kind: "application", value: atLimit },
+      reference: { kind: "untrusted", value: "文档🙂".repeat(4_000) + "!" },
+    });
+    await completeTurn(current, threadId, currentInput, randomUUID(), context);
     const continued = await readHistory(current, threadId);
     assert.equal(continued.length, 3);
     assertPreviousHistory(continued, clientIds);
@@ -285,6 +297,10 @@ async function main(): Promise<void> {
     const inferenceContext = JSON.stringify(requests.at(-1)?.input);
     for (const text of previousInputs) assert(inferenceContext.includes(text));
     assert(inferenceContext.includes(outputText), "Old assistant output must reach continued inference");
+    assert(inferenceContext.includes(atLimit), "A 40,000-byte value must reach inference intact");
+    for (const entry of Object.values(context)) {
+      assert(inferenceContext.includes(JSON.stringify(entry.value).slice(1, -1)), "Missing native context content");
+    }
 
     const forked = threadResponseSchema.parse(await current.client.request("thread/fork", {
       ...runtimeParams, threadId, lastTurnId: original.at(-1)?.id, deferGoalContinuation: true,
@@ -336,7 +352,7 @@ async function main(): Promise<void> {
     console.log(JSON.stringify({
       status: "ok", previousVersion, version: CODEX_SCHEMA_VERSION,
       oldTurns: original.length, historicalClientIdsPreserved: true,
-      oldContextUsedByInference: true, continuedAfterUpgrade: true,
+      oldContextUsedByInference: true, nativeContextIntact: true, continuedAfterUpgrade: true,
       forkContinuedIndependently: true, goalSetReadCleared: true,
       activeInferenceInterrupted: true, restartRecovered: true,
       fixtureModelRequests: requests.length, externalModelRequests: 0,

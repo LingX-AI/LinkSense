@@ -2,15 +2,11 @@ import { createHash } from "node:crypto";
 
 import type { CodexAdditionalContext } from "./protocol.js";
 
-// Codex bounds each additionalContext value to 1,000 approximate tokens
-// (4 bytes per token, so at most 4,000 bytes) and middle-truncates longer
-// values before they reach the model. Keep headroom below that native budget
-// for the part metadata line and for future tokenizer changes. The real-binary
-// smoke checks every part, not just the preserved head/tail.
-const CODEX_ADDITIONAL_CONTEXT_VALUE_BYTES = 4_000;
-const VALUE_HEADROOM_BYTES = 800;
+// Codex 0.177.4 truncates each value in the middle at 10,000 approximate
+// tokens (4 UTF-8 bytes each). Only multipart values need room for a header.
+// The history-upgrade smoke verifies the boundary against the pinned binary.
+const MAX_VALUE_BYTES = 40_000;
 const PART_METADATA_HEADROOM_BYTES = 400;
-const MAX_VALUE_BYTES = CODEX_ADDITIONAL_CONTEXT_VALUE_BYTES - VALUE_HEADROOM_BYTES;
 const PART_CONTENT_BYTES = MAX_VALUE_BYTES - PART_METADATA_HEADROOM_BYTES;
 
 export function prepareCodexAdditionalContext(

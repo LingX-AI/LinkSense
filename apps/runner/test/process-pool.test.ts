@@ -235,7 +235,7 @@ describe("AppServerProcessPool", () => {
     const controlled = createControlledAppServer();
     const { pool } = createStartOperationPool(root, controlled.factory);
     const input = startOperationInput();
-    const instructions = "应用步骤🙂。".repeat(2_000);
+    const instructions = "应用步骤🙂。".repeat(2_700);
     input.context.applicationInstructions = instructions;
     await pool.startTurn(input);
     const start = controlled.requests.find(request => request.method === "turn/start");
@@ -252,8 +252,7 @@ describe("AppServerProcessPool", () => {
     expect(parts.map(([, part]) => part.value.split("\n").slice(1).join("\n")).join("")).toContain(instructions);
     for (const [, part] of parts) {
       expect(part.kind).toBe("application");
-      // Codex truncates each value at 1,000 approximate tokens (4,000 bytes).
-      expect(Buffer.byteLength(part.value)).toBeLessThanOrEqual(4_000);
+      expect(Buffer.byteLength(part.value)).toBeLessThanOrEqual(40_000);
     }
     await pool.closeAll();
   });
