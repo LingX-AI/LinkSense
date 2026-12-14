@@ -80,7 +80,7 @@
     "react-i18next": "^17.1.13",
     "react-icons": "^5.7.0",
     "react-markdown": "10.1.0",
-    "react-pdf": "^10.5.0",
+    "react-pdf": "^11.1.0",
     "react-router-dom": "^7.18.7",
     "recharts": "3.8.0",
     "rehype-raw": "^7.0.0",
