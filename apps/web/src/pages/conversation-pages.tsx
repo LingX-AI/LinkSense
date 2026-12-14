@@ -7210,7 +7210,7 @@ export function ConversationPage({
                     role="link"
                     size="sm"
                     variant="secondary"
-                    render={<Link to="/admin/settings?section=default-agent" />}
+                    render={<Link to="/admin/default-agent" />}
                   >
                     {t("admin.aiHarness.goToSettings")}
                   </Button>

@@ -1651,6 +1651,18 @@ function installApiMock(options?: {
           },
         })
       }
+      if (path === "/api/v1/admin/ai-harness-settings" && method === "GET") {
+        return json({
+          success: true,
+          data: {
+            effective: options?.aiHarness ?? "codex",
+            selected: options?.aiHarness ?? "codex",
+            available: ["codex", "pi", "dsh"],
+            selection_required: false,
+            environment_override: false,
+          },
+        })
+      }
       if (path === "/api/v1/admin/model-provider-settings") {
         return json({
           success: true,

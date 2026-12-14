@@ -8,6 +8,7 @@ import {
   ArchiveIcon,
   BrainIcon,
   ChartNoAxesCombinedIcon,
+  CpuIcon,
   FileKey2Icon,
   GaugeIcon,
   HeartPulseIcon,
@@ -183,6 +184,12 @@ const administratorItems: SettingsNavigationItem[] = [
     labelKey: "organizationMemory.title",
     descriptionKey: "organizationMemory.adminDescription",
     icon: BrainIcon,
+  },
+  {
+    to: "/admin/default-agent",
+    labelKey: "admin.aiHarness.title",
+    descriptionKey: "admin.aiHarness.description",
+    icon: CpuIcon,
   },
   {
     to: "/admin/models",

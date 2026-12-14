@@ -5,7 +5,13 @@ import {
 import { lazy, Suspense } from "react"
 import { SocialCallbackPage } from "@/features/social-auth/social-callback-page"
 import { useTranslation } from "react-i18next"
-import { Navigate, Route, Routes, useSearchParams } from "react-router-dom"
+import {
+  Navigate,
+  Route,
+  Routes,
+  useLocation,
+  useSearchParams,
+} from "react-router-dom"
 
 import {
   AdminRoute,
@@ -33,6 +39,11 @@ const AdminConnectorsPage = lazy(() =>
 const AdminPages = lazy(() =>
   import("@/pages/admin-pages").then((module) => ({
     default: module.AdminPages,
+  }))
+)
+const DefaultAgentSettingsPage = lazy(() =>
+  import("@/features/admin/default-agent-settings").then((module) => ({
+    default: module.DefaultAgentSettingsPage,
   }))
 )
 const LoginPage = lazy(() =>
@@ -258,6 +269,15 @@ function ResourceLibraryRoute() {
   )
 }
 
+function AdminSystemSettingsRoute() {
+  const { search, state } = useLocation()
+  return new URLSearchParams(search).get("section") === "default-agent" ? (
+    <Navigate to="/admin/default-agent" state={state} replace />
+  ) : (
+    <AdminPages page="settings" />
+  )
+}
+
 export function App() {
   return (
     <Suspense fallback={<LoadingState fullScreen />}>
@@ -385,6 +405,10 @@ export function App() {
                 />
                 <Route path="/admin/feedback" element={<AdminFeedbackPage />} />
                 <Route
+                  path="/admin/default-agent"
+                  element={<DefaultAgentSettingsPage />}
+                />
+                <Route
                   path="/admin/models"
                   element={<AdminPages page="models" />}
                 />
@@ -394,7 +418,7 @@ export function App() {
                 />
                 <Route
                   path="/admin/settings"
-                  element={<AdminPages page="settings" />}
+                  element={<AdminSystemSettingsRoute />}
                 />
                 <Route
                   path="/admin/health"

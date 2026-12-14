@@ -477,7 +477,7 @@ describe("archived conversation pagination", () => {
     expect(fixture.createdBodies).toHaveLength(0)
     expect(screen.getByRole("link", { name: "去选择" })).toHaveAttribute(
       "href",
-      "/admin/settings?section=default-agent"
+      "/admin/default-agent"
     )
   })
 

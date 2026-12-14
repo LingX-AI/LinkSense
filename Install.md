@@ -178,9 +178,9 @@ explicit error on Pi and DSH instead of opening the form. Codex-native features
 chats, forking, and steering — still require Codex. DSH is a preview. This
 setting applies to the
 installation as its initial default, not to individual tasks. After
-initialization or upgrading to a version with **System Settings → Default Agent**,
-an administrator can change the default at any time from the Agents available
-in that environment. A fresh installation must choose one before it creates its
+initialization or an upgrade, an administrator can change the default at any
+time under **Settings → Administration → Default Agent**. A fresh installation
+must choose an Agent available in that environment before it creates its
 first task. An installation upgraded from an earlier version keeps the Agent it
 already used, and the page tells the administrator that it can be changed. The
 choice applies immediately to new regular tasks and survives restarts. Existing

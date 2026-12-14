@@ -22,7 +22,7 @@ import { ErrorState, LoadingState } from "@/components/feedback/page-state"
 import { notify } from "@/components/feedback/notification"
 import { StatusBanner } from "@/components/feedback/status-banner"
 import { SettingsCard } from "@/components/settings/settings-card"
-import { SettingsSectionHeader } from "@/components/settings/settings-section-header"
+import { PageLayout } from "@/components/shell/page-layout"
 import { Button } from "@/components/ui/button"
 import { FieldLegend, FieldSet } from "@/components/ui/field"
 import {
@@ -34,7 +34,6 @@ import { Spinner } from "@/components/ui/spinner"
 
 const settingsPath = "/admin/ai-harness-settings"
 const settingsQueryKey = ["admin", "ai-harness-settings"] as const
-const settingsTitleId = "default-agent-settings-title"
 const settingsDescriptionId = "default-agent-settings-description"
 const harnessNames: Record<AiHarnessKind, string> = {
   codex: "Codex",
@@ -42,7 +41,20 @@ const harnessNames: Record<AiHarnessKind, string> = {
   dsh: "DSH",
 }
 
-export function DefaultAgentSettings() {
+export function DefaultAgentSettingsPage() {
+  const { t } = useTranslation()
+  return (
+    <PageLayout
+      title={t("admin.aiHarness.title")}
+      description={t("admin.aiHarness.description")}
+      descriptionId={settingsDescriptionId}
+    >
+      <DefaultAgentSettings />
+    </PageLayout>
+  )
+}
+
+function DefaultAgentSettings() {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
   const [choice, setChoice] = useState<AiHarnessKind | null>(null)
@@ -119,17 +131,7 @@ export function DefaultAgentSettings() {
     settings.available.includes(choice)
 
   return (
-    <SettingsCard
-      aria-labelledby={settingsTitleId}
-      header={
-        <SettingsSectionHeader
-          id={settingsTitleId}
-          title={t("admin.aiHarness.title")}
-          descriptionId={settingsDescriptionId}
-          description={t("admin.aiHarness.description")}
-        />
-      }
-    >
+    <SettingsCard>
       {query.isPending && <LoadingState />}
       {query.isError && (
         <ErrorState
@@ -173,7 +175,7 @@ export function DefaultAgentSettings() {
           )}
           {canChoose && !query.isError && (
             <form
-              aria-labelledby={settingsTitleId}
+              aria-label={t("admin.aiHarness.title")}
               className="grid min-w-0 gap-4"
               onSubmit={(event) => {
                 event.preventDefault()
