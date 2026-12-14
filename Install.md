@@ -117,7 +117,14 @@ proxies are configured separately. Never infer one channel works from the other.
   so the image bytes are identical. No third-party registry mirror is used by
   default. A registry response is not proof that the image layers can be
   downloaded; confirm actual Docker pull success.
-- If the company mirror and the origin both fail, verify the exact release digest
+- If your organization has a nearby [digest mirror](deploy/release/HOST-ADAPTATION.md#registry-mirrors-for-release-images),
+  set `LINKSENSE_IMAGE_MIRROR=registry.example.org/team/linksense` for both the
+  network check and the installation. Use a trusted repository containing all
+  release images by digest. Omit the protocol, credentials, tag and digest.
+  On Linux, pass `env LINKSENSE_IMAGE_MIRROR=registry.example.org/team/linksense`
+  between the `sudo` options and `sh` in the installation command below.
+  The installer falls back to the original registry for any missing image.
+- If the mirror and the origin both fail, verify the exact release digest
   with an actual pull, or pre-pull the images with Docker. Set
   `LINKSENSE_IMAGE_MIRROR=off` to use only the original registries. Never
   substitute `latest`, change the manifest digest, disable TLS, or send upstream
@@ -127,7 +134,7 @@ proxies are configured separately. Never infer one channel works from the other.
   request approval for proxy configuration. Do not change global Docker settings
   or restart Docker without approval. If every trusted route fails, report the
   failed image, registry, and whether the problem is the terminal or Docker
-  Engine; ask the user for a working proxy or trusted mirror and repository prefix.
+  Engine. Ask the user for a working proxy or trusted mirror repository.
 
 - If linksense.org itself is unreachable, the same bootstrap files are published
   on GitHub at `https://raw.githubusercontent.com/LingX-AI/linksense/main/deploy/install/`.
@@ -141,9 +148,14 @@ sudo --preserve-env=http_proxy,https_proxy,HTTP_PROXY,HTTPS_PROXY,ALL_PROXY,all_
 sh "$setup_dir/install-core.sh"
 ```
 
-The installer prints each stage with its elapsed time and mirrors Docker's
-download progress until an image completes. A new Core installation downloads
-about 2.5 GB of images; Full adds Elasticsearch and Docling for about 9 GB total.
+The installer shows elapsed time, Docker pull progress, startup, health checks
+and the stability window. The target on a Docker-ready host is **5 minutes for
+Core** and **10 minutes for Full**. Network throughput and unpacking speed
+matter. For v0.3.16, the unique compressed image layers total about 1.7 GB
+for Core and 4.5–4.8 GB for Full depending on CPU architecture. At 50 Mbps,
+downloading Full alone takes at least 12 minutes. See the
+[installer guide](deploy/release/HOST-ADAPTATION.md#downloads-and-resumable-installation)
+for cache reuse, network checks and interrupted installs.
 
 Run only the command for the current OS. For a custom install directory or port,
 pass the documented `LINKSENSE_INSTALL_DIR` / `LINKSENSE_HTTP_PORT` explicitly

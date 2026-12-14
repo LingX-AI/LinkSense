@@ -94,20 +94,19 @@ test("the installer checks the host before creating persistent state", async () 
     source,
     /local_health_url="http:\/\/127\.0\.0\.1:\$HTTP_PORT\/api\/v1\/system\/health\/ready"/u,
   )
-  assert.match(source, /Repair stopped to avoid creating empty replacements/u)
-  assert.match(source, /ensure_managed_volume linksense-user-data user-data/u)
-  assert.match(source, /ensure_managed_volume linksense-backups backups/u)
+  assert.match(source, /verify_existing_volumes\(\) \{[^}]*check_common_volumes required/u)
+  assert.match(source, /common_data_volumes\(\) \{[\s\S]*linksense-user-data linksense-backups/u)
+  assert.match(source, /check_install_volume "\$volume" "\$common_mode"/u)
   assert.match(
     source,
     /--label com\.linksense\.managed-by=linksense-production/u,
   )
   assert.match(source, /--label com\.linksense\.persistence=critical/u)
-  assert.match(source, /--label "com\.linksense\.role=\$role"/u)
-  assert.match(
-    source,
-    /validate_managed_volume linksense-user-data user-data/u,
-  )
-  assert.match(source, /validate_managed_volume linksense-backups backups/u)
+  assert.match(source, /--label "com\.linksense\.role=\$\{volume_name#linksense-\}"/u)
+  assert.match(source, /--label "com\.linksense\.installation=\$volume_owner"/u)
+  assert.match(source, /check_install_volume "\$\{LINKSENSE_USER_DATA_VOLUME-linksense-user-data\}" "\$common_mode" user-data/u)
+  assert.match(source, /check_install_volume "\$\{LINKSENSE_BACKUP_VOLUME-linksense-backups\}" "\$common_mode" backups/u)
+  assert.match(source, /validate_managed_volume "\$LINKSENSE_BACKUP_VOLUME" backups/u)
   assert.match(source, /load_strict_env "\$INSTALL_DIR\/\.env" runtime/u)
   assert.match(
     source,
@@ -115,7 +114,7 @@ test("the installer checks the host before creating persistent state", async () 
   )
   assert.match(
     source,
-    /pull_release_images\n  write_and_activate_runtime_env\n  install_resources/u,
+    /pull_release_images\n  verify_existing_volumes\n  write_and_activate_runtime_env\n  install_resources/u,
   )
   assert.match(source, /Required Full secret \$required_secret is missing/u)
   assert.match(
@@ -147,28 +146,28 @@ test("the installer checks the host before creating persistent state", async () 
 
 test("conversion --check leaves the installed download cache untouched", async () => {
   const installer = await readFile(path.join(releaseDirectory, "linksense-installer.sh"), "utf8")
-  const download = installer.match(/^download_verified\(\) \{\n[\s\S]*?^\}/mu)
-  assert.ok(download)
+  const download = installerFunctions(installer, ["fail", "sha256_file", "verify_file", "download_verified"])
+  const digest = createHash("sha256").update("fixture\n").digest("hex")
   const directory = await mkdtemp(path.join(tmpdir(), "linksense-convert-cache-"))
   try {
     await writeFile(path.join(directory, "install-state.env"), "STATE_FORMAT=2\n")
     const result = spawnSync("sh", ["-c", `
 set -eu
-${download[0]}
-verify_file() { :; }
+. "$2"
+${download}
 host_download() { printf 'fixture\\n' > "$2"; }
 INSTALL_DIR=$1
 TMP_ROOT=$1/temporary
 mkdir "$TMP_ROOT"
 ACTION=convert
 LINKSENSE_CONVERT_CHECK=true
-download_verified https://example.invalid/fixture "$TMP_ROOT/downloaded" checked-digest
+download_verified https://example.invalid/fixture "$TMP_ROOT/downloaded" "$3"
 test -f "$TMP_ROOT/downloaded"
 test ! -e "$INSTALL_DIR/cache" || { echo 'preflight wrote the persistent cache' >&2; exit 1; }
 LINKSENSE_CONVERT_CHECK=false
-download_verified https://example.invalid/fixture "$TMP_ROOT/downloaded" checked-digest
-test -f "$INSTALL_DIR/cache/checked-digest"
-`, "installer-fixture", directory], { encoding: "utf8" })
+download_verified https://example.invalid/fixture "$TMP_ROOT/downloaded" "$3"
+cmp "$INSTALL_DIR/cache/$3" "$TMP_ROOT/downloaded"
+`, "installer-fixture", directory, path.join(releaseDirectory, "linksense-host.sh"), digest], { encoding: "utf8" })
     assert.equal(result.status, 0, result.stderr)
   } finally {
     await rm(directory, { recursive: true, force: true })
@@ -198,6 +197,7 @@ case "$1:$2:$3" in
   version:--format:*) printf 1.45 ;;
   compose:version:*) printf 2.24.4 ;;
   context:inspect:*) printf 'unix://%s' "$LINKSENSE_TEST_SOCKET" ;;
+  ps:--all:--filter) exit 0 ;;
   *) exit 64 ;;
 esac
 `)
@@ -213,7 +213,7 @@ esac
           const result = spawnSync("/bin/sh", [harness], {
             encoding: "utf8",
             env: {
-              ...process.env,
+              HOME: directory,
               PATH: `${bin}:/usr/bin:/bin:/usr/sbin:/sbin`,
               LINKSENSE_INSTALL_ACTION: "install",
               LINKSENSE_INSTALL_EDITION: edition,
@@ -610,8 +610,8 @@ test("upgrade drains writes and creates a validated atomic database backup befor
   assert.ok(migrationIndex > pendingIndex)
   assert.match(source, /conversation_turn_start_intents/u)
   assert.match(source, /pg_dump[\s\S]*--format=custom[\s\S]*--no-owner[\s\S]*--no-privileges/u)
-  assert.ok((source.match(/pg_restore --list/gu) ?? []).length >= 3)
-  assert.match(source, /partial_path="\$\{final_path\}\.partial"[\s\S]*mv "\$partial_path" "\$final_path"/u)
+  assert.ok((source.match(/pg_restore --file=\/dev\/null/gu) ?? []).length >= 2)
+  assert.match(source, /partial_path="\$\{final_path\}\.partial"[\s\S]*ln "\$partial_path" "\$final_path"/u)
   assert.match(source, /volume:\/\/\$LINKSENSE_BACKUP_VOLUME\/postgres\/\$backup_name/u)
   assert.match(source, /UPGRADE_MIGRATION_STARTED=true[\s\S]*write_upgrade_pending true[\s\S]*compose run --rm migrate/u)
   assert.match(
@@ -669,6 +669,7 @@ load_strict_env() {
 require_loaded_keys() { :; }
 docker() { printf '%s\\n' 17179869184; }
 load_runtime_env() {
+  LINKSENSE_EDITION=core
   LINKSENSE_VERSION=v0.1.0
   LINKSENSE_PUBLIC_BASE_URL=http://127.0.0.1:10080
 }
@@ -678,6 +679,7 @@ fetch_manifest() {
   MANIFEST_SHA256=${"a".repeat(64)}
 }
 curl() { :; }
+host_service_snapshot() { printf 'snapshot checked\\n'; }
 fetch_release_resources() { exit 88; }
 TMP_ROOT=$(mktemp -d)
 upgrade_action
@@ -796,23 +798,20 @@ test("managed release volumes are labeled once and rejected when their identity 
       `#!/bin/sh
 printf '%s\\n' "$*" >> "$LINKSENSE_TEST_TRACE"
 case "$1:$2" in
+  volume:ls)
+    if [ -f "$LINKSENSE_TEST_STATE" ]; then printf '%s\\n' "$LINKSENSE_TEST_VOLUME"; fi ;;
   volume:inspect)
-    if [ "$3" != --format ]; then
-      [ -f "$LINKSENSE_TEST_STATE" ]
-      exit
+    [ "$3" = --format ] && [ "$5" = "$LINKSENSE_TEST_VOLUME" ] || exit 64
+    if [ "\${LINKSENSE_TEST_LABEL_MODE:-valid}" = valid ]; then
+      printf '%s:local:null:linksense-production:critical:user-data:%s::\\n' "$5" "$(cat "$LINKSENSE_TEST_STATE")"
+    else
+      printf '%s:local:null:\\n' "$5"
     fi
-    case "$4" in
-      '{{.Driver}}') printf '%s\\n' local ;;
-      '{{json .Options}}') printf '%s\\n' null ;;
-      *com.linksense.managed-by*) if [ "\${LINKSENSE_TEST_LABEL_MODE:-valid}" = valid ]; then printf '%s\\n' linksense-production; fi ;;
-      *com.linksense.persistence*) if [ "\${LINKSENSE_TEST_LABEL_MODE:-valid}" = valid ]; then printf '%s\\n' critical; fi ;;
-      *com.linksense.role*) if [ "\${LINKSENSE_TEST_LABEL_MODE:-valid}" = valid ]; then printf '%s\\n' user-data; fi ;;
-      *) exit 64 ;;
-    esac
     ;;
   volume:create)
-    : > "$LINKSENSE_TEST_STATE"
+    printf '%s\\n' "$@" | sed -n 's/^com.linksense.installation=//p' > "$LINKSENSE_TEST_STATE"
     ;;
+  ps:*) : ;;
   *) exit 64 ;;
 esac
 `,
@@ -828,7 +827,7 @@ esac
     const harness = path.join(directory, "volume-contract.sh")
     await writeExecutable(
       harness,
-      `${installer.slice(0, mainPosition)}ensure_managed_volume "$LINKSENSE_TEST_VOLUME" user-data\n`,
+      `${installer.slice(0, mainPosition)}STATE_COMMON_VOLUME_LABELS=1\ncheck_install_volume "$LINKSENSE_TEST_VOLUME" create\n`,
     )
     const environment = {
       ...process.env,
@@ -837,6 +836,8 @@ esac
       LINKSENSE_TEST_STATE: state,
       LINKSENSE_TEST_TRACE: trace,
       LINKSENSE_TEST_VOLUME: "linksense-user-data",
+      STATE_STARTED_AT: "2026-12-07T00:00:00Z",
+      LINKSENSE_INSTALL_DIR: directory,
       PATH: `${bin}:/usr/bin:/bin`,
     }
 
@@ -848,6 +849,7 @@ esac
     assert.match(recorded, /--label com\.linksense\.managed-by=linksense-production/u)
     assert.match(recorded, /--label com\.linksense\.persistence=critical/u)
     assert.match(recorded, /--label com\.linksense\.role=user-data/u)
+    assert.match(recorded, /--label com\.linksense\.installation=[a-f0-9]{64}/u)
 
     const invalid = spawnSync("/bin/sh", [harness], {
       encoding: "utf8",
@@ -856,7 +858,7 @@ esac
     assert.notEqual(invalid.status, 0)
     assert.match(
       `${invalid.stdout}${invalid.stderr}`,
-      /does not have the required LinkSense production labels/u,
+      /linksense-user-data\/ownership .*docker volume inspect linksense-user-data/u,
     )
   } finally {
     await rm(directory, { recursive: true, force: true })
@@ -1591,11 +1593,7 @@ test("the release manifest generator records immutable images and artifact hashe
       ),
     )
     const installer = await readFile(path.join(releaseDirectory, "linksense-installer.sh"), "utf8")
-    const functions = ["fail", "sha256_file", "verify_file", "load_strict_env", "require_loaded_keys", "fetch_manifest", "tokenizer_value"].map(name => {
-      const match = installer.match(new RegExp(`^${name}\\(\\) \\{\\n[\\s\\S]*?^\\}`, "mu"))
-      assert.ok(match)
-      return match[0]
-    }).join("\n")
+    const functions = installerFunctions(installer, ["fail", "sha256_file", "verify_file", "load_strict_env", "require_loaded_keys", "fetch_manifest", "tokenizer_value"])
     const manifestCheck = path.join(directory, "manifest-check")
     await mkdir(manifestCheck)
     for (const [required, available, accepted, existing = false, freshMetadata = false, pending = false] of [["10", 10, true], ["10", 9, false], ["16", 16, true], ["16", 10, false], ["9", 16, false], ["", 16, false], ["010", 16, false], ["10", 9, false, false, true], ["10", 10, true, false, true], ["10", 10, true, true, true], ["10", 9, false, false, true, true], ["10", 10, true, false, true, true]]) {
@@ -1606,6 +1604,7 @@ test("the release manifest generator records immutable images and artifact hashe
       await writeFile(`${output}.sha256`, `${createHash("sha256").update(fixture).digest("hex")}  release-manifest.env\n`)
       const result = spawnSync("sh", ["-c", `
 set -eu
+. "${path.join(releaseDirectory, "linksense-host.sh")}"
 ${functions}
 download() { cp "$FIXTURE_SOURCE/\$(basename "$1")" "$2"; }
 docker() { printf '%s\\n' "$FIXTURE_MEMORY"; }
@@ -1917,6 +1916,14 @@ function composeEnvironment(edition) {
     LINKSENSE_WORKER_CONTROL_NETWORK: "linksense-worker-control",
     LINKSENSE_WORKER_EGRESS_NETWORK: "linksense-worker-egress",
   }
+}
+
+function installerFunctions(installer, names) {
+  return names.map(name => {
+    const match = installer.match(new RegExp(`^${name}\\(\\) \\{\\n[\\s\\S]*?^\\}`, "mu"))
+    assert.ok(match, name)
+    return match[0]
+  }).join("\n")
 }
 
 async function writeExecutable(file, source) {
