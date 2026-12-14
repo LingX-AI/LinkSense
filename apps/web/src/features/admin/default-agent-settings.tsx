@@ -183,7 +183,7 @@ export function DefaultAgentSettings({
           {mutation.isError && (
             <StatusBanner variant="error">
               {mutation.error instanceof AgentPackageError
-                ? t("admin.agentRuntime.errors.download_failed")
+                ? t(`admin.agentRuntime.errors.${mutation.error.reason}`)
                 : getErrorMessage(mutation.error, t)}
             </StatusBanner>
           )}

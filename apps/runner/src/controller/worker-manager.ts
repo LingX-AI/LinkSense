@@ -13,6 +13,7 @@ import { isDeepStrictEqual } from "node:util"
 
 import type { Logger } from "pino"
 import { AGENT_RUNTIME_VERSION } from "@linksense/ai-adapter/versions"
+import { IncompatibleRuntime, InvalidRuntimeSignature } from "./agent-runtime-images.js"
 import type { AgentPackages } from "./agent-packages.js"
 import { z } from "zod"
 
@@ -33,6 +34,7 @@ import {
   WORKER_HTTP_REQUEST_TIMEOUT_MS,
   type AgentRuntimeVersion,
   type AgentPackageProgress,
+  type AgentPackageFailure,
   type AiHarnessKind,
   type CodexModelReasoningCatalog,
 } from "@linksense/shared"
@@ -159,6 +161,7 @@ export class WorkerManager {
   private harnessAvailabilityProbe: Promise<void> | undefined
   private runtimeRevision: string | undefined
   private expectedRuntime: AgentRuntimeVersion | undefined
+  private readonly preparationErrors = new Map<AiHarnessKind, AgentPackageFailure>()
   private readonly preparations = new Map<AiHarnessKind, Promise<void>>()
   private verifiedRuntime: { revision: string; health: WorkerHealth } | undefined
   private readonly startingRevisions = new Map<string, string>()
@@ -296,7 +299,9 @@ export class WorkerManager {
   prepareAgentPackage(kind: AiHarnessKind, start: boolean): AgentPackageProgress {
     if (this.availableHarnesses.includes(kind)) return { status: "ready" }
     if (this.preparations.has(kind)) return { status: "preparing" }
-    if (!start || !this.options.packages) return { status: "failed" }
+    if (!start || !this.options.packages) {
+      return { status: "failed", error: this.preparationErrors.get(kind) ?? "download_failed" }
+    }
     void this.prepareHarness(kind).catch(() => this.logger.warn({ harness: kind }, "Agent package preparation failed"))
     return { status: "preparing" }
   }
@@ -307,14 +312,21 @@ export class WorkerManager {
     const pending = this.preparations.get(kind)
     if (pending) return pending
     const runtime = this.activeRuntime
+    this.preparationErrors.delete(kind)
+    let failure: AgentPackageFailure = "download_failed"
     const prepare = async () => {
       await packages.ensure(runtime, kind)
+      failure = "verification_failed"
       const health = await this.probeWorkerRuntime(true)
       assertRuntimeHealth(health, runtime, [kind])
       if (this.activeRuntime !== runtime) throw new Error("Agent runtime changed during preparation")
       this.cacheProbe(health, true)
     }
-    const operation = prepare().finally(() => { this.preparations.delete(kind) })
+    const operation = prepare().catch((error: unknown) => {
+      this.preparationErrors.set(kind, error instanceof InvalidRuntimeSignature ? "invalid_signature"
+        : error instanceof IncompatibleRuntime ? "incompatible" : failure)
+      throw error
+    }).finally(() => { this.preparations.delete(kind) })
     this.preparations.set(kind, operation)
     await operation
   }

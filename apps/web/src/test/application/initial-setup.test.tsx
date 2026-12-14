@@ -133,7 +133,7 @@ describe("first administrator setup", () => {
   it("waits for the chosen package to pass verification before saving, with an explicit retry", async () => {
     const { prepare, save } = installSetupApi({ download: true })
     prepare.mockResolvedValueOnce(
-      json({ success: true, data: { status: "failed" } })
+      json({ success: true, data: { status: "failed", error: "invalid_signature" } })
     )
     const user = userEvent.setup()
     renderApp("/initial-setup")
@@ -143,6 +143,9 @@ describe("first administrator setup", () => {
     ).toBeVisible()
     await user.click(await agentStep())
     expect(await screen.findByRole("alert")).toBeVisible()
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      i18n.t("admin.agentRuntime.errors.invalid_signature")
+    )
     expect(save).not.toHaveBeenCalled()
     expect(prepare).toHaveBeenCalledExactlyOnceWith({
       harness: "pi",

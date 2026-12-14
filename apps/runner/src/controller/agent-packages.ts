@@ -10,6 +10,7 @@ import {
 } from "@linksense/shared"
 import { z } from "zod"
 import { readPrivateRegularFile } from "../workspace/filesystem.js"
+import { IncompatibleRuntime, InvalidRuntimeSignature } from "./agent-runtime-images.js"
 import { isNodeError } from "./worker-provider-utils.js"
 
 export const agentMount = "/opt/linksense/agents"
@@ -116,11 +117,11 @@ export class AgentPackages {
     const signed = signedAgentRuntimeSchema.parse(JSON.parse(text))
     const bytes = Buffer.from(signed.manifest, "base64")
     if (!verify(null, bytes, this.key, Buffer.from(signed.signature, "base64"))) {
-      throw new Error("Invalid Agent package signature")
+      throw new InvalidRuntimeSignature("Invalid Agent package signature")
     }
     const manifest = packageManifest.parse(JSON.parse(bytes.toString("utf8")))
     if (runtime.version !== manifest.version || !isDeepStrictEqual(runtime.components, manifest.components)) {
-      throw new Error("Incompatible Agent package version")
+      throw new IncompatibleRuntime("Incompatible Agent package version")
     }
     return manifest.files[packageArchitecture(this.arch)]
   }
@@ -179,7 +180,7 @@ export class AgentPackages {
           await output.writeFile(chunk)
         })
         if ((await output.stat()).size !== expected.bytes || digest.digest("hex") !== expected.sha256) {
-          throw new Error("Agent package integrity check failed")
+          throw new InvalidRuntimeSignature("Agent package integrity check failed")
         }
       } finally {
         await output.close()

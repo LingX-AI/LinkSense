@@ -7,6 +7,7 @@ import pino from "pino"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { AI_HARNESS_VERSIONS } from "@linksense/ai-adapter"
 
+import { InvalidRuntimeSignature } from "../src/controller/agent-runtime-images.js"
 import { parseRunnerConfig } from "../src/config.js"
 import {
   controllerInstanceKey,
@@ -1845,20 +1846,23 @@ describe("controller worker lifecycle", () => {
     expect((await status()).body).toMatchObject({ available_ai_harnesses: [], downloadable_ai_harnesses: ["codex", "pi", "dsh"] })
     expect(packages.ensure).not.toHaveBeenCalled()
     expect(manager.prepareAgentPackage("pi", true)).toEqual({ status: "preparing" })
-    await vi.waitFor(() => expect(manager.prepareAgentPackage("pi", false)).toEqual({ status: "failed" }))
+    await vi.waitFor(() => expect(manager.prepareAgentPackage("pi", false)).toEqual({ status: "failed", error: "verification_failed" }))
     expect((await status()).body.available_ai_harnesses).toEqual([])
+    packages.ensure.mockRejectedValueOnce(new InvalidRuntimeSignature())
+    expect(manager.prepareAgentPackage("dsh", true)).toEqual({ status: "preparing" })
+    await vi.waitFor(() => expect(manager.prepareAgentPackage("dsh", false)).toEqual({ status: "failed", error: "invalid_signature" }))
     transport.harnessAvailability = { ...stateHealth({}), runtime_version: current, available_ai_harnesses: ["pi"] }
     expect(manager.prepareAgentPackage("pi", true)).toEqual({ status: "preparing" })
     expect(manager.prepareAgentPackage("pi", true)).toEqual({ status: "preparing" })
     await vi.waitFor(() => expect(manager.prepareAgentPackage("pi", false)).toEqual({ status: "ready" }))
-    expect(packages.ensure).toHaveBeenCalledTimes(2)
+    expect(packages.ensure).toHaveBeenCalledTimes(3)
     expect(packages.ensure).toHaveBeenCalledWith(current, "pi")
     expect((await status()).body).toMatchObject({ available_ai_harnesses: ["pi"], downloadable_ai_harnesses: ["codex", "dsh"] })
     packages.installed.mockResolvedValue(["pi"])
     const next = { ...current, version: "1.2.4" }
     transport.harnessAvailability = { ...stateHealth({}), runtime_version: next, available_ai_harnesses: ["pi"] }
     await manager.verifyRuntimeImage({ image: "candidate", revision: "2" }, next)
-    expect(packages.ensure).toHaveBeenCalledTimes(3)
+    expect(packages.ensure).toHaveBeenCalledTimes(4)
     expect(packages.ensure).toHaveBeenLastCalledWith(next, "pi")
     expect(docker.createContainer.mock.calls.at(-1)?.[1].HostConfig.Mounts).toContainEqual(expect.objectContaining({
       Source: "/srv/linksense/users/.agent-runtime/packages/1.2.4-" + (process.arch === "arm64" ? "arm64" : "amd64"), ReadOnly: true,

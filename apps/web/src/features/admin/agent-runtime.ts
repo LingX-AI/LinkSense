@@ -4,6 +4,7 @@ import {
   prepareAgentPackageSchema,
   agentRuntimeStatusSchema,
   aiHarnessSettingsSchema,
+  type AgentPackageFailure,
   type AgentRuntimeAction,
   type AgentRuntimeStatus,
   type AiHarnessKind,
@@ -26,7 +27,14 @@ export const harnessNames: Record<AiHarnessKind, string> = {
 const runtimePath = "/admin/agent-runtime"
 export const agentRuntimeQueryKey = ["admin", "agent-runtime"] as const
 export const aiHarnessSettingsPath = "/admin/ai-harness-settings"
-export class AgentPackageError extends Error {}
+export class AgentPackageError extends Error {
+  readonly reason: AgentPackageFailure
+
+  constructor(reason: AgentPackageFailure = "download_failed") {
+    super(reason)
+    this.reason = reason
+  }
+}
 
 // Only the first request starts work. A late response from another login or
 // an abandoned screen must not save a different administrator's selection.
@@ -48,7 +56,7 @@ export async function prepareAgentPackage(
       signal: deadline,
     })
     if (result.status === "ready") return
-    if (result.status === "failed") throw new AgentPackageError()
+    if (result.status === "failed") throw new AgentPackageError(result.error)
     await new Promise((resolve) => setTimeout(resolve, 2000))
   }
 }
