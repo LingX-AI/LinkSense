@@ -1753,7 +1753,7 @@ test("Codex authentication is managed at runtime rather than in deployment env",
 test("Codex installation and its adapter share a repository pin with no deployment override", async () => {
   const [dockerfile, compose, environmentExample, protocol, deployment, release] = await Promise.all(
     [
-      readFile(baselineDockerfilePath, "utf8"),
+      readFile(resolve("deploy/docker/Dockerfile.runner"), "utf8"),
       readFile(composePath, "utf8"),
       readFile(environmentExamplePath, "utf8"),
       readFile(runnerCodexProtocolPath, "utf8"),
@@ -1766,16 +1766,13 @@ test("Codex installation and its adapter share a repository pin with no deployme
     assert.doesNotMatch(source, /CODEX_VERSION/u);
   }
   assert.match(dockerfile, /COPY --chmod=0444 apps\/runner\/src\/codex\/runtime-version\.json \/opt\/linksense\/codex-runtime-version\.json/u);
-  const workerBase = section(dockerfile, " AS worker-base\n", "\nFROM ");
-  assert.match(workerBase, /RUN install -d -o root -g root -m 0755 \/opt\/linksense\nCOPY --chmod=0444 apps\/runner\/src\/codex\/runtime-version\.json/u);
+  const worker = section(dockerfile, "FROM ${BASELINE_WORKER_IMAGE} AS worker\n");
+  assert.match(worker, /COPY --chmod=0444 apps\/runner\/src\/codex\/runtime-version\.json/u);
   assert.match(protocol, /import runtimeVersion from "\.\/runtime-version\.json" with \{ type: "json" \}/u);
   assert.doesNotMatch(protocol, /CODEX_SCHEMA_VERSION\s*=\s*["']/u);
-  for (const target of ["worker"]) {
-    const stage = section(dockerfile, ` AS ${target}\n`, "\nFROM ");
-    assert.match(stage, /require\("\/opt\/linksense\/codex-runtime-version\.json"\)/u);
-    assert.match(stage, /pnpm add --global "@openai\/codex@\$\{codex_version\}"/u);
-    assert.match(stage, /test "\$\{installed_codex_version\}" = "codex-cli \$\{codex_version\}"/u);
-  }
+  assert.match(worker, /require\("\/opt\/linksense\/codex-runtime-version\.json"\)/u);
+  assert.match(worker, /pnpm add --global "@openai\/codex@\$\{codex_version\}"/u);
+  assert.match(worker, /test "\$\(codex --version\)" = "codex-cli \$\{codex_version\}"/u);
   assert.match(release, /node scripts\/worker-isolation-smoke\.mjs "\$image"/u);
   const workerIsolation = await readFile(resolve("deploy/docker/worker-isolation-smoke.mjs"), "utf8");
   assert.match(workerIsolation, /await assertCodexRuntimeVersion\(\{ command: "codex", processIdentity: identity \}\)/u);
@@ -1874,7 +1871,7 @@ test("the Worker image builds the adapter and installs DSH only during packaging
   assert.match(bootstrap, /writeDshBootstrap\("\/opt\/linksense\/dsh"\)/u);
   assert.match(bootstrap, /pnpm install --prod --frozen-lockfile/u);
   assert.doesNotMatch(controller, /\/opt\/linksense\/dsh/u);
-  assert.match(worker, /COPY --from=dsh-runtime --chown=root:root \/opt\/linksense\/dsh \/opt\/linksense\/dsh/u);
+  assert.match(worker, /COPY --link --from=dsh-runtime --chown=root:root \/opt\/linksense\/dsh \/opt\/linksense\/dsh/u);
   assert.match(worker, /COPY --chown=root:root --chmod=0444 packages\/ai-adapter\/tests\/dsh-runtime-smoke\.mjs \/app\/dsh-runtime-smoke\.mjs/u);
   assert.match(worker, /await assertDshRuntime\("\/opt\/linksense\/dsh"\)/u);
   for (const name of ["worker_source_fingerprint", "worker_runtime_changed_paths", "worker_rebuild_changed_paths"]) {

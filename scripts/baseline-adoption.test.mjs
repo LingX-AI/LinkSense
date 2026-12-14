@@ -45,7 +45,16 @@ test("baseline adoption mechanically updates only Docker defaults and rejects mi
 test("application images inherit frozen environments and API copies voice-only FFmpeg from a build stage", () => {
   for (const name of ["deploy/docker/Dockerfile.api", "deploy/docker/Dockerfile.web", "deploy/docker/Dockerfile.runner"]) {
     const source = readFileSync(name, "utf8");
-    const environmentSource = source.replace(/^FROM .+ AS voice-ffmpeg\n[\s\S]*?(?=^FROM )/mu, "");
+    let environmentSource = source.replace(/^FROM .+ AS voice-ffmpeg\n[\s\S]*?(?=^FROM )/mu, "");
+    if (name === "deploy/docker/Dockerfile.runner") {
+      const worker = environmentSource.slice(environmentSource.lastIndexOf("\nFROM "));
+      assert.match(worker, /^\nFROM \$\{BASELINE_WORKER_IMAGE\} AS worker\n/u);
+      // Exempt just this one command. A second installation or another
+      // package on this line must still fail the frozen-environment check.
+      const codexInstall = 'corepack pnpm add --global "@openai/codex@${codex_version}" --store-dir=/pnpm/store --package-import-method=copy; \\';
+      assert.ok(worker.split("\n").some(line => line.trim() === codexInstall));
+      environmentSource = environmentSource.replace(codexInstall, "");
+    }
     if (name === "deploy/docker/Dockerfile.api") {
       assert.match(source, /FROM \$\{BASELINE_NODE_IMAGE\} AS voice-ffmpeg[\s\S]+?ADD --checksum=sha256:[a-f0-9]{64} https:\/\/ffmpeg\.org\/releases\/ffmpeg-/u);
       assert.match(environmentSource, /FROM \$\{BASELINE_API_IMAGE\} AS runtime\s+USER root\s+COPY --from=voice-ffmpeg \/opt\/linksense\/ffmpeg \/opt\/linksense\/ffmpeg/u);

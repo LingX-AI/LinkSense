@@ -526,18 +526,23 @@ test("publication requires all three agent runtimes in Core and Full on both nat
   assert.doesNotMatch(JSON.stringify(gate), /packages":"write|contents":"write|publish-release\.mjs|docker push/u)
 })
 
-for (const [version, apiStatus, accepted] of [["v0.3.5", 0, true], ["", 0, true], ["", 1, false], ["invalid-tag", 0, false]]) {
+for (const [version, apiStatus, accepted, expected = version] of [
+  ["v0.3.5", 0, true], ["", 0, true], ["", 1, false], ["invalid-tag", 0, false],
+  ["agent-runtime-v0.8.1\nagent-runtime-v0.8.0\nv0.3.5\nv0.3.4", 0, true, "v0.3.5"],
+  ["agent-runtime-v0.8.1\nv0.3.5", 1, false],
+]) {
   test(`upgrade baseline discovery handles ${JSON.stringify(version)} with API status ${apiStatus}`, t => {
     const directory = mkdtempSync(path.join(tmpdir(), "linksense-upgrade-baseline-"))
     t.after(() => rmSync(directory, { recursive: true, force: true }))
     const output = path.join(directory, "output")
     const step = parse(workflow).jobs.prepare.steps.find(item => item.id === "upgrade")
-    assert.match(step.run, /--exclude-drafts --exclude-pre-releases/u)
+    assert.match(step.run, /\.draft == false and \.prerelease == false/u)
+    assert.match(step.run, /--paginate/u)
     const result = spawnSync("bash", ["-e", "-o", "pipefail", "-c", `gh() { printf '%s' "$FIXTURE_VERSION"; return "$FIXTURE_API_STATUS"; }\n${step.run}`], {
       encoding: "utf8", env: { ...process.env, GITHUB_REPOSITORY: "example/linksense", GITHUB_OUTPUT: output, FIXTURE_VERSION: version, FIXTURE_API_STATUS: String(apiStatus) },
     })
     assert.equal(result.status, accepted ? 0 : 1, result.stderr)
-    if (accepted) assert.equal(readFileSync(output, "utf8"), `version=${version}\n`)
+    if (accepted) assert.equal(readFileSync(output, "utf8"), `version=${expected}\n`)
     else assert.equal(existsSync(output), false, "Discovery failures must not silently skip upgrade verification")
   })
 }

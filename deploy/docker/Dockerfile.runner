@@ -70,6 +70,8 @@ RUN --mount=type=cache,id=linksense-pnpm-node24-${TARGETARCH}${TARGETVARIANT}-ro
 # and never executes Codex, skill scripts, or user package managers.
 FROM ${BASELINE_NODE_IMAGE} AS controller
 ARG PNPM_VERSION
+ARG LINKSENSE_AGENT_RUNTIME_PUBLIC_KEY=""
+ENV LINKSENSE_AGENT_RUNTIME_PUBLIC_KEY=${LINKSENSE_AGENT_RUNTIME_PUBLIC_KEY}
 COPY --chmod=0444 LICENSE /usr/share/licenses/linksense/LICENSE
 COPY --chmod=0444 LICENSE-EXCEPTIONS.md ATTRIBUTION.md TRADEMARK.md NOTICE /usr/share/licenses/linksense/
 ENV LINKSENSE_PNPM_VERSION=${PNPM_VERSION}
@@ -88,6 +90,19 @@ CMD ["node", "dist/index.js"]
 # Codex and every task-side child then run as linksense-task (1001:1000) after
 # clearing inherited capabilities.
 FROM ${BASELINE_WORKER_IMAGE} AS worker
+ARG LINKSENSE_NODE_PACKAGE_REGISTRY_URL
+ARG TARGETARCH
+ARG TARGETVARIANT
+# A development overlay can already contain the pinned CLI. The released
+# baseline contains only the system environment common to all runtime versions.
+COPY --chmod=0444 apps/runner/src/codex/runtime-version.json /opt/linksense/codex-runtime-version.json
+RUN --mount=type=cache,id=linksense-pnpm-node24-${TARGETARCH}${TARGETVARIANT}-root,target=/pnpm/store,sharing=locked \
+  codex_version="$(node -e 'const { version } = require("/opt/linksense/codex-runtime-version.json"); if (typeof version !== "string" || !/^\d+\.\d+\.\d+$/.test(version)) throw new Error("Invalid pinned Codex version"); process.stdout.write(version)')" \
+  && if ! command -v codex >/dev/null; then \
+    NPM_CONFIG_REGISTRY="${LINKSENSE_NODE_PACKAGE_REGISTRY_URL}" \
+      corepack pnpm add --global "@openai/codex@${codex_version}" --store-dir=/pnpm/store --package-import-method=copy; \
+  fi \
+  && test "$(codex --version)" = "codex-cli ${codex_version}"
 ENV BASH_ENV=/opt/linksense/runtime/shell/linksense-bash-env.sh
 RUN install -d -o root -g root -m 0755 /etc/codex
 COPY --chown=root:root --chmod=0444 deploy/codex-system/requirements.toml /etc/codex/requirements.toml
@@ -115,7 +130,7 @@ COPY --chown=root:root --chmod=0444 deploy/codex-home-template/config.toml /opt/
 RUN setpriv --reuid=1000 --regid=1000 --clear-groups \
   test -r /opt/linksense/codex-home-template/config.toml
 COPY --link --from=build --chown=root:root /opt/linksense-runner /app/
-COPY --from=dsh-runtime --chown=root:root /opt/linksense/dsh /opt/linksense/dsh
+COPY --link --from=dsh-runtime --chown=root:root /opt/linksense/dsh /opt/linksense/dsh
 COPY --chown=root:root --chmod=0444 deploy/docker/worker-isolation-smoke.mjs /opt/linksense/worker-isolation-smoke.mjs
 COPY --chown=root:root --chmod=0444 packages/ai-adapter/tests/dsh-runtime-smoke.mjs /app/dsh-runtime-smoke.mjs
 COPY --chown=root:root --chmod=0444 packages/ai-adapter/tests/fixtures/core-mcp-fixture-server.mjs /app/fixtures/core-mcp-fixture-server.mjs

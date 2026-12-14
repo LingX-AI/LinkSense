@@ -154,8 +154,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          set -eu
-          previous=$(gh release list --repo "$GITHUB_REPOSITORY" --exclude-drafts --exclude-pre-releases --limit 1 --json tagName --jq '.[0].tagName // ""')
+          set -euo pipefail
+          # Runtime releases have their own lifecycle and no product installer.
+          previous=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            --jq '.[] | select(.draft == false and .prerelease == false) | .tag_name' \
+            | awk '!/^agent-runtime-v[0-9]+\.[0-9]+\.[0-9]+$/ && !found { print; found=1 }')
           if [ -n "$previous" ]; then
             printf '%s' "$previous" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'
           fi
@@ -185,10 +188,14 @@ jobs:
         id: baseline
         env:
           GH_TOKEN: ${{ github.token }}
+          LINKSENSE_AGENT_RUNTIME_PUBLIC_KEY: ${{ vars.LINKSENSE_AGENT_RUNTIME_PUBLIC_KEY }}
           RELEASE_VERSION: ${{ steps.release.outputs.release_version }}
           SOURCE_SHA: ${{ steps.release.outputs.source_sha }}
           RELEASE_WORKFLOW_ID: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
+          if test -f scripts/agent-runtime-release.mjs; then
+            node scripts/agent-runtime-release.mjs verify-key
+          fi
           pnpm --dir deploy/baselines/tools install --prod --frozen-lockfile --ignore-workspace --registry=https://registry.npmjs.org/
           sh scripts/prepare-release-inputs.sh release-inputs
           cat release-inputs/runtime-images.env >> "$GITHUB_OUTPUT"
@@ -372,6 +379,7 @@ jobs:
           ARCHITECTURE: ${{ matrix.architecture }}
           BASELINE_NODE_IMAGE: ${{ needs.prepare.outputs.baseline_node }}
           BASELINE_WORKER_IMAGE: ${{ needs.prepare.outputs.baseline_worker }}
+          LINKSENSE_AGENT_RUNTIME_PUBLIC_KEY: ${{ vars.LINKSENSE_AGENT_RUNTIME_PUBLIC_KEY }}
           SOURCE_URL: https://github.com/${{ github.repository }}
           SOURCE_REVISION: ${{ needs.prepare.outputs.source_sha }}
           RELEASE_VERSION: ${{ needs.prepare.outputs.release_version }}
@@ -454,11 +462,16 @@ jobs:
       - name: Smoke-test Runner candidate
         env:
           ARCHITECTURE: ${{ matrix.architecture }}
+          LINKSENSE_AGENT_RUNTIME_PUBLIC_KEY: ${{ vars.LINKSENSE_AGENT_RUNTIME_PUBLIC_KEY }}
         run: |
           set -euo pipefail
           image=$(cat "image-reference/runner-$ARCHITECTURE")
           docker pull --platform "linux/$ARCHITECTURE" "$image"
           docker run --rm --entrypoint node "$image" --version
+          if test -f scripts/agent-runtime-release.mjs; then
+            docker image inspect --format '{{json .Config.Env}}' "$image" |
+              jq -e 'index("LINKSENSE_AGENT_RUNTIME_PUBLIC_KEY=" + env.LINKSENSE_AGENT_RUNTIME_PUBLIC_KEY) != null' >/dev/null
+          fi
       - name: Smoke-test worker candidate
         env:
           ARCHITECTURE: ${{ matrix.architecture }}

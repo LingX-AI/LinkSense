@@ -35,7 +35,9 @@ jobs:
           [[ "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
           gh release download "$VERSION" --repo "$GITHUB_REPOSITORY" --dir published-assets
           node scripts/prepare-installer-test-assets.mjs published-assets release-assets
-          previous=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '[.[] | select(.draft == false and .prerelease == false) | .tag_name] | .[]' | sort -Vr | awk -v current="$VERSION" '$0 == current { found=1; next } found { print; exit }')
+          previous=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            --jq '.[] | select(.draft == false and .prerelease == false) | .tag_name | select(test("^v[0-9]+[.][0-9]+[.][0-9]+$"))' \
+            | sort -Vr | awk -v current="$VERSION" '$0 == current { found=1; next } found == 1 { print; found=2 }')
           [[ "$previous" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
           gh release download "$previous" --repo "$GITHUB_REPOSITORY" --dir previous-release-assets
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9

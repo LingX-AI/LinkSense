@@ -31,7 +31,7 @@ export const baselineInputs = [
   "deploy/baselines/Dockerfile.runtime", "deploy/baselines/runtime-bake.hcl", "deploy/baselines/upstream-images.json", "deploy/baselines/tools",
   "deploy/hardened", "deploy/docker/bootstrap-ubuntu-node.sh", "deploy/docker/patch-tooling-libraries.mjs",
   "deploy/docker/verify-tooling-libraries.mjs", "deploy/docker/verify-kernel-headers.mjs",
-  "deploy/runtime", "apps/runner/src/codex/runtime-version.json", "scripts/patch-elasticsearch-jars.py",
+  "deploy/runtime", "scripts/patch-elasticsearch-jars.py",
   "scripts/source-fingerprint.mjs", "scripts/resolve-release-image.sh", ".dockerignore",
   "LICENSE", "LICENSE-EXCEPTIONS.md", "ATTRIBUTION.md", "TRADEMARK.md", "NOTICE",
 ];

@@ -119,7 +119,7 @@ jobs:
               api) docker run --rm --network none --entrypoint /opt/linksense/unoserver/bin/python "$image" -c 'import uno, unoserver' ;;
               worker)
                 docker run --rm --network none --entrypoint node "$image" /opt/linksense/tooling/verify-kernel-headers.mjs
-                docker run --rm --network none --entrypoint codex "$image" --version
+                docker run --rm --network none --entrypoint sh "$image" -ec '! command -v codex'
                 ;;
             esac
             printf '%s\n' "$image" > "image-reference/runtime-$component-$ARCHITECTURE"

@@ -1,0 +1,326 @@
+name: Publish Agent Runtime
+
+on:
+  workflow_dispatch:
+    inputs:
+      notes:
+        description: Changes for administrators (plain text, at most 4000 characters)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: linksense-release
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      tag: ${{ steps.freeze.outputs.tag }}
+      previous: ${{ steps.freeze.outputs.previous }}
+      product: ${{ steps.freeze.outputs.product }}
+      node: ${{ steps.freeze.outputs.BASELINE_NODE_IMAGE }}
+      worker: ${{ steps.freeze.outputs.BASELINE_WORKER_IMAGE }}
+    steps:
+      - name: Require the release actor and successful source gates
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_ACTOR: ${{ vars.LINKSENSE_RELEASE_ACTOR }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/main
+          test -n "$RELEASE_ACTOR"
+          test "$GITHUB_ACTOR" = "$RELEASE_ACTOR"
+          test "$GITHUB_TRIGGERING_ACTOR" = "$RELEASE_ACTOR"
+          for workflow in ci.yml security.yml; do
+            passed=$(WORKFLOW="$workflow" gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/$workflow/runs" \
+              -f head_sha="$GITHUB_SHA" -f branch=main -f status=completed -f per_page=100 \
+              --jq 'first(.workflow_runs[] | select(.head_sha == env.GITHUB_SHA and .head_branch == "main" and .conclusion == "success" and (.event == "push" or (env.WORKFLOW == "security.yml" and (.event == "public" or .event == "workflow_dispatch" or .event == "schedule"))))) | select(. != null) | .id')
+            test -n "$passed" || { echo "$workflow must pass at $GITHUB_SHA." >&2; exit 1; }
+          done
+          visibility=$(gh api "repos/$GITHUB_REPOSITORY" --jq .visibility)
+          if [ "$visibility" = public ]; then
+            codeql=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$passed/jobs?per_page=100" \
+              --jq '.jobs[] | select(.name == "codeql" and .conclusion == "success") | .id')
+            test -n "$codeql"
+          else
+            test "$visibility" = private
+          fi
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
+        with:
+          run_install: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 24
+      - name: Freeze the verified baseline and published history inputs
+        id: freeze
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LINKSENSE_AGENT_RUNTIME_PUBLIC_KEY: ${{ vars.LINKSENSE_AGENT_RUNTIME_PUBLIC_KEY }}
+          RUNTIME_NOTES: ${{ inputs.notes }}
+        run: |
+          set -euo pipefail
+          test -n "$LINKSENSE_AGENT_RUNTIME_PUBLIC_KEY"
+          node -e 'const notes = process.env.RUNTIME_NOTES; if (!notes.trim() || notes.length > 4000) process.exit(1)'
+          version=$(node -p 'require("./packages/ai-adapter/package.json").version')
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          tag="agent-runtime-v$version"
+          if git rev-parse --verify --quiet "refs/tags/$tag"; then
+            echo "$tag already exists." >&2
+            exit 1
+          fi
+          pnpm install --frozen-lockfile --ignore-scripts
+          pnpm --filter @linksense/shared build
+          node scripts/baseline-adoption.mjs --check
+          tool=deploy/baselines/tools/baseline-images.mjs
+          node "$tool" verify-proof deploy/baselines/images.lock.json
+          node "$tool" runtime-env deploy/baselines/images.lock.json >> "$GITHUB_OUTPUT"
+          # Validate continuity against both the currently shipped product
+          # and the preceding compatible runtime if installations may use it.
+          product=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
+          [[ "$product" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          gh release download "$product" -p release-manifest.env -p release-manifest.env.sha256
+          test "$(sha256sum release-manifest.env | cut -d' ' -f1)" = "$(cut -d' ' -f1 release-manifest.env.sha256)"
+          grep -Fxq "RELEASE_VERSION=$product" release-manifest.env
+          grep -Fxq 'RESOURCE_AI_HARNESS_FORMAT=1' release-manifest.env
+          image=$(sed -n 's/^IMAGE_LINKSENSE_WORKER=//p' release-manifest.env)
+          [[ "$image" =~ ^ghcr\.io/lingx-ai/linksense-worker@sha256:[a-f0-9]{64}$ ]]
+          previous_tag=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            --jq '.[] | select(.draft == false and .prerelease == false) | .tag_name | select(test("^agent-runtime-v[0-9]+[.][0-9]+[.][0-9]+$"))' | sort -V | tail -1)
+          if [ -n "$previous_tag" ]; then
+            test "$(printf '%s\n' "$previous_tag" "$tag" | sort -V | tail -1)" = "$tag"
+            gh release download "$previous_tag" -p agent-runtime.json
+          fi
+          previous=$(node scripts/agent-runtime-release.mjs previous "$previous_tag")
+          {
+            echo "previous=$previous"
+            echo "product=$image"
+            echo "tag=$tag"
+          } >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: prepare
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { architecture: amd64, runner: ubuntu-24.04 }
+          - { architecture: arm64, runner: ubuntu-24.04-arm }
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 24
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Build the pinned Worker only
+        id: build
+        uses: docker/bake-action@59cb1203cd42bcefd40a1b6d73b589e48c86040e
+        env:
+          ARCHITECTURE: ${{ matrix.architecture }}
+          BASELINE_NODE_IMAGE: ${{ needs.prepare.outputs.node }}
+          BASELINE_WORKER_IMAGE: ${{ needs.prepare.outputs.worker }}
+          SOURCE_URL: https://github.com/${{ github.repository }}
+          SOURCE_REVISION: ${{ github.sha }}
+          RELEASE_VERSION: ${{ needs.prepare.outputs.tag }}
+        with:
+          source: .
+          files: deploy/docker/runner-bake.hcl
+          targets: worker
+          set: worker.tags=ghcr.io/lingx-ai/linksense-worker:runtime-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.architecture }}
+          push: true
+          provenance: mode=min
+          sbom: true
+      - name: Test isolation, native continuation and reverse compatibility
+        env:
+          METADATA: ${{ steps.build.outputs.metadata }}
+          PRODUCT: ${{ needs.prepare.outputs.product }}
+          PREVIOUS: ${{ needs.prepare.outputs.previous }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          ARCHITECTURE: ${{ matrix.architecture }}
+        run: |
+          set -euo pipefail
+          digest=$(jq -er '.worker["containerimage.digest"] | select(test("^sha256:[0-9a-f]{64}$"))' <<< "$METADATA")
+          image="ghcr.io/lingx-ai/linksense-worker@$digest"
+          docker pull "$image"
+          node scripts/worker-isolation-smoke.mjs "$image"
+          docker run --rm --network none --entrypoint node "$image" /opt/linksense/tooling/verify-kernel-headers.mjs
+          for old in "$PRODUCT" "$PREVIOUS"; do
+            if [ -z "$old" ]; then continue; fi
+            docker pull "$old"
+            history=$(mktemp -d)
+            sudo chown 1001:1000 "$history"
+            for phase in seed upgrade rollback; do
+              worker=$old
+              if [ "$phase" = upgrade ]; then worker=$image; fi
+              timeout --kill-after=10s 150 docker run -i --rm --init --pull never --network none --read-only \
+                --user 1001:1000 --cap-drop ALL --security-opt no-new-privileges:true \
+                --tmpfs /tmp:rw,noexec,nosuid,nodev --mount "type=bind,source=$history,target=/home/linksense" \
+                --env NODE_OPTIONS= --entrypoint node "$worker" --input-type=module - \
+                "$phase" /home/linksense "${TAG#agent-runtime-v}" < scripts/agent-runtime-history-smoke.mjs
+            done
+          done
+          echo "$image" > "worker-$ARCHITECTURE"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: runtime-worker-${{ matrix.architecture }}
+          path: worker-${{ matrix.architecture }}
+          if-no-files-found: error
+          retention-days: 3
+          overwrite: true
+
+  index:
+    needs: [prepare, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      image: ${{ steps.merge.outputs.image }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
+        with:
+          run_install: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 24
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: runtime-worker-*
+          path: images
+          merge-multiple: true
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Freeze the multi-platform index and runtime metadata
+        id: merge
+        env:
+          TAG: ${{ needs.prepare.outputs.tag }}
+          RUNTIME_NOTES: ${{ inputs.notes }}
+        run: |
+          set -euo pipefail
+          candidate="ghcr.io/lingx-ai/linksense-worker:runtime-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          docker buildx imagetools create --tag "$candidate" "$(cat images/worker-amd64)" "$(cat images/worker-arm64)"
+          docker logout ghcr.io
+          image=$(scripts/resolve-release-image.sh "$candidate" linux/amd64 linux/arm64)
+          echo "image=$image" >> "$GITHUB_OUTPUT"
+          pnpm --filter '@linksense/ai-adapter...' install --frozen-lockfile --ignore-scripts
+          pnpm --filter '@linksense/ai-adapter...' build
+          RUNTIME_IMAGE="$image" node scripts/agent-runtime-release.mjs generate "$TAG"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: runtime-manifest
+          path: runtime-manifest.json
+          if-no-files-found: error
+          retention-days: 3
+          overwrite: true
+
+  security:
+    needs: index
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        architecture: [amd64, arm64]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 24
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069
+      - name: Scan the anonymous index using the Worker application gate
+        env:
+          RUNTIME_IMAGE: ${{ needs.index.outputs.image }}
+        run: |
+          set -euo pipefail
+          mkdir -p images inputs reports "$RUNNER_TEMP/trivy"
+          echo "$RUNTIME_IMAGE" > images/worker
+          jq -r '.runtimes | to_entries[] | "BASELINE_\(.key | ascii_upcase)_IMAGE=\(.value)"' deploy/baselines/images.lock.json > inputs/runtime-images.env
+          curl --proto '=https' --tlsv1.2 --retry 3 --connect-timeout 15 --max-time 300 -fsSL \
+            https://github.com/aquasecurity/trivy/releases/download/v0.75.0/trivy_0.75.0_Linux-64bit.tar.gz -o "$RUNNER_TEMP/trivy/archive.tar.gz"
+          printf 'c6e65abddb348e25f10549df887045629cf28cc72453cd1c63acb717316b3f3f  %s\n' "$RUNNER_TEMP/trivy/archive.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/trivy/archive.tar.gz" -C "$RUNNER_TEMP/trivy" trivy
+          export PATH="$RUNNER_TEMP/trivy:$PATH"
+          sh scripts/scan-release-images.sh images inputs reports "linux/${{ matrix.architecture }}" agent-runtime
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: runtime-security-${{ matrix.architecture }}
+          path: reports/
+          if-no-files-found: error
+          retention-days: 30
+          overwrite: true
+
+  publish:
+    needs: [prepare, index, security]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      packages: write
+    env:
+      TAG: ${{ needs.prepare.outputs.tag }}
+      RUNTIME_IMAGE: ${{ needs.index.outputs.image }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: runtime-manifest
+      - name: Sign only the verified Agent Runtime digest
+        env:
+          LINKSENSE_AGENT_RUNTIME_PUBLIC_KEY: ${{ vars.LINKSENSE_AGENT_RUNTIME_PUBLIC_KEY }}
+          LINKSENSE_AGENT_RUNTIME_SIGNING_KEY: ${{ secrets.LINKSENSE_AGENT_RUNTIME_SIGNING_KEY }}
+        run: node scripts/agent-runtime-release.mjs sign "$TAG"
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Publish the verified runtime independently of the product
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUNTIME_NOTES: ${{ inputs.notes }}
+        run: |
+          set -euo pipefail
+          ref="ghcr.io/lingx-ai/linksense-worker:$TAG"
+          if docker buildx imagetools inspect "$ref" >/dev/null 2>lookup.log; then
+            test "$(scripts/resolve-release-image.sh "$ref" linux/amd64 linux/arm64)" = "$RUNTIME_IMAGE"
+          else
+            grep -Eqi '(manifest unknown|: not found$|404 Not Found)' lookup.log || { cat lookup.log >&2; exit 1; }
+            docker buildx imagetools create --tag "$ref" "$RUNTIME_IMAGE"
+          fi
+          docker logout ghcr.io
+          test "$(scripts/resolve-release-image.sh "$ref" linux/amd64 linux/arm64)" = "$RUNTIME_IMAGE"
+          gh release create "$TAG" agent-runtime.json agent-runtime-mirror.env --target "$GITHUB_SHA" \
+            --latest=false --title "Agent Runtime ${TAG#agent-runtime-}" --notes "$RUNTIME_NOTES"

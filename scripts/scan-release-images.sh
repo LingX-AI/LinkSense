@@ -2,7 +2,7 @@
 set -eu
 
 [ "$#" -eq 5 ] || {
-  printf '%s\n' 'usage: scan-release-images.sh <image-references> <release-inputs> <reports> <linux/amd64|linux/arm64> <application|baseline>' >&2
+  printf '%s\n' 'usage: scan-release-images.sh <image-references> <release-inputs> <reports> <linux/amd64|linux/arm64> <application|baseline|agent-runtime>' >&2
   exit 64
 }
 image_directory=$1
@@ -10,7 +10,7 @@ input_directory=$2
 report_directory=$3
 platform=$4
 scope=$5
-case "$scope" in application|baseline) ;; *) printf 'Unsupported scan scope: %s\n' "$scope" >&2; exit 64 ;; esac
+case "$scope" in application|baseline|agent-runtime) ;; *) printf 'Unsupported scan scope: %s\n' "$scope" >&2; exit 64 ;; esac
 policy_script="$(dirname "$0")/release-image-policy.mjs"
 policy_name=$(node "$policy_script" name)
 case "$platform" in
@@ -47,18 +47,25 @@ add_image() {
 }
 
 # Validate the complete inventory before any registry or scanner invocation.
-for name in api web migrate runner worker; do
-  [ -f "$image_directory/$name" ] || fail "Missing LinkSense image: $name."
-  reference=$(cat "$image_directory/$name")
-  add_image "LINKSENSE_$(printf '%s' "$name" | tr '[:lower:]' '[:upper:]')" "$reference"
-done
-[ -f "$input_directory/upstream-images.env" ] || fail 'Missing frozen upstream image inventory.'
-for name in POSTGRES REDIS MINIO MINIO_CLIENT BUSYBOX GATEWAY ELASTICSEARCH DOCLING; do
-  reference=$(sed -n "s/^IMAGE_${name}=//p" "$input_directory/upstream-images.env")
-  add_image "$name" "$reference"
-done
-[ "$(wc -l < "$input_directory/upstream-images.env" | tr -d ' ')" -eq 8 ] ||
-  fail 'Frozen upstream inventory must contain exactly the eight release image roles.'
+if [ "$scope" = agent-runtime ]; then
+  # Only the Worker is published. Its application layers use the full gate.
+  scope=application
+  [ -f "$image_directory/worker" ] || fail 'Missing LinkSense Worker image.'
+  add_image LINKSENSE_WORKER "$(cat "$image_directory/worker")"
+else
+  for name in api web migrate runner worker; do
+    [ -f "$image_directory/$name" ] || fail "Missing LinkSense image: $name."
+    reference=$(cat "$image_directory/$name")
+    add_image "LINKSENSE_$(printf '%s' "$name" | tr '[:lower:]' '[:upper:]')" "$reference"
+  done
+  [ -f "$input_directory/upstream-images.env" ] || fail 'Missing frozen upstream image inventory.'
+  for name in POSTGRES REDIS MINIO MINIO_CLIENT BUSYBOX GATEWAY ELASTICSEARCH DOCLING; do
+    reference=$(sed -n "s/^IMAGE_${name}=//p" "$input_directory/upstream-images.env")
+    add_image "$name" "$reference"
+  done
+  [ "$(wc -l < "$input_directory/upstream-images.env" | tr -d ' ')" -eq 8 ] ||
+    fail 'Frozen upstream inventory must contain exactly the eight release image roles.'
+fi
 if [ "$scope" = application ]; then
   test -f "$input_directory/runtime-images.env" || fail 'Missing frozen runtime image inventory.'
   for runtime in node api web worker; do
