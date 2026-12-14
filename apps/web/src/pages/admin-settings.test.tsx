@@ -1318,8 +1318,8 @@ describe("administrator authentication settings", () => {
     expect(screen.getAllByText("已配置").length).toBeGreaterThanOrEqual(2)
   })
 
-  it("keeps a saved SMTP password empty and explains that blank preserves it", async () => {
-    const configuredAuthenticationSettings = {
+  async function openManagedSmtp(from: string) {
+    const configured = {
       ...authenticationSettings,
       smtp: {
         mode: "managed",
@@ -1330,48 +1330,155 @@ describe("administrator authentication settings", () => {
         port: 587,
         security: "starttls",
         username: "mailer@example.com",
-        from: "LinkSense <no-reply@example.com>",
+        from,
         password_configured: true,
       },
     }
+    const updates: RequestInit[] = []
     vi.stubGlobal(
       "fetch",
-      vi.fn((input: RequestInfo | URL) => {
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
         const path = new URL(String(input), window.location.origin).pathname
-        return Promise.resolve(
-          envelope(
-            path.endsWith("/authentication-settings")
-              ? configuredAuthenticationSettings
-              : settingsPayload(path)
-          )
+        if (
+          init?.method === "PUT" &&
+          path.endsWith("/authentication-settings/smtp")
+        ) {
+          updates.push(init)
+          return envelope({
+            code: "AUTHENTICATION_SETTINGS_UPDATED",
+            settings: {
+              ...configured,
+              smtp: {
+                ...configured.smtp,
+                revision: 2,
+                host: "smtp2.example.com",
+              },
+            },
+          })
+        }
+        return envelope(
+          path.endsWith("/authentication-settings")
+            ? configured
+            : settingsPayload(path)
         )
       })
     )
 
     const interaction = userEvent.setup()
     renderSettings()
-
     await interaction.click(
       await screen.findByRole("tab", { name: "认证邮件" })
     )
-    const smtpSection = screen
+    const section = screen
       .getByRole("heading", { name: "认证邮件功能" })
       .closest("section")
-    expect(smtpSection).not.toBeNull()
-    const passwordInput = within(smtpSection!).getByLabelText(
+    if (!section) throw new Error("Missing SMTP settings section")
+    const scope = within(section)
+    return {
+      interaction,
+      section,
+      updates,
+      save: scope.getByRole("button", { name: i18n.t("common.save") }),
+      fromInput: scope.getByLabelText(
+        formLabelPattern(i18n.t("admin.authSettings.smtpFrom"))
+      ),
+      hostInput: scope.getByLabelText(
+        formLabelPattern(i18n.t("admin.authSettings.smtpHost"))
+      ),
+    }
+  }
+
+  it("keeps a saved SMTP password empty and explains that blank preserves it", async () => {
+    const { interaction, section } = await openManagedSmtp(
+      "LinkSense <no-reply@example.com>"
+    )
+    const passwordInput = within(section).getByLabelText(
       formLabelPattern("密码")
     )
     expect(passwordInput).toHaveValue("")
     expect(passwordInput).toHaveAttribute("placeholder", "••••••••••••")
     expect(passwordInput).toHaveAttribute("type", "password")
-    expect(smtpSection).toHaveTextContent("已保存密钥；留空会保留当前值。")
+    expect(section).toHaveTextContent("已保存密钥；留空会保留当前值。")
     expect(
-      within(smtpSection!).queryByRole("button", { name: "显示密码" })
+      within(section).queryByRole("button", { name: "显示密码" })
     ).not.toBeInTheDocument()
 
     await interaction.type(passwordInput, "replacement-secret")
     expect(passwordInput).toHaveValue("replacement-secret")
     expect(passwordInput).toHaveAttribute("type", "password")
+  })
+
+  it("saves an SMTP host edit without changing an existing quoted sender or password", async () => {
+    const from = '"Support @ Acme" <mailer@example.com>'
+    const { interaction, fromInput, hostInput, save, updates } =
+      await openManagedSmtp(from)
+    expect(fromInput).toHaveValue(from)
+    await interaction.clear(hostInput)
+    await interaction.type(hostInput, "smtp2.example.com")
+    expect(save).toBeEnabled()
+    await interaction.click(save)
+    await waitFor(() => expect(updates).toHaveLength(1))
+    expect(JSON.parse(String(updates[0]?.body))).toEqual({
+      mode: "managed",
+      expected_revision: 1,
+      host: "smtp2.example.com",
+      port: 587,
+      security: "starttls",
+      username: "mailer@example.com",
+      from,
+    })
+  })
+
+  it("blocks a trailing SMTP sender entry before submitting", async () => {
+    const { interaction, section, fromInput, save, updates } =
+      await openManagedSmtp("mailer@example.com")
+    await interaction.clear(fromInput)
+    await interaction.type(
+      fromInput,
+      "Support <mailer@example.com>, Operations"
+    )
+    expect(section).toHaveTextContent(
+      i18n.t("admin.authSettings.smtpFromInvalid")
+    )
+    expect(save).toBeDisabled()
+    await interaction.click(save)
+    expect(updates).toHaveLength(0)
+  })
+
+  it("associates SMTP errors with their inputs and clears each when corrected", async () => {
+    const { interaction, section, fromInput, hostInput, save } =
+      await openManagedSmtp("mailer@example.com")
+    expect(save).toBeEnabled()
+    const fromError = i18n.t("admin.authSettings.smtpFromInvalid")
+    const hostError = i18n.t("admin.authSettings.smtpHostInvalid")
+    await interaction.clear(fromInput)
+    await interaction.type(fromInput, "通知邮箱")
+    expect(section).toHaveTextContent(fromError)
+    expect(fromInput).toHaveAttribute("aria-invalid", "true")
+    expect(fromInput).toHaveAccessibleDescription(fromError)
+    expect(save).toBeDisabled()
+
+    await interaction.clear(hostInput)
+    await interaction.type(hostInput, "smtp .example.com")
+    expect(section).toHaveTextContent(hostError)
+    expect(hostInput).toHaveAttribute("aria-invalid", "true")
+    expect(hostInput).toHaveAccessibleDescription(hostError)
+    expect(save).toBeDisabled()
+
+    await interaction.clear(fromInput)
+    await interaction.type(fromInput, "客服中心 <service@example.test>")
+    expect(within(section).queryByText(fromError)).not.toBeInTheDocument()
+    expect(fromInput).not.toHaveAttribute("aria-invalid", "true")
+    expect(fromInput).not.toHaveAttribute("aria-describedby")
+    expect(hostInput).toHaveAccessibleDescription(hostError)
+    expect(save).toBeDisabled()
+
+    await interaction.clear(hostInput)
+    await interaction.type(hostInput, "smtp.example.com")
+    expect(within(section).queryByText(hostError)).not.toBeInTheDocument()
+    expect(hostInput).not.toHaveAttribute("aria-invalid", "true")
+    expect(hostInput).not.toHaveAttribute("aria-describedby")
+    expect(save).toBeEnabled()
   })
 
   it("updates the shared bootstrap cache immediately after saving the product name", async () => {
