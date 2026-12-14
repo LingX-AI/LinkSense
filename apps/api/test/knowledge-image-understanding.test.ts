@@ -317,6 +317,7 @@ describe("knowledge image projection", () => {
 
   it("recovers ordered body images when Hybrid omits their docItems but retains placeholders", async () => {
     const input = projectionFixture()
+    hostPicturesInText(input.doclingJson, 0, [0, 1], 1)
     input.hybrid.chunks[0] = {
       ...input.hybrid.chunks[0]!,
       docItems: ["#/texts/0"],
@@ -340,12 +341,137 @@ describe("knowledge image projection", () => {
     expect(text).not.toContain("![IMAGE]")
   })
 
+  it("recovers images in Docling body order instead of picture storage order", async () => {
+    const input = projectionFixture()
+    linkDocumentBody(input.doclingJson, [
+      { ref: "#/texts/0", children: ["#/pictures/1"], pageNumber: 1 },
+      { ref: "#/texts/1", children: ["#/pictures/0"], pageNumber: 2 },
+    ])
+    input.hybrid.chunks = [
+      {
+        ...input.hybrid.chunks[0]!,
+        chunkIndex: 0,
+        text: "Body B ![IMAGE]",
+        rawText: "Body B ![IMAGE]",
+        docItems: ["#/texts/0"],
+        pageNumbers: [1],
+      },
+      {
+        ...input.hybrid.chunks[0]!,
+        chunkIndex: 1,
+        text: "Body A ![IMAGE]",
+        rawText: "Body A ![IMAGE]",
+        docItems: ["#/texts/1"],
+        pageNumbers: [2],
+      },
+    ]
+
+    const projection = await buildImageProjection({
+      ...input,
+      snapshot: createImageUnderstandingSnapshot(null),
+      runtime: null,
+      client: disabledClient(),
+      concurrency: 2,
+      projectionMaximumTokens: 3_000,
+    })
+
+    expect(projection.images.map((image) => image.selfRef)).toEqual([
+      "#/pictures/1",
+      "#/pictures/0",
+    ])
+    expect(projection.chunks[0]?.text).toContain(input.assets[1]!.assetReferenceId)
+    expect(projection.chunks[0]?.text).not.toContain(input.assets[0]!.assetReferenceId)
+    expect(projection.chunks[1]?.text).toContain(input.assets[0]!.assetReferenceId)
+    expect(projection.chunks[1]?.text).not.toContain(input.assets[1]!.assetReferenceId)
+  })
+
+  it("accepts valid body order with an exact anchor after a recovered image", async () => {
+    const input = projectionFixture()
+    linkDocumentBody(input.doclingJson, [
+      { ref: "#/texts/0", children: ["#/pictures/1"], pageNumber: 1 },
+      { ref: "#/pictures/0" },
+    ])
+    input.hybrid.chunks = [
+      {
+        ...input.hybrid.chunks[0]!,
+        chunkIndex: 0,
+        text: "Recovered B ![IMAGE]",
+        rawText: "Recovered B ![IMAGE]",
+        docItems: ["#/texts/0"],
+        pageNumbers: [1],
+      },
+      {
+        ...input.hybrid.chunks[0]!,
+        chunkIndex: 1,
+        text: "Exact A ![IMAGE]",
+        rawText: "Exact A ![IMAGE]",
+        docItems: ["#/pictures/0"],
+        pageNumbers: [2],
+      },
+    ]
+
+    const projection = await buildImageProjection({
+      ...input,
+      snapshot: createImageUnderstandingSnapshot(null),
+      runtime: null,
+      client: disabledClient(),
+      concurrency: 2,
+      projectionMaximumTokens: 3_000,
+    })
+
+    expect(projection.images.map((image) => image.selfRef)).toEqual([
+      "#/pictures/1",
+      "#/pictures/0",
+    ])
+    expect(projection.images.map((image) => image.childChunkIndex)).toEqual([0, 1])
+    expect(projection.chunks[0]?.text).toContain(input.assets[1]!.assetReferenceId)
+    expect(projection.chunks[1]?.text).toContain(input.assets[0]!.assetReferenceId)
+  })
+
+  it("rejects a literal placeholder without Docling source ownership evidence", async () => {
+    const input = projectionFixture()
+    const pictures = Reflect.get(input.doclingJson, "pictures")
+    if (!Array.isArray(pictures)) throw new Error("Missing fixture pictures")
+    pictures.splice(1)
+    input.assets.splice(1)
+    linkDocumentBody(input.doclingJson, [
+      { ref: "#/texts/0", children: [], pageNumber: 1 },
+      { ref: "#/texts/1", children: ["#/pictures/0"], pageNumber: 2 },
+    ])
+    input.hybrid.chunks = [
+      {
+        ...input.hybrid.chunks[0]!,
+        chunkIndex: 0,
+        text: "A literal ![IMAGE] in the source paragraph",
+        rawText: "A literal ![IMAGE] in the source paragraph",
+        docItems: ["#/texts/0"],
+        pageNumbers: [1],
+      },
+    ]
+
+    await expect(
+      buildImageProjection({
+        ...input,
+        snapshot: createImageUnderstandingSnapshot(null),
+        runtime: null,
+        client: disabledClient(),
+        concurrency: 2,
+        projectionMaximumTokens: 3_000,
+      }),
+    ).rejects.toMatchObject({ code: "KNOWLEDGE_IMAGE_POSITION_INVALID" })
+  })
+
   it("bounds recovered images by the surrounding exact chunk anchors", async () => {
     const input = projectionFixture()
     const thirdUri = "artifacts/third.png"
     const pictures = Reflect.get(input.doclingJson, "pictures")
     if (!Array.isArray(pictures)) throw new Error("Missing fixture pictures")
     pictures.push(picture(2, thirdUri, 3))
+    linkDocumentBody(input.doclingJson, [
+      { ref: "#/pictures/0" },
+      { ref: "#/texts/0", children: ["#/pictures/1"], pageNumber: 2 },
+      { ref: "#/pictures/2" },
+    ])
     input.assets.push({
       assetReferenceId: createAssetReferenceId({
         originalSha256: ORIGINAL_SHA256,
@@ -788,7 +914,7 @@ function projectionFixture(): {
 }
 
 function doclingDocument(pictures: Record<string, unknown>[]) {
-  return {
+  const document = {
     schema_name: "DoclingDocument",
     version: "1.12.0",
     name: "resume",
@@ -796,7 +922,7 @@ function doclingDocument(pictures: Record<string, unknown>[]) {
     body: root("body"),
     furniture: root("furniture"),
     groups: [],
-    texts: [],
+    texts: [] as Record<string, unknown>[],
     pictures,
     tables: [],
     key_value_items: [],
@@ -804,6 +930,91 @@ function doclingDocument(pictures: Record<string, unknown>[]) {
     field_regions: [],
     field_items: [],
     pages: {},
+  }
+  linkDocumentBody(
+    document,
+    pictures.map((item) => ({ ref: String(item.self_ref) })),
+  )
+  return document
+}
+
+function hostPicturesInText(
+  document: Record<string, unknown>,
+  textIndex: number,
+  pictureIndexes: number[],
+  pageNumber: number,
+) {
+  linkDocumentBody(document, [
+    {
+      ref: `#/texts/${textIndex}`,
+      children: pictureIndexes.map((index) => `#/pictures/${index}`),
+      pageNumber,
+    },
+  ])
+}
+
+function linkDocumentBody(
+  document: Record<string, unknown>,
+  entries: Array<{ ref: string; children?: string[]; pageNumber?: number }>,
+) {
+  const body = Reflect.get(document, "body") as Record<string, unknown>
+  body.children = entries.map((entry) => ({ $ref: entry.ref }))
+  for (const entry of entries) {
+    if (entry.children) {
+      const texts = Reflect.get(document, "texts")
+      if (!Array.isArray(texts)) throw new Error("Missing fixture texts")
+      const textIndex = Number(entry.ref.split("/").at(-1))
+      texts[textIndex] = textItem(textIndex, entry.pageNumber ?? 1)
+    }
+    const node = resolveFixtureRef(document, entry.ref)
+    node.parent = { $ref: "#/body" }
+    if (entry.children) {
+      node.children = entry.children.map((ref) => ({ $ref: ref }))
+      for (const childRef of entry.children) {
+        resolveFixtureRef(document, childRef).parent = { $ref: entry.ref }
+      }
+    }
+  }
+}
+
+function resolveFixtureRef(
+  document: Record<string, unknown>,
+  ref: string,
+): Record<string, unknown> {
+  let current: unknown = document
+  for (const token of ref.slice(2).split("/")) {
+    current = Array.isArray(current)
+      ? current[Number(token)]
+      : Reflect.get(current as Record<string, unknown>, token)
+  }
+  if (typeof current !== "object" || current === null) {
+    throw new Error(`Unresolvable fixture ref ${ref}`)
+  }
+  return current as Record<string, unknown>
+}
+
+function textItem(index: number, pageNumber: number) {
+  return {
+    self_ref: `#/texts/${index}`,
+    parent: null,
+    children: [],
+    content_layer: "body",
+    label: "text",
+    prov: [
+      {
+        page_no: pageNumber,
+        charspan: [0, 0],
+        bbox: {
+          l: 0,
+          t: 0,
+          r: 10,
+          b: 10,
+          coord_origin: "TOPLEFT",
+        },
+      },
+    ],
+    text: `Hosting text ${index}`,
+    orig: `Hosting text ${index}`,
   }
 }
 

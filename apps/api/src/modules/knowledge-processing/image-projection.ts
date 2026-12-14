@@ -279,17 +279,18 @@ function collectImageContexts(
     exactChunks.set(candidate.selfRef, matches[0]!)
   }
 
-  const recoveredChunks = recoverUnchunkedBodyImages(
+  const recovery = recoverUnchunkedBodyImages(
+    document,
     candidates,
     exactChunks,
     unchunkedBody,
     chunks,
   )
   const contexts: ImageContext[] = []
-  for (const candidate of candidates) {
+  for (const candidate of recovery.orderedCandidates) {
     const chunk =
       exactChunks.get(candidate.selfRef) ??
-      recoveredChunks.get(candidate.selfRef)
+      recovery.recoveredChunks.get(candidate.selfRef)
     if (!chunk) continue
     contexts.push({
       selfRef: candidate.selfRef,
@@ -303,60 +304,104 @@ function collectImageContexts(
   return { candidates, contexts }
 }
 
+type RecoveredImageAssignments = {
+  recoveredChunks: ReadonlyMap<string, HybridChunk>
+  orderedCandidates: readonly ImageCandidate[]
+}
+
 /**
  * Some Hybrid results retain image placeholders but omit the corresponding
- * picture docItems. Recover only placeholder-only chunks whose total coverage
- * and document order are unambiguous; every other shape remains fail-closed.
+ * picture docItems. Recovery requires both Docling body ownership evidence and
+ * reading-order evidence; storage order and placeholder counts alone are not
+ * sufficient to associate an image with a chunk.
  */
 function recoverUnchunkedBodyImages(
+  document: Record<string, unknown>,
   candidates: readonly ImageCandidate[],
   exactChunks: ReadonlyMap<string, HybridChunk>,
   unchunkedBody: readonly ImageCandidate[],
   chunks: readonly HybridChunk[],
-): Map<string, HybridChunk> {
-  const recovered = new Map<string, HybridChunk>()
-  if (unchunkedBody.length === 0) return recovered
+): RecoveredImageAssignments {
+  const recoveredChunks = new Map<string, HybridChunk>()
+  if (unchunkedBody.length === 0) {
+    return { recoveredChunks, orderedCandidates: candidates }
+  }
 
-  const placeholderChunks: HybridChunk[] = []
+  const candidateRefs = new Set(candidates.map((candidate) => candidate.selfRef))
+  const hierarchy = readDoclingBodyHierarchy(document, candidateRefs)
+  const bodyCandidates = candidates.filter((candidate) =>
+    candidate.contentLayer === "body",
+  )
+  if (
+    bodyCandidates.some(
+      (candidate) => !hierarchy.positions.has(candidate.selfRef),
+    )
+  ) {
+    throw invalidPosition()
+  }
+
+  const readingOrder = bodyCandidates.sort(
+    (left, right) =>
+      hierarchy.positions.get(left.selfRef)! -
+      hierarchy.positions.get(right.selfRef)!,
+  )
+  const remainingCandidates = candidates.filter(
+    (candidate) => candidate.contentLayer !== "body",
+  )
+  const unchunkedRefs = new Set(
+    unchunkedBody.map((candidate) => candidate.selfRef),
+  )
+
   for (const chunk of chunks) {
     const hasExactImage = chunk.docItems.some((selfRef) =>
       exactChunks.has(selfRef),
     )
     const rawCount = countPlaceholders(chunk.rawText)
     const textCount = countPlaceholders(chunk.text)
-    if (!hasExactImage && rawCount > 0) {
-      if (rawCount !== textCount) throw invalidPosition()
-      for (let index = 0; index < rawCount; index += 1) {
-        placeholderChunks.push(chunk)
+    if (hasExactImage || rawCount === 0) continue
+    if (rawCount !== textCount) throw invalidPosition()
+
+    const evidence = new Set<string>()
+    for (const docItem of chunk.docItems) {
+      const descendants = hierarchy.descendantCandidates.get(docItem)
+      if (!descendants) throw invalidPosition()
+      for (const selfRef of descendants) {
+        if (exactChunks.has(selfRef) || evidence.has(selfRef)) {
+          throw invalidPosition()
+        }
+        if (unchunkedRefs.has(selfRef)) evidence.add(selfRef)
       }
     }
+    const orderedEvidence = [...evidence].sort(
+      (left, right) =>
+        hierarchy.positions.get(left)! - hierarchy.positions.get(right)!,
+    )
+    if (orderedEvidence.length !== rawCount) throw invalidPosition()
+    for (const selfRef of orderedEvidence) {
+      if (recoveredChunks.has(selfRef)) throw invalidPosition()
+      recoveredChunks.set(selfRef, chunk)
+    }
   }
-  if (placeholderChunks.length !== unchunkedBody.length) {
-    throw invalidPosition()
-  }
+  if (recoveredChunks.size !== unchunkedBody.length) throw invalidPosition()
 
-  const unchunkedRefs = new Set(
-    unchunkedBody.map((candidate) => candidate.selfRef),
-  )
-  const nextExactChunkIndexes = new Array<number | null>(candidates.length)
+  const nextExactChunkIndexes = new Array<number | null>(readingOrder.length)
   let nextExactChunkIndex: number | null = null
-  for (let index = candidates.length - 1; index >= 0; index -= 1) {
+  for (let index = readingOrder.length - 1; index >= 0; index -= 1) {
     nextExactChunkIndexes[index] = nextExactChunkIndex
-    const exact = exactChunks.get(candidates[index]!.selfRef)
+    const exact = exactChunks.get(readingOrder[index]!.selfRef)
     if (exact) nextExactChunkIndex = exact.chunkIndex
   }
 
   let previousExactChunkIndex: number | null = null
-  let placeholderIndex = 0
-  for (const [index, candidate] of candidates.entries()) {
+  for (const [index, candidate] of readingOrder.entries()) {
     const exact = exactChunks.get(candidate.selfRef)
     if (exact) {
       previousExactChunkIndex = exact.chunkIndex
       continue
     }
     if (!unchunkedRefs.has(candidate.selfRef)) continue
-    const chunk = placeholderChunks[placeholderIndex]!
-    placeholderIndex += 1
+    const chunk = recoveredChunks.get(candidate.selfRef)
+    if (!chunk) throw invalidPosition()
     const next = nextExactChunkIndexes[index] ?? null
     if (
       (previousExactChunkIndex !== null &&
@@ -365,9 +410,91 @@ function recoverUnchunkedBodyImages(
     ) {
       throw invalidPosition()
     }
-    recovered.set(candidate.selfRef, chunk)
   }
-  return recovered
+
+  return {
+    recoveredChunks,
+    orderedCandidates: [...readingOrder, ...remainingCandidates],
+  }
+}
+
+type DoclingBodyHierarchy = {
+  positions: ReadonlyMap<string, number>
+  descendantCandidates: ReadonlyMap<string, readonly string[]>
+}
+
+function readDoclingBodyHierarchy(
+  document: Record<string, unknown>,
+  candidateRefs: ReadonlySet<string>,
+): DoclingBodyHierarchy {
+  const positions = new Map<string, number>()
+  const descendantCandidates = new Map<string, readonly string[]>()
+  const visited = new Set<string>()
+  let position = 0
+
+  const traverse = (selfRef: string, expectedParent: string): readonly string[] => {
+    if (visited.has(selfRef)) throw invalidPosition()
+    visited.add(selfRef)
+    const node = resolveDoclingNode(document, selfRef)
+    if (readDoclingRef(Reflect.get(node, "parent")) !== expectedParent) {
+      throw invalidPosition()
+    }
+    positions.set(selfRef, position)
+    position += 1
+
+    const descendants: string[] = candidateRefs.has(selfRef) ? [selfRef] : []
+    const children = Reflect.get(node, "children")
+    if (!Array.isArray(children)) throw invalidPosition()
+    for (const child of children) {
+      const childRef = readDoclingRef(child)
+      descendants.push(...traverse(childRef, selfRef))
+    }
+    descendantCandidates.set(selfRef, descendants)
+    return descendants
+  }
+
+  const body = resolveDoclingNode(document, "#/body")
+  const children = Reflect.get(body, "children")
+  if (!Array.isArray(children)) throw invalidPosition()
+  for (const child of children) {
+    traverse(readDoclingRef(child), "#/body")
+  }
+  return { positions, descendantCandidates }
+}
+
+function resolveDoclingNode(
+  document: Record<string, unknown>,
+  selfRef: string,
+): Record<string, unknown> {
+  if (!selfRef.startsWith("#/")) throw invalidPosition()
+  let current: unknown = document
+  for (const rawToken of selfRef.slice(2).split("/")) {
+    const token = rawToken.replaceAll("~1", "/").replaceAll("~0", "~")
+    if (Array.isArray(current)) {
+      if (!/^\d+$/u.test(token)) throw invalidPosition()
+      const index = Number(token)
+      if (!Number.isSafeInteger(index) || index >= current.length) {
+        throw invalidPosition()
+      }
+      current = current[index]
+    } else {
+      if (!isRecord(current) || !Object.hasOwn(current, token)) {
+        throw invalidPosition()
+      }
+      current = Reflect.get(current, token)
+    }
+  }
+  if (!isRecord(current) || Reflect.get(current, "self_ref") !== selfRef) {
+    throw invalidPosition()
+  }
+  return current
+}
+
+function readDoclingRef(value: unknown): string {
+  if (!isRecord(value) || typeof value.$ref !== "string") {
+    throw invalidPosition()
+  }
+  return value.$ref
 }
 
 function mapAssets(
