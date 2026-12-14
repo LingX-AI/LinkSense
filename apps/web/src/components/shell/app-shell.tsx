@@ -53,6 +53,7 @@ import {
 } from "@/api/contracts"
 import { getErrorMessage } from "@/api/error-message"
 import { useAuth } from "@/app/auth-state"
+import { isDesktopEditor } from "@/app/desktop-editor"
 import { SidebarDesktopTasks } from "@/features/desktop-handoff/sidebar-desktop-tasks"
 import { useProductName } from "@/app/product-branding"
 import { useSignOutConfirmation } from "@/components/auth/use-sign-out-confirmation"
@@ -1551,6 +1552,23 @@ function AppSidebarContent({
 }
 
 export function AppShell() {
+  const { pathname } = useLocation()
+  if (isDesktopEditor(pathname)) {
+    // Leave the sidebar and its polling, global search and mobile drawer unmounted.
+    return (
+      <div className="shell-content @container/shell-content relative flex h-svh min-h-0 min-w-0 flex-col overflow-hidden">
+        <main
+          id="main-content"
+          className="app-main min-h-0 flex-1 max-md:[&_[data-slot=page-top-bar]]:pl-4"
+          data-compact-top-bar={
+            isInteractiveApplicationRunPath(pathname) || undefined
+          }
+        >
+          <Outlet />
+        </main>
+      </div>
+    )
+  }
   return (
     <ShellHeaderActionsProvider>
       <AppShellContent />

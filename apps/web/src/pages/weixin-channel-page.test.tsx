@@ -1,6 +1,7 @@
 import { formLabelPattern } from "@/features/admin/required-field-label.test-helper"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import {
+  act,
   cleanup,
   render,
   screen,
@@ -87,6 +88,37 @@ describe("WeixinChannelPage", () => {
       )
     }
     expect(rows[4].nextElementSibling).toBeNull()
+  })
+
+  it("keeps an incomplete desktop pairing code private when navigation is cancelled", async () => {
+    const url = window.location.href
+    window.history.replaceState(null, "", "/settings/weixin")
+    window.sessionStorage.setItem("linksense.desktopEditor", "1")
+    try {
+      vi.mocked(apiRequest).mockImplementation(async (path) => {
+        if (["/weixin", "/feishu", "/bot-channels"].includes(path)) {
+          return { items: [] }
+        }
+        if (path === "/weixin/login-sessions" || path === `/weixin/login-sessions/${LOGIN_ID}`) {
+          return loginSession("verification_required")
+        }
+        throw new Error(`Unexpected request: ${path}`)
+      })
+      const user = userEvent.setup()
+      renderPage()
+      await user.click(await findChannelButton("微信", "连接"))
+      const pairing = await screen.findByRole("textbox", { name: "手机微信显示的配对码" })
+      await user.type(pairing, "1")
+      await act(async () => {
+        expect(window.dispatchEvent(new Event("linksense:settings:leave", { cancelable: true }))).toBe(false)
+      })
+      await user.click(await screen.findByRole("button", { name: "留在此页" }))
+      expect(pairing).toHaveValue("1")
+      expect(vi.mocked(apiRequest).mock.calls.some(([path]) => path.endsWith("/verification"))).toBe(false)
+    } finally {
+      window.history.replaceState(null, "", url)
+      window.sessionStorage.removeItem("linksense.desktopEditor")
+    }
   })
 
   it("starts QR login and submits a pairing code without handling protocol credentials", async () => {

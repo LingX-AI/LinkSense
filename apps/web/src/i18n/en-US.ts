@@ -523,6 +523,8 @@ export const enUS = {
     unsavedChangesTitle: "Discard Unsaved Changes?",
     unsavedChangesDescription:
       "Your unsaved custom instructions will be lost if you leave this page.",
+    unsavedFormDescription:
+      "If you leave this page, your unsaved changes will be lost.",
     stayOnPage: "Stay on Page",
     discardChanges: "Discard Changes",
     memory: "Personal memory",

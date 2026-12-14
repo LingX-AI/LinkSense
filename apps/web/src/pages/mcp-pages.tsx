@@ -32,6 +32,7 @@ import {
 import { StatusBanner } from "@/components/feedback/status-banner"
 import { McpLogo } from "@/components/capabilities/capability-library-item"
 import { FieldShell } from "@/components/forms/form-field"
+import { SettingsLeaveDialog } from "@/components/settings/settings-leave-dialog"
 import { PageLayout } from "@/components/shell/page-layout"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
@@ -465,6 +466,23 @@ export function McpManagementPage() {
           (authType !== "api_key" || apiKeyHeader.trim())
         ))
 
+  const editorDirty =
+    editorOpen &&
+    (name !== (editing?.name ?? "") ||
+      transport !== (editing?.transport ?? "streamable_http") ||
+      startupTimeout !==
+        String(editing?.startup_timeout_seconds ?? mcpDefaultStartupTimeoutSeconds) ||
+      toolTimeout !==
+        String(editing?.tool_timeout_seconds ?? mcpDefaultToolTimeoutSeconds) ||
+      (transport === "stdio"
+        ? stdioConfigurationJson !==
+          (editing ? serializeStdioConfiguration(editing) : STDIO_CONFIGURATION_EXAMPLE)
+        : url !== (editing?.url ?? "") ||
+          authType !== (editing?.auth_type ?? "none") ||
+          apiKeyHeader !== (editing?.api_key_header ?? "X-API-Key") ||
+          httpAcknowledged !== (editing?.insecure_http_acknowledged ?? false) ||
+          credential !== ""))
+
   const servers = serversQuery.data?.items ?? []
 
   return (
@@ -617,6 +635,7 @@ export function McpManagementPage() {
           closeLabel={t("common.close")}
           className="flex min-w-0 flex-col"
         >
+          <SettingsLeaveDialog dirty={editorDirty} pending={saveMutation.isPending} />
           <DialogHeader>
             <DialogTitle>
               {t(editing ? "mcp.editTitle" : "mcp.createTitle")}

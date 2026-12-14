@@ -483,6 +483,7 @@ export const zhCN = {
     customInstructionsSaved: "自定义指令已保存",
     unsavedChangesTitle: "放弃未保存的修改？",
     unsavedChangesDescription: "离开此页面后，尚未保存的自定义指令将会丢失。",
+    unsavedFormDescription: "离开此页面后，尚未保存的修改将会丢失。",
     stayOnPage: "留在此页",
     discardChanges: "放弃修改",
     memory: "个人记忆",

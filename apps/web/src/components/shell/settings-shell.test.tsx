@@ -8,7 +8,7 @@ import {
 } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { MemoryRouter, Route, Routes } from "react-router-dom"
+import { Link, MemoryRouter, Route, Routes } from "react-router-dom"
 
 import { SettingsShell } from "@/components/shell/settings-shell"
 import {
@@ -37,6 +37,7 @@ describe("SettingsShell administrator navigation", () => {
 
   afterEach(() => {
     cleanup()
+    window.sessionStorage.removeItem("linksense.desktopEditor")
     vi.restoreAllMocks()
   })
 
@@ -168,6 +169,93 @@ describe("SettingsShell administrator navigation", () => {
     expect(footer).toHaveClass("shell-attribution", "shrink-0")
     expect(footer).not.toHaveClass("h-8", "h-12", "md:h-16", "fixed")
     expect(attribution).not.toHaveClass("fixed")
+  })
+
+  it("shows the personal settings form without a second sidebar in the desktop editor", () => {
+    render(
+      <MemoryRouter initialEntries={["/settings/profile?desktop_settings=1"]}>
+        <Routes>
+          <Route element={<SettingsShell />}>
+            <Route path="/settings/profile" element={<h1>个人资料</h1>} />
+          </Route>
+        </Routes>
+      </MemoryRouter>
+    )
+
+    expect(
+      within(screen.getByRole("main")).getByRole("heading", {
+        name: "个人资料",
+      })
+    ).toBeVisible()
+    expect(screen.queryByRole("navigation", { name: "个人" })).toBeNull()
+  })
+
+  it("uses the latest desktop selection without a reload and ignores unlisted paths", async () => {
+    window.sessionStorage.setItem("linksense.desktopEditor", "1")
+    render(
+      <MemoryRouter initialEntries={["/settings/security?desktop_settings=1"]}>
+        <Routes>
+          <Route element={<SettingsShell />}>
+            <Route path="/settings/security" element={<h1>安全</h1>} />
+            <Route path="/settings/mask" element={<h1>隐私脱敏</h1>} />
+          </Route>
+        </Routes>
+      </MemoryRouter>
+    )
+    const go = (detail: string) =>
+      window.dispatchEvent(
+        new CustomEvent("linksense:settings", { detail, cancelable: true })
+      )
+    expect(go("/admin/models")).toBe(true)
+    expect(go("https://example.org/settings/mask")).toBe(true)
+    await act(async () => {
+      expect(go("/settings/mask")).toBe(false)
+      expect(go("/settings/security")).toBe(false)
+      expect(go("/settings/mask")).toBe(false)
+    })
+    expect(screen.getByRole("heading", { name: "隐私脱敏" })).toBeVisible()
+    expect(screen.queryByRole("navigation", { name: "个人" })).toBeNull()
+  })
+
+  it("keeps the single column on a personal settings link without the launch query", async () => {
+    window.sessionStorage.setItem("linksense.desktopEditor", "1")
+    render(
+      <MemoryRouter initialEntries={["/settings/profile?desktop_settings=1"]}>
+        <Routes>
+          <Route element={<SettingsShell />}>
+            <Route
+              path="/settings/profile"
+              element={<Link to="/settings/quota">额度</Link>}
+            />
+            <Route path="/settings/quota" element={<h1>额度使用</h1>} />
+          </Route>
+        </Routes>
+      </MemoryRouter>
+    )
+    await userEvent.setup().click(screen.getByRole("link", { name: "额度" }))
+    expect(screen.getByRole("heading", { name: "额度使用" })).toBeVisible()
+    expect(screen.queryByRole("navigation", { name: "个人" })).toBeNull()
+    expect(document.querySelector(".settings-mobile-header")).toBeNull()
+  })
+
+  it("keeps administration navigation even with a desktop editor session", () => {
+    window.sessionStorage.setItem("linksense.desktopEditor", "1")
+    render(
+      <MemoryRouter initialEntries={["/admin/models"]}>
+        <SettingsShell />
+      </MemoryRouter>
+    )
+    expect(screen.getByRole("navigation", { name: "管理" })).toBeInTheDocument()
+  })
+
+  it("retains the regular settings navigation for administration routes", () => {
+    render(
+      <MemoryRouter initialEntries={["/admin/models?desktop_settings=1"]}>
+        <SettingsShell />
+      </MemoryRouter>
+    )
+
+    expect(screen.getByRole("navigation", { name: "管理" })).toBeInTheDocument()
   })
 
   it("places personal quota immediately after the profile", () => {

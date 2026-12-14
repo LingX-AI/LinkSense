@@ -793,6 +793,8 @@ export const ptBR = {
     unsavedChangesTitle: "Descartar alterações não salvas?",
     unsavedChangesDescription:
       "Suas instruções personalizadas não salvas serão perdidas se você sair desta página.",
+    unsavedFormDescription:
+      "Se você sair desta página, perderá as alterações não salvas.",
     stayOnPage: "Permanecer na página",
     discardChanges: "Descartar alterações",
     memory: "Memória pessoal",

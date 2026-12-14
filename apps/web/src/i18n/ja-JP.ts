@@ -783,6 +783,7 @@ export const jaJP = {
     unsavedChangesTitle: "未保存の変更を破棄しますか？",
     unsavedChangesDescription:
       "このページを離れると、未保存のカスタム指示は失われます。",
+    unsavedFormDescription: "このページを離れると、保存していない変更は失われます。",
     stayOnPage: "ページにとどまる",
     discardChanges: "変更を破棄",
     memory: "個人メモリ",

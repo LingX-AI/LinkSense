@@ -1,4 +1,5 @@
 import { workspaceUiDemoMessages } from "@/features/ui-demo/messages"
+import { isDesktopEditor } from "@/app/desktop-editor"
 import { browserPanelMessages } from "@/features/browser-panel/messages"
 import { monitoringMessages } from "@/features/automations/monitoring-messages"
 import { automationNotificationMessages } from "@/features/conversations/automation-notification-messages"
@@ -267,8 +268,18 @@ async function changeDisplayedLanguage(language: SupportedLanguage) {
 
 export async function setAppLanguage(
   language: SupportedLanguage,
-  options: { persist?: boolean } = {}
+  options: { persist?: boolean; userInitiated?: boolean } = {}
 ) {
+  // Session restoration and background profile refreshes supply the account
+  // locale. Keep the host's language until the user explicitly picks another.
+  if (
+    options.persist !== false &&
+    !options.userInitiated &&
+    isDesktopEditor(window.location.pathname)
+  ) {
+    const preferred = getStoredLanguagePreference()
+    if (preferred) return changeDisplayedLanguage(preferred)
+  }
   const revision =
     options.persist === false || nativeLanguageSync === null
       ? null

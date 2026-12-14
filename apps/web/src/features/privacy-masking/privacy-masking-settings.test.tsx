@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react"
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
@@ -51,6 +51,51 @@ function renderPage() {
 }
 
 describe("privacy masking settings page", () => {
+  it("keeps a desktop masking draft on Escape and stops prompting after save", async () => {
+    const url = window.location.href
+    window.history.replaceState(null, "", "/settings/mask")
+    window.sessionStorage.setItem("linksense.desktopEditor", "1")
+    try {
+      await i18n.changeLanguage("zh-CN")
+      const interaction = userEvent.setup()
+      const request = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        if (isActivityRequest(input)) return emptyActivity()
+        if (init?.method === "PUT") {
+          const { settings } = updatePrivacyMaskingSettingsSchema.parse(
+            JSON.parse(String(init.body))
+          )
+          return envelope({ revision: 1, settings })
+        }
+        return envelope({ revision: 0, settings: defaultPrivacyMaskingSettings })
+      })
+      vi.stubGlobal("fetch", request)
+      renderPage()
+      const leave = () =>
+        window.dispatchEvent(
+          new Event("linksense:settings:leave", { cancelable: true })
+        )
+      const toggle = await screen.findByRole("switch", {
+        name: i18n.t("settings.privacyMaskingEnabled"),
+      })
+      const save = screen.getByRole("button", { name: i18n.t("settings.privacyMaskingSave") })
+      expect(leave()).toBe(true)
+      await interaction.click(toggle)
+      await act(async () => expect(leave()).toBe(false))
+      expect(await screen.findByRole("alertdialog")).toBeVisible()
+      await interaction.keyboard("{Escape}")
+      expect(screen.queryByRole("alertdialog")).toBeNull()
+      expect(toggle).toBeChecked()
+      expect(save).toBeEnabled()
+      await interaction.click(save)
+      await waitFor(() => expect(save).toBeDisabled())
+      await waitFor(() => expect(leave()).toBe(true))
+      expect(request.mock.calls.filter(([, init]) => init?.method === "PUT")).toHaveLength(1)
+    } finally {
+      window.history.replaceState(null, "", url)
+      window.sessionStorage.removeItem("linksense.desktopEditor")
+    }
+  })
+
   it.each([
     ["zh-CN", /不保护自动标题/u],
     ["en-US", /does not protect automatic titles/u],

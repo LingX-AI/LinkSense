@@ -284,6 +284,8 @@ export const settingsResources = {
     unsavedChangesTitle: "Abandonner les modifications non enregistrées ?",
     unsavedChangesDescription:
       "Les modifications non enregistrées de vos instructions personnalisées seront perdues si vous quittez cette page.",
+    unsavedFormDescription:
+      "Si vous quittez cette page, vos modifications non enregistrées seront perdues.",
     stayOnPage: "Rester sur la page",
     discardChanges: "Abandonner les modifications",
     memory: "Mémoire personnelle",

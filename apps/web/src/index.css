@@ -5,6 +5,7 @@
 @import "@fontsource-variable/noto-sans-sc/wght.css";
 @import "react-calendar-heatmap/dist/styles.css";
 @import "katex/dist/katex.min.css";
+@import "./styles/linksense-tokens.css";
 
 @source "../node_modules/pptx-react-viewer/dist/*.mjs";
 @source "../node_modules/streamdown/dist/*.js";
@@ -181,22 +182,22 @@
   --app-safe-area-right: env(safe-area-inset-right, 0px);
   --app-safe-area-bottom: env(safe-area-inset-bottom, 0px);
   --app-safe-area-left: env(safe-area-inset-left, 0px);
-  --background: #ffffff;
-  --foreground: #1c2238;
-  --card: #ffffff;
+  --background: var(--ls-canvas);
+  --foreground: var(--ls-text);
+  --card: var(--ls-card);
   --card-soft: color-mix(in oklab, var(--muted) 40%, transparent);
   --card-subtle: var(--app-activity-surface);
   --card-foreground: #1c2238;
   --popover: #ffffff;
   --popover-foreground: #1c2238;
-  --primary: #0874ff;
+  --primary: var(--ls-primary);
   /* White 14px labels need 4.5:1; the unmodified brand blue is 4.24:1. */
-  --primary-action: #0070f5;
-  --primary-foreground: #ffffff;
+  --primary-action: var(--ls-primary-action);
+  --primary-foreground: var(--ls-primary-foreground);
   --secondary: #f5f7fa;
   --secondary-foreground: #1c2238;
   --muted: #f3f5f8;
-  --muted-foreground: #626e86;
+  --muted-foreground: var(--ls-muted);
   --placeholder-foreground: color-mix(
     in srgb,
     var(--muted-foreground) 78%,
@@ -214,21 +215,21 @@
   --destructive-foreground: #ffffff;
   --success: #07c160;
   --warning: #ca8a04;
-  --border: #e5e8f0;
-  --input: #e5e8f0;
+  --border: var(--ls-border);
+  --input: var(--ls-border);
   --field: #ffffff;
   --field-focus: #ffffff;
   --ring: #6288dd;
   --input-focus-border: var(--ring);
   --radius: 0.5rem;
   /* Shared radius for cards and grouped content surfaces. */
-  --app-card-radius: 12px;
+  --app-card-radius: var(--ls-card-radius);
   --sidebar: #f7f8fa;
   --sidebar-foreground: #1c2238;
   --sidebar-primary: var(--primary);
   --sidebar-primary-foreground: #ffffff;
   --sidebar-accent: #e9f1ff;
-  --sidebar-selection-border: #c9dbf5;
+  --sidebar-selection-border: var(--ls-selection-border);
   --sidebar-accent-foreground: #1c2238;
   --sidebar-border: #e5e8f0;
   --sidebar-ring: var(--ring);
@@ -296,8 +297,8 @@
   --app-ui-compact-line-height: calc(var(--app-ui-font-size) + 6px);
   --app-ui-copy-line-height: calc(var(--app-ui-font-size) + 8px);
   --app-ui-reading-line-height: var(--app-ui-copy-line-height);
-  --app-canvas: #ffffff;
-  --app-sidebar: #f7f8fa;
+  --app-canvas: var(--ls-canvas);
+  --app-sidebar: var(--ls-sidebar);
   --app-sidebar-muted: #64728b;
   --app-sidebar-icon: #8b95b4;
   --app-sidebar-action: #69758d;
@@ -412,7 +413,7 @@
     0 0 0 1px var(--word-preview-page-edge),
     0 8px 18px -14px rgb(32 32 32 / 16%), 0 1px 2px rgb(32 32 32 / 4%);
   --app-border: #e5e8f0;
-  --app-divider: #e7eaf1;
+  --app-divider: var(--ls-divider);
   --app-avatar: #dedede;
   --app-avatar-foreground: #343434;
   --app-agent-mark: #292929;
@@ -435,16 +436,16 @@
   --stop-foreground: #ffffff;
   --primary-hover: #0065df;
   --input-hover: #c9d8f0;
-  --app-heading: #171b40;
+  --app-heading: var(--ls-heading);
   --app-dialog-overlay: rgb(23 27 64 / 40%);
   --app-dialog-shadow: 0 4px 12px rgb(27 39 69 / 8%);
 }
 
 .dark {
   color-scheme: dark;
-  --background: #141414;
-  --foreground: #d8d8d8;
-  --card: #202020;
+  --background: var(--ls-canvas);
+  --foreground: var(--ls-text);
+  --card: var(--ls-card);
   --card-soft: var(--card);
   --card-subtle: var(--card);
   --card-foreground: #d8d8d8;
@@ -452,13 +453,13 @@
   --app-task-overview-muted: var(--muted-foreground);
   --app-task-overview-icon: var(--foreground);
   --popover-foreground: #d8d8d8;
-  --primary: #8bb6ff;
-  --primary-action: var(--primary);
-  --primary-foreground: #142447;
+  --primary: var(--ls-primary);
+  --primary-action: var(--ls-primary-action);
+  --primary-foreground: var(--ls-primary-foreground);
   --secondary: #282828;
   --secondary-foreground: #d8d8d8;
   --muted: #282828;
-  --muted-foreground: #adb6c8;
+  --muted-foreground: var(--ls-muted);
   --accent: #293347;
   --accent-foreground: #d8d8d8;
   --home-icon-shadow: 0 2px 4px rgb(0 0 0 / 13%);
@@ -471,8 +472,8 @@
   --destructive-foreground: #201414;
   --success: #07c160;
   --warning: #facc15;
-  --border: #383e4b;
-  --input: #383e4b;
+  --border: var(--ls-border);
+  --input: var(--ls-border);
   --field: #202020;
   --field-focus: #202020;
   --ring: #8badf0;
@@ -482,13 +483,13 @@
   --sidebar-primary: #8bb6ff;
   --sidebar-primary-foreground: #142447;
   --sidebar-accent: #293347;
-  --sidebar-selection-border: #435a7e;
+  --sidebar-selection-border: var(--ls-selection-border);
   --sidebar-accent-foreground: #d8d8d8;
   --sidebar-border: #383e4b;
   --sidebar-ring: var(--ring);
 
-  --app-canvas: #141414;
-  --app-sidebar: #202020;
+  --app-canvas: var(--ls-canvas);
+  --app-sidebar: var(--ls-sidebar);
   --app-sidebar-muted: #adb6c8;
   --app-sidebar-icon: #adb6c8;
   --app-sidebar-action: var(--app-sidebar-icon);
@@ -582,7 +583,7 @@
     0 0 0 1px var(--word-preview-page-edge), 0 10px 22px -18px rgb(0 0 0 / 30%),
     0 1px 2px rgb(0 0 0 / 14%);
   --app-border: #383e4b;
-  --app-divider: #383e4b;
+  --app-divider: var(--ls-divider);
   --app-avatar: #363636;
   --app-avatar-foreground: #e4e4e4;
   --app-agent-mark: #e8e8e8;
@@ -602,7 +603,7 @@
   --stop-foreground: #ffffff;
   --primary-hover: #a5c7ff;
   --input-hover: #69758d;
-  --app-heading: #eef1f8;
+  --app-heading: var(--ls-heading);
   --app-dialog-overlay: rgb(0 0 0 / 65%);
   --app-dialog-shadow: 0 4px 20px rgb(0 0 0 / 32%);
 }
@@ -8968,6 +8969,10 @@ button.annotation-hover-file:focus-visible {
   padding: var(--app-safe-area-top) var(--app-safe-area-right)
     var(--app-safe-area-bottom) var(--app-safe-area-left);
   background: var(--app-canvas);
+}
+
+.settings-shell-desktop-editor {
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .settings-sidebar {
