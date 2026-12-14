@@ -316,6 +316,18 @@ ipcMain.handle('browser:command', async (event, taskId: string, command: Browser
   assertBrowserSender(event)
   return browserHost.command(taskId, command)
 })
+ipcMain.handle('codex:windows-sandbox-status', event => {
+  assertBrowserSender(event)
+  if (process.platform !== 'win32') return 'failed'
+  return codexHost.windowsSandbox.read()
+})
+ipcMain.handle('codex:windows-sandbox-setup', event => {
+  assertBrowserSender(event)
+  if (process.platform !== 'win32' || !browserHost.device.available) return 'failed'
+  const workspace = path.join(app.getPath('userData'), 'projectless')
+  mkdirSync(workspace, { recursive: true })
+  return codexHost.windowsSandbox.setup(workspace)
+})
 ipcMain.handle('computer:status', event => {
   assertBrowserSender(event)
   return computerHost.status()
@@ -428,7 +440,16 @@ function startCore(): CoreClient {
     ...(existsSync(userGitConfig) ? { GIT_CONFIG_GLOBAL: userGitConfig } : {}),
     ...browserHost.environment(),
   }
-  codexHost.setEnvironment(runtimeEnv)
+  // The inventory process does not inherit the shell. Windows setup needs the
+  // system utilities and per-user temporary directory, not provider credentials.
+  const inventoryEnv: NodeJS.ProcessEnv = { ...runtimeEnv }
+  if (process.platform === 'win32') {
+    for (const key of ['SystemRoot', 'PATH', 'PATHEXT', 'ComSpec', 'TEMP', 'TMP', 'LOCALAPPDATA',
+      'APPDATA', 'ProgramData', 'ProgramFiles', 'ProgramFiles(x86)', 'USERNAME', 'USERDOMAIN']) {
+      if (process.env[key]) inventoryEnv[key] = process.env[key]
+    }
+  }
+  codexHost.setEnvironment(inventoryEnv)
   const args = [
     '--data-dir',
     dataDir,

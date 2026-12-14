@@ -543,6 +543,18 @@ export const jaJP: Messages = {
       waitingForBrowser: 'ブラウザを待機中…',
       signIn: 'サインイン',
     },
+    windowsSandbox: {
+      heading: 'Windows サンドボックス',
+      description: 'Codex でローカルタスクのコマンドがアクセスできるファイルとネットワークを制限します。',
+      checking: '確認中…',
+      ready: '準備完了',
+      notConfigured: '設定が必要です',
+      updateRequired: '更新が必要です',
+      settingUp: '設定中です。Windows の確認画面をご覧ください。',
+      failed: '状態を確認できませんでした。もう一度確認してください。',
+      consent: '管理者の承認が求められる場合があります。ローカルアカウント、ファイル権限、ファイアウォール規則の変更は新しいタスクに適用されます。',
+      setup: '設定する',
+    },
     computer: {
       heading: 'コンピューター操作',
       description:

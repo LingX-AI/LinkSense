@@ -545,6 +545,18 @@ export const esES: Messages = {
       waitingForBrowser: 'Esperando al navegador…',
       signIn: 'Iniciar sesión',
     },
+    windowsSandbox: {
+      heading: 'Entorno aislado de Windows',
+      description: 'Codex limita el acceso a archivos y a la red de los comandos de tareas locales.',
+      checking: 'Comprobando…',
+      ready: 'Listo',
+      notConfigured: 'Requiere configuración',
+      updateRequired: 'Requiere actualización',
+      settingUp: 'Configurando. Comprueba los avisos de Windows…',
+      failed: 'No se pudo confirmar el estado. Vuelve a comprobarlo.',
+      consent: 'La configuración puede pedir permiso de administrador y modificar cuentas locales, permisos de archivos y reglas del cortafuegos. Se aplica a las tareas nuevas.',
+      setup: 'Configurar',
+    },
     computer: {
       heading: 'Uso del ordenador',
       description:

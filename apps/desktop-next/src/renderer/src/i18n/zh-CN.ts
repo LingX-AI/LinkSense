@@ -542,6 +542,18 @@ export const zhCN: Messages = {
       waitingForBrowser: '等待浏览器…',
       signIn: '登录',
     },
+    windowsSandbox: {
+      heading: 'Windows 沙箱',
+      description: '用 Codex 沙箱限制本机任务执行命令时可访问的文件和网络范围。',
+      checking: '正在检查…',
+      ready: '已就绪',
+      notConfigured: '需要配置',
+      updateRequired: '需要更新',
+      settingUp: '正在配置，请留意 Windows 提示…',
+      failed: '未能确认沙箱状态，请重新检查。',
+      consent: '配置可能需要管理员确认，并会调整本机账号、文件权限和防火墙规则。更改对新任务生效。',
+      setup: '配置沙箱',
+    },
     computer: {
       heading: '计算机使用',
       description: '本机任务需要操作其他应用或截图时，你可以在这里授权。',

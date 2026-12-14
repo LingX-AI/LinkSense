@@ -128,6 +128,7 @@ export interface CodexHostCapabilities {
 }
 
 export type ComputerGuideResult = 'granted' | 'closed' | 'failed' | 'busy' | 'blocked'
+export type WindowsSandboxStatus = 'ready' | 'notConfigured' | 'updateRequired' | 'failed'
 export type ComputerPermissionState = 'granted' | 'notRequired' | 'missing' | 'unknown'
 
 export interface ComputerPermissions {
@@ -462,6 +463,8 @@ export interface LinkSenseApi {
   /** Inventory from the public Codex App Server used by the official desktop host. */
   codexCapabilities(projectPath?: string | null): Promise<CodexHostCapabilities>
   setCodexSkillEnabled(path: string, enabled: boolean): Promise<boolean>
+  windowsSandboxStatus(): Promise<WindowsSandboxStatus>
+  setupWindowsSandbox(): Promise<WindowsSandboxStatus>
   computerStatus(): Promise<ComputerStatus>
   computerOpenPermissionGuide(request: import('./computer-permissions').ComputerGuideRequest): Promise<ComputerGuideResult>
   computerClosePermissionGuide(id: string): Promise<void>

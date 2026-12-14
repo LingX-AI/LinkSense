@@ -544,6 +544,18 @@ export const enUS = {
       waitingForBrowser: 'Waiting for browser…',
       signIn: 'Sign in',
     },
+    windowsSandbox: {
+      heading: 'Windows sandbox',
+      description: 'Codex limits file and network access for commands in local tasks.',
+      checking: 'Checking…',
+      ready: 'Ready',
+      notConfigured: 'Setup required',
+      updateRequired: 'Update required',
+      settingUp: 'Setting up. Check for a Windows prompt…',
+      failed: 'Couldn’t confirm the sandbox status. Check again.',
+      consent: 'Setup may request administrator approval and change local accounts, file permissions and firewall rules. Changes apply to new tasks.',
+      setup: 'Set up sandbox',
+    },
     computer: {
       heading: 'Computer Use',
       description:

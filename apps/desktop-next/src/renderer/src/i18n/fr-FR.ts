@@ -546,6 +546,18 @@ export const frFR: Messages = {
       waitingForBrowser: 'En attente du navigateur…',
       signIn: 'Se connecter',
     },
+    windowsSandbox: {
+      heading: 'Bac à sable Windows',
+      description: 'Codex limite l’accès aux fichiers et au réseau des commandes exécutées localement.',
+      checking: 'Vérification…',
+      ready: 'Prêt',
+      notConfigured: 'Configuration requise',
+      updateRequired: 'Mise à jour requise',
+      settingUp: 'Configuration en cours. Vérifiez les invites Windows…',
+      failed: 'État du bac à sable non confirmé. Vérifiez à nouveau.',
+      consent: 'La configuration peut demander un accord administrateur et modifier les comptes locaux, les droits sur les fichiers et le pare-feu. Elle prend effet pour les nouvelles tâches.',
+      setup: 'Configurer',
+    },
     computer: {
       heading: 'Utilisation de l’ordinateur',
       description:

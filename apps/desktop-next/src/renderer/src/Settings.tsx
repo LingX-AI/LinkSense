@@ -16,6 +16,7 @@ import { AppearanceSettings } from './AppearanceSettings'
 import { ConnectionSettings } from './ConnectionSettings'
 import { SettingsSection } from './SettingsSection'
 import { ComputerAccessSettings } from './ComputerAccess'
+import { WindowsSandboxSettings } from './WindowsSandboxSettings'
 import { BotIcon, BoxesIcon, ChevronDownIcon } from 'lucide-react'
 import { GeneralSettings } from './GeneralSettings'
 import { AccountSettings } from './AccountSettings'
@@ -197,6 +198,7 @@ export function Settings({
 
         <div className="settings-panel" id="settings-panel-device" hidden={category !== 'device'}>
           <DesktopHandoffSettings signedIn={connection?.signedIn === true} />
+          {category === 'device' && navigator.platform.startsWith('Win') && <WindowsSandboxSettings />}
           {category === 'device' && <ComputerAccessSettings />}
 
           <SettingsSection

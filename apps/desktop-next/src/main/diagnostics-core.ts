@@ -1,5 +1,4 @@
 import { resolveLocale, type SupportedLocale } from './locale.ts'
-
 import type { ComputerPermissionState } from '../shared/protocol'
 
 export type DiagnosticPermission = ComputerPermissionState

@@ -545,6 +545,18 @@ export const ptBR: Messages = {
       waitingForBrowser: 'Aguardando o navegador…',
       signIn: 'Entrar',
     },
+    windowsSandbox: {
+      heading: 'Sandbox do Windows',
+      description: 'O Codex limita o acesso a arquivos e à rede para comandos de tarefas locais.',
+      checking: 'Verificando…',
+      ready: 'Pronto',
+      notConfigured: 'Configuração necessária',
+      updateRequired: 'Atualização necessária',
+      settingUp: 'Configurando. Confira os avisos do Windows…',
+      failed: 'Não foi possível confirmar o estado do sandbox. Verifique novamente.',
+      consent: 'A configuração pode pedir aprovação do administrador e alterar contas locais, permissões de arquivos e regras de firewall. Vale para novas tarefas.',
+      setup: 'Configurar',
+    },
     computer: {
       heading: 'Uso do computador',
       description:

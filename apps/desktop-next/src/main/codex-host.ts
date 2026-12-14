@@ -1,6 +1,7 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { createInterface } from 'node:readline'
 import { createRequire } from 'node:module'
+import { WindowsSandbox } from './windows-sandbox.ts'
 
 const nodeRequire = createRequire(import.meta.url)
 
@@ -14,9 +15,10 @@ interface PendingRequest {
 
 interface JsonRpcMessage {
   id?: RequestId
+  method?: string
+  params?: unknown
   result?: unknown
   error?: { code?: number; message?: string }
-  method?: string
 }
 
 /**
@@ -24,6 +26,7 @@ interface JsonRpcMessage {
  * the per-session native worker (or optional ACP adapter) owns that connection.
  */
 export class CodexHostClient {
+  readonly windowsSandbox = new WindowsSandbox((method, params) => this.request(method, params), () => this.kill())
   private child: ChildProcessWithoutNullStreams | null = null
   private generation = 0
   private nextId = 1
@@ -56,7 +59,9 @@ export class CodexHostClient {
             stdio: ['pipe', 'pipe', 'pipe'],
           })
       this.child = child
-      createInterface({ input: child.stdout }).on('line', (line) => this.receive(line))
+      createInterface({ input: child.stdout }).on('line', (line) => {
+        if (generation === this.generation) this.receive(line)
+      })
       child.stderr.on('data', (chunk) => {
         if (process.env.NODE_ENV !== 'production') {
           console.error(`[codex app-server] ${String(chunk).trimEnd()}`)
@@ -78,7 +83,10 @@ export class CodexHostClient {
         clientInfo: { name: 'linksense', title: 'LinkSense', version: '0.1.0' },
         capabilities: { requestAttestation: false },
       })
-        .then(() => resolve())
+        .then(() => {
+          child.stdin.write('{"method":"initialized"}\n')
+          resolve()
+        })
         .catch((error) => {
           reject(error)
           child.kill()
@@ -113,7 +121,10 @@ export class CodexHostClient {
     } catch {
       return
     }
-    if (message.id == null) return
+    if (message.id == null) {
+      if (message.method === 'windowsSandbox/setupCompleted') this.windowsSandbox.completed(message.params)
+      return
+    }
     const pending = this.pending.get(message.id)
     if (!pending) return
     this.pending.delete(message.id)
@@ -126,6 +137,7 @@ export class CodexHostClient {
   }
 
   private failAll(error: Error): void {
+    this.windowsSandbox.disconnect()
     for (const pending of this.pending.values()) {
       clearTimeout(pending.timer)
       pending.reject(error)

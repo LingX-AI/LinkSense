@@ -175,6 +175,9 @@ const api: LinkSenseApi = {
     return ipcRenderer.invoke('codex:skill-enabled', path, enabled) as Promise<boolean>
   },
 
+  windowsSandboxStatus: () => ipcRenderer.invoke('codex:windows-sandbox-status'),
+  setupWindowsSandbox: () => ipcRenderer.invoke('codex:windows-sandbox-setup'),
+
   computerStatus() {
     return ipcRenderer.invoke('computer:status')
   },
