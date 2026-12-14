@@ -1,0 +1,150 @@
+package main
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+)
+
+var languages = [...]string{"zh-CN", "en-US", "es-ES", "pt-BR", "fr-FR", "ja-JP"}
+
+type translations [len(languages)]string
+
+func locale(value string) string {
+	short, _, _ := strings.Cut(strings.ToLower(value), ".")
+	short, _, _ = strings.Cut(short, "-")
+	short, _, _ = strings.Cut(short, "_")
+	for _, lang := range languages {
+		if lang[:2] == short {
+			return lang
+		}
+	}
+	return languages[0]
+}
+
+func (t translations) get(lang string) string {
+	return t[max(0, slices.Index(languages[:], lang))]
+}
+
+var actionNames = map[string]translations{
+	"install":       {"安装", "Install", "Instalar", "Instalar", "Installer", "インストール"},
+	"plan":          {"安装预检", "Installation preview", "Comprobación previa", "Verificação prévia", "Vérification préalable", "インストール前の確認"},
+	"status":        {"查看状态", "Status", "Estado", "Estado", "État", "状態の確認"},
+	"network":       {"检查网络", "Test network", "Probar red", "Testar rede", "Tester le réseau", "ネットワーク確認"},
+	"repair":        {"修复服务", "Repair services", "Reparar servicios", "Reparar serviços", "Réparer les services", "サービスの修復"},
+	"upgrade":       {"升级", "Upgrade", "Actualizar", "Atualizar", "Mettre à niveau", "アップグレード"},
+	"resume":        {"继续未完成的操作", "Resume interrupted operation", "Reanudar operación interrumpida", "Retomar operação interrompida", "Reprendre une opération interrompue", "中断した操作を再開"},
+	"diagnose":      {"生成诊断包", "Create diagnostics archive", "Generar diagnóstico", "Gerar diagnóstico", "Générer le diagnostic", "診断ファイルを作成"},
+	"check-convert": {"检查版本转换", "Check edition change", "Comprobar cambio de edición", "Verificar troca de edição", "Vérifier le changement d’édition", "エディション切り替えを確認"},
+	"convert":       {"转换版本", "Change edition", "Cambiar edición", "Trocar edição", "Changer d’édition", "エディションの切り替え"},
+	"uninstall":     {"卸载并保留数据", "Uninstall and keep data", "Desinstalar y conservar datos", "Desinstalar e manter os dados", "Désinstaller en conservant les données", "データを残してアンインストール"},
+	"start":         {"启动服务", "Start services", "Iniciar servicios", "Iniciar serviços", "Démarrer les services", "サービスを起動"},
+}
+
+func actionLabel(lang, action string) string { return actionNames[action].get(lang) }
+
+var labels = map[string]translations{
+	"host":        {"检查主机环境", "Check host", "Comprobar equipo", "Verificar máquina", "Vérifier l’hôte", "ホストを確認"},
+	"release":     {"目标版本", "Target version", "Versión de destino", "Versão de destino", "Version cible", "対象バージョン"},
+	"identity":    {"核对安装信息", "Check installation identity", "Verificar instalación", "Conferir instalação", "Vérifier l’installation", "インストール情報を確認"},
+	"inputs":      {"验证发布清单", "Verify release manifest", "Verificar manifiesto", "Verificar manifesto", "Vérifier le manifeste", "マニフェストを検証"},
+	"state":       {"检查配置与数据", "Check configuration and data", "Comprobar configuración y datos", "Verificar configuração e dados", "Vérifier la configuration et les données", "設定とデータを確認"},
+	"images":      {"下载并验证镜像", "Fetch and verify images", "Descargar y verificar imágenes", "Baixar e verificar imagens", "Télécharger et vérifier les images", "イメージを取得して検証"},
+	"volumes":     {"准备持久化存储", "Prepare persistent storage", "Preparar almacenamiento persistente", "Preparar armazenamento persistente", "Préparer le stockage persistant", "永続ストレージを準備"},
+	"readyCheck":  {"启动并检查服务", "Start and verify services", "Iniciar y verificar servicios", "Iniciar e verificar serviços", "Démarrer et vérifier les services", "サービスを起動して確認"},
+	"commit":      {"保存已验证的状态", "Save verified state", "Guardar estado verificado", "Salvar estado verificado", "Enregistrer l’état vérifié", "検証済みの状態を保存"},
+	"stop":        {"等待任务结束并停止写入", "Drain tasks and pause writes", "Finalizar tareas y pausar escrituras", "Finalizar tarefas e pausar gravações", "Terminer les tâches et suspendre les écritures", "タスク終了を待ち書き込みを停止"},
+	"backup":      {"创建并验证数据库备份", "Create and verify database backup", "Crear y verificar copia de seguridad", "Criar e verificar backup", "Créer et vérifier la sauvegarde", "バックアップを作成して検証"},
+	"migrate":     {"应用配置并执行迁移", "Apply configuration and migrate", "Aplicar configuración y migrar", "Aplicar configuração e migrar", "Appliquer la configuration et migrer", "設定を適用して移行"},
+	"port":        {"访问端口", "HTTP port", "Puerto HTTP", "Porta HTTP", "Port HTTP", "HTTP ポート"},
+	"memory":      {"Docker 内存", "Docker memory", "Memoria de Docker", "Memória do Docker", "Mémoire Docker", "Docker メモリ"},
+	"storage":     {"可用磁盘", "Free disk", "Disco libre", "Disco livre", "Disque libre", "ディスク空き容量"},
+	"required":    {"需要", "required", "necesarios", "necessários", "requis", "必要"},
+	"deferred":    {"将在安装时检查虚拟机磁盘", "VM disk check deferred until installation", "El disco de la VM se comprobará al instalar", "O disco da VM será verificado na instalação", "Le disque de la VM sera vérifié à l’installation", "仮想マシンのディスクはインストール時に確認"},
+	"missing":     {"需要下载的镜像", "Images to fetch", "Imágenes por descargar", "Imagens para baixar", "Images à télécharger", "取得するイメージ"},
+	"mirror":      {"镜像源", "Mirror", "Réplica", "Espelho", "Miroir", "ミラー"},
+	"origin":      {"原仓库", "Origin", "Origen", "Origem", "Origine", "配布元"},
+	"cache":       {"复用缓存", "Cached", "En caché", "Em cache", "En cache", "キャッシュ"},
+	"ready":       {"服务已就绪", "Ready", "Disponible", "Disponível", "Prêt", "準備完了"},
+	"pending":     {"上次操作未完成", "Operation pending", "Operación pendiente", "Operação pendente", "Opération en attente", "処理が未完了です"},
+	"unavailable": {"服务未就绪", "Not ready", "No disponible", "Indisponível", "Indisponible", "準備未完了"},
+	"cancelled":   {"已中断，请检查状态后重试", "Interrupted. Check status before retrying.", "Interrumpido. Compruebe el estado antes de reintentar.", "Interrompido. Verifique o estado antes de tentar novamente.", "Interrompu. Vérifiez l’état avant de réessayer.", "中断しました。状態を確認してから再試行してください"},
+	"done":        {"操作已完成", "Completed", "Completado", "Concluído", "Terminé", "完了"},
+	"failed":      {"操作失败", "Failed", "Error", "Falha", "Échec", "失敗"},
+	"pass":        {"通过", "Passed", "Correcto", "Aprovado", "Réussi", "成功"},
+	"terminal":    {"终端 HTTPS", "Terminal HTTPS", "HTTPS del terminal", "HTTPS do terminal", "HTTPS du terminal", "端末の HTTPS"},
+	"credentials": {"Docker 凭据", "Docker credentials", "Credenciales de Docker", "Credenciais do Docker", "Identifiants Docker", "Docker 認証情報"},
+	"pull":        {"拉取镜像", "Image pull", "Descarga de imágenes", "Download de imagens", "Téléchargement d’images", "イメージ取得"},
+	"tokenizer":   {"分词器", "Tokenizer", "Tokenizador", "Tokenizador", "Segmenteur", "トークナイザー"},
+	"docker":      {"Docker Engine", "Docker Engine", "Docker Engine", "Docker Engine", "Docker Engine", "Docker Engine"},
+	"credential":  {"请在私密终端运行 linksense credential 获取初始化凭据。", "Run linksense credential in a private terminal for the initialization credential.", "Ejecute linksense credential en una terminal privada para obtener la credencial inicial.", "Execute linksense credential em um terminal privado para obter a credencial inicial.", "Lancez linksense credential dans un terminal privé pour obtenir le code initial.", "初期認証情報は非公開の端末で linksense credential を実行して取得してください。"},
+}
+
+func stageKey(e event) string {
+	if e.Total == 9 {
+		return [...]string{"", "host", "identity", "state", "images", "stop", "backup", "migrate", "readyCheck", "commit"}[e.Step]
+	}
+	if e.Step == 2 && e.Action == "repair" {
+		return "identity"
+	}
+	return [...]string{"", "host", "inputs", "state", "images", "volumes", "readyCheck", "commit"}[e.Step]
+}
+
+func formatEvent(lang string, e event) string {
+	t := func(key string) string { return labels[key].get(lang) }
+	switch e.Type {
+	case "start":
+		return strings.TrimSpace(actionLabel(lang, e.Action) + " " + e.Edition)
+	case "stage":
+		return fmt.Sprintf("%d/%d  %s", e.Step, e.Total, t(stageKey(e)))
+	case "memory", "storage":
+		return fmt.Sprintf("%s  %d MiB  ·  %s %d MiB", t(e.Type), e.Available, t("required"), e.Required)
+	case "release":
+		return t("release") + "  " + e.Version
+	case "port":
+		return fmt.Sprintf("%s  %d", t("port"), e.Port)
+	case "deferred":
+		return t("deferred")
+	case "images":
+		return fmt.Sprintf("%s  %d/%d", t("missing"), e.Missing, e.Total)
+	case "pull", "image":
+		mark := "↓"
+		if e.Type == "image" {
+			mark = "✓"
+		}
+		return mark + " " + e.Image + "  ·  " + t(e.Source)
+	case "layer":
+		s := fmt.Sprintf("%s  %s  %.1f/%.1f MiB", e.Image, e.Layer, float64(e.Bytes)/(1<<20), float64(e.Size)/(1<<20))
+		if e.Rate > 0 {
+			s += fmt.Sprintf("  %.2f MiB/s", float64(e.Rate)/(1<<20))
+			if remaining := (e.Size - e.Bytes) / e.Rate; remaining > 0 {
+				s += fmt.Sprintf("  ~%ds", remaining)
+			}
+		}
+		return s
+	case "network":
+		key := e.Source
+		if key == "fail" {
+			key = "failed"
+		}
+		return t(e.Code) + "  ·  " + t(key)
+	case "probe":
+		return "Full · OCR · Docling  ✓"
+	case "archive":
+		return e.Archive
+	case "status":
+		return fmt.Sprintf("%s %s  ·  %s  ·  %s %d", e.Edition, e.Version, t(e.Code), t("port"), e.Port)
+	case "failure":
+		return fmt.Sprintf("[%s] %s", e.Code, advice(e.Code).get(lang))
+	case "finish":
+		switch e.Exit {
+		case 0:
+			return t("done")
+		case 130:
+			return t("cancelled")
+		default:
+			return fmt.Sprintf("%s (%d)", t("failed"), e.Exit)
+		}
+	}
+	return ""
+}
