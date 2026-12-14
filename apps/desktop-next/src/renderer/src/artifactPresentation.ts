@@ -3,6 +3,7 @@ import type { ArtifactEventData, ArtifactReference, Part } from '../../shared/pr
 const autoPreviewExtensions = new Set([
   'avif',
   'bmp',
+  'csv',
   'docx',
   'gif',
   'htm',
@@ -14,7 +15,9 @@ const autoPreviewExtensions = new Set([
   'pdf',
   'png',
   'svg',
+  'tsv',
   'webp',
+  'xlsx',
 ])
 
 export interface PresentedArtifact {

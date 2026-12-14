@@ -1,0 +1,110 @@
+.workbench-content.spreadsheet-preview {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.spreadsheet-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.spreadsheet-scroll p {
+  margin: 32px 12px;
+  color: var(--text-secondary);
+  text-align: center;
+}
+
+.spreadsheet-scroll table {
+  min-width: 100%;
+  border-spacing: 0;
+  color: var(--text);
+  user-select: text;
+}
+
+.spreadsheet-scroll :is(th, td) {
+  padding: 6px 10px;
+  border-right: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+  line-height: 1.5;
+}
+
+.spreadsheet-scroll th {
+  position: sticky;
+  z-index: 1;
+  background: var(--preview-chrome);
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 550;
+  user-select: none;
+}
+
+.spreadsheet-scroll thead th { top: 0; }
+.spreadsheet-scroll thead th:first-child { z-index: 2; }
+.spreadsheet-scroll th:first-child { left: 0; width: 1%; }
+.spreadsheet-scroll tbody tr:hover { background: var(--bg-hover); }
+
+.spreadsheet-scroll td {
+  min-width: 84px;
+  max-width: 320px;
+  vertical-align: top;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.spreadsheet-footer,
+.spreadsheet-tabs,
+.spreadsheet-pages {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-secondary);
+}
+
+.spreadsheet-footer,
+.spreadsheet-tabs {
+  flex: none;
+  padding: 5px 10px;
+  border-top: 1px solid var(--border);
+}
+
+.spreadsheet-footer {
+  flex-wrap: wrap;
+  font-size: 11px;
+}
+
+.spreadsheet-pages { margin-left: auto; }
+.spreadsheet-pages button:first-child svg { transform: rotate(180deg); }
+.spreadsheet-pages button:disabled { opacity: .4; cursor: default; }
+
+.spreadsheet-tabs {
+  overflow-x: auto;
+  background: var(--preview-chrome);
+}
+
+.spreadsheet-tabs button {
+  flex: none;
+  max-width: 184px;
+  padding: 6px 10px;
+  overflow: hidden;
+  border-radius: 7px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.spreadsheet-tabs button:hover { background: var(--bg-hover); }
+.spreadsheet-tabs button[aria-selected='true'] {
+  background: var(--bg-selected);
+  color: var(--accent);
+  font-weight: 550;
+}
+
+.spreadsheet-preview :is(button, .spreadsheet-scroll):focus-visible {
+  outline: 2px solid var(--text-secondary);
+  outline-offset: -2px;
+}

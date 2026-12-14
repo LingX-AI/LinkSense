@@ -1,5 +1,6 @@
 import { open, realpath, stat } from 'node:fs/promises'
 import path from 'node:path'
+import { maxWorkbookBytes, type PreviewData } from '../shared/spreadsheet.ts'
 import type {
   ProjectFileReference,
   ResolvedProjectFile,
@@ -58,13 +59,21 @@ export async function resolveProjectFile(
   }
 }
 
-export async function readTextPreview(file: string, size: number): Promise<{ content: string | null; truncated: boolean }> {
-  const length = Math.min(size, maxPreviewBytes)
-  const handle = await open(file, 'r')
+export async function readFilePreview(root: string, file: string, size: number): Promise<PreviewData> {
+  const resolved = await realpath(file)
+  if (!within(await realpath(root), resolved)) throw new Error('File is outside the preview root')
+  const workbook = path.extname(file).toLowerCase() === '.xlsx'
+  if (workbook && size > maxWorkbookBytes) return { content: null, truncated: true }
+  const length = workbook ? size : Math.min(size, maxPreviewBytes)
+  const handle = await open(resolved, 'r')
   try {
     const buffer = Buffer.alloc(length)
     const { bytesRead } = await handle.read(buffer, 0, length, 0)
     const bytes = buffer.subarray(0, bytesRead)
+    if (workbook) {
+      if (bytesRead !== size || (await handle.stat()).size !== size) return { content: null, truncated: true }
+      return { content: null, truncated: false, workbook: new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength) }
+    }
     if (bytes.includes(0)) return { content: null, truncated: size > bytesRead }
     return { content: bytes.toString('utf8'), truncated: size > bytesRead }
   } finally {
@@ -75,8 +84,8 @@ export async function readTextPreview(file: string, size: number): Promise<{ con
 export async function inspectProjectFile(
   rootValue: unknown,
   referenceValue: unknown,
-): Promise<ResolvedProjectFile & { content: string | null; truncated: boolean }> {
+): Promise<ResolvedProjectFile & PreviewData> {
   const resolved = await resolveProjectFile(rootValue, referenceValue)
-  if (!resolved) throw new Error('File is not available in the active project')
-  return { ...resolved, ...(await readTextPreview(resolved.path, resolved.size)) }
+  if (!resolved || typeof rootValue !== 'string') throw new Error('File is not available in the active project')
+  return { ...resolved, ...(await readFilePreview(rootValue, resolved.path, resolved.size)) }
 }

@@ -61,6 +61,37 @@ function artifact(path: string): ArtifactPreview {
   }
 }
 
+test('a changed preview preserves the previous text without a mutable file URL or a growing history chain', () => {
+  const report = file('budget.md')
+  let state = openWorkbenchTab(emptyWorkbenchState(), projectFileTab('a', report))
+  state = openWorkbenchTab(state, projectFileTab('a', { ...report, content: 'revised' }))
+  state = openWorkbenchTab(state, projectFileTab('b', { ...report, content: 'other' }))
+  assert.deepEqual(activeTabForTask(state, 'a')?.previous, { text: report.content, truncated: false })
+  assert.equal(activeTabForTask(state, 'b')?.previous, undefined)
+  state = openWorkbenchTab(state, projectFileTab('a', { ...report, content: 'revised', line: 2 }))
+  assert.equal(activeTabForTask(state, 'a')?.previous?.text, report.content)
+  state = openWorkbenchTab(state, projectFileTab('a', { ...report, content: 'next revision' }))
+  assert.deepEqual(activeTabForTask(state, 'a')?.previous, { text: 'revised', truncated: false })
+})
+
+test('an older inspection cannot replace a newer preview, including its previous revision', () => {
+  const initial = { ...artifact('brief.docx'), renderedHtml: '<p>Original</p>' }
+  const latest = { ...initial, renderedHtml: '<p>Changed</p>' }
+  let state = openWorkbenchTab(emptyWorkbenchState(), artifactTab('a', initial))
+  state = openWorkbenchTab(state, artifactTab('a', latest))
+  state = openWorkbenchTab(state, artifactTab('a', initial), false)
+  const tab = activeTabForTask(state, 'a')
+  assert.equal(tab?.preview.renderedHtml, latest.renderedHtml)
+  assert.deepEqual(tab?.previous, { renderedHtml: initial.renderedHtml })
+})
+
+test('a binary preview cannot be mistaken for a historic version of the live file', () => {
+  const report = artifact('report.pdf')
+  const state = openWorkbenchTab(emptyWorkbenchState(), artifactTab('a', report))
+  const updated = openWorkbenchTab(state, artifactTab('a', { ...report, version: 'v2' }))
+  assert.equal(activeTabForTask(updated, 'a')?.previous, undefined)
+})
+
 test('opening files creates real switchable tabs instead of replacing one slot', () => {
   const first = projectFileTab('task-1', file('SUMMARY.md'))
   const second = projectFileTab('task-1', file('src/server.js'))

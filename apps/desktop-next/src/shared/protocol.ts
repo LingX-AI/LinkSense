@@ -1,5 +1,7 @@
 // Types copied from docs/core-protocol.md. Keep in sync with core.
 
+import type { PreviewData } from './spreadsheet'
+
 export type AgentId = 'claude' | 'codex'
 export type ThemePreference = 'system' | 'light' | 'dark'
 
@@ -155,15 +157,12 @@ export type {
   LinkSenseUserSummary,
 } from './linksense'
 
-export interface ArtifactPreview {
+export interface ArtifactPreview extends PreviewData {
   path: string
   name: string
   extension: string
   size: number
   previewUrl: string
-  /** Text preview capped by the desktop host; null for binary files. */
-  content: string | null
-  truncated: boolean
   /** Host-converted semantic HTML for document formats such as DOCX. */
   renderedHtml?: string
   /** Official published page, when the Agent supplied one. */
@@ -212,12 +211,9 @@ export interface ResolvedProjectFile extends ProjectFileReference {
   size: number
 }
 
-export interface ProjectFilePreview extends ResolvedProjectFile {
+export interface ProjectFilePreview extends ResolvedProjectFile, PreviewData {
   /** Short-lived URL served by the desktop host for browser-renderable files. */
   previewUrl: string
-  /** Null for binary files. Text is capped by the desktop host. */
-  content: string | null
-  truncated: boolean
   /** Host-converted semantic HTML for document formats such as DOCX. */
   renderedHtml?: string
 }

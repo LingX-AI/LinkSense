@@ -1,0 +1,184 @@
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import { useTranslation } from 'react-i18next'
+import { HistoryIcon, MessageSquarePlusIcon, XIcon } from 'lucide-react'
+import { spreadsheetReference } from './filePreviewPresentation'
+import { feedbackLimit, previewExcerpt, revisionRequest } from './previewRevision'
+import type { PreviewSnapshot, WorkbenchTab } from './workbenchTabs'
+import { lastReview, retainReviewedFile, reviewSnapshot } from './revisionHistory'
+import { SpreadsheetPreview } from './SpreadsheetPreview'
+import './previewRevision.css'
+
+interface Props {
+  name: string
+  localFile?: Exclude<WorkbenchTab, { kind: 'browser' }>
+  previous?: PreviewSnapshot
+  onRequestRevision?: (request: string) => void
+}
+
+function spreadsheetCell(node: Node): HTMLElement | null {
+  const parent = node instanceof Element ? node : node.parentElement
+  return parent?.closest<HTMLElement>('td[data-cell]') ?? null
+}
+
+function selectedPassage(button: HTMLButtonElement): string {
+  const container = button.closest('[role="tabpanel"]')?.querySelector('.workbench-content')
+  const selection = button.ownerDocument.getSelection()
+  if (!container || !selection || selection.isCollapsed ||
+      !container.contains(selection.anchorNode) || !container.contains(selection.focusNode)) return ''
+  const text = selection.toString()
+  if (!selection.rangeCount || !text.trim()) return previewExcerpt(text)
+  const range = selection.getRangeAt(0)
+  const start = spreadsheetCell(range.startContainer)
+  const end = spreadsheetCell(range.endContainer)
+  const table = start?.closest<HTMLTableElement>('table[data-sheet]')
+  if (!table || !start?.dataset.cell || !end?.dataset.cell || !table.contains(end)) return previewExcerpt(text)
+  const reference = spreadsheetReference(table.dataset.sheet ?? '', start.dataset.cell, end.dataset.cell)
+  return previewExcerpt(reference + '\n' + text)
+}
+
+export function PreviewRevisionActions({ name, localFile, previous: livePrevious, onRequestRevision }: Props) {
+  const { t } = useTranslation()
+  const id = useId()
+  const dialog = useRef<HTMLDialogElement>(null)
+  const input = useRef<HTMLTextAreaElement>(null)
+  const [mode, setMode] = useState<'feedback' | 'previous' | null>(null)
+  const [saving, setSaving] = useState(false)
+  const [storageError, setStorageError] = useState(false)
+  const [retained, setRetained] = useState<PreviewSnapshot>()
+  const previous = livePrevious ?? retained
+  const taskId = localFile?.taskId
+  const filePath = localFile?.preview.path
+  useEffect(() => {
+    if (!taskId || !filePath || livePrevious) return
+    let active = true
+    void lastReview(taskId, filePath).then(
+      result => { if (active) setRetained(result) },
+      () => { if (active) setStorageError(true) },
+    )
+    return () => { active = false }
+  }, [taskId, filePath, livePrevious])
+  const [quote, setQuote] = useState('')
+  const [feedback, setFeedback] = useState('')
+
+  useLayoutEffect(() => {
+    const element = dialog.current
+    if (!element || !mode) return
+    element.showModal()
+    if (mode === 'feedback') input.current?.focus()
+    return () => element.close()
+  }, [mode])
+
+  if (!onRequestRevision && !previous) return null
+  const close = () => setMode(null)
+  const submit = async () => {
+    if (!onRequestRevision || saving) return
+    const request = revisionRequest(name, quote, feedback, t)
+    if (!request) return
+    const snapshot = localFile && reviewSnapshot(localFile.preview)
+    if (localFile && snapshot && !storageError) {
+      setSaving(true)
+      try {
+        await retainReviewedFile(localFile, snapshot)
+      } catch {
+        setStorageError(true)
+        return
+      } finally {
+        setSaving(false)
+      }
+      if (!dialog.current?.open) return
+    }
+    close()
+    onRequestRevision(request)
+  }
+  return (
+    <div className="preview-revision">
+      {previous && (
+        <button className="workbench-open" type="button" aria-haspopup="dialog" onClick={() => setMode('previous')}>
+          <HistoryIcon size={15} />
+          {t('previewRevision.previous')}
+        </button>
+      )}
+      {onRequestRevision && (
+        <button
+          type="button"
+          className="workbench-open preview-revision-action"
+          aria-haspopup="dialog"
+          onMouseDown={event => event.preventDefault()}
+          onClick={event => {
+            setQuote(selectedPassage(event.currentTarget))
+            setFeedback('')
+            setMode('feedback')
+          }}
+        >
+          <MessageSquarePlusIcon size={15} /> {t('previewRevision.action')}
+        </button>
+      )}
+      {mode && (
+        <dialog
+          ref={dialog}
+          aria-labelledby={id}
+          aria-describedby={id + '-filename'}
+          className="preview-revision-dialog"
+          data-mode={mode}
+          onCancel={close}
+          onKeyDown={event => {
+            if (event.key === 'Escape') event.stopPropagation()
+          }}
+        >
+          <header>
+            <h2 id={id}>{t(mode === 'feedback' ? 'previewRevision.action' : 'previewRevision.previous')}</h2>
+            <button type="button" className="icon-btn" aria-label={t('filePreview.closeTitle')} onClick={close}>
+              <XIcon size={16} />
+            </button>
+          </header>
+          <p id={id + '-filename'}>{name}</p>
+          {mode === 'previous' && previous && (
+            'workbook' in previous
+              ? <SpreadsheetPreview name={name} extension="xlsx" content={null} truncated={false} workbook={previous.workbook} />
+              : 'renderedHtml' in previous
+              ? <iframe title={name} sandbox="" srcDoc={previous.renderedHtml} />
+              : <>
+                  <pre>{previous.text}</pre>
+                  {previous.truncated && <p>{t('filePreview.truncated')}</p>}
+                </>
+          )}
+          {mode === 'feedback' && onRequestRevision && (
+            <form onSubmit={event => {
+              event.preventDefault()
+              void submit()
+            }}>
+              {quote && (
+                <div className="preview-revision-quote">
+                  <blockquote>{quote}</blockquote>
+                  <button type="button" className="icon-btn" disabled={saving} aria-label={t('previewRevision.removeQuote')} onClick={() => { setQuote(''); input.current?.focus() }}>
+                    <XIcon size={14} />
+                  </button>
+                </div>
+              )}
+              <label htmlFor={`${id}-input`}>
+                {t(quote ? 'previewRevision.selectionFeedback' : 'previewRevision.fileFeedback')}
+              </label>
+              <textarea
+                ref={input}
+                id={`${id}-input`}
+                rows={4}
+                value={feedback}
+                required
+                readOnly={saving}
+                maxLength={feedbackLimit}
+                onChange={event => setFeedback(event.currentTarget.value)}
+              />
+              {storageError && <p role="alert">{t('previewRevision.storageError')}</p>}
+              <div className="confirm-actions">
+                <button type="button" className="settings-action" onClick={close}>{t('common.cancel')}</button>
+                <button type="submit" className="settings-action settings-primary" aria-busy={saving} disabled={saving || !feedback.trim()}>
+                  {t('previewRevision.add')}
+                </button>
+              </div>
+            </form>
+          )}
+        </dialog>
+      )}
+    </div>
+  )
+}

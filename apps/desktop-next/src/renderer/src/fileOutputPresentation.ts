@@ -11,7 +11,7 @@ export interface FileOutput {
 export function fileOutputsFromParts(parts: Part[]): FileOutput[] {
   const outputs = new Map<string, FileOutput>()
   for (const [index, part] of parts.entries()) {
-    if (part.type !== 'event') continue
+    if (part?.type !== 'event') continue
     for (const item of artifactsFromParts([part])) {
       outputs.set(`artifact:${item.key}`, { key: `artifact:${item.key}`, kind: 'artifact', reference: item.artifact })
     }

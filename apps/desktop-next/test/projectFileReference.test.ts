@@ -10,6 +10,7 @@ import {
 } from '../src/renderer/src/fileReferencePresentation.ts'
 import {
   inspectProjectFile,
+  readFilePreview,
   resolveProjectFile,
 } from '../src/main/project-file-host.ts'
 
@@ -60,6 +61,9 @@ test('resolves only real files inside the active project, including symlink boun
   await writeFile(path.join(root, 'src', 'answer.ts'), 'first\nsecond\nthird\n')
   await writeFile(outside, 'private')
   await symlink(outside, path.join(root, 'src', 'escape.txt'))
+  const workbookLink = path.join(root, 'src', 'escape.xlsx')
+  await symlink(outside, workbookLink)
+  await assert.rejects(readFilePreview(root, workbookLink, 7), /outside the preview root/)
 
   const resolved = await resolveProjectFile(root, { path: 'src/answer.ts', line: 2 })
   assert.equal(resolved?.path, await realpath(path.join(root, 'src', 'answer.ts')))
@@ -81,4 +85,18 @@ test('builds a bounded text preview and preserves the requested location', async
   assert.equal(preview.line, 2)
   assert.equal(preview.column, 3)
   assert.equal(preview.truncated, false)
+})
+
+test('only a bounded workbook under the selected project reaches the sheet viewer', async t => {
+  const root = await mkdtemp(path.join(tmpdir(), 'linksense-sheet-preview-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const bytes = new Uint8Array([80, 75, 3, 4, 0, 0, 0, 0])
+  await writeFile(path.join(root, 'book.XLSX'), bytes)
+  const preview = await inspectProjectFile(root, { path: 'book.XLSX' })
+  assert.deepEqual(preview.workbook, bytes)
+  assert.equal(preview.content, null)
+  await writeFile(path.join(root, 'large.xlsx'), new Uint8Array(8 * 1024 * 1024 + 1))
+  const oversized = await inspectProjectFile(root, { path: 'large.xlsx' })
+  assert.equal(oversized.workbook, undefined)
+  assert.equal(oversized.truncated, true)
 })

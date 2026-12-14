@@ -76,6 +76,8 @@ test('consumes normalized artifact events and ignores provider tool calls', () =
 test('auto-preview uses the common local reference, not a provider payload', () => {
   assert.equal(shouldAutoPreviewArtifact({ path: '/tmp/dashboard.html' }), true)
   assert.equal(shouldAutoPreviewArtifact({ path: '/tmp/chart.PNG' }), true)
+  assert.equal(shouldAutoPreviewArtifact({ path: '/tmp/report.xlsx' }), true)
+  assert.equal(shouldAutoPreviewArtifact({ path: '/tmp/report.csv' }), true)
   assert.equal(shouldAutoPreviewArtifact({ path: '/tmp/component.tsx' }), false)
   assert.equal(shouldAutoPreviewArtifact({ url: 'https://example.com/artifact' }), false)
   assert.equal(artifactName({ title: 'Report', path: '/tmp/report.html' }), 'Report')

@@ -5,7 +5,7 @@ import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import type { ArtifactPreview, ArtifactReference } from '../shared/protocol'
 import { renderDocx } from './document-preview'
-import { readTextPreview } from './project-file-host'
+import { readFilePreview } from './project-file-host'
 
 const artifactSessionTtlMs = 60 * 60 * 1000
 const sessions = new Map<string, { root: string; expiresAt: number }>()
@@ -107,6 +107,7 @@ export async function inspectArtifact(
   const { root, file } = resolveAllowed(taskValue, rootValue, artifact.path)
   const info = await stat(file)
   if (!info.isFile()) throw new Error('Artifact is not a file')
+  const preview = await readFilePreview(root, file, info.size)
   const token = randomUUID()
   for (const [key, session] of sessions) {
     if (session.expiresAt < Date.now()) sessions.delete(key)
@@ -114,14 +115,13 @@ export async function inspectArtifact(
   sessions.set(token, { root, expiresAt: Date.now() + artifactSessionTtlMs })
   const relative = path.relative(root, file).split(path.sep).map(encodeURIComponent).join('/')
   const extension = path.extname(file).slice(1).toLowerCase()
-  const text = await readTextPreview(file, info.size)
   return {
     path: file,
     name: path.basename(file),
     extension,
     size: info.size,
     previewUrl: `linksense-artifact://${token}/${relative}`,
-    ...text,
+    ...preview,
     ...(extension === 'docx' ? { renderedHtml: await renderDocx(file) } : {}),
     ...(typeof artifact.url === 'string' ? { sourceUrl: artifact.url } : {}),
     ...(typeof artifact.title === 'string' ? { title: artifact.title } : {}),

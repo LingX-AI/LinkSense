@@ -1,23 +1,30 @@
 import type { ArtifactPreview, ProjectFilePreview } from '../../shared/protocol'
 
-interface WorkbenchTabBase {
+export interface WorkbenchTabBase {
   key: string
   taskId: string
   label: string
 }
 
+export type PreviewSnapshot =
+  | { text: string; truncated: boolean }
+  | { renderedHtml: string }
+  | { workbook: Uint8Array }
+
+type FileTab = WorkbenchTabBase & { previous?: PreviewSnapshot }
+
 export type WorkbenchTab =
   | (WorkbenchTabBase & { kind: 'browser'; pageId: string; url: string })
-  | (WorkbenchTabBase & { kind: 'artifact'; preview: ArtifactPreview })
-  | (WorkbenchTabBase & { kind: 'project-file'; preview: ProjectFilePreview })
+  | (FileTab & { kind: 'artifact'; preview: ArtifactPreview })
+  | (FileTab & { kind: 'project-file'; preview: ProjectFilePreview })
 
-export interface WorkbenchState {
+export interface WorkbenchState<Tab extends WorkbenchTabBase = WorkbenchTab> {
   hiddenByTask?: Record<string, boolean>
-  tabs: WorkbenchTab[]
+  tabs: Tab[]
   activeByTask: Record<string, string | undefined>
 }
 
-export function emptyWorkbenchState(): WorkbenchState {
+export function emptyWorkbenchState<Tab extends WorkbenchTabBase = WorkbenchTab>(): WorkbenchState<Tab> {
   return { tabs: [], activeByTask: {} }
 }
 
@@ -55,29 +62,68 @@ export function artifactTab(taskId: string, preview: ArtifactPreview): Workbench
   }
 }
 
-export function tabsForTask(state: WorkbenchState, taskId: string | null): WorkbenchTab[] {
-  return taskId ? state.tabs.filter((tab) => tab.taskId === taskId) : []
+export function tabsForTask<Tab extends WorkbenchTabBase>(state: WorkbenchState<Tab>, taskId: string | null): Tab[] {
+  return taskId ? state.tabs.filter(tab => tab.taskId === taskId) : []
 }
 
-export function activeTabForTask(
-  state: WorkbenchState,
+export function selectedTabForTask<Tab extends WorkbenchTabBase>(
+  state: WorkbenchState<Tab>,
   taskId: string | null,
-): WorkbenchTab | null {
-  if (!taskId || state.hiddenByTask?.[taskId]) return null
+): Tab | null {
+  if (!taskId) return null
   const tabs = tabsForTask(state, taskId)
   const activeKey = state.activeByTask[taskId]
-  return tabs.find((tab) => tab.key === activeKey) ?? tabs.at(-1) ?? null
+  return tabs.find(tab => tab.key === activeKey) ?? tabs.at(-1) ?? null
 }
 
-export function openWorkbenchTab(
-  state: WorkbenchState,
-  tab: WorkbenchTab,
+export function activeTabForTask<Tab extends WorkbenchTabBase>(
+  state: WorkbenchState<Tab>,
+  taskId: string | null,
+): Tab | null {
+  if (!taskId || state.hiddenByTask?.[taskId]) return null
+  return selectedTabForTask(state, taskId)
+}
+
+export function setWorkbenchVisibility<Tab extends WorkbenchTabBase>(
+  state: WorkbenchState<Tab>,
+  taskId: string,
+  visible: boolean,
+): WorkbenchState<Tab> {
+  return { ...state, hiddenByTask: { ...state.hiddenByTask, [taskId]: !visible } }
+}
+
+function isLocalFile(tab: WorkbenchTabBase): tab is Exclude<WorkbenchTab, { kind: 'browser' }> {
+  return 'kind' in tab && (tab.kind === 'artifact' || tab.kind === 'project-file')
+}
+
+// The preview URL resolves to a mutable path. Keep only one bounded, in-memory
+// snapshot of the host's previous content while its task-owned tab is open.
+function refreshTab<Tab extends WorkbenchTabBase>(current: Tab, next: Tab, activate: boolean): Tab {
+  if (!isLocalFile(current) || !isLocalFile(next)) return next
+  if (!activate) return current
+  const before = current.preview
+  if (before.content === next.preview.content && before.renderedHtml === next.preview.renderedHtml) {
+    return { ...next, previous: current.previous }
+  }
+  if (before.renderedHtml && before.renderedHtml.length <= 1_048_576) {
+    return { ...next, previous: { renderedHtml: before.renderedHtml } }
+  }
+  if (before.content !== null) {
+    return { ...next, previous: { text: before.content, truncated: before.truncated } }
+  }
+  return next
+}
+
+export function openWorkbenchTab<Tab extends WorkbenchTabBase>(
+  state: WorkbenchState<Tab>,
+  tab: Tab,
   activate = true,
-): WorkbenchState {
+): WorkbenchState<Tab> {
   const index = state.tabs.findIndex((candidate) => candidate.key === tab.key)
   const tabs = index < 0
     ? [...state.tabs, tab]
-    : state.tabs.map((candidate, candidateIndex) => candidateIndex === index ? tab : candidate)
+    : state.tabs.map((candidate, candidateIndex) =>
+        candidateIndex === index ? refreshTab(candidate, tab, activate) : candidate)
   return {
     hiddenByTask: activate ? { ...state.hiddenByTask, [tab.taskId]: false } : state.hiddenByTask,
     tabs,
@@ -87,7 +133,7 @@ export function openWorkbenchTab(
   }
 }
 
-export function activateWorkbenchTab(state: WorkbenchState, key: string): WorkbenchState {
+export function activateWorkbenchTab<Tab extends WorkbenchTabBase>(state: WorkbenchState<Tab>, key: string): WorkbenchState<Tab> {
   const tab = state.tabs.find((candidate) => candidate.key === key)
   if (!tab) return state
   return {
@@ -97,7 +143,7 @@ export function activateWorkbenchTab(state: WorkbenchState, key: string): Workbe
   }
 }
 
-export function closeWorkbenchTab(state: WorkbenchState, key: string): WorkbenchState {
+export function closeWorkbenchTab<Tab extends WorkbenchTabBase>(state: WorkbenchState<Tab>, key: string): WorkbenchState<Tab> {
   const index = state.tabs.findIndex((candidate) => candidate.key === key)
   if (index < 0) return state
   const closing = state.tabs[index]

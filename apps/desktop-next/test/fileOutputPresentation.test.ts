@@ -17,3 +17,10 @@ test('multiple writes refresh one file chip without mixing official Artifacts an
   assert.equal(outputs.length, 1)
   assert.equal(outputs[0].key, 'file:b:1:report.docx')
 })
+
+test('an out-of-order file event keeps its part index without reading an empty slot', () => {
+  const sparse: import('../src/shared/protocol').Part[] = []
+  sparse[2] = { type: 'event', kind: 'file.output',
+    data: { schema_version: 1, tool_call_id: 'write', files: [{ path: 'report.md' }] } }
+  assert.equal(fileOutputsFromParts(sparse)[0].key, 'file:write:2:report.md')
+})
