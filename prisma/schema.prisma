@@ -961,8 +961,10 @@ model ConversationForkCounter {
 model ConversationGoal {
   conversationId  String   @id @map("conversation_id") @db.Uuid
   ownerId         String   @map("owner_id") @db.Uuid
-  codexThreadId   String   @unique(map: "conversation_goals_codex_thread_id_key") @map("codex_thread_id") @db.Text
+  codexThreadId   String?  @unique(map: "conversation_goals_codex_thread_id_key") @map("codex_thread_id") @db.Text
   activeTurnId    String?  @map("active_turn_id") @db.Uuid
+  managedRounds   Int      @default(0) @map("managed_rounds")
+  continuationAfterTurnId String? @map("continuation_after_turn_id") @db.Uuid
   objective       String   @db.Text
   status          String   @db.VarChar(32)
   tokenBudget     BigInt?  @map("token_budget") @db.BigInt
@@ -1096,6 +1098,7 @@ model ConversationTurnStartIntent {
   idempotencyKey                 String?   @map("idempotency_key") @db.VarChar(120)
   preservesStagedAttachments     Boolean   @default(false) @map("preserves_staged_attachments")
   pendingRequestId               String?   @map("pending_request_id") @db.Uuid
+  approvedPlanText               String?   @map("approved_plan_text") @db.Text
   planReviewId                   String?   @unique(map: "conversation_turn_start_intents_plan_review_key") @map("plan_review_id") @db.Uuid
   planReviewAction               String?   @map("plan_review_action") @db.VarChar(24)
   regenerationJson               Json?     @map("regeneration_json") @db.JsonB
@@ -1153,7 +1156,7 @@ model ConversationPlanReview {
   ownerId        String    @map("owner_id") @db.Uuid
   sourceTurnId   String    @unique(map: "conversation_plan_reviews_source_turn_key") @map("source_turn_id") @db.Uuid
   planMessageId  String    @unique(map: "conversation_plan_reviews_plan_message_key") @map("plan_message_id") @db.Uuid
-  codexItemId    String    @map("codex_item_id") @db.Text
+  codexItemId    String?   @map("codex_item_id") @db.Text
   status         String    @db.VarChar(24)
   decision       String?   @db.VarChar(24)
   followUpTurnId String?   @unique(map: "conversation_plan_reviews_follow_up_turn_key") @map("follow_up_turn_id") @db.Uuid

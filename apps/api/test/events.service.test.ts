@@ -166,6 +166,96 @@ describe("alternative harness event projection", () => {
     expect(fixture.redis.publishConversationEvent).not.toHaveBeenCalled();
   });
 
+  it.each(["pi", "dsh"] as const)("prepares a %s Plan review and permits action only after completion", async (harness) => {
+    const fixture = harnessEventFixture(harness);
+    fixture.running.collaborationMode = "plan";
+    await fixture.service.ingestHarnessEvent(OWNER_ID, CONVERSATION_ID, {
+      ...harnessDelta(harness),
+      eventType: "conversation.message.completed",
+      payload: { schema_version: 1, item_id: "plan", text: "# Detailed plan" },
+    }, HARNESS_DELIVERY);
+    expect(fixture.tx.conversationPlanReview.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      create: expect.objectContaining({
+        ownerId: OWNER_ID, conversationId: CONVERSATION_ID, status: "preparing", sourceTurnId: TURN_ID,
+        planMessageId: "70000000-0000-4000-8000-000000000001", codexItemId: null,
+      }),
+    }));
+    Object.assign(fixture.tx.conversation, {
+      findUnique: vi.fn(async () => ({ ...fixture.conversation, collaborationMode: "plan" })),
+    });
+    Object.assign(fixture.tx.conversationTurn, { findFirst: vi.fn(async () => fixture.running) });
+    fixture.tx.conversationTurn.updateMany.mockResolvedValueOnce({ count: 1 });
+    fixture.tx.conversationPlanReview.findFirst.mockResolvedValueOnce({ id: PLAN_REVIEW_ID });
+    await fixture.service.ingestHarnessEvent(OWNER_ID, CONVERSATION_ID, harnessTerminal(harness, "completed"));
+    expect(fixture.tx.conversationPlanReview.updateMany).toHaveBeenCalledWith({
+      where: { conversationId: CONVERSATION_ID, sourceTurnId: TURN_ID, status: "preparing" },
+      data: { status: "pending" },
+    });
+  });
+
+  it.each([
+    ["completed", "complete", 1, 20n, "complete"],
+    ["completed", "continue", 1, 20n, "active"],
+    ["completed", "continue", 8, 20n, "blocked"],
+    ["completed", "continue", 1, 99_000n, "budgetLimited"],
+    ["completed", "continue", 1, null, "usageLimited"],
+    ["completed", "blocked", 1, 20n, "blocked"],
+    ["completed", undefined, 1, 20n, "blocked"],
+    ["completed", undefined, 1, null, "blocked"],
+    ["interrupted", undefined, 1, 20n, "paused"],
+    ["failed", undefined, 1, 20n, "blocked"],
+  ] as const)("settles a managed Goal after %s, outcome %s, round %i, token count %s as %s", async (terminal, outcome, rounds, tokens, status) => {
+    const fixture = harnessEventFixture("pi");
+    fixture.running.taskKind = "goal";
+    fixture.tx.conversationTurn.updateMany.mockResolvedValueOnce({ count: 1 });
+    const goal = { ...goalRow(), codexThreadId: null, managedRounds: rounds, continuationAfterTurnId: null };
+    Object.assign(fixture.tx.conversationGoal, { findUnique: vi.fn(async () => goal) });
+    Object.assign(fixture.tx, { modelUsageRecord: { aggregate: vi.fn(async () => ({ _sum: { totalTokens: tokens } })) } });
+    const event = harnessTerminal("pi", terminal);
+    if (outcome) event.payload.goal_outcome = outcome;
+    await fixture.service.ingestHarnessEvent(OWNER_ID, CONVERSATION_ID, event, HARNESS_DELIVERY);
+    expect(fixture.tx.conversationGoal.updateMany).toHaveBeenCalledWith({
+      where: expect.objectContaining({ conversationId: CONVERSATION_ID, ownerId: OWNER_ID, activeTurnId: TURN_ID, codexThreadId: null }),
+      data: expect.objectContaining({
+        activeTurnId: null, status, tokensUsed: 1_000n + (tokens ?? 0n),
+        continuationAfterTurnId: status === "active" ? TURN_ID : null,
+      }),
+    });
+    if (status === "active") {
+      expect(fixture.redis.releaseTurnSlot).toHaveBeenCalledBefore(fixture.conversations.continueManagedGoal);
+      expect(fixture.conversations.continueManagedGoal).toHaveBeenCalledWith(OWNER_ID, CONVERSATION_ID, TURN_ID);
+    } else {
+      expect(fixture.conversations.continueManagedGoal).not.toHaveBeenCalled();
+    }
+    fixture.tx.conversationEvent.findUnique.mockResolvedValueOnce(
+      await fixture.tx.conversationEvent.create.mock.results[0]?.value ?? null,
+    );
+    await fixture.service.ingestHarnessEvent(OWNER_ID, CONVERSATION_ID, event, HARNESS_DELIVERY);
+    expect(fixture.tx.conversationGoal.updateMany).toHaveBeenCalledOnce();
+    expect(fixture.conversations.continueManagedGoal).toHaveBeenCalledTimes(status === "active" ? 1 : 0);
+  });
+
+  it.each(["paused", "cleared", "queued"] as const)("prevents another managed Goal round when already %s", async (state) => {
+    const fixture = harnessEventFixture("dsh");
+    fixture.running.taskKind = "goal";
+    fixture.tx.conversationTurn.updateMany.mockResolvedValueOnce({ count: 1 });
+    const goal = { ...goalRow(), status: state === "paused" ? state : "active", codexThreadId: null, managedRounds: 1 };
+    Object.assign(fixture.tx.conversationGoal, { findUnique: vi.fn(async () => state === "cleared" ? null : goal) });
+    Object.assign(fixture.tx, { modelUsageRecord: { aggregate: vi.fn(async () => ({ _sum: { totalTokens: 3n } })) } });
+    if (state === "queued") fixture.tx.pendingRequest.findFirst.mockResolvedValueOnce({ id: TURN_ID });
+    const event = harnessTerminal("dsh", "completed");
+    event.payload.goal_outcome = "continue";
+    await fixture.service.ingestHarnessEvent(OWNER_ID, CONVERSATION_ID, event);
+    if (state === "cleared") {
+      expect(fixture.tx.conversationGoal.updateMany).not.toHaveBeenCalled();
+    } else {
+      expect(fixture.tx.conversationGoal.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+        data: expect.objectContaining({ activeTurnId: null, status: "paused", tokensUsed: 1_003n, continuationAfterTurnId: null }),
+      }));
+    }
+    expect(fixture.conversations.continueManagedGoal).not.toHaveBeenCalled();
+  });
+
   it("stores the assistant aggregate once and never publishes its full body in the completion event", async () => {
     const fixture = harnessEventFixture("dsh");
     const event = {
@@ -6900,6 +6990,7 @@ function eventFixture(
   const conversations = {
     assertOwner: vi.fn(async () => turnRow()),
     startPending: vi.fn(async () => ({})),
+    continueManagedGoal: vi.fn(async () => {}),
     recoverContextWindowAttempt: vi.fn(async () => "running" as const),
     runnerForRecovery: () => ({ confirmRecovery }),
   };
@@ -7139,6 +7230,7 @@ function turnRow(
     collaborationMode: "default",
     status: "running",
     sequenceNo: 1,
+    startedAt: NOW,
     completedAt: null,
     interruptedAt: null,
     errorCode: null,

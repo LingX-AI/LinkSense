@@ -254,6 +254,7 @@ export type RunnerStartInput = {
   context: {
     userInput: string;
     approvedPlanImplementation?: true;
+    approvedPlanText?: string;
     requireFinalResponse?: boolean;
     automationExecution?: true;
     applicationInstructions?: string;

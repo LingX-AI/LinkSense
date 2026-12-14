@@ -63,6 +63,7 @@ import { isStoppedDeploymentEvent } from "./deployment-fence.js";
 import { projectRunnerUsageMeasurement } from "../usage/model-usage.js";
 import type { UsageAnalyticsService } from "../usage/service.js";
 import { upsertConversationGoal } from "../conversations/goals.js";
+import { settleManagedGoal } from "../conversations/managed-goals.js";
 import { upsertAsyncUserInputRequest } from "./async-user-input.js";
 import type { TaskRecoveryScheduler } from "./recovery-scheduler.js";
 
@@ -390,10 +391,20 @@ export class ConversationEventService {
         ) {
           throw new Error("runner event delivery id collision");
         }
-        return { status: "persisted", event: existing, becameTerminal: false } as const;
+        // A prior delivery may have committed before its post-actions ran.
+        const continueGoal = turn.taskKind === "goal" && terminalStatus === "completed" &&
+          !!await tx.conversationGoal.findFirst({
+            where: {
+              conversationId, ownerId, codexThreadId: null, status: "active",
+              activeTurnId: null, continuationAfterTurnId: turn.id,
+            },
+            select: { conversationId: true },
+          });
+        return { status: "persisted", event: existing, becameTerminal: false, continueGoal } as const;
       }
       if (turn.status !== "running") return { status: "stale" } as const;
 
+      let continueGoal = false;
       let payload: Prisma.InputJsonObject;
       let automationOutcome: CompletedAutomationOutcome = "not_automation";
       if (input.eventType === "conversation.message.delta") {
@@ -418,6 +429,9 @@ export class ConversationEventService {
           turnId: turn.id,
           projection: await this.projectCompletedAssistantMessage(turn, input.payload.text),
         });
+        if (turn.collaborationMode === "plan" && input.payload.text.trim()) {
+          await upsertPlanReview(tx, conversationId, turn, message.id, null);
+        }
         payload = {
           schema_version: 1,
           message_id: message.id,
@@ -456,6 +470,12 @@ export class ConversationEventService {
           { failureCode: AI_HARNESS_TURN_FAILED },
         );
         if (!projected.becameTerminal) return { status: "stale" } as const;
+        if (turn.collaborationMode === "plan") {
+          await settlePreparingPlanReview(tx, conversationId, turn.id, status, new Date());
+        }
+        if (turn.taskKind === "goal") {
+          continueGoal = await settleManagedGoal(tx, turn, status, input.payload.goal_outcome);
+        }
         automationOutcome = projected.automationOutcome;
         payload = {
           schema_version: 1,
@@ -480,7 +500,7 @@ export class ConversationEventService {
       if (automationOutcome === "empty_result") {
         await this.createAutomationEmptyResultEvent(tx, conversationId, turn.id);
       }
-      return { status: "persisted", event, becameTerminal: terminalStatus !== null } as const;
+      return { status: "persisted", event, becameTerminal: terminalStatus !== null, continueGoal } as const;
     });
     if (result.status === "usage") {
       if (!this.usageAnalytics) throw new Error("harness usage recorder is not configured");
@@ -503,6 +523,7 @@ export class ConversationEventService {
     await this.redis.publishConversationEvent(conversationId, event);
     if (terminalStatus) {
       await this.runTerminalPostActions(conversationId, input.turnId, ownerId);
+      if (result.continueGoal) await this.conversations.continueManagedGoal(ownerId, conversationId, input.turnId);
     }
     if (terminalStatus === "completed" && result.becameTerminal) {
       this.titleRefresh?.schedule(conversationId);
@@ -1064,7 +1085,7 @@ export class ConversationEventService {
           typeof nativeItem.id === "string" &&
           completedMessageProjection.contentText.trim().length > 0
         ) {
-          const planReview = await upsertNativePlanReview(
+          const planReview = await upsertPlanReview(
             tx,
             conversationId,
             turn,
@@ -3091,6 +3112,7 @@ export class ConversationEventService {
           RUNNING_TURN_RECOVERY_COMPLETION_STALE,
         );
       }
+      if (completionApplied) await this.conversations.recoverManagedGoals?.();
     } catch (error) {
       if (error instanceof RunningTurnRecoveryCycleError) throw error;
       if (!attempt) throw error;
@@ -3685,7 +3707,7 @@ async function settlePreparingPlanReview(
   });
 }
 
-async function upsertNativePlanReview(
+async function upsertPlanReview(
   tx: Prisma.TransactionClient,
   conversationId: string,
   turn: {
@@ -3693,7 +3715,7 @@ async function upsertNativePlanReview(
     submittedBy: string;
   },
   planMessageId: string,
-  codexItemId: string,
+  codexItemId: string | null,
 ) {
   await tx.$queryRaw<Array<{ id: string }>>`
     SELECT id
@@ -3778,7 +3800,7 @@ async function terminalPlanReviewResolution(
         select: { projectionTurnId: true },
       }),
     ]);
-  const latestTurn = conversation?.codexThreadId
+  const latestTurn = conversation && (conversation.codexThreadId || alternativeAiHarnessSchema.safeParse(conversation.aiHarness).success)
     ? await tx.conversationTurn.findFirst({
         where: {
           conversationId,
