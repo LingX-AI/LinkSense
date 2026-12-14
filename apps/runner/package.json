@@ -14,11 +14,11 @@
     "lint": "eslint src test --max-warnings=0"
   },
   "dependencies": {
-    "@firecrawl/anydoc": "0.1.8",
+    "@firecrawl/anydoc": "0.2.5",
     "@linksense/shared": "workspace:*",
     "@modelcontextprotocol/sdk": "1.32.2",
     "eventsource-parser": "^3.1.1",
-    "fastify": "^5.12.8",
+    "fastify": "^5.12.9",
     "form-data-encoder": "4.1.0",
     "gpt-tokenizer": "4.1.2",
     "ipaddr.js": "^2.5.0",
@@ -33,7 +33,7 @@
     "sharp": "^0.35.6",
     "smol-toml": "1.9.1",
     "undici": "7.30.1",
-    "ws": "8.23.1",
+    "ws": "8.23.2",
     "zod": "^4.6.7"
   },
   "devDependencies": {
@@ -46,7 +46,7 @@
     "eslint": "^10.16.0",
     "tsx": "^4.23.15",
     "typescript": "~6.0.3",
-    "typescript-eslint": "^8.74.0",
+    "typescript-eslint": "^8.75.0",
     "vitest": "^5.1.2"
   }
 }
