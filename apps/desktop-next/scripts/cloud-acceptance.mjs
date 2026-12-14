@@ -126,7 +126,12 @@ async function launch() {
   await application.evaluate(({ BrowserWindow }) => {
     BrowserWindow.getAllWindows()[0]?.setContentSize(1440, 900)
   })
-  await page.getByPlaceholder('Do anything').waitFor()
+  await page.locator('.task-welcome').waitFor()
+  if (await page.evaluate(() => document.documentElement.lang !== 'en-US')) {
+    await page.evaluate(() => localStorage.setItem('linksense.language', 'en-US'))
+    await page.reload()
+    await page.locator('.task-welcome').waitFor()
+  }
   return { application, page }
 }
 
@@ -154,22 +159,16 @@ async function connectDesktop(application, page) {
   assert.ok(authorizationUrl, 'Electron did not request browser authorization')
   await completeBrowserAuthorization(authorizationUrl, application)
 
-  const signedInDeadline = Date.now() + 30_000
-  let signedIn = false
-  while (!signedIn && Date.now() < signedInDeadline) {
-    signedIn = await page.evaluate(async () => {
-      const status = await window.linksense.linksenseStatus()
-      return status.signedIn === true
-    })
-    if (!signedIn) await new Promise(resolve => setTimeout(resolve, 250))
-  }
-  assert.ok(signedIn, 'Desktop did not become signed in after authorization')
-
-  const openSettings = page.getByRole('button', { name: 'Open settings', exact: true })
-  if (await openSettings.isVisible().catch(() => false)) await openSettings.click()
+  // The first relay login restarts the Core and replaces the renderer. Let the
+  // resulting home or connected settings view settle before reading the account.
+  const home = page.locator('.task-welcome')
+  const signedOutAction = page.getByRole('button', { name: 'Sign out', exact: true })
+  await home.or(signedOutAction).first().waitFor()
+  if (await home.isVisible()) await page.getByRole('button', { name: 'Open settings', exact: true }).click()
+  await page.getByText(email, { exact: true }).first().waitFor()
+  await page.getByRole('button', { name: 'Sign out', exact: true }).waitFor()
   await page.getByRole('button', { name: 'Check instance', exact: true }).click()
   await page.getByText('Minimum desktop', { exact: true }).waitFor()
-  await page.getByText(email, { exact: true }).waitFor()
   const available = page
     .locator('.linksense-instance')
     .filter({ hasText: 'Cloud tasks' })
@@ -181,12 +180,15 @@ async function connectDesktop(application, page) {
 async function openCloud(page) {
   const back = page.getByRole('button', { name: 'Back to app', exact: true })
   if (await back.isVisible().catch(() => false)) await back.click()
-  await page.getByRole('combobox', { name: 'Task execution mode' }).selectOption('cloud')
+  if (!await page.getByRole('textbox', { name: 'Message the cloud agent' }).isVisible()) {
+    await page.locator('.task-location-picker > button:visible').click()
+    await page.getByRole('menuitemradio', { name: /^Cloud/ }).click()
+  }
   await page.getByRole('textbox', { name: 'Message the cloud agent' }).waitFor()
 }
 
 async function sendAndWait(page, prompt, expected) {
-  await page.getByRole('button', { name: 'New cloud task', exact: true }).first().click()
+  await page.getByRole('button', { name: 'New chat', exact: true }).first().click()
   const composer = page.getByRole('textbox', { name: 'Message the cloud agent' })
   await composer.fill(prompt)
   await page.getByRole('button', { name: 'Send message', exact: true }).click()
@@ -268,7 +270,7 @@ try {
   )
   await current.page.screenshot({ path: join(screenshotDir, '02-completed-task.png') })
 
-  await current.page.getByRole('button', { name: 'New cloud task', exact: true }).first().click()
+  await current.page.getByRole('button', { name: 'New chat', exact: true }).first().click()
   const fileInput = current.page.locator('.cloud-file-input')
   await fileInput.setInputFiles(attachmentPath)
   await current.page
@@ -323,7 +325,7 @@ try {
 
   const artifactMarker = `desktop-artifact-${Date.now()}`
   const artifactName = `desktop-artifact-${Date.now()}.md`
-  await current.page.getByRole('button', { name: 'New cloud task', exact: true }).first().click()
+  await current.page.getByRole('button', { name: 'New chat', exact: true }).first().click()
   const artifactComposer = current.page.getByRole('textbox', {
     name: 'Message the cloud agent',
   })
@@ -357,6 +359,11 @@ try {
     .click()
   const artifactPanel = current.page.locator('.cloud-file-panel')
   await artifactPanel.waitFor({ timeout: 60_000 })
+  assert.ok(await artifactComposer.evaluate(textarea => {
+    const composer = textarea.closest('.cloud-composer-area').getBoundingClientRect()
+    const workspace = textarea.closest('.cloud-workspace').getBoundingClientRect()
+    return Math.abs(composer.bottom - workspace.bottom) < 1
+  }), 'The cloud composer must stay at the bottom of the split workspace')
   await current.page.waitForFunction(
     markerValue => {
       const panel = document.querySelector('.cloud-file-panel')
@@ -389,7 +396,7 @@ try {
   await current.page.screenshot({ path: join(screenshotDir, '03-restarted.png') })
 
   const interruptionBaseline = await cloudConversationIds(current.page)
-  await current.page.getByRole('button', { name: 'New cloud task', exact: true }).first().click()
+  await current.page.getByRole('button', { name: 'New chat', exact: true }).first().click()
   const composer = current.page.getByRole('textbox', { name: 'Message the cloud agent' })
   await composer.fill(interruptionPrompt)
   await current.page.getByRole('button', { name: 'Send message', exact: true }).click()
@@ -424,7 +431,7 @@ try {
   await current.page.screenshot({ path: join(screenshotDir, '04-interrupted.png') })
 
   const formBaseline = await cloudConversationIds(current.page)
-  await current.page.getByRole('button', { name: 'New cloud task', exact: true }).first().click()
+  await current.page.getByRole('button', { name: 'New chat', exact: true }).first().click()
   const formComposer = current.page.getByRole('textbox', { name: 'Message the cloud agent' })
   await formComposer.fill(formPrompt)
   await current.page.getByRole('button', { name: 'Send message', exact: true }).click()
@@ -435,7 +442,10 @@ try {
     .last()
   await formCard.waitFor({ timeout: 180_000 })
   const environmentSelect = formCard.locator('select').first()
-  if (await environmentSelect.count()) {
+  const environmentRadio = formCard.getByRole('radio', { name: /staging/iu })
+  if (await environmentRadio.count()) {
+    await environmentRadio.first().check()
+  } else if (await environmentSelect.count()) {
     const optionLabel = (await environmentSelect.locator('option').allTextContents()).find(
       label => /staging/iu.test(label),
     )
@@ -508,7 +518,7 @@ try {
   await current.page.reload()
   await current.page.getByPlaceholder('Do anything').waitFor()
   await openCloud(current.page)
-  await current.page.locator('.cloud-history-item').first().click()
+  await current.page.locator('.recent-tasks [data-location=cloud]').first().click()
   const planCard = current.page.locator('.cloud-plan-review')
   await planCard.waitFor({ timeout: 60_000 })
   await planCard.getByRole('button', { name: 'Skip', exact: true }).click()
@@ -536,15 +546,10 @@ try {
     await current.page
       .screenshot({ path: join(screenshotDir, 'failure.png') })
       .catch(() => undefined)
-    await current.page
-      .locator('body')
-      .innerText()
-      .then(text => console.error(text.slice(-8_000)))
-      .catch(() => undefined)
   }
   process.exitCode = 1
 } finally {
   await writeFile(join(dataDir, 'cloud-acceptance-result.json'), JSON.stringify(result, null, 2))
-  console.log(JSON.stringify(result, null, 2))
+  console.log(JSON.stringify({ passed: !result.errors.length, checks: Object.keys(result.checks) }))
   await current?.application.close().catch(() => undefined)
 }

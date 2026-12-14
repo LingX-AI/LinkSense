@@ -97,6 +97,7 @@ test('lists knowledge bases with scope, lifecycle, search and limit filters', as
     storage_used_bytes: 4_194_304,
     storage_quota_bytes: 104_857_600,
     permissions: {
+      view_content: true,
       archive: true,
       restore: true,
       delete: true,
@@ -104,6 +105,28 @@ test('lists knowledge bases with scope, lifecycle, search and limit filters', as
     archived_at: null,
     updated_at: knowledgeBase.updated_at,
   })
+})
+
+test('paginates the task picker and projects access and availability for selected knowledge bases', async () => {
+  const hidden = { ...knowledgeBase, permissions: { ...knowledgeBase.permissions, view_content: false } }
+  const paths: string[] = []
+  const client = clientWith(path => {
+    paths.push(path)
+    if (path.endsWith('/search-capability')) {
+      return response({ status: 'not_installed', reason_code: 'KNOWLEDGE_NOT_INSTALLED', checked_at: knowledgeBase.updated_at })
+    }
+    if (path.endsWith('/' + knowledgeBase.id)) return response(hidden)
+    return response({ items: [hidden], next_cursor: null })
+  })
+  assert.equal((await client.list({ cursor: knowledgeBase.id })).items[0].permissions.view_content, false)
+  assert.equal((await client.get(knowledgeBase.id)).permissions.view_content, false)
+  assert.equal(await client.searchAvailable(), false)
+  await assert.rejects(client.get('invalid path'))
+  assert.deepEqual(paths, [
+    `/api/v1/knowledge-bases?cursor=${knowledgeBase.id}`,
+    `/api/v1/knowledge-bases/${knowledgeBase.id}`,
+    '/api/v1/knowledge-bases/search-capability',
+  ])
 })
 
 test('omits an all-lifecycle filter', async () => {

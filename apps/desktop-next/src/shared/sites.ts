@@ -8,6 +8,7 @@ export interface LinkSenseSite {
   status: LinkSenseSiteStatus
   url: string | null
   url_path: string
+  conversation_id: string | null
   source_task_title: string
   file_count: number
   size_bytes: number

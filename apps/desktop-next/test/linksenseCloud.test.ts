@@ -4,7 +4,7 @@ import test from 'node:test'
 import type { ConversationEvent } from '@linksense/shared'
 
 import type { LinkSenseAuthClient } from '../src/main/linksense-auth.ts'
-import { LinkSenseCloudClient } from '../src/main/linksense-cloud.ts'
+import { cloudSendInputSchema, LinkSenseCloudClient } from '../src/main/linksense-cloud.ts'
 
 const conversationId = '00000000-0000-4000-8000-000000000501'
 const ownerId = '00000000-0000-4000-8000-000000000502'
@@ -134,6 +134,21 @@ test('cloud client lists and projects conversations without exposing transport f
   assert.equal('owner_id' in (page.items[0] ?? {}), false)
 })
 
+test('application conversations and archived snapshots cannot silently opt into model changes', async () => {
+  for (const [changes, expected] of [
+    [{}, false],
+    [{ archive_status: 'archived' }, true],
+    [{ application: { id: fileId, name: 'Managed', kind: 'standard' } }, true],
+    [{ application: { id: fileId, name: 'Interactive', kind: 'interactive' } }, true],
+  ] as const) {
+    const auth = {
+      authorizedRequest: async () => envelope({ ...detail(), conversation: { ...conversation(), ...changes } }),
+    } as unknown as LinkSenseAuthClient
+    const result = await new LinkSenseCloudClient(auth).get(conversationId)
+    assert.equal(result.conversation.modelLocked, expected)
+  }
+})
+
 test('cloud client reads a task snapshot and sends a text turn', async () => {
   const requests: Array<{
     path: string
@@ -195,6 +210,74 @@ test('cloud detail maps staged files without inventing attachment ids', async ()
   await client.send(conversationId, 'Review the attachment')
   const body = JSON.parse(String(requests[1]?.init?.body)) as Record<string, unknown>
   assert.equal('file_ids' in body, false)
+})
+
+test('cloud sends selected skills and knowledge IDs and restores the conversation knowledge selection', async () => {
+  const requests: Array<{ path: string; init?: RequestInit; scope?: string }> = []
+  const client = new LinkSenseCloudClient({
+    authorizedRequest: async (path: string, init?: RequestInit, scope?: string) => {
+      requests.push({ path, init, scope })
+      if (init?.method !== 'POST') {
+        return envelope({ ...detail(), conversation: { ...conversation(), selected_knowledge_base_ids: [fileId] } })
+      }
+      return Response.json({ data: { turn_id: turnId, accepted: true, status: 'running' } }, { status: 202 })
+    },
+  } as unknown as LinkSenseAuthClient)
+  const selected = ['builtin:capability:linksense-docs', messageId]
+  const snapshot = await client.get(conversationId)
+  assert.deepEqual(snapshot.conversation.selected_knowledge_base_ids, [fileId])
+  await client.send(conversationId, 'Compare', {
+    accountScope: 'current-account',
+    priorityCapabilityIds: selected,
+    knowledgeBaseIds: [fileId],
+  })
+  assert.equal(requests[1].scope, 'current-account')
+  assert.deepEqual(JSON.parse(String(requests[1].init?.body)), {
+    input_text: 'Compare',
+    priority_capability_ids: selected,
+    knowledge_base_ids: [fileId],
+    collaboration_mode: 'default',
+  })
+  await assert.rejects(client.send(conversationId, 'Compare', { priorityCapabilityIds: ['builtin:unknown'] }))
+  await assert.rejects(client.send(conversationId, 'Compare', { knowledgeBaseIds: [fileId, fileId] }))
+  assert.equal(requests.length, 2)
+})
+
+test('desktop submissions require the active account scope, typed identifiers and no extra IPC fields', () => {
+  const input = { conversationId, text: 'Compare' }
+  assert.equal(cloudSendInputSchema.safeParse(input).success, false)
+  const scoped = { ...input, accountScope: 'example', priorityCapabilityIds: [messageId], knowledgeBaseIds: [fileId] }
+  assert.equal(cloudSendInputSchema.safeParse(scoped).success, true)
+  // The server verifies staged attachments before accepting a file-only turn.
+  assert.equal(cloudSendInputSchema.safeParse({ ...scoped, text: '' }).success, true)
+  assert.equal(cloudSendInputSchema.safeParse({ ...scoped, knowledgeBaseIds: ['other'] }).success, false)
+  assert.equal(cloudSendInputSchema.safeParse({ ...scoped, priorityCapabilityIds: [messageId, messageId] }).success, false)
+  assert.equal(cloudSendInputSchema.safeParse({ ...scoped, origin: 'other' }).success, false)
+})
+
+test('cloud steering targets only the running turn and validates its receipt without starting a turn', async () => {
+  const paths: string[] = []
+  const input = { conversationId, turnId, text: 'Keep totals', idempotencyKey: fileId, accountScope: 'current-account' }
+  const responses = [
+    envelope({ turn_id: turnId, accepted: true }),
+    envelope({ turn_id: messageId, accepted: true }),
+    Response.json({ error_code: 'TURN_STEER_REQUEST_FAILED' }, { status: 409 }),
+  ]
+  const client = new LinkSenseCloudClient({
+    authorizedRequest: async (path: string, init?: RequestInit, scope?: string) => {
+      paths.push(path)
+      assert.equal(scope, input.accountScope)
+      assert.equal(init?.method, 'POST')
+      assert.deepEqual(JSON.parse(String(init.body)), { text: input.text, idempotency_key: fileId })
+      return responses.shift()
+    },
+  } as unknown as LinkSenseAuthClient)
+  await client.steer(input)
+  await assert.rejects(client.steer(input))
+  await assert.rejects(client.steer(input), /TURN_STEER_REQUEST_FAILED/)
+  await assert.rejects(client.steer({ ...input, idempotencyKey: 'not-a-uuid' }))
+  await assert.rejects(client.steer({ ...input, text: '  ' }))
+  assert.deepEqual(paths, Array(3).fill(`/api/v1/conversations/${conversationId}/turns/${turnId}/steer`))
 })
 
 test('cloud client uploads, removes, and reads attachment content', async () => {
@@ -353,4 +436,23 @@ test('cloud attention events are identified for a detail refresh', async () => {
     } as ConversationEvent),
     false,
   )
+})
+
+test('opening a completed cloud task acknowledges only its read flag on the active account', async () => {
+  let writes = 0
+  const auth = {
+    authorizedRequest: async (path: string, init: RequestInit, scope: string) => {
+      assert.equal(path, '/api/v1/conversations/' + conversationId)
+      assert.equal(scope, 'active')
+      assert.equal(init.method, 'PATCH')
+      assert.deepEqual(JSON.parse(String(init.body)), { completion_read: true })
+      writes++
+      return envelope(conversation())
+    },
+  } as unknown as LinkSenseAuthClient
+  const client = new LinkSenseCloudClient(auth)
+  await assert.rejects(client.markRead('../unrelated', 'active'))
+  await assert.rejects(client.markRead(conversationId, ''))
+  assert.equal(await client.markRead(conversationId, 'active'), false)
+  assert.equal(writes, 1)
 })

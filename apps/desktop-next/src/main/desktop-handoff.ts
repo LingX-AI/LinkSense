@@ -73,9 +73,12 @@ export class DesktopHandoff {
     this.options = options
   }
 
-  state(): DesktopHandoffState {
+  state(taskId?: unknown): DesktopHandoffState {
     const device = this.grant?.device
+    const tracked = typeof taskId === 'string' && desktopHandoffTaskKeySchema.safeParse(taskId).success &&
+      Object.hasOwn(this.grant?.tasks ?? {}, taskId)
     return device ? {
+      ...(tracked && { task: this.digests.has(taskId) ? 'shared' : 'waiting' }),
       enabled: true, connected: this.connection?.ready === true, deviceName: device.name,
     } : EMPTY_STATE
   }
@@ -160,7 +163,10 @@ export class DesktopHandoff {
       const task = { agent, title: '', messages: [] }
       const next = { ...grant, tasks: { ...grant.tasks, [taskId]: task } }
       await this.options.store.save(scope, next)
-      if (this.scope === scope) this.grant = next
+      if (this.scope === scope) {
+        this.grant = next
+        this.publish()
+      }
     })
   }
 
@@ -278,7 +284,10 @@ export class DesktopHandoff {
     const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout
     const response = await this.options.auth.authorizedRequest(DESKTOP_HANDOFF_PATH + pathname, {
       method: options.method,
-      headers: { [DESKTOP_HANDOFF_KEY_HEADER]: grant.proof, 'content-type': 'application/json' },
+      headers: {
+        [DESKTOP_HANDOFF_KEY_HEADER]: grant.proof,
+        ...(options.body === undefined ? {} : { 'content-type': 'application/json' }),
+      },
       ...(options.body === undefined ? {} : { body: JSON.stringify(options.body) }),
       signal,
     }, scope)
@@ -414,7 +423,11 @@ export class DesktopHandoff {
           await this.api(scope, grant, this.devicePath(grant) + '/tasks/' + taskId, {
             method: 'PUT', body: snapshot, signal,
           })
-          if (!signal.aborted) this.digests.set(taskId, digest)
+          if (!signal.aborted && Object.hasOwn(this.grant?.tasks ?? {}, taskId)) {
+            const firstSnapshot = !this.digests.has(taskId)
+            this.digests.set(taskId, digest)
+            if (firstSnapshot) this.publish()
+          }
         }
       }
     } catch (error) {

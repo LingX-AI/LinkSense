@@ -22,6 +22,7 @@ export interface LinkSenseKnowledgeBase {
   storage_used_bytes: number
   storage_quota_bytes: number
   permissions: {
+    view_content: boolean
     archive: boolean
     restore: boolean
     delete: boolean
@@ -31,6 +32,7 @@ export interface LinkSenseKnowledgeBase {
 }
 
 export interface LinkSenseKnowledgeListInput {
+  cursor?: string
   scope?: LinkSenseKnowledgeScope
   lifecycleStatus?: LinkSenseKnowledgeLifecycle | 'all'
   search?: string

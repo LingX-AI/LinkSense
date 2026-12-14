@@ -8,6 +8,8 @@ import {
   conversationTurnSchema,
   conversationUserInputRequestSchema,
   conversationUserInputResponseSchema,
+  knowledgeBaseIdsSchema,
+  priorityCapabilityIdsSchema,
   type ConversationUserInputResponse,
   type ConversationEvent,
 } from '@linksense/shared'
@@ -19,6 +21,7 @@ import type {
   LinkSenseCloudDetail,
   LinkSenseCloudFile,
   LinkSenseCloudMessage,
+  LinkSenseCloudSendInput,
   LinkSenseCloudSendReceipt,
   LinkSenseCloudStreamState,
   LinkSenseCloudTurn,
@@ -62,6 +65,27 @@ const sendReceiptSchema = z.strictObject({
   status: z.enum(['starting', 'running']),
 })
 
+const submissionFields = {
+  conversationId: UUID,
+  accountScope: z.string().min(1),
+  text: z.string().trim().min(1).max(1_000_000),
+}
+export const cloudSendInputSchema = z.strictObject({
+  ...submissionFields,
+  // Empty text is valid for staged file-only submissions. Steering still requires text.
+  text: z.string().trim().max(1_000_000),
+  collaborationMode: z.enum(['default', 'plan']).optional(),
+  idempotencyKey: z.string().trim().min(1).max(120).optional(),
+  priorityCapabilityIds: priorityCapabilityIdsSchema.optional(),
+  knowledgeBaseIds: knowledgeBaseIdsSchema.optional(),
+})
+const steerInputSchema = z.strictObject({
+  ...submissionFields,
+  turnId: UUID,
+  idempotencyKey: UUID,
+})
+const steerReceiptSchema = z.strictObject({ turn_id: UUID, accepted: z.literal(true) })
+
 type CloudInput = {
   cursor?: string
   search?: string
@@ -75,6 +99,10 @@ function projectConversation(
     id: value.id,
     title: value.title,
     project_id: value.project_id,
+    selected_knowledge_base_ids: value.selected_knowledge_base_ids,
+    managedApplication: value.application?.kind === 'standard',
+    // Preference replies don't describe the application's model policy.
+    modelLocked: value.application !== null || value.archive_status !== 'active',
     execution_status: value.execution_status,
     last_turn_status: value.last_turn_status,
     has_unread_completion: value.has_unread_completion,
@@ -94,6 +122,7 @@ function projectMessage(
     turn_id: value.turn_id,
     sequence_no: value.sequence_no,
     role: value.role,
+    usage_type: value.usage_type,
     content_text: value.content_text,
     created_at: value.created_at,
     updated_at: value.updated_at,
@@ -258,6 +287,21 @@ export class LinkSenseCloudClient {
     return projectConversation(value)
   }
 
+  async markRead(conversationId: unknown, accountScope: unknown): Promise<boolean> {
+    const id = UUID.parse(conversationId)
+    const scope = z.string().min(1).parse(accountScope)
+    const response = await this.auth.authorizedRequest('/api/v1/conversations/' + id, {
+      method: 'PATCH',
+      signal: AbortSignal.timeout(10_000),
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ completion_read: true }),
+    }, scope)
+    if (!response.ok) throw new Error(errorMessage(response.status, await readError(response)))
+    const task = conversationSchema.parse(envelopeSchema.parse(await readJson(response)).data)
+    if (task.id !== id) throw new Error('Invalid completion acknowledgment')
+    return task.has_unread_completion
+  }
+
   async get(conversationId: string): Promise<LinkSenseCloudDetail> {
     const id = UUID.parse(conversationId)
     const response = await this.auth.authorizedRequest(`/api/v1/conversations/${id}`)
@@ -287,10 +331,7 @@ export class LinkSenseCloudClient {
   async send(
     conversationId: string,
     text: string,
-    options: {
-      collaborationMode?: 'default' | 'plan'
-      idempotencyKey?: string
-    } = {},
+    options: Partial<Omit<LinkSenseCloudSendInput, 'conversationId' | 'text'>> = {},
   ): Promise<LinkSenseCloudSendReceipt> {
     const id = UUID.parse(conversationId)
     const response = await this.auth.authorizedRequest(
@@ -300,14 +341,15 @@ export class LinkSenseCloudClient {
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({
           input_text: text,
-          priority_capability_ids: [],
-          knowledge_base_ids: [],
+          priority_capability_ids: priorityCapabilityIdsSchema.parse(options.priorityCapabilityIds ?? []),
+          knowledge_base_ids: knowledgeBaseIdsSchema.parse(options.knowledgeBaseIds ?? []),
           collaboration_mode: options.collaborationMode ?? 'default',
           ...(options.idempotencyKey
             ? { idempotency_key: options.idempotencyKey }
             : {}),
         }),
       },
+      options.accountScope,
     )
     if (response.status !== 202) {
       throw new Error(errorMessage(response.status, await readError(response)))
@@ -316,6 +358,23 @@ export class LinkSenseCloudClient {
       envelopeSchema.parse(await readJson(response)).data,
     )
     return { turnId: receipt.turn_id, status: receipt.status }
+  }
+
+  async steer(input: unknown): Promise<void> {
+    const { conversationId, turnId, accountScope, text, idempotencyKey } = steerInputSchema.parse(input)
+    const response = await this.auth.authorizedRequest(
+      `/api/v1/conversations/${conversationId}/turns/${turnId}/steer`,
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ text, idempotency_key: idempotencyKey }),
+        signal: AbortSignal.timeout(30_000),
+      },
+      accountScope,
+    )
+    if (!response.ok) throw new Error(errorMessage(response.status, await readError(response)))
+    const receipt = steerReceiptSchema.parse(envelopeSchema.parse(await readJson(response)).data)
+    if (receipt.turn_id !== turnId) throw new Error('Mismatched cloud turn receipt')
   }
 
   async uploadAttachment(

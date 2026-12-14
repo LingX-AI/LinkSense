@@ -1,129 +1,30 @@
 import {
+  useEffect,
+  useId,
   useMemo,
+  useRef,
   useState,
   type FormEvent,
 } from 'react'
-import type { TFunction } from 'i18next'
 import { useTranslation } from 'react-i18next'
 import {
   conversationFormResponseMatchesSchema,
-  type ConversationFormPrimitive,
-  type ConversationFormResponseContent,
   type ConversationPlanReview,
   type ConversationUserInputRequest,
   type ConversationUserInputResponse,
 } from '@linksense/shared'
 
-type FormValue = string | boolean | string[]
+import {
+  buildFormContent,
+  fieldLabel,
+  fieldOptions,
+  initialFieldValue,
+  validateValue,
+  type FormValue,
+} from './cloudFormPresentation'
+import './decisionCards.css'
 
 const OTHER = '__other__'
-
-function fieldLabel(field: ConversationFormPrimitive, fieldId: string): string {
-  return field.title ?? fieldId.replace(/[_-]+/gu, ' ')
-}
-
-function fieldOptions(field: ConversationFormPrimitive): Array<{
-  value: string
-  label: string
-  description?: string
-}> {
-  if (field.type === 'array') {
-    return 'enum' in field.items
-      ? field.items.enum.map(value => ({ value, label: value }))
-      : field.items.anyOf.map(option => ({
-          value: option.const,
-          label: option.title,
-          description: option.description,
-        }))
-  }
-  if (field.type === 'string' && 'oneOf' in field) {
-    return field.oneOf.map(option => ({
-      value: option.const,
-      label: option.title,
-      description: option.description,
-    }))
-  }
-  if (field.type === 'string' && 'enum' in field) {
-    return field.enum.map((value, index) => ({
-      value,
-      label: 'enumNames' in field ? field.enumNames?.[index] ?? value : value,
-    }))
-  }
-  return []
-}
-
-function initialFieldValue(field: ConversationFormPrimitive): FormValue | undefined {
-  if (field.type === 'boolean') return field.default ?? false
-  if (field.type === 'array') return field.default ?? []
-  if (field.type === 'number' || field.type === 'integer') {
-    return field.default === undefined ? '' : String(field.default)
-  }
-  return typeof field.default === 'string' ? field.default : ''
-}
-
-function isMissing(value: FormValue | undefined): boolean {
-  if (value === undefined) return true
-  if (typeof value === 'string') return value.trim().length === 0
-  if (Array.isArray(value)) return value.length === 0
-  return false
-}
-
-function validateValue(
-  field: ConversationFormPrimitive,
-  value: FormValue | undefined,
-  required: boolean,
-  t: TFunction,
-): string | null {
-  if (isMissing(value))
-    return required ? t('cloudAttention.validation.required') : null
-  if (
-    field.type === 'string' &&
-    !('enum' in field) &&
-    !('oneOf' in field) &&
-    typeof value === 'string'
-  ) {
-    if (field.minLength !== undefined && value.length < field.minLength) {
-      return t('cloudAttention.validation.minLength', {
-        count: field.minLength,
-      })
-    }
-    if (field.maxLength !== undefined && value.length > field.maxLength) {
-      return t('cloudAttention.validation.maxLength', {
-        count: field.maxLength,
-      })
-    }
-  }
-  if (
-    (field.type === 'number' || field.type === 'integer') &&
-    typeof value === 'string'
-  ) {
-    const number = Number(value)
-    if (!Number.isFinite(number))
-      return t('cloudAttention.validation.number')
-    if (field.type === 'integer' && !Number.isInteger(number)) {
-      return t('cloudAttention.validation.integer')
-    }
-    if (field.minimum !== undefined && number < field.minimum) {
-      return t('cloudAttention.validation.minimum', { value: field.minimum })
-    }
-    if (field.maximum !== undefined && number > field.maximum) {
-      return t('cloudAttention.validation.maximum', { value: field.maximum })
-    }
-  }
-  if (field.type === 'array' && Array.isArray(value)) {
-    if (field.minItems !== undefined && value.length < field.minItems) {
-      return t('cloudAttention.validation.minItems', {
-        count: field.minItems,
-      })
-    }
-    if (field.maxItems !== undefined && value.length > field.maxItems) {
-      return t('cloudAttention.validation.maxItems', {
-        count: field.maxItems,
-      })
-    }
-  }
-  return null
-}
 
 export function CloudUserInputCard({
   request,
@@ -134,20 +35,30 @@ export function CloudUserInputCard({
   submitting: boolean
   onSubmit: (response: ConversationUserInputResponse) => Promise<boolean>
 }) {
+  const inFlight = useRef(false)
+  const respond = async (response: ConversationUserInputResponse) => {
+    if (inFlight.current || submitting || request.status !== 'pending') return false
+    inFlight.current = true
+    try {
+      return await onSubmit(response)
+    } finally {
+      inFlight.current = false
+    }
+  }
   if (request.kind === 'form') {
     return (
       <StructuredInputCard
         request={request}
-        submitting={submitting}
-        onSubmit={onSubmit}
+        submitting={submitting || request.status === 'answering'}
+        onSubmit={respond}
       />
     )
   }
   return (
     <QuestionInputCard
       request={request}
-      submitting={submitting}
-      onSubmit={onSubmit}
+      submitting={submitting || request.status === 'answering'}
+      onSubmit={respond}
     />
   )
 }
@@ -165,6 +76,7 @@ function QuestionInputCard({
   onSubmit: (response: ConversationUserInputResponse) => Promise<boolean>
 }) {
   const { t } = useTranslation()
+  const titleId = useId()
   const saved =
     request.kind === 'async_questions' ? request.response_content : null
   const [selections, setSelections] = useState<Record<string, string>>(() =>
@@ -174,7 +86,8 @@ function QuestionInputCard({
         const index = value
           ? question.options?.findIndex(option => option.label === value) ?? -1
           : -1
-        return index >= 0 ? [[question.id, String(index)]] : []
+        if (index >= 0) return [[question.id, String(index)]]
+        return value && question.is_other ? [[question.id, OTHER]] : []
       }),
     ),
   )
@@ -211,7 +124,7 @@ function QuestionInputCard({
     void onSubmit({ action: 'accept', content })
   }
   return (
-    <form className="cloud-attention-card" onSubmit={submit}>
+    <form className="cloud-attention-card" aria-labelledby={titleId} aria-busy={submitting} onSubmit={submit}>
       <div className="cloud-attention-head">
         <div>
           <span className="cloud-attention-kicker">
@@ -219,10 +132,10 @@ function QuestionInputCard({
               ? t('cloudAttention.question.kickerAsync')
               : t('cloudAttention.question.kicker')}
           </span>
-          <h2>{t('cloudAttention.question.title')}</h2>
+          <h2 id={titleId}>{t('cloudAttention.question.title')}</h2>
         </div>
-        <span className="cloud-attention-status">
-          {t('cloudAttention.waiting')}
+        <span className="cloud-attention-status" role="status">
+          {t(submitting ? 'cloudAttention.submitting' : 'cloudAttention.waiting')}
         </span>
       </div>
       <div className="cloud-question-list">
@@ -288,12 +201,12 @@ function QuestionInputCard({
                   value={answers[question.id] ?? ''}
                   placeholder={t('cloudAttention.question.placeholder')}
                   aria-label={question.question}
-                  onChange={event =>
-                    setAnswers(current => ({
-                      ...current,
-                      [question.id]: event.currentTarget.value,
-                    }))
-                  }
+                  autoComplete={question.is_secret ? 'new-password' : 'off'}
+                  spellCheck={!question.is_secret}
+                  onChange={event => {
+                    const answer = event.currentTarget.value
+                    setAnswers(current => ({ ...current, [question.id]: answer }))
+                  }}
                 />
               )}
             </fieldset>
@@ -329,7 +242,11 @@ function StructuredInputCard({
   onSubmit: (response: ConversationUserInputResponse) => Promise<boolean>
 }) {
   const { t } = useTranslation()
-  const fields = Object.entries(request.requested_schema.properties)
+  const titleId = useId()
+  const fields = useMemo(
+    () => Object.entries(request.requested_schema.properties),
+    [request.requested_schema.properties],
+  )
   const required = useMemo(
     () => new Set(request.requested_schema.required ?? []),
     [request.requested_schema.required],
@@ -342,7 +259,7 @@ function StructuredInputCard({
   )
   const [showErrors, setShowErrors] = useState(false)
   const disabled = submitting || request.status !== 'pending'
-  const errors = Object.fromEntries(
+  const errors = useMemo(() => Object.fromEntries(
     fields.flatMap(([fieldId, field]) => {
       const error = validateValue(
         field,
@@ -352,12 +269,18 @@ function StructuredInputCard({
       )
       return error ? [[fieldId, error]] : []
     }),
-  )
+  ), [fields, required, t, values])
   const approval = request.response_semantics
-  const submit = (event: FormEvent) => {
+  const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
+    if (disabled) return
     setShowErrors(true)
-    if (disabled || Object.keys(errors).length > 0) return
+    const firstError = fields.findIndex(([fieldId]) => Object.hasOwn(errors, fieldId))
+    if (firstError >= 0) {
+      event.currentTarget.querySelectorAll('.cloud-form-field')[firstError]
+        ?.querySelector<HTMLElement>('input, select, textarea')?.focus()
+      return
+    }
     const content = buildFormContent(fields, values)
     if (!conversationFormResponseMatchesSchema(request.requested_schema, content)) {
       return
@@ -365,7 +288,7 @@ function StructuredInputCard({
     void onSubmit({ action: 'accept', content })
   }
   return (
-    <form className="cloud-attention-card" onSubmit={submit} noValidate>
+    <form className="cloud-attention-card" aria-labelledby={titleId} aria-busy={submitting} onSubmit={submit} noValidate>
       <div className="cloud-attention-head">
         <div>
           <span className="cloud-attention-kicker">
@@ -373,10 +296,10 @@ function StructuredInputCard({
               ? t('cloudAttention.form.approvalKicker')
               : t('cloudAttention.form.inputKicker')}
           </span>
-          <h2>{request.message}</h2>
+          <h2 id={titleId}>{request.message}</h2>
         </div>
-        <span className="cloud-attention-status">
-          {t('cloudAttention.waiting')}
+        <span className="cloud-attention-status" role="status">
+          {t(submitting ? 'cloudAttention.submitting' : 'cloudAttention.waiting')}
         </span>
       </div>
       <div className="cloud-form-grid">
@@ -384,53 +307,78 @@ function StructuredInputCard({
           const label = fieldLabel(field, fieldId)
           const options = fieldOptions(field)
           const value = values[fieldId]
-          const error = showErrors ? errors[fieldId] : null
+          const error = showErrors && Object.hasOwn(errors, fieldId) ? errors[fieldId] : null
+          const hint = request.ui_hints[fieldId]
+          const id = `${titleId}-${fieldId}`
+          const radio = options.length > 0 && hint?.control === 'radio' && field.type === 'string'
+          const setValue = (answer: FormValue) => {
+            setValues(previous => ({ ...previous, [fieldId]: answer }))
+          }
+          const describedBy = [
+            field.description ? `${id}-description` : '',
+            error ? `${id}-error` : '',
+          ].filter(Boolean).join(' ') || undefined
+          const input = {
+            id,
+            name: fieldId,
+            disabled,
+            required: required.has(fieldId),
+            'aria-invalid': error ? true : undefined,
+            'aria-describedby': describedBy,
+          }
+          const text = {
+            ...input,
+            maxLength: ('maxLength' in field ? field.maxLength : undefined) ?? 4_000,
+            value: typeof value === 'string' ? value : '',
+            placeholder: hint?.placeholder,
+          }
           return (
-            <label key={fieldId} className="cloud-form-field">
-              <span>
-                {label}
-                {required.has(fieldId) && (
-                  <span className="cloud-required" aria-hidden="true"> *</span>
-                )}
-              </span>
-              {field.description && <small>{field.description}</small>}
-              {field.type === 'array' ? (
-                <span className="cloud-checkbox-list">
-                  {options.map(option => {
-                    const checked = Array.isArray(value) && value.includes(option.value)
-                    return (
-                      <label key={option.value} className="cloud-checkbox">
-                        <input
-                          type="checkbox"
-                          checked={checked}
-                          disabled={disabled}
-                          onChange={event => {
-                            const current = Array.isArray(value) ? value : []
-                            setValues(previous => ({
-                              ...previous,
-                              [fieldId]: event.currentTarget.checked
-                                ? [...current, option.value]
-                                : current.filter(item => item !== option.value),
-                            }))
-                          }}
-                        />
-                        <span title={option.description}>{option.label}</span>
-                      </label>
-                    )
-                  })}
-                </span>
+            <div key={fieldId} className="cloud-form-field">
+              {field.type !== 'boolean' && (
+                <label id={`${id}-label`} htmlFor={radio || field.type === 'array' ? undefined : id}>
+                  {label}
+                  {input.required && <span className="cloud-required" aria-hidden="true"> *</span>}
+                </label>
+              )}
+              {field.description && <small id={`${id}-description`}>{field.description}</small>}
+              {field.type === 'array' || radio ? (
+                <div
+                  className={radio ? 'cloud-choice-list' : 'cloud-checkbox-list'}
+                  role={radio ? 'radiogroup' : 'group'}
+                  aria-labelledby={`${id}-label`}
+                  aria-describedby={describedBy}
+                  aria-required={radio ? input.required : undefined}
+                  aria-invalid={input['aria-invalid']}
+                >
+                  {options.map(option => (
+                    <label key={option.value} className={radio ? 'cloud-choice' : 'cloud-checkbox'}>
+                      <input
+                        type={radio ? 'radio' : 'checkbox'}
+                        name={fieldId}
+                        value={option.value}
+                        checked={radio ? value === option.value : Array.isArray(value) && value.includes(option.value)}
+                        disabled={disabled}
+                        onChange={event => {
+                          if (radio) return setValue(option.value)
+                          const current = Array.isArray(value) ? value : []
+                          setValue(event.currentTarget.checked
+                            ? [...current, option.value]
+                            : current.filter(item => item !== option.value))
+                        }}
+                      />
+                      <span>
+                        {option.label}
+                        {option.description && <small>{option.description}</small>}
+                      </span>
+                    </label>
+                  ))}
+                </div>
               ) : options.length > 0 ? (
                 <select
+                  {...input}
                   className="cloud-form-input"
                   value={typeof value === 'string' ? value : ''}
-                  disabled={disabled}
-                  required={required.has(fieldId)}
-                  onChange={event =>
-                    setValues(previous => ({
-                      ...previous,
-                      [fieldId]: event.currentTarget.value,
-                    }))
-                  }
+                  onChange={event => setValue(event.currentTarget.value)}
                 >
                   <option value="">{t('cloudAttention.form.choose')}</option>
                   {options.map(option => (
@@ -442,60 +390,45 @@ function StructuredInputCard({
               ) : field.type === 'boolean' ? (
                 <label className="cloud-checkbox">
                   <input
+                    {...input}
                     type="checkbox"
+                    required={false}
                     checked={value === true}
-                    disabled={disabled}
-                    onChange={event =>
-                      setValues(previous => ({
-                        ...previous,
-                        [fieldId]: event.currentTarget.checked,
-                      }))
-                    }
+                    onChange={event => setValue(event.currentTarget.checked)}
                   />
                   <span>{label}</span>
                 </label>
               ) : field.type === 'number' || field.type === 'integer' ? (
                 <input
+                  {...input}
                   className="cloud-form-input"
                   type="number"
                   step={field.type === 'integer' ? 1 : 'any'}
                   min={field.minimum}
                   max={field.maximum}
                   value={typeof value === 'string' ? value : ''}
-                  disabled={disabled}
-                  required={required.has(fieldId)}
-                  onChange={event =>
-                    setValues(previous => ({
-                      ...previous,
-                      [fieldId]: event.currentTarget.value,
-                    }))
-                  }
+                  placeholder={hint?.placeholder}
+                  onChange={event => setValue(event.currentTarget.value)}
+                />
+              ) : hint?.control === 'textarea' || ('maxLength' in field && (field.maxLength ?? 0) > 500) ? (
+                <textarea
+                  {...text}
+                  className="cloud-form-input cloud-form-textarea"
+                  rows={4}
+                  onChange={event => setValue(event.currentTarget.value)}
                 />
               ) : (
-                <textarea
-                  className="cloud-form-input cloud-form-textarea"
-                  rows={request.ui_hints[fieldId]?.control === 'textarea' ? 4 : 2}
-                  maxLength={
-                    field.type === 'string' &&
-                    !('enum' in field) &&
-                    !('oneOf' in field)
-                      ? field.maxLength
-                      : undefined
-                  }
-                  value={typeof value === 'string' ? value : ''}
-                  disabled={disabled}
-                  required={required.has(fieldId)}
-                  placeholder={request.ui_hints[fieldId]?.placeholder}
-                  onChange={event =>
-                    setValues(previous => ({
-                      ...previous,
-                      [fieldId]: event.currentTarget.value,
-                    }))
-                  }
+                <input
+                  {...text}
+                  className="cloud-form-input"
+                  type={('format' in field && field.format === 'email') ? 'email'
+                    : ('format' in field && field.format === 'uri') ? 'url'
+                      : ('format' in field && field.format === 'date') ? 'date' : 'text'}
+                  onChange={event => setValue(event.currentTarget.value)}
                 />
               )}
-              {error && <span className="cloud-form-error" role="alert">{error}</span>}
-            </label>
+              {error && <span id={`${id}-error`} className="cloud-form-error" role="alert">{error}</span>}
+            </div>
           )
         })}
       </div>
@@ -537,9 +470,32 @@ export function CloudPlanReviewCard({
   const { t } = useTranslation()
   const [revising, setRevising] = useState(false)
   const [feedback, setFeedback] = useState('')
-  const disabled = submitting || review.status !== 'pending'
+  const inFlight = useRef(false)
+  const [action, setAction] = useState<Parameters<typeof onAction>[0] | null>(null)
+  const disabled = submitting || action !== null || review.status !== 'pending'
+  const decide = async (next: Parameters<typeof onAction>[0]) => {
+    if (disabled || inFlight.current) return
+    inFlight.current = true
+    setAction(next)
+    try {
+      await onAction(next, next === 'revise' ? feedback : undefined)
+    } finally {
+      inFlight.current = false
+      setAction(null)
+    }
+  }
+  const reviseButton = useRef<HTMLButtonElement>(null)
+  const revisionField = useRef<HTMLTextAreaElement>(null)
+  const restoreFocus = useRef(false)
+  useEffect(() => {
+    if (revising) revisionField.current?.focus()
+    else if (restoreFocus.current) {
+      restoreFocus.current = false
+      reviseButton.current?.focus()
+    }
+  }, [revising])
   return (
-    <section className="cloud-attention-card cloud-plan-review" aria-labelledby={`plan-review-${review.id}`}>
+    <section className="cloud-attention-card cloud-plan-review" aria-busy={submitting} aria-labelledby={`plan-review-${review.id}`}>
       <div className="cloud-attention-head">
         <div>
           <span className="cloud-attention-kicker">
@@ -549,22 +505,24 @@ export function CloudPlanReviewCard({
             {t('cloudAttention.plan.title')}
           </h2>
         </div>
-        <span className="cloud-attention-status">
+        <span className="cloud-attention-status" role="status">
           {review.status === 'preparing'
             ? t('cloudAttention.plan.preparing')
-            : t('cloudAttention.waiting')}
+            : t(submitting ? 'cloudAttention.submitting' : 'cloudAttention.waiting')}
         </span>
       </div>
       {planText && (
-        <div className="cloud-plan-excerpt">
-          {planText.slice(0, 800)}
-          {planText.length > 800 ? '…' : ''}
+        <div className="cloud-plan-excerpt" role="region" aria-label={t('cloudAttention.plan.title')} tabIndex={0}>
+          {planText}
         </div>
       )}
       {revising && (
         <textarea
           className="cloud-form-input cloud-form-textarea"
           rows={3}
+          disabled={disabled}
+          ref={revisionField}
+          maxLength={1_000_000}
           value={feedback}
           placeholder={t('cloudAttention.plan.feedbackPlaceholder')}
           aria-label={t('cloudAttention.plan.feedbackAria')}
@@ -575,16 +533,16 @@ export function CloudPlanReviewCard({
         <button
           type="button"
           className="cloud-secondary"
-          disabled={disabled}
-          onClick={() => void onAction('exit')}
+          disabled={disabled || revising}
+          onClick={() => void decide('exit')}
         >
           {t('cloudAttention.plan.exit')}
         </button>
         <button
           type="button"
           className="cloud-secondary"
-          disabled={disabled}
-          onClick={() => void onAction('skip')}
+          disabled={disabled || revising}
+          onClick={() => void decide('skip')}
         >
           {t('cloudAttention.plan.skip')}
         </button>
@@ -593,7 +551,8 @@ export function CloudPlanReviewCard({
             <button
               type="button"
               className="cloud-secondary"
-              onClick={() => setRevising(false)}
+              disabled={disabled}
+              onClick={() => { restoreFocus.current = true; setRevising(false) }}
             >
               {t('cloudAttention.plan.back')}
             </button>
@@ -601,9 +560,9 @@ export function CloudPlanReviewCard({
               type="button"
               className="cloud-primary"
               disabled={disabled || feedback.trim().length === 0}
-              onClick={() => void onAction('revise', feedback)}
+              onClick={() => void decide('revise')}
             >
-              {submitting
+              {action === 'revise'
                 ? t('cloudAttention.plan.sending')
                 : t('cloudAttention.plan.submitRevision')}
             </button>
@@ -614,6 +573,7 @@ export function CloudPlanReviewCard({
               type="button"
               className="cloud-secondary"
               disabled={disabled}
+              ref={reviseButton}
               onClick={() => setRevising(true)}
             >
               {t('cloudAttention.plan.revise')}
@@ -622,9 +582,9 @@ export function CloudPlanReviewCard({
               type="button"
               className="cloud-primary"
               disabled={disabled}
-              onClick={() => void onAction('implement')}
+              onClick={() => void decide('implement')}
             >
-              {submitting
+              {action === 'implement'
                 ? t('cloudAttention.plan.starting')
                 : t('cloudAttention.plan.implement')}
             </button>
@@ -633,21 +593,4 @@ export function CloudPlanReviewCard({
       </div>
     </section>
   )
-}
-
-function buildFormContent(
-  fields: Array<[string, ConversationFormPrimitive]>,
-  values: Record<string, FormValue | undefined>,
-): ConversationFormResponseContent {
-  const content: Record<string, string | boolean | string[] | number> = {}
-  for (const [fieldId, field] of fields) {
-    const value = values[fieldId]
-    if (isMissing(value)) continue
-    if (field.type === 'number' || field.type === 'integer') {
-      content[fieldId] = Number(value)
-    } else {
-      content[fieldId] = value as string | boolean | string[]
-    }
-  }
-  return content as ConversationFormResponseContent
 }

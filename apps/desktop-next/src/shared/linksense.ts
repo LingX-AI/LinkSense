@@ -1,7 +1,67 @@
-export const LINK_SENSE_WEB_EDITORS = ['applications', 'sites', 'automations', 'knowledge'] as const
-export type LinkSenseWebEditor = typeof LINK_SENSE_WEB_EDITORS[number]
+import { z } from 'zod'
+
+export const LINK_SENSE_ACCOUNT_SETTINGS = {
+  profile: '/settings/profile',
+  quota: '/settings/quota',
+  personalization: '/settings/personalization',
+  security: '/settings/security',
+  privacyMasking: '/settings/mask',
+  sensitiveData: '/settings/sensitive-data',
+  credentials: '/settings/credentials',
+  mcp: '/settings/mcp',
+  channels: '/settings/weixin',
+  archived: '/archived',
+  feedback: '/settings/feedback',
+} as const
+
+const resourceEditors = {
+  applications: '/capabilities/applications/new',
+  sites: '/capabilities?section=application&app_scope=sites',
+  automations: '/automations',
+  knowledge: '/knowledge-bases',
+} as const
+
+const editorPaths = { ...resourceEditors, ...LINK_SENSE_ACCOUNT_SETTINGS, general: '/settings/general' }
+
+const applicationEditor = z.discriminatedUnion('type', [
+  z.strictObject({ type: z.literal('applicationRun'), accountScope: z.string().min(1), applicationId: z.uuid(), conversationId: z.uuid() }),
+  z.strictObject({ type: z.literal('publicKnowledge'), accountScope: z.string().min(1), applicationId: z.uuid() }),
+  z.strictObject({ type: z.literal('applicationCatalog'), accountScope: z.string().min(1), scope: z.enum(['owned', 'shared']) }),
+])
+
+export type LinkSenseAccountSettings = keyof typeof LINK_SENSE_ACCOUNT_SETTINGS
+export type LinkSenseWebEditor = keyof typeof editorPaths | z.infer<typeof applicationEditor>
+
+export function canOpenLinkSenseEditor(origin: string | null): boolean {
+  const url = origin && URL.parse(origin)
+  return !!url && (url.protocol === 'https:' ||
+    (url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)))
+}
+
+export function isLinkSenseAccountSettings(value: unknown): value is LinkSenseAccountSettings {
+  return typeof value === 'string' && Object.hasOwn(LINK_SENSE_ACCOUNT_SETTINGS, value)
+}
+
+export function linkSenseEditorPath(value: unknown, accountScope?: string): string {
+  if (value === 'general') return editorPaths.general + '?desktop_settings=1'
+  if (isLinkSenseAccountSettings(value)) return `${LINK_SENSE_ACCOUNT_SETTINGS[value]}?desktop_settings=1`
+  if (typeof value === 'string' && Object.hasOwn(resourceEditors, value)) {
+    return resourceEditors[value as keyof typeof resourceEditors]
+  }
+  const target = applicationEditor.safeParse(value)
+  if (target.success && target.data.accountScope === accountScope) {
+    const input = target.data
+    switch (input.type) {
+      case 'applicationRun': return `/applications/${input.applicationId}/run/${input.conversationId}`
+      case 'publicKnowledge': return `/capabilities/applications/${input.applicationId}/public-knowledge`
+      case 'applicationCatalog': return `/capabilities?section=application&app_scope=${input.scope}`
+    }
+  }
+  throw new Error('Unknown LinkSense editor')
+}
 
 export interface DesktopHandoffState {
+  task?: 'waiting' | 'shared'
   enabled: boolean
   connected: boolean
   deviceName: string | null
@@ -45,6 +105,9 @@ export type LinkSenseConversationStatus =
 
 export interface LinkSenseCloudConversation {
   id: string
+  selected_knowledge_base_ids?: string[]
+  managedApplication?: boolean
+  modelLocked?: boolean
   title: string
   project_id: string | null
   execution_status: LinkSenseConversationStatus
@@ -58,6 +121,7 @@ export interface LinkSenseCloudConversation {
 
 export interface LinkSenseCloudMessage {
   id: string
+  usage_type?: 'steer_current_turn'
   conversation_id: string
   turn_id: string | null
   sequence_no: number
@@ -136,8 +200,19 @@ export interface LinkSenseCloudConversationPage {
 export interface LinkSenseCloudSendInput {
   conversationId: string
   text: string
+  accountScope: string
+  priorityCapabilityIds?: string[]
+  knowledgeBaseIds?: string[]
   collaborationMode?: 'default' | 'plan'
   idempotencyKey?: string
+}
+
+export interface LinkSenseCloudSteerInput {
+  conversationId: string
+  accountScope: string
+  turnId: string
+  text: string
+  idempotencyKey: string
 }
 
 export interface LinkSenseCloudSendReceipt {

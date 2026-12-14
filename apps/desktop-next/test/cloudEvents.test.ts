@@ -2,8 +2,10 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 
 import type { ConversationEvent } from '@linksense/shared'
+import type { LinkSenseCloudDetail } from '../src/shared/linksense'
 
 import {
+  type CloudTranscript,
   applyCloudEvent,
   isCloudTerminalEvent,
   transcriptFromCloud,
@@ -14,8 +16,8 @@ const conversationId = '00000000-0000-4000-8000-000000000010'
 const turnId = '00000000-0000-4000-8000-000000000011'
 const messageId = '00000000-0000-4000-8000-000000000012'
 
-test('transcriptFromCloud preserves persisted messages and running turn state', () => {
-  const transcript = transcriptFromCloud({
+function runningDetail(): LinkSenseCloudDetail {
+  return {
     conversation: {
       id: conversationId,
       title: 'Review desktop architecture',
@@ -56,8 +58,13 @@ test('transcriptFromCloud preserves persisted messages and running turn state', 
     userInputRequests: [],
     planReviews: [],
     events: [],
+    files: [],
     lastEventId: `${conversationId}:3`,
-  })
+  }
+}
+
+test('transcriptFromCloud preserves persisted messages and running turn state', () => {
+  const transcript = transcriptFromCloud(runningDetail())
   assert.equal(transcript.messages[0]?.parts[0]?.type, 'text')
   assert.equal(transcript.busy, true)
   assert.equal(transcript.activeTurnId, turnId)
@@ -260,6 +267,17 @@ test('cloud transcript attaches persisted files to the correct messages', () => 
         created_at: '2026-12-10T11:59:30.000Z',
         updated_at: '2026-12-10T11:59:30.000Z',
       },
+      {
+        id: '00000000-0000-4000-8000-000000000024',
+        conversation_id: conversationId,
+        turn_id: turnId,
+        sequence_no: 3,
+        role: 'user',
+        usage_type: 'steer_current_turn',
+        content_text: 'Also include totals',
+        created_at: '2026-12-10T11:59:32.000Z',
+        updated_at: '2026-12-10T11:59:32.000Z',
+      },
     ],
     turns: [],
     startingTurn: null,
@@ -277,8 +295,114 @@ test('cloud transcript attaches persisted files to the correct messages', () => 
     cloudFilesFromParts(transcript.messages[1]?.parts ?? [], 'cloud.artifact'),
     [artifact],
   )
+  assert.deepEqual(transcript.messages[2]?.parts, [{ type: 'text', text: 'Also include totals' }])
   assert.equal(
     cloudFilesFromParts(transcript.messages[0]?.parts ?? [], 'cloud.artifact').length,
     0,
   )
+})
+
+const eventBase = {
+  id: '00000000-0000-4000-8000-000000000015',
+  conversation_id: conversationId, turn_id: turnId,
+  sequence_no: 4, sse_event_id: conversationId + ':4',
+  visibility: 'user_visible', created_at: '2026-12-10T11:59:01.000Z',
+} as const
+
+const answerId = '00000000-0000-4000-8000-000000000016'
+function progress(event_type: 'conversation.tool.started' | 'conversation.tool.completed'): ConversationEvent {
+  return {
+    ...eventBase, event_type,
+    payload: { schema_version: 1, item_id: 'a', action: 'read', safe_summary: 'checked the table' },
+  }
+}
+function deltaEvent(delta: string): ConversationEvent {
+  return {
+    ...eventBase, event_type: 'conversation.message.delta',
+    payload: { schema_version: 1, message_id: answerId, role: 'assistant', delta },
+  }
+}
+const emptyLive: CloudTranscript = {
+  messages: [], busy: true, title: null, status: 'running', activeTurnId: turnId, error: null,
+  userInputRequests: [], planReviews: [],
+}
+
+test('an answer after a cloud tool stays visible and in order instead of joining the introductory text', () => {
+  let view = applyCloudEvent({ ...emptyLive }, deltaEvent('intro'))
+  view = applyCloudEvent(view, progress('conversation.tool.started'))
+  const tool = view.messages[0].parts[1]
+  assert.ok(tool.type === 'tool_call')
+  assert.equal(tool.status, 'in_progress')
+  view = applyCloudEvent(view, progress('conversation.tool.completed'))
+  view = applyCloudEvent(view, deltaEvent('answer'))
+  assert.deepEqual(view.messages[0].parts.map(part => part.type === 'text' ? part.text : part.type === 'tool_call' && part.status),
+    ['intro', 'completed', 'answer'])
+})
+
+test('live cloud progress before text opens one row, preserving the tool when the answer arrives', () => {
+  let view = applyCloudEvent({ ...emptyLive }, progress('conversation.tool.started'))
+  view = applyCloudEvent(view, progress('conversation.tool.completed'))
+  view = applyCloudEvent(view, deltaEvent('result'))
+  assert.equal(view.messages.length, 1)
+  assert.deepEqual(view.messages[0].parts.map(part => part.type), ['tool_call', 'text'])
+})
+
+test('a refreshed transcript retains safe tool summaries on the last answer and ignores old failures', () => {
+  const detail = runningDetail()
+  const [turn] = detail.turns
+  const previous = '00000000-0000-4000-8000-000000000019'
+  const view = transcriptFromCloud({
+    ...detail,
+    conversation: { ...detail.conversation, execution_status: 'completed', last_turn_status: 'completed' },
+    turns: [
+      { ...turn, id: previous, status: 'failed', error_message: 'Old' },
+      { ...turn, sequence_no: 2, status: 'completed', completed_at: '2026-12-10T11:59:09.000Z' },
+    ],
+    messages: [
+      ...detail.messages,
+      { ...detail.messages[0], id: answerId, sequence_no: 2, role: 'assistant', content_text: 'Report' },
+    ],
+    events: [progress('conversation.tool.started'), progress('conversation.tool.completed')],
+  })
+  assert.deepEqual(view.messages[1].parts.map(part =>
+    part.type === 'tool_call' ? part.output : part.type === 'text' && part.text),
+    ['checked the table', 'Report'])
+  assert.equal(view.error, null)
+  assert.equal(view.messages[1].duration_ms, 9000)
+})
+
+test('reopening an active cloud turn before its first text restores progress once and continues the same row', () => {
+  const detail = runningDetail()
+  detail.events.push(progress('conversation.tool.started'))
+  let view = transcriptFromCloud(detail)
+  assert.equal(view.messages[1]?.status, 'streaming')
+  assert.equal(view.messages[1]?.created_at, detail.turns[0].started_at)
+  assert.equal(view.messages[1].parts[0]?.type, 'tool_call')
+  view = applyCloudEvent(view, progress('conversation.tool.completed'))
+  view = applyCloudEvent(view, deltaEvent('Done'))
+  assert.equal(view.messages.length, 2)
+  assert.deepEqual(view.messages[1].parts.map(part => part.type), ['tool_call', 'text'])
+})
+
+test('reopening a partial cloud answer continues without a duplicate row or internal events', () => {
+  const detail = runningDetail()
+  detail.messages.push({ ...detail.messages[0], id: answerId, sequence_no: 2, role: 'assistant', content_text: 'Part' })
+  const event = progress('conversation.tool.started')
+  event.visibility = 'internal_sanitized'
+  detail.events.push(event)
+  const restored = transcriptFromCloud(detail)
+  assert.equal(restored.messages.length, 2)
+  assert.equal(restored.messages[1].status, 'streaming')
+  const view = applyCloudEvent(applyCloudEvent(restored, event), deltaEvent(' two'))
+  assert.deepEqual(view.messages[1].parts, [{ type: 'text', text: 'Part two' }])
+})
+
+test('a stopped cloud turn stays stopped after a later turn starts', () => {
+  const detail = runningDetail()
+  const previous = '00000000-0000-4000-8000-000000000019'
+  detail.turns.unshift({ ...detail.turns[0], id: previous, status: 'interrupted' })
+  detail.messages.unshift({ ...detail.messages[0], id: answerId, turn_id: previous, role: 'assistant', content_text: 'Partial' })
+  const view = transcriptFromCloud(detail)
+  assert.equal(view.messages[0].status, 'cancelled')
+  assert.equal(view.messages[1].status, 'done')
 })

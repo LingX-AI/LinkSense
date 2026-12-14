@@ -67,6 +67,7 @@ test('lists websites with search, status and limit filters', async () => {
         status: 'published',
         url: site.url,
         url_path: site.url_path,
+        conversation_id: site.conversation_id,
         source_task_title: site.source_task_title,
         file_count: site.file_count,
         size_bytes: site.size_bytes,
@@ -83,13 +84,14 @@ test('omits empty filters and projects a missing public URL as null', async () =
   const client = clientWith((path) => {
     requested = path
     const { url: _url, ...withoutUrl } = site
-    return response({ items: [withoutUrl], next_cursor: null })
+    return response({ items: [{ ...withoutUrl, conversation_id: null }], next_cursor: null })
   })
 
   const result = await client.list({ search: '   ' })
 
   assert.equal(requested, '/api/v1/web-sites')
   assert.equal(result.items[0]?.url, null)
+  assert.equal(result.items[0]?.conversation_id, null)
 })
 
 test('publishes or disables a website through the site endpoint', async () => {

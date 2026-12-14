@@ -1,6 +1,8 @@
+import { LaptopMinimalCheckIcon } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { DesktopHandoffState } from '../../shared/linksense'
+import { SettingsSection } from './SettingsSection'
 
 export function DesktopHandoffSettings({ signedIn }: { signedIn: boolean }) {
   const { t } = useTranslation()
@@ -40,25 +42,28 @@ export function DesktopHandoffSettings({ signedIn }: { signedIn: boolean }) {
   }
 
   return (
-    <section className="settings-section" aria-labelledby="settings-handoff-heading">
-      <h2 id="settings-handoff-heading">{t('settings.handoff.heading')}</h2>
+    <SettingsSection
+      id="settings-handoff-heading"
+      icon={LaptopMinimalCheckIcon}
+      title={t('settings.handoff.heading')}
+      description={t('settings.handoff.description')}
+    >
       <div className="settings-card">
         <div className="settings-row">
           <div className="settings-copy">
             <strong>{t('settings.handoff.label')}</strong>
-            <span>{t('settings.handoff.description')}</span>
-            <span role="status">
+            {(!signedIn || status?.enabled) && <span role="status">
               {!signedIn ? t('settings.handoff.signIn')
                 : status?.enabled
                   ? t(status.connected ? 'settings.handoff.connected' : 'settings.handoff.disconnected',
                       { name: status.deviceName })
                   : undefined}
-            </span>
+            </span>}
             {status?.enabled && <span>{t('settings.handoff.revocation')}</span>}
           </div>
           <button
             type="button"
-            className="settings-action"
+            className={status?.enabled ? 'settings-action' : 'settings-action settings-primary'}
             disabled={!signedIn || !status || busy}
             aria-busy={busy}
             onClick={() => void toggle()}
@@ -68,6 +73,6 @@ export function DesktopHandoffSettings({ signedIn }: { signedIn: boolean }) {
         </div>
         {error && <div className="settings-inline-error" role="alert">{t('settings.handoff.error')}</div>}
       </div>
-    </section>
+    </SettingsSection>
   )
 }

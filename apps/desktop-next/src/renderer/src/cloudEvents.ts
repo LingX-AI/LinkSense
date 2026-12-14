@@ -4,7 +4,7 @@ import type {
   ConversationUserInputRequest,
 } from '@linksense/shared'
 
-import type { Message } from '../../shared/protocol'
+import type { Message, Part } from '../../shared/protocol'
 import type {
   LinkSenseCloudDetail,
   LinkSenseCloudFile,
@@ -38,7 +38,7 @@ function messageFromCloud(
   files: LinkSenseCloudFile[],
 ): Message {
   const attachments =
-    message.role === 'user'
+    message.role === 'user' && message.usage_type !== 'steer_current_turn'
       ? files.filter(
           file =>
             file.kind === 'attachment' &&
@@ -74,22 +74,59 @@ function messageFromCloud(
 
 export function transcriptFromCloud(detail: LinkSenseCloudDetail): CloudTranscript {
   const files = detail.files ?? []
+  const tools = new Map<string, Map<string, CloudTool>>()
+  for (const event of detail.events ?? []) {
+    if (!event.turn_id || event.visibility === 'internal_sanitized' ||
+      (event.event_type !== 'conversation.tool.started' &&
+      event.event_type !== 'conversation.tool.completed')) continue
+    const byId = tools.get(event.turn_id) ?? new Map<string, CloudTool>()
+    const tool = cloudTool(payloadRecord(event), event.event_type === 'conversation.tool.completed')
+    if (tool) byId.set(tool.id, mergedTool(byId.get(tool.id), tool))
+    tools.set(event.turn_id, byId)
+  }
+  const lastTurn = detail.turns.at(-1)
+  const turns = new Map(detail.turns.map(turn => [turn.id, turn]))
+  const running = lastTurn?.status === 'running' && detail.conversation.execution_status === 'running'
+    ? lastTurn
+    : null
   const finalAssistantByTurn = new Map<string, string>()
   for (const message of detail.messages) {
     if (message.role === 'assistant' && message.turn_id) {
       finalAssistantByTurn.set(message.turn_id, message.id)
     }
   }
+  const messages = detail.messages.map(message => {
+    const lastAnswer = message.role === 'assistant' && message.turn_id !== null &&
+      finalAssistantByTurn.get(message.turn_id) === message.id
+    const row = messageFromCloud(message, lastAnswer || message.role === 'user' ? files : [])
+    if (!lastAnswer || !message.turn_id) return row
+    const recorded = tools.get(message.turn_id)
+    if (recorded) row.parts.unshift(...recorded.values())
+    const turn = turns.get(message.turn_id)
+    if (turn?.status === 'interrupted') row.status = 'cancelled'
+    if (turn?.status === 'failed') row.status = 'error'
+    if (message.turn_id === running?.id) row.status = 'streaming'
+    if (turn?.completed_at) {
+      const duration = Date.parse(turn.completed_at) - Date.parse(turn.started_at)
+      if (duration >= 0) row.duration_ms = duration
+    }
+    return row
+  })
+  // The stream resumes after lastEventId. Events already in the snapshot won't
+  // replay when a task is reopened before the first assistant text is persisted.
+  if (running && !finalAssistantByTurn.has(running.id)) {
+    messages.push({
+      id: 'cloud-live-' + running.id,
+      task_id: detail.conversation.id,
+      role: 'assistant',
+      agent: 'codex',
+      parts: Array.from(tools.get(running.id)?.values() ?? []),
+      created_at: running.started_at,
+      status: 'streaming',
+    })
+  }
   return {
-    messages: detail.messages.map((message) => {
-      const messageFiles =
-        message.role === 'assistant' &&
-        message.turn_id &&
-        finalAssistantByTurn.get(message.turn_id) === message.id
-          ? files
-          : files.filter(file => file.kind === 'attachment')
-      return messageFromCloud(message, messageFiles)
-    }),
+    messages,
     busy:
       detail.conversation.execution_status === 'running' ||
       detail.conversation.execution_status === 'pending' ||
@@ -100,10 +137,7 @@ export function transcriptFromCloud(detail: LinkSenseCloudDetail): CloudTranscri
       detail.startingTurn?.id ??
       [...detail.turns].reverse().find(turn => turn.status === 'running')?.id ??
       null,
-    error:
-      [...detail.turns]
-        .reverse()
-        .find(turn => turn.status === 'failed')?.error_message ?? null,
+    error: lastTurn?.status === 'failed' && !detail.startingTurn ? lastTurn.error_message : null,
     userInputRequests: detail.userInputRequests,
     planReviews: detail.planReviews,
   }
@@ -147,15 +181,11 @@ function appendText(messages: Message[], index: number, delta: string): Message[
   const message = messages[index]
   if (!message || !delta) return messages
   const parts = message.parts.slice()
-  const textIndex = parts.findLastIndex(part => part.type === 'text')
-  if (textIndex === -1) {
-    parts.push({ type: 'text', text: delta })
-  } else {
-    const part = parts[textIndex]
-    if (part.type === 'text') {
-      parts[textIndex] = { ...part, text: part.text + delta }
-    }
-  }
+  // A tool is a chronological boundary: joining an earlier block hides the answer
+  // in the work disclosure when the turn finishes.
+  const tail = parts.at(-1)
+  if (tail?.type === 'text') parts[parts.length - 1] = { ...tail, text: tail.text + delta }
+  else parts.push({ type: 'text', text: delta })
   const next = messages.slice()
   next[index] = { ...message, parts }
   return next
@@ -212,13 +242,12 @@ function appendDelta(
   }
 }
 
-function appendTool(
-  transcript: CloudTranscript,
-  payload: Record<string, unknown>,
-  completed: boolean,
-): CloudTranscript {
+type CloudTool = Extract<Part, { type: 'tool_call' }>
+
+// Only the public tool summary belongs in a transcript. Never render the event payload.
+function cloudTool(payload: Record<string, unknown>, completed: boolean): CloudTool | null {
   const itemId = typeof payload.item_id === 'string' ? payload.item_id : null
-  if (!itemId) return transcript
+  if (!itemId) return null
   const action =
     typeof payload.capability_name === 'string'
       ? payload.capability_name
@@ -226,36 +255,40 @@ function appendTool(
         ? payload.action
         : ''
   const summary = typeof payload.safe_summary === 'string' ? payload.safe_summary : ''
-  const current = transcript.messages
+  return {
+    type: 'tool_call', id: itemId, title: action,
+    kind: typeof payload.action === 'string' ? payload.action : 'tool',
+    status: completed ? 'completed' : 'in_progress', output: summary,
+  }
+}
+
+function mergedTool(previous: CloudTool | undefined, tool: CloudTool): CloudTool {
+  if (!previous) return tool
+  if (previous.status === 'completed') return previous
+  return { ...tool, title: previous.title || tool.title, output: tool.output || previous.output }
+}
+
+function appendTool(transcript: CloudTranscript, tool: CloudTool, turnId: string | null): CloudTranscript {
+  if (!transcript.busy || (turnId && transcript.activeTurnId && turnId !== transcript.activeTurnId)) return transcript
+  const view = streamingAssistant(transcript.messages) < 0
+    ? appendLiveAssistant(transcript, 'cloud-live-' + (turnId ?? 'turn'), turnId, '')
+    : transcript
+  const current = view.messages
   const index = streamingAssistant(current)
-  if (index < 0) return transcript
   const message = current[index]
   const parts = message.parts.slice()
   const toolIndex = parts.findIndex(
-    part => part.type === 'tool_call' && part.id === itemId,
+    part => part.type === 'tool_call' && part.id === tool.id,
   )
   if (toolIndex >= 0) {
     const part = parts[toolIndex]
-    if (part.type === 'tool_call') {
-      parts[toolIndex] = {
-        ...part,
-        status: completed ? 'completed' : part.status,
-        output: summary || part.output,
-      }
-    }
+    if (part.type === 'tool_call') parts[toolIndex] = mergedTool(part, tool)
   } else {
-    parts.push({
-      type: 'tool_call',
-      id: itemId,
-      title: action,
-      kind: typeof payload.action === 'string' ? payload.action : 'tool',
-      status: completed ? 'completed' : 'running',
-      output: summary,
-    })
+    parts.push(tool)
   }
   const messages = current.slice()
   messages[index] = { ...message, parts }
-  return { ...transcript, messages }
+  return { ...view, messages }
 }
 
 function finishStreaming(transcript: CloudTranscript, status: Message['status']): CloudTranscript {
@@ -323,11 +356,9 @@ export function applyCloudEvent(
   }
 
   if (eventType === 'conversation.tool.started' || eventType === 'conversation.tool.completed') {
-    return appendTool(
-      transcript,
-      payload,
-      eventType === 'conversation.tool.completed',
-    )
+    if (event.visibility === 'internal_sanitized') return transcript
+    const tool = cloudTool(payload, eventType === 'conversation.tool.completed')
+    return tool ? appendTool(transcript, tool, record.turn_id ?? null) : transcript
   }
 
   if (eventType === 'conversation.completed' ||

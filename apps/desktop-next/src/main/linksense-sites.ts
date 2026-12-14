@@ -21,6 +21,7 @@ function projectSite(value: z.infer<typeof webSiteSchema>): LinkSenseSite {
     status: value.status,
     url: value.url ?? null,
     url_path: value.url_path,
+    conversation_id: value.conversation_id,
     source_task_title: value.source_task_title,
     file_count: value.file_count,
     size_bytes: value.size_bytes,

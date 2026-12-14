@@ -1,4 +1,4 @@
-import { knowledgeBaseSchema } from '@linksense/shared'
+import { knowledgeBaseSchema, knowledgeSearchCapabilitySchema } from '@linksense/shared'
 import { z } from 'zod'
 
 import type {
@@ -41,6 +41,7 @@ function projectKnowledgeBase(
     storage_used_bytes: value.storage_used_bytes,
     storage_quota_bytes: value.storage_quota_bytes,
     permissions: {
+      view_content: value.permissions.view_content,
       archive: value.permissions.archive,
       restore: value.permissions.restore,
       delete: value.permissions.delete,
@@ -68,11 +69,14 @@ export class LinkSenseKnowledgeClient {
     }
     if (input.search?.trim()) query.set('search', input.search.trim())
     if (input.limit) query.set('limit', String(input.limit))
+    if (input.cursor) query.set('cursor', z.uuid().parse(input.cursor))
     const suffix = query.size > 0 ? `?${query.toString()}` : ''
     let body: unknown
     try {
       body = await ensureOk(
-        await this.auth.authorizedRequest(`/api/v1/knowledge-bases${suffix}`),
+        await this.auth.authorizedRequest(`/api/v1/knowledge-bases${suffix}`, {
+          signal: AbortSignal.timeout(15_000),
+        }),
       )
     } catch (error) {
       if (error instanceof LinkSenseHttpError && error.status === 404) {
@@ -86,6 +90,28 @@ export class LinkSenseKnowledgeClient {
       nextCursor: page.next_cursor ?? null,
       available: true,
     }
+  }
+
+  async get(id: string): Promise<LinkSenseKnowledgeBase> {
+    const body = await ensureOk(await this.auth.authorizedRequest(
+      `/api/v1/knowledge-bases/${z.uuid().parse(id)}`,
+      { signal: AbortSignal.timeout(15_000) },
+    ))
+    const item = knowledgeBaseSchema.parse(envelopeSchema.parse(body).data)
+    if (item.id !== id) throw new Error('Mismatched knowledge base')
+    return projectKnowledgeBase(item)
+  }
+
+  async searchAvailable(): Promise<boolean> {
+    const response = await this.auth.authorizedRequest('/api/v1/knowledge-bases/search-capability', {
+      signal: AbortSignal.timeout(15_000),
+    })
+    if (response.status === 404) {
+      await response.body?.cancel()
+      return false
+    }
+    const body = await ensureOk(response)
+    return knowledgeSearchCapabilitySchema.parse(envelopeSchema.parse(body).data).status === 'available'
   }
 
   async archive(id: string): Promise<void> {

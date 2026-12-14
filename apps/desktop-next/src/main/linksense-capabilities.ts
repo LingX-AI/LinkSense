@@ -106,6 +106,7 @@ export class LinkSenseCapabilitiesClient {
     const body = await ensureOk(
       await this.auth.authorizedRequest(
         `/api/v1/capabilities?${query.toString()}`,
+        { signal: AbortSignal.timeout(15_000) },
       ),
     )
     const data = capabilityListSchema.parse(envelopeSchema.parse(body).data)
