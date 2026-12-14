@@ -3,4 +3,8 @@ out/
 dist/
 .vite/
 core/target/
+resources/fonts/
+native/permission-guide/.build/
+native/permission-guide/.swiftpm/
+resources/permission-guide/
 *.tsbuildinfo

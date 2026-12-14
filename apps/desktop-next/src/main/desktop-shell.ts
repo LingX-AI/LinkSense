@@ -1,7 +1,8 @@
 import { app, Menu, nativeImage, Tray } from 'electron'
 import { readFileSync } from 'node:fs'
 import appIconPath from './assets/macos-icon-1024.png?asset'
-import trayIconPath from './assets/tray-template@2x.png?asset'
+import trayIconPath from './assets/tray-template.png?asset'
+import trayIconRetinaPath from './assets/tray-template@2x.png?asset'
 
 /** Brand assets are bundled by electron-vite, including in development. */
 export function createDesktopShell(showWindow: () => void) {
@@ -9,17 +10,13 @@ export function createDesktopShell(showWindow: () => void) {
   if (icon.isEmpty()) throw new Error('LinkSense application icon is missing')
   if (process.platform === 'darwin') app.dock?.setIcon(icon)
 
-  let trayImage = icon.resize({ width: 24, height: 24 })
+  const trayImage = process.platform === 'darwin'
+    ? nativeImage.createFromBuffer(readFileSync(trayIconPath))
+    : icon.resize({ width: 24, height: 24 })
   if (process.platform === 'darwin') {
-    // v1's template is 87x46 pixels, not an exact 2x companion of its 44x24
-    // file. Normalize both representations from the same high-resolution art.
-    // Explicit representations also survive hashed asset filenames.
-    const source = nativeImage.createFromBuffer(readFileSync(trayIconPath))
-    if (source.isEmpty()) throw new Error('LinkSense menu bar icon is missing')
-    const height = 18
-    const width = Math.round(source.getSize().width * height / source.getSize().height)
-    trayImage = source.resize({ width, height, quality: 'best' })
-    trayImage.addRepresentation({ scaleFactor: 2, buffer: source.resize({ width: width * 2, height: height * 2, quality: 'best' }).toPNG() })
+    // Asset hashing breaks automatic @2x pairing, so register both pixel grids explicitly.
+    if (trayImage.isEmpty()) throw new Error('LinkSense menu bar icon is missing')
+    trayImage.addRepresentation({ scaleFactor: 2, buffer: readFileSync(trayIconRetinaPath) })
     trayImage.setTemplateImage(true)
   }
 

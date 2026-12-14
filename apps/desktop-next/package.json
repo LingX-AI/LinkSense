@@ -10,11 +10,13 @@
     "node": "^24.15.0 || >=26.0.0"
   },
   "scripts": {
+    "prepare:fonts": "node scripts/prepare-desktop-font.mjs",
     "prepare:computer": "node scripts/prepare-computer-runtime.mjs",
-    "dev": "pnpm prepare:computer && pnpm build:shared && pnpm build:core && electron-vite dev",
+    "prepare:permission-guide": "node scripts/prepare-permission-guide.mjs",
+    "dev": "pnpm prepare:fonts && pnpm prepare:computer && pnpm prepare:permission-guide && pnpm build:shared && pnpm build:core && electron-vite dev",
     "build:shared": "pnpm --filter @linksense/shared build",
     "build:core": "cargo build --release --manifest-path core/Cargo.toml",
-    "build": "pnpm prepare:computer && pnpm build:shared && pnpm build:core && electron-vite build",
+    "build": "pnpm prepare:fonts && pnpm prepare:computer && pnpm prepare:permission-guide && pnpm build:shared && pnpm build:core && electron-vite build",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "check": "pnpm typecheck",
     "test": "node --test --experimental-strip-types test/*.test.ts",
@@ -42,16 +44,22 @@
     "remark-gfm": "^4.0.1"
   },
   "devDependencies": {
+    "@base-ui/react": "1.6.0",
     "@eslint/js": "^9.37.0",
     "@types/node": "^24.0.0",
+    "@types/papaparse": "5.5.2",
     "@types/react": "^19.2.18",
     "@types/react-dom": "^19.2.5",
     "@vitejs/plugin-react": "^5.2.0",
+    "@zip.js/zip.js": "2.25.0",
     "electron": "^44.1.1",
     "electron-builder": "26.18.1",
     "electron-vite": "^5.0.0",
     "eslint": "^9.37.0",
     "eslint-plugin-react-hooks": "^7.1.1",
+    "fast-xml-parser": "5.10.1",
+    "lucide-react": "1.84.0",
+    "papaparse": "5.7.1",
     "typescript": "^5.9.0",
     "typescript-eslint": "^8.69.0",
     "vite": "^7.0.0"

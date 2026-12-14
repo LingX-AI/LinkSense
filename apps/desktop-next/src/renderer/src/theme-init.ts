@@ -1,4 +1,9 @@
+import { desktopFontPlatform, registerWindowsFont, windowsFontFile } from '../../shared/desktop-fonts'
 import { readThemePreference, resolveThemePreference } from './theme'
+
+const platform = desktopFontPlatform(navigator.platform)
+if (platform) document.documentElement.dataset.desktopOs = platform
+if (platform === 'windows') registerWindowsFont('url("./' + windowsFontFile + '")')
 
 const resolved = resolveThemePreference(
   readThemePreference(),

@@ -1,0 +1,125 @@
+/* Only the authenticated account editor uses this shell. Keep document
+   previews, application content, and ordinary browser sessions untouched. */
+:root[data-desktop-os] {
+  --font-sans: var(--desktop-ui-font);
+  --font-interface: var(--desktop-ui-font);
+  --font-heading: var(--desktop-ui-font);
+  font-family: var(--desktop-ui-font);
+}
+:root[data-desktop-os='mac'] {
+  --font-mono: var(--desktop-code-font);
+}
+.settings-shell-desktop-editor {
+  --app-settings-page-width: 1200px;
+  --app-ui-font-size: var(--desktop-ui-size);
+  --text-sm: var(--app-ui-font-size);
+  font-size: var(--app-ui-font-size);
+  --app-divider: var(--desktop-divider);
+  --app-border: var(--desktop-edge);
+  --border: var(--desktop-field-edge);
+  --field: var(--ls-canvas);
+  --field-focus: var(--ls-canvas);
+}
+.settings-shell-desktop-editor :is([data-slot="input"], [data-slot="textarea"], [data-slot="select-trigger"]) {
+  --ring: var(--ls-muted);
+  font-size: var(--app-ui-font-size);
+}
+.settings-shell-desktop-editor [data-slot="switch"] {
+  --input: var(--desktop-switch-track);
+}
+.settings-shell-desktop-editor :is(
+  [data-slot="card"][data-appearance="default"],
+  .profile-hero, .profile-usage-loading, .profile-stat-strip, .profile-activity-section
+) {
+  border-color: var(--desktop-group-edge);
+  background-color: var(--desktop-group);
+}
+.settings-shell-desktop-editor .settings-main {
+  scroll-padding-block: 12px 64px;
+}
+.settings-shell-desktop-editor .settings-page > :has(> [data-slot="settings-card"]),
+.settings-shell-desktop-editor [data-slot="tabs-content"]:has(> [data-slot="settings-card"]) {
+  row-gap: var(--desktop-section-gap);
+}
+.settings-shell-desktop-editor [data-slot="tabs"][data-orientation="horizontal"] {
+  gap: 10px;
+}
+.settings-shell-desktop-editor [data-slot="settings-card"] {
+  gap: 8px var(--desktop-section-gap);
+}
+.settings-shell-desktop-editor [data-slot="settings-card"] > [data-slot="card"] {
+  padding-block: var(--desktop-card-inset);
+}
+.settings-shell-desktop-editor [data-slot="settings-card"] > [data-slot="card"] > [data-slot="card-content"] {
+  padding-inline: var(--desktop-card-inset);
+}
+.settings-shell-desktop-editor [data-slot="settings-card"] > [data-slot="card"] > [data-slot="card-content"]:not(.gap-0),
+.settings-shell-desktop-editor [data-slot="settings-card"] form:has(> [data-slot="settings-field-group"]) {
+  row-gap: 10px;
+}
+.settings-shell-desktop-editor .settings-field-row {
+  gap: 6px 16px;
+  padding-block: 10px;
+}
+.settings-shell-desktop-editor .settings-field-row:first-child { padding-top: 0; }
+.settings-shell-desktop-editor .settings-field-row:last-child { padding-bottom: 0; }
+/* A framed field already separates the rows when the label is above it. */
+@container field-group (width < 42rem) {
+  .settings-shell-desktop-editor .settings-field-row:has([data-slot="input"]) {
+    border-block-end-color: var(--desktop-group-edge);
+  }
+}
+/* Switches need their own width, not the 18rem column used by text fields. */
+.settings-shell-desktop-editor .settings-field-row:has(> [data-slot="field-content"] > [data-slot="switch"]) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: 24px;
+  align-items: center;
+}
+/* Retain the full hit area, extending it into the gap instead of past the row. */
+.settings-shell-desktop-editor .settings-field-row > [data-slot="field-content"] > [data-slot="switch"]::after {
+  inset-inline: -22px -2px;
+}
+.settings-shell-desktop-editor [data-slot="textarea"].bg-transparent {
+  background-color: var(--field);
+}
+.settings-shell-desktop-editor .settings-page .sticky.bottom-0 {
+  margin: 16px 0 0;
+  padding: 10px 0;
+}
+.settings-shell-desktop-editor .profile-hero {
+  gap: 16px;
+  padding: 16px;
+  margin-bottom: 16px;
+}
+.settings-shell-desktop-editor :is(.profile-usage-summary, .profile-usage-loading, .profile-stat-strip) {
+  min-height: 72px;
+}
+.settings-shell-desktop-editor .profile-stat-strip > div,
+.settings-shell-desktop-editor .profile-activity-section {
+  padding: var(--desktop-card-inset);
+}
+.settings-shell-desktop-editor .profile-activity-section {
+  margin-top: 16px;
+}
+.settings-shell-desktop-editor .profile-stat-strip dd,
+.settings-shell-desktop-editor [data-slot="card-content"]:has(> dl) p.tabular-nums {
+  font-size: 16px;
+  line-height: 22px;
+  margin-top: 0;
+}
+.settings-shell-desktop-editor [data-slot="tabs-content"] > [data-slot="card"] {
+  --card-spacing: var(--desktop-card-inset);
+}
+.settings-shell-desktop-editor [data-slot="card-content"]:has(> dl) {
+  gap: var(--desktop-card-inset);
+}
+.settings-shell-desktop-editor [data-slot="card-content"] > dl dd.tabular-nums {
+  font-size: 15px;
+  line-height: 22px;
+}
+@container shell-content (min-width: 900px) {
+  .settings-shell-desktop-editor [data-slot="settings-card"]:has(> div > [data-slot="settings-section-header"]) {
+    grid-template-columns: var(--desktop-section-columns);
+  }
+}

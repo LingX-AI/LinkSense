@@ -45,9 +45,9 @@ protocols:
 
 mac:
   category: public.app-category.productivity
-  icon: build/icon.icns
+  icon: src/main/assets/macos-icon-1024.png
   identity: "-"
-  minimumSystemVersion: "12.0"
+  minimumSystemVersion: "13.0"
   hardenedRuntime: true
   gatekeeperAssess: false
   extendInfo:
@@ -60,6 +60,11 @@ mac:
   extraResources:
     - from: core/target/release/linksense-core
       to: linksense-core
+    - from: resources/permission-guide
+      to: permission-guide
+      filter:
+        - bin/**
+        - LICENSE
     - from: resources/computer
       to: computer
       filter:

@@ -1,12 +1,27 @@
 import { defineConfig, externalizeDepsPlugin } from 'electron-vite'
 import react from '@vitejs/plugin-react'
+import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
+
+const fontDirectory = process.platform === 'win32' ? resolve('resources/fonts') : undefined
 
 export default defineConfig({
   main: { plugins: [externalizeDepsPlugin({ exclude: ['@linksense/shared'] })], build: { rollupOptions: { input: {
     index: resolve('src/main/index.ts'),
     'runtime-worker': resolve('src/main/runtime/worker.ts'),
   } } } },
-  preload: { plugins: [externalizeDepsPlugin({ exclude: ['@linksense/shared'] })] },
-  renderer: { plugins: [react()] },
+  preload: { plugins: [externalizeDepsPlugin({ exclude: ['@linksense/shared'] })], build: { rollupOptions: { input: {
+    index: resolve('src/preload/index.ts'),
+    'inline-editor': resolve('src/preload/inline-editor.ts'),
+  } } } },
+  renderer: {
+    plugins: [react()],
+    // Keep the original font and its notice together in out/renderer on Windows only.
+    publicDir: fontDirectory,
+    define: {
+      __OPPO_SANS_LICENSE__: JSON.stringify(fontDirectory
+        ? readFileSync(resolve(fontDirectory, 'OPPO Sans 4.0 License Notice.txt'), 'utf8')
+        : null),
+    },
+  },
 })

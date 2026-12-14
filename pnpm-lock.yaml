@@ -658,12 +658,18 @@ importers:
         specifier: ^4.0.1
         version: 4.0.1(supports-color@8.1.1)
     devDependencies:
+      '@base-ui/react':
+        specifier: 1.6.0
+        version: 1.6.0(@date-fns/tz@1.5.0)(@types/react@19.3.3)(date-fns@4.4.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@eslint/js':
         specifier: ^9.37.0
         version: 9.39.5
       '@types/node':
         specifier: ^24.0.0
         version: 24.19.4
+      '@types/papaparse':
+        specifier: 5.5.2
+        version: 5.5.2
       '@types/react':
         specifier: ^19.2.18
         version: 19.3.3
@@ -673,6 +679,9 @@ importers:
       '@vitejs/plugin-react':
         specifier: ^5.2.0
         version: 5.2.0(supports-color@8.1.1)(vite@7.3.8(@types/node@24.19.4)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.51.4)(tsx@4.23.15)(yaml@2.9.1))
+      '@zip.js/zip.js':
+        specifier: 2.25.0
+        version: 2.25.0
       electron:
         specifier: ^44.1.1
         version: 44.12.2(supports-color@8.1.1)
@@ -688,6 +697,15 @@ importers:
       eslint-plugin-react-hooks:
         specifier: ^7.1.1
         version: 7.1.1(eslint@9.39.5(jiti@2.7.0)(supports-color@8.1.1))(supports-color@8.1.1)
+      fast-xml-parser:
+        specifier: 5.10.1
+        version: 5.10.1
+      lucide-react:
+        specifier: 1.84.0
+        version: 1.84.0(@types/react@19.3.3)(react@19.3.1)
+      papaparse:
+        specifier: 5.7.1
+        version: 5.7.1
       typescript:
         specifier: ^5.9.0
         version: 5.9.3

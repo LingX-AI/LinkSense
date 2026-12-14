@@ -1,20 +1,15 @@
-# LinkSense desktop branding
+# LinkSense desktop icons
 
-Brand reference copies, the current banner and design guidance live in
-[`brandkit/`](../../../../brandkit/README.md). Keep these runtime copies here for
-electron-vite asset bundling; sync explicitly if the source logo changes.
+The About panel uses the supplied 256 × 256 white-tile artwork in `linksense.png`.
+Run `swift scripts/prepare-macos-icons.swift` from `apps/desktop-next` on macOS
+to refresh the three native PNGs. The script keeps the original artwork intact.
 
-Original, unmodified assets from `origin/legacy/v1` commit
-`8ecb61f80c351402182340be3790dd03fb016f2a`:
+- Dock and window icons use `macos-icon-1024.png`, with a 100 px transparent
+  margin around the 824 px tile. Electron Builder uses this same file to create
+  the bundle's ICNS icon.
+- The menu bar uses the L silhouette in `tray-template.png` and
+  `tray-template@2x.png`. Electron registers both representations explicitly
+  so macOS can tint the 18 pt template and select the proper pixel density.
 
-- `desktop-tauri/src-tauri/icons/macos-icon-1024.png`: Dock/window icon.
-- `desktop-tauri/src-tauri/icons/tray-template@2x.png`: macOS template artwork.
-- `desktop-tauri/src-tauri/icons/tray-template.png`: original 1x companion.
-
-The menu bar image is normalized at runtime to 18 logical pixels high with
-explicit 1x/2x representations; macOS handles light/dark template tinting.
-Use `?asset` imports so electron-vite includes resources in both dev and build
-outputs. Do not overwrite the installed Electron.app icon or its Info.plist.
-
-v2 does not yet have an installer/packager. Runtime Dock branding is implemented
-here; future macOS packaging must also configure the bundle's ICNS icon.
+After building the desktop app, run `node scripts/desktop-icons-acceptance.mjs`
+from `apps/desktop-next` to check the Dock icon, menu bar, and window actions.
