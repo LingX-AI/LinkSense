@@ -129,16 +129,16 @@ async function inspectDigest(authFile, reference) {
   return raw === null ? null : digestOf(raw);
 }
 
-async function inspectPlatform(authFile, repository, expectedDigest) {
+async function inspectChildManifest(authFile, repository, expectedDigest) {
   const actualDigest = await inspectDigest(authFile, `${repository}@${expectedDigest}`);
   if (actualDigest === null) return false;
   if (actualDigest !== expectedDigest) {
-    throw new Error(`Platform manifest bytes hash to ${actualDigest}; expected ${expectedDigest}`);
+    throw new Error(`Child manifest bytes hash to ${actualDigest}, expected ${expectedDigest}`);
   }
   return true;
 }
 
-function platformDigestsFromIndex(rawIndex, tag) {
+function requiredManifests(rawIndex, tag) {
   let index;
   try {
     index = JSON.parse(rawIndex);
@@ -163,7 +163,18 @@ function platformDigestsFromIndex(rawIndex, tag) {
     }
     digests[platform] = digest;
   }
-  return digests;
+  // Docker also fetches the attestations linked to the selected platform.
+  // Missing ones can break a pull even when the executable image is intact.
+  const attestations = new Set();
+  for (const { annotations, digest } of index.manifests) {
+    if (annotations?.["vnd.docker.reference.type"] !== "attestation-manifest"
+      || !Object.values(digests).includes(annotations["vnd.docker.reference.digest"])) continue;
+    if (typeof digest !== "string" || !digestPattern.test(digest)) {
+      throw new Error(`Invalid attestation manifest digest for ${tag}`);
+    }
+    attestations.add(digest);
+  }
+  return { platforms: digests, attestations };
 }
 
 async function copyWithRetries({ authFile, source, destination, expectedDigest, all = false, label, log }) {
@@ -191,7 +202,7 @@ async function copyWithRetries({ authFile, source, destination, expectedDigest, 
 }
 
 async function ensurePlatformAvailable(authFile, target, repository, platform, expectedDigest, log) {
-  if (await inspectPlatform(authFile, repository, expectedDigest)) {
+  if (await inspectChildManifest(authFile, repository, expectedDigest)) {
     log(`platform ${target.role} linux/${platform}: ok`);
     return;
   }
@@ -215,7 +226,7 @@ async function ensurePlatformAvailable(authFile, target, repository, platform, e
     });
   }
 
-  if (!(await inspectPlatform(authFile, repository, expectedDigest))) {
+  if (!(await inspectChildManifest(authFile, repository, expectedDigest))) {
     throw new Error(
       `ACR platform ${target.role} linux/${platform} remains unavailable after retaining its child tag`,
     );
@@ -260,8 +271,8 @@ export async function mirrorReleaseImages({
       if (rawDigest !== target.digest) {
         throw new Error(`Source index digest mismatch for ${target.tag}: ${rawDigest} != ${target.digest}`);
       }
-      const platformDigests = platformDigestsFromIndex(rawIndex, target.tag);
-      expectedPlatforms.set(target.destination, platformDigests);
+      const { platforms, attestations } = requiredManifests(rawIndex, target.tag);
+      expectedPlatforms.set(target.destination, platforms);
 
       if (existing === target.digest) {
         log(`skip ${target.tag}: already mirrored`);
@@ -284,9 +295,14 @@ export async function mirrorReleaseImages({
           target,
           destinationRepository,
           platform,
-          platformDigests[platform],
+          platforms[platform],
           log,
         );
+      }
+      for (const digest of attestations) {
+        if (!(await inspectChildManifest(verifyAnonymous ? null : authFile, destinationRepository, digest))) {
+          throw new Error(`${verifyAnonymous ? "Anonymous " : ""}ACR attestation unavailable for ${target.tag} at ${digest}`);
+        }
       }
     }
     if (verifyAnonymous) {
@@ -297,7 +313,7 @@ export async function mirrorReleaseImages({
         }
         for (const platform of mirrorPlatforms) {
           const expectedDigest = expectedPlatforms.get(target.destination)[platform];
-          if (!(await inspectPlatform(null, destinationRepository, expectedDigest))) {
+          if (!(await inspectChildManifest(null, destinationRepository, expectedDigest))) {
             throw new Error(
               `Anonymous ACR platform access failed for ${target.tag} linux/${platform}`,
             );
