@@ -71,7 +71,7 @@ test("the installer checks the host before creating persistent state", async () 
   )
   assert.match(
     source,
-    /log_stage "Stage 1: run the read-only host preflight\."\nvalidate_install_dir\nTMP_ROOT=\$\(mktemp -d\)\nhost_lock_installation\nresolve_http_port\nresolve_cpu_mode\npreflight/u,
+    /log_stage "Stage 1: run the read-only host preflight\."\nvalidate_install_dir\nTMP_ROOT=\$\(mktemp -d\)\nhost_lock_installation\nif \[ "\$\{LINKSENSE_MANAGER_EVENTS:-\}" = 1 \]; then resolve_manager_target; fi\nresolve_http_port\nresolve_cpu_mode\npreflight/u,
   )
   assert.match(source, /REQUIRED_DOCKER_API=1\.45/u)
   assert.match(source, /REQUIRED_COMPOSE_VERSION=2\.24\.4/u)

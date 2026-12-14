@@ -71,6 +71,7 @@ INSTALL_DIR=${LINKSENSE_INSTALL_DIR:-$DEFAULT_INSTALL_DIR}
 if [ "$ACTION" = upgrade ] && [ -z "$EDITION" ] && [ "${1:-}" != --check-network ]; then
   upgrade_identity_file=$INSTALL_DIR/install-state.env
   [ -f "$upgrade_identity_file" ] && [ ! -L "$upgrade_identity_file" ] || {
+    host_report_missing_state
     printf 'No trusted LinkSense installation exists at %s.\n' "$upgrade_identity_file" >&2
     exit 1
   }
@@ -78,6 +79,7 @@ if [ "$ACTION" = upgrade ] && [ -z "$EDITION" ] && [ "${1:-}" != --check-network
 fi
 
 case "$EDITION:$ACTION" in
+  :resume|:repair) [ "${LINKSENSE_MANAGER_EVENTS:-}" = 1 ] || exit 64 ;;
   core:install|full:install|core:repair|full:repair|core:upgrade|full:upgrade|core:convert|full:convert) ;;
   :upgrade) [ "${1:-}" = --check-network ] || { printf '%s\n' "Invalid installer entry point." >&2; exit 64; } ;;
   *) printf '%s\n' "Invalid installer entry point." >&2; exit 64 ;;
@@ -85,10 +87,12 @@ esac
 PROGRAM="LinkSense $EDITION $ACTION"
 
 if [ "$HOST_OS" = Linux ] && [ "$INSTALL_OWNER_UID" -ne 0 ] && [ "${1:-}" != --check-network ]; then
+  host_event failure permissions
   printf '%s\n' "Please run this script as root (for example: curl ... | sudo sh)." >&2
   exit 77
 fi
 if [ "$HOST_OS" = Darwin ] && [ "$INSTALL_OWNER_UID" -eq 0 ]; then
+  host_event failure permissions
   printf '%s\n' "Run this script from your macOS account without sudo so Docker Desktop uses your active user context." >&2
   exit 77
 fi
@@ -130,6 +134,7 @@ check_release_storage() {
       inode_reserve=$((inode_reserve + host_image_inodes))
     fi
   done
+  host_event images "$disk_uncached_images" "$disk_target_images"
   host_text storage_plan "$disk_uncached_images" "$disk_target_images" "$disk_required_mib" "$inode_reserve" >&2
   disk_required_kib=$((disk_required_mib * 1024))
   docker_root=$(docker info --format '{{.DockerRootDir}}') || host_fail storage DockerRootDir_unknown
@@ -147,6 +152,9 @@ check_release_storage() {
       containerd_root=$(printf '%s\n' "$containerd_config" | sed -nE "s/^root = ['\"]([^'\"]+)['\"]\$/\\1/p" | head -n 1)
     containerd_root=${containerd_root:-/var/lib/containerd}
     if [ -d "$containerd_root" ]; then host_storage "$containerd_root" "$disk_required_kib" "$inode_reserve"; fi
+  elif [ "${1:-}" = --plan ]; then
+    # Reading the Docker Desktop VM filesystem requires running a container.
+    host_event deferred storage
   else
     pull_image IMAGE_BUSYBOX probe
     disk_stats=$(docker run --pull=never --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges:true --memory 64m --pids-limit 16 "$HOST_PULLED_IMAGE" sh -ec 'df -Pk /; df -Pi /') || host_fail storage Docker_VM
@@ -367,6 +375,7 @@ on_exit() {
     # A checkpoint can be malformed or refer to a corrupted archive. Never
     # print or endorse its URI before the verification for this run succeeded.
     if [ "${UPGRADE_BACKUP_VERIFIED:-false}" = true ] && [ "$UPGRADE_MIGRATION_STARTED" = true ]; then
+      if [ "${LINKSENSE_MANAGER_EVENTS:-}" = 1 ]; then host_event failure migration_pending; fi
       if [ "$ACTION" = convert ]; then
         printf '%s\n' \
           "Conversion stopped after database migration started, so LinkSense did not automatically roll back images or the database." \
@@ -399,7 +408,8 @@ trap on_exit EXIT
 trap 'exit 130' HUP INT TERM
 
 fail() {
-  printf 'ERROR: %s\n' "$*" >&2
+  if [ "${LINKSENSE_MANAGER_EVENTS:-}" = 1 ]; then host_event failure "${2:-invalid_config}"; fi
+  printf 'ERROR: %s\n' "$1" >&2
   exit 1
 }
 
@@ -469,6 +479,11 @@ format_duration() {
 
 log_stage() {
   LAST_STAGE=$1
+  if [ "${LINKSENSE_MANAGER_EVENTS:-}" = 1 ] && [ "$ACTION" != resume ]; then
+    manager_step=${1#Stage }
+    case "$ACTION" in upgrade|convert) manager_total=9 ;; *) manager_total=7 ;; esac
+    host_event stage "${manager_step%%[/:]*}" "$manager_total"
+  fi
   NOW_EPOCH=$(date +%s 2>/dev/null) || NOW_EPOCH=${STAGE_TIMING_EPOCH:-0}
   if [ -z "$INSTALL_STARTED_EPOCH" ]; then
     INSTALL_STARTED_EPOCH=$NOW_EPOCH
@@ -653,7 +668,7 @@ resolve_cpu_mode() {
 select_available_port() {
   if [ "$ACTION" = install ] && [ -z "$REQUESTED_HTTP_PORT" ] && [ -z "${LINKSENSE_PUBLIC_BASE_URL:-}" ] && [ ! -d "$INSTALL_DIR" ]; then
     original_port=$HTTP_PORT
-    while ! (trap - EXIT HUP INT TERM; check_port) >/dev/null 2>&1; do
+    while ! (trap - EXIT HUP INT TERM; check_port) >/dev/null 2>&1 3>&-; do
       HTTP_PORT=$((HTTP_PORT + 1))
       [ "$HTTP_PORT" -lt "$((original_port + 20))" ] || { HTTP_PORT=$original_port; check_port; }
     done
@@ -748,13 +763,13 @@ preflight() {
   if ! docker info >/dev/null 2>&1; then
     if [ "$HOST_OS" = Darwin ]; then
       docker_help >&2
-      fail "Docker Desktop is stopped or the current macOS account cannot access its Docker context."
+      fail "Docker Desktop is stopped or the current macOS account cannot access its Docker context." docker
     else
       printf '%s\n' \
         "Start Docker: sudo systemctl enable --now docker" \
         "If Docker is running but access is denied: sudo usermod -aG docker \"${SUDO_USER:-${USER:-root}}\"" \
         "Log out and back in after changing group membership." >&2
-      fail "Docker daemon is stopped or the current identity cannot access it."
+      fail "Docker daemon is stopped or the current identity cannot access it." docker
     fi
   fi
 
@@ -802,6 +817,7 @@ preflight() {
   else
     required_memory_kb=$((8 * 1024 * 1024))
   fi
+  host_event memory "$((memory_kb / 1024))" "$((required_memory_kb / 1024))"
   if [ "$memory_kb" -lt "$required_memory_kb" ]; then
     memory_gib=$(awk -v bytes="$memory_bytes" 'BEGIN { printf "%.2f", bytes / 1024 / 1024 / 1024 }')
     required_memory_gib=$((required_memory_kb / 1024 / 1024))
@@ -813,10 +829,11 @@ preflight() {
     fail "Insufficient Docker Engine memory: ${memory_gib} GiB (${memory_kb} KiB) available; $EDITION requires at least ${required_memory_gib} GiB (${required_memory_kb} KiB).
 This checks memory available to Docker Engine, not the host's physical memory when Docker runs in a virtual machine.
 $memory_help
-Verify the new allocation with: docker info --format '{{.MemTotal}}' (bytes), then retry the installer."
+Verify the new allocation with: docker info --format '{{.MemTotal}}' (bytes), then retry the installer." memory
   fi
   host_capabilities
   select_available_port
+  host_event port "$HTTP_PORT"
 }
 
 sha256_file() {
@@ -985,6 +1002,9 @@ fetch_manifest() {
   printf '%s' "$expected" | grep -Eq '^[0-9a-f]{64}$' || fail "The release-manifest checksum file is invalid."
   download "$base/release-manifest.env" "$manifest"
   verify_file "$manifest" "$expected"
+  if [ "${LINKSENSE_MANAGER_EVENTS:-}" = 1 ] && [ -n "${LINKSENSE_MANAGER_MANIFEST:-}" ]; then
+    [ "$expected" = "$LINKSENSE_MANAGER_MANIFEST" ] || host_fail invalid_config LINKSENSE_MANAGER_MANIFEST
+  fi
   MANIFEST_SHA256=$expected
   export MANIFEST_SHA256
   unset RESOURCE_HOST_ADAPTATION_FORMAT RESOURCE_FULL_FRESH_MIN_MEMORY_GIB
@@ -1014,7 +1034,10 @@ fetch_manifest() {
   if [ "$EDITION" = full ] && [ ! -f "$INSTALL_DIR/install-state.env" ]; then
     manifest_memory_bytes=$(host_engine_memory_bytes)
     manifest_fresh_memory_gib=${RESOURCE_FULL_FRESH_MIN_MEMORY_GIB:-$FULL_MIN_MEMORY_GIB}
-    [ "$manifest_memory_bytes" -ge "$((manifest_fresh_memory_gib * 1024 * 1024 * 1024))" ] || fail "This release requires at least $manifest_fresh_memory_gib GiB of Docker Engine memory."
+    if [ "$manifest_fresh_memory_gib" -gt 10 ]; then
+      host_event memory "$((manifest_memory_bytes / 1024 / 1024))" "$((manifest_fresh_memory_gib * 1024))"
+    fi
+    [ "$manifest_memory_bytes" -ge "$((manifest_fresh_memory_gib * 1024 * 1024 * 1024))" ] || fail "This release requires at least $manifest_fresh_memory_gib GiB of Docker Engine memory." memory
   fi
   for required_hash in RESOURCE_LICENSE_SHA256 RESOURCE_LICENSE_EXCEPTIONS_SHA256 RESOURCE_ATTRIBUTION_SHA256 RESOURCE_TRADEMARK_SHA256 RESOURCE_NOTICE_SHA256 RESOURCE_THIRD_PARTY_NOTICES_SHA256 RESOURCE_COMPOSE_COMMON_SHA256 RESOURCE_COMPOSE_CORE_SHA256 RESOURCE_COMPOSE_FULL_SHA256 RESOURCE_GATEWAY_SHA256 RESOURCE_CLI_SHA256 RESOURCE_INSTALLER_ENGINE_SHA256 RESOURCE_INSTALL_CORE_SHA256 RESOURCE_INSTALL_FULL_SHA256 RESOURCE_REPAIR_CORE_SHA256 RESOURCE_REPAIR_FULL_SHA256 RESOURCE_UPGRADE_SHA256 RESOURCE_CONVERT_SHA256; do
     require_loaded_keys "$required_hash"
@@ -1056,6 +1079,7 @@ fetch_manifest() {
     done
     [ "$tokenizer_size_sum" = "$TOKENIZER_TOTAL_BYTES" ] || fail "The tokenizer manifest total size does not match its file entries."
   fi
+  host_event release "$RELEASE_VERSION" "$MANIFEST_SHA256"
 }
 
 fetch_release_resources() {
@@ -1696,7 +1720,7 @@ pull_image() {
       pull_mirrors=$(host_image_mirrors "$pull_reference")
       host_cached_image "$pull_reference" $pull_mirrors || host_fail convert_check_image_missing "$pull_reference"
     else
-      host_pull_image "$pull_reference" "${pull_deadline:-$(($(date +%s) + 2700))}" || {
+      HOST_PULL_LABEL=${1#IMAGE_} host_pull_image "$pull_reference" "${pull_deadline:-$(($(date +%s) + 2700))}" || {
         [ "$?" -ne 130 ] || exit 130
         host_fail pull "$pull_reference"
       }
@@ -1781,6 +1805,7 @@ run_release_downloads() {
             HOST_PULL_SOURCE=cache
             image_start=$(date +%s)
             pull_image "$release_key"
+            host_event image "$HOST_PULL_LABEL" "$HOST_PULL_SOURCE"
             image_seconds=$(( $(date +%s) - image_start ))
             [ "$image_seconds" -ge 0 ] || image_seconds=0
             printf '%s|%s|%s\n' "$HOST_PULLED_IMAGE" "$image_seconds" "$HOST_PULL_SOURCE" > "$pull_results/$release_key" ;;
@@ -2225,9 +2250,10 @@ run_full_release_probe() {
   probe_output=$TMP_ROOT/full-release-probe.log
   if ! compose_bounded 600 exec -T api node dist/release/full-installation-probe.js >"$probe_output" 2>&1; then
     if [ "${ACTION:-}" = install ] && host_transfer_cancelled; then exit 130; fi
-    fail "Full release probe failed. Inspect the Docling and API service logs."
+    fail "Full release probe failed. Inspect the Docling and API service logs." probe
   fi
-  grep -Fx 'Full release probe passed.' "$probe_output" >/dev/null || fail "Full release probe exited without completing its checks."
+  grep -Fx 'Full release probe passed.' "$probe_output" >/dev/null || fail "Full release probe exited without completing its checks." probe
+  if [ "${LINKSENSE_MANAGER_EVENTS:-}" = 1 ]; then host_event probe full; fi
   log "Full release probe passed."
 }
 
@@ -2412,6 +2438,49 @@ read_install_checkpoint() {
     printf '%s' "$STATE_MANIFEST_SHA256" | grep -Eq '^[0-9a-f]{64}$' || host_fail invalid_config install.pending
 }
 
+# Select the interrupted operation only under the installation lock. The
+# selected action still verifies the complete state, manifest and backup.
+resolve_manager_target() {
+  manager_state=$INSTALL_DIR/install-state.env
+  manager_fresh=$INSTALL_DIR/install.pending
+  manager_pending=$INSTALL_DIR/upgrade.pending
+  if [ "$ACTION" = resume ]; then
+    if [ -e "$manager_fresh" ] || [ -L "$manager_fresh" ]; then
+      [ ! -e "$manager_state" ] && [ ! -L "$manager_state" ] &&
+        [ ! -e "$manager_pending" ] && [ ! -L "$manager_pending" ] || host_fail invalid_config conflicting_checkpoints
+      verify_private_file "$manager_fresh" install.pending
+      EDITION=$(read_key "$manager_fresh" STATE_EDITION) || host_fail invalid_config install.pending
+      ACTION=install
+      host_event stage 1 7
+    else
+      [ -f "$manager_pending" ] && ! host_completed_checkpoint "$INSTALL_DIR" || fail "No pending operation." no_checkpoint
+      verify_private_file "$manager_state" install-state.env
+      verify_private_file "$manager_pending" upgrade.pending
+      manager_previous=$(read_key "$manager_state" STATE_EDITION) || host_fail invalid_config install-state.env
+      EDITION=$(read_key "$manager_pending" UPGRADE_EDITION) || host_fail invalid_config upgrade.pending
+      if [ "$manager_previous" = "$EDITION" ]; then
+        ACTION=upgrade
+      else
+        ACTION=convert
+        LINKSENSE_CONVERT_TO=$EDITION
+      fi
+      host_event stage 1 9
+    fi
+  elif [ "$ACTION" = repair ]; then
+    verify_private_file "$manager_state" install-state.env
+    EDITION=$(read_key "$manager_state" STATE_EDITION) || host_fail invalid_config install-state.env
+  fi
+  case "$EDITION" in core|full) ;; *) host_fail invalid_config edition ;; esac
+  PROGRAM="LinkSense $EDITION $ACTION"
+  case "$ACTION" in
+    repair|convert)
+      verify_private_file "$manager_state" install-state.env
+      if [ -z "${LINKSENSE_RELEASE_BASE_URL:-}" ]; then
+        LINKSENSE_RELEASE_BASE_URL=$(read_key "$manager_state" STATE_RELEASE_BASE_URL) || LINKSENSE_RELEASE_BASE_URL=
+      fi ;;
+  esac
+}
+
 select_pending_release() {
   [ -z "${LINKSENSE_VERSION:-}" ] && [ ! -e "$INSTALL_DIR/install-state.env" ] &&
     [ -f "$INSTALL_DIR/install.pending" ] || return 0
@@ -2474,8 +2543,16 @@ install_action() {
     [ "$LINKSENSE_VERSION:$LINKSENSE_EDITION" = "$RELEASE_VERSION:$EDITION" ] || host_fail invalid_config installation_identity
     validate_resource_budget
     installed_at=$STATE_STARTED_AT
+    install_fresh=false
   else
     verify_fresh_targets
+    install_fresh=true
+  fi
+  if [ "${1:-}" = --plan ]; then
+    check_release_storage --plan
+    return
+  fi
+  if [ "$install_fresh" = true ]; then
     # Publish the protected environment and its checkpoint in one same-filesystem rename.
     # A failed validation must not leave a directory that prevents the next attempt.
     install_target=${INSTALL_DIR%/}
@@ -2726,7 +2803,7 @@ convert_action() {
     full|core) ;;
     *) fail "LINKSENSE_CONVERT_TO must be full or core." ;;
   esac
-  log_stage "Stage 2/10: load the trusted installation identity."
+  log_stage "Stage 2/9: load the trusted installation identity."
   state_file=$INSTALL_DIR/install-state.env
   [ -f "$state_file" ] || fail "No trusted installation state exists at $state_file; conversion will not guess an instance identity."
   verify_private_file "$state_file" "The installation state"
@@ -2764,7 +2841,7 @@ convert_action() {
   runtime_version=$LINKSENSE_VERSION
   [ "$runtime_version" = "$CONVERT_FROM_VERSION" ] || fail "The environment version does not match the trusted installation state."
 
-  log_stage "Stage 3/10: verify persistent data and the target edition release."
+  log_stage "Stage 3/9: verify persistent data and the target edition release."
   verify_existing_volumes
   EDITION=$convert_to
   check_full_conversion_targets check
@@ -2794,7 +2871,7 @@ convert_action() {
     return 0
   fi
 
-  log_stage "Stage 4/10: pull target images and edition assets."
+  log_stage "Stage 4/9: pull target images and edition assets."
   pull_release_images
   check_full_conversion_targets check
   ensure_full_host_map_count
@@ -2803,9 +2880,9 @@ convert_action() {
     EDITION=$CONVERT_FROM_EDITION
     check_upgrade_backup_storage
     snapshot_upgrade_configuration
-    log_stage "Stage 5/10: drain active work and stop write-producing services."
+    log_stage "Stage 5/9: drain active work and stop write-producing services."
     stop_upgrade_runtime
-    log_stage "Stage 6/10: create and validate the pre-conversion PostgreSQL backup."
+    log_stage "Stage 6/9: create and validate the pre-conversion PostgreSQL backup."
     UPGRADE_STARTED_AT=$(date -u '+%Y-%m-%dT%H:%M:%SZ')
     create_upgrade_backup
     EDITION=$convert_to
@@ -2813,14 +2890,14 @@ convert_action() {
     write_upgrade_pending false
   else
     EDITION=$CONVERT_FROM_EDITION
-    log_stage "Stage 5/10: resume the interrupted conversion safely."
+    log_stage "Stage 5/9: resume the interrupted conversion safely."
     stop_upgrade_runtime
     EDITION=$convert_to
     generate_full_conversion_secrets
     log "Reusing validated backup: $UPGRADE_BACKUP_URI"
   fi
 
-  log_stage "Stage 7/10: install target configuration and run database migration."
+  log_stage "Stage 7/9: install target configuration and run database migration."
   UPGRADE_CONFIG_CHANGED=true
   write_and_activate_runtime_env
   install_resources
@@ -2834,11 +2911,11 @@ convert_action() {
   compose run --rm migrate
   activate_release_services
 
-  log_stage "Stage 8/10: verify service readiness and edition capabilities."
+  log_stage "Stage 8/9: verify service readiness and edition capabilities."
   wait_for_health
   run_full_release_probe
   if [ "$EDITION" = core ]; then remove_empty_knowledge_network; fi
-  log_stage "Stage 9/10: record the verified conversion state."
+  log_stage "Stage 9/9: record the verified conversion state."
   activate_management_cli
   host_save_tools
   write_success_state "$CONVERT_INSTALLED_AT"
@@ -2851,6 +2928,23 @@ convert_action() {
 }
 
 case "${1:-}" in
+  --plan)
+    # This preview is advisory. Execution always rechecks after locking.
+    [ "${LINKSENSE_MANAGER_EVENTS:-}" = 1 ] && [ "$ACTION" = install ] && [ "$#" -eq 1 ] ||
+      host_fail invalid_config installer_arguments
+    host_event stage 1 7
+    validate_install_dir
+    TMP_ROOT=$(mktemp -d)
+    resolve_http_port
+    resolve_cpu_mode
+    preflight
+    host_event stage 2 7
+    select_pending_release
+    fetch_manifest "$(release_base)"
+    # The full CPU check uses a BusyBox pull and a container, so it runs only
+    # after confirmation. Do not enter the normal checkpoint cleanup path.
+    install_action --plan
+    exit 0 ;;
   --diagnose)
     [ "$ACTION" = install ] && [ "$#" -eq 1 ] || host_fail invalid_config installer_arguments
     diagnose_install
@@ -2872,6 +2966,7 @@ log_stage "Stage 1: run the read-only host preflight."
 validate_install_dir
 TMP_ROOT=$(mktemp -d)
 host_lock_installation
+if [ "${LINKSENSE_MANAGER_EVENTS:-}" = 1 ]; then resolve_manager_target; fi
 resolve_http_port
 resolve_cpu_mode
 preflight

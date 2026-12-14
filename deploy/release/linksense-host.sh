@@ -453,9 +453,56 @@ host_text() {
   printf "$host_message\n" "$@"
 }
 
+# FD 3 is an optional manager pipe. Send only small, public fields in one
+# write so concurrent workers cannot mix records. Losing the observer must
+# never interrupt a backup, migration, or recovery.
+host_event() {
+  [ "${LINKSENSE_MANAGER_EVENTS:-}" = 1 ] || return 0
+  case "$1:$#" in
+    stage:3|memory:3|storage:3|images:3|port:2)
+      case "$2${3:-}" in ''|*[!0-9]*) return 0 ;; esac ;;
+    release:3)
+      case "$2" in *[!v0-9.]*) return 0 ;; esac
+      case "$3" in *[!0-9a-f]*) return 0 ;; esac
+      [ "${#2}" -le 64 ] && [ "${#3}" -eq 64 ] || return 0 ;;
+    failure:2)
+      case "$2" in
+        capability|convert_check_image_missing|cpu_required|credential|download|engine|invalid_config|locked|memory|missing|no_checkpoint|operation_pending|postgres_backup|postgres_backup_size|postgres_runtime|probe|pull|required_command|stability|storage|sysctl|tools|permissions|docker|migration_pending) ;;
+        *) return 0 ;;
+      esac ;;
+    probe:2) [ "$2" = full ] || return 0 ;;
+    deferred:2) [ "$2" = storage ] || return 0 ;;
+    network:3)
+      case "$2" in terminal|docker|credentials|pull|tokenizer) ;; *) return 0 ;; esac
+      case "$3" in pass|fail) ;; *) return 0 ;; esac ;;
+    image:3|pull:3|layer:5)
+      case "$2" in
+        LINKSENSE_API|LINKSENSE_WEB|LINKSENSE_MIGRATE|LINKSENSE_RUNNER|LINKSENSE_WORKER|POSTGRES|REDIS|MINIO|MINIO_CLIENT|BUSYBOX|GATEWAY|ELASTICSEARCH|DOCLING) ;;
+        *) return 0 ;;
+      esac
+      if [ "$1" = layer ]; then
+        case "$3" in ''|*[!0-9a-f]*) return 0 ;; esac
+        case "$4$5" in ''|*[!0-9]*) return 0 ;; esac
+      else
+        case "$3" in origin|mirror|cache) ;; *) return 0 ;; esac
+      fi ;;
+    *) return 0 ;;
+  esac
+  # Redirect the whole subshell. On macOS sh a failed builtin printf can
+  # otherwise flush buffered bytes to the original stdout after EPIPE.
+  (trap '' PIPE; IFS=' '; printf '%s\n' "$*") 2>/dev/null >&3 || :
+}
+
+host_report_missing_state() {
+  # A damaged or incomplete instance must not be offered as an empty target.
+  if [ -e "$INSTALL_DIR" ] || [ -L "$INSTALL_DIR" ]; then host_event failure invalid_config
+  else host_event failure missing; fi
+}
+
 host_fail() {
   host_error=$1
   shift
+  if [ "${LINKSENSE_MANAGER_EVENTS:-}" = 1 ]; then host_event failure "$host_error"; fi
   printf '[LS_HOST_%s] ' "$host_error" >&2
   host_text "$host_error" "$@" >&2
   exit 1
@@ -678,6 +725,8 @@ host_network_diagnostics() (
       set -- hello-world:latest
     fi
   fi
+  if [ "$host_network_failed" = 0 ]; then host_event network terminal pass
+  else host_event network terminal fail; fi
   if [ "${EDITION:-}" = full ] && [ "$host_network_release_ok" = true ]; then
     host_network_tokenizer_count=$(read_key "$host_network_tmp/manifest" TOKENIZER_FILE_COUNT 2>/dev/null) || host_network_tokenizer_count=
     host_network_tokenizer_url=$(read_key "$host_network_tmp/manifest" TOKENIZER_FILE_1_URL 2>/dev/null) || host_network_tokenizer_url=
@@ -693,8 +742,10 @@ host_network_diagnostics() (
           fi
         done
         if [ -n "$host_network_tokenizer_source" ]; then
+          host_event network tokenizer pass
           host_text network_pass "terminal-tokenizer:$host_network_tokenizer_source"
         else
+          host_event network tokenizer fail
           host_text network_fail terminal-tokenizer
           host_text tokenizer_help
           host_network_failed=1
@@ -702,17 +753,22 @@ host_network_diagnostics() (
     esac
   fi
   if [ -z "$DOCKER_CLI" ] || ! docker info >/dev/null 2>&1; then
+    host_event network docker fail
     host_text network_fail docker-engine
     host_text docker_engine_help
     return 1
   fi
+  host_event network docker pass
   host_text network_pass docker-engine
   host_text network_pass "docker-cli:$DOCKER_CLI"
   if (host_check_docker_credentials); then
+    host_event network credentials pass
     host_text network_pass docker-credentials
   else
+    host_event network credentials fail
     host_network_failed=1
   fi
+  host_network_pulls=pass
   for host_network_image in "$@"; do
     HOST_PULLED_IMAGE=$host_network_image
     if case "$host_network_image" in
@@ -724,9 +780,11 @@ host_network_diagnostics() (
       [ "$?" -ne 130 ] || return 130
       host_text network_fail "docker-pull:$host_network_image"
       host_text docker_network_help
+      host_network_pulls=fail
       host_network_failed=1
     fi
   done
+  host_event network pull "$host_network_pulls"
   if [ "$host_network_failed" -ne 0 ]; then
     host_proxy_hint
   fi
@@ -902,6 +960,30 @@ host_pull_progress_bytes_changed() {
   host_progress_seen=$host_progress_bytes
 }
 
+# Reuse the stall detector's per-layer samples, never the raw terminal log.
+# Docker's human-readable counters are rounded. Ignore unsupported formats,
+# missing totals and extraction bytes instead of inventing a global percent.
+host_report_layers() {
+  printf '%s\n' "$host_progress_seen" | LC_ALL=C awk '
+    function bytes(text, unit, base, power) {
+      if (text !~ /^[0-9]+([.][0-9]+)?([kKMGT]i?)?B$/) return -1
+      unit = text
+      sub(/^[0-9.]+/, "", unit)
+      base = unit ~ /iB$/ ? 1024 : 1000
+      power = index("KMGT", toupper(substr(unit, 1, 1)))
+      return (text + 0) * base ^ power
+    }
+    $1 ~ /^[a-f0-9]+:$/ && length($1) == 13 && $2 == "Downloading" {
+      id = substr($1, 1, 12)
+      if (split($NF, pair, "/") != 2) next
+      current = bytes(pair[1])
+      total = bytes(pair[2])
+      if (current > 0 && current <= total && total < 1e16) printf "%s %.0f %.0f\n", id, current, total
+    }' | while read -r layer_id layer_current layer_total; do
+      host_event layer "${HOST_PULL_LABEL:-}" "$layer_id" "$layer_current" "$layer_total"
+    done || :
+}
+
 host_pull_attempt() (
   host_reference=$1
   host_seconds=$2
@@ -975,6 +1057,7 @@ host_pull_attempt() (
       if [ -n "${host_progress_file:-}" ] && host_pull_progress_bytes_changed; then
         host_now=$(date +%s)
         host_batch_progress
+        if [ "${LINKSENSE_MANAGER_EVENTS:-}" = 1 ]; then host_report_layers; fi
       fi
     fi
     if [ -n "${host_progress_file:-}" ]; then
@@ -1018,6 +1101,9 @@ host_pull_image() {
     [ "$host_pull_remaining" -le 1200 ] || host_pull_remaining=1200
     [ "$host_pull_tries" -eq 0 ] || host_text image_retry >&2
     host_text image_source "$host_pull_candidate" >&2
+    if [ "$host_pull_candidate" = "$host_pull_reference" ]; then host_attempt_source=origin
+    else host_attempt_source=mirror; fi
+    host_event pull "${HOST_PULL_LABEL:-}" "$host_attempt_source"
     host_pull_tries=$((host_pull_tries + 1))
     host_pull_status=0
     host_pull_attempt "$host_pull_candidate" "$host_pull_remaining" "$host_pull_log" "$host_pull_deadline" || host_pull_status=$?
@@ -1025,11 +1111,7 @@ host_pull_image() {
       129|130|143) rm -f "$host_pull_log"; return 130 ;;
     esac
     if [ "$host_pull_status" = 0 ] && host_cached_image "$host_pull_candidate"; then
-      if [ "$host_pull_candidate" = "$host_pull_reference" ]; then
-        export HOST_PULL_SOURCE=origin
-      else
-        export HOST_PULL_SOURCE=mirror
-      fi
+      export HOST_PULL_SOURCE=$host_attempt_source
       rm -f "$host_pull_log"
       return 0
     fi
@@ -1354,6 +1436,9 @@ host_check_storage() {
   host_free_kb=$(printf '%s\n' "$4" | awk 'NR == 2 { print $4 }')
   host_free_inodes=$(printf '%s\n' "$4" | awk 'NR == 4 { print $4 }')
   case "$host_free_kb" in ''|*[!0-9]*) host_fail storage "path=$host_storage_path space=unknown" ;; esac
+  if [ "${LINKSENSE_MANAGER_EVENTS:-}" = 1 ]; then
+    host_event storage "$((host_free_kb / 1024))" "$(((host_required_kb + 1023) / 1024))"
+  fi
   [ "$host_free_kb" -ge "$host_required_kb" ] || host_fail storage "path=$host_storage_path available_kib=$host_free_kb required_kib=$host_required_kb missing_mib=$(((host_required_kb - host_free_kb + 1023) / 1024))"
   # Filesystems without a finite inode count must not be rejected for reporting '-'.
   case "$host_free_inodes" in

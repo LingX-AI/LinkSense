@@ -182,6 +182,13 @@ say() {
 }
 
 die() {
+  case "$1" in
+    sudo_missing|run_without_sudo) host_event failure permissions ;;
+    docker_missing|docker_stopped|compose_missing) host_event failure docker ;;
+    health_failed) host_event failure stability ;;
+    install_missing) host_report_missing_state ;;
+    invalid_install|invalid_command|volume_invalid|volume_missing) host_event failure invalid_config ;;
+  esac
   [ -z "${DOCTOR_CATEGORY:-}" ] || printf '[%s] ' "$DOCTOR_CATEGORY" >&2
   say "$@" >&2
   exit 1
@@ -403,6 +410,7 @@ pending_message() {
 
 require_completed_operation() {
   if operation_pending; then
+    host_event failure operation_pending
     pending_message >&2
     exit 1
   fi
