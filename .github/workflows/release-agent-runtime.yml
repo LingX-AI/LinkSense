@@ -278,6 +278,8 @@ jobs:
 
   publish:
     needs: [prepare, index, security]
+    if: success() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    environment: agent-runtime-production
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:

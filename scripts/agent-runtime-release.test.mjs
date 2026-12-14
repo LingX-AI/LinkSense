@@ -58,6 +58,19 @@ test("rejects wrong keys, forged content, incompatible tags and unpinned Worker 
   await assert.rejects(createRuntimeManifest(image, "x".repeat(4001)));
 });
 
+test("production signing is restricted to the gated main dispatch and its isolated signing step", () => {
+  const { jobs } = parse(readFileSync(".github/workflows/release-agent-runtime.yml", "utf8"));
+  assert.equal(jobs.publish.environment, "agent-runtime-production");
+  assert.equal(jobs.publish.if,
+    "success() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'");
+  for (const [name, job] of Object.entries(jobs)) {
+    if (name !== "publish") assert.equal(job.environment, undefined);
+  }
+  const signing = jobs.publish.steps.find(step => step.env?.LINKSENSE_AGENT_RUNTIME_SIGNING_KEY);
+  assert.equal(signing?.env.LINKSENSE_AGENT_RUNTIME_SIGNING_KEY, "${{ secrets.LINKSENSE_AGENT_RUNTIME_SIGNING_KEY }}");
+  assert.equal(signing.run, 'node scripts/agent-runtime-release.mjs sign "$TAG"');
+});
+
 test("only the authorized workflow can sign native, scanned runtime images without changing the latest product", () => {
   const source = readFileSync(".github/workflows/release-agent-runtime.yml", "utf8");
   const { on, jobs } = parse(source);
