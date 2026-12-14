@@ -137,7 +137,7 @@ export async function buildImageProjection(input: {
               headings: context.headings,
               captions: context.captions,
               nearbyText: nearbyText(
-                input.hybrid.chunks[context.childChunkIndex]!,
+                collected.chunks[context.childChunkIndex]!,
               ),
             },
             input.runtime!,
@@ -164,19 +164,23 @@ export async function buildImageProjection(input: {
     }
   }
 
-  const byChunk = new Map<number, ImageContext[]>()
+  const markdown = new Map<string, string>()
   for (const context of contexts) {
-    const items = byChunk.get(context.childChunkIndex) ?? []
-    items.push(context)
-    byChunk.set(context.childChunkIndex, items)
+    markdown.set(
+      context.selfRef,
+      createMarkdown(
+        context,
+        inventory.get(context.selfRef)!,
+        descriptions.get(context.selfRef) ?? null,
+      ),
+    )
   }
 
-  const chunks = input.hybrid.chunks.map((chunk) =>
+  const chunks = collected.chunks.map((chunk) =>
     projectChunk(
       chunk,
-      byChunk.get(chunk.chunkIndex) ?? [],
-      inventory,
-      descriptions,
+      collected.slots[chunk.chunkIndex]!,
+      markdown,
       input.projectionMaximumTokens,
     ),
   )
@@ -216,6 +220,8 @@ type ImageCandidate = Pick<
 type CollectedImageContexts = {
   candidates: ImageCandidate[]
   contexts: ImageContext[]
+  chunks: HybridChunk[]
+  slots: ImageSlot[][]
 }
 
 function collectImageContexts(
@@ -262,35 +268,65 @@ function collectImageContexts(
     }
   }
 
-  const seen = new Set<string>()
-  const exactChunks = new Map<string, HybridChunk>()
-  const unchunkedBody: ImageCandidate[] = []
-  for (const candidate of candidates) {
-    if (seen.has(candidate.selfRef)) throw invalidPosition()
-    seen.add(candidate.selfRef)
-    const matches = chunks.filter((chunk) =>
-      chunk.docItems.includes(candidate.selfRef),
-    )
-    if (matches.length > 1) throw invalidPosition()
-    if (matches.length === 0) {
-      if (candidate.contentLayer === "body") unchunkedBody.push(candidate)
-      continue
+  const byRef = new Map(candidates.map((candidate) => [candidate.selfRef, candidate]))
+  if (byRef.size !== candidates.length) throw invalidPosition()
+
+  // A long paragraph or table can be split across chunks. Its descendants
+  // alone cannot identify the fragment that contains a particular picture.
+  const owners = new Map<string, HybridChunk | null>()
+  for (const chunk of chunks) {
+    for (const ref of chunk.docItems) {
+      if (owners.has(ref) && byRef.has(ref)) throw invalidPosition()
+      owners.set(ref, owners.has(ref) ? null : chunk)
     }
-    exactChunks.set(candidate.selfRef, matches[0]!)
   }
 
-  const recovery = recoverUnchunkedBodyImages(
-    document,
-    candidates,
-    exactChunks,
-    unchunkedBody,
-    chunks,
+  const needsRecovery = candidates.some(
+    (image) => image.contentLayer === "body" && !owners.has(image.selfRef),
   )
+  const hasExtraMarkers =
+    candidates.length > 0 &&
+    chunks.some((chunk) => {
+      const linked = chunk.docItems.filter((ref) => byRef.has(ref)).length
+      return linked > 0 && countPlaceholders(chunkBody(chunk)) > linked
+    })
+  const hierarchy =
+    needsRecovery || hasExtraMarkers
+      ? readDoclingBodyHierarchy(document, owners, byRef)
+      : null
+  const positioned = new Map<string, HybridChunk>()
+  const kept: HybridChunk[] = []
+  const slots: ImageSlot[][] = []
+  for (const chunk of chunks) {
+    const ordered = chunkImageSlots(chunk, byRef, hierarchy)
+    // A rejected image may be the entire body of this chunk. Keep the
+    // projected indexes contiguous for parenting and model context lookup.
+    if (
+      ordered.length > 0 &&
+      ordered.every((slot) => slot === null) &&
+      chunkBody(chunk).replaceAll(DOCLING_HYBRID_IMAGE_PLACEHOLDER, "").trim() === ""
+    )
+      continue
+
+    const target = { ...chunk, chunkIndex: kept.length }
+    if (hierarchy?.headings.size) cleanImageHeadings(target, hierarchy.headings)
+    kept.push(target)
+    slots.push(ordered)
+    for (const image of ordered) {
+      if (image === null || image === "literal") continue
+      if (positioned.has(image.selfRef)) throw invalidPosition()
+      positioned.set(image.selfRef, target)
+    }
+  }
+  if (kept.length === 0) {
+    throw new KnowledgeProcessingError("KNOWLEDGE_DOCUMENT_COVERAGE_INVALID")
+  }
+
   const contexts: ImageContext[] = []
-  for (const candidate of recovery.orderedCandidates) {
-    const chunk =
-      exactChunks.get(candidate.selfRef) ??
-      recovery.recoveredChunks.get(candidate.selfRef)
+  const orderedCandidates =
+    needsRecovery && hierarchy ? hierarchy.orderedCandidates : candidates
+  for (const candidate of orderedCandidates) {
+    const chunk = positioned.get(candidate.selfRef)
     if (!chunk) continue
     contexts.push({
       selfRef: candidate.selfRef,
@@ -301,198 +337,304 @@ function collectImageContexts(
       childChunkIndex: chunk.chunkIndex,
     })
   }
-  return { candidates, contexts }
+  return { candidates, contexts, chunks: kept, slots }
 }
 
-type RecoveredImageAssignments = {
-  recoveredChunks: ReadonlyMap<string, HybridChunk>
-  orderedCandidates: readonly ImageCandidate[]
+// A null slot is a proven image marker whose asset cannot be placed safely.
+// A literal survives projection and still occupies its position in the text.
+type ImageSlot = ImageCandidate | "literal" | null
+
+type DoclingBodyHierarchy = {
+  orderedCandidates: ImageCandidate[]
+  markers: Map<string, ImageSlot[]>
+  positions: Map<string, number>
+  headings: Map<string, string>
+}
+
+function chunkImageSlots(
+  chunk: HybridChunk,
+  candidates: ReadonlyMap<string, ImageCandidate>,
+  hierarchy: DoclingBodyHierarchy | null,
+): ImageSlot[] {
+  const body = chunkBody(chunk)
+  const count = countPlaceholders(body)
+  const textCount = countPlaceholders(chunk.text)
+  const exact = chunk.docItems.filter((ref) => candidates.has(ref))
+  if (count < exact.length || textCount < exact.length) throw invalidPosition()
+  if (count === 0) return []
+  if (textCount !== count && !chunk.text.endsWith(body)) return []
+
+  // Preserve the original exact mapping when no extra picture was rendered.
+  // A known literal in the same source prevents treating it as the image.
+  if (count === exact.length) {
+    if (chunk.docItems.some((ref) => hierarchy?.markers.get(ref)?.includes("literal")))
+      return []
+    return exact.map((ref) => candidates.get(ref)!)
+  }
+
+  const slots: ImageSlot[] = []
+  let previous = -1
+  for (const ref of chunk.docItems) {
+    const direct = candidates.get(ref)
+    const markers = hierarchy?.markers.get(ref)
+    // When mixing exact and inferred slots, both orders must agree.
+    if (direct || markers) {
+      const position = hierarchy?.positions.get(ref)
+      if (position === undefined || position <= previous) return []
+      previous = position
+    }
+    if (direct) {
+      slots.push(direct)
+      continue
+    }
+    for (const slot of markers ?? []) slots.push(slot)
+  }
+  // A surplus marker can be literal prose. Never assign the first N slots
+  // or strip markers that cannot be identified from the source.
+  if (slots.length > count && exact.length === 0 && !slots.includes("literal")) {
+    return Array<ImageSlot>(count).fill(null)
+  }
+  if (slots.length !== count || slots.every((slot) => slot === "literal")) return []
+  return slots
+}
+
+// A contextualized chunk can repeat a heading with its own image markers.
+// Only the trailing body is covered by the chunk's document item references.
+function chunkBody(chunk: HybridChunk): string {
+  if ("rawTextFromContext" in chunk && chunk.rawTextFromContext) {
+    const prefix = [...chunk.headings, ...chunk.captions].join("\n") + "\n"
+    if (prefix !== "\n" && chunk.rawText.startsWith(prefix))
+      return chunk.rawText.slice(prefix.length)
+  }
+  return chunk.rawText
+}
+
+function cleanImageHeadings(chunk: HybridChunk, replacements: Map<string, string>): void {
+  if (!chunk.headings.some((heading) => replacements.has(heading))) return
+  const prefix = chunk.headings.join("\n") + "\n"
+  if (!chunk.text.startsWith(prefix)) return
+  const headings = chunk.headings
+    .map((heading) => replacements.get(heading) ?? heading)
+    .filter(Boolean)
+  const next = headings.length ? headings.join("\n") + "\n" : ""
+  if (
+    "rawTextFromContext" in chunk &&
+    chunk.rawTextFromContext &&
+    chunk.rawText === chunk.text
+  ) {
+    chunk.rawText = next + chunk.rawText.slice(prefix.length)
+  }
+  chunk.headings = headings
+  chunk.text = next + chunk.text.slice(prefix.length)
+  chunk.numTokens = Math.max(1, cl100kTokenEstimator.count(chunk.text))
 }
 
 /**
- * Some Hybrid results retain image placeholders but omit the corresponding
- * picture docItems. Recovery requires both Docling body ownership evidence and
- * reading-order evidence; storage order and placeholder counts alone are not
- * sufficient to associate an image with a chunk.
+ * Hybrid can omit the picture ref for an inline run or a rich table cell.
+ * Keep each marker with its closest referenced owner, in rendering order.
+ * Neither candidate storage order nor a global count proves ownership.
  */
-function recoverUnchunkedBodyImages(
-  document: Record<string, unknown>,
-  candidates: readonly ImageCandidate[],
-  exactChunks: ReadonlyMap<string, HybridChunk>,
-  unchunkedBody: readonly ImageCandidate[],
-  chunks: readonly HybridChunk[],
-): RecoveredImageAssignments {
-  const recoveredChunks = new Map<string, HybridChunk>()
-  if (unchunkedBody.length === 0) {
-    return { recoveredChunks, orderedCandidates: candidates }
-  }
-
-  const candidateRefs = new Set(candidates.map((candidate) => candidate.selfRef))
-  const hierarchy = readDoclingBodyHierarchy(document, candidateRefs)
-  const bodyCandidates = candidates.filter((candidate) =>
-    candidate.contentLayer === "body",
-  )
-  if (
-    bodyCandidates.some(
-      (candidate) => !hierarchy.positions.has(candidate.selfRef),
-    )
-  ) {
-    throw invalidPosition()
-  }
-
-  const readingOrder = bodyCandidates.sort(
-    (left, right) =>
-      hierarchy.positions.get(left.selfRef)! -
-      hierarchy.positions.get(right.selfRef)!,
-  )
-  const remainingCandidates = candidates.filter(
-    (candidate) => candidate.contentLayer !== "body",
-  )
-  const unchunkedRefs = new Set(
-    unchunkedBody.map((candidate) => candidate.selfRef),
-  )
-
-  for (const chunk of chunks) {
-    const hasExactImage = chunk.docItems.some((selfRef) =>
-      exactChunks.has(selfRef),
-    )
-    const rawCount = countPlaceholders(chunk.rawText)
-    const textCount = countPlaceholders(chunk.text)
-    if (hasExactImage || rawCount === 0) continue
-    if (rawCount !== textCount) throw invalidPosition()
-
-    const evidence = new Set<string>()
-    for (const docItem of chunk.docItems) {
-      const descendants = hierarchy.descendantCandidates.get(docItem)
-      if (!descendants) throw invalidPosition()
-      for (const selfRef of descendants) {
-        if (exactChunks.has(selfRef) || evidence.has(selfRef)) {
-          throw invalidPosition()
-        }
-        if (unchunkedRefs.has(selfRef)) evidence.add(selfRef)
-      }
-    }
-    const orderedEvidence = [...evidence].sort(
-      (left, right) =>
-        hierarchy.positions.get(left)! - hierarchy.positions.get(right)!,
-    )
-    if (orderedEvidence.length !== rawCount) throw invalidPosition()
-    for (const selfRef of orderedEvidence) {
-      if (recoveredChunks.has(selfRef)) throw invalidPosition()
-      recoveredChunks.set(selfRef, chunk)
-    }
-  }
-  if (recoveredChunks.size !== unchunkedBody.length) throw invalidPosition()
-
-  const nextExactChunkIndexes = new Array<number | null>(readingOrder.length)
-  let nextExactChunkIndex: number | null = null
-  for (let index = readingOrder.length - 1; index >= 0; index -= 1) {
-    nextExactChunkIndexes[index] = nextExactChunkIndex
-    const exact = exactChunks.get(readingOrder[index]!.selfRef)
-    if (exact) nextExactChunkIndex = exact.chunkIndex
-  }
-
-  let previousExactChunkIndex: number | null = null
-  for (const [index, candidate] of readingOrder.entries()) {
-    const exact = exactChunks.get(candidate.selfRef)
-    if (exact) {
-      previousExactChunkIndex = exact.chunkIndex
-      continue
-    }
-    if (!unchunkedRefs.has(candidate.selfRef)) continue
-    const chunk = recoveredChunks.get(candidate.selfRef)
-    if (!chunk) throw invalidPosition()
-    const next = nextExactChunkIndexes[index] ?? null
-    if (
-      (previousExactChunkIndex !== null &&
-        chunk.chunkIndex <= previousExactChunkIndex) ||
-      (next !== null && chunk.chunkIndex >= next)
-    ) {
-      throw invalidPosition()
-    }
-  }
-
-  return {
-    recoveredChunks,
-    orderedCandidates: [...readingOrder, ...remainingCandidates],
-  }
-}
-
-type DoclingBodyHierarchy = {
-  positions: ReadonlyMap<string, number>
-  descendantCandidates: ReadonlyMap<string, readonly string[]>
-}
-
 function readDoclingBodyHierarchy(
   document: Record<string, unknown>,
-  candidateRefs: ReadonlySet<string>,
+  owners: ReadonlyMap<string, HybridChunk | null>,
+  candidates: ReadonlyMap<string, ImageCandidate>,
 ): DoclingBodyHierarchy {
+  const markers = new Map<string, ImageSlot[]>()
+  const orderedCandidates: ImageCandidate[] = []
   const positions = new Map<string, number>()
-  const descendantCandidates = new Map<string, readonly string[]>()
-  const visited = new Set<string>()
-  let position = 0
+  const pending: BodyEntry[] = [{ ref: "#/body", parent: "", owner: "" }]
+  const headings = new Map<string, string>()
+  const literalHeadings = new Set<string>()
+  let lastExact = -1
+  // The next exact reference bounds only the intervening inferred slots.
+  const sinceExact: Array<{ slots: ImageSlot[]; index: number; chunkIndex: number }> = []
 
-  const traverse = (selfRef: string, expectedParent: string): readonly string[] => {
-    if (visited.has(selfRef)) throw invalidPosition()
-    visited.add(selfRef)
-    const node = resolveDoclingNode(document, selfRef)
-    if (readDoclingRef(Reflect.get(node, "parent")) !== expectedParent) {
-      throw invalidPosition()
+  while (pending.length > 0) {
+    const entry = pending.pop()!
+    if ("text" in entry) {
+      appendLiterals(markers, entry.owner, entry.text)
+      continue
     }
-    positions.set(selfRef, position)
-    position += 1
+    const { ref, parent, owner } = entry
+    if (positions.has(ref)) continue
+    const node = resolveDoclingNode(document, ref)
+    if (!node || (parent && readDoclingRef(node.parent) !== parent)) continue
+    if (node.content_layer && node.content_layer !== "body") continue
+    positions.set(ref, positions.size)
 
-    const descendants: string[] = candidateRefs.has(selfRef) ? [selfRef] : []
-    const children = Reflect.get(node, "children")
-    if (!Array.isArray(children)) throw invalidPosition()
-    for (const child of children) {
-      const childRef = readDoclingRef(child)
-      descendants.push(...traverse(childRef, selfRef))
+    const source = owners.has(ref) ? ref : owner
+    const candidate = candidates.get(ref)
+    if (candidate) {
+      orderedCandidates.push(candidate)
+      const exact = owners.get(ref)
+      if (exact) {
+        for (const entry of sinceExact) {
+          if (entry.chunkIndex > exact.chunkIndex) entry.slots[entry.index] = null
+        }
+        sinceExact.length = 0
+        lastExact = exact.chunkIndex
+        continue
+      }
     }
-    descendantCandidates.set(selfRef, descendants)
-    return descendants
+
+    if (source && node.label === "picture") {
+      const slots = markers.get(source) ?? []
+      const chunk = owners.get(source)
+      if (
+        candidate &&
+        chunk &&
+        chunk.chunkIndex >= lastExact &&
+        (candidate.pageNumber === null ||
+          chunk.pageNumbers.length === 0 ||
+          chunk.pageNumbers.includes(candidate.pageNumber))
+      ) {
+        sinceExact.push({ slots, index: slots.length, chunkIndex: chunk.chunkIndex })
+        slots.push(candidate)
+      } else {
+        slots.push(null)
+      }
+      markers.set(source, slots)
+      continue
+    }
+    if (source && typeof node.text === "string") appendLiterals(markers, source, node.text)
+    if (node.label === "title" || node.label === "section_header") {
+      if (typeof node.text === "string" && node.text) {
+        literalHeadings.add(node.text)
+      } else {
+        const heading = inlineImageHeading(document, node)
+        if (heading)
+          headings.set(
+            heading,
+            heading.replaceAll(DOCLING_HYBRID_IMAGE_PLACEHOLDER, "").trim(),
+          )
+      }
+    }
+
+    for (const child of orderedChildren(node, ref, source).reverse()) pending.push(child)
   }
 
-  const body = resolveDoclingNode(document, "#/body")
-  const children = Reflect.get(body, "children")
-  if (!Array.isArray(children)) throw invalidPosition()
-  for (const child of children) {
-    traverse(readDoclingRef(child), "#/body")
+  // An exact ref still works with older documents missing body links.
+  for (const candidate of candidates.values()) {
+    if (!positions.has(candidate.selfRef)) {
+      orderedCandidates.push(candidate)
+    }
   }
-  return { positions, descendantCandidates }
+  for (const literal of literalHeadings) headings.delete(literal)
+  return { markers, orderedCandidates, headings, positions }
+}
+
+type BodyEntry =
+  { ref: string; parent: string; owner: string } | { text: string; owner: string }
+
+function orderedChildren(
+  node: Record<string, unknown>,
+  parent: string,
+  owner: string,
+): BodyEntry[] {
+  const children = Array.isArray(node.children) ? node.children.map(readDoclingRef) : []
+  const cells = isRecord(node.data) ? node.data.table_cells : undefined
+  if (!owner || !Array.isArray(cells)) {
+    return children.flatMap((ref) => (ref ? [{ ref, parent, owner }] : []))
+  }
+  // Markdown renders rich cells by grid coordinates, not insertion order.
+  const linked = new Set(children)
+  const ordered = cells
+    .filter(isRecord)
+    .sort(
+      (a, b) =>
+        Number(a.start_row_offset_idx) - Number(b.start_row_offset_idx) ||
+        Number(a.start_col_offset_idx) - Number(b.start_col_offset_idx),
+    )
+  const entries: BodyEntry[] = []
+  for (const cell of ordered) {
+    const ref = readDoclingRef(cell.ref)
+    if (ref && linked.has(ref)) entries.push({ ref, parent, owner })
+    else if (
+      typeof cell.text === "string" &&
+      cell.text.includes(DOCLING_HYBRID_IMAGE_PLACEHOLDER)
+    ) {
+      entries.push({ text: cell.text, owner })
+    }
+  }
+  return entries
+}
+
+function appendLiterals(
+  markers: Map<string, ImageSlot[]>,
+  source: string,
+  text: string,
+): void {
+  const count = countPlaceholders(text)
+  if (!count) return
+  const slots = markers.get(source) ?? []
+  for (let i = 0; i < count; i++) slots.push("literal")
+  markers.set(source, slots)
+}
+
+// Rich headings are repeated in context, outside docItems. Only remove an
+// image marker when the inline runs reproduce the entire heading verbatim.
+function inlineImageHeading(
+  document: Record<string, unknown>,
+  node: Record<string, unknown>,
+): string | undefined {
+  if (node.text !== "" || !Array.isArray(node.children) || node.children.length !== 1)
+    return
+  const ref = readDoclingRef(node.children[0])
+  const group = ref && resolveDoclingNode(document, ref)
+  if (
+    !group ||
+    group.label !== "inline" ||
+    readDoclingRef(group.parent) !== node.self_ref ||
+    !Array.isArray(group.children)
+  )
+    return
+  let heading = ""
+  for (const link of group.children) {
+    const runRef = readDoclingRef(link)
+    const run = runRef && resolveDoclingNode(document, runRef)
+    if (!run || readDoclingRef(run.parent) !== ref) return
+    if (run.label === "picture") heading += DOCLING_HYBRID_IMAGE_PLACEHOLDER
+    else if (
+      typeof run.text === "string" &&
+      !run.text.includes(DOCLING_HYBRID_IMAGE_PLACEHOLDER)
+    )
+      heading += run.text
+    else return
+  }
+  return heading.includes(DOCLING_HYBRID_IMAGE_PLACEHOLDER) ? heading : undefined
 }
 
 function resolveDoclingNode(
   document: Record<string, unknown>,
   selfRef: string,
-): Record<string, unknown> {
-  if (!selfRef.startsWith("#/")) throw invalidPosition()
+): Record<string, unknown> | undefined {
+  if (!selfRef.startsWith("#/")) return undefined
   let current: unknown = document
   for (const rawToken of selfRef.slice(2).split("/")) {
     const token = rawToken.replaceAll("~1", "/").replaceAll("~0", "~")
     if (Array.isArray(current)) {
-      if (!/^\d+$/u.test(token)) throw invalidPosition()
+      if (!/^\d+$/u.test(token)) return undefined
       const index = Number(token)
       if (!Number.isSafeInteger(index) || index >= current.length) {
-        throw invalidPosition()
+        return undefined
       }
       current = current[index]
     } else {
       if (!isRecord(current) || !Object.hasOwn(current, token)) {
-        throw invalidPosition()
+        return undefined
       }
       current = Reflect.get(current, token)
     }
   }
   if (!isRecord(current) || Reflect.get(current, "self_ref") !== selfRef) {
-    throw invalidPosition()
+    return undefined
   }
   return current
 }
 
-function readDoclingRef(value: unknown): string {
+function readDoclingRef(value: unknown): string | undefined {
   if (!isRecord(value) || typeof value.$ref !== "string") {
-    throw invalidPosition()
+    return undefined
   }
   return value.$ref
 }
@@ -534,39 +676,27 @@ function mapAssets(
 
 function projectChunk(
   chunk: HybridChunk,
-  contexts: readonly ImageContext[],
-  inventory: ReadonlyMap<string, ImageProjectionAsset>,
-  descriptions: ReadonlyMap<string, ImageUnderstandingDescription>,
+  slots: readonly ImageSlot[],
+  markdown: ReadonlyMap<string, string>,
   maximumTokens: number,
 ): HybridChunk {
-  if (contexts.length === 0) return { ...chunk }
-  const documentedSelfRefs = chunk.docItems.filter((selfRef) =>
-    contexts.some((context) => context.selfRef === selfRef),
-  )
-  const imageSelfRefs =
-    documentedSelfRefs.length === 0
-      ? contexts.map((context) => context.selfRef)
-      : documentedSelfRefs
-  if (
-    imageSelfRefs.length !== contexts.length ||
-    countPlaceholders(chunk.rawText) !== contexts.length ||
-    countPlaceholders(chunk.text) !== contexts.length
-  ) {
-    throw invalidPosition()
-  }
-  const ordered = imageSelfRefs.map((selfRef) => {
-    const context = contexts.find((item) => item.selfRef === selfRef)
-    const asset = inventory.get(selfRef)
-    if (!context || !asset) throw invalidPosition()
-    return createMarkdown(context, asset, descriptions.get(selfRef) ?? null)
+  if (slots.length === 0) return chunk
+  const ordered = slots.map((slot) => {
+    if (slot === null) return ""
+    if (slot === "literal") return DOCLING_HYBRID_IMAGE_PLACEHOLDER
+    const replacement = markdown.get(slot.selfRef)
+    if (!replacement) throw invalidPosition()
+    return replacement
   })
-  const rawText = replacePlaceholders(chunk.rawText, ordered)
-  const text = replacePlaceholders(chunk.text, ordered)
+  const body = chunkBody(chunk)
+  const projected = replacePlaceholders(body, ordered)
+  const rawText = chunk.rawText.slice(0, -body.length) + projected
+  const text = chunk.text.endsWith(body)
+    ? chunk.text.slice(0, -body.length) + projected
+    : replacePlaceholders(chunk.text, ordered)
   const tokens = cl100kTokenEstimator.count(text)
   if (tokens > maximumTokens) {
-    throw new KnowledgeProcessingError(
-      "KNOWLEDGE_DOCUMENT_STRUCTURE_INVALID",
-    )
+    throw new KnowledgeProcessingError("KNOWLEDGE_DOCUMENT_STRUCTURE_INVALID")
   }
   return {
     ...chunk,
