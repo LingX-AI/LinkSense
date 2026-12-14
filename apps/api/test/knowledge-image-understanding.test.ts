@@ -18,6 +18,7 @@ import {
   resolveImageThinkingStrategy,
 } from "../src/modules/knowledge-processing/image-thinking-policy.js"
 import { KnowledgeProcessingError } from "../src/modules/knowledge-processing/errors.js"
+import { buildKnowledgeParents } from "../src/modules/knowledge-processing/parent-builder.js"
 import type { HybridChunkResult } from "../src/modules/knowledge-processing/docling-hybrid.js"
 import {
   createImageUnderstandingSnapshot,
@@ -343,6 +344,8 @@ describe("knowledge image projection", () => {
 
   it("recovers images in Docling body order instead of picture storage order", async () => {
     const input = projectionFixture()
+    resolveFixtureRef(input.doclingJson, "#/pictures/0").prov = textItem(0, 2).prov
+    resolveFixtureRef(input.doclingJson, "#/pictures/1").prov = textItem(1, 1).prov
     linkDocumentBody(input.doclingJson, [
       { ref: "#/texts/0", children: ["#/pictures/1"], pageNumber: 1 },
       { ref: "#/texts/1", children: ["#/pictures/0"], pageNumber: 2 },
@@ -387,6 +390,8 @@ describe("knowledge image projection", () => {
 
   it("accepts valid body order with an exact anchor after a recovered image", async () => {
     const input = projectionFixture()
+    resolveFixtureRef(input.doclingJson, "#/pictures/0").prov = textItem(0, 2).prov
+    resolveFixtureRef(input.doclingJson, "#/pictures/1").prov = textItem(1, 1).prov
     linkDocumentBody(input.doclingJson, [
       { ref: "#/texts/0", children: ["#/pictures/1"], pageNumber: 1 },
       { ref: "#/pictures/0" },
@@ -428,38 +433,38 @@ describe("knowledge image projection", () => {
     expect(projection.chunks[1]?.text).toContain(input.assets[0]!.assetReferenceId)
   })
 
-  it("rejects a literal placeholder without Docling source ownership evidence", async () => {
-    const input = projectionFixture()
-    const pictures = Reflect.get(input.doclingJson, "pictures")
-    if (!Array.isArray(pictures)) throw new Error("Missing fixture pictures")
-    pictures.splice(1)
-    input.assets.splice(1)
-    linkDocumentBody(input.doclingJson, [
-      { ref: "#/texts/0", children: [], pageNumber: 1 },
-      { ref: "#/texts/1", children: ["#/pictures/0"], pageNumber: 2 },
-    ])
-    input.hybrid.chunks = [
-      {
-        ...input.hybrid.chunks[0]!,
-        chunkIndex: 0,
-        text: "A literal ![IMAGE] in the source paragraph",
-        rawText: "A literal ![IMAGE] in the source paragraph",
-        docItems: ["#/texts/0"],
-        pageNumbers: [1],
-      },
-    ]
-
-    await expect(
-      buildImageProjection({
-        ...input,
-        snapshot: createImageUnderstandingSnapshot(null),
-        runtime: null,
-        client: disabledClient(),
-        concurrency: 2,
-        projectionMaximumTokens: 3_000,
-      }),
-    ).rejects.toMatchObject({ code: "KNOWLEDGE_IMAGE_POSITION_INVALID" })
-  })
+  it.each([true, false])(
+    "preserves a literal marker even with an unrelated trailing title (image=%s)",
+    async (withImage) => {
+      const input = projectionFixture()
+      const literal = "The literal spelling is ![IMAGE]"
+      const pictures = input.doclingJson.pictures
+      if (!Array.isArray(pictures)) throw new Error("Missing fixture pictures")
+      pictures.length = withImage ? 1 : 0
+      input.assets.length = pictures.length
+      const texts = placeInlinePictures(input, withImage ? [[0]] : [])
+      const paragraph = "#/texts/" + texts.length
+      input.doclingJson.texts = [
+        ...texts.map((item) => ({ ...item, label: "title" })),
+        {
+          self_ref: paragraph,
+          parent: ref("#/body"),
+          label: "paragraph",
+          text: literal,
+          orig: literal,
+        },
+      ]
+      input.doclingJson.body = {
+        ...root("body"),
+        children: [ref(paragraph), ...texts.map((item) => ref(item.self_ref))],
+      }
+      input.hybrid.chunks = [chunk(0, literal, [paragraph], [2])]
+      const projection = await projectWithoutModel(input)
+      expect(projection.images).toEqual([])
+      expect(projection.chunks).toEqual(input.hybrid.chunks)
+      expect(retrievalParents(projection.chunks)[0]?.parentText).toBe(literal)
+    },
+  )
 
   it("bounds recovered images by the surrounding exact chunk anchors", async () => {
     const input = projectionFixture()
@@ -535,6 +540,285 @@ describe("knowledge image projection", () => {
     })
     expect(projection.chunks[1]?.text).toContain(input.assets[1]!.assetReferenceId)
     expect(projection.chunks[1]?.text).not.toContain("![IMAGE]")
+  })
+
+  it("recovers inline and exact images in a mixed chunk without moving the exact one", async () => {
+    const input = projectionFixture()
+    placeInlinePictures(input, [[1]])
+    input.hybrid.chunks = [
+      chunk(0, "- Before ![IMAGE] after\n![IMAGE]", ["#/texts/0", "#/pictures/0"], [1, 2]),
+    ]
+    const projection = await projectWithoutModel(input)
+    const [inline, exact] = projection.chunks[0]!.rawText.split("\n")
+    expect(inline).toContain(input.assets[1]!.assetReferenceId)
+    expect(exact).toContain(input.assets[0]!.assetReferenceId)
+  })
+
+  it("skips only the conflicting inline picture in a mixed chunk", async () => {
+    const input = projectionFixture()
+    placeInlinePictures(input, [[0]])
+    input.hybrid.chunks = [
+      chunk(0, "Uncertain ![IMAGE]\nLinked ![IMAGE]", ["#/texts/0", "#/pictures/1"], [2]),
+    ]
+    const projection = await projectWithoutModel(input)
+    expect(projection.images.map((image) => image.selfRef)).toEqual(["#/pictures/1"])
+    expect(projection.chunks[0]?.rawText).toMatch(/^Uncertain \nLinked !\[/u)
+    expect(projection.chunks[0]?.text).toContain(input.assets[1]!.assetReferenceId)
+  })
+
+  it("never guesses positions when mixed source order contradicts the Docling body", async () => {
+    const input = projectionFixture()
+    placeInlinePictures(input, [[0]])
+    input.hybrid.chunks = [
+      chunk(0, "Before ![IMAGE] after ![IMAGE]", ["#/pictures/1", "#/texts/0"], [1, 2]),
+    ]
+    const projection = await projectWithoutModel(input)
+    expect(projection.images).toEqual([])
+    expect(projection.chunks[0]?.rawText).toContain("Before")
+    expect(projection.chunks[0]?.text).not.toContain("kb-asset:")
+  })
+
+  it("preserves old exact refs and unrelated text when a body link is missing", async () => {
+    const input = projectionFixture()
+    placeInlinePictures(input, [[0]])
+    resolveFixtureRef(input.doclingJson, "#/pictures/0").parent = null
+    input.hybrid.chunks = [
+      chunk(0, "Uncertain ![IMAGE]", ["#/texts/0"], [1]),
+      chunk(1, "Exact ![IMAGE]", ["#/pictures/1"], [2]),
+    ]
+    const projection = await projectWithoutModel(input)
+    expect(projection.images.map((image) => image.selfRef)).toEqual(["#/pictures/1"])
+    expect(projection.chunks[0]).toEqual(input.hybrid.chunks[0])
+    expect(projection.chunks[1]?.text).toContain(input.assets[1]!.assetReferenceId)
+  })
+
+  it.each([true, false])(
+    "distinguishes an inline heading image from a literal ahead of a body picture (inline=%s)",
+    async (inline) => {
+      const input = projectionFixture()
+      placeInlinePictures(input, [[0]])
+      const heading = "Header ![IMAGE]"
+      const text = inline ? "" : heading
+      input.doclingJson.texts = [
+        {
+          ...textItem(0, 1),
+          label: "section_header",
+          level: 1,
+          parent: ref("#/body"),
+          children: inline ? [ref("#/groups/0")] : [],
+          text,
+          orig: text,
+        },
+        { ...textItem(1, 1), text: "Header ", orig: "Header ", parent: ref("#/groups/0") },
+      ]
+      resolveFixtureRef(input.doclingJson, "#/groups/0").children = [
+        ref("#/texts/1"),
+        ref("#/pictures/0"),
+      ]
+      input.hybrid.chunks = [
+        {
+          ...chunk(0, "![IMAGE]", ["#/pictures/1"], [2]),
+          text: heading + "\n![IMAGE]",
+          headings: [heading],
+        },
+      ]
+      const projection = await projectWithoutModel(input)
+      expect(projection.images.map((image) => image.selfRef)).toEqual(["#/pictures/1"])
+      const projected = projection.chunks[0]!
+      expect(projected.rawText).toContain(input.assets[1]!.assetReferenceId)
+      const title = inline ? "Header" : heading
+      expect(projected.headings).toEqual([title])
+      expect(projected.text).toBe(title + "\n" + projected.rawText)
+      expect(retrievalParents(projection.chunks)[0]?.parentText).toBe(
+        "# " + title + "\n\n" + projected.rawText,
+      )
+    },
+  )
+
+  it("uses rich table cell references to recover images in rendered cell order", async () => {
+    const input = projectionFixture()
+    const texts = placeInlinePictures(input, [[0], [1]])
+    for (const item of texts) item.parent = ref("#/tables/0")
+    input.doclingJson.body = { ...root("body"), children: [ref("#/tables/0")] }
+    input.doclingJson.tables = [
+      {
+        self_ref: "#/tables/0",
+        label: "table",
+        parent: ref("#/body"),
+        children: texts.map((item) => ref(item.self_ref)),
+        data: {
+          num_rows: 1,
+          num_cols: 2,
+          table_cells: texts.map((item, index) => ({
+            start_row_offset_idx: 0,
+            end_row_offset_idx: 1,
+            start_col_offset_idx: 1 - index,
+            end_col_offset_idx: 2 - index,
+            ref: ref(item.self_ref),
+            text: "",
+          })),
+        },
+      },
+    ]
+    input.hybrid.chunks = [chunk(0, "| ![IMAGE] | ![IMAGE] |", ["#/tables/0"], [1, 2])]
+    const projection = await projectWithoutModel(input)
+    const cells = projection.chunks[0]!.rawText.split("|")
+    expect(cells[1]).toContain(input.assets[1]!.assetReferenceId)
+    expect(cells[2]).toContain(input.assets[0]!.assetReferenceId)
+  })
+
+  it("skips a page conflict before calling the model, retaining subsequent image indexes and body text", async () => {
+    const input = projectionFixture()
+    placeInlinePictures(input, [[0]])
+    input.hybrid.chunks = [
+      chunk(0, "![IMAGE]", ["#/texts/0"], [2]),
+      chunk(1, "Useful text ![IMAGE]", ["#/pictures/1"], [2]),
+    ]
+    const describe = vi.fn(async () => ({ description: "Second picture" }))
+    const projection = await buildImageProjection({
+      ...input,
+      snapshot: { ...createImageUnderstandingSnapshot(null), enabled: true },
+      runtime: runtime("openai", "gpt-4o", "non_reasoning_model"),
+      client: { ...disabledClient(), describe },
+      concurrency: 1,
+      projectionMaximumTokens: 3_000,
+    })
+    expect(describe).toHaveBeenCalledOnce()
+    expect(describe).toHaveBeenCalledWith(
+      expect.objectContaining({ image: input.assets[1]!.bytes, nearbyText: "Useful text" }),
+      expect.anything(),
+      expect.anything(),
+    )
+    expect(projection.images).toMatchObject([
+      { selfRef: "#/pictures/1", childChunkIndex: 0 },
+    ])
+    expect(projection.chunks).toMatchObject([{ chunkIndex: 0 }])
+    expect(retrievalParents(projection.chunks)[0]?.parentText).toContain(
+      "Useful text ![Second picture]",
+    )
+  })
+
+  it("keeps the surrounding prose when page evidence contradicts an inline image", async () => {
+    const input = projectionFixture()
+    placeInlinePictures(input, [[0]])
+    input.hybrid.chunks = [chunk(0, "Useful ![IMAGE] text", ["#/texts/0"], [2])]
+    const projection = await projectWithoutModel(input)
+    expect(projection.images).toEqual([])
+    expect(projection.chunks[0]?.text).toBe("Useful  text")
+    expect(projection.chunks[0]?.rawText).toBe("Useful  text")
+  })
+
+  it("does not guess which split of an owner contains the picture", async () => {
+    const input = projectionFixture()
+    placeInlinePictures(input, [[0], [1]])
+    input.hybrid.chunks = [
+      chunk(0, "Left ![IMAGE]", ["#/texts/0"], [1]),
+      chunk(1, "Right ![IMAGE]", ["#/texts/0"], [1]),
+    ]
+    const projection = await projectWithoutModel(input)
+    expect(projection.images).toEqual([])
+    expect(projection.chunks.map((part) => part.rawText.trim())).toEqual(["Left", "Right"])
+  })
+
+  it("keeps exact images even when another picture in the same source has no rendered slot", async () => {
+    const input = projectionFixture()
+    placeInlinePictures(input, [[0]])
+    input.hybrid.chunks = [
+      chunk(0, "Body\n![IMAGE]", ["#/texts/0", "#/pictures/1"], [1, 2]),
+    ]
+    const projection = await projectWithoutModel(input)
+    expect(projection.images.map((image) => image.selfRef)).toEqual(["#/pictures/1"])
+    expect(projection.chunks[0]?.rawText).toContain(input.assets[1]!.assetReferenceId)
+  })
+
+  it("omits only generated markers when there are fewer slots than unlinked pictures", async () => {
+    const input = projectionFixture()
+    placeInlinePictures(input, [[0, 1]])
+    input.hybrid.chunks = [chunk(0, "Useful text ![IMAGE]", ["#/texts/0"], [1, 2])]
+    const projection = await projectWithoutModel(input)
+    expect(projection.images).toEqual([])
+    expect(projection.chunks[0]?.rawText.trim()).toBe("Useful text")
+  })
+
+  it("does not recover across a contradictory exact anchor", async () => {
+    const input = projectionFixture()
+    placeInlinePictures(input, [[0]])
+    input.hybrid.chunks = [
+      chunk(0, "![IMAGE]", ["#/pictures/1"], [2]),
+      chunk(1, "Useful text ![IMAGE]", ["#/texts/0"], [1]),
+    ]
+    const projection = await projectWithoutModel(input)
+    expect(projection.images.map((image) => image.selfRef)).toEqual(["#/pictures/1"])
+    expect(projection.chunks[1]?.rawText.trim()).toBe("Useful text")
+  })
+
+  it("never pairs a table literal with a nested picture whose own marker was omitted", async () => {
+    const input = projectionFixture()
+    const texts = placeInlinePictures(input, [[0]])
+    texts[0]!.parent = ref("#/tables/0")
+    input.doclingJson.body = { ...root("body"), children: [ref("#/tables/0")] }
+    input.doclingJson.tables = [
+      {
+        self_ref: "#/tables/0",
+        label: "table",
+        parent: ref("#/body"),
+        children: [ref("#/texts/0")],
+        data: {
+          num_rows: 1,
+          num_cols: 2,
+          table_cells: [
+            {
+              start_row_offset_idx: 0,
+              end_row_offset_idx: 1,
+              start_col_offset_idx: 0,
+              end_col_offset_idx: 1,
+              text: "Literal ![IMAGE]",
+            },
+            {
+              start_row_offset_idx: 0,
+              end_row_offset_idx: 1,
+              start_col_offset_idx: 1,
+              end_col_offset_idx: 2,
+              ref: ref("#/texts/0"),
+              text: "",
+            },
+          ],
+        },
+      },
+    ]
+    input.hybrid.chunks = [chunk(0, "| Literal ![IMAGE] | |", ["#/tables/0"], [1])]
+    const projection = await projectWithoutModel(input)
+    expect(projection.images).toEqual([])
+    expect(projection.chunks).toEqual(input.hybrid.chunks)
+  })
+
+  it("preserves a literal marker ahead of an inline image in the same chunk", async () => {
+    const input = projectionFixture()
+    const texts = placeInlinePictures(input, [[0]])
+    const literal = "Literal ![IMAGE]"
+    input.doclingJson.texts = [
+      ...texts,
+      { ...textItem(1, 1), text: literal, orig: literal, parent: ref("#/groups/0") },
+    ]
+    resolveFixtureRef(input.doclingJson, "#/groups/0").children = [
+      ref("#/texts/1"),
+      ref("#/pictures/0"),
+    ]
+    input.hybrid.chunks = [chunk(0, literal + " ![IMAGE]", ["#/texts/0"], [1])]
+    const projection = await projectWithoutModel(input)
+    expect(projection.chunks[0]?.rawText).toMatch(
+      /^Literal !\[IMAGE\] !\[.*\]\(kb-asset:\/\//u,
+    )
+    expect(projection.chunks[0]?.text).toContain(input.assets[0]!.assetReferenceId)
+  })
+
+  it("returns a coverage error if no usable body remains after skipping a picture", async () => {
+    const input = projectionFixture()
+    placeInlinePictures(input, [[0]])
+    input.hybrid.chunks = [chunk(0, "![IMAGE]", ["#/texts/0"], [2])]
+    await expect(projectWithoutModel(input)).rejects.toMatchObject({
+      code: "KNOWLEDGE_DOCUMENT_COVERAGE_INVALID",
+    })
   })
 
   it("adds one objective multimodal description per image at that image's exact position", async () => {
@@ -636,7 +920,7 @@ describe("knowledge image projection", () => {
     expect(projection.chunks[0]?.text).not.toContain("![IMAGE]")
   })
 
-  it("still rejects an unchunked body image", async () => {
+  it("skips an unpositioned body image but still reconciles its asset", async () => {
     const input = projectionFixture()
     const bodyUri = "artifacts/unpositioned-body.png"
     const pictures = Reflect.get(input.doclingJson, "pictures")
@@ -652,16 +936,24 @@ describe("knowledge image projection", () => {
       bytes: Buffer.from("body-image"),
     })
 
-    await expect(
-      buildImageProjection({
-        ...input,
-        snapshot: createImageUnderstandingSnapshot(null),
-        runtime: null,
-        client: disabledClient(),
-        concurrency: 2,
-        projectionMaximumTokens: 3_000,
-      }),
-    ).rejects.toMatchObject({ code: "KNOWLEDGE_IMAGE_POSITION_INVALID" })
+    const projection = await projectWithoutModel(input)
+    expect(projection.images.map((image) => image.selfRef)).toEqual([
+      "#/pictures/0",
+      "#/pictures/1",
+    ])
+    expect(projection.chunks[0]?.text).toContain("Before")
+    input.assets.pop()
+    await expect(projectWithoutModel(input)).rejects.toMatchObject({
+      code: "KNOWLEDGE_IMAGE_POSITION_INVALID",
+    })
+  })
+
+  it("rejects an exact image referenced by multiple chunks", async () => {
+    const input = projectionFixture()
+    input.hybrid.chunks.push({ ...input.hybrid.chunks[0]!, chunkIndex: 1 })
+    await expect(projectWithoutModel(input)).rejects.toMatchObject({
+      code: "KNOWLEDGE_IMAGE_POSITION_INVALID",
+    })
   })
 
   it("still rejects an asset that has no Docling image candidate", async () => {
@@ -857,6 +1149,78 @@ describe("image-model no-thinking policies", () => {
     ).toBe(true)
   })
 })
+
+function ref($ref: string) {
+  return { $ref }
+}
+
+function placeInlinePictures(
+  input: ReturnType<typeof projectionFixture>,
+  owners: number[][],
+) {
+  const pictures = input.doclingJson.pictures
+  if (!Array.isArray(pictures)) throw new Error("Missing fixture pictures")
+  const texts = owners.map((_, index) => ({
+    self_ref: "#/texts/" + index,
+    parent: ref("#/body"),
+    children: [ref("#/groups/" + index)],
+    label: "paragraph",
+    text: "",
+    orig: "",
+  }))
+  input.doclingJson.texts = texts
+  input.doclingJson.groups = owners.map((indexes, index) => ({
+    self_ref: "#/groups/" + index,
+    parent: ref(texts[index]!.self_ref),
+    label: "inline",
+    children: indexes.map((id) => ref("#/pictures/" + id)),
+  }))
+  const children = texts.map((item) => ref(item.self_ref))
+  for (const [index, picture] of pictures.entries()) {
+    const group = owners.findIndex((indexes) => indexes.includes(index))
+    picture.parent = ref(group < 0 ? "#/body" : "#/groups/" + group)
+    if (group < 0) children.push(ref(picture.self_ref))
+  }
+  input.doclingJson.body = { ...root("body"), children }
+  return texts
+}
+
+function chunk(
+  chunkIndex: number,
+  rawText: string,
+  docItems: string[],
+  pageNumbers: number[],
+) {
+  return {
+    chunkIndex,
+    text: rawText,
+    rawText,
+    numTokens: 12,
+    headings: [],
+    captions: [],
+    docItems,
+    pageNumbers,
+    metadata: {},
+  }
+}
+
+function projectWithoutModel(input: ReturnType<typeof projectionFixture>) {
+  return buildImageProjection({
+    ...input,
+    snapshot: createImageUnderstandingSnapshot(null),
+    runtime: null,
+    client: disabledClient(),
+    concurrency: 2,
+    projectionMaximumTokens: 3_000,
+  })
+}
+
+function retrievalParents(chunks: HybridChunkResult["chunks"]) {
+  return buildKnowledgeParents(chunks, {
+    documentVersionId: "00000000-0000-4000-8000-000000000001",
+    maximumTokens: 3_000,
+  })
+}
 
 function projectionFixture(): {
   filename: string
