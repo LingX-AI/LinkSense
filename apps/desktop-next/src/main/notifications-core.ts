@@ -1,6 +1,6 @@
 import { resolveLocale, type SupportedLocale } from './locale.ts'
 
-export type NotificationKind = 'approval' | 'completed'
+import type { NotificationKind } from '../shared/notification-preferences.ts'
 
 const messages: Record<SupportedLocale, Record<NotificationKind, string>> = {
   'zh-CN': {
@@ -60,6 +60,7 @@ export function createNotificationController(options: {
   openTask?: (taskId: string) => void
   locale: () => string
   supported: () => boolean
+  enabled: (kind: NotificationKind) => boolean
   create: (options: NotificationOptions) => NativeNotification
 }): NotificationController {
   const active = new Map<string, NativeNotification>()
@@ -72,7 +73,7 @@ export function createNotificationController(options: {
   }
 
   const show = (key: string, kind: NotificationKind, taskId: string) => {
-    if (!options.supported() || options.isFocused()) return
+    if (!options.supported() || !options.enabled(kind) || options.isFocused()) return
     close(key)
     const notification = options.create({
       title: 'LinkSense',

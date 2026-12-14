@@ -1,4 +1,5 @@
 export interface PowerLifecycle {
+  readonly hasActiveTasks: boolean
   taskStarted(taskId: string): void
   taskFinished(taskId: string): void
   closeAll(): void
@@ -22,6 +23,7 @@ export function createPowerLifecycle(
   }
 
   return {
+    get hasActiveTasks() { return active.size > 0 },
     taskStarted: taskId => {
       active.add(taskId)
       reconcile()

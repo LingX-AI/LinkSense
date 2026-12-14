@@ -1,5 +1,10 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import type { NotificationKind } from '../src/shared/notification-preferences.ts'
+import { loadNotificationPreferences, saveNotificationPreferences } from '../src/main/notification-preferences.ts'
 
 import {
   createNotificationController,
@@ -39,6 +44,7 @@ function setup(options: {
   focused?: boolean
   supported?: boolean
   locale?: string
+  enabled?: (kind: NotificationKind) => boolean
 } = {}) {
   FakeNotification.instances = []
   let windowShown = 0
@@ -52,6 +58,7 @@ function setup(options: {
       openedTasks.push(taskId)
     },
     supported: () => options.supported !== false,
+    enabled: kind => options.enabled?.(kind) ?? true,
     locale: () => options.locale ?? 'en-US',
     create: value => new FakeNotification(value),
   })
@@ -117,4 +124,23 @@ test('unsupported platforms never create a notification', () => {
   controller.approval('request-1', 'task-1')
   controller.completed('task-1')
   assert.equal(notifications.length, 0)
+})
+
+test('a device preference suppresses only its own notification kind', () => {
+  const { controller, notifications } = setup({ enabled: kind => kind !== 'approval' })
+  controller.approval('request-1', 'task-1')
+  controller.completed('task-1')
+  assert.equal(notifications.length, 1)
+  assert.equal(notifications[0]?.options.body, notificationBody('en-US', 'completed'))
+})
+
+test('notification preferences keep current defaults for existing installations and persist changes', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'linksense-notification-preferences-'))
+  try {
+    assert.deepEqual(loadNotificationPreferences(directory), { approval: true, completed: true })
+    saveNotificationPreferences(directory, { approval: false, completed: true })
+    assert.deepEqual(loadNotificationPreferences(directory), { approval: false, completed: true })
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
 })

@@ -60,7 +60,7 @@ export interface DiagnosticReport {
     supported: boolean
   }
   update: {
-    source: 'github-latest'
+    source: 'github-desktop'
   }
 }
 
@@ -103,7 +103,7 @@ export function buildDiagnosticReport(
       supported: snapshot.notificationSupported,
     },
     update: {
-      source: 'github-latest',
+      source: 'github-desktop',
     },
   }
 }

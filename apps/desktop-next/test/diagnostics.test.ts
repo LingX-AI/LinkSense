@@ -53,7 +53,7 @@ test('the diagnostic report has a fixed content-free shape', () => {
       },
     },
     notifications: { supported: true },
-    update: { source: 'github-latest' },
+    update: { source: 'github-desktop' },
   })
   const serialized = JSON.stringify(report)
   for (const forbidden of [

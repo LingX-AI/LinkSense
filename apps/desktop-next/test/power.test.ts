@@ -16,10 +16,13 @@ test('one app-suspension blocker covers concurrent local tasks', () => {
 
   lifecycle.taskStarted('a')
   lifecycle.taskStarted('b')
+  assert.equal(lifecycle.hasActiveTasks, true)
   assert.equal(starts, 1)
   lifecycle.taskFinished('a')
+  assert.equal(lifecycle.hasActiveTasks, true)
   assert.deepEqual(stopped, [])
   lifecycle.taskFinished('b')
+  assert.equal(lifecycle.hasActiveTasks, false)
   assert.deepEqual(stopped, [1])
 })
 
@@ -47,5 +50,6 @@ test('closeAll releases the blocker once', () => {
   lifecycle.taskStarted('b')
   lifecycle.closeAll()
   lifecycle.closeAll()
+  assert.equal(lifecycle.hasActiveTasks, false)
   assert.deepEqual(stopped, [1])
 })
