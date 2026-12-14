@@ -23,6 +23,7 @@ import { notify } from "@/components/feedback/notification"
 import { StatusBanner } from "@/components/feedback/status-banner"
 import { SettingsCard } from "@/components/settings/settings-card"
 import { PageLayout } from "@/components/shell/page-layout"
+import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { FieldLegend, FieldSet } from "@/components/ui/field"
 import {
@@ -90,7 +91,8 @@ function DefaultAgentSettings() {
           ? {
               ...current,
               ai_harness: settings.effective,
-              default_ai_harness_selection_required: settings.selection_required,
+              default_ai_harness_selection_required:
+                settings.selection_required,
             }
           : current
       )
@@ -141,14 +143,6 @@ function DefaultAgentSettings() {
       )}
       {settings && (
         <>
-          <dl className="flex flex-wrap items-baseline gap-x-2 gap-y-1 text-sm">
-            <dt className="text-muted-foreground">
-              {t("admin.aiHarness.current")}
-            </dt>
-            <dd className="font-medium" translate="no">
-              {harnessNames[settings.effective]}
-            </dd>
-          </dl>
           {mutation.isError && (
             <StatusBanner variant="error">
               {getErrorMessage(mutation.error, t)}
@@ -162,11 +156,11 @@ function DefaultAgentSettings() {
           {!settings.selection_required &&
             settings.selected === null &&
             settings.available.length > 0 && (
-            <StatusBanner>
-              {t("admin.aiHarness.upgradeNotice", {
-                current: harnessNames[settings.effective],
-              })}
-            </StatusBanner>
+              <StatusBanner>
+                {t("admin.aiHarness.upgradeNotice", {
+                  current: harnessNames[settings.effective],
+                })}
+              </StatusBanner>
             )}
           {settings.available.length === 0 && (
             <StatusBanner variant="warning">
@@ -186,15 +180,13 @@ function DefaultAgentSettings() {
                   })
               }}
             >
-              <FieldSet className="min-w-0">
+              <FieldSet className="@container/agent-picker min-w-0">
                 <FieldLegend
                   id="default-agent-choices"
                   variant="label"
                   required
                   className={
-                    settings.selection_required
-                      ? "text-destructive"
-                      : undefined
+                    settings.selection_required ? "text-destructive" : undefined
                   }
                 >
                   {t("admin.aiHarness.choose")}
@@ -206,7 +198,7 @@ function DefaultAgentSettings() {
                   required
                   value={choice ?? settings.selected}
                   disabled={mutation.isPending}
-                  className="grid"
+                  className="grid gap-3 @min-[42rem]/agent-picker:grid-cols-3"
                   onValueChange={(value: unknown) => {
                     const parsed = aiHarnessKindSchema.safeParse(value)
                     if (parsed.success) {
@@ -218,39 +210,68 @@ function DefaultAgentSettings() {
                   {AI_HARNESS_KINDS.map((harness) => {
                     const id = `default-agent-${harness}`
                     const unavailable = !settings.available.includes(harness)
-                    const current = settings.selected === harness
+                    const current =
+                      !settings.selection_required &&
+                      settings.effective === harness
+                    const descriptionId = `${id}-description`
+                    const currentId = `${id}-current`
                     return (
                       <RadioGroupOption
                         key={harness}
                         htmlFor={id}
-                        className="min-h-12 min-w-0 gap-3 motion-reduce:transition-none"
+                        className="relative min-w-0 flex-col items-start gap-3 p-4 hover:border-input-hover has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring/40 has-[[aria-checked=true]]:border-primary has-[[aria-checked=true]]:bg-accent/50 motion-reduce:transition-none"
                       >
+                        <span className="grid size-10 shrink-0 place-items-center rounded-lg border border-border bg-background">
+                          <img
+                            src={`/provider-logos/${harness}.svg`}
+                            alt=""
+                            width={24}
+                            height={24}
+                            className="size-6 object-contain"
+                          />
+                        </span>
                         <RadioGroupItem
                           id={id}
                           value={harness}
                           disabled={unavailable}
                           aria-labelledby={`${id}-name`}
-                          aria-describedby={`${id}-description`}
+                          aria-describedby={
+                            current
+                              ? `${descriptionId} ${currentId}`
+                              : descriptionId
+                          }
+                          className="absolute end-4 top-4"
                         />
-                        <span className="grid min-w-0 gap-1">
-                          <span id={`${id}-name`} translate="no">
+                        <span className="grid min-w-0 gap-1.5">
+                          <span
+                            id={`${id}-name`}
+                            className="text-base leading-5 font-semibold"
+                            translate="no"
+                          >
                             {harnessNames[harness]}
                           </span>
                           <span
-                            id={`${id}-description`}
-                            className="font-normal text-pretty text-muted-foreground"
+                            id={descriptionId}
+                            className="leading-5 font-normal text-pretty text-muted-foreground"
                           >
-                            {unavailable
-                              ? t("admin.aiHarness.unavailable")
-                              : current
-                                ? t("admin.aiHarness.currentChoice")
-                                : t(
-                                  harness === "codex"
-                                    ? "admin.aiHarness.fullFeatures"
-                                    : "admin.aiHarness.textTasks"
-                                )}
+                            {t(
+                              unavailable
+                                ? "admin.aiHarness.unavailable"
+                                : harness === "codex"
+                                  ? "admin.aiHarness.fullFeatures"
+                                  : "admin.aiHarness.textTasks"
+                            )}
                           </span>
                         </span>
+                        {current && (
+                          <Badge
+                            id={currentId}
+                            variant="secondary"
+                            className="mt-auto h-auto leading-4 whitespace-normal"
+                          >
+                            {t("admin.aiHarness.current")}
+                          </Badge>
+                        )}
                       </RadioGroupOption>
                     )
                   })}

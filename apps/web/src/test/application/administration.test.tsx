@@ -669,7 +669,24 @@ describe("LinkSense application", () => {
     expect(
       await screen.findByRole("heading", { level: 1, name: "默认 Agent" })
     ).toBeVisible()
-    expect(await screen.findByRole("radio", { name: "DSH" })).toBeVisible()
+    await screen.findByRole("radio", { name: "DSH" })
+    for (const [name, asset] of [
+      ["Codex", "codex.svg"],
+      ["Pi", "pi.svg"],
+      ["DSH", "dsh.svg"],
+    ]) {
+      const card = screen.getByRole("radio", { name }).closest("label")
+      expect(card?.querySelector('img[alt=""]')).toHaveAttribute(
+        "src",
+        `/provider-logos/${asset}`
+      )
+    }
+    await interaction.click(screen.getByText("DSH", { exact: true }))
+    expect(screen.getByRole("radio", { name: "DSH" })).toBeChecked()
+    expect(screen.getByRole("button", { name: "保存默认 Agent" })).toBeEnabled()
+    expect(
+      screen.getByText("当前默认 Agent").closest("label")
+    ).toContainElement(screen.getByRole("radio", { name: "Codex" }))
     expect(link).toHaveAttribute("aria-current", "page")
     expect(
       within(navigation).getByRole("link", { name: "系统设置" })

@@ -4552,8 +4552,8 @@ describe("default Agent settings", () => {
       })
     )
     expect(put).toHaveBeenCalledExactlyOnceWith({ harness: "pi" })
-    const current = screen.getByText("当前默认 Agent").closest("dl")
-    expect(current).toHaveTextContent("Pi")
+    const current = screen.getByText("当前默认 Agent").closest("label")
+    expect(current).toContainElement(screen.getByRole("radio", { name: "Pi" }))
     // The choice stays editable: the saved Agent is selected and can be replaced.
     expect(screen.getByRole("radio", { name: "Pi" })).toBeChecked()
     expect(save).toBeDisabled()
@@ -4574,8 +4574,8 @@ describe("default Agent settings", () => {
     expect(
       screen.queryByText("默认 Agent 由环境变量指定，不能在此修改。")
     ).toBeNull()
-    const current = (await screen.findByText("当前默认 Agent")).closest("dl")
-    expect(current).toHaveTextContent("Pi")
+    const current = (await screen.findByText("当前默认 Agent")).closest("label")
+    expect(current).toContainElement(screen.getByRole("radio", { name: "Pi" }))
     expect(screen.getByRole("radiogroup")).toBeVisible()
     expect(screen.getByRole("radio", { name: "Pi" })).toBeChecked()
   })
@@ -4590,6 +4590,7 @@ describe("default Agent settings", () => {
     ).toBeVisible()
     expect(screen.getByRole("radio", { name: "Codex" })).not.toBeChecked()
     expect(screen.getByRole("radio", { name: "Pi" })).not.toBeChecked()
+    expect(screen.queryByText("当前默认 Agent")).not.toBeInTheDocument()
     expect(
       screen.getByRole("button", { name: "保存默认 Agent" })
     ).toBeDisabled()
