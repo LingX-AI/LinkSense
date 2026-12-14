@@ -2,6 +2,7 @@ import App from "@/App"
 import type { SupportedLanguage, UserGroup } from "@/api/contracts"
 import { setAccessToken } from "@/api/session"
 import { AppProviders } from "@/app/providers"
+import { agentRuntimeFixture } from "@/features/admin/agent-runtime-fixture"
 import { clearConversationAttachmentPreviewCacheForTests } from "@/features/conversations/conversation-attachment-preview-cache"
 import { writeLocalConversationDraft } from "@/features/conversations/conversation-local-draft"
 import i18n from "@/i18n"
@@ -1650,6 +1651,9 @@ function installApiMock(options?: {
             ],
           },
         })
+      }
+      if (path === "/api/v1/admin/agent-runtime" && method === "GET") {
+        return json({ success: true, data: agentRuntimeFixture })
       }
       if (path === "/api/v1/admin/ai-harness-settings" && method === "GET") {
         return json({

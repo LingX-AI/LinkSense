@@ -3,6 +3,7 @@ import {
   aiHarnessKindSchema,
   aiHarnessSettingsSchema,
   selectAiHarnessSchema,
+  type AgentRuntimeVersion,
   type AiHarnessKind,
 } from "@linksense/shared"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
@@ -32,30 +33,35 @@ import {
   RadioGroupOption,
 } from "@/components/ui/radio-group"
 import { Spinner } from "@/components/ui/spinner"
+import { harnessNames, useAgentRuntimeStatus } from "./agent-runtime"
+import { AgentRuntimeSettings } from "./agent-runtime-settings"
 
 const settingsPath = "/admin/ai-harness-settings"
 const settingsQueryKey = ["admin", "ai-harness-settings"] as const
 const settingsDescriptionId = "default-agent-settings-description"
-const harnessNames: Record<AiHarnessKind, string> = {
-  codex: "Codex",
-  pi: "Pi",
-  dsh: "DSH",
-}
 
 export function DefaultAgentSettingsPage() {
   const { t } = useTranslation()
+  const runtime = useAgentRuntimeStatus()
   return (
     <PageLayout
       title={t("admin.aiHarness.title")}
       description={t("admin.aiHarness.description")}
       descriptionId={settingsDescriptionId}
     >
-      <DefaultAgentSettings />
+      <div className="grid min-w-0 gap-6">
+        <DefaultAgentSettings runtime={runtime.data?.current} />
+        <AgentRuntimeSettings query={runtime} />
+      </div>
     </PageLayout>
   )
 }
 
-function DefaultAgentSettings() {
+function DefaultAgentSettings({
+  runtime,
+}: {
+  runtime: AgentRuntimeVersion | undefined
+}) {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
   const [choice, setChoice] = useState<AiHarnessKind | null>(null)
@@ -214,6 +220,7 @@ function DefaultAgentSettings() {
                       !settings.selection_required &&
                       settings.effective === harness
                     const descriptionId = `${id}-description`
+                    const versionId = `${id}-version`
                     const currentId = `${id}-current`
                     return (
                       <RadioGroupOption
@@ -235,20 +242,33 @@ function DefaultAgentSettings() {
                           value={harness}
                           disabled={unavailable}
                           aria-labelledby={`${id}-name`}
-                          aria-describedby={
-                            current
-                              ? `${descriptionId} ${currentId}`
-                              : descriptionId
-                          }
+                          aria-describedby={[
+                            runtime && versionId,
+                            descriptionId,
+                            current && currentId,
+                          ]
+                            .filter(Boolean)
+                            .join(" ")}
                           className="absolute end-4 top-4"
                         />
                         <span className="grid min-w-0 gap-1.5">
-                          <span
-                            id={`${id}-name`}
-                            className="text-base leading-5 font-semibold"
-                            translate="no"
-                          >
-                            {harnessNames[harness]}
+                          <span className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+                            <span
+                              id={`${id}-name`}
+                              className="text-base leading-5 font-semibold"
+                              translate="no"
+                            >
+                              {harnessNames[harness]}
+                            </span>
+                            {runtime && (
+                              <span
+                                id={versionId}
+                                translate="no"
+                                className="text-xs font-normal wrap-anywhere text-muted-foreground tabular-nums"
+                              >
+                                {runtime.components.runtimes[harness]}
+                              </span>
+                            )}
                           </span>
                           <span
                             id={descriptionId}

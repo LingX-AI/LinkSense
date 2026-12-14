@@ -24,6 +24,7 @@ import { notify } from "@/components/feedback/notification"
 import { NotificationCenter } from "@/components/feedback/notification-toast"
 import i18n, { supportedLanguages } from "@/i18n"
 import { DefaultAgentSettingsPage } from "@/features/admin/default-agent-settings"
+import { agentRuntimeFixture } from "@/features/admin/agent-runtime-fixture"
 import { samlSettingsFixture } from "@/features/saml/test-fixture"
 import { AdminPages } from "@/pages/admin-pages"
 import {
@@ -233,6 +234,7 @@ const selectedKnowledgeModelSettings = {
 }
 
 function settingsPayload(path: string) {
+  if (path.endsWith("/agent-runtime")) return agentRuntimeFixture
   if (path.endsWith("/saml-authentication-settings")) return samlSettingsFixture
   if (path.endsWith("/social-authentication-settings")) {
     return socialProviderSchema.options.map((provider) => ({

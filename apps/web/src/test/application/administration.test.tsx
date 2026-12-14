@@ -670,12 +670,14 @@ describe("LinkSense application", () => {
       await screen.findByRole("heading", { level: 1, name: "默认 Agent" })
     ).toBeVisible()
     await screen.findByRole("radio", { name: "DSH" })
-    for (const [name, asset] of [
-      ["Codex", "codex.svg"],
-      ["Pi", "pi.svg"],
-      ["DSH", "dsh.svg"],
+    await screen.findByText("0.170.1")
+    for (const [name, asset, version] of [
+      ["Codex", "codex.svg", "0.170.1"],
+      ["Pi", "pi.svg", "1.9.0"],
+      ["DSH", "dsh.svg", "0.2.2-rc.5"],
     ]) {
       const card = screen.getByRole("radio", { name }).closest("label")
+      expect(card).toHaveTextContent(version)
       expect(card?.querySelector('img[alt=""]')).toHaveAttribute(
         "src",
         `/provider-logos/${asset}`
