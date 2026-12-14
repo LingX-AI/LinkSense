@@ -38,6 +38,7 @@ const token = randomBytes(32).toString("base64url");
 const input = index => `linksense-history-${identity.sessionId}-prompt-${index}`;
 const reply = index => `linksense-history-${identity.sessionId}-reply-${index}`;
 let requests = 0;
+let lastModelInput = "";
 let failure;
 const provider = createServer(async (request, response) => {
   try {
@@ -45,6 +46,7 @@ const provider = createServer(async (request, response) => {
     assert(request.headers.authorization === `Bearer ${token}`, "Unexpected gateway lease");
     const body = await new Response(request).json();
     const context = JSON.stringify(body.input);
+    lastModelInput = context;
     for (let i = 0; i <= step; i++) {
       assert.equal(context.split(input(i)).length, 2, "A user prompt was dropped or replayed");
       if (i < step) assert(context.includes(reply(i)), "Prior assistant output was dropped");
@@ -113,15 +115,26 @@ async function codexTurn() {
     });
     await client.initialize();
     const previous = step > 0 ? await readFile(threadFile, "utf8") : undefined;
-    const { thread } = await client.request(previous ? "thread/resume" : "thread/start", {
+    const runtime = {
       model, modelProvider: "link-sense", cwd: workspace, runtimeWorkspaceRoots: [workspace],
       approvalPolicy: "never", sandbox: "danger-full-access",
+    };
+    const { thread } = await client.request(previous ? "thread/resume" : "thread/start", {
+      ...runtime,
       ...(previous ? { threadId: previous, excludeTurns: true } : {}),
     });
     if (previous) assert.equal(thread.id, previous);
     else await writeFile(threadFile, thread.id);
+    // Only the candidate must implement the new transport and fork boundary.
+    const atLimit = "应用🙂".repeat(4_000);
+    const additionalContext = stage === "upgrade"
+      ? (await import("./dist/codex/additional-context.js")).prepareCodexAdditionalContext({
+          instructions: { kind: "application", value: atLimit },
+          reference: { kind: "untrusted", value: "文档🙂".repeat(4_000) + "!" },
+        })
+      : undefined;
     const { turn } = await client.request("turn/start", {
-      threadId: thread.id, model, clientUserMessageId: randomUUID(),
+      threadId: thread.id, model, clientUserMessageId: randomUUID(), additionalContext,
       input: [{ type: "text", text: input(step), text_elements: [] }],
       approvalPolicy: "never", sandboxPolicy: { type: "dangerFullAccess" },
     });
@@ -129,6 +142,20 @@ async function codexTurn() {
       delay(20_000, undefined, { ref: false }).then(() => { throw new Error("Codex history turn timed out"); })]);
     assert.equal(result.id, turn.id);
     assert.equal(result.status, "completed");
+    if (stage === "upgrade") {
+      assert(lastModelInput.includes(atLimit), "Codex split or truncated a 40,000-byte entry");
+      for (const entry of Object.values(additionalContext)) {
+        assert(lastModelInput.includes(JSON.stringify(entry.value).slice(1, -1)), "Missing Codex context content");
+      }
+      const { thread: fork } = await client.request("thread/fork", {
+        ...runtime, threadId: thread.id, beforeTurnId: turn.id, deferGoalContinuation: true,
+      });
+      assert.notEqual(fork.id, thread.id);
+      assert.equal(fork.turns.length, 1);
+      const prefix = JSON.stringify(fork.turns);
+      assert(prefix.includes(input(0)) && !prefix.includes(input(1)), "Codex fork included the wrong history");
+      console.log("Verified Codex native context and regeneration boundary");
+    }
   } finally {
     await client.close();
   }
