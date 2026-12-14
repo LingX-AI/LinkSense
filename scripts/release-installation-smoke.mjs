@@ -67,6 +67,20 @@ export function parseEnvironment(source) {
   return result
 }
 
+export function verifyReadyStatus(status, edition, version) {
+  assert.equal(status.edition, edition)
+  assert.equal(status.version, version)
+  assert.equal(status.pending, false, "Installer returned with an unfinished operation")
+  assert.equal(status.ready, true, "Installer returned before the instance was ready")
+}
+
+export function installationBudget(edition, elapsedMs) {
+  assert.ok(edition === "core" || edition === "full")
+  assert.ok(Number.isFinite(elapsedMs) && elapsedMs >= 0)
+  const limitMs = edition === "core" ? 300_000 : 600_000
+  return { elapsedMs: Math.ceil(elapsedMs), limitMs, passed: elapsedMs <= limitMs }
+}
+
 export function parseInstallTimings(contents, action) {
   const timings = parseEnvironment(contents)
   assert.equal(timings.TIMINGS_FORMAT, "1")
@@ -331,14 +345,23 @@ export async function runInstallationSmoke({ assetDirectory, edition, reportDire
     // Test the published origins; a public mirror must not mask a release that cannot be pulled.
     const environment = { LINKSENSE_IMAGE_MIRROR: "off", LINKSENSE_RELEASE_BASE_URL: base, LINKSENSE_VERSION: manifest.RELEASE_VERSION, LINKSENSE_INSTALL_DIR: installDirectory, LINKSENSE_HTTP_PORT: String(httpPort), CURL_CA_BUNDLE: caBundle, LINKSENSE_DOCKER_SOCKET_SOURCE: socket.slice(7), LINKSENSE_DOCKER_SOCKET_PATH: "/var/run/docker.sock" }
     async function entry(name, overrides = {}) {
-      return run("sh", [path.join(root, "deploy/install", name)], { env: { ...environment, ...overrides }, timeout: 1800000 })
+      const output = await run("sh", [path.join(root, "deploy/install", name)], { env: { ...environment, ...overrides }, timeout: 1800000 })
+      // Check the candidate immediately. The legacy fixture alone can still be converging.
+      const status = await run(path.join(installDirectory, "bin", "linksense-cli.sh"), ["status", "--json"], { env: environment, quiet: true })
+      verifyReadyStatus(JSON.parse(status), edition, manifest.RELEASE_VERSION)
+      return output
     }
     await step("fresh installation", async () => {
       ownsInstallation = true
+      // Include bootstrap and final state publication. A missed target must never interrupt a migration.
+      const started = performance.now()
       const output = await entry(`install-${edition}.sh`)
+      report.freshInstall = installationBudget(edition, performance.now() - started)
       if (edition === "full") assert.match(output, /Full release probe passed\./u)
       await verifyInstallation(manifest)
       await collectTimings("install")
+      const { passed, elapsedMs, limitMs } = report.freshInstall
+      assert.ok(passed, `${edition} installation took ${elapsedMs} ms, exceeding ${limitMs} ms`)
     })
     const fixture = await step("initialize administrator and persistence fixtures", seedAccount)
     const before = await snapshot()
@@ -411,7 +434,27 @@ export async function runInstallationSmoke({ assetDirectory, edition, reportDire
         await verifyAccount(legacy)
         await runtimeProbe(legacy, "verify")
         const env = await readInstalled(".env")
-        await docker(["run", "--rm", "--network", "none", "-v", "linksense-backups:/backups:ro", "--entrypoint", "sh", env.POSTGRES_IMAGE, "-ec", "set -- /backups/postgres/*.dump; test -f \"$1\"; for file do pg_restore --list \"$file\" >/dev/null; done"])
+        // Restore the seeded database in a separate, networkless container. A
+        // readable table of contents does not prove the data sections survived.
+        await docker([
+          "run", "--rm", "--pull=never", "--network", "none",
+          "--mount", "type=volume,src=linksense-backups,dst=/backups,readonly,volume-nocopy",
+          "--entrypoint", "sh", env.POSTGRES_IMAGE, "-ec", `
+            export PGHOST=/tmp PGUSER=postgres PGDATA=/tmp/restore-check
+            gosu postgres initdb --auth-local=trust --auth-host=reject --no-sync >/dev/null
+            gosu postgres pg_ctl -l /tmp/restore-check.log -o "-c listen_addresses= -k /tmp" -w start
+            trap 'gosu postgres pg_ctl -m fast -w stop' EXIT
+            n=0
+            for file in /backups/postgres/*.dump; do
+              test -s "$file"
+              n=$((n + 1))
+              db=restored_$n
+              createdb "$db"
+              pg_restore --exit-on-error --single-transaction --no-owner --no-privileges -d "$db" "$file" >/dev/null 2>&1
+              test "$(psql -XAt -d "$db" -c "SELECT id FROM users WHERE role='admin'")" = "$1"
+            done
+          `, "sh", legacy.userId,
+        ])
       })
       await step("repair upgraded installation", async () => { await entry(`repair-${edition}.sh`); await collectTimings("repair-after-published-upgrade", "repair"); assertPreserved(legacyBefore, await snapshot()); await runtimeProbe(legacy, "verify") })
     }

@@ -4,7 +4,25 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import test from "node:test"
-import { assertCleanDaemon, assertPreserved, parseEnvironment, parseInstallTimings, publishedInstallationFixture, readSystemCaBundle, redactOutput, requireProbeCompletion, verificationPassword, verifyInstalledContainers, verifyInstalledResources } from "./release-installation-smoke.mjs"
+import { verifyReadyStatus, installationBudget, assertCleanDaemon, assertPreserved, parseEnvironment, parseInstallTimings, publishedInstallationFixture, readSystemCaBundle, redactOutput, requireProbeCompletion, verificationPassword, verifyInstalledContainers, verifyInstalledResources } from "./release-installation-smoke.mjs"
+
+test("only a completed install at or below the edition deadline meets the budget", () => {
+  for (const [edition, limitMs] of [["core", 300_000], ["full", 600_000]]) {
+    assert.deepEqual(installationBudget(edition, limitMs), { elapsedMs: limitMs, limitMs, passed: true })
+    assert.equal(installationBudget(edition, limitMs + 0.1).passed, false)
+    assert.throws(() => installationBudget(edition, -1))
+  }
+  assert.throws(() => installationBudget("unknown", 1))
+})
+
+test("a successful command cannot pass by converging later or reporting another installation", () => {
+  const status = { version: "v0.3.16", edition: "full", ready: true, pending: false }
+  const check = changes => verifyReadyStatus({ ...status, ...changes }, "full", "v0.3.16")
+  check({})
+  for (const changes of [{ ready: false }, { pending: true }, { pending: undefined }, { ready: "true" }, { version: "v0.3.15" }, { edition: "core" }]) {
+    assert.throws(() => check(changes))
+  }
+})
 
 test("installation HTTPS uses the distribution's available CA bundle and fails closed when none exists", async t => {
   const directory = mkdtempSync(path.join(tmpdir(), "linksense-ca-bundle-"))
