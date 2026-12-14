@@ -1199,6 +1199,51 @@ validate_resource_budget "$KIND"`, { MEMORY_BYTES: String(memory * 1024 ** 3), K
   })
 }
 
+test("memory detection rejects failing Docker queries and ambiguous or invalid byte counts", () => {
+  for (const [bytes, exit] of [["10737418240", 1], ["1024\\n2048", 0], ["-1", 0], ["001024", 0], ["0", 0], ["9223372036854775808", 0]]) {
+    const result = run(`${fn("host_available_memory_mib")}
+HOST_OS=Darwin
+docker() { printf '%b\\n' "$BYTES"; return "$EXIT"; }
+host_available_memory_mib`, { BYTES: bytes, EXIT: String(exit) })
+    assert.equal(result.status, 1, bytes)
+    assert.match(result.stderr, /\[LS_HOST_memory\].*Docker_memory_unknown/u)
+  }
+})
+
+test("Linux and Docker VM memory samples require one valid MemAvailable value and ignore swap", () => {
+  for (const [sample, expected] of [
+    ["MemTotal: 8800000 kB\nMemAvailable:   7424001 kB\nSwapFree: 1234567 kB", "7250"],
+    ["MemAvailable: 0 kB", "0"], ["MemFree: 4194304 kB", null],
+    ["MemAvailable: 1024 MB", null], ["MemAvailable: unknown kB", null],
+    ["MemAvailable: 1024 kB\nMemAvailable: 2048 kB", null],
+  ]) {
+    const result = run(`printf '%s\\n' "$SAMPLE" | host_mem_available_mib`, { SAMPLE: sample })
+    assert.equal(result.status, expected === null ? 1 : 0, sample)
+    if (expected !== null) assert.equal(result.stdout.trim(), expected)
+  }
+})
+
+test("Docker Desktop uses available memory inside the pinned image's VM, capped at Engine memory", () => {
+  for (const [kib, exit, expected] of [[6291456, 0, "6144"], [18874368, 0, "12288"], [6291456, 1, null], ["bad", 0, null]]) {
+    const result = run(`${fn("host_available_memory_mib")}
+HOST_OS=Darwin ACTION=install
+pull_image() { test "$*" = "IMAGE_BUSYBOX probe" || exit 98; HOST_PULLED_IMAGE=verified; }
+docker() {
+  case "$1" in
+    info) echo 12884901888 ;;
+    run)
+      case "$*" in *"--pull=never"*"--network none"*"--read-only"*"--cap-drop ALL"*"verified"*"MemAvailable"*/proc/meminfo*) ;; *) return 99 ;; esac
+      echo "MemAvailable: $KIB kB"; return "$EXIT" ;;
+    *) return 99 ;;
+  esac
+}
+host_available_memory_mib`, { KIB: String(kib), EXIT: String(exit) })
+    assert.equal(result.status, expected === null ? 1 : 0, result.stderr)
+    if (expected === null) assert.match(result.stderr, /LS_HOST_memory.*Docker_VM/u)
+    else assert.equal(result.stdout.trim(), expected)
+  }
+})
+
 test("resource budgets include configured services and reject oversized Node heaps", () => {
   const result = run(`${fn("host_available_memory_mib")}\n${fn("validate_resource_budget")}
 EDITION=full
@@ -1764,7 +1809,7 @@ for (const [edition, available, api, heap, budget] of [["core", 7680, 1280, 896,
 ${fn("write_env")}
 ${fn("configure_full_resources")}
 ${fn("validate_resource_budget")}
-host_available_memory_mib() { echo "$AVAILABLE"; }
+host_available_memory_mib() { echo memory-sample >&2; echo "$AVAILABLE"; }
 docker() { case "$3" in '{{.NCPU}}') echo 2 ;; '{{.MemTotal}}') echo "$((AVAILABLE * 1024 * 1024))" ;; *) exit 9 ;; esac; }
 random_hex() { printf fixture; }
 detect_public_url() { echo http://localhost:18081; }
@@ -1774,6 +1819,7 @@ HOST_OS=Darwin
 write_env`, { PROFILE: edition, AVAILABLE: String(available) })
     assert.equal(result.status, 0, result.stderr)
     assert.equal(result.stdout.trim(), `${api} --max-old-space-size=${heap} ${budget} 2 2 ${edition === "full" ? 2048 : 0}`)
+    assert.equal(result.stderr.match(/memory-sample/gu)?.length, 1, "Profile and admission must use the same sample")
     if (budget > available) assert.match(result.stderr, /LS_HOST_memory_budget_warning/u)
   })
 }

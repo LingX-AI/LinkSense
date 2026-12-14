@@ -790,8 +790,7 @@ preflight() {
   fi
   LINKSENSE_DOCKER_SOCKET_PATH=/var/run/docker.sock
 
-  memory_bytes=$(docker info --format '{{.MemTotal}}' 2>/dev/null || true)
-  printf '%s' "$memory_bytes" | grep -Eq '^[1-9][0-9]*$' || fail "Could not determine memory available to the Docker Engine."
+  memory_bytes=$(host_engine_memory_bytes)
   memory_kb=$((memory_bytes / 1024))
   if [ "$EDITION" = full ]; then
     required_memory_kb=$((10 * 1024 * 1024))
@@ -1008,7 +1007,7 @@ fetch_manifest() {
     host_fail invalid_config release_has_no_CPU_compatibility_support
   fi
   if [ "$EDITION" = full ] && [ ! -f "$INSTALL_DIR/install-state.env" ]; then
-    manifest_memory_bytes=$(docker info --format '{{.MemTotal}}')
+    manifest_memory_bytes=$(host_engine_memory_bytes)
     manifest_fresh_memory_gib=${RESOURCE_FULL_FRESH_MIN_MEMORY_GIB:-$FULL_MIN_MEMORY_GIB}
     [ "$manifest_memory_bytes" -ge "$((manifest_fresh_memory_gib * 1024 * 1024 * 1024))" ] || fail "This release requires at least $manifest_fresh_memory_gib GiB of Docker Engine memory."
   fi
@@ -1326,6 +1325,7 @@ configure_full_resources() {
 }
 
 write_env() {
+  fresh_available_mib=$(host_available_memory_mib)
   api_default_memory=1536
   api_default_heap=1024
   runner_default_memory=512
@@ -1334,7 +1334,7 @@ write_env() {
   postgres_default_memory=512
   if [ "$EDITION" = full ]; then
     api_default_memory=2048; api_default_heap=1536; redis_default_memory=512; postgres_default_memory=768
-  elif [ "$(host_available_memory_mib)" -lt 8192 ]; then
+  elif [ "$fresh_available_mib" -lt 8192 ]; then
     api_default_memory=1280; api_default_heap=896; runner_default_memory=384
     postgres_default_memory=384; redis_default_memory=192; minio_default_memory=384
   fi
@@ -1355,7 +1355,7 @@ write_env() {
   [ "$cpu_count" -ge 2 ] || worker_cpus=1
   LINKSENSE_WORKER_CPUS=${LINKSENSE_WORKER_CPUS:-$worker_cpus}
   configure_full_resources "$cpu_count"
-  validate_resource_budget fresh
+  validate_resource_budget fresh "$fresh_available_mib"
   LINKSENSE_PUBLIC_BASE_URL=$(detect_public_url)
   case "$LINKSENSE_PUBLIC_BASE_URL" in
     https://*) LINKSENSE_PUBLIC_SCHEME=https ;;
@@ -1380,13 +1380,18 @@ write_env() {
 }
 
 host_available_memory_mib() {
-  available_engine_bytes=$(docker info --format '{{.MemTotal}}')
-  printf '%s' "$available_engine_bytes" | grep -Eq '^[1-9][0-9]*$' || host_fail memory Docker_memory_unknown
+  available_engine_bytes=$(host_engine_memory_bytes) || return 1
   available_mib=$((available_engine_bytes / 1024 / 1024))
+  available_host_mib=$available_mib
   if [ "$HOST_OS" = Linux ]; then
-    available_host_mib=$(awk '/^MemAvailable:/ {print int($2 / 1024)}' /proc/meminfo)
-    if [ -n "$available_host_mib" ] && [ "$available_host_mib" -lt "$available_mib" ]; then available_mib=$available_host_mib; fi
+    available_host_mib=$(host_mem_available_mib < /proc/meminfo) || host_fail memory MemAvailable_unknown
+  elif [ "$HOST_OS" = Darwin ] && [ "${ACTION:-}" = install ]; then
+    # Docker Desktop runs the services in its Linux VM. macOS free memory is unrelated.
+    pull_image IMAGE_BUSYBOX probe
+    vm_memory=$(docker run --pull=never --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges:true --memory 64m --pids-limit 16 "$HOST_PULLED_IMAGE" grep '^MemAvailable:' /proc/meminfo) || host_fail memory Docker_VM_MemAvailable_unknown
+    available_host_mib=$(printf '%s\n' "$vm_memory" | host_mem_available_mib) || host_fail memory Docker_VM_MemAvailable_unknown
   fi
+  if [ "$available_host_mib" -lt "$available_mib" ]; then available_mib=$available_host_mib; fi
   printf '%s\n' "$available_mib"
 }
 
@@ -1427,9 +1432,10 @@ validate_resource_budget() {
     budget_mib=8192
     if [ "$EDITION" = full ]; then budget_mib=10240; fi
   fi
-  budget_engine_mib=$(($(docker info --format '{{.MemTotal}}') / 1024 / 1024))
+  budget_engine_bytes=$(host_engine_memory_bytes)
+  budget_engine_mib=$((budget_engine_bytes / 1024 / 1024))
   budget_available_mib=$budget_engine_mib
-  if [ "$budget_kind" = fresh ]; then budget_available_mib=$(host_available_memory_mib); fi
+  if [ "$budget_kind" = fresh ]; then budget_available_mib=${2:-$(host_available_memory_mib)}; fi
   if [ "$EDITION" = full ]; then
     # Full admits intentional overcommit without lowering any container limit.
     # Capacity planning is advisory; invalid settings and real OOM/readiness

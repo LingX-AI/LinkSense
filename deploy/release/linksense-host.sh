@@ -1287,6 +1287,25 @@ host_save_tools() {
   done
 }
 
+host_engine_memory_bytes() {
+  host_engine_bytes=$(docker info --format '{{.MemTotal}}' 2>/dev/null) || host_fail memory Docker_memory_unknown
+  case "$host_engine_bytes" in ''|0*|*[!0-9]*) host_fail memory Docker_memory_unknown ;; esac
+  [ "${#host_engine_bytes}" -le 18 ] || host_fail memory Docker_memory_unknown
+  printf '%s\n' "$host_engine_bytes"
+}
+
+host_mem_available_mib() {
+  LC_ALL=C awk '
+    $1 == "MemAvailable:" {
+      if (++seen != 1 || NF != 3 || $2 !~ /^[0-9]+$/ || length($2) > 15 || $3 != "kB") bad=1
+      kib=$2
+    }
+    END {
+      if (bad || !seen) exit 1
+      printf "%.0f\n", int(kib / 1024)
+    }'
+}
+
 host_storage() {
   # Keep df's exit status. A failed probe can still have printed a data row.
   host_disk_stats=$(LC_ALL=C df -Pk "$1" 2>/dev/null && LC_ALL=C df -Pi "$1" 2>/dev/null) ||
