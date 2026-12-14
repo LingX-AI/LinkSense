@@ -25,6 +25,16 @@ export function assertTaskProcessStatus(status, identity) {
   assert.equal(statusField(status, "NoNewPrivs"), "1", "task must not gain privileges on exec");
 }
 
+export async function assertDshRuntimeSmoke(dsh, run = execute) {
+  const dshResult = await run(dsh.command, dsh.args, {
+    env: { PATH: `${path.dirname(process.execPath)}:/usr/bin:/bin` },
+    // Plan and Goal add serial cold ACP starts to the history suite. Keep the
+    // per-turn deadlines and leave 40s of the Docker timeout for other probes.
+    encoding: "utf8", timeout: 90_000, maxBuffer: 16_384,
+  });
+  assert.match(dshResult.stdout, /^DSH runtime smoke passed:/mu);
+}
+
 export async function assertWorkerIsolation(runtimeRoot) {
   const load = (relative) => import(pathToFileURL(path.join(runtimeRoot, relative)).href);
   const { linksenseRuntimeIdentity } = await load("node_modules/@linksense/shared/dist/index.js");
@@ -111,11 +121,7 @@ export async function assertWorkerIsolation(runtimeRoot) {
     path.join(runtimeRoot, "dsh-runtime-smoke.mjs"),
     dshBootstrapDirectory,
   ], identity);
-  const dshResult = await execute(dsh.command, dsh.args, {
-    env: { PATH: `${path.dirname(process.execPath)}:/usr/bin:/bin` },
-    encoding: "utf8", timeout: 45_000, maxBuffer: 16_384,
-  });
-  assert.match(dshResult.stdout, /^DSH runtime smoke passed:/mu);
+  await assertDshRuntimeSmoke(dsh);
   console.log(JSON.stringify({ taskUid: identity.uid, taskGid: identity.gid,
     capabilitiesCleared: true, privilegeEscalationDenied: true, codexVersionVerified: true,
     alternativeHarnessStartupVerified: true, dshRuntimeVerified: true }));

@@ -1,7 +1,22 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { assertTaskProcessStatus } from "../deploy/docker/worker-isolation-smoke.mjs";
+import { assertDshRuntimeSmoke, assertTaskProcessStatus } from "../deploy/docker/worker-isolation-smoke.mjs";
 import { assertWorkerImageIsolation, workerIsolationArguments } from "./worker-isolation-smoke.mjs";
+
+test("the cold DeepSeek session suite can finish after 45 seconds and still requires the success marker", async () => {
+  const invocation = { command: "setpriv", args: ["node", "dsh-runtime-smoke.mjs"] };
+  const coldSessions = async (command, args, { timeout }) => {
+    assert.equal(command, invocation.command);
+    assert.deepEqual(args, invocation.args);
+    // Replay a minute of serial ACP startups without sleeping in the test.
+    assert.ok(timeout > 0 && timeout < 130_000, "the child must time out before Docker");
+    if (timeout <= 60_000) throw new Error("cold sessions terminated before completion");
+    return { stdout: "DSH runtime smoke passed: native Plan and Goal" };
+  };
+  await assertDshRuntimeSmoke(invocation, coldSessions);
+  await assert.rejects(assertDshRuntimeSmoke(invocation, async () => ({ stdout: "" })), assert.AssertionError);
+  await assert.rejects(assertDshRuntimeSmoke(invocation, async () => { throw new Error("session failed"); }), /session failed/u);
+});
 
 const identity = { uid: 1001, gid: 1000 };
 const capabilityFields = ["CapInh", "CapPrm", "CapEff", "CapBnd", "CapAmb"];
