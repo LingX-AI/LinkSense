@@ -167,17 +167,7 @@ jobs:
           for old in "$PRODUCT" "$PREVIOUS"; do
             if [ -z "$old" ]; then continue; fi
             docker pull "$old"
-            history=$(mktemp -d)
-            sudo chown 1001:1000 "$history"
-            for phase in seed upgrade rollback; do
-              worker=$old
-              if [ "$phase" = upgrade ]; then worker=$image; fi
-              timeout --kill-after=10s 150 docker run -i --rm --init --pull never --network none --read-only \
-                --user 1001:1000 --cap-drop ALL --security-opt no-new-privileges:true \
-                --tmpfs /tmp:rw,noexec,nosuid,nodev --mount "type=bind,source=$history,target=/home/linksense" \
-                --env NODE_OPTIONS= --entrypoint node "$worker" --input-type=module - \
-                "$phase" /home/linksense "${TAG#agent-runtime-v}" < scripts/agent-runtime-history-smoke.mjs
-            done
+            bash scripts/agent-runtime-history-smoke.sh "$old" "$image" "${TAG#agent-runtime-v}"
           done
           echo "$image" > "worker-$ARCHITECTURE"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9

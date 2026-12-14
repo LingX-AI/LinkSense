@@ -82,7 +82,9 @@ GHCR 包必须允许匿名拉取。首次生成候选镜像后，组织所有者
 
 ## 独立发布 Agent Runtime
 
-首次上线时先按上节维护并采用已移出 Codex 的 Worker 基线，再发布包含独立更新支持的产品版本。产品发布前将同一 Ed25519 密钥对的公钥（SPKI DER，Base64）配置为仓库变量 `LINKSENSE_AGENT_RUNTIME_PUBLIC_KEY`，将私钥（PKCS#8 DER，Base64）保存在 Actions Secret `LINKSENSE_AGENT_RUNTIME_SIGNING_KEY`。只有公钥进入 Controller 镜像。未配置公钥的 Controller 继续使用产品内置运行时。轮换签名密钥需要先部署包含新信任公钥的 Controller。
+首次上线时先按上节维护并采用已移出 Codex 的 Worker 基线，再发布包含独立更新支持的产品版本。将 Ed25519 公钥（SPKI DER，Base64）配置为仓库变量 `LINKSENSE_AGENT_RUNTIME_PUBLIC_KEY`。在 GitHub 的 `agent-runtime-production` 环境中，仅允许名为 `main` 的分支，私钥（PKCS#8 DER，Base64）仅保存为该环境的 Secret `LINKSENSE_AGENT_RUNTIME_SIGNING_KEY`。只有公钥进入 Controller 镜像。未配置公钥的 Controller 继续使用产品内置运行时。轮换签名密钥需要先部署包含新信任公钥的 Controller。
+
+合入前可由发布维护者在功能分支手动运行 `Verify application images`。两种原生架构各自在临时 Runner 上构建 Node 和 Worker 基线、Controller 及最终 Worker，检查公钥、镜像分层和任务隔离。填写 `previous_runtime_source`（祖先提交的完整 SHA）还会用旧依赖和当前 Runner 验证三个 Agent 升级和回退后的历史续聊。预检仅使用公钥，镜像留在临时 Runner 内。正式基线仍须由 `main` 上的 `Maintain image baselines` 生成并验证。
 
 1. 在 `packages/ai-adapter/package.json` 递增独立的稳定 SemVer，同步组件版本、依赖锁与补丁。需要改变任务协议、工具协议、运行目录布局或双向历史兼容性时，先更新共享兼容声明并发布匹配的产品版本。
 2. 由 `LINKSENSE_RELEASE_ACTOR` 在通过 CI 与 Security 的 `main` 提交上手动运行 `Publish Agent Runtime`，填写给管理员的更新说明。流程在原生 amd64 和 arm64 上构建并验证 Worker，以当前产品和上一兼容运行时的临时历史执行 Codex、Pi、DSH 续聊和回退测试，并依照应用镜像策略扫描两个架构。

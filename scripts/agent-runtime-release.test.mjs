@@ -71,6 +71,31 @@ test("production signing is restricted to the gated main dispatch and its isolat
   assert.equal(signing.run, 'node scripts/agent-runtime-release.mjs sign "$TAG"');
 });
 
+test("branch checks build native runtime candidates without publishing or obtaining production secrets", () => {
+  const { on, jobs } = parse(readFileSync(".github/workflows/verify-application-images.yml", "utf8"));
+  const job = jobs["runtime-candidate"];
+  assert.equal(on.workflow_dispatch.inputs.previous_runtime_source.type, "string");
+  assert.equal(jobs.prepare.if, "github.ref == 'refs/heads/main'");
+  assert.match(job.if, /github\.ref != 'refs\/heads\/main'/u);
+  assert.equal(job.if.includes("github.ref_type == 'branch'"), true);
+  assert.deepEqual(job.permissions, { contents: "read" });
+  assert.deepEqual(job.strategy.matrix.include.map(item => item.runner), ["ubuntu-24.04", "ubuntu-24.04-arm"]);
+  assert.equal(job.environment, undefined);
+  assert.equal(job.steps.find(step => step.uses?.startsWith("actions/checkout@")).with["persist-credentials"], false);
+  const script = readFileSync("scripts/verify-agent-runtime-candidate.sh", "utf8");
+  assert.match(JSON.stringify(job), /verify-agent-runtime-candidate\.sh/u);
+  assert.doesNotMatch(JSON.stringify(job) + script, /secrets\.|docker push|--push|gh release|type=registry|SIGNING_KEY|--write/u);
+  assert.match(script, /git merge-base --is-ancestor/u);
+  assert.match(script, /deploy\/baselines\/Dockerfile.runtime/u);
+  assert.match(script, /deploy\/docker\/Dockerfile.runner/u);
+  assert.match(script, /! command -v codex/u);
+  assert.match(script, /worker-isolation-smoke\.mjs/u);
+  assert.match(script, /bash scripts\/agent-runtime-history-smoke\.sh/u);
+  const history = readFileSync("scripts/agent-runtime-history-smoke.sh", "utf8");
+  assert.match(history, /seed upgrade rollback/u);
+  assert.match(history, /agent-runtime-history-smoke\.mjs/u);
+});
+
 test("only the authorized workflow can sign native, scanned runtime images without changing the latest product", () => {
   const source = readFileSync(".github/workflows/release-agent-runtime.yml", "utf8");
   const { on, jobs } = parse(source);

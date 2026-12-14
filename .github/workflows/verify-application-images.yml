@@ -2,16 +2,56 @@ name: Verify application images
 
 on:
   workflow_dispatch:
+    inputs:
+      previous_runtime_source:
+        description: Optional full ancestor SHA for a branch-only runtime dependency upgrade and rollback check
+        type: string
+        required: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: linksense-application-image-verification
+  group: linksense-application-image-verification-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
+  runtime-candidate:
+    if: github.ref_type == 'branch' && github.ref != 'refs/heads/main'
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 55
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { architecture: amd64, runner: ubuntu-24.04 }
+          - { architecture: arm64, runner: ubuntu-24.04-arm }
+    steps:
+      - name: Authorize a local-only candidate build
+        env:
+          RELEASE_ACTOR: ${{ vars.LINKSENSE_RELEASE_ACTOR }}
+        run: |
+          test -n "$RELEASE_ACTOR"
+          test "$GITHUB_ACTOR" = "$RELEASE_ACTOR"
+          test "$GITHUB_TRIGGERING_ACTOR" = "$RELEASE_ACTOR"
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 24
+      - name: Build and verify the proposed Worker baseline and native Agent Runtime
+        env:
+          ARCHITECTURE: ${{ matrix.architecture }}
+          PREVIOUS_RUNTIME_SOURCE: ${{ inputs.previous_runtime_source }}
+          LINKSENSE_AGENT_RUNTIME_PUBLIC_KEY: ${{ vars.LINKSENSE_AGENT_RUNTIME_PUBLIC_KEY }}
+        run: bash scripts/verify-agent-runtime-candidate.sh
+
   prepare:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
