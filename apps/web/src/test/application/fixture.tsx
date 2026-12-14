@@ -439,6 +439,7 @@ function capabilityPreviewResponse() {
 
 function installApiMock(options?: {
   aiHarness?: AiHarnessKind
+  inheritedAgent?: boolean
   showReasoning?: boolean
   conversationSourcesResponse?: () => Response | Promise<Response>
   initialized?: boolean
@@ -611,6 +612,7 @@ function installApiMock(options?: {
               options?.initializationCredentialRequired ?? false,
             system_name: options?.systemName ?? "LinkSense",
             ...(options?.aiHarness && { ai_harness: options.aiHarness }),
+            default_ai_harness_inherited: options?.inheritedAgent,
             default_language: "zh-CN",
             registration: { enabled: options?.registrationEnabled ?? false },
             teams_sso: { status: "not_configured" },
@@ -1660,7 +1662,7 @@ function installApiMock(options?: {
           success: true,
           data: {
             effective: options?.aiHarness ?? "codex",
-            selected: options?.aiHarness ?? "codex",
+            selected: options?.inheritedAgent ? null : options?.aiHarness ?? "codex",
             available: ["codex", "pi", "dsh"],
             selection_required: false,
             environment_override: false,

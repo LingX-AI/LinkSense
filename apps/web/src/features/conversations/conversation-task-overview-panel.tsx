@@ -228,6 +228,7 @@ export function ConversationTaskOverviewPanel({
         anchor={anchor}
         role="region"
         aria-label={t("conversation.taskOverview.title")}
+        positionerClassName="z-40"
         initialFocus={false}
         align="end"
         side="bottom"

@@ -1024,6 +1024,10 @@ export function ConversationPage({
 
   useEffect(() => {
     if (isNew && surfaceActive && showComposer && !readOnly) {
+      // The lazy workspace can mount after a shell dialog has already taken focus.
+      if (
+        document.activeElement?.closest('[role="dialog"], [role="alertdialog"]')
+      ) return
       composerRef.current?.focus()
     }
   }, [

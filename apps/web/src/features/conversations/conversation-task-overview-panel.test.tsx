@@ -269,6 +269,8 @@ describe("ConversationTaskOverviewPanel", () => {
       name: "关闭会话侧栏",
     })
     expect(overviewButton).toHaveClass("data-popup-open:bg-muted")
+    // The persistent panel must stay behind modal backdrops even when it mounts later.
+    expect(overviewCard.parentElement).toHaveClass("z-40")
     expect(overviewCard.parentElement).toHaveStyle({
       transform: "translate(0px, 8px)",
     })
