@@ -60,6 +60,30 @@ overrides and regenerate the lock in a temporary directory created by
 there and copy `pnpm-lock.yaml` back as `src/dsh-bridge/pnpm-lockfile.yaml`.
 Verify the frozen install and the native session checks below.
 
+### Plan and Goal
+
+Plan mode on Pi uses the native built-in tool filter and read permissions.
+DeepSeek Harness registers `plan-mode` and `goal` in the private ACP profile.
+The profile removes write and shell tools during planning, guards reads with
+the native filesystem's resolved targets and disables model approval. Both
+paths use a read-only core MCP registry and turn-scoped credentials. Only a
+successfully validated proposal creates an actionable review. The API pins
+the exact approved text to the start intent.
+
+The LinkSense API owns admission, accounting and recovery of Goal rounds. The
+DeepSeek profile mirrors the admitted objective and result in its journal.
+It deliberately omits the autonomous round driver. The Runner withholds draft
+text for both structured modes, validates the final response and removes the
+control markup. Only an explicit `continue` on a completed turn can reserve
+the next round. Missing or ambiguous results, cancellation, user edits,
+waiting messages, budget limits and the eight-round guard all stop automatic
+progress. Manual resume preserves elapsed time and usage.
+
+Runtime 0.3.0 requires turn contract v31. Upgrade the API, Controller, Worker,
+database and Web client together for this change. A v30 installation cannot
+gain task modes through a runtime-only update. Existing tasks keep their
+original Agent and native histories.
+
 The Runner saves the native Pi history and DSH journal on disk with the
 completed turn receipt. It restores that history in the next private runtime
 home. When a DSH task moves projects, its restored journal uses the new

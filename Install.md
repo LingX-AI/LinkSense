@@ -175,8 +175,19 @@ workspace. All three support attachments, knowledge-base selection, file
 delivery, web search, image generation, sites, and application development.
 Actions that need an in-chat confirmation form, such as deleting or publishing
 a site, return an explicit error on Pi and DeepSeek Harness. Skills, personal
-MCP servers, Plans, Goals, scheduled automations, side chats, forking, and
-steering still require Codex. DeepSeek Harness is a preview.
+MCP servers, scheduled automations, side chats, forking, and steering still
+require Codex. DeepSeek Harness is a preview.
+
+For ordinary tasks all three Agents offer **Plan mode** and **Goal** in the
+composer. Plans on Pi and DeepSeek Harness can read the workspace and selected
+attachments and use the permitted read-only LinkSense tools. Review the
+proposal, suggest changes, or explicitly approve implementation. Skipping a
+proposal keeps Plan mode on. Exiting returns to ordinary chat without executing
+it. A Goal can run up to eight rounds per start or manual resume on these two
+Agents. The budget is checked between rounds, so a single round can exceed
+it. Edit the Goal to raise or remove its token budget. Pause, edit, and clear
+request interruption of any active Goal round. An ambiguous result requires
+attention before another round can start.
 
 After an upgrade, existing installations skip setup and retain the saved
 default, falling back to the installed `LINKSENSE_AI_HARNESS` value or Codex.
