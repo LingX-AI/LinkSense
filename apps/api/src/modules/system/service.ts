@@ -53,6 +53,7 @@ import {
   type AuthenticationSettingsReader,
   type ResolvedAuthenticationSettings,
 } from "./authentication-settings.js"
+import { sameModelSettings, type ModelProviderSettingsService } from "./model-provider-settings.js"
 
 const SYSTEM_SETTINGS_ID = "00000000-0000-4000-8000-000000000001"
 const PRODUCT_LOGO_MAX_BYTES = 2 * 1024 * 1024
@@ -105,7 +106,7 @@ export class SystemService {
   constructor(
     private readonly prisma: PrismaClient,
     private readonly redis: LinkSenseRedis,
-    private readonly runner: Pick<RunnerClient, "health">,
+    private readonly runner: Pick<RunnerClient, "health"> & Partial<Pick<RunnerClient, "prepareAgentPackage">>,
     private readonly storage: ObjectStorage,
     private readonly mailer: Mailer,
     private readonly audit: AuditService,
@@ -138,6 +139,7 @@ export class SystemService {
     this.defaultLocaleCache = settings.default_locale
     return {
       initialized,
+      initial_setup_required: initialized && raw.initial_setup_required === true,
       initialization_credential_required:
         !initialized && this.config.initializationToken !== undefined,
       organization_display_name: settings.organization_display_name,
@@ -190,6 +192,20 @@ export class SystemService {
     return settings
   }
 
+  // An upgrade must not force a new choice or download unrelated Agents.
+  // This only schedules work. The Controller coalesces it with any first turn.
+  async prepareInstalledAgent(): Promise<void> {
+    if (!this.runner.prepareAgentPackage) return
+    const settings = await this.readCurrentSystemSettings(new Date())
+    if (settings.system_initialized !== true || settings.initial_setup_required === true ||
+      this.defaultAiHarnessSelectionRequired(settings)) return
+    const harness = selectedAiHarness(settings) ?? this.config.aiHarness
+    const health = await this.runner.health({ includeResourceUsage: false })
+    if (health.downloadable_ai_harnesses?.includes(harness)) {
+      await this.runner.prepareAgentPackage({ harness, start: true })
+    }
+  }
+
   async resolveDefaultAiHarness(): Promise<AiHarnessKind> {
     const row = await this.prisma.systemSetting.findUnique({
       where: { id: SYSTEM_SETTINGS_ID },
@@ -197,6 +213,9 @@ export class SystemService {
     })
     const settings = asObject(row?.settingsJson)
     const selected = selectedAiHarness(settings)
+    if (settings.initial_setup_required === true) {
+      throw new AppError(selected ? "MODEL_PROVIDER_NOT_CONFIGURED" : "AI_HARNESS_SELECTION_REQUIRED")
+    }
     if (selected) return selected
     // An installation that chose an Agent at install time, or was initialized
     // before this setting existed, keeps that Agent until an administrator
@@ -206,12 +225,64 @@ export class SystemService {
   }
 
   async getAiHarnessSettings(): Promise<AiHarnessSettings> {
-    const [selected, available, selectionRequired] = await Promise.all([
+    const [selected, choices, selectionRequired] = await Promise.all([
       this.readSelectedAiHarness(),
       this.probeAvailableAiHarnesses(),
       this.readDefaultAiHarnessSelectionRequired(),
     ])
-    return this.aiHarnessSettings(selected, available ?? [], selectionRequired)
+    return this.aiHarnessSettings(selected, choices?.available ?? [], selectionRequired, choices?.downloadable)
+  }
+
+  async completeInitialSetup(
+    actorId: string,
+    input: { harness: AiHarnessKind; expected_revision: number },
+    models: Pick<ModelProviderSettingsService, "testInitialSetupModel">,
+    context: AuditContext,
+  ): Promise<{ completed: true }> {
+    const readPending = async (db: Pick<Prisma.TransactionClient, "systemSetting">) => {
+      const row = await db.systemSetting.findUnique({
+        where: { id: SYSTEM_SETTINGS_ID },
+        select: { settingsJson: true },
+      })
+      const settings = asObject(row?.settingsJson)
+      if (settings.system_initialized !== true || settings.initial_setup_required !== true) {
+        throw new AppError("CONFLICT")
+      }
+      const selected = selectedAiHarness(settings)
+      if (!selected) throw new AppError("AI_HARNESS_SELECTION_REQUIRED")
+      if (selected !== input.harness) throw new AppError("CONFLICT")
+      return settings
+    }
+    // Keep network calls out of the settings lock. Verify the same selection
+    // and exact encrypted model revision again before admitting any tasks.
+    const tested = await readPending(this.prisma)
+    await models.testInitialSetupModel(tested, input.expected_revision, input.harness)
+    const choices = await this.probeAvailableAiHarnesses()
+    if (!choices) throw new AppError("RUNNER_UNAVAILABLE")
+    if (!choices.available.includes(input.harness)) throw new AppError("AI_HARNESS_UNSUPPORTED")
+
+    await this.prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`
+        SELECT pg_advisory_xact_lock(hashtextextended('linksense-system-settings', 0))
+      `
+      const current = await readPending(tx)
+      if (!sameModelSettings(tested, current)) throw new AppError("CONFLICT")
+      await tx.systemSetting.update({
+        where: { id: SYSTEM_SETTINGS_ID },
+        data: {
+          settingsJson: { ...current, initial_setup_required: false },
+          updatedBy: actorId,
+        },
+      })
+      await tx.auditLog.create({
+        data: {
+          actorId, action: "initial_setup_completed", targetType: "system_settings",
+          targetId: SYSTEM_SETTINGS_ID, result: "success",
+          ipAddress: context.ipAddress ?? null, userAgent: context.userAgent ?? null,
+        },
+      })
+    })
+    return { completed: true }
   }
 
   async selectAiHarness(
@@ -219,7 +290,7 @@ export class SystemService {
     harness: AiHarnessKind,
     context: AuditContext,
   ): Promise<AiHarnessSettings> {
-    const available = await this.probeAvailableAiHarnesses()
+    const choices = await this.probeAvailableAiHarnesses()
     return this.prisma.$transaction(async (tx) => {
       await tx.$executeRaw`
         SELECT pg_advisory_xact_lock(hashtextextended('linksense-system-settings', 0))
@@ -229,8 +300,8 @@ export class SystemService {
         select: { settingsJson: true },
       })
       const current = asObject(row?.settingsJson)
-      if (!available) throw new AppError("RUNNER_UNAVAILABLE")
-      if (!available.includes(harness)) throw new AppError("AI_HARNESS_UNSUPPORTED")
+      if (!choices) throw new AppError("RUNNER_UNAVAILABLE")
+      if (!choices.available.includes(harness)) throw new AppError("AI_HARNESS_UNSUPPORTED")
 
       const settings = {
         settingsJson: {
@@ -257,7 +328,7 @@ export class SystemService {
           userAgent: context.userAgent ?? null,
         },
       })
-      return this.aiHarnessSettings(harness, available, false)
+      return this.aiHarnessSettings(harness, choices.available, false, choices.downloadable)
     })
   }
 
@@ -286,22 +357,26 @@ export class SystemService {
     selected: AiHarnessKind | null,
     available: AiHarnessKind[],
     selectionRequired: boolean,
+    downloadable?: AiHarnessKind[],
   ): AiHarnessSettings {
     return {
       selected,
       available,
+      ...(downloadable?.length ? { downloadable } : {}),
       effective: selected ?? this.config.aiHarness,
       selection_required: selectionRequired,
       environment_override: this.config.aiHarnessEnvironmentOverride,
     }
   }
 
-  private async probeAvailableAiHarnesses(): Promise<AiHarnessKind[] | null> {
+  private async probeAvailableAiHarnesses() {
     const { value: health } = await probeValue(
       () => this.runner.health({ includeResourceUsage: false, includeAiHarnesses: true }),
       "RUNNER_UNAVAILABLE",
     )
-    return health?.status === "available" ? health.available_ai_harnesses ?? null : null
+    return health?.status === "available" && health.available_ai_harnesses
+      ? { available: health.available_ai_harnesses, downloadable: health.downloadable_ai_harnesses }
+      : null
   }
 
   async resolveExecutionConcurrencySettings(): Promise<ResolvedExecutionConcurrencySettings> {

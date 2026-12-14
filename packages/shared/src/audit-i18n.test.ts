@@ -11,6 +11,11 @@ import {
 import { supportedLocales } from "./common.js"
 
 describe("audit i18n catalog", () => {
+  it.each(supportedLocales)("localizes initial setup completion in %s", (locale) => {
+    expect(auditActionCodes).toContain("initial_setup_completed")
+    expect(auditFlatTranslations(locale)[auditTranslationKey("actions", "initial_setup_completed")]).toBeTruthy()
+  })
+
   it.each(supportedLocales)("localizes the default agent audit entry in %s", (locale) => {
     const key = auditTranslationKey("actions", "default_ai_harness_selected")
     expect(auditActionCodes).toContain("default_ai_harness_selected")

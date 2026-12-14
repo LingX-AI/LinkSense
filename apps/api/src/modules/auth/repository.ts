@@ -104,6 +104,7 @@ export class PrismaAuthRepository implements AuthPersistence {
         // A fresh installation must choose its Agent. Installations initialized
         // before this setting existed keep their implicit Codex default.
         default_ai_harness_selection_required: true,
+        initial_setup_required: true,
       })
       await transaction.systemSetting.upsert({
         where: { id: SYSTEM_SETTINGS_ID },

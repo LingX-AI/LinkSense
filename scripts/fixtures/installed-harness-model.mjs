@@ -58,14 +58,16 @@ export function createHarnessModelFixture(id, key, { onCancellation } = {}) {
         choices: [{ index: 0, message: { role: "assistant", content: "Installation check" }, finish_reason: "stop" }] }))
       return
     }
-    assert.ok(has("user", first.prompt))
+    const connectionTest = messages.length === 1 && messages[0]?.role === "user" &&
+      messages[0]?.content === "Please reply briefly with OK."
+    if (!connectionTest) assert.ok(has("user", first.prompt))
     const latestInput = messages.findLast(message => message.role === "user")
     const matchesLatestInput = text => (typeof latestInput?.content === "string"
       ? latestInput.content : JSON.stringify(latestInput?.content ?? null)).includes(text)
     const followsUp = matchesLatestInput(second.prompt)
     const cancelling = matchesLatestInput(harnessFixtureCancellation.prompt)
     if (followsUp || cancelling) assert.ok(has("assistant", first.reply))
-    const text = cancelling ? harnessFixtureCancellation.partial : followsUp ? second.reply : first.reply
+    const text = connectionTest ? "OK" : cancelling ? harnessFixtureCancellation.partial : followsUp ? second.reply : first.reply
     if (cancelling) response.once("close", () => {
       if (!response.writableEnded) onCancellation?.()
     })

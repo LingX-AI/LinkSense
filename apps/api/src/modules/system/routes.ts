@@ -1,6 +1,7 @@
 import type { FastifyPluginAsync } from "fastify"
 import {
   agentRuntimeActionSchema,
+  prepareAgentPackageSchema,
   quotaSettingsSchema,
   selectAiHarnessSchema,
   updateWebSearchSettingsSchema,
@@ -39,6 +40,10 @@ import { AppError } from "../../lib/errors.js"
 import { ok, sendAppError } from "../../lib/http.js"
 import type { AuthenticatedRequest } from "../../plugins/authentication.js"
 import type { AppServices } from "../../services.js"
+
+const completeInitialSetupSchema = selectAiHarnessSchema.extend({
+  expected_revision: updateModelProviderSettingsSchema.shape.expected_revision,
+})
 
 const DEPLOYMENT_KEYS = new Set([
   "database_url",
@@ -149,6 +154,12 @@ export const adminSystemRoutes: FastifyPluginAsync<{
       .send(ok(await services.system.getAiHarnessSettings(), request.id))
   )
 
+  app.post("/ai-harness-settings/prepare", async (request, reply) => {
+    const command = prepareAgentPackageSchema.parse(request.body)
+    const progress = await services.runner.prepareAgentPackage(command)
+    return reply.header("cache-control", "private, no-store").send(ok(progress, request.id))
+  })
+
   app.put("/ai-harness-settings", async (request, reply) => {
     const actor = (request as AuthenticatedRequest).authUser
     const { harness } = selectAiHarnessSchema.parse(request.body)
@@ -157,6 +168,17 @@ export const adminSystemRoutes: FastifyPluginAsync<{
       userAgent: request.headers["user-agent"] ?? null,
     })
     return reply.header("cache-control", "private, no-store").send(ok(settings, request.id))
+  })
+
+  app.post("/initial-setup/complete", async (request, reply) => {
+    const actor = (request as AuthenticatedRequest).authUser
+    const completed = await services.system.completeInitialSetup(
+      actor.id,
+      completeInitialSetupSchema.parse(request.body),
+      services.modelProviderSettings,
+      { ipAddress: request.ip, userAgent: request.headers["user-agent"] ?? null },
+    )
+    return reply.header("cache-control", "private, no-store").send(ok(completed, request.id))
   })
 
   app.get("/execution-concurrency-settings", async (request, reply) =>

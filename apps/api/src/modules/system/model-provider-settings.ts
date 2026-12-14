@@ -18,6 +18,7 @@ import {
   modelProviderProtocolModeSchema,
   modelServiceProviderSchema,
   modelProviderSettingsSchema,
+  modelProviderPresets,
   modelProviderProbeInputSchema,
   detectModelProviderProtocolInputSchema,
   type DetectModelProviderProtocolInput,
@@ -29,6 +30,7 @@ import {
   updateModelPreferenceSchema,
   updateModelProviderSettingsSchema,
   type AlternativeAiHarness,
+  type AiHarnessKind,
   type ManagedModel,
   type ManagedConversationModel,
   type ManagedModelKind,
@@ -437,6 +439,41 @@ export class ModelProviderSettingsService
     const input = testModelProviderConnectionInputSchema.parse(rawInput)
     const channel = await this.resolveProbeCredentials(input)
     return this.probeClient.testConnection({ ...channel, model_id: input.model_id, kind: input.kind })
+  }
+
+  async testInitialSetupModel(
+    settings: Record<string, unknown>,
+    expectedRevision: number,
+    harness: AiHarnessKind,
+  ): Promise<void> {
+    // A locked deployment may already have a configured default. Accept no
+    // endpoint, credentials or test-model override from the setup request.
+    const stored = readStoredSettings(settings, this.config.credentialMasterKey, this.config.credentialKeyId)
+    if (!stored?.defaultModel) {
+      throw new AppError(this.config.adminModelManagementEnabled ? "MODEL_PROVIDER_NOT_CONFIGURED" : "MODEL_MANAGEMENT_DISABLED")
+    }
+    if (stored.revision !== expectedRevision) throw new AppError("CONFLICT")
+    const runtime = findManagedRuntime(stored, stored.defaultModel, "chat")
+    if (!runtime?.model.enabled || runtime.model.kind !== "chat" ||
+        (harness !== "codex" && !alternativeHarnessReasoningProfile(runtime.model))) {
+      throw new AppError("MODEL_SELECTION_INVALID")
+    }
+    const { channel, model } = runtime
+    if (!channel.apiKey) throw new AppError("MODEL_PROVIDER_CREDENTIAL_REQUIRED")
+    const result = await this.probeClient.testConnection({
+      provider: channel.provider,
+      provider_project: channel.providerProject,
+      provider_location: channel.providerLocation,
+      protocol_mode: channel.protocolMode,
+      discovery_protocol: modelProviderPresets[channel.provider].discovery_protocol,
+      api_key: channel.apiKey,
+      base_url: channel.baseUrl,
+      model_id: model.id,
+      kind: model.kind,
+    })
+    if (result.status !== "success" || result.model_id !== model.id) {
+      throw new AppError("MODEL_PROVIDER_CONNECTION_FAILED")
+    }
   }
 
   async detectProtocol(rawInput: DetectModelProviderProtocolInput, signal?: AbortSignal): Promise<DetectModelProviderProtocolResult> {
@@ -1112,7 +1149,7 @@ export class ModelProviderSettingsService
     alternativeHarness?: AlternativeAiHarness,
   ): Promise<ResolvedModelRuntime> {
     const [stored, source] = await Promise.all([
-      this.readStoredSettings(),
+      this.readStoredSettings("runtime"),
       this.readPreferenceSource(userId, conversationId),
     ])
     if (!source.user) throw new AppError("USER_DISABLED")
@@ -1140,7 +1177,7 @@ export class ModelProviderSettingsService
     source: ModelSelectionSource = "requested",
     alternativeHarness?: AlternativeAiHarness,
   ): Promise<ResolvedModelRuntime> {
-    const stored = await this.readStoredSettings()
+    const stored = await this.readStoredSettings("runtime")
     if (!stored) throw new AppError("MODEL_PROVIDER_NOT_CONFIGURED")
     const effective = await this.withCatalogCapabilities(stored)
     const effort = resolveSelectedReasoningEffort(effective, model, reasoningEffort, source, alternativeHarness)
@@ -1150,7 +1187,7 @@ export class ModelProviderSettingsService
   async resolveModelTransitionRuntime(
     model: string
   ): Promise<ResolvedModelTransitionRuntime> {
-    const stored = await this.readStoredSettings()
+    const stored = await this.readStoredSettings("runtime")
     if (!stored) throw new AppError("MODEL_PROVIDER_NOT_CONFIGURED")
     return projectModelTransitionRuntime(
       await this.withCatalogCapabilities(stored),
@@ -1162,7 +1199,7 @@ export class ModelProviderSettingsService
     modelId: string,
     expectedKind?: ManagedModelKind
   ): Promise<ResolvedManagedModelRuntime> {
-    const stored = await this.readStoredSettings()
+    const stored = await this.readStoredSettings("runtime")
     if (!stored) throw new AppError("MODEL_PROVIDER_NOT_CONFIGURED")
     const runtime = findManagedRuntime(
       await this.withCatalogCapabilities(stored),
@@ -1177,7 +1214,7 @@ export class ModelProviderSettingsService
     modelIds: readonly string[],
     expectedKind: ManagedModelKind,
   ): Promise<ResolvedManagedModelRuntime[]> {
-    const stored = await this.readStoredSettings()
+    const stored = await this.readStoredSettings("runtime")
     if (!stored) return []
     return modelIds.flatMap((id) => {
       const runtime = findManagedRuntime(stored, id, expectedKind)
@@ -1186,7 +1223,7 @@ export class ModelProviderSettingsService
   }
 
   async resolveTaskTitleModel(): Promise<ResolvedManagedModelRuntime | null> {
-    const stored = await this.readStoredSettings()
+    const stored = await this.readStoredSettings("runtime")
     if (!stored?.titleModel) return null
     const runtime = findManagedRuntime(
       await this.withCatalogCapabilities(stored),
@@ -1387,12 +1424,15 @@ export class ModelProviderSettingsService
     return filled ? { ...stored, providers } : stored
   }
 
-  private async readStoredSettings(): Promise<StoredModelProviderSettings | null> {
+  private async readStoredSettings(purpose: "settings" | "runtime" = "settings"): Promise<StoredModelProviderSettings | null> {
     const row = await this.prisma.systemSetting.findUnique({
       where: { id: SYSTEM_SETTINGS_ID },
       select: { settingsJson: true, updatedBy: true },
     })
     const settingsJson = asObject(row?.settingsJson)
+    if (purpose === "runtime" && settingsJson.initial_setup_required === true) {
+      throw new AppError("MODEL_PROVIDER_NOT_CONFIGURED")
+    }
     const stored = readStoredSettings(
       settingsJson,
       this.config.credentialMasterKey,
@@ -1503,6 +1543,12 @@ export class ModelProviderSettingsService
     }, select: { preferredModel: true, preferredReasoningEffort: true } });
     return { user: preferences, conversation, latestTurn }
   }
+}
+
+// Both the model revision and credentials are covered by this envelope.
+export function sameModelSettings(before: Record<string, unknown>, after: Record<string, unknown>): boolean {
+  return before[ENCRYPTED_SETTINGS_KEY] === after[ENCRYPTED_SETTINGS_KEY] &&
+    before[ENCRYPTION_KEY_ID_KEY] === after[ENCRYPTION_KEY_ID_KEY]
 }
 
 function readStoredSettings(

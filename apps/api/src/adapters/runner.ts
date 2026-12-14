@@ -5,6 +5,9 @@ import type { AppConfig } from "../config.js";
 import { AppError } from "../lib/errors.js";
 import {
   agentRuntimeStatusSchema,
+  agentPackageProgressSchema,
+  prepareAgentPackageSchema,
+  type AgentPackageProgress,
   type AgentRuntimeAction,
   type AgentRuntimeStatus,
   aiHarnessKindSchema,
@@ -76,6 +79,7 @@ const runnerHealthSchema = z.strictObject({
   status: z.enum(["available", "unavailable"]),
   ai_harness: aiHarnessKindSchema.optional(),
   available_ai_harnesses: z.array(aiHarnessKindSchema).optional(),
+  downloadable_ai_harnesses: z.array(aiHarnessKindSchema).optional(),
   checked_at: z.string(),
   workspace: runnerComponentSchema,
   codex_home: runnerComponentSchema,
@@ -1118,6 +1122,13 @@ export class RunnerClient {
     const failure = z.object({ error_code: z.string() }).safeParse(response);
     if (failure.success && failure.data.error_code === "CLEANUP_RUNTIME_ACTIVE") throw new AppError("APPLICATION_RUNTIME_BUSY");
     throw new AppError("RUNNER_UNAVAILABLE");
+  }
+
+  async prepareAgentPackage(input: z.infer<typeof prepareAgentPackageSchema>): Promise<AgentPackageProgress> {
+    const result = await this.request<unknown>("/agent-packages/prepare", "POST", prepareAgentPackageSchema.parse(input));
+    const parsed = agentPackageProgressSchema.safeParse(result);
+    if (!parsed.success) throw new AppError("RUNNER_UNAVAILABLE");
+    return parsed.data;
   }
 
   async agentRuntime(action?: AgentRuntimeAction): Promise<AgentRuntimeStatus> {

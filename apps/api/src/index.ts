@@ -200,6 +200,10 @@ export async function main(): Promise<void> {
     });
     stage = "services";
     await lifecycle.start();
+    // Package downloads may be offline. Keep login and the admin retry action available.
+    void boot.services.system.prepareInstalledAgent().catch(() => {
+      app.log.warn("Could not schedule the default Agent package");
+    });
     // Persist enabled Node compilation caches before a container can be stopped.
     const cacheStarted = performance.now();
     flushCompileCache();

@@ -296,6 +296,7 @@ export const errorMessages = {
 export const auditMessages = {
   "actions": {
     default_ai_harness_selected: "Agente predeterminado seleccionado",
+    initial_setup_completed: "Configuración inicial completada",
     agent_runtime_action_requested: "Solicitud de gestión del entorno de ejecución del agente",
     "web_search_settings_updated": "Ajustes de búsqueda web actualizados",
     organization_memory_settings_updated: "Configuración de la memoria de la organización actualizada",

@@ -206,6 +206,9 @@ test("the isolated model fixture requires authorization and prior context to ans
   for (const messages of [[user(second.prompt)], [user(first.prompt), user(second.prompt)]]) {
     assert.equal((await request(messages)).status, 400)
   }
+  const probe = await request([user("Please reply briefly with OK.")])
+  assert.equal(probe.status, 200)
+  assert.ok((await probe.text()).includes('"content":"OK"'))
   const begun = await request([user(first.prompt)])
   assert.equal(begun.status, 200)
   assert.ok((await begun.text()).includes(first.reply))

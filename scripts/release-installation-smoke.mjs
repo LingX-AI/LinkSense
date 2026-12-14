@@ -478,8 +478,22 @@ export async function runInstallationSmoke({ assetDirectory, edition, reportDire
         await delay(250)
       }
       const token = await verifyAccount(fixture)
+      const { initial_setup_required: setup } = await request("/system/bootstrap")
+      if (setup) {
+        const expires = performance.now() + 15 * 60_000
+        for (let start = true; ; start = false) {
+          const progress = await request("/admin/ai-harness-settings/prepare", {
+            method: "POST", token, body: { harness, start },
+          })
+          if (progress.status === "ready") break
+          assert.equal(progress.status, "preparing", "Agent package preparation failed")
+          assert.ok(performance.now() < expires, "Agent package preparation timed out")
+          await delay(1000)
+        }
+        await request("/admin/ai-harness-settings", { method: "PUT", token, body: { harness } })
+      }
       const { revision } = await request("/admin/model-provider-settings", { token })
-      await request("/admin/model-provider-settings", {
+      const saved = await request("/admin/model-provider-settings", {
         method: "PUT", token,
         body: {
           expected_revision: revision, default_model: harnessFixtureModel, title_model: harnessFixtureModel,
@@ -493,6 +507,12 @@ export async function runInstallationSmoke({ assetDirectory, edition, reportDire
           }],
         },
       })
+      if (setup) {
+        await request("/admin/initial-setup/complete", {
+          method: "POST", token, body: { harness, expected_revision: saved.settings.revision },
+        })
+        assert.equal((await request("/system/bootstrap")).initial_setup_required, false)
+      }
       await verifyHarnessTurns(request, token, harness, fixture.id, {
         afterFirstTurn: async () => {
           const originalWorkerId = await verifyHarnessWorker(previous, fixture.userId, harness)
