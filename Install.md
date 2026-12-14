@@ -189,6 +189,21 @@ use Codex. When rerunning a completed or interrupted installation, omit the
 override or pass the same installation value. Choose the model and configure its
 credentials separately in the administration UI.
 
+### Update the Agent runtime
+
+On a Docker installation with a trusted runtime signing key, open **Settings →
+Administration → Default Agent** to review component changes, install a verified
+runtime or return to the previous compatible version. The Controller checks for
+updates every six hours by default. Automatic installation is opt-in. New
+workers use the verified image while existing workspaces finish their tasks
+before switching. A rollback also turns off automatic installation.
+
+Repairing the same product image restores the selected runtime. A product
+upgrade with a new bundled Worker digest starts with that product's runtime
+and retains the update preferences. Older installations need a product upgrade
+to gain this feature. Host development and installations without a verification
+key display the bundled versions in read-only mode.
+
 Host development (`pnpm dev:host`) offers the same three Agents. It freezes the
 pinned DSH installation under `LINKSENSE_USER_DATA_ROOT/.dsh-runtime` on first
 start and reuses it while the pin is unchanged. That runtime then runs as your

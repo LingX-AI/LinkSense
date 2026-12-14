@@ -11,6 +11,13 @@ const kind = aiHarnessKindSchema.parse(process.env.LINKSENSE_AI_HARNESS ?? DEFAU
 const harness = createHarness(kind);
 ```
 
+The package's stable SemVer also identifies a separately released Agent
+Runtime. The Controller imports `@linksense/ai-adapter/versions` to read the
+bundled version without loading the execution SDKs. Each runtime is delivered
+as a signed Worker image digest. A change to the turn contract, runtime layout,
+tool protocol, or compatible history format requires a matching product
+release. See the [release procedure](../../.github/RELEASING.md#独立发布-agent-runtime).
+
 The factory creates an adapter, not a running session or a sandbox. The caller
 owns model credentials, workspace and network isolation, and tool authorization.
 Do not run the bridge on a privileged host or use a tool allowlist in place of

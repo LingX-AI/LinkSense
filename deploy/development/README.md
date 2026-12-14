@@ -157,7 +157,7 @@ use `.env` or their explicit Compose environment file.
 
 ## Container development and production parity
 
-When only the repository's pinned Codex version differs from the recorded image baseline, `pnpm dev` builds and caches a local Codex runtime on that verified Worker base. It installs the exact version declared by the current branch and builds the normal Worker image, including its version and runtime checks. The launcher verifies the remaining recipe bytes against the baseline's recorded source commit. Other runtime or vendor recipe changes still require baseline maintenance. This local runtime is used only by development; production builds and release baseline admission retain their existing checks.
+`pnpm dev` validates the same environment baseline as a product release and caches the current branch's pinned Codex CLI in a separate local image layer. The final Worker verifies the CLI version before accepting tasks. A CLI update reuses the heavy baseline. Changes to the baseline's runtime or vendor recipes still require maintenance.
 
 Run `pnpm dev:prepare` once to build images, prepare infrastructure and the database, synchronize source, and start every application until ready, warming runtime caches. Services remain running when preparation finishes; `pnpm dev` then attaches logs and source watching. Running `pnpm dev` directly also performs any missing preparation.
 

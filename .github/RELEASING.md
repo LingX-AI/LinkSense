@@ -70,7 +70,7 @@ GHCR 包必须允许匿名拉取。首次生成候选镜像后，组织所有者
 
 维护位置仍是本仓库的 GitHub Actions 和 GHCR，无需额外服务器。维护任务只有手动入口，不会因为日常代码推送或产品发版自动重建环境，也不会创建产品 Release。
 
-1. 修改 `deploy/baselines/Dockerfile.runtime`、运行时锁文件、Codex pin 或 `deploy/hardened/` 配方，合入 main 后等待 CI 和 Security（公开仓库包括 CodeQL）成功。
+1. 修改 `deploy/baselines/Dockerfile.runtime`、基础环境锁文件或 `deploy/hardened/` 配方，合入 main 后等待 CI 和 Security（公开仓库包括 CodeQL）成功。
 2. 由 `LINKSENSE_RELEASE_ACTOR` 运行 `Maintain image baselines`。它冻结厂商源摘要，原生构建四个运行环境和六个安全更新衍生镜像的两种架构，生成 SBOM/provenance，执行双架构扫描、存储升级测试和匿名可用性校验。
 3. 仅下载成功任务的 `verified-baseline` artifact，将 `images.lock.json` 放入 `deploy/baselines/`。用 `node deploy/baselines/tools/baseline-images.mjs verify-proof deploy/baselines/images.lock.json` 确认来源成功，再用 `node scripts/baseline-adoption.mjs --write` 同步三个应用 Dockerfile 的默认摘要。
 4. 提交清单和机械生成的 Docker 默认参数，运行相关测试后合入 main。清单是权威来源，部署测试会拒绝未同步的 Docker 默认值。直接 Docker/Compose 构建、开发启动和发布使用同一基线；无需在本地环境文件重复维护摘要。
@@ -79,6 +79,14 @@ GHCR 包必须允许匿名拉取。首次生成候选镜像后，组织所有者
 首次接入或调整基线后，可手动运行 `Verify application images`，在两种原生架构上构建全部五个应用镜像并检查关键命令、Codex pin 与 Web/API 共同构建标识。这个验证工作流不会推送镜像、创建标签或发布 Release；它不替代正式发版时的 SBOM/provenance 和最终镜像安全扫描。
 
 基线采用 `baseline-RUN_ID-ATTEMPT` 标签，与 `vMAJOR.MINOR.PATCH` 产品标签分离。基线扫描不代替产品发布时对最终 13 个镜像角色的重新扫描。详细边界见 [基线说明](../deploy/baselines/README.md)。
+
+## 独立发布 Agent Runtime
+
+首次上线时先按上节维护并采用已移出 Codex 的 Worker 基线，再发布包含独立更新支持的产品版本。产品发布前将同一 Ed25519 密钥对的公钥（SPKI DER，Base64）配置为仓库变量 `LINKSENSE_AGENT_RUNTIME_PUBLIC_KEY`，将私钥（PKCS#8 DER，Base64）保存在 Actions Secret `LINKSENSE_AGENT_RUNTIME_SIGNING_KEY`。只有公钥进入 Controller 镜像。未配置公钥的 Controller 继续使用产品内置运行时。轮换签名密钥需要先部署包含新信任公钥的 Controller。
+
+1. 在 `packages/ai-adapter/package.json` 递增独立的稳定 SemVer，同步组件版本、依赖锁与补丁。需要改变任务协议、工具协议、运行目录布局或双向历史兼容性时，先更新共享兼容声明并发布匹配的产品版本。
+2. 由 `LINKSENSE_RELEASE_ACTOR` 在通过 CI 与 Security 的 `main` 提交上手动运行 `Publish Agent Runtime`，填写给管理员的更新说明。流程在原生 amd64 和 arm64 上构建并验证 Worker，以当前产品和上一兼容运行时的临时历史执行 Codex、Pi、DSH 续聊和回退测试，并依照应用镜像策略扫描两个架构。
+3. 发布的 `agent-runtime-vX.Y.Z` 含签名清单 `agent-runtime.json`。清单固定多架构 `linksense-worker` 的 SHA256，GitHub 最新产品入口继续指向 `vX.Y.Z`。国内 ACR 复用[现有镜像同步脚本](../docs/development/acr-image-mirror.md)，传入同一版本资产 `agent-runtime-mirror.env` 作为 `--manifest`，按原始摘要复制 Worker。
 
 ## 首次导入时准备干净快照
 
