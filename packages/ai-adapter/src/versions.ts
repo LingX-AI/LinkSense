@@ -1,3 +1,5 @@
+import metadata from "../package.json" with { type: "json" };
+
 export const AI_HARNESS_VERSIONS = {
   specification: "1.0.209",
   adapters: {
@@ -11,4 +13,9 @@ export const AI_HARNESS_VERSIONS = {
     dsh: "0.2.2-rc.5",
   },
   agUi: "1.0",
+} as const;
+
+export const AGENT_RUNTIME_VERSION = {
+  version: metadata.version,
+  components: AI_HARNESS_VERSIONS,
 } as const;

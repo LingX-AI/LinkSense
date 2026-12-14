@@ -1,12 +1,17 @@
 {
   "name": "@linksense/ai-adapter",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "license": "CPAL-1.0",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {
+    "./versions": {
+      "development": "./src/versions.ts",
+      "types": "./dist/versions.d.ts",
+      "import": "./dist/versions.js"
+    },
     ".": {
       "development": "./src/index.ts",
       "types": "./dist/index.d.ts",

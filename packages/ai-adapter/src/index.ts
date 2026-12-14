@@ -19,7 +19,7 @@ export {
   type AiHarness,
   type AiHarnessSettings,
 } from "./registry.js";
-export { AI_HARNESS_VERSIONS } from "./versions.js";
+export { AGENT_RUNTIME_VERSION, AI_HARNESS_VERSIONS } from "./versions.js";
 export { openPiSession } from "./pi-session.js";
 
 export type { HarnessV1, HarnessV1ResumeSessionState, HarnessV1Session, HarnessV1StreamPart } from "@ai-sdk/harness";
