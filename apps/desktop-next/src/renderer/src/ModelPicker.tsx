@@ -1,12 +1,12 @@
-import { Fragment, useRef, useState } from 'react'
+import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { Agent, AgentConfigOption, AgentId, AgentStatus } from '../../shared/protocol'
-import { useDismiss } from './Menu'
-import { IconBolt, IconCheck, IconChevronDown, IconChevronRight } from './icons'
+import { ReasoningModelPicker } from './ReasoningModelPicker'
 import {
   displayedCurrentModel,
   displayedModelChoices,
   isDefaultModelChoice,
+  selectableEfforts,
 } from './modelPresentation'
 
 type SelectOption = Extract<AgentConfigOption, { type: 'select' }>
@@ -22,6 +22,7 @@ interface Props {
   statusByAgent: Partial<Record<AgentId, AgentStatus | null>>
   /** False until a project exists; sessions (and so models) need one. */
   hasChat: boolean
+  onManage: () => void
   busy: boolean
   onSetConfig: (agent: AgentId, configId: string, value: string | boolean) => void
 }
@@ -38,298 +39,54 @@ function isFastOption(option: AgentConfigOption): option is FastOption {
   )
 }
 
-/** Model names the way the vendors' own apps show them: "GPT-5.6-Sol" → "5.6 Sol". */
-export function displayName(name: string): string {
-  return name.startsWith('GPT-') ? name.slice(4).replace(/-/g, ' ') : name
+function fastControl(fast: FastOption | undefined, set: (value: boolean | string) => void) {
+  if (!fast) return
+  if (fast.type === 'boolean') {
+    return { enabled: fast.current_value, toggle: () => set(!fast.current_value) }
+  }
+  if (!['on', 'off'].every(value => fast.options.some(o => !o.disabled && o.value === value))) return
+  const enabled = fast.current_value === 'on'
+  return { enabled, toggle: () => set(enabled ? 'off' : 'on') }
 }
 
-const current = (o: SelectOption) => o.options.find((v) => v.value === o.current_value)
-const currentName = (o: SelectOption) => displayName(current(o)?.name ?? o.current_value)
-const currentModelName = (agent: AgentId, option: SelectOption) =>
-  displayName(displayedCurrentModel(agent, option)?.name ?? option.current_value)
-
-/** Configures the model and effort for the current task's runtime. */
+/** Native sessions advertise the model, effort levels and optional fast mode independently. */
 export function ModelPicker({
-  agents,
-  agent,
-  optionsByAgent,
-  statusByAgent,
-  hasChat,
-  busy,
-  onSetConfig,
+  agents, agent, optionsByAgent, statusByAgent, hasChat, busy, onSetConfig, onManage,
 }: Props) {
   const { t } = useTranslation()
-  const [open, setOpen] = useState(false)
-  const [view, setView] = useState<'main' | 'models'>('main')
-  const ref = useRef<HTMLDivElement>(null)
-  useDismiss(ref, open, () => setOpen(false))
-
-  const available = agents.filter((a) => a.available)
-  if (available.length === 0 || !agent) return null
-
-  const agentName = (id: AgentId) => agents.find((a) => a.id === id)?.name ?? id
-  const options = optionsByAgent[agent] ?? null
+  const options = agent ? optionsByAgent[agent] ?? null : null
   const model = findSelect(options, 'model')
+  const choices = useMemo(() => {
+    if (!agent || !model) return []
+    return displayedModelChoices(agent, model).map(choice =>
+      isDefaultModelChoice(choice) ? { ...choice, name: t('chat.model.defaultModel') } : choice)
+  }, [agent, model, t])
+  if (!agent || !agents.some(a => a.available)) return null
+  const name = agents.find(a => a.id === agent)?.name ?? agent
+  const current = model && displayedCurrentModel(agent, model)
   const effort = findSelect(options, 'thought_level')
   const fast = options?.find(isFastOption)
-  const fastOn = fast?.type === 'select' ? fast.options.find((option) => option.value === 'on') : null
-  const fastOff =
-    fast?.type === 'select' ? fast.options.find((option) => option.value === 'off') : null
-  const fastEnabled =
-    fast?.type === 'boolean'
-      ? fast.current_value
-      : fast?.type === 'select' && fastOn
-        ? fast.current_value === fastOn.value
-        : false
-  const canToggleFast =
-    fast?.type === 'boolean' || (fast?.type === 'select' && !!fastOn && !!fastOff)
-
-  const title = (
-    <>
-      <span>{model ? currentModelName(agent, model) : agentName(agent)}</span>
-      {effort && <span className="mp-accent">{currentName(effort)}</span>}
-    </>
-  )
+  const status = !hasChat ? t('chat.model.addProject')
+    : statusByAgent[agent]?.state === 'exited' ? t('chat.model.unavailableAgent', { name })
+    : !options ? t('chat.model.startingAgent', { name })
+    : !choices.length ? t('chat.model.notAvailable') : undefined
 
   return (
-    <div className="menu" ref={ref}>
-      <button
-        type="button"
-        data-tooltip={t('chat.model.choose')}
-        className={`pill pill-model${open ? ' pill-open' : ''}`}
-        aria-haspopup="dialog"
-        aria-expanded={open}
-        disabled={busy}
-        aria-label={t('chat.model.triggerAria', {
-          model: model ? currentModelName(agent, model) : agentName(agent),
-          effort: effort
-            ? t('chat.model.effortSuffix', { effort: currentName(effort) })
-            : '',
-          fast: fast
-            ? t(
-                fastEnabled
-                  ? 'chat.model.fastOnSuffix'
-                  : 'chat.model.fastOffSuffix',
-              )
-            : '',
-        })}
-        onClick={() => {
-          setView('main')
-          setOpen((o) => !o)
-        }}
-      >
-        <IconBolt
-          size={15}
-          className={`pill-bolt${fastEnabled ? ' is-fast' : ''}`}
-          aria-hidden="true"
-        />
-        <span className="pill-label">{title}</span>
-        <IconChevronDown size={12} className="pill-chevron" />
-      </button>
-
-      {open && (
-        <div className={`popover popover-top popover-end mp mp-${view}`} role="dialog">
-          {view === 'main' ? (
-            <>
-              <div className={`mp-head${fast ? ' has-fast' : ''}`}>
-                {fast && (
-                  <span className="mp-fast-wrap">
-                    <button
-                      type="button"
-                      data-tooltip-ignore="true"
-                      className={`mp-fast${fastEnabled ? ' is-on' : ''}`}
-                      disabled={busy || !canToggleFast}
-                      aria-pressed={fastEnabled}
-                      aria-label={
-                        fastEnabled
-                          ? t('chat.model.turnOffFast')
-                          : t('chat.model.turnOnFast')
-                      }
-                      onClick={() => {
-                        if (!canToggleFast) return
-                        const value =
-                          fast.type === 'boolean'
-                            ? !fast.current_value
-                            : fastEnabled
-                              ? fastOff!.value
-                              : fastOn!.value
-                        onSetConfig(agent, fast.id, value)
-                      }}
-                    >
-                      <IconBolt size={17} />
-                    </button>
-                    <span className="mp-fast-tooltip" role="tooltip">
-                      <strong>{fast.name}</strong>
-                      <span>
-                        {fast.description ?? t('chat.model.fastDescription')}
-                      </span>
-                    </span>
-                  </span>
-                )}
-                <button
-                  type="button"
-                  className="mp-model-link"
-                  onClick={() => setView('models')}
-                  title={t('chat.model.change')}
-                >
-                  <span className="mp-title">{title}</span>
-                  <IconChevronRight size={15} className="mp-caret" />
-                </button>
-              </div>
-              {effort && effort.options.length > 1 ? (
-                <EffortSlider
-                  option={effort}
-                  busy={busy}
-                  onChange={(value) => onSetConfig(agent, effort.id, value)}
-                />
-              ) : (
-                <div className="mp-note">
-                  {!hasChat
-                    ? t('chat.model.addProject')
-                    : statusByAgent[agent]?.state === 'exited'
-                      ? t('chat.model.unavailableAgent', {
-                          name: agentName(agent),
-                        })
-                      : options === null
-                        ? t('chat.model.startingAgent', {
-                            name: agentName(agent),
-                          })
-                        : null}
-                </div>
-              )}
-            </>
-          ) : (
-            <div className="mp-model-list">
-              {model ? displayedModelChoices(agent, model).map(choice => {
-                const isDefault = isDefaultModelChoice(choice)
-                return (
-                  <Fragment key={choice.value}>
-                    <ModelItem
-                      label={isDefault ? t('chat.model.defaultModel') : displayName(choice.name)}
-                      description={isDefault ? choice.description : undefined}
-                      title={choice.description}
-                      checked={choice.value === displayedCurrentModel(agent, model)?.value}
-                      disabled={choice.disabled}
-                      onSelect={() => {
-                        setOpen(false)
-                        if (choice.value !== model.current_value) onSetConfig(agent, model.id, choice.value)
-                      }}
-                    />
-                    {isDefault && <div className="popover-separator" />}
-                  </Fragment>
-                )
-              }) : (
-                <div className="mp-note">
-                  {statusByAgent[agent]?.state === 'exited' ? t('chat.model.notAvailable') : t('chat.model.starting')}
-                </div>
-              )}
-            </div>
-          )}
-        </div>
-      )}
-    </div>
-  )
-}
-
-function ModelItem({
-  label,
-  description,
-  title,
-  checked,
-  disabled,
-  onSelect,
-}: {
-  label: string
-  description?: string
-  title?: string
-  checked: boolean
-  disabled?: boolean
-  onSelect: () => void
-}) {
-  return (
-    <button
-      type="button"
-      role="menuitemradio"
-      aria-checked={checked}
-      className={`popover-item${checked ? ' checked' : ''}`}
-      disabled={disabled}
-      title={title}
-      onClick={onSelect}
-    >
-      <span className="popover-item-body">
-        <span className="popover-item-label">{label}</span>
-        {description && <span className="popover-item-desc">{description}</span>}
-      </span>
-      {checked && <IconCheck size={15} className="popover-item-check" />}
-    </button>
-  )
-}
-
-// Deterministic particles keep the energy field alive without reflow or random flicker.
-
-/**
- * The effort slider. Every stop is one value the agent advertised for its effort option,
- * in the agent's order; nothing about the scale is assumed. The thumb, the fill and the
- * stop marks share one geometry, so a stop's mark is exactly where the thumb lands on it.
- * The real <input type="range"> sits on top, invisible, for pointer and keyboard; a drag
- * is previewed locally and sent to the agent once, when it ends.
- */
-function EffortSlider({
-  option,
-  busy,
-  onChange,
-}: {
-  option: SelectOption
-  busy: boolean
-  onChange: (value: string) => void
-}) {
-  const stops = option.options
-  const count = stops.length
-  const current = Math.max(
-    0,
-    stops.findIndex((o) => o.value === option.current_value),
-  )
-  const [preview, setPreview] = useState<number | null>(null)
-  const index = preview ?? current
-  const commit = () => {
-    if (preview !== null && preview !== current) onChange(stops[preview].value)
-    setPreview(null)
-  }
-  const at = (i: number) => (count > 1 ? i / (count - 1) : 1)
-  const label = (i: number) => stops[i]?.name ?? ''
-
-  return (
-    <div className="effort" style={{ '--pct': at(index) } as React.CSSProperties}>
-      <div className="effort-track" aria-hidden="true">
-        <div className="effort-fill" />
-        {stops.map((o, i) => (
-          <span
-            key={o.value}
-            className={`effort-stop${i <= index ? ' is-reached' : ''}${i === index ? ' is-current' : ''}`}
-            style={{ '--at': at(i) } as React.CSSProperties}
-          />
-        ))}
-        <div className="effort-thumb" />
-      </div>
-      <input
-        type="range"
-        min={0}
-        max={Math.max(0, count - 1)}
-        step={1}
-        value={index}
-        disabled={busy}
-        aria-label={option.name}
-        aria-valuetext={stops[index]?.description ?? label(index)}
-        title={stops[index]?.description ?? label(index)}
-        onChange={(e) => setPreview(Number(e.target.value))}
-        onPointerUp={commit}
-        onKeyUp={commit}
-        onBlur={commit}
-      />
-      <div className="effort-ends" aria-hidden="true">
-        <span>{label(0)}</span>
-        <span>{label(count - 1)}</span>
-      </div>
-    </div>
+    <ReasoningModelPicker
+      label={current?.name || model?.current_value || name}
+      selected={current?.value}
+      choices={choices}
+      disabled={busy}
+      status={status}
+      onSelect={value => { if (model) onSetConfig(agent, model.id, value) }}
+      onManage={onManage}
+      effort={effort?.current_value}
+      efforts={effort && selectableEfforts(effort).map(stop => ({
+        value: stop.value,
+        name: t(`chat.model.levels.${stop.value}`, { defaultValue: stop.name }),
+        select: () => onSetConfig(agent, effort.id, stop.value),
+      }))}
+      fast={fast && fastControl(fast, value => onSetConfig(agent, fast.id, value))}
+    />
   )
 }

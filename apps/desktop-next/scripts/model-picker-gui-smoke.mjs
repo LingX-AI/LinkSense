@@ -1,0 +1,117 @@
+// Exercise the actual Electron picker, Core and bundled Codex without submitting a turn.
+/* global window, localStorage, document */
+import assert from 'node:assert/strict'
+import { createRequire } from 'node:module'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { _electron } from 'playwright'
+
+const require = createRequire(import.meta.url)
+const root = join(import.meta.dirname, '..')
+
+async function exercise(count) {
+  const dataDir = await mkdtemp(join(tmpdir(), 'linksense-model-picker-'))
+  const env = { ...process.env, LINKSENSE_DATA_DIR: dataDir }
+  delete env.ELECTRON_RUN_AS_NODE
+  delete env.ELECTRON_RENDERER_URL
+  delete env.LINKSENSE_CORE_BIN
+  let app
+  try {
+    app = await _electron.launch({ executablePath: require('electron'), args: [root], env })
+    const page = await app.firstWindow()
+    page.setDefaultTimeout(15000)
+    const errors = []
+    page.on('pageerror', e => errors.push(e.name))
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(900, 700))
+    await page.locator('.task-welcome').waitFor()
+    const models = Array.from({ length: count }, (_, i) => ({
+      id: 'fixture-' + i, name: i === 2 ? 'Extended-'.repeat(8) + i : 'Workspace ' + i,
+    }))
+    if (count) {
+      await page.evaluate(async choices => {
+        await window.linksense.saveModelProviders({
+          activeId: 'fixture', followServerModel: false,
+          providers: [{ id: 'fixture', name: 'Fixture', baseUrl: 'http://127.0.0.1:1/v1',
+            defaultModel: choices[0].id, models: choices }],
+        })
+      }, models)
+    }
+    await page.evaluate(() => localStorage.setItem('linksense.language', 'en-US'))
+    await page.reload()
+    const draft = page.locator('.composer-area textarea')
+    await draft.fill('Keep this unsent draft')
+    const trigger = page.locator('.pill-model')
+    if (count) await trigger.filter({ hasText: models[0].name }).waitFor()
+    else await trigger.locator('.mp-level').waitFor()
+    await trigger.click()
+    const panel = page.locator('.mp')
+    const rows = panel.locator('.mp-model-list button')
+    await panel.waitFor()
+    assert.equal(await rows.filter({ has: page.locator('.popover-item-check') }).count(), 1)
+    if (count) assert.equal(await rows.count(), count)
+    const search = panel.getByRole('searchbox')
+    if (count === 1) {
+      assert.equal(await search.count(), 0)
+      assert.equal(await panel.getByRole('slider').count(), 0)
+      assert.equal(await panel.locator('.mp-note').count(), 0)
+      await page.keyboard.press('Escape')
+      await panel.waitFor({ state: 'hidden' })
+      assert.ok(await trigger.evaluate(button => button === document.activeElement))
+      await trigger.click()
+      await panel.locator('.mp-manage').click()
+      await page.locator('#settings-panel-models').waitFor()
+      await page.locator('.sidebar-back-to-app').click()
+    } else if (count > 1) {
+      assert.ok(await search.evaluate(input => document.activeElement === input))
+      assert.ok(await panel.evaluate(node => node.scrollWidth === node.clientWidth))
+      await search.fill('unlisted')
+      assert.equal(await rows.count(), 0)
+      await panel.getByRole('status').waitFor()
+      await search.fill('FIXTURE-2')
+      assert.equal(await rows.count(), 1)
+      await page.keyboard.press('ArrowDown')
+      assert.ok(await rows.first().evaluate(button => button === document.activeElement))
+      await page.keyboard.press('Enter')
+      await panel.waitFor({ state: 'hidden' })
+      await trigger.filter({ hasText: models[2].name }).waitFor()
+      await trigger.click()
+      await panel.waitFor()
+      assert.equal(await search.inputValue(), '')
+      assert.equal(await rows.nth(2).getAttribute('aria-pressed'), 'true')
+      await search.fill('fixture-8')
+      await search.press('Enter')
+      await trigger.filter({ hasText: models[8].name }).waitFor()
+      await trigger.click()
+      await page.waitForFunction(() => {
+        const row = document.querySelector('.mp-model-list button[aria-pressed=true]')
+        if (!row) return false
+        const bounds = row.parentElement.getBoundingClientRect()
+        const { top, bottom } = row.getBoundingClientRect()
+        return top >= bounds.top - 1 && bottom <= bounds.bottom + 1
+      }, undefined, { timeout: 2000 })
+      await page.locator('.task-welcome').click({ position: { x: 3, y: 3 } })
+      await panel.waitFor({ state: 'hidden' })
+    } else {
+      const slider = page.getByRole('slider')
+      const level = await slider.getAttribute('aria-valuetext')
+      await slider.focus()
+      await page.keyboard.press(await slider.inputValue() === '0' ? 'ArrowRight' : 'ArrowLeft')
+      await page.waitForFunction(value =>
+        document.querySelector('.pill-model:not(:disabled)') &&
+        document.querySelector('input[type=range]')?.getAttribute('aria-valuetext') !== value, level)
+      const changed = await slider.getAttribute('aria-valuetext')
+      assert.ok(changed && changed !== level)
+      await page.keyboard.press('Escape')
+      await trigger.filter({ hasText: changed }).waitFor()
+    }
+    assert.equal(await draft.inputValue(), 'Keep this unsent draft')
+    assert.deepEqual(errors, [])
+    console.log('Model menu passed', count || 'native')
+  } finally {
+    await app?.close()
+    await rm(dataDir, { recursive: true, force: true })
+  }
+}
+
+for (const count of [1, 9, 0]) await exercise(count)

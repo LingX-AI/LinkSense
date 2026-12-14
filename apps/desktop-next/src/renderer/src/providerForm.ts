@@ -1,0 +1,143 @@
+import { z } from 'zod'
+import type { DiscoverModelsInput, ModelProviderModel, ModelProviderSettingsSummary, ModelProviderSummary, SaveModelProviderItem, SaveModelProvidersInput } from '../../shared/model-providers'
+
+export type DraftState = 'clean' | 'dirty' | 'saving'
+export interface ProviderDraft extends SaveModelProviderItem {
+  apiKey: string
+  clearKey: boolean
+  original?: ModelProviderSummary
+}
+
+// Local validation for inline feedback. Main still validates each IPC request.
+const httpUrl = z.url({ protocol: /^https?$/u })
+export function cleanSettingsUrl(value: string, kind: 'server' | 'provider'): string | null {
+  const parsed = httpUrl.safeParse(value.trim())
+  if (!parsed.success || /[?#]/u.test(parsed.data)) return null
+  const url = new URL(parsed.data)
+  if (url.username || url.password) return null
+  if (kind === 'server') return url.pathname === '/' ? url.origin : null
+  return url.href.replace(/\/+$/u, '')
+}
+
+// Older manual configurations could keep their default outside the saved list.
+export function configuredModels(provider?: ModelProviderSummary): ModelProviderModel[] {
+  if (!provider) return []
+  const { defaultModel, models } = provider
+  return !defaultModel || models.some(model => model.id === defaultModel)
+    ? models : [{ id: defaultModel, name: defaultModel }, ...models]
+}
+
+export function providerNameFor(draft: ProviderDraft): string {
+  const base = cleanSettingsUrl(draft.baseUrl, 'provider')
+  return draft.name.trim() || (base ? new URL(base).host.slice(0, 120) : '')
+}
+
+// Discovery may enrich a selection but must never opt the user into additional models.
+export function providerSelection(draft: ProviderDraft, available: ModelProviderModel[]): ModelProviderModel[] {
+  if (!available.length || !draft.models.length) return draft.models
+  const catalog = new Map(available.map(model => [model.id, model]))
+  return draft.models.map(model => {
+    const current = catalog.get(model.id)
+    return current ? { ...model, ...current } : model
+  })
+}
+
+export function draftForProvider(provider?: ModelProviderSummary): ProviderDraft {
+  return {
+    id: provider?.id ?? crypto.randomUUID(),
+    name: provider?.name ?? '',
+    baseUrl: provider?.baseUrl ?? '',
+    defaultModel: provider?.defaultModel ?? '',
+    models: configuredModels(provider),
+    original: provider,
+    apiKey: '',
+    clearKey: false,
+  }
+}
+
+export function hasProviderChanges(draft: ProviderDraft): boolean {
+  const original = draft.original
+  const models = configuredModels(original)
+  return draft.clearKey || draft.apiKey !== '' || draft.name !== (original?.name ?? '') ||
+    (cleanSettingsUrl(draft.baseUrl, 'provider') ?? draft.baseUrl) !== (original?.baseUrl ?? '') ||
+    draft.defaultModel !== (original?.defaultModel ?? '') || draft.models.length !== models.length ||
+    draft.models.some((model, i) => models[i].id !== model.id || models[i].name !== model.name ||
+      models[i].supportsImageInput !== model.supportsImageInput || models[i].contextWindow !== model.contextWindow ||
+      models[i].maxOutputTokens !== model.maxOutputTokens)
+}
+
+export function updateProviderUrl(draft: ProviderDraft, baseUrl: string): ProviderDraft {
+  const before = cleanSettingsUrl(draft.baseUrl, 'provider')
+  return before && before === cleanSettingsUrl(baseUrl, 'provider')
+    ? { ...draft, baseUrl }
+    : { ...draft, baseUrl, apiKey: '', models: [], defaultModel: '', clearKey: false }
+}
+
+export function credentialRequired(draft: ProviderDraft): boolean {
+  return !!draft.original?.apiKeyConfigured && !draft.apiKey && !draft.clearKey &&
+    cleanSettingsUrl(draft.baseUrl, 'provider') !== draft.original.baseUrl
+}
+
+export function endpointFor(draft: ProviderDraft): DiscoverModelsInput {
+  return {
+    baseUrl: draft.baseUrl,
+    ...(draft.clearKey ? { apiKey: '' } : draft.apiKey || !draft.original
+      ? { apiKey: draft.apiKey } : { providerId: draft.id }),
+  }
+}
+
+export function providerItem(draft: ProviderDraft): SaveModelProviderItem {
+  const { id, baseUrl, defaultModel, models } = draft
+  const { apiKey } = endpointFor(draft)
+  return { id, name: providerNameFor(draft), baseUrl, defaultModel, models, ...(apiKey !== undefined ? { apiKey } : {}) }
+}
+
+export function providerFailure(error: unknown, action: 'load' | 'save' | 'discover'): string {
+  const message = error instanceof Error ? error.message : String(error)
+  if (message.includes('MODEL_PROVIDER_ENDPOINT_CHANGED')) return 'models.endpointChanged'
+  if (message.includes('MODEL_PROVIDER_KEY_UNAVAILABLE')) return 'models.keyUnavailable'
+  if (message.includes('MODEL_PROVIDER_SETTINGS_UNREADABLE')) return 'models.unreadable'
+  if (message.includes('MODEL_PROVIDER_SAVE_BUSY')) return 'nav.saving'
+  if (action === 'discover') {
+    if (/HTTP (401|403)\b/u.test(message)) return 'modelProbe.unauthorized'
+    if (message.includes('The server returned no models')) return 'providerForm.noModels'
+    return 'providerForm.discoveryFailed'
+  }
+  return action === 'save' ? 'providerForm.saveFailed' : 'models.unreadable'
+}
+
+export function discoveryFailure(error: unknown): { key: string; manual: boolean } {
+  const message = error instanceof Error ? error.message : String(error)
+  if (/HTTP (404|405|501)\b/u.test(message)) return { key: 'modelDiscovery.unsupported', manual: true }
+  if (message.includes('MODEL_PROVIDER_DISCOVERY_TIMEOUT')) return { key: 'modelDiscovery.timeout', manual: false }
+  if (message.includes('MODEL_PROVIDER_DISCOVERY_TOO_LARGE')) return { key: 'modelDiscovery.tooLarge', manual: true }
+  const key = providerFailure(error, 'discover')
+  return key === 'providerForm.discoveryFailed'
+    ? { key: 'modelDiscovery.failed', manual: false }
+    : { key, manual: key === 'providerForm.noModels' }
+}
+
+export function instanceFailure(error: unknown): { key: string; version?: string } {
+  const message = error instanceof Error ? error.message : String(error)
+  const version = /LinkSense requires desktop (\d+\.\d+\.\d+) or newer/u.exec(message)?.[1]
+  if (version) return { key: 'providerForm.upgrade', version }
+  return { key: message.includes('timed out') ? 'providerForm.timeout' : 'providerForm.checkFailed' }
+}
+
+export const toSaveItems = (providers: ModelProviderSummary[]): SaveModelProviderItem[] =>
+  providers.map((provider) => ({
+    id: provider.id,
+    name: provider.name,
+    baseUrl: provider.baseUrl,
+    defaultModel: provider.defaultModel,
+    models: provider.models,
+  }))
+
+export function saveProviderDraft(settings: ModelProviderSettingsSummary, draft: ProviderDraft): SaveModelProvidersInput {
+  const providers = toSaveItems(settings.providers)
+  const index = providers.findIndex(provider => provider.id === draft.id)
+  if (index < 0) providers.push(providerItem(draft))
+  else providers[index] = providerItem(draft)
+  const activeId = index < 0 ? settings.activeId ?? draft.id : settings.activeId
+  return { providers, activeId, followServerModel: settings.followServerModel }
+}

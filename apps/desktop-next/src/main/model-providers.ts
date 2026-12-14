@@ -1,7 +1,15 @@
 import { chmodSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { randomUUID } from 'node:crypto'
 import path from 'node:path'
+import {
+  codexModelReasoningCatalogEntrySchema, modelContextWindowSchema,
+  modelIdentifierSchema, reasoningEffortSchema,
+} from '@linksense/shared'
+import { z } from 'zod'
+import { modelProviderModelSchema } from '../shared/model-providers.ts'
 import type {
   DiscoverModelsInput,
+  ModelProbeResult,
   ModelProviderConfig,
   ModelProviderModel,
   ModelProviderSettings,
@@ -16,6 +24,68 @@ export const modelRelayUrlEnvironmentKey = 'LINKSENSE_MODEL_RELAY_URL'
 
 const providerIdPattern = /^[A-Za-z0-9][A-Za-z0-9_-]{0,119}$/
 const modelsFile = 'model-providers.json'
+
+interface ModelKeyStorage {
+  isAsyncEncryptionAvailable(): Promise<boolean>
+  encryptStringAsync(plaintext: string): Promise<Buffer>
+  decryptStringAsync(ciphertext: Buffer): Promise<{ result: string }>
+  getSelectedStorageBackend(): string
+}
+
+const providerSecret = z.strictObject({
+  id: z.string(),
+  baseUrl: z.string(),
+  apiKey: z.string().min(1),
+})
+
+const providerEndpoint = z.object({
+  baseUrl: z.string(),
+  apiKey: z.string().optional(),
+})
+const saveInput = z.object({
+  activeId: z.string().nullable(),
+  followServerModel: z.boolean().optional(),
+  providers: z.array(providerEndpoint.extend({
+    id: z.string(),
+    name: z.string(),
+    defaultModel: z.string(),
+    models: z.array(modelProviderModelSchema),
+  })),
+})
+const discoveryInput = z.strictObject({
+  baseUrl: z.string().trim().min(1).max(4096),
+  apiKey: z.string().max(8192).regex(/^[^\r\n]*$/u).optional(),
+  providerId: z.string().regex(providerIdPattern).optional(),
+})
+const probeInput = discoveryInput.extend({ model: modelIdentifierSchema })
+
+async function withKeyStorage<T>(
+  storage: ModelKeyStorage | undefined,
+  operation: (storage: ModelKeyStorage) => Promise<T>,
+): Promise<T> {
+  try {
+    if (!storage || !(await storage.isAsyncEncryptionAvailable()) ||
+        (process.platform === 'linux' && storage.getSelectedStorageBackend() === 'basic_text')) {
+      throw new Error('MODEL_PROVIDER_KEY_UNAVAILABLE')
+    }
+    return await operation(storage)
+  } catch {
+    // Platform failures can include details that must never reach IPC or logs.
+    throw new Error('MODEL_PROVIDER_KEY_UNAVAILABLE')
+  }
+}
+
+async function readProviderKey(provider: ModelProviderConfig, storage?: ModelKeyStorage): Promise<string> {
+  const ciphertext = provider.encryptedApiKey
+  if (!ciphertext) return provider.apiKey
+  return withKeyStorage(storage, async keychain => {
+    const { result } = await keychain.decryptStringAsync(Buffer.from(ciphertext, 'base64'))
+    const secret = providerSecret.parse(JSON.parse(result))
+    if (secret.id !== provider.id || secret.baseUrl !== provider.baseUrl)
+      throw new Error('MODEL_PROVIDER_KEY_UNAVAILABLE')
+    return secret.apiKey
+  })
+}
 
 export function modelProvidersPath(dataDir: string): string {
   return path.join(dataDir, modelsFile)
@@ -37,24 +107,28 @@ function normalizeBaseUrl(value: string): string {
     throw new Error('Model provider URL must use http or https')
   if (url.username || url.password || url.search || url.hash)
     throw new Error('Model provider URL must not contain credentials, query or hash')
-  return trimmed
+  return url.toString().replace(/\/+$/u, '')
 }
 
-function normalizeModels(value: unknown): ModelProviderModel[] {
+// Older local catalogs allow hand-entered identifiers and names absent from /models.
+const storedModel = modelProviderModelSchema.extend({
+  id: z.string().trim().min(1),
+  name: z.string().trim().catch(''),
+})
+
+function normalizeModels(
+  value: unknown,
+  schema: z.ZodType<ModelProviderModel> = storedModel,
+): ModelProviderModel[] {
   if (!Array.isArray(value)) return []
   const seen = new Set<string>()
   const models: ModelProviderModel[] = []
   for (const candidate of value) {
-    if (!candidate || typeof candidate !== 'object') continue
-    const record = candidate as Record<string, unknown>
-    if (typeof record.id !== 'string' || !record.id.trim()) continue
-    const id = record.id.trim()
-    if (seen.has(id)) continue
-    seen.add(id)
-    models.push({
-      id,
-      name: typeof record.name === 'string' && record.name.trim() ? record.name.trim() : id,
-    })
+    const parsed = schema.safeParse(candidate)
+    if (!parsed.success || seen.has(parsed.data.id)) continue
+    const model = parsed.data
+    seen.add(model.id)
+    models.push(model.name ? model : { ...model, name: model.id })
   }
   return models
 }
@@ -76,6 +150,7 @@ function normalizeProvider(value: unknown): ModelProviderConfig | null {
     name: record.name.trim().slice(0, 120),
     baseUrl,
     apiKey: typeof record.apiKey === 'string' ? record.apiKey : '',
+    ...(typeof record.encryptedApiKey === 'string' ? { encryptedApiKey: record.encryptedApiKey } : {}),
     defaultModel: typeof record.defaultModel === 'string' ? record.defaultModel.trim() : '',
     models: normalizeModels(record.models),
   }
@@ -84,11 +159,15 @@ function normalizeProvider(value: unknown): ModelProviderConfig | null {
 export function loadModelProviderSettings(dataDir: string): ModelProviderSettings {
   try {
     const raw = JSON.parse(readFileSync(modelProvidersPath(dataDir), 'utf8')) as unknown
-    if (!raw || typeof raw !== 'object') return emptySettings()
+    if (!raw || typeof raw !== 'object') throw new Error('Invalid model provider settings')
     const record = raw as Record<string, unknown>
-    const providers = Array.isArray(record.providers)
-      ? record.providers.map(normalizeProvider).filter((p): p is ModelProviderConfig => p !== null)
-      : []
+    if (!Array.isArray(record.providers)) throw new Error('Invalid model provider settings')
+    const providers = record.providers.map(value => {
+      const provider = normalizeProvider(value)
+      if (!provider || (Object.hasOwn(value, 'encryptedApiKey') && !provider.encryptedApiKey))
+        throw new Error('Invalid model provider settings')
+      return provider
+    })
     const activeId =
       typeof record.activeId === 'string' && providers.some((p) => p.id === record.activeId)
         ? record.activeId
@@ -98,20 +177,29 @@ export function loadModelProviderSettings(dataDir: string): ModelProviderSetting
       followServerModel: record.followServerModel !== false,
       providers,
     }
-  } catch {
-    return emptySettings()
+  } catch (error) {
+    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return emptySettings()
+    throw new Error('MODEL_PROVIDER_SETTINGS_UNREADABLE')
   }
 }
 
-export function saveModelProviderSettings(
+export async function saveModelProviderSettings(
   dataDir: string,
   settings: ModelProviderSettings,
-): void {
+  storage: ModelKeyStorage,
+): Promise<void> {
+  const providers = await Promise.all(settings.providers.map(async provider => {
+    const { apiKey, ...entry } = provider
+    if (!apiKey) return entry
+    const plaintext = JSON.stringify({ id: provider.id, baseUrl: provider.baseUrl, apiKey })
+    const encrypted = await withKeyStorage(storage, keychain => keychain.encryptStringAsync(plaintext))
+    return { ...entry, encryptedApiKey: encrypted.toString('base64') }
+  }))
   mkdirSync(dataDir, { recursive: true })
   const file = modelProvidersPath(dataDir)
-  const temp = `${file}.${process.pid}.tmp`
+  const temp = `${file}.${randomUUID()}.tmp`
   try {
-    writeFileSync(temp, `${JSON.stringify(settings, null, 2)}\n`, { mode: 0o600 })
+    writeFileSync(temp, `${JSON.stringify({ ...settings, providers }, null, 2)}\n`, { flag: 'wx', mode: 0o600 })
     renameSync(temp, file)
     chmodSync(file, 0o600)
   } finally {
@@ -130,7 +218,7 @@ export function summarizeModelProviders(
       name: provider.name,
       baseUrl: provider.baseUrl,
       defaultModel: provider.defaultModel,
-      apiKeyConfigured: provider.apiKey.length > 0,
+      apiKeyConfigured: Boolean(provider.apiKey || provider.encryptedApiKey),
       models: provider.models,
     })),
   }
@@ -139,10 +227,11 @@ export function summarizeModelProviders(
 /** Merge a renderer save request, keeping stored keys the caller did not resend. */
 export function applyModelProviderInput(
   existing: ModelProviderSettings,
-  input: SaveModelProvidersInput,
+  value: unknown,
 ): ModelProviderSettings {
-  if (!input || !Array.isArray(input.providers))
-    throw new Error('Invalid model provider settings')
+  const parsed = saveInput.safeParse(value)
+  if (!parsed.success) throw new Error('Invalid model provider settings')
+  const input: SaveModelProvidersInput = parsed.data
   const previous = new Map(existing.providers.map((provider) => [provider.id, provider]))
   const seen = new Set<string>()
   const providers = input.providers.map((item) => {
@@ -153,13 +242,15 @@ export function applyModelProviderInput(
     if (typeof item.name !== 'string' || !item.name.trim())
       throw new Error('Model provider name is required')
     const baseUrl = normalizeBaseUrl(item.baseUrl)
-    const apiKey =
-      item.apiKey === undefined ? (previous.get(item.id)?.apiKey ?? '') : item.apiKey
+    const keep = item.apiKey === undefined ? previous.get(item.id) : undefined
+    if (keep && (keep.apiKey || keep.encryptedApiKey) && keep.baseUrl !== baseUrl)
+      throw new Error('MODEL_PROVIDER_ENDPOINT_CHANGED')
     return {
       id: item.id,
       name: item.name.trim().slice(0, 120),
       baseUrl,
-      apiKey,
+      apiKey: item.apiKey ?? keep?.apiKey ?? '',
+      ...(keep?.encryptedApiKey ? { encryptedApiKey: keep.encryptedApiKey } : {}),
       defaultModel: typeof item.defaultModel === 'string' ? item.defaultModel.trim() : '',
       models: normalizeModels(item.models),
     }
@@ -227,16 +318,62 @@ export function codexRelayOverrides(url: string, model: string): string[] {
   ]
 }
 
-export interface CodexModelConfig {
-  args: string[]
-  apiKey: string | null
+export const codexModelConfigSchema = z.strictObject({
+  args: z.array(z.string()),
+  apiKey: z.string().nullable(),
+  relayToken: z.string().optional(),
+  catalog: z.array(z.union([
+    modelProviderModelSchema.strict().extend({ id: z.string().min(1) }),
+    codexModelReasoningCatalogEntrySchema.safeExtend({
+      name: z.string(),
+      contextWindow: modelProviderModelSchema.shape.contextWindow,
+      supportsImageInput: modelProviderModelSchema.shape.supportsImageInput,
+      selected_reasoning_effort: reasoningEffortSchema.optional(),
+    }),
+  ])).optional(),
+})
+export type CodexModelConfig = z.infer<typeof codexModelConfigSchema>
+
+// The native Core stamps these fields itself. This response travels back only
+// over Core's private worker pipe, never over a renderer IPC channel.
+const modelRequest = z.strictObject({
+  agent: z.literal('codex'),
+  task_id: z.string().min(1),
+  request_id: z.string().min(1),
+})
+
+export async function resolveRuntimeModelRequest(
+  dataDir: string,
+  id: string | number,
+  params: unknown,
+  relay: { url: string; token: string } | null,
+  storage: ModelKeyStorage,
+  serverModels?: CodexModelConfig['catalog'],
+): Promise<CodexModelConfig> {
+  const request = modelRequest.safeParse(params)
+  if (!request.success || request.data.request_id !== id) throw new Error('Invalid model configuration request')
+  return resolveCodexModelConfig(dataDir, {
+    [modelRelayUrlEnvironmentKey]: relay?.url,
+    [modelRelayTokenEnvironmentKey]: relay?.token,
+  }, storage, serverModels)
+}
+
+export function codexModelEnvironment(config: CodexModelConfig, env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const result = { ...env }
+  delete result[modelApiKeyEnvironmentKey]
+  delete result[modelRelayTokenEnvironmentKey]
+  if (config.apiKey) result[modelApiKeyEnvironmentKey] = config.apiKey
+  if (config.relayToken) result[modelRelayTokenEnvironmentKey] = config.relayToken
+  return result
 }
 
 /** Read the active provider for a runtime worker. Safe to call per session. */
-export function resolveCodexModelConfig(
+export async function resolveCodexModelConfig(
   dataDir: string,
   env: NodeJS.ProcessEnv = process.env,
-): CodexModelConfig {
+  storage?: ModelKeyStorage,
+  serverModels?: CodexModelConfig['catalog'],
+): Promise<CodexModelConfig> {
   const settings = loadModelProviderSettings(dataDir)
   const provider = activeModelProvider(settings)
   const serverModel = settings.followServerModel
@@ -247,7 +384,10 @@ export function resolveCodexModelConfig(
   if (serverModel && relayUrl && relayToken) {
     return {
       args: codexRelayOverrides(relayUrl, serverModel),
+      catalog: serverModels?.some(item => item.id === serverModel)
+        ? serverModels : [{ id: serverModel, name: serverModel }],
       apiKey: null,
+      relayToken,
     }
   }
   const providerSupportsServerModel =
@@ -265,48 +405,305 @@ export function resolveCodexModelConfig(
       apiKey: null,
     }
   }
+  const apiKey = await readProviderKey(provider, storage)
+  const catalog = provider.models.slice()
+  if (model && !catalog.some(item => item.id === model)) catalog.unshift({ id: model, name: model })
   return {
-    args: codexModelOverrides(provider, model),
-    apiKey: provider.apiKey || null,
+    args: codexModelOverrides({ ...provider, apiKey }, model),
+    apiKey: apiKey || null,
+    ...(catalog.length ? { catalog } : {}),
   }
 }
 
-function apiKeyFor(input: DiscoverModelsInput, dataDir: string): string {
+async function apiKeyFor(input: DiscoverModelsInput, dataDir: string, storage?: ModelKeyStorage): Promise<string> {
   if (typeof input.apiKey === 'string') return input.apiKey
-  if (typeof input.providerId === 'string')
-    return loadModelProviderSettings(dataDir).providers.find((p) => p.id === input.providerId)?.apiKey ?? ''
-  return ''
+  if (!input.providerId) return ''
+  const saved = loadModelProviderSettings(dataDir).providers.find(p => p.id === input.providerId)
+  if (!saved || (!saved.apiKey && !saved.encryptedApiKey)) return ''
+  if (saved.baseUrl !== input.baseUrl) throw new Error('MODEL_PROVIDER_ENDPOINT_CHANGED')
+  return readProviderKey(saved, storage)
+}
+
+const discoveryByteLimit = 4 * 1024 * 1024
+const discoveryModelLimit = 10_000
+const modelEnvelope = z.object({ data: z.custom<unknown[]>(Array.isArray) })
+const tokenLimit = modelContextWindowSchema.nullish().catch(undefined)
+const displayName = z.string().trim().nullish().catch(undefined)
+// A malformed array can fit millions of entries within the byte cap. Reject on the
+// first invalid modality rather than materializing a separate issue for every item.
+const inputModalities = z.custom<string[]>(value =>
+  Array.isArray(value) && value.length > 0 && value.every(item => typeof item === 'string' && item.trim().length > 0),
+)
+
+// Use LinkSense's provider-probe field precedence. A malformed optional hint should
+// not discard a usable ID or imply that an undeclared capability is unsupported.
+const discoveredModel = z.object({
+  id: modelIdentifierSchema,
+  object: z.literal('model').optional(),
+  name: displayName,
+  display_name: displayName,
+  max_model_len: tokenLimit,
+  context_window: tokenLimit,
+  context_length: tokenLimit,
+  max_context_length: tokenLimit,
+  max_input_tokens: tokenLimit,
+  max_output_tokens: tokenLimit,
+  top_provider: z.object({
+    context_length: tokenLimit,
+    max_completion_tokens: tokenLimit,
+  }).nullish().catch(undefined),
+  supports_image_input: z.boolean().nullish().catch(undefined),
+  capabilities: z.object({
+    image_input: z.object({ supported: z.boolean() }).optional(),
+  }).nullish().catch(undefined),
+  architecture: z.object({
+    input_modalities: inputModalities.optional(),
+  }).nullish().catch(undefined),
+}).transform((model): ModelProviderModel => {
+  const contextWindow = model.max_model_len ?? model.context_window ?? model.context_length ??
+    model.max_context_length ?? model.max_input_tokens ?? model.top_provider?.context_length
+  const maxOutputTokens = model.max_output_tokens ?? model.top_provider?.max_completion_tokens
+  const supportsImageInput = model.supports_image_input ?? model.capabilities?.image_input?.supported ??
+    model.architecture?.input_modalities?.some(item => item.trim() === 'image')
+  return {
+    id: model.id,
+    name: (model.display_name || model.name || model.id).slice(0, 120),
+    ...(contextWindow != null ? { contextWindow } : {}),
+    ...(maxOutputTokens != null ? { maxOutputTokens } : {}),
+    ...(supportsImageInput !== undefined ? { supportsImageInput } : {}),
+  }
+})
+
+class DiscoveryFailure extends Error {}
+
+async function readModelCatalog(response: Response, signal: AbortSignal): Promise<ModelProviderModel[]> {
+  if (response.redirected || !response.ok || signal.aborted) {
+    void response.body?.cancel().catch(() => undefined)
+    if (response.redirected || signal.aborted) throw new DiscoveryFailure('Model discovery failed')
+    throw new DiscoveryFailure(`Model discovery failed (HTTP ${response.status})`)
+  }
+  const reader = response.body?.getReader()
+  if (!reader) throw new DiscoveryFailure('The server returned no models')
+  const cancel = () => { void reader.cancel().catch(() => undefined) }
+  signal.addEventListener('abort', cancel, { once: true })
+  try {
+    if (Number(response.headers.get('content-length')) > discoveryByteLimit)
+      throw new DiscoveryFailure('MODEL_PROVIDER_DISCOVERY_TOO_LARGE')
+    const decoder = new TextDecoder('utf-8', { fatal: true })
+    let bytes = 0
+    let text = ''
+    while (!signal.aborted) {
+      const chunk = await reader.read()
+      if (chunk.done) break
+      bytes += chunk.value.byteLength
+      if (bytes > discoveryByteLimit) throw new DiscoveryFailure('MODEL_PROVIDER_DISCOVERY_TOO_LARGE')
+      text += decoder.decode(chunk.value, { stream: true })
+    }
+    signal.throwIfAborted()
+    const { data } = modelEnvelope.parse(JSON.parse(text + decoder.decode()))
+    if (data.length > discoveryModelLimit) throw new DiscoveryFailure('MODEL_PROVIDER_DISCOVERY_TOO_LARGE')
+    const models = normalizeModels(data, discoveredModel)
+    if (!models.length) throw new DiscoveryFailure('The server returned no models')
+    return models
+  } finally {
+    signal.removeEventListener('abort', cancel)
+    cancel()
+    reader.releaseLock()
+  }
 }
 
 /** Ask an OpenAI-compatible gateway which models it serves. */
 export async function discoverModelProviderModels(
   dataDir: string,
-  input: DiscoverModelsInput,
+  value: unknown,
   fetchImpl: typeof fetch = fetch,
+  storage?: ModelKeyStorage,
+  cancel?: AbortSignal,
 ): Promise<ModelProviderModel[]> {
-  if (!input || typeof input.baseUrl !== 'string') throw new Error('Invalid model provider URL')
+  const parsed = discoveryInput.safeParse(value)
+  if (!parsed.success) throw new Error('Invalid model provider URL')
+  const input = parsed.data
   const baseUrl = normalizeBaseUrl(input.baseUrl)
-  const key = apiKeyFor(input, dataDir)
-  const response = await fetchImpl(`${baseUrl}/models`, {
-    headers: {
-      Accept: 'application/json',
-      ...(key ? { Authorization: `Bearer ${key}` } : {}),
-    },
-    signal: AbortSignal.timeout(10_000),
+  const timeout = new AbortController()
+  const signal = cancel ? AbortSignal.any([timeout.signal, cancel]) : timeout.signal
+  const interrupted = () => new DiscoveryFailure(cancel?.aborted
+    ? 'MODEL_PROVIDER_DISCOVERY_CANCELLED' : 'MODEL_PROVIDER_DISCOVERY_TIMEOUT')
+  if (signal.aborted) throw interrupted()
+  const run = async () => {
+    const key = await apiKeyFor({ ...input, baseUrl }, dataDir, storage)
+    // A late keychain unlock cannot start a request for an obsolete provider.
+    if (signal.aborted) throw interrupted()
+    try {
+      const response = await fetchImpl(`${baseUrl}/models`, {
+        redirect: 'error',
+        headers: {
+          Accept: 'application/json',
+          ...(key ? { Authorization: `Bearer ${key}` } : {}),
+        },
+        signal,
+      })
+      return await readModelCatalog(response, signal)
+    } catch (error) {
+      // Transport, decoder and schema errors can contain upstream content or URLs.
+      if (error instanceof DiscoveryFailure) throw error
+      throw new Error('Model discovery failed')
+    }
+  }
+  // A keychain prompt or an uncooperative fetch may outlive the request.
+  const timer = setTimeout(() => timeout.abort(), 10_000)
+  let abort: (() => void) | undefined
+  const stopped = new Promise<never>((_, reject) => {
+    abort = () => reject(interrupted())
+    signal.addEventListener('abort', abort, { once: true })
   })
-  if (!response.ok) throw new Error(`Model discovery failed (HTTP ${response.status})`)
-  const payload = (await response.json()) as unknown
-  const data =
-    payload && typeof payload === 'object' && Array.isArray((payload as { data?: unknown }).data)
-      ? (payload as { data: unknown[] }).data
-      : []
-  const models = normalizeModels(
-    data.map((candidate) => {
-      if (!candidate || typeof candidate !== 'object') return null
-      const record = candidate as Record<string, unknown>
-      return { id: record.id, name: record.name ?? record.id }
-    }),
-  )
-  if (models.length === 0) throw new Error('The server returned no models')
-  return models
+  try {
+    const models = await Promise.race([run(), stopped])
+    if (signal.aborted) throw interrupted()
+    return models
+  } finally {
+    clearTimeout(timer)
+    if (abort) signal.removeEventListener('abort', abort)
+  }
+}
+
+const probeByteLimit = 64 * 1024
+const responseEvent = z.object({
+  type: z.string(), delta: z.unknown().optional(), item: z.unknown().optional(), response: z.unknown().optional(),
+})
+const completedResponse = z.object({
+  id: z.string().min(1), status: z.literal('completed'), error: z.null().optional(),
+  output: z.array(z.unknown()).optional(),
+})
+const assistantMessage = z.object({
+  type: z.literal('message'), role: z.literal('assistant'),
+  content: z.array(z.object({ type: z.string(), text: z.string().optional() })),
+})
+
+function hasProbeText(item: unknown): boolean {
+  const message = assistantMessage.safeParse(item)
+  return message.success && message.data.content.some(part => part.type === 'output_text' && part.text?.trim())
+}
+
+/** Check the streaming Responses contract used by Codex, including its terminal event.
+ * A successful HTTP status, a partial reply or a Chat Completions body is insufficient. */
+async function readProbeStream(response: Response, signal: AbortSignal): Promise<ModelProbeResult> {
+  if (!response.ok || response.redirected) {
+    void response.body?.cancel().catch(() => undefined)
+    return response.status === 401 || response.status === 403 ? 'unauthorized' : 'failed'
+  }
+  const reader = response.body?.getReader()
+  if (!reader) return 'incompatible'
+  const cancel = () => { void reader.cancel().catch(() => undefined) }
+  signal.addEventListener('abort', cancel, { once: true })
+  try {
+    if (Number(response.headers.get('content-length')) > probeByteLimit) return 'tooLarge'
+    if (!/^text\/event-stream(?:\s*;|$)/iu.test(response.headers.get('content-type') ?? '')) return 'incompatible'
+    const decoder = new TextDecoder()
+    let partialLine = ''
+    let fields: string[] = []
+    let bytes = 0
+    let text = false
+    while (!signal.aborted) {
+      const part = await reader.read()
+      if (part.done) return 'incompatible'
+      bytes += part.value.byteLength
+      if (bytes > probeByteLimit) return 'tooLarge'
+      // Split only new bytes so a fragmented frame never rescans its prefix.
+      const lines = decoder.decode(part.value, { stream: true }).split('\n')
+      lines[0] = partialLine + lines[0]
+      partialLine = lines.pop() ?? ''
+      for (const raw of lines) {
+        const line = raw.endsWith('\r') ? raw.slice(0, -1) : raw
+        if (line.startsWith('data:')) fields.push(line.slice(5).trimStart())
+        if (line || !fields.length) continue
+        const data = fields.join('\n')
+        fields = []
+        let value: unknown
+        try { value = JSON.parse(data) } catch { return 'incompatible' }
+        const parsed = responseEvent.safeParse(value)
+        if (!parsed.success) return 'incompatible'
+        const event = parsed.data
+        switch (event.type) {
+          case 'response.output_text.delta':
+            if (typeof event.delta === 'string' && event.delta.trim()) text = true
+            break
+          case 'response.output_item.done':
+            text ||= hasProbeText(event.item)
+            break
+          case 'response.completed': {
+            const result = completedResponse.safeParse(event.response)
+            return result.success && (text || result.data.output?.some(hasProbeText)) ? 'success' : 'incompatible'
+          }
+          case 'error':
+          case 'response.failed':
+          case 'response.incomplete':
+            return 'incompatible'
+        }
+      }
+    }
+    return 'timeout'
+  } finally {
+    signal.removeEventListener('abort', cancel)
+    cancel()
+    reader.releaseLock()
+  }
+}
+
+/** Explicit editor action only. No saved setting or task content is sent as input. */
+export async function probeModelProvider(
+  dataDir: string,
+  value: unknown,
+  fetchImpl: typeof fetch = fetch,
+  storage?: ModelKeyStorage,
+): Promise<ModelProbeResult> {
+  const parsed = probeInput.safeParse(value)
+  if (!parsed.success) return 'invalidInput'
+  const input = parsed.data
+  let baseUrl: string
+  try { baseUrl = normalizeBaseUrl(input.baseUrl) } catch { return 'invalidInput' }
+  const controller = new AbortController()
+  const { signal } = controller
+  const run = async (): Promise<ModelProbeResult> => {
+    let key: string
+    try {
+      key = await apiKeyFor({ ...input, baseUrl }, dataDir, storage)
+    } catch (error) {
+      if (error instanceof Error && error.message === 'MODEL_PROVIDER_ENDPOINT_CHANGED') return 'endpointChanged'
+      if (error instanceof Error && error.message === 'MODEL_PROVIDER_SETTINGS_UNREADABLE') return 'unreadable'
+      return 'keyUnavailable'
+    }
+    // A delayed keychain operation must not start a request after timeout.
+    signal.throwIfAborted()
+    const response = await fetchImpl(`${baseUrl}/responses`, {
+      method: 'POST',
+      redirect: 'error',
+      signal,
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'text/event-stream',
+        ...(key ? { Authorization: `Bearer ${key}` } : {}),
+      },
+      body: JSON.stringify({
+        model: input.model,
+        input: [{ type: 'message', role: 'user', content: [{ type: 'input_text', text: 'Reply with OK.' }] }],
+        stream: true, store: false, max_output_tokens: 128,
+      }),
+    })
+    return readProbeStream(response, signal)
+  }
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const deadline = new Promise<'timeout'>(resolve => {
+    timer = setTimeout(() => {
+      resolve('timeout')
+      controller.abort()
+    }, 15_000)
+  })
+  try {
+    return await Promise.race([run(), deadline])
+  } catch {
+    // Network exceptions may contain credentials, upstream URLs or response data.
+    return signal.aborted ? 'timeout' : 'failed'
+  } finally {
+    clearTimeout(timer)
+  }
 }

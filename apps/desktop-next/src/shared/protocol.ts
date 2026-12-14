@@ -238,6 +238,10 @@ export interface AgentConfigSelectOption {
   name: string
   description?: string
   group?: string
+  /** Only explicit model capabilities are forwarded. Absence means unknown. */
+  contextWindow?: number
+  maxOutputTokens?: number
+  supportsImageInput?: boolean
   /** The agent advertised this value but definitively rejected it for this session. */
   disabled?: boolean
   disabled_reason?: string

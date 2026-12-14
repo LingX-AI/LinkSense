@@ -1,161 +1,160 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type {
-  DiscoverModelsInput,
-  ModelProviderModel,
+  ModelProbeResult,
   ModelProviderSettingsSummary,
   ModelProviderSummary,
   LinkSenseServerModel,
   SaveModelProvidersInput,
 } from '../../shared/model-providers'
+import { modelProviderNameSchema } from '@linksense/shared'
+import { CheckCircle2Icon, CloudIcon, RefreshCwIcon, PencilIcon, PlusIcon, ServerCogIcon, Trash2Icon } from 'lucide-react'
+import { SettingsSection, SettingsSelect } from './SettingsSection'
+import {
+  cleanSettingsUrl, configuredModels, credentialRequired, draftForProvider, endpointFor, hasProviderChanges,
+  providerFailure, providerNameFor, providerSelection, saveProviderDraft, toSaveItems, updateProviderUrl, type DraftState, type ProviderDraft,
+} from './providerForm'
+import { ProviderModelCatalog } from './ProviderModelCatalog'
+import { useProviderDiscovery } from './useProviderDiscovery'
+import './providerForm.css'
 
-interface Draft {
-  id: string
-  name: string
-  baseUrl: string
-  apiKey: string
-  defaultModel: string
-  models: ModelProviderModel[]
-  existing: boolean
-}
-
-const newProviderId = () => `provider-${Math.random().toString(36).slice(2, 8)}`
-
-const message = (error: unknown) => (error instanceof Error ? error.message : String(error))
-
-const toSaveItems = (providers: ModelProviderSummary[]) =>
-  providers.map((provider) => ({
-    id: provider.id,
-    name: provider.name,
-    baseUrl: provider.baseUrl,
-    defaultModel: provider.defaultModel,
-    models: provider.models,
-  }))
-
-export function ModelProviderSettings() {
+export function ModelProviderSettings({ signedIn, onDraftStateChange }: {
+  signedIn?: boolean
+  onDraftStateChange?: (state: DraftState) => void
+}) {
   const { t } = useTranslation()
   const [settings, setSettings] = useState<ModelProviderSettingsSummary | null>(null)
-  const [serverModel, setServerModel] = useState<LinkSenseServerModel | null>(null)
-  const [draft, setDraft] = useState<Draft | null>(null)
-  const [busy, setBusy] = useState(false)
+  const [serverModel, setServerModel] = useState<LinkSenseServerModel | null>()
+  const [draft, setDraft] = useState<ProviderDraft | null>(null)
+  const [action, setAction] = useState<'save' | 'probe' | null>(null)
+  const probePending = useRef(false)
+  const [probe, setProbe] = useState<ModelProbeResult | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
+  const [urlTouched, setUrlTouched] = useState(false)
+  const [catalogInvalid, setCatalogInvalid] = useState(false)
+  const [urlConfirmed, setUrlConfirmed] = useState(false)
+  const discovery = useProviderDiscovery(draft, urlConfirmed)
+  const selection = useMemo(() => draft ? providerSelection(draft, discovery.models) : [], [draft, discovery.models])
+  const retained = useMemo(() => {
+    if (!discovery.models.length || !selection.length) return false
+    const ids = new Set(discovery.models.map(model => model.id))
+    return selection.some(model => !ids.has(model.id))
+  }, [discovery.models, selection])
+  const [removing, setRemoving] = useState<ModelProviderSummary | null>(null)
+  const removalDialog = useRef<HTMLDialogElement>(null)
+  const nameRef = useRef<HTMLInputElement>(null)
+  const urlRef = useRef<HTMLInputElement>(null)
+  const keyRef = useRef<HTMLInputElement>(null)
+  const catalogRef = useRef<HTMLDivElement>(null)
+  const draftId = draft?.id
+  const busy = action !== null
+  const state = action === 'save' ? 'saving' : draft && (hasProviderChanges(draft) || catalogInvalid) ? 'dirty' : 'clean'
 
-  const load = useCallback(async () => {
+  useLayoutEffect(() => { onDraftStateChange?.(state) }, [state, onDraftStateChange])
+  useLayoutEffect(() => () => onDraftStateChange?.('clean'), [onDraftStateChange])
+  useLayoutEffect(() => {
+    const name = nameRef.current
+    if (!draftId || !name) return
+    name.form?.scrollIntoView({ block: 'nearest' })
+    name.focus({ preventScroll: true })
+  }, [draftId])
+  useLayoutEffect(() => {
+    const block = catalogRef.current
+    if (!block || (!discovery.models.length && !discovery.failure)) return
+    // Reveal newly loaded rows above the sticky actions without stealing focus
+    // or scrolling again when a checkbox or metadata field changes.
+    if (block.getBoundingClientRect().top > 0) block.scrollIntoView({ block: 'nearest' })
+  }, [discovery.models, discovery.failure])
+  useEffect(() => {
+    if (removing) removalDialog.current?.showModal()
+  }, [removing])
+
+  // The keychain and the remote preference have independent latency and failure modes.
+  const loadProviders = useCallback(async () => {
+    setError(null)
     try {
-      const [nextSettings, nextServerModel] = await Promise.all([
-        window.linksense.modelProviders(),
-        window.linksense.linksenseServerModel().catch(() => null),
-      ])
-      setSettings(nextSettings)
-      setServerModel(nextServerModel)
-      setError(null)
-    } catch (loadError) {
-      setError(message(loadError))
+      setSettings(await window.linksense.modelProviders())
+    } catch (error) {
+      setError(providerFailure(error, 'load'))
     }
   }, [])
-
+  useEffect(() => { void loadProviders() }, [loadProviders])
+  const serverRequest = useRef(0)
+  const loadServer = useCallback(async () => {
+    const request = ++serverRequest.current
+    setServerModel(undefined)
+    const result = await window.linksense.linksenseServerModel().catch(() => null)
+    if (serverRequest.current === request) setServerModel(result)
+  }, [])
   useEffect(() => {
-    void load()
-    return window.linksense.onLinkSenseStatus(() => {
-      void load()
-    })
-  }, [load])
+    void loadServer()
+    return window.linksense.onLinkSenseStatus(() => { void loadServer() })
+  }, [loadServer])
 
-  const startNew = () => {
-    setDraft({
-      id: newProviderId(),
-      name: '',
-      baseUrl: '',
-      apiKey: '',
-      defaultModel: '',
-      models: [],
-      existing: false,
-    })
-    setError(null)
-    setNotice(null)
-  }
-
-  const startEdit = (provider: ModelProviderSummary) => {
-    setDraft({
-      id: provider.id,
-      name: provider.name,
-      baseUrl: provider.baseUrl,
-      apiKey: '',
-      defaultModel: provider.defaultModel,
-      models: provider.models,
-      existing: true,
-    })
+  function startEdit(provider?: ModelProviderSummary) {
+    setProbe(null)
+    setCatalogInvalid(false)
+    setUrlConfirmed(!!provider)
+    setUrlTouched(false)
+    setDraft(draftForProvider(provider))
     setError(null)
     setNotice(null)
   }
 
   const save = async (input: SaveModelProvidersInput, note: string) => {
-    setBusy(true)
+    setProbe(null)
+    setAction('save')
+    setNotice(null)
     setError(null)
     try {
       setSettings(await window.linksense.saveModelProviders(input))
       setNotice(note)
       return true
     } catch (saveError) {
-      setError(message(saveError))
+      setError(providerFailure(saveError, 'save'))
       return false
     } finally {
-      setBusy(false)
+      setAction(null)
     }
   }
 
-  const discover = async () => {
-    if (!draft) return
-    setBusy(true)
+  const testModel = async () => {
+    if (!draft?.defaultModel.trim() || busy || probePending.current || !validateEndpoint()) return
+    probePending.current = true
+    setAction('probe')
     setError(null)
+    setNotice(null)
+    setProbe(null)
     try {
-      const input: DiscoverModelsInput = {
-        baseUrl: draft.baseUrl,
-        ...(draft.apiKey
-          ? { apiKey: draft.apiKey }
-          : draft.existing
-            ? { providerId: draft.id }
-            : {}),
-      }
-      const models = await window.linksense.discoverModels(input)
-      setDraft((current) =>
-        current
-          ? {
-              ...current,
-              models,
-              defaultModel: current.defaultModel || models[0]?.id || '',
-            }
-          : current,
-      )
-    } catch (discoverError) {
-      setError(message(discoverError))
+      setProbe(await window.linksense.probeModel({ ...endpointFor(draft), model: draft.defaultModel.trim() }))
+    } catch {
+      setProbe('failed')
     } finally {
-      setBusy(false)
+      probePending.current = false
+      setAction(null)
     }
   }
 
+  const urlInvalid = draft && draft.baseUrl !== '' && !cleanSettingsUrl(draft.baseUrl, 'provider')
+  const needsKey = draft && draft.baseUrl.trim() !== '' && !urlInvalid && credentialRequired(draft)
+  const canSave = !!draft && !catalogInvalid && !discovery.pending && !needsKey && !urlInvalid &&
+    !!draft.baseUrl.trim() && selection.some(model => model.id === draft.defaultModel)
+  function validateEndpoint() {
+    setUrlTouched(true)
+    if (!draft?.baseUrl.trim() || urlInvalid) {
+      urlRef.current?.focus()
+      return false
+    }
+    if (needsKey) {
+      keyRef.current?.focus()
+      return false
+    }
+    return true
+  }
   const saveDraft = async () => {
-    if (!draft || !settings) return
-    const others = settings.providers.filter((provider) => provider.id !== draft.id)
-    const saved = await save(
-      {
-        activeId: settings.activeId ?? draft.id,
-        followServerModel: settings.followServerModel,
-        providers: [
-          ...toSaveItems(others),
-          {
-            id: draft.id,
-            name: draft.name,
-            baseUrl: draft.baseUrl,
-            defaultModel: draft.defaultModel,
-            models: draft.models,
-            ...(!draft.existing || draft.apiKey ? { apiKey: draft.apiKey } : {}),
-          },
-        ],
-      },
-      t('models.savedProvider'),
-    )
+    if (busy || !draft || !settings || !validateEndpoint() || !canSave) return
+    const saved = await save(saveProviderDraft(settings, { ...draft, models: selection }), t('providerForm.saved'))
     if (saved) setDraft(null)
   }
 
@@ -170,7 +169,7 @@ export function ModelProviderSettings() {
       },
       t('models.removed', { name: provider.name }),
     )
-    if (draft?.id === provider.id) setDraft(null)
+    removalDialog.current?.close()
   }
 
   const activate = async (activeId: string) => {
@@ -181,7 +180,7 @@ export function ModelProviderSettings() {
         followServerModel: settings.followServerModel,
         providers: toSaveItems(settings.providers),
       },
-      activeId ? t('models.activeUpdated') : t('models.usingDefault'),
+      t('providerForm.preferenceSaved'),
     )
   }
 
@@ -202,187 +201,363 @@ export function ModelProviderSettings() {
     )
   }
 
+  if (!settings) {
+    return (
+      <SettingsSection id="settings-model-source-heading" title={t('models.heading')} icon={ServerCogIcon}>
+        <div className="settings-card">
+          <div className="settings-row">
+            {error ? <>
+              <div className="settings-inline-error" role="alert">{t(error)}</div>
+              <button type="button" className="settings-action" onClick={() => void loadProviders()}>
+                {t('cloud.list.retry')}
+              </button>
+            </> : <span role="status">{t('providerForm.loading')}</span>}
+          </div>
+        </div>
+      </SettingsSection>
+    )
+  }
+
+  const serverFailed = signedIn && serverModel === null && settings.followServerModel
+  function serverDescription() {
+    if (!settings?.followServerModel) return t('models.followOff')
+    if (serverModel === undefined) return t('providerForm.loading')
+    if (!serverModel) return t(serverFailed ? 'providerForm.serverFailed' : 'models.serverModelSignedOut')
+    if (!serverModel.model) return t('models.serverModelUnconfigured')
+    const model = serverModel.models.find(choice => choice.id === serverModel.model)
+    return t('models.serverModelFollowing', { model: model?.name ?? serverModel.model })
+  }
+
   return (
-    <section className="settings-section" aria-labelledby="settings-model-provider-heading">
-      <h2 id="settings-model-provider-heading">{t('models.heading')}</h2>
-      <div className="settings-card">
-        <div className="settings-row">
-          <div className="settings-copy">
-            <strong>{t('models.serverModel')}</strong>
-            <span>
-              {serverModel === null
-                ? t('models.serverModelSignedOut')
-                : serverModel.model
-                  ? t('models.serverModelFollowing', { model: serverModel.model })
-                  : t('models.serverModelUnconfigured')}
-            </span>
-          </div>
-          <button
-            type="button"
-            role="switch"
-            className={`settings-switch${settings?.followServerModel ? ' is-on' : ''}`}
-            aria-label={t('models.useServerModel')}
-            aria-checked={settings?.followServerModel === true}
-            disabled={busy || !settings}
-            onClick={() => void toggleServerModel()}
-          >
-            <span className="settings-switch-knob" />
-          </button>
-        </div>
-        <div className="settings-row">
-          <div className="settings-copy">
-            <strong>{t('models.localProvider')}</strong>
-            <span>{t('models.localProviderDescription')}</span>
-          </div>
-          <select
-            className="settings-text-input model-provider-select"
-            aria-label={t('models.activeProvider')}
-            value={settings?.activeId ?? ''}
-            disabled={busy || !settings}
-            onChange={(event) => void activate(event.target.value)}
-          >
-            <option value="">{t('models.defaultCodexModel')}</option>
-            {settings?.providers.map((provider) => (
-              <option key={provider.id} value={provider.id}>
-                {provider.name}
-              </option>
-            ))}
-          </select>
-        </div>
-
-        {settings?.providers.map((provider) => (
-          <div className="settings-row provider-row" key={provider.id}>
+    <>
+      <SettingsSection id="settings-model-source-heading" title={t('models.serverModel')} icon={CloudIcon}>
+        <div className="settings-card">
+          <div className="settings-row">
             <div className="settings-copy">
-              <strong>
-                {provider.name}
-                {settings.activeId === provider.id
-                  ? ` · ${t('models.active')}`
-                  : ''}
-              </strong>
-              <span>
-                {provider.baseUrl} ·{' '}
-                {provider.defaultModel || t('models.noModelSelected')} ·{' '}
-                {provider.apiKeyConfigured
-                  ? t('models.apiKeySaved')
-                  : t('models.noApiKey')}
-              </span>
+              <strong id="settings-follow-model-label">{t('models.useServerModel')}</strong>
+              <span role="status">{serverDescription()}</span>
+              {serverFailed && (
+                <button type="button" className="settings-action provider-reload" onClick={() => void loadServer()}>
+                  {t('cloud.list.retry')}
+                </button>
+              )}
             </div>
-            <div className="model-provider-actions">
-              <button type="button" className="settings-action" onClick={() => startEdit(provider)}>
-                {t('models.edit')}
-              </button>
-              <button
-                type="button"
-                className="settings-action"
-                onClick={() => void remove(provider)}
-              >
-                {t('models.remove')}
-              </button>
-            </div>
-          </div>
-        ))}
-
-        {draft ? (
-          <div className="model-provider-form">
-            <label className="model-provider-field">
-              <span>{t('models.name')}</span>
-              <input
-                className="settings-text-input"
-                value={draft.name}
-                placeholder={t('models.namePlaceholder')}
-                onChange={(event) =>
-                  setDraft({ ...draft, name: event.target.value })
-                }
-              />
-            </label>
-            <label className="model-provider-field">
-              <span>{t('models.serverUrl')}</span>
-              <input
-                className="settings-text-input"
-                value={draft.baseUrl}
-                placeholder={t('models.urlPlaceholder')}
-                inputMode="url"
-                spellCheck={false}
-                onChange={(event) =>
-                  setDraft({ ...draft, baseUrl: event.target.value })
-                }
-              />
-            </label>
-            <label className="model-provider-field">
-              <span>{t('models.apiKey')}</span>
-              <input
-                className="settings-text-input"
-                type="password"
-                value={draft.apiKey}
-                placeholder={
-                  draft.existing ? t('models.keepKey') : t('models.keyPlaceholder')
-                }
-                autoComplete="off"
-                onChange={(event) =>
-                  setDraft({ ...draft, apiKey: event.target.value })
-                }
-              />
-            </label>
-            {draft.models.length > 0 && (
-              <label className="model-provider-field">
-                <span>{t('models.model')}</span>
-                <select
-                  className="settings-text-input"
-                  value={draft.defaultModel}
-                  onChange={(event) =>
-                    setDraft({ ...draft, defaultModel: event.target.value })
-                  }
-                >
-                  {draft.models.map((model) => (
-                    <option key={model.id} value={model.id}>
-                      {model.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            )}
-            <div className="model-provider-form-actions">
-              <button
-                type="button"
-                className="settings-action"
-                disabled={busy || !draft.baseUrl}
-                onClick={() => void discover()}
-              >
-                {t('models.discover')}
-              </button>
-              <button
-                type="button"
-                className="settings-action"
-                disabled={busy}
-                onClick={() => setDraft(null)}
-              >
-                {t('models.cancel')}
-              </button>
-              <button
-                type="button"
-                className="settings-action"
-                disabled={busy || !draft.name.trim() || !draft.baseUrl.trim()}
-                onClick={() => void saveDraft()}
-              >
-                {t('models.save')}
-              </button>
-            </div>
-          </div>
-        ) : (
-          <div className="model-provider-add">
-            <button type="button" className="settings-action" onClick={startNew}>
-              {t('models.addProvider')}
+            <button
+              type="button"
+              role="switch"
+              className={`settings-switch${settings.followServerModel ? ' is-on' : ''}`}
+              aria-labelledby="settings-follow-model-label"
+              aria-checked={settings.followServerModel}
+              disabled={busy || !!draft}
+              onClick={() => void toggleServerModel()}
+            >
+              <span className="settings-switch-knob" />
             </button>
           </div>
-        )}
+        </div>
+      </SettingsSection>
 
-        {error && (
-          <div className="settings-inline-error" role="alert">
-            {error}
+      <SettingsSection
+        id="settings-local-model-heading"
+        icon={ServerCogIcon}
+        title={t('models.localProvider')}
+        description={t('models.localProviderDescription')}
+      >
+        <div className="settings-card settings-provider-card">
+          <div className="settings-fields settings-provider-picker">
+            <label className="settings-field-label" htmlFor="settings-model-provider">
+              {t('models.activeProvider')}
+            </label>
+            <SettingsSelect
+              id="settings-model-provider"
+              value={settings.activeId ?? ''}
+              disabled={busy || !!draft}
+              onChange={event => void activate(event.currentTarget.value)}
+            >
+              <option value="">{t('models.defaultCodexModel')}</option>
+              {settings.providers.map(provider => (
+                <option key={provider.id} value={provider.id}>{provider.name}</option>
+              ))}
+            </SettingsSelect>
           </div>
-        )}
-        {notice && !error && <div className="settings-inline-note">{notice}</div>}
-      </div>
-    </section>
+
+          {settings.providers.map(provider => (
+            <div className="settings-row settings-provider-entry" key={provider.id}>
+              <div className="settings-copy">
+                <span className="settings-provider-name">
+                  <strong>{provider.name}</strong>
+                  {settings.activeId === provider.id && <span className="settings-badge">{t('models.active')}</span>}
+                </span>
+                <span><code>{provider.baseUrl}</code></span>
+                <span>
+                  {provider.models.find(model => model.id === provider.defaultModel)?.name ||
+                    provider.defaultModel || t('models.noModelSelected')} ·{' '}
+                  {t('modelDiscovery.enabled', { total: configuredModels(provider).length })} ·{' '}
+                  {t(provider.apiKeyConfigured ? 'models.apiKeySaved' : 'models.noApiKey')}
+                </span>
+              </div>
+              <div className="settings-actions">
+                <button
+                  type="button"
+                  className="settings-action"
+                  disabled={busy || !!draft}
+                  onClick={() => startEdit(provider)}
+                >
+                  <PencilIcon size={14} aria-hidden="true" /> {t('models.edit')}
+                </button>
+                <button
+                  type="button"
+                  className="settings-action settings-danger"
+                  disabled={busy || !!draft}
+                  onClick={() => setRemoving(provider)}
+                >
+                  <Trash2Icon size={14} aria-hidden="true" /> {t('models.remove')}
+                </button>
+              </div>
+            </div>
+          ))}
+
+          {draft ? (
+            <form
+              className="model-provider-form"
+              aria-labelledby="settings-provider-editor-heading"
+              aria-busy={busy}
+              noValidate
+              onChange={() => { setProbe(null); setError(null); setNotice(null) }}
+              onSubmit={event => {
+                event.preventDefault()
+                if (!modelProviderNameSchema.safeParse(providerNameFor(draft)).success) nameRef.current?.focus()
+                else void saveDraft()
+              }}
+            >
+              <h3 id="settings-provider-editor-heading">
+                {t(draft.original ? 'models.editProvider' : 'models.addProvider')}
+              </h3>
+              <div className="settings-provider-fields">
+                <label className="model-provider-field">
+                  <span>{t('models.name')}</span>
+                  <input
+                    className="settings-text-input"
+                    ref={nameRef}
+                    name="providerName"
+                    maxLength={120}
+                    autoComplete="off"
+                    placeholder={providerNameFor(draft) || t('models.namePlaceholder')}
+                    value={draft.name}
+                    required
+                    disabled={busy}
+                    onChange={event => setDraft({ ...draft, name: event.currentTarget.value })}
+                  />
+                </label>
+                <label className="model-provider-field">
+                  <span>{t('models.serverUrl')}</span>
+                  <input
+                    className="settings-text-input"
+                    type="url"
+                    ref={urlRef}
+                    name="providerUrl"
+                    onBlur={() => { setUrlTouched(true); setUrlConfirmed(true) }}
+                    onKeyDown={event => {
+                      if (event.key !== 'Enter' || event.nativeEvent.isComposing) return
+                      event.preventDefault()
+                      keyRef.current?.focus()
+                    }}
+                    aria-invalid={urlTouched && !!urlInvalid}
+                    aria-describedby={urlTouched && urlInvalid ? 'provider-url-error' : undefined}
+                    inputMode="url"
+                    autoComplete="off"
+                    spellCheck={false}
+                    placeholder={t('models.urlPlaceholder')}
+                    value={draft.baseUrl}
+                    required
+                    disabled={busy}
+                    onChange={event => {
+                      const baseUrl = event.currentTarget.value
+                      const paste = event.nativeEvent instanceof InputEvent && event.nativeEvent.inputType === 'insertFromPaste'
+                      setUrlConfirmed(paste)
+                      setUrlTouched(false)
+                      setDraft(updateProviderUrl(draft, baseUrl))
+                    }}
+                  />
+                  {urlTouched && urlInvalid && <span id="provider-url-error" className="settings-inline-error">{t('providerForm.invalidUrl')}</span>}
+                </label>
+                <div className="model-provider-field provider-key-field">
+                  <label className="settings-field-label" htmlFor="provider-key">{t('models.apiKey')}</label>
+                  <input
+                    className="settings-text-input"
+                    type="password"
+                    autoComplete="off"
+                    name="providerKey"
+                    id="provider-key"
+                    ref={keyRef}
+                    aria-invalid={urlTouched && !!needsKey}
+                    aria-describedby={draft.original?.apiKeyConfigured ? 'settings-provider-key-help' : undefined}
+                    placeholder={draft.clearKey ? t('models.noApiKey') : t('models.keyPlaceholder')}
+                    value={draft.apiKey}
+                    disabled={busy || draft.clearKey}
+                    onChange={event => {
+                      setUrlConfirmed(true)
+                      setDraft({ ...draft, apiKey: event.currentTarget.value })
+                    }}
+                  />
+                  {draft.original?.apiKeyConfigured && (
+                    <div className="provider-key-options">
+                      <span id="settings-provider-key-help" className={urlTouched && needsKey ? 'settings-inline-error' : undefined}>
+                        {t(needsKey ? 'models.endpointChanged' : draft.clearKey ? 'models.noApiKey' : 'models.keepKey')}
+                      </span>
+                      {!draft.apiKey && (
+                        <button type="button" disabled={busy} className="provider-text-action"
+                          onClick={() => {
+                            setDraft({ ...draft, clearKey: !draft.clearKey })
+                            setProbe(null)
+                            setError(null)
+                            setNotice(null)
+                          }}>
+                          {t(draft.clearKey ? 'common.restore' : 'providerForm.clearKey')}
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </div>
+              {cleanSettingsUrl(draft.baseUrl, 'provider')?.startsWith('http:') && (
+                <span className="linksense-warning" role="status">{t('settings.linksense.insecureWarning')}</span>
+              )}
+              <div className="provider-discovery" ref={catalogRef} aria-busy={discovery.pending}>
+                {!discovery.models.length && <div className="provider-model-heading">
+                  <strong>{t('models.model')}</strong>
+                  <div role="status">
+                    {discovery.pending ? (
+                      <><span className="settings-action-spinner" aria-hidden="true" />{t('providerForm.discovering')}</>
+                    ) : null}
+                  </div>
+                  <button
+                    type="button" className="provider-text-action" disabled={busy || discovery.pending || catalogInvalid || !draft.baseUrl.trim()}
+                    onClick={() => {
+                      if (!validateEndpoint()) return
+                      setUrlConfirmed(true)
+                      discovery.refresh()
+                    }}
+                  >
+                    <RefreshCwIcon size={13} aria-hidden="true" />
+                    {t(discovery.failure ? 'cloud.list.retry' : 'modelDiscovery.refresh')}
+                  </button>
+                </div>}
+                {discovery.failure ? (
+                  <span className={discovery.failure.manual ? 'provider-discovery-hint' : 'settings-inline-error'} role="status">
+                    {t(discovery.failure.key)}
+                  </span>
+                ) : !discovery.pending && !discovery.models.length && (
+                  <span className="provider-discovery-hint">{t('modelDiscovery.automatic')}</span>
+                )}
+                {retained && <span className="provider-discovery-hint" role="status">{t('modelDiscovery.retained')}</span>}
+                {(discovery.models.length > 0 || selection.length > 0 || discovery.failure?.manual) && (
+                  <ProviderModelCatalog
+                    key={draft.id + '/' + cleanSettingsUrl(draft.baseUrl, 'provider')}
+                    available={discovery.models}
+                    selected={selection}
+                    defaultModel={draft.defaultModel}
+                    allowManual={!!discovery.failure?.manual}
+                    disabled={busy || discovery.pending}
+                    onInvalidChange={setCatalogInvalid}
+                    onRefresh={discovery.refresh}
+                    onChange={(models, defaultModel) => {
+                      setProbe(null)
+                      setError(null)
+                      setNotice(null)
+                      setDraft({ ...draft, models, defaultModel })
+                    }}
+                  />
+                )}
+              </div>
+              <div className="settings-form-actions">
+                <div className="settings-actions">
+                  <button
+                    type="button"
+                    className="settings-action"
+                    aria-describedby="settings-model-probe-help"
+                    aria-busy={action === 'probe'}
+                    disabled={busy || !canSave}
+                    onClick={() => void testModel()}
+                  >
+                    {t(action === 'probe' ? 'modelProbe.running' : 'modelProbe.action')}
+                  </button>
+                </div>
+                <small id="settings-model-probe-help">{t('modelProbe.help')}</small>
+                <div className="settings-actions">
+                  <button
+                    type="button"
+                    className="settings-action settings-quiet"
+                    disabled={busy}
+                    onClick={() => {
+                      setDraft(null)
+                      setError(null)
+                      setNotice(null)
+                    }}
+                  >
+                    {t('models.cancel')}
+                  </button>
+                  <button
+                    type="submit"
+                    className="settings-action settings-primary"
+                    disabled={busy || !canSave}
+                  >
+                    {t(action === 'save' ? 'nav.saving' : 'models.save')}
+                  </button>
+                </div>
+              </div>
+              {probe === 'success' ? (
+                <div className="settings-inline-note" role="status">{t('modelProbe.success')}</div>
+              ) : probe ? (
+                <div className="settings-inline-error" role="alert">
+                  {probe === 'endpointChanged' || probe === 'keyUnavailable' || probe === 'unreadable'
+                    ? t(`models.${probe}`)
+                    : t(`modelProbe.${probe}`)}
+                </div>
+              ) : null}
+            </form>
+          ) : (
+            <div className="model-provider-add">
+              <button type="button" className="settings-action" disabled={busy} onClick={() => startEdit()}>
+                <PlusIcon size={15} aria-hidden="true" />
+                {t('models.addProvider')}
+              </button>
+            </div>
+          )}
+
+          {removing && (
+            <dialog
+              ref={removalDialog}
+              className="confirm-dialog provider-remove"
+              aria-labelledby="provider-remove-title"
+              aria-describedby="provider-remove-description"
+              onKeyDown={event => { if (event.key === 'Escape') event.stopPropagation() }}
+              onCancel={event => { if (busy) event.preventDefault() }}
+              onClose={() => setRemoving(null)}
+            >
+              <h2 id="provider-remove-title">{t('providerForm.removeTitle', { name: removing.name })}</h2>
+              <p id="provider-remove-description">{t('providerForm.removeDescription')}</p>
+              <div className="confirm-actions">
+                <button type="button" className="settings-action" disabled={busy} onClick={() => removalDialog.current?.close()}>
+                  {t('common.cancel')}
+                </button>
+                <button type="button" className="btn btn-danger" disabled={busy} onClick={() => void remove(removing)}>
+                  {t(busy ? 'nav.deleting' : 'models.remove')}
+                </button>
+              </div>
+            </dialog>
+          )}
+
+          {error && (
+            <div className="settings-inline-error" role="alert">
+              {t(error)}
+            </div>
+          )}
+          {notice && !error && <div className="settings-inline-note provider-notice" role="status">
+            <CheckCircle2Icon aria-hidden="true" size={16} />{notice}
+          </div>}
+        </div>
+      </SettingsSection>
+    </>
   )
 }

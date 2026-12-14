@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 
 import type { LinkSenseAuthClient } from '../src/main/linksense-auth.ts'
+import { codexModelConfigSchema } from '../src/main/model-providers.ts'
 import { LinkSenseModelsClient } from '../src/main/linksense-models.ts'
 
 const model = (id: string, enabled = true) => ({
@@ -49,7 +50,11 @@ test('projects the selected server model and enabled choices', async () => {
   assert.deepEqual(result, {
     configured: true,
     model: 'selected-model',
-    models: [{ id: 'server-model', name: 'server-model' }],
+    models: [{
+      id: 'server-model', name: 'server-model', contextWindow: 128000,
+      supported_reasoning_efforts: ['low', 'medium', 'high'],
+      default_reasoning_effort: 'medium',
+    }],
     selectedReasoningEffort: 'high',
   })
 })
@@ -90,4 +95,37 @@ test('surfaces server errors', async () => {
       ),
   )
   await assert.rejects(() => client.preference(), /Server unavailable/)
+})
+
+test('a server choice keeps the ordered profile, applying the account effort only to the selected model', async () => {
+  const client = clientWith(() => response({
+    ...preference,
+    models: [{ ...model('selected-model'), supported_reasoning_efforts: ['high', 'low', 'medium'] }, model('other')],
+  }))
+  const result = await client.preference()
+  assert.deepEqual(result.models.map(choice => choice.supported_reasoning_efforts), [
+    ['low', 'medium', 'high'], ['low', 'medium', 'high'],
+  ])
+  assert.equal(result.models[0].selected_reasoning_effort, 'high')
+  assert.equal(result.models[1].selected_reasoning_effort, undefined)
+})
+
+test('the desktop relay keeps server model limits beside reasoning levels and preserves unknown image input', async () => {
+  const client = clientWith(() => response({
+    ...preference,
+    models: [
+      { ...model('selected-model'), supports_image_input: false },
+      { ...model('vision'), supports_image_input: true },
+      { ...model('legacy'), context_window: null },
+    ],
+  }))
+  const { models } = await client.preference()
+  const { catalog } = codexModelConfigSchema.parse({ args: [], apiKey: null, catalog: models })
+  assert.deepEqual(catalog, models)
+  assert.equal(models[0].selected_reasoning_effort, 'high')
+  assert.equal(models[0].contextWindow, 128000)
+  assert.equal(models[0].supportsImageInput, false)
+  assert.equal(models[1].supportsImageInput, true)
+  assert.equal(models[2].supportsImageInput, undefined)
+  assert.equal(models[2].contextWindow, undefined)
 })
