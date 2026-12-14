@@ -12,13 +12,15 @@ import {
   shell,
   type MenuItemConstructorOptions,
 } from 'electron'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import { hostname } from 'node:os'
+import { isDeepStrictEqual } from 'node:util'
 import { existsSync, mkdirSync } from 'node:fs'
 import { writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import path from 'node:path'
 import { CoreClient, CoreError } from './core-client'
+import { closeDraftWindow, createQuitHandler, quitPrompt } from './quit'
 import { codexHomePath, runtimeHomePath } from './desktop-paths'
 import {
   LinkSenseAuthClient,
@@ -26,14 +28,15 @@ import {
   LinkSenseSessionExpiredError,
 } from './linksense-auth'
 import { DesktopHandoff } from './desktop-handoff'
-import { LinkSenseWebEditorWindow } from './linksense-web-editor'
+import { LinkSenseWebEditor } from './linksense-web-editor'
 import { HandoffAuthorizationStore } from './handoff-authorization-store'
-import { LinkSenseCloudClient } from './linksense-cloud'
+import { cloudSendInputSchema, LinkSenseCloudClient } from './linksense-cloud'
 import { LinkSenseCapabilitiesClient } from './linksense-capabilities'
+import { LinkSenseApplicationsClient } from './linksense-applications'
 import { LinkSenseSitesClient } from './linksense-sites'
 import { LinkSenseAutomationsClient } from './linksense-automations'
 import { LinkSenseKnowledgeClient } from './linksense-knowledge'
-import { LinkSenseModelsClient } from './linksense-models'
+import { LinkSenseModelsClient, serverModelChoices } from './linksense-models'
 import {
   clearServerModel,
   readServerModel,
@@ -60,19 +63,30 @@ import { agentHostProfiles } from './agent-host-profiles'
 import { CodexHostClient } from './codex-host'
 import { BrowserHost } from './browser-host'
 import { ComputerHost } from './computer-host'
+import { ComputerPermissionGuide } from './computer-guide'
+import { computerPermission } from './computer-mcp'
 import { createDesktopShell } from './desktop-shell'
 import {
   createSystemNotificationController,
   type NotificationController,
 } from './notifications'
+import {
+  loadNotificationPreferences,
+  notificationPreferenceUpdate,
+  saveNotificationPreferences,
+} from './notification-preferences'
+import type { NotificationPreferences } from '../shared/notification-preferences'
 import type { BrowserCommand } from '../shared/browser'
 import { resolveProjectFile } from './project-file-host'
 import { taskFileRoot } from './task-file-context'
 import { resolveClaudeBinary } from './claude-binary'
 import {
+  activeModelProvider,
   applyModelProviderInput,
   discoverModelProviderModels,
   loadModelProviderSettings,
+  probeModelProvider,
+  resolveRuntimeModelRequest,
   saveModelProviderSettings,
   summarizeModelProviders,
 } from './model-providers'
@@ -86,11 +100,7 @@ import {
   createSystemPowerLifecycle,
   type PowerLifecycle,
 } from './power'
-import type {
-  DiscoverModelsInput,
-  LinkSenseServerModel,
-  SaveModelProvidersInput,
-} from '../shared/model-providers'
+import type { LinkSenseServerModel } from '../shared/model-providers'
 import type {
   LinkSenseCapabilityListInput,
   LinkSenseMarketplaceListInput,
@@ -124,8 +134,9 @@ let coreGeneration = 0
 let resolvedClaudeBinary: string | null = null
 let desktopShell: ReturnType<typeof createDesktopShell> | null = null
 let notifications: NotificationController | null = null
+let notificationPreferences: NotificationPreferences = { approval: true, completed: true }
 let linkSense: LinkSenseAuthClient | null = null
-let linkSenseEditor: LinkSenseWebEditorWindow | null = null
+let linkSenseEditor: LinkSenseWebEditor | null = null
 let desktopHandoff: DesktopHandoff | null = null
 const createdLocalDrafts = new Set<string>()
 type LocalApprovalKind = 'permission' | 'elicitation'
@@ -139,10 +150,12 @@ let pendingOpenTask: string | null = null
 let openTaskSubscribed = false
 let linkSenseCloud: LinkSenseCloudClient | null = null
 let linkSenseCapabilities: LinkSenseCapabilitiesClient | null = null
+let linkSenseApplications: LinkSenseApplicationsClient | null = null
 let linkSenseSites: LinkSenseSitesClient | null = null
 let linkSenseAutomations: LinkSenseAutomationsClient | null = null
 let linkSenseKnowledge: LinkSenseKnowledgeClient | null = null
 let linkSenseModels: LinkSenseModelsClient | null = null
+let serverCatalog: { scope: string; models: LinkSenseServerModel['models'] } | null = null
 let localModelRelay: LocalModelRelay | null = null
 let powerLifecycle: PowerLifecycle | null = null
 const nodeRequire = createRequire(import.meta.url)
@@ -154,11 +167,18 @@ let cloudStream: {
 } | null = null
 let cloudStreamGeneration = 0
 const codexHost = new CodexHostClient()
+const computerHost = new ComputerHost()
 const browserHost = new BrowserHost(
   state => win?.webContents.send('browser:state', state),
   frame => win?.webContents.send('browser:frame', frame),
+  taskId => computerHost.mcpLaunch(taskId),
 )
-const computerHost = new ComputerHost()
+const computerGuide = new ComputerPermissionGuide(browserHost.device, () => computerHost.status(), (permission, locale) => {
+  const resources = app.isPackaged ? process.resourcesPath : path.join(app.getAppPath(), 'resources')
+  const helper = path.join(resources, 'permission-guide', 'bin', 'linksense-permission-guide')
+  const host = path.resolve(path.dirname(process.execPath), '../..')
+  return spawn(helper, [permission, locale, host], { stdio: ['pipe', 'pipe', 'ignore'] })
+})
 
 app.setName('LinkSense')
 if (process.platform === 'win32') app.setAppUserModelId('org.linksense.desktop')
@@ -182,6 +202,7 @@ function broadcastLinkSenseStatus(): void {
   const state = linkSenseStatus()
   win?.webContents.send('linksense:status', state)
   const scope = linkSenseAccountScope(state)
+  if (serverCatalog?.scope !== scope) serverCatalog = null
   linkSenseEditor?.accountChanged(scope)
   void desktopHandoff?.setAccount(scope).catch(() => {
     console.warn('[main] Failed to load device handoff authorization')
@@ -208,12 +229,16 @@ async function withLinkSenseSession<T>(operation: () => Promise<T>): Promise<T> 
 
 async function refreshServerModel(): Promise<LinkSenseServerModel | null> {
   const dataDir = app.getPath('userData')
-  if (!linkSenseModels || !linkSense?.status().signedIn) {
+  const scope = linkSenseAccountScope(linkSenseStatus())
+  if (!linkSenseModels || !scope) {
+    serverCatalog = null
     clearServerModel(dataDir)
     return null
   }
   try {
     const preference = await linkSenseModels.preference()
+    if (linkSenseAccountScope(linkSenseStatus()) !== scope) return null
+    serverCatalog = { scope, models: preference.models }
     if (preference.configured && preference.model) {
       saveServerModel(dataDir, preference.model)
     } else {
@@ -295,13 +320,13 @@ ipcMain.handle('computer:status', event => {
   assertBrowserSender(event)
   return computerHost.status()
 })
-ipcMain.handle('computer:request-permissions', event => {
+ipcMain.handle('computer:open-permission-guide', (event, input: unknown) => {
   assertBrowserSender(event)
-  return computerHost.requestPermissions()
+  return computerGuide.open(input)
 })
-ipcMain.handle('computer:open-permission-guide', event => {
+ipcMain.handle('computer:close-permission-guide', (event, id: unknown) => {
   assertBrowserSender(event)
-  return computerHost.openPermissionGuide()
+  computerGuide.close(id)
 })
 
 function resolveCoreBinary(): string {
@@ -399,15 +424,8 @@ function startCore(): CoreClient {
     LINKSENSE_DATA_DIR: dataDir,
     ...(codexBinary ? { LINKSENSE_CODEX_BIN: codexBinary } : {}),
     ...(resolvedClaudeBinary ? { LINKSENSE_CLAUDE_BIN: resolvedClaudeBinary } : {}),
-    ...(localModelRelay
-      ? {
-          LINKSENSE_MODEL_RELAY_URL: localModelRelay.url,
-          LINKSENSE_MODEL_RELAY_TOKEN: localModelRelay.token,
-        }
-      : {}),
     ...(existsSync(userGitConfig) ? { GIT_CONFIG_GLOBAL: userGitConfig } : {}),
     ...browserHost.environment(),
-    ...computerHost.runtimeEnvironment(),
   }
   codexHost.setEnvironment(runtimeEnv)
   const args = [
@@ -424,9 +442,13 @@ function startCore(): CoreClient {
       }]),
     )),
   ]
-  if (import.meta.env.DEV) console.log(`[main] spawning core: ${binary} ${args.join(' ')}`)
+  if (import.meta.env.DEV) console.log('[main] spawning core')
   const client = new CoreClient(binary, args)
   const pendingRequests = new Map<string, () => void>()
+
+  client.on('turn-accepted', (taskId: string) => {
+    if (generation === coreGeneration) powerLifecycle?.taskStarted(taskId)
+  })
 
   client.on('notification', (method: string, params: unknown) => {
     if (generation !== coreGeneration) return
@@ -446,6 +468,7 @@ function startCore(): CoreClient {
       const done = params as { task_id?: unknown; status?: unknown }
       if (typeof done.task_id === 'string') {
         powerLifecycle?.taskFinished(done.task_id)
+        void browserHost.computer(done.task_id)?.revoke()
         desktopHandoff?.changed(done.task_id)
         if (done.status === 'done') notifications?.completed(done.task_id)
       }
@@ -455,6 +478,16 @@ function startCore(): CoreClient {
   })
 
   client.on('request', (id: number | string, method: string, params: unknown) => {
+    if (generation === coreGeneration && method === 'model-provider.resolve') {
+      const catalog = serverCatalog?.scope === linkSenseAccountScope(linkSenseStatus())
+        ? serverCatalog.models : undefined
+      void resolveRuntimeModelRequest(dataDir, id, params, localModelRelay, safeStorage, catalog)
+        .then(result => {
+          if (generation === coreGeneration) client.respond(id, result)
+        })
+        .catch(() => client.respondError(id, -32000, 'MODEL_PROVIDER_KEY_UNAVAILABLE'))
+      return
+    }
     if (generation !== coreGeneration || (method !== 'permission.request' && method !== 'elicitation.request')) {
       client.respondError(id, -32601, 'Unsupported local runtime request')
       return
@@ -467,8 +500,15 @@ function startCore(): CoreClient {
     }
     const key = String(id)
     const taskId = typeof request.task_id === 'string' ? request.task_id : ''
+    const computer = kind === 'permission' ? computerPermission(params) : null
+    if (computer && !browserHost.device.available) {
+      client.respond(id, { option_id: 'deny' })
+      return
+    }
+    let unsubscribe: (() => void) | undefined
     const channel = 'core:' + kind + '-response'
     const cleanup = () => {
+      unsubscribe?.()
       ipcMain.off(channel, onResponse)
       pendingRequests.delete(key)
       pendingLocalApprovals.delete(key)
@@ -479,7 +519,24 @@ function startCore(): CoreClient {
       if (!payload || payload.key !== key || !win || event.sender !== win.webContents ||
           event.senderFrame !== win.webContents.mainFrame) return
       cleanup()
+      if (computer) {
+        const result = payload.result
+        const allowed = generation === coreGeneration && result && typeof result === 'object' &&
+          'option_id' in result && result.option_id === 'allow' &&
+          browserHost.computer(taskId)?.allowOnce(computer)
+        client.respond(id, { option_id: allowed ? 'allow' : 'deny' })
+        return
+      }
       client.respond(id, payload.result ?? (kind === 'permission' ? { option_id: null } : { action: 'cancel' }))
+    }
+    if (computer) {
+      unsubscribe = browserHost.device.onBlock(() => {
+        cleanup()
+        client.respond(id, { option_id: 'deny' })
+        win?.webContents.send('core:notification', {
+          method: 'runtime.request.closed', params: { request_id: key, task_id: taskId },
+        })
+      })
     }
     const deliver = () => {
       if (approvalSubscribers.has(kind)) win?.webContents.send('core:' + kind + '-request', { key, params })
@@ -500,6 +557,7 @@ function startCore(): CoreClient {
     }
     core = null
     createdLocalDrafts.clear()
+    browserHost.revokeComputers()
     desktopHandoff?.coreChanged()
     notifications?.closeAll()
     powerLifecycle?.closeAll()
@@ -522,6 +580,8 @@ function restartCoreForRelayChange(): void {
   createdLocalDrafts.clear()
   desktopHandoff?.coreChanged()
   previous.kill()
+  browserHost.revokeComputers()
+  powerLifecycle?.closeAll()
   void browserHost.unwatchAll()
   core = startCore()
   desktopHandoff?.coreChanged()
@@ -606,7 +666,8 @@ function createWindow(): void {
     icon: desktopShell?.icon,
     backgroundColor: windowBackground(),
     titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
-    trafficLightPosition: { x: 16, y: 18 },
+    // Center the 16 pt macOS window buttons in the 46 pt desktop title bar.
+    trafficLightPosition: { x: 16, y: 15 },
     webPreferences: {
       preload: path.join(__dirname, '../preload/index.js'),
       contextIsolation: true,
@@ -627,6 +688,8 @@ function createWindow(): void {
   }
 
   const clearSubscribers = () => {
+    computerGuide.dismiss()
+    linkSenseEditor?.close()
     approvalSubscribers.clear()
     openTaskSubscribed = false
   }
@@ -705,6 +768,7 @@ ipcMain.handle('core:request', async (event, method: string, params: unknown) =>
       createdLocalDrafts.add((result as Task).id)
     }
     if (taskId) {
+      if (method === 'chat.steer') desktopHandoff?.changed(taskId)
       if (method === 'chat.send' || method === 'chat.edit' || method === 'chat.retry') {
         await desktopHandoff?.recordMessages(scope, taskId, result).catch(() => {
           console.warn('[main] Unable to record device handoff messages')
@@ -900,27 +964,65 @@ ipcMain.handle('codex:skill-enabled', async (_event, pathValue: unknown, enabled
   return result.effectiveEnabled === true
 })
 
-ipcMain.handle('model-providers:get', () =>
-  summarizeModelProviders(loadModelProviderSettings(app.getPath('userData'))),
-)
-
-ipcMain.handle('model-providers:save', (_event, input: unknown) => {
-  if (!input || typeof input !== 'object') throw new Error('Invalid model provider settings')
-  const dataDir = app.getPath('userData')
-  const next = applyModelProviderInput(
-    loadModelProviderSettings(dataDir),
-    input as SaveModelProvidersInput,
-  )
-  saveModelProviderSettings(dataDir, next)
-  return summarizeModelProviders(next)
+ipcMain.handle('model-providers:get', event => {
+  assertBrowserSender(event)
+  return summarizeModelProviders(loadModelProviderSettings(app.getPath('userData')))
 })
 
-ipcMain.handle('model-providers:discover', (_event, input: unknown) => {
-  if (!input || typeof input !== 'object') throw new Error('Invalid model provider URL')
-  return discoverModelProviderModels(
-    app.getPath('userData'),
-    input as DiscoverModelsInput,
-  )
+let savingProviders = false
+ipcMain.handle('model-providers:save', async (event, input: unknown) => {
+  assertBrowserSender(event)
+  if (savingProviders) throw new Error('MODEL_PROVIDER_SAVE_BUSY')
+  savingProviders = true
+  try {
+    const dataDir = app.getPath('userData')
+    const previous = loadModelProviderSettings(dataDir)
+    const next = applyModelProviderInput(previous, input)
+    await saveModelProviderSettings(dataDir, next, safeStorage)
+    if (core && (previous.followServerModel !== next.followServerModel ||
+        !isDeepStrictEqual(activeModelProvider(previous), activeModelProvider(next)))) {
+      await core.request('agent.refresh_model_drafts', {}).catch(() => {
+        console.warn('[main] Unable to refresh draft model choices')
+      })
+    }
+    return summarizeModelProviders(next)
+  } finally {
+    savingProviders = false
+  }
+})
+
+// Only this window's provider editor can start a listing. A superseded query may
+// still be waiting on the system keychain when the user changes the endpoint.
+let catalogRequest: AbortController | undefined
+ipcMain.handle('model-providers:discover', async (event, input: unknown) => {
+  assertBrowserSender(event)
+  catalogRequest?.abort()
+  const request = new AbortController()
+  catalogRequest = request
+  try {
+    return await discoverModelProviderModels(app.getPath('userData'), input, fetch, safeStorage, request.signal)
+  } finally {
+    if (catalogRequest === request) catalogRequest = undefined
+  }
+})
+
+ipcMain.handle('model-providers:probe', (event, input: unknown) => {
+  assertBrowserSender(event)
+  return probeModelProvider(app.getPath('userData'), input, fetch, safeStorage)
+})
+
+ipcMain.handle('app:notification-preferences', event => {
+  assertBrowserSender(event)
+  return notificationPreferences
+})
+
+ipcMain.handle('app:notification-preferences:set', (event, input: unknown) => {
+  assertBrowserSender(event)
+  const { kind, enabled } = notificationPreferenceUpdate.parse(input)
+  const next = { ...notificationPreferences, [kind]: enabled }
+  saveNotificationPreferences(app.getPath('userData'), next)
+  notificationPreferences = next
+  return next
 })
 
 ipcMain.handle('app:version', () => app.getVersion())
@@ -933,17 +1035,22 @@ ipcMain.handle('linksense:inspect-instance', async (_event, origin: unknown) => 
 
 ipcMain.handle('linksense:status', () => linkSenseStatus())
 
-ipcMain.handle('linksense:editor:open', (event, target: unknown) => {
+ipcMain.handle('linksense:settings:leave', event => {
+  assertBrowserSender(event)
+  return win && linkSenseEditor ? linkSenseEditor.canLeaveSettings(win) : false
+})
+
+ipcMain.handle('linksense:editor', (event, command: unknown) => {
   assertBrowserSender(event)
   const editor = linkSenseEditor
   if (!editor || !win) throw new Error('LinkSense editor is unavailable')
   const parent = win
-  return withLinkSenseSession(() => editor.open(target, parent))
+  return withLinkSenseSession(() => editor.handle(command, parent))
 })
 
-ipcMain.handle('linksense:handoff:status', (event) => {
+ipcMain.handle('linksense:handoff:status', (event, taskId: unknown) => {
   assertBrowserSender(event)
-  return desktopHandoff?.state() ?? { enabled: false, connected: false, deviceName: null }
+  return desktopHandoff?.state(taskId) ?? { enabled: false, connected: false, deviceName: null }
 })
 
 ipcMain.handle('linksense:handoff:set-enabled', (event, enabled: unknown) => {
@@ -1003,6 +1110,20 @@ ipcMain.handle('linksense:server-model', async (event) => {
   assertBrowserSender(event)
   if (!linkSense?.status().signedIn) return null
   return withLinkSenseSession(refreshServerModel)
+})
+
+ipcMain.handle('linksense:applications:list', (event, scope: unknown) => {
+  assertBrowserSender(event)
+  const applications = linkSenseApplications
+  if (!applications) throw new Error('LinkSense client is not ready')
+  return withLinkSenseSession(() => applications.list(scope))
+})
+
+ipcMain.handle('linksense:applications:start', (event, scope: unknown, applicationId: unknown) => {
+  assertBrowserSender(event)
+  const applications = linkSenseApplications
+  if (!applications) throw new Error('LinkSense client is not ready')
+  return withLinkSenseSession(() => applications.start(scope, applicationId))
 })
 
 ipcMain.handle('linksense:capabilities:list', async (event, input: unknown) => {
@@ -1204,6 +1325,7 @@ ipcMain.handle('linksense:knowledge:list', async (event, input: unknown) => {
     throw new Error('Invalid knowledge page size')
   }
   const query: LinkSenseKnowledgeListInput = {
+    ...(typeof value.cursor === 'string' ? { cursor: value.cursor } : {}),
     ...(value.scope === 'all' || value.scope === 'owned' || value.scope === 'shared'
       ? { scope: value.scope }
       : {}),
@@ -1216,6 +1338,18 @@ ipcMain.handle('linksense:knowledge:list', async (event, input: unknown) => {
     ...(typeof value.limit === 'number' ? { limit: value.limit } : {}),
   }
   return withLinkSenseSession(() => linkSenseKnowledge!.list(query))
+})
+
+ipcMain.handle('linksense:knowledge:get', async (event, id: unknown) => {
+  assertBrowserSender(event)
+  if (!linkSenseKnowledge || typeof id !== 'string') throw new Error('Invalid knowledge base')
+  return withLinkSenseSession(() => linkSenseKnowledge!.get(id))
+})
+
+ipcMain.handle('linksense:knowledge:search-available', async event => {
+  assertBrowserSender(event)
+  if (!linkSenseKnowledge) throw new Error('LinkSense client is not ready')
+  return withLinkSenseSession(() => linkSenseKnowledge!.searchAvailable())
 })
 
 ipcMain.handle(
@@ -1288,11 +1422,42 @@ ipcMain.handle('linksense:cloud:create', async (event) => {
   return withLinkSenseSession(() => linkSenseCloud!.create())
 })
 
+ipcMain.handle('linksense:cloud:mark-read', (event, conversationId: unknown, accountScope: unknown) => {
+  assertBrowserSender(event)
+  const client = linkSenseCloud
+  if (!client) throw new Error('LinkSense client is not ready')
+  return withLinkSenseSession(() => client.markRead(conversationId, accountScope))
+})
+
 ipcMain.handle('linksense:cloud:get', async (event, conversationId: unknown) => {
   assertBrowserSender(event)
   if (!linkSenseCloud) throw new Error('LinkSense client is not ready')
   if (typeof conversationId !== 'string') throw new Error('Invalid conversation')
   return withLinkSenseSession(() => linkSenseCloud!.get(conversationId))
+})
+
+ipcMain.handle('linksense:cloud:model-preference', (event, target: unknown) => {
+  assertBrowserSender(event)
+  const models = linkSenseModels
+  if (!models) throw new Error('LinkSense client is not ready')
+  return withLinkSenseSession(() => models.cloudPreference(target))
+})
+
+ipcMain.handle('linksense:cloud:model-preference:set', async (event, input: unknown) => {
+  assertBrowserSender(event)
+  const models = linkSenseModels
+  if (!models) throw new Error('LinkSense client is not ready')
+  const scope = linkSenseAccountScope(linkSenseStatus())
+  const result = await withLinkSenseSession(() => models.setCloudPreference(input))
+  // This PUT also changes the account default. Only future sessions read this cache.
+  if (result.ok && result.preference.selected_model && scope && linkSenseAccountScope(linkSenseStatus()) === scope) {
+    serverCatalog = {
+      scope,
+      models: serverModelChoices(result.preference),
+    }
+    saveServerModel(app.getPath('userData'), result.preference.selected_model)
+  }
+  return result
 })
 
 ipcMain.handle('linksense:cloud:upload-attachment', async (
@@ -1357,38 +1522,14 @@ ipcMain.handle('linksense:cloud:save-file', async (event, value: unknown) => {
 ipcMain.handle('linksense:cloud:send', async (event, input: unknown) => {
   assertBrowserSender(event)
   if (!linkSenseCloud) throw new Error('LinkSense client is not ready')
-  if (!input || typeof input !== 'object') throw new Error('Invalid conversation submission')
-  const value = input as Record<string, unknown>
-  if (typeof value.conversationId !== 'string' || typeof value.text !== 'string') {
-    throw new Error('Invalid conversation submission')
-  }
-  const text = value.text.trim()
-  if (!text || text.length > 1_000_000) throw new Error('Message is empty or too long')
-  if (value.collaborationMode !== undefined &&
-      value.collaborationMode !== 'default' && value.collaborationMode !== 'plan') {
-    throw new Error('Invalid collaboration mode')
-  }
-  if (value.idempotencyKey !== undefined &&
-      (typeof value.idempotencyKey !== 'string' || value.idempotencyKey.length > 120)) {
-    throw new Error('Invalid idempotency key')
-  }
-  const conversationId = value.conversationId
-  const collaborationMode =
-    value.collaborationMode === 'default' || value.collaborationMode === 'plan'
-      ? value.collaborationMode
-      : undefined
-  const idempotencyKey =
-    typeof value.idempotencyKey === 'string' ? value.idempotencyKey : undefined
-  return withLinkSenseSession(() =>
-    linkSenseCloud!.send(conversationId, text, {
-      ...(collaborationMode
-        ? { collaborationMode }
-        : {}),
-      ...(idempotencyKey
-        ? { idempotencyKey }
-        : {}),
-    }),
-  )
+  const { conversationId, text, ...options } = cloudSendInputSchema.parse(input)
+  return withLinkSenseSession(() => linkSenseCloud!.send(conversationId, text, options))
+})
+
+ipcMain.handle('linksense:cloud:steer', async (event, input: unknown) => {
+  assertBrowserSender(event)
+  if (!linkSenseCloud) throw new Error('LinkSense client is not ready')
+  await withLinkSenseSession(() => linkSenseCloud!.steer(input))
 })
 
 ipcMain.handle('linksense:cloud:interrupt', async (event, conversationId: unknown, turnId: unknown) => {
@@ -1544,6 +1685,19 @@ app.whenReady().then(async () => {
     app.setAsDefaultProtocolClient('linksense-desktop')
   }
 
+  const device = browserHost.device
+  if (powerMonitor.getSystemIdleState(1) === 'locked') device.block('lock')
+  powerMonitor.on('lock-screen', () => device.block('lock'))
+  powerMonitor.on('unlock-screen', () => device.unblock('lock'))
+  powerMonitor.on('suspend', () => {
+    device.block('suspend')
+    desktopHandoff?.disconnect()
+  })
+  powerMonitor.on('resume', () => {
+    if (powerMonitor.getSystemIdleState(1) === 'locked') device.block('lock')
+    device.unblock('suspend')
+    desktopHandoff?.coreChanged()
+  })
   await browserHost.start()
   void pruneCloudPreviewCache(
     path.join(app.getPath('userData'), 'cloud-preview'),
@@ -1586,17 +1740,20 @@ app.whenReady().then(async () => {
       params: { task_id: taskId },
     }),
   })
-  linkSenseEditor = new LinkSenseWebEditorWindow(linkSense)
+  linkSenseEditor = new LinkSenseWebEditor(linkSense)
   linkSenseCloud = new LinkSenseCloudClient(linkSense)
   linkSenseCapabilities = new LinkSenseCapabilitiesClient(linkSense)
+  linkSenseApplications = new LinkSenseApplicationsClient(linkSense)
   linkSenseSites = new LinkSenseSitesClient(linkSense)
   linkSenseAutomations = new LinkSenseAutomationsClient(linkSense)
   linkSenseKnowledge = new LinkSenseKnowledgeClient(linkSense)
   linkSenseModels = new LinkSenseModelsClient(linkSense)
   desktopShell = createDesktopShell(showWindow)
   createWindow()
+  notificationPreferences = loadNotificationPreferences(app.getPath('userData'))
   notifications = createSystemNotificationController({
     isFocused: () => win?.isFocused() === true,
+    enabled: kind => notificationPreferences[kind],
     showWindow,
     openTask: taskId => {
       pendingOpenTask = taskId
@@ -1604,14 +1761,6 @@ app.whenReady().then(async () => {
     },
   })
   installApplicationMenu()
-  powerMonitor.on('suspend', () => {
-    desktopHandoff?.disconnect()
-    void browserHost.unwatchAll()
-  })
-  powerMonitor.on('resume', () => desktopHandoff?.coreChanged())
-  powerMonitor.on('lock-screen', () => {
-    void browserHost.unwatchAll()
-  })
   void linkSense
     .restore()
     .then(() => {
@@ -1634,26 +1783,42 @@ app.on('window-all-closed', () => {
   if (process.platform !== 'darwin' || !app.isPackaged) app.quit()
 })
 
-let shuttingDown = false
-app.on('before-quit', event => {
-  if (shuttingDown) return
-  shuttingDown = true
-  event.preventDefault()
-  desktopShell?.dispose()
-  desktopShell = null
-  notifications?.closeAll()
-  notifications = null
-  powerLifecycle?.closeAll()
-  powerLifecycle = null
-  stopLinkSenseCloudEvents()
-  desktopHandoff?.disconnect()
-  linkSenseEditor?.close()
-  void localModelRelay?.close()
-  localModelRelay = null
-  core?.kill()
-  codexHost.kill()
-  void browserHost.close().finally(() => app.quit())
-})
+app.on('before-quit', createQuitHandler({
+  isActive: () => Boolean(core?.startingTurn || powerLifecycle?.hasActiveTasks || pendingLocalApprovals.size),
+  confirm: async () => {
+    const prompt = quitPrompt(app.getLocale())
+    const { response } = await dialog.showMessageBox({
+      type: 'warning',
+      message: prompt.message,
+      detail: prompt.detail,
+      buttons: [prompt.cancel, prompt.quit],
+      defaultId: 0,
+      cancelId: 0,
+      noLink: true,
+    })
+    return response === 1
+  },
+  cleanup: () => [
+    () => computerGuide.dismiss(),
+    () => { desktopShell?.dispose(); desktopShell = null },
+    () => { notifications?.closeAll(); notifications = null },
+    () => { powerLifecycle?.closeAll(); powerLifecycle = null },
+    stopLinkSenseCloudEvents,
+    () => desktopHandoff?.disconnect(),
+    () => linkSenseEditor?.close(),
+    () => closeDraftWindow(win),
+    () => localModelRelay?.close(),
+    () => {
+      const current = core
+      core = null
+      coreGeneration++
+      return current?.close()
+    },
+    () => codexHost.kill(),
+    () => browserHost.close(),
+  ],
+  exit: () => app.exit(0),
+}))
 
 const gotSingleInstanceLock = app.requestSingleInstanceLock()
 if (!gotSingleInstanceLock) {

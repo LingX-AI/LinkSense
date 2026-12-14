@@ -1,18 +1,19 @@
 import { useCallback, useDeferredValue, useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { LinkSenseManagementHeading } from './LinkSenseManagementHeading'
+import { LinkSenseManagementPage, ResourceSearch, ResourceState, ResourceSummary } from './LinkSenseManagementPage'
 import type { LinkSenseConnectionState } from '../../shared/linksense'
 import type { LinkSenseSite, LinkSenseSiteStatus } from '../../shared/sites'
 import { errorMessage as message, formatBytes, formatDate } from './format'
-import { IconDesktop, IconSearch } from './icons'
+import { GlobeIcon } from 'lucide-react'
 
 interface Props {
   onOpenSettings: () => void
+  onOpenCloudTask?: (conversationId: string) => void
 }
 
 type StatusFilter = 'all' | LinkSenseSiteStatus
 
-export function SitesPage({ onOpenSettings }: Props) {
+export function SitesPage({ onOpenSettings, onOpenCloudTask }: Props) {
   const { t, i18n } = useTranslation()
   const [status, setStatus] = useState<LinkSenseConnectionState | null>(null)
   const [filter, setFilter] = useState<StatusFilter>('all')
@@ -99,16 +100,16 @@ export function SitesPage({ onOpenSettings }: Props) {
     run(site.id, () => window.linksense.linksenseRemoveSite(site.id))
 
   return (
-    <div className="settings-page capabilities-page">
-      <div className="settings-content">
-        <LinkSenseManagementHeading
-          title={t('sites.title')}
-          editor="sites"
-          signedIn={signedIn}
-          onReturn={load}
-        />
-
-        <section className="settings-section">
+    <LinkSenseManagementPage
+      title={t('sites.title')}
+      description={t('sites.signInDescription')}
+      editor="sites"
+      status={status}
+      icon={GlobeIcon}
+      onConnect={onOpenSettings}
+      onReload={load}
+      filters={
+        <>
           <div className="capabilities-toolbar">
             <div
               className="capabilities-filters"
@@ -133,124 +134,115 @@ export function SitesPage({ onOpenSettings }: Props) {
                 </button>
               ))}
             </div>
-            <label className="capabilities-search">
-              <IconSearch size={14} aria-hidden="true" />
-              <input
-                type="search"
-                value={search}
-                placeholder={t('sites.searchPlaceholder')}
-                aria-label={t('sites.searchAria')}
-                onChange={(event) => setSearch(event.currentTarget.value)}
-              />
-            </label>
+            <ResourceSearch
+              value={search}
+              onChange={setSearch}
+              placeholder={t('sites.searchPlaceholder')}
+              label={t('sites.searchAria')}
+            />
           </div>
-        </section>
-
-        {!status ? (
-          <div className="capabilities-state" role="status">
-            {t('common.loadingLinkSense')}
+        </>
+      }
+    >
+      <section className="capabilities-list" aria-busy={loading}>
+        {error && (
+          <div className="settings-inline-error" role="alert">
+            {error}
           </div>
-        ) : !signedIn ? (
-          <section className="settings-card capabilities-gate">
-            <span className="capabilities-gate-mark" aria-hidden="true">
-              <IconDesktop size={22} />
-            </span>
-            <strong>{t('common.signInTitle')}</strong>
-            <p>{t('sites.signInDescription')}</p>
-            <button type="button" className="settings-action" onClick={onOpenSettings}>
-              {t('common.openSettings')}
-            </button>
-          </section>
-        ) : (
-          <section className="settings-card capabilities-list" aria-busy={loading}>
-            {error && (
-              <div className="settings-inline-error" role="alert">
-                {error}
-              </div>
-            )}
-            {loading && sites.length === 0 && (
-              <div className="capabilities-state" role="status">
-                {t('sites.loading')}
-              </div>
-            )}
-            {!loading && !error && sites.length === 0 && (
-              <div className="capabilities-state" role="status">
-                {deferredSearch
-                  ? t('sites.noMatches')
-                  : t('sites.empty')}
-              </div>
-            )}
-            {sites.map((site) => (
-              <div className="resource-row" key={site.id}>
+        )}
+        {loading && sites.length === 0 && (
+          <ResourceState loading>{t('sites.loading')}</ResourceState>
+        )}
+        {!loading && !error && sites.length === 0 && (
+          <ResourceState filtered={Boolean(deferredSearch || filter !== 'all')}>
+            {deferredSearch || filter !== 'all'
+              ? t('sites.noMatches')
+              : t('sites.empty')}
+          </ResourceState>
+        )}
+        {sites.map((site) => (
+          <article className="resource-row" key={site.id} aria-label={site.name}>
+            <ResourceSummary
+              title={site.name}
+              icon={GlobeIcon}
+              badges={
                 <span className={`resource-status status-${site.status}`}>
                   {site.status === 'published'
                     ? t('common.published')
                     : t('common.disabled')}
                 </span>
-                <div className="resource-copy">
-                  <strong>{site.name}</strong>
-                  <span>{site.description || site.source_task_title || site.slug}</span>
-                  <span className="resource-meta">
-                    {t('sites.meta', {
-                      slug: site.slug,
-                      files: t('common.files', { count: site.file_count }),
-                      size: formatBytes(site.size_bytes),
-                      date: formatDate(site.updated_at, i18n.language),
-                    })}
-                  </span>
-                </div>
-                {confirming === site.id ? (
-                  <div className="resource-actions">
-                    <button
-                      type="button"
-                      className="settings-action capability-danger"
-                      disabled={busy === site.id}
-                      onClick={() => void remove(site)}
-                    >
-                      {t('common.confirmDelete')}
-                    </button>
-                    <button
-                      type="button"
-                      className="settings-action"
-                      onClick={() => setConfirming(null)}
-                    >
-                      {t('common.cancel')}
-                    </button>
-                  </div>
-                ) : (
-                  <div className="resource-actions">
-                    <button
-                      type="button"
-                      className="settings-action"
-                      onClick={() => open(site)}
-                    >
-                      {t('common.open')}
-                    </button>
-                    <button
-                      type="button"
-                      className="settings-action"
-                      disabled={busy === site.id}
-                      onClick={() => void toggle(site)}
-                    >
-                      {site.status === 'published'
-                        ? t('common.disable')
-                        : t('common.publish')}
-                    </button>
-                    <button
-                      type="button"
-                      className="settings-action capability-danger"
-                      disabled={busy === site.id}
-                      onClick={() => setConfirming(site.id)}
-                    >
-                      {t('common.delete')}
-                    </button>
-                  </div>
-                )}
+              }
+            >
+              <span>{site.description || site.source_task_title || site.slug}</span>
+              <span className="resource-meta">
+                {t('sites.meta', {
+                  slug: site.slug,
+                  files: t('common.files', { count: site.file_count }),
+                  size: formatBytes(site.size_bytes),
+                  date: formatDate(site.updated_at, i18n.language),
+                })}
+              </span>
+            </ResourceSummary>
+            {confirming === site.id ? (
+              <div className="resource-actions">
+                <button
+                  type="button"
+                  className="settings-action capability-danger"
+                  disabled={busy === site.id}
+                  onClick={() => void remove(site)}
+                >
+                  {t('common.confirmDelete')}
+                </button>
+                <button
+                  type="button"
+                  className="settings-action"
+                  onClick={() => setConfirming(null)}
+                >
+                  {t('common.cancel')}
+                </button>
               </div>
-            ))}
-          </section>
-        )}
-      </div>
-    </div>
+            ) : (
+              <div className="resource-actions">
+                {onOpenCloudTask && status?.bootstrap?.desktopCloudTasks && site.conversation_id && (
+                  <button
+                    type="button"
+                    className="settings-action"
+                    disabled={loading || busy === site.id}
+                    onClick={() => site.conversation_id && onOpenCloudTask(site.conversation_id)}
+                  >
+                    {t('resourceActions.sourceTask')}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="settings-action"
+                  onClick={() => open(site)}
+                >
+                  {t('common.open')}
+                </button>
+                <button
+                  type="button"
+                  className="settings-action"
+                  disabled={busy === site.id}
+                  onClick={() => void toggle(site)}
+                >
+                  {site.status === 'published'
+                    ? t('common.disable')
+                    : t('common.publish')}
+                </button>
+                <button
+                  type="button"
+                  className="settings-action capability-danger"
+                  disabled={busy === site.id}
+                  onClick={() => setConfirming(site.id)}
+                >
+                  {t('common.delete')}
+                </button>
+              </div>
+            )}
+          </article>
+        ))}
+      </section>
+    </LinkSenseManagementPage>
   )
 }

@@ -127,8 +127,24 @@ const api: LinkSenseApi = {
     return ipcRenderer.invoke('image:save', image) as Promise<boolean>
   },
 
-  openLinkSenseEditor(target) {
-    return ipcRenderer.invoke('linksense:editor:open', target)
+  canLeaveSettings() {
+    return ipcRenderer.invoke('linksense:settings:leave')
+  },
+
+  onSettingsSearch(callback) {
+    const listener = () => callback()
+    ipcRenderer.on('linksense:settings:search', listener)
+    return () => ipcRenderer.off('linksense:settings:search', listener)
+  },
+
+  onInlineEditorFailed(callback) {
+    const listener = (_event: Electron.IpcRendererEvent, id: string) => callback(id)
+    ipcRenderer.on('linksense:editor:failed', listener)
+    return () => ipcRenderer.off('linksense:editor:failed', listener)
+  },
+
+  inlineEditor(command) {
+    return ipcRenderer.invoke('linksense:editor', command)
   },
 
   openExternal(url: string): Promise<void> {
@@ -163,12 +179,12 @@ const api: LinkSenseApi = {
     return ipcRenderer.invoke('computer:status')
   },
 
-  computerRequestPermissions() {
-    return ipcRenderer.invoke('computer:request-permissions')
+  computerOpenPermissionGuide(request) {
+    return ipcRenderer.invoke('computer:open-permission-guide', request)
   },
 
-  computerOpenPermissionGuide() {
-    return ipcRenderer.invoke('computer:open-permission-guide')
+  computerClosePermissionGuide(id) {
+    return ipcRenderer.invoke('computer:close-permission-guide', id)
   },
 
   inspectLinkSenseInstance(origin: string) {
@@ -179,8 +195,16 @@ const api: LinkSenseApi = {
     return ipcRenderer.invoke('linksense:status')
   },
 
-  desktopHandoffStatus() {
-    return ipcRenderer.invoke('linksense:handoff:status')
+  notificationPreferences() {
+    return ipcRenderer.invoke('app:notification-preferences')
+  },
+
+  setNotificationPreference(kind, enabled) {
+    return ipcRenderer.invoke('app:notification-preferences:set', { kind, enabled })
+  },
+
+  desktopHandoffStatus(taskId) {
+    return ipcRenderer.invoke('linksense:handoff:status', taskId)
   },
 
   setDesktopHandoffEnabled(enabled) {
@@ -203,6 +227,14 @@ const api: LinkSenseApi = {
 
   linksenseBootstrap() {
     return ipcRenderer.invoke('linksense:bootstrap')
+  },
+
+  linksenseApplications(accountScope) {
+    return ipcRenderer.invoke('linksense:applications:list', accountScope)
+  },
+
+  linksenseStartApplication(accountScope, applicationId) {
+    return ipcRenderer.invoke('linksense:applications:start', accountScope, applicationId)
   },
 
   linksenseCapabilities(input: LinkSenseCapabilityListInput) {
@@ -281,6 +313,12 @@ const api: LinkSenseApi = {
     return ipcRenderer.invoke('linksense:knowledge:list', input)
   },
 
+  linksenseKnowledgeGet(knowledgeBaseId) {
+    return ipcRenderer.invoke('linksense:knowledge:get', knowledgeBaseId)
+  },
+  linksenseKnowledgeSearchAvailable() {
+    return ipcRenderer.invoke('linksense:knowledge:search-available')
+  },
   linksenseArchiveKnowledge(knowledgeBaseId: string) {
     return ipcRenderer.invoke(
       'linksense:knowledge:archive',
@@ -310,12 +348,27 @@ const api: LinkSenseApi = {
     return ipcRenderer.invoke('linksense:cloud:create')
   },
 
+  linksenseCloudMarkRead(conversationId, accountScope) {
+    return ipcRenderer.invoke('linksense:cloud:mark-read', conversationId, accountScope)
+  },
   linksenseCloudGet(conversationId) {
     return ipcRenderer.invoke('linksense:cloud:get', conversationId)
   },
 
+  linksenseCloudModelPreference(target) {
+    return ipcRenderer.invoke('linksense:cloud:model-preference', target)
+  },
+
+  linksenseSetCloudModelPreference(input) {
+    return ipcRenderer.invoke('linksense:cloud:model-preference:set', input)
+  },
+
   linksenseCloudSend(input) {
     return ipcRenderer.invoke('linksense:cloud:send', input)
+  },
+
+  linksenseCloudSteer(input) {
+    return ipcRenderer.invoke('linksense:cloud:steer', input)
   },
 
   linksenseCloudInterrupt(conversationId, turnId) {
@@ -436,6 +489,7 @@ const api: LinkSenseApi = {
     ipcRenderer.invoke('model-providers:save', input),
   discoverModels: (input: DiscoverModelsInput) =>
     ipcRenderer.invoke('model-providers:discover', input),
+  probeModel: input => ipcRenderer.invoke('model-providers:probe', input),
   linksenseServerModel: () => ipcRenderer.invoke('linksense:server-model'),
   appVersion: () => ipcRenderer.invoke('app:version'),
   checkForUpdate: () => ipcRenderer.invoke('app:check-update'),

@@ -1,19 +1,28 @@
-import { type ReactNode, useCallback, useEffect, useState } from 'react'
+import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type {
   Agent,
   AgentId,
   AgentStatus,
   CodexHostCapabilities,
-  ComputerStatus,
   LinkSenseConnectionState,
-  LinkSenseInstance,
   ThemePreference,
 } from '../../shared/protocol'
+import type { DraftState } from './providerForm'
 import { ModelProviderSettings } from './ModelProviderSettings'
 import { UpdateSettings } from './UpdateSettings'
 import { DesktopHandoffSettings } from './DesktopHandoffSettings'
-import { LanguageSetting } from './LanguageSetting'
+import { AppearanceSettings } from './AppearanceSettings'
+import { ConnectionSettings } from './ConnectionSettings'
+import { SettingsSection } from './SettingsSection'
+import { ComputerAccessSettings } from './ComputerAccess'
+import { BotIcon, BoxesIcon, ChevronDownIcon } from 'lucide-react'
+import { GeneralSettings } from './GeneralSettings'
+import { AccountSettings } from './AccountSettings'
+import { InlineEditor } from './InlineEditor'
+import { cloudAccount } from './useCloudHistory'
+import type { SettingsCategory } from './SettingsNavigation'
+import { isLinkSenseAccountSettings } from '../../shared/linksense'
 
 interface Props {
   agents: Agent[]
@@ -29,42 +38,8 @@ interface Props {
   projectPath: string | null
   category: SettingsCategory
   fallbackNavigation?: ReactNode
-}
-
-const categories = ['connection', 'models', 'appearance', 'device', 'updates'] as const
-export type SettingsCategory = typeof categories[number]
-
-export function SettingsNavigation({ category, onChange }: {
-  category: SettingsCategory
-  onChange(category: SettingsCategory): void
-}) {
-  const { t } = useTranslation()
-  return (
-    <nav className="settings-category-list" aria-label={t('nav.settings')}>
-      {categories.map((entry) => (
-        <button
-          key={entry}
-          className="nav-item"
-          aria-pressed={category === entry}
-          aria-controls={`settings-panel-${entry}`}
-          type="button"
-          onClick={() => onChange(entry)}
-        >
-          {t(`settings.categories.${entry}`)}
-        </button>
-      ))}
-    </nav>
-  )
-}
-
-const LINKSENSE_ORIGIN_KEY = 'linksense.server.origin'
-
-function readLinkSenseOrigin(): string {
-  try {
-    return localStorage.getItem(LINKSENSE_ORIGIN_KEY) ?? ''
-  } catch {
-    return ''
-  }
+  onConnect(): void
+  onDraftStateChange: (state: DraftState) => void
 }
 
 export function Settings({
@@ -81,6 +56,8 @@ export function Settings({
   projectPath,
   category,
   fallbackNavigation,
+  onConnect,
+  onDraftStateChange,
 }: Props) {
   const { t } = useTranslation()
   const providerDescription = (agent: Agent) =>
@@ -105,17 +82,13 @@ export function Settings({
   const [capabilityError, setCapabilityError] = useState<string | null>(null)
   const [loadingCapabilities, setLoadingCapabilities] = useState(false)
   const [changingCapability, setChangingCapability] = useState<string | null>(null)
-  const [serverOrigin, setServerOrigin] = useState(readLinkSenseOrigin)
-  const [instance, setInstance] = useState<LinkSenseInstance | null>(null)
-  const [instanceError, setInstanceError] = useState<string | null>(null)
-  const [inspectingInstance, setInspectingInstance] = useState(false)
   const [connection, setConnection] = useState<LinkSenseConnectionState | null>(null)
-  const [authBusy, setAuthBusy] = useState(false)
-  const [authError, setAuthError] = useState<string | null>(null)
-  const [computer, setComputer] = useState<ComputerStatus | null>(null)
-  const [computerError, setComputerError] = useState<string | null>(null)
-  const [computerBusy, setComputerBusy] = useState<'request' | 'guide' | null>(null)
-
+  const [connectionError, setConnectionError] = useState<string | null>(null)
+  const pageRef = useRef<HTMLDivElement>(null)
+  const scope = cloudAccount(connection)
+  const [generalEditor, setGeneralEditor] = useState(false)
+  const webGeneral = category === 'general' && generalEditor && scope !== null
+  const inline = (isLinkSenseAccountSettings(category) && !!scope) || webGeneral
   useEffect(() => {
     let active = true
     void window.linksense
@@ -124,10 +97,12 @@ export function Settings({
         if (active) setConnection(state)
       })
       .catch((error) => {
-        if (active) setAuthError(error instanceof Error ? error.message : String(error))
+        if (active) setConnectionError(error instanceof Error ? error.message : String(error))
       })
-    const unsubscribe = window.linksense.onLinkSenseStatus((state) => {
-      if (active) setConnection(state)
+    const unsubscribe = window.linksense.onLinkSenseStatus(state => {
+      if (!active) return
+      setConnectionError(null)
+      setConnection(state)
     })
     return () => {
       active = false
@@ -135,77 +110,10 @@ export function Settings({
     }
   }, [])
 
-  const refreshComputer = useCallback(async () => {
-    setComputerError(null)
-    try {
-      setComputer(await window.linksense.computerStatus())
-    } catch (error) {
-      setComputerError(error instanceof Error ? error.message : String(error))
-    }
-  }, [])
-
-  useEffect(() => {
-    if (category === 'device') void refreshComputer()
-  }, [category, refreshComputer])
-
-  const inspectInstance = useCallback(async () => {
-    const origin = serverOrigin.trim()
-    if (!origin) {
-      setInstance(null)
-      setInstanceError(t('settings.linksense.enterServerUrl'))
-      return
-    }
-    setInspectingInstance(true)
-    setInstanceError(null)
-    try {
-      const inspected = await window.linksense.inspectLinkSenseInstance(origin)
-      setInstance(inspected)
-      try {
-        localStorage.setItem(LINKSENSE_ORIGIN_KEY, inspected.origin)
-      } catch {
-        // The connection still works for this session.
-      }
-    } catch (error) {
-      setInstance(null)
-      setInstanceError(error instanceof Error ? error.message : String(error))
-    } finally {
-      setInspectingInstance(false)
-    }
-  }, [serverOrigin, t])
-
-  const signIn = useCallback(async () => {
-    if (!instance) return
-    setAuthBusy(true)
-    setAuthError(null)
-    try {
-      setConnection(await window.linksense.linksenseLogin(instance.origin))
-    } catch (error) {
-      setAuthError(error instanceof Error ? error.message : String(error))
-    } finally {
-      setAuthBusy(false)
-    }
-  }, [instance])
-
-  const signOut = useCallback(async () => {
-    setAuthBusy(true)
-    setAuthError(null)
-    try {
-      await window.linksense.linksenseLogout()
-      setConnection(await window.linksense.linksenseStatus())
-    } catch (error) {
-      setAuthError(error instanceof Error ? error.message : String(error))
-    } finally {
-      setAuthBusy(false)
-    }
-  }, [])
-
-  const signedInHere =
-    !!instance &&
-    connection?.origin === instance.origin &&
-    connection.signedIn &&
-    !!connection.user
-  const signedInConnection = signedInHere ? connection : null
-  const sessionUser = signedInConnection?.user ?? null
+  useLayoutEffect(() => {
+    if (category !== 'general' || !scope) setGeneralEditor(false)
+    pageRef.current?.scrollTo(0, 0)
+  }, [category, scope])
 
   const refreshCapabilities = useCallback(async () => {
     setLoadingCapabilities(true)
@@ -239,540 +147,245 @@ export function Settings({
   }
 
   return (
-    <div className="settings-page">
+    <div className={`settings-page desktop-settings${inline ? ' has-inline-editor' : ''}`} ref={pageRef}>
       <div className="settings-content">
-        <h1 className="sr-only">{t('nav.settings')}</h1>
-        {fallbackNavigation}
-        <div className="settings-panel" id="settings-panel-connection" hidden={category !== 'connection'}>
+        {fallbackNavigation && <div className="settings-compact-nav">{fallbackNavigation}</div>}
+        {!inline && (
+          <header className="settings-page-header">
+            <h1>{t(`settings.categories.${category}`)}</h1>
+            <p>{t(`settings.categoryDescription.${category}`)}</p>
+          </header>
+        )}
 
-        <section className="settings-section" aria-labelledby="settings-linksense-heading">
-          <h2 id="settings-linksense-heading">
-            {t('settings.linksense.heading')}
-          </h2>
-          <div className="settings-card">
-            <div className="settings-row linksense-server-row">
-              <div className="settings-copy">
-                <strong>{t('settings.linksense.serverInstance')}</strong>
-                <span>{t('settings.linksense.serverDescription')}</span>
-              </div>
-              <div className="linksense-origin-form">
-                <input
-                  className="settings-text-input"
-                  type="url"
-                  inputMode="url"
-                  spellCheck={false}
-                  autoComplete="url"
-                  placeholder={t('settings.linksense.serverUrlPlaceholder')}
-                  aria-label={t('settings.linksense.serverUrlAria')}
-                  value={serverOrigin}
-                  disabled={inspectingInstance}
-                  onChange={(event) => {
-                    setServerOrigin(event.target.value)
-                    setInstance(null)
-                    setInstanceError(null)
-                  }}
-                  onKeyDown={(event) => {
-                    if (event.key === 'Enter') void inspectInstance()
-                  }}
-                />
+        {isLinkSenseAccountSettings(category) && (
+          <div className="settings-panel" id={`settings-panel-${category}`}>
+            {!connection && !connectionError
+              ? <div role="status">{t('common.loadingLinkSense')}</div>
+              : <AccountSettings target={category} connection={connection} onConnect={onConnect} />}
+          </div>
+        )}
+
+        <div className="settings-panel" id="settings-panel-general" hidden={category !== 'general'}>
+          {webGeneral && scope
+            ? <InlineEditor target="general" accountScope={scope} onBack={() => setGeneralEditor(false)} />
+            : <GeneralSettings signedIn={!!scope} onOpen={() => setGeneralEditor(true)} />}
+        </div>
+
+        {category === 'connection' && (
+          <div className="settings-panel" id="settings-panel-connection">
+            <ConnectionSettings
+              onDraftStateChange={onDraftStateChange}
+              connection={connection}
+              connectionError={connectionError}
+              onConnectionChange={state => {
+                setConnectionError(null)
+                setConnection(state)
+              }}
+            />
+          </div>
+        )}
+
+        {category === 'models' && (
+          <div className="settings-panel" id="settings-panel-models">
+            <ModelProviderSettings signedIn={connection?.signedIn} onDraftStateChange={onDraftStateChange} />
+          </div>
+        )}
+
+        <div className="settings-panel" id="settings-panel-appearance" hidden={category !== 'appearance'}>
+          <AppearanceSettings theme={theme} onThemeChange={onThemeChange} />
+        </div>
+
+        <div className="settings-panel" id="settings-panel-device" hidden={category !== 'device'}>
+          <DesktopHandoffSettings signedIn={connection?.signedIn === true} />
+          {category === 'device' && <ComputerAccessSettings />}
+
+          <SettingsSection
+            id="settings-local-heading"
+            icon={BotIcon}
+            title={t('settings.localProviders.heading')}
+          >
+            <div className="settings-card">
+              {agents.map((agent) => {
+                const isEnabled = enabled[agent.id]
+                const status = statusByAgent[agent.id]
+                const statusLabel = providerStatus(agent, isEnabled, status)
+                return (
+                  <div className="settings-row provider-row" key={agent.id}>
+                    <div className="settings-copy">
+                      <strong>{agent.name}</strong>
+                      <span>{providerDescription(agent)}</span>
+                      {status?.state === 'exited' && status.detail && (
+                        <span className="provider-error">{status.detail}</span>
+                      )}
+                    </div>
+                    <div className="provider-control">
+                      <span
+                        className={`provider-status${status?.state === 'exited' ? ' is-error' : ''}`}
+                      >
+                        {statusLabel}
+                      </span>
+                      {agent.available ? (
+                        <button
+                          type="button"
+                          role="switch"
+                          className={`settings-switch${isEnabled ? ' is-on' : ''}`}
+                          aria-label={
+                            isEnabled
+                              ? t('settings.localProviders.disableProvider', {
+                                  name: agent.name,
+                                })
+                              : t('settings.localProviders.enableProvider', {
+                                  name: agent.name,
+                                })
+                          }
+                          aria-checked={isEnabled}
+                          disabled={providerChangesLocked}
+                          onClick={() => onEnabledChange(agent.id, !isEnabled)}
+                        >
+                          <span className="settings-switch-knob" />
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          className="settings-action"
+                          data-tooltip-ignore="true"
+                          onClick={() => onOpenSetup(agent.id)}
+                        >
+                          {t('settings.localProviders.setupGuide')}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )
+              })}
+
+              <div className="settings-row">
+                <div className="settings-copy">
+                  <strong>{t('settings.localProviders.rescanHeading')}</strong>
+                  <span>{t('settings.localProviders.rescanDescription')}</span>
+                </div>
                 <button
                   type="button"
-                  className={`settings-action settings-rescan${inspectingInstance ? ' is-loading' : ''}`}
-                  disabled={inspectingInstance}
-                  aria-busy={inspectingInstance}
-                  onClick={() => void inspectInstance()}
+                  className={`settings-action settings-rescan${scanning ? ' is-loading' : ''}`}
+                  data-tooltip-ignore="true"
+                  disabled={scanning}
+                  aria-busy={scanning}
+                  aria-label={
+                    scanning
+                      ? t('settings.localProviders.rescanning')
+                      : t('settings.localProviders.rescan')
+                  }
+                  onClick={onRescan}
                 >
-                  {inspectingInstance ? (
+                  {scanning ? (
                     <span className="settings-action-spinner" aria-hidden="true" />
                   ) : (
-                    t('settings.linksense.checkInstance')
+                    t('settings.localProviders.rescan')
                   )}
                 </button>
               </div>
             </div>
-            {instanceError && (
-              <div className="settings-inline-error" role="alert">{instanceError}</div>
-            )}
-            {instance && (
-              <div className="linksense-instance" aria-live="polite">
-                <div>
-                  <span>{t('settings.linksense.instance')}</span>
-                  <strong>{instance.descriptor.display_name}</strong>
-                </div>
-                <div>
-                  <span>{t('settings.linksense.origin')}</span>
-                  <strong>{instance.origin}</strong>
-                </div>
-                <div>
-                  <span>{t('settings.linksense.instanceId')}</span>
-                  <code>{instance.descriptor.instance_id.slice(0, 12)}…</code>
-                </div>
-                <div>
-                  <span>{t('settings.linksense.minimumDesktop')}</span>
-                  <code>{instance.descriptor.minimum_desktop_version}</code>
-                </div>
-                {instance.insecure && (
-                  <p className="linksense-warning" role="status">
-                    {t('settings.linksense.insecureWarning')}
-                  </p>
-                )}
-              </div>
-            )}
-            {instance && (
-              <div className="linksense-auth">
-                {signedInConnection && sessionUser ? (
-                  <>
-                    <div className="linksense-auth-heading">
-                      <div>
-                        <strong>{sessionUser.name}</strong>
-                        <span>{sessionUser.email}</span>
-                      </div>
-                      <button
-                        type="button"
-                        className="settings-action"
-                        disabled={authBusy}
-                        onClick={() => void signOut()}
-                      >
-                        {authBusy
-                          ? t('settings.linksense.signingOut')
-                          : t('settings.linksense.signOut')}
-                      </button>
-                    </div>
-                    {signedInConnection.bootstrap && (
-                      <div className="linksense-instance">
-                        <div>
-                          <span>{t('settings.linksense.system')}</span>
-                          <strong>{signedInConnection.bootstrap.systemName}</strong>
-                        </div>
-                        <div>
-                          <span>{t('settings.linksense.cloudTasks')}</span>
-                          <strong>
-                            {signedInConnection.bootstrap.desktopCloudTasks
-                              ? t('settings.linksense.available')
-                              : t('settings.linksense.unavailable')}
-                          </strong>
-                        </div>
-                        <div>
-                          <span>{t('settings.linksense.aiHarness')}</span>
-                          <code>
-                            {signedInConnection.bootstrap.aiHarness ??
-                              t('settings.linksense.notSelected')}
-                          </code>
-                        </div>
-                        {signedInConnection.bootstrap.availableAiHarnesses.length > 0 && (
-                          <div>
-                            <span>
-                              {t('settings.linksense.availableHarnesses')}
-                            </span>
-                            <code>{signedInConnection.bootstrap.availableAiHarnesses.join(', ')}</code>
-                          </div>
-                        )}
-                        {signedInConnection.bootstrap.selectionRequired && (
-                          <p className="linksense-warning" role="status">
-                            {t('settings.linksense.selectionRequired')}
-                          </p>
-                        )}
-                      </div>
-                    )}
-                  </>
-                ) : (
-                  <div className="linksense-auth-heading">
-                    <div>
-                      <strong>{t('settings.linksense.desktopSignIn')}</strong>
-                      <span>
-                        {t('settings.linksense.desktopSignInDescription')}
-                      </span>
-                    </div>
-                    <button
-                      type="button"
-                      className="settings-action"
-                      disabled={authBusy}
-                      onClick={() => void signIn()}
-                    >
-                      {authBusy
-                        ? t('settings.linksense.waitingForBrowser')
-                        : t('settings.linksense.signIn')}
-                    </button>
-                  </div>
-                )}
-                {authError && (
-                  <div className="settings-inline-error" role="alert">{authError}</div>
-                )}
-              </div>
-            )}
-          </div>
-        </section>
+          </SettingsSection>
 
-        </div>
-
-        <div className="settings-panel" id="settings-panel-models" hidden={category !== 'models'}>
-          <ModelProviderSettings />
-        </div>
-
-        <div className="settings-panel" id="settings-panel-appearance" hidden={category !== 'appearance'}>
-        <section className="settings-section" aria-labelledby="settings-appearance-heading">
-          <h2 id="settings-appearance-heading">{t('appearance.heading')}</h2>
-          <div className="settings-card">
-            <div className="settings-row">
-              <div className="settings-copy">
-                <strong>{t('appearance.theme')}</strong>
-                <span>{t('appearance.themeDescription')}</span>
-              </div>
-              <div
-                className="settings-segmented"
-                aria-label={t('appearance.themeAria')}
-              >
-                {(
-                  [
-                    ['system', 'appearance.system'],
-                    ['light', 'appearance.light'],
-                    ['dark', 'appearance.dark'],
-                  ] as const
-                ).map(([choice, label]) => (
-                  <button
-                    key={choice}
-                    type="button"
-                    className={theme === choice ? 'selected' : ''}
-                    data-tooltip-ignore="true"
-                    aria-pressed={theme === choice}
-                    onClick={() => onThemeChange(choice)}
-                  >
-                    {t(label)}
-                  </button>
-                ))}
-              </div>
-            </div>
-            <LanguageSetting />
-          </div>
-        </section>
-
-        </div>
-        <div className="settings-panel" id="settings-panel-device" hidden={category !== 'device'}>
-        <DesktopHandoffSettings signedIn={connection?.signedIn === true} />
-        <section className="settings-section" aria-labelledby="settings-computer-heading">
-          <div className="settings-section-heading">
-            <div>
-              <h2 id="settings-computer-heading">
-                {t('settings.computer.heading')}
-              </h2>
-              <p>{t('settings.computer.description')}</p>
-            </div>
-            <button
-              type="button"
-              className={`settings-action settings-rescan${computerBusy ? ' is-loading' : ''}`}
-              disabled={computerBusy !== null}
-              onClick={() => void refreshComputer()}
+          {agents.some(agent => agent.id === 'codex' && agent.available) && (
+            <SettingsSection
+              id="settings-codex-host-heading"
+              icon={BoxesIcon}
+              title={t('settings.codexCapabilities.heading')}
+              description={t('settings.codexCapabilities.description')}
             >
-              {computerBusy ? (
-                <span className="settings-action-spinner" />
-              ) : (
-                t('settings.computer.refresh')
-              )}
-            </button>
-          </div>
-          <div className="settings-card">
-            <div className="settings-row computer-overview">
-              <div className="settings-copy">
-                <strong>
-                  {computer?.available
-                    ? t('settings.computer.ready')
-                    : t('settings.computer.unavailable')}
-                </strong>
-                <span>
-                  {computer?.error ??
-                    t('settings.computer.defaultDescription')}
-                </span>
-              </div>
-              <span className={`computer-runtime-state${computer?.available ? ' is-ready' : ''}`}>
-                {computer?.version
-                  ? `agent-desktop ${computer.version}`
-                  : t('settings.computer.runtimeOffline')}
-              </span>
-            </div>
-            {computer && computer.available && (
-              <div className="computer-permissions" aria-live="polite">
-                {([
-                  [
-                    'accessibility',
-                    t('settings.computer.accessibility'),
-                    t('settings.computer.accessibilityDescription'),
-                  ],
-                  [
-                    'screenRecording',
-                    t('settings.computer.screenRecording'),
-                    t('settings.computer.screenRecordingDescription'),
-                  ],
-                  [
-                    'automation',
-                    t('settings.computer.automation'),
-                    t('settings.computer.automationDescription'),
-                  ],
-                ] as const).map(([key, label, description]) => {
-                  const state = computer.permissions[key]
-                  return (
-                    <div className="computer-permission-row" key={key}>
-                      <div>
-                        <strong>{label}</strong>
-                        <span>{description}</span>
-                      </div>
-                      <span className={`computer-permission-status is-${state}`}>
-                        {state === 'granted'
-                          ? t('settings.computer.granted')
-                          : state === 'missing'
-                            ? t('settings.computer.needsAccess')
-                            : t('settings.computer.unknown')}
-                      </span>
+              {capabilityError && <div className="settings-inline-error" role="alert">{capabilityError}</div>}
+              <div className="settings-card">
+                <div className="settings-capability-summary">
+                  {capabilities && (
+                    <div className="capability-summary" aria-label={t('settings.codexCapabilities.summaryAria')}>
+                      <span>{t('settings.codexCapabilities.skills', { count: capabilities.skills.length })}</span>
+                      <span>{t('settings.codexCapabilities.mcpServers', { count: capabilities.mcpServers.length })}</span>
+                      <span>{t('settings.codexCapabilities.apps', { count: capabilities.appCount })}</span>
                     </div>
-                  )
-                })}
-                <div className="computer-identity">
-                  <span>{t('settings.computer.permissionIdentity')}</span>
-                  <code>{computer.bundleIdentifier}</code>
+                  )}
+                  <button
+                    type="button"
+                    className="settings-action"
+                    disabled={loadingCapabilities || changingCapability !== null}
+                    aria-busy={loadingCapabilities}
+                    onClick={() => void refreshCapabilities()}
+                  >
+                    {loadingCapabilities && <span className="settings-action-spinner" aria-hidden="true" />}
+                    {t('settings.codexCapabilities.refresh')}
+                  </button>
                 </div>
-              </div>
-            )}
-            <div className="computer-actions">
-              <button
-                type="button"
-                className="settings-action"
-                disabled={computerBusy !== null || !computer?.available}
-                onClick={() => {
-                  setComputerBusy('request')
-                  setComputerError(null)
-                  void window.linksense
-                    .computerRequestPermissions()
-                    .then(setComputer)
-                    .catch((error) => setComputerError(error instanceof Error ? error.message : String(error)))
-                    .finally(() => setComputerBusy(null))
-                }}
-              >
-                {computerBusy === 'request'
-                  ? t('settings.computer.waitingForMacos')
-                  : t('settings.computer.requestPermissions')}
-              </button>
-              <button
-                type="button"
-                className="settings-action"
-                disabled={computerBusy !== null || !computer?.available}
-                onClick={() => {
-                  setComputerBusy('guide')
-                  setComputerError(null)
-                  void window.linksense
-                    .computerOpenPermissionGuide()
-                    .then(setComputer)
-                    .catch((error) => setComputerError(error instanceof Error ? error.message : String(error)))
-                    .finally(() => setComputerBusy(null))
-                }}
-              >
-                {t('settings.computer.openSystemSettings')}
-              </button>
-            </div>
-            {computerError && <div className="settings-inline-error" role="alert">{computerError}</div>}
-          </div>
-        </section>
-
-        <section className="settings-section" aria-labelledby="settings-local-heading">
-          <h2 id="settings-local-heading">
-            {t('settings.localProviders.heading')}
-          </h2>
-          <div className="settings-card">
-            {agents.map((agent) => {
-              const isEnabled = enabled[agent.id]
-              const status = statusByAgent[agent.id]
-              const statusLabel = providerStatus(agent, isEnabled, status)
-              return (
-                <div className="settings-row provider-row" key={agent.id}>
-                  <div className="settings-copy">
-                    <strong>{agent.name}</strong>
-                    <span>{providerDescription(agent)}</span>
-                    {status?.state === 'exited' && status.detail && (
-                      <span className="provider-error">{status.detail}</span>
-                    )}
-                  </div>
-                  <div className="provider-control">
-                    <span
-                      className={`provider-status${status?.state === 'exited' ? ' is-error' : ''}`}
-                    >
-                      {statusLabel}
-                    </span>
-                    {agent.available ? (
-                      <button
-                        type="button"
-                        role="switch"
-                        className={`settings-switch${isEnabled ? ' is-on' : ''}`}
-                        aria-label={
-                          isEnabled
-                            ? t('settings.localProviders.disableProvider', {
-                                name: agent.name,
-                              })
-                            : t('settings.localProviders.enableProvider', {
-                                name: agent.name,
-                              })
-                        }
-                        aria-checked={isEnabled}
-                        disabled={providerChangesLocked}
-                        onClick={() => onEnabledChange(agent.id, !isEnabled)}
-                      >
-                        <span className="settings-switch-knob" />
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        className="settings-action"
-                        data-tooltip-ignore="true"
-                        onClick={() => onOpenSetup(agent.id)}
-                      >
-                        {t('settings.localProviders.setupGuide')}
-                      </button>
-                    )}
-                  </div>
-                </div>
-              )
-            })}
-
-            <div className="settings-row">
-              <div className="settings-copy">
-                <strong>{t('settings.localProviders.rescanHeading')}</strong>
-                <span>{t('settings.localProviders.rescanDescription')}</span>
-              </div>
-              <button
-                type="button"
-                className={`settings-action settings-rescan${scanning ? ' is-loading' : ''}`}
-                data-tooltip-ignore="true"
-                disabled={scanning}
-                aria-busy={scanning}
-                aria-label={
-                  scanning
-                    ? t('settings.localProviders.rescanning')
-                    : t('settings.localProviders.rescan')
-                }
-                onClick={onRescan}
-              >
-                {scanning ? (
-                  <span className="settings-action-spinner" aria-hidden="true" />
-                ) : (
-                  t('settings.localProviders.rescan')
-                )}
-              </button>
-            </div>
-          </div>
-        </section>
-
-        {agents.some((agent) => agent.id === 'codex' && agent.available) && (
-          <section className="settings-section" aria-labelledby="settings-codex-host-heading">
-            <div className="settings-section-heading">
-              <div>
-                <h2 id="settings-codex-host-heading">
-                  {t('settings.codexCapabilities.heading')}
-                </h2>
-                <p>{t('settings.codexCapabilities.description')}</p>
-              </div>
-              <button
-                type="button"
-                className={`settings-action settings-rescan${loadingCapabilities ? ' is-loading' : ''}`}
-                disabled={loadingCapabilities || changingCapability !== null}
-                onClick={() => void refreshCapabilities()}
-              >
-                {loadingCapabilities ? (
-                  <span className="settings-action-spinner" />
-                ) : (
-                  t('settings.codexCapabilities.refresh')
-                )}
-              </button>
-            </div>
-
-            {capabilityError && <div className="settings-inline-error">{capabilityError}</div>}
-            {capabilities && (
-              <>
-                <div
-                  className="capability-summary"
-                  aria-label={t('settings.codexCapabilities.summaryAria')}
-                >
-                  <span>
-                    {t('settings.codexCapabilities.skills', {
-                      count: capabilities.skills.length,
-                    })}
-                  </span>
-                  <span>
-                    {t('settings.codexCapabilities.mcpServers', {
-                      count: capabilities.mcpServers.length,
-                    })}
-                  </span>
-                  <span>
-                    {t('settings.codexCapabilities.apps', {
-                      count: capabilities.appCount,
-                    })}
-                  </span>
-                </div>
-
-                <details className="capability-details">
-                  <summary>
-                    {t('settings.codexCapabilities.skillsHeading', {
-                      count: capabilities.skills.length,
-                    })}
-                  </summary>
-                  <div className="settings-card capability-card">
-                    {capabilities.skills.map((skill) => (
-                      <div className="settings-row provider-row" key={skill.path}>
-                        <div className="settings-copy">
-                          <strong>${skill.name}</strong>
-                          <span>{skill.description}</span>
-                          {skill.pluginId && <span className="capability-source">{skill.pluginId}</span>}
+                {capabilities && capabilities.skills.length > 0 && (
+                  <details className="capability-details">
+                    <summary>
+                      {t('settings.codexCapabilities.skillsHeading', {
+                        count: capabilities.skills.length,
+                      })}
+                      <ChevronDownIcon size={16} aria-hidden="true" />
+                    </summary>
+                    <div className="capability-card">
+                      {capabilities.skills.map((skill) => (
+                        <div className="settings-row provider-row" key={skill.path}>
+                          <div className="settings-copy">
+                            <strong>${skill.name}</strong>
+                            <span>{skill.description}</span>
+                            {skill.pluginId && <span className="capability-source">{skill.pluginId}</span>}
+                          </div>
+                          <button
+                            type="button"
+                            role="switch"
+                            className={`settings-switch${skill.enabled ? ' is-on' : ''}`}
+                            aria-label={skill.name}
+                            aria-checked={skill.enabled}
+                            disabled={changingCapability !== null}
+                            onClick={() => void mutate(
+                              `skill:${skill.path}`,
+                              () => window.linksense.setCodexSkillEnabled(skill.path, !skill.enabled),
+                            )}
+                          >
+                            <span className="settings-switch-knob" />
+                          </button>
                         </div>
-                        <button
-                          type="button"
-                          role="switch"
-                          className={`settings-switch${skill.enabled ? ' is-on' : ''}`}
-                          aria-checked={skill.enabled}
-                          disabled={changingCapability !== null}
-                          onClick={() => void mutate(
-                            `skill:${skill.path}`,
-                            () => window.linksense.setCodexSkillEnabled(skill.path, !skill.enabled),
-                          )}
-                        >
-                          <span className="settings-switch-knob" />
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                </details>
-
-                <details className="capability-details">
-                  <summary>
-                    {t('settings.codexCapabilities.mcpHeading', {
-                      count: capabilities.mcpServers.length,
-                    })}
-                  </summary>
-                  <div className="settings-card capability-card">
-                    {capabilities.mcpServers.map((server) => (
-                      <div className="settings-row" key={server.name}>
-                        <div className="settings-copy">
-                          <strong>{server.name}</strong>
-                          <span>
-                            {t('settings.codexCapabilities.tools', {
-                              count: server.toolCount,
-                            })}
-                            {server.pluginId ? ` · ${server.pluginId}` : ''}
-                          </span>
-                        </div>
-                        <span className="provider-status">{server.status}</span>
-                      </div>
-                    ))}
-                  </div>
-                </details>
-
-                {capabilities.errors.length > 0 && (
-                  <div className="settings-inline-error">
-                    {t('settings.codexCapabilities.loadErrors', {
-                      errors: capabilities.errors.join(' · '),
-                    })}
-                  </div>
+                      ))}
+                    </div>
+                  </details>
                 )}
-              </>
-            )}
-          </section>
-        )}
-
+                {capabilities && capabilities.mcpServers.length > 0 && (
+                  <details className="capability-details">
+                    <summary>
+                      {t('settings.codexCapabilities.mcpHeading', {
+                        count: capabilities.mcpServers.length,
+                      })}
+                      <ChevronDownIcon size={16} aria-hidden="true" />
+                    </summary>
+                    <div className="capability-card">
+                      {capabilities.mcpServers.map((server) => (
+                        <div className="settings-row" key={server.name}>
+                          <div className="settings-copy">
+                            <strong>{server.name}</strong>
+                            <span>
+                              {t('settings.codexCapabilities.tools', {
+                                count: server.toolCount,
+                              })}
+                              {server.pluginId ? ` · ${server.pluginId}` : ''}
+                            </span>
+                          </div>
+                          <span className="provider-status">{server.status}</span>
+                        </div>
+                      ))}
+                    </div>
+                  </details>
+                )}
+              </div>
+              {capabilities && capabilities.errors.length > 0 && (
+                <div className="settings-inline-error">
+                  {t('settings.codexCapabilities.loadErrors', {
+                    errors: capabilities.errors.join(' · '),
+                  })}
+                </div>
+              )}
+            </SettingsSection>
+          )}
         </div>
         <div className="settings-panel" id="settings-panel-updates" hidden={category !== 'updates'}>
           <UpdateSettings />

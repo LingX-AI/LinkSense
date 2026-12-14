@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { setAppLanguage, useSystemLanguage } from './i18n'
+import { SettingsSelect } from './SettingsSection'
 import {
   languageNames,
   readLanguagePreference,
@@ -24,24 +25,17 @@ export function LanguageSetting() {
   }
 
   return (
-    <div className="settings-row">
-      <div className="settings-copy">
-        <strong>{t('appearance.language')}</strong>
-        <span>{t('appearance.languageDescription')}</span>
-      </div>
-      <select
-        className="settings-text-input model-provider-select"
-        aria-label={t('appearance.languageAria')}
-        value={preference}
-        onChange={(event) => void change(event.target.value)}
-      >
-        <option value="system">{t('appearance.systemLanguage')}</option>
-        {supportedLocales.map((locale) => (
-          <option key={locale} value={locale}>
-            {languageNames[locale]}
-          </option>
-        ))}
-      </select>
-    </div>
+    <SettingsSelect
+      className="settings-language-select"
+      aria-labelledby="settings-language-heading"
+      aria-describedby="settings-language-heading-description"
+      value={preference}
+      onChange={event => void change(event.currentTarget.value)}
+    >
+      <option value="system">{t('appearance.systemLanguage')}</option>
+      {supportedLocales.map(locale => (
+        <option key={locale} value={locale}>{languageNames[locale]}</option>
+      ))}
+    </SettingsSelect>
   )
 }

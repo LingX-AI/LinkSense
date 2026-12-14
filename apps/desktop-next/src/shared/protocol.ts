@@ -439,7 +439,15 @@ export interface LinkSenseApi {
   saveImage(image: { mimeType: string; data: string; suggestedName?: string }): Promise<boolean>
   /** Open a trusted HTTPS setup page in the user's default browser. */
   openExternal(url: string): Promise<void>
-  openLinkSenseEditor(target: import('./linksense').LinkSenseWebEditor): Promise<void>
+  canLeaveSettings(): Promise<boolean>
+  onSettingsSearch(callback: () => void): () => void
+  onInlineEditorFailed(callback: (id: string) => void): () => void
+  inlineEditor(command: import('./inline-editor').EditorCommand): Promise<void>
+  notificationPreferences(): Promise<import('./notification-preferences').NotificationPreferences>
+  setNotificationPreference(
+    kind: import('./notification-preferences').NotificationKind,
+    enabled: boolean,
+  ): Promise<import('./notification-preferences').NotificationPreferences>
   /** Resolve inside the Task's execution cwd, determined by Core (including projectless Chats). */
   resolveProjectFile(
     taskId: string,
@@ -455,19 +463,21 @@ export interface LinkSenseApi {
   codexCapabilities(projectPath?: string | null): Promise<CodexHostCapabilities>
   setCodexSkillEnabled(path: string, enabled: boolean): Promise<boolean>
   computerStatus(): Promise<ComputerStatus>
-  computerRequestPermissions(): Promise<ComputerStatus>
-  computerOpenPermissionGuide(): Promise<ComputerStatus>
+  computerOpenPermissionGuide(request: import('./computer-permissions').ComputerGuideRequest): Promise<ComputerGuideResult>
+  computerClosePermissionGuide(id: string): Promise<void>
   /** Validate a LinkSense origin against its public desktop instance descriptor. */
   inspectLinkSenseInstance(origin: string): Promise<LinkSenseInstance>
   /** Current native LinkSense session; never contains tokens. */
   linksenseStatus(): Promise<import('./linksense').LinkSenseConnectionState>
-  desktopHandoffStatus(): Promise<import('./linksense').DesktopHandoffState>
+  desktopHandoffStatus(taskId?: string): Promise<import('./linksense').DesktopHandoffState>
   setDesktopHandoffEnabled(enabled: boolean): Promise<import('./linksense').DesktopHandoffState>
   onDesktopHandoffStatus(cb: (state: import('./linksense').DesktopHandoffState) => void): () => void
   /** Open the system browser and finish PKCE login after the app callback. */
   linksenseLogin(origin: string): Promise<import('./linksense').LinkSenseConnectionState>
   linksenseLogout(): Promise<void>
   linksenseBootstrap(): Promise<import('./linksense').LinkSenseBootstrapState>
+  linksenseApplications(accountScope: string): Promise<import('./applications').LinkSenseApplication[]>
+  linksenseStartApplication(accountScope: string, applicationId: string): Promise<string>
   linksenseCapabilities(
     input: import('./capabilities').LinkSenseCapabilityListInput,
   ): Promise<import('./capabilities').LinkSenseCapabilityListResult>
@@ -500,6 +510,8 @@ export interface LinkSenseApi {
   linksenseKnowledge(
     input?: import('./knowledge').LinkSenseKnowledgeListInput,
   ): Promise<import('./knowledge').LinkSenseKnowledgeListResult>
+  linksenseKnowledgeGet(knowledgeBaseId: string): Promise<import('./knowledge').LinkSenseKnowledgeBase>
+  linksenseKnowledgeSearchAvailable(): Promise<boolean>
   linksenseArchiveKnowledge(knowledgeBaseId: string): Promise<void>
   linksenseRestoreKnowledge(knowledgeBaseId: string): Promise<void>
   linksenseRemoveKnowledge(knowledgeBaseId: string): Promise<void>
@@ -509,12 +521,20 @@ export interface LinkSenseApi {
     limit?: number
   }): Promise<import('./linksense').LinkSenseCloudConversationPage>
   linksenseCloudCreate(): Promise<import('./linksense').LinkSenseCloudConversation>
+  linksenseCloudMarkRead(conversationId: string, accountScope: string): Promise<boolean>
   linksenseCloudGet(
     conversationId: string,
   ): Promise<import('./linksense').LinkSenseCloudDetail>
+  linksenseCloudModelPreference(
+    target: import('./model-providers').LinkSenseCloudModelTarget,
+  ): Promise<import('./model-providers').LinkSenseCloudModelResult>
+  linksenseSetCloudModelPreference(
+    input: import('./model-providers').LinkSenseCloudModelUpdate,
+  ): Promise<import('./model-providers').LinkSenseCloudModelResult>
   linksenseCloudSend(
     input: import('./linksense').LinkSenseCloudSendInput,
   ): Promise<import('./linksense').LinkSenseCloudSendReceipt>
+  linksenseCloudSteer(input: import('./linksense').LinkSenseCloudSteerInput): Promise<void>
   linksenseCloudInterrupt(conversationId: string, turnId: string): Promise<void>
   linksenseCloudRespondToInput(
     conversationId: string,
@@ -568,6 +588,9 @@ export interface LinkSenseApi {
   discoverModels(
     input: import('./model-providers').DiscoverModelsInput,
   ): Promise<import('./model-providers').ModelProviderModel[]>
+  probeModel(
+    input: import('./model-providers').ModelProbeInput,
+  ): Promise<import('./model-providers').ModelProbeResult>
   /** The signed-in LinkSense server's selected model, or null when offline. */
   linksenseServerModel(): Promise<import('./model-providers').LinkSenseServerModel | null>
   /** Running app version from Electron. */

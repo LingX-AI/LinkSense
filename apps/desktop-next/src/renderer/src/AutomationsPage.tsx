@@ -1,6 +1,6 @@
 import { useCallback, useDeferredValue, useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { LinkSenseManagementHeading } from './LinkSenseManagementHeading'
+import { LinkSenseManagementPage, ResourceSearch, ResourceState, ResourceSummary } from './LinkSenseManagementPage'
 import {
   type LinkSenseAutomation,
   type LinkSenseAutomationStatus,
@@ -8,15 +8,16 @@ import {
 import type { LinkSenseConnectionState } from '../../shared/linksense'
 import { formatAutomationSchedule } from './formatAutomationSchedule'
 import { errorMessage as message, formatDateTime } from './format'
-import { IconBolt, IconSearch } from './icons'
+import { ZapIcon } from 'lucide-react'
 
 interface Props {
   onOpenSettings: () => void
+  onOpenCloudTask?: (conversationId: string) => void
 }
 
 type StatusFilter = 'all' | LinkSenseAutomationStatus
 
-export function AutomationsPage({ onOpenSettings }: Props) {
+export function AutomationsPage({ onOpenSettings, onOpenCloudTask }: Props) {
   const { t, i18n } = useTranslation()
   const [status, setStatus] = useState<LinkSenseConnectionState | null>(null)
   const [filter, setFilter] = useState<StatusFilter>('all')
@@ -98,16 +99,16 @@ export function AutomationsPage({ onOpenSettings }: Props) {
   })
 
   return (
-    <div className="settings-page capabilities-page">
-      <div className="settings-content">
-        <LinkSenseManagementHeading
-          title={t('automations.title')}
-          editor="automations"
-          signedIn={signedIn}
-          onReturn={load}
-        />
-
-        <section className="settings-section">
+    <LinkSenseManagementPage
+      title={t('automations.title')}
+      description={t('automations.signInDescription')}
+      editor="automations"
+      status={status}
+      icon={ZapIcon}
+      onConnect={onOpenSettings}
+      onReload={load}
+      filters={
+        <>
           <div className="capabilities-toolbar">
             <div
               className="capabilities-filters"
@@ -132,154 +133,145 @@ export function AutomationsPage({ onOpenSettings }: Props) {
                 </button>
               ))}
             </div>
-            <label className="capabilities-search">
-              <IconSearch size={14} aria-hidden="true" />
-              <input
-                type="search"
-                value={search}
-                placeholder={t('automations.searchPlaceholder')}
-                aria-label={t('automations.searchAria')}
-                onChange={(event) => setSearch(event.currentTarget.value)}
-              />
-            </label>
+            <ResourceSearch
+              value={search}
+              onChange={setSearch}
+              placeholder={t('automations.searchPlaceholder')}
+              label={t('automations.searchAria')}
+            />
           </div>
-        </section>
-
-        {!status ? (
-          <div className="capabilities-state" role="status">
-            {t('common.loadingLinkSense')}
+        </>
+      }
+    >
+      <section className="capabilities-list" aria-busy={loading}>
+        {error && (
+          <div className="settings-inline-error" role="alert">
+            {error}
           </div>
-        ) : !signedIn ? (
-          <section className="settings-card capabilities-gate">
-            <span className="capabilities-gate-mark" aria-hidden="true">
-              <IconBolt size={22} />
-            </span>
-            <strong>{t('common.signInTitle')}</strong>
-            <p>{t('automations.signInDescription')}</p>
-            <button type="button" className="settings-action" onClick={onOpenSettings}>
-              {t('common.openSettings')}
-            </button>
-          </section>
-        ) : (
-          <section className="settings-card capabilities-list" aria-busy={loading}>
-            {error && (
-              <div className="settings-inline-error" role="alert">
-                {error}
-              </div>
-            )}
-            {loading && automations.length === 0 && (
-              <div className="capabilities-state" role="status">
-                {t('automations.loading')}
-              </div>
-            )}
-            {!loading && !error && visible.length === 0 && (
-              <div className="capabilities-state" role="status">
-                {deferredSearch
-                  ? t('automations.noMatches')
-                  : automations.length === 0
-                    ? t('automations.empty')
-                    : t('automations.filterEmpty')}
-              </div>
-            )}
-            {visible.map((automation) => (
-              <div className="resource-row" key={automation.id}>
+        )}
+        {loading && automations.length === 0 && (
+          <ResourceState loading>{t('automations.loading')}</ResourceState>
+        )}
+        {!loading && !error && visible.length === 0 && (
+          <ResourceState filtered={Boolean(deferredSearch || filter !== 'all')}>
+            {deferredSearch
+              ? t('automations.noMatches')
+              : automations.length === 0
+                ? t('automations.empty')
+                : t('automations.filterEmpty')}
+          </ResourceState>
+        )}
+        {visible.map((automation) => (
+          <article className="resource-row" key={automation.id} aria-label={automation.title}>
+            <ResourceSummary
+              title={automation.title}
+              icon={ZapIcon}
+              badges={
                 <span className={`resource-status status-${automation.status}`}>
                   {automation.status === 'active'
                     ? t('common.active')
                     : t('common.paused')}
                 </span>
-                <div className="resource-copy">
-                  <strong>{automation.title}</strong>
-                  <span>{automation.conversation.title}</span>
-                  <span className="resource-meta">
-                    {formatAutomationSchedule(automation.schedule, t)} ·{' '}
-                    {automation.schedule.time_zone} ·{' '}
-                    {automation.next_run_at
-                      ? t('common.nextRun', {
-                          date: formatDateTime(
-                            automation.next_run_at,
-                            automation.schedule.time_zone,
-                            i18n.language,
-                          ),
-                        })
-                      : t('common.noNextRun')}
-                    {automation.expires_on
-                      ? ` · ${t('common.expires', {
-                          date: automation.expires_on,
-                        })}`
-                      : ''}
-                    {automation.last_run_at
-                      ? ` · ${t('common.lastRun', {
-                          date: formatDateTime(
-                            automation.last_run_at,
-                            automation.schedule.time_zone,
-                            i18n.language,
-                          ),
-                          status: t(
-                            `automations.runStatus.${
-                              automation.last_run_status ?? 'unknown'
-                            }`,
-                          ),
-                        })}`
-                      : ''}
-                    {automation.last_error_code
-                      ? ` · ${automation.last_error_code}`
-                      : ''}
-                  </span>
-                </div>
-                {confirming === automation.id ? (
-                  <div className="resource-actions">
-                    <button
-                      type="button"
-                      className="settings-action capability-danger"
-                      disabled={busy === automation.id}
-                      onClick={() => void remove(automation)}
-                    >
-                      {t('common.confirmDelete')}
-                    </button>
-                    <button
-                      type="button"
-                      className="settings-action"
-                      onClick={() => setConfirming(null)}
-                    >
-                      {t('common.cancel')}
-                    </button>
-                  </div>
-                ) : (
-                  <div className="resource-actions">
-                    <button
-                      type="button"
-                      className="settings-action"
-                      disabled={busy === automation.id}
-                      onClick={() => void runNow(automation)}
-                    >
-                      {t('common.runNow')}
-                    </button>
-                    <button
-                      type="button"
-                      className="settings-action"
-                      disabled={busy === automation.id}
-                      onClick={() => void toggle(automation)}
-                    >
-                      {automation.status === 'active'
-                        ? t('common.pause')
-                        : t('common.resume')}
-                    </button>
-                    <button
-                      type="button"
-                      className="settings-action capability-danger"
-                      disabled={busy === automation.id}
-                      onClick={() => setConfirming(automation.id)}
-                    >
-                      {t('common.delete')}
-                    </button>
-                  </div>
-                )}
+              }
+            >
+              <span>{automation.conversation.title}</span>
+              <span className="resource-meta">
+                {formatAutomationSchedule(automation.schedule, t)} ·{' '}
+                {automation.schedule.time_zone} ·{' '}
+                {automation.next_run_at
+                  ? t('common.nextRun', {
+                      date: formatDateTime(
+                        automation.next_run_at,
+                        automation.schedule.time_zone,
+                        i18n.language,
+                      ),
+                    })
+                  : t('common.noNextRun')}
+                {automation.expires_on
+                  ? ` · ${t('common.expires', {
+                      date: automation.expires_on,
+                    })}`
+                  : ''}
+                {automation.last_run_at
+                  ? ` · ${t('common.lastRun', {
+                      date: formatDateTime(
+                        automation.last_run_at,
+                        automation.schedule.time_zone,
+                        i18n.language,
+                      ),
+                      status: t(
+                        `automations.runStatus.${
+                          automation.last_run_status ?? 'unknown'
+                        }`,
+                      ),
+                    })}`
+                  : ''}
+                {automation.last_error_code
+                  ? ` · ${automation.last_error_code}`
+                  : ''}
+              </span>
+            </ResourceSummary>
+            {confirming === automation.id ? (
+              <div className="resource-actions">
+                <button
+                  type="button"
+                  className="settings-action capability-danger"
+                  disabled={busy === automation.id}
+                  onClick={() => void remove(automation)}
+                >
+                  {t('common.confirmDelete')}
+                </button>
+                <button
+                  type="button"
+                  className="settings-action"
+                  onClick={() => setConfirming(null)}
+                >
+                  {t('common.cancel')}
+                </button>
               </div>
-            ))}
-          </section>
-        )}
-      </div>
-    </div>
+            ) : (
+              <div className="resource-actions">
+                {onOpenCloudTask && status?.bootstrap?.desktopCloudTasks && (
+                  <button
+                    type="button"
+                    className="settings-action"
+                    disabled={loading || busy === automation.id}
+                    onClick={() => onOpenCloudTask(automation.conversation.id)}
+                  >
+                    {t('resourceActions.runTask')}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="settings-action"
+                  disabled={busy === automation.id}
+                  onClick={() => void runNow(automation)}
+                >
+                  {t('common.runNow')}
+                </button>
+                <button
+                  type="button"
+                  className="settings-action"
+                  disabled={busy === automation.id}
+                  onClick={() => void toggle(automation)}
+                >
+                  {automation.status === 'active'
+                    ? t('common.pause')
+                    : t('common.resume')}
+                </button>
+                <button
+                  type="button"
+                  className="settings-action capability-danger"
+                  disabled={busy === automation.id}
+                  onClick={() => setConfirming(automation.id)}
+                >
+                  {t('common.delete')}
+                </button>
+              </div>
+            )}
+          </article>
+        ))}
+      </section>
+    </LinkSenseManagementPage>
   )
 }

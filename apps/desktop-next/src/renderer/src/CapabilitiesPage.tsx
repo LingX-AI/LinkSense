@@ -1,6 +1,10 @@
-import { useCallback, useDeferredValue, useEffect, useState } from 'react'
+import { type ReactNode, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { LinkSenseManagementHeading } from './LinkSenseManagementHeading'
+import { LinkSenseManagementPage, ResourceSearch, ResourceState, ResourceSummary } from './LinkSenseManagementPage'
+import { ApplicationList } from './ApplicationList'
+import { cloudAccount } from './useCloudHistory'
+import { cloudSkills, type CloudResource } from './cloudResources'
+import type { LinkSenseApplication } from '../../shared/applications'
 import type {
   CapabilityType,
   LinkSenseCapability,
@@ -8,27 +12,57 @@ import type {
 } from '../../shared/capabilities'
 import type { LinkSenseConnectionState } from '../../shared/linksense'
 import { errorMessage as message } from './format'
-import { IconSearch, IconTools } from './icons'
+import { BlocksIcon, PuzzleIcon, SparklesIcon } from 'lucide-react'
 
 interface Props {
   onOpenSettings: () => void
+  onOpenCloudTask?: (conversationId: string) => void
+  onUseInCloud?: (resource: CloudResource) => void
 }
 
-type Tab = 'installed' | 'marketplace'
+type Tab = 'applications' | 'installed' | 'marketplace'
 type TypeFilter = 'all' | CapabilityType
 
-export function CapabilitiesPage({ onOpenSettings }: Props) {
+export function CapabilitySummary({ item, badges }: {
+  item: LinkSenseCapability | LinkSenseMarketplaceItem
+  badges: ReactNode
+}) {
+  const { t } = useTranslation()
+  const details = 'release' in item ? item.release : item
+  const title = details.display_name?.trim() || details.name.trim()
+  const publisher = 'publisher_name' in item ? item.publisher_name.trim() : null
+  const description = [details.description?.trim(), 'slug' in item ? item.slug.trim() : null]
+    .find(value => value && value !== title && value !== publisher)
+  return (
+    <ResourceSummary title={title} icon={item.type === 'skill' ? SparklesIcon : PuzzleIcon} badges={badges}>
+      {description && <span>{description}</span>}
+      {'release' in item && (
+        <span className="resource-meta">
+          {t('capabilities.publisherInstalls', {
+            publisher: item.publisher_name,
+            installs: t('common.installs', { count: item.install_count }),
+          })}
+        </span>
+      )}
+    </ResourceSummary>
+  )
+}
+
+export function CapabilitiesPage({ onOpenSettings, onOpenCloudTask, onUseInCloud }: Props) {
   const { t } = useTranslation()
   const [status, setStatus] = useState<LinkSenseConnectionState | null>(null)
-  const [tab, setTab] = useState<Tab>('installed')
+  const [tab, setTab] = useState<Tab>('applications')
   const [type, setType] = useState<TypeFilter>('all')
   const [search, setSearch] = useState('')
   const deferredSearch = useDeferredValue(search.trim())
+  const [applications, setApplications] = useState<LinkSenseApplication[]>([])
   const [installed, setInstalled] = useState<LinkSenseCapability[]>([])
+  const skills = useMemo(() => new Map(cloudSkills(installed).map(item => [item.id, item])), [installed])
   const [marketplace, setMarketplace] = useState<LinkSenseMarketplaceItem[]>([])
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
+  const generation = useRef(0)
 
   useEffect(() => {
     void window.linksense
@@ -38,10 +72,14 @@ export function CapabilitiesPage({ onOpenSettings }: Props) {
     return window.linksense.onLinkSenseStatus(setStatus)
   }, [])
 
-  const signedIn = status?.signedIn === true
+  const account = cloudAccount(status)
+  const cloudReady = status?.bootstrap?.desktopCloudTasks && !status.bootstrap.selectionRequired
+  const query = tab === 'applications' ? '' : deferredSearch
 
   const load = useCallback(async () => {
-    if (!signedIn) {
+    const request = ++generation.current
+    if (!account) {
+      setApplications([])
       setInstalled([])
       setMarketplace([])
       return
@@ -49,32 +87,36 @@ export function CapabilitiesPage({ onOpenSettings }: Props) {
     setLoading(true)
     setError(null)
     try {
-      const selectedType = type === 'all' ? undefined : type
-      const searchInput = deferredSearch ? { search: deferredSearch } : {}
-      const [managed, catalog] = await Promise.all([
-        window.linksense.linksenseCapabilities({
-          view: 'managed',
-          ...(selectedType ? { type: selectedType } : {}),
-          ...searchInput,
-        }),
-        window.linksense.linksenseMarketplace({
-          ...(selectedType ? { type: selectedType } : {}),
-          ...searchInput,
-        }),
-      ])
-      setInstalled(managed.items)
-      setMarketplace(catalog.items)
+      const filter = {
+        ...(type === 'all' ? {} : { type }),
+        ...(query ? { search: query } : {}),
+      }
+      if (tab === 'applications') {
+        const apps = await window.linksense.linksenseApplications(account)
+        if (generation.current === request) setApplications(apps)
+      } else if (tab === 'installed') {
+        const managed = await window.linksense.linksenseCapabilities({ view: 'managed', ...filter })
+        if (generation.current === request) setInstalled(managed.items)
+      } else {
+        const catalog = await window.linksense.linksenseMarketplace(filter)
+        if (generation.current === request) setMarketplace(catalog.items)
+      }
     } catch (loadError) {
-      setError(message(loadError))
+      if (generation.current !== request) return
+      if (tab === 'applications') setApplications([])
+      setError(tab === 'applications' ? t('resourceActions.loadFailed') : message(loadError))
     } finally {
-      setLoading(false)
+      if (generation.current === request) setLoading(false)
     }
-  }, [signedIn, type, deferredSearch])
+  }, [account, tab, type, query, t])
 
   useEffect(() => {
-    const timer = window.setTimeout(() => void load(), deferredSearch ? 250 : 0)
-    return () => window.clearTimeout(timer)
-  }, [load, deferredSearch])
+    const timer = window.setTimeout(() => void load(), query ? 250 : 0)
+    return () => {
+      window.clearTimeout(timer)
+      ++generation.current
+    }
+  }, [load, query])
 
   const run = async (key: string, action: () => Promise<void>) => {
     setBusy(key)
@@ -111,11 +153,15 @@ export function CapabilitiesPage({ onOpenSettings }: Props) {
       }
     })
 
-  const items = tab === 'installed' ? installed : marketplace
+  const searchTerm = deferredSearch.toLowerCase()
+  const visibleApps = !searchTerm ? applications : applications.filter(app =>
+    [app.name, app.description, app.ownerName].some(value => value?.toLowerCase().includes(searchTerm)),
+  )
+  const items = tab === 'applications' ? visibleApps : tab === 'installed' ? installed : marketplace
   const typeLabel = (capabilityType: CapabilityType) =>
     capabilityType === 'skill'
       ? t('capabilities.skill')
-      : t('capabilities.appTool')
+      : t('resourceActions.plugin')
   const statusLabel = (capabilityStatus: LinkSenseCapability['status']) => {
     switch (capabilityStatus) {
       case 'active':
@@ -128,57 +174,49 @@ export function CapabilitiesPage({ onOpenSettings }: Props) {
   }
 
   return (
-    <div className="settings-page capabilities-page">
-      <div className="settings-content">
-        <LinkSenseManagementHeading
-          title={t('capabilities.title')}
-          editor="applications"
-          signedIn={signedIn}
-          onReturn={load}
-        />
-
-        <section className="settings-section">
+    <LinkSenseManagementPage
+      title={t('capabilities.title')}
+      description={t('capabilities.signInDescription')}
+      editor="applications"
+      status={status}
+      icon={BlocksIcon}
+      onConnect={onOpenSettings}
+      onReload={load}
+      filters={
+        <>
           <div className="capabilities-toolbar">
             <div
               className="capabilities-tabs"
-              role="tablist"
+              role="group"
               aria-label={t('capabilities.viewsAria')}
             >
-              <button
-                type="button"
-                role="tab"
-                aria-selected={tab === 'installed'}
-                className={tab === 'installed' ? 'is-active' : ''}
-                onClick={() => setTab('installed')}
-              >
-                {t('capabilities.installedCount', {
-                  count: installed.length,
-                })}
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={tab === 'marketplace'}
-                className={tab === 'marketplace' ? 'is-active' : ''}
-                onClick={() => setTab('marketplace')}
-              >
-                {t('capabilities.marketplaceCount', {
-                  count: marketplace.length,
-                })}
-              </button>
+              {(['applications', 'installed', 'marketplace'] as const).map(value => (
+                <button
+                  type="button"
+                  key={value}
+                  aria-pressed={tab === value}
+                  className={tab === value ? 'is-active' : ''}
+                  disabled={busy !== null}
+                  onClick={() => {
+                    if (tab === value) return
+                    setError(null)
+                    setSearch('')
+                    setLoading(true)
+                    setTab(value)
+                  }}
+                >
+                  {t(`resourceActions.${value}`)}
+                </button>
+              ))}
             </div>
-            <label className="capabilities-search">
-              <IconSearch size={14} aria-hidden="true" />
-              <input
-                type="search"
-                value={search}
-                placeholder={t('capabilities.searchPlaceholder')}
-                aria-label={t('capabilities.searchAria')}
-                onChange={(event) => setSearch(event.currentTarget.value)}
-              />
-            </label>
+            <ResourceSearch
+              value={search}
+              onChange={setSearch}
+              placeholder={t('capabilities.searchPlaceholder')}
+              label={t('capabilities.searchAria')}
+            />
           </div>
-          <div
+          {tab !== 'applications' && <div
             className="capabilities-filters"
             role="group"
             aria-label={t('capabilities.typeAria')}
@@ -186,7 +224,7 @@ export function CapabilitiesPage({ onOpenSettings }: Props) {
             {(
               [
                 ['all', t('capabilities.typeAll')],
-                ['plugin', t('capabilities.typePlugin')],
+                ['plugin', t('resourceActions.plugin')],
                 ['skill', t('capabilities.typeSkill')],
               ] as const
             ).map(([value, label]) => (
@@ -200,125 +238,115 @@ export function CapabilitiesPage({ onOpenSettings }: Props) {
                 {label}
               </button>
             ))}
-          </div>
-        </section>
-
-        {!status ? (
-          <div className="capabilities-state" role="status">
-            {t('common.loadingLinkSense')}
-          </div>
-        ) : !signedIn ? (
-          <section className="settings-card capabilities-gate">
-            <span className="capabilities-gate-mark" aria-hidden="true">
-              <IconTools size={22} />
-            </span>
-            <strong>{t('common.signInTitle')}</strong>
-            <p>{t('capabilities.signInDescription')}</p>
-            <button type="button" className="settings-action" onClick={onOpenSettings}>
-              {t('common.openSettings')}
+          </div>}
+        </>
+      }
+    >
+      <section className="capabilities-list" aria-busy={loading}>
+        {error && (
+          <div className="settings-inline-error" role="alert">
+            {error}
+            <button type="button" className="settings-action" disabled={loading} onClick={() => void load()}>
+              {t('cloud.list.retry')}
             </button>
-          </section>
-        ) : (
-          <section className="settings-card capabilities-list" aria-busy={loading}>
-            {error && (
-              <div className="settings-inline-error" role="alert">
-                {error}
-              </div>
-            )}
-            {loading && items.length === 0 && (
-              <div className="capabilities-state" role="status">
-                {t('capabilities.loading')}
-              </div>
-            )}
-            {!loading && !error && items.length === 0 && (
-              <div className="capabilities-state" role="status">
-                {deferredSearch
-                  ? t('capabilities.noMatches')
-                  : tab === 'installed'
-                    ? t('capabilities.emptyInstalled')
-                    : t('capabilities.emptyMarketplace')}
-              </div>
-            )}
-            {tab === 'installed'
-              ? installed.map((capability) => (
-                  <div className="capability-row" key={capability.id}>
-                    <span className={`capability-kind kind-${capability.type}`}>
-                      {typeLabel(capability.type)}
-                    </span>
-                    <div className="capability-copy">
-                      <strong>
-                        {capability.display_name || capability.name}
-                        {capability.is_builtin
-                          ? ` · ${t('capabilities.builtIn')}`
-                          : ''}
-                      </strong>
-                      <span>{capability.description || capability.slug}</span>
-                    </div>
-                    <span className={`capability-status status-${capability.status}`}>
-                      {statusLabel(capability.status)}
-                    </span>
-                    {!capability.is_builtin && capability.can_delete && (
-                      <div className="capability-actions">
-                        <button
-                          type="button"
-                          className="settings-action"
-                          disabled={busy === capability.id}
-                          onClick={() => void toggle(capability)}
-                        >
-                          {capability.preference_status === 'enabled'
-                            ? t('common.disable')
-                            : t('common.enable')}
-                        </button>
-                        <button
-                          type="button"
-                          className="settings-action capability-danger"
-                          disabled={busy === capability.id}
-                          onClick={() => void remove(capability)}
-                        >
-                          {t('capabilities.remove')}
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                ))
-              : marketplace.map((item) => (
-                  <div className="capability-row" key={item.listing_id}>
-                    <span className={`capability-kind kind-${item.type}`}>
-                      {typeLabel(item.type)}
-                    </span>
-                    <div className="capability-copy">
-                      <strong>{item.release.display_name || item.release.name}</strong>
-                      <span>{item.release.description || item.publisher_name}</span>
-                      <span className="capability-meta">
-                        {t('capabilities.publisherInstalls', {
-                          publisher: item.publisher_name,
-                          installs: t('common.installs', {
-                            count: item.install_count,
-                          }),
-                        })}
-                      </span>
-                    </div>
-                    {item.installed_capability_id && !item.update_available ? (
-                      <span className="capability-installed">
-                        {t('common.installed')}
-                      </span>
-                    ) : (
-                      <button
-                        type="button"
-                        className="settings-action"
-                        disabled={busy === item.listing_id}
-                        onClick={() => void install(item)}
-                      >
-                        {item.update_available
-                          ? t('common.update')
-                          : t('common.install')}
-                      </button>
-                    )}
-                  </div>
-                ))}
-          </section>
+          </div>
         )}
-      </div>
-    </div>
+        {loading && items.length === 0 && (
+          <ResourceState loading>{t('capabilities.loading')}</ResourceState>
+        )}
+        {!loading && !error && items.length === 0 && (
+          <ResourceState filtered={Boolean(deferredSearch || (tab !== 'applications' && type !== 'all'))}>
+            {deferredSearch || (tab !== 'applications' && type !== 'all')
+              ? t('capabilities.noMatches')
+              : tab === 'applications'
+                ? t('resourceActions.empty')
+                : tab === 'installed'
+                  ? t('resourceActions.emptyTools')
+                  : t('capabilities.emptyMarketplace')}
+          </ResourceState>
+        )}
+        {tab === 'applications' && account && status && (
+          <ApplicationList
+            key={account}
+            applications={visibleApps}
+            accountScope={account}
+            status={status}
+            loading={loading}
+            onOpenCloudTask={onOpenCloudTask}
+          />
+        )}
+        {tab === 'installed' && installed.map((capability) => {
+          const skill = skills.get(capability.id)
+          return (
+            <article className="capability-row" key={capability.id} aria-label={capability.display_name || capability.name}>
+              <CapabilitySummary
+                item={capability}
+                badges={<>
+                  <span className="capability-kind">{typeLabel(capability.type)}</span>
+                  {capability.is_builtin && <span className="capability-kind">{t('capabilities.builtIn')}</span>}
+                  <span className={`resource-status status-${capability.status}`}>{statusLabel(capability.status)}</span>
+                </>}
+              />
+              <div className="capability-actions">
+                {cloudReady && onUseInCloud && skill && !error && (
+                  <button
+                    type="button"
+                    className="settings-action"
+                    disabled={loading || busy === capability.id}
+                    onClick={() => onUseInCloud(skill)}
+                  >
+                    {t('resourceActions.useInCloud')}
+                  </button>
+                )}
+                {!capability.is_builtin && capability.can_delete && <>
+                  <button
+                    type="button"
+                    className="settings-action"
+                    disabled={busy === capability.id}
+                    onClick={() => void toggle(capability)}
+                  >
+                    {capability.preference_status === 'enabled'
+                      ? t('common.disable')
+                      : t('common.enable')}
+                  </button>
+                  <button
+                    type="button"
+                    className="settings-action capability-danger"
+                    disabled={busy === capability.id}
+                    onClick={() => void remove(capability)}
+                  >
+                    {t('capabilities.remove')}
+                  </button>
+                </>}
+              </div>
+            </article>
+          )
+        })}
+        {tab === 'marketplace' && marketplace.map((item) => (
+          <article className="capability-row" key={item.listing_id} aria-label={item.release.display_name || item.release.name}>
+            <CapabilitySummary
+              item={item}
+              badges={<span className="capability-kind">{typeLabel(item.type)}</span>}
+            />
+            {item.installed_capability_id && !item.update_available ? (
+              <span className="capability-installed">
+                {t('common.installed')}
+              </span>
+            ) : (
+              <button
+                type="button"
+                className="settings-action"
+                disabled={busy === item.listing_id}
+                onClick={() => void install(item)}
+              >
+                {item.update_available
+                  ? t('common.update')
+                  : t('common.install')}
+              </button>
+            )}
+          </article>
+        ))}
+      </section>
+    </LinkSenseManagementPage>
   )
 }

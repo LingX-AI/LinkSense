@@ -1,6 +1,8 @@
 import { useCallback, useDeferredValue, useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { LinkSenseManagementHeading } from './LinkSenseManagementHeading'
+import { LinkSenseManagementPage, ResourceSearch, ResourceState, ResourceSummary } from './LinkSenseManagementPage'
+import { cloudKnowledge, type CloudResource } from './cloudResources'
+import { cloudAccount } from './useCloudHistory'
 import type { LinkSenseConnectionState } from '../../shared/linksense'
 import type {
   LinkSenseKnowledgeBase,
@@ -11,15 +13,16 @@ import {
   formatBytes,
   formatDate,
 } from './format'
-import { IconBookOpen, IconSearch } from './icons'
+import { LibraryBigIcon } from 'lucide-react'
 
 interface Props {
   onOpenSettings: () => void
+  onUseInCloud?: (resource: CloudResource) => void
 }
 
 type LifecycleFilter = 'active' | 'archived' | 'all'
 
-export function KnowledgePage({ onOpenSettings }: Props) {
+export function KnowledgePage({ onOpenSettings, onUseInCloud }: Props) {
   const { t, i18n } = useTranslation()
   const [status, setStatus] = useState<LinkSenseConnectionState | null>(null)
   const [scope, setScope] = useState<LinkSenseKnowledgeScope>('all')
@@ -28,6 +31,9 @@ export function KnowledgePage({ onOpenSettings }: Props) {
   const deferredSearch = useDeferredValue(search.trim())
   const [bases, setBases] = useState<LinkSenseKnowledgeBase[]>([])
   const [available, setAvailable] = useState(true)
+  const [searchAccount, setSearchAccount] = useState<string | null>(null)
+  const [searchFailed, setSearchFailed] = useState(false)
+  const [retry, setRetry] = useState(0)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
@@ -42,6 +48,19 @@ export function KnowledgePage({ onOpenSettings }: Props) {
   }, [])
 
   const signedIn = status?.signedIn === true
+  const cloudScope = onUseInCloud && status?.bootstrap?.desktopCloudTasks &&
+    !status.bootstrap.selectionRequired ? cloudAccount(status) : null
+
+  useEffect(() => {
+    if (!cloudScope) return
+    let current = true
+    void window.linksense.linksenseKnowledgeSearchAvailable().then(enabled => {
+      if (current) setSearchAccount(enabled ? cloudScope : null)
+    }).catch(() => {
+      if (current) setSearchFailed(true)
+    })
+    return () => { current = false }
+  }, [cloudScope, retry])
 
   const load = useCallback(async () => {
     if (!signedIn) {
@@ -103,20 +122,24 @@ export function KnowledgePage({ onOpenSettings }: Props) {
         : t('knowledge.empty')
 
   return (
-    <div className="settings-page capabilities-page">
-      <div className="settings-content">
-        <LinkSenseManagementHeading
-          title={t('knowledge.title')}
-          editor="knowledge"
-          signedIn={signedIn}
-          onReturn={load}
-        />
-
-        <section className="settings-section">
+    <LinkSenseManagementPage
+      title={t('knowledge.title')}
+      description={t('knowledge.signInDescription')}
+      editor="knowledge"
+      status={status}
+      icon={LibraryBigIcon}
+      unavailable={available ? undefined : {
+        title: t('knowledge.unavailableTitle'),
+        description: t('knowledge.unavailableDescription'),
+      }}
+      onConnect={onOpenSettings}
+      onReload={load}
+      filters={
+        <>
           <div className="capabilities-toolbar">
             <div
-              className="capabilities-tabs"
-              role="tablist"
+              className="capabilities-filters"
+              role="group"
               aria-label={t('knowledge.scopeAria')}
             >
               {(
@@ -128,9 +151,8 @@ export function KnowledgePage({ onOpenSettings }: Props) {
               ).map(([value, label]) => (
                 <button
                   type="button"
-                  role="tab"
                   key={value}
-                  aria-selected={scope === value}
+                  aria-pressed={scope === value}
                   className={scope === value ? 'is-active' : ''}
                   onClick={() => setScope(value)}
                 >
@@ -138,16 +160,12 @@ export function KnowledgePage({ onOpenSettings }: Props) {
                 </button>
               ))}
             </div>
-            <label className="capabilities-search">
-              <IconSearch size={14} aria-hidden="true" />
-              <input
-                type="search"
-                value={search}
-                placeholder={t('knowledge.searchPlaceholder')}
-                aria-label={t('knowledge.searchAria')}
-                onChange={(event) => setSearch(event.currentTarget.value)}
-              />
-            </label>
+            <ResourceSearch
+              value={search}
+              onChange={setSearch}
+              placeholder={t('knowledge.searchPlaceholder')}
+              label={t('knowledge.searchAria')}
+            />
           </div>
           <div
             className="capabilities-filters"
@@ -172,144 +190,141 @@ export function KnowledgePage({ onOpenSettings }: Props) {
               </button>
             ))}
           </div>
-        </section>
-
-        {!status ? (
-          <div className="capabilities-state" role="status">
-            {t('common.loadingLinkSense')}
+        </>
+      }
+    >
+      <section className="capabilities-list" aria-busy={loading}>
+        {cloudScope && searchFailed && (
+          <div className="settings-inline-error" role="alert">
+            {t('cloud.resources.failed')}
+            <button type="button" className="settings-action" onClick={() => {
+              setSearchFailed(false)
+              setRetry(value => value + 1)
+            }}>
+              {t('cloud.list.retry')}
+            </button>
           </div>
-        ) : !signedIn || !available ? (
-          <section className="settings-card capabilities-gate">
-            <span className="capabilities-gate-mark" aria-hidden="true">
-              <IconBookOpen size={22} />
-            </span>
-            <strong>
-              {signedIn
-                ? t('knowledge.unavailableTitle')
-                : t('common.signInTitle')}
-            </strong>
-            <p>
-              {signedIn
-                ? t('knowledge.unavailableDescription')
-                : t('knowledge.signInDescription')}
-            </p>
-            {!signedIn && (
-              <button type="button" className="settings-action" onClick={onOpenSettings}>
-                {t('common.openSettings')}
-              </button>
-            )}
-          </section>
-        ) : (
-          <section className="settings-card capabilities-list" aria-busy={loading}>
-            {error && (
-              <div className="settings-inline-error" role="alert">
-                {error}
-              </div>
-            )}
-            {loading && bases.length === 0 && (
-              <div className="capabilities-state" role="status">
-                {t('knowledge.loading')}
-              </div>
-            )}
-            {!loading && !error && bases.length === 0 && (
-              <div className="capabilities-state" role="status">
-                {emptyMessage}
-              </div>
-            )}
-            {bases.map((base) => (
-              <div className="resource-row" key={base.id}>
+        )}
+        {error && (
+          <div className="settings-inline-error" role="alert">
+            {error}
+          </div>
+        )}
+        {loading && bases.length === 0 && (
+          <ResourceState loading>{t('knowledge.loading')}</ResourceState>
+        )}
+        {!loading && !error && bases.length === 0 && (
+          <ResourceState filtered={Boolean(deferredSearch || scope !== 'all' || lifecycle !== 'active')}>
+            {emptyMessage}
+          </ResourceState>
+        )}
+        {bases.map((base) => (
+          <article className="resource-row" key={base.id} aria-label={base.name}>
+            <ResourceSummary
+              title={base.name}
+              icon={LibraryBigIcon}
+              badges={
                 <span className={`resource-status status-${base.lifecycle_status}`}>
                   {base.lifecycle_status === 'archived'
                     ? t('common.archived')
                     : t('common.active')}
                 </span>
-                <div className="resource-copy">
-                  <strong>{base.name}</strong>
-                  <span>
-                    {base.description ||
-                      (base.is_owner
-                        ? t('common.ownedByYou')
-                        : t('common.ownedBy', {
-                            name: base.owner.name,
-                          }))}
-                  </span>
-                  <span className="resource-meta">
-                    {t('common.documentsReady', {
-                      ready: base.ready_document_count,
-                      total: base.document_count,
-                    })}{' '}
-                    ·{' '}
-                    {t('common.storageOf', {
-                      used: formatBytes(base.storage_used_bytes),
-                      quota: formatBytes(base.storage_quota_bytes),
-                    })}{' '}
-                    ·{' '}
-                    {t('common.updated', {
-                      date: formatDate(base.updated_at, i18n.language),
-                    })}
-                    {base.availability_status === 'disabled'
-                      ? ` · ${t('common.disabled')}`
-                      : ''}
-                  </span>
-                </div>
-                {confirming === base.id ? (
-                  <div className="resource-actions">
-                    <button
-                      type="button"
-                      className="settings-action capability-danger"
-                      disabled={busy === base.id}
-                      onClick={() => void remove(base)}
-                    >
-                      {t('common.confirmDelete')}
-                    </button>
+              }
+            >
+              <span>
+                {base.description ||
+                  (base.is_owner
+                    ? t('common.ownedByYou')
+                    : t('common.ownedBy', {
+                        name: base.owner.name,
+                      }))}
+              </span>
+              <span className="resource-meta">
+                {t('common.documentsReady', {
+                  ready: base.ready_document_count,
+                  total: base.document_count,
+                })}{' '}
+                ·{' '}
+                {t('common.storageOf', {
+                  used: formatBytes(base.storage_used_bytes),
+                  quota: formatBytes(base.storage_quota_bytes),
+                })}{' '}
+                ·{' '}
+                {t('common.updated', {
+                  date: formatDate(base.updated_at, i18n.language),
+                })}
+                {base.availability_status === 'disabled'
+                  ? ` · ${t('common.disabled')}`
+                  : ''}
+              </span>
+            </ResourceSummary>
+            {confirming === base.id ? (
+              <div className="resource-actions">
+                <button
+                  type="button"
+                  className="settings-action capability-danger"
+                  disabled={busy === base.id}
+                  onClick={() => void remove(base)}
+                >
+                  {t('common.confirmDelete')}
+                </button>
+                <button
+                  type="button"
+                  className="settings-action"
+                  onClick={() => setConfirming(null)}
+                >
+                  {t('common.cancel')}
+                </button>
+              </div>
+            ) : (
+              <div className="resource-actions">
+                {onUseInCloud && cloudScope && searchAccount === cloudScope &&
+                  !searchFailed && !error && !cloudKnowledge(base).unavailable && (
                     <button
                       type="button"
                       className="settings-action"
-                      onClick={() => setConfirming(null)}
+                      disabled={loading || busy === base.id}
+                      onClick={() => onUseInCloud(cloudKnowledge(base))}
                     >
-                      {t('common.cancel')}
+                      {t('resourceActions.useInCloud')}
                     </button>
-                  </div>
-                ) : (
-                  <div className="resource-actions">
-                    {base.lifecycle_status === 'archived' &&
-                      base.permissions.restore && (
-                        <button
-                          type="button"
-                          className="settings-action"
-                          disabled={busy === base.id}
-                          onClick={() => void restore(base)}
-                        >
-                          {t('common.restore')}
-                        </button>
-                      )}
-                    {base.lifecycle_status === 'active' && base.permissions.archive && (
-                      <button
-                        type="button"
-                        className="settings-action"
-                        disabled={busy === base.id}
-                        onClick={() => void archive(base)}
-                      >
-                        {t('common.archive')}
-                      </button>
-                    )}
-                    {base.permissions.delete && (
-                      <button
-                        type="button"
-                        className="settings-action capability-danger"
-                        disabled={busy === base.id}
-                        onClick={() => setConfirming(base.id)}
-                      >
-                        {t('common.delete')}
-                      </button>
-                    )}
-                  </div>
+                  )}
+                {base.lifecycle_status === 'archived' &&
+                  base.permissions.restore && (
+                    <button
+                      type="button"
+                      className="settings-action"
+                      disabled={busy === base.id}
+                      onClick={() => void restore(base)}
+                    >
+                      {t('common.restore')}
+                    </button>
+                  )}
+                {base.lifecycle_status === 'active' && base.permissions.archive && (
+                  <button
+                    type="button"
+                    className="settings-action"
+                    disabled={busy === base.id}
+                    onClick={() => void archive(base)}
+                  >
+                    {t('common.archive')}
+                  </button>
+                )}
+                {base.permissions.delete && (
+                  <button
+                    type="button"
+                    className="settings-action capability-danger"
+                    disabled={busy === base.id}
+                    onClick={() => setConfirming(base.id)}
+                  >
+                    {t('common.delete')}
+                  </button>
                 )}
               </div>
-            ))}
-          </section>
-        )}
-      </div>
-    </div>
+            )}
+          </article>
+        ))}
+      </section>
+    </LinkSenseManagementPage>
   )
 }
