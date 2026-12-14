@@ -11,7 +11,7 @@ import {
 import { z } from "zod"
 import { readPrivateRegularFile } from "../workspace/filesystem.js"
 import { IncompatibleRuntime, InvalidRuntimeSignature } from "./agent-runtime-images.js"
-import { isNodeError } from "./worker-provider-utils.js"
+import { isNodeError, safeChildPath } from "./worker-provider-utils.js"
 
 export const agentMount = "/opt/linksense/agents"
 const releaseRoot = "https://github.com/LingX-AI/LinkSense/releases/download/agent-packages-v"
@@ -127,7 +127,7 @@ export class AgentPackages {
   }
 
   private async present(runtime: AgentRuntimeVersion, kind: AiHarnessKind): Promise<boolean> {
-    const directory = path.join(this.root, agentPackageSubpath(runtime.version, this.arch), kind)
+    const directory = safeChildPath(path.join(this.root, agentPackageSubpath(runtime.version, this.arch)), kind)
     const record = await readPrivateRegularFile(path.join(directory, ".verified.json"), 64_000)
     if (!record) return false
     this.verifyManifest(runtime, record)
@@ -142,7 +142,10 @@ export class AgentPackages {
     return results.filter(kind => kind !== undefined)
   }
 
-  ensure(runtime: AgentRuntimeVersion, kind: AiHarnessKind): Promise<void> {
+  ensure(runtime: AgentRuntimeVersion, requested: AiHarnessKind): Promise<void> {
+    // Resolve to a known directory name even for callers outside the HTTP schema.
+    const kind = AI_HARNESS_KINDS.find(name => name === requested)
+    if (!kind) return Promise.reject(new Error("Unknown Agent package"))
     const id = runtime.version + "/" + kind
     const active = this.pending.get(id)
     if (active) return active
@@ -194,7 +197,7 @@ export class AgentPackages {
       await writeFile(path.join(unpacked, ".verified.json"), text, { flag: "wx", mode: 0o600 })
       await chmod(unpacked, 0o755)
       signal.throwIfAborted()
-      await rename(unpacked, path.join(root, kind))
+      await rename(unpacked, safeChildPath(root, kind))
     } finally {
       await rm(temp, { recursive: true, force: true })
     }

@@ -55,6 +55,14 @@ describe("separate signed Agent downloads", () => {
     expect(await restarted.installed(version)).toEqual(["codex"])
   })
 
+  it.each(["unknown", "../other", "codex/..", "constructor"])("rejects an unrecognized package name %s before cache or network access", async name => {
+    const { store, request, directory } = await fixture()
+    // The release verifier also calls the compiled store directly from JavaScript.
+    await expect(Reflect.apply(store.ensure, store, [version, name])).rejects.toThrow("Unknown Agent package")
+    expect(request).not.toHaveBeenCalled()
+    expect(await readdir(directory)).toEqual([])
+  })
+
   it.each(["signature", "version", "digest", "truncated", "redirect", "entry"])("fails closed on invalid %s with no partial activation", async failure => {
     const { store, request, directory, manifest, envelope } = await fixture()
     if (failure === "signature") request.mockResolvedValueOnce(Response.json({ ...envelope(), signature: Buffer.alloc(64).toString("base64") }))
