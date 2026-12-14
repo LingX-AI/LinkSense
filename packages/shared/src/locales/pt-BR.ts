@@ -296,6 +296,7 @@ export const errorMessages: Record<ErrorCode, string> = {
 export const auditMessages = {
   "actions": {
     default_ai_harness_selected: "Agente padrão selecionado",
+    agent_runtime_action_requested: "Solicitação de gerenciamento do ambiente de execução do agente",
     "web_search_settings_updated": "Configurações de pesquisa na web atualizadas",
     organization_memory_settings_updated: "Configurações da memória da organização atualizadas",
     organization_memory_proposal_submitted: "Proposta de memória da organização enviada",

@@ -192,7 +192,10 @@ describe("administrator AI harness settings routes", () => {
       await app.register(jwt, { secret: "test".repeat(8), sign: { expiresIn: "5m" } })
       await app.register(authenticationPlugin, { prisma })
       app.setErrorHandler((error, request, reply) => sendAppError(reply, request, error))
-      await app.register(adminSystemRoutes, { prefix: "/api/v1/admin", services: { system: service() } as AppServices })
+      const agentRuntime = vi.fn().mockResolvedValue({ phase: "idle" })
+      const write = vi.fn()
+      const services = { system: service(), runner: { agentRuntime }, audit: { write } }
+      await app.register(adminSystemRoutes, { prefix: "/api/v1/admin", services: services as unknown as AppServices })
       function auth(user: typeof admin) {
         return { authorization: `Bearer ${app.jwt.sign({
           sub: user.id, email: user.email, role: user.role, auth_valid_after: user.authValidAfter.toISOString(),
@@ -204,6 +207,28 @@ describe("administrator AI harness settings routes", () => {
         expect((await app.inject({ ...base, headers: auth(member) })).statusCode).toBe(403)
       }
       const headers = auth(admin)
+      const runtime = { url: "/api/v1/admin/agent-runtime", headers }
+      for (const method of ["GET", "POST"] as const) {
+        expect((await app.inject({ method, url: runtime.url })).statusCode).toBe(401)
+        expect((await app.inject({ ...runtime, method, headers: auth(member) })).statusCode).toBe(403)
+      }
+      for (const payload of [
+        { action: "install", version: "latest" },
+        { action: "rollback", version: "1.1.0", image: "untrusted" },
+        { action: "preferences", auto_check: false, auto_install: true },
+      ]) {
+        expect((await app.inject({ ...runtime, method: "POST", payload })).statusCode).toBe(400)
+      }
+      expect(agentRuntime).not.toHaveBeenCalled()
+      expect((await app.inject({ ...runtime, method: "GET" })).statusCode).toBe(200)
+      const command = { action: "install", version: "1.1.0" }
+      const accepted = await app.inject({ ...runtime, method: "POST", payload: command })
+      expect(accepted.statusCode).toBe(200)
+      expect(accepted.headers["cache-control"]).toBe("private, no-store")
+      expect(agentRuntime).toHaveBeenLastCalledWith(command)
+      expect(write).toHaveBeenCalledWith(expect.objectContaining({
+        actorId, action: "agent_runtime_action_requested", metadata: command,
+      }))
       const options = { method: "PUT" as const, url: settingsUrl, headers }
       for (const payload of [{ harness: "unknown" }, { harness: "pi", owner: actorId }]) {
         const invalid = await app.inject({ ...options, payload })

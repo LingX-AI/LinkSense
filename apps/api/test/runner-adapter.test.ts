@@ -37,6 +37,21 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+describe("Agent Runtime controller boundary", () => {
+  it("maps stale commands to conflicts and fails closed on unrecognized management replies", async () => {
+    const fetchMock = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(jsonResponse({ error_code: "CONFLICT" }, 409))
+      .mockResolvedValueOnce(jsonResponse({ phase: "idle", internal: "private" }, 200))
+    vi.stubGlobal("fetch", fetchMock)
+    const client = new RunnerClient(testConfig())
+    await expect(client.agentRuntime({ action: "install", version: "1.1.0" })).rejects.toMatchObject({ code: "CONFLICT" })
+    await expect(client.agentRuntime()).rejects.toMatchObject({ code: "RUNNER_UNAVAILABLE" })
+    expect(new URL(String(fetchMock.mock.calls[0]?.[0])).pathname).toBe("/agent-runtime")
+    expect(fetchMock.mock.calls[0]?.[1]?.method).toBe("POST")
+    expect(fetchMock.mock.calls[1]?.[1]?.method).toBe("GET")
+  })
+})
+
 describe("RunnerClient start operation", () => {
   it("reports a native task still running as an installation conflict without retrying or stopping it", async () => {
     const fetchMock = vi.fn<typeof fetch>().mockResolvedValueOnce(jsonResponse({ error_code: "CLEANUP_RUNTIME_ACTIVE", cleanup_stage: "stop_runtime" }, 409));

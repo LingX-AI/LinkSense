@@ -58,6 +58,7 @@ import { FileService } from "./modules/files/service.js";
 import { ConversationEventService } from "./modules/events/service.js";
 import { SystemService } from "./modules/system/service.js";
 import { SystemUpdateChecker } from "./modules/system/update-checker.js";
+import { AgentRuntimeCatalogReader } from "./modules/system/agent-runtime-catalog.js";
 import { AppError } from "./lib/errors.js";
 import { BackgroundJobs } from "./adapters/jobs.js";
 import { PasswordResetMailDeliveryQueue } from "./adapters/password-reset-mail-queue.js";
@@ -241,6 +242,7 @@ export type AppServices = {
   events: ConversationEventService;
   system: SystemService;
   systemUpdate: SystemUpdateChecker;
+  agentRuntimeCatalog: AgentRuntimeCatalogReader;
   jobs: BackgroundJobs;
   passwordResetMail: PasswordResetMailDeliveryQueue;
   capabilities: CapabilityService;
@@ -953,6 +955,7 @@ export function createServices(input: {
     events,
     system,
     systemUpdate,
+    agentRuntimeCatalog: new AgentRuntimeCatalogReader(input.redis),
     jobs,
     passwordResetMail,
     capabilities,

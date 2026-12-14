@@ -5,6 +5,7 @@ type AuditMessages = Readonly<Record<string, readonly [string, string]>>
 
 const actionMessages = {
   default_ai_harness_selected: ["已选择默认 Agent", "Default agent selected"],
+  agent_runtime_action_requested: ["已请求管理 Agent 运行时", "Agent runtime action requested"],
   connection_settings_updated: ["已更新连接器配置", "Connector configuration updated"],
   connection_authorized: ["已授权连接", "Connection authorized"],
   connection_disconnected: ["已断开连接", "Connection disconnected"],

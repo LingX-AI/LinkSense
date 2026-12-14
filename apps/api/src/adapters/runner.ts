@@ -4,6 +4,9 @@ import { diskUsageSchema, dockerResourceUsageSchema, runtimePlacementSchema, run
 import type { AppConfig } from "../config.js";
 import { AppError } from "../lib/errors.js";
 import {
+  agentRuntimeStatusSchema,
+  type AgentRuntimeAction,
+  type AgentRuntimeStatus,
   aiHarnessKindSchema,
   runtimeAiHarnessHeader,
   runtimeWorkspaceHeader,
@@ -1115,6 +1118,18 @@ export class RunnerClient {
     const failure = z.object({ error_code: z.string() }).safeParse(response);
     if (failure.success && failure.data.error_code === "CLEANUP_RUNTIME_ACTIVE") throw new AppError("APPLICATION_RUNTIME_BUSY");
     throw new AppError("RUNNER_UNAVAILABLE");
+  }
+
+  async agentRuntime(action?: AgentRuntimeAction): Promise<AgentRuntimeStatus> {
+    const result = await this.request<unknown>("/agent-runtime", action ? "POST" : "GET", action, {
+      acceptErrorResponse: true,
+    });
+    if (z.object({ error_code: z.literal("CONFLICT") }).safeParse(result).success) {
+      throw new AppError("CONFLICT");
+    }
+    const parsed = agentRuntimeStatusSchema.safeParse(result);
+    if (!parsed.success) throw new AppError("RUNNER_UNAVAILABLE");
+    return parsed.data;
   }
 
   listCodexModels(): Promise<CodexModelReasoningCatalog> {

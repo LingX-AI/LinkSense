@@ -16,6 +16,7 @@ export type AuditEntry = AuditContext & {
 
 const AUDIT_METADATA_KEYS: Readonly<Record<string, readonly string[]>> = {
   default_ai_harness_selected: ["harness"],
+  agent_runtime_action_requested: ["action", "version", "auto_check", "auto_install"],
   organization_memory_settings_updated: ["enabled"],
   organization_memory_proposal_submitted: ["entry_id", "source", "previous_proposal_id"],
   organization_memory_proposal_reviewed: ["entry_id", "status"],

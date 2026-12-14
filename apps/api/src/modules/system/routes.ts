@@ -1,5 +1,6 @@
 import type { FastifyPluginAsync } from "fastify"
 import {
+  agentRuntimeActionSchema,
   quotaSettingsSchema,
   selectAiHarnessSchema,
   updateWebSearchSettingsSchema,
@@ -117,6 +118,26 @@ export const adminSystemRoutes: FastifyPluginAsync<{
       .header("cache-control", "private, no-store")
       .send(ok(await services.systemUpdate.getStatus(true), request.id)),
   )
+
+  app.get("/agent-runtime", async (request, reply) =>
+    reply.header("cache-control", "private, no-store").send(ok(await services.runner.agentRuntime(), request.id))
+  )
+
+  app.post("/agent-runtime", async (request, reply) => {
+    const actor = (request as AuthenticatedRequest).authUser
+    const command = agentRuntimeActionSchema.parse(request.body)
+    const status = await services.runner.agentRuntime(command)
+    await services.audit.write({
+      actorId: actor.id,
+      action: "agent_runtime_action_requested",
+      targetType: "system_settings",
+      result: "success",
+      metadata: { ...command },
+      ipAddress: request.ip,
+      userAgent: request.headers["user-agent"] ?? null,
+    })
+    return reply.header("cache-control", "private, no-store").send(ok(status, request.id))
+  })
 
   app.get("/product-settings", async (request, reply) =>
     reply.send(ok(await services.system.getProductSettings(), request.id))

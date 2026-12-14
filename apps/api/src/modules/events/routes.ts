@@ -58,6 +58,12 @@ export const internalRunnerRoutes: FastifyPluginAsync<{ services: AppServices }>
       }
     })
 
+    app.get("/runner/agent-runtime", async (request, reply) => {
+      const query = z.strictObject({ refresh: z.enum(["true", "false"]) }).parse(request.query)
+      const release = await services.agentRuntimeCatalog.read(query.refresh === "true")
+      return reply.header("cache-control", "no-store").send(ok(release, request.id))
+    })
+
     app.post("/runner/heartbeat", async (request, reply) => {
       const ownerId = parseRunnerOwnerId(request)
       const body = runnerHeartbeatSchema.parse(request.body)
