@@ -8,6 +8,7 @@ export function ProjectFilePanel({ file, onOpen }: { file: ProjectFilePreview; o
       extension={file.extension}
       previewUrl={file.previewUrl}
       content={file.content}
+      workbook={file.workbook}
       renderedHtml={file.renderedHtml}
       truncated={file.truncated}
       line={file.line}

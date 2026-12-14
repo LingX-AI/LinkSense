@@ -1,5 +1,4 @@
 import {
-  useCallback,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -9,7 +8,8 @@ import {
   type RefObject,
 } from 'react'
 import { createPortal } from 'react-dom'
-import { IconCheck, IconChevronDown } from './icons'
+import { Menu as Dropdown } from '@base-ui/react/menu'
+import { Check, ChevronDown } from 'lucide-react'
 
 export interface MenuItem {
   id: string
@@ -22,7 +22,7 @@ export interface MenuItem {
   onSelect?: () => void
 }
 
-export type MenuEntry = MenuItem | { section: string } | { separator: true }
+export type MenuEntry = MenuItem | { section: string } | { separator: string }
 
 /** Close a popover on outside click or Escape while it is open. */
 export function useDismiss(ref: RefObject<HTMLElement | null>, open: boolean, close: () => void) {
@@ -66,6 +66,19 @@ interface Props {
   onOpenChange?: (open: boolean) => void
 }
 
+function MenuContents({ entry }: { entry: MenuItem }) {
+  return (
+    <>
+      {entry.icon && <span className="popover-item-icon">{entry.icon}</span>}
+      <span className="popover-item-body">
+        <span className="popover-item-label">{entry.label}</span>
+        {entry.description && <span className="popover-item-desc">{entry.description}</span>}
+      </span>
+      {entry.checked && <Check size={15} aria-hidden="true" className="popover-item-check" />}
+    </>
+  )
+}
+
 interface MenuSurfaceProps {
   entries: MenuEntry[]
   className?: string
@@ -99,12 +112,12 @@ export function MenuSurface({
       role="menu"
       style={style}
     >
-      {entries.map((entry, index) => {
+      {entries.map(entry => {
         if ('separator' in entry)
-          return <div key={index} className="popover-separator" role="separator" />
+          return <div key={entry.separator} className="popover-separator" role="separator" />
         if ('section' in entry)
           return (
-            <div key={index} className="popover-section">
+            <div key={entry.section} className="popover-section">
               {entry.section}
             </div>
           )
@@ -121,12 +134,7 @@ export function MenuSurface({
               entry.onSelect?.()
             }}
           >
-            {entry.icon && <span className="popover-item-icon">{entry.icon}</span>}
-            <span className="popover-item-body">
-              <span className="popover-item-label">{entry.label}</span>
-              {entry.description && <span className="popover-item-desc">{entry.description}</span>}
-            </span>
-            {entry.checked && <IconCheck size={14} className="popover-item-check" />}
+            <MenuContents entry={entry} />
           </button>
         )
       })}
@@ -192,10 +200,6 @@ export function ContextMenu({
   )
 }
 
-/**
- * A pill button that opens a small popover list. Closes on outside click, Escape, or
- * selection. No portal: the composer and sidebar have room for it.
- */
 export function Menu({
   trigger,
   entries,
@@ -211,41 +215,44 @@ export function Menu({
   compact,
   onOpenChange,
 }: Props) {
-  const [open, setOpen] = useState(false)
-  const ref = useRef<HTMLDivElement>(null)
-  const updateOpen = useCallback(
-    (next: boolean) => {
-      setOpen(next)
-      onOpenChange?.(next)
-    },
-    [onOpenChange],
-  )
-  useDismiss(ref, open, () => updateOpen(false))
-
   return (
-    <div className={`menu${className ? ` ${className}` : ''}`} ref={ref}>
-      <button
-        type="button"
-        className={`${triggerClassName}${open ? ' pill-open' : ''}`}
-        title={open ? undefined : title}
-        aria-label={ariaLabel}
-        aria-haspopup="menu"
-        aria-expanded={open}
-        disabled={disabled}
-        onClick={() => updateOpen(!open)}
-      >
-        {trigger}
-        {!plain && <IconChevronDown size={12} className="pill-chevron" />}
-      </button>
-      {open && (
-        <MenuSurface
-          entries={entries}
-          compact={compact}
-          inlineDesc={inlineDesc}
-          className={`popover-${side} popover-${align}`}
-          onSelect={() => updateOpen(false)}
-        />
-      )}
+    <div className={`menu${className ? ` ${className}` : ''}`}>
+      <Dropdown.Root modal={false} onOpenChange={onOpenChange}>
+        <Dropdown.Trigger
+          className={({ open }) => `${triggerClassName}${open ? ' pill-open' : ''}`}
+          title={title} aria-label={ariaLabel} disabled={disabled}
+        >
+          {trigger}
+          {!plain && <ChevronDown size={14} className="pill-chevron" aria-hidden="true" />}
+        </Dropdown.Trigger>
+        <Dropdown.Portal>
+          <Dropdown.Positioner align={align} side={side} sideOffset={6} collisionPadding={8}
+            className="menu-position">
+            <Dropdown.Popup
+              className={`popover${compact ? ' popover-compact' : ''}${inlineDesc ? ' popover-inline' : ''}`}
+              data-trigger={className}
+            >
+              {entries.map(entry => {
+                if ('separator' in entry) return <Dropdown.Separator
+                  key={entry.separator}
+                  className="popover-separator" />
+                if ('section' in entry) return <div key={`section-${entry.section}`} className="popover-section">
+                  {entry.section}
+                </div>
+                return (
+                  <Dropdown.Item key={entry.id} render={<button type="button" />} nativeButton
+                    role={entry.checked === undefined ? 'menuitem' : 'menuitemradio'}
+                    aria-checked={entry.checked} label={entry.label}
+                    className={`popover-item${entry.checked ? ' checked' : ''}${entry.danger ? ' is-danger' : ''}`}
+                    disabled={entry.disabled} onClick={entry.onSelect}>
+                    <MenuContents entry={entry} />
+                  </Dropdown.Item>
+                )
+              })}
+            </Dropdown.Popup>
+          </Dropdown.Positioner>
+        </Dropdown.Portal>
+      </Dropdown.Root>
     </div>
   )
 }

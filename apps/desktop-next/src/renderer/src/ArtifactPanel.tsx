@@ -8,6 +8,7 @@ export function ArtifactPanel({ artifact, onOpen }: { artifact: ArtifactPreview;
       extension={artifact.extension}
       previewUrl={artifact.previewUrl}
       content={artifact.content}
+      workbook={artifact.workbook}
       renderedHtml={artifact.renderedHtml}
       truncated={artifact.truncated}
       trustedArtifact

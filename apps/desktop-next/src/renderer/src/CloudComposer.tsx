@@ -1,45 +1,62 @@
 import {
-  useEffect,
+  useState,
   useRef,
   type FormEvent,
-  type KeyboardEvent,
   type ReactNode,
+  type KeyboardEvent,
 } from 'react'
 import { useTranslation } from 'react-i18next'
-import { IconArrowUp, IconClose, IconFile, IconPaperclip, IconStop } from './icons'
+import { CloudResourceChips, CloudResourcePicker } from './CloudResourcePicker'
+import type { CloudResource } from './cloudResources'
+import { ArrowUp, FileIcon, Paperclip, Square, X } from 'lucide-react'
+import { CloudModelPicker } from './CloudModelPicker'
+import type { CloudModelPreference } from './useCloudModelPreference'
 import {
   cloudFileSize,
   type CloudAttachmentDraft,
 } from './cloudAttachments'
 import {
   composerCanSend,
+  composerShortcut,
+  usePendingAttachments,
   useComposerDrop,
   useComposerSubmission,
 } from './useComposer'
+import './composerFeedback.css'
 
 interface Props {
+  draftControls?: ReactNode
+  models?: CloudModelPreference
   value: string
-  runLocation?: ReactNode
   busy: boolean
   cancelling: boolean
   disabledReason: string | null
   placeholder: string
   attachments: CloudAttachmentDraft[]
+  resources: CloudResource[]
+  onResourcesChange: (selection: CloudResource[]) => void
+  resourcePickerAvailable: boolean
+  canSteer: boolean
   onChange: (value: string) => void
-  onAddFiles: (files: File[]) => void
-  onRemoveAttachment: (id: string) => void
+  onAddFiles: (files: File[]) => void | Promise<void>
+  onRemoveAttachment: (id: string) => void | Promise<void>
   onSend: () => Promise<boolean>
   onCancel: () => void
 }
 
 export function CloudComposer({
+  draftControls,
+  models,
   value,
-  runLocation,
   busy,
   cancelling,
   disabledReason,
   placeholder,
   attachments,
+  resources,
+  onResourcesChange,
+  resourcePickerAvailable,
+  canSteer,
   onChange,
   onAddFiles,
   onRemoveAttachment,
@@ -50,44 +67,71 @@ export function CloudComposer({
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const disabled = disabledReason !== null
-  const uploading = attachments.some(attachment => attachment.state === 'uploading')
+  const { pending: adding, track } = usePendingAttachments()
+  const [removing, setRemoving] = useState<string[]>([])
+  const preparing = adding || removing.length > 0
+  const [fileError, setFileError] = useState(false)
+  const uploading = preparing || attachments.some(attachment => attachment.state === 'uploading')
+  const addFiles = (files: File[]) => {
+    setFileError(false)
+    void track(() => onAddFiles(files)).catch(() => setFileError(true))
+  }
+  const removeFile = async (id: string) => {
+    if (removing.includes(id)) return
+    setRemoving(current => [...current, id])
+    setFileError(false)
+    textareaRef.current?.focus({ preventScroll: true })
+    try {
+      await onRemoveAttachment(id)
+    } catch {
+      setFileError(true)
+    } finally {
+      setRemoving(current => current.filter(item => item !== id))
+    }
+  }
   const hasContent = value.trim().length > 0 || attachments.length > 0
+  const savingModel = models?.saving === true
+  const waiting = busy && !canSteer
+  const checking = resources.some(item => item.checking)
+  const unavailable = !busy && (checking || resources.some(item => item.unavailable))
   const canSendContent =
     !disabled &&
-    !busy &&
+    !savingModel &&
+    !waiting &&
+    !unavailable &&
     !uploading &&
     hasContent
   const { submitting, submit: submitDraft } = useComposerSubmission({
     enabled: canSendContent,
     onSend,
-    onSettled: () => textareaRef.current?.focus(),
   })
   const { dragging, dragHandlers } = useComposerDrop({
-    disabled: disabled || busy,
-    onFiles: onAddFiles,
+    disabled: disabled || busy || submitting,
+    onFiles: addFiles,
   })
   const canSend = composerCanSend({
-    unavailable: disabled,
-    busy,
+    unavailable: disabled || unavailable || savingModel,
+    busy: waiting,
     submitting,
     uploading,
     hasContent,
   })
 
-  useEffect(() => {
-    const textarea = textareaRef.current
-    if (!textarea) return
-    textarea.style.height = '0px'
-    const next = Math.min(220, Math.max(48, textarea.scrollHeight))
-    textarea.style.height = `${next}px`
-  }, [value])
-
   const submit = () => {
+    if (!canSend) return
+    // Restore focus on activation only. Finishing an async submit must never steal focus.
+    textareaRef.current?.focus({ preventScroll: true })
     void submitDraft()
   }
 
   const keyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return
+    const key = composerShortcut(event.nativeEvent)
+    if (key === 'Escape' && busy && !cancelling && !submitting) {
+      event.preventDefault()
+      onCancel()
+      return
+    }
+    if (key !== 'Enter') return
     event.preventDefault()
     submit()
   }
@@ -96,6 +140,13 @@ export function CloudComposer({
     event.preventDefault()
     submit()
   }
+
+  const resourceProps = {
+    selection: resources,
+    disabled: disabled || busy || submitting,
+    onChange: onResourcesChange,
+  }
+  const sendLabel = canSteer ? t('cloud.resources.steer') : t('cloud.composer.sendAria')
 
   return (
     <form
@@ -108,7 +159,17 @@ export function CloudComposer({
           {disabledReason}
         </div>
       )}
+      {models?.error && models.error !== 'load' && (
+        <div className="cloud-composer-warning" role="alert">{t(`chat.model.${models.error}`)}</div>
+      )}
+      {unavailable && (
+        <div className="cloud-composer-warning" role="status">
+          {t(checking ? 'cloud.resources.checking' : 'cloud.resources.removeUnavailable')}
+        </div>
+      )}
+      {fileError && <div className="cloud-composer-warning" role="alert">{t('start.pickFailed')}</div>}
       <div className={`cloud-composer${disabled ? ' is-disabled' : ''}`}>
+        <CloudResourceChips {...resourceProps} />
         <input
           ref={fileInputRef}
           className="cloud-file-input"
@@ -119,7 +180,7 @@ export function CloudComposer({
           onChange={event => {
             const files = [...(event.currentTarget.files ?? [])]
             event.currentTarget.value = ''
-            if (files.length > 0) onAddFiles(files)
+            if (files.length > 0 && !disabled && !busy && !submitting) addFiles(files)
           }}
         />
         {attachments.length > 0 && (
@@ -130,7 +191,7 @@ export function CloudComposer({
                 className={`cloud-composer-attachment state-${attachment.state}`}
                 title={attachment.path ?? attachment.name}
               >
-                <IconFile size={13} />
+                <FileIcon size={13} />
                 <span className="cloud-composer-attachment-name">{attachment.name}</span>
                 <span className="cloud-composer-attachment-size">
                   {attachment.state === 'uploading'
@@ -144,10 +205,13 @@ export function CloudComposer({
                   className="cloud-composer-attachment-remove"
                   aria-label={t('cloud.composer.removeAria', { name: attachment.name })}
                   title={t('cloud.composer.removeTitle')}
-                  disabled={submitting || attachment.state === 'uploading'}
-                  onClick={() => onRemoveAttachment(attachment.id)}
+                  disabled={submitting || attachment.state === 'uploading' || removing.includes(attachment.id)}
+                  aria-busy={removing.includes(attachment.id)}
+                  onClick={() => void removeFile(attachment.id)}
                 >
-                  <IconClose size={11} />
+                  {removing.includes(attachment.id)
+                    ? <span className="cloud-spinner" aria-hidden="true" />
+                    : <X size={11} />}
                 </button>
               </span>
             ))}
@@ -159,18 +223,23 @@ export function CloudComposer({
           rows={1}
           value={value}
           disabled={disabled}
-          placeholder={placeholder}
+          placeholder={canSteer ? t('cloud.resources.steerPlaceholder') : placeholder}
           aria-label={t('cloud.composer.messageAria')}
+          aria-keyshortcuts="Enter"
           aria-describedby={disabledReason ? 'cloud-composer-warning' : undefined}
           onChange={event => onChange(event.currentTarget.value)}
           onKeyDown={keyDown}
           onPaste={event => {
             const files = [...event.clipboardData.files]
-            if (files.length === 0) return
+            if (files.length === 0 || busy || submitting) return
             event.preventDefault()
-            onAddFiles(files)
+            addFiles(files)
           }}
         />
+        {preparing && <p className="composer-hint" role="status">{t('composerFeedback.preparing')}</p>}
+        {busy && hasContent && !preparing && (
+          <p className="composer-hint" role="status">{t(canSteer ? 'start.steer' : 'start.wait')}</p>
+        )}
         <div className="cloud-composer-footer">
           <button
             type="button"
@@ -180,18 +249,22 @@ export function CloudComposer({
             disabled={disabled || busy || submitting}
             onClick={() => fileInputRef.current?.click()}
           >
-            <IconPaperclip size={16} />
+            <Paperclip size={16} />
           </button>
-          {runLocation}
-          <span className="cloud-composer-hint" aria-hidden="true">
-            {dragging ? t('cloud.composer.dropHint') : t('cloud.composer.enterHint')}
-          </span>
+          {resourcePickerAvailable && <CloudResourcePicker {...resourceProps} />}
+          {!busy && (
+            <span className="cloud-composer-hint" aria-hidden="true">
+              {dragging ? t('cloud.composer.dropHint') : t('cloud.composer.enterHint')}
+            </span>
+          )}
           <div className="cloud-composer-actions">
+            {models && <CloudModelPicker models={models} disabled={disabled || submitting} />}
             {busy && (
               <button
                 type="button"
                 className="cloud-stop"
-                aria-label={t('cloud.composer.stopAria')}
+                aria-busy={cancelling}
+                aria-label={t(cancelling ? 'chat.composer.stoppingResponseAria' : 'cloud.composer.stopAria')}
                 title={t('cloud.composer.stopTitle')}
                 disabled={cancelling}
                 onClick={onCancel}
@@ -199,26 +272,30 @@ export function CloudComposer({
                 {cancelling ? (
                   <span className="cloud-spinner" aria-hidden="true" />
                 ) : (
-                  <IconStop size={15} />
+                  <Square size={13} fill="currentColor" />
                 )}
               </button>
             )}
-            <button
-              type="submit"
-              className="cloud-send"
-              aria-label={t('cloud.composer.sendAria')}
-              title={t('cloud.composer.sendTitle')}
-              disabled={!canSend}
-            >
-              {submitting ? (
-                <span className="cloud-spinner" aria-hidden="true" />
-              ) : (
-                <IconArrowUp size={17} />
-              )}
-            </button>
+            {(!busy || hasContent) && (
+              <button
+                type="submit"
+                className="cloud-send"
+                aria-busy={submitting}
+                aria-label={submitting ? t('composerFeedback.sending') : sendLabel}
+                title={canSteer ? sendLabel : t('cloud.composer.sendTitle')}
+                disabled={!canSend}
+              >
+                {submitting ? (
+                  <span className="cloud-spinner" aria-hidden="true" />
+                ) : (
+                  <ArrowUp size={18} />
+                )}
+              </button>
+            )}
           </div>
         </div>
       </div>
+      {draftControls}
     </form>
   )
 }

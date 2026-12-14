@@ -231,7 +231,9 @@ export function streamingRevealStep(current: string, target: string): string {
   if (!target.startsWith(current)) return target
   const remaining = target.length - current.length
   if (remaining <= 2) return target
-  const step = remaining > 1000 ? 32 : remaining > 240 ? 16 : remaining > 80 ? 8 : remaining > 24 ? 4 : 2
+  // Bound the visible backlog, including when restoring a partially streamed response.
+  if (remaining > 1024) return target
+  const step = Math.max(4, Math.ceil(remaining * 0.6))
   let end = Math.min(target.length, current.length + step)
   const previous = target.charCodeAt(end - 1)
   const next = target.charCodeAt(end)
@@ -255,16 +257,16 @@ export function cancelStreamingFrame(
 
 /** Keep completed Markdown blocks stable; the unfinished tail is the only hot render region. */
 export function splitStableStreamingText(text: string): { stable: string; tail: string } {
-  let fence: '`' | '~' | null = null
+  let fence: string | null = null
   let offset = 0
   let stableEnd = 0
   for (const line of text.split(/(?<=\n)/)) {
     const trimmed = line.trimStart()
     const fenceMatch = /^(`{3,}|~{3,})/.exec(trimmed)
     if (fenceMatch) {
-      const marker = fenceMatch[1][0] as '`' | '~'
+      const marker = fenceMatch[1]
       if (fence == null) fence = marker
-      else if (fence === marker) fence = null
+      else if (marker.startsWith(fence) && !trimmed.slice(marker.length).trim()) fence = null
     }
     offset += line.length
     if (fence == null && /^\s*$/.test(line) && line.includes('\n')) stableEnd = offset
@@ -329,15 +331,15 @@ export function partitionAssistantParts(
   // Event parts (plan, usage, commands, …) are stored but not presented yet; they must not
   // count as visible content or end the Thinking state.
   const parts = allParts.filter((part) => part.type !== 'event')
-  if (streaming) {
-    const finalAnswerIndex = parts.findIndex((part) => textPhase(part) === 'final_answer')
-    if (finalAnswerIndex >= 0) {
-      return {
-        workParts: parts.slice(0, finalAnswerIndex),
-        visibleParts: parts.slice(finalAnswerIndex).filter((part) => part.type !== 'thought'),
-      }
+  const finalAnswerIndex = parts.findIndex((part) => textPhase(part) === 'final_answer')
+  if (finalAnswerIndex >= 0) {
+    return {
+      workParts: parts.slice(0, finalAnswerIndex).filter(part => part.type !== 'error'),
+      visibleParts: parts.filter((part, index) =>
+        part.type === 'error' || (index >= finalAnswerIndex && part.type !== 'thought')),
     }
-
+  }
+  if (streaming) {
     // Codex labels its prose phases. Keep commentary and activities in one live,
     // chronological disclosure until the final-answer phase begins.
     if (parts.some((part) => textPhase(part) != null)) {
@@ -366,7 +368,7 @@ export function partitionAssistantParts(
   if (lastWorkIndex < 0) return { workParts: [], visibleParts: parts }
 
   return {
-    workParts: parts.slice(0, lastWorkIndex + 1),
-    visibleParts: parts.slice(lastWorkIndex + 1),
+    workParts: parts.slice(0, lastWorkIndex + 1).filter(part => part.type !== 'error'),
+    visibleParts: parts.filter((part, index) => index > lastWorkIndex || part.type === 'error'),
   }
 }

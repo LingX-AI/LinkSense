@@ -5,6 +5,32 @@ import {
   type DragEvent,
 } from 'react'
 
+type ComposerKey = Pick<KeyboardEvent, 'key' | 'keyCode' | 'isComposing' | 'defaultPrevented'
+  | 'repeat' | 'ctrlKey' | 'metaKey' | 'altKey' | 'shiftKey'>
+
+// Match LinkSense Web's plain Enter shortcut, including the final IME candidate key.
+export function composerShortcut(event: ComposerKey) {
+  if (event.defaultPrevented || event.isComposing || event.keyCode === 229 ||
+      event.shiftKey || event.altKey || event.metaKey || event.ctrlKey) return null
+  if (event.key === 'ArrowUp' || event.key === 'ArrowDown') return event.key
+  if (event.repeat) return null
+  return event.key === 'Enter' || event.key === 'Escape' ? event.key : null
+}
+
+/** Several independent paste/drop batches can settle in a different order. */
+export function usePendingAttachments() {
+  const [count, setCount] = useState(0)
+  const track = async (action: () => void | Promise<void>) => {
+    setCount(previous => previous + 1)
+    try {
+      await action()
+    } finally {
+      setCount(previous => previous - 1)
+    }
+  }
+  return { pending: count > 0, track }
+}
+
 interface DropOptions {
   disabled: boolean
   onFiles: (files: File[]) => void
@@ -20,7 +46,7 @@ export interface ComposerSendState {
   hasContent: boolean
 }
 
-/** Shared send-button contract. A local composer may interrupt while streaming. */
+/** Shared send-button contract. A supported native steer is a continuation of the active turn. */
 export function composerCanSend({
   unavailable,
   busy,
@@ -36,11 +62,14 @@ export function useComposerDrop({ disabled, onFiles }: DropOptions) {
   const [dragging, setDragging] = useState(false)
 
   const dragEnter = (event: DragEvent<HTMLElement>) => {
+    if (!event.dataTransfer.types.includes('Files')) return
     event.preventDefault()
     if (!disabled) setDragging(true)
   }
   const dragOver = (event: DragEvent<HTMLElement>) => {
+    if (!event.dataTransfer.types.includes('Files')) return
     event.preventDefault()
+    event.dataTransfer.dropEffect = disabled ? 'none' : 'copy'
   }
   const dragLeave = (event: DragEvent<HTMLElement>) => {
     if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
@@ -48,6 +77,7 @@ export function useComposerDrop({ disabled, onFiles }: DropOptions) {
     }
   }
   const drop = (event: DragEvent<HTMLElement>) => {
+    if (!event.dataTransfer.types.includes('Files')) return
     event.preventDefault()
     setDragging(false)
     if (disabled) return
@@ -70,15 +100,12 @@ interface SubmissionOptions {
   /** Content and mode are ready; submitting itself is handled by this hook. */
   enabled: boolean
   onSend: () => Promise<boolean>
-  /** Runs after success or failure, e.g. restoring focus. */
-  onSettled?: () => void
 }
 
 /** Shared single-flight send behavior for local and cloud composers. */
 export function useComposerSubmission({
   enabled,
   onSend,
-  onSettled,
 }: SubmissionOptions) {
   const [submitting, setSubmitting] = useState(false)
   const inFlight = useRef(false)
@@ -92,9 +119,8 @@ export function useComposerSubmission({
     } finally {
       inFlight.current = false
       setSubmitting(false)
-      onSettled?.()
     }
-  }, [enabled, onSend, onSettled])
+  }, [enabled, onSend])
 
   return { submitting, submit }
 }

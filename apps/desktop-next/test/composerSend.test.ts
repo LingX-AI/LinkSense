@@ -11,7 +11,7 @@ const enabled = {
   hasContent: true,
 }
 
-test('local composer can interrupt while a response is streaming', () => {
+test('local composer allows eligible input when the current turn can be steered', () => {
   assert.equal(composerCanSend(enabled), true)
 })
 

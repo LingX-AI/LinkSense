@@ -4,18 +4,18 @@ import { Highlight, themes } from 'prism-react-renderer'
 import Markdown from 'react-markdown'
 import rehypeHighlight from 'rehype-highlight'
 import remarkGfm from 'remark-gfm'
+import type { PreviewData } from '../../shared/spreadsheet'
 import { IconFile } from './icons'
 import { markdownComponents, useDarkAppearance } from './MarkdownBlocks'
+import { SpreadsheetPreview } from './SpreadsheetPreview'
 import { codePreviewLanguage, filePreviewKind } from './filePreviewPresentation'
 import { markdownUrlTransform } from './markdownUrlTransform'
 
-interface Props {
+interface Props extends PreviewData {
   name: string
   extension: string
   previewUrl: string
-  content: string | null
   renderedHtml?: string
-  truncated: boolean
   line?: number
   column?: number
   trustedArtifact?: boolean
@@ -136,6 +136,19 @@ export function FilePreviewContent(props: Props) {
       <div className="workbench-content file-preview-frame file-preview-docx">
         <iframe srcDoc={docx} title={props.name} sandbox="" />
       </div>
+    )
+  }
+
+  if (kind === 'spreadsheet') {
+    return (
+      <SpreadsheetPreview
+        key={props.previewUrl}
+        name={props.name}
+        extension={props.extension.toLowerCase()}
+        content={props.content}
+        workbook={props.workbook}
+        truncated={props.truncated}
+      />
     )
   }
 

@@ -271,8 +271,7 @@ async function renderMermaid(source: string, id: string, dark: boolean): Promise
       theme: 'base',
       darkMode: dark,
       htmlLabels: false,
-      fontFamily:
-        "'Nunito Sans', -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', sans-serif",
+      fontFamily: getComputedStyle(document.body).fontFamily,
       themeVariables: dark
         ? {
             darkMode: true,
@@ -615,7 +614,17 @@ function MermaidDiagram({ source }: { source: string }) {
   )
 }
 
+function MarkdownTable({ children }: { children?: ReactNode }) {
+  const { t } = useTranslation()
+  return (
+    <div className="md-table-scroll" tabIndex={0} role="region" aria-label={t('transcript.table')}>
+      <table>{children}</table>
+    </div>
+  )
+}
+
 export const markdownComponents: Components = {
+  table: MarkdownTable,
   a: ({ node, ...props }) => {
     void node
     return <MarkdownFileLink {...props} />

@@ -1,26 +1,34 @@
+import { Cloud, Monitor } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
+import { Menu } from './Menu'
+import type { ExecutionLocation } from './taskStart'
 
-type ExecutionMode = 'local' | 'cloud'
+export function LocationIcon({ location }: { location: ExecutionLocation }) {
+  return location === 'local' ? <Monitor size={15} aria-hidden="true" /> : <Cloud size={16} aria-hidden="true" />
+}
 
 interface Props {
-  mode: ExecutionMode
-  onChange: (mode: ExecutionMode) => void
+  location: ExecutionLocation
+  onChange: () => void
   disabled?: boolean
 }
 
-export function ExecutionModeSwitch({ mode, onChange, disabled = false }: Props) {
+export function TaskLocationPicker({ location, onChange, disabled }: Props) {
   const { t } = useTranslation()
   return (
-    <select
-      className="pill execution-mode-switch"
-      aria-label={t('mode.label')}
-      title={t('mode.label')}
-      value={mode}
+    <Menu
+      className="task-location-picker"
+      ariaLabel={t('mode.label') + ' · ' + t(`mode.${location}`)}
       disabled={disabled}
-      onChange={event => onChange(event.target.value === 'cloud' ? 'cloud' : 'local')}
-    >
-      <option value="local">{t('mode.local')}</option>
-      <option value="cloud">{t('mode.cloud')}</option>
-    </select>
+      trigger={<><LocationIcon location={location} /><span>{t(`mode.${location}`)}</span></>}
+      entries={(['local', 'cloud'] as const).map(id => ({
+        id,
+        icon: <LocationIcon location={id} />,
+        label: t(`mode.${id}`),
+        description: t(`start.${id}Detail`),
+        checked: location === id,
+        onSelect: location === id ? undefined : onChange,
+      }))}
+    />
   )
 }

@@ -1,5 +1,4 @@
-import { ExecutionModeSwitch } from './ExecutionModeSwitch'
-import { useEffect, useLayoutEffect, useRef, useState, type ClipboardEvent } from 'react'
+import { memo, useEffect, useId, useLayoutEffect, useRef, useState, type ClipboardEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import type {
   Agent,
@@ -17,23 +16,21 @@ import {
   toAttachment,
   type AttachmentDraft,
 } from './attachmentDrafts'
-import { Menu, useDismiss, type MenuEntry } from './Menu'
+import { Menu, type MenuEntry } from './Menu'
 import { ModelPicker } from './ModelPicker'
+import { blocksImageInput } from './modelPresentation'
 import { ProjectPicker } from './ProjectPicker'
+import { TaskSuggestions } from './TaskWelcome'
+import { TaskLocationPicker } from './ExecutionModeSwitch'
+import { appendSuggestion } from './taskStart'
+import { appendRevisionRequest } from './previewRevision'
+import { combineDraftText } from './taskDrafts'
+import { useDraftStorage } from './useDraftStorage'
 import {
-  IconArrowUp,
-  IconBulb,
-  IconClose,
-  IconFile,
-  IconHand,
-  IconMore,
-  IconPaperclip,
-  IconPlus,
-  IconShield,
-  IconStop,
-  IconTools,
-  IconWarning,
-} from './icons'
+  ArrowUp as IconArrowUp, Ellipsis as IconMore, Eye, File as IconFile, Hand as IconHand, Pencil, SlidersHorizontal,
+  Lightbulb as IconBulb, Paperclip as IconPaperclip, Plus as IconPlus, ShieldCheck as IconShield,
+  Square as IconStop, TriangleAlert as IconWarning, Wrench as IconTools, X as IconClose,
+} from 'lucide-react'
 import {
   filterCommands,
   hasCommandQuery,
@@ -41,17 +38,35 @@ import {
 } from './commandPresentation'
 import {
   composerCanSend,
+  composerShortcut,
+  usePendingAttachments,
   useComposerDrop,
   useComposerSubmission,
 } from './useComposer'
+import './composerFeedback.css'
+
+const ImageThumbnail = memo(function ImageThumbnail({ image }: {
+  image: Extract<AttachmentDraft, { type: 'image' }>
+}) {
+  return <img src={`data:${image.mime_type};base64,${image.data}`} alt={image.name} width={64} height={64} />
+})
 
 type SelectOption = Extract<AgentConfigOption, { type: 'select' }>
 
-/** Icon for a permission mode, from the kind the agent tags it with. */
+// Native modes may provide only the protocol value, without an optional kind.
+function highAccess(kind: string | undefined) {
+  return kind === 'full_access' || kind === 'full-access' || kind === 'bypassPermissions'
+}
+
 function modeIcon(kind: string | undefined, size = 15) {
+  if (highAccess(kind)) return <IconWarning size={size} className="pill-warn" />
   switch (kind) {
-    case 'full_access':
-      return <IconWarning size={size} />
+    case 'provider-default':
+      return <SlidersHorizontal size={size} />
+    case 'read-only':
+      return <Eye size={size} />
+    case 'acceptEdits':
+      return <Pencil size={size} />
     case 'plan':
       return <IconBulb size={size} />
     case 'auto_review':
@@ -64,6 +79,7 @@ function modeIcon(kind: string | undefined, size = 15) {
 export interface LocalComposerDraft {
   text: string
   attachments: AttachmentDraft[]
+  missingFiles?: string[]
 }
 
 interface Props {
@@ -79,9 +95,14 @@ interface Props {
   onAddProject: () => void
   agents: Agent[]
   agent: AgentId | null
-  incomingDraft: { text: string } | null
-  onReceiveDraft: () => void
+  draftStorageKey: string | null
+  onPrepare: () => void
+  onBrowseKnowledge: () => void
+  onManageModels: () => void
   onChooseCloud: (text: string) => void
+  canSteer: boolean
+  incomingDraft: { text: string; revision?: boolean } | null
+  onReceiveDraft: () => void
   /** Session options per agent for this task; null until that session reports them. */
   optionsByAgent: Partial<Record<AgentId, AgentConfigOption[] | null>>
   statusByAgent: Partial<Record<AgentId, AgentStatus | null>>
@@ -90,12 +111,18 @@ interface Props {
   commands: AvailableCommand[]
   streaming: boolean
   cancelling: boolean
-  onSend: (text: string, attachments: Attachment[], interrupt: boolean) => Promise<boolean>
+  onSend: (text: string, attachments: Attachment[], steering: boolean) => Promise<boolean>
   onCancel: () => void
 }
 
 export function Composer({
   draft,
+  draftStorageKey,
+  onPrepare,
+  onChooseCloud,
+  onBrowseKnowledge,
+  onManageModels,
+  canSteer,
   savedDraft,
   onRememberDraft,
   hasChat,
@@ -107,7 +134,6 @@ export function Composer({
   agent,
   incomingDraft,
   onReceiveDraft,
-  onChooseCloud,
   optionsByAgent,
   statusByAgent,
   settingConfig,
@@ -125,12 +151,17 @@ export function Composer({
   const set = (configId: string, value: string | boolean) => {
     if (agent) onSetConfig(agent, configId, value)
   }
-  const [attachments, setAttachments] = useState<AttachmentDraft[]>(() => savedDraft?.attachments ?? [])
-  const [attachmentNotice, setAttachmentNotice] = useState<string | null>(null)
-  const [addOpen, setAddOpen] = useState(false)
+  const [{ attachments, attachmentNotice }, setFiles] = useState(() => ({
+    attachments: savedDraft?.attachments ?? [],
+    attachmentNotice: savedDraft?.missingFiles?.length
+      ? t('start.reselect', { files: savedDraft.missingFiles.join(', ') }) : null,
+  }))
+  const { pending: preparing, track } = usePendingAttachments()
+  useDraftStorage(draftStorageKey, text, attachments, draftProjectId)
   const [commandOpen, setCommandOpen] = useState(false)
   const [commandIndex, setCommandIndex] = useState(0)
-  const composerAreaRef = useRef<HTMLDivElement>(null)
+  const commandListId = useId()
+  const selectedCommand = useRef<HTMLButtonElement>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
 
   useLayoutEffect(() => {
@@ -138,56 +169,67 @@ export function Composer({
   }, [attachments, onRememberDraft, text])
 
   useEffect(() => {
-    if (!draft || !incomingDraft) return
-    setText(incomingDraft.text)
+    if (!incomingDraft || (!draft && !incomingDraft.revision)) return
+    setText(previous => incomingDraft.revision
+      ? appendRevisionRequest(previous, incomingDraft.text)
+      : combineDraftText(previous, incomingDraft.text))
     onReceiveDraft()
     textareaRef.current?.focus()
   }, [draft, incomingDraft, onReceiveDraft])
 
-  useDismiss(composerAreaRef, addOpen || commandOpen, () => {
-    setAddOpen(false)
-    setCommandOpen(false)
-  })
+  const showCommands = commands.length > 0 && commandOpen
+  const visibleCommands = showCommands ? filterCommands(commands, hasCommandQuery(text) ? text : '') : []
+  const activeIndex = Math.min(commandIndex, visibleCommands.length - 1)
+  useLayoutEffect(() => {
+    selectedCommand.current?.scrollIntoView({ block: 'nearest' })
+  }, [activeIndex, showCommands])
 
-  const visibleCommands = filterCommands(commands, hasCommandQuery(text) ? text : '')
-  const showCommands = commands.length > 0 && (commandOpen || hasCommandQuery(text))
   const chooseCommand = (command: AvailableCommand) => {
-    setText(insertedCommand(command))
+    const inserted = insertedCommand(command)
+    setText(previous => !previous || hasCommandQuery(previous)
+      ? inserted : inserted.trimEnd() + ' ' + previous)
     setCommandOpen(false)
-    requestAnimationFrame(() => textareaRef.current?.focus())
+    textareaRef.current?.focus({ preventScroll: true })
   }
 
   const agentInfo = agents.find((a) => a.id === agent) ?? null
   const noAgent = !agents.some((a) => a.available)
   const needsChat = !hasChat
   const hasContent = text.trim().length > 0 || attachments.length > 0
-  const unavailable = noAgent || needsChat
-  const submissionEnabled = !unavailable && hasContent
+  const select = (category: string): SelectOption | undefined =>
+    options?.find((o): o is SelectOption => o.type === 'select' && o.category === category)
+  const imageErrorId = useId()
+  const imageBlocked = blocksImageInput(agent, select('model'), attachments)
+  const unavailable = noAgent || needsChat || settingConfig !== null || imageBlocked ||
+    (streaming && (!canSteer || attachments.length > 0))
+  const submissionEnabled = !unavailable && hasContent && !preparing
 
-  const addFiles = (files: Iterable<File>) => {
-    void draftsFromFiles(files, t).then(({ drafts, notices }) => {
-      const merged = mergeDrafts(attachments, drafts)
-      setAttachments(merged.drafts)
-      const allNotices = [
-        ...notices,
-        ...merged.duplicateNames.map((name) =>
-          t('chat.composer.duplicateAttached', { name }),
-        ),
-      ]
-      setAttachmentNotice(allNotices.length ? allNotices.join('. ') : null)
+  const failedToAttach = () => {
+    setFiles(previous => ({ ...previous, attachmentNotice: t('start.pickFailed') }))
+  }
+
+  const appendFiles = (incoming: AttachmentDraft[], notices: string[] = []) => {
+    setFiles(previous => {
+      // A previous batch can resolve, or a chip can be removed, while an image is decoding.
+      const merged = mergeDrafts(previous.attachments, incoming)
+      const warnings = [...notices, ...merged.duplicateNames.map(name => t('chat.composer.duplicateAttached', { name }))]
+      return { attachments: merged.drafts, attachmentNotice: warnings.length ? warnings.join(' · ') : null }
     })
   }
-  const pickFiles = async () => {
-    const paths = await window.linksense.pickFiles()
-    if (paths.length === 0) return
-    const merged = mergeDrafts(attachments, draftsFromPaths(paths))
-    setAttachments(merged.drafts)
-    const duplicateCount = merged.duplicateNames.length
-    setAttachmentNotice(
-      duplicateCount > 0
-        ? t('chat.composer.duplicateSkipped', { count: duplicateCount })
-        : null,
-    )
+  const addFiles = (files: Iterable<File>) => {
+    void track(async () => {
+      const { drafts, notices } = await draftsFromFiles(files, t)
+      appendFiles(drafts, notices)
+    }).catch(failedToAttach)
+  }
+  const pickFiles = (suggestion?: string) => {
+    void track(async () => {
+      const paths = await window.linksense.pickFiles()
+      if (paths.length === 0) return
+      if (suggestion) setText(previous => appendSuggestion(previous, suggestion))
+      appendFiles(draftsFromPaths(paths))
+      textareaRef.current?.focus({ preventScroll: true })
+    }).catch(failedToAttach)
   }
   const onPaste = (e: ClipboardEvent<HTMLTextAreaElement>) => {
     const files = [...e.clipboardData.files]
@@ -202,7 +244,8 @@ export function Composer({
       const draftText = text
       const draftAttachments = attachments
       setText('')
-      setAttachments([])
+      setCommandOpen(false)
+      setFiles({ attachments: [], attachmentNotice: null })
       const sent = await onSend(
         draftText.trim(),
         draftAttachments.map(toAttachment),
@@ -211,38 +254,40 @@ export function Composer({
       if (!sent) {
         // A send can fail after the user has moved to a different task.
         onRememberDraft?.(previous => ({
-          text: previous.text || draftText,
+          text: combineDraftText(draftText, previous.text),
           attachments: mergeDrafts(previous.attachments, draftAttachments).drafts,
         }))
-        setText((current) => current || draftText)
-        setAttachments((current) => mergeDrafts(current, draftAttachments).drafts)
+        setText(current => combineDraftText(draftText, current))
+        setFiles(current => ({
+          ...current, attachments: mergeDrafts(current.attachments, draftAttachments).drafts,
+        }))
       }
       return sent
     },
   })
   const { dragging, dragHandlers } = useComposerDrop({
-    disabled: false,
+    disabled: noAgent,
     onFiles: addFiles,
   })
   const canSend = composerCanSend({
     unavailable,
     busy: false,
     submitting,
-    uploading: false,
+    uploading: preparing,
     hasContent,
   })
   const submit = () => {
+    if (!canSend) return
+    textareaRef.current?.focus({ preventScroll: true })
     void submitDraft()
   }
 
   const placeholder = noAgent
     ? t('chat.composer.unavailable')
-    : t('chat.composer.placeholder')
+    : streaming && canSteer ? t('cloud.resources.steerPlaceholder') : t('chat.composer.placeholder')
 
   // Permissions sit on the left. Model and effort share a picker on the right.
   // Values go back to the agent untouched.
-  const select = (category: string): SelectOption | undefined =>
-    options?.find((o): o is SelectOption => o.type === 'select' && o.category === category)
   const modeOpt = select('mode')
   const rest = (options ?? []).filter(
     (o) =>
@@ -255,7 +300,12 @@ export function Composer({
   )
 
   const current = (o: SelectOption) => o.options.find((v) => v.value === o.current_value)
-  const currentName = (o: SelectOption) => current(o)?.name ?? o.current_value
+  const optionLabel = (option: SelectOption, value: string, name: string) => {
+    if (option.category !== 'mode') return name
+    return t(`start.permissions.${value}`, { defaultValue: name })
+  }
+  const currentName = (option: SelectOption) =>
+    optionLabel(option, option.current_value, current(option)?.name ?? option.current_value)
 
   const selectEntries = (o: SelectOption, icons = false): MenuEntry[] => {
     const entries: MenuEntry[] = []
@@ -266,13 +316,13 @@ export function Composer({
         entries.push({ section: group })
       }
       entries.push({
-        id: v.value,
-        label: v.name,
+        id: o.id + ':' + v.value,
+        label: optionLabel(o, v.value, v.name),
         description: v.description,
-        icon: icons ? modeIcon(v.kind, 15) : undefined,
+        icon: icons ? modeIcon(v.kind ?? v.value, 15) : undefined,
         checked: v.value === o.current_value,
         disabled: v.disabled,
-        onSelect: () => set(o.id, v.value),
+        onSelect: v.value === o.current_value ? undefined : () => set(o.id, v.value),
       })
     }
     return entries
@@ -309,97 +359,51 @@ export function Composer({
         : t('chat.composer.startingAgent', { name: agentInfo.name })
       : null
 
-  const modeKind = modeOpt ? current(modeOpt)?.kind : undefined
+  const addEntries: MenuEntry[] = [{
+    id: 'attachments',
+    label: t('chat.composer.filesAndFolders'),
+    description: t('chat.composer.pasteAndDrop'),
+    icon: <IconPaperclip size={16} />,
+    onSelect: () => pickFiles(),
+  }]
+  if (commands.length) addEntries.push({
+    id: 'commands',
+    label: t('chat.composer.skillsAndCommands'),
+    description: t('chat.composer.fromActiveAgent'),
+    icon: <IconTools size={16} />,
+    onSelect: () => {
+      setCommandIndex(0)
+      setCommandOpen(true)
+      requestAnimationFrame(() => textareaRef.current?.focus())
+    },
+  })
+
+  const modeKind = modeOpt ? current(modeOpt)?.kind ?? modeOpt.current_value : undefined
 
   return (
-    <div
-      className="composer-area"
-      ref={composerAreaRef}
-      onMouseDownCapture={(event) => {
-        if (!addOpen && !commandOpen) return
-        const target = event.target as Element
-        if (target.closest('.composer-add-panel, .composer-command-panel, .composer-add-trigger')) return
-        setAddOpen(false)
-        setCommandOpen(false)
-      }}
-    >
-      {draft && (
-        <div className="composer-above">
-          <ProjectPicker
-            projects={projects}
-            selectedId={draftProjectId}
-            onChoose={onChooseProject}
-            onAdd={onAddProject}
-          />
-        </div>
-      )}
-
-      {addOpen && (
-        <div
-          className="composer-add-panel"
-          role="menu"
-          aria-label={t('chat.composer.addFilesAria')}
-        >
-          <div className="composer-add-heading">
-            {t('chat.composer.addHeading')}
-          </div>
-          <button
-            type="button"
-            className="composer-add-item"
-            role="menuitem"
-            onClick={() => {
-              setAddOpen(false)
-              void pickFiles()
-            }}
-          >
-            <IconPaperclip size={17} />
-            <span className="composer-add-label">
-              {t('chat.composer.filesAndFolders')}
-            </span>
-            <span className="composer-add-description">
-              {t('chat.composer.pasteAndDrop')}
-            </span>
-          </button>
-          {commands.length > 0 && (
-            <button
-              type="button"
-              className="composer-add-item"
-              role="menuitem"
-              onClick={() => {
-                setAddOpen(false)
-                setCommandOpen(true)
-                requestAnimationFrame(() => textareaRef.current?.focus())
-              }}
-            >
-              <IconTools size={17} />
-              <span className="composer-add-label">
-                {t('chat.composer.skillsAndCommands')}
-              </span>
-              <span className="composer-add-description">
-                {t('chat.composer.fromActiveAgent')}
-              </span>
-            </button>
-          )}
-        </div>
-      )}
-
+    <div className="composer-area">
       {showCommands && (
         <div
           className="composer-command-panel"
+          id={commandListId}
           role="listbox"
           aria-label={t('chat.composer.commandsAria')}
         >
           {visibleCommands.length > 0 ? (
             visibleCommands.map((command, index) => {
-              const name = command.name.startsWith('$') ? command.name : `/${command.name}`
+              const name = insertedCommand(command).trimEnd()
               return (
                 <button
                   key={command.name}
                   type="button"
                   role="option"
-                  aria-selected={index === commandIndex}
-                  className={`composer-command${index === commandIndex ? ' is-selected' : ''}`}
-                  onMouseEnter={() => setCommandIndex(index)}
+                  id={`${commandListId}-${index}`}
+                  ref={index === activeIndex ? selectedCommand : undefined}
+                  tabIndex={-1}
+                  onMouseDown={event => event.preventDefault()}
+                  aria-selected={index === activeIndex}
+                  className={`composer-command${index === activeIndex ? ' is-selected' : ''}`}
+                  onMouseMove={() => { if (activeIndex !== index) setCommandIndex(index) }}
                   onClick={() => chooseCommand(command)}
                 >
                   <code>{name}</code>
@@ -429,7 +433,7 @@ export function Composer({
                 title={a.type === 'file' ? a.path : a.name}
               >
                 {a.type === 'image' ? (
-                  <img src={`data:${a.mime_type};base64,${a.data}`} alt={a.name} />
+                  <ImageThumbnail image={a} />
                 ) : (
                   <>
                     <IconFile size={14} />
@@ -442,7 +446,12 @@ export function Composer({
                   aria-label={t('chat.composer.removeAttachment', {
                     name: a.name,
                   })}
-                  onClick={() => setAttachments((prev) => prev.filter((x) => x.id !== a.id))}
+                  onClick={() => {
+                    setFiles(previous => ({
+                      ...previous, attachments: previous.attachments.filter(file => file.id !== a.id),
+                    }))
+                    textareaRef.current?.focus({ preventScroll: true })
+                  }}
                 >
                   <IconClose size={11} />
                 </button>
@@ -457,7 +466,7 @@ export function Composer({
             <button
               type="button"
               className="icon-btn small"
-              onClick={() => setAttachmentNotice(null)}
+              onClick={() => setFiles(previous => ({ ...previous, attachmentNotice: null }))}
               aria-label={t('chat.composer.dismissNotice')}
             >
               <IconClose size={12} />
@@ -465,79 +474,83 @@ export function Composer({
           </div>
         )}
 
+        {imageBlocked && (
+          <p className="composer-hint image-input-warning" id={imageErrorId} role="alert">
+            <IconWarning size={15} aria-hidden="true" />
+            {t('modelCapabilities.removeImages')}
+          </p>
+        )}
         <textarea
           ref={textareaRef}
+          aria-describedby={imageBlocked ? imageErrorId : undefined}
           rows={1}
           placeholder={placeholder}
+          aria-label={placeholder}
+          aria-keyshortcuts="Enter"
+          aria-controls={showCommands ? commandListId : undefined}
+          aria-autocomplete="list"
+          aria-activedescendant={activeIndex >= 0 ? `${commandListId}-${activeIndex}` : undefined}
           value={text}
           disabled={noAgent}
-          onFocus={() => setAddOpen(false)}
+          onFocus={onPrepare}
+          onBlur={() => setCommandOpen(false)}
           onChange={(e) => {
             setText(e.target.value)
+            setCommandOpen(hasCommandQuery(e.target.value) && !/\s$/.test(e.target.value))
             setCommandIndex(0)
           }}
           onPaste={onPaste}
           onKeyDown={(e) => {
-            if (showCommands && visibleCommands.length > 0) {
-              if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+            const key = composerShortcut(e.nativeEvent)
+            if (showCommands && activeIndex >= 0) {
+              if (key === 'ArrowDown' || key === 'ArrowUp') {
                 e.preventDefault()
-                const direction = e.key === 'ArrowDown' ? 1 : -1
-                setCommandIndex((index) =>
-                  (index + direction + visibleCommands.length) % visibleCommands.length,
-                )
+                const direction = key === 'ArrowDown' ? 1 : -1
+                setCommandIndex((activeIndex + direction + visibleCommands.length) % visibleCommands.length)
                 return
               }
-              if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+              if (key === 'Enter') {
                 e.preventDefault()
-                chooseCommand(visibleCommands[commandIndex] ?? visibleCommands[0])
+                chooseCommand(visibleCommands[activeIndex])
                 return
               }
             }
-            if (e.key === 'Escape') {
-              if (showCommands) {
-                e.preventDefault()
-                setCommandOpen(false)
-                if (hasCommandQuery(text)) setText('')
-                return
-              }
-              if (streaming) {
-                e.preventDefault()
-                onCancel()
-              }
-              return
+            if (key === 'Escape' && (showCommands || (streaming && !cancelling))) {
+              e.preventDefault()
+              if (showCommands) setCommandOpen(false)
+              else onCancel()
             }
-            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+            if (key === 'Enter') {
               e.preventDefault()
               submit()
             }
           }}
         />
 
+        {preparing && <p className="composer-hint" role="status">{t('composerFeedback.preparing')}</p>}
+        {streaming && hasContent && !preparing && !imageBlocked && (
+          <p className="composer-hint" role="status">
+            {t(unavailable ? 'start.wait' : 'start.steer')}
+          </p>
+        )}
+        {hint && (
+          <p
+            className={`composer-hint${status?.state === 'exited' ? ' is-error' : ''}`}
+            role={status?.state === 'exited' ? 'alert' : 'status'}
+          >
+            {hint}
+          </p>
+        )}
+
         <div className="composer-row">
           <div className="composer-group">
-            <button
-              type="button"
-              className={`plus composer-add-trigger${addOpen ? ' pill-open' : ''}`}
-              disabled={noAgent}
-              aria-label={t('chat.composer.addFilesAria')}
-              aria-haspopup="menu"
-              aria-expanded={addOpen}
-              title={t('chat.composer.addFilesAria')}
-              onClick={() => setAddOpen((open) => !open)}
-            >
-              <IconPlus size={17} />
-            </button>
-            {draft && (
-              <ExecutionModeSwitch
-                mode="local"
-                onChange={mode => { if (mode === 'cloud') onChooseCloud(text) }}
-                disabled={streaming || submitting}
-              />
-            )}
+            <Menu plain className="composer-add" triggerClassName="plus composer-add-trigger"
+              trigger={<IconPlus size={18} />} entries={addEntries}
+              disabled={noAgent} ariaLabel={t('chat.composer.addFilesAria')} title={t('chat.composer.addFilesAria')} />
             {modeOpt && (
               <Menu
-                plain
-                triggerClassName={`pill${modeKind === 'full_access' ? ' pill-warn' : ''}`}
+                className="permission-menu"
+                triggerClassName={`pill${highAccess(modeKind) ? ' pill-warn' : ''}`}
                 trigger={
                   <>
                     {modeIcon(modeKind)}
@@ -545,17 +558,13 @@ export function Composer({
                   </>
                 }
                 entries={selectEntries(modeOpt, true)}
-                disabled={settingConfig === modeOpt.id || streaming || submitting}
-                title={current(modeOpt)?.description ?? modeOpt.description ?? modeOpt.name}
+                disabled={settingConfig !== null || streaming || submitting}
+                ariaLabel={t('start.permissionLabel') + ' · ' + currentName(modeOpt)}
+                title={t('start.permissionLabel')}
               />
             )}
-            {hint && (
-              <span className={`composer-hint${status?.state === 'exited' ? ' is-error' : ''}`}>
-                {hint}
-              </span>
-            )}
           </div>
-          <div className="composer-group">
+          <div className="composer-group" onFocusCapture={onPrepare} onPointerDownCapture={onPrepare}>
             <ModelPicker
               agents={agents}
               agent={agent}
@@ -564,6 +573,7 @@ export function Composer({
               hasChat={hasChat}
               busy={settingConfig !== null || streaming || submitting}
               onSetConfig={onSetConfig}
+              onManage={onManageModels}
             />
             {restEntries.length > 0 && (
               <Menu
@@ -577,12 +587,13 @@ export function Composer({
                 title={t('chat.composer.moreOptions')}
               />
             )}
-            {streaming && !hasContent ? (
+            {streaming && (
               <button
                 type="button"
                 className={`send stop${cancelling ? ' is-cancelling' : ''}`}
                 onClick={onCancel}
                 disabled={cancelling}
+                aria-busy={cancelling}
                 title={
                   cancelling
                     ? t('chat.composer.stopping')
@@ -594,33 +605,58 @@ export function Composer({
                     : t('chat.composer.stopResponseAria')
                 }
               >
-                <IconStop size={16} />
+                {cancelling ? <span className="cloud-spinner" aria-hidden="true" />
+                  : <IconStop size={13} fill="currentColor" />}
               </button>
-            ) : (
+            )}
+            {(!streaming || hasContent) && (
               <button
                 type="button"
                 className="send"
                 disabled={!canSend}
+                aria-busy={submitting}
                 onClick={submit}
                 title={
                   needsChat
                     ? t('chat.composer.startNewChat')
                     : streaming
-                      ? t('chat.composer.interruptAndSend')
+                      ? t('start.steer')
                       : t('chat.composer.sendMessage')
                 }
-                aria-label={
-                  streaming
-                    ? t('chat.composer.interruptAndSendAria')
-                    : t('chat.composer.sendMessage')
-                }
+                aria-label={submitting ? t('composerFeedback.sending')
+                  : streaming ? t('start.steer') : t('chat.composer.sendMessage')}
               >
-                <IconArrowUp size={18} />
+                {submitting ? <span className="cloud-spinner" aria-hidden="true" />
+                  : <IconArrowUp size={18} />}
               </button>
             )}
           </div>
         </div>
       </div>
+      {draft && (
+        <div className="composer-location">
+          <TaskLocationPicker location="local" onChange={() => onChooseCloud(text)} disabled={submitting || preparing || !hasChat} />
+          <ProjectPicker
+            projects={projects}
+            selectedId={draftProjectId}
+            onChoose={onChooseProject}
+            onAdd={onAddProject}
+          />
+        </div>
+      )}
+      {draft && (
+        <TaskSuggestions
+          onBrowseKnowledge={onBrowseKnowledge}
+          onPrompt={(prompt, needsFile) => {
+            if (needsFile && !attachments.length) {
+              pickFiles(prompt)
+              return
+            }
+            setText(previous => appendSuggestion(previous, prompt))
+            textareaRef.current?.focus()
+          }}
+        />
+      )}
     </div>
   )
 }

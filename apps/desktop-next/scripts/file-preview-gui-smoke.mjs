@@ -1,6 +1,7 @@
 // Deterministic real Electron/Core regression. Uses only isolated fixture files/SQLite.
-/* global window, localStorage, getComputedStyle */
+/* global window, document, localStorage, getComputedStyle, matchMedia */
 import { createRequire } from 'node:module'
+import { workbook } from '../test/spreadsheetFixture.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { mkdtemp, mkdir, writeFile, symlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -12,25 +13,160 @@ import assert from 'node:assert/strict'
 
 const require = createRequire(import.meta.url)
 const { _electron } = require(process.env.LINKSENSE_PLAYWRIGHT_MODULE || 'playwright')
-const root = fileURLToPath(new URL('../../', import.meta.url))
+const root = fileURLToPath(new URL('../', import.meta.url))
 const directory = await mkdtemp(join(tmpdir(), 'linksense-file-gui-'))
-const env = { ...process.env, LINKSENSE_DATA_DIR: directory, LINKSENSE_CORE_BIN: process.env.LINKSENSE_CORE_BIN || join(root, 'core/target/debug/linksense-core') }
+const env = { ...process.env, LINKSENSE_DATA_DIR: directory, LINKSENSE_CORE_BIN: process.env.LINKSENSE_CORE_BIN || join(root, 'core/target/release/linksense-core') }
 delete env.ELECTRON_RUN_AS_NODE
 delete env.ELECTRON_RENDERER_URL
 delete env.LINKSENSE_AGENT_TRANSPORT
 let app
 try {
-  app = await _electron.launch({ executablePath: require('electron'), args: [join(root, 'app')], env })
+  app = await _electron.launch({ executablePath: require('electron'), args: [root], env })
   assert.equal(await app.evaluate(({ app }) => app.getPath('userData')), directory)
-  // Exercise the responsive overlay used on smaller CI displays as well as laptops.
+  // Exercise the responsive overlay used on small desktop windows.
   if (process.argv.includes('--narrow')) {
-    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1024, 768))
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(900, 700))
   }
   const page = await app.firstWindow()
   page.setDefaultTimeout(15000)
   const errors = []
   page.on('pageerror', e => errors.push(e.message))
+  await page.locator('.task-welcome').waitFor()
+  assert.equal(await page.locator('.sidebar-titlebar img').count(), 0)
+  assert.equal(await page.locator('.sidebar-titlebar button:visible').count(), 1)
+  if (process.platform === 'darwin') {
+    // The native 16 pt button frames are outside the renderer's screenshot.
+    const position = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].getWindowButtonPosition())
+    assert.ok(position)
+    const center = locator => locator.evaluate(element => {
+      const box = element.getBoundingClientRect()
+      return box.y + box.height / 2
+    })
+    const title = page.locator('.main-titlebar:visible .main-title')
+    const collapse = page.locator('.sidebar-titlebar button')
+    const expand = page.locator('.main-titlebar:visible > button')
+    const centerY = position.y + 8
+    assert.equal(await center(collapse.locator('svg')), centerY, 'Expanded toggle aligns with the traffic lights')
+    assert.equal(await center(title), centerY, 'Expanded title aligns with the traffic lights')
+    await collapse.click()
+    assert.equal(await center(expand.locator('svg')), centerY, 'Collapsed toggle aligns with the traffic lights')
+    assert.equal(await center(title), centerY, 'Collapsed title aligns with the traffic lights')
+    await expand.click()
+  }
+  const input = page.locator('.composer-area textarea')
+  const family = locator => locator.evaluate(el => getComputedStyle(el).fontFamily)
+  const interfaceFont = await family(page.locator('body'))
+  if (process.platform === 'darwin') assert.match(interfaceFont, /^system-ui\b/)
+  if (process.platform === 'darwin' || process.platform === 'win32') {
+    assert.equal(await family(input), interfaceFont)
+    assert.equal(await family(page.locator('.task-welcome h1')), interfaceFont)
+  }
+  await input.fill('Recover this unsent draft')
+  await page.evaluate(() => localStorage.setItem('linksense.language', 'en-US'))
+  await page.reload()
   await page.getByPlaceholder('Do anything').waitFor()
+  assert.equal(await input.inputValue(), 'Recover this unsent draft')
+  assert.equal(await page.locator('.task-location-picker:visible').count(), 1)
+  await input.fill('')
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  const picker = page.locator('.task-location-picker')
+  await picker.locator('button').first().click()
+  assert.equal(await page.getByRole('menu').evaluate(menu => getComputedStyle(menu).animationName), 'none')
+  await page.keyboard.press('Escape')
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  // Navigation should be immediate even when the OS permits motion.
+  const assertInstant = async (selector, pseudo = null) => {
+    const animation = await page.locator(selector).evaluate((element, part) =>
+      getComputedStyle(element, part).animationName, pseudo)
+    assert.equal(animation, 'none', selector + (pseudo ?? '') + ' uses ' + animation)
+  }
+  const navMetrics = rows => {
+    const first = rows[0].getBoundingClientRect()
+    return [
+      first.height,
+      rows[1].getBoundingClientRect().top - first.top,
+      rows[0].querySelector('.nav-label').getBoundingClientRect().left,
+      getComputedStyle(rows[0]).fontSize,
+    ]
+  }
+  const workbenchNav = await page.locator('.workspace-navigation button').evaluateAll(navMetrics)
+  const pageTitle = () => page.locator('.settings-page-header:visible h1')
+    .evaluate(title => getComputedStyle(title).fontSize)
+  const activeNavigation = async item => {
+    assert.equal(await item.getAttribute('aria-current'), 'page')
+    return item.evaluate(el => {
+      const label = getComputedStyle(el.querySelector('.nav-label'))
+      const icon = getComputedStyle(el.querySelector('svg, .nav-glyph'))
+      return { background: getComputedStyle(el).backgroundColor, monochrome: label.color === icon.color }
+    })
+  }
+  const firstPage = page.locator('.workspace-navigation button').first()
+  await firstPage.click()
+  const activePage = await activeNavigation(firstPage)
+  assert.ok(activePage.monochrome, 'Active menu text and icon must share the same color')
+  assert.equal(await pageTitle(), '18px')
+  await assertInstant('.management-page-heading')
+  await assertInstant('.connection-state')
+  await page.locator('.sidebar-settings-trigger').click()
+  await page.locator('.settings-category-list button').filter({ hasText: 'General' }).click()
+  await assertInstant('#settings-panel-general')
+  assert.equal(await pageTitle(), '18px')
+  const panel = page.locator('#settings-panel-general')
+  // Group related controls by surface. A divider must not look like an input.
+  assert.ok(await panel.evaluate(el => {
+    if (matchMedia('(forced-colors: active), (prefers-contrast: more)').matches) return true
+    const group = getComputedStyle(el.querySelector('.settings-card'))
+    const field = getComputedStyle(el.querySelector('select'))
+    const line = getComputedStyle(el.querySelector('.settings-row + .settings-row'), '::before')
+    return group.backgroundColor !== field.backgroundColor &&
+      group.borderTopColor === 'rgba(0, 0, 0, 0)' && line.backgroundColor !== field.borderTopColor
+  }), 'settings groups and form controls have distinct visual roles')
+  const activeSettings = page.locator('.settings-category-list button[aria-current=page]')
+  assert.deepEqual(await activeNavigation(activeSettings), activePage)
+  const otherPage = page.locator('.settings-category-list button').first()
+  await otherPage.hover()
+  const hovered = await otherPage.evaluate(el => getComputedStyle(el).backgroundColor)
+  assert.notEqual(hovered, activePage.background, 'Hover must not obscure the current page')
+  await page.emulateMedia({ contrast: 'more' })
+  assert.notEqual(await panel.locator('.settings-card').first().evaluate(el =>
+    getComputedStyle(el).borderTopColor), 'rgba(0, 0, 0, 0)')
+  await page.emulateMedia({ contrast: null })
+  const settingsNav = await page.locator('.settings-category-list button').evaluateAll(navMetrics)
+  assert.deepEqual(settingsNav, workbenchNav, 'Keep settings aligned with the workbench sidebar')
+  assert.equal(settingsNav[3], '13px')
+  assert.equal(await family(activeSettings), await family(page.locator('body')))
+  assert.equal(await family(panel.locator('select').first()), await family(page.locator('body')))
+  assert.equal(await panel.locator('select').first().evaluate(el => getComputedStyle(el).fontSize), '13px')
+  if (process.platform === 'darwin' || process.platform === 'win32') {
+    const windows = process.platform === 'win32'
+    const language = panel.locator('select.settings-language-select')
+    const body = page.locator('body')
+    const hasOppo = () => page.evaluate(() =>
+      [...document.fonts].some(face => face.family.includes('OPPO') && face.status === 'loaded'))
+    assert.equal(await hasOppo(), false, 'An English launch should not load the Chinese font')
+    await language.selectOption('zh-CN')
+    await page.waitForFunction(() => document.documentElement.lang === 'zh-CN')
+    const chinese = await family(body)
+    assert.match(chinese, windows ? /^"LinkSense OPPO Sans"/ : /^system-ui, "PingFang SC"/)
+    assert.equal(await family(activeSettings), chinese)
+    await page.evaluate(() => document.fonts.ready.then(() => undefined))
+    assert.equal(await hasOppo(), windows)
+    assert.equal(await page.locator('.settings-font-notice').count(), windows ? 1 : 0)
+    await language.selectOption('ja-JP')
+    await page.waitForFunction(() => document.documentElement.lang === 'ja-JP')
+    assert.doesNotMatch(await family(body), /OPPO|PingFang SC/)
+    await language.selectOption('en-US')
+    await page.waitForFunction(() => document.documentElement.lang === 'en-US')
+  }
+  const coarse = await page.evaluate(() => matchMedia('(pointer: coarse)').matches)
+  assert.ok(coarse ? settingsNav[0] >= 44 : settingsNav[0] >= 32 && settingsNav[1] <= 36)
+  assert.ok(await page.locator('#settings-panel-general .settings-row').evaluateAll(rows =>
+    rows.every(row => row.scrollWidth <= row.clientWidth + 1)))
+  await page.locator('.sidebar-back-to-app').click()
+  await assertInstant('.task-welcome')
+  assert.ok(await page.locator('.task-welcome h1').evaluate(el => parseFloat(getComputedStyle(el).fontSize) <= 22))
+  assert.equal(await page.locator('.composer-area textarea').evaluate(el => getComputedStyle(el).fontSize), '14px')
+  await assertInstant('.chat-view.is-draft', '::before')
   await page.evaluate(() => localStorage.setItem('linksense.providers.default', 'codex'))
   const request = (method, params) => page.evaluate(([method, params]) => window.linksense.request(method, params), [method, params])
   const projectless = await request('task.create', { title: 'Projectless file regression' })
@@ -45,6 +181,9 @@ try {
   await writeFile(report, '# Rendered report\n\n| Item | Value |\n| --- | --- |\n| Test | OK |\n\n[Code](answer.ts:2)\n\n[HTML](preview.html)')
   await writeFile(join(cwd, 'answer.ts'), 'export const first = 1\nexport const second = 2\n')
   await writeFile(join(cwd, 'preview.html'), '<!doctype html><h1>Rendered HTML</h1><script>document.body.dataset.unsafe="yes"</script>')
+  const sheet = price => workbook('<worksheet><sheetData><row><c r="A1"><v>' + price + '</v></c></row></sheetData></worksheet>')
+  await writeFile(join(cwd, 'quotes.xlsx'), await sheet(428))
+  await writeFile(join(cwd, 'suppliers.csv'), 'supplier,price\nA,500\nB,428')
   await writeFile(join(directory, 'outside.md'), '# Outside')
   await symlink(join(directory, 'outside.md'), join(cwd, 'escape.md'))
   await writeFile(join(projectRoot, 'REPORT.md'), '# Project report')
@@ -54,7 +193,7 @@ try {
   const parts = [
     { type: 'tool_call', id: 'legacy-write', kind: 'edit', title: 'fileChange', status: 'completed', raw_output: { type: 'fileChange', status: 'completed', changes } },
     { type: 'event', kind: 'file_change.completed', data: { files: changes } },
-    { type: 'text', text: `[下载 Mac 配置评估报告](${encodeURI(report)})\n\n[Missing](missing.md)\n\n[Outside](../outside.md)` },
+    { type: 'text', text: `[下载 Mac 配置评估报告](${encodeURI(report)})\n\n[Quotes](quotes.xlsx)\n\n[Suppliers](suppliers.csv)\n\n[Missing](missing.md)\n\n[Outside](../outside.md)` },
   ]
   const db = new DatabaseSync(join(directory, 'linksense.db'))
   const insert = db.prepare('INSERT INTO messages(id,task_id,role,agent,parts,status,created_at) VALUES(?,?,?,?,?,?,?)')
@@ -63,8 +202,11 @@ try {
   db.close()
   await page.reload()
   console.log('Fixtures ready; verifying projectless auto-preview')
-  await page.getByRole('button', { name: projectless.title, exact: true }).click()
+  await page.locator('.recent-task button[data-location=local]').filter({ hasText: projectless.title }).click()
   await page.locator('.workbench-markdown h1').filter({ hasText: 'Rendered report' }).waitFor()
+  await assertInstant('.preview-pane')
+  assert.ok(await page.locator('.workbench-markdown').evaluate(el =>
+    parseFloat(getComputedStyle(el).paddingInlineStart) <= 20))
   assert.equal(await page.locator('.workbench-markdown table').count(), 1)
   assert.equal(await page.locator('.artifact-chip').count(), 1)
   console.log('Auto-preview passed; verifying manual links and tabs')
@@ -83,10 +225,18 @@ try {
   assert.equal(await page.frameLocator('iframe[title="preview.html"]').locator('body').getAttribute('data-unsafe'), null)
   assert.equal(await page.getByRole('tab').count(), 3)
   if (process.argv.includes('--narrow')) {
-    assert.equal(await page.locator('.workbench-panel').evaluate(panel => getComputedStyle(panel).position), 'absolute')
+    const narrowLayout = await page.locator('.workspace-shell').evaluate(workspace => {
+      const chat = workspace.querySelector('.chat-workspace')
+      const preview = workspace.querySelector('.workbench-panel')
+      return {
+        chatVisible: getComputedStyle(chat).visibility === 'visible',
+        fillsWorkspace: Math.abs(preview.getBoundingClientRect().width - workspace.getBoundingClientRect().width) < 1,
+      }
+    })
+    assert.deepEqual(narrowLayout, { chatVisible: false, fillsWorkspace: true })
   }
-  // In the responsive layout the preview intentionally covers the Chat. Return via
-  // its real UI before clicking a Chat link; never force-click through an iframe.
+  // The narrow workspace shows the preview in the chat's place. Return to the chat
+  // via the preview's close button before interacting with its links.
   await page.getByRole('button', { name: 'Hide preview panel', exact: true }).click()
   await page.locator('.workbench-panel').waitFor({ state: 'detached' })
   await page.getByRole('link', { name: 'Missing', exact: true }).click()
@@ -106,19 +256,55 @@ try {
   await page.locator('.workbench-markdown h1').filter({ hasText: 'Rendered report' }).waitFor()
   assert.equal(await page.getByRole('tab').count(), 3, 'Hiding the panel must retain its open tabs')
   await page.getByRole('tab', { name: 'preview.html', exact: true }).click()
-  await page.getByRole('button', { name: projectTask.title, exact: true }).click()
+  await page.locator('.recent-task button[data-location=local]').filter({ hasText: projectTask.title }).click()
   await page.getByRole('link', { name: 'Project report', exact: true }).click()
   await page.locator('.workbench-markdown h1').filter({ hasText: 'Project report' }).waitFor()
   assert.equal(await page.getByRole('tab').count(), 1)
-  await page.getByRole('button', { name: projectless.title, exact: true }).click()
+  await page.locator('.recent-task button[data-location=local]').filter({ hasText: projectless.title }).click()
   await page.getByRole('tab', { name: 'preview.html', exact: true }).waitFor()
   assert.equal(await page.getByRole('tab').count(), 3)
   await page.getByRole('tab', { name: reportName, exact: true }).click()
   assert.equal(errors.length, 0, errors.join('\n'))
   await page.screenshot({ path: join(directory, 'file-preview.png') })
+  const hidePreview = page.getByRole('button', { name: 'Hide preview panel', exact: true })
+  await hidePreview.click()
+  await page.getByRole('link', { name: 'Suppliers', exact: true }).click()
+  await page.locator('td[data-cell="B3"]').filter({ hasText: '428' }).waitFor()
+  await hidePreview.click()
+  const quotes = page.getByRole('link', { name: 'Quotes', exact: true })
+  await quotes.click()
+  await page.getByRole('tab', { name: 'Budget', exact: true }).click()
+  await page.locator('td[data-cell="A1"]').filter({ hasText: '001' }).waitFor()
+  await page.getByRole('tab', { name: 'Quotes', exact: true }).click()
+  const value = page.locator('td[data-cell="A1"]').filter({ hasText: '428' })
+  await value.waitFor()
+  assert.equal(await value.evaluate(cell => {
+    const selection = window.getSelection()
+    selection.selectAllChildren(cell)
+    return selection.toString()
+  }), '428')
+  await page.getByRole('button', { name: 'Request a revision' }).click()
+  await page.locator('.preview-revision-dialog textarea').fill('Check the quoted price')
+  await page.locator('.preview-revision-dialog button[type=submit]').click()
+  await page.locator('.workbench-panel').waitFor({ state: 'detached' })
+  assert.match(await input.inputValue(), /Quotes.*A1/)
+  assert.match(await input.inputValue(), /Check the quoted price/)
+  await writeFile(join(cwd, 'quotes.xlsx'), await sheet(500))
+  await page.reload()
+  await page.locator('.recent-task button[data-location=local]').filter({ hasText: projectless.title }).click()
+  await page.locator('.workbench-markdown h1').waitFor()
+  await hidePreview.click()
+  await quotes.click()
+  await page.locator('td[data-cell="A1"]').filter({ hasText: '500' }).waitFor()
+  await page.getByRole('button', { name: 'Previous preview' }).click()
+  await page.locator('dialog td[data-cell="A1"]').filter({ hasText: '428' }).waitFor()
+  await page.keyboard.press('Escape')
+  await hidePreview.click()
+  assert.equal(errors.length, 0, errors.join('\n'))
+  console.log('CSV, XLSX, sheet selection, revision and retained original verified')
   if (process.argv.includes('--live')) {
     await page.getByRole('button', { name: 'New chat', exact: true }).click()
-    await page.locator('.hero').waitFor()
+    await page.locator('.task-welcome').waitFor()
     await page.getByPlaceholder('Do anything').fill('Create live-report.md in the current working directory using the file editing tool. Its entire content should be a Markdown heading: # Live file preview verified. Then reply with a Markdown link to the file. Do not run commands or access other files.')
     await page.getByRole('button', { name: 'Send message', exact: true }).click()
     const completion = page.locator('.msg-assistant.status-done').filter({ hasText: 'live-report.md' })
@@ -145,7 +331,6 @@ try {
   console.error(error)
   if (app) {
     const page = await app.firstWindow()
-    console.error(await page.locator('body').innerText())
     await page.screenshot({ path: join(directory, 'failure.png') })
   }
   console.error(`Isolated diagnostics: ${directory}`)

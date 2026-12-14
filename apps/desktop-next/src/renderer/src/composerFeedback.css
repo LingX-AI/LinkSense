@@ -1,0 +1,147 @@
+.composer-area .composer-hint.image-input-warning {
+  display: flex;
+  gap: 7px;
+  align-items: flex-start;
+  padding: 8px 10px;
+  border-radius: var(--r-sm);
+  background: color-mix(in srgb, var(--warn) 10%, var(--bg-composer));
+  color: var(--text);
+}
+.composer-area .image-input-warning svg {
+  flex: none;
+  margin-top: 1px;
+  color: var(--warn);
+}
+.composer-area .attachment-notice {
+  overflow-wrap: anywhere;
+}
+.composer-area .attachment-notice > svg {
+  flex: none;
+}
+.composer-area .attachments,
+.cloud-composer .cloud-composer-attachments {
+  max-height: min(22vh, 164px);
+  padding: 2px;
+  margin: -2px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  gap: 6px;
+}
+.composer-area .attach-file,
+.cloud-composer .cloud-composer-attachment {
+  padding: 4px 5px 4px 9px;
+  max-width: min(100%, 268px);
+  color: var(--text);
+  background: var(--bg-elevated);
+  border-radius: 9px;
+  font-size: 13px;
+  line-height: 20px;
+}
+.composer-area .attach-file {
+  border: 1px solid var(--border);
+  box-shadow: none;
+}
+.composer-area .attach-file > svg,
+.cloud-composer .cloud-composer-attachment > svg {
+  color: var(--text-secondary);
+  flex: none;
+}
+.composer-area .attach-image {
+  border-radius: var(--r-sm);
+}
+.composer-area .attach-remove,
+.cloud-composer .cloud-composer-attachment-remove {
+  position: static;
+  width: 24px;
+  height: 24px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 6px;
+  color: var(--text-secondary);
+  background: transparent;
+  box-shadow: none;
+  flex: none;
+}
+.composer-area .attach-remove:is(:hover, :focus-visible),
+.cloud-composer .cloud-composer-attachment-remove:is(:hover, :focus-visible) {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+.composer-area .attach-image .attach-remove {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  border-radius: 50%;
+  background: var(--bg-elevated);
+  box-shadow: 0 1px 4px rgb(0 0 0 / 16%);
+}
+.cloud-composer .cloud-composer-attachment-size {
+  font-size: 11px;
+}
+.cloud-composer .cloud-composer-attachment:is(.state-uploading, .state-error) .cloud-composer-attachment-size {
+  color: inherit;
+}
+.cloud-composer .cloud-composer-attachment.state-uploading { color: var(--brand); }
+.cloud-composer .cloud-composer-attachment.state-error { color: var(--danger); }
+
+.composer-area .send.stop,
+.cloud-composer .cloud-stop {
+  width: 32px;
+  height: 32px;
+  background: var(--text);
+  color: var(--bg);
+  border: 0;
+}
+.cloud-composer .cloud-stop:hover:not(:disabled) {
+  background: var(--text);
+  color: var(--bg);
+  opacity: .85;
+}
+.composer-area .send.stop:disabled,
+.cloud-composer .cloud-stop:disabled {
+  opacity: .6;
+}
+.composer-area .send:not(.stop):disabled,
+.cloud-composer .cloud-send:disabled {
+  background: color-mix(in srgb, var(--text) 8%, var(--bg-elevated));
+  color: var(--text-secondary);
+}
+
+.chat-view:not(.is-draft) .composer-area { position: relative; }
+.chat-view:not(.is-draft) .composer-command-panel {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  inset-inline: var(--workspace-gutter);
+  z-index: 3;
+  max-height: min(36vh, 320px);
+}
+.composer-area .composer-command-panel {
+  overscroll-behavior: contain;
+  scroll-padding: 6px;
+}
+.composer-area .composer-command {
+  grid-template-columns: minmax(88px, 34%) minmax(0, 1fr) minmax(0, max-content);
+}
+.composer-area .composer-command small {
+  max-width: 120px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@container main-workspace (max-width: 490px) {
+  .cloud-composer .cloud-resource-trigger span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .composer-area .composer-command {
+    grid-template-columns: minmax(68px, 36%) minmax(0, 1fr);
+  }
+  .composer-area .composer-command small { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  :is(.composer, .cloud-composer) .cloud-spinner { animation: none; }
+}

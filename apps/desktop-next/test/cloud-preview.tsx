@@ -183,6 +183,13 @@ const api = {
     statusListeners.add(listener)
     return () => statusListeners.delete(listener)
   },
+  linksenseCloudModelPreference: async () => ({
+    ok: true, preference: {
+      configured: true, selected_model: 'preview', default_model: 'preview', selected_reasoning_effort: 'medium',
+      models: [{ id: 'preview', display_name: 'Preview', enabled: true, context_window: 128000,
+        supported_reasoning_efforts: ['medium'], default_reasoning_effort: 'medium' }],
+    },
+  }),
   linksenseCloudList: async () => ({
     items: conversations,
     nextCursor: null,
@@ -194,6 +201,7 @@ const api = {
     title: 'New cloud task',
     execution_status: 'idle' as const,
   }),
+  linksenseCloudMarkRead: async () => false,
   linksenseCloudGet: async (id: string) => id === conversationId ? detail : {
     ...detail, conversation: conversations[1], messages: [], files: [], userInputRequests: [], turns: [],
   },
@@ -236,7 +244,12 @@ void import('../src/renderer/src/CloudWorkspace').then(({ CloudWorkspace }) => {
   createRoot(document.getElementById('root')!).render(
     <CloudWorkspace
       incomingDraft={null}
-      onBackToLocal={() => undefined}
+      history={{ items: conversations, refresh: async () => {}, updateSummary: () => {}, add: () => {}, loading: false, failed: false, hasMore: false }}
+      connection={connection}
+      onCreated={() => undefined}
+      onBrowseKnowledge={() => undefined}
+      sidebarOpen={false}
+      onSidebarOpenChange={() => undefined}
       onChooseLocal={() => undefined}
       onOpenSettings={() => undefined}
     />,

@@ -108,27 +108,34 @@ export function toAttachment(draft: AttachmentDraft): Attachment {
     : { type: 'file', path: draft.path }
 }
 
-function key(draft: AttachmentDraft): string {
-  return draft.type === 'file'
-    ? `file:${draft.path}`
-    : `image:${draft.mime_type}:${draft.data.length}:${draft.data.slice(0, 24)}`
-}
-
 export function mergeDrafts(
   current: AttachmentDraft[],
   incoming: AttachmentDraft[],
 ): { drafts: AttachmentDraft[]; duplicateNames: string[] } {
-  const seen = new Set(current.map(key))
-  const unique: AttachmentDraft[] = []
+  // Reuse the original data strings. The header and length alone can match distinct screenshots.
+  const paths = new Set<string>()
+  const images = new Map<string, Set<string>>()
+  const remember = (draft: AttachmentDraft) => {
+    if (draft.type === 'file') {
+      if (paths.has(draft.path)) return false
+      paths.add(draft.path)
+    } else {
+      let data = images.get(draft.mime_type)
+      if (!data) {
+        data = new Set()
+        images.set(draft.mime_type, data)
+      }
+      if (data.has(draft.data)) return false
+      data.add(draft.data)
+    }
+    return true
+  }
+  current.forEach(remember)
+  const drafts = [...current]
   const duplicateNames: string[] = []
   for (const draft of incoming) {
-    const draftKey = key(draft)
-    if (seen.has(draftKey)) {
-      duplicateNames.push(draft.name)
-      continue
-    }
-    seen.add(draftKey)
-    unique.push(draft)
+    if (remember(draft)) drafts.push(draft)
+    else duplicateNames.push(draft.name)
   }
-  return { drafts: [...current, ...unique], duplicateNames }
+  return { drafts, duplicateNames }
 }

@@ -1,62 +1,44 @@
-import type { Part } from '../../shared/protocol'
+import { memo } from 'react'
 import { useTranslation } from 'react-i18next'
-import { childAgents } from './runtimePresentation'
+import { ChevronRightIcon, NetworkIcon, TriangleAlertIcon } from 'lucide-react'
+import type { Part } from '../../shared/protocol'
+import { activitySummary } from './runtimePresentation'
 
-export function RuntimeActivity({ parts }: { parts: Part[] }) {
+export const RuntimeActivity = memo(function RuntimeActivity({ parts }: { parts: Part[] }) {
   const { t } = useTranslation()
-  const agents = childAgents(parts)
-  const unknown = parts.filter(
-    (p) =>
-      p.type === 'event' &&
-      (p.kind === 'provider.unknown' || p.kind === 'runtime.error'),
-  )
-  if (!agents.length && !unknown.length) return null
+  const { agents, running, additional, errors } = activitySummary(parts)
+  if (!agents.length && !additional && !errors) return null
   return (
     <div className="runtime-activity">
       {agents.length > 0 && (
         <details className="runtime-agents">
           <summary>
+            <NetworkIcon size={16} aria-hidden="true" />
             {t('chat.runtime.summary', {
               agents: t('chat.runtime.agents', { count: agents.length }),
-              running: t('chat.runtime.running', {
-                count: agents.filter((a) =>
-                  ['running', 'inProgress', 'in_progress', 'active'].includes(
-                    a.status,
-                  ),
-                ).length,
-              }),
+              running: t('chat.runtime.running', { count: running }),
             })}
+            <ChevronRightIcon size={14} className="tool-caret" aria-hidden="true" />
           </summary>
-          {agents.map((agent) => (
-            <details key={agent.id} className="runtime-agent">
-              <summary>
-                <span>{agent.name}</span>
-                <span className="runtime-agent-status">
-                  {agent.status}
-                  {agent.model ? ` · ${agent.model}` : ''}
+          <ul>
+            {agents.map(agent => (
+              <li key={agent.id} className="runtime-agent">
+                <span>{agent.label ?? t('transcript.subtask')}</span>
+                {agent.model && <small translate="no">{agent.model}</small>}
+                <span className="runtime-agent-status" data-state={agent.state}>
+                  {t(agent.state === 'interrupted' ? 'transcript.interrupted' : 'chat.message.toolStatus.' + agent.state)}
                 </span>
-              </summary>
-              <div className="runtime-agent-id">
-                {agent.id}
-                {agent.parentId ? ` ← ${agent.parentId}` : ''}
-              </div>
-              {agent.activities.length ? (
-                <pre>{JSON.stringify(agent.activities, null, 2)}</pre>
-              ) : (
-                <p>{t('chat.runtime.noActivity')}</p>
-              )}
-            </details>
-          ))}
+              </li>
+            ))}
+          </ul>
         </details>
       )}
-      {unknown.length > 0 && (
-        <details className="runtime-inspector">
-          <summary>
-            {t('chat.runtime.additional', { count: unknown.length })}
-          </summary>
-          <pre>{JSON.stringify(unknown, null, 2)}</pre>
-        </details>
+      {additional > 0 && <span>{t('chat.runtime.additional', { count: additional })}</span>}
+      {errors > 0 && (
+        <div className="msg-error" role="status">
+          <TriangleAlertIcon size={15} aria-hidden="true" /> {t('transcript.runtimeError')}
+        </div>
       )}
     </div>
   )
-}
+})

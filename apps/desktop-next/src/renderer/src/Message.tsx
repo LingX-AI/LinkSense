@@ -1,6 +1,7 @@
 import {
   memo,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type ClipboardEvent,
@@ -14,6 +15,8 @@ import { useTranslation } from 'react-i18next'
 import type { ArtifactReference, Attachment, Message, Part, ProjectFileReference } from '../../shared/protocol'
 import type { LinkSenseCloudFile } from '../../shared/linksense'
 import { RuntimeActivity } from './RuntimeActivity'
+import thinkingOrb from '../../../../web/src/assets/figma/thinking-orb.webp'
+import thinkingStill from '../../../../web/src/assets/figma/thinking-orb.svg'
 import {
   draftsFromFiles,
   draftsFromParts,
@@ -26,31 +29,38 @@ import { markdownComponents } from './MarkdownBlocks'
 import { markdownUrlTransform } from './markdownUrlTransform'
 import { AttachmentImage } from './AttachmentImage'
 import {
-  IconBookOpen,
-  IconCheck,
-  IconChevronRight,
-  IconClose,
-  IconCopy,
-  IconEdit,
-  IconFile,
-  IconImage,
-  IconPlay,
-  IconPlus,
-  IconRetry,
-  IconSearch,
-  IconTerminal,
-  IconTextShorter,
-  IconTools,
-  IconWarning,
-} from './icons'
+  BookOpenIcon,
+  ActivityIcon,
+  CirclePauseIcon,
+  Clock3Icon,
+  CheckIcon,
+  ChevronRightIcon,
+  XIcon,
+  CopyIcon,
+  PencilIcon,
+  FileIcon,
+  ImageIcon,
+  PlayIcon,
+  PlusIcon,
+  RotateCwIcon,
+  SearchIcon,
+  SquareTerminalIcon,
+  ListCollapseIcon,
+  WrenchIcon,
+  TriangleAlertIcon,
+} from 'lucide-react'
+import { PreviewFileIcon } from './PreviewTabs'
+import { cloudFileSize } from './cloudAttachments'
 import {
   buildWorkTimeline,
   cancelStreamingFrame,
   contextCompactionLabel,
+  formatWorkDuration,
   describeToolGroup,
   initialStreamingText,
   isContextCompaction,
   latestActiveToolId,
+  isToolActive,
   latestLiveReasoning,
   latestLiveToolId,
   liveActivityLabel,
@@ -73,6 +83,7 @@ import { cloudFilesFromParts } from './cloudFilePresentation'
 interface Props {
   message: Message
   busy: boolean
+  waiting?: boolean
   latest: boolean
   editing: boolean
   onEdit: (message: Message) => void
@@ -90,9 +101,39 @@ type TextPart = Extract<Part, { type: 'text' }>
 type ImagePart = Extract<Part, { type: 'image' }>
 type FilePart = Extract<Part, { type: 'file' }>
 
+function ResultFile({ name, fileName, title, size, onOpen }: {
+  name: string
+  fileName: string
+  title: string
+  size?: number
+  onOpen: () => void
+}) {
+  const { t } = useTranslation()
+  const format = fileName.match(/\.([a-z0-9]{1,12})$/iu)?.[1].toUpperCase()
+  return (
+    <button
+      className="artifact-chip"
+      type="button"
+      title={title}
+      aria-label={name}
+      onClick={onOpen}
+    >
+      <span className="artifact-file-symbol">
+        <PreviewFileIcon name={fileName} size={24} />
+      </span>
+      <span className="artifact-file-body">
+        <span>{name}</span>
+        <small>{format ?? t('chat.message.artifact')}{size !== undefined && <> · {cloudFileSize(size)}</>}</small>
+      </span>
+      <ChevronRightIcon size={16} />
+    </button>
+  )
+}
+
 export function MessageItem({
   message,
   busy,
+  waiting,
   latest,
   editing,
   onEdit,
@@ -145,10 +186,10 @@ export function MessageItem({
                 )}
                 {files.length > 0 && (
                   <div className="attach-files">
-                    {files.map((p, i) => (
-                      <span key={i} className="attach-chip" title={p.path}>
-                        <IconFile size={13} />
-                        {p.name}
+                    {files.map(p => (
+                      <span key={p.path} className="attach-chip" title={p.path}>
+                        <PreviewFileIcon name={p.name} />
+                        <span>{p.name}</span>
                       </span>
                     ))}
                   </div>
@@ -160,10 +201,10 @@ export function MessageItem({
                         key={file.id}
                         type="button"
                         className="attach-chip cloud-file-chip"
-                        title={`${file.filename} · ${fileSizeLabel(file.size_bytes)}`}
+                        title={`${file.filename} · ${cloudFileSize(file.size_bytes)}`}
                         onClick={() => onOpenCloudFile?.(file)}
                       >
-                        <IconFile size={13} />
+                        <PreviewFileIcon name={file.filename} />
                         <span>{file.filename}</span>
                       </button>
                     ))}
@@ -188,7 +229,7 @@ export function MessageItem({
                         : t('chat.message.editMessage')
                     }
                   >
-                    <IconEdit size={15} />
+                    <PencilIcon size={14} />
                   </button>
                 )}
               </div>
@@ -202,6 +243,10 @@ export function MessageItem({
   const streaming = message.status === 'streaming'
   const { workParts, visibleParts } = partitionAssistantParts(parts, streaming)
   const showWorkStatus = shouldShowWorkStatus(workParts, streaming)
+  const stopNote = message.status === 'cancelled' ? t('chat.message.stopped')
+    : message.stop_reason === 'max_tokens' ? t('transcript.outputLimit')
+      : message.stop_reason === 'max_turn_requests' ? t('transcript.requestLimit')
+        : message.stop_reason === 'refusal' ? t('transcript.declined') : null
   const showThinking = shouldShowThinking(parts, streaming)
   const activeToolId = latestLiveToolId(parts, streaming)
   const copyableText = visibleParts
@@ -219,6 +264,7 @@ export function MessageItem({
             parts={workParts}
             active={streaming && visibleParts.length === 0}
             thinking={showThinking}
+            waiting={waiting}
           />
         )}
         {visibleParts.map((part, index) => {
@@ -241,19 +287,18 @@ export function MessageItem({
             className="message-artifacts"
             aria-label={t('chat.message.filesCreatedChanged')}
           >
-            {artifacts.map(({ key, kind, reference: artifact }) => (
-              <button
-                key={key}
-                type="button"
-                className="artifact-chip"
-                title={artifact.path ?? artifact.url}
-                onClick={() => kind === 'artifact' ? onOpenArtifact?.(artifact) : artifact.path && onOpenFile?.({ path: artifact.path })}
-              >
-                <IconFile size={14} />
-                <span>{artifactName(artifact, t('chat.message.artifact'))}</span>
-                <IconChevronRight size={12} />
-              </button>
-            ))}
+            {artifacts.map(({ key, kind, reference: artifact }) => {
+              const name = artifactName(artifact, t('chat.message.artifact'))
+              return (
+                <ResultFile
+                  key={key}
+                  name={name}
+                  fileName={artifact.path ?? name}
+                  title={artifact.path ?? artifact.url ?? name}
+                  onOpen={() => kind === 'artifact' ? onOpenArtifact?.(artifact) : artifact.path && onOpenFile?.({ path: artifact.path })}
+                />
+              )
+            })}
           </div>
         )}
         {cloudArtifacts.length > 0 && (
@@ -262,23 +307,23 @@ export function MessageItem({
             aria-label={t('chat.message.filesCreatedCloud')}
           >
             {cloudArtifacts.map(file => (
-              <button
+              <ResultFile
                 key={file.id}
-                type="button"
-                className="artifact-chip"
-                title={`${file.filename} · ${fileSizeLabel(file.size_bytes)}`}
-                onClick={() => onOpenCloudFile?.(file)}
-              >
-                <IconFile size={14} />
-                <span>{file.filename}</span>
-                <IconChevronRight size={12} />
-              </button>
+                name={file.filename}
+                fileName={file.filename}
+                size={file.size_bytes}
+                title={`${file.filename} · ${cloudFileSize(file.size_bytes)}`}
+                onOpen={() => onOpenCloudFile?.(file)}
+              />
             ))}
           </div>
         )}
         <RuntimeActivity parts={parts} />
-        {message.status === 'cancelled' && (
-          <div className="msg-note">{t('chat.message.stopped')}</div>
+        {message.status === 'error' && !visibleParts.some(part => part.type === 'error') && (
+          <div className="msg-error" role="alert">{t('transcript.failed')}</div>
+        )}
+        {stopNote && (
+          <div className="msg-note" role="status"><CirclePauseIcon size={15} aria-hidden="true" />{stopNote}</div>
         )}
         {!streaming && (
           <div className="msg-actions">
@@ -301,7 +346,7 @@ export function MessageItem({
                     : t('chat.message.onlyLatestStopped')
                 }
               >
-                <IconPlay size={14} />
+                <PlayIcon size={14} />
                 <span>{t('chat.message.continue')}</span>
               </button>
             )}
@@ -320,22 +365,19 @@ export function MessageItem({
                       : t('chat.message.editEarlierPrompt')
                 }
               >
-                <IconRetry size={15} />
+                <RotateCwIcon size={14} />
               </button>
+            )}
+            {!showWorkStatus && message.duration_ms != null && (
+              <span className="msg-duration" title={summarizeWorkDetails(message.duration_ms, false, t)}>
+                <Clock3Icon size={13} aria-hidden="true" />{formatWorkDuration(message.duration_ms, t)}
+              </span>
             )}
           </div>
         )}
       </div>
     </div>
   )
-}
-
-function fileSizeLabel(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`
-  if (bytes < 1024 * 1024) {
-    return `${(bytes / 1024).toFixed(bytes < 10 * 1024 ? 1 : 0)} KB`
-  }
-  return `${(bytes / (1024 * 1024)).toFixed(bytes < 10 * 1024 * 1024 ? 1 : 0)} MB`
 }
 
 function InlineMessageEditor({
@@ -449,7 +491,7 @@ function InlineMessageEditor({
                 />
               ) : (
                 <>
-                  <IconFile size={14} />
+                  <PreviewFileIcon name={attachment.name} />
                   <span className="attach-name">{attachment.name}</span>
                 </>
               )}
@@ -465,7 +507,7 @@ function InlineMessageEditor({
                   )
                 }
               >
-                <IconClose size={11} />
+                <XIcon size={13} />
               </button>
             </div>
           ))}
@@ -473,7 +515,7 @@ function InlineMessageEditor({
       )}
       {notice && (
         <div className="attachment-notice" role="status">
-          <IconWarning size={13} />
+          <TriangleAlertIcon size={13} />
           <span>{notice}</span>
           <button
             type="button"
@@ -481,7 +523,7 @@ function InlineMessageEditor({
             onClick={() => setNotice(null)}
             aria-label={t('chat.composer.dismissNotice')}
           >
-            <IconClose size={12} />
+            <XIcon size={12} />
           </button>
         </div>
       )}
@@ -515,7 +557,7 @@ function InlineMessageEditor({
           aria-label={t('chat.composer.addFilesAria')}
           title={t('chat.composer.addFilesAria')}
         >
-          <IconPlus size={16} />
+          <PlusIcon size={16} />
         </button>
         <div className="inline-editor-actions">
           <button
@@ -543,25 +585,31 @@ function InlineMessageEditor({
 
 function CopyAction({ text, label }: { text: string; label: string }) {
   const { t } = useTranslation()
-  const [copied, setCopied] = useState(false)
+  const [state, setState] = useState<'idle' | 'copied' | 'failed'>('idle')
+  useEffect(() => {
+    if (state === 'idle') return
+    const timer = window.setTimeout(() => setState('idle'), 1_600)
+    return () => window.clearTimeout(timer)
+  }, [state])
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(text)
-      setCopied(true)
-      window.setTimeout(() => setCopied(false), 1600)
+      setState('copied')
     } catch {
-      // Clipboard permission failures are intentionally quiet; the control remains usable.
+      setState('failed')
     }
   }
+  const status = state === 'copied' ? t('chat.message.copied') : state === 'failed' ? t('chat.message.failed') : label
   return (
     <button
       type="button"
       className="msg-action"
+      data-copy={state}
       onClick={() => void copy()}
-      aria-label={copied ? t('chat.message.copied') : label}
-      title={copied ? t('chat.message.copied') : label}
+      aria-label={status}
+      title={status}
     >
-      {copied ? <IconCheck size={15} /> : <IconCopy size={15} />}
+      {state === 'copied' ? <CheckIcon size={16} /> : state === 'failed' ? <TriangleAlertIcon size={16} /> : <CopyIcon size={14} />}
     </button>
   )
 }
@@ -587,7 +635,7 @@ function PartView({ part, live, active }: { part: Part; live: boolean; active: b
         />
       )
     case 'error':
-      return <div className="msg-error">{part.message}</div>
+      return <div className="msg-error" role="alert">{part.message}</div>
     case 'event':
       // Kept verbatim from the agent; nothing renders it yet.
       return null
@@ -598,14 +646,20 @@ function PartView({ part, live, active }: { part: Part; live: boolean; active: b
   }
 }
 
-const MarkdownFragment = memo(function MarkdownFragment({ text }: { text: string }) {
+// Syntax highlighting and diagram generation wait until the block is stable.
+const partialMarkdown = {
+  ...markdownComponents,
+  pre: ({ children }: { children?: ReactNode }) => <pre>{children}</pre>,
+}
+
+const MarkdownFragment = memo(function MarkdownFragment({ text, partial = false }: { text: string; partial?: boolean }) {
   if (!text) return null
   return (
     <Markdown
       urlTransform={markdownUrlTransform}
       remarkPlugins={[remarkGfm]}
-      rehypePlugins={[rehypeHighlight]}
-      components={markdownComponents}
+      rehypePlugins={partial ? [] : [rehypeHighlight]}
+      components={partial ? partialMarkdown : markdownComponents}
     >
       {text}
     </Markdown>
@@ -628,8 +682,14 @@ function StreamingMarkdown({ text, live }: { text: string; live: boolean }) {
   const renderedText = useRef(initialText)
   const frame = useRef<number | null>(null)
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     latestText.current = text
+    if (!live || window.matchMedia('(prefers-reduced-motion: reduce)').matches || document.hidden) {
+      cancelStreamingFrame(frame, cancelAnimationFrame)
+      renderedText.current = text
+      setFrameText(text)
+      return
+    }
     if (renderedText.current === latestText.current) return
     if (frame.current !== null) return
     const renderFrame = () => {
@@ -649,23 +709,22 @@ function StreamingMarkdown({ text, live }: { text: string; live: boolean }) {
     [],
   )
 
-  const visuallyStreaming = live || frameText !== text
-  if (!visuallyStreaming) return <MarkdownContent text={text} live={false} />
+  if (!live) return <MarkdownContent text={text} live={false} />
   const { stable, tail } = splitStableStreamingText(frameText)
   return (
     <div className="md md-live">
       <MarkdownFragment text={stable} />
-      <MarkdownFragment text={tail} />
+      <MarkdownFragment text={tail} partial />
     </div>
   )
 }
 
-function ThinkingActivity() {
-  const { t } = useTranslation()
+function ThinkingOrb() {
   return (
-    <div className="thinking" role="status" aria-live="polite">
-      <span className="thinking-label">{t('chat.message.thinking')}</span>
-    </div>
+    <picture className="thinking-orb" aria-hidden="true">
+      <source media="(prefers-reduced-motion: reduce)" srcSet={thinkingStill} />
+      <img src={thinkingOrb} alt="" width={24} height={24} decoding="async" />
+    </picture>
   )
 }
 
@@ -679,7 +738,7 @@ function WorkStatus({
   if (!part.text.trim()) return null
   return (
     <div
-      className={`work-details-status md${active ? ' activity-shimmer' : ''}`}
+      className="work-details-status md"
       role={active ? 'status' : undefined}
       aria-live={active ? 'polite' : undefined}
     >
@@ -700,20 +759,20 @@ function ToolIcon({ part, size = 14 }: { part: ToolPart; size?: number }) {
   const kind = toolActivityKind(part)
   const Icon =
     kind === 'compaction'
-      ? IconTextShorter
+      ? ListCollapseIcon
       : kind === 'execute'
-      ? IconTerminal
+      ? SquareTerminalIcon
       : kind === 'search'
-        ? IconSearch
+        ? SearchIcon
         : kind === 'view'
-          ? IconImage
+          ? ImageIcon
           : kind === 'read'
-            ? IconBookOpen
+            ? BookOpenIcon
             : kind === 'edit'
-              ? IconEdit
+              ? PencilIcon
               : kind === 'load'
-                ? IconTools
-                : IconFile
+                ? WrenchIcon
+                : FileIcon
   return <Icon size={size} className="tool-icon" />
 }
 
@@ -726,7 +785,7 @@ function ToolTitle({ part }: { part: ToolPart }) {
     raw !== '' &&
     !/^(ran|running)\b/i.test(raw)
   if (!command) return <>{title}</>
-  const running = part.status === 'pending' || part.status === 'in_progress'
+  const running = isToolActive(part)
   return (
     <>
       <span className="tool-title-verb">
@@ -737,7 +796,7 @@ function ToolTitle({ part }: { part: ToolPart }) {
   )
 }
 
-function ToolCall({ part }: { part: ToolPart }) {
+const ToolCall = memo(function ToolCall({ part }: { part: ToolPart }) {
   const { t } = useTranslation()
   const richContent = toolRichContent(part)
   const hasRichContent =
@@ -765,7 +824,6 @@ function ToolCall({ part }: { part: ToolPart }) {
     )
   }
   const expandable = shouldExposeToolOutput(part) || hasRichContent
-  const statusLabel = part.status === 'failed' ? t('chat.message.failed') : null
   const statusForAria =
     part.status === 'pending'
       ? t('chat.message.toolStatus.pending')
@@ -783,19 +841,21 @@ function ToolCall({ part }: { part: ToolPart }) {
         className="tool-row"
         onClick={() => expandable && setOpenOverride(!open)}
         disabled={!expandable}
+        aria-expanded={expandable ? open : undefined}
         aria-label={`${part.title.trim() || t('chat.message.toolFallback')}: ${statusForAria}${
           expandable ? t('chat.message.viewOutput') : ''
         }`}
-        title={expandable ? t('chat.message.viewToolOutput') : undefined}
+        title={part.title.trim() || (expandable ? t('chat.message.viewToolOutput') : undefined)}
       >
         <ToolIcon part={part} />
         <span className="tool-title">
           <ToolTitle part={part} />
         </span>
-        <span className="tool-dot" />
-        {statusLabel && <span className="tool-status-label">{statusLabel}</span>}
+        {part.status === 'completed'
+          ? <CheckIcon className="tool-done" size={14} aria-hidden="true" />
+          : <span className="tool-status-label">{statusForAria}</span>}
         {expandable && (
-          <IconChevronRight size={12} className={`tool-caret${open ? ' open' : ''}`} />
+          <ChevronRightIcon size={14} className={`tool-caret${open ? ' open' : ''}`} />
         )}
       </button>
       {open && part.output && <pre className="tool-output">{unfence(part.output)}</pre>}
@@ -834,13 +894,13 @@ function ToolCall({ part }: { part: ToolPart }) {
                 onClick={() => void window.linksense.openExternal(resource.uri)}
                 title={resource.uri}
               >
-                <IconFile size={13} />
-                {resource.name}
+                <PreviewFileIcon name={resource.name} size={14} />
+                <span>{resource.name}</span>
               </button>
             ) : (
               <span key={resource.uri} title={resource.uri}>
-                <IconFile size={13} />
-                {resource.name}
+                <PreviewFileIcon name={resource.name} size={14} />
+                <span>{resource.name}</span>
               </span>
             ),
           )}
@@ -848,7 +908,7 @@ function ToolCall({ part }: { part: ToolPart }) {
       )}
     </div>
   )
-}
+})
 
 function ActivityRow({ activity, active }: { activity: WorkActivity; active: boolean }) {
   const { t } = useTranslation()
@@ -869,7 +929,7 @@ function ActivityRow({ activity, active }: { activity: WorkActivity; active: boo
         aria-expanded={expandable ? open : undefined}
       >
         <ToolIcon part={activity.tools[0]} size={15} />
-        <span className={`tool-activity-title${active ? ' activity-shimmer' : ''}`}>
+        <span className="tool-activity-title" title={label}>
           {label}
         </span>
         {failed > 0 && (
@@ -878,21 +938,21 @@ function ActivityRow({ activity, active }: { activity: WorkActivity; active: boo
           </span>
         )}
         {expandable && (
-          <IconChevronRight size={12} className={`tool-caret${open ? ' open' : ''}`} />
+          <ChevronRightIcon size={14} className={`tool-caret${open ? ' open' : ''}`} />
         )}
       </button>
       {expandable && (
-        <AnimatedDisclosure open={open} className="tool-activity-details">
+        <Disclosure open={open} className="tool-activity-details">
           {activity.tools.map((tool) => (
             <ToolCall key={tool.id} part={tool} />
           ))}
-        </AnimatedDisclosure>
+        </Disclosure>
       )}
     </div>
   )
 }
 
-function AnimatedDisclosure({
+function Disclosure({
   open,
   className,
   children,
@@ -901,34 +961,12 @@ function AnimatedDisclosure({
   className: string
   children: ReactNode
 }) {
-  const contentRef = useRef<HTMLDivElement>(null)
-  const [height, setHeight] = useState(0)
-
-  useEffect(() => {
-    const element = contentRef.current
-    if (!element) return
-    const update = () => setHeight(element.scrollHeight)
-    update()
-    const observer = new ResizeObserver(update)
-    observer.observe(element)
-    return () => observer.disconnect()
-  }, [])
-
-  useEffect(() => {
-    if (contentRef.current) contentRef.current.inert = !open
-  }, [open])
-
-  return (
-    <div
-      className={`animated-disclosure${open ? ' is-open' : ''}`}
-      style={{ height: open ? height : 0 }}
-      aria-hidden={!open}
-    >
-      <div ref={contentRef} className={className}>
-        {children}
-      </div>
-    </div>
-  )
+  // Defer heavy tool output until it is first requested. Preserve nested disclosure
+  // choices across subsequent collapses without measuring or animating heights.
+  const [visited, setVisited] = useState(open)
+  if (open && !visited) setVisited(true)
+  if (!visited) return null
+  return <div hidden={!open} className={className}>{children}</div>
 }
 
 function elapsedSince(createdAt: string): number {
@@ -941,22 +979,19 @@ function WorkDetails({
   parts,
   active,
   thinking,
+  waiting,
 }: {
   message: Message
   parts: Part[]
-  active?: boolean
-  thinking?: boolean
+  active: boolean
+  thinking: boolean
+  waiting?: boolean
 }) {
   const { t } = useTranslation()
   const streaming = message.status === 'streaming'
   const [liveDuration, setLiveDuration] = useState(() => elapsedSince(message.created_at))
-  const [open, setOpen] = useState(Boolean(active))
-  const [previousActive, setPreviousActive] = useState(Boolean(active))
-
-  if (Boolean(active) !== previousActive) {
-    setPreviousActive(Boolean(active))
-    setOpen(Boolean(active))
-  }
+  const [expanded, setExpanded] = useState<boolean | null>(null)
+  const open = expanded ?? active
 
   useEffect(() => {
     if (!streaming) return
@@ -967,40 +1002,53 @@ function WorkDetails({
   }, [message.created_at, streaming])
 
   const duration = streaming ? liveDuration : message.duration_ms
-  const summary = summarizeWorkDetails(duration, streaming, t)
   const timeline = buildWorkTimeline(parts, t)
-  const activeToolId = latestLiveToolId(parts, streaming && Boolean(active))
-  const liveReasoning = latestLiveReasoning(parts, streaming && Boolean(active))
+  const activeToolId = latestLiveToolId(parts, active && !waiting)
+  const liveReasoning = latestLiveReasoning(parts, active && !waiting)
+  const failed = parts.filter(part => part.type === 'tool_call' && part.status === 'failed').length
+  const summary = !streaming ? summarizeWorkDetails(duration, false, t)
+    : waiting ? t('transcript.waiting')
+      : thinking || liveReasoning ? t('chat.message.thinking')
+        : active ? t('chat.work.working') : t('transcript.responding')
+  const title = (
+    <>
+      {streaming && !waiting ? <ThinkingOrb />
+        : waiting ? <CirclePauseIcon size={16} aria-hidden="true" />
+          : <ActivityIcon size={16} aria-hidden="true" />}
+      <span>{summary}</span>
+      {streaming && <span className="work-timer" aria-hidden="true">{formatWorkDuration(liveDuration, t)}</span>}
+      {!open && failed > 0 && (
+        <span className="tool-status-label">{t('chat.message.failedCount', { count: failed })}</span>
+      )}
+    </>
+  )
 
   if (timeline.length === 0) {
     return (
       <div className="work-details work-details-static">
-        <div className="work-details-summary" role="status" aria-live="polite">
-          {summary}
-        </div>
-        {liveReasoning ? <WorkStatus part={liveReasoning} active /> : thinking && <ThinkingActivity />}
+        <div className="work-details-summary" role="status">{title}</div>
+        {liveReasoning && <WorkStatus part={liveReasoning} active />}
       </div>
     )
   }
 
   return (
-    <div className={`work-details${open ? ' is-open' : ''}`}>
+    <div className={'work-details' + (open ? ' is-open' : '')}>
       <button
         type="button"
         className="work-details-toggle"
-        data-tooltip-ignore="true"
-        onClick={() => setOpen((value) => !value)}
+        onClick={() => setExpanded(!open)}
         aria-expanded={open}
       >
-        <span>{summary}</span>
-        <IconChevronRight size={13} className="work-details-caret" />
+        {title}
+        <ChevronRightIcon size={14} className="work-details-caret" />
       </button>
-      <AnimatedDisclosure open={open} className="work-details-body">
+      <Disclosure open={open} className="work-details-body">
         {timeline.map((entry) => {
           if (entry.type === 'activity') {
             return (
               <ActivityRow
-                key={`activity:${entry.activity.tools.map((tool) => tool.id).join(':')}`}
+                key={`activity:${entry.activity.tools[0].id}`}
                 activity={entry.activity}
                 active={entry.activity.tools.some((tool) => tool.id === activeToolId)}
               />
@@ -1018,15 +1066,12 @@ function WorkDetails({
           if (!content) return null
           return (
             <div key={`${part.type}:${entry.partIndex}`} className="work-details-narrative md">
-              <Markdown urlTransform={markdownUrlTransform} remarkPlugins={[remarkGfm]} components={markdownComponents}>
-                {content}
-              </Markdown>
+              <MarkdownFragment text={content} partial={active && entry.partIndex === parts.length - 1} />
             </div>
           )
         })}
         {liveReasoning && <WorkStatus part={liveReasoning} active />}
-        {thinking && <ThinkingActivity />}
-      </AnimatedDisclosure>
+      </Disclosure>
     </div>
   )
 }

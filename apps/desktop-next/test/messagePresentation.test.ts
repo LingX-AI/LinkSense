@@ -463,3 +463,33 @@ test('an in-progress tool replaces the generic thinking indicator', () => {
   assert.equal(hasActiveTool([tool('inspect', 'in_progress')]), true)
   assert.equal(hasActiveTool([tool('inspect', 'pending')]), true)
 })
+
+test('batched Markdown catches up within eight frames without splitting Unicode or replaying replacements', () => {
+  for (const size of [40, 520, 12_000, 80_000]) {
+    const target = '🟢进度'.repeat(size / 4)
+    let frame = ''
+    for (let i = 0; i < 8; ++i) {
+      frame = streamingRevealStep(frame, target)
+      assert.ok(frame.isWellFormed() && target.startsWith(frame))
+    }
+    assert.equal(frame.length, target.length)
+  }
+  assert.equal(streamingRevealStep('partial', 'corrected'), 'corrected')
+})
+
+test('a shorter code fence inside a sample cannot break a streaming block', () => {
+  const tail = '\x60\x60\x60\x60md\n\x60\x60\x60js\n\nlet a = 2'
+  assert.deepEqual(splitStableStreamingText('Intro\n\n' + tail), { stable: 'Intro\n\n', tail })
+})
+
+test('final-answer boundaries survive completion, even without a tool between phases', () => {
+  const intro = phasedText('Inspecting the files', 'commentary')
+  const result = phasedText('Report', 'final_answer')
+  assert.deepEqual(partitionAssistantParts([intro, result], false), { workParts: [intro], visibleParts: [result] })
+})
+
+test('a terminal error remains visible even if provider events follow it', () => {
+  const error: Part = { type: 'error', message: 'Stopped' }
+  const command = tool('file', 'failed')
+  assert.deepEqual(partitionAssistantParts([error, command], false), { workParts: [command], visibleParts: [error] })
+})
