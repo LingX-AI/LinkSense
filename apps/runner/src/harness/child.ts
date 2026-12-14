@@ -50,7 +50,7 @@ try {
   if (first.type !== "open") throw new Error("Unexpected first harness frame");
   const {
     harness, contextWindow, resumeFrom, bootstrapDir, startupProbe, toolEnvironment,
-    readableAttachmentPaths, ...configuration
+    readableAttachmentPaths, collaborationMode, goal, ...configuration
   } = first;
   void (async () => {
     let sentPrompt = false;
@@ -66,6 +66,14 @@ try {
 
   const sessionInput = {
     ...configuration,
+    ...(collaborationMode === undefined ? {} : { collaborationMode }),
+    ...(goal === undefined ? {} : {
+      goal: {
+        objective: goal.objective,
+        ...(goal.tokenBudget === undefined ? {} : { tokenBudget: goal.tokenBudget }),
+      },
+    }),
+    ...(readableAttachmentPaths === undefined ? {} : { readableAttachmentPaths }),
     ...(startupProbe ? {} : { nativeHistoryPath: join(configuration.runtimeHome, harnessNativeHistoryFile) }),
     ...(contextWindow === undefined ? {} : { contextWindow }),
     ...(resumeFrom === undefined ? {} : { resumeFrom }),
@@ -84,7 +92,6 @@ try {
   const { session, model } = harness === "pi"
     ? await (await import("@linksense/ai-adapter/pi-session")).openPiSession({
         ...sessionInput,
-        ...(readableAttachmentPaths === undefined ? {} : { readableAttachmentPaths }),
         ...(coreMcpServers === undefined ? {} : { mcpServers: coreMcpServers }),
       })
     : await (await import("@linksense/ai-adapter/dsh-session")).openDshSession({
@@ -164,7 +171,10 @@ try {
             });
           }
         } else if (part.type === "finish") {
-          finished = part.finishReason.unified === "stop" || part.finishReason.unified === "length";
+          // A truncated draft is neither an approvable plan nor a decision
+          // to authorize another Goal round, even if it contains a marker.
+          finished = part.finishReason.unified === "stop" ||
+            (part.finishReason.unified === "length" && collaborationMode !== "plan" && !goal);
         } else if (part.type === "tool-call") {
           reportTool(part.toolCallId, "started", toolActivityKind(part.toolName));
         } else if (part.type === "tool-result") {

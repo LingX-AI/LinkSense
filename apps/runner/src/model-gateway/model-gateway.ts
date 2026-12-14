@@ -6,6 +6,7 @@ import {
   type ServerResponse,
 } from "node:http";
 import type { Duplex } from "node:stream";
+import { harnessPlanToolNames } from "../harness/plan-tools.js";
 import { UpstreamLatency } from "./latency.js";
 
 import { countTokens } from "gpt-tokenizer/encoding/cl100k_base";
@@ -111,15 +112,24 @@ const CONTEXT_LENGTH_EXCEEDED_MESSAGE =
 
 type JsonObject = Record<string, unknown>;
 
+function restrictHarnessPlanTools(body: JsonObject): void {
+  const tools = Array.isArray(body.tools) ? body.tools.filter((tool: unknown) =>
+    isRecord(tool) && tool.type === "function" && typeof tool.name === "string" &&
+    harnessPlanToolNames.has(tool.name)) : [];
+  body.tools = tools;
+  if (body.tool_choice !== "none") body.tool_choice = tools.length ? "auto" : "none";
+  if (!tools.length) delete body.parallel_tool_calls;
+}
+
 export type ModelGatewayLeaseInput = {
   /**
    * `none` is for runtimes that never expose executable tools to inference.
    * Builtin tools of Pi and DSH are passed through like Codex's; their
    * execution is governed by the harness permission mode and the Worker.
    */
-  toolPolicy?: "none" | "harness-builtin";
+  toolPolicy?: "none" | "harness-builtin" | "harness-plan";
   /** Per-request metering for runtimes that do not emit Codex token snapshots. */
-  onHarnessUsage?: (capture: RunnerHarnessUsage) => Promise<void>;
+  onHarnessUsage?: (capture: RunnerHarnessUsage, status: "completed" | "incomplete") => Promise<void>;
   conversationId: string;
   ownerId: string;
   revision: number;
@@ -1147,6 +1157,7 @@ export class ModelGateway implements ModelGatewayRuntime {
       source.client_metadata,
     );
     source = extractionRequestBody(source, authorizedLease, operation);
+    if (authorizedLease.toolPolicy === "harness-plan") restrictHarnessPlanTools(source);
     if (authorizedLease.toolPolicy === "none") {
       source.tools = [];
       source.tool_choice = "none";
@@ -1401,6 +1412,7 @@ export class ModelGateway implements ModelGatewayRuntime {
         throw new GatewayHttpError(403, "model_not_authorized");
       }
       body = extractionRequestBody(body, authorizedLease, context.memoryOperation);
+      if (authorizedLease.toolPolicy === "harness-plan") restrictHarnessPlanTools(body);
       if (authorizedLease.toolPolicy === "none") {
         if (authorizedLease.onHarnessUsage && Array.isArray(body.input) &&
           body.input.some(item => !isRecord(item) ||
@@ -2208,7 +2220,7 @@ export class ModelGateway implements ModelGatewayRuntime {
     if (!lease.onHarnessUsage || !isRecord(payload.response)) return;
     if (eventType === "response.completed" || eventType === "response.incomplete" ||
         (eventType === "response.failed" && readProviderTokenUsage(payload.response))) {
-      await this.captureHarnessUsage(lease, requestBody, payload.response, context);
+      await this.captureHarnessUsage(lease, requestBody, payload.response, context, eventType);
     }
   }
 
@@ -2217,8 +2229,12 @@ export class ModelGateway implements ModelGatewayRuntime {
     requestBody: JsonObject,
     completedResponse: JsonObject,
     context: ModelGatewayRequestContext,
+    eventType?: string,
   ): Promise<void> {
     if (!lease.onHarnessUsage || context.harnessUsageCaptured) return;
+    const incomplete = eventType === "response.incomplete" || eventType === "response.failed" ||
+      completedResponse.status === "incomplete" || completedResponse.status === "failed" ||
+      completedResponse.incomplete_details != null;
     const providerUsage = readProviderTokenUsage(completedResponse);
     await lease.onHarnessUsage({
       request_id: context.requestId,
@@ -2227,7 +2243,7 @@ export class ModelGateway implements ModelGatewayRuntime {
       token_usage: providerUsage ?? estimateTokenUsage(requestBody, completedResponse),
       pricing: lease.pricing,
       observed_at: new Date().toISOString(),
-    });
+    }, incomplete ? "incomplete" : "completed");
     context.harnessUsageCaptured = true;
   }
 

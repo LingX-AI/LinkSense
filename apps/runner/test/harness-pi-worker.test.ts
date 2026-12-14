@@ -42,7 +42,7 @@ const inferenceSchema = z.object({
   })),
 });
 
-it("runs real Pi turns alongside Codex receipt routing, with masking, cold resume, and cancellation", { timeout: 25_000 }, async () => {
+it("runs real Pi turns alongside Codex receipt routing, with masking, cold resume, cancellation, Plan and Goal", { timeout: 60_000 }, async () => {
   const root = await mkdtemp(join(tmpdir(), "linksense-pi-worker-test-"));
   const logger = pino({ enabled: false });
   const ownerId = randomUUID();
@@ -70,7 +70,12 @@ it("runs real Pi turns alongside Codex receipt routing, with masking, cold resum
       expect(masked).toBeDefined();
       const holdOpen = requests.length === 2;
       if (holdOpen) response.once("close", () => { interruptedUpstream = true; });
-      responsesStream(response, requests.length, holdOpen ? "partial" : `Pi reply ${masked}`, holdOpen);
+      const reply = requests.length === 4
+        ? "<proposed_plan>\n# Test\n## Scope\nTest\n## Steps\nRead\n## Acceptance\nVerify\n## Defaults\nLocal\n</proposed_plan>"
+        : requests.length === 6 || requests.length === 7
+          ? "Finished\n<goal_outcome>complete</goal_outcome>"
+          : `Pi reply ${masked}`;
+      responsesStream(response, requests.length, holdOpen ? "partial" : reply, holdOpen, requests.length === 7);
     })().catch((error: unknown) => {
       errors.push(error);
       response.writeHead(400).end();
@@ -153,7 +158,14 @@ it("runs real Pi turns alongside Codex receipt routing, with masking, cold resum
       expect(mismatch.statusCode).toBe(409);
       expect(mismatch.json()).toEqual({ error_code: "RUNNER_HARNESS_MISMATCH" });
     }
-    expect((await worker.inject({ ...start, payload: { ...first, goal: { objective: "not supported" } } })).statusCode).toBe(400);
+    const approval = { ...first.context, approvedPlanImplementation: true, userInput: "Implement the plan." };
+    for (const payload of [
+      { ...first, goal: { objective: "mutually exclusive" }, collaborationMode: "plan" },
+      { ...first, context: approval },
+      { ...first, context: { ...first.context, approvedPlanText: "out of band" } },
+      { ...first, context: { ...approval, approvedPlanText: "A plan" }, collaborationMode: "plan" },
+      { ...first, context: { ...approval, approvedPlanText: "A plan" }, goal: { objective: "no mixed goals" } },
+    ]) expect((await worker.inject({ ...start, payload })).statusCode).toBe(400);
     for (const nativeRoute of ["turns/steer", "goal/get", "fork", "reconcile", "runtime/prewarm"]) {
       const refused = await worker.inject({ method: "POST", url: `${url}/${nativeRoute}`, headers, payload: {} });
       expect(refused.json()).toEqual({ error_code: "AI_HARNESS_UNSUPPORTED" });
@@ -278,6 +290,49 @@ it("runs real Pi turns alongside Codex receipt routing, with masking, cold resum
     }, { timeout: 10_000 });
     expect(requests).toHaveLength(3);
     expect(JSON.stringify(requests[2]?.input)).toContain(applicationInstructions);
+
+    const approvedPlanText = "# Test\n## Scope\nTest\n## Steps\nRead\n## Acceptance\nVerify\n## Defaults\nLocal";
+    for (const turn of [
+      { ...first, collaborationMode: "plan", projectionTurnId: randomUUID() },
+      { ...first, context: { ...approval, approvedPlanText }, projectionTurnId: randomUUID() },
+      { ...first, goal: { objective: "Verify result", tokenBudget: 1000 }, projectionTurnId: randomUUID() },
+    ]) {
+      expect((await worker.inject({ ...start, payload: turn })).statusCode).toBe(202);
+      await vi.waitFor(() => {
+        expect(errors).toEqual([]);
+        expect(events.find(event => event.turnId === turn.projectionTurnId && event.eventType === "conversation.status.changed"))
+          .toMatchObject({ payload: { turn_status: "completed" } });
+      }, { timeout: 10_000 });
+      const current = events.filter(event => event.turnId === turn.projectionTurnId);
+      if ("collaborationMode" in turn || "goal" in turn) {
+        expect(current.some(event => event.eventType === "conversation.message.delta")).toBe(false);
+        expect(current.find(event => event.eventType === "conversation.message.completed"))
+          .toMatchObject({ payload: { text: "goal" in turn ? "Finished" : approvedPlanText } });
+      }
+      if ("goal" in turn) {
+        expect(current.at(-1)).toMatchObject({ payload: { goal_outcome: "complete" } });
+      }
+    }
+    expect(requests).toHaveLength(6);
+    const planningTools = requests[3]?.tools.map(tool => tool.name);
+    expect(planningTools).toContain("read");
+    expect(planningTools).not.toContain("write");
+    expect(requests[4]?.tools.map(tool => tool.name)).toContain("write");
+    expect(JSON.stringify(requests[4]?.input.at(-1))).toContain("Implement the plan.");
+    expect(JSON.stringify(requests[4]?.input.at(-1))).toContain("## Acceptance");
+    expect(JSON.stringify(requests[5]?.input.at(-1))).toContain("Verify result");
+
+    // A provider can cut off immediately after a valid-looking marker. Never
+    // seal such a draft as successful, replay it or request a continuation.
+    const truncated = { ...first, goal: { objective: "Verify another result" }, projectionTurnId: randomUUID() };
+    expect((await worker.inject({ ...start, payload: truncated })).statusCode).toBe(202);
+    await vi.waitFor(() => {
+      expect(errors).toEqual([]);
+      expect(events.filter(event => event.turnId === truncated.projectionTurnId && event.visibility === "user_visible"))
+        .toMatchObject([{ eventType: "conversation.status.changed", payload: { turn_status: "failed" } }]);
+    }, { timeout: 10_000 });
+    expect(events.at(-1)).not.toHaveProperty("payload.goal_outcome");
+    expect(requests).toHaveLength(7);
     const release = await pool.reserveHarnessProcessSlot(1);
     await release();
     const removed = await worker.inject({ method: "DELETE", url: `${url}/runtime`, headers: headerless });
@@ -293,7 +348,7 @@ it("runs real Pi turns alongside Codex receipt routing, with masking, cold resum
   }
 });
 
-function responsesStream(response: ServerResponse, sequenceId: number, text: string, holdOpen: boolean): void {
+function responsesStream(response: ServerResponse, sequenceId: number, text: string, holdOpen: boolean, truncated: boolean): void {
   response.writeHead(200, { "content-type": "text/event-stream" });
   let sequence = 0;
   const send = (type: string, fields: object) =>
@@ -313,9 +368,10 @@ function responsesStream(response: ServerResponse, sequenceId: number, text: str
   send("response.output_text.done", { ...location, text });
   send("response.content_part.done", { ...location, part });
   send("response.output_item.done", { output_index: 0, item: completed });
-  send("response.completed", {
+  send(truncated ? "response.incomplete" : "response.completed", {
     response: {
-      ...base, output: [completed], status: "completed",
+      ...base, output: [completed], status: truncated ? "incomplete" : "completed",
+      ...(truncated ? { incomplete_details: { reason: "max_output_tokens" } } : {}),
       usage: { input_tokens: 11, output_tokens: 5, total_tokens: 16 },
     },
   });

@@ -29,6 +29,7 @@ import type {
   CoreMcpToolCall,
   CoreMcpToolModule,
 } from "./core-service-module.js"
+import { harnessPlanModules } from "../harness/plan-tools.js"
 
 const collaborationModeSchema = z.enum(["default", "plan"])
 
@@ -100,10 +101,9 @@ export function createCoreMcpRegistry(
     workspaceRoot: input.workspaceRoot ?? process.cwd(),
     fetch: input.fetch ?? globalThis.fetch,
   }
-  const definitions = [
-    ...coreMcpModuleRegistry,
-    ...(input.extraModules ?? []),
-  ].filter((definition) => definition.modes.includes(mode))
+  const definitions = mode === "plan" && environment.LINKSENSE_CORE_TOOL_PROFILE === "harness"
+    ? harnessPlanModules
+    : [...coreMcpModuleRegistry, ...(input.extraModules ?? [])].filter((definition) => definition.modes.includes(mode))
   const unavailable = new Set(input.unavailableToolNames ?? [])
   const modules = definitions.map((definition) => definition.create(context))
   const toolsByName = new Map<string, CoreMcpToolModule>()

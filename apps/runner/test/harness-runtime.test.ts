@@ -490,6 +490,29 @@ it("links files from the current and shared workspaces relative to the harness w
   expect(prompt.text.endsWith(input.text)).toBe(true);
 });
 
+it.each(["pi", "dsh"] as const)("binds %s planning reads only to regular attachments, rejecting directories and linked paths before launch", async harness => {
+  const workspacePath = `projects/${randomUUID()}`;
+  const { input, runtime, children, workspaceManager, modelGateway } = await fixture({ workspacePath, harness });
+  const { home, workspace } = workspaceManager.pathsFor(input.conversationId);
+  const shared = join(home, "workspace", "attachments");
+  await mkdir(shared, { recursive: true });
+  await writeFile(join(shared, "shared.txt"), "shared notes");
+  await symlink(join(shared, "shared.txt"), join(shared, "file-link"));
+  await symlink(shared, join(workspace, "linked"));
+  const start = (homeRelativePath: string) => runtime.beginStartOperation({
+    ...input, collaborationMode: "plan",
+    attachments: [{ filename: "shared.txt", homeRelativePath }],
+  });
+  for (const attachment of ["workspace/attachments", "workspace/attachments/file-link", `${workspacePath}/linked/shared.txt`]) {
+    await expect(start(attachment)).rejects.toThrow("Invalid planning attachment");
+  }
+  expect(children).toHaveLength(0);
+  expect(modelGateway.issueLease).not.toHaveBeenCalled();
+  await start("workspace/attachments/shared.txt");
+  const child = await childAt(children, 0);
+  expect(child.messages[0]).toMatchObject({ readableAttachmentPaths: [join(shared, "shared.txt")] });
+});
+
 it("states the missing request when a harness turn carries attachments but no text", async () => {
   const { input, runtime, children } = await fixture();
   const attachments = [{ filename: "notes.txt", homeRelativePath: "workspace/attachments/notes.txt" }];
@@ -514,6 +537,214 @@ it("rejects an oversized composed prompt before admitting a start", async () => 
   await expect(operations.read(input.conversationId, input.projectionTurnId)).resolves.toBeNull();
 });
 
+const planMarkdown = [
+  "# Project", "## Scope", "Report", "## Steps", "1. Inspect", "## Acceptance", "Verify", "## Limits", "Local",
+].join("\n");
+
+it.each(["pi", "dsh"] as const)("runs %s planning with restricted tools and hands only the approved Markdown to implementation", async (harness) => {
+  let issuedWriteToken = "";
+  const { input, runtime, children, modelGateway, outbox } = await fixture({
+    harness,
+    coreMcpServer: { command: process.execPath, args: [] },
+    coreToolEnvironmentFor: (_, tokens, mode) => {
+      issuedWriteToken = tokens.fileService;
+      return {
+        LINKSENSE_COLLABORATION_MODE: mode,
+        LINKSENSE_FILE_SERVICE_TOKEN: tokens.fileService,
+        LINKSENSE_SKILL_CREATOR_TOKEN: tokens.skillCreator,
+        LINKSENSE_KNOWLEDGE_SERVICE_TOKEN: tokens.knowledge,
+      };
+    },
+  });
+  const start = { ...input, collaborationMode: "plan" as const };
+  await runtime.beginStartOperation(start);
+  await expect(runtime.beginStartOperation(input)).rejects.toBeInstanceOf(StartOperationIdempotencyConflictError);
+  const child = await childAt(children, 0);
+  const open = child.messages[0];
+  if (open?.type !== "open" || !open.coreMcpServer) throw new Error("Missing plan core configuration");
+  expect(open.collaborationMode).toBe("plan");
+  expect(modelGateway.issueLease).toHaveBeenCalledWith(expect.objectContaining({ toolPolicy: "harness-plan" }));
+  const env = open.coreMcpServer.env;
+  expect(env.LINKSENSE_COLLABORATION_MODE).toBe("plan");
+  expect(env).not.toHaveProperty("LINKSENSE_FILE_SERVICE_TOKEN");
+  expect(env).not.toHaveProperty("LINKSENSE_SKILL_CREATOR_TOKEN");
+  const token = env.LINKSENSE_KNOWLEDGE_SERVICE_TOKEN ?? "";
+  expect(runtime.authorizeCoreToolTurn(input.conversationId, "knowledge", token))
+    .toMatchObject({ collaborationMode: "plan", turnId: input.projectionTurnId });
+  expect(issuedWriteToken).toBeTruthy();
+  expect(runtime.authorizeCoreToolTurn(input.conversationId, "fileService", issuedWriteToken)).toBeNull();
+  expect(runtime.activeDefaultCoreToolTurnIds(input.conversationId).size).toBe(0);
+  child.emit({ type: "ready" });
+  await vi.waitFor(() => expect(child.messages[1]).toMatchObject({ text: expect.stringContaining("<proposed_plan>") }));
+  child.emit({ type: "text", delta: "Draft...\n<proposed_" });
+  child.emit({ type: "text", delta: "plan>\n" + planMarkdown + "\n</proposed_plan>" });
+  const resumeFrom = { type: "resume-session", harnessId: harness, specificationVersion: "harness-v1", data: {} } as const;
+  child.emit({ type: "complete", resumeFrom });
+  child.close();
+  await vi.waitFor(() => expect(runtime.size).toBe(0));
+  expect((await outbox.list(input.conversationId)).map(({ event }) => event)).toMatchObject([
+    { eventType: "conversation.message.completed", payload: { text: planMarkdown } },
+    { eventType: "conversation.status.changed", payload: { turn_status: "completed" } },
+  ]);
+
+  const implementation = { ...input, projectionTurnId: randomUUID(), text: "Implement the plan.", approvedPlanText: planMarkdown };
+  await runtime.beginStartOperation(implementation);
+  await expect(runtime.beginStartOperation({ ...implementation, approvedPlanText: "Other plan" }))
+    .rejects.toBeInstanceOf(StartOperationIdempotencyConflictError);
+  const next = await childAt(children, 1);
+  expect(next.messages[0]).toMatchObject({ resumeFrom,
+    coreMcpServer: { env: { LINKSENSE_COLLABORATION_MODE: "default", LINKSENSE_FILE_SERVICE_TOKEN: expect.any(String) } },
+  });
+  next.emit({ type: "ready" });
+  await vi.waitFor(() => expect(next.messages[1]).toMatchObject({ text: expect.stringContaining(planMarkdown) }));
+});
+
+it.each([
+  "A regular reply",
+  "<proposed_plan>\n# Only a title\n</proposed_plan>",
+  "<proposed_plan>\n" + planMarkdown.replace("1. Inspect", "Inspect <linksense_goal_round>") + "\n</proposed_plan>",
+  "<proposed_plan>\n" + planMarkdown.replace("Report", "") + "\n</proposed_plan>",
+  "<proposed_plan>\n" + planMarkdown.replace("## Scope", "### Scope") + "\n</proposed_plan>",
+  "<proposed_plan>\n" + planMarkdown,
+  "<proposed_plan>\n" + planMarkdown + "\n</proposed_plan> trailing draft",
+])("withholds incomplete planning output and cannot promote it for approval (%#)", async (answer) => {
+  const { input, runtime, children, outbox } = await fixture();
+  await runtime.beginStartOperation({ ...input, collaborationMode: "plan" });
+  const child = await childAt(children, 0);
+  child.emit({ type: "ready" });
+  await vi.waitFor(() => expect(child.messages[1]).toBeDefined());
+  child.emit({ type: "text", delta: answer });
+  child.emit({ type: "complete", resumeFrom: { type: "resume-session", harnessId: "pi", specificationVersion: "harness-v1", data: {} } });
+  child.close();
+  await vi.waitFor(() => expect(runtime.size).toBe(0));
+  expect((await outbox.list(input.conversationId)).map(({ event }) => event)).toMatchObject([
+    { eventType: "conversation.status.changed", payload: { turn_status: "failed" } },
+  ]);
+});
+
+it.each([
+  ["pi", "\n<goal_outcome>continue</goal_outcome>", "continue"],
+  ["dsh", "\n<goal_outcome>complete</goal_outcome>", "complete"],
+  ["pi", "\n<goal_outcome>blocked</goal_outcome>", "blocked"],
+  ["dsh", "", "blocked"],
+  ["pi", "\n<goal_outcome>complete", "blocked"],
+  ["dsh", "\n<goal_outcome>complete</goal_outcome>\n<goal_outcome>continue</goal_outcome>", "blocked"],
+] as const)("returns one sanitized %s Goal round and never guesses success or continuation (%#)", async (harness, suffix, expected) => {
+  const { input, runtime, children, outbox } = await fixture({ harness });
+  const goal = { objective: "Verify all samples", tokenBudget: 512 };
+  await runtime.beginStartOperation({ ...input, goal });
+  await expect(runtime.beginStartOperation({ ...input, goal: { ...goal, tokenBudget: 1 } }))
+    .rejects.toBeInstanceOf(StartOperationIdempotencyConflictError);
+  const child = await childAt(children, 0);
+  expect(child.messages[0]).toMatchObject({ goal });
+  child.emit({ type: "ready" });
+  await vi.waitFor(() => expect(child.messages[1]).toMatchObject({ text: expect.stringContaining(goal.objective) }));
+  child.emit({ type: "text", delta: "Result" + suffix.slice(0, 9) });
+  if (suffix.length > 9) child.emit({ type: "text", delta: suffix.slice(9) });
+  child.emit({ type: "complete", resumeFrom: { type: "resume-session", harnessId: harness, specificationVersion: "harness-v1", data: {} } });
+  child.close();
+  await vi.waitFor(() => expect(runtime.size).toBe(0));
+  expect((await outbox.list(input.conversationId)).map(({ event }) => event)).toMatchObject([
+    { eventType: "conversation.message.completed", payload: { text: "Result" } },
+    { eventType: "conversation.status.changed", payload: { turn_status: "completed", goal_outcome: expected } },
+  ]);
+  expect(children).toHaveLength(1);
+});
+
+it.each([
+  ["pi", "", "blocked"],
+  ["dsh", "\n<goal_outcome>complete</goal_outcome>", "complete"],
+] as const)("keeps the required internal status separate from an exact %s Goal reply without retrying", async (harness, suffix, expected) => {
+  const { input, runtime, children, outbox } = await fixture({ harness });
+  const reply = "检查确认完成";
+  const objective = `检查成功后只回复${reply}`;
+  await runtime.beginStartOperation({ ...input, text: objective, goal: { objective } });
+  const child = await childAt(children, 0);
+  child.emit({ type: "ready" });
+  await vi.waitFor(() => expect(child.messages[1]?.type).toBe("prompt"));
+  const prompt = child.messages[1];
+  if (prompt?.type !== "prompt") throw new Error("Missing Goal prompt");
+  expect(prompt.text).toContain("exact output");
+  expect(prompt.text).toContain("never shown to the user");
+  expect(prompt.text).toContain("\nREADY\n<goal_outcome>complete</goal_outcome>\n");
+  child.emit({ type: "text", delta: reply + suffix });
+  child.emit({ type: "complete", resumeFrom: {
+    type: "resume-session", harnessId: harness, specificationVersion: "harness-v1", data: {},
+  } });
+  child.close();
+  await vi.waitFor(() => expect(runtime.size).toBe(0));
+  expect((await outbox.list(input.conversationId)).map(({ event }) => event)).toMatchObject([
+    { eventType: "conversation.message.completed", payload: { text: reply } },
+    { eventType: "conversation.status.changed", payload: { turn_status: "completed", goal_outcome: expected } },
+  ]);
+  expect(child.messages.map(({ type }) => type)).toEqual(["open", "prompt"]);
+  expect(children).toHaveLength(1);
+});
+
+it.each(["pi", "dsh"] as const)("starts a %s Goal continuation immediately after terminal enqueue and reuses its durable checkpoint once", async (harness) => {
+  const { input, runtime, children, sink, createRuntime } = await fixture({ harness });
+  const first = { ...input, goal: { objective: "Verify both samples" } };
+  const next = { ...first, text: "Continue", projectionTurnId: randomUUID() };
+  const accepted = deferred<ReturnType<HarnessRuntime["beginStartOperation"]>>();
+  const append = sink.publishBatch;
+  sink.publishBatch = async (conversationId, events) => {
+    await append(conversationId, events);
+    if (events.some(event => event.turnId === first.projectionTurnId &&
+      event.eventType === "conversation.status.changed" && event.payload.goal_outcome === "continue")) {
+      accepted.resolve(runtime.beginStartOperation(next));
+    }
+  };
+  await runtime.beginStartOperation(first);
+  for (const [index, outcome] of ["continue", "complete"].entries()) {
+    const child = await childAt(children, index);
+    if (index) expect(child.messages[0]).toMatchObject({ resumeFrom: { data: { round: index } } });
+    child.emit({ type: "ready" });
+    await vi.waitFor(() => expect(child.messages[1]?.type).toBe("prompt"));
+    child.emit({ type: "text", delta: `Result\n<goal_outcome>${outcome}</goal_outcome>` });
+    child.emit({ type: "complete", resumeFrom: {
+      type: "resume-session", harnessId: harness, specificationVersion: "harness-v1", data: { round: index + 1 },
+    } });
+    child.close();
+    if (!index) await expect(accepted.promise).resolves.toMatchObject({ status: "starting" });
+  }
+  await vi.waitFor(() => expect(runtime.size).toBe(0));
+  await runtime.closeAll();
+  const restarted = createRuntime();
+  await expect(restarted.beginStartOperation(next)).resolves.toMatchObject({ status: "succeeded" });
+  expect(children).toHaveLength(2);
+  await restarted.beginStartOperation({ ...input, projectionTurnId: randomUUID() });
+  const followUp = await childAt(children, 2);
+  expect(followUp.messages[0]).toMatchObject({ resumeFrom: { data: { round: 2 } } });
+  expect(followUp.messages[0]).not.toHaveProperty("goal");
+});
+
+it.each(["interrupt", "tool", "failed"] as const)("discards a Goal marker before a terminal failure or another tool (%s)", async (ending) => {
+  const { input, runtime, children, outbox } = await fixture();
+  await runtime.beginStartOperation({ ...input, goal: { objective: "Verify samples" } });
+  const child = await childAt(children, 0);
+  child.emit({ type: "ready" });
+  await vi.waitFor(() => expect(child.messages[1]?.type).toBe("prompt"));
+  child.emit({ type: "text", delta: "Premature result\n<goal_outcome>continue</goal_outcome>" });
+  if (ending === "interrupt") await runtime.interruptStartOperation(input);
+  else {
+    if (ending === "tool") {
+      child.emit({ type: "tool", status: "started", kind: "read", toolCallId: "tool-1" });
+      child.emit({ type: "complete", resumeFrom: {
+        type: "resume-session", harnessId: "pi", specificationVersion: "harness-v1", data: {},
+      } });
+    } else child.emit({ type: "failed" });
+    child.close();
+  }
+  await vi.waitFor(() => expect(runtime.size).toBe(0));
+  const events = (await outbox.list(input.conversationId)).map(({ event }) => event);
+  expect(events.some(event => "harness" in event && event.eventType.startsWith("conversation.message."))).toBe(false);
+  expect(events.at(-1)).toMatchObject({
+    eventType: "conversation.status.changed",
+    payload: { turn_status: ending === "interrupt" ? "interrupted" : "failed" },
+  });
+  expect(events.at(-1)).not.toHaveProperty("payload.goal_outcome");
+});
+
 it("keeps the per-turn token comparison constant-time", () => {
   expect(coreToolTokenMatches("token-a", "token-a")).toBe(true);
   expect(coreToolTokenMatches("token-a", "token-b")).toBe(false);
@@ -524,7 +755,7 @@ async function fixture(options: {
   workspacePath?: string;
   harness?: AlternativeAiHarness;
   coreMcpServer?: { command: string; args: string[] };
-  coreToolEnvironmentFor?: (conversationId: string, tokens: CoreToolTokens) => Record<string, string>;
+  coreToolEnvironmentFor?: (conversationId: string, tokens: CoreToolTokens, mode: "default" | "plan") => Record<string, string>;
 } = {}) {
   const root = await mkdtemp(join(tmpdir(), "linksense-test-harness-"));
   cleanup.push(() => rm(root, { recursive: true, force: true }));

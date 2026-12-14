@@ -4701,14 +4701,16 @@ export class AppServerProcessPool implements CoreToolTurnAuthorizer {
    * Re-check that the exact turn a tool request started with is still live.
    * Read-only tools keep working in Plan mode, so this accepts either mode.
    */
-  private coreToolTurnStillActive(conversationId: string, turnId: string): boolean {
+  private coreToolTurnStillActive(
+    conversationId: string, turnId: string, service: "webSearch" | "connection", token: string,
+  ): boolean {
     const managed = this.processes.get(conversationId);
     if (managed?.activeTurnId && managed.activeProjectionTurnId === turnId) {
       return true;
     }
     for (const authorizer of this.options.additionalCoreToolAuthorizers ?? []) {
       if (turnId === managed?.activeProjectionTurnId) continue;
-      if (authorizer.activeDefaultCoreToolTurnIds(conversationId).has(turnId)) return true;
+      if (authorizer.authorizeCoreToolTurn(conversationId, service, token)?.turnId === turnId) return true;
     }
     return false;
   }
@@ -4824,7 +4826,7 @@ export class AppServerProcessPool implements CoreToolTurnAuthorizer {
     if (!this.options.eventSink.searchWeb) throw new WebSearchRequestError("WEB_SEARCH_UNAVAILABLE");
     const turnId = turn.turnId;
     const result = await this.options.eventSink.searchWeb({ conversationId, turnId, request, ...(signal ? { signal } : {}) });
-    if (!this.coreToolTurnStillActive(conversationId, turnId)) throw new WebSearchRequestError("WEB_SEARCH_FORBIDDEN");
+    if (!this.coreToolTurnStillActive(conversationId, turnId, "webSearch", token)) throw new WebSearchRequestError("WEB_SEARCH_FORBIDDEN");
     return result;
   }
 
@@ -4972,7 +4974,7 @@ export class AppServerProcessPool implements CoreToolTurnAuthorizer {
     });
     if (!(isConnectionWrite(input)
       ? this.liveCoreToolTurn(conversationId, turnId)
-      : this.coreToolTurnStillActive(conversationId, turnId)))
+      : this.coreToolTurnStillActive(conversationId, turnId, "connection", token)))
       throw new ConnectionRequestError("CONNECTION_ACCESS_DENIED", false, 403);
     return result;
   }

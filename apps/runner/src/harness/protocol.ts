@@ -28,12 +28,19 @@ export const harnessResumeStateSchema = z.strictObject({
   data: z.json(),
 });
 
+export const turnGoalSchema = z.strictObject({
+  objective: z.string().trim().min(1).max(4_000),
+  tokenBudget: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).nullable().optional(),
+});
+
 export const harnessChildInputSchema = z.discriminatedUnion("type", [
   z.strictObject({
     type: z.literal("open"),
     /** Destroys a fresh synthetic session instead of accepting a turn. */
     startupProbe: z.literal(true).optional(),
     harness: alternativeAiHarnessSchema,
+    collaborationMode: z.enum(["default", "plan"]).optional(),
+    goal: turnGoalSchema.optional(),
     sessionId: z.uuid(),
     workspace: z.string().refine(isAbsolute),
     readableAttachmentPaths: z.array(z.string().refine(isAbsolute)).optional(),

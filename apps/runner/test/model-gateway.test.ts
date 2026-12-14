@@ -311,6 +311,53 @@ describe("ModelGateway", () => {
     expect(received[1]).toMatchObject({ tools, tool_choice: "auto", parallel_tool_calls: true });
   });
 
+  it.each(["native_responses", "responses_tool_compat", "chat_completions_bridge"] as const)("filters both native and MCP tools on a %s planning lease, even if a client sends writes", async (protocolMode) => {
+    const received: unknown[] = [];
+    const gateway = await startGateway({ fetch: async (_url, init) => {
+      received.push(JSON.parse(String(init?.body)) as unknown);
+      return Response.json(protocolMode === "chat_completions_bridge"
+        ? { id: "read-only", choices: [{ message: { content: "OK" }, finish_reason: "stop" }] }
+        : { id: "read-only", status: "completed", output: [] });
+    } });
+    const lease = gateway.issueLease({
+      ...leaseMetering, conversationId: "harness-plan", revision: 1,
+      upstreamBaseUrl: "https://provider.example.test/v1", apiKey: "provider-key",
+      protocolMode, model: "model-a", toolPolicy: "harness-plan",
+    });
+    const tools = ["read", "mcp__linksense_core__search_knowledge_base", "write", "bash", "edit",
+      "mcp__linksense_core__register_artifact", "mcp__other__search_knowledge_base"]
+      .map(name => ({ type: "function", name, parameters: { type: "object", properties: {} } }));
+    const response = await requestGateway(gateway, lease.token, {
+      model: "model-a", input: [{ role: "user", content: "plan it" }], tools,
+      tool_choice: { type: "function", name: "write" },
+    });
+    expect(response.status).toBe(200);
+    const expected = tools.slice(0, 2).map(tool =>
+      protocolMode === "chat_completions_bridge" ? { type: "function", function: { name: tool.name } } : tool);
+    expect(received).toMatchObject([{ tools: expected, tool_choice: "auto" }]);
+  });
+
+  it.each(["native_responses", "responses_tool_compat", "chat_completions_bridge"] as const)(
+    "reports provider truncation on a %s harness response without discarding metering or retrying",
+    async protocolMode => {
+      const fetch = vi.fn(async () => Response.json(protocolMode === "chat_completions_bridge"
+        ? { id: "cut", choices: [{ message: { content: "early" }, finish_reason: "length" }] }
+        : { id: "cut", status: "incomplete", incomplete_details: { reason: "max_output_tokens" }, output: [] }));
+      const gateway = await startGateway({ fetch });
+      const onHarnessUsage = vi.fn(async () => {});
+      const lease = gateway.issueLease({
+        ...leaseMetering, conversationId: "truncated-goal", revision: 1,
+        upstreamBaseUrl: "https://provider.example.test/v1", apiKey: "provider-key",
+        protocolMode, model: "model-a", toolPolicy: "harness-builtin", onHarnessUsage,
+      });
+      const response = await requestGateway(gateway, lease.token, { model: "model-a", input: "question" });
+      expect(response.status).toBe(200);
+      await response.text();
+      expect(fetch).toHaveBeenCalledTimes(1);
+      expect(onHarnessUsage).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ model: "model-a" }), "incomplete");
+    },
+  );
+
   it("passes builtin tools and tool results through for Pi and DSH leases", async () => {
     const received: unknown[] = [];
     const gateway = await startGateway({ fetch: async (_url, init) => {

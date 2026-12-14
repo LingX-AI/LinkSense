@@ -1581,6 +1581,31 @@ trust_level = "trusted"
     await pool.closeAll();
   });
 
+  it("keeps a harness Plan web search live only while the same read token is active", async () => {
+    const root = await mkdtemp(join(tmpdir(), "linksense-harness-plan-search-"));
+    roots.push(root);
+    const conversationId = randomUUID();
+    let turnId = randomUUID();
+    const token = issueCoreToolTokens().webSearch;
+    const authorizer: CoreToolTurnAuthorizer = {
+      authorizeCoreToolTurn: (id, service, presented) =>
+        id === conversationId && service === "webSearch" && coreToolTokenMatches(token, presented)
+          ? { turnId, nativeTurnId: null, collaborationMode: "plan" } : null,
+      activeDefaultCoreToolTurnIds: () => new Set(),
+    };
+    const { pool, eventSink } = createStartOperationPool(
+      root, createControlledAppServer().factory, undefined, { additionalCoreToolAuthorizers: [authorizer] },
+    );
+    await expect(pool.searchWeb(conversationId, token, { query: "test" })).resolves.toEqual({});
+    eventSink.searchWeb.mockImplementationOnce(async () => {
+      turnId = randomUUID();
+      return {};
+    });
+    await expect(pool.searchWeb(conversationId, token, { query: "test" }))
+      .rejects.toMatchObject({ code: "WEB_SEARCH_FORBIDDEN" });
+    await pool.closeAll();
+  });
+
   it("refuses core tool writes once Codex reports the turn terminal but before the process closes", async () => {
     const root = await mkdtemp(join(tmpdir(), "linksense-terminal-core-tools-"));
     roots.push(root);

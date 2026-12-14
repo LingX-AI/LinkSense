@@ -19,6 +19,7 @@ import { createLoggerOptions, RunnerLogController } from "./lib/logger.js";
 import { z } from "zod";
 
 import {
+  aiHarnessCapabilities,
   aiHarnessKindSchema,
   alternativeAiHarnessSchema,
   DEFAULT_AI_HARNESS,
@@ -102,8 +103,8 @@ import {
   type SubAgentReadRuntimeInput,
 } from "./process-pool.js";
 import type { HarnessRuntime } from "./harness/runtime.js";
-import { HarnessPromptTooLargeError } from "./harness/runtime.js";
-import { maxHarnessTextCharacters } from "./harness/protocol.js";
+import { HarnessAttachmentBoundaryError, HarnessPromptTooLargeError } from "./harness/runtime.js";
+import { maxHarnessTextCharacters, turnGoalSchema } from "./harness/protocol.js";
 import { RuntimeCleanupError } from "./runtime-cleanup.js";
 import type { StartOperationState } from "./start-operation.js";
 import type { SteerOperationState } from "./steer-operation.js";
@@ -312,23 +313,13 @@ export const startTurnBodySchema = z
     mcpGeneration: capabilityGeneration.default(emptyMcpGeneration),
     codexThreadId: z.string().min(1).nullable().optional(),
     forkFromCodexTurnId: z.string().min(1).optional(),
-    goal: z
-      .strictObject({
-        objective: z.string().trim().min(1).max(4_000),
-        tokenBudget: z
-          .number()
-          .int()
-          .positive()
-          .max(Number.MAX_SAFE_INTEGER)
-          .nullable()
-          .optional(),
-      })
-      .optional(),
+    goal: turnGoalSchema.optional(),
     collaborationMode: z.enum(["default", "plan"]).default("default"),
     modelTransitionSource: modelTransitionSourceSchema.optional(),
     context: z.strictObject({
       userInput: z.string(),
       approvedPlanImplementation: z.literal(true).optional(),
+      approvedPlanText: z.string().trim().min(1).max(maxHarnessTextCharacters).optional(),
       requireFinalResponse: z.boolean().optional(),
       automationExecution: z.literal(true).optional(),
       applicationInstructions: z.string().min(1).max(20_000).optional(),
@@ -351,14 +342,18 @@ export const startTurnBodySchema = z
     modelProvider: modelProviderRuntimeSchema,
   })
   .superRefine((body, context) => {
+    if (body.context.approvedPlanText !== undefined && (!body.harness || !body.context.approvedPlanImplementation)) {
+      context.addIssue({ code: "custom", path: ["context", "approvedPlanText"], message: "approved_plan_text_requires_harness_implementation" });
+    }
     if (body.harness && (
       body.operationKind !== "turn" || body.eventProjectionTurnId ||
-      body.codexThreadId || body.forkFromCodexTurnId || body.goal ||
-      body.collaborationMode !== "default" || body.modelTransitionSource ||
+      body.codexThreadId || body.forkFromCodexTurnId || body.modelTransitionSource ||
+      (body.goal && (body.collaborationMode === "plan" || aiHarnessCapabilities(body.harness).goal === "unsupported")) ||
+      ((body.collaborationMode === "plan" || body.context.approvedPlanImplementation) && aiHarnessCapabilities(body.harness).plan === "unsupported") ||
       body.reasoningEffort === "ultra" || body.modelProvider.memoryExtraction ||
       (body.context.userInput.trim().length === 0 && body.context.attachments.length === 0) ||
       body.context.userInput.length > maxHarnessTextCharacters ||
-      body.context.approvedPlanImplementation || body.context.requireFinalResponse ||
+      (body.context.approvedPlanImplementation && !body.context.approvedPlanText) || body.context.requireFinalResponse ||
       body.context.automationExecution ||
       body.context.officeSelectionContext ||
       body.context.priorityPlugins.length || body.context.prioritySkills.length ||
@@ -446,7 +441,7 @@ export const startTurnBodySchema = z
           message: "approved_plan_implementation_cannot_start_goal",
         });
       }
-      if (!body.codexThreadId) {
+      if (!body.harness && !body.codexThreadId) {
         context.addIssue({
           code: "custom",
           path: ["codexThreadId"],
@@ -2047,6 +2042,14 @@ export function buildRunnerServer(
               expectedRuntimeGeneration: body.expectedRuntimeGeneration,
               appServerProcessLimit: body.appServerProcessLimit,
               text: body.context.userInput,
+              collaborationMode: body.collaborationMode,
+              ...(body.goal === undefined ? {} : {
+                goal: {
+                  objective: body.goal.objective,
+                  ...(body.goal.tokenBudget === undefined ? {} : { tokenBudget: body.goal.tokenBudget }),
+                },
+              }),
+              ...(body.context.approvedPlanText === undefined ? {} : { approvedPlanText: body.context.approvedPlanText }),
               ...(body.context.applicationInstructions === undefined
                 ? {}
                 : { applicationInstructions: body.context.applicationInstructions }),
@@ -2225,7 +2228,7 @@ export function buildRunnerServer(
           .code(operation.status === "starting" ? 202 : 200)
           .send(projectStartOperation(operation));
       } catch (error) {
-        if (error instanceof HarnessPromptTooLargeError) {
+        if (error instanceof HarnessPromptTooLargeError || error instanceof HarnessAttachmentBoundaryError) {
           return reply.code(400).send({ error_code: "RUNNER_TURN_START_INVALID" });
         }
         if (error instanceof StartOperationIdempotencyConflictError) {

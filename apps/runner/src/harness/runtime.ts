@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { chown, mkdtemp, rename, rm } from "node:fs/promises";
+import { chown, lstat, mkdtemp, rename, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, relative, sep } from "node:path";
 import { Readable } from "node:stream";
@@ -8,9 +8,11 @@ import { fileURLToPath } from "node:url";
 
 import {
   AI_HARNESS_TURN_FAILED,
+  completedHarnessGoal,
   RUNNER_EVENT_BATCH_TARGET_BYTES,
   RUNNER_EVENT_OUTBOX_BATCH_MAX_COUNT,
   type AlternativeAiHarness,
+  type HarnessGoalOutcome,
   type RunnerKnowledgeBaseSelection,
   type RunnerHarnessStatus,
   type RunnerHarnessStatusInput,
@@ -46,7 +48,13 @@ import {
   resolveChildPath,
   syncDirectory,
 } from "../workspace/filesystem.js";
-import type { ConversationPaths, WorkspaceManager } from "../workspace/workspace-manager.js";
+import { assertTaskDirectoryParents, type ConversationPaths, type WorkspaceManager } from "../workspace/workspace-manager.js";
+import { harnessPlanEnvironment, harnessPlanServices } from "./plan-tools.js";
+import {
+  completedHarnessPlan,
+  harnessTaskInstructions,
+  type HarnessTaskMode,
+} from "./task-mode.js";
 import { readHarnessCheckpoint, restoreHarnessHistory, stageHarnessCheckpoint, type HarnessCheckpoint } from "./checkpoint.js";
 import {
   harnessChildOutputSchema,
@@ -62,7 +70,7 @@ const childTurnTimeoutMs = 180_000;
 const childCancellationGraceMs = 2_000;
 const probeChildReapTimeoutMs = childCancellationGraceMs + 3_000;
 
-type HarnessStartInput = SealStartOperationInput & Pick<
+type HarnessStartInput = SealStartOperationInput & HarnessTaskMode & Pick<
   StartTurnInput, "appServerProcessLimit" | "model" | "modelProvider" | "reasoningEffort"
 > & {
   text: string;
@@ -71,7 +79,7 @@ type HarnessStartInput = SealStartOperationInput & Pick<
   selectedKnowledgeBases?: RunnerKnowledgeBaseSelection;
 };
 
-type HarnessPromptContext = Pick<
+type HarnessPromptContext = HarnessTaskMode & Pick<
   HarnessStartInput, "text" | "applicationInstructions" | "attachments" | "selectedKnowledgeBases"
 >;
 
@@ -125,13 +133,32 @@ function prepareHarnessPrompt(
     : (input.attachments?.length ?? 0) > 0
       ? "The user attached the files above without a written request. Work out the task from the conversation so far; if it is still unclear, say what you can do with the attachments instead of guessing."
       : "");
+  const instructions = harnessTaskInstructions(input);
+  if (instructions) sections.push(instructions);
   return { text: sections.join("\n\n"), readableAttachmentPaths };
 }
 
 export class HarnessPromptTooLargeError extends Error {}
+export class HarnessAttachmentBoundaryError extends Error {}
+
+// Pi treats every readable path as an allowed root. Only authorize individual
+// files at their declared location, never a directory or symlink target.
+async function validatePlanAttachments(home: string, attachments: NonNullable<HarnessStartInput["attachments"]>): Promise<void> {
+  for (const attachment of attachments) {
+    try {
+      const target = resolveChildPath(home, attachment.homeRelativePath);
+      await assertTaskDirectoryParents(home, target);
+      if (!(await lstat(target)).isFile()) throw new Error("Expected a regular file");
+    } catch {
+      // Do not expose paths or filesystem errors from another project.
+      throw new HarnessAttachmentBoundaryError("Invalid planning attachment");
+    }
+  }
+}
 
 type ActiveTurn = {
   turnId: string;
+  collaborationMode: StartTurnInput["collaborationMode"];
   cancellation: AbortController;
   finishing: boolean;
   done: Promise<void>;
@@ -157,7 +184,9 @@ type HarnessRuntimeOptions = {
    * and per-turn tokens the Codex runtime uses. Omitted only by tests that
    * never exercise core tools.
    */
-  coreToolEnvironmentFor?: (conversationId: string, tokens: CoreToolTokens) => Record<string, string>;
+  coreToolEnvironmentFor?: (
+    conversationId: string, tokens: CoreToolTokens, mode: StartTurnInput["collaborationMode"],
+  ) => Record<string, string>;
   /** The core MCP stdio server every harness launches for its business tools. */
   coreMcpServer?: { command: string; args: string[] };
   /** A protocol peer for tests; production provisions the real pinned runtime child. */
@@ -183,7 +212,7 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
 
   activeDefaultCoreToolTurnIds(conversationId: string): ReadonlySet<string> {
     const run = this.active.get(conversationId);
-    return run && !run.finishing && !run.cancellation.signal.aborted
+    return run && run.collaborationMode === "default" && !run.finishing && !run.cancellation.signal.aborted
       ? new Set([run.turnId])
       : new Set();
   }
@@ -197,8 +226,9 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
     // Tool calls are refused once the turn starts finishing so a late request
     // cannot attach results to a turn that already completed.
     if (!run || run.finishing || run.cancellation.signal.aborted) return null;
+    if (run.collaborationMode === "plan" && !harnessPlanServices.has(service)) return null;
     return coreToolTokenMatches(run.coreToolTokens[service], token)
-      ? { turnId: run.turnId, nativeTurnId: null, collaborationMode: "default" }
+      ? { turnId: run.turnId, nativeTurnId: null, collaborationMode: run.collaborationMode }
       : null;
   }
 
@@ -215,12 +245,19 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
         input.modelProvider.privacyMasking?.revision ?? null,
         input.attachments, input.selectedKnowledgeBases ?? [],
         ...(input.applicationInstructions === undefined ? [] : [input.applicationInstructions]),
+        // Preserve persisted fingerprints of ordinary pre-upgrade turns.
+        ...(input.collaborationMode === "plan" ? [{ collaborationMode: "plan" }] : []),
+        ...(input.goal ? [{ objective: input.goal.objective, tokenBudget: input.goal.tokenBudget ?? null }] : []),
+        ...(input.approvedPlanText ? [{ approvedPlanText: input.approvedPlanText }] : []),
       ])).digest("hex");
       const existing = await this.operations.read(conversationId, projectionTurnId);
       if (existing) return this.existingStart(input, existing, fingerprint);
       const paths = await this.options.workspaceManager.ensureConversation(conversationId);
       if (paths.runtimeGeneration !== expectedRuntimeGeneration) {
         throw new StartOperationRuntimeGenerationMismatchError();
+      }
+      if (input.collaborationMode === "plan" && input.attachments) {
+        await validatePlanAttachments(paths.home, input.attachments);
       }
       const prompt = prepareHarnessPrompt(input, paths);
       if (prompt.text.length > maxHarnessTextCharacters) {
@@ -237,6 +274,7 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
       let releaseReservation: (() => Promise<void>) | undefined;
       const run: ActiveTurn = {
         turnId: projectionTurnId,
+        collaborationMode: input.collaborationMode ?? "default",
         cancellation: new AbortController(),
         finishing: false,
         done,
@@ -397,6 +435,9 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
     let runtimeHome: string | undefined;
     let child: ReturnType<typeof spawnHarnessChild> | undefined;
     let release: (() => void) | undefined;
+    const planning = run.collaborationMode === "plan";
+    const structured = planning || !!input.goal;
+    let goalOutcome: HarnessGoalOutcome | undefined;
     let text = "";
     let outcome: "completed" | "interrupted" | "failed" = "failed";
     let deliveryFailure = false;
@@ -422,30 +463,38 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
         },
         // Pi and DSH advertise their builtin tools and execute them inside
         // the Worker container, under the harness permission mode.
-        toolPolicy: "harness-builtin",
+        toolPolicy: planning ? "harness-plan" : "harness-builtin",
         ...(input.modelProvider.privacyMasking
           ? { privacyMasking: input.modelProvider.privacyMasking } : {}),
-        onHarnessUsage: async (payload) => {
+        onHarnessUsage: async (payload, status) => {
           if (!live || !accepted) throw new Error("Harness is not running");
           await queue.enqueueOperation(() => eventSink.publishBatch(conversationId, [{
             ...base, eventType: "linksense/harness/usage", visibility: "internal_sanitized", payload,
           }]));
+          // Pi can report a normal stop after an upstream response.incomplete.
+          // Preserve usage, but never accept its draft or authorize another round.
+          if (structured && status === "incomplete") runtime.abort();
         },
       });
       release = lease.release;
       lease.setTurnCorrelation({ turnId: projectionTurnId, codexTurnId: null, modelTransitionNonce: null });
       // Pi and DSH work in the task workspace with the same per-user runtime
       // environment Codex receives. Isolation comes from the Worker container.
-      const runtimeEnvironment = await this.options.runtimeEnvironmentForOwner(ownerId);
+      // Planning must not source user shell initialization or resolve helper
+      // binaries through a mutable user toolchain.
+      const runtimeEnvironment: Record<string, string> = planning
+        ? { PATH: `${dirname(process.execPath)}:/usr/bin:/bin` }
+        : await this.options.runtimeEnvironmentForOwner(ownerId);
       signal.throwIfAborted();
       // The core MCP server receives this turn's endpoints and tokens; the
       // runtime authorizes its requests against this same active turn.
       const { coreMcpServer, coreToolEnvironmentFor } = this.options;
-      const coreMcpConfiguration = coreMcpServer && coreToolEnvironmentFor
+      const environment = coreToolEnvironmentFor?.(conversationId, run.coreToolTokens, run.collaborationMode);
+      const coreMcpConfiguration = coreMcpServer && environment
         ? {
             ...coreMcpServer,
             env: {
-              ...coreToolEnvironmentFor(conversationId, run.coreToolTokens),
+              ...(planning ? harnessPlanEnvironment(environment) : environment),
               LINKSENSE_CORE_TOOL_PROFILE: "harness",
               LINKSENSE_CORE_TOOL_WORKSPACE_PATH: relative(
                 this.options.workspaceManager.pathsFor(conversationId).home, taskWorkspace,
@@ -461,7 +510,9 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
       await child.send({
         type: "open", harness, sessionId: conversationId, runtimeHome,
         workspace: taskWorkspace,
-        ...(harness === "pi" && prompt.readableAttachmentPaths.length > 0
+        collaborationMode: run.collaborationMode,
+        ...(input.goal ? { goal: input.goal } : {}),
+        ...((harness === "pi" || planning) && prompt.readableAttachmentPaths.length > 0
           ? { readableAttachmentPaths: prompt.readableAttachmentPaths }
           : {}),
         ...(harness === "dsh" ? { bootstrapDir: dshBootstrapDirectory } : {}),
@@ -505,6 +556,9 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
         } else if (frame.type === "text") {
           text += frame.delta;
           if (text.length > maxHarnessTextCharacters) throw new Error("Harness text is too large");
+          // Structured turns cannot expose drafts, control tags, or an
+          // approval candidate until the final response has been validated.
+          if (structured) continue;
           // Only consecutive text deltas can coalesce; usage closes the batch tail.
           void queue.enqueue({
             ...base, eventType: "conversation.message.delta", visibility: "user_visible",
@@ -521,6 +575,7 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
           clearTimeout(childTimer);
           childTimer = setTimeout(() => runtime.abort(), childCancellationGraceMs);
         } else if (frame.type === "tool") {
+          if (structured && frame.status === "started") text = "";
           // One activity per harness tool call; the sanitized kind maps onto
           // the activity labels the client already renders for Codex.
           void queue.enqueue({
@@ -546,6 +601,12 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
       if ((await child.closed) !== 0 || !checkpoint) throw new Error("Harness child exited without a checkpoint");
       clearTimeout(childTimer);
       childSignal.throwIfAborted();
+      if (planning) text = completedHarnessPlan(text);
+      else if (input.goal) {
+        const result = completedHarnessGoal(text);
+        text = result.text;
+        goalOutcome = result.outcome;
+      }
       const completedCheckpoint = checkpoint;
       await queue.enqueueOperation(async () => {
         childSignal.throwIfAborted();
@@ -588,15 +649,16 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
           live = false;
           await queue.enqueueOperation(() => this.withLock(conversationId, async () => {
             const events: RunnerHarnessTurnEvent[] = [];
-            if (text) events.push({
+            const status = deliveryFailure ? "failed" : outcome;
+            if (text && (!structured || status === "completed")) events.push({
               ...base, eventType: "conversation.message.completed", visibility: "user_visible",
               payload: { schema_version: 1, item_id: projectionTurnId, text },
             });
-            const status = deliveryFailure ? "failed" : outcome;
             events.push({
               ...base, eventType: "conversation.status.changed", visibility: "user_visible",
               payload: {
                 schema_version: 1, turn_status: status,
+                ...(status === "completed" && goalOutcome ? { goal_outcome: goalOutcome } : {}),
                 ...(status === "failed" ? { error_code: AI_HARNESS_TURN_FAILED } : {}),
               },
             });
