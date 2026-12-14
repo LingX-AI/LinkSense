@@ -1,13 +1,13 @@
 export const AI_HARNESS_VERSIONS = {
-  specification: "1.0.208",
+  specification: "1.0.209",
   adapters: {
-    codex: "1.0.210",
-    pi: "1.0.211",
-    dsh: "1.0.148",
+    codex: "1.0.211",
+    pi: "1.0.212",
+    dsh: "1.0.149",
   },
   runtimes: {
-    codex: "0.177.1",
-    pi: "1.9.1",
+    codex: "0.177.4",
+    pi: "1.10.0",
     dsh: "0.2.2-rc.5",
   },
   agUi: "1.0",

@@ -22,11 +22,11 @@
     "typecheck": "tsc -p tsconfig.test.json --noEmit"
   },
   "dependencies": {
-    "@ai-sdk/harness": "1.0.208",
-    "@ai-sdk/harness-acp": "1.0.148",
-    "@ai-sdk/harness-codex": "1.0.210",
-    "@ai-sdk/harness-pi": "1.0.211",
-    "@ai-sdk/provider-utils": "5.0.91",
+    "@ai-sdk/harness": "1.0.209",
+    "@ai-sdk/harness-acp": "1.0.149",
+    "@ai-sdk/harness-codex": "1.0.211",
+    "@ai-sdk/harness-pi": "1.0.212",
+    "@ai-sdk/provider-utils": "5.0.92",
     "@linksense/shared": "workspace:*",
     "zod": "^4.6.7"
   },

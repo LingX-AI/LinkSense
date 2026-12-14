@@ -182,7 +182,7 @@ settings:
   excludeLinksFromLockfile: false
 
 overrides:
-  '@ai-sdk/harness-pi>@earendil-works/pi-coding-agent': 1.9.1
+  '@ai-sdk/harness-pi>@earendil-works/pi-coding-agent': 1.10.0
   '@azure/msal-node@>=5.0.0 <7.1.0': 7.1.0
   '@modelcontextprotocol/sdk@>=1.12.0 <1.32.0': 1.32.0
   follow-redirects@>=1.16.0 <1.16.2: 1.16.2
@@ -228,7 +228,7 @@ overrides:
   exceljs>uuid: 11.1.1
 
 patchedDependencies:
-  '@ai-sdk/harness-codex@1.0.210': 29ea9a2bb22e9b1b0d6a22c4d05f35e4790928d92ec7c563067e315918c7cedd
+  '@ai-sdk/harness-codex@1.0.211': 23756237e7fa0e93b1ec2f05e45af9b0644fe021b97535b5d22686caaad39a04
   '@easyops-cn/docusaurus-search-local@0.55.3': 800fea686fe5507bff31254efd248c4c0442952b5d653b404adcd24a9e65d8be
   '@extend-ai/react-xlsx@0.14.1': 9a8122e54fbc4b5a86920d5c8a680087ba7ba9a6abc4b3edd7a2b78e19d505d9
   '@file-viewer/renderer-spreadsheet@3.3.7': 95f4d3300c0e5033c45e2ddfeeca9215b437b4ecdde4ccab6496f43b30ef7f8f
@@ -1070,20 +1070,20 @@ importers:
   packages/ai-adapter:
     dependencies:
       '@ai-sdk/harness':
-        specifier: 1.0.208
-        version: 1.0.208(ws@8.23.1)(zod@4.6.7)
+        specifier: 1.0.209
+        version: 1.0.209(ws@8.23.1)(zod@4.6.7)
       '@ai-sdk/harness-acp':
-        specifier: 1.0.148
-        version: 1.0.148(zod@4.6.7)
+        specifier: 1.0.149
+        version: 1.0.149(zod@4.6.7)
       '@ai-sdk/harness-codex':
-        specifier: 1.0.210
-        version: 1.0.210(patch_hash=29ea9a2bb22e9b1b0d6a22c4d05f35e4790928d92ec7c563067e315918c7cedd)(zod@4.6.7)
-      '@ai-sdk/harness-pi':
         specifier: 1.0.211
-        version: 1.0.211(@modelcontextprotocol/sdk@1.32.2(supports-color@8.1.1)(zod@4.6.7))(@smithy/signature-v4@5.7.6)(google-auth-library@11.3.4(supports-color@8.1.1))(supports-color@8.1.1)(ws@8.23.1)(zod@4.6.7)
+        version: 1.0.211(patch_hash=23756237e7fa0e93b1ec2f05e45af9b0644fe021b97535b5d22686caaad39a04)(zod@4.6.7)
+      '@ai-sdk/harness-pi':
+        specifier: 1.0.212
+        version: 1.0.212(@modelcontextprotocol/sdk@1.32.2(supports-color@8.1.1)(zod@4.6.7))(@smithy/signature-v4@5.7.6)(google-auth-library@11.3.4(supports-color@8.1.1))(supports-color@8.1.1)(ws@8.23.1)(zod@4.6.7)
       '@ai-sdk/provider-utils':
-        specifier: 5.0.91
-        version: 5.0.91(zod@4.6.7)
+        specifier: 5.0.92
+        version: 5.0.92(zod@4.6.7)
       '@linksense/shared':
         specifier: workspace:*
         version: link:../shared
@@ -1207,8 +1207,8 @@ packages:
     peerDependencies:
       zod: ^3.25.76 || ^4.1.8
 
-  '@ai-sdk/gateway@4.0.166':
-    resolution: {integrity: sha512-lZ3TjNFGISZNg3EkoV9N3AhL/zFu9nhu0Q+sivjY6HXsFxE6z0tm8nyicr02l20F0WGQDe0w7Dn/UA9Fhl2TrQ==}
+  '@ai-sdk/gateway@4.0.167':
+    resolution: {integrity: sha512-VonYPckLc/AtydRUcgEj0NbazkY65uHBcpp/V1KyIPpofIqL+HaP2hjf86qRq7GLPuhDQtoxQi0JUW3rtqipSg==}
     engines: {node: '>=22'}
     peerDependencies:
       zod: ^3.25.76 || ^4.1.8
@@ -1237,26 +1237,26 @@ packages:
     peerDependencies:
       zod: ^3.25.76 || ^4.1.8
 
-  '@ai-sdk/harness-acp@1.0.148':
-    resolution: {integrity: sha512-jVFjwPBagHTEQ+/kYmdTowUl1XB5ekVc2xpCn0tiw5+zQ1dGj19tvzDGhZA6qvTMuVL52agPu96ckgb9bJBudA==}
+  '@ai-sdk/harness-acp@1.0.149':
+    resolution: {integrity: sha512-CO6FLo3NZi75pNlc7uakKNs4KPj/DXrjPWyeUaDr8C8C4pujum3vGXPz98b28Q4/tFz7QQvJl3sZfWpQA0l3yg==}
     engines: {node: '>=22'}
     peerDependencies:
       zod: ^3.25.76 || ^4.1.8
 
-  '@ai-sdk/harness-codex@1.0.210':
-    resolution: {integrity: sha512-z7bZCEqB40hD2O+LZWNurpqNEJl36RixbnrUTohFMhpXPys1nynglrQ0tcw4TUMZDMC7/ryOk/o+nDtLlZ8elw==}
+  '@ai-sdk/harness-codex@1.0.211':
+    resolution: {integrity: sha512-pTzkGKnA2e8LHu7HSIbyd5pE//JO6PH546XPiDWV7nx8xNRTKIDXwwrC+N8jKaJpCUI6bQNK2PAAVsHFykYynQ==}
     engines: {node: '>=22'}
     peerDependencies:
       zod: ^3.25.76 || ^4.1.8
 
-  '@ai-sdk/harness-pi@1.0.211':
-    resolution: {integrity: sha512-vdPFSTBWGppjJf/aWyBOQsLxp4AeEHC3f3yBgf/NB1JAbWn5UzFY+pRLe2jmh1DYWjpIHGf28xw31LrfOVGu2Q==}
+  '@ai-sdk/harness-pi@1.0.212':
+    resolution: {integrity: sha512-9HbuC4HdZg4qtTCG+OMh6jJjikSOEfgOBE3O0hRYQ1dpuVNm7OLxBHAjov5fEIIInPc3WRgOPr/fuZyJC+l5XA==}
     engines: {node: '>=22'}
     peerDependencies:
       zod: ^3.25.76 || ^4.1.8
 
-  '@ai-sdk/harness@1.0.208':
-    resolution: {integrity: sha512-0RsQnu/UZhatxGabcppzUB5k1zzbmdMCDAyst2E0gPIrawof6ttJcrGvuGIaH67dHwJCVEQ+WivqMU9lHnMe2A==}
+  '@ai-sdk/harness@1.0.209':
+    resolution: {integrity: sha512-2oBtJnqDWSu9nkQ7NW68A20TXWHY9KkDWQMXJczwIrWnALDxFL0VGDjiR074wRQu8EjQhxNf/+YJC87lWMxW9g==}
     engines: {node: '>=22'}
     peerDependencies:
       ws: ^8.21.0
@@ -1283,8 +1283,8 @@ packages:
     peerDependencies:
       zod: ^3.25.76 || ^4.1.8
 
-  '@ai-sdk/provider-utils@5.0.91':
-    resolution: {integrity: sha512-gNjTUeXwwvVjZuHLl8jYBmrimK8Z8ah7ZoLkZmvDlHXImUEvMfMKT3S2rQRG1jBPxXXRYFygmC5X1cNoeUnSTg==}
+  '@ai-sdk/provider-utils@5.0.92':
+    resolution: {integrity: sha512-Eg94P7wF2/iaVn5hYcpbfCbvy+6PO9e7srTQS9+6sx/rXyzcP00iOrTz4inRjfsV5m+csThYt5jg6WR04GLY/g==}
     engines: {node: '>=22'}
     peerDependencies:
       zod: ^3.25.76 || ^4.1.8
@@ -2870,38 +2870,38 @@ packages:
   '@dukelib/sheets-wasm@0.1.19':
     resolution: {integrity: sha512-1BDUOuGdaRvSpf2ZOjNlukveoAL7Ycms7dO7e+hSTMj5J/nnEzkZ16mKhUhVnAyR2osN896t4chtQirR2Qo2SQ==}
 
-  '@earendil-works/pi-agent-core@1.9.1':
-    resolution: {integrity: sha512-CYdxI3X4+q3SBQ4ry/hybpkTr/7SO+EwcWBYgd1pfxfsjazum/u580A/qVU80TC70urepi/h/BmEc0xKy8p6Bw==}
+  '@earendil-works/pi-agent-core@1.10.0':
+    resolution: {integrity: sha512-dxsOeeJIWmTJyWPFvQkfCZcQCLlmqcmRRNnxjzJ6RbgedqqPqs1XfxyXgKd1zllgk7oXAk54Iw6tFb+1F6GC5g==}
     engines: {node: '>=22.19.0'}
 
-  '@earendil-works/pi-ai@1.9.1':
-    resolution: {integrity: sha512-FggSmghKAXQ6eV+Miyh92BND/T8/4ovgffeQfdylMNHtu9Rfw06ziRUtPhByNKPGKnOphytIyrHzFZZl6pkLdQ==}
-    engines: {node: '>=22.19.0'}
-    hasBin: true
-
-  '@earendil-works/pi-codemode@1.9.1':
-    resolution: {integrity: sha512-hl5xmJAuHgJFcn/5L3TXqu3ylsJDyskHrwGEQXDt9YLE7PB6764hwUrkjyrc9XaD30Cs/bO+rwy99fFlW3Fg8w==}
-    engines: {node: '>=22.19.0'}
-
-  '@earendil-works/pi-coding-agent@1.9.1':
-    resolution: {integrity: sha512-IAzHs+gTRro5W8vYKXeiP2MX6XgfjcTdTO/bflQQRRdlYz5j3cQHAS1wpJne1/kBCOyTxnGMxqmk5DpQHZkmLw==}
+  '@earendil-works/pi-ai@1.10.0':
+    resolution: {integrity: sha512-hLqgzg3X5kNHgNAHo38LX/er0U3nDpsoO/bWRpGu79LcHzXv95oN1kuGx3xJBBIOu4TdEWhbZ0os2Bz7DEon8g==}
     engines: {node: '>=22.19.0'}
     hasBin: true
 
-  '@earendil-works/pi-mcp@1.9.1':
-    resolution: {integrity: sha512-Qn0CeWLMIGk6OZwZMiQQ7VOdZH81NkMvqVrHCmSVhmmZERbBTgc8xbSKQI/5Kb2/zbkjvRbn+yNReKP7Sr9/Kw==}
+  '@earendil-works/pi-codemode@1.10.0':
+    resolution: {integrity: sha512-IRnv8LrzH/6W7Eb84MZpOMZiMazBX6BrOvOeOGOoFVF09Aan7nAvv4RuFJ68PB33Jpt+GeZsdWKLqdA0ymXXBA==}
     engines: {node: '>=22.19.0'}
 
-  '@earendil-works/pi-schema@1.9.1':
-    resolution: {integrity: sha512-ytlBmE+JpuitEl0Hx41mMIt1h5T9yqBd89uF8Q4KLpvibXOa58VSGEBV6X6b3WNQ2lcLZ9fENT7Yt0upiTpzCg==}
+  '@earendil-works/pi-coding-agent@1.10.0':
+    resolution: {integrity: sha512-9300XHCA+1ZeRH8QeDhA2JVKhDhRAtyUZ5/goIzDMy0dfmNH+K4/wtLZczrSy10KyULW3c2a6E8XLmHqr6rArg==}
+    engines: {node: '>=22.19.0'}
+    hasBin: true
+
+  '@earendil-works/pi-mcp@1.10.0':
+    resolution: {integrity: sha512-GI0f3pUrA1i2wk3kVlMslHeRwc+euBygW2EiZTWrUxRdRxgVZUSy4Z8sq87YwDpzYnUd0y22Atmm9ZGvzQJyVA==}
     engines: {node: '>=22.19.0'}
 
-  '@earendil-works/pi-telemetry@1.9.1':
-    resolution: {integrity: sha512-9uywDQ+U8pa9HXTTVKHPZkOpNFMQDstflmORF+jCCWLmquYcxkXnm70HgmAvCYStoN8VF7ktvJv99+Bso2ne7g==}
+  '@earendil-works/pi-schema@1.10.0':
+    resolution: {integrity: sha512-G3moKAoiX9rrv6OXdT4JFyOuzJB7rqbqWE2iYFS+gu0brg+vttdL3iitEoTqztcmPBVMHwtmCSt0fDE1f7WCBQ==}
     engines: {node: '>=22.19.0'}
 
-  '@earendil-works/pi-tui@1.9.1':
-    resolution: {integrity: sha512-PPIjHWi/jsI1yqQYK+gCmozDvixuDB5A2tqP9kYI/xQp8wJnDYfDzVhtJ62pJSUknRrR/xPpdHJuGYwes2q/iA==}
+  '@earendil-works/pi-telemetry@1.10.0':
+    resolution: {integrity: sha512-70R8gy/oSRns1e58w1JJQiQjOtWcUdd7+uw5JJmtwRXkPZRsQGsJsmrZVs2qzlzadUKv8eNS9H7E4odUTXIqHw==}
+    engines: {node: '>=22.19.0'}
+
+  '@earendil-works/pi-tui@1.10.0':
+    resolution: {integrity: sha512-EGXnXCExtIJ8Zl0VjSyeFz64rJ7Zu4Myheknr53R2AsfcPOrnoKbC1NlrNFK5H92B8S9SInXbOQVCMOWcsPIdg==}
     engines: {node: '>=22.19.0'}
 
   '@easyops-cn/autocomplete.js@0.38.1':
@@ -5797,8 +5797,8 @@ packages:
     peerDependencies:
       zod: ^3.25.76 || ^4.1.8
 
-  ai@7.1.4:
-    resolution: {integrity: sha512-4mxqX35u/jj9aldNSWFdNw0a4b1GV6MHrsfKwOWSFiZYtgs7em8n4aFJjx9hnKF1TeDB/U1Teo1RF4iqctM5Xw==}
+  ai@7.1.5:
+    resolution: {integrity: sha512-6d/PNtC8xld2BgqLedvrjTfGuR3i8Blw3kWFdQzUb2cvYBgtujIqrE5qMG1uHdMZfLkUipUBHmGYdNLO4gKWyg==}
     engines: {node: '>=22'}
     peerDependencies:
       zod: ^3.25.76 || ^4.1.8
@@ -12671,10 +12671,10 @@ snapshots:
       '@vercel/oidc': 3.2.0
       zod: 4.6.7
 
-  '@ai-sdk/gateway@4.0.166(zod@4.6.7)':
+  '@ai-sdk/gateway@4.0.167(zod@4.6.7)':
     dependencies:
       '@ai-sdk/provider': 4.0.40
-      '@ai-sdk/provider-utils': 5.0.91(zod@4.6.7)
+      '@ai-sdk/provider-utils': 5.0.92(zod@4.6.7)
       '@vercel/oidc': 3.2.0
       zod: 4.6.7
 
@@ -12708,32 +12708,32 @@ snapshots:
       '@ai-sdk/provider-utils': 5.0.86(zod@4.6.7)
       zod: 4.6.7
 
-  '@ai-sdk/harness-acp@1.0.148(zod@4.6.7)':
+  '@ai-sdk/harness-acp@1.0.149(zod@4.6.7)':
     dependencies:
-      '@ai-sdk/harness': 1.0.208(ws@8.23.1)(zod@4.6.7)
-      '@ai-sdk/provider-utils': 5.0.91(zod@4.6.7)
+      '@ai-sdk/harness': 1.0.209(ws@8.23.1)(zod@4.6.7)
+      '@ai-sdk/provider-utils': 5.0.92(zod@4.6.7)
       ws: 8.23.1
       zod: 4.6.7
     transitivePeerDependencies:
       - bufferutil
       - utf-8-validate
 
-  '@ai-sdk/harness-codex@1.0.210(patch_hash=29ea9a2bb22e9b1b0d6a22c4d05f35e4790928d92ec7c563067e315918c7cedd)(zod@4.6.7)':
+  '@ai-sdk/harness-codex@1.0.211(patch_hash=23756237e7fa0e93b1ec2f05e45af9b0644fe021b97535b5d22686caaad39a04)(zod@4.6.7)':
     dependencies:
-      '@ai-sdk/harness': 1.0.208(ws@8.23.1)(zod@4.6.7)
+      '@ai-sdk/harness': 1.0.209(ws@8.23.1)(zod@4.6.7)
       '@ai-sdk/provider': 4.0.40
-      '@ai-sdk/provider-utils': 5.0.91(zod@4.6.7)
+      '@ai-sdk/provider-utils': 5.0.92(zod@4.6.7)
       ws: 8.23.1
       zod: 4.6.7
     transitivePeerDependencies:
       - bufferutil
       - utf-8-validate
 
-  '@ai-sdk/harness-pi@1.0.211(@modelcontextprotocol/sdk@1.32.2(supports-color@8.1.1)(zod@4.6.7))(@smithy/signature-v4@5.7.6)(google-auth-library@11.3.4(supports-color@8.1.1))(supports-color@8.1.1)(ws@8.23.1)(zod@4.6.7)':
+  '@ai-sdk/harness-pi@1.0.212(@modelcontextprotocol/sdk@1.32.2(supports-color@8.1.1)(zod@4.6.7))(@smithy/signature-v4@5.7.6)(google-auth-library@11.3.4(supports-color@8.1.1))(supports-color@8.1.1)(ws@8.23.1)(zod@4.6.7)':
     dependencies:
-      '@ai-sdk/harness': 1.0.208(ws@8.23.1)(zod@4.6.7)
-      '@ai-sdk/provider-utils': 5.0.91(zod@4.6.7)
-      '@earendil-works/pi-coding-agent': 1.9.1(@modelcontextprotocol/sdk@1.32.2(supports-color@8.1.1)(zod@4.6.7))(@smithy/signature-v4@5.7.6)(google-auth-library@11.3.4(supports-color@8.1.1))(supports-color@8.1.1)(ws@8.23.1)(zod@4.6.7)
+      '@ai-sdk/harness': 1.0.209(ws@8.23.1)(zod@4.6.7)
+      '@ai-sdk/provider-utils': 5.0.92(zod@4.6.7)
+      '@earendil-works/pi-coding-agent': 1.10.0(@modelcontextprotocol/sdk@1.32.2(supports-color@8.1.1)(zod@4.6.7))(@smithy/signature-v4@5.7.6)(google-auth-library@11.3.4(supports-color@8.1.1))(supports-color@8.1.1)(ws@8.23.1)(zod@4.6.7)
       typebox: 1.4.8
       zod: 4.6.7
     transitivePeerDependencies:
@@ -12747,11 +12747,11 @@ snapshots:
       - utf-8-validate
       - ws
 
-  '@ai-sdk/harness@1.0.208(ws@8.23.1)(zod@4.6.7)':
+  '@ai-sdk/harness@1.0.209(ws@8.23.1)(zod@4.6.7)':
     dependencies:
       '@ai-sdk/provider': 4.0.40
-      '@ai-sdk/provider-utils': 5.0.91(zod@4.6.7)
-      ai: 7.1.4(zod@4.6.7)
+      '@ai-sdk/provider-utils': 5.0.92(zod@4.6.7)
+      ai: 7.1.5(zod@4.6.7)
       zod: 4.6.7
     optionalDependencies:
       ws: 8.23.1
@@ -12776,7 +12776,7 @@ snapshots:
       eventsource-parser: 3.1.1
       zod: 4.6.7
 
-  '@ai-sdk/provider-utils@5.0.91(zod@4.6.7)':
+  '@ai-sdk/provider-utils@5.0.92(zod@4.6.7)':
     dependencies:
       '@ai-sdk/provider': 4.0.40
       '@standard-schema/spec': 1.1.0
@@ -15717,10 +15717,10 @@ snapshots:
 
   '@dukelib/sheets-wasm@0.1.19': {}
 
-  '@earendil-works/pi-agent-core@1.9.1(@modelcontextprotocol/sdk@1.32.2(supports-color@8.1.1)(zod@4.6.7))(@smithy/signature-v4@5.7.6)(google-auth-library@11.3.4(supports-color@8.1.1))(supports-color@8.1.1)(undici@8.12.4)(ws@8.23.1)(zod@4.6.7)':
+  '@earendil-works/pi-agent-core@1.10.0(@modelcontextprotocol/sdk@1.32.2(supports-color@8.1.1)(zod@4.6.7))(@smithy/signature-v4@5.7.6)(google-auth-library@11.3.4(supports-color@8.1.1))(supports-color@8.1.1)(undici@8.12.4)(ws@8.23.1)(zod@4.6.7)':
     dependencies:
-      '@earendil-works/pi-ai': 1.9.1(@modelcontextprotocol/sdk@1.32.2(supports-color@8.1.1)(zod@4.6.7))(@smithy/signature-v4@5.7.6)(google-auth-library@11.3.4(supports-color@8.1.1))(supports-color@8.1.1)(undici@8.12.4)(ws@8.23.1)(zod@4.6.7)
-      '@earendil-works/pi-schema': 1.9.1
+      '@earendil-works/pi-ai': 1.10.0(@modelcontextprotocol/sdk@1.32.2(supports-color@8.1.1)(zod@4.6.7))(@smithy/signature-v4@5.7.6)(google-auth-library@11.3.4(supports-color@8.1.1))(supports-color@8.1.1)(undici@8.12.4)(ws@8.23.1)(zod@4.6.7)
+      '@earendil-works/pi-schema': 1.10.0
     transitivePeerDependencies:
       - '@modelcontextprotocol/sdk'
       - '@smithy/hash-node'
@@ -15734,13 +15734,13 @@ snapshots:
       - ws
       - zod
 
-  '@earendil-works/pi-ai@1.9.1(@modelcontextprotocol/sdk@1.32.2(supports-color@8.1.1)(zod@4.6.7))(@smithy/signature-v4@5.7.6)(google-auth-library@11.3.4(supports-color@8.1.1))(supports-color@8.1.1)(undici@8.12.4)(ws@8.23.1)(zod@4.6.7)':
+  '@earendil-works/pi-ai@1.10.0(@modelcontextprotocol/sdk@1.32.2(supports-color@8.1.1)(zod@4.6.7))(@smithy/signature-v4@5.7.6)(google-auth-library@11.3.4(supports-color@8.1.1))(supports-color@8.1.1)(undici@8.12.4)(ws@8.23.1)(zod@4.6.7)':
     dependencies:
       '@anthropic-ai/sdk': 0.129.0(zod@4.6.7)
       '@aws-sdk/client-bedrock-runtime': 3.1127.0
       '@aws-sdk/credential-provider-node': 3.972.82
-      '@earendil-works/pi-schema': 1.9.1
-      '@earendil-works/pi-telemetry': 1.9.1
+      '@earendil-works/pi-schema': 1.10.0
+      '@earendil-works/pi-telemetry': 1.10.0
       '@google/genai': 3.6.1(@modelcontextprotocol/sdk@1.32.2(supports-color@8.1.1)(zod@4.6.7))(supports-color@8.1.1)
       '@smithy/node-http-handler': 4.12.1
       http-proxy-agent: 9.1.0(supports-color@8.1.1)
@@ -15760,18 +15760,18 @@ snapshots:
       - ws
       - zod
 
-  '@earendil-works/pi-codemode@1.9.1':
+  '@earendil-works/pi-codemode@1.10.0':
     dependencies:
       quickjs-wasi: 3.6.2
 
-  '@earendil-works/pi-coding-agent@1.9.1(@modelcontextprotocol/sdk@1.32.2(supports-color@8.1.1)(zod@4.6.7))(@smithy/signature-v4@5.7.6)(google-auth-library@11.3.4(supports-color@8.1.1))(supports-color@8.1.1)(ws@8.23.1)(zod@4.6.7)':
+  '@earendil-works/pi-coding-agent@1.10.0(@modelcontextprotocol/sdk@1.32.2(supports-color@8.1.1)(zod@4.6.7))(@smithy/signature-v4@5.7.6)(google-auth-library@11.3.4(supports-color@8.1.1))(supports-color@8.1.1)(ws@8.23.1)(zod@4.6.7)':
     dependencies:
-      '@earendil-works/pi-agent-core': 1.9.1(@modelcontextprotocol/sdk@1.32.2(supports-color@8.1.1)(zod@4.6.7))(@smithy/signature-v4@5.7.6)(google-auth-library@11.3.4(supports-color@8.1.1))(supports-color@8.1.1)(undici@8.12.4)(ws@8.23.1)(zod@4.6.7)
-      '@earendil-works/pi-ai': 1.9.1(@modelcontextprotocol/sdk@1.32.2(supports-color@8.1.1)(zod@4.6.7))(@smithy/signature-v4@5.7.6)(google-auth-library@11.3.4(supports-color@8.1.1))(supports-color@8.1.1)(undici@8.12.4)(ws@8.23.1)(zod@4.6.7)
-      '@earendil-works/pi-codemode': 1.9.1
-      '@earendil-works/pi-mcp': 1.9.1
-      '@earendil-works/pi-schema': 1.9.1
-      '@earendil-works/pi-tui': 1.9.1
+      '@earendil-works/pi-agent-core': 1.10.0(@modelcontextprotocol/sdk@1.32.2(supports-color@8.1.1)(zod@4.6.7))(@smithy/signature-v4@5.7.6)(google-auth-library@11.3.4(supports-color@8.1.1))(supports-color@8.1.1)(undici@8.12.4)(ws@8.23.1)(zod@4.6.7)
+      '@earendil-works/pi-ai': 1.10.0(@modelcontextprotocol/sdk@1.32.2(supports-color@8.1.1)(zod@4.6.7))(@smithy/signature-v4@5.7.6)(google-auth-library@11.3.4(supports-color@8.1.1))(supports-color@8.1.1)(undici@8.12.4)(ws@8.23.1)(zod@4.6.7)
+      '@earendil-works/pi-codemode': 1.10.0
+      '@earendil-works/pi-mcp': 1.10.0
+      '@earendil-works/pi-schema': 1.10.0
+      '@earendil-works/pi-tui': 1.10.0
       '@silvia-odwyer/photon-node': 0.3.4
       brace-expansion: 5.0.12
       chalk: 6.0.0
@@ -15801,16 +15801,16 @@ snapshots:
       - ws
       - zod
 
-  '@earendil-works/pi-mcp@1.9.1':
+  '@earendil-works/pi-mcp@1.10.0':
     dependencies:
-      '@earendil-works/pi-schema': 1.9.1
+      '@earendil-works/pi-schema': 1.10.0
       cross-spawn: 7.1.2
 
-  '@earendil-works/pi-schema@1.9.1': {}
+  '@earendil-works/pi-schema@1.10.0': {}
 
-  '@earendil-works/pi-telemetry@1.9.1': {}
+  '@earendil-works/pi-telemetry@1.10.0': {}
 
-  '@earendil-works/pi-tui@1.9.1':
+  '@earendil-works/pi-tui@1.10.0':
     dependencies:
       get-east-asian-width: 1.6.0
       marked: 18.0.11
@@ -18901,11 +18901,11 @@ snapshots:
       '@ai-sdk/provider-utils': 5.0.86(zod@4.6.7)
       zod: 4.6.7
 
-  ai@7.1.4(zod@4.6.7):
+  ai@7.1.5(zod@4.6.7):
     dependencies:
-      '@ai-sdk/gateway': 4.0.166(zod@4.6.7)
+      '@ai-sdk/gateway': 4.0.167(zod@4.6.7)
       '@ai-sdk/provider': 4.0.40
-      '@ai-sdk/provider-utils': 5.0.91(zod@4.6.7)
+      '@ai-sdk/provider-utils': 5.0.92(zod@4.6.7)
       zod: 4.6.7
 
   ajv-formats@2.1.1:
