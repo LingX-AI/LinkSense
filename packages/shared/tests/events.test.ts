@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   AI_HARNESS_TURN_FAILED,
+  aiHarnessCapabilities,
   conversationEventSchema,
   conversationEventTypeSchema,
   referencedRunnerCodexSubAgentKeys,
@@ -79,6 +80,26 @@ describe("non-Codex harness turn events", () => {
       expect(runnerHarnessTurnEventSchema.safeParse(input).success).toBe(false);
       expect(runnerConversationEventSchema.safeParse(input).success).toBe(false);
     }
+  });
+
+  it("derives Plan and Goal support from the selected engine", () => {
+    expect(aiHarnessCapabilities("codex")).toEqual({ plan: "native", goal: "native" });
+    expect(aiHarnessCapabilities("pi")).toEqual({ plan: "managed", goal: "managed" });
+    expect(aiHarnessCapabilities("dsh")).toEqual({ plan: "native", goal: "native" });
+  });
+
+  it.each(["pi", "dsh"])("restricts %s goal outcomes to successful rounds", (harness) => {
+    const event = (turn_status: string, goal_outcome: string) => ({
+      ...base, harness, eventType: "conversation.status.changed",
+      payload: { schema_version: 1, turn_status, goal_outcome },
+    });
+    for (const outcome of ["continue", "blocked", "complete"]) {
+      expect(runnerHarnessTurnEventSchema.parse(event("completed", outcome))).toEqual(event("completed", outcome));
+      for (const status of ["interrupted", "failed", "running"]) {
+        expect(runnerHarnessTurnEventSchema.safeParse(event(status, outcome)).success).toBe(false);
+      }
+    }
+    expect(runnerHarnessTurnEventSchema.safeParse(event("completed", "again")).success).toBe(false);
   });
 
   it("admits only terminal outcomes and stable failure codes", () => {

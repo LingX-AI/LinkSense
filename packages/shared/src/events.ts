@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { alternativeAiHarnessSchema } from "./ai-harness.js";
+import { alternativeAiHarnessSchema, harnessGoalOutcomeSchema } from "./ai-harness.js";
 import { timestampSchema, uuidSchema } from "./common.js";
 import {
   conversationFormWaitingPolicySchema,
@@ -542,8 +542,12 @@ export const runnerHarnessTurnEventSchema = z.discriminatedUnion("eventType", [
     payload: z.strictObject({
       ...runnerSchemaVersionShape,
       turn_status: turnStatusSchema.exclude(["running"]),
+      goal_outcome: harnessGoalOutcomeSchema.optional(),
       error_code: z.literal(AI_HARNESS_TURN_FAILED).optional(),
     }).refine(
+      (payload) => payload.goal_outcome === undefined || payload.turn_status === "completed",
+      { path: ["goal_outcome"], message: "goal_outcome_requires_completed_turn" },
+    ).refine(
       (payload) => payload.error_code === undefined || payload.turn_status === "failed",
       { path: ["error_code"], message: "error_code_requires_failed_turn" },
     ),
