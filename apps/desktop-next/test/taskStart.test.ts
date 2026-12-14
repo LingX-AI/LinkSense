@@ -1,0 +1,82 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { mergeCloudPage, attentionGroups, mergeRecentTasks, appendSuggestion, canSteerLocal } from '../src/renderer/src/taskStart.ts'
+import { combineDraftText, readDraft, saveDraft, draftKey } from '../src/renderer/src/taskDrafts.ts'
+
+const local = {
+  id: 'same', title: 'Budget', project_id: 'team',
+  created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T02:00:00+02:00', message_count: 2,
+}
+const cloud = {
+  id: 'same', title: 'Report', project_id: null, has_unread_completion: false,
+  execution_status: 'idle' as const, last_turn_status: null, last_run_at: null,
+  created_at: local.created_at, updated_at: '2026-01-01T00:01:00.000Z',
+}
+
+test('recents interleave projects and cloud by instant, namespace identical ids and omit empty drafts', () => {
+  const items = mergeRecentTasks({ team: [local], other: [{ ...local, id: 'draft', message_count: 0 }] }, [cloud], '', 'recent')
+  assert.deepEqual(items.map(item => item.key), ['cloud:same', 'local:same'])
+  assert.deepEqual(mergeRecentTasks({ team: [local] }, [], 'budget', 'recent').map(item => item.key), ['local:same'])
+  assert.deepEqual(mergeRecentTasks({ team: [local] }, [cloud], 'matching message', 'recent').map(item => item.key), ['cloud:same'])
+  assert.deepEqual(mergeRecentTasks({ team: [local] }, [cloud], '', 'name').map(item => item.key), ['local:same', 'cloud:same'])
+})
+
+test('a suggestion preserves typed content and does not append the same instruction twice', () => {
+  assert.equal(appendSuggestion('my notes', 'question'), 'my notes\n\nquestion')
+  assert.equal(appendSuggestion('my notes\n\nquestion', 'question'), 'my notes\n\nquestion')
+  assert.equal(appendSuggestion('', 'question'), 'question')
+})
+
+test('only an accepted running Codex response accepts text steering', () => {
+  const ready = { agent: 'codex' as const, messageId: 'current', blocked: false, attachmentCount: 0 }
+  assert.ok(canSteerLocal(ready))
+  for (const change of [{ agent: 'claude' as const }, { messageId: 'optimistic-assistant-4' }, { messageId: undefined }, { blocked: true }, { attachmentCount: 1 }])
+    assert.equal(canSteerLocal({ ...ready, ...change }), false)
+})
+
+test('drafts survive task storage re-open, are isolated by account, and disappear when consumed', () => {
+  const values = new Map<string, string>()
+  const storage = {
+    getItem: (key: string) => values.get(key) ?? null,
+    setItem: (key: string, value: string) => { values.set(key, value) },
+    removeItem: (key: string) => { values.delete(key) },
+  }
+  const key = draftKey('local', null)
+  const other = draftKey('cloud', null, 'another')
+  const data = { text: 'do not lose', fileNames: ['report.csv'] }
+  saveDraft(storage, key, data)
+  assert.deepEqual(readDraft(storage, key), data)
+  assert.equal(readDraft(storage, other), null)
+  assert.notEqual(draftKey('cloud', null, 'one'), other)
+  assert.notEqual(draftKey('local', 'existing'), key)
+  saveDraft(storage, key, { text: '', fileNames: [] })
+  assert.equal(readDraft(storage, key), null)
+  values.set(key, '{"fileNames":[2]}')
+  assert.equal(readDraft(storage, key), null)
+})
+
+test('switching execution location preserves prior text, including edits and intentional clearing', () => {
+  assert.equal(combineDraftText('', 'unsigned notes'), 'unsigned notes')
+  assert.equal(combineDraftText('notes', 'notes'), 'notes')
+  assert.equal(combineDraftText('notes', 'extra'), 'notes\n\nextra')
+  assert.equal(combineDraftText('other', ''), 'other')
+  assert.equal(combineDraftText('', ''), '')
+})
+
+test('the inbox separates local and cloud status and excludes the open cloud result', () => {
+  const entries = mergeRecentTasks({ team: [local] }, [{ ...cloud, has_unread_completion: true }], '', 'recent')
+  const { waiting, unread } = attentionGroups(entries, new Set([local.id]), new Set([local.id]), null)
+  assert.deepEqual(waiting.map(row => row.key), ['local:same'])
+  assert.deepEqual(unread.map(row => row.key), ['cloud:same'])
+  assert.equal(attentionGroups(entries, new Set(), new Set(), cloud.id).unread.length, 0)
+})
+
+test('new cloud results do not displace history after loading more and returning focus', () => {
+  const a = { ...cloud, id: 'a' }
+  const b = { ...cloud, id: 'b' }
+  const c = { ...cloud, id: 'c' }
+  const old = mergeCloudPage([b], [b, c], true, false)
+  assert.deepEqual(old.map(row => row.id), ['b', 'c'])
+  assert.deepEqual(mergeCloudPage(old, [a], false, true).map(row => row.id), ['a', 'b', 'c'])
+  assert.deepEqual(mergeCloudPage(old, [a], false, false), [a])
+})
