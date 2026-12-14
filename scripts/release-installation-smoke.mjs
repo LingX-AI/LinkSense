@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
 import { createHash, randomBytes, randomUUID } from "node:crypto"
 import { readFileSync, statfsSync } from "node:fs"
-import { appendFile, chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises"
+import { appendFile, chmod, lstat, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { createServer } from "node:net"
 import { release, tmpdir, version } from "node:os"
 import path from "node:path"
@@ -73,6 +73,33 @@ export function verifyReadyStatus(status, edition, version) {
   assert.equal(status.version, version)
   assert.equal(status.pending, false, "Installer returned with an unfinished operation")
   assert.equal(status.ready, true, "Installer returned before the instance was ready")
+}
+
+export async function runManager(run, binary, action, edition, env) {
+  const args = ["--json"]
+  if (!["plan", "status", "check-convert"].includes(action)) args.push("--yes")
+  args.push(action)
+  if (["install", "plan", "convert", "check-convert"].includes(action)) args.push(edition)
+  const output = await run(binary, args, { env, timeout: 1800000 })
+  const events = output.split(/\r?\n/u).map(line => {
+    // Do not include untrusted output in assertion messages or JSON reports.
+    let event
+    try { event = JSON.parse(line) } catch { throw new Error("Expected one manager JSON event per line") }
+    assert.ok(event?.action === action && typeof event.type === "string" && Number.isSafeInteger(event.elapsed_ms) && event.elapsed_ms >= 0, "Invalid manager event")
+    return event
+  })
+  assert.ok(events[0].type === "start" && events.at(-1).type === "finish" && events.at(-1).exit_code === 0, "Manager did not finish successfully")
+  assert.ok(!events.slice(1, -1).some(event => ["failure", "start", "finish"].includes(event.type)), "Interrupted manager operation")
+  return events
+}
+
+export function verifyManagerInstall(events, edition, images) {
+  assert.ok(events.some(event => event.type === "stage" && event.step === 7 && event.total === 7), "Missing final installation stage")
+  const expected = Object.keys(images).filter(key => edition === "full" || !["IMAGE_DOCLING", "IMAGE_ELASTICSEARCH"].includes(key))
+  const verified = events.filter(event => event.type === "image")
+  assert.ok(verified.length === expected.length && expected.every(key => verified.some(event =>
+    "IMAGE_" + event.image === key && ["origin", "cache"].includes(event.source))), "Missing, duplicate or unexpected manager image")
+  if (edition === "full") assert.ok(events.some(event => event.type === "probe" && event.code === "full"), "Missing Full capability probe")
 }
 
 export function resourcePeaks(samples) {
@@ -164,14 +191,20 @@ export function verifyInstalledResources(containers, env) {
   }
 }
 
-export function runSmokeCommand(command, args, { input, env = {}, timeout = 120000 } = {}) {
+export function runSmokeCommand(command, args, { input, env = {}, timeout = 120000, interruptAfterImage = false } = {}) {
   return new Promise((resolve, reject) => {
     const child = spawn(command, args, { env: { ...process.env, ...env }, detached: true, stdio: ["pipe", "pipe", "pipe"] })
     let stdout = ""
     let stderr = ""
     let timedOut = false
     const limit = 2 * 1024 * 1024
-    child.stdout.setEncoding("utf8").on("data", chunk => { stdout = (stdout + chunk).slice(-limit) })
+    child.stdout.setEncoding("utf8").on("data", chunk => {
+      stdout = (stdout + chunk).slice(-limit)
+      if (interruptAfterImage && stdout.includes('"type":"image"')) {
+        interruptAfterImage = false
+        child.kill("SIGINT")
+      }
+    })
     child.stderr.setEncoding("utf8").on("data", chunk => { stderr = (stderr + chunk).slice(-limit) })
     child.stdin.on("error", () => {})
     child.stdin.end(input)
@@ -198,6 +231,8 @@ export async function runInstallationSmoke({ assetDirectory, edition, reportDire
   assert.ok(["core", "full"].includes(edition), "Edition must be core or full")
   assert.equal(process.platform, "linux", "Use a disposable Linux test host")
   assert.equal(process.getuid(), 0, "Run this test as root on its disposable host")
+  const manager = process.env.LINKSENSE_SMOKE_MANAGER
+  if (manager) assert.ok(path.isAbsolute(manager) && (await lstat(manager)).isFile(), "Expected an absolute manager executable path")
   const directory = await mkdtemp(path.join(tmpdir(), "linksense-installation-smoke-"))
   const installDirectory = path.join(directory, "installation")
   await mkdir(reportDirectory, { recursive: true })
@@ -245,6 +280,11 @@ export async function runInstallationSmoke({ assetDirectory, edition, reportDire
     return result.stdout.trim()
   }
   const docker = (args, options = {}) => run("docker", args, { quiet: true, ...options })
+  const checkDaemon = async () => assertCleanDaemon({
+    containers: await docker(["ps", "--all", "--quiet"]),
+    volumes: await docker(["volume", "ls", "--quiet"]),
+    networks: await docker(["network", "ls", "--format", "{{.Name}}"]),
+  })
   const composeArgs = ["compose", "--project-directory", installDirectory, "--env-file", path.join(installDirectory, ".env"), "-f", path.join(installDirectory, "compose.common.yml"), "-f", path.join(installDirectory, `compose.${edition}.yml`)]
   const compose = (args, options) => docker([...composeArgs, ...args], options)
   async function step(name, action) {
@@ -352,7 +392,7 @@ export async function runInstallationSmoke({ assetDirectory, edition, reportDire
     report.host.distribution = (await readFile("/etc/os-release", "utf8")).trim()
     report.host.docker = JSON.parse(await docker(["version", "--format", "{{json .}}" ]))
     report.host.compose = await docker(["compose", "version", "--short"])
-    assertCleanDaemon({ containers: await docker(["ps", "--all", "--quiet"]), volumes: await docker(["volume", "ls", "--quiet"]), networks: await docker(["network", "ls", "--format", "{{.Name}}"] ) })
+    await checkDaemon()
     const manifest = await verifyAssets(assetDirectory, { version: process.env.RELEASE_VERSION, sourceSha: process.env.SOURCE_SHA, workflowUrl: process.env.RELEASE_WORKFLOW_ID })
     report.version = manifest.RELEASE_VERSION
     report.runtimeSourceSha = manifest.RELEASE_GIT_COMMIT
@@ -365,8 +405,18 @@ export async function runInstallationSmoke({ assetDirectory, edition, reportDire
     assert.ok(socket.startsWith("unix://"), "Installation tests require a local Unix socket")
     // Test the published origins; a public mirror must not mask a release that cannot be pulled.
     const environment = { LINKSENSE_IMAGE_MIRROR: "off", LINKSENSE_RELEASE_BASE_URL: base, LINKSENSE_VERSION: manifest.RELEASE_VERSION, LINKSENSE_INSTALL_DIR: installDirectory, LINKSENSE_HTTP_PORT: String(httpPort), CURL_CA_BUNDLE: caBundle, LINKSENSE_DOCKER_SOCKET_SOURCE: socket.slice(7), LINKSENSE_DOCKER_SOCKET_PATH: "/var/run/docker.sock" }
-    async function entry(name, overrides = {}) {
-      const output = await run("sh", [path.join(root, "deploy/install", name)], { env: { ...environment, ...overrides }, timeout: 1800000 })
+    async function managed(action, env = environment, target = edition) {
+      const events = await runManager(run, manager, action, target, env)
+      report.manager ??= []
+      report.manager.push({ action, elapsedMs: events.at(-1).elapsed_ms })
+      return events
+    }
+    async function entry(action, overrides = {}) {
+      const env = { ...environment, ...overrides }
+      const name = action === "upgrade" ? "upgrade.sh" : `${action}-${edition}.sh`
+      const output = manager
+        ? await managed(action, env)
+        : await run("sh", [path.join(root, "deploy/install", name)], { env, timeout: 1800000 })
       // Check the candidate immediately. The legacy fixture alone can still be converging.
       const status = await run(path.join(installDirectory, "bin", "linksense-cli.sh"), ["status", "--json"], { env: environment, quiet: true })
       verifyReadyStatus(JSON.parse(status), edition, manifest.RELEASE_VERSION)
@@ -385,11 +435,24 @@ export async function runInstallationSmoke({ assetDirectory, edition, reportDire
       // Include bootstrap and final state publication. A missed target must never interrupt a migration.
       try {
         const started = performance.now()
-        const output = await entry(`install-${edition}.sh`)
+        if (manager) {
+          const imageList = async () => (await docker(["image", "ls", "--all", "--digests", "--no-trunc", "--format", "{{.ID}} {{.Repository}} {{.Digest}}"])).split("\n").sort()
+          const before = await imageList()
+          const plan = await managed("plan")
+          assert.ok(plan.some(event => event.type === "release" && event.version === report.version), "Plan changed release")
+          assert.ok(plan.some(event => event.type === "port" && event.port === httpPort), "Plan changed port")
+          for (const type of ["memory", "storage", "images"]) assert.ok(plan.some(event => event.type === type), `Plan lacks ${type}`)
+          assert.ok(!plan.some(event => ["image", "pull", "layer"].includes(event.type)), "Plan touched image transfers")
+          await assert.rejects(lstat(installDirectory), { code: "ENOENT" })
+          await checkDaemon()
+          assert.deepEqual(await imageList(), before, "Plan changed the local image store")
+        }
+        const output = await entry("install")
         report.freshInstall = installationBudget(edition, performance.now() - started)
         if (samplingError) throw samplingError
         samples.push(sampleResources(storage))
-        if (edition === "full") assert.match(output, /Full release probe passed\./u)
+        if (manager) verifyManagerInstall(output, edition, report.images)
+        else if (edition === "full") assert.match(output, /Full release probe passed\./u)
       } finally {
         clearInterval(timer)
         report.resourcePeaks = resourcePeaks(samples)
@@ -401,12 +464,13 @@ export async function runInstallationSmoke({ assetDirectory, edition, reportDire
     })
     const fixture = await step("initialize administrator and persistence fixtures", seedAccount)
     const before = await snapshot()
-    await step("idempotent installation", async () => { await entry(`install-${edition}.sh`); assertPreserved(before, await snapshot()); await runtimeProbe(fixture, "verify") })
+    await step("idempotent installation", async () => { await entry("install"); assertPreserved(before, await snapshot()); await runtimeProbe(fixture, "verify") })
     await step("repair stopped services and tokenizer permissions", async () => {
       await compose(["stop", "api"])
       if (edition === "full") await docker(["run", "--rm", "--network", "none", "-v", "linksense-tokenizer:/tokenizer", manifest.IMAGE_BUSYBOX, "sh", "-ec", "find /tokenizer -type f -exec chmod 0400 {} +"])
       await appendFile(path.join(installDirectory, `compose.${edition}.yml`), "\n# installation verification: repair must restore this file\n")
-      await entry(`repair-${edition}.sh`)
+      const output = await entry("repair")
+      if (manager) assert.ok(output.some(event => event.type === "image" && event.source === "cache"), "Repair did not reuse verified images")
       assert.ok((await readFile(path.join(installDirectory, `compose.${edition}.yml`))).equals(await readFile(path.join(assetDirectory, `compose.${edition}.yml`))), "Repair did not restore the release configuration")
       await verifyInstallation(manifest)
       await collectTimings("repair")
@@ -416,7 +480,7 @@ export async function runInstallationSmoke({ assetDirectory, edition, reportDire
     })
     await step("same-version upgrade", async () => {
       const ids = await compose(["ps", "--quiet"])
-      await entry("upgrade.sh")
+      await entry("upgrade")
       assert.equal(await compose(["ps", "--quiet"]), ids, "Same-version upgrade restarted services")
       assertPreserved(before, await snapshot())
     })
@@ -428,7 +492,7 @@ export async function runInstallationSmoke({ assetDirectory, edition, reportDire
           delete modeBefore.resources.LINKSENSE_CPU_QUOTA_MODE
           delete modeBefore.resources.LINKSENSE_DOCLING_API_CPUS
           delete modeBefore.resources.LINKSENSE_DOCLING_WORKER_CPUS
-          await entry("upgrade.sh", { LINKSENSE_CPU_QUOTA_MODE: mode })
+          await entry("upgrade", { LINKSENSE_CPU_QUOTA_MODE: mode })
           await collectTimings("upgrade")
           await verifyInstallation(manifest, mode)
           assertPreserved(modeBefore, await snapshot())
@@ -437,7 +501,60 @@ export async function runInstallationSmoke({ assetDirectory, edition, reportDire
         })
       }
     }
+    if (manager) {
+      await step("diagnose and restart after a data-preserving uninstall", async () => {
+        const diagnostics = await managed("diagnose")
+        const archive = diagnostics.find(event => event.type === "archive")?.archive
+        assert.ok(archive && path.dirname(archive) === path.join(installDirectory, "diagnostics"), "Unexpected manager diagnostics path")
+        const info = await lstat(archive)
+        assert.ok(info.isFile() && info.size > 0 && (info.mode & 0o777) === 0o600, "Expected a private diagnostics archive")
+        await managed("uninstall")
+        assert.equal(await compose(["ps", "--all", "--quiet"]), "", "Uninstall left service containers behind")
+        assertPreserved(before, await snapshot())
+        await managed("start")
+        await verifyInstallation(manifest)
+        const events = await managed("status")
+        assert.ok(events.some(event => event.type === "status" && event.code === "ready" &&
+          event.version === report.version && event.edition === edition && event.port === httpPort), "Manager did not report the restored installation as ready")
+        assertPreserved(before, await snapshot())
+        await verifyAccount(fixture)
+        await runtimeProbe(fixture, "verify")
+      })
+      if (edition === "full") {
+        await step("manager preserves data across Full to Core and back", async () => {
+          for (const target of ["core", "full"]) {
+            await managed("check-convert", environment, target)
+            assertPreserved(before, await snapshot())
+            const events = await managed("convert", environment, target)
+            if (target === "full") assert.ok(events.some(event => event.type === "probe" && event.code === "full"))
+            const status = await managed("status")
+            assert.ok(status.some(event => event.type === "status" && event.edition === target && event.code === "ready"))
+            assertPreserved(before, await snapshot())
+            await verifyAccount(fixture)
+          }
+          await verifyInstallation(manifest)
+          await runtimeProbe(fixture, "verify")
+        })
+      }
+    }
     await cleanupInstallation()
+    if (manager && edition === "core") {
+      await step("manager interrupts after image verification and resumes from the pinned checkpoint", async () => {
+        await checkDaemon()
+        ownsInstallation = true
+        const interrupted = await runSmokeCommand(manager, ["--json", "--yes", "install", edition], {
+          env: environment, interruptAfterImage: true, timeout: 300000,
+        })
+        assert.equal(interrupted.code, 130, "Manager did not acknowledge the interruption")
+        assert.equal((await readInstalled("install.pending")).STATE_RELEASE_VERSION, manifest.RELEASE_VERSION)
+        await assert.rejects(lstat(installDirectory + ".install-lock"), { code: "ENOENT" })
+        const events = await managed("resume", { ...environment, LINKSENSE_VERSION: "" })
+        assert.ok(events.some(event => event.type === "image" && event.source === "cache"))
+        await verifyInstallation(manifest)
+        await assert.rejects(lstat(path.join(installDirectory, "install.pending")), { code: "ENOENT" })
+      })
+      await cleanupInstallation()
+    }
     if (previousAssetDirectory) {
       const previous = await verifyAssets(previousAssetDirectory)
       assert.notEqual(previous.RELEASE_VERSION, manifest.RELEASE_VERSION, "Upgrade baseline must be an earlier published release")
@@ -463,7 +580,7 @@ export async function runInstallationSmoke({ assetDirectory, edition, reportDire
       })
       const legacyBefore = await snapshot()
       await step("upgrade persisted published-version data", async () => {
-        await entry("upgrade.sh")
+        await entry("upgrade")
         await collectTimings("upgrade-from-published", "upgrade")
         await verifyInstallation(manifest)
         assertPreserved(legacyBefore, await snapshot())
@@ -492,7 +609,7 @@ export async function runInstallationSmoke({ assetDirectory, edition, reportDire
           `, "sh", legacy.userId,
         ])
       })
-      await step("repair upgraded installation", async () => { await entry(`repair-${edition}.sh`); await collectTimings("repair-after-published-upgrade", "repair"); assertPreserved(legacyBefore, await snapshot()); await runtimeProbe(legacy, "verify") })
+      await step("repair upgraded installation", async () => { await entry("repair"); await collectTimings("repair-after-published-upgrade", "repair"); assertPreserved(legacyBefore, await snapshot()); await runtimeProbe(legacy, "verify") })
     }
     report.success = true
   } catch (error) {

@@ -4,7 +4,61 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import test from "node:test"
-import { runSmokeCommand, verifyReadyStatus, installationBudget, assertCleanDaemon, assertPreserved, parseEnvironment, parseInstallTimings, publishedInstallationFixture, readSystemCaBundle, redactOutput, requireProbeCompletion, resourcePeaks, verificationPassword, verifyInstalledContainers, verifyInstalledResources } from "./release-installation-smoke.mjs"
+import { runSmokeCommand, runManager, verifyManagerInstall, verifyReadyStatus, installationBudget, assertCleanDaemon, assertPreserved, parseEnvironment, parseInstallTimings, publishedInstallationFixture, readSystemCaBundle, redactOutput, requireProbeCompletion, resourcePeaks, verificationPassword, verifyInstalledContainers, verifyInstalledResources } from "./release-installation-smoke.mjs"
+
+test("the manager smoke invokes the binary with explicit actions and consumes only complete JSON streams", async t => {
+  const directory = mkdtempSync(path.join(tmpdir(), "linksense-manager-"))
+  t.after(() => rmSync(directory, { recursive: true, force: true }))
+  const manager = path.join(directory, "manager")
+  writeFileSync(manager, `#!/bin/sh
+set -eu
+test "$*" = "$EXPECTED"
+printf '%s\\n' "$EVENTS"
+`, { mode: 0o700 })
+  const run = async (command, args, options) => {
+    const result = await runSmokeCommand(command, args, options)
+    assert.equal(result.code, 0)
+    return result.stdout.trim()
+  }
+  for (const [action, args] of [["install", "--yes install full"], ["repair", "--yes repair"], ["upgrade", "--yes upgrade"], ["status", "status"], ["plan", "plan full"], ["check-convert", "check-convert full"], ["convert", "--yes convert full"], ["resume", "--yes resume"]]) {
+    const events = [{ type: "start" }, { type: "finish", exit_code: 0 }].map(value => ({ action, elapsed_ms: 0, ...value }))
+    const lines = events.map(value => JSON.stringify(value))
+    const check = output => runManager(run, manager, action, "full", { EXPECTED: "--json " + args, EVENTS: output })
+    assert.deepEqual(await check(lines.join("\n")), events)
+    for (const invalid of ["", lines[0], lines[1], `untrusted-output\n${lines[1]}`, [lines[0], lines[1].replace(action, "wrong")].join("\n"),
+      [lines[0], lines[1].replace('"exit_code":0', '"exit_code":1')].join("\n"),
+      [lines[0], lines[0].replace('"start"', '"failure"'), lines[1]].join("\n")]) {
+      await assert.rejects(check(invalid), error => !error.message.includes("untrusted-output"))
+    }
+  }
+})
+
+test("manager interruption waits for a verified image and the process cleanup", async () => {
+  const result = await runSmokeCommand(process.execPath, ["-e", `
+    process.on("SIGINT", () => { console.log("clean"); process.exitCode = 130; clearInterval(timer) })
+    const timer = setInterval(() => {}, 100)
+    console.log(JSON.stringify({type:"pull"}))
+    setTimeout(() => console.log(JSON.stringify({type:"image"})), 50)
+  `], { interruptAfterImage: true, timeout: 2500 })
+  assert.equal(result.code, 130)
+  assert.match(result.stdout, /"image"\}\nclean\n$/u)
+})
+
+test("manager cold install requires all verified images, final stage and real Full capability probe", () => {
+  const images = { IMAGE_BUSYBOX: "pinned", IMAGE_DOCLING: "pinned", IMAGE_ELASTICSEARCH: "pinned" }
+  const events = [
+    { type: "stage", step: 7, total: 7 },
+    { type: "image", image: "BUSYBOX", source: "cache" },
+    { type: "image", image: "DOCLING", source: "origin" },
+    { type: "image", image: "ELASTICSEARCH", source: "origin" },
+    { type: "probe", code: "full" },
+  ]
+  verifyManagerInstall(events, "full", images)
+  verifyManagerInstall(events.slice(0, 2), "core", images)
+  for (const event of events) assert.throws(() => verifyManagerInstall(events.filter(value => value !== event), "full", images))
+  assert.throws(() => verifyManagerInstall([...events, events[1]], "full", images))
+  assert.throws(() => verifyManagerInstall([...events.slice(0, -1), { type: "probe", code: "started" }], "full", images))
+})
 
 test("cold install peaks count the largest drop in each available resource, including transient pressure", () => {
   const initial = { availableKiB: 8000, diskKiB: 20000, inodes: 500 }

@@ -11,6 +11,10 @@ on:
         description: Also build API, Web and Full Docling locally for the native Ubuntu tests
         default: false
         type: boolean
+      manager:
+        description: Test the Go manager on disposable native Ubuntu runners
+        default: false
+        type: boolean
       centos_vm:
         description: Also run the experimental CentOS Stream 9 VM
         default: true
@@ -107,6 +111,17 @@ jobs:
         run: |
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup
           sudo sysctl -w vm.max_map_count=262144
+      - name: Verify and build the native manager
+        if: inputs.manager
+        working-directory: deploy/release
+        env:
+          GOTOOLCHAIN: go1.26.12
+          CGO_ENABLED: "0"
+        shell: bash
+        run: |
+          set -euo pipefail
+          go test -mod=readonly ./...
+          go build -mod=readonly -trimpath -ldflags='-s -w' -o "$RUNNER_TEMP/linksense-manager" .
       - name: Build native OCI layouts without preloading the installation daemon
         if: inputs.source_images
         env:
@@ -138,6 +153,7 @@ jobs:
         env:
           EDITION: ${{ matrix.edition }}
           SOURCE_IMAGES: ${{ inputs.source_images }}
+          MANAGER: ${{ inputs.manager }}
           DOCLING_PLAN: ${{ needs.assets.outputs.docling }}
         shell: bash
         run: |
@@ -148,7 +164,9 @@ jobs:
             smoke=scripts/installer-candidate-smoke.mjs
             args+=("$RUNNER_TEMP/oci")
           fi
-          sudo env "PATH=$PATH" "GITHUB_SHA=$GITHUB_SHA" "DOCLING_PLAN=$DOCLING_PLAN" "ImageOS=$ImageOS" "ImageVersion=$ImageVersion" \
+          binary=
+          if [ "$MANAGER" = true ]; then binary="$RUNNER_TEMP/linksense-manager"; fi
+          sudo env "PATH=$PATH" "GITHUB_SHA=$GITHUB_SHA" "DOCLING_PLAN=$DOCLING_PLAN" "ImageOS=$ImageOS" "ImageVersion=$ImageVersion" "LINKSENSE_SMOKE_MANAGER=$binary" \
             node "$smoke" "${args[@]}"
       - name: Verify the installed Docling candidate offline
         if: inputs.source_images && matrix.edition == 'full'
