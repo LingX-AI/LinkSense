@@ -1,5 +1,6 @@
 import {
   buildIdSchema, CLIENT_BUILD_HEADER, SERVER_BUILD_HEADER,
+  DESKTOP_HANDOFF_PATH, DESKTOP_LOCAL_MODEL_PATH,
   DESKTOP_LEGACY_BUILD_SENTINEL, DESKTOP_PROTOCOL_HEADER, desktopProtocolVersion,
   desktopProtocolVersionSchema,
 } from "@linksense/shared";
@@ -14,6 +15,40 @@ function hasDesktopProtocol(request: FastifyRequest): boolean {
   }
   // The protocol selects a client contract. Route authentication still runs.
   switch (`${request.method} ${request.routeOptions.url}`) {
+    case "POST /api/v1/auth/desktop/authorize":
+      // Editor windows use a fresh PKCE code issued to the native bearer session.
+      // Interactive browser sign-in continues to use the Web build handshake.
+      return request.headers.cookie === undefined && request.headers.authorization?.startsWith("Bearer ") === true;
+    case `POST ${DESKTOP_LOCAL_MODEL_PATH}/grant`:
+    case `POST ${DESKTOP_LOCAL_MODEL_PATH}/responses`:
+    case `POST ${DESKTOP_HANDOFF_PATH}/devices`:
+    case `DELETE ${DESKTOP_HANDOFF_PATH}/devices/:deviceId`:
+    case `PUT ${DESKTOP_HANDOFF_PATH}/devices/:deviceId/tasks/:taskId`:
+    case `DELETE ${DESKTOP_HANDOFF_PATH}/devices/:deviceId/tasks/:taskId`:
+    case `GET ${DESKTOP_HANDOFF_PATH}/devices/:deviceId/commands`:
+    case `POST ${DESKTOP_HANDOFF_PATH}/devices/:deviceId/commands/:requestId/receipt`:
+    case "GET /api/v1/applications":
+    case "GET /api/v1/applications/distribution":
+    case "POST /api/v1/applications/:id/conversations":
+    case "GET /api/v1/capabilities":
+    case "PATCH /api/v1/capabilities/:id/preference":
+    case "DELETE /api/v1/capabilities/:id":
+    case "GET /api/v1/marketplace":
+    case "POST /api/v1/marketplace/:listingId/install":
+    case "POST /api/v1/marketplace/:listingId/update":
+    case "GET /api/v1/knowledge-bases":
+    case "GET /api/v1/knowledge-bases/search-capability":
+    case "GET /api/v1/knowledge-bases/:id":
+    case "POST /api/v1/knowledge-bases/:id/archive":
+    case "POST /api/v1/knowledge-bases/:id/restore":
+    case "DELETE /api/v1/knowledge-bases/:id":
+    case "GET /api/v1/automations":
+    case "PATCH /api/v1/automations/:id":
+    case "POST /api/v1/automations/:id/run":
+    case "DELETE /api/v1/automations/:id":
+    case "GET /api/v1/web-sites":
+    case "PATCH /api/v1/web-sites/:id":
+    case "DELETE /api/v1/web-sites/:id":
     case "GET /api/v1/system/bootstrap":
     case "GET /api/v1/me":
     case "GET /api/v1/me/model-preference":
@@ -24,6 +59,7 @@ function hasDesktopProtocol(request: FastifyRequest): boolean {
     case "GET /api/v1/conversations":
     case "POST /api/v1/conversations":
     case "GET /api/v1/conversations/:id":
+    case "PATCH /api/v1/conversations/:id":
     case "GET /api/v1/conversations/:id/events":
     case "GET /api/v1/conversations/:id/sources":
     case "GET /api/v1/conversations/:id/sensitive-data":
@@ -41,6 +77,10 @@ function hasDesktopProtocol(request: FastifyRequest): boolean {
     case "POST /api/v1/conversations/:id/pending-requests/:requestId/restore-input":
     case "POST /api/v1/conversations/:id/user-input-requests/:requestId/respond":
     case "POST /api/v1/conversations/:id/plan-reviews/:reviewId/actions":
+    case "POST /api/v1/conversations/:id/attachments":
+    case "DELETE /api/v1/conversations/:id/attachments/:fileId":
+    case "GET /api/v1/conversations/:id/attachments/:fileId/content":
+    case "GET /api/v1/conversations/:id/files/:fileId/content":
     case "GET /api/v1/conversations/:id/files/:fileId/download":
       return true;
     default:

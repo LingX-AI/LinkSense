@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { Readable } from "node:stream";
 import { pathToFileURL } from "node:url";
 import Fastify from "fastify";
+import { DESKTOP_HANDOFF_PATH, DESKTOP_LOCAL_MODEL_PATH } from "@linksense/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { PrismaClient } from "../src/generated/prisma/client.js";
 import { authenticationPlugin } from "../src/plugins/authentication.js";
@@ -14,14 +15,21 @@ import { sendAppError } from "../src/lib/http.js";
 import { AppError } from "../src/lib/errors.js";
 import { verifyWebBuild } from "../src/commands/verify-web-build.js";
 import { registerAuthentication } from "../src/modules/auth/routes.js";
+import { applicationRoutes } from "../src/modules/applications/routes.js";
+import { automationRoutes } from "../src/modules/automations/routes.js";
+import { capabilityRoutes } from "../src/modules/capabilities/routes.js";
 import { conversationRoutes } from "../src/modules/conversations/routes.js";
 import { ConversationService } from "../src/modules/conversations/service.js";
+import { desktopHandoffRoutes } from "../src/modules/desktop-handoff/routes.js";
 import { sseRoutes } from "../src/modules/events/routes.js";
 import { fileRoutes } from "../src/modules/files/routes.js";
 import { FileService } from "../src/modules/files/service.js";
+import { knowledgeRoutes } from "../src/modules/knowledge/routes.js";
+import { marketplaceRoutes } from "../src/modules/marketplace/routes.js";
 import { sensitiveDataRoutes } from "../src/modules/sensitive-data/routes.js";
 import { systemRoutes } from "../src/modules/system/routes.js";
 import { meRoutes } from "../src/modules/users/routes.js";
+import { webSiteRoutes } from "../src/modules/web-sites/routes.js";
 import type { AppServices } from "../src/services.js";
 import { testConfig } from "./test-config.js";
 
@@ -70,6 +78,12 @@ describe("first-party page build handshake", () => {
 
   it.each([
     ["POST", "/api/v1/auth/desktop/authorize", nativeHeaders],
+    ["POST", "/api/v1/auth/desktop/authorize", { ...nativeHeaders, cookie: "scope=web", authorization: "Bearer invalid" }],
+    ["GET", "/api/v1/admin/knowledge-bases", nativeHeaders],
+    ["POST", "/api/v1/capabilities", nativeHeaders],
+    ["POST", "/api/v1/marketplace/submissions", nativeHeaders],
+    ["GET", "/api/v1/capabilities", { ...nativeHeaders, origin: "https://example.test" }],
+    ["GET", "/api/v1/knowledge-bases", { ...nativeHeaders, referer: "https://example.test/" }],
     ["POST", "/api/v1/auth/login", nativeHeaders],
     ["POST", "/api/v1/applications", nativeHeaders],
     ["PATCH", "/api/v1/me", nativeHeaders],
@@ -84,6 +98,18 @@ describe("first-party page build handshake", () => {
     expect(response.json().error_code).toBe("CLIENT_UPDATE_REQUIRED");
     expect(response.headers["x-linksense-desktop-protocol"]).toBeUndefined();
     expect(handler).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["/api/v1/auth/desktop/authorize", { ...nativeHeaders, authorization: "Bearer invalid" }],
+    [`${DESKTOP_LOCAL_MODEL_PATH}/grant`, nativeHeaders],
+    [`${DESKTOP_LOCAL_MODEL_PATH}/responses`, nativeHeaders],
+  ] as const)("negotiates desktop credentials without skipping route authentication for %s", async (url, headers) => {
+    const app = createApp();
+    app.post(url, { preHandler: async () => { throw new AppError("AUTH_REQUIRED"); } }, async () => ({}));
+    const response = await app.inject({ method: "POST", url, headers });
+    expect(response.headers["x-linksense-desktop-protocol"]).toBe("1");
+    expect(response.statusCode).toBe(401);
   });
 
   it.each([
@@ -209,8 +235,17 @@ async function desktopCloudFixture() {
     items: [], next_cursor: null, confirmed_sequence: afterSequence,
   }));
   const updatePreference = vi.fn(async () => ({ configured: true }));
+  const listAvailable = vi.fn(async () => []);
+  const listApplications = vi.fn(async () => []);
+  const distributionSummaries = vi.fn(async () => []);
+  const createApplicationConversation = vi.fn(async (userId: string) => {
+    if (userId !== ownerId) throw new AppError("APPLICATION_NOT_FOUND");
+    return { id: conversationId };
+  });
   const services = {
     config, conversations, files,
+    applications: { list: listApplications, distributionSummaries },
+    capabilities: { listAvailable },
     events: { assertOwner: conversations.assertOwner.bind(conversations), historyPage },
     redis: { duplicate },
     modelProviderSettings: { updatePreference },
@@ -218,6 +253,25 @@ async function desktopCloudFixture() {
   await app.register(conversationRoutes, { prefix: conversationsPath, services });
   await app.register(fileRoutes, { prefix: conversationsPath, services });
   await app.register(sseRoutes, { prefix: conversationsPath, services });
+  await app.register(async (resources) => {
+    resources.addHook("preHandler", app.authenticate);
+    await resources.register(applicationRoutes, {
+      prefix: "/api/v1/applications", service: services.applications,
+      usageAnalytics: services.usageAnalytics, createConversation: createApplicationConversation,
+    });
+    await resources.register(capabilityRoutes, { prefix: "/api/v1/capabilities", service: services.capabilities });
+    await resources.register(marketplaceRoutes, { prefix: "/api/v1/marketplace", service: services.marketplace });
+    await resources.register(knowledgeRoutes, {
+      prefix: "/api/v1/knowledge-bases", service: {} as NonNullable<AppServices["knowledge"]>,
+      creationCapability: { read: vi.fn(), assertReady: vi.fn() },
+      getSearchCapability: vi.fn(), publicBaseUrl: config.publicBaseUrl,
+    });
+  });
+  await app.register(automationRoutes, { prefix: "/api/v1/automations", services });
+  await app.register(webSiteRoutes, { prefix: "/api/v1/web-sites", service: services.webSites, publicBaseUrl: config.publicBaseUrl });
+  await app.register(desktopHandoffRoutes, {
+    prefix: DESKTOP_HANDOFF_PATH, prisma, redis: services.redis, publicBaseUrl: config.publicBaseUrl,
+  });
   await app.register(sensitiveDataRoutes, { service: {} as AppServices["sensitiveData"] });
   await app.register(meRoutes, {
     prefix: "/api/v1/me", service: services.users, modelProviderSettings: services.modelProviderSettings,
@@ -238,16 +292,44 @@ async function desktopCloudFixture() {
   });
   return {
     app, ownerHeaders: sessionHeaders(owner), otherHeaders: sessionHeaders(other),
-    subscriber, duplicate, historyPage, fileBytes, getObjectStream, updatePreference,
+    subscriber, duplicate, historyPage, fileBytes, getObjectStream, updatePreference, listAvailable,
+    listApplications, distributionSummaries, createApplicationConversation,
   };
 }
 
 describe("Desktop cloud access through the registered API", () => {
+  it("lists, checks installation and starts applications with the authenticated desktop identity", async () => {
+    const { app, ownerHeaders, otherHeaders, listApplications, distributionSummaries, createApplicationConversation } = await desktopCloudFixture();
+    const url = "/api/v1/applications";
+    const list = await app.inject({ url: `${url}?scope=all&limit=200`, headers: ownerHeaders });
+    expect(list.statusCode).toBe(200);
+    expect(listApplications).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: ownerId }), { scope: "all", limit: 200 });
+    expect((await app.inject({ url: `${url}/distribution`, headers: ownerHeaders })).statusCode).toBe(200);
+    expect(distributionSummaries).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: ownerId }));
+    const launch = { method: "POST", url: `${url}/${resourceId}/conversations`, payload: { channel: "direct" } } as const;
+    const response = await app.inject({ ...launch, headers: ownerHeaders });
+    expect(response.statusCode).toBe(201);
+    expect(response.json().data).toEqual({ conversation_id: conversationId });
+    expect(createApplicationConversation).toHaveBeenCalledExactlyOnceWith(ownerId, { id: resourceId, channel: "direct" });
+    const denied = await app.inject({ ...launch, headers: otherHeaders });
+    expect(denied.statusCode).toBe(404);
+    expect(denied.json().error_code).toBe("APPLICATION_NOT_FOUND");
+  });
+
+  it("fetches available skills for the authenticated desktop account independently of the Web revision", async () => {
+    const { app, ownerHeaders, listAvailable } = await desktopCloudFixture();
+    const response = await app.inject({ url: "/api/v1/capabilities?view=available&type=skill", headers: ownerHeaders });
+    expect(response.statusCode).toBe(200);
+    expect(response.json().data.items).toEqual([]);
+    expect(listAvailable).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: ownerId }));
+  });
+
   it("negotiates only the selected methods and still authenticates every admitted route", async () => {
     const { app } = await desktopCloudFixture();
     const pending = `${taskPath}/pending-requests`;
+    const device = `${DESKTOP_HANDOFF_PATH}/devices/${resourceId}`;
     for (const [method, url] of [
-      ["GET", conversationsPath], ["POST", conversationsPath], ["GET", taskPath],
+      ["GET", conversationsPath], ["POST", conversationsPath], ["GET", taskPath], ["PATCH", taskPath],
       ["GET", `${taskPath}/events`], ["GET", `${taskPath}/sources`], ["GET", `${taskPath}/sensitive-data`],
       ["GET", `${taskPath}/model-preference`], ["PUT", `${taskPath}/model-preference`],
       ["POST", `${taskPath}/turns`], ["POST", `${taskPath}/turns/${resourceId}/interrupt`],
@@ -258,6 +340,23 @@ describe("Desktop cloud access through the registered API", () => {
       ["POST", `${taskPath}/user-input-requests/${resourceId}/respond`],
       ["POST", `${taskPath}/plan-reviews/${resourceId}/actions`],
       ["GET", downloadPath], ["PUT", accountModelPath],
+      ["POST", `${taskPath}/attachments`], ["DELETE", `${taskPath}/attachments/${resourceId}`],
+      ["GET", `${taskPath}/files/${resourceId}/content`], ["GET", `${taskPath}/attachments/${resourceId}/content`],
+      ["GET", "/api/v1/capabilities"], ["PATCH", `/api/v1/capabilities/${resourceId}/preference`],
+      ["GET", "/api/v1/applications"], ["GET", "/api/v1/applications/distribution"],
+      ["POST", `/api/v1/applications/${resourceId}/conversations`],
+      ["DELETE", `/api/v1/capabilities/${resourceId}`], ["GET", "/api/v1/marketplace"],
+      ["POST", `/api/v1/marketplace/${resourceId}/install`], ["POST", `/api/v1/marketplace/${resourceId}/update`],
+      ["GET", "/api/v1/knowledge-bases"], ["GET", "/api/v1/knowledge-bases/search-capability"],
+      ["GET", `/api/v1/knowledge-bases/${resourceId}`], ["DELETE", `/api/v1/knowledge-bases/${resourceId}`],
+      ["POST", `/api/v1/knowledge-bases/${resourceId}/archive`], ["POST", `/api/v1/knowledge-bases/${resourceId}/restore`],
+      ["GET", "/api/v1/automations"], ["PATCH", `/api/v1/automations/${resourceId}`],
+      ["DELETE", `/api/v1/automations/${resourceId}`], ["POST", `/api/v1/automations/${resourceId}/run`],
+      ["GET", "/api/v1/web-sites"], ["PATCH", `/api/v1/web-sites/${resourceId}`],
+      ["DELETE", `/api/v1/web-sites/${resourceId}`], ["POST", `${DESKTOP_HANDOFF_PATH}/devices`],
+      ["DELETE", device], ["PUT", `${device}/tasks/${conversationId}`],
+      ["DELETE", `${device}/tasks/${conversationId}`], ["GET", `${device}/commands`],
+      ["POST", `${device}/commands/${conversationId}/receipt`],
     ] as const) {
       const result = await app.inject({ method, url, headers: nativeHeaders });
       expect(result.statusCode, `${method} ${url}`).toBe(401);
@@ -266,6 +365,17 @@ describe("Desktop cloud access through the registered API", () => {
     }
     for (const [method, url, headers] of [
       ["POST", downloadPath, nativeHeaders],
+      ["GET", `${DESKTOP_HANDOFF_PATH}/tasks`, nativeHeaders],
+      ["POST", `${DESKTOP_HANDOFF_PATH}/tasks/${resourceId}/messages`, nativeHeaders],
+      ["POST", "/api/v1/automations", nativeHeaders],
+      ["GET", "/api/v1/applications/catalog", nativeHeaders],
+      ["POST", `/api/v1/applications/${resourceId}/interactive-runtime-token`, nativeHeaders],
+      ["PATCH", `/api/v1/applications/${resourceId}`, nativeHeaders],
+      ["GET", "/api/v1/applications", { ...nativeHeaders, origin: "https://example.test" }],
+      ["POST", `/api/v1/applications/${resourceId}/conversations`, { ...nativeHeaders, "sec-fetch-site": "same-origin" }],
+      ["POST", "/api/v1/web-sites", nativeHeaders],
+      ["PATCH", `/api/v1/knowledge-bases/${resourceId}`, nativeHeaders],
+      ["GET", `/api/v1/knowledge-bases/${resourceId}/documents`, nativeHeaders],
       ["POST", `${taskPath}/share`, nativeHeaders],
       ["PUT", `${taskPath}/sensitive-data`, nativeHeaders],
       ["HEAD", `${taskPath}/events`, nativeHeaders],
