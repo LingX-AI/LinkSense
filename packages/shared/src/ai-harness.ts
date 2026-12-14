@@ -15,6 +15,7 @@ export const aiHarnessSettingsSchema = z.strictObject({
   effective: aiHarnessKindSchema,
   selected: aiHarnessKindSchema.nullable(),
   available: z.array(aiHarnessKindSchema),
+  downloadable: z.array(aiHarnessKindSchema).optional(),
   /** A fresh installation must choose before use; an upgrade keeps Codex until it does. */
   selection_required: z.boolean(),
   environment_override: z.boolean(),
@@ -22,3 +23,8 @@ export const aiHarnessSettingsSchema = z.strictObject({
 export type AiHarnessSettings = z.infer<typeof aiHarnessSettingsSchema>;
 
 export const selectAiHarnessSchema = z.strictObject({ harness: aiHarnessKindSchema });
+export const prepareAgentPackageSchema = selectAiHarnessSchema.extend({ start: z.boolean() });
+export const agentPackageProgressSchema = z.strictObject({
+  status: z.enum(["preparing", "ready", "failed"]),
+});
+export type AgentPackageProgress = z.infer<typeof agentPackageProgressSchema>;

@@ -88,7 +88,7 @@ services:
     build:
       context: .
       dockerfile: deploy/docker/Dockerfile.runner
-      target: worker
+      target: worker-dev
       args:
         WORKER_IMAGE_FINGERPRINT: ${LINKSENSE_WORKER_IMAGE_FINGERPRINT:-unversioned}
         LINKSENSE_NODE_PACKAGE_REGISTRY_URL: ${LINKSENSE_NODE_PACKAGE_REGISTRY_URL:-https://registry.npmjs.org/}

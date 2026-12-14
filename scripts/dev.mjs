@@ -438,6 +438,7 @@ export function workerImageFingerprint(rootDirectory = repositoryRoot) {
     "deploy/docker/configure-debian-apt.sh",
     "deploy/docker/bootstrap-ubuntu-node.sh",
     "deploy/docker/prune-production-deploy.sh",
+    "deploy/docker/agent-packages.mjs",
     "deploy/docker/runner-runtime-smoke.mjs",
     "deploy/docker/worker-isolation-smoke.mjs",
     "deploy/docker/patch-tooling-libraries.mjs",

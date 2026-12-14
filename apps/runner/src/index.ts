@@ -18,6 +18,8 @@ import { assertCodexRuntimeVersion } from "./codex/runtime-version.js"
 import { parseRunnerConfig, type RunnerConfig } from "./config.js"
 import { FetchWorkerTransport } from "./controller/worker-http-client.js"
 import { createAgentRuntimeUpdater } from "./controller/agent-runtime-updater.js"
+import { AgentPackages } from "./controller/agent-packages.js"
+import { runtimePublicKey } from "./controller/agent-runtime-images.js"
 import { WorkerManager } from "./controller/worker-manager.js"
 import { createWorkerProvider } from "./controller/worker-provider-registry.js"
 import { RunnerHeartbeatReporter } from "./heartbeat.js"
@@ -89,7 +91,7 @@ export async function main(env: NodeJS.ProcessEnv = process.env): Promise<void> 
     flushCompileCache()
     return
   }
-  await assertCodexRuntimeVersion({
+  if (!config.LINKSENSE_AGENT_PACKAGES || existsSync(config.CODEX_BIN)) await assertCodexRuntimeVersion({
     command: config.CODEX_BIN,
     ...(config.LINKSENSE_RUNNER_MODE === "worker" &&
     config.LINKSENSE_WORKER_PROVIDER === "docker"
@@ -103,13 +105,21 @@ export async function main(env: NodeJS.ProcessEnv = process.env): Promise<void> 
 async function startController(config: RunnerConfig): Promise<void> {
   const logger = createLogger("controller")
   const provider = createWorkerProvider(config, logger)
+  const key = config.LINKSENSE_AGENT_RUNTIME_PUBLIC_KEY
+  const packages = config.LINKSENSE_AGENT_PACKAGES && key
+    ? new AgentPackages(config.LINKSENSE_USER_DATA_ROOT, runtimePublicKey(key))
+    : undefined
   const workers = new WorkerManager(
     config,
     provider,
     new FetchWorkerTransport(),
     logger,
+    packages ? { packages } : {},
   )
   const runtime = createAgentRuntimeUpdater(config, workers, logger)
+  if (config.LINKSENSE_AGENT_PACKAGES && (!runtime || !packages)) {
+    throw new Error("Agent downloads require a trusted release key and pinned Docker Worker")
+  }
   // The controller's HTTP schemas load the execution module graph. Load it
   // while the production worker performs its real startup/handshake probe.
   const [{ buildControllerServer }] = await Promise.all([
@@ -120,6 +130,7 @@ async function startController(config: RunnerConfig): Promise<void> {
   const server = buildControllerServer(config, workers, runtime)
   installSignalHandlers(logger, async () => {
     await server.close()
+    await packages?.close()
     await runtime?.close()
     await workers.shutdown(config.LINKSENSE_REMOVE_WORKERS_ON_SHUTDOWN)
   })

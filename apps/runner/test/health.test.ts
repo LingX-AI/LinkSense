@@ -1151,6 +1151,38 @@ describe("runner health", () => {
     await server.close();
   });
 
+  it("accepts an empty package mount without advertising or probing an absent Agent", async () => {
+    const ownerId = "01900000-0000-7000-8000-000000000002";
+    const config = parseRunnerConfig({
+      LINKSENSE_USER_DATA_ROOT: join(directory, "users"),
+      LINKSENSE_RUNNER_MODE: "worker",
+      LINKSENSE_WORKER_PROVIDER: "local-process",
+      LINKSENSE_WORKER_OWNER_ID: ownerId,
+      LINKSENSE_WORKER_CONTROL_ROOT: join(directory, "control"),
+      LINKSENSE_AGENT_PACKAGES: "true",
+      CODEX_BIN: join(directory, "missing", "codex"),
+      LINKSENSE_RUNNER_SHARED_SECRET: "runner-555555555555555555555555555555",
+      LINKSENSE_API_INTERNAL_URL: "http://127.0.0.1:4000/internal",
+    });
+    const workspace = new WorkspaceManager(config.LINKSENSE_USER_DATA_ROOT);
+    const pool = createPool(workspace);
+    const probe = vi.spyOn(pool, "probeCodexAppServer");
+    const server = buildRunnerServer(config, pool, workspace);
+    try {
+      const response = await server.inject({
+        url: "/health/ready?include_ai_harnesses=true",
+        headers: { authorization: "Bearer " + config.LINKSENSE_RUNNER_SHARED_SECRET, "x-linksense-owner-id": ownerId },
+      });
+      expect(response.statusCode).toBe(200);
+      expect(response.json()).toMatchObject({
+        status: "available", available_ai_harnesses: [], codex_app_server: { status: "unavailable" },
+      });
+      expect(probe).not.toHaveBeenCalled();
+    } finally {
+      await server.close();
+    }
+  });
+
   it("advertises only probed harnesses and keeps headerless native prewarm/fork available in a Pi host worker", async () => {
     const userDataRoot = join(directory, "users");
     const ownerId = "01900000-0000-7000-8000-000000000002";

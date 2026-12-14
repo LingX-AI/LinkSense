@@ -1370,7 +1370,7 @@ describe("controller worker lifecycle", () => {
     await manager.initialize()
 
     expect(WORKER_RUNTIME_LAYOUT).toBe(
-      "shared-user-home-projects-service-sessions",
+      "shared-user-home-projects-service-sessions-agent-packages",
     )
     expect(workerContractKey(config)).not.toBe(
       contractWithoutRuntimeLayout(config),
@@ -1827,6 +1827,42 @@ describe("controller worker lifecycle", () => {
     expect(removeUserDirectories).toHaveBeenCalledWith(
       "00000000-0000-7000-8000-000000000000",
     )
+  })
+
+  it("does not fetch Agents on discovery and advertises Pi only after the installed package passes a worker probe", async () => {
+    const docker = new FakeDocker()
+    const transport = new FakeTransport()
+    const current = { version: "1.2.3", components: AI_HARNESS_VERSIONS }
+    transport.harnessAvailability = { ...stateHealth({}), runtime_version: current, available_ai_harnesses: [] }
+    const packages = { open: vi.fn(), ensure: vi.fn(), installed: vi.fn().mockResolvedValue([]), close: vi.fn() }
+    const manager = createDockerWorkerManager(createConfig({ LINKSENSE_AGENT_PACKAGES: "true" }), docker, transport, pino({ level: "silent" }), {
+      assertUserDataRoot: async () => undefined, prepareUserDirectories: async () => undefined,
+      removeUserDirectories: async () => undefined, packages,
+    })
+    manager.configureRuntimeImages({ image: "test", revision: "1" }, undefined, current)
+    await manager.initialize()
+    const status = () => manager.health({ includeAiHarnesses: true })
+    expect((await status()).body).toMatchObject({ available_ai_harnesses: [], downloadable_ai_harnesses: ["codex", "pi", "dsh"] })
+    expect(packages.ensure).not.toHaveBeenCalled()
+    expect(manager.prepareAgentPackage("pi", true)).toEqual({ status: "preparing" })
+    await vi.waitFor(() => expect(manager.prepareAgentPackage("pi", false)).toEqual({ status: "failed" }))
+    expect((await status()).body.available_ai_harnesses).toEqual([])
+    transport.harnessAvailability = { ...stateHealth({}), runtime_version: current, available_ai_harnesses: ["pi"] }
+    expect(manager.prepareAgentPackage("pi", true)).toEqual({ status: "preparing" })
+    expect(manager.prepareAgentPackage("pi", true)).toEqual({ status: "preparing" })
+    await vi.waitFor(() => expect(manager.prepareAgentPackage("pi", false)).toEqual({ status: "ready" }))
+    expect(packages.ensure).toHaveBeenCalledTimes(2)
+    expect(packages.ensure).toHaveBeenCalledWith(current, "pi")
+    expect((await status()).body).toMatchObject({ available_ai_harnesses: ["pi"], downloadable_ai_harnesses: ["codex", "dsh"] })
+    packages.installed.mockResolvedValue(["pi"])
+    const next = { ...current, version: "1.2.4" }
+    transport.harnessAvailability = { ...stateHealth({}), runtime_version: next, available_ai_harnesses: ["pi"] }
+    await manager.verifyRuntimeImage({ image: "candidate", revision: "2" }, next)
+    expect(packages.ensure).toHaveBeenCalledTimes(3)
+    expect(packages.ensure).toHaveBeenLastCalledWith(next, "pi")
+    expect(docker.createContainer.mock.calls.at(-1)?.[1].HostConfig.Mounts).toContainEqual(expect.objectContaining({
+      Source: "/srv/linksense/users/.agent-runtime/packages/1.2.4-" + (process.arch === "arm64" ? "arm64" : "amd64"), ReadOnly: true,
+    }))
   })
 
   it("probes optional harnesses on demand with one shared worker and caches the result", async () => {

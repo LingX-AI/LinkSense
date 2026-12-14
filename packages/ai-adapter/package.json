@@ -7,6 +7,16 @@
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {
+    "./pi-session": {
+      "development": "./src/pi-session.ts",
+      "types": "./dist/pi-session.d.ts",
+      "import": "./dist/pi-session.js"
+    },
+    "./dsh-session": {
+      "development": "./src/dsh-session.ts",
+      "types": "./dist/dsh-session.d.ts",
+      "import": "./dist/dsh-session.js"
+    },
     "./versions": {
       "development": "./src/versions.ts",
       "types": "./dist/versions.d.ts",

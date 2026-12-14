@@ -143,6 +143,7 @@ services:
       # Older upgrade scripts may still inherit the caller's install option.
       LINKSENSE_AI_HARNESS: ${LINKSENSE_INSTALLED_AI_HARNESS:-codex}
       LINKSENSE_RUNNER_MODE: controller
+      LINKSENSE_AGENT_PACKAGES: "true"
       LINKSENSE_CODEX_APP_SERVER_LISTEN: stdio://
       LINKSENSE_USER_DATA_ROOT: /srv/linksense/users
       LINKSENSE_USER_DATA_VOLUME: ${LINKSENSE_USER_DATA_VOLUME}

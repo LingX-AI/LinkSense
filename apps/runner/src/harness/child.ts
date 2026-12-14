@@ -71,7 +71,6 @@ try {
     ...(resumeFrom === undefined ? {} : { resumeFrom }),
     signal,
   };
-  const adapter = await import("@linksense/ai-adapter");
   if (harness === "dsh" && !bootstrapDir) throw new Error("Missing DSH bootstrap");
   const coreMcpServers = configuration.coreMcpServer === undefined
     ? undefined
@@ -83,12 +82,12 @@ try {
         },
       };
   const { session, model } = harness === "pi"
-    ? await adapter.openPiSession({
+    ? await (await import("@linksense/ai-adapter/pi-session")).openPiSession({
         ...sessionInput,
         ...(readableAttachmentPaths === undefined ? {} : { readableAttachmentPaths }),
         ...(coreMcpServers === undefined ? {} : { mcpServers: coreMcpServers }),
       })
-    : await adapter.openDshSession({
+    : await (await import("@linksense/ai-adapter/dsh-session")).openDshSession({
         ...sessionInput,
         bootstrapDir: bootstrapDir ?? "",
         ...(toolEnvironment === undefined ? {} : { toolEnvironment }),

@@ -43,6 +43,29 @@ afterEach(async () => {
 })
 
 describe("Agent Runtime management", () => {
+  it("accepts a pinned Agent preparation from the controller caller only", async () => {
+    const { server, prepareAgentPackage } = await createServer()
+    try {
+      const request = {
+        url: "/agent-packages/prepare", method: "POST" as const,
+        payload: { harness: "dsh", start: true },
+      }
+      const headers = { authorization: "Bearer " + secret }
+      expect((await server.inject(request)).statusCode).toBe(401)
+      expect((await server.inject({ ...request, headers: {
+        authorization: "Bearer " + ownerWorkerSecret(ownerId, secret),
+      } })).statusCode).toBe(401)
+      expect((await server.inject({ ...request, headers, payload: { ...request.payload, url: "untrusted" } })).statusCode).toBe(400)
+      expect(prepareAgentPackage).not.toHaveBeenCalled()
+      const response = await server.inject({ ...request, headers })
+      expect(response.json()).toEqual({ status: "preparing" })
+      expect(response.headers["cache-control"]).toBe("no-store")
+      expect(prepareAgentPackage).toHaveBeenCalledExactlyOnceWith("dsh", true)
+    } finally {
+      await server.close()
+    }
+  })
+
   it("authenticates the controller independently of user workers and makes Host read only", async () => {
     const { server } = await createServer()
     try {
@@ -1465,6 +1488,7 @@ async function createServer(
     }),
   )
   const workers = {
+    prepareAgentPackage: vi.fn<WorkerManager["prepareAgentPackage"]>(() => ({ status: "preparing" })),
     requestPublicKnowledge: vi.fn<WorkerManager["requestPublicKnowledge"]>(async () => ({ statusCode: 200, headers: { "content-type": "application/json" }, body: Buffer.from(JSON.stringify({ result: null })) })),
     health: vi.fn(async () => ({ statusCode: 200, body: { status: "available" } })),
     stopAllWorkers: vi.fn(async () => undefined),
@@ -1477,6 +1501,7 @@ async function createServer(
   return {
     server: buildControllerServer(config, workers),
     health: workers.health,
+    prepareAgentPackage: workers.prepareAgentPackage,
     request,
     prewarm: workers.prewarm,
     requestPublicKnowledge: vi.mocked(workers.requestPublicKnowledge),

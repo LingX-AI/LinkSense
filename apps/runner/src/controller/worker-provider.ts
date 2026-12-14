@@ -33,7 +33,7 @@ export type WorkerOwnerPaths = {
 
 export type WorkerInstanceState = "running" | "stopped" | "failed"
 
-export type WorkerImage = { image: string; revision: string }
+export type WorkerImage = { image: string; revision: string; packageVersion?: string }
 
 export type WorkerInstance = {
   imageRevision?: string

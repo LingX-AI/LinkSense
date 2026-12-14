@@ -8,7 +8,7 @@ import { RUNNER_TURN_START_CONTRACT_VERSION } from "./runner.js";
 // can share the same user homes, including after a rollback.
 export const AGENT_RUNTIME_COMPATIBILITY = {
   turn_start_contract_version: RUNNER_TURN_START_CONTRACT_VERSION,
-  runtime_layout: "shared-user-home-projects-service-sessions",
+  runtime_layout: "shared-user-home-projects-service-sessions-agent-packages",
   tool_protocol: 1,
   history_format: 1,
 } as const;

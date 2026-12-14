@@ -10,7 +10,7 @@ import { MICROSOFT_CONNECTION_BODY_LIMIT } from "@linksense/shared";
 import { timingSafeEqual } from "node:crypto";
 import { ApplicationBuilderRequestError } from "./application-builder-error.js";
 import { WebSiteRequestError } from "./web-site-error.js";
-import { constants } from "node:fs";
+import { constants, existsSync } from "node:fs";
 import { access, mkdir } from "node:fs/promises";
 import path from "node:path";
 
@@ -1943,7 +1943,10 @@ export function buildRunnerServer(
   app.get("/health/ready", { logLevel: "warn" }, async (request, reply) => {
     const query = z.object({ include_ai_harnesses: z.literal("true").optional() }).safeParse(request.query);
     if (!query.success) return reply.code(400).send({ error_code: "INVALID_INPUT" });
-    // Mixed Workers always serve Codex workflows, regardless of the install-time default.
+    // A new release Worker can be ready to accept packages before any Agent
+    // has been chosen. Advertise only the Agents that actually started.
+    const onDemand = mixedRuntimes && config.LINKSENSE_AGENT_PACKAGES;
+    const codexInstalled = !onDemand || existsSync(config.CODEX_BIN);
     const requiredHarness = mixedRuntimes ? DEFAULT_AI_HARNESS : fallbackHarness;
     const probeOptionalHarnesses = mixedRuntimes && query.data.include_ai_harnesses === "true";
     const checkedAt = new Date().toISOString();
@@ -1955,7 +1958,7 @@ export function buildRunnerServer(
       probeDirectory(healthRoots.codexHome, "CODEX_HOME_ROOT_UNAVAILABLE"),
     ]);
     const [codexAppServer, probedAlternatives] = await Promise.all([
-      codexHome.status === "available" ? pool.probeCodexAppServer(healthRoots.home)
+      codexInstalled && codexHome.status === "available" ? pool.probeCodexAppServer(healthRoots.home)
         : {
             status: "unavailable" as const,
             reason_code: "CODEX_APP_SERVER_HANDSHAKE_FAILED" as const,
@@ -1964,6 +1967,7 @@ export function buildRunnerServer(
           },
       Promise.all(alternativeAiHarnessSchema.options.map(async (harness) => {
         if (!probeOptionalHarnesses && harness !== requiredHarness) return null;
+        if (onDemand && !existsSync(path.join("/opt/linksense/agents", harness, ".verified.json"))) return null;
         return harnessRuntimes[harness]?.probeStartup().then(() => harness, () => null);
       })),
     ]);
@@ -1974,12 +1978,12 @@ export function buildRunnerServer(
     const dependenciesAvailable =
       workspace.status === "available" &&
       codexHome.status === "available" &&
-      codexAppServer.status === "available";
+      (onDemand || codexAppServer.status === "available");
     const availableAiHarnesses: AiHarnessKind[] = dependenciesAvailable ? [
-      ...(requiredHarness === DEFAULT_AI_HARNESS ? [DEFAULT_AI_HARNESS] as const : []),
+      ...(codexAppServer.status === "available" && requiredHarness === DEFAULT_AI_HARNESS ? [DEFAULT_AI_HARNESS] as const : []),
       ...probedAlternatives.filter((harness) => harness != null),
     ] : [];
-    const available = availableAiHarnesses.includes(requiredHarness);
+    const available = onDemand ? dependenciesAvailable : availableAiHarnesses.includes(requiredHarness);
     const response = {
       status: available ? ("available" as const) : ("unavailable" as const),
       checked_at: checkedAt,

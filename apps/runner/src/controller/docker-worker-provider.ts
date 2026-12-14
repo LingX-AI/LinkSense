@@ -1,4 +1,6 @@
 import { runtimeEnvironmentPath } from "@linksense/shared"
+import { AGENT_RUNTIME_VERSION } from "@linksense/ai-adapter/versions"
+import { agentMount, agentPackageSubpath } from "./agent-packages.js"
 import { chmod, chown, lstat, mkdir, realpath, rm } from "node:fs/promises"
 import path from "node:path"
 import { isDeepStrictEqual } from "node:util"
@@ -125,6 +127,7 @@ type ResourceAccumulator = {
 }
 
 export class DockerWorkerProvider implements WorkerProvider {
+  private packageVersion: string = AGENT_RUNTIME_VERSION.version
   private readonly diskUsage: DiskUsageMonitor
   private drainingRevision: string | undefined
   readonly kind = "docker" as const
@@ -161,6 +164,7 @@ export class DockerWorkerProvider implements WorkerProvider {
   }
 
   configureRuntimeImages(current: WorkerImage, draining?: WorkerImage): void {
+    this.packageVersion = current.packageVersion ?? AGENT_RUNTIME_VERSION.version
     this.config = configWithImage(this.config, current)
     this.drainingRevision = draining?.revision
   }
@@ -270,6 +274,7 @@ export class DockerWorkerProvider implements WorkerProvider {
       process.env,
       input.probe,
       input.serviceSessionId,
+      input.probeImage?.packageVersion ?? this.packageVersion,
     )
     let containerId: string
     let needsStart: boolean
@@ -614,6 +619,7 @@ export function buildWorkerContainerSpec(
   sourceEnvironment: NodeJS.ProcessEnv = process.env,
   probe = false,
   serviceSessionId?: string,
+  packageVersion: string = AGENT_RUNTIME_VERSION.version,
 ): DockerContainerCreate {
   const validatedOwnerId = ownerIdSchema.parse(ownerId)
   const userDataRoot = path.resolve(config.LINKSENSE_USER_DATA_ROOT)
@@ -624,6 +630,7 @@ export function buildWorkerContainerSpec(
   const ownerRoot = safeChildPath(userDataRoot, environmentPath)
   const workerHome = "/home/linksense"
   const workerControlRoot = "/run/linksense-control"
+  const packages = config.LINKSENSE_AGENT_PACKAGES ? agentPackageSubpath(packageVersion) : undefined
   const ownerMount = (
     relativePath: string,
     target: string,
@@ -692,7 +699,11 @@ export function buildWorkerContainerSpec(
         config.LINKSENSE_MANAGED_BROWSER_ENABLED,
       ),
       LINKSENSE_AI_HARNESS: config.LINKSENSE_AI_HARNESS,
-      CODEX_BIN: config.CODEX_BIN,
+      ...(packages ? {
+        LINKSENSE_AGENT_PACKAGES: "true",
+        CODEX_BIN: agentMount + "/codex/bin/codex",
+        LINKSENSE_DSH_BOOTSTRAP_DIR: agentMount + "/dsh",
+      } : { CODEX_BIN: config.CODEX_BIN }),
       ...allowedWorkerEnvironment(sourceEnvironment),
     }).map(([key, value]) => `${key}=${value}`),
     Labels: {
@@ -728,6 +739,9 @@ export function buildWorkerContainerSpec(
         "/dev/shm": `rw,nosuid,nodev,noexec,size=${config.LINKSENSE_WORKER_SHM_MB}m,uid=0,gid=0,mode=1777`,
       },
       Mounts: [
+        ...(packages ? [config.LINKSENSE_USER_DATA_VOLUME
+          ? volumeMount(config.LINKSENSE_USER_DATA_VOLUME, packages, agentMount, true)
+          : bindMount(safeChildPath(userDataRoot, packages), agentMount, true)] : []),
         ownerMount("home", workerHome),
         ownerMount("managed/agents", `${workerHome}/.agents`, true),
         ownerMount("control", workerControlRoot),

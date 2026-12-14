@@ -15,7 +15,7 @@ import {
 } from "@linksense/shared";
 import { z } from "zod";
 
-import { createPi } from "./registry.js";
+import { createPi } from "@ai-sdk/harness-pi";
 import { createWorkspaceSandbox } from "./workspace-sandbox.js";
 
 type OpenPiSessionInput = {

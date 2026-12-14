@@ -12,6 +12,8 @@ import path from "node:path"
 import { isDeepStrictEqual } from "node:util"
 
 import type { Logger } from "pino"
+import { AGENT_RUNTIME_VERSION } from "@linksense/ai-adapter/versions"
+import type { AgentPackages } from "./agent-packages.js"
 import { z } from "zod"
 
 import {
@@ -30,6 +32,7 @@ import {
   workspacePermissionPolicy,
   WORKER_HTTP_REQUEST_TIMEOUT_MS,
   type AgentRuntimeVersion,
+  type AgentPackageProgress,
   type AiHarnessKind,
   type CodexModelReasoningCatalog,
 } from "@linksense/shared"
@@ -156,6 +159,7 @@ export class WorkerManager {
   private harnessAvailabilityProbe: Promise<void> | undefined
   private runtimeRevision: string | undefined
   private expectedRuntime: AgentRuntimeVersion | undefined
+  private readonly preparations = new Map<AiHarnessKind, Promise<void>>()
   private verifiedRuntime: { revision: string; health: WorkerHealth } | undefined
   private readonly startingRevisions = new Map<string, string>()
 
@@ -165,6 +169,7 @@ export class WorkerManager {
     private readonly transport: WorkerTransport,
     private readonly logger: Logger,
     private readonly options: {
+      packages?: Pick<AgentPackages, "open" | "installed" | "ensure" | "close">
       assertUserDataRoot?: () => Promise<void>
       prepareUserDirectories?: (ownerId: string) => Promise<void>
       assertManagedProjection?: (ownerId: string) => Promise<void>
@@ -177,7 +182,9 @@ export class WorkerManager {
   /** Called before discovery on restart, or after persisting a verified promotion. */
   configureRuntimeImages(current: WorkerImage, draining?: WorkerImage, expected?: AgentRuntimeVersion): void {
     if (!this.provider.configureRuntimeImages) throw new Error("Runtime updates require a Docker worker")
-    this.provider.configureRuntimeImages(current, draining)
+    this.provider.configureRuntimeImages(this.options.packages
+      ? { ...current, packageVersion: (expected ?? AGENT_RUNTIME_VERSION).version }
+      : current, draining)
     this.runtimeRevision = current.revision
     this.expectedRuntime = expected
     if (this.verifiedRuntime?.revision === current.revision) {
@@ -189,8 +196,14 @@ export class WorkerManager {
   async verifyRuntimeImage(candidate: WorkerImage, expected: AgentRuntimeVersion): Promise<void> {
     if (!this.provider.configureRuntimeImages) throw new Error("Runtime updates require a Docker worker")
     this.verifiedRuntime = undefined
-    const health = await this.probeWorkerRuntime(true, candidate)
-    assertRuntimeHealth(health, expected)
+    const packages = this.options.packages
+    const required = packages ? await packages.installed(this.activeRuntime) : AI_HARNESS_KINDS
+    if (packages) {
+      await packages.open(expected)
+      for (const kind of required) await packages.ensure(expected, kind)
+    }
+    const health = await this.probeWorkerRuntime(true, packages ? { ...candidate, packageVersion: expected.version } : candidate)
+    assertRuntimeHealth(health, expected, required)
     this.verifiedRuntime = { revision: candidate.revision, health }
   }
 
@@ -261,9 +274,49 @@ export class WorkerManager {
       tasks,
       Math.min(20, this.config.LINKSENSE_MAX_CONCURRENT_CONVERSATIONS),
     )
-    const startup = await this.probeWorkerRuntime(this.expectedRuntime !== undefined)
-    if (this.expectedRuntime) assertRuntimeHealth(startup, this.expectedRuntime)
-    this.cacheProbe(startup, this.expectedRuntime !== undefined)
+    const packages = this.options.packages
+    if (packages) {
+      await packages.open(this.activeRuntime)
+      await packages.installed(this.activeRuntime)
+    }
+    const checkAll = this.expectedRuntime !== undefined || !!packages
+    const startup = await this.probeWorkerRuntime(checkAll)
+    // A failed optional startup must not block other Agents or the admin retry flow.
+    if (packages) assertRuntimeHealth(startup, this.activeRuntime, [])
+    else if (this.expectedRuntime) assertRuntimeHealth(startup, this.expectedRuntime)
+    this.cacheProbe(startup, checkAll)
+  }
+
+  private get activeRuntime(): AgentRuntimeVersion {
+    return this.expectedRuntime ?? AGENT_RUNTIME_VERSION
+  }
+
+  // The deployment has a single Controller with an exclusive runtime lock.
+  // Readiness is recovered from a real Worker probe after every restart.
+  prepareAgentPackage(kind: AiHarnessKind, start: boolean): AgentPackageProgress {
+    if (this.availableHarnesses.includes(kind)) return { status: "ready" }
+    if (this.preparations.has(kind)) return { status: "preparing" }
+    if (!start || !this.options.packages) return { status: "failed" }
+    void this.prepareHarness(kind).catch(() => this.logger.warn({ harness: kind }, "Agent package preparation failed"))
+    return { status: "preparing" }
+  }
+
+  private async prepareHarness(kind: AiHarnessKind): Promise<void> {
+    const packages = this.options.packages
+    if (!packages || this.availableHarnesses.includes(kind)) return
+    const pending = this.preparations.get(kind)
+    if (pending) return pending
+    const runtime = this.activeRuntime
+    const prepare = async () => {
+      await packages.ensure(runtime, kind)
+      const health = await this.probeWorkerRuntime(true)
+      assertRuntimeHealth(health, runtime, [kind])
+      if (this.activeRuntime !== runtime) throw new Error("Agent runtime changed during preparation")
+      this.cacheProbe(health, true)
+    }
+    const operation = prepare().finally(() => { this.preparations.delete(kind) })
+    this.preparations.set(kind, operation)
+    await operation
   }
 
   private cacheProbe(startup: WorkerHealth | undefined, checkedAll: boolean): void {
@@ -317,6 +370,8 @@ export class WorkerManager {
 
   async shutdown(removeWorkers: boolean): Promise<void> {
     this.stopIdleReaper()
+    await this.options.packages?.close()
+    await Promise.allSettled(this.preparations.values())
     if (removeWorkers || !this.provider.capabilities.persistentWorkers) {
       await this.stopAllWorkers()
     }
@@ -335,6 +390,15 @@ export class WorkerManager {
     harnessInput?: AiHarnessKind,
   ): Promise<WorkerHttpResponse> {
     const harness = aiHarnessKindSchema.optional().parse(harnessInput)
+    // Restored tasks and Codex-specific features may need a different Agent
+    // than the current default. Never fetch packages for a status or file read.
+    if (this.options.packages && method === "POST") {
+      if (/\/turns\/start(?:\?|$)/u.test(requestPath)) {
+        await this.prepareHarness(harness ?? this.config.LINKSENSE_AI_HARNESS)
+      } else if (/\/(?:runtime\/prewarm|fork|reconcile|public-knowledge\/turn)(?:\?|$)/u.test(requestPath)) {
+        await this.prepareHarness(DEFAULT_AI_HARNESS)
+      }
+    }
     const storageRequest = method === "PUT"
       ? /^\/conversations\/([^/?]+)\/runtime$/u.exec(requestPath)
       : null
@@ -750,6 +814,9 @@ export class WorkerManager {
       status: available ? "available" : "unavailable",
       ai_harness: this.config.LINKSENSE_AI_HARNESS,
       available_ai_harnesses: available ? this.availableHarnesses : [],
+      ...(available && this.options.packages ? {
+        downloadable_ai_harnesses: AI_HARNESS_KINDS.filter(kind => !this.availableHarnesses.includes(kind)),
+      } : {}),
       turn_start_contract_version: TURN_START_CONTRACT_VERSION,
       checked_at: checkedAt,
       workspace: component("workspace"),
@@ -1323,12 +1390,13 @@ function acquireWorkerRequest(worker: ManagedWorker): ManagedWorker {
   return worker
 }
 
-function assertRuntimeHealth(health: WorkerHealth | undefined, expected: AgentRuntimeVersion): asserts health is WorkerHealth {
+function assertRuntimeHealth(health: WorkerHealth | undefined, expected: AgentRuntimeVersion,
+  required: readonly AiHarnessKind[] = AI_HARNESS_KINDS): asserts health is WorkerHealth {
   const version = agentRuntimeVersionSchema.safeParse(health?.runtime_version)
   if (
     !health || health.status !== "available" || health.workspace.status !== "available" ||
     health.codex_home.status !== "available" ||
-    !AI_HARNESS_KINDS.every(kind => health.available_ai_harnesses?.includes(kind)) ||
+    !required.every(kind => health.available_ai_harnesses?.includes(kind)) ||
     !version.success || version.data.version !== expected.version ||
     !isDeepStrictEqual(version.data.components, expected.components)
   ) {

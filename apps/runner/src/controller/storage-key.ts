@@ -28,6 +28,7 @@ export type ControllerStorageDomain = {
 
 export type WorkerContractDomain = {
   LINKSENSE_AI_HARNESS: AiHarnessKind
+  LINKSENSE_AGENT_PACKAGES?: boolean
   LINKSENSE_CPU_QUOTA_MODE?: "strict" | "compatible" | undefined
   LINKSENSE_PYTHON_PACKAGE_INDEX_URL: string
   LINKSENSE_NODE_PACKAGE_REGISTRY_URL: string
@@ -55,6 +56,7 @@ export function workerContractKey(domain: WorkerContractDomain): string {
         domain.LINKSENSE_BROWSER_SESSION_LIMIT,
         domain.LINKSENSE_MANAGED_BROWSER_ENABLED,
         domain.LINKSENSE_KNOWLEDGE_SEARCH_TIMEOUT_MS,
+        ...(domain.LINKSENSE_AGENT_PACKAGES ? ["signed-agent-packages-v1"] : []),
         // Preserve existing strict contracts; compatibility workers must not be reused in strict mode.
         ...(domain.LINKSENSE_CPU_QUOTA_MODE === "compatible" ? ["cpu-compatible"] : []),
       ]),

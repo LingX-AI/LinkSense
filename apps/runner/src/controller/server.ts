@@ -4,7 +4,7 @@ import { timingSafeEqual } from "node:crypto"
 import Fastify, { type FastifyReply, type FastifyRequest } from "fastify"
 import { createLoggerOptions, RunnerLogController } from "../lib/logger.js"
 import { z } from "zod"
-import { agentRuntimeActionSchema } from "@linksense/shared"
+import { agentRuntimeActionSchema, prepareAgentPackageSchema } from "@linksense/shared"
 import { bundledAgentRuntime, type AgentRuntimeUpdater } from "./agent-runtime-updater.js"
 import { aiHarnessKindSchema, runnerHarnessStatusInputSchema, RUNNER_HARNESS_MISMATCH, runnerRequestIdHeader, runtimeAiHarnessHeader, runtimeWorkspaceHeader, runtimeServiceSessionHeader, runtimeCleanupEnvironmentHeader, userWorkspacePathSchema } from "@linksense/shared"
 
@@ -131,6 +131,13 @@ export function buildControllerServer(
       })
     },
   )
+
+  app.post("/agent-packages/prepare", { bodyLimit: 1024 }, async (request, reply) => {
+    const command = prepareAgentPackageSchema.safeParse(request.body)
+    if (!command.success) return reply.code(400).send({ error_code: "INVALID_INPUT" })
+    const { harness, start } = command.data
+    return reply.header("cache-control", "no-store").send(workers.prepareAgentPackage(harness, start))
+  })
 
   app.get("/agent-runtime", async (_request, reply) =>
     reply.header("cache-control", "no-store").send(runtime?.status() ?? bundledAgentRuntime()),

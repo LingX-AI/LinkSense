@@ -1110,7 +1110,7 @@ test("changing the Codex pin, harness recipe, isolation smoke, or packaging help
       "packages/ai-adapter/tsconfig.json",
       "packages/shared/src", "packages/shared/tsconfig.json", "deploy/codex-home-template",
       "deploy/codex-system", "deploy/docker/configure-debian-apt.sh", "deploy/docker/bootstrap-ubuntu-node.sh",
-      "deploy/docker/runner-runtime-smoke.mjs", "deploy/docker/worker-isolation-smoke.mjs", pruneScript, "deploy/runtime/browser",
+      "deploy/docker/runner-runtime-smoke.mjs", "deploy/docker/worker-isolation-smoke.mjs", "deploy/docker/agent-packages.mjs", pruneScript, "deploy/runtime/browser",
       "deploy/docker/patch-tooling-libraries.mjs", "deploy/docker/verify-kernel-headers.mjs", "deploy/runtime/tooling-security",
       "deploy/docker/verify-tooling-libraries.mjs",
       "deploy/runtime/fonts", "deploy/runtime/node", "deploy/runtime/python", "deploy/runtime/shell",
@@ -1144,6 +1144,9 @@ test("changing the Codex pin, harness recipe, isolation smoke, or packaging help
     const beforePruneChange = workerImageFingerprint(root);
     await writeFile(resolve(root, pruneScript), "changed production packaging");
     assert.equal(workerImageNeedsRebuild(beforePruneChange, workerImageFingerprint(root)), true);
+    const beforePackageChange = workerImageFingerprint(root);
+    await writeFile(resolve(root, "deploy/docker/agent-packages.mjs"), "changed Agent packaging");
+    assert.equal(workerImageNeedsRebuild(beforePackageChange, workerImageFingerprint(root)), true);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

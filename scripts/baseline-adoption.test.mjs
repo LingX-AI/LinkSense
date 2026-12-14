@@ -47,13 +47,14 @@ test("application images inherit frozen environments and API copies voice-only F
     const source = readFileSync(name, "utf8");
     let environmentSource = source.replace(/^FROM .+ AS voice-ffmpeg\n[\s\S]*?(?=^FROM )/mu, "");
     if (name === "deploy/docker/Dockerfile.runner") {
-      const worker = environmentSource.slice(environmentSource.lastIndexOf("\nFROM "));
-      assert.match(worker, /^\nFROM \$\{BASELINE_WORKER_IMAGE\} AS worker\n/u);
-      // Exempt just this one command. A second installation or another
-      // package on this line must still fail the frozen-environment check.
+      const [before, stages] = environmentSource.split("\nFROM ${BASELINE_WORKER_IMAGE} AS codex-runtime\n");
+      const boundary = stages.indexOf("\nFROM ");
+      assert.ok(boundary > 0);
+      const codex = stages.slice(0, boundary);
+      // Only the archive builder may install the exact repository pin.
       const codexInstall = 'corepack pnpm add --global "@openai/codex@${codex_version}" --config.enable-global-virtual-store=false --store-dir=/pnpm/store --package-import-method=copy; \\';
-      assert.ok(worker.split("\n").some(line => line.trim() === codexInstall));
-      environmentSource = environmentSource.replace(codexInstall, "");
+      assert.ok(codex.split("\n").some(line => line.trim() === codexInstall));
+      environmentSource = before + codex.replace(codexInstall, "") + stages.slice(boundary);
     }
     if (name === "deploy/docker/Dockerfile.api") {
       assert.match(source, /FROM \$\{BASELINE_NODE_IMAGE\} AS voice-ffmpeg[\s\S]+?ADD --checksum=sha256:[a-f0-9]{64} https:\/\/ffmpeg\.org\/releases\/ffmpeg-/u);

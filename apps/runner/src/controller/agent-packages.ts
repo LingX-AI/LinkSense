@@ -1,0 +1,201 @@
+import { execFile } from "node:child_process"
+import { createHash, verify, type KeyObject } from "node:crypto"
+import { constants } from "node:fs"
+import { access, chmod, lstat, mkdir, mkdtemp, open, realpath, rename, rm, writeFile } from "node:fs/promises"
+import path from "node:path"
+import { isDeepStrictEqual, promisify } from "node:util"
+import {
+  AI_HARNESS_KINDS, agentRuntimeSemverSchema, agentRuntimeVersionSchema, signedAgentRuntimeSchema,
+  type AgentRuntimeVersion, type AiHarnessKind,
+} from "@linksense/shared"
+import { z } from "zod"
+import { readPrivateRegularFile } from "../workspace/filesystem.js"
+import { isNodeError } from "./worker-provider-utils.js"
+
+export const agentMount = "/opt/linksense/agents"
+const releaseRoot = "https://github.com/LingX-AI/LinkSense/releases/download/agent-packages-v"
+const asset = z.strictObject({
+  sha256: z.string().regex(/^[0-9a-f]{64}$/u),
+  bytes: z.number().int().positive().max(512 * 1024 * 1024),
+})
+const platform = z.strictObject({ codex: asset, pi: asset, dsh: asset })
+const packageManifest = agentRuntimeVersionSchema.extend({
+  format: z.literal(1),
+  files: z.strictObject({ amd64: platform, arm64: platform }),
+})
+const entries = {
+  codex: "bin/codex",
+  pi: "node_modules/@ai-sdk/harness-pi/dist/index.js",
+  dsh: "node_modules/.bin/dsh",
+}
+const extract = promisify(execFile)
+type Request = (url: URL, options: RequestInit) => Promise<Response>
+
+function packageArchitecture(arch: string): "amd64" | "arm64" {
+  if (arch === "x64") return "amd64"
+  if (arch === "arm64") return "arm64"
+  throw new Error("Unsupported Agent package platform")
+}
+
+export function agentPackageSubpath(version: string, arch: string = process.arch): string {
+  return ".agent-runtime/packages/" + agentRuntimeSemverSchema.parse(version) + "-" + packageArchitecture(arch)
+}
+
+async function ownedDirectory(directory: string, mode: number): Promise<void> {
+  await mkdir(directory, { mode }).catch((error: unknown) => {
+    if (!isNodeError(error, "EEXIST")) throw error
+  })
+  const info = await lstat(directory)
+  if (!info.isDirectory() || info.uid !== process.getuid?.() || (info.mode & 0o777) !== mode) {
+    throw new Error("Invalid Agent package directory")
+  }
+}
+
+async function readAsset(
+  request: Request, url: URL, limit: number, signal: AbortSignal, consume: (bytes: Buffer) => Promise<void>,
+): Promise<void> {
+  let response = await request(url, { signal, redirect: "manual" })
+  if (response.status === 302) {
+    await response.body?.cancel()
+    const target = new URL(response.headers.get("location") ?? "")
+    if (target.protocol !== "https:" || target.port || target.username || target.password ||
+        !["release-assets.githubusercontent.com", "objects.githubusercontent.com"].includes(target.hostname)) {
+      throw new Error("Unexpected Agent release redirect")
+    }
+    response = await request(target, { signal, redirect: "error" })
+  }
+  if (response.status !== 200 || !response.body || Number(response.headers.get("content-length")) > limit) {
+    await response.body?.cancel()
+    throw new Error("Agent release asset unavailable")
+  }
+  const reader = response.body.getReader()
+  let size = 0
+  try {
+    for (;;) {
+      const chunk = await reader.read()
+      if (chunk.done) return
+      size += chunk.value.byteLength
+      if (size > limit) throw new Error("Agent package size exceeded")
+      await consume(Buffer.from(chunk.value))
+    }
+  } finally {
+    await reader.cancel()
+  }
+}
+
+async function assertEntry(directory: string, kind: AiHarnessKind): Promise<void> {
+  const entry = await realpath(path.join(directory, entries[kind]))
+  if (!entry.startsWith(await realpath(directory) + path.sep) || !(await lstat(entry)).isFile()) {
+    throw new Error("Agent package entry is invalid")
+  }
+  await access(entry, kind === "pi" ? constants.R_OK : constants.X_OK)
+}
+
+// Only the Controller writes the private cache. Workers mount one version
+// read-only, so an atomic rename also exposes a newly selected Agent to a
+// running Worker without restarting other turns or sharing staging files.
+export class AgentPackages {
+  private readonly pending = new Map<string, Promise<void>>()
+  private readonly shutdown = new AbortController()
+
+  constructor(
+    private readonly root: string,
+    private readonly key: KeyObject,
+    private readonly request: Request = fetch,
+    private readonly arch: string = process.arch,
+  ) {}
+
+  async open(runtime: AgentRuntimeVersion): Promise<void> {
+    const directory = path.join(this.root, agentPackageSubpath(runtime.version, this.arch))
+    await ownedDirectory(path.join(this.root, ".agent-runtime"), 0o700)
+    await ownedDirectory(path.dirname(directory), 0o700)
+    await ownedDirectory(directory, 0o755)
+  }
+
+  private verifyManifest(runtime: AgentRuntimeVersion, text: string) {
+    const signed = signedAgentRuntimeSchema.parse(JSON.parse(text))
+    const bytes = Buffer.from(signed.manifest, "base64")
+    if (!verify(null, bytes, this.key, Buffer.from(signed.signature, "base64"))) {
+      throw new Error("Invalid Agent package signature")
+    }
+    const manifest = packageManifest.parse(JSON.parse(bytes.toString("utf8")))
+    if (runtime.version !== manifest.version || !isDeepStrictEqual(runtime.components, manifest.components)) {
+      throw new Error("Incompatible Agent package version")
+    }
+    return manifest.files[packageArchitecture(this.arch)]
+  }
+
+  private async present(runtime: AgentRuntimeVersion, kind: AiHarnessKind): Promise<boolean> {
+    const directory = path.join(this.root, agentPackageSubpath(runtime.version, this.arch), kind)
+    const record = await readPrivateRegularFile(path.join(directory, ".verified.json"), 64_000)
+    if (!record) return false
+    this.verifyManifest(runtime, record)
+    await assertEntry(directory, kind)
+    return true
+  }
+
+  async installed(runtime: AgentRuntimeVersion): Promise<AiHarnessKind[]> {
+    const results = await Promise.all(AI_HARNESS_KINDS.map(async kind =>
+      await this.present(runtime, kind) ? kind : undefined,
+    ))
+    return results.filter(kind => kind !== undefined)
+  }
+
+  ensure(runtime: AgentRuntimeVersion, kind: AiHarnessKind): Promise<void> {
+    const id = runtime.version + "/" + kind
+    const active = this.pending.get(id)
+    if (active) return active
+    const task = this.install(runtime, kind).finally(() => { this.pending.delete(id) })
+    this.pending.set(id, task)
+    return task
+  }
+
+  async close(): Promise<void> {
+    this.shutdown.abort()
+    await Promise.allSettled(this.pending.values())
+  }
+
+  private async install(runtime: AgentRuntimeVersion, kind: AiHarnessKind): Promise<void> {
+    this.shutdown.signal.throwIfAborted()
+    const root = path.join(this.root, agentPackageSubpath(runtime.version, this.arch))
+    if (await this.present(runtime, kind)) return
+    const base = new URL(releaseRoot + runtime.version + "/")
+    const signal = AbortSignal.any([this.shutdown.signal, AbortSignal.timeout(10 * 60_000)])
+    const chunks: Buffer[] = []
+    await readAsset(this.request, new URL("agent-packages.json", base), 64_000, signal, async chunk => {
+      chunks.push(chunk)
+    })
+    const text = Buffer.concat(chunks).toString("utf8")
+    const expected = this.verifyManifest(runtime, text)[kind]
+    const temp = await mkdtemp(path.join(path.dirname(root), ".download-"))
+    try {
+      const archive = path.join(temp, "archive.tar.gz")
+      const digest = createHash("sha256")
+      const output = await open(archive, "wx", 0o600)
+      try {
+        const url = new URL("linksense-agent-" + kind + "-linux-" + packageArchitecture(this.arch) + ".tar.gz", base)
+        await readAsset(this.request, url, expected.bytes, signal, async chunk => {
+          digest.update(chunk)
+          await output.writeFile(chunk)
+        })
+        if ((await output.stat()).size !== expected.bytes || digest.digest("hex") !== expected.sha256) {
+          throw new Error("Agent package integrity check failed")
+        }
+      } finally {
+        await output.close()
+      }
+      // Only unpack bytes authenticated by the release key, never user-supplied URLs or tar options.
+      const unpacked = path.join(temp, "package")
+      await mkdir(unpacked, { mode: 0o755 })
+      await extract("/usr/bin/tar", ["--no-same-owner", "--no-same-permissions", "-xzf", archive, "-C", unpacked],
+        { signal, timeout: 120_000, maxBuffer: 16_384, env: { PATH: "/usr/bin:/bin" } })
+      await assertEntry(unpacked, kind)
+      await writeFile(path.join(unpacked, ".verified.json"), text, { flag: "wx", mode: 0o600 })
+      await chmod(unpacked, 0o755)
+      signal.throwIfAborted()
+      await rename(unpacked, path.join(root, kind))
+    } finally {
+      await rm(temp, { recursive: true, force: true })
+    }
+  }
+}
