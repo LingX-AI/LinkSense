@@ -269,6 +269,9 @@ export function hostDevelopmentCommands(environment, { docs = false } = {}) {
 
 export function hostPreparationCommands() {
   return [
+    // ACP loads its profile and MCP subprocesses outside the Dev Host's
+    // --conditions=development environment. Keep the shared JS export current.
+    ["--filter", "@linksense/shared", "build"],
     ["db:generate"],
     ["db:migrate:deploy"],
     ["db:seed"],
