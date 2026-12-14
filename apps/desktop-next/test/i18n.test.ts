@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { createInstance } from 'i18next'
 
 import { enUS } from '../src/renderer/src/i18n/en-US.ts'
 import { esES } from '../src/renderer/src/i18n/es-ES.ts'
@@ -64,6 +65,44 @@ test('all locales expose the same non-empty translation keys', () => {
       )
     }
   }
+})
+
+test('computer permissions distinguish macOS access from task approval in every locale', async () => {
+  const i18n = createInstance()
+  await i18n.init({
+    lng: 'zh-CN',
+    fallbackLng: 'zh-CN',
+    resources: Object.fromEntries(
+      Object.entries(messagesByLocale).map(([locale, translation]) => [
+        locale,
+        { translation },
+      ]),
+    ),
+  })
+
+  for (const [locale, messages] of Object.entries(messagesByLocale)) {
+    const computer = messages.settings.computer
+    const t = i18n.getFixedT(locale, 'translation', 'settings.computer')
+    assert.equal(t('grant'), computer.grant, `${locale} grant label`)
+    assert.equal(t('review'), computer.review, `${locale} task review prompt`)
+    assert.notEqual(computer.grant, computer.granted)
+    assert.notEqual(computer.review, computer.granted)
+    assert.match(computer.guidance, /LinkSense/)
+    assert.match(computer.automationDescription, /System Events/)
+    for (const permission of [computer.accessibility, computer.screenRecording]) {
+      const needs = t('taskNeeds', { permission })
+      const granted = t('taskGranted', { permission })
+      assert.match(needs, /macOS/)
+      assert.ok(needs.includes(permission), `${locale} missing permission name`)
+      assert.ok(granted.includes(permission), `${locale} missing accessible label`)
+      assert.notEqual(granted, permission)
+      assert.notEqual(needs, granted)
+    }
+  }
+  assert.equal(
+    i18n.t('settings.computer.review', { lng: 'de-DE' }),
+    zhCN.settings.computer.review,
+  )
 })
 
 test('language resolution uses stored choice, system language, then zh-CN', () => {
