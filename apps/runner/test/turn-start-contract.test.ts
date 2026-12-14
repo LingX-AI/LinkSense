@@ -69,7 +69,15 @@ describe("turn-start contract diagnostics", () => {
     };
 
     expect(startTurnBodySchema.safeParse(body).success).toBe(true);
+    const pi = { ...body, harness: "pi", codexThreadId: null };
+    expect(startTurnBodySchema.safeParse(pi).success).toBe(true);
     for (const candidate of [
+      { ...pi, harness: "dsh" },
+      { ...pi, codexThreadId: "thread-native-1" },
+      { ...pi, collaborationMode: "plan" },
+      { ...pi, goal: { objective: "compact" } },
+      { ...pi, context: { ...pi.context, userInput: "/compact" } },
+      { ...pi, context: { ...pi.context, attachments: [{ filename: "a", homeRelativePath: "a" }] } },
       { ...body, codexThreadId: undefined },
       { ...body, context: { ...body.context, userInput: "/压缩" } },
       { ...body, context: { ...body.context, automationExecution: true } },

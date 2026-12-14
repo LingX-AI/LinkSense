@@ -72,10 +72,19 @@ export const harnessChildInputSchema = z.discriminatedUnion("type", [
     resumeFrom: harnessResumeStateSchema.optional(),
   }),
   z.strictObject({ type: z.literal("prompt"), text: z.string().min(1).max(maxHarnessTextCharacters) }),
+  z.strictObject({ type: z.literal("compact") }),
+  z.strictObject({
+    type: z.literal("steer"), operationId: z.uuid(),
+    text: z.string().min(1).max(maxHarnessTextCharacters),
+  }),
 ]);
 
 export const harnessChildOutputSchema = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("ready") }),
+  z.strictObject({
+    type: z.literal("steer-result"), operationId: z.uuid(),
+    status: z.enum(["succeeded", "failed", "uncertain"]),
+  }),
   z.strictObject({ type: z.literal("text"), delta: z.string().min(1).max(maxHarnessDeltaCharacters) }),
   /** One builtin tool call started; the payload is a sanitized kind, never tool input. */
   z.strictObject({

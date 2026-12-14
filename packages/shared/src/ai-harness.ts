@@ -8,15 +8,21 @@ export const alternativeAiHarnessSchema = aiHarnessKindSchema.exclude(["codex"])
 export type AiHarnessKind = z.infer<typeof aiHarnessKindSchema>;
 export type AlternativeAiHarness = z.infer<typeof alternativeAiHarnessSchema>;
 
-type ModeSupport = "native" | "managed" | "unsupported";
-export type AiHarnessCapabilities = Readonly<{ plan: ModeSupport; goal: ModeSupport }>;
+type SessionControl = "native" | "unsupported";
+type ModeSupport = SessionControl | "managed";
+export type AiHarnessCapabilities = Readonly<{
+  plan: ModeSupport;
+  goal: ModeSupport;
+  steer: SessionControl;
+  compact: SessionControl;
+}>;
 
 // The harness owns native mode state. LinkSense still owns review, resource
 // authorization and admission of each round on behalf of the user.
 const capabilities: Record<AiHarnessKind, AiHarnessCapabilities> = {
-  codex: { plan: "native", goal: "native" },
-  pi: { plan: "managed", goal: "managed" },
-  dsh: { plan: "native", goal: "native" },
+  codex: { plan: "native", goal: "native", steer: "native", compact: "native" },
+  pi: { plan: "managed", goal: "managed", steer: "native", compact: "native" },
+  dsh: { plan: "native", goal: "native", steer: "unsupported", compact: "unsupported" },
 };
 
 export function aiHarnessCapabilities(harness: AiHarnessKind): AiHarnessCapabilities {

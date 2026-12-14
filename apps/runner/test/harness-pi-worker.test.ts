@@ -42,7 +42,7 @@ const inferenceSchema = z.object({
   })),
 });
 
-it("runs real Pi turns alongside Codex receipt routing, with masking, cold resume, cancellation, Plan and Goal", { timeout: 60_000 }, async () => {
+it("runs real Pi turns with Codex receipt isolation, masking, cold resume, cancellation, Plan, Goal, steering and compaction", { timeout: 60_000 }, async () => {
   const root = await mkdtemp(join(tmpdir(), "linksense-pi-worker-test-"));
   const logger = pino({ enabled: false });
   const ownerId = randomUUID();
@@ -56,6 +56,8 @@ it("runs real Pi turns alongside Codex receipt routing, with masking, cold resum
   const requests: z.infer<typeof inferenceSchema>[] = [];
   const events: RunnerHarnessTurnEvent[] = [];
   let interruptedUpstream = false;
+  let resumeInference: (() => void) | undefined;
+  const compactRequests: string[] = [];
   const errors: unknown[] = [];
   const upstream = createServer((request, response) => {
     void (async () => {
@@ -64,8 +66,17 @@ it("runs real Pi turns alongside Codex receipt routing, with masking, cold resum
       expect(request.headers.authorization).toBe(`Bearer ${providerKey}`);
       let body = "";
       for await (const chunk of request) body += String(chunk);
-      requests.push(inferenceSchema.parse(JSON.parse(body)));
       expect(body.includes(privateWord)).toBe(false);
+      if (requests.length === 10 && compactRequests.length === 0) {
+        const compact = z.object({
+          model: z.literal(model), input: z.array(z.json()), tools: z.array(z.never()).optional(),
+        }).parse(JSON.parse(body));
+        compactRequests.push(JSON.stringify(compact.input));
+        responsesStream(response, 11, "Native Pi checkpoint", false, false);
+        return;
+      }
+      requests.push(inferenceSchema.parse(JSON.parse(body)));
+      if (requests.length === 8) await new Promise<void>(resolve => { resumeInference = resolve; });
       const masked = body.match(maskedWordPattern)?.[0];
       expect(masked).toBeDefined();
       const holdOpen = requests.length === 2;
@@ -166,7 +177,7 @@ it("runs real Pi turns alongside Codex receipt routing, with masking, cold resum
       { ...first, context: { ...approval, approvedPlanText: "A plan" }, collaborationMode: "plan" },
       { ...first, context: { ...approval, approvedPlanText: "A plan" }, goal: { objective: "no mixed goals" } },
     ]) expect((await worker.inject({ ...start, payload })).statusCode).toBe(400);
-    for (const nativeRoute of ["turns/steer", "goal/get", "fork", "reconcile", "runtime/prewarm"]) {
+    for (const nativeRoute of ["goal/get", "fork", "reconcile", "runtime/prewarm"]) {
       const refused = await worker.inject({ method: "POST", url: `${url}/${nativeRoute}`, headers, payload: {} });
       expect(refused.json()).toEqual({ error_code: "AI_HARNESS_UNSUPPORTED" });
     }
@@ -333,6 +344,72 @@ it("runs real Pi turns alongside Codex receipt routing, with masking, cold resum
     }, { timeout: 10_000 });
     expect(events.at(-1)).not.toHaveProperty("payload.goal_outcome");
     expect(requests).toHaveLength(7);
+
+    const steerable = { ...first, projectionTurnId: randomUUID() };
+    expect((await worker.inject({ ...start, payload: steerable })).statusCode).toBe(202);
+    await vi.waitFor(() => expect(resumeInference).toBeDefined(), { timeout: 10_000 });
+    const steer = {
+      method: "POST" as const, url: `${url}/turns/steer`, headers,
+      payload: {
+        harness: "pi", operationId: randomUUID(), projectionTurnId: steerable.projectionTurnId,
+        ownerId, text: `Steer this turn ${privateWord}`,
+      },
+    };
+    expect((await worker.inject({ ...steer, headers: codexHeaders })).statusCode).toBe(409);
+    expect((await worker.inject({ ...steer, headers: { ...headers, [runtimeAiHarnessHeader]: "dsh" } })).json())
+      .toEqual({ error_code: "AI_HARNESS_UNSUPPORTED" });
+    expect((await worker.inject({ ...steer, payload: { ...steer.payload, expectedCodexTurnId: "fake" } })).statusCode).toBe(400);
+    const sent = await worker.inject(steer);
+    expect(sent.statusCode).toBe(202);
+    expect(sent.json()).toMatchObject({ status: "starting", harness: "pi" });
+    const steerReceipt = { method: "GET" as const, url: `${steer.url}/${steer.payload.operationId}`, headers };
+    await vi.waitFor(async () => expect((await worker.inject(steerReceipt)).json()).toEqual({
+      status: "succeeded", harness: "pi", result: { turnId: steerable.projectionTurnId },
+      operationId: steer.payload.operationId, conversationId, projectionTurnId: steerable.projectionTurnId,
+      createdAt: expect.any(String), updatedAt: expect.any(String),
+    }));
+    expect((await worker.inject({ ...steerReceipt, headers: codexHeaders })).statusCode).toBe(404);
+    expect((await worker.inject({ ...steer, payload: { ...steer.payload, text: "other" } })).statusCode).toBe(409);
+    resumeInference?.();
+    const waitForCompletion = async (turnId: string) => vi.waitFor(() => {
+      expect(errors).toEqual([]);
+      expect(events.find(event => event.turnId === turnId && event.eventType === "conversation.status.changed"))
+        .toMatchObject({ payload: { turn_status: "completed" } });
+    }, { timeout: 10_000 });
+    await waitForCompletion(steerable.projectionTurnId);
+    expect((await worker.inject(steer)).json()).toMatchObject({ status: "succeeded" });
+    expect((await worker.inject(steerReceipt)).json()).toMatchObject({ status: "succeeded" });
+    expect(requests).toHaveLength(9);
+    expect(JSON.stringify(requests[8]?.input.at(-1))).toContain("Steer this turn");
+
+    const long = {
+      ...first, projectionTurnId: randomUUID(),
+      context: { ...first.context, userInput: "Recent request " + "retained ".repeat(12_000) },
+    };
+    expect((await worker.inject({ ...start, payload: long })).statusCode).toBe(202);
+    await waitForCompletion(long.projectionTurnId);
+    const compact = {
+      ...first, projectionTurnId: randomUUID(), operationKind: "compact",
+      context: { ...first.context, userInput: "" },
+    };
+    expect((await worker.inject({ ...start, payload: compact })).statusCode).toBe(202);
+    await waitForCompletion(compact.projectionTurnId);
+    expect((await worker.inject({ ...start, payload: compact })).json()).toMatchObject({ status: "succeeded" });
+    expect(compactRequests).toHaveLength(1);
+    expect(compactRequests[0]).toContain("Steer this turn");
+    expect(events.filter(event => event.turnId === compact.projectionTurnId).map(event => event.eventType))
+      .toEqual(["linksense/harness/usage", "conversation.status.changed"]);
+    const resumed = {
+      ...first, projectionTurnId: randomUUID(),
+      context: { ...first.context, userInput: `Follow up ${privateWord}` },
+    };
+    expect((await worker.inject({ ...start, payload: resumed })).statusCode).toBe(202);
+    await waitForCompletion(resumed.projectionTurnId);
+    expect(requests).toHaveLength(11);
+    const next = JSON.stringify(requests[10]?.input);
+    expect(next).toContain("Native Pi checkpoint");
+    expect(next).toContain("Recent request");
+    expect(next).not.toContain("Steer this turn");
     const release = await pool.reserveHarnessProcessSlot(1);
     await release();
     const removed = await worker.inject({ method: "DELETE", url: `${url}/runtime`, headers: headerless });
@@ -340,6 +417,7 @@ it("runs real Pi turns alongside Codex receipt routing, with masking, cold resum
     expect((await worker.inject({ method: "GET", url: `${url}/runtime`, headers: headerless })).statusCode).toBe(404);
     expect(forbiddenCodexStart).not.toHaveBeenCalled();
   } finally {
+    resumeInference?.();
     await Promise.all([runtime.closeAll(), pool.closeAll(), worker.close()]);
     await Promise.all([gateway.close(), sink.close()]);
     upstream.closeAllConnections();

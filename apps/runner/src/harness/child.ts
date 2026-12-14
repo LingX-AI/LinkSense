@@ -14,6 +14,7 @@ import {
   maxHarnessTextCharacters,
   readHarnessFrames,
   writeHarnessFrame,
+  type HarnessChildInput,
   type HarnessChildOutput,
   type HarnessToolActivityKind,
 } from "./protocol.js";
@@ -22,8 +23,12 @@ const controller = new AbortController();
 const signal = controller.signal;
 const output = createWriteStream("", { fd: 3, autoClose: false });
 output.on("error", () => controller.abort());
-let acceptPrompt: (text: string) => void = () => undefined;
-const prompt = new Promise<string>((resolve) => { acceptPrompt = resolve; });
+type Command = Extract<HarnessChildInput, { type: "prompt" | "compact" }>;
+let acceptCommand: (command?: Command) => void = () => undefined;
+const commandReady = new Promise<Command | undefined>((resolve) => { acceptCommand = resolve; });
+let submitSteer: ((text: string) => PromiseLike<void>) | undefined;
+let streaming = false;
+let promptEnded = false;
 const frames = readHarnessFrames(Readable.from(process.stdin));
 const abortOnSignal = () => controller.abort();
 process.on("SIGTERM", abortOnSignal);
@@ -53,12 +58,34 @@ try {
     readableAttachmentPaths, collaborationMode, goal, ...configuration
   } = first;
   void (async () => {
-    let sentPrompt = false;
+    let started = false;
     for await (const raw of frames) {
       const message = harnessChildInputSchema.parse(raw);
-      if (message.type !== "prompt" || sentPrompt || startupProbe) throw new Error("Unexpected harness command");
-      sentPrompt = true;
-      acceptPrompt(message.text);
+      if (startupProbe) throw new Error("Unexpected probe command");
+      if (!started && (message.type === "prompt" || message.type === "compact")) {
+        started = true;
+        acceptCommand(message);
+        continue;
+      }
+      if (message.type !== "steer" || !started || harness !== "pi" || collaborationMode === "plan" || goal) {
+        throw new Error("Unexpected harness command");
+      }
+      // Pi creates its runtime asynchronously. The control alone is not
+      // evidence of an active session, and it can outlive its native turn.
+      let status: "succeeded" | "failed" | "uncertain" = "failed";
+      if (streaming && submitSteer && !signal.aborted) {
+        try {
+          await submitSteer(message.text);
+          status = streaming && !signal.aborted ? "succeeded" : "uncertain";
+        } catch {
+          status = streaming && !signal.aborted ? "failed" : "uncertain";
+        }
+      }
+      // The checkpoint frame must always be last. A dispatch overtaken by
+      // the end of the turn has no trustworthy acknowledgement.
+      if (!promptEnded) {
+        await writeHarnessFrame(output, { type: "steer-result", operationId: message.operationId, status });
+      }
     }
     // This also closes inference when the worker process is killed.
     controller.abort();
@@ -111,13 +138,14 @@ try {
     try {
       signal.throwIfAborted();
       await writeHarnessFrame(output, { type: "ready" });
-      const onAbort = () => acceptPrompt("");
+      const onAbort = () => acceptCommand();
       signal.addEventListener("abort", onAbort, { once: true });
-      let text: string;
+      let command: Command | undefined;
       try {
         if (signal.aborted) onAbort();
-        text = await prompt;
+        command = await commandReady;
         signal.throwIfAborted();
+        if (!command) throw new Error("Missing harness command");
       } finally {
         signal.removeEventListener("abort", onAbort);
       }
@@ -145,7 +173,9 @@ try {
         });
       };
       const emit = (part: HarnessV1StreamPart) => {
-        if (part.type === "text-delta" && !signal.aborted && !failed) {
+        if (part.type === "stream-start") {
+          streaming = true;
+        } else if (part.type === "text-delta" && !signal.aborted && !failed) {
           const delta = part.delta;
           if (delta.length === 0) return;
           textCharacters += delta.length;
@@ -171,6 +201,7 @@ try {
             });
           }
         } else if (part.type === "finish") {
+          streaming = false;
           // A truncated draft is neither an approvable plan nor a decision
           // to authorize another Goal round, even if it contains a marker.
           finished = part.finishReason.unified === "stop" ||
@@ -197,15 +228,30 @@ try {
           controller.abort();
         }
       };
-      const turn = await session.doPromptTurn({ prompt: text, model, tools: [], skills: [], abortSignal: signal, emit });
-      await turn.done;
-      await pendingWrites;
+      if (command.type === "compact") {
+        if (harness !== "pi" || !resumeFrom || collaborationMode === "plan" || goal || coreMcpServers) {
+          throw new Error("Invalid native compaction");
+        }
+        await session.doCompact();
+        finished = true;
+      } else {
+        const turn = await session.doPromptTurn({ prompt: command.text, model, tools: [], skills: [], abortSignal: signal, emit });
+        submitSteer = turn.submitUserMessage?.bind(turn);
+        try {
+          await turn.done;
+        } finally {
+          streaming = false;
+          promptEnded = true;
+          submitSteer = undefined;
+        }
+        await pendingWrites;
+      }
       signal.throwIfAborted();
       if (!finished || failed) throw new Error("Harness turn did not complete");
-      const resumeFrom = harnessResumeStateSchema.parse(await session.doStop());
+      const checkpoint = harnessResumeStateSchema.parse(await session.doStop());
       stopped = true;
       signal.throwIfAborted();
-      await writeHarnessFrame(output, { type: "complete", resumeFrom, historyOnDisk: true });
+      await writeHarnessFrame(output, { type: "complete", resumeFrom: checkpoint, historyOnDisk: true });
     } finally {
       if (!stopped) await session.doDestroy();
     }

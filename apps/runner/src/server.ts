@@ -107,7 +107,7 @@ import { HarnessAttachmentBoundaryError, HarnessPromptTooLargeError } from "./ha
 import { maxHarnessTextCharacters, turnGoalSchema } from "./harness/protocol.js";
 import { RuntimeCleanupError } from "./runtime-cleanup.js";
 import type { StartOperationState } from "./start-operation.js";
-import type { SteerOperationState } from "./steer-operation.js";
+import type { PiSteerOperationState, SteerOperationState } from "./steer-operation.js";
 import {
   sanitizeZodIssues,
   TURN_START_CONTRACT_VERSION,
@@ -123,7 +123,7 @@ import {
 
 const uuid = z.uuid();
 const requestAiHarness = Symbol("requestAiHarness");
-const codexConversationRoute = /^\/conversations\/:conversationId\/(?:browser|user-input\/respond|turns\/(?:steer|interrupt)(?:\/|$)|fork|reconcile(?:\/|$)|goal(?:\/|$)|subagents\/|runtime\/prewarm)/u;
+const codexConversationRoute = /^\/conversations\/:conversationId\/(?:browser|user-input\/respond|turns\/interrupt(?:\/|$)|fork|reconcile(?:\/|$)|goal(?:\/|$)|subagents\/|runtime\/prewarm)/u;
 const environmentKey = z
   .string()
   .regex(/^[A-Za-z_][A-Za-z0-9_]*$/u)
@@ -346,12 +346,14 @@ export const startTurnBodySchema = z
       context.addIssue({ code: "custom", path: ["context", "approvedPlanText"], message: "approved_plan_text_requires_harness_implementation" });
     }
     if (body.harness && (
-      body.operationKind !== "turn" || body.eventProjectionTurnId ||
+      (body.operationKind === "compact" &&
+        (aiHarnessCapabilities(body.harness).compact !== "native" || body.collaborationMode !== "default")) ||
+      body.eventProjectionTurnId ||
       body.codexThreadId || body.forkFromCodexTurnId || body.modelTransitionSource ||
       (body.goal && (body.collaborationMode === "plan" || aiHarnessCapabilities(body.harness).goal === "unsupported")) ||
       ((body.collaborationMode === "plan" || body.context.approvedPlanImplementation) && aiHarnessCapabilities(body.harness).plan === "unsupported") ||
       body.reasoningEffort === "ultra" || body.modelProvider.memoryExtraction ||
-      (body.context.userInput.trim().length === 0 && body.context.attachments.length === 0) ||
+      (body.operationKind === "turn" && body.context.userInput.trim().length === 0 && body.context.attachments.length === 0) ||
       body.context.userInput.length > maxHarnessTextCharacters ||
       (body.context.approvedPlanImplementation && !body.context.approvedPlanText) || body.context.requireFinalResponse ||
       body.context.automationExecution ||
@@ -379,7 +381,7 @@ export const startTurnBodySchema = z
           message: "compact_cannot_transition_model",
         });
       }
-      if (!body.codexThreadId) {
+      if (!body.harness && !body.codexThreadId) {
         context.addIssue({
           code: "custom",
           path: ["codexThreadId"],
@@ -736,13 +738,16 @@ export const confirmRecoveryProjectionBodySchema = z.strictObject({
   capabilityGeneration,
 });
 
-export const steerTurnBodySchema = z.strictObject({
+const steerOperationBody = z.strictObject({
   operationId: uuid,
   projectionTurnId: uuid,
   ownerId: uuid,
-  expectedCodexTurnId: z.string().min(1),
   text: z.string().min(1).max(1_000_000),
 });
+export const steerTurnBodySchema = z.union([
+  steerOperationBody.extend({ expectedCodexTurnId: z.string().min(1) }),
+  steerOperationBody.extend({ harness: z.literal("pi"), text: z.string().min(1).max(maxHarnessTextCharacters).regex(/\S/u) }),
+]);
 
 export const sealStartOperationBodySchema = z.strictObject({
   ownerId: uuid,
@@ -942,9 +947,11 @@ export function buildRunnerServer(
     if (!mixedRuntimes && requestedHarness.data !== undefined && requestedHarness.data !== fallbackHarness) {
       return reply.code(409).send({ error_code: RUNNER_HARNESS_MISMATCH });
     }
-    const codexOnly = codexConversationRoute.test(request.routeOptions.url ?? "");
-    const harness = requestedHarness.data ?? (mixedRuntimes && codexOnly ? DEFAULT_AI_HARNESS : fallbackHarness);
-    if (codexOnly && harness !== DEFAULT_AI_HARNESS) {
+    const route = request.routeOptions.url ?? "";
+    const codexOnly = codexConversationRoute.test(route);
+    const steer = route.startsWith("/conversations/:conversationId/turns/steer");
+    const harness = requestedHarness.data ?? (mixedRuntimes && (codexOnly || steer) ? DEFAULT_AI_HARNESS : fallbackHarness);
+    if ((codexOnly && harness !== DEFAULT_AI_HARNESS) || (steer && aiHarnessCapabilities(harness).steer !== "native")) {
       return reply.code(409).send({ error_code: "AI_HARNESS_UNSUPPORTED" });
     }
     request.setDecorator(requestAiHarness, harness);
@@ -2037,6 +2044,7 @@ export function buildRunnerServer(
         const operation = body.harness && harnessRuntime
           ? await harnessRuntime.beginStartOperation({
               conversationId,
+              operationKind: body.operationKind,
               projectionTurnId: body.projectionTurnId,
               ownerId: body.ownerId,
               expectedRuntimeGeneration: body.expectedRuntimeGeneration,
@@ -2378,16 +2386,17 @@ export function buildRunnerServer(
     "/conversations/:conversationId/turns/steer",
     async (request, reply) => {
       const conversationId = uuid.parse(request.params.conversationId);
-      const body = steerTurnBodySchema.parse(request.body);
+      const parsed = steerTurnBodySchema.safeParse(request.body);
+      if (!parsed.success) return reply.code(400).send({ error_code: "TURN_STEER_REQUEST_FAILED" });
+      const body = parsed.data;
+      if (("harness" in body ? body.harness : DEFAULT_AI_HARNESS) !== harnessForRequest(request)) {
+        return reply.code(409).send({ error_code: RUNNER_HARNESS_MISMATCH });
+      }
       try {
-        const operation = await pool.beginSteerOperation({
-          conversationId,
-          operationId: body.operationId,
-          projectionTurnId: body.projectionTurnId,
-          ownerId: body.ownerId,
-          expectedCodexTurnId: body.expectedCodexTurnId,
-          text: body.text,
-        });
+        const operation = "harness" in body
+          ? await harnessRuntimes[body.harness]?.beginSteerOperation({ conversationId, ...body })
+          : await pool.beginSteerOperation({ conversationId, ...body });
+        if (!operation) return reply.code(503).send({ error_code: "RUNNER_STEER_OPERATION_UNAVAILABLE" });
         return reply
           .code(operation.status === "starting" ? 202 : 200)
           .send(projectSteerOperation(operation));
@@ -2416,10 +2425,9 @@ export function buildRunnerServer(
       const conversationId = uuid.parse(request.params.conversationId);
       const operationId = uuid.parse(request.params.operationId);
       try {
-        const operation = await pool.getSteerOperation(
-          conversationId,
-          operationId,
-        );
+        const runtime = startOperationRuntime(request);
+        if (!runtime) return reply.code(503).send({ error_code: "RUNNER_STEER_OPERATION_UNAVAILABLE" });
+        const operation = await runtime.getSteerOperation(conversationId, operationId);
         if (!operation) {
           return reply
             .code(404)
@@ -2427,6 +2435,9 @@ export function buildRunnerServer(
         }
         return projectSteerOperation(operation);
       } catch (error) {
+        if (error instanceof SteerOperationIdempotencyConflictError) {
+          return reply.code(409).send({ error_code: "RUNNER_STEER_OPERATION_CONFLICT" });
+        }
         request.log.error(
           { errorClass: error instanceof Error ? error.name : "unknown" },
           "runner steer operation query failed",
@@ -3325,12 +3336,12 @@ function projectStartOperation(state: StartOperationState) {
   };
 }
 
-function projectSteerOperation(state: SteerOperationState) {
+function projectSteerOperation(state: SteerOperationState | PiSteerOperationState) {
   return {
     operationId: state.operationId,
     conversationId: state.conversationId,
     projectionTurnId: state.projectionTurnId,
-    expectedCodexTurnId: state.expectedCodexTurnId,
+    ...("harness" in state ? { harness: state.harness } : { expectedCodexTurnId: state.expectedCodexTurnId }),
     status: state.status,
     createdAt: state.createdAt,
     updatedAt: state.updatedAt,

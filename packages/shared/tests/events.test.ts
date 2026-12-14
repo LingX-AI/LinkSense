@@ -82,10 +82,10 @@ describe("non-Codex harness turn events", () => {
     }
   });
 
-  it("derives Plan and Goal support from the selected engine", () => {
-    expect(aiHarnessCapabilities("codex")).toEqual({ plan: "native", goal: "native" });
-    expect(aiHarnessCapabilities("pi")).toEqual({ plan: "managed", goal: "managed" });
-    expect(aiHarnessCapabilities("dsh")).toEqual({ plan: "native", goal: "native" });
+  it("only offers native session controls exposed by the selected adapter", () => {
+    expect(aiHarnessCapabilities("codex")).toEqual({ plan: "native", goal: "native", compact: "native", steer: "native" });
+    expect(aiHarnessCapabilities("pi")).toEqual({ plan: "managed", goal: "managed", compact: "native", steer: "native" });
+    expect(aiHarnessCapabilities("dsh")).toEqual({ plan: "native", goal: "native", compact: "unsupported", steer: "unsupported" });
   });
 
   it.each(["pi", "dsh"])("restricts %s goal outcomes to successful rounds", (harness) => {

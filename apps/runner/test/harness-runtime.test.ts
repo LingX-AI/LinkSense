@@ -19,6 +19,7 @@ import {
   ConversationRuntimeActiveError,
   StartOperationIdempotencyConflictError,
   StartOperationRuntimeGenerationMismatchError,
+  SteerOperationIdempotencyConflictError,
 } from "../src/process-pool.js";
 import { StartOperationStore } from "../src/start-operation.js";
 import { RunnerEventOutboxStore } from "../src/workspace/event-outbox.js";
@@ -186,6 +187,141 @@ it("reserves only one launch, saves acceptance before prompting, and rejects a d
     status: "succeeded", result: { harness: "pi", codexThreadId: null, codexTurnId: null },
   });
   expect(children).toHaveLength(1);
+});
+
+it("rejects Pi compact without a completed checkpoint before granting a model or tool lease", async () => {
+  const { input, runtime, children, modelGateway, outbox } = await fixture();
+  const compact = { ...input, text: "", operationKind: "compact" as const };
+  await runtime.beginStartOperation(compact);
+  await vi.waitFor(() => expect(runtime.size).toBe(0));
+  await expect(runtime.getStartOperation(input.conversationId, input.projectionTurnId))
+    .resolves.toMatchObject({ status: "failed" });
+  expect(children).toHaveLength(0);
+  expect(modelGateway.issueLease).not.toHaveBeenCalled();
+  expect(await outbox.list(input.conversationId)).toHaveLength(0);
+});
+
+it("preserves the previous completed checkpoint after a failed Pi compact and never emits a synthetic message", async () => {
+  const { input, runtime, children, outbox, modelGateway } = await fixture({
+    coreMcpServer: { command: "fixture", args: [] },
+    coreToolEnvironmentFor: () => ({ TEST: "fixture" }),
+  });
+  await runtime.beginStartOperation(input);
+  const first = await childAt(children, 0);
+  first.emit({ type: "ready" });
+  await vi.waitFor(() => expect(first.messages.at(-1)?.type).toBe("prompt"));
+  const resumeFrom = {
+    type: "resume-session", harnessId: "pi", specificationVersion: "harness-v1",
+    data: { fixture: "last completed" },
+  } as const;
+  first.emit({ type: "complete", resumeFrom });
+  first.close();
+  await vi.waitFor(() => expect(runtime.size).toBe(0));
+  const compact = { ...input, text: "", operationKind: "compact" as const, projectionTurnId: randomUUID() };
+  await runtime.beginStartOperation(compact);
+  const child = await childAt(children, 1);
+  expect(child.messages[0]).toMatchObject({ type: "open", resumeFrom });
+  expect(child.messages[0]).not.toHaveProperty("coreMcpServer");
+  expect(modelGateway.issueLease).toHaveBeenLastCalledWith(expect.objectContaining({ toolPolicy: "none" }));
+  expect(runtime.activeDefaultCoreToolTurnIds(input.conversationId).size).toBe(0);
+  child.emit({ type: "ready" });
+  await vi.waitFor(() => expect(child.messages.at(-1)).toEqual({ type: "compact" }));
+  await expect(runtime.beginSteerOperation({ ...compact, text: "not a normal turn", operationId: randomUUID() })).rejects.toThrow();
+  child.emit({ type: "text", delta: "untrusted compaction output" });
+  child.close();
+  await vi.waitFor(() => expect(runtime.size).toBe(0));
+  const events = (await outbox.list(input.conversationId)).map(entry => entry.event)
+    .filter(event => "harness" in event && event.turnId === compact.projectionTurnId);
+  expect(events).toMatchObject([{ eventType: "conversation.status.changed", payload: { turn_status: "failed" } }]);
+  await runtime.beginStartOperation({ ...input, projectionTurnId: randomUUID() });
+  expect((await childAt(children, 2)).messages[0]).toMatchObject({ type: "open", resumeFrom });
+});
+
+it("delivers Pi steering once, guards identities, and settles the durable receipt only on a live child acknowledgement", async () => {
+  const { input, runtime, children, createRuntime, workspaceManager } = await fixture();
+  const operationId = randomUUID();
+  const steer = { ...input, text: "private steering message", operationId };
+  await runtime.beginStartOperation(input);
+  const child = await childAt(children, 0);
+  await expect(runtime.beginSteerOperation(steer)).rejects.toThrow();
+  child.emit({ type: "ready" });
+  await vi.waitFor(() => expect(child.messages.at(-1)?.type).toBe("prompt"));
+  await expect(runtime.beginSteerOperation({ ...steer, projectionTurnId: randomUUID() })).rejects.toThrow();
+  await expect(runtime.beginSteerOperation({ ...steer, ownerId: randomUUID() })).rejects.toThrow();
+  const repeated = await Promise.all([runtime.beginSteerOperation(steer), runtime.beginSteerOperation(steer)]);
+  expect(repeated).toMatchObject([{ status: "starting" }, { status: "starting" }]);
+  expect(child.messages.slice(2)).toEqual([{ type: "steer", operationId, text: steer.text }]);
+  await expect(runtime.beginSteerOperation({ ...steer, text: "changed" }))
+    .rejects.toBeInstanceOf(SteerOperationIdempotencyConflictError);
+  const query = () => runtime.getSteerOperation(input.conversationId, operationId);
+  await expect(query()).resolves.toMatchObject({ status: "starting" });
+  const journal = join(workspaceManager.pathsFor(input.conversationId).taskControl, "steer-operations", `${operationId}.json`);
+  expect(await readFile(journal, "utf8")).not.toContain(steer.text);
+  child.emit({ type: "steer-result", operationId, status: "succeeded" });
+  await vi.waitFor(async () => expect(await query()).toMatchObject({
+    harness: "pi", status: "succeeded", result: { turnId: input.projectionTurnId },
+  }));
+  const failed = { ...steer, operationId: randomUUID() };
+  await runtime.beginSteerOperation(failed);
+  child.emit({ type: "steer-result", operationId: failed.operationId, status: "failed" });
+  await vi.waitFor(async () => expect(await runtime.getSteerOperation(input.conversationId, failed.operationId))
+    .toMatchObject({ status: "failed", errorCode: "RUNNER_TURN_STEER_FAILED" }));
+  const uncertain = { ...steer, operationId: randomUUID() };
+  await runtime.beginSteerOperation(uncertain);
+  await runtime.interruptStartOperation(input);
+  await runtime.closeAll();
+  const restarted = createRuntime();
+  vi.spyOn(workspaceManager, "readRuntimeGeneration").mockResolvedValueOnce(randomUUID());
+  await expect(restarted.getSteerOperation(input.conversationId, operationId))
+    .rejects.toBeInstanceOf(SteerOperationIdempotencyConflictError);
+  await expect(restarted.getSteerOperation(input.conversationId, uncertain.operationId))
+    .resolves.toMatchObject({ status: "uncertain", errorCode: "RUNNER_TURN_STEER_RESULT_UNCERTAIN" });
+  await expect(restarted.beginSteerOperation(steer)).resolves.toMatchObject({ status: "succeeded" });
+  await expect(restarted.beginSteerOperation(uncertain)).resolves.toMatchObject({ status: "uncertain" });
+  await expect(restarted.beginSteerOperation({ ...steer, operationId: randomUUID() })).rejects.toThrow();
+  expect(child.messages.filter(frame => frame.type === "steer")).toHaveLength(3);
+  expect(children).toHaveLength(1);
+});
+
+it("can interrupt a Pi turn while a steering write is stalled without replaying or acknowledging it", async () => {
+  const { input, runtime, children } = await fixture();
+  const operationId = randomUUID();
+  const blocked = deferred<void>();
+  await runtime.beginStartOperation(input);
+  const child = await childAt(children, 0);
+  const write = child.send;
+  child.send = async frame => {
+    await write(frame);
+    if (frame.type === "steer") await blocked.promise;
+  };
+  child.emit({ type: "ready" });
+  await vi.waitFor(() => expect(child.messages.at(-1)?.type).toBe("prompt"));
+  const sending = runtime.beginSteerOperation({ ...input, operationId });
+  await vi.waitFor(() => expect(child.messages.at(-1)?.type).toBe("steer"));
+  const interrupting = runtime.interruptStartOperation(input);
+  try {
+    await vi.waitFor(() => expect(runtime.size).toBe(0));
+  } finally {
+    blocked.resolve();
+    await Promise.all([sending, interrupting]);
+  }
+  await expect(runtime.getSteerOperation(input.conversationId, operationId))
+    .resolves.toMatchObject({ status: "uncertain" });
+  expect(child.messages.filter(frame => frame.type === "steer")).toHaveLength(1);
+});
+
+it.each([
+  { harness: "pi", mode: { collaborationMode: "plan" } },
+  { harness: "pi", mode: { goal: { objective: "finish" } } },
+  { harness: "dsh", mode: {} },
+] as const)("does not steer $harness in an unsupported turn $mode", async ({ harness, mode }) => {
+  const { input, runtime, children } = await fixture({ harness });
+  await runtime.beginStartOperation({ ...input, ...mode });
+  const child = await childAt(children, 0);
+  child.emit({ type: "ready" });
+  await vi.waitFor(() => expect(child.messages.at(-1)?.type).toBe("prompt"));
+  await expect(runtime.beginSteerOperation({ ...input, operationId: randomUUID() })).rejects.toThrow();
+  expect(child.messages.map(frame => frame.type)).toEqual(["open", "prompt"]);
 });
 
 it("seals a cancellation before prompting and removes the private runtime home", async () => {

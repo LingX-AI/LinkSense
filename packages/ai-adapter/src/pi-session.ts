@@ -69,6 +69,11 @@ const piResumeSchema = z.strictObject({
 const piCompletedJournalSchema = z.strictObject({
   entries: z.tuple([z.object({ type: z.literal("session"), id: z.string() })], z.unknown()),
 });
+const piCompactionEntrySchema = z.object({
+  type: z.literal("compaction"),
+  summary: z.string().trim().min(1),
+  firstKeptEntryId: z.string().min(1),
+});
 const piDiskHistorySchema = z.strictObject({
   sessionId: z.uuid(),
   historyOnDisk: z.literal(true),
@@ -175,6 +180,7 @@ export async function openPiSession(
   }
 
   const scopedModel = `linksense/${model}`;
+  let operation: "prompt" | "compact" | undefined;
   const rejectContinuation = async (): Promise<never> => {
     throw unsupported("Continuing an unfinished Pi turn is not supported");
   };
@@ -183,6 +189,7 @@ export async function openPiSession(
     session: {
       ...session,
       async doPromptTurn(options) {
+        if (operation === "compact") throw unsupported("A Pi compaction cannot run a prompt");
         if (planning && (options.skills.length || options.tools.length)) {
           throw unsupported("A Pi planning turn cannot inject tools or skills");
         }
@@ -193,10 +200,25 @@ export async function openPiSession(
           ? AbortSignal.any([input.signal, options.abortSignal])
           : input.signal;
         signal.throwIfAborted();
-        return session.doPromptTurn({ ...options, model: scopedModel, abortSignal: signal });
+        operation = "prompt";
+        const control = await session.doPromptTurn({ ...options, model: scopedModel, abortSignal: signal });
+        if (planning || parsed.data.goal) {
+          const { submitUserMessage: _steer, ...unsteerable } = control;
+          return unsteerable;
+        }
+        return control;
       },
       async doStop() {
         const checkpoint = await session.doStop();
+        if (operation === "compact") {
+          // Native compact() can resolve with an empty model response. Keep
+          // the previous journal intact if there is no usable checkpoint.
+          const journal = piCompletedJournalSchema.safeParse(checkpoint.data);
+          if (!journal.success || journal.data.entries[0].id !== sessionId ||
+              !piCompactionEntrySchema.safeParse(journal.data.entries.at(-1)).success) {
+            throw new Error("Pi compaction did not produce a valid summary");
+          }
+        }
         if (!nativeHistoryPath) return checkpoint;
         // Keep the full native journal in the runtime's private file. The
         // Runner persists it atomically with the receipt once the turn settles.
@@ -205,8 +227,16 @@ export async function openPiSession(
       },
       doContinueTurn: rejectContinuation,
       doSuspendTurn: rejectContinuation,
-      async doCompact() {
-        throw unsupported("Manual Pi compaction is not supported");
+      async doCompact(customInstructions) {
+        // Native Pi aborts any active prompt before compacting. Only a new
+        // session restored from a completed journal may perform this operation.
+        if (!resumeFrom || operation || planning || parsed.data.goal) {
+          throw unsupported("Pi compaction requires an idle, resumed session");
+        }
+        input.signal.throwIfAborted();
+        operation = "compact";
+        await session.doCompact(customInstructions);
+        input.signal.throwIfAborted();
       },
     },
   };

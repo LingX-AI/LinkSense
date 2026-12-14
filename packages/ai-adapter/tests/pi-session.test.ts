@@ -194,6 +194,95 @@ it.each(["inline", "disk"] as const)("resumes Pi's %s history and aborts in-flig
   }
 });
 
+it("steers an active Pi turn and compacts the saved journal through the authorized model without a prompt", {
+  timeout: 20_000,
+}, async () => {
+  const workspace = await mkdtemp(join(tmpdir(), "linksense-pi-control-"));
+  const nativeHistoryPath = join(workspace, "native-history");
+  const token = randomBytes(32).toString("base64url");
+  const requests: string[] = [];
+  const errors: unknown[] = [];
+  let release: (() => void) | undefined;
+  const server = createServer(async (request, response) => {
+    try {
+      if (request.url !== "/v1/responses" || request.headers.authorization !== `Bearer ${token}`) {
+        throw new Error("Pi must use the authorized gateway");
+      }
+      let body = "";
+      for await (const chunk of request) body += String(chunk);
+      const parsed = z.object({ model: z.literal(model), input: z.array(z.json()) }).parse(JSON.parse(body));
+      const sequence = requests.push(JSON.stringify(parsed.input));
+      if (sequence === 1) await new Promise<void>(resolve => { release = resolve; });
+      respond(response, sequence, false, sequence === 4 ? "   " : sequence === 5 ? "Native compacted summary" : "reply");
+    } catch (error) {
+      errors.push(error);
+      response.writeHead(400).end();
+    }
+  });
+  let session: HarnessV1Session | undefined;
+  try {
+    await new Promise<void>((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(0, "127.0.0.1", resolve);
+    });
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("Fixture has no TCP port");
+    const options: Parameters<typeof openPiSession>[0] = {
+      sessionId: randomUUID(), workspace, nativeHistoryPath, model, reasoningEffort: "max",
+      signal: AbortSignal.timeout(18_000),
+      gatewayBaseUrl: `http://127.0.0.1:${address.port}/v1`, gatewayToken: token,
+    };
+    const prompt = (text: string) => ({
+      prompt: text, skills: [], tools: [],
+      emit(part: HarnessV1StreamPart) { if (part.type === "error") errors.push(part.error); },
+    });
+    session = (await openPiSession(options)).session;
+    await expect(Promise.resolve(session.doCompact())).rejects.toThrow("resumed");
+    const turn = await session.doPromptTurn(prompt("Original request"));
+    await vi.waitFor(() => expect(release).toBeDefined());
+    if (!turn.submitUserMessage) throw new Error("Pi steering is unavailable");
+    await turn.submitUserMessage("New input during inference");
+    release?.();
+    await turn.done;
+    expect(requests[1]).toContain("New input during inference");
+    expect(requests).toHaveLength(2);
+    // Pi currently retains the latest 20k tokens, so leave a full older turn to summarize.
+    await (await session.doPromptTurn(prompt("Recent request " + "retained ".repeat(12_000)))).done;
+    const saved = await session.doStop();
+    session = undefined;
+    expect(errors).toEqual([]);
+    const previous = await readFile(nativeHistoryPath, "utf8");
+    expect(previous).toContain("New input during inference");
+    // A successful HTTP response can still have no usable summary.
+    session = (await openPiSession({ ...options, resumeFrom: saved })).session;
+    await session.doCompact();
+    await expect(Promise.resolve(session.doStop())).rejects.toThrow("Pi compaction");
+    session = undefined;
+    expect(await readFile(nativeHistoryPath, "utf8")).toBe(previous);
+    session = (await openPiSession({ ...options, resumeFrom: saved })).session;
+    await session.doCompact();
+    const compacted = await session.doStop();
+    session = undefined;
+    expect(errors).toEqual([]);
+    expect(requests).toHaveLength(5);
+    expect(requests[4]).toContain("Original request");
+    const history = z.object({ entries: z.array(z.json()) }).parse(JSON.parse(await readFile(nativeHistoryPath, "utf8")));
+    expect(history.entries.at(-1)).toMatchObject({ type: "compaction", summary: "Native compacted summary" });
+    session = (await openPiSession({ ...options, resumeFrom: compacted })).session;
+    await (await session.doPromptTurn(prompt("Follow up"))).done;
+    expect(errors).toEqual([]);
+    expect(requests[5]).toContain("Native compacted summary");
+    expect(requests[5]).toContain("Recent request");
+    expect(requests[5]).not.toContain("Original request");
+    expect(requests).toHaveLength(6);
+  } finally {
+    release?.();
+    server.closeAllConnections();
+    await Promise.all([session?.doDestroy(), new Promise<void>(resolve => server.close(() => resolve()))]);
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
 const closedInput: Parameters<typeof openPiSession>[0] = {
   sessionId: randomUUID(),
   workspace: tmpdir(),
@@ -227,8 +316,7 @@ it("rejects unsupported Pi reasoning levels and rejects unfinished resume states
   })).rejects.toThrow("Invalid Pi resume state");
 });
 
-function respond(response: ServerResponse, number: number, holdOpen: boolean): void {
-  const text = "reply";
+function respond(response: ServerResponse, number: number, holdOpen: boolean, text = "reply"): void {
   const item = { type: "message", id: `msg_${number}`, role: "assistant" };
   const completedItem = { ...item, status: "completed", content: [
     { type: "output_text", text, annotations: [] },

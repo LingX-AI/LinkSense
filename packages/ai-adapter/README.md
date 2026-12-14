@@ -89,6 +89,20 @@ completed turn receipt. It restores that history in the next private runtime
 home. When a DSH task moves projects, its restored journal uses the new
 working directory and retains the native events.
 
+### Live input and compaction
+
+Pi exposes `submitUserMessage` for a running ordinary turn. The Runner binds
+each operation to its exact owner, conversation and turn, then waits for a
+native acknowledgement. Neither a delivery retry nor a lost acknowledgement
+starts a replacement turn. Plan and Goal turns do not expose live input.
+
+For manual compaction the Runner opens an idle, completed Pi journal and calls
+`doCompact` without executing a prompt. It accepts the new checkpoint only if
+the final entry contains a non-empty native summary. Pi may have no eligible
+history to summarize. In that case the previous journal remains authoritative.
+The current DeepSeek ACP adapter exposes neither session control. Queued
+follow-ups remain available on all three Agents.
+
 The design borrows ordered stream events from AG-UI and explicit approval
 boundaries from CopilotKit. It does not add either SDK or expose an AG-UI
 endpoint. The LinkSense API still owns authorization, persistence, and its
