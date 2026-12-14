@@ -8,6 +8,23 @@ import { baselineInputs, baselineFingerprint } from "../deploy/baselines/tools/b
 import { checkBaselineAdoption, baselineDockerfiles } from "./baseline-adoption.mjs";
 import { checkDevelopmentBaseline, prepareDevelopmentCodexRuntime } from "./dev-codex-runtime.mjs";
 
+test("Codex remains runnable by the task user after the BuildKit pnpm cache is detached", () => {
+  for (const recipe of ["Dockerfile.runner", "Dockerfile.dev-codex"]) {
+    const source = readFileSync(resolve("deploy/docker", recipe), "utf8");
+    const layers = source.split(/^RUN /mu);
+    const install = layers.findIndex(layer => layer.includes('add --global "@openai/codex@'));
+    assert.ok(install > 0, recipe);
+    assert.match(layers[install], /--mount=type=cache,.*target=\/pnpm\/store/u);
+    // With pnpm 12, even package-import-method=copy otherwise leaves the CLI
+    // pointing into /pnpm/store/v11/links, outside the final filesystem.
+    assert.match(layers[install], /add --global "@openai\/codex@[^"]+"[^\n]*--config\.enable-global-virtual-store=false/u);
+    assert.ok(layers.slice(install + 1).some(layer =>
+      !layer.startsWith("--mount") && layer.includes("setpriv --reuid=1001 --regid=1000") &&
+      (layer.includes("codex --version") || layer.includes("assertCodexRuntimeVersion"))
+    ), recipe);
+  }
+});
+
 function fixture(t) {
   const root = mkdtempSync(join(tmpdir(), "linksense-dev-codex-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
