@@ -10,7 +10,7 @@ import { MICROSOFT_CONNECTION_BODY_LIMIT } from "@linksense/shared";
 import { timingSafeEqual } from "node:crypto";
 import { ApplicationBuilderRequestError } from "./application-builder-error.js";
 import { WebSiteRequestError } from "./web-site-error.js";
-import { constants, existsSync } from "node:fs";
+import { constants } from "node:fs";
 import { access, mkdir } from "node:fs/promises";
 import path from "node:path";
 
@@ -69,6 +69,7 @@ import {
 } from "@linksense/shared";
 
 import type { RunnerConfig } from "./config.js";
+import { createAgentPackageProbe } from "./agent-package-mount.js";
 import { CurrentUserInfoRequestError } from "./current-user-error.js";
 import { AutomationRequestError } from "./automation-error.js";
 import { WebSiteToolRequestError } from "./web-site-tool-error.js";
@@ -900,6 +901,8 @@ export function buildRunnerServer(
     return run();
   };
   const healthRoots = resolveHealthRoots(config);
+  const onDemand = mixedRuntimes && config.LINKSENSE_AGENT_PACKAGES;
+  const packagePresent = createAgentPackageProbe(config.CODEX_BIN);
 
   app.addHook("onRequest", async (request, reply) => {
     if (
@@ -1945,17 +1948,16 @@ export function buildRunnerServer(
     if (!query.success) return reply.code(400).send({ error_code: "INVALID_INPUT" });
     // A new release Worker can be ready to accept packages before any Agent
     // has been chosen. Advertise only the Agents that actually started.
-    const onDemand = mixedRuntimes && config.LINKSENSE_AGENT_PACKAGES;
-    const codexInstalled = !onDemand || existsSync(config.CODEX_BIN);
     const requiredHarness = mixedRuntimes ? DEFAULT_AI_HARNESS : fallbackHarness;
     const probeOptionalHarnesses = mixedRuntimes && query.data.include_ai_harnesses === "true";
     const checkedAt = new Date().toISOString();
-    const [workspace, codexHome] = await Promise.all([
+    const [workspace, codexHome, codexInstalled] = await Promise.all([
       probeDirectories(
         [healthRoots.workspace, healthRoots.control],
         "WORKSPACE_ROOT_UNAVAILABLE",
       ),
       probeDirectory(healthRoots.codexHome, "CODEX_HOME_ROOT_UNAVAILABLE"),
+      !onDemand || packagePresent(DEFAULT_AI_HARNESS),
     ]);
     const [codexAppServer, probedAlternatives] = await Promise.all([
       codexInstalled && codexHome.status === "available" ? pool.probeCodexAppServer(healthRoots.home)
@@ -1967,7 +1969,7 @@ export function buildRunnerServer(
           },
       Promise.all(alternativeAiHarnessSchema.options.map(async (harness) => {
         if (!probeOptionalHarnesses && harness !== requiredHarness) return null;
-        if (onDemand && !existsSync(path.join("/opt/linksense/agents", harness, ".verified.json"))) return null;
+        if (onDemand && !(await packagePresent(harness))) return null;
         return harnessRuntimes[harness]?.probeStartup().then(() => harness, () => null);
       })),
     ]);

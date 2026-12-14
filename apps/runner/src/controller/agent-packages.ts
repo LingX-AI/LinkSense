@@ -13,7 +13,6 @@ import { readPrivateRegularFile } from "../workspace/filesystem.js"
 import { IncompatibleRuntime, InvalidRuntimeSignature } from "./agent-runtime-images.js"
 import { isNodeError, safeChildPath } from "./worker-provider-utils.js"
 
-export const agentMount = "/opt/linksense/agents"
 const releaseRoot = "https://github.com/LingX-AI/LinkSense/releases/download/agent-packages-v"
 const asset = z.strictObject({
   sha256: z.string().regex(/^[0-9a-f]{64}$/u),

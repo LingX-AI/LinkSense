@@ -1,6 +1,7 @@
 import { runtimeEnvironmentPath } from "@linksense/shared"
 import { AGENT_RUNTIME_VERSION } from "@linksense/ai-adapter/versions"
-import { agentMount, agentPackageSubpath } from "./agent-packages.js"
+import { agentMount } from "../agent-package-mount.js"
+import { agentPackageSubpath } from "./agent-packages.js"
 import { chmod, chown, lstat, mkdir, realpath, rm } from "node:fs/promises"
 import path from "node:path"
 import { isDeepStrictEqual } from "node:util"

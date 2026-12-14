@@ -1,6 +1,6 @@
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import { EventEmitter } from "node:events";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
@@ -1179,6 +1179,41 @@ describe("runner health", () => {
       });
       expect(probe).not.toHaveBeenCalled();
     } finally {
+      await server.close();
+    }
+  });
+
+  it("bounds package checks on repeated readiness polls and discovers a newly mounted Agent", async () => {
+    const config = parseRunnerConfig({
+      LINKSENSE_USER_DATA_ROOT: join(directory, "users"),
+      LINKSENSE_RUNNER_MODE: "worker",
+      LINKSENSE_WORKER_PROVIDER: "local-process",
+      LINKSENSE_WORKER_OWNER_ID: "01900000-0000-7000-8000-000000000002",
+      LINKSENSE_WORKER_CONTROL_ROOT: join(directory, "control"),
+      LINKSENSE_AGENT_PACKAGES: "true",
+      CODEX_BIN: join(directory, "codex"),
+      LINKSENSE_RUNNER_SHARED_SECRET: "runner-555555555555555555555555555555",
+      LINKSENSE_API_INTERNAL_URL: "http://127.0.0.1:4000/internal",
+    });
+    const workspace = new WorkspaceManager(config.LINKSENSE_USER_DATA_ROOT);
+    const healthProbe = vi.fn(async () => undefined);
+    const server = buildRunnerServer(config, createPool(workspace, { healthProbe }), workspace);
+    const poll = () => server.inject({
+      url: "/health/ready",
+      headers: { authorization: "Bearer " + config.LINKSENSE_RUNNER_SHARED_SECRET },
+    });
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      expect((await poll()).json().available_ai_harnesses).toEqual([]);
+      await writeFile(config.CODEX_BIN, "fixture", { mode: 0o755 });
+      const repeated = await Promise.all([poll(), poll()]);
+      for (const response of repeated) expect(response.json().available_ai_harnesses).toEqual([]);
+      expect(healthProbe).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(1_000);
+      expect((await poll()).json().available_ai_harnesses).toEqual(["codex"]);
+      expect(healthProbe).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
       await server.close();
     }
   });
