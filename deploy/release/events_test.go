@@ -8,6 +8,14 @@ import (
 )
 
 func TestEventBoundary(t *testing.T) {
+	if e, ok := parseEvent("cleanup 9 2 0"); !ok || e.Removed != 9 || e.Shared != 2 || e.Unverified != 0 {
+		t.Fatal("lost uninstall summary")
+	}
+	for _, invalid := range []string{"cleanup -1 1 0", "cleanup 1 2", "cleanup 1 2 secret", "cleanup 13 1 0"} {
+		if _, ok := parseEvent(invalid); ok {
+			t.Fatal(invalid)
+		}
+	}
 	if e, ok := parseEvent("startup 3391 3392"); !ok || e.Available != 3391 || e.Required != 3392 {
 		t.Error("cold-start admission must be distinct from Docker allocation")
 	} else if !strings.Contains(formatEvent("zh-CN", e), "还差 1 MiB") {

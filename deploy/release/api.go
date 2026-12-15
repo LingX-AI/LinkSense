@@ -11,9 +11,20 @@ type request struct {
 	Manifest  string
 	Port      int
 	PublicURL string
+
+	PurgeDigest  string `json:"-"`
+	Confirmation string `json:"-"`
+}
+
+type purgeScope struct {
+	Directory, Volumes, Networks, Digest string
 }
 
 type event struct {
+	Removed    int `json:"removed_images,omitempty"`
+	Shared     int `json:"shared_images,omitempty"`
+	Unverified int `json:"unverified_images,omitempty"`
+
 	Type      string `json:"type"`
 	Action    string `json:"action"`
 	Edition   string `json:"edition,omitempty"`
@@ -37,11 +48,13 @@ type event struct {
 	Archive   string `json:"archive,omitempty"`
 	Exit      int    `json:"-"`
 	Elapsed   int64  `json:"elapsed_ms"`
+
+	Scope purgeScope `json:"-"`
 }
 
 type runner func(context.Context, request, func(event)) int
 
 // Wait for stateful work and service shutdown to complete even after Ctrl+C.
 func protected(action string, stage int) bool {
-	return oneOf(action, "uninstall", "start", "stop") || stage >= 5
+	return oneOf(action, "uninstall", "purge", "start", "stop") || stage >= 5
 }

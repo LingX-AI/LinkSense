@@ -29,7 +29,7 @@ func shellCommand(dir, lang string, r request) *exec.Cmd {
 	file := "linksense-installer.sh"
 	var args []string
 	action, edition := r.Action, r.Edition
-	var target, version, port string
+	var target, version, port, purge string
 	env := os.Environ()
 	check := false
 	switch r.Action {
@@ -56,7 +56,7 @@ func shellCommand(dir, lang string, r request) *exec.Cmd {
 	case "repair", "resume":
 	case "upgrade":
 		version = r.Version
-	case "status", "doctor", "diagnose", "uninstall", "start", "stop", "overview", "check-update":
+	case "status", "doctor", "diagnose", "uninstall", "check-purge", "purge", "start", "stop", "overview", "check-update":
 		file = "linksense-cli.sh"
 		action = ""
 		args = []string{r.Action}
@@ -69,15 +69,28 @@ func shellCommand(dir, lang string, r request) *exec.Cmd {
 			args = append(args, "--json")
 		case "uninstall":
 			args = append(args, "--keep-data")
+		case "check-purge", "purge":
+			args = []string{"uninstall", "--purge"}
+			purge = "preview"
+			if r.Action == "purge" {
+				if !digestPattern.MatchString(r.PurgeDigest) || r.Confirmation != "purge" {
+					return nil
+				}
+				purge = r.PurgeDigest
+			}
 		}
 	default:
 		return nil
 	}
 	cmd := exec.Command("/bin/sh", append([]string{filepath.Join(dir, file)}, args...)...)
+	if r.Action == "purge" {
+		cmd.Stdin = strings.NewReader(r.Confirmation + "\n")
+	}
 	// os/exec keeps the last value for duplicate keys. Do not inherit a
 	// different operation, confirmation, edition or preview from the environment.
 	cmd.Env = append(env,
 		"LINKSENSE_MANAGER_EVENTS=1", "LINKSENSE_MANAGER_MANIFEST="+r.Manifest,
+		"LINKSENSE_MANAGER_PURGE="+purge,
 		"LINKSENSE_CLI_LANGUAGE="+lang, "LINKSENSE_INSTALL_ACTION="+action,
 		"LINKSENSE_INSTALL_EDITION="+edition, "LINKSENSE_VERSION="+version,
 		"LINKSENSE_HTTP_PORT="+port, "LINKSENSE_CONVERT_TO="+target,
@@ -92,12 +105,64 @@ func shellCommand(dir, lang string, r request) *exec.Cmd {
 
 var archivePattern = regexp.MustCompile(`^/[A-Za-z0-9_./-]+/diagnostics/linksense-diagnostics-[0-9]{8}T[0-9]{6}Z-[0-9]+\.tar\.gz$`)
 var addressPattern = regexp.MustCompile(`^https?://(?:\[[0-9A-Fa-f:]+\]|[A-Za-z0-9.-]+)(?::[0-9]{1,5})?$`)
+var purgeDirectory = regexp.MustCompile(`^/[A-Za-z0-9_./-]+$`)
 
 func readOnlyProbe(action string) bool {
 	return oneOf(action, "doctor", "overview", "check-update")
 }
 
+// A destructive preview must name exactly the resources that prepare_uninstall
+// permits. A Core installation can retain the two Full volumes after conversion.
+func parsePurgeSummary(data []byte) (event, bool) {
+	if !json.Valid(data) {
+		return event{}, false
+	}
+	e := event{Type: "purge", Action: "check-purge"}
+	s := &e.Scope
+	// Reject missing, duplicate or ambiguous keys before displaying a scope.
+	fields := map[string]*string{
+		"version": &e.Version, "edition": &e.Edition, "install_dir": &s.Directory,
+		"volumes": &s.Volumes, "networks": &s.Networks, "scope_sha256": &s.Digest,
+	}
+	d := json.NewDecoder(bytes.NewReader(data))
+	if first, _ := d.Token(); first != json.Delim('{') {
+		return event{}, false
+	}
+	for d.More() {
+		token, err := d.Token()
+		name, ok := token.(string)
+		if err != nil || !ok || fields[name] == nil || d.Decode(fields[name]) != nil {
+			return event{}, false
+		}
+		delete(fields, name)
+	}
+	if len(fields) != 0 || len(e.Version) > 64 || !versionPattern.MatchString(e.Version) ||
+		!oneOf(e.Edition, "core", "full") || !digestPattern.MatchString(s.Digest) {
+		return event{}, false
+	}
+	// Keep the exact spelling of a validated installation path, including
+	// trailing separators, just like host_use_recorded_directory.
+	if !purgeDirectory.MatchString(s.Directory) || strings.Trim(s.Directory, "/") == "" ||
+		strings.Contains(s.Directory+"/", "/./") || strings.Contains(s.Directory+"/", "/../") {
+		return event{}, false
+	}
+	const common = "linksense-postgres linksense-redis linksense-minio linksense-user-data"
+	const full = common + " linksense-elasticsearch linksense-tokenizer linksense-backups"
+	networks := "linksense-internal linksense-worker-control linksense-worker-egress"
+	if e.Edition == "full" {
+		networks += " linksense-knowledge-internal"
+	}
+	validVolumes := s.Volumes == full || e.Edition == "core" && s.Volumes == common+" linksense-backups"
+	if !validVolumes || s.Networks != networks {
+		return event{}, false
+	}
+	return e, true
+}
+
 func parseSummary(action string, data []byte) (event, bool) {
+	if action == "check-purge" {
+		return parsePurgeSummary(data)
+	}
 	var s struct {
 		Edition, Version, Archive, State, Target string
 		Address                                  string `json:"public_base_url"`
@@ -121,7 +186,7 @@ func parseSummary(action string, data []byte) (event, bool) {
 			if s.Version != "v0.1.0" {
 				return event{}, false
 			}
-		} else if !oneOf(s.State, "ready", "starting", "running", "stopped", "pending", "unknown") {
+		} else if !oneOf(s.State, "ready", "starting", "running", "stopped", "retained", "pending", "unknown") {
 			return event{}, false
 		}
 		if s.Port < 1 || s.Port > 65535 || len(s.Address) > 280 || !addressPattern.MatchString(s.Address) {
@@ -176,7 +241,7 @@ func execute(ctx context.Context, cmd *exec.Cmd, action string, send func(event)
 	// transfer jobs and release its lock. Never signal a running migration.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	var summary summaryBuffer
-	capture := oneOf(action, "status", "diagnose", "overview", "check-update")
+	capture := oneOf(action, "status", "diagnose", "overview", "check-update", "check-purge")
 	if capture {
 		cmd.Stdout = &summary
 	}
@@ -207,7 +272,8 @@ func execute(ctx context.Context, cmd *exec.Cmd, action string, send func(event)
 	scanner := bufio.NewScanner(read)
 	malformed := false
 	failure := ""
-	var doctor event
+	var doctor, cleanup event
+	removing := oneOf(action, "purge", "uninstall")
 	rates := make(progress)
 	for scanner.Scan() {
 		e, valid := parseEvent(scanner.Text())
@@ -219,6 +285,19 @@ func execute(ctx context.Context, cmd *exec.Cmd, action string, send func(event)
 		// when the actual operation fails, including nested diagnostic commands.
 		if e.Type == "failure" {
 			failure = e.Code
+			continue
+		}
+		if action == "check-purge" {
+			// Only the dedicated preview on stdout can carry a deletion scope.
+			malformed = true
+			continue
+		}
+		if removing || e.Type == "cleanup" {
+			if !removing || e.Type != "cleanup" || cleanup.Type != "" {
+				malformed = true
+			} else {
+				cleanup = e
+			}
 			continue
 		}
 		if action == "doctor" || e.Type == "doctor" {
@@ -241,7 +320,10 @@ func execute(ctx context.Context, cmd *exec.Cmd, action string, send func(event)
 		_, _ = io.Copy(io.Discard, read)
 	}
 	err = <-done
-	if readOnlyProbe(action) && ctx.Err() != nil {
+	// Preview takes the installation lock, so cancellation must allow the
+	// regular signal handler to release it before discarding any stale scope.
+	strictSummary := readOnlyProbe(action) || action == "check-purge"
+	if strictSummary && ctx.Err() != nil {
 		return 130
 	}
 	if err != nil {
@@ -257,18 +339,21 @@ func execute(ctx context.Context, cmd *exec.Cmd, action string, send func(event)
 		return 70
 	}
 	if capture && !(action == "check-update" && summary.buf.Len() == 0) {
-		if e, valid := parseSummary(action, summary.buf.Bytes()); valid && (!readOnlyProbe(action) || !malformed && failure == "") {
+		if e, valid := parseSummary(action, summary.buf.Bytes()); valid && (!strictSummary || !malformed && failure == "") {
 			send(e)
 		} else {
 			malformed = true
 		}
 	}
-	if malformed || (action == "doctor" && (doctor.Type != "doctor" || failure != "")) {
+	if malformed || (action == "doctor" && (doctor.Type != "doctor" || failure != "")) ||
+		(removing && (cleanup.Type != "cleanup" || failure != "")) {
 		send(event{Type: "failure", Code: "protocol"})
 		return 70
 	}
 	if action == "doctor" {
 		send(doctor)
+	} else if removing {
+		send(cleanup)
 	}
 	return 0
 }

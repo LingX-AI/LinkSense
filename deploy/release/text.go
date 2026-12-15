@@ -34,6 +34,8 @@ func (t translations) get(lang string) string {
 }
 
 var actionNames = map[string]translations{
+	"check-purge":   {"核对卸载范围", "Check removal scope", "Verificar los recursos", "Verificar recursos", "Vérifier les éléments", "削除対象の確認"},
+	"purge":         {"卸载并删除数据", "Uninstall and delete data", "Desinstalar y borrar datos", "Desinstalar e excluir dados", "Désinstaller et supprimer les données", "データも削除してアンインストール"},
 	"install":       {"安装", "Install", "Instalar", "Instalar", "Installer", "インストール"},
 	"plan":          {"安装预检", "Installation preview", "Comprobación previa", "Verificação prévia", "Vérification préalable", "インストール前の確認"},
 	"status":        {"查看状态", "Status", "Estado", "Estado", "État", "状態の確認"},
@@ -53,6 +55,7 @@ var actionNames = map[string]translations{
 func actionLabel(lang, action string) string { return actionNames[action].get(lang) }
 
 var labels = map[string]translations{
+	"cleanup":     {"镜像  已移除 %d  ·  共用保留 %d  ·  未核实 %d", "Images  Removed %d  ·  Shared %d  ·  Unverified %d", "Imágenes  Eliminadas %d  ·  Compartidas %d  ·  Sin verificar %d", "Imagens  Removidas %d  ·  Compartilhadas %d  ·  Não verificadas %d", "Images  Supprimées %d  ·  Partagées %d  ·  Non vérifiées %d", "イメージ  削除 %d  ·  共有 %d  ·  未確認 %d"},
 	"hostOK":      {"Docker 和 Compose 可用，选择版本后进行预检。", "Docker and Compose available. Choose an edition for preflight.", "Docker y Compose disponibles. Elige una edición para comprobarla.", "Docker e Compose disponíveis. Escolha a edição para verificar.", "Docker et Compose disponibles. Choisissez une édition à vérifier.", "Docker と Compose が使えます。エディションを選ぶと事前確認します。"},
 	"installedOK": {"已检测到现有安装，服务已就绪。", "Existing installation found. Services are ready.", "Instalación detectada. Los servicios están listos.", "Instalação encontrada. Os serviços estão prontos.", "Installation détectée. Les services sont prêts.", "既存のインストールを検出しました。サービスは稼働中です。"},
 	"host":        {"检查主机环境", "Check host", "Comprobar equipo", "Verificar máquina", "Vérifier l’hôte", "ホストを確認"},
@@ -128,6 +131,8 @@ func formatEvent(lang string, e event) string {
 		return t("deferred")
 	case "images":
 		return fmt.Sprintf("%s  %d/%d", t("missing"), e.Missing, e.Total)
+	case "cleanup":
+		return fmt.Sprintf(t("cleanup"), e.Removed, e.Shared, e.Unverified)
 	case "pull", "image":
 		mark := "↓"
 		if e.Type == "image" {
