@@ -83,6 +83,7 @@ export const ptBR: Messages = {
     sending: 'Enviando…',
   },
   runtimeSetup: {
+    choose: "Escolher agente",
     download: "Baixar e ativar",
     incompatible: "Versão incompatível",
     managed: "Gerenciado pelo LinkSense · {{version}}",
@@ -685,8 +686,7 @@ export const ptBR: Messages = {
     },
     localProviders: {
       heading: 'Provedores locais',
-      install:
-        'Instale o {{name}} e entre antes de usá-lo no LinkSense.',
+      install: 'Baixe o {{name}} ou faça uma nova busca após instalar no computador.',
       uses: 'Usa os modelos de {{name}}.',
       notInstalled: 'Não instalado',
       disabled: 'Desativado',

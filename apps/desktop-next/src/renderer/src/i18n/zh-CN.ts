@@ -83,6 +83,7 @@ export const zhCN: Messages = {
     sending: '正在发送…',
   },
   runtimeSetup: {
+    choose: "选择智能体",
     download: "下载并启用",
     incompatible: "版本不兼容",
     managed: "LinkSense 专用 · {{version}}",
@@ -677,7 +678,7 @@ export const zhCN: Messages = {
     },
     localProviders: {
       heading: '本地提供商',
-      install: '使用前请安装 {{name}} 并登录 LinkSense。',
+      install: '下载 {{name}}，或在本机安装后重新扫描。',
       uses: '使用 {{name}} 提供的模型。',
       notInstalled: '未安装',
       disabled: '已停用',

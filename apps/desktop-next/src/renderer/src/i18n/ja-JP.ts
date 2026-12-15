@@ -83,6 +83,7 @@ export const jaJP: Messages = {
     sending: '送信中…',
   },
   runtimeSetup: {
+    choose: "エージェントを選択",
     download: "ダウンロードして有効化",
     incompatible: "互換性のないバージョン",
     managed: "LinkSense 管理 · {{version}}",
@@ -682,8 +683,7 @@ export const jaJP: Messages = {
     },
     localProviders: {
       heading: 'ローカルプロバイダー',
-      install:
-        'LinkSense で使用する前に {{name}} をインストールしてサインインしてください。',
+      install: '{{name}} をダウンロードするか、別途インストールして再スキャンしてください。',
       uses: '{{name}} のモデルを使用します。',
       notInstalled: '未インストール',
       disabled: '無効',

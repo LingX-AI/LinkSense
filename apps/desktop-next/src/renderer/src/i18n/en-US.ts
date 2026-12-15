@@ -81,6 +81,7 @@ export const enUS = {
     sending: 'Sending…',
   },
   runtimeSetup: {
+    choose: "Choose agent",
     download: "Download & enable",
     incompatible: "Incompatible version",
     managed: "Managed by LinkSense · {{version}}",
@@ -684,7 +685,7 @@ export const enUS = {
     },
     localProviders: {
       heading: 'Local providers',
-      install: 'Install {{name}} and sign in before using it in LinkSense.',
+      install: 'Download {{name}} or rescan after installing it locally.',
       uses: 'Uses models from {{name}}.',
       notInstalled: 'Not installed',
       disabled: 'Disabled',

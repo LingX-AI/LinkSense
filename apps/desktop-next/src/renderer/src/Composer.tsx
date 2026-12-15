@@ -668,9 +668,9 @@ export function Composer({
             side="bottom"
             className="task-agent-picker"
             inlineDesc
-            ariaLabel={t('start.chooseAgent', { name: preferredName ?? t('models.noRuntime') })}
+            ariaLabel={preferredName ? t('start.chooseAgent', { name: preferredName }) : t('runtimeSetup.choose')}
             disabled={submitting || preparing || !hasChat || streaming || settingConfig !== null}
-            trigger={<><Bot size={15} aria-hidden="true" /><span className="pill-label">{preferredName ?? t('models.noRuntime')}</span></>}
+            trigger={<><Bot size={15} aria-hidden="true" /><span className="pill-label">{preferredName ?? t('runtimeSetup.choose')}</span></>}
             entries={[
               ...agents.filter(item => item.available).map(item => ({
                 id: item.id, label: item.name, checked: item.id === agent,

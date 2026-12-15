@@ -83,6 +83,7 @@ export const frFR: Messages = {
     sending: 'Envoi en cours…',
   },
   runtimeSetup: {
+    choose: "Choisir un agent",
     download: "Télécharger et activer",
     incompatible: "Version incompatible",
     managed: "Géré par LinkSense · {{version}}",
@@ -686,8 +687,7 @@ export const frFR: Messages = {
     },
     localProviders: {
       heading: 'Fournisseurs locaux',
-      install:
-        'Installez {{name}} et connectez-vous avant de l’utiliser dans LinkSense.',
+      install: 'Téléchargez {{name}} ou relancez la détection après l’installation locale.',
       uses: 'Utilise les modèles de {{name}}.',
       notInstalled: 'Non installé',
       disabled: 'Désactivé',

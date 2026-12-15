@@ -45,6 +45,13 @@ function placeholders(value: string): string[] {
     .sort()
 }
 
+test('local setup names the CLI without requiring a LinkSense sign-in', () => {
+  for (const messages of Object.values(messagesByLocale)) {
+    assert.doesNotMatch(messages.settings.localProviders.install, /LinkSense/u)
+    assert.match(messages.settings.localProviders.install, /{{name}}/)
+  }
+})
+
 test('every locale distinguishes local Magpie, DeepSeek account access and API billing', () => {
   for (const messages of Object.values(messagesByLocale)) {
     assert.match(messages.models.magpieLocal, /Magpie/u)
