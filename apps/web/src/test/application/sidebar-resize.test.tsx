@@ -29,6 +29,17 @@ describe("sidebar resize rendering", () => {
   setupApplicationTests()
 
   it("resizes a populated sidebar without rendering task actions again", async () => {
+    // The virtualizer measures the client box of the scroll viewport.
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockImplementation(
+      function (this: HTMLElement) {
+        return this.classList.contains("sidebar-conversation-scroll") ? 600 : 0
+      }
+    )
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(
+      function (this: HTMLElement) {
+        return this.classList.contains("sidebar-conversation-scroll") ? 240 : 0
+      }
+    )
     vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockImplementation(
       function (this: HTMLElement) {
         return this.closest("[data-sidebar-conversation-id]") ? 32 : 600
