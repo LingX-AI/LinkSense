@@ -6,6 +6,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { mkdtemp, mkdir, writeFile, symlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { fixtureCodex } from './fixture-codex.mjs'
 import { fileURLToPath, URL } from 'node:url'
 import process from 'node:process'
 import console from 'node:console'
@@ -19,6 +20,7 @@ const env = { ...process.env, LINKSENSE_DATA_DIR: directory, LINKSENSE_CORE_BIN:
 delete env.ELECTRON_RUN_AS_NODE
 delete env.ELECTRON_RENDERER_URL
 delete env.LINKSENSE_AGENT_TRANSPORT
+env.LINKSENSE_CODEX_BIN = fixtureCodex
 let app
 try {
   app = await _electron.launch({ executablePath: require('electron'), args: [root], env })
@@ -34,6 +36,10 @@ try {
   await page.locator('.task-welcome').waitFor()
   assert.equal(await page.locator('.sidebar-titlebar img').count(), 0)
   assert.equal(await page.locator('.sidebar-titlebar button:visible').count(), 1)
+  const modeSwitch = page.locator('.titlebar .workspace-switch')
+  assert.equal(await modeSwitch.count(), 1)
+  assert.equal(await modeSwitch.innerText(), '')
+  assert.ok((await modeSwitch.boundingBox()).width <= 76)
   if (process.platform === 'darwin') {
     // The native 16 pt button frames are outside the renderer's screenshot.
     const position = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].getWindowButtonPosition())
@@ -46,9 +52,11 @@ try {
     const collapse = page.locator('.sidebar-titlebar button')
     const expand = page.locator('.main-titlebar:visible > button')
     const centerY = position.y + 8
+    assert.equal(await center(modeSwitch), centerY)
     assert.equal(await center(collapse.locator('svg')), centerY, 'Expanded toggle aligns with the traffic lights')
     assert.equal(await center(title), centerY, 'Expanded title aligns with the traffic lights')
     await collapse.click()
+    assert.equal(await center(modeSwitch), centerY)
     assert.equal(await center(expand.locator('svg')), centerY, 'Collapsed toggle aligns with the traffic lights')
     assert.equal(await center(title), centerY, 'Collapsed title aligns with the traffic lights')
     await expand.click()
@@ -65,6 +73,33 @@ try {
   await page.evaluate(() => localStorage.setItem('linksense.language', 'en-US'))
   await page.reload()
   await page.getByPlaceholder('Do anything').waitFor()
+  assert.equal(await input.inputValue(), 'Recover this unsent draft')
+  const shortcutKey = process.platform === 'darwin' ? 'Meta' : 'Control'
+  const search = page.getByRole('dialog').getByRole('combobox')
+  await page.locator('.task-search-trigger').click()
+  await search.fill('Not a real project or task')
+  await page.locator('.task-finder [role=status]').waitFor()
+  await page.keyboard.press('Escape')
+  await search.waitFor({ state: 'hidden' })
+  await page.locator('.sidebar-titlebar button').click()
+  await page.keyboard.press(shortcutKey + '+k')
+  await search.fill('Knowledge')
+  await page.locator('.task-finder [role=option]').filter({ hasText: 'Knowledge' }).waitFor()
+  await page.keyboard.press('Enter')
+  await search.waitFor({ state: 'hidden' })
+  assert.equal(await page.locator('.sidebar.collapsed').count(), 1)
+  await page.locator('.main-titlebar:visible > button').click()
+  await page.locator('.workspace-navigation button[aria-current=page]').filter({ hasText: 'Knowledge' }).waitFor()
+  await page.locator('.new-task-button').click()
+  await input.waitFor()
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  assert.equal(await modeSwitch.evaluate(n => getComputedStyle(n, '::before').transitionDuration), '0s')
+  await modeSwitch.getByRole('radio', { name: 'Code', exact: true }).check()
+  await page.keyboard.press('ArrowLeft')
+  assert.ok(await modeSwitch.getByRole('radio', { name: 'Work', exact: true }).isChecked())
+  await page.keyboard.press(shortcutKey + '+/')
+  await page.locator('dialog.shortcut-sheet[open]').waitFor()
+  await page.keyboard.press('Escape')
   assert.equal(await input.inputValue(), 'Recover this unsent draft')
   assert.equal(await page.locator('.task-location-picker:visible').count(), 1)
   await input.fill('')

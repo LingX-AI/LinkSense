@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { mergeCloudPage, attentionGroups, mergeRecentTasks, appendSuggestion, canSteerLocal, localTaskAgent } from '../src/renderer/src/taskStart.ts'
 import { combineDraftText, readDraft, saveDraft, draftKey } from '../src/renderer/src/taskDrafts.ts'
+import { nextRecentTask, workspaceShortcut } from '../src/renderer/src/workspaceShortcuts.ts'
 
 const local = {
   id: 'same', title: 'Budget', project_id: 'team',
@@ -12,6 +13,31 @@ const cloud = {
   execution_status: 'idle' as const, last_turn_status: null, last_run_at: null,
   created_at: local.created_at, updated_at: '2026-01-01T00:01:00.000Z',
 }
+
+test('cycling between recent tasks respects source, sort order, wraparound and empty lists', () => {
+  const items = mergeRecentTasks({ team: [local] }, [cloud], '', 'recent')
+  assert.equal(nextRecentTask(items, 'local:same', 1)?.key, 'cloud:same')
+  assert.equal(nextRecentTask(items, 'cloud:same', -1)?.key, 'local:same')
+  assert.equal(nextRecentTask(items, null, -1)?.key, 'local:same')
+  assert.equal(nextRecentTask(items, null, 1)?.key, 'cloud:same')
+  assert.equal(nextRecentTask([], null, 1), undefined)
+  assert.equal(nextRecentTask([items[0]], items[0].key, 1), undefined)
+})
+
+test('desktop shortcuts respect IME, handled events, native modifiers and auto-repeat', () => {
+  const input = { key: 'Tab', keyCode: 9, metaKey: false, ctrlKey: true, altKey: false, shiftKey: false,
+    isComposing: false, repeat: false, defaultPrevented: false }
+  assert.equal(workspaceShortcut(input), 'next')
+  assert.equal(workspaceShortcut({ ...input, shiftKey: true }), 'previous')
+  assert.equal(workspaceShortcut({ ...input, key: '/', ctrlKey: false, metaKey: true }), 'help')
+  assert.equal(workspaceShortcut({ ...input, key: 'I', shiftKey: true }), 'model')
+  assert.equal(workspaceShortcut({ ...input, key: 'D', shiftKey: true }), 'review')
+  assert.equal(workspaceShortcut({ ...input, key: 'm', shiftKey: true }), 'permission')
+  for (const change of [{ isComposing: true }, { keyCode: 229 }, { defaultPrevented: true },
+    { repeat: true }, { altKey: true }, { ctrlKey: false }, { metaKey: true }]) {
+    assert.equal(workspaceShortcut({ ...input, ...change }), null)
+  }
+})
 
 test('recents interleave projects and cloud by instant, namespace identical ids and omit empty drafts', () => {
   const items = mergeRecentTasks({ team: [local], other: [{ ...local, id: 'draft', message_count: 0 }] }, [cloud], '', 'recent')

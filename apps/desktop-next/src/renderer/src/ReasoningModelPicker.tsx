@@ -139,6 +139,7 @@ export function ReasoningModelPicker({
         if (shown) active.current?.scrollIntoView({ block: 'nearest' })
       }}>
         <Popover.Trigger disabled={disabled} className="pill pill-model"
+          aria-keyshortcuts="Meta+Shift+I Control+Shift+I"
           data-tooltip={action}
           aria-label={t('chat.model.triggerAria', {
             model: label,

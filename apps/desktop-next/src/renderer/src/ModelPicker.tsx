@@ -77,7 +77,7 @@ export function ModelPicker({
 
   return (
     <ReasoningModelPicker
-      label={current?.name || model?.current_value || name}
+      label={current?.name || model?.current_value || t('chat.model.pick')}
       selected={current?.value}
       choices={choices}
       disabled={busy}

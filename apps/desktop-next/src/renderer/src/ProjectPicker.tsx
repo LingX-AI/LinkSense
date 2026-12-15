@@ -2,6 +2,7 @@ import { useRef, useState, type KeyboardEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { Project } from '../../shared/protocol'
 import { Popover } from '@base-ui/react/popover'
+import { useWorkspaceMode } from './WorkspaceMode'
 import { Check, ChevronDown, Folder, FolderPlus, Search, X } from 'lucide-react'
 
 interface Props {
@@ -18,6 +19,7 @@ export function ProjectPicker({ projects, selectedId, onChoose, onAdd }: Props) 
   const searchRef = useRef<HTMLInputElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
   const selected = projects.find((project) => project.id === selectedId) ?? null
+  const code = useWorkspaceMode() === 'code'
 
   const close = () => {
     setOpen(false)
@@ -59,7 +61,7 @@ export function ProjectPicker({ projects, selectedId, onChoose, onAdd }: Props) 
         >
           <Folder size={15} />
           <span className="pill-label">
-            {selected?.name ?? t('chat.project.choose')}
+            {selected?.name ?? t(code ? 'workspace.chooseFolder' : 'chat.project.choose')}
           </span>
           <ChevronDown size={14} className="pill-chevron" />
         </Popover.Trigger>
@@ -116,7 +118,7 @@ export function ProjectPicker({ projects, selectedId, onChoose, onAdd }: Props) 
                       onClick={() => choose(project.id)}
                     >
                       <Folder size={17} />
-                      <span>{project.name}</span>
+                      <span>{project.name}{code && <small className="project-option-path" dir="auto">{project.path}</small>}</span>
                       {checked && <Check size={15} className="project-check" />}
                     </button>
                   )

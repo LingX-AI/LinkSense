@@ -23,6 +23,7 @@ import { ModelPicker } from './ModelPicker'
 import { blocksImageInput, localRuntimeError } from './modelPresentation'
 import { ProjectPicker } from './ProjectPicker'
 import { TaskSuggestions } from './TaskWelcome'
+import { useWorkspaceMode } from './WorkspaceMode'
 import { TaskLocationPicker } from './ExecutionModeSwitch'
 import { appendSuggestion } from './taskStart'
 import { appendRevisionRequest } from './previewRevision'
@@ -106,6 +107,7 @@ interface Props {
   onBrowseKnowledge: () => void
   onManageModels: () => void
   onManageAgents: () => void
+  onSetupAgent: (id: AgentId) => void
   onChooseCloud: (text: string) => void
   canSteer: boolean
   incomingDraft: { text: string; revision?: boolean } | null
@@ -130,6 +132,7 @@ export function Composer({
   onBrowseKnowledge,
   onManageModels,
   onManageAgents,
+  onSetupAgent,
   canSteer,
   savedDraft,
   onRememberDraft,
@@ -156,6 +159,7 @@ export function Composer({
   onCancel,
 }: Props) {
   const { t } = useTranslation()
+  const code = useWorkspaceMode() === 'code'
   const [text, setText] = useState(() => savedDraft?.text ?? '')
   const options = agent ? (optionsByAgent[agent] ?? null) : null
   const status = agent ? (statusByAgent[agent] ?? null) : null
@@ -297,9 +301,8 @@ export function Composer({
     void submitDraft()
   }
 
-  const placeholder = noAgent
-    ? t('chat.composer.unavailable')
-    : streaming && canSteer ? t('cloud.resources.steerPlaceholder') : t('chat.composer.placeholder')
+  const placeholder = streaming && canSteer ? t('cloud.resources.steerPlaceholder')
+    : code && draft ? t('workspace.placeholder') : t('chat.composer.placeholder')
 
   // Permissions sit on the left. Model and effort share a picker on the right.
   // Values go back to the agent untouched.
@@ -442,7 +445,7 @@ export function Composer({
       )}
 
       <div
-        className={`composer${noAgent ? ' composer-disabled' : ''}${dragging ? ' dragging' : ''}`}
+        className={`composer${dragging ? ' dragging' : ''}`}
         {...dragHandlers}
       >
         {attachments.length > 0 && (
@@ -512,7 +515,6 @@ export function Composer({
           aria-autocomplete="list"
           aria-activedescendant={activeIndex >= 0 ? `${commandListId}-${activeIndex}` : undefined}
           value={text}
-          disabled={noAgent}
           onFocus={onPrepare}
           onBlur={() => setCommandOpen(false)}
           onChange={(e) => {
@@ -560,6 +562,9 @@ export function Composer({
             role={status?.state === 'exited' ? 'alert' : 'status'}
           >
             {hint}
+            {noAgent && <button className="runtime-link" type="button" onClick={onManageAgents}>
+              {t('start.manageAgents')}
+            </button>}
           </p>
         )}
 
@@ -571,6 +576,7 @@ export function Composer({
             {modeOpt && (
               <Menu
                 className="permission-menu"
+                ariaKeyShortcuts="Meta+Shift+M Control+Shift+M"
                 triggerClassName={`pill${highAccess(modeKind) ? ' pill-warn' : ''}`}
                 trigger={
                   <>
@@ -655,12 +661,13 @@ export function Composer({
         </div>
       </div>
       {draft && (
-        <div className="composer-location">
+        <div className={`composer-location${code ? ' code-location' : ''}`}>
           <TaskLocationPicker location="local" onChange={() => onChooseCloud(text)} disabled={submitting || preparing || !hasChat} />
           <Menu
             compact
             side="bottom"
             className="task-agent-picker"
+            inlineDesc
             ariaLabel={t('start.chooseAgent', { name: preferredName ?? t('models.noRuntime') })}
             disabled={submitting || preparing || !hasChat || streaming || settingConfig !== null}
             trigger={<><Bot size={15} aria-hidden="true" /><span className="pill-label">{preferredName ?? t('models.noRuntime')}</span></>}
@@ -673,7 +680,13 @@ export function Composer({
                   textareaRef.current?.focus({ preventScroll: true })
                 },
               })),
-              ...(agents.some(item => item.available) ? [{ separator: 'manage' }] : []),
+              ...agents.filter(item => !item.available && item.runtime).map(item => ({
+                id: item.id, label: item.name,
+                description: t(item.runtime?.source === 'system' || item.runtime?.source === 'managed'
+                  ? 'common.enable' : item.runtime?.downloadBytes ? 'runtimeSetup.download' : 'settings.localProviders.setupGuide'),
+                onSelect: () => onSetupAgent(item.id),
+              })),
+              { separator: 'manage' },
               { id: 'manage', label: t('start.manageAgents'), icon: <Settings2 size={15} />, onSelect: onManageAgents },
             ]}
           />

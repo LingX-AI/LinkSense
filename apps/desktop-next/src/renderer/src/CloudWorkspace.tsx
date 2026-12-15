@@ -42,6 +42,8 @@ import { appendRevisionRequest } from './previewRevision'
 import { appendSuggestion } from './taskStart'
 import { ChatSurface } from './ChatSurface'
 import { TaskSuggestions, TaskWelcome } from './TaskWelcome'
+import { useWorkspaceMode, WorkspaceSwitch } from './WorkspaceMode'
+import { SessionReview } from './SessionReview'
 import { DesktopTitlebar } from './DesktopTitlebar'
 import { CloudComposer } from './CloudComposer'
 import {
@@ -141,6 +143,7 @@ export function CloudWorkspace({
   onBrowseKnowledge,
 }: Props) {
   const { t } = useTranslation()
+  const code = useWorkspaceMode() === 'code'
   const { items, refresh: refreshList, updateSummary, add } = history
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const selectedRef = useRef<string | null>(null)
@@ -169,6 +172,7 @@ export function CloudWorkspace({
   const [previewTabs, setPreviewTabs] = useState(emptyWorkbenchState<CloudFileTab>)
   const [previewResult, setPreviewResult] = useState<CloudFileInspection | null>(null)
   const previewToggleRef = useRef<HTMLButtonElement>(null)
+  const composerInput = useRef<HTMLTextAreaElement>(null)
   const detailGeneration = useRef(0)
   const [composerSession, setComposerSession] = useState(0)
   const streamConversation = useRef<string | null>(null)
@@ -226,6 +230,9 @@ export function CloudWorkspace({
     busy: sending,
   })
   const { isSaving: isSavingModel } = models
+  const needsModel = showModels && !transcript.busy && harness !== 'codex' &&
+    models.preference?.configured === true && !models.preference.selected_model
+  const checkingModel = showModels && !transcript.busy && harness !== 'codex' && models.loading
   const composerBlocker =
     cloudBlocker ?? (detailLoading || missingSnapshot ? t('cloud.blocker.loadingTask') : null)
 
@@ -277,7 +284,7 @@ export function CloudWorkspace({
       streamCursor.current = null
       void window.linksense.linksenseCloudStopEvents().catch(() => undefined)
     }
-  }, [commitTranscript, connectionScope, t])
+  }, [commitTranscript, connectionScope, setAttachments, t])
 
   useLayoutEffect(() => {
     if (!selectedId || selectedRef.current !== selectedId || detailLoading ||
@@ -502,7 +509,7 @@ export function CloudWorkspace({
         if (generation === detailGeneration.current) setDetailLoading(false)
       }
     },
-    [commitTranscript, connectionScope, onSidebarOpenChange, startStream, stopStream, t],
+    [commitTranscript, connectionScope, onSidebarOpenChange, setAttachments, startStream, stopStream, t],
   )
 
   useLayoutEffect(() => {
@@ -542,7 +549,7 @@ export function CloudWorkspace({
       }
       onReceiveDraft?.()
     }
-  }, [initialConversationId, signedIn, selectConversation, incomingDraft, onReceiveDraft, commitTranscript, stopStream])
+  }, [initialConversationId, signedIn, selectConversation, incomingDraft, onReceiveDraft, commitTranscript, setAttachments, stopStream])
 
   const addPickedFiles = useCallback(
     (picked: LinkSenseCloudPickedFile[]) => {
@@ -592,6 +599,7 @@ export function CloudWorkspace({
         addPickedFiles(files)
       }
       setDraft(previous => appendSuggestion(previous, prompt))
+      composerInput.current?.focus({ preventScroll: true })
     } catch {
       if (generation === detailGeneration.current) setError(t('start.pickFailed'))
     }
@@ -678,6 +686,7 @@ export function CloudWorkspace({
       !cloudTasksAvailable ||
       !connectionScope ||
       composerBlocker ||
+      needsModel || checkingModel ||
       isSavingModel() ||
       sending
     ) {
@@ -874,6 +883,7 @@ export function CloudWorkspace({
     add,
     onCreated,
     attachments,
+    setAttachments,
     cloudTasksAvailable,
     commitTranscript,
     connectionScope,
@@ -885,6 +895,8 @@ export function CloudWorkspace({
     transcript.collaborationMode,
     harness,
     composerBlocker,
+    needsModel,
+    checkingModel,
     scheduleAttentionRefresh,
     isSavingModel,
     sending,
@@ -1082,6 +1094,7 @@ export function CloudWorkspace({
         <DesktopTitlebar
           title={title}
           sidebarOpen={sidebarOpen}
+          workspace={visible && <WorkspaceSwitch />}
           onOpenSidebar={() => onSidebarOpenChange(true)}
           mode={selectedId && (
             <span className="execution-mode-badge">
@@ -1103,6 +1116,11 @@ export function CloudWorkspace({
                       ? t('cloud.stream.reconnecting')
                       : t('cloud.stream.offline')}
                 </span>
+              )}
+              {visible && selectedId && !detailLoading && !missingSnapshot && !cloudBlocker && (
+                <SessionReview key={selectedId} source="cloud" taskId={selectedId} messages={transcript.messages}
+                  onOpen={file => { if (file.kind === 'cloud') openCloudFile(file.file) }}
+                  onReview={sending || transcript.busy || composerBlocker ? undefined : text => void suggestTask(text, false)} />
               )}
               {activeFileTab && (
                 <button
@@ -1208,7 +1226,10 @@ export function CloudWorkspace({
                 composer={
                   <CloudComposer
                     key={composerSession}
+                    inputRef={composerInput}
                     models={showModels ? models : undefined}
+                    modelRequired={needsModel}
+                    checkingModel={checkingModel}
                     draftControls={selectedId === null && !detailLoading && !sending ? (
                       <>
                         <div className="composer-location">
@@ -1217,6 +1238,7 @@ export function CloudWorkspace({
                             <Bot size={15} aria-hidden="true" />{cloudAgentName[harness]}
                           </span>
                         </div>
+                        {code && <div className="code-cloud-hint">{t('workspace.cloudScope')}</div>}
                         <TaskSuggestions onPrompt={suggestTask} onBrowseKnowledge={onBrowseKnowledge} />
                       </>
                     ) : null}
@@ -1230,7 +1252,7 @@ export function CloudWorkspace({
                     cancelling={cancelling}
                     disabledReason={composerBlocker}
                     attachments={attachments}
-                    placeholder={t('cloud.composer.placeholder')}
+                    placeholder={t(code && !selectedId ? 'workspace.placeholder' : 'cloud.composer.placeholder')}
                     onChange={setDraft}
                     onAddFiles={addDroppedFiles}
                     onRemoveAttachment={removeAttachment}
@@ -1251,6 +1273,7 @@ export function CloudWorkspace({
               onHide={toggleCloudPreview}
               onRequestRevision={request => {
                 setDraft(previous => appendRevisionRequest(previous, request))
+                composerInput.current?.focus({ preventScroll: true })
                 toggleCloudPreview()
               }}
               onSelectTab={key => setPreviewTabs(current => activateWorkbenchTab(current, key))}

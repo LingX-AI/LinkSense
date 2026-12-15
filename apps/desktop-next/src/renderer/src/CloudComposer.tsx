@@ -3,6 +3,7 @@ import {
   useRef,
   type FormEvent,
   type ReactNode,
+  type RefObject,
   type KeyboardEvent,
 } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -25,8 +26,11 @@ import {
 import './composerFeedback.css'
 
 interface Props {
+  inputRef?: RefObject<HTMLTextAreaElement | null>
   draftControls?: ReactNode
   models?: CloudModelPreference
+  modelRequired?: boolean
+  checkingModel?: boolean
   value: string
   busy: boolean
   cancelling: boolean
@@ -46,8 +50,11 @@ interface Props {
 }
 
 export function CloudComposer({
+  inputRef,
   draftControls,
   models,
+  modelRequired = false,
+  checkingModel = false,
   value,
   busy,
   cancelling,
@@ -66,7 +73,8 @@ export function CloudComposer({
   onCancel,
 }: Props) {
   const { t } = useTranslation()
-  const textareaRef = useRef<HTMLTextAreaElement>(null)
+  const ownInput = useRef<HTMLTextAreaElement>(null)
+  const textareaRef = inputRef ?? ownInput
   const fileInputRef = useRef<HTMLInputElement>(null)
   const disabled = disabledReason !== null
   const { pending: adding, track } = usePendingAttachments()
@@ -100,6 +108,7 @@ export function CloudComposer({
   const canSendContent =
     !disabled &&
     !savingModel &&
+    !checkingModel && !modelRequired &&
     !waiting &&
     !unavailable &&
     !uploading &&
@@ -113,7 +122,7 @@ export function CloudComposer({
     onFiles: addFiles,
   })
   const canSend = composerCanSend({
-    unavailable: disabled || unavailable || savingModel,
+    unavailable: disabled || unavailable || savingModel || checkingModel || modelRequired,
     busy: waiting,
     submitting,
     uploading,
@@ -163,6 +172,7 @@ export function CloudComposer({
           {disabledReason}
         </div>
       )}
+      {modelRequired && <div className="cloud-composer-warning" role="status">{t('workspace.noModel')}</div>}
       {models?.error && models.error !== 'load' && (
         <div className="cloud-composer-warning" role="alert">{t(`chat.model.${models.error}`)}</div>
       )}

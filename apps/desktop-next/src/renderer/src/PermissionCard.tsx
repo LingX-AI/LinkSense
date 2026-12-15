@@ -9,7 +9,7 @@ import { computerPermissionReady } from '../../shared/computer-permissions'
 import './decisionCards.css'
 
 // Approval payloads can contain a large patch. Only materialize expanded previews.
-const FileChange = memo(function FileChange({ file }: { file: PermissionDetails['files'][number] }) {
+export const FileChange = memo(function FileChange({ file }: { file: PermissionDetails['files'][number] }) {
   const { t } = useTranslation()
   const [open, setOpen] = useState(false)
   return (

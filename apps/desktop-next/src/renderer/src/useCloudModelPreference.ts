@@ -64,7 +64,7 @@ export function useCloudModelPreference({
   const current = state?.target === target ? state : null
   const raw = current?.preference ?? null
   const preference = useMemo(() => raw && harness && harness !== 'codex'
-    ? modelPreferenceForAlternativeHarness(raw) : raw, [raw, harness])
+    ? modelPreferenceForAlternativeHarness(raw, harness) : raw, [raw, harness])
 
   const isSaving = useCallback(() => target !== null && pending.current === target, [target])
   const reload = useCallback(() => {

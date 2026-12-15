@@ -1,4 +1,5 @@
 import React from 'react'
+import { WorkspaceProvider } from '../src/renderer/src/WorkspaceMode'
 import { aiHarnessKindSchema } from '@linksense/shared'
 import '../src/renderer/src/i18n'
 import { createRoot } from 'react-dom/client'
@@ -197,7 +198,8 @@ const api = {
     ok: true, preference: {
       configured: true, selected_model: 'preview', default_model: 'preview', selected_reasoning_effort: 'medium',
       models: [{ id: 'preview', display_name: 'Preview', enabled: true, context_window: 128000,
-        supported_reasoning_efforts: ['medium'], default_reasoning_effort: 'medium' }],
+        supported_reasoning_efforts: [query.has('minimal') ? 'minimal' : 'medium'],
+        default_reasoning_effort: query.has('minimal') ? 'minimal' : 'medium' }],
     },
   }),
   linksenseCloudList: async () => ({
@@ -275,5 +277,5 @@ void import('../src/renderer/src/CloudWorkspace').then(({ CloudWorkspace }) => {
       />
     )
   }
-  createRoot(document.getElementById('root')!).render(<Preview />)
+  createRoot(document.getElementById('root')!).render(<WorkspaceProvider><Preview /></WorkspaceProvider>)
 })

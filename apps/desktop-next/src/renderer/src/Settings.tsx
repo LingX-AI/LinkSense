@@ -77,6 +77,7 @@ export function Settings({
     isEnabled: boolean,
     status: AgentStatus | null | undefined,
   ) => {
+    if (agent.runtime?.source === 'incompatible') return t('runtimeSetup.incompatible')
     if (!agent.available) return t('settings.localProviders.notInstalled')
     if (!isEnabled) return t('settings.localProviders.disabled')
     if (status?.state === 'starting') return t('settings.localProviders.starting')
@@ -176,7 +177,8 @@ export function Settings({
 
         <div className="settings-panel" id="settings-panel-device" hidden={category !== 'device'}>
           <DesktopHandoffSettings signedIn={connection?.signedIn === true} />
-          {category === 'device' && navigator.platform.startsWith('Win') && <WindowsSandboxSettings />}
+          {category === 'device' && navigator.platform.startsWith('Win') &&
+            agents.some(agent => agent.id === 'codex' && agent.available) && <WindowsSandboxSettings />}
           {category === 'device' && <ComputerAccessSettings />}
 
           <SettingsSection
@@ -198,9 +200,11 @@ export function Settings({
                         : agent.available && agent.cliModel?.model
                           ? t('models.cliDefault', { model: agent.cliModel.model })
                           : providerDescription(agent)}</span>
-                      {isEnabled && agent.available && <span>
-                        {t(localDefault === agent.id ? 'models.selectedRuntime' : 'models.chooseRuntime')}
+                      {agent.runtime?.version && <span>
+                        {t(agent.runtime.source === 'managed' ? 'runtimeSetup.managed' : 'runtimeSetup.system',
+                          { version: agent.runtime.version })}
                       </span>}
+                      {isEnabled && agent.available && localDefault === agent.id && <span>{t('models.selectedRuntime')}</span>}
                       {status?.state === 'exited' && status.detail && (
                         <span className="provider-error">{agent.id === 'dsh'
                           ? t(status.detail === 'DSH_ACCOUNT_REQUIRED' ? 'models.dshLogin' : 'models.dshFailed')
@@ -240,7 +244,7 @@ export function Settings({
                           data-tooltip-ignore="true"
                           onClick={() => onOpenSetup(agent.id)}
                         >
-                          {t('settings.localProviders.setupGuide')}
+                          {t(agent.runtime?.downloadBytes ? 'runtimeSetup.download' : 'settings.localProviders.setupGuide')}
                         </button>
                       )}
                     </div>

@@ -57,6 +57,7 @@ interface Props {
   disabled?: boolean
   title?: string
   ariaLabel?: string
+  ariaKeyShortcuts?: string
   /** Hide the chevron (icon-only triggers). */
   plain?: boolean
   /** Put each item's description on the same line as its label. */
@@ -210,6 +211,7 @@ export function Menu({
   disabled,
   title,
   ariaLabel,
+  ariaKeyShortcuts,
   plain,
   inlineDesc,
   compact,
@@ -220,7 +222,7 @@ export function Menu({
       <Dropdown.Root modal={false} onOpenChange={onOpenChange}>
         <Dropdown.Trigger
           className={({ open }) => `${triggerClassName}${open ? ' pill-open' : ''}`}
-          title={title} aria-label={ariaLabel} disabled={disabled}
+          title={title} aria-label={ariaLabel} aria-keyshortcuts={ariaKeyShortcuts} disabled={disabled}
         >
           {trigger}
           {!plain && <ChevronDown size={14} className="pill-chevron" aria-hidden="true" />}

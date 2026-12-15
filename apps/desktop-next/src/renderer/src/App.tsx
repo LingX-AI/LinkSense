@@ -34,6 +34,9 @@ import { Thread } from './Thread'
 import { Composer, type LocalComposerDraft } from './Composer'
 import { ChatSurface } from './ChatSurface'
 import { TaskWelcome } from './TaskWelcome'
+import { WorkspaceSwitch } from './WorkspaceMode'
+import { RuntimeSetup } from './RuntimeSetup'
+import { SessionReview } from './SessionReview'
 import { IconClose, IconSidebarToggle } from './icons'
 import { DesktopTitlebar } from './DesktopTitlebar'
 import { LocationIcon } from './ExecutionModeSwitch'
@@ -107,7 +110,7 @@ const DEFAULT_PROVIDER_KEY = 'linksense.providers.default'
 const PROVIDER_SETUP_URLS: Record<AgentId, string> = {
   claude: 'https://docs.anthropic.com/en/docs/claude-code',
   codex: 'https://github.com/openai/codex',
-  dsh: 'https://github.com/deepseek-ai/deepseek-harness',
+  dsh: 'https://github.com/deepseek-ai/deepseek-harness/blob/master/apps/desktop/README.md#terminal-command',
   pi: 'https://pi.dev/',
 }
 
@@ -159,6 +162,7 @@ function taskBucket(projectId: string | null): string {
 export function App() {
   const { t } = useTranslation()
   const [agents, setAgents] = useState<Agent[]>([])
+  const [setup, setSetup] = useState<{ agent: Agent; draftId?: string } | null>(null)
   const [enabledProviders, setEnabledProviders] =
     useState<Record<AgentId, boolean>>(readEnabledProviders)
   const [defaultProvider, setDefaultProvider] = useState<AgentId>(readDefaultProvider)
@@ -176,7 +180,6 @@ export function App() {
   const [localDraftTransfer, setLocalDraftTransfer] = useState<{ text: string; revision?: boolean } | null>(null)
   const consumeLocalDraftTransfer = useCallback(() => setLocalDraftTransfer(null), [])
   const [connection, setConnection] = useState<LinkSenseConnectionState | null>(null)
-  const [search, setSearch] = useState('')
   const account = cloudAccount(connection)
   const accountRef = useRef(account)
   const initialAccount = useRef(true)
@@ -197,7 +200,7 @@ export function App() {
       setCloudOpen(true)
     }
   }, [account, connection, activeView])
-  const cloudHistory = useCloudHistory(account, search.trim())
+  const cloudHistory = useCloudHistory(account, '')
   const cloudVisible = cloudOpen && activeView === 'chat'
   const [theme, setTheme] = useState<ThemePreference>(readThemePreference)
   const [systemDark, setSystemDark] = useState(
@@ -334,9 +337,9 @@ export function App() {
   }, [])
 
   const providerScan = useRef(0)
-  const loadProviders = useCallback(async () => {
+  const loadProviders = useCallback(async (rescan = false) => {
     const scan = ++providerScan.current
-    const found = await request<Agent[]>('agent.list')
+    const found = await request<Agent[]>('agent.list', { rescan })
     if (scan === providerScan.current) setAgents(found)
     return found
   }, [])
@@ -400,7 +403,7 @@ export function App() {
     setScanningProviders(true)
     setError(null)
     try {
-      const found = await loadProviders()
+      const found = await loadProviders(true)
       await Promise.all(found.filter(item => item.available && enabledProviders[item.id]).map(item =>
         request('agent.refresh_model_drafts', { agent: item.id })))
       // Settings hides the chat, but its prepared session still belongs to the selected task.
@@ -711,7 +714,7 @@ export function App() {
       offExit()
       offRestarted()
     }
-  }, [applyCommandEvent, bumpTask, markTaskWorking, setPermission, setElicitation])
+  }, [applyCommandEvent, bumpTask, fail, markTaskWorking, setPermission, setElicitation])
 
   const task = taskId
     ? (Object.values(tasksByProject)
@@ -719,8 +722,7 @@ export function App() {
         .find((t) => t.id === taskId) ?? null)
     : null
   const draft = !task || isDraft(task)
-  // Disabled providers remain visible in Settings but are neither started nor offered in
-  // the composer. Keep the current session's runtime or use the device's default for a new task.
+  // Disabled providers can be set up here, but never participate in execution or handoff.
   const composerAgents = useMemo(() => agents.map((candidate) => ({
     ...candidate,
     available: candidate.available && enabledProviders[candidate.id],
@@ -736,6 +738,11 @@ export function App() {
   const preferred = localTaskAgent({ draft, messages, draftAgent, deviceDefault: localDefault })
   const agent = isAvailable(preferred) ? preferred : null
   const preferredName = agents.find(item => item.id === preferred)?.name
+  function showSetup(id: AgentId, draftId?: string) {
+    const target = agents.find(item => item.id === id)
+    if (target?.runtime) setSetup({ agent: target, draftId })
+    else openProviderSetup(id)
+  }
 
   useEffect(() => {
     agentRef.current = agent
@@ -1457,7 +1464,6 @@ export function App() {
     if (account && !resource.checking && !resource.unavailable) openCloud(null, undefined, resource)
   }
   const startTask = () => {
-    setSearch('')
     if (cloudOpen && account) openCloud(null)
     else newChat()
   }
@@ -1482,6 +1488,7 @@ export function App() {
   const mainTitlebar = (
     <DesktopTitlebar
       title={mainTitle}
+      workspace={activeView === 'chat' && <WorkspaceSwitch />}
       sidebarOpen={sidebarOpen}
       onOpenSidebar={() => updateSidebarOpen(true)}
       mode={activeView === 'chat' && !draft && (
@@ -1496,22 +1503,50 @@ export function App() {
           <ArrowLeftIcon size={16} aria-hidden="true" />
           {t('nav.backToApp')}
         </button>
-      ) : taskId && activeView === 'chat' && taskWorkbenchTabs.length > 0 && (
-        <button
-          type="button"
-          className="icon-btn preview-toggle"
-          ref={previewToggleRef}
-          aria-label={t('workbench.panelLabel.file')}
-          aria-pressed={workbenchOpen}
-          title={t('workbench.panelLabel.file')}
-          onClick={toggleWorkbench}
-        ><IconSidebarToggle open={workbenchOpen} className="preview-toggle-icon" size={17} /></button>
-      )}
+      ) : activeView === 'chat' && <>
+        {taskId && !draft && <SessionReview key={taskId} source="local" taskId={taskId} messages={messages}
+          projectPath={projectPath}
+          onOpen={file => {
+            if (file.kind === 'artifact') void previewArtifact(file.reference)
+            if (file.kind === 'file') void previewProjectFile({ path: file.path })
+          }}
+          onReview={editingMessage || streaming || permission || elicitation ? undefined
+            : text => setLocalDraftTransfer({ text, revision: true })} />}
+        {taskId && taskWorkbenchTabs.length > 0 && (
+          <button
+            type="button"
+            className="icon-btn preview-toggle"
+            ref={previewToggleRef}
+            aria-label={t('workbench.panelLabel.file')}
+            aria-pressed={workbenchOpen}
+            title={t('workbench.panelLabel.file')}
+            onClick={toggleWorkbench}
+          ><IconSidebarToggle open={workbenchOpen} className="preview-toggle-icon" size={17} /></button>
+        )}
+      </>}
     />
   )
 
   return (
     <div className={`app${activeView === 'settings' ? ' settings-active' : ''}`}>
+      {setup && <RuntimeSetup
+        agent={setup.agent}
+        onClose={() => setSetup(null)}
+        onGuide={() => openProviderSetup(setup.agent.id)}
+        onReady={async rescan => {
+          const id = setup.agent.id
+          const found = await loadProviders(rescan)
+          if (!found.some(item => item.id === id && item.available)) return false
+          if (!enabledProviders[id]) updateProviderEnabled(id, true)
+          if (setup.draftId && taskRef.current === setup.draftId && draft) {
+            setDraftAgent(id)
+            setPreparedTask(setup.draftId)
+          }
+          setSetup(null)
+          setError(null)
+          return true
+        }}
+      />}
       <Sidebar
         open={sidebarOpen}
         onToggle={toggleSidebar}
@@ -1552,8 +1587,7 @@ export function App() {
         draftProjectId={cloudOpen ? null : draftProjectId}
         onNewChat={startTask}
         cloudHistory={cloudHistory}
-        search={search}
-        onSearch={setSearch}
+        account={account}
         onSelectCloudTask={openCloud}
         onSelectTask={selectTask}
         onAddProject={addProject}
@@ -1584,7 +1618,7 @@ export function App() {
               theme={theme}
               onEnabledChange={updateProviderEnabled}
               onRescan={() => void rescanProviders()}
-              onOpenSetup={openProviderSetup}
+              onOpenSetup={id => showSetup(id)}
               onThemeChange={updateTheme}
               projectPath={projectPath}
             />
@@ -1671,6 +1705,7 @@ export function App() {
                       onBrowseKnowledge={browseKnowledge}
                       onManageModels={() => openDesktopSettings('models')}
                       onManageAgents={() => openDesktopSettings('device')}
+                      onSetupAgent={id => showSetup(id, draft && taskId ? taskId : undefined)}
                       onPrepare={() => setPreparedTask(taskId)}
                       canSteer={canSteerLocal({
                         agent, messageId: activeResponse?.id, blocked: !!permission || !!elicitation || cancelling, attachmentCount: 0,

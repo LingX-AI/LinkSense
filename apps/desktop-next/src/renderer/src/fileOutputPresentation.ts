@@ -7,6 +7,17 @@ export interface FileOutput {
   reference: ArtifactReference
 }
 
+export function fileOutputEvent(part: Part) {
+  if (part?.type !== 'event' || part.kind !== 'file.output') return null
+  const data = part.data as { schema_version?: unknown; tool_call_id?: unknown; files?: unknown } | null
+  if (data?.schema_version !== 1 || typeof data.tool_call_id !== 'string' || !Array.isArray(data.files)) return null
+  const paths: string[] = []
+  for (const file of data.files) {
+    if (typeof file?.path === 'string' && file.path && !file.path.includes('\0')) paths.push(file.path)
+  }
+  return { toolId: data.tool_call_id, paths }
+}
+
 /** Only common host events are renderable; provider tool payloads remain opaque. */
 export function fileOutputsFromParts(parts: Part[]): FileOutput[] {
   const outputs = new Map<string, FileOutput>()
@@ -15,13 +26,11 @@ export function fileOutputsFromParts(parts: Part[]): FileOutput[] {
     for (const item of artifactsFromParts([part])) {
       outputs.set(`artifact:${item.key}`, { key: `artifact:${item.key}`, kind: 'artifact', reference: item.artifact })
     }
-    if (part.kind !== 'file.output') continue
-    const data = part.data as { schema_version?: unknown; tool_call_id?: unknown; files?: unknown } | null
-    if (data?.schema_version !== 1 || typeof data.tool_call_id !== 'string' || !Array.isArray(data.files)) continue
-    for (const file of data.files) {
-      if (!file || typeof file.path !== 'string' || !file.path || file.path.includes('\0')) continue
-      outputs.delete(`file:${file.path}`)
-      outputs.set(`file:${file.path}`, { key: `file:${data.tool_call_id}:${index}:${file.path}`, kind: 'file', reference: { path: file.path } })
+    const event = fileOutputEvent(part)
+    if (!event) continue
+    for (const path of event.paths) {
+      outputs.delete(`file:${path}`)
+      outputs.set(`file:${path}`, { key: `file:${event.toolId}:${index}:${path}`, kind: 'file', reference: { path } })
     }
   }
   return [...outputs.values()]
