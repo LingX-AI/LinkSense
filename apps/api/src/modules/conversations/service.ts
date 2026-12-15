@@ -7,6 +7,7 @@ import {
   workerColdStartTimeoutMs,
   type AiHarnessKind,
   type AlternativeAiHarness,
+  type ConversationSessionStats,
   type RunnerStartResult,
 } from "@linksense/shared";
 import { settleCancelledAutomationPending, monitoringInstructionsForStart } from "../automations/monitoring.js";
@@ -2626,6 +2627,52 @@ export class ConversationService {
       afterSequence = lastMessage.sequenceNo;
     }
     return { items: [...sources.values()] };
+  }
+
+  async sessionStats(ownerId: string, conversationId: string): Promise<ConversationSessionStats> {
+    const conversation = await this.assertOwner(ownerId, conversationId);
+    const scope = { conversationId, ownerId };
+    const alternative = isAlternativeConversation(conversation);
+    const providerScope = { ...scope, workload: "assistant_response", measurementMethod: "provider" };
+    const totals = { inputTokens: true, outputTokens: true } as const;
+    const [project, usage, recentTurns] = await Promise.all([
+      conversation.projectId
+        ? this.prisma.project.findFirst({
+            where: { id: conversation.projectId, ownerId },
+            select: { name: true },
+          })
+        : null,
+      alternative
+        ? this.prisma.modelUsageRecord.aggregate({ where: providerScope, _sum: totals })
+        : this.prisma.tokenUsageRecord.aggregate({ where: scope, _sum: totals }),
+      this.prisma.conversationTurn.findMany({
+        where: {
+          conversationId,
+          codexThreadId: conversation.codexThreadId,
+          ...(alternative ? { codexTurnId: null } : {}),
+        },
+        orderBy: { sequenceNo: "desc" },
+        take: CONVERSATION_HISTORY_PAGE_TURN_LIMIT,
+        select: { id: true },
+      }),
+    ]);
+    const turnFilter = { in: recentTurns.map(({ id }) => id) };
+    const turnOutputs = !turnFilter.in.length ? [] : alternative
+      ? await this.prisma.modelUsageRecord.groupBy({
+          by: ["turnId"], where: { ...providerScope, turnId: turnFilter }, _sum: { outputTokens: true },
+        })
+      : await this.prisma.tokenUsageRecord.groupBy({
+          by: ["turnId"], where: { ...scope, turnId: turnFilter }, _sum: { outputTokens: true },
+        });
+    const { inputTokens, outputTokens } = usage._sum;
+    return {
+      project_name: project?.name ?? null,
+      tokens: inputTokens === null || outputTokens === null
+        ? null
+        : { input_tokens: inputTokens.toString(), output_tokens: outputTokens.toString() },
+      turn_outputs: turnOutputs.flatMap(({ turnId, _sum }) =>
+        turnId && _sum.outputTokens !== null ? [{ turn_id: turnId, output_tokens: _sum.outputTokens.toString() }] : []),
+    };
   }
 
   async get(

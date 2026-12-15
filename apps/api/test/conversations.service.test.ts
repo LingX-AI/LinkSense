@@ -94,6 +94,58 @@ afterEach(async () => {
 });
 
 describe("ConversationService ownership and draft lifecycle", () => {
+  it.each(["codex", "dsh"] as const)("reads %s session stats from the owned project and its measured chat usage", async (harness) => {
+    const fixture = await conversationFixture();
+    const projectId = "40000000-0000-4000-8000-000000000003";
+    const threadId = harness === "codex" ? "codex-thread-1" : null;
+    fixture.prisma.conversation.findFirst.mockResolvedValue(conversationRow({ projectId, aiHarness: harness, codexThreadId: threadId }));
+    fixture.prisma.conversationTurn.findMany.mockResolvedValue([{ id: TURN_ID }]);
+    const project = vi.fn(async () => ({ name: "Fixture project" }));
+    const codex = vi.fn(async () => ({ _sum: { inputTokens: 1500n, outputTokens: 50n } }));
+    const alternatives = vi.fn(async () => ({ _sum: { inputTokens: 2100n, outputTokens: 80n } }));
+    const codexTurns = vi.fn(async () => [{ turnId: TURN_ID, _sum: { outputTokens: 21n } }]);
+    const alternativeTurns = vi.fn(async () => [{ turnId: TURN_ID, _sum: { outputTokens: 40n } }]);
+    Object.assign(fixture.prisma, {
+      project: { findFirst: project },
+      tokenUsageRecord: { aggregate: codex, groupBy: codexTurns },
+      modelUsageRecord: { aggregate: alternatives, groupBy: alternativeTurns },
+    });
+
+    expect(await fixture.service.sessionStats(OWNER_ID, CONVERSATION_ID)).toEqual({
+      project_name: "Fixture project",
+      tokens: harness === "codex" ? { input_tokens: "1500", output_tokens: "50" } : { input_tokens: "2100", output_tokens: "80" },
+      turn_outputs: [{ turn_id: TURN_ID, output_tokens: harness === "codex" ? "21" : "40" }],
+    });
+    const scope = { ownerId: OWNER_ID, conversationId: CONVERSATION_ID,
+      ...(harness === "dsh" ? { workload: "assistant_response", measurementMethod: "provider" } : {}) };
+    expect(project).toHaveBeenCalledWith({ where: { id: projectId, ownerId: OWNER_ID }, select: { name: true } });
+    expect(fixture.prisma.conversationTurn.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { conversationId: CONVERSATION_ID, codexThreadId: threadId, ...(harness === "dsh" ? { codexTurnId: null } : {}) },
+      select: { id: true },
+    }));
+    expect(harness === "codex" ? codex : alternatives).toHaveBeenCalledWith({
+      where: scope,
+      _sum: { inputTokens: true, outputTokens: true },
+    });
+    expect(harness === "codex" ? codexTurns : alternativeTurns).toHaveBeenCalledWith({
+      by: ["turnId"],
+      where: { ...scope, turnId: { in: [TURN_ID] } },
+      _sum: { outputTokens: true },
+    });
+    expect(harness === "codex" ? alternatives : codex).not.toHaveBeenCalled();
+  });
+
+  it("does not read session stats for another owner's conversation", async () => {
+    const fixture = await conversationFixture();
+    fixture.prisma.conversation.findFirst.mockResolvedValue(null);
+    const aggregate = vi.fn();
+    Object.assign(fixture.prisma, { tokenUsageRecord: { aggregate }, modelUsageRecord: { aggregate } });
+    await expect(fixture.service.sessionStats(OWNER_ID, CONVERSATION_ID)).rejects.toMatchObject({ code: "CONVERSATION_NOT_FOUND" });
+    expect(fixture.prisma.conversation.findFirst).toHaveBeenCalledWith({ where: { id: CONVERSATION_ID, ownerId: OWNER_ID } });
+    expect(fixture.prisma.conversationTurn.findMany).not.toHaveBeenCalled();
+    expect(aggregate).not.toHaveBeenCalled();
+  });
+
   it("projects an ordinary persisted conversation without requiring removed desktop fields", async () => {
     const fixture = await conversationFixture();
     fixture.prisma.conversation.findMany.mockResolvedValue([conversationRow()]);
