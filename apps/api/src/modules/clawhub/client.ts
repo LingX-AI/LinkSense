@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 
+import { clawHubSkillSlugSchema } from "@linksense/shared";
 import pLimit from "p-limit";
 import { z } from "zod";
 
@@ -52,14 +53,9 @@ const VERSION_FILE_DOWNLOAD_CONCURRENCY = 4;
 const USER_AGENT = "LinkSense-ClawHub-Client/1.0";
 
 const cursorSchema = z.string().min(1).max(32_768);
-const slugSchema = z
-  .string()
-  .trim()
-  .min(1)
-  .max(240)
-  .refine(
-    (value) => !/[\\/?#]/u.test(value) && !hasAsciiControlCharacters(value),
-  );
+const slugSchema = clawHubSkillSlugSchema.refine(
+  (value) => !/[\\/?#]/u.test(value) && !hasAsciiControlCharacters(value),
+);
 const ownerHandleSchema = z
   .string()
   .trim()
@@ -206,6 +202,7 @@ export class ClawHubClient {
     );
     return {
       items: response.items.map(normalizeSkillPackage),
+      listedCount: response.listedCount,
       nextCursor: response.nextCursor,
     };
   }

@@ -3,7 +3,10 @@ import type {
   ClawHubSecurityStatus,
   ClawHubSkillCatalogSort,
 } from "@linksense/shared";
-import { clawHubSkillCatalogSortSchema } from "@linksense/shared";
+import {
+  clawHubSkillCatalogSortSchema,
+  clawHubSkillSlugSchema,
+} from "@linksense/shared";
 import { z } from "zod";
 
 import { Prisma } from "../../generated/prisma/client.js";
@@ -272,7 +275,7 @@ export class PrismaClawHubStore implements ClawHubStore {
       if (stagedCount !== input.detailCount) {
         throw new Error("clawhub_sync_staging_count_mismatch");
       }
-      if (input.listedCount === 0 && input.detailCount === 0) {
+      if (input.detailCount === 0) {
         const existingCatalogCount = await transaction.clawHubSkill.count();
         if (existingCatalogCount > 0) {
           throw new Error("clawhub_sync_empty_snapshot");
@@ -637,7 +640,7 @@ function syncRunRecord(value: {
 const catalogCursorSchema = z.strictObject({
   sort: clawHubSkillCatalogSortSchema,
   value: z.number().int().nonnegative().safe(),
-  slug: z.string().trim().min(1).max(240),
+  slug: clawHubSkillSlugSchema,
   ownerHandle: z.string().trim().min(1).max(240),
   id: z.uuid(),
 });

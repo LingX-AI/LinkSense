@@ -42,6 +42,31 @@ describe("ClawHub routes", () => {
     });
   });
 
+  it("accepts a full-length slug search and a cursor containing both identity fields", async () => {
+    const service = fakeService();
+    const app = await createApp(service);
+    const slug = "s".repeat(500);
+    const cursor = Buffer.from(
+      JSON.stringify({
+        sort: "stars",
+        value: 20,
+        slug,
+        ownerHandle: "p".repeat(240),
+        id: SKILL_ID,
+      }),
+    ).toString("base64url");
+
+    const response = await app.inject({
+      method: "GET",
+      url: `/api/v1/clawhub/skills?search=${slug}&sort=stars&cursor=${cursor}`,
+    });
+    expect(response.statusCode).toBe(200);
+    expect(service.listCatalog).toHaveBeenCalledWith(
+      expect.objectContaining({ id: USER_ID }),
+      { sort: "stars", limit: 24, search: slug, cursor },
+    );
+  });
+
   it("supports sorting the local catalog by stars", async () => {
     const service = fakeService();
     const app = await createApp(service);
@@ -86,6 +111,14 @@ describe("ClawHub routes", () => {
       method: "GET",
       url: "/api/v1/clawhub/skills?limit=101",
     });
+    const invalidSearch = await app.inject({
+      method: "GET",
+      url: `/api/v1/clawhub/skills?search=${"a".repeat(501)}`,
+    });
+    const invalidCursor = await app.inject({
+      method: "GET",
+      url: `/api/v1/clawhub/skills?cursor=${"a".repeat(4_097)}`,
+    });
     const invalidId = await app.inject({
       method: "POST",
       url: "/api/v1/clawhub/skills/not-a-uuid/install-preview",
@@ -101,6 +134,8 @@ describe("ClawHub routes", () => {
     });
 
     expect(invalidLimit.statusCode).toBe(400);
+    expect(invalidSearch.statusCode).toBe(400);
+    expect(invalidCursor.statusCode).toBe(400);
     expect(invalidSort.statusCode).toBe(400);
     expect(invalidId.statusCode).toBe(400);
     expect(unexpectedPackage.statusCode).toBe(400);
