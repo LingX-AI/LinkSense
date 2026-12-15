@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { aiHarnessKindSchema } from '@linksense/shared'
 import type { LinkSenseConnectionState, LinkSenseInstance } from '../../shared/protocol'
-import { CircleCheckIcon, LogInIcon, LogOutIcon, ServerIcon, UserRoundIcon } from 'lucide-react'
+import { CircleCheckIcon, LogInIcon, LogOutIcon } from 'lucide-react'
 import { SettingsSection } from './SettingsSection'
 import { cloudAgentName } from './taskStart'
 import { cleanSettingsUrl, instanceFailure, type DraftState } from './providerForm'
@@ -109,7 +109,6 @@ export function ConnectionSettings({ connection, connectionError, onConnectionCh
     <>
       <SettingsSection
         id="settings-server-heading"
-        icon={ServerIcon}
         title={t('settings.linksense.serverInstance')}
         description={t('settings.linksense.serverDescription')}
       >
@@ -194,7 +193,6 @@ export function ConnectionSettings({ connection, connectionError, onConnectionCh
 
       <SettingsSection
         id="settings-account-heading"
-        icon={UserRoundIcon}
         title={t('settings.linksense.desktopSignIn')}
         description={t('settings.linksense.desktopSignInDescription')}
       >

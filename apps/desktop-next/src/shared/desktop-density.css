@@ -26,10 +26,10 @@
   --desktop-page-title: 18px;
   --desktop-section-title: 14px;
   --desktop-ui-size: 13px;
+  --desktop-settings-width: 880px;
   --desktop-section-gap: 20px;
+  --desktop-section-header-gap: 8px;
   --desktop-card-inset: 12px;
-  /* Leave room for the editor's 42rem form rows in a standard 1200px window. */
-  --desktop-section-columns: min(21%, 216px) minmax(0, 1fr);
 }
 
 :root:where(.dark, [data-theme='dark']) {
@@ -54,6 +54,10 @@
   margin-inline: auto;
   padding: 16px clamp(16px, 2.2cqi, 20px) 32px;
   overflow-wrap: anywhere;
+}
+.desktop-settings > .settings-content,
+.settings-shell-desktop-editor .settings-content .settings-page {
+  max-width: var(--desktop-settings-width);
 }
 :is(.desktop-settings, .capabilities-page, .settings-shell-desktop-editor) .settings-page-header,
 :is(.app-main, .settings-shell-desktop-editor) .management-header {
@@ -84,32 +88,19 @@
   }
 }
 
-.settings-section-label,
-.settings-shell-desktop-editor [data-slot="settings-card"] > :has(> span[aria-hidden="true"] + [data-slot="settings-section-header"]) {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  align-items: start;
-  gap: 8px;
-  min-width: 0;
-}
-.settings-section-label:not(:has(p)) {
-  align-items: center;
-}
 .settings-section-label h2,
-.settings-shell-desktop-editor [data-slot="settings-card"] > div > [data-slot="settings-section-header"] h2 {
+.settings-shell-desktop-editor [data-slot="settings-card"] [data-slot="settings-section-header"] h2 {
   margin: 0;
   font-size: var(--desktop-section-title);
   font-weight: 600;
   line-height: 20px;
 }
-.settings-section-icon,
-.settings-shell-desktop-editor [data-slot="settings-card"] > div > span[aria-hidden="true"] {
-  width: 30px;
-  height: 30px;
-  border-radius: 8px;
-}
-.settings-section-icon svg,
-.settings-shell-desktop-editor [data-slot="settings-card"] > div > span[aria-hidden="true"] svg {
-  width: 16px;
-  height: 16px;
+.settings-section-label p,
+.settings-shell-desktop-editor [data-slot="settings-card"] [data-slot="settings-section-header"] .form-hint {
+  margin: 2px 0 0;
+  max-inline-size: 76ch;
+  color: var(--ls-muted);
+  font-size: var(--desktop-ui-size);
+  line-height: 19px;
+  text-wrap: pretty;
 }

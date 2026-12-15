@@ -134,6 +134,24 @@ test('cloud client lists and projects conversations without exposing transport f
   assert.equal('owner_id' in (page.items[0] ?? {}), false)
 })
 
+test('cloud detail projects optional context usage without invalidating legacy or malformed detail', async () => {
+  const snapshot = { used_tokens: 0, model_context_window: 96000, updated_at: '2026-12-10T12:00:00.000Z' }
+  let modelContextUsage: unknown = snapshot
+  const auth = {
+    authorizedRequest: async () => envelope({ ...detail(), model_context_usage: modelContextUsage }),
+  } as unknown as LinkSenseAuthClient
+  const client = new LinkSenseCloudClient(auth)
+  assert.deepEqual((await client.get(conversationId)).modelContextUsage, {
+    usedTokens: 0, modelContextWindow: 96000, updatedAt: snapshot.updated_at,
+  })
+  modelContextUsage = undefined
+  assert.equal((await client.get(conversationId)).modelContextUsage, null)
+  modelContextUsage = { ...snapshot, used_tokens: -1 }
+  assert.equal((await client.get(conversationId)).modelContextUsage, null)
+  modelContextUsage = { ...snapshot, model_context_window: null }
+  assert.equal((await client.get(conversationId)).modelContextUsage?.modelContextWindow, null)
+})
+
 test('the persisted harness survives list, create, detail and read receipts, including legacy snapshots', async () => {
   for (const harness of ['pi', 'dsh', 'codex', undefined]) {
     const row = { ...conversation(), ai_harness: harness, codex_thread_id: null }
@@ -214,6 +232,81 @@ test('cloud client reads a task snapshot and sends a text turn', async () => {
   assert.equal(body.idempotency_key, 'retry-1')
   assert.deepEqual(body.priority_capability_ids, [])
   assert.deepEqual(body.knowledge_base_ids, [])
+})
+
+test('cloud footer reads scoped totals and tolerates an instance without the stats endpoint', async () => {
+  const stats = { project_name: 'Cloud fixture', tokens: { input_tokens: '1000', output_tokens: '83' } }
+  const requests: string[][] = []
+  const auth = {
+    authorizedRequest: async (path: string, _init: RequestInit, scope: string) => {
+      requests.push([path, scope])
+      return requests.length === 1 ? envelope(stats) : new Response(null, { status: 404 })
+    },
+  } as unknown as LinkSenseAuthClient
+  const client = new LinkSenseCloudClient(auth)
+  assert.deepEqual(await client.sessionStats(conversationId, 'fixture-account'), stats)
+  assert.equal(await client.sessionStats(conversationId, 'fixture-account'), null)
+  assert.deepEqual(requests, Array.from({ length: 2 }, () =>
+    [`/api/v1/conversations/${conversationId}/session-stats`, 'fixture-account']))
+})
+
+test('cloud queue uses the same scoped pending requests as Web, including taking one back', async () => {
+  const pendingId = '00000000-0000-4000-8000-000000000506'
+  const scope = 'fixture-account'
+  const pending = {
+    id: pendingId,
+    conversation_id: conversationId,
+    queue_no: 1,
+    submitted_by: ownerId,
+    input_text: 'After this turn',
+    priority_capability_ids: [],
+    knowledge_base_ids: [],
+    collaboration_mode: 'default',
+    status: 'waiting_previous_turn',
+    block_code: null,
+    idempotency_key: 'queued-follow-up',
+    last_start_checked_at: null,
+    created_at: '2026-12-10T12:00:00.000Z',
+    updated_at: '2026-12-10T12:00:00.000Z',
+  }
+  const paths: string[] = []
+  const queuePath = `/api/v1/conversations/${conversationId}/pending-requests`
+  const auth = {
+    authorizedRequest: async (path: string, init?: RequestInit, account?: string) => {
+      paths.push(path)
+      if (init?.method === 'POST') {
+        assert.equal(account, scope)
+        if (path === queuePath) {
+          assert.deepEqual(JSON.parse(String(init.body)), {
+            input_text: pending.input_text, priority_capability_ids: [], knowledge_base_ids: [],
+            collaboration_mode: 'default', idempotency_key: pending.idempotency_key,
+          })
+          return Response.json({ data: pending }, { status: 201 })
+        }
+        assert.equal(path, `${queuePath}/${pendingId}/restore-input`)
+        return envelope({
+          pending_request_id: pendingId, input_text: pending.input_text,
+          priority_capability_ids: [], knowledge_base_ids: [],
+        })
+      }
+      return envelope({
+        ...detail(), pending_requests: [pending],
+        files: [{ ...conversationFile(), turn_id: null, pending_request_id: pendingId, status: 'pending' }],
+      })
+    },
+  } as unknown as LinkSenseAuthClient
+  const client = new LinkSenseCloudClient(auth)
+  const input = { conversationId, accountScope: scope, text: pending.input_text, idempotencyKey: pending.idempotency_key }
+  await assert.rejects(client.queue({ ...input, accountScope: '' }))
+  await assert.rejects(client.queueAction({ conversationId, accountScope: scope, pendingId, action: 'steer' }))
+  await client.queue(input)
+  assert.deepEqual((await client.get(conversationId)).queuedMessages, [{
+    id: pendingId, text: pending.input_text, status: pending.status, attachmentCount: 1, canRecall: true,
+  }])
+  assert.deepEqual(await client.queueAction({ conversationId, accountScope: scope, pendingId, action: 'recall' }), {
+    text: pending.input_text, priorityCapabilityIds: [], knowledgeBaseIds: [],
+  })
+  assert.deepEqual(paths, [queuePath, `/api/v1/conversations/${conversationId}`, `${queuePath}/${pendingId}/restore-input`])
 })
 
 test('cloud detail maps staged files without inventing attachment ids', async () => {
@@ -484,4 +577,27 @@ test('opening a completed cloud task acknowledges only its read flag on the acti
   await assert.rejects(client.markRead(conversationId, ''))
   assert.equal(await client.markRead(conversationId, 'active'), false)
   assert.equal(writes, 1)
+})
+
+test('renaming a cloud chat patches only its title within the current account scope', async () => {
+  const calls: string[] = []
+  const auth = {
+    authorizedRequest: async (path: string, init: RequestInit, scope: string) => {
+      assert.equal(path, '/api/v1/conversations/' + conversationId)
+      assert.equal(init.method, 'PATCH')
+      assert.ok(init.signal)
+      assert.deepEqual(JSON.parse(String(init.body)), { title: 'Project review' })
+      calls.push(scope)
+      return envelope({ ...conversation(), id: scope === 'different-response' ? ownerId : conversationId,
+        title: 'Project review', title_source: 'manual' })
+    },
+  } as unknown as LinkSenseAuthClient
+  const client = new LinkSenseCloudClient(auth)
+  assert.equal((await client.rename(conversationId, ' Project review ', 'active')).title, 'Project review')
+  await assert.rejects(client.rename('../another', 'Project review', 'active'))
+  await assert.rejects(client.rename(conversationId, '  ', 'active'))
+  await assert.rejects(client.rename(conversationId, 'x'.repeat(241), 'active'))
+  await assert.rejects(client.rename(conversationId, 'Project review', ''))
+  await assert.rejects(client.rename(conversationId, 'Project review', 'different-response'))
+  assert.deepEqual(calls, ['active', 'different-response'])
 })

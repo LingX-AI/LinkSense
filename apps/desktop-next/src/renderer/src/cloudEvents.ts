@@ -2,33 +2,68 @@ import { aiHarnessCapabilities, aiHarnessKindSchema, DEFAULT_AI_HARNESS, type Ai
 import type {
   ConversationEvent,
   ConversationPlanReview,
+  ConversationSessionStats,
   ConversationUserInputRequest,
 } from '@linksense/shared'
 
 import type { Message, Part } from '../../shared/protocol'
 import type {
+  CloudQueuedMessage,
+  LinkSenseCloudConversation,
   LinkSenseCloudDetail,
   LinkSenseCloudFile,
   LinkSenseCloudMessage,
+  LinkSenseCloudTurn,
   LinkSenseConversationStatus,
 } from '../../shared/linksense'
 import { cloudFilePart } from './cloudFilePresentation.ts'
+import { readCodexContextUsage, type ContextUsage } from './contextUsage.ts'
+import { preserveManualCloudTitle } from './taskStart.ts'
 
 /** Stable UI sentinel; the renderer localizes it at display time. */
 export const CLOUD_TASK_FAILED = 'cloud_task_failed'
 
+type CloudMessage = Message & { cloudTurnId?: string }
+
+export function cloudOutputByMessage(
+  messages: readonly CloudMessage[], outputs?: ConversationSessionStats['turn_outputs'],
+): ReadonlyMap<string, bigint> | undefined {
+  if (!outputs?.length) return undefined
+  const byTurn = new Map(outputs.map(row => [row.turn_id, BigInt(row.output_tokens)]))
+  const byMessage = new Map<string, bigint>()
+  // One turn can contain multiple assistant messages. Put its total on the last reply only.
+  for (let index = messages.length - 1; index >= 0 && byTurn.size; index--) {
+    const message = messages[index]
+    if (message.role !== 'assistant' || !message.cloudTurnId) continue
+    const tokens = byTurn.get(message.cloudTurnId)
+    if (tokens === undefined) continue
+    byTurn.delete(message.cloudTurnId)
+    byMessage.set(message.id, tokens)
+  }
+  return byMessage
+}
+
+type ContextUsageCursor = { sequence: number | null; observedAt: number }
+
 export interface CloudTranscript {
+  conversationId?: string
+  projectId?: string | null
+  turnModel?: string | null
   harness?: AiHarnessKind
   collaborationMode?: 'default' | 'plan'
   piSteerTurnId?: string | null
-  messages: Message[]
+  contextUsage?: ContextUsage | null
+  contextUsageCursor?: ContextUsageCursor | null
+  messages: CloudMessage[]
   busy: boolean
   title: string | null
+  title_source?: LinkSenseCloudConversation['title_source']
   status: LinkSenseConversationStatus | null
   activeTurnId: string | null
   error: string | null
   userInputRequests: ConversationUserInputRequest[]
   planReviews: ConversationPlanReview[]
+  queuedMessages?: CloudQueuedMessage[]
 }
 
 export function cloudSteerTarget(transcript: CloudTranscript, harness: string | null): string | null {
@@ -51,7 +86,7 @@ function messageFromCloud(
   message: LinkSenseCloudMessage,
   files: LinkSenseCloudFile[],
   agent: AiHarnessKind,
-): Message {
+): CloudMessage {
   const attachments =
     message.role === 'user' && message.usage_type !== 'steer_current_turn'
       ? files.filter(
@@ -73,6 +108,7 @@ function messageFromCloud(
   return {
     id: message.id,
     task_id: message.conversation_id,
+    cloudTurnId: message.turn_id ?? undefined,
     role: message.role,
     agent,
     parts: [
@@ -87,62 +123,145 @@ function messageFromCloud(
   }
 }
 
-export function transcriptFromCloud(detail: LinkSenseCloudDetail): CloudTranscript {
+function turnReply(
+  message: CloudMessage,
+  turn: LinkSenseCloudTurn | undefined,
+  runningTurnId: string | undefined,
+): CloudMessage {
+  if (!turn) return message
+  if (turn.id === runningTurnId) message.status = 'streaming'
+  else if (turn.status === 'interrupted') message.status = 'cancelled'
+  else if (turn.status === 'failed') message.status = 'error'
+  if (turn.completed_at) {
+    const duration = Date.parse(turn.completed_at) - Date.parse(turn.started_at)
+    if (duration >= 0) message.duration_ms = duration
+  }
+  return message
+}
+
+function cloudUsageReading(event: ConversationEvent) {
+  if (event.event_type !== 'thread/tokenUsage/updated' || event.visibility === 'internal_sanitized' || !event.turn_id) return null
+  const contextUsage = readCodexContextUsage(event.payload.params)
+  if (contextUsage === null) return null
+  return {
+    contextUsage,
+    contextUsageCursor: { sequence: event.sequence_no, observedAt: Date.parse(event.created_at) },
+  }
+}
+
+function isNewerContextReading(next: ContextUsageCursor, previous: ContextUsageCursor | null | undefined): boolean {
+  if (!previous) return true
+  if (next.sequence !== null && previous.sequence !== null) return next.sequence > previous.sequence
+  return next.observedAt > previous.observedAt ||
+    (next.observedAt === previous.observedAt && next.sequence !== null)
+}
+
+export function transcriptFromCloud(detail: LinkSenseCloudDetail, previous?: CloudTranscript): CloudTranscript {
+  const conversationId = detail.conversation.id
+  const title = preserveManualCloudTitle(detail.conversation, previous?.conversationId === conversationId ? previous : undefined)
   const harness = detail.conversation.ai_harness ?? DEFAULT_AI_HARNESS
   const files = detail.files ?? []
   const tools = new Map<string, Map<string, CloudTool>>()
-  for (const event of detail.events ?? []) {
-    if (!event.turn_id || event.visibility === 'internal_sanitized' ||
-      (event.event_type !== 'conversation.tool.started' &&
-      event.event_type !== 'conversation.tool.completed')) continue
-    const byId = tools.get(event.turn_id) ?? new Map<string, CloudTool>()
-    const tool = cloudTool(payloadRecord(event), event.event_type === 'conversation.tool.completed')
-    if (tool) byId.set(tool.id, mergedTool(byId.get(tool.id), tool))
-    tools.set(event.turn_id, byId)
-  }
+  const fileChanges = new Map<string, Map<string, CloudFileChange>>()
   const lastTurn = detail.turns.at(-1)
   const turns = new Map(detail.turns.map(turn => [turn.id, turn]))
+  let lastContextReading: ReturnType<typeof cloudUsageReading> = null
+  for (const event of detail.events ?? []) {
+    if (!event.turn_id || event.conversation_id !== conversationId ||
+        event.visibility === 'internal_sanitized') continue
+    if (event.event_type === 'thread/tokenUsage/updated') {
+      if (harness !== 'codex' || turns.get(event.turn_id)?.conversation_id !== conversationId) continue
+      const reading = cloudUsageReading(event)
+      if (reading && isNewerContextReading(reading.contextUsageCursor, lastContextReading?.contextUsageCursor)) {
+        lastContextReading = reading
+      }
+    } else if (event.event_type === 'conversation.tool.started' || event.event_type === 'conversation.tool.completed') {
+      const byId = tools.get(event.turn_id) ?? new Map<string, CloudTool>()
+      const tool = cloudTool(payloadRecord(event), event.event_type === 'conversation.tool.completed')
+      if (tool) byId.set(tool.id, mergedTool(byId.get(tool.id), tool))
+      tools.set(event.turn_id, byId)
+    } else if (turns.has(event.turn_id)) {
+      const change = reportedFileChange(event)
+      if (!change) continue
+      const byId = fileChanges.get(event.turn_id) ?? new Map<string, CloudFileChange>()
+      byId.set(change.data.tool_call_id, change)
+      fileChanges.set(event.turn_id, byId)
+    }
+  }
+  const recordedParts = (turnId: string): Part[] => [
+    ...(tools.get(turnId)?.values() ?? []),
+    ...(fileChanges.get(turnId)?.values() ?? []),
+  ]
   const running = lastTurn?.status === 'running' && detail.conversation.execution_status === 'running'
     ? lastTurn
     : null
   const finalAssistantByTurn = new Map<string, string>()
+  const lastMessageByTurn = new Map<string, string>()
   for (const message of detail.messages) {
-    if (message.role === 'assistant' && message.turn_id) {
-      finalAssistantByTurn.set(message.turn_id, message.id)
-    }
+    if (!message.turn_id || message.conversation_id !== conversationId) continue
+    lastMessageByTurn.set(message.turn_id, message.id)
+    if (message.role === 'assistant') finalAssistantByTurn.set(message.turn_id, message.id)
   }
-  const messages = detail.messages.map(message => {
-    const lastAnswer = message.role === 'assistant' && message.turn_id !== null &&
-      finalAssistantByTurn.get(message.turn_id) === message.id
-    const row = messageFromCloud(message, lastAnswer || message.role === 'user' ? files : [], harness)
-    if (!lastAnswer || !message.turn_id) return row
-    const recorded = tools.get(message.turn_id)
-    if (recorded) row.parts.unshift(...recorded.values())
-    const turn = turns.get(message.turn_id)
-    if (turn?.status === 'interrupted') row.status = 'cancelled'
-    if (turn?.status === 'failed') row.status = 'error'
-    if (message.turn_id === running?.id) row.status = 'streaming'
-    if (turn?.completed_at) {
-      const duration = Date.parse(turn.completed_at) - Date.parse(turn.started_at)
-      if (duration >= 0) row.duration_ms = duration
-    }
-    return row
-  })
-  // The stream resumes after lastEventId. Events already in the snapshot won't
-  // replay when a task is reopened before the first assistant text is persisted.
-  if (running && !finalAssistantByTurn.has(running.id)) {
-    messages.push({
-      id: 'cloud-live-' + running.id,
-      task_id: detail.conversation.id,
+  // An edit can finish before the first assistant text, even if the turn is
+  // stopped afterwards. Keep the changes next to that turn's prompt.
+  const repliesWithoutText = new Map<string, CloudMessage>()
+  for (const turn of detail.turns) {
+    if (finalAssistantByTurn.has(turn.id) || (turn.id !== running?.id && !fileChanges.has(turn.id))) continue
+    repliesWithoutText.set(turn.id, turnReply({
+      id: 'cloud-live-' + turn.id,
+      task_id: conversationId,
+      cloudTurnId: turn.id,
       role: 'assistant',
       agent: harness,
-      parts: Array.from(tools.get(running.id)?.values() ?? []),
-      created_at: running.started_at,
-      status: 'streaming',
-    })
+      parts: recordedParts(turn.id),
+      created_at: turn.started_at,
+      status: 'done',
+    }, turn, running?.id))
+  }
+  const messages = detail.messages.flatMap(message => {
+    const turnId = message.turn_id
+    const lastAnswer = message.role === 'assistant' && turnId !== null &&
+      finalAssistantByTurn.get(turnId) === message.id
+    const row = messageFromCloud(message, lastAnswer || message.role === 'user' ? files : [], harness)
+    if (!turnId) return [row]
+    if (lastAnswer) {
+      row.parts.unshift(...recordedParts(turnId))
+      return [turnReply(row, turns.get(turnId), running?.id)]
+    }
+    const unanswered = repliesWithoutText.get(turnId)
+    if (!unanswered || lastMessageByTurn.get(turnId) !== message.id) return [row]
+    repliesWithoutText.delete(turnId)
+    return [row, unanswered]
+  })
+  for (const unanswered of repliesWithoutText.values()) {
+    messages.push(unanswered)
+  }
+  const snapshot = harness === 'codex' ? detail.modelContextUsage : null
+  let contextUsage: ContextUsage | null = lastContextReading?.contextUsage ?? null
+  let contextUsageCursor: ContextUsageCursor | null = lastContextReading?.contextUsageCursor ?? null
+  // The snapshot covers durable usage whose native event has not arrived yet
+  // or has been paged out of conversation history.
+  if (snapshot) {
+    const observedAt = Date.parse(snapshot.updatedAt)
+    if (Number.isFinite(observedAt) && (!contextUsageCursor || observedAt > contextUsageCursor.observedAt)) {
+      contextUsage = { usedTokens: snapshot.usedTokens, modelContextWindow: snapshot.modelContextWindow, breakdown: null }
+      contextUsageCursor = { sequence: null, observedAt }
+    }
+  }
+  // An attention or terminal refresh can finish after an SSE usage update.
+  if (previous?.conversationId === conversationId && (previous.harness ?? DEFAULT_AI_HARNESS) === harness &&
+      previous.contextUsage && previous.contextUsageCursor &&
+      (!contextUsageCursor || !isNewerContextReading(contextUsageCursor, previous.contextUsageCursor))) {
+    contextUsage = previous.contextUsage
+    contextUsageCursor = previous.contextUsageCursor
   }
   return {
+    conversationId,
+    projectId: detail.conversation.project_id,
+    turnModel: (running ?? lastTurn)?.model ?? null,
     harness,
+    contextUsage,
+    contextUsageCursor,
     collaborationMode: detail.conversation.collaboration_mode ?? 'default',
     // A status event alone can't identify a managed Goal, Plan or compaction.
     piSteerTurnId: harness === 'pi' && running?.task_kind === 'turn' &&
@@ -154,7 +273,8 @@ export function transcriptFromCloud(detail: LinkSenseCloudDetail): CloudTranscri
       detail.conversation.execution_status === 'running' ||
       detail.conversation.execution_status === 'pending' ||
       detail.startingTurn !== null,
-    title: detail.conversation.title,
+    title: title.title,
+    title_source: title.title_source,
     status: detail.conversation.execution_status,
     activeTurnId:
       detail.startingTurn?.id ??
@@ -163,6 +283,7 @@ export function transcriptFromCloud(detail: LinkSenseCloudDetail): CloudTranscri
     error: lastTurn?.status === 'failed' && !detail.startingTurn ? lastTurn.error_message : null,
     userInputRequests: detail.userInputRequests,
     planReviews: detail.planReviews,
+    ...(detail.queuedMessages ? { queuedMessages: detail.queuedMessages } : {}),
   }
 }
 
@@ -200,7 +321,7 @@ function streamingAssistant(messages: Message[]): number {
   )
 }
 
-function appendText(messages: Message[], index: number, delta: string): Message[] {
+function appendText(messages: CloudMessage[], index: number, delta: string, turnId: string | null): CloudMessage[] {
   const message = messages[index]
   if (!message || !delta) return messages
   const parts = message.parts.slice()
@@ -210,7 +331,7 @@ function appendText(messages: Message[], index: number, delta: string): Message[
   if (tail?.type === 'text') parts[parts.length - 1] = { ...tail, text: tail.text + delta }
   else parts.push({ type: 'text', text: delta })
   const next = messages.slice()
-  next[index] = { ...message, parts }
+  next[index] = { ...message, parts, cloudTurnId: message.cloudTurnId ?? turnId ?? undefined }
   return next
 }
 
@@ -221,9 +342,10 @@ function appendLiveAssistant(
   delta: string,
 ): CloudTranscript {
   const now = new Date().toISOString()
-  const message: Message = {
+  const message: CloudMessage = {
     id,
-    task_id: '',
+    task_id: transcript.conversationId ?? '',
+    cloudTurnId: turnId ?? undefined,
     role: 'assistant',
     agent: transcript.harness ?? DEFAULT_AI_HARNESS,
     parts: delta ? [{ type: 'text', text: delta }] : [],
@@ -261,8 +383,63 @@ function appendDelta(
     ...transcript,
     busy: true,
     activeTurnId: turnId ?? transcript.activeTurnId,
-    messages: appendText(current, index, delta),
+    messages: appendText(current, index, delta, turnId),
   }
+}
+
+type CloudFileChange = {
+  type: 'event'
+  kind: 'file.change'
+  data: {
+    schema_version: 1
+    tool_call_id: string
+    files: { path: string; operation: 'add' | 'delete' | 'update' }[]
+  }
+}
+
+function reportedFileChange(event: ConversationEvent): CloudFileChange | null {
+  if (event.event_type !== 'item/completed' || event.visibility === 'internal_sanitized') return null
+  // The validated public Codex event deliberately only provides path and operation.
+  const { item } = event.payload.params
+  if (item.type !== 'fileChange' || item.status !== 'completed') return null
+  const files = item.changes.flatMap(change => change.path
+    ? [{ path: change.path, operation: change.kind.type }]
+    : [])
+  return files.length ? {
+    type: 'event', kind: 'file.change', data: { schema_version: 1, tool_call_id: item.id, files },
+  } : null
+}
+
+function fileChangeItemId(part: Part): unknown {
+  if (part.type !== 'event' || part.kind !== 'file.change') return undefined
+  const data = part.data
+  return data && typeof data === 'object' && 'tool_call_id' in data ? data.tool_call_id : undefined
+}
+
+function appendFileChange(transcript: CloudTranscript, event: ConversationEvent, change: CloudFileChange): CloudTranscript {
+  const turnId = event.turn_id
+  if (!turnId || !transcript.busy || transcript.activeTurnId !== turnId) return transcript
+  const conversationId = transcript.conversationId ?? transcript.messages.findLast(message => message.task_id)?.task_id
+  if (conversationId && conversationId !== event.conversation_id) return transcript
+  let index = -1
+  for (let at = transcript.messages.length - 1; at >= 0; at -= 1) {
+    const message = transcript.messages[at]
+    if (message.cloudTurnId && message.cloudTurnId !== turnId) break
+    if (message.role !== 'assistant' || (!message.cloudTurnId && message.status !== 'streaming')) continue
+    if (message.parts.some(part => fileChangeItemId(part) === change.data.tool_call_id)) return transcript
+    if (index < 0) index = at
+  }
+  const view = index >= 0 ? transcript
+    : appendLiveAssistant({ ...transcript, conversationId: event.conversation_id }, 'cloud-live-' + turnId, turnId, '')
+  if (index < 0) index = view.messages.length - 1
+  const messages = view.messages.slice()
+  const message = messages[index]
+  const parts = message.parts.slice()
+  // Prepending metadata preserves the contiguous text block that future deltas extend.
+  const afterPriorChanges = parts.findLastIndex(part => fileChangeItemId(part) !== undefined) + 1
+  parts.splice(afterPriorChanges, 0, change)
+  messages[index] = { ...message, task_id: event.conversation_id, cloudTurnId: turnId, parts }
+  return { ...view, messages }
 }
 
 type CloudTool = Extract<Part, { type: 'tool_call' }>
@@ -332,6 +509,14 @@ export function applyCloudEvent(
   transcript: CloudTranscript,
   event: ConversationEvent,
 ): CloudTranscript {
+  if (event.event_type === 'thread/tokenUsage/updated') {
+    if (transcript.conversationId !== event.conversation_id ||
+        (transcript.harness ?? DEFAULT_AI_HARNESS) !== 'codex') return transcript
+    const reading = cloudUsageReading(event)
+    return reading && isNewerContextReading(reading.contextUsageCursor, transcript.contextUsageCursor)
+      ? { ...transcript, ...reading }
+      : transcript
+  }
   const record = event as unknown as EventRecord
   const payload = payloadRecord(record)
   const eventType = record.event_type
@@ -356,7 +541,8 @@ export function applyCloudEvent(
   }
 
   if (eventType === 'conversation.title.updated' && typeof payload.title === 'string') {
-    return { ...transcript, title: payload.title }
+    if (transcript.title_source === 'manual') return transcript
+    return { ...transcript, title: payload.title, title_source: 'generated' }
   }
 
   if (eventType === 'conversation.status.changed') {
@@ -433,6 +619,8 @@ export function applyCloudEvent(
   }
 
   if (native.method === 'item/completed') {
+    const change = reportedFileChange(event)
+    if (change) return appendFileChange(transcript, event, change)
     const item =
       native.params.item && typeof native.params.item === 'object'
         ? native.params.item as Record<string, unknown>

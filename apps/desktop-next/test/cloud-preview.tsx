@@ -1,5 +1,5 @@
 import React from 'react'
-import { aiHarnessKindSchema } from '@linksense/shared'
+import { aiHarnessKindSchema, nativeConversationEventSchema } from '@linksense/shared'
 import '../src/renderer/src/i18n'
 import { createRoot } from 'react-dom/client'
 
@@ -9,6 +9,8 @@ import type {
   LinkSenseCloudFile,
   LinkSenseConnectionState,
 } from '../src/shared/linksense'
+import { ChatRenameDialog } from '../src/renderer/src/ChatRenameDialog'
+import { KeyboardShortcuts } from '../src/renderer/src/KeyboardShortcuts'
 import '../src/renderer/src/styles.css'
 
 const conversationId = '00000000-0000-4000-8000-000000000101'
@@ -117,6 +119,7 @@ const detail: LinkSenseCloudDetail = {
       conversation_id: conversationId,
       sequence_no: 1,
       status: 'completed',
+      model: 'preview',
       task_kind: 'turn',
       error_code: null,
       error_message: null,
@@ -173,8 +176,23 @@ const detail: LinkSenseCloudDetail = {
     },
   ],
   planReviews: [],
-  events: [],
+  events: [nativeConversationEventSchema.parse({
+    id: '00000000-0000-4000-8000-000000000601',
+    conversation_id: conversationId, turn_id: turnId, sequence_no: 6,
+    sse_event_id: `${conversationId}:6`,
+    event_type: 'item/completed', visibility: 'user_visible',
+    created_at: '2026-12-10T11:55:00.000Z',
+    payload: {
+      schema_version: 2, source: 'codex_app_server', method: 'item/completed',
+      params: {
+        threadId: 'thread-review', turnId: 'codex-turn-review',
+        item: { type: 'fileChange', id: 'edit-layout', status: 'completed',
+          changes: [{ path: '$WORKSPACE/src/layout.ts', kind: { type: 'update' } }] },
+      },
+    },
+  })],
   lastEventId: `${conversationId}:8`,
+  modelContextUsage: { usedTokens: 56_000, modelContextWindow: 200_000, updatedAt: '2026-12-10T11:56:00.000Z' },
 }
 
 const statusListeners = new Set<(state: LinkSenseConnectionState) => void>()
@@ -214,6 +232,10 @@ const api = {
     execution_status: 'idle' as const,
   }),
   linksenseCloudMarkRead: async () => false,
+  linksenseCloudSessionStats: async (id: string) => id === conversationId
+    ? { project_name: 'Cloud fixture project', tokens: { input_tokens: '15326', output_tokens: '801' },
+        turn_outputs: [{ turn_id: turnId, output_tokens: '42' }] }
+    : null,
   linksenseCloudGet: async (id: string) => id === conversationId ? detail : {
     ...detail, conversation: conversations[1], messages: [], files: [], userInputRequests: [],
     turns: detail.turns.map(turn => ({
@@ -261,19 +283,34 @@ void import('../src/renderer/src/CloudWorkspace').then(({ CloudWorkspace }) => {
     const [id, setId] = React.useState<string | null>(
       query.has('legacy') ? conversationId : query.has('running') ? secondId : null,
     )
+    const [items, setItems] = React.useState(conversations)
+    const [renaming, setRenaming] = React.useState<{ id: string; title: string } | null>(null)
+    const [failRename, setFailRename] = React.useState(true)
     return (
-      <CloudWorkspace
-        initialConversationId={id}
-        incomingDraft={null}
-        history={{ items: conversations, refresh: async () => {}, updateSummary: () => {}, add: () => {}, loading: false, failed: false, hasMore: false }}
-        connection={connection}
-        onCreated={setId}
-        onBrowseKnowledge={() => undefined}
-        sidebarOpen={false}
-        onSidebarOpenChange={() => undefined}
-        onChooseLocal={() => undefined}
-        onOpenSettings={() => undefined}
-      />
+      <>
+        <div hidden><KeyboardShortcuts onCycle={() => undefined} /></div>
+        <CloudWorkspace
+          initialConversationId={id}
+          incomingDraft={null}
+          history={{ items, refresh: async () => {}, updateSummary: () => {}, add: () => {}, loading: false, failed: false, hasMore: false }}
+          connection={connection}
+          onCreated={setId}
+          onBrowseKnowledge={() => undefined}
+          sidebarOpen={false}
+          onSidebarOpenChange={() => undefined}
+          onChooseLocal={() => undefined}
+          onOpenSettings={() => undefined}
+          onRenameChat={(id, title) => setRenaming({ id, title })}
+        />
+        {renaming && <ChatRenameDialog title={renaming.title} onClose={() => setRenaming(null)}
+          onSave={async title => {
+            if (failRename) {
+              setFailRename(false)
+              throw new Error('Fixture failed to save')
+            }
+            setItems(current => current.map(item => item.id === renaming.id ? { ...item, title, title_source: 'manual' } : item))
+          }} />}
+      </>
     )
   }
   createRoot(document.getElementById('root')!).render(<Preview />)

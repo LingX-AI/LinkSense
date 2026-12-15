@@ -1,0 +1,264 @@
+// Run after building the desktop. The isolated gateway never contacts a model provider.
+/* global localStorage, window */
+import assert from 'node:assert/strict'
+import { once } from 'node:events'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { createServer } from 'node:http'
+import { createRequire } from 'node:module'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
+import { _electron } from 'playwright'
+import { fixtureCodex } from './fixture-codex.mjs'
+import { sseResponse } from '../test/responsesFixture.ts'
+
+const require = createRequire(import.meta.url)
+const root = join(import.meta.dirname, '..')
+const directory = await mkdtemp(join(tmpdir(), 'linksense-live-settings-'))
+const env = {
+  ...process.env,
+  LINKSENSE_DATA_DIR: directory,
+  CODEX_HOME: join(directory, 'codex'),
+  CLAUDE_CONFIG_DIR: join(directory, 'claude'),
+  LINKSENSE_CODEX_BIN: process.env.LINKSENSE_TEST_CODEX_BIN || fixtureCodex,
+}
+for (const key of ['ELECTRON_RUN_AS_NODE', 'ELECTRON_RENDERER_URL', 'LINKSENSE_CORE_BIN', 'LINKSENSE_AGENT_TRANSPORT']) delete env[key]
+for (const name of ['CLAUDE', 'PI', 'DSH']) env[`LINKSENSE_${name}_BIN`] = join(directory, 'missing')
+
+const fixture = [
+  { id: 'fixture-deepseek', name: 'Fixture DeepSeek', reasoning: { levels: ['low'], defaultLevel: 'low' } },
+  { id: 'fixture-gpt', name: 'Fixture GPT', reasoning: { levels: ['medium', 'high'], defaultLevel: 'medium' } },
+]
+const fixtureKey = 'fixture-key-for-local-test'
+const calls = []
+const finishFirstReply = Promise.withResolvers()
+let held
+const server = createServer(async (request, response) => {
+  if (request.method !== 'POST' || request.url !== '/v1/responses') {
+    response.writeHead(404).end()
+    return
+  }
+  if (request.headers.authorization !== 'Bearer ' + fixtureKey) {
+    response.writeHead(401).end()
+    return
+  }
+  let input = ''
+  for await (const chunk of request) input += chunk
+  const { model, reasoning } = JSON.parse(input)
+  calls.push({ model, effort: reasoning?.effort })
+  response.writeHead(200, { 'Content-Type': 'text/event-stream' })
+  if (calls.length === 1 || calls.length === 4) held = response
+  else {
+    const reply = sseResponse(calls.length === 2 ? 'Current turn complete' : 'Next turn complete')
+    const outputDone = reply.indexOf('event: response.output_item.done')
+    const firstReply = calls.length === 2
+    response.write(reply.slice(0, outputDone))
+    if (firstReply) await finishFirstReply.promise
+    else await delay(80)
+    response.end(reply.slice(outputDone))
+  }
+})
+
+function completeWithTool(response) {
+  // An unknown tool elicits a tool-error result and another inference, without running anything.
+  const item = { type: 'function_call', id: 'fixture-item', call_id: 'fixture-call',
+    name: 'linksense_fixture_unknown_tool', arguments: '{}', status: 'completed' }
+  const events = [
+    ['response.created', { response: { id: 'fixture-turn', status: 'in_progress' } }],
+    ['response.output_item.added', { output_index: 0, item }],
+    ['response.output_item.done', { output_index: 0, item }],
+    ['response.completed', { response: { id: 'fixture-turn', status: 'completed', output: [item] } }],
+  ]
+  response.end(events.map(([type, entry]) => `event: ${type}\ndata: ${JSON.stringify({ type, ...entry })}\n\n`).join(''))
+}
+
+let app
+try {
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  app = await _electron.launch({ executablePath: require('electron'), args: [root], env })
+  assert.equal(await app.evaluate(({ app }) => app.getPath('userData')), directory)
+  const page = await app.firstWindow()
+  page.setDefaultTimeout(9000)
+  await page.locator('.task-welcome').waitFor()
+  await page.evaluate(async ({ models, port, apiKey, folder }) => {
+    localStorage.setItem('linksense.language', 'en-US')
+    await window.linksense.saveModelProviders({
+      activeId: 'fixture', followServerModel: false,
+      providers: [{ id: 'fixture', name: 'Fixture', baseUrl: 'http://127.0.0.1:' + port + '/v1',
+        apiKey, defaultModel: models[0].id, models }],
+    })
+    await window.linksense.request('project.create', { name: 'Fixture project', path: folder })
+  }, { models: fixture, port: server.address().port, apiKey: fixtureKey, folder: directory })
+  await page.reload()
+  const sidebar = page.locator('.sidebar')
+  await sidebar.getByRole('button', { name: 'Open settings', exact: true }).click()
+  await page.getByRole('button', { name: 'General', exact: true }).click()
+  const preference = page.getByLabel('Follow-ups during a run')
+  assert.equal(await preference.inputValue(), 'steer')
+  await preference.selectOption('queue')
+  await page.waitForFunction(() => localStorage.getItem('linksense.running-message-action') === 'queue')
+  await page.getByRole('button', { name: 'Back to app', exact: true }).click()
+  await page.getByRole('button', { name: 'New chat in Fixture project', exact: true }).click()
+  const input = page.locator('.composer-area textarea')
+  const modelButton = page.locator('.pill-model')
+  const permission = page.locator('.permission-menu > button')
+  const send = page.locator('.composer .send:not(.stop)')
+  const stop = page.locator('.composer .send.stop')
+  const sessionFooter = page.getByRole('region', { name: 'Session status', exact: true })
+  await sessionFooter.getByText('Fixture project', { exact: true }).waitFor()
+  await modelButton.click()
+  await modelButton.filter({ hasText: 'Fixture DeepSeek' }).waitFor()
+  await sessionFooter.getByText('Fixture DeepSeek', { exact: true }).waitFor()
+  await page.keyboard.press('Escape')
+  await input.fill('Test the current turn')
+  await send.click()
+  await stop.waitFor()
+  for (let tries = 0; !held && tries < 80; tries++) await delay(100)
+  assert.deepEqual(calls, [{ model: 'fixture-deepseek', effort: 'low' }])
+  assert.ok(await modelButton.isEnabled(), 'The current turn must leave the model switch available')
+  await modelButton.click()
+  await page.locator('.mp-model-list button').filter({ hasText: 'Fixture GPT' }).click()
+  await modelButton.filter({ hasText: 'Fixture GPT' }).waitFor()
+  await sessionFooter.getByText('Fixture GPT', { exact: true }).waitFor()
+  await page.keyboard.press('ControlOrMeta+Shift+e')
+  const effortMenu = page.getByRole('menu', { name: 'Reasoning effort', exact: true })
+  await effortMenu.getByRole('menuitemradio', { name: /^High\b/ }).click()
+  await effortMenu.waitFor({ state: 'hidden' })
+  await modelButton.filter({ hasText: /High/ }).waitFor()
+
+  assert.ok(await permission.isEnabled(), 'An active turn must leave permissions selectable')
+  await permission.click()
+  await page.getByText('Applies from the next turn', { exact: true }).waitFor()
+  const permissionModes = page.getByRole('menuitemradio')
+  assert.deepEqual(await permissionModes.allTextContents(), ['Read only', 'Ask for approval', 'Full access'])
+  assert.equal(await page.getByRole('menuitemradio', { name: 'Ask for approval', exact: true }).getAttribute('aria-checked'), 'true')
+  await page.getByRole('menuitemradio', { name: 'Read only', exact: true }).click()
+  await permission.filter({ hasText: 'Read only' }).waitFor()
+  await permission.click()
+  await page.getByRole('menuitemradio', { name: 'Full access', exact: true }).click()
+  await permission.filter({ hasText: 'Full access' }).waitFor()
+  assert.ok(await stop.isVisible())
+  assert.equal(calls.length, 1, 'Changing settings must not restart the in-flight request')
+
+  const recent = sidebar.locator('.recent-task').filter({ hasText: 'Test the current turn' })
+  const projectTask = sidebar.locator('.project-tasks-inner .nav-task-row').filter({ hasText: 'Test the current turn' })
+  await recent.locator('.nav-working').waitFor()
+  await projectTask.locator('.nav-working').waitFor()
+  await recent.locator('.nav-item').hover()
+  assert.equal(await recent.locator('.nav-working').evaluate(node => getComputedStyle(node).opacity), '1')
+  await sidebar.getByRole('button', { name: 'Filter recent conversations' }).click()
+  await page.getByRole('menuitemradio', { name: 'In progress', exact: true }).click()
+  await recent.waitFor()
+  await sidebar.getByRole('button', { name: 'Filter recent conversations' }).click()
+  await page.getByRole('menuitemradio', { name: 'All conversations', exact: true }).click()
+
+  const queue = page.getByRole('region', { name: 'Queued messages' })
+  await input.fill('Take this draft back')
+  await input.press('Enter')
+  await queue.getByText('Take this draft back', { exact: true }).waitFor()
+  await queue.getByRole('button', { name: 'Return to composer' }).click()
+  await queue.waitFor({ state: 'detached' })
+  assert.equal(await input.inputValue(), 'Take this draft back')
+  assert.equal(calls.length, 1, 'Recalled input must never reach the model')
+
+  await input.fill('Include the signed totals')
+  await page.getByRole('button', { name: 'Send options', exact: true }).click()
+  await page.getByRole('menuitem', { name: /^Guide the current turn/ }).click()
+  await page.getByText(/Include the signed totals/).first().waitFor()
+  assert.equal(calls.length, 1, 'Guidance must keep the current request and turn')
+
+  await input.fill('Test the next turn')
+  await input.press('Enter')
+  await queue.getByText('Test the next turn', { exact: true }).waitFor()
+  if (process.env.LINKSENSE_QUEUE_SCREENSHOT) {
+    await input.fill('Check the export format')
+    await page.getByRole('button', { name: 'Send options' }).click()
+    const menu = page.locator('[data-trigger="running-message-menu"]')
+    await menu.waitFor()
+    const bounds = await menu.boundingBox()
+    const viewport = await page.evaluate(() => ({ width: window.innerWidth, height: window.innerHeight }))
+    assert.ok(bounds.x >= 0 && bounds.y >= 0 &&
+      bounds.x + bounds.width <= viewport.width && bounds.y + bounds.height <= viewport.height)
+    await page.screenshot({ path: process.env.LINKSENSE_QUEUE_SCREENSHOT, animations: 'disabled' })
+    await page.keyboard.press('Escape')
+    await input.fill('')
+  }
+  completeWithTool(held)
+  const firstReply = page.locator('.msg-assistant').filter({ hasText: 'Current turn complete' })
+  const liveOutput = firstReply.locator('.work-details .msg-output-count')
+  await liveOutput.getByText('21 chars', { exact: true }).waitFor()
+  assert.equal(await liveOutput.getAttribute('title'), 'Characters received in this reply · 21')
+  const outputScreenshots = process.env.LINKSENSE_MESSAGE_OUTPUT_SCREENSHOTS
+  if (outputScreenshots) {
+    const nativeWindow = await app.browserWindow(page)
+    const size = await nativeWindow.evaluate(win => win.getSize())
+    await nativeWindow.evaluate(win => win.setSize(760, 620))
+    await page.screenshot({ path: join(outputScreenshots, 'reply-streaming.png') })
+    assert.ok(await liveOutput.evaluate(element => {
+      const metrics = element.getBoundingClientRect()
+      return metrics.left >= 0 && metrics.right <= window.innerWidth
+    }))
+    await nativeWindow.evaluate((win, size) => win.setSize(...size), size)
+  }
+  await page.getByRole('button', { name: 'Knowledge', exact: true }).click()
+  finishFirstReply.resolve()
+  await recent.locator('.nav-unread').waitFor()
+  assert.equal(await sidebar.locator('.task-inbox').count(), 0, 'A completed task should only mark its own sidebar entry')
+  await projectTask.locator('.nav-unread').waitFor()
+  await recent.locator('.nav-item').click()
+  await recent.locator('.nav-unread').waitFor({ state: 'detached' })
+  await projectTask.locator('.nav-unread').waitFor({ state: 'detached' })
+  await page.getByText('Current turn complete', { exact: true }).waitFor()
+  await stop.waitFor({ state: 'detached' })
+  await page.getByText('Next turn complete', { exact: true }).waitFor()
+  await stop.waitFor({ state: 'detached' })
+  await queue.waitFor({ state: 'detached' })
+  const firstOutput = firstReply.getByTitle('Output tokens this reply · 2', { exact: true })
+  await firstOutput.waitFor()
+  assert.ok(await firstOutput.evaluate(element => element.checkVisibility({ opacityProperty: true })),
+    'The first reply keeps its token count visible after a later reply completes')
+  await page.locator('.msg-assistant').filter({ hasText: 'Next turn complete' })
+    .getByTitle('Output tokens this reply · 2', { exact: true }).waitFor()
+  await sessionFooter.getByTitle('Session tokens · 20 input · 4 output', { exact: true }).waitFor()
+  await sessionFooter.locator('.session-footer-speed bdi').filter({ hasText: /^\d+(\.\d+)? tok\/s$/ }).waitFor()
+  if (outputScreenshots) await page.screenshot({ path: join(outputScreenshots, 'reply-completed.png') })
+  assert.deepEqual(calls, [
+    { model: 'fixture-deepseek', effort: 'low' },
+    // The native server refuses an in-turn change for a custom model with fallback metadata.
+    { model: 'fixture-deepseek', effort: 'low' },
+    { model: 'fixture-gpt', effort: 'high' },
+  ])
+  await input.fill('Test Escape outside the composer')
+  await send.click()
+  for (let tries = 0; calls.length < 4 && tries < 80; tries++) await delay(100)
+  assert.equal(calls.length, 4)
+  await stop.waitFor()
+  const shortcuts = page.getByRole('button', { name: 'Keyboard shortcuts', exact: true })
+  await shortcuts.click()
+  await page.getByRole('dialog', { name: 'Keyboard shortcuts', exact: true }).waitFor()
+  await page.keyboard.press('Escape')
+  await page.getByRole('dialog', { name: 'Keyboard shortcuts', exact: true }).waitFor({ state: 'hidden' })
+  assert.ok(await stop.isVisible(), 'Closing a dialog must not interrupt a task')
+  await shortcuts.focus()
+  await page.keyboard.press('Escape')
+  await stop.waitFor({ state: 'detached' })
+  assert.equal(calls.length, 4, 'Stopping must not send another model request')
+  await sidebar.getByRole('button', { name: 'Open settings', exact: true }).click()
+  await page.getByRole('button', { name: 'General', exact: true }).click()
+  assert.equal(await preference.inputValue(), 'queue')
+  await preference.selectOption('steer')
+  await page.waitForFunction(() => localStorage.getItem('linksense.running-message-action') === 'steer')
+  console.log('Running status, queue, recall, native guidance and the default send preference passed')
+  console.log('Live task controls saved the new model, effort and permissions for the next turn of a custom-provider task')
+} finally {
+  finishFirstReply.resolve()
+  if (held && !held.writableEnded) held.end(sseResponse('Fixture ended'))
+  server.closeAllConnections()
+  server.close()
+  const timeout = app && setTimeout(() => app.process().kill('SIGKILL'), 9000)
+  try { await app?.close() } finally {
+    clearTimeout(timeout)
+    await rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 150 })
+  }
+}

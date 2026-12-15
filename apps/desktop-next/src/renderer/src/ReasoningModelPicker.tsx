@@ -1,11 +1,10 @@
+import { Menu as Dropdown } from '@base-ui/react/menu'
 import { Popover } from '@base-ui/react/popover'
-import { Slider } from '@base-ui/react/slider'
-import { Check, ChevronDown, RotateCcw, Search, Settings2, Zap } from 'lucide-react'
-import { useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import { Check, ChevronDown, ChevronRight, Gauge, Search, Settings2, Zap } from 'lucide-react'
+import { useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { AgentConfigSelectOption } from '../../shared/protocol'
 import { filterModels, visibleModelChoices } from './modelPresentation'
-import { SettingsSelect } from './SettingsSection'
 
 const modelPageSize = 40
 
@@ -25,81 +24,78 @@ interface Props {
   effort?: string
   defaultEffort?: string
   fast?: { enabled: boolean; toggle: () => void }
+  fastDisabled?: boolean
   status?: string
   onRetry?: () => void
   onManage?: () => void
   scopeHint?: string
 }
 
-function EffortSlider({ stops, current, disabled, reset }: {
-  stops: Effort[]
-  current: number
+function shortcutIndex(event: KeyboardEvent) {
+  return !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey &&
+    !event.nativeEvent.isComposing && /^[1-9]$/.test(event.key)
+    ? Number(event.key) - 1 : -1
+}
+
+function EffortMenu({ choices, effort, level, defaultEffort, disabled, onChoose }: {
+  choices: Effort[]
+  effort?: string
+  level?: string
+  defaultEffort?: string
   disabled: boolean
-  reset?: Effort
+  onChoose: (choice: Effort) => void
 }) {
   const { t } = useTranslation()
-  const [preview, setPreview] = useState<number | null>(null)
-  const [previous, setPrevious] = useState({ current, disabled })
-  const thumb = useRef<HTMLInputElement>(null)
-  const keyboardCommit = useRef(false)
-  // Base UI blurs the range while a preference save disables it. Keep arrow
-  // navigation working after the save unless the user moved to another control.
-  useLayoutEffect(() => {
-    if (disabled || !keyboardCommit.current) return
-    keyboardCommit.current = false
-    const active = document.activeElement
-    if (active === document.body || active === thumb.current?.closest('[role=dialog]')) {
-      thumb.current?.focus({ preventScroll: true })
-    }
-  }, [current, disabled])
-  // Retain the released thumb while the server saves. Restore the authoritative value on failure.
-  if (current !== previous.current || disabled !== previous.disabled) {
-    setPrevious({ current, disabled })
-    if (!disabled) setPreview(null)
-  }
-  const index = preview !== null && stops[preview] ? preview : current
+  const label = t('chat.model.effort')
   return (
-    <div className="mp-effort">
-      <div className="mp-effort-heading">
-        <span>{t('chat.model.effort')}</span>
-        <strong>{stops[index].name}</strong>
-        {reset && (
-          <button type="button" disabled={disabled || stops[current] === reset}
-            title={t('chat.model.reset')} aria-label={t('chat.model.reset')} onClick={reset.select}>
-            <RotateCcw size={14} />
-          </button>
-        )}
-      </div>
-      <Slider.Root value={index} min={0} max={stops.length - 1} step={1}
-        thumbAlignment="edge" disabled={disabled}
-        onValueChange={setPreview}
-        onValueCommitted={(next, details) => {
-          if (disabled || next === current || !stops[next]) return setPreview(null)
-          keyboardCommit.current = details.reason === 'keyboard'
-          stops[next].select()
+    <Dropdown.Root modal={false}>
+      <Dropdown.Trigger openOnHover closeDelay={140} disabled={disabled} className="popover-item mp-effort-trigger"
+        aria-label={label} onKeyDown={event => {
+          if (event.key !== 'ArrowRight' || event.currentTarget.ariaExpanded === 'true') return
+          event.preventDefault()
+          event.currentTarget.click()
         }}>
-        <Slider.Control className="effort" onPointerDown={event => {
-          // Base UI also listens to touchstart. Starting twice loses a tap's commit.
-          if (event.pointerType === 'touch') event.preventBaseUIHandler()
-        }}>
-          <Slider.Track className="effort-track">
-            <Slider.Indicator className="effort-fill" />
-          </Slider.Track>
-          <span className="effort-stops" aria-hidden="true">
-            {stops.map((stop, i) => <span key={stop.value} className={i <= index ? 'is-reached' : ''} />)}
-          </span>
-          <Slider.Thumb inputRef={thumb} className="effort-thumb" aria-label={t('chat.model.effort')}
-            aria-valuetext={stops[index].name} />
-        </Slider.Control>
-      </Slider.Root>
-    </div>
+        <Gauge size={15} aria-hidden="true" />
+        <span className="popover-item-body">{label}</span>
+        {level && <span className="mp-effort-current">{level}</span>}
+        <ChevronRight size={14} aria-hidden="true" />
+      </Dropdown.Trigger>
+      <Dropdown.Portal>
+        <Dropdown.Positioner side="right" align="start" sideOffset={5} collisionPadding={10}
+          collisionAvoidance={{ side: 'flip', align: 'shift', fallbackAxisSide: 'end' }} className="menu-position">
+          <Dropdown.Popup aria-label={label} className="popover mp-effort-menu" onKeyDown={event => {
+            const choice = choices[shortcutIndex(event)]
+            if (!disabled && choice) {
+              event.preventDefault()
+              onChoose(choice)
+            }
+          }}>
+            <Dropdown.RadioGroup value={effort ?? null}>
+              {choices.map(choice => (
+                <Dropdown.RadioItem key={choice.value} value={choice.value} label={choice.name}
+                  render={<button type="button" />} nativeButton className="popover-item"
+                  disabled={disabled} onClick={() => onChoose(choice)}>
+                  <span className="popover-item-label">{choice.name}</span>
+                  {choice.value !== '' && choice.value === defaultEffort && (
+                    <span className="mp-effort-default">{t('chat.model.levels.providerDefault')}</span>
+                  )}
+                  <Dropdown.RadioItemIndicator className="popover-item-check">
+                    <Check size={15} aria-hidden="true" />
+                  </Dropdown.RadioItemIndicator>
+                </Dropdown.RadioItem>
+              ))}
+            </Dropdown.RadioGroup>
+          </Dropdown.Popup>
+        </Dropdown.Positioner>
+      </Dropdown.Portal>
+    </Dropdown.Root>
   )
 }
 
-/** Both runtimes use the same one-level picker. Only advertised controls are rendered. */
+/** Both runtimes render the options their model source advertises. */
 export function ReasoningModelPicker({
   label, choices, selected, onSelect, disabled, efforts = [], effort, defaultEffort,
-  fast, status, onManage, onRetry, scopeHint,
+  fast, fastDisabled, status, onManage, onRetry, scopeHint,
 }: Props) {
   const { t, i18n } = useTranslation()
   const [limit, setLimit] = useState(modelPageSize)
@@ -116,12 +112,13 @@ export function ReasoningModelPicker({
   const action = t(canChooseEffort ? 'chat.model.choose' : 'chat.model.pick')
   const filtered = useMemo(() => open ? filterModels(choices, query) : [], [choices, open, query])
   const visible = visibleModelChoices(filtered, selected, limit)
+  const hasTextOnlyModel = open && choices.some(choice => choice.supportsImageInput === false)
   function describe(choice: AgentConfigSelectOption) {
     if (choice.disabled_reason) return choice.disabled_reason
     const details = [choice.description]
     if (choice.contextWindow) details.push(t('chat.model.context', { size: numbers.format(choice.contextWindow) }))
     if (choice.maxOutputTokens) details.push(t('modelCapabilities.output', { size: numbers.format(choice.maxOutputTokens) }))
-    if (choice.supportsImageInput !== undefined) {
+    if (hasTextOnlyModel && choice.supportsImageInput !== undefined) {
       details.push(t(choice.supportsImageInput ? 'modelCapabilities.images' : 'modelCapabilities.noImages'))
     }
     return details.filter(Boolean).join(' · ')
@@ -174,7 +171,14 @@ export function ReasoningModelPicker({
             collisionAvoidance={{ side: 'flip', align: 'shift', fallbackAxisSide: 'none' }}
             className="menu-position">
             <Popover.Popup className="popover mp" ref={popup} initialFocus={type => type === 'touch' ? popup.current :
-              search.current ?? (active.current?.disabled ? null : active.current) ?? true}>
+              search.current ?? (active.current?.disabled ? null : active.current) ?? true} onKeyDown={event => {
+                if ((event.target as HTMLElement).closest('input, textarea, [role=menu]')) return
+                const choice = visible.filter(item => !item.disabled)[shortcutIndex(event)]
+                if (choice) {
+                  event.preventDefault()
+                  choose(choice)
+                }
+              }}>
               <Popover.Title className="popover-section">{t('chat.model.label')}</Popover.Title>
               {choices.length > 6 && (
                 <label className="project-search">
@@ -224,25 +228,18 @@ export function ReasoningModelPicker({
               {status && <div role="status" className="mp-note">{status}
                 {onRetry && <button type="button" onClick={onRetry}>{t('cloud.list.retry')}</button>}
               </div>}
-              {current < 0 && canChooseEffort && (
-                <label className="mp-effort mp-effort-heading">
-                  {t('chat.model.effort')}
-                  <SettingsSelect value={effort ?? ''} disabled={disabled}
-                    onChange={event => efforts.find(item => item.value === event.currentTarget.value)?.select()}>
-                    <option disabled value={effort ?? ''}>
-                      {t(effort ? 'chat.model.notAvailable' : 'chat.model.levels.providerDefault')}
-                    </option>
-                    {efforts.map(item => <option key={item.value} value={item.value}>{item.name}</option>)}
-                  </SettingsSelect>
-                </label>
-              )}
-              {efforts.length > 1 && current >= 0 && (
-                <EffortSlider key={selected} current={current} stops={efforts} disabled={disabled}
-                  reset={efforts.find(stop => stop.value === defaultEffort)} />
-              )}
+              {canChooseEffort && <>
+                <div className="popover-separator" />
+                <EffortMenu choices={efforts} effort={effort} level={level} defaultEffort={defaultEffort}
+                  disabled={disabled} onChoose={choice => {
+                    if (disabled) return
+                    toggle(false)
+                    if (choice.value !== effort) choice.select()
+                  }} />
+              </>}
               {fast && (
                 <button type="button" role="switch" aria-checked={fast.enabled} className="popover-item mp-fast"
-                  disabled={disabled} onClick={fast.toggle} title={t('chat.model.fastDescription')}>
+                  disabled={disabled || fastDisabled} onClick={fast.toggle} title={t('chat.model.fastDescription')}>
                   <Zap size={15} />{t('chat.model.fast')}<span aria-hidden="true" />
                 </button>
               )}

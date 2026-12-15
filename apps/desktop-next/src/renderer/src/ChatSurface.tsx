@@ -6,6 +6,7 @@ interface Props {
   thread: ReactNode
   /** Composer for the current execution backend. */
   composer?: ReactNode
+  footer?: ReactNode
   /** Center the opening prompt and composer together for a new task. */
   draft?: boolean
   className?: string
@@ -16,6 +17,7 @@ interface Props {
 export function ChatSurface({
   thread,
   composer,
+  footer,
   draft = false,
   className,
   ariaLabel,
@@ -30,6 +32,7 @@ export function ChatSurface({
         <div className="chat-stage">{thread}</div>
         {composer}
       </div>
+      {footer}
     </section>
   )
 }

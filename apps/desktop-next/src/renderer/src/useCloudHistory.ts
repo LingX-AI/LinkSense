@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { mergeCloudPage } from './taskStart'
+import { mergeCloudPage, preserveManualCloudTitle } from './taskStart'
 import type { LinkSenseCloudConversation, LinkSenseConnectionState } from '../../shared/linksense'
 
 export function cloudAccount(connection: LinkSenseConnectionState | null): string | null {
@@ -68,7 +68,7 @@ export function useCloudHistory(account: string | null, search: string) {
 
   const updateSummary = useCallback((id: string, patch: Partial<LinkSenseCloudConversation>) => {
     if (!account || query.current.account !== account) return
-    setItems(previous => previous.map(item => item.id === id ? { ...item, ...patch } : item))
+    setItems(previous => previous.map(item => item.id === id ? preserveManualCloudTitle({ ...item, ...patch }, item) : item))
   }, [account])
 
   const add = useCallback((task: LinkSenseCloudConversation) => {

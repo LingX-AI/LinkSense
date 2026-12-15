@@ -1,6 +1,5 @@
 import { memo, useEffect, useId, useLayoutEffect, useRef, useState, type ClipboardEvent, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Bot, Settings2 } from 'lucide-react'
 import { magpieFailureSchema } from '../../shared/model-providers'
 import type {
   Agent,
@@ -9,9 +8,13 @@ import type {
   AgentStatus,
   Attachment,
   AvailableCommand,
+  LocalQueuedMessage,
+  Part,
 } from '../../shared/protocol'
+import type { RunningMessageAction } from '../../shared/linksense'
 import {
   draftsFromFiles,
+  draftsFromParts,
   draftsFromPaths,
   mergeDrafts,
   toAttachment,
@@ -22,13 +25,15 @@ import { ModelPicker } from './ModelPicker'
 import { blocksImageInput, localRuntimeError } from './modelPresentation'
 import { TaskSuggestions } from './TaskWelcome'
 import { TaskLocationPicker } from './ExecutionModeSwitch'
+import { TaskAgentPicker } from './TaskAgentPicker'
 import { appendSuggestion } from './taskStart'
 import { appendRevisionRequest } from './previewRevision'
 import { combineDraftText } from './taskDrafts'
 import { useDraftStorage } from './useDraftStorage'
 import {
-  ArrowUp as IconArrowUp, Ellipsis as IconMore, Eye, File as IconFile, Hand as IconHand, Pencil, SlidersHorizontal,
-  Lightbulb as IconBulb, Paperclip as IconPaperclip, Plus as IconPlus, ShieldCheck as IconShield,
+  ArrowUp as IconArrowUp, Ellipsis as IconMore, Eye, File as IconFile, Hand as IconHand,
+  CornerUpRight, ListPlus,
+  Paperclip as IconPaperclip, Plus as IconPlus, ShieldCheck as IconShield,
   Square as IconStop, TriangleAlert as IconWarning, Wrench as IconTools, X as IconClose,
 } from 'lucide-react'
 import {
@@ -38,11 +43,15 @@ import {
 } from './commandPresentation'
 import {
   composerCanSend,
+  composerGuideShortcut,
   composerShortcut,
+  runningMessageDelivery,
+  type MessageDelivery,
   usePendingAttachments,
   useComposerDrop,
   useComposerSubmission,
 } from './useComposer'
+import { QueuedMessages, RunningMessageMenu } from './RunningMessages'
 import './composerFeedback.css'
 
 const ImageThumbnail = memo(function ImageThumbnail({ image }: {
@@ -61,14 +70,9 @@ function highAccess(kind: string | undefined) {
 function modeIcon(kind: string | undefined, size = 15) {
   if (highAccess(kind)) return <IconWarning size={size} className="pill-warn" />
   switch (kind) {
-    case 'provider-default':
-      return <SlidersHorizontal size={size} />
     case 'read-only':
       return <Eye size={size} />
-    case 'acceptEdits':
-      return <Pencil size={size} />
-    case 'plan':
-      return <IconBulb size={size} />
+    case undefined:
     case 'auto_review':
       return <IconShield size={size} />
     default:
@@ -105,17 +109,20 @@ interface Props {
   onSetupAgent: (id: AgentId) => void
   onChooseCloud: (text: string) => void
   canSteer: boolean
+  runningMessageAction: RunningMessageAction
+  queuedMessages: LocalQueuedMessage[]
+  onRecallQueued: (id: string) => Promise<Part[]>
   incomingDraft: { text: string; revision?: boolean } | null
   onReceiveDraft: () => void
   /** Session options per agent for this task; null until that session reports them. */
   optionsByAgent: Partial<Record<AgentId, AgentConfigOption[] | null>>
   statusByAgent: Partial<Record<AgentId, AgentStatus | null>>
-  settingConfig: string | null
+  configuring: boolean
   onSetConfig: (agent: AgentId, configId: string, value: string | boolean) => void
   commands: AvailableCommand[]
   streaming: boolean
   cancelling: boolean
-  onSend: (text: string, attachments: Attachment[], steering: boolean) => Promise<boolean>
+  onSend: (text: string, attachments: Attachment[], delivery: MessageDelivery) => Promise<boolean>
   onCancel: () => void
 }
 
@@ -129,6 +136,9 @@ export function Composer({
   onManageAgents,
   onSetupAgent,
   canSteer,
+  runningMessageAction,
+  queuedMessages,
+  onRecallQueued,
   savedDraft,
   onRememberDraft,
   hasChat,
@@ -143,7 +153,7 @@ export function Composer({
   onReceiveDraft,
   optionsByAgent,
   statusByAgent,
-  settingConfig,
+  configuring,
   onSetConfig,
   commands,
   streaming,
@@ -206,12 +216,16 @@ export function Composer({
   const select = (category: string): SelectOption | undefined =>
     options?.find((o): o is SelectOption => o.type === 'select' && o.category === category)
   const imageErrorId = useId()
-  const imageBlocked = blocksImageInput(agent, select('model'), attachments)
-  const accountPending = (agent === 'dsh' || agent === 'pi') && (status?.state !== 'ready' || !select('model'))
+  const model = select('model')
+  const imageBlocked = blocksImageInput(agent, model, attachments)
+  const accountPending = (agent === 'dsh' || agent === 'pi') && (status?.state !== 'ready' || !model)
   const gatewayError = agent === 'codex' && status?.state === 'exited' &&
     magpieFailureSchema.safeParse(status.detail).success ? status.detail : null
-  const unavailable = noAgent || accountPending || !!gatewayError || needsChat || settingConfig !== null || imageBlocked ||
-    (streaming && (!canSteer || attachments.length > 0))
+  const unavailable = noAgent || accountPending || !!gatewayError || needsChat || configuring || imageBlocked || cancelling
+  const steerAvailable = canSteer && !attachments.length && !!text.trim()
+  const delivery = runningMessageDelivery(streaming, runningMessageAction, steerAvailable)
+  const sendLabel = t(delivery === 'steer' ? 'runningMessages.steer'
+    : delivery === 'queue' ? 'runningMessages.queue' : 'chat.composer.sendMessage')
   const submissionEnabled = !unavailable && hasContent && !preparing
 
   const failedToAttach = () => {
@@ -250,7 +264,9 @@ export function Composer({
 
   const { submitting, submit: submitDraft } = useComposerSubmission({
     enabled: submissionEnabled,
-    onSend: async () => {
+    onSend: async (override) => {
+      const action = runningMessageDelivery(streaming, runningMessageAction, steerAvailable, override)
+      if (!action) return false
       const draftText = text
       const draftAttachments = attachments
       setText('')
@@ -259,7 +275,7 @@ export function Composer({
       const sent = await onSend(
         draftText.trim(),
         draftAttachments.map(toAttachment),
-        streaming,
+        action,
       )
       if (!sent) {
         // A send can fail after the user has moved to a different task.
@@ -287,14 +303,27 @@ export function Composer({
     uploading: preparing,
     hasContent,
   })
-  const submit = () => {
+  const submit = (override?: RunningMessageAction) => {
     if (!canSend) return
     textareaRef.current?.focus({ preventScroll: true })
-    void submitDraft()
+    void submitDraft(override)
   }
 
-  const placeholder = streaming && canSteer ? t('cloud.resources.steerPlaceholder')
-    : t('chat.composer.placeholder')
+  const placeholder = t('chat.composer.placeholder')
+
+  const recall = async (id: string) => {
+    const parts = await onRecallQueued(id)
+    const draft = parts.flatMap(part => part.type === 'text' ? [part.text] : []).join('\n\n')
+    const files = draftsFromParts(parts, t)
+    onRememberDraft?.(previous => ({
+      ...previous,
+      text: combineDraftText(draft, previous.text),
+      attachments: mergeDrafts(previous.attachments, files).drafts,
+    }))
+    setText(previous => combineDraftText(draft, previous))
+    appendFiles(files)
+    textareaRef.current?.focus({ preventScroll: true })
+  }
 
   // Permissions sit on the left. Model and effort share a picker on the right.
   // Values go back to the agent untouched.
@@ -309,13 +338,10 @@ export function Composer({
       o.type !== 'unknown',
   )
 
-  const current = (o: SelectOption) => o.options.find((v) => v.value === o.current_value)
   const optionLabel = (option: SelectOption, value: string, name: string) => {
     if (option.category !== 'mode') return name
     return t(`start.permissions.${value}`, { defaultValue: name })
   }
-  const currentName = (option: SelectOption) =>
-    optionLabel(option, option.current_value, current(option)?.name ?? option.current_value)
 
   const selectEntries = (o: SelectOption, icons = false): MenuEntry[] => {
     const entries: MenuEntry[] = []
@@ -394,7 +420,10 @@ export function Composer({
     },
   })
 
-  const modeKind = modeOpt ? current(modeOpt)?.kind ?? modeOpt.current_value : undefined
+  const currentMode = modeOpt?.options.find(option => option.value === modeOpt.current_value)
+  const modeKind = currentMode?.kind ?? currentMode?.value
+  const permissionLabel = t('start.permissionLabel')
+  const modeName = modeOpt && currentMode ? optionLabel(modeOpt, currentMode.value, currentMode.name) : permissionLabel
 
   return (
     <div className="composer-area">
@@ -436,6 +465,14 @@ export function Composer({
         </div>
       )}
 
+      <QueuedMessages
+        items={queuedMessages.map(item => ({
+          id: item.id, text: item.text, attachmentCount: item.attachment_count, canRecall: true,
+          state: item.paused ? 'paused' : undefined,
+        }))}
+        disabled={submitting}
+        onRecall={recall}
+      />
       <div
         className={`composer${dragging ? ' dragging' : ''}`}
         {...dragHandlers}
@@ -502,7 +539,7 @@ export function Composer({
           rows={1}
           placeholder={placeholder}
           aria-label={placeholder}
-          aria-keyshortcuts="Enter"
+          aria-keyshortcuts={steerAvailable && streaming ? 'Enter Control+Enter' : 'Enter'}
           aria-controls={showCommands ? commandListId : undefined}
           aria-autocomplete="list"
           aria-activedescendant={activeIndex >= 0 ? `${commandListId}-${activeIndex}` : undefined}
@@ -516,6 +553,11 @@ export function Composer({
           }}
           onPaste={onPaste}
           onKeyDown={(e) => {
+            if (streaming && !showCommands && composerGuideShortcut(e.nativeEvent)) {
+              e.preventDefault()
+              if (steerAvailable) submit('steer')
+              return
+            }
             const key = composerShortcut(e.nativeEvent)
             if (showCommands && activeIndex >= 0) {
               if (key === 'ArrowDown' || key === 'ArrowUp') {
@@ -530,10 +572,9 @@ export function Composer({
                 return
               }
             }
-            if (key === 'Escape' && (showCommands || (streaming && !cancelling))) {
+            if (key === 'Escape' && showCommands) {
               e.preventDefault()
-              if (showCommands) setCommandOpen(false)
-              else onCancel()
+              setCommandOpen(false)
             }
             if (key === 'Enter') {
               e.preventDefault()
@@ -545,7 +586,7 @@ export function Composer({
         {preparing && <p className="composer-hint" role="status">{t('composerFeedback.preparing')}</p>}
         {streaming && hasContent && !preparing && !imageBlocked && (
           <p className="composer-hint" role="status">
-            {t(unavailable ? 'start.wait' : 'start.steer')}
+            {unavailable ? t('start.wait') : sendLabel}
           </p>
         )}
         {hint && (
@@ -573,13 +614,15 @@ export function Composer({
                 trigger={
                   <>
                     {modeIcon(modeKind)}
-                    <span className="pill-label">{currentName(modeOpt)}</span>
+                    <span className="pill-label">{modeName}</span>
                   </>
                 }
-                entries={selectEntries(modeOpt, true)}
-                disabled={settingConfig !== null || streaming || submitting}
-                ariaLabel={t('start.permissionLabel') + ' · ' + currentName(modeOpt)}
-                title={t('start.permissionLabel')}
+                entries={streaming && agent === 'codex'
+                  ? [{ section: t('start.permissionNextTurn') }, ...selectEntries(modeOpt, true)]
+                  : selectEntries(modeOpt, true)}
+                disabled={configuring || submitting || cancelling}
+                ariaLabel={currentMode ? permissionLabel + ' · ' + modeName : permissionLabel}
+                title={permissionLabel}
               />
             )}
           </div>
@@ -590,7 +633,8 @@ export function Composer({
               optionsByAgent={optionsByAgent}
               statusByAgent={statusByAgent}
               hasChat={hasChat}
-              busy={settingConfig !== null || streaming || submitting}
+              busy={configuring || submitting || cancelling}
+              running={streaming}
               onSetConfig={onSetConfig}
               onManage={onManageModels}
             />
@@ -601,7 +645,7 @@ export function Composer({
                 triggerClassName="composer-more"
                 trigger={<IconMore size={16} />}
                 entries={restEntries}
-                disabled={settingConfig !== null || streaming || submitting}
+                disabled={configuring || streaming || submitting}
                 ariaLabel={t('chat.composer.moreOptions')}
                 title={t('chat.composer.moreOptions')}
               />
@@ -613,6 +657,7 @@ export function Composer({
                 onClick={onCancel}
                 disabled={cancelling}
                 aria-busy={cancelling}
+                aria-keyshortcuts="Escape"
                 title={
                   cancelling
                     ? t('chat.composer.stopping')
@@ -634,53 +679,33 @@ export function Composer({
                 className="send"
                 disabled={!canSend}
                 aria-busy={submitting}
-                onClick={submit}
-                title={
-                  needsChat
-                    ? t('chat.composer.startNewChat')
-                    : streaming
-                      ? t('start.steer')
-                      : t('chat.composer.sendMessage')
-                }
-                aria-label={submitting ? t('composerFeedback.sending')
-                  : streaming ? t('start.steer') : t('chat.composer.sendMessage')}
+                onClick={() => submit()}
+                title={needsChat ? t('chat.composer.startNewChat') : sendLabel}
+                aria-label={submitting ? t('composerFeedback.sending') : sendLabel}
               >
                 {submitting ? <span className="cloud-spinner" aria-hidden="true" />
-                  : <IconArrowUp size={18} />}
+                  : delivery === 'queue' ? <ListPlus size={16} />
+                    : delivery === 'steer' ? <CornerUpRight size={16} /> : <IconArrowUp size={18} />}
               </button>
             )}
+            {streaming && hasContent && <RunningMessageMenu
+              disabled={!canSend} canSteer={steerAvailable} onSend={submit}
+            />}
           </div>
         </div>
       </div>
       {draft && (
         <div className="composer-location">
           <TaskLocationPicker location="local" onChange={() => onChooseCloud(text)} disabled={submitting || preparing || !hasChat} />
-          <Menu
-            compact
-            side="bottom"
-            className="task-agent-picker"
-            inlineDesc
-            ariaLabel={preferredName ? t('start.chooseAgent', { name: preferredName }) : t('runtimeSetup.choose')}
-            disabled={submitting || preparing || !hasChat || streaming || settingConfig !== null}
-            trigger={<><Bot size={15} aria-hidden="true" /><span className="pill-label">{preferredName ?? t('runtimeSetup.choose')}</span></>}
-            entries={[
-              ...agents.filter(item => item.available).map(item => ({
-                id: item.id, label: item.name, checked: item.id === agent,
-                onSelect: () => {
-                  onChooseAgent(item.id)
-                  setCommandOpen(false)
-                  textareaRef.current?.focus({ preventScroll: true })
-                },
-              })),
-              ...agents.filter(item => !item.available && item.runtime).map(item => ({
-                id: item.id, label: item.name,
-                description: t(item.runtime?.source === 'system' || item.runtime?.source === 'managed'
-                  ? 'common.enable' : item.runtime?.downloadBytes ? 'runtimeSetup.download' : 'settings.localProviders.setupGuide'),
-                onSelect: () => onSetupAgent(item.id),
-              })),
-              { separator: 'manage' },
-              { id: 'manage', label: t('start.manageAgents'), icon: <Settings2 size={15} />, onSelect: onManageAgents },
-            ]}
+          <TaskAgentPicker
+            agents={agents}
+            selected={agent}
+            preferredName={preferredName}
+            disabled={submitting || preparing || !hasChat || streaming || configuring}
+            inputRef={textareaRef}
+            onChoose={id => { onChooseAgent(id); setCommandOpen(false) }}
+            onSetup={onSetupAgent}
+            onManage={onManageAgents}
           />
           {projectPicker}
         </div>

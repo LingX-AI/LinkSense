@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { BoxesIcon, ChevronDownIcon, Link2Icon, RefreshCwIcon, UnlinkIcon } from 'lucide-react'
+import { ChevronDownIcon, Link2Icon, RefreshCwIcon, UnlinkIcon } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import type { CapabilitySource, CodexHostCapabilities, CodexMcpServerSummary, CodexSkillSummary } from '../../shared/protocol'
 import { SettingsSection, SettingsSelect } from './SettingsSection'
@@ -160,7 +160,7 @@ export function LocalCapabilitySettings({ projectPath }: { projectPath: string |
   }
 
   return (
-    <SettingsSection id="settings-codex-host-heading" icon={BoxesIcon} title={t(prefix + 'heading')}
+    <SettingsSection id="settings-codex-host-heading" title={t(prefix + 'heading')}
       description={t(prefix + 'description')}>
       <div className="settings-card local-capabilities">
         <div className="settings-capability-summary">

@@ -2,6 +2,7 @@ import {
   memo,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type ClipboardEvent,
@@ -32,6 +33,7 @@ import { AttachmentImage } from './AttachmentImage'
 import {
   BookOpenIcon,
   ActivityIcon,
+  ArrowDownIcon,
   CirclePauseIcon,
   Clock3Icon,
   CheckIcon,
@@ -78,12 +80,17 @@ import {
 } from './messagePresentation'
 import { artifactName } from './artifactPresentation'
 import { fileOutputsFromParts } from './fileOutputPresentation'
+import { MessageChanges } from './ChangeReview'
+import { browserUrl } from '../../shared/in-app-browser'
+import { changeGroups, messageFileEdits } from './fileChanges'
 import { toolRichContent } from './toolContentPresentation'
 import { cloudFilesFromParts } from './cloudFilePresentation'
-import { browserUrl } from '../../shared/in-app-browser'
+import { readMessageOutput, type MessageOutput } from './messageOutput'
 
 interface Props {
   message: Message
+  outputTokens?: bigint
+  projectPath?: string | null
   busy: boolean
   waiting?: boolean
   latest: boolean
@@ -97,6 +104,7 @@ interface Props {
   onOpenArtifact?: (artifact: ArtifactReference) => void
   onOpenFile?: (reference: ProjectFileReference) => void
   onOpenCloudFile?: (file: LinkSenseCloudFile) => void
+  onAddReview?: (request: string) => void
 }
 
 type TextPart = Extract<Part, { type: 'text' }>
@@ -134,6 +142,8 @@ function ResultFile({ name, fileName, title, size, onOpen }: {
 
 export function MessageItem({
   message,
+  outputTokens,
+  projectPath,
   busy,
   waiting,
   latest,
@@ -147,6 +157,7 @@ export function MessageItem({
   onOpenArtifact,
   onOpenFile,
   onOpenCloudFile,
+  onAddReview,
 }: Props) {
   const { t } = useTranslation()
   // Parts arrive by index and can be sparse for a moment.
@@ -245,6 +256,8 @@ export function MessageItem({
   const streaming = message.status === 'streaming'
   const { workParts, visibleParts } = partitionAssistantParts(parts, streaming)
   const showWorkStatus = shouldShowWorkStatus(workParts, streaming)
+  const output = readMessageOutput(message, outputTokens)
+  const showReplyMetadata = !showWorkStatus && (message.duration_ms != null || output !== null)
   const stopNote = message.status === 'cancelled' ? t('chat.message.stopped')
     : message.stop_reason === 'max_tokens' ? t('transcript.outputLimit')
       : message.stop_reason === 'max_turn_requests' ? t('transcript.requestLimit')
@@ -257,6 +270,7 @@ export function MessageItem({
     .join('\n\n')
   const artifacts = fileOutputsFromParts(parts)
   const cloudArtifacts = cloudFilesFromParts(parts, 'cloud.artifact')
+  const changes = changeGroups(messageFileEdits(message))
   return (
     <div className={`msg msg-assistant status-${message.status}`}>
       <div className="msg-body">
@@ -267,6 +281,7 @@ export function MessageItem({
             active={streaming && visibleParts.length === 0}
             thinking={showThinking}
             waiting={waiting}
+            output={output}
           />
         )}
         {visibleParts.map((part, index) => {
@@ -284,6 +299,9 @@ export function MessageItem({
             />
           )
         })}
+        {changes.length > 0 && <MessageChanges files={changes} project={projectPath}
+          openable={new Set(artifacts.flatMap(item => item.kind === 'file' && item.reference.path ? [item.reference.path] : []))}
+          onOpenFile={onOpenFile && (path => onOpenFile({ path }))} onAddReview={onAddReview} />}
         {artifacts.length > 0 && (
           <div
             className="message-artifacts"
@@ -327,54 +345,58 @@ export function MessageItem({
         {stopNote && (
           <div className="msg-note" role="status"><CirclePauseIcon size={15} aria-hidden="true" />{stopNote}</div>
         )}
-        {!streaming && (
-          <div className="msg-actions">
-            {copyableText && (
-              <CopyAction
-                text={copyableText}
-                label={t('chat.message.copyResponse')}
-              />
-            )}
-            {!hideMessageActions && message.status === 'cancelled' && (
-              <button
-                type="button"
-                className="msg-action msg-action-wide"
-                onClick={onContinue}
-                disabled={busy || !latest}
-                aria-label={t('chat.message.continueResponse')}
-                title={
-                  latest
-                    ? t('chat.message.continueFromStopped')
-                    : t('chat.message.onlyLatestStopped')
-                }
-              >
-                <PlayIcon size={14} />
-                <span>{t('chat.message.continue')}</span>
-              </button>
-            )}
-            {!hideMessageActions && (
-              <button
-                type="button"
-                className="msg-action"
-                onClick={() => onRetry(message)}
-                disabled={busy || !latest}
-                aria-label={t('chat.message.retryResponse')}
-                title={
-                  busy
-                    ? t('chat.message.stopBeforeRetrying')
-                    : latest
-                      ? t('chat.message.retryResponse')
-                      : t('chat.message.editEarlierPrompt')
-                }
-              >
-                <RotateCwIcon size={14} />
-              </button>
-            )}
-            {!showWorkStatus && message.duration_ms != null && (
-              <span className="msg-duration" title={summarizeWorkDetails(message.duration_ms, false, t)}>
-                <Clock3Icon size={13} aria-hidden="true" />{formatWorkDuration(message.duration_ms, t)}
+        {!streaming && (showReplyMetadata || copyableText.length > 0 || !hideMessageActions) && (
+          <div className="msg-response-footer">
+            {showReplyMetadata && (
+              <span className="msg-duration">
+                {message.duration_ms != null && (
+                  <span className="work-timer" title={summarizeWorkDetails(message.duration_ms, false, t)}>
+                    <Clock3Icon size={13} aria-hidden="true" />{formatWorkDuration(message.duration_ms, t)}
+                  </span>
+                )}
+                {output && <OutputCount output={output} />}
               </span>
             )}
+            <div className="msg-actions">
+              {copyableText && (
+                <CopyAction text={copyableText} label={t('chat.message.copyResponse')} />
+              )}
+              {!hideMessageActions && message.status === 'cancelled' && (
+                <button
+                  type="button"
+                  className="msg-action msg-action-wide"
+                  onClick={onContinue}
+                  disabled={busy || !latest}
+                  aria-label={t('chat.message.continueResponse')}
+                  title={
+                    latest
+                      ? t('chat.message.continueFromStopped')
+                      : t('chat.message.onlyLatestStopped')
+                  }
+                >
+                  <PlayIcon size={14} />
+                  <span>{t('chat.message.continue')}</span>
+                </button>
+              )}
+              {!hideMessageActions && (
+                <button
+                  type="button"
+                  className="msg-action"
+                  onClick={() => onRetry(message)}
+                  disabled={busy || !latest}
+                  aria-label={t('chat.message.retryResponse')}
+                  title={
+                    busy
+                      ? t('chat.message.stopBeforeRetrying')
+                      : latest
+                        ? t('chat.message.retryResponse')
+                        : t('chat.message.editEarlierPrompt')
+                  }
+                >
+                  <RotateCwIcon size={14} />
+                </button>
+              )}
+            </div>
           </div>
         )}
       </div>
@@ -972,18 +994,46 @@ function elapsedSince(createdAt: string): number {
   return Number.isFinite(startedAt) ? Math.max(0, Date.now() - startedAt) : 0
 }
 
+function OutputCount({ output }: { output: MessageOutput }) {
+  const { t, i18n } = useTranslation()
+  const formats = useMemo(() => ({
+    compact: new Intl.NumberFormat(i18n.language, { notation: 'compact', maximumFractionDigits: 1 }),
+    exact: new Intl.NumberFormat(i18n.language),
+  }), [i18n.language])
+  const [shortLabel, exactLabel] = output.kind === 'tokens'
+    ? ['chat.work.outputTokens', 'chat.work.outputTokensExact']
+    : output.kind === 'thinking'
+      ? ['chat.work.thinkingTokens', 'chat.work.thinkingTokensExact']
+      : ['chat.work.receivedCharacters', 'chat.work.receivedCharactersExact']
+  const label = t(shortLabel, {
+    amount: formats.compact.format(output.count),
+  })
+  const exact = t(exactLabel, {
+    amount: formats.exact.format(output.count),
+  })
+  return (
+    <span className="msg-output-count" title={exact}>
+      <span className="sr-only">{exact}</span>
+      {output.kind === 'tokens' && <ArrowDownIcon size={12} aria-hidden="true" />}
+      <bdi aria-hidden="true">{label}</bdi>
+    </span>
+  )
+}
+
 function WorkDetails({
   message,
   parts,
   active,
   thinking,
   waiting,
+  output,
 }: {
   message: Message
   parts: Part[]
   active: boolean
   thinking: boolean
   waiting?: boolean
+  output: MessageOutput | null
 }) {
   const { t } = useTranslation()
   const streaming = message.status === 'streaming'
@@ -1006,15 +1056,16 @@ function WorkDetails({
   const failed = parts.filter(part => part.type === 'tool_call' && part.status === 'failed').length
   const summary = !streaming ? summarizeWorkDetails(duration, false, t)
     : waiting ? t('transcript.waiting')
-      : thinking || liveReasoning ? t('chat.message.thinking')
+      : thinking || liveReasoning || output?.kind === 'thinking' ? t('chat.message.thinking')
         : active ? t('chat.work.working') : t('transcript.responding')
   const title = (
     <>
       {streaming && !waiting ? <ThinkingOrb />
         : waiting ? <CirclePauseIcon size={16} aria-hidden="true" />
           : <ActivityIcon size={16} aria-hidden="true" />}
-      <span>{summary}</span>
+      <span role={timeline.length === 0 && streaming ? 'status' : undefined}>{summary}</span>
       {streaming && <span className="work-timer" aria-hidden="true">{formatWorkDuration(liveDuration, t)}</span>}
+      {output && <OutputCount output={output} />}
       {!open && failed > 0 && (
         <span className="tool-status-label">{t('chat.message.failedCount', { count: failed })}</span>
       )}
@@ -1024,7 +1075,7 @@ function WorkDetails({
   if (timeline.length === 0) {
     return (
       <div className="work-details work-details-static">
-        <div className="work-details-summary" role="status">{title}</div>
+        <div className="work-details-summary">{title}</div>
         {liveReasoning && <WorkStatus part={liveReasoning} active />}
       </div>
     )

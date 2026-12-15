@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { mergeDrafts, type AttachmentDraft } from '../src/renderer/src/attachmentDrafts.ts'
-import { composerShortcut } from '../src/renderer/src/useComposer.ts'
+import { composerGuideShortcut, composerShortcut } from '../src/renderer/src/useComposer.ts'
 
 test('screenshots sharing length and PNG header remain distinct and an exact repeat is skipped', () => {
   const first: AttachmentDraft = {
@@ -25,4 +25,9 @@ test('IME confirmation, held Enter and composing Escape do not submit, select or
   assert.equal(composerShortcut(event), 'Enter')
   assert.equal(composerShortcut({ ...event, key: 'ArrowDown', repeat: true }), 'ArrowDown')
   assert.equal(composerShortcut({ ...event, key: 'Escape' }), 'Escape')
+  assert.equal(composerGuideShortcut(event), false)
+  const steer = { ...event, ctrlKey: true }
+  assert.equal(composerGuideShortcut(steer), true)
+  assert.equal(composerGuideShortcut({ ...steer, isComposing: true }), false)
+  assert.equal(composerGuideShortcut({ ...steer, repeat: true }), false)
 })

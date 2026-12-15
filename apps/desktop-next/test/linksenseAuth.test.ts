@@ -59,8 +59,7 @@ test('createPkcePair produces a valid S256 verifier and challenge', () => {
 test('only a matching cancellation at the fixed callback can end the pending login', async () => {
   const store = new LinkSenseSessionStore(await mkdtemp(path.join(os.tmpdir(), 'linksense-auth-')))
   const calls: string[] = []
-  let client: LinkSenseAuthClient
-  client = new LinkSenseAuthClient(store, {
+  const client = new LinkSenseAuthClient(store, {
     fetcher: async input => {
       calls.push(new URL(String(input)).pathname)
       return json(descriptor)
@@ -94,7 +93,6 @@ test('PKCE login and a separate editor session leave the desktop credential isol
   const calls: string[] = []
   let editorChallenge = ''
   let refreshedBootstrap: Promise<Response> | undefined
-  let client!: LinkSenseAuthClient
 
   const fetcher: typeof fetch = async (input, init) => {
     const url = new URL(String(input))
@@ -153,6 +151,14 @@ test('PKCE login and a separate editor session leave the desktop credential isol
         },
       })
     }
+    if (url.pathname === '/api/v1/me') {
+      assert.equal(init?.method, 'PATCH')
+      assert.deepEqual(JSON.parse(String(init.body)), { running_message_action: 'steer' })
+      return json({ data: {
+        id: user.id, running_message_action: 'steer', avatar_url: null,
+        registration_source: 'organization_invitation', weekly_credit_limit: null,
+      } })
+    }
     if (url.pathname === '/api/v1/desktop/local-model/responses') {
       assert.equal(
         (init?.headers as Record<string, string>).authorization,
@@ -167,7 +173,7 @@ test('PKCE login and a separate editor session leave the desktop credential isol
     throw new Error(`Unexpected request: ${init?.method ?? 'GET'} ${url.pathname}`)
   }
 
-  client = new LinkSenseAuthClient(store, {
+  const client = new LinkSenseAuthClient(store, {
     fetcher,
     now: () => now,
     openExternal: async (url) => {
@@ -206,6 +212,13 @@ test('PKCE login and a separate editor session leave the desktop credential isol
 
   const scope = linkSenseAccountScope(status)
   assert.ok(status.origin && scope)
+  assert.equal(status.user?.runningMessageAction, 'queue')
+  await assert.rejects(client.setRunningMessageAction('steer', 'other account'), { name: 'LinkSenseSessionExpiredError' })
+  await assert.rejects(client.setRunningMessageAction('unknown', scope))
+  assert.equal(calls.filter(call => call === 'PATCH /api/v1/me').length, 0)
+  await client.setRunningMessageAction('steer', scope)
+  assert.equal(client.status().user?.runningMessageAction, 'steer')
+  assert.equal(client.status().user?.email, 'user@example.com')
   const editor = await client.createEditorSession(status.origin, scope, AbortSignal.timeout(1_000))
   assert.equal(editor, editorToken)
   assert.equal((await store.load())?.refreshToken, rotatedRefreshToken)

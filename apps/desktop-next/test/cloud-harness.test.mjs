@@ -41,7 +41,12 @@ test('desktop follows the assigned cloud agent across setup, drafts and running 
   await page.evaluate(() => localStorage.setItem('linksense.language', 'en-US'))
   const open = async query => {
     await page.goto(new URL('cloud-preview.html?' + query, page.url()).href)
-    await page.locator('.cloud-workspace').waitFor()
+    try {
+      await page.locator('.cloud-workspace').waitFor()
+    } catch (error) {
+      if (errors.length) throw new Error(errors.join('\n'), { cause: error })
+      throw error
+    }
   }
   const name = page.locator('.session-agent')
   const input = page.locator('.cloud-composer-input')
@@ -68,11 +73,42 @@ test('desktop follows the assigned cloud agent across setup, drafts and running 
   assert.equal(await input.inputValue(), unsent)
   await open('server=claude&legacy')
   await name.filter({ hasText: 'Codex' }).waitFor()
+  const sessionFooter = page.getByRole('region', { name: 'Session status', exact: true })
+  await sessionFooter.getByText('Cloud fixture project', { exact: true }).waitFor()
+  await sessionFooter.getByText('Preview', { exact: true }).waitFor()
+  assert.match(await sessionFooter.locator('.session-footer-tokens').getAttribute('title'), /15,326 input.*801 output/)
+  await page.locator('.msg-assistant').getByTitle('Output tokens this reply · 42', { exact: true }).waitFor()
+  const title = page.locator('.main-title')
+  await title.getByRole('button').click()
+  const rename = page.getByRole('dialog', { name: 'Rename chat', exact: true })
+  const nameField = rename.getByRole('textbox', { name: 'Chat name', exact: true })
+  assert.equal(await nameField.inputValue(), 'Desktop architecture review')
+  await nameField.fill('A revised cloud task')
+  await nameField.press('Enter')
+  await rename.getByRole('alert').waitFor()
+  assert.equal(await nameField.inputValue(), 'A revised cloud task')
+  await nameField.press('Enter')
+  await rename.waitFor({ state: 'hidden' })
+  assert.equal(await title.textContent(), 'A revised cloud task')
+  const contextRing = page.getByRole('button', { name: 'Context 56k / 200k (28%)', exact: true })
+  await contextRing.click()
+  const context = page.getByRole('dialog', { name: 'Context window', exact: true })
+  await context.getByText('56k / 200k (28%)', { exact: true }).waitFor()
+  assert.equal(await context.locator('.context-usage-breakdown').count(), 0)
+  await page.keyboard.press('Escape')
+  await context.waitFor({ state: 'hidden' })
   const dock = page.locator('.workspace-shell > .docked-review')
   const review = page.getByRole('button', { name: 'Task review', exact: true })
   assert.equal(await dock.count(), 0)
   await review.click()
   await dock.getByText('review.md', { exact: true }).waitFor()
+  await dock.getByRole('button', { name: /layout\.ts/ }).click()
+  const diff = page.getByRole('dialog', { name: 'File changes', exact: true })
+  await diff.getByText('No diff preview is available for this edit.', { exact: true }).waitFor()
+  assert.equal(await diff.locator('.change-counts').count(), 0)
+  assert.equal(await diff.getByRole('button', { name: 'Open current file' }).count(), 0)
+  await page.keyboard.press('Escape')
+  await diff.waitFor({ state: 'detached' })
   assert.equal(await dock.locator('.project-directory').count(), 0)
   const window = await app.browserWindow(page)
   await window.evaluate(win => win.setSize(730, 650))
@@ -88,8 +124,53 @@ test('desktop follows the assigned cloud agent across setup, drafts and running 
   await dock.waitFor({ state: 'detached' })
   await open('server=pi&assigned=claude&running')
   await name.filter({ hasText: 'Claude Agent' }).waitFor()
-  await input.fill('Wait for Claude')
-  assert.ok(await send.isDisabled())
+  assert.equal(await sessionFooter.getByText('Cloud fixture project').count(), 0)
+  assert.equal(await page.locator('.context-usage-trigger').count(), 0, 'Do not show a context reading from another task or runtime')
+  await page.evaluate(() => {
+    const api = window.linksense
+    const load = api.linksenseCloudGet
+    window.interrupts = []
+    api.linksenseCloudInterrupt = async (conversation, turn) => { window.interrupts.push({ conversation, turn }) }
+    let queue = []
+    api.linksenseCloudGet = async id => ({ ...await load(id), queuedMessages: queue })
+    api.linksenseCloudQueue = async ({ text }) => {
+      queue = [{ id: crypto.randomUUID(), text, status: 'waiting_previous_turn', attachmentCount: 0, canRecall: true }]
+    }
+    api.linksenseCloudQueueAction = async ({ pendingId, action }) => {
+      if (action !== 'recall' || queue[0]?.id !== pendingId) throw new Error('Unknown queue entry')
+      const text = queue[0].text
+      queue = []
+      return { text, priorityCapabilityIds: [], knowledgeBaseIds: [] }
+    }
+  })
+  await input.fill('After Claude finishes')
+  assert.equal(await send.getAttribute('aria-label'), 'Queue for the next turn')
+  await page.getByRole('button', { name: 'Send options' }).click()
+  assert.ok(await page.getByRole('menuitem', { name: /^Guide the current turn/ }).isDisabled())
+  await page.keyboard.press('Escape')
+  await input.press('Control+Enter')
+  assert.equal(await input.inputValue(), 'After Claude finishes')
+  await input.press('Enter')
+  const queue = page.getByRole('region', { name: 'Queued messages' })
+  await queue.getByText('After Claude finishes').waitFor()
+  await queue.getByRole('button', { name: 'Return to composer' }).click()
+  await queue.waitFor({ state: 'detached' })
+  assert.equal(await input.inputValue(), 'After Claude finishes')
+  const stop = page.locator('.cloud-stop')
+  await page.getByRole('button', { name: 'Task review', exact: true }).click()
+  const reviewPane = page.locator('.docked-review')
+  await reviewPane.getByRole('button', { name: 'Hide preview panel' }).focus()
+  await page.keyboard.press('Escape')
+  await reviewPane.waitFor({ state: 'detached' })
+  assert.deepEqual(await page.evaluate(() => window.interrupts), [])
+  await stop.focus()
+  await page.keyboard.press('Escape')
+  await page.waitForFunction(() => window.interrupts.length === 1)
+  assert.deepEqual(await page.evaluate(() => window.interrupts), [{
+    conversation: '00000000-0000-4000-8000-000000000102',
+    turn: '00000000-0000-4000-8000-000000000201',
+  }])
+  assert.equal(await input.inputValue(), 'After Claude finishes')
   await open('server=claude&minimal')
   await page.locator('.cloud-draft-agent').waitFor()
   await input.fill('Keep my text')
@@ -98,7 +179,7 @@ test('desktop follows the assigned cloud agent across setup, drafts and running 
   assert.ok(await send.isDisabled())
   await input.press('Enter')
   assert.equal(await input.inputValue(), 'Keep my text')
-  assert.equal(await name.count(), 0)
+  await name.filter({ hasText: 'Claude Agent' }).waitFor()
   await open('server=pi&setup')
   await page.locator('.cloud-gate').waitFor()
   assert.equal(await input.count(), 0)
@@ -106,13 +187,23 @@ test('desktop follows the assigned cloud agent across setup, drafts and running 
   await name.filter({ hasText: 'Codex' }).waitFor()
   await open('server=dsh&assigned=pi&running')
   await name.filter({ hasText: 'Pi' }).waitFor()
+  await page.evaluate(() => {
+    window.calls = []
+    window.linksense.linksenseCloudSteer = async input => { window.calls.push(input.text) }
+  })
   await input.fill('Guide this turn')
-  assert.ok(await send.isEnabled())
+  assert.equal(await send.getAttribute('aria-label'), 'Queue for the next turn')
+  await input.press('Control+Enter')
+  await page.waitForFunction(() => window.calls.length === 1)
+  assert.deepEqual(await page.evaluate(() => window.calls), ['Guide this turn'])
   for (const query of ['server=codex&assigned=pi&running&plan', 'server=pi&assigned=dsh&running']) {
     await open(query)
     await name.waitFor()
     await input.fill('Wait for this turn')
-    assert.ok(await send.isDisabled())
+    assert.equal(await send.getAttribute('aria-label'), 'Queue for the next turn')
+    await page.getByRole('button', { name: 'Send options' }).click()
+    assert.ok(await page.getByRole('menuitem', { name: /^Guide the current turn/ }).isDisabled())
+    await page.keyboard.press('Escape')
   }
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(780, 660))
   await open('server=pi&assigned=dsh')

@@ -1,4 +1,4 @@
-import { BellIcon, ChevronRightIcon, LanguagesIcon } from 'lucide-react'
+import { ChevronRightIcon } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
@@ -7,13 +7,22 @@ import {
   type NotificationPreferences,
 } from '../../shared/notification-preferences'
 import { LanguageSetting } from './LanguageSetting'
-import { SettingsSection } from './SettingsSection'
+import { SettingsSection, SettingsSelect } from './SettingsSection'
+import type { RunningMessageAction } from '../../shared/linksense'
+import { runningMessageActions } from './useComposer'
 
-export function GeneralSettings({ signedIn, onOpen }: { signedIn: boolean; onOpen(): void }) {
+export function GeneralSettings({ signedIn, onOpen, runningMessageAction, onRunningMessageActionChange }: {
+  signedIn: boolean
+  onOpen(): void
+  runningMessageAction: RunningMessageAction
+  onRunningMessageActionChange: (action: RunningMessageAction) => Promise<void>
+}) {
   const { t } = useTranslation()
   const [notifications, setNotifications] = useState<NotificationPreferences | null>(null)
   const [saving, setSaving] = useState<NotificationKind | null>(null)
   const [error, setError] = useState(false)
+  const [savingAction, setSavingAction] = useState<RunningMessageAction | null>(null)
+  const [actionError, setActionError] = useState(false)
 
   useEffect(() => {
     let active = true
@@ -37,13 +46,25 @@ export function GeneralSettings({ signedIn, onOpen }: { signedIn: boolean; onOpe
     }
   }
 
+  const changeAction = async (action: RunningMessageAction) => {
+    if (savingAction || action === runningMessageAction) return
+    setSavingAction(action)
+    setActionError(false)
+    try {
+      await onRunningMessageActionChange(action)
+    } catch {
+      setActionError(true)
+    } finally {
+      setSavingAction(null)
+    }
+  }
+
   return (
     <>
       <SettingsSection
         id="settings-language-heading"
         title={t('appearance.language')}
         description={t('appearance.languageDescription')}
-        icon={LanguagesIcon}
       >
         <div className="settings-card">
           <div className="settings-row">
@@ -64,10 +85,36 @@ export function GeneralSettings({ signedIn, onOpen }: { signedIn: boolean; onOpe
         </div>
       </SettingsSection>
       <SettingsSection
+        id="settings-message-delivery-heading"
+        title={t('app.chat')}
+      >
+        <div className="settings-card">
+          <div className="settings-row">
+            <div className="settings-copy">
+              <label htmlFor="settings-running-message-action"><strong>{t('runningMessages.preference')}</strong></label>
+              <span id="settings-running-message-description">{t('runningMessages.preferenceDescription')}</span>
+            </div>
+            <SettingsSelect
+              id="settings-running-message-action"
+              aria-describedby="settings-running-message-description"
+              aria-busy={savingAction !== null}
+              disabled={savingAction !== null}
+              value={savingAction ?? runningMessageAction}
+              onChange={event => {
+                const value = event.currentTarget.value
+                if (value === 'queue' || value === 'steer') void changeAction(value)
+              }}
+            >
+              {runningMessageActions.map(action => <option key={action} value={action}>{t(`runningMessages.${action}`)}</option>)}
+            </SettingsSelect>
+          </div>
+          {actionError && <div className="settings-inline-error" role="alert">{t('runningMessages.preferenceFailed')}</div>}
+        </div>
+      </SettingsSection>
+      <SettingsSection
         id="settings-notification-heading"
         title={t('settings.notifications.title')}
         description={t('settings.notifications.description')}
-        icon={BellIcon}
       >
         <div className="settings-card">
           {notificationKinds.map(kind => (

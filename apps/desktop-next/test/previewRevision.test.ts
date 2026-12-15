@@ -3,7 +3,7 @@ import test from 'node:test'
 import i18next from 'i18next'
 import { enUS } from '../src/renderer/src/i18n/en-US.ts'
 import { zhCN } from '../src/renderer/src/i18n/zh-CN.ts'
-import { appendRevisionRequest, previewExcerpt, revisionRequest } from '../src/renderer/src/previewRevision.ts'
+import { appendRevisionRequest, diffReviewRequest, previewExcerpt, revisionRequest } from '../src/renderer/src/previewRevision.ts'
 
 const i18n = i18next.createInstance()
 await i18n.init({
@@ -32,4 +32,16 @@ test('blank feedback is rejected and oversized excerpts are explicitly bounded w
   assert.equal(previewExcerpt('   '), '')
   assert.equal(previewExcerpt('a'.repeat(3999) + '💡' + 'end'), 'a'.repeat(3999) + '…')
   assert.equal(previewExcerpt('short'), 'short')
+})
+
+test('diff feedback preserves the old and new source locations and skips blank notes', () => {
+  const request = diffReviewRequest([
+    { file: 'src/old.ts', side: 'old', line: 7, text: '  oldCall()', feedback: 'Keep the guard' },
+    { file: 'src/new.ts', side: 'new', line: 12, text: '  newCall()', feedback: '  Add coverage  ' },
+    { file: 'skipped.ts', side: 'new', line: 1, text: '', feedback: ' ' },
+  ], i18n.t)
+  assert.match(request, /"src\/old\.ts" · old line 7\n"  oldCall\(\)"\nKeep the guard/)
+  assert.match(request, /"src\/new\.ts" · new line 12\n"  newCall\(\)"\nAdd coverage/)
+  assert.doesNotMatch(request, /skipped\.ts/)
+  assert.equal(diffReviewRequest([], i18n.t), '')
 })

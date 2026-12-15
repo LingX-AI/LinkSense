@@ -90,6 +90,21 @@ test('the provider name placeholder uses DeepSeek in every locale', () => {
   }
 })
 
+test('file review counts resolve in all desktop languages and the default fallback', async () => {
+  const i18n = createInstance()
+  await i18n.init({
+    lng: 'zh-CN', fallbackLng: 'zh-CN',
+    resources: Object.fromEntries(Object.entries(messagesByLocale).map(([locale, translation]) => [locale, { translation }])),
+  })
+  for (const locale of Object.keys(messagesByLocale)) {
+    const t = i18n.getFixedT(locale, 'translation', 'changeReview')
+    assert.match(t('files', { count: 1 }), /1/u, locale)
+    assert.match(t('files', { count: 5 }), /5/u, locale)
+    assert.match(t('knownLineCounts', { added: '7', removed: '2' }), /7.*2/u, locale)
+  }
+  assert.equal(i18n.getFixedT('unknown')('changeReview.files', { count: 5 }), '5 个文件有改动')
+})
+
 test('the API key control has distinct reveal and conceal labels in every locale', () => {
   for (const [locale, { models }] of Object.entries(messagesByLocale)) {
     assert.match(models.showApiKey, /API/, locale)

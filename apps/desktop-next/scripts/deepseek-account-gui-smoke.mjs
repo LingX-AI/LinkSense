@@ -1,6 +1,6 @@
 // Run after pnpm build on macOS or Linux. A temporary dsh speaks ACP over stdio.
 // The packaged app can be exercised by passing its executable as the first argument.
-/* global window, localStorage */
+/* global window, document, localStorage */
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
 import { chmod, copyFile, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
@@ -26,6 +26,8 @@ try {
     env: {
       PATH: bin, SHELL: '/usr/bin/false', HOME: home, USERPROFILE: home, CI: 'true',
       LINKSENSE_CODEX_BIN: fixtureCodex,
+      LINKSENSE_CLAUDE_BIN: join(bin, 'missing-claude'),
+      LINKSENSE_PI_BIN: join(bin, 'missing-pi'),
       LINKSENSE_DATA_DIR: profile, CODEX_HOME: join(home, '.codex'), DSH_HOME: join(home, '.dsh'),
     },
   })
@@ -84,7 +86,7 @@ try {
   const choices = page.locator('.mp-model-list button')
   await choices.first().waitFor()
   assert.equal(await choices.count(), 2)
-  assert.equal(await page.locator('.mp-effort').count(), 1)
+  assert.equal(await page.locator('.mp-effort-trigger').count(), 1)
   await choices.filter({ hasText: 'Account Two' }).click()
   await trigger.filter({ hasText: 'Account Two' }).waitFor()
   await page.keyboard.press('Escape')
@@ -94,9 +96,17 @@ try {
   await trigger.filter({ hasText: 'Account Two' }).waitFor()
   const agentPicker = page.locator('.task-agent-picker')
   await agentPicker.filter({ hasText: 'DeepSeek Harness' }).waitFor()
-  await agentPicker.getByRole('button').click()
+  const agentTrigger = agentPicker.getByRole('button')
+  const host = await app.browserWindow(page)
+  await host.evaluate(win => win.setContentSize(900, 700))
+  await agentTrigger.press('Enter')
   const menu = page.locator('[role=menu][data-trigger="task-agent-picker"]')
-  await menu.getByText('DeepSeek Harness', { exact: true }).waitFor()
+  const selectedAgent = menu.getByRole('menuitemradio', { name: 'DeepSeek Harness', exact: true })
+  await selectedAgent.waitFor()
+  assert.equal(await selectedAgent.getAttribute('aria-checked'), 'true')
+  await menu.getByText('Setup required', { exact: true }).waitFor()
+  assert.deepEqual(await menu.locator('.popover-item-label').evaluateAll(rows =>
+    rows.filter(row => row.scrollWidth > row.clientWidth).map(row => row.textContent)), [])
   const triggerBox = await agentPicker.boundingBox()
   const menuBox = await menu.boundingBox()
   const height = await page.evaluate(() => window.innerHeight)
@@ -105,6 +115,28 @@ try {
     assert.ok(menuBox.y >= triggerBox.y + triggerBox.height, 'keep the draft visible when space is available below')
   }
   await page.keyboard.press('Escape')
+  await menu.waitFor({ state: 'hidden' })
+  assert.ok(await agentTrigger.evaluate(button => button === document.activeElement))
+  await agentTrigger.press('Enter')
+  await selectedAgent.press('Enter')
+  await menu.waitFor({ state: 'hidden' })
+  assert.ok(await input.evaluate(field => field === document.activeElement))
+  assert.equal(await input.inputValue(), 'Account-only request')
+  await host.evaluate(win => win.setContentSize(780, 570))
+  await agentTrigger.click()
+  const setupAction = menu.getByRole('menuitem', { name: /Claude Code/ })
+  await setupAction.waitFor()
+  const narrowBounds = await menu.boundingBox()
+  const viewport = await page.evaluate(() => ({ width: window.innerWidth, height: window.innerHeight }))
+  assert.ok(narrowBounds && narrowBounds.x >= 0 && narrowBounds.y >= 0 &&
+    narrowBounds.x + narrowBounds.width <= viewport.width && narrowBounds.y + narrowBounds.height <= viewport.height)
+  await setupAction.press('Enter')
+  const setup = page.getByRole('dialog', { name: 'Claude Code', exact: true })
+  await setup.waitFor()
+  await page.keyboard.press('Escape')
+  await setup.waitFor({ state: 'hidden' })
+  await menu.waitFor({ state: 'hidden' })
+  assert.match(await agentTrigger.innerText(), /DeepSeek Harness/)
   assert.equal(await input.inputValue(), 'Account-only request')
   await send.click()
   await page.getByText('account-reply', { exact: true }).first().waitFor()

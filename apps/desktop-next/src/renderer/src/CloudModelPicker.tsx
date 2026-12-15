@@ -9,10 +9,10 @@ export function CloudModelPicker({ models, disabled }: {
 }) {
   const { t, i18n } = useTranslation()
   const { preference, loading, saving, error, select, reload } = models
-  const selected = preference?.models.find(model => model.id === preference.selected_model)
+  const selected = preference?.models.find(model => model.enabled && model.id === preference.selected_model)
   const status = error ? t(`chat.model.${error}`)
     : loading ? t('cloud.list.loadingMore') : !selected ? t('chat.model.unconfigured') : undefined
-  const choices = useMemo(() => preference?.configured ? preference.models.map(model => ({
+  const choices = useMemo(() => preference?.configured ? preference.models.filter(model => model.enabled).map(model => ({
     value: model.id,
     name: model.display_name,
     supportsImageInput: model.supports_image_input,

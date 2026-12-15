@@ -19,6 +19,7 @@ export function KeyboardShortcuts({ onCycle }: { onCycle: (direction: 1 | -1) =>
     [t('chat.model.effort'), modifier, 'Shift', menuKeys.effort],
     [t('start.permissionLabel'), modifier, 'Shift', menuKeys.permission],
     [t('workspace.reviewTitle'), modifier, 'Shift', menuKeys.review],
+    [t('runningMessages.steer'), 'Ctrl', 'Enter'],
     [t('workspace.stop'), 'Esc'],
     [t('workspace.shortcuts'), modifier, '/'],
   ]
@@ -30,8 +31,15 @@ export function KeyboardShortcuts({ onCycle }: { onCycle: (direction: 1 | -1) =>
       dialog.current?.showModal()
       return
     }
-    if (action === 'previous' || action === 'next') {
+    if (action === 'previous' || action === 'next' || action === 'stop') {
       if (document.querySelector('[role=menu], [data-popup-open], .inline-editor')) return
+      if (action === 'stop') {
+        const stop = document.querySelector<HTMLButtonElement>('main:not([inert]) button:enabled[aria-keyshortcuts="Escape"]')
+        if (!stop?.getClientRects().length) return
+        event.preventDefault()
+        stop.click()
+        return
+      }
       event.preventDefault()
       onCycle(action === 'next' ? 1 : -1)
       return
@@ -51,7 +59,10 @@ export function KeyboardShortcuts({ onCycle }: { onCycle: (direction: 1 | -1) =>
       requestAnimationFrame(() => {
         const id = button.getAttribute('aria-controls')
         if (!id || button.ariaExpanded !== 'true') return
-        document.getElementById(id)?.querySelector<HTMLElement>('.mp-effort :is(input, select):enabled')?.focus()
+        const effort = document.getElementById(id)?.querySelector<HTMLButtonElement>('.mp-effort-trigger:enabled')
+        if (!effort || effort.ariaExpanded === 'true') return
+        effort.focus({ preventScroll: true })
+        effort.click()
       })
     }
   })

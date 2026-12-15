@@ -4,17 +4,41 @@ import {
   useState,
   type DragEvent,
 } from 'react'
+import type { RunningMessageAction } from '../../shared/linksense'
+
+export type MessageDelivery = 'send' | RunningMessageAction
+export const runningMessageActions = ['queue', 'steer'] as const satisfies readonly RunningMessageAction[]
+export const runningMessageActionKey = 'linksense.running-message-action'
+
+export function runningMessageDelivery(
+  running: boolean,
+  preference: RunningMessageAction,
+  canSteer: boolean,
+  override?: RunningMessageAction,
+): MessageDelivery | null {
+  if (!running) return override ? null : 'send'
+  if (override === 'steer') return canSteer ? 'steer' : null
+  return (override ?? preference) === 'steer' && canSteer ? 'steer' : 'queue'
+}
 
 type ComposerKey = Pick<KeyboardEvent, 'key' | 'keyCode' | 'isComposing' | 'defaultPrevented'
   | 'repeat' | 'ctrlKey' | 'metaKey' | 'altKey' | 'shiftKey'>
 
+function acceptsComposerShortcut(event: ComposerKey) {
+  return !event.defaultPrevented && !event.isComposing && event.keyCode !== 229 &&
+    !event.shiftKey && !event.altKey && !event.metaKey
+}
+
 // Match LinkSense Web's plain Enter shortcut, including the final IME candidate key.
 export function composerShortcut(event: ComposerKey) {
-  if (event.defaultPrevented || event.isComposing || event.keyCode === 229 ||
-      event.shiftKey || event.altKey || event.metaKey || event.ctrlKey) return null
+  if (!acceptsComposerShortcut(event) || event.ctrlKey) return null
   if (event.key === 'ArrowUp' || event.key === 'ArrowDown') return event.key
   if (event.repeat) return null
   return event.key === 'Enter' || event.key === 'Escape' ? event.key : null
+}
+
+export function composerGuideShortcut(event: ComposerKey): boolean {
+  return acceptsComposerShortcut(event) && event.ctrlKey && !event.repeat && event.key === 'Enter'
 }
 
 /** Several independent paste/drop batches can settle in a different order. */
@@ -99,7 +123,7 @@ export function useComposerDrop({ disabled, onFiles }: DropOptions) {
 interface SubmissionOptions {
   /** Content and mode are ready; submitting itself is handled by this hook. */
   enabled: boolean
-  onSend: () => Promise<boolean>
+  onSend: (override?: RunningMessageAction) => Promise<boolean>
 }
 
 /** Shared single-flight send behavior for local and cloud composers. */
@@ -110,12 +134,12 @@ export function useComposerSubmission({
   const [submitting, setSubmitting] = useState(false)
   const inFlight = useRef(false)
 
-  const submit = useCallback(async (): Promise<boolean> => {
+  const submit = useCallback(async (override?: RunningMessageAction): Promise<boolean> => {
     if (!enabled || inFlight.current) return false
     inFlight.current = true
     setSubmitting(true)
     try {
-      return await onSend()
+      return await onSend(override)
     } finally {
       inFlight.current = false
       setSubmitting(false)

@@ -302,6 +302,20 @@ export interface ChatDone {
   _meta?: Record<string, unknown>
 }
 
+export interface ChatStarted {
+  task_id: string
+  assistant_message_id: string
+  user_message_id: string
+  pending_id: string | null
+}
+
+export interface LocalQueuedMessage {
+  id: string
+  text: string
+  attachment_count: number
+  paused: boolean
+}
+
 export interface AgentStatus {
   task_id: string
   agent: AgentId
@@ -456,6 +470,10 @@ export interface LinkSenseApi {
   saveImage(image: { mimeType: string; data: string; suggestedName?: string }): Promise<boolean>
   /** Open a trusted HTTPS setup page in the user's default browser. */
   openExternal(url: string): Promise<void>
+  openWebPage(url: string): Promise<void>
+  inAppBrowserState(): Promise<import('./in-app-browser').DesktopBrowserState | null>
+  onInAppBrowserState(callback: (state: import('./in-app-browser').DesktopBrowserState) => void): () => void
+  inAppBrowser(command: import('./in-app-browser').DesktopBrowserCommand): Promise<void>
   canLeaveSettings(): Promise<boolean>
   onSettingsSearch(callback: () => void): () => void
   onInlineEditorFailed(callback: (id: string) => void): () => void
@@ -470,10 +488,6 @@ export interface LinkSenseApi {
   /** Resolve inside the Task's execution cwd, determined by Core (including projectless Chats). */
   resolveProjectFile(
     taskId: string,
-  openWebPage(url: string): Promise<void>
-  inAppBrowserState(): Promise<import('./in-app-browser').DesktopBrowserState | null>
-  onInAppBrowserState(callback: (state: import('./in-app-browser').DesktopBrowserState) => void): () => void
-  inAppBrowser(command: import('./in-app-browser').DesktopBrowserCommand): Promise<void>
     reference: ProjectFileReference,
   ): Promise<ResolvedProjectFile | null>
   inspectProjectFile(
@@ -498,6 +512,7 @@ export interface LinkSenseApi {
   inspectLinkSenseInstance(origin: string): Promise<LinkSenseInstance>
   /** Current native LinkSense session; never contains tokens. */
   linksenseStatus(): Promise<import('./linksense').LinkSenseConnectionState>
+  linksenseSetRunningMessageAction(action: import('./linksense').RunningMessageAction, accountScope: string): Promise<import('./linksense').LinkSenseConnectionState>
   desktopHandoffStatus(taskId?: string): Promise<import('./linksense').DesktopHandoffState>
   setDesktopHandoffAgents(agents: AgentId[]): Promise<void>
   setDesktopHandoffEnabled(enabled: boolean): Promise<import('./linksense').DesktopHandoffState>
@@ -552,9 +567,18 @@ export interface LinkSenseApi {
   }): Promise<import('./linksense').LinkSenseCloudConversationPage>
   linksenseCloudCreate(): Promise<import('./linksense').LinkSenseCloudConversation>
   linksenseCloudMarkRead(conversationId: string, accountScope: string): Promise<boolean>
+  linksenseCloudRename(
+    conversationId: string,
+    title: string,
+    accountScope: string,
+  ): Promise<import('./linksense').LinkSenseCloudConversation>
   linksenseCloudGet(
     conversationId: string,
   ): Promise<import('./linksense').LinkSenseCloudDetail>
+  linksenseCloudSessionStats(
+    conversationId: string,
+    accountScope: string,
+  ): Promise<import('@linksense/shared').ConversationSessionStats | null>
   linksenseCloudModelPreference(
     target: import('./model-providers').LinkSenseCloudModelTarget,
   ): Promise<import('./model-providers').LinkSenseCloudModelResult>
@@ -565,6 +589,8 @@ export interface LinkSenseApi {
     input: import('./linksense').LinkSenseCloudSendInput,
   ): Promise<import('./linksense').LinkSenseCloudSendReceipt>
   linksenseCloudSteer(input: import('./linksense').LinkSenseCloudSteerInput): Promise<void>
+  linksenseCloudQueue(input: import('./linksense').LinkSenseCloudSendInput): Promise<void>
+  linksenseCloudQueueAction(input: import('./linksense').CloudQueueAction): Promise<import('./linksense').CloudRecalledMessage | null>
   linksenseCloudInterrupt(conversationId: string, turnId: string): Promise<void>
   linksenseCloudRespondToInput(
     conversationId: string,

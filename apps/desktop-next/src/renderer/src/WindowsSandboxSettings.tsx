@@ -1,5 +1,4 @@
 import { useEffect, useState } from 'react'
-import { ShieldCheckIcon } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import type { WindowsSandboxStatus } from '../../shared/protocol'
 import { SettingsSection } from './SettingsSection'
@@ -31,7 +30,7 @@ export function WindowsSandboxSettings() {
   }
 
   return (
-    <SettingsSection id="settings-windows-sandbox" icon={ShieldCheckIcon}
+    <SettingsSection id="settings-windows-sandbox"
       title={t('settings.windowsSandbox.heading')} description={t('settings.windowsSandbox.description')}>
       <div className="settings-card windows-sandbox" aria-busy={busy} data-status={status}>
         <div className="settings-row">

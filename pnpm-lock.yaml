@@ -670,6 +670,9 @@ importers:
       '@zip.js/zip.js':
         specifier: 2.25.0
         version: 2.25.0
+      diff:
+        specifier: 8.0.4
+        version: 8.0.4
       electron:
         specifier: ^44.1.1
         version: 44.12.2(supports-color@8.1.1)

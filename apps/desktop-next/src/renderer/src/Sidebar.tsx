@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
@@ -14,12 +15,13 @@ import {
 import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
 import {
-  ArrowLeftIcon, ChevronsUpDown as IconSort, Ellipsis as IconMore, Folder as IconFolder,
+  ArrowLeftIcon, ChevronRight, ChevronsUpDown as IconSort, Ellipsis as IconMore, Folder as IconFolder,
+  Clock3, ListFilter,
   MessageSquare as IconChat, Monitor as IconDesktop, Pencil as IconEdit, Plus as IconPlus,
   Settings2 as IconSettings, Trash2 as IconTrash, X as IconClose,
 } from 'lucide-react'
 import type { Project, Task } from '../../shared/protocol'
-import { attentionGroups, mergeRecentTasks } from './taskStart'
+import { mergeRecentTasks, tasksNeedingInput } from './taskStart'
 import { LocationIcon } from './ExecutionModeSwitch'
 import type { CloudHistory } from './useCloudHistory'
 import { ContextMenu, Menu, type MenuEntry } from './Menu'
@@ -29,7 +31,6 @@ import { KeyboardShortcuts } from './KeyboardShortcuts'
 import { TaskSearch } from './TaskSearch'
 
 type SortMode = 'recent' | 'name'
-type ChatRenameEditor = { id: string; original: string; name: string; saving: boolean }
 type Confirming = { type: 'project' | 'task'; id: string; name: string }
 type ProjectEditor = { project: Project; name: string; path: string; saving: boolean }
 type ItemContextMenu = {
@@ -47,6 +48,7 @@ type SidebarPreview = SidebarPreviewContent & { left: number; top: number }
 
 const SORT_KEY = 'linksense.sidebar.sort'
 const COLLAPSED_PROJECTS_KEY = 'linksense.sidebar.collapsed-projects'
+const COLLAPSED_SECTIONS_KEY = 'linksense.sidebar.collapsed-sections'
 const SIDEBAR_WIDTH_KEY = 'linksense.sidebar.width'
 const SIDEBAR_DEFAULT_WIDTH = 248
 const SIDEBAR_MIN_WIDTH = 220
@@ -67,13 +69,37 @@ function readSidebarWidth() {
   }
 }
 
-function readCollapsedProjects() {
+function readCollapsedItems(key: string) {
   try {
-    const value: unknown = JSON.parse(localStorage.getItem(COLLAPSED_PROJECTS_KEY) ?? '[]')
+    const value: unknown = JSON.parse(localStorage.getItem(key) ?? '[]')
     return new Set(Array.isArray(value) ? value.filter((id): id is string => typeof id === 'string') : [])
   } catch {
     return new Set<string>()
   }
+}
+
+function SidebarSection({ label, className, expanded, onToggle, actions, children }: {
+  label: string
+  className?: string
+  expanded: boolean
+  onToggle: () => void
+  actions?: ReactNode
+  children: ReactNode
+}) {
+  const contentId = useId()
+  return (
+    <section aria-label={label} className={className}>
+      <div className="section-head">
+        <button type="button" className="sidebar-section-toggle" aria-controls={contentId}
+          aria-expanded={expanded} onClick={onToggle}>
+          <ChevronRight size={13} aria-hidden="true" />
+          <span>{label}</span>
+        </button>
+        {actions}
+      </div>
+      <div id={contentId} hidden={!expanded}>{children}</div>
+    </section>
+  )
 }
 
 function readSort(): SortMode {
@@ -138,6 +164,7 @@ interface Props {
   /** Project the new chat lives in; highlighted while `draft`. */
   draftProjectId: string | null
   onNewChat: () => void
+  onNewProjectChat: (projectId: string) => void
   cloudHistory: CloudHistory
   selectedCloudId: string | null
   account: string | null
@@ -148,7 +175,7 @@ interface Props {
   onAddProject: () => void
   onUpdateProject: (id: string, name: string, path: string) => Promise<void>
   onDeleteProject: (id: string) => Promise<void>
-  onRenameTask: (id: string, title: string) => Promise<void>
+  onRenameChat: (location: 'local' | 'cloud', id: string, title: string) => void
   onDeleteTask: (id: string) => Promise<void>
 }
 
@@ -175,6 +202,7 @@ export function Sidebar({
   draft,
   draftProjectId,
   onNewChat,
+  onNewProjectChat,
   cloudHistory,
   selectedCloudId,
   account,
@@ -185,13 +213,15 @@ export function Sidebar({
   onAddProject,
   onUpdateProject,
   onDeleteProject,
-  onRenameTask,
+  onRenameChat,
   onDeleteTask,
 }: Props) {
   const { t } = useTranslation()
   const [sort, setSort] = useState<SortMode>(readSort)
-  const [collapsedProjects, setCollapsedProjects] = useState(readCollapsedProjects)
-  const [chatRename, setChatRename] = useState<ChatRenameEditor | null>(null)
+  const [collapsedProjects, setCollapsedProjects] = useState(() => readCollapsedItems(COLLAPSED_PROJECTS_KEY))
+  const [collapsedSections, setCollapsedSections] = useState(() => readCollapsedItems(COLLAPSED_SECTIONS_KEY))
+  const recentsExpanded = !collapsedSections.has('recents')
+  const projectsExpanded = !collapsedSections.has('projects')
   const [projectEditor, setProjectEditor] = useState<ProjectEditor | null>(null)
   const [confirming, setConfirming] = useState<Confirming | null>(null)
   const [deleting, setDeleting] = useState(false)
@@ -323,16 +353,15 @@ export function Sidebar({
   )
 
   useEffect(() => {
-    if (!confirming && !projectEditor && !chatRename) return
+    if (!confirming && !projectEditor) return
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return
       if (confirming && !deleting) setConfirming(null)
       else if (projectEditor && !projectEditor.saving) setProjectEditor(null)
-      else if (chatRename && !chatRename.saving) setChatRename(null)
     }
     document.addEventListener('keydown', onKeyDown)
     return () => document.removeEventListener('keydown', onKeyDown)
-  }, [chatRename, confirming, deleting, projectEditor])
+  }, [confirming, deleting, projectEditor])
 
   useEffect(() => {
     const dismiss = () => hideSidebarPreview()
@@ -375,6 +404,20 @@ export function Sidebar({
     })
   }
 
+  const toggleSection = (section: 'recents' | 'projects') => {
+    hideSidebarPreview()
+    setItemContextMenu(null)
+    const next = new Set(collapsedSections)
+    if (next.has(section)) next.delete(section)
+    else next.add(section)
+    setCollapsedSections(next)
+    try {
+      localStorage.setItem(COLLAPSED_SECTIONS_KEY, JSON.stringify([...next]))
+    } catch {
+      // Collapsing remains functional when local persistence is unavailable.
+    }
+  }
+
   const projectActivity = (project: Project) => {
     const latest = (tasksByProject[project.id] ?? []).reduce(
       (value, task) =>
@@ -397,14 +440,18 @@ export function Sidebar({
           : b.updated_at.localeCompare(a.updated_at),
       )
   const [recentLimit, setRecentLimit] = useState(12)
+  const [activeOnly, setActiveOnly] = useState(false)
   const [searchOpen, setSearchOpen] = useState(false)
   const recents = useMemo(
     () => mergeRecentTasks(tasksByProject, cloudHistory.items, '', sort),
     [tasksByProject, cloudHistory.items, sort],
   )
-  const { waiting, unread } = attentionGroups(recents, waitingTaskIds, unreadTaskIds, selectedCloudId)
-  const visibleRecents = recents.slice(0, recentLimit)
-  const selectedInRecents = visibleRecents.some(item => item.location === 'local' && item.task.id === selectedTaskId)
+  const waiting = tasksNeedingInput(recents, waitingTaskIds)
+  const filteredRecents = activeOnly ? recents.filter(row => row.location === 'local'
+    ? workingTaskIds.has(row.task.id) || waitingTaskIds.has(row.task.id)
+    : row.task.needs_attention || row.task.execution_status === 'running' || row.task.execution_status === 'pending') : recents
+  const visibleRecents = filteredRecents.slice(0, recentLimit)
+  const selectedInRecents = recentsExpanded && visibleRecents.some(item => item.location === 'local' && item.task.id === selectedTaskId)
   const goTo = (item: typeof recents[number]) => {
     hideSidebarPreview()
     if (item.location === 'local') onSelectTask(item.task.id)
@@ -446,10 +493,19 @@ export function Sidebar({
 
   const closeItemContextMenu = useCallback(() => setItemContextMenu(null), [])
 
-  const openChatRename = (id: string, original: string) => {
+  const openChatRename = (location: 'local' | 'cloud', id: string, title: string) => {
     hideSidebarPreview()
     closeItemContextMenu()
-    setChatRename({ id, original, name: original, saving: false })
+    onRenameChat(location, id, title)
+  }
+
+  const handleChatActionKey = (event: ReactKeyboardEvent<HTMLElement>, location: 'local' | 'cloud', id: string, title: string) => {
+    if (event.key === 'F2') {
+      event.preventDefault()
+      openChatRename(location, id, title)
+    } else if (location === 'local') {
+      openKeyboardItemMenu(event, 'task', id, title)
+    }
   }
 
   const openProjectEditor = (project: Project) => {
@@ -509,7 +565,7 @@ export function Sidebar({
           const project = projects.find((candidate) => candidate.id === id)
           if (project) openProjectEditor(project)
         } else {
-          openChatRename(id, name)
+          openChatRename('local', id, name)
         }
       },
     },
@@ -542,28 +598,6 @@ export function Sidebar({
 
   const closeProjectEditor = () => {
     if (!projectEditor?.saving) setProjectEditor(null)
-  }
-
-  const closeChatRename = () => {
-    if (!chatRename?.saving) setChatRename(null)
-  }
-
-  const saveChatRename = async (event: FormEvent) => {
-    event.preventDefault()
-    if (!chatRename || chatRename.saving) return
-    const name = chatRename.name.trim()
-    if (!name) return
-    if (name === chatRename.original) {
-      setChatRename(null)
-      return
-    }
-    setChatRename((current) => (current ? { ...current, saving: true } : current))
-    try {
-      await onRenameTask(chatRename.id, name)
-      setChatRename(null)
-    } catch {
-      setChatRename((current) => (current ? { ...current, saving: false } : current))
-    }
   }
 
   const chooseProjectFolder = async () => {
@@ -665,41 +699,45 @@ export function Sidebar({
                   ))}
                 </nav>
               )}
-              {(waiting.length > 0 || unread.length > 0) && (
+              {waiting.length > 0 && (
                 <div className="task-inbox">
-                  {waiting.length > 0 && (
-                    <button type="button" onClick={() => goTo(waiting[0])}>
-                      {t('start.needsInput')} <strong>{waiting.length}</strong>
-                    </button>
-                  )}
-                  {unread.length > 0 && (
-                    <button type="button" onClick={() => goTo(unread[0])}>
-                      {t('start.unread')} <strong>{unread.length}</strong>
-                    </button>
-                  )}
+                  <button type="button" onClick={() => goTo(waiting[0])}>
+                    {t('start.needsInput')} <strong>{waiting.length}</strong>
+                  </button>
                 </div>
               )}
 
               {(recents.length > 0 || cloudHistory.failed || cloudHistory.hasMore) && (
-                <section aria-label={t('nav.recents')} className="recent-tasks">
-                  <div className="section-head">
-                    <span>{t('nav.recents')}</span>
-                  </div>
-                  {visibleRecents.map(row => {
+                <SidebarSection label={t('nav.recents')} className="recent-tasks"
+                  expanded={recentsExpanded} onToggle={() => toggleSection('recents')}
+                  actions={<Menu plain compact side="bottom" align="end" className="recent-filter"
+                    triggerClassName={`nav-more${activeOnly ? ' recent-filter-active' : ''}`}
+                    trigger={<ListFilter size={14} aria-hidden="true" />}
+                    title={t('runningMessages.filter')}
+                    ariaLabel={t('runningMessages.filter')}
+                    entries={[
+                      { id: 'all', label: t('runningMessages.all'), checked: !activeOnly, onSelect: () => setActiveOnly(false) },
+                      { id: 'active', label: t('runningMessages.active'), checked: activeOnly, onSelect: () => {
+                        if (!recentsExpanded) toggleSection('recents')
+                        setActiveOnly(true)
+                      } },
+                    ]}
+                  />}>
+                  {recentsExpanded && visibleRecents.map(row => {
                     const { task, location } = row
                     const local = row.location === 'local' ? row.task : null
                     const cloud = row.location === 'cloud' ? row.task : null
                     const selected = task.id === (local ? selectedTaskId : selectedCloudId)
                     const waiting = local ? waitingTaskIds.has(task.id) : cloud?.needs_attention
-                    const working = local ? workingTaskIds.has(task.id)
-                      : cloud?.execution_status === 'running' || cloud?.execution_status === 'pending'
+                    const working = local ? workingTaskIds.has(task.id) : cloud?.execution_status === 'running'
+                    const scheduled = cloud?.execution_status === 'pending'
                     const project = local?.project_id ? projects.find(item => item.id === local.project_id) ?? null : null
                     const label = t(`mode.${location}`)
                     const title = [task.title, label, project?.name].filter(Boolean).join(' · ')
                     return (
                       <div
                         key={row.key}
-                        className={`nav-row nav-task-row recent-task${working ? ' is-working' : ''}`}
+                        className="nav-row nav-task-row recent-task"
                         onContextMenu={local ? event => openItemContextMenu(event, 'task', task.id, task.title) : undefined}
                       >
                         <button
@@ -708,25 +746,30 @@ export function Sidebar({
                           data-location={location}
                           aria-current={selected ? 'page' : undefined}
                           aria-label={title}
+                          aria-keyshortcuts="F2"
                           title={title}
-                          onClick={() => goTo(row)}
+                          onClick={event => { if (event.detail <= 1) goTo(row) }}
                           onMouseEnter={local ? event => showSidebarPreview(
                             event.currentTarget, { kind: 'task', task: local, project }, 360, 76,
                           ) : undefined}
                           onMouseLeave={hideSidebarPreview}
                           onBlur={hideSidebarPreview}
-                          onKeyDown={local ? event => openKeyboardItemMenu(event, 'task', task.id, task.title) : undefined}
+                          onKeyDown={event => handleChatActionKey(event, location, task.id, task.title)}
                           aria-describedby={local && sidebarPreview?.kind === 'task' && sidebarPreview.task.id === task.id
                             ? 'sidebar-task-preview' : undefined}
                         >
                           <span className="task-location-icon" aria-hidden="true"><LocationIcon location={location} /></span>
-                          <span className="nav-label">{task.title}</span>
+                          <span className="nav-label" onDoubleClick={() => openChatRename(location, task.id, task.title)}>
+                            {task.title}
+                          </span>
                         </button>
                         {waiting ? (
                           <span role="status" className="nav-attention" aria-label={t('start.needsInput')}>{t('start.needsInput')}</span>
-                        ) : working ? (
-                          <span className="nav-working" role="status" aria-label={t('nav.working', { title: task.title })}>
-                            <span className="nav-working-spinner" />
+                        ) : working || scheduled ? (
+                          <span className="nav-working" role="status"
+                            aria-label={t(working ? 'nav.working' : 'runningMessages.scheduled', { title: task.title })}
+                            title={t(working ? 'nav.working' : 'runningMessages.scheduled', { title: task.title })}>
+                            {scheduled ? <Clock3 size={14} aria-hidden="true" /> : <span className="nav-working-spinner" aria-hidden="true" />}
                           </span>
                         ) : (local ? unreadTaskIds.has(task.id) : cloud?.has_unread_completion) && !selected ? (
                           <span className="nav-unread" role="status" aria-label={t('start.unread')} />
@@ -751,12 +794,12 @@ export function Sidebar({
                       </div>
                     )
                   })}
-                  {cloudHistory.failed ? (
+                  {recentsExpanded && (cloudHistory.failed ? (
                     <div className="cloud-list-error" role="alert">
                       {t('start.loadFailed')}
                       <button type="button" onClick={() => void cloudHistory.refresh()}>{t('cloud.list.retry')}</button>
                     </div>
-                  ) : (recents.length > recentLimit || cloudHistory.hasMore) ? (
+                  ) : (filteredRecents.length > recentLimit || cloudHistory.hasMore) ? (
                     <button
                       type="button"
                       className="cloud-load-more"
@@ -768,12 +811,14 @@ export function Sidebar({
                     >
                       {t(cloudHistory.loading ? 'cloud.list.loadingMore' : 'cloud.list.loadMore')}
                     </button>
-                  ) : null}
-                </section>
+                  ) : activeOnly && visibleRecents.length === 0 ? (
+                    <p className="recent-empty">{t('runningMessages.emptyActive')}</p>
+                  ) : null)}
+                </SidebarSection>
               )}
 
-          <div className="section-head">
-                <span>{t('nav.projects')}</span>
+          <SidebarSection label={t('nav.projects')} expanded={projectsExpanded}
+            onToggle={() => toggleSection('projects')} actions={
             <div className="section-actions">
               <Menu
                 plain
@@ -811,15 +856,14 @@ export function Sidebar({
                 <IconPlus size={14} />
               </button>
             </div>
-          </div>
-
-          {orderedProjects.map((project) => (
+          }>
+          {projectsExpanded && orderedProjects.map((project) => (
             <div
               key={project.id}
               className={`project${collapsedProjects.has(project.id) ? ' is-collapsed' : ''}`}
             >
               <div
-                className="nav-row"
+                className="nav-row project-nav-row"
                 onContextMenu={(event) =>
                   openItemContextMenu(event, 'project', project.id, project.name)
                 }
@@ -873,6 +917,20 @@ export function Sidebar({
                   <IconFolder size={16} />
                   <span className="nav-label">{project.name}</span>
                 </button>
+                <button
+                  type="button"
+                  className="nav-more project-new-chat"
+                  aria-label={t('nav.newProjectChat', { name: project.name })}
+                  onMouseEnter={hideSidebarPreview}
+                  onFocus={hideSidebarPreview}
+                  onClick={() => {
+                    hideSidebarPreview()
+                    closeItemContextMenu()
+                    onNewProjectChat(project.id)
+                  }}
+                >
+                  <IconPlus size={14} aria-hidden="true" />
+                </button>
                 <Menu
                     plain
                     side="bottom"
@@ -904,7 +962,7 @@ export function Sidebar({
                   {!collapsedProjects.has(project.id) && orderedTasks(project.id).map((task) => (
                     <div
                       key={task.id}
-                      className={`nav-row nav-task-row${workingTaskIds.has(task.id) ? ' is-working' : ''}`}
+                      className="nav-row nav-task-row"
                       onContextMenu={(event) =>
                         openItemContextMenu(event, 'task', task.id, task.title)
                       }
@@ -913,7 +971,9 @@ export function Sidebar({
                         type="button"
                         className={`nav-item nav-task${!selectedInRecents && task.id === selectedTaskId ? ' selected' : ''}`}
                         data-tooltip-ignore="true"
-                        onClick={() => {
+                        aria-keyshortcuts="F2"
+                        onClick={event => {
+                          if (event.detail > 1) return
                           hideSidebarPreview()
                           onSelectTask(task.id)
                         }}
@@ -936,7 +996,7 @@ export function Sidebar({
                         }
                         onBlur={hideSidebarPreview}
                         onKeyDown={(event) =>
-                          openKeyboardItemMenu(event, 'task', task.id, task.title)
+                          handleChatActionKey(event, 'local', task.id, task.title)
                         }
                         aria-describedby={
                           sidebarPreview?.kind === 'task' && sidebarPreview.task.id === task.id
@@ -945,17 +1005,24 @@ export function Sidebar({
                         }
                       >
                         <span className="task-location-icon" title={t('mode.local')}><LocationIcon location="local" /></span>
-                        <span className="nav-label">{task.title}</span>
+                        <span className="nav-label" onDoubleClick={() => openChatRename('local', task.id, task.title)}>
+                          {task.title}
+                        </span>
                       </button>
-                      {workingTaskIds.has(task.id) && (
+                      {waitingTaskIds.has(task.id) ? (
+                        <span role="status" className="nav-attention" aria-label={t('start.needsInput')}>{t('start.needsInput')}</span>
+                      ) : workingTaskIds.has(task.id) ? (
                         <span
                           className="nav-working"
                           role="status"
                           aria-label={t('nav.working', { title: task.title })}
+                          title={t('nav.working', { title: task.title })}
                         >
-                          <span className="nav-working-spinner" />
+                          <span className="nav-working-spinner" aria-hidden="true" />
                         </span>
-                      )}
+                      ) : unreadTaskIds.has(task.id) && task.id !== selectedTaskId ? (
+                        <span className="nav-unread" role="status" aria-label={t('start.unread')} />
+                      ) : null}
                       <Menu
                           plain
                           side="bottom"
@@ -981,6 +1048,7 @@ export function Sidebar({
               </div>
             </div>
           ))}
+          </SidebarSection>
 
             </>
           )}
@@ -1013,6 +1081,7 @@ export function Sidebar({
             onProject={id => {
               if (onChooseDraftProject) return onChooseDraftProject(id)
               if (!open) onToggle()
+              if (!projectsExpanded) toggleSection('projects')
               if (collapsedProjects.has(id)) toggleProject(id)
               requestAnimationFrame(() => document.getElementById(`sidebar-project-${id}`)?.focus())
             }} />
@@ -1093,72 +1162,6 @@ export function Sidebar({
                 <IconSettings size={17} />
                 <span>{t('nav.editProject')}</span>
               </button>
-            </div>,
-            document.body,
-          )}
-
-        {chatRename &&
-          createPortal(
-            <div className="editor-backdrop" role="presentation" onMouseDown={closeChatRename}>
-              <form
-                className="editor-modal chat-rename"
-                role="dialog"
-                aria-modal="true"
-                aria-labelledby="chat-rename-title"
-                aria-describedby="chat-rename-description"
-                onSubmit={(event) => void saveChatRename(event)}
-                onMouseDown={(event) => event.stopPropagation()}
-              >
-                <header className="editor-header">
-                  <h2 id="chat-rename-title">{t('nav.renameChat')}</h2>
-                  <button
-                    type="button"
-                    className="editor-close"
-                    aria-label={t('nav.closeRenameChat')}
-                    disabled={chatRename.saving}
-                    onClick={closeChatRename}
-                  >
-                    <IconClose size={17} />
-                  </button>
-                </header>
-                <p id="chat-rename-description" className="chat-rename-description">
-                  Keep it short and recognizable
-                </p>
-                <input
-                  autoFocus
-                  className="chat-rename-input"
-                  value={chatRename.name}
-                    aria-label={t('nav.chatName')}
-                  disabled={chatRename.saving}
-                  onFocus={(event) => event.currentTarget.select()}
-                  onChange={(event) =>
-                    setChatRename((current) =>
-                      current ? { ...current, name: event.target.value } : current,
-                    )
-                  }
-                />
-                <footer className="editor-footer chat-rename-footer">
-                  <div className="editor-actions">
-                    <button
-                      type="button"
-                      className="editor-cancel chat-rename-cancel"
-                      data-tooltip-ignore="true"
-                      disabled={chatRename.saving}
-                      onClick={closeChatRename}
-                    >
-                      Cancel
-                    </button>
-                    <button
-                      type="submit"
-                      className="editor-save"
-                      data-tooltip-ignore="true"
-                      disabled={chatRename.saving || !chatRename.name.trim()}
-                    >
-                      {chatRename.saving ? t('nav.saving') : t('nav.save')}
-                    </button>
-                  </div>
-                </footer>
-              </form>
             </div>,
             document.body,
           )}

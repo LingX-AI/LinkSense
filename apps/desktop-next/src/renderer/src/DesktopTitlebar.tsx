@@ -26,11 +26,12 @@ interface Props {
   title: string
   sidebarOpen: boolean
   onOpenSidebar: () => void
+  onRename?: () => void
   mode?: ReactNode
   actions?: ReactNode
 }
 
-export function DesktopTitlebar({ title, sidebarOpen, onOpenSidebar, mode, actions }: Props) {
+export function DesktopTitlebar({ title, sidebarOpen, onOpenSidebar, onRename, mode, actions }: Props) {
   const { t } = useTranslation()
   return (
     <header className={`titlebar main-titlebar${!sidebarOpen && isMac ? ' with-traffic-lights' : ''}`}>
@@ -45,7 +46,20 @@ export function DesktopTitlebar({ title, sidebarOpen, onOpenSidebar, mode, actio
           <IconSidebarToggle open={false} size={17} />
         </button>
       )}
-      <div className="main-title" title={title}>{title}</div>
+      <div className="main-title" title={title}>
+        {onRename ? (
+          <button type="button" className="main-title-rename" aria-haspopup="dialog" aria-keyshortcuts="F2"
+            aria-description={t('nav.renameChat')}
+            onClick={onRename}
+            onKeyDown={event => {
+              if (event.key !== 'F2') return
+              event.preventDefault()
+              onRename()
+            }}>
+            {title}
+          </button>
+        ) : title}
+      </div>
       {mode}
       {actions && <div className="desktop-titlebar-actions">{actions}</div>}
     </header>

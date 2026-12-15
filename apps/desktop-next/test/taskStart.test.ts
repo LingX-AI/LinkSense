@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { mergeCloudPage, attentionGroups, mergeRecentTasks, appendSuggestion, canSteerLocal, localTaskAgent } from '../src/renderer/src/taskStart.ts'
+import { mergeCloudPage, tasksNeedingInput, mergeRecentTasks, appendSuggestion, canSteerLocal, localTaskAgent } from '../src/renderer/src/taskStart.ts'
 import { combineDraftText, readDraft, saveDraft, draftKey } from '../src/renderer/src/taskDrafts.ts'
 import { nextRecentTask, workspaceShortcut } from '../src/renderer/src/workspaceShortcuts.ts'
 
@@ -41,6 +41,16 @@ test('desktop shortcuts respect IME, handled events, native modifiers and auto-r
     { repeat: true }, { altKey: true }, { ctrlKey: false }, { metaKey: true }]) {
     assert.equal(workspaceShortcut({ ...input, ...change }), null)
     assert.equal(workspaceShortcut({ ...effort, ...change }), null)
+  }
+})
+
+test('only an unhandled, unmodified Escape can stop a session', () => {
+  const escape = { key: 'Escape', keyCode: 27, metaKey: false, ctrlKey: false, altKey: false, shiftKey: false,
+    isComposing: false, repeat: false, defaultPrevented: false }
+  assert.equal(workspaceShortcut(escape), 'stop')
+  for (const change of [{ isComposing: true }, { keyCode: 229 }, { repeat: true }, { defaultPrevented: true },
+    { altKey: true }, { ctrlKey: true }, { metaKey: true }, { shiftKey: true }]) {
+    assert.equal(workspaceShortcut({ ...escape, ...change }), null)
   }
 })
 
@@ -106,12 +116,13 @@ test('switching execution location preserves prior text, including edits and int
   assert.equal(combineDraftText('', ''), '')
 })
 
-test('the inbox separates local and cloud status and excludes the open cloud result', () => {
-  const entries = mergeRecentTasks({ team: [local] }, [{ ...cloud, has_unread_completion: true }], '', 'recent')
-  const { waiting, unread } = attentionGroups(entries, new Set([local.id]), new Set([local.id]), null)
-  assert.deepEqual(waiting.map(row => row.key), ['local:same'])
-  assert.deepEqual(unread.map(row => row.key), ['cloud:same'])
-  assert.equal(attentionGroups(entries, new Set(), new Set(), cloud.id).unread.length, 0)
+test('the needs-input shortcut includes pending local and cloud tasks without counting completed results', () => {
+  const entries = mergeRecentTasks({ team: [local] }, [
+    { ...cloud, has_unread_completion: true },
+    { ...cloud, id: 'approval', needs_attention: true },
+  ], '', 'recent')
+  assert.deepEqual(tasksNeedingInput(entries, new Set([local.id])).map(row => row.key), ['cloud:approval', 'local:same'])
+  assert.deepEqual(tasksNeedingInput(entries, new Set()).map(row => row.key), ['cloud:approval'])
 })
 
 test('new cloud results do not displace history after loading more and returning focus', () => {
@@ -122,4 +133,13 @@ test('new cloud results do not displace history after loading more and returning
   assert.deepEqual(old.map(row => row.id), ['b', 'c'])
   assert.deepEqual(mergeCloudPage(old, [a], false, true).map(row => row.id), ['a', 'b', 'c'])
   assert.deepEqual(mergeCloudPage(old, [a], false, false), [a])
+})
+
+test('a pending cloud history refresh cannot replace a manual title with an automatic title', () => {
+  const renamed = { ...cloud, title: 'My report', title_source: 'manual' as const }
+  const pending = { ...cloud, execution_status: 'running' as const, title_source: 'generated' as const }
+  assert.deepEqual(mergeCloudPage([renamed], [pending], false, false),
+    [{ ...pending, title: renamed.title, title_source: 'manual' }])
+  const later = { ...renamed, title: 'Another manual title' }
+  assert.deepEqual(mergeCloudPage([renamed], [later], false, false), [later])
 })

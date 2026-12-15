@@ -745,37 +745,37 @@ function createWindow(): void {
     },
   })
 
+  const browser = new InAppBrowser(win, covered => linkSenseEditor?.setCovered(covered))
+  inAppBrowser = browser
   if (process.platform === 'win32') win.on('close', windowsClose.onClose)
   win.webContents.setWindowOpenHandler(({ url }) => {
     browser.open(url)
     return { action: 'deny' }
-  const browser = new InAppBrowser(win, covered => linkSenseEditor?.setCovered(covered))
-  inAppBrowser = browser
+  })
+  win.webContents.on('before-input-event', (event, input) => {
+    if (browser.shortcut(input)) event.preventDefault()
   })
 
   if (import.meta.env.DEV) {
     win.webContents.on('console-message', (event) => {
       console.log(`[renderer:${event.level}] ${event.message}`)
-  win.webContents.on('before-input-event', (event, input) => {
-    if (browser.shortcut(input)) event.preventDefault()
-  })
     })
   }
 
   const clearSubscribers = () => {
     computerGuide.dismiss()
     linkSenseEditor?.close()
+    browser.reset()
     approvalSubscribers.clear()
     openTaskSubscribed = false
   }
   win.on('closed', () => {
-    browser.reset()
     win = null
+    inAppBrowser = null
     clearSubscribers()
   })
   win.on('focus', () => notifications?.closeAll())
   win.webContents.on('did-start-loading', clearSubscribers)
-    inAppBrowser = null
   win.webContents.on('render-process-gone', clearSubscribers)
 
   if (process.env.ELECTRON_RENDERER_URL) {
@@ -808,11 +808,11 @@ ipcMain.on('core:approval-listen', (event, kind: unknown) => {
 
 function openRequestedTask(): void {
   if (win && openTaskSubscribed && pendingOpenTask) {
+    inAppBrowser?.hide()
     win.webContents.send('notifications:open-task', pendingOpenTask)
     pendingOpenTask = null
   }
 }
-    inAppBrowser?.hide()
 
 ipcMain.on('notifications:listen-open-task', (event) => {
   if (!win || event.sender !== win.webContents || event.senderFrame !== win.webContents.mainFrame) return
@@ -942,10 +942,6 @@ ipcMain.handle('shell:open-external', async (_event, value: unknown) => {
   await shell.openExternal(url.toString())
 })
 
-const requestFileContext: TaskContextRequest = (method, params) => {
-  if (!core) throw new Error('Core is not running')
-  return core.request(method, params)
-}
 ipcMain.handle('in-app-browser:state', event => {
   assertBrowserSender(event)
   return inAppBrowser?.state() ?? null
@@ -956,6 +952,10 @@ ipcMain.handle('in-app-browser:command', (event, input: unknown) => {
   return inAppBrowser.handle(input)
 })
 
+const requestFileContext: TaskContextRequest = (method, params) => {
+  if (!core) throw new Error('Core is not running')
+  return core.request(method, params)
+}
 const fileRoot = (task: unknown) => taskFileRoot(task, requestFileContext)
 
 ipcMain.handle('file:list-directory', (event, task: unknown, directory: unknown) => {
@@ -1098,6 +1098,14 @@ ipcMain.handle('linksense:inspect-instance', async (_event, origin: unknown) => 
 })
 
 ipcMain.handle('linksense:status', () => linkSenseStatus())
+
+ipcMain.handle('linksense:running-message-action', async (event, action: unknown, scope: unknown) => {
+  assertBrowserSender(event)
+  if (!linkSense || typeof scope !== 'string' || !scope) throw new Error('LinkSense is not signed in')
+  await withLinkSenseSession(() => linkSense!.setRunningMessageAction(action, scope))
+  broadcastLinkSenseStatus()
+  return linkSenseStatus()
+})
 
 ipcMain.handle('linksense:settings:leave', event => {
   assertBrowserSender(event)
@@ -1499,11 +1507,27 @@ ipcMain.handle('linksense:cloud:mark-read', (event, conversationId: unknown, acc
   return withLinkSenseSession(() => client.markRead(conversationId, accountScope))
 })
 
+ipcMain.handle('linksense:cloud:rename', (event, conversationId: unknown, title: unknown, accountScope: unknown) => {
+  assertBrowserSender(event)
+  const client = linkSenseCloud
+  if (!client) throw new Error('LinkSense client is not ready')
+  return withLinkSenseSession(() => client.rename(conversationId, title, accountScope))
+})
+
 ipcMain.handle('linksense:cloud:get', async (event, conversationId: unknown) => {
   assertBrowserSender(event)
   if (!linkSenseCloud) throw new Error('LinkSense client is not ready')
   if (typeof conversationId !== 'string') throw new Error('Invalid conversation')
   return withLinkSenseSession(() => linkSenseCloud!.get(conversationId))
+})
+
+ipcMain.handle('linksense:cloud:session-stats', (event, conversationId: unknown, accountScope: unknown) => {
+  assertBrowserSender(event)
+  const client = linkSenseCloud
+  if (!client || typeof conversationId !== 'string' || typeof accountScope !== 'string' || !accountScope) {
+    throw new Error('Invalid cloud session')
+  }
+  return withLinkSenseSession(() => client.sessionStats(conversationId, accountScope))
 })
 
 ipcMain.handle('linksense:cloud:model-preference', (event, target: unknown) => {
@@ -1600,6 +1624,18 @@ ipcMain.handle('linksense:cloud:steer', async (event, input: unknown) => {
   assertBrowserSender(event)
   if (!linkSenseCloud) throw new Error('LinkSense client is not ready')
   await withLinkSenseSession(() => linkSenseCloud!.steer(input))
+})
+
+ipcMain.handle('linksense:cloud:queue', async (event, input: unknown) => {
+  assertBrowserSender(event)
+  if (!linkSenseCloud) throw new Error('LinkSense client is not ready')
+  await withLinkSenseSession(() => linkSenseCloud!.queue(input))
+})
+
+ipcMain.handle('linksense:cloud:queue-action', async (event, input: unknown) => {
+  assertBrowserSender(event)
+  if (!linkSenseCloud) throw new Error('LinkSense client is not ready')
+  return withLinkSenseSession(() => linkSenseCloud!.queueAction(input))
 })
 
 ipcMain.handle('linksense:cloud:interrupt', async (event, conversationId: unknown, turnId: unknown) => {

@@ -15,8 +15,10 @@ import type { LinkSenseConnectionState } from '../../shared/linksense'
 import type {
   LinkSenseCloudConversation,
   LinkSenseCloudEventMessage,
+  LinkSenseCloudSendInput,
   LinkSenseCloudSteerInput,
   LinkSenseCloudStreamState,
+  RunningMessageAction,
 } from '../../shared/linksense'
 import type {
   ConversationEvent,
@@ -41,11 +43,15 @@ import { useDraftStorage } from './useDraftStorage'
 import { appendRevisionRequest } from './previewRevision'
 import { appendSuggestion } from './taskStart'
 import { ChatSurface } from './ChatSurface'
+import { SessionFooter, useCloudSessionStats } from './SessionFooter'
 import { TaskSuggestions, TaskWelcome } from './TaskWelcome'
 import { SessionReview } from './SessionReview'
 import { DesktopTitlebar } from './DesktopTitlebar'
 import { CloudComposer } from './CloudComposer'
+import { QueuedMessages, type QueuedMessageItem } from './RunningMessages'
+import type { MessageDelivery } from './useComposer'
 import {
+  cloudSkills,
   resolveCloudKnowledge,
   cloudSteeringRequest,
   cloudTurnSelection,
@@ -69,6 +75,7 @@ import {
 } from './cloudAttachments'
 import {
   applyCloudEvent,
+  cloudOutputByMessage,
   cloudSteerTarget,
   CLOUD_TASK_FAILED,
   isCloudAttentionEvent,
@@ -118,12 +125,15 @@ interface Props {
   sidebarOpen: boolean
   onSidebarOpenChange: (open: boolean) => void
   connection: LinkSenseConnectionState | null
+  runningMessageAction?: RunningMessageAction
   history: CloudHistory
   onCreated: (id: string) => void
   onChooseLocal: (text: string) => void
   incomingDraft: { text?: string; resource?: CloudResource } | null
   onReceiveDraft?: () => void
   onOpenSettings: () => void
+  onOpenUsage?: () => void
+  onRenameChat: (id: string, title: string) => void
   onBrowseKnowledge: () => void
 }
 
@@ -133,12 +143,15 @@ export function CloudWorkspace({
   sidebarOpen,
   onSidebarOpenChange,
   connection,
+  runningMessageAction = 'queue',
   history,
   onCreated,
   onChooseLocal,
   incomingDraft,
   onReceiveDraft,
   onOpenSettings,
+  onOpenUsage,
+  onRenameChat,
   onBrowseKnowledge,
 }: Props) {
   const { t } = useTranslation()
@@ -166,12 +179,18 @@ export function CloudWorkspace({
   const [modelLocked, setModelLocked] = useState(false)
   const [managedApplication, setManagedApplication] = useState(false)
   const pendingGuidance = useRef(new Map<string, LinkSenseCloudSteerInput>())
+  const queueActionInFlight = useRef(false)
   const [error, setError] = useState<string | null>(null)
   const [streamState, setStreamState] = useState<LinkSenseCloudStreamState | null>(null)
   const [previewTabs, setPreviewTabs] = useState(emptyWorkbenchState<CloudFileTab>)
   const [previewResult, setPreviewResult] = useState<CloudFileInspection | null>(null)
   const previewToggleRef = useRef<HTMLButtonElement>(null)
   const composerInput = useRef<HTMLTextAreaElement>(null)
+  const addReviewDraft = useCallback((request: string) => {
+    const input = composerInput.current
+    setDraft(previous => appendRevisionRequest(previous, request))
+    requestAnimationFrame(() => input?.focus({ preventScroll: true }))
+  }, [])
   const detailGeneration = useRef(0)
   const [composerSession, setComposerSession] = useState(0)
   const streamConversation = useRef<string | null>(null)
@@ -210,6 +229,12 @@ export function CloudWorkspace({
       !resources?.some(item => item.kind === 'skill')
     ? cloudSteerTarget(transcript, harness)
     : null
+  const canQueue = !!selectedId && transcript.busy && !cancelling &&
+    !transcript.planReviews.some(review => review.status === 'pending' || review.status === 'preparing')
+  const queueItems: QueuedMessageItem[] = (transcript.queuedMessages ?? []).map(item => ({
+    ...item,
+    state: item.status === 'waiting_previous_turn' ? undefined : item.status === 'steering' ? 'steering' : 'blocked',
+  }))
   const cloudBlocker = !signedIn
     ? null
     : connection.bootstrap === null
@@ -229,6 +254,19 @@ export function CloudWorkspace({
     busy: sending,
   })
   const { isSaving: isSavingModel } = models
+  const selectedModelId = models.preference?.selected_model
+  const footerModelId = transcript.busy
+    ? transcript.turnModel ?? selectedModelId : selectedModelId ?? transcript.turnModel
+  const footerModel = models.preference?.models.find(model => model.id === footerModelId)
+  const sessionStats = useCloudSessionStats(
+    selectedId, connectionScope, visible && cloudTasksAvailable && !detailLoading && !missingSnapshot, transcript.busy,
+  )
+  const footerUsage = useMemo(() => sessionStats?.tokens ? {
+    tokens: { input: BigInt(sessionStats.tokens.input_tokens), output: BigInt(sessionStats.tokens.output_tokens) },
+    tokensPerSecond: null,
+  } : null, [sessionStats])
+  const outputTokensByMessage = useMemo(() => cloudOutputByMessage(transcript.messages, sessionStats?.turn_outputs),
+    [transcript.messages, sessionStats?.turn_outputs])
   const needsModel = showModels && !transcript.busy && harness !== 'codex' &&
     models.preference?.configured === true && !models.preference.selected_model
   const checkingModel = showModels && !transcript.busy && harness !== 'codex' && models.loading
@@ -326,15 +364,18 @@ export function CloudWorkspace({
   )
 
   const refreshDetail = useCallback(
-    async (conversationId: string, replaceTranscript: boolean) => {
+    async (conversationId: string, replaceTranscript: boolean, syncAttachments = false) => {
       const generation = detailGeneration.current
       const current = transcriptRef.current
       const detail = await window.linksense.linksenseCloudGet(conversationId)
       if (generation !== detailGeneration.current || selectedRef.current !== conversationId) return
+      if (syncAttachments) {
+        setAttachments(current => [...stagedCloudAttachments(detail.files), ...current.filter(file => !file.fileId)])
+      }
       // A terminal refresh can resolve after the user already sent the next prompt.
       if (current.activeTurnId !== transcriptRef.current.activeTurnId ||
           current.busy !== transcriptRef.current.busy) return
-      const next = transcriptFromCloud(detail)
+      const next = transcriptFromCloud(detail, transcriptRef.current)
       if (replaceTranscript || !transcriptRef.current.messages.length) {
         commitTranscript(next)
       } else {
@@ -342,7 +383,7 @@ export function CloudWorkspace({
       }
       updateSummary(conversationId, detail.conversation)
     },
-    [commitTranscript, updateSummary],
+    [commitTranscript, setAttachments, updateSummary],
   )
 
   const scheduleTerminalRefresh = useCallback(
@@ -385,11 +426,16 @@ export function CloudWorkspace({
       if (event.event_type === 'conversation.title.updated') {
         const payload = event.payload as { title?: unknown }
         if (typeof payload.title === 'string') {
-          updateSummary(conversationId, { title: payload.title })
+          updateSummary(conversationId, { title: payload.title, title_source: 'generated' })
         }
       }
       if (isCloudTerminalEvent(event)) terminal = true
-      if (isCloudAttentionEvent(event)) attention = true
+      if (isCloudAttentionEvent(event) ||
+          event.event_type === 'conversation.pending_request.updated' ||
+          event.event_type === 'conversation.pending_request.cancelled') attention = true
+      if (event.event_type === 'conversation.status.changed' && next.status) {
+        updateSummary(conversationId, { execution_status: next.status })
+      }
       if (next.harness === 'pi' && event.event_type === 'conversation.status.changed' &&
           next.status === 'running') attention = true
       if (event.sse_event_id) streamCursor.current = event.sse_event_id
@@ -677,7 +723,7 @@ export function CloudWorkspace({
     }
   }, [commitTranscript, connectionScope, draft, harness, t])
 
-  const send = useCallback(async (): Promise<boolean> => {
+  const send = useCallback(async (delivery: MessageDelivery = 'send'): Promise<boolean> => {
     const text = draft.trim()
     const outgoingAttachments = attachments.slice()
     if (
@@ -687,12 +733,14 @@ export function CloudWorkspace({
       composerBlocker ||
       needsModel || checkingModel ||
       isSavingModel() ||
-      sending
+      sending || queueActionInFlight.current
     ) {
       return false
     }
-    if (transcript.busy) return steerTarget ? steer(steerTarget) : false
-    if (transcriptRef.current.busy || resources?.some(item => item.unavailable || item.checking)) return false
+    if (delivery === 'steer') return steerTarget ? steer(steerTarget) : false
+    const queuing = delivery === 'queue'
+    if (queuing ? !canQueue || !transcriptRef.current.busy : transcriptRef.current.busy) return false
+    if (resources?.some(item => item.unavailable || item.checking)) return false
     const selection = cloudTurnSelection(resources ?? [])
     if (harness !== 'codex' && selection.priorityCapabilityIds.length) return false
     const retained = resources?.filter(item => item.kind === 'knowledge')
@@ -716,8 +764,9 @@ export function CloudWorkspace({
     setSending(true)
     setError(null)
     setDraft('')
-    commitTranscript({
+    if (!queuing) commitTranscript({
       ...transcriptRef.current,
+      turnModel: selectedModelId ?? null,
       messages: [
         ...transcriptRef.current.messages,
         {
@@ -760,7 +809,8 @@ export function CloudWorkspace({
         const assigned = created.ai_harness ?? DEFAULT_AI_HARNESS
         if (sameView()) {
           selectedRef.current = created.id
-          commitTranscript({ ...transcriptRef.current, harness: assigned, collaborationMode: created.collaboration_mode })
+          commitTranscript({ ...transcriptRef.current, conversationId: created.id, harness: assigned,
+            collaborationMode: created.collaboration_mode })
           setModelLocked(created.modelLocked === true)
           setSelectedId(created.id)
           onCreated(created.id)
@@ -807,27 +857,34 @@ export function CloudWorkspace({
         uploadingId = null
       }
       if (!sameAccount()) return false
-      const receipt = await window.linksense.linksenseCloudSend({
+      const input: LinkSenseCloudSendInput = {
         conversationId,
         text,
         accountScope: connectionScope,
         ...selection,
         collaborationMode: transcript.collaborationMode ?? 'default',
         idempotencyKey: crypto.randomUUID(),
-      })
+      }
+      const receipt = queuing
+        ? await window.linksense.linksenseCloudQueue(input).then(() => null)
+        : await window.linksense.linksenseCloudSend(input)
       if (!sameAccount()) return true
       if (sameView()) {
         setResources(retained?.length ? retained : undefined)
         setAttachments(current => current.filter(file => !outgoingIds.has(file.id)))
-        const status = transcriptRef.current.status
-        const terminal = status === 'completed' || status === 'failed' || status === 'interrupted'
-        commitTranscript({
-          ...transcriptRef.current,
-          activeTurnId: terminal ? null : receipt.turnId,
-          status: terminal ? status : status === 'running' || receipt.status === 'running' ? 'running' : 'pending',
-          busy: !terminal,
-        })
-        if (!terminal && harness === 'pi' && receipt.status === 'running') scheduleAttentionRefresh(conversationId)
+        if (receipt) {
+          const status = transcriptRef.current.status
+          const terminal = status === 'completed' || status === 'failed' || status === 'interrupted'
+          commitTranscript({
+            ...transcriptRef.current,
+            activeTurnId: terminal ? null : receipt.turnId,
+            status: terminal ? status : status === 'running' || receipt.status === 'running' ? 'running' : 'pending',
+            busy: !terminal,
+          })
+          if (!terminal && harness === 'pi' && receipt.status === 'running') scheduleAttentionRefresh(conversationId)
+        } else {
+          scheduleAttentionRefresh(conversationId)
+        }
       } else {
         const remembered = rememberedViews.current.get(conversationId)
         if (remembered) {
@@ -838,7 +895,7 @@ export function CloudWorkspace({
           })
         }
       }
-      updateSummary(conversationId, {
+      if (!queuing) updateSummary(conversationId, {
         execution_status: sameView() && !transcriptRef.current.busy ? transcriptRef.current.status ?? 'idle' : 'running',
         last_run_at: now,
         updated_at: now,
@@ -865,7 +922,7 @@ export function CloudWorkspace({
           ),
         )
       }
-      commitTranscript({
+      if (!queuing) commitTranscript({
         ...transcriptRef.current,
         messages: transcriptRef.current.messages.filter(
           message => message.id !== userMessageId && message.id !== assistantMessageId,
@@ -873,7 +930,10 @@ export function CloudWorkspace({
         busy: false,
       })
       setDraft(current => combineDraftText(originalDraft, current))
-      setError(readableError(error))
+      const message = readableError(error)
+      setError(queuing ? t(message.includes('PENDING_REQUEST_LIMIT_REACHED')
+        ? 'runningMessages.queueFull' : 'runningMessages.queueFailed') : message)
+      if (queuing && conversationId) scheduleAttentionRefresh(conversationId)
       return false
     } finally {
       setSending(false)
@@ -890,12 +950,13 @@ export function CloudWorkspace({
     resources,
     steer,
     steerTarget,
-    transcript.busy,
+    canQueue,
     transcript.collaborationMode,
     harness,
     composerBlocker,
     needsModel,
     checkingModel,
+    selectedModelId,
     scheduleAttentionRefresh,
     isSavingModel,
     sending,
@@ -903,6 +964,70 @@ export function CloudWorkspace({
     t,
     updateSummary,
   ])
+
+  const handleQueueAction = async (pendingId: string, action: 'recall' | 'start') => {
+    const conversationId = selectedRef.current
+    if (!conversationId || !connectionScope || sending || queueActionInFlight.current) return
+    const generation = detailGeneration.current
+    const sameAccount = () => previousScope.current === connectionScope
+    const sameView = () => sameAccount() && generation === detailGeneration.current
+    queueActionInFlight.current = true
+    try {
+      const recalled = await window.linksense.linksenseCloudQueueAction({
+        conversationId, accountScope: connectionScope, pendingId, action,
+      })
+      if (!sameAccount()) return
+      if (recalled) {
+        const knowledge = recalled.knowledgeBaseIds.map((id): CloudResource => ({
+          id, kind: 'knowledge', name: id, checking: true,
+        }))
+        const [verifiedKnowledge, skills] = await Promise.all([
+          resolveCloudKnowledge(knowledge, id => window.linksense.linksenseKnowledgeGet(id), sameAccount),
+          recalled.priorityCapabilityIds.length
+            ? window.linksense.linksenseCapabilities({ view: 'available', type: 'skill' }).then(
+                page => cloudSkills(page.items), () => [],
+              )
+            : [],
+        ])
+        if (!sameAccount()) return
+        const restored: CloudResource[] = [
+          ...recalled.priorityCapabilityIds.map((id): CloudResource => skills.find(skill => skill.id === id) ??
+            { kind: 'skill', id, name: id, unavailable: true }),
+          ...knowledge.map(item => verifiedKnowledge.get(item.id) ?? item),
+        ]
+        const mergeResources = (current: CloudResource[] = []) =>
+          [...current, ...restored.filter(item => !cloudResourceSelected(current, item))]
+        if (sameView()) {
+          setDraft(current => combineDraftText(recalled.text, current))
+          setResources(mergeResources)
+          composerInput.current?.focus({ preventScroll: true })
+        } else {
+          const remembered = rememberedViews.current.get(conversationId)
+          const draft = combineDraftText(recalled.text, remembered?.draft ?? '')
+          rememberedViews.current.set(conversationId, {
+            ...remembered, draft, resources: mergeResources(remembered?.resources),
+            localAttachments: remembered?.localAttachments ?? [],
+          })
+          saveDraft(localStorage, draftKey('cloud', conversationId, connectionScope), {
+            text: draft, fileNames: remembered?.localAttachments?.map(file => file.name) ?? [],
+          })
+        }
+      }
+      if (sameView()) {
+        const current = transcriptRef.current
+        commitTranscript({
+          ...current, queuedMessages: current.queuedMessages?.filter(item => item.id !== pendingId),
+        })
+        try {
+          await refreshDetail(conversationId, action === 'start', !!recalled)
+        } catch {
+          if (sameView()) scheduleAttentionRefresh(conversationId)
+        }
+      }
+    } finally {
+      queueActionInFlight.current = false
+    }
+  }
 
   const cancel = useCallback(async () => {
     const conversationId = selectedRef.current
@@ -993,8 +1118,17 @@ export function CloudWorkspace({
     })
   }, [connection?.origin])
 
-  const selected =
-    items.find(item => item.id === selectedId) ??
+  const summary = items.find(item => item.id === selectedId)
+  const manualTitle = summary?.title_source === 'manual' ? summary.title : null
+  useEffect(() => {
+    const current = transcriptRef.current
+    if (manualTitle && current.conversationId === selectedId &&
+        (current.title !== manualTitle || current.title_source !== 'manual')) {
+      commitTranscript({ ...current, title: manualTitle, title_source: 'manual' })
+    }
+  }, [commitTranscript, manualTitle, selectedId, transcript.conversationId])
+
+  const selected = summary ??
     (transcript.title
       ? ({
           id: selectedId ?? '',
@@ -1092,12 +1226,12 @@ export function CloudWorkspace({
       <main className={`main cloud-app${visible ? '' : ' is-hidden'}`} aria-hidden={!visible} inert={!visible}>
         <DesktopTitlebar
           title={title}
+          onRename={selectedId && selected?.title && connectionScope ? () => onRenameChat(selectedId, title) : undefined}
           sidebarOpen={sidebarOpen}
           onOpenSidebar={() => onSidebarOpenChange(true)}
           mode={selectedId && (
             <span className="execution-mode-badge">
               <LocationIcon location="cloud" />{t('mode.cloud')}
-              {transcript.harness && <span className="session-agent">{cloudAgentName[transcript.harness]}</span>}
             </span>
           )}
           actions={
@@ -1119,7 +1253,8 @@ export function CloudWorkspace({
                 <SessionReview key={selectedId} source="cloud" taskId={selectedId} messages={transcript.messages}
                   host={previewOpen ? null : reviewHost}
                   onOpen={file => { if (file.kind === 'cloud') openCloudFile(file.file) }}
-                  onReview={sending || transcript.busy || composerBlocker ? undefined : text => void suggestTask(text, false)} />
+                  onReview={sending || transcript.busy || composerBlocker ? undefined : text => void suggestTask(text, false)}
+                  onAddReview={composerBlocker ? undefined : addReviewDraft} />
               )}
               {activeFileTab && (
                 <button
@@ -1183,6 +1318,13 @@ export function CloudWorkspace({
             ) : (
               <ChatSurface
                 draft={selectedId === null && !detailLoading}
+                footer={
+                  <SessionFooter agentName={missingSnapshot ? null : cloudAgentName[harness]}
+                    project={sessionStats?.project_name ?? (transcript.projectId ? t('sessionFooter.cloudProject') : null)}
+                    modelName={footerModel?.display_name ?? footerModelId} catalogWindow={footerModel?.context_window}
+                    context={transcript.contextUsage} onOpenUsage={onOpenUsage}
+                    stats={footerUsage} />
+                }
                 thread={
                   missingSnapshot && !detailLoading && selectedId ? (
                     <div className="cloud-detail-loading">
@@ -1203,6 +1345,7 @@ export function CloudWorkspace({
                       onRememberScroll={rememberThreadScroll}
                       backgroundParts={[]}
                       messages={transcript.messages}
+                      outputTokensByMessage={outputTokensByMessage}
                       agents={[]}
                       busy={transcript.busy}
                       permission={null}
@@ -1216,6 +1359,7 @@ export function CloudWorkspace({
                       onRetry={() => undefined}
                       onContinue={() => void send()}
                       onOpenCloudFile={openCloudFile}
+                      onAddReview={composerBlocker || !selectedId ? undefined : addReviewDraft}
                       hideMessageActions
                       footerContent={attentionContent}
                       empty={<TaskWelcome />}
@@ -1246,6 +1390,11 @@ export function CloudWorkspace({
                     skillsAvailable={harness === 'codex'}
                     onResourcesChange={setResources}
                     canSteer={steerTarget !== null}
+                    canQueue={canQueue}
+                    runningMessageAction={runningMessageAction}
+                    queue={<QueuedMessages key={composerSession} items={queueItems} disabled={sending}
+                      onRecall={id => handleQueueAction(id, 'recall')}
+                      onStart={transcript.busy ? undefined : id => handleQueueAction(id, 'start')} />}
                     busy={transcript.busy}
                     cancelling={cancelling}
                     disabledReason={composerBlocker}
@@ -1270,9 +1419,8 @@ export function CloudWorkspace({
               error={currentPreview?.error ?? null}
               onHide={toggleCloudPreview}
               onRequestRevision={request => {
-                setDraft(previous => appendRevisionRequest(previous, request))
-                composerInput.current?.focus({ preventScroll: true })
                 toggleCloudPreview()
+                addReviewDraft(request)
               }}
               onSelectTab={key => setPreviewTabs(current => activateWorkbenchTab(current, key))}
               onCloseTab={key => setPreviewTabs(current => closeWorkbenchTab(current, key))}

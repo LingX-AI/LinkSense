@@ -1,4 +1,3 @@
-import { LaptopMinimalCheckIcon } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { DesktopHandoffState } from '../../shared/linksense'
@@ -44,7 +43,6 @@ export function DesktopHandoffSettings({ signedIn }: { signedIn: boolean }) {
   return (
     <SettingsSection
       id="settings-handoff-heading"
-      icon={LaptopMinimalCheckIcon}
       title={t('settings.handoff.heading')}
       description={t('settings.handoff.description')}
     >
@@ -60,6 +58,9 @@ export function DesktopHandoffSettings({ signedIn }: { signedIn: boolean }) {
                   : undefined}
             </span>}
             {status?.enabled && <span>{t('settings.handoff.revocation')}</span>}
+            {signedIn && status?.reauthorizationRequired && (
+              <span role="status">{t('settings.handoff.reauthorize')}</span>
+            )}
           </div>
           <button
             type="button"

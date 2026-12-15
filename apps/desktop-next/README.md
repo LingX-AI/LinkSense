@@ -187,6 +187,11 @@ after building to exercise this flow with an isolated home and local MCP fixture
   The project selector sets the local folder. Coding prompts fill the draft for
   review before sending. The task review button and Cmd/Ctrl+Shift+D open outputs,
   confirmed diffs and tool activity beside the conversation or in a compact popover.
+- Click a conversation title to rename it. Double-click or press F2 on the title
+  in the sidebar to do the same.
+- Use the plus beside a line in a recorded diff to leave a comment. Add several
+  comments to the chat draft together with Cmd/Ctrl+Enter, then send from chat.
+  When a patch is unavailable, review shows the recorded paths and any available line counts.
 - The task review panel can browse a local task's attached folder one directory at a time.
   Hidden files, links and build directories are excluded. Each listing scans
   up to 1,024 entries and displays up to 200. Cloud tasks only show their own
@@ -197,7 +202,9 @@ after building to exercise this flow with an isolated home and local MCP fixture
   shows the shortcuts.
 - Isolated `CODEX_HOME` and runtime home under the desktop userData directory.
 - LinkSense instance validation, minimum desktop version check, PKCE login, and
-  encrypted refresh-session storage in the Electron main process.
+  encrypted refresh-session storage in the Electron main process. Custom model
+  API keys and handoff grants also use the installation's AES-GCM key under the
+  app data directory.
 - Cloud conversation list/create/open/send/interrupt, authenticated SSE with
   reconnect and cancellation, and incremental transcript updates.
 - Cloud `request_user_form` questions and approvals, plus plan review
@@ -208,13 +215,23 @@ after building to exercise this flow with an isolated home and local MCP fixture
   before sending the first message. Switching locations moves draft text only.
   After relaunch, reselect attachments before sending. Cloud drafts are scoped
   to the signed-in account and instance. Local history stays on this computer.
+- During a local run, you can change the model, effort and the permission modes
+  exposed by that Agent. Claude applies model changes from the next model call
+  and may apply effort from the next turn. Codex switches supported models and
+  effort at its next inference step, or uses the selection on the next turn
+  when the current model lacks compatible metadata. Codex permissions apply
+  from the next turn.
+- The conversation footer shows the Agent, project, model, recorded session tokens,
+  and context occupancy. Local Codex and Claude display measured output speed
+  once a completed reply provides both token counts and decode timing.
 - New cloud conversations use the instance default (Codex, Pi, DeepSeek
   Harness or Claude Agent). Claude requires the matching server, Runner package
   and a compatible model. A change during creation requires a draft review before upload.
   Existing conversations retain their assigned agent. Older records without
   an agent use Codex.
 - Running Codex tasks and ordinary cloud Pi turns accept text guidance.
-  When guidance is unavailable the draft stays editable.
+  General settings let Enter guide the current turn or queue a follow-up.
+  Ctrl+Enter guides an eligible turn and Escape stops the selected task.
 - Cloud Codex tasks can use enabled skills. All four cloud agents support
   knowledge bases. Standard apps open cloud conversations. Interactive apps
   open in the current workspace.
@@ -233,6 +250,11 @@ after building to exercise this flow with an isolated home and local MCP fixture
   the same workspace. Back returns to the filtered list. These editors and
   account forms use a sandboxed view with a temporary sign-in scoped to the
   selected account and instance. Leaving the view closes its session.
+- Web links in chat and public sites open in the desktop window. Use View →
+  In-app Browser or Cmd/Ctrl+L to enter an address or return to open tabs.
+  The browser uses the Chromium engine bundled with Electron and an isolated
+  browser profile for the current app run. The toolbar can also open the page
+  in the system browser. Account sign-in keeps using the system browser.
 - Local Browser Use through the bundled Playwright MCP server for Codex and
   Claude Code. The first browser action opens a separate Chrome window on
   macOS or Edge on Windows (with Chrome as a fallback). Each task has a
@@ -274,6 +296,11 @@ text follow-ups and an offline device shows the last synced history. While the
 original computer is running a turn, Web keeps the draft editable and waits
 before enabling Send. Approval requests stay on the original computer.
 Disabling handoff removes the device's synced copies.
+
+Profiles upgrading from OS-backed credential storage keep their LinkSense
+login, model settings and local tasks. Enter a previously saved provider API
+key again if Settings marks it for re-entry. Enable Web handoff again if
+prompted. Old Web copies stay with the previous offline device.
 
 The server needs the desktop handoff migration. Device authorization uses HTTPS
 for server connections and accepts local HTTP loopback for development.

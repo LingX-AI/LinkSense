@@ -1,6 +1,5 @@
 import { useTranslation } from 'react-i18next'
 import type { ThemePreference } from '../../shared/protocol'
-import { SunMoonIcon } from 'lucide-react'
 import { SettingsSection } from './SettingsSection'
 
 const themes = ['system', 'light', 'dark'] as const
@@ -17,7 +16,6 @@ export function AppearanceSettings({ theme, onThemeChange }: Props) {
       id="settings-appearance-heading"
       title={t('appearance.theme')}
       description={t('appearance.themeDescription')}
-      icon={SunMoonIcon}
     >
       <fieldset className="settings-card settings-themes">
         <legend className="sr-only">{t('appearance.themeAria')}</legend>

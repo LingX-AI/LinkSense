@@ -1,4 +1,4 @@
-import { CheckIcon, MonitorCogIcon, RefreshCwIcon, ShieldCheckIcon } from 'lucide-react'
+import { CheckIcon, RefreshCwIcon, ShieldCheckIcon } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { computerPermissionReady, type ComputerPermissionTarget } from '../../shared/computer-permissions'
 import { SettingsSection } from './SettingsSection'
@@ -35,7 +35,7 @@ export function ComputerAccessSettings() {
   const { status, message, guiding, error } = access
   const windows = status?.platform === 'win32'
   return (
-    <SettingsSection id="settings-computer-heading" icon={MonitorCogIcon}
+    <SettingsSection id="settings-computer-heading"
       title={t('settings.computer.heading')}
       description={t(windows ? 'settings.computer.windowsDescription' : 'settings.computer.description')}>
       <div className="settings-card computer-permissions" aria-busy={access.checking}>

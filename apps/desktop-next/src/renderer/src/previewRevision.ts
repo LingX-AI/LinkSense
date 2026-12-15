@@ -5,10 +5,35 @@ const excerptLimit = 4_000
 export const feedbackLimit = 4_000
 const feedbackSchema = z.string().trim().min(1).max(feedbackLimit)
 
+function boundedExcerpt(text: string): string {
+  if (text.length <= excerptLimit) return text
+  return text.slice(0, excerptLimit).replace(/[\uD800-\uDBFF]$/u, '') + '…'
+}
+
 export function previewExcerpt(text: string): string {
-  const excerpt = text.trim()
-  if (excerpt.length <= excerptLimit) return excerpt
-  return excerpt.slice(0, excerptLimit).replace(/[\uD800-\uDBFF]$/u, '') + '…'
+  return boundedExcerpt(text.trim())
+}
+
+export interface DiffComment {
+  file: string
+  line: number
+  side: 'old' | 'new'
+  text: string
+  feedback: string
+}
+
+export function diffLineLabel({ line, side }: Pick<DiffComment, 'line' | 'side'>, t: TFunction): string {
+  return t(side === 'old' ? 'changeReview.oldLineNumber' : 'changeReview.newLineNumber', { line })
+}
+
+export function diffReviewRequest(comments: Iterable<DiffComment>, t: TFunction): string {
+  const notes = []
+  for (const comment of comments) {
+    const parsed = feedbackSchema.safeParse(comment.feedback)
+    if (!parsed.success) continue
+    notes.push(`${JSON.stringify(comment.file)} · ${diffLineLabel(comment, t)}\n${JSON.stringify(boundedExcerpt(comment.text))}\n${parsed.data}`)
+  }
+  return notes.length ? [t('changeReview.applyComments'), ...notes].join('\n\n') : ''
 }
 
 export function revisionRequest(file: string, excerpt: string, feedback: string, t: TFunction): string {

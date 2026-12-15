@@ -1,5 +1,8 @@
 import { z } from 'zod'
-import type { AiHarnessKind } from '@linksense/shared'
+import type { AiHarnessKind, Conversation } from '@linksense/shared'
+import type { AuthUser } from '@linksense/shared/auth'
+
+export type RunningMessageAction = AuthUser['running_message_action']
 
 export const LINK_SENSE_ACCOUNT_SETTINGS = {
   profile: '/settings/profile',
@@ -63,10 +66,10 @@ export function linkSenseEditorPath(value: unknown, accountScope?: string): stri
 
 export interface DesktopHandoffState {
   task?: 'waiting' | 'shared'
+  reauthorizationRequired?: true
   enabled: boolean
   connected: boolean
   deviceName: string | null
-  reauthorizationRequired?: true
 }
 
 export interface LinkSenseUserSummary {
@@ -74,6 +77,7 @@ export interface LinkSenseUserSummary {
   name: string
   email: string
   role: 'user' | 'admin'
+  runningMessageAction?: RunningMessageAction
 }
 
 export interface LinkSenseBootstrapState {
@@ -113,6 +117,7 @@ export interface LinkSenseCloudConversation {
   managedApplication?: boolean
   modelLocked?: boolean
   title: string
+  title_source?: Conversation['title_source']
   project_id: string | null
   execution_status: LinkSenseConversationStatus
   last_turn_status: 'running' | 'completed' | 'failed' | 'interrupted' | null
@@ -168,6 +173,7 @@ export interface LinkSenseCloudFileReference {
 }
 
 export interface LinkSenseCloudTurn {
+  model?: string | null
   collaboration_mode?: 'default' | 'plan'
   interruptRequested?: boolean
   id: string
@@ -193,9 +199,36 @@ export interface LinkSenseCloudDetail {
   } | null
   userInputRequests: import('@linksense/shared').ConversationUserInputRequest[]
   planReviews: import('@linksense/shared').ConversationPlanReview[]
+  queuedMessages?: CloudQueuedMessage[]
   files: LinkSenseCloudFile[]
   events: import('@linksense/shared').ConversationEvent[]
   lastEventId: string | null
+  modelContextUsage?: {
+    usedTokens: number
+    modelContextWindow: number | null
+    updatedAt: string
+  } | null
+}
+
+export interface CloudQueuedMessage {
+  id: string
+  text: string
+  status: import('@linksense/shared').PendingRequest['status']
+  attachmentCount: number
+  canRecall: boolean
+}
+
+export interface CloudQueueAction {
+  conversationId: string
+  accountScope: string
+  pendingId: string
+  action: 'recall' | 'start'
+}
+
+export interface CloudRecalledMessage {
+  text: string
+  priorityCapabilityIds: string[]
+  knowledgeBaseIds: string[]
 }
 
 export interface LinkSenseCloudConversationPage {

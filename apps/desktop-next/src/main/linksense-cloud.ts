@@ -4,6 +4,7 @@ import {
   conversationMessageSchema,
   conversationPlanReviewSchema,
   conversationSchema,
+  conversationSessionStatsSchema,
   conversationStartingTurnSchema,
   conversationTurnSchema,
   conversationUserInputRequestSchema,
@@ -11,13 +12,16 @@ import {
   DEFAULT_AI_HARNESS,
   threadGoalSchema,
   knowledgeBaseIdsSchema,
+  pendingRequestSchema,
   priorityCapabilityIdsSchema,
   type ConversationUserInputResponse,
   type ConversationEvent,
+  type ConversationSessionStats,
 } from '@linksense/shared'
 import { z } from 'zod'
 
 import type {
+  CloudRecalledMessage,
   LinkSenseCloudConversation,
   LinkSenseCloudConversationPage,
   LinkSenseCloudDetail,
@@ -36,6 +40,7 @@ import {
 const JSON_LIMIT = 16 * 1024 * 1024
 const SSE_LIMIT = 4 * 1024 * 1024
 const UUID = z.uuid()
+const renameTitleSchema = z.string().trim().pipe(conversationSchema.shape.title)
 
 const envelopeSchema = z.object({ data: z.unknown() }).passthrough()
 
@@ -56,8 +61,14 @@ const conversationDetailSchema = z
     starting_turn: conversationStartingTurnSchema.nullable().optional(),
     user_input_requests: z.array(conversationUserInputRequestSchema).default([]),
     plan_reviews: z.array(conversationPlanReviewSchema).default([]),
+    pending_requests: z.array(pendingRequestSchema).default([]),
     files: z.array(conversationFileSchema).default([]),
     events: z.array(conversationEventSchema).default([]),
+    model_context_usage: z.object({
+      used_tokens: z.int().nonnegative(),
+      model_context_window: z.int().nonnegative().nullable(),
+      updated_at: z.iso.datetime({ offset: true }),
+    }).nullish().catch(null),
     last_event_id: z.string().min(1).max(160).optional(),
   })
   .passthrough()
@@ -88,6 +99,18 @@ const steerInputSchema = z.strictObject({
   idempotencyKey: UUID,
 })
 const steerReceiptSchema = z.strictObject({ turn_id: UUID, accepted: z.literal(true) })
+const queueActionSchema = z.strictObject({
+  conversationId: UUID,
+  accountScope: z.string().min(1),
+  pendingId: UUID,
+  action: z.enum(['recall', 'start']),
+})
+const recallReceiptSchema = z.strictObject({
+  pending_request_id: UUID,
+  input_text: z.string(),
+  priority_capability_ids: priorityCapabilityIdsSchema,
+  knowledge_base_ids: knowledgeBaseIdsSchema,
+})
 
 type CloudInput = {
   cursor?: string
@@ -103,6 +126,7 @@ function projectConversation(
     ai_harness: value.ai_harness ?? DEFAULT_AI_HARNESS,
     collaboration_mode: value.collaboration_mode,
     title: value.title,
+    title_source: value.title_source,
     project_id: value.project_id,
     selected_knowledge_base_ids: value.selected_knowledge_base_ids,
     managedApplication: value.application?.kind === 'standard',
@@ -143,6 +167,7 @@ function projectTurn(
     sequence_no: value.sequence_no,
     status: value.status,
     task_kind: value.task_kind,
+    model: value.model,
     collaboration_mode: value.collaboration_mode,
     interruptRequested: value.interrupt_requested_at !== null,
     error_code: value.error_code,
@@ -309,6 +334,22 @@ export class LinkSenseCloudClient {
     return task.has_unread_completion
   }
 
+  async rename(conversationId: unknown, title: unknown, accountScope: unknown): Promise<LinkSenseCloudConversation> {
+    const id = UUID.parse(conversationId)
+    const name = renameTitleSchema.parse(title)
+    const scope = z.string().min(1).parse(accountScope)
+    const response = await this.auth.authorizedRequest(`/api/v1/conversations/${id}`, {
+      method: 'PATCH',
+      signal: AbortSignal.timeout(10_000),
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ title: name }),
+    }, scope)
+    if (!response.ok) throw new Error(errorMessage(response.status, await readError(response)))
+    const task = conversationSchema.parse(envelopeSchema.parse(await readJson(response)).data)
+    if (task.id !== id) throw new Error('Invalid conversation rename response')
+    return projectConversation(task)
+  }
+
   async get(conversationId: string): Promise<LinkSenseCloudDetail> {
     const id = UUID.parse(conversationId)
     const response = await this.auth.authorizedRequest(`/api/v1/conversations/${id}`)
@@ -316,6 +357,15 @@ export class LinkSenseCloudClient {
     const detail = conversationDetailSchema.parse(
       envelopeSchema.parse(await readJson(response)).data,
     )
+    if (detail.conversation.id !== id) throw new Error('Invalid conversation detail')
+    const usage = detail.model_context_usage
+    const attachmentsByRequest = new Map<string, number>()
+    for (const file of detail.files) {
+      if (file.pending_request_id && file.status === 'pending' && file.kind === 'attachment') {
+        const id = file.pending_request_id
+        attachmentsByRequest.set(id, (attachmentsByRequest.get(id) ?? 0) + 1)
+      }
+    }
     return {
       conversation: projectConversation(detail.conversation),
       hasActiveGoal: !!detail.goal && detail.goal.status !== 'complete',
@@ -330,10 +380,30 @@ export class LinkSenseCloudClient {
         : null,
       userInputRequests: detail.user_input_requests,
       planReviews: detail.plan_reviews,
+      queuedMessages: [...detail.pending_requests].sort((a, b) => a.queue_no - b.queue_no).map(request => ({
+        id: request.id,
+        text: request.display ? '' : request.input_text,
+        status: request.status,
+        attachmentCount: attachmentsByRequest.get(request.id) ?? 0,
+        canRecall: !request.display && request.status !== 'steering',
+      })),
       files: detail.files.map(projectFile),
       events: detail.events,
+      modelContextUsage: usage ? {
+        usedTokens: usage.used_tokens,
+        modelContextWindow: usage.model_context_window || null,
+        updatedAt: usage.updated_at,
+      } : null,
       lastEventId: detail.last_event_id ?? null,
     }
+  }
+
+  async sessionStats(conversationId: string, accountScope: string): Promise<ConversationSessionStats | null> {
+    const id = UUID.parse(conversationId)
+    const response = await this.auth.authorizedRequest(`/api/v1/conversations/${id}/session-stats`, {}, accountScope)
+    if (response.status === 404) return null
+    if (!response.ok) throw new Error(errorMessage(response.status, await readError(response)))
+    return conversationSessionStatsSchema.parse(envelopeSchema.parse(await readJson(response)).data)
   }
 
   async send(
@@ -383,6 +453,49 @@ export class LinkSenseCloudClient {
     if (!response.ok) throw new Error(errorMessage(response.status, await readError(response)))
     const receipt = steerReceiptSchema.parse(envelopeSchema.parse(await readJson(response)).data)
     if (receipt.turn_id !== turnId) throw new Error('Mismatched cloud turn receipt')
+  }
+
+  async queue(input: unknown): Promise<void> {
+    const { conversationId, accountScope, text, collaborationMode, idempotencyKey, priorityCapabilityIds, knowledgeBaseIds } =
+      cloudSendInputSchema.parse(input)
+    const response = await this.auth.authorizedRequest(
+      `/api/v1/conversations/${conversationId}/pending-requests`,
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          input_text: text,
+          collaboration_mode: collaborationMode ?? 'default',
+          priority_capability_ids: priorityCapabilityIds ?? [],
+          knowledge_base_ids: knowledgeBaseIds ?? [],
+          idempotency_key: idempotencyKey,
+        }),
+        signal: AbortSignal.timeout(30_000),
+      },
+      accountScope,
+    )
+    if (response.status !== 201) throw new Error(errorMessage(response.status, await readError(response)))
+    const receipt = pendingRequestSchema.parse(envelopeSchema.parse(await readJson(response)).data)
+    if (receipt.conversation_id !== conversationId) throw new Error('Mismatched cloud queue receipt')
+  }
+
+  async queueAction(input: unknown): Promise<CloudRecalledMessage | null> {
+    const { conversationId, accountScope, pendingId, action } = queueActionSchema.parse(input)
+    const path = action === 'recall' ? 'restore-input' : 'start'
+    const response = await this.auth.authorizedRequest(
+      `/api/v1/conversations/${conversationId}/pending-requests/${pendingId}/${path}`,
+      { method: 'POST', signal: AbortSignal.timeout(30_000) },
+      accountScope,
+    )
+    if (!response.ok) throw new Error(errorMessage(response.status, await readError(response)))
+    if (action === 'start') return null
+    const receipt = recallReceiptSchema.parse(envelopeSchema.parse(await readJson(response)).data)
+    if (receipt.pending_request_id !== pendingId) throw new Error('Mismatched cloud queue receipt')
+    return {
+      text: receipt.input_text,
+      priorityCapabilityIds: receipt.priority_capability_ids,
+      knowledgeBaseIds: receipt.knowledge_base_ids,
+    }
   }
 
   async uploadAttachment(

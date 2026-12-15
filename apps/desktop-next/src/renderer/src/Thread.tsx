@@ -37,6 +37,8 @@ const ThreadMessage = memo(MessageItem)
 interface Props {
   backgroundParts: Part[]
   messages: Message[]
+  outputTokensByMessage?: ReadonlyMap<string, bigint>
+  projectPath?: string | null
   agents: Agent[]
   busy: boolean
   permission: PendingPermission | null
@@ -57,6 +59,7 @@ interface Props {
   onOpenArtifact?: (artifact: ArtifactReference) => void
   onOpenFile?: (reference: ProjectFileReference) => void
   onOpenCloudFile?: (file: LinkSenseCloudFile) => void
+  onAddReview?: (request: string) => void
   /** Shown instead of the list while there are no messages. */
   empty: ReactNode
 }
@@ -216,6 +219,8 @@ function ThreadMap({ turns, messages, active, onJump }: {
 export function Thread({
   backgroundParts,
   messages,
+  outputTokensByMessage,
+  projectPath,
   agents,
   busy,
   permission,
@@ -236,6 +241,7 @@ export function Thread({
   onOpenArtifact,
   onOpenFile,
   onOpenCloudFile,
+  onAddReview,
   empty,
 }: Props) {
   const { t } = useTranslation()
@@ -437,11 +443,14 @@ export function Thread({
                   >
                     <ThreadMessage
                       message={m}
+                      outputTokens={outputTokensByMessage?.get(m.id)}
+                      projectPath={projectPath}
                       busy={busy}
                       latest={index === messages.length - 1}
                       editing={editingMessage?.id === m.id}
                       waiting={waiting && m.status === 'streaming'}
                       hideMessageActions={hideMessageActions}
+                      onAddReview={onAddReview}
                       {...actions}
                     />
                   </div>

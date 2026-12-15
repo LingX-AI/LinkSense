@@ -111,9 +111,24 @@ try {
         await page.locator('body').evaluate(el => getComputedStyle(el).fontFamily))
     }
     assert.ok(await editor.locator('.settings-main').evaluate(el => el.scrollWidth <= el.clientWidth + 1))
+    const sections = await editor.locator('[data-slot="settings-card"]:visible').evaluateAll(groups =>
+      groups.flatMap(group => {
+        const heading = group.querySelector('[data-slot="settings-section-header"]')
+        const card = group.querySelector(':scope > [data-slot="card"]')
+        if (!heading || !card || card.contains(heading)) return []
+        const [label, controls] = [heading.getBoundingClientRect(), card.getBoundingClientRect()]
+        return Math.abs(label.left - controls.left) <= 1 && label.bottom <= controls.top
+      }))
+    assert.ok(sections.length > 0 && sections.every(Boolean),
+      'Give embedded settings labels the same column as their controls')
   }
   await checkDensity()
   assert.equal(await editor.locator('#current-password').evaluate(input => getComputedStyle(input).fontSize), '13px')
+  assert.ok(await editor.locator('#current-password').evaluate(input => {
+    const label = input.labels[0].getBoundingClientRect()
+    const field = input.getBoundingClientRect()
+    return field.top >= label.bottom && Math.abs(label.left - field.left) <= 1
+  }), 'Keep the password field below its label')
   assert.ok(await editor.locator('#current-password').evaluate(input => {
     if (matchMedia('(forced-colors: active), (prefers-contrast: more)').matches) return true
     const card = getComputedStyle(input.closest('[data-slot="card"]'))

@@ -1,4 +1,4 @@
-import { ExternalLinkIcon, RefreshCwIcon } from 'lucide-react'
+import { ExternalLinkIcon } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { UpdateCheckResult } from '../../shared/model-providers'
@@ -42,7 +42,7 @@ export function UpdateSettings() {
   }
 
   return (
-    <SettingsSection id="settings-updates-heading" title={t('settings.updates.heading')} icon={RefreshCwIcon}>
+    <SettingsSection id="settings-updates-heading" title={t('settings.updates.heading')}>
       <div className="settings-card">
         <div className="settings-row settings-update-row">
           <div className="settings-app-info">

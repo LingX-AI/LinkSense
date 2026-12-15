@@ -10,22 +10,25 @@ const assistant = (id: string, parts: Part[], task = 'one'): Message => ({
 const output = (path: string, id: string): Part => ({
   type: 'event', kind: 'file.output', data: { schema_version: 1, tool_call_id: id, files: [{ path }] },
 })
+const change = (id: string, files: object[]): Part => ({
+  type: 'event', kind: 'file.change', data: { schema_version: 1, tool_call_id: id, files },
+})
 const edit = (id: string, path: string): Extract<Part, { type: 'tool_call' }> => ({
   type: 'tool_call', id, status: 'completed', title: 'Edit', kind: 'edit',
   content: [{ type: 'diff', path, oldText: 'before', newText: 'after' }],
 })
 
-test('review is scoped to this task, pairs exact successful edits and keeps only the latest version', () => {
+test('task review keeps distinct previewable outputs and the recorded edits to a file, across replies', () => {
   const messages = [
-    assistant('foreign', [output('private.md', 'x')], 'other'),
-    assistant('first', [edit('a', 'a.ts'), output('a.ts', 'a'), output('b.ts', 'b')]),
-    assistant('next', [edit('c', 'a.ts'), output('a.ts', 'c')]),
+    assistant('foreign', [output('private.md', 'x'), change('x', [{ path: 'private.md', operation: 'write' }])], 'other'),
+    assistant('first', [change('a', [{ path: 'a.ts', operation: 'update', before: 'before', after: 'after' }]), output('a.ts', 'a'), output('b.ts', 'b')]),
+    assistant('next', [change('c', [{ path: 'a.ts', operation: 'update', before: 'after', after: 'again' }]), output('a.ts', 'c')]),
   ]
   const result = sessionReview(messages, 'one', 'local')
   assert.deepEqual(result.files.map(item => item.name), ['a.ts', 'b.ts'])
-  assert.deepEqual(result.files[0].change, { path: 'a.ts', before: 'before', after: 'after' })
-  assert.equal(result.files[1].change, undefined)
-  assert.equal(sessionReview([...messages, assistant('final', [output('a.ts', 'd')])], 'one', 'local').files[0].change, undefined)
+  assert.deepEqual(result.changes.map(item => item.path), ['a.ts'])
+  assert.equal(result.changes[0].edits.length, 2)
+  assert.equal(result.changes[0].latest.diff?.added, 1)
 })
 
 test('streamed text reuses earlier reviews, while edited history and source changes recompute them', () => {
@@ -48,7 +51,7 @@ test('failed, unmatched, raw or invented changes cannot become a review preview'
     output('a.ts', 'x'), output('failed.ts', 'y'),
   ])], 'one', 'local')
   assert.equal(result.files.length, 2)
-  assert.ok(result.files.every(item => !item.change))
+  assert.deepEqual(result.changes, [])
   assert.equal(result.tools.filter(tool => tool.status === 'failed').length, 1)
 })
 
@@ -64,13 +67,12 @@ test('cloud review only accepts output artifacts belonging to the selected conve
   assert.deepEqual(sessionReview(messages, 'one', 'local').files.map(item => item.name), ['local.ts'])
 })
 
-test('only a one-to-one structured edit can supply a unified patch', () => {
-  const part = { type: 'tool_call', id: 'c', kind: 'edit', status: 'completed', title: 'Change',
-    locations: [{ path: 'a.ts' }], content: [{ type: 'content', content: { type: 'text', text: '@@ -1 +1 @@\n-x\n+y' } }] } as const
-  const review = sessionReview([assistant('one', [
-    { ...part, locations: [...part.locations], content: [...part.content] }, output('a.ts', 'c'),
-  ])], 'one', 'local')
-  assert.equal(review.files[0].change?.diff, '@@ -1 +1 @@\n-x\n+y')
+test('a confirmed deletion is reviewable without becoming a source file preview', () => {
+  const review = sessionReview([assistant('one', [change('c', [
+    { path: 'a.ts', operation: 'delete', before: 'removed\n' },
+  ])])], 'one', 'local')
+  assert.deepEqual(review.files, [])
+  assert.equal(review.changes[0].latest.diff?.removed, 1)
 })
 
 test('a sparse streaming transcript still shows confirmed files and does not replay stale running states', () => {

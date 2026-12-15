@@ -6,7 +6,8 @@ import { useTranslation } from 'react-i18next'
 import type { Message } from '../../shared/protocol'
 import type { ExecutionLocation } from './taskStart'
 import { sessionReview, type ReviewFile } from './sessionReviewData'
-import { FileChange } from './PermissionCard'
+import { ChangeCounts, ChangedFileButton, ChangeReviewDialog } from './ChangeReview'
+import type { ChangedFile } from './fileChanges'
 import { ProjectDirectory } from './ProjectDirectory'
 
 interface Props {
@@ -18,21 +19,48 @@ interface Props {
   messages: Message[]
   onOpen: (file: ReviewFile) => void
   onReview?: (prompt: string) => void
+  onAddReview?: (request: string) => void
 }
 
 const statusIcons = { completed: Check, failed: CircleAlert, running: CircleDashed, interrupted: CirclePause }
 
-function ReviewBody({ messages, source, taskId, onOpen, onReview }: Props) {
+type DiffSelection = { files: ChangedFile[]; path: string; openable: ReadonlySet<string> }
+
+function ReviewBody({ messages, source, taskId, projectPath, onOpen, onReview, onDiff }: Props & {
+  onDiff: (selection: DiffSelection) => void
+}) {
   const { t } = useTranslation()
   const current = useDeferredValue(messages)
-  const { files, tools } = useMemo(() => sessionReview(current, taskId, source), [current, taskId, source])
+  const { files, tools, changes, openable } = useMemo(() => {
+    const result = sessionReview(current, taskId, source)
+    const paths = new Set(result.changes.flatMap(file => file.edits.map(edit => edit.path)))
+    return {
+      ...result,
+      openable: new Set(result.files.flatMap(file => file.kind === 'file' ? [file.path] : [])),
+      files: result.files.filter(file => file.kind !== 'file' || !paths.has(file.path)),
+    }
+  }, [current, taskId, source])
   const [fileLimit, setFileLimit] = useState(24)
+  const [changeLimit, setChangeLimit] = useState(24)
   const [toolLimit, setToolLimit] = useState(12)
   return (
     <>
       <div className="session-review-scroll">
-        <h3>{t('workspace.files')} <span>{files.length}</span></h3>
-        {!files.length && <p>{t('workspace.noFiles')}</p>}
+        {changes.length > 0 && <>
+          <div className="session-change-heading">
+            <h3>{t('changeReview.files', { count: changes.length })}</h3>
+            <ChangeCounts files={changes} showPartial />
+          </div>
+          <div className="session-change-list">
+            {changes.slice(0, changeLimit).map(file => (
+              <ChangedFileButton key={file.path} file={file} project={projectPath}
+                onClick={() => onDiff({ files: changes, path: file.path, openable })} />
+            ))}
+          </div>
+          {changeLimit < changes.length && <button type="button" className="session-more" onClick={() => setChangeLimit(n => n + 24)}>{t('workspace.more')}</button>}
+        </>}
+        {(files.length > 0 || changes.length === 0) && <h3>{t('workspace.files')} <span>{files.length}</span></h3>}
+        {!files.length && !changes.length && <p>{t('workspace.noFiles')}</p>}
         {files.slice(0, fileLimit).map(file => (
           <section key={file.key} className="session-result">
             <button type="button" className="session-entry" onClick={() => onOpen(file)}
@@ -40,7 +68,6 @@ function ReviewBody({ messages, source, taskId, onOpen, onReview }: Props) {
               <FileCode2 size={15} /><bdi>{file.name}</bdi>
               {file.kind === 'file' && file.name !== file.path && <small dir="auto">{file.path}</small>}
             </button>
-            {file.change && <FileChange file={file.change} />}
           </section>
         ))}
         {fileLimit < files.length && <button type="button" className="session-more" onClick={() => setFileLimit(n => n + 24)}>{t('workspace.more')}</button>}
@@ -75,6 +102,7 @@ export function SessionReview(props: Props) {
   const [open, setOpen] = useState(false)
   const [wide, setWide] = useState(false)
   const [dockOpen, setDockOpen] = useState(false)
+  const [diff, setDiff] = useState<DiffSelection | null>(null)
   const composing = useRef(false)
   const trigger = useRef<HTMLButtonElement>(null)
   const panelId = useId()
@@ -123,7 +151,13 @@ export function SessionReview(props: Props) {
         {project && <div className="session-path" title={project}>
           <Folder size={14} /><bdi>{project}</bdi>
         </div>}
-        <ReviewBody {...props} onOpen={onOpen}
+        <ReviewBody {...props} onOpen={onOpen} onDiff={selection => {
+          if (!dock) {
+            composing.current = true
+            setOpen(false)
+          }
+          setDiff(selection)
+        }}
           onReview={props.onReview && (prompt => {
             if (!dock) {
               composing.current = true
@@ -135,36 +169,50 @@ export function SessionReview(props: Props) {
     </>
   }
 
-  if (dock && host) return (
-    <>
-      <button ref={trigger} type="button" className="icon-btn session-review-toggle"
-        aria-label={label} title={label} aria-expanded={dockOpen} aria-controls={dockOpen ? panelId : undefined}
-        aria-keyshortcuts="Meta+Shift+D Control+Shift+D" onClick={() => setDockOpen(value => !value)}>
-        <Files size={17} aria-hidden="true" />
-      </button>
-      {dockOpen && createPortal(
-        <aside id={panelId} className="session-review docked-review" aria-label={label}
-          onKeyDown={event => { if (event.key === 'Escape' && !event.defaultPrevented) close() }}>
-          {body()}
-        </aside>, host)}
-    </>
-  )
   return (
-    <Popover.Root open={open} onOpenChange={next => {
-      if (next) composing.current = false
-      setOpen(next)
-    }}>
-      <Popover.Trigger className="icon-btn session-review-toggle" title={label} aria-label={label}
-        aria-keyshortcuts="Meta+Shift+D Control+Shift+D">
-        <Files size={17} aria-hidden="true" />
-      </Popover.Trigger>
-      <Popover.Portal>
-        <Popover.Positioner className="menu-position" side="bottom" align="end" sideOffset={6} collisionPadding={12}>
-          <Popover.Popup className="popover session-review" aria-label={label} finalFocus={() => !composing.current}>
-            {open && body()}
-          </Popover.Popup>
-        </Popover.Positioner>
-      </Popover.Portal>
-    </Popover.Root>
+    <>
+      {dock && host ? (
+        <>
+          <button ref={trigger} type="button" className="icon-btn session-review-toggle"
+            aria-label={label} title={label} aria-expanded={dockOpen} aria-controls={dockOpen ? panelId : undefined}
+            aria-keyshortcuts="Meta+Shift+D Control+Shift+D" onClick={() => setDockOpen(value => !value)}>
+            <Files size={17} aria-hidden="true" />
+          </button>
+          {dockOpen && createPortal(
+            <aside id={panelId} className="session-review docked-review" aria-label={label}
+              onKeyDown={event => {
+                if (event.key !== 'Escape' || event.defaultPrevented) return
+                event.preventDefault()
+                close()
+              }}>
+              {body()}
+            </aside>, host)}
+        </>
+      ) : (
+        <Popover.Root open={open} onOpenChange={next => {
+          if (next) composing.current = false
+          setOpen(next)
+        }}>
+          <Popover.Trigger ref={trigger} className="icon-btn session-review-toggle" title={label} aria-label={label}
+            aria-keyshortcuts="Meta+Shift+D Control+Shift+D">
+            <Files size={17} aria-hidden="true" />
+          </Popover.Trigger>
+          <Popover.Portal>
+            <Popover.Positioner className="menu-position" side="bottom" align="end" sideOffset={6} collisionPadding={12}>
+              <Popover.Popup className="popover session-review" aria-label={label} finalFocus={() => !composing.current}>
+                {open && body()}
+              </Popover.Popup>
+            </Popover.Positioner>
+          </Popover.Portal>
+        </Popover.Root>
+      )}
+      {diff && <ChangeReviewDialog files={diff.files} initialPath={diff.path} openable={diff.openable} project={project}
+        onOpenFile={path => props.onOpen({ kind: 'file', key: 'file:' + path, name: path, path })}
+        onAddReview={props.onAddReview}
+        onClose={returnFocus => {
+          setDiff(null)
+          if (returnFocus && !dock) trigger.current?.focus({ preventScroll: true })
+        }} />}
+    </>
   )
 }

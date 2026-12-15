@@ -63,22 +63,20 @@ export function canSteerLocal(input: {
     && !input.blocked && input.attachmentCount === 0
 }
 
-export function attentionGroups(
-  items: RecentTask[],
+export function tasksNeedingInput(
+  items: readonly RecentTask[],
   waitingIds: ReadonlySet<string>,
-  unreadIds: ReadonlySet<string>,
-  activeCloudId: string | null,
-) {
-  const waiting: RecentTask[] = []
-  const unread: RecentTask[] = []
-  for (const item of items) {
-    if (item.location === 'local') {
-      if (waitingIds.has(item.task.id)) waiting.push(item)
-      else if (unreadIds.has(item.task.id)) unread.push(item)
-    } else if (item.task.needs_attention) waiting.push(item)
-    else if (item.task.has_unread_completion && item.task.id !== activeCloudId) unread.push(item)
-  }
-  return { waiting, unread }
+): RecentTask[] {
+  return items.filter(item => item.location === 'local' ? waitingIds.has(item.task.id) : item.task.needs_attention)
+}
+
+export function preserveManualCloudTitle<T extends Pick<LinkSenseCloudConversation, 'title' | 'title_source'>>(
+  incoming: T,
+  previous: { title: string | null; title_source?: LinkSenseCloudConversation['title_source'] } | undefined,
+): T {
+  return previous?.title && previous.title_source === 'manual' && incoming.title_source !== 'manual'
+    ? { ...incoming, title: previous.title, title_source: previous.title_source }
+    : incoming
 }
 
 export function mergeCloudPage(
@@ -87,12 +85,13 @@ export function mergeCloudPage(
   append: boolean,
   keepPages: boolean,
 ): LinkSenseCloudConversation[] {
-  if (!append && !keepPages) return page
+  const loaded = new Map(previous.map(item => [item.id, item]))
+  const latest = page.map(item => preserveManualCloudTitle(item, loaded.get(item.id)))
+  if (!append && !keepPages) return latest
   // A new task can push the last item of the first page into the next one.
   // Reconcile by id rather than dropping a fixed number of rows on focus.
-  const fresh = new Map(page.map(item => [item.id, item]))
+  const fresh = new Map(latest.map(item => [item.id, item]))
   if (!append) return [...fresh.values(), ...previous.filter(item => !fresh.has(item.id))]
-  const loaded = new Map(previous.map(item => [item.id, item]))
   for (const [id, task] of fresh) loaded.set(id, task)
   return [...loaded.values()]
 }

@@ -1,6 +1,7 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import { aiHarnessKindSchema, DEFAULT_AI_HARNESS } from '@linksense/shared'
 import {
+  authUserSchema,
   authSessionSchema,
   type AuthUser,
 } from '@linksense/shared/auth'
@@ -183,6 +184,7 @@ export class LinkSenseAuthClient {
             name: this.user.name,
             email: this.user.email,
             role: this.user.role,
+            runningMessageAction: this.user.running_message_action,
           }
         : null,
       signedIn:
@@ -345,6 +347,25 @@ export class LinkSenseAuthClient {
 
   async authorizedRequest(pathname: string, init: RequestInit = {}, scope?: string): Promise<Response> {
     return this.authorizedRequestInternal(pathname, init, scope)
+  }
+
+  async setRunningMessageAction(input: unknown, accountScope: string): Promise<void> {
+    const action = authUserSchema.shape.running_message_action.parse(input)
+    const response = await this.authorizedRequest('/api/v1/me', {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ running_message_action: action }),
+      signal: AbortSignal.timeout(10_000),
+    }, accountScope)
+    if (!response.ok) throw new Error('Could not update LinkSense preference')
+    const preference = z.object({
+      id: authUserSchema.shape.id,
+      running_message_action: authUserSchema.shape.running_message_action,
+    }).parse(apiEnvelopeSchema.parse(await readJson(response)).data)
+    if (linkSenseAccountScope(this.status()) !== accountScope || preference.id !== this.user?.id) {
+      throw new LinkSenseSessionExpiredError()
+    }
+    this.user = { ...this.user, running_message_action: preference.running_message_action }
   }
 
   /**

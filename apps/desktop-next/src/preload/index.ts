@@ -219,6 +219,10 @@ const api: LinkSenseApi = {
     return ipcRenderer.invoke('linksense:status')
   },
 
+  linksenseSetRunningMessageAction(action, accountScope) {
+    return ipcRenderer.invoke('linksense:running-message-action', action, accountScope)
+  },
+
   notificationPreferences() {
     return ipcRenderer.invoke('app:notification-preferences')
   },
@@ -379,8 +383,16 @@ const api: LinkSenseApi = {
   linksenseCloudMarkRead(conversationId, accountScope) {
     return ipcRenderer.invoke('linksense:cloud:mark-read', conversationId, accountScope)
   },
+
+  linksenseCloudRename(conversationId, title, accountScope) {
+    return ipcRenderer.invoke('linksense:cloud:rename', conversationId, title, accountScope)
+  },
   linksenseCloudGet(conversationId) {
     return ipcRenderer.invoke('linksense:cloud:get', conversationId)
+  },
+
+  linksenseCloudSessionStats(conversationId, accountScope) {
+    return ipcRenderer.invoke('linksense:cloud:session-stats', conversationId, accountScope)
   },
 
   linksenseCloudModelPreference(target) {
@@ -397,6 +409,14 @@ const api: LinkSenseApi = {
 
   linksenseCloudSteer(input) {
     return ipcRenderer.invoke('linksense:cloud:steer', input)
+  },
+
+  linksenseCloudQueue(input) {
+    return ipcRenderer.invoke('linksense:cloud:queue', input)
+  },
+
+  linksenseCloudQueueAction(input) {
+    return ipcRenderer.invoke('linksense:cloud:queue-action', input)
   },
 
   linksenseCloudInterrupt(conversationId, turnId) {

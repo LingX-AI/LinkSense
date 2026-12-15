@@ -24,6 +24,7 @@ interface Props {
   hasChat: boolean
   onManage: () => void
   busy: boolean
+  running: boolean
   onSetConfig: (agent: AgentId, configId: string, value: string | boolean) => void
 }
 
@@ -51,7 +52,7 @@ function fastControl(fast: FastOption | undefined, set: (value: boolean | string
 
 /** Native sessions advertise the model, effort levels and optional fast mode independently. */
 export function ModelPicker({
-  agents, agent, optionsByAgent, statusByAgent, hasChat, busy, onSetConfig, onManage,
+  agents, agent, optionsByAgent, statusByAgent, hasChat, busy, running, onSetConfig, onManage,
 }: Props) {
   const { t } = useTranslation()
   const options = agent ? optionsByAgent[agent] ?? null : null
@@ -92,6 +93,8 @@ export function ModelPicker({
         select: () => onSetConfig(agent, effort.id, stop.value),
       }))}
       fast={fast && fastControl(fast, value => onSetConfig(agent, fast.id, value))}
+      fastDisabled={running}
+      scopeHint={running ? t('chat.model.runningScope') : undefined}
     />
   )
 }

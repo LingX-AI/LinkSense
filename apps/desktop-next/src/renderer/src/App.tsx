@@ -1,6 +1,7 @@
 import type { ThreadPosition } from './threadWindow'
 import { isRuntimeActivity } from './runtimePresentation'
-import { localRuntimeError } from './modelPresentation'
+import { isContextUsageEvent, selectLocalContextUsage } from './contextUsage'
+import { displayedCurrentModel, localRuntimeError } from './modelPresentation'
 import { applyUpdates, collectUpdate, mergeLoadedHistory, type UpdateFrame } from './transcriptUpdates'
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -16,10 +17,13 @@ import type {
   ArtifactReference,
   AvailableCommand,
   ChatDone,
+  ChatStarted,
   ChatUpdate,
   ElicitationRequest,
   ElicitationResponse,
   Message,
+  LocalQueuedMessage,
+  Part,
   PermissionRequest,
   PermissionResponse,
   Project,
@@ -33,6 +37,7 @@ import { Sidebar } from './Sidebar'
 import { Thread } from './Thread'
 import { Composer, type LocalComposerDraft } from './Composer'
 import { ChatSurface } from './ChatSurface'
+import { LocalSessionFooter } from './SessionFooter'
 import { TaskWelcome } from './TaskWelcome'
 import { ProjectPicker } from './ProjectPicker'
 import { RuntimeSetup } from './RuntimeSetup'
@@ -41,13 +46,16 @@ import { IconClose, IconSidebarToggle } from './icons'
 import { DesktopTitlebar } from './DesktopTitlebar'
 import { LocationIcon } from './ExecutionModeSwitch'
 import { cloudAccount, useCloudHistory } from './useCloudHistory'
+import { ChatRenameDialog } from './ChatRenameDialog'
 import { forgetReviews } from './revisionHistory'
 import { draftKey, readDraft, saveDraft } from './taskDrafts'
 import { canSteerLocal, localTaskAgent } from './taskStart'
 import { localAgentIdSchema } from '../../shared/local-agents'
 import type {
   LinkSenseConnectionState,
+  RunningMessageAction,
 } from '../../shared/linksense'
+import { runningMessageActionKey, type MessageDelivery } from './useComposer'
 import { titleFrom } from './format'
 import { ButtonTooltip } from './ButtonTooltip'
 import type { DraftState } from './providerForm'
@@ -101,6 +109,17 @@ function pairKey(taskId: string, agent: AgentId): string {
 
 /** A chat that has not started. It exists so the agents' sessions and options do. */
 const isDraft = (t: Task | null | undefined): boolean => !!t && t.message_count === 0
+
+type ChatRenameTarget =
+  | { location: 'local'; id: string; title: string }
+  | { location: 'cloud'; id: string; title: string; account: string }
+
+function localPromptTitle(parts: Message['parts'], fallback: string, imageTitle: string): string {
+  const text = parts.find(part => part.type === 'text')?.text
+  if (text?.trim()) return titleFrom(text, fallback)
+  const file = parts.find(part => part.type === 'file')
+  return file ? basename(file.path) : imageTitle
+}
 
 const NO_TASK = '__none'
 const PROJECTLESS_TASKS = '__projectless'
@@ -180,9 +199,29 @@ export function App() {
   } | null>(null)
   const [localDraftTransfer, setLocalDraftTransfer] = useState<{ text: string; revision?: boolean } | null>(null)
   const consumeLocalDraftTransfer = useCallback(() => setLocalDraftTransfer(null), [])
+  const addLocalReview = useCallback((text: string) => setLocalDraftTransfer({ text, revision: true }), [])
   const [connection, setConnection] = useState<LinkSenseConnectionState | null>(null)
+  const [renameTarget, setRenameTarget] = useState<ChatRenameTarget | null>(null)
   const account = cloudAccount(connection)
   const accountRef = useRef(account)
+  const [deviceMessageAction, setDeviceMessageAction] = useState<RunningMessageAction>(() => {
+    try {
+      return localStorage.getItem(runningMessageActionKey) === 'queue' ? 'queue' : 'steer'
+    } catch {
+      return 'steer'
+    }
+  })
+  const runningMessageAction = (account ? connection?.user?.runningMessageAction : undefined) ?? deviceMessageAction
+  const changeRunningMessageAction = async (action: RunningMessageAction) => {
+    if (account) {
+      const updated = await window.linksense.linksenseSetRunningMessageAction(action, account)
+      if (accountRef.current !== account) return
+      setConnection(updated)
+    } else {
+      localStorage.setItem(runningMessageActionKey, action)
+      setDeviceMessageAction(action)
+    }
+  }
   const initialAccount = useRef(true)
   useLayoutEffect(() => {
     if (!connection) return
@@ -190,6 +229,7 @@ export function App() {
       accountRef.current = account
       setCloudTaskId(null)
       setCloudDraftTransfer(null)
+      setRenameTarget(current => current?.location === 'cloud' ? null : current)
       if (!account) setCloudOpen(false)
     }
     if (!initialAccount.current) return
@@ -215,7 +255,8 @@ export function App() {
   const [statuses, setStatuses] = useState<Record<string, AgentStatus>>({})
   const [configs, setConfigs] = useState<Record<string, AgentConfigOption[]>>({})
   const [commands, setCommands] = useState<Record<string, AvailableCommand[]>>({})
-  const [settingConfig, setSettingConfig] = useState<string | null>(null)
+  const configRequests = useRef(new Set<string>())
+  const [configuringSessions, setConfiguringSessions] = useState<ReadonlySet<string>>(new Set())
   const [permissions, setPermissions] = useState<PendingPermission[]>([])
   const [elicitations, setElicitations] = useState<PendingElicitation[]>([])
   const [backgroundEvents, setBackgroundEvents] = useState<AgentEvent[]>([])
@@ -227,6 +268,8 @@ export function App() {
   const [editingMessage, setEditingMessage] = useState<Message | null>(null)
   const [unreadTasks, setUnreadTasks] = useState<Set<string>>(() => new Set())
   const [workingTasks, setWorkingTasks] = useState<Set<string>>(() => new Set())
+  const [localQueue, setLocalQueue] = useState<{ taskId: string; items: LocalQueuedMessage[] } | null>(null)
+  const queueRead = useRef(0)
   const [coreExited, setCoreExited] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [sidebarOpen, setSidebarOpen] = useState(readSidebar)
@@ -531,6 +574,21 @@ export function App() {
     }
   }, [taskId, fail])
 
+  const refreshLocalQueue = useCallback(async (id: string) => {
+    if (id !== taskRef.current) return
+    const read = ++queueRead.current
+    try {
+      const items = await request<LocalQueuedMessage[]>('chat.queue.list', { task_id: id })
+      if (queueRead.current === read && taskRef.current === id) setLocalQueue({ taskId: id, items })
+    } catch (error) {
+      if (queueRead.current === read && taskRef.current === id) fail(error)
+    }
+  }, [fail])
+
+  useEffect(() => {
+    if (taskId) void refreshLocalQueue(taskId)
+  }, [refreshLocalQueue, taskId])
+
   useLayoutEffect(() => {
     setBackgroundEvents(previous => previous.filter(event => event.task_id === taskId))
   }, [taskId])
@@ -542,7 +600,7 @@ export function App() {
     request<AgentEvent[]>('chat.events', { task_id: taskId })
       .then((events) => {
         if (!live) return
-        const activity = events.filter(event => isRuntimeActivity(event.kind))
+        const activity = events.filter(event => isRuntimeActivity(event.kind) || isContextUsageEvent(event.kind))
         setBackgroundEvents(previous => [...new Map([...activity, ...previous].map(event => [event.id, event])).values()])
         for (const event of events) applyCommandEvent(event)
       })
@@ -570,7 +628,7 @@ export function App() {
   }, [])
 
   /** Replays can shorten a transcript, so update its count rather than applying a delta. */
-  const setTaskActivity = useCallback((id: string, messageCount: number, title?: string) => {
+  const setTaskActivity = useCallback((id: string, messageCount: number, title?: string, expectedTitle?: string) => {
     const now = new Date().toISOString()
     setTasksByProject((prev) => {
       const next = { ...prev }
@@ -581,7 +639,7 @@ export function App() {
             t.id === id
               ? {
                   ...t,
-                  title: title ?? t.title,
+                  title: expectedTitle === undefined || t.title === expectedTitle ? title ?? t.title : t.title,
                   updated_at: now,
                   message_count: messageCount,
                 }
@@ -607,6 +665,12 @@ export function App() {
       const activeAgent = agentRef.current
       if (task) setMessages(current => applyUpdates(current, updates, task, activeAgent))
     }
+    let receivedActivity: Set<string> | null = new Set()
+    let listening = true
+    const activity = (id: string, active: boolean) => {
+      receivedActivity?.add(id)
+      markTaskWorking(id, active)
+    }
     const offNotification = window.linksense.onNotification((n) => {
       switch (n.method) {
         case 'handoff.messages.accepted': {
@@ -626,9 +690,27 @@ export function App() {
           setElicitations(previous => previous.filter(p => p.request.request_id !== id))
           return
         }
+        case 'chat.queue.changed': {
+          void refreshLocalQueue((n.params as { task_id: string }).task_id)
+          return
+        }
+        case 'chat.started': {
+          const started = n.params as ChatStarted
+          activity(started.task_id, true)
+          if (!started.pending_id) return
+          void refreshLocalQueue(started.task_id)
+          bumpTask(started.task_id, 2)
+          if (started.task_id === taskRef.current) {
+            void request<Message[]>('chat.history', { task_id: started.task_id }).then(history => {
+              if (taskRef.current !== started.task_id) return
+              setMessages(previous => mergeLoadedHistory(history, previous))
+            }).catch(fail)
+          }
+          return
+        }
         case 'chat.update': {
           const u = n.params as ChatUpdate
-          markTaskWorking(u.task_id, true)
+          activity(u.task_id, true)
           if (u.task_id !== taskRef.current) return
           collectUpdate(frame, u)
           if (scheduled === null) scheduled = requestAnimationFrame(flush)
@@ -637,7 +719,7 @@ export function App() {
         case 'chat.done': {
           flush()
           const d = n.params as ChatDone
-          markTaskWorking(d.task_id, false)
+          activity(d.task_id, false)
           if (d.status === 'done' && d.task_id !== visibleTask.current) {
             setUnreadTasks(previous => new Set(previous).add(d.task_id))
           }
@@ -650,7 +732,7 @@ export function App() {
         case 'chat.event': {
           const e = n.params as AgentEvent
           applyCommandEvent(e)
-          if (e.task_id === taskRef.current && isRuntimeActivity(e.kind)) {
+          if (e.task_id === taskRef.current && (isRuntimeActivity(e.kind) || isContextUsageEvent(e.kind))) {
             setBackgroundEvents(previous => [...previous, e])
           }
           if (import.meta.env.DEV) {
@@ -683,6 +765,12 @@ export function App() {
         }
       }
     })
+    void request<string[]>('chat.active', {}).then(ids => {
+      const touched = receivedActivity
+      receivedActivity = null
+      if (!listening || !touched) return
+      for (const id of ids) if (!touched.has(id)) markTaskWorking(id, true)
+    }).catch(fail)
     const offPermission = window.linksense.onPermissionRequest(
       (req) =>
         new Promise<PermissionResponse | null>((resolve) => {
@@ -696,6 +784,7 @@ export function App() {
         }),
     )
     const offExit = window.linksense.onCoreExited((exit) => {
+      receivedActivity = null
       flush()
       setPermissions([])
       setElicitations([])
@@ -708,6 +797,7 @@ export function App() {
       window.location.reload()
     })
     return () => {
+      listening = false
       if (scheduled !== null) cancelAnimationFrame(scheduled)
       offNotification()
       offPermission()
@@ -715,7 +805,7 @@ export function App() {
       offExit()
       offRestarted()
     }
-  }, [applyCommandEvent, bumpTask, fail, markTaskWorking, setPermission, setElicitation])
+  }, [applyCommandEvent, bumpTask, fail, markTaskWorking, refreshLocalQueue, setPermission, setElicitation])
 
   const task = taskId
     ? (Object.values(tasksByProject)
@@ -738,6 +828,8 @@ export function App() {
   const localDefault = enabledProviders[defaultProvider] ? defaultProvider : (available[0]?.id ?? null)
   const preferred = localTaskAgent({ draft, messages, draftAgent, deviceDefault: localDefault })
   const agent = isAvailable(preferred) ? preferred : null
+  const contextUsage = useMemo(() => selectLocalContextUsage(messages, backgroundEvents, taskId, preferred),
+    [messages, backgroundEvents, taskId, preferred])
   const preferredName = agents.find(item => item.id === preferred)?.name
   function showSetup(id: AgentId, draftId?: string) {
     const target = agents.find(item => item.id === id)
@@ -894,25 +986,34 @@ export function App() {
     [fail],
   )
 
-  const renameTask = useCallback(
-    async (id: string, title: string) => {
-      try {
-        setError(null)
-        const renamed = await request<Task>('task.rename', { task_id: id, title })
-        const bucket = taskBucket(renamed.project_id)
-        setTasksByProject((prev) => ({
-          ...prev,
-          [bucket]: (prev[bucket] ?? []).map((task) =>
-            task.id === id ? renamed : task,
-          ),
-        }))
-      } catch (err) {
-        fail(err)
-        throw err
-      }
-    },
-    [fail],
-  )
+  const openChatRename = (location: 'local' | 'cloud', id: string, title: string) => {
+    if (location === 'local') setRenameTarget({ location, id, title })
+    else if (account) setRenameTarget({ location, id, title, account })
+  }
+
+  const saveChatTitle = async (target: ChatRenameTarget, title: string): Promise<void> => {
+    if (target.location === 'cloud') {
+      const renamed = await window.linksense.linksenseCloudRename(target.id, title, target.account)
+      if (accountRef.current === target.account) cloudHistory.add(renamed)
+      return
+    }
+    const renamed = await request<Task>('task.rename', { task_id: target.id, title })
+    const bucket = taskBucket(renamed.project_id)
+    setTasksByProject(previous => ({
+      ...previous,
+      [bucket]: (previous[bucket] ?? []).map(task => task.id === renamed.id ? { ...task, title: renamed.title } : task),
+    }))
+  }
+
+  const persistAutomaticTitle = async (id: string, title: string, expectedTitle: string): Promise<void> => {
+    const renamed = await request<Task>('task.rename', { task_id: id, title, expected_title: expectedTitle })
+    const bucket = taskBucket(renamed.project_id)
+    setTasksByProject(previous => ({
+      ...previous,
+      [bucket]: (previous[bucket] ?? []).map(task =>
+        task.id === id && task.title === title ? { ...task, title: renamed.title } : task),
+    }))
+  }
 
   const deleteProject = useCallback(
     async (id: string) => {
@@ -1036,12 +1137,23 @@ export function App() {
   const send = async (
     text: string,
     attachments: Attachment[],
-    steering = false,
+    delivery: MessageDelivery = 'send',
   ): Promise<boolean> => {
     const id = taskRef.current
-    if (!agent || !id) return false
+    if (!agent || !id || configRequests.current.has(pairKey(id, agent))) return false
     const active = messages.findLast(message => message.status === 'streaming')
-    if (steering || active) {
+    if (delivery === 'queue') {
+      setError(null)
+      try {
+        await request('chat.queue', { task_id: id, agent, text, attachments })
+        return true
+      } catch (error) {
+        if (taskRef.current === id) setError(t(String(error).includes('QUEUE_FULL')
+          ? 'runningMessages.queueFull' : 'runningMessages.queueFailed'))
+        return false
+      }
+    }
+    if (delivery === 'steer') {
       if (!active || !canSteerLocal({
         agent, messageId: active.id, blocked: !!permission || !!elicitation || cancelling,
         attachmentCount: attachments.length,
@@ -1058,23 +1170,19 @@ export function App() {
         }
         return true
       } catch {
-        setError(t('start.steerFailed'))
+        if (taskRef.current === id) setError(t('start.steerFailed'))
         return false
       }
     }
+    if (active || workingTasks.has(id)) return false
     const originalTask = currentTask()
     const firstMessage = isDraft(originalTask)
-    const firstFile = attachments.find((a) => a.type === 'file')
-    const optimisticTitle = text.trim()
-      ? titleFrom(text, t('app.newChat'))
-      : firstFile
-        ? basename(firstFile.path)
-        : t('chat.imageTitle')
     const optimisticKey = ++optimisticSequence.current
     const temporaryUserId = `optimistic-user-${optimisticKey}`
     const temporaryAssistantId = `optimistic-assistant-${optimisticKey}`
     const now = new Date().toISOString()
     const parts = partsFrom(text, attachments)
+    const optimisticTitle = firstMessage ? localPromptTitle(parts, t('app.newChat'), t('chat.imageTitle')) : undefined
 
     // Echo the message immediately. Besides feeling faster, this closes the tiny window
     // where a second Enter could start a concurrent run before chat.send returns.
@@ -1102,7 +1210,7 @@ export function App() {
         status: 'streaming',
       },
     ])
-    if (firstMessage && originalTask) {
+    if (optimisticTitle && originalTask) {
       const bucket = taskBucket(originalTask.project_id)
       setTasksByProject((prev) => ({
         ...prev,
@@ -1128,19 +1236,9 @@ export function App() {
           agent,
         ),
       )
-      if (firstMessage) {
+      if (optimisticTitle && originalTask) {
         saveDraft(localStorage, draftKey('local', null), { text: '', fileNames: [] })
-        void request<Task>('task.rename', { task_id: id, title: optimisticTitle })
-          .then((renamed) => {
-            const bucket = taskBucket(renamed.project_id)
-            setTasksByProject((prev) => ({
-              ...prev,
-              [bucket]: (prev[bucket] ?? []).map((t) =>
-                t.id === id ? { ...t, title: renamed.title } : t,
-              ),
-            }))
-          })
-          .catch(fail)
+        void persistAutomaticTitle(id, optimisticTitle, originalTask.title).catch(fail)
       }
       return true
     } catch (err) {
@@ -1152,12 +1250,13 @@ export function App() {
         setTasksByProject((prev) => ({
           ...prev,
           [bucket]: (prev[bucket] ?? []).map((t) =>
-            t.id === id ? originalTask : t,
+            t.id === id ? { ...originalTask, title: t.title === optimisticTitle ? originalTask.title : t.title } : t,
           ),
         }))
       }
       markTaskWorking(id, false)
-      fail(err)
+      if (String(err).includes('QUEUE_ADVANCING')) setError(t('start.wait'))
+      else fail(err)
       return false
     }
   }
@@ -1172,7 +1271,7 @@ export function App() {
     attachments: Attachment[],
   ): Promise<boolean> => {
     const id = taskRef.current
-    if (!agent || !id || source.task_id !== id) return false
+    if (!agent || !id || source.task_id !== id || configRequests.current.has(pairKey(id, agent))) return false
     const index = messages.findIndex((message) => message.id === source.id)
     if (index < 0 || source.role !== 'user' || messages.some((m) => m.status === 'streaming')) {
       return false
@@ -1208,15 +1307,9 @@ export function App() {
         status: 'streaming',
       },
     ]
-    const firstTurn = prefix.length === 0
-    const firstFile = attachments.find((attachment) => attachment.type === 'file')
-    const nextTitle = firstTurn
-      ? text.trim()
-        ? titleFrom(text, t('app.newChat'))
-        : firstFile
-          ? basename(firstFile.path)
-          : t('chat.imageTitle')
-      : undefined
+    const previousFallback = prefix.length === 0 ? localPromptTitle(source.parts, t('app.newChat'), t('chat.imageTitle')) : undefined
+    const nextTitle = previousFallback !== undefined && originalTask?.title === previousFallback
+      ? localPromptTitle(parts, t('app.newChat'), t('chat.imageTitle')) : undefined
 
     setError(null)
     markTaskWorking(id, true)
@@ -1238,14 +1331,14 @@ export function App() {
         ),
       )
       setEditingMessage(null)
-      if (nextTitle) {
-        void request<Task>('task.rename', { task_id: id, title: nextTitle }).catch(fail)
+      if (nextTitle && previousFallback) {
+        void persistAutomaticTitle(id, nextTitle, previousFallback).catch(fail)
       }
       return true
     } catch (err) {
       markTaskWorking(id, false)
       setMessages(originalMessages)
-      setTaskActivity(id, originalMessages.length, originalTask?.title)
+      setTaskActivity(id, originalMessages.length, nextTitle ? originalTask?.title : undefined, nextTitle)
       fail(err)
       return false
     }
@@ -1254,7 +1347,8 @@ export function App() {
   const retry = async (source: Message): Promise<void> => {
     const id = taskRef.current
     const targetAgent = agent
-    if (!targetAgent || !id || source.task_id !== id || source.role !== 'assistant') return
+    if (!targetAgent || !id || source.task_id !== id || source.role !== 'assistant' ||
+      configRequests.current.has(pairKey(id, targetAgent))) return
     if (messages.some((message) => message.status === 'streaming')) return
     const index = messages.findIndex((message) => message.id === source.id)
     if (index < 1 || messages[index - 1]?.role !== 'user') return
@@ -1314,8 +1408,12 @@ export function App() {
 
   const setConfig = useCallback(
     async (target: AgentId, configId: string, value: string | boolean) => {
-      if (!taskId) return
-      setSettingConfig(configId)
+      if (!taskId || taskRef.current !== taskId) return
+      const key = pairKey(taskId, target)
+      const pending = configRequests.current
+      if (pending.has(key)) return
+      pending.add(key)
+      setConfiguringSessions(new Set(pending))
       setError(null)
       try {
         await request('agent.set_config', {
@@ -1324,11 +1422,11 @@ export function App() {
           config_id: configId,
           value,
         })
-        setError(null)
       } catch (err) {
-        fail(err)
+        if (taskRef.current === taskId) fail(err)
       } finally {
-        setSettingConfig(null)
+        pending.delete(key)
+        setConfiguringSessions(new Set(pending))
       }
     },
     [taskId, fail],
@@ -1351,13 +1449,14 @@ export function App() {
   )
 
   const draftProjectId = draft ? (task?.project_id ?? null) : null
-  const projectPath = task?.project_id
-    ? projects.find((project) => project.id === task.project_id)?.path ?? null
-    : null
+  const project = task?.project_id ? projects.find(project => project.id === task.project_id) : undefined
+  const projectPath = project?.path ?? null
 
   const optionsByAgent: Partial<Record<AgentId, AgentConfigOption[] | null>> = taskId
     ? Object.fromEntries(available.map((a) => [a.id, configs[pairKey(taskId, a.id)] ?? null]))
     : {}
+  const modelOption = agent ? optionsByAgent[agent]?.find(option => option.type === 'select' && option.category === 'model') : undefined
+  const footerModel = agent && modelOption?.type === 'select' ? displayedCurrentModel(agent, modelOption) : undefined
   const statusByAgent: Partial<Record<AgentId, AgentStatus | null>> = taskId
     ? Object.fromEntries(available.map((a) => [a.id, statuses[pairKey(taskId, a.id)] ?? null]))
     : {}
@@ -1365,7 +1464,7 @@ export function App() {
     ? Object.fromEntries(agents.map((a) => [a.id, statuses[pairKey(taskId, a.id)] ?? null]))
     : {}
   const activeResponse = messages.findLast(message => message.status === 'streaming')
-  const streaming = !!activeResponse
+  const streaming = !!activeResponse || (!!taskId && workingTasks.has(taskId))
   useEffect(() => {
     if (taskId && !draft && messages.length > 0) setPreparedTask(taskId)
   }, [taskId, draft, messages.length])
@@ -1470,7 +1569,7 @@ export function App() {
   }
   const backToApp = () => leaveSettings(() => setActiveView('chat'))
 
-  const openDesktopSettings = (category: 'connection' | 'models' | 'device') => {
+  const openDesktopSettings = (category: 'connection' | 'models' | 'device' | 'quota') => {
     setEditingMessage(null)
     setSettingsCategory(category)
     setActiveView('settings')
@@ -1491,12 +1590,12 @@ export function App() {
   const mainTitlebar = (
     <DesktopTitlebar
       title={mainTitle}
+      onRename={activeView === 'chat' && task && !draft ? () => openChatRename('local', task.id, task.title) : undefined}
       sidebarOpen={sidebarOpen}
       onOpenSidebar={() => updateSidebarOpen(true)}
       mode={activeView === 'chat' && !draft && (
         <span className="execution-mode-badge">
           <LocationIcon location="local" />{t('mode.local')}
-          {preferredName && <span className="session-agent">{preferredName}</span>}
           {account && taskId && <HandoffStatus key={account + taskId} taskId={taskId} />}
         </span>
       )}
@@ -1513,8 +1612,8 @@ export function App() {
             if (file.kind === 'artifact') void previewArtifact(file.reference)
             if (file.kind === 'file') void previewProjectFile({ path: file.path })
           }}
-          onReview={editingMessage || streaming || permission || elicitation ? undefined
-            : text => setLocalDraftTransfer({ text, revision: true })} />}
+          onReview={editingMessage || streaming || permission || elicitation ? undefined : addLocalReview}
+          onAddReview={editingMessage ? undefined : addLocalReview} />}
         {taskId && taskWorkbenchTabs.length > 0 && (
           <button
             type="button"
@@ -1589,6 +1688,7 @@ export function App() {
         draft={activeView === 'chat' && (cloudOpen ? !cloudTaskId : draft)}
         draftProjectId={cloudOpen ? null : draftProjectId}
         onNewChat={startTask}
+        onNewProjectChat={selectProject}
         cloudHistory={cloudHistory}
         account={account}
         onSelectCloudTask={openCloud}
@@ -1597,7 +1697,7 @@ export function App() {
         onAddProject={addProject}
         onUpdateProject={updateProject}
         onDeleteProject={deleteProject}
-        onRenameTask={renameTask}
+        onRenameChat={openChatRename}
         onDeleteTask={deleteTask}
       />
       {!cloudVisible && (
@@ -1608,6 +1708,8 @@ export function App() {
             <Settings
               agents={agents}
               localDefault={localDefault}
+              runningMessageAction={runningMessageAction}
+              onRunningMessageActionChange={changeRunningMessageAction}
               onChooseDefault={chooseDefaultProvider}
               enabled={enabledProviders}
               category={settingsCategory}
@@ -1666,6 +1768,13 @@ export function App() {
               <ChatSurface
                 draft={draft}
                 ariaLabel={t('chat.surfaceAria')}
+                footer={
+                  <LocalSessionFooter taskId={taskId} agent={preferred} agentName={preferredName} messages={messages}
+                    backgroundEvents={backgroundEvents}
+                    project={project?.name ?? null} projectHint={projectPath} context={contextUsage}
+                    modelName={footerModel?.value === 'default' ? t('chat.model.defaultModel') : footerModel?.name}
+                    catalogWindow={footerModel?.contextWindow} />
+                }
                 thread={
                   <Thread
                     key={`thread-${taskId ?? NO_TASK}`}
@@ -1674,6 +1783,7 @@ export function App() {
                     onRememberScroll={rememberThreadScroll}
                     backgroundParts={backgroundParts}
                     messages={messages}
+                    projectPath={projectPath}
                     agents={agents}
                     busy={streaming}
                     permission={permission}
@@ -1690,6 +1800,7 @@ export function App() {
                     }
                     onOpenArtifact={(path) => void previewArtifact(path)}
                     onOpenFile={(reference) => void previewProjectFile(reference)}
+                    onAddReview={editingMessage ? undefined : addLocalReview}
                     empty={draft ? <TaskWelcome /> : null}
                   />
                 }
@@ -1710,6 +1821,9 @@ export function App() {
                       canSteer={canSteerLocal({
                         agent, messageId: activeResponse?.id, blocked: !!permission || !!elicitation || cancelling, attachmentCount: 0,
                       })}
+                      runningMessageAction={runningMessageAction}
+                      queuedMessages={localQueue && localQueue.taskId === taskId ? localQueue.items : []}
+                      onRecallQueued={id => request<Part[]>('chat.queue.recall', { task_id: taskId, pending_id: id })}
                       incomingDraft={localDraftTransfer}
                       onReceiveDraft={consumeLocalDraftTransfer}
                       hasChat={task !== null}
@@ -1727,7 +1841,7 @@ export function App() {
                       }}
                       optionsByAgent={optionsByAgent}
                       statusByAgent={statusByAgent}
-                      settingConfig={settingConfig}
+                      configuring={!!(taskId && agent && configuringSessions.has(pairKey(taskId, agent)))}
                       onSetConfig={setConfig}
                       commands={agent && taskId ? commands[pairKey(taskId, agent)] ?? [] : []}
                       streaming={streaming}
@@ -1745,7 +1859,7 @@ export function App() {
                   onHide={hideWorkbench}
                   onRequestRevision={text => {
                     setEditingMessage(null)
-                    setLocalDraftTransfer({ text, revision: true })
+                    addLocalReview(text)
                     hideWorkbench()
                   }}
                   onSelect={(key) => setWorkbench((current) => activateWorkbenchTab(current, key))}
@@ -1796,6 +1910,7 @@ export function App() {
           initialConversationId={accountRef.current === account ? cloudTaskId : null}
           onCreated={setCloudTaskId}
           connection={connection}
+          runningMessageAction={runningMessageAction}
           history={cloudHistory}
           incomingDraft={cloudDraftTransfer?.account === account ? cloudDraftTransfer : null}
           onReceiveDraft={consumeCloudDraft}
@@ -1809,7 +1924,14 @@ export function App() {
             newChat(true)
           }}
           onOpenSettings={openConnectionSettings}
+          onOpenUsage={() => openDesktopSettings('quota')}
+          onRenameChat={(id, title) => openChatRename('cloud', id, title)}
         />
+      )}
+      {renameTarget && (renameTarget.location === 'local' || renameTarget.account === account) && (
+        <ChatRenameDialog key={`${renameTarget.location}:${renameTarget.id}`} title={renameTarget.title}
+          onSave={title => saveChatTitle(renameTarget, title)}
+          onClose={() => setRenameTarget(current => current === renameTarget ? null : current)} />
       )}
       <dialog
         ref={discardDialog}

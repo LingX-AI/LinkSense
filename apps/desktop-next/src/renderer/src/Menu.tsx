@@ -16,6 +16,7 @@ export interface MenuItem {
   label: string
   description?: string
   icon?: ReactNode
+  endIcon?: ReactNode
   checked?: boolean
   disabled?: boolean
   danger?: boolean
@@ -32,7 +33,9 @@ export function useDismiss(ref: RefObject<HTMLElement | null>, open: boolean, cl
       if (!ref.current?.contains(e.target as Node)) close()
     }
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') close()
+      if (e.key !== 'Escape' || e.defaultPrevented) return
+      e.preventDefault()
+      close()
     }
     document.addEventListener('mousedown', onDown)
     document.addEventListener('keydown', onKey)
@@ -76,7 +79,7 @@ function MenuContents({ entry }: { entry: MenuItem }) {
         <span className="popover-item-label">{entry.label}</span>
         {entry.description && <span className="popover-item-desc">{entry.description}</span>}
       </span>
-      {entry.checked && <Check size={15} aria-hidden="true" className="popover-item-check" />}
+      {entry.checked ? <Check size={15} aria-hidden="true" className="popover-item-check" /> : entry.endIcon}
     </>
   )
 }

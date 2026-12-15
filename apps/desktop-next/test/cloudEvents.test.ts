@@ -1,21 +1,45 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import type { ConversationEvent } from '@linksense/shared'
+import { nativeConversationEventSchema, type ConversationEvent } from '@linksense/shared'
 import type { LinkSenseCloudDetail } from '../src/shared/linksense'
+import type { Message } from '../src/shared/protocol'
 
 import {
   type CloudTranscript,
   applyCloudEvent,
+  cloudOutputByMessage,
   cloudSteerTarget,
   isCloudTerminalEvent,
   transcriptFromCloud,
 } from '../src/renderer/src/cloudEvents.ts'
 import { cloudFilesFromParts } from '../src/renderer/src/cloudFilePresentation.ts'
 
+test('a manual cloud title survives a delayed naming event and a pre-rename snapshot', () => {
+  const stale = runningDetail()
+  const manual = transcriptFromCloud({ ...stale, conversation: { ...stale.conversation,
+    title: 'My cloud review', title_source: 'manual' } })
+  const replay = applyCloudEvent(manual, { event_type: 'conversation.title.updated',
+    payload: { title: 'Late suggested name' } })
+  assert.equal(replay.title, 'My cloud review')
+  assert.equal(transcriptFromCloud(stale, replay).title, 'My cloud review')
+})
+
 const conversationId = '00000000-0000-4000-8000-000000000010'
 const turnId = '00000000-0000-4000-8000-000000000011'
 const messageId = '00000000-0000-4000-8000-000000000012'
+
+test('cloud usage follows the turn and appears once on its latest assistant message', () => {
+  const transcript = transcriptFromCloud(runningDetail())
+  const live = transcript.messages.find(message => message.role === 'assistant')
+  assert.ok(live)
+  const earlier = { ...live, id: 'earlier-assistant', status: 'done' as const }
+  const other = { ...live, id: 'other-assistant', cloudTurnId: 'other-turn' }
+  const exact = '9007199254740993'
+  assert.deepEqual(cloudOutputByMessage([earlier, live, other], [{ turn_id: turnId, output_tokens: exact }]),
+    new Map([[live.id, BigInt(exact)]]))
+  assert.equal(cloudOutputByMessage(transcript.messages), undefined)
+})
 
 function runningDetail(): LinkSenseCloudDetail {
   return {
@@ -360,6 +384,179 @@ const emptyLive: CloudTranscript = {
   messages: [], busy: true, title: null, status: 'running', activeTurnId: turnId, error: null,
   userInputRequests: [], planReviews: [],
 }
+
+function contextUsageEvent(
+  sequence: number,
+  usedTokens: number,
+  changes: Partial<Pick<ConversationEvent, 'conversation_id' | 'turn_id' | 'created_at' | 'visibility'>> = {},
+): ConversationEvent {
+  return nativeConversationEventSchema.parse({
+    ...eventBase,
+    ...changes,
+    sequence_no: sequence,
+    sse_event_id: conversationId + ':' + sequence,
+    event_type: 'thread/tokenUsage/updated',
+    payload: {
+      schema_version: 2,
+      source: 'codex_app_server',
+      method: 'thread/tokenUsage/updated',
+      params: { threadId: 'thread-codex', turnId: 'turn-codex', tokenUsage: {
+        total: { totalTokens: 50_000, inputTokens: 45_000, cachedInputTokens: 2000, outputTokens: 5000, reasoningOutputTokens: 500 },
+        last: { totalTokens: usedTokens, inputTokens: usedTokens, cachedInputTokens: 0, outputTokens: 0, reasoningOutputTokens: 0 },
+        modelContextWindow: 200_000,
+      } },
+    },
+  })
+}
+
+test('cloud context snapshot restores scope and confirmed usage even when details omit events', () => {
+  const detail = runningDetail()
+  detail.modelContextUsage = { usedTokens: 0, modelContextWindow: 200_000, updatedAt: '2026-12-10T11:59:02.000Z' }
+  assert.deepEqual(transcriptFromCloud(detail).contextUsage, { usedTokens: 0, modelContextWindow: 200_000, breakdown: null })
+  detail.events = [contextUsageEvent(8, 20_000)]
+  assert.equal(transcriptFromCloud(detail).contextUsage?.usedTokens, 0)
+  const fromEvent = transcriptFromCloud({ ...detail, modelContextUsage: null, events: [contextUsageEvent(8, 20_000), contextUsageEvent(5, 12_000)] })
+  assert.deepEqual(fromEvent.contextUsage, { usedTokens: 20_000, modelContextWindow: 200_000,
+    breakdown: { inputTokens: 20_000, cachedInputTokens: 0, outputTokens: 0, reasoningOutputTokens: 0 } })
+  assert.equal(transcriptFromCloud(runningDetail()).contextUsage, null)
+})
+
+test('cloud meter ignores replays, other conversations, redacted events and superseded snapshots', () => {
+  const detail = runningDetail()
+  const loaded = transcriptFromCloud(detail)
+  const first = applyCloudEvent(loaded, contextUsageEvent(7, 10_000))
+  assert.equal(first.contextUsage?.usedTokens, 10_000)
+  assert.equal(applyCloudEvent(first, contextUsageEvent(7, 20_000)), first)
+  assert.equal(applyCloudEvent(first, contextUsageEvent(6, 20_000)), first)
+  assert.equal(applyCloudEvent(first, contextUsageEvent(8, 20_000, { conversation_id: messageId })), first)
+  assert.equal(applyCloudEvent(first, contextUsageEvent(8, 20_000, { visibility: 'internal_sanitized' })), first)
+  const alternative = transcriptFromCloud({ ...detail, conversation: { ...detail.conversation, ai_harness: 'claude' } })
+  assert.equal(applyCloudEvent(alternative, contextUsageEvent(8, 20_000)), alternative)
+  // Native updates can report less after compaction. A fetch started earlier must not undo it.
+  const latest = applyCloudEvent(first, contextUsageEvent(9, 4000))
+  assert.equal(latest.contextUsage?.usedTokens, 4000)
+  const refreshed = transcriptFromCloud({ ...detail, events: [contextUsageEvent(7, 10_000)] }, latest)
+  assert.deepEqual(refreshed.contextUsage, latest.contextUsage)
+  const missing = transcriptFromCloud({ ...detail, conversation: { ...detail.conversation, id: messageId } }, latest)
+  assert.equal(missing.contextUsage, null)
+})
+
+function fileChange(
+  itemId = 'patch-1',
+  status: 'completed' | 'failed' | 'declined' = 'completed',
+  eventType: 'item/started' | 'item/completed' = 'item/completed',
+): ConversationEvent {
+  return nativeConversationEventSchema.parse({
+    ...eventBase, event_type: eventType,
+    payload: {
+      schema_version: 2, source: 'codex_app_server', method: eventType,
+      params: { threadId: 'thread-native', turnId: 'turn-native', item: {
+        type: 'fileChange', id: itemId, status, changes: [
+          { path: '$WORKSPACE/src/app.ts', kind: { type: 'update' } },
+          { path: 'old.ts', kind: { type: 'delete' } },
+          { path: 'new.ts', kind: { type: 'add' } },
+          { kind: { type: 'add' } },
+        ],
+      } },
+    },
+  })
+}
+
+function changedFiles(message: Message | undefined): unknown[] {
+  return (message?.parts ?? []).flatMap(
+    part => part.type === 'event' && part.kind === 'file.change' ? [part.data] : [],
+  )
+}
+
+test('cloud detail restores a completed edit once on the final assistant with sanitized path metadata', () => {
+  const detail = runningDetail()
+  detail.messages.push(
+    { ...detail.messages[0], id: answerId, sequence_no: 2, role: 'assistant', content_text: 'Started' },
+    { ...detail.messages[0], id: 'final', sequence_no: 3, role: 'assistant', content_text: 'Finished' },
+  )
+  detail.events.push(fileChange(), { ...fileChange(), sequence_no: 5 })
+  const view = transcriptFromCloud(detail)
+  assert.deepEqual(changedFiles(view.messages[1]), [])
+  assert.deepEqual(changedFiles(view.messages[2]), [{
+    schema_version: 1, tool_call_id: 'patch-1', files: [
+      { path: '$WORKSPACE/src/app.ts', operation: 'update' },
+      { path: 'old.ts', operation: 'delete' },
+      { path: 'new.ts', operation: 'add' },
+    ],
+  }])
+})
+
+test('live files attach to the current response without splitting text or repeating replays', () => {
+  const detail = runningDetail()
+  let view = transcriptFromCloud(detail)
+  view = applyCloudEvent(view, deltaEvent('Edited '))
+  view = applyCloudEvent(view, fileChange())
+  assert.equal(applyCloudEvent(view, fileChange()), view)
+  view = applyCloudEvent(view, deltaEvent('the files.'))
+  assert.equal(view.messages.length, 2)
+  assert.equal(view.messages[1].task_id, conversationId)
+  assert.equal(changedFiles(view.messages[1]).length, 1)
+  assert.deepEqual(view.messages[1].parts.filter(part => part.type === 'text'), [
+    { type: 'text', text: 'Edited the files.' },
+  ])
+})
+
+test('an interrupted cloud turn with no answer keeps its completed edits after refresh', () => {
+  const detail = runningDetail()
+  const previousTurn = '00000000-0000-4000-8000-000000000019'
+  detail.turns.unshift({ ...detail.turns[0], id: previousTurn, status: 'interrupted' })
+  detail.messages.unshift({ ...detail.messages[0], id: 'earlier-prompt', turn_id: previousTurn })
+  detail.events.push({ ...fileChange(), turn_id: previousTurn })
+  const previous = transcriptFromCloud(detail)
+  assert.equal(previous.messages[1]?.status, 'cancelled')
+  assert.equal(previous.messages[1]?.task_id, conversationId)
+  assert.equal(changedFiles(previous.messages[1]).length, 1)
+  assert.equal(previous.messages[2]?.id, messageId)
+  assert.equal(previous.messages[3]?.status, 'streaming')
+  assert.deepEqual(changedFiles(previous.messages[3]), [])
+})
+
+test('a live edit after an answer item finishes remains in the same active turn', () => {
+  const detail = runningDetail()
+  detail.messages.push(
+    { ...detail.messages[0], id: answerId, sequence_no: 2, role: 'assistant', content_text: 'Answered' },
+  )
+  let view = transcriptFromCloud(detail)
+  view = applyCloudEvent(view, {
+    ...eventBase, event_type: 'conversation.message.completed',
+    payload: { schema_version: 1, message_id: answerId, role: 'assistant' },
+  })
+  assert.equal(view.messages[1]?.status, 'done')
+  view = applyCloudEvent(view, fileChange())
+  assert.equal(view.messages.length, 2)
+  assert.equal(view.messages[1]?.id, answerId)
+  assert.equal(changedFiles(view.messages[1]).length, 1)
+})
+
+test('an edit before the first live message opens a task-scoped row that later text extends', () => {
+  let view = applyCloudEvent({ ...emptyLive }, fileChange())
+  assert.equal(view.messages[0]?.task_id, conversationId)
+  assert.equal(changedFiles(view.messages[0]).length, 1)
+  view = applyCloudEvent(view, deltaEvent('Done'))
+  assert.equal(view.messages.length, 1)
+  assert.deepEqual(view.messages[0].parts.at(-1), { type: 'text', text: 'Done' })
+})
+
+test('cloud edits exclude failed, incomplete, redacted or unrelated events in detail and the live stream', () => {
+  const rejected: ConversationEvent[] = [
+    fileChange('failed', 'failed'),
+    fileChange('declined', 'declined'),
+    fileChange('started', 'completed', 'item/started'),
+    { ...fileChange('internal'), visibility: 'internal_sanitized' },
+    { ...fileChange('cross-task'), conversation_id: '00000000-0000-4000-8000-000000000028' },
+    { ...fileChange('cross-turn'), turn_id: '00000000-0000-4000-8000-000000000029' },
+  ]
+  const detail = runningDetail()
+  detail.events.push(...rejected)
+  const view = transcriptFromCloud(detail)
+  assert.deepEqual(view.messages.flatMap(changedFiles), [])
+  for (const event of rejected) assert.equal(applyCloudEvent(view, event), view)
+})
 
 test('an answer after a cloud tool stays visible and in order instead of joining the introductory text', () => {
   let view = applyCloudEvent({ ...emptyLive }, deltaEvent('intro'))

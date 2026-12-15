@@ -9,7 +9,8 @@ import {
 import { useTranslation } from 'react-i18next'
 import { CloudResourceChips, CloudResourcePicker } from './CloudResourcePicker'
 import type { CloudResource } from './cloudResources'
-import { ArrowUp, FileIcon, Paperclip, Square, X } from 'lucide-react'
+import { ArrowUp, CornerUpRight, FileIcon, ListPlus, Paperclip, Square, X } from 'lucide-react'
+import type { RunningMessageAction } from '../../shared/linksense'
 import { CloudModelPicker } from './CloudModelPicker'
 import type { CloudModelPreference } from './useCloudModelPreference'
 import {
@@ -18,16 +19,21 @@ import {
 } from './cloudAttachments'
 import {
   composerCanSend,
+  composerGuideShortcut,
   composerShortcut,
+  runningMessageDelivery,
+  type MessageDelivery,
   usePendingAttachments,
   useComposerDrop,
   useComposerSubmission,
 } from './useComposer'
+import { RunningMessageMenu } from './RunningMessages'
 import './composerFeedback.css'
 
 interface Props {
   inputRef?: RefObject<HTMLTextAreaElement | null>
   draftControls?: ReactNode
+  queue?: ReactNode
   models?: CloudModelPreference
   modelRequired?: boolean
   checkingModel?: boolean
@@ -42,16 +48,19 @@ interface Props {
   resourcePickerAvailable: boolean
   skillsAvailable?: boolean
   canSteer: boolean
+  canQueue?: boolean
+  runningMessageAction?: RunningMessageAction
   onChange: (value: string) => void
   onAddFiles: (files: File[]) => void | Promise<void>
   onRemoveAttachment: (id: string) => void | Promise<void>
-  onSend: () => Promise<boolean>
+  onSend: (delivery: MessageDelivery) => Promise<boolean>
   onCancel: () => void
 }
 
 export function CloudComposer({
   inputRef,
   draftControls,
+  queue,
   models,
   modelRequired = false,
   checkingModel = false,
@@ -66,6 +75,8 @@ export function CloudComposer({
   resourcePickerAvailable,
   skillsAvailable = true,
   canSteer,
+  canQueue = false,
+  runningMessageAction = 'queue',
   onChange,
   onAddFiles,
   onRemoveAttachment,
@@ -101,10 +112,13 @@ export function CloudComposer({
   }
   const hasContent = value.trim().length > 0 || attachments.length > 0
   const savingModel = models?.saving === true
-  const waiting = busy && !canSteer
+  const steerAvailable = canSteer && !!value.trim()
+  const delivery = runningMessageDelivery(busy, runningMessageAction, steerAvailable)
+  const waiting = busy && (cancelling || (!canQueue && delivery !== 'steer'))
+  const allowFiles = !busy || canQueue
   const checking = resources.some(item => item.checking)
-  const unavailable = !busy && (checking || resources.some(item =>
-    item.unavailable || (!skillsAvailable && item.kind === 'skill')))
+  const unavailable = checking || resources.some(item =>
+    item.unavailable || (!skillsAvailable && item.kind === 'skill'))
   const canSendContent =
     !disabled &&
     !savingModel &&
@@ -115,10 +129,13 @@ export function CloudComposer({
     hasContent
   const { submitting, submit: submitDraft } = useComposerSubmission({
     enabled: canSendContent,
-    onSend,
+    onSend: override => {
+      const action = runningMessageDelivery(busy, runningMessageAction, steerAvailable, override)
+      return action && (action !== 'queue' || canQueue) ? onSend(action) : Promise.resolve(false)
+    },
   })
   const { dragging, dragHandlers } = useComposerDrop({
-    disabled: disabled || busy || submitting,
+    disabled: disabled || !allowFiles || submitting,
     onFiles: addFiles,
   })
   const canSend = composerCanSend({
@@ -129,20 +146,20 @@ export function CloudComposer({
     hasContent,
   })
 
-  const submit = () => {
+  const submit = (override?: RunningMessageAction) => {
     if (!canSend) return
     // Restore focus on activation only. Finishing an async submit must never steal focus.
     textareaRef.current?.focus({ preventScroll: true })
-    void submitDraft()
+    void submitDraft(override)
   }
 
   const keyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    const key = composerShortcut(event.nativeEvent)
-    if (key === 'Escape' && busy && !cancelling && !submitting) {
+    if (busy && composerGuideShortcut(event.nativeEvent)) {
       event.preventDefault()
-      onCancel()
+      if (steerAvailable) submit('steer')
       return
     }
+    const key = composerShortcut(event.nativeEvent)
     if (key !== 'Enter') return
     event.preventDefault()
     submit()
@@ -156,10 +173,11 @@ export function CloudComposer({
   const resourceProps = {
     selection: resources,
     skillsAvailable,
-    disabled: disabled || busy || submitting,
+    disabled: disabled || !allowFiles || submitting,
     onChange: onResourcesChange,
   }
-  const sendLabel = canSteer ? t('cloud.resources.steer') : t('cloud.composer.sendAria')
+  const sendLabel = t(delivery === 'steer' ? 'runningMessages.steer'
+    : delivery === 'queue' ? 'runningMessages.queue' : 'cloud.composer.sendAria')
 
   return (
     <form
@@ -167,6 +185,7 @@ export function CloudComposer({
       onSubmit={formSubmit}
       {...dragHandlers}
     >
+      {queue}
       {disabledReason && (
         <div id="cloud-composer-warning" className="cloud-composer-warning" role="status">
           {disabledReason}
@@ -237,22 +256,22 @@ export function CloudComposer({
           rows={1}
           value={value}
           disabled={disabled}
-          placeholder={canSteer ? t('cloud.resources.steerPlaceholder') : placeholder}
+          placeholder={placeholder}
           aria-label={t('cloud.composer.messageAria')}
-          aria-keyshortcuts="Enter"
+          aria-keyshortcuts={busy && steerAvailable ? 'Enter Control+Enter' : 'Enter'}
           aria-describedby={disabledReason ? 'cloud-composer-warning' : undefined}
           onChange={event => onChange(event.currentTarget.value)}
           onKeyDown={keyDown}
           onPaste={event => {
             const files = [...event.clipboardData.files]
-            if (files.length === 0 || busy || submitting) return
+            if (files.length === 0 || !allowFiles || submitting) return
             event.preventDefault()
             addFiles(files)
           }}
         />
         {preparing && <p className="composer-hint" role="status">{t('composerFeedback.preparing')}</p>}
         {busy && hasContent && !preparing && (
-          <p className="composer-hint" role="status">{t(canSteer ? 'start.steer' : 'start.wait')}</p>
+          <p className="composer-hint" role="status">{waiting ? t('start.wait') : sendLabel}</p>
         )}
         <div className="cloud-composer-footer">
           <button
@@ -260,7 +279,7 @@ export function CloudComposer({
             className="cloud-add-files"
             aria-label={t('cloud.composer.addFilesAria')}
             title={t('cloud.composer.addFilesTitle')}
-            disabled={disabled || busy || submitting}
+            disabled={disabled || !allowFiles || submitting}
             onClick={() => fileInputRef.current?.click()}
           >
             <Paperclip size={16} />
@@ -278,6 +297,7 @@ export function CloudComposer({
                 type="button"
                 className="cloud-stop"
                 aria-busy={cancelling}
+                aria-keyshortcuts="Escape"
                 aria-label={t(cancelling ? 'chat.composer.stoppingResponseAria' : 'cloud.composer.stopAria')}
                 title={t('cloud.composer.stopTitle')}
                 disabled={cancelling}
@@ -296,16 +316,20 @@ export function CloudComposer({
                 className="cloud-send"
                 aria-busy={submitting}
                 aria-label={submitting ? t('composerFeedback.sending') : sendLabel}
-                title={canSteer ? sendLabel : t('cloud.composer.sendTitle')}
+                title={sendLabel}
                 disabled={!canSend}
               >
                 {submitting ? (
                   <span className="cloud-spinner" aria-hidden="true" />
                 ) : (
-                  <ArrowUp size={18} />
+                  delivery === 'queue' ? <ListPlus size={16} />
+                    : delivery === 'steer' ? <CornerUpRight size={16} /> : <ArrowUp size={18} />
                 )}
               </button>
             )}
+            {busy && hasContent && canQueue && <RunningMessageMenu
+              disabled={!canSend} canSteer={steerAvailable} onSend={submit}
+            />}
           </div>
         </div>
       </div>

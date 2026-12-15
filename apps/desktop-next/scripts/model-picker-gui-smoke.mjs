@@ -60,7 +60,7 @@ async function exercise(count) {
     const search = panel.getByRole('searchbox')
     if (count === 1) {
       assert.equal(await search.count(), 0)
-      assert.equal(await panel.getByRole('slider').count(), 0)
+      assert.equal(await panel.locator('.mp-effort-trigger').count(), 0)
       assert.equal(await panel.locator('.mp-note').count(), 0)
       await page.keyboard.press('Escape')
       await panel.waitFor({ state: 'hidden' })
@@ -103,26 +103,31 @@ async function exercise(count) {
       await page.locator('.task-welcome').click({ position: { x: 3, y: 3 } })
       await panel.waitFor({ state: 'hidden' })
     } else {
-      const slider = page.getByRole('slider')
-      const level = await slider.getAttribute('aria-valuetext')
+      const effortMenu = page.getByRole('menu', { name: 'Reasoning effort', exact: true })
+      await panel.locator('.mp-effort-trigger').waitFor({ timeout: 3000 })
       const focusEffort = async () => {
         await page.keyboard.press(effortShortcut)
-        await page.waitForFunction(() => document.activeElement?.matches('.mp-effort input[type=range]:enabled'))
+        await effortMenu.waitFor()
       }
       await focusEffort()
-      await page.keyboard.press(await slider.inputValue() === '0' ? 'ArrowRight' : 'ArrowLeft')
-      await page.waitForFunction(value =>
-        document.querySelector('.pill-model:not(:disabled)') &&
-        document.activeElement?.matches('.mp-effort input[type=range]:enabled') &&
-        document.activeElement.getAttribute('aria-valuetext') !== value, level)
-      const changed = await slider.getAttribute('aria-valuetext')
-      assert.ok(changed && changed !== level)
+      assert.equal(await effortMenu.getByRole('menuitemradio', { checked: true }).count(), 1)
+      if (process.env.LINKSENSE_GUI_EVIDENCE) {
+        await page.screenshot({ path: join(process.env.LINKSENSE_GUI_EVIDENCE, 'model-effort.png') })
+      }
       await page.keyboard.press('Escape')
+      await effortMenu.waitFor({ state: 'hidden' })
+      assert.ok(await panel.isVisible())
+      await focusEffort()
+      const next = effortMenu.getByRole('menuitemradio', { checked: false }).first()
+      const changed = await next.locator('.popover-item-label').textContent()
+      await next.press('Enter')
       await panel.waitFor({ state: 'hidden' })
       await trigger.filter({ hasText: changed }).waitFor()
       await draft.focus()
       await focusEffort()
-      assert.equal(await slider.getAttribute('aria-valuetext'), changed)
+      assert.equal(await effortMenu.getByRole('menuitemradio', { checked: true }).locator('.popover-item-label').textContent(), changed)
+      await page.keyboard.press('Escape')
+      await effortMenu.waitFor({ state: 'hidden' })
       await page.keyboard.press('Escape')
       await panel.waitFor({ state: 'hidden' })
       const configure = model => writeFile(join(cli, 'config.toml'),

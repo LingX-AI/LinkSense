@@ -35,6 +35,16 @@ try {
   const errors = []
   page.on('pageerror', e => errors.push(e.message))
   await page.locator('.task-welcome').waitFor()
+  if (!await page.evaluate(() => matchMedia('(pointer: coarse)').matches)) {
+    const layout = await page.locator('.sidebar-scroll').evaluate(sidebar => ({
+      height: sidebar.querySelector('.workspace-navigation').getBoundingClientRect().bottom - sidebar.getBoundingClientRect().top,
+      rows: Array.from(sidebar.querySelectorAll('.new-task-actions button, .workspace-navigation button'),
+        button => button.getBoundingClientRect().height),
+    }))
+    assert.ok(layout.height <= 154, `Sidebar shortcuts take ${layout.height}px before the task lists`)
+    assert.ok(layout.rows.every(height => height <= 28), `Sidebar shortcut heights: ${layout.rows.join(', ')}px`)
+    console.log(`Compact sidebar shortcuts verified at ${layout.height}px`)
+  }
   assert.equal(await page.locator('.sidebar-titlebar img').count(), 0)
   assert.equal(await page.locator('.sidebar-titlebar button:visible').count(), 1)
   const viewSelector = page.locator('.titlebar [role=radiogroup]')
@@ -145,6 +155,21 @@ try {
   await assertInstant('#settings-panel-general')
   assert.equal(await pageTitle(), '18px')
   const panel = page.locator('#settings-panel-general')
+  const checkSettingsSections = async container => {
+    const sections = await container.locator('.settings-section').evaluateAll(items => items.map(section => {
+      const heading = section.querySelector('.settings-section-label').getBoundingClientRect()
+      const body = section.querySelector('.settings-section-body').getBoundingClientRect()
+      return {
+        aligned: Math.abs(heading.left - body.left) <= 1 && heading.bottom <= body.top,
+        fits: section.scrollWidth <= section.clientWidth + 1,
+        hasBadge: Boolean(section.querySelector('.settings-section-icon')),
+      }
+    }))
+    assert.ok(sections.length > 0)
+    assert.ok(sections.every(section => section.aligned && section.fits && !section.hasBadge),
+      'Keep the setting heading above and aligned with its controls')
+  }
+  await checkSettingsSections(panel)
   // Group related controls by surface. A divider must not look like an input.
   assert.ok(await panel.evaluate(el => {
     if (matchMedia('(forced-colors: active), (prefers-contrast: more)').matches) return true
@@ -192,9 +217,11 @@ try {
     await page.waitForFunction(() => document.documentElement.lang === 'en-US')
   }
   const coarse = await page.evaluate(() => matchMedia('(pointer: coarse)').matches)
-  assert.ok(coarse ? settingsNav[0] >= 44 : settingsNav[0] >= 32 && settingsNav[1] <= 36)
+  assert.ok(coarse ? settingsNav[0] >= 44 : settingsNav[0] === 28 && settingsNav[1] === 29)
   assert.ok(await page.locator('#settings-panel-general .settings-row').evaluateAll(rows =>
     rows.every(row => row.scrollWidth <= row.clientWidth + 1)))
+  await page.getByRole('button', { name: 'Device & permissions', exact: true }).click()
+  await checkSettingsSections(page.locator('#settings-panel-device'))
   await page.locator('.sidebar-back-to-app').click()
   await assertInstant('.task-welcome')
   assert.ok(await page.locator('.task-welcome h1').evaluate(el => parseFloat(getComputedStyle(el).fontSize) <= 22))
@@ -231,7 +258,8 @@ try {
   await symlink(join(directory, 'outside.md'), join(cwd, 'escape.md'))
   await writeFile(join(projectRoot, 'REPORT.md'), '# Project report')
   await mkdir(join(projectRoot, 'src'))
-  await writeFile(join(projectRoot, 'src', 'main.ts'), 'export const value = 7')
+  const mainFile = join(projectRoot, 'src', 'main.ts')
+  await writeFile(mainFile, '// Project fixture\nexport const value = 7\nexport const ready = true\nexport const label = "Example"\n')
   await mkdir(join(projectRoot, '.git'))
   await writeFile(join(projectRoot, '.git', 'HEAD'), 'ref: refs/heads/feature/example\n')
 
@@ -250,14 +278,87 @@ try {
     { type: 'text', text: '[Project report](REPORT.md)' },
   ]
   insert.run('project-report', projectTask.id, 'assistant', 'claude', JSON.stringify(projectParts), 'done', new Date().toISOString())
+  const projectChanges = [
+    { path: mainFile, kind: { type: 'update' }, diff:
+      '@@ -1,3 +1,4 @@\n // Project fixture\n-export const value = 3\n+export const value = 7\n+export const ready = true\n export const label = "Example"\n' },
+    { path: join(projectRoot, 'src', 'unused.ts'), kind: { type: 'delete' }, diff: 'export const unused = true\n' },
+  ]
+  insert.run('project-changes', projectTask.id, 'assistant', 'codex', JSON.stringify([
+    { type: 'tool_call', id: 'project-edit', title: 'fileChange', kind: 'edit', status: 'completed',
+      raw_output: { type: 'fileChange', status: 'completed', changes: projectChanges } },
+    { type: 'text', text: 'Updated the project entry point.' },
+    { type: 'event', kind: 'usage.updated', data: { tokenUsage: {
+      modelContextWindow: 200_000,
+      total: { inputTokens: 103_200, outputTokens: 9_300 },
+      last: { totalTokens: 80_000, inputTokens: 73_000, cachedInputTokens: 20_000, outputTokens: 7_000, reasoningOutputTokens: 1_000 },
+    } } },
+    { type: 'event', kind: 'model.output.measured', data: { outputTokens: 90, decodeMs: 1000 } },
+  ]), 'done', new Date().toISOString())
   db.close()
   await page.reload()
   const host = await app.browserWindow(page)
   const initialSize = await host.evaluate(win => win.getSize())
   await host.evaluate(win => win.setSize(1200, 790))
+  const sidebar = page.locator('.sidebar')
+  const recentsToggle = sidebar.getByRole('button', { name: 'Recents', exact: true })
+  const projectsToggle = sidebar.getByRole('button', { name: 'Projects', exact: true })
+  const recentTask = sidebar.locator('.recent-task').filter({ hasText: projectTask.title })
+  const projectFolder = sidebar.getByRole('button', { name: 'Fixture project', exact: true })
+  await recentTask.waitFor()
+  await recentsToggle.waitFor({ timeout: 4000 })
+  await projectsToggle.waitFor({ timeout: 4000 })
+  await recentsToggle.click()
+  assert.equal(await recentsToggle.getAttribute('aria-expanded'), 'false')
+  await recentTask.waitFor({ state: 'hidden' })
+  assert.equal(await projectFolder.isVisible(), true)
+  await projectsToggle.press('Space')
+  assert.equal(await projectsToggle.getAttribute('aria-expanded'), 'false')
+  await projectFolder.waitFor({ state: 'hidden' })
+  assert.equal(await sidebar.getByRole('button', { name: 'Add project', exact: true }).isVisible(), true)
+  await page.reload()
+  await projectsToggle.waitFor()
+  assert.equal(await projectsToggle.getAttribute('aria-expanded'), 'false')
+  assert.equal(await recentsToggle.getAttribute('aria-expanded'), 'false')
+  await projectsToggle.press('Enter')
+  await projectFolder.waitFor()
+  assert.equal(await recentTask.isVisible(), false)
+  await recentsToggle.press('Enter')
+  await recentTask.waitFor()
+
+  const projectNewChat = sidebar.getByRole('button', { name: 'New chat in Fixture project', exact: true })
+  const projectMore = sidebar.getByRole('button', { name: 'Actions for project Fixture project', exact: true })
+  const sidebarResize = sidebar.getByRole('separator', { name: 'Resize sidebar' })
+  await sidebarResize.press('Home')
+  assert.equal(await sidebarResize.getAttribute('aria-valuenow'), await sidebarResize.getAttribute('aria-valuemin'))
+  const [projectLabel, newChatBounds, moreBounds] = await Promise.all([
+    projectFolder.locator('.nav-label').boundingBox(), projectNewChat.boundingBox(), projectMore.boundingBox(),
+  ])
+  assert.ok(projectLabel && newChatBounds && moreBounds)
+  assert.ok(projectLabel.x + projectLabel.width <= newChatBounds.x)
+  assert.ok(newChatBounds.x + newChatBounds.width <= moreBounds.x)
+  await sidebarResize.dblclick()
+
+  await projectFolder.press('Enter')
+  assert.equal(await projectFolder.getAttribute('aria-expanded'), 'false')
+  await projectMore.press('Enter')
+  await page.getByRole('menuitem', { name: 'Edit', exact: true }).waitFor()
+  await page.keyboard.press('Escape')
   await input.fill('A draft with a folder')
-  await projectPicker.click()
-  await page.locator('.project-option').filter({ hasText: 'Fixture project' }).click()
+  await projectNewChat.press('Enter')
+  await projectPicker.getByText('Fixture project', { exact: true }).waitFor()
+  assert.equal(await input.inputValue(), 'A draft with a folder')
+  assert.equal(await projectFolder.getAttribute('aria-expanded'), 'false')
+  const projectDrafts = async () => (await request('task.list', { project_id: project.id }))
+    .filter(task => task.message_count === 0)
+  const [projectDraft] = await projectDrafts()
+  assert.ok(projectDraft)
+  assert.deepEqual(await request('task.context', { task_id: projectDraft.id }), {
+    task_id: projectDraft.id, project_id: project.id, cwd: projectRoot,
+  })
+  await projectNewChat.click()
+  assert.deepEqual((await projectDrafts()).map(task => task.id), [projectDraft.id])
+  await projectFolder.press('Enter')
+  assert.equal(await projectFolder.getAttribute('aria-expanded'), 'true')
   const inspector = page.locator('.workspace-shell > .docked-review')
   const reviewButton = page.locator('.session-review-toggle')
   assert.equal(await inspector.count(), 0)
@@ -335,6 +436,107 @@ try {
   assert.equal(await page.getByRole('tab').count(), 3, 'Hiding the panel must retain its open tabs')
   await page.getByRole('tab', { name: 'preview.html', exact: true }).click()
   await page.locator('.recent-task button[data-location=local]').filter({ hasText: projectTask.title }).click()
+  await recentsToggle.click()
+  await sidebar.locator('.project .nav-task.selected').filter({ hasText: projectTask.title }).waitFor()
+  await recentsToggle.click()
+  await projectsToggle.click()
+  await page.keyboard.press(shortcutKey + '+k')
+  await search.fill('Fixture project')
+  await page.locator('.task-finder [role=option]').filter({ hasText: 'Fixture project' }).waitFor()
+  await page.keyboard.press('Enter')
+  await projectFolder.waitFor()
+  await host.evaluate(win => win.setSize(1200, 790))
+  const sessionFooter = page.getByRole('region', { name: 'Session status', exact: true })
+  await sessionFooter.getByText('Fixture project', { exact: true }).waitFor()
+  await sessionFooter.getByText('GPT-6.2-Sol', { exact: true }).waitFor()
+  await sessionFooter.getByText('90 tok/s', { exact: true }).waitFor()
+  assert.match(await sessionFooter.locator('.session-footer-tokens').getAttribute('title'), /103,200 input.*9,300 output/)
+  const contextRing = page.getByRole('button', { name: 'Context 80k / 200k (40%)', exact: true })
+  assert.equal(await sessionFooter.getByRole('button', { name: 'Context 80k / 200k (40%)', exact: true }).count(), 1)
+  assert.ok(await contextRing.locator('svg').evaluate(ring => ring.clientWidth >= 14),
+    'The context ring and percentage must fit together')
+  await contextRing.click()
+  const contextDetails = page.getByRole('dialog', { name: 'Context window', exact: true })
+  await contextDetails.getByRole('button', { name: /Context window/ }).click()
+  await contextDetails.getByText('Cached input', { exact: true }).waitFor()
+  assert.match(await contextDetails.locator('.context-usage-breakdown div').filter({ hasText: 'Free space' }).textContent(), /120k.*60%/)
+  await page.screenshot({ path: join(directory, 'context-usage.png') })
+  await page.keyboard.press('Escape')
+  await contextDetails.waitFor({ state: 'hidden' })
+  await contextRing.blur()
+  await page.screenshot({ path: join(directory, 'session-footer.png') })
+  const summary = page.getByRole('button', { name: /2 files changed/ }).filter({ has: page.locator('.change-summary-icon') })
+  await input.fill('Keep this comment draft')
+  await summary.click()
+  const changeDialog = page.getByRole('dialog', { name: 'File changes' })
+  await changeDialog.getByRole('button', { name: /main\.ts/ }).click()
+  await changeDialog.locator('.change-detail-heading').getByText('src/main.ts', { exact: true }).waitFor()
+  await changeDialog.getByText('export const value = 3', { exact: true }).waitFor()
+  assert.equal(await changeDialog.locator('tr[data-kind=add]').count(), 2)
+  assert.equal(await changeDialog.locator('tr[data-kind=delete]').count(), 1)
+  assert.deepEqual(await changeDialog.locator('tr[data-kind=context]').first().locator('.change-line-number').allTextContents(), ['1', '1'])
+  assert.equal(await changeDialog.locator('.change-dialog-header .change-count-add').textContent(), '+2')
+  assert.equal(await changeDialog.locator('.change-dialog-header .change-count-delete').textContent(), '−2')
+  await page.screenshot({ path: join(directory, 'file-changes.png') })
+  await changeDialog.getByRole('button', { name: /unused\.ts/ }).click()
+  await changeDialog.getByText('export const unused = true', { exact: true }).waitFor()
+  assert.equal(await changeDialog.getByRole('button', { name: 'Open current file' }).count(), 0)
+  await page.keyboard.press('Escape')
+  await changeDialog.waitFor({ state: 'detached' })
+  assert.equal(await summary.evaluate(element => document.activeElement === element), true)
+  await summary.click()
+  await changeDialog.getByRole('button', { name: /main\.ts/ }).click()
+  const oldLineComment = changeDialog.locator('tr[data-kind=delete]').getByRole('button', { name: /comment on old line/i })
+  await oldLineComment.press('Enter')
+  const note = changeDialog.locator('.change-comment-editor textarea')
+  await note.fill('Keep the old behavior')
+  await note.press('Enter')
+  await oldLineComment.press('ArrowDown')
+  assert.ok(await changeDialog.locator('tr[data-kind=add] button:focus').count())
+  await page.keyboard.press('Enter')
+  await note.fill('Use the public name')
+  await page.screenshot({ path: join(directory, 'diff-inline-comment.png'), animations: 'disabled' })
+  await note.press('Escape')
+  await note.waitFor({ state: 'detached' })
+  await page.keyboard.press('Enter')
+  await note.fill('Use the public name')
+  await note.press('Enter')
+  await changeDialog.getByText('2 comments', { exact: true }).waitFor()
+  await changeDialog.getByRole('button', { name: 'Add to draft', exact: true }).click()
+  await changeDialog.waitFor({ state: 'detached' })
+  await page.locator('.composer-area textarea:focus').waitFor()
+  const reviewDraft = await input.inputValue()
+  assert.match(reviewDraft, /^Keep this comment draft\n\n/)
+  assert.match(reviewDraft, /src\/main\.ts/)
+  assert.match(reviewDraft, /old line.*Keep the old behavior/s)
+  assert.match(reviewDraft, /new line.*Use the public name/s)
+  await input.fill('')
+  await host.evaluate(win => win.setSize(760, 620))
+  assert.ok(await sessionFooter.evaluate(element => element.scrollWidth <= element.clientWidth + 1))
+  assert.ok(await contextRing.locator('svg').evaluate(ring => ring.clientWidth >= 14))
+  await page.screenshot({ path: join(directory, 'session-footer-narrow.png') })
+  await reviewButton.click()
+  await page.locator('.popover.session-review').getByRole('button', { name: /main\.ts/ }).click()
+  await changeDialog.getByRole('button', { name: 'Wrap lines' }).click()
+  assert.equal(await changeDialog.locator('.change-diff-scroll').getAttribute('data-wrap'), 'on')
+  assert.equal(await changeDialog.evaluate(element => element.scrollWidth <= element.clientWidth + 1), true)
+  await page.screenshot({ path: join(directory, 'file-changes-narrow.png') })
+  await changeDialog.getByRole('button', { name: 'Comment on new line 2', exact: true }).click()
+  await note.fill('Check this in the next run')
+  assert.equal(await changeDialog.locator('.change-comment-editor').evaluate(element =>
+    element.scrollWidth <= element.clientWidth + 1), true)
+  await note.press('Enter')
+  await page.keyboard.press(shortcutKey + '+Enter')
+  await changeDialog.waitFor({ state: 'detached' })
+  await page.locator('.composer-area textarea:focus').waitFor()
+  assert.match(await input.inputValue(), /new line 2.*Check this in the next run/s)
+  await input.fill('')
+  await reviewButton.click()
+  await page.locator('.popover.session-review').getByRole('button', { name: /main\.ts/ }).click()
+  await changeDialog.getByRole('button', { name: 'Open current file' }).click()
+  await changeDialog.waitFor({ state: 'detached' })
+  await page.locator('.project-file-line').filter({ hasText: 'export const ready' }).waitFor()
+  await page.getByRole('button', { name: 'Close main.ts', exact: true }).click()
   await host.evaluate(win => win.setSize(1200, 790))
   await reviewButton.click()
   await inspector.getByRole('button', { name: 'Project files' }).click()
@@ -415,6 +617,47 @@ try {
   await hidePreview.click()
   assert.equal(errors.length, 0, errors.join('\n'))
   console.log('CSV, XLSX, sheet selection, revision and retained original verified')
+
+  const titlebarName = page.locator('.main-titlebar:visible .main-title')
+  const renameDialog = page.getByRole('dialog', { name: 'Rename chat', exact: true })
+  const chatName = renameDialog.getByRole('textbox', { name: 'Chat name', exact: true })
+  const renameTask = sidebar.locator('.project-tasks-inner .nav-label').filter({ hasText: projectTask.title })
+  await renameTask.dblclick()
+  await chatName.waitFor()
+  assert.deepEqual(await chatName.evaluate(field => [document.activeElement === field, field.value, field.selectionStart, field.selectionEnd]),
+    [true, projectTask.title, 0, projectTask.title.length])
+  await chatName.fill('A title to discard')
+  await chatName.press('Escape')
+  await renameDialog.waitFor({ state: 'hidden' })
+  assert.equal(await titlebarName.textContent(), projectTask.title)
+  await titlebarName.getByRole('button').click()
+  await page.screenshot({ path: join(directory, 'rename-chat.png'), animations: 'disabled' })
+  await chatName.fill('   Follow-up project review   ')
+  await chatName.press('Enter')
+  await renameDialog.waitFor({ state: 'hidden' })
+  await titlebarName.filter({ hasText: 'Follow-up project review' }).waitFor()
+  assert.equal(await titlebarName.textContent(), 'Follow-up project review')
+  const renamedTask = sidebar.locator('.recent-task button[data-location=local]').filter({ hasText: 'Follow-up project review' })
+  await renamedTask.waitFor()
+  await sidebar.locator('.project-tasks-inner .nav-label').filter({ hasText: 'Follow-up project review' }).waitFor()
+  await renamedTask.locator('.nav-label').dblclick()
+  assert.equal(await chatName.inputValue(), 'Follow-up project review')
+  await chatName.fill('   ')
+  assert.ok(await renameDialog.getByRole('button', { name: 'Save', exact: true }).isDisabled())
+  await chatName.press('Escape')
+  await renameDialog.waitFor({ state: 'hidden' })
+  await renamedTask.press('F2')
+  assert.equal(await chatName.inputValue(), 'Follow-up project review')
+  await renameDialog.getByRole('button', { name: 'Cancel', exact: true }).click()
+  const lateAutomaticTitle = await request('task.rename', {
+    task_id: projectTask.id, title: 'Late automatic title', expected_title: projectTask.title,
+  })
+  assert.equal(lateAutomaticTitle.title, 'Follow-up project review')
+  await page.reload()
+  await renamedTask.waitFor()
+  assert.equal((await request('task.list', { project_id: project.id })).find(task => task.id === projectTask.id).title,
+    'Follow-up project review')
+  console.log('Project and header rename, F2, cancel, and persisted title verified')
   if (process.argv.includes('--live')) {
     await page.getByRole('button', { name: 'New chat', exact: true }).click()
     await page.locator('.task-welcome').waitFor()
@@ -439,7 +682,7 @@ try {
     console.log('Live Codex write → Core file.output → automatic preview → file card reopen passed')
   }
   const viewport = await page.evaluate(() => ({ width: window.innerWidth, height: window.innerHeight }))
-  console.log(JSON.stringify({ passed: true, directory, viewport, narrow: process.argv.includes('--narrow'), checks: ['legacy auto-preview', 'encoded report click', 'Markdown table', 'nested file links', 'syntax and line target', 'HTML sandbox', 'multiple tabs', 'hide and restore preview tabs', 'visible missing-file error', 'traversal and symlink denial', 'task-scoped IPC', 'project context', 'task switching'] }))
+  console.log(JSON.stringify({ passed: true, directory, viewport, narrow: process.argv.includes('--narrow'), checks: ['sidebar sections collapse independently and restore on reload', 'file-change counts, context and deletions', 'wide chat and narrow review diff entry', 'open current file from diff', 'legacy auto-preview', 'encoded report click', 'Markdown table', 'nested file links', 'syntax and line target', 'HTML sandbox', 'multiple tabs', 'hide and restore preview tabs', 'visible missing-file error', 'traversal and symlink denial', 'task-scoped IPC', 'project context', 'task switching'] }))
 } catch (error) {
   console.error(error)
   if (app) {

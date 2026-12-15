@@ -140,7 +140,9 @@ export function CloudFilePanel({ file, tabs, preview, loading, error, onHide, on
       className="cloud-file-panel preview-pane"
       aria-label={label}
       onKeyDown={event => {
-        if (event.key === 'Escape' && !event.defaultPrevented) onHide()
+        if (event.key !== 'Escape' || event.defaultPrevented) return
+        event.preventDefault()
+        onHide()
       }}
     >
       <header className="preview-topbar">

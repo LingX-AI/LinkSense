@@ -17,18 +17,19 @@ import { ConnectionSettings } from './ConnectionSettings'
 import { SettingsSection } from './SettingsSection'
 import { ComputerAccessSettings } from './ComputerAccess'
 import { WindowsSandboxSettings } from './WindowsSandboxSettings'
-import { BotIcon } from 'lucide-react'
 import { LocalCapabilitySettings } from './LocalCapabilitySettings'
 import { GeneralSettings } from './GeneralSettings'
 import { AccountSettings } from './AccountSettings'
 import { InlineEditor } from './InlineEditor'
 import { cloudAccount } from './useCloudHistory'
 import type { SettingsCategory } from './SettingsNavigation'
-import { isLinkSenseAccountSettings } from '../../shared/linksense'
+import { isLinkSenseAccountSettings, type RunningMessageAction } from '../../shared/linksense'
 
 interface Props {
   agents: Agent[]
   localDefault: AgentId | null
+  runningMessageAction: RunningMessageAction
+  onRunningMessageActionChange: (action: RunningMessageAction) => Promise<void>
   onChooseDefault: (id: AgentId) => void
   enabled: Record<AgentId, boolean>
   statusByAgent: Partial<Record<AgentId, AgentStatus | null>>
@@ -49,6 +50,8 @@ interface Props {
 export function Settings({
   agents,
   localDefault,
+  runningMessageAction,
+  onRunningMessageActionChange,
   onChooseDefault,
   enabled,
   statusByAgent,
@@ -142,7 +145,8 @@ export function Settings({
         <div className="settings-panel" id="settings-panel-general" hidden={category !== 'general'}>
           {webGeneral && scope
             ? <InlineEditor target="general" accountScope={scope} onBack={() => setGeneralEditor(false)} />
-            : <GeneralSettings signedIn={!!scope} onOpen={() => setGeneralEditor(true)} />}
+            : <GeneralSettings signedIn={!!scope} onOpen={() => setGeneralEditor(true)}
+              runningMessageAction={runningMessageAction} onRunningMessageActionChange={onRunningMessageActionChange} />}
         </div>
 
         {category === 'connection' && (
@@ -183,7 +187,6 @@ export function Settings({
 
           <SettingsSection
             id="settings-local-heading"
-            icon={BotIcon}
             title={t('settings.localProviders.heading')}
           >
             <div className="settings-card">

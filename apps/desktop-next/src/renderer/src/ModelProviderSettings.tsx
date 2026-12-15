@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentPropsWithoutRef, type RefObject } from 'react'
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type ComponentPropsWithoutRef, type RefObject } from 'react'
 import { useTranslation } from 'react-i18next'
 import type {
   ModelProbeResult,
@@ -9,7 +9,7 @@ import type {
 } from '../../shared/model-providers'
 import { modelProviderNameSchema } from '@linksense/shared'
 import type { Agent, AgentId } from '../../shared/protocol'
-import { CheckCircle2Icon, CloudIcon, EyeIcon, EyeOffIcon, RefreshCwIcon, PencilIcon, PlusIcon, ServerCogIcon, Trash2Icon } from 'lucide-react'
+import { CheckCircle2Icon, EyeIcon, EyeOffIcon, RefreshCwIcon, PencilIcon, PlusIcon, Trash2Icon } from 'lucide-react'
 import { SettingsSection, SettingsSelect } from './SettingsSection'
 import {
   cleanSettingsUrl, configuredModels, credentialRequired, draftForProvider, endpointFor, hasProviderChanges,
@@ -125,12 +125,16 @@ export function ModelProviderSettings({ signedIn, onDraftStateChange, agents, lo
 
   useLayoutEffect(() => { onDraftStateChange?.(state) }, [state, onDraftStateChange])
   useLayoutEffect(() => () => onDraftStateChange?.('clean'), [onDraftStateChange])
-  useLayoutEffect(() => {
+  const focusProviderDraft = useEffectEvent(() => {
     const name = nameRef.current
-    if (!draftId || !name) return
+    if (!name) return
     name.form?.scrollIntoView({ block: 'nearest' })
-    const focus = draft?.baseUrl === deepSeekEndpoint && !draft.original ? keyRef.current : name
+    const focusKey = draft?.original?.apiKeyNeedsReentry || (draft?.baseUrl === deepSeekEndpoint && !draft.original)
+    const focus = focusKey ? keyRef.current : name
     focus?.focus({ preventScroll: true })
+  })
+  useLayoutEffect(() => {
+    if (draftId) focusProviderDraft()
   }, [draftId])
   useLayoutEffect(() => {
     const block = catalogRef.current
@@ -143,7 +147,7 @@ export function ModelProviderSettings({ signedIn, onDraftStateChange, agents, lo
     if (removing) removalDialog.current?.showModal()
   }, [removing])
 
-  // The keychain and the remote preference have independent latency and failure modes.
+  // Read local settings and the remote preference independently.
   const loadProviders = useCallback(async () => {
     setError(null)
     try {
@@ -227,6 +231,11 @@ export function ModelProviderSettings({ signedIn, onDraftStateChange, agents, lo
 
   const urlInvalid = draft && draft.baseUrl !== '' && !cleanSettingsUrl(draft.baseUrl, 'provider')
   const needsKey = draft && draft.baseUrl.trim() !== '' && !urlInvalid && credentialRequired(draft)
+  const keyHint = draft?.original?.apiKeyConfigured && !draft.apiKey
+    ? draft.clearKey ? 'models.noApiKey'
+      : draft.original.apiKeyNeedsReentry ? 'models.keyUnavailable'
+        : needsKey ? 'models.endpointChanged' : 'models.keepKey'
+    : null
   const canSave = !!draft && !catalogInvalid && !discovery.pending && !needsKey && !urlInvalid &&
     !!draft.baseUrl.trim() && (!isMagpie || discovery.models.some(model => model.id === draft.defaultModel)) &&
     selection.some(model => model.id === draft.defaultModel)
@@ -310,7 +319,7 @@ export function ModelProviderSettings({ signedIn, onDraftStateChange, agents, lo
 
   if (!settings) {
     return (
-      <SettingsSection id="settings-model-source-heading" title={t('models.heading')} icon={ServerCogIcon}>
+      <SettingsSection id="settings-model-source-heading" title={t('models.heading')}>
         <div className="settings-card">
           <div className="settings-row">
             {error ? <>
@@ -344,7 +353,7 @@ export function ModelProviderSettings({ signedIn, onDraftStateChange, agents, lo
 
   return (
     <>
-      <SettingsSection id="settings-model-source-heading" title={t('models.serverModel')} icon={CloudIcon}>
+      <SettingsSection id="settings-model-source-heading" title={t('models.serverModel')}>
         <div className="settings-card">
           <div className="settings-row">
             <div className="settings-copy">
@@ -373,7 +382,6 @@ export function ModelProviderSettings({ signedIn, onDraftStateChange, agents, lo
 
       <SettingsSection
         id="settings-local-model-heading"
-        icon={ServerCogIcon}
         title={t('models.localProvider')}
         description={t('models.localProviderDescription')}
       >
@@ -424,7 +432,9 @@ export function ModelProviderSettings({ signedIn, onDraftStateChange, agents, lo
                   {provider.models.find(model => model.id === provider.defaultModel)?.name ||
                     provider.defaultModel || t('models.noModelSelected')} ·{' '}
                   {t('modelDiscovery.enabled', { total: configuredModels(provider).length })} ·{' '}
-                  {t(provider.source === 'magpie' ? 'models.magpieLocal' : provider.apiKeyConfigured ? 'models.apiKeySaved' : 'models.noApiKey')}
+                  {t(provider.source === 'magpie' ? 'models.magpieLocal'
+                    : provider.apiKeyNeedsReentry ? 'models.apiKeyNeedsReentry'
+                      : provider.apiKeyConfigured ? 'models.apiKeySaved' : 'models.noApiKey')}
                 </span>
               </div>
               <div className="settings-actions">
@@ -520,7 +530,7 @@ export function ModelProviderSettings({ signedIn, onDraftStateChange, agents, lo
                     id="provider-key"
                     inputRef={keyRef}
                     aria-invalid={urlTouched && !!needsKey}
-                    aria-describedby={draft.original?.apiKeyConfigured ? 'settings-provider-key-help' : undefined}
+                    aria-describedby={keyHint ? 'settings-provider-key-help' : undefined}
                     placeholder={draft.clearKey ? t('models.noApiKey') : t('models.keyPlaceholder')}
                     value={draft.apiKey}
                     disabled={busy || draft.clearKey}
@@ -529,22 +539,20 @@ export function ModelProviderSettings({ signedIn, onDraftStateChange, agents, lo
                       setDraft({ ...draft, apiKey: event.currentTarget.value })
                     }}
                   />
-                  {draft.original?.apiKeyConfigured && (
+                  {keyHint && (
                     <div className="provider-key-options">
                       <span id="settings-provider-key-help" className={urlTouched && needsKey ? 'settings-inline-error' : undefined}>
-                        {t(needsKey ? 'models.endpointChanged' : draft.clearKey ? 'models.noApiKey' : 'models.keepKey')}
+                        {t(keyHint)}
                       </span>
-                      {!draft.apiKey && (
-                        <button type="button" disabled={busy} className="provider-text-action"
-                          onClick={() => {
-                            setDraft({ ...draft, clearKey: !draft.clearKey })
-                            setProbe(null)
-                            setError(null)
-                            setNotice(null)
-                          }}>
-                          {t(draft.clearKey ? 'common.restore' : 'providerForm.clearKey')}
-                        </button>
-                      )}
+                      <button type="button" disabled={busy} className="provider-text-action"
+                        onClick={() => {
+                          setDraft({ ...draft, clearKey: !draft.clearKey })
+                          setProbe(null)
+                          setError(null)
+                          setNotice(null)
+                        }}>
+                        {t(draft.clearKey ? 'common.restore' : 'providerForm.clearKey')}
+                      </button>
                     </div>
                   )}
                 </div>}
