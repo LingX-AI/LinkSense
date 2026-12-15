@@ -38,45 +38,63 @@ function changeFor(tool: ToolPart | undefined, path: string, codex: boolean): Ch
   }
 }
 
-export function sessionReview(messages: readonly Message[], taskId: string, source: ExecutionLocation) {
-  const files = new Map<string, ReviewFile>()
-  const tools: { key: string; title: string; status: 'completed' | 'failed' | 'running' | 'interrupted' }[] = []
-  const remember = (file: ReviewFile) => {
-    files.delete(file.key)
-    files.set(file.key, file)
+type ReviewTool = { key: string; title: string; status: 'completed' | 'failed' | 'running' | 'interrupted' }
+
+// The transcript replaces changed messages. Reuse parsed patches for the others
+// without retaining old transcripts or matching by ID across edits or accounts.
+const completed = new WeakMap<Message, { source: ExecutionLocation; files: ReviewFile[]; tools: ReviewTool[] }>()
+
+function reviewMessage(message: Message, source: ExecutionLocation) {
+  const saved = completed.get(message)
+  if (saved?.source === source) return saved
+  const files: ReviewFile[] = []
+  const tools: ReviewTool[] = []
+  const edits = new Map<string, ToolPart>()
+  for (const part of message.parts) {
+    if (part?.type !== 'tool_call') continue
+    if (part.kind === 'edit') edits.set(part.id, part)
+    tools.push({
+      key: JSON.stringify([message.id, part.id]), title: part.title,
+      status: part.status === 'completed' || part.status === 'failed' ? part.status
+        : isToolActive(part) && message.status === 'streaming' ? 'running' : 'interrupted',
+    })
   }
-  for (const message of messages) {
-    if (message.role !== 'assistant' || message.task_id !== taskId) continue
-    const edits = new Map<string, ToolPart>()
-    for (const part of message.parts) {
-      if (part?.type !== 'tool_call') continue
-      if (part.kind === 'edit') edits.set(part.id, part)
-      tools.push({
-        key: JSON.stringify([message.id, part.id]), title: part.title,
-        status: part.status === 'completed' || part.status === 'failed' ? part.status
-          : isToolActive(part) && message.status === 'streaming' ? 'running' : 'interrupted',
-      })
+  if (source === 'cloud') {
+    for (const file of cloudFilesFromParts(message.parts, 'cloud.artifact')) {
+      if (file.conversation_id === message.task_id && file.kind === 'artifact')
+        files.push({ key: file.id, kind: 'cloud', file, name: file.filename })
     }
-    if (source === 'cloud') {
-      for (const file of cloudFilesFromParts(message.parts, 'cloud.artifact')) {
-        if (file.conversation_id === taskId && file.kind === 'artifact')
-          remember({ key: file.id, kind: 'cloud', file, name: file.filename })
-      }
-      continue
-    }
+  } else {
     for (const { artifact } of artifactsFromParts(message.parts.filter(Boolean))) {
       const id = artifact.id || artifact.path || artifact.url
-      if (id && (artifact.path || artifact.url)) remember({
+      if (id && (artifact.path || artifact.url)) files.push({
         key: 'artifact:' + id, kind: 'artifact', reference: artifact, name: artifactName(artifact),
       })
     }
     for (const part of message.parts) {
       const event = fileOutputEvent(part)
       if (!event) continue
-      for (const path of event.paths) remember({
+      for (const path of event.paths) files.push({
         key: 'file:' + path, kind: 'file', path, name: artifactName({ path }),
         change: changeFor(edits.get(event.toolId), path, message.agent === 'codex'),
       })
+    }
+  }
+  const result = { source, files, tools }
+  if (message.status !== 'streaming') completed.set(message, result)
+  return result
+}
+
+export function sessionReview(messages: readonly Message[], taskId: string, source: ExecutionLocation) {
+  const files = new Map<string, ReviewFile>()
+  const tools: ReviewTool[] = []
+  for (const message of messages) {
+    if (message.role !== 'assistant' || message.task_id !== taskId) continue
+    const review = reviewMessage(message, source)
+    for (const tool of review.tools) tools.push(tool)
+    for (const file of review.files) {
+      files.delete(file.key)
+      files.set(file.key, file)
     }
   }
   return { files: [...files.values()].reverse(), tools: tools.reverse() }

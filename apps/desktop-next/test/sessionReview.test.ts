@@ -34,6 +34,18 @@ test('review is scoped to this task, pairs exact successful edits and keeps only
   assert.equal(sessionReview([...messages, assistant('final', [output('a.ts', 'd')])], 'one', 'local').files[0].change, undefined)
 })
 
+test('streamed text reuses earlier reviews, while edited history and source changes recompute them', () => {
+  const first = assistant('first', [edit('x', 'a.ts'), output('a.ts', 'x')])
+  const reply = assistant('second', [{ type: 'text', text: 'a' }])
+  const original = sessionReview([first, reply], 'one', 'local')
+  const next = sessionReview([first, assistant('second', [{ type: 'text', text: 'ab' }])], 'one', 'local')
+  assert.equal(next.files[0], original.files[0])
+  assert.deepEqual(sessionReview([first], 'one', 'cloud').files, [])
+  assert.deepEqual(sessionReview([first], 'other', 'local').files, [])
+  const changed = assistant('first', [output('b.ts', 'y')])
+  assert.equal(sessionReview([changed, reply], 'one', 'local').files[0].name, 'b.ts')
+})
+
 test('failed, unmatched, raw or invented changes cannot become a review preview', () => {
   const result = sessionReview([assistant('a', [
     { type: 'text', text: 'Wrote private.ts' }, edit('x', 'different.ts'),
