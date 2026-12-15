@@ -82,6 +82,8 @@ func runUI(ctx context.Context, override string, initial request) int {
 type uiProgress struct {
 	stage, finish    event
 	credential       event
+	address          string
+	credentialHidden bool
 	facts, transfers []event
 	verified         map[string]bool
 	total            int
@@ -96,6 +98,8 @@ func (p *uiProgress) record(e event) {
 		p.finish = e
 	case "credential":
 		p.credential = e
+	case "address":
+		p.address = e.Address
 	case "pull", "image", "layer":
 		if e.Type == "image" {
 			if p.verified == nil {
@@ -156,19 +160,19 @@ func (m *managerUI) currentRunner() runner {
 	return engine(m.lang)
 }
 
-// Only the interactive result screen may request a secret. Keep this probe's
-// errors and finish event separate from the completed installation.
-func readCredential(ctx context.Context, run runner) event {
-	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+// These private probes are independent. Neither can change the install's
+// exit code or publish its own errors into the interactive progress stream.
+func readInstallDetail(ctx context.Context, run runner, action string, limit time.Duration) event {
+	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	var result event
-	code := run(ctx, request{Action: "credential"}, func(e event) {
-		if e.Type == "credential" {
+	code := run(ctx, request{Action: action}, func(e event) {
+		if e.Type == action {
 			result = e
 		}
 	})
-	if code != 0 || ctx.Err() != nil || result.Type != "credential" {
-		return event{Type: "credential", Code: "unavailable"}
+	if code != 0 || ctx.Err() != nil || result.Type != action {
+		return event{Type: action, Code: "unavailable"}
 	}
 	return result
 }
@@ -214,7 +218,10 @@ func (m *managerUI) start(r request) tea.Cmd {
 			ch <- e
 		})
 		if installed && code == 0 && ctx.Err() == nil {
-			ch <- readCredential(ctx, run)
+			ch <- readInstallDetail(ctx, run, "credential", 8*time.Second)
+			if ctx.Err() == nil {
+				ch <- readInstallDetail(ctx, run, "address", 2*time.Second)
+			}
 		}
 	}()
 	return nextUIEvent(ch)
@@ -340,7 +347,7 @@ func (m *managerUI) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			return m, m.key(v.String())
 		}
-		if v.IsRepeat && (v.Code == tea.KeyEnter || v.Code == 'o' || v.Code == 'l' || v.Code == 'L' || v.Code == 'r' || v.Code == 'u') {
+		if v.IsRepeat && (v.Code == tea.KeyEnter || v.Code == 'o' || v.Code == 'l' || v.Code == 'L' || v.Code == 'r' || v.Code == 'u' || v.Code == 'h') {
 			return m, nil
 		}
 		return m, m.key(v.String())
@@ -389,6 +396,16 @@ func (m *managerUI) key(k string) tea.Cmd {
 			m.stopping = true
 		}
 		return nil
+	}
+	if m.isInstallResult() && m.progress.credential.Code == "pending" {
+		if k == "h" {
+			m.progress.credentialHidden = !m.progress.credentialHidden
+			m.page = 0
+			return nil
+		}
+		if k == "q" || k == "ctrl+c" {
+			m.progress.credential.Credential = ""
+		}
 	}
 	if k == "ctrl+c" {
 		m.exit = 130

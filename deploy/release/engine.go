@@ -56,7 +56,7 @@ func shellCommand(dir, lang string, r request) *exec.Cmd {
 	case "repair", "resume":
 	case "upgrade":
 		version = r.Version
-	case "status", "doctor", "diagnose", "credential", "uninstall", "check-purge", "purge", "start", "stop", "overview", "check-update":
+	case "status", "doctor", "diagnose", "credential", "address", "uninstall", "check-purge", "purge", "start", "stop", "overview", "check-update":
 		file = "linksense-cli.sh"
 		action = ""
 		args = []string{r.Action}
@@ -108,7 +108,7 @@ var addressPattern = regexp.MustCompile(`^https?://(?:\[[0-9A-Fa-f:]+\]|[A-Za-z0
 var purgeDirectory = regexp.MustCompile(`^/[A-Za-z0-9_./-]+$`)
 
 func readOnlyProbe(action string) bool {
-	return oneOf(action, "doctor", "overview", "check-update", "credential")
+	return oneOf(action, "doctor", "overview", "check-update", "credential", "address")
 }
 
 // Private summaries must use exact keys and string values. The remaining
@@ -171,6 +171,12 @@ func parsePurgeSummary(data []byte) (event, bool) {
 }
 
 func parseSummary(action string, data []byte) (event, bool) {
+	if action == "address" {
+		// The bundled CLI reads the saved origin after checking file ownership.
+		// Accept one origin only, never terminal escapes or extra output.
+		origin, ok := installOrigin(strings.TrimSuffix(string(data), "\n"))
+		return event{Type: "address", Address: origin}, ok && origin != ""
+	}
 	if action == "check-purge" {
 		return parsePurgeSummary(data)
 	}
@@ -272,7 +278,7 @@ func execute(ctx context.Context, cmd *exec.Cmd, action string, send func(event)
 	// transfer jobs and release its lock. Never signal a running migration.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	var summary summaryBuffer
-	capture := oneOf(action, "status", "diagnose", "overview", "check-update", "check-purge", "credential")
+	capture := oneOf(action, "status", "diagnose", "overview", "check-update", "check-purge", "credential", "address")
 	if capture {
 		cmd.Stdout = &summary
 	}

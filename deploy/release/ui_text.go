@@ -13,6 +13,12 @@ var dockerIssues = map[string]translations{
 }
 
 var uiLabels = map[string]translations{
+	"installComplete":  {"安装完成", "Installation complete", "Instalación completada", "Instalação concluída", "Installation terminée", "インストール完了"},
+	"openInBrowser":    {"在浏览器中打开", "Open LinkSense in your browser", "Abre LinkSense en el navegador", "Abra o LinkSense no navegador", "Ouvrez LinkSense dans votre navigateur", "ブラウザーで LinkSense を開く"},
+	"hideCredential":   {"隐藏凭据", "Hide credential", "Ocultar credencial", "Ocultar credencial", "Masquer le code", "認証情報を隠す"},
+	"showCredential":   {"显示凭据", "Show credential", "Mostrar credencial", "Mostrar credencial", "Afficher le code", "認証情報を表示"},
+	"retrieveAgain":    {"再次查看", "Retrieve again", "Volver a consultar", "Consultar novamente", "Revoir le code", "再確認"},
+	"credentialShort":  {"一次性凭据", "One-time code", "Código de un solo uso", "Código de uso único", "Code à usage unique", "初回認証コード"},
 	"dataKeys":         {"↑↓ 选择  Enter 继续  Esc 取消", "↑↓ Move  Enter Continue  Esc Cancel", "↑↓ Mover  Enter Continuar  Esc Cancelar", "↑↓ Mover  Enter Continuar  Esc Cancelar", "↑↓ Choix  Entrée Continuer  Esc Annuler", "↑↓ 選択  Enter 次へ  Esc キャンセル"},
 	"inspectGroup":     {"检查与诊断", "Checks & diagnostics", "Estado y diagnóstico", "Estado e diagnóstico", "État et diagnostic", "状態と診断"},
 	"serviceGroup":     {"服务与版本", "Services & versions", "Servicios y versiones", "Serviços e versões", "Services et versions", "サービスとバージョン"},

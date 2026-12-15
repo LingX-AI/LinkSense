@@ -24,10 +24,13 @@ func TestEngineRoutes(t *testing.T) {
 		{"network", "", "install", "--check-network"}, {"upgrade", "", "upgrade", ""}, {"uninstall", "", "", "uninstall --keep-data"},
 		{"status", "", "", "status --json"}, {"doctor", "", "", "doctor"}, {"diagnose", "", "", "diagnose --json"}, {"start", "", "", "start"},
 		{"stop", "", "", "stop"}, {"overview", "", "", "status --overview"}, {"check-update", "", "", "upgrade --check"},
-		{"credential", "", "", "credential"},
+		{"credential", "", "", "credential"}, {"address", "", "", "address"},
 	} {
 		t.Run(tc.op, func(t *testing.T) {
 			cmd := shellCommand("/private", "en-US", request{Action: tc.op, Edition: tc.edition})
+			if cmd == nil {
+				t.Fatalf("no command for %s", tc.op)
+			}
 			env := map[string]string{}
 			for _, pair := range cmd.Env {
 				k, v, _ := strings.Cut(pair, "=")
@@ -37,6 +40,25 @@ func TestEngineRoutes(t *testing.T) {
 				t.Fatal("operation or defaults changed by environment")
 			}
 		})
+	}
+}
+
+func TestSavedAddressIsOnePrivateHTTPOrigin(t *testing.T) {
+	for _, address := range []string{"http://192.0.2.8:19081", "https://app.example.org", "http://[2001:db8::1]:18081"} {
+		e, ok := parseSummary("address", []byte(address+"\n"))
+		if !ok || e.Type != "address" || e.Address != address {
+			t.Error("lost the saved origin")
+		}
+		var out strings.Builder
+		if err := writeEvent(json.NewEncoder(&out), e); err != nil || strings.Contains(out.String()+formatEvent("en-US", e), address) {
+			t.Error("private installation address leaked into scripted output")
+		}
+	}
+	for _, invalid := range []string{"", "\n", "broken", "https://name@example.org", "https://example.org/?s=x",
+		"http://example.org:65536", "https://example.org\nother", "https://example.org\x1b[0m", "http://127.1"} {
+		if _, ok := parseSummary("address", []byte(invalid+"\n")); ok {
+			t.Error("untrusted output accepted as the installation address")
+		}
 	}
 }
 
@@ -115,7 +137,7 @@ func TestReadCredentialParsesManagerResult(t *testing.T) {
 	if err := os.WriteFile(script, []byte("#!/bin/sh\nprintf '{\"status\":\"pending\",\"credential\":\""+token+"\"}\\n'\n"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	e := readCredential(t.Context(), credentialFixture(dir))
+	e := readInstallDetail(t.Context(), credentialFixture(dir), "credential", time.Second)
 	if e.Type != "credential" || e.Code != "pending" || e.Credential != token {
 		t.Fatalf("unexpected credential status %q", e.Code)
 	}
@@ -148,9 +170,13 @@ func TestReadCredentialReadsPendingTokenFromTrustedInstallation(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(installDir, ".env"), []byte(env), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	e := readCredential(t.Context(), credentialFixture(scriptsDir))
+	e := readInstallDetail(t.Context(), credentialFixture(scriptsDir), "credential", 8*time.Second)
 	if e.Type != "credential" || e.Code != "pending" || e.Credential != token {
 		t.Fatalf("unexpected credential status %q", e.Code)
+	}
+	address := readInstallDetail(t.Context(), credentialFixture(scriptsDir), "address", 2*time.Second)
+	if address.Address != "http://127.0.0.1:18081" {
+		t.Error("address missing from an existing trusted installation")
 	}
 }
 

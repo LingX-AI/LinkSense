@@ -125,6 +125,9 @@ func (m *managerUI) failureText(f event) string {
 }
 
 func (m *managerUI) details(width, available int) []string {
+	if m.isInstallResult() {
+		return m.installResultRows(width, available)
+	}
 	p := &m.progress
 	var rows []string
 	add := func(mark, s string) {
@@ -142,30 +145,6 @@ func (m *managerUI) details(width, available int) []string {
 	}
 	info, warn := m.style("36", "◇"), m.style("1;33", "!")
 	ok, failed := m.style("1;32", "✓"), m.style("1;31", "✗")
-	installed := m.screen == result && m.exit == 0 && p.finish.Type == "finish" && p.finish.Exit == 0 &&
-		(m.target.Action == "install" || m.target.Action == "resume" && p.credential.Type == "credential")
-	if installed {
-		// Keep the entire token on page one. Never insert spaces into a
-		// wrapped selection that the user will paste into the password field.
-		if token := p.credential.Credential; p.credential.Code == "pending" && token != "" {
-			lines := strings.Split(ansi.Hardwrap(token, width, true), "\n")
-			add(ok, m.style("1", labels["credentialTitle"].get(m.lang)))
-			if len(rows)+len(lines) > available {
-				rows = []string{ansi.Truncate(m.style("1", labels["credentialTitle"].get(m.lang)), width, "…")}
-			}
-			for _, line := range lines {
-				rows = append(rows, m.style("1;36", line))
-			}
-			add(warn, m.style("33", labels["credentialExpires"].get(m.lang)))
-		}
-		switch p.credential.Code {
-		case "expired", "not_required":
-			add(info, formatEvent(m.lang, p.credential))
-		default:
-			add(info, labels["credentialRetrieve"].get(m.lang))
-			add("", m.style("1", "linksense credential"))
-		}
-	}
 	if code := m.setupProblem(); code != "" {
 		if code == "port" {
 			port := "18081–18100"
@@ -334,8 +313,10 @@ func (m *managerUI) details(width, available int) []string {
 			if m.target.Action == "uninstall" {
 				add(info, m.text("kept"))
 			}
-			if installed {
+			if m.target.Action == "install" {
+				// A healthy, already installed release sends no new setup details.
 				add(info, m.text("address")+"  linksense address")
+				add(info, labels["credential"].get(m.lang))
 			}
 		}
 	}
@@ -394,6 +375,7 @@ func (m *managerUI) View() tea.View {
 	if m.width < 26 || m.height < 8 {
 		return tea.NewView(ansi.Truncate(m.text("resize")+" · 26×8", width, "…"))
 	}
+	installed := m.isInstallResult()
 	title := m.text("title")
 	indicator := ""
 	if m.screen != menu {
@@ -418,7 +400,11 @@ func (m *managerUI) View() tea.View {
 	if m.screen == chooseData || m.screen == purgeReview {
 		return m.removalView(brand, width, height)
 	}
-	header := brand + "  " + m.style("1", title)
+	title = m.style("1", title)
+	if installed {
+		title = m.style("1;32", "✓ "+m.text("installComplete"))
+	}
+	header := brand + "  " + title
 	key := m.style("1;36", "L")
 	lang := key + " " + m.text("language") + " · " + m.lang
 	if m.language.unsaved {
@@ -437,16 +423,20 @@ func (m *managerUI) View() tea.View {
 	rows := []string{}
 	if pad := width - ansi.StringWidth(header+right); pad >= 1 {
 		rows = append(rows, header+strings.Repeat(" ", pad)+right)
+	} else if installed && height < 9 {
+		// Save one line for the origin on an eight-row SSH terminal.
+		compact := brand + " " + m.style("1;32", "✓ "+m.text("service-ready"))
+		rows = append(rows, compact+strings.Repeat(" ", max(1, width-ansi.StringWidth(compact+key)))+key)
 	} else {
-		rows = append(rows, brand+" "+lang+" "+strings.ReplaceAll(indicator, " ", ""), m.style("1", title))
+		rows = append(rows, brand+" "+lang+" "+strings.ReplaceAll(indicator, " ", ""), title)
 	}
 	if m.screen == menu {
 		return m.homeView(rows, width, height)
 	}
-	if height >= 12 {
+	if height >= 12 && !installed {
 		rows = append(rows, "")
 	}
-	if m.target.Action == "install" && !(m.screen == result && height < 8 && m.progress.credential.Code == "pending") {
+	if m.target.Action == "install" && !installed {
 		rows = append(rows, fmt.Sprintf("%s  ·  TCP %d", m.target.Version, m.target.Port))
 	} else if m.screen == confirm && m.target.Action == "upgrade" && m.target.Version != "" {
 		target := m.target.Version
@@ -481,7 +471,13 @@ func (m *managerUI) View() tea.View {
 		}
 	case result:
 		footer = m.text("done")
-		if m.setupProblem() != "" {
+		if installed && m.progress.credential.Code == "pending" && m.progress.credential.Credential != "" {
+			toggle := "hideCredential"
+			if m.progress.credentialHidden {
+				toggle = "showCredential"
+			}
+			footer = "h " + m.text(toggle) + "  " + footer
+		} else if m.setupProblem() != "" {
 			footer = m.text("recheck")
 			if m.canOpenGuide() {
 				footer = m.text("openGuide") + "  " + footer

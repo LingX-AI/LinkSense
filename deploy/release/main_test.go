@@ -21,7 +21,7 @@ func TestArgumentsRequireDeliberateActionAndConfirmation(t *testing.T) {
 }
 
 func TestActionEnvironment(t *testing.T) {
-	for _, line := range []string{"stop", "--json stop", "--yes stop full", "--yes overview", "--yes check-update", "credential", "--json credential", "--plain credential"} {
+	for _, line := range []string{"stop", "--json stop", "--yes stop full", "--yes overview", "--yes check-update", "credential", "--json credential", "--plain credential", "address", "--plain address", "--json address"} {
 		if _, ok := arguments(strings.Fields(line)); ok {
 			t.Errorf("accepted %q", line)
 		}
