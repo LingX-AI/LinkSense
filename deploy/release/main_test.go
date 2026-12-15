@@ -1,0 +1,55 @@
+package main
+
+import (
+	"strings"
+	"testing"
+)
+
+func TestArgumentsRequireDeliberateActionAndConfirmation(t *testing.T) {
+	t.Setenv("LINKSENSE_VERSION", "")
+	t.Setenv("LINKSENSE_HTTP_PORT", "")
+	for _, line := range []string{"install core", "uninstall", "start", "repair", "upgrade", "resume", "--yes uninstall --purge", "--yes install", "--yes convert", "--yes upgrade full", "--yes", "--json", "--json --plain status", "--yes install ../anything", "--port 0 --yes install core", "--port 65536 plan full", "--version latest plan full", "--manifest bad --yes install core", "--yes --port 1000 uninstall", "--yes plan full extra", "--yes unknown"} {
+		if _, ok := arguments(strings.Fields(line)); ok {
+			t.Errorf("accepted %q", line)
+		}
+	}
+	for _, line := range []string{"", "--lang en-US", "--json status", "--plain --yes resume", "--json --yes install core", "--yes upgrade", "--yes uninstall", "--yes convert full", "check-convert core", "plan full", "--port 1234 --version v0.3.16 plan core", "--yes diagnose", "--yes network"} {
+		if _, ok := arguments(strings.Fields(line)); !ok {
+			t.Errorf("rejected %q", line)
+		}
+	}
+}
+
+func TestActionEnvironment(t *testing.T) {
+	t.Setenv("LINKSENSE_VERSION", "v0.3.16")
+	t.Setenv("LINKSENSE_HTTP_PORT", "8111")
+	o, ok := arguments([]string{"--json", "--yes", "install", "full"})
+	if !ok || o.request != (request{Action: "install", Edition: "full", Version: "v0.3.16", Port: 8111}) || !o.json {
+		t.Fatal(o)
+	}
+	t.Setenv("LINKSENSE_HTTP_PORT", "bad")
+	if _, ok := arguments([]string{"--yes", "install", "core"}); ok {
+		t.Fatal("unsafe fallback to default port")
+	}
+}
+
+func TestLocaleAndOutput(t *testing.T) {
+	if locale("pt_BR.UTF-8") != "pt-BR" || locale("zz") != "zh-CN" || locale("C") != "zh-CN" {
+		t.Fatal("locale selection")
+	}
+	for _, lang := range languages {
+		for _, e := range []event{
+			{Type: "startup", Available: 6120, Required: 6144}, {Type: "startup", Available: 7000, Required: 3392},
+			{Type: "layer", Image: "DOCLING", Layer: "aaaa", Rate: 14332, Bytes: 338800, Size: 1000000},
+			{Type: "stage", Step: 4, Total: 7}, {Type: "stage", Step: 8, Total: 9},
+			{Type: "network", Code: "credentials", Source: "fail"}, {Type: "image", Image: "GATEWAY", Source: "cache"},
+			{Type: "failure", Code: "migration_pending"}, {Type: "status", Code: "pending", Version: "v0.3.16", Edition: "core", Port: 8081},
+			{Type: "finish", Exit: 130}, {Type: "finish", Exit: 0, Action: "install"}, {Type: "memory", Available: 8192, Required: 10240},
+		} {
+			text := formatEvent(lang, e)
+			if text == "" || strings.Contains(text, "%!") || strings.ContainsAny(text, "\n\r\x1b") {
+				t.Errorf("bad %s %s: %q", lang, e.Type, text)
+			}
+		}
+	}
+}

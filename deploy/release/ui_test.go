@@ -1,0 +1,370 @@
+package main
+
+import (
+	"context"
+	"strings"
+	"testing"
+	"time"
+
+	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
+)
+
+func uiKey(m *managerUI, code rune) tea.Cmd {
+	_, cmd := m.Update(tea.KeyPressMsg{Code: code})
+	return cmd
+}
+
+func uiDrain(t *testing.T, m *managerUI, cmd tea.Cmd) {
+	t.Helper()
+	for m.screen == running {
+		if cmd == nil {
+			t.Fatal("lost event stream")
+		}
+		_, cmd = m.Update(cmd())
+	}
+}
+
+func uiScript(calls *[]request, responses ...[]event) runner {
+	return func(ctx context.Context, r request, send func(event)) int {
+		*calls = append(*calls, r)
+		send(event{Type: "start", Action: r.Action})
+		code := 0
+		for _, e := range responses[len(*calls)-1] {
+			e.Action = r.Action
+			send(e)
+			code = e.Exit
+		}
+		return code
+	}
+}
+
+func TestUIInstallConfirmsPinnedPreviewAndRetriesSafely(t *testing.T) {
+	var calls []request
+	digest := strings.Repeat("a", 64)
+	plan := []event{
+		{Type: "release", Version: "v1.0.0", Manifest: digest}, {Type: "port", Port: 18901},
+		{Type: "images", Missing: 1, Total: 8}, {Type: "finish"},
+	}
+	m := newUI(t.Context(), "zh-CN", request{}, uiScript(&calls, plan,
+		[]event{{Type: "failure", Code: "pull"}, {Type: "finish", Exit: 1}}, plan, []event{{Type: "finish"}}))
+	uiKey(m, tea.KeyDown)
+	uiDrain(t, m, uiKey(m, tea.KeyEnter))
+	if m.screen != confirm || len(calls) != 1 || calls[0] != (request{Action: "plan", Edition: "full"}) {
+		t.Fatalf("plan selected: %+v", calls)
+	}
+	if v := m.View().Content; !strings.Contains(v, "v1.0.0") || !strings.Contains(v, "18901") {
+		t.Fatal(v)
+	}
+	uiDrain(t, m, uiKey(m, tea.KeyEnter))
+	want := request{Action: "install", Edition: "full", Version: "v1.0.0", Manifest: digest, Port: 18901}
+	if len(calls) != 2 || calls[1] != want || m.screen != result || m.exit != 1 {
+		t.Fatalf("unconfirmed target or incorrect exit: %+v", calls)
+	}
+	uiDrain(t, m, uiKey(m, 'r'))
+	want.Action = "plan"
+	if m.screen != confirm || len(calls) != 3 || calls[2] != want {
+		t.Fatalf("unconfirmed retry: %+v", calls)
+	}
+	uiDrain(t, m, uiKey(m, tea.KeyEnter))
+	if m.exit != 0 || m.screen != result || !strings.Contains(m.View().Content, "linksense credential") {
+		t.Fatalf("missing next step: %s", m.View().Content)
+	}
+	if uiKey(m, 'r') != nil {
+		t.Fatal("retry offered on success")
+	}
+}
+
+func TestUIIncompleteOrFailedPlanNeverOffersInstall(t *testing.T) {
+	for _, plan := range [][]event{
+		{{Type: "release", Version: "v1.0.0"}, {Type: "port", Port: 18081}, {Type: "finish"}},
+		{{Type: "release", Version: "v1.0.0", Manifest: strings.Repeat("a", 64)}, {Type: "finish"}},
+		{{Type: "finish", Exit: 77}}, {},
+	} {
+		var calls []request
+		m := newUI(t.Context(), "en-US", request{}, uiScript(&calls, plan))
+		uiDrain(t, m, uiKey(m, tea.KeyEnter))
+		if m.screen != result || m.exit == 0 || len(calls) != 1 || calls[0].Action != "plan" {
+			t.Fatalf("accepted invalid plan: %+v", plan)
+		}
+	}
+}
+
+func TestUIUninstallAndConversionRequireDeliberateApproval(t *testing.T) {
+	var calls []request
+	ok := []event{{Type: "finish"}}
+	digest := strings.Repeat("a", 64)
+	check := []event{{Type: "port", Port: 18901}, {Type: "release", Version: "v1.0.0", Manifest: digest}, {Type: "finish"}}
+	m := newUI(t.Context(), "zh-CN", request{}, uiScript(&calls, ok, check, ok))
+	uiKey(m, tea.KeyEnd)
+	uiKey(m, tea.KeyEnter)
+	if m.screen != confirm || m.approve {
+		t.Fatal("unsafe default for uninstall")
+	}
+	uiKey(m, tea.KeyEnter)
+	if m.screen != menu || len(calls) > 0 {
+		t.Fatal("uninstall ran on default confirm")
+	}
+	uiKey(m, tea.KeyEnter)
+	uiKey(m, tea.KeyRight)
+	uiDrain(t, m, uiKey(m, tea.KeyEnter))
+	if calls[0] != (request{Action: "uninstall"}) {
+		t.Fatalf("unexpected action: %+v", calls)
+	}
+	uiKey(m, tea.KeyEsc)
+	uiKey(m, tea.KeyUp)
+	uiKey(m, tea.KeyEnter)
+	uiKey(m, tea.KeyTab)
+	uiDrain(t, m, uiKey(m, tea.KeyEnter))
+	if len(calls) != 2 || calls[1] != (request{Action: "check-convert", Edition: "core"}) || m.screen != confirm || m.approve {
+		t.Fatalf("unexpected conversion: %+v", calls)
+	}
+	uiKey(m, tea.KeyRight)
+	uiDrain(t, m, uiKey(m, tea.KeyEnter))
+	if calls[2] != (request{Action: "convert", Edition: "core", Version: "v1.0.0", Manifest: digest}) {
+		t.Fatalf("wrong target: %+v", calls)
+	}
+}
+
+func TestUIConversionRequiresCompleteReleaseCheck(t *testing.T) {
+	for _, check := range [][]event{
+		{{Type: "finish"}},
+		{{Type: "release", Version: "v1.0.0"}, {Type: "finish"}},
+		{{Type: "release", Manifest: strings.Repeat("a", 64)}, {Type: "finish"}},
+		{{Type: "release", Version: "v1.0.0", Manifest: strings.Repeat("a", 64)}, {Type: "finish", Exit: 1}},
+	} {
+		var calls []request
+		m := newUI(t.Context(), "en-US", request{}, uiScript(&calls, check))
+		uiDrain(t, m, m.start(request{Action: "check-convert", Edition: "full"}))
+		if m.screen != result || m.exit == 0 || len(calls) != 1 || m.target.Action != "check-convert" {
+			t.Fatalf("accepted incomplete check: %+v", check)
+		}
+	}
+}
+
+func TestUIConversionRetryReviewsNewManifestBeforeProceeding(t *testing.T) {
+	var calls []request
+	first := event{Type: "release", Version: "v1.0.0", Manifest: strings.Repeat("a", 64)}
+	next := event{Type: "release", Version: "v1.0.1", Manifest: strings.Repeat("b", 64)}
+	check := func(release event) []event {
+		return []event{release, {Type: "storage", Available: 80000, Required: 43000}, {Type: "images", Total: 12, Missing: 11}, {Type: "finish"}}
+	}
+	m := newUI(t.Context(), "fr-FR", request{}, uiScript(&calls, check(first),
+		[]event{{Type: "failure", Code: "invalid_config"}, {Type: "finish", Exit: 1}}, check(next), []event{{Type: "finish"}}))
+	m.Update(tea.WindowSizeMsg{Width: 26, Height: 8})
+	preview := request{Action: "check-convert", Edition: "full"}
+	m.choose(preview)
+	for i, release := range []event{first, next} {
+		if i > 0 {
+			uiKey(m, 'r')
+		}
+		if m.screen != confirm || m.approve || m.target != preview {
+			t.Fatalf("stale or unapproved check: %+v", m.target)
+		}
+		uiKey(m, tea.KeyRight)
+		uiDrain(t, m, uiKey(m, tea.KeyEnter))
+		if m.screen != confirm || m.approve || !strings.Contains(m.View().Content, release.Version) {
+			t.Fatalf("missing reviewed release: %s", m.View().Content)
+		}
+		uiKey(m, tea.KeyRight)
+		uiDrain(t, m, uiKey(m, tea.KeyEnter))
+		want := request{Action: "convert", Edition: "full", Version: release.Version, Manifest: release.Manifest}
+		if len(calls) != 2*i+2 || calls[2*i] != preview || calls[2*i+1] != want {
+			t.Fatalf("wrong conversion: %+v", calls)
+		}
+	}
+	if m.exit != 0 || m.screen != result {
+		t.Fatalf("retry failed: %s", m.View().Content)
+	}
+}
+
+func TestUICancelDrainsBackendAndProtectsMigration(t *testing.T) {
+	for _, step := range []int{4, 7} {
+		seen := make(chan context.Context, 1)
+		release := make(chan struct{})
+		m := newUI(t.Context(), "en-US", request{}, func(ctx context.Context, r request, send func(event)) int {
+			seen <- ctx
+			send(event{Type: "stage", Action: r.Action, Step: step, Total: 9})
+			<-release
+			code := 0
+			if ctx.Err() != nil {
+				code = 130
+			}
+			send(event{Type: "finish", Action: r.Action, Exit: code})
+			return code
+		})
+		cmd := m.start(request{Action: "upgrade"})
+		ctx := <-seen
+		_, cmd = m.Update(cmd())
+		for _, key := range []tea.KeyPressMsg{{Code: 'c', Mod: tea.ModCtrl}, {Code: 'c', Mod: tea.ModCtrl}, {Code: tea.KeyEnter}, {Code: 'q'}, {Code: 'r'}} {
+			if _, extra := m.Update(key); extra != nil || m.screen != running {
+				t.Fatal("exited or started duplicate operation before cleanup")
+			}
+		}
+		if (ctx.Err() != nil) != (step == 4) {
+			t.Errorf("step %d cancellation state: %v", step, ctx.Err())
+		}
+		close(release)
+		uiDrain(t, m, cmd)
+		if m.screen != result || (m.exit == 130) != (step == 4) {
+			t.Fatalf("incorrect exit: %d", m.exit)
+		}
+	}
+}
+
+func TestUIProgressCountsOnlyVerifiedImages(t *testing.T) {
+	m := newUI(t.Context(), "en-US", request{}, nil)
+	m.progress.record(event{Type: "images", Missing: 3, Total: 4})
+	for _, typ := range []string{"pull", "layer", "pull"} {
+		m.progress.record(event{Type: typ, Image: "API", Source: "origin", Bytes: 1, Size: 4})
+		if len(m.progress.verified) != 0 {
+			t.Fatal("pending pull counted as complete")
+		}
+	}
+	for range 2 {
+		m.progress.record(event{Type: "image", Image: "API", Source: "origin"})
+	}
+	if len(m.progress.verified) != 1 {
+		t.Fatal("verified image counted twice")
+	}
+}
+
+func TestUIReplacesThePreviewCountWithLiveProgressAndRetainsVerifiedProbes(t *testing.T) {
+	m := newUI(t.Context(), "zh-CN", request{}, nil)
+	m.target = request{Action: "install", Edition: "full", Port: 18081, Version: "v0.3.16"}
+	m.screen = confirm
+	m.progress.record(event{Type: "images", Missing: 12, Total: 13})
+	if !strings.Contains(m.View().Content, "12/13") {
+		t.Fatal("show the download estimate before confirmation")
+	}
+	m.screen, m.started = running, time.Now()
+	m.progress.record(event{Type: "image", Image: "BUSYBOX", Source: "cache"})
+	m.progress.record(event{Type: "image", Image: "POSTGRES", Source: "origin"})
+	for _, step := range []int{4, 6} {
+		m.progress.record(event{Type: "stage", Step: step, Total: 7})
+		if v := m.View().Content; strings.Contains(v, "12/13") || !strings.Contains(v, " 2/13") {
+			t.Errorf("stale preview during stage %d", step)
+		}
+	}
+	for _, observed := range []bool{false, true} {
+		if observed {
+			m.progress.record(event{Type: "probe", Code: "full"})
+		}
+		m.screen = result
+		m.progress.record(event{Type: "finish"})
+		if strings.Contains(m.View().Content, "OCR · Docling") != observed {
+			t.Errorf("Full capability result must reflect an observed probe, got observed=%v", observed)
+		}
+	}
+}
+
+func TestUITranslationsAndNarrowViewport(t *testing.T) {
+	t.Setenv("NO_COLOR", "1")
+	for key, label := range uiLabels {
+		for _, s := range label {
+			if s == "" {
+				t.Fatalf("incomplete text: %s", key)
+			}
+		}
+		if label.get("unknown") != label[0] {
+			t.Fatalf("missing fallback: %s", key)
+		}
+	}
+	for _, lang := range languages {
+		m := newUI(t.Context(), lang, request{}, nil)
+		for _, size := range []tea.WindowSizeMsg{{Width: 80, Height: 24}, {Width: 37, Height: 10}, {Width: 15, Height: 5}} {
+			m.Update(size)
+			m.selection = len(menuActions) - 1
+			m.target = menuActions[m.selection]
+			for _, s := range []uiScreen{menu, confirm, running, result} {
+				m.screen = s
+				view := m.View().Content
+				rows := strings.Split(view, "\n")
+				if strings.Contains(view, "\033") || len(rows) > size.Height {
+					t.Fatalf("height/NO_COLOR: %q", view)
+				}
+				for _, row := range rows {
+					if ansi.StringWidth(row) > size.Width {
+						t.Fatalf("%s %d: %q", lang, size.Width, row)
+					}
+				}
+				if s == menu && size.Width > 30 && !strings.Contains(view, "›") {
+					t.Fatalf("selection hidden: %s", view)
+				}
+			}
+		}
+	}
+}
+
+func TestUIShortTerminalPreservesReviewedTargetAndRequiresDistinctEnter(t *testing.T) {
+	var calls []request
+	m := newUI(t.Context(), "fr-FR", request{}, uiScript(&calls, []event{
+		{Type: "release", Version: "v1.0.0", Manifest: strings.Repeat("a", 64)},
+		{Type: "port", Port: 18901},
+		{Type: "memory", Available: 16384, Required: 8192},
+		{Type: "storage", Available: 95000, Required: 43000},
+		{Type: "storage", Available: 80000, Required: 43000},
+		{Type: "images", Total: 12, Missing: 11},
+		{Type: "finish"},
+	}))
+	m.Update(tea.WindowSizeMsg{Width: 29, Height: 8})
+	uiDrain(t, m, uiKey(m, tea.KeyEnter))
+	if v := m.View().Content; !strings.Contains(v, "v1.0.0") || !strings.Contains(v, "18901") || !strings.Contains(v, "Core") {
+		t.Fatal(v)
+	}
+	if _, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter, IsRepeat: true}); cmd != nil || m.screen != confirm {
+		t.Fatal("key repeat approved install")
+	}
+	uiKey(m, tea.KeyEsc)
+	if m.screen != menu || len(calls) != 1 {
+		t.Fatal("Esc failed to abandon the plan")
+	}
+}
+
+func TestUIProtectedActionsDoNotOfferCancellation(t *testing.T) {
+	for _, action := range []string{"start", "uninstall"} {
+		m := newUI(t.Context(), "en-US", request{}, nil)
+		m.screen, m.target = running, request{Action: action}
+		m.cancel = func() { t.Fatal("unexpected cancel") }
+		if strings.Contains(m.View().Content, "Ctrl+C") {
+			t.Fatal("invalid cancel hint")
+		}
+		m.Update(tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl})
+	}
+}
+
+func TestUIConversionTargetsRemainDistinctOnNarrowSSH(t *testing.T) {
+	for _, lang := range languages {
+		m := newUI(t.Context(), lang, request{}, nil)
+		m.Update(tea.WindowSizeMsg{Width: 26, Height: 8})
+		for i, action := range menuActions {
+			if action.Action != "check-convert" {
+				continue
+			}
+			m.selection = i
+			if !strings.Contains(strings.ToLower(m.View().Content), action.Edition) {
+				t.Fatalf("hidden %s target: %s", action.Edition, m.View().Content)
+			}
+		}
+	}
+}
+
+func TestUIStatusAndDiagnosticsSurfaceResults(t *testing.T) {
+	for _, check := range []struct {
+		action   string
+		response event
+		want     string
+	}{
+		{"status", event{Type: "status", Version: "v0.3.15", Edition: "core", Code: "pending", Port: 18081}, labels["pending"].get("en-US")},
+		{"status", event{Type: "status", Version: "v0.3.15", Edition: "core", Code: "unavailable", Port: 18081}, labels["unavailable"].get("en-US")},
+		{"diagnose", event{Type: "archive", Archive: "linksense-diagnostics.tar.gz"}, "linksense-diagnostics.tar.gz"},
+	} {
+		var calls []request
+		m := newUI(t.Context(), "en-US", request{}, uiScript(&calls, []event{check.response, {Type: "finish"}}))
+		uiDrain(t, m, m.start(request{Action: check.action}))
+		view := m.View().Content
+		if !strings.Contains(view, check.want) || (check.action == "status" && strings.Contains(view, labels["done"].get("en-US"))) {
+			t.Fatalf("ambiguous outcome: %s", view)
+		}
+	}
+}
