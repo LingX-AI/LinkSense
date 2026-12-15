@@ -98,6 +98,12 @@ export async function runManager(run, binary, action, edition, env) {
   })
   assert.ok(events[0].type === "start" && events.at(-1).type === "finish" && events.at(-1).exit_code === 0, "Manager did not finish successfully")
   assert.ok(!events.slice(1, -1).some(event => ["failure", "start", "finish"].includes(event.type)), "Interrupted manager operation")
+  if (action === "network") {
+    const checks = events.filter(event => event.type === "network")
+    const required = ["terminal", "docker", "credentials", "pull"]
+    assert.ok(checks.length === required.length && required.every(code =>
+      checks.some(event => event.code === code && event.source === "pass")), "Missing, duplicate or failed manager network checks")
+  }
   return events
 }
 
@@ -517,6 +523,11 @@ export async function runInstallationSmoke({ assetDirectory, edition, reportDire
       }
     }
     if (manager) {
+      // The network probe performs real pulls. Keep it outside the cold-install measurement.
+      await step("check manager HTTPS access and Docker pulls", async () => {
+        await managed("network")
+        assertPreserved(before, await snapshot())
+      })
       await step("diagnose and restart after a data-preserving uninstall", async () => {
         const diagnostics = await managed("diagnose")
         const archive = diagnostics.find(event => event.type === "archive")?.archive

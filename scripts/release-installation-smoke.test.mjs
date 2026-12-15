@@ -51,6 +51,23 @@ printf '%s\\n' "$EVENTS"
   }
 })
 
+test("manager network diagnostics require all four checks even when the process reports success", async () => {
+  const probes = ["terminal", "docker", "credentials", "pull"].map(code => ({ type: "network", code, source: "pass" }))
+  const check = events => runManager(async (_, args) => {
+    assert.deepEqual(args, ["--json", "--yes", "network"])
+    return [{ type: "start" }, ...events, { type: "finish", exit_code: 0 }]
+      .map(event => JSON.stringify({ action: "network", elapsed_ms: 0, ...event })).join("\n")
+  }, "manager", "network", "full", {})
+  await check(probes)
+  for (const probe of probes) {
+    await assert.rejects(check(probes.filter(event => event !== probe)), /network checks/u)
+    await assert.rejects(check(probes.map(event => event === probe ? { ...event, source: "fail" } : event)), /network checks/u)
+  }
+  await assert.rejects(check([...probes, probes[0]]), /network checks/u)
+  await assert.rejects(check([...probes.slice(0, -1), { ...probes[3], code: "untrusted-output" }]),
+    error => error.message.includes("network checks") && !error.message.includes("untrusted-output"))
+})
+
 test("manager interruption waits for a verified image and the process cleanup", async () => {
   const result = await runSmokeCommand(process.execPath, ["-e", `
     process.on("SIGINT", () => { console.log("clean"); process.exitCode = 130; clearInterval(timer) })
