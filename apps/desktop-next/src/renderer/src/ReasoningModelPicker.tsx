@@ -1,7 +1,7 @@
 import { Popover } from '@base-ui/react/popover'
 import { Slider } from '@base-ui/react/slider'
 import { Check, ChevronDown, RotateCcw, Search, Settings2, Zap } from 'lucide-react'
-import { useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { AgentConfigSelectOption } from '../../shared/protocol'
 import { filterModels, visibleModelChoices } from './modelPresentation'
@@ -40,12 +40,24 @@ function EffortSlider({ stops, current, disabled, reset }: {
   const { t } = useTranslation()
   const [preview, setPreview] = useState<number | null>(null)
   const [previous, setPrevious] = useState({ current, disabled })
+  const thumb = useRef<HTMLInputElement>(null)
+  const keyboardCommit = useRef(false)
+  // Base UI blurs the range while a preference save disables it. Keep arrow
+  // navigation working after the save unless the user moved to another control.
+  useLayoutEffect(() => {
+    if (disabled || !keyboardCommit.current) return
+    keyboardCommit.current = false
+    const active = document.activeElement
+    if (active === document.body || active === thumb.current?.closest('[role=dialog]')) {
+      thumb.current?.focus({ preventScroll: true })
+    }
+  }, [current, disabled])
   // Retain the released thumb while the server saves. Restore the authoritative value on failure.
   if (current !== previous.current || disabled !== previous.disabled) {
     setPrevious({ current, disabled })
     if (!disabled) setPreview(null)
   }
-  const index = preview ?? current
+  const index = preview !== null && stops[preview] ? preview : current
   return (
     <div className="mp-effort">
       <div className="mp-effort-heading">
@@ -61,11 +73,13 @@ function EffortSlider({ stops, current, disabled, reset }: {
       <Slider.Root value={index} min={0} max={stops.length - 1} step={1}
         thumbAlignment="edge" disabled={disabled}
         onValueChange={setPreview}
-        onValueCommitted={next => {
-          if (!disabled && next !== current) stops[next]?.select()
-          else setPreview(null)
+        onValueCommitted={(next, details) => {
+          if (disabled || next === current || !stops[next]) return setPreview(null)
+          keyboardCommit.current = details.reason === 'keyboard'
+          stops[next].select()
         }}>
         <Slider.Control className="effort" onPointerDown={event => {
+          // Base UI also listens to touchstart. Starting twice loses a tap's commit.
           if (event.pointerType === 'touch') event.preventBaseUIHandler()
         }}>
           <Slider.Track className="effort-track">
@@ -74,7 +88,7 @@ function EffortSlider({ stops, current, disabled, reset }: {
           <span className="effort-stops" aria-hidden="true">
             {stops.map((stop, i) => <span key={stop.value} className={i <= index ? 'is-reached' : ''} />)}
           </span>
-          <Slider.Thumb className="effort-thumb" aria-label={t('chat.model.effort')}
+          <Slider.Thumb inputRef={thumb} className="effort-thumb" aria-label={t('chat.model.effort')}
             aria-valuetext={stops[index].name} />
         </Slider.Control>
       </Slider.Root>
@@ -92,12 +106,14 @@ export function ReasoningModelPicker({
   const numbers = useMemo(() => new Intl.NumberFormat(i18n.language), [i18n.language])
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
+  const popup = useRef<HTMLDivElement>(null)
   const list = useRef<HTMLDivElement>(null)
   const active = useRef<HTMLButtonElement>(null)
   const search = useRef<HTMLInputElement>(null)
   const current = efforts.findIndex(stop => stop.value === effort)
   const level = efforts[current]?.name
-  const action = t(efforts.length > 1 ? 'chat.model.choose' : 'chat.model.pick')
+  const canChooseEffort = efforts.length > 1 || (current < 0 && efforts.length > 0)
+  const action = t(canChooseEffort ? 'chat.model.choose' : 'chat.model.pick')
   const filtered = useMemo(() => open ? filterModels(choices, query) : [], [choices, open, query])
   const visible = visibleModelChoices(filtered, selected, limit)
   function describe(choice: AgentConfigSelectOption) {
@@ -139,7 +155,9 @@ export function ReasoningModelPicker({
         if (shown) active.current?.scrollIntoView({ block: 'nearest' })
       }}>
         <Popover.Trigger disabled={disabled} className="pill pill-model"
-          aria-keyshortcuts="Meta+Shift+I Control+Shift+I"
+          aria-keyshortcuts={canChooseEffort
+            ? 'Meta+Shift+I Control+Shift+I Meta+Shift+E Control+Shift+E'
+            : 'Meta+Shift+I Control+Shift+I'}
           data-tooltip={action}
           aria-label={t('chat.model.triggerAria', {
             model: label,
@@ -147,15 +165,15 @@ export function ReasoningModelPicker({
             fast: fast ? t(fast.enabled ? 'chat.model.fastOnSuffix' : 'chat.model.fastOffSuffix') : '',
           })}>
           {fast?.enabled && <Zap size={14} aria-hidden="true" />}
-          <span className="pill-label">{open ? t('chat.model.pick') : label}</span>
-          {level && !open && <span className="mp-level">{level}</span>}
+          <span className="pill-label">{label}</span>
+          {level && <span className="mp-level">{level}</span>}
           <ChevronDown size={14} className="pill-chevron" aria-hidden="true" />
         </Popover.Trigger>
         <Popover.Portal>
           <Popover.Positioner side="top" align="end" sideOffset={8} collisionPadding={10}
             collisionAvoidance={{ side: 'flip', align: 'shift', fallbackAxisSide: 'none' }}
             className="menu-position">
-            <Popover.Popup className="popover mp" initialFocus={() =>
+            <Popover.Popup className="popover mp" ref={popup} initialFocus={type => type === 'touch' ? popup.current :
               search.current ?? (active.current?.disabled ? null : active.current) ?? true}>
               <Popover.Title className="popover-section">{t('chat.model.label')}</Popover.Title>
               {choices.length > 6 && (
@@ -206,12 +224,14 @@ export function ReasoningModelPicker({
               {status && <div role="status" className="mp-note">{status}
                 {onRetry && <button type="button" onClick={onRetry}>{t('cloud.list.retry')}</button>}
               </div>}
-              {!effort && current < 0 && efforts.length > 0 && (
+              {current < 0 && canChooseEffort && (
                 <label className="mp-effort mp-effort-heading">
                   {t('chat.model.effort')}
-                  <SettingsSelect value="" disabled={disabled}
+                  <SettingsSelect value={effort ?? ''} disabled={disabled}
                     onChange={event => efforts.find(item => item.value === event.currentTarget.value)?.select()}>
-                    <option disabled value="">{t('chat.model.levels.providerDefault')}</option>
+                    <option disabled value={effort ?? ''}>
+                      {t(effort ? 'chat.model.notAvailable' : 'chat.model.levels.providerDefault')}
+                    </option>
                     {efforts.map(item => <option key={item.value} value={item.value}>{item.name}</option>)}
                   </SettingsSelect>
                 </label>

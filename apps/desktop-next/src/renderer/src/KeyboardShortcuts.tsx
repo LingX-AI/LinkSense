@@ -5,7 +5,7 @@ import { Keyboard, X } from 'lucide-react'
 import { workspaceShortcut } from './workspaceShortcuts'
 import { useWorkspaceMode } from './WorkspaceMode'
 
-const menuKeys = { model: 'I', permission: 'M', review: 'D' }
+const menuKeys = { model: 'I', effort: 'E', permission: 'M', review: 'D' }
 
 export function KeyboardShortcuts({ onCycle }: { onCycle: (direction: 1 | -1) => void }) {
   const { t } = useTranslation()
@@ -18,7 +18,8 @@ export function KeyboardShortcuts({ onCycle }: { onCycle: (direction: 1 | -1) =>
     [t('start.search'), modifier, 'K'],
     [t('workspace.cycle'), 'Ctrl Tab', 'Ctrl Shift Tab'],
     [t('workspace.switch'), '←', '→'],
-    [t('chat.model.choose'), modifier, 'Shift', menuKeys.model],
+    [t('chat.model.pick'), modifier, 'Shift', menuKeys.model],
+    [t('chat.model.effort'), modifier, 'Shift', menuKeys.effort],
     [t('start.permissionLabel'), modifier, 'Shift', menuKeys.permission],
     [t(mode === 'code' ? 'workspace.reviewTitle' : 'workspace.files'), modifier, 'Shift', menuKeys.review],
     [t('workspace.stop'), 'Esc'],
@@ -44,8 +45,18 @@ export function KeyboardShortcuts({ onCycle }: { onCycle: (direction: 1 | -1) =>
     )
     if (!button || !button.getClientRects().length) return
     event.preventDefault()
-    button.focus({ preventScroll: true })
-    button.click()
+    if (action !== 'effort' || button.ariaExpanded !== 'true') {
+      button.focus({ preventScroll: true })
+      button.click()
+    }
+    if (action === 'effort') {
+      // Target only this composer's popover, including when it was already open.
+      requestAnimationFrame(() => {
+        const id = button.getAttribute('aria-controls')
+        if (!id || button.ariaExpanded !== 'true') return
+        document.getElementById(id)?.querySelector<HTMLElement>('.mp-effort :is(input, select):enabled')?.focus()
+      })
+    }
   })
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => handleKey(event)

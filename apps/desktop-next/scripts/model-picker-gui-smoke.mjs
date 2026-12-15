@@ -48,10 +48,13 @@ async function exercise(count) {
     const trigger = page.locator('.pill-model')
     if (count) await trigger.filter({ hasText: models[0].name }).waitFor()
     else await trigger.locator('.mp-level').waitFor()
+    const selection = await trigger.innerText()
+    const effortShortcut = 'ControlOrMeta+Shift+e'
     await trigger.click()
     const panel = page.locator('.mp')
     const rows = panel.locator('.mp-model-list button')
     await panel.waitFor()
+    assert.equal(await trigger.innerText(), selection, 'opening the picker preserves the active model and effort')
     assert.equal(await rows.filter({ has: page.locator('.popover-item-check') }).count(), 1)
     if (count) assert.equal(await rows.count(), count)
     const search = panel.getByRole('searchbox')
@@ -62,6 +65,9 @@ async function exercise(count) {
       await page.keyboard.press('Escape')
       await panel.waitFor({ state: 'hidden' })
       assert.ok(await trigger.evaluate(button => button === document.activeElement))
+      assert.doesNotMatch(await trigger.getAttribute('aria-keyshortcuts'), /Shift\+E/)
+      await page.keyboard.press(effortShortcut)
+      assert.equal(await trigger.getAttribute('aria-expanded'), 'false')
       await trigger.click()
       await panel.locator('.mp-manage').click()
       await page.locator('#settings-panel-models').waitFor()
@@ -99,15 +105,26 @@ async function exercise(count) {
     } else {
       const slider = page.getByRole('slider')
       const level = await slider.getAttribute('aria-valuetext')
-      await slider.focus()
+      const focusEffort = async () => {
+        await page.keyboard.press(effortShortcut)
+        await page.waitForFunction(() => document.activeElement?.matches('.mp-effort input[type=range]:enabled'))
+      }
+      await focusEffort()
       await page.keyboard.press(await slider.inputValue() === '0' ? 'ArrowRight' : 'ArrowLeft')
       await page.waitForFunction(value =>
         document.querySelector('.pill-model:not(:disabled)') &&
-        document.querySelector('input[type=range]')?.getAttribute('aria-valuetext') !== value, level)
+        document.activeElement?.matches('.mp-effort input[type=range]:enabled') &&
+        document.activeElement.getAttribute('aria-valuetext') !== value, level)
       const changed = await slider.getAttribute('aria-valuetext')
       assert.ok(changed && changed !== level)
       await page.keyboard.press('Escape')
+      await panel.waitFor({ state: 'hidden' })
       await trigger.filter({ hasText: changed }).waitFor()
+      await draft.focus()
+      await focusEffort()
+      assert.equal(await slider.getAttribute('aria-valuetext'), changed)
+      await page.keyboard.press('Escape')
+      await panel.waitFor({ state: 'hidden' })
       const configure = model => writeFile(join(cli, 'config.toml'),
         'openai_base_url="http://127.0.0.1:1/v1"\nmodel=' + JSON.stringify(model) + '\n')
       await configure('team/initial')

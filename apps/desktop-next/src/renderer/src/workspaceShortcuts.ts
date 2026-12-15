@@ -11,6 +11,7 @@ export function workspaceShortcut(event: KeyInput) {
   if (key === ']' || key === '}') return 'next'
   switch (key) {
     case 'i': return 'model'
+    case 'e': return 'effort'
     case 'd': return 'review'
     case 'm': return 'permission'
     default: return null

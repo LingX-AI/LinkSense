@@ -61,7 +61,7 @@ export function visibleModelChoices(models: Choice[], selected: string | undefin
 }
 
 export function selectableEfforts(option: SelectOption | undefined): Choice[] {
-  if (!option) return []
-  const values = option.options.filter(choice => !choice.disabled)
-  return !option.current_value || values.some(choice => choice.value === option.current_value) ? values : []
+  // A model switch can leave the previous model's level in the session.
+  // The new model's advertised choices remain valid for an explicit selection.
+  return option?.options.filter(choice => !choice.disabled) ?? []
 }

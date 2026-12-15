@@ -76,14 +76,27 @@ test('model search matches vendor identifiers and labels without reordering choi
 })
 
 test('a model without reasoning options never gets an invented effort or slider stop', () => {
+  assert.deepEqual(selectableEfforts(undefined), [])
   assert.deepEqual(selectableEfforts({ ...claudeModels, current_value: '', options: [] }), [])
   const enabled = { value: 'light', name: 'Light' }
   const disabled = { value: 'max', name: 'Max', disabled: true }
   const options = [enabled, disabled]
   assert.deepEqual(selectableEfforts({ ...claudeModels, options, current_value: 'light' }), [enabled])
-  assert.deepEqual(selectableEfforts({ ...claudeModels, options, current_value: 'missing' }), [])
+  assert.deepEqual(selectableEfforts({ ...claudeModels, options: [disabled], current_value: 'max' }), [])
   assert.deepEqual(selectableEfforts({ ...claudeModels, options, current_value: '' }), [enabled],
     'a gateway may advertise levels without declaring a default')
+})
+
+test('an unknown or no longer permitted effort keeps the enabled alternatives selectable without picking one', () => {
+  const light = { value: 'low', name: 'Light' }
+  const high = { value: 'high', name: 'High' }
+  const options = [light, { value: 'max', name: 'Max', disabled: true }, high]
+  for (const current_value of ['missing', 'max']) {
+    const option = { ...claudeModels, options, current_value }
+    assert.deepEqual(selectableEfforts(option), [light, high])
+    assert.equal(option.current_value, current_value)
+  }
+  assert.deepEqual(selectableEfforts({ ...claudeModels, options: [light], current_value: 'missing' }), [light])
 })
 
 test('only an explicit no-image capability on the selected local Codex model blocks an image draft', () => {

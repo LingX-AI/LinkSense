@@ -5145,6 +5145,9 @@ dialog.confirm-dialog:is(.settings-discard, .provider-remove) button:focus-visib
 }
 .mp-level {
   flex: none;
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
   padding: 1px 6px;
   border-radius: 6px;
   background: color-mix(in srgb, var(--text-secondary) 10%, transparent);
@@ -5153,6 +5156,7 @@ dialog.confirm-dialog:is(.settings-discard, .provider-remove) button:focus-visib
   font-weight: 500;
   color: var(--text-secondary);
 }
+.pill-model[data-popup-open] .mp-level { color: var(--accent); background: var(--bg-elevated); }
 .popover.mp {
   display: flex;
   flex-direction: column;
@@ -5161,7 +5165,7 @@ dialog.confirm-dialog:is(.settings-discard, .provider-remove) button:focus-visib
   border-radius: 16px;
 }
 .popover.mp:has([data-model-limits]) { width: min(346px, var(--available-width)); }
-.mp .popover-item-desc { color: var(--text-secondary); text-wrap: pretty; }
+.mp .popover-item-desc { color: var(--text-secondary); text-wrap: pretty; overflow-wrap: anywhere; }
 .mp .mp-more { color: var(--ls-primary); justify-content: center; }
 .mp > :not(.mp-model-list) { flex-shrink: 0; }
 .mp .popover-item {
@@ -5216,7 +5220,11 @@ dialog.confirm-dialog:is(.settings-discard, .provider-remove) button:focus-visib
   background: white;
   box-shadow: 0 1px 3px rgb(0 0 0 / 20%);
 }
-.mp-fast[aria-checked='true'] > span::before { margin-left: auto; }
+.mp-fast[aria-checked='true'] > span::before { transform: translateX(10px); }
+@media (prefers-reduced-motion: no-preference) {
+  .pill-model, .mp-level, .mp-fast > span { transition: background-color 140ms var(--spring-fade), color 140ms var(--spring-fade); }
+  .mp-fast > span::before { transition: transform 190ms var(--spring-settle); }
+}
 
 .mp-effort {
   border-top: 1px solid var(--desktop-divider);
@@ -5233,6 +5241,7 @@ dialog.confirm-dialog:is(.settings-discard, .provider-remove) button:focus-visib
 }
 .mp-effort-heading strong {
   margin-left: auto;
+  overflow-wrap: anywhere;
   color: var(--accent);
   font-weight: 550;
 }
@@ -5264,7 +5273,7 @@ dialog.confirm-dialog:is(.settings-discard, .provider-remove) button:focus-visib
 }
 .effort-track {
   width: 100%;
-  height: 16px;
+  height: 8px;
   overflow: hidden;
   background: color-mix(in srgb, var(--text-secondary) 13%, transparent);
   border-radius: 12px;
@@ -5272,7 +5281,7 @@ dialog.confirm-dialog:is(.settings-discard, .provider-remove) button:focus-visib
 .effort-fill { height: 100%; background: var(--brand); }
 .effort-stops {
   position: absolute;
-  inset-inline: 10px;
+  inset-inline: 6px;
   display: flex;
   justify-content: space-between;
   pointer-events: none;
@@ -5285,8 +5294,8 @@ dialog.confirm-dialog:is(.settings-discard, .provider-remove) button:focus-visib
 }
 .effort-stops .is-reached { background: rgb(255 255 255 / 58%); }
 .effort-thumb {
-  width: 20px;
-  height: 20px;
+  width: 16px;
+  height: 16px;
   border: 1px solid rgb(0 0 0 / 9%);
   border-radius: 50%;
   background: #fff;
@@ -5295,6 +5304,9 @@ dialog.confirm-dialog:is(.settings-discard, .provider-remove) button:focus-visib
 .effort-thumb:has(:focus-visible) {
   outline: 2px solid var(--brand);
   outline-offset: 2px;
+}
+@media (pointer: coarse) {
+  .effort { height: 40px; }
 }
 
 /* Dense surfaces use the same material with a smaller hit area. */

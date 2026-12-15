@@ -31,11 +31,16 @@ test('desktop shortcuts respect IME, handled events, native modifiers and auto-r
   assert.equal(workspaceShortcut({ ...input, shiftKey: true }), 'previous')
   assert.equal(workspaceShortcut({ ...input, key: '/', ctrlKey: false, metaKey: true }), 'help')
   assert.equal(workspaceShortcut({ ...input, key: 'I', shiftKey: true }), 'model')
+  const effort = { ...input, key: 'E', shiftKey: true }
+  assert.equal(workspaceShortcut(effort), 'effort')
+  assert.equal(workspaceShortcut({ ...effort, key: 'e', ctrlKey: false, metaKey: true }), 'effort')
+  assert.equal(workspaceShortcut({ ...effort, shiftKey: false }), null)
   assert.equal(workspaceShortcut({ ...input, key: 'D', shiftKey: true }), 'review')
   assert.equal(workspaceShortcut({ ...input, key: 'm', shiftKey: true }), 'permission')
   for (const change of [{ isComposing: true }, { keyCode: 229 }, { defaultPrevented: true },
     { repeat: true }, { altKey: true }, { ctrlKey: false }, { metaKey: true }]) {
     assert.equal(workspaceShortcut({ ...input, ...change }), null)
+    assert.equal(workspaceShortcut({ ...effort, ...change }), null)
   }
 })
 
