@@ -5,11 +5,12 @@ import "context"
 // request describes one explicitly selected operation. Only the shell
 // engine validates and changes the installed instance and its checkpoints.
 type request struct {
-	Action   string
-	Edition  string
-	Version  string
-	Manifest string
-	Port     int
+	Action    string
+	Edition   string
+	Version   string
+	Manifest  string
+	Port      int
+	PublicURL string
 }
 
 type event struct {

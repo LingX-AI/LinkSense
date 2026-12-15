@@ -79,11 +79,12 @@ func arguments(args []string) (options, bool) {
 		if port == "" {
 			port = os.Getenv("LINKSENSE_HTTP_PORT")
 		}
-		if port != "" {
-			o.Port = int(number(port))
-			if o.Port < 1 || o.Port > 65535 {
-				return o, false
-			}
+		var ok bool
+		if o.Port, ok = installPort(port); !ok {
+			return o, false
+		}
+		if o.PublicURL, ok = installOrigin(os.Getenv("LINKSENSE_PUBLIC_BASE_URL")); !ok {
+			return o, false
 		}
 	} else if port != "" {
 		return o, false
