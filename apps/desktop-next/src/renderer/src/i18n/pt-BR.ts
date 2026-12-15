@@ -949,44 +949,14 @@ export const ptBR: Messages = {
   },
   workbench: {
     panelLabel: {
-      browser: 'Navegador',
       file: 'Prévia do arquivo',
     },
-    tabsAria: 'Arquivos e navegadores abertos',
-    takeControlBeforeClose:
-      'Assuma o controle antes de fechar uma aba do navegador',
+    tabsAria: 'Arquivos abertos',
     closeTab: 'Fechar {{name}}',
-    newBrowserTab: 'Nova aba do navegador',
     published: 'Publicado',
     revealInFolder: 'Mostrar na pasta',
     open: 'Abrir',
     hidePanel: 'Ocultar painel de prévia',
-  },
-  browser: {
-    back: 'Voltar',
-    forward: 'Avançar',
-    reload: 'Recarregar página',
-    address: 'Endereço do navegador',
-    addressPlaceholder: 'Digite uma URL',
-    resumeAgent: 'Retomar agente',
-    finishingAction: 'Concluindo ação…',
-    takeControl: 'Assumir controle',
-    dismissError: 'Dispensar',
-    livePage: 'Página do navegador ao vivo',
-    connecting: 'Conectando ao navegador ao vivo…',
-    dialog: 'Diálogo da página do navegador',
-    dialogResponse: 'Resposta do diálogo',
-    dismiss: 'Dispensar',
-    ok: 'OK',
-    dialogHint:
-      'Assuma o controle para responder ou deixe o agente lidar com este diálogo.',
-    keyboard: 'Digitar no navegador',
-    status: {
-      user: 'Você tem o controle · as ações do agente no navegador estão pausadas',
-      takingOver: 'Aguardando a ação atual do agente terminar',
-      agent: 'Navegador ao vivo · controle do agente',
-    },
-    isolated: 'Sessão isolada',
   },
   decisionForm: {
     no: 'Não',
@@ -1038,8 +1008,7 @@ export const ptBR: Messages = {
         other: 'A tarefa local ativa solicitou outra ação de desktop.',
       },
       browser: {
-        navigate:
-          'A tarefa navegará no navegador isolado associado a este chat.',
+        navigate: 'A página será aberta em uma janela separada neste computador sem usar as sessões do seu navegador habitual.',
         read: 'A tarefa lerá a estrutura e o texto visível da página atual.',
         interact: 'A tarefa agirá no navegador isolado da tarefa.',
         other: 'A tarefa solicitou outra ação em seu navegador isolado.',
@@ -1115,8 +1084,6 @@ export const ptBR: Messages = {
     imageTitle: 'Imagem',
     autoModeDisabled:
       'O modo automático está desativado nas configurações do Claude Code.',
-    openBrowser: 'Abrir navegador',
-    openTaskBrowser: 'Abrir navegador da tarefa',
     dismiss: 'Dispensar',
     composer: {
       unavailable: 'Instale e entre em um agente local para começar',

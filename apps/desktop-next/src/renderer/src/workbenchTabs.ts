@@ -14,7 +14,6 @@ export type PreviewSnapshot =
 type FileTab = WorkbenchTabBase & { previous?: PreviewSnapshot }
 
 export type WorkbenchTab =
-  | (WorkbenchTabBase & { kind: 'browser'; pageId: string; url: string })
   | (FileTab & { kind: 'artifact'; preview: ArtifactPreview })
   | (FileTab & { kind: 'project-file'; preview: ProjectFilePreview })
 
@@ -26,20 +25,6 @@ export interface WorkbenchState<Tab extends WorkbenchTabBase = WorkbenchTab> {
 
 export function emptyWorkbenchState<Tab extends WorkbenchTabBase = WorkbenchTab>(): WorkbenchState<Tab> {
   return { tabs: [], activeByTask: {} }
-}
-
-export function syncBrowserTabs(state: WorkbenchState, browser: import('../../shared/browser').BrowserState): WorkbenchState {
-  const pages = new Set(browser.pages.map(page => page.id))
-  let next = state
-  for (const tab of state.tabs) {
-    if (tab.taskId === browser.taskId && tab.kind === 'browser' && !pages.has(tab.pageId)) next = closeWorkbenchTab(next, tab.key)
-  }
-  for (const page of browser.pages) {
-    const key = `${browser.taskId}:browser:${page.id}`
-    const isNew = !state.tabs.some(tab => tab.key === key)
-    next = openWorkbenchTab(next, { key, taskId: browser.taskId, label: page.title, kind: 'browser', pageId: page.id, url: page.url }, isNew)
-  }
-  return next
 }
 
 export function projectFileTab(taskId: string, preview: ProjectFilePreview): WorkbenchTab {
@@ -92,7 +77,7 @@ export function setWorkbenchVisibility<Tab extends WorkbenchTabBase>(
   return { ...state, hiddenByTask: { ...state.hiddenByTask, [taskId]: !visible } }
 }
 
-function isLocalFile(tab: WorkbenchTabBase): tab is Exclude<WorkbenchTab, { kind: 'browser' }> {
+function isLocalFile(tab: WorkbenchTabBase): tab is WorkbenchTab {
   return 'kind' in tab && (tab.kind === 'artifact' || tab.kind === 'project-file')
 }
 

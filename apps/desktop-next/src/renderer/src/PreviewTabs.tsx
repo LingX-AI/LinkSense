@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { useTranslation } from 'react-i18next'
-import { FileCodeIcon, FileIcon, FileImageIcon, FileSpreadsheetIcon, FileTextIcon, GlobeIcon, XIcon } from 'lucide-react'
+import { FileCodeIcon, FileIcon, FileImageIcon, FileSpreadsheetIcon, FileTextIcon, XIcon } from 'lucide-react'
 import { filePreviewKind } from './filePreviewPresentation'
 import { previewTabKey, tabRevealOffset, tabWheelOffset } from './previewNavigation'
 
@@ -19,8 +19,6 @@ export interface PreviewTab {
   key: string
   label: string
   title?: string
-  browser?: boolean
-  closeDisabled?: string
 }
 
 interface Props {
@@ -71,7 +69,6 @@ export function PreviewTabs({ id, label, tabs, activeKey, manual = false, onSele
   }, [activeKey, tabs.length])
 
   const close = (tab: PreviewTab) => {
-    if (tab.closeDisabled) return
     focusActive.current = true
     onClose(tab.key)
   }
@@ -79,7 +76,7 @@ export function PreviewTabs({ id, label, tabs, activeKey, manual = false, onSele
   const navigate = (event: KeyboardEvent<HTMLDivElement>) => {
     const buttons = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]')]
     const index = buttons.findIndex(button => button === event.target)
-    const action = previewTabKey(event.key, index, tabs.length, manual, Boolean(tabs[index]?.closeDisabled))
+    const action = previewTabKey(event.key, index, tabs.length, manual)
     if (!action) return
     event.preventDefault()
     if (action.type === 'close') return close(tabs[index])
@@ -113,19 +110,18 @@ export function PreviewTabs({ id, label, tabs, activeKey, manual = false, onSele
               id={`${id}-tab-${index}`}
               aria-controls={selected ? `${id}-panel` : undefined}
               aria-selected={selected}
-              aria-keyshortcuts={tab.closeDisabled ? undefined : 'Delete'}
+              aria-keyshortcuts="Delete"
               tabIndex={tab.key === focusKey ? 0 : -1}
               onFocus={() => { if (manual) setFocusedKey(tab.key) }}
               onClick={() => onSelect(tab.key)}
             >
-              {tab.browser ? <GlobeIcon size={15} /> : <PreviewFileIcon name={tab.label} size={15} />}
+              <PreviewFileIcon name={tab.label} size={15} />
               <span>{tab.label}</span>
             </button>
             <button
               type="button"
               className="workbench-tab-close"
-              disabled={Boolean(tab.closeDisabled)}
-              title={tab.closeDisabled ?? t('workbench.closeTab', { name: tab.label })}
+              title={t('workbench.closeTab', { name: tab.label })}
               tabIndex={-1}
               onClick={() => close(tab)}
               aria-label={t('workbench.closeTab', { name: tab.label })}

@@ -950,44 +950,14 @@ export const frFR: Messages = {
   },
   workbench: {
     panelLabel: {
-      browser: 'Navigateur',
       file: 'Aperçu du fichier',
     },
-    tabsAria: 'Fichiers et navigateurs ouverts',
-    takeControlBeforeClose:
-      'Prenez le contrôle avant de fermer un onglet du navigateur',
+    tabsAria: 'Fichiers ouverts',
     closeTab: 'Fermer {{name}}',
-    newBrowserTab: 'Nouvel onglet du navigateur',
     published: 'Publié',
     revealInFolder: 'Afficher dans le dossier',
     open: 'Ouvrir',
     hidePanel: 'Masquer le panneau d’aperçu',
-  },
-  browser: {
-    back: 'Précédent',
-    forward: 'Suivant',
-    reload: 'Recharger la page',
-    address: 'Adresse du navigateur',
-    addressPlaceholder: 'Saisissez une URL',
-    resumeAgent: 'Reprendre l’agent',
-    finishingAction: 'Fin de l’action…',
-    takeControl: 'Prendre le contrôle',
-    dismissError: 'Ignorer',
-    livePage: 'Page du navigateur en direct',
-    connecting: 'Connexion au navigateur en direct…',
-    dialog: 'Boîte de dialogue de la page',
-    dialogResponse: 'Réponse à la boîte de dialogue',
-    dismiss: 'Ignorer',
-    ok: 'OK',
-    dialogHint:
-      'Prenez le contrôle pour répondre ou laissez l’agent gérer cette boîte de dialogue.',
-    keyboard: 'Saisir dans le navigateur',
-    status: {
-      user: 'Vous avez le contrôle · les actions du navigateur de l’agent sont en pause',
-      takingOver: 'En attente de la fin de l’action actuelle de l’agent',
-      agent: 'Navigateur en direct · contrôle de l’agent',
-    },
-    isolated: 'Session isolée',
   },
   decisionForm: {
     no: 'Non',
@@ -1043,8 +1013,7 @@ export const frFR: Messages = {
         other: 'La tâche locale active a demandé une autre action de bureau.',
       },
       browser: {
-        navigate:
-          'La tâche naviguera dans le navigateur isolé associé à ce chat.',
+        navigate: 'La page s’ouvrira dans une fenêtre distincte sur cet ordinateur, sans utiliser les sessions de votre navigateur habituel.',
         read: 'La tâche lira la structure et le texte visible de la page actuelle.',
         interact: 'La tâche agira dans le navigateur isolé de la tâche.',
         other:
@@ -1121,8 +1090,6 @@ export const frFR: Messages = {
     imageTitle: 'Image',
     autoModeDisabled:
       'Le mode automatique est désactivé dans les réglages de Claude Code.',
-    openBrowser: 'Ouvrir le navigateur',
-    openTaskBrowser: 'Ouvrir le navigateur de la tâche',
     dismiss: 'Fermer',
     composer: {
       unavailable: 'Installez et connectez un agent local pour commencer',

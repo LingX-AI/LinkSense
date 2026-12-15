@@ -10,7 +10,7 @@ import './previewRevision.css'
 
 interface Props {
   name: string
-  localFile?: Exclude<WorkbenchTab, { kind: 'browser' }>
+  localFile?: WorkbenchTab
   previous?: PreviewSnapshot
   onRequestRevision?: (request: string) => void
 }

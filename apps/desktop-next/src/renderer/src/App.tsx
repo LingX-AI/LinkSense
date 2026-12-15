@@ -34,14 +34,13 @@ import { Thread } from './Thread'
 import { Composer, type LocalComposerDraft } from './Composer'
 import { ChatSurface } from './ChatSurface'
 import { TaskWelcome } from './TaskWelcome'
-import { IconClose, IconSidebarToggle, IconDesktop } from './icons'
+import { IconClose, IconSidebarToggle } from './icons'
 import { DesktopTitlebar } from './DesktopTitlebar'
 import { LocationIcon } from './ExecutionModeSwitch'
 import { cloudAccount, useCloudHistory } from './useCloudHistory'
 import { forgetReviews } from './revisionHistory'
 import { draftKey, readDraft, saveDraft } from './taskDrafts'
 import { canSteerLocal } from './taskStart'
-import type { BrowserState } from '../../shared/browser'
 import type {
   LinkSenseConnectionState,
 } from '../../shared/linksense'
@@ -74,7 +73,6 @@ import {
   removeTaskWorkbenchTabs,
   setWorkbenchVisibility,
   tabsForTask,
-  syncBrowserTabs,
 } from './workbenchTabs'
 
 export interface PendingPermission {
@@ -238,7 +236,6 @@ export function App() {
     if (top === null) threadPositions.current.delete(taskId)
     else threadPositions.current.set(taskId, top)
   }, [taskId])
-  const [browsers, setBrowsers] = useState<Record<string, BrowserState>>({})
 
   useEffect(() => {
     let active = true
@@ -256,23 +253,6 @@ export function App() {
     }
   }, [t])
 
-  useEffect(() => {
-    if (!window.linksense.onBrowserState) return
-    const previousActive = new Map<string, string | null>()
-    const update = (state: BrowserState) => {
-      setBrowsers(previous => ({ ...previous, [state.taskId]: state }))
-      const changed = previousActive.get(state.taskId) !== state.activePageId
-      previousActive.set(state.taskId, state.activePageId)
-      setWorkbench(previous => {
-        const next = syncBrowserTabs(previous, state)
-        return changed && state.control === 'agent' && state.activePageId
-          ? activateWorkbenchTab(next, `${state.taskId}:browser:${state.activePageId}`) : next
-      })
-    }
-    const off = window.linksense.onBrowserState(update)
-    void window.linksense.browserList().then(states => states.forEach(update)).catch(error => setError(String(error)))
-    return off
-  }, [])
   const autoPreviewedFiles = useRef(new Set<string>())
   const previewRequestSequence = useRef(0)
 
@@ -1508,25 +1488,16 @@ export function App() {
           <ArrowLeftIcon size={16} aria-hidden="true" />
           {t('nav.backToApp')}
         </button>
-      ) : taskId && activeView === 'chat' && (
-        <>
-          {taskWorkbenchTabs.length > 0 && (
-            <button
-              type="button"
-              className="icon-btn preview-toggle"
-              ref={previewToggleRef}
-              aria-label={t('workbench.panelLabel.file')}
-              aria-pressed={workbenchOpen}
-              title={t('workbench.panelLabel.file')}
-              onClick={toggleWorkbench}
-            ><IconSidebarToggle open={workbenchOpen} className="preview-toggle-icon" size={17} /></button>
-          )}
-          <button type="button" className="icon-btn" aria-label={t('chat.openBrowser')} title={t('chat.openTaskBrowser')} onClick={() => {
-            const browser = taskWorkbenchTabs.find(tab => tab.kind === 'browser')
-            if (browser) setWorkbench(previous => activateWorkbenchTab(previous, browser.key))
-            else void window.linksense.browserCreate(taskId).catch(fail)
-          }}><IconDesktop size={16} /></button>
-        </>
+      ) : taskId && activeView === 'chat' && taskWorkbenchTabs.length > 0 && (
+        <button
+          type="button"
+          className="icon-btn preview-toggle"
+          ref={previewToggleRef}
+          aria-label={t('workbench.panelLabel.file')}
+          aria-pressed={workbenchOpen}
+          title={t('workbench.panelLabel.file')}
+          onClick={toggleWorkbench}
+        ><IconSidebarToggle open={workbenchOpen} className="preview-toggle-icon" size={17} /></button>
       )}
     />
   )
@@ -1721,30 +1692,21 @@ export function App() {
                 <WorkbenchPanel
                   tabs={taskWorkbenchTabs}
                   active={activeWorkbenchTab}
-                  browserState={taskId ? browsers[taskId] : undefined}
                   onHide={hideWorkbench}
                   onRequestRevision={text => {
                     setEditingMessage(null)
                     setLocalDraftTransfer({ text, revision: true })
                     hideWorkbench()
                   }}
-                  onNewBrowser={() => { if (taskId) void window.linksense.browserCreate(taskId).catch(fail) }}
                   onSelect={(key) => setWorkbench((current) => activateWorkbenchTab(current, key))}
-                  onClose={(key) => {
-                    const tab = taskWorkbenchTabs.find(tab => tab.key === key)
-                    if (tab?.kind === 'browser') {
-                      void window.linksense.browserCommand(tab.taskId, { type: 'close', pageId: tab.pageId }).catch(fail)
-                    } else setWorkbench((current) => closeWorkbenchTab(current, key))
-                  }}
+                  onClose={key => setWorkbench(current => closeWorkbenchTab(current, key))}
                   onOpen={(tab) => {
-                    if (tab.kind === 'browser') return
                     const operation = tab.kind === 'artifact'
                       ? window.linksense.openArtifact(tab.taskId, tab.preview.path)
                       : window.linksense.openProjectFile(tab.taskId, tab.preview)
                     void operation.catch(fail)
                   }}
                   onReveal={(tab) => {
-                    if (tab.kind === 'browser') return
                     const operation = tab.kind === 'artifact'
                       ? window.linksense.revealArtifact(tab.taskId, tab.preview.path)
                       : window.linksense.revealProjectFile(tab.taskId, tab.preview)

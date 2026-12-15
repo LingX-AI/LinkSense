@@ -946,44 +946,14 @@ export const jaJP: Messages = {
   },
   workbench: {
     panelLabel: {
-      browser: 'ブラウザー',
       file: 'ファイル プレビュー',
     },
-    tabsAria: '開いているファイルとブラウザー',
-    takeControlBeforeClose:
-      'ブラウザー タブを閉じる前に制御を引き継いでください',
+    tabsAria: '開いているファイル',
     closeTab: '{{name}} を閉じる',
-    newBrowserTab: '新しいブラウザー タブ',
     published: '公開済み',
     revealInFolder: 'フォルダーに表示',
     open: '開く',
     hidePanel: 'プレビュー パネルを非表示',
-  },
-  browser: {
-    back: '戻る',
-    forward: '進む',
-    reload: 'ページを再読み込み',
-    address: 'ブラウザーのアドレス',
-    addressPlaceholder: 'URL を入力',
-    resumeAgent: 'エージェントを再開',
-    finishingAction: '操作を完了しています…',
-    takeControl: '制御を引き継ぐ',
-    dismissError: '閉じる',
-    livePage: 'ライブ ブラウザー ページ',
-    connecting: 'ライブ ブラウザーに接続しています…',
-    dialog: 'ブラウザー ページのダイアログ',
-    dialogResponse: 'ダイアログの応答',
-    dismiss: '閉じる',
-    ok: 'OK',
-    dialogHint:
-      '制御を引き継いで応答するか、エージェントにこのダイアログを処理させてください。',
-    keyboard: 'ブラウザーに入力',
-    status: {
-      user: '制御中 · エージェントのブラウザー操作は一時停止しています',
-      takingOver: '現在のエージェント操作が完了するのを待っています',
-      agent: 'ライブ ブラウザー · エージェント制御',
-    },
-    isolated: '分離セッション',
   },
   decisionForm: {
     no: 'いいえ',
@@ -1038,8 +1008,7 @@ export const jaJP: Messages = {
           'アクティブなローカル タスクが別のデスクトップ操作を要求しました。',
       },
       browser: {
-        navigate:
-          'タスクはこのチャットに関連付けられた分離ブラウザーで移動します。',
+        navigate: 'このパソコンで別のブラウザーウィンドウを開きます。普段のブラウザーのログイン状態は引き継ぎません。',
         read: 'タスクは現在のページの構造と表示テキストを読み取ります。',
         interact: 'タスクは分離されたタスク ブラウザーで操作します。',
         other:
@@ -1116,8 +1085,6 @@ export const jaJP: Messages = {
     imageTitle: '画像',
     autoModeDisabled:
       '自動モードは Claude Code の設定で無効になっています。',
-    openBrowser: 'ブラウザーを開く',
-    openTaskBrowser: 'タスクのブラウザーを開く',
     dismiss: '閉じる',
     composer: {
       unavailable: '開始するにはローカルエージェントをインストールしてサインインしてください',

@@ -949,44 +949,14 @@ export const esES: Messages = {
   },
   workbench: {
     panelLabel: {
-      browser: 'Navegador',
       file: 'Vista previa de archivo',
     },
-    tabsAria: 'Archivos y navegadores abiertos',
-    takeControlBeforeClose:
-      'Toma el control antes de cerrar una pestaña del navegador',
+    tabsAria: 'Archivos abiertos',
     closeTab: 'Cerrar {{name}}',
-    newBrowserTab: 'Nueva pestaña del navegador',
     published: 'Publicado',
     revealInFolder: 'Mostrar en la carpeta',
     open: 'Abrir',
     hidePanel: 'Ocultar panel de vista previa',
-  },
-  browser: {
-    back: 'Atrás',
-    forward: 'Adelante',
-    reload: 'Recargar página',
-    address: 'Dirección del navegador',
-    addressPlaceholder: 'Introduce una URL',
-    resumeAgent: 'Reanudar agente',
-    finishingAction: 'Terminando acción…',
-    takeControl: 'Tomar control',
-    dismissError: 'Descartar',
-    livePage: 'Página del navegador en vivo',
-    connecting: 'Conectando con el navegador en vivo…',
-    dialog: 'Diálogo de la página del navegador',
-    dialogResponse: 'Respuesta del diálogo',
-    dismiss: 'Descartar',
-    ok: 'Aceptar',
-    dialogHint:
-      'Toma el control para responder o deja que el agente gestione este diálogo.',
-    keyboard: 'Escribir en el navegador',
-    status: {
-      user: 'Tienes el control · las acciones del navegador del agente están en pausa',
-      takingOver: 'Esperando a que termine la acción actual del agente',
-      agent: 'Navegador en vivo · control del agente',
-    },
-    isolated: 'Sesión aislada',
   },
   decisionForm: {
     no: 'No',
@@ -1039,8 +1009,7 @@ export const esES: Messages = {
         other: 'La tarea local activa solicitó otra acción de escritorio.',
       },
       browser: {
-        navigate:
-          'La tarea navegará por el navegador aislado asociado a este chat.',
+        navigate: 'La página se abrirá en una ventana independiente de este equipo sin usar las sesiones de tu navegador habitual.',
         read: 'La tarea leerá la estructura y el texto visible de la página actual.',
         interact: 'La tarea actuará en el navegador aislado de la tarea.',
         other: 'La tarea solicitó otra acción en su navegador aislado.',
@@ -1116,8 +1085,6 @@ export const esES: Messages = {
     imageTitle: 'Imagen',
     autoModeDisabled:
       'El modo automático está desactivado en los ajustes de Claude Code.',
-    openBrowser: 'Abrir navegador',
-    openTaskBrowser: 'Abrir navegador de la tarea',
     dismiss: 'Descartar',
     composer: {
       unavailable: 'Instala e inicia sesión en un agente local para empezar',

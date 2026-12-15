@@ -5,7 +5,7 @@ interface TabCommand {
 
 /** Cloud previews fetch on activation. Arrow keys only move focus there. */
 export function previewTabKey(
-  key: string, index: number, count: number, manual: boolean, closeDisabled: boolean,
+  key: string, index: number, count: number, manual: boolean,
 ): TabCommand | null {
   if (index < 0 || index >= count) return null
   const type = manual ? 'focus' : 'select'
@@ -14,7 +14,7 @@ export function previewTabKey(
     case 'ArrowRight': return { type, index: (index + 1) % count }
     case 'Home': return { type, index: 0 }
     case 'End': return { type, index: count - 1 }
-    case 'Delete': return closeDisabled ? null : { type: 'close', index }
+    case 'Delete': return { type: 'close', index }
     default: return null
   }
 }

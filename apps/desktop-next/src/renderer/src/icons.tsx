@@ -33,7 +33,6 @@ type OfficialIconName =
   | 'Lightbulb'
   | 'ShieldLock'
   | 'Bolt'
-  | 'Desktop'
   | 'Chat'
   | 'SettingsCog'
   | 'BookOpen'
@@ -135,7 +134,6 @@ export const IconWarning = icon('Warning')
 export const IconBulb = icon('Lightbulb')
 export const IconShield = icon('ShieldLock')
 export const IconBolt = icon('Bolt')
-export const IconDesktop = icon('Desktop')
 export const IconChat = icon('Chat')
 export const IconSettings = icon('SettingsCog')
 export const IconBookOpen = icon('BookOpen')

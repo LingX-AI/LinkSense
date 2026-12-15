@@ -2,7 +2,6 @@ import { z } from 'zod'
 import { maxWorkbookBytes } from '../../shared/spreadsheet.ts'
 import type { PreviewSnapshot, WorkbenchTab } from './workbenchTabs'
 
-type LocalTab = Exclude<WorkbenchTab, { kind: 'browser' }>
 const maxLength = 1024 * 1024
 const schema = z.union([
   z.strictObject({ text: z.string().max(maxLength), truncated: z.boolean() }),
@@ -10,7 +9,7 @@ const schema = z.union([
   z.strictObject({ workbook: z.instanceof(Uint8Array).refine(bytes => bytes.byteLength <= maxWorkbookBytes) }),
 ])
 
-export function reviewSnapshot(preview: LocalTab['preview']): PreviewSnapshot | null {
+export function reviewSnapshot(preview: WorkbenchTab['preview']): PreviewSnapshot | null {
   if (preview.workbook) return { workbook: preview.workbook }
   if (preview.renderedHtml && preview.renderedHtml.length <= maxLength) return { renderedHtml: preview.renderedHtml }
   if (preview.content !== null) return { text: preview.content, truncated: preview.truncated }
@@ -46,7 +45,7 @@ function historyStore<T>(mode: IDBTransactionMode, action: (store: IDBObjectStor
   })
 }
 
-export function retainReviewedFile(tab: LocalTab, snapshot: PreviewSnapshot): Promise<void> {
+export function retainReviewedFile(tab: WorkbenchTab, snapshot: PreviewSnapshot): Promise<void> {
   return historyStore('readwrite', store => {
     store.put({ task: tab.taskId, path: tab.preview.path, time: Date.now(), snapshot: schema.parse(snapshot) })
     const keys = store.index('time').getAllKeys()

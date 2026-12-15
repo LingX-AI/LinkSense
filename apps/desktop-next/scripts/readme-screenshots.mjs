@@ -5,7 +5,6 @@ import { createRequire } from 'node:module'
 import { cp, mkdtemp, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { createServer } from 'node:http'
 import assert from 'node:assert/strict'
 
 const require = createRequire(import.meta.url)
@@ -14,9 +13,6 @@ const workspace = join(directory, 'Orbit')
 await cp(resolve('app/test/fixtures/readme'), workspace, { recursive: true })
 const output = resolve('docs/images')
 await mkdir(output, { recursive: true })
-const dashboard = await readFile(join(workspace, 'dashboard.html'))
-const server = createServer((_req, res) => { res.setHeader('Content-Type', 'text/html; charset=utf-8'); res.end(dashboard) })
-await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
 const env = { ...process.env, LINKSENSE_DATA_DIR: directory, LINKSENSE_CORE_BIN: resolve('core/target/release/linksense-core') }
 for (const key of ['ELECTRON_RUN_AS_NODE', 'ELECTRON_RENDERER_URL', 'LINKSENSE_AGENT_TRANSPORT']) delete env[key]
 let app
@@ -55,13 +51,6 @@ try {
     approving = true
     void (async () => {
       await page.screenshot({ path: join(directory, 'progress.png'), scale: 'css' })
-      const card = page.locator('.permission.elicitation')
-      if (await card.count()) {
-        const text = await card.innerText()
-        if (/Allow the linksense_browser MCP server to run tool "browser_(navigate|snapshot|click)"\?/.test(text)) {
-          await card.getByRole('button', { name: 'Submit', exact: true }).click()
-        }
-      }
       // Only accept this explicitly requested demo-file write, once. Never save a prefix rule.
       const commandCard = page.locator('.permission').filter({ hasText: 'Allow this command to run?' })
       if (await commandCard.count()) {
@@ -106,12 +95,6 @@ try {
   await page.locator('.mp-model-list').waitFor()
   await capture('providers-dark.png')
   await page.keyboard.press('Escape')
-  await send(`Open the Orbit dashboard at http://127.0.0.1:${server.address().port}/ in the shared browser using only linksense_browser tools. Inspect it, click Mark reviewed, and confirm the visible result. Keep the page open. No external browser, shell, direct HTTP or evaluation.`)
-  await page.locator('.browser-surface canvas').waitFor()
-  await page.locator('.browser-empty').waitFor({ state: 'hidden' })
-  await page.getByRole('button', { name: 'Take control', exact: true }).click()
-  await page.getByRole('button', { name: 'Resume agent', exact: true }).waitFor()
-  await capture('browser-dark.png')
   assert.equal(result.errors.length, 0)
 } catch (error) {
   result.errors.push(String(error)); process.exitCode = 1
@@ -121,5 +104,4 @@ try {
   await writeFile(join(directory, 'capture-result.json'), JSON.stringify(result, null, 2))
   console.log(JSON.stringify(result))
   await app?.close()
-  server.closeAllConnections(); server.close()
 }

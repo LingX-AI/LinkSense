@@ -3,19 +3,19 @@ import test from 'node:test'
 import { previewTabKey, tabRevealOffset, tabWheelOffset } from '../src/renderer/src/previewNavigation.ts'
 
 test('manual cloud tab navigation moves focus without starting a new preview request', () => {
-  assert.deepEqual(previewTabKey('ArrowRight', 1, 3, true, false), { type: 'focus', index: 2 })
-  assert.deepEqual(previewTabKey('ArrowLeft', 0, 3, true, false), { type: 'focus', index: 2 })
-  assert.deepEqual(previewTabKey('Home', 1, 3, true, true), { type: 'focus', index: 0 })
-  assert.equal(previewTabKey('Enter', 1, 3, true, false), null)
+  assert.deepEqual(previewTabKey('ArrowRight', 1, 3, true), { type: 'focus', index: 2 })
+  assert.deepEqual(previewTabKey('ArrowLeft', 0, 3, true), { type: 'focus', index: 2 })
+  assert.deepEqual(previewTabKey('Home', 1, 3, true), { type: 'focus', index: 0 })
+  assert.equal(previewTabKey('Enter', 1, 3, true), null)
 })
 
-test('local navigation wraps and deletion respects browser control and focus boundaries', () => {
-  assert.deepEqual(previewTabKey('ArrowRight', 2, 3, false, false), { type: 'select', index: 0 })
-  assert.deepEqual(previewTabKey('End', 1, 3, false, false), { type: 'select', index: 2 })
-  assert.deepEqual(previewTabKey('Delete', 1, 3, false, false), { type: 'close', index: 1 })
-  assert.equal(previewTabKey('Delete', 1, 3, false, true), null)
-  assert.equal(previewTabKey('Delete', -1, 3, true, false), null)
-  assert.equal(previewTabKey('ArrowRight', 0, 0, false, false), null)
+test('local navigation wraps and deletion respects focus boundaries', () => {
+  assert.deepEqual(previewTabKey('ArrowRight', 2, 3, false), { type: 'select', index: 0 })
+  assert.deepEqual(previewTabKey('End', 1, 3, false), { type: 'select', index: 2 })
+  assert.deepEqual(previewTabKey('Delete', 1, 3, false), { type: 'close', index: 1 })
+  assert.deepEqual(previewTabKey('Delete', 0, 1, true), { type: 'close', index: 0 })
+  assert.equal(previewTabKey('Delete', -1, 3, true), null)
+  assert.equal(previewTabKey('ArrowRight', 0, 0, false), null)
 })
 
 test('overflowing tabs accept vertical mouse wheels without intercepting horizontal scrolling or zoom', () => {
