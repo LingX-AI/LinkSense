@@ -8,6 +8,8 @@ import {
   conversationTurnSchema,
   conversationUserInputRequestSchema,
   conversationUserInputResponseSchema,
+  DEFAULT_AI_HARNESS,
+  threadGoalSchema,
   knowledgeBaseIdsSchema,
   priorityCapabilityIdsSchema,
   type ConversationUserInputResponse,
@@ -48,6 +50,7 @@ const conversationPageSchema = z
 const conversationDetailSchema = z
   .object({
     conversation: conversationSchema,
+    goal: threadGoalSchema.nullish(),
     messages: z.array(conversationMessageSchema).default([]),
     turns: z.array(conversationTurnSchema).default([]),
     starting_turn: conversationStartingTurnSchema.nullable().optional(),
@@ -97,6 +100,8 @@ function projectConversation(
 ): LinkSenseCloudConversation {
   return {
     id: value.id,
+    ai_harness: value.ai_harness ?? DEFAULT_AI_HARNESS,
+    collaboration_mode: value.collaboration_mode,
     title: value.title,
     project_id: value.project_id,
     selected_knowledge_base_ids: value.selected_knowledge_base_ids,
@@ -138,6 +143,8 @@ function projectTurn(
     sequence_no: value.sequence_no,
     status: value.status,
     task_kind: value.task_kind,
+    collaboration_mode: value.collaboration_mode,
+    interruptRequested: value.interrupt_requested_at !== null,
     error_code: value.error_code,
     error_message: value.error_message,
     started_at: value.started_at,
@@ -311,6 +318,7 @@ export class LinkSenseCloudClient {
     )
     return {
       conversation: projectConversation(detail.conversation),
+      hasActiveGoal: !!detail.goal && detail.goal.status !== 'complete',
       messages: detail.messages.map(projectMessage),
       turns: detail.turns.map(projectTurn),
       startingTurn: detail.starting_turn

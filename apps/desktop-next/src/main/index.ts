@@ -1060,11 +1060,12 @@ ipcMain.handle('linksense:logout', async () => {
   broadcastLinkSenseStatus()
 })
 
-ipcMain.handle('linksense:bootstrap', async () => {
+ipcMain.handle('linksense:bootstrap', async event => {
+  assertBrowserSender(event)
   if (!linkSense) throw new Error('LinkSense client is not ready')
+  const previous = linkSense.status().bootstrap
   const state = await linkSense.bootstrap()
-  await refreshServerModel()
-  broadcastLinkSenseStatus()
+  if (!isDeepStrictEqual(state, previous)) broadcastLinkSenseStatus()
   return state
 })
 

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { modelPreferenceSchema } from '@linksense/shared'
+import { modelPreferenceSchema, modelPreferenceForAlternativeHarness } from '@linksense/shared'
 
 import { LinkSenseModelsClient } from '../src/main/linksense-models.ts'
 import { linkSenseAccountScope } from '../src/main/linksense-auth.ts'
@@ -34,6 +34,20 @@ const preference = modelPreferenceSchema.parse({
   ],
 })
 const data = (value: unknown) => Response.json({ data: value })
+
+test('Pi and DSH expose the same usable models and effort as Web without changing Codex preferences', () => {
+  const saved = modelPreferenceSchema.parse({
+    ...preference, selected_model: 'alternate', selected_reasoning_effort: 'ultra',
+    models: [...preference.models, { ...selectable, id: 'ultra-only',
+      default_reasoning_effort: 'ultra', supported_reasoning_efforts: ['ultra'] }],
+  })
+  const effective = modelPreferenceForAlternativeHarness(saved)
+  assert.deepEqual(effective.models.map(model => model.id), ['configured', 'same-profile', 'alternate'])
+  assert.equal(effective.selected_reasoning_effort, 'max')
+  assert.equal(cloudModelSelection(effective, 'alternate', 'ultra'), null)
+  assert.equal(modelPreferenceForAlternativeHarness({ ...saved, selected_model: 'ultra-only' }).selected_model, 'configured')
+  assert.equal(saved.selected_reasoning_effort, 'ultra')
+})
 
 test('new tasks read the account and existing tasks read only their own model preference without setting defaults', async () => {
   const paths: string[] = []

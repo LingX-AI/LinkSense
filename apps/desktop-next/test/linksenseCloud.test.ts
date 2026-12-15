@@ -134,6 +134,35 @@ test('cloud client lists and projects conversations without exposing transport f
   assert.equal('owner_id' in (page.items[0] ?? {}), false)
 })
 
+test('the persisted harness survives list, create, detail and read receipts, including legacy snapshots', async () => {
+  for (const harness of ['pi', 'dsh', 'codex', undefined]) {
+    const row = { ...conversation(), ai_harness: harness, codex_thread_id: null }
+    const auth = {
+      authorizedRequest: async (path: string, init?: RequestInit) => {
+        if (init?.method === 'POST') {
+          assert.deepEqual(JSON.parse(String(init.body)), { collaboration_mode: 'default' })
+          return Response.json({ data: row }, { status: 201 })
+        }
+        if (init?.method === 'PATCH') return envelope(row)
+        if (path.endsWith(conversationId)) return envelope({
+          ...detail(), conversation: row,
+          turns: detail().turns.map(turn => ({ ...turn, codex_thread_id: null, codex_turn_id: null })),
+        })
+        return envelope({ items: [row] })
+      },
+    } as unknown as LinkSenseAuthClient
+    const client = new LinkSenseCloudClient(auth)
+    assert.equal((await client.list()).items[0]?.ai_harness, harness ?? 'codex')
+    assert.equal((await client.create()).ai_harness, harness ?? 'codex')
+    assert.equal((await client.get(conversationId)).conversation.ai_harness, harness ?? 'codex')
+    assert.equal(await client.markRead(conversationId, 'active'), false)
+  }
+  const unknown = {
+    authorizedRequest: async () => envelope({ items: [{ ...conversation(), ai_harness: 'unknown' }] }),
+  } as unknown as LinkSenseAuthClient
+  await assert.rejects(new LinkSenseCloudClient(unknown).list())
+})
+
 test('application conversations and archived snapshots cannot silently opt into model changes', async () => {
   for (const [changes, expected] of [
     [{}, false],

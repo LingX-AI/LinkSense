@@ -93,6 +93,7 @@ test('PKCE login and a separate editor session leave the desktop credential isol
   const store = new LinkSenseSessionStore(dataDir)
   const calls: string[] = []
   let editorChallenge = ''
+  let refreshedBootstrap: Promise<Response> | undefined
   let client!: LinkSenseAuthClient
 
   const fetcher: typeof fetch = async (input, init) => {
@@ -139,6 +140,8 @@ test('PKCE login and a separate editor session leave the desktop credential isol
     }
     if (url.pathname === '/api/v1/system/bootstrap') {
       assert.match(String((init?.headers as Record<string, string>).authorization), /^Bearer /u)
+      assert.ok(init?.signal)
+      if (refreshedBootstrap) return refreshedBootstrap
       return json({
         data: {
           initialized: true,
@@ -146,7 +149,7 @@ test('PKCE login and a separate editor session leave the desktop credential isol
           desktop_cloud_tasks: true,
           ai_harness: 'codex',
           available_ai_harnesses: ['codex', 'pi'],
-          selection_required: false,
+          default_ai_harness_selection_required: true,
         },
       })
     }
@@ -182,6 +185,13 @@ test('PKCE login and a separate editor session leave the desktop credential isol
   assert.equal(status.user?.email, 'user@example.com')
   assert.equal(status.bootstrap?.systemName, 'Fixture LinkSense')
   assert.equal(status.bootstrap?.aiHarness, 'codex')
+  assert.equal(status.bootstrap?.selectionRequired, true)
+  refreshedBootstrap = Promise.resolve(json({ data: {
+    initialized: true, desktop_cloud_tasks: true, ai_harness: 'pi',
+    default_ai_harness_selection_required: false,
+  } }))
+  assert.equal((await client.bootstrap()).aiHarness, 'pi')
+  assert.equal(client.status().bootstrap?.selectionRequired, false)
   assert.equal(JSON.stringify(status).includes(accessToken), false)
   assert.equal(JSON.stringify(status).includes(refreshToken), false)
   assert.equal((await store.load())?.refreshToken, rotatedRefreshToken)
@@ -206,7 +216,13 @@ test('PKCE login and a separate editor session leave the desktop credential isol
     client.createEditorSession(status.origin, 'other account', AbortSignal.timeout(1_000)),
     { name: 'LinkSenseSessionExpiredError' },
   )
+  const late = Promise.withResolvers<Response>()
+  refreshedBootstrap = late.promise
+  const refresh = client.bootstrap()
   await client.logout()
+  late.resolve(json({ data: { desktop_cloud_tasks: true, ai_harness: 'dsh' } }))
+  await assert.rejects(refresh, { name: 'LinkSenseSessionExpiredError' })
+  assert.equal(client.status().bootstrap, null)
   assert.equal(client.status().signedIn, false)
   assert.equal(await store.load(), null)
 })

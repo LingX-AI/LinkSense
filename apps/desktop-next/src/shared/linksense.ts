@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import type { AiHarnessKind } from '@linksense/shared'
 
 export const LINK_SENSE_ACCOUNT_SETTINGS = {
   profile: '/settings/profile',
@@ -78,7 +79,7 @@ export interface LinkSenseBootstrapState {
   initialized: boolean
   systemName: string
   desktopCloudTasks: boolean
-  aiHarness: string | null
+  aiHarness: AiHarnessKind | null
   availableAiHarnesses: string[]
   selectionRequired: boolean
 }
@@ -104,6 +105,8 @@ export type LinkSenseConversationStatus =
   | 'interrupted'
 
 export interface LinkSenseCloudConversation {
+  ai_harness?: AiHarnessKind
+  collaboration_mode?: 'default' | 'plan'
   id: string
   selected_knowledge_base_ids?: string[]
   managedApplication?: boolean
@@ -164,6 +167,8 @@ export interface LinkSenseCloudFileReference {
 }
 
 export interface LinkSenseCloudTurn {
+  collaboration_mode?: 'default' | 'plan'
+  interruptRequested?: boolean
   id: string
   conversation_id: string
   sequence_no: number
@@ -176,6 +181,7 @@ export interface LinkSenseCloudTurn {
 }
 
 export interface LinkSenseCloudDetail {
+  hasActiveGoal?: boolean
   conversation: LinkSenseCloudConversation
   messages: LinkSenseCloudMessage[]
   turns: LinkSenseCloudTurn[]

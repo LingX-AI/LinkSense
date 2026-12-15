@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { aiHarnessKindSchema } from "./ai-harness.js";
 import { INTERACTIVE_APPLICATION_FILE_SOURCE } from "./interactive-applications.js";
 import { conversationReferenceInputSchema, conversationReferenceDisplaySchema } from "./conversation-side-chat.js";
 import { taskReferencesInputSchema, taskReferencesDisplaySchema } from "./conversation-references.js";
@@ -110,6 +111,7 @@ export const conversationStartFailurePayloadSchema = z.object({
 
 export const conversationSchema = z.strictObject({
   id: uuidSchema,
+  ai_harness: aiHarnessKindSchema.optional(),
   owner_id: uuidSchema,
   title: z.string().min(1).max(240),
   title_source: conversationTitleSourceSchema,

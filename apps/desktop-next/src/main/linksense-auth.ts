@@ -1,4 +1,5 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
+import { aiHarnessKindSchema, DEFAULT_AI_HARNESS } from '@linksense/shared'
 import {
   authSessionSchema,
   type AuthUser,
@@ -45,7 +46,9 @@ const bootstrapDataSchema = z
     system_name: z.string().optional(),
     organization_display_name: z.string().optional(),
     desktop_cloud_tasks: z.literal(true).optional(),
-    ai_harness: z.string().optional(),
+    ai_harness: aiHarnessKindSchema.optional(),
+    default_ai_harness_selection_required: z.boolean().optional(),
+    initial_setup_required: z.boolean().optional(),
     available_ai_harnesses: z.array(z.string()).optional(),
     selection_required: z.boolean().optional(),
     maintenance: z
@@ -513,12 +516,17 @@ export class LinkSenseAuthClient {
   }
 
   private async loadBootstrap(): Promise<void> {
-    const response = await this.authorizedRequestInternal('/api/v1/system/bootstrap')
+    const scope = linkSenseAccountScope(this.status())
+    if (!scope) throw new LinkSenseSessionExpiredError()
+    const response = await this.authorizedRequestInternal(
+      '/api/v1/system/bootstrap', { signal: AbortSignal.timeout(10_000) }, scope,
+    )
     if (!response.ok || !hasDesktopProtocol(response)) {
       throw new Error(`LinkSense bootstrap failed (HTTP ${response.status})`)
     }
     const parsed = apiEnvelopeSchema.parse(await readJson(response))
     const data = bootstrapDataSchema.parse(parsed.data)
+    if (scope !== linkSenseAccountScope(this.status())) throw new LinkSenseSessionExpiredError()
     this.bootstrapState = {
       initialized: data.initialized === true,
       systemName:
@@ -527,9 +535,10 @@ export class LinkSenseAuthClient {
         this.descriptor?.display_name ??
         'LinkSense',
       desktopCloudTasks: data.desktop_cloud_tasks === true,
-      aiHarness: data.ai_harness ?? null,
+      aiHarness: data.ai_harness ?? DEFAULT_AI_HARNESS,
       availableAiHarnesses: data.available_ai_harnesses ?? [],
-      selectionRequired: data.selection_required === true,
+      selectionRequired: data.initial_setup_required === true ||
+        (data.default_ai_harness_selection_required ?? data.selection_required) === true,
     }
   }
 
