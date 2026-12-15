@@ -1,5 +1,9 @@
 import { z } from 'zod'
 
+declare const __AGENT_CDN__: string
+export const agentCdnDomain = z.hostname().regex(/\.[a-z]{2,63}$/iu)
+export const localRuntimeCdn = typeof __AGENT_CDN__ === 'string' ? __AGENT_CDN__ : ''
+
 // Local CLI identities also appear in saved drafts and encrypted device grants.
 export const localAgentIdSchema = z.enum(['claude', 'codex', 'dsh', 'pi'])
 export type AgentId = z.infer<typeof localAgentIdSchema>

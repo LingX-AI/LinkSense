@@ -97,6 +97,41 @@ test('only follows GitHub release redirects, reports progress and validates the 
   assert.equal(await readFile(path, 'utf8'), 'changed')
 })
 
+test('desktop mirrors separate platforms and versions and fall back to the same pinned official bytes', async t => {
+  const domain = 'assets.example.org'
+  const mac = runtimeAsset('pi', 'darwin', 'arm64', domain)
+  const win = runtimeAsset('pi', 'win32', 'x64', domain)
+  const cdn = 'https://' + domain + '/linksense/agent-packages/desktop/'
+  assert.equal(mac?.mirror, cdn + 'darwin-arm64/pi/v' + localRuntimeVersions.pi + '/pi-darwin-arm64.tar.gz')
+  assert.equal(win?.mirror, cdn + 'win32-x64/pi/v' + localRuntimeVersions.pi + '/pi-windows-x64.zip')
+  assert.equal(runtimeAsset('pi', 'win32', 'x64', '')?.mirror, undefined)
+  for (const bad of ['https://assets.example.org', 'localhost', '127.0.0.1', 'user@assets.example.org', 'assets.example.org/go']) {
+    assert.throws(() => runtimeAsset('pi', 'darwin', 'arm64', bad))
+  }
+  const { root } = await fixture(t)
+  const seen: string[] = []
+  await installRuntimeAsset(root, { ...asset, mirror: mac?.mirror }, signal, () => {}, async (url, init) => {
+    seen.push(url.href)
+    if (url.href === mac?.mirror) {
+      assert.equal(init.redirect, 'error')
+      return new Response(null, { status: 404 })
+    }
+    return new Response(bytes)
+  })
+  assert.deepEqual(seen, [mac?.mirror, github])
+})
+
+test('a populated desktop mirror needs no GitHub request and never weakens the digest check', async t => {
+  const { root } = await fixture(t)
+  const selected = { ...asset, mirror: runtimeAsset('claude', 'darwin', 'arm64', 'assets.example.org')?.mirror }
+  const load = (data: Buffer) => installRuntimeAsset(root, selected, signal, () => {}, async url => {
+    assert.equal(url.href, selected.mirror)
+    return new Response(Uint8Array.from(data))
+  })
+  await assert.rejects(load(Buffer.alloc(bytes.length)), /RUNTIME_INTEGRITY/)
+  assert.deepEqual(await readFile(await load(bytes)), bytes)
+})
+
 test('allows only network failures to fall back to the byte-identical Codex registry artifact', async t => {
   const { root } = await fixture(t)
   const visited: string[] = []

@@ -26,13 +26,20 @@ function integrity(valid: boolean): asserts valid {
 
 const networkFailure = () => new Error('RUNTIME_NETWORK')
 
-async function responseBody(request: Request, source: string, size: number, signal: AbortSignal, offset: number) {
+async function responseBody(request: Request, source: string, asset: RuntimeAsset, signal: AbortSignal, offset: number) {
   const url = new URL(source)
+  const size = asset.bytes
+  const mirror = source === asset.mirror
   const approved = ['github.com', 'registry.npmjs.org', 'downloads.claude.ai']
-  integrity(approved.includes(url.hostname) && url.protocol === 'https:' && !url.port && !url.username && !url.password)
+  integrity((mirror || approved.includes(url.hostname)) && url.protocol === 'https:' && !url.port && !url.username && !url.password)
   const headers = offset ? { Range: `bytes=${offset}-` } : undefined
-  let response = await request(url, { signal, headers, redirect: 'manual' }).catch(() => { throw networkFailure() })
-  if (url.hostname === 'github.com' && response.status === 302) {
+  // Bound the mirror lookup only. A responsive mirror gets the full download deadline.
+  const lookup = new AbortController()
+  const timer = mirror ? setTimeout(() => lookup.abort(), 5_000) : undefined
+  let response = await request(url, {
+    signal: mirror ? AbortSignal.any([signal, lookup.signal]) : signal, headers, redirect: mirror ? 'error' : 'manual',
+  }).catch(() => { throw networkFailure() }).finally(() => clearTimeout(timer))
+  if (!mirror && url.hostname === 'github.com' && response.status === 302) {
     await response.body?.cancel()
     const target = URL.parse(response.headers.get('location') ?? '')
     if (!target || target.protocol !== 'https:' || target.port || target.username || target.password ||
@@ -60,14 +67,15 @@ async function download(
   asset: RuntimeAsset, path: string, signal: AbortSignal, progress: Progress, request: Request,
 ): Promise<void> {
   let resumed = false
-  for (const [index, url] of asset.urls.entries()) {
+  const urls = asset.mirror ? [asset.mirror, ...asset.urls] : asset.urls
+  for (const [index, url] of urls.entries()) {
     signal.throwIfAborted()
     const deadline = AbortSignal.any([signal, AbortSignal.timeout(5 * 60_000)])
     const hash = createHash('sha256')
     let received = 0
     let lastUpdate = 0
     async function* chunks() {
-      const openReader = async () => (await responseBody(request, url, asset.bytes, deadline, received)).getReader()
+      const openReader = async () => (await responseBody(request, url, asset, deadline, received)).getReader()
       let reader: ReadableStreamDefaultReader<Uint8Array> | undefined = await openReader()
       try {
         for (;;) {
@@ -106,7 +114,7 @@ async function download(
     } catch (error) {
       signal.throwIfAborted()
       if (!deadline.aborted && !(error instanceof Error && error.message === 'RUNTIME_NETWORK')) throw error
-      if (index === asset.urls.length - 1) throw networkFailure()
+      if (index === urls.length - 1) throw networkFailure()
       await rm(path, { force: true })
     }
   }

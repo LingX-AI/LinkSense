@@ -1,7 +1,7 @@
 import { useId, useLayoutEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Download, ExternalLink, MonitorCheck, RefreshCw } from 'lucide-react'
-import { localRuntimeVersions, type RuntimeFailure } from '../../shared/local-agents'
+import { localRuntimeCdn, localRuntimeVersions, type RuntimeFailure } from '../../shared/local-agents'
 import type { Agent } from '../../shared/protocol'
 
 interface Props {
@@ -80,7 +80,7 @@ export function RuntimeSetup({ agent, onClose, onGuide, onReady }: Props) {
       {id === 'pi' && <p>{t('models.piAccount')}</p>}
       {canDownload && <>
         <div className="runtime-meta">
-          <bdi>{source}</bdi>
+          <bdi>{localRuntimeCdn && 'LinkSense CDN · '}{source}</bdi>
           <span role="status">{busy ? percent === 100 ? t('runtimeSetup.verifying') : percent + '%' : size}</span>
         </div>
         {busy && <progress aria-labelledby={title} value={percent} max={100} />}

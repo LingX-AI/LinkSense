@@ -45,6 +45,8 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           node -e "console.log(require('electron'))"
       - name: Package the application without agent CLIs
+        env:
+          LINKSENSE_AGENT_PACKAGE_CDN_DOMAIN: ${{ vars.LINKSENSE_AGENT_PACKAGE_CDN_DOMAIN }}
         run: pnpm desktop-next:package:win
       - name: Check platform-specific behavior
         working-directory: apps/desktop-next

@@ -115,6 +115,11 @@ private copy under the desktop data directory. Cancellation leaves the draft
 and existing installations intact. Use DeepSeek Harness Desktop to install
 its account command as described below. Cloud tasks need no local CLI.
 
+Set `LINKSENSE_AGENT_PACKAGE_CDN_DOMAIN` to a bare host name at build time to
+try HTTPS `/linksense/agent-packages/desktop/<darwin-arm64|win32-x64>/<agent>/v<version>/<upstream-filename>`
+first. Missing files or connection failures fall back to the official sources.
+Size or digest mismatches stop installation. Desktop builds never upload CLI files.
+
 Enable Codex, Claude Code, DeepSeek Harness or Pi in **Settings → Device & permissions**.
 Choose the default for new local tasks in **Settings → Models**. The agent menu
 beside the location picker overrides that default for one draft. Existing
