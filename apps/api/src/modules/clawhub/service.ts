@@ -289,7 +289,7 @@ export class ClawHubService {
           },
         );
         signal?.throwIfAborted();
-        listedCount += page.items.length;
+        listedCount += page.listedCount;
         const stageResults = await Promise.allSettled(
           page.items.map((skillPackage) =>
             limit(async () => {

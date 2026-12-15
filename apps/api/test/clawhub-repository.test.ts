@@ -158,7 +158,7 @@ describe("PrismaClawHubStore", () => {
     expect(clearQuery?.values).toEqual([RUN_ID]);
   });
 
-  it("rejects an empty upstream snapshot when a formal catalog already exists", async () => {
+  it.each([0, 100])("protects the existing catalog if none of %i listings could be staged", async (listedCount) => {
     const updateSkills = vi.fn();
     const updateRun = vi.fn();
     const clearStaging = vi.fn<(query: unknown) => Promise<number>>();
@@ -179,7 +179,7 @@ describe("PrismaClawHubStore", () => {
     await expect(
       store.publishSyncRun({
         runId: RUN_ID,
-        listedCount: 0,
+        listedCount,
         detailCount: 0,
         finishedAt: NOW,
       }),
@@ -356,9 +356,9 @@ describe("PrismaClawHubStore", () => {
     expect(page.nextCursor).toEqual(expect.any(String));
   });
 
-  it("sorts by stars with a sort-bound keyset cursor", async () => {
+  it.each(["shared-slug", "a".repeat(500)])("sorts by stars with a sort-bound keyset cursor (case %#)", async (slug) => {
     const rows = [
-      skillRow({ starCount: 50 }),
+      skillRow({ starCount: 50, slug }),
       skillRow({
         id: "10000000-0000-4000-8000-000000000099",
         ownerHandle: "bob",
@@ -415,7 +415,7 @@ describe("PrismaClawHubStore", () => {
                 { starCount: { lt: 50 } },
                 {
                   starCount: 50,
-                  slug: { gt: "shared-slug" },
+                  slug: { gt: slug },
                 },
               ]),
             }),

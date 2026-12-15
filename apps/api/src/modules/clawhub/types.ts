@@ -1,3 +1,7 @@
+import {
+  CLAWHUB_SKILL_SLUG_MAX_LENGTH,
+  clawHubSkillSlugSchema,
+} from "@linksense/shared";
 import { z } from "zod";
 
 export const CLAWHUB_BASE_URL = "https://clawhub.ai";
@@ -44,7 +48,7 @@ export const clawHubSkillCoreSchema = z
   .object({
     id: upstreamIdSchema.optional(),
     _id: upstreamIdSchema.optional(),
-    slug: z.string().trim().min(1).max(240),
+    slug: clawHubSkillSlugSchema,
     displayName: z.string().trim().min(1).max(10_000),
     summary: nullableTextSchema,
     description: nullableTextSchema.optional(),
@@ -81,7 +85,7 @@ export const clawHubSkillPackageListResponseSchema = z
             id: upstreamIdSchema.optional(),
             _id: upstreamIdSchema.optional(),
             family: z.literal("skill"),
-            name: z.string().trim().min(1).max(240),
+            name: z.string().trim().min(1),
             ownerHandle: z.string().trim().min(1).max(240),
             displayName: z.string().trim().min(1).max(10_000),
             summary: nullableTextSchema,
@@ -108,7 +112,15 @@ export const clawHubSkillPackageListResponseSchema = z
       .max(100),
     nextCursor: z.string().min(1).max(32_768).nullable(),
   })
-  .passthrough();
+  .transform(({ items, nextCursor }) => ({
+    // Check the original page before excluding oversized identities. Truncating
+    // a slug could overwrite a different skill from the same publisher.
+    items: items.filter(
+      ({ name }) => name.length <= CLAWHUB_SKILL_SLUG_MAX_LENGTH,
+    ),
+    listedCount: items.length,
+    nextCursor,
+  }));
 
 export const clawHubOwnerSchema = z
   .object({
@@ -172,7 +184,7 @@ export const clawHubVersionDetailResponseSchema = z
       .object({
         id: upstreamIdSchema.optional(),
         _id: upstreamIdSchema.optional(),
-        slug: z.string().trim().min(1).max(240),
+        slug: clawHubSkillSlugSchema,
         displayName: z.string().trim().min(1).max(10_000),
       })
       .passthrough(),
@@ -198,13 +210,13 @@ export const clawHubAmbiguousSkillResponseSchema = z
   .object({
     code: z.literal("AMBIGUOUS_SKILL_SLUG"),
     message: z.string(),
-    slug: z.string().trim().min(1).max(240),
+    slug: clawHubSkillSlugSchema,
     matches: z
       .array(
         z
           .object({
             ownerHandle: z.string().trim().min(1).max(240),
-            slug: z.string().trim().min(1).max(240),
+            slug: clawHubSkillSlugSchema,
             ref: z.string().optional(),
             url: z.string().optional(),
           })
@@ -294,6 +306,7 @@ export interface ClawHubSkillPackage {
 
 export interface ClawHubSkillPackageListPage {
   items: ClawHubSkillPackage[];
+  listedCount: number;
   nextCursor: string | null;
 }
 

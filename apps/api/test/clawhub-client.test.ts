@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 
-import { describe, expect, it, vi } from "vitest";
+import { assert, describe, expect, it, vi } from "vitest";
 
 import {
   ClawHubClient,
@@ -60,6 +60,7 @@ describe("ClawHubClient catalog reads", () => {
     expect(url.searchParams.get("sort")).toBe("updated");
     expect(url.searchParams.get("cursor")).toBe("opaque cursor");
     expect(page).toEqual({
+      listedCount: 1,
       items: [
         {
           upstreamSkillId: "skill_123",
@@ -90,6 +91,53 @@ describe("ClawHubClient catalog reads", () => {
     });
   });
 
+  it("rejects only overlong package names without truncating identities or losing the cursor", async () => {
+    const [item] = skillPackageListFixture().items;
+    assert.isDefined(item);
+    const slug = "a".repeat(500);
+    const client = new ClawHubClient({
+      fetcher: async () =>
+        Response.json({
+          items: [
+            { ...item, name: slug + "x" },
+            { ...item, name: slug },
+            { ...item, name: "b".repeat(18_234) },
+            item,
+          ],
+          nextCursor: "next-page",
+        }),
+    });
+
+    const page = await client.listSkillPackages();
+
+    expect(page.listedCount).toBe(4);
+    expect(page.items.map((skill) => skill.slug)).toEqual([slug, item.name]);
+    expect(page.items[0]?.canonicalUrl).toBe(
+      `https://clawhub.ai/publisher/skills/${slug}`,
+    );
+    expect(page.nextCursor).toBe("next-page");
+  });
+
+  it("still validates the original page size, identity fields and cursor before filtering", async () => {
+    const [item] = skillPackageListFixture().items;
+    assert.isDefined(item);
+    const oversized = { ...item, name: "x".repeat(501) };
+    for (const page of [
+      { items: Array.from({ length: 101 }, () => oversized), nextCursor: null },
+      { items: [oversized, { ...item, name: " " }], nextCursor: null },
+      { items: [oversized, { ...item, name: 42 }], nextCursor: null },
+      { items: [oversized, item], nextCursor: "" },
+    ]) {
+      const client = new ClawHubClient({
+        fetcher: async () => Response.json(page),
+      });
+      await expect(client.listSkillPackages()).rejects.toMatchObject({
+        kind: "INVALID_RESPONSE",
+        retryable: false,
+      });
+    }
+  });
+
   it("validates core fields while allowing additive upstream fields", async () => {
     const fixture = skillPackageListFixture();
     fixture.items[0]!.futureTopLevelField = { enabled: true };
@@ -116,6 +164,34 @@ describe("ClawHubClient catalog reads", () => {
 });
 
 describe("ClawHubClient qualified skill reads", () => {
+  it("preserves the 500-character slug for details, versions and files, rejecting longer input before fetching", async () => {
+    const slug = "a".repeat(500);
+    const identity = { slug, ownerHandle: "publisher", version: "1.2.3" };
+    const version = versionDetailFixture();
+    version.skill.slug = slug;
+    const fetcher = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        Response.json(skillDetailFixture("publisher", slug)),
+      )
+      .mockResolvedValueOnce(Response.json(version))
+      .mockResolvedValueOnce(new Response("skill body"));
+    const client = new ClawHubClient({ fetcher });
+
+    expect((await client.getSkillDetail(identity)).slug).toBe(slug);
+    expect((await client.getVersionDetail(identity)).skill.slug).toBe(slug);
+    await client.getVersionFile({ ...identity, path: "SKILL.md" });
+    await expect(
+      client.getSkillDetail({ ...identity, slug: slug + "x" }),
+    ).rejects.toMatchObject({ kind: "INVALID_INPUT" });
+    const paths = fetcher.mock.calls.map(([url]) => new URL(String(url)).pathname);
+    expect(paths).toEqual([
+      `/api/v1/skills/${slug}`,
+      `/api/v1/skills/${slug}/versions/1.2.3`,
+      `/api/v1/skills/${slug}/file`,
+    ]);
+  });
+
   it("always sends a normalized ownerHandle for detail, version, and file reads", async () => {
     const fileBytes = Buffer.from("skill body");
     const fetcher = vi.fn<typeof fetch>().mockImplementation(async (input) => {
