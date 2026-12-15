@@ -19,7 +19,14 @@ The existing [shell commands](../../Install.md) remain available for automation.
 
 ## Install and manage
 
-Select Core or Full with the arrow keys and Enter. Review the version, port,
+Doctor runs in the background when the menu opens. It checks the local
+Docker engine and Compose, plus configuration, volumes and service health
+for an existing installation. You can navigate immediately. Select Doctor
+to repeat the check after fixing a problem. Network tests that pull images
+require a separate confirmation.
+
+Select Core or Full with the arrow keys and Enter to run a preflight check.
+Review the version, port,
 memory, free disk and missing images. Press Esc to return. On Linux the
 preview checks the current available memory against the startup budget for
 a new installation. Docker Desktop needs a probe inside its VM, so the
@@ -45,19 +52,19 @@ address` and, in a private terminal, `linksense credential` after installation.
 
 | Platform | Intel or AMD (x86-64) | ARM64 |
 | --- | --- | --- |
-| Linux | [AMD64](https://linksense.org/manager/819132361ad6b7d5cf3392a316ba931fc9ec2a19c41a7265e78e9bf932e5b2ee/linksense-manager-linux-amd64.tar.gz) | [ARM64](https://linksense.org/manager/819132361ad6b7d5cf3392a316ba931fc9ec2a19c41a7265e78e9bf932e5b2ee/linksense-manager-linux-arm64.tar.gz) |
-| macOS | [Intel](https://linksense.org/manager/819132361ad6b7d5cf3392a316ba931fc9ec2a19c41a7265e78e9bf932e5b2ee/linksense-manager-darwin-amd64.tar.gz) | [Apple silicon](https://linksense.org/manager/819132361ad6b7d5cf3392a316ba931fc9ec2a19c41a7265e78e9bf932e5b2ee/linksense-manager-darwin-arm64.tar.gz) |
+| Linux | [AMD64](https://linksense.org/manager/6f8909b8c60f4e9a6214c1015c8e28f650582d4cc89169c68ced6505c6f2c200/linksense-manager-linux-amd64.tar.gz) | [ARM64](https://linksense.org/manager/6f8909b8c60f4e9a6214c1015c8e28f650582d4cc89169c68ced6505c6f2c200/linksense-manager-linux-arm64.tar.gz) |
+| macOS | [Intel](https://linksense.org/manager/6f8909b8c60f4e9a6214c1015c8e28f650582d4cc89169c68ced6505c6f2c200/linksense-manager-darwin-amd64.tar.gz) | [Apple silicon](https://linksense.org/manager/6f8909b8c60f4e9a6214c1015c8e28f650582d4cc89169c68ced6505c6f2c200/linksense-manager-darwin-arm64.tar.gz) |
 
 The one-line command trusts the HTTPS origin for the launcher. To check the
 files independently, use the digests below from a trusted copy of this repository.
-Verify [SHA256SUMS](https://linksense.org/manager/819132361ad6b7d5cf3392a316ba931fc9ec2a19c41a7265e78e9bf932e5b2ee/SHA256SUMS) first, then check the archive against its
+Verify [SHA256SUMS](https://linksense.org/manager/6f8909b8c60f4e9a6214c1015c8e28f650582d4cc89169c68ced6505c6f2c200/SHA256SUMS) first, then check the archive against its
 entry before extracting into a new directory. Run `./linksense-manager --help`
 to see available commands. Linux host operations require root privileges.
 
 | File | SHA-256 |
 | --- | --- |
-| SHA256SUMS | `819132361ad6b7d5cf3392a316ba931fc9ec2a19c41a7265e78e9bf932e5b2ee` |
-| [Pinned launcher](https://linksense.org/manager/819132361ad6b7d5cf3392a316ba931fc9ec2a19c41a7265e78e9bf932e5b2ee/install-manager.sh) | `e2dd80d2a11010056ddc318c6087c20f20f677309f5536429868e0b74fe93199` |
+| SHA256SUMS | `6f8909b8c60f4e9a6214c1015c8e28f650582d4cc89169c68ced6505c6f2c200` |
+| [Pinned launcher](https://linksense.org/manager/6f8909b8c60f4e9a6214c1015c8e28f650582d4cc89169c68ced6505c6f2c200/install-manager.sh) | `ba5d02b81ad0e384c818e42a61559e308277f9d14a6346c07f654a27d2a541f5` |
 
 ## Noninteractive use
 
@@ -73,7 +80,7 @@ sudo ./linksense-manager --json status
 
 | Action | Effect |
 | --- | --- |
-| `plan core`, `plan full`, `status` | Inspect the host or installed instance. Read the status code to distinguish ready, pending and unavailable. |
+| `doctor`, `plan core`, `plan full`, `status` | Check the host, preview an edition or inspect the instance. Read the status code to distinguish ready, pending and unavailable. |
 | `network`, `diagnose` | Test connectivity including a Docker pull, or write a redacted diagnostics archive. |
 | `--yes upgrade`, `--yes repair`, `--yes start` | Upgrade to the selected release, repair the installed version, or restart retained services. |
 | `check-convert full`, `--yes convert full` | Check prerequisites, then perform the conversion separately. Substitute `core` for the reverse direction. The check may download resources. |
