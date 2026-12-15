@@ -249,7 +249,10 @@ describe("ModelGateway privacy masking", () => {
     expect(fetchUpstream).not.toHaveBeenCalled();
   });
 
-  it("masks a native Responses request and restores the whole JSON reply", async () => {
+  it.each([
+    { provider: "OpenAI", credential: secret },
+    { provider: "Cloudflare", credential: `cfut_${"Ab7Ux3Zm6F".repeat(4)}deadbeef` },
+  ])("masks and restores a $provider credential with native Responses", async ({ credential }) => {
     const received: { body: JsonObject | null } = { body: null };
     const upstream = await startUpstream(async (request, response) => {
       received.body = await readJson(request);
@@ -281,26 +284,26 @@ describe("ModelGateway privacy masking", () => {
 
     const response = await requestGateway(gateway, lease.token, {
       model: "model-a",
-      input: `my key is ${secret}`,
+      input: `my key is ${credential}`,
       tools: [
         {
           type: "function",
           name: "lookup",
-          description: `find ${secret}`,
+          description: `find ${credential}`,
           parameters: { type: "object", properties: { q: { type: "string" } } },
         },
       ],
       prompt_cache_key: "cache-key",
-      metadata: { label: secret },
+      metadata: { label: credential },
     });
 
     expect(response.status).toBe(200);
     const payload = (await response.json()) as JsonObject;
     const upstreamBody = received.body;
     if (!upstreamBody) throw new Error("upstream body missing");
-    expect(JSON.stringify(payload)).toContain(secret);
-    expect(JSON.stringify(upstreamBody)).not.toContain(secret);
+    expect(JSON.stringify(upstreamBody)).not.toContain(credential);
     expect(JSON.stringify(upstreamBody)).toContain("{{API_KEY_");
+    expect(JSON.stringify(payload)).toContain(credential);
     expect(upstreamBody).toMatchObject({
       model: "model-a",
       prompt_cache_key: "cache-key",
@@ -313,8 +316,8 @@ describe("ModelGateway privacy masking", () => {
       ],
     });
     const tools = upstreamBody?.tools as Array<JsonObject>;
-    expect(String(tools[0]?.description)).not.toContain(secret);
-    expect(JSON.stringify(upstreamBody?.metadata)).not.toContain(secret);
+    expect(String(tools[0]?.description)).not.toContain(credential);
+    expect(JSON.stringify(upstreamBody?.metadata)).not.toContain(credential);
   });
 
   it.each([
@@ -642,6 +645,203 @@ describe("ModelGateway privacy masking", () => {
     await response.text();
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(reports).toHaveLength(0);
+  });
+
+  it("restores a previously emitted API key tag in tool arguments after rediscovering an overlap", async () => {
+    const previousResponseId = "resp-before-overlap-upgrade";
+    // The tag emitted for this fixture by the pre-merge overlap resolver.
+    const previousTag = "{{API_KEY_bbc9924c673bdba9}}";
+    const received: { request: JsonObject | null } = { request: null };
+    const upstream = await startUpstream(async (request, response) => {
+      received.request = await readJson(request);
+      writeJson(response, 200, {
+        id: "resp-after-overlap-upgrade",
+        status: "completed",
+        output: [{ type: "function_call", arguments: JSON.stringify({ value: previousTag }) }],
+      });
+    });
+
+    const gateway = await startGateway();
+    const lease = gateway.issueLease({
+      ...leaseMetering,
+      conversationId: "resume-after-overlap-upgrade",
+      revision: 1,
+      upstreamBaseUrl: upstream.baseUrl + "/v1",
+      apiKey: "provider-key",
+      protocolMode: "native_responses",
+      model: "model-a",
+      privacyMasking: {
+        ...masking,
+        words: [secret.slice(-8) + " test"],
+        words_whole: false,
+      },
+    });
+    const response = await requestGateway(gateway, lease.token, {
+      model: "model-a",
+      input: "Read " + secret + " test note",
+      previous_response_id: previousResponseId,
+    });
+
+    expect(received.request).toMatchObject({
+      previous_response_id: previousResponseId,
+      input: expect.stringMatching(/^Read \{\{API_KEY_[a-f0-9]{16}\}\} note$/u),
+    });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      output: [{ type: "function_call", arguments: JSON.stringify({ value: secret }) }],
+    });
+  });
+
+  it.each([
+    { transport: "whole JSON", tool: "function_call", stream: false },
+    { transport: "SSE function call", tool: "function_call", stream: true },
+    { transport: "SSE MCP call", tool: "mcp_call", stream: true },
+  ])("restores rewritten tool arguments in $transport", async ({ tool, stream }) => {
+    const value = 'fixture"with\\slashes\nand a newline';
+    const unknown = "{{ term_0123456789ABCDEF }}";
+    const expectedArguments = JSON.stringify({
+      changedCase: value,
+      addedSpaces: value,
+      both: value,
+      unknown,
+    });
+    const deltaEvent = `response.${tool}_arguments.delta`;
+    const upstream = await startUpstream(async (request, response) => {
+      const placeholder = placeholderIn(await readJson(request));
+      if (placeholder === null) throw new Error("expected a masked value");
+      const separator = placeholder.lastIndexOf("_");
+      const changedCase =
+        placeholder.slice(0, separator).toLowerCase() +
+        placeholder.slice(separator).toUpperCase();
+      const args = JSON.stringify({
+        changedCase,
+        addedSpaces: `{{  ${placeholder.slice(2, -2)}   }}`,
+        both: `{{ ${changedCase.slice(2, -2)} }}`,
+        unknown,
+      });
+      const payload = {
+        id: "rewritten-arguments",
+        status: "completed",
+        output: [{ id: "item-1", type: tool, name: "run", arguments: args }],
+      };
+
+      if (!stream) {
+        writeJson(response, 200, payload);
+        return;
+      }
+      response.writeHead(200, { "content-type": "text/event-stream" });
+      for (const delta of args) {
+        writeSse(response, deltaEvent, {
+          type: deltaEvent,
+          output_index: 0,
+          item_id: "item-1",
+          delta,
+        });
+      }
+      writeSse(response, "response.completed", {
+        type: "response.completed",
+        response: payload,
+      });
+      response.end();
+    });
+    const gateway = await startGateway();
+    const lease = gateway.issueLease({
+      ...leaseMetering,
+      conversationId: "restore-rewritten-arguments",
+      revision: 1,
+      upstreamBaseUrl: `${upstream.baseUrl}/v1`,
+      apiKey: "provider-key",
+      protocolMode: "native_responses",
+      model: "model-a",
+      privacyMasking: { ...masking, words: [value] },
+    });
+
+    const response = await requestGateway(gateway, lease.token, {
+      model: "model-a",
+      input: value,
+      stream,
+    });
+
+    expect(response.status).toBe(200);
+    const expected = { output: [{ type: tool, arguments: expectedArguments }] };
+    if (!stream) {
+      expect(await response.json()).toMatchObject(expected);
+      return;
+    }
+    const events = await readSse(response);
+    const restoredArguments = events
+      .filter((entry) => entry.event === deltaEvent)
+      .map(({ data }) => data.delta)
+      .join("");
+    expect(restoredArguments).toBe(expectedArguments);
+    expect(events.at(-1)).toMatchObject({
+      event: "response.completed",
+      data: { response: expected },
+    });
+  });
+
+  it("delivers interleaved tool deltas in order when a literal prefix fills the restore queue", async () => {
+    const value = "Nightjar";
+    const deltaEvent = "response.function_call_arguments.delta";
+    const otherArguments = JSON.stringify({ output: "fixture ".repeat(40) });
+    const upstream = await startUpstream(async (request, response) => {
+      const placeholder = placeholderIn(await readJson(request));
+      if (placeholder === null) throw new Error("expected a masked value");
+
+      response.writeHead(200, { "content-type": "text/event-stream" });
+      let index = 0;
+      const writeDelta = (item: string, delta: string) => {
+        index++;
+        writeSse(response, deltaEvent, {
+          type: deltaEvent,
+          item_id: item,
+          sequence_number: index,
+          delta,
+        });
+      };
+      writeDelta("template", '{"template":"{{ ');
+      for (const delta of otherArguments) writeDelta("other", delta);
+      writeDelta("template", 'name }}"}');
+
+      const start = placeholder.slice(0, 6);
+      writeDelta("restored", '{"value":"' + start);
+      writeDelta("restored", placeholder.slice(start.length) + '"}');
+      writeSse(response, "response.completed", {
+        type: "response.completed",
+        response: { id: "completed", status: "completed", output: [] },
+      });
+      response.end();
+    });
+    const gateway = await startGateway();
+    const lease = gateway.issueLease({
+      ...leaseMetering,
+      conversationId: "interleaved-tool-template",
+      revision: 1,
+      upstreamBaseUrl: upstream.baseUrl + "/v1",
+      apiKey: "provider-key",
+      protocolMode: "native_responses",
+      model: "model-a",
+      privacyMasking: { ...masking, words: [value] },
+    });
+    const response = await requestGateway(gateway, lease.token, {
+      model: "model-a",
+      input: value,
+      stream: true,
+    });
+
+    const events = await readSse(response);
+    expect(events.at(-1)?.event).toBe("response.completed");
+    const deltas = events.filter(({ event }) => event === deltaEvent);
+    expect(deltas.map(({ data }) => data.sequence_number)).toEqual(
+      Array.from({ length: otherArguments.length + 4 }, (_, index) => index + 1),
+    );
+    const argumentsFor = (itemId: string) => deltas
+      .filter(({ data }) => data.item_id === itemId)
+      .map(({ data }) => data.delta)
+      .join("");
+    expect(argumentsFor("template")).toBe('{"template":"{{ name }}"}');
+    expect(argumentsFor("other")).toBe(otherArguments);
+    expect(argumentsFor("restored")).toBe(JSON.stringify({ value }));
   });
 
   it("restores a placeholder split between two native stream deltas", async () => {

@@ -73,6 +73,95 @@ describe("i18n resources", () => {
   )
 
   it.each(supportedLanguages)(
+    "translates initial setup and keeps step interpolation and Chinese fallback in %s",
+    (locale) => {
+      const fallback = i18n.cloneInstance({ forkResourceStore: true })
+      if (locale !== "zh-CN")
+        fallback.removeResourceBundle(locale, "translation")
+      for (const [key, source] of leafEntries(zhCN.initialize, "initialize")) {
+        const translation = i18n.getResource(locale, "translation", key)
+        expect(translation, key).toBeTypeOf("string")
+        expect(interpolationTokens(translation), key).toEqual(
+          interpolationTokens(source)
+        )
+        if (locale !== "zh-CN") expect(translation, key).not.toBe(source)
+        expect(fallback.t(key, { lng: locale })).toBe(source)
+      }
+    }
+  )
+
+  it.each(supportedLanguages)(
+    "localizes runtime updates and falls back to Chinese in %s",
+    (locale) => {
+      const fallback = i18n.cloneInstance({ forkResourceStore: true })
+      if (locale !== "zh-CN") fallback.removeResourceBundle(locale, "translation")
+      for (const [key, source] of leafEntries(zhCN.admin.agentRuntime, "admin.agentRuntime")) {
+        const translation = i18n.getResource(locale, "translation", key)
+        expect(translation, key).toBeTypeOf("string")
+        expect(interpolationTokens(translation), key).toEqual(interpolationTokens(source))
+        if (locale !== "zh-CN") expect(translation, key).not.toBe(source)
+        expect(fallback.t(key, { lng: locale })).toBe(source)
+      }
+    }
+  )
+
+  it.each(supportedLanguages)(
+    "localizes goal budget actions in %s and falls back to Chinese",
+    (locale) => {
+      const fallback = i18n.cloneInstance({ forkResourceStore: true })
+      if (locale !== "zh-CN") fallback.removeResourceBundle(locale, "translation")
+      for (const key of [
+        "editAndPauseDescription",
+        "budgetExhausted",
+        "resumeAfterTurn",
+        "resuming",
+        "clearManagedDescription",
+        "budgetHint",
+        "invalidBudget",
+      ]) {
+        const path = `conversation.goal.${key}`
+        const values = { used: "800", max: "900" }
+        const chinese = i18n.t(path, { lng: "zh-CN", ...values })
+        const translated = i18n.t(path, { lng: locale, ...values })
+        expect(translated, path).not.toBe(path)
+        if (locale !== "zh-CN") expect(translated, path).not.toBe(chinese)
+        expect(fallback.t(path, { lng: locale, ...values })).toBe(chinese)
+      }
+    }
+  )
+
+  it.each(supportedLanguages)(
+    "names the conversation Agent in %s with Chinese fallback",
+    (locale) => {
+      const key = "conversation.agentLabel"
+      const options = { lng: locale, agent: "DeepSeek Harness" }
+      expect(i18n.getResource(locale, "translation", key)).toContain("{{agent}}")
+      expect(i18n.t(key, options)).toContain(options.agent)
+      const fallback = i18n.cloneInstance({ forkResourceStore: true })
+      if (locale !== "zh-CN") fallback.removeResourceBundle(locale, "translation")
+      expect(fallback.t(key, options)).toBe("会话 Agent · DeepSeek Harness")
+    }
+  )
+
+  it.each(supportedLanguages)(
+    "translates the default Agent settings in %s with Chinese fallback",
+    (locale) => {
+      const fallback = i18n.cloneInstance({ forkResourceStore: true })
+      if (locale !== "zh-CN") fallback.removeResourceBundle(locale, "translation")
+      for (const [key, chinese] of Object.entries(zhCN.admin.aiHarness)) {
+        const path = `admin.aiHarness.${key}`
+        const translated = i18n.getResource(locale, "translation", path)
+        expect(translated, path).toBeTypeOf("string")
+        expect(interpolationTokens(translated), path).toEqual(
+          interpolationTokens(chinese)
+        )
+        if (locale !== "zh-CN") expect(translated, path).not.toBe(chinese)
+        expect(fallback.t(path, { lng: locale })).toBe(chinese)
+      }
+    }
+  )
+
+  it.each(supportedLanguages)(
     "provides the Docker CPU usage labels in %s with matching interpolation and Chinese fallback",
     (locale) => {
       const labels = {
@@ -1050,28 +1139,32 @@ describe("i18n resources", () => {
     ).toBe("Model changed from GPT-5.6 Sol to GPT-5.6 Terra.")
   })
 
-  it("describes the 8–16 character password policy in plain language", () => {
-    expect(zhCN.auth.passwordPolicy).toBe(
-      "8~16 个字符，且包含大写、小写、数字和标点或符号。"
-    )
-    expect(zhCN.errors.passwordPolicy).toBe(
-      "密码需为 8~16 个字符，且包含大写、小写、数字和标点或符号。"
-    )
-    expect(enUS.auth.passwordPolicy).toBe(
-      "8–16 characters with uppercase, lowercase, a number, and punctuation or a symbol."
-    )
-    expect(enUS.errors.passwordPolicy).toBe(
-      "Password must be 8–16 characters and include uppercase, lowercase, a number, and punctuation or a symbol."
-    )
-    expect(
-      [
-        zhCN.auth.passwordPolicy,
-        zhCN.errors.passwordPolicy,
-        enUS.auth.passwordPolicy,
-        enUS.errors.passwordPolicy,
-      ].join(" ")
-    ).not.toMatch(/Unicode|code points?/iu)
-  })
+  it.each(supportedLanguages)(
+    "uses the same two-category password policy for hints and errors in %s",
+    (locale) => {
+      const message = localizedErrorMessage("PASSWORD_POLICY_VIOLATION", locale)
+      const minimum = {
+        "zh-CN": /至少包含两类/u,
+        "en-US": /at least two/u,
+        "es-ES": /al menos dos/u,
+        "pt-BR": /pelo menos dois/u,
+        "fr-FR": /au moins deux/u,
+        "ja-JP": /2種類以上/u,
+      }
+      expect(message).toMatch(minimum[locale])
+      expect(message).not.toMatch(/Unicode|code points?/iu)
+      const fallback = i18n.cloneInstance({ forkResourceStore: true })
+      fallback.removeResourceBundle(locale, "translation")
+      for (const key of ["auth.passwordPolicy", "errors.passwordPolicy"]) {
+        expect(i18n.getResource(locale, "translation", key)).toBe(message)
+        if (locale !== "zh-CN") {
+          expect(fallback.t(key, { lng: locale })).toBe(
+            localizedErrorMessage("PASSWORD_POLICY_VIOLATION", "zh-CN")
+          )
+        }
+      }
+    }
+  )
 
   it("uses general-purpose examples for custom instructions", () => {
     expect(zhCN.settings.customInstructionsPlaceholder).toBe(

@@ -127,8 +127,7 @@ export const errors = {
   authProtectionUnavailable:
     "La protection de connexion est temporairement indisponible. Réessayez plus tard.",
   sessionExpired: "Votre session a expiré. Reconnectez-vous.",
-  passwordPolicy:
-    "Le mot de passe doit comporter 8 à 16 caractères, avec une majuscule, une minuscule, un chiffre et un signe de ponctuation ou un symbole.",
+  passwordPolicy: localizedErrorMessage("PASSWORD_POLICY_VIOLATION", "fr-FR"),
   passwordEmailUnavailable:
     "Le service d’e-mail de définition ou de réinitialisation du mot de passe est temporairement indisponible. Réessayez plus tard, ou utilisez SSO ou Teams si configurés.",
   passwordResetDeliveryFailed:

@@ -1,5 +1,6 @@
 import {
   INTERACTIVE_APPLICATION_FILE_SOURCE,
+  aiHarnessKindSchema,
   diskUsageSchema,
   dockerResourceUsageSchema,
   conversationStartingTurnSchema,
@@ -70,6 +71,7 @@ import {
   clawHubSecurityStatusSchema as sharedClawHubSecurityStatusSchema,
   clawHubSkillCatalogItemSchema as sharedClawHubSkillCatalogItemSchema,
   clawHubSkillCatalogSortSchema as sharedClawHubSkillCatalogSortSchema,
+  clawHubSkillSlugSchema,
   completionNotificationFeedSchema as sharedCompletionNotificationFeedSchema,
   feishuConnectionListSchema as sharedFeishuConnectionListSchema,
   feishuConnectionSchema as sharedFeishuConnectionSchema,
@@ -322,6 +324,7 @@ const integrationStatusSchema = z
 export const bootstrapSchema = z
   .object({
     initialized: z.boolean().optional(),
+    initial_setup_required: z.boolean().optional(),
     initialization_credential_required: z.boolean().optional(),
     is_initialized: z.boolean().optional(),
     system_initialized: z.boolean().optional(),
@@ -337,6 +340,9 @@ export const bootstrapSchema = z
     registration: sharedRegistrationAvailabilitySchema.optional(),
     knowledge: z.object({ enabled: z.boolean() }).optional(),
     desktop_cloud_tasks: z.literal(true).optional(),
+    ai_harness: aiHarnessKindSchema.optional(),
+    default_ai_harness_selection_required: z.boolean().optional(),
+    default_ai_harness_inherited: z.boolean().optional(),
     smtp: integrationStatusSchema.optional(),
     auth: z
       .object({
@@ -370,6 +376,10 @@ export const bootstrapSchema = z
   }))
 
 export type BootstrapStatus = z.infer<typeof bootstrapSchema>
+
+export const initialSetupResultSchema = z.strictObject({
+  completed: z.literal(true),
+})
 
 export const registrationSettingsSchema = sharedRegistrationSettingsSchema
 export const registrationSettingsUpdateResultSchema = z.strictObject({
@@ -808,7 +818,7 @@ const clawHubCapabilityImportSourceSchema = z.strictObject({
   import_kind: z.literal("remote_files"),
   skill_id: uuidSchema,
   owner_handle: z.string().trim().min(1),
-  slug: z.string().trim().min(1),
+  slug: clawHubSkillSlugSchema,
   version: z.string().trim().min(1),
   security_status: sharedClawHubSecurityStatusSchema,
   security_has_warnings: z.boolean(),
@@ -887,6 +897,7 @@ export const conversationSchema = z
   .object({
     id: z.string(),
     title: z.string(),
+    ai_harness: aiHarnessKindSchema.optional(),
     title_source: z.enum(["generated", "fallback", "manual"]).optional(),
     archived: z.boolean().optional(),
     archive_status: z.enum(["active", "archived"]).optional(),

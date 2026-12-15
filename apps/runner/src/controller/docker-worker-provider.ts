@@ -1,4 +1,7 @@
 import { runtimeEnvironmentPath } from "@linksense/shared"
+import { AGENT_RUNTIME_VERSION } from "@linksense/ai-adapter/versions"
+import { agentMount } from "../agent-package-mount.js"
+import { agentPackageSubpath } from "./agent-packages.js"
 import { chmod, chown, lstat, mkdir, realpath, rm } from "node:fs/promises"
 import path from "node:path"
 import { isDeepStrictEqual } from "node:util"
@@ -32,6 +35,7 @@ import {
 } from "./storage-key.js"
 import type {
   WorkerAcquireInput,
+  WorkerImage,
   WorkerInstance,
   WorkerOwnerPaths,
   WorkerProvider,
@@ -124,7 +128,9 @@ type ResourceAccumulator = {
 }
 
 export class DockerWorkerProvider implements WorkerProvider {
+  private packageVersion: string = AGENT_RUNTIME_VERSION.version
   private readonly diskUsage: DiskUsageMonitor
+  private drainingRevision: string | undefined
   readonly kind = "docker" as const
   readonly capabilities: PosixWorkerProviderCapabilities = {
     isolation: "container",
@@ -144,7 +150,7 @@ export class DockerWorkerProvider implements WorkerProvider {
     | undefined
 
   constructor(
-    private readonly config: RunnerConfig,
+    private config: RunnerConfig,
     private readonly docker: DockerEngine,
     private readonly logger: Logger,
   ) {
@@ -156,6 +162,12 @@ export class DockerWorkerProvider implements WorkerProvider {
       userDataVolume: this.config.LINKSENSE_USER_DATA_VOLUME,
       cpuQuotaMode: this.config.LINKSENSE_CPU_QUOTA_MODE,
     }, signal))
+  }
+
+  configureRuntimeImages(current: WorkerImage, draining?: WorkerImage): void {
+    this.packageVersion = current.packageVersion ?? AGENT_RUNTIME_VERSION.version
+    this.config = configWithImage(this.config, current)
+    this.drainingRevision = draining?.revision
   }
 
   async initialize(): Promise<void> {
@@ -178,6 +190,14 @@ export class DockerWorkerProvider implements WorkerProvider {
     const containers = await this.docker.listManagedContainers()
     const instanceKey = controllerInstanceKey(this.config)
     const seenStorageKeys = new Set<string>()
+    // Recompute the full contract for each admitted digest. Only the image
+    // revision may differ, never the mount layout, protocol or security policy.
+    const revisions = new Map([[workerContractKey(this.config), this.config.LINKSENSE_WORKER_IMAGE_REVISION]])
+    if (this.drainingRevision) {
+      revisions.set(workerContractKey({
+        ...this.config, LINKSENSE_WORKER_IMAGE_REVISION: this.drainingRevision,
+      }), this.drainingRevision)
+    }
     const workers: WorkerInstance[] = []
     for (const container of containers) {
       if (container.Labels[INSTANCE_LABEL] !== instanceKey) continue
@@ -185,23 +205,26 @@ export class DockerWorkerProvider implements WorkerProvider {
       const ownerId = ownerIdSchema.safeParse(container.Labels[OWNER_ID_LABEL])
       const serviceSession = ownerIdSchema.optional().safeParse(container.Labels[SERVICE_SESSION_LABEL])
       const probe = container.Labels[PROBE_LABEL] === "true"
+      const revision = revisions.get(container.Labels[CONTRACT_LABEL] ?? "")
       const compatible =
         storageKey !== undefined &&
         ownerId.success && serviceSession.success &&
-        container.Labels[CONTRACT_LABEL] === workerContractKey(this.config) &&
+        revision !== undefined &&
         storageKey ===
           ownerStorageKey(
             ownerId.data,
             this.config.LINKSENSE_RUNNER_SHARED_SECRET,
             serviceSession.data,
-          ) &&
-        !seenStorageKeys.has(storageKey)
+          )
       if (probe || !compatible) {
         await this.releaseContainer(container.Id, container.State)
         continue
       }
+      if (seenStorageKeys.has(storageKey)) {
+        throw new DockerEngineError("Multiple workers occupy one storage key", 409, "state_conflict")
+      }
       seenStorageKeys.add(storageKey)
-      workers.push(toWorkerInstance(container, ownerId.data, storageKey, this.config))
+      workers.push({ ...toWorkerInstance(container, ownerId.data, storageKey, this.config), imageRevision: revision })
     }
     return workers
   }
@@ -239,14 +262,20 @@ export class DockerWorkerProvider implements WorkerProvider {
   }
 
   async acquire(input: WorkerAcquireInput): Promise<WorkerInstance> {
+    // Capture the exact image before the first await. A concurrent promotion
+    // must never make an in-flight old creation look like a new worker.
+    const config = input.probe && input.probeImage
+      ? configWithImage(this.config, input.probeImage)
+      : this.config
     const spec = buildWorkerContainerSpec(
-      this.config,
+      config,
       input.ownerId,
       input.storageKey,
       input.name,
       process.env,
       input.probe,
       input.serviceSessionId,
+      input.probeImage?.packageVersion ?? this.packageVersion,
     )
     let containerId: string
     let needsStart: boolean
@@ -291,6 +320,7 @@ export class DockerWorkerProvider implements WorkerProvider {
     }
     return {
       id: containerId,
+      imageRevision: config.LINKSENSE_WORKER_IMAGE_REVISION,
       name: input.name,
       endpoint: `http://${input.name}:${this.config.LINKSENSE_WORKER_PORT}`,
       storageKey: input.storageKey,
@@ -513,6 +543,14 @@ export class DockerWorkerProvider implements WorkerProvider {
   }
 }
 
+function configWithImage(config: RunnerConfig, image: WorkerImage): RunnerConfig {
+  return {
+    ...config,
+    LINKSENSE_WORKER_IMAGE: image.image,
+    LINKSENSE_WORKER_IMAGE_REVISION: image.revision,
+  }
+}
+
 function canRecoverContainerCreation(error: unknown): boolean {
   return error instanceof DockerEngineError && (
     error.statusCode === 409 ||
@@ -582,6 +620,7 @@ export function buildWorkerContainerSpec(
   sourceEnvironment: NodeJS.ProcessEnv = process.env,
   probe = false,
   serviceSessionId?: string,
+  packageVersion: string = AGENT_RUNTIME_VERSION.version,
 ): DockerContainerCreate {
   const validatedOwnerId = ownerIdSchema.parse(ownerId)
   const userDataRoot = path.resolve(config.LINKSENSE_USER_DATA_ROOT)
@@ -592,6 +631,7 @@ export function buildWorkerContainerSpec(
   const ownerRoot = safeChildPath(userDataRoot, environmentPath)
   const workerHome = "/home/linksense"
   const workerControlRoot = "/run/linksense-control"
+  const packages = config.LINKSENSE_AGENT_PACKAGES ? agentPackageSubpath(packageVersion) : undefined
   const ownerMount = (
     relativePath: string,
     target: string,
@@ -659,7 +699,12 @@ export function buildWorkerContainerSpec(
       LINKSENSE_MANAGED_BROWSER_ENABLED: String(
         config.LINKSENSE_MANAGED_BROWSER_ENABLED,
       ),
-      CODEX_BIN: config.CODEX_BIN,
+      LINKSENSE_AI_HARNESS: config.LINKSENSE_AI_HARNESS,
+      ...(packages ? {
+        LINKSENSE_AGENT_PACKAGES: "true",
+        CODEX_BIN: agentMount + "/codex/bin/codex",
+        LINKSENSE_DSH_BOOTSTRAP_DIR: agentMount + "/dsh",
+      } : { CODEX_BIN: config.CODEX_BIN }),
       ...allowedWorkerEnvironment(sourceEnvironment),
     }).map(([key, value]) => `${key}=${value}`),
     Labels: {
@@ -695,6 +740,9 @@ export function buildWorkerContainerSpec(
         "/dev/shm": `rw,nosuid,nodev,noexec,size=${config.LINKSENSE_WORKER_SHM_MB}m,uid=0,gid=0,mode=1777`,
       },
       Mounts: [
+        ...(packages ? [config.LINKSENSE_USER_DATA_VOLUME
+          ? volumeMount(config.LINKSENSE_USER_DATA_VOLUME, packages, agentMount, true)
+          : bindMount(safeChildPath(userDataRoot, packages), agentMount, true)] : []),
         ownerMount("home", workerHome),
         ownerMount("managed/agents", `${workerHome}/.agents`, true),
         ownerMount("control", workerControlRoot),

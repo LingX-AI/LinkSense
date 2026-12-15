@@ -31,10 +31,17 @@ Commands, resource requirements, and verification below are specific to LinkSens
 
 Check OS/architecture, Docker CLI and `docker info`, local disk availability, and
 the [deployment sizing table](https://linksense.org/doc/deploy/). On macOS, start
-Docker Desktop and use the current account **without sudo**. Its VM must report
-at least 8 GiB usable memory for Core or 10 GiB for Full, which is the
-installer's hard gate. Full's aggregate service budget is about 21 GiB, so plan
-for roughly 24 GiB and leave overhead. A 16 GiB Mac should start with Core.
+Docker Desktop and use the current account **without sudo**. Docker Engine must
+report at least 8 GiB of total memory for Core or 10 GiB for Full. A fresh
+install also checks currently available RAM inside Linux or the Docker VM.
+With default limits, leave at least 3,392 MiB available for Core or 6,144 MiB
+for Full. Full's aggregate service budget is about 21 GiB, so plan for roughly
+24 GiB and leave overhead. A 16 GiB Mac should start with Core.
+
+The installer [estimates staging space](deploy/release/HOST-ADAPTATION.md#storage-and-kernel-settings)
+from the images missing on this host. Keep the recommended SSD capacity for
+ongoing use, including user files, logs and backups. If a check fails, review
+the reported path and shortfall before retrying. Preserve existing volumes.
 
 Linux x86_64/ARM64 and macOS Intel/Apple Silicon are supported. Mirror-enabled
 installers also require `script` (included in macOS; util-linux on Linux).
@@ -117,7 +124,14 @@ proxies are configured separately. Never infer one channel works from the other.
   so the image bytes are identical. No third-party registry mirror is used by
   default. A registry response is not proof that the image layers can be
   downloaded; confirm actual Docker pull success.
-- If the company mirror and the origin both fail, verify the exact release digest
+- If your organization has a nearby [digest mirror](deploy/release/HOST-ADAPTATION.md#registry-mirrors-for-release-images),
+  set `LINKSENSE_IMAGE_MIRROR=registry.example.org/team/linksense` for both the
+  network check and the installation. Use a trusted repository containing all
+  release images by digest. Omit the protocol, credentials, tag and digest.
+  On Linux, pass `env LINKSENSE_IMAGE_MIRROR=registry.example.org/team/linksense`
+  between the `sudo` options and `sh` in the installation command below.
+  The installer falls back to the original registry for any missing image.
+- If the mirror and the origin both fail, verify the exact release digest
   with an actual pull, or pre-pull the images with Docker. Set
   `LINKSENSE_IMAGE_MIRROR=off` to use only the original registries. Never
   substitute `latest`, change the manifest digest, disable TLS, or send upstream
@@ -127,7 +141,7 @@ proxies are configured separately. Never infer one channel works from the other.
   request approval for proxy configuration. Do not change global Docker settings
   or restart Docker without approval. If every trusted route fails, report the
   failed image, registry, and whether the problem is the terminal or Docker
-  Engine; ask the user for a working proxy or trusted mirror and repository prefix.
+  Engine. Ask the user for a working proxy or trusted mirror repository.
 
 - If linksense.org itself is unreachable, the same bootstrap files are published
   on GitHub at `https://raw.githubusercontent.com/LingX-AI/linksense/main/deploy/install/`.
@@ -141,9 +155,14 @@ sudo --preserve-env=http_proxy,https_proxy,HTTP_PROXY,HTTPS_PROXY,ALL_PROXY,all_
 sh "$setup_dir/install-core.sh"
 ```
 
-The installer prints each stage with its elapsed time and mirrors Docker's
-download progress until an image completes. A new Core installation downloads
-about 2.5 GB of images; Full adds Elasticsearch and Docling for about 9 GB total.
+The installer shows elapsed time, Docker pull progress, startup, health checks
+and the stability window. The target on a Docker-ready host is **5 minutes for
+Core** and **10 minutes for Full**. Network throughput and unpacking speed
+matter. For v0.3.16, the unique compressed image layers total about 1.7 GB
+for Core and 4.5–4.8 GB for Full depending on CPU architecture. At 50 Mbps,
+downloading Full alone takes at least 12 minutes. See the
+[installer guide](deploy/release/HOST-ADAPTATION.md#downloads-and-resumable-installation)
+for cache reuse, network checks and interrupted installs.
 
 Run only the command for the current OS. For a custom install directory or port,
 pass the documented `LINKSENSE_INSTALL_DIR` / `LINKSENSE_HTTP_PORT` explicitly
@@ -152,6 +171,88 @@ The Linux command preserves only named proxy variables; it does not preserve the
 whole user environment. If sudo policy refuses this, report the blocker and have
 the host administrator configure the elevated environment's proxy. Updated Linux
 management launchers use the same proxy allowlist for diagnostics and upgrades.
+
+### Choose the agent runtime at installation
+
+For a new Core or Full installation, open the site and create the first
+administrator. Choose Codex, Pi, or DeepSeek Harness, then configure a
+default chat model and test the connection. The setup resumes from saved
+settings if interrupted. No Agent environment variable is required.
+
+The release Worker contains the shared execution service. On first use, the
+Controller downloads only the requested Agent for its Linux architecture.
+Allow outbound HTTPS to the CDN hostname in the Controller image's
+`LINKSENSE_AGENT_PACKAGE_CDN_DOMAIN` and to `github.com`,
+`release-assets.githubusercontent.com` and `objects.githubusercontent.com`.
+If the CDN is unavailable or verification fails, the Controller discards
+partial files and retries from GitHub Releases. Images without a CDN hostname
+use GitHub directly. Both sources require the same signature, version, archive
+size and SHA-256 checks. The Controller mounts the verified
+package read-only and tests startup before saving your choice. If preparation
+fails, restore connectivity and retry in the same screen. Cached packages are
+reused across restarts. No CLI or package manager setup is required on the host.
+
+All three Agents stream replies, accept follow-up messages, and can be cancelled.
+Pi and DeepSeek Harness can read and write files and run commands in the task
+workspace. All three support attachments, knowledge-base selection, file
+delivery, web search, image generation, sites, and application development.
+Actions that need an in-chat confirmation form, such as deleting or publishing
+a site, return an explicit error on Pi and DeepSeek Harness. Personal Skills,
+personal MCP servers, scheduled automations, side chats and forking still
+require Codex. DeepSeek Harness is a preview.
+
+Codex and Pi support steering and manual context compaction. In an ordinary
+running Pi task you can steer with text. A new attachment or knowledge-base
+selection requires a queued turn. To compact a Pi session, wait for a normal
+turn to finish and close any unfinished Goal. Pi keeps recent messages and
+may decline to compact short conversations. A failed compaction leaves the
+prior history available. DeepSeek Harness queues follow-ups and does not
+offer manual compaction through its current ACP session.
+
+For ordinary tasks all three Agents offer **Plan mode** and **Goal** in the
+composer. Pi uses native tool restrictions and LinkSense-managed Goal rounds.
+DeepSeek Harness uses its native Plan and Goal plugins. Plans on Pi and
+DeepSeek Harness can read the workspace and selected
+attachments and use the permitted read-only LinkSense tools. Review the
+proposal, suggest changes, or explicitly approve implementation. Skipping a
+proposal keeps Plan mode on. Exiting returns to ordinary chat without executing
+it. A Goal can run up to eight rounds per start or manual resume on these two
+Agents. The budget is checked between rounds, so a single round can exceed
+it. Edit the Goal to raise or remove its token budget. Pause, edit, and clear
+request interruption of any active Goal round. An ambiguous result requires
+attention before another round can start.
+
+After an upgrade, existing installations skip setup and retain the saved
+default, falling back to the installed `LINKSENSE_AI_HARNESS` value or Codex.
+The Controller prepares that Agent automatically. When rerunning an installer,
+preserve any existing installation override. Administrators upgrading from a
+single-Agent installation see a guide with the current default and a link to
+settings. Closing the guide or following the link dismisses it for that
+administrator in that browser without changing the default. Switch under
+**Settings → Administration → Default Agent**. New tasks use the new default.
+Existing tasks keep their original Agent and download its package if needed.
+
+### Update the Agent runtime
+
+On a Docker installation with a trusted runtime signing key, open **Settings →
+Administration → Default Agent** to review component changes, install a verified
+runtime or return to the previous compatible version. The Controller checks for
+updates every six hours by default. Automatic installation is opt-in. Before a
+change or rollback it verifies the target packages for previously installed Agents. New
+workers use the verified image while existing workspaces finish their tasks
+before switching. A rollback also turns off automatic installation.
+
+Repairing the same product image restores the selected runtime. A product
+upgrade with a new bundled Worker digest starts with that product's runtime
+and retains the update preferences. Older installations need a product upgrade
+to gain this feature. Host development and installations without a verification
+key display the bundled versions in read-only mode.
+
+Host development (`pnpm dev:host`) offers the same three Agents. On first start
+it installs the pinned DeepSeek Harness version under
+`LINKSENSE_USER_DATA_ROOT/.dsh-runtime` and reuses it while the pin is unchanged.
+That runtime runs as your own user without container isolation, like every
+other host worker.
 
 The installer pulls pinned images, initializes the selected deployment, starts
 services, runs readiness checks, and prints the real address and initialization
@@ -196,8 +297,9 @@ This path is for development; production uses verified release images.
 The user creates the first administrator with the initialization credential and
 configures at least one model channel in the administration UI. Link to the
 [first task guide](apps/docs/docs/user-guide/getting-started/first-task.md).
-Provider validation should cover a short chat and a task with tools; only run
-provider-backed requests when authorized, as they can incur charges.
+Provider validation should cover a short chat and a follow-up; for Codex, also
+run a task with tools. Only run provider-backed requests when authorized, as
+they can incur charges.
 
 Return a concise report with:
 

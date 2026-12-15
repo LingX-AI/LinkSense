@@ -6,7 +6,10 @@ import { pathToFileURL } from "node:url"
 
 export const installerTestFiles = [
   "scripts/installer-entrypoints.test.mjs",
+  "scripts/installer-events.test.mjs",
   "scripts/installer-host.test.mjs",
+  "scripts/installer-efficiency.test.mjs",
+  "scripts/installer-backup.test.mjs",
   "scripts/installer-image-pull.test.mjs",
   "scripts/installer-runtime-regressions.test.mjs",
   "scripts/release-installation-smoke.test.mjs",
@@ -21,6 +24,8 @@ export async function runPlatformTests(reportDirectory, files = installerTestFil
     dockerRuntimeTested: false,
     sourceSha: process.env.GITHUB_SHA,
     platform: process.platform, architecture: process.arch,
+    // The full suite can exceed five minutes on hosted Intel Macs. Keep each fixture's own deadline.
+    timeoutMs: process.platform === "darwin" && process.arch === "x64" ? 10 * 60_000 : 5 * 60_000,
     kernel: release(), osVersion: version(), node: process.version,
     runnerImage: process.env.ImageOS, runnerImageVersion: process.env.ImageVersion,
     containerImage: process.env.LINKSENSE_TEST_IMAGE,
@@ -30,7 +35,7 @@ export async function runPlatformTests(reportDirectory, files = installerTestFil
   const environment = { ...process.env }
   delete environment.NODE_TEST_CONTEXT
   const result = spawnSync(process.execPath, ["--test", "--test-concurrency=2", "--test-reporter=tap", ...files], {
-    env: environment, encoding: "utf8", timeout: 300000, maxBuffer: 16 * 1024 * 1024,
+    env: environment, encoding: "utf8", timeout: report.timeoutMs, maxBuffer: 16 * 1024 * 1024,
   })
   const output = (result.stdout ?? "") + (result.stderr ?? "")
   process.stdout.write(output)

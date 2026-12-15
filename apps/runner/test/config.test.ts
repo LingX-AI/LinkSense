@@ -33,6 +33,7 @@ describe("parseRunnerConfig", () => {
     })
 
     expect(config.LINKSENSE_AGENTS_TEMPLATE_VERSION).toBe("7")
+    expect(config.LINKSENSE_AI_HARNESS).toBe("codex")
     expect(config).not.toHaveProperty("LINKSENSE_CODEX_MODEL")
     expect(config.LINKSENSE_PNPM_VERSION).toBe("12.25.1")
     expect(config.LINKSENSE_PYTHON_PACKAGE_INDEX_URL).toBe(
@@ -69,6 +70,66 @@ describe("parseRunnerConfig", () => {
         LINKSENSE_CODEX_MODEL: "legacy-model",
       }),
     ).not.toHaveProperty("LINKSENSE_CODEX_MODEL")
+  })
+
+  it("accepts only the supported installation harnesses", () => {
+    for (const harness of ["codex", "pi", "dsh"] as const) {
+      expect(
+        parseRunnerConfig({
+          ...baseEnvironment,
+          LINKSENSE_AI_HARNESS: harness,
+          ...(harness === "dsh" ? { LINKSENSE_RUNNER_MODE: "controller" } : {}),
+        }).LINKSENSE_AI_HARNESS,
+      ).toBe(harness)
+    }
+    for (const harness of ["", "Codex", "claude"]) {
+      expect(() =>
+        parseRunnerConfig({
+          ...baseEnvironment,
+          LINKSENSE_AI_HARNESS: harness,
+        }),
+      ).toThrow()
+    }
+  })
+
+  it("accepts DSH in every runner mode and keeps its runtime location configurable", () => {
+    const dshEnvironments = [
+      { ...baseEnvironment, LINKSENSE_AI_HARNESS: "dsh" },
+      {
+        ...baseEnvironment,
+        LINKSENSE_AI_HARNESS: "dsh",
+        LINKSENSE_RUNNER_MODE: "worker",
+        LINKSENSE_WORKER_OWNER_ID: "01900000-0000-7000-8000-000000000001",
+      },
+      {
+        ...baseEnvironment,
+        NODE_ENV: "development",
+        LINKSENSE_AI_HARNESS: "dsh",
+        LINKSENSE_RUNNER_MODE: "controller",
+        LINKSENSE_RUNNER_HOST: "127.0.0.1",
+        LINKSENSE_WORKER_PROVIDER: "local-process",
+      },
+    ]
+    for (const environment of dshEnvironments) {
+      expect(parseRunnerConfig(environment)).toMatchObject({
+        LINKSENSE_AI_HARNESS: "dsh",
+        LINKSENSE_DSH_BOOTSTRAP_DIR: "/opt/linksense/dsh",
+      })
+    }
+
+    expect(
+      parseRunnerConfig({
+        ...baseEnvironment,
+        LINKSENSE_DSH_BOOTSTRAP_DIR: " /srv/linksense/dsh-runtime ",
+      }).LINKSENSE_DSH_BOOTSTRAP_DIR,
+    ).toBe("/srv/linksense/dsh-runtime")
+
+    expect(() =>
+      parseRunnerConfig({
+        ...baseEnvironment,
+        LINKSENSE_DSH_BOOTSTRAP_DIR: "relative/dsh",
+      }),
+    ).toThrow("absolute_directory_required")
   })
 
   it("can explicitly disable the managed browser runtime", () => {

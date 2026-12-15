@@ -228,7 +228,7 @@ model MarketplaceRelease {
 
 model ClawHubSkill {
   id                        String    @id @default(uuid()) @db.Uuid
-  slug                      String    @db.VarChar(240)
+  slug                      String    @db.VarChar(500)
   displayName               String    @map("display_name") @db.VarChar(1000)
   summary                   String?   @db.Text
   topicsJson                Json      @default("[]") @map("topics_json") @db.JsonB
@@ -300,7 +300,7 @@ model ClawHubSyncRun {
 model ClawHubSkillSyncStaging {
   runId                     String    @map("run_id") @db.Uuid
   ownerHandle               String    @map("owner_handle") @db.VarChar(240)
-  slug                      String    @db.VarChar(240)
+  slug                      String    @db.VarChar(500)
   displayName               String    @map("display_name") @db.VarChar(1000)
   summary                   String?   @db.Text
   topicsJson                Json      @default("[]") @map("topics_json") @db.JsonB
@@ -910,6 +910,7 @@ model Conversation {
   codexThreadId                   String?   @unique(map: "conversations_codex_thread_id_key") @map("codex_thread_id") @db.Text
   agentsTemplateVersion           String?   @map("agents_template_version") @db.VarChar(80)
   collaborationMode               String    @default("default") @map("collaboration_mode") @db.VarChar(24)
+  aiHarness                       String    @default("codex") @map("ai_harness") @db.VarChar(16)
   runtimeGeneration               String    @map("runtime_generation") @db.Uuid
   preferredModel                  String?   @map("preferred_model") @db.VarChar(240)
   lastTurnStatus                  String?   @map("last_turn_status") @db.VarChar(32)
@@ -960,8 +961,10 @@ model ConversationForkCounter {
 model ConversationGoal {
   conversationId  String   @id @map("conversation_id") @db.Uuid
   ownerId         String   @map("owner_id") @db.Uuid
-  codexThreadId   String   @unique(map: "conversation_goals_codex_thread_id_key") @map("codex_thread_id") @db.Text
+  codexThreadId   String?  @unique(map: "conversation_goals_codex_thread_id_key") @map("codex_thread_id") @db.Text
   activeTurnId    String?  @map("active_turn_id") @db.Uuid
+  managedRounds   Int      @default(0) @map("managed_rounds")
+  continuationAfterTurnId String? @map("continuation_after_turn_id") @db.Uuid
   objective       String   @db.Text
   status          String   @db.VarChar(32)
   tokenBudget     BigInt?  @map("token_budget") @db.BigInt
@@ -1006,8 +1009,8 @@ model ConversationTurn {
   conversationId         String    @map("conversation_id") @db.Uuid
   sequenceNo             Int       @map("sequence_no")
   submittedBy            String    @map("submitted_by") @db.Uuid
-  codexThreadId          String    @map("codex_thread_id") @db.Text
-  codexTurnId            String    @map("codex_turn_id") @db.Text
+  codexThreadId          String?   @map("codex_thread_id") @db.Text
+  codexTurnId            String?   @map("codex_turn_id") @db.Text
   status                 String    @db.VarChar(32)
   taskKind               String    @default("turn") @map("task_kind") @db.VarChar(32)
   collaborationMode      String    @default("default") @map("collaboration_mode") @db.VarChar(24)
@@ -1069,6 +1072,7 @@ model ConversationTurnStartIntent {
   ownerId                        String    @map("owner_id") @db.Uuid
   conversationId                 String    @unique(map: "conversation_turn_start_intents_conversation_id_key") @map("conversation_id") @db.Uuid
   runtimeGeneration              String    @map("runtime_generation") @db.Uuid
+  aiHarness                      String    @default("codex") @map("ai_harness") @db.VarChar(16)
   capabilityGeneration           String    @map("capability_generation") @db.VarChar(64)
   mcpGeneration                  String    @default("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855") @map("mcp_generation") @db.VarChar(64)
   model                          String?   @db.VarChar(240)
@@ -1094,6 +1098,7 @@ model ConversationTurnStartIntent {
   idempotencyKey                 String?   @map("idempotency_key") @db.VarChar(120)
   preservesStagedAttachments     Boolean   @default(false) @map("preserves_staged_attachments")
   pendingRequestId               String?   @map("pending_request_id") @db.Uuid
+  approvedPlanText               String?   @map("approved_plan_text") @db.Text
   planReviewId                   String?   @unique(map: "conversation_turn_start_intents_plan_review_key") @map("plan_review_id") @db.Uuid
   planReviewAction               String?   @map("plan_review_action") @db.VarChar(24)
   regenerationJson               Json?     @map("regeneration_json") @db.JsonB
@@ -1151,7 +1156,7 @@ model ConversationPlanReview {
   ownerId        String    @map("owner_id") @db.Uuid
   sourceTurnId   String    @unique(map: "conversation_plan_reviews_source_turn_key") @map("source_turn_id") @db.Uuid
   planMessageId  String    @unique(map: "conversation_plan_reviews_plan_message_key") @map("plan_message_id") @db.Uuid
-  codexItemId    String    @map("codex_item_id") @db.Text
+  codexItemId    String?   @map("codex_item_id") @db.Text
   status         String    @db.VarChar(24)
   decision       String?   @db.VarChar(24)
   followUpTurnId String?   @unique(map: "conversation_plan_reviews_follow_up_turn_key") @map("follow_up_turn_id") @db.Uuid

@@ -259,6 +259,16 @@ describe("API response contracts", () => {
     expect(capabilityImportPreviewSchema.parse(preview).source).toEqual(
       preview.source
     )
+    const source = { ...preview.source, slug: "s".repeat(500) }
+    expect(
+      capabilityImportPreviewSchema.parse({ ...preview, source }).source
+    ).toEqual(source)
+    expect(
+      capabilityImportPreviewSchema.safeParse({
+        ...preview,
+        source: { ...source, slug: source.slug + "s" },
+      }).success
+    ).toBe(false)
   })
 
   it("normalizes the canonical bootstrap authentication shape", () => {
@@ -316,6 +326,12 @@ describe("API response contracts", () => {
     expect(
       bootstrapSchema.safeParse({ knowledge: { enabled: "false" } }).success
     ).toBe(false)
+  })
+
+  it("rejects a runtime outside the supported bootstrap contract", () => {
+    expect(bootstrapSchema.safeParse({ ai_harness: "other" }).success).toBe(
+      false
+    )
   })
 
   it("normalizes current user token usage summaries", () => {

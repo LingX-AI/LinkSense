@@ -234,7 +234,9 @@ export const errorMessages: Record<ErrorCode, string> = {
   TURN_START_CLOSED: "前の送信は終了しています。このリクエストは実行されていません。再送信してください。",
   RUNNER_UNAVAILABLE: "実行サービスを利用できません。しばらくしてから再試行してください。",
   RUNNER_OPERATION_UNCERTAIN: "Macでこの操作が実行されたかはまだ確認できていません。再送信する前に、状態が更新されるまでお待ちください。",
-
+  AI_HARNESS_UNSUPPORTED: "設定されている AI 実行環境は、この操作に対応していません。",
+  AI_HARNESS_SELECTION_REQUIRED: "タスクを作成する前に、既定のエージェントを選択してください。",
+  AI_HARNESS_TURN_FAILED: "AI の実行が完了しませんでした。保存された内容を確認してから続行してください。",
   DEPLOYMENT_STOPPED: "システム更新のため、このタスクを停止しました。既存の内容は保持されています。進行状況を確認してから手動で続行してください。",
   EXECUTION_SERVICE_INCOMPATIBLE: "実行サービスのバージョンに互換性がありません。しばらくしてから再試行し、問題が続く場合は管理者にお問い合わせください。",
   AUTH_INVALID_CREDENTIALS: "メールアドレスまたはパスワードが正しくありません。",
@@ -242,7 +244,7 @@ export const errorMessages: Record<ErrorCode, string> = {
   AUTH_LOGIN_PROTECTION_UNAVAILABLE: "ログイン保護を一時的に利用できません。しばらくしてから再試行してください。",
   AUTH_SESSION_EXPIRED: "セッションの有効期限が切れました。再度ログインしてください。",
   AUTH_CROSS_ORIGIN_REQUEST_FORBIDDEN: "リクエスト元を確認できませんでした。このアプリケーションから再試行してください。",
-  PASSWORD_POLICY_VIOLATION: "パスワードは 8～16 文字で、大文字、小文字、数字、句読点または記号を含めてください。",
+  PASSWORD_POLICY_VIOLATION: "パスワードは8～16文字で、大文字・小文字・数字・句読点や記号の4種類のうち、2種類以上を組み合わせてください。",
   PASSWORD_RESET_REQUEST_ACCEPTED: "対象となるアカウントのメールアドレスであれば、パスワード設定・再設定用のメールを送信します。",
   PASSWORD_RESET_PROTECTION_UNAVAILABLE: "パスワードリクエストの保護機能を一時的に利用できません。しばらくしてから再試行してください。",
   PASSWORD_EMAIL_UNAVAILABLE: "パスワード設定・再設定のメールサービスを一時的に利用できません。しばらくしてから再試行するか、設定済みの場合は SSO または Teams を利用してください。",
@@ -295,6 +297,9 @@ export const errorMessages: Record<ErrorCode, string> = {
 
 export const auditMessages = {
   actions: {
+    default_ai_harness_selected: "既定のエージェントを選択",
+    initial_setup_completed: "初期設定が完了しました",
+    agent_runtime_action_requested: "エージェントのランタイム管理をリクエスト",
     web_search_settings_updated: "ウェブ検索設定を更新",
     organization_memory_settings_updated: "組織メモリの設定を更新",
     organization_memory_proposal_submitted: "組織メモリの提案を提出",

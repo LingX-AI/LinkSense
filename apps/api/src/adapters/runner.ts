@@ -4,14 +4,27 @@ import { diskUsageSchema, dockerResourceUsageSchema, runtimePlacementSchema, run
 import type { AppConfig } from "../config.js";
 import { AppError } from "../lib/errors.js";
 import {
+  agentRuntimeStatusSchema,
+  agentPackageProgressSchema,
+  prepareAgentPackageSchema,
+  type AgentPackageProgress,
+  type AgentRuntimeAction,
+  type AgentRuntimeStatus,
+  aiHarnessKindSchema,
+  runtimeAiHarnessHeader,
   runtimeWorkspaceHeader,
   runnerRequestIdHeader,
   workerColdStartTimeoutMs,
   codexModelReasoningCatalogSchema,
   personalizationSettingsSchema,
   resetMemoriesResultSchema,
+  runnerHarnessStatusInputSchema,
+  runnerHarnessStatusSchema,
+  runnerStartResultSchema,
   runnerTurnInterruptResultSchema,
+  RUNNER_HARNESS_MISMATCH,
   RUNNER_TURN_START_CONTRACT_VERSION,
+  type AiHarnessKind,
   type ModelProviderProtocolMode,
   type ModelTokenPricing,
   type MemoryExtractionRuntime,
@@ -30,12 +43,16 @@ import {
   type RunnerTurnInterruptResult,
   type RuntimeMcpServer,
   type RunnerCodexGoal,
+  type RunnerHarnessStatus,
+  type RunnerHarnessStatusInput,
   type RunnerKnowledgeBaseSelection,
+  type RunnerStartResult,
 } from "@linksense/shared";
 import { z } from "zod";
 import pRetry from "p-retry";
 import { Agent } from "undici";
 import { currentTaskRequestId } from "../lib/task-latency.js";
+import { fetchWithUndici } from "../lib/undici-fetch.js";
 
 const START_OPERATION_WAIT_LIMIT_MS = 60_000;
 const RUNNER_REQUEST_TIMEOUT_MS = 15_000;
@@ -61,10 +78,15 @@ const runnerWorkerProviderSchema = z.discriminatedUnion("kind", [
 
 const runnerHealthSchema = z.strictObject({
   status: z.enum(["available", "unavailable"]),
+  ai_harness: aiHarnessKindSchema.optional(),
+  available_ai_harnesses: z.array(aiHarnessKindSchema).optional(),
+  downloadable_ai_harnesses: z.array(aiHarnessKindSchema).optional(),
   checked_at: z.string(),
   workspace: runnerComponentSchema,
   codex_home: runnerComponentSchema,
   codex_app_server: runnerComponentSchema.extend({ cached: z.boolean() }),
+  model_catalog: codexModelReasoningCatalogSchema.optional(),
+  user_processes: z.number().int().nonnegative().optional(),
   running_turns: z.number().int().nonnegative(),
   app_server_processes: z.number().int().nonnegative(),
   concurrency_limit: z.number().int().positive(),
@@ -145,11 +167,7 @@ const runnerStartOperationSchema = z.discriminatedUnion("status", [
   runnerStartOperationBaseSchema.extend({ status: z.literal("starting") }),
   runnerStartOperationBaseSchema.extend({
     status: z.literal("succeeded"),
-    result: z.strictObject({
-      codexThreadId: z.string().min(1),
-      codexTurnId: z.string().min(1),
-      goal: runnerCodexGoalSchema.optional(),
-    }),
+    result: runnerStartResultSchema,
   }),
   runnerStartOperationBaseSchema.extend({
     status: z.literal("failed"),
@@ -165,7 +183,8 @@ const runnerSteerOperationBaseSchema = z.strictObject({
   operationId: z.uuid(),
   conversationId: z.uuid(),
   projectionTurnId: z.uuid(),
-  expectedCodexTurnId: z.string().min(1),
+  expectedCodexTurnId: z.string().min(1).optional(),
+  harness: z.literal("pi").optional(),
   createdAt: z.iso.datetime(),
   updatedAt: z.iso.datetime(),
 });
@@ -174,7 +193,10 @@ const runnerSteerOperationSchema = z.discriminatedUnion("status", [
   runnerSteerOperationBaseSchema.extend({ status: z.literal("starting") }),
   runnerSteerOperationBaseSchema.extend({
     status: z.literal("succeeded"),
-    result: z.strictObject({ codexTurnId: z.string().min(1) }),
+    result: z.union([
+      z.strictObject({ codexTurnId: z.string().min(1) }),
+      z.strictObject({ turnId: z.uuid() }),
+    ]),
   }),
   runnerSteerOperationBaseSchema.extend({
     status: z.literal("failed"),
@@ -213,6 +235,7 @@ export type RunnerModelProviderRuntime = {
 export type RunnerStartInput = {
   conversationId: string;
   projectionTurnId: string;
+  harness?: AiHarnessKind;
   appServerProcessLimit: number;
   operationKind?: "turn" | "compact";
   eventProjectionTurnId?: string;
@@ -236,6 +259,7 @@ export type RunnerStartInput = {
   context: {
     userInput: string;
     approvedPlanImplementation?: true;
+    approvedPlanText?: string;
     requireFinalResponse?: boolean;
     automationExecution?: true;
     applicationInstructions?: string;
@@ -265,9 +289,19 @@ export type RunnerSteerInput = {
   operationId: string;
   projectionTurnId: string;
   ownerId: string;
-  expectedCodexTurnId: string;
   text: string;
-};
+} & ({ expectedCodexTurnId: string } | { harness: "pi" });
+
+function assertSteerOperationIdentity(input: RunnerSteerInput, operation: RunnerSteerOperation): void {
+  if (
+    operation.operationId !== input.operationId ||
+    operation.conversationId !== input.conversationId ||
+    operation.projectionTurnId !== input.projectionTurnId ||
+    ("harness" in input
+      ? operation.harness !== input.harness || operation.expectedCodexTurnId !== undefined
+      : operation.harness !== undefined || operation.expectedCodexTurnId !== input.expectedCodexTurnId)
+  ) throw new RunnerSteerOperationUncertainError();
+}
 
 export type RunnerReconcileInput = {
   conversationId: string;
@@ -395,7 +429,7 @@ export class RunnerClient {
   }
   constructor(
     private readonly config: AppConfig,
-    private readonly resolveWorkspace?: (ownerId: string, conversationId: string) => Promise<RuntimePlacement | null>,
+    private readonly resolveWorkspace?: (ownerId: string, conversationId: string) => Promise<(RuntimePlacement & { aiHarness?: AiHarnessKind }) | null>,
   ) {
     this.coldStartDispatcher = new Agent({ headersTimeout: this.coldStartTimeoutMs });
   }
@@ -408,10 +442,17 @@ export class RunnerClient {
     const conversationId = /^\/conversations\/([0-9a-f-]{36})(?:\/|$)/iu.exec(pathname)?.[1];
     if (!ownerId || !conversationId) return {};
     const resolved = await this.resolveWorkspace?.(ownerId, conversationId);
-    const selected = workspacePath === undefined ? resolved : { workspacePath, ...(serviceSessionId ? { serviceSessionId } : {}) };
+    const selected = workspacePath === undefined
+      ? resolved
+      : { workspacePath, ...(serviceSessionId ? { serviceSessionId } : {}) };
     if (selected == null) return {};
-    const placement = runtimePlacementSchema.parse(selected);
-    return { [runtimeWorkspaceHeader]: placement.workspacePath, ...(placement.serviceSessionId ? { [runtimeServiceSessionHeader]: placement.serviceSessionId } : {}) };
+    const { workspacePath: path, serviceSessionId: sessionId } = selected;
+    const placement = runtimePlacementSchema.parse({ workspacePath: path, serviceSessionId: sessionId });
+    return {
+      [runtimeWorkspaceHeader]: placement.workspacePath,
+      ...(placement.serviceSessionId ? { [runtimeServiceSessionHeader]: placement.serviceSessionId } : {}),
+      ...(resolved?.aiHarness ? { [runtimeAiHarnessHeader]: resolved.aiHarness } : {}),
+    };
   }
 
   /**
@@ -450,7 +491,8 @@ export class RunnerClient {
       if (
         error instanceof RunnerHttpError &&
         (error.errorCode === "RUNNER_TURN_START_INVALID" ||
-          error.errorCode === "RUNNER_CONTRACT_MISMATCH")
+          error.errorCode === "RUNNER_CONTRACT_MISMATCH" ||
+          error.errorCode === RUNNER_HARNESS_MISMATCH)
       ) {
         throw new AppError("EXECUTION_SERVICE_INCOMPATIBLE");
       }
@@ -487,7 +529,7 @@ export class RunnerClient {
     throw new AppError("RUNNER_UNAVAILABLE");
   }
 
-  async startTurn(input: RunnerStartInput): Promise<Extract<RunnerStartOperation, { status: "succeeded" }>["result"]> {
+  async startTurn(input: RunnerStartInput): Promise<RunnerStartResult> {
     const waitDeadline = Date.now() + START_OPERATION_WAIT_LIMIT_MS;
     const { conversationId } = input;
     let operation = await this.acceptStartTurn(input);
@@ -586,7 +628,7 @@ export class RunnerClient {
 
   async prewarmWorker(ownerId: string): Promise<void> {
     try {
-      const response = await fetch(
+      const response = await fetchWithUndici(
         new URL("/workers/prewarm", this.config.runnerUrl),
         {
           method: "POST",
@@ -621,7 +663,7 @@ export class RunnerClient {
 
   async inspectPrewarmedConversation(conversationId: string, ownerId: string) {
     try {
-      const response = await fetch(
+      const response = await fetchWithUndici(
         new URL(
           `/conversations/${conversationId}/runtime/prewarm`,
           this.config.runnerUrl,
@@ -648,7 +690,7 @@ export class RunnerClient {
 
   async inspectRuntime(conversationId: string, ownerId: string, placement?: RuntimePlacement) {
     try {
-      const response = await fetch(
+      const response = await fetchWithUndici(
         new URL(
           `/conversations/${conversationId}/runtime`,
           this.config.runnerUrl,
@@ -673,20 +715,20 @@ export class RunnerClient {
     }
   }
 
-  async steer(input: RunnerSteerInput): Promise<{ turnId: string }> {
+  async steer(input: RunnerSteerInput, mode: "submit" | "inspect" = "submit"): Promise<{ turnId: string }> {
     const waitDeadline = Date.now() + START_OPERATION_WAIT_LIMIT_MS;
     const { conversationId, ...steerBody } = input;
     const startPath = `/conversations/${conversationId}/turns/steer`;
     const operationPath = `${startPath}/${input.operationId}`;
     let operation: RunnerSteerOperation;
     try {
-      operation = await this.requestSteerOperation(
-        startPath,
-        "POST",
-        input.ownerId,
-        steerBody,
-      );
+      operation = mode === "inspect"
+        ? await this.requestSteerOperation(operationPath, "GET", input.ownerId)
+        : await this.requestSteerOperation(startPath, "POST", input.ownerId, steerBody);
     } catch (error) {
+      // A saved reservation may already have been delivered. A missing status
+      // cannot prove it is safe to let this text advance as a new turn.
+      if (mode === "inspect") throw new RunnerSteerOperationUncertainError();
       if (
         error instanceof RunnerHttpError &&
         error.status === 409 &&
@@ -705,7 +747,10 @@ export class RunnerClient {
           operationPath,
           input.ownerId,
         );
-        if (!queried) throw new AppError("TURN_STEER_REQUEST_FAILED");
+        if (!queried) {
+          if ("harness" in input) throw new RunnerSteerOperationUncertainError();
+          throw new AppError("TURN_STEER_REQUEST_FAILED");
+        }
         operation = queried;
       } catch (queryError) {
         if (queryError instanceof AppError) throw queryError;
@@ -714,6 +759,7 @@ export class RunnerClient {
     }
 
     let consecutiveQueryFailures = 0;
+    assertSteerOperationIdentity(input, operation);
     while (operation.status === "starting") {
       if (Date.now() >= waitDeadline) {
         throw new RunnerSteerOperationUncertainError();
@@ -725,6 +771,7 @@ export class RunnerClient {
           input.ownerId,
         );
         if (!queried) throw new RunnerSteerOperationUncertainError();
+        assertSteerOperationIdentity(input, queried);
         operation = queried;
         consecutiveQueryFailures = 0;
       } catch (error) {
@@ -742,6 +789,15 @@ export class RunnerClient {
     }
 
     if (operation.status === "succeeded") {
+      if ("harness" in input) {
+        if (!("turnId" in operation.result) || operation.result.turnId !== input.projectionTurnId) {
+          throw new RunnerSteerOperationUncertainError();
+        }
+        return operation.result;
+      }
+      if (!("codexTurnId" in operation.result) || operation.result.codexTurnId !== input.expectedCodexTurnId) {
+        throw new RunnerSteerOperationUncertainError();
+      }
       return { turnId: operation.result.codexTurnId };
     }
     if (operation.status === "uncertain") {
@@ -782,6 +838,18 @@ export class RunnerClient {
     const parsed = runnerTurnInterruptResultSchema.safeParse(result);
     if (!parsed.success) throw new AppError("RUNNER_UNAVAILABLE");
     return parsed.data;
+  }
+
+  async readHarnessTurnState(
+    input: RunnerHarnessStatusInput & { conversationId: string },
+  ): Promise<RunnerHarnessStatus> {
+    const { conversationId, ...body } = input;
+    return runnerHarnessStatusSchema.parse(await this.request(
+      `/conversations/${z.uuid().parse(conversationId)}/harness/status`,
+      "POST",
+      runnerHarnessStatusInputSchema.parse(body),
+      { ownerId: body.ownerId },
+    ));
   }
 
   async browserPanel(ownerId: string, conversationId: string, request: BrowserPanelRequest): Promise<BrowserPanelState> {
@@ -1086,6 +1154,25 @@ export class RunnerClient {
     throw new AppError("RUNNER_UNAVAILABLE");
   }
 
+  async prepareAgentPackage(input: z.infer<typeof prepareAgentPackageSchema>): Promise<AgentPackageProgress> {
+    const result = await this.request<unknown>("/agent-packages/prepare", "POST", prepareAgentPackageSchema.parse(input));
+    const parsed = agentPackageProgressSchema.safeParse(result);
+    if (!parsed.success) throw new AppError("RUNNER_UNAVAILABLE");
+    return parsed.data;
+  }
+
+  async agentRuntime(action?: AgentRuntimeAction): Promise<AgentRuntimeStatus> {
+    const result = await this.request<unknown>("/agent-runtime", action ? "POST" : "GET", action, {
+      acceptErrorResponse: true,
+    });
+    if (z.object({ error_code: z.literal("CONFLICT") }).safeParse(result).success) {
+      throw new AppError("CONFLICT");
+    }
+    const parsed = agentRuntimeStatusSchema.safeParse(result);
+    if (!parsed.success) throw new AppError("RUNNER_UNAVAILABLE");
+    return parsed.data;
+  }
+
   listCodexModels(): Promise<CodexModelReasoningCatalog> {
     return this.request<unknown>("/model-catalog", "GET").then((result) =>
       codexModelReasoningCatalogSchema.parse(result),
@@ -1105,12 +1192,14 @@ export class RunnerClient {
     }).then((result) => runnerMcpStdioProbeResultSchema.parse(result));
   }
 
-  health(options: { includeResourceUsage?: boolean } = {}) {
-    const pathname = options.includeResourceUsage === false
-      ? "/health/ready"
-      : "/health/ready?include_resource_usage=true";
+  health(options: { includeResourceUsage?: boolean; includeAiHarnesses?: boolean } = {}) {
+    const query = new URLSearchParams();
+    if (options.includeResourceUsage !== false) query.set("include_resource_usage", "true");
+    if (options.includeAiHarnesses) query.set("include_ai_harnesses", "true");
+    const pathname = query.size ? `/health/ready?${query}` : "/health/ready";
     return this.request<unknown>(pathname, "GET", undefined, {
       acceptErrorResponse: true,
+      ...(options.includeAiHarnesses ? { coldStart: true } : {}),
     }).then((result) => runnerHealthSchema.parse(result));
   }
 
@@ -1120,6 +1209,9 @@ export class RunnerClient {
     await pRetry(async () => {
       const health = await this.health({ includeResourceUsage: false });
       if (health.status !== "available") throw new AppError("RUNNER_UNAVAILABLE");
+      if ((health.ai_harness ?? "codex") !== this.config.aiHarness) {
+        throw new AppError("EXECUTION_SERVICE_INCOMPATIBLE");
+      }
     }, {
       retries: 60,
       factor: 1,
@@ -1232,7 +1324,8 @@ export class RunnerClient {
   ): Promise<T> {
     const workspaceHeaders = await this.workspaceHeaders(pathname, options.ownerId, options.workspacePath, options.serviceSessionId);
     try {
-      const response = await fetch(new URL(pathname, this.config.runnerUrl), {
+      const request = options.coldStart ? fetchWithUndici : fetch;
+      const response = await request(new URL(pathname, this.config.runnerUrl), {
         method,
         headers: {
           authorization: `Bearer ${this.config.runnerSharedSecret}`,

@@ -37,6 +37,7 @@ const webDockerfilePath = resolve("deploy/docker/Dockerfile.web");
 const composePath = resolve("docker-compose.yml");
 const developmentComposePath = resolve("deploy/compose/docker-compose.dev.yml");
 const productionComposePath = resolve("deploy/compose/docker-compose.production.yml");
+const releaseComposePath = resolve("deploy/release/compose.common.yml");
 const productionStackComposePath = resolve(
   "deploy/compose/docker-compose.production-stack.yml",
 );
@@ -164,7 +165,7 @@ test("workspace tests bound parallel services before running the complete web su
 
   assert.equal(
     rootPackage.scripts.test,
-    "pnpm --filter @linksense/shared build && pnpm run '/^test:(deployment|packages)$/' && pnpm --filter @linksense/web test",
+    "pnpm --filter '@linksense/ai-adapter...' build && pnpm run '/^test:(deployment|packages)$/' && pnpm --filter @linksense/web test",
   );
   assert.equal(
     rootPackage.scripts["test:packages"],
@@ -1752,7 +1753,7 @@ test("Codex authentication is managed at runtime rather than in deployment env",
 test("Codex installation and its adapter share a repository pin with no deployment override", async () => {
   const [dockerfile, compose, environmentExample, protocol, deployment, release] = await Promise.all(
     [
-      readFile(baselineDockerfilePath, "utf8"),
+      readFile(resolve("deploy/docker/Dockerfile.runner"), "utf8"),
       readFile(composePath, "utf8"),
       readFile(environmentExamplePath, "utf8"),
       readFile(runnerCodexProtocolPath, "utf8"),
@@ -1765,19 +1766,27 @@ test("Codex installation and its adapter share a repository pin with no deployme
     assert.doesNotMatch(source, /CODEX_VERSION/u);
   }
   assert.match(dockerfile, /COPY --chmod=0444 apps\/runner\/src\/codex\/runtime-version\.json \/opt\/linksense\/codex-runtime-version\.json/u);
-  const workerBase = section(dockerfile, " AS worker-base\n", "\nFROM ");
-  assert.match(workerBase, /RUN install -d -o root -g root -m 0755 \/opt\/linksense\nCOPY --chmod=0444 apps\/runner\/src\/codex\/runtime-version\.json/u);
+  const worker = section(dockerfile, "FROM ${BASELINE_WORKER_IMAGE} AS codex-runtime\n", "FROM ${BASELINE_WORKER_IMAGE} AS packaged-agents\n");
+  assert.match(worker, /COPY --chmod=0444 apps\/runner\/src\/codex\/runtime-version\.json/u);
   assert.match(protocol, /import runtimeVersion from "\.\/runtime-version\.json" with \{ type: "json" \}/u);
   assert.doesNotMatch(protocol, /CODEX_SCHEMA_VERSION\s*=\s*["']/u);
-  for (const target of ["worker"]) {
-    const stage = section(dockerfile, ` AS ${target}\n`, "\nFROM ");
-    assert.match(stage, /require\("\/opt\/linksense\/codex-runtime-version\.json"\)/u);
-    assert.match(stage, /pnpm add --global "@openai\/codex@\$\{codex_version\}"/u);
-    assert.match(stage, /test "\$\{installed_codex_version\}" = "codex-cli \$\{codex_version\}"/u);
-  }
+  assert.match(worker, /require\("\/opt\/linksense\/codex-runtime-version\.json"\)/u);
+  assert.match(worker, /pnpm add --global "@openai\/codex@\$\{codex_version\}"/u);
+  assert.match(worker, /test "\$\(codex --version\)" = "codex-cli \$\{codex_version\}"/u);
+  assert.match(worker, /\/opt\/linksense\/agents\/codex\/bin\/codex --version/u);
   assert.match(release, /node scripts\/worker-isolation-smoke\.mjs "\$image"/u);
   const workerIsolation = await readFile(resolve("deploy/docker/worker-isolation-smoke.mjs"), "utf8");
   assert.match(workerIsolation, /await assertCodexRuntimeVersion\(\{ command: "codex", processIdentity: identity \}\)/u);
+});
+
+test("the Worker image can run its DSH isolation smoke with a read-only root filesystem", async () => {
+  const workerImage = await readFile(resolve("deploy/docker/Dockerfile.runner"), "utf8");
+  const isolationSmoke = await readFile(resolve("deploy/docker/worker-isolation-smoke.mjs"), "utf8");
+  assert.match(workerImage, /COPY --chown=root:root --chmod=0444 packages\/ai-adapter\/tests\/fixtures\/core-mcp-fixture-server\.mjs \/app\/fixtures\/core-mcp-fixture-server\.mjs\nRUN chmod 0555 \/app\/fixtures/u);
+  assert.match(workerImage, /^ENV LINKSENSE_DSH_BOOTSTRAP_DIR=\/opt\/linksense\/agents\/dsh$/mu);
+  assert.match(isolationSmoke, /const dshBootstrapDirectory = process\.env\.LINKSENSE_DSH_BOOTSTRAP_DIR;/u);
+  assert.match(isolationSmoke, /probeHarnessStartup\(\{ harness, dshBootstrapDirectory, processIdentity: identity \}\)/u);
+  assert.match(isolationSmoke, /path\.join\(runtimeRoot, "dsh-runtime-smoke\.mjs"\),\s*dshBootstrapDirectory,\s*\], identity\)/u);
 });
 
 test("production worker reuse follows the committed Codex pin and packaging helper", async () => {
@@ -1851,6 +1860,29 @@ test("the packaged isolation proof invalidates every source-deployment Worker re
   assert.match(dockerfile, /COPY --chown=root:root --chmod=0444 deploy\/docker\/worker-isolation-smoke\.mjs \/opt\/linksense\/worker-isolation-smoke\.mjs/u);
 });
 
+test("only source builds unpack the frozen Agent archives into the Worker", async () => {
+  const [dockerfile, deployment] = await Promise.all([
+    readFile(runnerDockerfilePath, "utf8"),
+    readFile(productionDeployPath, "utf8"),
+  ]);
+  const [build, rest] = dockerfile.split("FROM build AS dsh-bootstrap");
+  const [bootstrap, runtimeStages] = rest.split(" AS controller\n");
+  const [controller, worker, source] = runtimeStages.split(/ AS worker(?:-dev)?\n/u);
+  assert.match(build, /pnpm --filter '@linksense\/ai-adapter\.\.\.' build/u);
+  assert.match(bootstrap, /writeDshBootstrap\("\/opt\/linksense\/agents\/dsh"\)/u);
+  assert.match(bootstrap, /pnpm install --prod --frozen-lockfile/u);
+  assert.doesNotMatch(controller, /\/opt\/linksense\/agents\/dsh/u);
+  assert.match(bootstrap, /COPY --from=dsh-runtime \/opt\/linksense\/agents\/dsh \/opt\/linksense\/agents\/dsh/u);
+  assert.doesNotMatch(worker, /--from=dsh-runtime|--from=packaged-agents|pnpm add --global/u);
+  assert.match(source, /tar -xzf "\/artifacts\/linksense-agent-\$agent-linux-\$TARGETARCH\.tar\.gz"/u);
+  assert.match(worker, /COPY --chown=root:root --chmod=0444 packages\/ai-adapter\/tests\/dsh-runtime-smoke\.mjs \/app\/dsh-runtime-smoke\.mjs/u);
+  assert.match(source, /await assertDshRuntime\("\/opt\/linksense\/agents\/dsh"\)/u);
+  for (const name of ["worker_source_fingerprint", "worker_runtime_changed_paths", "worker_rebuild_changed_paths"]) {
+    assert.ok(extractShellFunction(deployment, name).includes("packages/ai-adapter"));
+    assert.ok(extractShellFunction(deployment, name).includes("deploy/docker/agent-packages.mjs"));
+  }
+});
+
 test("native plugin refresh smoke projects the current managed capability layout", async () => {
   const smoke = await readFile(
     resolve("scripts/codex-native-plugin-refresh-smoke.mts"),
@@ -1920,7 +1952,7 @@ test("runner image separates the trusted controller from unprivileged task worke
   assert.match(worker, /useradd --uid 1001 --gid node .* linksense-task/u);
   assert.match(worker, /libreoffice-writer/u);
   assert.match(worker, /poppler-utils/u);
-  assert.match(worker, /pnpm add --global "@openai\/codex@\$\{codex_version\}"/u);
+  assert.doesNotMatch(worker, /pnpm add --global "@openai\/codex@/u);
   assert.match(worker, /pnpm add --global[\s\S]*pnpm store prune/u);
   assert.match(
     worker,
@@ -2482,7 +2514,7 @@ test("Compose exposes the Docker socket only to the controller and prebuilds wor
 
   assert.match(
     workerImageService,
-    /target: worker/u,
+    /target: worker-dev\n/u,
   );
   assert.match(workerImageService, /entrypoint: \["\/bin\/true"\]/u);
   assert.doesNotMatch(workerImageService, /docker\.sock|volumes:/u);
@@ -2538,9 +2570,10 @@ test("knowledge infrastructure remains externally managed", async () => {
 });
 
 test("deployment keeps development host storage but production uses managed external volumes", async () => {
-  const [compose, productionCompose, example] = await Promise.all([
+  const [compose, productionCompose, releaseCompose, example] = await Promise.all([
     readFile(composePath, "utf8"),
     readFile(productionComposePath, "utf8"),
+    readFile(releaseComposePath, "utf8"),
     readFile(environmentExamplePath, "utf8"),
   ]);
   const defaults = {
@@ -2569,9 +2602,13 @@ test("deployment keeps development host storage but production uses managed exte
   for (const [name, value] of Object.entries(defaults)) {
     assert.ok(
       compose.includes(`\${${name}:-${value}}`) ||
-        productionCompose.includes(`\${${name}:-${value}}`),
+        productionCompose.includes(`\${${name}:-${value}}`) ||
+        releaseCompose.includes(`\${${name}:-${value}}`),
     );
   }
+  assert.doesNotMatch(example, /^LINKSENSE_AI_HARNESS=/mu);
+  assert.match(compose, /LINKSENSE_AI_HARNESS: \$\{LINKSENSE_AI_HARNESS:-\}$/mu);
+  assert.match(releaseCompose, /LINKSENSE_AI_HARNESS: \$\{LINKSENSE_INSTALLED_AI_HARNESS:-codex\}$/mu);
   const portableUserDataRoot = "${PWD}/.data/users";
   const portableUserDataRootExpression =
     "${LINKSENSE_USER_DATA_ROOT:-${PWD}/.data/users}";

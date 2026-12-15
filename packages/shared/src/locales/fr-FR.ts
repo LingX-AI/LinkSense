@@ -234,7 +234,9 @@ export const errorMessages: Record<ErrorCode, string> = {
  TURN_START_CLOSED: "La soumission précédente est terminée. Cette demande n’a pas été exécutée. Envoyez-la à nouveau.",
  RUNNER_UNAVAILABLE: "Le service d’exécution est indisponible. Réessayez plus tard.",
  RUNNER_OPERATION_UNCERTAIN: "Il n’est pas encore confirmé que votre Mac a exécuté cette opération. Attendez la mise à jour de son état avant de la renvoyer.",
-
+ AI_HARNESS_UNSUPPORTED: "L’environnement d’exécution IA configuré ne prend pas en charge cette action.",
+  "AI_HARNESS_SELECTION_REQUIRED": "Choisissez un agent par défaut avant de créer une tâche.",
+ AI_HARNESS_TURN_FAILED: "L’exécution de l’IA n’a pas abouti. Vérifiez le contenu enregistré avant de continuer.",
  DEPLOYMENT_STOPPED: "Cette tâche a été arrêtée pour une mise à jour du système. Le contenu existant est conservé. Vérifiez la progression avant de continuer manuellement.",
  EXECUTION_SERVICE_INCOMPATIBLE: "Les versions du service d’exécution sont incompatibles. Réessayez plus tard. Si le problème persiste, contactez un administrateur.",
  AUTH_INVALID_CREDENTIALS: "E-mail ou mot de passe invalide.",
@@ -242,7 +244,7 @@ export const errorMessages: Record<ErrorCode, string> = {
  AUTH_LOGIN_PROTECTION_UNAVAILABLE: "La protection de connexion est temporairement indisponible. Réessayez plus tard.",
  AUTH_SESSION_EXPIRED: "Votre session a expiré. Reconnectez-vous.",
  AUTH_CROSS_ORIGIN_REQUEST_FORBIDDEN: "L’origine de la demande n’a pas pu être vérifiée. Réessayez depuis cette application.",
- PASSWORD_POLICY_VIOLATION: "Le mot de passe doit comporter 8 à 16 caractères, avec une majuscule, une minuscule, un chiffre et un signe de ponctuation ou un symbole.",
+ PASSWORD_POLICY_VIOLATION: "Utilisez 8 à 16 caractères d’au moins deux catégories (majuscules, minuscules, chiffres et signes de ponctuation ou symboles).",
  PASSWORD_RESET_REQUEST_ACCEPTED: "Si l’e-mail correspond à un compte admissible, un message de définition ou de réinitialisation du mot de passe sera envoyé.",
  PASSWORD_RESET_PROTECTION_UNAVAILABLE: "La protection des demandes de mot de passe est temporairement indisponible. Réessayez plus tard.",
  PASSWORD_EMAIL_UNAVAILABLE: "Le service d’e-mail de définition ou de réinitialisation du mot de passe est temporairement indisponible. Réessayez plus tard, ou utilisez SSO ou Teams si configurés.",
@@ -295,6 +297,9 @@ export const errorMessages: Record<ErrorCode, string> = {
 
 export const auditMessages = {
  actions: {
+   default_ai_harness_selected: "Agent par défaut sélectionné",
+   initial_setup_completed: "Configuration initiale terminée",
+   agent_runtime_action_requested: "Demande de gestion de l’environnement d’exécution de l’agent",
    web_search_settings_updated: "Paramètres de recherche web mis à jour",
    organization_memory_settings_updated: "Paramètres de la mémoire de l’organisation mis à jour",
    organization_memory_proposal_submitted: "Proposition de mémoire de l’organisation envoyée",

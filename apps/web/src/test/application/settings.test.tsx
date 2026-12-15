@@ -432,7 +432,9 @@ describe("LinkSense application", () => {
 
     expect(await screen.findByRole("heading", { name: "安全" })).toBeVisible()
     expect(
-      screen.getByText("8~16 个字符，且包含大写、小写、数字和标点或符号。")
+      screen.getByText(
+        "密码需为 8～16 个字符，至少包含两类字符（大写字母、小写字母、数字、标点或符号）。"
+      )
     ).toBeVisible()
     expect(screen.queryByText(/Unicode/u)).not.toBeInTheDocument()
     const passwordHeading = screen.getByRole("heading", { name: "修改密码" })

@@ -7,6 +7,14 @@ on:
         description: Published runtime version (empty selects latest stable)
         required: false
         type: string
+      source_images:
+        description: Also build API, Web and Full Docling locally for the native Ubuntu tests
+        default: false
+        type: boolean
+      manager:
+        description: Test the Go manager on disposable native Ubuntu runners
+        default: false
+        type: boolean
       centos_vm:
         description: Also run the experimental CentOS Stream 9 VM
         default: true
@@ -19,11 +27,37 @@ jobs:
   assets:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      docling: ${{ steps.docling.outputs.plan }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        if: inputs.source_images
+        with:
+          version: 12.25.1
+          run_install: false
+      - name: Check the recorded baseline and freeze Docling candidate inputs
+        id: docling
+        if: inputs.source_images
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          pnpm --dir deploy/baselines/tools install --prod --frozen-lockfile --ignore-workspace --registry=https://registry.npmjs.org/
+          recorded=$(jq -er '.sourceCommit | select(test("^[a-f0-9]{40}$"))' deploy/baselines/images.lock.json)
+          git fetch --no-tags --depth=1 origin "$recorded"
+          plan=$(node scripts/installer-docling-baseline.mjs)
+          pinned=$(jq -er .upstream <<< "$plan")
+          upstream=$(sh scripts/resolve-release-image.sh "$pinned" linux/amd64 linux/arm64)
+          plan=$(jq -c --arg image "$upstream" '.upstream = $image' <<< "$plan")
+          printf 'plan=%s\n' "$plan" >> "$GITHUB_OUTPUT"
       - name: Freeze published runtime and previous release, then bundle source installers
         env:
           GH_TOKEN: ${{ github.token }}
@@ -31,17 +65,28 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          download_release() {
+            local tag=$1 directory=$2 identity
+            gh release download "$tag" --repo "$GITHUB_REPOSITORY" --dir "$directory"
+            if ! identity=$(grep '^RELEASE_VERSION=' "$directory/release-manifest.env") || [[ "$identity" != "RELEASE_VERSION=$tag" ]]; then
+              printf 'Expected exactly one RELEASE_VERSION=%s in %s/release-manifest.env\n' "$tag" "$directory" >&2
+              return 1
+            fi
+          }
           if [ -z "$VERSION" ]; then VERSION=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name); fi
           [[ "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          gh release download "$VERSION" --repo "$GITHUB_REPOSITORY" --dir published-assets
-          node scripts/prepare-installer-test-assets.mjs published-assets release-assets
-          previous=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '[.[] | select(.draft == false and .prerelease == false) | .tag_name] | .[]' | sort -Vr | awk -v current="$VERSION" '$0 == current { found=1; next } found { print; exit }')
+          download_release "$VERSION" published-assets
+          previous=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            --jq '.[] | select(.draft == false and .prerelease == false) | .tag_name | select(test("^v[0-9]+[.][0-9]+[.][0-9]+$"))' \
+            | sort -Vr | awk -v current="$VERSION" '$0 == current { found=1; next } found == 1 { print; found=2 }')
           [[ "$previous" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          gh release download "$previous" --repo "$GITHUB_REPOSITORY" --dir previous-release-assets
+          download_release "$previous" previous-release-assets
+          node scripts/prepare-installer-test-assets.mjs published-assets release-assets
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: installer-lifecycle-assets
           path: |
+            published-assets/
             release-assets/
             previous-release-assets/
           if-no-files-found: error
@@ -49,14 +94,23 @@ jobs:
 
   ubuntu:
     needs: assets
-    name: Full lifecycle (Ubuntu 22.04, ${{ matrix.edition }})
-    runs-on: ubuntu-22.04
+    name: Full lifecycle (${{ matrix.platform.runner }}, ${{ matrix.edition }})
+    runs-on: ${{ matrix.platform.runner }}
     timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
         edition: [core, full]
+        platform:
+          - runner: ubuntu-22.04
+            machine: x86_64
+          - runner: ubuntu-24.04-arm
+            machine: aarch64
     steps:
+      - name: Require the native runner architecture
+        env:
+          MACHINE: ${{ matrix.platform.machine }}
+        run: test "$(uname -m)" = "$MACHINE"
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -64,14 +118,117 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: installer-lifecycle-assets
-      - name: Verify install, repair and persisted-data upgrade on a disposable host
-        env:
-          EDITION: ${{ matrix.edition }}
+      - name: Prepare the disposable host
         run: |
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup
           sudo sysctl -w vm.max_map_count=262144
-          sudo env "PATH=$PATH" "GITHUB_SHA=$GITHUB_SHA" "ImageOS=$ImageOS" "ImageVersion=$ImageVersion" \
-            node scripts/release-installation-smoke.mjs release-assets "$EDITION" installation-reports previous-release-assets
+      - name: Build native OCI layouts without preloading the installation daemon
+        if: inputs.source_images
+        env:
+          EDITION: ${{ matrix.edition }}
+          DOCLING_PLAN: ${{ needs.assets.outputs.docling }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker buildx create --name installer-candidate --driver docker-container
+          trap 'docker buildx rm installer-candidate' EXIT
+          build() {
+            docker buildx build --builder installer-candidate --file "$2" "${@:3}" \
+              --provenance=false --sbom=false \
+              --output "type=oci,tar=false,dest=$RUNNER_TEMP/oci/$1" .
+          }
+          mkdir "$RUNNER_TEMP/oci"
+          build api deploy/docker/Dockerfile.api
+          build web deploy/docker/Dockerfile.web
+          if [ "$EDITION" = full ]; then
+            upstream=$(jq -er .upstream <<< "$DOCLING_PLAN")
+            recipe=$(jq -er .recipeFingerprint <<< "$DOCLING_PLAN")
+            build docling deploy/hardened/Dockerfile.docling \
+              --build-arg "UPSTREAM_IMAGE=$upstream" \
+              --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+              --label "com.linksense.baseline.recipe=$recipe" \
+              --label "org.linksense.upstream.reference=$upstream"
+          fi
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: inputs.manager
+        with:
+          go-version: "1.26.12"
+          cache: false
+      - name: Verify and build the native manager
+        if: inputs.manager
+        working-directory: deploy/release
+        env:
+          GOTOOLCHAIN: local
+          CGO_ENABLED: "0"
+        shell: bash
+        run: |
+          set -euo pipefail
+          go test -mod=readonly ./...
+          go build -mod=readonly -trimpath -buildvcs=false -ldflags='-s -w' -o ./linksense-manager .
+      - name: Verify install, repair and persisted-data upgrade on a disposable host
+        env:
+          EDITION: ${{ matrix.edition }}
+          SOURCE_IMAGES: ${{ inputs.source_images }}
+          MANAGER: ${{ inputs.manager }}
+          DOCLING_PLAN: ${{ needs.assets.outputs.docling }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          smoke=scripts/release-installation-smoke.mjs
+          args=(release-assets "$EDITION" installation-reports previous-release-assets)
+          if [ "$SOURCE_IMAGES" = true ]; then
+            smoke=scripts/installer-candidate-smoke.mjs
+            args+=("$RUNNER_TEMP/oci")
+          elif [ "$MANAGER" = true ]; then
+            args[0]=published-assets
+          fi
+          sudo env "PATH=$PATH" "GITHUB_SHA=$GITHUB_SHA" "DOCLING_PLAN=$DOCLING_PLAN" "ImageOS=$ImageOS" "ImageVersion=$ImageVersion" "LINKSENSE_SMOKE_MANAGER=$MANAGER" \
+            node "$smoke" "${args[@]}"
+      - name: Verify the installed Docling candidate offline
+        if: inputs.source_images && matrix.edition == 'full'
+        run: |
+          image=$(sudo jq -er .images.IMAGE_DOCLING installation-reports/full.json)
+          docker run --rm --pull=never --network none --env DOCLING_SERVE_ENG_KIND=rq \
+            --env DOCLING_SERVE_ENG_RQ_REDIS_URL=redis://127.0.0.1:6379/0 --env HF_HUB_OFFLINE=1 --env TRANSFORMERS_OFFLINE=1 \
+            --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges \
+            --entrypoint /opt/app-root/bin/python -i "$image" - < deploy/hardened/verify-docling-runtime.py
+      - name: Measure installed image footprints
+        env:
+          EDITION: ${{ matrix.edition }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          report="installation-reports/$EDITION.json"
+          driver=$(docker info --format '{{.Driver}}')
+          # Only the disposable runner inspects overlay2 layer directories.
+          # Each row counts a whole image, including any layers shared with others.
+          while IFS=$'\t' read -r key image; do
+            if [[ "$EDITION" == core && "$key" =~ ^IMAGE_(DOCLING|ELASTICSEARCH)$ ]]; then continue; fi
+            read -r reserve_mib reserve_inodes < <(sh -ec '
+              . ./deploy/release/linksense-host.sh
+              host_image_reserve "$1"
+              echo "$host_image_mib $host_image_inodes"
+            ' sh "$key")
+            size=$(docker image inspect --format '{{.Size}}' "$image")
+            blocks=null
+            inodes=null
+            if [[ "$driver" == overlay2 ]]; then
+              dirs=$(docker image inspect --format '{{json .GraphDriver.Data}}' "$image" |
+                jq -er '[.UpperDir, .LowerDir] | map(select(. != null and . != "")) | join(":")')
+              IFS=: read -ra layers <<< "$dirs"
+              blocks=$(sudo du -skc -- "${layers[@]}" | tail -1 | cut -f1)
+              inodes=$(sudo du -sc --inodes -- "${layers[@]}" | tail -1 | cut -f1)
+            fi
+            jq -n --arg role "$key" --arg driver "$driver" --argjson size "$size" --argjson blocks "$blocks" --argjson inodes "$inodes" \
+              --argjson mib "$reserve_mib" --argjson count "$reserve_inodes" \
+              '{role:$role,driver:$driver,engineBytes:$size,allocatedKiB:$blocks,inodes:$inodes,reserveMiB:$mib,reserveInodes:$count}'
+          done < <(sudo jq -er '.images | to_entries[] | [.key, .value] | @tsv' "$report") |
+            jq -es 'select(length > 0)' | sudo tee installation-reports/image-footprints.json >/dev/null
+          sudo jq -e 'all(.[];
+            .engineBytes <= .reserveMiB * 1048576 and
+            (.driver != "overlay2" or
+              (.allocatedKiB > 0 and .allocatedKiB <= .reserveMiB * 1024 and
+               .inodes > 0 and .inodes <= .reserveInodes)))' installation-reports/image-footprints.json
       - name: Return installation reports to the runner user
         if: always()
         run: |
@@ -80,7 +237,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: installer-ubuntu-22.04-${{ matrix.edition }}
+          name: installer-${{ matrix.platform.runner }}-${{ matrix.edition }}
           path: installation-reports/
           if-no-files-found: error
           retention-days: 14

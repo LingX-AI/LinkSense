@@ -1093,7 +1093,7 @@ test("migration image reuse depends on its isolated runtime rather than applicat
   });
 });
 
-test("changing the Codex pin, isolation smoke, or packaging helper rebuilds the development worker", async () => {
+test("changing the Codex pin, harness recipe, isolation smoke, or packaging helper rebuilds the development worker", async () => {
   const root = await mkdtemp(resolve(tmpdir(), "linksense-codex-fingerprint-"));
   const pruneScript = "deploy/docker/prune-production-deploy.sh";
   try {
@@ -1105,9 +1105,12 @@ test("changing the Codex pin, isolation smoke, or packaging helper rebuilds the 
       "apps/api/package.json", "apps/docs/package.json", "apps/web/package.json",
       "apps/runner/package.json", "apps/runner/src", "apps/runner/tsconfig.json",
       "apps/runner/tsconfig.build.json", "packages/shared/package.json",
+      "packages/ai-adapter/package.json", "packages/ai-adapter/src", "packages/ai-adapter/tests/dsh-runtime-smoke.mjs",
+      "packages/ai-adapter/tests/fixtures/core-mcp-fixture-server.mjs",
+      "packages/ai-adapter/tsconfig.json",
       "packages/shared/src", "packages/shared/tsconfig.json", "deploy/codex-home-template",
       "deploy/codex-system", "deploy/docker/configure-debian-apt.sh", "deploy/docker/bootstrap-ubuntu-node.sh",
-      "deploy/docker/runner-runtime-smoke.mjs", "deploy/docker/worker-isolation-smoke.mjs", pruneScript, "deploy/runtime/browser",
+      "deploy/docker/runner-runtime-smoke.mjs", "deploy/docker/worker-isolation-smoke.mjs", "deploy/docker/agent-packages.mjs", pruneScript, "deploy/runtime/browser",
       "deploy/docker/patch-tooling-libraries.mjs", "deploy/docker/verify-kernel-headers.mjs", "deploy/runtime/tooling-security",
       "deploy/docker/verify-tooling-libraries.mjs",
       "deploy/runtime/fonts", "deploy/runtime/node", "deploy/runtime/python", "deploy/runtime/shell",
@@ -1126,12 +1129,24 @@ test("changing the Codex pin, isolation smoke, or packaging helper rebuilds the 
 
     await writeFile(versionPath, JSON.stringify({ version: "0.155.0" }));
     assert.equal(workerImageNeedsRebuild(previous, workerImageFingerprint(root)), true);
+    const beforeHarnessChange = workerImageFingerprint(root);
+    await writeFile(resolve(root, "packages/ai-adapter/src/dsh-bridge/package.json"), "{}");
+    assert.equal(workerImageNeedsRebuild(beforeHarnessChange, workerImageFingerprint(root)), true);
     const beforeSmokeChange = workerImageFingerprint(root);
     await writeFile(resolve(root, "deploy/docker/worker-isolation-smoke.mjs"), "changed isolation proof");
     assert.equal(workerImageNeedsRebuild(beforeSmokeChange, workerImageFingerprint(root)), true);
+    const beforeDshSmokeChange = workerImageFingerprint(root);
+    await writeFile(resolve(root, "packages/ai-adapter/tests/dsh-runtime-smoke.mjs"), "changed DSH runtime proof");
+    assert.equal(workerImageNeedsRebuild(beforeDshSmokeChange, workerImageFingerprint(root)), true);
+    const beforeDshFixtureChange = workerImageFingerprint(root);
+    await writeFile(resolve(root, "packages/ai-adapter/tests/fixtures/core-mcp-fixture-server.mjs"), "changed DSH core MCP fixture");
+    assert.equal(workerImageNeedsRebuild(beforeDshFixtureChange, workerImageFingerprint(root)), true);
     const beforePruneChange = workerImageFingerprint(root);
     await writeFile(resolve(root, pruneScript), "changed production packaging");
     assert.equal(workerImageNeedsRebuild(beforePruneChange, workerImageFingerprint(root)), true);
+    const beforePackageChange = workerImageFingerprint(root);
+    await writeFile(resolve(root, "deploy/docker/agent-packages.mjs"), "changed Agent packaging");
+    assert.equal(workerImageNeedsRebuild(beforePackageChange, workerImageFingerprint(root)), true);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

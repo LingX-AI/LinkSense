@@ -4,7 +4,9 @@ import { timingSafeEqual } from "node:crypto"
 import Fastify, { type FastifyReply, type FastifyRequest } from "fastify"
 import { createLoggerOptions, RunnerLogController } from "../lib/logger.js"
 import { z } from "zod"
-import { runnerRequestIdHeader, runtimeWorkspaceHeader, runtimeServiceSessionHeader, runtimeCleanupEnvironmentHeader, userWorkspacePathSchema } from "@linksense/shared"
+import { agentRuntimeActionSchema, prepareAgentPackageSchema } from "@linksense/shared"
+import { bundledAgentRuntime, type AgentRuntimeUpdater } from "./agent-runtime-updater.js"
+import { aiHarnessKindSchema, runnerHarnessStatusInputSchema, RUNNER_HARNESS_MISMATCH, runnerRequestIdHeader, runtimeAiHarnessHeader, runtimeWorkspaceHeader, runtimeServiceSessionHeader, runtimeCleanupEnvironmentHeader, userWorkspacePathSchema } from "@linksense/shared"
 
 import type { RunnerConfig } from "../config.js"
 import {
@@ -39,6 +41,7 @@ function workerRequestTrace(request: FastifyRequest): WorkerRequestTrace {
 export function buildControllerServer(
   config: RunnerConfig,
   workers: WorkerManager,
+  runtime?: Pick<AgentRuntimeUpdater, "status" | "execute">,
 ) {
   const knowledgeSearchTimeouts = deriveKnowledgeSearchTimeouts(
     config.LINKSENSE_KNOWLEDGE_SEARCH_TIMEOUT_MS,
@@ -73,6 +76,10 @@ export function buildControllerServer(
   })
 
   app.addHook("preHandler", async (request, reply) => {
+    if (request.url.startsWith("/conversations/") &&
+        !aiHarnessKindSchema.optional().safeParse(request.headers[runtimeAiHarnessHeader]).success) {
+      return reply.code(400).send({ error_code: RUNNER_HARNESS_MISMATCH })
+    }
     const scope = uuid.optional().safeParse(request.headers[runtimeServiceSessionHeader])
     if (!scope.success) return reply.code(400).send({ error_code: "RUNNER_SERVICE_SCOPE_INVALID" })
     if (!scope.data) return
@@ -107,9 +114,15 @@ export function buildControllerServer(
     "/health/ready",
     { logLevel: "warn" },
     async (request, reply) => {
-      const query = z.object({ include_resource_usage: z.literal("true").optional() }).safeParse(request.query)
+      const query = z.object({
+        include_resource_usage: z.literal("true").optional(),
+        include_ai_harnesses: z.literal("true").optional(),
+      }).safeParse(request.query)
       if (!query.success) return reply.code(400).send({ error_code: "INVALID_INPUT" })
-      const result = await workers.health({ includeResourceUsage: query.data.include_resource_usage === "true" })
+      const result = await workers.health({
+        includeResourceUsage: query.data.include_resource_usage === "true",
+        ...(query.data.include_ai_harnesses ? { includeAiHarnesses: true } : {}),
+      })
       return reply.code(result.statusCode).send({
         ...result.body,
         ...(config.LINKSENSE_RUNNER_INSTANCE_ID
@@ -118,6 +131,24 @@ export function buildControllerServer(
       })
     },
   )
+
+  app.post("/agent-packages/prepare", { bodyLimit: 1024 }, async (request, reply) => {
+    const command = prepareAgentPackageSchema.safeParse(request.body)
+    if (!command.success) return reply.code(400).send({ error_code: "INVALID_INPUT" })
+    const { harness, start } = command.data
+    return reply.header("cache-control", "no-store").send(workers.prepareAgentPackage(harness, start))
+  })
+
+  app.get("/agent-runtime", async (_request, reply) =>
+    reply.header("cache-control", "no-store").send(runtime?.status() ?? bundledAgentRuntime()),
+  )
+  app.post("/agent-runtime", { bodyLimit: 1024 }, async (request, reply) => {
+    const command = agentRuntimeActionSchema.safeParse(request.body)
+    if (!command.success) return reply.code(400).send({ error_code: "INVALID_INPUT" })
+    const status = await runtime?.execute(command.data)
+    if (!status) return reply.code(409).send({ error_code: "CONFLICT" })
+    return reply.header("cache-control", "no-store").send(status)
+  })
 
   app.get("/model-catalog", async (_request, reply) => {
     const catalog = workers.getModelCatalog()
@@ -364,6 +395,7 @@ export function buildControllerServer(
       return reply.code(404).send({ error_code: "RUNNER_ROUTE_NOT_FOUND" })
     }
 
+    const harness = aiHarnessKindSchema.optional().parse(request.headers[runtimeAiHarnessHeader])
     let body = request.body
     const isStartRequest =
       request.method === "POST" && /\/turns\/start(?:\?|$)/u.test(request.url)
@@ -398,7 +430,17 @@ export function buildControllerServer(
       if (start.ownerId !== ownerId) {
         return reply.code(403).send({ error_code: "RUNNER_OWNER_MISMATCH" })
       }
+      if ((start.harness ?? "codex") !== (harness ?? config.LINKSENSE_AI_HARNESS)) {
+        return reply.code(409).send({ error_code: RUNNER_HARNESS_MISMATCH })
+      }
       body = start
+    } else if (request.method === "POST" && /\/harness\/status(?:\?|$)/u.test(request.url)) {
+      const status = runnerHarnessStatusInputSchema.safeParse(body)
+      if (!status.success) return reply.code(400).send({ error_code: "RUNNER_RECOVERY_INVALID" })
+      if (status.data.harness !== (harness ?? config.LINKSENSE_AI_HARNESS)) {
+        return reply.code(409).send({ error_code: RUNNER_HARNESS_MISMATCH })
+      }
+      body = status.data
     } else if (isReconcileRequest) {
       const parsedRecovery = reconcileBodySchema.safeParse(body)
       if (!parsedRecovery.success) {
@@ -434,6 +476,7 @@ export function buildControllerServer(
         workspace.data,
         uuid.optional().parse(request.headers[runtimeServiceSessionHeader]),
         workerRequestTrace(request),
+        ...(harness === undefined ? [] as const : [harness] as const),
       )
       return sendWorkerResponse(reply, response)
     } catch (error) {

@@ -1,3 +1,4 @@
+import addressparser from "nodemailer/lib/addressparser/index.js";
 import { z } from "zod";
 
 export const authenticationManagementModeSchema = z.enum([
@@ -21,7 +22,7 @@ export const authenticationConfigurationSourceSchema = z.enum([
 export const smtpSecuritySchema = z.enum(["tls", "starttls"]);
 
 const expectedRevisionSchema = z.number().int().nonnegative();
-const smtpHostSchema = z
+export const smtpHostSchema = z
   .string()
   .trim()
   .min(1)
@@ -35,6 +36,34 @@ const mailFromSchema = z
   .refine((value) => !/[\r\n]/u.test(value), {
     message: "smtp_from_header_invalid",
   });
+
+export const smtpMailboxSchema = z.email().max(320);
+
+// Quoted display names and address groups can contain punctuation.
+// Only the parsed mailboxes determine whether there is one sender.
+export function isValidSmtpFromHeader(value: string): boolean {
+  if (/[\r\n]/u.test(value)) return false;
+  try {
+    const addresses = addressparser(value, { flatten: true });
+    const [address] = addresses;
+    return (
+      addresses.length === 1 &&
+      address !== undefined &&
+      smtpMailboxSchema.safeParse(address.address).success
+    );
+  } catch {
+    return false;
+  }
+}
+
+// Bound the input before parsing. The settings summary must stay readable
+// even when an older sender needs the authenticated mailbox fallback.
+export const smtpFromHeaderSchema = mailFromSchema.pipe(
+  z.string().refine(isValidSmtpFromHeader, {
+    message: "smtp_from_header_invalid",
+  }),
+);
+
 const optionalUsernameSchema = z.string().trim().min(1).max(320).nullable();
 const secretSchema = z.string().min(1).max(16_384);
 const tokenSecretSchema = z.string().trim().min(1).max(16_384);

@@ -262,6 +262,7 @@ export class DoclingServeClient {
       tokenizer: string
       maxTokens: number
       document?: Pick<DoclingHybridChunkInput, "filename" | "json">
+      taskTimeoutMs?: number
     },
     signal?: AbortSignal,
   ): Promise<void> {
@@ -281,14 +282,17 @@ export class DoclingServeClient {
     )
     await this.waitForSuccess({
       taskId: submitted.task_id,
-      deadlineEpochMs: Date.now() + 10_000,
+      deadlineEpochMs: Date.now() + (options.taskTimeoutMs ?? 10_000),
       ...(signal ? { signal } : {}),
     })
-    await this.getHybridChunkResult(
+    const result = await this.getHybridChunkResult(
       submitted.task_id,
       { maxTokens: options.maxTokens },
       signal,
     )
+    if (result.chunks.every((chunk) => chunk.rawTextFromContext)) {
+      throw new KnowledgeProcessingError("KNOWLEDGE_DOCLING_RESULT_INVALID")
+    }
   }
 
   async submit(

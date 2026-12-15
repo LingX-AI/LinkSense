@@ -30,13 +30,20 @@ Both editions run the same product code and differ in whether built-in Knowledge
 
 ## Quick start
 
-LinkSense supports Linux and macOS hosts with Docker. The fastest installation path is to give a coding agent this prompt:
+On Linux or macOS with Docker, run this command to open the [terminal installer](deploy/release/MANAGER.md) and choose Core or Full. On Linux, you may be prompted for your sudo password.
+
+```sh
+curl -fsSL https://linksense.org/manager/install.sh | sh
+```
+
+To install with a coding agent, give it this prompt.
 
 ```text
 Help me install and start LinkSense Core by following https://linksense.org/raw/LingX-AI/linksense/main/Install.md
 ```
 
 For a manual installation, choose [Core](https://linksense.org/doc/deploy/core/) or [Full](https://linksense.org/doc/deploy/full/). The site covers host checks, Docker requirements, installation commands, and [first-time setup](https://linksense.org/doc/deploy/first-setup/).
+After installation, the first administrator [chooses Codex, Pi, or DeepSeek Harness](./Install.md#choose-the-agent-runtime-at-installation) and tests a default chat model. The server downloads and verifies the selected Agent on demand. Upgrades keep the existing default.
 
 ## Key features
 
@@ -83,7 +90,7 @@ Choose the channel that best fits your question:
 - [GitHub Issues](https://github.com/LingX-AI/LinkSense/issues): Report reproducible bugs and track engineering work. Read the [contribution guide](./.github/CONTRIBUTING.md) before opening one.
 - [Discord](https://discord.gg/NBQYnaDWuD): Chat in real time, share your apps, and connect with other LinkSense users.
 - [X](https://x.com/LinkSense_OSS): Follow LinkSense for release news and project updates.
-- [WeChat group](./docs/brand/wechat-group-2026-12-14.png): Scan the QR code to join the LinkSense user group. It is valid for 7 days; if it has expired, email [hello@linksense.org](mailto:hello@linksense.org) for the latest invite.
+- [WeChat group](./docs/brand/wechat-group-2026-12-21.png): Scan the QR code to join the LinkSense user group. It is valid for 7 days; if it has expired, email [hello@linksense.org](mailto:hello@linksense.org) for the latest invite.
 
 ## Security
 

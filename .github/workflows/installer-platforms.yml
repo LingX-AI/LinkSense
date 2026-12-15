@@ -49,7 +49,8 @@ jobs:
   native-scripts:
     name: Scripts (${{ matrix.runner }})
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 10
+    # Leave time after script compatibility checks to upload reports and build and test the Go manager.
+    timeout-minutes: ${{ matrix.runner == 'macos-15-intel' && 20 || 10 }}
     strategy:
       fail-fast: false
       matrix:
@@ -69,6 +70,18 @@ jobs:
           path: platform-reports/
           if-no-files-found: error
           retention-days: 14
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: ${{ !cancelled() }}
+        with:
+          go-version: "1.26.12"
+          cache: false
+      - name: Test the native installer manager
+        if: ${{ !cancelled() }}
+        working-directory: deploy/release
+        env:
+          GOTOOLCHAIN: local
+          CGO_ENABLED: "0"
+        run: go test -mod=readonly ./...
 
   distribution-scripts:
     name: Container scripts (${{ matrix.distribution }})

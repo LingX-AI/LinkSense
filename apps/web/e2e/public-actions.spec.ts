@@ -164,7 +164,7 @@ for (const viewport of PUBLIC_VIEWPORTS) {
     await page.goto("/initialize")
 
     await expect(
-      page.getByRole("button", { name: "创建管理员并完成初始化" })
+      page.getByRole("button", { name: "创建管理员并继续" })
     ).toHaveCSS("height", "44px")
 
     const passwordInput = page.getByLabel(/^新密码\s*\*?$/u)

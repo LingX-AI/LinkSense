@@ -1,6 +1,6 @@
 import { Readable } from "node:stream"
 
-import { describe, expect, it, vi } from "vitest"
+import { assert, describe, expect, it, vi } from "vitest"
 
 import {
   DOCLING_HYBRID_MAX_TOKENS,
@@ -14,6 +14,11 @@ const hybridOptions = {
   maxTokens: DOCLING_HYBRID_MAX_TOKENS,
   mergePeers: false as const,
   includeRawText: true as const,
+}
+
+const parentOptions = {
+  documentVersionId: "00000000-0000-4000-8000-000000000001",
+  maximumTokens: 100,
 }
 
 describe("Docling Hybrid chunk protocol", () => {
@@ -80,6 +85,42 @@ describe("Docling Hybrid chunk protocol", () => {
     expect(multipart).toContain('name="target_type"\r\n\r\ninbody')
     expect(multipart).toContain(json.toString("utf8"))
   })
+
+  it.each([false, true])(
+    "requests only models bundled in the offline Full image with OCR enabled=%s",
+    async (ocrEnabled) => {
+      const forms: FormData[] = []
+      const client = new DoclingServeClient(
+        { baseUrl: "https://docling.example.test", apiKey: "secret" },
+        async (_url, init) => {
+          const request = new Response(init?.body, {
+            headers: new Headers(init?.headers),
+          })
+          forms.push(await request.formData())
+          return Response.json(taskStatus("convert"))
+        },
+      )
+      await client.submitConversion(
+        {
+          filename: "policy.pdf",
+          contentType: "application/pdf",
+          openStream: async () => Readable.from(Buffer.from("document")),
+        },
+        { documentTimeoutSeconds: 60, ocrEnabled },
+      )
+      expect(forms).toHaveLength(1)
+      const [form] = forms
+      assert.isDefined(form)
+      expect(form.get("pipeline")).toBe("standard")
+      expect(form.get("table_mode")).toBe("accurate")
+      expect(form.get("do_ocr")).toBe(String(ocrEnabled))
+      expect(form.get("ocr_preset")).toBe(ocrEnabled ? "rapidocr" : null)
+      expect(form.get("do_picture_classification")).toBe("false")
+      expect(form.get("do_picture_description")).toBe("false")
+      expect(form.get("do_code_enrichment")).toBe("false")
+      expect(form.get("do_formula_enrichment")).toBe("false")
+    },
+  )
 
   it("uses the same tenant for conversion submission, status, and result", async () => {
     const seenHeaders: Headers[] = []
@@ -156,6 +197,137 @@ describe("Docling Hybrid chunk protocol", () => {
   })
 
   it.each([
+    ["empty", { raw_text: "" }],
+    ["whitespace-only", { raw_text: "\u3000\n" }],
+    ["null", { raw_text: null }],
+    ["omitted", {}],
+  ])(
+    "keeps a heading-only child with %s raw text without repeating the parent heading",
+    (_scenario, raw) => {
+      const response = hybridResponseFixture()
+      const chunk = {
+        ...response.chunks[0]!,
+        ...raw,
+        text: "单相电源\n",
+        headings: ["单相电源"],
+        page_numbers: [42],
+      }
+      if (!("raw_text" in raw)) Reflect.deleteProperty(chunk, "raw_text")
+      const parsed = parseHybridChunkResponse(
+        { ...response, chunks: [chunk] },
+        hybridOptions,
+      )
+
+      expect(parsed.chunks[0]).toMatchObject({
+        text: "单相电源\n",
+        rawText: "单相电源\n",
+        docItems: chunk.doc_items,
+        pageNumbers: [42],
+      })
+      expect(buildKnowledgeParents(parsed.chunks, parentOptions)[0]).toMatchObject({
+        parentText: "# 单相电源",
+        childCount: 1,
+      })
+    },
+  )
+
+  it("preserves captions and literal heading lines in neighboring raw text", () => {
+    const response = hybridResponseFixture()
+    const original = response.chunks[0]!
+    const headings = ["Manual", "", "Power"]
+    const parsed = parseHybridChunkResponse(
+      {
+        ...response,
+        chunks: [
+          {
+            ...original,
+            headings,
+            captions: ["Figure 1"],
+            text: "Manual\n\nPower\nFigure 1\n",
+            raw_text: "",
+          },
+          {
+            ...original,
+            chunk_index: 1,
+            doc_items: ["#/texts/1"],
+            headings,
+            text: "Manual\n\nPower\nManual\n\nPower\nSafety instructions",
+            raw_text: "Manual\n\nPower\nSafety instructions",
+          },
+        ],
+      },
+      hybridOptions,
+    )
+
+    expect(buildKnowledgeParents(parsed.chunks, parentOptions)[0]).toMatchObject({
+      parentText: "# Manual\n## Power\n\nFigure 1\n\nManual\n\nPower\nSafety instructions",
+      childCount: 2,
+    })
+  })
+
+  it.each([
+    { installation: true, elapsed: 15_600, succeeds: true },
+    { installation: true, elapsed: 60_000, succeeds: false },
+    { installation: false, elapsed: 10_000, succeeds: false },
+  ])("bounds a single Hybrid task after $elapsed ms (installation=$installation)", async ({ installation, elapsed, succeeds }) => {
+    const clock = vi.spyOn(Date, "now").mockReturnValue(0)
+    const started = taskStatus("chunk")
+    const fetcher = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json(started))
+      .mockImplementationOnce(async () => {
+        clock.mockReturnValue(elapsed)
+        return Response.json(started)
+      })
+      .mockResolvedValueOnce(Response.json({ ...started, task_status: "success" }))
+      .mockResolvedValueOnce(Response.json(hybridResponseFixture()))
+    const client = new DoclingServeClient(
+      { baseUrl: "https://docling.example.test", apiKey: "secret", pollIntervalMs: 0 },
+      fetcher,
+    )
+
+    try {
+      const probe = client.verifyHybridChunker(
+        installation ? { ...hybridOptions, taskTimeoutMs: 60_000 } : hybridOptions,
+      )
+      if (succeeds) await expect(probe).resolves.toBeUndefined()
+      else await expect(probe).rejects.toMatchObject({ code: "KNOWLEDGE_EXTERNAL_SERVICE_UNAVAILABLE" })
+      expect(fetcher.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(1)
+      expect(fetcher).toHaveBeenCalledTimes(succeeds ? 4 : 2)
+    } finally {
+      clock.mockRestore()
+    }
+  })
+
+  it.each([
+    ["missing", {}, false],
+    ["null", { raw_text: null }, false],
+    ["empty", { raw_text: "" }, false],
+    ["whitespace-only", { raw_text: " " }, false],
+    ["valid", { raw_text: "Password requirements" }, true],
+  ])("checks %s raw text in the Hybrid probe response", async (_scenario, raw, ok) => {
+    const response = hybridResponseFixture()
+    const chunk = { ...response.chunks[0]!, ...raw }
+    if (!("raw_text" in raw)) Reflect.deleteProperty(chunk, "raw_text")
+    const status = { ...taskStatus("chunk"), task_status: "success" }
+    const client = new DoclingServeClient(
+      { baseUrl: "https://docling.example.test", apiKey: "secret" },
+      vi.fn<typeof fetch>()
+        .mockResolvedValueOnce(Response.json(status))
+        .mockResolvedValueOnce(Response.json(status))
+        .mockResolvedValueOnce(Response.json({ ...response, chunks: [chunk] })),
+    )
+
+    const verified = client.verifyHybridChunker(hybridOptions)
+    if (ok) {
+      await expect(verified).resolves.toBeUndefined()
+    } else {
+      await expect(verified).rejects.toMatchObject({
+        code: "KNOWLEDGE_DOCLING_RESULT_INVALID",
+      })
+    }
+  })
+
+  it.each([
     {
       scenario: "omitted metadata",
       metadata: {},
@@ -205,10 +377,7 @@ describe("Docling Hybrid chunk protocol", () => {
         },
         hybridOptions,
       )
-      const parents = buildKnowledgeParents(result.chunks, {
-        documentVersionId: "00000000-0000-4000-8000-000000000001",
-        maximumTokens: 100,
-      })
+      const parents = buildKnowledgeParents(result.chunks, parentOptions)
 
       expect(parents).toHaveLength(1)
       expect(parents[0]).toMatchObject({
@@ -223,6 +392,13 @@ describe("Docling Hybrid chunk protocol", () => {
   )
 
   it.each([
+    [
+      "blank contextualized text",
+      (response: ReturnType<typeof hybridResponseFixture>) => {
+        response.chunks[0]!.text = "\u3000\n"
+        response.chunks[0]!.raw_text = ""
+      },
+    ],
     [
       "non-contiguous chunk indexes",
       (response: ReturnType<typeof hybridResponseFixture>) => {

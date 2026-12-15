@@ -7,7 +7,10 @@ import { z } from "zod"
 import { apiRequest } from "@/api/client"
 import { bootstrapSchema, initializeSystemResultSchema } from "@/api/contracts"
 import { getErrorMessage } from "@/api/error-message"
-import { useBootstrap } from "@/app/bootstrap-state"
+import { loginWithPassword } from "@/api/password-login"
+import { getLoginSessionBoundary, isLoginSessionCurrent } from "@/api/session"
+import { useAuth } from "@/app/auth-state"
+import { bootstrapQueryKey, useBootstrap } from "@/app/bootstrap-state"
 import { useProductName } from "@/app/product-branding"
 import { AccountAccessLayout } from "@/components/auth/account-access-layout"
 import { FieldShell } from "@/components/forms/form-field"
@@ -26,7 +29,8 @@ type InitializationFieldErrors = Partial<Record<InitializationField, string>>
 export function InitializePage() {
   const { t } = useTranslation()
   const productName = useProductName()
-  const { bootstrap } = useBootstrap()
+  const { bootstrap, refetch } = useBootstrap()
+  const { acceptSession } = useAuth()
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const [name, setName] = useState("")
@@ -35,6 +39,7 @@ export function InitializePage() {
   const [confirmation, setConfirmation] = useState("")
   const [initializationCredential, setInitializationCredential] = useState("")
   const [error, setError] = useState<string | null>(null)
+  const [created, setCreated] = useState(false)
   const [fieldErrors, setFieldErrors] = useState<InitializationFieldErrors>({})
   const credentialRef = useRef<HTMLInputElement>(null)
   const nameRef = useRef<HTMLInputElement>(null)
@@ -61,17 +66,36 @@ export function InitializePage() {
         schema: initializeSystemResultSchema,
         skipRefresh: true,
       }),
-    onSuccess: async () => {
+    onSuccess: async ({ user }) => {
+      setCreated(true)
+      setPassword("")
+      setConfirmation("")
+      setInitializationCredential("")
+      const boundary = getLoginSessionBoundary()
       await queryClient.cancelQueries({
-        queryKey: ["system", "bootstrap"],
+        queryKey: bootstrapQueryKey,
         exact: true,
       })
-      await queryClient.fetchQuery({
-        queryKey: ["system", "bootstrap"],
-        staleTime: 0,
-        queryFn: ({ signal }) =>
-          apiRequest("/system/bootstrap", { schema: bootstrapSchema, signal }),
+      // Publish the initialized state after signing in. Publishing it sooner
+      // starts cookie restoration and unmounts this page during password login.
+      const next = await apiRequest("/system/bootstrap", {
+        schema: bootstrapSchema,
+        skipRefresh: true,
+        loginSessionBoundary: boundary,
       })
+      if (next.initial_setup_required && isLoginSessionCurrent(boundary)) {
+        try {
+          const session = await loginWithPassword(user.email, password)
+          if (!isLoginSessionCurrent(boundary)) return
+          await acceptSession(session)
+          queryClient.setQueryData(bootstrapQueryKey, next)
+          navigate("/initial-setup", { replace: true })
+          return
+        } catch {
+          // Account creation already committed. Sign in normally to resume.
+        }
+      }
+      queryClient.setQueryData(bootstrapQueryKey, next)
       navigate("/login", { replace: true, state: { initialized: true } })
     },
     onError: (nextError) => setError(getErrorMessage(nextError, t)),
@@ -120,10 +144,36 @@ export function InitializePage() {
     mutation.mutate()
   }
 
+  if (created) {
+    return (
+      <AccountAccessLayout>
+        {error ? (
+          <>
+            <StatusBanner variant="error">{error}</StatusBanner>
+            <Button type="button" onClick={refetch}>
+              {t("common.retry")}
+            </Button>
+          </>
+        ) : (
+          <p
+            role="status"
+            className="flex items-center gap-2 text-muted-foreground"
+          >
+            <Spinner />
+            {t("common.loading")}
+          </p>
+        )}
+      </AccountAccessLayout>
+    )
+  }
+
   return (
     <AccountAccessLayout>
       <div className="public-panel">
         <header>
+          <span className="text-sm font-medium text-muted-foreground">
+            {t("initialize.step", { step: 1 })}
+          </span>
           <h1>{t("initialize.title", { productName })}</h1>
           <p>{t("initialize.description")}</p>
         </header>

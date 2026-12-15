@@ -117,11 +117,12 @@ networks:
   await writeFile(index, "replacement-web\n")
   compose(["up", "-d", "web"])
   assert.equal((await web(origin)).status, 502, "The unchanged gateway must reproduce the retired Web address failure")
-  const source = await readFile(path.join(root, "deploy/release/linksense-host.sh"), "utf8")
-  const activation = source.match(/^activate_release_services\(\) \{\n[\s\S]*?^\}/mu)?.[0]
-  assert.ok(activation)
-  execFileSync("sh", ["-ec", `${activation}\ncompose() { docker compose --project-directory "$FIXTURE" -p "$PROJECT" -f "$FIXTURE/compose.yml" "$@"; }\nactivate_release_services`], {
-    env: { ...environment, FIXTURE: directory, PROJECT: project }, timeout: 120000, stdio: "inherit",
+  execFileSync("sh", ["-euc", `
+. "$1"
+compose() { docker compose --project-directory "$INSTALL_DIR" -p "$PROJECT" -f "$INSTALL_DIR/compose.yml" "$@"; }
+activate_release_services "$PROJECT"
+`, "sh", path.join(root, "deploy/release/linksense-host.sh")], {
+    env: { ...environment, ACTION: "install", INSTALL_DIR: directory, PROJECT: project }, timeout: 120000, stdio: "inherit",
   })
   await requireWeb(origin, "replacement-web")
   const current = JSON.parse(docker(["inspect", compose(["ps", "--quiet", "web"])]))[0]

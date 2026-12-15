@@ -8,6 +8,8 @@ import {
 import userEvent from "@testing-library/user-event"
 import { I18nextProvider } from "react-i18next"
 import { afterEach, describe, expect, it, vi } from "vitest"
+import { bootstrapSchema } from "@/api/contracts"
+import { BootstrapContext } from "@/app/bootstrap-state"
 import i18n from "@/i18n"
 import { ApplicationCreateDialog } from "./application-create-dialog"
 
@@ -160,6 +162,63 @@ describe.each(["zh-CN", "en-US"])(
       )
       expect(choose).toHaveBeenCalledTimes(5)
     })
+  }
+)
+
+it.each(["pi", "dsh"] as const)(
+  "opens chat creation by keyboard and keeps the Codex-only Web app action gated for %s",
+  async (harness) => {
+    await i18n.changeLanguage("en-US")
+    const onChoose = vi.fn()
+    const user = userEvent.setup()
+    render(
+      <BootstrapContext.Provider
+        value={{
+          bootstrap: bootstrapSchema.parse({
+            initialized: true,
+            ai_harness: harness,
+          }),
+          isLoading: false,
+          error: null,
+          refetch: vi.fn(),
+        }}
+      >
+        <ApplicationCreateDialog
+          open
+          onChoose={onChoose}
+          onOpenChange={vi.fn()}
+        />
+      </BootstrapContext.Provider>
+    )
+
+    const dialog = screen.getByRole("dialog", {
+      name: i18n.t("applications.createTitle"),
+    })
+    expect(
+      within(dialog).queryByRole("button", {
+        name: i18n.t("applications.creation.publicSiteTitle"),
+      })
+    ).not.toBeInTheDocument()
+    expect(
+      within(dialog).getByRole("button", {
+        name: i18n.t("applications.createStandardApp"),
+      })
+    ).toBeVisible()
+    await waitFor(() =>
+      expect(
+        within(dialog).getByRole("heading", {
+          name: i18n.t("applications.createTitle"),
+        })
+      ).toHaveFocus()
+    )
+    await user.tab()
+    expect(
+      within(dialog).getByRole("button", {
+        name: i18n.t("applications.creation.interactiveTitle"),
+      })
+    ).toHaveFocus()
+    await user.keyboard("{Enter}")
+    expect(onChoose).toHaveBeenCalledExactlyOnceWith("development")
   }
 )
 

@@ -7,6 +7,7 @@ import {
   findConversationTaskReferenceTrigger,
   findConversationSlashCommandTrigger,
   isConversationContextCompactionCommand,
+  isConversationContextCompactionPrefix,
   removeConversationSkillCommandTrigger,
   removeConversationSlashCommandTrigger,
   removeConversationTaskReferenceTrigger,
@@ -18,6 +19,15 @@ describe("conversation slash command trigger", () => {
     expect(isConversationContextCompactionCommand("  /compact  ")).toBe(true)
     expect(isConversationContextCompactionCommand("请 /压缩")).toBe(false)
     expect(isConversationContextCompactionCommand("/压缩 现在")).toBe(false)
+  })
+
+  it("keeps the compact-only menu out of ordinary text and unrelated commands", () => {
+    expect(isConversationContextCompactionPrefix("/")).toBe(true)
+    expect(isConversationContextCompactionPrefix("  /COM")).toBe(true)
+    expect(isConversationContextCompactionPrefix("/压")).toBe(true)
+    expect(isConversationContextCompactionPrefix("/skill")).toBe(false)
+    expect(isConversationContextCompactionPrefix("如何 /compact")).toBe(false)
+    expect(isConversationContextCompactionPrefix("/compact ")).toBe(false)
   })
 
   it("recognizes a slash command at the start or after whitespace", () => {

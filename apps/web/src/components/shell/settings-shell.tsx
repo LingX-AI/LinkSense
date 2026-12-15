@@ -8,6 +8,7 @@ import {
   ArchiveIcon,
   BrainIcon,
   ChartNoAxesCombinedIcon,
+  CpuIcon,
   FileKey2Icon,
   GaugeIcon,
   HeartPulseIcon,
@@ -184,6 +185,12 @@ const administratorItems: SettingsNavigationItem[] = [
     labelKey: "organizationMemory.title",
     descriptionKey: "organizationMemory.adminDescription",
     icon: BrainIcon,
+  },
+  {
+    to: "/admin/default-agent",
+    labelKey: "admin.aiHarness.title",
+    descriptionKey: "admin.aiHarness.description",
+    icon: CpuIcon,
   },
   {
     to: "/admin/models",
@@ -491,7 +498,7 @@ export function SettingsShell() {
             <Outlet />
           </div>
         </main>
-        <PoweredByLinkSense />
+        <PoweredByLinkSense className="@max-[48rem]/shell-content:static @max-[48rem]/shell-content:mr-[var(--attribution-inset)] @max-[48rem]/shell-content:mb-[var(--attribution-inset)] @max-[48rem]/shell-content:self-end" />
       </div>
     </div>
   )

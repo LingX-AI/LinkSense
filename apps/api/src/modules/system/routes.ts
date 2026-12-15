@@ -2,7 +2,10 @@ import type { FastifyPluginAsync } from "fastify"
 import {
   DESKTOP_PROTOCOL_HEADER,
   desktopProtocolVersion,
+  agentRuntimeActionSchema,
+  prepareAgentPackageSchema,
   quotaSettingsSchema,
+  selectAiHarnessSchema,
   updateWebSearchSettingsSchema,
   testWebSearchSettingsSchema,
   maintenanceStatusSchema,
@@ -39,6 +42,10 @@ import { AppError } from "../../lib/errors.js"
 import { ok, sendAppError } from "../../lib/http.js"
 import type { AuthenticatedRequest } from "../../plugins/authentication.js"
 import type { AppServices } from "../../services.js"
+
+const completeInitialSetupSchema = selectAiHarnessSchema.extend({
+  expected_revision: updateModelProviderSettingsSchema.shape.expected_revision,
+})
 
 const DEPLOYMENT_KEYS = new Set([
   "database_url",
@@ -124,9 +131,62 @@ export const adminSystemRoutes: FastifyPluginAsync<{
       .send(ok(await services.systemUpdate.getStatus(true), request.id)),
   )
 
+  app.get("/agent-runtime", async (request, reply) =>
+    reply.header("cache-control", "private, no-store").send(ok(await services.runner.agentRuntime(), request.id))
+  )
+
+  app.post("/agent-runtime", async (request, reply) => {
+    const actor = (request as AuthenticatedRequest).authUser
+    const command = agentRuntimeActionSchema.parse(request.body)
+    const status = await services.runner.agentRuntime(command)
+    await services.audit.write({
+      actorId: actor.id,
+      action: "agent_runtime_action_requested",
+      targetType: "system_settings",
+      result: "success",
+      metadata: { ...command },
+      ipAddress: request.ip,
+      userAgent: request.headers["user-agent"] ?? null,
+    })
+    return reply.header("cache-control", "private, no-store").send(ok(status, request.id))
+  })
+
   app.get("/product-settings", async (request, reply) =>
     reply.send(ok(await services.system.getProductSettings(), request.id))
   )
+
+  app.get("/ai-harness-settings", async (request, reply) =>
+    reply
+      .header("cache-control", "private, no-store")
+      .send(ok(await services.system.getAiHarnessSettings(), request.id))
+  )
+
+  app.post("/ai-harness-settings/prepare", async (request, reply) => {
+    const command = prepareAgentPackageSchema.parse(request.body)
+    const progress = await services.runner.prepareAgentPackage(command)
+    return reply.header("cache-control", "private, no-store").send(ok(progress, request.id))
+  })
+
+  app.put("/ai-harness-settings", async (request, reply) => {
+    const actor = (request as AuthenticatedRequest).authUser
+    const { harness } = selectAiHarnessSchema.parse(request.body)
+    const settings = await services.system.selectAiHarness(actor.id, harness, {
+      ipAddress: request.ip,
+      userAgent: request.headers["user-agent"] ?? null,
+    })
+    return reply.header("cache-control", "private, no-store").send(ok(settings, request.id))
+  })
+
+  app.post("/initial-setup/complete", async (request, reply) => {
+    const actor = (request as AuthenticatedRequest).authUser
+    const completed = await services.system.completeInitialSetup(
+      actor.id,
+      completeInitialSetupSchema.parse(request.body),
+      services.modelProviderSettings,
+      { ipAddress: request.ip, userAgent: request.headers["user-agent"] ?? null },
+    )
+    return reply.header("cache-control", "private, no-store").send(ok(completed, request.id))
+  })
 
   app.get("/execution-concurrency-settings", async (request, reply) =>
     reply.send(

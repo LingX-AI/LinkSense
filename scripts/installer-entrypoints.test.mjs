@@ -15,6 +15,54 @@ async function writeExecutable(file, source) {
   await chmod(file, 0o755)
 }
 
+test("read-only diagnosis cannot start an old installer that ignores unknown flags", async t => {
+  const dir = await mkdtemp(path.join(tmpdir(), "linksense-entry-flags-"))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  await writeExecutable(path.join(dir, "curl"), `#!/bin/sh
+for target do :; done
+cp "$DIR/source" "$target"
+`)
+  const env = { PATH: dir + ":/usr/bin:/bin", DIR: dir, LINKSENSE_RELEASE_BASE_URL: "https://mirror.example/version" }
+  for (const entry of ["install-core", "install-full", "repair-core", "repair-full", "upgrade"]) {
+    await writeFile(path.join(dir, "source"), 'echo started > "$DIR/marker"\n')
+    const result = spawnSync("sh", [path.join(entryDirectory, entry + ".sh"), "--diagnose"], { encoding: "utf8", env })
+    assert.notEqual(result.status, 0, entry)
+    await assert.rejects(access(path.join(dir, "marker")), { code: "ENOENT" })
+    if (!entry.startsWith("install-")) continue
+    await writeFile(path.join(dir, "source"), 'case "$1" in\n  --diagnose) echo readonly ;;\n  *) exit 93 ;;\nesac\n')
+    const supported = spawnSync("sh", [path.join(entryDirectory, entry + ".sh"), "--diagnose"], { encoding: "utf8", env })
+    assert.equal(supported.status, 0, supported.stderr)
+    assert.equal(supported.stdout.trim(), "readonly")
+  }
+})
+
+test("macOS repair resolves the protected user installation and never guesses latest from duplicate versions", async t => {
+  const dir = await mkdtemp(path.join(tmpdir(), "linksense-repair-"))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const install = path.join(dir, ".linksense")
+  await mkdir(install)
+  const state = path.join(install, "install-state.env")
+  await writeExecutable(path.join(dir, "uname"), "#!/bin/sh\necho Darwin\n")
+  await writeExecutable(path.join(dir, "curl"), `#!/bin/sh
+for arg do
+  case "$arg" in https://*) echo "$arg" ;; esac
+done
+printf 'exit 0\\n' > "$arg"
+`)
+  const env = { PATH: dir + ":/usr/bin:/bin", HOME: dir }
+  for (const edition of ["core", "full"]) {
+    const entry = path.join(entryDirectory, `repair-${edition}.sh`)
+    await writeFile(state, "STATE_RELEASE_VERSION=v0.3.15\n", { mode: 0o600 })
+    const repair = spawnSync("sh", [entry], { encoding: "utf8", env })
+    assert.equal(repair.status, 0, repair.stderr)
+    assert.ok(repair.stdout.trim().endsWith(`/download/v0.3.15/repair-${edition}.sh`), repair.stdout)
+    await writeFile(state, "STATE_RELEASE_VERSION=v0.3.15\nSTATE_RELEASE_VERSION=v0.3.16\n")
+    const duplicate = spawnSync("sh", [entry], { encoding: "utf8", env })
+    assert.notEqual(duplicate.status, 0)
+    assert.equal(duplicate.stdout, "")
+  }
+})
+
 test("bootstrap forwards supported diagnostics and fails closed when legacy diagnostics cannot be downloaded", async () => {
   const directory = await mkdtemp(path.join(tmpdir(), "linksense-bootstrap-diagnostics-"))
   try {
@@ -126,6 +174,7 @@ test("release entry scripts are self-contained and pinned to one mode and versio
       } else {
         assert.match(source, new RegExp(`^EDITION=${edition}$`, "mu"))
       }
+      assert.match(source, /^# RESOURCE_AI_HARNESS_FORMAT=1$/mu)
       const expectedSelector = selector ?? "v0.1.0"
       assert.match(
         source,
@@ -141,6 +190,54 @@ test("release entry scripts are self-contained and pinned to one mode and versio
     await rm(directory, { recursive: true, force: true })
   }
 })
+
+for (const edition of ["core", "full"]) {
+  test(`${edition} bootstrap refuses an older installer for an explicitly selected alternative harness`, async t => {
+    const directory = await mkdtemp(path.join(tmpdir(), "linksense-install-harness-"))
+    t.after(() => rm(directory, { recursive: true, force: true }))
+    const bin = path.join(directory, "bin")
+    const downloaded = path.join(directory, "downloaded.sh")
+    const executed = path.join(directory, "executed")
+    await mkdir(bin)
+    await writeExecutable(path.join(bin, "curl"), `#!/bin/sh
+while [ "$1" != -o ]; do shift; done
+cp "$MOCK_INSTALLER" "$2"
+`)
+    const entry = path.join(entryDirectory, `install-${edition}.sh`)
+    for (const [hasSelection, requested, expected, diagnostic] of [
+      [false, "", "codex"], [false, "codex", "codex"],
+      [false, "pi", null], [false, "dsh", null],
+      [true, "pi", "pi"], [true, "dsh", "dsh"],
+      [false, "dsh", "--check-network", "--check-network"],
+      [false, "pi", "--diagnose", "--diagnose"],
+    ]) {
+      const fixture = hasSelection
+        ? '# RESOURCE_AI_HARNESS_FORMAT=1\nprintf "%s\\n" "$LINKSENSE_AI_HARNESS" > "$MOCK_EXECUTED"\n'
+        : 'case "${1:-}" in\n  --check-network) printf "%s\\n" "$1" ;;\n  --diagnose) printf "%s\\n" "$1" ;;\n  *) printf "%s\\n" codex ;;\nesac > "$MOCK_EXECUTED"\n'
+      await writeFile(downloaded, `#!/bin/sh\n${fixture}`)
+      const result = spawnSync("/bin/sh", [entry, ...(diagnostic ? [diagnostic] : [])], {
+        encoding: "utf8", timeout: 5000,
+        env: {
+          PATH: `${bin}:/usr/bin:/bin`,
+          LINKSENSE_RELEASE_BASE_URL: "https://downloads.example/v0.1.0",
+          LINKSENSE_CLI_LANGUAGE: "en-US",
+          LINKSENSE_AI_HARNESS: requested,
+          MOCK_INSTALLER: downloaded,
+          MOCK_EXECUTED: executed,
+        },
+      })
+      if (expected === null) {
+        assert.equal(result.status, 64, result.stderr)
+        assert.match(result.stderr, /LINKSENSE_AI_HARNESS/u)
+        await assert.rejects(access(executed), { code: "ENOENT" })
+      } else {
+        assert.equal(result.status, 0, result.stderr)
+        assert.equal((await readFile(executed, "utf8")).trim(), expected)
+        await rm(executed)
+      }
+    }
+  })
+}
 
 
 test("bootstrap and bundled network diagnostics work before installation without creating state or starting containers", async () => {

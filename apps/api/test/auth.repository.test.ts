@@ -7,6 +7,33 @@ import { PrismaAuthRepository } from "../src/modules/auth/repository.js"
 const NOW = new Date("2026-07-11T08:00:00.000Z")
 
 describe("PrismaAuthRepository transactions", () => {
+  it("marks only newly initialized installations for Agent and model setup", async () => {
+    const user = persistedUser()
+    const transaction = {
+      $executeRaw: vi.fn(),
+      systemSetting: {
+        findUnique: vi.fn(async () => ({ settingsJson: { organization_display_name: "Example" } })),
+        upsert: vi.fn(),
+      },
+      user: { count: vi.fn(async () => 0), create: vi.fn(async () => user) },
+      auditLog: { create: vi.fn() },
+    }
+    const repository = new PrismaAuthRepository(prismaWithTransaction(transaction))
+    await repository.initializeAdmin({
+      id: user.id, email: user.email, name: user.name, passwordHash: user.passwordHash, now: NOW, audit: {},
+    })
+    const settingsJson = expect.objectContaining({
+      system_initialized: true,
+      initial_setup_required: true,
+      default_ai_harness_selection_required: true,
+      organization_display_name: "Example",
+    })
+    expect(transaction.systemSetting.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      create: expect.objectContaining({ settingsJson }),
+      update: expect.objectContaining({ settingsJson }),
+    }))
+  })
+
   it("uses a transaction advisory lock and persists an initialization rejection audit", async () => {
     const transaction = {
       $executeRaw: vi.fn(async () => 1),

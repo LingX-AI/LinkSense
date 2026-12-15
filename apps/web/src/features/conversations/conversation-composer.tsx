@@ -116,6 +116,7 @@ import {
   findConversationTaskReferenceTrigger,
   findConversationSlashCommandTrigger,
   isConversationContextCompactionCommand,
+  isConversationContextCompactionPrefix,
   removeConversationSkillCommandTrigger,
   removeConversationTaskReferenceTrigger,
   removeConversationSlashCommandTrigger,
@@ -517,6 +518,14 @@ const noRequiredCapabilityIds: readonly string[] = []
 type ConversationComposerProps = Readonly<{
   textOnly?: boolean
   sendShortcut?: ComposerSendShortcut
+  /** Public Q&A permits typed text only, without file uploads or the add menu. */
+  addContentAvailable?: boolean
+  /**
+   * Pi and DSH turns run LinkSense's core business tools but not Codex-native
+   * plugins or Skills; their capability picker stays hidden while attachments
+   * and knowledge selection work like Codex.
+   */
+  capabilitiesAvailable?: boolean
   maxLength?: number
   value: string
   onValueChange: (value: string) => void
@@ -574,6 +583,7 @@ type ConversationComposerProps = Readonly<{
   taskReferences?: TaskReference[]
   onTaskReferencesChange?: (references: TaskReference[]) => void
   onCompact?: (commandValue: string) => void
+  compactSupported?: boolean
   compactAvailable?: boolean
   compacting?: boolean
   taskStartDisabled?: boolean
@@ -614,6 +624,8 @@ export const ConversationComposer = forwardRef<
   {
     textOnly = false,
     sendShortcut,
+    addContentAvailable = true,
+    capabilitiesAvailable = true,
     maxLength,
     value,
     onValueChange,
@@ -666,6 +678,7 @@ export const ConversationComposer = forwardRef<
     taskReferences = [],
     onTaskReferencesChange,
     onCompact = () => undefined,
+    compactSupported = !textOnly,
     compactAvailable = false,
     compacting = false,
     taskStartDisabled = false,
@@ -785,18 +798,23 @@ export const ConversationComposer = forwardRef<
     () => findConversationSlashCommandTrigger(value),
     [value]
   )
+  const fullSlashMenu = !textOnly && capabilitiesAvailable
   const slashRootOpen =
-    !textOnly &&
     slashPanel === null &&
     slashTrigger !== null &&
-    dismissedSlashValue !== value
-  const slashMenuOpen = slashPanel !== null || slashRootOpen
+    dismissedSlashValue !== value &&
+    (fullSlashMenu ||
+      (compactSupported &&
+        compactAvailable &&
+        isConversationContextCompactionPrefix(value)))
+  const slashMenuOpen = (fullSlashMenu && slashPanel !== null) || slashRootOpen
   const skillTrigger = useMemo(
     () => findConversationSkillCommandTrigger(value),
     [value]
   )
   const skillMenuOpen =
     !textOnly &&
+    capabilitiesAvailable &&
     !managedApplicationName &&
     slashPanel === null &&
     skillTrigger !== null &&
@@ -1081,7 +1099,12 @@ export const ConversationComposer = forwardRef<
         return status === "loading" || status === "verification_failed"
       }))
   const isCompactionValue = (nextValue: string) =>
-    !textOnly && isConversationContextCompactionCommand(nextValue)
+    compactSupported && isConversationContextCompactionCommand(nextValue)
+  const submissionHint =
+    submissionBlockedMessage ??
+    (textOnly && !compactAvailable && !compacting && isCompactionValue(value)
+      ? t("conversation.compactRequiresSession")
+      : undefined)
   const canSendValue = (nextValue: string) =>
     (isCompactionValue(nextValue)
       ? compactAvailable
@@ -1114,6 +1137,7 @@ export const ConversationComposer = forwardRef<
     !modelReady ||
     knowledgeBaseSelectionPending
   const attachmentActionUnavailable =
+    !addContentAvailable ||
     submitting ||
     uploading ||
     attachmentOperationPending ||
@@ -1424,7 +1448,6 @@ export const ConversationComposer = forwardRef<
   }
 
   const handleDragEnter = (event: DragEvent<HTMLFormElement>) => {
-    if (textOnly) return
     if (!hasTransferredFiles(event.dataTransfer)) return
     event.preventDefault()
     event.stopPropagation()
@@ -1432,7 +1455,6 @@ export const ConversationComposer = forwardRef<
   }
 
   const handleDragOver = (event: DragEvent<HTMLFormElement>) => {
-    if (textOnly) return
     if (!hasTransferredFiles(event.dataTransfer)) return
     event.preventDefault()
     event.stopPropagation()
@@ -1458,7 +1480,7 @@ export const ConversationComposer = forwardRef<
     event.stopPropagation()
     setIsDraggingFiles(false)
 
-    if (textOnly || attachmentActionDisabled) return
+    if (attachmentActionDisabled) return
     const entries = getTransferredEntries(event.dataTransfer)
     if (entries.some((entry) => entry.isDirectory)) {
       void Promise.all(entries.map((entry) => readEntryFiles(entry)))
@@ -1528,7 +1550,7 @@ export const ConversationComposer = forwardRef<
   )
 
   const handlePaste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
-    if (textOnly || attachmentActionDisabled) return
+    if (attachmentActionDisabled) return
     const files = getTransferredFiles(event.clipboardData)
     if (files.length > 0) {
       const hasPlainText =
@@ -1752,6 +1774,7 @@ export const ConversationComposer = forwardRef<
       {slashMenuOpen && !skillMenuOpen && (
         <ConversationSlashCommandMenu
           ref={commandMenuRef}
+          compactOnly={!fullSlashMenu}
           panel={slashPanel ?? "root"}
           query={slashPanel === null ? (slashTrigger?.query ?? "") : ""}
           capabilities={capabilities}
@@ -2045,9 +2068,9 @@ export const ConversationComposer = forwardRef<
           {unavailableMessage}
         </FieldDescription>
       )}
-      {submissionBlockedMessage && (
+      {submissionHint && (
         <FieldDescription id={submissionBlockedMessageId} role="status">
-          {submissionBlockedMessage}
+          {submissionHint}
         </FieldDescription>
       )}
       <div className="composer-input-layer -mr-3">
@@ -2069,6 +2092,7 @@ export const ConversationComposer = forwardRef<
             setDismissedTaskReferenceValue(null)
             setTaskReferenceCaret(event.target.selectionStart)
             if (
+              capabilitiesAvailable &&
               !onTaskReferencesChange &&
               !attachmentActionDisabled &&
               isCapabilityMenuShortcutInsertion(
@@ -2093,7 +2117,7 @@ export const ConversationComposer = forwardRef<
           }}
           aria-label={t("conversation.messageInput")}
           aria-describedby={
-            submissionBlockedMessage ? submissionBlockedMessageId : undefined
+            submissionHint ? submissionBlockedMessageId : undefined
           }
           maxLength={maxLength}
           aria-controls={
@@ -2137,7 +2161,7 @@ export const ConversationComposer = forwardRef<
       >
         <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2 @max-[28rem]/conversation-workspace:gap-x-1">
           {toolbarStart}
-          {!textOnly && (
+          {addContentAvailable && (
             <Popover
               open={menuOpen}
               onOpenChange={handleCapabilityMenuOpenChange}
@@ -2295,7 +2319,7 @@ export const ConversationComposer = forwardRef<
                         </CommandItem>
                       )}
                     </CommandGroup>
-                    {!managedApplicationName && (
+                    {!managedApplicationName && capabilitiesAvailable && (
                       <>
                         <CommandSeparator />
                         <div
@@ -2325,7 +2349,10 @@ export const ConversationComposer = forwardRef<
                             </CommandItem>
                           </CommandGroup>
                         </div>
-                        {showKnowledgeBaseButton &&
+                      </>
+                    )}
+                    {!managedApplicationName &&
+                      showKnowledgeBaseButton &&
                           !knowledgeBasesUnsupported && (
                             <div
                               ref={knowledgeRowRef}
@@ -2358,11 +2385,9 @@ export const ConversationComposer = forwardRef<
                               </CommandGroup>
                             </div>
                           )}
-                      </>
-                    )}
                   </CommandList>
                 </Command>
-                {!managedApplicationName && (
+                {!managedApplicationName && capabilitiesAvailable && (
                   <Popover
                     open={capabilityPanelOpen}
                     onOpenChange={setCapabilityPanelOpen}
@@ -2735,7 +2760,7 @@ export const ConversationComposer = forwardRef<
               {projectPicker}
             </div>
           )}
-          {!textOnly && (
+          {addContentAvailable && (
             <>
               <Input
                 ref={fileInputRef}

@@ -1,5 +1,9 @@
 import {
   authenticationSettingsSchema,
+  isValidSmtpFromHeader,
+  smtpFromHeaderSchema,
+  smtpHostSchema,
+  smtpMailboxSchema,
   smtpSecuritySchema,
   type AuthenticationConfigurationStatus,
   type AuthenticationManagementMode,
@@ -8,7 +12,6 @@ import {
   type UpdateSmtpAuthenticationSettings,
   type UpdateTeamsAuthenticationSettings,
 } from "@linksense/shared"
-import addressparser from "nodemailer/lib/addressparser/index.js"
 import { z } from "zod"
 
 import type { AppConfig } from "../../config.js"
@@ -23,7 +26,6 @@ const ENCRYPTION_KEY_ID_KEY = "authentication_settings_key_id"
 const ENCRYPTION_CONTEXT = "linksense:authentication-settings:v1"
 
 const providerRevisionSchema = z.number().int().nonnegative()
-const smtpMailboxSchema = z.email().max(320)
 const inheritedStoredSettingsSchema = z.strictObject({
   mode: z.literal("inherit"),
   revision: providerRevisionSchema,
@@ -87,20 +89,12 @@ type StoredTeamsSettings = z.infer<typeof storedTeamsSettingsSchema>
 
 const smtpRuntimeConfigurationSchema = z
   .strictObject({
-    host: z.string().trim().min(1).max(253).refine((value) => !/\s/u.test(value)),
+    host: smtpHostSchema,
     port: z.number().int().min(1).max(65_535),
     security: smtpSecuritySchema,
     username: z.string().trim().min(1).max(320).optional(),
     password: z.string().min(1).max(16_384).optional(),
-    from: z
-      .string()
-      .trim()
-      .min(1)
-      .max(320)
-      .refine((value) => !/[\r\n]/u.test(value))
-      .refine(isValidSmtpFromHeader, {
-        message: "smtp_from_header_invalid",
-      }),
+    from: smtpFromHeaderSchema,
   })
   .superRefine((value, context) => {
     if ((value.username === undefined) !== (value.password === undefined)) {
@@ -615,21 +609,6 @@ function resolveSmtpFrom(
   return fallback && smtpMailboxSchema.safeParse(fallback).success
     ? fallback
     : from
-}
-
-function isValidSmtpFromHeader(value: string): boolean {
-  if (/[\r\n]/u.test(value)) return false
-  try {
-    const addresses = addressparser(value, { flatten: true })
-    const [address] = addresses
-    return (
-      addresses.length === 1 &&
-      address !== undefined &&
-      smtpMailboxSchema.safeParse(address.address).success
-    )
-  } catch {
-    return false
-  }
 }
 
 function readStoredEnvelope(

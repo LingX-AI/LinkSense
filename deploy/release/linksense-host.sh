@@ -12,9 +12,15 @@ SYSTEM_DOCKER_CLI=$(command -v docker || true)
 DOCKER_CLI=$SYSTEM_DOCKER_CLI
 COMPOSE_CLI=
 HOST_TRANSFER_ACTIVE_FILE=
+HOST_LOCK_HELD=false
+HOST_UPGRADE_CHECKPOINT_FIELDS='FORMAT EDITION PLATFORM FROM_VERSION TARGET_VERSION TARGET_MANIFEST_SHA256 BACKUP_URI BACKUP_SHA256 MIGRATION_STARTED STARTED_AT'
 
 activate_release_services() {
+  # Pulling images or draining work may take minutes. Check again before removing orphans.
+  host_check_project_directory "$@" || host_fail invalid_config com.docker.compose.project.working_dir
   compose up -d --remove-orphans || return
+  # An empty project had no gateway that could retain an old upstream address.
+  if [ "${ACTION:-}" = install ] && [ -z "$host_project_users" ]; then return 0; fi
   # Existing gateways retain startup DNS and rendered templates after Web replacement.
   compose up -d --no-deps --force-recreate gateway
 }
@@ -52,12 +58,12 @@ host_text() {
     network_fail:pt-BR) host_message='FAIL %s: a verificação falhou; as demais continuam.' ;;
     network_fail:fr-FR) host_message='FAIL %s : échec ; les autres vérifications continuent.' ;;
     network_fail:ja-JP) host_message='FAIL %s：チェック失敗。他の項目の確認は続行します。' ;;
-    image_source:zh-CN) host_message='正在拉取 %s，最多等待 30 秒开始下载。' ;;
-    image_source:en-US) host_message='Pulling %s; waiting up to 30 seconds for download progress.' ;;
-    image_source:es-ES) host_message='Descargando %s; se espera hasta 30 segundos a que comience la transferencia.' ;;
-    image_source:pt-BR) host_message='Baixando %s; aguardando até 30 segundos pelo início da transferência.' ;;
-    image_source:fr-FR) host_message='Téléchargement de %s ; attente du début du transfert pendant 30 secondes maximum.' ;;
-    image_source:ja-JP) host_message='%s を取得中です。ダウンロードの開始を最大 30 秒待ちます。' ;;
+    image_source:zh-CN) host_message='正在拉取 %s。' ;;
+    image_source:en-US) host_message='Pulling %s.' ;;
+    image_source:es-ES) host_message='Descargando %s.' ;;
+    image_source:pt-BR) host_message='Baixando %s.' ;;
+    image_source:fr-FR) host_message='Téléchargement de %s.' ;;
+    image_source:ja-JP) host_message='%s を取得中です。' ;;
     image_retry:zh-CN) host_message='当前来源失败或超时，尝试下一个可用来源；保留已验证镜像。' ;;
     image_retry:en-US) host_message='Source failed or timed out; trying the next available source and retaining verified images.' ;;
     image_retry:es-ES) host_message='El origen falló o agotó el tiempo; se probará el siguiente conservando las imágenes verificadas.' ;;
@@ -118,18 +124,42 @@ host_text() {
     failure_elapsed:pt-BR) host_message='Tempo decorrido: %s' ;;
     failure_elapsed:fr-FR) host_message='Temps écoulé : %s' ;;
     failure_elapsed:ja-JP) host_message='経過時間：%s' ;;
-    full_probe_start:zh-CN) host_message='服务已就绪。正在验证 Full 版功能，可能需要几分钟。' ;;
-    full_probe_start:en-US) host_message='Services are ready. Running the Full capability probe (this can take a few minutes)...' ;;
-    full_probe_start:es-ES) host_message='Los servicios están listos. La comprobación de las funciones de la edición Full puede tardar unos minutos.' ;;
-    full_probe_start:pt-BR) host_message='Os serviços estão prontos. A verificação dos recursos da edição Full pode levar alguns minutos.' ;;
-    full_probe_start:fr-FR) host_message='Les services sont prêts. La vérification des fonctionnalités de l’édition Full peut prendre quelques minutes.' ;;
-    full_probe_start:ja-JP) host_message='サービスの準備ができました。Full 版の機能を確認しています。数分かかることがあります。' ;;
-    image_mirror_help:zh-CN) host_message='无法下载所需 Docker 镜像。安装器会先尝试公司 ACR 镜像仓库，失败后自动回退到原始仓库；设置 LINKSENSE_IMAGE_MIRROR=off 可只用原始仓库。仍会校验 digest 和 TLS；不会重启 Docker。' ;;
-    image_mirror_help:en-US) host_message='Unable to download the required Docker image. The installer tries the company ACR mirror first, then falls back to the original registry; set LINKSENSE_IMAGE_MIRROR=off to use the original registry only. Digest verification and TLS remain enabled; Docker is not restarted.' ;;
-    image_mirror_help:es-ES) host_message='No se pudo descargar la imagen Docker requerida. El instalador prueba primero el espejo ACR de la empresa y recurre al registro original si falla; use LINKSENSE_IMAGE_MIRROR=off para usar solo el registro original. Se mantienen la verificación de digest y TLS; Docker no se reinicia.' ;;
-    image_mirror_help:pt-BR) host_message='Não foi possível baixar a imagem Docker necessária. O instalador tenta primeiro o espelho ACR da empresa e recorre ao registro original em caso de falha; use LINKSENSE_IMAGE_MIRROR=off para usar apenas o registro original. A verificação de digest e o TLS são mantidos; o Docker não é reiniciado.' ;;
-    image_mirror_help:fr-FR) host_message='Impossible de télécharger l’image Docker requise. L’installateur essaie d’abord le miroir ACR de l’entreprise, puis revient au registre d’origine en cas d’échec ; définissez LINKSENSE_IMAGE_MIRROR=off pour utiliser uniquement le registre d’origine. La vérification du digest et TLS restent actives ; Docker ne redémarre pas.' ;;
-    image_mirror_help:ja-JP) host_message='必要な Docker イメージを取得できません。インストーラーはまず社内 ACR ミラーを試し、失敗すると元のレジストリにフォールバックします。元のレジストリのみを使うには LINKSENSE_IMAGE_MIRROR=off を設定してください。digest 検証と TLS は維持され、Docker は再起動されません。' ;;
+    checking_assets:zh-CN) host_message='正在并行下载并校验安装文件。' ;;
+    checking_assets:en-US) host_message='Downloading and verifying installation files in parallel.' ;;
+    checking_assets:es-ES) host_message='Descargando y verificando archivos de instalación en paralelo.' ;;
+    checking_assets:pt-BR) host_message='Baixando e verificando os arquivos de instalação em paralelo.' ;;
+    checking_assets:fr-FR) host_message='Téléchargement et vérification en parallèle des fichiers nécessaires.' ;;
+    checking_assets:ja-JP) host_message='インストールファイルを並行してダウンロードし、検証しています。' ;;
+    creating_services:zh-CN) host_message='镜像已验证。正在等待 Docker 创建并启动服务。' ;;
+    creating_services:en-US) host_message='Images verified. Waiting for Docker to create and start services.' ;;
+    creating_services:es-ES) host_message='Imágenes verificadas. Esperando a que Docker cree e inicie los servicios.' ;;
+    creating_services:pt-BR) host_message='Imagens verificadas. Aguardando o Docker criar e iniciar os serviços.' ;;
+    creating_services:fr-FR) host_message='Images vérifiées. En attente de la création et du démarrage des services par Docker.' ;;
+    creating_services:ja-JP) host_message='イメージの検証が完了しました。Docker によるサービスの作成と起動を待っています。' ;;
+    awaiting_health:zh-CN) host_message='正在检查首页、API 和各服务实例的健康状态。' ;;
+    awaiting_health:en-US) host_message='Checking the homepage, API and all service instances.' ;;
+    awaiting_health:es-ES) host_message='Comprobando la página de inicio, la API y todas las instancias de los servicios.' ;;
+    awaiting_health:pt-BR) host_message='Verificando a página inicial, a API e todas as instâncias dos serviços.' ;;
+    awaiting_health:fr-FR) host_message='Vérification de la page principale, des points de terminaison API et de chaque instance des services.' ;;
+    awaiting_health:ja-JP) host_message='ホームページ、API、各サービスの全インスタンスを確認しています。' ;;
+    observing_services:zh-CN) host_message='健康检查通过。正在观察服务是否稳定运行 %s 秒。' ;;
+    observing_services:en-US) host_message='Health checks passed. Monitoring service stability for %s seconds.' ;;
+    observing_services:es-ES) host_message='Comprobaciones superadas. Observando la estabilidad de los servicios durante %s segundos.' ;;
+    observing_services:pt-BR) host_message='Verificações concluídas. Monitorando a estabilidade dos serviços por %s segundos.' ;;
+    observing_services:fr-FR) host_message='Vérifications réussies. Surveillance de la stabilité des services pendant %s secondes.' ;;
+    observing_services:ja-JP) host_message='ヘルスチェックに合格しました。サービスの安定性を %s 秒間確認しています。' ;;
+    full_probe_start:zh-CN) host_message='基础健康检查已通过。正在验证 Full 版功能，可能需要几分钟。' ;;
+    full_probe_start:en-US) host_message='Basic health checks passed. Running the Full capability probe (this can take a few minutes)...' ;;
+    full_probe_start:es-ES) host_message='Se han superado las comprobaciones básicas de estado. La comprobación de las funciones de la edición Full puede tardar unos minutos.' ;;
+    full_probe_start:pt-BR) host_message='As verificações básicas de integridade foram concluídas com sucesso. A verificação dos recursos da edição Full pode levar alguns minutos.' ;;
+    full_probe_start:fr-FR) host_message='Les contrôles de santé de base ont réussi. La vérification des fonctionnalités de l’édition Full peut prendre quelques minutes.' ;;
+    full_probe_start:ja-JP) host_message='基本的なヘルスチェックに合格しました。Full 版の機能を確認しています。数分かかることがあります。' ;;
+    image_mirror_help:zh-CN) host_message='无法下载所需的 Docker 镜像。启用镜像加速时，安装器会先尝试镜像仓库，失败后回退到原始仓库。设置 LINKSENSE_IMAGE_MIRROR=off 可只使用原始仓库。仍会校验摘要和 TLS，不会重启 Docker。' ;;
+    image_mirror_help:en-US) host_message='Unable to download the required Docker image. When enabled, the mirror is tried before the original registry. Set LINKSENSE_IMAGE_MIRROR=off to use only the original registry. Digest verification and TLS remain enabled. Docker is not restarted.' ;;
+    image_mirror_help:es-ES) host_message='No se pudo descargar la imagen Docker requerida. Si hay un espejo habilitado, se prueba antes del registro original. Usa LINKSENSE_IMAGE_MIRROR=off para usar solo el registro original. La verificación del digest y TLS siguen activos. Docker no se reinicia.' ;;
+    image_mirror_help:pt-BR) host_message='Não foi possível baixar a imagem Docker necessária. Se houver um espelho habilitado, ele será usado antes do registro original. Defina LINKSENSE_IMAGE_MIRROR=off para usar apenas o registro original. A verificação de digest e o TLS permanecem ativos. O Docker não é reiniciado.' ;;
+    image_mirror_help:fr-FR) host_message='Impossible de télécharger l’image Docker requise. Si un miroir est activé, il est essayé avant le registre d’origine. Définissez LINKSENSE_IMAGE_MIRROR=off pour utiliser uniquement le registre d’origine. La vérification de l’empreinte et TLS restent actifs. Docker n’est pas redémarré.' ;;
+    image_mirror_help:ja-JP) host_message='必要な Docker イメージを取得できません。ミラーが有効な場合は、元のレジストリより先にミラーを試します。元のレジストリのみを使うには LINKSENSE_IMAGE_MIRROR=off を設定してください。ダイジェスト検証と TLS は有効なままで、Docker は再起動されません。' ;;
     docker_engine_help:zh-CN) host_message='Docker CLI 或引擎不可用。macOS 请安装并启动 Docker Desktop；Linux 请检查 Docker Engine 服务和当前账号的访问权限。确认 docker info 成功后重试。' ;;
     docker_engine_help:en-US) host_message='Docker CLI or Engine is unavailable. On macOS, install and start Docker Desktop. On Linux, check the Docker Engine service and current account permissions. Retry after docker info succeeds.' ;;
     docker_engine_help:es-ES) host_message='Docker CLI o Engine no está disponible. En macOS, instale e inicie Docker Desktop. En Linux, compruebe el servicio Docker Engine y los permisos de la cuenta actual. Vuelva a intentarlo cuando docker info funcione.' ;;
@@ -196,6 +226,12 @@ host_text() {
     invalid_config:pt-BR) host_message='A configuração de implantação é inválida ou conflita com a instalação existente: %s' ;;
     invalid_config:fr-FR) host_message='La configuration est invalide ou incompatible avec l’installation existante : %s' ;;
     invalid_config:ja-JP) host_message='デプロイ設定が無効か、既存のインストールと一致しません：%s' ;;
+    ai_harness_conflict:zh-CN) host_message='此安装已保存 Agent 运行时，重新运行安装器不会切换。请不指定运行时重试，或使用已保存的 %s。' ;;
+    ai_harness_conflict:en-US) host_message='This installation already has an agent runtime. Retry without an override or use the saved %s.' ;;
+    ai_harness_conflict:es-ES) host_message='Esta instalación ya tiene un entorno de ejecución para el agente. Vuelva a intentarlo sin especificarlo o use el valor guardado %s.' ;;
+    ai_harness_conflict:pt-BR) host_message='Esta instalação já tem um ambiente de execução para o agente. Tente novamente sem especificá-lo ou use o valor salvo %s.' ;;
+    ai_harness_conflict:fr-FR) host_message='Cette installation a déjà un moteur d’agent. Réessayez sans le spécifier ou utilisez la valeur enregistrée %s.' ;;
+    ai_harness_conflict:ja-JP) host_message='このインストールにはエージェントのランタイムが設定されています。指定せずに再実行するか、保存済みの %s を使用してください。' ;;
     download:zh-CN) host_message='下载失败，已达到重试或时间上限。检查网络与 HTTPS 代理后重新执行：%s' ;;
     download:en-US) host_message='Download failed within the retry/time limit. Check connectivity and the HTTPS proxy, then rerun: %s' ;;
     download:es-ES) host_message='La descarga falló dentro del límite de tiempo o reintentos. Compruebe la red y el proxy HTTPS y vuelva a ejecutar: %s' ;;
@@ -208,24 +244,54 @@ host_text() {
     pull:pt-BR) host_message='Falha ao baixar a imagem. O proxy do daemon Docker é separado do proxy do script; verifique rede, proxy e disco e tente novamente. O Docker não será reiniciado automaticamente: %s' ;;
     pull:fr-FR) host_message='Échec du téléchargement de l’image. Le proxy du daemon Docker est distinct de celui du script ; vérifiez son réseau, son proxy et son disque. Docker ne sera pas redémarré automatiquement : %s' ;;
     pull:ja-JP) host_message='イメージ取得に失敗しました。Docker daemon のプロキシはスクリプトのプロキシとは別です。接続、プロキシ、ディスクを確認してください。Docker は自動再起動しません：%s' ;;
+    pull_dns:zh-CN) host_message='Docker 无法解析镜像仓库域名。请检查 Docker 主机的 DNS 和守护进程代理，修复后用 --check-network 重试。' ;;
+    pull_dns:en-US) host_message='Docker could not resolve a registry name. Check the Docker host DNS and daemon proxy, then retry with --check-network.' ;;
+    pull_dns:es-ES) host_message='Docker no pudo resolver el nombre del registro. Revise el DNS del host y el proxy del daemon de Docker y repita la prueba con --check-network.' ;;
+    pull_dns:pt-BR) host_message='O Docker não conseguiu resolver o nome do registro. Confira o DNS do host e o proxy do daemon do Docker e tente novamente com --check-network.' ;;
+    pull_dns:fr-FR) host_message='Docker ne peut pas résoudre le nom du registre. Vérifiez la configuration DNS du serveur et le proxy du démon Docker, puis réessayez avec --check-network.' ;;
+    pull_dns:ja-JP) host_message='Docker がレジストリの名前を解決できません。Docker ホストの DNS とデーモンのプロキシを確認し、--check-network で再試行してください。' ;;
+    pull_detail:zh-CN) host_message='Docker 拉取输出的最后几行（%s）：' ;;
+    pull_detail:en-US) host_message='Last lines of the Docker pull output (%s):' ;;
+    pull_detail:es-ES) host_message='Últimas líneas de la salida de descarga de Docker (%s):' ;;
+    pull_detail:pt-BR) host_message='Últimas linhas da saída de download do Docker (%s):' ;;
+    pull_detail:fr-FR) host_message='Dernières lignes de la sortie de téléchargement Docker (%s) :' ;;
+    pull_detail:ja-JP) host_message='Docker の取得出力の最終行（%s）：' ;;
+    postgres_backup:zh-CN) host_message='无法创建或验证 PostgreSQL 备份（%s）。请保留现有备份，检查可用空间和 Docker 连接后重试。' ;;
+    postgres_backup:en-US) host_message='Could not create or verify the PostgreSQL backup (%s). Keep existing backups and check free space and the Docker connection before retrying.' ;;
+    postgres_backup:es-ES) host_message='No se pudo crear o verificar la copia de seguridad de PostgreSQL (%s). Conserve las copias existentes y compruebe el espacio libre y la conexión a Docker antes de volver a intentarlo.' ;;
+    postgres_backup:pt-BR) host_message='Não foi possível criar ou verificar o backup do PostgreSQL (%s). Mantenha os backups existentes e confira o espaço livre e a conexão com o Docker antes de tentar novamente.' ;;
+    postgres_backup:fr-FR) host_message='Impossible de créer ou de vérifier la sauvegarde PostgreSQL (%s). Conservez les sauvegardes existantes et vérifiez la place disponible et la connexion à Docker avant de réessayer.' ;;
+    postgres_backup:ja-JP) host_message='PostgreSQL のバックアップを作成または検証できませんでした（%s）。既存のバックアップを保持し、空き容量と Docker の接続を確認してから再試行してください。' ;;
     postgres_backup_size:zh-CN) host_message='无法读取用于备份的 PostgreSQL 数据库大小。请确认当前安装的 PostgreSQL 服务能响应查询后重试（%s）。' ;;
     postgres_backup_size:en-US) host_message='Could not read the PostgreSQL database size for the backup. Verify that the installed PostgreSQL service responds to queries, then retry (%s).' ;;
     postgres_backup_size:es-ES) host_message='No se pudo leer el tamaño de la base de datos PostgreSQL para la copia de seguridad. Compruebe que el servicio PostgreSQL instalado responde a las consultas y vuelva a intentarlo (%s).' ;;
     postgres_backup_size:pt-BR) host_message='Não foi possível ler o tamanho do banco de dados PostgreSQL para o backup. Verifique se o serviço PostgreSQL instalado responde a consultas e tente novamente (%s).' ;;
     postgres_backup_size:fr-FR) host_message='Impossible de lire la taille de la base de données PostgreSQL pour la sauvegarde. Vérifiez que le service PostgreSQL installé répond aux requêtes, puis réessayez (%s).' ;;
     postgres_backup_size:ja-JP) host_message='バックアップに必要な PostgreSQL データベースのサイズを取得できませんでした。インストール済みの PostgreSQL サービスがクエリに応答することを確認してから、再試行してください（%s）。' ;;
+    storage_plan:zh-CN) host_message='待下载镜像 %s/%s，预计需预留 %s MiB 磁盘空间和 %s 个 inode。' ;;
+    storage_plan:en-US) host_message='Images to download %s/%s. Reserve %s MiB of disk space and %s inodes.' ;;
+    storage_plan:es-ES) host_message='Imágenes por descargar %s/%s. Reserve %s MiB de espacio en disco y %s inodos.' ;;
+    storage_plan:pt-BR) host_message='Imagens a baixar %s/%s. Reserve %s MiB de espaço em disco e %s inodes.' ;;
+    storage_plan:fr-FR) host_message='Images à télécharger %s/%s. Prévoyez %s MiB d’espace disque et %s inœuds.' ;;
+    storage_plan:ja-JP) host_message='ダウンロードが必要なイメージは %s/%s 件です。ディスクの空き容量 %s MiB と inode %s 個を確保してください。' ;;
     storage:zh-CN) host_message='Docker 存储空间或 inode 不足，或无法读取。不会删除现有数据或镜像：%s' ;;
     storage:en-US) host_message='Docker storage space/inodes are insufficient or unreadable. Existing data and images will not be deleted: %s' ;;
     storage:es-ES) host_message='El espacio o los inodos de Docker son insuficientes o no se pueden leer. No se eliminarán datos ni imágenes existentes: %s' ;;
     storage:pt-BR) host_message='O espaço ou os inodes do Docker são insuficientes ou ilegíveis. Dados e imagens existentes não serão removidos: %s' ;;
     storage:fr-FR) host_message='L’espace ou les inodes de Docker sont insuffisants ou illisibles. Les données et images existantes ne seront pas supprimées : %s' ;;
     storage:ja-JP) host_message='Docker の空き容量または inode が不足しているか、読み取れません。既存のデータやイメージは削除しません：%s' ;;
-    memory:zh-CN) host_message='可用内存不足以容纳部署预算。扩容或明确调整资源配置后重试：%s' ;;
-    memory:en-US) host_message='Available memory is below the deployment budget. Add memory or explicitly adjust resource settings, then retry: %s' ;;
-    memory:es-ES) host_message='La memoria disponible no cubre el presupuesto del despliegue. Amplíela o ajuste explícitamente los recursos y vuelva a intentarlo: %s' ;;
-    memory:pt-BR) host_message='A memória disponível não cobre o orçamento da implantação. Amplie a memória ou ajuste explicitamente os recursos e tente novamente: %s' ;;
-    memory:fr-FR) host_message='La mémoire disponible est inférieure au budget du déploiement. Ajoutez de la mémoire ou ajustez explicitement les ressources : %s' ;;
-    memory:ja-JP) host_message='利用可能なメモリがデプロイの予算を下回っています。増設またはリソース設定の明示的な調整後に再実行してください：%s' ;;
+    memory_plan:zh-CN) host_message='Docker 内存共 %s MiB，当前可用 %s MiB，首次启动需 %s MiB。' ;;
+    memory_plan:en-US) host_message='Docker has %s MiB of memory, %s MiB available. First startup requires %s MiB.' ;;
+    memory_plan:es-ES) host_message='Docker tiene %s MiB de memoria y %s MiB disponibles. El primer inicio requiere %s MiB.' ;;
+    memory_plan:pt-BR) host_message='O Docker tem %s MiB de memória e %s MiB disponíveis. A primeira inicialização requer %s MiB.' ;;
+    memory_plan:fr-FR) host_message='Docker dispose de %s MiB de mémoire, dont %s MiB disponibles. Le premier démarrage nécessite %s MiB.' ;;
+    memory_plan:ja-JP) host_message='Docker のメモリは合計 %s MiB、現在の空きは %s MiB です。初回起動には %s MiB 必要です。' ;;
+    memory:zh-CN) host_message='内存检查未通过。请检查 Docker 内存分配、当前负载和服务内存配置后重试。%s' ;;
+    memory:en-US) host_message='Memory check failed. Check Docker memory, current load and service limits before retrying. %s' ;;
+    memory:es-ES) host_message='Falló la comprobación de memoria. Revise la memoria de Docker, la carga actual y los límites de los servicios antes de reintentar. %s' ;;
+    memory:pt-BR) host_message='A verificação de memória falhou. Confira a memória do Docker, a carga atual e os limites dos serviços antes de tentar novamente. %s' ;;
+    memory:fr-FR) host_message='Échec de la vérification de la mémoire. Vérifiez la mémoire de Docker, la charge actuelle et les limites des services avant de réessayer. %s' ;;
+    memory:ja-JP) host_message='メモリの確認に失敗しました。Docker のメモリ割り当て、現在の負荷、各サービスの制限を確認して再試行してください。%s' ;;
     memory_budget_warning:zh-CN) host_message='警告：当前可用内存为 %s MiB，低于服务内存上限合计及预留余量 %s MiB。将继续，但并发任务或大文档处理可能因内存不足失败；建议降低负载或扩容。' ;;
     memory_budget_warning:en-US) host_message='Warning: %s MiB is available, below the combined service memory limits and headroom of %s MiB. Continuing, but concurrent tasks or large documents may run out of memory. Reduce the workload or add memory.' ;;
     memory_budget_warning:es-ES) host_message='Advertencia: hay %s MiB disponibles, menos que los límites de memoria de los servicios y el margen de %s MiB. Se continuará, pero las tareas simultáneas o los documentos grandes pueden agotar la memoria. Reduzca la carga o amplíe la memoria.' ;;
@@ -292,12 +358,12 @@ host_text() {
     diagnose_failed:pt-BR) host_message='Não foi possível criar o pacote de diagnóstico.' ;;
     diagnose_failed:fr-FR) host_message='Impossible de créer l’archive de diagnostic.' ;;
     diagnose_failed:ja-JP) host_message='診断アーカイブを作成できませんでした。' ;;
-    stage_hint_install:zh-CN) host_message='阶段 %s 失败。先运行安装器的 --check-network 检查网络和镜像源；修复后重新运行同一个安装器可续装，不要删除安装目录。' ;;
-    stage_hint_install:en-US) host_message='Stage %s failed. Run the installer with --check-network to check network and image sources, then rerun the same installer to resume; do not delete the install directory.' ;;
-    stage_hint_install:es-ES) host_message='La etapa %s falló. Ejecute el instalador con --check-network para comprobar la red y las fuentes de imágenes; después vuelva a ejecutar el mismo instalador para reanudar. No elimine el directorio de instalación.' ;;
-    stage_hint_install:pt-BR) host_message='A etapa %s falhou. Execute o instalador com --check-network para verificar a rede e as fontes de imagens; depois execute o mesmo instalador novamente para retomar. Não exclua o diretório de instalação.' ;;
-    stage_hint_install:fr-FR) host_message='L’étape %s a échoué. Exécutez l’installateur avec --check-network pour vérifier le réseau et les sources d’images, puis relancez le même installateur pour reprendre. Ne supprimez pas le répertoire d’installation.' ;;
-    stage_hint_install:ja-JP) host_message='ステージ %s で失敗しました。インストーラーを --check-network 付きで実行してネットワークとイメージ取得元を確認し、同じインストーラーを再実行して続行してください。インストールディレクトリは削除しないでください。' ;;
+    stage_hint_install:zh-CN) host_message='%s 请先解决上面的错误，再用原命令重试。若有未完成的安装，请保留安装目录并使用 --diagnose 检查状态。' ;;
+    stage_hint_install:en-US) host_message='%s Resolve the error above and retry the same command. For an interrupted install, keep the directory and use --diagnose to inspect its state.' ;;
+    stage_hint_install:es-ES) host_message='%s Corrija el error indicado y repita el comando. Si se interrumpió la instalación, conserve el directorio y use --diagnose para comprobar su estado.' ;;
+    stage_hint_install:pt-BR) host_message='%s Corrija o erro acima e repita o comando. Se a instalação foi interrompida, mantenha o diretório e use --diagnose para verificar o estado.' ;;
+    stage_hint_install:fr-FR) host_message='%s Corrigez l’erreur ci-dessus et relancez la même commande. En cas d’interruption, conservez le répertoire et vérifiez l’état avec --diagnose.' ;;
+    stage_hint_install:ja-JP) host_message='%s 上記のエラーを解消して、同じコマンドを再実行してください。インストールが中断した場合はディレクトリを残し、--diagnose で状態を確認してください。' ;;
     proxy_hint:zh-CN) host_message='检测到本机代理 %s 可用。重试时设置 https_proxy 和 HTTPS_PROXY 为该地址；Docker Engine 的代理需单独配置。' ;;
     proxy_hint:en-US) host_message='A local proxy is available at %s. Retry with https_proxy and HTTPS_PROXY set to that address; the Docker Engine proxy is configured separately.' ;;
     proxy_hint:es-ES) host_message='Hay un proxy local disponible en %s. Reintente con https_proxy y HTTPS_PROXY establecidos en esa dirección; el proxy de Docker Engine se configura por separado.' ;;
@@ -340,6 +406,54 @@ host_text() {
     operation_pending:pt-BR) host_message='Retome a atualização ou a mudança de edição antes de alterar os serviços.' ;;
     operation_pending:fr-FR) host_message='Reprenez la mise à niveau ou le changement d’édition avant de modifier les services.' ;;
     operation_pending:ja-JP) host_message='サービスを変更する前に、中断したアップグレードまたはエディションの切り替えを再開してください。' ;;
+    install_incomplete:zh-CN) host_message='安装尚未完成。请在原目录继续运行 install-%s.sh，使用版本 %s。' ;;
+    install_incomplete:en-US) host_message='Installation is incomplete. Rerun install-%s.sh in the same directory with version %s.' ;;
+    install_incomplete:es-ES) host_message='La instalación está incompleta. Vuelva a ejecutar install-%s.sh en el mismo directorio con la versión %s.' ;;
+    install_incomplete:pt-BR) host_message='A instalação está incompleta. Execute novamente install-%s.sh no mesmo diretório com a versão %s.' ;;
+    install_incomplete:fr-FR) host_message='Installation incomplète. Relancez install-%s.sh dans le même répertoire avec la version %s.' ;;
+    install_incomplete:ja-JP) host_message='インストールが完了していません。同じディレクトリで install-%s.sh をバージョン %s で再実行してください。' ;;
+    backup_list_failed:zh-CN) host_message='无法读取备份清单。请检查备份卷和 Docker 状态。' ;;
+    backup_list_failed:en-US) host_message='Could not read the backup list. Check the backup volume and Docker.' ;;
+    backup_list_failed:es-ES) host_message='No se pudo leer la lista de copias de seguridad. Compruebe el volumen de copias de seguridad y Docker.' ;;
+    backup_list_failed:pt-BR) host_message='Não foi possível ler a lista de backups. Verifique o volume de backups e o Docker.' ;;
+    backup_list_failed:fr-FR) host_message='Lecture de la liste des sauvegardes impossible. Vérifiez le volume de sauvegarde et Docker.' ;;
+    backup_list_failed:ja-JP) host_message='バックアップ一覧を読み取れません。バックアップボリュームと Docker を確認してください。' ;;
+    backup_quick:zh-CN) host_message='已检查备份目录。运行 linksense backup list --verify 可完整读取备份。' ;;
+    backup_quick:en-US) host_message='Only archive directories were checked. Run linksense backup list --verify for a full read.' ;;
+    backup_quick:es-ES) host_message='Solo se revisaron los índices. Ejecute linksense backup list --verify para leer las copias completas.' ;;
+    backup_quick:pt-BR) host_message='Somente os índices foram verificados. Execute linksense backup list --verify para ler os backups por completo.' ;;
+    backup_quick:fr-FR) host_message='Seuls les index ont été vérifiés. Exécutez linksense backup list --verify pour lire les sauvegardes en entier.' ;;
+    backup_quick:ja-JP) host_message='目次のみを確認しました。全体を読み取るには linksense backup list --verify を実行してください。' ;;
+    backup_invalid:zh-CN) host_message='检测到未完成或无法读取的备份。请检查备份卷中的 postgres 目录。' ;;
+    backup_invalid:en-US) host_message='Incomplete or unreadable backup detected. Check the postgres directory on the backup volume.' ;;
+    backup_invalid:es-ES) host_message='Se detectó una copia incompleta o ilegible. Compruebe el directorio postgres del volumen de copias.' ;;
+    backup_invalid:pt-BR) host_message='Foi detectado um backup incompleto ou ilegível. Verifique o diretório postgres no volume de backups.' ;;
+    backup_invalid:fr-FR) host_message='Sauvegarde incomplète ou illisible. Vérifiez le répertoire postgres du volume de sauvegarde.' ;;
+    backup_invalid:ja-JP) host_message='未完了または読み取れないバックアップがあります。バックアップボリュームの postgres ディレクトリを確認してください。' ;;
+    diagnostics_omitted:zh-CN) host_message='脱敏失败，诊断包已排除 %s。' ;;
+    diagnostics_omitted:en-US) host_message='Redaction failed. The diagnostics archive omits %s.' ;;
+    diagnostics_omitted:es-ES) host_message='No se pudieron ocultar los datos confidenciales. Se omitió %s del archivo de diagnóstico.' ;;
+    diagnostics_omitted:pt-BR) host_message='Falha ao ocultar dados confidenciais. O pacote de diagnóstico omitiu %s.' ;;
+    diagnostics_omitted:fr-FR) host_message='Le masquage des données sensibles a échoué. Le fichier %s a été exclu des diagnostics.' ;;
+    diagnostics_omitted:ja-JP) host_message='機密情報をマスクできなかったため、診断アーカイブから %s を除外しました。' ;;
+    purge_blocked:zh-CN) host_message='已停止清除。无法确认 %s 的归属或使用状态，请核对 Docker 资源和安装记录后重试。' ;;
+    purge_blocked:en-US) host_message='Purge stopped. Ownership or usage of %s could not be verified. Check Docker resources and installation records before retrying.' ;;
+    purge_blocked:es-ES) host_message='El borrado se detuvo. No se pudo verificar la propiedad o el uso de %s. Compruebe los recursos de Docker y los registros de instalación antes de reintentar.' ;;
+    purge_blocked:pt-BR) host_message='A exclusão foi interrompida. Não foi possível verificar a propriedade ou o uso de %s. Confira os recursos do Docker e os registros de instalação antes de tentar novamente.' ;;
+    purge_blocked:fr-FR) host_message='Suppression interrompue. Impossible de confirmer à qui appartient %s ou son utilisation. Vérifiez les ressources Docker et la configuration enregistrée avant de réessayer.' ;;
+    purge_blocked:ja-JP) host_message='削除を中止しました。%s の所有者または使用状況を確認できません。Docker リソースとインストール記録を確認してから再試行してください。' ;;
+    uninstall_images:zh-CN) host_message='镜像已移除 %s 个，共用 %s 个未删，无法核实 %s 项。' ;;
+    uninstall_images:en-US) host_message='Images removed %s, shared %s, unverified %s.' ;;
+    uninstall_images:es-ES) host_message='Imágenes eliminadas %s, compartidas %s, sin verificar %s.' ;;
+    uninstall_images:pt-BR) host_message='Imagens removidas %s, compartilhadas %s, não verificadas %s.' ;;
+    uninstall_images:fr-FR) host_message='Images supprimées %s, partagées %s, non vérifiées %s.' ;;
+    uninstall_images:ja-JP) host_message='削除したイメージ %s、共有中 %s、未確認 %s。' ;;
+    purge_scope:zh-CN) host_message='将删除目录 %s、数据卷（含备份）%s 和网络 %s。' ;;
+    purge_scope:en-US) host_message='This will remove directory %s, volumes (including backups) %s and networks %s.' ;;
+    purge_scope:es-ES) host_message='Se eliminarán el directorio %s, los volúmenes (incluidas las copias de seguridad) %s y las redes %s.' ;;
+    purge_scope:pt-BR) host_message='Serão excluídos o diretório %s, os volumes (incluindo os backups) %s e as redes %s.' ;;
+    purge_scope:fr-FR) host_message='Le répertoire %s, les volumes (sauvegardes comprises) %s et les réseaux %s seront supprimés.' ;;
+    purge_scope:ja-JP) host_message='ディレクトリ %s、バックアップを含むボリューム %s、ネットワーク %s を削除します。' ;;
     rollback_failed:zh-CN) host_message='无法验证原版服务已恢复。请保留续跑文件 %s（如存在）和数据库备份，先运行 linksense diagnose。' ;;
     rollback_failed:en-US) host_message='Could not verify that the previous services recovered. Keep the checkpoint at %s if present and the database backup, then run linksense diagnose.' ;;
     rollback_failed:es-ES) host_message='No se pudo verificar que los servicios anteriores se recuperaran. Conserve el archivo %s si existe y la copia de seguridad de la base de datos, y ejecute linksense diagnose.' ;;
@@ -351,9 +465,69 @@ host_text() {
   printf "$host_message\n" "$@"
 }
 
+# FD 3 is an optional manager pipe. Send only small, public fields in one
+# write so concurrent workers cannot mix records. Losing the observer must
+# never interrupt a backup, migration, or recovery.
+host_event() {
+  [ "${LINKSENSE_MANAGER_EVENTS:-}" = 1 ] || return 0
+  case "$1:$#" in
+    installed:1) ;;
+    cleanup:4)
+      case "$2$3$4" in ''|*[!0-9]*) return 0 ;; esac ;;
+    stage:3|memory:3|startup:3|storage:3|images:3|port:2)
+      case "$2${3:-}" in ''|*[!0-9]*) return 0 ;; esac ;;
+    release:3)
+      case "$2" in *[!v0-9.]*) return 0 ;; esac
+      case "$3" in *[!0-9a-f]*) return 0 ;; esac
+      [ "${#2}" -le 64 ] && [ "${#3}" -eq 64 ] || return 0 ;;
+    failure:2)
+      case "$2" in
+        docker_missing|docker_context|docker_unreachable|docker_client|docker_api|compose_missing|compose_old) ;;
+        capability|convert_check_image_missing|cpu_required|credential|download|engine|invalid_config|locked|memory|missing|no_checkpoint|operation_pending|port|postgres_backup|postgres_backup_size|postgres_runtime|probe|pull|required_command|stability|storage|sysctl|tools|permissions|docker|migration_pending) ;;
+        *) return 0 ;;
+      esac ;;
+    probe:2) [ "$2" = full ] || return 0 ;;
+    doctor:2) case "$2" in host|installed) ;; *) return 0 ;; esac ;;
+    deferred:2) [ "$2" = storage ] || return 0 ;;
+    network:3)
+      case "$2" in terminal|docker|credentials|pull|tokenizer) ;; *) return 0 ;; esac
+      case "$3" in pass|fail) ;; *) return 0 ;; esac ;;
+    image:3|pull:3|layer:5)
+      case "$2" in
+        LINKSENSE_API|LINKSENSE_WEB|LINKSENSE_MIGRATE|LINKSENSE_RUNNER|LINKSENSE_WORKER|POSTGRES|REDIS|MINIO|MINIO_CLIENT|BUSYBOX|GATEWAY|ELASTICSEARCH|DOCLING) ;;
+        *) return 0 ;;
+      esac
+      if [ "$1" = layer ]; then
+        case "$3" in ''|*[!0-9a-f]*) return 0 ;; esac
+        case "$4$5" in ''|*[!0-9]*) return 0 ;; esac
+      else
+        case "$3" in origin|mirror|cache) ;; *) return 0 ;; esac
+      fi ;;
+    *) return 0 ;;
+  esac
+  # Redirect the whole subshell. On macOS sh a failed builtin printf can
+  # otherwise flush buffered bytes to the original stdout after EPIPE.
+  (trap '' PIPE; IFS=' '; printf '%s\n' "$*") 2>/dev/null >&3 || :
+}
+
+host_report_missing_state() {
+  # A damaged or incomplete instance must not be offered as an empty target.
+  if [ -e "$INSTALL_DIR" ] || [ -L "$INSTALL_DIR" ]; then host_event failure invalid_config
+  else host_event failure missing; fi
+}
+
 host_fail() {
   host_error=$1
   shift
+  if [ "${LINKSENSE_MANAGER_EVENTS:-}" = 1 ]; then
+    case "$host_error:${1:-}" in
+      tools:DockerDesktop)
+        if [ -z "$DOCKER_CLI" ]; then host_event failure docker_missing
+        else host_event failure docker_client; fi ;;
+      engine:*) host_event failure docker_api ;;
+      *) host_event failure "$host_error" ;;
+    esac
+  fi
   printf '[LS_HOST_%s] ' "$host_error" >&2
   host_text "$host_error" "$@" >&2
   exit 1
@@ -396,9 +570,9 @@ host_completed_checkpoint() {
       [ "$(file_mode "$checkpoint_file" 2>/dev/null)" = 600 ] || return 1
   done
   # The verified state is committed before the checkpoint is deleted.
-  LC_ALL=C awk -v install_dir="$1" '
+  LC_ALL=C awk -v install_dir="$1" -v known="$HOST_UPGRADE_CHECKPOINT_FIELDS" '
     BEGIN {
-      split("FORMAT EDITION PLATFORM FROM_VERSION TARGET_VERSION TARGET_MANIFEST_SHA256 BACKUP_URI MIGRATION_STARTED STARTED_AT", fields, " ")
+      split(known, fields, " ")
       for (field in fields) allowed["UPGRADE_" fields[field]]=1
     }
     /^#/ || /^$/ { next }
@@ -424,6 +598,8 @@ host_completed_checkpoint() {
       digest=state["STATE_MANIFEST_SHA256"]
       source=pending["UPGRADE_FROM_VERSION"]
       backup=pending["UPGRADE_BACKUP_URI"]
+      if ("UPGRADE_BACKUP_SHA256" in pending && (length(pending["UPGRADE_BACKUP_SHA256"]) != 64 ||
+          pending["UPGRADE_BACKUP_SHA256"] !~ /^[0-9a-f]+$/)) exit 1
       backup_volume=runtime["LINKSENSE_BACKUP_VOLUME"]
       completed=state["STATE_LAST_SUCCESS_AT"]
       started=pending["UPGRADE_STARTED_AT"]
@@ -456,6 +632,37 @@ host_completed_checkpoint() {
   ' "$1/upgrade.pending" "$1/install-state.env" "$1/.env" 2>/dev/null
 }
 
+# Never echo an untrusted release path, userinfo or signed query into diagnostic output.
+host_public_release_origin() (
+  host_origin=$1
+  case "$host_origin" in
+    https://*) ;;
+    *) return 1 ;;
+  esac
+  host_authority=${host_origin#https://}
+  host_authority=${host_authority%%/*}
+  case "$host_authority" in *[!A-Za-z0-9.:[\]-]*) return 1 ;; esac
+  printf '%s' "$host_authority" | grep -Eq '^(\[[0-9A-Fa-f:]+\]|[A-Za-z0-9.-]+)(:[0-9]{1,5})?$' || return 1
+  printf 'https://%s\n' "$host_authority"
+)
+
+host_validate_release_base() {
+  case "$1" in
+    *[!A-Za-z0-9_./:\[\]-]*) host_fail invalid_config LINKSENSE_RELEASE_BASE_URL ;;
+  esac
+  host_public_release_origin "$1" >/dev/null || host_fail invalid_config LINKSENSE_RELEASE_BASE_URL
+}
+
+host_redact_diagnostics() {
+  # Discard the whole authorization value, including auth schemes and multiword values.
+  LC_ALL=C sed -E \
+    -e 's#([A-Za-z][A-Za-z0-9+.-]*://)[^/[:space:]]+@#\1[redacted]@#g' \
+    -e 's|([A-Za-z][A-Za-z0-9+.-]*://[^?#[:space:]]+)[?#][^[:space:]]*|\1?[redacted]|g' \
+    -e 's/([Aa][Uu][Tt][Hh][Oo][Rr][Ii][Zz][Aa][Tt][Ii][Oo][Nn]"?[[:space:]]*[=:][[:space:]]*).*/\1[redacted]/g' \
+    -e 's/([Bb][Ee][Aa][Rr][Ee][Rr][[:space:]]+)[^[:space:]]+/\1[redacted]/g' \
+    -e 's/(([Pp][Aa][Ss][Ss][Ww][Oo][Rr][Dd]|[Tt][Oo][Kk][Ee][Nn]|[Cc][Oo][Oo][Kk][Ii][Ee]|[Ss][Ee][Cc][Rr][Ee][Tt]([_-]?[Kk][Ee][Yy])?|([Aa][Pp][Ii]|[Aa][Cc][Cc][Ee][Ss][Ss]|[Mm][Aa][Ss][Tt][Ee][Rr])[_-]?[Kk][Ee][Yy])"?[[:space:]]*[=:][[:space:]]*).*/\1[redacted]/g'
+}
+
 host_network_request() (
   host_network_url=$1
   host_network_target=${2:-/dev/null}
@@ -484,6 +691,8 @@ host_proxy_hint() {
 host_network_diagnostics() (
   set -f
   host_network_base=${1%/}
+  host_validate_release_base "$host_network_base"
+  host_image_mirrors >/dev/null || return 1
   shift
   case "${1:-}" in
     --gateway|--api) host_network_mode=$1; shift ;;
@@ -541,6 +750,8 @@ host_network_diagnostics() (
       set -- hello-world:latest
     fi
   fi
+  if [ "$host_network_failed" = 0 ]; then host_event network terminal pass
+  else host_event network terminal fail; fi
   if [ "${EDITION:-}" = full ] && [ "$host_network_release_ok" = true ]; then
     host_network_tokenizer_count=$(read_key "$host_network_tmp/manifest" TOKENIZER_FILE_COUNT 2>/dev/null) || host_network_tokenizer_count=
     host_network_tokenizer_url=$(read_key "$host_network_tmp/manifest" TOKENIZER_FILE_1_URL 2>/dev/null) || host_network_tokenizer_url=
@@ -556,8 +767,10 @@ host_network_diagnostics() (
           fi
         done
         if [ -n "$host_network_tokenizer_source" ]; then
+          host_event network tokenizer pass
           host_text network_pass "terminal-tokenizer:$host_network_tokenizer_source"
         else
+          host_event network tokenizer fail
           host_text network_fail terminal-tokenizer
           host_text tokenizer_help
           host_network_failed=1
@@ -565,17 +778,22 @@ host_network_diagnostics() (
     esac
   fi
   if [ -z "$DOCKER_CLI" ] || ! docker info >/dev/null 2>&1; then
+    host_event network docker fail
     host_text network_fail docker-engine
     host_text docker_engine_help
     return 1
   fi
+  host_event network docker pass
   host_text network_pass docker-engine
   host_text network_pass "docker-cli:$DOCKER_CLI"
   if (host_check_docker_credentials); then
+    host_event network credentials pass
     host_text network_pass docker-credentials
   else
+    host_event network credentials fail
     host_network_failed=1
   fi
+  host_network_pulls=pass
   for host_network_image in "$@"; do
     HOST_PULLED_IMAGE=$host_network_image
     if case "$host_network_image" in
@@ -587,9 +805,11 @@ host_network_diagnostics() (
       [ "$?" -ne 130 ] || return 130
       host_text network_fail "docker-pull:$host_network_image"
       host_text docker_network_help
+      host_network_pulls=fail
       host_network_failed=1
     fi
   done
+  host_event network pull "$host_network_pulls"
   if [ "$host_network_failed" -ne 0 ]; then
     host_proxy_hint
   fi
@@ -597,8 +817,22 @@ host_network_diagnostics() (
 )
 
 host_sha256() {
-  if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | awk '{print $1}'
-  else shasum -a 256 "$1" | awk '{print $1}'; fi
+  # A pipeline ending in awk would hide a checksum tool's read error.
+  if command -v sha256sum >/dev/null 2>&1; then
+    host_hash_line=$(sha256sum "$1") || return 1
+  else
+    host_hash_line=$(shasum -a 256 "$1") || return 1
+  fi
+  host_hash=${host_hash_line%% *}
+  [ "${#host_hash}" -eq 64 ] || return 1
+  case "$host_hash" in *[!a-f0-9]*) return 1 ;; esac
+  printf '%s\n' "$host_hash"
+}
+
+# Keep this byte-for-byte aligned with controllerInstanceKey in the Runner.
+host_worker_instance_key() {
+  host_instance_hash=$(printf '["linksense-runner-storage-domain","%s","volume","%s"]' "$1" "$2" | host_sha256 -) || return 1
+  printf '%.32s\n' "$host_instance_hash"
 }
 
 host_pinned_image() {
@@ -631,14 +865,36 @@ host_mirror_mappings() (
 )
 
 host_image_mirrors() (
-  # Print the company ACR reference for an image. The digest is unchanged, so
-  # both sources pull identical bytes; the original registry stays the fallback.
-  host_reference=${1:-}
-  [ "${LINKSENSE_IMAGE_MIRROR:-auto}" != off ] || return 0
-  # Keep in sync with ACR_REGISTRY and ACR_REPOSITORY in .github/workflows/release.yml.
-  host_repository=linksense-registry.cn-shenzhen.cr.aliyuncs.com/rainbow/linksense
-  [ "${host_reference%%/*}" != "${host_repository%%/*}" ] || return 0
-  printf '%s@%s\n' "$host_repository" "${host_reference##*@}"
+  host_repository=${LINKSENSE_IMAGE_MIRROR:-auto}
+  case "$host_repository" in
+    off) return 0 ;;
+    auto) host_repository=linksense-registry.cn-shenzhen.cr.aliyuncs.com/rainbow/linksense ;;
+    *)
+      # The mirror publisher stores every digest under one repository. Docker
+      # would treat an unqualified team/name as a Docker Hub namespace.
+      case "$host_repository" in *[!a-z0-9._:/-]*) host_fail invalid_config LINKSENSE_IMAGE_MIRROR ;; esac
+      printf '%s\n' "$host_repository" | LC_ALL=C awk -F/ '
+        NF < 2 || length($0) > 255 { exit 1 }
+        {
+          count = split($1, registry, ":")
+          if (registry[1] == "" || count > 2) exit 1
+          if (count == 2 && (registry[2] !~ /^[1-9][0-9]*$/ || registry[2] + 0 > 65535)) exit 1
+          labels = split(registry[1], host, /[.]/)
+          if (count == 1 && labels == 1 && registry[1] != "localhost") exit 1
+          numeric = registry[1] ~ /^[0-9.]+$/
+          if (numeric && labels != 4) exit 1
+          for (i = 1; i <= labels; i++) {
+            if (length(host[i]) > 63 || host[i] !~ /^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/) exit 1
+            if (numeric && (host[i] ~ /^0[0-9]/ || host[i] + 0 > 255)) exit 1
+          }
+          for (i = 2; i <= NF; i++) if ($i !~ /^[a-z0-9]+(([._]|__|-+)[a-z0-9]+)*$/) exit 1
+        }' || host_fail invalid_config LINKSENSE_IMAGE_MIRROR
+      ;;
+  esac
+  # A call without an image validates the setting during preflight.
+  [ "$#" -gt 0 ] || return 0
+  [ "${1%@*}" != "$host_repository" ] || return 0
+  printf '%s@%s\n' "$host_repository" "${1##*@}"
 )
 
 host_tokenizer_sources() (
@@ -646,7 +902,8 @@ host_tokenizer_sources() (
   # change where a file is fetched from; its manifest SHA-256 remains the trust
   # anchor.
   host_tokenizer_url=$1
-  case "$host_tokenizer_url" in https://*) ;; *) return 0 ;; esac
+  host_public_release_origin "$host_tokenizer_url" >/dev/null || return 1
+  case "$host_tokenizer_url" in *[[:space:]]*) return 1 ;; esac
   host_tokenizer_rest=${host_tokenizer_url#https://}
   host_tokenizer_origin=${host_tokenizer_rest%%/*}
   host_tokenizer_path=${host_tokenizer_rest#*/}
@@ -692,11 +949,70 @@ host_stop_transfer_client() {
   fi
 }
 
+# While a batch pulls concurrently, each attempt records its own last progress
+# time in a file of its own. A pull is then cancelled only when no pull of the
+# batch has progressed for the stall budget, so a pull that is merely waiting
+# for shared bandwidth is not mistaken for a dead source.
+host_batch_progress() {
+  printf '%s\n' "$host_now" > "$host_progress_file" || true
+}
+
+host_batch_stalled() {
+  [ -n "${HOST_PULL_PROGRESS_DIR:-}" ] || return 1
+  host_batch_latest=0
+  for host_batch_file in "$HOST_PULL_PROGRESS_DIR"/*; do
+    [ -f "$host_batch_file" ] || continue
+    IFS= read -r host_batch_time < "$host_batch_file" || continue
+    [ "$host_batch_time" -le "$host_batch_latest" ] 2>/dev/null || host_batch_latest=$host_batch_time
+  done
+  [ $((host_now - host_batch_latest)) -ge "$host_seconds" ]
+}
+
+# The bytes of the newest line of each layer, as one stable text. Docker
+# redraws a downloading layer every 100ms even when its byte count has not
+# moved, and queued or already-complete layers print lines that say nothing
+# about the source, so only downloaded or extracted bytes count as progress.
+host_pull_progress_bytes() {
+  tr '\r' '\n' < "$host_log" 2>/dev/null |
+    LC_ALL=C sed -E "s/$(printf '\033')\\[[0-?]*[ -/]*[@-~]//g" | tr -d '\000-\011\013-\037' |
+    grep -E ': (Downloading([[:space:]]*\[[^]]*\])?[[:space:]]+([1-9][0-9.]*|0\.[0-9]*[1-9][0-9]*)[kMGTPE]?i?B|Download complete|Extracting[[:space:]])' 2>/dev/null |
+    awk '{ line[$1] = $0 } END { for (id in line) print line[id] }' | LC_ALL=C sort
+}
+
+host_pull_progress_bytes_changed() {
+  host_progress_bytes=$(host_pull_progress_bytes)
+  [ "$host_progress_bytes" != "${host_progress_seen:-}" ] || return 1
+  host_progress_seen=$host_progress_bytes
+}
+
+# Reuse the stall detector's per-layer samples, never the raw terminal log.
+# Docker's human-readable counters are rounded. Ignore unsupported formats,
+# missing totals and extraction bytes instead of inventing a global percent.
+host_report_layers() {
+  printf '%s\n' "$host_progress_seen" | LC_ALL=C awk '
+    function bytes(text, unit, base, power) {
+      if (text !~ /^[0-9]+([.][0-9]+)?([kKMGT]i?)?B$/) return -1
+      unit = text
+      sub(/^[0-9.]+/, "", unit)
+      base = unit ~ /iB$/ ? 1024 : 1000
+      power = index("KMGT", toupper(substr(unit, 1, 1)))
+      return (text + 0) * base ^ power
+    }
+    $1 ~ /^[a-f0-9]+:$/ && length($1) == 13 && $2 == "Downloading" {
+      id = substr($1, 1, 12)
+      if (split($NF, pair, "/") != 2) next
+      current = bytes(pair[1])
+      total = bytes(pair[2])
+      if (current > 0 && current <= total && total < 1e16) printf "%s %.0f %.0f\n", id, current, total
+    }' | while read -r layer_id layer_current layer_total; do
+      host_event layer "${HOST_PULL_LABEL:-}" "$layer_id" "$layer_current" "$layer_total"
+    done || :
+}
+
 host_pull_attempt() (
   host_reference=$1
   host_seconds=$2
   host_log=$3
-  host_start_seconds=${4:-30}
   command -v script >/dev/null 2>&1 || host_fail required_command 'script (util-linux)'
   host_work=$(mktemp -d "${TMP_ROOT:-${TMPDIR:-/tmp}}/linksense-pull.XXXXXX") || return 1
   host_cancel_pull() {
@@ -714,9 +1030,19 @@ host_pull_attempt() (
   }
   host_interrupted=false
   trap 'host_interrupted=true' INT TERM HUP
-  trap 'rm -r "$host_work"' EXIT
+  host_progress_file=
+  trap 'rm -r "$host_work"; if [ -n "$host_progress_file" ]; then rm -f "$host_progress_file"; fi' EXIT
   host_transfer_cancelled && return 130
   : > "$host_work/active" || return 1
+  if [ -n "${HOST_PULL_PROGRESS_DIR:-}" ]; then
+    # Register before launch so a pull that is still starting counts as alive,
+    # and record the progress lines left in the log by an earlier source: they
+    # were not downloaded by this pull, so they must not count as its progress.
+    host_now=$(date +%s)
+    host_progress_file=$(mktemp "$HOST_PULL_PROGRESS_DIR/progress.XXXXXX") || return 1
+    host_batch_progress
+    host_progress_seen=$(host_pull_progress_bytes)
+  fi
   export LINKSENSE_PULL_DOCKER="$DOCKER_CLI" LINKSENSE_PULL_IMAGE="$host_reference"
   export LINKSENSE_PULL_PID="$host_work/pid" LINKSENSE_PULL_ACTIVE="$host_work/active"
   # Docker suppresses byte progress without a PTY. exec keeps the client PID cancellable.
@@ -730,7 +1056,6 @@ host_pull_attempt() (
   fi
   host_script_pid=$!
   host_start=$(date +%s)
-  host_started=false
   host_progress_last=0
   while kill -0 "$host_script_pid" 2>/dev/null; do
     /bin/sleep 1
@@ -740,22 +1065,35 @@ host_pull_attempt() (
       return 130
     fi
     host_elapsed=$(($(date +%s) - host_start))
-    # Pull complete can be emitted for a snapshot that was already committed.
-    if [ "$host_started" = false ] && grep -Eq ': (Downloading([[:space:]]*\[[^]]*\])?[[:space:]]+([1-9][0-9.]*|0\.[0-9]*[1-9][0-9]*)[kMGTPE]?i?B|Download complete|Extracting[[:space:]])' "$host_log" 2>/dev/null; then
-      host_started=true
-    fi
-    # Strip terminal redraw sequences only from the displayed progress.
+    # Reading the whole pull log is expensive once it holds many redrawn lines,
+    # so progress is sampled every five seconds for both the displayed line and
+    # the batch clock; a 20-minute budget does not need a finer resolution.
     if [ "$host_elapsed" -le 2 ] || [ $((host_elapsed - host_progress_last)) -ge 5 ]; then
+      # Strip terminal redraw sequences only from the displayed progress.
       host_progress_line=$(tr '\r' '\n' < "$host_log" 2>/dev/null |
         grep -E '(Downloading|Extracting|Verifying Checksum|Download complete|Pull complete)' 2>/dev/null |
         tail -n 1 | LC_ALL=C sed -E "s/$(printf '\033')\\[[0-?]*[ -/]*[@-~]//g" |
-        tr -d '\000-\011\013-\037' | cut -c1-160)
+        tr -d '\000-\011\013-\037' | host_redact_diagnostics) || host_progress_line=
+      host_progress_line=$(printf '%s' "$host_progress_line" | cut -c1-160)
       if [ -n "$host_progress_line" ]; then
         host_text pull_progress "$host_elapsed" "${HOST_PULL_LABEL:+[$HOST_PULL_LABEL] }$host_progress_line" >&2
         host_progress_last=$host_elapsed
       fi
+      if [ -n "${host_progress_file:-}" ] && host_pull_progress_bytes_changed; then
+        host_now=$(date +%s)
+        host_batch_progress
+        if [ "${LINKSENSE_MANAGER_EVENTS:-}" = 1 ]; then host_report_layers; fi
+      fi
     fi
-    if [ "$host_elapsed" -ge "$host_seconds" ] || { [ "$host_started" = false ] && [ "$host_elapsed" -ge "$host_start_seconds" ]; }; then
+    if [ -n "${host_progress_file:-}" ]; then
+      # The batch stall budget is the only early cancel; the phase deadline
+      # passed as the fourth argument still bounds the whole stage.
+      host_now=$(date +%s)
+      if [ "$host_now" -ge "${4:-0}" ] || host_batch_stalled; then
+        host_cancel_pull
+        return 124
+      fi
+    elif [ "$host_elapsed" -ge "$host_seconds" ]; then
       host_cancel_pull
       return 124
     fi
@@ -778,8 +1116,9 @@ host_pull_image() {
   fi
   host_pull_log=$(mktemp "${TMP_ROOT:-${TMPDIR:-/tmp}}/linksense-pull-log.XXXXXX") || return 1
   host_pull_missing_helper=
+  host_pull_dns=false
   host_pull_tries=0
-  # Ordered fallback: the company mirror first, then the original registry.
+  # Ordered fallback: the configured mirror first, then the original registry.
   for host_pull_candidate in $host_pull_mirror $host_pull_reference; do
     if host_transfer_cancelled; then rm -f "$host_pull_log"; return 130; fi
     host_pull_remaining=$((host_pull_deadline - $(date +%s)))
@@ -787,17 +1126,38 @@ host_pull_image() {
     [ "$host_pull_remaining" -le 1200 ] || host_pull_remaining=1200
     [ "$host_pull_tries" -eq 0 ] || host_text image_retry >&2
     host_text image_source "$host_pull_candidate" >&2
+    if [ "$host_pull_candidate" = "$host_pull_reference" ]; then host_attempt_source=origin
+    else host_attempt_source=mirror; fi
+    host_event pull "${HOST_PULL_LABEL:-}" "$host_attempt_source"
     host_pull_tries=$((host_pull_tries + 1))
     host_pull_status=0
-    host_pull_attempt "$host_pull_candidate" "$host_pull_remaining" "$host_pull_log" || host_pull_status=$?
+    host_pull_attempt "$host_pull_candidate" "$host_pull_remaining" "$host_pull_log" "$host_pull_deadline" || host_pull_status=$?
     case "$host_pull_status" in
       129|130|143) rm -f "$host_pull_log"; return 130 ;;
     esac
     if [ "$host_pull_status" = 0 ] && host_cached_image "$host_pull_candidate"; then
+      export HOST_PULL_SOURCE=$host_attempt_source
       rm -f "$host_pull_log"
       return 0
     fi
+    if LC_ALL=C grep -Eq 'dial (tcp|udp).*lookup |no such host|Temporary failure in name resolution' "$host_pull_log"; then
+      host_pull_dns=true
+    fi
     host_pull_helper=$(sed -nE 's/.*(docker-credential-[a-zA-Z0-9_.-]+).*executable file not found.*/\1/p' "$host_pull_log" | head -n 1)
+    if [ -z "$host_pull_helper" ]; then
+      # The output of a failed source is the only evidence of why the pull
+      # failed, so show its tail before the next source replaces it in the
+      # log. A missing credential helper gets its own, fuller message instead.
+      # macOS `script` records the end-of-file echo of a client that stopped
+      # reading as "^D" followed by backspaces; drop that artefact as well.
+      host_pull_tail=$(tr '\r' '\n' < "$host_pull_log" | LC_ALL=C sed -E "s/$(printf '\033')\\[[0-?]*[ -/]*[@-~]//g" |
+        tr -d '\000-\010\013-\014\016-\037' | sed -E 's/^\^D//' |
+        grep -v '^[[:space:]]*$' | tail -n 8 | host_redact_diagnostics) || host_pull_tail=
+      if [ -n "$host_pull_tail" ]; then
+        host_text pull_detail "$host_pull_candidate" >&2
+        printf '%s\n' "$host_pull_tail" | cut -c1-200 | sed 's/^/  /' >&2
+      fi
+    fi
     host_pull_missing_helper=${host_pull_helper:-$host_pull_missing_helper}
   done
   rm -f "$host_pull_log"
@@ -806,6 +1166,10 @@ host_pull_image() {
       (host_fail credential "$host_pull_missing_helper") || return 1
     fi
     host_fail credential "$host_pull_missing_helper"
+  fi
+  if [ "$host_pull_dns" = true ]; then
+    printf '[LS_HOST_pull_dns] ' >&2
+    host_text pull_dns >&2
   fi
   host_text image_mirror_help >&2
   host_text docker_network_help >&2
@@ -829,6 +1193,15 @@ host_bounded() (
     host_transfer_cancelled && return 130
     host_deadline=$(($(date +%s) + host_seconds))
   else
+    # A Bash watchdog can outlive a fast client and wait the full deadline.
+    # Keep the client in the manager's process group and its stdin untouched.
+    if host_timeout_version=$(LC_ALL=C command timeout --version </dev/null 2>/dev/null 3>&-); then
+      case "$host_timeout_version" in
+        'timeout (GNU coreutils) '[0-9]*)
+          trap - TERM HUP
+          exec timeout --foreground -k 2 "$host_seconds" "$@" 3>&- ;;
+      esac
+    fi
     host_watchdog_ready=$(mktemp)
     trap 'rm -f "$host_watchdog_ready"' EXIT
   fi
@@ -876,13 +1249,13 @@ host_bounded() (
 )
 
 host_download() (
-  # Optional arguments: attempt limit, and quiet to return the curl status
-  # instead of reporting a terminal download failure.
+  # Both report modes identify a successful range request after retries.
+  # report-terminal keeps the normal download diagnostics for a single URL.
   host_url=$1
   host_target=$2
   host_resume=${3:-}
   host_attempts=${4:-3}
-  host_quiet=${5:-}
+  host_output=${5:-}
   host_attempt=0
   host_protocol=
   while [ "$host_attempt" -lt "$host_attempts" ]; do
@@ -902,13 +1275,20 @@ host_download() (
     esac
     if host_transfer_cancelled; then rm -f "$host_target.error"; return 130; fi
     if [ "$host_result" = 0 ]; then
-      mv "$host_target.part" "$host_target"
+      mv "$host_target.part" "$host_target" || return "$?"
       rm -f "$host_target.error"
+      if [ -n "$host_range" ]; then
+        case "$host_output" in report|report-terminal) printf '%s\n' resumed ;; esac
+      fi
       return 0
+    fi
+    if [ "$host_result" = 22 ] && [ -n "$host_range" ] &&
+      grep -Eq '(^|[^0-9])416([^0-9]|$)' "$host_target.error"; then
+      host_result=33
     fi
     case "$host_result" in
       16|92) host_protocol=--http1.1 ;;
-      33|36) [ -n "$host_range" ] || break; rm -f "$host_target.part"
+      33|36) [ -n "$host_range" ] || break; rm -f "$host_target.part" || return "$?"
         [ ! -e "$host_target.part" ] || break; host_attempt=$((host_attempt - 1)) ;;
       5|6|7|18|28|35|52|55|56) ;;
       22) grep -Eq '(^|[^0-9])(408|429|500|502|503|504)([^0-9]|$)' "$host_target.error" || break ;;
@@ -918,7 +1298,7 @@ host_download() (
   done
   [ "$host_resume" = resume ] || rm -f "$host_target.part"
   rm -f "$host_target.error"
-  [ "$host_quiet" != quiet ] || return "$host_result"
+  case "$host_output" in quiet|report) return "$host_result" ;; esac
   host_text terminal_help >&2
   host_fail download "curl_exit=$host_result attempts=$host_attempt"
 )
@@ -1035,75 +1415,271 @@ host_save_tools() {
   done
 }
 
-host_storage() {
-  host_storage_path=$1
-  host_required_kb=$2
-  host_required_inodes=$3
-  host_free_kb=$(df -Pk "$host_storage_path" 2>/dev/null | awk 'END {print $4}')
-  host_free_inodes=$(df -Pi "$host_storage_path" 2>/dev/null | awk 'END {print $4}')
-  case "$host_free_kb" in ''|*[!0-9]*) host_fail storage "path=$host_storage_path space=unknown" ;; esac
-  [ "$host_free_kb" -ge "$host_required_kb" ] || host_fail storage "path=$host_storage_path available_kib=$host_free_kb required_kib=$host_required_kb"
-  # Filesystems without a finite inode count must not be rejected for reporting '-'.
-  case "$host_free_inodes" in ''|-|*[!0-9]*) ;;
-    *) [ "$host_free_inodes" -ge "$host_required_inodes" ] || host_fail storage "path=$host_storage_path available_inodes=$host_free_inodes required_inodes=$host_required_inodes" ;;
+host_engine_memory_bytes() {
+  host_engine_bytes=$(docker info --format '{{.MemTotal}}' 2>/dev/null) || host_fail memory Docker_memory_unknown
+  case "$host_engine_bytes" in ''|0*|*[!0-9]*) host_fail memory Docker_memory_unknown ;; esac
+  [ "${#host_engine_bytes}" -le 18 ] || host_fail memory Docker_memory_unknown
+  printf '%s\n' "$host_engine_bytes"
+}
+
+host_mem_available_mib() {
+  LC_ALL=C awk '
+    $1 == "MemAvailable:" {
+      if (++seen != 1 || NF != 3 || $2 !~ /^[0-9]+$/ || length($2) > 15 || $3 != "kB") bad=1
+      kib=$2
+    }
+    END {
+      if (bad || !seen) exit 1
+      printf "%.0f\n", int(kib / 1024)
+    }'
+}
+
+# Per-image allowance for unpacked files plus compressed layers, rounded up
+# across both architectures. Count shared layers conservatively on cache misses.
+# The native installer smoke workflow measures these roles on every release test.
+host_image_reserve() {
+  case "$1" in
+    IMAGE_BUSYBOX) host_image_mib=8; host_image_inodes=256 ;;
+    IMAGE_POSTGRES) host_image_mib=448; host_image_inodes=5000 ;;
+    IMAGE_LINKSENSE_API) host_image_mib=2048; host_image_inodes=70000 ;;
+    IMAGE_LINKSENSE_MIGRATE) host_image_mib=1024; host_image_inodes=24000 ;;
+    IMAGE_LINKSENSE_WEB) host_image_mib=256; host_image_inodes=5000 ;;
+    IMAGE_LINKSENSE_RUNNER) host_image_mib=768; host_image_inodes=30000 ;;
+    IMAGE_LINKSENSE_WORKER) host_image_mib=4864; host_image_inodes=75000 ;;
+    IMAGE_GATEWAY) host_image_mib=128; host_image_inodes=3000 ;;
+    IMAGE_REDIS) host_image_mib=80; host_image_inodes=2000 ;;
+    IMAGE_MINIO) host_image_mib=160; host_image_inodes=2000 ;;
+    IMAGE_MINIO_CLIENT) host_image_mib=80; host_image_inodes=1500 ;;
+    IMAGE_ELASTICSEARCH) host_image_mib=2304; host_image_inodes=5000 ;;
+    IMAGE_DOCLING) host_image_mib=8192; host_image_inodes=130000 ;;
+    *) host_fail invalid_config "image_reserve=$1" ;;
   esac
 }
 
+host_storage() {
+  # Keep df's exit status. A failed probe can still have printed a data row.
+  host_disk_stats=$(LC_ALL=C df -Pk "$1" 2>/dev/null && LC_ALL=C df -Pi "$1" 2>/dev/null) ||
+    host_fail storage "path=$1 space_or_inodes=unknown"
+  host_check_storage "$1" "$2" "$3" "$host_disk_stats"
+}
+
+host_check_storage() {
+  host_storage_path=$1
+  host_required_kb=$2
+  host_required_inodes=$3
+  host_free_kb=$(printf '%s\n' "$4" | awk 'NR == 2 { print $4 }')
+  host_free_inodes=$(printf '%s\n' "$4" | awk 'NR == 4 { print $4 }')
+  case "$host_free_kb" in ''|*[!0-9]*) host_fail storage "path=$host_storage_path space=unknown" ;; esac
+  if [ "${LINKSENSE_MANAGER_EVENTS:-}" = 1 ]; then
+    host_event storage "$((host_free_kb / 1024))" "$(((host_required_kb + 1023) / 1024))"
+  fi
+  [ "$host_free_kb" -ge "$host_required_kb" ] || host_fail storage "path=$host_storage_path available_kib=$host_free_kb required_kib=$host_required_kb missing_mib=$(((host_required_kb - host_free_kb + 1023) / 1024))"
+  # Filesystems without a finite inode count must not be rejected for reporting '-'.
+  case "$host_free_inodes" in
+    -) ;;
+    ''|*[!0-9]*) host_fail storage "path=$host_storage_path inodes=unknown" ;;
+    *) [ "$host_free_inodes" -ge "$host_required_inodes" ] || host_fail storage "path=$host_storage_path available_inodes=$host_free_inodes required_inodes=$host_required_inodes missing_inodes=$((host_required_inodes - host_free_inodes))" ;;
+  esac
+}
+
+# Docker gives an explicit context precedence over DOCKER_HOST. Resolve it
+# once so a context change cannot redirect later commands to another daemon.
+host_pin_docker_endpoint() {
+  if [ -n "${DOCKER_CONTEXT:-}" ] || [ -z "${DOCKER_HOST:-}" ]; then
+    docker_endpoint=$(docker context inspect --format '{{.Endpoints.docker.Host}}') || return 1
+  else
+    docker_endpoint=$DOCKER_HOST
+  fi
+  case "$docker_endpoint" in unix:///*) ;; *) return 1 ;; esac
+  unset DOCKER_CONTEXT
+  export DOCKER_HOST=$docker_endpoint
+}
+
+host_check_project_directory() {
+  # Include stopped services and orphans that Compose could remove on up/down.
+  host_install_root "$INSTALL_DIR" || return 1
+  host_project_users=$(docker ps --all --filter "label=com.docker.compose.project=${1:-linksense}" \
+    --format '{{.ID}}:{{.Label "com.docker.compose.project.working_dir"}}') || return 1
+  [ -n "$host_project_users" ] || return 0
+  while IFS=: read -r host_project_id host_project_dir; do
+    [ -n "$host_project_id" ] && [ "$host_project_dir" = "$install_root" ] || return 1
+  done <<EOF
+$host_project_users
+EOF
+}
+
 host_service_snapshot() {
+  host_snapshot_mode=${1:-stable}
   host_snapshot_ready=true
+  host_snapshot_active=false
+  host_snapshot_starting=false
   host_services='postgres redis minio runner api web gateway'
   [ "$EDITION" != full ] || host_services="$host_services elasticsearch docling-api docling-worker"
+  # Sample all replicas together. A failed client can still emit partial stdout.
+  host_ids=$(compose ps --all -q $host_services) || host_fail stability compose_ps
+  # A retained installation can have no containers after uninstall --keep-data.
+  if [ "$host_snapshot_mode" = overview ] && [ -z "$host_ids" ]; then
+    [ -z "${host_project_users:-}" ] || return 1
+    printf 'retained\n'
+    return
+  fi
+  set -- $host_ids
+  [ "$#" -gt 0 ] || host_fail stability services/missing
+  host_expected_ids=" $* "
+  host_states=$(docker inspect --format '{{index .Config.Labels "com.docker.compose.project"}} {{index .Config.Labels "com.docker.compose.service"}} {{.Id}} {{.State.StartedAt}} {{.RestartCount}} {{.State.Running}} {{.State.OOMKilled}} {{with index .State "Health"}}{{.Status}}{{else}}none{{end}}' "$@") ||
+    host_fail stability inspect
+  host_seen_services=
+  host_seen_ids=
+  while read -r host_project host_service host_id host_started host_restarts host_running host_oom host_health; do
+    [ "$host_project" = linksense ] || host_fail stability project
+    case "$host_expected_ids" in *" $host_id "*) ;; *) host_fail stability inspect ;; esac
+    case " $host_services " in *" $host_service "*) ;; *) host_fail stability service/unknown ;; esac
+    case " $host_seen_ids " in *" $host_id "*) host_fail stability "$host_service/duplicate" ;; esac
+    [ -n "$host_id" ] && [ "$#" -gt 0 ] || host_fail stability inspect
+    shift
+    host_seen_ids="$host_seen_ids $host_id"
+    host_seen_services="$host_seen_services $host_service"
+    if [ "$host_snapshot_mode" = overview ]; then
+      [ -n "$host_started" ] || return 1
+      case "$host_restarts" in ''|*[!0-9]*) return 1 ;; esac
+      case "$host_health" in healthy|none|starting|unhealthy) ;; *) return 1 ;; esac
+    fi
+    case "$host_running:$host_oom:$host_health" in
+      true:false:healthy|true:false:none) host_snapshot_active=true ;;
+      true:false:starting)
+        # HTTP can precede the first scheduled Docker healthcheck.
+        case "$host_snapshot_mode" in readiness|overview) ;; *) host_fail stability "$host_service/unready" ;; esac
+        host_snapshot_active=true
+        host_snapshot_starting=true
+        host_snapshot_ready=false ;;
+      true:false:unhealthy|true:true:*)
+        [ "$host_snapshot_mode" = overview ] || host_fail stability "$host_service/unready"
+        host_snapshot_active=true
+        host_snapshot_ready=false ;;
+      false:false:*|false:true:*)
+        [ "$host_snapshot_mode" = overview ] || host_fail stability "$host_service/unready"
+        host_snapshot_ready=false ;;
+      *) host_fail stability "$host_service/unready" ;;
+    esac
+  done <<EOF
+$host_states
+EOF
   for host_service in $host_services; do
-    host_ids=$(compose ps --all -q "$host_service")
-    [ -n "$host_ids" ] || host_fail stability "$host_service/missing"
-    for host_id in $host_ids; do
-      host_state=$(docker inspect --format '{{.Id}} {{.State.StartedAt}} {{.RestartCount}} {{.State.Running}} {{.State.OOMKilled}} {{with index .State "Health"}}{{.Status}}{{else}}none{{end}}' "$host_id")
-      case "$host_state" in
-        *' true false healthy'|*' true false none') ;;
-        *' true false starting')
-          # An HTTP response can precede the first scheduled Docker healthcheck.
-          # Only the bounded initial-readiness loop may wait for that check.
-          [ "${1:-stable}" = readiness ] || host_fail stability "$host_service/unready"
-          host_snapshot_ready=false
-          ;;
-        *) host_fail stability "$host_service/unready" ;;
-      esac
-      printf '%s %s\n' "$host_service" "$host_state"
-    done
+    case " $host_seen_services " in
+      *" $host_service "*) ;;
+      *)
+        [ "$host_snapshot_mode:$host_snapshot_active" = overview:true ] || host_fail stability "$host_service/missing"
+        host_snapshot_ready=false ;;
+    esac
   done
+  [ "$#" -eq 0 ] || host_fail stability inspect
+  if [ "$host_snapshot_mode" = overview ]; then
+    if [ "$host_snapshot_active" = false ]; then printf 'stopped\n'
+    elif [ "$host_snapshot_starting" = true ]; then printf 'starting\n'
+    elif [ "$host_snapshot_ready" = true ]; then printf 'ready\n'
+    else printf 'running\n'; fi
+    return
+  fi
+  printf '%s\n' "$host_states" | LC_ALL=C sort || host_fail stability sort
   [ "$host_snapshot_ready" = true ]
 }
 
+# Bind newly provisioned volumes to a stable, non-secret installation identity.
+# The first successful install keeps its pending start time as STATE_INSTALLED_AT.
+host_installation_id() {
+  [ -n "$1" ] || return 1
+  host_identity=$(printf '%s\n%s\n' "$INSTALL_DIR" "$1" | host_sha256 -) || return 1
+  [ "${#host_identity}" -eq 64 ] || return 1
+  case "$host_identity" in *[!a-f0-9]*) return 1 ;; esac
+  printf '%s\n' "$host_identity"
+}
+
+host_check_data_volume() {
+  host_volume_role=${1#linksense-}
+  case "$1" in
+    linksense-postgres|linksense-redis|linksense-minio|linksense-user-data|linksense-backups|linksense-elasticsearch|linksense-tokenizer) ;;
+    *)
+      # Only these two roles were previously supported with custom names and role labels.
+      case "${4:-}" in user-data|backups) host_volume_role=$4 ;; *) return 1 ;; esac
+      case "$1" in ''|[!A-Za-z0-9]*|*[!A-Za-z0-9_.-]*) return 1 ;; esac ;;
+  esac
+  [ "$host_volume_role" = "${4-$host_volume_role}" ] || return 1
+  host_volume_record=$(docker volume inspect --format '{{.Name}}:{{.Driver}}:{{json .Options}}:{{if .Labels}}{{index .Labels "com.linksense.managed-by"}}:{{index .Labels "com.linksense.persistence"}}:{{index .Labels "com.linksense.role"}}:{{or (index .Labels "com.linksense.installation") ""}}:{{or (index .Labels "com.docker.compose.project") ""}}:{{or (index .Labels "com.docker.compose.volume") ""}}{{end}}' "$1") || return 1
+  case "$host_volume_record" in "$1:local:null:"*|"$1:local:{}:"*) ;; *) return 1 ;; esac
+  host_volume_labels=${host_volume_record#*:*:*:}
+  # Legacy data volumes lack labels. Permit them only with trusted prior state.
+  if [ "$3" = true ]; then
+    case "$host_volume_role" in
+      user-data|backups)
+        [ "$host_volume_labels" != "linksense-production:critical:$host_volume_role:::" ] || return 0 ;;
+      *) [ -n "$host_volume_labels" ] || return 0 ;;
+    esac
+  fi
+  host_volume_owner=$(host_installation_id "$2") || return 1
+  [ "$host_volume_labels" = "linksense-production:critical:$host_volume_role:$host_volume_owner::" ]
+}
+
+host_install_root() {
+  case "$1" in
+    *[!A-Za-z0-9._/-]*) return 1 ;;
+    /*) ;;
+    *) return 1 ;;
+  esac
+  case "/${1#/}/" in */../*|*/./*) return 1 ;; esac
+  install_root=$1
+  while [ "${install_root%/}" != "$install_root" ]; do install_root=${install_root%/}; done
+  [ -n "$install_root" ] && [ ! -L "$install_root" ]
+}
+
+host_use_recorded_directory() {
+  # Match only trailing separators. Keep the exact stored path for the volume identity.
+  host_install_root "$INSTALL_DIR" || return 1
+  host_requested_root=$install_root
+  host_install_root "$1" && [ "$install_root" = "$host_requested_root" ] || return 1
+  INSTALL_DIR=$1
+}
+
+host_recover_stale_lock() (
+  # Pin the directory before inspecting its owner. Another contender can remove
+  # this directory and acquire a new lock at the same path before our claim.
+  [ -d "$HOST_LOCK_DIR" ] && [ ! -L "$HOST_LOCK_DIR" ] || host_fail locked "$HOST_LOCK_DIR"
+  cd -P "$HOST_LOCK_DIR" || host_fail locked "$HOST_LOCK_DIR"
+  host_lock_owner=$(stat -c '%u' . 2>/dev/null || stat -f '%u' .)
+  host_lock_mode=$(stat -c '%a' . 2>/dev/null || stat -f '%Lp' .)
+  [ "$host_lock_owner:$host_lock_mode" = "$(id -u):700" ] && [ -f owner ] && [ ! -L owner ] || host_fail locked "$HOST_LOCK_DIR"
+  host_lock_pid=$(sed -n '1p' owner)
+  host_lock_started=$(sed -n '2p' owner)
+  [ -n "$host_lock_started" ] || host_fail locked "$HOST_LOCK_DIR"
+  printf '%s' "$host_lock_pid" | grep -Eq '^[1-9][0-9]*$' || host_fail locked "$HOST_LOCK_DIR"
+  host_lock_current=$(TZ=UTC LC_ALL=C ps -p "$host_lock_pid" -o lstart= 2>/dev/null || true)
+  if [ -z "$host_lock_current" ] && kill -0 "$host_lock_pid" 2>/dev/null; then host_fail locked "pid=$host_lock_pid/status_unknown"; fi
+  if [ -n "$host_lock_current" ] && [ "$host_lock_current" = "$host_lock_started" ]; then host_fail locked "pid=$host_lock_pid"; fi
+  [ "$(ls -A .)" = owner ] || host_fail locked "$HOST_LOCK_DIR"
+  ln owner recovering 2>/dev/null || host_fail locked "$HOST_LOCK_DIR"
+  if ! printf '%s\n' "$host_lock_pid" "$host_lock_started" | cmp -s - recovering || [ ! owner -ef recovering ]; then
+    rm -f recovering
+    host_fail locked "$HOST_LOCK_DIR"
+  fi
+  rm -f owner recovering || host_fail locked "$HOST_LOCK_DIR"
+)
+
 host_lock_installation() {
-  host_lock_base=$INSTALL_DIR
-  while [ "${host_lock_base%/}" != "$host_lock_base" ]; do host_lock_base=${host_lock_base%/}; done
-  [ -n "$host_lock_base" ] || host_fail invalid_config installation_root
-  HOST_LOCK_DIR=$host_lock_base.install-lock
+  host_install_root "$INSTALL_DIR" || host_fail invalid_config installation_root
+  HOST_LOCK_DIR=$install_root.install-lock
+  HOST_LOCK_STARTED=$(TZ=UTC LC_ALL=C ps -p $$ -o lstart=) || host_fail locked process_start_unknown
+  [ -n "$HOST_LOCK_STARTED" ] || host_fail locked process_start_unknown
   mkdir -p "$(dirname "$HOST_LOCK_DIR")"
   if ! (umask 077; mkdir "$HOST_LOCK_DIR") 2>/dev/null; then
-    [ -d "$HOST_LOCK_DIR" ] && [ ! -L "$HOST_LOCK_DIR" ] || host_fail locked "$HOST_LOCK_DIR"
-    host_lock_owner=$(stat -c '%u' "$HOST_LOCK_DIR" 2>/dev/null || stat -f '%u' "$HOST_LOCK_DIR")
-    host_lock_mode=$(stat -c '%a' "$HOST_LOCK_DIR" 2>/dev/null || stat -f '%Lp' "$HOST_LOCK_DIR")
-    [ "$host_lock_owner:$host_lock_mode" = "$(id -u):700" ] && [ -f "$HOST_LOCK_DIR/owner" ] && [ ! -L "$HOST_LOCK_DIR/owner" ] || host_fail locked "$HOST_LOCK_DIR"
-    host_lock_pid=$(sed -n '1p' "$HOST_LOCK_DIR/owner")
-    host_lock_started=$(sed -n '2p' "$HOST_LOCK_DIR/owner")
-    [ -n "$host_lock_started" ] || host_fail locked "$HOST_LOCK_DIR"
-    printf '%s' "$host_lock_pid" | grep -Eq '^[1-9][0-9]*$' || host_fail locked "$HOST_LOCK_DIR"
-    host_lock_current=$(TZ=UTC LC_ALL=C ps -p "$host_lock_pid" -o lstart= 2>/dev/null || true)
-    if [ -z "$host_lock_current" ] && kill -0 "$host_lock_pid" 2>/dev/null; then host_fail locked "pid=$host_lock_pid/status_unknown"; fi
-    if [ -n "$host_lock_current" ] && [ "$host_lock_current" = "$host_lock_started" ]; then host_fail locked "pid=$host_lock_pid"; fi
-    [ "$(ls -A "$HOST_LOCK_DIR")" = owner ] || host_fail locked "$HOST_LOCK_DIR"
-    # Atomically claim stale recovery before removing the old directory.
-    ln "$HOST_LOCK_DIR/owner" "$HOST_LOCK_DIR/recovering" 2>/dev/null || host_fail locked "$HOST_LOCK_DIR"
-    rm -f "$HOST_LOCK_DIR/owner"
-    rm -f "$HOST_LOCK_DIR/recovering"
+    host_recover_stale_lock || exit 1
     rmdir "$HOST_LOCK_DIR" || host_fail locked "$HOST_LOCK_DIR"
     (umask 077; mkdir "$HOST_LOCK_DIR") 2>/dev/null || host_fail locked "$HOST_LOCK_DIR"
   fi
+  if ! (umask 077; printf '%s\n' "$$" "$HOST_LOCK_STARTED" > "$HOST_LOCK_DIR/owner"); then
+    rm -f "$HOST_LOCK_DIR/owner"
+    rmdir "$HOST_LOCK_DIR"
+    host_fail locked "$HOST_LOCK_DIR"
+  fi
   HOST_LOCK_HELD=true
-  HOST_LOCK_STARTED=$(TZ=UTC LC_ALL=C ps -p $$ -o lstart=)
-  [ -n "$HOST_LOCK_STARTED" ] || host_fail locked process_start_unknown
-  (umask 077; printf '%s\n' "$$" "$HOST_LOCK_STARTED" > "$HOST_LOCK_DIR/owner")
 }
 
 host_unlock_installation() {

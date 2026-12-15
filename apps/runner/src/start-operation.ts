@@ -3,6 +3,12 @@ import { link, mkdir, open, readFile, rename, rm } from "node:fs/promises"
 import { dirname, join } from "node:path"
 
 import { z } from "zod"
+import {
+  alternativeAiHarnessSchema,
+  runnerHarnessStartResultSchema,
+  type AlternativeAiHarness,
+  type RunnerStartResult,
+} from "@linksense/shared"
 
 import type { ThreadGoal } from "./codex/protocol.js"
 import { resolveChildPath } from "./workspace/filesystem.js"
@@ -32,13 +38,14 @@ const persistedStartOperationSchema = z.strictObject({
   status: z.enum(["starting", "succeeded", "failed", "uncertain"]),
   created_at: z.iso.datetime(),
   updated_at: z.iso.datetime(),
-  result: z
-    .strictObject({
+  result: z.union([
+    z.strictObject({
       codex_thread_id: z.string().min(1),
       codex_turn_id: z.string().min(1),
       goal: persistedThreadGoalSchema.optional(),
-    })
-    .optional(),
+    }),
+    runnerHarnessStartResultSchema,
+  ]).optional(),
   error_code: z
     .enum([
       "RUNNER_TURN_START_FAILED",
@@ -47,6 +54,7 @@ const persistedStartOperationSchema = z.strictObject({
     ])
     .optional(),
   owner_id: uuid.optional(),
+  harness: alternativeAiHarnessSchema.optional(),
   runtime_generation: uuid.optional(),
   request_fingerprint: z.string().regex(/^[0-9a-f]{64}$/u).optional(),
   correlation: z
@@ -61,11 +69,12 @@ const persistedStartOperationSchema = z.strictObject({
 
 type PersistedStartOperation = z.infer<typeof persistedStartOperationSchema>
 
-export type StartOperationResult = {
+export type CodexStartOperationResult = {
   codexThreadId: string
   codexTurnId: string
   goal?: ThreadGoal
 }
+export type StartOperationResult = RunnerStartResult
 
 export type StartOperationCorrelation = {
   codexThreadId: string
@@ -81,6 +90,7 @@ export type StartOperationState = {
   createdAt: string
   updatedAt: string
   ownerId?: string
+  harness?: AlternativeAiHarness
   runtimeGeneration?: string
   requestFingerprint?: string
   correlation?: StartOperationCorrelation
@@ -216,6 +226,8 @@ export class StartOperationStore {
     projectionTurnId: string,
     ownerId?: string,
     requestFingerprint?: string,
+    runtimeGeneration?: string,
+    harness?: AlternativeAiHarness,
   ): Promise<StartOperationState | null> {
     const destination = this.operationPath(conversationId, projectionTurnId)
     const directory = dirname(destination)
@@ -228,7 +240,9 @@ export class StartOperationStore {
       createdAt: now,
       updatedAt: now,
       ...(ownerId ? { ownerId } : {}),
+      ...(harness ? { harness } : {}),
       ...(requestFingerprint ? { requestFingerprint } : {}),
+      ...(runtimeGeneration ? { runtimeGeneration } : {}),
     }
     const published = await publishExclusiveDurable(
       directory,
@@ -243,6 +257,7 @@ export class StartOperationStore {
     projectionTurnId: string,
     ownerId: string,
     runtimeGeneration: string,
+    harness?: AlternativeAiHarness,
   ): Promise<StartOperationState | null> {
     const destination = this.operationPath(conversationId, projectionTurnId)
     const directory = dirname(destination)
@@ -255,6 +270,7 @@ export class StartOperationStore {
       createdAt: now,
       updatedAt: now,
       ownerId,
+      ...(harness ? { harness } : {}),
       runtimeGeneration,
       errorCode: "RUNNER_TURN_START_SEALED",
     }
@@ -300,6 +316,7 @@ export class StartOperationStore {
       createdAt: current.createdAt,
       updatedAt: new Date().toISOString(),
       ...(current.ownerId ? { ownerId: current.ownerId } : {}),
+      ...(current.harness ? { harness: current.harness } : {}),
       ...(current.runtimeGeneration
         ? { runtimeGeneration: current.runtimeGeneration }
         : {}),
@@ -401,7 +418,7 @@ function projectPersistedState(
     updatedAt: persisted.updated_at,
     ...(persisted.result
       ? {
-          result: {
+          result: "harness" in persisted.result ? persisted.result : {
             codexThreadId: persisted.result.codex_thread_id,
             codexTurnId: persisted.result.codex_turn_id,
             ...(persisted.result.goal
@@ -412,6 +429,7 @@ function projectPersistedState(
       : {}),
     ...(persisted.error_code ? { errorCode: persisted.error_code } : {}),
     ...(persisted.owner_id ? { ownerId: persisted.owner_id } : {}),
+    ...(persisted.harness ? { harness: persisted.harness } : {}),
     ...(persisted.runtime_generation
       ? { runtimeGeneration: persisted.runtime_generation }
       : {}),
@@ -441,6 +459,7 @@ function serializeState(state: StartOperationState): string {
     created_at: state.createdAt,
     updated_at: state.updatedAt,
     ...(state.ownerId ? { owner_id: state.ownerId } : {}),
+    ...(state.harness ? { harness: state.harness } : {}),
     ...(state.runtimeGeneration
       ? { runtime_generation: state.runtimeGeneration }
       : {}),
@@ -461,7 +480,7 @@ function serializeState(state: StartOperationState): string {
       : {}),
     ...(state.result
       ? {
-          result: {
+          result: "harness" in state.result ? state.result : {
             codex_thread_id: state.result.codexThreadId,
             codex_turn_id: state.result.codexTurnId,
             ...(state.result.goal

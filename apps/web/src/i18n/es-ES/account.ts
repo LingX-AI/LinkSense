@@ -99,15 +99,31 @@ export const accountMessages = {
   initialize: {
     title: "Inicializar {{productName}}",
     description:
-      "Crea el primer administrador. La infraestructura y los secretos se gestionan desde el despliegue.",
+      "Crea la primera cuenta de administrador. Después, elige un agente y conecta un modelo de chat.",
     adminName: "Nombre del administrador",
     credential: "Credencial de inicialización de un solo uso",
     credentialHint:
       "Introduce la credencial de un solo uso que aparece en el terminal tras la instalación. Deja de ser válida al crear el administrador.",
     systemName: "Nombre del sistema",
-    submit: "Crear administrador y finalizar configuración",
+    submit: "Crear administrador y continuar",
     completed:
-      "Inicialización completada. Inicia sesión con la cuenta de administrador.",
+      "Cuenta de administrador creada. Inicia sesión para continuar la configuración.",
+    step: "Paso {{step}} de 3",
+    agentTitle: "Elegir el agente predeterminado",
+    agentDescription:
+      "Elige un agente para las tareas nuevas. Podrás cambiarlo más adelante en la configuración.",
+    configureModel: "Configurar el modelo",
+    preparing: "Preparando el agente…",
+    modelTitle: "Conectar un modelo de chat",
+    modelDescription:
+      "Añade un proveedor y un modelo de chat o usa el modelo predeterminado ya configurado. Se enviará una breve solicitud de prueba.",
+    changeAgent: "Volver a elegir agente",
+    finish: "Probar la conexión y finalizar",
+    testing: "Probando la conexión…",
+    ready: "Conexión correcta. Configuración completada.",
+    waiting: "Espera a que un administrador complete la configuración.",
+    locked:
+      "La gestión de modelos está bloqueada. Pide al administrador del despliegue que la active o configure un modelo de chat predeterminado.",
   },
   embed: {
     defaultDescription:

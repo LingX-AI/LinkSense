@@ -1,10 +1,423 @@
 import assert from "node:assert/strict"
 import { spawnSync } from "node:child_process"
+import { createHash } from "node:crypto"
+import { once } from "node:events"
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import test from "node:test"
-import { assertCleanDaemon, assertPreserved, parseEnvironment, parseInstallTimings, publishedInstallationFixture, readSystemCaBundle, redactOutput, requireProbeCompletion, verificationPassword, verifyInstalledContainers, verifyInstalledResources } from "./release-installation-smoke.mjs"
+import { administratorId, assertCleanDaemon, assertPreserved, installationBudget, parseEnvironment, parseInstallTimings, publishedInstallationFixture, readSystemCaBundle, redactOutput, requireProbeCompletion, resourcePeaks, runManager, runSmokeCommand, verificationPassword, verifyHarnessTurns, verifyInstalledContainers, verifyInstalledReadiness, verifyInstalledResources, verifyInstalledWorker, verifyManagerInstall, verifyManagerReady, verifyReadyStatus } from "./release-installation-smoke.mjs"
+import { createHarnessModelFixture, harnessFixtureModel, harnessFixtureTurns } from "./fixtures/installed-harness-model.mjs"
+
+test("readiness alone is insufficient when bootstrap does not report the installed runtime", async () => {
+  const manifest = { RESOURCE_AI_HARNESS_FORMAT: "1" }
+  const request = aiHarness => async route => {
+    if (route === "/system/health/ready") return { status: "ready" }
+    assert.equal(route, "/system/bootstrap")
+    return aiHarness === undefined ? {} : { ai_harness: aiHarness }
+  }
+  for (const harness of ["codex", "pi", "dsh"]) {
+    await verifyInstalledReadiness(request(harness), manifest, harness)
+  }
+  for (const reported of [undefined, "codex", "unknown"]) {
+    await assert.rejects(
+      verifyInstalledReadiness(request(reported), manifest, "pi"),
+      /bootstrap agent runtime/u,
+    )
+  }
+})
+
+test("the published legacy fixture only needs the existing readiness endpoint", async () => {
+  await verifyInstalledReadiness(async route => {
+    assert.equal(route, "/system/health/ready")
+  }, {}, "codex")
+})
+
+test("the release task must use the selected installation's running Worker", () => {
+  const image = `registry.example/worker@sha256:${"a".repeat(64)}`
+  const manifest = { IMAGE_LINKSENSE_WORKER: image, RESOURCE_AI_HARNESS_FORMAT: "1" }
+  const worker = { Config: { Image: image, Env: ["LINKSENSE_AI_HARNESS=dsh"] }, State: { Status: "running" } }
+  assert.doesNotThrow(() => verifyInstalledWorker([worker], manifest, "dsh"))
+  for (const containers of [[], [worker, worker], [
+    { ...worker, Config: { ...worker.Config, Env: ["LINKSENSE_AI_HARNESS=codex"] } },
+  ], [{ ...worker, State: { Status: "exited" } }], [
+    { ...worker, Config: { ...worker.Config, Image: "registry.example/other" } },
+  ]]) assert.throws(() => verifyInstalledWorker(containers, manifest, "dsh"))
+
+  const previous = { IMAGE_LINKSENSE_WORKER: image }
+  const legacyWorker = { ...worker, Config: { Image: image, Env: [] } }
+  assert.doesNotThrow(() => verifyInstalledWorker([legacyWorker], previous, "codex"))
+  assert.throws(() => verifyInstalledWorker([legacyWorker], manifest, "codex"), /runtime/u)
+  assert.throws(() => verifyInstalledWorker([legacyWorker], previous, "dsh"), /runtime/u)
+})
+
+for (const [scenario, failure] of [
+  ["retained history", null],
+  ["lost reply", /expected model reply was not retained/u],
+  ["replaced native turn ID", /original native turn ID changed/u],
+  ["new Codex thread on follow-up", /did not continue its native thread/u],
+]) test(`the upgrade probe handles ${scenario}`, async () => {
+  const id = "01900000-0000-7000-8000-000000000001"
+  const conversation = `/conversations/${id}`
+  const turns = harnessFixtureTurns(id).map(({ prompt, reply }, index) => ({
+    prompt, reply,
+    id: `01900000-0000-7000-8000-00000000000${index + 2}`,
+    status: "completed",
+    codex_thread_id: "original-thread",
+    codex_turn_id: `native-turn-${index + 1}`,
+  }))
+  let submitted = 0
+  let upgraded = false
+  let verifiedOldReply = false
+  const request = async (route, { body, token }) => {
+    assert.equal(token, upgraded ? "updated-session" : "original-session")
+    if (route === "/conversations") {
+      assert.equal(upgraded, false, "The probe must not create a new conversation after upgrade")
+      return { id }
+    }
+    if (route === `${conversation}/turns`) {
+      assert.equal(upgraded, submitted === 1, "The follow-up must run on the upgraded release")
+      if (upgraded) assert.ok(verifiedOldReply)
+      const turn = turns[submitted++]
+      assert.equal(body.input_text, turn.prompt)
+      return { turn_id: turn.id }
+    }
+    assert.equal(route, conversation)
+    if (upgraded && submitted === 1) verifiedOldReply = true
+    const visible = turns.slice(0, submitted)
+    return {
+      turns: visible.map((turn, index) => {
+        if (upgraded && scenario === "replaced native turn ID" && index === 0) return { ...turn, codex_turn_id: "replacement" }
+        if (scenario === "new Codex thread on follow-up" && index === 1) return { ...turn, codex_thread_id: "new-thread" }
+        return turn
+      }),
+      messages: upgraded && scenario === "lost reply" ? []
+        : visible.map(turn => ({ turn_id: turn.id, role: "assistant", content_text: turn.reply })),
+    }
+  }
+  const run = verifyHarnessTurns(request, "original-session", "codex", id, {
+    afterFirstTurn: async () => {
+      assert.equal(submitted, 1)
+      upgraded = true
+      return "updated-session"
+    },
+  })
+  if (failure) await assert.rejects(run, failure)
+  else await run
+  assert.equal(submitted, ["lost reply", "replaced native turn ID"].includes(scenario) ? 1 : 2)
+})
+
+for (const streamMatchesTurn of [true, false]) {
+  test(`after restart the installation probe ${streamMatchesTurn ? "stops a live reply and follows up" : "does not stop on another turn's text"}`, async () => {
+    const id = "01900000-0000-7000-8000-000000000001"
+    const conversation = `/conversations/${id}`
+    const expected = [
+      harnessFixtureTurns(id)[0],
+      { prompt: "Start the installation cancellation check." },
+      harnessFixtureTurns(id)[1],
+    ]
+    const submitted = []
+    let restarted = false
+    let checkedRetainedHistory = false
+    let confirmedCancellation = false
+    const request = async (route, { method, body, stream }) => {
+      if (route === "/conversations") return { id }
+      if (route === `${conversation}/turns`) {
+        const index = submitted.length
+        assert.equal(body.input_text, expected[index].prompt)
+        assert.equal(restarted, index > 0)
+        if (index > 0) assert.ok(checkedRetainedHistory)
+        if (index === 2) assert.ok(confirmedCancellation)
+        const turn = {
+          id: `01900000-0000-7000-8000-00000000000${index + 2}`,
+          status: index === 1 ? "running" : "completed",
+          codex_thread_id: null,
+          codex_turn_id: null,
+        }
+        submitted.push(turn)
+        return { turn_id: turn.id }
+      }
+      if (route === `${conversation}/events`) {
+        assert.equal(stream, true)
+        const event = {
+          conversation_id: id, turn_id: submitted[streamMatchesTurn ? 1 : 0].id,
+          event_type: "conversation.message.delta",
+          payload: { role: "assistant", delta: "Streaming before cancellation." },
+        }
+        const bytes = new TextEncoder().encode(`: keepalive\n\ndata: ${JSON.stringify(event)}\n\n`)
+        return new Response(new ReadableStream({
+          start(controller) {
+            controller.enqueue(bytes.slice(0, 18))
+            controller.enqueue(bytes.slice(18))
+            controller.close()
+          },
+        }), { headers: { "content-type": "text/event-stream" } })
+      }
+      if (route === `${conversation}/turns/${submitted[1]?.id}/interrupt`) {
+        assert.equal(method, "POST")
+        assert.equal(submitted[1].status, "running")
+        submitted[1].status = "interrupted"
+        return { code: "TURN_INTERRUPT_REQUESTED", turn_id: submitted[1].id }
+      }
+      assert.equal(route, conversation)
+      if (restarted && submitted.length === 1) checkedRetainedHistory = true
+      return { turns: submitted, messages: submitted.flatMap((turn, index) => expected[index].reply
+        ? [{ turn_id: turn.id, role: "assistant", content_text: expected[index].reply }] : []) }
+    }
+    const probe = verifyHarnessTurns(request, "fixture-session", "pi", id, {
+      afterFirstTurn: async () => {
+        assert.deepEqual(submitted.map(turn => turn.status), ["completed"])
+        restarted = true
+        return "fixture-session"
+      },
+      assertModelCancelled: async () => {
+        assert.equal(submitted[1].status, "interrupted")
+        confirmedCancellation = true
+      },
+    })
+    if (streamMatchesTurn) {
+      await probe
+      assert.deepEqual(submitted.map(turn => turn.status), ["completed", "interrupted", "completed"])
+    } else {
+      await assert.rejects(probe, /live assistant text/u)
+      assert.equal(submitted[1].status, "running")
+      assert.equal(confirmedCancellation, false)
+    }
+  })
+}
+
+test("the isolated model fixture requires authorization and prior context to answer a follow-up", async t => {
+  const id = "01900000-0000-7000-8000-000000000001"
+  const key = "b".repeat(64)
+  const server = createHarnessModelFixture(id, key).listen(0, "127.0.0.1")
+  t.after(() => new Promise(resolve => {
+    server.close(resolve)
+    server.closeAllConnections()
+  }))
+  await once(server, "listening")
+  const [first, second] = harnessFixtureTurns(id)
+  const user = content => ({ role: "user", content })
+  const request = (messages, token = key) => fetch(`http://127.0.0.1:${server.address().port}/v1/chat/completions`, {
+    method: "POST",
+    headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
+    body: JSON.stringify({ model: harnessFixtureModel, stream: true, messages }),
+    signal: AbortSignal.timeout(2000),
+  })
+  assert.equal((await request([user(first.prompt)], "incorrect")).status, 401)
+  for (const messages of [[user(second.prompt)], [user(first.prompt), user(second.prompt)]]) {
+    assert.equal((await request(messages)).status, 400)
+  }
+  const probe = await request([user("Please reply briefly with OK.")])
+  assert.equal(probe.status, 200)
+  assert.ok((await probe.text()).includes('"content":"OK"'))
+  const begun = await request([user(first.prompt)])
+  assert.equal(begun.status, 200)
+  assert.ok((await begun.text()).includes(first.reply))
+  const resumed = await request([user(first.prompt), { role: "assistant", content: first.reply }, user(second.prompt)])
+  assert.equal(resumed.status, 200)
+  const body = await resumed.text()
+  assert.ok(body.includes(second.reply))
+  assert.ok(body.includes('"total_tokens":16'))
+})
+
+test("the model fixture holds a partial reply open until the client cancels", { timeout: 5000 }, async t => {
+  const id = "01900000-0000-7000-8000-000000000001"
+  const key = "b".repeat(64)
+  const cancelled = Promise.withResolvers()
+  const server = createHarnessModelFixture(id, key, { onCancellation: cancelled.resolve }).listen(0, "127.0.0.1")
+  t.after(() => new Promise(resolve => {
+    server.close(resolve)
+    server.closeAllConnections()
+  }))
+  await once(server, "listening")
+  const abort = new AbortController()
+  const first = harnessFixtureTurns(id)[0]
+  const response = await fetch(`http://127.0.0.1:${server.address().port}/v1/chat/completions`, {
+    method: "POST",
+    headers: { "content-type": "application/json", authorization: `Bearer ${key}` },
+    body: JSON.stringify({
+      model: harnessFixtureModel, stream: true, messages: [
+        { role: "user", content: first.prompt },
+        { role: "assistant", content: first.reply },
+        { role: "user", content: "Start the installation cancellation check." },
+      ],
+    }),
+    signal: AbortSignal.any([abort.signal, AbortSignal.timeout(4000)]),
+  })
+  assert.equal(response.status, 200)
+  const reader = response.body.getReader()
+  try {
+    let data = ""
+    while (!data.includes("Streaming before cancellation.")) {
+      const { value, done } = await reader.read()
+      assert.equal(done, false)
+      data += new TextDecoder().decode(value)
+    }
+    assert.doesNotMatch(data, /finish_reason":"stop"|\[DONE\]/u)
+    abort.abort()
+    await cancelled.promise
+  } finally {
+    abort.abort()
+    reader.releaseLock()
+  }
+})
+
+
+test("installation accepts only a canonical administrator UUID and never reports the raw response", () => {
+  const id = "258d01b5-6316-4ad3-b920-4edc718975a3"
+  assert.equal(administratorId({ user: { id } }), id)
+  for (const invalid of [null, {}, { user: null }, ...[null, 17, [id], "", id + "\n", id + " ", "--version", "-".repeat(36), "private-value"].map(id => ({ user: { id } }))]) {
+    assert.throws(() => administratorId(invalid), { message: "Invalid administrator identity" })
+  }
+})
+
+test("smoke commands only pass the requested Agent to explicitly configured installs", async t => {
+  const previous = process.env.LINKSENSE_AI_HARNESS
+  t.after(() => {
+    if (previous === undefined) delete process.env.LINKSENSE_AI_HARNESS
+    else process.env.LINKSENSE_AI_HARNESS = previous
+  })
+  process.env.LINKSENSE_AI_HARNESS = "pi"
+  const probe = ["-c", 'printf "%s" "${LINKSENSE_AI_HARNESS-unset}"']
+  const install = await runSmokeCommand("sh", probe, { env: { LINKSENSE_AI_HARNESS: "dsh" } })
+  assert.equal(install.stdout, "dsh")
+  const upgrade = await runSmokeCommand("sh", probe)
+  assert.equal(upgrade.stdout, "unset")
+})
+
+test("the smoke process uses a fixed relative entry even with spaces and shell metacharacters in the checkout path", async t => {
+  const directory = mkdtempSync(path.join(tmpdir(), "linksense shell $()-"))
+  t.after(() => rmSync(directory, { recursive: true, force: true }))
+  writeFileSync(path.join(directory, "entry.sh"), 'printf "%s" "$1"\n')
+  const result = await runSmokeCommand("sh", ["./entry.sh", "fixture value"], { cwd: directory })
+  assert.equal(result.code, 0, result.stderr)
+  assert.equal(result.stdout, "fixture value")
+})
+
+test("the manager smoke invokes the binary with explicit actions and consumes only complete JSON streams", async t => {
+  const directory = mkdtempSync(path.join(tmpdir(), "linksense-manager-"))
+  t.after(() => rmSync(directory, { recursive: true, force: true }))
+  const manager = path.join(directory, "manager")
+  writeFileSync(manager, `#!/bin/sh
+set -eu
+test "$*" = "$EXPECTED"
+printf '%s\\n' "$EVENTS"
+`, { mode: 0o700 })
+  const run = async (command, args, options) => {
+    const result = await runSmokeCommand(command, args, options)
+    assert.equal(result.code, 0)
+    return result.stdout.trim()
+  }
+  for (const [action, args] of [["install", "--yes install full"], ["repair", "--yes repair"], ["upgrade", "--yes upgrade"], ["status", "status"], ["plan", "plan full"], ["check-convert", "check-convert full"], ["convert", "--yes convert full"], ["resume", "--yes resume"]]) {
+    const events = [{ type: "start" }, { type: "finish", exit_code: 0 }].map(value => ({ action, elapsed_ms: 0, ...value }))
+    const lines = events.map(value => JSON.stringify(value))
+    const check = output => runManager(run, manager, action, "full", { EXPECTED: "--json " + args, EVENTS: output })
+    assert.deepEqual(await check(lines.join("\n")), events)
+    for (const invalid of ["", lines[0], lines[1], `untrusted-output\n${lines[1]}`, [lines[0], lines[1].replace(action, "wrong")].join("\n"),
+      [lines[0], lines[1].replace('"exit_code":0', '"exit_code":1')].join("\n"),
+      [lines[0], lines[0].replace('"start"', '"failure"'), lines[1]].join("\n")]) {
+      await assert.rejects(check(invalid), error => !error.message.includes("untrusted-output"))
+    }
+  }
+})
+
+test("manager network diagnostics require all four checks even when the process reports success", async () => {
+  const probes = ["terminal", "docker", "credentials", "pull"].map(code => ({ type: "network", code, source: "pass" }))
+  const check = events => runManager(async (_, args) => {
+    assert.deepEqual(args, ["--json", "--yes", "network"])
+    return [{ type: "start" }, ...events, { type: "finish", exit_code: 0 }]
+      .map(event => JSON.stringify({ action: "network", elapsed_ms: 0, ...event })).join("\n")
+  }, "manager", "network", "full", {})
+  await check(probes)
+  for (const probe of probes) {
+    await assert.rejects(check(probes.filter(event => event !== probe)), /network checks/u)
+    await assert.rejects(check(probes.map(event => event === probe ? { ...event, source: "fail" } : event)), /network checks/u)
+  }
+  await assert.rejects(check([...probes, probes[0]]), /network checks/u)
+  await assert.rejects(check([...probes.slice(0, -1), { ...probes[3], code: "untrusted-output" }]),
+    error => error.message.includes("network checks") && !error.message.includes("untrusted-output"))
+})
+
+test("manager interruption waits for a verified image and the process cleanup", async () => {
+  const result = await runSmokeCommand(process.execPath, ["-e", `
+    process.on("SIGINT", () => { console.log("clean"); process.exitCode = 130; clearInterval(timer) })
+    const timer = setInterval(() => {}, 100)
+    console.log(JSON.stringify({type:"pull"}))
+    setTimeout(() => console.log(JSON.stringify({type:"image"})), 50)
+  `], { interruptAfterImage: true, timeout: 2500 })
+  assert.equal(result.code, 130)
+  assert.match(result.stdout, /"image"\}\nclean\n$/u)
+})
+
+test("manager cold install requires all verified images, final stage and real Full capability probe", () => {
+  const images = { IMAGE_BUSYBOX: "pinned", IMAGE_DOCLING: "pinned", IMAGE_ELASTICSEARCH: "pinned" }
+  const events = [
+    { type: "stage", step: 7, total: 7 },
+    { type: "image", image: "BUSYBOX", source: "cache" },
+    { type: "image", image: "DOCLING", source: "origin" },
+    { type: "image", image: "ELASTICSEARCH", source: "origin" },
+    { type: "probe", code: "full" },
+  ]
+  verifyManagerInstall(events, "full", images)
+  verifyManagerInstall(events.slice(0, 2), "core", images)
+  for (const event of events) assert.throws(() => verifyManagerInstall(events.filter(value => value !== event), "full", images))
+  assert.throws(() => verifyManagerInstall([...events, events[1]], "full", images))
+  assert.throws(() => verifyManagerInstall([...events.slice(0, -1), { type: "probe", code: "started" }], "full", images))
+})
+
+test("cold install peaks count the largest drop in each available resource, including transient pressure", () => {
+  const initial = { availableKiB: 8000, diskKiB: 20000, inodes: 500 }
+  assert.deepEqual(resourcePeaks([initial, { availableKiB: 4000, diskKiB: 15000, inodes: 510 },
+    { availableKiB: 8500, diskKiB: 12000, inodes: 150 }, initial]), {
+    samples: 4, memoryKiB: 4000, diskKiB: 8000, inodes: 350,
+  })
+  assert.deepEqual(resourcePeaks([initial, { ...initial, availableKiB: 8100 }]), {
+    samples: 2, memoryKiB: 0, diskKiB: 0, inodes: 0,
+  })
+})
+
+test("CPU compatibility warnings stay out of machine-readable installation status", async () => {
+  const result = await runSmokeCommand("sh", ["-ec", `
+    . ./linksense-host.sh
+    host_cpu_mode
+    printf '%s\\n' '{"version":"v0.3.16","edition":"core","ready":true,"pending":false}'
+  `], { cwd: path.resolve(import.meta.dirname, "../deploy/release"), env: { LINKSENSE_CLI_LANGUAGE: "zh-CN", LINKSENSE_CPU_QUOTA_MODE: "compatible" } })
+  assert.equal(result.code, 0)
+  verifyReadyStatus(JSON.parse(result.stdout), "core", "v0.3.16")
+  assert.match(result.stderr, /CPU 兼容模式/u)
+  const malformed = await runSmokeCommand("sh", ["-c", "echo broken; echo '{}' >&2; exit 7"])
+  assert.equal(malformed.code, 7)
+  assert.throws(() => JSON.parse(malformed.stdout))
+})
+
+test("only a completed install at or below the edition deadline meets the budget", () => {
+  for (const [edition, limitMs] of [["core", 300_000], ["full", 600_000]]) {
+    assert.deepEqual(installationBudget(edition, limitMs), { elapsedMs: limitMs, limitMs, passed: true })
+    assert.equal(installationBudget(edition, limitMs + 0.1).passed, false)
+    assert.throws(() => installationBudget(edition, -1))
+  }
+  assert.throws(() => installationBudget("unknown", 1))
+})
+
+test("published assets must report the exact ready instance through the manager", () => {
+  const status = { type: "status", code: "ready", version: "v0.3.16", edition: "full", port: 18081 }
+  const check = events => verifyManagerReady(events, "full", "v0.3.16", 18081)
+  check([{ type: "start" }, status, { type: "finish" }])
+  for (const changes of [{ code: "pending" }, { code: "unavailable" }, { code: undefined }, { edition: "core" }, { version: "v0.3.15" }, { port: 18082 }]) {
+    assert.throws(() => check([{ ...status, ...changes }]))
+  }
+  assert.throws(() => check([]))
+  assert.throws(() => check([status, status]))
+})
+
+test("a successful command cannot pass by converging later or reporting another installation", () => {
+  const status = { version: "v0.3.16", edition: "full", ready: true, pending: false }
+  const check = changes => verifyReadyStatus({ ...status, ...changes }, "full", "v0.3.16")
+  check({})
+  for (const changes of [{ ready: false }, { pending: true }, { pending: undefined }, { ready: "true" }, { version: "v0.3.15" }, { edition: "core" }]) {
+    assert.throws(() => check(changes))
+  }
+})
 
 test("installation HTTPS uses the distribution's available CA bundle and fails closed when none exists", async t => {
   const directory = mkdtempSync(path.join(tmpdir(), "linksense-ca-bundle-"))
@@ -103,10 +516,14 @@ test("repair and upgrade verification reject changed secrets or replaced persist
   }
 })
 
-test("a zero-exit runtime process is insufficient without its exact completion marker", () => {
+test("a zero-exit runtime process requires both the administrator identity and the exact completion marker", () => {
+  const id = "258d01b5-6316-4ad3-b920-4edc718975a3"
+  const identity = "Administrator SHA256 " + createHash("sha256").update(id).digest("hex")
   const marker = "Installed runtime persistence probe passed."
-  assert.doesNotThrow(() => requireProbeCompletion(marker + "\n", marker))
-  for (const output of ["", "processing", `not ${marker}`]) assert.throws(() => requireProbeCompletion(output, marker))
+  assert.doesNotThrow(() => requireProbeCompletion(identity + "\n" + marker + "\n", id))
+  for (const output of ["", "processing", `not ${marker}`, identity, marker, `${identity}\nnot ${marker}`, `${identity}x\n${marker}`, `${identity}\n${identity}\n${marker}`]) {
+    assert.throws(() => requireProbeCompletion(output, id), error => !error.message.includes(id) && !error.message.includes(identity))
+  }
 })
 
 for (const edition of ["core", "full"]) {
@@ -127,6 +544,21 @@ for (const edition of ["core", "full"]) {
     const changed = structuredClone(containers)
     changed[0].Config.Image = "registry.example/unverified:latest"
     assert.throws(() => verifyInstalledContainers(changed, manifest, edition), /image/u)
+
+    const supportingRelease = { ...manifest, RESOURCE_AI_HARNESS_FORMAT: "1" }
+    const selected = edition === "core" ? "pi" : "dsh"
+    for (const service of ["api", "runner"]) {
+      containers.find(container => container.Config.Labels["com.docker.compose.service"] === service)
+        .Config.Env = [`LINKSENSE_AI_HARNESS=${selected}`]
+    }
+    assert.doesNotThrow(() => verifyInstalledContainers(containers, supportingRelease, edition, selected))
+    for (const [service, value] of [["api", undefined], ["runner", "codex"]]) {
+      const misconfigured = structuredClone(containers)
+      misconfigured.find(container => container.Config.Labels["com.docker.compose.service"] === service)
+        .Config.Env = value ? [`LINKSENSE_AI_HARNESS=${value}`] : []
+      assert.throws(() => verifyInstalledContainers(misconfigured, supportingRelease, edition, selected), /agent runtime/u)
+    }
+    assert.throws(() => verifyInstalledContainers(containers, manifest, edition, selected), /agent runtime/u)
   })
 }
 

@@ -9,6 +9,7 @@ import {
   Navigate,
   Route,
   Routes,
+  useLocation,
   useSearchParams,
 } from "react-router-dom"
 
@@ -39,6 +40,11 @@ const AdminConnectorsPage = lazy(() =>
 const AdminPages = lazy(() =>
   import("@/pages/admin-pages").then((module) => ({
     default: module.AdminPages,
+  }))
+)
+const DefaultAgentSettingsPage = lazy(() =>
+  import("@/features/admin/default-agent-settings").then((module) => ({
+    default: module.DefaultAgentSettingsPage,
   }))
 )
 const LoginPage = lazy(() =>
@@ -210,6 +216,11 @@ const InitializePage = lazy(() =>
     default: module.InitializePage,
   }))
 )
+const InitialSetupPage = lazy(() =>
+  import("@/pages/initial-setup-page").then((module) => ({
+    default: module.InitialSetupPage,
+  }))
+)
 const SettingsGeneralPage = lazy(() =>
   import("@/pages/settings-pages").then((module) => ({
     default: module.SettingsGeneralPage,
@@ -274,6 +285,15 @@ function ResourceLibraryRoute() {
   )
 }
 
+function AdminSystemSettingsRoute() {
+  const { search, state } = useLocation()
+  return new URLSearchParams(search).get("section") === "default-agent" ? (
+    <Navigate to="/admin/default-agent" state={state} replace />
+  ) : (
+    <AdminPages page="settings" />
+  )
+}
+
 export function App() {
   const routes = (
     <Suspense fallback={<LoadingState fullScreen />}>
@@ -306,6 +326,7 @@ export function App() {
           <Route path="/share/:shareId" element={<SharedConversationPage />} />
 
           <Route element={<ProtectedRoute />}>
+            <Route path="/initial-setup" element={<InitialSetupPage />} />
             <Route
               path="/credentials"
               element={<Navigate to="/settings/credentials" replace />}
@@ -408,6 +429,10 @@ export function App() {
                   element={<AdminFeedbackPage />}
                 />
                 <Route
+                  path="/admin/default-agent"
+                  element={<DefaultAgentSettingsPage />}
+                />
+                <Route
                   path="/admin/models"
                   element={<AdminPages page="models" />}
                 />
@@ -417,7 +442,7 @@ export function App() {
                 />
                 <Route
                   path="/admin/settings"
-                  element={<AdminPages page="settings" />}
+                  element={<AdminSystemSettingsRoute />}
                 />
                 <Route
                   path="/admin/health"

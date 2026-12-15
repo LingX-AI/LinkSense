@@ -1,11 +1,12 @@
-import { privacyMaskingKindValues } from "@linksense/shared";
-
-import type {
-  MaskContext,
-  PrivacyMasker,
+import {
+  partialPlaceholderTail,
+  type MaskContext,
+  type PrivacyMasker,
 } from "@linksense/shared/privacy-masking-engine";
 
 import { MAX_SSE_EVENT_CHARACTERS } from "../model-gateway/sse.js";
+
+export { partialPlaceholderTail };
 
 type JsonObject = Record<string, unknown>;
 
@@ -48,8 +49,6 @@ const terminalEvents = new Set([
   "error",
 ]);
 
-const knownKinds = new Set<string>(privacyMaskingKindValues);
-
 function isObject(value: unknown): value is JsonObject {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -81,10 +80,11 @@ function restorePayload(
     );
   }
   if (!isObject(value)) return value;
-  return Object.fromEntries(Object.entries(value).map(([childKey, childValue]) => [
-    childKey,
-    restorePayload(childValue, masker, eventName, childKey),
-  ]));
+  const restored = { ...value };
+  for (const childKey of Object.keys(restored)) {
+    restored[childKey] = restorePayload(restored[childKey], masker, eventName, childKey);
+  }
+  return restored;
 }
 
 export function restoreJsonValue(
@@ -108,30 +108,6 @@ function streamingField(
     return { key: "partial_json", text: payload.partial_json };
   }
   return null;
-}
-
-/**
- * How many trailing characters are the beginning of a placeholder. The
- * next event may carry the rest, so it is held rather than restored alone.
- * A kind may itself contain underscores (API_KEY), so every known kind is
- * checked rather than splitting at the first one.
- */
-export function partialPlaceholderTail(text: string): number {
-  const braceTail = text.endsWith("{") ? 1 : 0;
-  const start = text.lastIndexOf("{{");
-  if (start < 0) return braceTail;
-  const tail = text.slice(start);
-  if (tail.includes("}}")) return braceTail;
-  const body = tail.slice(2);
-  if (body.length === 0) return tail.length;
-  for (const kind of knownKinds) {
-    if (body.startsWith(`${kind}_`)) {
-      const hash = body.slice(kind.length + 1);
-      if (/^[0-9a-f]{0,32}\}?$/u.test(hash)) return tail.length;
-    }
-    if (kind.startsWith(body)) return tail.length;
-  }
-  return braceTail;
 }
 
 function itemKey(payload: JsonObject): string {
@@ -159,6 +135,10 @@ export class PrivacyRestorer {
     eventName: string,
     payload: JsonObject,
   ): RestoredEvent[] {
+    if (!this.masker.hasRegisteredValues && this.queue.length === 0) {
+      return [{ event: eventName, payload }];
+    }
+
     const field = streamingField(eventName, payload);
     if (!field) {
       for (const [context, pending] of this.pending) {
@@ -185,7 +165,8 @@ export class PrivacyRestorer {
       return this.drainReady();
     }
 
-    const context = `${eventName}|${eventKey(payload)}|${field.key}`;
+    const streamKey = eventKey(payload);
+    const context = `${eventName}|${streamKey}|${field.key}`;
     const pending = this.pending.get(context);
     if (pending) {
       pending.slot.waiting = false;
@@ -201,34 +182,40 @@ export class PrivacyRestorer {
       ? combined.slice(combined.length - tailLength)
       : "";
 
-    const withText = (text: string): JsonObject => {
-      const next: JsonObject = { ...payload, [field.key]: text };
-      return restorePayload(next, this.masker, eventName) as JsonObject;
-    };
-
+    const restored = restorePayload(
+      { ...payload, [field.key]: head },
+      this.masker,
+      eventName,
+    ) as JsonObject;
+    const output = { event: eventName, payload: restored };
     if (tail.length > 0) {
-      const full = withText(combined);
-      const slot = this.enqueue({ event: eventName, payload: withText(head) }, full);
+      // The suffix is incomplete, so the full event only adds it back as written.
+      const full = { ...restored, [field.key]: String(restored[field.key]) + tail };
+      const slot = this.enqueue(output, full);
       this.pending.set(context, {
         itemKey: itemKey(payload),
-        streamKey: eventKey(payload),
+        streamKey,
         tail,
         full,
         slot,
       });
     } else {
-      this.enqueue({ event: eventName, payload: withText(combined) });
+      this.enqueue(output);
     }
     return this.drainReady();
   }
 
   flush(): RestoredEvent[] {
+    this.releasePending();
+    return this.drainReady();
+  }
+
+  private releasePending(): void {
     for (const pending of this.pending.values()) {
       pending.slot.output.payload = pending.full;
       pending.slot.waiting = false;
     }
     this.pending.clear();
-    return this.drainReady();
   }
 
   private enqueue(output: RestoredEvent, full?: JsonObject): QueuedEvent {
@@ -248,10 +235,15 @@ export class PrivacyRestorer {
       ready++;
       this.queuedCharacters -= slot.characters;
     }
-    const output = this.queue.splice(0, ready).map((slot) => slot.output);
-    if (this.queue.length > maxQueuedEvents || this.queuedCharacters > MAX_SSE_EVENT_CHARACTERS) {
-      throw new Error("Privacy masking stream buffer limit exceeded");
+    if (
+      this.queue.length - ready > maxQueuedEvents ||
+      this.queuedCharacters > MAX_SSE_EVENT_CHARACTERS
+    ) {
+      // Release unresolved text in provider order and keep the stream running.
+      this.releasePending();
+      this.queuedCharacters = 0;
+      ready = this.queue.length;
     }
-    return output;
+    return this.queue.splice(0, ready).map((slot) => slot.output);
   }
 }

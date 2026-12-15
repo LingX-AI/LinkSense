@@ -1,5 +1,10 @@
-Brand icons for DeepSeek, Tavily, Brave, Exa, Google and SearXNG are from LobeHub Icons (MIT).
+Brand icons for Codex, DeepSeek, Tavily, Brave, Exa, Google and SearXNG are from LobeHub Icons (MIT).
 Source: https://github.com/lobehub/lobe-icons/tree/a177c1e817204f8ddc0c8993610ca674fc6d9767/packages/static-svg/icons
+
+The DSH icon is from DeepSeek Harness (MIT).
+Source: https://github.com/deepseek-ai/deepseek-harness/blob/bb6cdc38265d7e445b9ae6e18ff025cc918a9b87/apps/desktop/resources/icon.svg
+
+The Pi badge is from the Pi press kit: https://pi.dev/press-kit.
 
 The SerpAPI brand icon is its official favicon from https://serpapi.com/favicon.svg.
 Provider names and trademarks remain the property of their respective owners.
@@ -7,6 +12,7 @@ Provider names and trademarks remain the property of their respective owners.
 MIT License
 
 Copyright (c) 2023 LobeHub
+Copyright (c) 2026 DeepSeek
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

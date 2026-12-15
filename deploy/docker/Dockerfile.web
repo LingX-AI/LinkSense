@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1.7
 
-ARG BASELINE_NODE_IMAGE=ghcr.io/lingx-ai/linksense-runtime-node@sha256:5c9b08b448e64e826f39abb50cb71cb3d4478b9c13225d035a0ff2b7ea2028e1
-ARG BASELINE_WEB_IMAGE=ghcr.io/lingx-ai/linksense-runtime-web@sha256:ff8daebf88138ad3974271d4d8811d15bde5fed60302fcfb1c5730316bffc6c7
+ARG BASELINE_NODE_IMAGE=ghcr.io/lingx-ai/linksense-runtime-node@sha256:f21fbcb46729364e30517cdbfb7dbb97c6504b43fd8fd8a3432d0911ff08e826
+ARG BASELINE_WEB_IMAGE=ghcr.io/lingx-ai/linksense-runtime-web@sha256:edf9405e052192ab3cc7aea174e31d8fb8d4cddeb6cf17fc5d477d0736a6e77f
 ARG LINKSENSE_NODE_PACKAGE_REGISTRY_URL=https://registry.npmjs.org/
 
 FROM ${BASELINE_NODE_IMAGE} AS dependencies
@@ -19,6 +19,7 @@ COPY apps/docs/package.json apps/docs/package.json
 COPY apps/runner/package.json apps/runner/package.json
 COPY apps/web/package.json apps/web/package.json
 COPY packages/shared/package.json packages/shared/package.json
+COPY packages/ai-adapter/package.json packages/ai-adapter/package.json
 # Share downloaded packages across root-owned builds even after a lockfile edit.
 ARG TARGETARCH
 ARG TARGETVARIANT

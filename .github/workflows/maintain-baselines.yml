@@ -119,7 +119,7 @@ jobs:
               api) docker run --rm --network none --entrypoint /opt/linksense/unoserver/bin/python "$image" -c 'import uno, unoserver' ;;
               worker)
                 docker run --rm --network none --entrypoint node "$image" /opt/linksense/tooling/verify-kernel-headers.mjs
-                docker run --rm --network none --entrypoint codex "$image" --version
+                docker run --rm --network none --entrypoint sh "$image" -ec '! command -v codex'
                 ;;
             esac
             printf '%s\n' "$image" > "image-reference/runtime-$component-$ARCHITECTURE"
@@ -212,7 +212,9 @@ jobs:
             redis) docker run --rm --entrypoint redis-server "$IMAGE" --version ;;
             gateway) docker run --rm --entrypoint nginx "$IMAGE" -t ;;
             elasticsearch) node scripts/elasticsearch-image-smoke.mjs "$IMAGE" ;;
-            docling) docker run --rm --network none --env DOCLING_SERVE_ENG_KIND=rq --env DOCLING_SERVE_ENG_RQ_REDIS_URL=redis://127.0.0.1:6379/0 --entrypoint /opt/app-root/bin/python "$IMAGE" -c 'import docling_serve.app; import docling_jobkit.orchestrators.rq.orchestrator' ;;
+            docling) docker run --rm --network none --env DOCLING_SERVE_ENG_KIND=rq --env DOCLING_SERVE_ENG_RQ_REDIS_URL=redis://127.0.0.1:6379/0 \
+              --env HF_HUB_OFFLINE=1 --env TRANSFORMERS_OFFLINE=1 --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges \
+              --entrypoint /opt/app-root/bin/python -i "$IMAGE" - < deploy/hardened/verify-docling-runtime.py ;;
             minio-client) docker run --rm --entrypoint mcli "$IMAGE" --version ;;
           esac
       - name: Record immutable patched candidate

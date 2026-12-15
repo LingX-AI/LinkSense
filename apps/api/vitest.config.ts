@@ -14,6 +14,8 @@ const isolatedTests = [
   "test/application-development-recovery.test.ts",
   "test/application-development-deletion.test.ts",
   "test/desktop-handoff.test.ts",
+  "test/runner-adapter.test.ts",
+  "test/trusted-model-fetch.test.ts",
 ]
 
 export default defineConfig({

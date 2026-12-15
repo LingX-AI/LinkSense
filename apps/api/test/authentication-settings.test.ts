@@ -104,6 +104,47 @@ describe("AuthenticationSettingsService", () => {
     )
   })
 
+  it("preserves the quoted SMTP sender and saved password when editing an existing host", async () => {
+    const config = testConfig()
+    const from = '"Support @ Acme" <mailer@example.com>'
+    const stored = {
+      mode: "managed",
+      revision: 1,
+      host: "smtp.example.com",
+      port: 587,
+      security: "starttls",
+      username: "mailer@example.com",
+      password: "managed-smtp-secret",
+      from,
+    }
+    const database = inMemorySystemSettings(
+      encryptedAuthenticationSettings(config, { version: 1, smtp: stored }),
+    )
+    const service = new AuthenticationSettingsService(database.prisma, config)
+    await expect(service.getAdminSettings()).resolves.toMatchObject({
+      smtp: { from, status: "configured", password_configured: true },
+    })
+    const updated = await service.updateSmtp(
+      ACTOR_ID,
+      {
+        mode: "managed",
+        expected_revision: 1,
+        host: "smtp2.example.com",
+        port: 587,
+        security: "starttls",
+        username: stored.username,
+        from,
+      },
+      {},
+    )
+    expect(updated.smtp).toMatchObject({ from, revision: 2, password_configured: true })
+    expect(updated.smtp).not.toHaveProperty("password")
+    const reader = new AuthenticationSettingsService(database.prisma, config)
+    await expect(reader.resolveSmtp()).resolves.toMatchObject({
+      configuration: { host: "smtp2.example.com", from, password: stored.password },
+    })
+  })
+
   it("uses the authenticated mailbox for a legacy invalid sender header", async () => {
     const database = inMemorySystemSettings()
     const config = testConfig()
@@ -133,29 +174,37 @@ describe("AuthenticationSettingsService", () => {
     })
   })
 
-  it("rejects malformed new sender headers and keeps unsafe legacy values invalid", async () => {
+  it.each(["LinkSense", "Support <mailer@example.com>, Operations"])(
+    "rejects an invalid new SMTP sender %s",
+    async (from) => {
+      const database = inMemorySystemSettings()
+      const service = new AuthenticationSettingsService(database.prisma, testConfig())
+      await expect(
+        service.updateSmtp(
+          ACTOR_ID,
+          {
+            mode: "managed",
+            expected_revision: 0,
+            host: "smtp.managed.example",
+            port: 465,
+            security: "tls",
+            username: "mailer@example.com",
+            password: "managed-smtp-secret",
+            from,
+          },
+          {},
+        ),
+      ).rejects.toMatchObject({
+        issues: [expect.objectContaining({ message: "smtp_from_header_invalid" })],
+      })
+      expect(database.settingsJson()).toEqual({})
+    },
+  )
+
+  it("keeps unsafe legacy sender values invalid", async () => {
     const database = inMemorySystemSettings()
     const config = testConfig()
     const service = new AuthenticationSettingsService(database.prisma, config)
-
-    await expect(
-      service.updateSmtp(
-        ACTOR_ID,
-        {
-          mode: "managed",
-          expected_revision: 0,
-          host: "smtp.managed.example",
-          port: 465,
-          security: "tls",
-          username: "mailer@example.com",
-          password: "managed-smtp-secret",
-          from: "LinkSense",
-        },
-        {},
-      ),
-    ).rejects.toMatchObject({
-      issues: [expect.objectContaining({ message: "smtp_from_header_invalid" })],
-    })
 
     database.replaceSettingsJson(encryptedAuthenticationSettings(config, {
       version: 1,
