@@ -15,6 +15,54 @@ async function writeExecutable(file, source) {
   await chmod(file, 0o755)
 }
 
+test("read-only diagnosis cannot start an old installer that ignores unknown flags", async t => {
+  const dir = await mkdtemp(path.join(tmpdir(), "linksense-entry-flags-"))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  await writeExecutable(path.join(dir, "curl"), `#!/bin/sh
+for target do :; done
+cp "$DIR/source" "$target"
+`)
+  const env = { PATH: dir + ":/usr/bin:/bin", DIR: dir, LINKSENSE_RELEASE_BASE_URL: "https://mirror.example/version" }
+  for (const entry of ["install-core", "install-full", "repair-core", "repair-full", "upgrade"]) {
+    await writeFile(path.join(dir, "source"), 'echo started > "$DIR/marker"\n')
+    const result = spawnSync("sh", [path.join(entryDirectory, entry + ".sh"), "--diagnose"], { encoding: "utf8", env })
+    assert.notEqual(result.status, 0, entry)
+    await assert.rejects(access(path.join(dir, "marker")), { code: "ENOENT" })
+    if (!entry.startsWith("install-")) continue
+    await writeFile(path.join(dir, "source"), 'case "$1" in\n  --diagnose) echo readonly ;;\n  *) exit 93 ;;\nesac\n')
+    const supported = spawnSync("sh", [path.join(entryDirectory, entry + ".sh"), "--diagnose"], { encoding: "utf8", env })
+    assert.equal(supported.status, 0, supported.stderr)
+    assert.equal(supported.stdout.trim(), "readonly")
+  }
+})
+
+test("macOS repair resolves the protected user installation and never guesses latest from duplicate versions", async t => {
+  const dir = await mkdtemp(path.join(tmpdir(), "linksense-repair-"))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const install = path.join(dir, ".linksense")
+  await mkdir(install)
+  const state = path.join(install, "install-state.env")
+  await writeExecutable(path.join(dir, "uname"), "#!/bin/sh\necho Darwin\n")
+  await writeExecutable(path.join(dir, "curl"), `#!/bin/sh
+for arg do
+  case "$arg" in https://*) echo "$arg" ;; esac
+done
+printf 'exit 0\\n' > "$arg"
+`)
+  const env = { PATH: dir + ":/usr/bin:/bin", HOME: dir }
+  for (const edition of ["core", "full"]) {
+    const entry = path.join(entryDirectory, `repair-${edition}.sh`)
+    await writeFile(state, "STATE_RELEASE_VERSION=v0.3.15\n", { mode: 0o600 })
+    const repair = spawnSync("sh", [entry], { encoding: "utf8", env })
+    assert.equal(repair.status, 0, repair.stderr)
+    assert.ok(repair.stdout.trim().endsWith(`/download/v0.3.15/repair-${edition}.sh`), repair.stdout)
+    await writeFile(state, "STATE_RELEASE_VERSION=v0.3.15\nSTATE_RELEASE_VERSION=v0.3.16\n")
+    const duplicate = spawnSync("sh", [entry], { encoding: "utf8", env })
+    assert.notEqual(duplicate.status, 0)
+    assert.equal(duplicate.stdout, "")
+  }
+})
+
 test("bootstrap forwards supported diagnostics and fails closed when legacy diagnostics cannot be downloaded", async () => {
   const directory = await mkdtemp(path.join(tmpdir(), "linksense-bootstrap-diagnostics-"))
   try {

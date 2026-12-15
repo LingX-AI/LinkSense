@@ -64,7 +64,11 @@ describe("ClawHubService", () => {
   it("does not publish or fetch another page when cancellation happens during staging", async () => {
     const fixture = serviceFixture();
     const controller = new AbortController();
-    fixture.client.listSkillPackages.mockResolvedValueOnce({ items: [skillPackage()], nextCursor: "next" });
+    fixture.client.listSkillPackages.mockResolvedValueOnce({
+      items: [skillPackage()],
+      listedCount: 1,
+      nextCursor: "next",
+    });
     fixture.store.stageSkill.mockImplementationOnce(async () => { controller.abort(); });
     await expect(fixture.service.syncAll("startup", controller.signal)).rejects.toMatchObject({ name: "AbortError" });
     expect(fixture.client.listSkillPackages).toHaveBeenCalledOnce();
@@ -83,9 +87,10 @@ describe("ClawHubService", () => {
     fixture.client.listSkillPackages
       .mockResolvedValueOnce({
         items: [skillPackage()],
+        listedCount: 1,
         nextCursor: "page-2",
       })
-      .mockResolvedValueOnce({ items: [], nextCursor: null });
+      .mockResolvedValueOnce({ items: [], listedCount: 0, nextCursor: null });
 
     await expect(fixture.service.syncAll("scheduled")).resolves.toEqual({
       runId: RUN_ID,
@@ -127,6 +132,28 @@ describe("ClawHubService", () => {
     expect(fixture.store.failSyncRun).not.toHaveBeenCalled();
   });
 
+  it("follows the cursor when all names on a page exceed the limit and counts all listings", async () => {
+    const fixture = serviceFixture();
+    const skill = skillPackage({ slug: "a".repeat(500) });
+    fixture.client.listSkillPackages
+      .mockResolvedValueOnce({ items: [], listedCount: 1, nextCursor: "more" })
+      .mockResolvedValueOnce({ items: [skill], listedCount: 2, nextCursor: null });
+
+    await expect(fixture.service.syncAll("scheduled")).resolves.toMatchObject({
+      listedCount: 3,
+      detailCount: 1,
+    });
+    expect(fixture.store.stageSkill).toHaveBeenCalledOnce();
+    expect(fixture.store.stageSkill).toHaveBeenCalledWith(
+      RUN_ID,
+      NOW,
+      expect.objectContaining({ slug: skill.slug }),
+    );
+    expect(fixture.store.publishSyncRun).toHaveBeenCalledWith(
+      expect.objectContaining({ listedCount: 3, detailCount: 1 }),
+    );
+  });
+
   it("retries only the current packages page after a retryable upstream failure", async () => {
     vi.useFakeTimers();
     try {
@@ -139,7 +166,11 @@ describe("ClawHubService", () => {
             { retryable: true },
           ),
         )
-        .mockResolvedValueOnce({ items: [skillPackage()], nextCursor: null });
+        .mockResolvedValueOnce({
+          items: [skillPackage()],
+          listedCount: 1,
+          nextCursor: null,
+        });
 
       const syncPromise = fixture.service.syncAll("scheduled");
       await vi.runAllTimersAsync();
@@ -177,6 +208,7 @@ describe("ClawHubService", () => {
     const fixture = serviceFixture();
     fixture.client.listSkillPackages.mockResolvedValueOnce({
       items: [skillPackage()],
+      listedCount: 1,
       nextCursor: null,
     });
     await expect(fixture.service.syncAll("scheduled")).resolves.toEqual({
@@ -206,6 +238,7 @@ describe("ClawHubService", () => {
     const fixture = serviceFixture();
     fixture.client.listSkillPackages.mockResolvedValueOnce({
       items: [skillPackage()],
+      listedCount: 1,
       nextCursor: null,
     });
 
@@ -221,6 +254,7 @@ describe("ClawHubService", () => {
     const fixture = serviceFixture();
     fixture.client.listSkillPackages.mockResolvedValueOnce({
       items: [skillPackage()],
+      listedCount: 1,
       nextCursor: null,
     });
     fixture.store.stageSkill.mockRejectedValueOnce(
@@ -245,6 +279,7 @@ describe("ClawHubService", () => {
     const fixture = serviceFixture();
     fixture.client.listSkillPackages.mockResolvedValueOnce({
       items: [],
+      listedCount: 0,
       nextCursor: null,
     });
     fixture.store.publishSyncRun.mockRejectedValueOnce(
@@ -533,7 +568,7 @@ function serviceFixture() {
   } satisfies ClawHubStore;
   const client = {
     listSkillPackages: vi.fn<ClawHubClientPort["listSkillPackages"]>(
-      async () => ({ items: [], nextCursor: null }),
+      async () => ({ items: [], listedCount: 0, nextCursor: null }),
     ),
     getSkillDetail: vi.fn<ClawHubClientPort["getSkillDetail"]>(
       async () => skillDetail(),

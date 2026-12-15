@@ -3,6 +3,7 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js"
 import { Agent } from "undici"
 
+import { fetchWithUndici } from "../../lib/undici-fetch.js"
 import type { McpConnectionProbe } from "./types.js"
 
 export class SdkMcpConnectionProbe implements McpConnectionProbe {
@@ -30,12 +31,11 @@ export class SdkMcpConnectionProbe implements McpConnectionProbe {
         maxRetries: 0,
       },
       fetch: (url, init) => {
-        const options: RequestInit & { dispatcher: Agent } = {
+        return fetchWithUndici(url, {
           ...init,
           redirect: "manual",
           dispatcher,
-        }
-        return fetch(url, options)
+        })
       },
     })
     const client = new Client(

@@ -228,7 +228,7 @@ model MarketplaceRelease {
 
 model ClawHubSkill {
   id                        String    @id @default(uuid()) @db.Uuid
-  slug                      String    @db.VarChar(240)
+  slug                      String    @db.VarChar(500)
   displayName               String    @map("display_name") @db.VarChar(1000)
   summary                   String?   @db.Text
   topicsJson                Json      @default("[]") @map("topics_json") @db.JsonB
@@ -300,7 +300,7 @@ model ClawHubSyncRun {
 model ClawHubSkillSyncStaging {
   runId                     String    @map("run_id") @db.Uuid
   ownerHandle               String    @map("owner_handle") @db.VarChar(240)
-  slug                      String    @db.VarChar(240)
+  slug                      String    @db.VarChar(500)
   displayName               String    @map("display_name") @db.VarChar(1000)
   summary                   String?   @db.Text
   topicsJson                Json      @default("[]") @map("topics_json") @db.JsonB
