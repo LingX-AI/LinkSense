@@ -202,6 +202,10 @@ const api: LinkSenseApi = {
     return ipcRenderer.invoke('linksense:handoff:status', taskId)
   },
 
+  setDesktopHandoffAgents(agents) {
+    return ipcRenderer.invoke('linksense:handoff:agents', agents)
+  },
+
   setDesktopHandoffEnabled(enabled) {
     return ipcRenderer.invoke('linksense:handoff:set-enabled', enabled)
   },

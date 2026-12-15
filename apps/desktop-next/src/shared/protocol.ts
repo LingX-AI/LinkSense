@@ -1,8 +1,9 @@
 // Types copied from docs/core-protocol.md. Keep in sync with core.
 
 import type { PreviewData } from './spreadsheet'
+import type { AgentId } from './local-agents'
 
-export type AgentId = 'claude' | 'codex' | 'dsh'
+export type { AgentId }
 export interface CliModelSummary {
   model?: string
   effort?: string
@@ -481,6 +482,7 @@ export interface LinkSenseApi {
   /** Current native LinkSense session; never contains tokens. */
   linksenseStatus(): Promise<import('./linksense').LinkSenseConnectionState>
   desktopHandoffStatus(taskId?: string): Promise<import('./linksense').DesktopHandoffState>
+  setDesktopHandoffAgents(agents: AgentId[]): Promise<void>
   setDesktopHandoffEnabled(enabled: boolean): Promise<import('./linksense').DesktopHandoffState>
   onDesktopHandoffStatus(cb: (state: import('./linksense').DesktopHandoffState) => void): () => void
   /** Open the system browser and finish PKCE login after the app callback. */

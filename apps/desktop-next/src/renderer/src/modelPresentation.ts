@@ -4,6 +4,7 @@ type SelectOption = Extract<AgentConfigOption, { type: 'select' }>
 type Choice = SelectOption['options'][number]
 
 export function localRuntimeError(message: string, t: (key: string) => string): string {
+  if (message === 'PI_UNAVAILABLE') return t('models.piFailed')
   if (message === 'MAGPIE_UNAVAILABLE') return t('models.magpieOffline')
   if (message === 'MAGPIE_MODEL_MISSING') return t('models.magpieMissing')
   if (message === 'DSH_ACCOUNT_REQUIRED') return t('models.dshLogin')

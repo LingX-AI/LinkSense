@@ -20,6 +20,7 @@ import { writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import path from 'node:path'
 import { CoreClient, CoreError } from './core-client'
+import { localAgentIdSchema } from '../shared/local-agents'
 import { closeDraftWindow, createQuitHandler, quitOnWindowClose, quitPrompt } from './quit'
 import { capabilityPaths, codexHomePath, runtimeHomePath } from './desktop-paths'
 import { LocalCapabilities } from './local-capabilities'
@@ -420,6 +421,14 @@ function startCore(): CoreClient {
     dataDir,
     '--session-profiles',
     JSON.stringify(agentHostProfiles()),
+    '--adapters',
+    JSON.stringify({
+      pi: {
+        command: process.execPath,
+        args: [nodeRequire.resolve('pi-acp')],
+        env: { ELECTRON_RUN_AS_NODE: '1' },
+      },
+    }),
     '--runtimes',
     JSON.stringify(process.env.LINKSENSE_AGENT_TRANSPORT === 'acp' ? {} : Object.fromEntries(
       ['codex', 'claude'].map(agent => [agent, {
@@ -766,9 +775,9 @@ ipcMain.handle('core:request', async (event, method: string, params: unknown) =>
   const taskId = typeof input?.task_id === 'string' ? input.task_id : null
   const scope = linkSenseAccountScope(linkSenseStatus())
   try {
-    if (method === 'chat.send' && taskId && createdLocalDrafts.delete(taskId) &&
-        (input?.agent === 'codex' || input?.agent === 'claude' || input?.agent === 'dsh')) {
-      await desktopHandoff?.enroll(taskId, input.agent).catch(() => {
+    if (method === 'chat.send' && taskId && createdLocalDrafts.has(taskId)) {
+      const agent = localAgentIdSchema.parse(input?.agent)
+      await desktopHandoff?.enroll(taskId, agent).catch(() => {
         console.warn('[main] Unable to mark a new device handoff session')
       })
     }
@@ -777,6 +786,7 @@ ipcMain.handle('core:request', async (event, method: string, params: unknown) =>
       : []
     if (core !== client) throw new Error('core session changed')
     const result = await client.request(method, params)
+    if (method === 'chat.send' && taskId) createdLocalDrafts.delete(taskId)
     if (method === 'task.create' && result && typeof (result as Task).id === 'string') {
       createdLocalDrafts.add((result as Task).id)
     }
@@ -1013,6 +1023,11 @@ ipcMain.handle('linksense:editor', (event, command: unknown) => {
 ipcMain.handle('linksense:handoff:status', (event, taskId: unknown) => {
   assertBrowserSender(event)
   return desktopHandoff?.state(taskId) ?? { enabled: false, connected: false, deviceName: null }
+})
+
+ipcMain.handle('linksense:handoff:agents', (event, agents: unknown) => {
+  assertBrowserSender(event)
+  desktopHandoff?.setAvailableAgents(localAgentIdSchema.array().max(localAgentIdSchema.options.length).parse(agents))
 })
 
 ipcMain.handle('linksense:handoff:set-enabled', (event, enabled: unknown) => {

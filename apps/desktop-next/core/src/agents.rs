@@ -40,6 +40,9 @@ struct Spec {
     adapters: &'static [&'static str],
 }
 
+const PI_ID: &str = "pi";
+const PI_UNAVAILABLE: &str = "PI_UNAVAILABLE";
+
 const SPECS: &[Spec] = &[
     Spec {
         id: "claude",
@@ -56,7 +59,19 @@ const SPECS: &[Spec] = &[
         name: "DeepSeek Harness",
         adapters: &["dsh"],
     },
+    Spec {
+        id: PI_ID,
+        name: "Pi",
+        // The bundled adapter translates ACP to the installed Pi CLI's RPC mode.
+        adapters: &[],
+    },
 ];
+
+fn pi_adapter(launch: &AcpAgentConfig, cli: &std::path::Path) -> AcpAgentConfig {
+    launch
+        .clone()
+        .env("PI_ACP_PI_COMMAND", cli.to_string_lossy())
+}
 
 #[derive(Serialize)]
 pub struct AgentInfo {
@@ -176,6 +191,11 @@ impl AgentPool {
 
     /// How to launch the adapter for `agent`: the app's config, else a binary on PATH.
     fn adapter(&self, agent: &str) -> Option<AcpAgentConfig> {
+        if agent == PI_ID {
+            let launch = self.adapters.get(agent)?;
+            let cli = which::which("pi").ok()?;
+            return Some(pi_adapter(launch, &cli));
+        }
         if let Some(c) = self.adapters.get(agent) {
             return Some(c.clone());
         }
@@ -386,6 +406,15 @@ impl AgentPool {
             }
         }
         Ok(())
+    }
+
+    /// Model selection can prepare several workers before a first send. Once
+    /// accepted, only the chosen worker can receive prompts for this task.
+    pub fn release_other_draft_agents(&self, task_id: &str, agent: &str) {
+        self.handles
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .retain(|(task, provider), _| task != task_id || provider == agent);
     }
 
     /// Forget every connection serving the task. Dropping the handles closes their
@@ -694,7 +723,7 @@ impl Connection {
             match adapter {
                 Some(config) => loop {
                     let adapter = AcpAgent::new(config.clone());
-                    let adapter = if self.agent == deepseek::ID {
+                    let adapter = if self.agent == deepseek::ID || self.agent == PI_ID {
                         adapter
                     } else {
                         adapter.with_debug(|line, dir| tracing::debug!(?dir, "{line}"))
@@ -786,6 +815,10 @@ impl Connection {
     }
 
     fn adapter_error(&self, error: &agent_client_protocol::Error) -> String {
+        if self.agent == PI_ID {
+            // RPC failures can include a provider response or subprocess stderr.
+            return PI_UNAVAILABLE.to_owned();
+        }
         if self.agent == deepseek::ID {
             return if error.message == deepseek::SIGN_IN {
                 deepseek::SIGN_IN.to_owned()
@@ -808,10 +841,15 @@ impl Connection {
                     .client_capabilities(client_capabilities()),
             )
             .block_task();
-        let init = if self.agent == deepseek::ID {
+        let init = if self.agent == deepseek::ID || self.agent == PI_ID {
+            let failure = if self.agent == PI_ID {
+                PI_UNAVAILABLE
+            } else {
+                deepseek::UNAVAILABLE
+            };
             tokio::time::timeout(SET_CONFIG_TIMEOUT, init)
                 .await
-                .map_err(|_| agent_client_protocol::Error::new(-32000, deepseek::UNAVAILABLE))??
+                .map_err(|_| agent_client_protocol::Error::new(-32000, failure))??
         } else {
             init.await?
         };
@@ -824,6 +862,13 @@ impl Connection {
             tokio::time::timeout(SET_CONFIG_TIMEOUT, self.open_account(&connection, resume))
                 .await
                 .map_err(|_| agent_client_protocol::Error::new(-32000, deepseek::UNAVAILABLE))??
+        } else if self.agent == PI_ID {
+            tokio::time::timeout(
+                SET_CONFIG_TIMEOUT,
+                self.open_session(&connection, init.agent_capabilities.load_session),
+            )
+            .await
+            .map_err(|_| agent_client_protocol::Error::new(-32000, PI_UNAVAILABLE))??
         } else {
             self.open_session(&connection, init.agent_capabilities.load_session)
                 .await?
@@ -838,7 +883,9 @@ impl Connection {
                 Some(job) => job,
                 None => match commands.recv().await {
                     None => return Ok(WorkerExit::Closed),
-                    Some(Command::RefreshDraft) if self.agent == deepseek::ID => {
+                    Some(Command::RefreshDraft)
+                        if self.agent == deepseek::ID || self.agent == PI_ID =>
+                    {
                         return Ok(WorkerExit::RefreshDraft)
                     }
                     Some(Command::Steer { .. } | Command::RefreshDraft) => continue,
@@ -915,7 +962,7 @@ impl Connection {
                 }
                 Err(e) => warn!(
                     agent = %self.agent, task = %self.task_id,
-                    "session/load failed, starting fresh: {}", error_text(&e)
+                    "session/load failed, starting fresh: {}", self.adapter_error(&e)
                 ),
             }
         }
@@ -1894,6 +1941,41 @@ mod tests {
             assert!(commands.try_recv().is_err());
             assert!(cancel.try_recv().is_err());
         }
+    }
+
+    #[test]
+    fn pi_requires_a_cli_and_does_not_run_the_cli_as_an_acp_server() {
+        assert!(is_known("pi"));
+        assert!(AgentPool::default().adapter("pi").is_none());
+        let launch = AcpAgentConfig::new("electron").arg("pi-acp.js");
+        let pi = pi_adapter(&launch, std::path::Path::new("/test/bin/pi"));
+        assert_eq!(pi.command(), launch.command());
+        assert_eq!(pi.arguments(), launch.arguments());
+        assert_eq!(pi.environment()["PI_ACP_PI_COMMAND"], "/test/bin/pi");
+    }
+
+    #[test]
+    fn committing_a_draft_releases_only_the_other_prepared_agents_for_that_task() {
+        let pool = AgentPool::default();
+        let mut receivers = Vec::new();
+        for (task, agent) in [("draft", "pi"), ("draft", "codex"), ("other", "codex")] {
+            let (commands, rx) = mpsc::unbounded_channel();
+            let (cancel, _) = mpsc::unbounded_channel();
+            pool.handles.lock().unwrap().insert(
+                (task.into(), agent.into()),
+                Handle {
+                    generation: 1,
+                    task_id: task.into(),
+                    commands,
+                    cancel,
+                },
+            );
+            receivers.push(rx);
+        }
+        pool.release_other_draft_agents("draft", "pi");
+        assert!(!receivers[0].is_closed());
+        assert!(receivers[1].is_closed());
+        assert!(!receivers[2].is_closed());
     }
 
     #[test]

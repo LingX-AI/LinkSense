@@ -7,12 +7,13 @@ import {
   desktopHandoffTaskKeySchema,
 } from '@linksense/shared'
 import { z } from 'zod'
+import { localAgentIdSchema } from '../shared/local-agents.ts'
 
 const grantSchema = z.strictObject({
   device: desktopHandoffDeviceSchema.nullable(),
   proof: desktopHandoffDeviceKeySchema,
   tasks: z.record(desktopHandoffTaskKeySchema, z.strictObject({
-    agent: z.enum(['codex', 'claude', 'dsh']),
+    agent: localAgentIdSchema,
     title: z.string().max(240),
     messages: z.array(desktopHandoffTaskKeySchema).max(120),
   })),

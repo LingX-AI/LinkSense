@@ -81,6 +81,10 @@ export const enUS = {
     sending: 'Sending…',
   },
   start: {
+    chooseAgent: "Choose local agent, currently {{name}}",
+    manageAgents: "Manage local agents",
+    serverAgent: "Server default agent is {{name}}",
+    agentChanged: "The server assigned this task to {{name}}. Review the model and resources before sending again.",
     title: "What will you",
     accent: "get done today?",
     search: "Search tasks",
@@ -376,6 +380,10 @@ export const enUS = {
     failed: 'Test failed. Check the server URL and model availability.',
   },
   models: {
+    piAccount: "Uses your local Pi login, models and tools. Pi may run commands without prompting. Use only in trusted projects.",
+    piSetup: "Install Pi, run pi to sign in, then rescan.",
+    piFailed: "Pi models are unavailable. Check the pi command and sign-in in your terminal, then rescan.",
+    piIndependent: "Using local Pi. Turning this on switches new local tasks to Codex.",
     endpointChanged: 'Re-enter the API key for the new server address.',
     keyUnavailable: 'Unlock the system keychain and try again.',
     unreadable: 'The saved providers could not be read. Check the model settings file.',

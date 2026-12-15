@@ -67,6 +67,7 @@ export function Settings({
 }: Props) {
   const { t } = useTranslation()
   const providerDescription = (agent: Agent) =>
+    agent.id === 'pi' ? t(agent.available ? 'models.piAccount' : 'models.piSetup') :
     agent.id === 'dsh' ? t(agent.available ? 'models.dshAccount' : 'models.dshSetup') :
     agent.available
       ? t('settings.localProviders.uses', { name: agent.name })

@@ -83,6 +83,10 @@ export const esES: Messages = {
     sending: 'Enviando…',
   },
   start: {
+    chooseAgent: "Elegir agente local, actual {{name}}",
+    manageAgents: "Gestionar agentes locales",
+    serverAgent: "El agente predeterminado del servidor es {{name}}",
+    agentChanged: "El servidor asignó esta tarea a {{name}}. Revisa el modelo y los recursos antes de volver a enviarla.",
     title: "¿Qué quieres",
     accent: "hacer hoy?",
     search: "Buscar tareas",
@@ -377,6 +381,10 @@ export const esES: Messages = {
     failed: 'La prueba falló. Comprueba la URL del servidor y la disponibilidad del modelo.',
   },
   models: {
+    piAccount: "Usa tu sesión, modelos y herramientas de Pi local. Pi puede ejecutar comandos sin preguntar. Úsalo solo en proyectos de confianza.",
+    piSetup: "Instala Pi, ejecuta pi para iniciar sesión y vuelve a buscar.",
+    piFailed: "Los modelos de Pi no están disponibles. Comprueba el comando pi y la sesión en el terminal y vuelve a buscar.",
+    piIndependent: "Usas Pi local. Si activas esta opción, las nuevas tareas locales usarán Codex.",
     endpointChanged: 'Vuelve a introducir la clave de API para la nueva dirección del servidor.',
     keyUnavailable: 'Desbloquea el llavero del sistema y vuelve a intentarlo.',
     unreadable: 'No se han podido leer los proveedores guardados. Revisa el archivo de configuración de modelos.',

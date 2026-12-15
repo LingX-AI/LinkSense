@@ -83,6 +83,10 @@ export const frFR: Messages = {
     sending: 'Envoi en cours…',
   },
   start: {
+    chooseAgent: "Choisir l’agent local, actuellement {{name}}",
+    manageAgents: "Gérer les agents locaux",
+    serverAgent: "L’agent par défaut du serveur est {{name}}",
+    agentChanged: "Le serveur a attribué cette tâche à {{name}}. Vérifiez le modèle et les ressources avant de renvoyer votre message.",
     title: "Que souhaitez-vous",
     accent: "faire aujourd’hui ?",
     search: "Rechercher une tâche",
@@ -378,6 +382,10 @@ export const frFR: Messages = {
     failed: 'Le test a échoué. Vérifiez l’URL du serveur et la disponibilité du modèle.',
   },
   models: {
+    piAccount: "Utilise votre session, vos modèles et vos outils Pi locaux. Pi peut exécuter des commandes sans confirmation. Réservez-le aux projets de confiance.",
+    piSetup: "Installez Pi, lancez pi pour vous connecter, puis relancez la détection.",
+    piFailed: "Modèles Pi indisponibles. Vérifiez la commande pi et votre connexion dans le terminal, puis relancez la détection.",
+    piIndependent: "Pi est utilisé en local. Si vous activez cette option, les nouvelles tâches locales utiliseront Codex.",
     endpointChanged: 'Saisissez à nouveau la clé API pour la nouvelle adresse du serveur.',
     keyUnavailable: 'Déverrouillez le trousseau du système et réessayez.',
     unreadable: 'Impossible de lire les fournisseurs enregistrés. Vérifiez le fichier de configuration des modèles.',

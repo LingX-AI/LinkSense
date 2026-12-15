@@ -532,6 +532,9 @@ async fn chat_send(ctx: &Arc<Ctx>, p: ChatSend) -> Result<Value, RpcError> {
             message: "handoff task changed".into(),
         })?;
     if messages.is_new {
+        if task.message_count == 0 {
+            ctx.agents.release_other_draft_agents(&task.id, &p.agent);
+        }
         // The agent connection assembles the prompt against its existing session.
         ctx.agents.send(
             ctx,

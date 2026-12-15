@@ -1,5 +1,6 @@
 import { memo, useEffect, useId, useLayoutEffect, useRef, useState, type ClipboardEvent } from 'react'
 import { useTranslation } from 'react-i18next'
+import { Bot, Settings2 } from 'lucide-react'
 import { magpieFailureSchema } from '../../shared/model-providers'
 import type {
   Agent,
@@ -78,6 +79,7 @@ function modeIcon(kind: string | undefined, size = 15) {
 }
 
 export interface LocalComposerDraft {
+  agent?: AgentId
   text: string
   attachments: AttachmentDraft[]
   missingFiles?: string[]
@@ -96,10 +98,14 @@ interface Props {
   onAddProject: () => void
   agents: Agent[]
   agent: AgentId | null
+  preferredName?: string
+  draftAgent?: AgentId
+  onChooseAgent: (id: AgentId) => void
   draftStorageKey: string | null
   onPrepare: () => void
   onBrowseKnowledge: () => void
   onManageModels: () => void
+  onManageAgents: () => void
   onChooseCloud: (text: string) => void
   canSteer: boolean
   incomingDraft: { text: string; revision?: boolean } | null
@@ -123,6 +129,7 @@ export function Composer({
   onChooseCloud,
   onBrowseKnowledge,
   onManageModels,
+  onManageAgents,
   canSteer,
   savedDraft,
   onRememberDraft,
@@ -133,6 +140,9 @@ export function Composer({
   onAddProject,
   agents,
   agent,
+  preferredName,
+  draftAgent,
+  onChooseAgent,
   incomingDraft,
   onReceiveDraft,
   optionsByAgent,
@@ -158,7 +168,7 @@ export function Composer({
       ? t('start.reselect', { files: savedDraft.missingFiles.join(', ') }) : null,
   }))
   const { pending: preparing, track } = usePendingAttachments()
-  useDraftStorage(draftStorageKey, text, attachments, draftProjectId)
+  useDraftStorage(draftStorageKey, text, attachments, draftProjectId, draftAgent)
   const [commandOpen, setCommandOpen] = useState(false)
   const [commandIndex, setCommandIndex] = useState(0)
   const commandListId = useId()
@@ -166,8 +176,8 @@ export function Composer({
   const textareaRef = useRef<HTMLTextAreaElement>(null)
 
   useLayoutEffect(() => {
-    onRememberDraft?.(() => ({ text, attachments }))
-  }, [attachments, onRememberDraft, text])
+    onRememberDraft?.(() => ({ text, attachments, agent: draftAgent }))
+  }, [attachments, onRememberDraft, text, draftAgent])
 
   useEffect(() => {
     if (!incomingDraft || (!draft && !incomingDraft.revision)) return
@@ -201,7 +211,7 @@ export function Composer({
     options?.find((o): o is SelectOption => o.type === 'select' && o.category === category)
   const imageErrorId = useId()
   const imageBlocked = blocksImageInput(agent, select('model'), attachments)
-  const accountPending = agent === 'dsh' && (status?.state !== 'ready' || !select('model'))
+  const accountPending = (agent === 'dsh' || agent === 'pi') && (status?.state !== 'ready' || !select('model'))
   const gatewayError = agent === 'codex' && status?.state === 'exited' &&
     magpieFailureSchema.safeParse(status.detail).success ? status.detail : null
   const unavailable = noAgent || accountPending || !!gatewayError || needsChat || settingConfig !== null || imageBlocked ||
@@ -258,6 +268,7 @@ export function Composer({
       if (!sent) {
         // A send can fail after the user has moved to a different task.
         onRememberDraft?.(previous => ({
+          ...previous,
           text: combineDraftText(draftText, previous.text),
           attachments: mergeDrafts(previous.attachments, draftAttachments).drafts,
         }))
@@ -355,6 +366,9 @@ export function Composer({
 
   const hint =
     gatewayError ? localRuntimeError(gatewayError, t) :
+    noAgent && preferredName ? t('chat.model.unavailableAgent', { name: preferredName }) :
+    agent === 'pi' && (status?.state === 'exited' || (status?.state === 'ready' && !select('model')))
+      ? t('models.piFailed') :
     accountPending && status?.state === 'exited'
       ? t(status.detail === 'DSH_ACCOUNT_REQUIRED' ? 'models.dshLogin' : 'models.dshFailed')
       : !draft && agentInfo && options === null
@@ -643,6 +657,26 @@ export function Composer({
       {draft && (
         <div className="composer-location">
           <TaskLocationPicker location="local" onChange={() => onChooseCloud(text)} disabled={submitting || preparing || !hasChat} />
+          <Menu
+            compact
+            side="bottom"
+            className="task-agent-picker"
+            ariaLabel={t('start.chooseAgent', { name: preferredName ?? t('models.noRuntime') })}
+            disabled={submitting || preparing || !hasChat || streaming || settingConfig !== null}
+            trigger={<><Bot size={15} aria-hidden="true" /><span className="pill-label">{preferredName ?? t('models.noRuntime')}</span></>}
+            entries={[
+              ...agents.filter(item => item.available).map(item => ({
+                id: item.id, label: item.name, checked: item.id === agent,
+                onSelect: () => {
+                  onChooseAgent(item.id)
+                  setCommandOpen(false)
+                  textareaRef.current?.focus({ preventScroll: true })
+                },
+              })),
+              ...(agents.some(item => item.available) ? [{ separator: 'manage' }] : []),
+              { id: 'manage', label: t('start.manageAgents'), icon: <Settings2 size={15} />, onSelect: onManageAgents },
+            ]}
+          />
           <ProjectPicker
             projects={projects}
             selectedId={draftProjectId}

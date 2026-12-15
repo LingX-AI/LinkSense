@@ -40,7 +40,8 @@ import { LocationIcon } from './ExecutionModeSwitch'
 import { cloudAccount, useCloudHistory } from './useCloudHistory'
 import { forgetReviews } from './revisionHistory'
 import { draftKey, readDraft, saveDraft } from './taskDrafts'
-import { canSteerLocal } from './taskStart'
+import { canSteerLocal, localTaskAgent } from './taskStart'
+import { localAgentIdSchema } from '../../shared/local-agents'
 import type {
   LinkSenseConnectionState,
 } from '../../shared/linksense'
@@ -107,6 +108,7 @@ const PROVIDER_SETUP_URLS: Record<AgentId, string> = {
   claude: 'https://docs.anthropic.com/en/docs/claude-code',
   codex: 'https://github.com/openai/codex',
   dsh: 'https://github.com/deepseek-ai/deepseek-harness',
+  pi: 'https://pi.dev/',
 }
 
 function readEnabledProviders(): Record<AgentId, boolean> {
@@ -114,16 +116,16 @@ function readEnabledProviders(): Record<AgentId, boolean> {
     const value = JSON.parse(localStorage.getItem(PROVIDERS_ENABLED_KEY) ?? '{}') as Partial<
       Record<AgentId, boolean>
     >
-    return { claude: value.claude === true, codex: value.codex !== false, dsh: value.dsh === true }
+    return { claude: value.claude === true, codex: value.codex !== false, dsh: value.dsh === true, pi: value.pi === true }
   } catch {
-    return { claude: false, codex: true, dsh: false }
+    return { claude: false, codex: true, dsh: false, pi: false }
   }
 }
 
 function readDefaultProvider(): AgentId {
   try {
     const saved = localStorage.getItem(DEFAULT_PROVIDER_KEY)
-    return saved === 'claude' || saved === 'dsh' ? saved : 'codex'
+    return localAgentIdSchema.safeParse(saved).data ?? 'codex'
   } catch {
     return 'codex'
   }
@@ -160,6 +162,7 @@ export function App() {
   const [enabledProviders, setEnabledProviders] =
     useState<Record<AgentId, boolean>>(readEnabledProviders)
   const [defaultProvider, setDefaultProvider] = useState<AgentId>(readDefaultProvider)
+  const [draftAgent, setDraftAgent] = useState<AgentId | null>(null)
   const [activeView, setActiveView] = useState<
     'chat' | 'settings' | 'capabilities' | 'sites' | 'automations' | 'knowledge'
   >('chat')
@@ -460,6 +463,7 @@ export function App() {
     }
     if (sequence !== draftSequence.current) return
     const saved = readDraft(localStorage, draftKey('local', null))
+    setDraftAgent(unsent.current?.agent ?? saved?.agent ?? null)
     composerDrafts.current.set(task.id, unsent.current ?? {
       text: saved?.text ?? '', attachments: [], missingFiles: saved?.fileNames,
     })
@@ -709,21 +713,29 @@ export function App() {
     }
   }, [applyCommandEvent, bumpTask, markTaskWorking, setPermission, setElicitation])
 
+  const task = taskId
+    ? (Object.values(tasksByProject)
+        .flat()
+        .find((t) => t.id === taskId) ?? null)
+    : null
+  const draft = !task || isDraft(task)
   // Disabled providers remain visible in Settings but are neither started nor offered in
   // the composer. Keep the current session's runtime or use the device's default for a new task.
-  const composerAgents = agents.map((candidate) => ({
+  const composerAgents = useMemo(() => agents.map((candidate) => ({
     ...candidate,
     available: candidate.available && enabledProviders[candidate.id],
-  }))
-  const available = composerAgents.filter((candidate) => candidate.available)
+  })), [agents, enabledProviders])
+  const available = useMemo(() => composerAgents.filter(candidate => candidate.available), [composerAgents])
+  useLayoutEffect(() => {
+    void window.linksense.setDesktopHandoffAgents(available.map(candidate => candidate.id)).catch(fail)
+  }, [available, fail])
   const isAvailable = (id: AgentId | null | undefined): id is AgentId =>
     !!id && available.some((a) => a.id === id)
-  const lastUsed = messages.findLast(message => message.agent !== null)?.agent
-  // Losing the account CLI must not route a draft to a different provider.
-  const keepAccount = defaultProvider === 'dsh' && enabledProviders.dsh
-  const localDefault = keepAccount || isAvailable(defaultProvider) ? defaultProvider : (available[0]?.id ?? null)
-  const preferred = lastUsed ?? localDefault
+  // A missing executable must not silently route a draft to a different provider.
+  const localDefault = enabledProviders[defaultProvider] ? defaultProvider : (available[0]?.id ?? null)
+  const preferred = localTaskAgent({ draft, messages, draftAgent, deviceDefault: localDefault })
   const agent = isAvailable(preferred) ? preferred : null
+  const preferredName = agents.find(item => item.id === preferred)?.name
 
   useEffect(() => {
     agentRef.current = agent
@@ -1233,7 +1245,7 @@ export function App() {
 
   const retry = async (source: Message): Promise<void> => {
     const id = taskRef.current
-    const targetAgent = agent ?? source.agent
+    const targetAgent = agent
     if (!targetAgent || !id || source.task_id !== id || source.role !== 'assistant') return
     if (messages.some((message) => message.status === 'streaming')) return
     const index = messages.findIndex((message) => message.id === source.id)
@@ -1330,12 +1342,6 @@ export function App() {
     [elicitation],
   )
 
-  const task = taskId
-    ? (Object.values(tasksByProject)
-        .flat()
-        .find((t) => t.id === taskId) ?? null)
-    : null
-  const draft = !task || isDraft(task)
   const draftProjectId = draft ? (task?.project_id ?? null) : null
   const projectPath = task?.project_id
     ? projects.find((project) => project.id === task.project_id)?.path ?? null
@@ -1441,6 +1447,7 @@ export function App() {
         composerDrafts.current.set(taskId, { ...source, text: '' })
         saveDraft(localStorage, draftKey('local', null), {
           text: '', fileNames: source.attachments.map(file => file.name), projectId: draftProjectId ?? undefined,
+          agent: source.agent,
         })
       }
     }
@@ -1456,7 +1463,7 @@ export function App() {
   }
   const backToApp = () => leaveSettings(() => setActiveView('chat'))
 
-  const openDesktopSettings = (category: 'connection' | 'models') => {
+  const openDesktopSettings = (category: 'connection' | 'models' | 'device') => {
     setEditingMessage(null)
     setSettingsCategory(category)
     setActiveView('settings')
@@ -1480,6 +1487,7 @@ export function App() {
       mode={activeView === 'chat' && !draft && (
         <span className="execution-mode-badge">
           <LocationIcon location="local" />{t('mode.local')}
+          {preferredName && <span className="session-agent">{preferredName}</span>}
           {account && taskId && <HandoffStatus key={account + taskId} taskId={taskId} />}
         </span>
       )}
@@ -1662,6 +1670,7 @@ export function App() {
                       onChooseCloud={text => openCloud(null, text)}
                       onBrowseKnowledge={browseKnowledge}
                       onManageModels={() => openDesktopSettings('models')}
+                      onManageAgents={() => openDesktopSettings('device')}
                       onPrepare={() => setPreparedTask(taskId)}
                       canSteer={canSteerLocal({
                         agent, messageId: activeResponse?.id, blocked: !!permission || !!elicitation || cancelling, attachmentCount: 0,
@@ -1675,6 +1684,14 @@ export function App() {
                       onAddProject={addProject}
                       agents={composerAgents}
                       agent={agent}
+                      preferredName={preferredName}
+                      draftAgent={draft ? draftAgent ?? undefined : undefined}
+                      onChooseAgent={next => {
+                        if (!draft || !taskId || taskRef.current !== taskId || !isAvailable(next)) return
+                        setDraftAgent(next)
+                        setPreparedTask(taskId)
+                        setError(null)
+                      }}
                       optionsByAgent={optionsByAgent}
                       statusByAgent={statusByAgent}
                       settingConfig={settingConfig}

@@ -1,7 +1,23 @@
+import type { AiHarnessKind } from '@linksense/shared'
 import type { LinkSenseCloudConversation } from '../../shared/linksense'
 import type { AgentId, Task } from '../../shared/protocol'
 
 export type ExecutionLocation = 'local' | 'cloud'
+
+export const cloudAgentName: Record<AiHarnessKind, string> = {
+  codex: 'Codex', pi: 'Pi', dsh: 'DeepSeek Harness',
+}
+
+export function localTaskAgent({ draft, messages, draftAgent, deviceDefault }: {
+  draft: boolean
+  messages: readonly { agent: AgentId | null }[]
+  draftAgent: AgentId | null
+  deviceDefault: AgentId | null
+}): AgentId | null {
+  // During a history load the original runtime is unknown. Never start the default in its place.
+  return messages.findLast(message => message.agent !== null)?.agent ??
+    (draft ? draftAgent ?? deviceDefault : null)
+}
 
 type RecentTask =
   | { key: string; location: 'local'; task: Task; time: number }

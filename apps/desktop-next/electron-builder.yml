@@ -26,7 +26,6 @@ files:
   - "!node_modules/dompurify{,/**}"
   - "!node_modules/es-toolkit{,/**}"
   - "!node_modules/libphonenumber-js{,/**}"
-  - "!node_modules/@agentclientprotocol{,/**}"
   - "!node_modules/@anthropic-ai/claude-agent-sdk-darwin-*{,/**}"
   - "!node_modules/@anthropic-ai/claude-agent-sdk-linux-*{,/**}"
   - "!node_modules/@anthropic-ai/claude-agent-sdk-win32-*{,/**}"

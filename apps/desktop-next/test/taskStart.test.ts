@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { mergeCloudPage, attentionGroups, mergeRecentTasks, appendSuggestion, canSteerLocal } from '../src/renderer/src/taskStart.ts'
+import { mergeCloudPage, attentionGroups, mergeRecentTasks, appendSuggestion, canSteerLocal, localTaskAgent } from '../src/renderer/src/taskStart.ts'
 import { combineDraftText, readDraft, saveDraft, draftKey } from '../src/renderer/src/taskDrafts.ts'
 
 const local = {
@@ -27,6 +27,16 @@ test('a suggestion preserves typed content and does not append the same instruct
   assert.equal(appendSuggestion('', 'question'), 'question')
 })
 
+test('a draft may override the device default, but history and unavailable selections never switch silently', () => {
+  const input = { draft: true, deviceDefault: 'codex' as const, messages: [], draftAgent: null }
+  assert.equal(localTaskAgent(input), 'codex')
+  assert.equal(localTaskAgent({ ...input, draftAgent: 'pi' }), 'pi')
+  assert.equal(localTaskAgent({ ...input, draft: false, draftAgent: 'pi' }), null)
+  assert.equal(localTaskAgent({ ...input, draft: false, draftAgent: 'dsh',
+    messages: [{ agent: 'claude' }, { agent: null }] }), 'claude')
+  assert.equal(localTaskAgent({ ...input, messages: [{ agent: 'pi' }] }), 'pi')
+})
+
 test('only an accepted running Codex response accepts text steering', () => {
   const ready = { agent: 'codex' as const, messageId: 'current', blocked: false, attachmentCount: 0 }
   assert.ok(canSteerLocal(ready))
@@ -46,6 +56,8 @@ test('drafts survive task storage re-open, are isolated by account, and disappea
   const data = { text: 'do not lose', fileNames: ['report.csv'] }
   saveDraft(storage, key, data)
   assert.deepEqual(readDraft(storage, key), data)
+  saveDraft(storage, key, { ...data, agent: 'pi' })
+  assert.deepEqual(readDraft(storage, key), { ...data, agent: 'pi' })
   assert.equal(readDraft(storage, other), null)
   assert.notEqual(draftKey('cloud', null, 'one'), other)
   assert.notEqual(draftKey('local', 'existing'), key)

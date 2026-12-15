@@ -75,6 +75,7 @@ function ProviderKeyInput({ inputRef, disabled, ...input }: ComponentPropsWithou
 
 const claudeSource = 'cli:claude'
 const dshSource = 'cli:dsh'
+const piSource = 'cli:pi'
 const deepSeekEndpoint = 'https://api.deepseek.com'
 
 export function ModelProviderSettings({ signedIn, onDraftStateChange, agents, localDefault, onChooseDefault }: {
@@ -115,8 +116,10 @@ export function ModelProviderSettings({ signedIn, onDraftStateChange, agents, lo
   const codex = agents.find(agent => agent.id === 'codex')
   const claude = agents.find(agent => agent.id === 'claude')
   const dsh = agents.find(agent => agent.id === 'dsh')
+  const pi = agents.find(agent => agent.id === 'pi')
   const useClaude = localDefault === 'claude'
   const useDsh = localDefault === 'dsh'
+  const usePi = localDefault === 'pi'
   const followServer = !!codex && localDefault === 'codex' && !!settings?.followServerModel
   const state = action === 'save' ? 'saving' : draft && (hasProviderChanges(draft) || catalogInvalid) ? 'dirty' : 'clean'
 
@@ -261,8 +264,8 @@ export function ModelProviderSettings({ signedIn, onDraftStateChange, agents, lo
 
   const activate = async (activeId: string) => {
     if (!settings) return
-    if (activeId === claudeSource || activeId === dshSource) {
-      const selected = activeId === dshSource ? dsh : claude
+    if (activeId === claudeSource || activeId === dshSource || activeId === piSource) {
+      const selected = activeId === dshSource ? dsh : activeId === piSource ? pi : claude
       if (selected) onChooseDefault(selected.id)
       setNotice(null)
       return
@@ -270,7 +273,7 @@ export function ModelProviderSettings({ signedIn, onDraftStateChange, agents, lo
     if (!codex) return
     const selected = activeId || null
     // Selecting a fallback must not turn off the server preference.
-    const follow = settings.followServerModel && !((useClaude || useDsh) && serverModel?.model)
+    const follow = settings.followServerModel && !((useClaude || useDsh || usePi) && serverModel?.model)
     if (settings.activeId === selected && settings.followServerModel === follow) {
       onChooseDefault('codex')
       setNotice(null)
@@ -324,12 +327,13 @@ export function ModelProviderSettings({ signedIn, onDraftStateChange, agents, lo
 
   const serverFailed = signedIn && serverModel === null && followServer
   const useServer = followServer && !!serverModel?.model
-  const activeId = useDsh ? dshSource : useClaude ? claudeSource : settings.activeId ?? ''
-  const cli = useDsh ? dsh : useClaude ? claude : !settings.activeId ? codex : undefined
+  const activeId = usePi ? piSource : useDsh ? dshSource : useClaude ? claudeSource : settings.activeId ?? ''
+  const cli = agents.find(item => item.id === localDefault && (item.id !== 'codex' || !settings.activeId))
   function serverDescription() {
     if (!codex) return t('models.codexRequired')
     if (useClaude) return t('models.claudeIndependent')
     if (useDsh) return t('models.dshIndependent')
+    if (usePi) return t('models.piIndependent')
     if (!followServer) return t('models.followOff')
     if (serverModel === undefined) return t('providerForm.loading')
     if (!serverModel) return t(serverFailed ? 'providerForm.serverFailed' : 'models.serverModelSignedOut')
@@ -385,18 +389,20 @@ export function ModelProviderSettings({ signedIn, onDraftStateChange, agents, lo
               onChange={event => void activate(event.currentTarget.value)}
             >
               {!localDefault && <option value="">{t('models.noRuntime')}</option>}
-              {codex && <option value="">{codex.name}</option>}
-              {claude && <option value={claudeSource}>{claude.name}</option>}
+              {(codex || localDefault === 'codex') && <option value="" disabled={!codex}>{codex?.name ?? 'Codex'}</option>}
+              {(claude || useClaude) && <option value={claudeSource} disabled={!claude}>{claude?.name ?? 'Claude Code'}</option>}
               {(dsh || useDsh) && <option value={dshSource} disabled={!dsh}>{t('models.dshSource')}</option>}
+              {(pi || usePi) && <option value={piSource} disabled={!pi}>Pi</option>}
               {settings.providers.map(provider => (
                 <option key={provider.id} value={provider.id} disabled={!codex}>{provider.name}</option>
               ))}
             </SettingsSelect>
-            {useDsh && !dsh && <div className="settings-copy settings-provider-current" role="status">
-              <span>{t('models.dshSetup')}</span>
+            {((useDsh && !dsh) || (usePi && !pi)) && <div className="settings-copy settings-provider-current" role="status">
+              <span>{t(usePi ? 'models.piSetup' : 'models.dshSetup')}</span>
             </div>}
             {cli && <div className="settings-copy settings-provider-current" role="status">
-              <span>{useDsh ? t('models.dshAccount')
+              <span>{usePi ? t('models.piAccount')
+                : useDsh ? t('models.dshAccount')
                 : cli.cliModel?.unreadable ? t('models.cliUnreadable', { name: cli.name })
                 : cli.cliModel?.model ? t('models.cliDefault', { model: cli.cliModel.model })
                   : t('models.cliAutomatic', { name: cli.name })}</span>

@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test, { type TestContext } from 'node:test'
 import { promisify } from 'node:util'
-import { cliModelSummaries, codexModelDefaults } from '../src/main/cli-models.ts'
+import { cliModelSummaries, codexModelDefaults, localAgentList } from '../src/main/cli-models.ts'
 import { resolveCodexModelConfig, saveModelProviderSettings } from '../src/main/model-providers.ts'
 import { saveServerModel } from '../src/main/server-model.ts'
 import { claudeModelChoices } from '../src/main/runtime/claude.ts'
@@ -18,6 +18,16 @@ async function fixture(t: TestContext) {
   t.after(() => rm(home, { recursive: true, force: true, maxRetries: 5 }))
   return { codex: home, claude: home, dataDir: join(home, 'app'), home }
 }
+
+test('Pi availability follows the local CLI and never borrows Codex model names', async t => {
+  const paths = await fixture(t)
+  await writeFile(join(paths.codex, 'config.toml'), 'model="private-model"')
+  for (const available of [true, false]) {
+    const [pi] = await localAgentList([{ id: 'pi', name: 'Pi', command: '', available }], paths)
+    assert.equal(pi.available, available)
+    assert.equal(pi.cliModel, undefined)
+  }
+})
 
 test('local CLI settings expose just the model and effort, including Claude custom aliases', async t => {
   const dirs = await fixture(t)

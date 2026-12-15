@@ -2,7 +2,8 @@ import path from 'node:path'
 import { parse } from 'smol-toml'
 import { modelIdentifierSchema, reasoningEffortSchema } from '@linksense/shared'
 import { z } from 'zod'
-import type { AgentId, CliModelSummary } from '../shared/protocol'
+import type { CliModelSummary } from '../shared/protocol'
+import { localAgentIdSchema } from '../shared/local-agents.ts'
 import type { CapabilityPaths } from './desktop-paths'
 import type { CodexModelConfig } from './model-providers'
 import { readLocalConfig } from './local-config.ts'
@@ -95,7 +96,7 @@ async function readClaude(directory: string, env: NodeJS.ProcessEnv): Promise<Cl
 }
 
 /** No SDK or CLI needs to start just to render the settings screen. */
-export async function cliModelSummaries(paths: CapabilityPaths, env: NodeJS.ProcessEnv): Promise<Record<Exclude<AgentId, 'dsh'>, CliModelSummary>> {
+export async function cliModelSummaries(paths: CapabilityPaths, env: NodeJS.ProcessEnv): Promise<Record<'codex' | 'claude', CliModelSummary>> {
   const [codex, claude] = await Promise.all([
     readCodex(paths.codex).then(value => value.summary).catch(() => ({ unreadable: true })),
     readClaude(paths.claude, env).catch(() => ({ unreadable: true })),
@@ -104,7 +105,7 @@ export async function cliModelSummaries(paths: CapabilityPaths, env: NodeJS.Proc
 }
 
 const agents = z.array(z.object({
-  id: z.enum(['claude', 'codex', 'dsh']), name: z.string(), available: z.boolean(), command: z.string(), hint: z.string().optional(),
+  id: localAgentIdSchema, name: z.string(), available: z.boolean(), command: z.string(), hint: z.string().optional(),
 }))
 
 export async function localAgentList(input: unknown, paths: CapabilityPaths) {
@@ -113,6 +114,6 @@ export async function localAgentList(input: unknown, paths: CapabilityPaths) {
   return agents.parse(input).map(agent => ({
     ...agent,
     available: agent.available && (agent.id !== 'claude' || !!claude),
-    cliModel: agent.id === 'dsh' ? undefined : summaries[agent.id],
+    cliModel: agent.id === 'codex' || agent.id === 'claude' ? summaries[agent.id] : undefined,
   }))
 }

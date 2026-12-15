@@ -83,6 +83,10 @@ export const zhCN: Messages = {
     sending: '正在发送…',
   },
   start: {
+    chooseAgent: "选择本机智能体，当前为 {{name}}",
+    manageAgents: "管理本机智能体",
+    serverAgent: "服务器默认智能体为 {{name}}",
+    agentChanged: "服务器已将此任务分配给 {{name}}。请确认模型和资源后重新发送。",
     title: "今天想",
     accent: "完成什么？",
     search: "搜索任务",
@@ -376,6 +380,10 @@ export const zhCN: Messages = {
     failed: '无法完成测试，请检查服务器地址和模型是否可用。',
   },
   models: {
+    piAccount: "使用本机 Pi 的登录、模型和工具。Pi 可能会直接执行命令，请仅在受信任的项目中使用。",
+    piSetup: "请安装 Pi，运行 pi 完成登录，然后重新扫描。",
+    piFailed: "无法获取 Pi 模型。请在终端检查 pi 命令和登录状态，然后重新扫描。",
+    piIndependent: "当前使用本机 Pi。开启后，新建本机任务将改用 Codex。",
     endpointChanged: '服务器地址已更改，请重新输入该地址的 API Key。',
     keyUnavailable: '请解锁系统钥匙串后重试。',
     unreadable: '无法读取已保存的提供商，请检查模型配置文件。',

@@ -66,11 +66,18 @@ export class DesktopHandoff {
   private readonly digests = new Map<string, string>()
   private readonly commands = new Set<string>()
   private readonly busy = new Set<string>()
+  private availableAgents = new Set<AgentId>()
 
   private readonly options: Options
 
   constructor(options: Options) {
     this.options = options
+  }
+
+  // A device grant allows history sync. Sending also requires an enabled runtime
+  // on this device, including after restart while CLI discovery is still pending.
+  setAvailableAgents(agents: AgentId[]): void {
+    this.availableAgents = new Set(agents)
   }
 
   state(taskId?: unknown): DesktopHandoffState {
@@ -159,8 +166,10 @@ export class DesktopHandoff {
       const grant = this.grant
       if (this.scope !== scope || grant?.device?.id !== deviceId ||
           linkSenseAccountScope(this.options.auth.status()) !== scope) return
-      if (Object.hasOwn(grant.tasks, taskId)) return
-      const task = { agent, title: '', messages: [] }
+      // Core can reject the first send while the user can still change the draft agent.
+      const previous = Object.hasOwn(grant.tasks, taskId) ? grant.tasks[taskId] : undefined
+      if (previous && (previous.messages.length || previous.agent === agent)) return
+      const task = { agent, title: previous?.title ?? '', messages: [] }
       const next = { ...grant, tasks: { ...grant.tasks, [taskId]: task } }
       await this.options.store.save(scope, next)
       if (this.scope === scope) {
@@ -464,14 +473,17 @@ export class DesktopHandoff {
     const stillCurrent = () =>
       !signal.aborted && this.connection === connection && this.options.getCore() === core &&
       linkSenseAccountScope(this.options.auth.status()) === scope &&
-      Object.hasOwn(this.grant?.tasks ?? {}, taskId) && !this.options.waitingForApproval(taskId)
+      !!task && this.availableAgents.has(task.agent) && Object.hasOwn(this.grant?.tasks ?? {}, taskId) &&
+      this.grant?.tasks[taskId].agent === task.agent && !this.options.waitingForApproval(taskId)
     try {
       if (core && task && !this.busy.has(taskId) && stillCurrent()) {
         this.busy.add(taskId)
         try {
           const history = handoffHistorySchema.parse(await core.request('handoff.history', { task_id: taskId }))
           const last = history.messages.at(-1)
-          if (last && task.messages.includes(last.id) && last.status !== 'streaming' && stillCurrent()) {
+          const recordedAgent = history.messages.findLast(message => message.agent !== null)?.agent
+          if (last && (!recordedAgent || recordedAgent === task.agent) &&
+              task.messages.includes(last.id) && last.status !== 'streaming' && stillCurrent()) {
             outcome = 'unconfirmed'
             const result = chatReceipt.parse(await core.request('chat.send', {
               task_id: taskId, agent: task.agent, text,

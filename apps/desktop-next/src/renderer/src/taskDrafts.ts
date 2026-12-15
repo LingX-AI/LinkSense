@@ -1,8 +1,12 @@
 import { z } from 'zod'
+import { localAgentIdSchema } from '../../shared/local-agents.ts'
 import type { ExecutionLocation } from './taskStart'
 
 type StorageLike = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>
-const draftSchema = z.strictObject({ text: z.string(), fileNames: z.array(z.string()), projectId: z.string().optional() })
+const draftSchema = z.strictObject({
+  text: z.string(), fileNames: z.array(z.string()), projectId: z.string().optional(),
+  agent: localAgentIdSchema.optional(),
+})
 type TaskDraft = z.infer<typeof draftSchema>
 
 // Unsent task IDs are reclaimed by the core. Use a stable device key for new local tasks.

@@ -1229,6 +1229,7 @@ dialog.confirm-dialog:is(.settings-discard, .provider-remove) button:focus-visib
   flex: none;
 }
 .task-location-picker > .pill,
+.task-agent-picker > .pill,
 .project-picker > .pill {
   color: var(--text-secondary);
   font-size: 13px;
@@ -4295,10 +4296,32 @@ dialog.confirm-dialog:is(.settings-discard, .provider-remove) button:focus-visib
 }
 .composer-location {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: flex-start;
   gap: 6px;
   padding: 0 2px;
+}
+.cloud-draft-agent {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding-inline: 6px;
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+.session-agent {
+  max-width: 16ch;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.session-agent::before {
+  content: '·';
+  margin-inline-end: 5px;
+}
+.task-agent-picker .pill-label {
+  max-width: min(150px, 35cqi);
 }
 
 .composer-command-panel {
