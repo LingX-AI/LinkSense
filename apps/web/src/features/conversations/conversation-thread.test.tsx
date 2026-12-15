@@ -2843,6 +2843,45 @@ describe("conversation turn responses", () => {
     }
   )
 
+  it.each([
+    ["not_needed", "当前无需压缩上下文"],
+    ["compacted", "上下文已压缩"],
+  ])("shows the Pi compact result %s without a synthetic reply", (outcome, label) => {
+    render(
+      <ConversationThread
+        conversation={{
+          ...completedConversation,
+          ai_harness: "pi",
+          messages: [],
+          turns: [{ ...completedConversation.turns![0]!, task_kind: "compact" }],
+          events: [
+            {
+              id: "pi-compact",
+              type: "conversation.status.changed",
+              turn_id: "turn-1",
+              sequence_no: 1,
+              created_at: completedConversation.updated_at,
+              payload: {
+                schema_version: 1,
+                turn_id: "turn-1",
+                turn_status: "completed",
+                conversation_execution_status: "completed",
+                compaction_outcome: outcome,
+              },
+            },
+          ],
+        }}
+        onDownload={vi.fn()}
+      />
+    )
+
+    const summary = screen.getByTestId("turn-summary-turn-1")
+    expect(summary).toHaveTextContent(label)
+    expect(summary.querySelector(".turn-duration")).toBeNull()
+    expect(within(summary).queryByRole("button")).toBeNull()
+    expect(screen.getByText("/compact")).toBeVisible()
+  })
+
   it("reports a completed context compaction as a single status line without an empty-output failure", () => {
     render(
       <ConversationThread

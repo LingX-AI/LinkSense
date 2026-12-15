@@ -386,6 +386,9 @@ export class ConversationEventService {
       if (turn.taskKind === "compact" && input.eventType !== "conversation.status.changed") {
         return { status: "stale" } as const;
       }
+      if (input.eventType === "conversation.status.changed" && input.payload.compaction_outcome && turn.taskKind !== "compact") {
+        return { status: "stale" } as const;
+      }
       const existing = await tx.conversationEvent.findUnique({ where: { id: deliveryId } });
       if (existing) {
         if (
@@ -486,6 +489,7 @@ export class ConversationEventService {
           turn_id: turn.id,
           turn_status: status,
           conversation_execution_status: status,
+          ...(input.payload.compaction_outcome ? { compaction_outcome: input.payload.compaction_outcome } : {}),
         };
       }
       const sequenceNo = await nextConversationEventSequence(tx, conversationId);

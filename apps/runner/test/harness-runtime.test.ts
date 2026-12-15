@@ -201,6 +201,21 @@ it("rejects Pi compact without a completed checkpoint before granting a model or
   expect(await outbox.list(input.conversationId)).toHaveLength(0);
 });
 
+it("rejects a compaction result in place of a normal Pi prompt checkpoint", async () => {
+  const { input, runtime, children, outbox } = await fixture();
+  await runtime.beginStartOperation(input);
+  const child = await childAt(children, 0);
+  child.emit({ type: "ready" });
+  await vi.waitFor(() => expect(child.messages.at(-1)?.type).toBe("prompt"));
+  child.emit({ type: "compaction-not-needed" });
+  child.close();
+  await vi.waitFor(() => expect(runtime.size).toBe(0));
+  expect((await outbox.list(input.conversationId)).map(({ event }) => event)).toMatchObject([{
+    eventType: "conversation.status.changed",
+    payload: { turn_status: "failed", error_code: "AI_HARNESS_TURN_FAILED" },
+  }]);
+});
+
 it("preserves the previous completed checkpoint after a failed Pi compact and never emits a synthetic message", async () => {
   const { input, runtime, children, outbox, modelGateway } = await fixture({
     coreMcpServer: { command: "fixture", args: [] },

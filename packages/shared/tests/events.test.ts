@@ -102,6 +102,22 @@ describe("non-Codex harness turn events", () => {
     expect(runnerHarnessTurnEventSchema.safeParse(event("completed", "again")).success).toBe(false);
   });
 
+  it("limits compaction outcomes to completed Pi controls without leaking native text", () => {
+    const event = { ...base, harness: "pi", eventType: "conversation.status.changed" };
+    const payload = { schema_version: 1, turn_status: "completed", compaction_outcome: "not_needed" };
+    for (const compaction_outcome of ["compacted", "not_needed"]) {
+      const input = { ...event, payload: { ...payload, compaction_outcome } };
+      expect(runnerHarnessTurnEventSchema.parse(input)).toEqual(input);
+    }
+    for (const invalid of [
+      { ...event, harness: "dsh", payload },
+      { ...event, payload: { ...payload, turn_status: "failed" } },
+      { ...event, payload: { ...payload, turn_status: "interrupted" } },
+      { ...event, payload: { ...payload, goal_outcome: "complete" } },
+      { ...event, payload: { ...payload, compaction_outcome: "private summary" } },
+    ]) expect(runnerHarnessTurnEventSchema.safeParse(invalid).success).toBe(false);
+  });
+
   it("admits only terminal outcomes and stable failure codes", () => {
     const status = { ...base, harness: "dsh", eventType: "conversation.status.changed" };
     const terminalEvent = (turn_status: string, error_code?: string) => ({

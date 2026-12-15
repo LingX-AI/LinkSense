@@ -98,8 +98,9 @@ starts a replacement turn. Plan and Goal turns do not expose live input.
 
 For manual compaction the Runner opens an idle, completed Pi journal and calls
 `doCompact` without executing a prompt. It accepts the new checkpoint only if
-the final entry contains a non-empty native summary. Pi may have no eligible
-history to summarize. In that case the previous journal remains authoritative.
+the final entry contains a non-empty native summary. If the session is too
+short or already compacted, the Runner reports `not_needed` and keeps the
+previous journal. A missing or invalid summary after inference still fails.
 The current DeepSeek ACP adapter exposes neither session control. Queued
 follow-ups remain available on all three Agents.
 

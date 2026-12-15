@@ -112,6 +112,7 @@ const eventBaseShape = {
 
 const schemaVersionShape = { schema_version: z.literal(1) };
 const safeSummarySchema = z.string().max(2_000);
+export const harnessCompactionOutcomeSchema = z.enum(["compacted", "not_needed"]);
 
 const statusChangedEventSchema = z.strictObject({
   ...eventBaseShape,
@@ -121,7 +122,11 @@ const statusChangedEventSchema = z.strictObject({
     turn_id: uuidSchema.nullable(),
     turn_status: turnStatusSchema.nullable(),
     conversation_execution_status: conversationExecutionStatusSchema,
-  }),
+    compaction_outcome: harnessCompactionOutcomeSchema.optional(),
+  }).refine(
+    (payload) => !payload.compaction_outcome || (payload.turn_id !== null && payload.turn_status === "completed"),
+    { path: ["compaction_outcome"], message: "compaction_outcome_requires_completed_turn" },
+  ),
 });
 
 const pendingUpdatedEventSchema = z.strictObject({
@@ -543,6 +548,7 @@ export const runnerHarnessTurnEventSchema = z.discriminatedUnion("eventType", [
       ...runnerSchemaVersionShape,
       turn_status: turnStatusSchema.exclude(["running"]),
       goal_outcome: harnessGoalOutcomeSchema.optional(),
+      compaction_outcome: harnessCompactionOutcomeSchema.optional(),
       error_code: z.literal(AI_HARNESS_TURN_FAILED).optional(),
     }).refine(
       (payload) => payload.goal_outcome === undefined || payload.turn_status === "completed",
@@ -551,7 +557,11 @@ export const runnerHarnessTurnEventSchema = z.discriminatedUnion("eventType", [
       (payload) => payload.error_code === undefined || payload.turn_status === "failed",
       { path: ["error_code"], message: "error_code_requires_failed_turn" },
     ),
-  }),
+  }).refine(
+    ({ harness, payload }) => !payload.compaction_outcome ||
+      (harness === "pi" && payload.turn_status === "completed" && !payload.goal_outcome),
+    { path: ["payload", "compaction_outcome"], message: "invalid_compaction_outcome" },
+  ),
 ]);
 export type RunnerHarnessTurnEvent = z.infer<typeof runnerHarnessTurnEventSchema>;
 

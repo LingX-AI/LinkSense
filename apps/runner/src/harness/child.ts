@@ -116,8 +116,9 @@ try {
           env: configuration.coreMcpServer.env,
         },
       };
-  const { session, model } = harness === "pi"
-    ? await (await import("@linksense/ai-adapter/pi-session")).openPiSession({
+  const pi = harness === "pi" ? await import("@linksense/ai-adapter/pi-session") : undefined;
+  const { session, model } = pi
+    ? await pi.openPiSession({
         ...sessionInput,
         ...(coreMcpServers === undefined ? {} : { mcpServers: coreMcpServers }),
       })
@@ -228,11 +229,17 @@ try {
           controller.abort();
         }
       };
+      let compactionNotNeeded = false;
       if (command.type === "compact") {
-        if (harness !== "pi" || !resumeFrom || collaborationMode === "plan" || goal || coreMcpServers) {
+        if (!pi || !resumeFrom || collaborationMode === "plan" || goal || coreMcpServers) {
           throw new Error("Invalid native compaction");
         }
-        await session.doCompact();
+        try {
+          await session.doCompact();
+        } catch (error) {
+          if (!pi.isPiCompactionNotNeeded(error)) throw error;
+          compactionNotNeeded = true;
+        }
         finished = true;
       } else {
         const turn = await session.doPromptTurn({ prompt: command.text, model, tools: [], skills: [], abortSignal: signal, emit });
@@ -248,10 +255,19 @@ try {
       }
       signal.throwIfAborted();
       if (!finished || failed) throw new Error("Harness turn did not complete");
-      const checkpoint = harnessResumeStateSchema.parse(await session.doStop());
-      stopped = true;
+      let result: HarnessChildOutput;
+      if (compactionNotNeeded) {
+        // Pi produced no new journal. Dispose without saving over the prior checkpoint.
+        stopped = true;
+        await session.doDestroy();
+        result = { type: "compaction-not-needed" };
+      } else {
+        const checkpoint = harnessResumeStateSchema.parse(await session.doStop());
+        stopped = true;
+        result = { type: "complete", resumeFrom: checkpoint, historyOnDisk: true };
+      }
       signal.throwIfAborted();
-      await writeHarnessFrame(output, { type: "complete", resumeFrom: checkpoint, historyOnDisk: true });
+      await writeHarnessFrame(output, result);
     } finally {
       if (!stopped) await session.doDestroy();
     }

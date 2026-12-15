@@ -240,6 +240,21 @@ it("runs real Pi turns with Codex receipt isolation, masking, cold resume, cance
       expect.objectContaining({ eventType: "conversation.message.completed", payload: expect.objectContaining({ text: `Pi reply ${privateWord}` }) }),
     ]));
     expect(events.filter(({ eventType }) => eventType === "linksense/harness/usage")).toHaveLength(1);
+    // A one-exchange journal has no older context for Pi to summarize.
+    // The next prompt must still resume the original exchange.
+    const shortCompact = {
+      ...first, projectionTurnId: randomUUID(), operationKind: "compact",
+      context: { ...first.context, userInput: "" },
+    };
+    expect((await worker.inject({ ...start, payload: shortCompact })).statusCode).toBe(202);
+    await vi.waitFor(() => expect(events.some(event => event.turnId === shortCompact.projectionTurnId &&
+      event.eventType === "conversation.status.changed")).toBe(true), { timeout: 10_000 });
+    expect(events.filter(event => event.turnId === shortCompact.projectionTurnId)).toMatchObject([{
+      eventType: "conversation.status.changed",
+      payload: { turn_status: "completed", compaction_outcome: "not_needed" },
+    }]);
+    expect(requests).toHaveLength(1);
+    expect(errors).toEqual([]);
     const applicationInstructions = "Synchronize the existing draft preview after editing its files.";
     const second = {
       ...first, projectionTurnId: randomUUID(),
@@ -388,10 +403,7 @@ it("runs real Pi turns with Codex receipt isolation, masking, cold resume, cance
     };
     expect((await worker.inject({ ...start, payload: long })).statusCode).toBe(202);
     await waitForCompletion(long.projectionTurnId);
-    const compact = {
-      ...first, projectionTurnId: randomUUID(), operationKind: "compact",
-      context: { ...first.context, userInput: "" },
-    };
+    const compact = { ...shortCompact, projectionTurnId: randomUUID() };
     expect((await worker.inject({ ...start, payload: compact })).statusCode).toBe(202);
     await waitForCompletion(compact.projectionTurnId);
     expect((await worker.inject({ ...start, payload: compact })).json()).toMatchObject({ status: "succeeded" });
@@ -399,6 +411,8 @@ it("runs real Pi turns with Codex receipt isolation, masking, cold resume, cance
     expect(compactRequests[0]).toContain("Steer this turn");
     expect(events.filter(event => event.turnId === compact.projectionTurnId).map(event => event.eventType))
       .toEqual(["linksense/harness/usage", "conversation.status.changed"]);
+    expect(events.find(event => event.turnId === compact.projectionTurnId && event.eventType === "conversation.status.changed"))
+      .toMatchObject({ payload: { turn_status: "completed", compaction_outcome: "compacted" } });
     const resumed = {
       ...first, projectionTurnId: randomUUID(),
       context: { ...first.context, userInput: `Follow up ${privateWord}` },

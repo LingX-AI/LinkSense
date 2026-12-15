@@ -57,6 +57,26 @@ afterEach(async () => {
 });
 
 describe("alternative harness event projection", () => {
+  it.each(["not_needed", "compacted"] as const)("persists and publishes a Pi compact outcome of %s without a chat message", async (outcome) => {
+    const fixture = harnessEventFixture("pi");
+    const event = harnessTerminal("pi", "completed");
+    event.payload.compaction_outcome = outcome;
+    const ingest = () => fixture.service.ingestHarnessEvent(OWNER_ID, CONVERSATION_ID, event, HARNESS_DELIVERY);
+    await expect(ingest()).resolves.toMatchObject({ accepted: true, ignored: true });
+    expect(fixture.tx.conversationTurn.updateMany).not.toHaveBeenCalled();
+    fixture.running.taskKind = "compact";
+    fixture.tx.conversationTurn.updateMany.mockResolvedValueOnce({ count: 1 });
+    const payload = { turn_status: "completed", compaction_outcome: outcome };
+    await expect(ingest()).resolves.toMatchObject({
+      accepted: true, event: { event_type: "conversation.status.changed", payload },
+    });
+    expect(fixture.tx.conversationEvent.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ payloadJson: expect.objectContaining(payload) }),
+    }));
+    expect(fixture.tx.conversationMessage.create).not.toHaveBeenCalled();
+    expect(fixture.redis.releaseTurnSlot).toHaveBeenCalledOnce();
+  });
+
   it("keeps a Pi compact out of the transcript while recording its usage and successful terminal", async () => {
     const fixture = harnessEventFixture("pi");
     fixture.running.taskKind = "compact";

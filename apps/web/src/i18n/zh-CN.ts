@@ -2564,6 +2564,7 @@ export const zhCN = {
       exitedReviewMode: "已退出审查模式",
       contextCompactionRunning: "正在压缩上下文",
       contextCompactionCompleted: "上下文已压缩",
+      contextCompactionNotNeeded: "当前无需压缩上下文",
       contextCompactionCompletedSavedTokens:
         "上下文已压缩 · 节省 {{tokens}} Token",
       contextCompactionIncomplete: "上下文压缩未完成",

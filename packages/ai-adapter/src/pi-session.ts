@@ -79,6 +79,14 @@ const piDiskHistorySchema = z.strictObject({
   historyOnDisk: z.literal(true),
 });
 
+// Pi 1.10 reports these two pre-inference outcomes as plain Errors. Match
+// only its exact messages, never a gateway error or an invalid summary.
+export function isPiCompactionNotNeeded(error: unknown): boolean {
+  return error instanceof Error && (
+    error.message === "Nothing to compact (session too small)" || error.message === "Already compacted"
+  );
+}
+
 export async function openPiSession(
   input: OpenPiSessionInput,
 ): Promise<{ session: HarnessV1Session; model: string }> {

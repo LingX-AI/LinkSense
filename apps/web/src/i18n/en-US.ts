@@ -2762,6 +2762,7 @@ export const enUS = {
       exitedReviewMode: "Exited review mode",
       contextCompactionRunning: "Compacting context",
       contextCompactionCompleted: "Context compacted",
+      contextCompactionNotNeeded: "Nothing to compact yet",
       contextCompactionCompletedSavedTokens:
         "Context compacted · saved {{tokens}} tokens",
       contextCompactionIncomplete: "Context compaction did not complete",

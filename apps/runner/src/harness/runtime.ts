@@ -519,6 +519,7 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
     let release: (() => void) | undefined;
     const planning = run.collaborationMode === "plan";
     const compact = prompt === null;
+    let compactionNotNeeded = false;
     const structured = planning || !!input.goal;
     let goalOutcome: HarnessGoalOutcome | undefined;
     let text = "";
@@ -620,7 +621,7 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
       for await (const raw of readHarnessFrames(child.output)) {
         childSignal.throwIfAborted();
         const frame = harnessChildOutputSchema.parse(raw);
-        if (frame.type === "failed" || checkpoint) throw new Error("Harness execution failed");
+        if (frame.type === "failed" || checkpoint || compactionNotNeeded) throw new Error("Harness execution failed");
         if (!accepted) {
           if (frame.type !== "ready") throw new Error("Harness child did not initialize");
           clearTimeout(childTimer);
@@ -648,6 +649,8 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
             await this.steers.settlePi(operation, childSignal.aborted ? "uncertain" : frame.status);
             steering.pending.delete(frame.operationId);
           });
+        } else if (compact && frame.type === "compaction-not-needed") {
+          compactionNotNeeded = true;
         } else if (compact && frame.type !== "complete") {
           throw new Error("Unexpected compaction output");
         } else if (frame.type === "text") {
@@ -670,8 +673,6 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
             projectionTurnId, resumeFrom: frame.resumeFrom,
             ...(frame.historyOnDisk ? { historyOnDisk: true } : {}),
           };
-          clearTimeout(childTimer);
-          childTimer = setTimeout(() => runtime.abort(), childCancellationGraceMs);
         } else if (frame.type === "tool") {
           if (structured && frame.status === "started") text = "";
           // One activity per harness tool call; the sanitized kind maps onto
@@ -694,9 +695,13 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
         } else {
           throw new Error("Unexpected harness child frame");
         }
+        if (checkpoint || compactionNotNeeded) {
+          clearTimeout(childTimer);
+          childTimer = setTimeout(() => runtime.abort(), childCancellationGraceMs);
+        }
       }
 
-      if ((await child.closed) !== 0 || !checkpoint) throw new Error("Harness child exited without a checkpoint");
+      if ((await child.closed) !== 0 || (!checkpoint && !compactionNotNeeded)) throw new Error("Harness child exited without a result");
       clearTimeout(childTimer);
       childSignal.throwIfAborted();
       if (planning) text = completedHarnessPlan(text);
@@ -709,6 +714,7 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
       await queue.enqueueOperation(async () => {
         childSignal.throwIfAborted();
         run.finishing = true;
+        if (!completedCheckpoint) return;
         const { staged } = this.checkpointPaths(input);
         // The next turn only promotes this checkpoint after finding a completed terminal.
         await stageHarnessCheckpoint(staged, completedCheckpoint, historyPath, childSignal, processIdentity);
@@ -757,6 +763,8 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
               ...base, eventType: "conversation.status.changed", visibility: "user_visible",
               payload: {
                 schema_version: 1, turn_status: status,
+                ...(status === "completed" && compact
+                  ? { compaction_outcome: compactionNotNeeded ? "not_needed" : "compacted" } : {}),
                 ...(status === "completed" && goalOutcome ? { goal_outcome: goalOutcome } : {}),
                 ...(status === "failed" ? { error_code: AI_HARNESS_TURN_FAILED } : {}),
               },

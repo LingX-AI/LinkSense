@@ -98,6 +98,7 @@ export const harnessChildOutputSchema = z.discriminatedUnion("type", [
     resumeFrom: harnessResumeStateSchema,
     historyOnDisk: z.literal(true).optional(),
   }),
+  z.strictObject({ type: z.literal("compaction-not-needed") }),
   z.strictObject({ type: z.literal("failed") }),
 ]);
 

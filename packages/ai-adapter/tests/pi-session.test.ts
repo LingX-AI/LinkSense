@@ -9,7 +9,7 @@ import type { HarnessV1Session, HarnessV1StreamPart } from "@ai-sdk/harness";
 import { beforeEach, expect, it, vi } from "vitest";
 import { z } from "zod";
 
-import { openPiSession } from "../src/pi-session.js";
+import { isPiCompactionNotNeeded, openPiSession } from "../src/pi-session.js";
 
 const model = "fixture-provider/fixture-model";
 const requestSchema = z.object({
@@ -194,6 +194,13 @@ it.each(["inline", "disk"] as const)("resumes Pi's %s history and aborts in-flig
   }
 });
 
+it("does not treat compaction failures or similar gateway messages as an empty journal", () => {
+  expect(isPiCompactionNotNeeded(new Error("Compaction cancelled"))).toBe(false);
+  expect(isPiCompactionNotNeeded(new Error("Pi compaction did not produce a valid summary"))).toBe(false);
+  expect(isPiCompactionNotNeeded(new Error("Gateway error: Already compacted"))).toBe(false);
+  expect(isPiCompactionNotNeeded({ message: "Nothing to compact (session too small)" })).toBe(false);
+});
+
 it("steers an active Pi turn and compacts the saved journal through the authorized model without a prompt", {
   timeout: 20_000,
 }, async () => {
@@ -268,6 +275,12 @@ it("steers an active Pi turn and compacts the saved journal through the authoriz
     expect(requests[4]).toContain("Original request");
     const history = z.object({ entries: z.array(z.json()) }).parse(JSON.parse(await readFile(nativeHistoryPath, "utf8")));
     expect(history.entries.at(-1)).toMatchObject({ type: "compaction", summary: "Native compacted summary" });
+    session = (await openPiSession({ ...options, resumeFrom: compacted })).session;
+    const redundant = Promise.resolve(session.doCompact());
+    await expect(redundant).rejects.toThrow("Already compacted");
+    await expect(redundant.catch(isPiCompactionNotNeeded)).resolves.toBe(true);
+    await session.doDestroy();
+    expect(requests).toHaveLength(5);
     session = (await openPiSession({ ...options, resumeFrom: compacted })).session;
     await (await session.doPromptTurn(prompt("Follow up"))).done;
     expect(errors).toEqual([]);

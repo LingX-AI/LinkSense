@@ -792,6 +792,7 @@ export const conversationMessages = {
       exitedReviewMode: "Modo de revisión finalizado",
       contextCompactionRunning: "Compactando contexto",
       contextCompactionCompleted: "Contexto compactado",
+      contextCompactionNotNeeded: "Aún no hay nada que compactar",
       contextCompactionCompletedSavedTokens:
         "Contexto compactado · {{tokens}} tokens ahorrados",
       contextCompactionIncomplete:

@@ -3099,6 +3099,7 @@ export const ptBR = {
       exitedReviewMode: "Saiu do modo de revisão",
       contextCompactionRunning: "Compactando contexto",
       contextCompactionCompleted: "Contexto compactado",
+      contextCompactionNotNeeded: "Ainda não há o que compactar",
       contextCompactionCompletedSavedTokens:
         "Contexto compactado · {{tokens}} tokens economizados",
       contextCompactionIncomplete:
