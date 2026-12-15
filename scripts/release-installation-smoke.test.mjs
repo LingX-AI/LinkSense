@@ -6,8 +6,19 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import test from "node:test"
-import { administratorId, assertCleanDaemon, assertPreserved, installationBudget, parseEnvironment, parseInstallTimings, publishedInstallationFixture, readSystemCaBundle, redactOutput, requireProbeCompletion, resourcePeaks, runManager, runSmokeCommand, verificationPassword, verifyHarnessTurns, verifyInstalledContainers, verifyInstalledReadiness, verifyInstalledResources, verifyInstalledWorker, verifyManagerInstall, verifyManagerReady, verifyReadyStatus } from "./release-installation-smoke.mjs"
+import { administratorId, assertCleanDaemon, assertPreserved, installationBudget, parseEnvironment, parseInstallTimings, publishedInstallationFixture, readSystemCaBundle, redactOutput, requireProbeCompletion, resourcePeaks, runManager, runSmokeCommand, startModelFixture, verificationPassword, verifyHarnessTurns, verifyInstalledContainers, verifyInstalledReadiness, verifyInstalledResources, verifyInstalledWorker, verifyManagerInstall, verifyManagerReady, verifyReadyStatus } from "./release-installation-smoke.mjs"
 import { createHarnessModelFixture, harnessFixtureModel, harnessFixtureTurns } from "./fixtures/installed-harness-model.mjs"
+
+test("the model fixture runs from a fixed read-only mount relative to the repository", async () => {
+  const docker = async (args, options) => {
+    const mount = args[args.indexOf("--mount") + 1]
+    assert.equal(mount, "type=bind,source=./scripts/fixtures/installed-harness-model.mjs,target=/tmp/model.mjs,readonly")
+    assert.equal(options.cwd, path.resolve(import.meta.dirname, ".."))
+    assert.equal(args.includes(options.env.LINKSENSE_FIXTURE_KEY), false)
+    return "container"
+  }
+  assert.equal(await startModelFixture(docker, { name: "sample", env: {}, image: "fixture", id: "test", key: "test-key" }), "container")
+})
 
 test("readiness alone is insufficient when bootstrap does not report the installed runtime", async () => {
   const manifest = { RESOURCE_AI_HARNESS_FORMAT: "1", RESOURCE_CLAUDE_HARNESS: "1" }
