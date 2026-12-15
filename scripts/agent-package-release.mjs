@@ -1,15 +1,17 @@
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
+import { createHash, verify } from "node:crypto";
 import { createReadStream } from "node:fs";
-import { lstat, readdir, writeFile } from "node:fs/promises";
+import { lstat, readdir, readFile, writeFile } from "node:fs/promises";
 import { resolve, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { AGENT_RUNTIME_VERSION } from "../packages/ai-adapter/src/versions.ts";
-import { signRuntimeManifest } from "./agent-runtime-release.mjs";
+import { releasePublicKey, signRuntimeManifest } from "./agent-runtime-release.mjs";
 
-export async function packageManifest(directory) {
+const manifestName = "agent-packages.json";
+
+export async function packageManifest(directory, signed = false) {
   const files = {};
-  const expected = [];
+  const expected = signed ? [manifestName] : [];
   for (const arch of ["amd64", "arm64"]) {
     files[arch] = {};
     for (const kind of Object.keys(AGENT_RUNTIME_VERSION.components.runtimes)) {
@@ -27,13 +29,29 @@ export async function packageManifest(directory) {
   return { ...AGENT_RUNTIME_VERSION, format: 1, files };
 }
 
-// Invoked only from the protected job. No pnpm install or artifact execution
-// in this job. The six files are hashed again on the signing runner.
+// Both protected jobs rehash the six files without installing dependencies
+// or executing downloaded artifacts. The mirror only has the public key.
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
-  const [, , directory, tag] = process.argv;
+  const [, , directory, tag, mode] = process.argv;
   assert.match(AGENT_RUNTIME_VERSION.version, /^\d+\.\d+\.\d+$/u);
   assert.equal(tag, "agent-packages-v" + AGENT_RUNTIME_VERSION.version);
-  const signed = signRuntimeManifest(JSON.stringify(await packageManifest(directory)),
-    process.env.LINKSENSE_AGENT_RUNTIME_PUBLIC_KEY, process.env.LINKSENSE_AGENT_RUNTIME_SIGNING_KEY);
-  await writeFile(join(directory, "agent-packages.json"), JSON.stringify(signed), { flag: "wx" });
+  const file = join(directory, manifestName);
+  const publicKey = process.env.LINKSENSE_AGENT_RUNTIME_PUBLIC_KEY;
+  if (mode === "--verify") {
+    const stat = await lstat(file);
+    assert(stat.isFile() && stat.size <= 64_000, "Invalid Agent package manifest");
+    const raw = await readFile(file, "utf8");
+    const { manifest, signature } = JSON.parse(raw);
+    const bytes = Buffer.from(manifest, "base64");
+    const proof = Buffer.from(signature, "base64");
+    assert(raw === JSON.stringify({ manifest: bytes.toString("base64"), signature: proof.toString("base64") }),
+      "Unexpected signed package envelope");
+    assert(verify(null, bytes, releasePublicKey(publicKey), proof), "Invalid package signature");
+    assert(bytes.equals(Buffer.from(JSON.stringify(await packageManifest(directory, true)))), "Agent package mismatch");
+  } else {
+    assert.equal(mode, undefined);
+    const signed = signRuntimeManifest(JSON.stringify(await packageManifest(directory)), publicKey,
+      process.env.LINKSENSE_AGENT_RUNTIME_SIGNING_KEY);
+    await writeFile(file, JSON.stringify(signed), { flag: "wx" });
+  }
 }

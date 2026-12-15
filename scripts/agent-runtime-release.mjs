@@ -8,7 +8,7 @@ import { isDeepStrictEqual } from "node:util";
 const repository = "ghcr.io/lingx-ai/linksense-worker";
 const referencePattern = /^ghcr\.io\/lingx-ai\/linksense-worker@sha256:[0-9a-f]{64}$/u;
 
-function releasePublicKey(encoded) {
+export function releasePublicKey(encoded) {
   assert(encoded, "Configure LINKSENSE_AGENT_RUNTIME_PUBLIC_KEY before publishing a runtime-enabled product");
   const key = createPublicKey({ key: Buffer.from(encoded, "base64"), format: "der", type: "spki" });
   assert.equal(key.asymmetricKeyType, "ed25519");
