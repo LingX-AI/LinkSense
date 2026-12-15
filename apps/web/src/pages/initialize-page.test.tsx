@@ -122,7 +122,7 @@ describe("InitializePage", () => {
     )
   })
 
-  it("accepts the authentication user projection returned after initialization", async () => {
+  it("initializes with a two-category password and accepts the returned user projection", async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const path = new URL(String(input), window.location.origin).pathname
       if (path === "/api/v1/system/initialize") {
@@ -164,11 +164,11 @@ describe("InitializePage", () => {
     )
     await interaction.type(
       screen.getByLabelText(/^新密码\s*\*?$/u),
-      "Password1!"
+      "example7"
     )
     await interaction.type(
       screen.getByLabelText(/^确认新密码\s*\*?$/u),
-      "Password1!"
+      "example7"
     )
     await interaction.click(
       screen.getByRole("button", { name: "创建管理员并继续" })

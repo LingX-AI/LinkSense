@@ -242,7 +242,7 @@ export const errorMessages: Record<ErrorCode, string> = {
  AUTH_LOGIN_PROTECTION_UNAVAILABLE: "La protection de connexion est temporairement indisponible. Réessayez plus tard.",
  AUTH_SESSION_EXPIRED: "Votre session a expiré. Reconnectez-vous.",
  AUTH_CROSS_ORIGIN_REQUEST_FORBIDDEN: "L’origine de la demande n’a pas pu être vérifiée. Réessayez depuis cette application.",
- PASSWORD_POLICY_VIOLATION: "Le mot de passe doit comporter 8 à 16 caractères, avec une majuscule, une minuscule, un chiffre et un signe de ponctuation ou un symbole.",
+ PASSWORD_POLICY_VIOLATION: "Utilisez 8 à 16 caractères d’au moins deux catégories (majuscules, minuscules, chiffres et signes de ponctuation ou symboles).",
  PASSWORD_RESET_REQUEST_ACCEPTED: "Si l’e-mail correspond à un compte admissible, un message de définition ou de réinitialisation du mot de passe sera envoyé.",
  PASSWORD_RESET_PROTECTION_UNAVAILABLE: "La protection des demandes de mot de passe est temporairement indisponible. Réessayez plus tard.",
  PASSWORD_EMAIL_UNAVAILABLE: "Le service d’e-mail de définition ou de réinitialisation du mot de passe est temporairement indisponible. Réessayez plus tard, ou utilisez SSO ou Teams si configurés.",

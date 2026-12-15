@@ -1126,28 +1126,32 @@ describe("i18n resources", () => {
     ).toBe("Model changed from GPT-5.6 Sol to GPT-5.6 Terra.")
   })
 
-  it("describes the 8–16 character password policy in plain language", () => {
-    expect(zhCN.auth.passwordPolicy).toBe(
-      "8~16 个字符，且包含大写、小写、数字和标点或符号。"
-    )
-    expect(zhCN.errors.passwordPolicy).toBe(
-      "密码需为 8~16 个字符，且包含大写、小写、数字和标点或符号。"
-    )
-    expect(enUS.auth.passwordPolicy).toBe(
-      "8–16 characters with uppercase, lowercase, a number, and punctuation or a symbol."
-    )
-    expect(enUS.errors.passwordPolicy).toBe(
-      "Password must be 8–16 characters and include uppercase, lowercase, a number, and punctuation or a symbol."
-    )
-    expect(
-      [
-        zhCN.auth.passwordPolicy,
-        zhCN.errors.passwordPolicy,
-        enUS.auth.passwordPolicy,
-        enUS.errors.passwordPolicy,
-      ].join(" ")
-    ).not.toMatch(/Unicode|code points?/iu)
-  })
+  it.each(supportedLanguages)(
+    "uses the same two-category password policy for hints and errors in %s",
+    (locale) => {
+      const message = localizedErrorMessage("PASSWORD_POLICY_VIOLATION", locale)
+      const minimum = {
+        "zh-CN": /至少包含两类/u,
+        "en-US": /at least two/u,
+        "es-ES": /al menos dos/u,
+        "pt-BR": /pelo menos dois/u,
+        "fr-FR": /au moins deux/u,
+        "ja-JP": /2種類以上/u,
+      }
+      expect(message).toMatch(minimum[locale])
+      expect(message).not.toMatch(/Unicode|code points?/iu)
+      const fallback = i18n.cloneInstance({ forkResourceStore: true })
+      fallback.removeResourceBundle(locale, "translation")
+      for (const key of ["auth.passwordPolicy", "errors.passwordPolicy"]) {
+        expect(i18n.getResource(locale, "translation", key)).toBe(message)
+        if (locale !== "zh-CN") {
+          expect(fallback.t(key, { lng: locale })).toBe(
+            localizedErrorMessage("PASSWORD_POLICY_VIOLATION", "zh-CN")
+          )
+        }
+      }
+    }
+  )
 
   it("uses general-purpose examples for custom instructions", () => {
     expect(zhCN.settings.customInstructionsPlaceholder).toBe(

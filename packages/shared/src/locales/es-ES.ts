@@ -242,7 +242,7 @@ export const errorMessages = {
   "AUTH_LOGIN_PROTECTION_UNAVAILABLE": "La protección de acceso no está disponible temporalmente. Inténtalo más tarde.",
   "AUTH_SESSION_EXPIRED": "Tu sesión ha caducado. Vuelve a iniciar sesión.",
   "AUTH_CROSS_ORIGIN_REQUEST_FORBIDDEN": "No se pudo verificar el origen de la solicitud. Inténtalo de nuevo desde esta aplicación.",
-  "PASSWORD_POLICY_VIOLATION": "La contraseña debe tener entre 8 y 16 caracteres e incluir mayúsculas, minúsculas, un número y un signo de puntuación o símbolo.",
+  "PASSWORD_POLICY_VIOLATION": "Usa de 8 a 16 caracteres de al menos dos grupos (mayúsculas, minúsculas, dígitos y signos de puntuación o símbolos).",
   "PASSWORD_RESET_REQUEST_ACCEPTED": "Si el correo pertenece a una cuenta válida, se enviará un mensaje para crear o restablecer la contraseña.",
   "PASSWORD_RESET_PROTECTION_UNAVAILABLE": "La protección de solicitudes de contraseña no está disponible temporalmente. Inténtalo más tarde.",
   "PASSWORD_EMAIL_UNAVAILABLE": "El servicio de correo para establecer o restablecer contraseñas no está disponible temporalmente. Inténtalo más tarde o usa SSO o Teams si están configurados.",

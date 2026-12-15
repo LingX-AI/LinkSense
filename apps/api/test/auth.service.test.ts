@@ -583,6 +583,19 @@ describe("AuthService", () => {
     expect(fixture.mail.status).not.toHaveBeenCalled();
   });
 
+  it("rejects a single-category administrator password before hashing or saving it", async () => {
+    const fixture = authFixture();
+    await expect(
+      fixture.service.initialize({
+        email: "admin@example.com",
+        name: "Admin",
+        password: "12345678",
+      }),
+    ).rejects.toMatchObject({ code: "PASSWORD_POLICY_VIOLATION" });
+    expect(fixture.hasher.hash).not.toHaveBeenCalled();
+    expect(fixture.persistence.initializeAdmin).not.toHaveBeenCalled();
+  });
+
   it("initializes only an ordinary active admin and maps a concurrent rejection", async () => {
     const fixture = authFixture();
     vi.mocked(fixture.persistence.initializeAdmin).mockImplementationOnce(
@@ -601,8 +614,9 @@ describe("AuthService", () => {
     const initialized = await fixture.service.initialize({
       email: "admin@example.com",
       name: "Admin",
-      password: "Password1!",
+      password: "example7",
     });
+    expect(fixture.hasher.hash).toHaveBeenCalledWith("example7");
     expect(initialized.user.role).toBe("admin");
     expect(initialized.user).not.toHaveProperty("passwordHash");
 

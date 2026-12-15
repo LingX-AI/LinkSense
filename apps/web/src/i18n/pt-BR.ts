@@ -1278,8 +1278,7 @@ export const ptBR = {
     resetPassword: "Salvar nova senha",
     resetCompleted: "Sua senha foi definida. Entre novamente.",
     changePassword: "Alterar senha",
-    passwordPolicy:
-      "De 8 a 16 caracteres, incluindo maiúscula, minúscula, número e pontuação ou símbolo.",
+    passwordPolicy: localizedErrorMessage("PASSWORD_POLICY_VIOLATION", "pt-BR"),
     oidc: "Usar autenticação única",
     teamsSigningIn: "Entrando automaticamente com o Microsoft Teams…",
     teamsNotConfigured:
@@ -6152,8 +6151,7 @@ export const ptBR = {
     authProtectionUnavailable:
       "A proteção do acesso está temporariamente indisponível. Tente novamente mais tarde.",
     sessionExpired: "Sua sessão expirou. Entre novamente.",
-    passwordPolicy:
-      "A senha deve ter de 8 a 16 caracteres e incluir maiúscula, minúscula, número e pontuação ou símbolo.",
+    passwordPolicy: localizedErrorMessage("PASSWORD_POLICY_VIOLATION", "pt-BR"),
     passwordEmailUnavailable:
       "O serviço de e-mail para definição ou redefinição de senha está temporariamente indisponível. Tente novamente mais tarde ou use SSO ou Teams, se configurados.",
     passwordResetDeliveryFailed:

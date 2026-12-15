@@ -242,7 +242,7 @@ export const errorMessages: Record<ErrorCode, string> = {
   AUTH_LOGIN_PROTECTION_UNAVAILABLE: "ログイン保護を一時的に利用できません。しばらくしてから再試行してください。",
   AUTH_SESSION_EXPIRED: "セッションの有効期限が切れました。再度ログインしてください。",
   AUTH_CROSS_ORIGIN_REQUEST_FORBIDDEN: "リクエスト元を確認できませんでした。このアプリケーションから再試行してください。",
-  PASSWORD_POLICY_VIOLATION: "パスワードは 8～16 文字で、大文字、小文字、数字、句読点または記号を含めてください。",
+  PASSWORD_POLICY_VIOLATION: "パスワードは8～16文字で、大文字・小文字・数字・句読点や記号の4種類のうち、2種類以上を組み合わせてください。",
   PASSWORD_RESET_REQUEST_ACCEPTED: "対象となるアカウントのメールアドレスであれば、パスワード設定・再設定用のメールを送信します。",
   PASSWORD_RESET_PROTECTION_UNAVAILABLE: "パスワードリクエストの保護機能を一時的に利用できません。しばらくしてから再試行してください。",
   PASSWORD_EMAIL_UNAVAILABLE: "パスワード設定・再設定のメールサービスを一時的に利用できません。しばらくしてから再試行するか、設定済みの場合は SSO または Teams を利用してください。",

@@ -1264,8 +1264,7 @@ export const jaJP = {
     resetPassword: "新しいパスワードを保存",
     resetCompleted: "パスワードを設定しました。もう一度ログインしてください。",
     changePassword: "パスワードを変更",
-    passwordPolicy:
-      "8～16文字で、大文字、小文字、数字、句読点または記号をそれぞれ含めてください。",
+    passwordPolicy: localizedErrorMessage("PASSWORD_POLICY_VIOLATION", "ja-JP"),
     oidc: "シングルサインオンを使用",
     teamsSigningIn: "Microsoft Teamsで自動ログイン中…",
     teamsNotConfigured:
@@ -6052,8 +6051,7 @@ export const jaJP = {
       "ログイン保護を一時的に利用できません。しばらくしてから再試行してください。",
     sessionExpired:
       "セッションの有効期限が切れました。再度ログインしてください。",
-    passwordPolicy:
-      "パスワードは 8～16 文字で、大文字、小文字、数字、句読点または記号を含めてください。",
+    passwordPolicy: localizedErrorMessage("PASSWORD_POLICY_VIOLATION", "ja-JP"),
     passwordEmailUnavailable:
       "パスワード設定・再設定のメールサービスを一時的に利用できません。しばらくしてから再試行するか、設定済みの場合は SSO または Teams を利用してください。",
     passwordResetDeliveryFailed:

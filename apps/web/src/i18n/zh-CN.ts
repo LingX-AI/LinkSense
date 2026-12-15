@@ -928,7 +928,7 @@ export const zhCN = {
     resetPassword: "保存新密码",
     resetCompleted: "密码已设置，请重新登录。",
     changePassword: "修改密码",
-    passwordPolicy: "8~16 个字符，且包含大写、小写、数字和标点或符号。",
+    passwordPolicy: localizedErrorMessage("PASSWORD_POLICY_VIOLATION", "zh-CN"),
     oidc: "使用单点登录",
     teamsSigningIn: "正在通过 Microsoft Teams 静默登录…",
     teamsNotConfigured: "Teams 单点登录未配置，请使用 {{productName}} 登录。",
@@ -5341,8 +5341,7 @@ export const zhCN = {
     authRateLimited: "登录尝试过于频繁，请稍后再试。",
     authProtectionUnavailable: "登录保护服务暂不可用，请稍后再试。",
     sessionExpired: "登录会话已过期，请重新登录。",
-    passwordPolicy:
-      "密码需为 8~16 个字符，且包含大写、小写、数字和标点或符号。",
+    passwordPolicy: localizedErrorMessage("PASSWORD_POLICY_VIOLATION", "zh-CN"),
     passwordEmailUnavailable:
       "密码设置或重置邮件服务暂不可用，请稍后重试；如已配置，也可使用 SSO 或 Teams 登录。",
     passwordResetDeliveryFailed: "安全链接暂未发出，请稍后重试。",

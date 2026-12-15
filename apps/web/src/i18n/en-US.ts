@@ -1002,8 +1002,7 @@ export const enUS = {
     resetPassword: "Save new password",
     resetCompleted: "Your password has been set. Sign in again.",
     changePassword: "Change password",
-    passwordPolicy:
-      "8–16 characters with uppercase, lowercase, a number, and punctuation or a symbol.",
+    passwordPolicy: localizedErrorMessage("PASSWORD_POLICY_VIOLATION", "en-US"),
     oidc: "Use single sign-on",
     teamsSigningIn: "Signing in silently with Microsoft Teams…",
     teamsNotConfigured:
@@ -5753,8 +5752,7 @@ export const enUS = {
     authProtectionUnavailable:
       "Login protection is temporarily unavailable. Please try again later.",
     sessionExpired: "Your session has expired. Please sign in again.",
-    passwordPolicy:
-      "Password must be 8–16 characters and include uppercase, lowercase, a number, and punctuation or a symbol.",
+    passwordPolicy: localizedErrorMessage("PASSWORD_POLICY_VIOLATION", "en-US"),
     passwordEmailUnavailable:
       "The password setup or reset email service is temporarily unavailable. Try again later, or use SSO or Teams if configured.",
     passwordResetDeliveryFailed:

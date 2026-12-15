@@ -242,7 +242,7 @@ export const errorMessages: Record<ErrorCode, string> = {
   "AUTH_LOGIN_PROTECTION_UNAVAILABLE": "A proteção do acesso está temporariamente indisponível. Tente novamente mais tarde.",
   "AUTH_SESSION_EXPIRED": "Sua sessão expirou. Entre novamente.",
   "AUTH_CROSS_ORIGIN_REQUEST_FORBIDDEN": "Não foi possível verificar a origem da solicitação. Tente novamente a partir deste aplicativo.",
-  "PASSWORD_POLICY_VIOLATION": "A senha deve ter de 8 a 16 caracteres e incluir maiúscula, minúscula, número e pontuação ou símbolo.",
+  "PASSWORD_POLICY_VIOLATION": "Use de 8 a 16 caracteres de pelo menos dois grupos (letras maiúsculas, letras minúsculas, números e sinais de pontuação ou símbolos).",
   "PASSWORD_RESET_REQUEST_ACCEPTED": "Se o e-mail pertencer a uma conta elegível, será enviado um e-mail para definir ou redefinir a senha.",
   "PASSWORD_RESET_PROTECTION_UNAVAILABLE": "A proteção de solicitações de senha está temporariamente indisponível. Tente novamente mais tarde.",
   "PASSWORD_EMAIL_UNAVAILABLE": "O serviço de e-mail para definição ou redefinição de senha está temporariamente indisponível. Tente novamente mais tarde ou use SSO ou Teams, se configurados.",
