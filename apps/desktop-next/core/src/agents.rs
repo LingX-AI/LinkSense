@@ -4,6 +4,7 @@ mod native;
 pub use native::RuntimeSpec;
 
 use std::collections::{HashMap, VecDeque};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -42,6 +43,28 @@ struct Spec {
 
 const PI_ID: &str = "pi";
 const PI_UNAVAILABLE: &str = "PI_UNAVAILABLE";
+pub const INVALID_PATHS: &str = "RUNTIME_INVALID_PATHS";
+const UNAVAILABLE: &str = "RUNTIME_UNAVAILABLE";
+
+fn executable(path: &Path) -> bool {
+    if !path.is_absolute() {
+        return false;
+    }
+    #[cfg(windows)]
+    {
+        // which on Windows rewrites case by enumerating the parent directory.
+        // A host-selected executable or npm shim needs no PATHEXT expansion.
+        path.extension()
+            .and_then(|ext| ext.to_str())
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("exe") || ext.eq_ignore_ascii_case("cmd"))
+            && path.is_file()
+    }
+    #[cfg(not(windows))]
+    {
+        // which checks file type and execute access for this absolute path only.
+        which::which_global(path).is_ok_and(|found| found == path)
+    }
+}
 
 const SPECS: &[Spec] = &[
     Spec {
@@ -160,6 +183,8 @@ pub struct SessionProfile {
 
 #[derive(Default)]
 pub struct AgentPool {
+    /// None retains standalone adapter discovery. An empty map authorizes no launches.
+    managed_clis: Option<Mutex<HashMap<String, PathBuf>>>,
     runtimes: HashMap<String, RuntimeSpec>,
     /// Adapter launch config per agent id, as handed to core by the app.
     adapters: HashMap<String, AcpAgentConfig>,
@@ -174,6 +199,47 @@ const SET_CONFIG_TIMEOUT: Duration = Duration::from_secs(30);
 const SET_CONFIG_TIMED_OUT: &str = "agent did not answer in time";
 
 impl AgentPool {
+    pub fn with_managed_clis(mut self, enabled: bool) -> Self {
+        self.managed_clis = enabled.then(Mutex::default);
+        self
+    }
+
+    pub fn configure_local_clis(
+        &self,
+        paths: HashMap<String, PathBuf>,
+    ) -> Result<(), &'static str> {
+        let snapshot = self.managed_clis.as_ref().ok_or(INVALID_PATHS)?;
+        for (agent, path) in &paths {
+            let supported = match agent.as_str() {
+                "codex" | "claude" => self.runtimes.contains_key(agent),
+                PI_ID => self.adapters.contains_key(agent) && !self.runtimes.contains_key(agent),
+                deepseek::ID => !self.runtimes.contains_key(agent),
+                _ => false,
+            };
+            if !supported || !executable(path) {
+                return Err(INVALID_PATHS);
+            }
+        }
+        *snapshot.lock().unwrap_or_else(|e| e.into_inner()) = paths;
+        Ok(())
+    }
+
+    /// Capture one selection before changing the transcript. A later configuration
+    /// affects future admissions only and never tears down a running worker.
+    pub fn admit(&self, agent: &str) -> Result<Option<PathBuf>, &'static str> {
+        let Some(snapshot) = &self.managed_clis else {
+            return Ok(None);
+        };
+        let path = snapshot
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(agent)
+            .cloned();
+        path.filter(|path| executable(path))
+            .map(Some)
+            .ok_or(UNAVAILABLE)
+    }
+
     pub fn with_runtimes(mut self, runtimes: HashMap<String, RuntimeSpec>) -> Self {
         self.runtimes = runtimes;
         self
@@ -190,7 +256,14 @@ impl AgentPool {
     }
 
     /// How to launch the adapter for `agent`: the app's config, else a binary on PATH.
-    fn adapter(&self, agent: &str) -> Option<AcpAgentConfig> {
+    fn adapter(&self, agent: &str, cli: Option<&Path>) -> Option<AcpAgentConfig> {
+        if self.managed_clis.is_some() {
+            return match agent {
+                PI_ID => Some(pi_adapter(self.adapters.get(agent)?, cli?)),
+                deepseek::ID => Some(AcpAgentConfig::new(cli?).arg("--profile").arg("acp")),
+                _ => None,
+            };
+        }
         if agent == PI_ID {
             let launch = self.adapters.get(agent)?;
             let cli = which::which("pi").ok()?;
@@ -210,9 +283,23 @@ impl AgentPool {
     }
 
     pub fn list(&self) -> Vec<AgentInfo> {
+        let snapshot = self
+            .managed_clis
+            .as_ref()
+            .map(|paths| paths.lock().unwrap_or_else(|e| e.into_inner()).clone());
         SPECS
             .iter()
             .map(|s| {
+                if let Some(paths) = &snapshot {
+                    let available = paths.get(s.id).is_some_and(|path| executable(path));
+                    return AgentInfo {
+                        id: s.id,
+                        name: s.name,
+                        available,
+                        command: s.id.to_owned(),
+                        hint: (!available).then(|| UNAVAILABLE.to_owned()),
+                    };
+                }
                 if let Some(runtime) = self.runtimes.get(s.id) {
                     return AgentInfo {
                         id: s.id,
@@ -222,7 +309,7 @@ impl AgentPool {
                         hint: None,
                     };
                 }
-                let adapter = self.adapter(s.id);
+                let adapter = self.adapter(s.id, None);
                 let hint = match &adapter {
                     Some(_) => hint(s.id),
                     None => Some(format!("No adapter for {}", s.name)),
@@ -252,6 +339,7 @@ impl AgentPool {
         task_id: &str,
         agent: &str,
         cwd: &str,
+        cli: Option<&Path>,
     ) -> (mpsc::UnboundedSender<Command>, bool) {
         let key = (task_id.to_string(), agent.to_string());
         let mut handles = self.handles.lock().unwrap_or_else(|e| e.into_inner());
@@ -291,8 +379,9 @@ impl AgentPool {
             options: Arc::default(),
             loading: Arc::default(),
         };
+        let cli = cli.map(Path::to_owned);
         tokio::spawn(async move {
-            conn.run(commands_rx, cancel_rx).await;
+            conn.run(cli, commands_rx, cancel_rx).await;
             let ctx = conn.ctx.clone();
             let mut handles = ctx.agents.handles.lock().unwrap_or_else(|e| e.into_inner());
             if handles
@@ -308,21 +397,36 @@ impl AgentPool {
     /// Start the adapter and session for `(task, agent)` unless already running, so the
     /// agent's config options are known before the first prompt. A running session is
     /// asked to announce its status and options again.
-    pub fn connect(&self, ctx: &Arc<Ctx>, task_id: &str, agent: &str, cwd: &str) {
-        let (commands, spawned) = self.ensure(ctx, task_id, agent, cwd);
+    pub fn connect(
+        &self,
+        ctx: &Arc<Ctx>,
+        task_id: &str,
+        agent: &str,
+        cwd: &str,
+        cli: Option<&Path>,
+    ) {
+        let (commands, spawned) = self.ensure(ctx, task_id, agent, cwd, cli);
         if !spawned {
             let _ = commands.send(Command::Announce);
         }
     }
 
     /// Queue a prompt for `(task, agent)`.
-    pub fn send(&self, ctx: &Arc<Ctx>, task_id: &str, agent: &str, cwd: &str, job: Job) {
-        let job = match send_prompt(&self.ensure(ctx, task_id, agent, cwd).0, job) {
+    pub fn send(
+        &self,
+        ctx: &Arc<Ctx>,
+        task_id: &str,
+        agent: &str,
+        cwd: &str,
+        cli: Option<&Path>,
+        job: Job,
+    ) {
+        let job = match send_prompt(&self.ensure(ctx, task_id, agent, cwd, cli).0, job) {
             Ok(()) => return,
             // The adapter exited between ensure() and here; once more with a fresh one.
             Err(job) => job,
         };
-        if let Err(job) = send_prompt(&self.ensure(ctx, task_id, agent, cwd).0, job) {
+        if let Err(job) = send_prompt(&self.ensure(ctx, task_id, agent, cwd, cli).0, job) {
             finish_message(
                 ctx,
                 task_id,
@@ -710,18 +814,19 @@ impl Connection {
 
     async fn run(
         &self,
+        cli: Option<PathBuf>,
         mut commands: mpsc::UnboundedReceiver<Command>,
         mut cancels: mpsc::UnboundedReceiver<()>,
     ) {
-        let adapter = self.ctx.agents.adapter(&self.agent);
-        info!(agent = %self.agent, task = %self.task_id, adapter = ?adapter, "starting agent");
+        info!(agent = %self.agent, task = %self.task_id, "starting agent");
         self.status("starting", None);
 
         let result = if let Some(runtime) = self.ctx.agents.runtimes.get(&self.agent) {
-            self.run_native(runtime, &mut commands, &mut cancels).await
+            self.run_native(runtime, cli, &mut commands, &mut cancels)
+                .await
         } else {
-            match adapter {
-                Some(config) => loop {
+            match self.ctx.agents.adapter(&self.agent, cli.as_deref()) {
+                Some(mut config) => loop {
                     let adapter = AcpAgent::new(config.clone());
                     let adapter = if self.agent == deepseek::ID || self.agent == PI_ID {
                         adapter
@@ -776,7 +881,20 @@ impl Connection {
                         .await;
                     match result {
                         Ok(WorkerExit::Closed) => break Ok(()),
-                        Ok(WorkerExit::RefreshDraft) => self.status("starting", None),
+                        Ok(WorkerExit::RefreshDraft) => {
+                            if cli.is_some() {
+                                let agents = &self.ctx.agents;
+                                let Ok(next) = agents.admit(&self.agent) else {
+                                    break Err(UNAVAILABLE.into());
+                                };
+                                let Some(adapter) = agents.adapter(&self.agent, next.as_deref())
+                                else {
+                                    break Err(UNAVAILABLE.into());
+                                };
+                                config = adapter;
+                            }
+                            self.status("starting", None);
+                        }
                         Err(error) => break Err(self.adapter_error(&error)),
                     }
                 },
@@ -1944,9 +2062,67 @@ mod tests {
     }
 
     #[test]
+    fn managed_clis_recheck_removed_executables_before_launch() {
+        let path = std::env::temp_dir().join(format!("{}.CmD", new_id()));
+        #[cfg(windows)]
+        std::fs::File::create_new(&path).unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(std::env::current_exe().unwrap(), &path).unwrap();
+        let pool = AgentPool::default().with_managed_clis(true);
+        let configured =
+            pool.configure_local_clis(HashMap::from([(deepseek::ID.into(), path.clone())]));
+        let before = pool.admit(deepseek::ID);
+        std::fs::remove_file(&path).unwrap();
+        configured.unwrap();
+        assert_eq!(before.unwrap(), Some(path));
+        assert_eq!(pool.admit(deepseek::ID), Err(UNAVAILABLE));
+        assert!(pool.list().iter().all(|s| !s.available));
+    }
+
+    #[test]
+    fn managed_clis_pin_acp_binaries_on_admission_without_invalidating_live_handles() {
+        let exe = std::env::current_exe().unwrap();
+        let launch = AcpAgentConfig::new("electron").arg("pi-acp.js");
+        let pool = AgentPool::new(
+            HashMap::from([(PI_ID.into(), launch.clone())]),
+            HashMap::new(),
+        )
+        .with_managed_clis(true);
+        let (commands, commands_rx) = mpsc::unbounded_channel();
+        let (cancel, mut cancelled) = mpsc::unbounded_channel();
+        pool.handles.lock().unwrap().insert(
+            ("task".into(), PI_ID.into()),
+            Handle {
+                generation: 1,
+                task_id: "task".into(),
+                commands,
+                cancel,
+            },
+        );
+        pool.configure_local_clis(HashMap::from([(PI_ID.into(), exe.clone())]))
+            .unwrap();
+        let selected = pool.admit(PI_ID).unwrap();
+        pool.configure_local_clis(HashMap::from([(deepseek::ID.into(), exe.clone())]))
+            .unwrap();
+        assert_eq!(pool.admit(PI_ID), Err(UNAVAILABLE));
+        assert!(pool.adapter(PI_ID, None).is_none());
+        let pi = pool.adapter(PI_ID, selected.as_deref()).unwrap();
+        assert_eq!(pi.command(), launch.command());
+        assert_eq!(pi.arguments(), launch.arguments());
+        assert_eq!(pi.environment()["PI_ACP_PI_COMMAND"], exe.to_str().unwrap());
+        let dsh = pool
+            .adapter(deepseek::ID, pool.admit(deepseek::ID).unwrap().as_deref())
+            .unwrap();
+        assert_eq!(dsh.command(), exe);
+        assert_eq!(dsh.arguments(), ["--profile", "acp"]);
+        assert!(!commands_rx.is_closed());
+        assert!(cancelled.try_recv().is_err());
+    }
+
+    #[test]
     fn pi_requires_a_cli_and_does_not_run_the_cli_as_an_acp_server() {
         assert!(is_known("pi"));
-        assert!(AgentPool::default().adapter("pi").is_none());
+        assert!(AgentPool::default().adapter("pi", None).is_none());
         let launch = AcpAgentConfig::new("electron").arg("pi-acp.js");
         let pi = pi_adapter(&launch, std::path::Path::new("/test/bin/pi"));
         assert_eq!(pi.command(), launch.command());

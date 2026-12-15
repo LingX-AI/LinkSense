@@ -1,6 +1,7 @@
 //! JSON-RPC 2.0 over stdio: outbound line writer and request dispatch (docs/core-protocol.md).
 
 use std::sync::Arc;
+use std::{collections::HashMap, path::PathBuf};
 
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -117,6 +118,11 @@ struct TaskAgent {
 struct AgentId {
     agent: String,
 }
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ConfigureLocalClis {
+    paths: HashMap<String, PathBuf>,
+}
 /// What the app attaches to a message: images travel inline, files and folders by path.
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -197,6 +203,19 @@ async fn handle(ctx: &Arc<Ctx>, method: &str, params: Value) -> Result<Value, Rp
     let store = &ctx.store;
     let v = match method {
         "agent.list" => json!(ctx.agents.list()),
+        "agent.configure_local_clis" => {
+            // Serde also accepts positional arrays for a struct. Only named
+            // parameters are part of this privileged host call.
+            if !params.is_object() {
+                return Err(RpcError::invalid_params(agents::INVALID_PATHS));
+            }
+            let config: ConfigureLocalClis =
+                parse(params).map_err(|_| RpcError::invalid_params(agents::INVALID_PATHS))?;
+            ctx.agents
+                .configure_local_clis(config.paths)
+                .map_err(RpcError::invalid_params)?;
+            json!({})
+        }
         "project.list" => json!(store.list_projects()?),
         "project.create" => {
             let p: ProjectCreate = parse(params)?;
@@ -349,7 +368,9 @@ async fn handle(ctx: &Arc<Ctx>, method: &str, params: Value) -> Result<Value, Rp
         "agent.connect" => {
             let p: TaskAgent = parse(params)?;
             let (task, cwd) = locate(ctx, &p.task_id, &p.agent)?;
-            ctx.agents.connect(ctx, &task.id, &p.agent, &cwd);
+            let cli = ctx.agents.admit(&p.agent).map_err(RpcError::failed)?;
+            ctx.agents
+                .connect(ctx, &task.id, &p.agent, &cwd, cli.as_deref());
             json!({})
         }
         "agent.refresh_model_drafts" => {
@@ -428,6 +449,95 @@ fn task_context(ctx: &Arc<Ctx>, task_id: &str) -> Result<(Task, String), RpcErro
 mod file_context_tests {
     use super::*;
     use std::sync::Mutex;
+
+    #[tokio::test]
+    async fn managed_clis_reject_invalid_snapshots_and_preserve_history_when_unavailable() {
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let mut ctx = Arc::new(Ctx {
+            store: crate::store::Store::in_memory().unwrap(),
+            out: Outbound(tx),
+            agents: agents::AgentPool::default().with_runtimes(
+                serde_json::from_value(json!({"codex":{"command":"worker"}})).unwrap(),
+            ),
+            projectless_dir: String::new(),
+            permissions: Mutex::default(),
+            elicitations: Mutex::default(),
+        });
+        let configure = "agent.configure_local_clis";
+        let exe = std::env::current_exe().unwrap();
+        let valid = json!({"paths":{"codex":exe}});
+        assert_eq!(
+            handle(&ctx, configure, valid.clone())
+                .await
+                .unwrap_err()
+                .code,
+            -32602
+        );
+        let agents = &mut Arc::get_mut(&mut ctx).unwrap().agents;
+        *agents = std::mem::take(agents).with_managed_clis(true);
+        let initial = handle(&ctx, "agent.list", json!({})).await.ok().unwrap();
+        assert!(initial
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|s| s["available"] == false));
+        assert_eq!(handle(&ctx, configure, valid).await.ok(), Some(json!({})));
+        for invalid in [
+            json!({"paths":{"codex":"relative"}}),
+            json!({"paths":{"codex":exe.parent()}}),
+            json!({"paths":{"codex":exe.join("missing")}}),
+            json!({"paths":{"pi":exe}}),
+            json!({"paths":{"claude":exe}}),
+            json!({"paths":{"dsh":exe,"unknown":exe}}),
+            json!({"paths":{"codex":null}}),
+            json!({"paths":{}, "extra":true}),
+            json!([{"codex":exe}]),
+            json!({}),
+        ] {
+            let error = handle(&ctx, configure, invalid).await.unwrap_err();
+            assert_eq!(error.code, -32602);
+            assert_eq!(error.message, "RUNTIME_INVALID_PATHS");
+        }
+        let agents = handle(&ctx, "agent.list", json!({})).await.ok().unwrap();
+        for agent in agents.as_array().unwrap() {
+            assert_eq!(agent["available"], agent["id"] == "codex");
+        }
+        assert!(!agents
+            .to_string()
+            .contains(exe.file_name().unwrap().to_str().unwrap()));
+        let task = ctx.store.create_task(None, "report").unwrap();
+        let parts = message_parts("old".into(), vec![]).ok().unwrap();
+        let user = ctx
+            .store
+            .insert_message(&task.id, "user", Some("codex"), &parts, "done")
+            .unwrap();
+        let answer = ctx
+            .store
+            .insert_message(&task.id, "assistant", Some("codex"), &[], "done")
+            .unwrap();
+        let params = json!({"task_id":task.id});
+        let before = handle(&ctx, "chat.history", params.clone())
+            .await
+            .ok()
+            .unwrap();
+        assert!(handle(&ctx, configure, json!({"paths":{}})).await.is_ok());
+        for (method, id) in [
+            ("agent.connect", ""),
+            ("chat.send", ""),
+            ("chat.edit", user.id.as_str()),
+            ("chat.retry", answer.id.as_str()),
+        ] {
+            let params = json!({"task_id":task.id, "agent":"codex", "text":"new", "message_id":id});
+            let err = handle(&ctx, method, params).await.unwrap_err();
+            assert_eq!(err.code, -32000);
+            assert_eq!(err.message, "RUNTIME_UNAVAILABLE");
+        }
+        assert_eq!(
+            handle(&ctx, "chat.history", params).await.ok(),
+            Some(before)
+        );
+        assert!(rx.try_recv().is_err());
+    }
 
     #[tokio::test]
     async fn steer_rejects_invalid_or_inactive_requests_without_scheduling_work() {
@@ -525,6 +635,7 @@ async fn chat_send(ctx: &Arc<Ctx>, p: ChatSend) -> Result<Value, RpcError> {
     }
 
     let parts = message_parts(p.text, p.attachments)?;
+    let cli = ctx.agents.admit(&p.agent).map_err(RpcError::failed)?;
     let messages = store
         .append_turn(&task.id, &p.agent, &parts, p.handoff.as_ref())?
         .ok_or_else(|| RpcError {
@@ -541,6 +652,7 @@ async fn chat_send(ctx: &Arc<Ctx>, p: ChatSend) -> Result<Value, RpcError> {
             &task.id,
             &p.agent,
             &cwd,
+            cli.as_deref(),
             Job {
                 user_message_id: messages.user_message_id.clone(),
                 assistant_message_id: messages.assistant_message_id.clone(),
@@ -570,6 +682,7 @@ async fn chat_edit(ctx: &Arc<Ctx>, p: ChatEdit) -> Result<Value, RpcError> {
         ));
     }
     let parts = message_parts(p.text, p.attachments)?;
+    let cli = ctx.agents.admit(&p.agent).map_err(RpcError::failed)?;
 
     ctx.agents.drop_task(&task.id);
     if !store.truncate_messages_from(&task.id, &target.id)? {
@@ -583,6 +696,7 @@ async fn chat_edit(ctx: &Arc<Ctx>, p: ChatEdit) -> Result<Value, RpcError> {
         &task.id,
         &p.agent,
         &cwd,
+        cli.as_deref(),
         Job {
             user_message_id: user.id.clone(),
             assistant_message_id: assistant.id.clone(),
@@ -612,6 +726,7 @@ async fn chat_retry(ctx: &Arc<Ctx>, p: ChatRetry) -> Result<Value, RpcError> {
         .filter(|m| m.role == "user")
         .ok_or_else(|| RpcError::invalid_params("assistant message has no user prompt"))?;
     let user_message_id = user.id.clone();
+    let cli = ctx.agents.admit(&p.agent).map_err(RpcError::failed)?;
 
     ctx.agents.drop_task(&task.id);
     if !store.truncate_messages_from(&task.id, &target.id)? {
@@ -624,6 +739,7 @@ async fn chat_retry(ctx: &Arc<Ctx>, p: ChatRetry) -> Result<Value, RpcError> {
         &task.id,
         &p.agent,
         &cwd,
+        cli.as_deref(),
         Job {
             user_message_id,
             assistant_message_id: assistant.id.clone(),

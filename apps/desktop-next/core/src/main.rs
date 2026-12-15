@@ -44,6 +44,9 @@ struct Args {
     /// Native runtime workers, using LinkSense's host protocol rather than ACP.
     #[arg(long)]
     runtimes: Option<String>,
+    /// Only use CLI executables explicitly selected by the desktop host over stdio.
+    #[arg(long)]
+    managed_clis: bool,
 }
 
 /// Everything shared between request handlers and agent connections.
@@ -167,7 +170,9 @@ async fn run() -> Result<()> {
     let ctx = Arc::new(Ctx {
         store,
         out: Outbound(out_tx),
-        agents: AgentPool::new(adapters, session_profiles).with_runtimes(runtimes),
+        agents: AgentPool::new(adapters, session_profiles)
+            .with_runtimes(runtimes)
+            .with_managed_clis(args.managed_clis),
         projectless_dir: projectless_dir.to_string_lossy().into_owned(),
         permissions: Mutex::default(),
         elicitations: Mutex::default(),

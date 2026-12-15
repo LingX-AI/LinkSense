@@ -12,6 +12,27 @@ pub struct RuntimeSpec {
     pub env: HashMap<String, String>,
 }
 
+impl RuntimeSpec {
+    fn worker_command(
+        &self,
+        agent: &str,
+        cli: Option<&Path>,
+    ) -> Result<tokio::process::Command, &'static str> {
+        let mut worker = tokio::process::Command::new(&self.command);
+        worker.args(&self.args).envs(&self.env);
+        if let Some(path) = cli {
+            // Mask inherited selections as well as any static host defaults.
+            let (selected, other) = match agent {
+                "codex" => ("LINKSENSE_CODEX_BIN", "LINKSENSE_CLAUDE_BIN"),
+                "claude" => ("LINKSENSE_CLAUDE_BIN", "LINKSENSE_CODEX_BIN"),
+                _ => return Err(UNAVAILABLE),
+            };
+            worker.env_remove(other).env(selected, path);
+        }
+        Ok(worker)
+    }
+}
+
 type Pending = Arc<Mutex<HashMap<String, oneshot::Sender<Result<Value, String>>>>>;
 struct NativeClient {
     tx: mpsc::UnboundedSender<Value>,
@@ -58,14 +79,20 @@ impl Connection {
     pub(super) async fn run_native(
         &self,
         spec: &RuntimeSpec,
+        mut cli: Option<PathBuf>,
         commands: &mut mpsc::UnboundedReceiver<Command>,
         cancels: &mut mpsc::UnboundedReceiver<()>,
     ) -> Result<(), String> {
         let mut refreshing = false;
         loop {
-            match self.run_worker(spec, commands, cancels, refreshing).await? {
+            let worker = spec.worker_command(&self.agent, cli.as_deref())?;
+            match self
+                .run_worker(worker, commands, cancels, refreshing)
+                .await?
+            {
                 WorkerExit::Closed => return Ok(()),
                 WorkerExit::RefreshDraft => {
+                    cli = self.ctx.agents.admit(&self.agent)?;
                     refreshing = true;
                     self.status("starting", None);
                 }
@@ -75,14 +102,12 @@ impl Connection {
 
     async fn run_worker(
         &self,
-        spec: &RuntimeSpec,
+        mut worker: tokio::process::Command,
         commands: &mut mpsc::UnboundedReceiver<Command>,
         cancels: &mut mpsc::UnboundedReceiver<()>,
         refreshing: bool,
     ) -> Result<WorkerExit, String> {
-        let mut child = tokio::process::Command::new(&spec.command)
-            .args(&spec.args)
-            .envs(&spec.env)
+        let mut child = worker
             .current_dir(&self.cwd)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -431,6 +456,37 @@ impl Connection {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn managed_clis_scope_the_selection_to_the_matching_worker() {
+        let spec: RuntimeSpec = serde_json::from_value(json!({
+            "command": "electron", "args": ["worker.js"],
+            "env": {"KEEP":"yes", "LINKSENSE_CODEX_BIN":"old", "LINKSENSE_CLAUDE_BIN":"old"}
+        }))
+        .unwrap();
+        let exe = std::env::current_exe().unwrap();
+        for (agent, selected, other) in [
+            ("codex", "LINKSENSE_CODEX_BIN", "LINKSENSE_CLAUDE_BIN"),
+            ("claude", "LINKSENSE_CLAUDE_BIN", "LINKSENSE_CODEX_BIN"),
+        ] {
+            let cmd = spec.worker_command(agent, Some(&exe)).unwrap();
+            let worker = cmd.as_std();
+            assert_eq!(worker.get_program(), "electron");
+            assert!(worker.get_args().eq(["worker.js"]));
+            let env: HashMap<_, _> = worker
+                .get_envs()
+                .map(|(key, val)| (key.to_str().unwrap(), val))
+                .collect();
+            assert_eq!(env[selected], Some(exe.as_os_str()));
+            assert_eq!(env[other], None);
+            assert_eq!(env["KEEP"].unwrap(), "yes");
+        }
+        let legacy = spec.worker_command("codex", None).unwrap();
+        assert!(legacy
+            .as_std()
+            .get_envs()
+            .any(|(key, val)| key == "LINKSENSE_CODEX_BIN" && val.unwrap() == "old"));
+    }
 
     #[test]
     fn codex_reconnect_uses_only_a_thread_with_messages() {
