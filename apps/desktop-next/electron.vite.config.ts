@@ -6,16 +6,17 @@ import { resolve } from 'node:path'
 const fontDirectory = process.platform === 'win32' ? resolve('resources/fonts') : undefined
 
 export default defineConfig({
-  main: { plugins: [externalizeDepsPlugin({ exclude: ['@linksense/shared'] })], build: { rollupOptions: { input: {
+  main: { plugins: [externalizeDepsPlugin({ exclude: ['@linksense/shared'] })], build: { minify: 'esbuild', rollupOptions: { input: {
     index: resolve('src/main/index.ts'),
     'runtime-worker': resolve('src/main/runtime/worker.ts'),
   } } } },
-  preload: { plugins: [externalizeDepsPlugin({ exclude: ['@linksense/shared'] })], build: { rollupOptions: { input: {
+  preload: { plugins: [externalizeDepsPlugin({ exclude: ['@linksense/shared'] })], build: { minify: 'esbuild', rollupOptions: { input: {
     index: resolve('src/preload/index.ts'),
     'inline-editor': resolve('src/preload/inline-editor.ts'),
   } } } },
   renderer: {
     plugins: [react()],
+    build: { minify: 'esbuild' },
     // Keep the original font and its notice together in out/renderer on Windows only.
     publicDir: fontDirectory,
     define: {

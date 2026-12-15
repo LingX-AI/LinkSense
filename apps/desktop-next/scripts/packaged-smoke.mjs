@@ -1,10 +1,11 @@
 // Exercise the actual packaged app and native worker. Only the model response is a fixture.
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
+import { supportedLocales } from '@linksense/shared'
 import { setTimeout as delay } from 'node:timers/promises'
 import { _electron } from 'playwright'
 import { sseBrowserNavigation, sseResponse } from '../test/responsesFixture.ts'
@@ -23,6 +24,8 @@ for (const key of ['ELECTRON_RUN_AS_NODE', 'ELECTRON_RENDERER_URL', 'LINKSENSE_A
   'LINKSENSE_CORE_BIN', 'LINKSENSE_CODEX_BIN', 'LINKSENSE_COMPUTER_BIN', 'LINKSENSE_CLAUDE_BIN']) {
   delete env[key]
 }
+// Explicit missing overrides also isolate the smoke test from developer and CI PATH entries.
+for (const name of ['CODEX', 'CLAUDE', 'PI', 'DSH']) env[`LINKSENSE_${name}_BIN`] = join(root, 'not-installed')
 
 let requests = 0
 let browserUrl
@@ -88,6 +91,26 @@ try {
   await once(server, 'listening')
   const page = await launch()
   console.log('Packaged window opened with an isolated profile')
+  const resources = await app.evaluate(() => process.resourcesPath)
+  const locales = windows ? join(dirname(executablePath), 'locales')
+    : join(resources, '..', 'Frameworks', 'Electron Framework.framework', 'Resources')
+  const suffix = windows ? '.pak' : '.lproj'
+  const installed = (await readdir(locales)).filter(name => name.endsWith(suffix))
+    .map(name => name.slice(0, -suffix.length).replaceAll('_', '-').toLowerCase())
+  for (const locale of supportedLocales) {
+    const language = locale.toLowerCase()
+    assert.ok(installed.includes(language) || installed.includes(language.split('-')[0]), locale)
+  }
+  // The UI ships in the renderer bundle. No second frontend tree belongs in app.asar.
+  const duplicated = await app.evaluate(() => {
+    const { existsSync } = process.getBuiltinModule('node:fs')
+    const { join } = process.getBuiltinModule('node:path')
+    return ['react', 'mermaid', 'd3', 'react-i18next', 'react-markdown', '@openai/codex',
+      '@openai/codex-' + process.platform + '-' + process.arch,
+      '@anthropic-ai/claude-agent-sdk-' + process.platform + '-' + process.arch]
+      .filter(name => existsSync(join(process.resourcesPath, 'app.asar', 'node_modules', name, 'package.json')))
+  })
+  assert.deepEqual(duplicated, [])
   await page.evaluate(() => localStorage.setItem('linksense.language', 'zh-CN'))
   await page.reload()
   await page.locator('.task-welcome').waitFor()
@@ -110,13 +133,45 @@ try {
     await page.locator('.main-titlebar > button').click()
     await page.locator('.sidebar-titlebar button').waitFor()
   }
+  const inventory = tab => tab.evaluate(() => window.linksense.request('agent.list'))
+  const empty = await inventory(page)
+  assert.equal(empty.length, 4)
+  assert.ok(empty.every(agent => !agent.available && agent.runtime.source === 'missing'))
+  await assert.rejects(page.evaluate(() => window.linksense.request('agent.configure_local_clis', { paths: {} })),
+    /INVALID_REQUEST/)
+  const input = page.locator('.composer-area textarea')
+  await input.fill('Keep this draft')
+  assert.ok(await page.locator('.composer-area .send').isDisabled())
+  await page.locator('.task-agent-picker > button').click()
+  await page.locator('[data-trigger=task-agent-picker] [role^=menuitem]').filter({ hasText: 'Codex' }).click()
+  const setup = page.locator('dialog.runtime-setup[open]')
+  await setup.waitFor()
+  await page.keyboard.press('Escape')
+  await setup.waitFor({ state: 'hidden' })
+  assert.equal(await input.inputValue(), 'Keep this draft')
+  assert.equal((await inventory(page)).some(agent => agent.available), false)
+  await page.locator('.sidebar-settings-trigger').click()
+  await page.locator('.settings-category-list').getByRole('button', { name: '设备与权限', exact: true }).click()
+  const row = page.locator('.provider-row').filter({ hasText: 'Codex' })
+  await row.locator('button').click()
+  await setup.locator('.settings-primary').click()
+  await setup.locator('progress').waitFor()
+  await Promise.race([
+    row.getByRole('switch').waitFor({ timeout: 670_000 }),
+    setup.getByRole('alert').waitFor({ timeout: 670_000 }).then(async () => {
+      throw new Error('Runtime installation: ' + await setup.getByRole('alert').innerText())
+    }),
+  ])
+  const active = (await inventory(page)).filter(agent => agent.available)
+  assert.equal(active.length, 1)
+  assert.equal(active[0].id, 'codex')
+  assert.equal(active[0].runtime.source, 'managed')
+  console.log('Clean install, cancellation and private Codex download passed')
   if (windows) {
     const status = await page.evaluate(() => window.linksense.computerStatus())
     assert.equal(status.available, true)
     assert.equal(status.platform, 'win32')
     assert.equal(status.version, '1.4.0')
-    await page.locator('.sidebar-settings-trigger').click()
-    await page.locator('.settings-category-list').getByRole('button', { name: '设备与权限', exact: true }).click()
     await page.locator('.computer-permissions [data-permission=accessibility]').waitFor()
     const versionRow = page.locator('.computer-version')
     await versionRow.getByText(status.version, { exact: true }).waitFor()
@@ -161,10 +216,11 @@ try {
   assert.ok(browserAgent.includes('Chrome/'), 'Codex must navigate in native Chrome or Edge')
   assert.doesNotMatch(browserAgent, /HeadlessChrome|Electron/)
   assert.equal(await page.locator('.browser-panel').count(), 0)
-  console.log('Bundled Codex opened the fixture in a native browser and completed the first turn')
+  console.log('Downloaded Codex opened the fixture in a native browser and completed the first turn')
   await app.close()
   app = null
   const reopened = await launch()
+  assert.equal((await inventory(reopened)).find(item => item.id === 'codex').runtime.source, 'managed')
   await send(reopened, task.id, 2)
   assert.deepEqual(errors, [])
   console.log('Restored the same task after restart and completed the follow-up')

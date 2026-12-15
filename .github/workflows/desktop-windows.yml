@@ -44,17 +44,17 @@ jobs:
           cargo --version
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           node -e "console.log(require('electron'))"
-      - name: Package the application and its native runtimes
+      - name: Package the application without agent CLIs
         run: pnpm desktop-next:package:win
       - name: Check platform-specific behavior
         working-directory: apps/desktop-next
         run: |
           pnpm typecheck
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          node --test test/browserControl.test.ts test/claudeBinary.test.ts test/desktopFonts.test.ts test/computerStatus.test.ts test/computerGuide.test.ts test/quit.test.ts test/windowsSandbox.test.ts test/i18n.test.ts
+          node --test test/browserControl.test.ts test/claudeBinary.test.ts test/desktopFonts.test.ts test/computerStatus.test.ts test/computerGuide.test.ts test/quit.test.ts test/windowsSandbox.test.ts test/i18n.test.ts test/runtimeDiscovery.test.ts test/runtimeManager.test.ts
       - name: Install, run a local task, resume after restart and uninstall
         working-directory: apps/desktop-next
-        timeout-minutes: 8
+        timeout-minutes: 14
         run: |
           $setup = @(Get-ChildItem dist/LinkSense-*-x64.exe)
           if ($setup.Count -ne 1) { throw 'Expected one Windows installer' }
@@ -67,9 +67,8 @@ jobs:
           $dir = Split-Path -Parent $exe
           $resources = Join-Path $dir 'resources'
           $bin = Join-Path $resources 'app.asar.unpacked/node_modules/@openai/codex-win32-x64/vendor/x86_64-pc-windows-msvc/bin/codex.exe'
-          if (!(Test-Path $bin) -or !(Test-Path "$resources/linksense-core.exe")) { throw 'Missing native runtime' }
-          & $bin --version
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if (Test-Path $bin) { throw 'Codex must be installed on demand' }
+          if (!(Test-Path "$resources/linksense-core.exe")) { throw 'Missing LinkSense core' }
           & "$resources/computer/bin/agent-desktop.exe" --version
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           node scripts/packaged-smoke.mjs "$exe"

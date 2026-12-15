@@ -4,7 +4,7 @@ The LinkSense Electron/React desktop app, derived from OpenYak's Apache-2.0
 application and core. It does not wrap LinkSense Web and is the only desktop
 implementation; the earlier Go app in `apps/desktop` was removed on 2026-12-11.
 
-The desktop owns local navigation and the native Codex App Server runtime.
+The desktop owns local navigation and launches compatible local agent CLIs.
 LinkSense API/Runner remains the authority for identity, cloud conversations,
 cloud harness selection, model credentials, and audit.
 
@@ -35,9 +35,9 @@ pnpm desktop-next:package:win
 ```
 
 The per-user NSIS installer in `apps/desktop-next/dist` includes the Rust Core,
-Codex, Computer Use, and the original OPPO Sans font and notice. It registers
+Computer Use, and the original OPPO Sans font and notice. It registers
 the browser sign-in callback for the current user. Uninstalling leaves local
-tasks and settings intact. Claude Code remains an optional separate install.
+tasks, downloaded tools and settings intact.
 Press Alt to access the Windows application menu.
 
 **Settings → Device & permissions** reads Codex's Windows sandbox readiness.
@@ -52,10 +52,10 @@ use **Check again** if a capability is unavailable. The macOS permission
 helper is only included in Mac builds.
 
 The Windows desktop workflow installs the EXE on a clean runner, verifies
-the callback registration and bundled executables, then uninstalls it.
+the callback registration and on-demand Codex installation, then uninstalls it.
 To exercise either installed client from this directory, run
 `node scripts/packaged-smoke.mjs "<path to LinkSense executable>"`. The test
-uses a temporary profile, a project with a Unicode path, and a loopback
+needs network access for the pinned CLI. It uses a temporary profile, a project with a Unicode path and a loopback
 Responses fixture to check real Codex turns across a restart.
 
 ### Desktop typography
@@ -106,6 +106,15 @@ swift test --package-path native/permission-guide --disable-xctest --force-resol
 
 ### Local model sources
 
+No agent CLI is inside the installer. The desktop checks local commands first.
+Choose a missing or incompatible agent in a new draft or **Device & permissions**
+to review the version, source and size. Approval downloads Codex or Pi from
+GitHub Releases (Codex can also use the identical npm archive), or Claude Code
+from Anthropic. LinkSense verifies pinned SHA-256 digests before activating a
+private copy under the desktop data directory. Cancellation leaves the draft
+and existing installations intact. Use DeepSeek Harness Desktop to install
+its account command as described below. Cloud tasks need no local CLI.
+
 Enable Codex, Claude Code, DeepSeek Harness or Pi in **Settings → Device & permissions**.
 Choose the default for new local tasks in **Settings → Models**. The agent menu
 beside the location picker overrides that default for one draft. Existing
@@ -116,13 +125,13 @@ configuration and refreshes prepared drafts without sending any messages.
   by the selected custom gateway. With neither override, the desktop reads
   the user CLI's model, reasoning effort, catalog path and compatible endpoint
   from `$CODEX_HOME/config.toml` (by default `~/.codex/config.toml`).
-  The bundled app server lists visible models. Its private home stays separate
+  The selected app server lists visible models. Its private home stays separate
   from CLI credentials, sessions, approvals, hooks and MCP configuration.
 - Claude Code uses the installed CLI's `CLAUDE_CONFIG_DIR` (by default
   `~/.claude`). Its own settings, login and project rules apply. The picker
   groups aliases that resolve to the same model and respects fixed effort.
   The LinkSense server relay and custom Responses gateways apply to Codex.
-- Pi is off by default. Install the `pi` CLI separately, configure its provider
+- Pi is off by default. Choose a compatible local or downloaded CLI, configure its provider
   and sign in, then rescan and enable Pi. The bundled [pi-acp](https://github.com/svkozak/pi-acp)
   adapter connects to that CLI for model selection and session resume. Pi can
   run commands without asking for confirmation. Use it only in trusted projects.
@@ -169,6 +178,10 @@ after building to exercise this flow with an isolated home and local MCP fixture
 
 ## Implemented slice
 
+- Work and Code share tasks, drafts, execution location and approvals. The two
+  title bar icons switch the workspace. Code surfaces project and review actions.
+  Use Cmd/Ctrl+K to find tasks, projects and destinations, including with the
+  sidebar hidden. Cmd/Ctrl+/ shows the shortcuts.
 - Isolated `CODEX_HOME` and runtime home under the desktop userData directory.
 - LinkSense instance validation, minimum desktop version check, PKCE login, and
   encrypted refresh-session storage in the Electron main process.
@@ -182,13 +195,14 @@ after building to exercise this flow with an isolated home and local MCP fixture
   before sending the first message. Switching locations moves draft text only.
   After relaunch, reselect attachments before sending. Cloud drafts are scoped
   to the signed-in account and instance. Local history stays on this computer.
-- New cloud conversations use the instance default (Codex, Pi or DeepSeek
-  Harness). A change during creation requires a draft review before upload.
+- New cloud conversations use the instance default (Codex, Pi, DeepSeek
+  Harness or Claude Agent). Claude requires the matching server, Runner package
+  and a compatible model. A change during creation requires a draft review before upload.
   Existing conversations retain their assigned agent. Older records without
   an agent use Codex.
 - Running Codex tasks and ordinary cloud Pi turns accept text guidance.
   When guidance is unavailable the draft stays editable.
-- Cloud Codex tasks can use enabled skills. All three cloud agents support
+- Cloud Codex tasks can use enabled skills. All four cloud agents support
   knowledge bases. Standard apps open cloud conversations. Interactive apps
   open in the current workspace.
 - The preview panel renders CSV, TSV and XLSX in a worker on demand. Reviews
@@ -235,7 +249,7 @@ after building to exercise this flow with an isolated home and local MCP fixture
   screen or suspending the machine cancels pending browser actions, revokes
   computer approvals and closes the task's computer tool process.
   Quitting while local tasks are running requires confirmation.
-- Packaged macOS ARM64 and Windows x64 applications with the LinkSense core, Codex runtime,
+- Packaged macOS ARM64 and Windows x64 applications with the LinkSense core,
   Browser Use dependencies, and Computer Use runtime bundled.
 
 Local tasks use this computer's Codex home and Core database. To continue them

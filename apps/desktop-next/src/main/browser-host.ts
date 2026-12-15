@@ -1,7 +1,7 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { randomUUID } from 'node:crypto'
-import { chromium, type Browser, type BrowserContext } from 'playwright'
-import { createConnection } from '@playwright/mcp'
+import type { Browser, BrowserContext } from 'playwright'
+import type { createConnection } from '@playwright/mcp'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import type { StdioServerParameters } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { Server } from '@modelcontextprotocol/sdk/server/index.js'
@@ -48,6 +48,7 @@ class TaskBrowser {
     // Playwright MCP calls this factory lazily, on the first tool invocation.
     const signal = this.activeCall
     if (!signal) throw new Error('No active browser request')
+    const { chromium } = await import('playwright')
     signal.throwIfAborted()
     const browser = await chromium.launch({ ...taskBrowserTarget(), headless: false, chromiumSandbox: true })
     try {
@@ -77,6 +78,7 @@ class TaskBrowser {
 
   private async client(): Promise<Client> {
     this.clientPromise ??= (async () => {
+      const { createConnection } = await import('@playwright/mcp')
       this.official = await createConnection({
         outputDir: join(this.cwd, '.playwright-mcp'),
         capabilities: ['core', 'vision'], sharedBrowserContext: true }, () => this.context())
