@@ -58,11 +58,13 @@ async function planFixture(t, host) {
   const file = (name, body) => writeFileSync(path.join(dir, name), "#!/bin/sh\n" + body + "\n", { mode: 0o700 })
   file("uname", 'case "$1" in -s) echo "$OS" ;; -m) echo x86_64 ;; esac')
   file("id", '[ "$OS" = Linux ] && echo 0 || echo ' + (process.getuid() || 501))
-  file("ss", "exit 0")
+  file("ss", 'if [ -n "$LISTENER_PORT" ]; then echo "LISTEN 0 4 127.0.0.1:$LISTENER_PORT 0.0.0.0:* fixture-marker"; fi')
   file("df", 'printf "header\\nfs 0 0 33554432 0 /\\n"')
   file("docker", `
 echo "$*" >> "$DIR/calls"
 case "$1:$2:$3" in
+  ps:--filter:publish=*) if [ "$3" = "publish=$CONTAINER_PORT" ]; then echo "fixture-id fixture-marker"; fi ;;
+  inspect:--format:*) echo foreign ;;
   info::|ps:*|volume:ls:*|network:ls:*) ;;
   info:--format:'{{.OSType}}') echo linux ;;
   info:--format:'{{.Architecture}}') echo x86_64 ;;
@@ -79,6 +81,7 @@ case "$1:$2:$3" in
   *) echo unexpected >> "$DIR/calls"; exit 65 ;;
 esac`)
   file("curl", `
+echo curl >> "$DIR/calls"
 while [ "$#" -gt 2 ]; do shift; done
 [ "$1" = -o ] || exit 22
 case "$2" in
@@ -115,7 +118,48 @@ for (const host of ["Linux", "Darwin"]) {
       host === "Linux" ? "images 10 11" : "images 12 13", host === "Linux" ? "storage 32768 11904" : "deferred storage",
     ])
   })
+
+  test(`${host} manager plan honors the requested port and origin and only auto-selects when both are blank`, async t => {
+    const env = await planFixture(t, host)
+    const preview = options => host === "Linux" ? linuxPreview({ ...env, ...options }, 7000) : run([installer, "--plan"], { ...env, ...options })
+    const origin = "https://fixture-marker.example:8443"
+    const custom = { LINKSENSE_HTTP_PORT: "19090", LINKSENSE_PUBLIC_BASE_URL: origin }
+    for (const conflict of [
+      { LINKSENSE_HTTP_PORT: "19090", CONTAINER_PORT: "19090" },
+      { LINKSENSE_PUBLIC_BASE_URL: origin, LISTENER_PORT: "18081" },
+      { ...custom, LISTENER_PORT: "19090" },
+    ]) {
+      const result = preview(conflict)
+      assert.equal(result.status, 1, result.stderr)
+      assert.equal(result.events.at(-1), "failure port")
+      assert.doesNotMatch(result.events.join("\n"), /fixture-marker|^port /mu)
+      assert.doesNotMatch(readFileSync(path.join(env.DIR, "calls"), "utf8"), /^curl$/mu)
+    }
+    for (const [options, port] of [[custom, "19090"], [{ CONTAINER_PORT: "18081", LISTENER_PORT: "18082" }, "18083"]]) {
+      const result = preview(options)
+      assert.equal(result.status, 0, result.stderr)
+      assert.deepEqual(result.events.filter(line => line.startsWith("port ")), ["port " + port])
+      assert.doesNotMatch(result.events.join("\n"), /fixture-marker|failure/u)
+    }
+  })
 }
+
+test("manager rejects malformed public origins before locking, preflight or downloads in preview and execution", async t => {
+  const env = await planFixture(t, "Darwin")
+  for (const origin of [
+    "https://fixture-marker.example\nhttps://other.example", "https://fixture-marker.example\n",
+    "ftp://fixture-marker.example", "https://user:fixture-marker@example.org", "https://example.org/fixture-marker",
+    "https://example.org?fixture-marker", "https://example.org#fixture-marker", "https://example.org:0", "http://[::1]:65536",
+  ]) {
+    for (const args of [["--plan"], []]) {
+      const result = run([installer, ...args], { ...env, LINKSENSE_PUBLIC_BASE_URL: origin })
+      assert.equal(result.status, 1, result.stderr)
+      assert.equal(result.events.at(-1), "failure invalid_config")
+      assert.doesNotMatch(result.events.join("\n") + result.stderr, /fixture-marker/u)
+      assert.equal(existsSync(path.join(env.DIR, "calls")), false)
+    }
+  }
+})
 
 function linuxPreview(env, availableMiB) {
   // Exercise the same Linux memory reader on machines without /proc.

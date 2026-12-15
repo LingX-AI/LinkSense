@@ -187,6 +187,16 @@ func (m *managerUI) details(width int) []string {
 	info, warn := m.style("36", "◇"), m.style("1;33", "!")
 	ok, failed := m.style("1;32", "✓"), m.style("1;31", "✗")
 	if code := m.setupProblem(); code != "" {
+		if code == "port" {
+			port := "18081–18100"
+			if m.target.Port != 0 {
+				port = fmt.Sprint(m.target.Port)
+			} else if m.target.PublicURL != "" {
+				port = "18081"
+			}
+			add(warn, m.style("1", "TCP "+port)+"  "+advice("port").get(m.lang))
+			return rows
+		}
 		if title, known := dockerIssues[code]; known {
 			if m.target.Action == "doctor" {
 				// Only the local Doctor checks these prerequisites in order.
@@ -410,6 +420,9 @@ func (m *managerUI) View() tea.View {
 	if m.language.open {
 		return m.languageView(brand, width, height)
 	}
+	if m.settings != nil {
+		return m.settingsView(brand, width, height)
+	}
 	header := brand + "  " + m.style("1", title)
 	key := m.style("1;36", "L")
 	lang := key + " " + m.text("language") + " · " + m.lang
@@ -433,7 +446,12 @@ func (m *managerUI) View() tea.View {
 		rows = append(rows, brand+" "+lang+" "+strings.ReplaceAll(indicator, " ", ""), m.style("1", title))
 	}
 	if m.screen == menu {
-		rows = append(rows, m.overviewLines(width, height-len(rows)-3)...)
+		space := height - len(rows) - 3
+		if m.canEditInstall() && space >= 2 {
+			rows = append(rows, m.installSummary())
+			space--
+		}
+		rows = append(rows, m.overviewLines(width, space)...)
 		if height-len(rows) > len(m.actions)+5 {
 			rows = append(rows, "")
 		}
@@ -489,7 +507,13 @@ func (m *managerUI) View() tea.View {
 				footer = m.text("retry")
 			}
 		}
+		if m.canEditInstall() {
+			footer = "e " + m.text("editSettings") + "  " + footer
+		}
 		body := m.details(width)
+		if m.screen == confirm && m.target.Action == "install" && m.target.PublicURL != "" {
+			body = append(strings.Split(ansi.Wrap("  ↗  "+m.target.PublicURL, width, ""), "\n"), body...)
+		}
 		avail := height - len(rows) - 1
 		if buttons != "" {
 			avail--

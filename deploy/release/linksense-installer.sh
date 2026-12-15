@@ -702,7 +702,7 @@ check_port() {
     if { [ "$ACTION" = repair ] || [ "$ACTION" = upgrade ] || [ -f "$INSTALL_DIR/install.pending" ] || [ -f "$INSTALL_DIR/install-state.env" ]; } && [ "$project" = linksense ]; then
       own_container=true
     else
-      fail "TCP $HTTP_PORT is published by another container: $occupied_container. Stop or reconfigure it manually, then retry."
+      fail "TCP $HTTP_PORT is published by another container: $occupied_container. Stop or reconfigure it manually, then retry." port
     fi
   fi
 
@@ -717,7 +717,7 @@ check_port() {
     listener=$(awk -v port=":$port_hex" '$2 ~ port "$" && $4 == "0A" { print; exit }' /proc/net/tcp /proc/net/tcp6 2>/dev/null || true)
   fi
   if [ -n "${listener:-}" ] && [ "$own_container" != true ]; then
-    fail "TCP $HTTP_PORT is already in use: $listener"
+    fail "TCP $HTTP_PORT is already in use: $listener" port
   fi
 }
 
@@ -1151,6 +1151,7 @@ random_hex() {
 
 validate_http_origin() {
   origin_value=$1
+  case "$origin_value" in *[[:space:]]*) fail "The public URL must be a single HTTP(S) origin." ;; esac
   printf '%s' "$origin_value" | grep -Eq '^https?://(\[[0-9A-Fa-f:]+\]|[A-Za-z0-9.-]+)(:[0-9]{1,5})?$' || fail "The public URL must be an HTTP(S) origin without credentials, path, query, or fragment."
   origin_authority=${origin_value#*://}
   case "$origin_authority" in
@@ -2956,6 +2957,10 @@ convert_action() {
   log "Pre-conversion database backup: $UPGRADE_BACKUP_URI"
   log "Open: $LINKSENSE_PUBLIC_BASE_URL"
 }
+
+if [ "${LINKSENSE_MANAGER_EVENTS:-}" = 1 ] && [ "$ACTION" = install ] && [ -n "${LINKSENSE_PUBLIC_BASE_URL:-}" ]; then
+  case "${1:-}" in --plan|'') validate_http_origin "${LINKSENSE_PUBLIC_BASE_URL%/}" ;; esac
+fi
 
 case "${1:-}" in
   --plan)

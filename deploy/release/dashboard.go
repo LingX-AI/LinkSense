@@ -60,6 +60,9 @@ func actionsFor(instance event) []request {
 
 func (m *managerUI) setInstance(e event) {
 	previous := m.actions[m.selection]
+	if e.Code != "fresh" {
+		m.settings = nil
+	}
 	if m.screen == confirm && (e.Version != m.instance.Version || e.Edition != m.instance.Edition ||
 		e.Port != m.instance.Port || e.Address != m.instance.Address || e.Code != m.instance.Code) {
 		m.screen, m.approve = menu, false
