@@ -185,6 +185,98 @@ test("events stay off by default and a missing observer cannot interrupt the ope
   assert.equal(closed.stdout.trim(), "finished")
 })
 
+const stageFunctions = ["log", "format_duration", "log_stage"]
+const stageSetup = `
+PROGRAM=LinkSense
+INSTALL_STARTED_EPOCH=
+STAGE_TIMING_NAME=
+STAGE_TIMINGS=
+trap 'exit 130' HUP INT TERM`
+
+test("a late cancellation from a slow manager cannot interrupt protected stages or disable child signals", t => {
+  const dir = directory(t)
+  for (const [action, stage, signal, mode, status] of [
+    ["upgrade", "4/9", "TERM", "1", 130],
+    ["upgrade", "5/9", "TERM", "1", 0],
+    ["convert", "7/9", "INT", "1", 0],
+    ["repair", "5/7", "HUP", "1", 0],
+    ["install", "5/7", "TERM", "1", 0],
+    ["upgrade", "5/9", "TERM", "", 130],
+  ]) {
+    const result = shell(`${stageSetup}
+exec 3>"$DIR/events"
+total=\${STAGE#*/}
+log_stage "Stage 4/$total: download"
+log_stage "Stage $STAGE: current"
+# The manager is still processing the first event when it sends cancellation.
+if [ "$LINKSENSE_MANAGER_EVENTS" = 1 ]; then
+  read -r first < "$DIR/events"
+  [ "$first" = "stage 4 $total" ]
+fi
+kill "-$SIGNAL" "$$"
+child_status=0
+sh -c 'trap "exit 73" "$SIGNAL"; kill "-$SIGNAL" "$$"; exit 1' || child_status=$?
+[ "$child_status" -eq 73 ]`, { ACTION: action, STAGE: stage, SIGNAL: signal, DIR: dir, LINKSENSE_MANAGER_EVENTS: mode }, stageFunctions)
+    assert.equal(result.status, status, `${action} ${stage} ${signal}: ${result.stderr}`)
+  }
+})
+
+test("manager repair protects the first configuration write but still allows cancelling the download", t => {
+  const dir = directory(t)
+  writeFileSync(path.join(dir, "install-state.env"), "")
+  for (const [when, status] of [["download", 130], ["write", 0]]) {
+    const result = shell(`${stageSetup}
+verify_private_file() { :; }
+load_strict_env() {
+  STATE_FORMAT=2 STATE_EDITION=core STATE_PLATFORM=linux-amd64 STATE_RELEASE_VERSION=v0.3.16
+  STATE_MANIFEST_SHA256=$MANIFEST_SHA256 STATE_INSTALL_DIR=$INSTALL_DIR
+}
+require_loaded_keys() { :; }
+load_runtime_env() { LINKSENSE_EDITION=$STATE_EDITION LINKSENSE_VERSION=$STATE_RELEASE_VERSION; }
+validate_resource_budget() { :; }
+verify_existing_volumes() { :; }
+release_base() { :; }
+fetch_manifest() { :; }
+check_full_cpu() { :; }
+fetch_release_resources() { :; }
+pull_release_images() { if [ "$WHEN" = download ]; then kill -TERM "$$"; fi; }
+write_and_activate_runtime_env() { kill -TERM "$$"; }
+install_resources() { echo "resources written"; exit 0; }
+repair_action`, {
+      ACTION: "repair", WHEN: when, EDITION: "core", LINKSENSE_PLATFORM: "linux-amd64", INSTALL_DIR: dir, MANIFEST_SHA256: digest,
+    }, [...stageFunctions, "repair_action"])
+    assert.equal(result.status, status, result.stderr)
+    assert.equal(result.events.at(-1), when === "download" ? "stage 4 7" : "stage 5 7")
+    assert.equal(result.stdout.includes("resources written"), when === "write")
+  }
+})
+
+test("Full readiness keeps the manager cancellation guard and returns the real probe status", t => {
+  for (const status of [0, 45]) {
+    const result = shell(`${stageSetup}
+log_stage "Stage 6/7: readiness"
+service_snapshot() { echo healthy; }
+date() { if [ -f "$TMP_ROOT/window" ]; then echo 140; else echo 100; fi; }
+sleep() { touch "$TMP_ROOT/window"; }
+run_full_release_probe() {
+  i=0
+  while [ ! -f "$TMP_ROOT/window" ]; do
+    i=$((i + 1))
+    [ "$i" -le 100 ] || return 12
+    /bin/sleep 0.01
+  done
+  /bin/sleep 0.05
+  kill -TERM "$$"
+  /bin/sleep 0.05
+  return "$PROBE_STATUS"
+}
+verify_service_stability
+kill -TERM "$$"`, { ACTION: "install", EDITION: "full", TMP_ROOT: directory(t), PROBE_STATUS: String(status) },
+    [...stageFunctions, "verify_service_stability"])
+    assert.equal(result.status, status, result.stderr)
+  }
+})
+
 test("a disconnected event reader cannot interrupt execution or leak events to stdout", t => {
   const result = shell(`mkfifo "$DIR/events"
 head -n 1 "$DIR/events" > "$DIR/seen" &

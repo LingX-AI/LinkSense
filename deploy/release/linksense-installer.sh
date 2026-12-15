@@ -264,8 +264,12 @@ verify_service_stability() {
       run_full_release_probe
     ) &
     FULL_PROBE_PID=$!
-    trap 'exit 130' HUP INT TERM
-    [ "$probe_interrupted" = false ] || exit 130
+    if [ "${LINKSENSE_MANAGER_EVENTS:-}" = 1 ]; then
+      trap ':' HUP INT TERM
+    else
+      trap 'exit 130' HUP INT TERM
+      [ "$probe_interrupted" = false ] || exit 130
+    fi
   fi
   host_text observing_services 30 >&2
   stability_deadline=$(($(date +%s) + 30))
@@ -273,7 +277,13 @@ verify_service_stability() {
     stability_now=$(date +%s)
     if [ -n "${FULL_PROBE_PID:-}" ] && { [ "$stability_now" -ge "$stability_deadline" ] || ! kill -0 "$FULL_PROBE_PID" 2>/dev/null; }; then
       # The probe can outlast the window. Always sample again after it succeeds.
-      wait "$FULL_PROBE_PID" || exit "$?"
+      # A caught signal also interrupts wait. Ignore it only for this builtin,
+      # so commands launched afterwards still receive their normal signals.
+      probe_status=0
+      if [ "${LINKSENSE_MANAGER_EVENTS:-}" = 1 ]; then trap '' HUP INT TERM; fi
+      wait "$FULL_PROBE_PID" || probe_status=$?
+      if [ "${LINKSENSE_MANAGER_EVENTS:-}" = 1 ]; then trap ':' HUP INT TERM; fi
+      [ "$probe_status" -eq 0 ] || exit "$probe_status"
       FULL_PROBE_PID=
       rm -f "$HOST_TRANSFER_ACTIVE_FILE"
       HOST_TRANSFER_ACTIVE_FILE=
@@ -481,8 +491,13 @@ log_stage() {
   LAST_STAGE=$1
   if [ "${LINKSENSE_MANAGER_EVENTS:-}" = 1 ] && [ "$ACTION" != resume ]; then
     manager_step=${1#Stage }
+    manager_step=${manager_step%%[/:]*}
+    # A slow event reader may still send a cancellation for a previous stage.
+    # Catch it at the source before starting protected work, without passing
+    # ignored signals to child commands.
+    case "$manager_step" in [5-9]) trap ':' HUP INT TERM ;; esac
     case "$ACTION" in upgrade|convert) manager_total=9 ;; *) manager_total=7 ;; esac
-    host_event stage "${manager_step%%[/:]*}" "$manager_total"
+    host_event stage "$manager_step" "$manager_total"
   fi
   NOW_EPOCH=$(date +%s 2>/dev/null) || NOW_EPOCH=${STAGE_TIMING_EPOCH:-0}
   if [ -z "$INSTALL_STARTED_EPOCH" ]; then
@@ -2645,10 +2660,10 @@ repair_action() {
   log_stage "Stage 4/7: download immutable images and edition assets."
   pull_release_images
   verify_existing_volumes
+  log_stage "Stage 5/7: repair edition assets without replacing data volumes."
   write_and_activate_runtime_env
   install_resources
   compose config --quiet
-  log_stage "Stage 5/7: repair edition assets without replacing data volumes."
   publish_tokenizer
   ensure_full_host_map_count
   log_stage "Stage 6/7: recreate services and run readiness checks."
