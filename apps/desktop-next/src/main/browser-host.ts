@@ -1,6 +1,6 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { randomUUID } from 'node:crypto'
-import { chromium, type Browser, type BrowserContext, type Page, type CDPSession, type Dialog } from 'playwright'
+import { chromium, type Browser, type BrowserContext } from 'playwright'
 import { createConnection } from '@playwright/mcp'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import type { StdioServerParameters } from '@modelcontextprotocol/sdk/client/stdio.js'
@@ -10,131 +10,72 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import { CallToolRequestSchema, ListToolsRequestSchema, ListRootsRequestSchema } from '@modelcontextprotocol/sdk/types.js'
 import { pathToFileURL } from 'node:url'
 import { join } from 'node:path'
-import type { BrowserCommand, BrowserFrame, BrowserState } from '../shared/browser'
 import { BrowserControl, browserUrl, taskBrowserTarget } from './browser-control.ts'
 import { ComputerSession, DeviceAvailability } from './computer-mcp.ts'
 
-interface PageEntry {
-  page: Page
-  cdp?: CDPSession
-  watch?: { width: number; height: number; dpr: number }
-  title: string
-  dialog?: Dialog
-}
-
-/** Dedicated Chromium, no Electron debug port, preload, or shared user profile. */
+/** One task owns one isolated, visible browser. Tool discovery never opens it. */
 class TaskBrowser {
   readonly token = randomUUID()
-  readonly control = new BrowserControl(() => this.publish())
-  readonly pages = new Map<string, PageEntry>()
-  readonly connections = new Map<string, StreamableHTTPServerTransport>()
-  private computerConnections = new Map<string, StreamableHTTPServerTransport>()
+  private readonly control: BrowserControl
+  private readonly connections = new Map<string, StreamableHTTPServerTransport>()
+  private readonly computerConnections = new Map<string, StreamableHTTPServerTransport>()
   private browser?: Browser
-  private contextPromise?: Promise<BrowserContext>
+  private closing: Promise<void> = Promise.resolve()
+  private activeCall?: AbortSignal
   private clientPromise?: Promise<Client>
   private official?: Awaited<ReturnType<typeof createConnection>>
-  private watching: string | null = null
-  private activePageId: string | null = null
-  private closed = false
-  private error?: string
-  private watchSequence = 0
-  readonly taskId: string
-  readonly cwd: string
+  private readonly cwd: string
   readonly computer: ComputerSession | null
-  private emit: (state: BrowserState) => void
-  private frame: (frame: BrowserFrame) => void
-  constructor(taskId: string, cwd: string, emit: (state: BrowserState) => void,
-    frame: (frame: BrowserFrame) => void, computer: ComputerSession | null) {
-    this.taskId = taskId
+
+  constructor(cwd: string, device: DeviceAvailability, computer: ComputerSession | null) {
     this.cwd = cwd
-    this.emit = emit
-    this.frame = frame
+    this.control = new BrowserControl(device)
     this.computer = computer
   }
 
-  state(): BrowserState {
-    const pending = [...this.pages].find(([, entry]) => entry.dialog)
-    const dialog = pending?.[1].dialog
-    return { taskId: this.taskId, control: this.control.mode, activePageId: this.activePageId,
-      pages: [...this.pages].map(([id, { page, title }]) => ({ id, title, url: page.url() })), error: this.error,
-      ...(dialog && pending ? { dialog: { pageId: pending[0], type: dialog.type(), message: dialog.message(), defaultValue: dialog.defaultValue() } } : {}) }
-  }
-  publish() { if (!this.closed) this.emit(this.state()) }
-
-  private context(): Promise<BrowserContext> {
-    this.contextPromise ??= (async () => {
-      const browser = await chromium.launch({ ...taskBrowserTarget(), headless: true, chromiumSandbox: true })
-      this.browser = browser
-      if (this.closed) { await browser.close(); throw new Error('Browser session closed') }
-      const context = await browser.newContext({ viewport: { width: 1100, height: 800 },
-        deviceScaleFactor: 2, acceptDownloads: false, serviceWorkers: 'block' })
-      this.error = undefined
-      context.on('close', () => {
-        if (this.browser === browser) { this.browser = undefined; this.contextPromise = undefined }
-        void browser.close().catch(() => {})
+  private closeWindow(): Promise<void> {
+    const browser = this.browser
+    if (browser) {
+      this.browser = undefined
+      this.closing = browser.close().catch(() => {
+        if (browser.isConnected()) console.warn('[main] Unable to close task browser')
       })
-      await context.route('**/*', async route => {
-        const protocol = new URL(route.request().url()).protocol
-        if (['http:', 'https:'].includes(protocol)) await route.continue()
-        else await route.abort()
-      })
-      context.on('page', page => this.addPage(page))
-      browser.on('disconnected', () => {
-        if (!this.closed && this.browser === browser) {
-          this.contextPromise = undefined
-          this.browser = undefined
-          this.error = 'Browser disconnected. Open a new browser tab to retry.'
-          this.publish()
-        }
-      })
-      return context
-    })().catch(error => {
-      this.error = `Browser unavailable: ${String(error)}`
-      this.contextPromise = undefined
-      this.publish()
-      throw error
-    })
-    return this.contextPromise
-  }
-
-  private addPage(page: Page) {
-    const id = randomUUID()
-    this.pages.set(id, { page, title: 'New tab' })
-    this.activePageId = id
-    page.on('dialog', dialog => {
-      const entry = this.pages.get(id)
-      if (!entry) return
-      entry.dialog = dialog
-      const accept = dialog.accept.bind(dialog)
-      const dismiss = dialog.dismiss.bind(dialog)
-      const clear = () => { if (entry.dialog === dialog) { entry.dialog = undefined; this.publish() } }
-      dialog.accept = async text => { await accept(text); clear() }
-      dialog.dismiss = async () => { await dismiss(); clear() }
-      this.publish()
-    })
-    const update = async () => {
-      const entry = this.pages.get(id)
-      if (!entry || page.isClosed()) return
-      entry.title = await page.title().catch(() => '') || 'New tab'
-      this.publish()
     }
-    page.on('domcontentloaded', () => { void update() })
-    page.on('framenavigated', frame => {
-      if (frame === page.mainFrame()) { this.activePageId = id; void update() }
-    })
-    page.on('close', () => {
-      this.pages.delete(id)
-      if (this.activePageId === id) this.activePageId = [...this.pages.keys()].at(-1) ?? null
-      if (this.watching === id) this.watching = null
-      this.publish()
-    })
-    // Playwright's public bringToFront is the shared selection boundary.
-    const bringToFront = page.bringToFront.bind(page)
-    page.bringToFront = async () => { await bringToFront(); this.activePageId = id; this.publish() }
-    this.publish()
+    return this.closing
   }
 
-  async client(): Promise<Client> {
+  private async context(): Promise<BrowserContext> {
+    // Playwright MCP calls this factory lazily, on the first tool invocation.
+    const signal = this.activeCall
+    if (!signal) throw new Error('No active browser request')
+    signal.throwIfAborted()
+    const browser = await chromium.launch({ ...taskBrowserTarget(), headless: false, chromiumSandbox: true })
+    try {
+      signal.throwIfAborted()
+      this.browser = browser
+      browser.once('disconnected', () => {
+        if (this.browser === browser) this.browser = undefined
+      })
+      // A private context keeps the user's daily profile out of the task.
+      // Let the native window control the viewport and display density.
+      const context = await browser.newContext({ viewport: null, acceptDownloads: false, serviceWorkers: 'block' })
+      await context.route('**/*', route => {
+        const url = new URL(route.request().url())
+        return ['http:', 'https:'].includes(url.protocol) && !url.username && !url.password
+          ? route.continue() : route.abort()
+      })
+      context.on('page', page => page.once('close', () => {
+        if (this.browser === browser && !context.pages().length) void this.closeWindow()
+      }))
+      signal.throwIfAborted()
+      return context
+    } catch (error) {
+      await browser.close().catch(() => {})
+      throw error
+    }
+  }
+
+  private async client(): Promise<Client> {
     this.clientPromise ??= (async () => {
       this.official = await createConnection({
         outputDir: join(this.cwd, '.playwright-mcp'),
@@ -174,156 +115,44 @@ class TaskBrowser {
 
   private async registerBrowserTools(proxy: Server) {
     const client = await this.client()
-    // Official schemas and descriptions are forwarded unchanged. No tool-name guessing.
     proxy.setRequestHandler(ListToolsRequestSchema, () => client.listTools())
     proxy.setRequestHandler(CallToolRequestSchema, async (request, extra) => {
       try {
-        return await this.control.run(async () => {
-          const result = await client.callTool(request.params, undefined, { timeout: 120_000, signal: extra.signal }).catch(async error => {
-            // A transport timeout is not proof that the operation stopped.
-            // Close its isolated browser before releasing the takeover barrier.
-            await this.browser?.close().catch(() => {})
+        const { name, arguments: args } = request.params
+        const url = args?.url
+        if (name === 'browser_navigate' || (name === 'browser_tabs' && args?.action === 'new' && url !== undefined)) {
+          if (typeof url !== 'string') throw new Error('Missing browser URL')
+          browserUrl(url)
+        }
+        return await this.control.run(async signal => {
+          // The final native tab can disappear before MCP has disposed its
+          // backend. Wait for disconnection instead of replaying a navigation.
+          await this.closing
+          signal.throwIfAborted()
+          this.activeCall = signal
+          try {
+            const result = await client.callTool(request.params, undefined, { timeout: 120_000, signal })
+            // The MCP factory delegates disposal of a supplied context to its owner.
+            if (name === 'browser_close' && !result.isError) await this.closeWindow()
+            return result
+          } catch (error) {
+            // A transport timeout or cancellation is not proof the browser stopped.
+            await this.closeWindow()
             throw error
-          })
-          this.publish()
-          return result
-        })
+          } finally {
+            this.activeCall = undefined
+          }
+        }, extra.signal)
       } catch (error) { return { isError: true, content: [{ type: 'text', text: String(error) }] } }
     })
   }
 
-  private page(id: string): Page {
-    const page = this.pages.get(id)?.page
-    if (!page || page.isClosed()) throw new Error('Browser tab is closed')
-    return page
-  }
-  async command(command: BrowserCommand) {
-    if (command.type === 'takeover') { this.control.takeOver(); return }
-    if (command.type === 'resume') {
-      this.control.requireUser()
-      if (this.watching) {
-        // Public Playwright MCP tab contract; keep its current tab aligned with
-        // the user-selected page before allowing the agent to run again.
-        const index = [...this.pages.keys()].indexOf(this.watching)
-        const result = await (await this.client()).callTool({ name: 'browser_tabs', arguments: { action: 'select', index } })
-        if (result.isError) throw new Error('Could not synchronize the browser tab. Agent control remains paused.')
-      }
-      this.control.resume(); return
-    }
-    if (command.type === 'watch') { await this.watch(command.pageId, command.width, command.height, command.deviceScaleFactor); return }
-    if (command.type === 'new') {
-      const page = await (await this.context()).newPage()
-      if (command.url) await page.goto(browserUrl(command.url))
-      return
-    }
-    this.control.requireUser()
-    if (!('pageId' in command)) throw new Error('Unknown browser command')
-    const page = this.page(command.pageId)
-    switch (command.type) {
-      case 'navigate': await page.goto(browserUrl(command.url)); break
-      case 'back': await page.goBack(); break
-      case 'forward': await page.goForward(); break
-      case 'reload': await page.reload(); break
-      case 'close': await page.close(); break
-      case 'pointer':
-        if (![command.x, command.y].every(Number.isFinite)) throw new Error('Invalid coordinates')
-        await page.mouse.move(command.x, command.y)
-        if (command.action === 'down') await page.mouse.down({ button: command.button })
-        if (command.action === 'up') await page.mouse.up({ button: command.button })
-        break
-      case 'wheel': await page.mouse.wheel(command.x, command.y); break
-      case 'key': await page.keyboard.press(command.key); break
-      case 'text': await page.keyboard.insertText(command.text.slice(0, 100_000)); break
-      case 'dialog': {
-        const entry = this.pages.get(command.pageId)!
-        const dialog = entry.dialog
-        if (!dialog) throw new Error('The page dialog is already closed')
-        entry.dialog = undefined
-        if (command.accept) await dialog.accept(command.text)
-        else await dialog.dismiss()
-        break
-      }
-    }
-    this.publish()
-  }
-
-  private async watch(id: string | null, width = 1100, height = 800, deviceScaleFactor = 2) {
-    const entry = id ? this.pages.get(id) : undefined
-    const density = Number.isFinite(deviceScaleFactor) ? Math.max(1, Math.min(3, deviceScaleFactor)) : 2
-    const size = {
-      width: Math.max(320, Math.min(2560, Math.round(width) || 1100)),
-      height: Math.max(200, Math.min(1600, Math.round(height) || 800)),
-    }
-    if (
-      id &&
-      this.watching === id &&
-      entry?.cdp &&
-      entry.watch?.width === size.width &&
-      entry.watch.height === size.height &&
-      entry.watch.dpr === density
-    ) {
-      return
-    }
-    const sequence = ++this.watchSequence
-    this.watching = id
-    // Retire old capture handles synchronously. A late detach after an unlock
-    // must never clear the newly selected tab's CDP session.
-    const detached: Promise<void>[] = []
-    for (const entry of this.pages.values()) {
-      if (entry.cdp) detached.push(entry.cdp.detach().catch(() => {}))
-      entry.cdp = undefined
-      entry.watch = undefined
-    }
-    await Promise.all(detached)
-    if (!id || sequence !== this.watchSequence) return
-    const page = this.page(id)
-    await page.setViewportSize(size)
-    if (sequence !== this.watchSequence) return
-    const cdp = await page.context().newCDPSession(page)
-    if (sequence !== this.watchSequence || !entry || entry !== this.pages.get(id)) { await cdp.detach(); return }
-    entry.cdp = cdp
-    // Screencast maxWidth/maxHeight are only ceilings: Chrome still emits 1x
-    // frames on Retina. Capture from the compositor surface at the host DPR.
-    await cdp.send('Emulation.setDeviceMetricsOverride', { ...size, deviceScaleFactor: density, mobile: false })
-    const current = () => sequence === this.watchSequence && this.watching === id && !this.closed && this.pages.get(id)?.cdp === cdp
-    if (!current()) return
-    entry.watch = { ...size, dpr: density }
-    let capturing = false
-    let dirty = false
-    const capture = async () => {
-      dirty = true
-      if (capturing) return
-      capturing = true
-      try {
-        // Single-flight, with at most one pending refresh. Never queue a frame
-        // per event; slow PNG encoding must not build a backlog of old images.
-        if (current()) {
-          dirty = false
-          const { data } = await cdp.send('Page.captureScreenshot', { format: 'png', fromSurface: true, captureBeyondViewport: false })
-          if (current()) this.frame({ taskId: this.taskId, pageId: id, data, mimeType: 'image/png', ...size })
-        }
-      } catch (error) {
-        if (current()) { this.error = `Browser display unavailable: ${String(error)}`; this.publish() }
-      } finally {
-        capturing = false
-        if (dirty && current()) void capture()
-      }
-    }
-    cdp.on('Page.screencastFrame', event => {
-      // Use screencast only for paint notifications. Its low-resolution image
-      // never reaches the renderer; PNG surface captures preserve text edges.
-      void capture().finally(() => cdp.send('Page.screencastFrameAck', { sessionId: event.sessionId }).catch(() => {}))
-    })
-    if (!current()) return
-    await cdp.send('Page.startScreencast', { format: 'jpeg', quality: 10, maxWidth: size.width, maxHeight: size.height, everyNthFrame: 1 })
-    await capture()
-  }
   async close() {
-    this.closed = true
+    this.control.close()
     await Promise.allSettled([
       this.computer?.close(),
       this.official?.close(),
-      this.browser?.close(),
+      this.closeWindow(),
       ...[...this.connections.values(), ...this.computerConnections.values()].map(transport => transport.close()),
     ])
   }
@@ -335,15 +164,9 @@ export class BrowserHost {
   private secret = randomUUID()
   private server = createServer((req, res) => { void this.http(req, res).catch(() => { if (!res.headersSent) res.writeHead(500); res.end() }) })
   private origin = ''
-  private emit: (state: BrowserState) => void
-  private frame: (frame: BrowserFrame) => void
-  private computerLaunch?: (taskId: string) => StdioServerParameters | null
-  constructor(emit: (state: BrowserState) => void, frame: (frame: BrowserFrame) => void,
-    computerLaunch?: (taskId: string) => StdioServerParameters | null) {
-    this.emit = emit
-    this.frame = frame
+  private readonly computerLaunch?: (taskId: string) => StdioServerParameters | null
+  constructor(computerLaunch?: (taskId: string) => StdioServerParameters | null) {
     this.computerLaunch = computerLaunch
-    this.device.onBlock(() => { void this.unwatchAll() })
   }
   async start() {
     await new Promise<void>(resolve => this.server.listen(0, '127.0.0.1', resolve))
@@ -352,13 +175,11 @@ export class BrowserHost {
     this.origin = `http://127.0.0.1:${address.port}`
   }
   environment() { return { LINKSENSE_BROWSER_HOST: this.origin, LINKSENSE_BROWSER_SECRET: this.secret } }
-  ensure(taskId: string, cwd: string) {
+  private ensure(taskId: string, cwd: string) {
     let task = this.tasks.get(taskId)
     if (!task) {
       const launch = this.computerLaunch?.(taskId)
-      task = new TaskBrowser(taskId, cwd, this.emit, frame => {
-        if (this.device.available) this.frame(frame)
-      }, launch ? new ComputerSession(this.device, launch) : null)
+      task = new TaskBrowser(cwd, this.device, launch ? new ComputerSession(this.device, launch) : null)
       this.tasks.set(taskId, task)
     }
     return task
@@ -366,17 +187,6 @@ export class BrowserHost {
   computer(taskId: string) { return this.tasks.get(taskId)?.computer }
   revokeComputers() {
     for (const task of this.tasks.values()) void task.computer?.revoke()
-  }
-  list() { return [...this.tasks.values()].map(task => task.state()) }
-  async unwatchAll() {
-    await Promise.all([...this.tasks.values()].map(task => task.command({ type: 'watch', pageId: null }).catch(() => {})))
-  }
-  async command(taskId: string, command: BrowserCommand) {
-    const task = this.tasks.get(taskId)
-    if (!task) throw new Error('No browser session for this task')
-    if (!this.device.available && command.type === 'watch' && command.pageId) return task.state()
-    await task.command(command)
-    return task.state()
   }
   async forget(taskId: string) { const task = this.tasks.get(taskId); this.tasks.delete(taskId); await task?.close() }
   private async http(req: IncomingMessage, res: ServerResponse) {

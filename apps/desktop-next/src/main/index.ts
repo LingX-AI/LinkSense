@@ -77,7 +77,6 @@ import {
   saveNotificationPreferences,
 } from './notification-preferences'
 import type { NotificationPreferences } from '../shared/notification-preferences'
-import type { BrowserCommand } from '../shared/browser'
 import { resolveProjectFile } from './project-file-host'
 import { taskFileRoot } from './task-file-context'
 import { localAgentList } from './cli-models'
@@ -163,11 +162,7 @@ let cloudStream: {
 let cloudStreamGeneration = 0
 const codexHost = new CodexHostClient()
 const computerHost = new ComputerHost()
-const browserHost = new BrowserHost(
-  state => win?.webContents.send('browser:state', state),
-  frame => win?.webContents.send('browser:frame', frame),
-  taskId => computerHost.mcpLaunch(taskId),
-)
+const browserHost = new BrowserHost(taskId => computerHost.mcpLaunch(taskId))
 const computerGuide = new ComputerPermissionGuide(browserHost.device, () => computerHost.status(), (permission, locale) => {
   const resources = app.isPackaged ? process.resourcesPath : path.join(app.getAppPath(), 'resources')
   const helper = path.join(resources, 'permission-guide', 'bin', 'linksense-permission-guide')
@@ -297,22 +292,11 @@ function grantFromHistory(result: unknown): void {
   }
 }
 
-// Only the application main frame can control browsers; never preview iframes.
+// Desktop IPC is restricted to the application main frame. Previews are untrusted.
 function assertBrowserSender(event: Electron.IpcMainInvokeEvent) {
   if (!win || event.sender !== win.webContents || event.senderFrame !== win.webContents.mainFrame)
     throw new Error('Untrusted browser controller')
 }
-ipcMain.handle('browser:list', event => { assertBrowserSender(event); return browserHost.list() })
-ipcMain.handle('browser:create', async (event, taskId: string) => {
-  assertBrowserSender(event)
-  const root = await fileRoot(taskId)
-  browserHost.ensure(taskId, root)
-  return browserHost.command(taskId, { type: 'new' })
-})
-ipcMain.handle('browser:command', async (event, taskId: string, command: BrowserCommand) => {
-  assertBrowserSender(event)
-  return browserHost.command(taskId, command)
-})
 ipcMain.handle('codex:windows-sandbox-status', event => {
   assertBrowserSender(event)
   if (process.platform !== 'win32') return 'failed'
@@ -601,7 +585,6 @@ function restartCoreForRelayChange(): void {
   previous.kill()
   browserHost.revokeComputers()
   powerLifecycle?.closeAll()
-  void browserHost.unwatchAll()
   core = startCore()
   desktopHandoff?.coreChanged()
   win?.webContents.send('core:restarted')
@@ -729,14 +712,10 @@ function createWindow(): void {
   win.on('closed', () => {
     win = null
     clearSubscribers()
-    void browserHost.unwatchAll()
   })
   win.on('focus', () => notifications?.closeAll())
   win.webContents.on('did-start-loading', clearSubscribers)
-  win.webContents.on('render-process-gone', () => {
-    clearSubscribers()
-    void browserHost.unwatchAll()
-  })
+  win.webContents.on('render-process-gone', clearSubscribers)
 
   if (process.env.ELECTRON_RENDERER_URL) {
     void win.loadURL(process.env.ELECTRON_RENDERER_URL)
@@ -811,26 +790,19 @@ ipcMain.handle('core:request', async (event, method: string, params: unknown) =>
         void desktopHandoff?.renameTask(scope, taskId, (result as Task).title).catch(() => {
           console.warn('[main] Unable to update device handoff title')
         })
-      } else if (method === 'task.delete') {
-        createdLocalDrafts.delete(taskId)
-        void desktopHandoff?.removeTask(taskId).catch(() => {
-          console.warn('[main] Unable to remove device handoff task')
-        })
       }
     }
-    for (const removed of removedProject) {
-      createdLocalDrafts.delete(removed.id)
-      void desktopHandoff?.removeTask(removed.id).catch(() => {
-        console.warn('[main] Unable to remove a device handoff project task')
+    const deleted = method === 'task.delete' && taskId ? [taskId] : removedProject.map(task => task.id)
+    for (const id of deleted) {
+      createdLocalDrafts.delete(id)
+      forgetArtifactGrants(id)
+      void desktopHandoff?.removeTask(id).catch(() => {
+        console.warn('[main] Unable to remove device handoff task')
       })
     }
+    if (deleted.length) await Promise.all(deleted.map(id => browserHost.forget(id)))
     if (method === 'chat.history') grantFromHistory(result)
     if (method === 'agent.list') return localAgentList(result, capabilityDirs)
-    if (method === 'task.delete' && params != null && typeof params === 'object') {
-      forgetArtifactGrants((params as { task_id?: unknown }).task_id)
-      const taskId = (params as { task_id?: unknown }).task_id
-      if (typeof taskId === 'string') await browserHost.forget(taskId)
-    }
     return result
   } catch (err) {
     // Errors crossing IPC lose their fields; flatten to a message string.

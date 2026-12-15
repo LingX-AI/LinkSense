@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { DeviceAvailability } from '../src/main/computer-mcp.ts'
 import { BrowserControl, browserUrl, taskBrowserTarget } from '../src/main/browser-control.ts'
 
 test('Windows uses the installed Edge channel unless the administrator chose a browser', () => {
@@ -13,35 +14,52 @@ test('Windows uses the installed Edge channel unless the administrator chose a b
     { executablePath })
 })
 
-test('takeover drains work and refuses new calls until explicit resume', async () => {
-  const gate = new BrowserControl(() => {})
-  let finish!: () => void
-  const pending = gate.run(() => new Promise<void>(resolve => { finish = resolve }))
+test('browser actions run in order, skip a cancelled caller and recover after a failure', async t => {
+  const gate = new BrowserControl(new DeviceAvailability())
+  t.after(() => gate.close())
+  const { signal } = new AbortController()
+  const cancelled = new AbortController()
+  const finish = Promise.withResolvers<void>()
+  const order: number[] = []
+  const first = gate.run(async () => { order.push(1); await finish.promise; throw new Error('failed') }, signal)
+  const second = gate.run(async () => order.push(2), cancelled.signal)
+  const third = gate.run(async () => order.push(3), signal)
   await Promise.resolve()
-  gate.takeOver()
-  assert.equal(gate.mode, 'taking-over')
-  assert.throws(() => gate.requireUser())
-  assert.throws(() => gate.resume())
-  await assert.rejects(gate.run(async () => {}))
-  finish(); await pending
-  assert.equal(gate.mode, 'user')
-  gate.requireUser()
-  await assert.rejects(gate.run(async () => {}))
-  gate.resume()
-  assert.equal(await gate.run(async () => 42), 42)
+  assert.deepEqual(order, [1])
+  cancelled.abort()
+  finish.resolve()
+  await assert.rejects(first, /failed/)
+  await assert.rejects(second, { name: 'AbortError' })
+  assert.equal(await third, 2)
+  assert.deepEqual(order, [1, 3])
 })
-test('queued agent actions do not run after takeover', async () => {
-  const gate = new BrowserControl(() => {})
-  let finish!: () => void
-  const first = gate.run(() => new Promise<void>(resolve => { finish = resolve }))
-  await Promise.resolve()
+
+test('lock drops late results and queued actions, and only new calls run after unlock', async t => {
+  const device = new DeviceAvailability()
+  const gate = new BrowserControl(device)
+  t.after(() => gate.close())
+  const { signal } = new AbortController()
+  const finish = Promise.withResolvers<void>()
   let ran = false
-  const second = gate.run(async () => { ran = true })
-  gate.takeOver()
-  finish(); await first
-  await assert.rejects(second)
+  const first = gate.run(async active => {
+    await finish.promise
+    assert.equal(active.aborted, true)
+    return 'private page'
+  }, signal)
+  const second = gate.run(async () => { ran = true }, signal)
+  await Promise.resolve()
+  device.block('lock')
+  await assert.rejects(gate.run(async () => {}, signal), /unavailable/)
+  device.unblock('lock')
+  finish.resolve()
+  await assert.rejects(first, { name: 'AbortError' })
+  await assert.rejects(second, { name: 'AbortError' })
   assert.equal(ran, false)
+  assert.equal(await gate.run(async () => 'fresh', signal), 'fresh')
+  gate.close()
+  await assert.rejects(gate.run(async () => {}, signal), { name: 'AbortError' })
 })
+
 test('browser navigation refuses local files, custom protocols and embedded credentials', () => {
   for (const value of ['file:///etc/passwd', 'javascript:alert(1)', 'linksense-artifact://a', 'https://user:secret@example.com']) assert.throws(() => browserUrl(value))
   assert.equal(browserUrl('https://example.com'), 'https://example.com/')

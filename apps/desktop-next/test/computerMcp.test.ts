@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { computerPermission, ComputerSession, DeviceAvailability } from '../src/main/computer-mcp.ts'
 import { BrowserHost } from '../src/main/browser-host.ts'
+import { chromium } from 'playwright'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 import { CodexDriver } from '../src/main/runtime/codex.ts'
@@ -99,8 +100,8 @@ test('an operation interrupted by lock never delivers its late result after unlo
   assert.doesNotMatch(JSON.stringify(result), /private-frame/)
 })
 
-test('loopback MCP isolates task secrets, stops watching on lock and accepts only a fresh approval', async t => {
-  const host = new BrowserHost(() => {}, () => assert.fail('unexpected browser frame'), fakeDesktop)
+test('loopback MCP isolates task secrets and accepts only a fresh approval after unlock', async t => {
+  const host = new BrowserHost(fakeDesktop)
   await host.start()
   const client = new Client({ name: 'fixture', version: '1' })
   t.after(async () => {
@@ -126,7 +127,6 @@ test('loopback MCP isolates task secrets, stops watching on lock and accepts onl
   assert.equal((await client.callTool(click)).isError, true)
   assert.ok(host.computer('task')?.allowOnce(click))
   host.device.block('lock')
-  await host.command('task', { type: 'watch', pageId: 'no-read-while-locked' })
   assert.equal((await client.callTool(click)).isError, true)
   host.device.unblock('lock')
   assert.equal((await client.callTool(click)).isError, true)
@@ -137,44 +137,33 @@ test('loopback MCP isolates task secrets, stops watching on lock and accepts onl
   assert.equal((await fetch(computerUrl, { method: 'POST', signal: AbortSignal.timeout(5_000) })).status, 404)
 })
 
-test('a capture racing lock is dropped and slow CDP detach cannot break a new watch after unlock', async t => {
-  const frames: string[] = []
-  const host = new BrowserHost(() => {}, frame => frames.push(frame.data))
+test('listing Browser Use tools stays lazy and blocked or unsafe calls never start a native browser', async t => {
+  const launch = t.mock.method(chromium, 'launch', async () => { throw new Error('unexpected launch') })
+  const host = new BrowserHost()
   await host.start()
-  t.after(() => host.close())
-  const task = host.ensure('task', process.cwd())
-  let captures = 0
-  const detach = Promise.withResolvers<void>()
-  const captured = Promise.withResolvers<{ data: string }>()
-  const ready = Promise.withResolvers<void>()
-  const page = {
-    url: () => 'about:blank', isClosed: () => false, setViewportSize: async () => {},
-    context: () => ({
-      newCDPSession: async () => ({
-        on: () => {},
-        send: async (method: string) => {
-          if (method !== 'Page.captureScreenshot') return {}
-          if (++captures > 1) return { data: 'fresh' }
-          ready.resolve()
-          return captured.promise
-        },
-        detach: () => detach.promise,
-      }),
-    }),
-  }
-  task.pages.set('tab', { page, title: 'Fixture' })
-  const watch = () => host.command('task', { type: 'watch', pageId: 'tab' })
-  const first = watch()
-  await ready.promise
+  const client = new Client({ name: 'fixture', version: '1' })
+  t.after(async () => {
+    await client.close()
+    await host.close()
+  })
+  const { LINKSENSE_BROWSER_HOST: origin, LINKSENSE_BROWSER_SECRET: secret } = host.environment()
+  const response = await fetch(origin + '/session', {
+    method: 'POST', headers: { Authorization: 'Bearer ' + secret },
+    body: JSON.stringify({ taskId: 'browser', cwd: process.cwd() }),
+    signal: AbortSignal.timeout(5000),
+  })
+  const { url } = await response.json()
+  await client.connect(new StreamableHTTPClientTransport(new URL(url)))
+  assert.ok((await client.listTools()).tools.some(tool => tool.name === 'browser_navigate'))
+  assert.equal(launch.mock.callCount(), 0)
   host.device.block('lock')
-  captured.resolve({ data: 'stale-frame' })
-  await first
-  assert.deepEqual(frames, [])
+  assert.equal((await client.callTool({ name: 'browser_snapshot', arguments: {} })).isError, true)
   host.device.unblock('lock')
-  const next = watch()
-  detach.resolve()
-  await next
-  assert.deepEqual(frames, ['fresh'])
+  for (const url of ['file:///private.txt', 'javascript:void(0)', 'https://user:password@example.com']) {
+    assert.equal((await client.callTool({ name: 'browser_navigate', arguments: { url } })).isError, true)
+    assert.equal((await client.callTool({ name: 'browser_tabs', arguments: { action: 'new', url } })).isError, true)
+  }
+  assert.equal(launch.mock.callCount(), 0)
 })
 
 /** A local stdio fixture only. Never invoke the real desktop binary in tests. */

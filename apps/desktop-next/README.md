@@ -38,9 +38,7 @@ The per-user NSIS installer in `apps/desktop-next/dist` includes the Rust Core,
 Codex, Computer Use, and the original OPPO Sans font and notice. It registers
 the browser sign-in callback for the current user. Uninstalling leaves local
 tasks and settings intact. Claude Code remains an optional separate install.
-Press Alt to access the Windows application menu. Browser tasks open a separate
-Playwright profile in installed Microsoft Edge on Windows, falling back to
-Chrome if Edge is absent. `LINKSENSE_BROWSER_EXECUTABLE` takes precedence.
+Press Alt to access the Windows application menu.
 
 **Settings → Device & permissions** reads Codex's Windows sandbox readiness.
 When setup or an update is needed, review the system changes and start the
@@ -199,8 +197,12 @@ after building to exercise this flow with an isolated home and local MCP fixture
   the same workspace. Back returns to the filtered list. These editors and
   account forms use a sandboxed view with a temporary sign-in scoped to the
   selected account and instance. Leaving the view closes its session.
-- A shared task browser with real navigation, snapshots, clicks, typing,
-  user takeover, multiple tabs, and packaged Playwright MCP access.
+- Local Browser Use through the bundled Playwright MCP server for Codex and
+  Claude Code. The first browser action opens a separate Chrome window on
+  macOS or Edge on Windows (with Chrome as a fallback). Each task has a
+  private browser session. It does not reuse personal tabs, cookies or
+  extensions. Close the last tab to end the session. File previews stay in
+  the chat sidebar. `LINKSENSE_BROWSER_EXECUTABLE` overrides browser selection.
 - Computer Use through the checksum-pinned `agent-desktop 1.4.0` runtime,
   exposed to local Codex and Claude sessions as `linksense_computer`.
   See [macOS Computer Use permissions](#macos-computer-use-permissions).
@@ -221,8 +223,8 @@ after building to exercise this flow with an isolated home and local MCP fixture
   support, update source) with no URLs, IDs, paths, prompts, commands, output or
   credentials.
 - An active local task holds one Electron app-suspension blocker. Locking the
-  screen or suspending the machine stops browser frame capture, revokes
-  pending computer actions and closes the task's computer tool process.
+  screen or suspending the machine cancels pending browser actions, revokes
+  computer approvals and closes the task's computer tool process.
   Quitting while local tasks are running requires confirmation.
 - Packaged macOS ARM64 and Windows x64 applications with the LinkSense core, Codex runtime,
   Browser Use dependencies, and Computer Use runtime bundled.

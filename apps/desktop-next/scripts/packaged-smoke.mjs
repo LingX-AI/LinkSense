@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { _electron } from 'playwright'
-import { sseResponse } from '../test/responsesFixture.ts'
+import { sseBrowserNavigation, sseResponse } from '../test/responsesFixture.ts'
 
 assert.ok(process.argv[2], 'Pass the installed LinkSense executable')
 const executablePath = resolve(process.argv[2])
@@ -15,20 +15,37 @@ const windows = process.platform === 'win32'
 const root = await mkdtemp(join(tmpdir(), 'linksense-installed-'))
 const directory = join(root, 'Profile')
 const projectPath = join(root, 'Project 测试')
-const env = { ...process.env, LINKSENSE_DATA_DIR: directory }
+const env = {
+  ...process.env, LINKSENSE_DATA_DIR: directory,
+  CODEX_HOME: join(root, 'codex'), CLAUDE_CONFIG_DIR: join(root, 'claude'),
+}
 for (const key of ['ELECTRON_RUN_AS_NODE', 'ELECTRON_RENDERER_URL', 'LINKSENSE_AGENT_TRANSPORT',
   'LINKSENSE_CORE_BIN', 'LINKSENSE_CODEX_BIN', 'LINKSENSE_COMPUTER_BIN', 'LINKSENSE_CLAUDE_BIN']) {
   delete env[key]
 }
 
 let requests = 0
+let browserUrl
+let browserAgent = ''
+let navigationSent = false
 const server = createServer((req, res) => {
   req.resume()
+  if (req.method === 'GET' && req.url === '/browser-check') {
+    browserAgent = req.headers['user-agent'] ?? ''
+    res.writeHead(200, { 'Content-Type': 'text/html' })
+    res.end('<title>Browser check</title><h1>Fixture page</h1>')
+    return
+  }
   if (req.method !== 'POST' || req.url !== '/v1/responses') {
     res.writeHead(404).end()
     return
   }
   res.writeHead(200, { 'Content-Type': 'text/event-stream' })
+  if (!navigationSent) {
+    navigationSent = true
+    res.end(sseBrowserNavigation(browserUrl))
+    return
+  }
   res.end(sseResponse('installed-reply-' + ++requests))
 })
 
@@ -46,7 +63,7 @@ async function launch() {
 
 async function send(page, taskId, turn) {
   await page.evaluate(({ taskId, turn }) => window.linksense.request('chat.send', {
-    task_id: taskId, agent: 'codex', text: 'Reply without tools. Turn ' + turn,
+    task_id: taskId, agent: 'codex', text: turn === 1 ? 'Open the fixture in the task browser.' : 'Reply without tools.',
   }), { taskId, turn })
   const deadline = performance.now() + 75_000
   while (performance.now() < deadline) {
@@ -114,6 +131,7 @@ try {
   }
   console.log('Checked title bar, sidebar and device-specific presentation')
   const port = server.address().port
+  browserUrl = 'http://127.0.0.1:' + port + '/browser-check'
   await page.evaluate(port => window.linksense.saveModelProviders({
     activeId: 'fixture', followServerModel: false, providers: [{
       id: 'fixture', name: 'Fixture', baseUrl: 'http://127.0.0.1:' + port + '/v1',
@@ -128,17 +146,22 @@ try {
     window.linksense.inspectProjectFile(id, { path: '报告 1.md' }), task.id)
   assert.equal(preview.content, 'preview-ok')
   console.log('Core opened a Unicode workspace and returned a file preview')
-  const browser = await page.evaluate(id => window.linksense.browserCreate(id), task.id)
-  assert.ok(browser.activePageId)
-  assert.equal(browser.pages.length, 1)
-  await page.evaluate(async ({ id, pageId }) => {
-    await window.linksense.browserCommand(id, { type: 'takeover' })
-    await window.linksense.browserCommand(id, { type: 'close', pageId })
-    await window.linksense.browserCommand(id, { type: 'resume' })
-  }, { id: task.id, pageId: browser.activePageId })
-  console.log('Opened and closed an isolated task browser tab')
+  assert.deepEqual(await page.evaluate(() => Object.keys(window.linksense).filter(key => /^(on)?browser/i.test(key))), [])
+  // Only authorize this task's single navigation to the loopback fixture.
+  await page.evaluate(({ id, url }) => {
+    let used = false
+    window.linksense.onPermissionRequest(async ({ task_id, agent, details }) => {
+      const allow = !used && task_id === id && agent === 'codex' && details?.tool?.server === 'linksense_browser' &&
+        details.tool.name === 'browser_navigate' && details.input?.url === url
+      if (allow) used = true
+      return { option_id: allow ? 'allow' : 'deny' }
+    })
+  }, { id: task.id, url: browserUrl })
   await send(page, task.id, 1)
-  console.log('Bundled Codex completed the first turn')
+  assert.ok(browserAgent.includes('Chrome/'), 'Codex must navigate in native Chrome or Edge')
+  assert.doesNotMatch(browserAgent, /HeadlessChrome|Electron/)
+  assert.equal(await page.locator('.browser-panel').count(), 0)
+  console.log('Bundled Codex opened the fixture in a native browser and completed the first turn')
   await app.close()
   app = null
   const reopened = await launch()

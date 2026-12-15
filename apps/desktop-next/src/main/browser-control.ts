@@ -1,5 +1,6 @@
 import { existsSync } from 'node:fs'
 import { win32 } from 'node:path'
+import type { DeviceAvailability } from './computer-mcp.ts'
 
 /** Use Playwright's stable channel in an isolated profile, without requiring another browser install. */
 export function taskBrowserTarget(platform = process.platform, env = process.env, exists = existsSync) {
@@ -12,41 +13,38 @@ export function taskBrowserTarget(platform = process.platform, env = process.env
   return { channel: 'chrome' }
 }
 
-/** User takeover is a barrier: reject new calls and drain in-flight work first. */
+/** Only one tool can address a task window at a time. A lock invalidates
+ * even queued calls that would otherwise execute after an unlock. */
 export class BrowserControl {
-  mode: 'agent' | 'taking-over' | 'user' = 'agent'
-  private active = 0
-  private tail: Promise<unknown> = Promise.resolve()
-  private changed: () => void
-  constructor(changed: () => void) { this.changed = changed }
-  async run<T>(operation: () => Promise<T>): Promise<T> {
-    if (this.mode !== 'agent') throw new Error('The user has taken control of this browser. Wait for them to resume agent control.')
-    const result = this.tail.then(() => this.execute(operation))
-    this.tail = result.catch(() => {})
+  private tail: Promise<void> = Promise.resolve()
+  private lifetime = new AbortController()
+  private readonly device: DeviceAvailability
+  private readonly unsubscribe: () => void
+
+  constructor(device: DeviceAvailability) {
+    this.device = device
+    this.unsubscribe = device.onBlock(() => {
+      this.lifetime.abort()
+      this.lifetime = new AbortController()
+    })
+  }
+
+  async run<T>(operation: (signal: AbortSignal) => Promise<T>, request: AbortSignal): Promise<T> {
+    if (!this.device.available) throw new Error('The device is unavailable')
+    const signal = AbortSignal.any([request, this.lifetime.signal])
+    const result = this.tail.then(async () => {
+      signal.throwIfAborted()
+      const value = await operation(signal)
+      signal.throwIfAborted()
+      return value
+    })
+    this.tail = result.then(() => {}, () => {})
     return result
   }
-  private async execute<T>(operation: () => Promise<T>): Promise<T> {
-    if (this.mode !== 'agent') throw new Error('Browser is under user control; the queued action was not executed.')
-    this.active++
-    try { return await operation() }
-    finally {
-      this.active--
-      this.finishTakeover()
-      this.changed()
-    }
-  }
-  private finishTakeover() { if (!this.active && this.mode === 'taking-over') this.mode = 'user' }
-  takeOver() {
-    this.mode = this.active ? 'taking-over' : 'user'
-    this.changed()
-  }
-  resume() {
-    if (this.mode === 'taking-over') throw new Error('Wait for the current browser operation to finish.')
-    this.mode = 'agent'
-    this.changed()
-  }
-  requireUser() {
-    if (this.mode !== 'user') throw new Error('Take control of the browser before interacting.')
+
+  close(): void {
+    this.unsubscribe()
+    this.lifetime.abort()
   }
 }
 
