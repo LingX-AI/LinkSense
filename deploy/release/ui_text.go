@@ -1,6 +1,14 @@
 package main
 
 var uiLabels = map[string]translations{
+	"choose":        {"你想做什么？", "What would you like to do?", "¿Qué quieres hacer?", "O que você quer fazer?", "Que souhaitez-vous faire ?", "何をしますか？"},
+	"status":        {"查看当前版本、端口和服务状态。", "Check the installed version, port and service status.", "Consulta la versión instalada, el puerto y el estado.", "Consulte a versão instalada, a porta e o estado dos serviços.", "Vérifiez la version installée, le port et l’état des services.", "インストール済みのバージョン、ポート、稼働状況を確認します。"},
+	"start":         {"用保留的配置和数据启动服务。", "Start services with the saved settings and data.", "Inicia los servicios con la configuración y los datos guardados.", "Inicie os serviços com os dados e as configurações salvos.", "Démarrez les services avec les paramètres et les données conservés.", "保存済みの設定とデータでサービスを起動します。"},
+	"absent":        {"在指定位置未找到 LinkSense。", "No LinkSense installation found at this location.", "No se encontró LinkSense en esta ubicación.", "Nenhuma instalação do LinkSense encontrada neste local.", "Aucune installation de LinkSense à cet emplacement.", "指定の場所に LinkSense が見つかりません。"},
+	"firstInstall":  {"首次安装？按 Esc 返回菜单，选择 Core 或 Full。", "First time? Press Esc and choose Core or Full.", "¿Primera instalación? Pulsa Esc y elige Core o Full.", "Primeira instalação? Pressione Esc e escolha Core ou Full.", "Première installation ? Appuyez sur Esc et choisissez Core ou Full.", "初めての場合は Esc で戻り、Core または Full を選びます。"},
+	"otherDir":      {"已经安装？请检查 LINKSENSE_INSTALL_DIR 是否指向原安装目录。", "Already installed? Check that LINKSENSE_INSTALL_DIR points to it.", "¿Ya lo instalaste? Comprueba la ruta de LINKSENSE_INSTALL_DIR.", "Já instalou? Confira o caminho em LINKSENSE_INSTALL_DIR.", "Déjà installé ? Vérifiez le chemin dans LINKSENSE_INSTALL_DIR.", "インストール済みの場合は LINKSENSE_INSTALL_DIR の指定先を確認してください。"},
+	"working":       {"正在处理…", "Working…", "En curso…", "Em andamento…", "En cours…", "処理中…"},
+	"proceed":       {"确认继续吗？", "Continue?", "¿Continuar?", "Continuar?", "Continuer ?", "続行しますか？"},
 	"address":       {"查看访问地址", "Show address", "Ver dirección", "Ver endereço", "Afficher l’adresse", "アクセス先を確認"},
 	"title":         {"安装与维护", "Setup & maintenance", "Instalación y mantenimiento", "Instalação e manutenção", "Installation et maintenance", "インストールと管理"},
 	"core":          {"先预检 · 智能体工作区、任务和应用", "Preview first · Agent workspace, tasks and apps", "Revisión previa · Espacio de agentes, tareas y aplicaciones", "Verificação prévia · Espaço de agentes, tarefas e apps", "Vérification préalable · Agents, tâches et applications", "事前確認 · エージェントのワークスペース、タスク、アプリ"},

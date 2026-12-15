@@ -368,3 +368,68 @@ func TestUIStatusAndDiagnosticsSurfaceResults(t *testing.T) {
 		}
 	}
 }
+
+func TestUIStatusMissingGuidesFirstInstallWithoutMaskingDamage(t *testing.T) {
+	for _, lang := range languages {
+		for _, code := range []string{"missing", "invalid_config", "permissions"} {
+			var calls []request
+			m := newUI(t.Context(), lang, request{}, uiScript(&calls, []event{
+				{Type: "failure", Code: code}, {Type: "finish", Exit: 1},
+			}))
+			uiDrain(t, m, m.start(request{Action: "status"}))
+			view := ansi.Strip(m.View().Content)
+			guidance := strings.Contains(view, "Core") && strings.Contains(view, "Full") && strings.Contains(view, "LINKSENSE_INSTALL_DIR")
+			genericFailure := strings.Contains(view, labels["failed"].get(lang)+" (1)")
+			if m.exit != 1 || guidance != (code == "missing") || genericFailure != (code != "missing") {
+				t.Errorf("%s %s: %s", lang, code, view)
+			}
+			if !guidance && !strings.Contains(view, "["+code+"]") {
+				t.Errorf("lost failure code: %s", view)
+			}
+			uiKey(m, tea.KeyEsc)
+			if m.screen != menu || len(calls) != 1 {
+				t.Fatal("status must not start an installation")
+			}
+		}
+	}
+}
+
+func TestUICompactMenuAndConfirmationKeepAllControls(t *testing.T) {
+	for _, lang := range languages {
+		m := newUI(t.Context(), lang, request{}, nil)
+		m.Update(tea.WindowSizeMsg{Width: 26, Height: 8})
+		for _, color := range []bool{true, false} {
+			m.color = color
+			m.screen = menu
+			if view := ansi.Strip(m.View().Content); !strings.Contains(view, "↑↓") || !strings.Contains(view, "q") {
+				t.Errorf("%s: navigation hints clipped: %s", lang, view)
+			}
+			m.screen, m.target = confirm, request{Action: "uninstall"}
+			if view := ansi.Strip(m.View().Content); !strings.Contains(view, m.text("back")) || !strings.Contains(view, m.text("apply")) || !strings.Contains(view, "Esc") {
+				t.Errorf("%s: approval or escape hidden: %s", lang, view)
+			}
+		}
+	}
+}
+
+func TestUIEmphasizesSelectionAndReportsRealOutcomes(t *testing.T) {
+	m := newUI(t.Context(), "en-US", request{}, nil)
+	m.color = true
+	view := m.View().Content
+	if !strings.Contains(view, "◆") || !strings.Contains(view, "↓") || !strings.Contains(view, "\033[") {
+		t.Errorf("missing interactive prompt: %s", view)
+	}
+	m.color = false
+	if plain := m.View().Content; plain != ansi.Strip(view) || !strings.Contains(plain, "›") {
+		t.Errorf("lost selection or layout in plain terminal: %s", plain)
+	}
+	m.screen = result
+	m.target = request{Action: "status"}
+	m.progress.finish = event{Type: "finish"}
+	for _, code := range []string{"ready", "unavailable", "pending"} {
+		m.progress.facts = []event{{Type: "status", Edition: "core", Version: "v1.2.3", Code: code, Port: 18081}}
+		if output := m.View().Content; strings.Contains(output, "✓") != (code == "ready") || !strings.Contains(output, labels[code].get(m.lang)) {
+			t.Errorf("%s: %s", code, output)
+		}
+	}
+}
