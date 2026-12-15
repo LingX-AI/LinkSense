@@ -2372,6 +2372,7 @@ export const zhCN = {
     assistantMessage: "助手回复",
     messageActions: "消息操作",
     messageSentAt: "发送时间 {{time}}",
+    agentLabel: "会话 Agent · {{agent}}",
     messageModel: "使用模型 {{model}}",
     timeSeparator: {
       today: "今天 {{time}}",

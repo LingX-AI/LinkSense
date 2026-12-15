@@ -563,6 +563,7 @@ export const conversation = {
   assistantMessage: "Réponse de l’assistant",
   messageActions: "Actions du message",
   messageSentAt: "Envoyé à {{time}}",
+  agentLabel: "Agent de la conversation · {{agent}}",
   messageModel: "Modèle utilisé : {{model}}",
   timeSeparator: {
     today: "Aujourd’hui à {{time}}",

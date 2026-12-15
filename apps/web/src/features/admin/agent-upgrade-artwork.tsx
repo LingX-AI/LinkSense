@@ -1,8 +1,8 @@
 import { AI_HARNESS_KINDS, type AiHarnessKind } from "@linksense/shared"
 import { CheckIcon } from "lucide-react"
 
+import { agentIdentity } from "@/lib/agent-identity"
 import { cn } from "@/lib/utils"
-import { harnessNames } from "./agent-runtime"
 
 export function AgentUpgradeArtwork({ current }: { current: AiHarnessKind }) {
   return (
@@ -32,7 +32,7 @@ export function AgentUpgradeArtwork({ current }: { current: AiHarnessKind }) {
             >
               <img
                 alt=""
-                src={`/provider-logos/${kind}.svg`}
+                src={agentIdentity[kind].logo}
                 width={40}
                 height={40}
                 className="size-9 object-contain sm:size-11"
@@ -47,7 +47,7 @@ export function AgentUpgradeArtwork({ current }: { current: AiHarnessKind }) {
                 </span>
               )}
             </span>
-            {harnessNames[kind]}
+            {agentIdentity[kind].name}
           </li>
         ))}
       </ul>

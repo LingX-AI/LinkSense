@@ -2555,6 +2555,7 @@ export const enUS = {
     assistantMessage: "Assistant response",
     messageActions: "Message actions",
     messageSentAt: "Sent at {{time}}",
+    agentLabel: "Conversation Agent · {{agent}}",
     messageModel: "Model used: {{model}}",
     timeSeparator: {
       today: "Today {{time}}",

@@ -2887,6 +2887,7 @@ export const ptBR = {
     assistantMessage: "Resposta do assistente",
     messageActions: "Ações da mensagem",
     messageSentAt: "Enviada às {{time}}",
+    agentLabel: "Agente da conversa · {{agent}}",
     messageModel: "Modelo usado: {{model}}",
     timeSeparator: {
       today: "Hoje às {{time}}",

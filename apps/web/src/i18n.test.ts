@@ -118,6 +118,19 @@ describe("i18n resources", () => {
   )
 
   it.each(supportedLanguages)(
+    "names the conversation Agent in %s with Chinese fallback",
+    (locale) => {
+      const key = "conversation.agentLabel"
+      const options = { lng: locale, agent: "DeepSeek Harness" }
+      expect(i18n.getResource(locale, "translation", key)).toContain("{{agent}}")
+      expect(i18n.t(key, options)).toContain(options.agent)
+      const fallback = i18n.cloneInstance({ forkResourceStore: true })
+      if (locale !== "zh-CN") fallback.removeResourceBundle(locale, "translation")
+      expect(fallback.t(key, options)).toBe("会话 Agent · DeepSeek Harness")
+    }
+  )
+
+  it.each(supportedLanguages)(
     "translates the default Agent settings in %s with Chinese fallback",
     (locale) => {
       const fallback = i18n.cloneInstance({ forkResourceStore: true })

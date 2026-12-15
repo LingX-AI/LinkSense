@@ -10,8 +10,8 @@ import { SystemNoticeDialogContent } from "@/components/shell/system-notice-dial
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogClose } from "@/components/ui/dialog"
 import { useSystemUpdateStatus } from "@/features/admin/system-update-query"
+import { agentIdentity } from "@/lib/agent-identity"
 import { cn } from "@/lib/utils"
-import { harnessNames } from "./agent-runtime"
 import { AgentUpgradeArtwork } from "./agent-upgrade-artwork"
 import { SystemUpdateArtwork } from "./system-update-artwork"
 
@@ -57,7 +57,7 @@ export function SystemUpdateNotice() {
         key: guideKey,
         title: t("admin.aiHarness.guideTitle"),
         description: t("admin.aiHarness.guideDescription", {
-          current: harnessNames[inherited],
+          current: agentIdentity[inherited].name,
         }),
         hero: <AgentUpgradeArtwork current={inherited} />,
         later: t("common.gotIt"),

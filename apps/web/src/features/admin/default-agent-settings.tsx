@@ -34,12 +34,12 @@ import {
   RadioGroupOption,
 } from "@/components/ui/radio-group"
 import { Spinner } from "@/components/ui/spinner"
+import { agentIdentity } from "@/lib/agent-identity"
 import {
   aiHarnessSettingsPath as settingsPath,
   aiHarnessSettingsQueryKey as settingsQueryKey,
   AgentPackageError,
   prepareAgentPackage,
-  harnessNames,
   useAgentRuntimeStatus,
   useAiHarnessSettings,
 } from "./agent-runtime"
@@ -200,7 +200,7 @@ export function DefaultAgentSettings({
             (settings.available.length > 0 || downloadable.length > 0) && (
               <StatusBanner>
                 {t("admin.aiHarness.upgradeNotice", {
-                  current: harnessNames[settings.effective],
+                  current: agentIdentity[settings.effective].name,
                 })}
               </StatusBanner>
             )}
@@ -272,7 +272,7 @@ export function DefaultAgentSettings({
                       >
                         <span className="grid size-8 shrink-0 place-items-center rounded-lg border border-border bg-background @min-[42rem]/agent-picker:size-10">
                           <img
-                            src={`/provider-logos/${harness}.svg`}
+                            src={agentIdentity[harness].logo}
                             alt=""
                             width={24}
                             height={24}
@@ -306,7 +306,7 @@ export function DefaultAgentSettings({
                               className="text-base leading-5 font-semibold"
                               translate="no"
                             >
-                              {harnessNames[harness]}
+                              {agentIdentity[harness].name}
                             </span>
                             {runtime && (
                               <span

@@ -2834,6 +2834,7 @@ export const jaJP = {
     assistantMessage: "アシスタントの回答",
     messageActions: "メッセージの操作",
     messageSentAt: "送信日時：{{time}}",
+    agentLabel: "会話のエージェント · {{agent}}",
     messageModel: "使用モデル：{{model}}",
     timeSeparator: {
       today: "今日 {{time}}",

@@ -18,12 +18,6 @@ import {
   type LoginSessionBoundary,
 } from "@/api/session"
 
-export const harnessNames: Record<AiHarnessKind, string> = {
-  codex: "Codex",
-  pi: "Pi",
-  dsh: "DeepSeek Harness",
-}
-
 const runtimePath = "/admin/agent-runtime"
 export const agentRuntimeQueryKey = ["admin", "agent-runtime"] as const
 export const aiHarnessSettingsPath = "/admin/ai-harness-settings"

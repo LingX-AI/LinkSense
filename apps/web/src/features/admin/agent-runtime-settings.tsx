@@ -33,8 +33,8 @@ import {
 } from "@/components/ui/table"
 import { normalizeLanguage } from "@/i18n"
 import { formatDateTime } from "@/i18n/date"
+import { agentIdentity } from "@/lib/agent-identity"
 import {
-  harnessNames,
   runtimeBusy,
   useAgentRuntimeAction,
   type useAgentRuntimeStatus,
@@ -356,7 +356,7 @@ function ReleaseChanges({
   const to = latest.components
   const rows = [
     ...AI_HARNESS_KINDS.map((kind) => [
-      harnessNames[kind],
+      agentIdentity[kind].name,
       from.runtimes[kind],
       to.runtimes[kind],
     ]),
