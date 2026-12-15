@@ -25,11 +25,12 @@ let app
 try {
   app = await _electron.launch({ executablePath: require('electron'), args: [root], env })
   assert.equal(await app.evaluate(({ app }) => app.getPath('userData')), directory)
+  const page = await app.firstWindow()
   // Exercise the responsive overlay used on small desktop windows.
   if (process.argv.includes('--narrow')) {
-    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(900, 700))
+    const window = await app.browserWindow(page)
+    await window.evaluate(win => win.setSize(900, 700))
   }
-  const page = await app.firstWindow()
   page.setDefaultTimeout(15000)
   const errors = []
   page.on('pageerror', e => errors.push(e.message))
