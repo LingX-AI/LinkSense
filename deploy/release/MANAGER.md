@@ -19,6 +19,13 @@ The existing [shell commands](../../Install.md) remain available for automation.
 
 ## Install and manage
 
+The first session uses your macOS preferred languages or the Linux terminal
+locale before sudo. Press **L** on any screen, select a language with the
+arrow keys, then press Enter. Esc cancels. The manager remembers your choice
+per user, separately from the installation. Select **Use system language**
+to follow the host again. An explicit `--lang` or `LINKSENSE_CLI_LANGUAGE`
+takes priority at startup. Language changes do not restart an operation.
+
 Doctor runs in the background when the menu opens. It checks the local
 Docker engine and Compose, plus configuration, volumes and service health
 for an existing installation. You can navigate immediately. Select Doctor
@@ -56,19 +63,19 @@ address` and, in a private terminal, `linksense credential` after installation.
 
 | Platform | Intel or AMD (x86-64) | ARM64 |
 | --- | --- | --- |
-| Linux | [AMD64](https://linksense.org/manager/b604e6698f9a8f69ece71d6c9b9afd5e6dc832615633c173355611d88f0ecaa5/linksense-manager-linux-amd64.tar.gz) | [ARM64](https://linksense.org/manager/b604e6698f9a8f69ece71d6c9b9afd5e6dc832615633c173355611d88f0ecaa5/linksense-manager-linux-arm64.tar.gz) |
-| macOS | [Intel](https://linksense.org/manager/b604e6698f9a8f69ece71d6c9b9afd5e6dc832615633c173355611d88f0ecaa5/linksense-manager-darwin-amd64.tar.gz) | [Apple silicon](https://linksense.org/manager/b604e6698f9a8f69ece71d6c9b9afd5e6dc832615633c173355611d88f0ecaa5/linksense-manager-darwin-arm64.tar.gz) |
+| Linux | [AMD64](https://linksense.org/manager/284388df55c3528244cff97662d489d90fa9858b4551288e7902086102a579e5/linksense-manager-linux-amd64.tar.gz) | [ARM64](https://linksense.org/manager/284388df55c3528244cff97662d489d90fa9858b4551288e7902086102a579e5/linksense-manager-linux-arm64.tar.gz) |
+| macOS | [Intel](https://linksense.org/manager/284388df55c3528244cff97662d489d90fa9858b4551288e7902086102a579e5/linksense-manager-darwin-amd64.tar.gz) | [Apple silicon](https://linksense.org/manager/284388df55c3528244cff97662d489d90fa9858b4551288e7902086102a579e5/linksense-manager-darwin-arm64.tar.gz) |
 
 The one-line command trusts the HTTPS origin for the launcher. To check the
 files independently, use the digests below from a trusted copy of this repository.
-Verify [SHA256SUMS](https://linksense.org/manager/b604e6698f9a8f69ece71d6c9b9afd5e6dc832615633c173355611d88f0ecaa5/SHA256SUMS) first, then check the archive against its
+Verify [SHA256SUMS](https://linksense.org/manager/284388df55c3528244cff97662d489d90fa9858b4551288e7902086102a579e5/SHA256SUMS) first, then check the archive against its
 entry before extracting into a new directory. Run `./linksense-manager --help`
 to see available commands. Linux host operations require root privileges.
 
 | File | SHA-256 |
 | --- | --- |
-| SHA256SUMS | `b604e6698f9a8f69ece71d6c9b9afd5e6dc832615633c173355611d88f0ecaa5` |
-| [Pinned launcher](https://linksense.org/manager/b604e6698f9a8f69ece71d6c9b9afd5e6dc832615633c173355611d88f0ecaa5/install-manager.sh) | `e48d32420f7f6ef117892e7dc1b8029d3aa8a98f4051b49d49a3ec403151c7dd` |
+| SHA256SUMS | `284388df55c3528244cff97662d489d90fa9858b4551288e7902086102a579e5` |
+| [Pinned launcher](https://linksense.org/manager/284388df55c3528244cff97662d489d90fa9858b4551288e7902086102a579e5/install-manager.sh) | `70efe5333711cecabf1df98604d0355bae0b19784e8727ba770bc864f5787ee9` |
 
 ## Noninteractive use
 
