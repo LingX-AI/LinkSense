@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"slices"
+	"sync"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -18,15 +19,6 @@ const (
 	running
 	result
 )
-
-// A conversion is only offered after its check. Never expose a purge action.
-var menuActions = []request{
-	{Action: "install", Edition: "core"}, {Action: "install", Edition: "full"},
-	{Action: "status"}, {Action: "doctor"}, {Action: "network"}, {Action: "diagnose"}, {Action: "resume"},
-	{Action: "start"}, {Action: "repair"}, {Action: "upgrade"},
-	{Action: "check-convert", Edition: "full"}, {Action: "check-convert", Edition: "core"},
-	{Action: "uninstall"},
-}
 
 type managerUI struct {
 	ctx                                  context.Context
@@ -44,12 +36,17 @@ type managerUI struct {
 	health                               event
 	opening, guideFailed                 bool
 	checkCancel                          context.CancelFunc
-	checking                             <-chan doctorMsg
+	checking                             <-chan homeMsg
+	background                           sync.WaitGroup
+	actions                              []request
+	moved                                bool
+	metrics                              hostMetrics
+	instance, update                     event
 }
 
 func newUI(ctx context.Context, lang string, initial request, run runner) *managerUI {
 	_, noColor := os.LookupEnv("NO_COLOR")
-	return &managerUI{ctx: ctx, lang: lang, language: languageSelection{system: lang}, initial: initial, run: run, width: 80, height: 24, color: !noColor && os.Getenv("TERM") != "dumb"}
+	return &managerUI{ctx: ctx, lang: lang, language: languageSelection{system: lang}, initial: initial, run: run, actions: actionsFor(event{}), width: 80, height: 24, color: !noColor && os.Getenv("TERM") != "dumb"}
 }
 
 func runUI(ctx context.Context, override string, initial request) int {
@@ -60,10 +57,7 @@ func runUI(ctx context.Context, override string, initial request) int {
 	if m.checkCancel != nil {
 		m.checkCancel()
 	}
-	if m.checking != nil {
-		for range m.checking {
-		}
-	}
+	m.background.Wait()
 	// Terminal loss and process signals may end Tea before the child exits.
 	// Drain even in that case, so the shell can finish cleanup under its lock.
 	if m.stream != nil {
@@ -105,6 +99,11 @@ func (p *uiProgress) record(e event) {
 		// One line per transfer, even when Docker repeatedly updates a layer.
 		for i, prev := range p.transfers {
 			if prev.Image == e.Image {
+				// One Docker sample can include many idle layers. Don't let one
+				// hide another layer's measured speed from the same batch.
+				if e.Type == "layer" && prev.Type == "layer" && e.Layer != prev.Layer && e.Rate == 0 && prev.Rate > 0 && e.Elapsed-prev.Elapsed < 1000 {
+					return
+				}
 				p.transfers = append(p.transfers[:i], p.transfers[i+1:]...)
 				break
 			}
@@ -135,13 +134,11 @@ func nextUIEvent(ch <-chan event) tea.Cmd {
 				return uiClosed{}
 			}
 			return e
-		case <-time.After(time.Second):
+		case <-time.After(140 * time.Millisecond):
 			return uiTick{}
 		}
 	}
 }
-
-type doctorMsg struct{ report event }
 
 // Capture the language at handoff. An active command keeps its original
 // environment while structured events render in the user's current language.
@@ -160,27 +157,6 @@ func (p *uiProgress) doctorSummary() event {
 		}
 	}
 	return event{Type: "failure", Code: "protocol"}
-}
-
-// The startup check is advisory. Keep its result separate from foreground
-// events so a late response can never change the selection or approve a plan.
-func (m *managerUI) Init() tea.Cmd {
-	ctx, cancel := context.WithTimeout(m.ctx, 15*time.Second)
-	ch := make(chan doctorMsg, 1)
-	m.health, m.checkCancel, m.checking = event{Type: "checking"}, cancel, ch
-	run := m.currentRunner()
-	go func() {
-		defer close(ch)
-		defer cancel()
-		var p uiProgress
-		run(ctx, request{Action: "doctor"}, p.record)
-		report := p.doctorSummary()
-		if ctx.Err() == context.DeadlineExceeded {
-			report = event{Type: "timeout"}
-		}
-		ch <- doctorMsg{report}
-	}()
-	return func() tea.Msg { return <-ch }
 }
 
 func (m *managerUI) start(r request) tea.Cmd {
@@ -279,14 +255,12 @@ func (m *managerUI) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if v.started == m.started {
 			m.opening, m.guideFailed = false, v.failed
 		}
-	case doctorMsg:
-		if m.checkCancel != nil {
-			m.health, m.checkCancel = v.report, nil
-		}
+	case homeMsg:
+		return m, m.homeResult(v)
 	case tea.WindowSizeMsg:
 		m.width, m.height = v.Width, v.Height
 	case tea.KeyPressMsg:
-		if v.IsRepeat && (v.Code == tea.KeyEnter || v.Code == 'o' || v.Code == 'l' || v.Code == 'L') {
+		if v.IsRepeat && (v.Code == tea.KeyEnter || v.Code == 'o' || v.Code == 'l' || v.Code == 'L' || v.Code == 'r' || v.Code == 'u') {
 			return m, nil
 		}
 		return m, m.key(v.String())
@@ -343,28 +317,42 @@ func (m *managerUI) key(k string) tea.Cmd {
 		return tea.Quit
 	}
 	if k == "esc" {
-		m.screen = menu
-		return nil
+		return m.returnToMenu()
 	}
 	if m.width < 26 || m.height < 8 {
 		return nil
 	}
 	switch m.screen {
 	case menu:
+		if oneOf(k, "down", "j", "tab", "up", "k", "shift+tab", "home", "end") {
+			m.moved = true
+		}
 		switch k {
+		case "r":
+			return m.Init()
+		case "u":
+			if m.update.Type == "update" {
+				return m.choose(m.upgradeRequest())
+			}
 		case "d":
-			return m.choose(request{Action: "doctor"})
+			doctor := request{Action: "doctor"}
+			if slices.Contains(m.actions, doctor) {
+				return m.choose(doctor)
+			}
 		case "down", "j", "tab":
-			m.selection = (m.selection + 1) % len(menuActions)
+			m.selection = (m.selection + 1) % len(m.actions)
 		case "up", "k", "shift+tab":
-			m.selection = (m.selection + len(menuActions) - 1) % len(menuActions)
+			m.selection = (m.selection + len(m.actions) - 1) % len(m.actions)
 		case "home":
 			m.selection = 0
 		case "end":
-			m.selection = len(menuActions) - 1
+			m.selection = len(m.actions) - 1
 		case "enter":
-			r := menuActions[m.selection]
-			if r.Action == "install" || r.Action == "upgrade" || r.Action == "network" {
+			r := m.actions[m.selection]
+			if r.Action == "upgrade" {
+				return m.choose(m.upgradeRequest())
+			}
+			if r.Action == "install" || r.Action == "network" {
 				r.Version = m.initial.Version
 			}
 			if r.Action == "install" {
@@ -384,7 +372,7 @@ func (m *managerUI) key(k string) tea.Cmd {
 			if m.approve {
 				return m.start(m.target)
 			}
-			m.screen = menu
+			return m.returnToMenu()
 		}
 	case result:
 		if k == "o" {
@@ -394,7 +382,7 @@ func (m *managerUI) key(k string) tea.Cmd {
 			return m.choose(m.target)
 		}
 		if k == "enter" {
-			m.screen = menu
+			return m.returnToMenu()
 		}
 	}
 	return nil

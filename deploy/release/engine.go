@@ -49,11 +49,15 @@ func shellCommand(dir, lang string, r request) *exec.Cmd {
 	case "repair", "resume":
 	case "upgrade":
 		version = r.Version
-	case "status", "doctor", "diagnose", "uninstall", "start":
+	case "status", "doctor", "diagnose", "uninstall", "start", "stop", "overview", "check-update":
 		file = "linksense-cli.sh"
 		action = ""
 		args = []string{r.Action}
 		switch r.Action {
+		case "overview":
+			args = []string{"status", "--overview"}
+		case "check-update":
+			args = []string{"upgrade", "--check"}
 		case "status", "diagnose":
 			args = append(args, "--json")
 		case "uninstall":
@@ -72,7 +76,7 @@ func shellCommand(dir, lang string, r request) *exec.Cmd {
 		"LINKSENSE_HTTP_PORT="+port, "LINKSENSE_CONVERT_TO="+target,
 		"LINKSENSE_CONVERT_CHECK="+strconv.FormatBool(check),
 		"LINKSENSE_BOOTSTRAP_STARTED_EPOCH=")
-	if r.Action == "doctor" {
+	if readOnlyProbe(r.Action) {
 		// Keep any watchdog files under the manager's cleanup on cancellation.
 		cmd.Env = append(cmd.Env, "TMPDIR="+dir)
 	}
@@ -80,23 +84,55 @@ func shellCommand(dir, lang string, r request) *exec.Cmd {
 }
 
 var archivePattern = regexp.MustCompile(`^/[A-Za-z0-9_./-]+/diagnostics/linksense-diagnostics-[0-9]{8}T[0-9]{6}Z-[0-9]+\.tar\.gz$`)
+var addressPattern = regexp.MustCompile(`^https?://(?:\[[0-9A-Fa-f:]+\]|[A-Za-z0-9.-]+)(?::[0-9]{1,5})?$`)
+
+func readOnlyProbe(action string) bool {
+	return oneOf(action, "doctor", "overview", "check-update")
+}
 
 func parseSummary(action string, data []byte) (event, bool) {
 	var s struct {
-		Edition, Version, Archive string
-		Port                      int `json:"http_port"`
-		Ready, Pending            *bool
+		Edition, Version, Archive, State, Target string
+		Address                                  string `json:"public_base_url"`
+		Manifest                                 string `json:"manifest_sha256"`
+		Port                                     int    `json:"http_port"`
+		Ready, Pending                           *bool
 	}
-	if json.Unmarshal(data, &s) != nil || !versionPattern.MatchString(s.Version) || !oneOf(s.Edition, "core", "full") {
+	if json.Unmarshal(data, &s) != nil {
+		return event{}, false
+	}
+	if action == "overview" && s.State == "fresh" {
+		return event{Type: "overview", Code: "fresh"}, s.Edition == "" && s.Version == "" && s.Address == "" && s.Port == 0
+	}
+	if len(s.Version) > 64 || !versionPattern.MatchString(s.Version) || !oneOf(s.Edition, "core", "full") {
 		return event{}, false
 	}
 	e := event{Edition: s.Edition, Version: s.Version}
 	switch action {
+	case "overview":
+		if oneOf(s.State, "legacy", "legacy-pending") {
+			if s.Version != "v0.1.0" {
+				return event{}, false
+			}
+		} else if !oneOf(s.State, "ready", "starting", "running", "stopped", "pending", "unknown") {
+			return event{}, false
+		}
+		if s.Port < 1 || s.Port > 65535 || len(s.Address) > 280 || !addressPattern.MatchString(s.Address) {
+			return event{}, false
+		}
+		e.Type, e.Code, e.Port, e.Address = "overview", s.State, s.Port, s.Address
+		return e, true
+	case "check-update":
+		e.Type, e.Target, e.Manifest = "update", s.Target, s.Manifest
+		return e, len(s.Target) <= 64 && versionPattern.MatchString(s.Target) && s.Target != s.Version && digestPattern.MatchString(s.Manifest)
 	case "status":
 		if s.Port < 1 || s.Port > 65535 || s.Ready == nil || s.Pending == nil || (*s.Ready && *s.Pending) {
 			return event{}, false
 		}
 		e.Type, e.Code, e.Port = "status", "unavailable", s.Port
+		if len(s.Address) <= 280 && addressPattern.MatchString(s.Address) {
+			e.Address = s.Address
+		}
 		if *s.Ready {
 			e.Code = "ready"
 		} else if *s.Pending {
@@ -133,7 +169,7 @@ func execute(ctx context.Context, cmd *exec.Cmd, action string, send func(event)
 	// transfer jobs and release its lock. Never signal a running migration.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	var summary summaryBuffer
-	capture := oneOf(action, "status", "diagnose")
+	capture := oneOf(action, "status", "diagnose", "overview", "check-update")
 	if capture {
 		cmd.Stdout = &summary
 	}
@@ -145,8 +181,8 @@ func execute(ctx context.Context, cmd *exec.Cmd, action string, send func(event)
 	var committed atomic.Bool
 	committed.Store(protected(action, 0))
 	stop := context.AfterFunc(ctx, func() {
-		if action == "doctor" {
-			// This read-only probe may be waiting on a hung Docker client.
+		if readOnlyProbe(action) {
+			// A read-only probe may be waiting on a hung Docker or HTTP client.
 			// Kill only its dedicated group. Mutating commands keep their traps.
 			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
 		} else if !committed.Load() {
@@ -198,7 +234,7 @@ func execute(ctx context.Context, cmd *exec.Cmd, action string, send func(event)
 		_, _ = io.Copy(io.Discard, read)
 	}
 	err = <-done
-	if action == "doctor" && ctx.Err() != nil {
+	if readOnlyProbe(action) && ctx.Err() != nil {
 		return 130
 	}
 	if err != nil {
@@ -213,8 +249,8 @@ func execute(ctx context.Context, cmd *exec.Cmd, action string, send func(event)
 		}
 		return 70
 	}
-	if capture {
-		if e, valid := parseSummary(action, summary.buf.Bytes()); valid {
+	if capture && !(action == "check-update" && summary.buf.Len() == 0) {
+		if e, valid := parseSummary(action, summary.buf.Bytes()); valid && (!readOnlyProbe(action) || !malformed && failure == "") {
 			send(e)
 		} else {
 			malformed = true

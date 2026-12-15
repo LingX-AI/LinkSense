@@ -47,6 +47,7 @@ var actionNames = map[string]translations{
 	"convert":       {"转换版本", "Change edition", "Cambiar edición", "Trocar edição", "Changer d’édition", "エディションの切り替え"},
 	"uninstall":     {"卸载并保留数据", "Uninstall and keep data", "Desinstalar y conservar datos", "Desinstalar e manter os dados", "Désinstaller en conservant les données", "データを残してアンインストール"},
 	"start":         {"启动服务", "Start services", "Iniciar servicios", "Iniciar serviços", "Démarrer les services", "サービスを起動"},
+	"stop":          {"停止服务", "Stop services", "Detener servicios", "Parar serviços", "Arrêter les services", "サービスを停止"},
 }
 
 func actionLabel(lang, action string) string { return actionNames[action].get(lang) }

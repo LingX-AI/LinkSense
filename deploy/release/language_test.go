@@ -158,6 +158,7 @@ func TestUILanguageWhilePreviewCompletesNeedsSeparateInstallApproval(t *testing.
 	var calls []request
 	preview := []event{{Type: "release", Version: "v1.0.0", Manifest: strings.Repeat("b", 64)}, {Type: "port", Port: 18081}, {Type: "finish"}}
 	m := newUI(t.Context(), "en-US", request{}, uiScript(&calls, preview))
+	m.setInstance(event{Code: "fresh"})
 	m.loadLanguage("en-US", "", filepath.Join(t.TempDir(), "language"))
 	cmd := m.key("enter")
 	m.key("l")

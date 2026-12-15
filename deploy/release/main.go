@@ -55,14 +55,14 @@ func arguments(args []string) (options, bool) {
 		if f.NArg() != 2 || !oneOf(o.Edition, "core", "full") {
 			return o, false
 		}
-	case "status", "doctor", "diagnose", "network", "upgrade", "repair", "resume", "start", "uninstall":
+	case "status", "doctor", "diagnose", "network", "upgrade", "repair", "resume", "start", "stop", "uninstall":
 		if f.NArg() != 1 {
 			return o, false
 		}
 	default:
 		return o, false
 	}
-	if oneOf(o.Action, "install", "upgrade", "repair", "convert", "resume", "start", "uninstall") && !o.yes {
+	if oneOf(o.Action, "install", "upgrade", "repair", "convert", "resume", "start", "stop", "uninstall") && !o.yes {
 		return o, false
 	}
 	if oneOf(o.Action, "", "install", "plan", "upgrade", "network") {
@@ -103,7 +103,7 @@ func usage(w io.Writer, lang string) {
   linksense-manager [--json|--plain] check-convert core|full
   linksense-manager [--json|--plain] --yes convert core|full
   linksense-manager [--json|--plain] [--version vX.Y.Z] --yes upgrade
-  linksense-manager [--json|--plain] --yes repair|resume|start|uninstall`)
+  linksense-manager [--json|--plain] --yes repair|resume|start|stop|uninstall`)
 	fmt.Fprintln(w, translations{"卸载保留数据。网络和转换检查可能下载镜像。", "Uninstall keeps data. Network and conversion checks may download images.", "La desinstalación conserva los datos. Las comprobaciones de red y conversión pueden descargar imágenes.", "A desinstalação preserva os dados. As verificações de rede e conversão podem baixar imagens.", "La désinstallation conserve les données. Les vérifications du réseau et de la conversion peuvent télécharger des images.", "アンインストール後もデータは残ります。ネットワークや切り替えの確認時にイメージを取得する場合があります。"}.get(lang))
 }
 

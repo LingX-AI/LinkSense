@@ -13,6 +13,21 @@ var dockerIssues = map[string]translations{
 }
 
 var uiLabels = map[string]translations{
+	"updateAvailable":        {"发现新版本", "Update available", "Nueva versión", "Nova versão", "Mise à jour disponible", "新しいバージョンがあります"},
+	"refresh":                {"刷新", "Refresh", "Actualizar", "Atualizar", "Actualiser", "更新"},
+	"service-ready":          {"已就绪", "Ready", "Listo", "Pronto", "Prêt", "準備完了"},
+	"service-running":        {"运行中，未完全就绪", "Running, not fully ready", "En ejecución, aún no está listo", "Em execução, ainda não está pronto", "En cours, pas encore prêt", "稼働中・準備未完了"},
+	"service-starting":       {"启动中", "Starting", "Iniciando", "Iniciando", "Démarrage", "起動中"},
+	"service-stopped":        {"已停止", "Stopped", "Detenido", "Parado", "Arrêté", "停止中"},
+	"service-unknown":        {"服务状态未知", "Service state unknown", "Estado desconocido", "Estado desconhecido", "État inconnu", "状態不明"},
+	"service-pending":        {"待恢复", "Recovery pending", "Recuperación pendiente", "Recuperação pendente", "Reprise en attente", "復旧待ち"},
+	"service-legacy":         {"旧版安装，升级后可管理服务", "Upgrade to manage services", "Actualiza para gestionar servicios", "Atualize para gerenciar os serviços", "Mettez à jour pour gérer les services", "サービス管理には更新が必要です"},
+	"service-legacy-pending": {"旧版升级待恢复", "Resume the interrupted upgrade", "Reanuda la actualización interrumpida", "Retome a atualização interrompida", "Reprenez la mise à jour interrompue", "中断した更新を再開してください"},
+	"stopServices":           {"服务和正在执行的任务会停止，保留配置和数据。", "Stops services and active tasks. Settings and data are kept.", "Detiene los servicios y las tareas en curso. Conserva los datos y la configuración.", "Para os serviços e as tarefas em andamento. Mantém os dados e as configurações.", "Arrête les services et les tâches en cours. Les données et les paramètres sont conservés.", "サービスと実行中のタスクを停止します。設定とデータは保持されます。"},
+	"load":                   {"1 分钟负载", "1 min load", "Carga 1 min", "Carga 1 min", "Charge 1 min", "1 分間負荷"},
+	"freeTotal":              {"可用/总量", "Free/total", "Libre/total", "Livre/total", "Libre/total", "空き/合計"},
+	"rootDisk":               {"系统盘", "System disk", "Disco del sistema", "Disco do sistema", "Disque système", "システムディスク"},
+
 	"systemShort":      {"系统", "System", "Sistema", "Sistema", "Système", "システム"},
 	"language":         {"语言", "Language", "Idioma", "Idioma", "Langue", "言語"},
 	"systemLanguage":   {"跟随系统", "Use system language", "Usar idioma del sistema", "Usar idioma do sistema", "Langue du système", "システムに合わせる"},

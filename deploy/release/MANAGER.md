@@ -9,7 +9,8 @@ curl -fsSL https://linksense.org/manager/install.sh | sh
 The launcher downloads only the package for your system, checks its SHA-256
 and opens the menu. On Linux, it uses sudo for a regular user's interactive
 session. On macOS, run it as your Docker Desktop user. Choose Core or Full
-and review the checks before confirming. Press `q` to leave the menu.
+for a new installation. Existing installations open the maintenance menu.
+Press `q` to leave the menu.
 
 The manager is a single Go executable for Linux and macOS on AMD64 and ARM64.
 Bubble Tea handles terminal input and output. The executable embeds this
@@ -26,9 +27,28 @@ per user, separately from the installation. Select **Use system language**
 to follow the host again. An explicit `--lang` or `LINKSENSE_CLI_LANGUAGE`
 takes priority at startup. Language changes do not restart an operation.
 
-Doctor runs in the background when the menu opens. It checks the local
-Docker engine and Compose, plus configuration, volumes and service health
-for an existing installation. You can navigate immediately. Select Doctor
+The menu shows the installed edition, version, configured address, port and
+service state. It offers only the other edition for conversion. Running or
+starting services can be stopped after confirmation. Stopping interrupts
+active tasks and retains settings and data. Start appears when services
+are stopped. If Docker cannot confirm the state, both actions stay hidden.
+Resume takes priority when an operation is pending.
+
+The host summary shows logical CPUs, one-minute load, available and total
+RAM and space on the system volume (`/`). Available RAM on macOS is an
+estimate. Preflight checks Docker's own resource limits separately.
+
+When an installed version is eligible for upgrade, the menu checks the
+release manifest in the background. A verified newer release shows both
+versions. Press `u` to review it. Enter defaults to going back. A failed
+lookup leaves the menu unchanged. Pinning a version or resuming a pending
+operation skips this lookup. Press `r` in the menu to refresh the checks.
+The original v0.1.0 installation on Linux AMD64 requires an upgrade before
+regular service management is available.
+
+Doctor runs in the background on new installations and active services.
+It checks the local Docker engine and Compose, plus configuration, volumes
+and service health for an existing installation. Select Doctor
 to repeat the check after fixing a problem. Network tests that pull images
 require a separate confirmation. Press `d` for details when Doctor finds a
 problem. It distinguishes missing tools from a connection problem and shows
@@ -37,8 +57,8 @@ official setup guide. Press `r` to repeat the check or the selected edition’s
 preflight. Fixing a prerequisite never starts installation on its own.
 
 Select Core or Full with the arrow keys and Enter to run a preflight check.
-Review the version, port,
-memory, free disk and missing images. Press Esc to return. On Linux the
+Review the version, port, memory, free disk and missing images.
+Press Esc to return. On Linux the
 preview checks the current available memory against the startup budget for
 a new installation. Docker Desktop needs a probe inside its VM, so the
 installer defers the VM checks until confirmation. The preview reads release
@@ -50,9 +70,12 @@ after checking the target edition. Confirm the conversion separately. If the
 manifest changes before execution, the conversion stops. Press `r` to check
 the current release again and review it before confirming.
 
-During transfers the manager shows verified images, cache hits, registry
-fallbacks and per-layer progress when Docker reports it. Speed and remaining
-time refer to the sampled layer. Ctrl+C requests cancellation while safe.
+Installation has seven steps and upgrade has nine. A progress bar shows the
+current step and total. The active step spins, completed steps have check
+marks and short terminals follow the active step. The verified image count
+includes cache hits. When Docker provides successive download samples,
+speed and remaining time refer to the displayed layer. Stale estimates
+disappear automatically. Ctrl+C requests cancellation while safe.
 During configuration writes in repair, migrations and other protected
 operations, wait for completion.
 After a failure, use `r` to retry or Esc to return. Use Resume for an interrupted
@@ -63,19 +86,19 @@ address` and, in a private terminal, `linksense credential` after installation.
 
 | Platform | Intel or AMD (x86-64) | ARM64 |
 | --- | --- | --- |
-| Linux | [AMD64](https://linksense.org/manager/284388df55c3528244cff97662d489d90fa9858b4551288e7902086102a579e5/linksense-manager-linux-amd64.tar.gz) | [ARM64](https://linksense.org/manager/284388df55c3528244cff97662d489d90fa9858b4551288e7902086102a579e5/linksense-manager-linux-arm64.tar.gz) |
-| macOS | [Intel](https://linksense.org/manager/284388df55c3528244cff97662d489d90fa9858b4551288e7902086102a579e5/linksense-manager-darwin-amd64.tar.gz) | [Apple silicon](https://linksense.org/manager/284388df55c3528244cff97662d489d90fa9858b4551288e7902086102a579e5/linksense-manager-darwin-arm64.tar.gz) |
+| Linux | [AMD64](https://linksense.org/manager/4a1670d9e9fb76ed3bf087ca28ce041de95b29f8f292c6a8490f3a1b23e1f92e/linksense-manager-linux-amd64.tar.gz) | [ARM64](https://linksense.org/manager/4a1670d9e9fb76ed3bf087ca28ce041de95b29f8f292c6a8490f3a1b23e1f92e/linksense-manager-linux-arm64.tar.gz) |
+| macOS | [Intel](https://linksense.org/manager/4a1670d9e9fb76ed3bf087ca28ce041de95b29f8f292c6a8490f3a1b23e1f92e/linksense-manager-darwin-amd64.tar.gz) | [Apple silicon](https://linksense.org/manager/4a1670d9e9fb76ed3bf087ca28ce041de95b29f8f292c6a8490f3a1b23e1f92e/linksense-manager-darwin-arm64.tar.gz) |
 
 The one-line command trusts the HTTPS origin for the launcher. To check the
 files independently, use the digests below from a trusted copy of this repository.
-Verify [SHA256SUMS](https://linksense.org/manager/284388df55c3528244cff97662d489d90fa9858b4551288e7902086102a579e5/SHA256SUMS) first, then check the archive against its
+Verify [SHA256SUMS](https://linksense.org/manager/4a1670d9e9fb76ed3bf087ca28ce041de95b29f8f292c6a8490f3a1b23e1f92e/SHA256SUMS) first, then check the archive against its
 entry before extracting into a new directory. Run `./linksense-manager --help`
 to see available commands. Linux host operations require root privileges.
 
 | File | SHA-256 |
 | --- | --- |
-| SHA256SUMS | `284388df55c3528244cff97662d489d90fa9858b4551288e7902086102a579e5` |
-| [Pinned launcher](https://linksense.org/manager/284388df55c3528244cff97662d489d90fa9858b4551288e7902086102a579e5/install-manager.sh) | `70efe5333711cecabf1df98604d0355bae0b19784e8727ba770bc864f5787ee9` |
+| SHA256SUMS | `4a1670d9e9fb76ed3bf087ca28ce041de95b29f8f292c6a8490f3a1b23e1f92e` |
+| [Pinned launcher](https://linksense.org/manager/4a1670d9e9fb76ed3bf087ca28ce041de95b29f8f292c6a8490f3a1b23e1f92e/install-manager.sh) | `caf7e7d91ead6b87904c869765022d018f7288477fb1fae36d5bf526354a7b24` |
 
 ## Noninteractive use
 
@@ -93,7 +116,8 @@ sudo ./linksense-manager --json status
 | --- | --- |
 | `doctor`, `plan core`, `plan full`, `status` | Check the host, preview an edition or inspect the instance. Read the status code to distinguish ready, pending and unavailable. |
 | `network`, `diagnose` | Test connectivity including a Docker pull, or write a redacted diagnostics archive. |
-| `--yes upgrade`, `--yes repair`, `--yes start` | Upgrade to the selected release, repair the installed version, or restart retained services. |
+| `--yes upgrade`, `--yes repair` | Upgrade to the selected release or repair the installed version. |
+| `--yes start`, `--yes stop` | Start retained services or stop services and active tasks while keeping data. |
 | `check-convert full`, `--yes convert full` | Check prerequisites, then perform the conversion separately. Substitute `core` for the reverse direction. The check may download resources. |
 | `--yes resume`, `--yes uninstall` | Continue a verified pending operation, or remove containers and retain settings and data volumes. The manager has no purge option. |
 
