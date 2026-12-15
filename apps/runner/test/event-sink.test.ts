@@ -40,6 +40,28 @@ afterEach(async () => {
 });
 
 describe("HttpRunnerEventSink", () => {
+  it("only sends organization memory actions to their fixed internal routes", async () => {
+    const { workspaceManager } = await createWorkspaceManager();
+    const fetchMock = vi.fn<typeof fetch>().mockImplementation(async () => Response.json({ success: true, data: {} }));
+    const sink = new HttpRunnerEventSink("http://api:4000", "runner-secret", workspaceManager, { fetch: fetchMock });
+    const scope = { conversationId, turnId: ownerId, signal: new AbortController().signal };
+    const change = { title: "Name", body: "Team" };
+    try {
+      await sink.accessOrganizationMemory({ ...scope, operation: "full" });
+      await sink.accessOrganizationMemory({ ...scope, operation: "entry", entry_id: ownerId });
+      await sink.accessOrganizationMemory({ ...scope, operation: "prepare-proposal", change });
+      await sink.accessOrganizationMemory({ ...scope, operation: "proposals", change, submissionId: ownerId });
+      expect(fetchMock.mock.calls.map(([url]) => String(url))).toEqual(
+        ["full", "entry", "prepare-proposal", "proposals"].map((path) => "http://api:4000/internal/organization-memory/" + path),
+      );
+      for (const operation of ["unknown", "constructor"]) {
+        const invalid = Object.defineProperty({ ...scope, operation: "full" as const }, "operation", { value: operation });
+        await expect(sink.accessOrganizationMemory(invalid)).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+      }
+      expect(fetchMock).toHaveBeenCalledTimes(4);
+    } finally { await sink.close(); }
+  });
+
   it("relays web search with the task owner, cancellation, and redacted failures without retrying", async () => {
     const { workspaceManager } = await createWorkspaceManager();
     const result = { success: true, provider: "deepseek", query: "test", results: [] };
