@@ -1,7 +1,7 @@
 // Types copied from docs/core-protocol.md. Keep in sync with core.
 
 import type { PreviewData } from './spreadsheet'
-import type { AgentId } from './local-agents'
+import type { AgentId, RuntimeProgress, RuntimeResult, RuntimeSummary } from './local-agents'
 
 export type { AgentId }
 export interface CliModelSummary {
@@ -18,6 +18,7 @@ export interface Agent {
   command: string
   /** User-level defaults only. A connected thread reports its own effective options. */
   cliModel?: CliModelSummary
+  runtime?: RuntimeSummary
   /** Why the agent cannot be used right now, e.g. not signed in. */
   hint?: string
 }
@@ -470,6 +471,9 @@ export interface LinkSenseApi {
   revealProjectFile(taskId: string, reference: ProjectFileReference): Promise<void>
   /** Inventory from the public Codex App Server used by the official desktop host. */
   codexCapabilities(projectPath?: string | null): Promise<CodexHostCapabilities>
+  installLocalRuntime(agent: AgentId): Promise<RuntimeResult>
+  cancelLocalRuntime(agent: AgentId): Promise<void>
+  onRuntimeProgress(handler: (progress: RuntimeProgress) => void): () => void
   setLocalCapabilityEnabled(id: string, enabled: boolean): Promise<void>
   setLocalCapabilityLinked(id: string, linked: boolean): Promise<void>
   windowsSandboxStatus(): Promise<WindowsSandboxStatus>

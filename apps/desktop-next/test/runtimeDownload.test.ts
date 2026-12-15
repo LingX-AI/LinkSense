@@ -1,0 +1,185 @@
+import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
+import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import test, { type TestContext } from 'node:test'
+import { gzipSync } from 'node:zlib'
+import { Uint8ArrayReader, Uint8ArrayWriter, ZipWriter } from '@zip.js/zip.js/lib/zip-core-native.js'
+import { Header } from 'tar'
+import { localRuntimeVersions } from '../src/shared/local-agents.ts'
+import { runtimeAsset, type RuntimeAsset } from '../src/main/runtime-catalog.ts'
+import { installRuntime, installRuntimeAsset, managedRuntimePath, runtimeDownloadSize } from '../src/main/runtime-download.ts'
+
+const signal = new AbortController().signal
+const digest = (data: Uint8Array) => createHash('sha256').update(data).digest('hex')
+const github = 'https://github.com/example/releases/download/v1/fixture'
+const registry = 'https://registry.npmjs.org/fixture'
+const bytes = Buffer.from('fixture')
+const asset: RuntimeAsset = {
+  directory: 'agent-v1', executable: 'tool', format: 'binary',
+  urls: [github], bytes: bytes.length, sha256: digest(bytes),
+}
+
+async function fixture(t: TestContext) {
+  const root = await mkdtemp(join(tmpdir(), 'linksense-runtime-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const cache = join(root, 'agent-runtimes')
+  const install = (item = asset, payload: Uint8Array = bytes) =>
+    installRuntimeAsset(root, item, signal, () => {}, async () => new Response(Uint8Array.from(payload)))
+  return { root, cache, install }
+}
+
+function tarFile(path: string, symlink = false): Buffer {
+  const buffer = Buffer.alloc(2048)
+  new Header({
+    type: symlink ? 'SymbolicLink' : 'File', path, size: symlink ? 0 : bytes.length,
+    mode: 0o755, linkpath: symlink ? '../../outside' : '',
+  }).encode(buffer)
+  if (!symlink) bytes.copy(buffer, 512)
+  return gzipSync(buffer)
+}
+
+async function zipFile(path: string): Promise<Buffer> {
+  const writer = new ZipWriter(new Uint8ArrayWriter(), { useWebWorkers: false })
+  await writer.add(path, new Uint8ArrayReader(bytes), { level: 0 })
+  return Buffer.from(await writer.close())
+}
+
+function archive(format: 'tar' | 'zip', payload: Buffer): RuntimeAsset {
+  return {
+    ...asset, format, bytes: payload.length, sha256: digest(payload),
+    tree: digest(Buffer.concat([Buffer.from('tool\0' + bytes.length + '\0'), bytes])),
+  }
+}
+
+test('catalog pins native packages by OS and architecture without a cross-platform fallback', async () => {
+  for (const agent of ['codex', 'pi', 'claude'] as const) {
+    for (const [platform, arch] of [['darwin', 'arm64'], ['win32', 'x64']] as const) {
+      const item = runtimeAsset(agent, platform, arch)
+      assert.ok(item)
+      assert.match(item.sha256, /^[a-f0-9]{64}$/u)
+      assert.equal(item.executable.endsWith('.exe'), platform === 'win32')
+      assert.ok(item.urls.every(url => url.includes(localRuntimeVersions[agent])))
+      assert.equal(item.directory, [agent, localRuntimeVersions[agent], platform, arch].join('-'))
+      assert.ok(item.bytes > 0)
+      if (item.format !== 'binary') assert.ok(item.tree?.match(/^[a-f0-9]{64}$/u))
+    }
+    assert.equal(runtimeAsset(agent, 'darwin', 'x64'), null)
+    assert.equal(runtimeAsset(agent, 'linux', 'arm64'), null)
+  }
+  assert.equal(managedRuntimePath('.', 'dsh'), null)
+  assert.equal(runtimeDownloadSize('dsh'), null)
+  await assert.rejects(installRuntime('.', 'dsh', signal, () => {}), /RUNTIME_UNSUPPORTED/)
+})
+
+test('only follows GitHub release redirects, reports progress and validates the cache before reuse', async t => {
+  const { root, cache } = await fixture(t)
+  const updates: number[] = []
+  const target = 'https://release-assets.githubusercontent.com/asset'
+  const path = await installRuntimeAsset(root, asset, signal, n => updates.push(n), async (url, options) => {
+    if (url.href === github) {
+      assert.equal(options.redirect, 'manual')
+      return Response.redirect(target, 302)
+    }
+    assert.equal(url.href, target)
+    assert.equal(options.redirect, 'error')
+    return new Response(bytes)
+  })
+  assert.equal(updates[0], 0)
+  assert.equal(updates.at(-1), bytes.length)
+  assert.equal(path, join(cache, asset.directory, 'tool'))
+  assert.deepEqual(await readdir(cache), [asset.directory])
+  const cached = () => installRuntimeAsset(root, asset, signal, () => {}, async () => assert.fail('network on cache hit'))
+  assert.equal(await cached(), path)
+  await writeFile(path, 'changed')
+  await assert.rejects(cached(), /RUNTIME_INTEGRITY/)
+  assert.equal(await readFile(path, 'utf8'), 'changed')
+})
+
+test('allows only network failures to fall back to the byte-identical Codex registry artifact', async t => {
+  const { root } = await fixture(t)
+  const visited: string[] = []
+  await installRuntimeAsset(root, { ...asset, urls: [github, registry] }, signal, () => {}, async url => {
+    visited.push(url.href)
+    return url.href === github ? new Response(null, { status: 503 }) : new Response(bytes)
+  })
+  assert.deepEqual(visited, [github, registry])
+})
+
+test('rejects unsafe redirects, lengths and digests without attempting a mirror or publishing data', async t => {
+  const { root, cache } = await fixture(t)
+  for (const response of [
+    Response.redirect('https://invalid.example/payload', 302),
+    Response.redirect('http://release-assets.githubusercontent.com/payload', 302),
+    new Response(bytes, { headers: { 'content-length': '99' } }),
+    new Response(bytes.subarray(1)),
+    new Response(Buffer.alloc(bytes.length + 1)),
+    new Response(Buffer.alloc(bytes.length)),
+  ]) {
+    await assert.rejects(installRuntimeAsset(root, { ...asset, urls: [github, registry] }, signal, () => {}, async url => {
+      assert.equal(url.href, github)
+      return response
+    }), /RUNTIME_INTEGRITY/)
+  }
+  assert.deepEqual(await readdir(cache), [])
+})
+
+test('rejects archive traversal, symlinks and Windows aliases even after matching the package digest', async t => {
+  const { install, cache } = await fixture(t)
+  for (const payload of [tarFile('../tool'), tarFile('tool', true), tarFile('/tool'), tarFile('CON')]) {
+    await assert.rejects(install(archive('tar', payload), payload), /RUNTIME_INTEGRITY/)
+  }
+  for (const payload of [await zipFile('../tool'), await zipFile('c:/tool')]) {
+    await assert.rejects(install(archive('zip', payload), payload), /RUNTIME_INTEGRITY/)
+  }
+  assert.deepEqual(await readdir(cache), [])
+})
+
+for (const format of ['tar', 'zip'] as const) {
+  test('concurrent ' + format + ' publications converge on one complete directory', async t => {
+    const { cache, install } = await fixture(t)
+    const payload = format === 'tar' ? tarFile('tool') : await zipFile('tool')
+    const item = archive(format, payload)
+    const [a, b] = await Promise.all([install(item, payload), install(item, payload)])
+    assert.equal(a, b)
+    assert.deepEqual(await readFile(a), bytes)
+    assert.deepEqual(await readdir(cache), [asset.directory])
+    await writeFile(join(cache, asset.directory, 'helper'), 'unexpected')
+    await assert.rejects(install(item, payload), /RUNTIME_INTEGRITY/)
+  })
+}
+
+test('cancellation after progress discards the private staging directory', async t => {
+  const { root, cache } = await fixture(t)
+  const controller = new AbortController()
+  await assert.rejects(installRuntimeAsset(root, asset, controller.signal, count => {
+    if (count) controller.abort()
+  }, async () => new Response(bytes)), { name: 'AbortError' })
+  assert.deepEqual(await readdir(cache), [])
+})
+
+test('rejects a linked runtime cache and leaves the target untouched', async t => {
+  const { root, cache, install } = await fixture(t)
+  const target = join(root, 'another')
+  await mkdir(target)
+  await symlink(target, cache, 'junction')
+  await assert.rejects(install(), /RUNTIME_INTEGRITY/)
+  assert.deepEqual(await readdir(target), [])
+})
+
+test('a linked subdirectory inside an installed runtime is never followed during validation', async t => {
+  const { root, cache, install } = await fixture(t)
+  await install()
+  const target = join(root, 'outside')
+  await mkdir(target)
+  await symlink(target, join(cache, asset.directory, 'nested'), 'junction')
+  await assert.rejects(install(), /RUNTIME_INTEGRITY/)
+})
+
+test('archive paths and runtime launch paths may never leave their own package', async t => {
+  const { root, install } = await fixture(t)
+  await assert.rejects(install({ ...asset, executable: '../escaped' }), /RUNTIME_INTEGRITY/)
+  await assert.rejects(install({ ...asset, directory: '../escaped' }), /RUNTIME_INTEGRITY/)
+  assert.deepEqual(await readdir(root), [])
+})

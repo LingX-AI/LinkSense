@@ -5,6 +5,7 @@ import {
   ipcMain,
   Menu,
   nativeTheme,
+  net,
   Notification,
   powerMonitor,
   protocol,
@@ -12,15 +13,18 @@ import {
   shell,
   type MenuItemConstructorOptions,
 } from 'electron'
-import { execFileSync, spawn } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import { hostname } from 'node:os'
-import { isDeepStrictEqual } from 'node:util'
+import { isDeepStrictEqual, promisify } from 'node:util'
 import { existsSync, mkdirSync } from 'node:fs'
-import { writeFile } from 'node:fs/promises'
+import { realpath, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import path from 'node:path'
 import { CoreClient, CoreError } from './core-client'
-import { localAgentIdSchema } from '../shared/local-agents'
+import { localAgentIdSchema, type AgentId, type RuntimeSummary } from '../shared/local-agents'
+import { LocalRuntimes } from './local-runtimes'
+import { discoverRuntime } from './runtime-discovery'
+import { managedRuntimePath, runtimeDownloadSize, installRuntime } from './runtime-download'
 import { closeDraftWindow, createQuitHandler, quitOnWindowClose, quitPrompt } from './quit'
 import { capabilityPaths, codexHomePath, runtimeHomePath } from './desktop-paths'
 import { LocalCapabilities } from './local-capabilities'
@@ -177,6 +181,67 @@ if (process.platform === 'win32') app.setAppUserModelId('org.linksense.desktop')
 // Allows isolated desktop integration tests without touching the user's Chats.
 if (process.env.LINKSENSE_DATA_DIR) app.setPath('userData', path.resolve(process.env.LINKSENSE_DATA_DIR))
 const capabilityDirs = capabilityPaths(app.getPath('userData'), app.getPath('home'))
+const managedClis = process.env.LINKSENSE_AGENT_TRANSPORT !== 'acp'
+
+// Use the OS proxy without sending browser cookies. Electron fetch cancels
+// manual redirects, so expose GitHub's Location to the download allowlist first.
+function runtimeRequest(url: URL, { signal }: RequestInit): Promise<Response> {
+  signal?.throwIfAborted()
+  if (url.hostname !== 'github.com') {
+    return net.fetch(url.href, { signal, redirect: 'error', credentials: 'omit', cache: 'no-store' })
+  }
+  return new Promise((resolve, reject) => {
+    const request = net.request({ url: url.href, credentials: 'omit', redirect: 'manual' })
+    const abort = () => { request.abort(); reject(new Error('RUNTIME_NETWORK')) }
+    signal?.addEventListener('abort', abort, { once: true })
+    request.once('close', () => signal?.removeEventListener('abort', abort))
+    request.once('error', reject)
+    request.once('redirect', (status, _method, location) => {
+      resolve(new Response(null, { status, headers: { location } }))
+    })
+    request.once('response', abort)
+    request.end()
+  })
+}
+
+const runtimes = new LocalRuntimes({
+  discover: async agent => discoverRuntime(agent, {
+    home: capabilityDirs.home, env: process.env, managedPath: managedRuntimePath(await realpath(capabilityDirs.dataDir), agent),
+  }),
+  downloadSize: runtimeDownloadSize,
+  install: (agent, signal, progress) => installRuntime(capabilityDirs.dataDir, agent, signal, progress, runtimeRequest),
+})
+let inventoryEnv: NodeJS.ProcessEnv = {}
+let binding: { client: CoreClient; scan: ReturnType<LocalRuntimes['snapshot']>; ready: Promise<void> } | undefined
+
+// Ownership of the launch paths never crosses the renderer boundary. A new
+// binding affects the next launch only. The transcript store stays open.
+async function bindRuntimes(client: CoreClient, refresh = false): Promise<Map<AgentId, RuntimeSummary> | undefined> {
+  if (!managedClis) return
+  const scan = runtimes.snapshot(refresh)
+  if (binding?.client !== client || binding.scan !== scan) {
+    const ready = scan.then(async ({ paths }) => {
+      if (core !== client || binding?.scan !== scan) return
+      await client.request('agent.configure_local_clis', { paths })
+      if (core !== client || binding?.scan !== scan) return
+      if (inventoryEnv.LINKSENSE_CODEX_BIN !== paths.codex) {
+        inventoryEnv = { ...inventoryEnv, LINKSENSE_CODEX_BIN: paths.codex }
+        codexHost.setEnvironment(inventoryEnv)
+      }
+    })
+    binding = { client, scan, ready }
+  }
+  const current = binding
+  try {
+    await current.ready
+  } catch (error) {
+    if (binding === current) binding = undefined
+    throw error
+  }
+  if (core !== client) throw new Error('CORE_CHANGED')
+  if (binding !== current) return bindRuntimes(client)
+  return (await scan).summary
+}
 const localCapabilities = new LocalCapabilities(capabilityDirs, codexHost)
 
 protocol.registerSchemesAsPrivileged([artifactScheme(), projectFileScheme()])
@@ -335,49 +400,17 @@ function resolveCoreBinary(): string {
  * PATH as the user's login shell sees it. An app launched from the Dock or Finder gets a
  * bare one, which is where the agents look for `git` and the tools they run.
  */
-function shellPath(): string | null {
+async function shellPath(): Promise<string | null> {
   if (process.platform === 'win32') return null
   const sh = process.env.SHELL || '/bin/zsh'
   try {
-    const out = execFileSync(sh, ['-ilc', 'echo -n "$PATH"'], {
-      encoding: 'utf8',
-      timeout: 5000,
-      stdio: ['ignore', 'pipe', 'ignore'],
-    }).trim()
-    return out || null
+    const { stdout } = await promisify(execFile)(sh, ['-ilc', 'printf "\\n%s" "$PATH"'], {
+      encoding: 'utf8', timeout: 5_000, maxBuffer: 256 * 1024,
+    })
+    return stdout.trim().split('\n').at(-1) || null
   } catch {
     return null
   }
-}
-
-function packagedCodexBinary(): string | null {
-  if (!app.isPackaged) return null
-  const target =
-    process.platform === 'darwin' && process.arch === 'arm64'
-      ? ['@openai/codex-darwin-arm64', 'aarch64-apple-darwin']
-      : process.platform === 'darwin' && process.arch === 'x64'
-        ? ['@openai/codex-darwin-x64', 'x86_64-apple-darwin']
-        : process.platform === 'linux' && process.arch === 'arm64'
-          ? ['@openai/codex-linux-arm64', 'aarch64-unknown-linux-musl']
-          : process.platform === 'linux' && process.arch === 'x64'
-            ? ['@openai/codex-linux-x64', 'x86_64-unknown-linux-musl']
-            : process.platform === 'win32' && process.arch === 'arm64'
-              ? ['@openai/codex-win32-arm64', 'aarch64-pc-windows-msvc']
-              : process.platform === 'win32' && process.arch === 'x64'
-                ? ['@openai/codex-win32-x64', 'x86_64-pc-windows-msvc']
-                : null
-  if (!target) return null
-  const binary = path.join(
-    process.resourcesPath,
-    'app.asar.unpacked',
-    'node_modules',
-    target[0]!,
-    'vendor',
-    target[1]!,
-    'bin',
-    process.platform === 'win32' ? 'codex.exe' : 'codex',
-  )
-  return existsSync(binary) ? binary : null
 }
 
 function startCore(): CoreClient {
@@ -390,25 +423,18 @@ function startCore(): CoreClient {
   mkdirSync(runtimeHome, { recursive: true })
   process.env.CODEX_HOME = codexHome
   const userGitConfig = path.join(app.getPath('home'), '.gitconfig')
-  const shPath = shellPath()
-  if (shPath) process.env.PATH = shPath
-  const codexBinary =
-    typeof process.env.LINKSENSE_CODEX_BIN === 'string'
-      ? process.env.LINKSENSE_CODEX_BIN
-      : packagedCodexBinary()
   const runtimeEnv = {
     ELECTRON_RUN_AS_NODE: '1',
     CODEX_HOME: codexHome,
     HOME: runtimeHome,
     USERPROFILE: runtimeHome,
     LINKSENSE_DATA_DIR: dataDir,
-    ...(codexBinary ? { LINKSENSE_CODEX_BIN: codexBinary } : {}),
     ...(existsSync(userGitConfig) ? { GIT_CONFIG_GLOBAL: userGitConfig } : {}),
     ...browserHost.environment(),
   }
   // The inventory process does not inherit the shell. Windows setup needs the
   // system utilities and per-user temporary directory, not provider credentials.
-  const inventoryEnv: NodeJS.ProcessEnv = { ...runtimeEnv }
+  inventoryEnv = { ...runtimeEnv, LINKSENSE_MANAGED_CLIS: '1' }
   if (process.platform === 'win32') {
     for (const key of ['SystemRoot', 'PATH', 'PATHEXT', 'ComSpec', 'TEMP', 'TMP', 'LOCALAPPDATA',
       'APPDATA', 'ProgramData', 'ProgramFiles', 'ProgramFiles(x86)', 'USERNAME', 'USERDOMAIN']) {
@@ -417,6 +443,7 @@ function startCore(): CoreClient {
   }
   codexHost.setEnvironment(inventoryEnv)
   const args = [
+    ...(managedClis ? ['--managed-clis'] : []),
     '--data-dir',
     dataDir,
     '--session-profiles',
@@ -430,7 +457,7 @@ function startCore(): CoreClient {
       },
     }),
     '--runtimes',
-    JSON.stringify(process.env.LINKSENSE_AGENT_TRANSPORT === 'acp' ? {} : Object.fromEntries(
+    JSON.stringify(!managedClis ? {} : Object.fromEntries(
       ['codex', 'claude'].map(agent => [agent, {
         command: process.execPath,
         args: [path.join(__dirname, 'runtime-worker.js'), agent],
@@ -446,6 +473,7 @@ function startCore(): CoreClient {
   ]
   if (import.meta.env.DEV) console.log('[main] spawning core')
   const client = new CoreClient(binary, args)
+  void bindRuntimes(client).catch(() => console.warn('[main] Local runtime detection did not complete'))
   const pendingRequests = new Map<string, () => void>()
 
   client.on('turn-accepted', (taskId: string) => {
@@ -602,13 +630,7 @@ function restartCoreForRelayChange(): void {
 async function collectDiagnosticsSnapshot(): Promise<DiagnosticsSnapshot> {
   const dataDir = app.getPath('userData')
   const status = linkSenseStatus()
-  let codexVersion: string | null = null
-  try {
-    const manifest = nodeRequire('@openai/codex/package.json') as { version?: unknown }
-    if (typeof manifest.version === 'string') codexVersion = manifest.version
-  } catch {
-    // The packaged app always includes Codex; a missing manifest is reported as null.
-  }
+  const codexVersion = (await runtimes.snapshot()).summary.get('codex')?.version ?? null
   const computer = await computerHost.status()
   return {
     appVersion: app.getVersion(),
@@ -769,12 +791,21 @@ ipcMain.on('notifications:listen-open-task', (event) => {
 
 ipcMain.handle('core:request', async (event, method: string, params: unknown) => {
   assertBrowserSender(event)
+  if (typeof method !== 'string' || method === 'agent.configure_local_clis') throw new Error('INVALID_REQUEST')
   const client = core
   if (!client) throw new Error('core is not running')
   const input = params as { task_id?: unknown; agent?: unknown; project_id?: unknown } | null
   const taskId = typeof input?.task_id === 'string' ? input.task_id : null
   const scope = linkSenseAccountScope(linkSenseStatus())
   try {
+    if (method === 'agent.list') {
+      const refresh = !!params && typeof params === 'object' && 'rescan' in params && params.rescan === true
+      const summary = await bindRuntimes(client, refresh)
+      return localAgentList(await client.request('agent.list', {}), capabilityDirs, summary)
+    }
+    if (method === 'agent.connect' || method === 'chat.send' || method === 'chat.edit' || method === 'chat.retry') {
+      await bindRuntimes(client)
+    }
     if (method === 'chat.send' && taskId && createdLocalDrafts.has(taskId)) {
       const agent = localAgentIdSchema.parse(input?.agent)
       await desktopHandoff?.enroll(taskId, agent).catch(() => {
@@ -812,7 +843,6 @@ ipcMain.handle('core:request', async (event, method: string, params: unknown) =>
     }
     if (deleted.length) await Promise.all(deleted.map(id => browserHost.forget(id)))
     if (method === 'chat.history') grantFromHistory(result)
-    if (method === 'agent.list') return localAgentList(result, capabilityDirs)
     return result
   } catch (err) {
     // Errors crossing IPC lose their fields; flatten to a message string.
@@ -907,8 +937,23 @@ ipcMain.handle('file:reveal', async (_event, task: unknown, reference: unknown) 
   shell.showItemInFolder(file.path)
 })
 
-ipcMain.handle('codex:capabilities', (event, projectPath: unknown) => {
+ipcMain.handle('runtime:install', async (event, id: unknown) => {
   assertBrowserSender(event)
+  const agent = localAgentIdSchema.parse(id)
+  if (!managedClis) return { ok: false, reason: 'unsupported' }
+  const result = await runtimes.install(agent, progress => win?.webContents.send('runtime:progress', progress))
+  if (result.ok && core) await bindRuntimes(core)
+  return result
+})
+
+ipcMain.handle('runtime:cancel', (event, id: unknown) => {
+  assertBrowserSender(event)
+  runtimes.cancel(localAgentIdSchema.parse(id))
+})
+
+ipcMain.handle('codex:capabilities', async (event, projectPath: unknown) => {
+  assertBrowserSender(event)
+  if (core) await bindRuntimes(core)
   return localCapabilities.list(typeof projectPath === 'string' && path.isAbsolute(projectPath) ? projectPath : null)
 })
 
@@ -1652,6 +1697,7 @@ ipcMain.handle('theme:set', (_event, value: unknown) => {
 })
 
 app.whenReady().then(async () => {
+  const loginPath = shellPath()
   if (process.defaultApp) {
     const entry = process.argv[1]
     if (entry) {
@@ -1706,6 +1752,8 @@ app.whenReady().then(async () => {
     console.error('[main] local model relay failed to start:', error)
   }
   powerLifecycle = createSystemPowerLifecycle()
+  const shPath = await loginPath
+  if (shPath) process.env.PATH = shPath
   core = startCore()
   desktopHandoff = new DesktopHandoff({
     auth: linkSense,
@@ -1778,6 +1826,7 @@ app.on('before-quit', createQuitHandler({
     return response === 1
   },
   cleanup: () => [
+    () => runtimes.cancel(),
     () => computerGuide.dismiss(),
     () => { desktopShell?.dispose(); desktopShell = null },
     () => { notifications?.closeAll(); notifications = null },

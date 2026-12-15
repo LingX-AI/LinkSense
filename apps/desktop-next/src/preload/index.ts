@@ -157,6 +157,13 @@ const api: LinkSenseApi = {
   codexCapabilities(projectPath = null) {
     return ipcRenderer.invoke('codex:capabilities', projectPath)
   },
+  installLocalRuntime: agent => ipcRenderer.invoke('runtime:install', agent),
+  cancelLocalRuntime: agent => ipcRenderer.invoke('runtime:cancel', agent),
+  onRuntimeProgress(handler) {
+    const listener = (_event: Electron.IpcRendererEvent, progress: Parameters<typeof handler>[0]) => handler(progress)
+    ipcRenderer.on('runtime:progress', listener)
+    return () => ipcRenderer.removeListener('runtime:progress', listener)
+  },
 
   setLocalCapabilityEnabled(id, enabled) {
     return ipcRenderer.invoke('codex:capability-enabled', id, enabled)

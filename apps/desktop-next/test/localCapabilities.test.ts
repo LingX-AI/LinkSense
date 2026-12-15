@@ -39,6 +39,14 @@ async function fixture(t: TestContext) {
   return { paths, home, config, imports, library, list, skill, env, privateHome, host }
 }
 
+test('inventory can start after the missing CLI becomes available without restarting the desktop', async t => {
+  const { host, env } = await fixture(t)
+  host.setEnvironment({ ...env, LINKSENSE_MANAGED_CLIS: '1' })
+  await assert.rejects(host.request('app/installed'), /RUNTIME_UNAVAILABLE/)
+  host.setEnvironment(env)
+  assert.ok(await host.request('app/installed', { forceRefresh: false }))
+})
+
 test('global and agent skills share one row per real folder, link into the host, toggle and unlink safely', async t => {
   const { paths, home, imports, list, skill, library, privateHome, host } = await fixture(t)
   const global = await skill(path.join(home, '.agents'), 'shared-sample')

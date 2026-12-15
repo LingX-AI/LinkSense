@@ -27,7 +27,7 @@ delete process.env.LINKSENSE_COMPUTER_HOME
 const { LINKSENSE_SOURCE_HOME: home, LINKSENSE_SOURCE_CODEX: codex, LINKSENSE_DATA_DIR: dataDir } = process.env
 delete process.env.LINKSENSE_SOURCE_HOME
 delete process.env.LINKSENSE_SOURCE_CODEX
-if (provider === 'claude' && home) {
+if (provider === 'claude' && home && !process.env.LINKSENSE_CLAUDE_BIN) {
   const binary = resolveClaudeBinary({ home })
   if (binary) process.env.LINKSENSE_CLAUDE_BIN = binary
   else delete process.env.LINKSENSE_CLAUDE_BIN

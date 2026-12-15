@@ -41,9 +41,11 @@ export class CodexHostClient {
 
   private start(): Promise<void> {
     if (this.ready) return this.ready
+    const nativeBinary = this.env.LINKSENSE_CODEX_BIN
+    if (!nativeBinary && this.env.LINKSENSE_MANAGED_CLIS === '1')
+      return Promise.reject(new Error('RUNTIME_UNAVAILABLE'))
     const generation = ++this.generation
     this.ready = new Promise<void>((resolve, reject) => {
-      const nativeBinary = this.env.LINKSENSE_CODEX_BIN
       const codexBin = nativeBinary
         ? nativeBinary
         : nodeRequire.resolve('@openai/codex/bin/codex.js')

@@ -6,6 +6,7 @@ import { createRequire } from 'node:module'
 import { chmod, copyFile, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { fixtureCodex } from './fixture-codex.mjs'
 import { _electron } from 'playwright'
 
 const root = join(import.meta.dirname, '..')
@@ -24,6 +25,7 @@ try {
     args: exe ? [] : [root],
     env: {
       PATH: bin, SHELL: '/usr/bin/false', HOME: home, USERPROFILE: home, CI: 'true',
+      LINKSENSE_CODEX_BIN: fixtureCodex,
       LINKSENSE_DATA_DIR: profile, CODEX_HOME: join(home, '.codex'), DSH_HOME: join(home, '.dsh'),
     },
   })
@@ -64,6 +66,7 @@ try {
     await open.click()
     await nav.nth(2).click()
     await page.getByRole('button', { name: 'Rescan', exact: true }).click()
+    await page.locator('.settings-rescan[aria-busy="false"]').waitFor()
     await page.locator('.provider-row').filter({ hasText: 'DeepSeek Harness' }).getByRole('switch').waitFor()
   }
   await rescan()

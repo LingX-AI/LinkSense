@@ -3,7 +3,7 @@ import { parse } from 'smol-toml'
 import { modelIdentifierSchema, reasoningEffortSchema } from '@linksense/shared'
 import { z } from 'zod'
 import type { CliModelSummary } from '../shared/protocol'
-import { localAgentIdSchema } from '../shared/local-agents.ts'
+import { localAgentIdSchema, type AgentId, type RuntimeSummary } from '../shared/local-agents.ts'
 import type { CapabilityPaths } from './desktop-paths'
 import type { CodexModelConfig } from './model-providers'
 import { readLocalConfig } from './local-config.ts'
@@ -108,12 +108,17 @@ const agents = z.array(z.object({
   id: localAgentIdSchema, name: z.string(), available: z.boolean(), command: z.string(), hint: z.string().optional(),
 }))
 
-export async function localAgentList(input: unknown, paths: CapabilityPaths) {
+export async function localAgentList(input: unknown, paths: CapabilityPaths, runtimes?: ReadonlyMap<AgentId, RuntimeSummary>) {
   const summaries = await cliModelSummaries(paths, process.env)
-  const claude = resolveClaudeBinary({ home: paths.home })
+  const canLaunch = (id: AgentId): boolean => {
+    if (!runtimes) return id !== 'claude' || !!resolveClaudeBinary({ home: paths.home })
+    const source = runtimes.get(id)?.source
+    return source === 'system' || source === 'managed'
+  }
   return agents.parse(input).map(agent => ({
     ...agent,
-    available: agent.available && (agent.id !== 'claude' || !!claude),
+    runtime: runtimes?.get(agent.id),
+    available: agent.available && canLaunch(agent.id),
     cliModel: agent.id === 'codex' || agent.id === 'claude' ? summaries[agent.id] : undefined,
   }))
 }

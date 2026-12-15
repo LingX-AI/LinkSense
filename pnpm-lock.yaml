@@ -612,60 +612,27 @@ importers:
       '@anthropic-ai/claude-agent-sdk':
         specifier: 0.3.257
         version: 0.3.257(@anthropic-ai/sdk@0.129.0(zod@4.6.7))(@modelcontextprotocol/sdk@1.32.0(supports-color@8.1.1)(zod@4.6.7))(zod@4.6.7)
-      '@linksense/shared':
-        specifier: workspace:*
-        version: link:../../packages/shared
       '@modelcontextprotocol/sdk':
         specifier: 1.32.0
         version: 1.32.0(supports-color@8.1.1)(zod@4.6.7)
-      '@openai/codex':
-        specifier: 0.172.0
-        version: 0.172.0
-      '@phosphor-icons/react':
-        specifier: ^2.1.10
-        version: 2.1.10(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@playwright/mcp':
         specifier: 0.0.80
         version: 0.0.80
-      i18next:
-        specifier: ^26.7.2
-        version: 26.7.2(typescript@5.9.3)
       mammoth:
         specifier: 1.12.2
         version: 1.12.2
-      mermaid:
-        specifier: ^11.17.2
-        version: 11.17.2
       pi-acp:
         specifier: 0.0.36
         version: 0.0.36
       playwright:
         specifier: 1.63.0-alpha-2026-08-31
         version: 1.63.0-alpha-2026-08-31
-      prism-react-renderer:
-        specifier: 2.4.1
-        version: 2.4.1(react@19.3.1)
-      react:
-        specifier: ^19.2.8
-        version: 19.3.1
-      react-dom:
-        specifier: ^19.2.8
-        version: 19.3.1(react@19.3.1)
-      react-i18next:
-        specifier: ^17.1.13
-        version: 17.1.13(i18next@26.7.2(typescript@5.9.3))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(typescript@5.9.3)
-      react-markdown:
-        specifier: ^10.1.0
-        version: 10.1.0(@types/react@19.3.3)(react@19.3.1)(supports-color@8.1.1)
-      rehype-highlight:
-        specifier: 7.0.2
-        version: 7.0.2
-      remark-gfm:
-        specifier: ^4.0.1
-        version: 4.0.1(supports-color@8.1.1)
       smol-toml:
         specifier: 1.9.1
         version: 1.9.1
+      tar:
+        specifier: 8.1.7
+        version: 8.1.7
     devDependencies:
       '@base-ui/react':
         specifier: 1.6.0
@@ -673,6 +640,15 @@ importers:
       '@eslint/js':
         specifier: ^9.37.0
         version: 9.39.5
+      '@linksense/shared':
+        specifier: workspace:*
+        version: link:../../packages/shared
+      '@openai/codex':
+        specifier: 0.172.0
+        version: 0.172.0
+      '@phosphor-icons/react':
+        specifier: ^2.1.10
+        version: 2.1.10(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@types/node':
         specifier: ^24.0.0
         version: 24.19.4
@@ -709,12 +685,39 @@ importers:
       fast-xml-parser:
         specifier: 5.10.1
         version: 5.10.1
+      i18next:
+        specifier: ^26.7.2
+        version: 26.7.2(typescript@5.9.3)
       lucide-react:
         specifier: 1.84.0
         version: 1.84.0(@types/react@19.3.3)(react@19.3.1)
+      mermaid:
+        specifier: ^11.17.2
+        version: 11.17.2
       papaparse:
         specifier: 5.7.1
         version: 5.7.1
+      prism-react-renderer:
+        specifier: 2.4.1
+        version: 2.4.1(react@19.3.1)
+      react:
+        specifier: ^19.2.8
+        version: 19.3.1
+      react-dom:
+        specifier: ^19.2.8
+        version: 19.3.1(react@19.3.1)
+      react-i18next:
+        specifier: ^17.1.13
+        version: 17.1.13(i18next@26.7.2(typescript@5.9.3))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(typescript@5.9.3)
+      react-markdown:
+        specifier: ^10.1.0
+        version: 10.1.0(@types/react@19.3.3)(react@19.3.1)(supports-color@8.1.1)
+      rehype-highlight:
+        specifier: 7.0.2
+        version: 7.0.2
+      remark-gfm:
+        specifier: ^4.0.1
+        version: 4.0.1(supports-color@8.1.1)
       typescript:
         specifier: ^5.9.0
         version: 5.9.3

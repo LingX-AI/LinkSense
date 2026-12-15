@@ -1,10 +1,11 @@
-// Exercise the actual Electron picker, Core and bundled Codex without submitting a turn.
+// Exercise the actual Electron picker, Core and a pinned local Codex without submitting a turn.
 /* global window, localStorage, document */
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { fixtureCodex } from './fixture-codex.mjs'
 import { _electron } from 'playwright'
 
 const require = createRequire(import.meta.url)
@@ -14,6 +15,7 @@ async function exercise(count) {
   const dataDir = await mkdtemp(join(tmpdir(), 'linksense-model-picker-'))
   const cli = join(dataDir, 'cli')
   const env = { ...process.env, LINKSENSE_DATA_DIR: dataDir, CODEX_HOME: cli, CLAUDE_CONFIG_DIR: join(dataDir, 'claude') }
+  env.LINKSENSE_CODEX_BIN = fixtureCodex
   delete env.ELECTRON_RUN_AS_NODE
   delete env.ELECTRON_RENDERER_URL
   delete env.LINKSENSE_CORE_BIN

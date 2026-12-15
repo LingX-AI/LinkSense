@@ -5,6 +5,10 @@ const { readFileSync, writeFileSync, appendFileSync, existsSync } = require('nod
 const assert = require('node:assert/strict')
 const { join } = require('node:path')
 
+if (process.argv[2] === '--version') {
+  console.log('0.2.2-rc.5')
+  process.exit(0)
+}
 assert.deepEqual(process.argv.slice(2), ['--profile', 'acp'])
 const file = join(__dirname, 'picked')
 let model = 'billed'

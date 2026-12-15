@@ -19,6 +19,16 @@ async function fixture(t: TestContext) {
   return { codex: home, claude: home, dataDir: join(home, 'app'), home }
 }
 
+test('a stale core inventory cannot advertise an incompatible or unscanned CLI', async t => {
+  const paths = await fixture(t)
+  const list = await localAgentList(['codex', 'claude', 'pi'].map(id =>
+    ({ id, name: id, command: id, available: true })), paths, new Map([
+    ['codex', { source: 'managed', version: '0.177.4', downloadBytes: 100 }],
+    ['claude', { source: 'incompatible', version: '1.0.0', downloadBytes: 100 }],
+  ]))
+  assert.deepEqual(list.map(item => item.available), [true, false, false])
+})
+
 test('Pi availability follows the local CLI and never borrows Codex model names', async t => {
   const paths = await fixture(t)
   await writeFile(join(paths.codex, 'config.toml'), 'model="private-model"')

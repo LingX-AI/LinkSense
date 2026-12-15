@@ -51,7 +51,11 @@ export class CoreClient extends EventEmitter {
 
   constructor(binary: string, args: string[]) {
     super()
-    this.child = spawn(binary, args, { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] })
+    const env = { ...process.env }
+    if (args.includes('--managed-clis')) {
+      for (const name of ['CODEX', 'CLAUDE', 'PI', 'DSH']) delete env[`LINKSENSE_${name}_BIN`]
+    }
+    this.child = spawn(binary, args, { env, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] })
     // A simultaneous exit can close the pipe before stdin.end() is flushed.
     this.child.stdin?.on('error', () => this.kill())
 

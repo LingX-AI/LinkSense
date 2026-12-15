@@ -7,6 +7,7 @@ import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
+import { fixtureCodex } from './fixture-codex.mjs'
 import { setTimeout as delay } from 'node:timers/promises'
 import { _electron } from 'playwright'
 
@@ -27,6 +28,7 @@ const env = {
 for (const key of ['ELECTRON_RUN_AS_NODE', 'ELECTRON_RENDERER_URL', 'LINKSENSE_AGENT_TRANSPORT', 'LINKSENSE_CODEX_BIN']) {
   delete env[key]
 }
+env.LINKSENSE_CODEX_BIN = fixtureCodex
 let app
 try {
   for (const dir of [shared, dedicated, claudeSkills, env.LINKSENSE_DATA_DIR]) await mkdir(dir, { recursive: true })
