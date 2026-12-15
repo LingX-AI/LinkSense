@@ -1,4 +1,4 @@
-import { memo, useEffect, useId, useLayoutEffect, useRef, useState, type ClipboardEvent } from 'react'
+import { memo, useEffect, useId, useLayoutEffect, useRef, useState, type ClipboardEvent, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Bot, Settings2 } from 'lucide-react'
 import { magpieFailureSchema } from '../../shared/model-providers'
@@ -9,7 +9,6 @@ import type {
   AgentStatus,
   Attachment,
   AvailableCommand,
-  Project,
 } from '../../shared/protocol'
 import {
   draftsFromFiles,
@@ -21,7 +20,6 @@ import {
 import { Menu, type MenuEntry } from './Menu'
 import { ModelPicker } from './ModelPicker'
 import { blocksImageInput, localRuntimeError } from './modelPresentation'
-import { ProjectPicker } from './ProjectPicker'
 import { TaskSuggestions } from './TaskWelcome'
 import { useWorkspaceMode } from './WorkspaceMode'
 import { TaskLocationPicker } from './ExecutionModeSwitch'
@@ -93,10 +91,8 @@ interface Props {
   draft: boolean
   /** A chat (task) exists to attach sessions to. */
   hasChat: boolean
-  projects: Project[]
+  projectPicker: ReactNode
   draftProjectId: string | null
-  onChooseProject: (id: string | null) => void
-  onAddProject: () => void
   agents: Agent[]
   agent: AgentId | null
   preferredName?: string
@@ -137,10 +133,8 @@ export function Composer({
   savedDraft,
   onRememberDraft,
   hasChat,
-  projects,
+  projectPicker,
   draftProjectId,
-  onChooseProject,
-  onAddProject,
   agents,
   agent,
   preferredName,
@@ -302,7 +296,7 @@ export function Composer({
   }
 
   const placeholder = streaming && canSteer ? t('cloud.resources.steerPlaceholder')
-    : code && draft ? t('workspace.placeholder') : t('chat.composer.placeholder')
+    : code ? t('workspace.placeholder') : t('chat.composer.placeholder')
 
   // Permissions sit on the left. Model and effort share a picker on the right.
   // Values go back to the agent untouched.
@@ -661,7 +655,7 @@ export function Composer({
         </div>
       </div>
       {draft && (
-        <div className={`composer-location${code ? ' code-location' : ''}`}>
+        <div className="composer-location">
           <TaskLocationPicker location="local" onChange={() => onChooseCloud(text)} disabled={submitting || preparing || !hasChat} />
           <Menu
             compact
@@ -690,12 +684,7 @@ export function Composer({
               { id: 'manage', label: t('start.manageAgents'), icon: <Settings2 size={15} />, onSelect: onManageAgents },
             ]}
           />
-          <ProjectPicker
-            projects={projects}
-            selectedId={draftProjectId}
-            onChoose={onChooseProject}
-            onAdd={onAddProject}
-          />
+          {projectPicker}
         </div>
       )}
       {draft && (

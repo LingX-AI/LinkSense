@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
+import { useWorkspaceMode } from './WorkspaceMode'
 
 interface Props {
   /** Transcript content. The parent owns messages, streaming and approvals. */
@@ -21,8 +22,10 @@ export function ChatSurface({
   ariaLabel,
 }: Props) {
   const { t } = useTranslation()
+  const mode = useWorkspaceMode()
   return (
     <section
+      data-workspace={mode}
       className={`chat-workspace${className ? ` ${className}` : ''}`}
       aria-label={ariaLabel ?? t('chat.surfaceAria')}
     >

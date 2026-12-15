@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next'
 import type { Project } from '../../shared/protocol'
 import { Popover } from '@base-ui/react/popover'
 import { useWorkspaceMode } from './WorkspaceMode'
-import { Check, ChevronDown, Folder, FolderPlus, Search, X } from 'lucide-react'
+import { Check, ChevronDown, Folder, FolderCode, FolderPlus, Search, X } from 'lucide-react'
 
 interface Props {
   projects: Project[]
@@ -47,6 +47,14 @@ export function ProjectPicker({ projects, selectedId, onChoose, onAdd }: Props) 
     buttons[(next + buttons.length) % buttons.length]?.focus()
   }
 
+  if (code && !projects.length) return (
+    <div className="menu project-picker">
+      <button type="button" className="pill project-picker-trigger" onClick={onAdd}>
+        <FolderPlus size={21} aria-hidden="true" />{t('workspace.chooseFolder')}
+      </button>
+    </div>
+  )
+
   return (
     <div className="menu project-picker">
       <Popover.Root open={open} onOpenChange={next => next ? setOpen(true) : close()}>
@@ -59,7 +67,7 @@ export function ProjectPicker({ projects, selectedId, onChoose, onAdd }: Props) 
             name: selected?.name ?? t('chat.project.none'),
           })}
         >
-          <Folder size={15} />
+          {code ? <FolderCode size={21} /> : <Folder size={15} />}
           <span className="pill-label">
             {selected?.name ?? t(code ? 'workspace.chooseFolder' : 'chat.project.choose')}
           </span>
@@ -67,7 +75,7 @@ export function ProjectPicker({ projects, selectedId, onChoose, onAdd }: Props) 
         </Popover.Trigger>
 
         <Popover.Portal>
-          <Popover.Positioner side="top" align="start" sideOffset={6} collisionPadding={10} className="menu-position">
+          <Popover.Positioner side={code ? 'bottom' : 'top'} align="start" sideOffset={6} collisionPadding={10} className="menu-position">
             <Popover.Popup className="popover project-popover" initialFocus={projects.length ? searchRef : true}
               aria-label={t('chat.project.dialogAria')}>
               {projects.length > 0 && (

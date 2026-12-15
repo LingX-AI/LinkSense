@@ -144,6 +144,7 @@ export function CloudWorkspace({
 }: Props) {
   const { t } = useTranslation()
   const code = useWorkspaceMode() === 'code'
+  const [reviewHost, setReviewHost] = useState<HTMLDivElement | null>(null)
   const { items, refresh: refreshList, updateSummary, add } = history
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const selectedRef = useRef<string | null>(null)
@@ -1032,7 +1033,7 @@ export function CloudWorkspace({
 
   const title =
     selected?.title ||
-    (selectedId ? t('cloud.title.task') : t('app.newChat'))
+    (selectedId ? t('cloud.title.task') : t(code ? 'workspace.title' : 'app.newChat'))
   const streamWarning =
     streamState?.conversationId === selectedId && streamState.state === 'reconnecting'
       ? streamState.error
@@ -1119,6 +1120,7 @@ export function CloudWorkspace({
               )}
               {visible && selectedId && !detailLoading && !missingSnapshot && !cloudBlocker && (
                 <SessionReview key={selectedId} source="cloud" taskId={selectedId} messages={transcript.messages}
+                  host={previewOpen ? null : reviewHost}
                   onOpen={file => { if (file.kind === 'cloud') openCloudFile(file.file) }}
                   onReview={sending || transcript.busy || composerBlocker ? undefined : text => void suggestTask(text, false)} />
               )}
@@ -1139,7 +1141,7 @@ export function CloudWorkspace({
           }
         />
 
-        <div className={`workspace-shell${previewOpen ? ' has-workbench' : ''}`}>
+        <div ref={code && visible ? setReviewHost : null} className={`workspace-shell${previewOpen ? ' has-workbench' : ''}`}>
           <div className="cloud-workspace">
             {!signedIn ? (
               <section className="cloud-gate">
@@ -1238,7 +1240,6 @@ export function CloudWorkspace({
                             <Bot size={15} aria-hidden="true" />{cloudAgentName[harness]}
                           </span>
                         </div>
-                        {code && <div className="code-cloud-hint">{t('workspace.cloudScope')}</div>}
                         <TaskSuggestions onPrompt={suggestTask} onBrowseKnowledge={onBrowseKnowledge} />
                       </>
                     ) : null}
@@ -1252,7 +1253,7 @@ export function CloudWorkspace({
                     cancelling={cancelling}
                     disabledReason={composerBlocker}
                     attachments={attachments}
-                    placeholder={t(code && !selectedId ? 'workspace.placeholder' : 'cloud.composer.placeholder')}
+                    placeholder={t(code ? 'workspace.placeholder' : 'cloud.composer.placeholder')}
                     onChange={setDraft}
                     onAddFiles={addDroppedFiles}
                     onRemoveAttachment={removeAttachment}

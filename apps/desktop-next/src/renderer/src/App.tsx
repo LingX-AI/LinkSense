@@ -34,7 +34,8 @@ import { Thread } from './Thread'
 import { Composer, type LocalComposerDraft } from './Composer'
 import { ChatSurface } from './ChatSurface'
 import { TaskWelcome } from './TaskWelcome'
-import { WorkspaceSwitch } from './WorkspaceMode'
+import { useWorkspaceMode, WorkspaceSwitch } from './WorkspaceMode'
+import { ProjectPicker } from './ProjectPicker'
 import { RuntimeSetup } from './RuntimeSetup'
 import { SessionReview } from './SessionReview'
 import { IconClose, IconSidebarToggle } from './icons'
@@ -161,6 +162,8 @@ function taskBucket(projectId: string | null): string {
 
 export function App() {
   const { t } = useTranslation()
+  const code = useWorkspaceMode() === 'code'
+  const [reviewHost, setReviewHost] = useState<HTMLDivElement | null>(null)
   const [agents, setAgents] = useState<Agent[]>([])
   const [setup, setSetup] = useState<{ agent: Agent; draftId?: string } | null>(null)
   const [enabledProviders, setEnabledProviders] =
@@ -1479,12 +1482,14 @@ export function App() {
     setEditingMessage(null)
     setActiveView('knowledge')
   }
+  const projectPicker = draft && <ProjectPicker projects={projects} selectedId={draftProjectId}
+    onChoose={selectProject} onAdd={addProject} />
   const mainTitle = activeView === 'settings' ? t('app.settings')
     : activeView === 'capabilities' ? t('capabilities.title')
       : activeView === 'sites' ? t('sites.title')
         : activeView === 'automations' ? t('automations.title')
           : activeView === 'knowledge' ? t('knowledge.title')
-            : task && !draft ? task.title : t('app.newChat')
+            : task && !draft ? task.title : t(code ? 'workspace.title' : 'app.newChat')
   const mainTitlebar = (
     <DesktopTitlebar
       title={mainTitle}
@@ -1504,7 +1509,8 @@ export function App() {
           {t('nav.backToApp')}
         </button>
       ) : activeView === 'chat' && <>
-        {taskId && !draft && <SessionReview key={taskId} source="local" taskId={taskId} messages={messages}
+        {taskId && (!draft || (code && projectPath)) && <SessionReview key={taskId} source="local" taskId={taskId} messages={messages}
+          host={workbenchOpen ? null : reviewHost} draft={draft}
           projectPath={projectPath}
           onOpen={file => {
             if (file.kind === 'artifact') void previewArtifact(file.reference)
@@ -1590,6 +1596,7 @@ export function App() {
         account={account}
         onSelectCloudTask={openCloud}
         onSelectTask={selectTask}
+        onChooseDraftProject={activeView === 'chat' && code && draft && !cloudOpen ? selectProject : undefined}
         onAddProject={addProject}
         onUpdateProject={updateProject}
         onDeleteProject={deleteProject}
@@ -1658,7 +1665,7 @@ export function App() {
           </>
         ) : (
           <ProjectFileReferenceProvider taskId={taskId} onOpen={previewProjectFile}>
-            <div className={`workspace-shell${workbenchOpen ? ' has-workbench' : ''}`}>
+            <div ref={code ? setReviewHost : null} className={`workspace-shell${workbenchOpen ? ' has-workbench' : ''}`}>
               <ChatSurface
                 draft={draft}
                 ariaLabel={t('chat.surfaceAria')}
@@ -1688,7 +1695,7 @@ export function App() {
                     onOpenFile={(reference) => void previewProjectFile(reference)}
                     empty={
                       draft ? (
-                        <TaskWelcome />
+                        <TaskWelcome folder={projectPicker} path={projectPath} />
                       ) : null
                     }
                   />
@@ -1713,10 +1720,8 @@ export function App() {
                       incomingDraft={localDraftTransfer}
                       onReceiveDraft={consumeLocalDraftTransfer}
                       hasChat={task !== null}
-                      projects={projects}
+                      projectPicker={!code && projectPicker}
                       draftProjectId={draftProjectId}
-                      onChooseProject={selectProject}
-                      onAddProject={addProject}
                       agents={composerAgents}
                       agent={agent}
                       preferredName={preferredName}

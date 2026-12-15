@@ -1,14 +1,21 @@
+import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
-import { BookOpen, Bug, ChartColumn, FileText, GitPullRequest, ListChecks, Route, SquarePen } from 'lucide-react'
+import { ArrowUpRight, BookOpen, Bug, ChartColumn, Cloud, FileText, GitPullRequest, ListChecks, Route, SquarePen } from 'lucide-react'
 import { useWorkspaceMode } from './WorkspaceMode'
 
-export function TaskWelcome() {
+export function TaskWelcome({ folder, path }: { folder?: ReactNode; path?: string | null }) {
   const { t, i18n } = useTranslation()
   const code = useWorkspaceMode() === 'code'
+  if (code) return (
+    <div className="task-welcome code-welcome">
+      {folder ?? <h1><Cloud size={21} aria-hidden="true" />{t('workspace.cloudTitle')}</h1>}
+      {path ? <bdi title={path}>{path}</bdi>
+        : <p>{t(folder ? 'workspace.localScope' : 'workspace.cloudScope')}</p>}
+    </div>
+  )
   return (
     <div className="task-welcome">
-      {code ? <h1>{t('workspace.title')}</h1> :
-        <h1>{t('start.title')}{/^(zh|ja)/.test(i18n.language) ? '' : ' '}<span>{t('start.accent')}</span></h1>}
+      <h1>{t('start.title')}{/^(zh|ja)/.test(i18n.language) ? '' : ' '}<span>{t('start.accent')}</span></h1>
     </div>
   )
 }
@@ -38,9 +45,11 @@ export function TaskSuggestions({ onPrompt, onBrowseKnowledge }: Props) {
   return (
     <div className="task-welcome-actions" role="group" aria-label={t('chat.welcome.suggestions')}>
       {code ? codeSuggestions.map(({ id, Icon }) => (
-        <button type="button" key={id} onClick={() => onPrompt(t(`workspace.${id}Prompt`), false)}>
+        <button type="button" key={id} aria-label={t(`workspace.${id}`)}
+          onClick={() => onPrompt(t(`workspace.${id}Prompt`), false)}>
           <Icon size={16} aria-hidden="true" />
-          {t(`workspace.${id}`)}
+          <span><span>{t(`workspace.${id}`)}</span><small>{t(`workspace.${id}Hint`)}</small></span>
+          <ArrowUpRight size={14} aria-hidden="true" />
         </button>
       )) : suggestions.map(({ id, Icon }) => (
         <button

@@ -24,7 +24,7 @@ import { LocationIcon } from './ExecutionModeSwitch'
 import type { CloudHistory } from './useCloudHistory'
 import { ContextMenu, Menu, type MenuEntry } from './Menu'
 import { SidebarTitlebar } from './DesktopTitlebar'
-import { WorkspaceSwitch } from './WorkspaceMode'
+import { useWorkspaceMode, WorkspaceSwitch } from './WorkspaceMode'
 import { nextRecentTask } from './workspaceShortcuts'
 import { KeyboardShortcuts } from './KeyboardShortcuts'
 import { TaskSearch } from './TaskSearch'
@@ -145,6 +145,7 @@ interface Props {
   waitingTaskIds: ReadonlySet<string>
   onSelectCloudTask: (id: string) => void
   onSelectTask: (id: string) => void
+  onChooseDraftProject?: (id: string) => void
   onAddProject: () => void
   onUpdateProject: (id: string, name: string, path: string) => Promise<void>
   onDeleteProject: (id: string) => Promise<void>
@@ -181,6 +182,7 @@ export function Sidebar({
   waitingTaskIds,
   onSelectCloudTask,
   onSelectTask,
+  onChooseDraftProject,
   onAddProject,
   onUpdateProject,
   onDeleteProject,
@@ -188,6 +190,7 @@ export function Sidebar({
   onDeleteTask,
 }: Props) {
   const { t } = useTranslation()
+  const code = useWorkspaceMode() === 'code'
   const [sort, setSort] = useState<SortMode>(readSort)
   const [collapsedProjects, setCollapsedProjects] = useState(readCollapsedProjects)
   const [chatRename, setChatRename] = useState<ChatRenameEditor | null>(null)
@@ -403,6 +406,7 @@ export function Sidebar({
   )
   const { waiting, unread } = attentionGroups(recents, waitingTaskIds, unreadTaskIds, selectedCloudId)
   const visibleRecents = recents.slice(0, recentLimit)
+  const selectedInRecents = visibleRecents.some(item => item.location === 'local' && item.task.id === selectedTaskId)
   const goTo = (item: typeof recents[number]) => {
     hideSidebarPreview()
     if (item.location === 'local') onSelectTask(item.task.id)
@@ -647,14 +651,16 @@ export function Sidebar({
               </div>
 
               {navItems.length > 0 && (
-                <nav className="workspace-navigation" aria-label="LinkSense">
+                <nav className="workspace-navigation" data-compact={code} aria-label="LinkSense">
                   {navItems.map(({ label, action, active, icon }) => (
                     <button
                       key={label}
                       type="button"
                       className="nav-item"
                       aria-current={active ? 'page' : undefined}
-                      data-tooltip-ignore="true"
+                      aria-label={label}
+                      title={code ? label : undefined}
+                      data-tooltip-ignore={code ? undefined : 'true'}
                       tabIndex={open ? 0 : -1}
                       onClick={() => { hideSidebarPreview(); action() }}
                     >
@@ -910,7 +916,7 @@ export function Sidebar({
                     >
                       <button
                         type="button"
-                        className={`nav-item nav-task${task.id === selectedTaskId ? ' selected' : ''}`}
+                        className={`nav-item nav-task${!selectedInRecents && task.id === selectedTaskId ? ' selected' : ''}`}
                         data-tooltip-ignore="true"
                         onClick={() => {
                           hideSidebarPreview()
@@ -1010,6 +1016,7 @@ export function Sidebar({
             projects={orderedProjects} navigation={navItems} onTask={goTo}
             onClose={() => setSearchOpen(false)}
             onProject={id => {
+              if (onChooseDraftProject) return onChooseDraftProject(id)
               if (!open) onToggle()
               if (collapsedProjects.has(id)) toggleProject(id)
               requestAnimationFrame(() => document.getElementById(`sidebar-project-${id}`)?.focus())
