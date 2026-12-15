@@ -276,6 +276,10 @@ func TestUIUninstallAndConversionRequireDeliberateApproval(t *testing.T) {
 	m.setInstance(event{Code: "ready", Edition: "full"})
 	uiKey(m, tea.KeyEnd)
 	uiKey(m, tea.KeyEnter)
+	if len(calls) != 0 || !strings.Contains(m.View().Content, "删除数据") {
+		t.Fatal("uninstall did not ask what to do with data")
+	}
+	uiKey(m, tea.KeyEnter)
 	if m.screen != confirm || m.approve {
 		t.Fatal("unsafe default for uninstall")
 	}
@@ -283,6 +287,7 @@ func TestUIUninstallAndConversionRequireDeliberateApproval(t *testing.T) {
 	if m.screen != menu || len(calls) > 0 {
 		t.Fatal("uninstall ran on default confirm")
 	}
+	uiKey(m, tea.KeyEnter)
 	uiKey(m, tea.KeyEnter)
 	uiKey(m, tea.KeyRight)
 	uiDrain(t, m, uiKey(m, tea.KeyEnter))
@@ -605,7 +610,7 @@ func TestUIShortTerminalStartsWithTheQuestionAndPagesForward(t *testing.T) {
 	}
 	uiKey(m, tea.KeyPgDown)
 	last := ansi.Strip(m.View().Content)
-	if !strings.Contains(last, "are kept.") || !strings.Contains(last, "2/2") || strings.Contains(last, "removes containers.") || m.approve {
+	if !strings.Contains(last, "are kept.") || !strings.Contains(last, "2/2") || strings.Contains(last, "Stops services") || m.approve {
 		t.Fatalf("approval changed or page duplicated: %s", last)
 	}
 	uiKey(m, tea.KeyPgUp)

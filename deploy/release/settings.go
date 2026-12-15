@@ -213,5 +213,9 @@ func (m *managerUI) installSummary() string {
 	if origin == "" {
 		origin = m.text("autoOrigin")
 	}
-	return "  " + m.style("1;36", "e") + " " + m.text("editSettings") + "  ·  " + port + "  ·  " + origin
+	summary := port + "  ·  " + origin
+	if !m.canEditInstall() {
+		return m.style("1", labels["port"].get(m.lang)) + "\n" + summary
+	}
+	return m.style("1;36", "e") + " " + m.text("editSettings") + "\n" + summary
 }

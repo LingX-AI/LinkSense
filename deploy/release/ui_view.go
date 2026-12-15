@@ -52,6 +52,15 @@ func (m *managerUI) shortcuts(text string, width int) string {
 }
 
 func (m *managerUI) name(r request) string {
+	if m.instance.Code == "retained" && r.Action == "repair" {
+		return m.text("restore")
+	}
+	if r.Action == "uninstall" && (m.screen == menu || m.screen == chooseData) {
+		if m.instance.Code == "retained" {
+			return m.text("cleanUp")
+		}
+		return m.text("uninstallMenu")
+	}
 	label := actionLabel(m.lang, r.Action)
 	if r.Edition != "" {
 		edition := "Core"
@@ -71,6 +80,12 @@ func (m *managerUI) name(r request) string {
 }
 
 func (m *managerUI) hint(r request) string {
+	if m.instance.Code == "retained" && r.Action == "repair" {
+		return m.text("restoreHint")
+	}
+	if r.Action == "uninstall" && m.screen == menu {
+		return m.text("uninstallHint")
+	}
 	switch r.Action {
 	case "install":
 		return m.text(r.Edition)
@@ -84,69 +99,10 @@ func (m *managerUI) hint(r request) string {
 	return ""
 }
 
-func (m *managerUI) doctorLine() string {
-	mark, summary := m.style("1;33", "!"), m.text("checkTimeout")
-	switch m.health.Type {
-	case "checking":
-		mark, summary = m.style("36", "◇"), m.text("checking")
-	case "doctor":
-		mark, summary = m.style("1;32", "✓"), formatEvent(m.lang, m.health)
-	case "failure":
-		summary = advice(m.health.Code).get(m.lang)
-		if issue, ok := dockerIssues[m.health.Code]; ok {
-			summary = issue.get(m.lang)
-		}
-		summary += "  " + m.style("1;36", "d") + " " + m.text("howToFix")
-	}
-	return "  " + mark + "  " + m.style("1", "Doctor") + "  " + summary
-}
-
-func (m *managerUI) renderMenu(height int) []string {
-	menuActions := m.actions
-	hint := m.hint(menuActions[m.selection])
-	rows := make([]string, 0, height)
-	rail := ""
-	if m.width >= 42 {
-		rail = m.style("2", "  │ ")
-	}
-	if height >= len(menuActions)+3 {
-		rows = append(rows, m.style("1;36", "  ◆  ")+m.style("1", m.text("choose")), rail)
-		height -= 2
-	}
-	count := min(height-1, len(menuActions))
-	first := min(max(0, m.selection-count/2), len(menuActions)-count)
-	for i := first; i < first+count; i++ {
-		r := menuActions[i]
-		if i > first && height >= len(menuActions)+3 && (oneOf(r.Action, "start", "stop", "uninstall", "status") || r.Action == "doctor" && menuActions[i-1].Action == "install") {
-			rows = append(rows, rail)
-		}
-		if r.Action == "check-convert" {
-			r.Action = "convert"
-		}
-		label := m.name(r)
-		if rail != "" {
-			icon := actionIcons[r.Action]
-			if i != m.selection {
-				color := "36"
-				if r.Action == "uninstall" {
-					color = "33"
-				}
-				icon = m.style(color, icon)
-			}
-			label = icon + "  " + label
-		}
-		rows = append(rows, rail+m.choice(label, i == m.selection))
-	}
-	if height > len(rows)+1 {
-		rows = append(rows, rail)
-	}
-	if rail != "" {
-		hint = m.style("36", "  └  ") + hint
-	}
-	return append(rows, hint)
-}
-
 func (m *managerUI) failureText(f event) string {
+	if oneOf(m.target.Action, "uninstall", "check-purge", "purge") && oneOf(f.Code, "engine", "invalid_config") {
+		return m.text("purgeBlocked")
+	}
 	if m.target.Action == "network" && oneOf(f.Code, "engine", "network", "pull", "download") {
 		hint := m.text("checkRegistry")
 		for _, probe := range m.progress.facts {
@@ -253,6 +209,9 @@ func (m *managerUI) details(width int) []string {
 	}
 	status := false
 	for _, f := range p.facts {
+		if f.Type == "purge" {
+			continue
+		}
 		if f.Type == "status" {
 			status = true
 		}
@@ -273,6 +232,11 @@ func (m *managerUI) details(width int) []string {
 		if f.Type != "failure" && f.Type != "probe" {
 			mark := info
 			switch f.Type {
+			case "cleanup":
+				mark = ok
+				if f.Unverified > 0 {
+					mark = warn
+				}
 			case "doctor":
 				mark = ok
 			case "status", "network":
@@ -340,6 +304,12 @@ func (m *managerUI) details(width int) []string {
 			add(failed, m.style("1;31", formatEvent(m.lang, p.finish)))
 		} else if !status {
 			add(ok, m.style("1;32", formatEvent(m.lang, p.finish)))
+			if m.target.Action == "purge" {
+				add(info, m.text("purged"))
+			}
+			if m.target.Action == "uninstall" {
+				add(info, m.text("kept"))
+			}
 			if m.target.Action == "install" {
 				add(info, m.text("address")+"  linksense address")
 				add(info, labels["credential"].get(m.lang))
@@ -402,10 +372,9 @@ func (m *managerUI) View() tea.View {
 		return tea.NewView(ansi.Truncate(m.text("resize")+" · 26×8", width, "…"))
 	}
 	title := m.text("title")
-	indicator := fmt.Sprintf("%02d / %02d", m.selection+1, len(m.actions))
+	indicator := ""
 	if m.screen != menu {
 		title = m.name(m.target)
-		indicator = ""
 		if m.screen == running {
 			t := int(time.Since(m.started).Seconds())
 			indicator = fmt.Sprintf("%02d:%02d", t/60, t%60)
@@ -422,6 +391,9 @@ func (m *managerUI) View() tea.View {
 	}
 	if m.settings != nil {
 		return m.settingsView(brand, width, height)
+	}
+	if m.screen == chooseData || m.screen == purgeReview {
+		return m.removalView(brand, width, height)
 	}
 	header := brand + "  " + m.style("1", title)
 	key := m.style("1;36", "L")
@@ -446,19 +418,12 @@ func (m *managerUI) View() tea.View {
 		rows = append(rows, brand+" "+lang+" "+strings.ReplaceAll(indicator, " ", ""), m.style("1", title))
 	}
 	if m.screen == menu {
-		space := height - len(rows) - 3
-		if m.canEditInstall() && space >= 2 {
-			rows = append(rows, m.installSummary())
-			space--
-		}
-		rows = append(rows, m.overviewLines(width, space)...)
-		if height-len(rows) > len(m.actions)+5 {
-			rows = append(rows, "")
-		}
-	} else if height >= 12 {
+		return m.homeView(rows, width, height)
+	}
+	if height >= 12 {
 		rows = append(rows, "")
 	}
-	if m.screen != menu && m.target.Action == "install" {
+	if m.target.Action == "install" {
 		rows = append(rows, fmt.Sprintf("%s  ·  TCP %d", m.target.Version, m.target.Port))
 	} else if m.screen == confirm && m.target.Action == "upgrade" && m.target.Version != "" {
 		target := m.target.Version
@@ -474,72 +439,66 @@ func (m *managerUI) View() tea.View {
 		}
 		rows = append(rows, release)
 	}
-	footer := m.text("menu") + "  r " + m.text("refresh")
+	var footer, buttons string
 	switch m.screen {
-	case menu:
-		rows = append(rows, m.renderMenu(height-len(rows)-1)...)
-	default:
-		var buttons string
-		switch m.screen {
-		case confirm:
-			buttons = m.choice(m.text("back"), !m.approve) + " " + m.choice(m.text("apply"), m.approve)
-			prompt := m.style("1;36", "  ◆  ") + m.text("proceed") + "  "
-			if ansi.StringWidth(prompt+buttons) <= width {
-				buttons = prompt + buttons
+	case confirm:
+		buttons = m.choice(m.text("back"), !m.approve) + " " + m.choice(m.text("apply"), m.approve)
+		prompt := m.style("1;36", "  ◆  ") + m.text("proceed") + "  "
+		if ansi.StringWidth(prompt+buttons) <= width {
+			buttons = prompt + buttons
+		}
+		footer = m.text("review")
+	case running:
+		rows = append(rows, m.stepRows(width, height-len(rows)-2, time.Now())...)
+		footer = m.text("stop")
+		if m.stopping {
+			footer = m.text("stopping")
+		} else if protected(m.target.Action, m.progress.stage.Step) {
+			footer = m.text("critical")
+		}
+	case result:
+		footer = m.text("done")
+		if m.setupProblem() != "" {
+			footer = m.text("recheck")
+			if m.canOpenGuide() {
+				footer = m.text("openGuide") + "  " + footer
 			}
-			footer = m.text("review")
-		case running:
-			rows = append(rows, m.stepRows(width, height-len(rows)-2, time.Now())...)
-			footer = m.text("stop")
-			if m.stopping {
-				footer = m.text("stopping")
-			} else if protected(m.target.Action, m.progress.stage.Step) {
-				footer = m.text("critical")
-			}
-		case result:
-			footer = m.text("done")
-			if m.setupProblem() != "" {
-				footer = m.text("recheck")
-				if m.canOpenGuide() {
-					footer = m.text("openGuide") + "  " + footer
-				}
-			} else if m.exit != 0 {
-				footer = m.text("retry")
-			}
+		} else if m.exit != 0 {
+			footer = m.text("retry")
 		}
-		if m.canEditInstall() {
-			footer = "e " + m.text("editSettings") + "  " + footer
+	}
+	if m.canEditInstall() {
+		footer = "e " + m.text("editSettings") + "  " + footer
+	}
+	body := m.details(width)
+	if m.screen == confirm && m.target.Action == "install" && m.target.PublicURL != "" {
+		body = append(strings.Split(ansi.Wrap("  ↗  "+m.target.PublicURL, width, ""), "\n"), body...)
+	}
+	avail := height - len(rows) - 1
+	if buttons != "" {
+		avail--
+	}
+	if len(body) > avail {
+		pages := (len(body) + avail - 1) / avail
+		// Keep live progress in view. Read static questions and results
+		// from the beginning, without duplicating the last partial page.
+		page := (-m.page%pages + pages) % pages
+		if m.screen == running {
+			page = (page + pages - 1) % pages
+			end := len(body) - (pages-1-page)*avail
+			body = body[max(0, end-avail):end]
+		} else {
+			first := page * avail
+			body = body[first:min(first+avail, len(body))]
 		}
-		body := m.details(width)
-		if m.screen == confirm && m.target.Action == "install" && m.target.PublicURL != "" {
-			body = append(strings.Split(ansi.Wrap("  ↗  "+m.target.PublicURL, width, ""), "\n"), body...)
-		}
-		avail := height - len(rows) - 1
-		if buttons != "" {
-			avail--
-		}
-		if len(body) > avail {
-			pages := (len(body) + avail - 1) / avail
-			// Keep live progress in view. Read static questions and results
-			// from the beginning, without duplicating the last partial page.
-			page := (-m.page%pages + pages) % pages
-			if m.screen == running {
-				page = (page + pages - 1) % pages
-				end := len(body) - (pages-1-page)*avail
-				body = body[max(0, end-avail):end]
-			} else {
-				first := page * avail
-				body = body[first:min(first+avail, len(body))]
-			}
-			footer = fmt.Sprintf("Pg↑↓ %d/%d  %s", page+1, pages, footer)
-		}
-		rows = append(rows, body...)
-		if len(body) < avail && height >= 12 {
-			rows = append(rows, "")
-		}
-		if buttons != "" {
-			rows = append(rows, buttons)
-		}
+		footer = fmt.Sprintf("Pg↑↓ %d/%d  %s", page+1, pages, footer)
+	}
+	rows = append(rows, body...)
+	if len(body) < avail && height >= 12 {
+		rows = append(rows, "")
+	}
+	if buttons != "" {
+		rows = append(rows, buttons)
 	}
 	if len(rows)+1 < height && m.width >= 42 && rows[len(rows)-1] != "" {
 		rows = append(rows, "")

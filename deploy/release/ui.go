@@ -15,6 +15,8 @@ type uiScreen int
 
 const (
 	menu uiScreen = iota
+	chooseData
+	purgeReview
 	confirm
 	running
 	result
@@ -43,6 +45,7 @@ type managerUI struct {
 	metrics                              hostMetrics
 	instance, update                     event
 	settings                             *installSettings
+	removal                              removalState
 }
 
 func newUI(ctx context.Context, lang string, initial request, run runner) *managerUI {
@@ -172,6 +175,9 @@ func (m *managerUI) start(r request) tea.Cmd {
 	ctx, cancel := context.WithCancel(m.ctx)
 	ch := make(chan event)
 	m.screen, m.target, m.started = running, r, time.Now()
+	// The child is the only consumer of this one-use confirmation.
+	m.target.PurgeDigest, m.target.Confirmation = "", ""
+	m.removal = removalState{}
 	m.opening, m.guideFailed = false, false
 	m.page = 0
 	m.cancel, m.stream, m.stopping = cancel, ch, false
@@ -191,6 +197,9 @@ func (m *managerUI) choose(r request) tea.Cmd {
 		return m.start(r)
 	case "status", "doctor":
 		return m.start(r)
+	case "check-purge", "purge":
+		// Every retry must review a newly checked scope.
+		return m.start(request{Action: "check-purge"})
 	case "convert":
 		// Retry checks the currently installed release before asking again.
 		r = request{Action: "check-convert", Edition: r.Edition}
@@ -224,6 +233,21 @@ func (m *managerUI) complete() {
 		return
 	}
 	switch m.target.Action {
+	case "check-purge":
+		if len(m.progress.facts) != 1 {
+			m.exit = 1
+			return
+		}
+		e := m.progress.facts[0]
+		if e.Type != "purge" || e.Edition != m.instance.Edition || e.Version != m.instance.Version || !digestPattern.MatchString(e.Scope.Digest) {
+			m.exit = 1
+			return
+		}
+		m.screen, m.target = purgeReview, request{Action: "purge"}
+		m.removal = removalState{scope: e.Scope}
+		m.progress = uiProgress{}
+	case "purge", "uninstall":
+		m.moved = false
 	case "plan", "check-convert":
 		// The check releases its lock. Pin the reviewed manifest so a
 		// concurrent upgrade cannot change the release under confirmation.
@@ -260,12 +284,22 @@ func (m *managerUI) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case homeMsg:
 		return m, m.homeResult(v)
 	case tea.WindowSizeMsg:
+		if m.screen == purgeReview && (v.Width != m.width || v.Height != m.height) {
+			m.removal.typed, m.removal.page = "", 0
+		}
 		m.width, m.height = v.Width, v.Height
 	case tea.PasteMsg:
+		if m.screen == purgeReview {
+			m.removal.typed = ""
+			m.removal.invalid = true
+		}
 		if m.settings != nil && !m.language.open && m.width >= 26 && m.height >= 8 {
 			m.settings.insert(v.Content, true)
 		}
 	case tea.KeyPressMsg:
+		if (m.screen == purgeReview || m.screen == chooseData) && v.IsRepeat {
+			return m, nil
+		}
 		if m.settings != nil && !m.language.open {
 			if v.IsRepeat && v.Code == tea.KeyEnter {
 				return m, nil
@@ -305,11 +339,13 @@ func (m *managerUI) key(k string) tea.Cmd {
 		return m.settingsKey(k)
 	}
 	if (k == "l" || k == "L" || k == "shift+l" || k == "ctrl+l") && m.width >= 26 && m.height >= 8 {
+		m.removal.typed = ""
+		m.removal.page = 0
 		m.language.cursor = 1 + slices.Index(languages[:], m.language.preference)
 		m.language.open = true
 		return nil
 	}
-	if m.screen != menu && (k == "pgup" || k == "pgdown") {
+	if m.screen != menu && m.screen != purgeReview && (k == "pgup" || k == "pgdown") {
 		if k == "pgup" {
 			m.page++
 		} else {
@@ -340,6 +376,9 @@ func (m *managerUI) key(k string) tea.Cmd {
 	}
 	if m.width < 26 || m.height < 8 {
 		return nil
+	}
+	if m.screen == chooseData || m.screen == purgeReview {
+		return m.removalKey(k)
 	}
 	if k == "e" && m.canEditInstall() {
 		m.editInstall()
@@ -372,6 +411,11 @@ func (m *managerUI) key(k string) tea.Cmd {
 			m.selection = len(m.actions) - 1
 		case "enter":
 			r := m.actions[m.selection]
+			if r.Action == "uninstall" {
+				m.screen, m.target, m.approve = chooseData, r, false
+				m.removal = removalState{}
+				return nil
+			}
 			if r.Action == "upgrade" {
 				return m.choose(m.upgradeRequest())
 			}
