@@ -57,11 +57,17 @@ func dockerNextStep(code, platform string) translations {
 func (m *managerUI) setupProblem() string {
 	if m.screen != result || m.stopping || m.exit == 0 || m.exit == 130 ||
 		m.progress.finish.Type != "finish" || m.progress.finish.Exit != m.exit ||
-		!oneOf(m.target.Action, "doctor", "plan") {
+		!oneOf(m.target.Action, "doctor", "plan", "install") {
 		return ""
 	}
 	for _, f := range m.progress.facts {
 		if f.Type == "failure" {
+			if m.target.Action == "install" && (f.Code != "port" || m.progress.stage.Step != 1) {
+				return ""
+			}
+			if f.Code == "port" {
+				return "port"
+			}
 			if _, known := dockerIssues[f.Code]; known || m.target.Action == "doctor" && !oneOf(f.Code, "engine", "protocol") {
 				return f.Code
 			}

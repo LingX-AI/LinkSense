@@ -7,6 +7,8 @@ func advice(code string) translations {
 		return dockerNextStep(code, runtime.GOOS)
 	}
 	switch code {
+	case "port":
+		return translations{"端口已被占用，请选择其他端口。", "Port in use. Choose another port.", "Puerto ocupado. Elige otro.", "Porta em uso. Escolha outra.", "Port occupé. Choisissez un autre port.", "ポートは使用中です。別のポートを選択してください。"}
 	case "permissions":
 		return translations{"Linux 请用 sudo 运行，macOS 请使用当前账户。", "Use sudo on Linux and your own account on macOS.", "Use sudo en Linux y su cuenta en macOS.", "Use sudo no Linux e sua conta no macOS.", "Utilisez sudo sous Linux et votre compte sous macOS.", "Linux では sudo、macOS では通常のアカウントで実行してください。"}
 	case "docker", "tools", "required_command":
