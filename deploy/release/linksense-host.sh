@@ -1487,10 +1487,18 @@ EOF
 host_service_snapshot() {
   host_snapshot_mode=${1:-stable}
   host_snapshot_ready=true
+  host_snapshot_active=false
+  host_snapshot_starting=false
   host_services='postgres redis minio runner api web gateway'
   [ "$EDITION" != full ] || host_services="$host_services elasticsearch docling-api docling-worker"
   # Sample all replicas together. A failed client can still emit partial stdout.
   host_ids=$(compose ps --all -q $host_services) || host_fail stability compose_ps
+  # A retained installation can have no containers after uninstall --keep-data.
+  if [ "$host_snapshot_mode" = overview ] && [ -z "$host_ids" ]; then
+    [ -z "${host_project_users:-}" ] || return 1
+    printf 'stopped\n'
+    return
+  fi
   set -- $host_ids
   [ "$#" -gt 0 ] || host_fail stability services/missing
   host_expected_ids=" $* "
@@ -1498,7 +1506,7 @@ host_service_snapshot() {
     host_fail stability inspect
   host_seen_services=
   host_seen_ids=
-  while read -r host_project host_service host_id host_state; do
+  while read -r host_project host_service host_id host_started host_restarts host_running host_oom host_health; do
     [ "$host_project" = linksense ] || host_fail stability project
     case "$host_expected_ids" in *" $host_id "*) ;; *) host_fail stability inspect ;; esac
     case " $host_services " in *" $host_service "*) ;; *) host_fail stability service/unknown ;; esac
@@ -1507,11 +1515,25 @@ host_service_snapshot() {
     shift
     host_seen_ids="$host_seen_ids $host_id"
     host_seen_services="$host_seen_services $host_service"
-    case "$host_state" in
-      *' true false healthy'|*' true false none') ;;
-      *' true false starting')
+    if [ "$host_snapshot_mode" = overview ]; then
+      [ -n "$host_started" ] || return 1
+      case "$host_restarts" in ''|*[!0-9]*) return 1 ;; esac
+      case "$host_health" in healthy|none|starting|unhealthy) ;; *) return 1 ;; esac
+    fi
+    case "$host_running:$host_oom:$host_health" in
+      true:false:healthy|true:false:none) host_snapshot_active=true ;;
+      true:false:starting)
         # HTTP can precede the first scheduled Docker healthcheck.
-        [ "$host_snapshot_mode" = readiness ] || host_fail stability "$host_service/unready"
+        case "$host_snapshot_mode" in readiness|overview) ;; *) host_fail stability "$host_service/unready" ;; esac
+        host_snapshot_active=true
+        host_snapshot_starting=true
+        host_snapshot_ready=false ;;
+      true:false:unhealthy|true:true:*)
+        [ "$host_snapshot_mode" = overview ] || host_fail stability "$host_service/unready"
+        host_snapshot_active=true
+        host_snapshot_ready=false ;;
+      false:false:*|false:true:*)
+        [ "$host_snapshot_mode" = overview ] || host_fail stability "$host_service/unready"
         host_snapshot_ready=false ;;
       *) host_fail stability "$host_service/unready" ;;
     esac
@@ -1519,9 +1541,21 @@ host_service_snapshot() {
 $host_states
 EOF
   for host_service in $host_services; do
-    case " $host_seen_services " in *" $host_service "*) ;; *) host_fail stability "$host_service/missing" ;; esac
+    case " $host_seen_services " in
+      *" $host_service "*) ;;
+      *)
+        [ "$host_snapshot_mode:$host_snapshot_active" = overview:true ] || host_fail stability "$host_service/missing"
+        host_snapshot_ready=false ;;
+    esac
   done
   [ "$#" -eq 0 ] || host_fail stability inspect
+  if [ "$host_snapshot_mode" = overview ]; then
+    if [ "$host_snapshot_active" = false ]; then printf 'stopped\n'
+    elif [ "$host_snapshot_starting" = true ]; then printf 'starting\n'
+    elif [ "$host_snapshot_ready" = true ]; then printf 'ready\n'
+    else printf 'running\n'; fi
+    return
+  fi
   printf '%s\n' "$host_states" | LC_ALL=C sort || host_fail stability sort
   [ "$host_snapshot_ready" = true ]
 }

@@ -277,7 +277,43 @@ runtime_matches_state() {
     [ "$(read_key "$ENV_FILE" LINKSENSE_PLATFORM)" = "$PLATFORM" ]
 }
 
+# The original Linux amd64 release did not write a platform. Only the
+# manager's read-only probes may recognize it, never ordinary CLI actions.
+manager_legacy_identity() {
+  [ "$HOST_OS:$HOST_PLATFORM:$VERSION" = Linux:linux-amd64:v0.1.0 ] &&
+    [ "$(read_key "$STATE_FILE" STATE_ENV_FILE)" = "$INSTALL_DIR/.env" ] &&
+    [ -n "$(read_key "$STATE_FILE" STATE_INSTALLED_AT)" ] &&
+    read_key "$STATE_FILE" STATE_MANIFEST_SHA256 | grep -Eq '^[a-f0-9]{64}$' &&
+    [ "$(read_key "$ENV_FILE" COMPOSE_PROJECT_NAME)" = linksense ] &&
+    [ "$(read_key "$ENV_FILE" LINKSENSE_EDITION)" = "$EDITION" ] &&
+    [ "$(read_key "$ENV_FILE" LINKSENSE_PUBLIC_SCHEME)" = "${PUBLIC_BASE_URL%%:*}" ] || return 1
+  if grep -q '^STATE_PLATFORM=' "$STATE_FILE"; then return 1; else [ "$?" = 1 ] || return 1; fi
+  PLATFORM=$HOST_PLATFORM
+  manager_legacy=legacy
+  runtime=$(read_key "$ENV_FILE" LINKSENSE_VERSION) || return 1
+  checkpoint=$INSTALL_DIR/upgrade.pending
+  if [ -e "$checkpoint" ] || [ -L "$checkpoint" ]; then
+    validate_installation_file "$checkpoint"
+    target=$(read_key "$checkpoint" UPGRADE_TARGET_VERSION) || return 1
+    [ "$(read_key "$checkpoint" UPGRADE_FORMAT)" = 1 ] &&
+      [ "$(read_key "$checkpoint" UPGRADE_FROM_VERSION)" = "$VERSION" ] &&
+      [ "$(read_key "$checkpoint" UPGRADE_EDITION)" = "$EDITION" ] &&
+      [ "$(read_key "$checkpoint" UPGRADE_PLATFORM)" = "$PLATFORM" ] &&
+      read_key "$checkpoint" UPGRADE_TARGET_MANIFEST_SHA256 | grep -Eq '^[a-f0-9]{64}$' &&
+      validate_version "$target" && ! host_version_ge "$VERSION" "$target" || return 1
+    manager_legacy=legacy-pending
+    # An interrupted migration may already have written the target runtime.
+    if [ "$runtime" = "$target" ]; then
+      [ "$(read_key "$ENV_FILE" LINKSENSE_PLATFORM)" = "$PLATFORM" ]
+      return
+    fi
+  fi
+  [ "$runtime" = "$VERSION" ] || return 1
+  if grep -q '^LINKSENSE_PLATFORM=' "$ENV_FILE"; then return 1; else [ "$?" = 1 ]; fi
+}
+
 load_installation() {
+  manager_legacy=
   validate_install_dir
   if [ ! -e "$STATE_FILE" ] && [ ! -L "$STATE_FILE" ] && [ -f "$INSTALL_DIR/install.pending" ]; then
     case "$command" in status|doctor|diagnose) STATE_FILE=$INSTALL_DIR/install.pending ;; esac
@@ -298,6 +334,9 @@ load_installation() {
     recorded_dir=$(read_key "$STATE_FILE" STATE_INSTALL_DIR) || die invalid_install "$STATE_FILE"
     host_use_recorded_directory "$recorded_dir" || die invalid_install "$STATE_FILE"
     HTTP_PORT=$(read_key "$STATE_FILE" STATE_HTTP_PORT 2>/dev/null || true)
+    if [ "${1:-}" = manager ] && [ "$(read_key "$STATE_FILE" STATE_FORMAT)" = 1 ]; then
+      manager_legacy_identity || die invalid_install "$STATE_FILE"
+    fi
   fi
   LINKSENSE_CPU_QUOTA_MODE=$(read_key "$ENV_FILE" LINKSENSE_CPU_QUOTA_MODE 2>/dev/null || true)
   LINKSENSE_CPU_QUOTA_MODE=${LINKSENSE_CPU_QUOTA_MODE:-strict}
@@ -415,6 +454,50 @@ require_completed_operation() {
     pending_message >&2
     exit 1
   fi
+}
+
+manager_service_state() (
+  runtime_matches_state || exit 1
+  [ "$(read_key "$ENV_FILE" COMPOSE_PROJECT_NAME)" = linksense ] || exit 1
+  for file in "$INSTALL_DIR/compose.common.yml" "$INSTALL_DIR/compose.$EDITION.yml"; do
+    [ -f "$file" ] && [ ! -L "$file" ] || exit 1
+  done
+  host_use_saved_tools
+  [ -n "$DOCKER_CLI" ] && pin_docker_endpoint || exit 1
+  ensure_docker
+  host_check_project_directory || exit 1
+  compose config --quiet >/dev/null || exit 1
+  activity=$(host_service_snapshot overview) || exit 1
+  if [ "$activity" = ready ] && ! ready "$HTTP_PORT"; then activity=running; fi
+  printf '%s\n' "$activity"
+)
+
+manager_overview() {
+  host_install_root "$INSTALL_DIR" || die invalid_install "$INSTALL_DIR"
+  if [ ! -e "$install_root" ]; then
+    parent=$(dirname "$install_root")
+    [ -d "$parent" ] && [ -x "$parent" ] && [ ! -L "$install_root" ] || die invalid_install "$INSTALL_DIR"
+    printf '{"state":"fresh"}\n'
+    return
+  fi
+  load_installation manager
+  if [ -e "$INSTALL_DIR/install.pending" ] || [ -L "$INSTALL_DIR/install.pending" ]; then
+    [ "$STATE_FILE" = "$INSTALL_DIR/install.pending" ] &&
+      [ ! -e "$INSTALL_DIR/upgrade.pending" ] && [ ! -L "$INSTALL_DIR/upgrade.pending" ] || die invalid_install "$INSTALL_DIR"
+  fi
+  if [ -e "$INSTALL_DIR/upgrade.pending" ] || [ -L "$INSTALL_DIR/upgrade.pending" ]; then
+    validate_installation_file "$INSTALL_DIR/upgrade.pending"
+  fi
+  if [ -n "$manager_legacy" ]; then
+    activity=$manager_legacy
+  elif operation_pending; then
+    activity=pending
+  else
+    # A failed Docker probe must not discard a trusted local identity or offer Start.
+    activity=$(manager_service_state 2>/dev/null 3>/dev/null) || activity=unknown
+  fi
+  printf '{"state":"%s","edition":"%s","version":"%s","http_port":%s,"public_base_url":"%s"}\n' \
+    "$activity" "$EDITION" "$VERSION" "$HTTP_PORT" "$PUBLIC_BASE_URL"
 }
 
 command_status() {
@@ -1032,10 +1115,58 @@ command_repair() {
   fi
 }
 
+# The manager pins this exact manifest if the user later approves the upgrade.
+# Keep the advisory lookup independent of Docker and the installed upgrade script.
+manager_upgrade_check() (
+  require_completed_operation
+  [ ! -e "$INSTALL_DIR/install.pending" ] && [ ! -L "$INSTALL_DIR/install.pending" ] || exit 1
+  [ "$manager_legacy" = legacy ] || runtime_matches_state || exit 1
+  # Match the identity fields required by upgrade_action before contacting a release server.
+  case "$(read_key "$STATE_FILE" STATE_FORMAT)" in
+    2) ;;
+    1) [ "$manager_legacy" = legacy ] || exit 1 ;;
+    *) exit 1 ;;
+  esac
+  [ -n "$(read_key "$STATE_FILE" STATE_INSTALLED_AT)" ] || exit 1
+  installed_digest=$(read_key "$STATE_FILE" STATE_MANIFEST_SHA256)
+  printf '%s' "$installed_digest" | grep -Eq '^[a-f0-9]{64}$' || exit 1
+  base=$1
+  work=$(mktemp -d)
+  trap 'rm -r "$work"' EXIT
+  manifest=$work/release-manifest.env
+  set -- curl -q --globoff --proto '=https' --proto-redir '=https' --tlsv1.2 \
+    --connect-timeout 3 --max-time 5 --max-filesize 131072 -fsSL
+  "$@" -o "$manifest" "$base/release-manifest.env"
+  latest=$(read_key "$manifest" RELEASE_VERSION)
+  validate_version "$latest" || exit 1
+  for tag in "$VERSION" "$latest"; do
+    [ "${#tag}" -le 64 ] || exit 1
+    case "$tag" in v0[0-9]*|*.0[0-9]*) exit 1 ;; esac
+  done
+  if host_version_ge "$VERSION" "$latest"; then exit 0; fi
+  [ "$(read_key "$manifest" MANIFEST_FORMAT)" = 2 ] &&
+    [ "$(read_key "$manifest" RELEASE_EDITION_SUPPORT)" = core-full ] &&
+    [ "$(read_key "$manifest" RELEASE_PLATFORMS)" = linux-amd64,linux-arm64 ] || exit 1
+  "$@" -o "$work/checksum" "$base/release-manifest.env.sha256"
+  digest=$(host_sha256 "$manifest")
+  [ "$digest" != "$installed_digest" ] || exit 1
+  case "$(cat "$work/checksum")" in
+    "$digest"|"$digest  release-manifest.env") ;;
+    *) exit 1 ;;
+  esac
+  printf '{"edition":"%s","version":"%s","target":"%s","manifest_sha256":"%s"}\n' \
+    "$EDITION" "$VERSION" "$latest" "$digest"
+)
+
 command_upgrade() {
   if [ "${1:-}" = --check ]; then
     upgrade_check_base=${LINKSENSE_RELEASE_BASE_URL:-https://github.com/LingX-AI/linksense/releases/latest/download}
     upgrade_check_base=${upgrade_check_base%/}
+    if [ "${LINKSENSE_MANAGER_EVENTS:-}" = 1 ] && [ "$command" = upgrade ]; then
+      [ "$#" -eq 1 ] || return 1
+      manager_upgrade_check "$upgrade_check_base"
+      return
+    fi
     upgrade_check_manifest=$(curl --proto '=https' --proto-redir '=https' --tlsv1.2 \
       --retry 2 --connect-timeout 10 --max-time 30 -fsSL \
       "$upgrade_check_base/release-manifest.env" 2>/dev/null) || {
@@ -1320,6 +1451,11 @@ case "$command" in
   help|-h|--help) text usage; printf '\n'; exit 0 ;;
 esac
 
+if [ "$command" = status ] && [ "$#" = 2 ] && [ "$2" = --overview ] && [ "${LINKSENSE_MANAGER_EVENTS:-}" = 1 ]; then
+  manager_overview
+  exit 0
+fi
+
 # The manager checks this host before asking for an edition. Never interpret
 # unreadable, incomplete or linked state as an empty installation.
 if [ "$command" = doctor ] && [ "$#" = 1 ] && [ "${LINKSENSE_MANAGER_EVENTS:-}" = 1 ]; then
@@ -1344,7 +1480,11 @@ if [ "$command" = doctor ] && [ "$#" = 1 ] && [ "${LINKSENSE_MANAGER_EVENTS:-}" 
   exit 0
 fi
 
-load_installation
+if [ "$command" = upgrade ] && [ "$#" = 2 ] && [ "$2" = --check ] && [ "${LINKSENSE_MANAGER_EVENTS:-}" = 1 ]; then
+  load_installation manager
+else
+  load_installation
+fi
 trap host_unlock_installation EXIT
 trap 'exit 130' HUP INT TERM
 
@@ -1368,7 +1508,7 @@ case "$command" in
     command_diagnose "$@" ;;
   version) printf '%s (%s, %s)\n' "$VERSION" "$EDITION" "$PLATFORM" ;;
   repair) command_repair ;;
-  upgrade) shift; command_upgrade "${1:-}" ;;
+  upgrade) shift; command_upgrade "$@" ;;
   uninstall) shift; command_uninstall "${1:-}" ;;
   convert) shift; command_convert "$@" ;;
   *) die invalid_command "$command" ;;

@@ -268,6 +268,84 @@ describe("release management CLI", { concurrency: 4 }, () => {
     }
   })
 
+  cliTest("manager upgrade --check only offers verified newer releases and never changes the installation", async () => {
+    const fixture = await createFixture({ manifestSha256: "a".repeat(64) })
+    try {
+      const files = ["install-state.env", ".env"].map(name => path.join(fixture.installDir, name))
+      const snapshot = () => Promise.all(files.map(file => readFile(file)))
+      const before = await snapshot()
+      const manifest = "MANIFEST_FORMAT=2\nRELEASE_VERSION=v0.10.0\nRELEASE_EDITION_SUPPORT=core-full\nRELEASE_PLATFORMS=linux-amd64,linux-arm64\n"
+      const sha = data => createHash("sha256").update(data).digest("hex")
+      const check = (data = manifest, environment = {}) => runCli(fixture, ["upgrade", "--check"], {
+        environment: {
+          TMPDIR: fixture.directory,
+          LINKSENSE_MANAGER_EVENTS: "1",
+          MOCK_UPDATE_MANIFEST: data,
+          MOCK_UPDATE_SHA: sha(data),
+          ...environment,
+        },
+      })
+      const mirror = "https://downloads.example/latest"
+      const result = await check(manifest, { LINKSENSE_RELEASE_BASE_URL: mirror + "/" })
+      assert.equal(result.status, 0, result.stderr)
+      assert.deepEqual(JSON.parse(result.stdout), {
+        edition: "full", version: "v0.2.1", target: "v0.10.0", manifest_sha256: sha(manifest),
+      })
+      const requests = () => readFile(path.join(fixture.directory, "requests"), "utf8")
+      assert.equal(await requests(), `${mirror}/release-manifest.env\n${mirror}/release-manifest.env.sha256\n`)
+      for (const version of ["v0.2.1", "v0.1.99"]) {
+        const unchanged = await check(manifest.replace("v0.10.0", version))
+        assert.equal(unchanged.status, 0, unchanged.stderr)
+        assert.equal(unchanged.stdout, "")
+      }
+      assert.equal((await requests()).trim().split("\n").length, 4)
+      for (const [data, environment] of [
+        [manifest.replace("v0.10.0", "v0.10.0-rc.1")],
+        [manifest.replace("v0.10.0", "v0.010.0")],
+        [manifest + "RELEASE_VERSION=v0.3.1\n"],
+        [manifest.replace("FORMAT=2", "FORMAT=3")],
+        [manifest.replace("core-full", "core")],
+        [manifest.replace("linux-amd64,linux-arm64", "linux-arm64")],
+        [manifest, { MOCK_UPDATE_SHA: "0".repeat(64) }],
+        [manifest, { MOCK_NETWORK_OK: "false" }],
+      ]) {
+        assert.equal((await check(data, environment)).stdout, "")
+      }
+      assert.deepEqual(await snapshot(), before)
+      const previous = await requests()
+      for (const name of ["install.pending", "upgrade.pending"]) {
+        const pending = path.join(fixture.installDir, name)
+        await writeFile(pending, "pending\n", { mode: 0o600 })
+        assert.equal((await check()).stdout, "")
+        await rm(pending)
+      }
+      const state = before[0].toString()
+      for (const invalid of [
+        state.replace("STATE_FORMAT=2", "STATE_FORMAT=1"),
+        state.replace("STATE_FORMAT=2", "STATE_FORMAT=3"),
+        state.replace(/^STATE_INSTALLED_AT=.+$/mu, "STATE_INSTALLED_AT="),
+        state.replace(/^STATE_MANIFEST_SHA256=.+$/mu, ""),
+        state.replace("a".repeat(64), "a".repeat(63)),
+        state + "STATE_RELEASE_VERSION=v0.2.1\n",
+      ]) {
+        await writeFile(files[0], invalid)
+        assert.equal((await check()).stdout, "")
+      }
+      await writeFile(files[0], before[0])
+      await writeFile(files[1], before[1].toString().replace("v0.2.1", "v0.2.2"))
+      assert.equal((await check()).stdout, "")
+      // The original format-1 state lacked the CLI's platform binding.
+      await writeFile(files[0], state.replace("FORMAT=2", "FORMAT=1").replace("v0.2.1", "v0.1.0").replace(/^STATE_PLATFORM=.+$/mu, ""))
+      await writeFile(files[1], before[1].toString().replace("v0.2.1", "v0.1.0").replace(/^LINKSENSE_PLATFORM=.+$/mu, ""))
+      assert.equal((await check()).stdout, "")
+      assert.equal(await requests(), previous)
+      assert.equal(await readFile(fixture.commandLog, "utf8"), "")
+      assert.equal(await readFile(fixture.dockerLog, "utf8"), "")
+    } finally {
+      await fixture.cleanup()
+    }
+  })
+
   cliTest("uninstall keeps data by default and requires purge confirmation", async () => {
     const kept = await createFixture()
     try {
@@ -710,6 +788,145 @@ describe("release management CLI", { concurrency: 4 }, () => {
     }
   })
 
+  const overview = (fixture, overrides = {}) => runCli(fixture, ["status", "--overview"], {
+    environment: { LINKSENSE_MANAGER_EVENTS: "1", ...overrides },
+  })
+
+  cliTest("only manager status --overview and upgrade --check recognize the original Linux amd64 v0.1.0 identity", async () => {
+    const fixture = await createFixture({ edition: "core" })
+    try {
+      const stateFile = path.join(fixture.installDir, "install-state.env")
+      const runtimeFile = path.join(fixture.installDir, ".env")
+      const pendingFile = path.join(fixture.installDir, "upgrade.pending")
+      const state = [
+        "STATE_FORMAT=1", "STATE_EDITION=core", "STATE_RELEASE_VERSION=v0.1.0", "STATE_RELEASE_MANIFEST_FORMAT=1",
+        `STATE_MANIFEST_SHA256=${"a".repeat(64)}`, `STATE_INSTALL_DIR=${fixture.installDir}`, `STATE_ENV_FILE=${runtimeFile}`,
+        "STATE_HTTP_PORT=18081", "STATE_INSTALLED_AT=2026-01-01T00:00:00Z", "",
+      ].join("\n")
+      const runtime = [
+        "COMPOSE_PROJECT_NAME=linksense", "LINKSENSE_EDITION=core", "LINKSENSE_VERSION=v0.1.0",
+        "LINKSENSE_PUBLIC_BASE_URL=http://127.0.0.1:18081", "LINKSENSE_PUBLIC_SCHEME=http", "LINKSENSE_HTTP_PORT=18081", "",
+      ].join("\n")
+      await writeFile(stateFile, state)
+      await writeFile(runtimeFile, runtime)
+      const manifest = "MANIFEST_FORMAT=2\nRELEASE_VERSION=v0.2.1\nRELEASE_EDITION_SUPPORT=core-full\nRELEASE_PLATFORMS=linux-amd64,linux-arm64\n"
+      const digest = createHash("sha256").update(manifest).digest("hex")
+      const check = () => runCli(fixture, ["upgrade", "--check"], {
+        environment: { LINKSENSE_MANAGER_EVENTS: "1", MOCK_UPDATE_MANIFEST: manifest, MOCK_UPDATE_SHA: digest },
+      })
+      const identity = { version: "v0.1.0", edition: "core", http_port: 18081, public_base_url: "http://127.0.0.1:18081" }
+      assert.deepEqual(JSON.parse((await overview(fixture)).stdout), { state: "legacy", ...identity })
+      assert.deepEqual(JSON.parse((await check()).stdout), {
+        edition: "core", version: "v0.1.0", target: "v0.2.1", manifest_sha256: digest,
+      })
+      for (const args of [["status", "--json"], ["upgrade", "--check"], ["start"]]) {
+        assert.notEqual((await runCli(fixture, args)).status, 0)
+      }
+      for (const env of [{ MOCK_HOST_ARCH: "arm64" }, { MOCK_HOST_OS: "Darwin", MOCK_UID: "501" }]) {
+        assert.notEqual((await overview(fixture, env)).status, 0)
+      }
+      for (const invalid of [state + "STATE_PLATFORM=linux-arm64\n", state.replace("FORMAT=1", "FORMAT=2"),
+        state.replace("v0.1.0", "v0.1.1"), state.replace(runtimeFile, "/other/.env")]) {
+        await writeFile(stateFile, invalid)
+        assert.notEqual((await overview(fixture)).status, 0)
+        assert.equal((await check()).stdout, "")
+      }
+      await writeFile(stateFile, state)
+      const pending = [
+        "UPGRADE_FORMAT=1", "UPGRADE_FROM_VERSION=v0.1.0", "UPGRADE_TARGET_VERSION=v0.2.1",
+        "UPGRADE_EDITION=core", "UPGRADE_PLATFORM=linux-amd64", `UPGRADE_TARGET_MANIFEST_SHA256=${digest}`, "",
+      ].join("\n")
+      await writeFile(pendingFile, pending, { mode: 0o600 })
+      assert.deepEqual(JSON.parse((await overview(fixture)).stdout), { state: "legacy-pending", ...identity })
+      assert.equal((await check()).stdout, "")
+      const changed = runtime.replace("v0.1.0", "v0.2.1") + "LINKSENSE_PLATFORM=linux-amd64\n"
+      await writeFile(runtimeFile, changed)
+      assert.deepEqual(JSON.parse((await overview(fixture)).stdout), { state: "legacy-pending", ...identity })
+      assert.equal((await check()).stdout, "")
+      assert.equal(await readFile(runtimeFile, "utf8"), changed)
+      assert.equal(await readFile(stateFile, "utf8"), state)
+      assert.equal(await readFile(pendingFile, "utf8"), pending)
+      for (const invalid of [pending.replace("v0.2.1", "v0.2.2"), pending.replace("v0.1.0", "v0.1.1"),
+        pending.replace("amd64", "arm64"), pending.replace("core", "full"), pending + "UPGRADE_FORMAT=1\n"]) {
+        await writeFile(pendingFile, invalid)
+        assert.notEqual((await overview(fixture)).status, 0)
+      }
+      await rm(pendingFile)
+      assert.notEqual((await overview(fixture)).status, 0)
+      assert.equal((await check()).stdout, "")
+      assert.equal((await readFile(path.join(fixture.directory, "requests"), "utf8")).trim().split("\n").length, 2)
+      assert.equal(await readFile(fixture.dockerLog, "utf8"), "")
+      assert.equal(await readFile(fixture.commandLog, "utf8"), "")
+    } finally {
+      await fixture.cleanup()
+    }
+  })
+
+  cliTest("manager status --overview requires an owned service inventory before reporting stopped or ready", async () => {
+    const fixture = await createFixture({ publicBaseUrl: "https://linksense.example" })
+    try {
+      const files = ["install-state.env", ".env"].map(name => path.join(fixture.installDir, name))
+      const before = await Promise.all(files.map(file => readFile(file)))
+      for (const [state, environment] of [
+        ["ready", { MOCK_ASSERT_BINDINGS: "true" }],
+        ["running", { MOCK_HEALTH_FAIL_PORT: "18081" }],
+        ["running", { MOCK_SERVICE_STATE: "unhealthy" }],
+        ["running", { MOCK_OVERVIEW: "mixed" }],
+        ["starting", { MOCK_SERVICE_STATE: "starting" }],
+        ["stopped", { MOCK_OVERVIEW: "stopped" }],
+        ["stopped", { MOCK_OVERVIEW: "empty" }],
+        ["unknown", { MOCK_FOREIGN_PROJECT: "true" }],
+        ["unknown", { DOCKER_CONTEXT: "remote" }],
+        ["unknown", { MOCK_OVERVIEW: "offline" }],
+        ["unknown", { MOCK_OVERVIEW: "config" }],
+        ["unknown", { MOCK_OVERVIEW: "ps-failed" }],
+        ["unknown", { MOCK_OVERVIEW: "inspect-failed" }],
+        ["unknown", { MOCK_OVERVIEW: "partial" }],
+        ["unknown", { MOCK_OVERVIEW: "foreign" }],
+        ["unknown", { MOCK_SERVICE_STATE: "malformed" }],
+      ]) {
+        const result = await overview(fixture, environment)
+        assert.equal(result.status, 0, result.stderr)
+        assert.deepEqual(JSON.parse(result.stdout), {
+          state, version: "v0.2.1", edition: "full", http_port: 18081,
+          public_base_url: "https://linksense.example",
+        }, JSON.stringify(environment))
+      }
+      assert.deepEqual(await Promise.all(files.map(file => readFile(file))), before)
+      assert.equal(await readFile(fixture.commandLog, "utf8"), "")
+      assert.doesNotMatch(await readFile(fixture.dockerLog, "utf8"), /\b(up|start|stop|restart|rm|run|pull|down)\b/u)
+      await rm(path.join(fixture.installDir, "compose.full.yml"))
+      assert.equal(JSON.parse((await overview(fixture, { MOCK_OVERVIEW: "empty" })).stdout).state, "unknown")
+    } finally {
+      await fixture.cleanup()
+    }
+  })
+
+  cliTest("manager status --overview never treats untrusted, interrupted or inconsistent state as a fresh installation", async () => {
+    const fixture = await createFixture({ edition: "core", runtimeEdition: "full" })
+    try {
+      const fresh = path.join(fixture.directory, "fresh")
+      assert.deepEqual(JSON.parse((await overview(fixture, { LINKSENSE_INSTALL_DIR: fresh })).stdout), { state: "fresh" })
+      await symlink(fixture.installDir, fresh)
+      assert.notEqual((await overview(fixture, { LINKSENSE_INSTALL_DIR: fresh })).status, 0)
+      assert.equal(JSON.parse((await overview(fixture)).stdout).state, "unknown")
+      const upgrade = path.join(fixture.installDir, "upgrade.pending")
+      await writeFile(upgrade, "UPGRADE_EDITION=full\nUPGRADE_MIGRATION_STARTED=true\n", { mode: 0o600 })
+      const pending = JSON.parse((await overview(fixture)).stdout)
+      assert.equal(pending.edition, "core")
+      assert.equal(pending.state, "pending")
+      await rm(upgrade)
+      const state = path.join(fixture.installDir, "install-state.env")
+      await appendFile(state, "STATE_RELEASE_VERSION=v0.9.0\n")
+      assert.notEqual((await overview(fixture)).status, 0)
+      await rm(state)
+      assert.notEqual((await overview(fixture)).status, 0)
+      assert.equal(await readFile(fixture.dockerLog, "utf8"), "")
+    } finally {
+      await fixture.cleanup()
+    }
+  })
+
   cliTest("status --json and backup list expose machine-readable lifecycle state", async () => {
     const fixture = await createFixture()
     try {
@@ -814,6 +1031,8 @@ describe("release management CLI", { concurrency: 4 }, () => {
       await rm(path.join(fixture.installDir, "install-state.env"))
       await rm(path.join(fixture.installDir, "compose.core.yml"))
       await writeFile(pending, checkpoint, { mode: 0o600 })
+      assert.equal(JSON.parse((await overview(fixture)).stdout).state, "pending")
+      assert.equal(await readFile(fixture.dockerLog, "utf8"), "")
       const status = await runCli(fixture, ["status", "--json"])
       assert.equal(status.status, 0, status.stderr)
       assert.equal(JSON.parse(status.stdout).ready, false)
@@ -2096,6 +2315,16 @@ target=/dev/stdout
 while [ "$#" -gt 0 ]; do
   case "$1" in -o) target=$2; shift 2 ;; *) url=$1; shift ;; esac
 done
+if [ -n "\${MOCK_UPDATE_MANIFEST:-}" ]; then
+  printf '%s\\n' "$url" >> "$HOME/requests"
+  [ "\${MOCK_NETWORK_OK:-true}" = true ] || exit 28
+  case "$url" in
+    */release-manifest.env) printf '%s' "$MOCK_UPDATE_MANIFEST" > "$target" ;;
+    */release-manifest.env.sha256) printf '%s  release-manifest.env\\n' "$MOCK_UPDATE_SHA" > "$target" ;;
+    *) exit 22 ;;
+  esac
+  exit
+fi
 case "$url" in
   */api/v1/system/bootstrap) printf '%s\\n' "\${MOCK_BOOTSTRAP_RESPONSE:-{\\"success\\":true,\\"data\\":{\\"initialized\\":false,\\"initialization_credential_required\\":true}}}" ;;
   *:\${MOCK_HEALTH_FAIL_PORT:-none}/api/v1/system/health/ready) exit 22 ;;
@@ -2133,6 +2362,7 @@ case "$1:$2" in
   pull:*) exit 0 ;;
   image:inspect) grep -Fqx "pull $3" "$MOCK_DOCKER_LOG"; exit $? ;;
   info:*)
+    [ "$MOCK_OVERVIEW" != offline ] || exit 1
     if [ -z "\${3:-}" ]; then
       printf 'Server Version: mock\\n'
       printf 'Http Proxy: http://proxy-user:private-proxy-secret@proxy.example:8080\\n'
@@ -2197,8 +2427,16 @@ case "$1:$2" in
       *StartedAt*)
         shift 3
         for id do
-          printf 'linksense %s %s started 0 true false %s\\n' "\${id%-id}" "$id" "\${MOCK_SERVICE_STATE:-healthy}"
-        done ;;
+          project=linksense
+          running=true
+          case "$MOCK_OVERVIEW:$id" in
+            stopped:*|mixed:web-id) running=false ;;
+            partial:web-id) continue ;;
+            foreign:web-id) project=other ;;
+          esac
+          printf '%s %s %s started 0 %s false %s\\n' "$project" "\${id%-id}" "$id" "$running" "\${MOCK_SERVICE_STATE:-healthy}"
+        done
+        [ "$MOCK_OVERVIEW" != inspect-failed ] || exit 1 ;;
       *"project.working_dir"*own-container*) printf 'linksense:%s::\\n' "$LINKSENSE_INSTALL_DIR" ;;
       *"project.working_dir"*) printf 'other:/elsewhere::\\n' ;;
       *State.Health*) printf '%s\\n' "\${MOCK_SERVICE_STATE:-healthy}" ;;
@@ -2328,11 +2566,13 @@ case "$1:$2" in
     exit 0 ;;
 esac
 case "$*" in
+  *"config --quiet"*) [ "$MOCK_OVERVIEW" != config ] || exit 1 ;;
   *"config --services"*) printf '%s\\n' api web runner gateway postgres redis minio ;;
   *"ps -q gateway"*) printf 'gateway-id\\n' ;;
   *"ps -q api"*) printf 'api-id\\n' ;;
   *"ps -q "*) printf 'service-id\\n' ;;
   *"ps --all -q "*)
+    case "$MOCK_OVERVIEW" in empty) exit 0 ;; ps-failed) echo web-id; exit 1 ;; esac
     ids=false
     for service do
       if [ "$ids" = true ]; then echo "$service-id"; fi
