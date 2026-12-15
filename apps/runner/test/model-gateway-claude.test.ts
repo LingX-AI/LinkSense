@@ -251,6 +251,40 @@ describe("Claude Code Messages gateway", () => {
     ]);
   });
 
+  it("finishes a metered Chat message when [DONE] arrives before the HTTP body closes", async () => {
+    const { send, upstream, meter } = await start({ protocolMode: "chat_completions_bridge" });
+    const cancel = vi.fn();
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        const terminal = { choices: [{ delta: { content: "Done" }, finish_reason: "stop" }], usage };
+        controller.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(terminal)}\n\ndata: [DONE]\n\n`));
+      },
+      cancel,
+    });
+    upstream.mockResolvedValueOnce(new Response(body, { headers: { "content-type": "text/event-stream" } }));
+    const events = await readEvents(await send({ ...request, stream: true }));
+    expect(events).toMatchObject([
+      { type: "message_start" }, { type: "content_block_start" },
+      { type: "content_block_delta", delta: { text: "Done" } }, { type: "content_block_stop" },
+      { type: "message_delta", delta: { stop_reason: "end_turn" } }, { type: "message_stop" },
+    ]);
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(meter).toHaveBeenCalledOnce();
+    expect(upstream).toHaveBeenCalledOnce();
+  });
+
+  it("withholds a Chat tool if the Claude lease is released during terminal metering", async () => {
+    const { send, upstream, meter, lease } = await start({ protocolMode: "chat_completions_bridge" });
+    upstream.mockResolvedValueOnce(sse({
+      choices: [{ delta: { tool_calls: [{ index: 0, id: call.call_id, function: { name: call.name, arguments: call.arguments } }] },
+        finish_reason: "tool_calls" }], usage,
+    }));
+    meter.mockImplementationOnce(async () => lease.release());
+    const events = await readEvents(await send({ ...request, stream: true, tools: [tool("Read")] }));
+    expect(events).toMatchObject([{ type: "message_start" }, { type: "error" }]);
+    expect(meter).toHaveBeenCalledOnce();
+  });
+
   it("bridges streamed Chat tool fragments and strips tools unavailable in plan mode", async () => {
     const { send, upstream, meter } = await start({ protocolMode: "chat_completions_bridge", toolPolicy: "harness-plan" });
     upstream.mockResolvedValueOnce(sse(

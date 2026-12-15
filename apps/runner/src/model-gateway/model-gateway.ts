@@ -1616,7 +1616,9 @@ export class ModelGateway implements ModelGatewayRuntime {
       await finish(masker ? restoreJsonValue(result, masker) : result, false);
       return;
     }
-    const stream = withIdleTimeout(upstream.body, timeout, abort);
+    // The Chat parser closes its reader at [DONE], before it yields the metered
+    // terminal. Release the body without cancelling the pending Claude message.
+    const stream = withIdleTimeout(upstream.body, timeout, abort, { abortOnCancel: !chat });
     const events = chat ? chatCompletionStreamToResponses(parseSseStream(stream), lease.model) : responsesEvents(stream);
     const restorer = masker ? new PrivacyRestorer(masker) : null;
     for await (const { event, data } of events) {
@@ -2864,6 +2866,7 @@ function withIdleTimeout(
   source: ReadableStream<Uint8Array>,
   timeoutMs: number,
   abort: ModelGatewayRequestAbort,
+  { abortOnCancel = true } = {},
 ): ReadableStream<Uint8Array> {
   const reader = source.getReader();
   return new ReadableStream<Uint8Array>({
@@ -2884,7 +2887,7 @@ function withIdleTimeout(
       }
     },
     async cancel(reason) {
-      abort.abort("upstream_stream_cancelled");
+      if (abortOnCancel) abort.abort("upstream_stream_cancelled");
       await reader.cancel(reason).catch(() => undefined);
     },
   });
