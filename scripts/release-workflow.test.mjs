@@ -609,18 +609,19 @@ test("Docling import checks configure its RQ backend without accessing external 
   assert.match(smoke.run.replaceAll("\\\n", ""), /--read-only --tmpfs \/tmp .*"\$IMAGE" - < deploy\/hardened\/verify-docling-runtime\.py/u)
 })
 
-test("publication requires all three agent runtimes in Core and Full on both native architectures", () => {
+test("publication requires all four agent runtimes in Core and Full on both native architectures", () => {
   const { jobs } = parse(workflow)
   assert.ok(jobs.release.needs.includes("installation-smoke"))
   const gate = jobs["installation-smoke"]
   assert.deepEqual(gate.needs, ["prepare", "assets"])
   assert.deepEqual(gate.strategy.matrix.edition, ["core", "full"])
   assert.deepEqual(gate.strategy.matrix.platform.map(value => value.architecture), ["amd64", "arm64"])
-  assert.deepEqual(gate.strategy.matrix.harness, ["codex", "pi", "dsh"])
+  assert.deepEqual(gate.strategy.matrix.harness, ["codex", "pi", "dsh", "claude"])
   assert.deepEqual(gate.strategy.matrix["cpu-mode"], ["strict", "compatible"])
   assert.deepEqual(gate.strategy.matrix.exclude, [
     { harness: "pi", "cpu-mode": "compatible" },
     { harness: "dsh", "cpu-mode": "compatible" },
+    { harness: "claude", "cpu-mode": "compatible" },
   ])
   const legacyUbuntu = gate.strategy.matrix.include.find(
     entry => entry.platform?.runner === "ubuntu-22.04",

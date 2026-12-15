@@ -36,7 +36,8 @@ if [ "${1:-}" = --diagnose ] && ! grep -Eq '^[[:space:]]*--diagnose\)' "$tmp/ins
   exit 64
 fi
 if [ "${1:-}" != --check-network ] && [ "${1:-}" != --diagnose ] && [ "${LINKSENSE_AI_HARNESS:-codex}" != codex ] &&
-    ! grep -Fqx '# RESOURCE_AI_HARNESS_FORMAT=1' "$tmp/install-full.sh"; then
+    { ! grep -Fqx '# RESOURCE_AI_HARNESS_FORMAT=1' "$tmp/install-full.sh" ||
+      { [ "$LINKSENSE_AI_HARNESS" = claude ] && ! grep -Fqx '# RESOURCE_CLAUDE_HARNESS=1' "$tmp/install-full.sh"; }; }; then
   case "${LINKSENSE_CLI_LANGUAGE:-${LANG:-zh-CN}}" in
     en*) message='This release does not support LINKSENSE_AI_HARNESS. Choose a release that supports your runtime, or use Codex.' ;;
     es*) message='Esta versión no admite LINKSENSE_AI_HARNESS. Elige una versión compatible con el entorno de ejecución seleccionado o usa Codex.' ;;

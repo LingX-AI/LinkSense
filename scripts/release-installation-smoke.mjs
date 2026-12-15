@@ -16,7 +16,7 @@ const volumeNames = ["postgres", "redis", "minio", "user-data", "backups", "elas
 const networkNames = ["linksense-internal", "linksense-worker-control", "linksense-worker-egress", "linksense-knowledge-internal"]
 const secretKey = /PASSWORD|SECRET|TOKEN|(?:^|_)KEY(?:_ID)?$|^DATABASE_URL$|^REDIS_URL$|^DOCLING_REDIS_URL$/u
 const resourceKey = /^LINKSENSE_(?:INSTALLED_AI_HARNESS|CPU_QUOTA_MODE|(?:API|RUNNER|POSTGRES|REDIS|MINIO|WORKER|ELASTICSEARCH)_MEMORY_MB|(?:API|RUNNER)_NODE_OPTIONS|MAX_CONCURRENT_CONVERSATIONS|RUNNER_APP_SERVER_PROCESS_LIMIT|(?:CODEX_APP_SERVER|WORKER)_IDLE_TTL_SECONDS|KB_[A-Z]+_CONCURRENCY)$/u
-const harnessKinds = ["codex", "pi", "dsh"]
+const harnessKinds = ["codex", "pi", "dsh", "claude"]
 const hash = value => createHash("sha256").update(value).digest("hex")
 
 export async function readSystemCaBundle(paths = process.env.SSL_CERT_FILE
@@ -186,9 +186,14 @@ export function assertCleanDaemon({ containers, volumes, networks }) {
   assert.ok(networks.trim().split(/\s+/u).every(name => ["", "bridge", "host", "none"].includes(name)), "Installation smoke tests refuse existing custom networks")
 }
 
+function supportsHarness(manifest, harness) {
+  return harness === "codex" || (harnessKinds.includes(harness) && manifest.RESOURCE_AI_HARNESS_FORMAT === "1" &&
+    (harness !== "claude" || manifest.RESOURCE_CLAUDE_HARNESS === "1"))
+}
+
 export function verifyInstalledContainers(containers, manifest, edition, harness = "codex") {
   const supportsHarnessSelection = manifest.RESOURCE_AI_HARNESS_FORMAT === "1"
-  assert.ok(supportsHarnessSelection || harness === "codex", "Release does not support the requested agent runtime")
+  assert.ok(supportsHarness(manifest, harness), "Release does not support the requested agent runtime")
   const roles = { api: "LINKSENSE_API", web: "LINKSENSE_WEB", runner: "LINKSENSE_RUNNER", migrate: "LINKSENSE_MIGRATE", "worker-image": "LINKSENSE_WORKER", "user-data-init": "BUSYBOX", postgres: "POSTGRES", redis: "REDIS", minio: "MINIO", "minio-init": "MINIO_CLIENT", gateway: "GATEWAY" }
   if (edition === "full") Object.assign(roles, { elasticsearch: "ELASTICSEARCH", "elasticsearch-init": "ELASTICSEARCH", "docling-api": "DOCLING", "docling-worker": "DOCLING" })
   const serviceName = container => container.Config.Labels["com.docker.compose.service"]
@@ -209,6 +214,7 @@ export function verifyInstalledContainers(containers, manifest, edition, harness
 }
 
 export async function verifyInstalledReadiness(request, manifest, harness) {
+  assert.ok(supportsHarness(manifest, harness), "Release does not support the requested agent runtime")
   await request("/system/health/ready")
   if (manifest.RESOURCE_AI_HARNESS_FORMAT !== "1") return
   const bootstrap = await request("/system/bootstrap")
@@ -231,7 +237,7 @@ export function verifyInstalledResources(containers, env) {
 
 export function verifyInstalledWorker(containers, manifest, harness) {
   const supportsHarnessSelection = manifest.RESOURCE_AI_HARNESS_FORMAT === "1"
-  assert.ok(supportsHarnessSelection || harness === "codex", "Release does not support the requested agent runtime")
+  assert.ok(supportsHarness(manifest, harness), "Release does not support the requested agent runtime")
   assert.equal(containers.length, 1, "Expected exactly one Worker for the verification account")
   const [worker] = containers
   assert.equal(worker.Config.Image, manifest.IMAGE_LINKSENSE_WORKER, "The verification turn ran on an unexpected Worker image")
@@ -281,9 +287,15 @@ async function assertLiveHarnessText(request, conversationId, turnId, token) {
 }
 
 export async function verifyHarnessTurns(request, token, harness, id, { afterFirstTurn, assertModelCancelled } = {}) {
-  const { id: conversationId } = await request("/conversations", { body: {}, token, status: 201 })
+  const { id: conversationId, ai_harness: createdHarness = "codex" } = await request("/conversations", { body: {}, token, status: 201 })
+  assert.equal(createdHarness, harness, "The conversation agent differs from the requested installation")
   assert.match(conversationId, /^[0-9a-f-]{36}$/u)
   const conversation = `/conversations/${conversationId}`
+  async function readConversation(signal) {
+    const detail = await request(conversation, { token, signal })
+    assert.equal(detail.conversation?.ai_harness ?? "codex", harness, "The conversation agent changed")
+    return detail
+  }
   const submitted = new Set()
   async function submit(prompt) {
     const { turn_id: turnId } = await request(`${conversation}/turns`, {
@@ -297,7 +309,7 @@ export async function verifyHarnessTurns(request, token, harness, id, { afterFir
   async function waitForTerminal(turnId, status, timeout = 150000) {
     const signal = AbortSignal.timeout(timeout)
     for (;;) {
-      const { turns, messages } = await request(conversation, { token, signal })
+      const { turns, messages } = await readConversation(signal)
       const turn = turns.find(({ id }) => id === turnId)
       if (turn && turn.status !== "running") {
         assert.equal(turn.status, status, `Unexpected terminal state for the installed ${harness} runtime`)
@@ -310,7 +322,7 @@ export async function verifyHarnessTurns(request, token, harness, id, { afterFir
   for (const { prompt, reply } of harnessFixtureTurns(id)) {
     if (firstTurn && afterFirstTurn) {
       token = await afterFirstTurn()
-      const { turns, messages } = await request(conversation, { token })
+      const { turns, messages } = await readConversation()
       const retained = turns.find(turn => turn.id === firstTurn.id)
       assert.equal(retained?.status, "completed", "The original completed turn was not retained")
       assert.equal(retained.codex_thread_id, firstTurn.codex_thread_id, "The original thread ID changed")
@@ -320,7 +332,7 @@ export async function verifyHarnessTurns(request, token, harness, id, { afterFir
     if (firstTurn && assertModelCancelled) {
       const turnId = await submit(harnessFixtureCancellation.prompt)
       await assertLiveHarnessText(request, conversationId, turnId, token)
-      const { turns } = await request(conversation, { token, signal: AbortSignal.timeout(15000) })
+      const { turns } = await readConversation(AbortSignal.timeout(15000))
       assert.equal(turns.find(({ id }) => id === turnId)?.status, "running", "The assistant text did not arrive during execution")
       const receipt = await request(`${conversation}/turns/${turnId}/interrupt`, {
         method: "POST", token, status: 202, signal: AbortSignal.timeout(15000),
@@ -677,7 +689,7 @@ export async function runInstallationSmoke({ assetDirectory, edition, reportDire
     report.host.compose = await docker(["compose", "version", "--short"])
     await checkDaemon()
     const manifest = await verifyAssets(assetDirectory, { version: process.env.RELEASE_VERSION, sourceSha: process.env.SOURCE_SHA, workflowUrl: process.env.RELEASE_WORKFLOW_ID })
-    assert.ok(manifest.RESOURCE_AI_HARNESS_FORMAT === "1" || selectedHarness === "codex", "Candidate does not support the requested agent runtime")
+    assert.ok(supportsHarness(manifest, selectedHarness), "Candidate does not support the requested agent runtime")
     report.version = manifest.RELEASE_VERSION
     report.runtimeSourceSha = manifest.RELEASE_GIT_COMMIT
     report.images = Object.fromEntries(Object.entries(manifest).filter(([key]) => /^IMAGE_(?!.*_DIGEST$)/u.test(key)))
@@ -860,7 +872,8 @@ export async function runInstallationSmoke({ assetDirectory, edition, reportDire
     if (previousAssetDirectory) {
       const previous = await verifyAssets(previousAssetDirectory)
       assert.notEqual(previous.RELEASE_VERSION, manifest.RELEASE_VERSION, "Upgrade baseline must be an earlier published release")
-      const previousHarness = previous.RESOURCE_AI_HARNESS_FORMAT === "1" ? selectedHarness : "codex"
+      // Exercise the actual legacy default when the previous release could not install this Agent.
+      const previousHarness = supportsHarness(previous, selectedHarness) ? selectedHarness : "codex"
       report.upgradeFrom = previous.RELEASE_VERSION
       report.upgradeAiHarness = previousHarness
       const previousBase = await serveAssets(previousAssetDirectory)

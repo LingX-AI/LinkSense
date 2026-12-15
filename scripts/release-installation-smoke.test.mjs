@@ -10,15 +10,17 @@ import { administratorId, assertCleanDaemon, assertPreserved, installationBudget
 import { createHarnessModelFixture, harnessFixtureModel, harnessFixtureTurns } from "./fixtures/installed-harness-model.mjs"
 
 test("readiness alone is insufficient when bootstrap does not report the installed runtime", async () => {
-  const manifest = { RESOURCE_AI_HARNESS_FORMAT: "1" }
+  const manifest = { RESOURCE_AI_HARNESS_FORMAT: "1", RESOURCE_CLAUDE_HARNESS: "1" }
   const request = aiHarness => async route => {
     if (route === "/system/health/ready") return { status: "ready" }
     assert.equal(route, "/system/bootstrap")
     return aiHarness === undefined ? {} : { ai_harness: aiHarness }
   }
-  for (const harness of ["codex", "pi", "dsh"]) {
+  for (const harness of ["codex", "pi", "dsh", "claude"]) {
     await verifyInstalledReadiness(request(harness), manifest, harness)
   }
+  await assert.rejects(verifyInstalledReadiness(request("claude"), { RESOURCE_AI_HARNESS_FORMAT: "1" }, "claude"), /does not support/u)
+  await assert.rejects(verifyInstalledReadiness(request("codex"), manifest, "claude"), /bootstrap agent runtime/u)
   for (const reported of [undefined, "codex", "unknown"]) {
     await assert.rejects(
       verifyInstalledReadiness(request(reported), manifest, "pi"),
@@ -107,8 +109,16 @@ for (const [scenario, failure] of [
   assert.equal(submitted, ["lost reply", "replaced native turn ID"].includes(scenario) ? 1 : 2)
 })
 
-for (const streamMatchesTurn of [true, false]) {
-  test(`after restart the installation probe ${streamMatchesTurn ? "stops a live reply and follows up" : "does not stop on another turn's text"}`, async () => {
+test("the installation probe rejects creating a Pi conversation instead of Claude", async () => {
+  const id = "01900000-0000-7000-8000-000000000001"
+  await assert.rejects(verifyHarnessTurns(async () => ({ id, ai_harness: "pi" }), "fixture-session", "claude", id),
+    /conversation agent/u)
+})
+
+for (const [harness, streamMatchesTurn, afterRestart] of [
+  ["pi", true, "pi"], ["pi", false, "pi"], ["claude", true, "claude"], ["claude", true, "pi"],
+]) {
+  test(`after restart, ${harness} → ${afterRestart} with matching stream ${streamMatchesTurn} checks the retained agent before stopping a live reply`, async () => {
     const id = "01900000-0000-7000-8000-000000000001"
     const conversation = `/conversations/${id}`
     const expected = [
@@ -121,7 +131,7 @@ for (const streamMatchesTurn of [true, false]) {
     let checkedRetainedHistory = false
     let confirmedCancellation = false
     const request = async (route, { method, body, stream }) => {
-      if (route === "/conversations") return { id }
+      if (route === "/conversations") return { id, ai_harness: harness }
       if (route === `${conversation}/turns`) {
         const index = submitted.length
         assert.equal(body.input_text, expected[index].prompt)
@@ -161,10 +171,11 @@ for (const streamMatchesTurn of [true, false]) {
       }
       assert.equal(route, conversation)
       if (restarted && submitted.length === 1) checkedRetainedHistory = true
-      return { turns: submitted, messages: submitted.flatMap((turn, index) => expected[index].reply
+      return { conversation: { ai_harness: restarted ? afterRestart : harness },
+        turns: submitted, messages: submitted.flatMap((turn, index) => expected[index].reply
         ? [{ turn_id: turn.id, role: "assistant", content_text: expected[index].reply }] : []) }
     }
-    const probe = verifyHarnessTurns(request, "fixture-session", "pi", id, {
+    const probe = verifyHarnessTurns(request, "fixture-session", harness, id, {
       afterFirstTurn: async () => {
         assert.deepEqual(submitted.map(turn => turn.status), ["completed"])
         restarted = true
@@ -175,7 +186,10 @@ for (const streamMatchesTurn of [true, false]) {
         confirmedCancellation = true
       },
     })
-    if (streamMatchesTurn) {
+    if (afterRestart !== harness) {
+      await assert.rejects(probe, /conversation agent/u)
+      assert.equal(submitted.length, 1)
+    } else if (streamMatchesTurn) {
       await probe
       assert.deepEqual(submitted.map(turn => turn.status), ["completed", "interrupted", "completed"])
     } else {

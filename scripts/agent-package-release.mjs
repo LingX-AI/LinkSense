@@ -29,7 +29,7 @@ export async function packageManifest(directory, signed = false) {
   return { ...AGENT_RUNTIME_VERSION, format: 1, files };
 }
 
-// Both protected jobs rehash the six files without installing dependencies
+// Both protected jobs rehash all Agent archives without installing dependencies
 // or executing downloaded artifacts. The mirror only has the public key.
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   const [, , directory, tag, mode] = process.argv;

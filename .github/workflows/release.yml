@@ -755,7 +755,7 @@ jobs:
       matrix:
         edition: [core, full]
         cpu-mode: [strict, compatible]
-        harness: [codex, pi, dsh]
+        harness: [codex, pi, dsh, claude]
         platform:
           - architecture: amd64
             label: ubuntu-24
@@ -768,6 +768,8 @@ jobs:
           - harness: pi
             cpu-mode: compatible
           - harness: dsh
+            cpu-mode: compatible
+          - harness: claude
             cpu-mode: compatible
         # An additional strict Core check on the older hosted Ubuntu image.
         include:

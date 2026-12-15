@@ -38,6 +38,15 @@ test("signs the exact verified Worker image, native versions and rollback-compat
   assert.equal(targets[0].tag, tag);
 });
 
+test("accepts a signed three-Agent predecessor without requiring Claude metadata", async () => {
+  const previous = JSON.parse(await createRuntimeManifest(image, notes));
+  previous.version = "0.3.0";
+  delete previous.components.adapters.claude;
+  delete previous.components.runtimes.claude;
+  const signed = signRuntimeManifest(JSON.stringify(previous), publicKey, signingKey);
+  assert.equal(await previousRuntimeImage("agent-runtime-v0.3.0", signed, publicKey), image);
+});
+
 test("rejects wrong keys, forged content, incompatible tags and unpinned Worker images", async () => {
   const manifest = await createRuntimeManifest(image, notes);
   const wrong = generateKeyPairSync("ed25519").publicKey.export({ format: "der", type: "spki" }).toString("base64");
@@ -109,7 +118,9 @@ test("branch checks build native runtime candidates without publishing or obtain
   assert.match(JSON.stringify(job), /verify-agent-runtime-candidate\.sh/u);
   assert.doesNotMatch(JSON.stringify(job) + script, /secrets\.|docker push|--push|gh release|type=registry|SIGNING_KEY|--write/u);
   assert.match(script, /git merge-base --is-ancestor/u);
-  assert.match(script, /git archive "\$previous"[^|]*packages\/ai-adapter\/src\/dsh-bridge/u);
+  assert.match(script, /git archive "\$previous" \| tar -x -C "\$scratch"/u);
+  assert.match(script, /-f "\$scratch\/deploy\/docker\/Dockerfile\.runner"[\s\S]*--target worker -t "\$prefix-before" "\$scratch"/u);
+  assert.match(script, /stage_packages "\$prefix-before" "\$scratch"/u);
   assert.match(script, /deploy\/baselines\/Dockerfile.runtime/u);
   assert.match(script, /deploy\/docker\/Dockerfile.runner/u);
   assert.match(script, /! command -v codex/u);

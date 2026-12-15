@@ -40,24 +40,47 @@ const reply = index => `linksense-history-${identity.sessionId}-reply-${index}`;
 let requests = 0;
 let lastModelInput = "";
 let failure;
+let currentHarness;
+let turnIndex;
 const provider = createServer(async (request, response) => {
   try {
-    assert.equal(request.url, "/v1/responses");
+    const claude = currentHarness === "claude";
+    if (claude && request.url === "/api/hello") {
+      response.writeHead(404).end();
+      return;
+    }
+    assert.equal(request.method, "POST");
+    if (claude) assert.equal(request.url?.split("?")[0], "/v1/messages");
+    else assert.equal(request.url, "/v1/responses");
     assert(request.headers.authorization === `Bearer ${token}`, "Unexpected gateway lease");
     const body = await new Response(request).json();
-    const context = JSON.stringify(body.input);
+    if (claude) assert.equal(body.model, model);
+    const context = JSON.stringify(claude ? body.messages : body.input);
     lastModelInput = context;
-    for (let i = 0; i <= step; i++) {
+    for (let i = 0; i <= turnIndex; i++) {
       assert.equal(context.split(input(i)).length, 2, "A user prompt was dropped or replayed");
-      if (i < step) assert(context.includes(reply(i)), "Prior assistant output was dropped");
+      if (i < turnIndex) assert(context.includes(reply(i)), "Prior assistant output was dropped");
     }
     requests++;
-    // Same Responses stream used by the native Codex, Pi and DSH smoke tests.
     response.writeHead(200, { "content-type": "text/event-stream" });
     let sequence = 0;
     const send = (type, data) => response.write(`event: ${type}\ndata: ${JSON.stringify({
-      type, sequence_number: sequence++, ...data,
+      type, ...(claude ? {} : { sequence_number: sequence++ }), ...data,
     })}\n\n`);
+    if (claude) {
+      const usage = { input_tokens: 7, output_tokens: 3, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 };
+      send("message_start", { message: {
+        id: `msg_${randomUUID()}`, type: "message", role: "assistant", model, content: [],
+        stop_reason: null, stop_sequence: null, usage,
+      } });
+      send("content_block_start", { index: 0, content_block: { type: "text", text: "" } });
+      send("content_block_delta", { index: 0, delta: { type: "text_delta", text: reply(turnIndex) } });
+      send("content_block_stop", { index: 0 });
+      send("message_delta", { delta: { stop_reason: "end_turn", stop_sequence: null }, usage });
+      send("message_stop", {});
+      response.end();
+      return;
+    }
     const early = { id: `resp_${randomUUID()}`, object: "response", model, created_at: 1, status: "in_progress", output: [] };
     const item = { id: `msg_${randomUUID()}`, type: "message", role: "assistant", phase: "final_answer", status: "in_progress", content: [] };
     const location = { item_id: item.id, output_index: 0, content_index: 0 };
@@ -161,7 +184,7 @@ async function codexTurn() {
   }
 }
 
-async function harnessTurn(harness) {
+async function harnessTurn(harness, step) {
   const receipt = join(root, `${harness}.json`);
   const runtimeHome = join(root, `${harness}-${step}`);
   const nativeHistoryPath = join(runtimeHome, "native-history");
@@ -172,7 +195,12 @@ async function harnessTurn(harness) {
     model, reasoningEffort: "medium", signal: AbortSignal.timeout(30_000),
     ...(step > 0 ? { resumeFrom: JSON.parse(await readFile(receipt, "utf8")) } : {}),
   };
-  const active = harness === "pi" ? await openPiSession(options) : await openDshSession({
+  let active;
+  if (harness === "pi") active = await openPiSession(options);
+  else if (harness === "claude") {
+    const { openClaudeSession } = await import("@linksense/ai-adapter");
+    active = await openClaudeSession({ ...options, runtimeHome });
+  } else active = await openDshSession({
     ...options, runtimeHome, bootstrapDir: process.env.LINKSENSE_DSH_BOOTSTRAP_DIR,
   });
   const parts = [];
@@ -185,6 +213,7 @@ async function harnessTurn(harness) {
     assert.equal(parts.filter(part => part.type === "text-delta").map(part => part.delta).join(""), reply(step));
     const checkpoint = await active.session.doStop();
     assert(!JSON.stringify(checkpoint).includes(token));
+    if (harness === "claude") assert(!(await readFile(nativeHistoryPath, "utf8")).includes(token));
     await writeFile(receipt, JSON.stringify(checkpoint));
   } finally {
     await active.session.doDestroy();
@@ -192,16 +221,26 @@ async function harnessTurn(harness) {
 }
 
 try {
-  for (const harness of ["codex", "pi", "dsh"]) {
-    const before = requests;
-    try {
-      if (harness === "codex") await codexTurn();
-      else await harnessTurn(harness);
-    } finally {
-      assert.ifError(failure);
+  const harnesses = ["codex", "pi", "dsh"];
+  if (stage === "upgrade") assert(AGENT_RUNTIME_VERSION.components.runtimes.claude, "Candidate must include Claude");
+  if (AGENT_RUNTIME_VERSION.components.runtimes.claude) harnesses.push("claude");
+  for (const harness of harnesses) {
+    currentHarness = harness;
+    // A three-Agent predecessor cannot seed or reopen Claude. Require both
+    // a fresh turn and a cold resume on the first candidate that ships it.
+    const rounds = harness === "claude" && !identity.previous.components.runtimes.claude ? [0, 1] : [step];
+    for (const index of rounds) {
+      turnIndex = index;
+      const before = requests;
+      try {
+        if (harness === "codex") await codexTurn();
+        else await harnessTurn(harness, index);
+      } finally {
+        assert.ifError(failure);
+      }
+      assert.equal(requests, before + 1, `${harness} must continue exactly one native turn`);
+      console.log(`Verified ${harness} history at ${stage} turn ${index} on ${AGENT_RUNTIME_VERSION.version}`);
     }
-    assert.equal(requests, before + 1, `${harness} must continue exactly one native turn`);
-    console.log(`Verified ${harness} history at ${stage} on ${AGENT_RUNTIME_VERSION.version}`);
   }
 } finally {
   provider.closeAllConnections();

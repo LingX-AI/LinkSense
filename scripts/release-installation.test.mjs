@@ -1062,7 +1062,7 @@ test("release Compose uses the saved Harness instead of the caller's install opt
   const envFile = path.join(directory, ".env")
   for (const edition of ["core", "full"]) {
     for (const [saved, override, expected] of [
-      [null, "pi", "codex"], ["pi", "dsh", "pi"], ["dsh", "codex", "dsh"],
+      [null, "pi", "codex"], ["pi", "dsh", "pi"], ["dsh", "codex", "dsh"], ["claude", "pi", "claude"],
     ]) {
       await writeFile(envFile, saved ? `LINKSENSE_INSTALLED_AI_HARNESS=${saved}\n` : "", { mode: 0o600 })
       const env = { ...composeEnvironment(edition), LINKSENSE_AI_HARNESS: override }
@@ -1560,6 +1560,7 @@ test("the release manifest generator records immutable images and artifact hashe
     assert.match(manifest, /^RESOURCE_FULL_FRESH_MIN_MEMORY_GIB=10$/mu)
     assert.match(manifest, /^RESOURCE_HOST_ADAPTATION_FORMAT=1$/mu)
     assert.match(manifest, /^RESOURCE_AI_HARNESS_FORMAT=1$/mu)
+    assert.match(manifest, /^RESOURCE_CLAUDE_HARNESS=1$/mu)
     assert.match(manifest, /RELEASE_VERSION=v0\.1\.0/u)
     assert.doesNotMatch(manifest, /^(?:CORE|FULL)_MIN_DISK_GIB=/mu)
     assert.doesNotMatch(manifest, /^(?:CORE|FULL)_MIN_FREE_INODES=/mu)
@@ -1623,7 +1624,7 @@ test("the release manifest generator records immutable images and artifact hashe
     await mkdir(manifestCheck)
     for (const [required, available, accepted, existing = false, freshMetadata = false, pending = false] of [["10", 10, true], ["10", 9, false], ["16", 16, true], ["16", 10, false], ["9", 16, false], ["", 16, false], ["010", 16, false], ["10", 9, false, false, true], ["10", 10, true, false, true], ["10", 10, true, true, true], ["10", 9, false, false, true, true], ["10", 10, true, false, true, true]]) {
       await rm(path.join(manifestCheck, "install"), { recursive: true, force: true })
-      const metadata = freshMetadata ? manifest : manifest.replace(/^RESOURCE_(?:HOST_ADAPTATION_FORMAT|FULL_FRESH_MIN_MEMORY_GIB|AI_HARNESS_FORMAT)=.*\n/gmu, "")
+      const metadata = freshMetadata ? manifest : manifest.replace(/^RESOURCE_(?:HOST_ADAPTATION_FORMAT|FULL_FRESH_MIN_MEMORY_GIB|AI_HARNESS_FORMAT|CLAUDE_HARNESS)=.*\n/gmu, "")
       const fixture = metadata.replace(/^FULL_MIN_MEMORY_GIB=.*$/mu, `FULL_MIN_MEMORY_GIB=${required}`)
       await writeFile(output, fixture)
       await writeFile(`${output}.sha256`, `${createHash("sha256").update(fixture).digest("hex")}  release-manifest.env\n`)

@@ -80,6 +80,28 @@ test("Codex packages only the launcher and its local native platform with no glo
   assert.ok(existsSync(join(destination, "node_modules/@openai", platform, "vendor/helper")));
 });
 
+test("Claude ships the original executable with platform metadata and license outside the Worker", t => {
+  const { root } = fixture(t);
+  const modules = join(root, "runner/node_modules");
+  const sdk = join(modules, ".pnpm/adapter/node_modules/@anthropic-ai/claude-agent-sdk");
+  const platform = "@anthropic-ai/claude-agent-sdk-" + process.platform + "-" + process.arch;
+  const vendor = join(modules, ".pnpm/native/node_modules", platform);
+  mkdirSync(sdk, { recursive: true });
+  writeFileSync(join(sdk, "index.js"), "");
+  mkdirSync(vendor, { recursive: true });
+  writeFileSync(join(vendor, "package.json"), JSON.stringify({ name: platform }));
+  writeFileSync(join(vendor, "LICENSE.md"), "fixture license");
+  writeFileSync(join(vendor, "claude"), "fixture", { mode: 0o755 });
+  symlinkSync(relative(dirname(sdk), vendor), join(dirname(sdk), platform.split("/")[1]));
+  const destination = join(root, "agents/claude");
+  run("split-claude", join(root, "runner"), destination);
+  assert.ok(!existsSync(join(vendor, "claude")));
+  assert.ok(existsSync(join(sdk, "index.js")));
+  assert.equal(readFileSync(join(destination, "claude"), "utf8"), "fixture");
+  assert.equal(readFileSync(join(destination, "LICENSE.md"), "utf8"), "fixture license");
+  assert.equal(JSON.parse(readFileSync(join(destination, "package.json"), "utf8")).name, platform);
+});
+
 test("packaging rejects escaping or absolute links and unsupported CPU architectures", (t) => {
   const { root } = fixture(t);
   const packs = join(root, "agents");

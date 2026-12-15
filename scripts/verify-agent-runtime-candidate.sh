@@ -50,31 +50,14 @@ LINKSENSE_SMOKE_AGENTS=$(stage_packages "$image" .)
 node scripts/worker-isolation-smoke.mjs "$image"
 if [[ -z "$previous" ]]; then exit 0; fi
 
-# Exercise old component pins against the same Runner and compatibility
-# contract. The comparison tree is disposable and never enters a release.
+# A pre-Claude lockfile cannot build the new adapter. Exercise the actual
+# ancestor Worker, its release recipe and packages against the same baselines.
+# The history probe validates the compatibility contract before resuming.
 scratch=$(mktemp -d "$RUNNER_TEMP/runtime-check.XXXXXXXX")
-git archive "$GITHUB_SHA" | tar -x -C "$scratch"
-git archive "$previous" pnpm-lock.yaml pnpm-workspace.yaml patches \
-  apps/runner/src/codex/runtime-version.json packages/ai-adapter/package.json \
-  packages/ai-adapter/src/versions.ts packages/ai-adapter/src/dsh-bridge | tar -x -C "$scratch"
-node --input-type=module - "$scratch" <<'JS'
-import { readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
-import { pathToFileURL } from "node:url";
-const adapter = "packages/ai-adapter";
-const root = join(process.argv[2], adapter);
-const pkg = JSON.parse(readFileSync(join(root, "package.json")));
-const current = JSON.parse(readFileSync(join(adapter, "package.json")));
-const { AI_HARNESS_VERSIONS } = await import(pathToFileURL(join(root, "src/versions.ts")));
-console.log("Previous dependency set", pkg.version, AI_HARNESS_VERSIONS);
-writeFileSync(join(root, "package.json"), JSON.stringify({ ...current, version: pkg.version,
-  dependencies: pkg.dependencies, devDependencies: pkg.devDependencies }));
-writeFileSync(join(root, "src/versions.ts"),
-  'import metadata from "../package.json" with { type: "json" };\n' +
-  'export const AI_HARNESS_VERSIONS = ' + JSON.stringify(AI_HARNESS_VERSIONS) + ' as const;\n' +
-  'export const AGENT_RUNTIME_VERSION = {version: metadata.version, components: AI_HARNESS_VERSIONS} as const;\n');
-JS
-"${runtime[@]}" --target worker -t "$prefix-before" "$scratch"
+git archive "$previous" | tar -x -C "$scratch"
+"${build[@]}" -f "$scratch/deploy/docker/Dockerfile.runner" \
+  --build-arg "BASELINE_NODE_IMAGE=$prefix-node" --build-arg "BASELINE_WORKER_IMAGE=$prefix-worker" \
+  --target worker -t "$prefix-before" "$scratch"
 LINKSENSE_SMOKE_PREVIOUS_AGENTS=$(stage_packages "$prefix-before" "$scratch")
 version=$(node -p 'require("./packages/ai-adapter/package.json").version')
 bash scripts/agent-runtime-history-smoke.sh "$prefix-before" "$image" "$version"

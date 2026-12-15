@@ -54,6 +54,19 @@ function splitPi(deploy, destination) {
   // The following production prune step removes all stale hoisted links.
 }
 
+function splitClaude(deploy, destination) {
+  // Keep Anthropic's native package intact, including the license. The SDK
+  // remains in the app and resolves this dependency from the signed mount.
+  const modules = realpathSync(join(deploy, "node_modules"));
+  const adapter = realpathSync(join(modules, "@linksense/ai-adapter"));
+  const sdk = createRequire(join(adapter, "package.json")).resolve("@anthropic-ai/claude-agent-sdk");
+  const platform = "@anthropic-ai/claude-agent-sdk-" + process.platform + "-" + process.arch;
+  const native = dirname(createRequire(sdk).resolve(platform + "/claude"));
+  assert(native.startsWith(join(modules, ".pnpm") + sep), "Claude binary outside the pnpm store");
+  mkdirSync(dirname(destination), { recursive: true });
+  renameSync(native, destination);
+}
+
 function copyCodex(source, destination) {
   // Keep the published JS launcher and all native helpers, without packing
   // pnpm's global store, global bin shims or unrelated global packages.
@@ -82,7 +95,7 @@ function checkLinks(root) {
 function archive(source, output, architecture) {
   assert(["amd64", "arm64"].includes(architecture), "Unsupported architecture");
   mkdirSync(output, { recursive: true });
-  for (const agent of ["codex", "pi", "dsh"]) {
+  for (const agent of ["codex", "pi", "dsh", "claude"]) {
     const root = realpathSync(join(source, agent));
     checkLinks(root);
     const file = join(output, "linksense-agent-" + agent + "-linux-" + architecture + ".tar.gz");
@@ -97,7 +110,8 @@ function archive(source, output, architecture) {
 const [, , command, source, destination, architecture] = process.argv;
 switch (command) {
   case "split-pi": splitPi(source, destination); break;
+  case "split-claude": splitClaude(source, destination); break;
   case "copy-codex": copyCodex(source, destination); break;
   case "archive": archive(source, destination, architecture); break;
-  default: throw new Error("Expected split-pi, copy-codex or archive");
+  default: throw new Error("Expected split-pi, split-claude, copy-codex or archive");
 }

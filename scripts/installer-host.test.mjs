@@ -344,7 +344,7 @@ for (const [value, status] of [["", 0], ["--max-old-space-size=1024", 0], ["bad 
   })
 }
 
-for (const [selected, expected] of [["", "codex"], ["pi", "pi"], ["dsh", "dsh"]]) {
+for (const [selected, expected] of [["", "codex"], ["pi", "pi"], ["dsh", "dsh"], ["claude", "claude"]]) {
   test(`harness-aware releases persist the installation choice ${expected}`, t => {
     const dir = directory(t)
     const writer = fn("write_runtime_env")
@@ -357,6 +357,7 @@ write_runtime_env`, {
       INSTALL_DIR: dir,
       EDITION: "core",
       RESOURCE_AI_HARNESS_FORMAT: "1",
+      RESOURCE_CLAUDE_HARNESS: "1",
       RESOURCE_HOST_ADAPTATION_FORMAT: "1",
       LINKSENSE_INSTALLED_AI_HARNESS: selected,
     })
@@ -374,20 +375,29 @@ test("a release without harness support rejects an alternative instead of silent
   assert.match(result.stderr, /RESOURCE_AI_HARNESS_FORMAT/u)
 })
 
+test("a three-Agent release cannot install Claude even with harness selection support", () => {
+  const result = run(fn("validate_ai_harness_release") + "\nvalidate_ai_harness_release", {
+    RESOURCE_AI_HARNESS_FORMAT: "1", LINKSENSE_INSTALLED_AI_HARNESS: "claude",
+  })
+  assert.equal(result.status, 1, result.stderr)
+  assert.match(result.stderr, /RESOURCE_CLAUDE_HARNESS/u)
+})
+
 test("an unsupported persisted AI harness fails before runtime activation", t => {
   const dir = directory(t)
   const result = run(`${fn("load_runtime_env")}
 fail() { echo "$*" >&2; exit 1; }
 verify_private_file() { :; }
-load_strict_env() { LINKSENSE_INSTALLED_AI_HARNESS=claude; }
+load_strict_env() { LINKSENSE_INSTALLED_AI_HARNESS=unknown; }
 load_runtime_env`, { INSTALL_DIR: dir })
   assert.equal(result.status, 1, result.stderr)
-  assert.match(result.stderr, /LINKSENSE_AI_HARNESS \(codex\|pi\|dsh\)/u)
+  assert.match(result.stderr, /LINKSENSE_AI_HARNESS \(codex\|pi\|dsh\|claude\)/u)
 })
 
 for (const [state, nextStep] of [["install-state.env", "health"], ["install.pending", "resume"]]) {
   for (const [saved, requested, expected] of [
     ["pi", "dsh", null], ["pi", "", "pi"], ["pi", "pi", "pi"],
+    ["claude", "", "claude"], ["claude", "codex", null], ["pi", "claude", null],
     ["", "", "codex"], ["", "codex", "codex"], ["", "pi", null],
   ]) {
     test(`${state} with ${saved || "legacy Codex"} ${expected ? "accepts" : "rejects"} ${requested || "no"} runtime override`, t => {

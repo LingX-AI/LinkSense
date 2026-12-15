@@ -39,14 +39,14 @@ function fixture(t) {
   const root = mkdtempSync(join(tmpdir(), "agent-package-release-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   for (const arch of ["amd64", "arm64"]) {
-    for (const kind of ["codex", "pi", "dsh"]) {
+    for (const kind of ["codex", "pi", "dsh", "claude"]) {
       writeFileSync(join(root, `linksense-agent-${kind}-linux-${arch}.tar.gz`), kind + arch);
     }
   }
   return root;
 }
 
-test("the signing job binds the exact six files to the pinned runtime, rejecting edits", (t) => {
+test("the signing job binds the exact eight files to the pinned runtime, rejecting edits", (t) => {
   const root = fixture(t);
   const { publicKey, privateKey } = generateKeyPairSync("ed25519");
   const run = tag => spawnSync(process.execPath, ["scripts/agent-package-release.mjs", root, tag], {
@@ -66,7 +66,7 @@ test("the signing job binds the exact six files to the pinned runtime, rejecting
   assert.deepEqual(runtime, AGENT_RUNTIME_VERSION);
   assert.equal(format, 1);
   for (const arch of ["amd64", "arm64"]) {
-    for (const kind of ["codex", "pi", "dsh"]) {
+    for (const kind of ["codex", "pi", "dsh", "claude"]) {
       assert.deepEqual(files[arch][kind], {
         sha256: createHash("sha256").update(kind + arch).digest("hex"), bytes: (kind + arch).length,
       });
@@ -238,15 +238,15 @@ test("a partial mirror retries only missing archives, committing the signed mani
   const retried = actions().slice(offset);
   assert(retried.includes("get-object linksense-agent-codex-linux-amd64.tar.gz"));
   assert.equal(retried.at(-1), "put-object agent-packages.json");
-  assert.equal(new Set(actions().filter(action => action.startsWith("put-object"))).size, 7);
+  assert.equal(new Set(actions().filter(action => action.startsWith("put-object"))).size, 9);
   assert.equal(run(), 0);
-  assert.equal(actions().filter(action => action.startsWith("put-object")).length, 8);
+  assert.equal(actions().filter(action => action.startsWith("put-object")).length, 10);
   assert.equal(actions().at(-1), "get-object agent-packages.json");
 });
 
 test("the mirror refuses denied reads and never replaces a conflicting OSS object", t => {
   const { temp, run, actions } = mirrorFixture(t);
-  const asset = "linksense-agent-codex-linux-amd64.tar.gz";
+  const asset = "linksense-agent-claude-linux-amd64.tar.gz";
   assert.notEqual(run({ DENIED: asset }), 0);
   writeFileSync(join(temp, asset), "different");
   assert.notEqual(run(), 0);

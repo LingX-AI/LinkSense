@@ -175,6 +175,7 @@ test("release entry scripts are self-contained and pinned to one mode and versio
         assert.match(source, new RegExp(`^EDITION=${edition}$`, "mu"))
       }
       assert.match(source, /^# RESOURCE_AI_HARNESS_FORMAT=1$/mu)
+      assert.match(source, /^# RESOURCE_CLAUDE_HARNESS=1$/mu)
       const expectedSelector = selector ?? "v0.1.0"
       assert.match(
         source,
@@ -208,11 +209,13 @@ cp "$MOCK_INSTALLER" "$2"
       [false, "", "codex"], [false, "codex", "codex"],
       [false, "pi", null], [false, "dsh", null],
       [true, "pi", "pi"], [true, "dsh", "dsh"],
+      [false, "claude", null], [true, "claude", null], ["all", "claude", "claude"],
       [false, "dsh", "--check-network", "--check-network"],
       [false, "pi", "--diagnose", "--diagnose"],
     ]) {
+      const marker = hasSelection === "all" ? "# RESOURCE_CLAUDE_HARNESS=1\n" : ""
       const fixture = hasSelection
-        ? '# RESOURCE_AI_HARNESS_FORMAT=1\nprintf "%s\\n" "$LINKSENSE_AI_HARNESS" > "$MOCK_EXECUTED"\n'
+        ? marker + '# RESOURCE_AI_HARNESS_FORMAT=1\nprintf "%s\\n" "$LINKSENSE_AI_HARNESS" > "$MOCK_EXECUTED"\n'
         : 'case "${1:-}" in\n  --check-network) printf "%s\\n" "$1" ;;\n  --diagnose) printf "%s\\n" "$1" ;;\n  *) printf "%s\\n" codex ;;\nesac > "$MOCK_EXECUTED"\n'
       await writeFile(downloaded, `#!/bin/sh\n${fixture}`)
       const result = spawnSync("/bin/sh", [entry, ...(diagnostic ? [diagnostic] : [])], {

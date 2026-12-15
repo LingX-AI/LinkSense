@@ -65,6 +65,7 @@ export async function assertWorkerImageIsolation(image, run = runDocker, package
   assert.equal(proof.codexVersionVerified, true);
   assert.equal(proof.alternativeHarnessStartupVerified, true);
   assert.equal(proof.dshRuntimeVerified, true);
+  assert.equal(proof.claudeRuntimeVerified, true);
   return proof;
 }
 

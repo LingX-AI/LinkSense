@@ -1,5 +1,6 @@
 #!/bin/sh
 # RESOURCE_AI_HARNESS_FORMAT=1
+# RESOURCE_CLAUDE_HARNESS=1
 set -eu
 . "$(dirname "$0")/linksense-host.sh"
 
@@ -1035,7 +1036,7 @@ fetch_manifest() {
   fi
   MANIFEST_SHA256=$expected
   export MANIFEST_SHA256
-  unset RESOURCE_HOST_ADAPTATION_FORMAT RESOURCE_FULL_FRESH_MIN_MEMORY_GIB RESOURCE_AI_HARNESS_FORMAT
+  unset RESOURCE_HOST_ADAPTATION_FORMAT RESOURCE_FULL_FRESH_MIN_MEMORY_GIB RESOURCE_AI_HARNESS_FORMAT RESOURCE_CLAUDE_HARNESS
   load_strict_env "$manifest" manifest
   require_loaded_keys MANIFEST_FORMAT RELEASE_VERSION RELEASE_EDITION_SUPPORT RELEASE_PLATFORMS RELEASE_ASSET_BASE_URL
   host_validate_release_base "$RELEASE_ASSET_BASE_URL"
@@ -1114,8 +1115,9 @@ fetch_manifest() {
 validate_ai_harness_release() {
   case "${RESOURCE_AI_HARNESS_FORMAT:-0}:${LINKSENSE_INSTALLED_AI_HARNESS:-codex}" in
     0:codex|1:codex|1:pi|1:dsh) ;;
-    0:pi|0:dsh) host_fail invalid_config RESOURCE_AI_HARNESS_FORMAT ;;
-    *) host_fail invalid_config 'LINKSENSE_AI_HARNESS (codex|pi|dsh)' ;;
+    1:claude) [ "${RESOURCE_CLAUDE_HARNESS:-0}" = 1 ] || host_fail invalid_config RESOURCE_CLAUDE_HARNESS ;;
+    0:pi|0:dsh|0:claude) host_fail invalid_config RESOURCE_AI_HARNESS_FORMAT ;;
+    *) host_fail invalid_config 'LINKSENSE_AI_HARNESS (codex|pi|dsh|claude)' ;;
   esac
 }
 
@@ -2435,8 +2437,8 @@ load_runtime_env() {
   load_strict_env "$INSTALL_DIR/.env" runtime
   LINKSENSE_INSTALLED_AI_HARNESS=${LINKSENSE_INSTALLED_AI_HARNESS:-codex}
   case "$LINKSENSE_INSTALLED_AI_HARNESS" in
-    codex|pi|dsh) ;;
-    *) host_fail invalid_config 'LINKSENSE_AI_HARNESS (codex|pi|dsh)' ;;
+    codex|pi|dsh|claude) ;;
+    *) host_fail invalid_config 'LINKSENSE_AI_HARNESS (codex|pi|dsh|claude)' ;;
   esac
   if [ "${ACTION:-}" = install ] && [ -n "${REQUESTED_AI_HARNESS:-}" ] && [ "$REQUESTED_AI_HARNESS" != "$LINKSENSE_INSTALLED_AI_HARNESS" ]; then
     host_fail ai_harness_conflict "LINKSENSE_AI_HARNESS=$LINKSENSE_INSTALLED_AI_HARNESS"
