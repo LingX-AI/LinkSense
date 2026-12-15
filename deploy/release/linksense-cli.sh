@@ -6,8 +6,9 @@ HOST_OS=$(uname -s)
 HOST_ARCHITECTURE=$(uname -m)
 CURRENT_UID=$(id -u)
 
-case "${LINKSENSE_CLI_LANGUAGE:-${LC_ALL:-${LC_MESSAGES:-${LANG:-en-US}}}}" in
-  zh*|ZH*) CLI_LANGUAGE=zh-CN ;;
+requested_language=${LINKSENSE_CLI_LANGUAGE:-${LC_ALL:-${LC_MESSAGES:-${LANG:-en-US}}}}
+case "$requested_language" in
+  zh*|ZH*|C|C.*|POSIX) CLI_LANGUAGE=zh-CN ;;
   *) CLI_LANGUAGE=en-US ;;
 esac
 
@@ -92,7 +93,7 @@ text() {
     zh-CN:menu_prompt) printf '请输入命令编号：' ;;
     zh-CN:usage) printf '%s\n' \
       '用法：linksense [命令]' \
-      '命令：status [--json]、start、stop、restart、address、open、port <端口>、credential、logs [服务]、backup list、doctor [--network]、diagnose [--logs] [--json]、version、repair、upgrade [版本|--check]、uninstall [--keep-data|--purge]、convert --to full|core [--check]' ;;
+      '命令：status [--json]、start、stop、restart、address、open、port <端口>、credential、logs [服务]、backup list [--verify]、doctor [--network]、diagnose [--logs] [--json]、version、repair、upgrade [版本|--check]、uninstall [--keep-data|--purge]、convert --to full|core [--check]' ;;
     en-US:unsupported_host) printf 'Unsupported host operating system: %s.' "$1" ;;
     en-US:run_without_sudo) printf 'Run linksense from the current macOS account without sudo.' ;;
     en-US:sudo_missing) printf 'Managing LinkSense requires root privileges, but sudo is not installed.' ;;
@@ -170,7 +171,7 @@ text() {
     en-US:menu_prompt) printf 'Select a command: ' ;;
     en-US:usage) printf '%s\n' \
       'Usage: linksense [command]' \
-      'Commands: status [--json], start, stop, restart, address, open, port <port>, credential, logs [service], backup list, doctor [--network], diagnose [--logs] [--json], version, repair, upgrade [version|--check], uninstall [--keep-data|--purge], convert --to full|core [--check]' ;;
+      'Commands: status [--json], start, stop, restart, address, open, port <port>, credential, logs [service], backup list [--verify], doctor [--network], diagnose [--logs] [--json], version, repair, upgrade [version|--check], uninstall [--keep-data|--purge], convert --to full|core [--check]' ;;
     *) printf 'Unknown message: %s' "$key" ;;
   esac
 }
@@ -181,10 +182,22 @@ say() {
 }
 
 die() {
+  case "$1" in
+    sudo_missing|run_without_sudo) host_event failure permissions ;;
+    docker_missing|compose_missing) host_event failure "$1" ;;
+    docker_stopped) host_event failure docker_unreachable ;;
+    health_failed) host_event failure stability ;;
+    install_missing) host_report_missing_state ;;
+    invalid_install|invalid_command|volume_invalid|volume_missing) host_event failure invalid_config ;;
+  esac
   [ -z "${DOCTOR_CATEGORY:-}" ] || printf '[%s] ' "$DOCTOR_CATEGORY" >&2
   say "$@" >&2
   exit 1
 }
+
+if [ -n "${LINKSENSE_RELEASE_BASE_URL:-}" ]; then
+  host_validate_release_base "$LINKSENSE_RELEASE_BASE_URL"
+fi
 
 case "$HOST_OS" in
   Linux)
@@ -199,7 +212,7 @@ case "$HOST_OS" in
       if [ -n "${LINKSENSE_RELEASE_BASE_URL:-}" ]; then
         exec sudo --preserve-env=http_proxy,https_proxy,HTTP_PROXY,HTTPS_PROXY,ALL_PROXY,all_proxy,NO_PROXY,no_proxy env \
           "LINKSENSE_INSTALL_DIR=${LINKSENSE_INSTALL_DIR:-$DEFAULT_INSTALL_DIR}" \
-          "LINKSENSE_CLI_LANGUAGE=$CLI_LANGUAGE" \
+          "LINKSENSE_CLI_LANGUAGE=$requested_language" \
           "LINKSENSE_IMAGE_MIRROR=${LINKSENSE_IMAGE_MIRROR:-}" \
           "LINKSENSE_HUGGINGFACE_MIRRORS=${LINKSENSE_HUGGINGFACE_MIRRORS:-}" \
           "LINKSENSE_RELEASE_BASE_URL=$LINKSENSE_RELEASE_BASE_URL" \
@@ -207,7 +220,7 @@ case "$HOST_OS" in
       fi
       exec sudo --preserve-env=http_proxy,https_proxy,HTTP_PROXY,HTTPS_PROXY,ALL_PROXY,all_proxy,NO_PROXY,no_proxy env \
         "LINKSENSE_INSTALL_DIR=${LINKSENSE_INSTALL_DIR:-$DEFAULT_INSTALL_DIR}" \
-        "LINKSENSE_CLI_LANGUAGE=$CLI_LANGUAGE" \
+        "LINKSENSE_CLI_LANGUAGE=$requested_language" \
         "LINKSENSE_IMAGE_MIRROR=${LINKSENSE_IMAGE_MIRROR:-}" \
         "LINKSENSE_HUGGINGFACE_MIRRORS=${LINKSENSE_HUGGINGFACE_MIRRORS:-}" \
         "$0" "$@"
@@ -256,22 +269,38 @@ validate_version() {
 }
 
 validate_install_dir() {
-  printf '%s' "$INSTALL_DIR" | grep -Eq '^/[A-Za-z0-9._/-]+$' || die invalid_install "$INSTALL_DIR"
-  case "/${INSTALL_DIR#/}/" in */../*|*/./*) die invalid_install "$INSTALL_DIR" ;; esac
-  [ -d "$INSTALL_DIR" ] && [ ! -L "$INSTALL_DIR" ] || die install_missing "$INSTALL_DIR"
+  host_install_root "$INSTALL_DIR" || die invalid_install "$INSTALL_DIR"
+  [ -d "$install_root" ] || die install_missing "$INSTALL_DIR"
+}
+
+runtime_matches_state() {
+  [ "$(read_key "$ENV_FILE" LINKSENSE_EDITION)" = "$EDITION" ] &&
+    [ "$(read_key "$ENV_FILE" LINKSENSE_VERSION)" = "$VERSION" ] &&
+    [ "$(read_key "$ENV_FILE" LINKSENSE_PLATFORM)" = "$PLATFORM" ]
 }
 
 load_installation() {
   validate_install_dir
+  if [ ! -e "$STATE_FILE" ] && [ ! -L "$STATE_FILE" ] && [ -f "$INSTALL_DIR/install.pending" ]; then
+    case "$command" in status|doctor|diagnose) STATE_FILE=$INSTALL_DIR/install.pending ;; esac
+  fi
   validate_installation_file "$STATE_FILE"
   validate_installation_file "$ENV_FILE"
   EDITION=$(read_key "$STATE_FILE" STATE_EDITION 2>/dev/null || true)
   VERSION=$(read_key "$STATE_FILE" STATE_RELEASE_VERSION 2>/dev/null || true)
   PLATFORM=$(read_key "$STATE_FILE" STATE_PLATFORM 2>/dev/null || true)
-  STATE_INSTALL_DIR=$(read_key "$STATE_FILE" STATE_INSTALL_DIR 2>/dev/null || true)
-  HTTP_PORT=$(read_key "$STATE_FILE" STATE_HTTP_PORT 2>/dev/null || true)
   PUBLIC_BASE_URL=$(read_key "$ENV_FILE" LINKSENSE_PUBLIC_BASE_URL 2>/dev/null || true)
   RUNTIME_PORT=$(read_key "$ENV_FILE" LINKSENSE_HTTP_PORT 2>/dev/null || true)
+  if [ "$STATE_FILE" = "$INSTALL_DIR/install.pending" ]; then
+    [ "$(read_key "$STATE_FILE" STATE_FORMAT)" = 2 ] &&
+      runtime_matches_state &&
+      read_key "$STATE_FILE" STATE_MANIFEST_SHA256 | grep -Eq '^[a-f0-9]{64}$' || die invalid_install "$STATE_FILE"
+    HTTP_PORT=$RUNTIME_PORT
+  else
+    recorded_dir=$(read_key "$STATE_FILE" STATE_INSTALL_DIR) || die invalid_install "$STATE_FILE"
+    host_use_recorded_directory "$recorded_dir" || die invalid_install "$STATE_FILE"
+    HTTP_PORT=$(read_key "$STATE_FILE" STATE_HTTP_PORT 2>/dev/null || true)
+  fi
   LINKSENSE_CPU_QUOTA_MODE=$(read_key "$ENV_FILE" LINKSENSE_CPU_QUOTA_MODE 2>/dev/null || true)
   LINKSENSE_CPU_QUOTA_MODE=${LINKSENSE_CPU_QUOTA_MODE:-strict}
   LINKSENSE_PLATFORM=$PLATFORM
@@ -280,7 +309,6 @@ load_installation() {
   validate_version "$VERSION" || die invalid_install "$STATE_FILE"
   case "$PLATFORM" in linux-amd64|linux-arm64) ;; *) die invalid_install "$STATE_FILE" ;; esac
   [ "$PLATFORM" = "$HOST_PLATFORM" ] || die invalid_install "$STATE_FILE"
-  [ "$STATE_INSTALL_DIR" = "$INSTALL_DIR" ] || die invalid_install "$STATE_FILE"
   validate_port "$HTTP_PORT" || die invalid_install "$STATE_FILE"
   [ "$HTTP_PORT" = "$RUNTIME_PORT" ] || die invalid_install "$ENV_FILE"
   printf '%s' "$PUBLIC_BASE_URL" | grep -Eq '^https?://(\[[0-9A-Fa-f:]+\]|[A-Za-z0-9.-]+)(:[0-9]{1,5})?$' || die invalid_install "$ENV_FILE"
@@ -293,12 +321,34 @@ ensure_docker() {
   host_compose version >/dev/null 2>&1 || die compose_missing
 }
 
-compose() {
+pin_docker_endpoint() {
+  host_pin_docker_endpoint || return 1
+  # Desktop resolves this bind path inside its Linux VM.
+  if [ "$HOST_OS" = Linux ]; then
+    if grep -q '^LINKSENSE_DOCKER_SOCKET_SOURCE=' "$ENV_FILE"; then
+      [ "$(read_key "$ENV_FILE" LINKSENSE_DOCKER_SOCKET_SOURCE)" = "${docker_endpoint#unix://}" ] || return 1
+    elif [ "$?" != 1 ]; then
+      return 1
+    fi
+  fi
+}
+
+compose() (
+  # Compose prioritizes the caller's environment over --env-file, including
+  # DATABASE_URL for the migration service. Keep the CLI and Docker settings intact.
+  export COMPOSE_PROJECT_NAME=linksense
+  unset DATABASE_URL LOG_LEVEL BUSYBOX_IMAGE GATEWAY_IMAGE
+  while IFS='=' read -r setting _ || [ -n "$setting" ]; do
+    case "$setting" in
+      *[!A-Z0-9_]*) continue ;;
+      LINKSENSE_*|POSTGRES_*|REDIS_*|MINIO_*|DOCLING_*|ELASTICSEARCH_*) unset "$setting" ;;
+    esac
+  done < "$ENV_FILE"
   host_compose --project-directory "$INSTALL_DIR" \
     --env-file "$ENV_FILE" \
     -f "$INSTALL_DIR/compose.common.yml" \
     -f "$INSTALL_DIR/compose.$EDITION.yml" "$@"
-}
+)
 
 local_url() {
   printf 'http://127.0.0.1:%s' "$1"
@@ -348,13 +398,23 @@ recreate_public_services() {
 }
 
 operation_pending() {
+  [ "$STATE_FILE" != "$INSTALL_DIR/install.pending" ] || return 0
   { [ -e "$INSTALL_DIR/upgrade.pending" ] || [ -L "$INSTALL_DIR/upgrade.pending" ]; } &&
     ! host_completed_checkpoint "$INSTALL_DIR"
 }
 
+pending_message() {
+  if [ "$STATE_FILE" = "$INSTALL_DIR/install.pending" ]; then
+    host_text install_incomplete "$EDITION" "$VERSION"
+  else
+    host_text operation_pending
+  fi
+}
+
 require_completed_operation() {
   if operation_pending; then
-    host_text operation_pending >&2
+    host_event failure operation_pending
+    pending_message >&2
     exit 1
   fi
 }
@@ -366,12 +426,12 @@ command_status() {
   else
     status_pending=false
     ensure_docker
-    if ready "$HTTP_PORT"; then status_ready=true; fi
+    if runtime_matches_state && ready "$HTTP_PORT" && (host_service_snapshot readiness) >/dev/null 2>&1; then status_ready=true; fi
   fi
   if [ "${1:-}" = --json ]; then
-    printf '{"version":"%s","edition":"%s","platform":"%s","http_port":%s,"public_base_url":"%s","ready":%s}\n' \
+    printf '{"version":"%s","edition":"%s","platform":"%s","http_port":%s,"public_base_url":"%s","ready":%s,"pending":%s}\n' \
       "$(json_escape "$VERSION")" "$(json_escape "$EDITION")" "$(json_escape "$PLATFORM")" \
-      "$HTTP_PORT" "$(json_escape "$PUBLIC_BASE_URL")" "$status_ready"
+      "$HTTP_PORT" "$(json_escape "$PUBLIC_BASE_URL")" "$status_ready" "$status_pending"
     return 0
   fi
   printf '%s: %s\n' "$(text label_version)" "$VERSION"
@@ -380,7 +440,7 @@ command_status() {
   printf '%s: %s\n' "$(text label_address)" "$PUBLIC_BASE_URL"
   if [ "$status_pending" = true ]; then
     printf '%s: ' "$(text label_status)"
-    host_text operation_pending
+    pending_message
     return 0
   elif [ "$status_ready" = true ]; then
     printf '%s: %s\n' "$(text label_status)" "$(text status_ready)"
@@ -390,11 +450,37 @@ command_status() {
   compose ps --all
 }
 
-command_start() {
+lock_runtime_operation() {
   host_lock_installation
   load_installation
   require_completed_operation
+  runtime_matches_state || die invalid_install "$ENV_FILE"
   ensure_docker
+  pin_docker_endpoint || die invalid_install "$ENV_FILE"
+  [ "$(read_key "$ENV_FILE" COMPOSE_PROJECT_NAME)" = linksense ] &&
+    host_check_project_directory || die invalid_install "$INSTALL_DIR"
+  # Stop remains available even when storage needs recovery.
+  [ "${1:-}" = stop ] && return 0
+  load_volume_ownership
+  check_service_volume LINKSENSE_POSTGRES_VOLUME linksense-postgres
+  check_service_volume LINKSENSE_REDIS_VOLUME linksense-redis
+  check_service_volume LINKSENSE_MINIO_VOLUME linksense-minio
+  check_service_volume LINKSENSE_USER_DATA_VOLUME "$user_data_volume"
+  check_service_volume LINKSENSE_BACKUP_VOLUME "$backup_volume"
+  if [ "$EDITION" = full ]; then
+    check_service_volume LINKSENSE_ELASTICSEARCH_VOLUME linksense-elasticsearch
+    check_service_volume LINKSENSE_TOKENIZER_VOLUME linksense-tokenizer
+  fi
+}
+
+check_service_volume() {
+  [ "$(read_key "$ENV_FILE" "$1")" = "$2" ] || die invalid_install "$ENV_FILE"
+  case ",$volumes," in *",$2,"*) ;; *) die invalid_install "$STATE_FILE" ;; esac
+  check_volume_ownership "$2" || die volume_invalid "$2"
+}
+
+command_start() {
+  lock_runtime_operation
   host_capabilities
   compose config --quiet
   activate_release_services
@@ -403,20 +489,15 @@ command_start() {
   host_unlock_installation
 }
 
-sha256_text() {
-  if command -v sha256sum >/dev/null 2>&1; then
-    printf '%s' "$1" | sha256sum | awk '{print $1}'
-  else
-    printf '%s' "$1" | shasum -a 256 | awk '{print $1}'
-  fi
+load_worker_instance() {
+  control_network=$(read_key "$ENV_FILE" LINKSENSE_WORKER_CONTROL_NETWORK 2>/dev/null || true)
+  user_volume=$(read_key "$ENV_FILE" LINKSENSE_USER_DATA_VOLUME 2>/dev/null || true)
+  [ -n "$control_network" ] && [ -n "$user_volume" ] || return 1
+  instance=$(host_worker_instance_key "$control_network" "$user_volume") || die invalid_install "$ENV_FILE"
 }
 
 remove_task_workers() {
-  control_network=$(read_key "$ENV_FILE" LINKSENSE_WORKER_CONTROL_NETWORK 2>/dev/null || true)
-  user_volume=$(read_key "$ENV_FILE" LINKSENSE_USER_DATA_VOLUME 2>/dev/null || true)
-  [ -n "$control_network" ] && [ -n "$user_volume" ] || return 0
-  worker_identity=$(printf '["linksense-runner-storage-domain","%s","volume","%s"]' "$control_network" "$user_volume")
-  instance=$(sha256_text "$worker_identity" | cut -c1-32)
+  if [ "$#" -eq 0 ]; then load_worker_instance || return 0; else instance=$1; fi
   worker_ids=$(docker ps -aq \
     --filter 'label=com.linksense.runner.managed=true' \
     --filter "label=com.linksense.runner.instance=$instance")
@@ -431,10 +512,7 @@ remove_task_workers() {
 }
 
 command_stop() {
-  host_lock_installation
-  load_installation
-  require_completed_operation
-  ensure_docker
+  lock_runtime_operation stop
   compose stop -t 60 api runner >/dev/null 2>&1 || true
   remove_task_workers
   compose stop -t 60
@@ -443,10 +521,7 @@ command_stop() {
 }
 
 command_restart() {
-  host_lock_installation
-  load_installation
-  require_completed_operation
-  ensure_docker
+  lock_runtime_operation
   host_capabilities
   compose config --quiet
   compose stop -t 60 api runner >/dev/null 2>&1 || true
@@ -565,7 +640,6 @@ command_port_unlocked() {
   validate_port "$new_port" || die port_invalid
   is_browser_restricted_port "$new_port" && die port_restricted "$new_port"
   [ "$new_port" != "$HTTP_PORT" ] || { say port_same "$HTTP_PORT"; return; }
-  ensure_docker
   port_in_use "$new_port" && die port_occupied "$new_port"
   grep -F '${LINKSENSE_HTTP_PORT' "$INSTALL_DIR/compose.common.yml" >/dev/null 2>&1 || die port_unsupported
 
@@ -604,9 +678,7 @@ command_port_unlocked() {
 }
 
 command_port() {
-  host_lock_installation
-  load_installation
-  require_completed_operation
+  lock_runtime_operation
   (trap - EXIT; command_port_unlocked "$@")
   load_installation
   host_unlock_installation
@@ -643,18 +715,98 @@ command_credential() {
   printf '\n%s:\n%s\n' "$(text credential_label)" "$credential"
 }
 
+load_volume_ownership() {
+  installed_at=$(read_key "$STATE_FILE" STATE_INSTALLED_AT) || die invalid_install "$STATE_FILE"
+  [ -n "$installed_at" ] || die invalid_install "$STATE_FILE"
+  user_data_volume=$(read_key "$ENV_FILE" LINKSENSE_USER_DATA_VOLUME) || die invalid_install "$ENV_FILE"
+  backup_volume=$(read_key "$ENV_FILE" LINKSENSE_BACKUP_VOLUME) || die invalid_install "$ENV_FILE"
+  [ "$user_data_volume" != "$backup_volume" ] || die invalid_install "$ENV_FILE"
+  volumes=$(read_key "$STATE_FILE" STATE_DATA_VOLUMES) || die invalid_install "$STATE_FILE"
+  # Older installations may record custom user and backup names. Never guess a
+  # role from one source alone, or pass arbitrary paths or mount options.
+  case "$volumes" in *[!A-Za-z0-9_.,-]*) die invalid_install "$STATE_FILE" ;; esac
+  for volume in "$user_data_volume" "$backup_volume"; do
+    case "$volume" in ''|*[!A-Za-z0-9_.-]*|[!A-Za-z0-9]*) die invalid_install "$ENV_FILE" ;; esac
+    case ",$volumes," in *",$volume,"*) ;; *) die invalid_install "$STATE_FILE" ;; esac
+  done
+  legacy_common=true
+  legacy_full=true
+  for marker in STATE_COMMON_VOLUME_LABELS STATE_FULL_VOLUME_LABELS; do
+    if grep -q "^$marker=" "$STATE_FILE"; then
+      [ "$(read_key "$STATE_FILE" "$marker")" = 1 ] || die invalid_install "$STATE_FILE"
+      case "$marker" in
+        STATE_COMMON_VOLUME_LABELS) legacy_common=false ;;
+        STATE_FULL_VOLUME_LABELS) legacy_full=false ;;
+      esac
+    elif [ "$?" != 1 ]; then
+      die invalid_install "$STATE_FILE"
+    fi
+  done
+}
+
+check_volume_ownership() {
+  case "$1" in
+    "$user_data_volume") host_check_data_volume "$1" "$installed_at" "$legacy_common" user-data ;;
+    "$backup_volume") host_check_data_volume "$1" "$installed_at" "$legacy_common" backups ;;
+    linksense-elasticsearch|linksense-tokenizer) host_check_data_volume "$1" "$installed_at" "$legacy_full" ;;
+    *) host_check_data_volume "$1" "$installed_at" "$legacy_common" ;;
+  esac
+}
+
 command_backup() {
-  [ "${1:-}" = list ] || die invalid_command backup
+  case "$#:${1:-}:${2:-}" in
+    1:list:) restore_mode=--list ;;
+    2:list:--verify) restore_mode=--file=/dev/null ;;
+    *) die invalid_command backup ;;
+  esac
+  # Serialize the read-only mount against uninstall and backup publication.
+  host_lock_installation
+  load_installation
   ensure_docker
-  backup_volume=$(read_key "$ENV_FILE" LINKSENSE_BACKUP_VOLUME 2>/dev/null || true)
-  busybox_image=$(read_key "$ENV_FILE" BUSYBOX_IMAGE 2>/dev/null || true)
-  [ -n "$backup_volume" ] && [ -n "$busybox_image" ] || die invalid_install "$ENV_FILE"
-  backup_names=$(docker run --rm --network none --read-only --cap-drop ALL \
-    --mount "type=volume,src=$backup_volume,dst=/backups,readonly" \
-    "$busybox_image" sh -ec 'ls -1 /backups/postgres 2>/dev/null | grep -E "^linksense-preupgrade-v[0-9]+\.[0-9]+\.[0-9]+-to-v[0-9]+\.[0-9]+\.[0-9]+-[0-9]{8}T[0-9]{6}Z\.dump$" | sort' 2>/dev/null || true)
+  pin_docker_endpoint || { host_text backup_list_failed >&2; exit 1; }
+  backup_image=$(read_key "$ENV_FILE" POSTGRES_IMAGE 2>/dev/null || true)
+  host_pinned_image "$backup_image" || die invalid_install "$ENV_FILE"
+  load_volume_ownership
+  check_volume_ownership "$backup_volume" || die volume_invalid "$backup_volume"
+  # One read-only container. Read just each archive directory unless explicitly
+  # asked to walk the entire dump. Neither mode connects to a database.
+  backup_status=0
+  backup_names=$(docker run --pull=never --rm --network none --read-only --cap-drop ALL \
+    --mount "type=volume,src=$backup_volume,dst=/backups,readonly,volume-nocopy" \
+    --entrypoint /bin/sh "$backup_image" -ec '
+      cd /backups
+      names=$(ls -1)
+      printf "%s\n" "$names" | grep -qx postgres || { test "$?" = 1 && exit 0; exit 1; }
+      test -d postgres && test ! -L postgres || exit 1
+      cd postgres
+      ls -1 >/dev/null
+      status=0
+      for file in linksense-preupgrade-*.dump *.partial .partial; do
+        test -e "$file" || test -L "$file" || continue
+        case "$file" in *[!a-zA-Z0-9.-]*) status=2; continue ;; esac
+        if test -f "$file" && test ! -L "$file" &&
+            printf "%s\n" "$file" | grep -Eq "^linksense-preupgrade-v[0-9]+\.[0-9]+\.[0-9]+-to-v[0-9]+\.[0-9]+\.[0-9]+-[0-9]{8}T[0-9]{6}Z\.dump$" &&
+            pg_restore "$1" "$file" >/dev/null; then
+          printf "%s\n" "$file"
+        else
+          status=2
+        fi
+      done
+      exit "$status"
+    ' sh "$restore_mode" 2>/dev/null) || backup_status=$?
+  case "$backup_status" in
+    0|2) ;;
+    *) host_text backup_list_failed >&2; exit 1 ;;
+  esac
   if [ -n "$backup_names" ]; then
     printf '%s\n' "$backup_names"
-  else
+    [ "$restore_mode" != --list ] || host_text backup_quick >&2
+  fi
+  if [ "$backup_status" = 2 ]; then
+    host_text backup_invalid >&2
+    exit 1
+  fi
+  if [ -z "$backup_names" ]; then
     say backup_none
   fi
 }
@@ -671,27 +823,30 @@ command_logs() {
   fi
 }
 
-validate_managed_volume() {
-  volume=$1
-  expected_role=$2
-  driver=$(docker volume inspect --format '{{.Driver}}' "$volume" 2>/dev/null || true)
-  options=$(docker volume inspect --format '{{json .Options}}' "$volume" 2>/dev/null | tr '[:upper:]' '[:lower:]')
-  managed=$(docker volume inspect --format '{{ index .Labels "com.linksense.managed-by" }}' "$volume" 2>/dev/null || true)
-  persistence=$(docker volume inspect --format '{{ index .Labels "com.linksense.persistence" }}' "$volume" 2>/dev/null || true)
-  role=$(docker volume inspect --format '{{ index .Labels "com.linksense.role" }}' "$volume" 2>/dev/null || true)
-  [ "$driver" = local ] || die volume_invalid "$volume"
-  { [ "$options" = null ] || [ "$options" = '{}' ]; } || die volume_invalid "$volume"
-  [ "$managed" = linksense-production ] && [ "$persistence" = critical ] && [ "$role" = "$expected_role" ] || die volume_invalid "$volume"
-}
-
-redact_diagnostics() {
-  sed -E \
-    -e 's#([A-Za-z][A-Za-z0-9+.-]*://)[^/@[:space:]]+@#\1[redacted]@#g' \
-    -e 's/((^|[^A-Za-z0-9])([Pp][Aa][Ss][Ss][Ww][Oo][Rr][Dd]|[Ss][Ee][Cc][Rr][Ee][Tt]([_-][Kk][Ee][Yy])?|[Tt][Oo][Kk][Ee][Nn]|[Aa][Pp][Ii][_-]?[Kk][Ee][Yy]|[Aa][Cc][Cc][Ee][Ss][Ss][_-]?[Kk][Ee][Yy])[[:space:]]*[=:][[:space:]]*)[^[:space:]]+/\1[redacted]/g'
-}
-
 json_escape() {
   printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'
+}
+
+# Keep raw and partially filtered files outside the tree passed to tar.
+diagnose_capture() {
+  diagnose_file=$1
+  shift
+  diagnose_status=0
+  ( "$@" ) > "$diagnose_work/raw" 2>&1 || diagnose_status=$?
+  case "$diagnose_file" in
+    doctor.txt|compose-ps.txt|logs.txt) printf 'exit_status=%s\n' "$diagnose_status" >> "$diagnose_work/raw" ;;
+  esac
+  if host_redact_diagnostics < "$diagnose_work/raw" > "$diagnose_work/redacted"; then
+    mv "$diagnose_work/redacted" "$diagnose_files/$diagnose_file"
+  else
+    host_text diagnostics_omitted "$diagnose_file" >&2
+  fi
+}
+
+diagnose_docker() {
+  docker version 2>&1 || printf 'docker version failed\n'
+  printf '\n'
+  docker info 2>&1 || printf 'docker info failed\n'
 }
 
 command_diagnose() (
@@ -714,6 +869,15 @@ command_diagnose() (
     exit 1
   }
   trap 'rm -rf "$diagnose_work"' EXIT HUP INT TERM
+  diagnose_files=$diagnose_work/files
+  mkdir "$diagnose_files"
+  diagnose_pending=false
+  if operation_pending; then diagnose_pending=true; fi
+  diagnose_release=$(host_public_release_origin "$(read_key "$STATE_FILE" STATE_RELEASE_BASE_URL 2>/dev/null || true)") || diagnose_release=
+  diagnose_manifest=$(read_key "$STATE_FILE" STATE_MANIFEST_SHA256 2>/dev/null || true)
+  printf '%s' "$diagnose_manifest" | grep -Eq '^[0-9a-f]{64}$' || diagnose_manifest=
+  diagnose_installed=$(read_key "$STATE_FILE" STATE_INSTALLED_AT 2>/dev/null || true)
+  printf '%s' "$diagnose_installed" | grep -Eq '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$' || diagnose_installed=
   diagnose_created_at=$(date -u '+%Y-%m-%dT%H:%M:%SZ')
   diagnose_archive=$diagnose_root/linksense-diagnostics-$(date -u '+%Y%m%dT%H%M%SZ')-$$.tar.gz
 
@@ -725,42 +889,42 @@ command_diagnose() (
     printf 'http_port=%s\n' "$HTTP_PORT"
     printf 'public_base_url=%s\n' "$PUBLIC_BASE_URL"
     printf 'install_dir=%s\n' "$INSTALL_DIR"
-    printf 'manifest_sha256=%s\n' "$(read_key "$STATE_FILE" STATE_MANIFEST_SHA256 2>/dev/null || true)"
-    printf 'release_base_url=%s\n' "$(read_key "$STATE_FILE" STATE_RELEASE_BASE_URL 2>/dev/null || true)"
-    printf 'installed_at=%s\n' "$(read_key "$STATE_FILE" STATE_INSTALLED_AT 2>/dev/null || true)"
-  } > "$diagnose_work/metadata.txt"
+    printf 'manifest_sha256=%s\n' "$diagnose_manifest"
+    printf 'release_base_url=%s\n' "$diagnose_release"
+    printf 'installed_at=%s\n' "$diagnose_installed"
+    printf 'pending=%s\n' "$diagnose_pending"
+  } > "$diagnose_files/metadata.txt"
 
   if [ -n "$DOCKER_CLI" ]; then
-    {
-      docker version 2>&1 || printf 'docker version failed\n'
-      printf '\n'
-      docker info 2>&1 || printf 'docker info failed\n'
-    } | redact_diagnostics > "$diagnose_work/docker-info.txt"
-    host_compose version > "$diagnose_work/compose-version.txt" 2>&1 || \
-      printf 'compose version unavailable\n' >> "$diagnose_work/compose-version.txt"
+    diagnose_capture docker-info.txt diagnose_docker
+    diagnose_capture compose-version.txt host_compose version
   else
-    printf 'Docker CLI unavailable\n' > "$diagnose_work/docker-info.txt"
-    printf 'Docker CLI unavailable\n' > "$diagnose_work/compose-version.txt"
+    printf 'Docker CLI unavailable\n' > "$diagnose_files/docker-info.txt"
+    printf 'Docker CLI unavailable\n' > "$diagnose_files/compose-version.txt"
   fi
 
-  diagnose_ps_status=0
-  ( compose ps --all ) > "$diagnose_work/compose-ps.txt" 2>&1 || diagnose_ps_status=$?
-  printf 'exit_status=%s\n' "$diagnose_ps_status" >> "$diagnose_work/compose-ps.txt"
-
-  # command_doctor exits on failure; run it in a child shell so the archive is still produced.
-  diagnose_doctor_status=0
-  ( command_doctor ) > "$diagnose_work/doctor.txt" 2>&1 || diagnose_doctor_status=$?
-  printf 'exit_status=%s\n' "$diagnose_doctor_status" >> "$diagnose_work/doctor.txt"
-  redact_diagnostics < "$diagnose_work/doctor.txt" > "$diagnose_work/doctor.redacted.txt" || \
-    cp "$diagnose_work/doctor.txt" "$diagnose_work/doctor.redacted.txt"
-  mv "$diagnose_work/doctor.redacted.txt" "$diagnose_work/doctor.txt"
+  # A fresh checkpoint can predate Compose assets and the installed launcher.
+  if [ "$STATE_FILE" = "$INSTALL_DIR/install.pending" ]; then
+    diagnose_ps_status=1
+    pending_message > "$diagnose_files/compose-ps.txt"
+    diagnose_logs=false
+  else
+    diagnose_capture compose-ps.txt compose ps --all
+    diagnose_ps_status=$diagnose_status
+  fi
+  diagnose_capture doctor.txt command_doctor
+  diagnose_doctor_status=$diagnose_status
 
   diagnose_timings_available=false
   if [ -f "$INSTALL_DIR/install-timings.env" ] && [ ! -L "$INSTALL_DIR/install-timings.env" ]; then
-    cp "$INSTALL_DIR/install-timings.env" "$diagnose_work/timings.txt"
-    diagnose_timings_available=true
+    diagnose_capture timings.txt cat "$INSTALL_DIR/install-timings.env"
+    if [ "$diagnose_status" = 0 ] && [ -f "$diagnose_files/timings.txt" ]; then diagnose_timings_available=true; fi
   else
-    printf 'install-timings.env is not available for this installation.\n' > "$diagnose_work/timings.txt"
+    printf 'install-timings.env is not available for this installation.\n' > "$diagnose_files/timings.txt"
+  fi
+  if [ "$diagnose_logs" = true ]; then
+    diagnose_capture logs.txt compose logs --no-color --tail 500
+    [ -f "$diagnose_files/logs.txt" ] || diagnose_logs=false
   fi
 
   {
@@ -773,34 +937,26 @@ command_diagnose() (
     printf '  "http_port": %s,\n' "$HTTP_PORT"
     printf '  "public_base_url": "%s",\n' "$(json_escape "$PUBLIC_BASE_URL")"
     printf '  "install_dir": "%s",\n' "$(json_escape "$INSTALL_DIR")"
-    printf '  "manifest_sha256": "%s",\n' "$(json_escape "$(read_key "$STATE_FILE" STATE_MANIFEST_SHA256 2>/dev/null || true)")"
-    printf '  "release_base_url": "%s",\n' "$(json_escape "$(read_key "$STATE_FILE" STATE_RELEASE_BASE_URL 2>/dev/null || true)")"
-    printf '  "installed_at": "%s",\n' "$(json_escape "$(read_key "$STATE_FILE" STATE_INSTALLED_AT 2>/dev/null || true)")"
+    printf '  "manifest_sha256": "%s",\n' "$diagnose_manifest"
+    printf '  "release_base_url": "%s",\n' "$(json_escape "$diagnose_release")"
+    printf '  "installed_at": "%s",\n' "$diagnose_installed"
+    printf '  "pending": %s,\n' "$diagnose_pending"
     printf '  "compose_ps_exit_status": %s,\n' "$diagnose_ps_status"
     printf '  "doctor_exit_status": %s,\n' "$diagnose_doctor_status"
     printf '  "timings_available": %s,\n' "$([ "$diagnose_timings_available" = true ] && printf true || printf false)"
     printf '  "logs_included": %s\n' "$([ "$diagnose_logs" = true ] && printf true || printf false)"
     printf '}\n'
-  } > "$diagnose_work/summary.json"
+  } > "$diagnose_files/summary.json"
 
-  if [ "$diagnose_logs" = true ]; then
-    diagnose_logs_status=0
-    ( compose logs --no-color --tail 500 ) > "$diagnose_work/logs.txt" 2>&1 || diagnose_logs_status=$?
-    printf 'exit_status=%s\n' "$diagnose_logs_status" >> "$diagnose_work/logs.txt"
-    redact_diagnostics < "$diagnose_work/logs.txt" > "$diagnose_work/logs.redacted.txt" || \
-      cp "$diagnose_work/logs.txt" "$diagnose_work/logs.redacted.txt"
-    mv "$diagnose_work/logs.redacted.txt" "$diagnose_work/logs.txt"
-  fi
-
-  if ! COPYFILE_DISABLE=1 tar -czf "$diagnose_archive" -C "$diagnose_work" .; then
+  if ! COPYFILE_DISABLE=1 tar -czf "$diagnose_archive" -C "$diagnose_files" .; then
     rm -f "$diagnose_archive"
     host_text diagnose_failed >&2
     exit 1
   fi
   chmod 0600 "$diagnose_archive"
   if [ "$diagnose_json" = true ]; then
-    printf '{"archive":"%s","version":"%s","edition":"%s","doctor_exit_status":%s,"compose_ps_exit_status":%s,"logs_included":%s}\n' \
-      "$(json_escape "$diagnose_archive")" "$(json_escape "$VERSION")" "$(json_escape "$EDITION")" \
+    printf '{"archive":"%s","version":"%s","edition":"%s","pending":%s,"doctor_exit_status":%s,"compose_ps_exit_status":%s,"logs_included":%s}\n' \
+      "$(json_escape "$diagnose_archive")" "$(json_escape "$VERSION")" "$(json_escape "$EDITION")" "$diagnose_pending" \
       "$diagnose_doctor_status" "$diagnose_ps_status" \
       "$([ "$diagnose_logs" = true ] && printf true || printf false)"
   else
@@ -816,6 +972,7 @@ command_diagnose() (
 )
 
 command_doctor() {
+  require_completed_operation
   if [ "${1:-}" = --network ]; then
     DOCTOR_CATEGORY=network
     host_use_saved_tools
@@ -843,31 +1000,22 @@ command_doctor() {
   DOCTOR_CATEGORY=host
   ensure_docker
   host_capabilities
-  compose config --quiet
   DOCTOR_CATEGORY=config
-  volumes=$(read_key "$STATE_FILE" STATE_DATA_VOLUMES 2>/dev/null || true)
-  [ -n "$volumes" ] || die invalid_install "$STATE_FILE"
+  runtime_matches_state || die invalid_install "$ENV_FILE"
+  compose config --quiet || { host_event failure invalid_config; exit 1; }
+  load_volume_ownership
   old_ifs=$IFS
   IFS=,
   for volume in $volumes; do
     [ -z "$volume" ] && continue
     docker volume inspect "$volume" >/dev/null 2>&1 || die volume_missing "$volume"
+    check_volume_ownership "$volume" || die volume_invalid "$volume"
   done
   IFS=$old_ifs
-  # Match install, repair and upgrade: service data volumes must exist; the
-  # platform-managed user-data and backup volumes also require their identity
-  # labels and an unconfigured local driver. Diagnostics never mutate volumes.
-  user_data_volume=$(read_key "$ENV_FILE" LINKSENSE_USER_DATA_VOLUME 2>/dev/null || true)
-  backup_volume=$(read_key "$ENV_FILE" LINKSENSE_BACKUP_VOLUME 2>/dev/null || true)
-  [ -n "$user_data_volume" ] && [ -n "$backup_volume" ] || die invalid_install "$ENV_FILE"
-  case ",$volumes," in *",$user_data_volume,"*) ;; *) die invalid_install "$STATE_FILE" ;; esac
-  case ",$volumes," in *",$backup_volume,"*) ;; *) die invalid_install "$STATE_FILE" ;; esac
-  validate_managed_volume "$user_data_volume" user-data
-  validate_managed_volume "$backup_volume" backups
   DOCTOR_CATEGORY=services
-  host_service_snapshot >/dev/null
+  host_service_snapshot >/dev/null || die health_failed "$HTTP_PORT"
   ready "$HTTP_PORT" || die health_failed "$HTTP_PORT"
-  compose ps --all
+  compose ps --all || { host_event failure stability; exit 1; }
   say doctor_ok
   DOCTOR_CATEGORY=
 }
@@ -877,8 +1025,9 @@ command_repair() {
   ensure_docker
   repair_script=$INSTALL_DIR/bin/repair-$EDITION.sh
   [ -x "$repair_script" ] || die repair_missing "$EDITION"
-  release_base=$(read_key "$STATE_FILE" STATE_RELEASE_BASE_URL 2>/dev/null || true)
+  release_base=${LINKSENSE_RELEASE_BASE_URL:-$(read_key "$STATE_FILE" STATE_RELEASE_BASE_URL 2>/dev/null || true)}
   if [ -n "$release_base" ]; then
+    host_validate_release_base "$release_base"
     LINKSENSE_INSTALL_DIR=$INSTALL_DIR LINKSENSE_RELEASE_BASE_URL=$release_base "$repair_script"
   else
     LINKSENSE_INSTALL_DIR=$INSTALL_DIR "$repair_script"
@@ -938,8 +1087,9 @@ command_convert() {
     IFS= read -r convert_confirmation || convert_confirmation=
     [ "$convert_confirmation" = convert ] || { say cancelled; return 0; }
   fi
-  convert_base=$(read_key "$STATE_FILE" STATE_RELEASE_BASE_URL 2>/dev/null || true)
+  convert_base=${LINKSENSE_RELEASE_BASE_URL:-$(read_key "$STATE_FILE" STATE_RELEASE_BASE_URL 2>/dev/null || true)}
   convert_base=${convert_base:-https://github.com/LingX-AI/linksense/releases/download/$VERSION}
+  host_validate_release_base "$convert_base"
   convert_manifest=$INSTALL_DIR/release-manifest.env
   convert_script=$INSTALL_DIR/bin/convert.sh
   convert_manifest_sha=$(read_key "$STATE_FILE" STATE_MANIFEST_SHA256 2>/dev/null || true)
@@ -962,87 +1112,165 @@ command_convert() {
   [ "$convert_check" = true ] || say convert_done "$convert_target"
 }
 
+purge_blocked() {
+  [ "$mode" = --purge ] || die uninstall_failed "$1"
+  host_text purge_blocked "$1" >&2
+  exit 1
+}
+
+purge_binding() {
+  [ "$(read_key "$ENV_FILE" "$1")" = "$2" ] || die invalid_install "$ENV_FILE"
+  # Compose gives exported variables precedence over the verified env file.
+  export "$1=$2"
+}
+
+prepare_uninstall() {
+  [ "$(read_key "$STATE_FILE" STATE_FORMAT)" = 2 ] || die invalid_install "$STATE_FILE"
+  [ "$(file_owner_uid "$INSTALL_DIR")" = "$CURRENT_UID" ] || die invalid_install "$INSTALL_DIR"
+  case "$(file_mode "$INSTALL_DIR")" in 7[0145][0145]) ;; *) die invalid_install "$INSTALL_DIR" ;; esac
+  pin_docker_endpoint || purge_blocked Docker
+  purge_binding COMPOSE_PROJECT_NAME linksense
+  purge_binding LINKSENSE_EDITION "$EDITION"
+  purge_binding LINKSENSE_VERSION "$VERSION"
+  purge_binding LINKSENSE_PLATFORM "$PLATFORM"
+  purge_binding LINKSENSE_INTERNAL_NETWORK linksense-internal
+  purge_binding LINKSENSE_WORKER_CONTROL_NETWORK linksense-worker-control
+  purge_binding LINKSENSE_WORKER_EGRESS_NETWORK linksense-worker-egress
+  purge_networks='linksense-internal linksense-worker-control linksense-worker-egress'
+  if [ "$EDITION" = full ]; then
+    purge_binding LINKSENSE_KNOWLEDGE_NETWORK linksense-knowledge-internal
+    purge_networks="$purge_networks linksense-knowledge-internal"
+  fi
+  [ "$(read_key "$STATE_FILE" STATE_NETWORKS)" = "$(printf '%s' "$purge_networks" | tr ' ' ',')" ] || die invalid_install "$STATE_FILE"
+  load_worker_instance || die invalid_install "$ENV_FILE"
+  purge_volumes=
+  [ "$mode" = --purge ] || return 0
+  load_volume_ownership
+  purge_binding LINKSENSE_POSTGRES_VOLUME linksense-postgres
+  purge_binding LINKSENSE_REDIS_VOLUME linksense-redis
+  purge_binding LINKSENSE_MINIO_VOLUME linksense-minio
+  purge_binding LINKSENSE_USER_DATA_VOLUME linksense-user-data
+  purge_binding LINKSENSE_BACKUP_VOLUME linksense-backups
+  # A verified downgrade retains its Full volume inventory, but not its removed network.
+  common=linksense-postgres,linksense-redis,linksense-minio,linksense-user-data,linksense-backups
+  purge_volumes='linksense-postgres linksense-redis linksense-minio linksense-user-data'
+  case "$EDITION:$volumes" in
+    "core:$common") ;;
+    *":$common,linksense-elasticsearch,linksense-tokenizer")
+      purge_binding LINKSENSE_ELASTICSEARCH_VOLUME linksense-elasticsearch
+      purge_binding LINKSENSE_TOKENIZER_VOLUME linksense-tokenizer
+      purge_volumes="$purge_volumes linksense-elasticsearch linksense-tokenizer" ;;
+    *) die invalid_install "$STATE_FILE" ;;
+  esac
+  purge_volumes="$purge_volumes linksense-backups"
+}
+
+check_purge_users() {
+  purge_users=$(docker ps -aq --filter "$2=$3") || purge_blocked "$3"
+  for purge_user in $purge_users; do
+    [ "$1" != after ] || purge_blocked "$3"
+    owner=$(docker inspect --format '{{or (index .Config.Labels "com.docker.compose.project") ""}}:{{or (index .Config.Labels "com.docker.compose.project.working_dir") ""}}:{{or (index .Config.Labels "com.linksense.runner.managed") ""}}:{{or (index .Config.Labels "com.linksense.runner.instance") ""}}' "$purge_user") || purge_blocked "$3"
+    case "$owner" in "linksense:$install_root::"|"::true:$instance") ;; *) purge_blocked "$3" ;; esac
+  done
+}
+
+check_purge_targets() {
+  check_purge_users "$1" label com.docker.compose.project=linksense
+  for volume in $purge_volumes; do
+    check_volume_ownership "$volume" || purge_blocked "$volume"
+    check_purge_users "$1" volume "$volume"
+  done
+  # Compose down may already have removed these networks. Only skip a positively
+  # empty lookup; an inspect failure must never be treated as a missing network.
+  purge_network_ids=
+  for network in $purge_networks; do
+    network_id=$(docker network ls --no-trunc --filter "name=^$network\$" --format '{{.ID}}') || purge_blocked "$network"
+    [ -n "$network_id" ] || continue
+    case "$network_id" in *[!0-9a-f]*) purge_blocked "$network" ;; esac
+    [ "${#network_id}" = 64 ] || purge_blocked "$network"
+    if [ "$1" != before ]; then
+      case " $confirmed_networks " in *" $network_id "*) ;; *) purge_blocked "$network" ;; esac
+    fi
+    identity=$(docker network inspect --format '{{.Name}}:{{index .Labels "com.docker.compose.project"}}:{{index .Labels "com.docker.compose.network"}}' "$network_id") || purge_blocked "$network"
+    role=${network#linksense-}
+    [ "$role" != internal ] || role=default
+    [ "$identity" = "$network:linksense:$role" ] || purge_blocked "$network"
+    check_purge_users "$1" network "$network"
+    purge_network_ids="$purge_network_ids $network_id"
+  done
+}
+
+purge_snapshot() {
+  validate_install_dir
+  validate_installation_file "$STATE_FILE"
+  validate_installation_file "$ENV_FILE"
+  require_completed_operation
+  stat -c '%d:%i' "$INSTALL_DIR" 2>/dev/null || stat -f '%d:%i' "$INSTALL_DIR" || return 1
+  for input in "$STATE_FILE" "$ENV_FILE" "$INSTALL_DIR/compose.common.yml" "$INSTALL_DIR/compose.$EDITION.yml"; do
+    [ -f "$input" ] && [ ! -L "$input" ] || return 1
+    host_sha256 "$input" || return 1
+  done
+}
+
+check_confirmed_purge() {
+  current=$(purge_snapshot) && [ "$current" = "$confirmed_install" ] || purge_blocked "$INSTALL_DIR"
+  current=$(docker volume inspect --format '{{.Name}}:{{.CreatedAt}}' $purge_volumes) &&
+    [ "$current" = "$confirmed_volumes" ] || purge_blocked "$purge_volumes"
+  check_purge_targets "$1"
+}
+
+uninstall_locked() {
+  prepare_uninstall
+  check_purge_targets before
+  if [ "$mode" = --purge ]; then
+    confirmed_networks=$purge_network_ids
+    confirmed_install=$(purge_snapshot) || purge_blocked "$INSTALL_DIR"
+    confirmed_volumes=$(docker volume inspect --format '{{.Name}}:{{.CreatedAt}}' $purge_volumes) &&
+      [ -n "$confirmed_volumes" ] || purge_blocked "$purge_volumes"
+    host_text purge_scope "$INSTALL_DIR" "$purge_volumes" "$purge_networks"
+    text uninstall_prompt
+    IFS= read -r confirmation || confirmation=
+    [ "$confirmation" = purge ] || { say cancelled; return 0; }
+    check_confirmed_purge confirmed
+  fi
+  compose stop -t 60 api runner >/dev/null 2>&1 || die uninstall_failed "compose stop"
+  remove_task_workers "$instance"
+  compose down --remove-orphans || die uninstall_failed "compose down"
+  if [ "$mode" = --keep-data ]; then
+    say uninstall_kept
+    return 0
+  fi
+  check_confirmed_purge after
+  for network_id in $purge_network_ids; do
+    docker network rm "$network_id" >/dev/null || die uninstall_failed "$network_id"
+  done
+  for volume in $purge_volumes; do
+    docker volume rm "$volume" >/dev/null || die uninstall_failed "$volume"
+  done
+  current=$(purge_snapshot) && [ "$current" = "$confirmed_install" ] || purge_blocked "$INSTALL_DIR"
+  launcher=/usr/local/bin/linksense
+  [ "$HOST_OS" = Darwin ] && launcher=$HOME/.local/bin/linksense
+  if [ -f "$launcher" ] && [ ! -L "$launcher" ] && grep -Fq '# LinkSense managed launcher' "$launcher" &&
+     grep -Fq "$INSTALL_DIR/bin/linksense-cli.sh" "$launcher"; then
+    rm -f "$launcher"
+  fi
+  rm -rf "$INSTALL_DIR"
+  say uninstall_purged
+}
+
 command_uninstall() {
   mode=${1:---keep-data}
   case "$mode" in
     --keep-data|--purge) ;;
     *) die invalid_command uninstall ;;
   esac
-  if [ "$mode" = --purge ]; then
-    text uninstall_prompt
-    IFS= read -r confirmation || confirmation=
-    [ "$confirmation" = purge ] || { say cancelled; return 0; }
-  fi
   host_lock_installation
   load_installation
   require_completed_operation
   ensure_docker
-  if ! compose stop -t 60 api runner >/dev/null 2>&1; then
-    say uninstall_failed "compose stop" >&2
-    host_unlock_installation
-    return 1
-  fi
-  remove_task_workers
-  if ! compose down --remove-orphans; then
-    say uninstall_failed "compose down" >&2
-    host_unlock_installation
-    return 1
-  fi
-  if [ "$mode" = --keep-data ]; then
-    say uninstall_kept
-    host_unlock_installation
-    return 0
-  fi
-  volumes=$(read_key "$STATE_FILE" STATE_DATA_VOLUMES 2>/dev/null || true)
-  [ -n "$volumes" ] || die invalid_install "$STATE_FILE"
-  # A conversion can leave knowledge volumes or networks outside the current
-  # edition's state; purge the full managed set so a reinstall starts clean.
-  volumes="$volumes,linksense-elasticsearch,linksense-tokenizer"
-  purge_volumes=
-  blocked_volumes=
-  old_ifs=$IFS
-  IFS=,
-  for volume in $volumes; do
-    [ -z "$volume" ] && continue
-    case "$volume" in
-      linksense-postgres|linksense-redis|linksense-minio|linksense-user-data|linksense-backups|linksense-elasticsearch|linksense-tokenizer) ;;
-      *) die invalid_install "$STATE_FILE" ;;
-    esac
-    case " $purge_volumes " in *" $volume "*) continue ;; esac
-    docker volume inspect "$volume" >/dev/null 2>&1 || continue
-    purge_volumes="$purge_volumes $volume"
-    volume_users=$(docker ps -aq --filter "volume=$volume")
-    [ -z "$volume_users" ] || blocked_volumes="$blocked_volumes $volume"
-  done
-  IFS=$old_ifs
-  if [ -n "$blocked_volumes" ]; then
-    say uninstall_failed "${blocked_volumes# }" >&2
-    host_unlock_installation
-    return 1
-  fi
-  for volume in $purge_volumes; do
-    docker volume rm "$volume" >/dev/null || {
-      say uninstall_failed "$volume" >&2
-      host_unlock_installation
-      return 1
-    }
-  done
-  for network in linksense-internal linksense-worker-control linksense-worker-egress linksense-knowledge-internal; do
-    docker network inspect "$network" >/dev/null 2>&1 || continue
-    docker network rm "$network" >/dev/null 2>&1 || {
-      say uninstall_failed "$network" >&2
-      host_unlock_installation
-      return 1
-    }
-  done
-  launcher=/usr/local/bin/linksense
-  [ "$HOST_OS" = Darwin ] && launcher=$HOME/.local/bin/linksense
-  if [ -f "$launcher" ] && grep -Fq "$INSTALL_DIR" "$launcher" 2>/dev/null; then
-    rm -f "$launcher"
-  fi
-  rm -rf "$INSTALL_DIR"
+  # Keep project and endpoint bindings local to this operation in the menu.
+  (trap - EXIT; uninstall_locked)
   host_unlock_installation
-  say uninstall_purged
 }
 
 show_menu() {
@@ -1094,6 +1322,30 @@ case "$command" in
   help|-h|--help) text usage; printf '\n'; exit 0 ;;
 esac
 
+# The manager checks this host before asking for an edition. Never interpret
+# unreadable, incomplete or linked state as an empty installation.
+if [ "$command" = doctor ] && [ "$#" = 1 ] && [ "${LINKSENSE_MANAGER_EVENTS:-}" = 1 ]; then
+  host_install_root "$INSTALL_DIR" || die invalid_install "$INSTALL_DIR"
+  if [ -e "$install_root" ]; then
+    load_installation
+    require_completed_operation
+    host_use_saved_tools
+    [ -n "$DOCKER_CLI" ] || die docker_missing
+    pin_docker_endpoint || { host_event failure docker_context; exit 1; }
+    command_doctor
+    host_event doctor installed
+  else
+    parent=$(dirname "$install_root")
+    [ -d "$parent" ] && [ -x "$parent" ] || die invalid_install "$INSTALL_DIR"
+    [ -n "$DOCKER_CLI" ] || die docker_missing
+    host_pin_docker_endpoint || { host_event failure docker_context; exit 1; }
+    ensure_docker
+    [ ! -e "$install_root" ] && [ ! -L "$install_root" ] || die invalid_install "$INSTALL_DIR"
+    host_event doctor host
+  fi
+  exit 0
+fi
+
 load_installation
 trap host_unlock_installation EXIT
 trap 'exit 130' HUP INT TERM
@@ -1109,7 +1361,7 @@ case "$command" in
   port) shift; command_port "${1:-}" ;;
   credential) command_credential false ;;
   logs) shift; command_logs "${1:-}" ;;
-  backup) shift; command_backup "${1:-}" ;;
+  backup) shift; command_backup "$@" ;;
   doctor)
     shift
     case "$#:${1:-}" in 0:|1:--network) command_doctor "${1:-}" ;; *) die invalid_command doctor ;; esac ;;

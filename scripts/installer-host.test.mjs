@@ -23,7 +23,7 @@ function run(source, environment = {}) {
   writeFileSync(script, `set -eu\n${helpers}\n${source}`)
   try {
     return spawnSync("/bin/sh", [script], {
-      encoding: "utf8", timeout: 10000, env: { ...process.env, LINKSENSE_CLI_LANGUAGE: "en-US", LINKSENSE_PROXY_HINT: "off", ...environment },
+      encoding: "utf8", timeout: 10000, env: { ...process.env, LINKSENSE_CLI_LANGUAGE: "en-US", LINKSENSE_PROXY_HINT: "off", LINKSENSE_IMAGE_MIRROR: "", ...environment },
     })
   } finally {
     rmSync(dir, { recursive: true, force: true })
@@ -34,6 +34,62 @@ function directory(t) {
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   return dir
 }
+
+test("bootstrap diagnostics never remove a container inherited from the caller", t => {
+  const dir = directory(t)
+  const pending = path.join(dir, "install.pending")
+  writeFileSync(pending, [
+    "STATE_FORMAT=2", "STATE_EDITION=core", "STATE_PLATFORM=linux-amd64",
+    "STATE_RELEASE_VERSION=v0.3.16", `STATE_MANIFEST_SHA256=${"f".repeat(64)}`,
+    "STATE_STARTED_AT=2026-12-14T00:00:00Z", "",
+  ].join("\n"), { mode: 0o600 })
+  writeFileSync(path.join(dir, "uname"), `#!/bin/sh
+case "$1" in -s) echo ${process.getuid() === 0 ? "Linux" : "Darwin"} ;; -m) echo x86_64 ;; esac
+`, { mode: 0o700 })
+  writeFileSync(path.join(dir, "docker"), '#!/bin/sh\necho "$*" >> "$DIR/calls"\n', { mode: 0o700 })
+  const result = spawnSync("/bin/sh", [path.join(import.meta.dirname, "../deploy/release/linksense-installer.sh"), "--diagnose"], {
+    encoding: "utf8", timeout: 10000,
+    env: { DIR: dir, PATH: dir + ":/usr/bin:/bin", HOME: dir, HOST_PROBE_ID: "unrelated-service",
+      LINKSENSE_INSTALL_ACTION: "install", LINKSENSE_INSTALL_EDITION: "core", LINKSENSE_INSTALL_DIR: dir },
+  })
+  assert.equal(result.status, 0, result.stderr)
+  assert.match(result.stdout, /v0\.3\.16/u)
+  assert.equal(existsSync(path.join(dir, "calls")), false)
+})
+
+test("diagnostics filter session headers, master keys and JSON credentials without hiding progress", () => {
+  const result = run(`host_redact_diagnostics <<'LOG'
+LINKSENSE_CREDENTIAL_MASTER_KEY=fixture-marker
+Cookie: session=fixture-marker
+Set-Cookie: session=fixture-marker
+{"accessToken":"fixture-marker"}
+{"refreshToken": "fixture-marker"}
+{"clientSecret": "fixture-marker"}
+{"userPassword":"fixture-marker"}
+{"apiKey":"fixture-marker"}
+Downloading 3 MB / 8 MB
+LOG`)
+  assert.equal(result.status, 0, result.stderr)
+  assert.doesNotMatch(result.stdout, /fixture-marker/u)
+  assert.match(result.stdout, /Downloading 3 MB \/ 8 MB/u)
+})
+
+test("a tokenizer diagnostic rejects an authenticated manifest URL before printing or fetching it", () => {
+  const result = run(`host_tokenizer_sources "https://name:fixture-marker@huggingface.co/model?download=true"`)
+  assert.notEqual(result.status, 0)
+  assert.doesNotMatch(result.stdout + result.stderr, /fixture-marker/u)
+})
+
+test("custom legacy storage is read only when the explicit role matches protected metadata and labels", () => {
+  const result = run(`
+docker() { printf '%s:local:null:linksense-production:critical:backups:::\\n' "$5"; }
+host_check_data_volume prior-snapshots stamp true backups || exit 90
+if host_check_data_volume linksense-redis stamp true backups; then exit 91; fi
+if host_check_data_volume prior-snapshots stamp true user-data; then exit 92; fi
+if host_check_data_volume prior-snapshots stamp true; then exit 93; fi
+if host_check_data_volume 'name,other' stamp true backups; then exit 94; fi`, { INSTALL_DIR: "/installation" })
+  assert.equal(result.status, 0, result.stderr)
+})
 
 test("the management CLI rejects a healthy API when the public Web endpoint is unavailable", () => {
   const ready = cli.match(/^ready\(\) \{\n[\s\S]*?^\}/mu)?.[0]
@@ -94,6 +150,7 @@ for (const [action, scenario] of [
   ["repair", "unsafe"],
   ["repair", "locked"],
   ["upgrade", "complete"],
+  ["upgrade", "complete-with-backup-digest"],
   ["upgrade", "unsafe"],
   ["upgrade", "interrupted"],
   ["convert", "complete"],
@@ -135,6 +192,7 @@ for (const [action, scenario] of [
       `UPGRADE_TARGET_VERSION=${checkpointTarget}`,
       `UPGRADE_TARGET_MANIFEST_SHA256=${checkpointDigest}`,
       `UPGRADE_BACKUP_URI=${checkpointBackup}`,
+      ...(scenario === "complete-with-backup-digest" ? [`UPGRADE_BACKUP_SHA256=${digest}`] : []),
       "UPGRADE_MIGRATION_STARTED=true",
       `UPGRADE_STARTED_AT=${interrupted ? completed : started}`,
       "",
@@ -169,7 +227,7 @@ for (const [action, scenario] of [
     assert.ok(start >= 0)
     const result = run(`
 ${["validate_install_dir", "file_owner_uid", "file_mode", "verify_private_file", "fail", "pull_image", "reuse_installed_image",
-  "load_strict_env", "require_loaded_keys", "version_ge", "verify_upgrade_backup", "repair_action", "upgrade_action", "convert_action"].map(fn).join("\n")}
+  "load_strict_env", "require_loaded_keys", "version_ge", "load_upgrade_checkpoint", "verify_upgrade_backup", "repair_action", "upgrade_action", "convert_action"].map(fn).join("\n")}
 trap host_unlock_installation EXIT
 log_stage() { :; }
 resolve_http_port() { :; }
@@ -177,6 +235,8 @@ resolve_cpu_mode() { :; }
 preflight() { test -f "$INSTALL_DIR.install-lock/owner"; }
 load_runtime_env() { load_strict_env "$INSTALL_DIR/.env" runtime; }
 verify_existing_volumes() { :; }
+check_full_conversion_targets() { :; }
+configure_full_resources() { :; }
 validate_managed_volume() { test "$*" = 'linksense-backups backups'; }
 docker() {
   case "$1:$2" in
@@ -193,8 +253,12 @@ docker() {
         test "$1:$2" = '--pull=never:--read-only' || return 99
         shift 2
       fi
-      test "$*" = "--rm --network none --mount type=volume,src=$LINKSENSE_BACKUP_VOLUME,dst=/backups,readonly,volume-nocopy $POSTGRES_IMAGE pg_restore --list /backups/postgres/\${FIXTURE_BACKUP##*/}" || return 99
+      test "$1 $2 $3 $4 $5 $6 $7 $8 $9" = "--rm --network none --mount type=volume,src=$LINKSENSE_BACKUP_VOLUME,dst=/backups,readonly,volume-nocopy --entrypoint /bin/sh $POSTGRES_IMAGE -ec" || return 99
+      shift 9
+      case "$1" in *'pg_restore --file=/dev/null'*) :;; *) return 99;; esac
+      test "$2 $3" = "sh /backups/postgres/\${FIXTURE_BACKUP##*/}" || return 99
       test "$UPGRADE_MIGRATION_STARTED" = true && test -f "$INSTALL_DIR/upgrade.pending" || return 99
+      printf '%s\\n' "$FIXTURE_DIGEST"
       printf 'resume-backup\\n' >> "$TRACE" ;;
     *) return 99 ;;
   esac
@@ -216,7 +280,7 @@ check_upgrade_backup_storage() { printf 'backup space %s\\n' "$EDITION" >> "$TRA
 download_tokenizer() { test "$EDITION" = core; }
 fetch_release_resources() {
   case "$SCENARIO" in
-    complete) test ! -e "$INSTALL_DIR/upgrade.pending" ;;
+    complete|complete-with-backup-digest) test ! -e "$INSTALL_DIR/upgrade.pending" ;;
     check|interrupted*) test -f "$INSTALL_DIR/upgrade.pending" ;;
     *) exit 90 ;;
   esac
@@ -253,7 +317,7 @@ ${installer.slice(start)}`, {
     assert.equal(result.status, ["unsafe", "locked"].includes(scenario) || missingImage ? 1 : checking ? 0 : 88, result.stderr)
     assert.equal(existsSync(`${installDir}.install-lock`), scenario === "locked")
     const trace = path.join(dir, "trace")
-    if (scenario === "complete") {
+    if (scenario === "complete" || scenario === "complete-with-backup-digest") {
       assert.equal(existsSync(pending), false)
       assert.equal(readFileSync(trace, "utf8"), "cleared\nresources\n")
     } else {
@@ -334,7 +398,7 @@ for (const [state, nextStep] of [["install-state.env", "health"], ["install.pend
         "LINKSENSE_LOGIN_RATE_LIMIT_HMAC_SECRET", "LINKSENSE_PASSWORD_RESET_RATE_LIMIT_HMAC_SECRET",
         "LINKSENSE_CREDENTIAL_MASTER_KEY", "LINKSENSE_RUNNER_SHARED_SECRET", "MINIO_ROOT_PASSWORD", "MINIO_SECRET_KEY"]
       const envContents = [
-        "LINKSENSE_EDITION=core", "LINKSENSE_VERSION=v1.2.3",
+        "COMPOSE_PROJECT_NAME=linksense", "LINKSENSE_EDITION=core", "LINKSENSE_VERSION=v1.2.3",
         "LINKSENSE_PLATFORM=linux-amd64", "LINKSENSE_DOCKER_SOCKET_SOURCE=/var/run/docker.sock",
         "LINKSENSE_DOCKER_SOCKET_PATH=/var/run/docker.sock", "LINKSENSE_PUBLIC_BASE_URL=http://localhost",
         "LINKSENSE_PUBLIC_SCHEME=http", "LINKSENSE_CPU_QUOTA_MODE=strict",
@@ -344,12 +408,12 @@ for (const [state, nextStep] of [["install-state.env", "health"], ["install.pend
       writeFileSync(envFile, envContents, { mode: 0o600 })
       writeFileSync(path.join(dir, state), [
         "STATE_FORMAT=2", "STATE_EDITION=core", "STATE_PLATFORM=linux-amd64",
-        "STATE_RELEASE_VERSION=v1.2.3", "STATE_MANIFEST_SHA256=fixture", `STATE_INSTALL_DIR=${dir}`,
+        "STATE_RELEASE_VERSION=v1.2.3", `STATE_MANIFEST_SHA256=${"a".repeat(64)}`, `STATE_INSTALL_DIR=${dir}`,
         "STATE_INSTALLED_AT=fixture", "STATE_STARTED_AT=fixture", "",
       ].join("\n"), { mode: 0o600 })
       const result = run(`
 ${installer.slice(installer.indexOf("\nEDITION="), installer.indexOf("\nHOST_OS="))}
-${["install_action", "load_runtime_env", "load_strict_env", "require_loaded_keys", "verify_private_file",
+${["install_action", "read_install_checkpoint", "load_runtime_env", "load_strict_env", "require_loaded_keys", "verify_private_file",
     "file_owner_uid", "file_mode", "validate_http_origin", "validate_resource_budget", "log", "fail"].map(fn).join("\n")}
 INSTALL_OWNER_UID=$(id -u)
 PROGRAM=installer
@@ -357,13 +421,14 @@ HOST_OS=Linux
 docker_platform=linux-amd64
 docker_endpoint=unix:///var/run/docker.sock
 log_stage() { :; }
+host_service_snapshot() { return 0; }
 curl() { printf 'health:%s\\n' "$LINKSENSE_INSTALLED_AI_HARNESS" > "$TRACE"; }
 docker() { printf '17179869184\\n'; }
 fetch_release_resources() { printf 'resume:%s\\n' "$LINKSENSE_INSTALLED_AI_HARNESS" > "$TRACE"; exit 0; }
 install_action`, {
         INSTALL_DIR: dir, TRACE: trace, LINKSENSE_INSTALL_EDITION: "core", LINKSENSE_INSTALL_ACTION: "install",
         LINKSENSE_AI_HARNESS: requested, LINKSENSE_PLATFORM: "linux-amd64", RELEASE_VERSION: "v1.2.3",
-        MANIFEST_SHA256: "fixture", HOST_CPU_QUOTA_MODE: "strict",
+        MANIFEST_SHA256: "a".repeat(64), HOST_CPU_QUOTA_MODE: "strict",
       })
       assert.equal(result.status, expected ? 0 : 1, `${result.stdout}\n${result.stderr}`)
       assert.equal(readFileSync(envFile, "utf8"), envContents)
@@ -376,6 +441,26 @@ install_action`, {
     })
   }
 }
+
+test("a resumed Full install rejects a redirected tokenizer binding while loading the protected environment", t => {
+  const dir = directory(t)
+  const writer = fn("write_runtime_env")
+  const fixture = Object.fromEntries([...writer.matchAll(/\$([A-Z][A-Z_0-9]*)\b/gu)].map(match => [match[1], "fixture"]))
+  writeFileSync(path.join(dir, ".env"), "LINKSENSE_TOKENIZER_VOLUME=other-tokenizer\n", { mode: 0o600 })
+  const result = run(`${writer}
+${["load_strict_env", "require_loaded_keys", "load_runtime_env", "check_full_bindings", "validate_http_origin"].map(fn).join("\n")}
+fail() { echo "$*" >&2; exit 1; }
+verify_private_file() { :; }
+write_runtime_env
+load_runtime_env`, {
+    ...fixture, ACTION: "install", INSTALL_DIR: dir, EDITION: "full", HOST_OS: "Linux", RESOURCE_HOST_ADAPTATION_FORMAT: "1",
+    LINKSENSE_CPU_QUOTA_MODE: "strict", HOST_CPU_QUOTA_MODE: "strict", LINKSENSE_PUBLIC_BASE_URL: "http://localhost", LINKSENSE_PUBLIC_SCHEME: "http",
+    LINKSENSE_PLATFORM: "linux-amd64", docker_platform: "linux-amd64", docker_endpoint: "unix:///var/run/docker.sock",
+    LINKSENSE_DOCKER_SOCKET_SOURCE: "/var/run/docker.sock", LINKSENSE_DOCKER_SOCKET_PATH: "/var/run/docker.sock",
+  })
+  assert.equal(result.status, 1, result.stderr)
+  assert.match(result.stderr, /LS_HOST_invalid_config.*LINKSENSE_TOKENIZER_VOLUME/u)
+})
 
 test("empty optional Node settings do not permit an empty runtime JWT secret", t => {
   const dir = directory(t)
@@ -636,9 +721,8 @@ cat "$INSTALL_DIR/install-timings.env"
 })
 
 test("Full install localizes its timing and readiness messages in all six locales and falls back to Chinese", t => {
-  const dir = directory(t)
   const install = `
-${["install_action", "run_full_release_probe", "format_duration", "log_stage", "print_stage_timings", "write_stage_timings", "on_exit", "log", "fail", "open_public_url"].map(fn).join("\n")}
+${["install_action", "verify_service_stability", "run_full_release_probe", "format_duration", "log_stage", "print_stage_timings", "write_stage_timings", "on_exit", "log", "fail", "open_public_url"].map(fn).join("\n")}
 PROGRAM=installer
 ACTION=install
 EDITION=full
@@ -655,25 +739,31 @@ ${["verify_fresh_targets", "install", "write_env", "load_runtime_env", "fetch_re
     "install_resources", "pull_images", "probe_host_runtime", "create_install_volumes", "publish_tokenizer",
     "start_stack", "activate_management_cli", "host_save_tools", "print_initialization_credential",
     "restore_pre_migration_upgrade", "cleanup"].map(name => `${name}() { :; }`).join("\n")}
-write_pending_state() { STATE_STARTED_AT=fixture; }
+write_pending_state() { STATE_STARTED_AT=fixture; touch "$INSTALL_DIR/install.pending"; }
 write_stage_timings() { :; }
-wait_for_health() { CLOCK=160; printf 'healthy\\n'; }
-compose_bounded() { printf 'Full release probe passed.\\n'; return "$PROBE_STATUS"; }
+wait_for_health() { CLOCK=130; printf 'healthy\\n'; verify_service_stability; }
+service_snapshot() { echo healthy; [ "$CLOCK" != 160 ] || touch "$DIR/window"; }
+sleep() { CLOCK=$((CLOCK + $1)); }
+compose_bounded() {
+  for i in $(seq 1 100); do [ ! -f "$DIR/window" ] || break; /bin/sleep 0.01; done
+  printf 'Full release probe passed.\\n'
+  return "$PROBE_STATUS"
+}
 write_success_state() { CLOCK=175; }
 CLOCK=100
 trap on_exit EXIT
 log_stage "Stage 1"
 install_action`
   for (const [locale, stage, header, total, elapsed, ready] of [
-    ["zh-CN", "Stage 1（已用时 0 秒）", "各阶段用时：", "总用时：1 分 15 秒", "已用时：60 秒", "服务已就绪。"],
-    ["en-US", "Stage 1 (elapsed 0s)", "Stage timings:", "Total elapsed: 1m 15s", "Elapsed: 60s", "Services are ready."],
-    ["es-ES", "Stage 1 (tiempo transcurrido: 0 s)", "Tiempos por etapa:", "Tiempo total: 1 min 15 s", "Tiempo transcurrido: 60 s", "Los servicios están listos."],
-    ["pt-BR", "Stage 1 (tempo decorrido: 0 s)", "Tempos por etapa:", "Tempo total: 1 min 15 s", "Tempo decorrido: 60 s", "Os serviços estão prontos."],
-    ["fr-FR", "Stage 1 (temps écoulé : 0 s)", "Durées par étape :", "Temps total : 1 min 15 s", "Temps écoulé : 60 s", "Les services sont prêts."],
-    ["ja-JP", "Stage 1（経過時間：0秒）", "各ステージの所要時間：", "合計所要時間：1分15秒", "経過時間：60秒", "サービスの準備ができました。"],
-    ["unknown", "Stage 1（已用时 0 秒）", "各阶段用时：", "总用时：1 分 15 秒", "已用时：60 秒", "服务已就绪。"],
+    ["zh-CN", "Stage 1（已用时 0 秒）", "各阶段用时：", "总用时：1 分 15 秒", "已用时：60 秒", "基础健康检查已通过。"],
+    ["en-US", "Stage 1 (elapsed 0s)", "Stage timings:", "Total elapsed: 1m 15s", "Elapsed: 60s", "Basic health checks passed."],
+    ["es-ES", "Stage 1 (tiempo transcurrido: 0 s)", "Tiempos por etapa:", "Tiempo total: 1 min 15 s", "Tiempo transcurrido: 60 s", "Se han superado las comprobaciones básicas de estado."],
+    ["pt-BR", "Stage 1 (tempo decorrido: 0 s)", "Tempos por etapa:", "Tempo total: 1 min 15 s", "Tempo decorrido: 60 s", "As verificações básicas de integridade foram concluídas com sucesso."],
+    ["fr-FR", "Stage 1 (temps écoulé : 0 s)", "Durées par étape :", "Temps total : 1 min 15 s", "Temps écoulé : 60 s", "Les contrôles de santé de base ont réussi."],
+    ["ja-JP", "Stage 1（経過時間：0秒）", "各ステージの所要時間：", "合計所要時間：1分15秒", "経過時間：60秒", "基本的なヘルスチェックに合格しました。"],
+    ["unknown", "Stage 1（已用时 0 秒）", "各阶段用时：", "总用时：1 分 15 秒", "已用时：60 秒", "基础健康检查已通过。"],
   ]) {
-    const environment = { DIR: dir, LINKSENSE_CLI_LANGUAGE: locale }
+    const environment = { DIR: directory(t), LINKSENSE_CLI_LANGUAGE: locale }
     const success = run(install, { ...environment, PROBE_STATUS: "0" })
     assert.equal(success.status, 0, success.stderr)
     assert.ok(success.stdout.includes(stage), `${locale}: ${success.stdout}`)
@@ -682,7 +772,7 @@ install_action`
     const readiness = success.stdout.indexOf(ready)
     assert.ok(readiness > success.stdout.indexOf("healthy") && readiness < success.stdout.indexOf("Full release probe passed."), `${locale}: ${success.stdout}`)
 
-    const failure = run(install, { ...environment, PROBE_STATUS: "1" })
+    const failure = run(install, { ...environment, DIR: directory(t), PROBE_STATUS: "1" })
     assert.equal(failure.status, 1, failure.stderr)
     assert.match(failure.stderr, /FAILED: installer stopped during stage: Stage 6\/7/u)
     assert.ok(failure.stderr.includes(elapsed), `${locale}: ${failure.stderr}`)
@@ -813,23 +903,65 @@ host_download https://user:secret@example.test/file "$DIR/file"`, { DIR: dir, ER
   })
 }
 
-test("verified downloads resume partial data and restart safely when the server rejects ranges", t => {
+test("worker ownership uses the Runner volume identity and rejects a failed hash", () => {
+  const args = ["linksense-worker-control", "linksense-user-data"]
+  const expected = createHash("sha256").update(JSON.stringify(["linksense-runner-storage-domain", args[0], "volume", args[1]])).digest("hex").slice(0, 32)
+  const script = `${fn("worker_instance_key")}
+LINKSENSE_WORKER_CONTROL_NETWORK=${args[0]} LINKSENSE_USER_DATA_VOLUME=${args[1]}
+worker_instance_key`
+  const normal = run(script)
+  assert.equal(normal.status, 0)
+  assert.equal(normal.stdout.trim(), expected)
+  const failed = run(`sha256sum() { printf '%064d  -\\n' 1; return 1; }
+${script}`)
+  assert.notEqual(failed.status, 0)
+  assert.equal(failed.stdout, "")
+})
+
+test("a successful HTTP response cannot mask a failed cache rename inside a conditional", t => {
+  const dir = directory(t)
+  const result = run(`
+curl() { printf data > "$DIR/file.part"; }
+mv() { return 23; }
+if host_download https://example.test/file "$DIR/file" resume 1 quiet; then exit 99; fi
+test ! -e "$DIR/file"`, { DIR: dir })
+  assert.equal(result.status, 0, result.stderr)
+})
+
+test("failed digest commands cannot supply a plausible release checksum", () => {
+  const result = run(`sha256sum() { printf '%064d  %s\\n' 1 "$1"; return 1; }
+host_sha256 cached`)
+  assert.notEqual(result.status, 0)
+  assert.equal(result.stdout, "")
+})
+
+for (const status of [33, 36, 416]) test(`verified downloads restart when the server rejects a range with ${status}`, t => {
   const dir = directory(t)
   writeFileSync(path.join(dir, "file.part"), "partial")
   const result = run(`
 curl() {
   echo "$*" >> "$DIR/calls"
-  case "$*" in *'--continue-at -'*) return 33 ;; esac
+  case "$*" in
+    *'--continue-at -'*)
+      if [ "$REJECT" = 416 ]; then echo "curl: (22) The requested URL returned error: 416" >&2; return 22; fi
+      return "$REJECT" ;;
+  esac
   echo complete > "$DIR/file.part"
 }
 sleep() { :; }
-host_download https://example.test/file "$DIR/file" resume`, { DIR: dir })
+host_download https://example.test/file "$DIR/file" resume`, { DIR: dir, REJECT: String(status) })
   assert.equal(result.status, 0, result.stderr)
   const calls = readFileSync(path.join(dir, "calls"), "utf8").trim().split("\n")
   assert.equal(calls.length, 2)
   assert.match(calls[0], /--continue-at -/u)
   assert.doesNotMatch(calls[1], /--continue-at/u)
   assert.equal(readFileSync(path.join(dir, "file"), "utf8"), "complete\n")
+})
+
+test("a new image without a measured storage reserve cannot silently contribute zero", () => {
+  const result = run("host_image_reserve IMAGE_UNKNOWN")
+  assert.equal(result.status, 1, result.stderr)
+  assert.match(result.stderr, /LS_HOST_invalid_config.*image_reserve=IMAGE_UNKNOWN/u)
 })
 
 for (const [free, inodes, status] of [[1000, "100", 0], [999, "100", 1], [1000, "99", 1], [1000, "-", 0]]) {
@@ -840,6 +972,35 @@ host_storage /docker 1000 100`, { FREE: String(free), INODES: inodes })
     assert.equal(result.status, status, result.stderr)
   })
 }
+
+for (const [name, mode] of [["free blocks", "blocks"], ["free inodes", "inodes"], ["invalid inode count", "invalid"]]) {
+  test(`storage preflight rejects an incomplete ${name} measurement even with plausible numbers`, () => {
+    const result = run(`
+df() {
+  echo 'Filesystem blocks used available capacity mounted'
+  if [ "$1:$MODE" = -Pi:invalid ]; then echo 'filesystem 2000 0 broken 0% /'; return; fi
+  echo 'filesystem 2000 0 2000 0% /'
+  case "$1:$MODE" in -Pk:blocks|-Pi:inodes) return 1 ;; esac
+}
+host_storage /docker 1000 100`, { MODE: mode })
+    assert.equal(result.status, 1, result.stderr)
+    assert.match(result.stderr, /\[LS_HOST_storage\].*unknown/u)
+  })
+}
+
+test("disk shortages identify the affected filesystem, missing MiB and inodes, including Docker VM probes", () => {
+  for (const [free, inodes, expected] of [[2047, 200, /missing_mib=1/u], [2048, 29, /missing_inodes=71/u]]) {
+    const result = run(`
+df() { exit 99; }
+host_check_storage Docker_VM 2048 100 'blocks
+/ x x ${free}
+inodes
+/ x x ${inodes}'`)
+    assert.equal(result.status, 1, result.stderr)
+    assert.match(result.stderr, /LS_HOST_storage.*Docker_VM/u)
+    assert.match(result.stderr, expected)
+  }
+})
 
 test("bounded clients finish normally and hanging clients are terminated", () => {
   assert.equal(run("host_bounded 2 /bin/echo completed").stdout, "completed\n")
@@ -872,6 +1033,7 @@ test("a failed parallel download prints Compose diagnostics and exits promptly",
   const start = performance.now()
   const result = run(`${fn("pull_release_images")}
 ${fn("pull_release_batch")}
+${fn("run_release_downloads")}
 ${fn("ensure_full_host_map_count")}
 ${fn("on_exit")}
 TMP_ROOT=$DIR
@@ -881,13 +1043,14 @@ PROGRAM=installer
 ACTION=install
 EDITION=core
 LAST_STAGE='Stage 4/7'
+touch "$INSTALL_DIR/compose.common.yml"
 DIAGNOSTICS_READY=true
 RELEASE_DOWNLOAD_JOBS=
 release_image_keys() { printf '%s\\n' IMAGE_BUSYBOX IMAGE_POSTGRES IMAGE_LINKSENSE_API; }
 check_release_storage() { :; }
 probe_host_runtime() { :; }
 log_stage() { LAST_STAGE=$1; }
-pull_image() { case "$1" in IMAGE_LINKSENSE_API) exit 7 ;; *) export "$1=fixture-probe-image" ;; esac; }
+pull_image() { case "$1" in IMAGE_LINKSENSE_API) exit 7 ;; *) HOST_PULLED_IMAGE=fixture-probe-image ;; esac; }
 restore_pre_migration_upgrade() { :; }
 compose() { test "$*" = ps && host_bounded 5 /bin/echo 'Compose diagnostics'; }
 cleanup() { printf 'Installation lock released\\n' >&2; }
@@ -902,9 +1065,19 @@ pull_release_images`, { DIR: dir })
 
 test("bounded Docker clients preserve the PostgreSQL backup stream on standard input", t => {
   const dir = directory(t)
-  writeFileSync(path.join(dir, "docker-cli"), '#!/bin/sh\ncat > "$DIR/backup.dump"\ntest -s "$DIR/backup.dump"\n', { mode: 0o700 })
+  writeFileSync(path.join(dir, "docker-cli"), `#!/bin/sh
+if test "$2" = -i; then
+  cat > "$DIR/backup.dump"
+  test -s "$DIR/backup.dump" || exit 1
+  printf '%s\\n' '${"a".repeat(64)}'
+else
+  for last do :; done
+  test "$last" = '${"a".repeat(64)}'
+fi
+`, { mode: 0o700 })
   const result = run(`
 ${fn("create_upgrade_backup")}
+TMP_ROOT=$DIR
 DOCKER_CLI=$DIR/docker-cli
 POSTGRES_IMAGE=fixture-postgres
 LINKSENSE_BACKUP_VOLUME=fixture-backups
@@ -1040,6 +1213,30 @@ echo "$HTTP_PORT"`, { DIR: dir, ACTION_VALUE: action, REQUESTED: requested, EXIS
   }
 })
 
+test("installer directory validation rejects a trailing symlink and multiline input", t => {
+  const dir = directory(t)
+  for (const target of ["$DIR/alias/", "$DIR/valid\nother"]) {
+    const result = run(`
+${fn("fail")}
+${fn("validate_install_dir")}
+mkdir -p "$DIR/store"
+[ -L "$DIR/alias" ] || ln -s "$DIR/store" "$DIR/alias"
+INSTALL_DIR="${target}"
+validate_install_dir`, { DIR: dir })
+    assert.equal(result.status, 1, result.stderr)
+  }
+})
+
+test("the active Docker context wins over DOCKER_HOST and cannot redirect an operation after preflight", () => {
+  const result = run(`
+docker() { test "$1 $2" = 'context inspect'; echo 'unix:///run/selected.sock'; }
+DOCKER_CONTEXT=selected DOCKER_HOST=unix:///run/ignored.sock
+host_pin_docker_endpoint
+test -z "\${DOCKER_CONTEXT:-}"
+test "$DOCKER_HOST" = unix:///run/selected.sock`)
+  assert.equal(result.status, 0, result.stderr)
+})
+
 test("deployment locks reject a live owner and are released after the operation", t => {
   const dir = directory(t)
   const result = run(`
@@ -1100,6 +1297,49 @@ host_unlock_installation`, { DIR: dir, TYPE: type })
   }
 })
 
+for (const change of ["directory", "owner"]) {
+  test(`a stale lock contender cannot reclaim a replaced ${change} with a live owner`, t => {
+    const dir = directory(t)
+    const result = run(`
+INSTALL_DIR=$DIR/instance
+lock=$INSTALL_DIR.install-lock
+mkdir -m 700 "$lock"
+printf '99999999\\nold process\\n' > "$lock/owner"
+ln() {
+  printf '%s\\n%s\\n' "$PPID" "$(TZ=UTC LC_ALL=C ps -p "$PPID" -o lstart=)" > "$DIR/winner"
+  if [ "$CHANGE" = directory ]; then
+    # Another contender completed recovery after our stale check, just before our claim.
+    rm "$lock/owner" && rmdir "$lock" && mkdir -m 700 "$lock" || exit 91
+    cp "$DIR/winner" "$lock/owner"
+    command ln "$@"
+  else
+    # The owner file was replaced immediately after our claim.
+    command ln "$@" || exit 92
+    rm "$lock/owner" && cp "$DIR/winner" "$lock/owner"
+  fi
+}
+host_lock_installation`, { DIR: dir, CHANGE: change })
+    assert.equal(result.status, 1, result.stderr)
+    assert.match(result.stderr, /LS_HOST_locked/u)
+    const lock = path.join(dir, "instance.install-lock")
+    assert.equal(readFileSync(path.join(lock, "owner"), "utf8"), readFileSync(path.join(dir, "winner"), "utf8"))
+    assert.equal(existsSync(path.join(lock, "recovering")), false)
+  })
+}
+
+test("lock initialization failures leave no ownerless directory", t => {
+  const dir = directory(t)
+  for (const failure of ["ps", "write"]) {
+    const result = run(`
+INSTALL_DIR=$DIR/$FAILURE
+ps() { [ "$FAILURE" != ps ] || return 1; command ps "$@"; }
+printf() { [ "$FAILURE" != write ] || [ "\${2:-}" != "$$" ] || return 1; command printf "$@"; }
+host_lock_installation`, { DIR: dir, FAILURE: failure })
+    assert.equal(result.status, 1, result.stderr)
+    assert.equal(existsSync(path.join(dir, `${failure}.install-lock`)), false, failure)
+  }
+})
+
 test("private tools survive installer cleanup and tampered or linked tools are rejected", t => {
   const dir = directory(t)
   const result = run(`
@@ -1134,6 +1374,51 @@ validate_resource_budget "$KIND"`, { MEMORY_BYTES: String(memory * 1024 ** 3), K
     assert.equal(result.status, status, result.stderr)
   })
 }
+
+test("memory detection rejects failing Docker queries and ambiguous or invalid byte counts", () => {
+  for (const [bytes, exit] of [["10737418240", 1], ["1024\\n2048", 0], ["-1", 0], ["001024", 0], ["0", 0], ["9223372036854775808", 0]]) {
+    const result = run(`${fn("host_available_memory_mib")}
+HOST_OS=Darwin
+docker() { printf '%b\\n' "$BYTES"; return "$EXIT"; }
+host_available_memory_mib`, { BYTES: bytes, EXIT: String(exit) })
+    assert.equal(result.status, 1, bytes)
+    assert.match(result.stderr, /\[LS_HOST_memory\].*Docker_memory_unknown/u)
+  }
+})
+
+test("Linux and Docker VM memory samples require one valid MemAvailable value and ignore swap", () => {
+  for (const [sample, expected] of [
+    ["MemTotal: 8800000 kB\nMemAvailable:   7424001 kB\nSwapFree: 1234567 kB", "7250"],
+    ["MemAvailable: 0 kB", "0"], ["MemFree: 4194304 kB", null],
+    ["MemAvailable: 1024 MB", null], ["MemAvailable: unknown kB", null],
+    ["MemAvailable: 1024 kB\nMemAvailable: 2048 kB", null],
+  ]) {
+    const result = run(`printf '%s\\n' "$SAMPLE" | host_mem_available_mib`, { SAMPLE: sample })
+    assert.equal(result.status, expected === null ? 1 : 0, sample)
+    if (expected !== null) assert.equal(result.stdout.trim(), expected)
+  }
+})
+
+test("Docker Desktop uses available memory inside the pinned image's VM, capped at Engine memory", () => {
+  for (const [kib, exit, expected] of [[6291456, 0, "6144"], [18874368, 0, "12288"], [6291456, 1, null], ["bad", 0, null]]) {
+    const result = run(`${fn("host_available_memory_mib")}
+HOST_OS=Darwin ACTION=install
+pull_image() { test "$*" = "IMAGE_BUSYBOX probe" || exit 98; HOST_PULLED_IMAGE=verified; }
+docker() {
+  case "$1" in
+    info) echo 12884901888 ;;
+    run)
+      case "$*" in *"--pull=never"*"--network none"*"--read-only"*"--cap-drop ALL"*"verified"*"MemAvailable"*/proc/meminfo*) ;; *) return 99 ;; esac
+      echo "MemAvailable: $KIB kB"; return "$EXIT" ;;
+    *) return 99 ;;
+  esac
+}
+host_available_memory_mib`, { KIB: String(kib), EXIT: String(exit) })
+    assert.equal(result.status, expected === null ? 1 : 0, result.stderr)
+    if (expected === null) assert.match(result.stderr, /LS_HOST_memory.*Docker_VM/u)
+    else assert.equal(result.stdout.trim(), expected)
+  }
+})
 
 test("resource budgets include configured services and reject oversized Node heaps", () => {
   const result = run(`${fn("host_available_memory_mib")}\n${fn("validate_resource_budget")}
@@ -1170,11 +1455,12 @@ test(`resuming Full preserves its Worker limit and reports aggregate overcommit 
   const dir = directory(t)
   writeFileSync(path.join(dir, "install.pending"), "", { mode: 0o600 })
   const result = run(`${fn("install_action")}
+${fn("read_install_checkpoint")}
 ${fn("validate_resource_budget")}
 verify_private_file() { :; }
 load_strict_env() { :; }
 require_loaded_keys() { :; }
-load_runtime_env() { :; }
+load_runtime_env() { LINKSENSE_VERSION=$RELEASE_VERSION; LINKSENSE_EDITION=$EDITION; }
 log_stage() { :; }
 docker() { echo 25769803776; }
 host_available_memory_mib() { echo 16384; }
@@ -1182,7 +1468,7 @@ fetch_release_resources() { touch "$DIR/resources-started"; exit 0; }
 install_action`, {
     DIR: dir, INSTALL_DIR: dir, EDITION: "full", LINKSENSE_PLATFORM: "linux-amd64",
     STATE_FORMAT: "2", STATE_EDITION: "full", STATE_PLATFORM: "linux-amd64",
-    RELEASE_VERSION: "v0.3.9", STATE_RELEASE_VERSION: "v0.3.9", MANIFEST_SHA256: "fixture", STATE_MANIFEST_SHA256: "fixture",
+    RELEASE_VERSION: "v0.3.9", STATE_RELEASE_VERSION: "v0.3.9", MANIFEST_SHA256: "a".repeat(64), STATE_MANIFEST_SHA256: "a".repeat(64),
     STATE_STARTED_AT: "2026-10-15T00:00:00Z", RESOURCE_HOST_ADAPTATION_FORMAT: "1",
     LINKSENSE_API_MEMORY_MB: "2048", LINKSENSE_RUNNER_MEMORY_MB: "512", LINKSENSE_POSTGRES_MEMORY_MB: "768",
     LINKSENSE_REDIS_MEMORY_MB: "512", LINKSENSE_MINIO_MEMORY_MB: "512", LINKSENSE_ELASTICSEARCH_MEMORY_MB: "2048",
@@ -1225,22 +1511,55 @@ printf '%s/%s/%s\\n' "$LINKSENSE_API_MEMORY_MB" "$LINKSENSE_ELASTICSEARCH_MEMORY
   }
 }
 
-test("Core still rejects a fresh aggregate budget above available memory", () => {
-  const result = run(`${fn("validate_resource_budget")}
+for (const [kind, available, accepted] of [["fresh", 6144, true], ["fresh", 6143, false], ["existing", 0, true]]) {
+  test(`Full ${kind} checks remaining RAM only before initial startup (${available} MiB)`, () => {
+    const result = run(`${fn("validate_resource_budget")}
+EDITION=full
+docker() { echo 10737418240; }
+host_available_memory_mib() { test "$KIND" = fresh || exit 98; echo "$AVAILABLE"; }
+LINKSENSE_API_MEMORY_MB=2048
+LINKSENSE_RUNNER_MEMORY_MB=512
+LINKSENSE_POSTGRES_MEMORY_MB=768
+LINKSENSE_REDIS_MEMORY_MB=512
+LINKSENSE_MINIO_MEMORY_MB=512
+LINKSENSE_ELASTICSEARCH_MEMORY_MB=2048
+validate_resource_budget "$KIND"`, { AVAILABLE: String(available), KIND: kind })
+    assert.equal(result.status, accepted ? 0 : 1, result.stderr)
+    if (!accepted) assert.match(result.stderr, /available_mib=6143 required_mib=6144 missing_mib=1/u)
+    else assert.match(result.stderr, /LS_HOST_memory_budget_warning/u)
+  })
+}
+
+for (const [available, worker, expected] of [
+  [7168, 4096, /LS_HOST_memory_budget_warning.*7168.*8192/u],
+  [4096, 4096, /LS_HOST_memory_budget_warning.*4096.*8192/u],
+  [4095, 4096, /available_mib=4095 required_mib=4096 missing_mib=1/u],
+  [8192, 5120, /engine_mib=8192 required_mib=9216 missing_mib=1024/u],
+]) {
+  test(`Core checks services against free RAM and one on-demand Worker against Engine capacity (${available}, ${worker})`, () => {
+    const result = run(`${fn("validate_resource_budget")}
 EDITION=core
-docker() { echo 17179869184; }
-host_available_memory_mib() { echo 7168; }
+docker() { echo 8589934592; }
+host_available_memory_mib() { echo "$AVAILABLE"; }
 LINKSENSE_API_MEMORY_MB=1536
 LINKSENSE_RUNNER_MEMORY_MB=512
 LINKSENSE_POSTGRES_MEMORY_MB=512
 LINKSENSE_REDIS_MEMORY_MB=256
 LINKSENSE_MINIO_MEMORY_MB=512
-validate_resource_budget fresh`)
-  assert.equal(result.status, 1)
-  assert.match(result.stderr, /available_mib=7168 required_mib=8192/u)
-})
+validate_resource_budget fresh`, { AVAILABLE: String(available), LINKSENSE_WORKER_MEMORY_MB: String(worker) })
+    assert.equal(result.status, available >= 4096 && worker === 4096 ? 0 : 1, result.stderr)
+    assert.match(result.stderr, expected)
+  })
+}
 
 for (const locale of ["zh-CN", "en-US", "es-ES", "pt-BR", "fr-FR", "ja-JP"]) {
+  test(`preflight shows memory and cache-aware storage estimates in ${locale}`, () => {
+    const result = run("host_text memory_plan 12288 7000 6144\nhost_text storage_plan 2 13 12544 145000", { LINKSENSE_CLI_LANGUAGE: locale })
+    assert.equal(result.status, 0, result.stderr)
+    assert.match(result.stdout, /12288 MiB.*7000 MiB.*6144 MiB/u)
+    assert.match(result.stdout, /2\/13.*12544 MiB.*145000/u)
+    assert.doesNotMatch(result.stdout, /%s/u)
+  })
   test(`Full overcommit warning in ${locale} includes both budgets and keeps the operation successful`, () => {
     const result = run('host_text memory_budget_warning 10240 21504', { LINKSENSE_CLI_LANGUAGE: locale })
     assert.equal(result.status, 0, result.stderr)
@@ -1289,10 +1608,11 @@ for (const cores of [1, 2, 3, 8]) {
     const fixture = Object.fromEntries([...writer.matchAll(/\$([A-Z][A-Z_0-9]*)\b/gu)].map(match => [match[1], "fixture"]))
     const result = run(`${writer}
 ${fn("load_runtime_env")}
+${fn("check_full_bindings")}
 verify_private_file() { :; }
 require_loaded_keys() { :; }
 validate_http_origin() { :; }
-load_strict_env() { LINKSENSE_CPU_QUOTA_MODE=compatible; }
+load_strict_env() { COMPOSE_PROJECT_NAME=linksense; LINKSENSE_CPU_QUOTA_MODE=compatible; }
 docker() { echo "$CORES"; }
 for key in POSTGRES_PASSWORD REDIS_PASSWORD LINKSENSE_JWT_SECRET LINKSENSE_LOGIN_RATE_LIMIT_HMAC_SECRET LINKSENSE_PASSWORD_RESET_RATE_LIMIT_HMAC_SECRET LINKSENSE_CREDENTIAL_MASTER_KEY LINKSENSE_RUNNER_SHARED_SECRET LINKSENSE_INITIALIZATION_TOKEN MINIO_ROOT_PASSWORD MINIO_SECRET_KEY ELASTICSEARCH_ROOT_PASSWORD ELASTICSEARCH_PASSWORD DOCLING_SERVE_API_KEY; do
   eval "$key=synthetic"
@@ -1351,18 +1671,27 @@ test("persisted CPU mode is reused, and changing it requires an explicit upgrade
   }
 })
 
-for (const [free, status] of [[5000000, 0], [262143, 1]]) {
-  test(`upgrade checks database-sized dump/backup space before stopping writes, available=${free} KiB`, () => {
+for (const [free, tmpInodes, volumeInodes, failure] of [
+  [5000000, 50, 50, ""], [262143, 50, 50, "available_kib=262143"],
+  [2359296, 50, 50, "required_kib=2359298"], [2359298, 50, 50, ""],
+  [5000000, 0, 50, "postgres:/tmp available_inodes=0"],
+  [5000000, 50, 1, "backups:/backups available_inodes=1"],
+]) {
+  test(`upgrade checks dump and backup filesystems before stopping writes, KiB=${free} inodes=${tmpInodes}/${volumeInodes}`, () => {
     const result = run(`
 ${fn("check_upgrade_backup_storage")}
 LINKSENSE_BACKUP_VOLUME=fixture-backups
 IMAGE_BUSYBOX=fixture-image
 validate_managed_volume() { test "$*" = 'fixture-backups backups'; }
-compose_bounded() { case "$*" in *pg_database_size*) echo 1073741824 ;; *) echo "$FREE" ;; esac; }
-docker() { echo "$FREE"; }
+stats() { printf 'blocks\\ndisk x x %s\\ninodes\\ndisk x x %s\\n' "$FREE" "$1"; }
+compose_bounded() { case "$*" in *pg_database_size*) echo 1073741825 ;; *) stats ${tmpInodes} ;; esac; }
+docker() { stats ${volumeInodes}; }
 check_upgrade_backup_storage`, { FREE: String(free) })
-    assert.equal(result.status, status, result.stderr)
-    if (status !== 0) assert.match(result.stderr, /\[LS_HOST_storage\].*backup_available_kib=262143/u)
+    assert.equal(result.status, failure ? 1 : 0, result.stderr)
+    if (failure) {
+      assert.match(result.stderr, /\[LS_HOST_storage\]/u)
+      assert.ok(result.stderr.includes(failure), result.stderr)
+    }
     assert.ok(installer.indexOf("check_upgrade_backup_storage\n") < installer.indexOf("stop_upgrade_runtime\n"))
   })
 }
@@ -1391,11 +1720,62 @@ check_upgrade_backup_storage`, { PROBE_STATUS: String(probeStatus), PROBE_OUTPUT
   }
 })
 
+test("a service snapshot uses one Compose query and one Docker inspection, rejecting partial output", t => {
+  const dir = directory(t)
+  for (const mode of ["healthy", "failed", "short", "wrong-id", "wrong-project"]) {
+    const result = run(`
+EDITION=core
+compose() {
+  echo ps >> "$DIR/trace"
+  shift 3
+  for service do echo "$service-1"; done
+  echo api-2
+}
+docker() {
+  echo inspect >> "$DIR/trace"
+  shift 3
+  for id do
+    [ "$MODE:$id" != short:api-2 ] || continue
+    service=\${id%-*}
+    if [ "$MODE:$id" = wrong-id:api-2 ]; then id=unrelated-2; fi
+    project=linksense
+    if [ "$MODE:$id" = wrong-project:api-2 ]; then project=different; fi
+    echo "$project $service $id started 0 true false healthy"
+  done
+  test "$MODE" != failed
+}
+host_service_snapshot`, { DIR: dir, MODE: mode })
+    assert.equal(result.status, mode === "healthy" ? 0 : 1, result.stderr)
+    if (mode === "healthy") {
+      assert.match(result.stdout, /api api-2/u)
+      assert.equal(readFileSync(path.join(dir, "trace"), "utf8"), "ps\ninspect\n")
+    }
+  }
+})
+
+// Translate the batched Docker boundary into individual fixture records.
+const serviceBatch = `
+compose() {
+  [ "$*" != ps ] || return 0
+  test "$1 $2 $3" = 'ps --all -q' || exit 88
+  shift 3
+  for service do service_ids ps --all -q "$service"; done
+}
+docker() {
+  format=$3
+  shift 3
+  for id do
+    printf 'linksense %s ' "\${id%-*}"
+    service_state inspect --format "$format" "$id" || return 1
+  done
+}`
+
 test("service snapshots check every replica and reject OOM, missing, starting and unhealthy services", () => {
   for (const state of ["healthy", "oom", "missing", "starting", "unhealthy", "stopped"]) {
     const result = run(`
 EDITION=core
-compose() {
+${serviceBatch}
+service_ids() {
   for service in "$@"; do :; done
   if [ "$STATE" = missing ] && [ "$service" = api ]; then return; fi
   echo "$service-1"
@@ -1403,7 +1783,7 @@ compose() {
   if [ "$STATE" = stopped ]; then case "$*" in *--all*) echo api-2 ;; esac
   else echo api-2; fi
 }
-docker() {
+service_state() {
   case "$STATE:$4" in
     oom:api-2) echo 'api-2 started 1 true true healthy' ;;
     starting:api-2) echo 'api-2 started 0 true false starting' ;;
@@ -1461,8 +1841,9 @@ sleep() {
 }
 curl() { return 0; }
 compose_bounded() { return 0; }
-compose() { for service in "$@"; do :; done; echo "$service-1"; }
-docker() {
+${serviceBatch}
+service_ids() { for service in "$@"; do :; done; echo "$service-1"; }
+service_state() {
   echo "$4" >> "$DIR/inspections"
   health=healthy
   [ "$4" != gateway-1 ] || health=$(cat "$DIR/gateway-health")
@@ -1488,12 +1869,13 @@ test("the initial-health probe still rejects unhealthy replicas even when anothe
   for (const state of ["oom", "missing", "unhealthy", "stopped"]) {
     const result = run(`
 EDITION=full
-compose() {
+${serviceBatch}
+service_ids() {
   for service in "$@"; do :; done
   if [ "$STATE" = missing ] && [ "$service" = docling-worker ]; then return; fi
   echo "$service-1"
 }
-docker() {
+service_state() {
   case "$4:$STATE" in
     gateway-1:*) echo 'gateway-1 started 0 true false starting' ;;
     docling-worker-1:oom) echo 'docling-worker-1 started 0 true true healthy' ;;
@@ -1507,6 +1889,104 @@ if host_service_snapshot readiness; then :; else echo 'still starting' >&2; fi`,
     assert.match(result.stderr, /LS_HOST_stability.*docling-worker\/(?:unready|missing)/u)
     assert.doesNotMatch(result.stderr, /still starting/u)
   }
+})
+
+for (const [scenario, expected] of [
+  ["success", 0], ["missing-marker", 1], ["error-after-marker", 1], ["late-restart", 1],
+  ["restart", 1], ["interrupt", 130], ["early-error", 1], ["early-success", 0],
+]) {
+  test(`Full install overlaps the probe and stability checks safely on ${scenario}`, t => {
+    const dir = directory(t)
+    writeFileSync(path.join(dir, "probe"), `#!/bin/sh
+echo "$$" > "$DIR/pid"
+case "$SCENARIO" in
+  early-error) exit 1 ;;
+  early-success) echo 'Full release probe passed.'; exit 0 ;;
+esac
+for i in $(seq 1 200); do
+  [ ! -f "$DIR/window" ] || break
+  /bin/sleep 0.02
+done
+[ -f "$DIR/window" ] || exit 91
+echo completed >> "$DIR/events"
+[ "$SCENARIO" != missing-marker ] || exit 0
+echo 'Full release probe passed.'
+[ "$SCENARIO" != error-after-marker ]
+`, { mode: 0o700 })
+    const result = run(`
+${["verify_service_stability", "run_full_release_probe", "compose_bounded", "on_exit", "log", "fail"].map(fn).join("\n")}
+PROGRAM=installer
+ACTION=install
+EDITION=full
+TMP_ROOT=$DIR
+INSTALL_DIR=$DIR
+DIAGNOSTICS_READY=false
+INSTALL_STARTED_EPOCH=
+LAST_STAGE=readiness
+COMPOSE_CLI=$DIR/probe
+CLOCK=0
+date() { echo "$CLOCK"; }
+sleep() {
+  CLOCK=$((CLOCK + $1))
+  case "$SCENARIO" in early-*) /bin/sleep 0.15 ;; esac
+  if [ "$CLOCK" = 5 ]; then
+    for i in $(seq 1 100); do [ ! -s "$DIR/pid" ] || break; /bin/sleep 0.01; done
+    [ -s "$DIR/pid" ] || exit 92
+    [ "$SCENARIO" != interrupt ] || kill -TERM "$$"
+  fi
+}
+service_snapshot() {
+  echo "snapshot $CLOCK" >> "$DIR/events"
+  if [ "$SCENARIO:$CLOCK" = restart:5 ] || { [ "$SCENARIO" = late-restart ] && grep -q completed "$DIR/events"; }; then echo changed
+  else echo stable; fi
+  [ "$CLOCK" != 30 ] || touch "$DIR/window"
+}
+restore_pre_migration_upgrade() { :; }
+cleanup() {
+  if [ -s "$DIR/pid" ] && kill -0 "$(cat "$DIR/pid")" 2>/dev/null; then echo leaked >> "$DIR/events"; fi
+  echo unlock >> "$DIR/events"
+}
+trap on_exit EXIT
+trap 'exit 130' HUP INT TERM
+verify_service_stability
+echo publish >> "$DIR/events"`, { DIR: dir, SCENARIO: scenario })
+    assert.equal(result.status, expected, result.stderr)
+    const events = readFileSync(path.join(dir, "events"), "utf8")
+    assert.doesNotMatch(events, /leaked/u)
+    assert.equal(events.endsWith("unlock\n"), true)
+    if (expected) assert.doesNotMatch(events, /publish/u)
+    if (scenario === "success") {
+      assert.equal(events, "snapshot 0\nsnapshot 5\nsnapshot 10\nsnapshot 15\nsnapshot 20\nsnapshot 25\nsnapshot 30\ncompleted\nsnapshot 30\npublish\nunlock\n")
+    }
+    if (scenario === "early-success") {
+      assert.match(result.stdout, /Full release probe passed\./u)
+      assert.match(events, /snapshot 30\npublish\nunlock\n$/u)
+    }
+    if (scenario.includes("restart")) assert.match(result.stderr, /container_state_changed/u)
+    if (scenario === "missing-marker") assert.match(result.stderr, /without completing/u)
+    if (scenario === "error-after-marker") assert.match(result.stderr, /probe failed/u)
+    if (scenario === "early-error") {
+      assert.match(result.stderr, /probe failed/u)
+      assert.doesNotMatch(events, /snapshot 30/u)
+    }
+  })
+}
+
+test("Core installs and Full maintenance only observe stability during the 30-second window", t => {
+  const result = run(`
+${fn("verify_service_stability")}
+TMP_ROOT=$DIR
+date() { echo "$CLOCK"; }
+sleep() { CLOCK=$((CLOCK + $1)); }
+service_snapshot() { echo stable; }
+run_full_release_probe() { exit 91; }
+for ACTION in install repair upgrade convert; do
+  if [ "$ACTION" = install ]; then EDITION=core; else EDITION=full; fi
+  CLOCK=0
+  verify_service_stability
+  test "$CLOCK" = 30
+done`, { DIR: directory(t) })
+  assert.equal(result.status, 0, result.stderr)
 })
 
 test("the stability window fails when a previously ready container restarts", t => {
@@ -1525,8 +2005,9 @@ verify_service_stability`, { DIR: dir })
 test("service snapshots tolerate Docker inspect states without a healthcheck", () => {
   const result = run(`
 EDITION=full
-compose() { for service in "$@"; do :; done; echo "$service-1"; }
-docker() {
+${serviceBatch}
+service_ids() { for service in "$@"; do :; done; echo "$service-1"; }
+service_state() {
   # Docker templates use missingkey=error; accessing absent State.Health fails.
   case "$3" in *'.State.Health'*) echo 'map has no entry for key "Health"' >&2; return 1 ;; esac
   echo "$4 started 0 true false none"
@@ -1536,24 +2017,144 @@ host_service_snapshot`)
   assert.match(result.stdout, /docling-worker docling-worker-1 started 0 true false none/u)
 })
 
-for (const [edition, available, api, heap, budget] of [["core", 7680, 1280, 896, 7488], ["core", 12288, 1536, 1024, 8192], ["full", 10240, 2048, 1536, 21504], ["full", 24576, 2048, 1536, 21504]]) {
+test("resource plans fall back to Simplified Chinese for unsupported languages", () => {
+  const script = "host_text memory_plan 12288 7000 6144\nhost_text storage_plan 2 13 12544 145000"
+  const chinese = run(script, { LINKSENSE_CLI_LANGUAGE: "zh-CN" })
+  const fallback = run(script, { LINKSENSE_CLI_LANGUAGE: "xx" })
+  assert.equal(fallback.status, 0)
+  assert.match(chinese.stdout, /内存.*\n.*镜像/u)
+  assert.equal(fallback.stdout, chinese.stdout)
+})
+
+for (const [edition, available, api, heap, budget] of [["core", 3392, 1280, 896, 7488], ["core", 7680, 1280, 896, 7488], ["core", 12288, 1536, 1024, 8192], ["full", 10240, 2048, 1536, 21504], ["full", 24576, 2048, 1536, 21504]]) {
   test(`${edition} fresh profile accepts ${available} MiB while preserving a 4 GiB Worker and a bounded Node heap`, () => {
     const result = run(`
+${fn("configure_fresh_resources")}
 ${fn("write_env")}
+${fn("configure_full_resources")}
 ${fn("validate_resource_budget")}
-host_available_memory_mib() { echo "$AVAILABLE"; }
-docker() { case "$3" in '{{.NCPU}}') echo 2 ;; '{{.MemTotal}}') echo "$((AVAILABLE * 1024 * 1024))" ;; *) exit 9 ;; esac; }
+host_available_memory_mib() { echo memory-sample >&2; echo "$AVAILABLE"; }
+docker() { case "$3" in '{{.NCPU}}') echo 2 ;; '{{.MemTotal}}') echo "$((ENGINE * 1024 * 1024))" ;; *) exit 9 ;; esac; }
 random_hex() { printf fixture; }
 detect_public_url() { echo http://localhost:18081; }
 write_and_activate_runtime_env() { echo "$LINKSENSE_API_MEMORY_MB $LINKSENSE_API_NODE_OPTIONS $budget_mib $LINKSENSE_RUNNER_APP_SERVER_PROCESS_LIMIT $LINKSENSE_WORKER_CPUS \${LINKSENSE_ELASTICSEARCH_MEMORY_MB:-0}"; }
 EDITION=$PROFILE
 HOST_OS=Darwin
-write_env`, { PROFILE: edition, AVAILABLE: String(available) })
+write_env`, { PROFILE: edition, AVAILABLE: String(available), ENGINE: String(Math.max(8192, available)) })
     assert.equal(result.status, 0, result.stderr)
     assert.equal(result.stdout.trim(), `${api} --max-old-space-size=${heap} ${budget} 2 2 ${edition === "full" ? 2048 : 0}`)
+    assert.equal(result.stderr.match(/memory-sample/gu)?.length, 1, "Profile and admission must use the same sample")
     if (budget > available) assert.match(result.stderr, /LS_HOST_memory_budget_warning/u)
   })
 }
+
+const mirrorDigest = `sha256:${"a".repeat(64)}`
+const mirrorOrigin = `ghcr.io/lingx-ai/linksense-worker@${mirrorDigest}`
+
+test("a nearby image mirror maps the pinned digest to one repository, including same-host aliases", () => {
+  for (const repository of ["ghcr.io/other-team/nearby", "registry:5000/team_1/releases", "192.0.2.1:65535/release", "local.example/repo"]) {
+    const result = run(`
+host_image_mirrors
+host_image_mirrors "$ORIGIN"
+host_image_mirrors "$LINKSENSE_IMAGE_MIRROR@${mirrorDigest}"`,
+    { LINKSENSE_IMAGE_MIRROR: repository, ORIGIN: mirrorOrigin })
+    assert.equal(result.status, 0, result.stderr)
+    assert.equal(result.stdout, `${repository}@${mirrorDigest}\n`)
+  }
+})
+
+test("a nearby image mirror keeps the previous default and off settings", () => {
+  const company = run('host_image_mirrors "$IMAGE"', { IMAGE: mirrorOrigin })
+  assert.equal(company.status, 0, company.stderr)
+  assert.match(company.stdout, /linksense-registry\.cn-shenzhen\.cr\.aliyuncs\.com\/rainbow\/linksense@sha256:/u)
+  for (const setting of ["auto", "off"]) {
+    const result = run('host_image_mirrors\nhost_image_mirrors "$IMAGE"', { IMAGE: mirrorOrigin, LINKSENSE_IMAGE_MIRROR: setting })
+    assert.equal(result.status, 0, result.stderr)
+    assert.equal(result.stdout, setting === "auto" ? company.stdout : "")
+  }
+})
+
+test("a nearby image mirror rejects ambiguous registries, credentials, tags and malformed paths during preflight", () => {
+  for (const invalid of [
+    "https://registry.example/team/app", "http://registry.example/team/app", "user:fixture-marker@registry.example/app",
+    "registry.example/team/app?token=fixture-marker", "registry.example/app#fixture-marker", "registry.example/app:latest",
+    `registry.example/app@${mirrorDigest}`, "registry.example/app;local.example/app", "local.example/app\nother.example/app",
+    "registry.example/team/../app", "registry.example/team/./app", "registry.example/team//app", "registry.example/app/",
+    "registry.example/ App", "registry.example/_app", "registry.example/app-", "registry.example", "team/app", "on",
+    "registry.:9/path", "-bad.example/path", "bad-.example/path", "registry..example/app", "bad_name.example/app",
+    "registry.example:/app", "registry.example:0/app", "registry.example:65536/app", "registry.example:8443:443/app",
+    "registry.example:443x/app", "registry.example/x%2fy", `registry.example/${"a".repeat(256)}`,
+    "999.0.2.1:443/app", "127.1:5000/app", "192.0.002.1:5000/app", ":443/app", "/team/app",
+  ]) {
+    const result = run("host_image_mirrors", { LINKSENSE_IMAGE_MIRROR: invalid })
+    assert.equal(result.status, 1, invalid)
+    assert.match(result.stderr, /\[LS_HOST_invalid_config\].*LINKSENSE_IMAGE_MIRROR/u)
+    assert.equal(result.stdout, "")
+    assert.doesNotMatch(result.stderr, /fixture-marker/u)
+  }
+})
+
+test("a nearby image mirror gives localized recovery guidance without reporting ACR as the configured source", () => {
+  const messages = new Set()
+  for (const locale of ["zh-CN", "en-US", "es-ES", "pt-BR", "fr-FR", "ja-JP", "unknown"]) {
+    const result = run("host_text image_mirror_help", { LINKSENSE_CLI_LANGUAGE: locale, LINKSENSE_IMAGE_MIRROR: "local.example/team" })
+    assert.equal(result.status, 0, result.stderr)
+    assert.match(result.stdout, /LINKSENSE_IMAGE_MIRROR=off/u)
+    assert.doesNotMatch(result.stdout, /ACR/u)
+    if (locale === "unknown") assert.equal(result.stdout, [...messages][0])
+    else messages.add(result.stdout)
+  }
+  assert.equal(messages.size, 6)
+})
+
+test("a nearby image mirror is validated before any network diagnostic or Docker command", t => {
+  const dir = directory(t)
+  const result = run(`
+host_network_request() { touch "$DIR/request"; return 1; }
+docker() { touch "$DIR/request"; return 1; }
+DOCKER_CLI=docker
+host_network_diagnostics https://release.example --gateway`,
+  { DIR: dir, LINKSENSE_IMAGE_MIRROR: "name:fixture-marker@registry.example/team" })
+  assert.equal(result.status, 1, result.stderr)
+  assert.match(result.stderr, /\[LS_HOST_invalid_config\].*LINKSENSE_IMAGE_MIRROR/u)
+  assert.doesNotMatch(result.stdout + result.stderr, /fixture-marker/u)
+  assert.equal(existsSync(path.join(dir, "request")), false)
+})
+
+test("a nearby image mirror reuses a cached digest, probes it on request, and falls back to the pinned origin", t => {
+  const dir = directory(t)
+  const repository = "near.example:8443/linksense"
+  const mirror = `${repository}@${mirrorDigest}`
+  writeFileSync(path.join(dir, "cache"), mirror + "\n")
+  const result = run(`
+DOCKER_CLI=docker
+TMP_ROOT=$DIR
+host_network_request() { :; }
+host_check_docker_credentials() { :; }
+docker() {
+  if [ "$1" = info ]; then return 0; fi
+  [ "$1:$2" = image:inspect ] && grep -Fqx "$3" "$DIR/cache"
+}
+host_pull_attempt() {
+  echo "$1" >> "$DIR/calls"
+  if [ "$MODE" = fallback ] && [ "$1" != "$ORIGIN" ]; then return 1; fi
+  echo "$1" >> "$DIR/cache"
+}
+MODE=offline
+host_pull_image "$ORIGIN"
+test "$HOST_PULLED_IMAGE" = "$MIRROR"
+test ! -f "$DIR/calls"
+MODE=probe
+host_network_diagnostics https://release.example "$ORIGIN"
+MODE=fallback
+: > "$DIR/cache"
+host_pull_image "$ORIGIN"
+test "$HOST_PULLED_IMAGE" = "$ORIGIN"`,
+  { DIR: dir, LINKSENSE_IMAGE_MIRROR: repository, MIRROR: mirror, ORIGIN: mirrorOrigin })
+  assert.equal(result.status, 0, result.stderr)
+  assert.ok(result.stdout.includes(`PASS docker-pull:${mirror}`))
+  assert.deepEqual(readFileSync(path.join(dir, "calls"), "utf8").trim().split("\n"), [mirror, mirror, mirrorOrigin])
+})
 
 for (const [behavior, attempts, status] of [["fallback", 2, 0], ["permanent", 2, 1], ["cached", 0, 0]]) {
   test(`image pulling falls back from the company mirror and retains verified cached images (${behavior})`, t => {

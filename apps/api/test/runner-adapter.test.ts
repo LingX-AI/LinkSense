@@ -13,6 +13,21 @@ import {
 import { withTaskLatencyContext } from "../src/lib/task-latency.js";
 import { testConfig } from "./test-config.js";
 
+vi.mock("undici", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("undici")>();
+  return {
+    ...actual,
+    fetch: (
+      input: Parameters<typeof actual.fetch>[0],
+      init?: Parameters<typeof actual.fetch>[1],
+    ) =>
+      globalThis.fetch(
+        input as Parameters<typeof globalThis.fetch>[0],
+        init as Parameters<typeof globalThis.fetch>[1],
+      ),
+  };
+});
+
 const conversationId = "01900000-0000-7000-8000-000000000001";
 const ownerId = "01900000-0000-7000-8000-000000000002";
 const projectionTurnId = "01900000-0000-7000-8000-000000000099";

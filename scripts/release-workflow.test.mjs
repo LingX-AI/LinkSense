@@ -6,6 +6,7 @@ import { tmpdir } from "node:os"
 import path from "node:path"
 import test from "node:test"
 import { createRequire } from "node:module"
+import { installerTestFiles } from "./installer-platform-tests.mjs"
 
 const root = path.resolve(import.meta.dirname, "..")
 const workflow = readFileSync(path.join(root, ".github/workflows/release.yml"), "utf8")
@@ -96,6 +97,22 @@ for (const selected of ["unmerged", "tree", "missing", "branch", "short", "injec
   })
 }
 
+test("installer platform suites exercise the manager event channel on native and container shells", () => {
+  assert.ok(installerTestFiles.includes("scripts/installer-events.test.mjs"))
+})
+
+function checkManagerToolchain(steps, command) {
+  const setup = steps.find(step => step.uses?.startsWith("actions/setup-go@"))
+  assert.ok(setup, "Do not rely on a preinstalled Go toolchain on the host")
+  assert.match(setup.uses, /^actions\/setup-go@[a-f0-9]{40}$/u)
+  assert.equal(setup.if, command.if)
+  assert.ok(steps.indexOf(setup) < steps.indexOf(command))
+  assert.equal(setup.with["go-version"], "1.26.12")
+  assert.equal(setup.with.cache, false)
+  assert.equal(command.env.GOTOOLCHAIN, "local")
+  assert.equal(command.env.CGO_ENABLED, "0")
+}
+
 test("installer platform jobs distinguish native scripts, distribution containers and real lifecycle checks without publishing", () => {
   const platforms = parse(readFileSync(path.join(root, ".github/workflows/installer-platforms.yml"), "utf8"))
   assert.deepEqual(platforms.permissions, { contents: "read" })
@@ -106,6 +123,14 @@ test("installer platform jobs distinguish native scripts, distribution container
     assert.equal(job["continue-on-error"], undefined)
     assert.equal(job.steps.find(step => step.uses?.startsWith("actions/upload-artifact@")).if, "always()")
   }
+  const native = platforms.jobs["native-scripts"].steps
+  const upload = native.findIndex(step => step.uses?.startsWith("actions/upload-artifact@"))
+  const manager = native.slice(upload + 1).find(step => step.run === "go test -mod=readonly ./...")
+  assert.ok(manager, "Run native Go tests after saving the shell reports")
+  assert.equal(manager["working-directory"], "deploy/release")
+  assert.equal(manager["continue-on-error"], undefined)
+  assert.equal(manager.if, "${{ !cancelled() }}")
+  checkManagerToolchain(native.slice(upload + 1), manager)
   const distribution = platforms.jobs["distribution-scripts"].steps.find(step => step.run?.includes("docker run"))
   assert.match(distribution.run, /LINKSENSE_TEST_SCOPE=container-script-compatibility/u)
   assert.match(distribution.run, /RepoDigests/u)
@@ -119,7 +144,57 @@ test("installer platform jobs distinguish native scripts, distribution container
   const lifecycle = parse(readFileSync(path.join(root, ".github/workflows/installer-smoke.yml"), "utf8"))
   assert.deepEqual(Object.keys(lifecycle.on), ["workflow_dispatch"])
   assert.deepEqual(lifecycle.permissions, { contents: "read" })
-  assert.equal(lifecycle.jobs.ubuntu["runs-on"], "ubuntu-22.04")
+  const ubuntu = lifecycle.jobs.ubuntu
+  assert.equal(ubuntu["runs-on"], "${{ matrix.platform.runner }}")
+  assert.deepEqual(ubuntu.strategy.matrix.platform, [
+    { runner: "ubuntu-22.04", machine: "x86_64" },
+    { runner: "ubuntu-24.04-arm", machine: "aarch64" },
+  ])
+  assert.equal(ubuntu.strategy["fail-fast"], false)
+  assert.match(ubuntu.steps.find(step => step.env?.MACHINE).run, /test "\$\(uname -m\)" = "\$MACHINE"/u)
+  assert.equal(ubuntu.steps.at(-1).with.name, "installer-${{ matrix.platform.runner }}-${{ matrix.edition }}")
+  assert.equal(lifecycle.on.workflow_dispatch.inputs.source_images.default, false)
+  const baseline = lifecycle.jobs.assets.steps.find(step => step.id === "docling")
+  assert.equal(baseline.if, "inputs.source_images")
+  assert.deepEqual(lifecycle.jobs.assets.permissions, { contents: "read", actions: "read" })
+  assert.match(baseline.run, /git fetch --no-tags --depth=1 origin "\$recorded"/u)
+  assert.match(baseline.run, /node scripts\/installer-docling-baseline\.mjs/u)
+  assert.match(baseline.run, /sh scripts\/resolve-release-image\.sh "\$pinned" linux\/amd64 linux\/arm64/u)
+  assert.doesNotMatch(baseline.run, /--write|push|images\.lock\.json\s*>/u)
+  const build = ubuntu.steps.find(step => step.if === "inputs.source_images")
+  assert.match(build.run, /type=oci,tar=false/u)
+  assert.match(build.run, /docker buildx rm/u)
+  assert.match(build.run, /Dockerfile\.docling/u)
+  assert.match(build.run, /--build-arg "UPSTREAM_IMAGE=\$upstream"/u)
+  assert.match(build.run, /--label "com\.linksense\.baseline\.recipe=\$recipe"/u)
+  assert.equal(build.env.DOCLING_PLAN, "${{ needs.assets.outputs.docling }}")
+  assert.match(build.run, /Dockerfile\.api/u)
+  assert.match(build.run, /Dockerfile\.web/u)
+  assert.doesNotMatch(build.run, /--push|--load|registry\.insecure|type=registry|push=true/u)
+  const check = ubuntu.steps.find(step => step.run?.includes("installer-candidate-smoke.mjs"))
+  const managerBuild = ubuntu.steps.find(step => step.run?.includes("go build"))
+  assert.equal(managerBuild.if, "inputs.manager")
+  checkManagerToolchain(ubuntu.steps, managerBuild)
+  assert.equal(managerBuild["working-directory"], "deploy/release")
+  assert.ok(ubuntu.steps.indexOf(build) < ubuntu.steps.indexOf(managerBuild) && ubuntu.steps.indexOf(managerBuild) < ubuntu.steps.indexOf(check))
+  assert.match(managerBuild.run, /-o [.]\/linksense-manager [.]$/mu)
+  assert.match(managerBuild.run, /-buildvcs=false/u)
+  assert.ok(lifecycle.jobs.assets.steps.at(-1).with.path.split("\n").includes("published-assets/"))
+  assert.match(check.run, /elif \[ "\$MANAGER" = true \]; then\s+args\[0\]=published-assets/u)
+  assert.equal(check.env.MANAGER, "${{ inputs.manager }}")
+  assert.match(check.run, /"LINKSENSE_SMOKE_MANAGER=\$MANAGER"/u)
+  assert.equal(check.env.SOURCE_IMAGES, "${{ inputs.source_images }}")
+  assert.equal(check.env.DOCLING_PLAN, build.env.DOCLING_PLAN)
+  assert.match(check.run, /"DOCLING_PLAN=\$DOCLING_PLAN"/u)
+  assert.match(check.run, /release-installation-smoke\.mjs/u)
+  assert.match(JSON.stringify(ubuntu), /verify-docling-runtime\.py/u)
+  const footprint = ubuntu.steps.find(step => step.name === "Measure installed image footprints")
+  assert.match(footprint.run, /docker image inspect/u)
+  assert.match(footprint.run, /--inodes/u)
+  assert.match(footprint.run, /host_image_reserve "\$1"/u)
+  assert.match(footprint.run, /\.inodes <= \.reserveInodes/u)
+  assert.match(footprint.run, /\.allocatedKiB <= \.reserveMiB \* 1024/u)
+  assert.doesNotMatch(footprint.run, /docker (?:pull|create|run|rm|system)|prune/u)
   for (const job of [lifecycle.jobs.ubuntu, lifecycle.jobs.centos]) {
     assert.deepEqual(job.strategy.matrix.edition, ["core", "full"])
     assert.equal(job["continue-on-error"], undefined)
@@ -128,6 +203,53 @@ test("installer platform jobs distinguish native scripts, distribution container
   assert.match(JSON.stringify(lifecycle.jobs.centos), /installer-centos-vm\.sh/u)
   assert.doesNotMatch(JSON.stringify([platforms, lifecycle]), /"(?:contents|packages)":"write"|docker push|gh release create|publish-release\.mjs|self-hosted/u)
 })
+
+for (const tag of ["v0.3.16", "v0.3.15"]) {
+  for (const scenario of ["matching", "missing", "duplicate", "wrong"]) {
+    test(`installer assets for ${tag} with a ${scenario} release version`, t => {
+      const directory = mkdtempSync(path.join(tmpdir(), "linksense-installer-tags-"))
+      t.after(() => rmSync(directory, { recursive: true, force: true }))
+      for (const version of ["v0.3.16", "v0.3.15"]) {
+        const asset = path.join(directory, version)
+        mkdirSync(asset)
+        const entry = `RELEASE_VERSION=${version}\n`
+        const identity = version === tag ? { matching: entry, missing: "", duplicate: entry.repeat(2), wrong: "RELEASE_VERSION=v0.3.12\n" }[scenario] : entry
+        const manifest = `${identity}RELEASE_GIT_COMMIT=${"a".repeat(40)}\nRELEASE_WORKFLOW_ID=https://github.com/example/repo/actions/runs/123\n`
+        writeFileSync(path.join(asset, "release-manifest.env"), manifest)
+        writeFileSync(path.join(asset, "SHA256SUMS"), `${createHash("sha256").update(manifest).digest("hex")}  release-manifest.env\n`)
+      }
+      const workflow = parse(readFileSync(path.join(root, ".github/workflows/installer-smoke.yml"), "utf8"))
+      const step = workflow.jobs.assets.steps.find(item => item.run?.includes("prepare-installer-test-assets.mjs"))
+      const result = spawnSync("bash", ["-c", `
+node() { local script=$1; shift; command node "$ROOT/$script" "$@"; }
+gh() {
+  case "$1:$2" in
+    api:*/releases/latest) echo v0.3.16 ;;
+    api:--paginate) [[ "$3" == */releases?per_page=* ]] || return 64; printf '%s\\n' v0.3.15 v0.3.16 v0.3.14 ;;
+    release:download) cp -R "$3" "$7" ;;
+    *) return 64 ;;
+  esac
+}
+${step.run}`], {
+        cwd: directory, encoding: "utf8", timeout: 10_000,
+        env: {
+          ROOT: root, PATH: `${path.dirname(process.execPath)}:/usr/bin:/bin`, GITHUB_SHA: "b".repeat(40),
+          GITHUB_REPOSITORY: "example/repo", VERSION: tag === "v0.3.16" ? tag : "",
+        },
+      })
+      assert.ifError(result.error)
+      if (scenario === "matching") {
+        assert.equal(result.status, 0, result.stderr)
+        assert.equal(JSON.parse(readFileSync(path.join(directory, "release-assets/installer-test.json"), "utf8")).version, "v0.3.16")
+        assert.ok(existsSync(path.join(directory, "previous-release-assets/release-manifest.env")))
+      } else {
+        assert.notEqual(result.status, 0, result.stderr)
+        assert.ok(result.stderr.includes(`RELEASE_VERSION=${tag}`), result.stderr)
+        assert.equal(existsSync(path.join(directory, "release-assets")), false)
+      }
+    })
+  }
+}
 
 test("root-run installation reports return to the runner user before upload, even after a failed smoke", () => {
   const lifecycle = parse(readFileSync(path.join(root, ".github/workflows/installer-smoke.yml"), "utf8"))
@@ -484,6 +606,7 @@ test("Docling import checks configure its RQ backend without accessing external 
   const { jobs } = parse(readFileSync(path.join(root, ".github/workflows/maintain-baselines.yml"), "utf8"))
   const smoke = jobs.build.steps.find((step) => step.name === "Verify the patched component entrypoint")
   assert.match(smoke.run, /docling\) docker run --rm --network none --env DOCLING_SERVE_ENG_KIND=rq --env DOCLING_SERVE_ENG_RQ_REDIS_URL=redis:\/\/127\.0\.0\.1:6379\/0/u)
+  assert.match(smoke.run.replaceAll("\\\n", ""), /--read-only --tmpfs \/tmp .*"\$IMAGE" - < deploy\/hardened\/verify-docling-runtime\.py/u)
 })
 
 test("publication requires all three agent runtimes in Core and Full on both native architectures", () => {

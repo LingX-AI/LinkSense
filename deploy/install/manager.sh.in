@@ -1,0 +1,88 @@
+#!/bin/sh
+# Fetch this launcher over HTTPS. It pins the exact archives for one release.
+set -eu
+umask 077
+LINKSENSE_MANAGER_LOCALE=${LC_ALL:-${LC_MESSAGES:-${LANG:-}}}
+fail() {
+  case "$1:${LINKSENSE_CLI_LANGUAGE:-$LINKSENSE_MANAGER_LOCALE}" in
+    sudo:en*) message='Install sudo or run the manager as root.' ;;
+    sudo:es*) message='Instale sudo o ejecute el gestor como root.' ;;
+    sudo:pt*) message='Instale o sudo ou execute o gerenciador como root.' ;;
+    sudo:fr*) message='Installez sudo ou exécutez le gestionnaire en tant que root.' ;;
+    sudo:ja*) message='sudo をインストールするか、root で管理ツールを実行してください。' ;;
+    sudo:*) message='请安装 sudo，或以 root 身份运行安装管理器。' ;;
+    *:en*) message='Manager verification or download failed. Check the source and retry.' ;;
+    *:es*) message='Error de descarga o verificación. Revise el origen y vuelva a intentarlo.' ;;
+    *:pt*) message='Falha no download ou na verificação. Confira a origem e tente novamente.' ;;
+    *:fr*) message='Échec du téléchargement ou de la vérification. Vérifiez la source et réessayez.' ;;
+    *:ja*) message='取得または検証に失敗しました。配布元を確認して再試行してください。' ;;
+    *) message='下载或验证安装管理器失败，请核对来源后重试。' ;;
+  esac
+  printf '[LS_MANAGER_%s] %s\n' "$1" "$message" >&2
+  exit 1
+}
+
+checksum() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    line=$(sha256sum "$1") || return 1
+  else
+    line=$(shasum -a 256 "$1") || return 1
+  fi
+  printf '%s\n' "${line%% *}"
+}
+
+fetch() {
+  curl --proto '=https' --proto-redir '=https' --tlsv1.2 --connect-timeout 10 --max-time 120 \
+    --max-filesize 8388608 --retry 2 --retry-max-time 150 -fsSL "$@" "$url" -o "$work/archive"
+}
+
+launch() {
+  if [ "$#" -eq 0 ] && [ "$os" = linux ] && [ -t 0 ] && [ -t 1 ] && [ "${TERM:-}" != dumb ] && [ "$(id -u)" -ne 0 ]; then
+    command -v sudo >/dev/null 2>&1 || fail sudo
+    export LINKSENSE_MANAGER_LOCALE
+    sudo --preserve-env=http_proxy,https_proxy,HTTP_PROXY,HTTPS_PROXY,ALL_PROXY,all_proxy,NO_PROXY,no_proxy,LINKSENSE_INSTALL_DIR,LINKSENSE_CLI_LANGUAGE,LINKSENSE_MANAGER_LOCALE,NO_COLOR,LINKSENSE_IMAGE_MIRROR,LINKSENSE_HUGGINGFACE_MIRRORS \
+      "$work/linksense-manager"
+  else
+    "$work/linksense-manager" "$@"
+  fi
+}
+
+# A piped launcher must reach the closing brace before it starts any work.
+{
+  case "$(uname -s)" in Linux) os=linux ;; Darwin) os=darwin ;; *) fail platform ;; esac
+  case "$(uname -m)" in x86_64|amd64) arch=amd64 ;; arm64|aarch64) arch=arm64 ;; *) fail architecture ;; esac
+  archive=linksense-manager-$os-$arch.tar.gz
+  origin=${LINKSENSE_MANAGER_ORIGIN:-https://linksense.org}
+  case "$origin" in
+    *[!A-Za-z0-9.:/-]*|https:///*|*/../*|*/..) fail origin ;;
+    https://?*) ;;
+    *) fail origin ;;
+  esac
+  root=@INDEX@
+  work=$(mktemp -d "${TMPDIR:-/tmp}/linksense-bootstrap.XXXXXXXX")
+  trap 'rm -r "$work"' EXIT
+  trap 'exit 130' HUP INT TERM
+  cat > "$work/sums" <<'SUMS'
+@CHECKSUMS@
+SUMS
+  [ "$(checksum "$work/sums")" = "$root" ] || fail digest
+  expected=$(awk -v file="$archive" '$2==file {print $1}' "$work/sums")
+  [ "${#expected}" = 64 ] || fail digest
+  url="${origin%/}/manager/$root/$archive"
+  status=0
+  fetch || status=$?
+  case "$status" in 0) ;; 16|92) fetch --http1.1 || fail download ;; *) fail download ;; esac
+  [ "$(checksum "$work/archive")" = "$expected" ] || fail digest
+  # Extract one regular byte stream into a fresh private path. Never unpack
+  # archive paths, links, modes or ownership onto the host.
+  tar -xOzf "$work/archive" linksense-manager > "$work/linksense-manager" || fail archive
+  [ -s "$work/linksense-manager" ] || fail archive
+  chmod 0700 "$work/linksense-manager"
+  # The manager owns cancellation and waits for data operations to finish.
+  trap ':' HUP INT TERM
+  if [ -t 1 ] && [ ! -t 0 ] && [ -r /dev/tty ]; then
+    launch "$@" < /dev/tty
+  else
+    launch "$@"
+  fi
+}

@@ -52,6 +52,7 @@ import { z } from "zod";
 import pRetry from "p-retry";
 import { Agent } from "undici";
 import { currentTaskRequestId } from "../lib/task-latency.js";
+import { fetchWithUndici } from "../lib/undici-fetch.js";
 
 const START_OPERATION_WAIT_LIMIT_MS = 60_000;
 const RUNNER_REQUEST_TIMEOUT_MS = 15_000;
@@ -627,7 +628,7 @@ export class RunnerClient {
 
   async prewarmWorker(ownerId: string): Promise<void> {
     try {
-      const response = await fetch(
+      const response = await fetchWithUndici(
         new URL("/workers/prewarm", this.config.runnerUrl),
         {
           method: "POST",
@@ -662,7 +663,7 @@ export class RunnerClient {
 
   async inspectPrewarmedConversation(conversationId: string, ownerId: string) {
     try {
-      const response = await fetch(
+      const response = await fetchWithUndici(
         new URL(
           `/conversations/${conversationId}/runtime/prewarm`,
           this.config.runnerUrl,
@@ -689,7 +690,7 @@ export class RunnerClient {
 
   async inspectRuntime(conversationId: string, ownerId: string, placement?: RuntimePlacement) {
     try {
-      const response = await fetch(
+      const response = await fetchWithUndici(
         new URL(
           `/conversations/${conversationId}/runtime`,
           this.config.runnerUrl,
@@ -1323,7 +1324,8 @@ export class RunnerClient {
   ): Promise<T> {
     const workspaceHeaders = await this.workspaceHeaders(pathname, options.ownerId, options.workspacePath, options.serviceSessionId);
     try {
-      const response = await fetch(new URL(pathname, this.config.runnerUrl), {
+      const request = options.coldStart ? fetchWithUndici : fetch;
+      const response = await request(new URL(pathname, this.config.runnerUrl), {
         method,
         headers: {
           authorization: `Bearer ${this.config.runnerSharedSecret}`,

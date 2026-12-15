@@ -1,7 +1,14 @@
 #!/bin/sh
 set -eu
+LINKSENSE_BOOTSTRAP_STARTED_EPOCH=$(date +%s)
+export LINKSENSE_BOOTSTRAP_STARTED_EPOCH
 if [ -n "${LINKSENSE_RELEASE_BASE_URL:-}" ]; then
   base=${LINKSENSE_RELEASE_BASE_URL%/}
+  case "$base" in
+    *[!A-Za-z0-9_./:\[\]-]*|https:///*) printf '%s\n' '[LS_HOST_invalid_config] LINKSENSE_RELEASE_BASE_URL' >&2; exit 64 ;;
+    https://?*) true ;;
+    *) printf '%s\n' '[LS_HOST_invalid_config] LINKSENSE_RELEASE_BASE_URL' >&2; exit 64 ;;
+  esac
 elif [ -n "${LINKSENSE_VERSION:-}" ]; then
   printf '%s' "$LINKSENSE_VERSION" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$' || {
     printf '%s\n' "LINKSENSE_VERSION must be a v-prefixed SemVer release." >&2
@@ -23,7 +30,12 @@ bootstrap_download() {
   esac
 }
 bootstrap_download "$base/install-core.sh" "$tmp/install-core.sh"
-if [ "${1:-}" != --check-network ] && [ "${LINKSENSE_AI_HARNESS:-codex}" != codex ] &&
+# Early releases ignored unknown arguments and would run a real installation.
+if [ "${1:-}" = --diagnose ] && ! grep -Eq '^[[:space:]]*--diagnose\)' "$tmp/install-core.sh"; then
+  printf '%s\n' '[LS_HOST_invalid_config] --diagnose' >&2
+  exit 64
+fi
+if [ "${1:-}" != --check-network ] && [ "${1:-}" != --diagnose ] && [ "${LINKSENSE_AI_HARNESS:-codex}" != codex ] &&
     ! grep -Fqx '# RESOURCE_AI_HARNESS_FORMAT=1' "$tmp/install-core.sh"; then
   case "${LINKSENSE_CLI_LANGUAGE:-${LANG:-zh-CN}}" in
     en*) message='This release does not support LINKSENSE_AI_HARNESS. Choose a release that supports your runtime, or use Codex.' ;;

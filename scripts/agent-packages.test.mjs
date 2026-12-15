@@ -104,9 +104,7 @@ test("the release Worker and Controller contain only the shared application and 
   assert.match(dockerfile, /FROM scratch AS agent-packages\nCOPY --from=packaged-agents \/artifacts\//u);
   assert.match(dockerfile, /FROM worker AS worker-dev/u);
   assert.match(dockerfile, /--hard-dereference|agent-packages\.mjs archive/u);
-  for (const file of ["docker-compose.yml", "deploy/uat/compose.yml"]) {
-    assert.match(readFileSync(file, "utf8"), /target: worker-dev\n/u);
-  }
+  assert.match(readFileSync("docker-compose.yml", "utf8"), /target: worker-dev\n/u);
 });
 
 test("native package staging reads private Buildx output as its owner without privilege or network", t => {

@@ -1,9 +1,9 @@
-# syntax=docker/dockerfile:1.7
+# syntax=docker/dockerfile:1.19
 ARG UPSTREAM_IMAGE=quay.io/docling-project/docling-serve-cpu:v1.40.0@sha256:b41479e52136ae0d0d9aeb1fa68fcb49f022393b3b6472a080c3d7359c7052b6
 FROM ghcr.io/astral-sh/uv:0.9.13 AS uv
-FROM ${UPSTREAM_IMAGE}
+FROM ${UPSTREAM_IMAGE} AS vendor
+FROM vendor AS patched
 USER 0
-COPY --from=uv /uv /usr/local/bin/uv
 # Core 2.108.0 is the version bundled with Serve 1.40.0 and keeps the
 # contextualized table-token and heading-context chunking fixes. RapidOCR 3.10.1
 # is a patch upgrade from the bundled 3.10.0 and normalizes 16-bit grayscale
@@ -12,7 +12,8 @@ COPY --from=uv /uv /usr/local/bin/uv
 # with unrelated Java dependencies. Defer its telemetry import so RQ can start
 # without Ray installed. Enrich RapidOCR's empty-result warning with non-content
 # page and image metadata so remaining conversion failures can be diagnosed.
-RUN --mount=type=bind,source=deploy/hardened/patch-docling-rq.py,target=/tmp/patch-docling-rq.py \
+RUN --mount=type=bind,from=uv,source=/uv,target=/usr/local/bin/uv \
+    --mount=type=bind,source=deploy/hardened/patch-docling-rq.py,target=/tmp/patch-docling-rq.py \
     --mount=type=bind,source=deploy/hardened/patch-docling-ocr-diagnostics.py,target=/tmp/patch-docling-ocr-diagnostics.py \
   printf '%s\n' 'docling-core==2.108.0 --hash=sha256:ffda59d5f497aa2cf4d9b17fc706ea89a9e160ca0fdc502560bb31980d9c9036' \
     'rapidocr==3.10.1 --hash=sha256:2ee479ab844a802aaffb22b8dd3ae05b5a5f73094578cfdd533c16bf8431a31d' \
@@ -21,4 +22,28 @@ RUN --mount=type=bind,source=deploy/hardened/patch-docling-rq.py,target=/tmp/pat
   && /opt/app-root/bin/python /tmp/patch-docling-rq.py /opt/app-root/src/docling_serve/otel_instrumentation.py \
   && /opt/app-root/bin/python /tmp/patch-docling-ocr-diagnostics.py /opt/app-root/lib64/python3.12/site-packages/docling/models/stages/ocr/rapid_ocr_model.py \
   && DOCLING_SERVE_ENG_KIND=rq DOCLING_SERVE_ENG_RQ_REDIS_URL=redis://127.0.0.1:6379/0 HF_HUB_OFFLINE=1 /opt/app-root/bin/python -c 'import importlib.metadata,importlib.util; import docling_serve.app; import docling_jobkit.orchestrators.rq.orchestrator; assert importlib.util.find_spec("ray") is None; assert importlib.metadata.version("rapidocr") == "3.10.1"'
+
+# Repack the pinned vendor filesystem so discarded files (including Ray) are
+# absent from downloads. Keep system files and models reusable across patches.
+FROM scratch
+COPY --from=vendor --exclude=opt/app-root / /
+COPY --from=patched --exclude=src/.cache /opt/app-root/ /opt/app-root/
+
+# LinkSense uses standard PDF layout, accurate TableFormer and RapidOCR.
+# Preserve both RapidOCR backends and the vendor's model metadata.
+ENV DOCLING_SERVE_ARTIFACTS_PATH=/opt/app-root/src/.cache/docling/models
+COPY --from=vendor ${DOCLING_SERVE_ARTIFACTS_PATH}/RapidOcr/ ${DOCLING_SERVE_ARTIFACTS_PATH}/RapidOcr/
+COPY --from=vendor ${DOCLING_SERVE_ARTIFACTS_PATH}/docling-project--docling-layout-heron/ ${DOCLING_SERVE_ARTIFACTS_PATH}/docling-project--docling-layout-heron/
+COPY --from=vendor --exclude=model_artifacts/tableformer/fast \
+    ${DOCLING_SERVE_ARTIFACTS_PATH}/docling-project--docling-models/ ${DOCLING_SERVE_ARTIFACTS_PATH}/docling-project--docling-models/
+
+ENV APP_ROOT=/opt/app-root HOME=/opt/app-root/src \
+    PATH=/opt/app-root/src/.local/bin/:/opt/app-root/src/bin:/opt/app-root/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+    BASH_ENV=/opt/app-root/bin/activate ENV=/opt/app-root/bin/activate \
+    PYTHONUNBUFFERED=1 PYTHONIOENCODING=utf-8 LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8 \
+    TESSDATA_PREFIX=/usr/share/tesseract/tessdata/ OMP_NUM_THREADS=4 LD_PRELOAD=/usr/local/lib/libmimalloc.so
+WORKDIR /opt/app-root/src
 USER 1001:0
+EXPOSE 5001
+ENTRYPOINT ["container-entrypoint"]
+CMD ["docling-serve", "run"]
