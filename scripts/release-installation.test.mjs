@@ -116,7 +116,7 @@ test("the installer checks the host before creating persistent state", async () 
   )
   assert.match(
     source,
-    /pull_release_images\n  verify_existing_volumes\n  write_and_activate_runtime_env\n  install_resources/u,
+    /pull_release_images\n  verify_existing_volumes\n  log_stage "Stage 5\/7: [^"\n]+"\n  write_and_activate_runtime_env\n  install_resources/u,
   )
   assert.match(source, /Required Full secret \$required_secret is missing/u)
   assert.match(
