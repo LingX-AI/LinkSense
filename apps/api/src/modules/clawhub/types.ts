@@ -479,6 +479,6 @@ export interface ClawHubClientOptions {
   maxAttempts?: number;
   maxRetryDelayMs?: number;
   fetcher?: typeof fetch;
-  sleep?: (delayMs: number) => Promise<void>;
+  sleep?: (delayMs: number, signal?: AbortSignal) => Promise<void>;
   random?: () => number;
 }
