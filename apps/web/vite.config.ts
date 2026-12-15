@@ -193,6 +193,13 @@ export default defineConfig({
   resolve: {
     alias: [
       { find: "@", replacement: path.resolve(import.meta.dirname, "./src") },
+      // PDF.js 6's modern build needs newer browser APIs than the web app.
+      // Use the upstream compatibility build together with its matching worker.
+      { find: /^pdfjs-dist$/u, replacement: "pdfjs-dist/legacy/build/pdf.mjs" },
+      {
+        find: /^pdfjs-dist\/web\/pdf_viewer\.mjs$/u,
+        replacement: "pdfjs-dist/legacy/web/pdf_viewer.mjs",
+      },
     ],
   },
   optimizeDeps: {

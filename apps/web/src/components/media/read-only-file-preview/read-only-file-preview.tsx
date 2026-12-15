@@ -49,14 +49,13 @@ import {
 
 if (typeof window !== "undefined") {
   pdfjs.GlobalWorkerOptions.workerSrc = new URL(
-    "pdfjs-dist/build/pdf.worker.min.mjs",
+    "pdfjs-dist/legacy/build/pdf.worker.min.mjs",
     import.meta.url
   ).toString()
 }
 
 const MAX_CSV_ROWS = 1_000
 const MAX_CSV_COLUMNS = 40
-const PDF_DOCUMENT_OPTIONS = Object.freeze({ isEvalSupported: false })
 
 /**
  * PDF.js performs rendering outside React and may surface a synchronous error
@@ -471,24 +470,21 @@ function PdfPreview({ content }: Readonly<{ content: Uint8Array }>) {
           onLoadSuccess={({ numPages }) => {
             setPageCount(numPages)
           }}
-          options={PDF_DOCUMENT_OPTIONS}
+          suspense={false}
         >
-          {Array.from(
-            { length: Math.max(pageCount, 1) },
-            (_, pageIndex) => (
-              <PdfPage
-                key={pageIndex + 1}
-                className="read-only-file-preview-pdf-page"
-                error={null}
-                pageNumber={pageIndex + 1}
-                renderAnnotationLayer={false}
-                renderTextLayer={false}
-                width={pageWidth}
-                onLoadError={handlePdfFailure}
-                onRenderError={handlePdfFailure}
-              />
-            )
-          )}
+          {Array.from({ length: Math.max(pageCount, 1) }, (_, pageIndex) => (
+            <PdfPage
+              key={pageIndex + 1}
+              className="read-only-file-preview-pdf-page"
+              error={null}
+              pageNumber={pageIndex + 1}
+              renderAnnotationLayer={false}
+              renderTextLayer={false}
+              width={pageWidth}
+              onLoadError={handlePdfFailure}
+              onRenderError={handlePdfFailure}
+            />
+          ))}
         </PdfDocument>
       </PdfPreviewErrorBoundary>
     </div>
