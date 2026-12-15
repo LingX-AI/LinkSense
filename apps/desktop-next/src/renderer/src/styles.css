@@ -2045,6 +2045,65 @@ dialog.confirm-dialog:is(.settings-discard, .provider-remove) button:focus-visib
   outline-offset: -2px;
   border-radius: var(--r-sm);
 }
+.capability-filters {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) min(42%, 152px);
+  gap: 8px;
+  padding-bottom: 10px;
+}
+.local-capabilities .settings-capability-summary {
+  min-height: 48px;
+  padding-block: 6px;
+}
+.local-capabilities .settings-refresh { margin-inline-start: auto; }
+.local-capabilities .capability-card {
+  overflow-anchor: none;
+  overscroll-behavior: contain;
+}
+.desktop-settings .capability-card .settings-row {
+  min-height: 56px;
+  padding: 8px 10px;
+  gap: 6px;
+  flex-wrap: nowrap;
+}
+.desktop-settings .capability-card .settings-copy {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.capability-name {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 0 8px;
+  overflow-wrap: anywhere;
+}
+.capability-name > span, .capability-empty {
+  color: var(--ls-muted);
+  font-size: 12px;
+}
+.capability-empty {
+  text-align: center;
+  padding: 16px 10px;
+}
+.desktop-settings .settings-copy > .capability-description {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+  line-height: 17px;
+}
+.desktop-settings .settings-copy > .capability-state {
+  font-size: 12px;
+  line-height: 17px;
+}
+.desktop-settings .capability-name .capability-state {
+  color: var(--ls-primary);
+}
+.desktop-settings .capability-card .settings-action { flex: none; }
+.desktop-settings .capability-unlink { width: 36px; height: 40px; flex: none; }
+.capability-review { overflow-wrap: anywhere; }
 .capability-search {
   display: flex;
   align-items: center;

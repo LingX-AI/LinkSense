@@ -21,7 +21,8 @@ import { createRequire } from 'node:module'
 import path from 'node:path'
 import { CoreClient, CoreError } from './core-client'
 import { closeDraftWindow, createQuitHandler, quitOnWindowClose, quitPrompt } from './quit'
-import { codexHomePath, runtimeHomePath } from './desktop-paths'
+import { capabilityPaths, codexHomePath, runtimeHomePath } from './desktop-paths'
+import { LocalCapabilities } from './local-capabilities'
 import {
   LinkSenseAuthClient,
   linkSenseAccountScope,
@@ -120,12 +121,7 @@ import {
   installArtifactProtocol,
   resolveArtifactPath,
 } from './artifact-host'
-import type {
-  CodexHostCapabilities,
-  Task,
-  CodexMcpServerSummary,
-  CodexSkillSummary,
-} from '../shared/protocol'
+import type { Task } from '../shared/protocol'
 
 let win: BrowserWindow | null = null
 let core: CoreClient | null = null
@@ -185,6 +181,8 @@ if (process.platform === 'win32') app.setAppUserModelId('org.linksense.desktop')
 
 // Allows isolated desktop integration tests without touching the user's Chats.
 if (process.env.LINKSENSE_DATA_DIR) app.setPath('userData', path.resolve(process.env.LINKSENSE_DATA_DIR))
+const capabilityDirs = capabilityPaths(app.getPath('userData'), app.getPath('home'))
+const localCapabilities = new LocalCapabilities(capabilityDirs, codexHost)
 
 protocol.registerSchemesAsPrivileged([artifactScheme(), projectFileScheme()])
 
@@ -460,7 +458,13 @@ function startCore(): CoreClient {
       ['codex', 'claude'].map(agent => [agent, {
         command: process.execPath,
         args: [path.join(__dirname, 'runtime-worker.js'), agent],
-        env: runtimeEnv,
+        env: {
+          ...runtimeEnv,
+          LINKSENSE_SOURCE_HOME: capabilityDirs.home,
+          ...(agent === 'codex'
+            ? { LINKSENSE_SOURCE_CODEX: capabilityDirs.codex }
+            : { CLAUDE_CONFIG_DIR: capabilityDirs.claude }),
+        },
       }]),
     )),
   ]
@@ -928,78 +932,27 @@ ipcMain.handle('file:reveal', async (_event, task: unknown, reference: unknown) 
   shell.showItemInFolder(file.path)
 })
 
-const record = (value: unknown): Record<string, unknown> =>
-  value != null && typeof value === 'object' ? (value as Record<string, unknown>) : {}
+ipcMain.handle('codex:capabilities', (event, projectPath: unknown) => {
+  assertBrowserSender(event)
+  return localCapabilities.list(typeof projectPath === 'string' && path.isAbsolute(projectPath) ? projectPath : null)
+})
 
-const list = (value: unknown): unknown[] => (Array.isArray(value) ? value : [])
-
-async function collectCodexPages(method: string, params: Record<string, unknown>): Promise<{ data: unknown[] }> {
-  const data: unknown[] = []
-  const cursors = new Set<string>()
-  let cursor: string | null = null
-  do {
-    const result = record(await codexHost.request(method, { ...params, cursor }))
-    data.push(...list(result.data))
-    cursor = typeof result.nextCursor === 'string' ? result.nextCursor : null
-    if (cursor && cursors.has(cursor)) throw new Error(`${method} returned a repeated cursor`)
-    if (cursor) cursors.add(cursor)
-  } while (cursor)
-  return { data }
-}
-
-ipcMain.handle('codex:capabilities', async (_event, projectPath: unknown) => {
-  const cwds = typeof projectPath === 'string' && projectPath ? [projectPath] : []
-  const calls = await Promise.allSettled([
-    codexHost.request('skills/list', { cwds, forceReload: true }),
-    collectCodexPages('mcpServerStatus/list', { detail: 'toolsAndAuthOnly' }),
-    codexHost.request('app/installed', { forceRefresh: false }),
-  ])
-  const errors = calls.flatMap((result) =>
-    result.status === 'rejected' ? [result.reason instanceof Error ? result.reason.message : String(result.reason)] : [],
-  )
-
-  const skillsResult = calls[0].status === 'fulfilled' ? record(calls[0].value) : {}
-  const skills: CodexSkillSummary[] = list(skillsResult.data).flatMap((entryValue) =>
-    list(record(entryValue).skills).map((skillValue) => {
-      const skill = record(skillValue)
-      return {
-        name: typeof skill.name === 'string' ? skill.name : '',
-        description: typeof skill.description === 'string' ? skill.description : '',
-        path: typeof skill.path === 'string' ? skill.path : '',
-        enabled: skill.enabled !== false,
-        pluginId: typeof skill.pluginId === 'string' ? skill.pluginId : null,
-      }
-    }),
-  )
-
-  const mcpResult = calls[1].status === 'fulfilled' ? record(calls[1].value) : {}
-  const mcpServers: CodexMcpServerSummary[] = list(mcpResult.data).map((serverValue) => {
-    const server = record(serverValue)
-    return {
-      name: typeof server.name === 'string' ? server.name : '',
-      pluginId: typeof server.pluginId === 'string' ? server.pluginId : null,
-      status: typeof server.runtimeStatus === 'string' ? server.runtimeStatus : 'notStarted',
-      toolCount: Object.keys(record(server.tools)).length,
+for (const channel of ['codex:capability-enabled', 'codex:capability-linked']) {
+  ipcMain.handle(channel, async (event, id: unknown, value: unknown) => {
+    assertBrowserSender(event)
+    if (typeof id !== 'string' || id.length > 128 || typeof value !== 'boolean') throw new Error('INVALID_CAPABILITY')
+    try {
+      if (channel === 'codex:capability-enabled') await localCapabilities.setEnabled(id, value)
+      else await localCapabilities.setLinked(id, value)
+    } catch {
+      throw new Error('CAPABILITY_UPDATE_FAILED')
     }
+    // Reopen empty drafts only. In-flight turns keep their original permissions.
+    await core?.request('agent.refresh_model_drafts', {}).catch(() => {
+      console.warn('[main] Unable to refresh draft capabilities')
+    })
   })
-  const appsResult = calls[2].status === 'fulfilled' ? record(calls[2].value) : {}
-  const capability: CodexHostCapabilities = {
-    skills,
-    mcpServers,
-    appCount: list(appsResult.apps).length,
-    errors,
-  }
-  return capability
-})
-
-ipcMain.handle('codex:skill-enabled', async (_event, pathValue: unknown, enabled: unknown) => {
-  if (typeof pathValue !== 'string' || typeof enabled !== 'boolean') throw new Error('Invalid skill update')
-  const result = await codexHost.request<{ effectiveEnabled?: unknown }>('skills/config/write', {
-    path: pathValue,
-    enabled,
-  })
-  return result.effectiveEnabled === true
-})
+}
 
 ipcMain.handle('model-providers:get', event => {
   assertBrowserSender(event)

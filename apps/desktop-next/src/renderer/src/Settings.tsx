@@ -1,10 +1,9 @@
-import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type {
   Agent,
   AgentId,
   AgentStatus,
-  CodexHostCapabilities,
   LinkSenseConnectionState,
   ThemePreference,
 } from '../../shared/protocol'
@@ -17,7 +16,8 @@ import { ConnectionSettings } from './ConnectionSettings'
 import { SettingsSection } from './SettingsSection'
 import { ComputerAccessSettings } from './ComputerAccess'
 import { WindowsSandboxSettings } from './WindowsSandboxSettings'
-import { BotIcon, BoxesIcon, ChevronDownIcon } from 'lucide-react'
+import { BotIcon } from 'lucide-react'
+import { LocalCapabilitySettings } from './LocalCapabilitySettings'
 import { GeneralSettings } from './GeneralSettings'
 import { AccountSettings } from './AccountSettings'
 import { InlineEditor } from './InlineEditor'
@@ -79,10 +79,6 @@ export function Settings({
     if (status?.state === 'ready') return t('settings.localProviders.ready')
     return t('settings.localProviders.installed')
   }
-  const [capabilities, setCapabilities] = useState<CodexHostCapabilities | null>(null)
-  const [capabilityError, setCapabilityError] = useState<string | null>(null)
-  const [loadingCapabilities, setLoadingCapabilities] = useState(false)
-  const [changingCapability, setChangingCapability] = useState<string | null>(null)
   const [connection, setConnection] = useState<LinkSenseConnectionState | null>(null)
   const [connectionError, setConnectionError] = useState<string | null>(null)
   const pageRef = useRef<HTMLDivElement>(null)
@@ -115,37 +111,6 @@ export function Settings({
     if (category !== 'general' || !scope) setGeneralEditor(false)
     pageRef.current?.scrollTo(0, 0)
   }, [category, scope])
-
-  const refreshCapabilities = useCallback(async () => {
-    setLoadingCapabilities(true)
-    setCapabilityError(null)
-    try {
-      setCapabilities(await window.linksense.codexCapabilities(projectPath))
-    } catch (error) {
-      setCapabilityError(error instanceof Error ? error.message : String(error))
-    } finally {
-      setLoadingCapabilities(false)
-    }
-  }, [projectPath])
-
-  useEffect(() => {
-    if (category !== 'device' || !agents.some((agent) => agent.id === 'codex' && agent.available)) return
-    const timer = window.setTimeout(() => void refreshCapabilities(), 0)
-    return () => window.clearTimeout(timer)
-  }, [agents, category, refreshCapabilities])
-
-  const mutate = async (key: string, action: () => Promise<unknown>) => {
-    setChangingCapability(key)
-    setCapabilityError(null)
-    try {
-      await action()
-      await refreshCapabilities()
-    } catch (error) {
-      setCapabilityError(error instanceof Error ? error.message : String(error))
-    } finally {
-      setChangingCapability(null)
-    }
-  }
 
   return (
     <div className={`settings-page desktop-settings${inline ? ' has-inline-editor' : ''}`} ref={pageRef}>
@@ -289,104 +254,8 @@ export function Settings({
             </div>
           </SettingsSection>
 
-          {agents.some(agent => agent.id === 'codex' && agent.available) && (
-            <SettingsSection
-              id="settings-codex-host-heading"
-              icon={BoxesIcon}
-              title={t('settings.codexCapabilities.heading')}
-              description={t('settings.codexCapabilities.description')}
-            >
-              {capabilityError && <div className="settings-inline-error" role="alert">{capabilityError}</div>}
-              <div className="settings-card">
-                <div className="settings-capability-summary">
-                  {capabilities && (
-                    <div className="capability-summary" aria-label={t('settings.codexCapabilities.summaryAria')}>
-                      <span>{t('settings.codexCapabilities.skills', { count: capabilities.skills.length })}</span>
-                      <span>{t('settings.codexCapabilities.mcpServers', { count: capabilities.mcpServers.length })}</span>
-                      <span>{t('settings.codexCapabilities.apps', { count: capabilities.appCount })}</span>
-                    </div>
-                  )}
-                  <button
-                    type="button"
-                    className="settings-action"
-                    disabled={loadingCapabilities || changingCapability !== null}
-                    aria-busy={loadingCapabilities}
-                    onClick={() => void refreshCapabilities()}
-                  >
-                    {loadingCapabilities && <span className="settings-action-spinner" aria-hidden="true" />}
-                    {t('settings.codexCapabilities.refresh')}
-                  </button>
-                </div>
-                {capabilities && capabilities.skills.length > 0 && (
-                  <details className="capability-details">
-                    <summary>
-                      {t('settings.codexCapabilities.skillsHeading', {
-                        count: capabilities.skills.length,
-                      })}
-                      <ChevronDownIcon size={16} aria-hidden="true" />
-                    </summary>
-                    <div className="capability-card">
-                      {capabilities.skills.map((skill) => (
-                        <div className="settings-row provider-row" key={skill.path}>
-                          <div className="settings-copy">
-                            <strong>${skill.name}</strong>
-                            <span>{skill.description}</span>
-                            {skill.pluginId && <span className="capability-source">{skill.pluginId}</span>}
-                          </div>
-                          <button
-                            type="button"
-                            role="switch"
-                            className={`settings-switch${skill.enabled ? ' is-on' : ''}`}
-                            aria-label={skill.name}
-                            aria-checked={skill.enabled}
-                            disabled={changingCapability !== null}
-                            onClick={() => void mutate(
-                              `skill:${skill.path}`,
-                              () => window.linksense.setCodexSkillEnabled(skill.path, !skill.enabled),
-                            )}
-                          >
-                            <span className="settings-switch-knob" />
-                          </button>
-                        </div>
-                      ))}
-                    </div>
-                  </details>
-                )}
-                {capabilities && capabilities.mcpServers.length > 0 && (
-                  <details className="capability-details">
-                    <summary>
-                      {t('settings.codexCapabilities.mcpHeading', {
-                        count: capabilities.mcpServers.length,
-                      })}
-                      <ChevronDownIcon size={16} aria-hidden="true" />
-                    </summary>
-                    <div className="capability-card">
-                      {capabilities.mcpServers.map((server) => (
-                        <div className="settings-row" key={server.name}>
-                          <div className="settings-copy">
-                            <strong>{server.name}</strong>
-                            <span>
-                              {t('settings.codexCapabilities.tools', {
-                                count: server.toolCount,
-                              })}
-                              {server.pluginId ? ` · ${server.pluginId}` : ''}
-                            </span>
-                          </div>
-                          <span className="provider-status">{server.status}</span>
-                        </div>
-                      ))}
-                    </div>
-                  </details>
-                )}
-              </div>
-              {capabilities && capabilities.errors.length > 0 && (
-                <div className="settings-inline-error">
-                  {t('settings.codexCapabilities.loadErrors', {
-                    errors: capabilities.errors.join(' · '),
-                  })}
-                </div>
-              )}
-            </SettingsSection>
+          {category === 'device' && agents.some(agent => agent.id === 'codex' && agent.available) && (
+            <LocalCapabilitySettings key={projectPath} projectPath={projectPath} />
           )}
         </div>
         <div className="settings-panel" id="settings-panel-updates" hidden={category !== 'updates'}>

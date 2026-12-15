@@ -106,6 +106,27 @@ swift test --package-path native/permission-guide --disable-xctest --force-resol
   -Xswiftc -Xfrontend -Xswiftc -disable-cross-import-overlays
 ```
 
+### Global skills and MCP
+
+In **Settings → Device & permissions**, filter by source or search for a skill or
+MCP server. Discovery is read-only. Import applies to new local Codex sessions,
+including empty drafts. Existing sessions retain their current connections.
+
+- Skills are discovered in user skill folders, including `~/.agents/skills`,
+  `~/.codex/skills` and `~/.claude/skills`. LinkSense groups aliases by real
+  directory and creates a symbolic link (a junction on Windows) in its private
+  Codex home. Changes to the original skill are shared.
+- MCP sources include `~/.mcp.json`, Codex `config.toml`, Claude Code
+  `~/.claude.json`, Cursor `mcp.json` and Gemini CLI `settings.json`. Only
+  approved user-level stdio and Streamable HTTP entries are loaded. LinkSense
+  stores a reference and fingerprint per server. Changes to that entry pause
+  loading until you unlink and import it again. OAuth sessions stay with the
+  original client.
+
+Use the switch to pause an import or unlink to remove it from LinkSense. Both
+leave the source intact. Run `node scripts/local-capabilities-gui-smoke.mjs`
+after building to exercise this flow with an isolated home and local MCP fixture.
+
 ## Implemented slice
 
 - Isolated `CODEX_HOME` and runtime home under the desktop userData directory.

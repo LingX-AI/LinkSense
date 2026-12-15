@@ -93,8 +93,10 @@ export class CodexDriver implements NativeDriver {
   private cancelRequested = false
   private approvals = new Map<string, AbortController>()
   private sink: RuntimeSink
-  constructor(sink: RuntimeSink) {
+  private readonly linkedMcp?: () => Promise<ObjectValue>
+  constructor(sink: RuntimeSink, linkedMcp?: () => Promise<ObjectValue>) {
     this.sink = sink
+    this.linkedMcp = linkedMcp
   }
   async open(p: OpenParams) {
     this.cwd = p.cwd
@@ -153,14 +155,16 @@ export class CodexDriver implements NativeDriver {
       delete this.values.model
       delete this.values.thought_level
     }
+    const servers = await this.linkedMcp?.() ?? {}
     const opened = await this.rpc.request(
       p.sessionId ? 'thread/resume' : 'thread/start',
       {
         ...(p.sessionId ? { threadId: p.sessionId } : {}),
         cwd: p.cwd,
-        ...(p.browserMcpUrl || p.computerMcpUrl
+        ...(p.browserMcpUrl || p.computerMcpUrl || Object.keys(servers).length
           ? {
               config: {
+                ...servers,
                 ...(p.browserMcpUrl
                   ? { 'mcp_servers.linksense_browser': { url: p.browserMcpUrl } }
                   : {}),

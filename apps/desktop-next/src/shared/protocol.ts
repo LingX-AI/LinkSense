@@ -105,26 +105,31 @@ export interface AvailableCommand {
   _meta?: Record<string, unknown>
 }
 
-export interface CodexSkillSummary {
+export type CapabilitySource = 'global' | 'codex' | 'claude' | 'cursor' | 'gemini' | 'trae' | 'pi' | 'opencode' | 'project' | 'builtin' | 'local'
+export interface LocalCapability {
+  id: string
   name: string
-  description: string
-  path: string
-  enabled: boolean
-  pluginId: string | null
+  sources: CapabilitySource[]
+  state: 'installed' | 'available' | 'linked' | 'conflict' | 'missing' | 'changed' | 'unsupported'
 }
 
-export interface CodexMcpServerSummary {
-  name: string
-  pluginId: string | null
-  status: string
-  toolCount: number
+export interface CodexSkillSummary extends LocalCapability {
+  description: string
+  enabled: boolean | null
+}
+
+export interface CodexMcpServerSummary extends LocalCapability {
+  detail: string
+  toolCount: number | null
+  status?: string
+  enabled?: boolean
 }
 
 export interface CodexHostCapabilities {
   skills: CodexSkillSummary[]
   mcpServers: CodexMcpServerSummary[]
   appCount: number
-  errors: string[]
+  incomplete: boolean
 }
 
 export type ComputerGuideResult = 'granted' | 'closed' | 'failed' | 'busy' | 'blocked'
@@ -462,7 +467,8 @@ export interface LinkSenseApi {
   revealProjectFile(taskId: string, reference: ProjectFileReference): Promise<void>
   /** Inventory from the public Codex App Server used by the official desktop host. */
   codexCapabilities(projectPath?: string | null): Promise<CodexHostCapabilities>
-  setCodexSkillEnabled(path: string, enabled: boolean): Promise<boolean>
+  setLocalCapabilityEnabled(id: string, enabled: boolean): Promise<void>
+  setLocalCapabilityLinked(id: string, linked: boolean): Promise<void>
   windowsSandboxStatus(): Promise<WindowsSandboxStatus>
   setupWindowsSandbox(): Promise<WindowsSandboxStatus>
   computerStatus(): Promise<ComputerStatus>

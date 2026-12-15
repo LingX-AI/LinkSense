@@ -171,8 +171,12 @@ const api: LinkSenseApi = {
     return ipcRenderer.invoke('codex:capabilities', projectPath)
   },
 
-  setCodexSkillEnabled(path, enabled) {
-    return ipcRenderer.invoke('codex:skill-enabled', path, enabled) as Promise<boolean>
+  setLocalCapabilityEnabled(id, enabled) {
+    return ipcRenderer.invoke('codex:capability-enabled', id, enabled)
+  },
+
+  setLocalCapabilityLinked(id, linked) {
+    return ipcRenderer.invoke('codex:capability-linked', id, linked)
   },
 
   windowsSandboxStatus: () => ipcRenderer.invoke('codex:windows-sandbox-status'),
@@ -181,6 +185,7 @@ const api: LinkSenseApi = {
   computerStatus() {
     return ipcRenderer.invoke('computer:status')
   },
+
 
   computerOpenPermissionGuide(request) {
     return ipcRenderer.invoke('computer:open-permission-guide', request)

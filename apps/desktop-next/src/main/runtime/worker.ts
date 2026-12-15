@@ -2,6 +2,8 @@ import { createInterface } from 'node:readline'
 import { randomUUID } from 'node:crypto'
 import { CodexDriver } from './codex'
 import { ClaudeDriver } from './claude'
+import { resolveClaudeBinary } from '../claude-binary'
+import { mcpConfigForSession } from '../local-mcp'
 import {
   array,
   object,
@@ -22,6 +24,15 @@ delete process.env.LINKSENSE_BROWSER_HOST
 delete process.env.LINKSENSE_BROWSER_SECRET
 delete process.env.LINKSENSE_COMPUTER_BIN
 delete process.env.LINKSENSE_COMPUTER_HOME
+const { LINKSENSE_SOURCE_HOME: home, LINKSENSE_SOURCE_CODEX: codex, LINKSENSE_DATA_DIR: dataDir } = process.env
+delete process.env.LINKSENSE_SOURCE_HOME
+delete process.env.LINKSENSE_SOURCE_CODEX
+if (provider === 'claude' && home) {
+  const binary = resolveClaudeBinary({ home })
+  if (binary) process.env.LINKSENSE_CLAUDE_BIN = binary
+  else delete process.env.LINKSENSE_CLAUDE_BIN
+}
+const linkedMcp = home && codex && dataDir ? () => mcpConfigForSession({ home, codex, dataDir }) : undefined
 let sequence = 0
 const pending = new Map<
   string,
@@ -68,7 +79,7 @@ const sink: RuntimeSink = {
     }),
 }
 const driver: NativeDriver =
-  provider === 'codex' ? new CodexDriver(sink) : new ClaudeDriver(sink)
+  provider === 'codex' ? new CodexDriver(sink, linkedMcp) : new ClaudeDriver(sink)
 const lines = createInterface({ input: process.stdin })
 lines.on('line', (line) => {
   let m: Record<string, unknown>
