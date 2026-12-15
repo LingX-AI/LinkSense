@@ -2,6 +2,8 @@ import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { z } from 'zod'
 import { claudeHostOptions } from '../agent-host-profiles.ts'
+import { OutputTiming } from './output-timing.ts'
+import { outputSampleEvent, outputTokenCountSchema, thinkingOutputEvent, turnOutputEvent } from '../../shared/output-sample.ts'
 import {
   query,
   type Query,
@@ -42,6 +44,11 @@ const sessionSettings = z.object({
   applied: z.object({ model: z.string().optional(), effort: z.string().nullish() }),
   effective: z.object({ env: z.object({ CLAUDE_CODE_EFFORT_LEVEL: z.string().optional() }).optional() }).optional(),
 })
+const contextUsageSummary = z.object({
+  totalTokens: z.int().nonnegative(),
+  rawMaxTokens: z.int().positive(),
+})
+const CONTEXT_SUMMARY_DEADLINE_MS = 2_000
 
 class InputQueue implements AsyncIterable<SDKUserMessage> {
   private queued: SDKUserMessage[] = []
@@ -80,7 +87,13 @@ export class ClaudeDriver implements NativeDriver {
     reject: (e: Error) => void
   } | null = null
   private cancelled = false
+  private contextRevision = 0
+  private contextSampling: Promise<void> | null = null
+  private queuedContextRevision: number | null = null
   private failure: Error | null = null
+  private readonly outputTiming = new OutputTiming()
+  private stepOutputTokens: number | null = null
+  private completedOutputTokens = 0
   private taskTools = new Map<string, string>()
   private taskKinds = new Map<string, string>()
   private sink: RuntimeSink
@@ -212,6 +225,7 @@ export class ClaudeDriver implements NativeDriver {
       availableCommands: init.commands,
     })
     this.emitConfig()
+    if (p.sessionId) this.sampleContextUsage()
     return { sessionId: this.sessionId }
   }
   private async readSelection() {
@@ -258,6 +272,10 @@ export class ClaudeDriver implements NativeDriver {
     const { choices, current } = claudeModelChoices(this.models, string(this.values.model))
     const model = choices.find(row => row.value === current)
     const levels = model?.supportedEffortLevels?.filter(level => !this.fixedEffort || level === this.values.thought_level)
+    const mode = string(this.values.mode)
+    const permission = mode === 'plan' ? 'read-only'
+      : mode === 'bypassPermissions' || mode === 'bypass-permissions' ? 'full-access'
+      : mode === 'manual' ? 'default' : mode
     this.sink.config([
       selectOption(
         'model',
@@ -281,21 +299,20 @@ export class ClaudeDriver implements NativeDriver {
         'mode',
         'Permissions',
         'mode',
-        string(this.values.mode) || 'default',
+        permission,
         [
+          { value: 'read-only', name: 'Read only' },
           { value: 'default', name: 'Ask for approval' },
-          { value: 'acceptEdits', name: 'Accept edits' },
-          { value: 'plan', name: 'Plan' },
-          { value: 'bypassPermissions', name: 'Bypass permissions' },
+          { value: 'full-access', name: 'Full access' },
         ],
       ),
     ])
   }
   async configure(id: string, value: unknown) {
-    if (this.pending) throw new Error('Message is running')
     if (id === 'model') {
       if (!this.models.some((m) => m.value === value))
         throw new Error('Unknown Claude model')
+      this.contextRevision++
       await this.sdk!.setModel(string(value))
     } else if (id === 'mode')
       await this.sdk!.setPermissionMode(this.permissionMode(string(value)))
@@ -316,7 +333,11 @@ export class ClaudeDriver implements NativeDriver {
   async prompt(blocks: ObjectValue[]): Promise<ObjectValue> {
     if (this.failure) throw this.failure
     if (this.pending) throw new Error('A message is already running')
+    this.contextRevision++
     this.parts.clear()
+    this.outputTiming.reset()
+    this.stepOutputTokens = null
+    this.completedOutputTokens = 0
     this.cancelled = false
     this.streamMessageId = ''
     const content = blocks.flatMap<ObjectValue>((b) =>
@@ -352,6 +373,39 @@ export class ClaudeDriver implements NativeDriver {
     })
     return completion
   }
+  private sampleContextUsage() {
+    const sdk = this.sdk
+    if (!sdk || typeof sdk.getContextUsage !== 'function') return
+    const revision = this.contextRevision
+    if (this.contextSampling) {
+      this.queuedContextRevision = revision
+      return
+    }
+    const deadline = performance.now() + CONTEXT_SUMMARY_DEADLINE_MS
+    // Summary uses the native observation without extra token-counting calls.
+    // The SDK cannot abort this request; allow one in flight and ignore late results.
+    this.contextSampling = Promise.resolve()
+      .then(() => sdk.getContextUsage({ detail: 'summary' }))
+      .then(summary => {
+        if (this.sdk !== sdk || this.contextRevision !== revision || performance.now() > deadline) return
+        const parsed = contextUsageSummary.safeParse(summary)
+        if (parsed.success) {
+          this.sink.event('context.usage', {
+            usedTokens: parsed.data.totalTokens,
+            modelContextWindow: parsed.data.rawMaxTokens,
+          }, this.sessionId)
+        }
+      })
+      .catch(() => {
+        // A CLI that rejects context summaries still completes the turn normally.
+      })
+      .finally(() => {
+        this.contextSampling = null
+        const queued = this.queuedContextRevision
+        this.queuedContextRevision = null
+        if (this.sdk === sdk && queued === this.contextRevision) this.sampleContextUsage()
+      })
+  }
   private put(key: string, part: Part) {
     this.parts.set(key, part)
     this.sink.part(key, part)
@@ -372,6 +426,10 @@ export class ClaudeDriver implements NativeDriver {
           continue
         }
         if (m.type === 'system') {
+          if (m.subtype === 'thinking_tokens' && this.pending && !this.cancelled) {
+            const estimatedTokens = outputTokenCountSchema.safeParse(m.estimated_tokens).data
+            if (estimatedTokens) this.sink.event(thinkingOutputEvent, { estimatedTokens })
+          }
           if (m.subtype === 'init') {
             this.sessionId = string(m.session_id) || this.sessionId
             if (typeof m.model === 'string')
@@ -462,6 +520,7 @@ export class ClaudeDriver implements NativeDriver {
             modelUsage: m.modelUsage,
             cost: m.total_cost_usd,
           })
+          if (this.pending && !this.cancelled && !m.is_error) this.sampleContextUsage()
           if (m.is_error && !this.cancelled)
             this.pending?.reject(
               new Error(
@@ -480,14 +539,36 @@ export class ClaudeDriver implements NativeDriver {
       }
       throw new Error('Claude runtime stream closed')
     } catch (error) {
+      this.contextRevision++
       this.failure = error instanceof Error ? error : new Error(String(error))
       this.pending?.reject(this.failure)
       this.pending = null
     }
   }
+  private reportOutput(usage: unknown): void {
+    if (!this.pending || this.cancelled) return
+    const latest = outputTokenCountSchema.safeParse(object(usage).output_tokens).data
+    if (latest === undefined || latest <= (this.stepOutputTokens ?? 0)) return
+    const outputTokens = this.completedOutputTokens + latest
+    if (!Number.isSafeInteger(outputTokens)) return
+    this.stepOutputTokens = latest
+    this.sink.event(turnOutputEvent, { outputTokens })
+  }
   private stream(event: ObjectValue) {
-    if (event.type === 'message_start')
+    if (event.type === 'message_start') {
       this.streamMessageId = string(object(event.message).id)
+      this.outputTiming.reset()
+      this.stepOutputTokens = null
+    }
+    if (event.type === 'message_delta') this.reportOutput(event.usage)
+    if (event.type === 'message_stop') {
+      const sample = this.outputTiming.finish(this.stepOutputTokens)
+      if (this.pending && !this.cancelled) {
+        this.completedOutputTokens += this.stepOutputTokens ?? 0
+        if (sample) this.sink.event(outputSampleEvent, sample)
+      }
+      this.stepOutputTokens = null
+    }
     const key = `${this.streamMessageId}:${event.index}`
     if (event.type === 'content_block_start') {
       const b = object(event.content_block)
@@ -501,6 +582,7 @@ export class ClaudeDriver implements NativeDriver {
     if (event.type === 'content_block_delta') {
       const delta = object(event.delta),
         part = this.parts.get(key)
+      if (this.pending && !this.cancelled && (delta.text || delta.thinking || delta.partial_json)) this.outputTiming.output()
       if (
         (part?.type === 'text' || part?.type === 'thought') &&
         (delta.type === 'text_delta' || delta.type === 'thinking_delta')
@@ -555,10 +637,13 @@ export class ClaudeDriver implements NativeDriver {
   }
   async cancel() {
     this.cancelled = true
+    this.contextRevision++
     await this.sdk?.interrupt()
   }
   close() {
     this.input.close()
-    this.sdk?.close()
+    const sdk = this.sdk
+    this.sdk = null
+    sdk?.close()
   }
 }

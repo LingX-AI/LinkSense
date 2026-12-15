@@ -2,6 +2,8 @@ import { createRequire } from 'node:module'
 import { z } from 'zod'
 import { magpieFailureSchema } from '../../shared/model-providers.ts'
 import { JsonRpcProcess } from './json-rpc.ts'
+import { OutputTiming } from './output-timing.ts'
+import { outputSampleEvent, outputTokenCountSchema, turnOutputEvent } from '../../shared/output-sample.ts'
 import { codexApproval } from './approval.ts'
 import { computerPreapprovedTools, computerTools } from '../computer-tools.ts'
 import {
@@ -85,6 +87,7 @@ export class CodexDriver implements NativeDriver {
   private rpc: JsonRpcProcess | null = null
   private threadId = ''
   private turnId = ''
+  private turnStarted: Promise<void> | null = null
   private cwd = ''
   private values: ObjectValue = {}
   // Only user choices are persisted by Core. Automatic fallbacks on other models are temporary.
@@ -93,6 +96,9 @@ export class CodexDriver implements NativeDriver {
   private models: ObjectValue[] = []
   private skills: ObjectValue[] = []
   private parts = new Map<string, Part>()
+  private readonly outputTiming = new OutputTiming()
+  private lastOutputTotal = 0
+  private turnOutputBaseline: number | null = null
   private children = new Set<string>()
   private pending: {
     resolve: (v: ObjectValue) => void
@@ -122,6 +128,7 @@ export class CodexDriver implements NativeDriver {
     const modelConfig = resolved.data
     const serverArgs = [
       'app-server',
+      '--enable', 'step_model_switching',
       ...modelConfig.args.flatMap((arg) => ['-c', arg]),
     ]
     this.rpc = new JsonRpcProcess(
@@ -275,6 +282,20 @@ export class CodexDriver implements NativeDriver {
             : {}),
     }
   }
+  private displayedPermissionMode(): string {
+    const configured = string(this.values.mode)
+    if (configured === 'agent') return 'auto'
+    if (configured && configured !== 'provider-default') return configured
+
+    // Resumed sessions can inherit a native policy. Report its matching menu
+    // item without replacing the sandbox or approval parameters for that thread.
+    const sandbox = object(this.defaultPolicy.sandboxPolicy)
+    const approval = this.defaultPolicy.approvalPolicy
+    if (sandbox.type === 'readOnly') return 'read-only'
+    if (sandbox.type === 'workspaceWrite' && approval === 'on-request') return 'auto'
+    if (sandbox.type === 'dangerFullAccess' && approval === 'never') return 'full-access'
+    return 'provider-default'
+  }
   private emitConfig() {
     const selected = this.model()
     const efforts = array(selected.supportedReasoningEfforts)
@@ -304,9 +325,8 @@ export class CodexDriver implements NativeDriver {
         'mode',
         'Permissions',
         'mode',
-        string(this.values.mode) || 'provider-default',
+        this.displayedPermissionMode(),
         [
-          { value: 'provider-default', name: 'Session defaults' },
           { value: 'read-only', name: 'Read only' },
           { value: 'auto', name: 'Ask for approval' },
           { value: 'full-access', name: 'Full access' },
@@ -315,7 +335,6 @@ export class CodexDriver implements NativeDriver {
     ])
   }
   async configure(id: string, value: unknown) {
-    if (this.pending) throw new Error('Message is running')
     if (id === 'model' && !this.models.some((m) => m.id === value))
       throw new Error('Unknown Codex model')
     if (
@@ -341,11 +360,41 @@ export class CodexDriver implements NativeDriver {
     this.values[id] = value
     if (id === 'thought_level') this.explicitEffort = string(value)
     if (id === 'model') this.values.thought_level = this.resolveEffort()
+    // Only model settings support live publication. Permission changes are
+    // sent through the next turn/start, preserving pending approval decisions.
+    if (id !== 'mode') await this.updateLiveModelSettings()
     this.emitConfig()
+  }
+  private async updateLiveModelSettings() {
+    const turn = this.pending
+    if (!turn || !this.rpc || this.cancelRequested) return
+    if (!this.turnId && this.turnStarted) {
+      let timer: ReturnType<typeof setTimeout> | undefined
+      try {
+        await Promise.race([
+          this.turnStarted,
+          new Promise<void>(resolve => { timer = setTimeout(resolve, 4_000) }),
+        ])
+      } finally {
+        clearTimeout(timer)
+      }
+    }
+    const turnId = this.turnId
+    if (!turnId || this.pending !== turn || this.cancelRequested) return
+    // Publish the pair to the exact turn. An incompatible model or a turn
+    // that ends during the update still uses the saved choices on the next turn.
+    await this.rpc.request('turn/settings/update', {
+      threadId: this.threadId,
+      turnId,
+      model: this.values.model,
+      ...(this.values.thought_level ? { effort: this.values.thought_level } : {}),
+    }, 8_000).catch(() => undefined)
   }
   async prompt(blocks: ObjectValue[]): Promise<ObjectValue> {
     if (this.pending) throw new Error('A message is already running')
     this.parts.clear()
+    this.outputTiming.reset()
+    this.turnOutputBaseline = null
     this.turnId = ''
     this.cancelRequested = false
     const input = blocks.flatMap<ObjectValue>((b) =>
@@ -376,7 +425,7 @@ export class CodexDriver implements NativeDriver {
     // turn/start uses SandboxPolicy, while thread/start uses SandboxMode.
     const { sandbox: _sandbox, ...turnOptions } = options
     void _sandbox
-    void this.rpc!.request('turn/start', {
+    this.turnStarted = this.rpc!.request('turn/start', {
       threadId: this.threadId,
       input,
       ...turnOptions,
@@ -506,6 +555,7 @@ export class CodexDriver implements NativeDriver {
         })
       this.pending = null
       this.turnId = ''
+      this.turnStarted = null
       this.abortRequests()
     }
     if (method === 'item/started' || method === 'item/completed')
@@ -517,12 +567,14 @@ export class CodexDriver implements NativeDriver {
     ) {
       const key = string(p.itemId),
         thought = method !== 'item/agentMessage/delta',
-        old = this.parts.get(key)
+        old = this.parts.get(key),
+        delta = string(p.delta)
+      if (delta && this.pending && p.turnId === this.turnId) this.outputTiming.output()
       const part: Part = {
         type: thought ? 'thought' : 'text',
         text:
           (old?.type === 'text' || old?.type === 'thought' ? old.text : '') +
-          string(p.delta),
+          delta,
         message_id: key,
         ...(old && '_meta' in old ? { _meta: old._meta } : {}),
       }
@@ -534,8 +586,23 @@ export class CodexDriver implements NativeDriver {
       if (old?.type === 'tool_call')
         this.put(key, { ...old, output: (old.output || '') + string(p.delta) })
     }
-    if (method === 'thread/tokenUsage/updated')
+    if (method === 'thread/tokenUsage/updated') {
       this.sink.event('usage.updated', p)
+      const usage = object(p.tokenUsage)
+      const total = object(usage.total).outputTokens
+      if (typeof total === 'number' && Number.isSafeInteger(total) && total > this.lastOutputTotal) {
+        this.lastOutputTotal = total
+        if (this.pending && p.turnId === this.turnId) {
+          const outputTokens = outputTokenCountSchema.safeParse(object(usage.last).outputTokens).data
+          if (outputTokens !== undefined && outputTokens <= total) {
+            this.turnOutputBaseline ??= total - outputTokens
+            this.sink.event(turnOutputEvent, { outputTokens: total - this.turnOutputBaseline })
+          }
+          const sample = this.outputTiming.finish(outputTokens)
+          if (sample) this.sink.event(outputSampleEvent, sample)
+        }
+      }
+    }
     if (method === 'turn/plan/updated') this.sink.event('plan.updated', p)
   }
   private put(key: string, part: Part) {

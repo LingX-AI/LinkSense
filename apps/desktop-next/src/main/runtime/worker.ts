@@ -80,6 +80,7 @@ const sink: RuntimeSink = {
 }
 const driver: NativeDriver =
   provider === 'codex' ? new CodexDriver(sink, linkedMcp) : new ClaudeDriver(sink)
+let configuration = Promise.resolve()
 const lines = createInterface({ input: process.stdin })
 lines.on('line', (line) => {
   let m: Record<string, unknown>
@@ -119,12 +120,18 @@ lines.on('line', (line) => {
         }
         return driver.open(p as unknown as OpenParams)
       }
-      case 'session.configure':
-        await driver.configure(string(p.id), p.value)
+      case 'session.configure': {
+        // Keep settings in RPC order while the current prompt can keep streaming.
+        const update = configuration.then(() => driver.configure(string(p.id), p.value))
+        configuration = update.catch(() => undefined)
+        await update
         return {}
+      }
       case 'turn.start':
+        await configuration
         return driver.prompt(array(p.input))
       case 'turn.steer':
+        await configuration
         if (!driver.steer) throw new Error('STEER_UNAVAILABLE')
         await driver.steer(string(p.text))
         return { accepted: true }

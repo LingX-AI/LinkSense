@@ -40,23 +40,33 @@ struct NativeClient {
     closed: tokio::sync::watch::Receiver<bool>,
 }
 impl NativeClient {
-    async fn request(&self, method: &str, params: Value) -> Result<Value, String> {
+    fn request(
+        &self,
+        method: &str,
+        params: Value,
+    ) -> impl std::future::Future<Output = Result<Value, String>> {
         let (tx, rx) = oneshot::channel();
         self.dispatch(method, params, tx);
-        rx.await.map_err(|_| "native runtime exited".to_string())?
+        async move { rx.await.map_err(|_| "native runtime exited".to_string())? }
     }
 
-    fn dispatch(&self, method: &str, params: Value, reply: oneshot::Sender<Result<Value, String>>) {
+    fn dispatch(
+        &self,
+        method: &str,
+        params: Value,
+        reply: oneshot::Sender<Result<Value, String>>,
+    ) -> String {
         let id = new_id();
         self.pending.lock().unwrap().insert(id.clone(), reply);
         if *self.closed.borrow()
             || self
                 .tx
-                .send(json!({"id": id, "method": method, "params": params}))
+                .send(json!({"id": &id, "method": method, "params": params}))
                 .is_err()
         {
             self.pending.lock().unwrap().remove(&id);
         }
+        id
     }
 }
 
@@ -212,11 +222,8 @@ impl Connection {
             result = self.serve_native(&client, commands, cancels, &mut queued, refreshing) => result,
             _ = closed.changed() => Err("native runtime exited".to_string()),
         };
-        for job in queued {
-            self.finish(
-                self.new_live(job.assistant_message_id),
-                Err("native runtime exited before queued message could run".into()),
-            );
+        for work in queued {
+            self.abandon_work(work, "native runtime exited before queued message could run");
         }
         for (_, key) in requests.lock().unwrap().drain() {
             self.ctx.forget_elicitation(&key);
@@ -242,7 +249,7 @@ impl Connection {
         client: &NativeClient,
         commands: &mut mpsc::UnboundedReceiver<Command>,
         cancels: &mut mpsc::UnboundedReceiver<()>,
-        queued: &mut VecDeque<Job>,
+        queued: &mut VecDeque<PromptWork>,
         refreshing: bool,
     ) -> Result<WorkerExit, String> {
         // ACP adapter IDs are not assumed to be native provider IDs. Migrating to a
@@ -293,18 +300,35 @@ impl Connection {
             };
             match cmd {
                 Command::RefreshDraft => return Ok(WorkerExit::RefreshDraft),
-                Command::Prompt(job) => {
+                Command::Prompt(work) => {
+                    let Some(job) = self.start_work(work) else {
+                        continue;
+                    };
                     while cancels.try_recv().is_ok() {}
-                    let input = self.build_prompt_for(&job, &key)?;
+                    let input = match self.build_prompt_for(&job, &key) {
+                        Ok(input) => input,
+                        Err(error) => {
+                            self.finish(self.new_live(job.assistant_message_id), Err(error));
+                            continue;
+                        }
+                    };
                     let mut live = Live::new(job.assistant_message_id.clone());
                     live.cursor_agent = Some(key.clone());
                     *self.live.lock().unwrap() = Some(live);
                     let prompt = client.request("turn.start", json!({"input":input}));
                     tokio::pin!(prompt);
                     let mut cancel_deadline: Option<tokio::time::Instant> = None;
+                    let mut pending_settings = VecDeque::new();
                     let result = loop {
                         tokio::select! {
                             result = &mut prompt => break result,
+                            _ = async {
+                                if let Some(setting) = pending_settings.front_mut() {
+                                    setting.await;
+                                }
+                            }, if !pending_settings.is_empty() => {
+                                pending_settings.pop_front();
+                            },
                             Some(()) = cancels.recv() => {
                                 if let Some(l) = self.live.lock().unwrap().as_mut() { l.cancelled = true; }
                                 // Cancellation must not await a response on the prompt reader.
@@ -326,7 +350,11 @@ impl Connection {
                                         client.dispatch("turn.steer", json!({"text":text}), reply);
                                     }
                                 }
-                                Some(Command::SetConfig{reply,..}) => { let _ = reply.send(Err("Wait for the active message to finish before changing runtime settings".into())); },
+                                Some(Command::SetConfig { config_id, value, reply }) => {
+                                    if let Some(setting) = self.start_native_config(client, config_id, value, reply) {
+                                        pending_settings.push_back(Box::pin(setting));
+                                    }
+                                }
                                 // A prompt won the race with settings. Never interrupt or replay it.
                                 Some(Command::RefreshDraft) => {},
                                 Some(Command::Announce) => { self.status("ready",None); self.emit_config(); },
@@ -343,6 +371,10 @@ impl Connection {
                             }),
                         );
                     }
+                    // Commit settings in request order before starting a queued turn.
+                    while let Some(setting) = pending_settings.pop_front() {
+                        setting.await;
+                    }
                 }
                 Command::Steer { reply, .. } => {
                     let _ = reply.send(Err("STEER_UNAVAILABLE".into()));
@@ -352,23 +384,10 @@ impl Connection {
                     value,
                     reply,
                 } => {
-                    let result = tokio::time::timeout(
-                        Duration::from_secs(25),
-                        client.request("session.configure", json!({"id":config_id,"value":value})),
-                    )
-                    .await
-                    .map_err(|_| "native runtime configuration timed out".to_string())
-                    .and_then(|r| r)
-                    .map(|_| ());
-                    if result.is_ok() {
-                        let _ = self.ctx.store.set_config_value(
-                            &self.task_id,
-                            &self.agent,
-                            &config_id,
-                            &value,
-                        );
+                    if let Some(setting) = self.start_native_config(client, config_id, value, reply)
+                    {
+                        setting.await;
                     }
-                    let _ = reply.send(result);
                 }
                 Command::Announce => {
                     self.status("ready", None);
@@ -376,6 +395,52 @@ impl Connection {
                 }
             }
         }
+    }
+
+    fn start_native_config<'a>(
+        &'a self,
+        client: &'a NativeClient,
+        config_id: String,
+        value: Value,
+        mut reply: oneshot::Sender<Result<(), String>>,
+    ) -> Option<impl std::future::Future<Output = ()> + 'a> {
+        if reply.is_closed() {
+            return None;
+        }
+        let (response, answer) = oneshot::channel();
+        // Dispatch before awaiting so the worker receives the control requests in order.
+        let request_id = client.dispatch(
+            "session.configure",
+            json!({"id":config_id,"value":value}),
+            response,
+        );
+        let answer = tokio::time::timeout(Duration::from_secs(25), answer);
+        Some(async move {
+            let result = tokio::select! {
+                biased;
+                _ = reply.closed() => None,
+                response = answer => Some(match response {
+                    Ok(Ok(value)) => value.map(|_| ()),
+                    Ok(Err(_)) => Err("native runtime exited".into()),
+                    Err(_) => Err("native runtime configuration timed out".into()),
+                }),
+            };
+            client.pending.lock().unwrap().remove(&request_id);
+            let Some(result) = result else { return };
+            if reply.is_closed() {
+                return;
+            }
+            if result.is_ok() {
+                if let Err(error) =
+                    self.ctx
+                        .store
+                        .set_config_value(&self.task_id, &self.agent, &config_id, &value)
+                {
+                    warn!("persist config value: {error:#}");
+                }
+            }
+            let _ = reply.send(result);
+        })
     }
 
     fn on_native(&self, method: &str, p: Value) {
@@ -456,6 +521,158 @@ impl Connection {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn answer(client: &NativeClient, request: &Value, result: Result<Value, String>) {
+        client
+            .pending
+            .lock()
+            .unwrap()
+            .remove(request["id"].as_str().unwrap())
+            .unwrap()
+            .send(result)
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn native_settings_apply_during_a_turn_and_finish_before_the_next_prompt() {
+        let (out, mut notices) = mpsc::unbounded_channel();
+        let ctx = Arc::new(Ctx {
+            store: Store::in_memory().unwrap(),
+            out: crate::rpc::Outbound(out),
+            agents: AgentPool::default(),
+            projectless_dir: String::new(),
+            permissions: Mutex::default(),
+            elicitations: Mutex::default(),
+        });
+        let task = ctx
+            .store
+            .create_task(None, "Settings during a turn")
+            .unwrap();
+        ctx.store
+            .set_config_value(&task.id, "codex", "mode", &json!("full-access"))
+            .unwrap();
+        let prompt = |text: &str| {
+            let turn = ctx
+                .store
+                .append_turn(
+                    &task.id,
+                    "codex",
+                    &[Part::Text {
+                        text: text.into(),
+                        meta: None,
+                        message_id: None,
+                    }],
+                    None,
+                )
+                .unwrap()
+                .unwrap();
+            Command::Prompt(PromptWork::Sent(Job {
+                user_message_id: turn.user_message_id,
+                assistant_message_id: turn.assistant_message_id,
+            }))
+        };
+        let conn = Connection {
+            ctx: ctx.clone(),
+            task_id: task.id.clone(),
+            agent: "codex".into(),
+            cwd: String::new(),
+            live: Arc::default(),
+            options: Arc::default(),
+            loading: Arc::default(),
+        };
+        let (wire, mut requests) = mpsc::unbounded_channel();
+        let (_closed, closed) = tokio::sync::watch::channel(false);
+        let client = NativeClient {
+            tx: wire,
+            pending: Arc::default(),
+            closed,
+        };
+        let (commands, mut incoming) = mpsc::unbounded_channel();
+        let (cancel, mut cancels) = mpsc::unbounded_channel();
+        let mut queued = VecDeque::new();
+        let simulation = async {
+            let config = |id: &str, value: &str| {
+                let (reply, result) = oneshot::channel();
+                commands
+                    .send(Command::SetConfig {
+                        config_id: id.into(),
+                        value: json!(value),
+                        reply,
+                    })
+                    .unwrap();
+                result
+            };
+            let choices = || ctx.store.config_values(&task.id, "codex").unwrap();
+            let opened = requests.recv().await.unwrap();
+            assert_eq!(opened["method"], "session.open");
+            assert_eq!(opened["params"]["config"], json!({}));
+            answer(&client, &opened, Ok(json!({"sessionId":"conversation"})));
+            commands.send(prompt("first turn")).unwrap();
+            let first = requests.recv().await.unwrap();
+            assert_eq!(first["method"], "turn.start");
+
+            let mut model = config("model", "alternate");
+            let change = tokio::select! {
+                change = requests.recv() => change.unwrap(),
+                result = &mut model => panic!("Live model change was not forwarded: {result:?}"),
+            };
+            assert_eq!(change["method"], "session.configure");
+            assert_eq!(change["params"], json!({"id":"model","value":"alternate"}));
+            answer(&client, &change, Ok(json!({})));
+            assert_eq!(model.await.unwrap(), Ok(()));
+            assert!(choices().contains(&("model".into(), json!("alternate"))));
+            assert!(conn.live.lock().unwrap().is_some());
+
+            drop(config("mode", "full-access"));
+            let rejected = config("mode", "read-only");
+            let mode = requests.recv().await.unwrap();
+            assert_eq!(mode["params"], json!({"id":"mode","value":"read-only"}));
+            answer(&client, &mode, Err("provider rejected the mode".into()));
+            assert!(rejected.await.unwrap().is_err());
+            assert!(choices().contains(&("mode".into(), json!("full-access"))));
+
+            let earlier = config("thought_level", "high");
+            let later = config("thought_level", "low");
+            let high = requests.recv().await.unwrap();
+            let low = requests.recv().await.unwrap();
+            assert_eq!(high["params"], json!({"id":"thought_level","value":"high"}));
+            assert_eq!(low["params"], json!({"id":"thought_level","value":"low"}));
+
+            // A settings request waiting for its provider still leaves cancellation available.
+            cancel.send(()).unwrap();
+            assert_eq!(requests.recv().await.unwrap()["method"], "turn.cancel");
+            commands.send(prompt("next turn")).unwrap();
+            commands.send(Command::Announce).unwrap();
+            while !notices.recv().await.unwrap().contains("agent.config") {}
+            answer(&client, &low, Ok(json!({})));
+            answer(&client, &first, Ok(json!({"stopReason":"cancelled"})));
+            while !notices.recv().await.unwrap().contains("chat.done") {}
+            assert!(
+                requests.try_recv().is_err(),
+                "a prompt overtook pending settings"
+            );
+            assert!(!choices().iter().any(|(id, _)| id == "thought_level"));
+
+            answer(&client, &high, Ok(json!({})));
+            assert_eq!(earlier.await.unwrap(), Ok(()));
+            assert_eq!(later.await.unwrap(), Ok(()));
+            let next = requests.recv().await.unwrap();
+            assert_eq!(next["method"], "turn.start");
+            assert!(choices().contains(&("thought_level".into(), json!("low"))));
+            answer(&client, &next, Ok(json!({"stopReason":"end_turn"})));
+            while !notices.recv().await.unwrap().contains("chat.done") {}
+            drop(commands);
+        };
+        let (result, ()) = tokio::time::timeout(Duration::from_secs(5), async {
+            tokio::join!(
+                conn.serve_native(&client, &mut incoming, &mut cancels, &mut queued, false),
+                simulation
+            )
+        })
+        .await
+        .expect("native worker and fixture stopped responding");
+        assert!(matches!(result, Ok(WorkerExit::Closed)));
+    }
 
     #[test]
     fn managed_clis_scope_the_selection_to_the_matching_worker() {

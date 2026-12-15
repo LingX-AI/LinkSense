@@ -74,14 +74,14 @@ export class JsonRpcProcess {
     if (!this.failure && this.child.stdin.writable)
       this.child.stdin.write(`${JSON.stringify(value)}\n`)
   }
-  request(method: string, params: unknown = {}): Promise<ObjectValue> {
+  request(method: string, params: unknown = {}, timeoutMs = 60_000): Promise<ObjectValue> {
     if (this.failure) return Promise.reject(this.failure)
     const id = ++this.counter
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pending.delete(id)
         reject(new Error(`${method} timed out`))
-      }, 60_000)
+      }, timeoutMs)
       this.pending.set(id, { resolve, reject, timer })
       this.send({ id, method, params })
     })

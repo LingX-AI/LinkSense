@@ -1,20 +1,23 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { setImmediate } from 'node:timers/promises'
 import { JsonRpcProcess } from '../src/main/runtime/json-rpc.ts'
 import { CodexDriver, providerModelChoices } from '../src/main/runtime/codex.ts'
 import { ClaudeDriver } from '../src/main/runtime/claude.ts'
 import { childAgents } from '../src/renderer/src/runtimePresentation.ts'
-import { questionForm, type RuntimeSink } from '../src/main/runtime/protocol.ts'
+import { array, object, questionForm, type RuntimeSink } from '../src/main/runtime/protocol.ts'
 import type { Part } from '../src/shared/protocol.ts'
+import type { ObjectValue } from '../src/main/runtime/protocol.ts'
 
 function harness() {
   const parts = new Map<string, Part>(),
     events: { type: string; data: unknown }[] = [],
-    requests: unknown[] = []
+    requests: unknown[] = [],
+    configs: unknown[][] = []
   const sink: RuntimeSink = {
     part: (k, p) => parts.set(k, p),
     event: (type, data) => events.push({ type, data }),
-    config: () => {},
+    config: (options) => { configs.push(options) },
     request: async (m, p) => {
       requests.push({ m, p })
       return {
@@ -24,7 +27,7 @@ function harness() {
       }
     },
   }
-  return { parts, events, requests, sink }
+  return { parts, events, requests, configs, sink }
 }
 test('full duplex RPC dispatches server requests even when their IDs collide with client requests', async () => {
   const received: unknown[] = []
@@ -84,6 +87,35 @@ test('Codex reconciles streaming text with authoritative completion and preserve
   assert.ok(h.events.some((e) => e.type === 'provider.unknown'))
 })
 
+test('Codex measures one native usage sample after output and ignores duplicate snapshots', async () => {
+  const h = harness()
+  const driver = new CodexDriver(h.sink)
+  const runtime = driver as unknown as {
+    threadId: string
+    rpc: { request(): Promise<unknown> }
+    receive(message: unknown): void
+  }
+  runtime.threadId = 'thread'
+  runtime.rpc = { request: async () => ({ turn: { id: 'turn' } }) }
+  const completion = driver.prompt([{ type: 'text', text: 'Test' }])
+  const receive = (method: string, params: ObjectValue) =>
+    runtime.receive({ method, params: { threadId: 'thread', ...params } })
+  receive('turn/started', { turn: { id: 'turn' } })
+  receive('thread/tokenUsage/updated', { turnId: 'previous', tokenUsage: { last: { outputTokens: 17 }, total: { outputTokens: 30 } } })
+  receive('item/agentMessage/delta', { turnId: 'turn', itemId: 'output', delta: 'Actual content' })
+  const usage = { turnId: 'turn', tokenUsage: { last: { outputTokens: 20 }, total: { outputTokens: 50 } } }
+  receive('thread/tokenUsage/updated', usage)
+  receive('thread/tokenUsage/updated', usage)
+  receive('turn/completed', { turn: { id: 'turn', status: 'completed' } })
+  await completion
+  const samples = h.events.filter(event => event.type === 'model.output.measured')
+  assert.equal(samples.length, 1)
+  assert.equal(object(samples[0].data).outputTokens, 20)
+  assert.ok(Number(object(samples[0].data).decodeMs) > 0)
+  assert.deepEqual(h.events.filter(event => event.type === 'model.output.tokens').map(event => event.data),
+    [{ outputTokens: 20 }])
+})
+
 test('Codex steers only a live turn, without restarting or interrupting it', async () => {
   const { sink } = harness()
   const driver = new CodexDriver(sink)
@@ -121,6 +153,141 @@ test('Codex steers only a live turn, without restarting or interrupting it', asy
   assert.deepEqual(await completion, { stopReason: 'end_turn' })
   await assert.rejects(driver.steer('late'))
   assert.deepEqual(calls.map(call => call.method), ['turn/start', 'turn/steer', 'turn/steer'])
+})
+
+function runningCodex(liveStatus: 'applied' | 'targetUnavailable' | 'unsupported' = 'applied') {
+  const { sink, configs } = harness()
+  const driver = new CodexDriver(sink)
+  const calls: { method: string; params: ObjectValue }[] = []
+  let count = 0
+  const runtime = driver as unknown as {
+    threadId: string
+    values: ObjectValue
+    defaultPolicy: ObjectValue
+    models: ObjectValue[]
+    rpc: { request(method: string, params: ObjectValue): Promise<ObjectValue> }
+    receive(message: unknown): void
+  }
+  runtime.threadId = 'thread'
+  runtime.values = { model: 'deepseek', thought_level: 'high', mode: 'auto' }
+  runtime.models = [
+    { id: 'deepseek', supportedReasoningEfforts: [{ reasoningEffort: 'high' }], defaultReasoningEffort: 'high' },
+    { id: 'gpt', supportedReasoningEfforts: [{ reasoningEffort: 'medium' }, { reasoningEffort: 'low' }], defaultReasoningEffort: 'medium' },
+  ]
+  runtime.rpc = {
+    async request(method, params) {
+      calls.push({ method, params })
+      if (method === 'turn/start') return { turn: { id: 'turn-' + ++count } }
+      if (method === 'turn/settings/update' && liveStatus === 'unsupported') throw new Error('This live update is unavailable')
+      return { status: liveStatus }
+    },
+  }
+  return {
+    calls, configs, driver, runtime,
+    finish() {
+      runtime.receive({
+        method: 'turn/completed',
+        params: { threadId: 'thread', turn: { id: 'turn-' + count, status: 'completed' } },
+      })
+    },
+  }
+}
+
+test('Codex only advertises explicit permission modes and preserves a resumed thread’s inherited policy', async () => {
+  const { calls, configs, driver, finish, runtime } = runningCodex()
+  const workspacePolicy = { type: 'workspaceWrite', writableRoots: ['/fixture'], networkAccess: false }
+  runtime.defaultPolicy = { approvalPolicy: 'on-request', sandboxPolicy: workspacePolicy }
+  await driver.configure('mode', 'provider-default')
+  const mode = configs.at(-1)?.map(object).find(option => option.id === 'mode')
+  assert.equal(mode?.currentValue, 'auto')
+  assert.deepEqual(array(mode?.options).map(option => option.value), ['read-only', 'auto', 'full-access'])
+  const first = driver.prompt([])
+  assert.deepEqual(calls.at(-1)?.params.sandboxPolicy, workspacePolicy)
+  assert.equal(calls.at(-1)?.params.approvalPolicy, 'on-request')
+  finish()
+  await first
+
+  runtime.defaultPolicy = { approvalPolicy: 'never', sandboxPolicy: { type: 'externalSandbox' } }
+  await driver.configure('mode', 'provider-default')
+  assert.equal(configs.at(-1)?.map(object).find(option => option.id === 'mode')?.currentValue, 'provider-default')
+})
+
+test('Codex publishes the selected model and its effort during the same turn and keeps new permissions for the next turn', async () => {
+  const { driver, calls, finish } = runningCodex()
+  const prompt = [{ type: 'text', text: 'Start' }]
+  const first = driver.prompt(prompt)
+  // A change made before turn/start has been acknowledged must use its exact ID.
+  await driver.configure('model', 'gpt')
+  await driver.configure('thought_level', 'low')
+  await driver.configure('mode', 'full-access')
+  assert.deepEqual(calls.slice(1), [
+    { method: 'turn/settings/update', params: { threadId: 'thread', turnId: 'turn-1', model: 'gpt', effort: 'medium' } },
+    { method: 'turn/settings/update', params: { threadId: 'thread', turnId: 'turn-1', model: 'gpt', effort: 'low' } },
+  ])
+  assert.equal(calls[0].params.model, 'deepseek')
+  assert.equal(calls[0].params.approvalPolicy, 'on-request')
+  finish()
+  await first
+  const second = driver.prompt(prompt)
+  assert.deepEqual(calls.at(-1)?.params, {
+    threadId: 'thread', input: prompt,
+    model: 'gpt', effort: 'low', approvalPolicy: 'never', sandboxPolicy: { type: 'dangerFullAccess' },
+  })
+  finish()
+  await second
+})
+
+test('a rejected or completed live Codex target still uses the valid selection on the next turn', async () => {
+  for (const status of ['unsupported', 'targetUnavailable'] as const) {
+    const { driver, calls, finish } = runningCodex(status)
+    const first = driver.prompt([])
+    await assert.rejects(driver.configure('model', 'unlisted'), /Unknown Codex model/)
+    await driver.configure('model', 'gpt')
+    assert.equal(calls.length, 2)
+    finish()
+    await first
+    const second = driver.prompt([])
+    assert.equal(calls.at(-1)?.params.model, 'gpt')
+    assert.equal(calls.at(-1)?.params.effort, 'medium')
+    finish()
+    await second
+  }
+})
+
+test('Claude changes model, effort and permission mode on the current streaming query', async () => {
+  const h = harness()
+  const driver = new ClaudeDriver(h.sink)
+  const calls: unknown[][] = []
+  const d = driver as unknown as {
+    sdk: unknown
+    values: ObjectValue
+    models: ObjectValue[]
+    consume(): Promise<void>
+  }
+  d.values = { model: 'sonnet' }
+  d.models = [
+    { value: 'sonnet', displayName: 'Sonnet', supportedEffortLevels: ['medium'] },
+    { value: 'opus', displayName: 'Opus', supportedEffortLevels: ['medium', 'high'] },
+  ]
+  d.sdk = {
+    async setModel(value: unknown) { calls.push(['model', value]) },
+    async applyFlagSettings(value: unknown) { calls.push(['settings', value]) },
+    async setPermissionMode(value: unknown) { calls.push(['permission', value]) },
+    async *[Symbol.asyncIterator]() { yield { type: 'result', subtype: 'success' } },
+  }
+  const first = driver.prompt([{ type: 'text', text: 'Start' }])
+  await driver.configure('model', 'opus')
+  await driver.configure('thought_level', 'high')
+  await driver.configure('mode', 'read-only')
+  const mode = h.configs.at(-1)?.map(object).find(option => option.id === 'mode')
+  assert.equal(mode?.currentValue, 'read-only')
+  assert.deepEqual(array(mode?.options).map(option => option.value), ['read-only', 'default', 'full-access'])
+  await driver.configure('mode', 'full-access')
+  assert.deepEqual(calls, [
+    ['model', 'opus'], ['settings', { effortLevel: 'high' }], ['permission', 'plan'], ['permission', 'bypassPermissions'],
+  ])
+  await d.consume()
+  assert.equal((await first).stopReason, 'end_turn')
 })
 test('Codex collaboration counts actual child threads, not the spawn/wait tool calls', () => {
   const h = harness(),
@@ -270,6 +437,159 @@ test('Claude background shell tasks are not counted as child Agents', async () =
   assert.equal(children[0].id, 'tool')
   assert.equal(children[0].status, 'completed')
 })
+test('Claude results trigger one native context summary without waiting for it to resolve', async () => {
+  const h = harness()
+  const driver = new ClaudeDriver(h.sink)
+  const reading = Promise.withResolvers<unknown>()
+  const endStream = Promise.withResolvers<void>()
+  const detailModes: string[] = []
+  const d = driver as unknown as {
+    sdk: AsyncIterable<unknown> & { getContextUsage(options: { detail: string }): Promise<unknown> }
+    consume(): Promise<void>
+  }
+  d.sdk = {
+    getContextUsage(options) {
+      detailModes.push(options.detail)
+      return reading.promise
+    },
+    async *[Symbol.asyncIterator]() {
+      yield { type: 'stream_event', event: { type: 'message_start', message: { id: 'first', usage: { output_tokens: 1 } } } }
+      yield { type: 'system', subtype: 'thinking_tokens', estimated_tokens: 5, estimated_tokens_delta: 5 }
+      yield { type: 'stream_event', event: { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'Hi.' } } }
+      yield { type: 'stream_event', event: { type: 'message_delta', usage: { output_tokens: 9 } } }
+      yield { type: 'stream_event', event: { type: 'message_delta', usage: { output_tokens: 9 } } }
+      yield { type: 'stream_event', event: { type: 'message_stop' } }
+      yield { type: 'assistant', message: { id: 'first', content: [{ type: 'text', text: 'Hi.' }] } }
+      yield { type: 'stream_event', event: { type: 'message_start', message: { id: 'second' } } }
+      yield { type: 'stream_event', event: { type: 'message_delta', usage: { output_tokens: 5 } } }
+      yield { type: 'stream_event', event: { type: 'message_stop' } }
+      yield { type: 'result', usage: { input_tokens: 52 }, modelUsage: { sonnet: { inputTokens: 52 } } }
+      await endStream.promise
+    },
+  }
+  const result = driver.prompt([{ type: 'text', text: 'Hi' }])
+  const stream = d.consume()
+  try {
+    assert.deepEqual(await result, {
+      stopReason: 'end_turn',
+      _meta: { usage: { input_tokens: 52 }, modelUsage: { sonnet: { inputTokens: 52 } } },
+    })
+    assert.deepEqual(detailModes, ['summary'])
+    const sample = h.events.find(event => event.type === 'model.output.measured')
+    assert.equal(object(sample?.data).outputTokens, 9)
+    assert.ok(Number(object(sample?.data).decodeMs) > 0)
+    assert.deepEqual(h.events.filter(event => event.type === 'model.output.tokens').map(event => event.data),
+      [{ outputTokens: 9 }, { outputTokens: 14 }])
+    assert.deepEqual(h.events.filter(event => event.type === 'model.thinking.tokens').map(event => event.data),
+      [{ estimatedTokens: 5 }])
+    assert.equal(h.events.some(event => event.type === 'context.usage'), false)
+    reading.resolve({ totalTokens: 1000, rawMaxTokens: 200_000, categories: [{ name: 'system prompt' }] })
+    await setImmediate()
+    const updates = h.events.filter(event => event.type === 'context.usage')
+    assert.deepEqual(updates, [{ type: 'context.usage', data: { usedTokens: 1000, modelContextWindow: 200_000 } }])
+  } finally {
+    endStream.resolve()
+    await stream
+  }
+})
+
+test('Claude ignores context reports overtaken by a new turn or returned after the deadline', async t => {
+  const h = harness()
+  const driver = new ClaudeDriver(h.sink)
+  const firstReading = Promise.withResolvers<unknown>()
+  const secondReading = Promise.withResolvers<unknown>()
+  const finishSecond = Promise.withResolvers<void>()
+  const endStream = Promise.withResolvers<void>()
+  const d = driver as unknown as {
+    sdk: AsyncIterable<unknown> & { getContextUsage(): Promise<unknown> }
+    consume(): Promise<void>
+  }
+  let now = 10
+  let requests = 0
+  t.mock.method(performance, 'now', () => now)
+  d.sdk = {
+    getContextUsage() {
+      requests++
+      return requests === 1 ? firstReading.promise : secondReading.promise
+    },
+    async *[Symbol.asyncIterator]() {
+      yield { type: 'result' }
+      await finishSecond.promise
+      yield { type: 'result' }
+      await endStream.promise
+    },
+  }
+  const first = driver.prompt([{ type: 'text', text: 'first' }])
+  const stream = d.consume()
+  try {
+    await first
+    const second = driver.prompt([{ type: 'text', text: 'second' }])
+    firstReading.resolve({ totalTokens: 1000, rawMaxTokens: 200_000 })
+    await setImmediate()
+    assert.equal(h.events.some(event => event.type === 'context.usage'), false)
+    finishSecond.resolve()
+    await second
+    assert.equal(requests, 2)
+    now += 10_000
+    secondReading.resolve({ totalTokens: 2000, rawMaxTokens: 200_000 })
+    await setImmediate()
+    assert.equal(h.events.some(event => event.type === 'context.usage'), false)
+  } finally {
+    finishSecond.resolve()
+    endStream.resolve()
+    await stream
+  }
+})
+
+test('Claude samples the latest completed turn when a resume summary is still in flight', async () => {
+  const h = harness()
+  const driver = new ClaudeDriver(h.sink)
+  const resume = Promise.withResolvers<unknown>()
+  const latest = Promise.withResolvers<unknown>()
+  const finishSecond = Promise.withResolvers<void>()
+  const endStream = Promise.withResolvers<void>()
+  const d = driver as unknown as {
+    sdk: AsyncIterable<unknown> & { getContextUsage(): Promise<unknown> }
+    sampleContextUsage(): void
+    consume(): Promise<void>
+  }
+  let requests = 0
+  d.sdk = {
+    getContextUsage() {
+      return ++requests === 1 ? resume.promise : latest.promise
+    },
+    async *[Symbol.asyncIterator]() {
+      yield { type: 'result' }
+      await finishSecond.promise
+      yield { type: 'result' }
+      await endStream.promise
+    },
+  }
+  d.sampleContextUsage()
+  await setImmediate()
+  const first = driver.prompt([{ type: 'text', text: 'first' }])
+  const stream = d.consume()
+  try {
+    await first
+    const second = driver.prompt([{ type: 'text', text: 'second' }])
+    finishSecond.resolve()
+    await second
+    assert.equal(requests, 1, 'only one context request can be active')
+    resume.resolve({ totalTokens: 100, rawMaxTokens: 200_000 })
+    await setImmediate()
+    assert.equal(requests, 2, 'the latest successful turn requests a fresh sample')
+    latest.resolve({ totalTokens: 300, rawMaxTokens: 200_000 })
+    await setImmediate()
+    assert.deepEqual(h.events.filter(event => event.type === 'context.usage'), [
+      { type: 'context.usage', data: { usedTokens: 300, modelContextWindow: 200_000 } },
+    ])
+  } finally {
+    finishSecond.resolve()
+    endStream.resolve()
+    await stream
+  }
+})
+
 test('Claude partial and completed messages share part identities; tool outputs stay structured', () => {
   const h = harness(),
     driver = new ClaudeDriver(h.sink)

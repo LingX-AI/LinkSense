@@ -495,12 +495,16 @@ function startCore(): CoreClient {
       const id = (params as { request_id: string }).request_id
       pendingRequests.get(id)?.()
     }
-    if (method === 'chat.update') {
-      const update = params as { task_id?: unknown }
+    if (method === 'chat.update' || method === 'chat.started') {
+      const update = params as { task_id?: unknown; pending_id?: unknown }
       if (typeof update.task_id === 'string') {
         notifications?.dismissCompleted(update.task_id)
         powerLifecycle?.taskStarted(update.task_id)
         desktopHandoff?.changed(update.task_id)
+        if (method === 'chat.started' && typeof update.pending_id === 'string') {
+          void desktopHandoff?.recordMessages(linkSenseAccountScope(linkSenseStatus()), update.task_id, params)
+            .catch(() => console.warn('[main] Unable to record a queued device handoff message'))
+        }
       }
     }
     if (method === 'chat.done') {

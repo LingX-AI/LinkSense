@@ -141,6 +141,10 @@ CREATE TABLE IF NOT EXISTS messages (
     role TEXT NOT NULL, agent TEXT, parts TEXT NOT NULL, status TEXT NOT NULL,
     created_at TEXT NOT NULL, duration_ms INTEGER, stop_reason TEXT, usage TEXT);
 CREATE INDEX IF NOT EXISTS messages_task ON messages(task_id);
+CREATE TABLE IF NOT EXISTS queued_messages (
+    id TEXT PRIMARY KEY, task_id TEXT NOT NULL REFERENCES tasks(id),
+    agent TEXT NOT NULL, parts TEXT NOT NULL, paused INTEGER NOT NULL DEFAULT 0);
+CREATE INDEX IF NOT EXISTS queued_messages_task ON queued_messages(task_id);
 CREATE TABLE IF NOT EXISTS handoff_receipts (
     task_id TEXT NOT NULL, request_id TEXT NOT NULL, user_message_id TEXT NOT NULL,
     assistant_message_id TEXT NOT NULL, PRIMARY KEY (task_id, request_id));
@@ -178,6 +182,14 @@ pub struct TurnMessages {
     pub user_message_id: String,
     pub assistant_message_id: String,
     pub is_new: bool,
+}
+
+#[derive(Serialize)]
+pub struct QueuedMessage {
+    pub id: String,
+    pub text: String,
+    pub attachment_count: usize,
+    pub paused: bool,
 }
 
 pub struct Store {
@@ -311,6 +323,10 @@ impl Store {
             conn: Mutex::new(conn),
         };
         store.reap_streaming()?;
+        // Prompts that never reached the agent can be recovered without sending them at startup.
+        store.with(|c| {
+            c.execute("UPDATE queued_messages SET paused = 1 WHERE paused = 0", [])
+        })?;
         store.purge_empty_tasks()?;
         Ok(store)
     }
@@ -332,7 +348,8 @@ impl Store {
     }
 
     const EMPTY_TASKS: &'static str =
-        "SELECT id FROM tasks WHERE id NOT IN (SELECT task_id FROM messages)";
+        "SELECT id FROM tasks WHERE id NOT IN (SELECT task_id FROM messages)
+         AND id NOT IN (SELECT task_id FROM queued_messages)";
 
     pub fn empty_task_ids(&self) -> Result<Vec<String>> {
         self.with(|c| {
@@ -443,6 +460,7 @@ impl Store {
                 "agent_config",
                 "agent_events",
                 "handoff_receipts",
+                "queued_messages",
                 "messages",
             ] {
                 c.execute(
@@ -520,12 +538,17 @@ impl Store {
         })
     }
 
-    /// Retitle a Task; None if it does not exist. Does not count as activity.
-    pub fn rename_task(&self, id: &str, title: &str) -> Result<Option<Task>> {
+    /// An automatic title may only replace the title it was derived from.
+    pub fn rename_task(
+        &self,
+        id: &str,
+        title: &str,
+        expected_title: Option<&str>,
+    ) -> Result<Option<Task>> {
         self.with(|c| {
             c.execute(
-                "UPDATE tasks SET title = ?1 WHERE id = ?2",
-                params![title, id],
+                "UPDATE tasks SET title = ?1 WHERE id = ?2 AND (?3 IS NULL OR title = ?3)",
+                params![title, id, expected_title],
             )
         })?;
         self.get_task(id)
@@ -540,6 +563,7 @@ impl Store {
                 "agent_config",
                 "agent_events",
                 "handoff_receipts",
+                "queued_messages",
                 "messages",
             ] {
                 c.execute(&format!("DELETE FROM {table} WHERE task_id = ?1"), [id])?;
@@ -639,6 +663,101 @@ impl Store {
         Ok(message)
     }
 
+    pub fn active_tasks(&self) -> Result<Vec<String>> {
+        self.with(|c| {
+            c.prepare("SELECT DISTINCT task_id FROM messages WHERE status = 'streaming'")?
+                .query_map([], |row| row.get(0))?
+                .collect()
+        })
+    }
+
+    pub fn pending_messages(&self, task_id: &str) -> Result<Vec<QueuedMessage>> {
+        self.with(|c| {
+            c.prepare(
+                "SELECT id, COALESCE(json_extract(parts, '$[0].text'), ''),
+                 json_array_length(parts) - (json_extract(parts, '$[0].type') = 'text'), paused
+                 FROM queued_messages WHERE task_id = ?1 ORDER BY rowid",
+            )?
+            .query_map([task_id], |row| {
+                Ok(QueuedMessage {
+                    id: row.get(0)?,
+                    text: row.get(1)?,
+                    attachment_count: row.get(2)?,
+                    paused: row.get(3)?,
+                })
+            })?
+            .collect()
+        })
+    }
+
+    pub fn queue_message(&self, task_id: &str, agent: &str, parts: &[Part]) -> Result<Option<String>> {
+        let id = new_id();
+        let parts = serde_json::to_string(parts)?;
+        let inserted = self.with(|c| {
+            c.execute(
+                "INSERT INTO queued_messages (id, task_id, agent, parts)
+                 SELECT ?1, ?2, ?3, ?4 WHERE (SELECT COUNT(*) FROM queued_messages WHERE task_id = ?2) < 5",
+                params![id, task_id, agent, parts],
+            )
+        })?;
+        Ok((inserted > 0).then_some(id))
+    }
+
+    pub fn recall_pending(&self, task_id: &str, id: &str) -> Result<Option<Vec<Part>>> {
+        let c = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let tx = c.unchecked_transaction()?;
+        let parts: Option<String> = tx
+            .query_row(
+                "DELETE FROM queued_messages WHERE task_id = ?1 AND id = ?2 RETURNING parts",
+                params![task_id, id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let decoded = parts.map(|parts| serde_json::from_str(&parts)).transpose()?;
+        tx.commit()?;
+        Ok(decoded)
+    }
+
+    pub fn pause_pending(&self, task_id: &str, id: &str) -> Result<()> {
+        self.with(|c| {
+            c.execute(
+                "UPDATE queued_messages SET paused = 1 WHERE task_id = ?1 AND id = ?2",
+                params![task_id, id],
+            )
+        })?;
+        Ok(())
+    }
+
+    /// Move exactly one queued input to the transcript at dispatch time. Recalling it
+    /// and claiming it are mutually exclusive, and pending prompts never enter context.
+    pub fn claim_pending(
+        &self,
+        task_id: &str,
+        agent: &str,
+        id: &str,
+    ) -> Result<Option<(Message, Message)>> {
+        let c = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let tx = c.unchecked_transaction()?;
+        let parts: Option<String> = tx.query_row(
+            "DELETE FROM queued_messages WHERE id = ?3 AND id = (
+               SELECT id FROM queued_messages WHERE task_id = ?1 AND agent = ?2 AND paused = 0
+               ORDER BY rowid LIMIT 1
+             ) RETURNING parts",
+            params![task_id, agent, id],
+            |row| row.get(0),
+        ).optional()?;
+        let Some(parts) = parts else {
+            return Ok(None);
+        };
+        let input: Vec<Part> = serde_json::from_str(&parts)?;
+        let user = new_message(task_id, "user", Some(agent), &input, "done");
+        let assistant = new_message(task_id, "assistant", Some(agent), &[], "streaming");
+        persist_message(&tx, &user, &parts)?;
+        persist_message(&tx, &assistant, "[]")?;
+        tx.commit()?;
+        Ok(Some((user, assistant)))
+    }
+
     /// Commit both messages and any handoff receipt before scheduling work.
     /// A Web follow-up requires the same idle conversation tail checked by Electron.
     pub fn append_turn(
@@ -653,6 +772,11 @@ impl Store {
         let user_parts = serde_json::to_string(parts)?;
         let messages = self.with(|connection| {
             let transaction = connection.unchecked_transaction()?;
+            let has_scheduled_input = || transaction.query_row(
+                "SELECT EXISTS (SELECT 1 FROM queued_messages WHERE task_id = ?1 AND paused = 0)",
+                [task_id],
+                |row| row.get::<_, bool>(0),
+            );
             if let Some(handoff) = handoff {
                 let existing = transaction
                     .query_row(
@@ -678,9 +802,13 @@ impl Store {
                         |row| row.get::<_, bool>(0),
                     )
                     .optional()?;
-                if at_expected_tail != Some(true) {
+                if at_expected_tail != Some(true) || has_scheduled_input()? {
                     return Ok(None);
                 }
+            } else if has_scheduled_input()? {
+                // A new submission can race the gap between a reply ending and its
+                // worker claiming the next queued message.
+                return Ok(None);
             }
             persist_message(&transaction, &user, &user_parts)?;
             persist_message(&transaction, &assistant, "[]")?;
@@ -1046,10 +1174,19 @@ mod tests {
         assert_eq!(s.get_task(&t.id).unwrap().unwrap().message_count, 2);
         assert_eq!(s.list_tasks(Some(&p.id)).unwrap()[0].message_count, 2);
 
-        let renamed = s.rename_task(&t.id, "say hi").unwrap().unwrap();
+        let renamed = s
+            .rename_task(&t.id, "say hi", Some("New chat"))
+            .unwrap()
+            .unwrap();
         assert_eq!(renamed.title, "say hi");
         assert!(renamed.updated_at >= t.updated_at);
-        assert!(s.rename_task("missing", "x").unwrap().is_none());
+        s.rename_task(&t.id, "Personal title", None).unwrap();
+        let stale = s
+            .rename_task(&t.id, "Late fallback", Some("say hi"))
+            .unwrap()
+            .unwrap();
+        assert_eq!(stale.title, "Personal title");
+        assert!(s.rename_task("missing", "x", None).unwrap().is_none());
 
         s.set_cursor(&t.id, "codex", 1).unwrap();
         s.begin_session(&t.id, "codex", "sess", true).unwrap();
@@ -1120,6 +1257,51 @@ mod tests {
             .unwrap();
         assert_eq!(s.list_tasks(Some(&p.id)).unwrap()[0].id, b.id);
         assert_eq!(s.list_messages(&b.id).unwrap()[0].duration_ms, Some(1_234));
+    }
+
+    #[test]
+    fn pending_messages_are_claimed_once_in_order_and_can_be_recalled_before_running() {
+        let store = Store::in_memory().unwrap();
+        let task = store.create_task(None, "report").unwrap();
+        let other = store.create_task(None, "other").unwrap();
+        store.append_turn(&task.id, "codex", &text("running"), None).unwrap();
+
+        let first = store.queue_message(&task.id, "codex", &text("first")).unwrap().unwrap();
+        let second = store.queue_message(&task.id, "codex", &text("second")).unwrap().unwrap();
+        let third = store.queue_message(&task.id, "codex", &text("third")).unwrap().unwrap();
+        let pending = store.pending_messages(&task.id).unwrap();
+        assert_eq!(pending.iter().map(|item| item.text.as_str()).collect::<Vec<_>>(), ["first", "second", "third"]);
+        assert_eq!(store.list_messages(&task.id).unwrap().len(), 2);
+        assert!(store.append_turn(&task.id, "codex", &text("newer"), None).unwrap().is_none());
+        assert!(store.claim_pending(&task.id, "codex", &third).unwrap().is_none());
+        assert!(store.recall_pending(&other.id, &second).unwrap().is_none());
+        assert_eq!(store.recall_pending(&task.id, &second).unwrap(), Some(text("second")));
+        assert!(store.claim_pending(&task.id, "claude", &first).unwrap().is_none());
+        let (user, response) = store.claim_pending(&task.id, "codex", &first).unwrap().unwrap();
+        assert_eq!(user.parts, text("first"));
+        assert_eq!(response.status, "streaming");
+        assert!(store.recall_pending(&task.id, &first).unwrap().is_none());
+
+        store.pause_pending(&task.id, &third).unwrap();
+        assert!(store.pending_messages(&task.id).unwrap()[0].paused);
+        assert!(store.claim_pending(&task.id, "codex", &third).unwrap().is_none());
+        assert_eq!(store.recall_pending(&task.id, &third).unwrap(), Some(text("third")));
+    }
+
+    #[test]
+    fn interrupted_app_keeps_unstarted_inputs_recoverable_without_replaying_them() {
+        let store = Store::in_memory().unwrap();
+        let task = store.create_task(None, "restart").unwrap();
+        store.append_turn(&task.id, "codex", &text("running"), None).unwrap();
+        let id = store.queue_message(&task.id, "codex", &text("still a draft")).unwrap().unwrap();
+        assert_eq!(store.active_tasks().unwrap(), vec![task.id.clone()]);
+
+        let reopened = Store::init(store.conn.into_inner().unwrap()).unwrap();
+        assert!(reopened.active_tasks().unwrap().is_empty());
+        assert!(reopened.pending_messages(&task.id).unwrap()[0].paused);
+        assert!(reopened.claim_pending(&task.id, "codex", &id).unwrap().is_none());
+        assert_eq!(reopened.recall_pending(&task.id, &id).unwrap(), Some(text("still a draft")));
+        assert_eq!(reopened.list_messages(&task.id).unwrap().len(), 2);
     }
 
     #[test]

@@ -139,8 +139,13 @@ pub struct Job {
     pub assistant_message_id: String,
 }
 
+enum PromptWork {
+    Sent(Job),
+    Queued(String),
+}
+
 enum Command {
-    Prompt(Job),
+    Prompt(PromptWork),
     Steer {
         assistant_message_id: String,
         text: String,
@@ -437,6 +442,35 @@ impl AgentPool {
         }
     }
 
+    pub fn queue(
+        &self,
+        ctx: &Ctx,
+        task_id: &str,
+        agent: &str,
+        parts: &[Part],
+    ) -> anyhow::Result<()> {
+        // The same lock covers durable insertion and the worker mailbox so competing
+        // submissions reach the worker in SQLite order.
+        let handles = self.handles.lock().unwrap_or_else(|e| e.into_inner());
+        let id = ctx
+            .store
+            .queue_message(task_id, agent, parts)?
+            .ok_or_else(|| anyhow::anyhow!("QUEUE_FULL"))?;
+        let scheduled = handles
+            .get(&(task_id.into(), agent.into()))
+            .is_some_and(|handle| {
+                handle
+                    .commands
+                    .send(Command::Prompt(PromptWork::Queued(id.clone())))
+                    .is_ok()
+            });
+        if !scheduled {
+            ctx.store.pause_pending(task_id, &id)?;
+        }
+        ctx.out.notify("chat.queue.changed", json!({ "task_id": task_id }));
+        Ok(())
+    }
+
     /// Steering targets an already running Codex reply. Never connect or enqueue a prompt here.
     pub async fn steer(
         &self,
@@ -553,9 +587,9 @@ impl AgentPool {
 }
 
 fn send_prompt(commands: &mpsc::UnboundedSender<Command>, job: Job) -> Result<(), Job> {
-    match commands.send(Command::Prompt(job)) {
+    match commands.send(Command::Prompt(PromptWork::Sent(job))) {
         Ok(()) => Ok(()),
-        Err(mpsc::error::SendError(Command::Prompt(job))) => Err(job),
+        Err(mpsc::error::SendError(Command::Prompt(PromptWork::Sent(job)))) => Err(job),
         Err(_) => unreachable!("only prompts are sent here"),
     }
 }
@@ -821,6 +855,7 @@ impl Connection {
         info!(agent = %self.agent, task = %self.task_id, "starting agent");
         self.status("starting", None);
 
+        let mut queued = VecDeque::new();
         let result = if let Some(runtime) = self.ctx.agents.runtimes.get(&self.agent) {
             self.run_native(runtime, cli, &mut commands, &mut cancels)
                 .await
@@ -835,6 +870,7 @@ impl Connection {
                     };
                     let commands = &mut commands;
                     let cancels = &mut cancels;
+                    let queued = &mut queued;
                     let updates = self.clone();
                     let perms = self.clone();
                     let elicitations = self.clone();
@@ -868,7 +904,7 @@ impl Connection {
                             agent_client_protocol::on_receive_request!(),
                         )
                         .connect_with(adapter, async move |connection: ConnectionTo<Agent>| {
-                            let serve = self.serve(connection, commands, cancels);
+                            let serve = self.serve(connection, commands, cancels, queued);
                             if self.agent != deepseek::ID {
                                 return serve.await;
                             }
@@ -918,11 +954,12 @@ impl Connection {
             self.finish(live, Err(reason.clone()));
         }
         commands.close();
+        for work in queued {
+            self.abandon_work(work, &reason);
+        }
         while let Ok(cmd) = commands.try_recv() {
             match cmd {
-                Command::Prompt(job) => {
-                    self.finish(self.new_live(job.assistant_message_id), Err(reason.clone()))
-                }
+                Command::Prompt(work) => self.abandon_work(work, &reason),
                 Command::SetConfig { reply, .. } => {
                     let _ = reply.send(Err(reason.clone()));
                 }
@@ -952,6 +989,7 @@ impl Connection {
         connection: ConnectionTo<Agent>,
         commands: &mut mpsc::UnboundedReceiver<Command>,
         cancels: &mut mpsc::UnboundedReceiver<()>,
+        queued: &mut VecDeque<PromptWork>,
     ) -> AcpResult<WorkerExit> {
         let init = connection
             .send_request(
@@ -995,10 +1033,9 @@ impl Connection {
         self.status("ready", None);
 
         // Prompts that arrived while another was in flight; served in order.
-        let mut queued: VecDeque<Job> = VecDeque::new();
         loop {
-            let job = match queued.pop_front() {
-                Some(job) => job,
+            let work = match queued.pop_front() {
+                Some(work) => work,
                 None => match commands.recv().await {
                     None => return Ok(WorkerExit::Closed),
                     Some(Command::RefreshDraft)
@@ -1007,7 +1044,7 @@ impl Connection {
                         return Ok(WorkerExit::RefreshDraft)
                     }
                     Some(Command::Steer { .. } | Command::RefreshDraft) => continue,
-                    Some(Command::Prompt(job)) => job,
+                    Some(Command::Prompt(work)) => work,
                     Some(Command::SetConfig {
                         config_id,
                         value,
@@ -1026,15 +1063,63 @@ impl Connection {
                     }
                 },
             };
+            let Some(job) = self.start_work(work) else {
+                continue;
+            };
             self.prompt(
                 &connection,
                 &session_id,
                 job,
                 commands,
                 cancels,
-                &mut queued,
+                queued,
             )
             .await?;
+        }
+    }
+
+    fn start_work(&self, work: PromptWork) -> Option<Job> {
+        let mut pending_id = None;
+        let job = match work {
+            PromptWork::Sent(job) => job,
+            PromptWork::Queued(id) => {
+                match self.ctx.store.claim_pending(&self.task_id, &self.agent, &id) {
+                    Ok(Some((user, assistant))) => {
+                        pending_id = Some(id);
+                        Job {
+                            user_message_id: user.id,
+                            assistant_message_id: assistant.id,
+                        }
+                    }
+                    Ok(None) => return None,
+                    Err(error) => {
+                        warn!("claim queued message: {error:#}");
+                        self.abandon_work(PromptWork::Queued(id), "queue storage unavailable");
+                        return None;
+                    }
+                }
+            }
+        };
+        self.ctx.out.notify("chat.started", json!({
+            "task_id": self.task_id,
+            "assistant_message_id": job.assistant_message_id,
+            "user_message_id": job.user_message_id,
+            "pending_id": pending_id,
+        }));
+        Some(job)
+    }
+
+    fn abandon_work(&self, work: PromptWork, error: &str) {
+        match work {
+            PromptWork::Sent(job) => {
+                self.finish(self.new_live(job.assistant_message_id), Err(error.into()));
+            }
+            PromptWork::Queued(id) => {
+                if let Err(error) = self.ctx.store.pause_pending(&self.task_id, &id) {
+                    warn!("pause queued message: {error:#}");
+                }
+                self.ctx.out.notify("chat.queue.changed", json!({ "task_id": self.task_id }));
+            }
         }
     }
 
@@ -1209,7 +1294,7 @@ impl Connection {
         job: Job,
         commands: &mut mpsc::UnboundedReceiver<Command>,
         cancels: &mut mpsc::UnboundedReceiver<()>,
-        queued: &mut VecDeque<Job>,
+        queued: &mut VecDeque<PromptWork>,
     ) -> AcpResult<()> {
         while cancels.try_recv().is_ok() {}
         if self.agent == deepseek::ID && self.lock_options().config.is_empty() {
@@ -1416,7 +1501,7 @@ impl Connection {
             &live.parts[index],
         );
         live.persist(&self.ctx.store, index);
-        if let Some(event) = crate::file_outputs::from_tool(&live.parts[index]) {
+        for event in crate::file_outputs::from_tool(&live.parts[index]) {
             if !live.parts.contains(&event) {
                 let next = live.parts.len();
                 live.parts.push(event);
@@ -2643,6 +2728,55 @@ mod tests {
             "/tmp/report.html"
         );
         assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn a_completed_deletion_is_broadcast_and_saved_before_the_reply_finishes() {
+        let (ctx, mut rx) = test_ctx();
+        let task = ctx.store.create_task(None, "review").unwrap();
+        let message = ctx
+            .store
+            .insert_message(&task.id, "assistant", Some("codex"), &[], "streaming")
+            .unwrap();
+        let conn = Connection {
+            ctx: ctx.clone(),
+            task_id: task.id.clone(),
+            agent: "codex".into(),
+            cwd: "/tmp/demo".into(),
+            live: Arc::new(Mutex::new(Some(Live::new(message.id)))),
+            options: Arc::default(),
+            loading: Arc::default(),
+        };
+        conn.on_update(SessionUpdate::ToolCall(
+            ToolCall::new("edit-1", "File change").kind(ToolKind::Edit),
+        ));
+        assert_eq!(next_line(&mut rx)["params"]["part"]["type"], "tool_call");
+        assert!(rx.try_recv().is_err());
+
+        let completion = ToolCallUpdate::new(
+            "edit-1",
+            ToolCallUpdateFields::new()
+                .status(ToolCallStatus::Completed)
+                .raw_output(json!({
+                    "type":"fileChange", "status":"completed", "changes":[{
+                        "path":"old.ts", "kind":{"type":"delete"}, "diff":"const old = true;\n"
+                    }]
+                })),
+        );
+        conn.on_update(SessionUpdate::ToolCallUpdate(completion.clone()));
+        assert_eq!(next_line(&mut rx)["params"]["part"]["status"], "completed");
+        let part = &next_line(&mut rx)["params"]["part"];
+        assert_eq!(part["kind"], "file.change");
+        assert_eq!(part["data"]["files"][0]["operation"], "delete");
+        assert_eq!(part["data"]["files"][0]["before"], "const old = true;\n");
+
+        conn.on_update(SessionUpdate::ToolCallUpdate(completion));
+        assert_eq!(next_line(&mut rx)["params"]["part"]["type"], "tool_call");
+        assert!(rx.try_recv().is_err());
+        let stored = ctx.store.list_messages(&task.id).unwrap().pop().unwrap();
+        assert_eq!(stored.status, "streaming");
+        assert_eq!(stored.parts.len(), 2);
+        assert_eq!(serde_json::to_value(&stored.parts[1]).unwrap(), *part);
     }
 
     #[test]

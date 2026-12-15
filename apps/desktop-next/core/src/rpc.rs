@@ -108,6 +108,7 @@ struct TaskCreate {
 struct TaskRename {
     task_id: String,
     title: String,
+    expected_title: Option<String>,
 }
 #[derive(Deserialize)]
 struct TaskAgent {
@@ -162,6 +163,21 @@ struct ChatSteer {
     task_id: String,
     assistant_message_id: String,
     text: String,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct QueueMessage {
+    task_id: String,
+    agent: String,
+    text: String,
+    #[serde(default)]
+    attachments: Vec<Attachment>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RecallMessage {
+    task_id: String,
+    pending_id: String,
 }
 #[derive(Deserialize)]
 struct ChatEdit {
@@ -277,7 +293,7 @@ async fn handle(ctx: &Arc<Ctx>, method: &str, params: Value) -> Result<Value, Rp
         "task.rename" => {
             let p: TaskRename = parse(params)?;
             let task = store
-                .rename_task(&p.task_id, &p.title)?
+                .rename_task(&p.task_id, &p.title, p.expected_title.as_deref())?
                 .ok_or_else(|| RpcError::invalid_params("unknown task_id"))?;
             json!(task)
         }
@@ -332,6 +348,28 @@ async fn handle(ctx: &Arc<Ctx>, method: &str, params: Value) -> Result<Value, Rp
         "chat.send" => {
             let p: ChatSend = parse(params)?;
             chat_send(ctx, p).await?
+        }
+        "chat.active" => json!(store.active_tasks()?),
+        "chat.queue.list" => {
+            let p: TaskId = parse(params)?;
+            json!(store.pending_messages(&p.task_id)?)
+        }
+        "chat.queue" => {
+            let p: QueueMessage = parse(params)?;
+            let (task, _) = locate(ctx, &p.task_id, &p.agent)?;
+            if task.message_count == 0 {
+                return Err(RpcError::failed("QUEUE_UNAVAILABLE"));
+            }
+            ctx.agents.admit(&p.agent).map_err(RpcError::failed)?;
+            ctx.agents.queue(ctx, &task.id, &p.agent, &message_parts(p.text, p.attachments)?)?;
+            json!({})
+        }
+        "chat.queue.recall" => {
+            let p: RecallMessage = parse(params)?;
+            let parts = store.recall_pending(&p.task_id, &p.pending_id)?
+                .ok_or_else(|| RpcError::failed("QUEUE_UNAVAILABLE"))?;
+            ctx.out.notify("chat.queue.changed", json!({ "task_id": p.task_id }));
+            json!(parts)
         }
         "chat.steer" => {
             let p: ChatSteer = parse(params)?;
@@ -646,7 +684,7 @@ async fn chat_send(ctx: &Arc<Ctx>, p: ChatSend) -> Result<Value, RpcError> {
         .append_turn(&task.id, &p.agent, &parts, p.handoff.as_ref())?
         .ok_or_else(|| RpcError {
             code: -32009,
-            message: "handoff task changed".into(),
+            message: if p.handoff.is_some() { "handoff task changed" } else { "QUEUE_ADVANCING" }.into(),
         })?;
     if messages.is_new {
         if task.message_count == 0 {
