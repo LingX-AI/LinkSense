@@ -49,7 +49,7 @@ func shellCommand(dir, lang string, r request) *exec.Cmd {
 	case "repair", "resume":
 	case "upgrade":
 		version = r.Version
-	case "status", "diagnose", "uninstall", "start":
+	case "status", "doctor", "diagnose", "uninstall", "start":
 		file = "linksense-cli.sh"
 		action = ""
 		args = []string{r.Action}
@@ -72,6 +72,10 @@ func shellCommand(dir, lang string, r request) *exec.Cmd {
 		"LINKSENSE_HTTP_PORT="+port, "LINKSENSE_CONVERT_TO="+target,
 		"LINKSENSE_CONVERT_CHECK="+strconv.FormatBool(check),
 		"LINKSENSE_BOOTSTRAP_STARTED_EPOCH=")
+	if r.Action == "doctor" {
+		// Keep any watchdog files under the manager's cleanup on cancellation.
+		cmd.Env = append(cmd.Env, "TMPDIR="+dir)
+	}
 	return cmd
 }
 
@@ -141,20 +145,26 @@ func execute(ctx context.Context, cmd *exec.Cmd, action string, send func(event)
 	var committed atomic.Bool
 	committed.Store(protected(action, 0))
 	stop := context.AfterFunc(ctx, func() {
-		if !committed.Load() {
+		if action == "doctor" {
+			// This read-only probe may be waiting on a hung Docker client.
+			// Kill only its dedicated group. Mutating commands keep their traps.
+			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		} else if !committed.Load() {
 			_ = cmd.Process.Signal(syscall.SIGTERM)
 		}
 	})
-	defer stop()
 	done := make(chan error, 1)
 	go func() {
-		done <- cmd.Wait()
+		err := cmd.Wait()
+		stop()
+		done <- err
 		// A long-lived external helper may have inherited the event pipe.
 		_ = read.SetReadDeadline(time.Now().Add(time.Second))
 	}()
 	scanner := bufio.NewScanner(read)
 	malformed := false
 	failure := ""
+	var doctor event
 	rates := make(progress)
 	for scanner.Scan() {
 		e, valid := parseEvent(scanner.Text())
@@ -162,14 +172,23 @@ func execute(ctx context.Context, cmd *exec.Cmd, action string, send func(event)
 			malformed = true
 			continue
 		}
-		if e.Type == "stage" && protected(action, e.Step) {
-			committed.Store(true)
-		}
 		// A failed probe can be recovered by a fallback. Report failures only
 		// when the actual operation fails, including nested diagnostic commands.
 		if e.Type == "failure" {
 			failure = e.Code
 			continue
+		}
+		if action == "doctor" || e.Type == "doctor" {
+			// Publish only after a clean exit with a single recognized result.
+			if action != "doctor" || e.Type != "doctor" || doctor.Type != "" {
+				malformed = true
+			} else {
+				doctor = e
+			}
+			continue
+		}
+		if e.Type == "stage" && protected(action, e.Step) {
+			committed.Store(true)
 		}
 		rates.measure(&e, time.Now())
 		send(e)
@@ -179,6 +198,9 @@ func execute(ctx context.Context, cmd *exec.Cmd, action string, send func(event)
 		_, _ = io.Copy(io.Discard, read)
 	}
 	err = <-done
+	if action == "doctor" && ctx.Err() != nil {
+		return 130
+	}
 	if err != nil {
 		if failure != "" {
 			send(event{Type: "failure", Code: failure})
@@ -198,9 +220,12 @@ func execute(ctx context.Context, cmd *exec.Cmd, action string, send func(event)
 			malformed = true
 		}
 	}
-	if malformed {
+	if malformed || (action == "doctor" && (doctor.Type != "doctor" || failure != "")) {
 		send(event{Type: "failure", Code: "protocol"})
 		return 70
+	}
+	if action == "doctor" {
+		send(doctor)
 	}
 	return 0
 }

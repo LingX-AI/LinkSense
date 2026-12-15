@@ -28,7 +28,7 @@ func TestUIEveryMenuActionFromSelectionToResult(t *testing.T) {
 	// from silently inheriting another action's approvals or CLI overrides.
 	flows := [][]request{
 		install("core"), install("full"),
-		{{Action: "status"}}, {{Action: "network", Version: initial.Version}}, {{Action: "diagnose"}},
+		{{Action: "status"}}, {{Action: "doctor"}}, {{Action: "network", Version: initial.Version}}, {{Action: "diagnose"}},
 		{{Action: "resume"}}, {{Action: "start"}}, {{Action: "repair"}}, {{Action: "upgrade", Version: initial.Version}},
 		convert("full"), convert("core"), {{Action: "uninstall"}},
 	}
@@ -52,6 +52,9 @@ func TestUIEveryMenuActionFromSelectionToResult(t *testing.T) {
 				case "status":
 					marker = labels["ready"].get("en-US")
 					facts = append(facts, event{Type: "status", Code: "ready", Version: "v1.2.2", Edition: "core", Port: 18081})
+				case "doctor":
+					marker = "Docker"
+					facts = append(facts, event{Type: "doctor", Code: "host"})
 				case "network":
 					marker = labels["terminal"].get("en-US")
 					facts = append(facts, event{Type: "network", Code: "terminal", Source: "pass"})
@@ -68,7 +71,7 @@ func TestUIEveryMenuActionFromSelectionToResult(t *testing.T) {
 			}
 			press(tea.KeyEnter)
 			for step, r := range flow {
-				if r.Action != "plan" && r.Action != "status" {
+				if r.Action != "plan" && r.Action != "status" && r.Action != "doctor" {
 					if m.screen != confirm || m.approve != (r.Action == "install") || len(calls) != step {
 						t.Fatalf("unsafe confirmation for %s: %+v", r.Action, calls)
 					}

@@ -30,6 +30,7 @@ var actionNames = map[string]translations{
 	"install":       {"安装", "Install", "Instalar", "Instalar", "Installer", "インストール"},
 	"plan":          {"安装预检", "Installation preview", "Comprobación previa", "Verificação prévia", "Vérification préalable", "インストール前の確認"},
 	"status":        {"查看状态", "Status", "Estado", "Estado", "État", "状態の確認"},
+	"doctor":        {"Doctor · 本机检查", "Doctor · System check", "Doctor · Revisar el sistema", "Doctor · Verificar o sistema", "Doctor · Vérifier le système", "Doctor · システムの確認"},
 	"network":       {"检查网络", "Test network", "Probar red", "Testar rede", "Tester le réseau", "ネットワーク確認"},
 	"repair":        {"修复服务", "Repair services", "Reparar servicios", "Reparar serviços", "Réparer les services", "サービスの修復"},
 	"upgrade":       {"升级", "Upgrade", "Actualizar", "Atualizar", "Mettre à niveau", "アップグレード"},
@@ -44,6 +45,8 @@ var actionNames = map[string]translations{
 func actionLabel(lang, action string) string { return actionNames[action].get(lang) }
 
 var labels = map[string]translations{
+	"hostOK":      {"Docker 和 Compose 可用，选择版本后进行预检。", "Docker and Compose available. Choose an edition for preflight.", "Docker y Compose disponibles. Elige una edición para comprobarla.", "Docker e Compose disponíveis. Escolha a edição para verificar.", "Docker et Compose disponibles. Choisissez une édition à vérifier.", "Docker と Compose が使えます。エディションを選ぶと事前確認します。"},
+	"installedOK": {"已检测到现有安装，服务已就绪。", "Existing installation found. Services are ready.", "Instalación detectada. Los servicios están listos.", "Instalação encontrada. Os serviços estão prontos.", "Installation détectée. Les services sont prêts.", "既存のインストールを検出しました。サービスは稼働中です。"},
 	"host":        {"检查主机环境", "Check host", "Comprobar equipo", "Verificar máquina", "Vérifier l’hôte", "ホストを確認"},
 	"release":     {"目标版本", "Target version", "Versión de destino", "Versão de destino", "Version cible", "対象バージョン"},
 	"identity":    {"核对安装信息", "Check installation identity", "Verificar instalación", "Conferir instalação", "Vérifier l’installation", "インストール情報を確認"},
@@ -95,6 +98,11 @@ func stageKey(e event) string {
 func formatEvent(lang string, e event) string {
 	t := func(key string) string { return labels[key].get(lang) }
 	switch e.Type {
+	case "doctor":
+		if e.Code == "installed" {
+			return t("installedOK")
+		}
+		return t("hostOK")
 	case "start":
 		return strings.TrimSpace(actionLabel(lang, e.Action) + " " + e.Edition)
 	case "stage":

@@ -1319,6 +1319,30 @@ case "$command" in
   help|-h|--help) text usage; printf '\n'; exit 0 ;;
 esac
 
+# The manager checks this host before asking for an edition. Never interpret
+# unreadable, incomplete or linked state as an empty installation.
+if [ "$command" = doctor ] && [ "$#" = 1 ] && [ "${LINKSENSE_MANAGER_EVENTS:-}" = 1 ]; then
+  host_install_root "$INSTALL_DIR" || die invalid_install "$INSTALL_DIR"
+  if [ -e "$install_root" ]; then
+    load_installation
+    require_completed_operation
+    host_use_saved_tools
+    [ -n "$DOCKER_CLI" ] || die docker_missing
+    pin_docker_endpoint || die docker_stopped
+    command_doctor
+    host_event doctor installed
+  else
+    parent=$(dirname "$install_root")
+    [ -d "$parent" ] && [ -x "$parent" ] || die invalid_install "$INSTALL_DIR"
+    [ -n "$DOCKER_CLI" ] || die docker_missing
+    host_pin_docker_endpoint || die docker_stopped
+    ensure_docker
+    [ ! -e "$install_root" ] && [ ! -L "$install_root" ] || die invalid_install "$INSTALL_DIR"
+    host_event doctor host
+  fi
+  exit 0
+fi
+
 load_installation
 trap host_unlock_installation EXIT
 trap 'exit 130' HUP INT TERM

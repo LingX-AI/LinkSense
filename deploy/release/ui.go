@@ -21,7 +21,7 @@ const (
 // A conversion is only offered after its check. Never expose a purge action.
 var menuActions = []request{
 	{Action: "install", Edition: "core"}, {Action: "install", Edition: "full"},
-	{Action: "status"}, {Action: "network"}, {Action: "diagnose"}, {Action: "resume"},
+	{Action: "status"}, {Action: "doctor"}, {Action: "network"}, {Action: "diagnose"}, {Action: "resume"},
 	{Action: "start"}, {Action: "repair"}, {Action: "upgrade"},
 	{Action: "check-convert", Edition: "full"}, {Action: "check-convert", Edition: "core"},
 	{Action: "uninstall"},
@@ -39,6 +39,9 @@ type managerUI struct {
 	cancel                               context.CancelFunc
 	stream                               <-chan event
 	progress                             uiProgress
+	health                               event
+	checkCancel                          context.CancelFunc
+	checking                             <-chan doctorMsg
 }
 
 func newUI(ctx context.Context, lang string, initial request, run runner) *managerUI {
@@ -49,6 +52,13 @@ func newUI(ctx context.Context, lang string, initial request, run runner) *manag
 func runUI(ctx context.Context, lang string, initial request, run runner) int {
 	m := newUI(ctx, lang, initial, run)
 	_, err := tea.NewProgram(m, tea.WithContext(ctx), tea.WithoutSignalHandler()).Run()
+	if m.checkCancel != nil {
+		m.checkCancel()
+	}
+	if m.checking != nil {
+		for range m.checking {
+		}
+	}
 	// Terminal loss and process signals may end Tea before the child exits.
 	// Drain even in that case, so the shell can finish cleanup under its lock.
 	if m.stream != nil {
@@ -126,9 +136,48 @@ func nextUIEvent(ch <-chan event) tea.Cmd {
 	}
 }
 
-func (m *managerUI) Init() tea.Cmd { return nil }
+type doctorMsg struct{ report event }
+
+func (p *uiProgress) doctorSummary() event {
+	if p.finish.Type == "finish" && len(p.facts) == 1 {
+		f := p.facts[0]
+		if (p.finish.Exit == 0 && f.Type == "doctor") || (p.finish.Exit != 0 && f.Type == "failure") {
+			return f
+		}
+	}
+	return event{Type: "failure", Code: "protocol"}
+}
+
+// The startup check is advisory. Keep its result separate from foreground
+// events so a late response can never change the selection or approve a plan.
+func (m *managerUI) Init() tea.Cmd {
+	ctx, cancel := context.WithTimeout(m.ctx, 15*time.Second)
+	ch := make(chan doctorMsg, 1)
+	m.health, m.checkCancel, m.checking = event{Type: "checking"}, cancel, ch
+	run := m.run
+	go func() {
+		defer close(ch)
+		defer cancel()
+		var p uiProgress
+		run(ctx, request{Action: "doctor"}, p.record)
+		report := p.doctorSummary()
+		if ctx.Err() == context.DeadlineExceeded {
+			report = event{Type: "timeout"}
+		}
+		ch <- doctorMsg{report}
+	}()
+	return func() tea.Msg { return <-ch }
+}
 
 func (m *managerUI) start(r request) tea.Cmd {
+	if m.checkCancel != nil {
+		m.checkCancel()
+		m.checkCancel = nil
+		m.health = event{}
+	}
+	if !oneOf(r.Action, "status", "network", "diagnose", "plan", "check-convert") {
+		m.health = event{}
+	}
 	ctx, cancel := context.WithCancel(m.ctx)
 	ch := make(chan event)
 	m.screen, m.target, m.started = running, r, time.Now()
@@ -148,7 +197,7 @@ func (m *managerUI) choose(r request) tea.Cmd {
 	case "install", "plan":
 		r.Action = "plan"
 		return m.start(r)
-	case "status":
+	case "status", "doctor":
 		return m.start(r)
 	case "convert":
 		// Retry checks the currently installed release before asking again.
@@ -166,6 +215,9 @@ func (m *managerUI) complete() {
 	m.page = 0
 	m.screen = result
 	m.exit = m.progress.finish.Exit
+	if m.target.Action == "doctor" && !m.stopping {
+		m.health = m.progress.doctorSummary()
+	}
 	if m.progress.finish.Type != "finish" {
 		m.exit = 1
 		return
@@ -202,6 +254,10 @@ func (m *managerUI) complete() {
 
 func (m *managerUI) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch v := msg.(type) {
+	case doctorMsg:
+		if m.checkCancel != nil {
+			m.health, m.checkCancel = v.report, nil
+		}
 	case tea.WindowSizeMsg:
 		m.width, m.height = v.Width, v.Height
 	case tea.KeyPressMsg:

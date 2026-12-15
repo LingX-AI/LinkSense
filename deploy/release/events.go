@@ -86,7 +86,7 @@ func parseEvent(line string) (event, bool) {
 		}
 		e.Code, e.Source = f[1], f[2]
 		return e, oneOf(e.Code, "terminal", "docker", "credentials", "pull", "tokenizer") && oneOf(e.Source, "pass", "fail")
-	case "deferred", "failure", "probe":
+	case "deferred", "failure", "probe", "doctor":
 		if len(f) != 2 {
 			break
 		}
@@ -96,6 +96,8 @@ func parseEvent(line string) (event, bool) {
 			return e, e.Code == "storage"
 		case "probe":
 			return e, e.Code == "full"
+		case "doctor":
+			return e, oneOf(e.Code, "host", "installed")
 		default:
 			return e, oneOf(e.Code, "capability", "convert_check_image_missing", "cpu_required", "credential", "download", "engine", "invalid_config", "locked", "memory", "operation_pending", "postgres_backup", "postgres_backup_size", "postgres_runtime", "probe", "pull", "required_command", "stability", "storage", "sysctl", "tools", "permissions", "docker", "migration_pending", "no_checkpoint", "port", "missing", "network")
 		}

@@ -471,6 +471,7 @@ host_event() {
         *) return 0 ;;
       esac ;;
     probe:2) [ "$2" = full ] || return 0 ;;
+    doctor:2) case "$2" in host|installed) ;; *) return 0 ;; esac ;;
     deferred:2) [ "$2" = storage ] || return 0 ;;
     network:3)
       case "$2" in terminal|docker|credentials|pull|tokenizer) ;; *) return 0 ;; esac

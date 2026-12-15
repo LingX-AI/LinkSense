@@ -20,7 +20,7 @@ func TestEngineRoutes(t *testing.T) {
 		{"install", "core", "install", ""}, {"plan", "full", "install", "--plan"}, {"resume", "", "resume", ""},
 		{"check-convert", "core", "convert", ""}, {"convert", "full", "convert", ""}, {"repair", "", "repair", ""},
 		{"network", "", "install", "--check-network"}, {"upgrade", "", "upgrade", ""}, {"uninstall", "", "", "uninstall --keep-data"},
-		{"status", "", "", "status --json"}, {"diagnose", "", "", "diagnose --json"}, {"start", "", "", "start"},
+		{"status", "", "", "status --json"}, {"doctor", "", "", "doctor"}, {"diagnose", "", "", "diagnose --json"}, {"start", "", "", "start"},
 	} {
 		t.Run(tc.op, func(t *testing.T) {
 			cmd := shellCommand("/private", "en-US", request{Action: tc.op, Edition: tc.edition})

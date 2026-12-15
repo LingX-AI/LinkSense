@@ -1,6 +1,9 @@
 package main
 
 var uiLabels = map[string]translations{
+	"checking":      {"正在检查本机环境…", "Checking this host…", "Revisando el equipo…", "Verificando o sistema…", "Vérification du système…", "環境を確認中…"},
+	"doctor":        {"重新检查 Docker 和已有安装。不会拉取镜像。", "Recheck Docker and any existing installation without pulling images.", "Revisa Docker y la instalación existente sin descargar imágenes.", "Verifique o Docker e a instalação existente sem baixar imagens.", "Vérifiez Docker et l’installation existante sans télécharger d’images.", "イメージを取得せずに Docker と既存の環境を再確認します。"},
+	"checkTimeout":  {"检查超时。选择 Doctor 重试。", "Check timed out. Select Doctor to retry.", "Tiempo agotado. Elige Doctor para reintentar.", "Tempo esgotado. Selecione Doctor para tentar de novo.", "Délai dépassé. Choisissez Doctor pour réessayer.", "確認がタイムアウトしました。Doctor で再試行してください。"},
 	"noResume":      {"没有待继续的操作。按 Esc 返回菜单可查看状态。", "Nothing to resume. Press Esc to return and check the status.", "No hay nada que reanudar. Pulsa Esc para volver y consultar el estado.", "Nada para retomar. Pressione Esc para voltar e conferir o estado.", "Aucune opération à reprendre. Appuyez sur Esc pour revenir et vérifier l’état.", "再開する操作はありません。Esc で戻り、状態を確認できます。"},
 	"checkHTTPS":    {"检查终端的 HTTPS 连接和代理设置。", "Check HTTPS access and the terminal proxy settings.", "Revisa el acceso HTTPS y el proxy de la terminal.", "Confira o acesso HTTPS e o proxy do terminal.", "Vérifiez l’accès HTTPS et le proxy du terminal.", "端末の HTTPS 接続とプロキシ設定を確認してください。"},
 	"checkRegistry": {"检查 Docker 的镜像仓库连接和代理设置。", "Check Docker’s registry access and proxy settings.", "Revisa el acceso de Docker al registro y el proxy.", "Confira o acesso do Docker ao registro e as configurações de proxy.", "Vérifiez l’accès de Docker au registre et les paramètres du proxy.", "Docker のレジストリ接続とプロキシ設定を確認してください。"},

@@ -8,12 +8,12 @@ import (
 func TestArgumentsRequireDeliberateActionAndConfirmation(t *testing.T) {
 	t.Setenv("LINKSENSE_VERSION", "")
 	t.Setenv("LINKSENSE_HTTP_PORT", "")
-	for _, line := range []string{"install core", "uninstall", "start", "repair", "upgrade", "resume", "--yes uninstall --purge", "--yes install", "--yes convert", "--yes upgrade full", "--yes", "--json", "--json --plain status", "--yes install ../anything", "--port 0 --yes install core", "--port 65536 plan full", "--version latest plan full", "--manifest bad --yes install core", "--yes --port 1000 uninstall", "--yes plan full extra", "--yes unknown"} {
+	for _, line := range []string{"install core", "uninstall", "start", "repair", "upgrade", "resume", "--yes uninstall --purge", "--yes install", "--yes convert", "--yes upgrade full", "--yes", "--json", "--json --plain status", "--yes install ../anything", "--port 0 --yes install core", "--port 65536 plan full", "--version latest plan full", "--manifest bad --yes install core", "--yes --port 1000 uninstall", "--yes plan full extra", "doctor --network", "--yes unknown"} {
 		if _, ok := arguments(strings.Fields(line)); ok {
 			t.Errorf("accepted %q", line)
 		}
 	}
-	for _, line := range []string{"", "--lang en-US", "--json status", "--plain --yes resume", "--json --yes install core", "--yes upgrade", "--yes uninstall", "--yes convert full", "check-convert core", "plan full", "--port 1234 --version v0.3.16 plan core", "--yes diagnose", "--yes network"} {
+	for _, line := range []string{"", "--lang en-US", "--json status", "--json doctor", "--plain --yes resume", "--json --yes install core", "--yes upgrade", "--yes uninstall", "--yes convert full", "check-convert core", "plan full", "--port 1234 --version v0.3.16 plan core", "--yes diagnose", "--yes network"} {
 		if _, ok := arguments(strings.Fields(line)); !ok {
 			t.Errorf("rejected %q", line)
 		}
@@ -39,6 +39,7 @@ func TestLocaleAndOutput(t *testing.T) {
 	}
 	for _, lang := range languages {
 		for _, e := range []event{
+			{Type: "doctor", Code: "host"}, {Type: "doctor", Code: "installed"},
 			{Type: "startup", Available: 6120, Required: 6144}, {Type: "startup", Available: 7000, Required: 3392},
 			{Type: "layer", Image: "DOCLING", Layer: "aaaa", Rate: 14332, Bytes: 338800, Size: 1000000},
 			{Type: "stage", Step: 4, Total: 7}, {Type: "stage", Step: 8, Total: 9},

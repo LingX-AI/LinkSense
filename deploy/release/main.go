@@ -58,7 +58,7 @@ func arguments(args []string) (options, bool) {
 		if f.NArg() != 2 || !oneOf(o.Edition, "core", "full") {
 			return o, false
 		}
-	case "status", "diagnose", "network", "upgrade", "repair", "resume", "start", "uninstall":
+	case "status", "doctor", "diagnose", "network", "upgrade", "repair", "resume", "start", "uninstall":
 		if f.NArg() != 1 {
 			return o, false
 		}
@@ -102,7 +102,7 @@ func usage(w io.Writer, lang string) {
 	fmt.Fprintln(w, `  linksense-manager [--lang zh-CN|en-US|es-ES|pt-BR|fr-FR|ja-JP] [--port N] [--version vX.Y.Z]
   linksense-manager [--json|--plain] [--port N] [--version vX.Y.Z] plan core|full
   linksense-manager [--json|--plain] [--port N] [--version vX.Y.Z [--manifest SHA256]] --yes install core|full
-  linksense-manager [--json|--plain] status|diagnose|network
+  linksense-manager [--json|--plain] status|doctor|diagnose|network
   linksense-manager [--json|--plain] check-convert core|full
   linksense-manager [--json|--plain] --yes convert core|full
   linksense-manager [--json|--plain] [--version vX.Y.Z] --yes upgrade

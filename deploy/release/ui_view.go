@@ -18,7 +18,7 @@ func (m *managerUI) style(code, text string) string {
 
 // Use terminal colors and single-cell symbols so SSH needs no icon font.
 var actionIcons = map[string]string{
-	"install": "↓", "status": "◉", "network": "↔", "diagnose": "≡",
+	"install": "↓", "status": "◉", "doctor": "⊕", "network": "↔", "diagnose": "≡",
 	"resume": "↻", "start": "▶", "repair": "✚", "upgrade": "↑",
 	"convert": "⇄", "uninstall": "−",
 }
@@ -73,12 +73,25 @@ func (m *managerUI) hint(r request) string {
 	switch r.Action {
 	case "install":
 		return m.text(r.Edition)
-	case "status", "network", "diagnose", "check-convert", "resume", "start", "uninstall":
+	case "status", "doctor", "network", "diagnose", "check-convert", "resume", "start", "uninstall":
 		return m.text(r.Action)
 	case "repair", "convert", "upgrade":
 		return m.text("downtime")
 	}
 	return ""
+}
+
+func (m *managerUI) doctorLine() string {
+	mark, summary := m.style("1;33", "!"), m.text("checkTimeout")
+	switch m.health.Type {
+	case "checking":
+		mark, summary = m.style("36", "◇"), m.text("checking")
+	case "doctor":
+		mark, summary = m.style("1;32", "✓"), formatEvent(m.lang, m.health)
+	case "failure":
+		summary = advice(m.health.Code).get(m.lang)
+	}
+	return "  " + mark + "  " + m.style("1", "Doctor") + "  " + summary
 }
 
 func (m *managerUI) renderMenu(height int) []string {
@@ -202,6 +215,8 @@ func (m *managerUI) details(width int) []string {
 		if f.Type != "failure" && f.Type != "probe" {
 			mark := info
 			switch f.Type {
+			case "doctor":
+				mark = ok
 			case "status", "network":
 				mark = warn
 				if f.Code == "ready" || f.Source == "pass" {
@@ -303,7 +318,9 @@ func (m *managerUI) View() tea.View {
 	} else {
 		rows = append(rows, brand+"  "+indicator, m.style("1", title))
 	}
-	if height >= 12 {
+	if m.screen == menu && m.health.Type != "" {
+		rows = append(rows, m.doctorLine())
+	} else if height >= 12 {
 		rows = append(rows, "")
 	}
 	if m.screen != menu && m.target.Action == "install" {

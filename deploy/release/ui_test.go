@@ -25,6 +25,56 @@ func uiDrain(t *testing.T, m *managerUI, cmd tea.Cmd) {
 	}
 }
 
+func TestUIStartsLocalDoctorWithoutInstallingOrChangingSelection(t *testing.T) {
+	for _, lang := range languages {
+		for _, msg := range []event{{Type: "doctor", Code: "host"}, {Type: "doctor", Code: "installed"}, {Type: "failure", Code: "docker"}} {
+			var calls []request
+			finish := event{Type: "finish"}
+			if msg.Type == "failure" {
+				finish.Exit = 1
+			}
+			m := newUI(t.Context(), lang, request{}, uiScript(&calls, []event{msg, finish}))
+			cmd := m.Init()
+			if cmd == nil || m.screen != menu || !strings.Contains(m.View().Content, "Doctor") {
+				t.Fatal("missing startup check")
+			}
+			uiKey(m, tea.KeyDown)
+			m.Update(cmd())
+			view := ansi.Strip(m.View().Content)
+			if m.screen != menu || m.selection != 1 || len(calls) != 1 || calls[0] != (request{Action: "doctor"}) ||
+				!strings.Contains(view, "Doctor") || strings.Contains(view, "✓") != (msg.Type == "doctor") {
+				t.Fatalf("%s %s: %s", lang, msg.Code, view)
+			}
+			if len(strings.Split(view, "\n")) > 23 || !strings.Contains(view, "Full") {
+				t.Fatal("automatic check displaced the user's choice")
+			}
+		}
+	}
+}
+
+func TestUIForegroundPreviewSupersedesSlowDoctor(t *testing.T) {
+	m := newUI(t.Context(), "en-US", request{}, func(ctx context.Context, r request, send func(event)) int {
+		if r.Action == "doctor" {
+			<-ctx.Done()
+			send(event{Type: "failure", Code: "docker"})
+			send(event{Type: "finish", Exit: 130})
+			return 130
+		}
+		send(event{Type: "failure", Code: "storage"})
+		send(event{Type: "finish", Exit: 1})
+		return 1
+	})
+	background := m.Init()
+	if background == nil {
+		t.Fatal("expected automatic Doctor")
+	}
+	uiDrain(t, m, uiKey(m, tea.KeyEnter))
+	m.Update(background())
+	if v := ansi.Strip(m.View().Content); m.screen != result || m.target.Action != "plan" || !strings.Contains(v, "[storage]") || strings.Contains(v, "[docker]") {
+		t.Fatalf("late startup result replaced preflight: %s", v)
+	}
+}
+
 func uiScript(calls *[]request, responses ...[]event) runner {
 	return func(ctx context.Context, r request, send func(event)) int {
 		*calls = append(*calls, r)
