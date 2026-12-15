@@ -33,7 +33,7 @@ function directory(t) {
 
 function run(args, env = {}, input = "") {
   const result = spawnSync(process.env.LINKSENSE_TEST_SHELL ?? "/bin/sh", args, {
-    encoding: "utf8", input, timeout: 15000, stdio: ["pipe", "pipe", "pipe", "pipe"],
+    cwd: release, encoding: "utf8", input, timeout: 15000, stdio: ["pipe", "pipe", "pipe", "pipe"],
     env: { PATH: "/usr/bin:/bin:/usr/sbin:/sbin", LINKSENSE_MANAGER_EVENTS: "1", LINKSENSE_PROXY_HINT: "off", ...env },
   })
   assert.ifError(result.error)
@@ -46,7 +46,7 @@ function shell(script, env, names = []) {
     assert.ok(match, name)
     return match[0]
   })
-  return run(["-s"], env, `set -eu\n. "${release}/linksense-host.sh"\n${functions.join("\n")}\n${script}\n`)
+  return run(["-s"], env, `set -eu\n. ./linksense-host.sh\n${functions.join("\n")}\n${script}\n`)
 }
 
 async function planFixture(t, host) {

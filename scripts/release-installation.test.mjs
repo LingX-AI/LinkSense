@@ -1472,7 +1472,8 @@ test("the secret scanner pins and verifies the downloaded Gitleaks binary", asyn
 test("the release manifest generator records immutable images and artifact hashes", async () => {
   const directory = await mkdtemp(path.join(tmpdir(), "linksense-manifest-"))
   try {
-    const assetDirectory = path.join(directory, "assets")
+    // The helper path must be treated literally even when it resembles a shell expansion.
+    const assetDirectory = path.join(directory, "assets $FIXTURE_SOURCE")
     await cp(releaseDirectory, assetDirectory, { recursive: true })
     await cp(path.join(root, "LICENSE"), path.join(assetDirectory, "LICENSE"))
     for (const file of ["LICENSE-EXCEPTIONS.md", "ATTRIBUTION.md", "TRADEMARK.md", "NOTICE", "THIRD-PARTY-NOTICES.md"]) {
@@ -1604,9 +1605,12 @@ test("the release manifest generator records immutable images and artifact hashe
       const fixture = metadata.replace(/^FULL_MIN_MEMORY_GIB=.*$/mu, `FULL_MIN_MEMORY_GIB=${required}`)
       await writeFile(output, fixture)
       await writeFile(`${output}.sha256`, `${createHash("sha256").update(fixture).digest("hex")}  release-manifest.env\n`)
-      const result = spawnSync("sh", ["-c", `
+      const result = spawnSync("sh", ["-s"], {
+        cwd: assetDirectory, encoding: "utf8",
+        env: { ...process.env, FIXTURE_SOURCE: directory, FIXTURE_TARGET: manifestCheck, FIXTURE_MEMORY: String(available * 1024 ** 3), FIXTURE_EXISTING: String(existing), FIXTURE_PENDING: String(pending) },
+        input: `
 set -eu
-. "${path.join(releaseDirectory, "linksense-host.sh")}"
+. ./linksense-host.sh
 ${functions}
 download() { cp "$FIXTURE_SOURCE/\$(basename "$1")" "$2"; }
 docker() { printf '%s\\n' "$FIXTURE_MEMORY"; }
@@ -1620,7 +1624,8 @@ REQUIRED_DOCKER_API=1.45
 REQUIRED_COMPOSE_VERSION=2.24.4
 RELEASE_SELECTOR=latest
 fetch_manifest https://release.example
-`], { encoding: "utf8", env: { ...process.env, FIXTURE_SOURCE: directory, FIXTURE_TARGET: manifestCheck, FIXTURE_MEMORY: String(available * 1024 ** 3), FIXTURE_EXISTING: String(existing), FIXTURE_PENDING: String(pending) } })
+`,
+      })
       assert.equal(result.status, accepted ? 0 : 1, `Full minimum ${required}, available ${available}: ${result.stderr}`)
       if (!accepted) assert.match(result.stderr, /host requirements|Docker Engine memory/u)
     }
