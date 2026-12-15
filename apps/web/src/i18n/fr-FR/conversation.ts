@@ -144,6 +144,7 @@ export const conversation = {
   chooseReasoningModel: "Choisir le modèle de raisonnement",
   resetReasoningEffort: "Rétablir l’effort de raisonnement par défaut",
   modelNotConfigured: "Service de modèles non configuré",
+  modelUnavailableForAgent: "Aucun modèle disponible pour cet agent",
   reasoningEffort: "Effort de raisonnement",
   modelContextUsagePercent: "{{percent}} % utilisés",
   modelContextUsageLabel: "Contexte {{used}} / {{total}} ({{percent}} %)",
@@ -350,9 +351,22 @@ export const conversation = {
     detailsTitle: "Détails de l’objectif",
     objective: "Objectif",
     tokenBudget: "Budget de jetons",
+    editAndPauseDescription:
+      "L’enregistrement suspend l’objectif et conserve le temps et les jetons déjà utilisés.",
+    budgetExhausted:
+      "Budget épuisé. Modifiez l’objectif pour augmenter ou supprimer la limite.",
+    resumeAfterTurn:
+      "Vous pourrez reprendre une fois le tour en cours terminé.",
+    budgetHint:
+      "{{used}} jetons utilisés. Saisissez un entier supérieur ou laissez ce champ vide pour supprimer la limite.",
+    invalidBudget:
+      "Saisissez un nombre entier supérieur à {{used}} et inférieur ou égal à {{max}}, ou laissez ce champ vide pour supprimer la limite.",
     noTokenBudget: "Sans limite",
     tokensUsed: "Jetons utilisés",
     completedInline: "Objectif atteint en {{duration}}",
+    resuming: "Reprise de l’objectif",
+    clearManagedDescription:
+      "Effacer l’objectif arrête l’exécution en cours et supprime de cette tâche l’état de l’objectif et son historique d’utilisation.",
     clearTitle: "Effacer cet objectif ?",
     clearDescription:
       "L’état de l’objectif et son historique d’utilisation seront retirés de cette tâche. L’exécution native actuelle ne sera pas arrêtée de force.",
@@ -364,7 +378,7 @@ export const conversation = {
     modeLabel: "Plan",
     disableMode: "Quitter le mode Plan",
     placeholder:
-      "Décrivez la tâche à analyser et à planifier. LinkSense posera d’abord des questions et rédigera un plan.",
+      "Décrivez la tâche à analyser et à planifier. L’exécution commencera après votre approbation du plan.",
   },
   proposedPlan: { title: "Plan" },
   planDecision: {
@@ -480,6 +494,10 @@ export const conversation = {
   steer: "Orienter l’exécution actuelle",
   steerContextUnavailable:
     "Orienter l’exécution ajoute uniquement du texte, sans recharger les pièces jointes ni les plugins ou compétences prioritaires. Retirez-les pour utiliser cette action.",
+  steerTextOnlyQueued:
+    "Seul le texte brut peut guider l’exécution en cours. Les messages avec des pièces jointes ou des bases de connaissances sont mis en attente.",
+  compactRequiresSession:
+    "Pour compacter le contexte, passez en mode normal. La dernière exécution doit avoir abouti et aucun objectif ne doit rester en attente.",
   steerFallbackQueued:
     "Cette demande contient des pièces jointes ou des plugins ou compétences sélectionnés ; elle a donc été mise en attente pour la prochaine exécution.",
   addPending: "Ajouter comme prochaine demande",
@@ -545,6 +563,7 @@ export const conversation = {
   assistantMessage: "Réponse de l’assistant",
   messageActions: "Actions du message",
   messageSentAt: "Envoyé à {{time}}",
+  agentLabel: "Agent de la conversation · {{agent}}",
   messageModel: "Modèle utilisé : {{model}}",
   timeSeparator: {
     today: "Aujourd’hui à {{time}}",
@@ -666,6 +685,8 @@ export const conversation = {
     untilAutoCompact: "{{tokens}} avant la compaction automatique",
     readyToCompact: "Prêt pour la compaction automatique",
     compactSession: "Compacter la session",
+    piCompactionHint:
+      "Pi conserve les messages récents. Une courte conversation peut ne rien avoir à compacter.",
     compacting: "Compaction en cours…",
     changes: "Modifications",
     changedFiles_one: "{{count}} fichier modifié",
@@ -750,6 +771,7 @@ export const conversation = {
     exitedReviewMode: "Mode révision quitté",
     contextCompactionRunning: "Compactage du contexte",
     contextCompactionCompleted: "Contexte compacté",
+    contextCompactionNotNeeded: "Rien à compacter pour le moment",
     contextCompactionCompletedSavedTokens:
       "Contexte compacté · {{tokens}} tokens économisés",
     contextCompactionIncomplete: "Le compactage du contexte n’a pas abouti",

@@ -499,6 +499,16 @@ describe("anonymous visitor interactions", () => {
         name: i18n.t("conversation.messageInput"),
       })
       await waitFor(() => expect(question).toBeEnabled())
+      expect(
+        screen.queryByRole("button", {
+          name: i18n.t("conversation.addMenuTitle"),
+        })
+      ).not.toBeInTheDocument()
+      expect(document.querySelector('input[type="file"]')).toBeNull()
+      await user.type(question, "@")
+      expect(question).toHaveValue("@")
+      expect(screen.queryByRole("listbox")).not.toBeInTheDocument()
+      await user.clear(question)
       await user.type(question, initialTurn.input_text)
       await user.click(
         screen.getByRole("button", { name: i18n.t("conversation.send") })

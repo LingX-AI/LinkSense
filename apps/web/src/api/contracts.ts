@@ -1,5 +1,6 @@
 import {
   INTERACTIVE_APPLICATION_FILE_SOURCE,
+  aiHarnessKindSchema,
   diskUsageSchema,
   dockerResourceUsageSchema,
   conversationStartingTurnSchema,
@@ -323,6 +324,7 @@ const integrationStatusSchema = z
 export const bootstrapSchema = z
   .object({
     initialized: z.boolean().optional(),
+    initial_setup_required: z.boolean().optional(),
     initialization_credential_required: z.boolean().optional(),
     is_initialized: z.boolean().optional(),
     system_initialized: z.boolean().optional(),
@@ -337,6 +339,9 @@ export const bootstrapSchema = z
     password_email: integrationStatusSchema.optional(),
     registration: sharedRegistrationAvailabilitySchema.optional(),
     knowledge: z.object({ enabled: z.boolean() }).optional(),
+    ai_harness: aiHarnessKindSchema.optional(),
+    default_ai_harness_selection_required: z.boolean().optional(),
+    default_ai_harness_inherited: z.boolean().optional(),
     smtp: integrationStatusSchema.optional(),
     auth: z
       .object({
@@ -370,6 +375,10 @@ export const bootstrapSchema = z
   }))
 
 export type BootstrapStatus = z.infer<typeof bootstrapSchema>
+
+export const initialSetupResultSchema = z.strictObject({
+  completed: z.literal(true),
+})
 
 export const registrationSettingsSchema = sharedRegistrationSettingsSchema
 export const registrationSettingsUpdateResultSchema = z.strictObject({
@@ -887,6 +896,7 @@ export const conversationSchema = z
   .object({
     id: z.string(),
     title: z.string(),
+    ai_harness: aiHarnessKindSchema.optional(),
     title_source: z.enum(["generated", "fallback", "manual"]).optional(),
     archived: z.boolean().optional(),
     archive_status: z.enum(["active", "archived"]).optional(),

@@ -15,6 +15,7 @@ import { z } from "zod"
 
 import { ApiError, apiRequest, buildApiUrl } from "@/api/client"
 import { authSessionSchema } from "@/api/contracts"
+import { loginWithPassword } from "@/api/password-login"
 import { getErrorMessage } from "@/api/error-message"
 import {
   detectTeamsHost,
@@ -82,13 +83,7 @@ function WebLoginPage() {
   const passwordRef = useRef<HTMLInputElement>(null)
 
   const loginMutation = useMutation({
-    mutationFn: () =>
-      apiRequest("/auth/login", {
-        method: "POST",
-        body: { email: email.trim(), password },
-        schema: authSessionSchema,
-        skipRefresh: true,
-      }),
+    mutationFn: () => loginWithPassword(email, password),
     onSuccess: async (session) => {
       await acceptSession(session)
     },

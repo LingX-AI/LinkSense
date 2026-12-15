@@ -59,6 +59,7 @@ for (const succeeds of [true, false]) {
     assert.equal(report.dockerRuntimeTested, false)
     assert.equal(report.platform, process.platform)
     assert.equal(report.architecture, process.arch)
+    assert.equal(report.timeoutMs, process.platform === "darwin" && process.arch === "x64" ? 600_000 : 300_000)
     assert.match(await readFile(path.join(reports, "tests.tap"), "utf8"), succeeds ? /# pass 1/u : /# fail 1/u)
   })
 }

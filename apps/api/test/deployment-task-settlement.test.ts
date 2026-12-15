@@ -107,7 +107,7 @@ function fixture() {
       findMany: vi.fn().mockResolvedValue([]),
       updateMany: vi.fn(),
     },
-    conversationPlanReview: { updateMany: vi.fn() },
+    conversationPlanReview: { updateMany: vi.fn(), findFirst: vi.fn() },
     conversation: {
       findFirst: vi.fn().mockResolvedValue(null),
       update: vi.fn(),
@@ -215,6 +215,52 @@ describe("offline deployment settlement", () => {
     await settleDeploymentTasks(f.prisma, f.redis, now);
     expect(f.tx.pendingRequest.create).not.toHaveBeenCalled();
     expect(f.tx.conversationTurnStartIntent.delete).toHaveBeenCalledTimes(2);
+  });
+
+  it("uses legacy projections before migration and never creates a draft for a managed renewal or approved implementation", async () => {
+    const f = fixture();
+    const approvedId = "81000000-0000-4000-8000-000000000001";
+    f.tx.conversationTurnStartIntent.findMany.mockResolvedValue([
+      { ...intent, taskKind: "goal", idempotencyKey: `goal-continue:${sourceMessageId}` },
+      { ...intent, conversationId: sourceConversationId, projectionTurnId: approvedId, planReviewId: referenceId, planReviewAction: "implement" },
+    ]);
+    f.tx.conversationGoal.findMany.mockResolvedValue([{ conversationId, codexThreadId: null, activeTurnId: null }]);
+    f.tx.conversationPlanReview.findFirst.mockResolvedValue({ id: referenceId });
+    await settleDeploymentTasks(f.prisma, f.redis, now);
+    expect(f.tx.conversationTurnStartIntent.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      select: expect.objectContaining({ projectionTurnId: true }),
+    }));
+    const select = f.tx.conversationTurnStartIntent.findMany.mock.calls[0]?.[0]?.select;
+    expect(select).not.toHaveProperty("aiHarness");
+    expect(select).not.toHaveProperty("approvedPlanText");
+    expect(f.tx.conversationTurnStartIntent.delete).toHaveBeenCalledWith(expect.objectContaining({ select: { projectionTurnId: true } }));
+    expect(f.tx.pendingRequest.create).not.toHaveBeenCalled();
+    expect(f.tx.conversationTurnStartIntent.delete).toHaveBeenCalledTimes(2);
+    expect(f.tx.conversationGoal.updateMany).toHaveBeenCalledWith({
+      where: { status: "active" },
+      data: { status: "paused", activeTurnId: null, continuationAfterTurnId: null },
+    });
+  });
+
+  it("releases paused managed Goals interrupted by deployment and retains recorded usage", async () => {
+    const f = fixture();
+    f.tx.conversationTurn.findMany.mockResolvedValue([
+      { id: projectionTurnId, conversationId, submittedBy: ownerId, taskKind: "goal", codexThreadId: null,
+        codexTurnId: null, startedAt: new Date(now.getTime() - 10000), interruptRequestedAt: null },
+    ]);
+    Object.assign(f.tx.conversationGoal, {
+      findUnique: vi.fn(async () => ({
+        conversationId, ownerId, activeTurnId: projectionTurnId, codexThreadId: null, status: "paused",
+        tokensUsed: 100n, timeUsedSeconds: 5n, managedRounds: 1,
+      })),
+    });
+    Object.assign(f.tx, { modelUsageRecord: { aggregate: vi.fn(async () => ({ _sum: { totalTokens: 20n } })) } });
+    f.tx.conversationGoal.updateMany.mockResolvedValue({ count: 1 });
+    await settleDeploymentTasks(f.prisma, f.redis, now);
+    expect(f.tx.conversationGoal.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ activeTurnId: projectionTurnId, codexThreadId: null }),
+      data: expect.objectContaining({ activeTurnId: null, status: "paused", tokensUsed: 120n, timeUsedSeconds: 15n }),
+    }));
   });
 
   it("rolls back instead of deleting intent when slot release fails", async () => {

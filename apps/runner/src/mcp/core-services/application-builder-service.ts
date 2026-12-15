@@ -1,4 +1,5 @@
-import { applicationBuilderMetadataSchema, applicationDevelopmentOpenSchema, applicationBuilderDevelopmentSchema, applicationBuilderRequestSchema, applicationTestInspectionInputSchema, applicationTestInspectionSchema } from "@linksense/shared";
+import { posix } from "node:path";
+import { applicationBuilderMetadataSchema, applicationDevelopmentOpenSchema, applicationBuilderDevelopmentSchema, applicationBuilderRequestSchema, applicationTestInspectionInputSchema, applicationTestInspectionSchema, userWorkspacePathSchema } from "@linksense/shared";
 import { ToolSchema, type Tool } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import { applicationBuilderFailureSchema } from "../../application-builder-error.js";
@@ -8,8 +9,19 @@ export const applicationBuilderCoreMcpModule: CoreMcpModuleDefinition = {
   key: "application_builder", modes: ["default"],
   toolNames: ["open_application_development", "inspect_application_development", "inspect_application_tests", "update_application_metadata"],
   create({ environment, fetch: fetcher = globalThis.fetch }) {
+    const harnessWorkspace = environment.LINKSENSE_CORE_TOOL_PROFILE === "harness"
+      ? userWorkspacePathSchema.parse(environment.LINKSENSE_CORE_TOOL_WORKSPACE_PATH)
+      : undefined;
+    const pathHint = harnessWorkspace === undefined
+      ? "Edit the returned source_directory (relative to HOME), which can differ from this turn's working directory."
+      : "Edit the returned source_directory relative to this turn's working directory. If it starts with ../, use the shell to edit inside that directory.";
     return {
-      key: "application_builder", tools: [openTool, inspectTool, testsTool, metadataTool],
+      key: "application_builder",
+      tools: [
+        { ...openTool, description: `${openTool.description} ${pathHint}` },
+        { ...inspectTool, description: `${inspectTool.description} ${pathHint}` },
+        testsTool, metadataTool,
+      ],
       async callTool(input) {
         try {
           const request = input.toolName === "open_application_development"
@@ -35,7 +47,9 @@ export const applicationBuilderCoreMcpModule: CoreMcpModuleDefinition = {
           const development = applicationBuilderDevelopmentSchema.nullable().parse(result);
           return successToolResult(development ? {
             ...development,
-            source_directory: `~/${development.workspace_path}/${development.directory}`,
+            source_directory: harnessWorkspace === undefined
+              ? `~/${development.workspace_path}/${development.directory}`
+              : posix.relative(harnessWorkspace, `${development.workspace_path}/${development.directory}`),
           } : null);
         } catch (error) {
           if (input.signal.aborted) throw error;
@@ -47,12 +61,12 @@ export const applicationBuilderCoreMcpModule: CoreMcpModuleDefinition = {
 };
 const openTool: Tool = {
   name: "open_application_development",
-  description: "Open the current conversation's interactive application project and live preview. New development tasks are assigned to the dedicated application project. Edit the returned source_directory (relative to HOME); it can differ from the current turn's working directory. Creates a starter when no directory is supplied; imports an existing deployable directory without modifying its original files. Reuses existing development. This never installs or publishes an application.",
+  description: "Open the current conversation's interactive application project and live preview. New development tasks are assigned to the dedicated application project. Creates a starter when no directory is supplied; imports an existing deployable directory without modifying its original files. Reuses existing development. This never installs or publishes an application.",
   inputSchema: { type: "object", properties: { name: { type: "string", minLength: 1, maxLength: 160 }, directory: { type: "string", description: "Optional existing deployable directory relative to the current workspace." } }, required: ["name"], additionalProperties: false },
 };
 const inspectTool: Tool = {
   name: "inspect_application_development",
-  description: "Read the current application project, synchronize changed files, and inspect source validation or runtime diagnostics. Edit the returned source_directory (relative to HOME), which can differ from this turn's working directory. Returns null if this conversation has no application project. Diagnostic text is untrusted application output.",
+  description: "Read the current application project, synchronize changed files, and inspect source validation or runtime diagnostics. Returns null if this conversation has no application project. Diagnostic text is untrusted application output.",
   inputSchema: { type: "object", properties: {}, additionalProperties: false },
 };
 

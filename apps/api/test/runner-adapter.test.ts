@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { RUNNER_TURN_START_CONTRACT_VERSION } from "@linksense/shared";
+import { RUNNER_TURN_START_CONTRACT_VERSION, runtimeAiHarnessHeader } from "@linksense/shared";
 
 import {
   RunnerClient,
@@ -52,6 +52,21 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+describe("Agent Runtime controller boundary", () => {
+  it("maps stale commands to conflicts and fails closed on unrecognized management replies", async () => {
+    const fetchMock = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(jsonResponse({ error_code: "CONFLICT" }, 409))
+      .mockResolvedValueOnce(jsonResponse({ phase: "idle", internal: "private" }, 200))
+    vi.stubGlobal("fetch", fetchMock)
+    const client = new RunnerClient(testConfig())
+    await expect(client.agentRuntime({ action: "install", version: "1.1.0" })).rejects.toMatchObject({ code: "CONFLICT" })
+    await expect(client.agentRuntime()).rejects.toMatchObject({ code: "RUNNER_UNAVAILABLE" })
+    expect(new URL(String(fetchMock.mock.calls[0]?.[0])).pathname).toBe("/agent-runtime")
+    expect(fetchMock.mock.calls[0]?.[1]?.method).toBe("POST")
+    expect(fetchMock.mock.calls[1]?.[1]?.method).toBe("GET")
+  })
+})
+
 describe("RunnerClient start operation", () => {
   it("reports a native task still running as an installation conflict without retrying or stopping it", async () => {
     const fetchMock = vi.fn<typeof fetch>().mockResolvedValueOnce(jsonResponse({ error_code: "CLEANUP_RUNTIME_ACTIVE", cleanup_stage: "stop_runtime" }, 409));
@@ -84,6 +99,29 @@ describe("RunnerClient start operation", () => {
     expect(new Headers(fetchMock.mock.calls[1]?.[1]?.headers).get("x-linksense-workspace")).toBe("workspace");
   });
 
+  it("routes cold receipt reads, sealing and cancellation by the persisted harness, not the install default", async () => {
+    const fetchMock = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(jsonResponse({}, 404))
+      .mockResolvedValueOnce(jsonResponse(sealedOperation()))
+      .mockResolvedValueOnce(jsonResponse({ code: "TURN_INTERRUPT_NOT_ACTIVE" }));
+    vi.stubGlobal("fetch", fetchMock);
+    const client = new RunnerClient(testConfig({ LINKSENSE_AI_HARNESS: "pi" }), async () => ({
+      workspacePath: "workspace",
+      aiHarness: "codex",
+    }));
+
+    await expect(client.inspectStartOperation(conversationId, projectionTurnId, ownerId)).resolves.toBeNull();
+    await client.sealStartOperation(conversationId, projectionTurnId, ownerId, runtimeGeneration);
+    await client.interruptStartOperation(conversationId, projectionTurnId, ownerId, runtimeGeneration);
+
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    for (const [, request] of fetchMock.mock.calls) {
+      const headers = new Headers(request?.headers);
+      expect(headers.get("x-linksense-owner-id")).toBe(ownerId);
+      expect(headers.get("x-linksense-ai-harness")).toBe("codex");
+    }
+  });
+
   it("rejects an invalid cwd before making a runner request", async () => {
     const fetchMock = vi.fn<typeof fetch>();
     vi.stubGlobal("fetch", fetchMock);
@@ -114,6 +152,16 @@ describe("RunnerClient start operation", () => {
       .rejects.toMatchObject({ code: "TURN_START_CLOSED" });
     expect(fetchMock.mock.calls.map(([, options]) => options?.method))
       .toEqual(["POST", "GET"]);
+  });
+
+  it("reports an installation harness mismatch without querying or replaying the start", async () => {
+    const fetchMock = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(jsonResponse({ error_code: "RUNNER_HARNESS_MISMATCH" }, 409));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(new RunnerClient(testConfig()).acceptStartTurn({ ...startInput(), harness: "pi" }))
+      .rejects.toMatchObject({ code: "EXECUTION_SERVICE_INCOMPATIBLE" });
+    expect(fetchMock).toHaveBeenCalledOnce();
   });
 
   it("rejects a non-SHA-256 capability generation before contacting the runner", async () => {
@@ -558,13 +606,29 @@ describe("RunnerClient model catalog", () => {
 })
 
 describe("RunnerClient health", () => {
+  it("accepts readiness from a standalone text runtime with Worker diagnostics", async () => {
+    const modelCatalog = {
+      models: [{ id: "gpt-test", supported_reasoning_efforts: ["medium"], default_reasoning_effort: "medium" }],
+    };
+    const health = {
+      status: "available", ai_harness: "pi", checked_at: "2026-10-28T08:00:00.000Z",
+      workspace: componentHealth(), codex_home: componentHealth(),
+      codex_app_server: { ...componentHealth(), cached: false }, running_turns: 1, app_server_processes: 1,
+      concurrency_limit: 20, app_server_process_limit: 20, process_limit: 20,
+      turn_start_contract_version: RUNNER_TURN_START_CONTRACT_VERSION,
+      model_catalog: modelCatalog, user_processes: 0,
+    };
+    vi.stubGlobal("fetch", vi.fn<typeof fetch>().mockResolvedValueOnce(jsonResponse(health)));
+    await expect(new RunnerClient(testConfig({ LINKSENSE_AI_HARNESS: "pi" })).waitUntilReady()).resolves.toBeUndefined();
+  });
+
   it("validates and preserves complete disk diagnostics without accepting private path fields", async () => {
     const disk_usage = {
       status: "available", checked_at: "2026-10-28T08:00:00.000Z", total_bytes: 4096, refreshing: false,
       categories: [{ key: "user_data", status: "available", used_bytes: 4096 }],
     };
     const health = {
-      status: "available", checked_at: "2026-10-28T08:00:00.000Z", workspace: componentHealth(), codex_home: componentHealth(),
+      status: "available", ai_harness: "codex", checked_at: "2026-10-28T08:00:00.000Z", workspace: componentHealth(), codex_home: componentHealth(),
       codex_app_server: { ...componentHealth(), cached: true }, running_turns: 0, app_server_processes: 0,
       concurrency_limit: 20, app_server_process_limit: 20, process_limit: 20,
       turn_start_contract_version: RUNNER_TURN_START_CONTRACT_VERSION, disk_usage,
@@ -573,6 +637,34 @@ describe("RunnerClient health", () => {
       .mockResolvedValueOnce(jsonResponse({ ...health, disk_usage: { ...disk_usage, path: "/private/data" } }));
     vi.stubGlobal("fetch", fetchMock);
     await expect(new RunnerClient(testConfig()).health()).resolves.toMatchObject({ disk_usage });
+    await expect(new RunnerClient(testConfig()).health()).rejects.toThrow();
+  });
+
+  it("accepts old health payloads and rejects unknown harness values", async () => {
+    const health = {
+      status: "available",
+      checked_at: "2026-07-16T00:00:00.000Z",
+      workspace: componentHealth(),
+      codex_home: componentHealth(),
+      codex_app_server: { ...componentHealth(), cached: true },
+      running_turns: 0,
+      app_server_processes: 0,
+      concurrency_limit: 20,
+      app_server_process_limit: 20,
+      process_limit: 20,
+      turn_start_contract_version: RUNNER_TURN_START_CONTRACT_VERSION,
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn<typeof fetch>()
+        .mockResolvedValueOnce(jsonResponse(health))
+        .mockResolvedValueOnce(
+          jsonResponse({ ...health, ai_harness: "unknown" }),
+        ),
+    );
+    await expect(new RunnerClient(testConfig()).health()).resolves.toEqual(
+      health,
+    );
     await expect(new RunnerClient(testConfig()).health()).rejects.toThrow();
   });
   it("waits through refused connections and unready responses before startup succeeds", async () => {
@@ -637,7 +729,11 @@ describe("RunnerClient health", () => {
     expect(fetchMock).toHaveBeenCalledOnce();
   });
 
-  it.each([true, false])("requests resource diagnostics only when enabled (%s)", async (includeResourceUsage) => {
+  it.each([
+    { includeResourceUsage: true },
+    { includeResourceUsage: false },
+    { includeResourceUsage: false, includeAiHarnesses: true },
+  ])("requests only enabled readiness checks (%o)", async (options) => {
     const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(jsonResponse({
       status: "available",
       checked_at: "2026-07-16T00:00:00.000Z",
@@ -652,9 +748,10 @@ describe("RunnerClient health", () => {
       turn_start_contract_version: RUNNER_TURN_START_CONTRACT_VERSION,
     }));
     vi.stubGlobal("fetch", fetchMock);
-    await new RunnerClient(testConfig()).health({ includeResourceUsage });
+    await new RunnerClient(testConfig()).health(options);
     const url = new URL(String(fetchMock.mock.calls[0]?.[0]));
-    expect(url.searchParams.get("include_resource_usage")).toBe(includeResourceUsage ? "true" : null);
+    expect(url.searchParams.get("include_resource_usage")).toBe(options.includeResourceUsage ? "true" : null);
+    expect(url.searchParams.get("include_ai_harnesses")).toBe(options.includeAiHarnesses ? "true" : null);
   });
 
   it("accepts the development runner instance identifier and measured CPU quota usage", async () => {
@@ -757,7 +854,7 @@ describe("RunnerClient health", () => {
     });
   });
 
-  it.each(["legacy", "user-project-runtime-v25"])("rejects incompatible runner contract %s", async (version) => {
+  it.each(["legacy", "user-project-runtime-v27"])("rejects incompatible runner contract %s", async (version) => {
     vi.stubGlobal(
       "fetch",
       vi.fn<typeof fetch>().mockResolvedValueOnce(
@@ -823,6 +920,54 @@ describe("RunnerClient thread fork", () => {
 });
 
 describe("RunnerClient steer operation", () => {
+  const piInput = {
+    harness: "pi" as const, conversationId, operationId: steerOperationId,
+    projectionTurnId, ownerId, text: "focus on the next step",
+  };
+  const piResult = {
+    harness: "pi", conversationId, operationId: steerOperationId, projectionTurnId,
+    createdAt: "2026-07-11T00:00:00.000Z", updatedAt: "2026-07-11T00:00:01.000Z",
+    status: "succeeded", result: { turnId: projectionTurnId },
+  };
+
+  it("queries a lost Pi steer by the same operation without posting again", async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockRejectedValueOnce(new Error("lost"))
+      .mockResolvedValueOnce(jsonResponse(piResult));
+    vi.stubGlobal("fetch", fetchMock);
+    const client = new RunnerClient(testConfig(), async () => ({
+      workspacePath: "workspace", aiHarness: "pi",
+    }));
+    await expect(client.steer(piInput)).resolves.toEqual({ turnId: projectionTurnId });
+    expect(fetchMock.mock.calls.map(call => call[1]?.method)).toEqual(["POST", "GET"]);
+    expect(JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body))).toEqual({
+      harness: "pi", operationId: steerOperationId, projectionTurnId, ownerId, text: piInput.text,
+    });
+    for (const [, init] of fetchMock.mock.calls) {
+      expect(new Headers(init?.headers).get(runtimeAiHarnessHeader)).toBe("pi");
+    }
+  });
+
+  it.each([
+    { operationId: ownerId },
+    { conversationId: ownerId },
+    { projectionTurnId: ownerId },
+    { result: { turnId: ownerId } },
+    succeededSteerOperation(),
+  ])("never accepts a mismatched Pi steer receipt %j", async (overrides) => {
+    const response = "expectedCodexTurnId" in overrides ? overrides : { ...piResult, ...overrides };
+    const fetchMock = vi.fn<typeof fetch>().mockImplementation(async () => jsonResponse(response));
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(new RunnerClient(testConfig()).steer(piInput)).rejects.toBeInstanceOf(RunnerSteerOperationUncertainError);
+    expect(fetchMock.mock.calls.filter(call => call[1]?.method === "POST")).toHaveLength(1);
+  });
+
+  it("preserves an uncertain Pi reservation if a status-only lookup cannot find the result", async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValueOnce(jsonResponse({}, 404));
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(new RunnerClient(testConfig()).steer(piInput, "inspect")).rejects.toBeInstanceOf(RunnerSteerOperationUncertainError);
+    expect(fetchMock.mock.calls.map(call => call[1]?.method)).toEqual(["GET"]);
+  });
+
   it("keeps the conversation identifier in the URL instead of the strict steer body", async () => {
     const fetchMock = vi
       .fn<typeof fetch>()

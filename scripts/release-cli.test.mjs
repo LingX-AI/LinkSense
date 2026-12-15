@@ -403,6 +403,140 @@ describe("release management CLI", { concurrency: 4 }, () => {
     }
   })
 
+  const mirror = "linksense-registry.cn-shenzhen.cr.aliyuncs.com/rainbow/linksense"
+  const customMirror = "mirror.example:5443/team/linksense"
+  const image = (repo, digit) => `${repo}@sha256:${digit.repeat(64)}`
+
+  async function recordImages(fixture, images) {
+    let manifest = "MANIFEST_FORMAT=2\nRELEASE_VERSION=v0.2.1\n"
+    const state = []
+    const env = []
+    const local = []
+    for (const [key, [source, runtime = source, saved = runtime]] of Object.entries(images)) {
+      manifest += `IMAGE_${key}=${source}\nIMAGE_${key}_DIGEST=${source.split("@")[1]}\n`
+      if (saved) state.push(`STATE_${key}_IMAGE=${saved}`)
+      if (key !== "POSTGRES") env.push(`${key}_IMAGE=${runtime}`)
+      local.push(runtime)
+    }
+    state.push(`STATE_MANIFEST_SHA256=${createHash("sha256").update(manifest).digest("hex")}`)
+    await writeFile(path.join(fixture.installDir, "release-manifest.env"), manifest)
+    await appendFile(path.join(fixture.installDir, "install-state.env"), state.join("\n") + "\n")
+    await appendFile(path.join(fixture.installDir, ".env"), env.join("\n") + "\n")
+    await writeFile(path.join(fixture.directory, "images"), local.join("\n") + "\n")
+  }
+
+  for (const mode of ["--keep-data", "--purge"]) {
+    cliTest(`uninstall images ${mode} removes only exact verified local references unused by any container`, async () => {
+      const purge = mode === "--purge"
+      const fixture = await createFixture({ edition: purge ? "full" : "core" })
+      try {
+        const api = image("ghcr.io/lingx-ai/api", "a")
+        const web = image(mirror, "b")
+        const postgres = image("docker.io/library/postgres", "e")
+        const docling = image(customMirror, "d")
+        const shared = image("docker.io/library/redis", "c")
+        const absent = image("ghcr.io/lingx-ai/gateway", "f")
+        await recordImages(fixture, {
+          LINKSENSE_API: [api], LINKSENSE_WEB: [image("ghcr.io/lingx-ai/web", "b"), web],
+          POSTGRES: [postgres], REDIS: [shared], GATEWAY: [absent],
+          DOCLING: [image("ghcr.io/lingx-ai/docling", "d"), docling],
+          FOREIGN: [image("foreign.example/service", "1")],
+        })
+        const result = await runCli(fixture, ["uninstall", mode], {
+          input: purge ? "purge\n" : "",
+          environment: {
+            MOCK_SHARED_IMAGE: shared, MOCK_ABSENT_IMAGE: absent,
+            LINKSENSE_IMAGE_MIRROR: purge ? customMirror : "off",
+          },
+        })
+        assert.equal(result.status, 0, result.stderr)
+        const log = await readFile(fixture.dockerLog, "utf8")
+        const removed = log.split("\n").filter(line => line.startsWith("image rm "))
+        const expected = [api, web, postgres, ...(purge ? [docling] : [])]
+        assert.deepEqual(removed.sort(), expected.map(ref => `image rm --no-prune ${ref}`).sort())
+        assert.ok(log.includes(`ps -aq --filter ancestor=${shared}\n`))
+        for (const ref of expected) {
+          const checked = log.indexOf(`ps -aq --filter ancestor=${ref}\n`)
+          assert.ok(checked > log.indexOf("down --remove-orphans") && checked < log.indexOf(`image rm --no-prune ${ref}`))
+        }
+        assert.doesNotMatch(log, /(?:system|image) prune|^rmi |foreign\.example/mu)
+        if (purge) {
+          assert.ok(log.indexOf("volume rm ") > log.lastIndexOf("image rm "))
+          await assert.rejects(stat(fixture.installDir), { code: "ENOENT" })
+        } else {
+          assert.doesNotMatch(log, /volume rm |mirror\.example/u)
+          await stat(path.join(fixture.installDir, "install-state.env"))
+        }
+      } finally {
+        await fixture.cleanup()
+      }
+    })
+  }
+
+  cliTest("uninstall images never trusts a changed digest, arbitrary repository, unsafe name or incomplete record", async () => {
+    const fixture = await createFixture()
+    try {
+      const source = image("ghcr.io/lingx-ai/api", "a")
+      await recordImages(fixture, {
+        LINKSENSE_API: [source, image("foreign.example/api", "a")],
+        LINKSENSE_WEB: [source, image("ghcr.io/lingx-ai/api", "b")],
+        LINKSENSE_WORKER: [source, source, image("ghcr.io/lingx-ai/api", "b")],
+        LINKSENSE_RUNNER: [source, source, ""],
+        MINIO: [image("--force/unsafe", "a")], GATEWAY: ["ghcr.io/lingx-ai/gateway:latest"],
+        BUSYBOX: [source],
+      })
+      await appendFile(path.join(fixture.installDir, "install-state.env"), `STATE_BUSYBOX_IMAGE=${source}\n`)
+      const result = await runCli(fixture, ["uninstall"])
+      assert.equal(result.status, 0, result.stderr)
+      assert.doesNotMatch(await readFile(fixture.dockerLog, "utf8"), /^image |ancestor=|^rmi /mu)
+    } finally {
+      await fixture.cleanup()
+    }
+  })
+
+  for (const scenario of ["legacy", "tampered", "linked"]) {
+    cliTest(`uninstall images preserves unverified references for a ${scenario} manifest`, async () => {
+      const fixture = await createFixture()
+      try {
+        if (scenario !== "legacy") {
+          await recordImages(fixture, { POSTGRES: [image("docker.io/library/postgres", "e")] })
+          const manifest = path.join(fixture.installDir, "release-manifest.env")
+          if (scenario === "linked") {
+            const copy = path.join(fixture.directory, "copy")
+            await writeFile(copy, await readFile(manifest))
+            await rm(manifest)
+            await symlink(copy, manifest)
+          } else await appendFile(manifest, "EXTRA=changed\n")
+        }
+        const result = await runCli(fixture, ["uninstall"])
+        assert.equal(result.status, 0, result.stderr)
+        assert.doesNotMatch(await readFile(fixture.dockerLog, "utf8"), /^image |ancestor=|^rmi /mu)
+      } finally {
+        await fixture.cleanup()
+      }
+    })
+  }
+
+  for (const failure of ["list", "users", "remove", "retained", "recheck"]) {
+    cliTest(`uninstall images blocks data deletion on ${failure} failure`, async () => {
+      const fixture = await createFixture({ edition: "core" })
+      try {
+        await recordImages(fixture, { POSTGRES: [image("docker.io/library/postgres", "e")] })
+        const result = await runCli(fixture, ["uninstall", "--purge"], {
+          input: "purge\n", environment: { MOCK_IMAGE_ERROR: failure },
+        })
+        assert.notEqual(result.status, 0)
+        const log = await readFile(fixture.dockerLog, "utf8")
+        assert.match(log, /^image ls /mu)
+        assert.doesNotMatch(log, /volume rm |(?:system|image) prune/u)
+        if (failure === "list" || failure === "users") assert.doesNotMatch(log, /image rm /u)
+        await stat(path.join(fixture.installDir, "install-state.env"))
+      } finally {
+        await fixture.cleanup()
+      }
+    })
+  }
+
   cliTest("service operations bind the trusted project and stop on a different directory or Engine", async () => {
     const fixture = await createFixture()
     try {
@@ -461,6 +595,28 @@ describe("release management CLI", { concurrency: 4 }, () => {
     }
   })
 
+  cliTest("uninstall checks workers and removes only the original networks even when keeping data", async () => {
+    for (const environment of [{}, { MOCK_WORKER_LEFT: "true" }, { MOCK_NETWORK_CHANGED: "true" }, { MOCK_PROJECT_LEFT: "true" }]) {
+      const fixture = await createFixture()
+      try {
+        const result = await runCli(fixture, ["uninstall", "--keep-data"], { environment })
+        const log = await readFile(fixture.dockerLog, "utf8")
+        if (Object.keys(environment).length === 0) {
+          assert.equal(result.status, 0, result.stderr)
+          assert.match(log, /down --remove-orphans[\s\S]*network rm 0+44/u)
+        } else {
+          assert.notEqual(result.status, 0, JSON.stringify(environment))
+          assert.doesNotMatch(log, /network rm|image rm/u)
+        }
+        assert.doesNotMatch(log, /volume rm|--volumes/u)
+        await stat(path.join(fixture.installDir, "install-state.env"))
+        await stat(path.join(fixture.installDir, ".env"))
+      } finally {
+        await fixture.cleanup()
+      }
+    }
+  })
+
   cliTest("keep-data uninstall rejects foreign contexts, projects and networks before any stop", async () => {
     const fixture = await createFixture()
     try {
@@ -480,6 +636,112 @@ describe("release management CLI", { concurrency: 4 }, () => {
       })
       assert.equal(kept.status, 0, kept.stderr)
       assert.match(await readFile(fixture.dockerLog, "utf8"), /down --remove-orphans/u)
+    } finally {
+      await fixture.cleanup()
+    }
+  })
+
+  const managerPurge = (fixture, scope, input, environment = {}) => runCli(fixture, ["uninstall", "--purge"], {
+    input, environment: { LINKSENSE_MANAGER_EVENTS: "1", LINKSENSE_MANAGER_PURGE: scope, ...environment },
+  })
+
+  async function assertPurgeUntouched(fixture) {
+    assert.doesNotMatch(await readFile(fixture.dockerLog, "utf8"), /stop -t 60|down --remove-orphans|volume rm|network rm/u)
+    await stat(path.join(fixture.installDir, "install-state.env"))
+    await assert.rejects(stat(fixture.installDir + ".install-lock"), { code: "ENOENT" })
+  }
+
+  for (const [edition, parkedFull] of [["core", false], ["core", true], ["full", false]]) {
+    cliTest(`manager purge previews the exact ${edition} scope (retained Full=${parkedFull}) without consuming confirmation`, async () => {
+      const fixture = await createFixture({ edition, parkedFull })
+      try {
+        const result = await managerPurge(fixture, "preview", "purge\n")
+        assert.equal(result.status, 0, result.stderr)
+        await assertPurgeUntouched(fixture)
+        const scope = JSON.parse(result.stdout)
+        assert.match(scope.scope_sha256, /^[0-9a-f]{64}$/u)
+        assert.deepEqual(scope, {
+          version: "v0.2.1", edition, install_dir: fixture.installDir,
+          volumes: "linksense-postgres linksense-redis linksense-minio linksense-user-data" +
+            (edition === "full" || parkedFull ? " linksense-elasticsearch linksense-tokenizer" : "") + " linksense-backups",
+          networks: "linksense-internal linksense-worker-control linksense-worker-egress" +
+            (edition === "full" ? " linksense-knowledge-internal" : ""),
+          scope_sha256: scope.scope_sha256,
+        })
+        assert.equal(result.stderr, "")
+        if (parkedFull) {
+          const applied = await managerPurge(fixture, scope.scope_sha256, "purge\n")
+          assert.equal(applied.status, 0, applied.stderr)
+          const log = await readFile(fixture.dockerLog, "utf8")
+          assert.deepEqual([...log.matchAll(/^volume rm (.*)$/gmu)].map(match => match[1]), scope.volumes.split(" "))
+          assert.equal((log.match(/^network rm /gmu) ?? []).length, 3)
+          await assert.rejects(stat(fixture.installDir), { code: "ENOENT" })
+          await assert.rejects(stat(fixture.installDir + ".install-lock"), { code: "ENOENT" })
+        }
+      } finally {
+        await fixture.cleanup()
+      }
+    })
+  }
+
+  cliTest("manager purge requires the matching scope and exactly one complete confirmation before stopping", async () => {
+    const fixture = await createFixture({ edition: "core", hostOs: "Darwin", mockUid: "501" })
+    try {
+      const { scope_sha256: scope } = JSON.parse((await managerPurge(fixture, "preview")).stdout)
+      const ambiguous = await runCli(fixture, ["uninstall", "--purge", "--keep-data"], {
+        input: "purge\n", environment: { LINKSENSE_MANAGER_EVENTS: "1", LINKSENSE_MANAGER_PURGE: scope },
+      })
+      assert.notEqual(ambiguous.status, 0)
+      for (const [token, input] of [
+        [undefined, "purge\n"], ["bad-scope-marker", "purge\n"], ["0".repeat(64), "purge\n"],
+        [scope, ""], [scope, "purge"], [scope, "purge \n"], [scope, "pur\0ge\n"], [scope, "purge\nextra\n"],
+      ]) {
+        const result = await managerPurge(fixture, token, input)
+        assert.notEqual(result.status, 0)
+        assert.equal(result.stdout, "")
+        assert.doesNotMatch(result.stderr, /bad-scope-marker|test-jwt-secret-value|[0-9a-f]{64}/u)
+        await assertPurgeUntouched(fixture)
+      }
+    } finally {
+      await fixture.cleanup()
+    }
+  })
+
+  cliTest("manager purge refuses changed identities or foreign ownership between preview and confirmation", async () => {
+    const fixture = await createFixture({ edition: "core" })
+    try {
+      const foreign = { MOCK_FOREIGN_VOLUME: "linksense-postgres" }
+      const blocked = await managerPurge(fixture, "preview", "", foreign)
+      assert.notEqual(blocked.status, 0)
+      assert.equal(blocked.stdout, "")
+      const { scope_sha256: scope } = JSON.parse((await managerPurge(fixture, "preview")).stdout)
+      for (const change of ["directory", "volume", "network"]) {
+        const marker = path.join(fixture.directory, change)
+        await writeFile(marker, "changed")
+        const changed = await managerPurge(fixture, "preview")
+        assert.equal(changed.status, 0, changed.stderr)
+        assert.notEqual(JSON.parse(changed.stdout).scope_sha256, scope, change)
+        assert.notEqual((await managerPurge(fixture, scope, "purge\n")).status, 0, change)
+        await rm(marker)
+      }
+      for (const environment of [foreign, { MOCK_FOREIGN_PROJECT: "true" }, { DOCKER_HOST: "unix:///another/docker.sock" }]) {
+        assert.notEqual((await managerPurge(fixture, scope, "purge\n", environment)).status, 0)
+      }
+      await appendFile(path.join(fixture.installDir, ".env"), "UNRELATED_SETTING=changed\n")
+      assert.notEqual((await managerPurge(fixture, scope, "purge\n")).status, 0)
+      await assertPurgeUntouched(fixture)
+    } finally {
+      await fixture.cleanup()
+    }
+  })
+
+  cliTest("unprivileged manager purge never falls back to a sudo session without the manager guards", async () => {
+    const fixture = await createFixture({ mockUid: "1000" })
+    try {
+      const result = await managerPurge(fixture, "preview", "purge\n")
+      assert.notEqual(result.status, 0)
+      assert.equal(await readFile(fixture.sudoLog, "utf8"), "")
+      await assertPurgeUntouched(fixture)
     } finally {
       await fixture.cleanup()
     }
@@ -521,7 +783,7 @@ describe("release management CLI", { concurrency: 4 }, () => {
       assert.doesNotMatch(log, /(?:volume|network) rm (?:0+44|linksense-(?:elasticsearch|tokenizer|knowledge-internal))/u)
       assert.equal((log.match(/^volume rm /gmu) ?? []).length, 5)
       assert.match(log, /label=com\.linksense\.runner\.managed=true/u)
-      assert.match(log, /volume rm linksense-backups\s*$/u)
+      assert.match(log, /volume rm linksense-backups\nvolume ls -q --filter name=\^linksense-backups\$\s*$/u)
     } finally {
       await fixture.cleanup()
     }
@@ -670,6 +932,20 @@ describe("release management CLI", { concurrency: 4 }, () => {
     }
   })
 
+  cliTest("a successful Docker return without removal cannot report a complete purge", async () => {
+    for (const environment of [{ MOCK_LEFT_VOLUME: "linksense-postgres" }, { MOCK_LEFT_NETWORK: "true" }]) {
+      const fixture = await createFixture()
+      try {
+        const result = await runCli(fixture, ["uninstall", "--purge"], { input: "purge\n", environment })
+        assert.notEqual(result.status, 0)
+        assert.doesNotMatch(await readFile(fixture.dockerLog, "utf8"), /volume rm linksense-backups/u)
+        await stat(path.join(fixture.installDir, "install-state.env"))
+      } finally {
+        await fixture.cleanup()
+      }
+    }
+  })
+
   cliTest("a purge deletion error leaves backup and state for recovery", async () => {
     const fixture = await createFixture()
     try {
@@ -703,7 +979,9 @@ describe("release management CLI", { concurrency: 4 }, () => {
         assert.match(log, new RegExp(`network rm 0+${networkId}`, "u"))
       }
       assert.doesNotMatch(log, /network rm (?:0+44|linksense-knowledge-internal)/u)
-      assert.equal(log.trim().split("\n").at(-1), "volume rm linksense-backups")
+      assert.deepEqual(log.trim().split("\n").slice(-2), [
+        "volume rm linksense-backups", "volume ls -q --filter name=^linksense-backups$",
+      ])
     } finally {
       await fixture.cleanup()
     }
@@ -874,7 +1152,7 @@ describe("release management CLI", { concurrency: 4 }, () => {
         ["running", { MOCK_OVERVIEW: "mixed" }],
         ["starting", { MOCK_SERVICE_STATE: "starting" }],
         ["stopped", { MOCK_OVERVIEW: "stopped" }],
-        ["stopped", { MOCK_OVERVIEW: "empty" }],
+        ["retained", { MOCK_OVERVIEW: "empty" }],
         ["unknown", { MOCK_FOREIGN_PROJECT: "true" }],
         ["unknown", { DOCKER_CONTEXT: "remote" }],
         ["unknown", { MOCK_OVERVIEW: "offline" }],
@@ -1443,6 +1721,26 @@ describe("release management CLI", { concurrency: 4 }, () => {
     },
   )
 
+  for (const [saved, override, expected] of [["pi", "dsh", "pi"], [null, "pi", "codex"]]) {
+    cliTest(`start keeps ${saved ?? "legacy Codex"} when the shell selects ${override}`, async () => {
+      const fixture = await createFixture()
+      try {
+        const runtimeFile = path.join(fixture.installDir, ".env")
+        if (saved) await appendFile(runtimeFile, `LINKSENSE_INSTALLED_AI_HARNESS=${saved}\n`)
+        const before = await readFile(runtimeFile)
+        const harnessLog = path.join(fixture.directory, "started-harness")
+        const result = await runCli(fixture, ["start"], {
+          environment: { LINKSENSE_INSTALLED_AI_HARNESS: override, MOCK_COMPOSE_HARNESS_LOG: harnessLog },
+        })
+        assert.equal(result.status, 0, result.stderr)
+        assert.equal(await readFile(harnessLog, "utf8"), `${expected}\n`)
+        assert.deepEqual(await readFile(runtimeFile), before)
+      } finally {
+        await fixture.cleanup()
+      }
+    })
+  }
+
   cliTest("doctor accepts the volumes created by the installer and preserves an existing installation", async () => {
     const installer = await readFile(
       path.join(root, "deploy/release/linksense-installer.sh"),
@@ -2002,6 +2300,133 @@ exec /usr/bin/sed "$@"
     },
   )
 
+  cliTest("credential lookup fails closed on incomplete or unsuccessful bootstrap checks", async () => {
+    const fixture = await createFixture()
+    try {
+      const pending = '{"success":true,"data":{"initialized":false,"initialization_credential_required":true}}'
+      for (const [body, exit] of [
+        [pending, "18"],
+        [pending.slice(0, -1), "0"],
+        ["<html>maintenance</html>", "0"],
+        ['{"success":false,"data":{"initialized":false,"initialization_credential_required":true}}', "0"],
+        ['{"success":true,"data":{"initialized":false}}', "0"],
+        ['{"success":true,"data":{"initialization_credential_required":false}}', "0"],
+        ['{"success":true,"data":{"initialized":true,"initialization_credential_required":true}}', "0"],
+        ['{"success":true,"data":{"initialized":false,"auth":{"initialization_credential_required":true}}}', "0"],
+        ['{"success":true,"data":{"initialized":false,"initialization_credential_required":true},"success":false,"extra":{}}', "0"],
+        ['{"success":true,"data":{"initialized":false,"initialization_credential_required":true,"initialized":true}}', "0"],
+        ['{"success":true,"data":{"initialized":false,"initialization_credential_required":"false"}}', "0"],
+      ]) {
+        for (const manager of ["0", "1"]) {
+          const result = await runCli(fixture, ["credential"], {
+            environment: { LINKSENSE_MANAGER_EVENTS: manager, MOCK_BOOTSTRAP_RESPONSE: body, MOCK_BOOTSTRAP_EXIT: exit },
+          })
+          assert.notEqual(result.status, 0, body)
+          assert.equal(result.stdout, "")
+          assert.match(result.stderr, /system initialization status could not be read/u)
+          assert.doesNotMatch(result.stderr, /test-initialization-credential/u)
+        }
+      }
+    } finally {
+      await fixture.cleanup()
+    }
+  })
+
+  cliTest(
+    "manager credential lookup returns bounded JSON only while initialization is pending",
+    async () => {
+      const fixture = await createFixture()
+      try {
+        const token = "a".repeat(64)
+        const envPath = path.join(fixture.installDir, ".env")
+        await writeFile(
+          envPath,
+          (await readFile(envPath, "utf8")).replace(
+            "LINKSENSE_INITIALIZATION_TOKEN=test-initialization-credential",
+            `LINKSENSE_INITIALIZATION_TOKEN=${token}`,
+          ),
+        )
+        await chmod(envPath, 0o600)
+
+        const pending = await runCli(fixture, ["credential"], {
+          environment: {
+            LINKSENSE_MANAGER_EVENTS: "1",
+            MOCK_BOOTSTRAP_RESPONSE:
+              '{"success":true,"data":{"initialized":false,"initialization_credential_required":true}}',
+          },
+        })
+        assert.equal(pending.status, 0, pending.stderr)
+        assert.deepEqual(JSON.parse(pending.stdout), {
+          status: "pending",
+          credential: token,
+        })
+        assert.doesNotMatch(
+          pending.stdout,
+          /Warning|One-time initialization credential/u,
+        )
+
+        for (const data of [
+          { initialized: false, initial_setup_required: false, initialization_credential_required: true, auth: { password: { status: "available" } } },
+          { initialization_credential_required: true, organization_display_name: "LinkSense", initialized: false },
+          { auth: { password: { status: "available" } }, organization_display_name: 'Team "{East}"', initialized: false, initialization_credential_required: true },
+        ]) {
+          const current = await runCli(fixture, ["credential"], {
+            environment: {
+              LINKSENSE_MANAGER_EVENTS: "1",
+              MOCK_BOOTSTRAP_RESPONSE: JSON.stringify({ success: true, data, request_id: "req-test" }, null, 2),
+            },
+          })
+          assert.equal(current.status, 0, current.stderr)
+          assert.deepEqual(JSON.parse(current.stdout), { status: "pending", credential: token })
+        }
+
+        const expired = await runCli(fixture, ["credential"], {
+          environment: {
+            LINKSENSE_MANAGER_EVENTS: "1",
+            MOCK_BOOTSTRAP_RESPONSE:
+              '{"success":true,"data":{"initialized":true,"initialization_credential_required":false}}',
+          },
+        })
+        assert.equal(expired.status, 0, expired.stderr)
+        assert.deepEqual(JSON.parse(expired.stdout), { status: "expired" })
+        assert.doesNotMatch(expired.stdout, new RegExp(token))
+
+        const notRequired = await runCli(fixture, ["credential"], {
+          environment: {
+            LINKSENSE_MANAGER_EVENTS: "1",
+            MOCK_BOOTSTRAP_RESPONSE:
+              '{"success":true,"data":{"initialized":false,"initialization_credential_required":false}}',
+          },
+        })
+        assert.equal(notRequired.status, 0, notRequired.stderr)
+        assert.deepEqual(JSON.parse(notRequired.stdout), {
+          status: "not_required",
+        })
+
+        await writeFile(
+          envPath,
+          (await readFile(envPath, "utf8")).replace(
+            `LINKSENSE_INITIALIZATION_TOKEN=${token}`,
+            "LINKSENSE_INITIALIZATION_TOKEN=not-hex",
+          ),
+        )
+        await chmod(envPath, 0o600)
+        const invalid = await runCli(fixture, ["credential"], {
+          environment: {
+            LINKSENSE_MANAGER_EVENTS: "1",
+            MOCK_BOOTSTRAP_RESPONSE:
+              '{"success":true,"data":{"initialized":false,"initialization_credential_required":true}}',
+          },
+        })
+        assert.notEqual(invalid.status, 0)
+        assert.equal(invalid.stdout, "")
+        assert.doesNotMatch(invalid.stderr, /not-hex/u)
+      } finally {
+        await fixture.cleanup()
+      }
+    },
+  )
+
   cliTest(
     "repair and upgrade invoke only the trusted scripts from the installation",
     async () => {
@@ -2326,7 +2751,10 @@ if [ -n "\${MOCK_UPDATE_MANIFEST:-}" ]; then
   exit
 fi
 case "$url" in
-  */api/v1/system/bootstrap) printf '%s\\n' "\${MOCK_BOOTSTRAP_RESPONSE:-{\\"success\\":true,\\"data\\":{\\"initialized\\":false,\\"initialization_credential_required\\":true}}}" ;;
+  */api/v1/system/bootstrap)
+    if [ -n "\${MOCK_BOOTSTRAP_RESPONSE:-}" ]; then printf '%s\\n' "$MOCK_BOOTSTRAP_RESPONSE"
+    else printf '%s\\n' '{"success":true,"data":{"initialized":false,"initialization_credential_required":true}}'; fi
+    exit "\${MOCK_BOOTSTRAP_EXIT:-0}" ;;
   *:\${MOCK_HEALTH_FAIL_PORT:-none}/api/v1/system/health/ready) exit 22 ;;
   */api/v1/system/health/ready) printf '%s\\n' '{"success":true,"data":{"status":"available"}}' ;;
   *:\${MOCK_WEB_FAIL_PORT:-none}/) exit 22 ;;
@@ -2361,6 +2789,23 @@ case "$1:$2" in
   pull:ghcr.io/*|pull:stale.example/*) [ "\${MOCK_GHCR_BLOCKED:-}" != true ]; exit $? ;;
   pull:*) exit 0 ;;
   image:inspect) grep -Fqx "pull $3" "$MOCK_DOCKER_LOG"; exit $? ;;
+  image:ls)
+    [ "$3:$4:$5:$6" = "--digests:--no-trunc:--format:{{.Repository}}@{{.Digest}}" ] || exit 64
+    [ "$MOCK_IMAGE_ERROR" != list ] || exit 1
+    [ "$MOCK_IMAGE_ERROR" != recheck ] || ! grep -q '^image rm ' "$MOCK_DOCKER_LOG" || exit 1
+    while IFS= read -r ref; do
+      repo=\${ref%@*}
+      name=\${repo#docker.io/library/}
+      [ "$7" = "$name" ] || [ "$7" = "$repo" ] || continue
+      if [ "$ref" = "$MOCK_ABSENT_IMAGE" ]; then printf '%s@<none>\\n' "$name"; continue; fi
+      if [ "$MOCK_IMAGE_ERROR" != retained ] && grep -Fqx "image rm --no-prune $ref" "$MOCK_DOCKER_LOG"; then continue; fi
+      printf '%s@%s\\n' "$name" "\${ref##*@}"
+    done < "$HOME/images" || exit 1
+    exit 0 ;;
+  image:rm)
+    [ "$#" = 4 ] && [ "$3" = --no-prune ] && grep -Fqx "$4" "$HOME/images" || exit 64
+    [ "$MOCK_IMAGE_ERROR" != remove ] || exit 1
+    exit 0 ;;
   info:*)
     [ "$MOCK_OVERVIEW" != offline ] || exit 1
     if [ -z "\${3:-}" ]; then
@@ -2378,12 +2823,12 @@ case "$1:$2" in
     if [ "\${DOCKER_CONTEXT:-}" = remote ]; then echo tcp://remote.example:2376; else echo unix:///run/test/docker.sock; fi
     exit 0 ;;
   network:ls)
-    if [ -f "$HOME/network" ]; then printf '%064d\\n' 55; exit 0; fi
+    case "$5" in id=*) [ "$MOCK_LEFT_NETWORK" != true ] || echo still-present; exit 0 ;; esac
     if [ "\${MOCK_COMPOSE_REMOVED_NETWORKS:-}" = true ] && grep -q 'down --remove-orphans' "$MOCK_DOCKER_LOG"; then exit 0; fi
     [ "\${MOCK_NETWORK_LS_ERROR:-}" != true ] || exit 1
     case "$*" in
       *'^linksense-internal$'*)
-        if [ "\${MOCK_NETWORK_CHANGED:-}" = true ] && grep -q 'down --remove-orphans' "$MOCK_DOCKER_LOG"; then printf '%064d\\n' 55
+        if [ -f "$HOME/network" ] || { [ "\${MOCK_NETWORK_CHANGED:-}" = true ] && grep -q 'down --remove-orphans' "$MOCK_DOCKER_LOG"; }; then printf '%064d\\n' 55
         else printf '%064d\\n' 11; fi ;;
       *'^linksense-worker-control$'*) printf '%064d\\n' 22 ;;
       *'^linksense-worker-egress$'*) printf '%064d\\n' 33 ;;
@@ -2406,6 +2851,18 @@ case "$1:$2" in
     printf '%s:%s:%s\\n' "$network" "\${MOCK_NETWORK_PROJECT:-linksense}" "$role"
     exit 0 ;;
   ps:*)
+    case "$4" in
+      ancestor=*)
+        [ "$2:$3" = "-aq:--filter" ] && [ "$MOCK_IMAGE_ERROR" != users ] || exit 1
+        if [ "$4" = "ancestor=$MOCK_SHARED_IMAGE" ]; then echo stopped-foreign-container; fi
+        exit 0 ;;
+    esac
+    if grep -q 'down --remove-orphans' "$MOCK_DOCKER_LOG"; then
+      case "$4" in
+        label=com.linksense.runner.managed=true) [ "$MOCK_WORKER_LEFT" != true ] || echo leftover-worker ;;
+        label=com.docker.compose.project=linksense) [ "$MOCK_PROJECT_LEFT" != true ] || echo leftover-service ;;
+      esac
+    fi
     if [ "$4" = 'label=com.docker.compose.project=linksense' ] &&
       { test -f "$HOME/project" || test "\${MOCK_FOREIGN_PROJECT:-}" = true; }; then
       echo foreign-container
@@ -2447,6 +2904,7 @@ case "$1:$2" in
     exit 0
     ;;
   volume:ls)
+    case "$5" in name=*) [ -z "$MOCK_LEFT_VOLUME" ] || echo "$MOCK_LEFT_VOLUME"; exit 0 ;; esac
     if [ -n "\${MOCK_VOLUME_DIRECTORY:-}" ]; then ls -1 "$MOCK_VOLUME_DIRECTORY"; else
       printf '%s\\n' linksense-postgres linksense-redis linksense-minio linksense-user-data linksense-backups linksense-elasticsearch linksense-tokenizer
     fi
@@ -2566,6 +3024,15 @@ case "$1:$2" in
     exit 0 ;;
 esac
 case "$*" in
+  *"up -d --remove-orphans"*)
+    if [ -n "\${MOCK_COMPOSE_HARNESS_LOG:-}" ]; then
+      while [ "$#" -gt 1 ] && [ "$1" != --env-file ]; do shift; done
+      [ "$1" = --env-file ] || exit 64
+      saved_harness=$(awk -F= '$1 == "LINKSENSE_INSTALLED_AI_HARNESS" { print $2; exit }' "$2")
+      effective_harness=\${LINKSENSE_INSTALLED_AI_HARNESS-$saved_harness}
+      printf '%s\\n' "\${effective_harness:-codex}" > "$MOCK_COMPOSE_HARNESS_LOG"
+    fi
+    ;;
   *"config --quiet"*) [ "$MOCK_OVERVIEW" != config ] || exit 1 ;;
   *"config --services"*) printf '%s\\n' api web runner gateway postgres redis minio ;;
   *"ps -q gateway"*) printf 'gateway-id\\n' ;;

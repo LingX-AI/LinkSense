@@ -465,6 +465,16 @@ host_report_layers`)
   assert.deepEqual(result.events, ["layer DOCLING abcdef123456 1500000 3250000", "layer DOCLING 123456abcdef 524288 1048576"])
 })
 
+test("manager installation completion sends only a marker, never credential bytes", () => {
+  const result = shell("print_initialization_credential", {
+    LINKSENSE_PUBLIC_BASE_URL: "https://example.org",
+    LINKSENSE_INITIALIZATION_TOKEN: "a".repeat(64),
+  }, ["print_initialization_credential"])
+  assert.equal(result.status, 0)
+  assert.deepEqual(result.events, ["installed"])
+  assert.equal(result.stdout + result.stderr, "")
+})
+
 test("resume routes only a unique pending operation and never falls through to a fresh install or latest upgrade", t => {
   const dir = directory(t)
   const state = path.join(dir, "install-state.env")

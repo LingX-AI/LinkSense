@@ -1875,6 +1875,83 @@ describe("ModelProviderSettingsService", () => {
     expect(database.conversationModel(CONVERSATION_B_ID)).toBeNull()
   })
 
+  it.each([
+    ["pi", "high", "high"],
+    ["dsh", "ultra", "max"],
+  ] as const)("resolves the effective effort for %s without rewriting a saved ultra preference", async (harness, defaultEffort, expected) => {
+    const database = inMemoryDatabase()
+    database.addConversation(CONVERSATION_A_ID)
+    const service = new ModelProviderSettingsService(database.prisma, testConfig(), noModelMetadata)
+    await service.update(ACTOR_ID, {
+      expected_revision: 0,
+      providers: [provider(
+        "provider-a",
+        "https://models.example.test/v1",
+        [model("configured-model", ["high", "max", "ultra"], defaultEffort)],
+        "native_responses",
+        "provider-secret",
+      )],
+      default_model: "configured-model",
+    }, {})
+    await service.updatePreference(USER_ID, {
+      selected_model: "configured-model",
+      selected_reasoning_effort: "ultra",
+    }, {})
+
+    await expect(service.resolveRuntime(USER_ID, CONVERSATION_A_ID, harness))
+      .resolves.toMatchObject({ model: "configured-model", reasoningEffort: expected })
+    await expect(service.resolveRuntimeForSelection("configured-model", "ultra", "persisted", harness))
+      .resolves.toMatchObject({ model: "configured-model", reasoningEffort: expected })
+    await expect(service.resolveRuntime(USER_ID, CONVERSATION_A_ID))
+      .resolves.toMatchObject({ model: "configured-model", reasoningEffort: "ultra" })
+    expect(database.userState()).toEqual({ preferredModel: "configured-model", preferredReasoningEffort: "ultra" })
+  })
+
+  it("uses the configured default when a preferred model has no effort supported by the Agent", async () => {
+    const database = inMemoryDatabase()
+    const service = new ModelProviderSettingsService(database.prisma, testConfig(), noModelMetadata)
+    await service.update(ACTOR_ID, {
+      expected_revision: 0,
+      providers: [provider(
+        "provider-a",
+        "https://models.example.test/v1",
+        [model("ultra-only", ["ultra"], "ultra"), model("default", ["high"], "high")],
+        "native_responses",
+        "provider-secret",
+      )],
+      default_model: "default",
+    }, {})
+    await service.updatePreference(USER_ID, { selected_model: "ultra-only", selected_reasoning_effort: "ultra" }, {})
+
+    await expect(service.resolveRuntime(USER_ID, undefined, "pi"))
+      .resolves.toMatchObject({ model: "default", reasoningEffort: "high" })
+    await expect(service.resolveRuntimeForSelection("ultra-only", "ultra", "requested", "dsh"))
+      .rejects.toMatchObject({ code: "MODEL_SELECTION_INVALID" })
+    await expect(service.resolveRuntime(USER_ID))
+      .resolves.toMatchObject({ model: "ultra-only", reasoningEffort: "ultra" })
+  })
+
+  it("requires a compatible selection when the default model only offers ultra", async () => {
+    const database = inMemoryDatabase()
+    const service = new ModelProviderSettingsService(database.prisma, testConfig(), noModelMetadata)
+    await service.update(ACTOR_ID, {
+      expected_revision: 0,
+      providers: [provider(
+        "provider-a",
+        "https://models.example.test/v1",
+        [model("ultra-only", ["ultra"], "ultra"), model("other-model", ["high"], "high")],
+        "native_responses",
+        "provider-secret",
+      )],
+      default_model: "ultra-only",
+    }, {})
+
+    await expect(service.resolveRuntime(USER_ID, undefined, "dsh"))
+      .rejects.toMatchObject({ code: "MODEL_SELECTION_INVALID" })
+    await expect(service.resolveRuntimeForSelection("other-model", "high", "requested", "dsh"))
+      .resolves.toMatchObject({ model: "other-model", reasoningEffort: "high" })
+  })
+
   it("uses the administrator-configured reasoning efforts at runtime", async () => {
     const config = testConfig()
     const database = inMemoryDatabase({

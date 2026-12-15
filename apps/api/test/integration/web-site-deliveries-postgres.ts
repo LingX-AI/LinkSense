@@ -72,6 +72,25 @@ try {
   ]);
   assert.deepEqual(await repository.conversationDeliveries(other.id, firstTask.id), []);
 
+  for (const aiHarness of ["pi", "dsh"]) {
+    const task = await db.conversation.create({ data: {
+      ownerId: owner.id, title: aiHarness, titleSource: "manual", aiHarness,
+      archiveStatus: "active", workspaceRelPath: `${owner.id}/home/workspace`, runtimeGeneration: randomUUID(),
+    } });
+    const turn = await db.conversationTurn.create({ data: {
+      conversationId: task.id, submittedBy: owner.id, sequenceNo: 1,
+      status: "completed", submitMode: "normal", capabilityGeneration: "a".repeat(64),
+      capabilitiesJson: [], startedAt: new Date(), completedAt: new Date(),
+    } });
+    const file = await createFile(task.id, turn.id);
+    await db.webSiteRelease.create({ data: { siteId, sourceFileId: file.id, manifestJson: {} } });
+    const delivery = { ...expected, status: "disabled", source_file_id: file.id, turn_id: turn.id };
+    assert.deepEqual(await repository.conversationDeliveries(owner.id, task.id), [delivery]);
+    assert.deepEqual(await repository.conversationDeliveries(other.id, task.id), []);
+    await db.conversationTurn.update({ where: { id: turn.id }, data: { submittedBy: other.id } });
+    assert.deepEqual(await repository.conversationDeliveries(owner.id, task.id), [{ ...delivery, turn_id: null }]);
+  }
+
   const assertTurn = (userId = owner.id, conversationId = nextTask.id) =>
     repository.assertActiveTurn(userId, conversationId, nextTurn.id);
   await assert.rejects(assertTurn(), { code: "FORBIDDEN" });

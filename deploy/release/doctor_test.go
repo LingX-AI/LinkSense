@@ -31,6 +31,15 @@ func TestDoctorCancellationStopsTheReadOnlyProcessGroup(t *testing.T) {
 	}
 }
 
+// Match the file owner without ever asking the real host for sudo.
+func fixtureUname() string {
+	osName := "Darwin"
+	if os.Geteuid() == 0 {
+		osName = "Linux"
+	}
+	return "#!/bin/sh\ncase $1 in -s) echo " + osName + ";; -m) echo x86_64;; esac\n"
+}
+
 func TestDoctorUsesLocalChecksOnlyAndPreservesState(t *testing.T) {
 	for _, tc := range []struct{ scenario, want string }{
 		{"fresh", "host"}, {"installed", "installed"}, {"missing-compose", "compose_missing"},
@@ -47,12 +56,7 @@ func TestDoctorUsesLocalChecksOnlyAndPreservesState(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			// Match the file owner without ever asking the real host for sudo.
-			osName := "Darwin"
-			if os.Geteuid() == 0 {
-				osName = "Linux"
-			}
-			write("uname", "#!/bin/sh\ncase $1 in -s) echo "+osName+";; -m) echo x86_64;; esac\n", 0700)
+			write("uname", fixtureUname(), 0700)
 			write("docker", `#!/bin/sh
 echo "$1" >> "$HOME/calls"
 case "$1" in

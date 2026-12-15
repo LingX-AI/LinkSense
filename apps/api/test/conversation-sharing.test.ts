@@ -94,10 +94,14 @@ describe("ConversationShareService", () => {
     const source = conversationDetail();
     const input = conversationShareCreateSchema.parse({ snapshot: source });
     source.messages.push({
-      ...source.messages[2]!,
       id: "50000000-0000-4000-8000-000000000099",
+      role: "assistant",
       phase: "final_answer",
       content_text: "Later final answer outside the preview",
+      turn_id: TURN_ID,
+      sequence_no: 4,
+      created_at: "2026-09-03T04:01:00.000Z",
+      updated_at: "2026-09-03T04:01:00.000Z",
     });
     source.events.push({
       ...source.events[1]!,

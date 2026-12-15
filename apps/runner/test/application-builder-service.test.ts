@@ -3,9 +3,9 @@ import { applicationBuilderCoreMcpModule } from "../src/mcp/core-services/applic
 import { coreMcpToolNamesFor } from "../src/mcp/core-service-registry.js";
 import { applicationBuilderErrorFromApi } from "../src/application-builder-error.js";
 
-function fixture() {
+function fixture(environment: Record<string, string> = {}) {
   const fetch = vi.fn<typeof globalThis.fetch>().mockImplementation(async () => Response.json(null));
-  const module = applicationBuilderCoreMcpModule.create({ workspaceRoot: "/unused", fetch, environment: { LINKSENSE_APPLICATION_BUILDER_ENDPOINT: "https://runner.example.test/builder", LINKSENSE_APPLICATION_BUILDER_TOKEN: "test-token-".repeat(5) } });
+  const module = applicationBuilderCoreMcpModule.create({ workspaceRoot: "/unused", fetch, environment: { LINKSENSE_APPLICATION_BUILDER_ENDPOINT: "https://runner.example.test/builder", LINKSENSE_APPLICATION_BUILDER_TOKEN: "test-token-".repeat(5), ...environment } });
   const call = (toolName: string, argumentsValue: unknown) => module.callTool({ toolName, argumentsValue, signal: new AbortController().signal });
   return { fetch, call };
 }
@@ -22,6 +22,22 @@ describe("application builder Core MCP tools", () => {
     const result = await f.call("open_application_development", { name: "App" });
     expect(result.isError).toBe(false);
     expect(result.content).toEqual([expect.objectContaining({ text: expect.stringContaining(`"source_directory":"~/${workspace}/applications/example"`) })]);
+  });
+  it.each([
+    ["workspace", "../projects/60000000-0000-4000-8000-000000000001/applications/example"],
+    ["projects/60000000-0000-4000-8000-000000000001", "applications/example"],
+  ])("returns a shell-usable source directory relative to the alternative harness cwd %s", async (workspace, expected) => {
+    const f = fixture({ LINKSENSE_CORE_TOOL_PROFILE: "harness", LINKSENSE_CORE_TOOL_WORKSPACE_PATH: workspace });
+    f.fetch.mockResolvedValueOnce(Response.json({
+      id: "10000000-0000-4000-8000-000000000001", conversation_id: "20000000-0000-4000-8000-000000000001",
+      name: "App", directory: "applications/example", workspace_path: "projects/60000000-0000-4000-8000-000000000001",
+      application_id: null, preview_application_id: null, preview_conversation_id: null,
+      preview_current: false, revision: 0, source_hash: null, installed_source_hash: null,
+      source_error: null, manifest: null, diagnostics: [], updated_at: "2026-09-23T00:00:00Z",
+    }));
+    const result = await f.call("inspect_application_development", {});
+    expect(result.isError).toBe(false);
+    expect(result.content).toEqual([expect.objectContaining({ text: expect.stringContaining(`"source_directory":"${expected}"`) })]);
   });
   it("offers metadata editing only in default mode and forwards only scoped metadata", async () => {
     const f = fixture();

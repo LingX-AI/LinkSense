@@ -2,6 +2,7 @@ import App from "@/App"
 import type { SupportedLanguage, UserGroup } from "@/api/contracts"
 import { setAccessToken } from "@/api/session"
 import { AppProviders } from "@/app/providers"
+import { agentRuntimeFixture } from "@/features/admin/agent-runtime-fixture"
 import { clearConversationAttachmentPreviewCacheForTests } from "@/features/conversations/conversation-attachment-preview-cache"
 import { writeLocalConversationDraft } from "@/features/conversations/conversation-local-draft"
 import i18n from "@/i18n"
@@ -13,6 +14,7 @@ import { afterEach, beforeAll, beforeEach, vi } from "vitest"
 import {
   isLocale,
   updatePersonalizationSettingsSchema,
+  type AiHarnessKind,
 } from "@linksense/shared"
 
 const originalCreateObjectUrl = Object.getOwnPropertyDescriptor(
@@ -436,6 +438,8 @@ function capabilityPreviewResponse() {
 }
 
 function installApiMock(options?: {
+  aiHarness?: AiHarnessKind
+  inheritedAgent?: boolean
   showReasoning?: boolean
   conversationSourcesResponse?: () => Response | Promise<Response>
   initialized?: boolean
@@ -487,6 +491,10 @@ function installApiMock(options?: {
   regenerateResponse?: () => Response | Promise<Response>
   forkStart?: Promise<void>
   forkResponse?: () => Response | undefined
+  goalActionResponse?: (
+    method: string,
+    body: unknown
+  ) => Response | Promise<Response>
   planReviewActionResponse?: (
     reviewId: string,
     body: unknown
@@ -607,6 +615,8 @@ function installApiMock(options?: {
             initialization_credential_required:
               options?.initializationCredentialRequired ?? false,
             system_name: options?.systemName ?? "LinkSense",
+            ...(options?.aiHarness && { ai_harness: options.aiHarness }),
+            default_ai_harness_inherited: options?.inheritedAgent,
             default_language: "zh-CN",
             registration: { enabled: options?.registrationEnabled ?? false },
             teams_sso: { status: "not_configured" },
@@ -1081,6 +1091,13 @@ function installApiMock(options?: {
         if (options?.userInputResponse)
           return options.userInputResponse(requestBody)
         return json({ success: true, data: null })
+      }
+      if (
+        options?.goalActionResponse &&
+        (path === "/api/v1/conversations/c1/goal" ||
+          path === "/api/v1/conversations/c1/goal/resume")
+      ) {
+        return options.goalActionResponse(method, requestBody)
       }
       const planReviewActionMatch = path.match(
         /^\/api\/v1\/conversations\/c1\/plan-reviews\/([^/]+)\/actions$/u
@@ -1645,6 +1662,21 @@ function installApiMock(options?: {
                 total_count: 3,
               },
             ],
+          },
+        })
+      }
+      if (path === "/api/v1/admin/agent-runtime" && method === "GET") {
+        return json({ success: true, data: agentRuntimeFixture })
+      }
+      if (path === "/api/v1/admin/ai-harness-settings" && method === "GET") {
+        return json({
+          success: true,
+          data: {
+            effective: options?.aiHarness ?? "codex",
+            selected: options?.inheritedAgent ? null : options?.aiHarness ?? "codex",
+            available: ["codex", "pi", "dsh"],
+            selection_required: false,
+            environment_override: false,
           },
         })
       }

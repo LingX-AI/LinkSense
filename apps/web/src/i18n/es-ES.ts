@@ -3,6 +3,7 @@ import { connectionMessages } from "@/features/connections/messages"
 import { sideChatMessages } from "@/features/conversations/side-chat-messages"
 import { samlesES } from "@/features/saml/messages"
 import type { enUS } from "@/i18n/en-US"
+import { localizedErrorMessage } from "@linksense/shared"
 import { settingsMessages } from "@/i18n/es-ES/settings"
 import { automationMessages } from "@/i18n/es-ES/automation"
 import { previewMessages } from "@/i18n/es-ES/preview"
@@ -193,8 +194,7 @@ export const esES = {
     resetPassword: "Guardar contraseña nueva",
     resetCompleted: "La contraseña se ha guardado. Vuelve a iniciar sesión.",
     changePassword: "Cambiar contraseña",
-    passwordPolicy:
-      "Entre 8 y 16 caracteres, con mayúsculas, minúsculas, un número y un signo de puntuación o símbolo.",
+    passwordPolicy: localizedErrorMessage("PASSWORD_POLICY_VIOLATION", "es-ES"),
     oidc: "Usar inicio de sesión único",
     teamsSigningIn: "Iniciando sesión silenciosamente con Microsoft Teams…",
     teamsNotConfigured:

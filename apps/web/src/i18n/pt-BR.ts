@@ -764,7 +764,7 @@ export const ptBR = {
     interfaceLanguageDescription: "Idioma da interface do aplicativo",
     runningMessageAction: "Novas mensagens durante uma execução",
     runningMessageActionDescription:
-      "Quando uma tarefa ainda está em execução, as novas mensagens seguem esta preferência automaticamente, sem abrir uma caixa de seleção.",
+      "As novas mensagens seguem esta preferência. Se o Agent ou a tarefa atual não aceitar orientações, as mensagens entram na fila.",
     runningMessageActionSteer: "Orientar a execução atual",
     runningMessageActionQueue: "Colocar na fila como próxima solicitação",
     profilePageDescription: "Atualize seu nome de exibição e avatar.",
@@ -1278,8 +1278,7 @@ export const ptBR = {
     resetPassword: "Salvar nova senha",
     resetCompleted: "Sua senha foi definida. Entre novamente.",
     changePassword: "Alterar senha",
-    passwordPolicy:
-      "De 8 a 16 caracteres, incluindo maiúscula, minúscula, número e pontuação ou símbolo.",
+    passwordPolicy: localizedErrorMessage("PASSWORD_POLICY_VIOLATION", "pt-BR"),
     oidc: "Usar autenticação única",
     teamsSigningIn: "Entrando automaticamente com o Microsoft Teams…",
     teamsNotConfigured:
@@ -1328,15 +1327,31 @@ export const ptBR = {
   initialize: {
     title: "Inicializar {{productName}}",
     description:
-      "Crie o primeiro administrador. A infraestrutura e os segredos continuam sendo gerenciados pela implantação.",
+      "Crie a primeira conta de administrador, escolha um agente e conecte um modelo de chat.",
     adminName: "Nome do administrador",
     credential: "Credencial de inicialização de uso único",
     credentialHint:
       "Insira a credencial de uso único exibida no terminal após a instalação. Ela perde a validade após a criação do administrador.",
     systemName: "Nome do sistema",
-    submit: "Criar administrador e concluir configuração",
+    submit: "Criar administrador e continuar",
     completed:
-      "A inicialização foi concluída. Entre com a conta de administrador.",
+      "Conta de administrador criada. Entre para continuar a configuração.",
+    step: "Etapa {{step}} de 3",
+    agentTitle: "Escolha o agente padrão",
+    agentDescription:
+      "Escolha um agente para as novas tarefas. Você poderá alterá-lo depois nas configurações.",
+    configureModel: "Configurar o modelo",
+    preparing: "Preparando o agente…",
+    modelTitle: "Conecte um modelo de chat",
+    modelDescription:
+      "Adicione um provedor e um modelo de chat ou use o modelo padrão já configurado. Enviaremos uma breve solicitação de teste.",
+    changeAgent: "Voltar à escolha do agente",
+    finish: "Testar conexão e concluir",
+    testing: "Testando a conexão…",
+    ready: "Conexão bem-sucedida. Configuração concluída.",
+    waiting: "Aguarde um administrador concluir a configuração inicial.",
+    locked:
+      "O gerenciamento de modelos está bloqueado. Peça ao administrador da implantação que o ative ou configure um modelo de chat padrão.",
   },
   knowledgeSources: {
     title: "Fontes de conhecimento",
@@ -2448,6 +2463,7 @@ export const ptBR = {
     chooseReasoningModel: "Escolher modelo de raciocínio",
     resetReasoningEffort: "Redefinir esforço de raciocínio para o padrão",
     modelNotConfigured: "Serviço de modelos não configurado",
+    modelUnavailableForAgent: "Nenhum modelo disponível para este agente",
     reasoningEffort: "Esforço de raciocínio",
     modelContextUsagePercent: "{{percent}}% usados",
     modelContextUsageLabel: "Contexto {{used}} / {{total}} ({{percent}}%)",
@@ -2654,9 +2670,22 @@ export const ptBR = {
       detailsTitle: "Detalhes do objetivo",
       objective: "Finalidade",
       tokenBudget: "Orçamento de tokens",
+      editAndPauseDescription:
+        "Ao salvar, a meta será pausada e o tempo e os tokens já usados serão mantidos.",
+      budgetExhausted:
+        "Orçamento esgotado. Edite a meta para aumentar ou remover o limite.",
+      resumeAfterTurn:
+        "Você poderá retomar a meta quando a execução atual terminar.",
+      budgetHint:
+        "{{used}} tokens usados. Digite um número inteiro maior ou deixe em branco para remover o limite.",
+      invalidBudget:
+        "Digite um número inteiro maior que {{used}} e menor ou igual a {{max}}, ou deixe em branco para remover o limite.",
       noTokenBudget: "Sem limite",
       tokensUsed: "Tokens usados",
       completedInline: "Objetivo alcançado em {{duration}}",
+      resuming: "Retomando o objetivo",
+      clearManagedDescription:
+        "Limpar o objetivo interrompe a execução atual e remove o status e o registro de uso do objetivo desta tarefa.",
       clearTitle: "Limpar este objetivo?",
       clearDescription:
         "O status e o registro de uso do objetivo serão removidos desta tarefa. A execução nativa atual não será interrompida à força.",
@@ -2668,7 +2697,7 @@ export const ptBR = {
       modeLabel: "Plano",
       disableMode: "Sair do modo Planejamento",
       placeholder:
-        "Descreva a tarefa a analisar e planejar. O LinkSense fará perguntas e elaborará um plano primeiro.",
+        "Descreva a tarefa que deseja analisar e planejar. A execução começa após a aprovação do plano.",
     },
     proposedPlan: {
       title: "Plano",
@@ -2788,6 +2817,10 @@ export const ptBR = {
     steer: "Orientar execução atual",
     steerContextUnavailable:
       "Orientar a execução atual adiciona apenas texto; não recarrega anexos nem plugins ou habilidades prioritários. Remova-os para usar esta ação.",
+    steerTextOnlyQueued:
+      "Só é possível orientar a execução com texto simples. Mensagens com anexos ou bases de conhecimento entram na fila.",
+    compactRequiresSession:
+      "Para compactar o contexto, use o modo normal. A última execução deve ter sido concluída com sucesso e não pode haver metas pendentes.",
     steerFallbackQueued:
       "Esta mensagem inclui anexos ou plugins ou habilidades selecionados, por isso foi colocada na fila como a próxima solicitação.",
     addPending: "Adicionar como próxima solicitação",
@@ -2853,6 +2886,7 @@ export const ptBR = {
     assistantMessage: "Resposta do assistente",
     messageActions: "Ações da mensagem",
     messageSentAt: "Enviada às {{time}}",
+    agentLabel: "Agente da conversa · {{agent}}",
     messageModel: "Modelo usado: {{model}}",
     timeSeparator: {
       today: "Hoje às {{time}}",
@@ -2978,6 +3012,8 @@ export const ptBR = {
       untilAutoCompact: "{{tokens}} até a compactação automática",
       readyToCompact: "Pronto para a compactação automática",
       compactSession: "Compactar sessão",
+      piCompactionHint:
+        "O Pi mantém as mensagens recentes. Conversas curtas podem não ter conteúdo para compactar.",
       compacting: "Compactando…",
       changes: "Alterações",
       changedFiles_one: "{{count}} arquivo alterado",
@@ -3063,6 +3099,7 @@ export const ptBR = {
       exitedReviewMode: "Saiu do modo de revisão",
       contextCompactionRunning: "Compactando contexto",
       contextCompactionCompleted: "Contexto compactado",
+      contextCompactionNotNeeded: "Ainda não há o que compactar",
       contextCompactionCompletedSavedTokens:
         "Contexto compactado · {{tokens}} tokens economizados",
       contextCompactionIncomplete:
@@ -5073,6 +5110,69 @@ export const ptBR = {
       login: "Métodos de acesso",
       maintenance: "Manutenção do sistema",
     },
+    agentRuntime: {
+      title: "Ambiente de execução dos agentes",
+      description: "Atualize o ambiente de todos os agentes separadamente do LinkSense. Cada espaço de trabalho mudará de versão quando as tarefas em andamento terminarem.",
+      notice: "O ambiente dos agentes {{version}} está disponível. Ver atualização",
+      readOnly: "Nesta instalação, só é possível consultar as versões do ambiente.",
+      available: "Versão disponível",
+      neverChecked: "Ainda não verificado",
+      install: "Baixar e atualizar quando estiver ocioso",
+      component: "Componente",
+      published: "Publicada em {{date}}",
+      autoCheck: "Verificar atualizações do ambiente automaticamente",
+      autoInstall: "Instalar automaticamente quando estiver ocioso",
+      history: "Histórico de atualizações",
+      rollback: "Voltar para {{version}}",
+      confirmRollback: "Cada espaço de trabalho voltará à versão anterior após concluir as tarefas. A instalação automática será desativada.",
+      confirm: "Confirmar reversão",
+      background: "Você pode sair desta página. A atualização continuará em segundo plano.",
+      historyAction: {
+        install: "Atualização para {{version}}",
+        rollback: "Reversão para {{version}}",
+      },
+      phase: {
+        checking: "Verificando atualizações do ambiente…",
+        downloading: "Baixando o ambiente {{version}}…",
+        verifying: "Verificando o ambiente {{version}}…",
+        draining: "Mudando para {{version}}. Aguardando a conclusão das tarefas ({{remaining}} ambientes pendentes).",
+      },
+      errors: {
+        check_failed: "Não foi possível verificar as atualizações. Confira a conexão do servidor e tente de novo.",
+        invalid_signature: "Não foi possível verificar a assinatura do ambiente. A atualização foi bloqueada.",
+        incompatible: "Este ambiente é incompatível com sua instalação. Verifique se há atualizações do LinkSense.",
+        download_failed: "Falha no download. Verifique a conexão do servidor e o espaço disponível e tente novamente.",
+        verification_failed: "Falha na verificação do ambiente. A versão atual continua em uso.",
+        storage_failed: "Não foi possível salvar o estado do ambiente. Verifique o armazenamento do servidor.",
+        drain_failed: "Alguns ambientes não mudaram de versão. Verifique o serviço de execução.",
+      },
+    },
+    aiHarness: {
+      downloadNotice:
+        "No primeiro uso, o sistema baixa o agente escolhido do LinkSense e o reutiliza nas próximas tarefas.",
+      title: "Agente padrão",
+      description:
+        "Novas tarefas comuns usam o agente escolhido aqui. As tarefas existentes continuam usando o agente original.",
+      current: "Agente padrão atual",
+      currentChoice: "Este é o agente padrão atual.",
+      choose: "Escolha um agente",
+      fullFeatures: "Oferece suporte a tarefas de texto, arquivos, ferramentas, planos e objetivos.",
+      textTasks:
+        "Oferece suporte a planos, metas, arquivos, bases de conhecimento, ferramentas do LinkSense e comandos do espaço de trabalho.",
+      unavailable: "Indisponível no ambiente de execução atual.",
+      noneAvailable: "Nenhum agente está disponível. Verifique o serviço de execução e recarregue esta página.",
+      environmentOverride: "Uma variável de ambiente define o agente padrão. Não é possível alterá-lo aqui.",
+      selectionRequired: "Escolha um agente padrão antes de começar a usar o LinkSense.",
+      waitingForAdministrator:
+        "Você poderá criar tarefas assim que um administrador escolher o agente padrão.",
+      guideTitle: "Agora você pode trocar o agente padrão",
+      guideDescription: "O agente padrão continua sendo {{current}}. Você pode trocá-lo a qualquer momento nas configurações. As tarefas existentes mantêm o agente original.",
+      guideAction: "Configurar agente",
+      upgradeNotice: "O LinkSense foi atualizado. Você pode trocar o agente padrão aqui; {{current}} continua selecionado até você trocar.",
+      goToSettings: "Escolher",
+      save: "Salvar agente padrão",
+      saved: "Agente padrão salvo.",
+    },
     concurrency: {
       title: "Tarefas simultâneas",
       description:
@@ -6051,8 +6151,7 @@ export const ptBR = {
     authProtectionUnavailable:
       "A proteção do acesso está temporariamente indisponível. Tente novamente mais tarde.",
     sessionExpired: "Sua sessão expirou. Entre novamente.",
-    passwordPolicy:
-      "A senha deve ter de 8 a 16 caracteres e incluir maiúscula, minúscula, número e pontuação ou símbolo.",
+    passwordPolicy: localizedErrorMessage("PASSWORD_POLICY_VIOLATION", "pt-BR"),
     passwordEmailUnavailable:
       "O serviço de e-mail para definição ou redefinição de senha está temporariamente indisponível. Tente novamente mais tarde ou use SSO ou Teams, se configurados.",
     passwordResetDeliveryFailed:

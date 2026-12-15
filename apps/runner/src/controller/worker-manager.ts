@@ -9,12 +9,21 @@ import {
   writeFile,
 } from "node:fs/promises"
 import path from "node:path"
+import { isDeepStrictEqual } from "node:util"
 
 import type { Logger } from "pino"
+import { AGENT_RUNTIME_VERSION } from "@linksense/ai-adapter/versions"
+import { IncompatibleRuntime, InvalidRuntimeSignature } from "./agent-runtime-images.js"
+import type { AgentPackages } from "./agent-packages.js"
 import { z } from "zod"
 
 import {
+  AI_HARNESS_KINDS,
+  agentRuntimeVersionSchema,
+  aiHarnessKindSchema,
+  DEFAULT_AI_HARNESS,
   codexModelReasoningCatalogSchema,
+  runtimeAiHarnessHeader,
   runtimeWorkspaceHeader,
   runtimeEnvironmentPath,
   userWorkspacePathSchema,
@@ -23,6 +32,10 @@ import {
   managedProjectionProbeFileName,
   workspacePermissionPolicy,
   WORKER_HTTP_REQUEST_TIMEOUT_MS,
+  type AgentRuntimeVersion,
+  type AgentPackageProgress,
+  type AgentPackageFailure,
+  type AiHarnessKind,
   type CodexModelReasoningCatalog,
 } from "@linksense/shared"
 
@@ -55,6 +68,7 @@ import {
   RuntimeCleanupError,
 } from "../runtime-cleanup.js"
 import type {
+  WorkerImage,
   WorkerInstance,
   WorkerOwnerPaths,
   WorkerProvider,
@@ -81,6 +95,8 @@ const RETRYABLE_DIRECTORY_REMOVAL_CODES = new Set([
 const ownerIdSchema = z.uuid()
 const workerStateSchema = z
   .object({
+    ai_harness: aiHarnessKindSchema.default(DEFAULT_AI_HARNESS),
+    available_ai_harnesses: z.array(aiHarnessKindSchema).optional(),
     turn_start_contract_version: z.literal(TURN_START_CONTRACT_VERSION),
     status: z.enum(["available", "unavailable"]),
     checked_at: z.string(),
@@ -106,6 +122,7 @@ export type WorkerHealth = z.infer<typeof workerStateSchema>
 type ManagedWorker = WorkerInstance & {
   lastUsedAt: number
   activeRequests: number
+  requestSequence: number
   cleanupPending: boolean
 }
 
@@ -140,6 +157,14 @@ export class WorkerManager {
   private idleTimer: NodeJS.Timeout | undefined
   private runtimeProbeCheckedAt: string | undefined
   private runtimeModelCatalog: CodexModelReasoningCatalog | undefined
+  private availableHarnesses: AiHarnessKind[] = []
+  private harnessAvailabilityProbe: Promise<void> | undefined
+  private runtimeRevision: string | undefined
+  private expectedRuntime: AgentRuntimeVersion | undefined
+  private readonly preparationErrors = new Map<AiHarnessKind, AgentPackageFailure>()
+  private readonly preparations = new Map<AiHarnessKind, Promise<void>>()
+  private verifiedRuntime: { revision: string; health: WorkerHealth } | undefined
+  private readonly startingRevisions = new Map<string, string>()
 
   constructor(
     private readonly config: RunnerConfig,
@@ -147,6 +172,7 @@ export class WorkerManager {
     private readonly transport: WorkerTransport,
     private readonly logger: Logger,
     private readonly options: {
+      packages?: Pick<AgentPackages, "open" | "installed" | "ensure" | "close">
       assertUserDataRoot?: () => Promise<void>
       prepareUserDirectories?: (ownerId: string) => Promise<void>
       assertManagedProjection?: (ownerId: string) => Promise<void>
@@ -156,9 +182,57 @@ export class WorkerManager {
     } = {},
   ) {}
 
+  /** Called before discovery on restart, or after persisting a verified promotion. */
+  configureRuntimeImages(current: WorkerImage, draining?: WorkerImage, expected?: AgentRuntimeVersion): void {
+    if (!this.provider.configureRuntimeImages) throw new Error("Runtime updates require a Docker worker")
+    this.provider.configureRuntimeImages(this.options.packages
+      ? { ...current, packageVersion: (expected ?? AGENT_RUNTIME_VERSION).version }
+      : current, draining)
+    this.runtimeRevision = current.revision
+    this.expectedRuntime = expected
+    if (this.verifiedRuntime?.revision === current.revision) {
+      this.cacheProbe(this.verifiedRuntime.health, true)
+      this.verifiedRuntime = undefined
+    }
+  }
+
+  async verifyRuntimeImage(candidate: WorkerImage, expected: AgentRuntimeVersion): Promise<void> {
+    if (!this.provider.configureRuntimeImages) throw new Error("Runtime updates require a Docker worker")
+    this.verifiedRuntime = undefined
+    const packages = this.options.packages
+    const required = packages ? await packages.installed(this.activeRuntime) : AI_HARNESS_KINDS
+    if (packages) {
+      await packages.open(expected)
+      for (const kind of required) await packages.ensure(expected, kind)
+    }
+    const health = await this.probeWorkerRuntime(true, packages ? { ...candidate, packageVersion: expected.version } : candidate)
+    assertRuntimeHealth(health, expected, required)
+    this.verifiedRuntime = { revision: candidate.revision, health }
+  }
+
+  /** Retire idle workers without leaving an untracked acquisition across a cutover. */
+  async drainRuntimeWorkers(): Promise<number> {
+    const revision = this.runtimeRevision
+    if (!revision) throw new Error("Runtime images have not been configured")
+    const draining = () => [...this.workers.values()].filter(worker =>
+      worker.imageRevision !== revision && worker.ownerId !== STARTUP_PROBE_OWNER_ID,
+    )
+    await runWithConcurrency(
+      draining().map(worker => () => this.sweepWorker(worker, Date.now(), 0)),
+      Math.min(4, this.config.LINKSENSE_MAX_CONCURRENT_CONVERSATIONS),
+    )
+    const pending = new Set(draining().map(worker => worker.storageKey))
+    for (const [key, started] of this.startingRevisions) {
+      if (started !== revision) pending.add(key)
+    }
+    return pending.size
+  }
+
   async initialize(): Promise<void> {
     this.runtimeProbeCheckedAt = undefined
     this.runtimeModelCatalog = undefined
+    this.availableHarnesses = []
+    this.harnessAvailabilityProbe = undefined
     await this.assertInfrastructure()
     if (this.options.repairExistingUserDirectories) {
       await this.options.repairExistingUserDirectories()
@@ -172,6 +246,7 @@ export class WorkerManager {
           ...discovered,
           lastUsedAt: Date.now(),
           activeRequests: 0,
+          requestSequence: 0,
           cleanupPending: false,
         }
         try {
@@ -189,7 +264,10 @@ export class WorkerManager {
           }
           await this.waitUntilStateReady(worker)
           this.workers.set(worker.storageKey, worker)
-        } catch {
+        } catch (error) {
+          // A recovered worker can still be processing a turn, even when its
+          // state endpoint is temporarily unreachable after a controller restart.
+          if (this.runtimeRevision && worker.state === "running") throw error
           this.workers.set(worker.storageKey, worker)
           await this.releaseManagedWorker(worker)
         }
@@ -199,8 +277,65 @@ export class WorkerManager {
       tasks,
       Math.min(20, this.config.LINKSENSE_MAX_CONCURRENT_CONVERSATIONS),
     )
-    await this.probeWorkerRuntime()
+    const packages = this.options.packages
+    if (packages) {
+      await packages.open(this.activeRuntime)
+      await packages.installed(this.activeRuntime)
+    }
+    const checkAll = this.expectedRuntime !== undefined || !!packages
+    const startup = await this.probeWorkerRuntime(checkAll)
+    // A failed optional startup must not block other Agents or the admin retry flow.
+    if (packages) assertRuntimeHealth(startup, this.activeRuntime, [])
+    else if (this.expectedRuntime) assertRuntimeHealth(startup, this.expectedRuntime)
+    this.cacheProbe(startup, checkAll)
+  }
+
+  private get activeRuntime(): AgentRuntimeVersion {
+    return this.expectedRuntime ?? AGENT_RUNTIME_VERSION
+  }
+
+  // The deployment has a single Controller with an exclusive runtime lock.
+  // Readiness is recovered from a real Worker probe after every restart.
+  prepareAgentPackage(kind: AiHarnessKind, start: boolean): AgentPackageProgress {
+    if (this.availableHarnesses.includes(kind)) return { status: "ready" }
+    if (this.preparations.has(kind)) return { status: "preparing" }
+    if (!start || !this.options.packages) {
+      return { status: "failed", error: this.preparationErrors.get(kind) ?? "download_failed" }
+    }
+    void this.prepareHarness(kind).catch(() => this.logger.warn({ harness: kind }, "Agent package preparation failed"))
+    return { status: "preparing" }
+  }
+
+  private async prepareHarness(kind: AiHarnessKind): Promise<void> {
+    const packages = this.options.packages
+    if (!packages || this.availableHarnesses.includes(kind)) return
+    const pending = this.preparations.get(kind)
+    if (pending) return pending
+    const runtime = this.activeRuntime
+    this.preparationErrors.delete(kind)
+    let failure: AgentPackageFailure = "download_failed"
+    const prepare = async () => {
+      await packages.ensure(runtime, kind)
+      failure = "verification_failed"
+      const health = await this.probeWorkerRuntime(true)
+      assertRuntimeHealth(health, runtime, [kind])
+      if (this.activeRuntime !== runtime) throw new Error("Agent runtime changed during preparation")
+      this.cacheProbe(health, true)
+    }
+    const operation = prepare().catch((error: unknown) => {
+      this.preparationErrors.set(kind, error instanceof InvalidRuntimeSignature ? "invalid_signature"
+        : error instanceof IncompatibleRuntime ? "incompatible" : failure)
+      throw error
+    }).finally(() => { this.preparations.delete(kind) })
+    this.preparations.set(kind, operation)
+    await operation
+  }
+
+  private cacheProbe(startup: WorkerHealth | undefined, checkedAll: boolean): void {
+    this.runtimeModelCatalog = startup?.model_catalog
+    this.availableHarnesses = startup?.available_ai_harnesses ?? []
     this.runtimeProbeCheckedAt = new Date().toISOString()
+    this.harnessAvailabilityProbe = checkedAll ? Promise.resolve() : undefined
   }
 
   startIdleReaper(): void {
@@ -247,6 +382,8 @@ export class WorkerManager {
 
   async shutdown(removeWorkers: boolean): Promise<void> {
     this.stopIdleReaper()
+    await this.options.packages?.close()
+    await Promise.allSettled(this.preparations.values())
     if (removeWorkers || !this.provider.capabilities.persistentWorkers) {
       await this.stopAllWorkers()
     }
@@ -262,7 +399,18 @@ export class WorkerManager {
     workspacePath?: string,
     serviceSessionId?: string,
     trace?: WorkerRequestTrace,
+    harnessInput?: AiHarnessKind,
   ): Promise<WorkerHttpResponse> {
+    const harness = aiHarnessKindSchema.optional().parse(harnessInput)
+    // Restored tasks and Codex-specific features may need a different Agent
+    // than the current default. Never fetch packages for a status or file read.
+    if (this.options.packages && method === "POST") {
+      if (/\/turns\/start(?:\?|$)/u.test(requestPath)) {
+        await this.prepareHarness(harness ?? this.config.LINKSENSE_AI_HARNESS)
+      } else if (/\/(?:runtime\/prewarm|fork|reconcile|public-knowledge\/turn)(?:\?|$)/u.test(requestPath)) {
+        await this.prepareHarness(DEFAULT_AI_HARNESS)
+      }
+    }
     const storageRequest = method === "PUT"
       ? /^\/conversations\/([^/?]+)\/runtime$/u.exec(requestPath)
       : null
@@ -282,6 +430,7 @@ export class WorkerManager {
         {
           authorization: `Bearer ${ownerWorkerSecret(ownerId, this.config.LINKSENSE_RUNNER_SHARED_SECRET, serviceSessionId)}`,
           "x-linksense-owner-id": ownerId,
+          ...(harness === undefined ? {} : { [runtimeAiHarnessHeader]: harness }),
           ...(workspacePath === undefined ? {} : { [runtimeWorkspaceHeader]: userWorkspacePathSchema.parse(workspacePath) }),
           ...(body ? { "content-type": "application/json" } : {}),
         },
@@ -364,9 +513,7 @@ export class WorkerManager {
       const existing = this.workers.get(storageKey)
       if (existing?.cleanupPending) throw new RuntimeCleanupError("reconcile", "CLEANUP_RUNTIME_STATE_UNCERTAIN")
       if (existing) {
-        existing.activeRequests += 1
-        existing.lastUsedAt = Date.now()
-        return existing
+        return acquireWorkerRequest(existing)
       }
       try {
         if (await this.provider.hasWorkerForEnvironment(validatedOwnerId, session)) {
@@ -415,9 +562,7 @@ export class WorkerManager {
       if (existing?.cleanupPending) {
         await this.releaseManagedWorker(existing)
       } else if (existing) {
-        existing.activeRequests += 1
-        existing.lastUsedAt = Date.now()
-        return existing
+        return acquireWorkerRequest(existing)
       }
       let hasProviderWorker: boolean
       try {
@@ -610,7 +755,7 @@ export class WorkerManager {
     return this.runtimeModelCatalog
   }
 
-  async health(options: { includeResourceUsage?: boolean } = {}): Promise<{
+  async health(options: { includeResourceUsage?: boolean; includeAiHarnesses?: boolean } = {}): Promise<{
     statusCode: 200 | 503
     body: Record<string, unknown>
   }> {
@@ -620,6 +765,9 @@ export class WorkerManager {
       await this.assertInfrastructure()
     } catch {
       dependenciesAvailable = false
+    }
+    if (dependenciesAvailable && this.runtimeProbeCheckedAt !== undefined && options.includeAiHarnesses) {
+      await this.probeHarnessAvailability()
     }
     const healthResults = await Promise.all(
       [...this.workers.values()].map(async (worker) => {
@@ -655,7 +803,16 @@ export class WorkerManager {
       dependenciesAvailable && this.runtimeProbeCheckedAt !== undefined
     const available =
       runtimeProbeAvailable &&
-      healthResults.every((result) => result.health?.status === "available")
+      healthResults.every(({ worker, health }) => {
+        // A probe or a retired worker awaiting Docker removal no longer
+        // serves requests. Its teardown must not take the controller offline.
+        if (worker.cleanupPending && (
+          worker.ownerId === STARTUP_PROBE_OWNER_ID ||
+          (this.runtimeRevision && worker.imageRevision !== this.runtimeRevision)
+        )) return true
+        return health?.status === "available" &&
+          health.ai_harness === this.config.LINKSENSE_AI_HARNESS
+      })
     const component = (name: "workspace" | "codex_home") => ({
       status: available ? "available" : "unavailable",
       reason_code: available
@@ -667,6 +824,11 @@ export class WorkerManager {
     })
     const body = {
       status: available ? "available" : "unavailable",
+      ai_harness: this.config.LINKSENSE_AI_HARNESS,
+      available_ai_harnesses: available ? this.availableHarnesses : [],
+      ...(available && this.options.packages ? {
+        downloadable_ai_harnesses: AI_HARNESS_KINDS.filter(kind => !this.availableHarnesses.includes(kind)),
+      } : {}),
       turn_start_contract_version: TURN_START_CONTRACT_VERSION,
       checked_at: checkedAt,
       workspace: component("workspace"),
@@ -724,7 +886,8 @@ export class WorkerManager {
       return
     }
     if (now - worker.lastUsedAt < ttlMs) return
-    if (!worker.ownerId) return
+    if (!worker.ownerId || worker.activeRequests !== 0) return
+    const requestSequence = worker.requestSequence
     let health: WorkerHealth
     try {
       const response = await this.transport.request(
@@ -735,12 +898,15 @@ export class WorkerManager {
           authorization: `Bearer ${ownerWorkerSecret(worker.ownerId, this.config.LINKSENSE_RUNNER_SHARED_SECRET, worker.serviceSessionId)}`,
         },
       )
+      if (response.statusCode !== 200) return
       health = workerStateSchema.parse(JSON.parse(response.body.toString("utf8")))
     } catch {
       await this.removeStoppedWorker(worker)
       return
     }
     if (
+      health.status !== "available" ||
+      health.ai_harness !== this.config.LINKSENSE_AI_HARNESS ||
       health.user_processes !== 0 ||
       health.running_turns !== 0 ||
       health.app_server_processes !== 0
@@ -750,7 +916,10 @@ export class WorkerManager {
     }
     await this.withLock(worker.storageKey, async () => {
       if (this.workers.get(worker.storageKey) !== worker) return
-      if (worker.activeRequests !== 0) return
+      // The idle probe was outside the lock. A short request could have
+      // started a long turn and completed in the same millisecond.
+      if (worker.activeRequests !== 0 || worker.requestSequence !== requestSequence) return
+      if (ttlMs === 0 && worker.imageRevision === this.runtimeRevision) return
       if (now - worker.lastUsedAt < ttlMs) return
       await this.releaseManagedWorker(worker)
     })
@@ -786,9 +955,7 @@ export class WorkerManager {
         await this.releaseManagedWorker(existing)
       } else if (existing) {
         existing.ownerId = ownerId
-        existing.activeRequests += 1
-        existing.lastUsedAt = Date.now()
-        return existing
+        return acquireWorkerRequest(existing)
       }
       if (this.options.prepareUserDirectories) {
         await this.options.prepareUserDirectories(ownerId)
@@ -801,35 +968,51 @@ export class WorkerManager {
         controllerInstanceKey(this.config),
       )
       await this.provider.prepareOwnerFilesystem(this.userDirectories(ownerId, serviceSessionId))
-      const acquired = await this.provider.acquire({
-        ownerId,
-        ...(serviceSessionId ? { serviceSessionId } : {}),
-        storageKey,
-        name,
-        probe: false,
-        ...(trace ? { trace } : {}),
-      })
-      const worker: ManagedWorker = {
-        ...acquired,
-        lastUsedAt: Date.now(),
-        activeRequests: 1,
-        cleanupPending: false,
-      }
+      this.startingRevisions.set(storageKey, this.runtimeRevision ?? this.config.LINKSENSE_WORKER_IMAGE_REVISION)
       try {
-        // A newly created user worker only needs its HTTP contract and mounted
-        // directories before the first request can be routed. The controller's
-        // startup probe still performs the full Codex initialize handshake,
-        // while the real turn startup remains the final fail-closed check.
-        await this.waitUntilStateReady(worker, trace)
-        this.workers.set(storageKey, worker)
-        return worker
-      } catch (error) {
-        worker.activeRequests = 0
-        this.workers.set(storageKey, worker)
-        await this.releaseManagedWorker(worker)
-        throw error
+        return await this.startWorker(storageKey, name, ownerId, serviceSessionId, trace)
+      } finally {
+        this.startingRevisions.delete(storageKey)
       }
     })
+  }
+
+  private async startWorker(
+    storageKey: string,
+    name: string,
+    ownerId: string,
+    serviceSessionId?: string,
+    trace?: WorkerRequestTrace,
+  ): Promise<ManagedWorker> {
+    const acquired = await this.provider.acquire({
+      ownerId,
+      ...(serviceSessionId ? { serviceSessionId } : {}),
+      storageKey,
+      name,
+      probe: false,
+      ...(trace ? { trace } : {}),
+    })
+    const worker: ManagedWorker = {
+      ...acquired,
+      lastUsedAt: Date.now(),
+      activeRequests: 1,
+      requestSequence: 1,
+      cleanupPending: false,
+    }
+    try {
+      // A newly created user worker only needs its HTTP contract and mounted
+      // directories before the first request can be routed. The controller's
+      // startup probe still performs the full Codex initialize handshake,
+      // while the real turn startup remains the final fail-closed check.
+      await this.waitUntilStateReady(worker, trace)
+      this.workers.set(storageKey, worker)
+      return worker
+    } catch (error) {
+      worker.activeRequests = 0
+      this.workers.set(storageKey, worker)
+      await this.releaseManagedWorker(worker)
+      throw error
+    }
   }
 
   private async removeStoppedWorker(worker: ManagedWorker): Promise<void> {
@@ -1069,17 +1252,42 @@ export class WorkerManager {
     }
   }
 
-  private async probeWorkerRuntime(): Promise<void> {
-    if (this.options.probeWorkerRuntime) {
+  private probeHarnessAvailability(): Promise<void> {
+    // Agent settings share one optional runtime probe. Controller startup
+    // checks the shared Worker dependencies and Codex handshake.
+    if (this.harnessAvailabilityProbe) return this.harnessAvailabilityProbe
+    const probe = this.probeWorkerRuntime(true).then((health) => {
+      if (this.harnessAvailabilityProbe === probe && health?.available_ai_harnesses) {
+        this.availableHarnesses = health.available_ai_harnesses
+      }
+    }).catch((error: unknown) => {
+      if (this.harnessAvailabilityProbe === probe) this.harnessAvailabilityProbe = undefined
+      this.logger.warn({ errorClass: error instanceof Error ? error.name : "unknown" }, "optional harness probe failed")
+    })
+    this.harnessAvailabilityProbe = probe
+    return probe
+  }
+
+  private async probeWorkerRuntime(includeAiHarnesses: boolean, probeImage?: WorkerImage): Promise<WorkerHealth | undefined> {
+    if (this.options.probeWorkerRuntime && !probeImage) {
       await this.options.probeWorkerRuntime()
       return
     }
 
+    // Startup, settings and updates all use one reserved home and container name.
+    const key = ownerStorageKey(STARTUP_PROBE_OWNER_ID, this.config.LINKSENSE_RUNNER_SHARED_SECRET)
+    return this.withLock(key, async () => {
+      const existing = this.workers.get(key)
+      if (existing) {
+        if (!existing.cleanupPending) throw new Error("Runtime probe workspace is in use")
+        await this.releaseManagedWorker(existing)
+      }
+      return this.runWorkerProbe(key, includeAiHarnesses, probeImage)
+    })
+  }
+
+  private async runWorkerProbe(storageKey: string, includeAiHarnesses: boolean, probeImage?: WorkerImage): Promise<WorkerHealth> {
     const ownerId = STARTUP_PROBE_OWNER_ID
-    const storageKey = ownerStorageKey(
-      ownerId,
-      this.config.LINKSENSE_RUNNER_SHARED_SECRET,
-    )
     const name = probeWorkerName(
       storageKey,
       controllerInstanceKey(this.config),
@@ -1099,16 +1307,17 @@ export class WorkerManager {
         storageKey,
         name,
         probe: true,
+        ...(probeImage ? { probeImage } : {}),
       })
       worker = {
         ...acquired,
         lastUsedAt: Date.now(),
         activeRequests: 0,
+        requestSequence: 0,
         cleanupPending: false,
       }
       workerRemoved = false
-      const health = await this.waitUntilReady(worker)
-      this.runtimeModelCatalog = health.model_catalog
+      return await this.waitForHealthPath(worker, includeAiHarnesses ? "/health/ready?include_ai_harnesses=true" : "/health/ready")
     } finally {
       if (worker) {
         this.workers.set(worker.storageKey, worker)
@@ -1119,17 +1328,13 @@ export class WorkerManager {
     }
   }
 
-  private async waitUntilReady(worker: ManagedWorker): Promise<WorkerHealth> {
-    return this.waitForHealthPath(worker, "/health/ready")
-  }
-
   private async waitUntilStateReady(worker: ManagedWorker, trace?: WorkerRequestTrace): Promise<WorkerHealth> {
     return this.waitForHealthPath(worker, "/health/state", trace)
   }
 
   private async waitForHealthPath(
     worker: ManagedWorker,
-    healthPath: "/health/ready" | "/health/state",
+    healthPath: "/health/ready" | "/health/ready?include_ai_harnesses=true" | "/health/state",
     trace?: WorkerRequestTrace,
   ): Promise<WorkerHealth> {
     return measureWorkerStage(this.logger, worker.name, trace, "ready", async () => {
@@ -1147,9 +1352,18 @@ export class WorkerManager {
             undefined,
             Math.min(WORKER_HTTP_REQUEST_TIMEOUT_MS, remainingMs),
           )
-          if (response.statusCode === 200) return parseWorkerState(response)
+          if (response.statusCode === 200) {
+            const health = parseWorkerState(response)
+            if (health.ai_harness !== this.config.LINKSENSE_AI_HARNESS) {
+              throw new WorkerHarnessMismatchError()
+            }
+            return health
+          }
         } catch (error) {
-          if (error instanceof WorkerContractVersionMismatchError) throw error
+          if (
+            error instanceof WorkerContractVersionMismatchError ||
+            error instanceof WorkerHarnessMismatchError
+          ) throw error
           // Provider networking and app startup become available asynchronously.
         }
         remainingMs = Math.ceil(deadline - performance.now())
@@ -1178,6 +1392,27 @@ export class WorkerManager {
       release()
       if (this.locks.get(key) === tail) this.locks.delete(key)
     })
+  }
+}
+
+function acquireWorkerRequest(worker: ManagedWorker): ManagedWorker {
+  worker.activeRequests += 1
+  worker.requestSequence += 1
+  worker.lastUsedAt = Date.now()
+  return worker
+}
+
+function assertRuntimeHealth(health: WorkerHealth | undefined, expected: AgentRuntimeVersion,
+  required: readonly AiHarnessKind[] = AI_HARNESS_KINDS): asserts health is WorkerHealth {
+  const version = agentRuntimeVersionSchema.safeParse(health?.runtime_version)
+  if (
+    !health || health.status !== "available" || health.workspace.status !== "available" ||
+    health.codex_home.status !== "available" ||
+    !required.every(kind => health.available_ai_harnesses?.includes(kind)) ||
+    !version.success || version.data.version !== expected.version ||
+    !isDeepStrictEqual(version.data.components, expected.components)
+  ) {
+    throw new Error("Worker does not match the expected Agent Runtime")
   }
 }
 
@@ -1272,6 +1507,13 @@ class WorkerReadinessTimeoutError extends Error {
   constructor() {
     super("worker readiness timed out")
     this.name = "WorkerReadinessTimeoutError"
+  }
+}
+
+class WorkerHarnessMismatchError extends Error {
+  constructor() {
+    super("worker AI harness mismatch")
+    this.name = "WorkerHarnessMismatchError"
   }
 }
 

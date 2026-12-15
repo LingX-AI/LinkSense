@@ -26,13 +26,22 @@ function fixture() {
 describe("private HTML resource sessions", () => {
   it("opens an existing directory snapshot without publishing and serves its CSS and scripts", async () => {
     const f = fixture();
-    f.bundle({ "index.html": '<link rel="stylesheet" href="./assets/style.css"><script src="./assets/main.js"></script>', "assets/style.css": "body{color:red}", "assets/main.js": "window.loaded=true" });
+    const main = 'import { count } from "./counter.js"; import("./counter.js"); document.body.dataset.count = count;';
+    f.bundle({
+      "index.html": '<link rel="stylesheet" href="./assets/style.css"><script type="module" src="./assets/main.js"></script>',
+      "assets/style.css": "body{color:red}",
+      "assets/main.js": main,
+      "assets/counter.js": "export const count=42;",
+    });
     const preview = await f.service.open(ownerId, taskId, fileId);
     expect(preview.entry_url).toBe(`/html-preview/${preview.session_id}/index.html`);
     expect(preview.html).toContain('./assets/style.css');
     expect(preview.missing_resources).toEqual([]);
     expect((await f.service.resource(preview.session_id, "assets/style.css")).data.toString()).toBe("body{color:red}");
-    expect((await f.service.resource(preview.session_id, "assets/main.js")).data.toString()).toBe("window.loaded=true");
+    expect((await f.service.resource(preview.session_id, "assets/main.js")).data.toString()).toBe(main);
+    expect((await f.service.resource(preview.session_id, "assets/counter.js")).data.toString()).toBe("export const count=42;");
+    const published = await new WebSiteService(f.store, f.storage).resource({ slug: "sample" }, releaseId, "assets/main.js", () => {});
+    expect(published.data.toString()).toBe(main);
     expect(f.sessionStore.save).toHaveBeenCalledWith(preview.session_id, expect.objectContaining({ ownerId, conversationId: taskId, fileId }), 900);
     expect(f.store.create).not.toHaveBeenCalled();
     expect(f.row.site.currentReleaseId).toBe(releaseId);
@@ -62,6 +71,20 @@ describe("private HTML resource sessions", () => {
     const result = await f.service.open(ownerId, taskId, fileId);
     expect(result.html).toContain("Visible");
     expect(result.missing_resources).toEqual(["assets/missing.css"]);
+  });
+  it("reports a missing local module in existing standalone HTML and rejects publication", async () => {
+    const f = fixture();
+    const data = Buffer.from('<script type="module">import("/assets/missing.js")</script>');
+    f.objects.set("original/index.html", data);
+    f.source.file.sizeBytes = BigInt(data.length);
+    f.source.file.checksumSha256 = sha256(data);
+    const preview = await f.service.open(ownerId, taskId, fileId);
+    expect(preview.missing_resources).toEqual(["assets/missing.js"]);
+    const publisher = new WebSiteService(f.store, f.storage);
+    await expect(publisher.create(ownerId, {
+      conversation_id: taskId, file_id: fileId, name: "Incomplete", description: "",
+    })).rejects.toMatchObject({ code: "WEB_SITE_RESOURCES_MISSING" });
+    expect(f.store.create).not.toHaveBeenCalled();
   });
   it("rejects elapsed sessions and a changed immutable snapshot before serving another resource", async () => {
     const f = fixture();

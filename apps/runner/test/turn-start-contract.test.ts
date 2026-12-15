@@ -69,7 +69,15 @@ describe("turn-start contract diagnostics", () => {
     };
 
     expect(startTurnBodySchema.safeParse(body).success).toBe(true);
+    const pi = { ...body, harness: "pi", codexThreadId: null };
+    expect(startTurnBodySchema.safeParse(pi).success).toBe(true);
     for (const candidate of [
+      { ...pi, harness: "dsh" },
+      { ...pi, codexThreadId: "thread-native-1" },
+      { ...pi, collaborationMode: "plan" },
+      { ...pi, goal: { objective: "compact" } },
+      { ...pi, context: { ...pi.context, userInput: "/compact" } },
+      { ...pi, context: { ...pi.context, attachments: [{ filename: "a", homeRelativePath: "a" }] } },
       { ...body, codexThreadId: undefined },
       { ...body, context: { ...body.context, userInput: "/压缩" } },
       { ...body, context: { ...body.context, automationExecution: true } },
@@ -137,6 +145,41 @@ describe("turn-start contract diagnostics", () => {
       ).toBe(true);
     },
   );
+
+  it.each(["pi", "dsh"])("accepts application development instructions for %s without enabling native-only context", (harness) => {
+    const body = {
+      harness,
+      ownerId: "01900000-0000-7000-8000-000000000002",
+      projectionTurnId: "01900000-0000-7000-8000-000000000004",
+      appServerProcessLimit: 20,
+      expectedRuntimeGeneration: "01900000-0000-7000-8000-000000000010",
+      capabilityGeneration: "a".repeat(64),
+      context: {
+        userInput: "Update the existing application's interface",
+        applicationInstructions: "Inspect the bound application and verify its preview after editing.",
+        attachments: [],
+        priorityPlugins: [],
+        prioritySkills: [],
+      },
+      capabilities: [],
+      environment: {},
+      model: "test-model",
+      reasoningEffort: "medium",
+      modelProvider: {
+        revision: 1,
+        baseUrl: "https://models.example.test/v1",
+        protocolMode: "native_responses",
+        apiKey: "test-provider-key",
+      },
+    };
+    expect(startTurnBodySchema.safeParse(body).success).toBe(true);
+    expect(startTurnBodySchema.safeParse({
+      ...body, context: { ...body.context, automationExecution: true },
+    }).success).toBe(false);
+    expect(startTurnBodySchema.safeParse({
+      ...body, context: { ...body.context, officeSelectionContext: "Office selection" },
+    }).success).toBe(false);
+  });
 
   it("accepts a bounded model context window at the runner boundary", () => {
     const body = {

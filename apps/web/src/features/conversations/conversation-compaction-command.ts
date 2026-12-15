@@ -1,7 +1,31 @@
-import type { ConversationMessage, ConversationTurn } from "@/api/contracts"
+import { harnessCompactionOutcomeSchema } from "@linksense/shared"
+import { z } from "zod"
+
+import type {
+  ConversationEvent,
+  ConversationMessage,
+  ConversationTurn,
+} from "@/api/contracts"
 import { conversationContextCompactionCommand } from "@/features/conversations/conversation-slash-command"
 
 const compactionCommandMessageIdPrefix = "context-compaction-command:"
+
+const completedCompactionSchema = z.object({
+  turn_status: z.literal("completed"),
+  compaction_outcome: harnessCompactionOutcomeSchema,
+})
+
+export function selectHarnessCompactionOutcome(
+  events: readonly ConversationEvent[],
+  turnId: string
+) {
+  const terminal = events.findLast(
+    (event) =>
+      event.turn_id === turnId && event.type === "conversation.status.changed"
+  )
+  return completedCompactionSchema.safeParse(terminal?.payload).data
+    ?.compaction_outcome
+}
 
 export function isConversationCompactionCommandMessage(
   message: ConversationMessage

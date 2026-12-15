@@ -34,7 +34,14 @@ const persistedSteerOperationSchema = z.strictObject({
     .optional(),
 })
 
-type PersistedSteerOperation = z.infer<typeof persistedSteerOperationSchema>
+// Pi returns an acknowledgement for this projection turn, never a Codex ID.
+// Keep one operation-ID namespace and leave pre-existing Codex receipts intact.
+const persistedPiSteerSchema = persistedSteerOperationSchema.omit({
+  codex_thread_id: true, expected_codex_turn_id: true, baseline_item_ids: true,
+  prepared_at: true, result: true, error_code: true,
+}).extend({ harness: z.literal("pi"), runtime_generation: uuid })
+const persistedReceiptSchema = z.union([persistedSteerOperationSchema, persistedPiSteerSchema])
+type PersistedSteerOperation = z.infer<typeof persistedReceiptSchema>
 
 export type SteerOperationState = {
   operationId: string
@@ -55,6 +62,16 @@ export type SteerOperationState = {
     | "RUNNER_TURN_STEER_RESULT_UNCERTAIN"
 }
 
+export type PiSteerOperationState = Omit<SteerOperationState,
+  "codexThreadId" | "expectedCodexTurnId" | "baselineItemIds" | "preparedAt" | "result"
+> & {
+  harness: "pi"
+  runtimeGeneration: string
+  result?: { turnId: string }
+}
+type Receipt = SteerOperationState | PiSteerOperationState
+type Starting<T> = Omit<T, "status" | "createdAt" | "updatedAt" | "result" | "errorCode">
+
 export class CorruptSteerOperationError extends Error {
   constructor() {
     super("steer operation state is corrupt")
@@ -69,6 +86,16 @@ export class SteerOperationStore {
     conversationId: string,
     operationId: string,
   ): Promise<SteerOperationState | null> {
+    const state = await this.readReceipt(conversationId, operationId)
+    return state && !("harness" in state) ? state : null
+  }
+
+  async readPi(conversationId: string, operationId: string): Promise<PiSteerOperationState | null> {
+    const state = await this.readReceipt(conversationId, operationId)
+    return state && "harness" in state ? state : null
+  }
+
+  private async readReceipt(conversationId: string, operationId: string): Promise<Receipt | null> {
     let raw: string
     try {
       raw = await readFile(this.operationPath(conversationId, operationId), "utf8")
@@ -77,7 +104,7 @@ export class SteerOperationStore {
       throw error
     }
     try {
-      const parsed = persistedSteerOperationSchema.parse(JSON.parse(raw))
+      const parsed = persistedReceiptSchema.parse(JSON.parse(raw))
       if (
         parsed.conversation_id !== conversationId ||
         parsed.operation_id !== operationId
@@ -91,14 +118,14 @@ export class SteerOperationStore {
     }
   }
 
-  async createStarting(
-    input: Omit<SteerOperationState, "status" | "createdAt" | "updatedAt">,
-  ): Promise<SteerOperationState | null> {
+  async createStarting(input: Starting<SteerOperationState>): Promise<SteerOperationState | null>
+  async createStarting(input: Starting<PiSteerOperationState>): Promise<PiSteerOperationState | null>
+  async createStarting(input: Starting<SteerOperationState> | Starting<PiSteerOperationState>): Promise<Receipt | null> {
     const destination = this.operationPath(input.conversationId, input.operationId)
     const directory = dirname(destination)
     await mkdir(directory, { recursive: true, mode: 0o700 })
     const now = new Date().toISOString()
-    const state: SteerOperationState = {
+    const state: Receipt = {
       ...input,
       status: "starting",
       createdAt: now,
@@ -112,6 +139,15 @@ export class SteerOperationStore {
       if (isNodeError(error) && error.code === "EEXIST") return null
       throw error
     }
+  }
+
+  async settlePi(
+    current: PiSteerOperationState,
+    status: Exclude<PiSteerOperationState["status"], "starting">,
+  ): Promise<PiSteerOperationState> {
+    const next = piReceipt({ ...current, status, updatedAt: new Date().toISOString() })
+    await this.replace(next)
+    return next
   }
 
   async update(
@@ -158,7 +194,7 @@ export class SteerOperationStore {
     return resolveChildPath(this.operationDirectory(conversationId), `${id}.json`)
   }
 
-  private async replace(state: SteerOperationState): Promise<void> {
+  private async replace(state: Receipt): Promise<void> {
     const destination = this.operationPath(
       state.conversationId,
       state.operationId,
@@ -176,20 +212,35 @@ export class SteerOperationStore {
   }
 }
 
-function projectState(persisted: PersistedSteerOperation): SteerOperationState {
-  return {
+function piReceipt(state: PiSteerOperationState): PiSteerOperationState {
+  switch (state.status) {
+    case "starting": return state
+    case "succeeded": return { ...state, result: { turnId: state.projectionTurnId } }
+    case "failed": return { ...state, errorCode: "RUNNER_TURN_STEER_FAILED" }
+    case "uncertain": return { ...state, errorCode: "RUNNER_TURN_STEER_RESULT_UNCERTAIN" }
+  }
+}
+
+function projectState(persisted: PersistedSteerOperation): Receipt {
+  const common = {
     operationId: persisted.operation_id,
     conversationId: persisted.conversation_id,
     projectionTurnId: persisted.projection_turn_id,
     ownerId: persisted.owner_id,
-    codexThreadId: persisted.codex_thread_id,
-    expectedCodexTurnId: persisted.expected_codex_turn_id,
     inputFingerprint: persisted.input_fingerprint,
-    baselineItemIds: persisted.baseline_item_ids,
-    preparedAt: persisted.prepared_at,
     status: persisted.status,
     createdAt: persisted.created_at,
     updatedAt: persisted.updated_at,
+  }
+  if ("harness" in persisted) {
+    return piReceipt({ ...common, harness: persisted.harness, runtimeGeneration: persisted.runtime_generation })
+  }
+  return {
+    ...common,
+    codexThreadId: persisted.codex_thread_id,
+    expectedCodexTurnId: persisted.expected_codex_turn_id,
+    baselineItemIds: persisted.baseline_item_ids,
+    preparedAt: persisted.prepared_at,
     ...(persisted.result
       ? { result: { codexTurnId: persisted.result.codex_turn_id } }
       : {}),
@@ -197,20 +248,25 @@ function projectState(persisted: PersistedSteerOperation): SteerOperationState {
   }
 }
 
-function serializeState(state: SteerOperationState): string {
-  const persisted: PersistedSteerOperation = {
+function serializeState(state: Receipt): string {
+  const common = {
     operation_id: state.operationId,
     conversation_id: state.conversationId,
     projection_turn_id: state.projectionTurnId,
     owner_id: state.ownerId,
-    codex_thread_id: state.codexThreadId,
-    expected_codex_turn_id: state.expectedCodexTurnId,
     input_fingerprint: state.inputFingerprint,
-    baseline_item_ids: state.baselineItemIds,
-    prepared_at: state.preparedAt,
     status: state.status,
     created_at: state.createdAt,
     updated_at: state.updatedAt,
+  }
+  const persisted: PersistedSteerOperation = "harness" in state ? {
+    ...common, harness: state.harness, runtime_generation: state.runtimeGeneration,
+  } : {
+    ...common,
+    codex_thread_id: state.codexThreadId,
+    expected_codex_turn_id: state.expectedCodexTurnId,
+    baseline_item_ids: state.baselineItemIds,
+    prepared_at: state.preparedAt,
     ...(state.result
       ? { result: { codex_turn_id: state.result.codexTurnId } }
       : {}),

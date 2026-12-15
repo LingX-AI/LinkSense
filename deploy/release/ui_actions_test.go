@@ -85,6 +85,12 @@ func TestUIEveryMenuActionFromSelectionToResult(t *testing.T) {
 				press(tea.KeyDown)
 			}
 			press(tea.KeyEnter)
+			if action.Action == "uninstall" {
+				if len(calls) != 0 || !strings.Contains(m.View().Content, "Keep data") {
+					t.Fatal("expected the keep or delete choice before approval")
+				}
+				press(tea.KeyEnter)
+			}
 			for step, r := range flow {
 				if r.Action != "plan" && r.Action != "status" && r.Action != "doctor" {
 					if m.screen != confirm || m.approve != (r.Action == "install") || len(calls) != step {

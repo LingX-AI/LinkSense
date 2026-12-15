@@ -656,6 +656,66 @@ describe("LinkSense application", () => {
     ).toBe(false)
   })
 
+  it("opens Default Agent from its own administrator settings link", async () => {
+    const { requests } = installApiMock()
+    const interaction = userEvent.setup()
+    renderApp("/admin/models")
+
+    const navigation = await screen.findByRole("navigation", { name: "管理" })
+    const link = within(navigation).getByRole("link", { name: "默认 Agent" })
+    expect(link).toHaveAttribute("href", "/admin/default-agent")
+    await interaction.click(link)
+
+    expect(
+      await screen.findByRole("heading", { level: 1, name: "默认 Agent" })
+    ).toBeVisible()
+    await screen.findByRole("radio", { name: "DeepSeek Harness" })
+    await screen.findByText("0.170.1")
+    for (const [name, asset, version] of [
+      ["Codex", "codex.svg", "0.170.1"],
+      ["Pi", "pi.svg", "1.9.0"],
+      ["DeepSeek Harness", "dsh.svg", "0.2.2-rc.5"],
+    ]) {
+      const card = screen.getByRole("radio", { name }).closest("label")
+      expect(card).toHaveTextContent(version)
+      expect(card?.querySelector('img[alt=""]')).toHaveAttribute(
+        "src",
+        `/provider-logos/${asset}`
+      )
+    }
+    await interaction.click(screen.getByText("DeepSeek Harness", { exact: true }))
+    expect(screen.getByRole("radio", { name: "DeepSeek Harness" })).toBeChecked()
+    expect(screen.getByRole("button", { name: "保存默认 Agent" })).toBeEnabled()
+    expect(
+      screen.getByText("当前默认 Agent").closest("label")
+    ).toContainElement(screen.getByRole("radio", { name: "Codex" }))
+    expect(link).toHaveAttribute("aria-current", "page")
+    expect(
+      within(navigation).getByRole("link", { name: "系统设置" })
+    ).not.toHaveAttribute("aria-current")
+    expect(
+      requests.some((request) =>
+        [
+          "/api/v1/admin/product-settings",
+          "/api/v1/admin/authentication-settings",
+        ].includes(request.path)
+      )
+    ).toBe(false)
+  })
+
+  it("opens the dedicated Default Agent page from the previous settings link", async () => {
+    installApiMock()
+    renderApp("/admin/settings?section=default-agent")
+
+    expect(
+      await screen.findByRole("heading", { level: 1, name: "默认 Agent" })
+    ).toBeVisible()
+    expect(screen.getByRole("link", { name: "默认 Agent" })).toHaveAttribute(
+      "aria-current",
+      "page"
+    )
+  })
+
   it("opens the voice transcription tab from a settings deep link", async () => {
     installApiMock()
     renderApp("/admin/models?tab=voiceTranscription")
@@ -1308,15 +1368,18 @@ describe("LinkSense application", () => {
     ).toBeVisible()
   })
 
-  it("redirects regular users away from administrator routes without loading admin data", async () => {
-    const { requests } = installApiMock({ userOverride: { role: "user" } })
-    renderApp("/admin/users")
+  it.each(["/admin/users", "/admin/default-agent"])(
+    "redirects regular users away from %s without loading admin data",
+    async (path) => {
+      const { requests } = installApiMock({ userOverride: { role: "user" } })
+      renderApp(path)
 
-    expect(
-      await screen.findByRole("form", { name: "任务输入框" })
-    ).toBeVisible()
-    expect(
-      requests.some((request) => request.path.startsWith("/api/v1/admin/"))
-    ).toBe(false)
-  })
+      expect(
+        await screen.findByRole("form", { name: "任务输入框" })
+      ).toBeVisible()
+      expect(
+        requests.some((request) => request.path.startsWith("/api/v1/admin/"))
+      ).toBe(false)
+    }
+  )
 })
