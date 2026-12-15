@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 import type { RequestActor } from "../src/modules/capabilities/types.js";
+import { ClawHubClient } from "../src/modules/clawhub/client.js";
 import type {
   ClawHubCatalogRecord,
   ClawHubStore,
@@ -56,6 +57,50 @@ describe("ClawHubService", () => {
       await vi.runAllTimersAsync();
       expect(fixture.client.listSkillPackages).toHaveBeenCalledOnce();
       expect(fixture.store.publishSyncRun).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("cancels the real client's Retry-After wait before another sync request", async () => {
+    vi.useFakeTimers();
+    try {
+      const fixture = serviceFixture();
+      const controller = new AbortController();
+      const fetcher = vi.fn<typeof fetch>().mockResolvedValueOnce(
+        new Response("Rate limit exceeded", {
+          status: 429,
+          headers: { "retry-after": "120" },
+        }),
+      );
+      const client = new ClawHubClient({ fetcher, random: () => 0 });
+      fixture.client.listSkillPackages.mockImplementation(
+        (input) => client.listSkillPackages(input),
+      );
+      const outcome = vi.fn();
+      const sync = fixture.service.syncAll("startup", controller.signal);
+      const settled = sync.then(
+        () => outcome("completed"),
+        (error: unknown) => outcome(error),
+      );
+
+      try {
+        await vi.advanceTimersByTimeAsync(0);
+        expect(fetcher).toHaveBeenCalledOnce();
+        expect(outcome).not.toHaveBeenCalled();
+        controller.abort();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(outcome).toHaveBeenCalledExactlyOnceWith(controller.signal.reason);
+        expect(fetcher).toHaveBeenCalledOnce();
+        expect(fixture.store.publishSyncRun).not.toHaveBeenCalled();
+        expect(fixture.store.failSyncRun).toHaveBeenCalledWith(
+          expect.objectContaining({ errorCode: "clawhub_request_aborted" }),
+        );
+      } finally {
+        controller.abort();
+        await vi.runAllTimersAsync();
+        await settled;
+      }
     } finally {
       vi.useRealTimers();
     }
