@@ -1,7 +1,16 @@
 #!/bin/sh
 set -eu
+if [ "${1:-}" = --diagnose ]; then
+  printf '%s\n' '[LS_HOST_invalid_config] --diagnose' >&2
+  exit 64
+fi
 if [ -n "${LINKSENSE_RELEASE_BASE_URL:-}" ]; then
   base=${LINKSENSE_RELEASE_BASE_URL%/}
+  case "$base" in
+    *[!A-Za-z0-9_./:\[\]-]*|https:///*) printf '%s\n' '[LS_HOST_invalid_config] LINKSENSE_RELEASE_BASE_URL' >&2; exit 64 ;;
+    https://?*) true ;;
+    *) printf '%s\n' '[LS_HOST_invalid_config] LINKSENSE_RELEASE_BASE_URL' >&2; exit 64 ;;
+  esac
 elif [ -n "${LINKSENSE_VERSION:-}" ]; then
   printf '%s' "$LINKSENSE_VERSION" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$' || {
     printf '%s\n' "LINKSENSE_VERSION must be a v-prefixed SemVer release." >&2

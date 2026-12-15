@@ -32,6 +32,8 @@ function envelope(data: unknown, status = 200) {
 function catalogItem(
   overrides: Partial<{
     id: string
+    slug: string
+    canonical_url: string
     display_name: string
     owner_handle: string
     owner_display_name: string | null
@@ -470,6 +472,8 @@ describe("ClawHubSkillRepositoryPanel", () => {
   it.each(["menu", "detail"])(
     "installs through the %s using the catalog id and risk confirmation",
     async (entry) => {
+      const slug = entry === "menu" ? "shared-browser-slug" : "s".repeat(500)
+      const canonicalUrl = `https://clawhub.ai/alice/skills/${slug}`
       let catalogInstalled = false
       let resolveConfirm: ((response: Response) => void) | undefined
       const confirmResponse = new Promise<Response>((resolve) => {
@@ -484,6 +488,8 @@ describe("ClawHubSkillRepositoryPanel", () => {
               envelope({
                 items: [
                   catalogItem({
+                    slug,
+                    canonical_url: canonicalUrl,
                     installed_capability_id: catalogInstalled
                       ? CAPABILITY_ID
                       : null,
@@ -514,11 +520,11 @@ describe("ClawHubSkillRepositoryPanel", () => {
                   import_kind: "remote_files",
                   skill_id: FIRST_SKILL_ID,
                   owner_handle: "alice",
-                  slug: "shared-browser-slug",
+                  slug,
                   version: "1.2.3",
                   security_status: "clean",
                   security_has_warnings: true,
-                  canonical_url: "https://clawhub.ai/alice/shared-browser-slug",
+                  canonical_url: canonicalUrl,
                 },
                 type: "skill",
                 name: "Alice Browser Skill",
@@ -579,9 +585,7 @@ describe("ClawHubSkillRepositoryPanel", () => {
         screen.queryByRole("dialog", { name: "Alice Browser Skill" })
       ).not.toBeInTheDocument()
       expect(within(dialog).getByText("技能来源")).toBeVisible()
-      expect(
-        within(dialog).getByText("@alice/shared-browser-slug")
-      ).toBeVisible()
+      expect(within(dialog).getByText(`@alice/${slug}`)).toBeVisible()
       expect(within(dialog).getByText("安装版本")).toBeVisible()
       expect(within(dialog).getByText("1.2.3")).toBeVisible()
       expect(within(dialog).getByText("包含可执行脚本")).toBeVisible()

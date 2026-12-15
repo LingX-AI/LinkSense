@@ -16,6 +16,16 @@ verifies the shared layer digest before accepting the indexes. The six vendor
 derivatives retain their existing patches, licenses and native startup checks. External SILO and
 BusyBox references are resolved once to dual-architecture index digests.
 
+The Full edition's Docling image repacks the pinned CPU distribution into
+system, Python and offline model layers. It includes the Transformers layout
+model, accurate TableFormer and RapidOCR for LinkSense's standard conversion
+pipeline. It omits Ray, EasyOCR, the alternative ONNX layout and fast table
+models, and the figure classifier. When changing the API's conversion options,
+check the [request tests](../../apps/api/test/docling-hybrid.test.ts) and
+[model selection](../hardened/Dockerfile.docling) together. Maintenance loads
+the models on both architectures in a read-only container without network
+access. The Full release test then exercises conversion and retrieval.
+
 Every candidate receives SBOM/provenance metadata. Acceptance requires both
 architecture security gates, preservation of existing storage objects and
 identities, and anonymous availability of every referenced image. Maintenance

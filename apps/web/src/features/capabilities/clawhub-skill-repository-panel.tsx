@@ -463,7 +463,7 @@ function ClawHubInstallPreviewDialog({
                     <dt className="text-muted-foreground">
                       {t("clawHub.packageIdentity")}
                     </dt>
-                    <dd>
+                    <dd className="min-w-0 wrap-anywhere">
                       @{preview.source.owner_handle}/{preview.source.slug}
                     </dd>
                     <dt className="text-muted-foreground">

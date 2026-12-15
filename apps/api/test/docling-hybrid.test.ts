@@ -1,6 +1,6 @@
 import { Readable } from "node:stream"
 
-import { describe, expect, it, vi } from "vitest"
+import { assert, describe, expect, it, vi } from "vitest"
 
 import {
   DOCLING_HYBRID_MAX_TOKENS,
@@ -85,6 +85,42 @@ describe("Docling Hybrid chunk protocol", () => {
     expect(multipart).toContain('name="target_type"\r\n\r\ninbody')
     expect(multipart).toContain(json.toString("utf8"))
   })
+
+  it.each([false, true])(
+    "requests only models bundled in the offline Full image with OCR enabled=%s",
+    async (ocrEnabled) => {
+      const forms: FormData[] = []
+      const client = new DoclingServeClient(
+        { baseUrl: "https://docling.example.test", apiKey: "secret" },
+        async (_url, init) => {
+          const request = new Response(init?.body, {
+            headers: new Headers(init?.headers),
+          })
+          forms.push(await request.formData())
+          return Response.json(taskStatus("convert"))
+        },
+      )
+      await client.submitConversion(
+        {
+          filename: "policy.pdf",
+          contentType: "application/pdf",
+          openStream: async () => Readable.from(Buffer.from("document")),
+        },
+        { documentTimeoutSeconds: 60, ocrEnabled },
+      )
+      expect(forms).toHaveLength(1)
+      const [form] = forms
+      assert.isDefined(form)
+      expect(form.get("pipeline")).toBe("standard")
+      expect(form.get("table_mode")).toBe("accurate")
+      expect(form.get("do_ocr")).toBe(String(ocrEnabled))
+      expect(form.get("ocr_preset")).toBe(ocrEnabled ? "rapidocr" : null)
+      expect(form.get("do_picture_classification")).toBe("false")
+      expect(form.get("do_picture_description")).toBe("false")
+      expect(form.get("do_code_enrichment")).toBe("false")
+      expect(form.get("do_formula_enrichment")).toBe("false")
+    },
+  )
 
   it("uses the same tenant for conversion submission, status, and result", async () => {
     const seenHeaders: Headers[] = []
@@ -227,6 +263,39 @@ describe("Docling Hybrid chunk protocol", () => {
       parentText: "# Manual\n## Power\n\nFigure 1\n\nManual\n\nPower\nSafety instructions",
       childCount: 2,
     })
+  })
+
+  it.each([
+    { installation: true, elapsed: 15_600, succeeds: true },
+    { installation: true, elapsed: 60_000, succeeds: false },
+    { installation: false, elapsed: 10_000, succeeds: false },
+  ])("bounds a single Hybrid task after $elapsed ms (installation=$installation)", async ({ installation, elapsed, succeeds }) => {
+    const clock = vi.spyOn(Date, "now").mockReturnValue(0)
+    const started = taskStatus("chunk")
+    const fetcher = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json(started))
+      .mockImplementationOnce(async () => {
+        clock.mockReturnValue(elapsed)
+        return Response.json(started)
+      })
+      .mockResolvedValueOnce(Response.json({ ...started, task_status: "success" }))
+      .mockResolvedValueOnce(Response.json(hybridResponseFixture()))
+    const client = new DoclingServeClient(
+      { baseUrl: "https://docling.example.test", apiKey: "secret", pollIntervalMs: 0 },
+      fetcher,
+    )
+
+    try {
+      const probe = client.verifyHybridChunker(
+        installation ? { ...hybridOptions, taskTimeoutMs: 60_000 } : hybridOptions,
+      )
+      if (succeeds) await expect(probe).resolves.toBeUndefined()
+      else await expect(probe).rejects.toMatchObject({ code: "KNOWLEDGE_EXTERNAL_SERVICE_UNAVAILABLE" })
+      expect(fetcher.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(1)
+      expect(fetcher).toHaveBeenCalledTimes(succeeds ? 4 : 2)
+    } finally {
+      clock.mockRestore()
+    }
   })
 
   it.each([

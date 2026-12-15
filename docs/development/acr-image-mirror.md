@@ -1,6 +1,6 @@
 # ACR image mirror
 
-Release images are mirrored to the company ACR repository manually with `scripts/release-image-mirror.mjs` after publication; the release workflow no longer mirrors automatically. The installer automatically compares that repository with the original GHCR or Docker Hub reference. No third-party registry mirror is used by default.
+Release images are mirrored to the company ACR repository manually with `scripts/release-image-mirror.mjs` after publication. By default the installer checks the local cache, tries that repository and falls back to GHCR or Docker Hub.
 
 ## ACR layout
 
@@ -45,14 +45,23 @@ Each copy gets up to three attempts for transient failures such as an interrupte
 
 Rerunning the script checks existing ACR tags from their raw index bytes. Matching indexes skip the full copy, and images with both child manifests already available skip the origin lookup as well. Skopeo can reuse blobs already uploaded by an interrupted run.
 
-The script verifies both `linux/amd64` and `linux/arm64` child manifests for each index. If ACR reports a child manifest missing, the script copies that exact child digest to its immutable platform tag and checks the child by digest again. Keep these platform tags so ACR retains their child manifests. The final pass uses `skopeo inspect --raw --no-creds` to verify the index and both child manifests by repository and digest. If the repository or instance requires login for those reads, enable public read or fix access control before publishing.
+The script verifies both `linux/amd64` and `linux/arm64` child manifests for each index. If ACR reports a child manifest missing, the script copies that exact child digest to its immutable platform tag and checks the child by digest again. Keep these platform tags so ACR retains their child manifests.
+
+Docker can also request attestation manifests linked to the selected platform. The script checks their bytes against the index even when it reuses an existing tag. With `--verify-anonymous` it reads these manifests, the index and both supported platform manifests by digest without credentials. If an attestation is missing, restore the exact manifest from the source registry. If access fails, check the repository's read permissions. Do not rewrite the release index or drop its attestations. A real pull is still required to verify layer availability.
 
 ## Installer behavior
 
 - Default: the installer tries the company ACR repository
   `linksense-registry.cn-shenzhen.cr.aliyuncs.com/rainbow/linksense` first and
   falls back to the original GHCR or Docker Hub reference when the pull fails.
-- Use only original registries: set `LINKSENSE_IMAGE_MIRROR=off`.
+- To use a trusted nearby repository instead of the default mirror, set
+  `LINKSENSE_IMAGE_MIRROR` to the registry and repository used for the copy,
+  for example `registry.example.org/team/linksense`. Store every release image
+  under that one repository. Preserve each multi-platform index, its child
+  manifests and all referenced layers by digest. A tag-only mirror or a proxy
+  that requires the original image path cannot serve this layout.
+  [Check the mirror on the installation host](../../deploy/release/HOST-ADAPTATION.md#registry-mirrors-for-release-images).
+- To pull only from original registries, set `LINKSENSE_IMAGE_MIRROR=off`.
 
 Both references carry the exact release digest, so the pulled bytes are
 identical. The actual Docker pull verifies layer availability. If the mirror
@@ -78,10 +87,11 @@ A pull by digest also checks layer availability.
 docker pull "linksense-registry.cn-shenzhen.cr.aliyuncs.com/rainbow/linksense@$digest"
 ```
 
-Run the installer network check. It pulls the exact digest from the company ACR
-first and falls back to the original registry when that pull fails. To verify
-the original registries without the mirror, run:
+Run the installer network check with `--pull` to exercise representative Docker
+pulls. Check the reported repository for each successful pull. Fallback can
+produce a successful check even when the mirror is missing a manifest. To test
+only the original registries, run the following command.
 
 ```sh
-LINKSENSE_IMAGE_MIRROR=off sh install-core.sh --check-network
+LINKSENSE_IMAGE_MIRROR=off sh install-core.sh --check-network --pull
 ```
