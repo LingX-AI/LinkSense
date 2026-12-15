@@ -124,7 +124,7 @@ func (m *managerUI) failureText(f event) string {
 	return formatEvent(m.lang, f)
 }
 
-func (m *managerUI) details(width int) []string {
+func (m *managerUI) details(width, available int) []string {
 	p := &m.progress
 	var rows []string
 	add := func(mark, s string) {
@@ -140,19 +140,32 @@ func (m *managerUI) details(width int) []string {
 			mark = strings.Repeat(" ", indent)
 		}
 	}
-	addToken := func(mark, token string) {
-		prefix := ""
-		if width >= 40 {
-			prefix = "  " + mark + "  "
-		}
-		indent := ansi.StringWidth(prefix)
-		for _, line := range strings.Split(ansi.Hardwrap(token, max(1, width-indent), true), "\n") {
-			rows = append(rows, prefix+m.style("1;36", line))
-			prefix = strings.Repeat(" ", indent)
-		}
-	}
 	info, warn := m.style("36", "◇"), m.style("1;33", "!")
 	ok, failed := m.style("1;32", "✓"), m.style("1;31", "✗")
+	installed := m.screen == result && m.exit == 0 && p.finish.Type == "finish" && p.finish.Exit == 0 &&
+		(m.target.Action == "install" || m.target.Action == "resume" && p.credential.Type == "credential")
+	if installed {
+		// Keep the entire token on page one. Never insert spaces into a
+		// wrapped selection that the user will paste into the password field.
+		if token := p.credential.Credential; p.credential.Code == "pending" && token != "" {
+			lines := strings.Split(ansi.Hardwrap(token, width, true), "\n")
+			add(ok, m.style("1", labels["credentialTitle"].get(m.lang)))
+			if len(rows)+len(lines) > available {
+				rows = []string{ansi.Truncate(m.style("1", labels["credentialTitle"].get(m.lang)), width, "…")}
+			}
+			for _, line := range lines {
+				rows = append(rows, m.style("1;36", line))
+			}
+			add(warn, m.style("33", labels["credentialExpires"].get(m.lang)))
+		}
+		switch p.credential.Code {
+		case "expired", "not_required":
+			add(info, formatEvent(m.lang, p.credential))
+		default:
+			add(info, labels["credentialRetrieve"].get(m.lang))
+			add("", m.style("1", "linksense credential"))
+		}
+	}
 	if code := m.setupProblem(); code != "" {
 		if code == "port" {
 			port := "18081–18100"
@@ -321,28 +334,7 @@ func (m *managerUI) details(width int) []string {
 			if m.target.Action == "uninstall" {
 				add(info, m.text("kept"))
 			}
-			if m.target.Action == "install" {
-				switch p.credential.Type {
-				case "credential":
-					switch p.credential.Code {
-					case "pending":
-						if p.credential.Credential != "" {
-							add(warn, m.style("1", labels["credentialTitle"].get(m.lang)))
-							addToken(info, p.credential.Credential)
-							add(warn, m.style("33", labels["credentialExpires"].get(m.lang)))
-						} else {
-							add(info, labels["credential"].get(m.lang))
-						}
-					case "expired":
-						add(info, labels["credentialExpired"].get(m.lang))
-					case "not_required":
-						add(info, labels["credentialNotRequired"].get(m.lang))
-					default:
-						add(info, labels["credential"].get(m.lang))
-					}
-				default:
-					add(info, labels["credential"].get(m.lang))
-				}
+			if installed {
 				add(info, m.text("address")+"  linksense address")
 			}
 		}
@@ -454,7 +446,7 @@ func (m *managerUI) View() tea.View {
 	if height >= 12 {
 		rows = append(rows, "")
 	}
-	if m.target.Action == "install" {
+	if m.target.Action == "install" && !(m.screen == result && height < 8 && m.progress.credential.Code == "pending") {
 		rows = append(rows, fmt.Sprintf("%s  ·  TCP %d", m.target.Version, m.target.Port))
 	} else if m.screen == confirm && m.target.Action == "upgrade" && m.target.Version != "" {
 		target := m.target.Version
@@ -501,13 +493,13 @@ func (m *managerUI) View() tea.View {
 	if m.canEditInstall() {
 		footer = "e " + m.text("editSettings") + "  " + footer
 	}
-	body := m.details(width)
-	if m.screen == confirm && m.target.Action == "install" && m.target.PublicURL != "" {
-		body = append(strings.Split(ansi.Wrap("  ↗  "+m.target.PublicURL, width, ""), "\n"), body...)
-	}
 	avail := height - len(rows) - 1
 	if buttons != "" {
 		avail--
+	}
+	body := m.details(width, avail)
+	if m.screen == confirm && m.target.Action == "install" && m.target.PublicURL != "" {
+		body = append(strings.Split(ansi.Wrap("  ↗  "+m.target.PublicURL, width, ""), "\n"), body...)
 	}
 	if len(body) > avail {
 		pages := (len(body) + avail - 1) / avail

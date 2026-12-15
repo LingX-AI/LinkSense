@@ -156,6 +156,23 @@ func (m *managerUI) currentRunner() runner {
 	return engine(m.lang)
 }
 
+// Only the interactive result screen may request a secret. Keep this probe's
+// errors and finish event separate from the completed installation.
+func readCredential(ctx context.Context, run runner) event {
+	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	var result event
+	code := run(ctx, request{Action: "credential"}, func(e event) {
+		if e.Type == "credential" {
+			result = e
+		}
+	})
+	if code != 0 || ctx.Err() != nil || result.Type != "credential" {
+		return event{Type: "credential", Code: "unavailable"}
+	}
+	return result
+}
+
 func (p *uiProgress) doctorSummary() event {
 	if p.finish.Type == "finish" && len(p.facts) == 1 {
 		f := p.facts[0]
@@ -188,7 +205,17 @@ func (m *managerUI) start(r request) tea.Cmd {
 	run := m.currentRunner()
 	go func() {
 		defer close(ch)
-		run(ctx, r, func(e event) { ch <- e })
+		installed := false
+		code := run(ctx, r, func(e event) {
+			if e.Type == "installed" {
+				installed = true
+				return
+			}
+			ch <- e
+		})
+		if installed && code == 0 && ctx.Err() == nil {
+			ch <- readCredential(ctx, run)
+		}
 	}()
 	return nextUIEvent(ch)
 }

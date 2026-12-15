@@ -190,6 +190,7 @@ func (m *managerUI) homeResult(msg homeMsg) tea.Cmd {
 
 func (m *managerUI) returnToMenu() tea.Cmd {
 	m.screen = menu
+	m.progress.credential = event{}
 	m.removal = removalState{}
 	if oneOf(m.target.Action, "purge", "uninstall", "check-purge") {
 		m.progress = uiProgress{}

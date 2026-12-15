@@ -7,7 +7,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -55,6 +54,9 @@ func TestCredentialSummaryOnlyAcceptsBoundedStatuses(t *testing.T) {
 		{`{"status":"pending","credential":"` + strings.Repeat("A", 64) + `"}`, "", "", false},
 		{`{"status":"expired","credential":"` + token + `"}`, "", "", false},
 		{`{"status":"unexpected"}`, "", "", false},
+		{`{"status":"expired","status":"pending","credential":"` + token + `"}`, "", "", false},
+		{`{"status":"expired","credential":null}`, "", "", false},
+		{`{"status":"pending","Credential":"` + token + `"}`, "", "", false},
 		{`{"status":"pending","credential":"` + token + `","extra":"secret"}`, "", "", false},
 		{`{"status":"pending","credential":"` + token + `"} trailing`, "", "", false},
 	} {
@@ -76,6 +78,36 @@ func TestCredentialJSONOmitsToken(t *testing.T) {
 	}
 }
 
+func TestInstalledMarkerRequiresOneSuccessfulInstallOrResume(t *testing.T) {
+	for _, tc := range []struct {
+		action, script string
+		exit           int
+		want           bool
+	}{
+		{"install", "echo installed >&3", 0, true},
+		{"resume", "echo installed >&3", 0, true},
+		{"resume", "echo 'stage 9 9' >&3", 0, false},
+		{"install", "echo installed >&3; exit 1", 1, false},
+		{"repair", "echo installed >&3", 70, false},
+		{"install", "echo 'installed extra' >&3", 70, false},
+		{"install", "echo installed >&3; echo installed >&3", 70, false},
+	} {
+		var installed bool
+		code := execute(t.Context(), exec.Command("/bin/sh", "-c", tc.script), tc.action, func(e event) {
+			installed = installed || e.Type == "installed"
+		})
+		if code != tc.exit || installed != tc.want {
+			t.Errorf("unexpected marker result for %+v", tc)
+		}
+	}
+}
+
+func credentialFixture(dir string) runner {
+	return func(ctx context.Context, r request, send func(event)) int {
+		return execute(ctx, shellCommand(dir, "en-US", r), r.Action, send)
+	}
+}
+
 func TestReadCredentialParsesManagerResult(t *testing.T) {
 	dir := t.TempDir()
 	token := strings.Repeat("b", 64)
@@ -83,9 +115,9 @@ func TestReadCredentialParsesManagerResult(t *testing.T) {
 	if err := os.WriteFile(script, []byte("#!/bin/sh\nprintf '{\"status\":\"pending\",\"credential\":\""+token+"\"}\\n'\n"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	e, ok := readCredential(context.Background(), dir, "en-US")
-	if !ok || e.Type != "credential" || e.Code != "pending" || e.Credential != token {
-		t.Fatalf("unexpected credential event: %+v ok=%v", e, ok)
+	e := readCredential(t.Context(), credentialFixture(dir))
+	if e.Type != "credential" || e.Code != "pending" || e.Credential != token {
+		t.Fatalf("unexpected credential status %q", e.Code)
 	}
 }
 
@@ -96,18 +128,19 @@ func TestReadCredentialReadsPendingTokenFromTrustedInstallation(t *testing.T) {
 		t.Fatal(err)
 	}
 	binDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(binDir, "uname"), []byte(fixtureUname()), 0o700); err != nil {
+		t.Fatal(err)
+	}
 	curl := filepath.Join(binDir, "curl")
 	if err := os.WriteFile(curl, []byte("#!/bin/sh\nprintf '%s\\n' '{\"success\":true,\"data\":{\"initialized\":false,\"initialization_credential_required\":true}}'\n"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("HOME", binDir)
+	t.Setenv("PATH", binDir+":/usr/bin:/bin")
+	t.Setenv("LINKSENSE_RELEASE_BASE_URL", "")
 	t.Setenv("LINKSENSE_INSTALL_DIR", installDir)
 	token := strings.Repeat("c", 64)
-	platform := "linux-" + runtime.GOARCH
-	if !oneOf(platform, "linux-amd64", "linux-arm64") {
-		t.Skip("unsupported test architecture")
-	}
-	state := fmt.Sprintf("STATE_FORMAT=2\nSTATE_EDITION=core\nSTATE_PLATFORM=%s\nSTATE_RELEASE_VERSION=v0.3.16\nSTATE_INSTALL_DIR=%s\nSTATE_INSTALLED_AT=2026-01-01T00:00:00Z\nSTATE_HTTP_PORT=18081\n", platform, installDir)
+	state := fmt.Sprintf("STATE_FORMAT=2\nSTATE_EDITION=core\nSTATE_PLATFORM=linux-amd64\nSTATE_RELEASE_VERSION=v0.3.16\nSTATE_INSTALL_DIR=%s\nSTATE_INSTALLED_AT=2026-01-01T00:00:00Z\nSTATE_HTTP_PORT=18081\n", installDir)
 	env := fmt.Sprintf("LINKSENSE_HTTP_PORT=18081\nLINKSENSE_PUBLIC_BASE_URL=http://127.0.0.1:18081\nLINKSENSE_INITIALIZATION_TOKEN=%s\n", token)
 	if err := os.WriteFile(filepath.Join(installDir, "install-state.env"), []byte(state), 0o600); err != nil {
 		t.Fatal(err)
@@ -115,9 +148,9 @@ func TestReadCredentialReadsPendingTokenFromTrustedInstallation(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(installDir, ".env"), []byte(env), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	e, ok := readCredential(context.Background(), scriptsDir, "en-US")
-	if !ok || e.Type != "credential" || e.Code != "pending" || e.Credential != token {
-		t.Fatalf("unexpected credential event: %+v ok=%v", e, ok)
+	e := readCredential(t.Context(), credentialFixture(scriptsDir))
+	if e.Type != "credential" || e.Code != "pending" || e.Credential != token {
+		t.Fatalf("unexpected credential status %q", e.Code)
 	}
 }
 

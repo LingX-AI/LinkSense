@@ -471,6 +471,7 @@ host_text() {
 host_event() {
   [ "${LINKSENSE_MANAGER_EVENTS:-}" = 1 ] || return 0
   case "$1:$#" in
+    installed:1) ;;
     cleanup:4)
       case "$2$3$4" in ''|*[!0-9]*) return 0 ;; esac ;;
     stage:3|memory:3|startup:3|storage:3|images:3|port:2)

@@ -111,32 +111,43 @@ func readOnlyProbe(action string) bool {
 	return oneOf(action, "doctor", "overview", "check-update", "credential")
 }
 
-// A destructive preview must name exactly the resources that prepare_uninstall
-// permits. A Core installation can retain the two Full volumes after conversion.
-func parsePurgeSummary(data []byte) (event, bool) {
+// Private summaries must use exact keys and string values. The remaining
+// keys tell the caller which fields were absent, as distinct from empty.
+func readSummaryFields(data []byte, fields map[string]*string) bool {
 	if !json.Valid(data) {
-		return event{}, false
-	}
-	e := event{Type: "purge", Action: "check-purge"}
-	s := &e.Scope
-	// Reject missing, duplicate or ambiguous keys before displaying a scope.
-	fields := map[string]*string{
-		"version": &e.Version, "edition": &e.Edition, "install_dir": &s.Directory,
-		"volumes": &s.Volumes, "networks": &s.Networks, "scope_sha256": &s.Digest,
+		return false
 	}
 	d := json.NewDecoder(bytes.NewReader(data))
 	if first, _ := d.Token(); first != json.Delim('{') {
-		return event{}, false
+		return false
 	}
 	for d.More() {
 		token, err := d.Token()
 		name, ok := token.(string)
-		if err != nil || !ok || fields[name] == nil || d.Decode(fields[name]) != nil {
-			return event{}, false
+		if err != nil || !ok || fields[name] == nil {
+			return false
 		}
+		token, err = d.Token()
+		value, ok := token.(string)
+		if err != nil || !ok {
+			return false
+		}
+		*fields[name] = value
 		delete(fields, name)
 	}
-	if len(fields) != 0 || len(e.Version) > 64 || !versionPattern.MatchString(e.Version) ||
+	return true
+}
+
+// A destructive preview must name exactly the resources that prepare_uninstall
+// permits. A Core installation can retain the two Full volumes after conversion.
+func parsePurgeSummary(data []byte) (event, bool) {
+	e := event{Type: "purge", Action: "check-purge"}
+	s := &e.Scope
+	fields := map[string]*string{
+		"version": &e.Version, "edition": &e.Edition, "install_dir": &s.Directory,
+		"volumes": &s.Volumes, "networks": &s.Networks, "scope_sha256": &s.Digest,
+	}
+	if !readSummaryFields(data, fields) || len(fields) != 0 || len(e.Version) > 64 || !versionPattern.MatchString(e.Version) ||
 		!oneOf(e.Edition, "core", "full") || !digestPattern.MatchString(s.Digest) {
 		return event{}, false
 	}
@@ -164,27 +175,18 @@ func parseSummary(action string, data []byte) (event, bool) {
 		return parsePurgeSummary(data)
 	}
 	if action == "credential" {
-		var s struct {
-			Status, Credential string
-		}
-		dec := json.NewDecoder(bytes.NewReader(data))
-		dec.DisallowUnknownFields()
-		if dec.Decode(&s) != nil {
+		e := event{Type: "credential"}
+		fields := map[string]*string{"status": &e.Code, "credential": &e.Credential}
+		if !readSummaryFields(data, fields) {
 			return event{}, false
 		}
-		var extra any
-		if dec.Decode(&extra) != io.EOF {
-			return event{}, false
-		}
-		e := event{Type: "credential", Code: s.Status}
-		switch s.Status {
+		switch e.Code {
 		case "pending":
-			if !digestPattern.MatchString(s.Credential) {
+			if !digestPattern.MatchString(e.Credential) {
 				return event{}, false
 			}
-			e.Credential = s.Credential
 		case "expired", "not_required":
-			if s.Credential != "" {
+			if fields["credential"] == nil {
 				return event{}, false
 			}
 		default:
@@ -302,6 +304,7 @@ func execute(ctx context.Context, cmd *exec.Cmd, action string, send func(event)
 	malformed := false
 	failure := ""
 	var doctor, cleanup event
+	installed := false
 	removing := oneOf(action, "purge", "uninstall")
 	rates := make(progress)
 	for scanner.Scan() {
@@ -314,6 +317,13 @@ func execute(ctx context.Context, cmd *exec.Cmd, action string, send func(event)
 		// when the actual operation fails, including nested diagnostic commands.
 		if e.Type == "failure" {
 			failure = e.Code
+			continue
+		}
+		if e.Type == "installed" {
+			if installed || !oneOf(action, "install", "resume") {
+				malformed = true
+			}
+			installed = true
 			continue
 		}
 		if action == "check-purge" {
@@ -383,6 +393,8 @@ func execute(ctx context.Context, cmd *exec.Cmd, action string, send func(event)
 		send(doctor)
 	} else if removing {
 		send(cleanup)
+	} else if installed {
+		send(event{Type: "installed"})
 	}
 	return 0
 }
@@ -425,33 +437,6 @@ func engine(lang string) runner {
 		if cmd == nil {
 			return 64
 		}
-		code = execute(ctx, cmd, r.Action, send)
-		if code == 0 && r.Action == "install" && ctx.Err() == nil {
-			if e, ok := readCredential(ctx, dir, lang); ok {
-				send(e)
-			} else if ctx.Err() == nil {
-				send(event{Type: "credential", Code: "unavailable"})
-			}
-		}
-		return code
+		return execute(ctx, cmd, r.Action, send)
 	}
-}
-
-func readCredential(ctx context.Context, dir, lang string) (event, bool) {
-	credentialCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
-	defer cancel()
-	cmd := shellCommand(dir, lang, request{Action: "credential"})
-	if cmd == nil {
-		return event{}, false
-	}
-	var result event
-	code := execute(credentialCtx, cmd, "credential", func(e event) {
-		if e.Type == "credential" {
-			result = e
-		}
-	})
-	if code != 0 || result.Type != "credential" {
-		return event{}, false
-	}
-	return result, true
 }

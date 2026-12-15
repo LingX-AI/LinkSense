@@ -95,6 +95,7 @@ var labels = map[string]translations{
 	"docker":                {"Docker Engine", "Docker Engine", "Docker Engine", "Docker Engine", "Docker Engine", "Docker Engine"},
 	"credential":            {"请在私密终端运行 linksense credential 获取初始化凭据。", "Run linksense credential in a private terminal for the initialization credential.", "Ejecute linksense credential en una terminal privada para obtener la credencial inicial.", "Execute linksense credential em um terminal privado para obter a credencial inicial.", "Lancez linksense credential dans un terminal privé pour obtenir le code initial.", "初期認証情報は非公開の端末で linksense credential を実行して取得してください。"},
 	"credentialTitle":       {"一次性初始化凭据", "One-time initialization credential", "Credencial de inicialización de un solo uso", "Credencial de inicialização de uso único", "Identifiant d’initialisation à usage unique", "初回初期化用の一度限りの認証情報"},
+	"credentialRetrieve":    {"在私密终端查看初始化凭据", "View the initialization credential in a private terminal", "Consultar la credencial de inicialización en una terminal privada", "Consultar a credencial de inicialização em um terminal privado", "Afficher le code d’initialisation dans un terminal privé", "非公開の端末で初期認証情報を確認する"},
 	"credentialExpires":     {"创建首个管理员后立即失效。请立即保存，不要分享。", "Create the first administrator with it. It expires immediately afterward. Save it now and do not share it.", "Cree el primer administrador con esta credencial. Caduca inmediatamente después. Guárdela ahora y no la comparta.", "Crie o primeiro administrador com esta credencial. Ela expira imediatamente depois. Salve-a agora e não a compartilhe.", "Créez le premier administrateur avec cet identifiant. Il expire immédiatement après. Enregistrez-le maintenant et ne le partagez pas.", "最初の管理者を作成すると直ちに無効になります。今すぐ保存し、共有しないでください。"},
 	"credentialExpired":     {"系统已完成初始化，该一次性凭据已失效。", "This system is already initialized. The one-time credential has expired.", "El sistema ya está inicializado. La credencial de un solo uso ha caducado.", "O sistema já foi inicializado. A credencial de uso único expirou.", "Le système est déjà initialisé. L’identifiant à usage unique a expiré.", "システムは初期化済みです。一度限りの認証情報は無効になりました。"},
 	"credentialNotRequired": {"当前部署不需要一次性初始化凭据。", "This deployment does not require a one-time initialization credential.", "Esta implementación no requiere una credencial de inicialización de un solo uso.", "Esta implantação não exige uma credencial de inicialização de uso único.", "Ce déploiement ne nécessite pas d’identifiant d’initialisation à usage unique.", "このデプロイでは一度限りの初期化認証情報は不要です。"},
@@ -160,13 +161,10 @@ func formatEvent(lang string, e event) string {
 		return t(e.Code) + "  ·  " + t(key)
 	case "probe":
 		return "Full · OCR · Docling  ✓"
+	case "installed":
+		return t("credential")
 	case "credential":
 		switch e.Code {
-		case "pending":
-			if e.Credential == "" {
-				return t("credential")
-			}
-			return t("credentialTitle") + "  " + e.Credential + "  ·  " + t("credentialExpires")
 		case "expired":
 			return t("credentialExpired")
 		case "not_required":

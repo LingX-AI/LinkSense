@@ -33,6 +33,8 @@ func parseEvent(line string) (event, bool) {
 	f := strings.Split(line, " ")
 	e := event{Type: f[0]}
 	switch e.Type {
+	case "installed":
+		return e, len(f) == 1
 	case "cleanup":
 		if len(f) != 4 {
 			break

@@ -579,6 +579,12 @@ open_public_url() {
 }
 
 print_initialization_credential() {
+  # Only this path completes a new installation, including install.pending
+  # recovery. The interactive manager retrieves the credential privately.
+  if [ "${LINKSENSE_MANAGER_EVENTS:-}" = 1 ]; then
+    host_event installed
+    return
+  fi
   highlight=
   credential_highlight=
   reset=

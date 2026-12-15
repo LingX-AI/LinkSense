@@ -257,6 +257,7 @@ func TestUIInstallShowsOneTimeCredentialAfterSuccess(t *testing.T) {
 	var calls []request
 	m := newUI(t.Context(), "zh-CN", request{}, uiScript(&calls,
 		[]event{{Type: "release", Version: "v1.0.0", Manifest: digest}, {Type: "port", Port: 18901}, {Type: "finish"}},
+		[]event{{Type: "installed"}, {Type: "finish"}},
 		[]event{{Type: "credential", Code: "pending", Credential: token}, {Type: "finish"}},
 	))
 	m.setInstance(event{Code: "fresh"})
@@ -274,6 +275,78 @@ func TestUIInstallShowsOneTimeCredentialAfterSuccess(t *testing.T) {
 	}
 }
 
+func TestUICredentialLookupOnlyAfterCompletedInitialInstall(t *testing.T) {
+	token := strings.Repeat("a1", 32)
+	for _, tc := range []struct {
+		action     string
+		installed  bool
+		exit       int
+		wantLookup bool
+	}{
+		{"install", true, 0, true},
+		{"resume", true, 0, true},
+		{"resume", false, 0, false},
+		{"resume", true, 1, false},
+		{"upgrade", false, 0, false},
+		{"repair", false, 0, false},
+		{"convert", false, 0, false},
+	} {
+		var calls []request
+		var events []event
+		if tc.installed {
+			events = append(events, event{Type: "installed"})
+		}
+		events = append(events, event{Type: "finish", Exit: tc.exit})
+		m := newUI(t.Context(), "en-US", request{}, uiScript(&calls, events,
+			[]event{{Type: "credential", Code: "pending", Credential: token}, {Type: "finish"}}))
+		uiDrain(t, m, m.start(request{Action: tc.action}))
+		lookedUp := len(calls) == 2 && calls[1].Action == "credential"
+		if lookedUp != tc.wantLookup || strings.Contains(m.View().Content, token) != tc.wantLookup ||
+			m.exit != tc.exit || m.target.Action != tc.action || m.progress.finish.Action != tc.action {
+			t.Errorf("incorrect credential lookup or operation result for %+v, calls=%d", tc, len(calls))
+		}
+		m.key("esc")
+		if m.progress.credential.Credential != "" || strings.Contains(m.View().Content, token) {
+			t.Error("returning to the menu must discard the initialization credential")
+		}
+	}
+}
+
+func TestUIResumedInstallKeepsSuccessWhenCredentialUnavailable(t *testing.T) {
+	var calls []request
+	m := newUI(t.Context(), "en-US", request{}, uiScript(&calls,
+		[]event{{Type: "installed"}, {Type: "finish"}},
+		[]event{{Type: "failure", Code: "invalid_config"}, {Type: "finish", Exit: 1}}))
+	uiDrain(t, m, m.start(request{Action: "resume"}))
+	if m.exit != 0 || !strings.Contains(m.View().Content, "linksense credential") || strings.Contains(m.View().Content, "invalid_config") {
+		t.Fatal("credential probe failure must preserve success and give the recovery command")
+	}
+}
+
+func TestUIWrappedCredentialCanBeCopiedWithoutIndentationOrPageBreaks(t *testing.T) {
+	token := strings.Repeat("0123456789abcdef", 4)
+	for _, lang := range languages {
+		for _, width := range []int{26, 41, 64, 65, 69, 70, 80} {
+			m := newUI(t.Context(), lang, request{}, nil)
+			m.screen, m.target = result, request{Action: "install", Edition: "full", Port: 18081, Version: "v0.3.16"}
+			m.progress.record(event{Type: "images", Total: 13})
+			m.progress.record(event{Type: "image", Image: "DOCLING"})
+			m.progress.record(event{Type: "probe", Code: "full"})
+			m.progress.record(event{Type: "credential", Code: "pending", Credential: token})
+			m.progress.record(event{Type: "finish"})
+			m.Update(tea.WindowSizeMsg{Width: width, Height: 8})
+			first := ansi.Strip(m.View().Content)
+			if !strings.Contains(strings.ReplaceAll(first, "\n", ""), token) {
+				t.Errorf("%s width %d: credential split by indentation or pagination", lang, width)
+			}
+			m.Update(tea.WindowSizeMsg{Width: width, Height: 40})
+			if !strings.Contains(ansi.Strip(m.View().Content), "linksense credential") {
+				t.Errorf("%s width %d: missing retrieval command", lang, width)
+			}
+		}
+	}
+}
+
 func TestUIInstallCredentialStatesAndFallback(t *testing.T) {
 	token := strings.Repeat("a", 64)
 	for _, lang := range languages {
@@ -285,7 +358,7 @@ func TestUIInstallCredentialStatesAndFallback(t *testing.T) {
 			{event{Type: "credential", Code: "pending", Credential: token}, labels["credentialTitle"].get(lang), true},
 			{event{Type: "credential", Code: "expired"}, labels["credentialExpired"].get(lang), false},
 			{event{Type: "credential", Code: "not_required"}, labels["credentialNotRequired"].get(lang), false},
-			{event{Type: "credential", Code: "unavailable"}, labels["credential"].get(lang), false},
+			{event{Type: "credential", Code: "unavailable"}, labels["credentialRetrieve"].get(lang), false},
 		} {
 			m := newUI(t.Context(), lang, request{}, nil)
 			m.screen, m.target, m.exit = result, request{Action: "install", Edition: "core"}, 0

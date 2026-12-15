@@ -21,7 +21,7 @@ func TestArgumentsRequireDeliberateActionAndConfirmation(t *testing.T) {
 }
 
 func TestActionEnvironment(t *testing.T) {
-	for _, line := range []string{"stop", "--json stop", "--yes stop full", "--yes overview", "--yes check-update"} {
+	for _, line := range []string{"stop", "--json stop", "--yes stop full", "--yes overview", "--yes check-update", "credential", "--json credential", "--plain credential"} {
 		if _, ok := arguments(strings.Fields(line)); ok {
 			t.Errorf("accepted %q", line)
 		}
@@ -72,10 +72,14 @@ func TestLocaleAndOutput(t *testing.T) {
 			{Type: "network", Code: "credentials", Source: "fail"}, {Type: "image", Image: "GATEWAY", Source: "cache"},
 			{Type: "failure", Code: "migration_pending"}, {Type: "status", Code: "pending", Version: "v0.3.16", Edition: "core", Port: 8081},
 			{Type: "finish", Exit: 130}, {Type: "finish", Exit: 0, Action: "install"}, {Type: "memory", Available: 8192, Required: 10240},
-			{Type: "credential", Code: "pending", Credential: strings.Repeat("a", 64)},
+			{Type: "installed"}, {Type: "credential", Code: "pending", Credential: strings.Repeat("a", 64)},
 			{Type: "credential", Code: "expired"}, {Type: "credential", Code: "not_required"},
 		} {
 			text := formatEvent(lang, e)
+			if (e.Credential != "" && strings.Contains(text, e.Credential)) ||
+				(e.Type == "installed" || e.Code == "pending" && e.Type == "credential") && !strings.Contains(text, "linksense credential") {
+				t.Errorf("%s: text logs must contain only the private retrieval hint", lang)
+			}
 			if text == "" || strings.Contains(text, "%!") || strings.ContainsAny(text, "\n\r\x1b") {
 				t.Errorf("bad %s %s: %q", lang, e.Type, text)
 			}
