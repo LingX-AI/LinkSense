@@ -48,6 +48,7 @@ export interface ModelProviderSummary {
   baseUrl: string
   defaultModel: string
   apiKeyConfigured: boolean
+  apiKeyNeedsReentry?: true
   models: ModelProviderModel[]
 }
 

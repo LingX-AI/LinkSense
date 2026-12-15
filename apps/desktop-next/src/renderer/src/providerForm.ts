@@ -76,7 +76,7 @@ export function updateProviderUrl(draft: ProviderDraft, baseUrl: string): Provid
 
 export function credentialRequired(draft: ProviderDraft): boolean {
   return !!draft.original?.apiKeyConfigured && !draft.apiKey && !draft.clearKey &&
-    cleanSettingsUrl(draft.baseUrl, 'provider') !== draft.original.baseUrl
+    (draft.original.apiKeyNeedsReentry === true || cleanSettingsUrl(draft.baseUrl, 'provider') !== draft.original.baseUrl)
 }
 
 export function endpointFor(draft: ProviderDraft): DiscoverModelsInput {

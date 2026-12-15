@@ -75,7 +75,7 @@ test('native Codex takes the user catalog, model and endpoint without importing 
   ].sort())
   const resolved = () => resolveCodexModelConfig(dirs.dataDir, {
     LINKSENSE_MODEL_RELAY_URL: 'http://127.0.0.1:19002/v1', LINKSENSE_MODEL_RELAY_TOKEN: 'fixture',
-  }, undefined, undefined, dirs.codex)
+  }, undefined, dirs.codex)
   assert.deepEqual((await resolved()).args.sort(), args)
   await saveModelProviderSettings(dirs.dataDir, { activeId: 'local', followServerModel: true, providers: [{
     id: 'local', name: 'Local', baseUrl: 'https://gateway.example/v1', defaultModel: 'chosen', models: [],
@@ -142,7 +142,7 @@ test('a named gateway uses only its selected entry, never LinkSense internal env
     '[model_providers.team]', 'wire_api="responses"', 'base_url="https://team.example/v1"',
   ]
   await writeFile(file, [...config, 'env_key="TEAM_API_KEY"'].join('\n'))
-  const resolved = await resolveCodexModelConfig(dirs.dataDir, {}, undefined, undefined, dirs.codex)
+  const resolved = await resolveCodexModelConfig(dirs.dataDir, {}, undefined, dirs.codex)
   const args = resolved.args.join('\n')
   assert.deepEqual(resolved.catalog, [{ id: 'org/model', name: 'org/model' }])
   assert.match(args, /model_provider="team"/)

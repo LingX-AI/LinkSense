@@ -66,6 +66,7 @@ export interface DesktopHandoffState {
   enabled: boolean
   connected: boolean
   deviceName: string | null
+  reauthorizationRequired?: true
 }
 
 export interface LinkSenseUserSummary {

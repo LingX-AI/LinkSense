@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test, { type TestContext } from 'node:test'
@@ -22,33 +22,18 @@ const eventStream = (body: BodyInit = frame(terminal), extra?: Record<string, st
 async function savedProvider(t: TestContext) {
   const dataDir = await mkdtemp(join(tmpdir(), 'linksense-probe-'))
   t.after(() => rm(dataDir, { recursive: true, force: true }))
-  const records = new Map<string, string>()
-  const storage = {
-    async isAsyncEncryptionAvailable() { return true },
-    getSelectedStorageBackend: () => 'gnome_libsecret',
-    async encryptStringAsync(value: string) {
-      const handle = randomBytes(8)
-      records.set(handle.toString('hex'), value)
-      return handle
-    },
-    async decryptStringAsync(handle: Buffer) {
-      const result = records.get(handle.toString('hex'))
-      if (!result) throw new Error('unavailable')
-      return { result }
-    },
-  }
   const apiKey = randomBytes(18).toString('hex')
   const providerId = 'selected'
   await saveModelProviderSettings(dataDir, {
     activeId: null, followServerModel: true,
     providers: [{ id: providerId, name: 'Provider', baseUrl: 'https://provider.example/v1',
       defaultModel: 'saved-model', models: [], apiKey }],
-  }, storage)
-  return { storage, dataDir, apiKey, providerId }
+  })
+  return { dataDir, apiKey, providerId }
 }
 
 test('a probe uses only the chosen ID and fixed Responses input, respecting saved encryption without persisting changes', async t => {
-  const { dataDir, storage, apiKey, providerId } = await savedProvider(t)
+  const { dataDir, apiKey, providerId } = await savedProvider(t)
   const before = await readFile(modelProvidersPath(dataDir))
   let calls = 0
   const result = await probeModelProvider(dataDir, { ...input, providerId }, async (url, options) => {
@@ -66,14 +51,14 @@ test('a probe uses only the chosen ID and fixed Responses input, respecting save
       stream: true, store: false, max_output_tokens: 128,
     })
     return eventStream()
-  }, storage)
+  })
   assert.equal(result, 'success')
   assert.equal(calls, 1)
   assert.deepEqual(await readFile(modelProvidersPath(dataDir)), before)
 })
 
-test('invalid input, changed endpoint and locked keychain fail before a network call', async t => {
-  const { dataDir, storage, providerId } = await savedProvider(t)
+test('invalid input, changed endpoint and a corrupt app key fail before a network call', async t => {
+  const { dataDir, providerId } = await savedProvider(t)
   let calls = 0
   const fetcher = async () => { ++calls; return eventStream() }
   for (const invalid of [
@@ -81,10 +66,11 @@ test('invalid input, changed endpoint and locked keychain fail before a network 
     { ...input, input: 'never forward' }, { ...input, baseUrl: 'file:///not-allowed' },
     { ...input, baseUrl: 'https://user@other.example/v1' },
     { ...input, baseUrl: 'https://other.example/v1?extra=1' },
-  ]) assert.equal(await probeModelProvider(dataDir, invalid, fetcher, storage), 'invalidInput')
+  ]) assert.equal(await probeModelProvider(dataDir, invalid, fetcher), 'invalidInput')
   for (const baseUrl of ['https://other.example/v1', 'https://provider.example/v2']) {
-    assert.equal(await probeModelProvider(dataDir, { ...input, baseUrl, providerId }, fetcher, storage), 'endpointChanged')
+    assert.equal(await probeModelProvider(dataDir, { ...input, baseUrl, providerId }, fetcher), 'endpointChanged')
   }
+  await writeFile(join(dataDir, 'linksense', 'session.key'), 'corrupt fixture')
   assert.equal(await probeModelProvider(dataDir, { ...input, providerId }, fetcher), 'keyUnavailable')
   assert.equal(calls, 0)
 })
@@ -163,18 +149,18 @@ test('the deadline also bounds uncooperative requests and aborts stalled body re
   }
 })
 
-test('unlocking the keychain after the deadline cannot initiate a delayed probe', async t => {
-  const { dataDir, providerId, storage } = await savedProvider(t)
-  const unlock = Promise.withResolvers<boolean>()
+test('a provider key read that finishes after the deadline cannot start a probe', async t => {
+  const { dataDir, providerId, apiKey } = await savedProvider(t)
+  const keyRead = Promise.withResolvers<string>()
   t.mock.timers.enable({ apis: ['setTimeout'] })
   let calls = 0
   const running = probeModelProvider(dataDir, { ...input, providerId }, async () => {
     ++calls
     return eventStream()
-  }, { ...storage, isAsyncEncryptionAvailable: () => unlock.promise })
+  }, { open: () => keyRead.promise })
   t.mock.timers.tick(15_000)
   assert.equal(await running, 'timeout')
-  unlock.resolve(true)
+  keyRead.resolve(apiKey)
   await new Promise(resolve => setImmediate(resolve))
   assert.equal(calls, 0)
 })

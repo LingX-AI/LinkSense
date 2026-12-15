@@ -1,5 +1,4 @@
-import { chmodSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
-import { randomUUID } from 'node:crypto'
+import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import {
   codexModelReasoningCatalogEntrySchema, modelContextWindowSchema,
@@ -19,6 +18,7 @@ import type {
 } from '../shared/model-providers'
 import { readServerModel } from './server-model.ts'
 import { codexModelDefaults } from './cli-models.ts'
+import { DesktopCredentialStore, writePrivateFile } from './local-credentials.ts'
 
 export const modelApiKeyEnvironmentKey = 'LINKSENSE_MODEL_API_KEY'
 export const modelRelayTokenEnvironmentKey = 'LINKSENSE_MODEL_RELAY_TOKEN'
@@ -26,19 +26,13 @@ export const modelRelayUrlEnvironmentKey = 'LINKSENSE_MODEL_RELAY_URL'
 
 const providerIdPattern = /^[A-Za-z0-9][A-Za-z0-9_-]{0,119}$/
 const modelsFile = 'model-providers.json'
+const localKeyPrefix = 'linksense-local:'
 
-interface ModelKeyStorage {
-  isAsyncEncryptionAvailable(): Promise<boolean>
-  encryptStringAsync(plaintext: string): Promise<Buffer>
-  decryptStringAsync(ciphertext: Buffer): Promise<{ result: string }>
-  getSelectedStorageBackend(): string
+type ModelKeyReader = Pick<DesktopCredentialStore, 'open'>
+
+function providerContext(provider: ModelProviderConfig): string {
+  return JSON.stringify(['linksense-desktop-provider-v1', provider.id, provider.baseUrl])
 }
-
-const providerSecret = z.strictObject({
-  id: z.string(),
-  baseUrl: z.string(),
-  apiKey: z.string().min(1),
-})
 
 const providerEndpoint = z.object({
   source: z.literal('magpie').optional(),
@@ -63,32 +57,17 @@ const discoveryInput = z.strictObject({
 })
 const probeInput = discoveryInput.extend({ model: modelIdentifierSchema })
 
-async function withKeyStorage<T>(
-  storage: ModelKeyStorage | undefined,
-  operation: (storage: ModelKeyStorage) => Promise<T>,
-): Promise<T> {
+async function readProviderKey(provider: ModelProviderConfig, credentials: ModelKeyReader): Promise<string> {
+  const encrypted = provider.encryptedApiKey
+  if (!encrypted) return provider.apiKey
   try {
-    if (!storage || !(await storage.isAsyncEncryptionAvailable()) ||
-        (process.platform === 'linux' && storage.getSelectedStorageBackend() === 'basic_text')) {
-      throw new Error('MODEL_PROVIDER_KEY_UNAVAILABLE')
+    if (encrypted.startsWith(localKeyPrefix)) {
+      return await credentials.open(encrypted.slice(localKeyPrefix.length), providerContext(provider))
     }
-    return await operation(storage)
   } catch {
-    // Platform failures can include details that must never reach IPC or logs.
-    throw new Error('MODEL_PROVIDER_KEY_UNAVAILABLE')
+    // Cryptographic and filesystem errors contain details that must stay in main.
   }
-}
-
-async function readProviderKey(provider: ModelProviderConfig, storage?: ModelKeyStorage): Promise<string> {
-  const ciphertext = provider.encryptedApiKey
-  if (!ciphertext) return provider.apiKey
-  return withKeyStorage(storage, async keychain => {
-    const { result } = await keychain.decryptStringAsync(Buffer.from(ciphertext, 'base64'))
-    const secret = providerSecret.parse(JSON.parse(result))
-    if (secret.id !== provider.id || secret.baseUrl !== provider.baseUrl)
-      throw new Error('MODEL_PROVIDER_KEY_UNAVAILABLE')
-    return secret.apiKey
-  })
+  throw new Error('MODEL_PROVIDER_KEY_UNAVAILABLE')
 }
 
 export function modelProvidersPath(dataDir: string): string {
@@ -192,24 +171,22 @@ export function loadModelProviderSettings(dataDir: string): ModelProviderSetting
 export async function saveModelProviderSettings(
   dataDir: string,
   settings: ModelProviderSettings,
-  storage: ModelKeyStorage,
 ): Promise<void> {
+  const credentials = new DesktopCredentialStore(dataDir)
   const providers = await Promise.all(settings.providers.map(async provider => {
     const { apiKey, ...entry } = provider
     if (!apiKey) return entry
-    const plaintext = JSON.stringify({ id: provider.id, baseUrl: provider.baseUrl, apiKey })
-    const encrypted = await withKeyStorage(storage, keychain => keychain.encryptStringAsync(plaintext))
-    return { ...entry, encryptedApiKey: encrypted.toString('base64') }
+    try {
+      const encrypted = await credentials.seal(apiKey, providerContext(provider))
+      return { ...entry, encryptedApiKey: localKeyPrefix + encrypted }
+    } catch {
+      throw new Error('MODEL_PROVIDER_KEY_UNAVAILABLE')
+    }
   }))
-  mkdirSync(dataDir, { recursive: true })
-  const file = modelProvidersPath(dataDir)
-  const temp = `${file}.${randomUUID()}.tmp`
   try {
-    writeFileSync(temp, `${JSON.stringify({ ...settings, providers }, null, 2)}\n`, { flag: 'wx', mode: 0o600 })
-    renameSync(temp, file)
-    chmodSync(file, 0o600)
-  } finally {
-    rmSync(temp, { force: true })
+    await writePrivateFile(modelProvidersPath(dataDir), `${JSON.stringify({ ...settings, providers }, null, 2)}\n`)
+  } catch {
+    throw new Error('MODEL_PROVIDER_SAVE_FAILED')
   }
 }
 
@@ -226,6 +203,7 @@ export function summarizeModelProviders(
       baseUrl: provider.baseUrl,
       defaultModel: provider.defaultModel,
       apiKeyConfigured: Boolean(provider.apiKey || provider.encryptedApiKey),
+      ...(provider.encryptedApiKey && !provider.encryptedApiKey.startsWith(localKeyPrefix) && { apiKeyNeedsReentry: true }),
       models: provider.models,
     })),
   }
@@ -357,7 +335,6 @@ export async function resolveRuntimeModelRequest(
   id: string | number,
   params: unknown,
   relay: { url: string; token: string } | null,
-  storage: ModelKeyStorage,
   serverModels?: CodexModelConfig['catalog'],
   codexDirectory?: string,
 ): Promise<CodexModelConfig> {
@@ -366,7 +343,7 @@ export async function resolveRuntimeModelRequest(
   return resolveCodexModelConfig(dataDir, {
     [modelRelayUrlEnvironmentKey]: relay?.url,
     [modelRelayTokenEnvironmentKey]: relay?.token,
-  }, storage, serverModels, codexDirectory)
+  }, serverModels, codexDirectory)
 }
 
 export function codexModelEnvironment(config: CodexModelConfig, env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
@@ -382,7 +359,6 @@ export function codexModelEnvironment(config: CodexModelConfig, env: NodeJS.Proc
 export async function resolveCodexModelConfig(
   dataDir: string,
   env: NodeJS.ProcessEnv = process.env,
-  storage?: ModelKeyStorage,
   serverModels?: CodexModelConfig['catalog'],
   codexDirectory?: string,
 ): Promise<CodexModelConfig> {
@@ -436,7 +412,7 @@ export async function resolveCodexModelConfig(
       catalog,
     }
   }
-  const apiKey = await readProviderKey(provider, storage)
+  const apiKey = await readProviderKey(provider, new DesktopCredentialStore(dataDir))
   const catalog = provider.models.slice()
   if (model && !catalog.some(item => item.id === model)) catalog.unshift({ id: model, name: model })
   return {
@@ -447,7 +423,7 @@ export async function resolveCodexModelConfig(
 }
 
 async function apiKeyFor(input: DiscoverModelsInput, dataDir: string, fetchImpl: typeof fetch,
-  signal: AbortSignal, storage?: ModelKeyStorage): Promise<string> {
+  signal: AbortSignal, credentials: ModelKeyReader): Promise<string> {
   if (input.source === 'magpie') {
     if (input.apiKey || input.providerId) throw new Error('Invalid local gateway')
     return magpieIdentity(input.baseUrl, fetchImpl, signal)
@@ -457,7 +433,7 @@ async function apiKeyFor(input: DiscoverModelsInput, dataDir: string, fetchImpl:
   const saved = loadModelProviderSettings(dataDir).providers.find(p => p.id === input.providerId)
   if (!saved || (!saved.apiKey && !saved.encryptedApiKey)) return ''
   if (saved.baseUrl !== input.baseUrl) throw new Error('MODEL_PROVIDER_ENDPOINT_CHANGED')
-  return readProviderKey(saved, storage)
+  return readProviderKey(saved, credentials)
 }
 
 function isMagpieEndpoint(url: string) {
@@ -603,8 +579,8 @@ export async function discoverModelProviderModels(
   dataDir: string,
   value: unknown,
   fetchImpl: typeof fetch = fetch,
-  storage?: ModelKeyStorage,
   cancel?: AbortSignal,
+  credentials: ModelKeyReader = new DesktopCredentialStore(dataDir),
 ): Promise<ModelProviderModel[]> {
   const parsed = discoveryInput.safeParse(value)
   if (!parsed.success) throw new Error('Invalid model provider URL')
@@ -616,8 +592,8 @@ export async function discoverModelProviderModels(
     ? 'MODEL_PROVIDER_DISCOVERY_CANCELLED' : 'MODEL_PROVIDER_DISCOVERY_TIMEOUT')
   if (signal.aborted) throw interrupted()
   const run = async () => {
-    const key = await apiKeyFor({ ...input, baseUrl }, dataDir, fetchImpl, signal, storage)
-    // A late keychain unlock cannot start a request for an obsolete provider.
+    const key = await apiKeyFor({ ...input, baseUrl }, dataDir, fetchImpl, signal, credentials)
+    // Credential reads may finish after the user switches endpoints.
     if (signal.aborted) throw interrupted()
     try {
       const response = await fetchImpl(`${baseUrl}/models`, {
@@ -639,7 +615,7 @@ export async function discoverModelProviderModels(
       throw new Error('Model discovery failed')
     }
   }
-  // A keychain prompt or an uncooperative fetch may outlive the request.
+  // Credential reads and uncooperative fetches may outlive the request.
   const timer = setTimeout(() => timeout.abort(), 10_000)
   let abort: (() => void) | undefined
   const stopped = new Promise<never>((_, reject) => {
@@ -744,7 +720,7 @@ export async function probeModelProvider(
   dataDir: string,
   value: unknown,
   fetchImpl: typeof fetch = fetch,
-  storage?: ModelKeyStorage,
+  credentials: ModelKeyReader = new DesktopCredentialStore(dataDir),
 ): Promise<ModelProbeResult> {
   const parsed = probeInput.safeParse(value)
   if (!parsed.success) return 'invalidInput'
@@ -756,13 +732,13 @@ export async function probeModelProvider(
   const run = async (): Promise<ModelProbeResult> => {
     let key: string
     try {
-      key = await apiKeyFor({ ...input, baseUrl }, dataDir, fetchImpl, signal, storage)
+      key = await apiKeyFor({ ...input, baseUrl }, dataDir, fetchImpl, signal, credentials)
     } catch (error) {
       if (error instanceof Error && error.message === 'MODEL_PROVIDER_ENDPOINT_CHANGED') return 'endpointChanged'
       if (error instanceof Error && error.message === 'MODEL_PROVIDER_SETTINGS_UNREADABLE') return 'unreadable'
       return 'keyUnavailable'
     }
-    // A delayed keychain operation must not start a request after timeout.
+    // A delayed credential read must not start a request after timeout.
     signal.throwIfAborted()
     const response = await fetchImpl(`${baseUrl}/responses`, {
       method: 'POST',

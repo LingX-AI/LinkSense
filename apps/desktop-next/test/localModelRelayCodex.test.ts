@@ -193,7 +193,7 @@ test('choosing a LinkSense-only model sends the selected effort through the real
       return resolveCodexModelConfig(dir, {
         LINKSENSE_MODEL_RELAY_URL: relay.url,
         LINKSENSE_MODEL_RELAY_TOKEN: relay.token,
-      }, undefined, models)
+      }, models)
     },
   })
   try {

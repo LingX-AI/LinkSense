@@ -40,24 +40,6 @@ async function isolatedSettings(t: TestContext): Promise<string> {
   return directory
 }
 
-function fakeStorage() {
-  const entries = new Map<string, string>()
-  return {
-    isAsyncEncryptionAvailable: async () => true,
-    getSelectedStorageBackend: () => 'gnome_libsecret',
-    async encryptStringAsync(value: string) {
-      const handle = randomBytes(32)
-      entries.set(handle.toString('hex'), value)
-      return handle
-    },
-    async decryptStringAsync(handle: Buffer) {
-      const result = entries.get(handle.toString('hex'))
-      if (!result) throw new Error('Unavailable')
-      return { result, shouldReEncrypt: false }
-    },
-  }
-}
-
 test('model discovery and saved providers never reuse an omitted key for a different endpoint', async t => {
   const dataDir = await isolatedSettings(t)
   const existing = { activeId: provider.id, followServerModel: false, providers: [provider] }
@@ -83,23 +65,24 @@ test('model discovery and saved providers never reuse an omitted key for a diffe
 
 test('legacy keys stay usable and a normal save protects them with the provider and endpoint bound', async t => {
   const dataDir = await isolatedSettings(t)
-  const storage = fakeStorage()
   const file = modelProvidersPath(dataDir)
   await writeFile(file, JSON.stringify({ activeId: provider.id, providers: [provider] }))
-  assert.equal((await resolveCodexModelConfig(dataDir, {}, storage)).apiKey, provider.apiKey)
+  assert.equal((await resolveCodexModelConfig(dataDir, {})).apiKey, provider.apiKey)
   const initial = loadModelProviderSettings(dataDir)
   const next = applyModelProviderInput(initial, {
     activeId: provider.id, providers: [{ ...provider, apiKey: undefined }],
   })
-  await saveModelProviderSettings(dataDir, next, storage)
+  await saveModelProviderSettings(dataDir, next)
   const saved = await readFile(file, 'utf8')
   assert.ok(!saved.includes(provider.apiKey))
-  assert.equal((await stat(file)).mode & 0o777, 0o600)
+  if (process.platform !== 'win32') {
+    assert.equal((await stat(file)).mode & 0o777, 0o600)
+  }
   const details = loadModelProviderSettings(dataDir)
   const summary = summarizeModelProviders(details)
   assert.equal(summary.providers[0]?.apiKeyConfigured, true)
   assert.equal('encryptedApiKey' in summary.providers[0], false)
-  const config = await resolveCodexModelConfig(dataDir, {}, storage)
+  const config = await resolveCodexModelConfig(dataDir, {})
   assert.equal(config.apiKey, provider.apiKey)
   assert.ok(!config.args.join(' ').includes(provider.apiKey))
   assert.ok(config.args.join(' ').includes('LINKSENSE_MODEL_API_KEY'))
@@ -109,59 +92,56 @@ test('legacy keys stay usable and a normal save protects them with the provider 
     assert.equal(options?.redirect, 'error')
     assert.equal(new Headers(options?.headers).get('authorization'), 'Bearer ' + provider.apiKey)
     return Response.json({ data: [{ id: 'test-model' }] })
-  }, storage)
+  })
   assert.equal(models[0].id, 'test-model')
   await saveModelProviderSettings(dataDir, applyModelProviderInput(details, {
     activeId: provider.id, providers: [{ ...provider, apiKey: undefined, name: 'Renamed' }],
-  }), storage)
-  assert.equal((await resolveCodexModelConfig(dataDir, {}, storage)).apiKey, provider.apiKey)
+  }))
+  assert.equal((await resolveCodexModelConfig(dataDir, {})).apiKey, provider.apiKey)
   await writeFile(file, saved.replace(provider.baseUrl, 'https://different.example/v1'))
-  await assert.rejects(resolveCodexModelConfig(dataDir, {}, storage), /MODEL_PROVIDER_KEY_UNAVAILABLE/)
+  await assert.rejects(resolveCodexModelConfig(dataDir, {}), /MODEL_PROVIDER_KEY_UNAVAILABLE/)
 })
 
-test('a locked keychain cannot erase the last usable settings or leak provider errors', async t => {
+test('missing or invalid app keys cannot erase the last usable settings or send credentials', async t => {
   const dataDir = await isolatedSettings(t)
   const file = modelProvidersPath(dataDir)
+  const keyFile = join(dataDir, 'linksense', 'session.key')
   const settings = { activeId: provider.id, followServerModel: false, providers: [provider] }
-  const storage = fakeStorage()
-  await saveModelProviderSettings(dataDir, settings, storage)
+  await saveModelProviderSettings(dataDir, settings)
   const before = await readFile(file, 'utf8')
-  const locked = { ...storage, isAsyncEncryptionAvailable: async () => false }
-  await assert.rejects(saveModelProviderSettings(dataDir, settings, locked), /MODEL_PROVIDER_KEY_UNAVAILABLE/)
-  await assert.rejects(resolveCodexModelConfig(dataDir, {}, locked), /MODEL_PROVIDER_KEY_UNAVAILABLE/)
-  await assert.rejects(resolveCodexModelConfig(dataDir, {}, {
-    ...storage,
-    decryptStringAsync: async () => { throw new Error('private OS detail') },
-  }), { message: 'MODEL_PROVIDER_KEY_UNAVAILABLE' })
+  await writeFile(keyFile, 'invalid secret storage fixture')
+  await assert.rejects(saveModelProviderSettings(dataDir, settings), { message: 'MODEL_PROVIDER_KEY_UNAVAILABLE' })
+  await assert.rejects(resolveCodexModelConfig(dataDir, {}), { message: 'MODEL_PROVIDER_KEY_UNAVAILABLE' })
   assert.equal(await readFile(file, 'utf8'), before)
+  await rm(keyFile)
+  await assert.rejects(resolveCodexModelConfig(dataDir, {}), { message: 'MODEL_PROVIDER_KEY_UNAVAILABLE' })
+  await assert.rejects(stat(keyFile), { code: 'ENOENT' })
 })
 
 test('Core only resolves credentials for a matching Codex worker and the worker isolates its child environment', async t => {
   const dataDir = await isolatedSettings(t)
-  const storage = fakeStorage()
   await saveModelProviderSettings(dataDir, {
     activeId: provider.id, followServerModel: true, providers: [provider],
-  }, storage)
+  })
   const request = { agent: 'codex', task_id: 'task', request_id: 'message' }
   for (const params of [
     { ...request, agent: 'claude' }, { ...request, task_id: '' },
     { ...request, request_id: 'other' }, { ...request, baseUrl: 'https://different.example' },
   ]) {
-    await assert.rejects(resolveRuntimeModelRequest(dataDir, 'message', params, null, storage), /Invalid model/)
+    await assert.rejects(resolveRuntimeModelRequest(dataDir, 'message', params, null), /Invalid model/)
   }
   const env = { LINKSENSE_MODEL_RELAY_TOKEN: 'old', LINKSENSE_MODEL_API_KEY: 'old' }
-  const local = await resolveRuntimeModelRequest(dataDir, 'message', request, null, storage)
+  const local = await resolveRuntimeModelRequest(dataDir, 'message', request, null)
   assert.deepEqual(local.catalog, provider.models)
   assert.deepEqual(codexModelEnvironment(local, env), { LINKSENSE_MODEL_API_KEY: provider.apiKey })
   assert.equal(env.LINKSENSE_MODEL_API_KEY, 'old')
   const relay = { url: 'http://127.0.0.1:3210/v1', token: 'relay-token' }
   saveServerModel(dataDir, 'server-model')
-  const server = await resolveRuntimeModelRequest(dataDir, 'message', request, relay, {
-    ...storage, isAsyncEncryptionAvailable: async () => false,
-  })
+  await rm(join(dataDir, 'linksense', 'session.key'))
+  const server = await resolveRuntimeModelRequest(dataDir, 'message', request, relay)
   assert.deepEqual(server.catalog, [{ id: 'server-model', name: 'server-model' }])
   const models = [{ id: 'server-model', name: 'Team model' }, { id: 'another', name: 'Other' }]
-  const session = await resolveRuntimeModelRequest(dataDir, 'message', request, relay, storage, models)
+  const session = await resolveRuntimeModelRequest(dataDir, 'message', request, relay, models)
   assert.deepEqual(session.catalog, models)
   assert.deepEqual(codexModelEnvironment(server, env), { LINKSENSE_MODEL_RELAY_TOKEN: relay.token })
   assert.equal(server.args.join(' ').includes(relay.token), false)
@@ -236,12 +216,11 @@ test('applyModelProviderInput rejects invalid provider ids and URLs', () => {
 
 test('settings round-trip to disk with owner-only permissions', async t => {
   const dataDir = await isolatedSettings(t)
-  const storage = fakeStorage()
   await saveModelProviderSettings(dataDir, {
     activeId: 'magpie',
     followServerModel: false,
     providers: [provider],
-  }, storage)
+  })
   const raw = await readFile(modelProvidersPath(dataDir), 'utf8')
   assert.match(raw, /workbuddy-ai\/deepseek-v4\.1-flash/)
   const loaded = loadModelProviderSettings(dataDir)
@@ -277,7 +256,6 @@ test('followServerModel is explicit in the summary and input merge', () => {
 
 test('resolveCodexModelConfig follows the cached server model and falls back when unserved', async t => {
   const dataDir = await isolatedSettings(t)
-  const storage = fakeStorage()
   await saveModelProviderSettings(dataDir, {
     activeId: 'magpie',
     followServerModel: true,
@@ -290,15 +268,15 @@ test('resolveCodexModelConfig follows the cached server model and falls back whe
         ],
       },
     ],
-  }, storage)
+  })
   saveServerModel(dataDir, 'server-model')
   assert.ok(
-    (await resolveCodexModelConfig(dataDir, {}, storage)).args.includes('model="server-model"'),
+    (await resolveCodexModelConfig(dataDir, {})).args.includes('model="server-model"'),
   )
 
   saveServerModel(dataDir, 'not-served')
   assert.ok(
-    (await resolveCodexModelConfig(dataDir, {}, storage)).args.includes(
+    (await resolveCodexModelConfig(dataDir, {})).args.includes(
       'model="workbuddy-ai/deepseek-v4.1-flash"',
     ),
   )
@@ -306,15 +284,14 @@ test('resolveCodexModelConfig follows the cached server model and falls back whe
 
 test('resolveCodexModelConfig honors the provider override and no-provider server model', async t => {
   const dataDir = await isolatedSettings(t)
-  const storage = fakeStorage()
   await saveModelProviderSettings(dataDir, {
     activeId: 'magpie',
     followServerModel: false,
     providers: [provider],
-  }, storage)
+  })
   saveServerModel(dataDir, 'server-model')
   assert.ok(
-    (await resolveCodexModelConfig(dataDir, {}, storage)).args.includes(
+    (await resolveCodexModelConfig(dataDir, {})).args.includes(
       'model="workbuddy-ai/deepseek-v4.1-flash"',
     ),
   )
@@ -323,7 +300,7 @@ test('resolveCodexModelConfig honors the provider override and no-provider serve
     activeId: null,
     followServerModel: true,
     providers: [],
-  }, storage)
+  })
   assert.deepEqual(await resolveCodexModelConfig(dataDir), {
     args: ['model="server-model"'],
     apiKey: null,
@@ -332,17 +309,16 @@ test('resolveCodexModelConfig honors the provider override and no-provider serve
 
 test('resolveCodexModelConfig prefers the local relay for a server model', async t => {
   const dataDir = await isolatedSettings(t)
-  const storage = fakeStorage()
   await saveModelProviderSettings(dataDir, {
     activeId: 'magpie',
     followServerModel: true,
     providers: [provider],
-  }, storage)
+  })
   saveServerModel(dataDir, 'server-model')
   const result = await resolveCodexModelConfig(dataDir, {
     LINKSENSE_MODEL_RELAY_URL: 'http://127.0.0.1:3210/v1',
     LINKSENSE_MODEL_RELAY_TOKEN: 'relay-token',
-  }, storage)
+  })
   assert.equal(result.apiKey, null)
   assert.equal(result.relayToken, 'relay-token')
   assert.deepEqual(result.args, [
@@ -355,17 +331,16 @@ test('resolveCodexModelConfig prefers the local relay for a server model', async
 
 test('resolveCodexModelConfig ignores the relay when the provider override is off', async t => {
   const dataDir = await isolatedSettings(t)
-  const storage = fakeStorage()
   await saveModelProviderSettings(dataDir, {
     activeId: 'magpie',
     followServerModel: false,
     providers: [provider],
-  }, storage)
+  })
   saveServerModel(dataDir, 'server-model')
   const result = await resolveCodexModelConfig(dataDir, {
     LINKSENSE_MODEL_RELAY_URL: 'http://127.0.0.1:3210/v1',
     LINKSENSE_MODEL_RELAY_TOKEN: 'relay-token',
-  }, storage)
+  })
   assert.equal(result.apiKey, 'sk-secret')
   assert.ok(result.args.includes('model="workbuddy-ai/deepseek-v4.1-flash"'))
 })
@@ -559,7 +534,7 @@ test('Magpie is verified on loopback, uses its public app ID and never inherits 
   assert.equal(hits.length, 3)
   const input = { ...provider, ...endpoint, apiKey: '' }
   const settings = applyModelProviderInput(loadModelProviderSettings(dataDir), { activeId: input.id, providers: [input] })
-  await saveModelProviderSettings(dataDir, settings, fakeStorage())
+  await saveModelProviderSettings(dataDir, settings)
   const summary = summarizeModelProviders(loadModelProviderSettings(dataDir)).providers[0]
   assert.equal(summary.source, 'magpie')
   assert.equal(summary.apiKeyConfigured, false)
@@ -573,7 +548,7 @@ test('reopening Magpie refreshes selected models, excludes disabled choices and 
     defaultModel: 'chosen', models: [{ id: 'chosen', name: 'Old' }, { id: 'removed', name: 'Removed' }],
   }
   const settings = applyModelProviderInput(loadModelProviderSettings(dataDir), { activeId: input.id, providers: [input] })
-  await saveModelProviderSettings(dataDir, settings, fakeStorage())
+  await saveModelProviderSettings(dataDir, settings)
   const data = [{ id: 'chosen', display_name: 'New', context_window: 128000 }, { id: 'extra' }]
   t.mock.method(globalThis, 'fetch', async (url: string) => {
     if (url.endsWith('/api/hello')) return Response.json({ name: 'magpie' })
@@ -642,7 +617,6 @@ test('discovery maps explicit capability metadata while omitting unknown or malf
 
 test('provider metadata survives discovery, save, restart, IPC summary and the worker catalog without changing args', async t => {
   const dataDir = await isolatedSettings(t)
-  const storage = fakeStorage()
   const model = { id: 'custom/chat', name: 'Custom', contextWindow: 64_000, supportsImageInput: false, maxOutputTokens: 4_096 }
   const discovered = await discoverModelProviderModels(dataDir, discoveryEndpoint, async () => Response.json({
     data: [{ id: 'custom/chat', display_name: 'Custom', context_window: 64_000, supports_image_input: false, max_output_tokens: 4_096 }],
@@ -652,18 +626,18 @@ test('provider metadata survives discovery, save, restart, IPC summary and the w
   const settings = applyModelProviderInput(loadModelProviderSettings(dataDir), {
     activeId: provider.id, followServerModel: false, providers: [stored],
   })
-  await saveModelProviderSettings(dataDir, settings, storage)
+  await saveModelProviderSettings(dataDir, settings)
   const loaded = loadModelProviderSettings(dataDir)
   const summary = summarizeModelProviders(loaded)
   assert.deepEqual(summary.providers[0]?.models, stored.models)
   assert.ok(!JSON.stringify(summary).includes(provider.apiKey))
-  const runtime = codexModelConfigSchema.parse(await resolveCodexModelConfig(dataDir, {}, storage))
+  const runtime = codexModelConfigSchema.parse(await resolveCodexModelConfig(dataDir, {}))
   assert.deepEqual(runtime.catalog, stored.models)
   assert.deepEqual(runtime.args, codexModelOverrides(stored))
   await saveModelProviderSettings(dataDir, applyModelProviderInput(loaded, {
     ...summary, providers: [{ ...summary.providers[0], defaultModel: 'manual' }],
-  }), storage)
-  const manual = codexModelConfigSchema.parse(await resolveCodexModelConfig(dataDir, {}, storage))
+  }))
+  const manual = codexModelConfigSchema.parse(await resolveCodexModelConfig(dataDir, {}))
   assert.deepEqual(manual.catalog, [{ id: 'manual', name: 'manual' }, ...stored.models])
 })
 
@@ -744,13 +718,12 @@ test('discovery deadline covers both unreachable servers and incomplete response
   }
 })
 
-test('cancelled discovery does not start a request, even after the keychain subsequently unlocks', async t => {
+test('cancelled discovery ignores a provider key read that finishes later', async t => {
   const dataDir = await isolatedSettings(t)
-  const storage = fakeStorage()
   await saveModelProviderSettings(dataDir, {
     activeId: provider.id, followServerModel: false, providers: [provider],
-  }, storage)
-  const unlock = Promise.withResolvers<boolean>()
+  })
+  const keyRead = Promise.withResolvers<string>()
   const signal = new AbortController()
   let calls = 0
   const request = () => discoverModelProviderModels(dataDir,
@@ -759,11 +732,11 @@ test('cancelled discovery does not start a request, even after the keychain subs
       ++calls
       return Response.json({ data: [{ id: 'late' }] })
     },
-    { ...storage, isAsyncEncryptionAvailable: () => unlock.promise }, signal.signal,
+    signal.signal, { open: () => keyRead.promise },
   )
   const pending = request()
   signal.abort(new Error('private cancellation detail'))
-  unlock.resolve(true)
+  keyRead.resolve(provider.apiKey)
   for (const result of [pending, request()]) {
     await assert.rejects(result, { message: 'MODEL_PROVIDER_DISCOVERY_CANCELLED' })
   }
@@ -786,7 +759,7 @@ test('cancelling discovery aborts a pending fetch or stream and discards late ga
     const result = discoverModelProviderModels('', discoveryEndpoint, async (_, options) => {
       upstream.resolve(options?.signal)
       return stage === 'fetch' ? response.promise : new Response(body)
-    }, undefined, controller.signal)
+    }, controller.signal)
     const signal = await upstream.promise
     await new Promise(resolve => setImmediate(resolve))
     controller.abort()

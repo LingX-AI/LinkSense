@@ -60,6 +60,7 @@ class HandoffHttpError extends Error {
 export class DesktopHandoff {
   private scope: string | null = null
   private grant: HandoffAuthorization | null = null
+  private reauthorizationRequired = false
   private connection: Connection | null = null
   private pending: Promise<unknown> = Promise.resolve()
   private readonly dirty = new Set<string>()
@@ -87,7 +88,7 @@ export class DesktopHandoff {
     return device ? {
       ...(tracked && { task: this.digests.has(taskId) ? 'shared' : 'waiting' }),
       enabled: true, connected: this.connection?.ready === true, deviceName: device.name,
-    } : EMPTY_STATE
+    } : this.reauthorizationRequired ? { ...EMPTY_STATE, reauthorizationRequired: true } : EMPTY_STATE
   }
 
   async setAccount(scope: string | null): Promise<void> {
@@ -98,6 +99,7 @@ export class DesktopHandoff {
     this.disconnect()
     this.scope = scope
     this.grant = null
+    this.reauthorizationRequired = false
     this.dirty.clear()
     this.digests.clear()
     this.publish()
@@ -105,7 +107,8 @@ export class DesktopHandoff {
     await this.mutate(async () => {
       const grant = await this.options.store.load(scope)
       if (this.scope !== scope) return
-      this.grant = grant
+      this.reauthorizationRequired = grant === 'reauthorize'
+      this.grant = grant === 'reauthorize' ? null : grant
       this.publish()
       this.connect()
     })
@@ -134,6 +137,7 @@ export class DesktopHandoff {
         await this.options.store.save(scope, registered)
         if (scope !== this.scope) throw new LinkSenseSessionExpiredError()
         this.grant = registered
+        this.reauthorizationRequired = false
         this.connect()
       } else {
         const grant = this.grant
@@ -148,6 +152,7 @@ export class DesktopHandoff {
         }
         if (scope === this.scope) {
           this.grant = null
+          this.reauthorizationRequired = false
           this.dirty.clear()
           this.digests.clear()
         }

@@ -1,5 +1,5 @@
-import { createHash, randomUUID } from 'node:crypto'
-import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import { lstat, readFile, rm } from 'node:fs/promises'
 import path from 'node:path'
 import {
   desktopHandoffDeviceKeySchema,
@@ -8,6 +8,7 @@ import {
 } from '@linksense/shared'
 import { z } from 'zod'
 import { localAgentIdSchema } from '../shared/local-agents.ts'
+import { DesktopCredentialStore, isMissingFile, writePrivateFile } from './local-credentials.ts'
 
 const grantSchema = z.strictObject({
   device: desktopHandoffDeviceSchema.nullable(),
@@ -22,50 +23,60 @@ const grantSchema = z.strictObject({
 
 export type HandoffAuthorization = z.infer<typeof grantSchema>
 
-interface Encryption {
-  isEncryptionAvailable(): boolean
-  encryptString(value: string): Buffer
-  decryptString(value: Buffer): string
+function scopeContext(scope: string): string {
+  return JSON.stringify(['linksense-desktop-handoff-v1', scope])
 }
 
 export class HandoffAuthorizationStore {
   private readonly directory: string
-  private readonly encryption: Encryption
+  private readonly credentials: DesktopCredentialStore
 
-  constructor(directory: string, encryption: Encryption) {
-    this.directory = directory
-    this.encryption = encryption
+  constructor(dataDir: string) {
+    this.directory = path.join(dataDir, 'desktop-handoff')
+    this.credentials = new DesktopCredentialStore(dataDir)
   }
 
-  async load(scope: string): Promise<HandoffAuthorization | null> {
+  async load(scope: string): Promise<HandoffAuthorization | 'reauthorize' | null> {
     try {
-      const encrypted = await readFile(this.file(scope))
-      return grantSchema.parse(JSON.parse(this.encryption.decryptString(encrypted)))
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
-      throw error
+      const legacy = this.legacyFile(scope)
+      const serialized = await readFile(`${legacy}.json`, 'utf8').catch(error => {
+        if (isMissingFile(error)) return null
+        throw error
+      })
+      if (serialized !== null) {
+        const plaintext = await this.credentials.open(serialized, scopeContext(scope))
+        return grantSchema.parse(JSON.parse(plaintext))
+      }
+      // A pre-upgrade grant is OS-encrypted. Leave it untouched and require the user to opt in again.
+      const previous = await lstat(legacy).catch(error => {
+        if (isMissingFile(error)) return null
+        throw error
+      })
+      if (previous?.isFile()) return 'reauthorize'
+      if (previous) throw new Error('Invalid legacy grant path')
+      return null
+    } catch {
+      throw new Error('HANDOFF_STORAGE_UNAVAILABLE')
     }
   }
 
   async save(scope: string, value: HandoffAuthorization): Promise<void> {
-    if (!this.encryption.isEncryptionAvailable()) throw new Error('Handoff storage unavailable')
-    await mkdir(this.directory, { recursive: true, mode: 0o700 })
-    const destination = this.file(scope)
-    const transfer = destination + '.' + randomUUID()
-    const encrypted = this.encryption.encryptString(JSON.stringify(grantSchema.parse(value)))
     try {
-      await writeFile(transfer, encrypted, { flag: 'wx', mode: 0o600 })
-      await rename(transfer, destination)
-    } finally {
-      await rm(transfer, { force: true })
+      const encrypted = await this.credentials.seal(JSON.stringify(grantSchema.parse(value)), scopeContext(scope))
+      await writePrivateFile(`${this.legacyFile(scope)}.json`, encrypted)
+    } catch {
+      throw new Error('HANDOFF_STORAGE_UNAVAILABLE')
     }
   }
 
-  remove(scope: string): Promise<void> {
-    return rm(this.file(scope), { force: true })
+  async remove(scope: string): Promise<void> {
+    const legacy = this.legacyFile(scope)
+    // Removing the superseded grant on explicit revocation prevents it appearing on the next launch.
+    await rm(legacy, { force: true })
+    await rm(`${legacy}.json`, { force: true })
   }
 
-  private file(scope: string): string {
+  private legacyFile(scope: string): string {
     return path.join(this.directory, createHash('sha256').update(scope).digest('hex'))
   }
 }

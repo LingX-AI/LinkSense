@@ -68,6 +68,14 @@ test('errors map to localized actions and never relay provider payloads or IPC m
   assert.equal(providerFailure(new Error('unexpected local path'), 'save'), 'providerForm.saveFailed')
 })
 
+test('a provider key from older storage must be replaced or cleared before reuse', () => {
+  const draft = draftForProvider({ ...provider, apiKeyNeedsReentry: true })
+  assert.equal(credentialRequired(draft), true)
+  assert.equal(credentialRequired({ ...draft, apiKey: 'replacement' }), false)
+  assert.equal(credentialRequired({ ...draft, clearKey: true }), false)
+  assert.deepEqual(draft.models, provider.models)
+})
+
 test('instance failures expose localized recovery information, never untrusted response content', () => {
   assert.deepEqual(instanceFailure(new Error('LinkSense requires desktop 1.2.3 or newer (current 1.0.1)')), { key: 'providerForm.upgrade', version: '1.2.3' })
   assert.deepEqual(instanceFailure(new Error('LinkSense instance check timed out')), { key: 'providerForm.timeout' })

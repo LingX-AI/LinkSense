@@ -9,7 +9,6 @@ import {
   Notification,
   powerMonitor,
   protocol,
-  safeStorage,
   shell,
   type MenuItemConstructorOptions,
 } from 'electron'
@@ -512,7 +511,7 @@ function startCore(): CoreClient {
     if (generation === coreGeneration && method === 'model-provider.resolve') {
       const catalog = serverCatalog?.scope === linkSenseAccountScope(linkSenseStatus())
         ? serverCatalog.models : undefined
-      void resolveRuntimeModelRequest(dataDir, id, params, localModelRelay, safeStorage, catalog, capabilityDirs.codex)
+      void resolveRuntimeModelRequest(dataDir, id, params, localModelRelay, catalog, capabilityDirs.codex)
         .then(result => {
           if (generation === coreGeneration) client.respond(id, result)
         })
@@ -1002,21 +1001,21 @@ ipcMain.handle('model-providers:save', async (event, input: unknown) => {
     const dataDir = app.getPath('userData')
     const previous = loadModelProviderSettings(dataDir)
     const next = applyModelProviderInput(previous, input)
-    await saveModelProviderSettings(dataDir, next, safeStorage)
+    await saveModelProviderSettings(dataDir, next)
     if (core && (previous.followServerModel !== next.followServerModel ||
         !isDeepStrictEqual(activeModelProvider(previous), activeModelProvider(next)))) {
       await core.request('agent.refresh_model_drafts', {}).catch(() => {
         console.warn('[main] Unable to refresh draft model choices')
       })
     }
-    return summarizeModelProviders(next)
+    return summarizeModelProviders(loadModelProviderSettings(dataDir))
   } finally {
     savingProviders = false
   }
 })
 
 // Only this window's provider editor can start a listing. A superseded query may
-// still be waiting on the system keychain when the user changes the endpoint.
+// still be reading credentials when the user changes the endpoint.
 let catalogRequest: AbortController | undefined
 ipcMain.handle('model-providers:discover', async (event, input: unknown) => {
   assertBrowserSender(event)
@@ -1024,7 +1023,7 @@ ipcMain.handle('model-providers:discover', async (event, input: unknown) => {
   const request = new AbortController()
   catalogRequest = request
   try {
-    return await discoverModelProviderModels(app.getPath('userData'), input, fetch, safeStorage, request.signal)
+    return await discoverModelProviderModels(app.getPath('userData'), input, fetch, request.signal)
   } finally {
     if (catalogRequest === request) catalogRequest = undefined
   }
@@ -1032,7 +1031,7 @@ ipcMain.handle('model-providers:discover', async (event, input: unknown) => {
 
 ipcMain.handle('model-providers:probe', (event, input: unknown) => {
   assertBrowserSender(event)
-  return probeModelProvider(app.getPath('userData'), input, fetch, safeStorage)
+  return probeModelProvider(app.getPath('userData'), input)
 })
 
 ipcMain.handle('app:notification-preferences', event => {
@@ -1764,7 +1763,7 @@ app.whenReady().then(async () => {
   core = startCore()
   desktopHandoff = new DesktopHandoff({
     auth: linkSense,
-    store: new HandoffAuthorizationStore(path.join(app.getPath('userData'), 'desktop-handoff'), safeStorage),
+    store: new HandoffAuthorizationStore(app.getPath('userData')),
     getCore: () => core,
     waitingForApproval: taskId =>
       [...pendingLocalApprovals.values()].some(request => request.taskId === taskId),
