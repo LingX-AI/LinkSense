@@ -30,9 +30,16 @@ func shellCommand(dir, lang string, r request) *exec.Cmd {
 	var args []string
 	action, edition := r.Action, r.Edition
 	var target, version, port string
+	env := os.Environ()
 	check := false
 	switch r.Action {
 	case "plan", "install":
+		origin, ok := installOrigin(r.PublicURL)
+		if !ok || r.Port < 0 || r.Port > 65535 {
+			return nil
+		}
+		// An empty field explicitly clears any inherited origin after editing.
+		env = append(env, "LINKSENSE_PUBLIC_BASE_URL="+origin)
 		action = "install"
 		if r.Action == "plan" {
 			args = []string{"--plan"}
@@ -69,7 +76,7 @@ func shellCommand(dir, lang string, r request) *exec.Cmd {
 	cmd := exec.Command("/bin/sh", append([]string{filepath.Join(dir, file)}, args...)...)
 	// os/exec keeps the last value for duplicate keys. Do not inherit a
 	// different operation, confirmation, edition or preview from the environment.
-	cmd.Env = append(os.Environ(),
+	cmd.Env = append(env,
 		"LINKSENSE_MANAGER_EVENTS=1", "LINKSENSE_MANAGER_MANIFEST="+r.Manifest,
 		"LINKSENSE_CLI_LANGUAGE="+lang, "LINKSENSE_INSTALL_ACTION="+action,
 		"LINKSENSE_INSTALL_EDITION="+edition, "LINKSENSE_VERSION="+version,
