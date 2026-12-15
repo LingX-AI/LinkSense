@@ -468,7 +468,7 @@ host_event() {
     failure:2)
       case "$2" in
         docker_missing|docker_context|docker_unreachable|docker_client|docker_api|compose_missing|compose_old) ;;
-        capability|convert_check_image_missing|cpu_required|credential|download|engine|invalid_config|locked|memory|missing|no_checkpoint|operation_pending|postgres_backup|postgres_backup_size|postgres_runtime|probe|pull|required_command|stability|storage|sysctl|tools|permissions|docker|migration_pending) ;;
+        capability|convert_check_image_missing|cpu_required|credential|download|engine|invalid_config|locked|memory|missing|no_checkpoint|operation_pending|port|postgres_backup|postgres_backup_size|postgres_runtime|probe|pull|required_command|stability|storage|sysctl|tools|permissions|docker|migration_pending) ;;
         *) return 0 ;;
       esac ;;
     probe:2) [ "$2" = full ] || return 0 ;;

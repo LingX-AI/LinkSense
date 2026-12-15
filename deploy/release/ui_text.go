@@ -13,6 +13,17 @@ var dockerIssues = map[string]translations{
 }
 
 var uiLabels = map[string]translations{
+	"editSettings": {"修改端口与地址", "Edit port and URL", "Editar puerto y URL", "Editar porta e URL", "Modifier le port et l’URL", "ポートと URL を編集"},
+	"autoPort":     {"自动选择端口（从 18081 起）", "Auto port from 18081", "Puerto automático desde 18081", "Porta automática a partir de 18081", "Port automatique dès 18081", "ポートを自動選択（18081 から）"},
+	"autoOrigin":   {"自动检测地址", "Auto-detect URL", "Detectar URL", "Detectar URL", "Détection automatique", "URL を自動検出"},
+	"publicURL":    {"对外访问地址", "Public URL", "URL pública", "URL pública", "URL publique", "公開 URL"},
+	"portHint":     {"两个选项都留空时会自动避开已占用的端口。只填地址时使用 18081。", "Leave both fields blank to find a free port. A custom URL alone uses port 18081.", "Deja ambos campos vacíos para buscar un puerto libre. Si solo indicas la URL, se usa el 18081.", "Deixe os dois campos em branco para buscar uma porta livre. Se informar só a URL, a porta será 18081.", "Laissez les deux champs vides pour trouver un port libre. Avec une URL seule, le port sera 18081.", "両方とも空欄なら空きポートを探します。URL のみ指定すると 18081 を使用します。"},
+	"originHint":   {"例如 https://app.example.org。域名、HTTPS 和反向代理需自行配置。", "Example https://app.example.org. Configure DNS, HTTPS and any reverse proxy separately.", "Ejemplo https://app.example.org. Configura DNS, HTTPS y el proxy inverso por separado.", "Exemplo https://app.example.org. Configure DNS, HTTPS e o proxy reverso separadamente.", "Exemple https://app.example.org. Configurez le DNS, HTTPS et le proxy inverse séparément.", "例 https://app.example.org。DNS、HTTPS、リバースプロキシは別途設定してください。"},
+	"editHelp":     {"Ctrl+U 清空当前项  Ctrl+L 切换语言", "Ctrl+U Clear field  Ctrl+L Language", "Ctrl+U Borrar campo  Ctrl+L Idioma", "Ctrl+U Limpar campo  Ctrl+L Idioma", "Ctrl+U Effacer le champ  Ctrl+L Langue", "Ctrl+U 項目をクリア  Ctrl+L 言語"},
+	"fieldKeys":    {"Tab 切换  Enter 预检  Esc 取消", "Tab Switch field  Enter Preview  Esc Cancel", "Tab Cambiar  Enter Comprobar  Esc Cancelar", "Tab Alternar  Enter Verificar  Esc Cancelar", "Tab Changer  Enter Vérifier  Esc Annuler", "Tab 移動  Enter 事前確認  Esc キャンセル"},
+	"badPort":      {"端口范围为 1–65535，请输入整数或留空。", "Enter a port from 1 to 65535 or leave it blank.", "Usa un puerto del 1 al 65535 o déjalo vacío.", "Use uma porta de 1 a 65535 ou deixe em branco.", "Port de 1 à 65535 ou champ vide.", "1～65535 の整数を入力するか空欄にしてください。"},
+	"badOrigin":    {"仅输入 http(s)://主机名或 IP，可带端口。", "Use http(s)://host with an optional port only.", "Usa solo http(s)://host con puerto opcional.", "Use apenas http(s)://host com porta opcional.", "Utilisez uniquement http(s)://hôte avec un port facultatif.", "http(s)://ホスト と任意のポートだけを指定してください。"},
+
 	"updateAvailable":        {"发现新版本", "Update available", "Nueva versión", "Nova versão", "Mise à jour disponible", "新しいバージョンがあります"},
 	"refresh":                {"刷新", "Refresh", "Actualizar", "Atualizar", "Actualiser", "更新"},
 	"service-ready":          {"已就绪", "Ready", "Listo", "Pronto", "Prêt", "準備完了"},
