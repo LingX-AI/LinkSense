@@ -1,6 +1,9 @@
 package main
 
 var uiLabels = map[string]translations{
+	"noResume":      {"没有待继续的操作。按 Esc 返回菜单可查看状态。", "Nothing to resume. Press Esc to return and check the status.", "No hay nada que reanudar. Pulsa Esc para volver y consultar el estado.", "Nada para retomar. Pressione Esc para voltar e conferir o estado.", "Aucune opération à reprendre. Appuyez sur Esc pour revenir et vérifier l’état.", "再開する操作はありません。Esc で戻り、状態を確認できます。"},
+	"checkHTTPS":    {"检查终端的 HTTPS 连接和代理设置。", "Check HTTPS access and the terminal proxy settings.", "Revisa el acceso HTTPS y el proxy de la terminal.", "Confira o acesso HTTPS e o proxy do terminal.", "Vérifiez l’accès HTTPS et le proxy du terminal.", "端末の HTTPS 接続とプロキシ設定を確認してください。"},
+	"checkRegistry": {"检查 Docker 的镜像仓库连接和代理设置。", "Check Docker’s registry access and proxy settings.", "Revisa el acceso de Docker al registro y el proxy.", "Confira o acesso do Docker ao registro e as configurações de proxy.", "Vérifiez l’accès de Docker au registre et les paramètres du proxy.", "Docker のレジストリ接続とプロキシ設定を確認してください。"},
 	"choose":        {"你想做什么？", "What would you like to do?", "¿Qué quieres hacer?", "O que você quer fazer?", "Que souhaitez-vous faire ?", "何をしますか？"},
 	"status":        {"查看当前版本、端口和服务状态。", "Check the installed version, port and service status.", "Consulta la versión instalada, el puerto y el estado.", "Consulte a versão instalada, a porta e o estado dos serviços.", "Vérifiez la version installée, le port et l’état des services.", "インストール済みのバージョン、ポート、稼働状況を確認します。"},
 	"start":         {"用保留的配置和数据启动服务。", "Start services with the saved settings and data.", "Inicia los servicios con la configuración y los datos guardados.", "Inicie os serviços com os dados e as configurações salvos.", "Démarrez les services avec les paramètres et les données conservés.", "保存済みの設定とデータでサービスを起動します。"},

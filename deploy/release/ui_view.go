@@ -125,6 +125,28 @@ func (m *managerUI) renderMenu(height int) []string {
 	return append(rows, hint)
 }
 
+func (m *managerUI) failureText(f event) string {
+	if m.target.Action == "network" && oneOf(f.Code, "engine", "network", "pull", "download") {
+		hint := m.text("checkRegistry")
+		for _, probe := range m.progress.facts {
+			if probe.Type != "network" || probe.Source != "fail" {
+				continue
+			}
+			switch probe.Code {
+			case "docker":
+				hint = advice("docker").get(m.lang)
+			case "credentials":
+				hint = advice("credential").get(m.lang)
+			case "terminal", "tokenizer":
+				hint = m.text("checkHTTPS")
+			}
+			break
+		}
+		return fmt.Sprintf("[%s] %s", f.Code, hint)
+	}
+	return formatEvent(m.lang, f)
+}
+
 func (m *managerUI) details(width int) []string {
 	p := &m.progress
 	var rows []string
@@ -145,12 +167,18 @@ func (m *managerUI) details(width int) []string {
 	ok, failed := m.style("1;32", "✓"), m.style("1;31", "✗")
 	// Only a genuinely absent directory emits missing. Never suggest a new
 	// installation for an existing but untrusted or damaged instance.
-	if m.screen == result && m.target.Action == "status" && m.exit == 1 && p.finish.Type == "finish" && p.finish.Exit == m.exit &&
-		len(p.facts) == 1 && p.facts[0].Type == "failure" && p.facts[0].Code == "missing" {
-		add(m.style("1;33", "○"), m.style("1", m.text("absent")))
-		add(m.style("2", "│"), m.text("firstInstall"))
-		add(m.style("2", "└"), m.text("otherDir"))
-		return rows
+	if m.screen == result && m.exit == 1 && p.finish.Type == "finish" && p.finish.Exit == m.exit &&
+		len(p.facts) == 1 && p.facts[0].Type == "failure" {
+		switch {
+		case m.target.Action == "status" && p.facts[0].Code == "missing":
+			add(m.style("1;33", "○"), m.style("1", m.text("absent")))
+			add(m.style("2", "│"), m.text("firstInstall"))
+			add(m.style("2", "└"), m.text("otherDir"))
+			return rows
+		case m.target.Action == "resume" && p.facts[0].Code == "no_checkpoint":
+			add(info, m.text("noResume"))
+			return rows
+		}
 	}
 	status := false
 	for _, f := range p.facts {
@@ -212,7 +240,7 @@ func (m *managerUI) details(width int) []string {
 	}
 	for _, f := range p.facts {
 		if f.Type == "failure" && m.screen == result {
-			add(failed, formatEvent(m.lang, f))
+			add(failed, m.failureText(f))
 		} else if f.Type == "probe" && (m.screen == running || m.screen == result && m.exit == 0) {
 			add(info, formatEvent(m.lang, f))
 		}
@@ -262,7 +290,9 @@ func (m *managerUI) View() tea.View {
 			indicator = fmt.Sprintf("%02d:%02d", t/60, t%60)
 		}
 	}
-	brand := m.style("1;97;44", " LinkSense ")
+	// Reverse the user's own foreground/background pair. ANSI blue and bright
+	// white can both be light pastels, making the title nearly invisible.
+	brand := m.style("1;7", " LinkSense ")
 	header := brand + "  " + m.style("1", title)
 	rows := []string{}
 	if pad := width - ansi.StringWidth(header) - len(indicator); pad >= 1 {
@@ -320,10 +350,18 @@ func (m *managerUI) View() tea.View {
 		}
 		if len(body) > avail {
 			pages := (len(body) + avail - 1) / avail
-			page := (m.page%pages + pages) % pages
-			first := max(0, len(body)-avail*(page+1))
-			body = body[first : first+avail]
-			footer = fmt.Sprintf("Pg↑↓ %d/%d  %s", pages-page, pages, footer)
+			// Keep live progress in view. Read static questions and results
+			// from the beginning, without duplicating the last partial page.
+			page := (-m.page%pages + pages) % pages
+			if m.screen == running {
+				page = (page + pages - 1) % pages
+				end := len(body) - (pages-1-page)*avail
+				body = body[max(0, end-avail):end]
+			} else {
+				first := page * avail
+				body = body[first:min(first+avail, len(body))]
+			}
+			footer = fmt.Sprintf("Pg↑↓ %d/%d  %s", page+1, pages, footer)
 		}
 		rows = append(rows, body...)
 		if len(body) < avail && height >= 12 {

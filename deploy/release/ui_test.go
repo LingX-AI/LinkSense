@@ -412,10 +412,58 @@ func TestUICompactMenuAndConfirmationKeepAllControls(t *testing.T) {
 	}
 }
 
+func TestUIShortTerminalStartsWithTheQuestionAndPagesForward(t *testing.T) {
+	m := newUI(t.Context(), "en-US", request{}, nil)
+	m.Update(tea.WindowSizeMsg{Width: 26, Height: 8})
+	m.choose(request{Action: "uninstall"})
+	first := ansi.Strip(m.View().Content)
+	if !strings.Contains(first, "Stops services") || !strings.Contains(first, "1/2") {
+		t.Fatalf("confirmation starts mid-sentence: %s", first)
+	}
+	uiKey(m, tea.KeyPgDown)
+	last := ansi.Strip(m.View().Content)
+	if !strings.Contains(last, "are kept.") || !strings.Contains(last, "2/2") || strings.Contains(last, "removes containers.") || m.approve {
+		t.Fatalf("approval changed or page duplicated: %s", last)
+	}
+	uiKey(m, tea.KeyPgUp)
+	if ansi.Strip(m.View().Content) != first {
+		t.Fatal("Page Up did not return to the first page")
+	}
+	m.screen, m.target, m.exit = result, request{Action: "status"}, 1
+	m.progress.facts = []event{{Type: "failure", Code: "missing"}}
+	m.progress.finish = event{Type: "finish", Exit: 1}
+	if view := ansi.Strip(m.View().Content); !strings.Contains(view, "No LinkSense installation") || !strings.Contains(view, "1/2") {
+		t.Fatalf("first-use result starts mid-sentence: %s", view)
+	}
+}
+
+func TestUIRecoveryAndNetworkExplainTheObservedProblem(t *testing.T) {
+	m := newUI(t.Context(), "en-US", request{}, nil)
+	m.screen, m.exit, m.target = result, 1, request{Action: "resume"}
+	m.progress.finish = event{Type: "finish", Exit: 1}
+	m.progress.facts = []event{{Type: "failure", Code: "no_checkpoint"}}
+	if view := ansi.Strip(m.View().Content); !strings.Contains(view, "Nothing to resume") || strings.Contains(view, "Failed (1)") {
+		t.Errorf("nothing pending: %s", view)
+	}
+	m.target = request{Action: "network"}
+	for check, hint := range map[string]string{"terminal": "HTTPS", "docker": "docker info", "credentials": "credential helper", "pull": "registry"} {
+		for _, code := range []string{"engine", "network", "pull"} {
+			m.progress.facts = []event{{Type: "network", Code: check, Source: "fail"}, {Type: "failure", Code: code}}
+			view := ansi.Strip(m.View().Content)
+			if strings.Contains(view, "Run network") || !strings.Contains(view, hint) || !strings.Contains(view, "["+code+"]") {
+				t.Errorf("not actionable for %s: %s", check, view)
+			}
+		}
+	}
+}
+
 func TestUIEmphasizesSelectionAndReportsRealOutcomes(t *testing.T) {
 	m := newUI(t.Context(), "en-US", request{}, nil)
 	m.color = true
 	view := m.View().Content
+	if !strings.Contains(view, "\033[1;7m LinkSense \033[0m") {
+		t.Errorf("title must use the terminal's own contrast pair: %s", view)
+	}
 	if !strings.Contains(view, "◆") || !strings.Contains(view, "↓") || !strings.Contains(view, "\033[") {
 		t.Errorf("missing interactive prompt: %s", view)
 	}
