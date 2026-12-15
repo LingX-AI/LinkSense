@@ -125,19 +125,19 @@ before retrying. Each retry requires a new review.
 
 | Platform | Intel or AMD (x86-64) | ARM64 |
 | --- | --- | --- |
-| Linux | [AMD64](https://linksense.org/manager/f76e0422c99906b524a027d4f9b0b0c790b750698c11d4e0b12545b3cbe57786/linksense-manager-linux-amd64.tar.gz) | [ARM64](https://linksense.org/manager/f76e0422c99906b524a027d4f9b0b0c790b750698c11d4e0b12545b3cbe57786/linksense-manager-linux-arm64.tar.gz) |
-| macOS | [Intel](https://linksense.org/manager/f76e0422c99906b524a027d4f9b0b0c790b750698c11d4e0b12545b3cbe57786/linksense-manager-darwin-amd64.tar.gz) | [Apple silicon](https://linksense.org/manager/f76e0422c99906b524a027d4f9b0b0c790b750698c11d4e0b12545b3cbe57786/linksense-manager-darwin-arm64.tar.gz) |
+| Linux | [AMD64](https://linksense.org/manager/980a4c40dbb700c1f4868812b81a12be0d35f1517d44948d2cd40aa684d10bb4/linksense-manager-linux-amd64.tar.gz) | [ARM64](https://linksense.org/manager/980a4c40dbb700c1f4868812b81a12be0d35f1517d44948d2cd40aa684d10bb4/linksense-manager-linux-arm64.tar.gz) |
+| macOS | [Intel](https://linksense.org/manager/980a4c40dbb700c1f4868812b81a12be0d35f1517d44948d2cd40aa684d10bb4/linksense-manager-darwin-amd64.tar.gz) | [Apple silicon](https://linksense.org/manager/980a4c40dbb700c1f4868812b81a12be0d35f1517d44948d2cd40aa684d10bb4/linksense-manager-darwin-arm64.tar.gz) |
 
 The one-line command trusts the HTTPS origin for the launcher. To check the
 files independently, use the digests below from a trusted copy of this repository.
-Verify [SHA256SUMS](https://linksense.org/manager/f76e0422c99906b524a027d4f9b0b0c790b750698c11d4e0b12545b3cbe57786/SHA256SUMS) first, then check the archive against its
+Verify [SHA256SUMS](https://linksense.org/manager/980a4c40dbb700c1f4868812b81a12be0d35f1517d44948d2cd40aa684d10bb4/SHA256SUMS) first, then check the archive against its
 entry before extracting into a new directory. Run `./linksense-manager --help`
 to see available commands. Linux host operations require root privileges.
 
 | File | SHA-256 |
 | --- | --- |
-| SHA256SUMS | `f76e0422c99906b524a027d4f9b0b0c790b750698c11d4e0b12545b3cbe57786` |
-| [Pinned launcher](https://linksense.org/manager/f76e0422c99906b524a027d4f9b0b0c790b750698c11d4e0b12545b3cbe57786/install-manager.sh) | `a26fa155172e2c286a49cab3ffc5b4de19399af76e910e32246eae7f33152e91` |
+| SHA256SUMS | `980a4c40dbb700c1f4868812b81a12be0d35f1517d44948d2cd40aa684d10bb4` |
+| [Pinned launcher](https://linksense.org/manager/980a4c40dbb700c1f4868812b81a12be0d35f1517d44948d2cd40aa684d10bb4/install-manager.sh) | `2b654eaae4fff6e15fca612f28a7c495c5dcb4661d357abc94ed9f9d34156a0f` |
 
 ## Noninteractive use
 
