@@ -1,7 +1,8 @@
 import { createAxeBuilder } from "./support/axe"
 import { expect, test, type Page, type Route } from "@playwright/test"
-import { writeFile } from "node:fs/promises"
+import { readFile, writeFile } from "node:fs/promises"
 import dayjs from "dayjs"
+import { jsPDF } from "jspdf"
 import JSZip from "jszip"
 import {
   type BrowserPanelRequest,
@@ -11,6 +12,7 @@ import {
   type RichOutput,
 } from "@linksense/shared"
 import { expectPopupPadding } from "./support/popup-padding"
+import { createScannedPdfFixture } from "./support/scanned-pdf-fixture"
 import {
   richOutputExpansionMarkdown,
   richOutputFixtureMarkdown,
@@ -5316,6 +5318,117 @@ test("read-only code artifacts open in the preview pane without annotation contr
   await expect(preview.getByText("问 LinkSense")).toHaveCount(0)
   await expectNoHorizontalOverflow(page)
 })
+
+for (const width of [1440, 390]) {
+  test(`PDF artifacts render text and scanned pages and contain malformed documents at ${width}px`, async ({
+    page,
+  }) => {
+    const pdf = new jsPDF({ unit: "pt", format: [200, 200] })
+    pdf.text("First page", 24, 40)
+    pdf.addPage()
+    pdf.text("Second page", 24, 40)
+    const validPdf = Buffer.from(pdf.output("arraybuffer"))
+    const malformedPdf = Buffer.from("%PDF-1.7\ninvalid document")
+    const files = [
+      { id: "artifact-pdf-valid", filename: "report.pdf", bytes: validPdf },
+      {
+        id: "artifact-pdf-scanned",
+        filename: "scan.pdf",
+        bytes: createScannedPdfFixture(),
+      },
+      {
+        id: "artifact-pdf-invalid",
+        filename: "malformed.pdf",
+        bytes: malformedPdf,
+      },
+    ]
+
+    for (const file of files) {
+      await page.route(
+        `**/api/v1/conversations/*/files/${file.id}/content`,
+        (route) =>
+          route.fulfill({ contentType: "application/pdf", body: file.bytes })
+      )
+    }
+    await page.setViewportSize({ width, height: 900 })
+    await openRichOutputConversation(
+      page,
+      "已生成报告。",
+      files.map(({ id, filename, bytes }) => ({
+        id,
+        name: filename,
+        filename,
+        mime_type: "application/pdf",
+        size_bytes: bytes.byteLength,
+        kind: "artifact",
+        turn_id: "rich-turn",
+        status: "available",
+        created_at: NOW,
+        download_available: true,
+      }))
+    )
+    await page.getByRole("button", { name: "关闭会话侧栏" }).click()
+
+    await page.getByRole("button", { name: "预览文件 report.pdf" }).click()
+    const preview = page.getByLabel("预览文档 report.pdf")
+    const canvases = preview.getByTestId("pdf-file-preview").locator("canvas")
+    await expect(canvases).toHaveCount(2)
+    const workerPrefix = new URL("/assets/pdf.worker", page.url()).href
+    await expect
+      .poll(() =>
+        page.workers().some((worker) => worker.url().startsWith(workerPrefix))
+      )
+      .toBe(true)
+    for (const canvas of await canvases.all())
+      await expect(canvas).toBeVisible()
+    await expect(preview.locator(".react-pdf__Page__annotations")).toHaveCount(
+      0
+    )
+    await expect(preview.locator(".react-pdf__Page__textContent")).toHaveCount(
+      0
+    )
+    const [download] = await Promise.all([
+      page.waitForEvent("download"),
+      preview.getByRole("button", { name: "下载文档 report.pdf" }).click(),
+    ])
+    expect(download.suggestedFilename()).toBe("report.pdf")
+    expect(await readFile(await download.path())).toEqual(validPdf)
+    await preview.getByRole("button", { name: "关闭文档预览" }).click()
+
+    await page.getByRole("button", { name: "预览文件 scan.pdf" }).click()
+    const scan = page.getByLabel("预览文档 scan.pdf")
+    const scanCanvas = scan.getByTestId("pdf-file-preview").locator("canvas")
+    await expect(scanCanvas).toBeVisible()
+    // A dropped scan still produces a white canvas and a successful page load.
+    await expect
+      .poll(() =>
+        scanCanvas.evaluate((canvas) => {
+          if (!(canvas instanceof HTMLCanvasElement)) return false
+          const context = canvas.getContext("2d")
+          if (!context || !canvas.width || !canvas.height) return false
+          const matches = (fraction: number, black: boolean) => {
+            const { data } = context.getImageData(
+              Math.floor(canvas.width * fraction),
+              Math.floor(canvas.height * fraction),
+              1,
+              1
+            )
+            const [red, , , alpha] = data
+            return alpha === 255 && red !== undefined && (black ? red < 32 : red > 223)
+          }
+          return matches(0.04, true) && matches(0.25, false) && matches(0.5, true)
+        })
+      )
+      .toBe(true)
+    await scan.getByRole("button", { name: "关闭文档预览" }).click()
+
+    await page.getByRole("button", { name: "预览文件 malformed.pdf" }).click()
+    const problem = page.getByLabel("预览文档 malformed.pdf").getByRole("alert")
+    await expect(problem).toHaveText("无法渲染此 PDF。")
+    await expect(page.getByRole("article", { name: "助手回复" })).toBeVisible()
+    await expectNoHorizontalOverflow(page)
+  })
+}
 
 test("audio artifacts use a short-lived source preview without annotation controls", async ({
   page,

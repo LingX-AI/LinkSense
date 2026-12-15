@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { setTimeout as sleepTimeout } from "node:timers/promises";
 
 import { clawHubSkillSlugSchema } from "@linksense/shared";
 import pLimit from "p-limit";
@@ -130,7 +131,7 @@ export class ClawHubClient {
   readonly #maxAttempts: number;
   readonly #maxRetryDelayMs: number;
   readonly #fetcher: typeof fetch;
-  readonly #sleep: (delayMs: number) => Promise<void>;
+  readonly #sleep: NonNullable<ClawHubClientOptions["sleep"]>;
   readonly #random: () => number;
 
   constructor(options: ClawHubClientOptions = {}) {
@@ -617,7 +618,12 @@ export class ClawHubClient {
   async #waitForRetry(delayMs: number, signal?: AbortSignal): Promise<void> {
     const positiveDelay = Math.max(0, delayMs);
     const jitter = Math.floor(positiveDelay * 0.1 * clampRandom(this.#random()));
-    await this.#sleep(Math.min(positiveDelay + jitter, this.#maxRetryDelayMs));
+    const delay = Math.min(positiveDelay + jitter, this.#maxRetryDelayMs);
+    try {
+      await (signal ? this.#sleep(delay, signal) : this.#sleep(delay));
+    } catch (error) {
+      if (!signal?.aborted) throw error;
+    }
     if (signal?.aborted) {
       throw new ClawHubClientError(
         "REQUEST_ABORTED",
@@ -1128,8 +1134,8 @@ function boundedInteger(
   return value;
 }
 
-function sleep(delayMs: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, delayMs));
+function sleep(delayMs: number, signal?: AbortSignal): Promise<void> {
+  return sleepTimeout(delayMs, undefined, signal ? { signal } : undefined);
 }
 
 function hasAsciiControlCharacters(value: string): boolean {
