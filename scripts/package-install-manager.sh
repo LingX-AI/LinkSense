@@ -1,5 +1,5 @@
 #!/bin/sh
-# Build offline from a prepared Go toolchain and module cache. Publish and sign separately.
+# Build offline from a prepared Go toolchain and module cache.
 set -eu
 umask 022
 export LC_ALL=C TZ=UTC COPYFILE_DISABLE=1
