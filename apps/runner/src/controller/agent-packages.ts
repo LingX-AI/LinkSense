@@ -19,16 +19,25 @@ const asset = z.strictObject({
   sha256: z.string().regex(/^[0-9a-f]{64}$/u),
   bytes: z.number().int().positive().max(512 * 1024 * 1024),
 })
-const platform = z.strictObject({ codex: asset, pi: asset, dsh: asset })
+const platform = z.strictObject({ codex: asset, pi: asset, dsh: asset, claude: asset.optional() })
 const packageManifest = agentRuntimeVersionSchema.extend({
   format: z.literal(1),
   files: z.strictObject({ amd64: platform, arm64: platform }),
-})
+}).refine(({ files, components }) => [files.amd64, files.arm64].every(
+  assets => (assets.claude === undefined) === (components.runtimes.claude === undefined),
+))
 const entries = {
   codex: "bin/codex",
   pi: "node_modules/@ai-sdk/harness-pi/dist/index.js",
   dsh: "node_modules/.bin/dsh",
+  claude: "claude",
 }
+// Older signed releases have no Claude binary. Retain their exact component
+// lists for startup, rollback and package verification.
+export function runtimeHarnesses(runtime: AgentRuntimeVersion): AiHarnessKind[] {
+  return AI_HARNESS_KINDS.filter(kind => runtime.components.runtimes[kind] !== undefined)
+}
+
 const extract = promisify(execFile)
 type Request = (url: URL, options: RequestInit) => Promise<Response>
 
@@ -144,7 +153,7 @@ export class AgentPackages {
   }
 
   async installed(runtime: AgentRuntimeVersion): Promise<AiHarnessKind[]> {
-    const results = await Promise.all(AI_HARNESS_KINDS.map(async kind =>
+    const results = await Promise.all(runtimeHarnesses(runtime).map(async kind =>
       await this.present(runtime, kind) ? kind : undefined,
     ))
     return results.filter(kind => kind !== undefined)
@@ -152,7 +161,7 @@ export class AgentPackages {
 
   ensure(runtime: AgentRuntimeVersion, requested: AiHarnessKind): Promise<void> {
     // Resolve to a known directory name even for callers outside the HTTP schema.
-    const kind = AI_HARNESS_KINDS.find(name => name === requested)
+    const kind = runtimeHarnesses(runtime).find(name => name === requested)
     if (!kind) return Promise.reject(new Error("Unknown Agent package"))
     const id = runtime.version + "/" + kind
     const active = this.pending.get(id)
@@ -177,6 +186,7 @@ export class AgentPackages {
     })
     const text = Buffer.concat(chunks).toString("utf8")
     const expected = this.verifyManifest(runtime, text)[kind]
+    if (!expected) throw new IncompatibleRuntime("Missing Agent package")
     const digest = createHash("sha256")
     const output = await open(archive, "wx", 0o600).catch(cacheFailure)
     try {

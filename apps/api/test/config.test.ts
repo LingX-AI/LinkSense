@@ -12,6 +12,8 @@ describe("parseConfig", () => {
     ["development", "dsh", "dsh", true],
     ["production", "pi", "pi", false],
     ["production", "dsh", "dsh", false],
+    ["production", "claude", "claude", false],
+    ["development", "claude", "claude", true],
   ] as const)(
     "resolves %s harness configuration %s",
     (nodeEnv, configured, effective, environmentOverride) => {

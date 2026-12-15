@@ -88,7 +88,7 @@ type HarnessPromptContext = HarnessTaskMode & Pick<
 >;
 
 /**
- * Pi and DSH receive one text prompt, so the turn context Codex gets through
+ * Alternative harnesses receive one text prompt, so the turn context Codex gets through
  * additionalContext is composed into that prompt: the user's attachments and
  * the current knowledge selection. The core business tools themselves arrive
  * through the session's MCP server.
@@ -130,7 +130,7 @@ function prepareHarnessPrompt(
     ].join("\n"));
   }
   // Codex receives an empty user item with the attachments as separate native
-  // context. Pi and DSH have only this prompt, so an attachment-only turn
+  // context. Alternative harnesses have only this prompt, so an attachment-only turn
   // states that the user gave no written request.
   sections.push(userInput.length > 0
     ? input.text
@@ -147,7 +147,7 @@ export class HarnessAttachmentBoundaryError extends Error {}
 
 // Pi treats every readable path as an allowed root. Only authorize individual
 // files at their declared location, never a directory or symlink target.
-async function validatePlanAttachments(home: string, attachments: NonNullable<HarnessStartInput["attachments"]>): Promise<void> {
+async function validateHarnessAttachments(home: string, attachments: NonNullable<HarnessStartInput["attachments"]>): Promise<void> {
   for (const attachment of attachments) {
     try {
       const target = resolveChildPath(home, attachment.homeRelativePath);
@@ -275,8 +275,8 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
       if (paths.runtimeGeneration !== expectedRuntimeGeneration) {
         throw new StartOperationRuntimeGenerationMismatchError();
       }
-      if (input.collaborationMode === "plan" && input.attachments) {
-        await validatePlanAttachments(paths.home, input.attachments);
+      if ((input.collaborationMode === "plan" || harness === "claude") && input.attachments) {
+        await validateHarnessAttachments(paths.home, input.attachments);
       }
       const prompt = compact ? null : prepareHarnessPrompt(input, paths);
       if (prompt && prompt.text.length > maxHarnessTextCharacters) {
@@ -546,7 +546,8 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
           cached_input_price_per_million: "0",
           output_price_per_million: "0",
         },
-        // Pi and DSH advertise their builtin tools and execute them inside
+        ...(harness === "claude" ? { harness, reasoningEffort: input.reasoningEffort, supportsImageInput: input.modelProvider.supportsImageInput } : {}),
+        // Alternative harnesses advertise their builtin tools and execute them inside
         // the Worker container, under the harness permission mode.
         toolPolicy: compact ? "none" : planning ? "harness-plan" : "harness-builtin",
         ...(input.modelProvider.privacyMasking
@@ -563,11 +564,9 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
       });
       release = lease.release;
       lease.setTurnCorrelation({ turnId: projectionTurnId, codexTurnId: null, modelTransitionNonce: null });
-      // Pi and DSH work in the task workspace with the same per-user runtime
-      // environment Codex receives. Isolation comes from the Worker container.
-      // Planning must not source user shell initialization or resolve helper
-      // binaries through a mutable user toolchain.
-      const runtimeEnvironment: Record<string, string> = planning || compact
+      // Read-only operations and the shell-free Claude runtime never need
+      // user shell initialization or a mutable user toolchain.
+      const runtimeEnvironment: Record<string, string> = planning || compact || harness === "claude"
         ? { PATH: `${dirname(process.execPath)}:/usr/bin:/bin` }
         : await this.options.runtimeEnvironmentForOwner(ownerId);
       signal.throwIfAborted();
@@ -597,7 +596,7 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
         workspace: taskWorkspace,
         collaborationMode: run.collaborationMode,
         ...(input.goal ? { goal: input.goal } : {}),
-        ...(prompt && (harness === "pi" || planning) && prompt.readableAttachmentPaths.length > 0
+        ...(prompt && (harness !== "dsh" || planning) && prompt.readableAttachmentPaths.length > 0
           ? { readableAttachmentPaths: prompt.readableAttachmentPaths }
           : {}),
         ...(harness === "dsh" ? { bootstrapDir: dshBootstrapDirectory } : {}),
@@ -998,12 +997,14 @@ function spawnHarnessChild(
     ...(development ? ["--import", import.meta.resolve("tsx"), "--conditions=development"] : []),
     script,
   ], identity);
-  const group = harness === "dsh"; // DSH starts an ACP bridge as a descendant.
+  const group = harness === "dsh" || harness === "claude"; // Reap the ACP bridge or Claude CLI with its owner.
   const toolPath = runtimeEnvironment.PATH || `${dirname(process.execPath)}:/usr/bin:/bin`;
   const child = spawn(invocation.command, invocation.args, {
     cwd: workspace,
     env: {
       HOME: runtimeHome,
+      // The Claude SDK materializes resumed transcripts in os.tmpdir().
+      ...(harness === "claude" ? { TMPDIR: runtimeHome } : {}),
       // The user runtime supplies the task toolchain; LinkSense secrets never
       // reach the session, which authenticates through its per-turn lease.
       PATH: toolPath,

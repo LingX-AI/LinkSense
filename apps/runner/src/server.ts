@@ -352,7 +352,8 @@ export const startTurnBodySchema = z
       body.codexThreadId || body.forkFromCodexTurnId || body.modelTransitionSource ||
       (body.goal && (body.collaborationMode === "plan" || aiHarnessCapabilities(body.harness).goal === "unsupported")) ||
       ((body.collaborationMode === "plan" || body.context.approvedPlanImplementation) && aiHarnessCapabilities(body.harness).plan === "unsupported") ||
-      body.reasoningEffort === "ultra" || body.modelProvider.memoryExtraction ||
+      body.reasoningEffort === "ultra" || (body.harness === "claude" && body.reasoningEffort === "minimal") ||
+      body.modelProvider.memoryExtraction ||
       (body.operationKind === "turn" && body.context.userInput.trim().length === 0 && body.context.attachments.length === 0) ||
       body.context.userInput.length > maxHarnessTextCharacters ||
       (body.context.approvedPlanImplementation && !body.context.approvedPlanText) || body.context.requireFinalResponse ||

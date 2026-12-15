@@ -101,7 +101,7 @@ describe("ConversationService ownership and draft lifecycle", () => {
     expect(result.items[0]).toMatchObject({ id: CONVERSATION_ID, title: expect.any(String) });
   });;;
 
-  it.each(["codex", "pi", "dsh"] as const)("dispatches the %s draft's next edit with its development instructions", async (harness) => {
+  it.each(["codex", "pi", "dsh", "claude"] as const)("dispatches the %s draft's next edit with its development instructions", async (harness) => {
     const fixture = await conversationFixture();
     const conversation = conversationRow({ aiHarness: harness });
     fixture.prisma.conversation.findFirst.mockResolvedValue(conversation);
@@ -284,7 +284,7 @@ describe("ConversationService ownership and draft lifecycle", () => {
     expect(fixture.prisma.conversationMessage.findMany).not.toHaveBeenCalled();
   });
 
-  it.each(["pi", "dsh"] as const)("summarizes completed %s replies without a native thread", async (aiHarness) => {
+  it.each(["pi", "dsh", "claude"] as const)("summarizes completed %s replies without a native thread", async (aiHarness) => {
     const fixture = await conversationFixture();
     fixture.prisma.conversation.findFirst.mockResolvedValue(conversationRow({ aiHarness, codexThreadId: null }));
     fixture.prisma.conversationTurn.findMany.mockResolvedValue([turnRow({ id: TURN_ID, codexThreadId: null, codexTurnId: null })]);
@@ -882,6 +882,7 @@ describe("ConversationService ownership and draft lifecycle", () => {
 
   it.each([
     { conversation: { aiHarness: "dsh" }, error: "AI_HARNESS_UNSUPPORTED" },
+    { conversation: { aiHarness: "claude" }, error: "AI_HARNESS_UNSUPPORTED" },
     { conversation: { collaborationMode: "plan" } },
     { conversation: { applicationId: APPLICATION_ID } },
     { conversation: { sideChatParentId: APPLICATION_ID } },
@@ -5213,8 +5214,10 @@ describe("ConversationService ownership and draft lifecycle", () => {
       fixture.prisma.$queryRaw.mock.calls as unknown[][]
     )[0]?.[0] as {
       strings?: readonly string[];
+      values: readonly unknown[];
     };
     const sql = query.strings?.join(" ") ?? "";
+    expect(query.values.filter((value) => value === "claude")).toHaveLength(4);
     expect(sql).toContain("message_turn.codex_thread_id = c.codex_thread_id");
     expect(sql).toContain("file_turn.codex_thread_id = c.codex_thread_id");
     expect(sql).toContain("turn.codex_thread_id = c.codex_thread_id");
@@ -6373,7 +6376,7 @@ describe("ConversationService ownership and draft lifecycle", () => {
 });
 
 describe("ConversationService turn interruption", () => {
-  it.each(["pi", "dsh"] as const)("interrupts a running %s turn using its LinkSense ID", async (harness) => {
+  it.each(["pi", "dsh", "claude"] as const)("interrupts a running %s turn using its LinkSense ID", async (harness) => {
     const fixture = await conversationFixture();
     const conversation = conversationRow({ aiHarness: harness });
     const turn = turnRow({ codexThreadId: null, codexTurnId: null });
@@ -7125,7 +7128,7 @@ describe("ConversationService subagent detail", () => {
 });
 
 describe("ConversationService pending and turn materialization", () => {;;;
-  it.each(["pi", "dsh"] as const)("projects a durable %s start without a native Codex ID or attempt", async (harness) => {
+  it.each(["pi", "dsh", "claude"] as const)("projects a durable %s start without a native Codex ID or attempt", async (harness) => {
     const fixture = await conversationFixture();
     const service = createService(fixture, fixture.root, undefined, undefined, harness);
     const intent = startIntentRow({ aiHarness: harness });
@@ -7160,7 +7163,8 @@ describe("ConversationService pending and turn materialization", () => {;;;
   });
 
   it.each([
-    ["pi", "initial"], ["dsh", "initial"], ["pi", "resume"], ["dsh", "resume"],
+    ["pi", "initial"], ["dsh", "initial"], ["claude", "initial"],
+    ["pi", "resume"], ["dsh", "resume"], ["claude", "resume"],
   ] as const)("publishes one %s Goal running event only after the %s projection commits", async (harness, phase) => {
     const fixture = await conversationFixture();
     const goal = goalRow({ status: "paused", activeTurnId: null, codexThreadId: null, managedRounds: 3 });
@@ -7221,7 +7225,7 @@ describe("ConversationService pending and turn materialization", () => {;;;
     expect(fixture.redis.publishConversationEvent).not.toHaveBeenCalled();
   });
 
-  it.each(["pi", "dsh"] as const)("recovers an accepted %s automatic Goal round without resending or duplicating user input", async (harness) => {
+  it.each(["pi", "dsh", "claude"] as const)("recovers an accepted %s automatic Goal round without resending or duplicating user input", async (harness) => {
     const fixture = await conversationFixture();
     const goal = goalRow({ status: "active", activeTurnId: null, codexThreadId: null,
       continuationAfterTurnId: TURN_ID, managedRounds: 1 });
@@ -7278,7 +7282,7 @@ describe("ConversationService pending and turn materialization", () => {;;;
     expect(fixture.redis.releaseTurnSlot).not.toHaveBeenCalled();
   });
 
-  it.each(["pi", "dsh"] as const)("starts an existing %s task with its effective preference from a submission without a model picker", async (harness) => {
+  it.each(["pi", "dsh", "claude"] as const)("starts an existing %s task with its effective preference from a submission without a model picker", async (harness) => {
     const fixture = await conversationFixture();
     const conversation = conversationRow({ aiHarness: harness });
     const resolveRuntime = vi.fn(async (_owner: string, _conversation: string, runtimeHarness?: AiHarnessKind) => ({
@@ -7306,9 +7310,9 @@ describe("ConversationService pending and turn materialization", () => {;;;
     }));
   });
 
-  it("continues the existing native Codex thread when the default is Pi", async () => {
+  it.each(["pi", "claude"] as const)("continues the existing native Codex thread when the default is %s", async (harness) => {
     const fixture = await conversationFixture();
-    const service = createService(fixture, fixture.root, undefined, undefined, "pi");
+    const service = createService(fixture, fixture.root, undefined, undefined, harness);
     const conversation = conversationRow({ aiHarness: "codex", codexThreadId: "codex-thread-1" });
     fixture.prisma.conversation.findFirst.mockResolvedValue(conversation);
     fixture.prisma.conversation.findUnique.mockResolvedValue(conversation);
@@ -7327,7 +7331,7 @@ describe("ConversationService pending and turn materialization", () => {;;;
     expect(fixture.runner.startTurn.mock.calls[0]?.[0].harness).toBeUndefined();
   });
 
-  it.each(["pi", "dsh"] as const)("creates a %s plan and sends a planning turn without native ids", async (harness) => {
+  it.each(["pi", "dsh", "claude"] as const)("creates a %s plan and sends a planning turn without native ids", async (harness) => {
     const fixture = await conversationFixture();
     const service = createService(fixture, fixture.root, undefined, undefined, harness);
     fixture.prisma.conversation.create.mockImplementation(async ({ data }) => conversationRow(data));
@@ -7353,7 +7357,7 @@ describe("ConversationService pending and turn materialization", () => {;;;
     expect(fixture.runner.startTurn.mock.calls[0]?.[0].context).not.toHaveProperty("approvedPlanText");
   });
 
-  it.each(["pi", "dsh"] as const)("executes only the approved %s plan and sends its persisted text", async (harness) => {
+  it.each(["pi", "dsh", "claude"] as const)("executes only the approved %s plan and sends its persisted text", async (harness) => {
     const fixture = await conversationFixture();
     preparePendingPlanReviewFixture(fixture, harness);
     fixture.runner.startTurn.mockResolvedValueOnce({ harness, codexThreadId: null, codexTurnId: null });
@@ -7371,7 +7375,7 @@ describe("ConversationService pending and turn materialization", () => {;;;
     }));
   });
 
-  it.each(["pi", "dsh"] as const)("keeps revisions read-only in %s Plan mode and rejects changed feedback on replay", async (harness) => {
+  it.each(["pi", "dsh", "claude"] as const)("keeps revisions read-only in %s Plan mode and rejects changed feedback on replay", async (harness) => {
     const fixture = await conversationFixture();
     preparePendingPlanReviewFixture(fixture, harness);
     fixture.defaultTransaction.$queryRaw.mockResolvedValue([{ id: CONVERSATION_ID }]);
@@ -7402,7 +7406,7 @@ describe("ConversationService pending and turn materialization", () => {;;;
     }
   });
 
-  it.each(["pi", "dsh"] as const)("starts a durable %s Goal without consulting native Codex", async (harness) => {
+  it.each(["pi", "dsh", "claude"] as const)("starts a durable %s Goal without consulting native Codex", async (harness) => {
     const fixture = await conversationFixture();
     const conversation = conversationRow({ aiHarness: harness });
     fixture.prisma.conversation.findFirst.mockResolvedValue(conversation);
@@ -7427,7 +7431,7 @@ describe("ConversationService pending and turn materialization", () => {;;;
     expect(fixture.runner.setGoal).not.toHaveBeenCalled();
   });
 
-  it.each(["pi", "dsh"] as const)(
+  it.each(["pi", "dsh", "claude"] as const)(
     "starts a %s turn with attachments and knowledge while Codex capabilities stay out of the runner input",
     async (harness) => {
       const fixture = await conversationFixture();
@@ -9965,7 +9969,7 @@ describe("ConversationService pending and turn materialization", () => {;;;
     });
   });
 
-  it.each(["pi", "dsh"] as const)("pauses a managed Goal for %s by fencing its active projection, not a native id", async (harness) => {
+  it.each(["pi", "dsh", "claude"] as const)("pauses a managed Goal for %s by fencing its active projection, not a native id", async (harness) => {
     const fixture = await conversationFixture();
     const conversation = conversationRow({ aiHarness: harness });
     const goal = goalRow({ status: "active", activeTurnId: TURN_ID, codexThreadId: null });
@@ -9985,7 +9989,7 @@ describe("ConversationService pending and turn materialization", () => {;;;
     expect(fixture.runner.setGoal).not.toHaveBeenCalled();
   });
 
-  it.each(["pi", "dsh"] as const)("admits only an authorized managed Goal follow-up for %s", async (harness) => {
+  it.each(["pi", "dsh", "claude"] as const)("admits only an authorized managed Goal follow-up for %s", async (harness) => {
     const fixture = await conversationFixture();
     const conversation = conversationRow({ aiHarness: harness });
     const goal = goalRow({ status: "active", activeTurnId: null, codexThreadId: null,
@@ -10839,7 +10843,7 @@ describe("ConversationService pending and turn materialization", () => {;;;
     },
   );
 
-  it.each(["pi", "dsh"] as const)(
+  it.each(["pi", "dsh", "claude"] as const)(
     "queues a %s follow-up in Plan mode only if the conversation is already planning",
     async (harness) => {
       const fixture = await conversationFixture();
@@ -10863,7 +10867,7 @@ describe("ConversationService pending and turn materialization", () => {;;;
     },
   );
 
-  it.each(["pi", "dsh"] as const)(
+  it.each(["pi", "dsh", "claude"] as const)(
     "queues a %s follow-up with a knowledge selection like Codex",
     async (harness) => {
       const fixture = await conversationFixture();
@@ -10888,7 +10892,7 @@ describe("ConversationService pending and turn materialization", () => {;;;
     },
   );
 
-  it.each(["pi", "dsh"] as const)(
+  it.each(["pi", "dsh", "claude"] as const)(
     "queues a follow-up for a saved %s task and rebinds staged attachments like Codex",
     async (harness) => {
       const fixture = await conversationFixture();
@@ -13645,6 +13649,7 @@ describe("ConversationService pending and turn materialization", () => {;;;
 
   it.each([
     { conversation: { aiHarness: "dsh" }, error: "AI_HARNESS_UNSUPPORTED" },
+    { conversation: { aiHarness: "claude" }, error: "AI_HARNESS_UNSUPPORTED" },
     { conversation: { collaborationMode: "plan" } },
     { conversation: { applicationId: APPLICATION_ID } },
     { conversation: { sideChatParentId: APPLICATION_ID } },

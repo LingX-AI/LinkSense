@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
@@ -8,6 +9,7 @@ import type { AlternativeAiHarness, RunnerHarnessTurnEvent } from "@linksense/sh
 import pino from "pino";
 import { afterEach, expect, it, vi } from "vitest";
 
+import { ModelGateway } from "../src/model-gateway/model-gateway.js";
 import { HarnessRuntime } from "../src/harness/runtime.js";
 import {
   maxHarnessTextCharacters,
@@ -125,9 +127,9 @@ it("keeps the probe home until a timed-out child is confirmed closed", async () 
   await expect(stat(child.home)).rejects.toMatchObject({ code: "ENOENT" });
 });
 
-it("opens and destroys a real Pi session without prompting the model", { timeout: 60_000 }, async () => {
+it.each(["pi", "claude"] as const)("opens and destroys a real %s session without prompting the model", { timeout: 60_000 }, async harness => {
   // The loopback placeholder has no provider; any prompt or inference attempt would fail.
-  const runtime = await createProbeRuntime("pi");
+  const runtime = await createProbeRuntime(harness);
   await expect(runtime.probeStartup()).resolves.toBeUndefined();
 });
 
@@ -501,7 +503,7 @@ it("reports harness tool calls as sanitized activity events and completes the tu
   });
   const events = (await outbox.list(input.conversationId))
     .map(({ event }) => event)
-    .filter((event): event is Extract<typeof event, { harness: "pi" | "dsh" }> => "harness" in event);
+    .filter((event): event is RunnerHarnessTurnEvent => "harness" in event);
   expect(events).toEqual(expect.arrayContaining([
     expect.objectContaining({
       eventType: "conversation.tool.started",
@@ -583,7 +585,7 @@ it("launches the core MCP server with per-turn tokens and authorizes its request
   expect(runtime.activeDefaultCoreToolTurnIds(input.conversationId)).toEqual(new Set());
 });
 
-it.each(["pi", "dsh"] as const)("initializes an empty destination project before resuming a %s conversation", async (harness) => {
+it.each(["pi", "dsh", "claude"] as const)("initializes an empty destination project before resuming a %s conversation", async (harness) => {
   const original = `projects/${randomUUID()}`;
   const target = `projects/${randomUUID()}`;
   const { input, runtime, children, workspaceManager } = await fixture({ workspacePath: original, harness });
@@ -641,7 +643,7 @@ it("links files from the current and shared workspaces relative to the harness w
   expect(prompt.text.endsWith(input.text)).toBe(true);
 });
 
-it.each(["pi", "dsh"] as const)("binds %s planning reads only to regular attachments, rejecting directories and linked paths before launch", async harness => {
+it.each(["pi", "dsh", "claude"] as const)("binds %s planning reads only to regular attachments, rejecting directories and linked paths before launch", async harness => {
   const workspacePath = `projects/${randomUUID()}`;
   const { input, runtime, children, workspaceManager, modelGateway } = await fixture({ workspacePath, harness });
   const { home, workspace } = workspaceManager.pathsFor(input.conversationId);
@@ -692,7 +694,7 @@ const planMarkdown = [
   "# Project", "## Scope", "Report", "## Steps", "1. Inspect", "## Acceptance", "Verify", "## Limits", "Local",
 ].join("\n");
 
-it.each(["pi", "dsh"] as const)("runs %s planning with restricted tools and hands only the approved Markdown to implementation", async (harness) => {
+it.each(["pi", "dsh", "claude"] as const)("runs %s planning with restricted tools and hands only the approved Markdown to implementation", async (harness) => {
   let issuedWriteToken = "";
   const { input, runtime, children, modelGateway, outbox } = await fixture({
     harness,
@@ -832,7 +834,7 @@ it.each([
   expect(children).toHaveLength(1);
 });
 
-it.each(["pi", "dsh"] as const)("starts a %s Goal continuation immediately after terminal enqueue and reuses its durable checkpoint once", async (harness) => {
+it.each(["pi", "dsh", "claude"] as const)("starts a %s Goal continuation immediately after terminal enqueue and reuses its durable checkpoint once", async (harness) => {
   const { input, runtime, children, sink, createRuntime } = await fixture({ harness });
   const first = { ...input, goal: { objective: "Verify both samples" } };
   const next = { ...first, text: "Continue", projectionTurnId: randomUUID() };
@@ -1049,3 +1051,105 @@ async function childAt(children: Array<ReturnType<typeof createChild>>, index: n
   if (!child) throw new Error("harness child was not started");
   return child;
 }
+
+it("routes real Claude through the local gateway with a metered file tool, private checkpoint, Plan and Goal", {
+  timeout: 45_000,
+}, async () => {
+  const { input, sink, outbox, workspaceManager } = await fixture({ harness: "claude" });
+  const { workspace } = workspaceManager.pathsFor(input.conversationId);
+  const artifact = join(workspace, "artifacts/output.txt");
+  const logger = pino({ enabled: false });
+  const gateway = new ModelGateway({ logger });
+  const runtime = new HarnessRuntime({
+    harness: "claude", dshBootstrapDirectory: "/unused", processLimit: 1, workspaceManager, modelGateway: gateway,
+    eventSink: sink, logger, runtimeEnvironmentForOwner: async () => { throw new Error("unexpected owner shell"); },
+  });
+  const requests: string[] = [];
+  const failures: unknown[] = [];
+  const upstream = createServer(async (request, response) => {
+    try {
+      expect(request.url).toBe("/v1/responses");
+      expect(request.headers.authorization).toBe(`Bearer ${input.modelProvider.apiKey}`);
+      let body = "";
+      for await (const chunk of request) body += String(chunk);
+      expect(JSON.parse(body)).toMatchObject({ model: input.model, stream: true, reasoning: { effort: "max" } });
+      const index = requests.length;
+      requests.push(body);
+      if (index > 3) throw new Error("Unexpected repeated request");
+      const text = ["", "File saved", `<proposed_plan>\n${planMarkdown}\n</proposed_plan>`, "Done\n<goal_outcome>complete</goal_outcome>"][index];
+      const item = index === 0 ? {
+        type: "function_call", call_id: "call_write", id: "fc_write", name: "Write", status: "completed",
+        arguments: JSON.stringify({ file_path: artifact, content: "created by native Claude" }),
+      } : {
+        type: "message", id: "msg_" + index, role: "assistant", status: "completed",
+        content: [{ type: "output_text", text, annotations: [] }],
+      };
+      const base = { id: "resp_" + index, object: "response", model: input.model, created_at: 1 };
+      response.writeHead(200, { "content-type": "text/event-stream" });
+      let sequence = 0;
+      const send = (type: string, event: object) => response.write(
+        `event: ${type}\ndata: ${JSON.stringify({ type, sequence_number: sequence++, ...event })}\n\n`,
+      );
+      send("response.created", { response: { ...base, status: "in_progress", output: [] } });
+      if (text) send("response.output_text.delta", { item_id: item.id, output_index: 0, content_index: 0, delta: text });
+      send("response.output_item.done", { output_index: 0, item });
+      send("response.completed", { response: {
+        ...base, output: [item], status: "completed", usage: { input_tokens: 11, output_tokens: 5, total_tokens: 16 },
+      } });
+      response.end();
+    } catch (error) {
+      failures.push(error);
+      response.writeHead(400).end();
+    }
+  });
+  cleanup.push(async () => {
+    await runtime.closeAll();
+    await gateway.close();
+    upstream.closeAllConnections();
+    await new Promise<void>(resolve => upstream.close(() => resolve()));
+  });
+  await new Promise<void>((resolve, reject) => {
+    upstream.once("error", reject);
+    upstream.listen(0, "127.0.0.1", resolve);
+  });
+  await gateway.start();
+  const address = upstream.address();
+  if (!address || typeof address === "string") throw new Error("No local fixture port");
+  const modelProvider = { ...input.modelProvider, baseUrl: `http://127.0.0.1:${address.port}/v1` };
+  for (const turn of [
+    { text: "Create file" }, { text: "Plan next", collaborationMode: "plan" as const },
+    { text: "Verify", goal: { objective: "Verify artifact" } },
+  ]) {
+    const projectionTurnId = randomUUID();
+    await runtime.beginStartOperation({ ...input, ...turn, projectionTurnId, modelProvider });
+    await vi.waitFor(() => expect(runtime.size).toBe(0), { timeout: 12_000 });
+    expect(failures).toEqual([]);
+    const events = (await outbox.list(input.conversationId)).map(({ event }) => event)
+      .filter((event): event is RunnerHarnessTurnEvent => "harness" in event && event.turnId === projectionTurnId);
+    expect(events.at(-1)).toMatchObject({
+      harness: "claude", eventType: "conversation.status.changed", payload: {
+        turn_status: "completed", ...("goal" in turn ? { goal_outcome: "complete" } : {}),
+      },
+    });
+    const planning = "collaborationMode" in turn;
+    const regular = !planning && !("goal" in turn);
+    expect(events.filter(event => event.eventType === "linksense/harness/usage")).toHaveLength(regular ? 2 : 1);
+    expect(events.find(event => event.eventType === "conversation.message.completed")).toMatchObject({
+      payload: { text: regular ? "File saved" : planning ? planMarkdown : "Done" },
+    });
+    expect(events.some(event => event.eventType === "conversation.message.delta")).toBe(regular);
+    expect(JSON.stringify(events)).not.toContain(artifact);
+    if (regular) {
+      expect(events.filter(event => event.eventType.startsWith("conversation.tool."))).toMatchObject([
+        { eventType: "conversation.tool.started", payload: { activity: "write" } },
+        { eventType: "conversation.tool.completed", payload: { activity: "write" } },
+      ]);
+      expect(await readFile(artifact, "utf8")).toBe("created by native Claude");
+    }
+  }
+  expect(requests).toHaveLength(4);
+  expect(requests[2]?.split("Create file")).toHaveLength(2);
+  expect(requests[2]).toContain("File saved");
+  expect(JSON.parse(requests[2] ?? "{}").tools).not.toContainEqual(expect.objectContaining({ name: "Write" }));
+  expect(JSON.parse(requests[3] ?? "{}").tools).toContainEqual(expect.objectContaining({ name: "Write" }));
+});

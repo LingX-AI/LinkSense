@@ -1,5 +1,7 @@
 import { readFileSync } from "node:fs";
 
+import { findPackageJSON } from "node:module";
+
 import codexPackage from "@ai-sdk/harness-codex/package.json" with {
   type: "json",
 };
@@ -15,12 +17,13 @@ import {
 import { describe, expect, it } from "vitest";
 
 describe("@linksense/ai-adapter", () => {
-  it("accepts only the three installation harnesses", () => {
-    expect(AI_HARNESS_KINDS).toEqual(["codex", "pi", "dsh"]);
+  it("accepts the supported installation harnesses", () => {
+    expect(AI_HARNESS_KINDS).toEqual(["codex", "pi", "dsh", "claude"]);
     expect(aiHarnessKindSchema.parse("codex")).toBe("codex");
     expect(aiHarnessKindSchema.parse("pi")).toBe("pi");
     expect(aiHarnessKindSchema.parse("dsh")).toBe("dsh");
-    expect(aiHarnessKindSchema.safeParse("claude").success).toBe(false);
+    expect(aiHarnessKindSchema.parse("claude")).toBe("claude");
+    expect(aiHarnessKindSchema.safeParse("unknown").success).toBe(false);
   });
 
   it.each(AI_HARNESS_KINDS)("creates the %s HarnessV1 adapter", (kind) => {
@@ -79,6 +82,12 @@ describe("@linksense/ai-adapter", () => {
   });
 
   it("pins the latest verified upstream adapters and runtimes", () => {
+    const sdk = findPackageJSON("@anthropic-ai/claude-agent-sdk", import.meta.url);
+    if (!sdk) throw new Error("Missing Claude Agent SDK");
+    expect(JSON.parse(readFileSync(sdk, "utf8"))).toMatchObject({
+      version: AI_HARNESS_VERSIONS.adapters.claude,
+      claudeCodeVersion: AI_HARNESS_VERSIONS.runtimes.claude,
+    });
     expect(codexPackage.version).toBe(AI_HARNESS_VERSIONS.adapters.codex);
     expect(piPackage.version).toBe(AI_HARNESS_VERSIONS.adapters.pi);
 

@@ -73,7 +73,7 @@ describe("parseRunnerConfig", () => {
   })
 
   it("accepts only the supported installation harnesses", () => {
-    for (const harness of ["codex", "pi", "dsh"] as const) {
+    for (const harness of ["codex", "pi", "dsh", "claude"] as const) {
       expect(
         parseRunnerConfig({
           ...baseEnvironment,
@@ -82,7 +82,7 @@ describe("parseRunnerConfig", () => {
         }).LINKSENSE_AI_HARNESS,
       ).toBe(harness)
     }
-    for (const harness of ["", "Codex", "claude"]) {
+    for (const harness of ["", "Codex", "claude-code"]) {
       expect(() =>
         parseRunnerConfig({
           ...baseEnvironment,

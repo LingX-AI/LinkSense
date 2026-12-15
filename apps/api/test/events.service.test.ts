@@ -102,7 +102,7 @@ describe("alternative harness event projection", () => {
     expect(fixture.redis.releaseTurnSlot).toHaveBeenCalledOnce();
   });
 
-  it.each(["pi", "dsh"] as const)("publishes %s text without consulting Codex ids", async (harness) => {
+  it.each(["pi", "dsh", "claude"] as const)("publishes %s text without consulting Codex ids", async (harness) => {
     const fixture = harnessEventFixture(harness);
     await expect(fixture.service.ingestHarnessEvent(OWNER_ID, CONVERSATION_ID, harnessDelta(harness), HARNESS_DELIVERY))
       .resolves.toMatchObject({ accepted: true, event: {
@@ -211,7 +211,7 @@ describe("alternative harness event projection", () => {
     expect(fixture.redis.publishConversationEvent).not.toHaveBeenCalled();
   });
 
-  it.each(["pi", "dsh"] as const)("prepares a %s Plan review and permits action only after completion", async (harness) => {
+  it.each(["pi", "dsh", "claude"] as const)("prepares a %s Plan review and permits action only after completion", async (harness) => {
     const fixture = harnessEventFixture(harness);
     fixture.running.collaborationMode = "plan";
     await fixture.service.ingestHarnessEvent(OWNER_ID, CONVERSATION_ID, {
@@ -328,7 +328,7 @@ describe("alternative harness event projection", () => {
     expect(fixture.redis.publishConversationEvent).toHaveBeenCalledTimes(2);
   });
 
-  it.each(["pi", "dsh"] as const)("persists %s citations from the turn's registered knowledge sources", async (harness) => {
+  it.each(["pi", "dsh", "claude"] as const)("persists %s citations from the turn's registered knowledge sources", async (harness) => {
     const sourceRef = "source_ref_1234567890abcdef";
     const source = {
       knowledgeBaseId: "81000000-0000-4000-8000-000000000001",
@@ -4107,7 +4107,7 @@ describe("ConversationEventService SSE replay privacy", () => {
     await fixture.service.historyPage(OWNER_ID, CONVERSATION_ID, { afterSequence: 0n, limit: 200 });
 
     const query = fixture.prisma.$queryRaw.mock.calls[0]![0];
-    expect(query.values).toEqual([0n, 0n, 0n, "pi", "dsh", OWNER_ID, "prepared", "runner_succeeded", "pi", "dsh", 201, CONVERSATION_ID, OWNER_ID]);
+    expect(query.values).toEqual([0n, 0n, 0n, "pi", "dsh", "claude", OWNER_ID, "prepared", "runner_succeeded", "pi", "dsh", "claude", 201, CONVERSATION_ID, OWNER_ID]);
     expect(query.sql).toContain("candidate.visibility IN ('user_visible', 'user_collapsed')");
     expect(query.sql).toContain("intent.projection_turn_id = candidate.turn_id");
     expect(query.sql).toContain("intent.conversation_id = conversation.id");
@@ -4178,10 +4178,10 @@ describe("ConversationEventService SSE replay privacy", () => {
     expect(finalPage.items.map((event) => event.sequence_no)).toEqual([201]);
     expect(finalPage.next_cursor).toBeNull();
     expect(fixture.prisma.$queryRaw.mock.calls[0]![0].values).toEqual([
-      0n, 0n, 0n, "pi", "dsh", OWNER_ID, "prepared", "runner_succeeded", "pi", "dsh", 201, CONVERSATION_ID, OWNER_ID,
+      0n, 0n, 0n, "pi", "dsh", "claude", OWNER_ID, "prepared", "runner_succeeded", "pi", "dsh", "claude", 201, CONVERSATION_ID, OWNER_ID,
     ]);
     expect(fixture.prisma.$queryRaw.mock.calls[1]![0].values).toEqual([
-      200n, 200n, 200n, "pi", "dsh", OWNER_ID, "prepared", "runner_succeeded", "pi", "dsh", 201, CONVERSATION_ID, OWNER_ID,
+      200n, 200n, 200n, "pi", "dsh", "claude", OWNER_ID, "prepared", "runner_succeeded", "pi", "dsh", "claude", 201, CONVERSATION_ID, OWNER_ID,
     ]);
     expect(fixture.conversations.assertOwner).toHaveBeenCalledTimes(2);
   });

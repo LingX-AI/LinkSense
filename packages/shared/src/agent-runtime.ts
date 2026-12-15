@@ -26,6 +26,8 @@ const agentVersions = z.strictObject({
   codex: componentVersion,
   pi: componentVersion,
   dsh: componentVersion,
+  // Signed releases issued before Claude support omit both component versions.
+  claude: componentVersion.optional(),
 });
 export const agentRuntimeVersionSchema = z.strictObject({
   version: agentRuntimeSemverSchema,
@@ -34,7 +36,8 @@ export const agentRuntimeVersionSchema = z.strictObject({
     adapters: agentVersions,
     runtimes: agentVersions,
     agUi: componentVersion,
-  }),
+  }).refine(({ adapters, runtimes }) =>
+    (adapters.claude === undefined) === (runtimes.claude === undefined)),
 });
 export type AgentRuntimeVersion = z.infer<typeof agentRuntimeVersionSchema>;
 

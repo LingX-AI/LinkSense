@@ -7,6 +7,7 @@ import {
 } from "node:http";
 import type { Duplex } from "node:stream";
 import { harnessPlanToolNames } from "../harness/plan-tools.js";
+import { ClaudeMessage, claudeError, claudeMessagesRequest } from "./claude-messages.js";
 import { UpstreamLatency } from "./latency.js";
 
 import { countTokens } from "gpt-tokenizer/encoding/cl100k_base";
@@ -54,6 +55,7 @@ import {
   chatCompletionToResponse,
   rewriteResponsesPayload,
   translateResponsesRequest,
+  type ResponsesStreamEvent,
   type ToolCompatibilityContext,
 } from "@linksense/shared/model-gateway";
 import {
@@ -120,6 +122,9 @@ function restrictHarnessPlanTools(body: JsonObject): void {
 }
 
 export type ModelGatewayLeaseInput = {
+  /** Only an explicitly issued Claude Code lease may use the Messages API. */
+  harness?: "claude";
+  reasoningEffort?: ReasoningEffort;
   /**
    * `none` is for runtimes that never expose executable tools to inference.
    * Builtin tools of Pi and DSH are passed through like Codex's; their
@@ -183,6 +188,7 @@ export function modelGatewaySupportsWebSockets(
 }
 
 type StoredLease = Readonly<ModelGatewayLeaseInput> & {
+  claudeLifetime?: AbortController;
   extractionOnly?: boolean;
   extractionReasoningEffort?: ReasoningEffort;
   turnCorrelation: {
@@ -230,6 +236,7 @@ type UpstreamWebSocketConnection = {
 };
 
 type ModelGatewayAbortSource =
+  | "lease_released"
   | "client_request_aborted"
   | "client_response_closed"
   | "upstream_header_timeout"
@@ -248,7 +255,8 @@ type ModelGatewayRequestContext = {
   codexTurnId: string | null;
   leaseTurnCorrelation: StoredLease["turnCorrelation"] | null;
   memoryOperation: MemoryGenerationOperation | null;
-  harnessUsageCaptured?: true;
+  claudeMessages?: boolean;
+  harnessTokenUsage?: RunnerHarnessUsage["token_usage"];
   abortSource: ModelGatewayAbortSource | null;
   /** Counts only: never a value, a word or an allowlisted entry. */
   masking?: {
@@ -433,10 +441,12 @@ export class ModelGateway implements ModelGatewayRuntime {
     const manualModelTransitionCompaction: StoredLease["manualModelTransitionCompaction"] =
       { current: false };
     const localInference: StoredLease["localInference"] = { current: null };
+    const claudeLifetime = input.harness === "claude" ? new AbortController() : null;
     this.leases.set(
       token,
       Object.freeze({
         ...input,
+        ...(claudeLifetime ? { claudeLifetime } : {}),
         turnCorrelation,
         transitionSource,
         transitionNonce,
@@ -487,6 +497,7 @@ export class ModelGateway implements ModelGatewayRuntime {
       release: () => {
         if (released) return;
         released = true;
+        claudeLifetime?.abort();
         this.leases.delete(token);
         this.privacyMaskers.delete(token);
         this.terminateWebSocketSessionsForToken(token);
@@ -497,6 +508,7 @@ export class ModelGateway implements ModelGatewayRuntime {
   async close(): Promise<void> {
     if (this.closePromise) return this.closePromise;
     this.closing = true;
+    for (const lease of this.leases.values()) lease.claudeLifetime?.abort();
     this.leases.clear();
     this.privacyMaskers.clear();
     this.terminateAllWebSocketSessions();
@@ -552,7 +564,7 @@ export class ModelGateway implements ModelGatewayRuntime {
       baseLease.memoryExtraction
       ? extractionLease(baseLease, baseLease.memoryExtraction)
       : baseLease;
-    if (!token || !lease) {
+    if (!token || !lease || lease.harness === "claude") {
       rejectWebSocketUpgrade(socket, 401, "invalid_gateway_token");
       return;
     }
@@ -1359,10 +1371,14 @@ export class ModelGateway implements ModelGatewayRuntime {
       throw new GatewayHttpError(503, "gateway_unavailable");
     }
     const requestUrl = new URL(request.url ?? "/", "http://127.0.0.1");
+    const countOnly = requestUrl.pathname === "/v1/messages/count_tokens";
+    const claude = countOnly || requestUrl.pathname === "/v1/messages";
+    context.claudeMessages = claude;
+    if (claude) response.setHeader("request-id", context.requestId);
     if (
       request.method !== "POST" ||
-      !RESPONSE_PATHS.has(requestUrl.pathname) ||
-      requestUrl.search !== ""
+      (!claude && !RESPONSE_PATHS.has(requestUrl.pathname)) ||
+      (requestUrl.search !== "" && !(claude && requestUrl.search === "?beta=true"))
     ) {
       throw new GatewayHttpError(404, "not_found");
     }
@@ -1371,7 +1387,8 @@ export class ModelGateway implements ModelGatewayRuntime {
     }
     const token = bearerToken(request.headers.authorization);
     const lease = token ? this.leases.get(token) : undefined;
-    if (!token || !lease) {
+    if (!token || !lease || claude !== (lease.harness === "claude") ||
+        (claude && (!lease.onHarnessUsage || !lease.toolPolicy))) {
       throw new GatewayHttpError(401, "invalid_gateway_token");
     }
     context.conversationId = lease.conversationId;
@@ -1390,27 +1407,28 @@ export class ModelGateway implements ModelGatewayRuntime {
     };
     request.once("aborted", abortOnRequest);
     response.once("close", abortOnResponse);
+    const abortOnRelease = () => upstreamAbort.abort("lease_released");
+    lease.claudeLifetime?.signal.addEventListener("abort", abortOnRelease);
     try {
-      let body = normalizeResponsesRequest(
-        await readJsonRequest(
-          request,
-          this.incomingRequestBodyLimit,
-        ),
-      );
-      const requestedModel = stringValue(body.model);
+      const raw = await readJsonRequest(request, this.incomingRequestBodyLimit);
+      upstreamAbort.controller.signal.throwIfAborted();
+      const requestedModel = stringValue(raw.model);
       let authorizedLease = requestedModel
         ? authorizeModelRequest(
             lease,
             requestedModel,
-            modelTransitionCompactionFromHttpRequest(request.headers, body),
+            claude ? null : modelTransitionCompactionFromHttpRequest(request.headers, raw),
             context.memoryOperation,
           )
         : null;
       if (!authorizedLease) {
         throw new GatewayHttpError(403, "model_not_authorized");
       }
-      body = extractionRequestBody(body, authorizedLease, context.memoryOperation);
-      if (authorizedLease.toolPolicy === "harness-plan") restrictHarnessPlanTools(body);
+      let body = claude
+        ? claudeMessagesRequest(raw, countOnly, lease.toolPolicy === "harness-plan", lease.reasoningEffort)
+        : extractionRequestBody(normalizeResponsesRequest(raw), authorizedLease, context.memoryOperation);
+      if (!body) throw new GatewayHttpError(400, "model_provider_invalid_request");
+      if (!claude && authorizedLease.toolPolicy === "harness-plan") restrictHarnessPlanTools(body);
       if (authorizedLease.toolPolicy === "none") {
         if (authorizedLease.onHarnessUsage && Array.isArray(body.input) &&
           body.input.some(item => !isRecord(item) ||
@@ -1421,6 +1439,12 @@ export class ModelGateway implements ModelGatewayRuntime {
         body.tools = [];
         body.tool_choice = "none";
         delete body.parallel_tool_calls;
+      }
+      if (countOnly) {
+        // The managed protocols have no Anthropic tokenizer. Estimate locally, never run paid inference.
+        if (lease.supportsImageInput === false) omitUnsupportedModelImages(body);
+        writeJson(response, 200, { input_tokens: estimateSerializedTokens(body) });
+        return;
       }
       const masker = this.privacyMaskers.get(token) ?? null;
       if (authorizedLease.privacyMasking && !masker) {
@@ -1508,6 +1532,10 @@ export class ModelGateway implements ModelGatewayRuntime {
           body = withPlaceholderNote(body);
         }
       }
+      if (claude) {
+        await this.forwardClaudeMessages(authorizedLease, lease.model, body, response, upstreamAbort, context, masker);
+        return;
+      }
       if (authorizedLease.protocolMode === "native_responses") {
         await this.forwardNativeResponses(
           authorizedLease,
@@ -1544,9 +1572,68 @@ export class ModelGateway implements ModelGatewayRuntime {
         masker,
       );
     } finally {
+      lease.claudeLifetime?.signal.removeEventListener("abort", abortOnRelease);
       request.off("aborted", abortOnRequest);
       response.off("close", abortOnResponse);
     }
+  }
+
+  private async forwardClaudeMessages(
+    lease: StoredLease,
+    clientModel: string,
+    body: JsonObject,
+    response: ServerResponse,
+    abort: ModelGatewayRequestAbort,
+    context: ModelGatewayRequestContext,
+    masker: PrivacyMasker | null,
+  ): Promise<void> {
+    // Claude only declares ordinary functions. No Codex custom-tool or namespace rewrites apply.
+    const chat = lease.protocolMode === "chat_completions_bridge";
+    const streaming = body.stream === true;
+    const request = chat ? buildChatCompletionRequest(body, streaming) : body;
+    const upstream = await this.callUpstream(
+      lease.upstreamBaseUrl, chat ? "chat/completions" : "responses", lease.apiKey,
+      chat && masker ? withChatPlaceholderNote(request) : request, abort, context,
+    );
+    if (await this.handleUnsuccessfulUpstream(upstream, lease, streaming, response, abort, context)) return;
+    if (!upstream.body) throw new Error("Model provider returned an empty response");
+    const message = new ClaudeMessage(response, context.requestId, clientModel, body);
+    const finish = async (payload: unknown, incomplete: boolean) => {
+      abort.controller.signal.throwIfAborted();
+      if (!isRecord(payload) || !context.harnessTokenUsage) throw new Error("Invalid model response");
+      const result = await message.finish(payload, context.harnessTokenUsage, incomplete);
+      if (result) writeJson(response, 200, result);
+    };
+    const timeout = this.options.upstreamIdleTimeoutMs ?? DEFAULT_UPSTREAM_IDLE_TIMEOUT_MS;
+    if (streaming) await message.start();
+    if (!isEventStream(upstream.headers.get("content-type"))) {
+      const payload = await readJsonResponse(upstream, this.options.requestBodyLimit ?? DEFAULT_REQUEST_BODY_LIMIT, timeout, abort);
+      if (payload.error || (chat && (!Array.isArray(payload.choices) || !payload.choices.length))) {
+        throw new Error("Model provider returned an error");
+      }
+      const result = chat ? chatCompletionToResponse(payload, lease.model) : payload;
+      await this.captureHarnessUsage(lease, body, result, context);
+      await finish(masker ? restoreJsonValue(result, masker) : result, false);
+      return;
+    }
+    const stream = withIdleTimeout(upstream.body, timeout, abort);
+    const events = chat ? chatCompletionStreamToResponses(parseSseStream(stream), lease.model) : responsesEvents(stream);
+    const restorer = masker ? new PrivacyRestorer(masker) : null;
+    for await (const { event, data } of events) {
+      await this.captureHarnessEventUsage(lease, body, data, context, event);
+      if (event === "error" || event === "response.failed" || data.error) throw new Error("Model stream failed");
+      const restored = restorer ? restorer.restoreEvent(event, data) : [{ event, payload: data }];
+      for (const { event: name, payload } of restored) {
+        if (streaming && name === "response.output_text.delta" && typeof payload.delta === "string") {
+          await message.textDelta(payload.delta);
+        }
+        if (name === "response.completed" || name === "response.incomplete") {
+          await finish(payload.response, name === "response.incomplete");
+          return;
+        }
+      }
+    }
+    throw new Error("Model stream closed before completion");
   }
 
   private async requiresGuardedHttp(lease: StoredLease, signal: AbortSignal): Promise<boolean> {
@@ -2172,15 +2259,15 @@ export class ModelGateway implements ModelGatewayRuntime {
         upstreamStatus: upstream.status,
         model: lease.model,
         failureCode,
-        upstreamRequestId:
-          upstream.headers.get("x-request-id") ??
-          upstream.headers.get("request-id"),
+        upstreamRequestId: context.claudeMessages ? undefined :
+          upstream.headers.get("x-request-id") ?? upstream.headers.get("request-id"),
         upstreamErrorCode: contextLengthExceeded
           ? CONTEXT_LENGTH_EXCEEDED
           : spendLimitCode,
       },
       "model provider request failed",
     );
+    if (context.claudeMessages) throw new GatewayHttpError(contextLengthExceeded ? 400 : statusCode, failureCode);
     if (contextLengthExceeded) {
       if (streamRequested) {
         beginSseResponse(response);
@@ -2232,20 +2319,21 @@ export class ModelGateway implements ModelGatewayRuntime {
     context: ModelGatewayRequestContext,
     eventType?: string,
   ): Promise<void> {
-    if (!lease.onHarnessUsage || context.harnessUsageCaptured) return;
+    if (!lease.onHarnessUsage || context.harnessTokenUsage) return;
     const incomplete = eventType === "response.incomplete" || eventType === "response.failed" ||
       completedResponse.status === "incomplete" || completedResponse.status === "failed" ||
       completedResponse.incomplete_details != null;
     const providerUsage = readProviderTokenUsage(completedResponse);
+    const tokenUsage = providerUsage ?? estimateTokenUsage(requestBody, completedResponse);
     await lease.onHarnessUsage({
       request_id: context.requestId,
       model: lease.model,
       measurement_method: providerUsage ? "provider" : "estimated",
-      token_usage: providerUsage ?? estimateTokenUsage(requestBody, completedResponse),
+      token_usage: tokenUsage,
       pricing: lease.pricing,
       observed_at: new Date().toISOString(),
     }, incomplete ? "incomplete" : "completed");
-    context.harnessUsageCaptured = true;
+    context.harnessTokenUsage = tokenUsage;
   }
 
   private async inspectMemoryStream(
@@ -2340,6 +2428,15 @@ export class ModelGateway implements ModelGatewayRuntime {
         },
         "model gateway request failed",
       );
+    }
+    if (context.claudeMessages) {
+      const message = code === CONTEXT_LENGTH_EXCEEDED ? CONTEXT_LENGTH_EXCEEDED_MESSAGE : publicErrorMessage(code);
+      const failure = claudeError(statusCode, code, message, context.requestId);
+      if (!response.headersSent) writeJson(response, statusCode, failure);
+      else if (!response.writableEnded && !response.destroyed) {
+        response.end(`event: error\ndata: ${JSON.stringify(failure)}\n\n`);
+      }
+      return;
     }
     if (response.headersSent) {
       if (
@@ -2791,6 +2888,14 @@ function withIdleTimeout(
       await reader.cancel(reason).catch(() => undefined);
     },
   });
+}
+
+async function* responsesEvents(stream: ReadableStream<Uint8Array>): AsyncGenerator<ResponsesStreamEvent> {
+  for await (const event of parseSseStream(stream)) {
+    if (event.data.trim() === "[DONE]") return;
+    const data = parseJsonObject(event.data);
+    yield { event: event.event ?? stringValue(data.type) ?? "message", data };
+  }
 }
 
 function isEventStream(contentType: string | null): boolean {

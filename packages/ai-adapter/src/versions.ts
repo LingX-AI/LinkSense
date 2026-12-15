@@ -6,11 +6,13 @@ export const AI_HARNESS_VERSIONS = {
     codex: "1.0.211",
     pi: "1.0.212",
     dsh: "1.0.149",
+    claude: "0.3.257",
   },
   runtimes: {
     codex: "0.177.4",
     pi: "1.10.0",
     dsh: "0.2.2-rc.5",
+    claude: "2.1.257",
   },
   agUi: "1.0",
 } as const;

@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { AGENT_RUNTIME_VERSION as version } from "@linksense/ai-adapter/versions"
+import { agentRuntimeVersionSchema } from "@linksense/shared"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { AgentPackages, agentPackageSubpath } from "../src/controller/agent-packages.js"
 import { parseRunnerConfig } from "../src/config.js"
@@ -25,9 +26,10 @@ async function fixture(domain: string = cdn) {
   await mkdir(path.join(root, ".agent-runtime"), { mode: 0o700 })
   await mkdir(path.join(root, "source/bin"), { recursive: true })
   await writeFile(path.join(root, "source/bin/codex"), "fixture", { mode: 0o755 })
+  await writeFile(path.join(root, "source/claude"), "fixture", { mode: 0o755 })
   const archive = execFileSync("tar", ["-czf", "-", "-C", path.join(root, "source"), "."])
   const info = { sha256: createHash("sha256").update(archive).digest("hex"), bytes: archive.length }
-  const platform = { codex: info, pi: info, dsh: info }
+  const platform = { codex: info, pi: info, dsh: info, claude: info }
   const manifest = { ...version, format: 1, files: { amd64: platform, arm64: platform } }
   const envelope = () => {
     const bytes = Buffer.from(JSON.stringify(manifest))
@@ -62,6 +64,41 @@ describe("separate signed Agent downloads", () => {
     await restarted.ensure(version, "codex")
     expect(request).toHaveBeenCalledTimes(2)
     expect(await restarted.installed(version)).toEqual(["codex"])
+  })
+
+  it("installs the signed Claude executable independently of Codex and Pi", async () => {
+    const { store, request, directory } = await fixture()
+    await store.ensure(version, "claude")
+    expect(request.mock.calls.map(([url]) => url.href)).toEqual([
+      cdnBase + "agent-packages.json", cdnBase + "linksense-agent-claude-linux-arm64.tar.gz",
+    ])
+    expect(await store.installed(version)).toEqual(["claude"])
+    expect(await readFile(path.join(directory, "claude/claude"), "utf8")).toBe("fixture")
+  })
+
+  it("loads a three-Agent signed release and rejects Claude before any download", async () => {
+    const { store, request, manifest } = await fixture()
+    const previous = agentRuntimeVersionSchema.parse(JSON.parse(JSON.stringify(
+      { ...version, version: "0.3.0" }, (key, value) => key === "claude" ? undefined : value,
+    )))
+    const { codex, pi, dsh } = manifest.files.arm64
+    const platform = { codex, pi, dsh }
+    const bytes = Buffer.from(JSON.stringify({ ...previous, format: 1, files: { amd64: platform, arm64: platform } }))
+    request.mockResolvedValueOnce(Response.json({
+      manifest: bytes.toString("base64"), signature: sign(null, bytes, keys.privateKey).toString("base64"),
+    }))
+    await store.open(previous)
+    await expect(store.ensure(previous, "claude")).rejects.toThrow("Unknown Agent package")
+    expect(request).not.toHaveBeenCalled()
+    await store.ensure(previous, "codex")
+    expect(await store.installed(previous)).toEqual(["codex"])
+  })
+
+  it("rejects a signed release missing the declared Claude binary", async () => {
+    const { store, manifest } = await fixture()
+    Reflect.deleteProperty(manifest.files.arm64, "claude")
+    await expect(store.ensure(version, "codex")).rejects.toThrow()
+    expect(await store.installed(version)).toEqual([])
   })
 
   it("uses GitHub directly when the Controller was built without a CDN domain", async () => {

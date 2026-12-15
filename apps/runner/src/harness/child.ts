@@ -5,6 +5,7 @@ import { Readable } from "node:stream";
 import type { HarnessV1StreamPart } from "@linksense/ai-adapter";
 import { coreMcpServerKey } from "@linksense/shared";
 
+import { harnessPlanToolNames } from "./plan-tools.js";
 import {
   harnessChildInputSchema,
   harnessNativeHistoryFile,
@@ -117,17 +118,22 @@ try {
         },
       };
   const pi = harness === "pi" ? await import("@linksense/ai-adapter/pi-session") : undefined;
+  const options = {
+    ...sessionInput,
+    ...(coreMcpServers === undefined ? {} : { mcpServers: coreMcpServers }),
+  };
   const { session, model } = pi
-    ? await pi.openPiSession({
-        ...sessionInput,
-        ...(coreMcpServers === undefined ? {} : { mcpServers: coreMcpServers }),
-      })
-    : await (await import("@linksense/ai-adapter/dsh-session")).openDshSession({
-        ...sessionInput,
-        bootstrapDir: bootstrapDir ?? "",
-        ...(toolEnvironment === undefined ? {} : { toolEnvironment }),
-        ...(coreMcpServers === undefined ? {} : { mcpServers: coreMcpServers }),
-      });
+    ? await pi.openPiSession(options)
+    : harness === "claude"
+      ? await (await import("@linksense/ai-adapter/claude-session")).openClaudeSession({
+          ...options,
+          ...(collaborationMode === "plan" ? { planToolNames: [...harnessPlanToolNames] } : {}),
+        })
+      : await (await import("@linksense/ai-adapter/dsh-session")).openDshSession({
+          ...options,
+          bootstrapDir: bootstrapDir ?? "",
+          ...(toolEnvironment === undefined ? {} : { toolEnvironment }),
+        });
   if (startupProbe) {
     // A rejected probe destruction is reported as-is; retrying it would mask
     // the first failure and attempt to destroy the same session twice.

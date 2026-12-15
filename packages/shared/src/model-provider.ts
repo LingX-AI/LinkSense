@@ -1,5 +1,6 @@
 import { z } from "zod"
 
+import type { AlternativeAiHarness } from "./ai-harness.js"
 import {
   modelTokenPricingSchema,
   modelTokenPricePerMillionSchema,
@@ -35,13 +36,17 @@ export type ModelReasoningProfile = {
   default_reasoning_effort: ReasoningEffortValue
 }
 
-/** Pi and DSH use the configured model's profile within their native limits. */
-export function alternativeHarnessReasoningProfile(profile: ModelReasoningProfile): {
+/** Intersect the configured model's profile with the selected Agent's limits. */
+export function alternativeHarnessReasoningProfile(
+  profile: ModelReasoningProfile,
+  harness?: AlternativeAiHarness
+): {
   supported_reasoning_efforts: ReasoningEffortValue[]
   default_reasoning_effort: ReasoningEffortValue
 } | null {
   const supported: ReasoningEffortValue[] = reasoningEffortValues.filter(
-    (effort) => effort !== "ultra" && profile.supported_reasoning_efforts.includes(effort),
+    (effort) => effort !== "ultra" && !(harness === "claude" && effort === "minimal") &&
+      profile.supported_reasoning_efforts.includes(effort),
   )
   const highest = supported[supported.length - 1]
   if (!highest) return null
@@ -536,11 +541,12 @@ export const modelPreferenceSchema = z.strictObject({
 })
 
 export function modelPreferenceForAlternativeHarness(
-  preference: ModelPreference
+  preference: ModelPreference,
+  harness?: AlternativeAiHarness
 ): ModelPreference {
   const models = preference.models.flatMap((model) => {
     if (!model.enabled) return []
-    const profile = alternativeHarnessReasoningProfile(model)
+    const profile = alternativeHarnessReasoningProfile(model, harness)
     return profile ? [{ ...model, ...profile }] : []
   })
   const defaultModel = models.find((model) => model.id === preference.default_model)

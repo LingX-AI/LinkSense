@@ -11,6 +11,7 @@ export {
   writeDshBootstrap,
   type DshHarnessSettings,
 } from "./dsh.js";
+export { createClaude, openClaudeSession, type ClaudeHarnessSettings } from "./claude-session.js";
 export { openDshSession } from "./dsh-session.js";
 export {
   createCodex,

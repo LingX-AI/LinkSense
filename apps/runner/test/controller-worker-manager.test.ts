@@ -1843,7 +1843,7 @@ describe("controller worker lifecycle", () => {
     manager.configureRuntimeImages({ image: "test", revision: "1" }, undefined, current)
     await manager.initialize()
     const status = () => manager.health({ includeAiHarnesses: true })
-    expect((await status()).body).toMatchObject({ available_ai_harnesses: [], downloadable_ai_harnesses: ["codex", "pi", "dsh"] })
+    expect((await status()).body).toMatchObject({ available_ai_harnesses: [], downloadable_ai_harnesses: ["codex", "pi", "dsh", "claude"] })
     expect(packages.ensure).not.toHaveBeenCalled()
     expect(manager.prepareAgentPackage("pi", true)).toEqual({ status: "preparing" })
     await vi.waitFor(() => expect(manager.prepareAgentPackage("pi", false)).toEqual({ status: "failed", error: "verification_failed" }))
@@ -1857,7 +1857,7 @@ describe("controller worker lifecycle", () => {
     await vi.waitFor(() => expect(manager.prepareAgentPackage("pi", false)).toEqual({ status: "ready" }))
     expect(packages.ensure).toHaveBeenCalledTimes(3)
     expect(packages.ensure).toHaveBeenCalledWith(current, "pi")
-    expect((await status()).body).toMatchObject({ available_ai_harnesses: ["pi"], downloadable_ai_harnesses: ["codex", "dsh"] })
+    expect((await status()).body).toMatchObject({ available_ai_harnesses: ["pi"], downloadable_ai_harnesses: ["codex", "dsh", "claude"] })
     packages.installed.mockResolvedValue(["pi"])
     const next = { ...current, version: "1.2.4" }
     transport.harnessAvailability = { ...stateHealth({}), runtime_version: next, available_ai_harnesses: ["pi"] }
@@ -2050,7 +2050,7 @@ describe("Agent Runtime worker cutover", () => {
   }
   const ready = {
     ...stateHealth({ modelCatalog: candidateCatalog }),
-    available_ai_harnesses: ["codex", "pi", "dsh"],
+    available_ai_harnesses: ["codex", "pi", "dsh", "claude"],
     runtime_version: expected,
   }
 

@@ -456,7 +456,7 @@ export class ModelProviderSettingsService
     if (stored.revision !== expectedRevision) throw new AppError("CONFLICT")
     const runtime = findManagedRuntime(stored, stored.defaultModel, "chat")
     if (!runtime?.model.enabled || runtime.model.kind !== "chat" ||
-        (harness !== "codex" && !alternativeHarnessReasoningProfile(runtime.model))) {
+        (harness !== "codex" && !alternativeHarnessReasoningProfile(runtime.model, harness))) {
       throw new AppError("MODEL_SELECTION_INVALID")
     }
     const { channel, model } = runtime
@@ -1964,10 +1964,10 @@ function resolveSelection(
     models.find((model) => model.enabled && model.id === stored.defaultModel)
   if (!selected) throw new Error("configured default model is unavailable")
   const parsedEffort = reasoningEffortSchema.safeParse(preferredReasoningEffort)
-  const profile = alternativeHarness ? alternativeHarnessReasoningProfile(selected) : selected
+  const profile = alternativeHarness ? alternativeHarnessReasoningProfile(selected, alternativeHarness) : selected
   if (!profile) {
     const fallback = models.find((model) => model.enabled && model.id === stored.defaultModel)
-    const fallbackProfile = fallback && alternativeHarnessReasoningProfile(fallback)
+    const fallbackProfile = fallback && alternativeHarnessReasoningProfile(fallback, alternativeHarness)
     if (!fallback || !fallbackProfile) throw new AppError("MODEL_SELECTION_INVALID")
     return { model: fallback.id, reasoningEffort: fallbackProfile.default_reasoning_effort }
   }
@@ -1989,7 +1989,7 @@ function resolveSelectedReasoningEffort(
   const model = conversationModels(stored).find(
     (candidate) => candidate.enabled && candidate.id === modelId
   )
-  const profile = model && (alternativeHarness ? alternativeHarnessReasoningProfile(model) : model)
+  const profile = model && (alternativeHarness ? alternativeHarnessReasoningProfile(model, alternativeHarness) : model)
   if (profile?.supported_reasoning_efforts.includes(reasoningEffort)) return reasoningEffort
   if (model && profile && (
     model.supported_reasoning_efforts.includes(reasoningEffort) ||

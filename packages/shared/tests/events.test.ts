@@ -57,7 +57,7 @@ describe("non-Codex harness turn events", () => {
     payload: { schema_version: 1, item_id: "item-1", delta: "Hello" },
   };
 
-  it.each(["pi", "dsh"])("admits %s text and terminal events in a delivery batch", (harness) => {
+  it.each(["pi", "dsh", "claude"])("admits %s text and terminal events in a delivery batch", (harness) => {
     const events = [
       { ...delta, harness },
       { ...base, harness, eventType: "conversation.message.completed", payload: { schema_version: 1, item_id: "item-1", text: "Hello" } },
@@ -70,6 +70,7 @@ describe("non-Codex harness turn events", () => {
   it("rejects Codex identity, non-local ids, raw data, and unbounded text", () => {
     for (const input of [
       { ...delta, harness: "codex" },
+      { ...delta, harness: "claude-code" },
       { ...delta, threadId: "native-thread" },
       { ...delta, turnId: "native-turn" },
       { ...delta, runtimeGeneration: "stale-generation" },
@@ -85,10 +86,11 @@ describe("non-Codex harness turn events", () => {
   it("only offers native session controls exposed by the selected adapter", () => {
     expect(aiHarnessCapabilities("codex")).toEqual({ plan: "native", goal: "native", compact: "native", steer: "native" });
     expect(aiHarnessCapabilities("pi")).toEqual({ plan: "managed", goal: "managed", compact: "native", steer: "native" });
+    expect(aiHarnessCapabilities("claude")).toEqual({ plan: "managed", goal: "managed", compact: "unsupported", steer: "unsupported" });
     expect(aiHarnessCapabilities("dsh")).toEqual({ plan: "native", goal: "native", compact: "unsupported", steer: "unsupported" });
   });
 
-  it.each(["pi", "dsh"])("restricts %s goal outcomes to successful rounds", (harness) => {
+  it.each(["pi", "dsh", "claude"])("restricts %s goal outcomes to successful rounds", (harness) => {
     const event = (turn_status: string, goal_outcome: string) => ({
       ...base, harness, eventType: "conversation.status.changed",
       payload: { schema_version: 1, turn_status, goal_outcome },
@@ -111,6 +113,7 @@ describe("non-Codex harness turn events", () => {
     }
     for (const invalid of [
       { ...event, harness: "dsh", payload },
+      { ...event, harness: "claude", payload },
       { ...event, payload: { ...payload, turn_status: "failed" } },
       { ...event, payload: { ...payload, turn_status: "interrupted" } },
       { ...event, payload: { ...payload, goal_outcome: "complete" } },

@@ -1884,6 +1884,7 @@ describe("ModelProviderSettingsService", () => {
   it.each([
     ["pi", "high", "high"],
     ["dsh", "ultra", "max"],
+    ["claude", "ultra", "max"],
   ] as const)("resolves the effective effort for %s without rewriting a saved ultra preference", async (harness, defaultEffort, expected) => {
     const database = inMemoryDatabase()
     database.addConversation(CONVERSATION_A_ID)
@@ -1911,6 +1912,53 @@ describe("ModelProviderSettingsService", () => {
     await expect(service.resolveRuntime(USER_ID, CONVERSATION_A_ID))
       .resolves.toMatchObject({ model: "configured-model", reasoningEffort: "ultra" })
     expect(database.userState()).toEqual({ preferredModel: "configured-model", preferredReasoningEffort: "ultra" })
+  })
+
+  it("probes the exact configured model for Claude only when it has a supported effort", async () => {
+    const database = inMemoryDatabase()
+    const probe: ModelProviderProbeClient = {
+      discover: vi.fn(),
+      detectProtocol: vi.fn(),
+      testConnection: vi.fn(async () => ({ status: "success" as const, model_id: "team/alias" })),
+    }
+    const service = new ModelProviderSettingsService(database.prisma, testConfig(), noModelMetadata, probe)
+    await expect(service.testInitialSetupModel({}, 0, "claude"))
+      .rejects.toMatchObject({ code: "MODEL_PROVIDER_NOT_CONFIGURED" })
+    const providers = [provider(
+      "provider-a", "https://models.example.test/v1",
+      [model("minimal-only", ["minimal"], "minimal"), model("team/alias", ["medium"], "medium")],
+      "native_responses", "provider-secret",
+    )]
+    await service.update(ACTOR_ID, { expected_revision: 0, providers, default_model: "minimal-only" }, {})
+    await expect(service.testInitialSetupModel(database.settingsJson(), 1, "claude"))
+      .rejects.toMatchObject({ code: "MODEL_SELECTION_INVALID" })
+    expect(probe.testConnection).not.toHaveBeenCalled()
+    await service.update(ACTOR_ID, { expected_revision: 1, providers, default_model: "team/alias" }, {})
+    await service.testInitialSetupModel(database.settingsJson(), 2, "claude")
+    expect(probe.testConnection).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ model_id: "team/alias", kind: "chat" })
+    )
+  })
+
+  it("excludes minimal from Claude without altering Pi or the saved preference", async () => {
+    const database = inMemoryDatabase()
+    const service = new ModelProviderSettingsService(database.prisma, testConfig(), noModelMetadata)
+    await service.update(ACTOR_ID, {
+      expected_revision: 0,
+      providers: [provider(
+        "provider-a", "https://models.example.test/v1",
+        [model("minimal-only", ["minimal"], "minimal"), model("default", ["minimal", "low"], "minimal")],
+        "native_responses", "provider-secret",
+      )],
+      default_model: "default",
+    }, {})
+    await service.updatePreference(USER_ID, { selected_model: "minimal-only", selected_reasoning_effort: "minimal" }, {})
+    await expect(service.resolveRuntime(USER_ID, undefined, "claude"))
+      .resolves.toMatchObject({ model: "default", reasoningEffort: "low" })
+    await expect(service.resolveRuntimeForSelection("minimal-only", "minimal", "requested", "claude"))
+      .rejects.toMatchObject({ code: "MODEL_SELECTION_INVALID" })
+    await expect(service.resolveRuntime(USER_ID, undefined, "pi"))
+      .resolves.toMatchObject({ model: "minimal-only", reasoningEffort: "minimal" })
   })
 
   it("uses the configured default when a preferred model has no effort supported by the Agent", async () => {

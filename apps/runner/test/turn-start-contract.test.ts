@@ -73,6 +73,7 @@ describe("turn-start contract diagnostics", () => {
     expect(startTurnBodySchema.safeParse(pi).success).toBe(true);
     for (const candidate of [
       { ...pi, harness: "dsh" },
+      { ...pi, harness: "claude" },
       { ...pi, codexThreadId: "thread-native-1" },
       { ...pi, collaborationMode: "plan" },
       { ...pi, goal: { objective: "compact" } },
@@ -146,7 +147,7 @@ describe("turn-start contract diagnostics", () => {
     },
   );
 
-  it.each(["pi", "dsh"])("accepts application development instructions for %s without enabling native-only context", (harness) => {
+  it.each(["pi", "dsh", "claude"])("accepts application development instructions for %s without enabling native-only context", (harness) => {
     const body = {
       harness,
       ownerId: "01900000-0000-7000-8000-000000000002",
@@ -173,6 +174,9 @@ describe("turn-start contract diagnostics", () => {
       },
     };
     expect(startTurnBodySchema.safeParse(body).success).toBe(true);
+    expect(startTurnBodySchema.safeParse({ ...body, reasoningEffort: "max" }).success).toBe(true);
+    expect(startTurnBodySchema.safeParse({ ...body, reasoningEffort: "ultra" }).success).toBe(false);
+    expect(startTurnBodySchema.safeParse({ ...body, reasoningEffort: "minimal" }).success).toBe(harness !== "claude");
     expect(startTurnBodySchema.safeParse({
       ...body, context: { ...body.context, automationExecution: true },
     }).success).toBe(false);

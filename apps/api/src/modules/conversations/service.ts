@@ -1,6 +1,7 @@
 import {
   aiHarnessCapabilities,
   aiHarnessKindSchema,
+  alternativeAiHarnessSchema,
   DEFAULT_AI_HARNESS,
   DEFAULT_WORKER_READY_TIMEOUT_SECONDS,
   workerColdStartTimeoutMs,
@@ -2465,7 +2466,7 @@ export class ConversationService {
             WHERE message.conversation_id = c.id
               AND message_turn.conversation_id = c.id
               AND (message_turn.codex_thread_id = c.codex_thread_id OR
-                (c.ai_harness IN ('pi', 'dsh') AND message_turn.codex_thread_id IS NULL AND message_turn.codex_turn_id IS NULL))
+                (c.ai_harness IN (${Prisma.join(alternativeAiHarnessSchema.options)}) AND message_turn.codex_thread_id IS NULL AND message_turn.codex_turn_id IS NULL))
               AND message.content_text NOT LIKE '[LinkSense presentation annotation]%'
               AND NOT (
                 message.content_text LIKE '用户要求：%'
@@ -2504,7 +2505,7 @@ export class ConversationService {
                   WHERE file_turn.id = file.turn_id
                     AND file_turn.conversation_id = c.id
                     AND (file_turn.codex_thread_id = c.codex_thread_id OR
-                      (c.ai_harness IN ('pi', 'dsh') AND file_turn.codex_thread_id IS NULL AND file_turn.codex_turn_id IS NULL))
+                      (c.ai_harness IN (${Prisma.join(alternativeAiHarnessSchema.options)}) AND file_turn.codex_thread_id IS NULL AND file_turn.codex_turn_id IS NULL))
                 )
               )
               AND strpos(lower(file.filename), lower(${input.search})) > 0
@@ -2513,7 +2514,7 @@ export class ConversationService {
             SELECT 1 FROM conversation_turns AS turn
             WHERE turn.conversation_id = c.id
               AND (turn.codex_thread_id = c.codex_thread_id OR
-                (c.ai_harness IN ('pi', 'dsh') AND turn.codex_thread_id IS NULL AND turn.codex_turn_id IS NULL))
+                (c.ai_harness IN (${Prisma.join(alternativeAiHarnessSchema.options)}) AND turn.codex_thread_id IS NULL AND turn.codex_turn_id IS NULL))
               AND (
                 strpos(lower(coalesce(turn.error_code, '')), lower(${input.search})) > 0
                 OR strpos(lower(coalesce(turn.error_message, '')), lower(${input.search})) > 0
@@ -2529,7 +2530,7 @@ export class ConversationService {
                   WHERE event_turn.id = event.turn_id
                     AND event_turn.conversation_id = c.id
                     AND (event_turn.codex_thread_id = c.codex_thread_id OR
-                      (c.ai_harness IN ('pi', 'dsh') AND event_turn.codex_thread_id IS NULL AND event_turn.codex_turn_id IS NULL))
+                      (c.ai_harness IN (${Prisma.join(alternativeAiHarnessSchema.options)}) AND event_turn.codex_thread_id IS NULL AND event_turn.codex_turn_id IS NULL))
                 )
               )
               AND event.event_type IN (
@@ -6154,7 +6155,7 @@ export class ConversationService {
     }
     let interrupt: RunnerTurnInterruptResult;
     if (isAlternativeConversation(conversation) && turn.codexTurnId === null && turn.codexThreadId === null) {
-      // A Pi/DSH turn has no native thread; only its durable start operation can be fenced.
+      // A non-Codex turn has no native thread; only its durable start operation can be fenced.
       interrupt = await this.runner.interruptStartOperation(
         conversationId,
         turn.id,
@@ -10355,7 +10356,7 @@ export class ConversationService {
           );
         } catch (error) {
           if ("harness" in startedTurn) {
-            // A Pi/DSH turn has no native thread to reconcile, and reconciling
+            // A non-Codex turn has no native thread to reconcile, and reconciling
             // would send Codex-scoped capabilities, environment, and provider
             // credentials to a runtime that must not receive them.
             projection = await this.persistStartProjection(
@@ -11804,7 +11805,7 @@ function buildRunnerStartInputFromIntent(
   const instructions = intent.aiHarness === "codex" ? turnInstructionsForIntent(intent) : intent.developmentInstructions;
   const modelProvider = { ...modelRuntime.provider };
   if (intent.aiHarness !== "codex") delete modelProvider.memoryExtraction;
-  // Pi and DSH execute LinkSense's core tools but not Codex-native plugins or
+  // Alternative Agents execute LinkSense's core tools but not Codex-native plugins or
   // personal MCP servers; their credentials never reach these runtimes.
   const harnessScoped = intent.aiHarness !== "codex";
   if (harnessScoped && intent.planReviewAction === "implement" && !intent.approvedPlanText) {

@@ -8,6 +8,7 @@ import {
 } from "@ai-sdk/harness-pi";
 import type { AiHarnessKind } from "@linksense/shared";
 
+import { createClaude, type ClaudeHarnessSettings } from "./claude-session.js";
 import { createDsh, type DshHarnessSettings } from "./dsh.js";
 import { AI_HARNESS_VERSIONS } from "./versions.js";
 
@@ -15,12 +16,13 @@ type CodexHarness = ReturnType<typeof createVercelCodex>;
 type PiHarness = ReturnType<typeof createVercelPi>;
 type DshHarness = ReturnType<typeof createDsh>;
 
-export type AiHarness = CodexHarness | PiHarness | DshHarness;
+export type AiHarness = CodexHarness | PiHarness | DshHarness | ReturnType<typeof createClaude>;
 
 export type AiHarnessSettings = {
   codex: CodexHarnessSettings;
   pi: PiHarnessSettings;
   dsh: DshHarnessSettings;
+  claude: ClaudeHarnessSettings;
 };
 
 export function createCodex(
@@ -63,6 +65,8 @@ export function createHarness<K extends AiHarnessKind>(
       return createCodex(settings as CodexHarnessSettings);
     case "pi":
       return createPi(settings as PiHarnessSettings);
+    case "claude":
+      return createClaude(settings as ClaudeHarnessSettings);
     case "dsh":
       return createDsh(settings as DshHarnessSettings);
   }

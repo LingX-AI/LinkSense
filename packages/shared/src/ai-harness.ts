@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-export const AI_HARNESS_KINDS = ["codex", "pi", "dsh"] as const;
+export const AI_HARNESS_KINDS = ["codex", "pi", "dsh", "claude"] as const;
 export const DEFAULT_AI_HARNESS = "codex";
 export const aiHarnessKindSchema = z.enum(AI_HARNESS_KINDS);
 export const alternativeAiHarnessSchema = aiHarnessKindSchema.exclude(["codex"]);
@@ -23,6 +23,7 @@ const capabilities: Record<AiHarnessKind, AiHarnessCapabilities> = {
   codex: { plan: "native", goal: "native", steer: "native", compact: "native" },
   pi: { plan: "managed", goal: "managed", steer: "native", compact: "native" },
   dsh: { plan: "native", goal: "native", steer: "unsupported", compact: "unsupported" },
+  claude: { plan: "managed", goal: "managed", steer: "unsupported", compact: "unsupported" },
 };
 
 export function aiHarnessCapabilities(harness: AiHarnessKind): AiHarnessCapabilities {

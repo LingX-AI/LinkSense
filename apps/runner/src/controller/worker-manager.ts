@@ -14,11 +14,10 @@ import { isDeepStrictEqual } from "node:util"
 import type { Logger } from "pino"
 import { AGENT_RUNTIME_VERSION } from "@linksense/ai-adapter/versions"
 import { IncompatibleRuntime, InvalidRuntimeSignature } from "./agent-runtime-images.js"
-import type { AgentPackages } from "./agent-packages.js"
+import { runtimeHarnesses, type AgentPackages } from "./agent-packages.js"
 import { z } from "zod"
 
 import {
-  AI_HARNESS_KINDS,
   agentRuntimeVersionSchema,
   aiHarnessKindSchema,
   DEFAULT_AI_HARNESS,
@@ -200,7 +199,7 @@ export class WorkerManager {
     if (!this.provider.configureRuntimeImages) throw new Error("Runtime updates require a Docker worker")
     this.verifiedRuntime = undefined
     const packages = this.options.packages
-    const required = packages ? await packages.installed(this.activeRuntime) : AI_HARNESS_KINDS
+    const required = packages ? await packages.installed(this.activeRuntime) : runtimeHarnesses(expected)
     if (packages) {
       await packages.open(expected)
       for (const kind of required) await packages.ensure(expected, kind)
@@ -827,7 +826,7 @@ export class WorkerManager {
       ai_harness: this.config.LINKSENSE_AI_HARNESS,
       available_ai_harnesses: available ? this.availableHarnesses : [],
       ...(available && this.options.packages ? {
-        downloadable_ai_harnesses: AI_HARNESS_KINDS.filter(kind => !this.availableHarnesses.includes(kind)),
+        downloadable_ai_harnesses: runtimeHarnesses(this.activeRuntime).filter(kind => !this.availableHarnesses.includes(kind)),
       } : {}),
       turn_start_contract_version: TURN_START_CONTRACT_VERSION,
       checked_at: checkedAt,
@@ -1403,7 +1402,7 @@ function acquireWorkerRequest(worker: ManagedWorker): ManagedWorker {
 }
 
 function assertRuntimeHealth(health: WorkerHealth | undefined, expected: AgentRuntimeVersion,
-  required: readonly AiHarnessKind[] = AI_HARNESS_KINDS): asserts health is WorkerHealth {
+  required: readonly AiHarnessKind[] = runtimeHarnesses(expected)): asserts health is WorkerHealth {
   const version = agentRuntimeVersionSchema.safeParse(health?.runtime_version)
   if (
     !health || health.status !== "available" || health.workspace.status !== "available" ||

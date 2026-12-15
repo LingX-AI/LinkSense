@@ -229,12 +229,13 @@ describe("default AI harness settings", () => {
   it.each([
     [{ system_initialized: true }, "codex"],
     [{ system_initialized: true, default_ai_harness: "dsh" }, "dsh"],
+    [{ system_initialized: true, default_ai_harness: "claude" }, "claude"],
     [pendingSetup, null],
     [{ system_initialized: true, default_ai_harness_selection_required: true }, null],
     [{ system_initialized: false }, null],
   ] as const)("prepares only a previously installed default on startup for %o", async (initial, expected) => {
     const { service, health, runnerHealth, prepareAgentPackage } = fixture(initial)
-    health.mockResolvedValue({ ...runnerHealth, available_ai_harnesses: [], downloadable_ai_harnesses: ["codex", "pi", "dsh"] })
+    health.mockResolvedValue({ ...runnerHealth, available_ai_harnesses: [], downloadable_ai_harnesses: ["codex", "pi", "dsh", "claude"] })
     await service().prepareInstalledAgent()
     if (expected) expect(prepareAgentPackage).toHaveBeenCalledWith({ harness: expected, start: true })
     else expect(prepareAgentPackage).not.toHaveBeenCalled()
@@ -242,10 +243,11 @@ describe("default AI harness settings", () => {
 
   it("lists downloadable Agents separately and refuses to select an unverified package", async () => {
     const { service, runnerHealth, health, systemSetting } = fixture()
-    health.mockResolvedValue({ ...runnerHealth, available_ai_harnesses: [], downloadable_ai_harnesses: ["codex", "pi", "dsh"] })
+    health.mockResolvedValue({ ...runnerHealth, available_ai_harnesses: [], downloadable_ai_harnesses: ["codex", "pi", "dsh", "claude"] })
     await expect(service().getAiHarnessSettings()).resolves.toMatchObject({
-      available: [], downloadable: ["codex", "pi", "dsh"],
+      available: [], downloadable: ["codex", "pi", "dsh", "claude"],
     })
+    await expect(service().selectAiHarness(actorId, "claude", {})).rejects.toMatchObject({ code: "AI_HARNESS_UNSUPPORTED" })
     await expect(service().selectAiHarness(actorId, "dsh", {})).rejects.toMatchObject({ code: "AI_HARNESS_UNSUPPORTED" })
     expect(systemSetting.upsert).not.toHaveBeenCalled()
   })
@@ -261,7 +263,7 @@ describe("default AI harness settings", () => {
     expect(fresh.health).toHaveBeenCalledWith({ includeResourceUsage: false, includeAiHarnesses: true })
 
     const upgraded = fixture({ system_initialized: true, organization_display_name: "Example" })
-    for (const harness of ["codex", "pi", "dsh"] as const) {
+    for (const harness of ["codex", "pi", "dsh", "claude"] as const) {
       const service = upgraded.service(testConfig({ NODE_ENV: "production", LINKSENSE_AI_HARNESS: harness }))
       await expect(service.resolveDefaultAiHarness()).resolves.toBe(harness)
       await expect(service.bootstrap()).resolves.toMatchObject({
@@ -292,6 +294,20 @@ describe("default AI harness settings", () => {
     await expect(service.bootstrap()).resolves.toMatchObject({ ai_harness: "pi", default_ai_harness_inherited: true })
     await service.selectAiHarness(actorId, "pi", {})
     await expect(service.bootstrap()).resolves.toMatchObject({ ai_harness: "pi", default_ai_harness_inherited: false })
+  })
+
+  it("keeps the saved Claude selection when a previous runtime is active and refuses unverified packages", async () => {
+    const state = fixture({ system_initialized: true, default_ai_harness: "pi" })
+    const service = state.service()
+    await expect(service.selectAiHarness(actorId, "claude", {})).rejects.toMatchObject({ code: "AI_HARNESS_UNSUPPORTED" })
+    expect(state.systemSetting.upsert).not.toHaveBeenCalled()
+    state.health.mockResolvedValueOnce({ ...state.runnerHealth, available_ai_harnesses: ["pi", "claude"] })
+    await expect(service.selectAiHarness(actorId, "claude", {})).resolves.toMatchObject({ selected: "claude", effective: "claude" })
+    expect(sanitizeAuditMetadata("default_ai_harness_selected", { harness: "claude", extra: "other" })).toEqual({ harness: "claude" })
+    const restarted = state.service()
+    await expect(restarted.bootstrap()).resolves.toMatchObject({ ai_harness: "claude", default_ai_harness_inherited: false })
+    await expect(restarted.getAiHarnessSettings()).resolves.toMatchObject({ selected: "claude", effective: "claude", available: state.available })
+    await expect(restarted.resolveDefaultAiHarness()).resolves.toBe("claude")
   })
 
   it("serializes concurrent changes and lets the administrator switch again", async () => {
