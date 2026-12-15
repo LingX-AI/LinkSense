@@ -1,22 +1,23 @@
-# LinkSense terminal manager preview
+# LinkSense terminal installer
+
+On a [supported host](HOST-ADAPTATION.md) with Docker, run this command in an interactive terminal.
+
+```sh
+curl -fsSL https://linksense.org/manager/install.sh | sh
+```
+
+The launcher downloads only the package for your system, checks its SHA-256
+and opens the menu. On Linux, it uses sudo for a regular user's interactive
+session. On macOS, run it as your Docker Desktop user. Choose Core or Full
+and review the checks before confirming. Press `q` to leave the menu.
 
 The manager is a single Go executable for Linux and macOS on AMD64 and ARM64.
 Bubble Tea handles terminal input and output. The executable embeds this
 directory's installer, host helpers and CLI, so interactive and scripted runs
 use the same validation, locks, backups, checkpoints and readiness checks.
-The current public installation commands are unchanged.
+The existing [shell commands](../../Install.md) remain available for automation.
 
-## Try the preview
-
-Verify the archive against a trusted SHA-256 before extracting it into a new
-directory. Follow the [host prerequisites](HOST-ADAPTATION.md). Run the
-manager as your Docker Desktop user on macOS. On Linux, run the verified
-executable with `sudo` for host operations.
-
-```sh
-./linksense-manager --lang zh-CN
-./linksense-manager --help
-```
+## Install and manage
 
 Select Core or Full with the arrow keys and Enter. Review the version, port,
 memory, free disk and missing images. Press Esc to return. On Linux the
@@ -39,6 +40,24 @@ operations, wait for completion.
 After a failure, use `r` to retry or Esc to return. Use Resume for an interrupted
 operation. Conflicting or absent checkpoints stop recovery. Use `linksense
 address` and, in a private terminal, `linksense credential` after installation.
+
+## Download the executable directly
+
+| Platform | Intel or AMD (x86-64) | ARM64 |
+| --- | --- | --- |
+| Linux | [AMD64](https://linksense.org/manager/dd7f82fade823d01c1fc9562bae9852038b2a60428058fe0af34f19d4d2dd8d1/linksense-manager-linux-amd64.tar.gz) | [ARM64](https://linksense.org/manager/dd7f82fade823d01c1fc9562bae9852038b2a60428058fe0af34f19d4d2dd8d1/linksense-manager-linux-arm64.tar.gz) |
+| macOS | [Intel](https://linksense.org/manager/dd7f82fade823d01c1fc9562bae9852038b2a60428058fe0af34f19d4d2dd8d1/linksense-manager-darwin-amd64.tar.gz) | [Apple silicon](https://linksense.org/manager/dd7f82fade823d01c1fc9562bae9852038b2a60428058fe0af34f19d4d2dd8d1/linksense-manager-darwin-arm64.tar.gz) |
+
+The one-line command trusts the HTTPS origin for the launcher. To check the
+files independently, use the digests below from a trusted copy of this repository.
+Verify [SHA256SUMS](https://linksense.org/manager/dd7f82fade823d01c1fc9562bae9852038b2a60428058fe0af34f19d4d2dd8d1/SHA256SUMS) first, then check the archive against its
+entry before extracting into a new directory. Run `./linksense-manager --help`
+to see available commands. Linux host operations require root privileges.
+
+| File | SHA-256 |
+| --- | --- |
+| SHA256SUMS | `dd7f82fade823d01c1fc9562bae9852038b2a60428058fe0af34f19d4d2dd8d1` |
+| [Pinned launcher](https://linksense.org/manager/dd7f82fade823d01c1fc9562bae9852038b2a60428058fe0af34f19d4d2dd8d1/install-manager.sh) | `31f570d0d245a01ea8e6bff3ed424dbcf609fbd8463000da3271161ae2b97f9a` |
 
 ## Noninteractive use
 
@@ -72,27 +91,16 @@ The packaging step runs offline and requires a new output directory.
 
 ```sh
 (cd deploy/release && GOTOOLCHAIN=go1.26.12 go mod download)
-scripts/package-install-manager.sh ./manager-preview
+scripts/package-install-manager.sh ./manager-packages
+node scripts/prepare-manager-bootstrap.mjs ./manager-packages
 ```
 
-1. Validate the four archives and their license notices. Have the signing
-   service sign the exact bytes of `SHA256SUMS` with SHA-256 and a P-256 or
-   RSA key of at least 2048 bits. Place the binary detached signature in
-   `manager-preview/SHA256SUMS.sig`. Keep the private key outside the build.
-2. Run `node scripts/prepare-manager-bootstrap.mjs ./manager-preview public.pem`
-   with the trusted SPKI public key. The script verifies the signature and
-   every archive before writing `install-manager.sh`. It prints the SHA-256
-   of the list as `root` and of the launcher as `bootstrap`.
-3. For a distribution test, serve the archives, checksum list, signature
-   and launcher under `/manager/<root>/` on an isolated HTTPS origin. Pin the
-   launcher's digest through an independent trusted channel before running
-   it. A digest obtained only from the same mirror cannot authenticate it.
-   Set `LINKSENSE_MANAGER_ORIGIN` to the test origin. The launcher uses curl,
-   OpenSSL and tar to fetch and verify only the local platform's executable.
-
-The proposed default is `https://linksense.org/manager/<root>/`. This repository
-does not provision that path. Manager downloads are independent of release
-assets (`LINKSENSE_RELEASE_BASE_URL`), container mirrors and tokenizer files.
+The generator checks all four archives against `SHA256SUMS` and writes
+`install-manager.sh`. It prints the SHA-256 of the list as `root` and of the
+launcher as `bootstrap`. Verify the license notices and publish only the
+archives, checksum list and launcher to the [static download route](../../docs/development/linksense-org-mirrors.md).
+For a distribution test, set `LINKSENSE_MANAGER_ORIGIN` to the HTTPS test origin.
+The launcher uses curl, tar and either sha256sum or shasum.
 
 ## Verify a candidate
 

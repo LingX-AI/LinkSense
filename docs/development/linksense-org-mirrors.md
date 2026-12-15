@@ -1,11 +1,8 @@
 # linksense.org download mirrors
 
-LinkSense runs two China-friendly download routes on `https://linksense.org`
-for artifacts that otherwise come from GitHub or HuggingFace. Both routes only
-change where bytes come from; the installer keeps its existing verification
-(`--check-network` still inspects the same pinned commit paths, release
-resources are checked against the manifest SHA-256, and tokenizer files are
-checked against their pinned SHA-256).
+LinkSense hosts the terminal installer on `https://linksense.org` alongside
+the GitHub raw proxy and the Hugging Face tokenizer mirror. The shell installer
+still checks release resources and tokenizer files against their pinned hashes.
 
 The server-side configuration and sync scripts live on the linksense.org host,
 outside this repository. This page records what exists so maintainers can find
@@ -72,10 +69,19 @@ curl -fsSL "https://linksense.org/hf/Qwen/Qwen3-Embedding-4B/resolve/$rev/tokeni
 The second command must match `TOKENIZER_FILE_<n>_SHA256` for
 `tokenizer.json` in the published `release-manifest.env`.
 
+## Terminal installer `/manager/`
+
+The [terminal installer](../../deploy/release/MANAGER.md) downloads one platform
+archive from the same static root as the tokenizer mirror. Publish the four
+archives, `SHA256SUMS` and `install-manager.sh` under `/manager/<root>/`,
+where `<root>` is the SHA-256 of `SHA256SUMS`. Keep these paths immutable.
+After verifying the downloads, atomically copy the launcher to
+`/manager/install.sh` and update the links and digests in the installer guide.
+The stable path revalidates on every request. This route does not change
+where the installer obtains product releases, images or tokenizers.
+
 ## Related documentation
 
-- [Terminal manager preview and signed download testing](../../deploy/release/MANAGER.md)
-  describes the proposed `/manager/` path. It is separate from the live routes above.
 - [Host adaptation and network troubleshooting](../../deploy/release/HOST-ADAPTATION.md)
 - [ACR image mirror](acr-image-mirror.md) for the container images, which are
   mirrored manually after publication instead of these routes.
