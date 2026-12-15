@@ -45,19 +45,19 @@ address` and, in a private terminal, `linksense credential` after installation.
 
 | Platform | Intel or AMD (x86-64) | ARM64 |
 | --- | --- | --- |
-| Linux | [AMD64](https://linksense.org/manager/dd7f82fade823d01c1fc9562bae9852038b2a60428058fe0af34f19d4d2dd8d1/linksense-manager-linux-amd64.tar.gz) | [ARM64](https://linksense.org/manager/dd7f82fade823d01c1fc9562bae9852038b2a60428058fe0af34f19d4d2dd8d1/linksense-manager-linux-arm64.tar.gz) |
-| macOS | [Intel](https://linksense.org/manager/dd7f82fade823d01c1fc9562bae9852038b2a60428058fe0af34f19d4d2dd8d1/linksense-manager-darwin-amd64.tar.gz) | [Apple silicon](https://linksense.org/manager/dd7f82fade823d01c1fc9562bae9852038b2a60428058fe0af34f19d4d2dd8d1/linksense-manager-darwin-arm64.tar.gz) |
+| Linux | [AMD64](https://linksense.org/manager/819132361ad6b7d5cf3392a316ba931fc9ec2a19c41a7265e78e9bf932e5b2ee/linksense-manager-linux-amd64.tar.gz) | [ARM64](https://linksense.org/manager/819132361ad6b7d5cf3392a316ba931fc9ec2a19c41a7265e78e9bf932e5b2ee/linksense-manager-linux-arm64.tar.gz) |
+| macOS | [Intel](https://linksense.org/manager/819132361ad6b7d5cf3392a316ba931fc9ec2a19c41a7265e78e9bf932e5b2ee/linksense-manager-darwin-amd64.tar.gz) | [Apple silicon](https://linksense.org/manager/819132361ad6b7d5cf3392a316ba931fc9ec2a19c41a7265e78e9bf932e5b2ee/linksense-manager-darwin-arm64.tar.gz) |
 
 The one-line command trusts the HTTPS origin for the launcher. To check the
 files independently, use the digests below from a trusted copy of this repository.
-Verify [SHA256SUMS](https://linksense.org/manager/dd7f82fade823d01c1fc9562bae9852038b2a60428058fe0af34f19d4d2dd8d1/SHA256SUMS) first, then check the archive against its
+Verify [SHA256SUMS](https://linksense.org/manager/819132361ad6b7d5cf3392a316ba931fc9ec2a19c41a7265e78e9bf932e5b2ee/SHA256SUMS) first, then check the archive against its
 entry before extracting into a new directory. Run `./linksense-manager --help`
 to see available commands. Linux host operations require root privileges.
 
 | File | SHA-256 |
 | --- | --- |
-| SHA256SUMS | `dd7f82fade823d01c1fc9562bae9852038b2a60428058fe0af34f19d4d2dd8d1` |
-| [Pinned launcher](https://linksense.org/manager/dd7f82fade823d01c1fc9562bae9852038b2a60428058fe0af34f19d4d2dd8d1/install-manager.sh) | `31f570d0d245a01ea8e6bff3ed424dbcf609fbd8463000da3271161ae2b97f9a` |
+| SHA256SUMS | `819132361ad6b7d5cf3392a316ba931fc9ec2a19c41a7265e78e9bf932e5b2ee` |
+| [Pinned launcher](https://linksense.org/manager/819132361ad6b7d5cf3392a316ba931fc9ec2a19c41a7265e78e9bf932e5b2ee/install-manager.sh) | `e2dd80d2a11010056ddc318c6087c20f20f677309f5536429868e0b74fe93199` |
 
 ## Noninteractive use
 
