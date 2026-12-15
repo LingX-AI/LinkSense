@@ -39,6 +39,7 @@ describe("runFullInstallationProbe", () => {
     expect(client.verifyHybridChunker).toHaveBeenCalledWith({
       tokenizer: "/models/tokenizer",
       maxTokens: 768,
+      taskTimeoutMs: 60_000,
       document: {
         filename: "linksense-hybrid-table.json",
         json: expect.any(Buffer),

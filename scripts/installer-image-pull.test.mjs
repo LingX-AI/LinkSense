@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { spawnSync } from "node:child_process"
 import { createHash } from "node:crypto"
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import test from "node:test"
@@ -25,7 +25,9 @@ function directory(t) {
   return dir
 }
 function run(source, environment = {}, args = []) {
-  return spawnSync(process.env.LINKSENSE_TEST_SHELL ?? "/bin/sh", ["-c", `set -eu\n${helpers}\n${source}`, "sh", ...args], {
+  // Large fixtures can exceed Linux's per-argument size limit.
+  return spawnSync(process.env.LINKSENSE_TEST_SHELL ?? "/bin/sh", ["-s", "--", ...args], {
+    input: `set -eu\n${helpers}\n${source}`,
     encoding: "utf8", timeout: 15000,
     env: {
       ...process.env,
@@ -174,6 +176,36 @@ test("disabling the company mirror pulls only from the origin", t => {
   assert.equal(readFileSync(path.join(dir, "pulls"), "utf8"), `${image}\n`)
 })
 
+test("a Docker resolver error buried after a long digest gets an actionable DNS hint", t => {
+  const dir = directory(t)
+  const result = run(`${pulls}
+host_pull_attempt() {
+  echo "failed to resolve reference $1: Head https://user:synthetic@example.org/v2/path/manifests/$1: dial tcp: lookup registry.example on [::1]:53: read: connection refused" > "$3"
+  return 1
+}
+host_pull_image "$IMAGE"`, { DIR: dir, IMAGE: image })
+  assert.equal(result.status, 1)
+  assert.match(result.stderr, /LS_HOST_pull_dns.*Docker.*DNS/u)
+  assert.doesNotMatch(result.stderr, /synthetic/u)
+})
+
+test("failed pull output strips credentials before truncation and is omitted on filter error", t => {
+  const dir = directory(t)
+  for (const broken of [false, true]) {
+    const result = run(`${pulls}
+host_pull_attempt() {
+  echo "connection refused https://user:synthetic@example.org/file?token=synthetic" > "$3"
+  echo "Authorization: Bearer synthetic" >> "$3"
+  return 1
+}
+${broken ? "host_redact_diagnostics() { cat; return 1; }" : ""}
+host_pull_image "$IMAGE"`, { DIR: dir, IMAGE: image })
+    assert.equal(result.status, 1, result.stderr)
+    assert.doesNotMatch(result.stderr, /synthetic/u)
+    assert.equal(result.stderr.includes("connection refused"), !broken)
+  }
+})
+
 test("all failed sources report the fallback hint and never accept a missing digest", t => {
   for (const mode of ["failed", "wrong-digest"]) {
     const dir = directory(t)
@@ -183,11 +215,62 @@ test("all failed sources report the fallback hint and never accept a missing dig
     assert.equal(result.status, 1, result.stderr)
     assert.match(result.stderr, /Unable to download.*Docker image/u)
     assert.match(result.stderr, /LINKSENSE_IMAGE_MIRROR=off/u)
-    assert.doesNotMatch(result.stderr, /private-proxy-value/u)
     const attempts = readFileSync(path.join(dir, "pulls"), "utf8").trim().split("\n")
     assert.deepEqual(attempts, [acrImage, image])
     for (const reference of attempts) assert.ok(reference.endsWith(`@${digest}`))
+    // Each failed source shows the tail of its own output, so that the cause can be read.
+    const detail = new RegExp(`^Last lines of the Docker pull output \\(([^)]*)\\):\\n((?:  .*\\n)*)`, "gmu")
+    const shown = [...result.stderr.matchAll(detail)].map(([, reference, lines]) => [reference, lines])
+    if (mode === "failed") {
+      assert.deepEqual(shown, [
+        [acrImage, "  connection refused private-proxy-value\n"],
+        [image, "  connection refused private-proxy-value\n"],
+      ])
+    } else {
+      assert.deepEqual(shown, [], result.stderr)
+    }
   }
+})
+
+test("a failed company mirror shows its output before the original registry succeeds", t => {
+  const dir = directory(t)
+  const result = run(`${pulls}\nhost_pull_image "$IMAGE"\necho "$HOST_PULLED_IMAGE"`, {
+    DIR: dir, MODE: "acr-fail", IMAGE: image,
+  })
+  assert.equal(result.status, 0, result.stderr)
+  assert.equal(result.stdout.trim(), image)
+  const shown = [...result.stderr.matchAll(/^Last lines of the Docker pull output \(([^)]*)\):\n((?:  .*\n)*)/gmu)]
+    .map(([, reference, lines]) => [reference, lines])
+  assert.deepEqual(shown, [[acrImage, "  connection refused private-proxy-value\n"]])
+})
+
+test("a failed pull shows the last lines of its output without escape sequences or blank lines", t => {
+  const dir = directory(t)
+  const result = run(`
+docker() { return 1; }
+host_pull_attempt() {
+  {
+    printf 'layer: Pulling fs layer\\r\\n'
+    printf '\\033[1A\\033[2K\\rlayer: Downloading 50%% of 2MB\\r\\n'
+    printf '\\r\\n'
+    printf 'layer: Extracting\\r'
+    printf 'Error response from daemon: Get "https://registry.example/v2/": dial tcp: i/o timeout\\n'
+  } > "$3"
+  return 1
+}
+host_pull_image "$IMAGE" "$(($(date +%s) + 600))"
+`, { DIR: dir, IMAGE: image, LINKSENSE_IMAGE_MIRROR: "off" })
+  assert.equal(result.status, 1, result.stderr)
+  const detail = result.stderr.match(/^Last lines of the Docker pull output \([^)]*\):\n((?:  .*\n)*)/mu)
+  assert.ok(detail, result.stderr)
+  assert.equal(detail[1], [
+    "  layer: Pulling fs layer",
+    "  layer: Downloading 50% of 2MB",
+    "  layer: Extracting",
+    '  Error response from daemon: Get "https://registry.example/v2/": dial tcp: i/o timeout',
+    "",
+  ].join("\n"))
+  assert.equal(result.stderr.includes("\r"), false)
 })
 
 test("all release images map to the company ACR repository by digest", () => {
@@ -229,14 +312,29 @@ host_pull_image "$IMAGE" "$(($(date +%s) + 120))" probe
 })
 
 for (const [edition, firstImages] of [
-  ["core", ["IMAGE_GATEWAY", "IMAGE_BUSYBOX", "IMAGE_LINKSENSE_WORKER", "IMAGE_LINKSENSE_API"]],
-  ["full", ["IMAGE_GATEWAY", "IMAGE_BUSYBOX", "IMAGE_DOCLING"]],
+  ["core", ["IMAGE_LINKSENSE_WORKER", "IMAGE_LINKSENSE_API"]],
+  ["full", ["IMAGE_DOCLING", "IMAGE_LINKSENSE_WORKER", "IMAGE_ELASTICSEARCH"]],
 ]) {
-  test(`${edition} starts its largest image alongside the small registry probes`, () => {
-    const result = run(`${fn("release_image_keys")}\nEDITION=${edition}\nrelease_image_keys`)
+  test(`${edition} queues the largest images immediately after the host checks`, t => {
+    const dir = directory(t)
+    const result = run(`
+${fn("release_image_keys")}
+${fn("pull_release_images")}
+ACTION=install
+check_release_storage() { :; }
+probe_host_runtime() { echo probe; }
+ensure_full_host_map_count() { :; }
+log_stage() { :; }
+publish_tokenizer() { echo publish; }
+pull_release_batch() { echo "$*"; }
+pull_release_images`, { EDITION: edition, TMP_ROOT: dir })
     assert.equal(result.status, 0, result.stderr)
-    const keys = result.stdout.trim().split("\n")
-    assert.deepEqual(keys.slice(0, firstImages.length), firstImages)
+    const batches = result.stdout.trim().split("\n")
+    const bulk = batches.pop().split(" ")
+    assert.deepEqual(batches, ["IMAGE_BUSYBOX IMAGE_POSTGRES", "probe", ...(edition === "full" ? ["tokenizer", "publish"] : [])])
+    assert.deepEqual(bulk.slice(0, firstImages.length), firstImages)
+    const keys = [...batches[0].split(" "), ...bulk]
+    assert.ok(keys.includes("IMAGE_GATEWAY"))
     assert.equal(keys.length, edition === "full" ? 13 : 11)
     assert.equal(new Set(keys).size, keys.length)
     assert.equal(keys.includes("IMAGE_ELASTICSEARCH"), edition === "full")
@@ -245,7 +343,7 @@ for (const [edition, firstImages] of [
 
 const downloadStage = `
 ${[
-  "pull_release_images", "pull_release_batch", "pull_image", "reuse_installed_image", "download_tokenizer",
+  "pull_release_images", "pull_release_batch", "run_release_downloads", "pull_image", "reuse_installed_image", "download_tokenizer",
   "tokenizer_value", "download_verified", "verify_file", "sha256_file", "ensure_full_host_map_count", "cleanup", "on_exit", "fail",
 ].map(fn).join("\n")}
 release_image_keys() { printf '%s\\n' IMAGE_BUSYBOX IMAGE_POSTGRES IMAGE_LINKSENSE_API IMAGE_WEB IMAGE_MIGRATE IMAGE_RUNNER IMAGE_WORKER; }
@@ -280,8 +378,39 @@ const stageEnvironment = {
   TOKENIZER_FILE_1_SHA256: createHash("sha256").update("fixture").digest("hex"),
 }
 
+test("image timings record verified cache, mirror and fallback costs without registry addresses", t => {
+  const dir = directory(t)
+  const result = run(`${downloadStage}
+${pulls}
+${fn("write_stage_timings")}
+echo "$IMAGE_BUSYBOX" > "$DIR/cache"
+MODE=success
+pull_results=$TMP_ROOT/release-downloads
+mkdir "$pull_results"
+pull_index=0
+pull_total=3
+pull_release_batch IMAGE_BUSYBOX IMAGE_POSTGRES
+MODE=acr-fail
+pull_release_batch IMAGE_LINKSENSE_API
+STAGE_TIMING_NAME=images
+STAGE_TIMING_EPOCH=$(date +%s)
+STAGE_TIMINGS=
+write_stage_timings
+cat "$INSTALL_DIR/install-timings.env"`, { ...stageEnvironment, DIR: dir, EDITION: "core" })
+  assert.equal(result.status, 0, result.stderr)
+  assert.match(result.stdout, /^TIMINGS_STAGE_COUNT=1$/mu)
+  for (const [role, source] of [["BUSYBOX", "cache"], ["POSTGRES", "mirror"], ["LINKSENSE_API", "origin"]]) {
+    assert.match(result.stdout, new RegExp(`^TIMINGS_IMAGE_${role}_SOURCE=${source}$`, "mu"))
+    assert.match(result.stdout, new RegExp(`^TIMINGS_IMAGE_${role}_SECONDS=[0-9]+$`, "mu"))
+  }
+  assert.doesNotMatch(result.stdout, /ghcr|aliyuncs|sha256|docker\.io/u)
+})
+
+// Each download finishes only once the given number of downloads has started,
+// which proves both that every slot is used and that a freed slot is refilled.
+const downloadSlots = 2
 for (const edition of ["core", "full"]) {
-  test(`${edition} fills four download slots, refills a free slot and returns the selected references`, t => {
+  test(`${edition} fills ${downloadSlots} download slots, refills a free slot and returns the selected references`, t => {
     const dir = directory(t)
     const result = run(`${downloadStage}
 fixture_work() {
@@ -298,13 +427,13 @@ docker() { [ "$1:$2" = image:inspect ] && [ -f "$DIR/\${3##*@}" ]; }
 host_pull_attempt() {
   case "$1" in
     *"@\${IMAGE_BUSYBOX##*@}"|*"@\${IMAGE_POSTGRES##*@}") ;;
-    "$ACR_IMAGE") fixture_work "$1" 5 ;;
-    *) fixture_work "$1" 4 ;;
+    "$ACR_IMAGE") fixture_work "$1" ${downloadSlots + 1} ;;
+    *) fixture_work "$1" ${downloadSlots} ;;
   esac
   touch "$DIR/\${1##*@}"
 }
 host_download() {
-  fixture_work tokenizer 4
+  fixture_work tokenizer ${downloadSlots}
   printf fixture > "$2"
 }
 pull_release_images
@@ -334,13 +463,17 @@ done`, { ...stageEnvironment, DIR: dir, EDITION: edition, ACR_IMAGE: acrImage })
       }
       maxActive = Math.max(maxActive, active.size)
     }
-    assert.equal(started.slice(0, 4).includes("tokenizer"), edition === "full")
+    assert.equal(started.slice(0, downloadSlots).includes("tokenizer"), edition === "full")
     assert.deepEqual(started.sort(), [...expectedImages.slice(2), ...(edition === "full" ? ["tokenizer"] : [])].sort())
-    assert.equal(maxActive, 4)
+    assert.equal(maxActive, downloadSlots)
     assert.equal(active.size, 0)
   })
 }
 
+// An upgrade starts the tokenizer download and the first image in the two
+// download slots, so the fixtures below wait for that image's client to prove
+// that both downloads are live at once.
+const upgradeFirstImage = "IMAGE_LINKSENSE_API"
 for (const [action, mode] of [
   ["upgrade", "signal"],
   ["upgrade", "image failure"],
@@ -360,11 +493,12 @@ case "$1" in
     exit 1 ;;
   pull)
     test -t 1
+    printf '%s\\n' "$$" > "$DIR/client.\${2##*@}"
     if [ "$MODE" = "image failure" ] && [ "$2" = "$IMAGE_LINKSENSE_API" ]; then
-      until [ -s "$DIR/client.curl" ] && [ -s "$DIR/client.\${IMAGE_WEB##*@}" ]; do /bin/sleep 0.05; done
+      # Fail only once the tokenizer download is live in the other slot.
+      until [ -s "$DIR/client.curl" ]; do /bin/sleep 0.05; done
       exit 1
     fi
-    printf '%s\\n' "$$" > "$DIR/client.\${2##*@}"
     exec /bin/sleep 7 ;;
 esac
 exit 99
@@ -375,7 +509,7 @@ printf '%s\\n' "$1" >> "$DIR/requests"
 printf '%s\\n' "$$" > "$DIR/client.curl"
 if [ "$MODE" = "tokenizer size mismatch" ]; then
   if [ "$TEST_ACTION" = upgrade ]; then
-    until [ -s "$DIR/client.\${IMAGE_WEB##*@}" ]; do /bin/sleep 0.05; done
+    until [ -s "$DIR/client.\${${upgradeFirstImage}##*@}" ]; do /bin/sleep 0.05; done
   fi
   for target do :; done
   printf fixture > "$target"
@@ -410,7 +544,7 @@ case "$MODE" in
     (
       until [ -s "$DIR/client.curl" ]; do /bin/sleep 0.05; done
       if [ "$ACTION" = upgrade ]; then
-        until [ -s "$DIR/client.\${IMAGE_WEB##*@}" ]; do /bin/sleep 0.05; done
+        until [ -s "$DIR/client.\${${upgradeFirstImage}##*@}" ]; do /bin/sleep 0.05; done
       fi
       kill -TERM "$$"
     ) & ;;
@@ -444,7 +578,7 @@ touch "$DIR/activated"
       assert.deepEqual(readdirSync(dir).filter(file => file.startsWith("client.")), [])
     } else {
       assert.equal(existsSync(path.join(dir, "client.curl")), true)
-      assert.equal(existsSync(path.join(dir, `client.${stageEnvironment.IMAGE_WEB.split("@")[1]}`)), action === "upgrade")
+      assert.equal(existsSync(path.join(dir, `client.${stageEnvironment[upgradeFirstImage].split("@")[1]}`)), action === "upgrade")
       assert.equal(readFileSync(path.join(dir, "requests"), "utf8").trim().split("\n").length, 1)
     }
     if (action === "install") {
@@ -461,6 +595,20 @@ touch "$DIR/activated"
   })
 }
 
+test("a standalone Docker pull cleans up only its own progress files", t => {
+  const dir = directory(t)
+  const unrelated = path.join(dir, "unrelated")
+  mkdirSync(unrelated)
+  writeFileSync(path.join(unrelated, "keep"), "untouched")
+  const result = run(`
+script() { :; }
+unset HOST_PULL_PROGRESS_DIR
+TMP_ROOT=$DIR
+host_pull_attempt "$IMAGE" 3 "$DIR/pull.log"`, { DIR: dir, IMAGE: image, host_progress_file: unrelated })
+  assert.equal(result.status, 0, result.stderr)
+  assert.equal(readFileSync(path.join(unrelated, "keep"), "utf8"), "untouched")
+})
+
 const waitForPullClient = `
 fixture_wait_for_pull_client() {
   fixture_wait=0
@@ -472,6 +620,8 @@ fixture_wait_for_pull_client() {
 }
 `
 
+// A lone pull keeps a fixed cap: nothing else can vouch for a source that prints nothing.
+// Zero-byte, metadata-only and cached-layer lines are stopped by that cap only.
 for (const [scenario, expected] of [["progress", 0], ["cursor-movement", 0], ["unterminated-progress", 0], ["extracting", 0], ["zero-bytes", 124], ["metadata", 124], ["cached-layer", 124], ["ignores-term", 124], ["transfer-limit", 124], ["failure", 1]]) {
   test(`the PTY watchdog handles ${scenario} without using metadata as downloaded bytes`, async t => {
     const dir = directory(t)
@@ -489,7 +639,7 @@ case "$SCENARIO" in
   extracting) printf 'layer: Extracting 1 s\\r'; /bin/sleep 2; echo 'layer: Pull complete' ;;
   zero-bytes) echo 'layer: Downloading [>] 0B/2MB'; /bin/sleep 8 ;;
   metadata) echo 'layer: Pulling fs layer'; /bin/sleep 8 ;;
-  cached-layer) echo 'layer: Pull complete'; /bin/sleep 3 ;;
+  cached-layer) echo 'layer: Pull complete'; /bin/sleep 8 ;;
   ignores-term) trap '' TERM HUP; while :; do :; done ;;
   transfer-limit) echo 'layer: Downloading 1kB/2MB'; while :; do :; done ;;
   failure) exit 1 ;;
@@ -506,7 +656,7 @@ date() {
   command date "$@"
 }
 DOCKER_CLI="$DIR/docker"
-host_pull_attempt "$IMAGE" ${scenario === "transfer-limit" ? 1 : 5} "$DIR/pull.log" 1`, {
+host_pull_attempt "$IMAGE" ${scenario === "transfer-limit" ? 1 : 5} "$DIR/pull.log"`, {
       DIR: dir, SCENARIO: scenario, IMAGE: image,
     })
     assert.equal(result.status, expected, result.stderr)
@@ -521,64 +671,231 @@ host_pull_attempt "$IMAGE" ${scenario === "transfer-limit" ? 1 : 5} "$DIR/pull.l
   })
 }
 
-for (const [elapsed, expected] of [[1, 0], [5, 124]]) {
-  test(`the PTY watchdog checks fresh progress at elapsed second ${elapsed}`, async t => {
+// Inside a batch the cap becomes a stall budget shared by every concurrent pull.
+// The pull under test prints nothing after its first line, like an image that is
+// queued behind other downloads; the clock is scripted so the boundary is exact.
+// Without the last case the first one would also pass if the shared clock were
+// never read, because this pull's own last progress is older than the budget.
+for (const [peerProgress, expected] of [[4, 0], [3, 124], [null, 124]]) {
+  test(`a batched pull with no output of its own is ${expected === 0 ? "kept while a concurrent pull progressed 4s ago" : `stopped once no pull progressed for the whole 5s budget (peer ${peerProgress === null ? "absent" : `at +${peerProgress}s`})`}`, async t => {
     const dir = directory(t)
+    const progress = path.join(dir, "progress")
+    mkdirSync(progress)
+    // The peer last reported progress at 100 + peerProgress; the clock reads 108.
+    if (peerProgress !== null) writeFileSync(path.join(progress, "peer"), `${100 + peerProgress}\n`)
     writeFileSync(path.join(dir, "docker"), `#!/bin/sh
 echo $$ > "$DIR/client-pid"
+echo 'layer: Pulling fs layer'
 until [ -f "$DIR/sample-progress" ]; do /bin/sleep 0.05; done
-printf 'layer: Extracting 1 s\\r'
 exec /bin/sleep 2
 `, { mode: 0o755 })
     const result = run(`${waitForPullClient}
 date() {
   if [ ! -f "$DIR/clock" ]; then
-    fixture_wait_for_pull_client
     touch "$DIR/clock"
     printf '100\\n'
   else
     touch "$DIR/sample-progress"
-    fixture_wait=0
-    until grep -q 'layer: Extracting 1 s' "$DIR/pull.log"; do
-      fixture_wait=$((fixture_wait + 1))
-      [ "$fixture_wait" -lt 100 ] || return 1
-      /bin/sleep 0.05
-    done
-    printf '%s\\n' ${100 + elapsed}
+    printf '108\\n'
   fi
 }
 DOCKER_CLI="$DIR/docker"
-host_pull_attempt "$IMAGE" 5 "$DIR/pull.log" 1
+HOST_PULL_PROGRESS_DIR="$DIR/progress"
+host_pull_attempt "$IMAGE" 5 "$DIR/pull.log" "$((108 + 600))" || fixture_status=$?
+echo "status=\${fixture_status:-0}"
 `, { DIR: dir, IMAGE: image })
-    assert.equal(result.status, expected, result.stderr)
+    assert.equal(result.status, 0, result.stderr)
+    assert.equal(result.stdout.trim(), `status=${expected}`)
+    assert.deepEqual(readdirSync(progress), peerProgress === null ? [] : ["peer"])
     const pid = Number(readFileSync(path.join(dir, "client-pid"), "utf8").trim())
     await assertProcessExited(pid)
   })
 }
 
-test("the PTY watchdog gives a pull one polling interval to start across a clock-second boundary", async t => {
-  const dir = directory(t)
-  writeFileSync(path.join(dir, "docker"), `#!/bin/sh
+// Docker redraws a downloading layer ten times a second even when no byte moves,
+// and prints metadata for queued layers, so neither may keep a stalled batch alive.
+for (const [scenario, expected] of [["redrawn", 124], ["moving", 0], ["deadline", 124]]) {
+  test(`a batched pull printing ${scenario} progress lines is ${expected === 0 ? "kept" : "stopped"}`, async t => {
+    const dir = directory(t)
+    mkdirSync(path.join(dir, "progress"))
+    writeFileSync(path.join(dir, "docker"), `#!/bin/sh
 echo $$ > "$DIR/client-pid"
-/bin/sleep 0.3
-echo 'layer: Download complete'
+printf 'q: Pulling fs layer\\r\\n'
+fixture_i=0
+while [ ! -f "$DIR/release" ]; do
+  fixture_i=$((fixture_i + 1))
+  case "$SCENARIO" in
+    # Redrawn ten times a second, like Docker, without a byte moving.
+    redrawn) printf 'q: Downloading [=>                 ]  55.4kB/2MB\\r' ;;
+    moving) printf 'q: Downloading [=>                 ]  %s.4kB/2MB\\r' "$fixture_i" ;;
+    deadline) printf 'q: Downloading [=>                 ]  %s.4kB/2MB\\r' "$fixture_i" ;;
+  esac
+  /bin/sleep 0.1
+done
 `, { mode: 0o755 })
-  const result = run(`${waitForPullClient}
+    const result = run(`${waitForPullClient}
 date() {
   if [ ! -f "$DIR/clock" ]; then
-    fixture_wait_for_pull_client
-    touch "$DIR/clock"
-    printf '100\\n'
+    # Register the batch before launch, then advance simulated time only
+    # once the PTY client is running, even on a busy host.
+    echo 100 > "$DIR/clock"
   else
-    printf '101\\n'
+    fixture_wait_for_pull_client || exit 98
+    echo $(( $(cat "$DIR/clock") + 2 )) > "$DIR/clock"
   fi
+  cat "$DIR/clock"
 }
 DOCKER_CLI="$DIR/docker"
-host_pull_attempt "$IMAGE" 5 "$DIR/pull.log" 1
-`, { DIR: dir, IMAGE: image })
-  assert.equal(result.status, 0, result.stderr)
+HOST_PULL_PROGRESS_DIR="$DIR/progress"
+( /bin/sleep 7; touch "$DIR/release" ) &
+host_pull_attempt "$IMAGE" 5 "$DIR/pull.log" "$DEADLINE" || fixture_status=$?
+echo "status=\${fixture_status:-0}"
+`, {
+      DIR: dir, IMAGE: image, SCENARIO: scenario,
+      // A deadline reached on the second reading stops a pull whose bytes keep moving.
+      DEADLINE: scenario === "deadline" ? "104" : "708",
+    })
+    assert.equal(result.status, 0, result.stderr)
+    assert.equal(result.stdout.trim(), `status=${expected}`)
+    assert.deepEqual(readdirSync(path.join(dir, "progress")), [])
+    const pid = Number(readFileSync(path.join(dir, "client-pid"), "utf8").trim())
+    await assertProcessExited(pid)
+  })
+}
+
+test("a pull stopped by the watchdog shows the progress it stopped at", async t => {
+  const dir = directory(t)
+  writeFileSync(path.join(dir, "docker"), `#!/bin/sh
+test -t 1 || exit 99
+echo $$ > "$DIR/client-pid"
+printf 'layer: Pulling fs layer\\r\\n'
+printf 'layer: Downloading [=>                 ]  1kB/2MB\\r'
+exec /bin/sleep 20
+`, { mode: 0o755 })
+  // A deadline three seconds away caps this lone attempt at three seconds.
+  const result = run(`
+docker() { return 1; }
+DOCKER_CLI="$DIR/docker"
+host_pull_image "$IMAGE" "$(($(date +%s) + 3))"
+`, { DIR: dir, IMAGE: image, LINKSENSE_IMAGE_MIRROR: "off" })
+  assert.equal(result.status, 1, result.stderr)
+  const shown = [...result.stderr.matchAll(/^Last lines of the Docker pull output \(([^)]*)\):\n((?:  .*\n)*)/gmu)]
+    .map(([, reference, lines]) => [reference, lines])
+  assert.deepEqual(shown, [[image, "  layer: Pulling fs layer\n  layer: Downloading [=>                 ]  1kB/2MB\n"]])
+  // The pull is reported as failed after its output has been shown.
+  assert.ok(result.stderr.indexOf("Last lines of the Docker pull output") < result.stderr.search(/Unable to download.*Docker image/u))
   const pid = Number(readFileSync(path.join(dir, "client-pid"), "utf8").trim())
   await assertProcessExited(pid)
+})
+
+for (const check of [false, true]) {
+  test(`disk preflight reserves only missing images for ${check ? "conversion --check" : "a fresh installation"}`, t => {
+    const dir = directory(t)
+    const result = run(`
+${fn("check_release_storage")}
+${fn("reuse_installed_image")}
+release_image_keys() { echo IMAGE_BUSYBOX IMAGE_POSTGRES IMAGE_LINKSENSE_API; }
+host_storage() { echo "limits=$2,$3"; }
+docker() {
+  case "$1:$2" in
+    info:--format) echo "$DIR" ;;
+    image:inspect) echo "$3" >> "$DIR/inspections"; test "$3" = "$IMAGE_POSTGRES" ;;
+    *) return 1 ;;
+  esac
+}
+check_release_storage
+if [ "$LINKSENSE_CONVERT_CHECK" = true ]; then echo "count=$disk_uncached_images/$disk_target_images"; fi
+`, { ...stageEnvironment, DIR: dir, HOST_OS: "Linux", EDITION: "full", ACTION: check ? "convert" : "install", LINKSENSE_CONVERT_CHECK: String(check), LINKSENSE_IMAGE_MIRROR: "off" })
+    assert.equal(result.status, 0, result.stderr)
+    assert.match(result.stdout, /^limits=4202496,80256$/mu)
+    assert.match(result.stderr, /2\/3.*4104 MiB.*80256/u)
+    if (check) assert.match(result.stdout, /^count=2\/3$/mu)
+    assert.deepEqual(readFileSync(path.join(dir, "inspections"), "utf8").trim().split("\n"), [
+      stageEnvironment.IMAGE_BUSYBOX, stageEnvironment.IMAGE_POSTGRES, image,
+    ])
+  })
+}
+
+for (const [edition, missing, mib, inodes] of [
+  ["core", "all", 11912, 227756],
+  ["full", "all", 22408, 362756],
+  ["full", "IMAGE_BUSYBOX", 2056, 10256],
+  ["full", "IMAGE_DOCLING", 10240, 140000],
+  ["core", "IMAGE_LINKSENSE_WORKER", 6912, 85000],
+  ["full", "none", 2048, 10000],
+]) {
+  test(`${edition} takes disk and inode reserves from missing roles (${missing}), ignoring inactive containerd`, t => {
+    const result = run(`
+${fn("check_release_storage")}
+${fn("release_image_keys")}
+for key in $(release_image_keys); do export "$key=$key"; done
+reuse_installed_image() { return 1; }
+host_image_mirrors() { :; }
+host_cached_image() { [ "$MISSING" != all ] && [ "$1" != "$MISSING" ]; }
+docker() { case "$3" in '{{.DockerRootDir}}') echo "$DIR" ;; '{{.Driver}}') echo overlay2 ;; *) exit 90 ;; esac; }
+containerd() { echo "root = '$DIR'"; }
+host_storage() { echo "$2 $3"; }
+check_release_storage`, { DIR: directory(t), HOST_OS: "Linux", EDITION: edition, MISSING: missing })
+    assert.equal(result.status, 0, result.stderr)
+    assert.equal(result.stdout.trim(), `${mib * 1024} ${inodes}`)
+  })
+}
+
+for (const probe of ["check_full_cpu", "check_release_storage"]) {
+  test(`${probe} uses the cached BusyBox alias without replacing the pinned origin`, t => {
+    const dir = directory(t)
+    const busybox = stageEnvironment.IMAGE_BUSYBOX
+    const alias = `near.example/team/linksense@${busybox.split("@")[1]}`
+    const result = run(`
+${fn(probe)}
+${fn("reuse_installed_image")}
+${fn("pull_image")}
+release_image_keys() { echo IMAGE_BUSYBOX; }
+log() { :; }
+docker() {
+  case "$1:$2" in
+    info:--format) echo "$DIR" ;;
+    image:inspect) test "$3" = "$BUSYBOX_IMAGE" ;;
+    run:--pull=never)
+      printf '%s\\n' "$@" > "$DIR/args"
+      case "$*" in *"df -Pk"*) printf 'blocks\\n/ x x 99999999\\ninodes\\n/ x x 99999999\\n' ;; esac ;;
+    *) return 1 ;;
+  esac
+}
+${probe}
+echo "$IMAGE_BUSYBOX"`, {
+      DIR: dir, EDITION: "full", LINKSENSE_PLATFORM: "linux-amd64", HOST_OS: "Darwin",
+      ACTION: "repair", IMAGE_BUSYBOX: busybox, BUSYBOX_IMAGE: alias,
+    })
+    assert.equal(result.status, 0, result.stderr)
+    assert.ok(readFileSync(path.join(dir, "args"), "utf8").split("\n").includes(alias))
+    assert.equal(result.stdout.trim(), busybox)
+  })
+}
+
+test("a cached installed alias evicted after preflight falls back to the original manifest digest", t => {
+  const dir = directory(t)
+  const result = run(`
+${fn("check_release_storage")}
+${fn("reuse_installed_image")}
+${fn("pull_image")}
+release_image_keys() { echo IMAGE_LINKSENSE_API; }
+host_storage() { :; }
+docker() {
+  case "$1:$2" in
+    info:--format) echo "$DIR" ;;
+    image:inspect) test -f "$DIR/cached" && test "$3" = "$LINKSENSE_API_IMAGE" ;;
+    *) return 1 ;;
+  esac
+}
+touch "$DIR/cached"
+check_release_storage
+rm "$DIR/cached"
+host_pull_image() { HOST_PULLED_IMAGE=$1; }
+pull_image IMAGE_LINKSENSE_API
+echo "$IMAGE_LINKSENSE_API"`, { DIR: dir, EDITION: "core", HOST_OS: "Linux", ACTION: "repair", IMAGE_LINKSENSE_API: image, LINKSENSE_API_IMAGE: mirror })
+  assert.equal(result.status, 0, result.stderr)
+  assert.equal(result.stdout.trim(), image)
 })
 
 test("disk preflight counts exact mirror digests already cached before the runtime config was saved", t => {
@@ -603,6 +920,54 @@ echo "$IMAGE_LINKSENSE_API"
   assert.match(result.stdout, /^2097152 10000$/mu)
   assert.ok(result.stdout.endsWith(`${image}\n`))
 })
+
+// Docker 29 can keep its images in a containerd root outside the default
+// directory, so the space check has to follow the configured root (#140).
+// A dump that cannot be read falls back to the default directory instead of
+// skipping the check, so the custom root is not checked in those cases.
+for (const [name, dump, exit, checksCustomRoot] of [
+  ["a single-quoted root after a migration warning", "WARN[0000] migrated\nversion = 4\nroot = '$CUSTOM'\nstate = '/run/containerd'\n", 0, true],
+  ["a double-quoted root", 'version = 4\nroot = "$CUSTOM"\n', 0, true],
+  ["output without a root", "version = 4\nstate = '/run/containerd'\n", 0, false],
+  ["a failed dump", "root = '$CUSTOM'\n", 1, false],
+  ["a missing containerd command", null, 0, false],
+]) {
+  test(`disk preflight checks the containerd root from ${name}`, t => {
+    const dir = directory(t)
+    const customRoot = path.join(dir, "custom-root")
+    mkdirSync(path.join(dir, "docker"))
+    mkdirSync(customRoot)
+    if (dump !== null) {
+      writeFileSync(path.join(dir, "containerd"), `#!/bin/sh
+[ "$1:$2" = config:dump ] || exit 2
+printf '%s' "$DUMP"
+exit "$EXIT"
+`, { mode: 0o755 })
+    }
+    const result = run(`
+${fn("check_release_storage")}
+${fn("reuse_installed_image")}
+release_image_keys() { echo IMAGE_LINKSENSE_API; }
+host_storage() { echo "$1"; }
+docker() {
+  case "$1:$2" in
+    info:--format) echo "$DIR/docker" ;;
+    *) return 1 ;;
+  esac
+}
+check_release_storage
+`, {
+      DIR: dir, EDITION: "full", HOST_OS: "Linux", IMAGE_LINKSENSE_API: image,
+      PATH: `${dir}:${process.env.PATH}`,
+      DUMP: dump === null ? "" : dump.replaceAll("$CUSTOM", customRoot),
+      EXIT: String(exit),
+    })
+    assert.equal(result.status, 0, result.stderr)
+    const checked = result.stdout.trim().split("\n")
+    assert.equal(checked[0], path.join(dir, "docker"))
+    assert.equal(checked.includes(customRoot), checksCustomRoot)
+  })
+}
 
 for (const [edition, resume, failure] of [
   ["core", false, ""],
@@ -634,7 +999,7 @@ for (const [edition, resume, failure] of [
     writeFileSync(path.join(dir, "cache"), resume ? `${busyboxLocal}\n${postgresLocal}\n` : "")
     const source = `
 ${[
-  "install_action", "pull_images", "pull_release_images", "pull_release_batch", "pull_image", "reuse_installed_image",
+  "install_action", "read_install_checkpoint", "pull_images", "pull_release_images", "pull_release_batch", "run_release_downloads", "pull_image", "reuse_installed_image",
   "check_release_storage", "probe_host_runtime", "probe_postgres_runtime", "ensure_full_host_map_count", "write_pending_state",
   "load_strict_env", "require_loaded_keys", "fail",
 ].map(fn).join("\n")}
@@ -645,7 +1010,7 @@ verify_private_file() { test -f "$1"; }
 verify_fresh_targets() { record fresh; }
 validate_resource_budget() { record budget; }
 write_env() { validate_resource_budget fresh; printf 'POSTGRES_PASSWORD=fixture\\n' > "$INSTALL_DIR/.env"; }
-load_runtime_env() { load_strict_env "$INSTALL_DIR/.env" runtime; }
+load_runtime_env() { load_strict_env "$INSTALL_DIR/.env" runtime; LINKSENSE_VERSION=$RELEASE_VERSION; LINKSENSE_EDITION=$EDITION; }
 fetch_release_resources() { :; }
 install_resources() { :; }
 compose() { test "$*" = 'config --quiet'; }
@@ -709,7 +1074,7 @@ TMP_ROOT=$(mktemp -d "$DIR/temporary.XXXXXXXX")
 RELEASE_DOWNLOAD_JOBS=
 LINKSENSE_PLATFORM=linux-amd64
 RELEASE_VERSION=v0.3.15
-MANIFEST_SHA256=fixture
+MANIFEST_SHA256=${"d".repeat(64)}
 if [ "$RESUME" = true ]; then
   mkdir "$INSTALL_DIR"
   write_pending_state
@@ -848,13 +1213,16 @@ for (const [action, installedEdition, edition] of [
       writeFileSync(path.join(dir, "state"), state)
       writeFileSync(path.join(dir, "runtime"), runtime)
       const result = run(`${downloadStage}
-${[`${action}_action`, "load_strict_env", "require_loaded_keys", "version_ge", "compose_bounded", "release_image_keys",
+${[`${action}_action`, "load_upgrade_checkpoint",
+  "load_strict_env", "require_loaded_keys", "version_ge", "compose_bounded", "release_image_keys",
   "check_release_storage", "check_upgrade_backup_storage", "probe_host_runtime", "probe_postgres_runtime"].map(fn).join("\n")}
 record() { printf '%s\\n' "$*" >> "$DIR/trace"; }
 log_stage() { LAST_STAGE=$1; }
 verify_private_file() { test -f "$1"; }
 load_runtime_env() { load_strict_env "$INSTALL_DIR/.env" runtime; }
 verify_existing_volumes() { record "inspect volumes $EDITION"; }
+check_full_conversion_targets() { :; }
+configure_full_resources() { :; }
 release_base() { printf https://release.example; }
 fetch_manifest() {
   RELEASE_VERSION=$STATE_RELEASE_VERSION
@@ -869,10 +1237,11 @@ check_full_cpu() { record "check CPU $EDITION"; }
 fetch_release_resources() { record fetch; }
 host_storage() {
   [ "$1" = "$DIR" ] || return 0
-  case "$EDITION:$LINKSENSE_CONVERT_CHECK" in
-    full:*) test "$2 $3" = '62914560 200000' || return 99 ;;
-    core:true) test "$2 $3" = '2097152 10000' || return 99 ;;
-    core:false) test "$2 $3" = '20971520 100000' || return 99 ;;
+  case "$EDITION:$LINKSENSE_CONVERT_CHECK:$SCENARIO" in
+    full:true:check-cache) test "$2 $3" = '22945792 362756' || return 99 ;;
+    full:true:*) test "$2 $3" = '12845056 145000' || return 99 ;;
+    core:true:*) test "$2 $3" = '2097152 10000' || return 99 ;;
+    *:false:*) test "$2 $3" = '4661248 85256' || return 99 ;;
   esac
   record "storage $EDITION"
   [ "$SCENARIO" != check-disk ] || host_fail storage Docker_VM_fixture
@@ -889,9 +1258,10 @@ docker() {
       case "$3" in '{{.DockerRootDir}}') printf '%s\\n' "$DIR" ;; *) printf 'true\\n' ;; esac ;;
     image:inspect) grep -Fqx "$3" "$DIR/cache" ;;
     run:--pull=never)
-      test "$*" = "run --pull=never --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges:true --memory 64m --pids-limit 16 --mount type=volume,src=fixture-backups,dst=/backups,readonly,volume-nocopy $IMAGE_BUSYBOX sh -ec df -Pk /backups | awk 'END {print \\$4}'" || return 99
+      test "$*" = "run --pull=never --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges:true --memory 64m --pids-limit 16 --mount type=volume,src=fixture-backups,dst=/backups,readonly,volume-nocopy $IMAGE_BUSYBOX sh -ec df -Pk /backups; df -Pi /backups" || return 99
       record "backup volume $EDITION"
-      case "$SCENARIO" in check-backup) echo 262143 ;; *) echo 5000000 ;; esac ;;
+      case "$SCENARIO" in check-backup) free=262143 ;; *) free=5000000 ;; esac
+      printf 'blocks\\nvolume x x %s\\ninodes\\nvolume x x 12000\\n' "$free" ;;
     create:--label)
       for argument do
         case "$argument" in
@@ -927,7 +1297,8 @@ host_bounded() {
         echo 1073741824 ;;
       *'df -Pk /tmp'*)
         record "temporary dump $EDITION"
-        case "$SCENARIO" in check-dump) echo 262143 ;; *) echo 5000000 ;; esac ;;
+        case "$SCENARIO" in check-dump) free=262143 ;; *) free=5000000 ;; esac
+        printf 'blocks\\npostgres x x %s\\ninodes\\npostgres x x 12000\\n' "$free" ;;
       *) return 99 ;;
     esac
     return
@@ -1007,8 +1378,8 @@ fi
           assert.doesNotMatch(result.stdout, /Conversion preflight passed/u)
           const error = {
             "check-disk": /Docker_VM_fixture/u,
-            "check-backup": /backup_available_kib=262143 required_kib=2359296/u,
-            "check-dump": /backup_available_kib=262143 required_kib=2359296/u,
+            "check-backup": /backups:\/backups available_kib=262143 required_kib=2359296/u,
+            "check-dump": /postgres:\/tmp available_kib=262143 required_kib=2359296/u,
             "check-stopped": /\[LS_HOST_postgres_backup_size\].*query_exit=1/u,
             "check-checksum": /Checksum mismatch for tokenizer\.json/u,
             "check-bytes": /Size mismatch for tokenizer file tokenizer\.json/u,
@@ -1154,6 +1525,7 @@ UPGRADE_MIGRATION_STARTED=false
 UPGRADE_PREVIOUS_DIR=$DIR/previous
 UPGRADE_BACKUP_URI=
 INSTALL_DIR=$DIR
+docker() { test "$1" = ps; }
 compose() {
   printf '%s\\n' "$*" >> "$DIR/compose-calls"
   case "$*" in

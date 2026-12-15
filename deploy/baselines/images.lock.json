@@ -1,24 +1,24 @@
 {
   "schemaVersion": 1,
-  "id": "baseline-48241110441-1",
-  "recipeFingerprint": "1c7459834f510f224bc96914744964eab5606d86eedd0aafa6171b19c336ae36",
-  "sourceCommit": "ccdc69258ef4eaeda616fe0e2b164fd79a864551",
-  "workflowUrl": "https://github.com/LingX-AI/LinkSense/actions/runs/48241110441",
-  "builtAt": "2026-12-09T06:07:06Z",
+  "id": "baseline-49449728452-1",
+  "recipeFingerprint": "b05c05d7d24e4de253451751ddd23de3f0dafb5c4e029fb15a22ebe21a9dded1",
+  "sourceCommit": "09b55110c43d20caf0ca905fa6be4262fbbb5744",
+  "workflowUrl": "https://github.com/LingX-AI/LinkSense/actions/runs/49449728452",
+  "builtAt": "2026-12-15T02:48:26Z",
   "runtimes": {
-    "node": "ghcr.io/lingx-ai/linksense-runtime-node@sha256:5c9b08b448e64e826f39abb50cb71cb3d4478b9c13225d035a0ff2b7ea2028e1",
-    "api": "ghcr.io/lingx-ai/linksense-runtime-api@sha256:5f9ca82480ee5aff5f4e9ea2f2279dcece76a250704d3e0aac6ab6aa7fe3b54f",
-    "web": "ghcr.io/lingx-ai/linksense-runtime-web@sha256:ff8daebf88138ad3974271d4d8811d15bde5fed60302fcfb1c5730316bffc6c7",
-    "worker": "ghcr.io/lingx-ai/linksense-runtime-worker@sha256:102336e050ed2eca57c3b6bd85d0e9a80f604e4efd1857aa765ecdde082e607e"
+    "node": "ghcr.io/lingx-ai/linksense-runtime-node@sha256:f21fbcb46729364e30517cdbfb7dbb97c6504b43fd8fd8a3432d0911ff08e826",
+    "api": "ghcr.io/lingx-ai/linksense-runtime-api@sha256:e7493bbd5a3413fd4002640e6a6eaa11ec70cd52b9424bb9fcb790496806fb33",
+    "web": "ghcr.io/lingx-ai/linksense-runtime-web@sha256:edf9405e052192ab3cc7aea174e31d8fb8d4cddeb6cf17fc5d477d0736a6e77f",
+    "worker": "ghcr.io/lingx-ai/linksense-runtime-worker@sha256:9dd9307259e94637739a9df2c89deafaeb12312cd414f3d234287b220e8739d8"
   },
   "services": {
-    "POSTGRES": "ghcr.io/lingx-ai/linksense-postgres@sha256:6e845c6532e6d50fa869e576b0b4548d1cf23f2ded4a4786ddf3d15b861dd451",
-    "REDIS": "ghcr.io/lingx-ai/linksense-redis@sha256:84b8129d5ae50beb45aa1a7b155f4914e9eeb400b4d69514a64042bd271de8ab",
+    "POSTGRES": "ghcr.io/lingx-ai/linksense-postgres@sha256:b55ed46e3fd127a2146dd95e3957227087b341f5dc1bb7fdf69a29bf1e71c999",
+    "REDIS": "ghcr.io/lingx-ai/linksense-redis@sha256:ff205d33408981d048b7d2fc52efb716de65be739cba3bd577d781322b5105f0",
     "MINIO": "docker.io/pgsty/silo@sha256:32a8a777d90f3296294c9a57da5e8d397121187c4b868b2a7fc7874c726c0291",
-    "MINIO_CLIENT": "ghcr.io/lingx-ai/linksense-minio-client@sha256:730156068cd97b230f1a66be7be72a653c7ee0982e07d60283e073bf66372192",
-    "BUSYBOX": "docker.io/library/busybox@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec",
-    "GATEWAY": "ghcr.io/lingx-ai/linksense-gateway@sha256:ba62641d64165af08e68da590f004794eeef2343e929624bdc14fdfde145f194",
-    "ELASTICSEARCH": "ghcr.io/lingx-ai/linksense-elasticsearch@sha256:7cbb3b45a00a34c889406c49206220212397585497b78ccda94b0afbc4d829b4",
-    "DOCLING": "ghcr.io/lingx-ai/linksense-docling@sha256:4addbb7f82064713fc984015cbef48200e3da00cc27cae50cdf5f9e0cfd87b72"
+    "MINIO_CLIENT": "ghcr.io/lingx-ai/linksense-minio-client@sha256:f596c52656967b13f1da5dc9526dce36b4d064d8ef0afedc1d0af4ab67b9cda8",
+    "BUSYBOX": "docker.io/library/busybox@sha256:adfef5f4800c15bc6e1abf1ea2c6545cf9b4584b28d35014f5b9cd9569b17cdb",
+    "GATEWAY": "ghcr.io/lingx-ai/linksense-gateway@sha256:d230b24f4b49a35d017c0e1415262a8324a58670dcb84df49534dcddd2484db2",
+    "ELASTICSEARCH": "ghcr.io/lingx-ai/linksense-elasticsearch@sha256:5d8e88088d19cd84fc7523eefee2903774676fe288ab2b67917e3b74731041b7",
+    "DOCLING": "ghcr.io/lingx-ai/linksense-docling@sha256:1f7434629238ec7d19a458cd797874925ff1f3d041b907769724198142d27238"
   }
 }

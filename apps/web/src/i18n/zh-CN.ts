@@ -4815,11 +4815,15 @@ export const zhCN = {
         invalid: "配置无效",
       },
       smtpHost: "SMTP 主机",
+      smtpHostInvalid:
+        "SMTP 主机不能包含空格，请填写主机名，例如 smtp.example.com。",
       smtpPort: "SMTP 端口",
       smtpSecurity: "连接安全",
       starttls: "STARTTLS",
       tls: "TLS 直连",
       smtpFrom: "发件人",
+      smtpFromInvalid:
+        "发件人须填写单个邮箱地址；如需显示名，请使用半角尖括号，例如：客服中心 <service@example.com>。",
       smtpUsername: "用户名",
       smtpUsernameHint: "留空表示 SMTP 服务不要求身份认证。",
       smtpPassword: "密码",

@@ -679,11 +679,15 @@ export const adminMessages = {
         invalid: "Configuración no válida",
       },
       smtpHost: "Servidor SMTP",
+      smtpHostInvalid:
+        "El servidor SMTP no puede contener espacios. Introduce un nombre de host como smtp.example.com.",
       smtpPort: "Puerto SMTP",
       smtpSecurity: "Seguridad de la conexión",
       starttls: "STARTTLS",
       tls: "TLS directo",
       smtpFrom: "Dirección del remitente",
+      smtpFromInvalid:
+        "Introduce una única dirección de correo. Para un nombre para mostrar, usa corchetes angulares de medio ancho, por ejemplo: Soporte <service@example.com>.",
       smtpUsername: "Nombre de usuario",
       smtpUsernameHint:
         "Deja en blanco cuando el servicio SMTP no exija autenticación.",

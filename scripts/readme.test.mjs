@@ -37,7 +37,8 @@ test("README images, local links, and heading anchors resolve", async () => {
   }
 })
 
-test("both READMEs stay concise and defer product documentation to the public site", async () => {
+test("both READMEs show the official installer in Quick start and keep detailed instructions on the public site", async () => {
+  const installer = ["```sh", `curl -fsSL ${website}/manager/install.sh | sh`, "```"].join("\n")
   const routes = [
     "", "deploy/", "deploy/core/", "deploy/full/", "deploy/first-setup/",
     "deploy/operations/", "deploy/development/", "deploy/architecture/",
@@ -47,11 +48,16 @@ test("both READMEs stay concise and defer product documentation to the public si
 
   for (const [file, locale] of [["README.md", ""], ["README.zh-CN.md", "zh-CN/"]]) {
     const source = await read(file)
-    // The generated roster grows with the community; keep the README prose within its 115-line budget.
-    const prose = source.replace(/<!-- contributors:start -->[\s\S]*?<!-- contributors:end -->\n?/u, "")
-    assert.ok(prose.trim().split("\n").length <= 115, `${file} prose should stay within 115 lines`)
+    const heading = locale ? "快速开始" : "Quick start"
+    const quickStart = source.split(`## ${heading}\n`)[1]?.split("\n## ")[0]
+    assert.ok(quickStart?.includes(`\n${installer}\n`), `${file} must show the installer under ${heading}`)
+
+    // Exempt exactly one official command. Duplicate or unrelated shell blocks still fail.
+    const rest = source.replace(`${installer}\n`, "")
+    assert.doesNotMatch(rest, /```(?:bash|sh)|curl -|pnpm dev:prepare|\/help\//u)
+    const prose = rest.replace(/<!-- contributors:start -->[\s\S]*?<!-- contributors:end -->\n?/u, "")
+    assert.ok(prose.trim().split("\n").length <= 120, `${file} prose should stay within 120 lines`)
     assert.match(source, /linksense\.org\/raw\/LingX-AI\/linksense\/main\/Install\.md/u)
-    assert.doesNotMatch(source, /```(?:bash|sh)|curl --|pnpm dev:prepare|\/help\//u)
     const targets = links(source)
     for (const route of routes) {
       assert.ok(targets.includes(`${website}/doc/${locale}${route}`), `${file}: missing ${route}`)

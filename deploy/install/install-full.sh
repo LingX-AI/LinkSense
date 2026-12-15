@@ -1,7 +1,14 @@
 #!/bin/sh
 set -eu
+LINKSENSE_BOOTSTRAP_STARTED_EPOCH=$(date +%s)
+export LINKSENSE_BOOTSTRAP_STARTED_EPOCH
 if [ -n "${LINKSENSE_RELEASE_BASE_URL:-}" ]; then
   base=${LINKSENSE_RELEASE_BASE_URL%/}
+  case "$base" in
+    *[!A-Za-z0-9_./:\[\]-]*|https:///*) printf '%s\n' '[LS_HOST_invalid_config] LINKSENSE_RELEASE_BASE_URL' >&2; exit 64 ;;
+    https://?*) true ;;
+    *) printf '%s\n' '[LS_HOST_invalid_config] LINKSENSE_RELEASE_BASE_URL' >&2; exit 64 ;;
+  esac
 elif [ -n "${LINKSENSE_VERSION:-}" ]; then
   printf '%s' "$LINKSENSE_VERSION" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$' || {
     printf '%s\n' "LINKSENSE_VERSION must be a v-prefixed SemVer release." >&2
@@ -23,6 +30,11 @@ bootstrap_download() {
   esac
 }
 bootstrap_download "$base/install-full.sh" "$tmp/install-full.sh"
+# Early releases ignored unknown arguments and would run a real installation.
+if [ "${1:-}" = --diagnose ] && ! grep -Eq '^[[:space:]]*--diagnose\)' "$tmp/install-full.sh"; then
+  printf '%s\n' '[LS_HOST_invalid_config] --diagnose' >&2
+  exit 64
+fi
 if [ "${1:-}" = --check-network ] && ! grep -q -- '--check-network)' "$tmp/install-full.sh"; then
   if bootstrap_download https://linksense.org/raw/LingX-AI/linksense/d995c7929f5ebae655921359fed341c10c68e8cc/deploy/release/linksense-host.sh "$tmp/linksense-host.sh" 2>/dev/null ||
     bootstrap_download https://raw.githubusercontent.com/LingX-AI/linksense/d995c7929f5ebae655921359fed341c10c68e8cc/deploy/release/linksense-host.sh "$tmp/linksense-host.sh" 2>/dev/null; then

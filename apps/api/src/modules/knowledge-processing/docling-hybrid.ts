@@ -67,7 +67,8 @@ const hybridChunkWireSchema = z.strictObject({
   filename: z.string().trim().min(1).max(1_024),
   chunk_index: z.number().int().nonnegative(),
   text: z.string().min(1).max(maximumChunkTextLength),
-  raw_text: z.string().min(1).max(maximumChunkTextLength),
+  // Docling can return an empty raw body even when the chunk has heading context.
+  raw_text: z.string().max(maximumChunkTextLength).nullable().optional(),
   num_tokens: z.number().int().positive(),
   headings: z.array(z.string().max(maximumChunkTextLength)).nullable().optional(),
   captions: z.array(z.string().max(maximumChunkTextLength)).nullable().optional(),
@@ -109,6 +110,7 @@ export type HybridChunk = {
   chunkIndex: number
   text: string
   rawText: string
+  rawTextFromContext?: true | undefined
   numTokens: number
   headings: string[]
   captions: string[]
@@ -252,7 +254,6 @@ export function parseHybridChunkResponse(
     if (
       chunk.chunk_index !== index ||
       chunk.text.trim() === "" ||
-      chunk.raw_text.trim() === "" ||
       chunk.num_tokens > options.maxTokens ||
       hasDuplicates(chunk.doc_items)
     ) {
@@ -262,10 +263,13 @@ export function parseHybridChunkResponse(
     if (!isSortedUnique(pageNumbers)) throw invalidHybridResult()
     if (chunk.metadata) assertMetadataBudget(chunk.metadata)
 
+    const rawText = chunk.raw_text?.trim() ? chunk.raw_text : undefined
+
     return {
       chunkIndex: chunk.chunk_index,
       text: chunk.text,
-      rawText: chunk.raw_text,
+      rawText: rawText ?? chunk.text,
+      ...(rawText === undefined ? { rawTextFromContext: true as const } : {}),
       numTokens: chunk.num_tokens,
       headings: chunk.headings ?? [],
       captions: chunk.captions ?? [],

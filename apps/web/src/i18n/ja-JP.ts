@@ -5476,11 +5476,15 @@ export const jaJP = {
         invalid: "無効な設定",
       },
       smtpHost: "SMTP ホスト",
+      smtpHostInvalid:
+        "SMTP ホストに空白は含められません。smtp.example.com のようなホスト名を入力してください。",
       smtpPort: "SMTP ポート",
       smtpSecurity: "接続のセキュリティ",
       starttls: "STARTTLS",
       tls: "直接 TLS",
       smtpFrom: "差出人アドレス",
+      smtpFromInvalid:
+        "差出人は単一のメールアドレスで入力してください。表示名を使う場合は半角の山括弧を使用します。例：サポート <service@example.com>。",
       smtpUsername: "ユーザー名",
       smtpUsernameHint: "SMTP サービスで認証が不要な場合は空欄にしてください。",
       smtpPassword: "パスワード",
