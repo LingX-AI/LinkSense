@@ -83,7 +83,7 @@ export function SitesPage({ onOpenSettings, onOpenCloudTask }: Props) {
       setError(t('sites.publicUrlMissing'))
       return
     }
-    void window.linksense.openExternal(url).catch((openError) => {
+    void window.linksense.openWebPage(url).catch((openError) => {
       setError(message(openError))
     })
   }

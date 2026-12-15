@@ -425,7 +425,7 @@ export function App() {
 
   const openProviderSetup = useCallback(
     (id: AgentId) => {
-      void window.linksense.openExternal(PROVIDER_SETUP_URLS[id]).catch(fail)
+      void window.linksense.openWebPage(PROVIDER_SETUP_URLS[id]).catch(fail)
     },
     [fail],
   )
@@ -1374,7 +1374,7 @@ export function App() {
   const previewArtifact = useCallback(async (reference: ArtifactReference) => {
     if (!taskId) return
     if (!reference.path) {
-      if (reference.url) await window.linksense.openExternal(reference.url).catch(fail)
+      if (reference.url) await window.linksense.openWebPage(reference.url).catch(fail)
       return
     }
     const openingTaskId = taskId
@@ -1764,7 +1764,7 @@ export function App() {
                   }}
                   onOpenPublished={(tab) => {
                     if (tab.kind === 'artifact' && tab.preview.sourceUrl) {
-                      void window.linksense.openExternal(tab.preview.sourceUrl).catch(fail)
+                      void window.linksense.openWebPage(tab.preview.sourceUrl).catch(fail)
                     }
                   }}
                 />

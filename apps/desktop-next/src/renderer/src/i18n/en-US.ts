@@ -1,4 +1,24 @@
+import { desktopBrowserName } from '../../../shared/in-app-browser.ts'
+
 export const enUS = {
+  inAppBrowser: {
+    title: desktopBrowserName['en-US'],
+    tabs: "Tabs",
+    newTab: "New tab",
+    closeTab: "Close {{title}}",
+    navigation: "Navigation",
+    address: "Address",
+    back: "Back",
+    forward: "Forward",
+    reload: "Reload",
+    stop: "Stop loading",
+    openExternal: "Open in system browser",
+    empty: "Enter a website address to get started.",
+    invalidAddress: "Enter a valid web address.",
+    tabLimit: "Close a tab to open another.",
+    commandFailed: "Could not complete this browser action.",
+    error: { load: "This page couldn’t load.", blocked: "This page tried to open an unsupported address.", crashed: "The page stopped responding." },
+  },
   modelDiscovery: {
     picked: "{{selected}} of {{total}} selected",
     failed: "Couldn’t load models. Check the server URL and connection, then retry.",

@@ -138,8 +138,12 @@ test('loopback MCP isolates task secrets and accepts only a fresh approval after
 })
 
 test('listing Browser Use tools stays lazy and blocked or unsafe calls never start a native browser', async t => {
-  const launch = t.mock.method(chromium, 'launch', async () => { throw new Error('unexpected launch') })
-  const host = new BrowserHost()
+  const launch = t.mock.method(chromium, 'launch', async () => { throw new Error('fixture does not open a window') })
+  let displayReads = 0
+  const host = new BrowserHost(undefined, () => {
+    displayReads++
+    return { x: -1024, y: 24, width: 1024, height: 600 }
+  })
   await host.start()
   const client = new Client({ name: 'fixture', version: '1' })
   t.after(async () => {
@@ -164,6 +168,14 @@ test('listing Browser Use tools stays lazy and blocked or unsafe calls never sta
     assert.equal((await client.callTool({ name: 'browser_tabs', arguments: { action: 'new', url } })).isError, true)
   }
   assert.equal(launch.mock.callCount(), 0)
+  assert.equal(displayReads, 0)
+
+  await client.callTool({ name: 'browser_snapshot', arguments: {} })
+  assert.equal(displayReads, 1)
+  assert.equal(launch.mock.callCount(), 1)
+  const [options] = launch.mock.calls[0].arguments
+  assert.deepEqual(options?.args, ['--window-size=912,513', '--window-position=-968,67'])
+  assert.equal(options?.headless, false)
 })
 
 /** A local stdio fixture only. Never invoke the real desktop binary in tests. */

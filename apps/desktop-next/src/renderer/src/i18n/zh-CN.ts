@@ -1,6 +1,25 @@
 import type { Messages } from './en-US'
+import { desktopBrowserName } from '../../../shared/in-app-browser.ts'
 
 export const zhCN: Messages = {
+  inAppBrowser: {
+    title: desktopBrowserName['zh-CN'],
+    tabs: "标签页",
+    newTab: "新标签页",
+    closeTab: "关闭{{title}}",
+    navigation: "网页导航",
+    address: "地址栏",
+    back: "后退",
+    forward: "前进",
+    reload: "刷新",
+    stop: "停止加载",
+    openExternal: "在系统浏览器中打开",
+    empty: "在地址栏输入网址即可打开网页。",
+    invalidAddress: "请输入有效的网址。",
+    tabLimit: "关闭一个标签页后可打开新标签页。",
+    commandFailed: "未能完成浏览器操作。",
+    error: { load: "无法加载此网页。", blocked: "此网页尝试打开不支持的地址。", crashed: "网页进程已中断。" },
+  },
   modelDiscovery: {
     picked: "已选 {{selected}} / {{total}}",
     failed: "无法获取模型列表。请检查服务器地址和网络后重试。",

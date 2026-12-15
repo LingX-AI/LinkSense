@@ -138,6 +138,24 @@ const api: LinkSenseApi = {
     return ipcRenderer.invoke('shell:open-external', url) as Promise<void>
   },
 
+  openWebPage(url) {
+    return ipcRenderer.invoke('in-app-browser:command', { type: 'open', url })
+  },
+
+  inAppBrowserState() {
+    return ipcRenderer.invoke('in-app-browser:state')
+  },
+
+  onInAppBrowserState(callback) {
+    const listener = (_event: Electron.IpcRendererEvent, state: Parameters<typeof callback>[0]) => callback(state)
+    ipcRenderer.on('in-app-browser:state', listener)
+    return () => ipcRenderer.off('in-app-browser:state', listener)
+  },
+
+  inAppBrowser(command) {
+    return ipcRenderer.invoke('in-app-browser:command', command)
+  },
+
   listProjectDirectory(taskId, directory) {
     return ipcRenderer.invoke('file:list-directory', taskId, directory)
   },

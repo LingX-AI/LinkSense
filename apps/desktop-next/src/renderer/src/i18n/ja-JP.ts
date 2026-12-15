@@ -1,6 +1,25 @@
 import type { Messages } from './en-US'
+import { desktopBrowserName } from '../../../shared/in-app-browser.ts'
 
 export const jaJP: Messages = {
+  inAppBrowser: {
+    title: desktopBrowserName['ja-JP'],
+    tabs: "タブ",
+    newTab: "新しいタブ",
+    closeTab: "{{title}}を閉じる",
+    navigation: "ナビゲーション",
+    address: "アドレスバー",
+    back: "戻る",
+    forward: "進む",
+    reload: "再読み込み",
+    stop: "読み込みを停止",
+    openExternal: "システムブラウザーで開く",
+    empty: "アドレスバーに URL を入力してページを開きます。",
+    invalidAddress: "有効な Web アドレスを入力してください。",
+    tabLimit: "新しいタブを開くには、いずれかのタブを閉じてください。",
+    commandFailed: "ブラウザーの操作を完了できませんでした。",
+    error: { load: "ページを読み込めませんでした。", blocked: "このページは未対応のアドレスを開こうとしました。", crashed: "ページが応答しなくなりました。" },
+  },
   modelDiscovery: {
     picked: "{{total}} 件中 {{selected}} 件を選択",
     failed: "モデルを取得できませんでした。サーバーの URL とネットワークを確認して再試行してください。",

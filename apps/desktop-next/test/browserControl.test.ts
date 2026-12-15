@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { DeviceAvailability } from '../src/main/computer-mcp.ts'
-import { BrowserControl, browserUrl, taskBrowserTarget } from '../src/main/browser-control.ts'
+import { BrowserControl, browserUrl, taskBrowserTarget, taskBrowserWindowArgs } from '../src/main/browser-control.ts'
 
 test('Windows uses the installed Edge channel unless the administrator chose a browser', () => {
   const env = { 'PROGRAMFILES(X86)': 'C:\\Program Files (x86)' }
@@ -12,6 +12,16 @@ test('Windows uses the installed Edge channel unless the administrator chose a b
   const executablePath = 'D:\\Managed Browser\\browser.exe'
   assert.deepEqual(taskBrowserTarget('win32', { ...env, LINKSENSE_BROWSER_EXECUTABLE: executablePath }, installed),
     { executablePath })
+})
+
+test('new task browser windows cap their 16:9 size and center within the available display', () => {
+  assert.deepEqual(taskBrowserWindowArgs(), ['--window-size=1120,630'])
+  assert.deepEqual(taskBrowserWindowArgs({ x: -1920, y: 24, width: 1920, height: 1044 }),
+    ['--window-size=1120,630', '--window-position=-1520,231'])
+  assert.deepEqual(taskBrowserWindowArgs({ x: 0, y: 0, width: 1024, height: 600 }),
+    ['--window-size=912,513', '--window-position=56,43'])
+  assert.deepEqual(taskBrowserWindowArgs({ x: 0, y: 34, width: 1920, height: 520 }),
+    ['--window-size=832,468', '--window-position=544,60'])
 })
 
 test('browser actions run in order, skip a cancelled caller and recover after a failure', async t => {

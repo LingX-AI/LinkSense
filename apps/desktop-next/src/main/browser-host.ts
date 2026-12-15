@@ -1,5 +1,6 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { randomUUID } from 'node:crypto'
+import type { Rectangle } from 'electron'
 import type { Browser, BrowserContext } from 'playwright'
 import type { createConnection } from '@playwright/mcp'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
@@ -10,7 +11,7 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import { CallToolRequestSchema, ListToolsRequestSchema, ListRootsRequestSchema } from '@modelcontextprotocol/sdk/types.js'
 import { pathToFileURL } from 'node:url'
 import { join } from 'node:path'
-import { BrowserControl, browserUrl, taskBrowserTarget } from './browser-control.ts'
+import { BrowserControl, browserUrl, taskBrowserTarget, taskBrowserWindowArgs } from './browser-control.ts'
 import { ComputerSession, DeviceAvailability } from './computer-mcp.ts'
 
 /** One task owns one isolated, visible browser. Tool discovery never opens it. */
@@ -25,12 +26,19 @@ class TaskBrowser {
   private clientPromise?: Promise<Client>
   private official?: Awaited<ReturnType<typeof createConnection>>
   private readonly cwd: string
+  private readonly getWorkArea?: () => Rectangle
   readonly computer: ComputerSession | null
 
-  constructor(cwd: string, device: DeviceAvailability, computer: ComputerSession | null) {
+  constructor(
+    cwd: string,
+    device: DeviceAvailability,
+    computer: ComputerSession | null,
+    getWorkArea?: () => Rectangle,
+  ) {
     this.cwd = cwd
     this.control = new BrowserControl(device)
     this.computer = computer
+    this.getWorkArea = getWorkArea
   }
 
   private closeWindow(): Promise<void> {
@@ -50,7 +58,12 @@ class TaskBrowser {
     if (!signal) throw new Error('No active browser request')
     const { chromium } = await import('playwright')
     signal.throwIfAborted()
-    const browser = await chromium.launch({ ...taskBrowserTarget(), headless: false, chromiumSandbox: true })
+    const browser = await chromium.launch({
+      ...taskBrowserTarget(),
+      headless: false,
+      chromiumSandbox: true,
+      args: taskBrowserWindowArgs(this.getWorkArea?.()),
+    })
     try {
       signal.throwIfAborted()
       this.browser = browser
@@ -167,8 +180,10 @@ export class BrowserHost {
   private server = createServer((req, res) => { void this.http(req, res).catch(() => { if (!res.headersSent) res.writeHead(500); res.end() }) })
   private origin = ''
   private readonly computerLaunch?: (taskId: string) => StdioServerParameters | null
-  constructor(computerLaunch?: (taskId: string) => StdioServerParameters | null) {
+  private readonly getWorkArea?: () => Rectangle
+  constructor(computerLaunch?: (taskId: string) => StdioServerParameters | null, getWorkArea?: () => Rectangle) {
     this.computerLaunch = computerLaunch
+    this.getWorkArea = getWorkArea
   }
   async start() {
     await new Promise<void>(resolve => this.server.listen(0, '127.0.0.1', resolve))
@@ -181,7 +196,7 @@ export class BrowserHost {
     let task = this.tasks.get(taskId)
     if (!task) {
       const launch = this.computerLaunch?.(taskId)
-      task = new TaskBrowser(cwd, this.device, launch ? new ComputerSession(this.device, launch) : null)
+      task = new TaskBrowser(cwd, this.device, launch ? new ComputerSession(this.device, launch) : null, this.getWorkArea)
       this.tasks.set(taskId, task)
     }
     return task

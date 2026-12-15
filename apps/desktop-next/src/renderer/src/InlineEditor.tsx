@@ -5,23 +5,13 @@ import type { EditorBounds } from '../../shared/inline-editor'
 import type { LinkSenseWebEditor } from '../../shared/linksense'
 import { normalizeLanguage } from './i18n/language'
 import { readThemePreference } from './theme'
+import { measureViewBounds } from './measureViewBounds'
 
 interface Props {
   target: LinkSenseWebEditor
   accountScope: string
   onBack?: () => void
   onReady?: () => void
-}
-
-function panelBounds(element: HTMLElement): EditorBounds {
-  const { left, top, right, bottom } = element.getBoundingClientRect()
-  const x = Math.max(0, Math.round(left))
-  const y = Math.max(0, Math.round(top))
-  return {
-    x, y,
-    width: Math.max(0, Math.round(right) - x),
-    height: Math.max(0, Math.round(bottom) - y),
-  }
 }
 
 export function InlineEditor({ target, accountScope, onBack, onReady }: Props) {
@@ -60,7 +50,7 @@ export function InlineEditor({ target, accountScope, onBack, onReady }: Props) {
     let previous: EditorBounds | null = null
     const layout = () => {
       if (!active) return
-      const bounds = panelBounds(element)
+      const bounds = measureViewBounds(element)
       if (!previous) {
         previous = bounds
         void window.linksense.inlineEditor({

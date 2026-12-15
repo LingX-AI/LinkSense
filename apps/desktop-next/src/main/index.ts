@@ -4,11 +4,13 @@ import {
   dialog,
   ipcMain,
   Menu,
+  MenuItem,
   nativeTheme,
   net,
   Notification,
   powerMonitor,
   protocol,
+  screen,
   shell,
   type MenuItemConstructorOptions,
 } from 'electron'
@@ -67,6 +69,9 @@ import { saveImageAttachment } from './save-image'
 import { agentHostProfiles } from './agent-host-profiles'
 import { CodexHostClient } from './codex-host'
 import { BrowserHost } from './browser-host'
+import { InAppBrowser } from './in-app-browser'
+import { desktopBrowserName } from '../shared/in-app-browser'
+import { resolveLocale } from './locale'
 import { ComputerHost } from './computer-host'
 import { ComputerPermissionGuide } from './computer-guide'
 import { computerPermission } from './computer-mcp'
@@ -129,6 +134,7 @@ import {
 import type { Task } from '../shared/protocol'
 
 let win: BrowserWindow | null = null
+let inAppBrowser: InAppBrowser | null = null
 let core: CoreClient | null = null
 let coreGeneration = 0
 let desktopShell: ReturnType<typeof createDesktopShell> | null = null
@@ -167,7 +173,10 @@ let cloudStream: {
 let cloudStreamGeneration = 0
 const codexHost = new CodexHostClient()
 const computerHost = new ComputerHost()
-const browserHost = new BrowserHost(taskId => computerHost.mcpLaunch(taskId))
+const browserHost = new BrowserHost(taskId => computerHost.mcpLaunch(taskId), () => {
+  const display = win && !win.isDestroyed() ? screen.getDisplayMatching(win.getBounds()) : screen.getPrimaryDisplay()
+  return display.workArea
+})
 const computerGuide = new ComputerPermissionGuide(browserHost.device, () => computerHost.status(), (permission, locale) => {
   const resources = app.isPackaged ? process.resourcesPath : path.join(app.getAppPath(), 'resources')
   const helper = path.join(resources, 'permission-guide', 'bin', 'linksense-permission-guide')
@@ -664,7 +673,7 @@ function installApplicationMenu(): void {
   else template.push({ role: 'fileMenu' })
   template.push(
     { role: 'editMenu' },
-    { role: 'viewMenu' },
+    { id: 'linksense-view', role: 'viewMenu' },
     { role: 'windowMenu' },
     {
       label: label('help'),
@@ -682,7 +691,17 @@ function installApplicationMenu(): void {
       ],
     },
   )
-  Menu.setApplicationMenu(Menu.buildFromTemplate(template))
+  const menu = Menu.buildFromTemplate(template)
+  menu.getMenuItemById('linksense-view')?.submenu?.insert(0, new MenuItem({
+    id: 'in-app-browser',
+    label: desktopBrowserName[resolveLocale(app.getLocale())],
+    accelerator: 'CommandOrControl+L',
+    click: () => {
+      showWindow()
+      inAppBrowser?.show()
+    },
+  }))
+  Menu.setApplicationMenu(menu)
 }
 
 // Window chrome matches the renderer's theme so there is no flash on launch and the
@@ -724,13 +743,18 @@ function createWindow(): void {
 
   if (process.platform === 'win32') win.on('close', windowsClose.onClose)
   win.webContents.setWindowOpenHandler(({ url }) => {
-    if (url.startsWith('https://')) void shell.openExternal(url)
+    browser.open(url)
     return { action: 'deny' }
+  const browser = new InAppBrowser(win, covered => linkSenseEditor?.setCovered(covered))
+  inAppBrowser = browser
   })
 
   if (import.meta.env.DEV) {
     win.webContents.on('console-message', (event) => {
       console.log(`[renderer:${event.level}] ${event.message}`)
+  win.webContents.on('before-input-event', (event, input) => {
+    if (browser.shortcut(input)) event.preventDefault()
+  })
     })
   }
 
@@ -741,11 +765,13 @@ function createWindow(): void {
     openTaskSubscribed = false
   }
   win.on('closed', () => {
+    browser.reset()
     win = null
     clearSubscribers()
   })
   win.on('focus', () => notifications?.closeAll())
   win.webContents.on('did-start-loading', clearSubscribers)
+    inAppBrowser = null
   win.webContents.on('render-process-gone', clearSubscribers)
 
   if (process.env.ELECTRON_RENDERER_URL) {
@@ -782,6 +808,7 @@ function openRequestedTask(): void {
     pendingOpenTask = null
   }
 }
+    inAppBrowser?.hide()
 
 ipcMain.on('notifications:listen-open-task', (event) => {
   if (!win || event.sender !== win.webContents || event.senderFrame !== win.webContents.mainFrame) return
@@ -915,6 +942,16 @@ const requestFileContext: TaskContextRequest = (method, params) => {
   if (!core) throw new Error('Core is not running')
   return core.request(method, params)
 }
+ipcMain.handle('in-app-browser:state', event => {
+  assertBrowserSender(event)
+  return inAppBrowser?.state() ?? null
+})
+ipcMain.handle('in-app-browser:command', (event, input: unknown) => {
+  assertBrowserSender(event)
+  if (!inAppBrowser) throw new Error('Browser is unavailable')
+  return inAppBrowser.handle(input)
+})
+
 const fileRoot = (task: unknown) => taskFileRoot(task, requestFileContext)
 
 ipcMain.handle('file:list-directory', (event, task: unknown, directory: unknown) => {

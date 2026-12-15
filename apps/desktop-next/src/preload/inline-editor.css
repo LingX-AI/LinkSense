@@ -45,7 +45,12 @@
   gap: 10px;
 }
 .settings-shell-desktop-editor [data-slot="settings-card"] {
-  gap: 8px var(--desktop-section-gap);
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--desktop-section-header-gap);
+}
+/* Split Web cards include an ornamental section icon before the heading. */
+.settings-shell-desktop-editor [data-slot="settings-card"] > div:not([data-slot="card"]) > span[aria-hidden="true"]:has(> svg) {
+  display: none;
 }
 .settings-shell-desktop-editor [data-slot="settings-card"] > [data-slot="card"] {
   padding-block: var(--desktop-card-inset);
@@ -63,11 +68,14 @@
 }
 .settings-shell-desktop-editor .settings-field-row:first-child { padding-top: 0; }
 .settings-shell-desktop-editor .settings-field-row:last-child { padding-bottom: 0; }
-/* A framed field already separates the rows when the label is above it. */
-@container field-group (width < 42rem) {
-  .settings-shell-desktop-editor .settings-field-row:has([data-slot="input"]) {
-    border-block-end-color: var(--desktop-group-edge);
-  }
+.settings-shell-desktop-editor .settings-field-row:has(> [data-slot="field-content"] :is([data-slot="input"], [data-slot="textarea"])) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+}
+.settings-shell-desktop-editor .settings-field-row > [data-slot="field-content"]:has([data-slot="input"]) {
+  width: min(100%, 32rem);
+  justify-self: start;
 }
 /* Switches need their own width, not the 18rem column used by text fields. */
 .settings-shell-desktop-editor .settings-field-row:has(> [data-slot="field-content"] > [data-slot="switch"]) {
@@ -117,9 +125,4 @@
 .settings-shell-desktop-editor [data-slot="card-content"] > dl dd.tabular-nums {
   font-size: 15px;
   line-height: 22px;
-}
-@container shell-content (min-width: 900px) {
-  .settings-shell-desktop-editor [data-slot="settings-card"]:has(> div > [data-slot="settings-section-header"]) {
-    grid-template-columns: var(--desktop-section-columns);
-  }
 }

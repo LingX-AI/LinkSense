@@ -470,6 +470,10 @@ export interface LinkSenseApi {
   /** Resolve inside the Task's execution cwd, determined by Core (including projectless Chats). */
   resolveProjectFile(
     taskId: string,
+  openWebPage(url: string): Promise<void>
+  inAppBrowserState(): Promise<import('./in-app-browser').DesktopBrowserState | null>
+  onInAppBrowserState(callback: (state: import('./in-app-browser').DesktopBrowserState) => void): () => void
+  inAppBrowser(command: import('./in-app-browser').DesktopBrowserCommand): Promise<void>
     reference: ProjectFileReference,
   ): Promise<ResolvedProjectFile | null>
   inspectProjectFile(

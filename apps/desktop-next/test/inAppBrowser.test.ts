@@ -1,0 +1,46 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { browserAddress, browserShortcut, browserUrl, desktopBrowserCommandSchema } from '../src/shared/in-app-browser.ts'
+
+test('web links admit HTTP(S) with a real host and exclude credentials and local or external schemes', () => {
+  assert.equal(browserUrl('https://example.com/path?q=2#top'), 'https://example.com/path?q=2#top')
+  assert.equal(browserUrl('http://127.0.0.1:4010/preview'), 'http://127.0.0.1:4010/preview')
+  for (const url of ['file:///example.html', 'javascript:void(0)', 'data:text/plain,hi', 'mailto:hi@example.com',
+    'linksense-desktop://login', 'https://name:pass@example.com', 'https:example.com', 'https:///example.com',
+    'blob:https://example.com/fake', 'http://', 'https://example.com\\another', 'https://example.com/\npath']) {
+    assert.equal(browserUrl(url), null, url)
+  }
+})
+
+test('typed addresses accept website shorthand and localhost while leaving search text unsent', () => {
+  assert.equal(browserAddress(' example.com/about '), 'https://example.com/about')
+  assert.equal(browserAddress('localhost:8000/path'), 'http://localhost:8000/path')
+  assert.equal(browserAddress('[::1]:8000/path'), 'http://[::1]:8000/path')
+  assert.equal(browserAddress('127.0.0.1:8000/path'), 'http://127.0.0.1:8000/path')
+  for (const input of ['search for examples', 'my folder', 'https://', '/local/path', 'http://user@example.com',
+    'example.com@127.0.0.1', '//example.com', 'file:hello.txt']) {
+    assert.equal(browserAddress(input), null, input)
+  }
+})
+
+test('browser commands reject unrecognized fields and bounds and require a stable target for navigation', () => {
+  const id = '00000000-0000-4000-8000-000000000001'
+  assert.ok(desktopBrowserCommandSchema.safeParse({ type: 'navigate', id, url: 'example.com' }).success)
+  assert.ok(desktopBrowserCommandSchema.safeParse({ type: 'bounds', bounds: { x: 0, y: 85, width: 760, height: 435 } }).success)
+  assert.equal(desktopBrowserCommandSchema.safeParse({ type: 'navigate', url: 'https://example.com' }).success, false)
+  assert.equal(desktopBrowserCommandSchema.safeParse({ type: 'hide', url: 'https://example.com' }).success, false)
+  assert.equal(desktopBrowserCommandSchema.safeParse({ type: 'bounds', bounds: { x: -1, y: 8, width: 760, height: 435 } }).success, false)
+})
+
+test('native browsing shortcuts ignore modified key combinations, IME and held keys', () => {
+  const key = { type: 'keyDown' as const, key: 'l', meta: true, control: false, shift: false, alt: false,
+    isComposing: false, isAutoRepeat: false }
+  assert.equal(browserShortcut(key), 'address')
+  assert.equal(browserShortcut({ ...key, key: 'w', meta: false, control: true }), 'close')
+  assert.equal(browserShortcut({ ...key, key: 't' }), 'new-tab')
+  assert.equal(browserShortcut({ ...key, key: 'r' }), 'reload')
+  for (const rejected of [{ shift: true }, { alt: true }, { control: true }, { meta: false },
+    { isComposing: true }, { isAutoRepeat: true }, { type: 'keyUp' as const }, { key: 'n' }]) {
+    assert.equal(browserShortcut({ ...key, ...rejected }), null)
+  }
+})

@@ -1,6 +1,25 @@
 import type { Messages } from './en-US'
+import { desktopBrowserName } from '../../../shared/in-app-browser.ts'
 
 export const ptBR: Messages = {
+  inAppBrowser: {
+    title: desktopBrowserName['pt-BR'],
+    tabs: "Abas",
+    newTab: "Nova aba",
+    closeTab: "Fechar {{title}}",
+    navigation: "Navegação",
+    address: "Endereço",
+    back: "Voltar",
+    forward: "Avançar",
+    reload: "Recarregar",
+    stop: "Parar carregamento",
+    openExternal: "Abrir no navegador do sistema",
+    empty: "Digite um endereço da Web para começar.",
+    invalidAddress: "Digite um endereço da Web válido.",
+    tabLimit: "Feche uma aba para abrir outra.",
+    commandFailed: "Não foi possível concluir a ação do navegador.",
+    error: { load: "Não foi possível carregar esta página.", blocked: "A página tentou abrir um endereço não compatível.", crashed: "A página parou de responder." },
+  },
   modelDiscovery: {
     picked: "{{selected}} de {{total}} selecionados",
     failed: "Não foi possível carregar os modelos. Confira a URL do servidor e a conexão e tente novamente.",

@@ -80,6 +80,7 @@ import { artifactName } from './artifactPresentation'
 import { fileOutputsFromParts } from './fileOutputPresentation'
 import { toolRichContent } from './toolContentPresentation'
 import { cloudFilesFromParts } from './cloudFilePresentation'
+import { browserUrl } from '../../shared/in-app-browser'
 
 interface Props {
   message: Message
@@ -887,24 +888,20 @@ const ToolCall = memo(function ToolCall({ part }: { part: ToolPart }) {
       ))}
       {open && richContent.resources.length > 0 && (
         <div className="tool-rich-resources">
-          {richContent.resources.map((resource) =>
-            resource.uri.startsWith('https://') ? (
-              <button
-                type="button"
-                key={resource.uri}
-                onClick={() => void window.linksense.openExternal(resource.uri)}
-                title={resource.uri}
-              >
+          {richContent.resources.map((resource) => {
+            const href = browserUrl(resource.uri)
+            return href ? (
+              <a href={href} target="_blank" rel="noreferrer" key={resource.uri} title={resource.uri}>
                 <PreviewFileIcon name={resource.name} size={14} />
                 <span>{resource.name}</span>
-              </button>
+              </a>
             ) : (
               <span key={resource.uri} title={resource.uri}>
                 <PreviewFileIcon name={resource.name} size={14} />
                 <span>{resource.name}</span>
               </span>
-            ),
-          )}
+            )
+          })}
         </div>
       )}
     </div>

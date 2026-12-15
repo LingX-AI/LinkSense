@@ -32,8 +32,14 @@ interface ActiveEditor {
 /** One isolated child view per mounted editor. Switching tabs reuses its authenticated session. */
 export class LinkSenseWebEditor {
   private active: ActiveEditor | null = null
+  private covered = false
 
   constructor(private readonly auth: LinkSenseAuthClient) {}
+
+  setCovered(covered: boolean): void {
+    this.covered = covered
+    if (this.active) this.place(this.active)
+  }
 
   accountChanged(scope: string | null): void {
     if (this.active && this.active.scope !== scope) this.close()
@@ -97,7 +103,7 @@ export class LinkSenseWebEditor {
     if (action.type === 'resize') {
       editor.bounds = action.bounds
       this.place(editor)
-    } else if (editor.visible && !editor.view.webContents.isDestroyed()) {
+    } else if (editor.visible && !this.covered && !editor.view.webContents.isDestroyed()) {
       editor.view.webContents.focus()
     }
   }
@@ -144,7 +150,7 @@ export class LinkSenseWebEditor {
     const [width, height] = editor.parent.getContentSize()
     const bounds = editorBounds(editor.bounds, width, height, editor.parent.webContents.getZoomFactor())
     editor.view.setBounds(bounds)
-    editor.view.setVisible(editor.visible && bounds.width > 0 && bounds.height > 0)
+    editor.view.setVisible(!this.covered && editor.visible && bounds.width > 0 && bounds.height > 0)
   }
 
   private create(action: ShowEditor, parent: BrowserWindow, origin: string): ActiveEditor {

@@ -1,5 +1,6 @@
 import { existsSync } from 'node:fs'
 import { win32 } from 'node:path'
+import type { Rectangle } from 'electron'
 import type { DeviceAvailability } from './computer-mcp.ts'
 
 /** Use Playwright's stable channel in an isolated profile, without requiring another browser install. */
@@ -11,6 +12,28 @@ export function taskBrowserTarget(platform = process.platform, env = process.env
       return { channel: 'msedge' }
   }
   return { channel: 'chrome' }
+}
+
+export function taskBrowserWindowArgs(workArea?: Rectangle): string[] {
+  const aspectWidth = 16
+  const aspectHeight = 9
+  const defaultWidth = 1120
+  const defaultScale = defaultWidth / aspectWidth
+  // Leave room around the window on short or narrow displays without changing its ratio.
+  const scale = workArea ? Math.max(1, Math.floor(Math.min(
+    defaultScale,
+    workArea.width * 0.9 / aspectWidth,
+    workArea.height * 0.9 / aspectHeight,
+  ))) : defaultScale
+  const width = aspectWidth * scale
+  const height = aspectHeight * scale
+  const args = [`--window-size=${width},${height}`]
+  if (workArea) {
+    const x = workArea.x + Math.floor((workArea.width - width) / 2)
+    const y = workArea.y + Math.floor((workArea.height - height) / 2)
+    args.push(`--window-position=${x},${y}`)
+  }
+  return args
 }
 
 /** Only one tool can address a task window at a time. A lock invalidates
