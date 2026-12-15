@@ -1,0 +1,316 @@
+import { screen, waitFor } from "@testing-library/react"
+import userEvent from "@testing-library/user-event"
+import { describe, expect, it, vi } from "vitest"
+import type { AiHarnessKind } from "@linksense/shared"
+import { beginLoginSession } from "@/api/session"
+import i18n from "@/i18n"
+import {
+  authenticationSession,
+  installApiMock,
+  json,
+  renderApp,
+  setupApplicationTests,
+} from "@/test/application/fixture"
+
+function installSetupApi(
+  options: {
+    fresh?: boolean
+    selected?: AiHarnessKind
+    role?: "admin" | "user"
+    locked?: boolean
+    noModel?: boolean
+    loginFails?: boolean
+    download?: boolean
+  } = {}
+) {
+  const { fetchMock } = installApiMock({
+    userOverride: { role: options.role ?? "admin" },
+    refreshFails: options.fresh,
+  })
+  let initialized = !options.fresh
+  let required = true
+  let selected = options.selected ?? null
+  const prepare = vi
+    .fn<(input: unknown) => Promise<Response>>()
+    .mockImplementation(async () =>
+      json({ success: true, data: { status: "ready" } })
+    )
+  const verify = vi.fn(async (body: unknown) => {
+    expect(body).toEqual({ harness: selected, expected_revision: 2 })
+    required = false
+    return json({ success: true, data: { completed: true } })
+  })
+  const save = vi.fn(async (body: unknown) => {
+    expect(body).toEqual({ harness: "pi" })
+    selected = "pi"
+    return settings()
+  })
+  const settings = () =>
+    json({
+      success: true,
+      data: {
+        effective: selected ?? "codex",
+        selected,
+        selection_required: !selected,
+        available: options.download && !selected ? [] : ["codex", "pi", "dsh"],
+        ...(options.download && !selected
+          ? { downloadable: ["codex", "pi", "dsh"] }
+          : {}),
+        environment_override: false,
+      },
+    })
+  const reads: string[] = []
+  vi.stubGlobal(
+    "fetch",
+    async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = new URL(String(input), window.location.origin).pathname
+      reads.push(path)
+      if (path === "/api/v1/system/bootstrap")
+        return json({
+          success: true,
+          data: {
+            initialized,
+            initial_setup_required: initialized && required,
+            default_ai_harness_selection_required: initialized && !selected,
+            ai_harness: selected ?? "codex",
+          },
+        })
+      if (path === "/api/v1/system/initialize") {
+        initialized = true
+        const { user } = authenticationSession("unused", "zh-CN", undefined)
+        return json({ success: true, data: { user } }, 201)
+      }
+      if (path === "/api/v1/auth/login" && options.loginFails)
+        return json(
+          { success: false, error_code: "AUTH_INVALID_CREDENTIALS" },
+          401
+        )
+      if (path === "/api/v1/admin/ai-harness-settings/prepare")
+        return prepare(JSON.parse(String(init?.body)))
+      if (path === "/api/v1/admin/ai-harness-settings")
+        return init?.method === "PUT"
+          ? save(JSON.parse(String(init.body)))
+          : settings()
+      if (path === "/api/v1/admin/model-provider-settings") {
+        const response = await fetchMock(input, init)
+        const { data } = await response.json()
+        return json({
+          success: true,
+          data: {
+            ...data,
+            management_enabled: !options.locked,
+            ...(options.noModel && {
+              configured: false,
+              providers: [],
+              default_model: null,
+            }),
+          },
+        })
+      }
+      if (
+        path === "/api/v1/admin/initial-setup/complete" &&
+        init?.method === "POST"
+      )
+        return verify(JSON.parse(String(init.body)))
+      return fetchMock(input, init)
+    }
+  )
+  return { reads, save, verify, prepare }
+}
+
+const complete = async () => {
+  const button = await screen.findByRole("button", {
+    name: "测试连接并完成设置",
+  })
+  await waitFor(() => expect(button).toBeEnabled())
+  return button
+}
+const agentStep = () => screen.findByRole("button", { name: "继续配置模型" })
+
+describe("first administrator setup", () => {
+  setupApplicationTests()
+
+  it("waits for the chosen package to pass verification before saving, with an explicit retry", async () => {
+    const { prepare, save } = installSetupApi({ download: true })
+    prepare.mockResolvedValueOnce(
+      json({ success: true, data: { status: "failed", error: "invalid_signature" } })
+    )
+    const user = userEvent.setup()
+    renderApp("/initial-setup")
+    await user.click(await screen.findByRole("radio", { name: "Pi" }))
+    expect(
+      screen.getByText(i18n.t("admin.aiHarness.downloadNotice"))
+    ).toBeVisible()
+    await user.click(await agentStep())
+    expect(await screen.findByRole("alert")).toBeVisible()
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      i18n.t("admin.agentRuntime.errors.invalid_signature")
+    )
+    expect(save).not.toHaveBeenCalled()
+    expect(prepare).toHaveBeenCalledExactlyOnceWith({
+      harness: "pi",
+      start: true,
+    })
+    await user.click(await agentStep())
+    await complete()
+    expect(save).toHaveBeenCalledExactlyOnceWith({ harness: "pi" })
+  })
+
+  it("polls an in-progress download without starting it twice", async () => {
+    const { prepare, save } = installSetupApi({ download: true })
+    prepare.mockResolvedValueOnce(
+      json({ success: true, data: { status: "preparing" } })
+    )
+    const user = userEvent.setup()
+    renderApp("/initial-setup")
+    await user.click(await screen.findByRole("radio", { name: "Pi" }))
+    await user.click(await agentStep())
+    expect(save).not.toHaveBeenCalled()
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(1), {
+      timeout: 5000,
+    })
+    expect(prepare.mock.calls).toEqual([
+      [{ harness: "pi", start: true }],
+      [{ harness: "pi", start: false }],
+    ])
+  })
+
+  it.each([false, true])(
+    "creates the administrator and continues through password sign-in (fallback %s)",
+    async (loginFails) => {
+      const { reads } = installSetupApi({ fresh: true, loginFails })
+      renderApp("/initialize")
+      const user = userEvent.setup()
+      await user.type(
+        await screen.findByRole("textbox", { name: "管理员姓名" }),
+        "Administrator"
+      )
+      await user.type(
+        screen.getByRole("textbox", { name: "邮箱" }),
+        "lin@example.com"
+      )
+      await user.type(screen.getByLabelText(/^新密码\s*\*?$/u), "Password1!")
+      await user.type(
+        screen.getByLabelText(/^确认新密码\s*\*?$/u),
+        "Password1!"
+      )
+      await user.click(screen.getByRole("button", { name: "创建管理员并继续" }))
+      if (loginFails) {
+        expect(
+          await screen.findByRole("button", { name: "登录" })
+        ).toBeVisible()
+        expect(reads).not.toContain("/api/v1/admin/ai-harness-settings")
+      } else {
+        expect(await agentStep()).toBeDisabled()
+        expect(screen.getByRole("radio", { name: "DeepSeek Harness" })).toBeVisible()
+        expect(reads).not.toContain("/api/v1/admin/model-provider-settings")
+      }
+      expect(
+        reads.filter((path) => path === "/api/v1/auth/login")
+      ).toHaveLength(1)
+      expect(JSON.stringify(window.localStorage)).not.toContain("Password1!")
+    }
+  )
+
+  it("requires an available Agent, retains it on failure, tests only the saved model and enters a new task after success", async () => {
+    const { save, verify } = installSetupApi()
+    save.mockResolvedValueOnce(
+      json({ success: false, error_code: "RUNNER_UNAVAILABLE" }, 503)
+    )
+    verify.mockResolvedValueOnce(
+      json(
+        { success: false, error_code: "MODEL_PROVIDER_CONNECTION_FAILED" },
+        400
+      )
+    )
+    const user = userEvent.setup()
+    renderApp("/admin/users")
+    expect(await agentStep()).toBeDisabled()
+    await user.click(screen.getByRole("radio", { name: "Pi" }))
+    await user.click(await agentStep())
+    expect(await screen.findByRole("alert")).toBeVisible()
+    expect(screen.getByRole("radio", { name: "Pi" })).toBeChecked()
+    await user.click(await agentStep())
+    await complete()
+    await user.click(screen.getByRole("button", { name: "返回选择 Agent" }))
+    expect(screen.getByRole("radio", { name: "Pi" })).toBeChecked()
+    await user.click(await agentStep())
+    expect(save).toHaveBeenCalledTimes(2)
+    await user.click(await complete())
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      i18n.t("errors.modelProvider.connectionFailed")
+    )
+    expect(verify).toHaveBeenCalledExactlyOnceWith({
+      harness: "pi",
+      expected_revision: 2,
+    })
+    await user.click(await complete())
+    expect(
+      await screen.findByRole("textbox", { name: "任务输入框" })
+    ).toBeVisible()
+    expect(verify).toHaveBeenCalledTimes(2)
+  })
+
+  it.each([true, false])(
+    "resumes at the saved Agent and blocks completion without a model (locked %s)",
+    async (locked) => {
+      const { verify } = installSetupApi({
+        selected: "dsh",
+        locked,
+        noModel: true,
+      })
+      renderApp("/conversations/new")
+      const add = await screen.findByRole("button", {
+        name: i18n.t("admin.modelProvider.addProvider"),
+      })
+      expect(
+        screen.getByRole("button", { name: "测试连接并完成设置" })
+      ).toBeDisabled()
+      if (locked) expect(add).toBeDisabled()
+      else expect(add).toBeEnabled()
+      expect(verify).not.toHaveBeenCalled()
+    }
+  )
+
+  it("allows a preconfigured model with management disabled and ignores a response belonging to a previous login", async () => {
+    const { verify } = installSetupApi({ selected: "codex", locked: true })
+    let resolve!: (response: Response) => void
+    verify.mockImplementationOnce(
+      () =>
+        new Promise((done) => {
+          resolve = done
+        })
+    )
+    renderApp("/initial-setup")
+    const user = userEvent.setup()
+    await user.click(await complete())
+    await waitFor(() => expect(verify).toHaveBeenCalledOnce())
+    beginLoginSession("sign-out")
+    resolve(json({ success: true, data: { completed: true } }))
+    expect(await complete()).toBeEnabled()
+    expect(
+      screen.queryByRole("textbox", { name: "任务输入框" })
+    ).not.toBeInTheDocument()
+  })
+
+  it("shows only a wait message and sign-out to non-administrators", async () => {
+    const { reads } = installSetupApi({ role: "user" })
+    renderApp("/admin/default-agent")
+    expect(await screen.findByText(i18n.t("initialize.waiting"))).toBeVisible()
+    expect(screen.getByRole("button", { name: "退出登录" })).toBeEnabled()
+    expect(
+      reads.filter((path) => path.startsWith("/api/v1/admin/"))
+    ).toHaveLength(0)
+  })
+
+  it("skips setup on an upgrade without the new marker", async () => {
+    const { requests } = installApiMock()
+    renderApp("/initial-setup")
+    expect(
+      await screen.findByRole("textbox", { name: "任务输入框" })
+    ).toBeVisible()
+    expect(
+      requests.some(({ path }) => path.includes("ai-harness-settings"))
+    ).toBe(false)
+  })
+})

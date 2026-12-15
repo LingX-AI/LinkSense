@@ -154,8 +154,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          set -eu
-          previous=$(gh release list --repo "$GITHUB_REPOSITORY" --exclude-drafts --exclude-pre-releases --limit 1 --json tagName --jq '.[0].tagName // ""')
+          set -euo pipefail
+          # Runtime releases have their own lifecycle and no product installer.
+          previous=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            --jq '.[] | select(.draft == false and .prerelease == false) | .tag_name' \
+            | awk '!/^agent-(runtime|packages)-v[0-9]+\.[0-9]+\.[0-9]+$/ && !found { print; found=1 }')
           if [ -n "$previous" ]; then
             printf '%s' "$previous" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'
           fi
@@ -185,10 +188,14 @@ jobs:
         id: baseline
         env:
           GH_TOKEN: ${{ github.token }}
+          LINKSENSE_AGENT_RUNTIME_PUBLIC_KEY: ${{ vars.LINKSENSE_AGENT_RUNTIME_PUBLIC_KEY }}
           RELEASE_VERSION: ${{ steps.release.outputs.release_version }}
           SOURCE_SHA: ${{ steps.release.outputs.source_sha }}
           RELEASE_WORKFLOW_ID: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
+          if test -f scripts/agent-runtime-release.mjs; then
+            node scripts/agent-runtime-release.mjs verify-key
+          fi
           pnpm --dir deploy/baselines/tools install --prod --frozen-lockfile --ignore-workspace --registry=https://registry.npmjs.org/
           sh scripts/prepare-release-inputs.sh release-inputs
           cat release-inputs/runtime-images.env >> "$GITHUB_OUTPUT"
@@ -372,6 +379,8 @@ jobs:
           ARCHITECTURE: ${{ matrix.architecture }}
           BASELINE_NODE_IMAGE: ${{ needs.prepare.outputs.baseline_node }}
           BASELINE_WORKER_IMAGE: ${{ needs.prepare.outputs.baseline_worker }}
+          LINKSENSE_AGENT_RUNTIME_PUBLIC_KEY: ${{ vars.LINKSENSE_AGENT_RUNTIME_PUBLIC_KEY }}
+          LINKSENSE_AGENT_PACKAGE_CDN_DOMAIN: ${{ vars.LINKSENSE_AGENT_PACKAGE_CDN_DOMAIN }}
           SOURCE_URL: https://github.com/${{ github.repository }}
           SOURCE_REVISION: ${{ needs.prepare.outputs.source_sha }}
           RELEASE_VERSION: ${{ needs.prepare.outputs.release_version }}
@@ -454,18 +463,35 @@ jobs:
       - name: Smoke-test Runner candidate
         env:
           ARCHITECTURE: ${{ matrix.architecture }}
+          LINKSENSE_AGENT_RUNTIME_PUBLIC_KEY: ${{ vars.LINKSENSE_AGENT_RUNTIME_PUBLIC_KEY }}
+          LINKSENSE_AGENT_PACKAGE_CDN_DOMAIN: ${{ vars.LINKSENSE_AGENT_PACKAGE_CDN_DOMAIN }}
         run: |
           set -euo pipefail
           image=$(cat "image-reference/runner-$ARCHITECTURE")
           docker pull --platform "linux/$ARCHITECTURE" "$image"
           docker run --rm --entrypoint node "$image" --version
+          if test -f scripts/agent-runtime-release.mjs; then
+            docker image inspect --format '{{json .Config.Env}}' "$image" |
+              jq -e 'index("LINKSENSE_AGENT_RUNTIME_PUBLIC_KEY=" + env.LINKSENSE_AGENT_RUNTIME_PUBLIC_KEY) != null' >/dev/null
+          fi
+          if grep -q '^ARG LINKSENSE_AGENT_PACKAGE_CDN_DOMAIN=' deploy/docker/Dockerfile.runner; then
+            test -n "$LINKSENSE_AGENT_PACKAGE_CDN_DOMAIN"
+            docker image inspect --format '{{json .Config.Env}}' "$image" |
+              jq -e 'index("LINKSENSE_AGENT_PACKAGE_CDN_DOMAIN=" + env.LINKSENSE_AGENT_PACKAGE_CDN_DOMAIN) != null' >/dev/null
+          fi
       - name: Smoke-test worker candidate
         env:
+          LINKSENSE_AGENT_RUNTIME_PUBLIC_KEY: ${{ vars.LINKSENSE_AGENT_RUNTIME_PUBLIC_KEY }}
+          LINKSENSE_AGENT_PACKAGE_CDN_DOMAIN: ${{ vars.LINKSENSE_AGENT_PACKAGE_CDN_DOMAIN }}
           ARCHITECTURE: ${{ matrix.architecture }}
         run: |
           set -euo pipefail
           image=$(cat "image-reference/worker-$ARCHITECTURE")
           docker pull --platform "linux/$ARCHITECTURE" "$image"
+          if test -f scripts/stage-agent-packages.sh; then
+            export LINKSENSE_SMOKE_AGENTS
+            LINKSENSE_SMOKE_AGENTS=$(bash scripts/stage-agent-packages.sh "$image")
+          fi
           node scripts/worker-isolation-smoke.mjs "$image"
           docker run --rm --network none --entrypoint node "$image" /opt/linksense/tooling/verify-kernel-headers.mjs
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
@@ -729,6 +755,7 @@ jobs:
       matrix:
         edition: [core, full]
         cpu-mode: [strict, compatible]
+        harness: [codex, pi, dsh]
         platform:
           - architecture: amd64
             label: ubuntu-24
@@ -736,9 +763,17 @@ jobs:
           - architecture: arm64
             label: ubuntu-24
             runner: ${{ vars.LINKSENSE_INSTALLATION_RUNNER_ARM64 || 'ubuntu-24.04-arm' }}
+        # Each strict job also exercises a same-version switch to compatible mode.
+        exclude:
+          - harness: pi
+            cpu-mode: compatible
+          - harness: dsh
+            cpu-mode: compatible
+        # An additional strict Core check on the older hosted Ubuntu image.
         include:
           - edition: core
             cpu-mode: strict
+            harness: codex
             platform:
               architecture: amd64
               label: ubuntu-22
@@ -787,13 +822,15 @@ jobs:
           RELEASE_WORKFLOW_ID: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           EDITION: ${{ matrix.edition }}
           LINKSENSE_CPU_QUOTA_MODE: ${{ matrix.cpu-mode }}
+          LINKSENSE_AI_HARNESS: ${{ matrix.harness }}
           PREVIOUS_VERSION: ${{ needs.prepare.outputs.previous_version }}
         run: |
           set -eu
           set -- release-assets "$EDITION" installation-reports
           if [ -n "$PREVIOUS_VERSION" ]; then set -- "$@" previous-release-assets; fi
           sudo env "PATH=$PATH" "RELEASE_VERSION=$RELEASE_VERSION" "SOURCE_SHA=$SOURCE_SHA" \
-            "RELEASE_WORKFLOW_ID=$RELEASE_WORKFLOW_ID" "LINKSENSE_CPU_QUOTA_MODE=$LINKSENSE_CPU_QUOTA_MODE" node scripts/release-installation-smoke.mjs "$@"
+            "RELEASE_WORKFLOW_ID=$RELEASE_WORKFLOW_ID" "LINKSENSE_CPU_QUOTA_MODE=$LINKSENSE_CPU_QUOTA_MODE" \
+            "LINKSENSE_AI_HARNESS=$LINKSENSE_AI_HARNESS" node scripts/release-installation-smoke.mjs "$@"
       - name: Return installation reports to the runner user
         if: always()
         run: |
@@ -802,7 +839,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: installation-${{ matrix.edition }}-${{ matrix.platform.architecture }}-${{ matrix.platform.label }}-${{ matrix.cpu-mode }}
+          name: installation-${{ matrix.edition }}-${{ matrix.platform.architecture }}-${{ matrix.platform.label }}-${{ matrix.cpu-mode }}-${{ matrix.harness }}
           path: installation-reports/
           if-no-files-found: error
           retention-days: 30

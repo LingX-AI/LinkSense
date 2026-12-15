@@ -111,6 +111,47 @@ describe("ConversationSkillCreatorService", () => {
     )
   })
 
+  it.each(["pi", "dsh"])("authorizes %s core Skill calls by the running projection and never infers approval from another round", async (aiHarness) => {
+    const fixture = await createFixture(aiHarness)
+    const input = {
+      conversationId: CONVERSATION_ID,
+      turnId: "50000000-0000-4000-8000-000000000001",
+      workspaceRelativePath: "artifacts/meeting-follow-up.zip",
+    }
+    const risky = await fixture.service.preview(OWNER_ID, input)
+    expect(fixture.findTurn).toHaveBeenCalledWith({
+      where: {
+        id: input.turnId,
+        conversationId: CONVERSATION_ID,
+        submittedBy: OWNER_ID,
+        codexThreadId: null,
+        codexTurnId: null,
+        status: "running",
+        collaborationMode: "default",
+      },
+      select: { id: true },
+    })
+    for (const turnId of [input.turnId, "50000000-0000-4000-8000-000000000002"]) {
+      await expect(fixture.service.confirm(OWNER_ID, {
+        conversationId: input.conversationId, turnId, installToken: risky.install_token,
+      })).rejects.toMatchObject({ code: "SKILL_CREATOR_CONFIRMATION_REQUIRED" })
+    }
+    expect(fixture.findForms).not.toHaveBeenCalled()
+    expect(fixture.confirmCapabilityImport).not.toHaveBeenCalled()
+    fixture.previewImportCapability.mockResolvedValueOnce(previewResult({
+      contains_scripts: false, declared_capabilities: [],
+    }))
+    const safe = await fixture.service.preview(OWNER_ID, input)
+    await expect(fixture.service.confirm(OWNER_ID, {
+      conversationId: input.conversationId, turnId: input.turnId, installToken: safe.install_token,
+    })).resolves.toMatchObject({ success: true })
+    await expect(fixture.service.preview(OWNER_ID, {
+      ...input, turnId: TURN_ID,
+    })).rejects.toMatchObject({ code: "FORBIDDEN" })
+    fixture.findTurn.mockResolvedValueOnce(null)
+    await expect(fixture.service.preview(OWNER_ID, input)).rejects.toMatchObject({ code: "FORBIDDEN" })
+  })
+
   it("installs a low-risk Skill in the preview turn without asking for confirmation", async () => {
     const fixture = await createFixture()
     fixture.previewImportCapability.mockResolvedValueOnce(previewResult({
@@ -287,7 +328,7 @@ describe("ConversationSkillCreatorService", () => {
   })
 })
 
-async function createFixture() {
+async function createFixture(aiHarness = "codex") {
   const root = await mkdtemp(join(tmpdir(), "linksense-conversation-skill-"))
   temporaryDirectories.push(root)
   const artifactsRoot = join(
@@ -319,7 +360,10 @@ async function createFixture() {
   const service = new ConversationSkillCreatorService({
     prisma: {
       user: { findUnique: findUser },
-      conversation: { findFirst: vi.fn(async () => ({ workspaceRelPath: `${OWNER_ID}/home/workspace` })) },
+      conversation: { findFirst: vi.fn(async () => ({
+        workspaceRelPath: `${OWNER_ID}/home/workspace`,
+        aiHarness, codexThreadId: aiHarness === "codex" ? "codex-thread" : null,
+      })) },
       conversationTurn: { findFirst: findTurn },
       conversationUserInputRequest: { findMany: findForms },
     } as never,

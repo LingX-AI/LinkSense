@@ -32,6 +32,7 @@ const OTHER_ID = "10000000-0000-4000-8000-000000000002";
 const CONVERSATION_ID = "20000000-0000-4000-8000-000000000001";
 const SOURCE_CONVERSATION_ID = "20000000-0000-4000-8000-000000000002";
 const FILE_ID = "30000000-0000-4000-8000-000000000001";
+const ARTIFACT_TURN_ID = "40000000-0000-4000-8000-000000000001";
 const PNG = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
   "base64",
@@ -273,7 +274,23 @@ describe("FileService workspace and MIME boundaries", () => {
     expect(query?.values.slice(-2)).toEqual(["word", 2]);
   });
 
-  it("registers a valid workspace artifact and emits its capability and download-card events", async () => {
+  it.each([
+    {
+      kind: "Codex native turn",
+      reference: "codex-turn-1",
+      turnMatch: { codexTurnId: "codex-turn-1" },
+    },
+    {
+      kind: "non-Codex projection turn",
+      reference: ARTIFACT_TURN_ID,
+      turnMatch: {
+        OR: [
+          { codexTurnId: ARTIFACT_TURN_ID },
+          { id: ARTIFACT_TURN_ID, codexTurnId: null },
+        ],
+      },
+    },
+  ])("registers a workspace artifact and emits its events for a $kind", async ({ reference, turnMatch }) => {
     const fixture = await fileFixture();
     await writeFile(join(fixture.conversationRoot, "report.txt"), "artifact");
     const tx = artifactTransactionFixture();
@@ -285,7 +302,7 @@ describe("FileService workspace and MIME boundaries", () => {
     const result = await fixture.service.registerArtifact({
       ownerId: OWNER_ID,
       conversationId: CONVERSATION_ID,
-      codexTurnId: "codex-turn-1",
+      codexTurnId: reference,
       workspaceRelativePath: "report.txt",
       displayName: "report.txt",
       mimeType: "text/plain",
@@ -322,7 +339,7 @@ describe("FileService workspace and MIME boundaries", () => {
     expect(fixture.prisma.conversationTurn.findFirst).toHaveBeenCalledWith({
       where: {
         conversationId: CONVERSATION_ID,
-        codexTurnId: "codex-turn-1",
+        ...turnMatch,
         submittedBy: OWNER_ID,
         status: "running",
       },
@@ -744,6 +761,90 @@ describe("FileService workspace and MIME boundaries", () => {
     expect(fixture.prisma.$transaction).not.toHaveBeenCalled();
     expect(fixture.prisma.conversationFile.findMany).not.toHaveBeenCalled();
   });
+
+  it.each(["pi", "dsh"] as const)(
+    "uploads %s attachments through the same quota and workspace pipeline",
+    async (aiHarness) => {
+      const fixture = await fileFixture();
+      fixture.conversations.assertOwner.mockResolvedValueOnce({
+        id: CONVERSATION_ID,
+        ownerId: OWNER_ID,
+        workspaceRelPath: `${OWNER_ID}/home/workspace`,
+        aiHarness,
+      });
+      const tx = attachmentUploadTransactionFixture();
+      fixture.prisma.$transaction.mockImplementationOnce(async (operation: (transaction: typeof tx) => Promise<unknown>) => operation(tx));
+
+      await expect(
+        fixture.service.uploadAttachment(
+          OWNER_ID,
+          CONVERSATION_ID,
+          { filename: "notes.txt", data: Buffer.from("notes") },
+          {},
+        ),
+      ).resolves.toMatchObject({ status: "staged" });
+
+      expect(fixture.prisma.conversationFile.count).toHaveBeenCalled();
+      expect(tx.conversationFile.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({ createdBy: OWNER_ID, status: "staged" }),
+      });
+    },
+  );
+
+  it.each(["pi", "dsh"] as const)(
+    "uploads %s interactive attachments after the same permission checks",
+    async (aiHarness) => {
+      const fixture = await fileFixture();
+      fixture.conversations.assertOwner.mockResolvedValueOnce({
+        id: CONVERSATION_ID,
+        ownerId: OWNER_ID,
+        workspaceRelPath: `${OWNER_ID}/home/workspace`,
+        aiHarness,
+      });
+      const tx = attachmentUploadTransactionFixture();
+      fixture.prisma.$transaction.mockImplementationOnce(async (operation: (transaction: typeof tx) => Promise<unknown>) => operation(tx));
+
+      await expect(
+        fixture.service.uploadAttachment(
+          OWNER_ID,
+          CONVERSATION_ID,
+          { filename: "notes.txt", data: Buffer.from("notes"), interactive: true },
+          {},
+        ),
+      ).resolves.toMatchObject({ source: "interactive_application_upload", status: "staged" });
+
+      expect(fixture.conversations.assertInteractiveFileAccess).toHaveBeenCalledWith(
+        OWNER_ID,
+        CONVERSATION_ID,
+      );
+      expect(fixture.prisma.conversationFile.count).toHaveBeenCalled();
+    },
+  );
+
+  it.each(["pi", "dsh"] as const)(
+    "references a file into a %s task with the same ownership checks",
+    async (aiHarness) => {
+      const fixture = await fileFixture();
+      fixture.conversations.assertOwner.mockResolvedValueOnce({
+        id: CONVERSATION_ID,
+        ownerId: OWNER_ID,
+        workspaceRelPath: `${OWNER_ID}/home/workspace`,
+        aiHarness,
+      });
+
+      await expect(
+        fixture.service.referenceFile(OWNER_ID, CONVERSATION_ID, FILE_ID, {}),
+      ).rejects.toMatchObject({ code: "NOT_FOUND" });
+
+      expect(fixture.conversations.assertOwner).toHaveBeenCalledWith(
+        OWNER_ID,
+        CONVERSATION_ID,
+      );
+      expect(fixture.prisma.conversationFile.findFirst).toHaveBeenCalledWith({
+        where: { id: FILE_ID },
+      });
+    },
+  );
 
   it("rejects removal of already submitted application attachments", async () => {
     const fixture = await fileFixture();
@@ -2852,7 +2953,7 @@ async function fileFixture(
           where: Record<string, unknown>;
         }) => Promise<{ id: string; submittedBy: string } | null>
       >(async () => ({
-        id: "40000000-0000-4000-8000-000000000001",
+        id: ARTIFACT_TURN_ID,
         submittedBy: OWNER_ID,
       })),
     },
@@ -2863,7 +2964,12 @@ async function fileFixture(
   };
   const conversations = {
     assertInteractiveFileAccess: vi.fn(async () => undefined),
-    assertOwner: vi.fn(async () => ({
+    assertOwner: vi.fn(async (): Promise<{
+      id: string;
+      ownerId: string;
+      workspaceRelPath: string;
+      aiHarness?: string;
+    }> => ({
       id: CONVERSATION_ID,
       ownerId: OWNER_ID,
       workspaceRelPath: `${OWNER_ID}/home/workspace`,
@@ -2993,7 +3099,7 @@ function artifactTransactionFixture() {
   const artifact = {
     id: FILE_ID,
     conversationId: CONVERSATION_ID,
-    turnId: "40000000-0000-4000-8000-000000000001",
+    turnId: ARTIFACT_TURN_ID,
     filename: "report.txt",
     mimeType: "text/plain",
     sizeBytes: 8n,

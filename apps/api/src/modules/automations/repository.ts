@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { randomUUID } from "node:crypto";
 
-import { reasoningEffortSchema, automationNotificationTargetSchema, readAutomationMonitoring, automationRunContextSchema } from "@linksense/shared";
+import { aiHarnessKindSchema, DEFAULT_AI_HARNESS, reasoningEffortSchema, automationNotificationTargetSchema, readAutomationMonitoring, automationRunContextSchema } from "@linksense/shared";
 import { AppError } from "../../lib/errors.js";
 import { lockAutomationMonitoring } from "./monitoring.js";
 
@@ -49,6 +49,7 @@ const lockedAutomationConversationSchema = z.object({
   archiveStatus: z.string(),
   pinnedAt: z.date().nullable(),
   collaborationMode: z.string(),
+  aiHarness: aiHarnessKindSchema,
 });
 const MANUAL_RUN_TIMESTAMP_ATTEMPTS = 1_000;
 
@@ -102,6 +103,7 @@ export class PrismaAutomationRepository implements AutomationRepository {
         archiveStatus: "active",
         pinnedAt: { not: null },
         collaborationMode: "default",
+        aiHarness: DEFAULT_AI_HARNESS,
       },
       select: {
         id: true,
@@ -656,7 +658,8 @@ async function lockPinnedConversation(
       title,
       archive_status AS "archiveStatus",
       pinned_at AS "pinnedAt",
-      collaboration_mode AS "collaborationMode"
+      collaboration_mode AS "collaborationMode",
+      ai_harness AS "aiHarness"
     FROM conversations
     WHERE id = ${conversationId}::uuid
       AND owner_id = ${ownerId}::uuid
@@ -673,6 +676,9 @@ async function lockPinnedConversation(
   }
   if (conversation.collaborationMode !== "default") {
     throw new AutomationTargetCollaborationModeError();
+  }
+  if (conversation.aiHarness !== DEFAULT_AI_HARNESS) {
+    throw new AppError("AI_HARNESS_UNSUPPORTED");
   }
   return {
     id: conversation.id,

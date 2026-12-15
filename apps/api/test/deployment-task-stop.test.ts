@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import {
   interruptDeploymentTasks,
+  listDeploymentInterruptTargets,
   parseDeploymentStopCommand,
 } from "../src/operations/deployment-task-stop.js";
 
@@ -51,6 +52,48 @@ describe("deployment task interruption", () => {
     expect(requests.every((url) => url.endsWith("/turns/interrupt"))).toBe(
       true,
     );
+  });
+
+  it("interrupts a mixed deployment by persisted harness and projection, preserving the native route", async () => {
+    const conversationId = "48d71e84-4e93-435d-853d-b260b6dcf089";
+    const projectionTurnId = "6e2c176a-afc4-42d7-b292-f82fb328706c";
+    const runtimeGeneration = "9a75dc9a-50bc-4da6-8dfd-3df2142a9999";
+    const turns = [
+      { id: "b8b1fe4f-8993-4341-a15d-7cc348433061", conversationId: target.conversationId, submittedBy: target.ownerId, codexTurnId: target.turnId },
+      { id: projectionTurnId, conversationId, submittedBy: target.ownerId, codexTurnId: null },
+    ];
+    const conversation = { id: conversationId, ownerId: target.ownerId, aiHarness: "pi", runtimeGeneration,
+      workspaceRelPath: `${target.ownerId}/home/workspace` };
+    const database = {
+      conversationTurn: { findMany: vi.fn(async () => turns) },
+      conversationTurnStartIntent: { findMany: vi.fn(async () => []) },
+      conversation: { findMany: vi.fn(async () => [conversation]) },
+    };
+    const targets = await listDeploymentInterruptTargets(database as never);
+    const fetcher = vi.fn<typeof fetch>(async () => Response.json({ code: "TURN_INTERRUPT_REQUESTED" }));
+    await expect(interruptDeploymentTasks(targets, {
+      baseUrl: "http://runner:4001", secret: "fixture", signal: AbortSignal.timeout(1_000), fetcher,
+    })).resolves.toEqual({ requested: 2, unavailable: 0 });
+    const projected = fetcher.mock.calls.find(([url]) => String(url).endsWith(`/turns/start/${projectionTurnId}/interrupt`));
+    expect(projected?.[1]?.headers).toMatchObject({
+      "x-linksense-owner-id": target.ownerId,
+      "x-linksense-ai-harness": "pi",
+      "x-linksense-workspace": "workspace",
+    });
+    expect(JSON.parse(String(projected?.[1]?.body))).toEqual({ ownerId: target.ownerId, expectedRuntimeGeneration: runtimeGeneration });
+    expect(fetcher.mock.calls.some(([url]) => String(url).endsWith("/turns/interrupt"))).toBe(true);
+    conversation.ownerId = "75794acb-ac24-4127-ba4a-f92201b15764";
+    expect(await listDeploymentInterruptTargets(database as never)).toEqual([target]);
+  });
+
+  it("does not project new columns when stopping a pre-harness installation", async () => {
+    const db = {
+      conversationTurn: { findMany: vi.fn(async () => [{ codexTurnId: target.turnId, conversationId: target.conversationId, submittedBy: target.ownerId }]) },
+      conversationTurnStartIntent: { findMany: vi.fn(async () => []) },
+      conversation: { findMany: vi.fn() },
+    };
+    expect(await listDeploymentInterruptTargets(db as never)).toEqual([target]);
+    expect(db.conversation.findMany).not.toHaveBeenCalled();
   });
 
   it("uses one shared deadline for multiple unresponsive tasks and proceeds to forced shutdown", async () => {

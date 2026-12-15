@@ -118,6 +118,24 @@ describe("PrismaAutomationRepository owned record lookup", () => {
 });
 
 describe("PrismaAutomationRepository target mode locking", () => {
+  it("lists only pinned Codex tasks as automation targets", async () => {
+    const findMany = vi.fn(async () => []);
+    const repository = new PrismaAutomationRepository({
+      conversation: { findMany },
+    } as never);
+
+    await repository.listPinnedConversations(OWNER_ID);
+    expect(findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: {
+        ownerId: OWNER_ID,
+        archiveStatus: "active",
+        collaborationMode: "default",
+        pinnedAt: { not: null },
+        aiHarness: "codex",
+      },
+    }));
+  });
+
   it("rejects Plan mode after locking the target task and before creating an automation", async () => {
     const transaction = {
       $executeRaw: vi.fn(async () => 1),
@@ -129,6 +147,7 @@ describe("PrismaAutomationRepository target mode locking", () => {
           archiveStatus: "active",
           pinnedAt: NOW,
           collaborationMode: "plan",
+          aiHarness: "codex",
         },
       ]),
       automation: {
@@ -308,11 +327,11 @@ function repositoryFixture(options?: { unreadConversationIds?: string[] }) {
 }
 
 describe("automation creation and pinning transactions", () => {
-  function fixture(pinnedAt: Date | null = null) {
+  function fixture(pinnedAt: Date | null = null, aiHarness = "codex") {
     const row = automationRow();
     const transaction = {
       $executeRaw: vi.fn(async () => 1),
-      $queryRaw: vi.fn(async () => [{ id: CONVERSATION_ID, ownerId: OWNER_ID, title: "Current", archiveStatus: "active", collaborationMode: "default", pinnedAt }]),
+      $queryRaw: vi.fn(async () => [{ id: CONVERSATION_ID, ownerId: OWNER_ID, title: "Current", archiveStatus: "active", collaborationMode: "default", aiHarness, pinnedAt }]),
       conversation: { update: vi.fn(async () => ({ pinnedAt: NOW })) },
       automation: {
         findUnique: vi.fn(async (): Promise<ReturnType<typeof automationRow> | null> => null),
@@ -336,6 +355,13 @@ describe("automation creation and pinning transactions", () => {
     expect(f.transaction.conversation.update).toHaveBeenCalledWith(expect.objectContaining({ where: { id: CONVERSATION_ID }, data: { pinnedAt: expect.any(Date), sortOrder: null } }));
     expect(result?.conversation?.pinnedAt).toEqual(NOW);
     expect(f.transaction.automation.create).toHaveBeenCalledOnce();
+  });
+
+  it.each(["pi", "dsh"])("does not save an automation for a %s task", async (harness) => {
+    const f = fixture(NOW, harness);
+    await expect(f.repository.createWithinOwnerLimit(f.input, 100))
+      .rejects.toMatchObject({ code: "AI_HARNESS_UNSUPPORTED" });
+    expect(f.transaction.automation.create).not.toHaveBeenCalled();
   });
 
   it("keeps the target unpinned when the owner has reached the creation limit", async () => {

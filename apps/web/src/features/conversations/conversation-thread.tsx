@@ -253,6 +253,7 @@ import { selectContextCompactionSavedTokens } from "@/features/conversations/con
 import {
   insertConversationCompactionCommandMessages,
   isConversationCompactionCommandMessage,
+  selectHarnessCompactionOutcome,
 } from "@/features/conversations/conversation-compaction-command"
 import { formatCompactTokenCount } from "@/lib/usage-number"
 import { getPublicRuntimeMessage } from "@/lib/public-copy"
@@ -3882,19 +3883,33 @@ function TurnSummary({
         completedContextCompaction.item.id
       )
     : null
-  const completedContextCompactionLabel = contextCompactionSettled
-    ? savedTokens === null
-      ? t("conversation.nativeActivities.contextCompactionCompleted")
-      : t(
-          "conversation.nativeActivities.contextCompactionCompletedSavedTokens",
-          {
-            tokens: formatCompactTokenCount(
-              savedTokens,
-              normalizeLanguage(i18n.resolvedLanguage) ?? "zh-CN"
-            ),
-          }
-        )
-    : null
+  const harnessCompaction =
+    isContextCompactionTurn &&
+    !completedContextCompaction &&
+    turn.status === "completed" &&
+    !interruptedForDisplay &&
+    !terminalErrorActivity
+      ? selectHarnessCompactionOutcome(contextEvents, turn.id)
+      : undefined
+  let completedContextCompactionLabel: string | null = null
+  if (harnessCompaction === "not_needed") {
+    completedContextCompactionLabel = t(
+      "conversation.nativeActivities.contextCompactionNotNeeded"
+    )
+  } else if (contextCompactionSettled || harnessCompaction === "compacted") {
+    completedContextCompactionLabel =
+      savedTokens === null
+        ? t("conversation.nativeActivities.contextCompactionCompleted")
+        : t(
+            "conversation.nativeActivities.contextCompactionCompletedSavedTokens",
+            {
+              tokens: formatCompactTokenCount(
+                savedTokens,
+                normalizeLanguage(i18n.resolvedLanguage) ?? "zh-CN"
+              ),
+            }
+          )
+  }
   const contextCompactionLabel = contextCompactionInProgress
     ? ((isContextCompactionTurn ? retryLabel : null) ??
       t("conversation.nativeActivities.contextCompactionRunning"))

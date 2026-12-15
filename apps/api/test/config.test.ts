@@ -4,6 +4,23 @@ import { parseConfig } from "../src/config.js"
 import { testEnvironment } from "./test-config.js"
 
 describe("parseConfig", () => {
+  it.each([
+    ["development", undefined, "codex", false],
+    ["development", "", "codex", false],
+    ["development", "codex", "codex", true],
+    ["development", "pi", "pi", true],
+    ["development", "dsh", "dsh", true],
+    ["production", "pi", "pi", false],
+    ["production", "dsh", "dsh", false],
+  ] as const)(
+    "resolves %s harness configuration %s",
+    (nodeEnv, configured, effective, environmentOverride) => {
+      expect(
+        parseConfig(testEnvironment({ NODE_ENV: nodeEnv, LINKSENSE_AI_HARNESS: configured })),
+      ).toMatchObject({ aiHarness: effective, aiHarnessEnvironmentOverride: environmentOverride })
+    },
+  )
+
   it("accepts a deployment without optional SMTP, OIDC, or Teams", () => {
     const config = parseConfig(testEnvironment())
     expect(config.smtp.status).toBe("not_configured")

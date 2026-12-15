@@ -25,6 +25,7 @@ import {
   type KnowledgeDocumentDownloadInput,
   type KnowledgeDocumentDownloadTicket,
   type RunnerStartSettled,
+  type RunnerHarnessStatusInput,
   type SensitiveDataRelayInput,
   type SensitiveDataRelayResult,
 } from "@linksense/shared";
@@ -237,6 +238,13 @@ export class HttpRunnerEventSink implements RunnerEventSink {
     event: LinkSensePublishedEvent,
   ): Promise<void> {
     await this.publishBatch(conversationId, [event]);
+  }
+
+  readHarnessDeliveryState(
+    conversationId: string,
+    input: RunnerHarnessStatusInput,
+  ): ReturnType<RunnerEventOutboxStore["readHarnessDeliveryState"]> {
+    return this.outbox.readHarnessDeliveryState(conversationId, input);
   }
 
   async authorizeSensitiveData(
@@ -1071,6 +1079,7 @@ function asRecord(value: unknown): Record<string, unknown> {
 }
 
 function runnerEventThreadId(event: LinkSenseRunnerEvent): string | null {
+  if ("harness" in event) return null;
   // Preparation belongs to the local request and survives its native fork.
   if ("preparation" in event && event.preparation) return null;
   if ("method" in event) {

@@ -33,7 +33,10 @@ export type WorkerOwnerPaths = {
 
 export type WorkerInstanceState = "running" | "stopped" | "failed"
 
+export type WorkerImage = { image: string; revision: string; packageVersion?: string }
+
 export type WorkerInstance = {
+  imageRevision?: string
   serviceSessionId?: string
   id: string
   name: string
@@ -49,6 +52,7 @@ export type WorkerAcquireInput = {
   storageKey: string
   name: string
   probe: boolean
+  probeImage?: WorkerImage
   trace?: WorkerRequestTrace
 }
 
@@ -61,6 +65,7 @@ export interface WorkerProvider {
   readonly kind: WorkerProviderKind
   readonly capabilities: WorkerProviderCapabilities
 
+  configureRuntimeImages?(current: WorkerImage, draining?: WorkerImage): void
   initialize(): Promise<void>
   discover(): Promise<WorkerInstance[]>
   prepareOwnerFilesystem(paths: WorkerOwnerPaths): Promise<void>

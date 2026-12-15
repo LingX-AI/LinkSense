@@ -3,7 +3,10 @@ import { describe, expect, it } from "vitest";
 import { passwordSchema } from "../src/password.js";
 import {
   changePasswordInputSchema,
+  completeRegistrationInputSchema,
+  initializeSystemInputSchema,
   localLoginInputSchema,
+  resetPasswordInputSchema,
 } from "../src/auth.js";
 import { errorCatalog } from "../src/errors.js";
 
@@ -18,12 +21,55 @@ describe("passwordSchema", () => {
     expect(passwordSchema.safeParse("Aa1!😀😀😀😀").success).toBe(true);
   });
 
-  it("rejects values missing a required Unicode category", () => {
-    expect(passwordSchema.safeParse("password1!").success).toBe(false);
-    expect(passwordSchema.safeParse("PASSWORD1!").success).toBe(false);
-    expect(passwordSchema.safeParse("Password!!").success).toBe(false);
-    expect(passwordSchema.safeParse("Password11").success).toBe(false);
+  it.each([
+    "Abcdefgh",
+    "ABCDEFG1",
+    "ABCDEFG!",
+    "abcdefg1",
+    "abcdefg!",
+    "1234567!",
+    "password1!",
+    "PASSWORD1!",
+    "Password!!",
+    "Password11",
+    "ééééééé１",
+    "1234567😀",
+    "a".repeat(15) + "😀",
+  ])("accepts any two or more categories for a new password (%#)", (value) => {
+    expect(passwordSchema.parse(value)).toBe(value);
   });
+
+  it.each([
+    "ABCDEFGH",
+    "abcdefgh",
+    "12345678",
+    "!!!???😀😀",
+    "abcdefg ",
+    "中文中文中文中文",
+    "abcdef1",
+    "123456😀",
+    "a".repeat(16) + "😀",
+  ])("rejects a single category or invalid length (%#)", (value) => {
+    expect(passwordSchema.safeParse(value).success).toBe(false);
+  });
+
+  it.each([
+    ["abcdefg1", true],
+    ["12345678", false],
+  ] as const)(
+    "uses the same policy for every new password entry point (%#)",
+    (password, accepted) => {
+      const data = { token: "t".repeat(48), new_password: password };
+      const admin = { name: "Admin", email: "admin@example.org", password };
+      const change = { current_password: "legacy", new_password: password };
+      expect(initializeSystemInputSchema.safeParse(admin).success).toBe(accepted);
+      expect(completeRegistrationInputSchema.safeParse(data).success).toBe(
+        accepted,
+      );
+      expect(resetPasswordInputSchema.safeParse(data).success).toBe(accepted);
+      expect(changePasswordInputSchema.safeParse(change).success).toBe(accepted);
+    },
+  );
 
   it("rejects passwords longer than 16 Unicode code points", () => {
     expect(passwordSchema.safeParse("Aa1!xxxxxxxxxxxxx").success).toBe(false);
@@ -31,9 +77,9 @@ describe("passwordSchema", () => {
 
   it("uses plain-language password policy errors in both locales", () => {
     expect(errorCatalog.PASSWORD_POLICY_VIOLATION.messages).toEqual({
-      "zh-CN": "密码需为 8~16 个字符，且包含大写、小写、数字和标点或符号。",
+      "zh-CN": "密码需为 8～16 个字符，至少包含两类字符（大写字母、小写字母、数字、标点或符号）。",
       "en-US":
-        "Password must be 8–16 characters and include uppercase, lowercase, a number, and punctuation or a symbol.",
+        "Use 8–16 characters from at least two groups (uppercase letters, lowercase letters, digits, and punctuation or symbols).",
     });
   });
 

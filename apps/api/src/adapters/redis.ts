@@ -246,6 +246,7 @@ const RUNNING_TURN_RECOVERY_STATUS_KEY =
   "linksense:running-turn-recovery-status"
 const SITE_ICON_CACHE_KEY_PREFIX = "linksense:v2:site-icon:"
 const SYSTEM_UPDATE_CACHE_KEY = "linksense:v1:system-update"
+const AGENT_RUNTIME_CACHE_KEY = "linksense:v1:agent-runtime"
 const ARTIFACT_THUMBNAIL_ACTIVE_KEY = "linksense:v1:artifact-thumbnail-active"
 const ARTIFACT_THUMBNAIL_LOCK_PREFIX = "linksense:v1:artifact-thumbnail-lock:"
 const SITE_ICON_RATE_LIMIT_KEY_PREFIX = "linksense:v2:site-icon-rate:"
@@ -1416,9 +1417,9 @@ export class LinkSenseRedis {
     }
   }
 
-  async getSystemUpdateCache(): Promise<string | null> {
+  async getSystemUpdateCache(scope: "system" | "agent-runtime" = "system"): Promise<string | null> {
     try {
-      return await this.client.get(SYSTEM_UPDATE_CACHE_KEY)
+      return await this.client.get(scope === "system" ? SYSTEM_UPDATE_CACHE_KEY : AGENT_RUNTIME_CACHE_KEY)
     } catch {
       throw new RedisUnavailableError("system_update_cache_get")
     }
@@ -1427,9 +1428,10 @@ export class LinkSenseRedis {
   async setSystemUpdateCache(
     value: string,
     ttlSeconds: number,
+    scope: "system" | "agent-runtime" = "system",
   ): Promise<void> {
     try {
-      await this.client.set(SYSTEM_UPDATE_CACHE_KEY, value, "EX", ttlSeconds)
+      await this.client.set(scope === "system" ? SYSTEM_UPDATE_CACHE_KEY : AGENT_RUNTIME_CACHE_KEY, value, "EX", ttlSeconds)
     } catch {
       throw new RedisUnavailableError("system_update_cache_set")
     }

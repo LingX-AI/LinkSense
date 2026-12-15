@@ -251,6 +251,230 @@ func TestUIInstallConfirmsPinnedPreviewAndRetriesSafely(t *testing.T) {
 	}
 }
 
+func TestUIInstallShowsOneTimeCredentialAfterSuccess(t *testing.T) {
+	token := strings.Repeat("a", 64)
+	digest := strings.Repeat("b", 64)
+	address := "http://192.0.2.8:18901"
+	var calls []request
+	m := newUI(t.Context(), "zh-CN", request{}, uiScript(&calls,
+		[]event{{Type: "release", Version: "v1.0.0", Manifest: digest}, {Type: "port", Port: 18901}, {Type: "finish"}},
+		[]event{{Type: "images", Total: 11}, {Type: "image", Image: "GATEWAY"}, {Type: "installed"}, {Type: "finish", Elapsed: 174000}},
+		[]event{{Type: "credential", Code: "pending", Credential: token}, {Type: "finish"}},
+		[]event{{Type: "address", Address: address}, {Type: "finish"}},
+	))
+	m.Update(tea.WindowSizeMsg{Width: 88, Height: 14})
+	m.setInstance(event{Code: "fresh"})
+	uiDrain(t, m, uiKey(m, tea.KeyEnter))
+	if m.screen != confirm || m.approve != true {
+		t.Fatalf("installation did not reach confirmation: %+v", m.target)
+	}
+	uiDrain(t, m, uiKey(m, tea.KeyEnter))
+	view := ansi.Strip(m.View().Content)
+	compact := strings.Join(strings.Fields(view), " ")
+	if m.screen != result || m.exit != 0 || !strings.Contains(view, token) ||
+		!strings.Contains(compact, strings.Join(strings.Fields("一次性初始化凭据"), " ")) ||
+		!strings.Contains(compact, strings.Join(strings.Fields("创建首个管理员后立即失效"), " ")) {
+		t.Fatal("credential was not shown after install")
+	}
+	if strings.Count(view, address) != 1 || strings.Index(view, address) > strings.Index(view, token) ||
+		!strings.Contains(view, "安装完成") || !strings.Contains(view, "Core") || !strings.Contains(view, "v1.0.0") ||
+		!strings.Contains(view, "02:54") || strings.Contains(view, m.text("verified")) || strings.Contains(view, "linksense address") {
+		t.Error("expected a ready screen with the actual address before the credential and no transfer logs")
+	}
+	uiKey(m, 'h')
+	if view := m.View().Content; strings.Contains(view, token) || !strings.Contains(view, address) {
+		t.Error("h should hide only the credential")
+	}
+	uiKey(m, 'h')
+	if !strings.Contains(m.View().Content, token) || len(calls) != 4 {
+		t.Error("revealing the credential should not rerun an operation")
+	}
+}
+
+func TestUICredentialLookupOnlyAfterCompletedInitialInstall(t *testing.T) {
+	token := strings.Repeat("a1", 32)
+	for _, tc := range []struct {
+		action     string
+		installed  bool
+		exit       int
+		wantLookup bool
+	}{
+		{"install", true, 0, true},
+		{"resume", true, 0, true},
+		{"resume", false, 0, false},
+		{"resume", true, 1, false},
+		{"upgrade", false, 0, false},
+		{"repair", false, 0, false},
+		{"convert", false, 0, false},
+	} {
+		var calls []request
+		var events []event
+		if tc.installed {
+			events = append(events, event{Type: "installed"})
+		}
+		events = append(events, event{Type: "finish", Exit: tc.exit})
+		m := newUI(t.Context(), "en-US", request{}, uiScript(&calls, events,
+			[]event{{Type: "credential", Code: "pending", Credential: token}, {Type: "finish"}},
+			[]event{{Type: "address", Address: "https://app.example.org"}, {Type: "finish"}}))
+		uiDrain(t, m, m.start(request{Action: tc.action}))
+		lookedUp := len(calls) == 3 && calls[1].Action == "credential" && calls[2].Action == "address"
+		if lookedUp != tc.wantLookup || !tc.wantLookup && len(calls) != 1 ||
+			strings.Contains(m.View().Content, "https://app.example.org") != tc.wantLookup ||
+			strings.Contains(m.View().Content, token) != tc.wantLookup ||
+			m.exit != tc.exit || m.target.Action != tc.action || m.progress.finish.Action != tc.action {
+			t.Errorf("incorrect credential lookup or operation result for %+v, calls=%d", tc, len(calls))
+		}
+		m.key("esc")
+		if m.progress.credential.Credential != "" || strings.Contains(m.View().Content, token) {
+			t.Error("returning to the menu must discard the initialization credential")
+		}
+	}
+}
+
+func TestUIResumedInstallKeepsSuccessWhenCredentialUnavailable(t *testing.T) {
+	var calls []request
+	m := newUI(t.Context(), "en-US", request{}, uiScript(&calls,
+		[]event{{Type: "installed"}, {Type: "finish"}},
+		[]event{{Type: "failure", Code: "invalid_config"}, {Type: "finish", Exit: 1}},
+		[]event{{Type: "address", Address: "https://app.example.org"}, {Type: "finish"}}))
+	m.setInstance(event{Code: "pending", Edition: "full", Version: "v0.3.16", Port: 18081})
+	uiDrain(t, m, m.start(request{Action: "resume"}))
+	view := ansi.Strip(m.View().Content)
+	if m.exit != 0 || !strings.Contains(view, "linksense credential") || strings.Contains(view, "invalid_config") ||
+		!strings.Contains(view, "https://app.example.org") || !strings.Contains(view, "Full") || !strings.Contains(view, "v0.3.16") {
+		t.Fatal("credential probe failure must preserve success and give the recovery command")
+	}
+}
+
+func TestInstallResultFallsBackToAddressCommandWithoutLosingCredential(t *testing.T) {
+	token := strings.Repeat("ad", 32)
+	var calls []request
+	m := newUI(t.Context(), "en-US", request{}, uiScript(&calls,
+		[]event{{Type: "installed"}, {Type: "finish"}},
+		[]event{{Type: "credential", Code: "pending", Credential: token}, {Type: "finish"}},
+		[]event{{Type: "address", Address: "https://discard.example.org"}, {Type: "finish", Exit: 1}}))
+	uiDrain(t, m, m.start(request{Action: "install", Edition: "core", Port: 19081}))
+	view := ansi.Strip(m.View().Content)
+	if m.exit != 0 || !strings.Contains(view, token) || !strings.Contains(view, "linksense address") || strings.Contains(view, "http") {
+		t.Fatal("failed address probe must not display an unconfirmed URL or lose a valid credential")
+	}
+}
+
+func TestUIWrappedCredentialCanBeCopiedWithoutIndentationOrPageBreaks(t *testing.T) {
+	token := strings.Repeat("0123456789abcdef", 4)
+	address := "http://192.0.2.8:18081"
+	for _, lang := range languages {
+		for _, width := range []int{26, 41, 64, 65, 69, 70, 80} {
+			m := newUI(t.Context(), lang, request{}, nil)
+			m.screen, m.target = result, request{Action: "install", Edition: "full", Port: 18081, Version: "v0.3.16"}
+			m.progress.record(event{Type: "images", Total: 13})
+			m.progress.record(event{Type: "image", Image: "DOCLING"})
+			m.progress.record(event{Type: "probe", Code: "full"})
+			m.progress.record(event{Type: "address", Address: address})
+			m.progress.record(event{Type: "credential", Code: "pending", Credential: token})
+			m.progress.record(event{Type: "finish"})
+			m.Update(tea.WindowSizeMsg{Width: width, Height: 8})
+			first := ansi.Strip(m.View().Content)
+			if !strings.Contains(strings.ReplaceAll(first, "\n", ""), token) {
+				t.Errorf("%s width %d: credential split by indentation or pagination", lang, width)
+			}
+			if !strings.Contains(first, address) || strings.Contains(first, "Docling") {
+				t.Errorf("%s width %d: address hidden by transfer details or pagination", lang, width)
+			}
+			m.Update(tea.WindowSizeMsg{Width: width, Height: 40})
+			if !strings.Contains(ansi.Strip(m.View().Content), "linksense credential") {
+				t.Errorf("%s width %d: missing retrieval command", lang, width)
+			}
+		}
+	}
+}
+
+func TestInstallResultLongOriginAndPrivacyAcrossResizes(t *testing.T) {
+	origin := "https://" + strings.Repeat("tenant.", 9) + "example.org"
+	token := strings.Repeat("1b", 32)
+	for _, lang := range languages {
+		m := newUI(t.Context(), lang, request{}, nil)
+		m.color = false
+		m.screen, m.target = result, request{Action: "install", Edition: "full", Port: 19081, Version: "v0.3.16"}
+		m.progress.record(event{Type: "address", Address: origin})
+		m.progress.record(event{Type: "credential", Code: "pending", Credential: token})
+		m.progress.record(event{Type: "finish"})
+		for _, width := range []int{26, 40, 55, 65, 80, 96} {
+			m.Update(tea.WindowSizeMsg{Width: width, Height: 30})
+			view := m.View().Content
+			joined := strings.ReplaceAll(view, "\n", "")
+			if strings.Contains(view, "\033") || !strings.Contains(joined, origin) || !strings.Contains(joined, token) {
+				t.Fatalf("%s width %d: the URL and credential must remain copyable without colors", lang, width)
+			}
+			for _, row := range strings.Split(view, "\n") {
+				if ansi.StringWidth(row) >= width {
+					t.Fatalf("%s width %d: result overflow", lang, width)
+				}
+			}
+		}
+		m.Update(tea.WindowSizeMsg{Width: 26, Height: 8})
+		if !strings.Contains(strings.ReplaceAll(m.View().Content, "\n", ""), token) {
+			t.Fatal("a long origin must never push part of the credential off page one")
+		}
+		m.key("pgdown")
+		m.key("h")
+		m.Update(tea.KeyPressMsg{Code: 'h', IsRepeat: true})
+		m.Update(tea.WindowSizeMsg{Width: 88, Height: 24})
+		if m.page != 0 || strings.Contains(m.View().Content, token) || !strings.Contains(m.View().Content, origin) {
+			t.Fatal("a resize or held key must not reveal a hidden credential")
+		}
+		m.key("h")
+		m.key("q")
+		if strings.Contains(m.View().Content, token) || m.progress.credential.Credential != "" {
+			t.Fatal("the final exit frame must not contain the credential")
+		}
+	}
+}
+
+func TestUIInstallCredentialStatesAndFallback(t *testing.T) {
+	token := strings.Repeat("a", 64)
+	for _, lang := range languages {
+		for _, tc := range []struct {
+			credential event
+			want       string
+			showsToken bool
+		}{
+			{event{Type: "credential", Code: "pending", Credential: token}, labels["credentialTitle"].get(lang), true},
+			{event{Type: "credential", Code: "expired"}, labels["credentialExpired"].get(lang), false},
+			{event{Type: "credential", Code: "not_required"}, labels["credentialNotRequired"].get(lang), false},
+			{event{Type: "credential", Code: "unavailable"}, labels["credentialRetrieve"].get(lang), false},
+		} {
+			m := newUI(t.Context(), lang, request{}, nil)
+			m.screen, m.target, m.exit = result, request{Action: "install", Edition: "core"}, 0
+			m.progress.finish = event{Type: "finish"}
+			m.progress.record(tc.credential)
+			m.color = true
+			view := m.View().Content
+			plain := ansi.Strip(view)
+			plainNoSpace := strings.Join(strings.Fields(plain), "")
+			wantNoSpace := strings.Join(strings.Fields(tc.want), "")
+			if !strings.Contains(plainNoSpace, wantNoSpace) || strings.Contains(plain, token) != tc.showsToken {
+				t.Fatalf("%s %s: %s", lang, tc.credential.Code, plain)
+			}
+			if tc.showsToken {
+				if !strings.Contains(view, "\x1b[1;36m"+token) {
+					t.Fatalf("%s: credential lacks emphasis", lang)
+				}
+				expires := strings.Join(strings.Fields(labels["credentialExpires"].get(lang)), "")
+				if !strings.Contains(plainNoSpace, expires) {
+					t.Fatalf("%s: missing credential expiry warning: %s", lang, plain)
+				}
+			}
+			m.Update(tea.WindowSizeMsg{Width: 26, Height: 8})
+			for _, row := range strings.Split(m.View().Content, "\n") {
+				if ansi.StringWidth(row) > 26 {
+					t.Fatalf("%s %s: narrow credential row overflows: %q", lang, tc.credential.Code, row)
+				}
+			}
+		}
+	}
+}
+
 func TestUIIncompleteOrFailedPlanNeverOffersInstall(t *testing.T) {
 	for _, plan := range [][]event{
 		{{Type: "release", Version: "v1.0.0"}, {Type: "port", Port: 18081}, {Type: "finish"}},
@@ -276,6 +500,10 @@ func TestUIUninstallAndConversionRequireDeliberateApproval(t *testing.T) {
 	m.setInstance(event{Code: "ready", Edition: "full"})
 	uiKey(m, tea.KeyEnd)
 	uiKey(m, tea.KeyEnter)
+	if len(calls) != 0 || !strings.Contains(m.View().Content, "删除数据") {
+		t.Fatal("uninstall did not ask what to do with data")
+	}
+	uiKey(m, tea.KeyEnter)
 	if m.screen != confirm || m.approve {
 		t.Fatal("unsafe default for uninstall")
 	}
@@ -283,6 +511,7 @@ func TestUIUninstallAndConversionRequireDeliberateApproval(t *testing.T) {
 	if m.screen != menu || len(calls) > 0 {
 		t.Fatal("uninstall ran on default confirm")
 	}
+	uiKey(m, tea.KeyEnter)
 	uiKey(m, tea.KeyEnter)
 	uiKey(m, tea.KeyRight)
 	uiDrain(t, m, uiKey(m, tea.KeyEnter))
@@ -605,7 +834,7 @@ func TestUIShortTerminalStartsWithTheQuestionAndPagesForward(t *testing.T) {
 	}
 	uiKey(m, tea.KeyPgDown)
 	last := ansi.Strip(m.View().Content)
-	if !strings.Contains(last, "are kept.") || !strings.Contains(last, "2/2") || strings.Contains(last, "removes containers.") || m.approve {
+	if !strings.Contains(last, "are kept.") || !strings.Contains(last, "2/2") || strings.Contains(last, "Stops services") || m.approve {
 		t.Fatalf("approval changed or page duplicated: %s", last)
 	}
 	uiKey(m, tea.KeyPgUp)
