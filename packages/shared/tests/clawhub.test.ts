@@ -45,6 +45,18 @@ describe("ClawHub shared contracts", () => {
     expect(capabilitySourceTypeSchema.parse("clawhub")).toBe("clawhub");
   });
 
+  it("preserves skill slugs through 500 characters without extending other identity fields", () => {
+    const slug = "a".repeat(500);
+    expect(clawHubSkillCatalogItemSchema.parse({ ...item, slug }).slug).toBe(slug);
+    for (const invalid of [
+      { slug: slug + "x" },
+      { owner_handle: "p".repeat(241) },
+      { latest_version: "v".repeat(241) },
+    ]) {
+      expect(clawHubSkillCatalogItemSchema.safeParse({ ...item, ...invalid }).success).toBe(false);
+    }
+  });
+
   it("restricts local catalog sorting to downloads and stars", () => {
     expect(clawHubSkillCatalogSortSchema.options).toEqual([
       "downloads",

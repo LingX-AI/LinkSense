@@ -1,4 +1,7 @@
-import { clawHubSkillCatalogSortSchema } from "@linksense/shared";
+import {
+  CLAWHUB_SKILL_SLUG_MAX_LENGTH,
+  clawHubSkillCatalogSortSchema,
+} from "@linksense/shared";
 import type { FastifyPluginAsync, FastifyRequest } from "fastify";
 import { z } from "zod";
 
@@ -18,9 +21,10 @@ export interface ClawHubRoutesOptions {
 const skillParamsSchema = z.strictObject({ skillId: z.uuid() });
 const emptyBodySchema = z.strictObject({});
 const catalogQuerySchema = z.strictObject({
-  search: z.string().trim().max(240).optional(),
+  search: z.string().trim().max(CLAWHUB_SKILL_SLUG_MAX_LENGTH).optional(),
   sort: clawHubSkillCatalogSortSchema.default("downloads"),
-  cursor: z.string().trim().min(1).max(1_024).optional(),
+  // The base64url cursor includes both the full slug and the publisher handle.
+  cursor: z.string().trim().min(1).max(4_096).optional(),
   limit: z.coerce.number().int().min(1).max(100).default(24),
 });
 

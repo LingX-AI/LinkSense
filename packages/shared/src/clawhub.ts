@@ -2,6 +2,13 @@ import { z } from "zod";
 
 import { timestampSchema, uuidSchema } from "./common.js";
 
+export const CLAWHUB_SKILL_SLUG_MAX_LENGTH = 500;
+export const clawHubSkillSlugSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(CLAWHUB_SKILL_SLUG_MAX_LENGTH);
+
 export const clawHubSecurityStatusSchema = z.enum([
   "clean",
   "suspicious",
@@ -39,7 +46,7 @@ export const clawHubSkillPlatformMetadataSchema = z.strictObject({
 
 export const clawHubSkillCatalogItemSchema = z.strictObject({
   id: uuidSchema,
-  slug: z.string().trim().min(1).max(240),
+  slug: clawHubSkillSlugSchema,
   display_name: z.string().trim().min(1).max(1_000),
   summary: z.string().trim().max(20_000).nullable(),
   topics: z.array(z.string().trim().min(1).max(240)).max(100),

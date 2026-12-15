@@ -13,6 +13,7 @@ import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { z } from "zod";
 import {
   capabilityRiskSummarySchema,
+  clawHubSkillSlugSchema,
   skillDisplayNameSchema,
   skillUpdatePreviewSchema,
   type SkillUpdatePreview,
@@ -47,7 +48,7 @@ const clawHubPreviewSourceSchema = z.strictObject({
   import_kind: z.literal("remote_files"),
   skill_id: z.string().uuid(),
   owner_handle: z.string().trim().min(1).max(240),
-  slug: z.string().trim().min(1).max(240),
+  slug: clawHubSkillSlugSchema,
   version: z.string().trim().min(1).max(240),
   security_status: z.enum([
     "clean",
@@ -56,7 +57,8 @@ const clawHubPreviewSourceSchema = z.strictObject({
     "unverified",
   ]),
   security_has_warnings: z.boolean(),
-  canonical_url: z.string().url().max(2_000),
+  // The canonical URL percent-encodes the full publisher handle and slug.
+  canonical_url: z.string().url().max(8_192),
 });
 
 const previewStateSchema = z.strictObject({
