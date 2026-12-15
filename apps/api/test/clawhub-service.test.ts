@@ -159,6 +159,11 @@ describe("ClawHubService", () => {
     try {
       const fixture = serviceFixture();
       fixture.client.listSkillPackages
+        .mockResolvedValueOnce({
+          items: [skillPackage()],
+          listedCount: 1,
+          nextCursor: "page-2",
+        })
         .mockRejectedValueOnce(
           new ClawHubClientError(
             "REQUEST_TIMEOUT",
@@ -167,22 +172,58 @@ describe("ClawHubService", () => {
           ),
         )
         .mockResolvedValueOnce({
-          items: [skillPackage()],
+          items: [skillPackage({ slug: "another-skill" })],
           listedCount: 1,
           nextCursor: null,
         });
 
-      const syncPromise = fixture.service.syncAll("scheduled");
-      await vi.runAllTimersAsync();
-
-      await expect(syncPromise).resolves.toMatchObject({
-        listedCount: 1,
-        detailCount: 1,
-      });
-      expect(fixture.client.listSkillPackages).toHaveBeenCalledTimes(2);
+      await Promise.all([
+        expect(fixture.service.syncAll("scheduled")).resolves.toMatchObject({
+          listedCount: 2,
+          detailCount: 2,
+        }),
+        vi.runAllTimersAsync(),
+      ]);
+      expect(fixture.client.listSkillPackages.mock.calls.map(([input]) => input?.cursor))
+        .toEqual([undefined, "page-2", "page-2"]);
+      expect(fixture.store.stageSkill).toHaveBeenCalledTimes(2);
+      expect(fixture.store.publishSyncRun).toHaveBeenCalledOnce();
       expect(fixture.client.getSkillDetail).not.toHaveBeenCalled();
       expect(fixture.client.getVersionDetail).not.toHaveBeenCalled();
       expect(fixture.client.downloadVersionFiles).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("stops after two retries of a failing page without publishing the staged catalog", async () => {
+    vi.useFakeTimers();
+    try {
+      const fixture = serviceFixture();
+      const error = new ClawHubClientError("REQUEST_TIMEOUT", "timeout", { retryable: true });
+      fixture.client.listSkillPackages
+        .mockResolvedValueOnce({
+          items: [skillPackage()],
+          listedCount: 1,
+          nextCursor: "page-2",
+        })
+        .mockRejectedValue(error);
+
+      const failed = expect(fixture.service.syncAll("scheduled")).rejects.toBe(error);
+      await vi.runAllTimersAsync();
+      await failed;
+
+      expect(fixture.client.listSkillPackages.mock.calls.map(([input]) => input?.cursor))
+        .toEqual([undefined, "page-2", "page-2", "page-2"]);
+      expect(fixture.store.stageSkill).toHaveBeenCalledOnce();
+      expect(fixture.store.publishSyncRun).not.toHaveBeenCalled();
+      expect(fixture.store.failSyncRun).toHaveBeenCalledWith({
+        runId: RUN_ID,
+        listedCount: 1,
+        detailCount: 1,
+        errorCode: "clawhub_request_timeout",
+        finishedAt: NOW,
+      });
     } finally {
       vi.useRealTimers();
     }

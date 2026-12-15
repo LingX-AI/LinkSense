@@ -1126,7 +1126,7 @@ export class RunnerClient {
       factor: 1,
       minTimeout: 1_000,
       maxRetryTime: 60_000,
-      shouldRetry: (error) => error instanceof AppError && error.code === "RUNNER_UNAVAILABLE",
+      shouldRetry: ({ error }) => error instanceof AppError && error.code === "RUNNER_UNAVAILABLE",
     });
   }
 
