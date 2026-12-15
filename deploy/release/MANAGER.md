@@ -94,13 +94,16 @@ disappear automatically. Ctrl+C requests cancellation while safe.
 During configuration writes in repair, migrations and other protected
 operations, wait for completion.
 After a failure, use `r` to retry or Esc to return. Use Resume for an interrupted
-operation. Conflicting or absent checkpoints stop recovery. Use `linksense
-address` after installation.
+operation. Conflicting or absent checkpoints stop recovery.
 
 After a new installation or **Resume** of an interrupted first install,
-the interactive result screen shows the one-time credential if setup
-requires it. Use it to create the first administrator. It expires immediately
-afterward. If you missed it or the status check failed, run
+the result screen shows the saved access URL and, when needed, the one-time
+credential. Open the URL in a browser and paste the credential to create
+the first administrator. The credential expires immediately afterward.
+Press **h** to hide it before sharing your screen and **h** again to reveal it. On short
+terminals use Page Up and Page Down to see additional details.
+
+If you missed the result, run `linksense address` to see the URL and
 `linksense credential` in a private terminal on the installation host while
 setup is pending. You can do this on an existing installation without
 reinstalling. The manager never retrieves the credential for noninteractive
@@ -130,19 +133,19 @@ before retrying. Each retry requires a new review.
 
 | Platform | Intel or AMD (x86-64) | ARM64 |
 | --- | --- | --- |
-| Linux | [AMD64](https://linksense.org/manager/517ee27411b6f93c0de1883855b4a9c1f8f685a5e7a189652641c102ac14de3c/linksense-manager-linux-amd64.tar.gz) | [ARM64](https://linksense.org/manager/517ee27411b6f93c0de1883855b4a9c1f8f685a5e7a189652641c102ac14de3c/linksense-manager-linux-arm64.tar.gz) |
-| macOS | [Intel](https://linksense.org/manager/517ee27411b6f93c0de1883855b4a9c1f8f685a5e7a189652641c102ac14de3c/linksense-manager-darwin-amd64.tar.gz) | [Apple silicon](https://linksense.org/manager/517ee27411b6f93c0de1883855b4a9c1f8f685a5e7a189652641c102ac14de3c/linksense-manager-darwin-arm64.tar.gz) |
+| Linux | [AMD64](https://linksense.org/manager/885584e25f8f90977ebe935084cbb0dbcda624ac348aa15387d2f7071315b18c/linksense-manager-linux-amd64.tar.gz) | [ARM64](https://linksense.org/manager/885584e25f8f90977ebe935084cbb0dbcda624ac348aa15387d2f7071315b18c/linksense-manager-linux-arm64.tar.gz) |
+| macOS | [Intel](https://linksense.org/manager/885584e25f8f90977ebe935084cbb0dbcda624ac348aa15387d2f7071315b18c/linksense-manager-darwin-amd64.tar.gz) | [Apple silicon](https://linksense.org/manager/885584e25f8f90977ebe935084cbb0dbcda624ac348aa15387d2f7071315b18c/linksense-manager-darwin-arm64.tar.gz) |
 
 The one-line command trusts the HTTPS origin for the launcher. To check the
 files independently, use the digests below from a trusted copy of this repository.
-Verify [SHA256SUMS](https://linksense.org/manager/517ee27411b6f93c0de1883855b4a9c1f8f685a5e7a189652641c102ac14de3c/SHA256SUMS) first, then check the archive against its
+Verify [SHA256SUMS](https://linksense.org/manager/885584e25f8f90977ebe935084cbb0dbcda624ac348aa15387d2f7071315b18c/SHA256SUMS) first, then check the archive against its
 entry before extracting into a new directory. Run `./linksense-manager --help`
 to see available commands. Linux host operations require root privileges.
 
 | File | SHA-256 |
 | --- | --- |
-| SHA256SUMS | `517ee27411b6f93c0de1883855b4a9c1f8f685a5e7a189652641c102ac14de3c` |
-| [Pinned launcher](https://linksense.org/manager/517ee27411b6f93c0de1883855b4a9c1f8f685a5e7a189652641c102ac14de3c/install-manager.sh) | `2338318d69262d7a3ebf83615b76c678695ccd0b77443a0a9c33c53fc46ebbb9` |
+| SHA256SUMS | `885584e25f8f90977ebe935084cbb0dbcda624ac348aa15387d2f7071315b18c` |
+| [Pinned launcher](https://linksense.org/manager/885584e25f8f90977ebe935084cbb0dbcda624ac348aa15387d2f7071315b18c/install-manager.sh) | `919dd6cfacd6929b9792c230c9ceb073fcc50beb7df12bcad9f7f24491a31fd3` |
 
 ## Noninteractive use
 
