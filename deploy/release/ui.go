@@ -42,6 +42,7 @@ type managerUI struct {
 	moved                                bool
 	metrics                              hostMetrics
 	instance, update                     event
+	settings                             *installSettings
 }
 
 func newUI(ctx context.Context, lang string, initial request, run runner) *managerUI {
@@ -230,6 +231,7 @@ func (m *managerUI) complete() {
 		r := request{Action: "convert", Edition: m.target.Edition}
 		if install {
 			r.Action = "install"
+			r.PublicURL = m.target.PublicURL
 		}
 		for _, e := range m.progress.facts {
 			switch e.Type {
@@ -241,7 +243,7 @@ func (m *managerUI) complete() {
 				}
 			}
 		}
-		if r.Version == "" || r.Manifest == "" || (install && r.Port <= 0) {
+		if r.Version == "" || r.Manifest == "" || (install && (r.Port <= 0 || m.target.Port != 0 && r.Port != m.target.Port)) {
 			m.exit = 1
 			return
 		}
@@ -259,7 +261,21 @@ func (m *managerUI) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.homeResult(v)
 	case tea.WindowSizeMsg:
 		m.width, m.height = v.Width, v.Height
+	case tea.PasteMsg:
+		if m.settings != nil && !m.language.open && m.width >= 26 && m.height >= 8 {
+			m.settings.insert(v.Content, true)
+		}
 	case tea.KeyPressMsg:
+		if m.settings != nil && !m.language.open {
+			if v.IsRepeat && v.Code == tea.KeyEnter {
+				return m, nil
+			}
+			if v.Text != "" && m.width >= 26 && m.height >= 8 {
+				m.settings.insert(v.Text, false)
+				return m, nil
+			}
+			return m, m.key(v.String())
+		}
 		if v.IsRepeat && (v.Code == tea.KeyEnter || v.Code == 'o' || v.Code == 'l' || v.Code == 'L' || v.Code == 'r' || v.Code == 'u') {
 			return m, nil
 		}
@@ -285,7 +301,10 @@ func (m *managerUI) key(k string) tea.Cmd {
 		}
 		m.language.open = false
 	}
-	if (k == "l" || k == "L" || k == "shift+l") && m.width >= 26 && m.height >= 8 {
+	if m.settings != nil && k != "ctrl+c" && k != "ctrl+l" {
+		return m.settingsKey(k)
+	}
+	if (k == "l" || k == "L" || k == "shift+l" || k == "ctrl+l") && m.width >= 26 && m.height >= 8 {
 		m.language.cursor = 1 + slices.Index(languages[:], m.language.preference)
 		m.language.open = true
 		return nil
@@ -320,6 +339,10 @@ func (m *managerUI) key(k string) tea.Cmd {
 		return m.returnToMenu()
 	}
 	if m.width < 26 || m.height < 8 {
+		return nil
+	}
+	if k == "e" && m.canEditInstall() {
+		m.editInstall()
 		return nil
 	}
 	switch m.screen {
@@ -357,6 +380,7 @@ func (m *managerUI) key(k string) tea.Cmd {
 			}
 			if r.Action == "install" {
 				r.Port = m.initial.Port
+				r.PublicURL = m.initial.PublicURL
 			}
 			return m.choose(r)
 		}

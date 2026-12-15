@@ -21,7 +21,7 @@ The existing [shell commands](../../Install.md) remain available for automation.
 ## Install and manage
 
 The first session uses your macOS preferred languages or the Linux terminal
-locale before sudo. Press **L** on any screen, select a language with the
+locale before sudo. Press **L** (Ctrl+L while editing), select a language with the
 arrow keys, then press Enter. Esc cancels. The manager remembers your choice
 per user, separately from the installation. Select **Use system language**
 to follow the host again. An explicit `--lang` or `LINKSENSE_CLI_LANGUAGE`
@@ -56,7 +56,19 @@ which checks could not run. On macOS, press `o` when offered to open Docker’s
 official setup guide. Press `r` to repeat the check or the selected edition’s
 preflight. Fixing a prerequisite never starts installation on its own.
 
-Select Core or Full with the arrow keys and Enter to run a preflight check.
+Highlight Core or Full and press Enter to run a preflight check with the
+defaults. Press **e** on either install option or on the preview to edit the
+HTTP port and public URL. Tab switches fields, Ctrl+U clears a field and
+Esc discards edits. Enter runs a new preview. Installation still needs
+separate confirmation.
+
+Leave both fields blank to try ports 18081 through 18100 in order.
+A requested port must be free and between 1 and 65535. If it is busy,
+press **e** to change it. A public URL alone keeps the local port at 18081.
+Use an origin such as `https://app.example.org` without credentials, a path
+or query parameters. Configure DNS, TLS and reverse proxy routing separately.
+Existing installations keep their settings during maintenance.
+
 Review the version, port, memory, free disk and missing images.
 Press Esc to return. On Linux the
 preview checks the current available memory against the startup budget for
@@ -86,19 +98,19 @@ address` and, in a private terminal, `linksense credential` after installation.
 
 | Platform | Intel or AMD (x86-64) | ARM64 |
 | --- | --- | --- |
-| Linux | [AMD64](https://linksense.org/manager/4a1670d9e9fb76ed3bf087ca28ce041de95b29f8f292c6a8490f3a1b23e1f92e/linksense-manager-linux-amd64.tar.gz) | [ARM64](https://linksense.org/manager/4a1670d9e9fb76ed3bf087ca28ce041de95b29f8f292c6a8490f3a1b23e1f92e/linksense-manager-linux-arm64.tar.gz) |
-| macOS | [Intel](https://linksense.org/manager/4a1670d9e9fb76ed3bf087ca28ce041de95b29f8f292c6a8490f3a1b23e1f92e/linksense-manager-darwin-amd64.tar.gz) | [Apple silicon](https://linksense.org/manager/4a1670d9e9fb76ed3bf087ca28ce041de95b29f8f292c6a8490f3a1b23e1f92e/linksense-manager-darwin-arm64.tar.gz) |
+| Linux | [AMD64](https://linksense.org/manager/0150027ee89f03d0b8441e72592a98cd4c4b897f645153e1e13b505b3482da48/linksense-manager-linux-amd64.tar.gz) | [ARM64](https://linksense.org/manager/0150027ee89f03d0b8441e72592a98cd4c4b897f645153e1e13b505b3482da48/linksense-manager-linux-arm64.tar.gz) |
+| macOS | [Intel](https://linksense.org/manager/0150027ee89f03d0b8441e72592a98cd4c4b897f645153e1e13b505b3482da48/linksense-manager-darwin-amd64.tar.gz) | [Apple silicon](https://linksense.org/manager/0150027ee89f03d0b8441e72592a98cd4c4b897f645153e1e13b505b3482da48/linksense-manager-darwin-arm64.tar.gz) |
 
 The one-line command trusts the HTTPS origin for the launcher. To check the
 files independently, use the digests below from a trusted copy of this repository.
-Verify [SHA256SUMS](https://linksense.org/manager/4a1670d9e9fb76ed3bf087ca28ce041de95b29f8f292c6a8490f3a1b23e1f92e/SHA256SUMS) first, then check the archive against its
+Verify [SHA256SUMS](https://linksense.org/manager/0150027ee89f03d0b8441e72592a98cd4c4b897f645153e1e13b505b3482da48/SHA256SUMS) first, then check the archive against its
 entry before extracting into a new directory. Run `./linksense-manager --help`
 to see available commands. Linux host operations require root privileges.
 
 | File | SHA-256 |
 | --- | --- |
-| SHA256SUMS | `4a1670d9e9fb76ed3bf087ca28ce041de95b29f8f292c6a8490f3a1b23e1f92e` |
-| [Pinned launcher](https://linksense.org/manager/4a1670d9e9fb76ed3bf087ca28ce041de95b29f8f292c6a8490f3a1b23e1f92e/install-manager.sh) | `caf7e7d91ead6b87904c869765022d018f7288477fb1fae36d5bf526354a7b24` |
+| SHA256SUMS | `0150027ee89f03d0b8441e72592a98cd4c4b897f645153e1e13b505b3482da48` |
+| [Pinned launcher](https://linksense.org/manager/0150027ee89f03d0b8441e72592a98cd4c4b897f645153e1e13b505b3482da48/install-manager.sh) | `3506f8c90f66295804c041f36a2e3d1b9ef1e2fa543ce3726c2612ee324f6353` |
 
 ## Noninteractive use
 

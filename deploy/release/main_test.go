@@ -41,6 +41,24 @@ func TestActionEnvironment(t *testing.T) {
 	}
 }
 
+func TestInstallDefaultsFollowEnvironmentOnlyForNewInstalls(t *testing.T) {
+	t.Setenv("LINKSENSE_PUBLIC_BASE_URL", "https://example.org/")
+	t.Setenv("LINKSENSE_HTTP_PORT", "19001")
+	for _, args := range []string{"", "plan core", "--yes install full"} {
+		o, ok := arguments(strings.Fields(args))
+		if !ok || o.PublicURL != "https://example.org" || o.Port != 19001 {
+			t.Fatalf("unexpected defaults for %s", args)
+		}
+	}
+	t.Setenv("LINKSENSE_PUBLIC_BASE_URL", "https://user:secret@host")
+	if _, ok := arguments([]string{"plan", "full"}); ok {
+		t.Fatal("accepted userinfo")
+	}
+	if o, ok := arguments([]string{"--yes", "upgrade"}); !ok || o.PublicURL != "" || o.Port != 0 {
+		t.Fatal("custom settings affected maintenance")
+	}
+}
+
 func TestLocaleAndOutput(t *testing.T) {
 	if locale("pt_BR.UTF-8") != "pt-BR" || locale("zz") != "zh-CN" || locale("C") != "zh-CN" {
 		t.Fatal("locale selection")
