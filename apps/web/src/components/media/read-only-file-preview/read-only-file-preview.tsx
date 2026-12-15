@@ -54,6 +54,11 @@ if (typeof window !== "undefined") {
   ).toString()
 }
 
+// PDF.js 6 decodes CCITT/JBIG2 scans and JPEG 2000 with external modules.
+const pdfDocumentOptions = {
+  wasmUrl: `${import.meta.env.BASE_URL}assets/pdfjs-${pdfjs.version}/wasm/`,
+}
+
 const MAX_CSV_ROWS = 1_000
 const MAX_CSV_COLUMNS = 40
 
@@ -470,6 +475,7 @@ function PdfPreview({ content }: Readonly<{ content: Uint8Array }>) {
           onLoadSuccess={({ numPages }) => {
             setPageCount(numPages)
           }}
+          options={pdfDocumentOptions}
           suspense={false}
         >
           {Array.from({ length: Math.max(pageCount, 1) }, (_, pageIndex) => (

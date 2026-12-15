@@ -12,6 +12,7 @@ import {
   type RichOutput,
 } from "@linksense/shared"
 import { expectPopupPadding } from "./support/popup-padding"
+import { createScannedPdfFixture } from "./support/scanned-pdf-fixture"
 import {
   richOutputExpansionMarkdown,
   richOutputFixtureMarkdown,
@@ -5241,7 +5242,7 @@ test("read-only code artifacts open in the preview pane without annotation contr
 })
 
 for (const width of [1440, 390]) {
-  test(`PDF artifacts use the real worker and contain malformed documents at ${width}px`, async ({
+  test(`PDF artifacts render text and scanned pages and contain malformed documents at ${width}px`, async ({
     page,
   }) => {
     const pdf = new jsPDF({ unit: "pt", format: [200, 200] })
@@ -5252,6 +5253,11 @@ for (const width of [1440, 390]) {
     const malformedPdf = Buffer.from("%PDF-1.7\ninvalid document")
     const files = [
       { id: "artifact-pdf-valid", filename: "report.pdf", bytes: validPdf },
+      {
+        id: "artifact-pdf-scanned",
+        filename: "scan.pdf",
+        bytes: createScannedPdfFixture(),
+      },
       {
         id: "artifact-pdf-invalid",
         filename: "malformed.pdf",
@@ -5310,6 +5316,33 @@ for (const width of [1440, 390]) {
     expect(download.suggestedFilename()).toBe("report.pdf")
     expect(await readFile(await download.path())).toEqual(validPdf)
     await preview.getByRole("button", { name: "关闭文档预览" }).click()
+
+    await page.getByRole("button", { name: "预览文件 scan.pdf" }).click()
+    const scan = page.getByLabel("预览文档 scan.pdf")
+    const scanCanvas = scan.getByTestId("pdf-file-preview").locator("canvas")
+    await expect(scanCanvas).toBeVisible()
+    // A dropped scan still produces a white canvas and a successful page load.
+    await expect
+      .poll(() =>
+        scanCanvas.evaluate((canvas) => {
+          if (!(canvas instanceof HTMLCanvasElement)) return false
+          const context = canvas.getContext("2d")
+          if (!context || !canvas.width || !canvas.height) return false
+          const matches = (fraction: number, black: boolean) => {
+            const { data } = context.getImageData(
+              Math.floor(canvas.width * fraction),
+              Math.floor(canvas.height * fraction),
+              1,
+              1
+            )
+            const [red, , , alpha] = data
+            return alpha === 255 && red !== undefined && (black ? red < 32 : red > 223)
+          }
+          return matches(0.04, true) && matches(0.25, false) && matches(0.5, true)
+        })
+      )
+      .toBe(true)
+    await scan.getByRole("button", { name: "关闭文档预览" }).click()
 
     await page.getByRole("button", { name: "预览文件 malformed.pdf" }).click()
     const problem = page.getByLabel("预览文档 malformed.pdf").getByRole("alert")
