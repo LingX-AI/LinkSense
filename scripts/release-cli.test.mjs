@@ -2300,6 +2300,38 @@ exec /usr/bin/sed "$@"
     },
   )
 
+  cliTest("credential lookup fails closed on incomplete or unsuccessful bootstrap checks", async () => {
+    const fixture = await createFixture()
+    try {
+      const pending = '{"success":true,"data":{"initialized":false,"initialization_credential_required":true}}'
+      for (const [body, exit] of [
+        [pending, "18"],
+        [pending.slice(0, -1), "0"],
+        ["<html>maintenance</html>", "0"],
+        ['{"success":false,"data":{"initialized":false,"initialization_credential_required":true}}', "0"],
+        ['{"success":true,"data":{"initialized":false}}', "0"],
+        ['{"success":true,"data":{"initialization_credential_required":false}}', "0"],
+        ['{"success":true,"data":{"initialized":true,"initialization_credential_required":true}}', "0"],
+        ['{"success":true,"data":{"initialized":false,"auth":{"initialization_credential_required":true}}}', "0"],
+        ['{"success":true,"data":{"initialized":false,"initialization_credential_required":true},"success":false,"extra":{}}', "0"],
+        ['{"success":true,"data":{"initialized":false,"initialization_credential_required":true,"initialized":true}}', "0"],
+        ['{"success":true,"data":{"initialized":false,"initialization_credential_required":"false"}}', "0"],
+      ]) {
+        for (const manager of ["0", "1"]) {
+          const result = await runCli(fixture, ["credential"], {
+            environment: { LINKSENSE_MANAGER_EVENTS: manager, MOCK_BOOTSTRAP_RESPONSE: body, MOCK_BOOTSTRAP_EXIT: exit },
+          })
+          assert.notEqual(result.status, 0, body)
+          assert.equal(result.stdout, "")
+          assert.match(result.stderr, /system initialization status could not be read/u)
+          assert.doesNotMatch(result.stderr, /test-initialization-credential/u)
+        }
+      }
+    } finally {
+      await fixture.cleanup()
+    }
+  })
+
   cliTest(
     "manager credential lookup returns bounded JSON only while initialization is pending",
     async () => {
@@ -2332,6 +2364,21 @@ exec /usr/bin/sed "$@"
           pending.stdout,
           /Warning|One-time initialization credential/u,
         )
+
+        for (const data of [
+          { initialized: false, initial_setup_required: false, initialization_credential_required: true, auth: { password: { status: "available" } } },
+          { initialization_credential_required: true, organization_display_name: "LinkSense", initialized: false },
+          { auth: { password: { status: "available" } }, organization_display_name: 'Team "{East}"', initialized: false, initialization_credential_required: true },
+        ]) {
+          const current = await runCli(fixture, ["credential"], {
+            environment: {
+              LINKSENSE_MANAGER_EVENTS: "1",
+              MOCK_BOOTSTRAP_RESPONSE: JSON.stringify({ success: true, data, request_id: "req-test" }, null, 2),
+            },
+          })
+          assert.equal(current.status, 0, current.stderr)
+          assert.deepEqual(JSON.parse(current.stdout), { status: "pending", credential: token })
+        }
 
         const expired = await runCli(fixture, ["credential"], {
           environment: {
@@ -2704,7 +2751,10 @@ if [ -n "\${MOCK_UPDATE_MANIFEST:-}" ]; then
   exit
 fi
 case "$url" in
-  */api/v1/system/bootstrap) printf '%s\\n' "\${MOCK_BOOTSTRAP_RESPONSE:-{\\"success\\":true,\\"data\\":{\\"initialized\\":false,\\"initialization_credential_required\\":true}}}" ;;
+  */api/v1/system/bootstrap)
+    if [ -n "\${MOCK_BOOTSTRAP_RESPONSE:-}" ]; then printf '%s\\n' "$MOCK_BOOTSTRAP_RESPONSE"
+    else printf '%s\\n' '{"success":true,"data":{"initialized":false,"initialization_credential_required":true}}'; fi
+    exit "\${MOCK_BOOTSTRAP_EXIT:-0}" ;;
   *:\${MOCK_HEALTH_FAIL_PORT:-none}/api/v1/system/health/ready) exit 22 ;;
   */api/v1/system/health/ready) printf '%s\\n' '{"success":true,"data":{"status":"available"}}' ;;
   *:\${MOCK_WEB_FAIL_PORT:-none}/) exit 22 ;;

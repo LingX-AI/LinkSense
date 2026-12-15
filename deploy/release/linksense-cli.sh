@@ -796,9 +796,34 @@ command_credential() {
     case "$confirmation" in y|Y|yes|YES|Yes|是) ;; *) say cancelled; return ;; esac
   fi
   manager_events=${LINKSENSE_MANAGER_EVENTS:-0}
-  response=$(curl --noproxy '*' --connect-timeout 3 --max-time 5 -fsS "$(local_url "$HTTP_PORT")/api/v1/system/bootstrap" 2>/dev/null || true)
-  [ -n "$response" ] || die credential_unavailable
-  if printf '%s' "$response" | grep -Eq '"initialized"[[:space:]]*:[[:space:]]*true'; then
+  response=$(curl --noproxy '*' --connect-timeout 3 --max-time 5 -fsS "$(local_url "$HTTP_PORT")/api/v1/system/bootstrap" 2>/dev/null) ||
+    die credential_unavailable
+  # Require both flags in the successful bootstrap envelope. A missing or
+  # ambiguous value must never be read as false, even on older releases.
+  credential_status=$(printf '%s\n' "$response" | LC_ALL=C awk '
+    { body = body $0 }
+    END {
+      gsub(/[[:space:]]*:[[:space:]]*/, ":", body)
+      gsub(/[[:space:]]*,[[:space:]]*/, ",", body)
+      gsub(/\{[[:space:]]*/, "{", body)
+      gsub(/[[:space:]]*\}/, "}", body)
+      if (!sub(/^\{"success":true,"data":\{/, "", body) || !sub(/\}(,"request_id":"[^"]+")?\}$/, "", body)) exit 1
+      # Only direct members of data describe setup. Ignore quoted values
+      # (including escaped quotes and braces) and nested settings.
+      gsub(/\\./, "_", body)
+      gsub(/:"[^"]*"/, ":null", body)
+      while (gsub(/\{[^{}]*\}/, "null", body)) {}
+      if (body ~ /[{}]/) exit 1
+      body = "," body ","
+      if (gsub(/"initialized":/, "&", body) != 1 || gsub(/"initialization_credential_required":/, "&", body) != 1) exit 1
+      if (body !~ /,"initialized":(true|false),/ || body !~ /,"initialization_credential_required":(true|false),/) exit 1
+      initialized = body ~ /"initialized":true/
+      required = body ~ /"initialization_credential_required":true/
+      if (initialized && required) exit 1
+      print initialized ? "expired" : (required ? "pending" : "not_required")
+    }
+  ') || die credential_unavailable
+  if [ "$credential_status" = expired ]; then
     if [ "$manager_events" = 1 ]; then
       printf '{"status":"expired"}\n'
     else
@@ -806,7 +831,7 @@ command_credential() {
     fi
     return
   fi
-  if ! printf '%s' "$response" | grep -Eq '"initialization_credential_required"[[:space:]]*:[[:space:]]*true'; then
+  if [ "$credential_status" = not_required ]; then
     if [ "$manager_events" = 1 ]; then
       printf '{"status":"not_required"}\n'
     else
@@ -814,6 +839,7 @@ command_credential() {
     fi
     return
   fi
+  [ "$credential_status" = pending ] || die credential_unavailable
   credential=$(read_key "$ENV_FILE" LINKSENSE_INITIALIZATION_TOKEN 2>/dev/null || true)
   [ -n "$credential" ] || die invalid_install "$ENV_FILE"
   if [ "$manager_events" = 1 ]; then
