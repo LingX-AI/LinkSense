@@ -101,6 +101,18 @@ test("installer platform suites exercise the manager event channel on native and
   assert.ok(installerTestFiles.includes("scripts/installer-events.test.mjs"))
 })
 
+function checkManagerToolchain(steps, command) {
+  const setup = steps.find(step => step.uses?.startsWith("actions/setup-go@"))
+  assert.ok(setup, "Do not rely on a preinstalled Go toolchain on the host")
+  assert.match(setup.uses, /^actions\/setup-go@[a-f0-9]{40}$/u)
+  assert.equal(setup.if, command.if)
+  assert.ok(steps.indexOf(setup) < steps.indexOf(command))
+  assert.equal(setup.with["go-version"], "1.26.12")
+  assert.equal(setup.with.cache, false)
+  assert.equal(command.env.GOTOOLCHAIN, "local")
+  assert.equal(command.env.CGO_ENABLED, "0")
+}
+
 test("installer platform jobs distinguish native scripts, distribution containers and real lifecycle checks without publishing", () => {
   const platforms = parse(readFileSync(path.join(root, ".github/workflows/installer-platforms.yml"), "utf8"))
   assert.deepEqual(platforms.permissions, { contents: "read" })
@@ -118,8 +130,7 @@ test("installer platform jobs distinguish native scripts, distribution container
   assert.equal(manager["working-directory"], "deploy/release")
   assert.equal(manager["continue-on-error"], undefined)
   assert.equal(manager.if, "${{ !cancelled() }}")
-  assert.equal(manager.env.GOTOOLCHAIN, "go1.26.12")
-  assert.equal(manager.env.CGO_ENABLED, "0")
+  checkManagerToolchain(native.slice(upload + 1), manager)
   const distribution = platforms.jobs["distribution-scripts"].steps.find(step => step.run?.includes("docker run"))
   assert.match(distribution.run, /LINKSENSE_TEST_SCOPE=container-script-compatibility/u)
   assert.match(distribution.run, /RepoDigests/u)
@@ -163,6 +174,7 @@ test("installer platform jobs distinguish native scripts, distribution container
   const check = ubuntu.steps.find(step => step.run?.includes("installer-candidate-smoke.mjs"))
   const managerBuild = ubuntu.steps.find(step => step.run?.includes("go build"))
   assert.equal(managerBuild.if, "inputs.manager")
+  checkManagerToolchain(ubuntu.steps, managerBuild)
   assert.equal(managerBuild["working-directory"], "deploy/release")
   assert.ok(ubuntu.steps.indexOf(build) < ubuntu.steps.indexOf(managerBuild) && ubuntu.steps.indexOf(managerBuild) < ubuntu.steps.indexOf(check))
   assert.match(managerBuild.run, /-o [.]\/linksense-manager [.]$/mu)

@@ -146,11 +146,16 @@ jobs:
               --label "com.linksense.baseline.recipe=$recipe" \
               --label "org.linksense.upstream.reference=$upstream"
           fi
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: inputs.manager
+        with:
+          go-version: "1.26.12"
+          cache: false
       - name: Verify and build the native manager
         if: inputs.manager
         working-directory: deploy/release
         env:
-          GOTOOLCHAIN: go1.26.12
+          GOTOOLCHAIN: local
           CGO_ENABLED: "0"
         shell: bash
         run: |
