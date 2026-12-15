@@ -138,6 +138,10 @@ const api: LinkSenseApi = {
     return ipcRenderer.invoke('shell:open-external', url) as Promise<void>
   },
 
+  listProjectDirectory(taskId, directory) {
+    return ipcRenderer.invoke('file:list-directory', taskId, directory)
+  },
+
   resolveProjectFile(taskId, reference) {
     return ipcRenderer.invoke('file:resolve', taskId, reference)
   },

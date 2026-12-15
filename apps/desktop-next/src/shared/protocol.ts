@@ -218,6 +218,13 @@ export interface ProjectFileReference {
   column?: number
 }
 
+export interface ProjectDirectory {
+  /** Paths use slash separators and are always relative to the task's project. */
+  entries: { name: string; path: string; directory: boolean }[]
+  truncated: boolean
+  branch: string | null
+}
+
 export interface ResolvedProjectFile extends ProjectFileReference {
   /** Canonical absolute path, validated to be inside the active project. */
   path: string
@@ -458,6 +465,8 @@ export interface LinkSenseApi {
     kind: import('./notification-preferences').NotificationKind,
     enabled: boolean,
   ): Promise<import('./notification-preferences').NotificationPreferences>
+  /** Browse one level of an attached project. The empty string selects its root. */
+  listProjectDirectory(taskId: string, directory: string): Promise<ProjectDirectory>
   /** Resolve inside the Task's execution cwd, determined by Core (including projectless Chats). */
   resolveProjectFile(
     taskId: string,

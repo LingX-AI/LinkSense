@@ -1,13 +1,24 @@
+import { z } from 'zod'
+
+const fileContext = z.object({
+  task_id: z.string(),
+  cwd: z.string().min(1),
+  project_id: z.string().trim().nullish(),
+})
+
+export type TaskContextRequest = (method: string, params: unknown) => Promise<unknown>
+
 /** Use exactly the same cwd authority as agent execution, including projectless Chats. */
 export async function taskFileRoot(
   taskId: unknown,
-  request: (method: string, params: unknown) => Promise<unknown>,
+  request: TaskContextRequest,
+  options?: { requireProject: boolean },
 ): Promise<string> {
   if (typeof taskId !== 'string' || !taskId) throw new Error('A task is required to open a file')
   const value = await request('task.context', { task_id: taskId })
-  const context = value as { task_id?: unknown; cwd?: unknown } | null
-  if (context?.task_id !== taskId || typeof context.cwd !== 'string' || !context.cwd) {
+  const context = fileContext.safeParse(value)
+  if (!context.success || context.data.task_id !== taskId || (options?.requireProject && !context.data.project_id)) {
     throw new Error('Task file context is unavailable')
   }
-  return context.cwd
+  return context.data.cwd
 }

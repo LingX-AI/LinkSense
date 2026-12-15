@@ -272,7 +272,7 @@ async fn handle(ctx: &Arc<Ctx>, method: &str, params: Value) -> Result<Value, Rp
         "task.context" => {
             let p: TaskId = parse(params)?;
             let (task, cwd) = task_context(ctx, &p.task_id)?;
-            json!({ "task_id": task.id, "cwd": cwd })
+            json!({ "task_id": task.id, "project_id": task.project_id, "cwd": cwd })
         }
         "task.rename" => {
             let p: TaskRename = parse(params)?;
@@ -587,6 +587,7 @@ mod file_context_tests {
         let context = handle(&ctx, "task.context", json!({"task_id":task.id}))
             .await
             .unwrap_or_else(|e| panic!("{}", e.message));
+        assert_eq!(context.get("project_id"), Some(&Value::Null));
         assert_eq!(
             context["cwd"],
             locate(&ctx, &task.id, "codex")
@@ -601,6 +602,11 @@ mod file_context_tests {
             .create_project("project", "/workspace/project")
             .unwrap();
         let project_task = ctx.store.create_task(Some(&project.id), "report").unwrap();
+        let project_context = handle(&ctx, "task.context", json!({"task_id":project_task.id}))
+            .await
+            .unwrap_or_else(|e| panic!("{}", e.message));
+        assert_eq!(project_context["project_id"], project.id);
+        assert_eq!(project_context["cwd"], project.path);
         assert_eq!(
             task_context(&ctx, &project_task.id)
                 .unwrap_or_else(|e| panic!("{}", e.message))

@@ -83,7 +83,8 @@ import {
 } from './notification-preferences'
 import type { NotificationPreferences } from '../shared/notification-preferences'
 import { resolveProjectFile } from './project-file-host'
-import { taskFileRoot } from './task-file-context'
+import { listProjectDirectory } from './project-tree'
+import { taskFileRoot, type TaskContextRequest } from './task-file-context'
 import { localAgentList } from './cli-models'
 import {
   activeModelProvider,
@@ -911,9 +912,15 @@ ipcMain.handle('shell:open-external', async (_event, value: unknown) => {
   await shell.openExternal(url.toString())
 })
 
-const fileRoot = (task: unknown) => taskFileRoot(task, (method, params) => {
+const requestFileContext: TaskContextRequest = (method, params) => {
   if (!core) throw new Error('Core is not running')
   return core.request(method, params)
+}
+const fileRoot = (task: unknown) => taskFileRoot(task, requestFileContext)
+
+ipcMain.handle('file:list-directory', (event, task: unknown, directory: unknown) => {
+  assertBrowserSender(event)
+  return listProjectDirectory(task, directory, requestFileContext)
 })
 
 ipcMain.handle('file:resolve', async (_event, task: unknown, reference: unknown) =>
