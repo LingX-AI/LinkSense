@@ -1010,7 +1010,7 @@ test("bounded clients finish normally and hanging clients are terminated", () =>
   assert.ok(Date.now() - start < 5000)
 })
 
-test("Linux bounded clients use GNU timeout for rapid exits, preserve stdin and isolate manager events", t => {
+test("Linux and Darwin bounded clients use verified GNU timeout, preserve stdin and isolate manager events", t => {
   const dir = directory(t)
   const backup = Buffer.from([80, 71, 68, 77, 80, 0, 255])
   writeFileSync(path.join(dir, "backup"), backup)
@@ -1039,15 +1039,17 @@ while [ "$attempt" -lt 24 ]; do
   [ "$status" = 7 ] || exit 82
   attempt=$((attempt + 1))
 done
+HOST_OS=Darwin
+host_bounded 5 /bin/echo portable </dev/null
 TIMEOUT_VERSION=BusyBox
 host_bounded 5 /bin/echo fallback </dev/null
 printf 'intact\\n' >&3
 `, { DIR: dir })
   assert.equal(result.status, 0, result.stderr)
-  assert.equal(result.stdout, "fallback\n")
+  assert.equal(result.stdout, "portable\nfallback\n")
   assert.deepEqual(readFileSync(path.join(dir, "copy")), backup)
   assert.equal(readFileSync(path.join(dir, "events"), "utf8"), "intact\n")
-  assert.equal(readFileSync(path.join(dir, "calls"), "utf8"), "bounded\n".repeat(25))
+  assert.equal(readFileSync(path.join(dir, "calls"), "utf8"), "bounded\n".repeat(26))
 })
 
 for (const status of [0, 7]) {

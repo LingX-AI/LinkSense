@@ -1195,8 +1195,7 @@ host_bounded() (
   else
     # A Bash watchdog can outlive a fast client and wait the full deadline.
     # Keep the client in the manager's process group and its stdin untouched.
-    if [ "${HOST_OS:-$(uname -s)}" = Linux ] &&
-      host_timeout_version=$(LC_ALL=C command timeout --version </dev/null 2>/dev/null 3>&-); then
+    if host_timeout_version=$(LC_ALL=C command timeout --version </dev/null 2>/dev/null 3>&-); then
       case "$host_timeout_version" in
         'timeout (GNU coreutils) '[0-9]*)
           trap - TERM HUP
