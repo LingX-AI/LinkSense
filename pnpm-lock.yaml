@@ -182,6 +182,7 @@ settings:
   excludeLinksFromLockfile: false
 
 overrides:
+  pi-acp@0.0.36>zod: 4.6.7
   '@ai-sdk/harness-pi>@earendil-works/pi-coding-agent': 1.10.0
   '@electron/rebuild@4.2.1>node-gyp': 13.2.0
   app-builder-lib@26.18.1>tar: 8.1.7
@@ -13851,9 +13852,6 @@ packages:
     peerDependencies:
       zod: ^3.25.0 || ^4.0.0
 
-  zod@3.25.76:
-    resolution: {integrity: sha512-gzUt/qt81nXsFGKIFcC3YnfEAx5NkunCfnDlvuBSSFS02bcXu4Lmea0AFIUwbLWxWPx3d9p8S5QoaujKcNQxcQ==}
-
   zod@4.6.7:
     resolution: {integrity: sha512-g8W2D2kU6a8untc053fX1uVBKzM7yqAxW/3zwk83+6RyF2+SKOuV+c0wBDhUwzV1PaGapmZH+rmcUzPf+3CGwg==}
 
@@ -13871,9 +13869,9 @@ snapshots:
 
   '@adobe/css-tools@4.5.0': {}
 
-  '@agentclientprotocol/sdk@0.26.0(zod@3.25.76)':
+  '@agentclientprotocol/sdk@0.26.0(zod@4.6.7)':
     dependencies:
-      zod: 3.25.76
+      zod: 4.6.7
 
   '@ai-sdk/alibaba@2.0.96(zod@4.6.7)':
     dependencies:
@@ -26073,9 +26071,9 @@ snapshots:
 
   pi-acp@0.0.36:
     dependencies:
-      '@agentclientprotocol/sdk': 0.26.0(zod@3.25.76)
+      '@agentclientprotocol/sdk': 0.26.0(zod@4.6.7)
       cross-spawn: 7.1.2
-      zod: 3.25.76
+      zod: 4.6.7
 
   picocolors@1.1.1: {}
 
@@ -29232,8 +29230,6 @@ snapshots:
   zod-validation-error@4.0.2(zod@4.6.7):
     dependencies:
       zod: 4.6.7
-
-  zod@3.25.76: {}
 
   zod@4.6.7: {}
 

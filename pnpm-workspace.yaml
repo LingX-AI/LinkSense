@@ -34,6 +34,7 @@ minimumReleaseAgeExclude:
   - "@earendil-works/pi-tui@1.9.0 || 1.9.1"
 
 overrides:
+  "pi-acp@0.0.36>zod": "4.6.7"
   "@ai-sdk/harness-pi>@earendil-works/pi-coding-agent": "1.10.0"
   "@electron/rebuild@4.2.1>node-gyp": "13.2.0"
   "app-builder-lib@26.18.1>tar": "8.1.7"
