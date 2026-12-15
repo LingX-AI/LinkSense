@@ -14,6 +14,7 @@ import { IncompatibleRuntime, InvalidRuntimeSignature } from "./agent-runtime-im
 import { isNodeError, safeChildPath } from "./worker-provider-utils.js"
 
 const releaseRoot = "https://github.com/LingX-AI/LinkSense/releases/download/agent-packages-v"
+const cdnPrefix = "/linksense/agent-packages/v"
 const asset = z.strictObject({
   sha256: z.string().regex(/^[0-9a-f]{64}$/u),
   bytes: z.number().int().positive().max(512 * 1024 * 1024),
@@ -30,6 +31,12 @@ const entries = {
 }
 const extract = promisify(execFile)
 type Request = (url: URL, options: RequestInit) => Promise<Response>
+
+class PackageCacheError extends Error {}
+
+function cacheFailure(cause: unknown): never {
+  throw new PackageCacheError("Cannot write Agent package to cache", { cause })
+}
 
 function packageArchitecture(arch: string): "amd64" | "arm64" {
   if (arch === "x64") return "amd64"
@@ -54,8 +61,9 @@ async function ownedDirectory(directory: string, mode: number): Promise<void> {
 async function readAsset(
   request: Request, url: URL, limit: number, signal: AbortSignal, consume: (bytes: Buffer) => Promise<void>,
 ): Promise<void> {
-  let response = await request(url, { signal, redirect: "manual" })
-  if (response.status === 302) {
+  const github = url.href.startsWith(releaseRoot)
+  let response = await request(url, { signal, redirect: github ? "manual" : "error" })
+  if (github && response.status === 302) {
     await response.body?.cancel()
     const target = new URL(response.headers.get("location") ?? "")
     if (target.protocol !== "https:" || target.port || target.username || target.password ||
@@ -103,6 +111,7 @@ export class AgentPackages {
     private readonly key: KeyObject,
     private readonly request: Request = fetch,
     private readonly arch: string = process.arch,
+    private readonly cdnDomain = "",
   ) {}
 
   async open(runtime: AgentRuntimeVersion): Promise<void> {
@@ -158,35 +167,68 @@ export class AgentPackages {
     await Promise.allSettled(this.pending.values())
   }
 
-  private async install(runtime: AgentRuntimeVersion, kind: AiHarnessKind): Promise<void> {
-    this.shutdown.signal.throwIfAborted()
-    const root = path.join(this.root, agentPackageSubpath(runtime.version, this.arch))
-    if (await this.present(runtime, kind)) return
-    const base = new URL(releaseRoot + runtime.version + "/")
-    const signal = AbortSignal.any([this.shutdown.signal, AbortSignal.timeout(10 * 60_000)])
+  private async download(
+    runtime: AgentRuntimeVersion, kind: AiHarnessKind, archive: string, base: URL, signal: AbortSignal,
+    idleTimer?: NodeJS.Timeout,
+  ): Promise<string> {
     const chunks: Buffer[] = []
     await readAsset(this.request, new URL("agent-packages.json", base), 64_000, signal, async chunk => {
       chunks.push(chunk)
     })
     const text = Buffer.concat(chunks).toString("utf8")
     const expected = this.verifyManifest(runtime, text)[kind]
+    const digest = createHash("sha256")
+    const output = await open(archive, "wx", 0o600).catch(cacheFailure)
+    try {
+      const url = new URL("linksense-agent-" + kind + "-linux-" + packageArchitecture(this.arch) + ".tar.gz", base)
+      idleTimer?.refresh()
+      await readAsset(this.request, url, expected.bytes, signal, async chunk => {
+        idleTimer?.refresh()
+        digest.update(chunk)
+        await output.writeFile(chunk).catch(cacheFailure)
+      })
+      if ((await output.stat().catch(cacheFailure)).size !== expected.bytes || digest.digest("hex") !== expected.sha256) {
+        throw new InvalidRuntimeSignature("Agent package integrity check failed")
+      }
+      return text
+    } finally {
+      await output.close().catch(cacheFailure)
+    }
+  }
+
+  private async downloadVerified(
+    runtime: AgentRuntimeVersion, kind: AiHarnessKind, archive: string, signal: AbortSignal,
+  ): Promise<string> {
+    if (this.cdnDomain) {
+      const base = new URL("https://" + this.cdnDomain + cdnPrefix + runtime.version + "/")
+      // Reserve half the overall budget for GitHub even if a CDN connection trickles bytes.
+      const idle = new AbortController()
+      const timer = setTimeout(() => idle.abort(), 20_000).unref()
+      const attempt = AbortSignal.any([signal, idle.signal, AbortSignal.timeout(5 * 60_000)])
+      try {
+        return await this.download(runtime, kind, archive, base, attempt, timer)
+      } catch (error) {
+        signal.throwIfAborted()
+        if (error instanceof PackageCacheError) throw error
+        // Restart with GitHub's own signed manifest and no partial archive.
+        await rm(archive, { force: true })
+      } finally {
+        clearTimeout(timer)
+      }
+    }
+    signal.throwIfAborted()
+    return this.download(runtime, kind, archive, new URL(releaseRoot + runtime.version + "/"), signal)
+  }
+
+  private async install(runtime: AgentRuntimeVersion, kind: AiHarnessKind): Promise<void> {
+    this.shutdown.signal.throwIfAborted()
+    const root = path.join(this.root, agentPackageSubpath(runtime.version, this.arch))
+    if (await this.present(runtime, kind)) return
+    const signal = AbortSignal.any([this.shutdown.signal, AbortSignal.timeout(10 * 60_000)])
     const temp = await mkdtemp(path.join(path.dirname(root), ".download-"))
     try {
       const archive = path.join(temp, "archive.tar.gz")
-      const digest = createHash("sha256")
-      const output = await open(archive, "wx", 0o600)
-      try {
-        const url = new URL("linksense-agent-" + kind + "-linux-" + packageArchitecture(this.arch) + ".tar.gz", base)
-        await readAsset(this.request, url, expected.bytes, signal, async chunk => {
-          digest.update(chunk)
-          await output.writeFile(chunk)
-        })
-        if ((await output.stat()).size !== expected.bytes || digest.digest("hex") !== expected.sha256) {
-          throw new InvalidRuntimeSignature("Agent package integrity check failed")
-        }
-      } finally {
-        await output.close()
-      }
+      const text = await this.downloadVerified(runtime, kind, archive, signal)
       // Only unpack bytes authenticated by the release key, never user-supplied URLs or tar options.
       const unpacked = path.join(temp, "package")
       await mkdir(unpacked, { mode: 0o755 })

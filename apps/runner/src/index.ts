@@ -107,7 +107,8 @@ async function startController(config: RunnerConfig): Promise<void> {
   const provider = createWorkerProvider(config, logger)
   const key = config.LINKSENSE_AGENT_RUNTIME_PUBLIC_KEY
   const packages = config.LINKSENSE_AGENT_PACKAGES && key
-    ? new AgentPackages(config.LINKSENSE_USER_DATA_ROOT, runtimePublicKey(key))
+    ? new AgentPackages(config.LINKSENSE_USER_DATA_ROOT, runtimePublicKey(key), fetch, process.arch,
+      config.LINKSENSE_AGENT_PACKAGE_CDN_DOMAIN)
     : undefined
   const workers = new WorkerManager(
     config,

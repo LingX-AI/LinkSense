@@ -48,6 +48,7 @@ jobs:
           ARCHITECTURE: ${{ matrix.architecture }}
           PREVIOUS_RUNTIME_SOURCE: ${{ inputs.previous_runtime_source }}
           LINKSENSE_AGENT_RUNTIME_PUBLIC_KEY: ${{ vars.LINKSENSE_AGENT_RUNTIME_PUBLIC_KEY }}
+          LINKSENSE_AGENT_PACKAGE_CDN_DOMAIN: ${{ vars.LINKSENSE_AGENT_PACKAGE_CDN_DOMAIN }}
         run: bash scripts/verify-agent-runtime-candidate.sh
 
   prepare:
@@ -125,6 +126,7 @@ jobs:
       - name: Check inherited tools, native libraries and packaged application identity
         env:
           LINKSENSE_AGENT_RUNTIME_PUBLIC_KEY: ${{ vars.LINKSENSE_AGENT_RUNTIME_PUBLIC_KEY }}
+          LINKSENSE_AGENT_PACKAGE_CDN_DOMAIN: ${{ vars.LINKSENSE_AGENT_PACKAGE_CDN_DOMAIN }}
           ROLE: ${{ matrix.application.name }}
           ARCHITECTURE: ${{ matrix.platform.architecture }}
           IMAGE: linksense-preflight-${{ matrix.application.name }}:local

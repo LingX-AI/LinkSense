@@ -27,9 +27,11 @@ docker run --rm --network none --entrypoint node "$prefix-worker" /opt/linksense
 runtime=("${build[@]}" -f deploy/docker/Dockerfile.runner
   --build-arg "BASELINE_NODE_IMAGE=$prefix-node"
   --build-arg "BASELINE_WORKER_IMAGE=$prefix-worker")
-"${runtime[@]}" --target controller --build-arg LINKSENSE_AGENT_RUNTIME_PUBLIC_KEY -t "$prefix-controller" .
+"${runtime[@]}" --target controller --build-arg LINKSENSE_AGENT_RUNTIME_PUBLIC_KEY \
+  --build-arg LINKSENSE_AGENT_PACKAGE_CDN_DOMAIN -t "$prefix-controller" .
 docker image inspect --format '{{json .Config.Env}}' "$prefix-controller" |
-  jq -e 'index("LINKSENSE_AGENT_RUNTIME_PUBLIC_KEY=" + env.LINKSENSE_AGENT_RUNTIME_PUBLIC_KEY) != null' >/dev/null
+  jq -e 'index("LINKSENSE_AGENT_RUNTIME_PUBLIC_KEY=" + env.LINKSENSE_AGENT_RUNTIME_PUBLIC_KEY) != null and
+         index("LINKSENSE_AGENT_PACKAGE_CDN_DOMAIN=" + (env.LINKSENSE_AGENT_PACKAGE_CDN_DOMAIN // "")) != null' >/dev/null
 image="$prefix-candidate"
 "${runtime[@]}" --target worker -t "$image" .
 docker image inspect "$prefix-worker" "$image" | jq -e --arg arch "$native" '

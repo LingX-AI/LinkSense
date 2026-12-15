@@ -35,7 +35,8 @@ async function fixture() {
 
 const packages = process.argv[2] === "local"
   ? await fixture()
-  : new AgentPackages("/cache", runtimePublicKey(process.env.LINKSENSE_AGENT_RUNTIME_PUBLIC_KEY));
+  : new AgentPackages("/cache", runtimePublicKey(process.env.LINKSENSE_AGENT_RUNTIME_PUBLIC_KEY),
+    fetch, process.arch, process.env.LINKSENSE_AGENT_PACKAGE_CDN_DOMAIN);
 await packages.open(runtime);
 const installed = [];
 for (const kind of AI_HARNESS_KINDS) {

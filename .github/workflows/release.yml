@@ -380,6 +380,7 @@ jobs:
           BASELINE_NODE_IMAGE: ${{ needs.prepare.outputs.baseline_node }}
           BASELINE_WORKER_IMAGE: ${{ needs.prepare.outputs.baseline_worker }}
           LINKSENSE_AGENT_RUNTIME_PUBLIC_KEY: ${{ vars.LINKSENSE_AGENT_RUNTIME_PUBLIC_KEY }}
+          LINKSENSE_AGENT_PACKAGE_CDN_DOMAIN: ${{ vars.LINKSENSE_AGENT_PACKAGE_CDN_DOMAIN }}
           SOURCE_URL: https://github.com/${{ github.repository }}
           SOURCE_REVISION: ${{ needs.prepare.outputs.source_sha }}
           RELEASE_VERSION: ${{ needs.prepare.outputs.release_version }}
@@ -463,6 +464,7 @@ jobs:
         env:
           ARCHITECTURE: ${{ matrix.architecture }}
           LINKSENSE_AGENT_RUNTIME_PUBLIC_KEY: ${{ vars.LINKSENSE_AGENT_RUNTIME_PUBLIC_KEY }}
+          LINKSENSE_AGENT_PACKAGE_CDN_DOMAIN: ${{ vars.LINKSENSE_AGENT_PACKAGE_CDN_DOMAIN }}
         run: |
           set -euo pipefail
           image=$(cat "image-reference/runner-$ARCHITECTURE")
@@ -472,9 +474,15 @@ jobs:
             docker image inspect --format '{{json .Config.Env}}' "$image" |
               jq -e 'index("LINKSENSE_AGENT_RUNTIME_PUBLIC_KEY=" + env.LINKSENSE_AGENT_RUNTIME_PUBLIC_KEY) != null' >/dev/null
           fi
+          if grep -q '^ARG LINKSENSE_AGENT_PACKAGE_CDN_DOMAIN=' deploy/docker/Dockerfile.runner; then
+            test -n "$LINKSENSE_AGENT_PACKAGE_CDN_DOMAIN"
+            docker image inspect --format '{{json .Config.Env}}' "$image" |
+              jq -e 'index("LINKSENSE_AGENT_PACKAGE_CDN_DOMAIN=" + env.LINKSENSE_AGENT_PACKAGE_CDN_DOMAIN) != null' >/dev/null
+          fi
       - name: Smoke-test worker candidate
         env:
           LINKSENSE_AGENT_RUNTIME_PUBLIC_KEY: ${{ vars.LINKSENSE_AGENT_RUNTIME_PUBLIC_KEY }}
+          LINKSENSE_AGENT_PACKAGE_CDN_DOMAIN: ${{ vars.LINKSENSE_AGENT_PACKAGE_CDN_DOMAIN }}
           ARCHITECTURE: ${{ matrix.architecture }}
         run: |
           set -euo pipefail

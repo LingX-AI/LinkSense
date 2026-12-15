@@ -153,6 +153,7 @@ jobs:
       - name: Test isolation, native continuation and reverse compatibility
         env:
           LINKSENSE_AGENT_RUNTIME_PUBLIC_KEY: ${{ vars.LINKSENSE_AGENT_RUNTIME_PUBLIC_KEY }}
+          LINKSENSE_AGENT_PACKAGE_CDN_DOMAIN: ${{ vars.LINKSENSE_AGENT_PACKAGE_CDN_DOMAIN }}
           METADATA: ${{ steps.build.outputs.metadata }}
           PRODUCT: ${{ needs.prepare.outputs.product }}
           PREVIOUS: ${{ needs.prepare.outputs.previous }}

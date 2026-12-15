@@ -10,7 +10,7 @@ owner="$(id -u):$(id -g)"
 docker run --rm --pull never --network none --read-only --entrypoint sh "$image" -ec '
   ! command -v codex && test ! -e /opt/linksense/agents/pi && test ! -e /opt/linksense/agents/dsh'
 mode=published
-options=(--env LINKSENSE_AGENT_RUNTIME_PUBLIC_KEY)
+options=(--env LINKSENSE_AGENT_RUNTIME_PUBLIC_KEY --env LINKSENSE_AGENT_PACKAGE_CDN_DOMAIN)
 if [[ -n "$inputs" ]]; then
   mode=local
   options=(--network none --mount "type=bind,source=$inputs,target=/inputs,readonly")
