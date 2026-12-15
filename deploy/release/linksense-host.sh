@@ -1571,34 +1571,47 @@ host_use_recorded_directory() {
   INSTALL_DIR=$1
 }
 
+host_recover_stale_lock() (
+  # Pin the directory before inspecting its owner. Another contender can remove
+  # this directory and acquire a new lock at the same path before our claim.
+  [ -d "$HOST_LOCK_DIR" ] && [ ! -L "$HOST_LOCK_DIR" ] || host_fail locked "$HOST_LOCK_DIR"
+  cd -P "$HOST_LOCK_DIR" || host_fail locked "$HOST_LOCK_DIR"
+  host_lock_owner=$(stat -c '%u' . 2>/dev/null || stat -f '%u' .)
+  host_lock_mode=$(stat -c '%a' . 2>/dev/null || stat -f '%Lp' .)
+  [ "$host_lock_owner:$host_lock_mode" = "$(id -u):700" ] && [ -f owner ] && [ ! -L owner ] || host_fail locked "$HOST_LOCK_DIR"
+  host_lock_pid=$(sed -n '1p' owner)
+  host_lock_started=$(sed -n '2p' owner)
+  [ -n "$host_lock_started" ] || host_fail locked "$HOST_LOCK_DIR"
+  printf '%s' "$host_lock_pid" | grep -Eq '^[1-9][0-9]*$' || host_fail locked "$HOST_LOCK_DIR"
+  host_lock_current=$(TZ=UTC LC_ALL=C ps -p "$host_lock_pid" -o lstart= 2>/dev/null || true)
+  if [ -z "$host_lock_current" ] && kill -0 "$host_lock_pid" 2>/dev/null; then host_fail locked "pid=$host_lock_pid/status_unknown"; fi
+  if [ -n "$host_lock_current" ] && [ "$host_lock_current" = "$host_lock_started" ]; then host_fail locked "pid=$host_lock_pid"; fi
+  [ "$(ls -A .)" = owner ] || host_fail locked "$HOST_LOCK_DIR"
+  ln owner recovering 2>/dev/null || host_fail locked "$HOST_LOCK_DIR"
+  if ! printf '%s\n' "$host_lock_pid" "$host_lock_started" | cmp -s - recovering || [ ! owner -ef recovering ]; then
+    rm -f recovering
+    host_fail locked "$HOST_LOCK_DIR"
+  fi
+  rm -f owner recovering || host_fail locked "$HOST_LOCK_DIR"
+)
+
 host_lock_installation() {
   host_install_root "$INSTALL_DIR" || host_fail invalid_config installation_root
   HOST_LOCK_DIR=$install_root.install-lock
+  HOST_LOCK_STARTED=$(TZ=UTC LC_ALL=C ps -p $$ -o lstart=) || host_fail locked process_start_unknown
+  [ -n "$HOST_LOCK_STARTED" ] || host_fail locked process_start_unknown
   mkdir -p "$(dirname "$HOST_LOCK_DIR")"
   if ! (umask 077; mkdir "$HOST_LOCK_DIR") 2>/dev/null; then
-    [ -d "$HOST_LOCK_DIR" ] && [ ! -L "$HOST_LOCK_DIR" ] || host_fail locked "$HOST_LOCK_DIR"
-    host_lock_owner=$(stat -c '%u' "$HOST_LOCK_DIR" 2>/dev/null || stat -f '%u' "$HOST_LOCK_DIR")
-    host_lock_mode=$(stat -c '%a' "$HOST_LOCK_DIR" 2>/dev/null || stat -f '%Lp' "$HOST_LOCK_DIR")
-    [ "$host_lock_owner:$host_lock_mode" = "$(id -u):700" ] && [ -f "$HOST_LOCK_DIR/owner" ] && [ ! -L "$HOST_LOCK_DIR/owner" ] || host_fail locked "$HOST_LOCK_DIR"
-    host_lock_pid=$(sed -n '1p' "$HOST_LOCK_DIR/owner")
-    host_lock_started=$(sed -n '2p' "$HOST_LOCK_DIR/owner")
-    [ -n "$host_lock_started" ] || host_fail locked "$HOST_LOCK_DIR"
-    printf '%s' "$host_lock_pid" | grep -Eq '^[1-9][0-9]*$' || host_fail locked "$HOST_LOCK_DIR"
-    host_lock_current=$(TZ=UTC LC_ALL=C ps -p "$host_lock_pid" -o lstart= 2>/dev/null || true)
-    if [ -z "$host_lock_current" ] && kill -0 "$host_lock_pid" 2>/dev/null; then host_fail locked "pid=$host_lock_pid/status_unknown"; fi
-    if [ -n "$host_lock_current" ] && [ "$host_lock_current" = "$host_lock_started" ]; then host_fail locked "pid=$host_lock_pid"; fi
-    [ "$(ls -A "$HOST_LOCK_DIR")" = owner ] || host_fail locked "$HOST_LOCK_DIR"
-    # Atomically claim stale recovery before removing the old directory.
-    ln "$HOST_LOCK_DIR/owner" "$HOST_LOCK_DIR/recovering" 2>/dev/null || host_fail locked "$HOST_LOCK_DIR"
-    rm -f "$HOST_LOCK_DIR/owner"
-    rm -f "$HOST_LOCK_DIR/recovering"
+    host_recover_stale_lock || exit 1
     rmdir "$HOST_LOCK_DIR" || host_fail locked "$HOST_LOCK_DIR"
     (umask 077; mkdir "$HOST_LOCK_DIR") 2>/dev/null || host_fail locked "$HOST_LOCK_DIR"
   fi
+  if ! (umask 077; printf '%s\n' "$$" "$HOST_LOCK_STARTED" > "$HOST_LOCK_DIR/owner"); then
+    rm -f "$HOST_LOCK_DIR/owner"
+    rmdir "$HOST_LOCK_DIR"
+    host_fail locked "$HOST_LOCK_DIR"
+  fi
   HOST_LOCK_HELD=true
-  HOST_LOCK_STARTED=$(TZ=UTC LC_ALL=C ps -p $$ -o lstart=)
-  [ -n "$HOST_LOCK_STARTED" ] || host_fail locked process_start_unknown
-  (umask 077; printf '%s\n' "$$" "$HOST_LOCK_STARTED" > "$HOST_LOCK_DIR/owner")
 }
 
 host_unlock_installation() {

@@ -1170,6 +1170,49 @@ host_unlock_installation`, { DIR: dir, TYPE: type })
   }
 })
 
+for (const change of ["directory", "owner"]) {
+  test(`a stale lock contender cannot reclaim a replaced ${change} with a live owner`, t => {
+    const dir = directory(t)
+    const result = run(`
+INSTALL_DIR=$DIR/instance
+lock=$INSTALL_DIR.install-lock
+mkdir -m 700 "$lock"
+printf '99999999\\nold process\\n' > "$lock/owner"
+ln() {
+  printf '%s\\n%s\\n' "$PPID" "$(TZ=UTC LC_ALL=C ps -p "$PPID" -o lstart=)" > "$DIR/winner"
+  if [ "$CHANGE" = directory ]; then
+    # Another contender completed recovery after our stale check, just before our claim.
+    rm "$lock/owner" && rmdir "$lock" && mkdir -m 700 "$lock" || exit 91
+    cp "$DIR/winner" "$lock/owner"
+    command ln "$@"
+  else
+    # The owner file was replaced immediately after our claim.
+    command ln "$@" || exit 92
+    rm "$lock/owner" && cp "$DIR/winner" "$lock/owner"
+  fi
+}
+host_lock_installation`, { DIR: dir, CHANGE: change })
+    assert.equal(result.status, 1, result.stderr)
+    assert.match(result.stderr, /LS_HOST_locked/u)
+    const lock = path.join(dir, "instance.install-lock")
+    assert.equal(readFileSync(path.join(lock, "owner"), "utf8"), readFileSync(path.join(dir, "winner"), "utf8"))
+    assert.equal(existsSync(path.join(lock, "recovering")), false)
+  })
+}
+
+test("lock initialization failures leave no ownerless directory", t => {
+  const dir = directory(t)
+  for (const failure of ["ps", "write"]) {
+    const result = run(`
+INSTALL_DIR=$DIR/$FAILURE
+ps() { [ "$FAILURE" != ps ] || return 1; command ps "$@"; }
+printf() { [ "$FAILURE" != write ] || [ "\${2:-}" != "$$" ] || return 1; command printf "$@"; }
+host_lock_installation`, { DIR: dir, FAILURE: failure })
+    assert.equal(result.status, 1, result.stderr)
+    assert.equal(existsSync(path.join(dir, `${failure}.install-lock`)), false, failure)
+  }
+})
+
 test("private tools survive installer cleanup and tampered or linked tools are rejected", t => {
   const dir = directory(t)
   const result = run(`
