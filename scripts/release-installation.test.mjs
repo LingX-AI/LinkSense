@@ -153,9 +153,9 @@ test("conversion --check leaves the installed download cache untouched", async (
   const directory = await mkdtemp(path.join(tmpdir(), "linksense-convert-cache-"))
   try {
     await writeFile(path.join(directory, "install-state.env"), "STATE_FORMAT=2\n")
-    const result = spawnSync("sh", ["-c", `
+    const result = spawnSync("sh", ["-s", "--", directory, digest], { cwd: releaseDirectory, encoding: "utf8", input: `
 set -eu
-. "$2"
+. ./linksense-host.sh
 ${download}
 host_download() { printf 'fixture\\n' > "$2"; }
 INSTALL_DIR=$1
@@ -163,13 +163,13 @@ TMP_ROOT=$1/temporary
 mkdir "$TMP_ROOT"
 ACTION=convert
 LINKSENSE_CONVERT_CHECK=true
-download_verified https://example.invalid/fixture "$TMP_ROOT/downloaded" "$3"
+download_verified https://example.invalid/fixture "$TMP_ROOT/downloaded" "$2"
 test -f "$TMP_ROOT/downloaded"
 test ! -e "$INSTALL_DIR/cache" || { echo 'preflight wrote the persistent cache' >&2; exit 1; }
 LINKSENSE_CONVERT_CHECK=false
-download_verified https://example.invalid/fixture "$TMP_ROOT/downloaded" "$3"
-cmp "$INSTALL_DIR/cache/$3" "$TMP_ROOT/downloaded"
-`, "installer-fixture", directory, path.join(releaseDirectory, "linksense-host.sh"), digest], { encoding: "utf8" })
+download_verified https://example.invalid/fixture "$TMP_ROOT/downloaded" "$2"
+cmp "$INSTALL_DIR/cache/$2" "$TMP_ROOT/downloaded"
+` })
     assert.equal(result.status, 0, result.stderr)
   } finally {
     await rm(directory, { recursive: true, force: true })

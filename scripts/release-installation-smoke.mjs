@@ -26,6 +26,14 @@ export async function readSystemCaBundle(paths = process.env.SSL_CERT_FILE
   throw new Error("No system CA bundle found; set SSL_CERT_FILE to the trusted system bundle")
 }
 
+export function administratorId(response) {
+  const id = response?.user?.id
+  if (typeof id !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u.test(id)) {
+    throw new Error("Invalid administrator identity")
+  }
+  return id
+}
+
 export function verificationPassword() {
   return `Qa9!${randomBytes(6).toString("hex")}`
 }
@@ -80,7 +88,7 @@ export async function runManager(run, binary, action, edition, env) {
   if (!["plan", "status", "check-convert"].includes(action)) args.push("--yes")
   args.push(action)
   if (["install", "plan", "convert", "check-convert"].includes(action)) args.push(edition)
-  const output = await run(binary, args, { env, timeout: 1800000 })
+  const output = await run(binary, args, { cwd: root, env, timeout: 1800000 })
   const events = output.split(/\r?\n/u).map(line => {
     // Do not include untrusted output in assertion messages or JSON reports.
     let event
@@ -151,8 +159,11 @@ export function assertPreserved(before, after) {
   for (const [key, value] of Object.entries(before.resources ?? {})) assert.equal(after.resources[key], value, `Installed resource setting changed: ${key}`)
 }
 
-export function requireProbeCompletion(output, marker) {
-  assert.ok(output.split(/\r?\n/u).includes(marker), "A runtime probe exited without completing its checks")
+export function requireProbeCompletion(output, expectedUserId) {
+  const lines = output.split(/\r?\n/u)
+  const identities = lines.filter(line => line.startsWith("Administrator SHA256 "))
+  assert.ok(identities.length === 1 && identities[0] === `Administrator SHA256 ${hash(expectedUserId)}`, "Administrator identity was not verified")
+  assert.ok(lines.includes("Installed runtime persistence probe passed."), "A runtime probe exited without completing its checks")
 }
 
 export function assertCleanDaemon({ containers, volumes, networks }) {
@@ -191,9 +202,9 @@ export function verifyInstalledResources(containers, env) {
   }
 }
 
-export function runSmokeCommand(command, args, { input, env = {}, timeout = 120000, interruptAfterImage = false } = {}) {
+export function runSmokeCommand(command, args, { input, cwd, env = {}, timeout = 120000, interruptAfterImage = false } = {}) {
   return new Promise((resolve, reject) => {
-    const child = spawn(command, args, { env: { ...process.env, ...env }, detached: true, stdio: ["pipe", "pipe", "pipe"] })
+    const child = spawn(command, args, { cwd, env: { ...process.env, ...env }, detached: true, stdio: ["pipe", "pipe", "pipe"] })
     let stdout = ""
     let stderr = ""
     let timedOut = false
@@ -231,8 +242,10 @@ export async function runInstallationSmoke({ assetDirectory, edition, reportDire
   assert.ok(["core", "full"].includes(edition), "Edition must be core or full")
   assert.equal(process.platform, "linux", "Use a disposable Linux test host")
   assert.equal(process.getuid(), 0, "Run this test as root on its disposable host")
-  const manager = process.env.LINKSENSE_SMOKE_MANAGER
-  if (manager) assert.ok(path.isAbsolute(manager) && (await lstat(manager)).isFile(), "Expected an absolute manager executable path")
+  const mode = process.env.LINKSENSE_SMOKE_MANAGER ?? "false"
+  assert.ok(["true", "false"].includes(mode), "LINKSENSE_SMOKE_MANAGER must be true or false")
+  const manager = mode === "true" ? "./deploy/release/linksense-manager" : undefined
+  if (manager) assert.ok((await lstat(path.join(root, manager))).isFile(), "Expected the built manager executable")
   const directory = await mkdtemp(path.join(tmpdir(), "linksense-installation-smoke-"))
   const installDirectory = path.join(directory, "installation")
   await mkdir(reportDirectory, { recursive: true })
@@ -333,7 +346,7 @@ export async function runInstallationSmoke({ assetDirectory, edition, reportDire
     await request("/system/initialize", { body: account, status: 403 })
     const env = await readInstalled(".env")
     const initialized = await request("/system/initialize", { body: { ...account, initialization_credential: env.LINKSENSE_INITIALIZATION_TOKEN }, status: 201 })
-    const fixture = { id, userId: initialized.user.id, account }
+    const fixture = { id, userId: administratorId(initialized), account }
     await verifyAccount(fixture)
     await runtimeProbe(fixture, "seed")
     return fixture
@@ -342,7 +355,7 @@ export async function runInstallationSmoke({ assetDirectory, edition, reportDire
     await request("/admin/model-provider-settings", { status: 401 })
     const session = await request("/auth/login", { body: { email: fixture.account.email, password: fixture.account.password } })
     secrets.add(session.access_token)
-    assert.equal(session.user.id, fixture.userId, "Administrator identity changed")
+    assert.ok(administratorId(session) === fixture.userId, "Administrator identity changed")
     assert.equal(session.user.role, "admin")
     await request("/admin/model-provider-settings", { token: session.access_token })
     const page = await fetch(origin, { signal: AbortSignal.timeout(15000) })
@@ -350,8 +363,10 @@ export async function runInstallationSmoke({ assetDirectory, edition, reportDire
     assert.match(await page.text(), /<html/iu)
   }
   async function runtimeProbe(fixture, operation) {
-    const output = await compose(["exec", "-T", "api", "node", "--input-type=module", "-", operation, fixture.id, fixture.userId], { input: await readFile(path.join(root, "scripts/fixtures/installed-runtime-probe.mjs")), timeout: 180000 })
-    requireProbeCompletion(output, "Installed runtime persistence probe passed.")
+    // Compare the database identity with the API response here. Only locally
+    // generated identifiers belong on the Docker command line.
+    const output = await compose(["exec", "-T", "api", "node", "--input-type=module", "-", operation, fixture.id], { input: await readFile(path.join(root, "scripts/fixtures/installed-runtime-probe.mjs")), timeout: 180000 })
+    requireProbeCompletion(output, fixture.userId)
   }
   async function verifyInstallation(manifest, cpuMode = process.env.LINKSENSE_CPU_QUOTA_MODE ?? "strict") {
     const state = await readInstalled("install-state.env")
@@ -416,7 +431,7 @@ export async function runInstallationSmoke({ assetDirectory, edition, reportDire
       const name = action === "upgrade" ? "upgrade.sh" : `${action}-${edition}.sh`
       const output = manager
         ? await managed(action, env)
-        : await run("sh", [path.join(root, "deploy/install", name)], { env, timeout: 1800000 })
+        : await run("sh", [`./deploy/install/${name}`], { cwd: root, env, timeout: 1800000 })
       // Check the candidate immediately. The legacy fixture alone can still be converging.
       const status = await run(path.join(installDirectory, "bin", "linksense-cli.sh"), ["status", "--json"], { env: environment, quiet: true })
       verifyReadyStatus(JSON.parse(status), edition, manifest.RELEASE_VERSION)
@@ -543,7 +558,7 @@ export async function runInstallationSmoke({ assetDirectory, edition, reportDire
         await checkDaemon()
         ownsInstallation = true
         const interrupted = await runSmokeCommand(manager, ["--json", "--yes", "install", edition], {
-          env: environment, interruptAfterImage: true, timeout: 300000,
+          cwd: root, env: environment, interruptAfterImage: true, timeout: 300000,
         })
         assert.equal(interrupted.code, 130, "Manager did not acknowledge the interruption")
         assert.equal((await readInstalled("install.pending")).STATE_RELEASE_VERSION, manifest.RELEASE_VERSION)
@@ -590,9 +605,11 @@ export async function runInstallationSmoke({ assetDirectory, edition, reportDire
         // Restore the seeded database in a separate, networkless container. A
         // readable table of contents does not prove the data sections survived.
         await docker([
-          "run", "--rm", "--pull=never", "--network", "none",
+          "run", "--rm", "-i", "--pull=never", "--network", "none",
           "--mount", "type=volume,src=linksense-backups,dst=/backups,readonly,volume-nocopy",
           "--entrypoint", "sh", env.POSTGRES_IMAGE, "-ec", `
+            IFS= read -r expected_admin
+            test -n "$expected_admin"
             export PGHOST=/tmp PGUSER=postgres PGDATA=/tmp/restore-check
             gosu postgres initdb --auth-local=trust --auth-host=reject --no-sync >/dev/null
             gosu postgres pg_ctl -l /tmp/restore-check.log -o "-c listen_addresses= -k /tmp" -w start
@@ -604,10 +621,10 @@ export async function runInstallationSmoke({ assetDirectory, edition, reportDire
               db=restored_$n
               createdb "$db"
               pg_restore --exit-on-error --single-transaction --no-owner --no-privileges -d "$db" "$file" >/dev/null 2>&1
-              test "$(psql -XAt -d "$db" -c "SELECT id FROM users WHERE role='admin'")" = "$1"
+              test "$(psql -XAt -d "$db" -c "SELECT id FROM users WHERE role='admin'")" = "$expected_admin"
             done
-          `, "sh", legacy.userId,
-        ])
+          `,
+        ], { input: legacy.userId + "\n" })
       })
       await step("repair upgraded installation", async () => { await entry("repair"); await collectTimings("repair-after-published-upgrade", "repair"); assertPreserved(legacyBefore, await snapshot()); await runtimeProbe(legacy, "verify") })
     }

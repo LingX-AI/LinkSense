@@ -1,10 +1,28 @@
 import assert from "node:assert/strict"
 import { spawnSync } from "node:child_process"
+import { createHash } from "node:crypto"
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import test from "node:test"
-import { runSmokeCommand, runManager, verifyManagerInstall, verifyReadyStatus, installationBudget, assertCleanDaemon, assertPreserved, parseEnvironment, parseInstallTimings, publishedInstallationFixture, readSystemCaBundle, redactOutput, requireProbeCompletion, resourcePeaks, verificationPassword, verifyInstalledContainers, verifyInstalledResources } from "./release-installation-smoke.mjs"
+import { administratorId, runSmokeCommand, runManager, verifyManagerInstall, verifyReadyStatus, installationBudget, assertCleanDaemon, assertPreserved, parseEnvironment, parseInstallTimings, publishedInstallationFixture, readSystemCaBundle, redactOutput, requireProbeCompletion, resourcePeaks, verificationPassword, verifyInstalledContainers, verifyInstalledResources } from "./release-installation-smoke.mjs"
+
+test("installation accepts only a canonical administrator UUID and never reports the raw response", () => {
+  const id = "258d01b5-6316-4ad3-b920-4edc718975a3"
+  assert.equal(administratorId({ user: { id } }), id)
+  for (const invalid of [null, {}, { user: null }, ...[null, 17, [id], "", id + "\n", id + " ", "--version", "-".repeat(36), "private-value"].map(id => ({ user: { id } }))]) {
+    assert.throws(() => administratorId(invalid), { message: "Invalid administrator identity" })
+  }
+})
+
+test("the smoke process uses a fixed relative entry even with spaces and shell metacharacters in the checkout path", async t => {
+  const directory = mkdtempSync(path.join(tmpdir(), "linksense shell $()-"))
+  t.after(() => rmSync(directory, { recursive: true, force: true }))
+  writeFileSync(path.join(directory, "entry.sh"), 'printf "%s" "$1"\n')
+  const result = await runSmokeCommand("sh", ["./entry.sh", "fixture value"], { cwd: directory })
+  assert.equal(result.code, 0, result.stderr)
+  assert.equal(result.stdout, "fixture value")
+})
 
 test("the manager smoke invokes the binary with explicit actions and consumes only complete JSON streams", async t => {
   const directory = mkdtempSync(path.join(tmpdir(), "linksense-manager-"))
@@ -72,12 +90,11 @@ test("cold install peaks count the largest drop in each available resource, incl
 })
 
 test("CPU compatibility warnings stay out of machine-readable installation status", async () => {
-  const host = path.resolve(import.meta.dirname, "../deploy/release/linksense-host.sh")
   const result = await runSmokeCommand("sh", ["-ec", `
-    . "$1"
+    . ./linksense-host.sh
     host_cpu_mode
     printf '%s\\n' '{"version":"v0.3.16","edition":"core","ready":true,"pending":false}'
-  `, "sh", host], { env: { LINKSENSE_CLI_LANGUAGE: "zh-CN", LINKSENSE_CPU_QUOTA_MODE: "compatible" } })
+  `], { cwd: path.resolve(import.meta.dirname, "../deploy/release"), env: { LINKSENSE_CLI_LANGUAGE: "zh-CN", LINKSENSE_CPU_QUOTA_MODE: "compatible" } })
   assert.equal(result.code, 0)
   verifyReadyStatus(JSON.parse(result.stdout), "core", "v0.3.16")
   assert.match(result.stderr, /CPU 兼容模式/u)
@@ -201,10 +218,14 @@ test("repair and upgrade verification reject changed secrets or replaced persist
   }
 })
 
-test("a zero-exit runtime process is insufficient without its exact completion marker", () => {
+test("a zero-exit runtime process requires both the administrator identity and the exact completion marker", () => {
+  const id = "258d01b5-6316-4ad3-b920-4edc718975a3"
+  const identity = "Administrator SHA256 " + createHash("sha256").update(id).digest("hex")
   const marker = "Installed runtime persistence probe passed."
-  assert.doesNotThrow(() => requireProbeCompletion(marker + "\n", marker))
-  for (const output of ["", "processing", `not ${marker}`]) assert.throws(() => requireProbeCompletion(output, marker))
+  assert.doesNotThrow(() => requireProbeCompletion(identity + "\n" + marker + "\n", id))
+  for (const output of ["", "processing", `not ${marker}`, identity, marker, `${identity}\nnot ${marker}`, `${identity}x\n${marker}`, `${identity}\n${identity}\n${marker}`]) {
+    assert.throws(() => requireProbeCompletion(output, id), error => !error.message.includes(id) && !error.message.includes(identity))
+  }
 })
 
 for (const edition of ["core", "full"]) {

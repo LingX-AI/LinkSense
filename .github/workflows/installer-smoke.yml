@@ -111,17 +111,6 @@ jobs:
         run: |
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup
           sudo sysctl -w vm.max_map_count=262144
-      - name: Verify and build the native manager
-        if: inputs.manager
-        working-directory: deploy/release
-        env:
-          GOTOOLCHAIN: go1.26.12
-          CGO_ENABLED: "0"
-        shell: bash
-        run: |
-          set -euo pipefail
-          go test -mod=readonly ./...
-          go build -mod=readonly -trimpath -ldflags='-s -w' -o "$RUNNER_TEMP/linksense-manager" .
       - name: Build native OCI layouts without preloading the installation daemon
         if: inputs.source_images
         env:
@@ -149,6 +138,17 @@ jobs:
               --label "com.linksense.baseline.recipe=$recipe" \
               --label "org.linksense.upstream.reference=$upstream"
           fi
+      - name: Verify and build the native manager
+        if: inputs.manager
+        working-directory: deploy/release
+        env:
+          GOTOOLCHAIN: go1.26.12
+          CGO_ENABLED: "0"
+        shell: bash
+        run: |
+          set -euo pipefail
+          go test -mod=readonly ./...
+          go build -mod=readonly -trimpath -ldflags='-s -w' -o ./linksense-manager .
       - name: Verify install, repair and persisted-data upgrade on a disposable host
         env:
           EDITION: ${{ matrix.edition }}
@@ -164,9 +164,7 @@ jobs:
             smoke=scripts/installer-candidate-smoke.mjs
             args+=("$RUNNER_TEMP/oci")
           fi
-          binary=
-          if [ "$MANAGER" = true ]; then binary="$RUNNER_TEMP/linksense-manager"; fi
-          sudo env "PATH=$PATH" "GITHUB_SHA=$GITHUB_SHA" "DOCLING_PLAN=$DOCLING_PLAN" "ImageOS=$ImageOS" "ImageVersion=$ImageVersion" "LINKSENSE_SMOKE_MANAGER=$binary" \
+          sudo env "PATH=$PATH" "GITHUB_SHA=$GITHUB_SHA" "DOCLING_PLAN=$DOCLING_PLAN" "ImageOS=$ImageOS" "ImageVersion=$ImageVersion" "LINKSENSE_SMOKE_MANAGER=$MANAGER" \
             node "$smoke" "${args[@]}"
       - name: Verify the installed Docling candidate offline
         if: inputs.source_images && matrix.edition == 'full'
