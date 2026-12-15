@@ -36,6 +36,7 @@ interface Props {
   resources: CloudResource[]
   onResourcesChange: (selection: CloudResource[]) => void
   resourcePickerAvailable: boolean
+  skillsAvailable?: boolean
   canSteer: boolean
   onChange: (value: string) => void
   onAddFiles: (files: File[]) => void | Promise<void>
@@ -56,6 +57,7 @@ export function CloudComposer({
   resources,
   onResourcesChange,
   resourcePickerAvailable,
+  skillsAvailable = true,
   canSteer,
   onChange,
   onAddFiles,
@@ -93,7 +95,8 @@ export function CloudComposer({
   const savingModel = models?.saving === true
   const waiting = busy && !canSteer
   const checking = resources.some(item => item.checking)
-  const unavailable = !busy && (checking || resources.some(item => item.unavailable))
+  const unavailable = !busy && (checking || resources.some(item =>
+    item.unavailable || (!skillsAvailable && item.kind === 'skill')))
   const canSendContent =
     !disabled &&
     !savingModel &&
@@ -143,6 +146,7 @@ export function CloudComposer({
 
   const resourceProps = {
     selection: resources,
+    skillsAvailable,
     disabled: disabled || busy || submitting,
     onChange: onResourcesChange,
   }
@@ -251,7 +255,7 @@ export function CloudComposer({
           >
             <Paperclip size={16} />
           </button>
-          {resourcePickerAvailable && <CloudResourcePicker {...resourceProps} />}
+          {resourcePickerAvailable && <CloudResourcePicker key={skillsAvailable ? 'all' : 'knowledge'} {...resourceProps} />}
           {!busy && (
             <span className="cloud-composer-hint" aria-hidden="true">
               {dragging ? t('cloud.composer.dropHint') : t('cloud.composer.enterHint')}

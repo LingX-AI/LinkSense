@@ -1,3 +1,4 @@
+import { aiHarnessCapabilities, aiHarnessKindSchema, DEFAULT_AI_HARNESS, type AiHarnessKind } from '@linksense/shared'
 import type {
   ConversationEvent,
   ConversationPlanReview,
@@ -17,6 +18,9 @@ import { cloudFilePart } from './cloudFilePresentation.ts'
 export const CLOUD_TASK_FAILED = 'cloud_task_failed'
 
 export interface CloudTranscript {
+  harness?: AiHarnessKind
+  collaborationMode?: 'default' | 'plan'
+  piSteerTurnId?: string | null
   messages: Message[]
   busy: boolean
   title: string | null
@@ -25,6 +29,16 @@ export interface CloudTranscript {
   error: string | null
   userInputRequests: ConversationUserInputRequest[]
   planReviews: ConversationPlanReview[]
+}
+
+export function cloudSteerTarget(transcript: CloudTranscript, harness: string | null): string | null {
+  if (!transcript.busy || transcript.status !== 'running' || !transcript.activeTurnId) return null
+  const agent = transcript.harness ?? aiHarnessKindSchema.safeParse(harness ?? DEFAULT_AI_HARNESS).data
+  if (!agent || aiHarnessCapabilities(agent).steer !== 'native' ||
+      (agent === 'pi' && transcript.piSteerTurnId !== transcript.activeTurnId) ||
+      transcript.userInputRequests.some(request => request.status === 'pending' || request.status === 'answering') ||
+      transcript.planReviews.some(review => review.status === 'pending' || review.status === 'preparing')) return null
+  return transcript.activeTurnId
 }
 
 type EventRecord = {
@@ -36,6 +50,7 @@ type EventRecord = {
 function messageFromCloud(
   message: LinkSenseCloudMessage,
   files: LinkSenseCloudFile[],
+  agent: AiHarnessKind,
 ): Message {
   const attachments =
     message.role === 'user' && message.usage_type !== 'steer_current_turn'
@@ -59,7 +74,7 @@ function messageFromCloud(
     id: message.id,
     task_id: message.conversation_id,
     role: message.role,
-    agent: 'codex',
+    agent,
     parts: [
       ...(message.content_text
         ? [{ type: 'text' as const, text: message.content_text }]
@@ -73,6 +88,7 @@ function messageFromCloud(
 }
 
 export function transcriptFromCloud(detail: LinkSenseCloudDetail): CloudTranscript {
+  const harness = detail.conversation.ai_harness ?? DEFAULT_AI_HARNESS
   const files = detail.files ?? []
   const tools = new Map<string, Map<string, CloudTool>>()
   for (const event of detail.events ?? []) {
@@ -98,7 +114,7 @@ export function transcriptFromCloud(detail: LinkSenseCloudDetail): CloudTranscri
   const messages = detail.messages.map(message => {
     const lastAnswer = message.role === 'assistant' && message.turn_id !== null &&
       finalAssistantByTurn.get(message.turn_id) === message.id
-    const row = messageFromCloud(message, lastAnswer || message.role === 'user' ? files : [])
+    const row = messageFromCloud(message, lastAnswer || message.role === 'user' ? files : [], harness)
     if (!lastAnswer || !message.turn_id) return row
     const recorded = tools.get(message.turn_id)
     if (recorded) row.parts.unshift(...recorded.values())
@@ -119,13 +135,20 @@ export function transcriptFromCloud(detail: LinkSenseCloudDetail): CloudTranscri
       id: 'cloud-live-' + running.id,
       task_id: detail.conversation.id,
       role: 'assistant',
-      agent: 'codex',
+      agent: harness,
       parts: Array.from(tools.get(running.id)?.values() ?? []),
       created_at: running.started_at,
       status: 'streaming',
     })
   }
   return {
+    harness,
+    collaborationMode: detail.conversation.collaboration_mode ?? 'default',
+    // A status event alone can't identify a managed Goal, Plan or compaction.
+    piSteerTurnId: harness === 'pi' && running?.task_kind === 'turn' &&
+      running.collaboration_mode === 'default' && detail.conversation.collaboration_mode !== 'plan' &&
+      !running.interruptRequested && !detail.hasActiveGoal && !detail.startingTurn &&
+      !detail.conversation.modelLocked ? running.id : null,
     messages,
     busy:
       detail.conversation.execution_status === 'running' ||
@@ -202,7 +225,7 @@ function appendLiveAssistant(
     id,
     task_id: '',
     role: 'assistant',
-    agent: 'codex',
+    agent: transcript.harness ?? DEFAULT_AI_HARNESS,
     parts: delta ? [{ type: 'text', text: delta }] : [],
     created_at: now,
     status: 'streaming',

@@ -7,6 +7,7 @@ import type { LinkSenseCloudDetail } from '../src/shared/linksense'
 import {
   type CloudTranscript,
   applyCloudEvent,
+  cloudSteerTarget,
   isCloudTerminalEvent,
   transcriptFromCloud,
 } from '../src/renderer/src/cloudEvents.ts'
@@ -69,6 +70,39 @@ test('transcriptFromCloud preserves persisted messages and running turn state', 
   assert.equal(transcript.busy, true)
   assert.equal(transcript.activeTurnId, turnId)
   assert.equal(transcript.title, 'Review desktop architecture')
+})
+
+test('alternative agents own restored messages and live replies independently of the server default', () => {
+  for (const agent of ['pi', 'dsh'] as const) {
+    const detail = runningDetail()
+    detail.conversation.ai_harness = agent
+    detail.turns[0]!.collaboration_mode = 'default'
+    const snapshot = transcriptFromCloud(detail)
+    assert.deepEqual(snapshot.messages.map(message => message.agent), [agent, agent])
+    const streamed = applyCloudEvent({ ...snapshot, messages: [] }, {
+      event_type: 'conversation.message.delta', conversation_id: conversationId,
+      turn_id: turnId, sse_event_id: conversationId + ':4',
+      payload: { schema_version: 1, role: 'assistant', message_id: messageId, delta: 'OK' },
+    } as ConversationEvent)
+    assert.equal(streamed.messages[0]?.agent, agent)
+    assert.equal(cloudSteerTarget(streamed, 'codex'), agent === 'pi' ? turnId : null)
+  }
+  assert.equal(cloudSteerTarget(transcriptFromCloud(runningDetail()), 'dsh'), turnId)
+})
+
+test('Pi steering requires the same ordinary turn and stops for Plan, Goal or interruption', () => {
+  const detail = runningDetail()
+  detail.conversation.ai_harness = 'pi'
+  for (const changes of [
+    { collaboration_mode: 'plan' }, { task_kind: 'goal' }, { task_kind: 'compact' },
+    { interruptRequested: true },
+  ] as const) {
+    const turns = detail.turns.map(turn => ({ ...turn, ...changes }))
+    assert.equal(cloudSteerTarget(transcriptFromCloud({ ...detail, turns }), 'pi'), null)
+  }
+  assert.equal(cloudSteerTarget(transcriptFromCloud({ ...detail, hasActiveGoal: true }), 'pi'), null)
+  const snapshot = transcriptFromCloud(detail)
+  assert.equal(cloudSteerTarget({ ...snapshot, activeTurnId: 'next' }, 'pi'), null)
 })
 
 test('cloud delta events append to the active assistant without a render per token', () => {

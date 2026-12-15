@@ -1,7 +1,6 @@
 import type { LinkSenseCapability } from '../../shared/capabilities'
 import type { LinkSenseKnowledgeBase } from '../../shared/knowledge'
 import type { LinkSenseCloudSteerInput } from '../../shared/linksense'
-import type { CloudTranscript } from './cloudEvents'
 
 export type CloudResourceKind = 'skill' | 'knowledge'
 export interface CloudResource {
@@ -60,14 +59,6 @@ export function cloudTurnSelection(selection: CloudResource[]) {
     priorityCapabilityIds: selection.filter(item => item.kind === 'skill').map(item => item.id),
     knowledgeBaseIds: selection.filter(item => item.kind === 'knowledge').map(item => item.id),
   }
-}
-
-export function cloudSteerTarget(transcript: CloudTranscript, harness: string | null): string | null {
-  if (!transcript.busy || transcript.status !== 'running' ||
-      (harness && harness !== 'codex') ||
-      transcript.userInputRequests.some(request => request.status === 'pending' || request.status === 'answering') ||
-      transcript.planReviews.some(review => review.status === 'pending' || review.status === 'preparing')) return null
-  return transcript.activeTurnId
 }
 
 // Only a manual repeat of the same unresolved submission may reuse its idempotency key.

@@ -4,14 +4,13 @@ import {
   cloudKnowledge,
   cloudSkills,
   cloudSteeringRequest,
-  cloudSteerTarget,
   cloudTurnSelection,
   resolveCloudKnowledge,
   toggleCloudResource,
   type CloudResource,
 } from '../src/renderer/src/cloudResources.ts'
 import type { LinkSenseKnowledgeBase } from '../src/shared/knowledge.ts'
-import type { CloudTranscript } from '../src/renderer/src/cloudEvents.ts'
+import { cloudSteerTarget, type CloudTranscript } from '../src/renderer/src/cloudEvents.ts'
 
 const taskId = '00000000-0000-4000-8000-000000000051'
 const remoteId = '00000000-0000-4000-8000-000000000052'

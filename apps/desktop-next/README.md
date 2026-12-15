@@ -106,10 +106,10 @@ swift test --package-path native/permission-guide --disable-xctest --force-resol
 
 ### Local model sources
 
-Enable Codex, Claude Code or DeepSeek Harness in **Settings → Device & permissions**, then
-choose the default for new local tasks in **Settings → Models**. Enabling a
-second runtime leaves the current default in place. Existing conversations
-stay with their original runtime. **Rescan providers** reloads the local
+Enable Codex, Claude Code, DeepSeek Harness or Pi in **Settings → Device & permissions**.
+Choose the default for new local tasks in **Settings → Models**. The agent menu
+beside the location picker overrides that default for one draft. Existing
+conversations stay with their original runtime. **Rescan providers** reloads the local
 configuration and refreshes prepared drafts without sending any messages.
 
 - Codex uses the LinkSense server model when enabled and available, followed
@@ -122,6 +122,10 @@ configuration and refreshes prepared drafts without sending any messages.
   `~/.claude`). Its own settings, login and project rules apply. The picker
   groups aliases that resolve to the same model and respects fixed effort.
   The LinkSense server relay and custom Responses gateways apply to Codex.
+- Pi is off by default. Install the `pi` CLI separately, configure its provider
+  and sign in, then rescan and enable Pi. The bundled [pi-acp](https://github.com/svkozak/pi-acp)
+  adapter connects to that CLI for model selection and session resume. Pi can
+  run commands without asking for confirmation. Use it only in trusted projects.
 - [Local Magpie](https://usemagpie.ai/docs/integrate) in **Settings → Models**
   checks the loopback gateway and lists enabled chat models. Pick models and a
   default, then save. Each new Codex session checks the live catalog against that
@@ -178,10 +182,15 @@ after building to exercise this flow with an isolated home and local MCP fixture
   before sending the first message. Switching locations moves draft text only.
   After relaunch, reselect attachments before sending. Cloud drafts are scoped
   to the signed-in account and instance. Local history stays on this computer.
-- Running Codex tasks accept text guidance on the active turn. When guidance
-  is unavailable the draft stays editable. No automatic resubmission occurs.
-- Cloud tasks can use enabled skills and knowledge bases. Standard apps open
-  cloud conversations. Interactive apps open in the current workspace.
+- New cloud conversations use the instance default (Codex, Pi or DeepSeek
+  Harness). A change during creation requires a draft review before upload.
+  Existing conversations retain their assigned agent. Older records without
+  an agent use Codex.
+- Running Codex tasks and ordinary cloud Pi turns accept text guidance.
+  When guidance is unavailable the draft stays editable.
+- Cloud Codex tasks can use enabled skills. All three cloud agents support
+  knowledge bases. Standard apps open cloud conversations. Interactive apps
+  open in the current workspace.
 - The preview panel renders CSV, TSV and XLSX in a worker on demand. Reviews
   can include a selection or a cell address. For local files, requesting a
   revision keeps the latest supported preview per file and task, up to eight

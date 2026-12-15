@@ -18,12 +18,13 @@ import {
 import './cloudResources.css'
 
 interface Props {
+  skillsAvailable?: boolean
   selection: CloudResource[]
   disabled: boolean
   onChange: (selection: CloudResource[]) => void
 }
 
-export function CloudResourceChips({ selection, disabled, onChange }: Props) {
+export function CloudResourceChips({ selection, disabled, onChange, skillsAvailable = true }: Props) {
   const { t } = useTranslation()
   if (!selection.length) return null
   return (
@@ -31,13 +32,14 @@ export function CloudResourceChips({ selection, disabled, onChange }: Props) {
       {selection.map(item => {
         const Icon = item.kind === 'knowledge' ? IconBookOpen : IconTools
         const name = item.name || t('knowledge.title')
-        const title = item.unavailable ? t('cloud.resources.unavailable', { name }) : name
+        const unavailable = item.unavailable || (!skillsAvailable && item.kind === 'skill')
+        const title = unavailable ? t('cloud.resources.unavailable', { name }) : name
         return (
           <button
             key={item.kind + item.id}
             type="button"
             title={title}
-            className={item.unavailable ? 'is-unavailable' : undefined}
+            className={unavailable ? 'is-unavailable' : undefined}
             disabled={disabled}
             aria-label={t('cloud.composer.removeAria', { name: title })}
             onClick={() => onChange(toggleCloudResource(selection, item))}
@@ -70,9 +72,9 @@ async function loadResources(kind: CloudResourceKind, search: string, cursor?: s
   return { ...page, items: page.items.map(cloudKnowledge) }
 }
 
-function ResourceOptions({ selection, onChange, disabled }: Props) {
+function ResourceOptions({ selection, onChange, disabled, skillsAvailable = true }: Props) {
   const { t } = useTranslation()
-  const [kind, setKind] = useState<CloudResourceKind>('skill')
+  const [kind, setKind] = useState<CloudResourceKind>(skillsAvailable ? 'skill' : 'knowledge')
   const [query, setQuery] = useState('')
   const [page, setPage] = useState<ResourcePage | null>(null)
   const [cursor, setCursor] = useState<string>()
@@ -125,7 +127,7 @@ function ResourceOptions({ selection, onChange, disabled }: Props) {
   const searchLabel = t(knowledge ? 'knowledge.searchPlaceholder' : 'cloud.resources.searchSkills')
   return (
     <>
-      <div className="cloud-resource-types" role="group" aria-label={t('cloud.resources.title')}>
+      {skillsAvailable && <div className="cloud-resource-types" role="group" aria-label={t('cloud.resources.title')}>
         {(['skill', 'knowledge'] as const).map(value => (
           <button
             type="button"
@@ -142,7 +144,7 @@ function ResourceOptions({ selection, onChange, disabled }: Props) {
             {t(value === 'knowledge' ? 'knowledge.title' : 'capabilities.typeSkill')}
           </button>
         ))}
-      </div>
+      </div>}
       <label className="cloud-resource-search">
         <IconSearch size={14} />
         <input
@@ -200,18 +202,20 @@ function ResourceOptions({ selection, onChange, disabled }: Props) {
 
 export function CloudResourcePicker(props: Props) {
   const { t } = useTranslation()
+  const title = t(props.skillsAvailable === false ? 'knowledge.title' : 'cloud.resources.title')
+  const Icon = props.skillsAvailable === false ? IconBookOpen : IconTools
   return (
     <div className="cloud-resource-picker">
       <Popover.Root>
         <Popover.Trigger className="cloud-resource-trigger" disabled={props.disabled}>
-          <IconTools size={15} />
-          <span>{t('cloud.resources.title')}</span>
+          <Icon size={15} />
+          <span>{title}</span>
           <ChevronDown size={14} className="pill-chevron" />
         </Popover.Trigger>
         <Popover.Portal>
           <Popover.Positioner side="top" align="start" sideOffset={6} className="menu-position"
             collisionAvoidance={{ side: 'flip', align: 'shift', fallbackAxisSide: 'none' }} collisionPadding={10}>
-            <Popover.Popup className="popover cloud-resource-panel" aria-label={t('cloud.resources.title')}>
+            <Popover.Popup className="popover cloud-resource-panel" aria-label={title}>
               <ResourceOptions {...props} />
             </Popover.Popup>
           </Popover.Positioner>

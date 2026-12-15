@@ -73,7 +73,8 @@ export function CapabilitiesPage({ onOpenSettings, onOpenCloudTask, onUseInCloud
   }, [])
 
   const account = cloudAccount(status)
-  const cloudReady = status?.bootstrap?.desktopCloudTasks && !status.bootstrap.selectionRequired
+  const cloudReady = status?.bootstrap?.desktopCloudTasks && !status.bootstrap.selectionRequired &&
+    (status.bootstrap.aiHarness ?? 'codex') === 'codex'
   const query = tab === 'applications' ? '' : deferredSearch
 
   const load = useCallback(async () => {

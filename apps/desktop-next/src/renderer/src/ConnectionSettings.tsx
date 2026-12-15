@@ -1,8 +1,10 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { aiHarnessKindSchema } from '@linksense/shared'
 import type { LinkSenseConnectionState, LinkSenseInstance } from '../../shared/protocol'
 import { CircleCheckIcon, LogInIcon, LogOutIcon, ServerIcon, UserRoundIcon } from 'lucide-react'
 import { SettingsSection } from './SettingsSection'
+import { cloudAgentName } from './taskStart'
 import { cleanSettingsUrl, instanceFailure, type DraftState } from './providerForm'
 
 const ORIGIN_KEY = 'linksense.server.origin'
@@ -237,12 +239,16 @@ export function ConnectionSettings({ connection, connectionError, onConnectionCh
                 </div>
                 <div>
                   <dt>{t('settings.linksense.aiHarness')}</dt>
-                  <dd>{bootstrap.aiHarness ?? t('settings.linksense.notSelected')}</dd>
+                  <dd>{bootstrap.aiHarness && !bootstrap.selectionRequired
+                    ? cloudAgentName[bootstrap.aiHarness] : t('settings.linksense.notSelected')}</dd>
                 </div>
                 {bootstrap.availableAiHarnesses.length > 0 && (
                   <div>
                     <dt>{t('settings.linksense.availableHarnesses')}</dt>
-                    <dd>{bootstrap.availableAiHarnesses.join(', ')}</dd>
+                    <dd>{bootstrap.availableAiHarnesses.map(id => {
+                      const known = aiHarnessKindSchema.safeParse(id)
+                      return known.success ? cloudAgentName[known.data] : id
+                    }).join(', ')}</dd>
                   </div>
                 )}
               </dl>

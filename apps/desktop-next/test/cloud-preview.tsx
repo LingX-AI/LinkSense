@@ -1,4 +1,6 @@
 import React from 'react'
+import { aiHarnessKindSchema } from '@linksense/shared'
+import '../src/renderer/src/i18n'
 import { createRoot } from 'react-dom/client'
 
 import type {
@@ -12,6 +14,9 @@ import '../src/renderer/src/styles.css'
 const conversationId = '00000000-0000-4000-8000-000000000101'
 const secondId = '00000000-0000-4000-8000-000000000102'
 const turnId = '00000000-0000-4000-8000-000000000201'
+const query = new URLSearchParams(window.location.search)
+const server = aiHarnessKindSchema.parse(query.get('server') ?? 'codex')
+const assigned = aiHarnessKindSchema.parse(query.get('assigned') ?? server)
 
 const connection: LinkSenseConnectionState = {
   origin: 'https://linksense.example.com',
@@ -31,9 +36,9 @@ const connection: LinkSenseConnectionState = {
     initialized: true,
     systemName: 'Northstar LinkSense',
     desktopCloudTasks: true,
-    aiHarness: 'codex',
+    aiHarness: server,
     availableAiHarnesses: ['codex', 'pi', 'dsh'],
-    selectionRequired: false,
+    selectionRequired: query.has('setup'),
   },
 }
 
@@ -51,6 +56,7 @@ const conversations: LinkSenseCloudConversation[] = [
   },
   {
     id: secondId,
+    ai_harness: assigned,
     title: 'Release notes for the desktop build',
     project_id: null,
     execution_status: 'running',
@@ -179,6 +185,10 @@ const streamListeners = new Set<
 
 const api = {
   linksenseStatus: async () => connection,
+  linksenseBootstrap: async () => connection.bootstrap,
+  linksenseKnowledgeSearchAvailable: async () => true,
+  linksenseKnowledge: async () => ({ items: [], nextCursor: null }),
+  linksenseCapabilities: async () => ({ items: [] }),
   onLinkSenseStatus: (listener: (state: LinkSenseConnectionState) => void) => {
     statusListeners.add(listener)
     return () => statusListeners.delete(listener)
@@ -197,13 +207,18 @@ const api = {
   }),
   linksenseCloudCreate: async () => ({
     ...conversations[0],
+    ai_harness: assigned,
     id: '00000000-0000-4000-8000-000000000103',
     title: 'New cloud task',
     execution_status: 'idle' as const,
   }),
   linksenseCloudMarkRead: async () => false,
   linksenseCloudGet: async (id: string) => id === conversationId ? detail : {
-    ...detail, conversation: conversations[1], messages: [], files: [], userInputRequests: [], turns: [],
+    ...detail, conversation: conversations[1], messages: [], files: [], userInputRequests: [],
+    turns: detail.turns.map(turn => ({
+      ...turn, conversation_id: secondId, status: 'running', completed_at: null,
+      collaboration_mode: query.has('plan') ? 'plan' : 'default',
+    })),
   },
   linksenseCloudInspectFile: async () => ({
     name: report.filename, extension: 'md', content: '# Reviewed desktop design',
@@ -241,17 +256,24 @@ const api = {
 Object.assign(window, { linksense: api })
 
 void import('../src/renderer/src/CloudWorkspace').then(({ CloudWorkspace }) => {
-  createRoot(document.getElementById('root')!).render(
-    <CloudWorkspace
-      incomingDraft={null}
-      history={{ items: conversations, refresh: async () => {}, updateSummary: () => {}, add: () => {}, loading: false, failed: false, hasMore: false }}
-      connection={connection}
-      onCreated={() => undefined}
-      onBrowseKnowledge={() => undefined}
-      sidebarOpen={false}
-      onSidebarOpenChange={() => undefined}
-      onChooseLocal={() => undefined}
-      onOpenSettings={() => undefined}
-    />,
-  )
+  function Preview() {
+    const [id, setId] = React.useState<string | null>(
+      query.has('legacy') ? conversationId : query.has('running') ? secondId : null,
+    )
+    return (
+      <CloudWorkspace
+        initialConversationId={id}
+        incomingDraft={null}
+        history={{ items: conversations, refresh: async () => {}, updateSummary: () => {}, add: () => {}, loading: false, failed: false, hasMore: false }}
+        connection={connection}
+        onCreated={setId}
+        onBrowseKnowledge={() => undefined}
+        sidebarOpen={false}
+        onSidebarOpenChange={() => undefined}
+        onChooseLocal={() => undefined}
+        onOpenSettings={() => undefined}
+      />
+    )
+  }
+  createRoot(document.getElementById('root')!).render(<Preview />)
 })

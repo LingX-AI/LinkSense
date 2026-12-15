@@ -1,8 +1,10 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ModelPreference, ReasoningEffort, UpdateModelPreference } from '@linksense/shared'
+import { modelPreferenceForAlternativeHarness, type AiHarnessKind } from '@linksense/shared'
 import type { LinkSenseCloudModelTarget } from '../../shared/model-providers'
 
 interface CloudModelView {
+  harness?: AiHarnessKind
   accountScope: string | null
   conversationId: string | null
   enabled: boolean
@@ -49,18 +51,20 @@ export function cloudModelSelection(
 }
 
 export function useCloudModelPreference({
-  accountScope, conversationId, enabled, locked, busy = false,
+  accountScope, conversationId, enabled, locked, harness, busy = false,
 }: CloudModelView): CloudModelPreference {
   // Identity changes on every transition, including A → B → A. Late results
   // cannot be displayed in a different account, task, or fresh draft.
   const target = useMemo(() => cloudModelTarget({ accountScope, conversationId, enabled, locked }),
-    [accountScope, conversationId, enabled, locked])
+    [accountScope, conversationId, enabled, locked, harness])
   const active = useRef<LinkSenseCloudModelTarget | null>(null)
   const pending = useRef<LinkSenseCloudModelTarget | null>(null)
   const generation = useRef(0)
   const [state, setState] = useState<ScopedPreference | null>(null)
   const current = state?.target === target ? state : null
-  const preference = current?.preference ?? null
+  const raw = current?.preference ?? null
+  const preference = useMemo(() => raw && harness && harness !== 'codex'
+    ? modelPreferenceForAlternativeHarness(raw) : raw, [raw, harness])
 
   const isSaving = useCallback(() => target !== null && pending.current === target, [target])
   const reload = useCallback(() => {
@@ -98,24 +102,24 @@ export function useCloudModelPreference({
     if (!selection) return false
     ++generation.current
     pending.current = target
-    setState({ target, preference, saving: true, error: null })
+    setState({ target, preference: raw, saving: true, error: null })
     try {
       const result = await window.linksense.linksenseSetCloudModelPreference({ ...target, selection })
       if (active.current !== target) return false
       if (!result.ok) {
         const denied = result.error === 'denied'
-        setState({ target, preference: denied ? null : preference, saving: false, error: denied ? 'denied' : 'save' })
+        setState({ target, preference: denied ? null : raw, saving: false, error: denied ? 'denied' : 'save' })
         return false
       }
       setState({ target, preference: result.preference, saving: false, error: null })
       return true
     } catch {
-      if (active.current === target) setState({ target, preference, saving: false, error: 'save' })
+      if (active.current === target) setState({ target, preference: raw, saving: false, error: 'save' })
       return false
     } finally {
       if (pending.current === target) pending.current = null
     }
-  }, [target, preference, busy, isSaving])
+  }, [target, preference, raw, busy, isSaving])
 
   return {
     preference, loading: target !== null && current === null,

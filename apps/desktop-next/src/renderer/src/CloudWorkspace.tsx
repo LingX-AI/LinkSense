@@ -1,4 +1,7 @@
 import type { ThreadPosition } from './threadWindow'
+import { DEFAULT_AI_HARNESS } from '@linksense/shared'
+import { Bot } from 'lucide-react'
+import { cloudAgentName } from './taskStart'
 import {
   useCallback,
   useEffect,
@@ -44,7 +47,6 @@ import { CloudComposer } from './CloudComposer'
 import {
   resolveCloudKnowledge,
   cloudSteeringRequest,
-  cloudSteerTarget,
   cloudTurnSelection,
   cloudResourceSelected,
   type CloudResource,
@@ -66,6 +68,7 @@ import {
 } from './cloudAttachments'
 import {
   applyCloudEvent,
+  cloudSteerTarget,
   CLOUD_TASK_FAILED,
   isCloudAttentionEvent,
   isCloudTerminalEvent,
@@ -196,9 +199,10 @@ export function CloudWorkspace({
   const cloudTasksAvailable =
     signedIn && connection?.bootstrap?.desktopCloudTasks === true
   const selectionRequired =
-    signedIn && connection?.bootstrap?.selectionRequired === true
+    signedIn && !selectedId && connection?.bootstrap?.selectionRequired === true
   const cloudLoading = signedIn && connection?.bootstrap === null
-  const harness = connection?.bootstrap?.aiHarness ?? null
+  const harness = (selectedId ? transcript.harness : connection?.bootstrap?.aiHarness) ?? DEFAULT_AI_HARNESS
+  const missingSnapshot = !!selectedId && !transcript.harness
   const steerTarget = !cancelling && !sending && !attachments.length &&
       !resources?.some(item => item.kind === 'skill')
     ? cloudSteerTarget(transcript, harness)
@@ -214,6 +218,7 @@ export function CloudWorkspace({
           : null
   const showModels = visible && cloudTasksAvailable && !selectionRequired && !detailLoading && !modelLocked
   const models = useCloudModelPreference({
+    harness,
     accountScope: connectionScope,
     conversationId: selectedId,
     enabled: showModels,
@@ -222,7 +227,22 @@ export function CloudWorkspace({
   })
   const { isSaving: isSavingModel } = models
   const composerBlocker =
-    cloudBlocker ?? (detailLoading ? t('cloud.blocker.loadingTask') : null)
+    cloudBlocker ?? (detailLoading || missingSnapshot ? t('cloud.blocker.loadingTask') : null)
+
+  useEffect(() => {
+    if (!visible || !connectionScope || selectedId || initialConversationId) return
+    // Only a fresh task follows the server default. A failed background refresh
+    // keeps the last verified value; creation always verifies the actual assignment.
+    let pending = false
+    const refresh = () => {
+      if (pending || document.hidden) return
+      pending = true
+      void window.linksense.linksenseBootstrap().catch(() => undefined).finally(() => { pending = false })
+    }
+    refresh()
+    window.addEventListener('focus', refresh)
+    return () => window.removeEventListener('focus', refresh)
+  }, [visible, connectionScope, selectedId, initialConversationId])
 
   const commitTranscript = useCallback((next: CloudTranscript) => {
     transcriptRef.current = next
@@ -312,16 +332,7 @@ export function CloudWorkspace({
       if (replaceTranscript || !transcriptRef.current.messages.length) {
         commitTranscript(next)
       } else {
-        commitTranscript({
-          ...transcriptRef.current,
-          busy: next.busy,
-          title: next.title,
-          status: next.status,
-          activeTurnId: next.activeTurnId,
-          error: next.error,
-          userInputRequests: next.userInputRequests,
-          planReviews: next.planReviews,
-        })
+        commitTranscript({ ...next, messages: transcriptRef.current.messages })
       }
       updateSummary(conversationId, detail.conversation)
     },
@@ -373,6 +384,8 @@ export function CloudWorkspace({
       }
       if (isCloudTerminalEvent(event)) terminal = true
       if (isCloudAttentionEvent(event)) attention = true
+      if (next.harness === 'pi' && event.event_type === 'conversation.status.changed' &&
+          next.status === 'running') attention = true
       if (event.sse_event_id) streamCursor.current = event.sse_event_id
     }
     commitTranscript(next)
@@ -436,7 +449,7 @@ export function CloudWorkspace({
 
   const selectConversation = useCallback(
     async (conversationId: string) => {
-      if (conversationId === selectedRef.current) {
+      if (conversationId === selectedRef.current && transcriptRef.current.harness) {
         if (window.innerWidth < 760) onSidebarOpenChange(false)
         return
       }
@@ -641,7 +654,7 @@ export function CloudWorkspace({
         commitTranscript({
           ...current,
           messages: [...current.messages, {
-            id: input.idempotencyKey, task_id: conversationId, role: 'user', agent: 'codex',
+            id: input.idempotencyKey, task_id: conversationId, role: 'user', agent: harness,
             parts: [{ type: 'text', text }], created_at: new Date().toISOString(), status: 'done',
           }],
         })
@@ -664,7 +677,7 @@ export function CloudWorkspace({
       (!text && outgoingAttachments.length === 0) ||
       !cloudTasksAvailable ||
       !connectionScope ||
-      cloudBlocker ||
+      composerBlocker ||
       isSavingModel() ||
       sending
     ) {
@@ -673,6 +686,7 @@ export function CloudWorkspace({
     if (transcript.busy) return steerTarget ? steer(steerTarget) : false
     if (transcriptRef.current.busy || resources?.some(item => item.unavailable || item.checking)) return false
     const selection = cloudTurnSelection(resources ?? [])
+    if (harness !== 'codex' && selection.priorityCapabilityIds.length) return false
     const retained = resources?.filter(item => item.kind === 'knowledge')
     const originalDraft = draft
     const now = new Date().toISOString()
@@ -702,7 +716,7 @@ export function CloudWorkspace({
           id: userMessageId,
           task_id: conversationId ?? '',
           role: 'user',
-          agent: 'codex',
+          agent: harness,
           parts: [
             ...(text ? [{ type: 'text' as const, text }] : []),
             ...outgoingAttachments.map(attachment => ({
@@ -718,7 +732,7 @@ export function CloudWorkspace({
           id: assistantMessageId,
           task_id: conversationId ?? '',
           role: 'assistant',
-          agent: 'codex',
+          agent: harness,
           parts: [],
           created_at: now,
           status: 'streaming',
@@ -735,8 +749,10 @@ export function CloudWorkspace({
         const created = await window.linksense.linksenseCloudCreate()
         conversationId = created.id
         if (!sameAccount()) return false
+        const assigned = created.ai_harness ?? DEFAULT_AI_HARNESS
         if (sameView()) {
           selectedRef.current = created.id
+          commitTranscript({ ...transcriptRef.current, harness: assigned, collaborationMode: created.collaboration_mode })
           setModelLocked(created.modelLocked === true)
           setSelectedId(created.id)
           onCreated(created.id)
@@ -745,6 +761,9 @@ export function CloudWorkspace({
         newTaskDraft.current = null
         add(created)
         if (sameView()) await startStream(created.id, null)
+        // An administrator may have changed the default while this draft was open.
+        // Let the user review the actual model and resources before uploading anything.
+        if (assigned !== harness) throw new Error(t('start.agentChanged', { name: cloudAgentName[assigned] }))
       } else if (sameView() && streamConversation.current !== conversationId) {
         await startStream(conversationId, streamCursor.current)
       }
@@ -785,7 +804,7 @@ export function CloudWorkspace({
         text,
         accountScope: connectionScope,
         ...selection,
-        collaborationMode: 'default',
+        collaborationMode: transcript.collaborationMode ?? 'default',
         idempotencyKey: crypto.randomUUID(),
       })
       if (!sameAccount()) return true
@@ -800,6 +819,7 @@ export function CloudWorkspace({
           status: terminal ? status : status === 'running' || receipt.status === 'running' ? 'running' : 'pending',
           busy: !terminal,
         })
+        if (!terminal && harness === 'pi' && receipt.status === 'running') scheduleAttentionRefresh(conversationId)
       } else {
         const remembered = rememberedViews.current.get(conversationId)
         if (remembered) {
@@ -862,7 +882,10 @@ export function CloudWorkspace({
     steer,
     steerTarget,
     transcript.busy,
-    cloudBlocker,
+    transcript.collaborationMode,
+    harness,
+    composerBlocker,
+    scheduleAttentionRefresh,
     isSavingModel,
     sending,
     startStream,
@@ -1061,7 +1084,10 @@ export function CloudWorkspace({
           sidebarOpen={sidebarOpen}
           onOpenSidebar={() => onSidebarOpenChange(true)}
           mode={selectedId && (
-            <span className="execution-mode-badge"><LocationIcon location="cloud" />{t('mode.cloud')}</span>
+            <span className="execution-mode-badge">
+              <LocationIcon location="cloud" />{t('mode.cloud')}
+              {transcript.harness && <span className="session-agent">{cloudAgentName[transcript.harness]}</span>}
+            </span>
           )}
           actions={
             <>
@@ -1141,7 +1167,13 @@ export function CloudWorkspace({
               <ChatSurface
                 draft={selectedId === null && !detailLoading}
                 thread={
-                  detailLoading ? (
+                  missingSnapshot && !detailLoading && selectedId ? (
+                    <div className="cloud-detail-loading">
+                      <button type="button" className="cloud-secondary" onClick={() => void selectConversation(selectedId)}>
+                        {t('cloud.list.retry')}
+                      </button>
+                    </div>
+                  ) : detailLoading ? (
                     <div className="cloud-detail-loading" role="status">
                       <span className="cloud-spinner" aria-hidden="true" />
                       {t('cloud.detailLoading')}
@@ -1154,7 +1186,7 @@ export function CloudWorkspace({
                       onRememberScroll={rememberThreadScroll}
                       backgroundParts={[]}
                       messages={transcript.messages}
-                      agents={[{ id: 'codex', name: harness ?? t('cloud.meta.agent'), available: true, command: '' }]}
+                      agents={[]}
                       busy={transcript.busy}
                       permission={null}
                       elicitation={null}
@@ -1179,24 +1211,26 @@ export function CloudWorkspace({
                     models={showModels ? models : undefined}
                     draftControls={selectedId === null && !detailLoading && !sending ? (
                       <>
-                        <div className="composer-location">{locationPicker}</div>
+                        <div className="composer-location">
+                          {locationPicker}
+                          <span className="cloud-draft-agent" title={t('start.serverAgent', { name: cloudAgentName[harness] })}>
+                            <Bot size={15} aria-hidden="true" />{cloudAgentName[harness]}
+                          </span>
+                        </div>
                         <TaskSuggestions onPrompt={suggestTask} onBrowseKnowledge={onBrowseKnowledge} />
                       </>
                     ) : null}
                     value={draft}
                     resources={resources ?? []}
                     resourcePickerAvailable={visible && !managedApplication && !detailLoading}
+                    skillsAvailable={harness === 'codex'}
                     onResourcesChange={setResources}
                     canSteer={steerTarget !== null}
                     busy={transcript.busy}
                     cancelling={cancelling}
                     disabledReason={composerBlocker}
                     attachments={attachments}
-                    placeholder={
-                      harness && harness !== 'codex'
-                        ? t('cloud.composer.placeholderTextOnly')
-                        : t('cloud.composer.placeholder')
-                    }
+                    placeholder={t('cloud.composer.placeholder')}
                     onChange={setDraft}
                     onAddFiles={addDroppedFiles}
                     onRemoveAttachment={removeAttachment}
