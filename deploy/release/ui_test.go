@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -48,6 +49,117 @@ func TestUIStartsLocalDoctorWithoutInstallingOrChangingSelection(t *testing.T) {
 			if len(strings.Split(view, "\n")) > 23 || !strings.Contains(view, "Full") {
 				t.Fatal("automatic check displaced the user's choice")
 			}
+		}
+	}
+}
+
+func TestUIDoctorNamesMissingToolsAndOffersRecheck(t *testing.T) {
+	for _, lang := range languages {
+		for code, component := range map[string]string{
+			"docker_missing": "Docker CLI", "docker_context": "docker context",
+			"docker_unreachable": "Docker Engine", "compose_missing": "Docker Compose",
+		} {
+			var calls []request
+			m := newUI(t.Context(), lang, request{}, uiScript(&calls,
+				[]event{{Type: "failure", Code: code}, {Type: "finish", Exit: 1}},
+				[]event{{Type: "doctor", Code: "host"}, {Type: "finish"}},
+			))
+			m.health = event{Type: "failure", Code: code}
+			uiDrain(t, m, m.key("d"))
+			view := ansi.Strip(m.View().Content)
+			if m.screen != result || !strings.Contains(view, component) || strings.Contains(view, "["+code+"]") ||
+				strings.Contains(view, labels["failed"].get(lang)+" (1)") || !strings.Contains(view, "r ") {
+				t.Fatalf("%s %s: %s", lang, code, view)
+			}
+			if code == "docker_missing" && (!strings.Contains(view, "https://docs.docker.com/") || strings.Contains(view, "✓")) {
+				t.Fatalf("expected guidance without falsely checked items: %s", view)
+			}
+			uiDrain(t, m, m.key("r"))
+			if len(calls) != 2 || calls[0].Action != "doctor" || calls[1].Action != "doctor" || m.exit != 0 ||
+				!strings.Contains(m.View().Content, "✓") || strings.Contains(m.View().Content, "https://") {
+				t.Fatalf("incorrect recheck: %v %s", calls, m.View().Content)
+			}
+		}
+	}
+}
+
+func TestUISetupGuideIsExplicitAndRechecksTheSelectedEdition(t *testing.T) {
+	for _, edition := range []string{"core", "full"} {
+		var calls []request
+		m := newUI(t.Context(), "en-US", request{}, uiScript(&calls,
+			[]event{{Type: "failure", Code: "docker_missing"}, {Type: "finish", Exit: 1}},
+			[]event{{Type: "release", Version: "v1.1.1", Manifest: strings.Repeat("c", 64)}, {Type: "port", Port: 18081}, {Type: "finish"}},
+		))
+		if m.key("o") != nil {
+			t.Fatal("unexpected guide on startup")
+		}
+		uiDrain(t, m, m.choose(request{Action: "install", Edition: edition}))
+		if view := ansi.Strip(m.View().Content); !strings.Contains(view, "Docker CLI not found") || strings.Contains(view, "Proceed") {
+			t.Fatal(view)
+		}
+		// Inspect the command and simulate the OS response without opening a browser.
+		if (m.key("o") != nil) != (runtime.GOOS == "darwin") || m.key("o") != nil {
+			t.Fatal("wrong platform or duplicate browser action")
+		}
+		first := m.started
+		if runtime.GOOS == "darwin" {
+			m.Update(guideMsg{started: first, failed: true})
+			if !strings.Contains(m.View().Content, "Copy the link") {
+				t.Fatal("missing manual fallback")
+			}
+		}
+		uiDrain(t, m, m.key("r"))
+		m.Update(guideMsg{started: first, failed: true})
+		if m.screen != confirm || m.guideFailed || m.key("o") != nil || len(calls) != 2 ||
+			calls[0] != (request{Action: "plan", Edition: edition}) || calls[1] != calls[0] {
+			t.Fatalf("recheck did not return to review: %v", calls)
+		}
+	}
+}
+
+func TestUISetupGuideCoversOnlyVerifiedDockerFindings(t *testing.T) {
+	for _, code := range []string{"docker_missing", "docker_client", "docker_api", "compose_missing", "compose_old", "docker_context", "docker_unreachable"} {
+		if _, valid := parseEvent("failure " + code); !valid {
+			t.Fatalf("missing engine event %q", code)
+		}
+		for _, platform := range []string{"darwin", "linux"} {
+			url := dockerGuide(code, platform)
+			switch {
+			case code == "docker_context" || code == "docker_unreachable":
+				if url != "" {
+					t.Fatal("connection problems should not suggest reinstallation")
+				}
+			case platform == "darwin":
+				if url != macDockerGuide {
+					t.Fatal(url)
+				}
+			case strings.HasPrefix(code, "compose"):
+				if !strings.Contains(url, "/compose/install/linux/") {
+					t.Fatal(url)
+				}
+			default:
+				if !strings.Contains(url, "/engine/install/") {
+					t.Fatal(url)
+				}
+			}
+			for _, lang := range languages {
+				if dockerIssues[code].get(lang) == "" || dockerNextStep(code, platform).get(lang) == "" {
+					t.Fatalf("missing %s guidance for %s on %s", lang, code, platform)
+				}
+			}
+		}
+	}
+}
+
+func TestUIDoctorAdvisoryIsNotAnInteractiveCommandFailure(t *testing.T) {
+	for _, code := range []string{"docker_missing", "compose_missing", "invalid_config", "operation_pending", "stability", "protocol", "engine"} {
+		var calls []request
+		m := newUI(t.Context(), "en-US", request{}, uiScript(&calls,
+			[]event{{Type: "failure", Code: code}, {Type: "finish", Exit: 1}}))
+		uiDrain(t, m, m.key("d"))
+		m.key("q")
+		if (m.exit != 0) != (code == "protocol" || code == "engine") {
+			t.Fatalf("%s exit=%d", code, m.exit)
 		}
 	}
 }

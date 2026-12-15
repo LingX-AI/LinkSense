@@ -184,7 +184,8 @@ say() {
 die() {
   case "$1" in
     sudo_missing|run_without_sudo) host_event failure permissions ;;
-    docker_missing|docker_stopped|compose_missing) host_event failure docker ;;
+    docker_missing|compose_missing) host_event failure "$1" ;;
+    docker_stopped) host_event failure docker_unreachable ;;
     health_failed) host_event failure stability ;;
     install_missing) host_report_missing_state ;;
     invalid_install|invalid_command|volume_invalid|volume_missing) host_event failure invalid_config ;;
@@ -999,7 +1000,7 @@ command_doctor() {
   host_capabilities
   DOCTOR_CATEGORY=config
   runtime_matches_state || die invalid_install "$ENV_FILE"
-  compose config --quiet || exit 1
+  compose config --quiet || { host_event failure invalid_config; exit 1; }
   load_volume_ownership
   old_ifs=$IFS
   IFS=,
@@ -1012,7 +1013,7 @@ command_doctor() {
   DOCTOR_CATEGORY=services
   host_service_snapshot >/dev/null || die health_failed "$HTTP_PORT"
   ready "$HTTP_PORT" || die health_failed "$HTTP_PORT"
-  compose ps --all || exit 1
+  compose ps --all || { host_event failure stability; exit 1; }
   say doctor_ok
   DOCTOR_CATEGORY=
 }
@@ -1328,14 +1329,14 @@ if [ "$command" = doctor ] && [ "$#" = 1 ] && [ "${LINKSENSE_MANAGER_EVENTS:-}" 
     require_completed_operation
     host_use_saved_tools
     [ -n "$DOCKER_CLI" ] || die docker_missing
-    pin_docker_endpoint || die docker_stopped
+    pin_docker_endpoint || { host_event failure docker_context; exit 1; }
     command_doctor
     host_event doctor installed
   else
     parent=$(dirname "$install_root")
     [ -d "$parent" ] && [ -x "$parent" ] || die invalid_install "$INSTALL_DIR"
     [ -n "$DOCKER_CLI" ] || die docker_missing
-    host_pin_docker_endpoint || die docker_stopped
+    host_pin_docker_endpoint || { host_event failure docker_context; exit 1; }
     ensure_docker
     [ ! -e "$install_root" ] && [ ! -L "$install_root" ] || die invalid_install "$INSTALL_DIR"
     host_event doctor host

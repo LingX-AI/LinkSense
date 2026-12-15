@@ -778,13 +778,13 @@ preflight() {
   if ! docker info >/dev/null 2>&1; then
     if [ "$HOST_OS" = Darwin ]; then
       docker_help >&2
-      fail "Docker Desktop is stopped or the current macOS account cannot access its Docker context." docker
+      fail "Docker Desktop is stopped or the current macOS account cannot access its Docker context." docker_unreachable
     else
       printf '%s\n' \
         "Start Docker: sudo systemctl enable --now docker" \
         "If Docker is running but access is denied: sudo usermod -aG docker \"${SUDO_USER:-${USER:-root}}\"" \
         "Log out and back in after changing group membership." >&2
-      fail "Docker daemon is stopped or the current identity cannot access it." docker
+      fail "Docker daemon is stopped or the current identity cannot access it." docker_unreachable
     fi
   fi
 
@@ -804,14 +804,14 @@ preflight() {
   compose_version=$(host_compose version --short 2>/dev/null | sed 's/^v//' || true)
   [ -n "$compose_version" ] || {
     docker_help >&2
-    fail "Docker Compose V2 is not installed."
+    fail "Docker Compose V2 is not installed." compose_missing
   }
   version_ge "$compose_version" "$REQUIRED_COMPOSE_VERSION" || {
     docker_help >&2
-    fail "Docker Compose $compose_version is too old; $REQUIRED_COMPOSE_VERSION or newer is required."
+    fail "Docker Compose $compose_version is too old; $REQUIRED_COMPOSE_VERSION or newer is required." compose_old
   }
 
-  host_pin_docker_endpoint || fail "The active Docker context must use a local Unix socket; remote Docker contexts are not supported by the one-line installer."
+  host_pin_docker_endpoint || fail "The active Docker context must use a local Unix socket; remote Docker contexts are not supported by the one-line installer." docker_context
   docker_cli_socket=${docker_endpoint#unix://}
   host_check_project_directory || host_fail invalid_config com.docker.compose.project.working_dir
   [ -S "$docker_cli_socket" ] || fail "The active Docker socket is unavailable: $docker_cli_socket"

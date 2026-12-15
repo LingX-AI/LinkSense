@@ -33,8 +33,9 @@ func TestDoctorCancellationStopsTheReadOnlyProcessGroup(t *testing.T) {
 
 func TestDoctorUsesLocalChecksOnlyAndPreservesState(t *testing.T) {
 	for _, tc := range []struct{ scenario, want string }{
-		{"fresh", "host"}, {"installed", "installed"}, {"missing-compose", "docker"},
-		{"remote", "docker"}, {"remote-context", "docker"}, {"damaged", "invalid_config"}, {"symlink", "invalid_config"},
+		{"fresh", "host"}, {"installed", "installed"}, {"missing-compose", "compose_missing"},
+		{"stopped", "docker_unreachable"}, {"no-client", "docker_missing"},
+		{"remote", "docker_context"}, {"remote-context", "docker_context"}, {"damaged", "invalid_config"}, {"symlink", "invalid_config"},
 		{"pending", "operation_pending"}, {"unhealthy", "stability"},
 	} {
 		t.Run(tc.scenario, func(t *testing.T) {
@@ -56,7 +57,7 @@ func TestDoctorUsesLocalChecksOnlyAndPreservesState(t *testing.T) {
 echo "$1" >> "$HOME/calls"
 case "$1" in
   context) if [ "$SCENARIO" = remote-context ]; then echo ssh://remote.invalid; else echo "unix://$HOME/docker.sock"; fi ;;
-  info) echo true ;;
+  info) [ "$SCENARIO" != stopped ] || exit 1; echo true ;;
   compose)
     case " $* " in
       *" version "*) [ "$SCENARIO" != missing-compose ] ;;
@@ -94,6 +95,20 @@ case "$url" in http://127.0.0.1:18081/*) [ "$SCENARIO" != unhealthy ] ;; *) exit
 				}
 			}
 			cmd := shellCommand(".", "en-US", request{Action: "doctor"})
+			if tc.scenario == "no-client" {
+				// Isolate discovery even when the runner has Docker Desktop.
+				src, err := os.ReadFile("linksense-cli.sh")
+				if err != nil {
+					t.Fatal(err)
+				}
+				host, err := os.ReadFile("linksense-host.sh")
+				if err != nil {
+					t.Fatal(err)
+				}
+				write("linksense-cli.sh", string(src), 0700)
+				write("linksense-host.sh", string(host)+"\nDOCKER_CLI=\n", 0600)
+				cmd = shellCommand(dir, "en-US", request{Action: "doctor"})
+			}
 			cmd.Env = []string{"HOME=" + dir, "TMPDIR=" + dir, "PATH=" + dir + ":/usr/bin:/bin", "SCENARIO=" + tc.scenario, "LINKSENSE_INSTALL_DIR=" + instance, "LINKSENSE_MANAGER_EVENTS=1"}
 			if tc.scenario == "remote" || tc.scenario == "pending" {
 				cmd.Env = append(cmd.Env, "DOCKER_HOST=tcp://remote.invalid:2375")
@@ -116,7 +131,7 @@ case "$url" in http://127.0.0.1:18081/*) [ "$SCENARIO" != unhealthy ] ;; *) exit
 				if string(calls) != "context\n" {
 					t.Fatalf("used remote context: %q", calls)
 				}
-			case "remote", "pending", "damaged", "symlink":
+			case "remote", "pending", "damaged", "symlink", "no-client":
 				if len(calls) != 0 {
 					t.Fatalf("unexpected Docker calls: %q", calls)
 				}

@@ -40,6 +40,7 @@ type managerUI struct {
 	stream                               <-chan event
 	progress                             uiProgress
 	health                               event
+	opening, guideFailed                 bool
 	checkCancel                          context.CancelFunc
 	checking                             <-chan doctorMsg
 }
@@ -181,6 +182,7 @@ func (m *managerUI) start(r request) tea.Cmd {
 	ctx, cancel := context.WithCancel(m.ctx)
 	ch := make(chan event)
 	m.screen, m.target, m.started = running, r, time.Now()
+	m.opening, m.guideFailed = false, false
 	m.page = 0
 	m.cancel, m.stream, m.stopping = cancel, ch, false
 	m.progress = uiProgress{}
@@ -217,6 +219,12 @@ func (m *managerUI) complete() {
 	m.exit = m.progress.finish.Exit
 	if m.target.Action == "doctor" && !m.stopping {
 		m.health = m.progress.doctorSummary()
+	} else if m.target.Action == "plan" {
+		if code := m.setupProblem(); code != "" {
+			m.health = event{Type: "failure", Code: code}
+		} else if m.exit == 0 && m.health.Type == "failure" {
+			m.health = event{}
+		}
 	}
 	if m.progress.finish.Type != "finish" {
 		m.exit = 1
@@ -254,6 +262,10 @@ func (m *managerUI) complete() {
 
 func (m *managerUI) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch v := msg.(type) {
+	case guideMsg:
+		if v.started == m.started {
+			m.opening, m.guideFailed = false, v.failed
+		}
 	case doctorMsg:
 		if m.checkCancel != nil {
 			m.health, m.checkCancel = v.report, nil
@@ -261,7 +273,7 @@ func (m *managerUI) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = v.Width, v.Height
 	case tea.KeyPressMsg:
-		if v.IsRepeat && v.Code == tea.KeyEnter {
+		if v.IsRepeat && (v.Code == tea.KeyEnter || v.Code == 'o') {
 			return m, nil
 		}
 		return m, m.key(v.String())
@@ -297,6 +309,10 @@ func (m *managerUI) key(k string) tea.Cmd {
 		return tea.Quit
 	}
 	if k == "q" {
+		if m.target.Action == "doctor" && m.health.Type == "failure" && m.health.Code != "protocol" && m.health.Code != "engine" {
+			// Leaving an advisory check is a normal interactive exit.
+			m.exit = 0
+		}
 		return tea.Quit
 	}
 	if k == "esc" {
@@ -309,6 +325,8 @@ func (m *managerUI) key(k string) tea.Cmd {
 	switch m.screen {
 	case menu:
 		switch k {
+		case "d":
+			return m.choose(request{Action: "doctor"})
 		case "down", "j", "tab":
 			m.selection = (m.selection + 1) % len(menuActions)
 		case "up", "k", "shift+tab":
@@ -342,6 +360,9 @@ func (m *managerUI) key(k string) tea.Cmd {
 			m.screen = menu
 		}
 	case result:
+		if k == "o" {
+			return m.openGuide()
+		}
 		if k == "r" && m.exit != 0 {
 			return m.choose(m.target)
 		}

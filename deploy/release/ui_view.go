@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"runtime"
 	"strings"
 	"time"
 
@@ -90,6 +91,10 @@ func (m *managerUI) doctorLine() string {
 		mark, summary = m.style("1;32", "✓"), formatEvent(m.lang, m.health)
 	case "failure":
 		summary = advice(m.health.Code).get(m.lang)
+		if issue, ok := dockerIssues[m.health.Code]; ok {
+			summary = issue.get(m.lang)
+		}
+		summary += "  " + m.style("1;36", "d") + " " + m.text("howToFix")
 	}
 	return "  " + mark + "  " + m.style("1", "Doctor") + "  " + summary
 }
@@ -178,6 +183,46 @@ func (m *managerUI) details(width int) []string {
 	}
 	info, warn := m.style("36", "◇"), m.style("1;33", "!")
 	ok, failed := m.style("1;32", "✓"), m.style("1;31", "✗")
+	if code := m.setupProblem(); code != "" {
+		if title, known := dockerIssues[code]; known {
+			if m.target.Action == "doctor" {
+				// Only the local Doctor checks these prerequisites in order.
+				if code != "docker_missing" {
+					add(ok, "Docker CLI")
+				}
+				if code == "compose_missing" {
+					add(ok, "Docker Engine")
+				}
+			}
+			add(warn, m.style("1", title.get(m.lang)))
+			if m.target.Action == "doctor" {
+				switch code {
+				case "docker_missing":
+					add(m.style("2", "○"), m.text("uncheckedEngine"))
+					fallthrough
+				case "docker_context", "docker_unreachable":
+					add(m.style("2", "○"), m.text("uncheckedCompose"))
+				}
+			}
+			add(info, dockerNextStep(code, runtime.GOOS).get(m.lang))
+			if runtime.GOOS == "darwin" && code == "docker_missing" {
+				chip := "Intel"
+				if runtime.GOARCH == "arm64" {
+					chip = "Apple silicon"
+				}
+				add(m.style("36", "│"), "Docker Desktop for Mac · "+chip)
+			}
+			if url := dockerGuide(code, runtime.GOOS); url != "" {
+				add(m.style("36", "↗"), url)
+			}
+			if m.guideFailed {
+				add(warn, m.text("openManually"))
+			}
+		} else {
+			add(warn, advice(code).get(m.lang))
+		}
+		return rows
+	}
 	// Only a genuinely absent directory emits missing. Never suggest a new
 	// installation for an existing but untrusted or damaged instance.
 	if m.screen == result && m.exit == 1 && p.finish.Type == "finish" && p.finish.Exit == m.exit &&
@@ -356,7 +401,12 @@ func (m *managerUI) View() tea.View {
 			}
 		case result:
 			footer = m.text("done")
-			if m.exit != 0 {
+			if m.setupProblem() != "" {
+				footer = m.text("recheck")
+				if m.canOpenGuide() {
+					footer = m.text("openGuide") + "  " + footer
+				}
+			} else if m.exit != 0 {
 				footer = m.text("retry")
 			}
 		}

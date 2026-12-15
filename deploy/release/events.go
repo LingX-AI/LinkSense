@@ -99,6 +99,9 @@ func parseEvent(line string) (event, bool) {
 		case "doctor":
 			return e, oneOf(e.Code, "host", "installed")
 		default:
+			if _, known := dockerIssues[e.Code]; known {
+				return e, true
+			}
 			return e, oneOf(e.Code, "capability", "convert_check_image_missing", "cpu_required", "credential", "download", "engine", "invalid_config", "locked", "memory", "operation_pending", "postgres_backup", "postgres_backup_size", "postgres_runtime", "probe", "pull", "required_command", "stability", "storage", "sysctl", "tools", "permissions", "docker", "migration_pending", "no_checkpoint", "port", "missing", "network")
 		}
 	}

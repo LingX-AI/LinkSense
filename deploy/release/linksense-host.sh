@@ -467,6 +467,7 @@ host_event() {
       [ "${#2}" -le 64 ] && [ "${#3}" -eq 64 ] || return 0 ;;
     failure:2)
       case "$2" in
+        docker_missing|docker_context|docker_unreachable|docker_client|docker_api|compose_missing|compose_old) ;;
         capability|convert_check_image_missing|cpu_required|credential|download|engine|invalid_config|locked|memory|missing|no_checkpoint|operation_pending|postgres_backup|postgres_backup_size|postgres_runtime|probe|pull|required_command|stability|storage|sysctl|tools|permissions|docker|migration_pending) ;;
         *) return 0 ;;
       esac ;;
@@ -503,7 +504,15 @@ host_report_missing_state() {
 host_fail() {
   host_error=$1
   shift
-  if [ "${LINKSENSE_MANAGER_EVENTS:-}" = 1 ]; then host_event failure "$host_error"; fi
+  if [ "${LINKSENSE_MANAGER_EVENTS:-}" = 1 ]; then
+    case "$host_error:${1:-}" in
+      tools:DockerDesktop)
+        if [ -z "$DOCKER_CLI" ]; then host_event failure docker_missing
+        else host_event failure docker_client; fi ;;
+      engine:*) host_event failure docker_api ;;
+      *) host_event failure "$host_error" ;;
+    esac
+  fi
   printf '[LS_HOST_%s] ' "$host_error" >&2
   host_text "$host_error" "$@" >&2
   exit 1

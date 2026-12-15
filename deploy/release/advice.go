@@ -1,6 +1,11 @@
 package main
 
+import "runtime"
+
 func advice(code string) translations {
+	if _, ok := dockerIssues[code]; ok {
+		return dockerNextStep(code, runtime.GOOS)
+	}
 	switch code {
 	case "permissions":
 		return translations{"Linux 请用 sudo 运行，macOS 请使用当前账户。", "Use sudo on Linux and your own account on macOS.", "Use sudo en Linux y su cuenta en macOS.", "Use sudo no Linux e sua conta no macOS.", "Utilisez sudo sous Linux et votre compte sous macOS.", "Linux では sudo、macOS では通常のアカウントで実行してください。"}
@@ -14,6 +19,8 @@ func advice(code string) translations {
 		return translations{"检查磁盘剩余空间和 inode，保留数据卷。", "Check free space and inodes. Keep data volumes.", "Revise el espacio y los inodos. Conserve los volúmenes.", "Confira o espaço e os inodes. Preserve os volumes.", "Vérifiez l’espace et les inodes. Conservez les volumes.", "空き容量と inode を確認し、データボリュームは残してください。"}
 	case "locked":
 		return translations{"已有操作持锁，请等待完成。", "An operation holds the lock. Wait for it to finish.", "Otra operación mantiene el bloqueo. Espere.", "Aguarde o fim da operação em curso.", "Patientez jusqu’à la fin de l’opération en cours.", "他の処理の終了を待ってください。"}
+	case "stability":
+		return translations{"未能确认服务就绪。请先查看状态，再生成诊断包。", "Could not verify service health. Check Status and create a diagnostics archive.", "No se pudo verificar el estado de los servicios. Consulta Estado y genera un diagnóstico.", "Não foi possível verificar os serviços. Consulte Estado e gere um diagnóstico.", "État des services non confirmé. Consultez État et générez un diagnostic.", "サービスの稼働を確認できません。状態を確認して診断ファイルを作成してください。"}
 	case "migration_pending", "operation_pending":
 		return translations{"先检查诊断信息，再从原检查点继续。请勿删除备份。", "Check diagnostics before resuming. Keep backups.", "Revise el diagnóstico antes de reanudar. Conserve las copias.", "Verifique o diagnóstico antes de retomar. Preserve os backups.", "Consultez le diagnostic avant de reprendre. Conservez les sauvegardes.", "診断を確認してから再開し、バックアップを保持してください。"}
 	case "missing", "no_checkpoint":
