@@ -87,6 +87,30 @@ describe("Agent runtime updates", () => {
     vi.restoreAllMocks()
   })
 
+  it("moves the checkmark with the pending choice while the saved Agent keeps its badge", async () => {
+    renderRuntime(() => envelope(installed))
+    const user = userEvent.setup()
+    const codex = await screen.findByRole("radio", { name: "Codex" })
+    const pi = screen.getByRole("radio", { name: "Pi" })
+    const deepSeek = screen.getByRole("radio", { name: "DeepSeek Harness" })
+    const group = screen.getByRole("radiogroup")
+
+    function expectChecked(agent: HTMLElement) {
+      expect(agent).toBeChecked()
+      expect(group.querySelectorAll(".lucide-check")).toHaveLength(1)
+      expect(agent.querySelector(".lucide-check")).toBeVisible()
+    }
+
+    expectChecked(codex)
+    await user.click(screen.getByText("Pi"))
+    expectChecked(pi)
+    await user.keyboard("{ArrowRight}")
+    expectChecked(deepSeek)
+    expect(screen.getByText("当前默认 Agent").closest("label")).toContainElement(
+      codex
+    )
+  })
+
   it("keeps Agent selection usable during an independent runtime failure and shows versions in read-only deployments", async () => {
     let initial = true
     renderRuntime(() => {

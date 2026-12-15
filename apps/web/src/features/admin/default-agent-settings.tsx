@@ -7,6 +7,7 @@ import {
   type AiHarnessKind,
 } from "@linksense/shared"
 import { useMutation, useQueryClient } from "@tanstack/react-query"
+import { CheckIcon } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 
@@ -290,8 +291,14 @@ export function DefaultAgentSettings({
                           ]
                             .filter(Boolean)
                             .join(" ")}
-                          className="absolute end-3 top-3 @min-[42rem]/agent-picker:end-4 @min-[42rem]/agent-picker:top-4"
-                        />
+                          className="absolute end-3 top-3 size-5 border-input-hover bg-transparent data-checked:border-primary @min-[42rem]/agent-picker:end-4 @min-[42rem]/agent-picker:top-4"
+                        >
+                          <CheckIcon
+                            aria-hidden="true"
+                            className="size-3.5"
+                            strokeWidth={3}
+                          />
+                        </RadioGroupItem>
                         <span className="grid min-w-0 gap-1.5">
                           <span className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
                             <span
