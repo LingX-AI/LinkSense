@@ -38,7 +38,8 @@ fetch() {
 launch() {
   if [ "$#" -eq 0 ] && [ "$os" = linux ] && [ -t 0 ] && [ -t 1 ] && [ "${TERM:-}" != dumb ] && [ "$(id -u)" -ne 0 ]; then
     command -v sudo >/dev/null 2>&1 || fail sudo
-    sudo --preserve-env=http_proxy,https_proxy,HTTP_PROXY,HTTPS_PROXY,ALL_PROXY,all_proxy,NO_PROXY,no_proxy "$work/linksense-manager"
+    sudo --preserve-env=http_proxy,https_proxy,HTTP_PROXY,HTTPS_PROXY,ALL_PROXY,all_proxy,NO_PROXY,no_proxy,LINKSENSE_INSTALL_DIR,LINKSENSE_CLI_LANGUAGE,NO_COLOR,LINKSENSE_IMAGE_MIRROR,LINKSENSE_HUGGINGFACE_MIRRORS \
+      "$work/linksense-manager"
   else
     "$work/linksense-manager" "$@"
   fi

@@ -80,7 +80,10 @@ function launcher(dir, root) {
   stub("uname", 'case "$1" in -m) echo "$CPU";; -s) echo "$OS";; esac\n')
   stub("id", '[ "$1" = -u ] && echo "$USER_ID"\n')
   stub("sudo", `echo elevated
-[ "$#" = 2 ] && [ "$1" = --preserve-env=http_proxy,https_proxy,HTTP_PROXY,HTTPS_PROXY,ALL_PROXY,all_proxy,NO_PROXY,no_proxy ] || exit 8
+[ "$#" = 2 ] && [ "$1" = --preserve-env=http_proxy,https_proxy,HTTP_PROXY,HTTPS_PROXY,ALL_PROXY,all_proxy,NO_PROXY,no_proxy,LINKSENSE_INSTALL_DIR,LINKSENSE_CLI_LANGUAGE,NO_COLOR,LINKSENSE_IMAGE_MIRROR,LINKSENSE_HUGGINGFACE_MIRRORS ] || exit 8
+if [ -n "\${LINKSENSE_INSTALL_DIR:-}" ]; then
+  printf '%s\\n' "$LINKSENSE_INSTALL_DIR" "$LINKSENSE_CLI_LANGUAGE" "$NO_COLOR" "$LINKSENSE_IMAGE_MIRROR" "$LINKSENSE_HUGGINGFACE_MIRRORS" > "$ROOT/sudo-settings"
+fi
 case "$2" in "$ROOT"/linksense-bootstrap.*/linksense-manager) exec "$2" ;; *) exit 9 ;; esac
 `)
   stub("curl", `echo "$*" >> "$ROOT/requests"
@@ -184,6 +187,21 @@ test("a Linux user without sudo receives the installation prerequisite in their 
     assert.match(result.stdout, /LS_MANAGER_sudo/u)
     assert.ok(result.stdout.includes(text), result.stdout + result.stderr)
   }
+})
+
+test("interactive Linux sudo preserves only the selected instance, display, mirror and proxy settings", async t => {
+  const { dir, build } = fixture(t)
+  const run = launcher(dir, (await build()).root)
+  const settings = {
+    LINKSENSE_INSTALL_DIR: "/srv/linksense-secondary",
+    LINKSENSE_CLI_LANGUAGE: "fr-FR",
+    NO_COLOR: "1",
+    LINKSENSE_IMAGE_MIRROR: "https://images.example.org",
+    LINKSENSE_HUGGINGFACE_MIRRORS: "https://models.example.org",
+  }
+  const result = run("linux-arm64", { ...settings, LINKSENSE_INSTALL_ACTION: "upgrade" }, { tty: true })
+  assert.match(result.stdout, /elevated\s+tty\s+linux-arm64/u, result.stderr)
+  assert.deepEqual(readFileSync(path.join(dir, "sudo-settings"), "utf8").trim().split("\n"), Object.values(settings))
 })
 
 test("piping to sh reconnects the terminal and elevates only a verified interactive Linux launch by a regular user", async t => {
