@@ -34,6 +34,9 @@ active tasks and retains settings and data. Start appears when services
 are stopped. If Docker cannot confirm the state, both actions stay hidden.
 Resume takes priority when an operation is pending.
 
+Wide terminals show actions on the left and instance details, resources and
+help on the right. Smaller terminals use a single scrolling list.
+
 The host summary shows logical CPUs, one-minute load, available and total
 RAM and space on the system volume (`/`). Available RAM on macOS is an
 estimate. Preflight checks Docker's own resource limits separately.
@@ -94,23 +97,43 @@ After a failure, use `r` to retry or Esc to return. Use Resume for an interrupte
 operation. Conflicting or absent checkpoints stop recovery. Use `linksense
 address` and, in a private terminal, `linksense credential` after installation.
 
+## Uninstall and recover
+
+Choose **Uninstall**, then choose what happens to local data. Both options
+stop services and tasks and remove their containers, dedicated networks and
+verified images for this release. Shared and unverified images stay on disk.
+The summary reports image counts. There is no system-wide Docker cleanup.
+
+- **Keep data** is selected initially. Confirm to keep the installation
+  directory with settings, keys and recovery tools, plus volumes and backups.
+  With no service containers left, the menu offers **Restore from saved data**.
+  Restore verifies the volumes and downloads the original release again.
+  To remove the remaining data later, select **Clean up remaining files**.
+- **Delete data** shows the installation directory, volumes including backups,
+  and network names. Review every page and type `purge` to confirm. This also
+  removes the managed launcher. Esc cancels before removal. A changed target
+  invalidates confirmation. After success the menu offers a fresh install.
+
+If cleanup fails, check [remaining resources](HOST-ADAPTATION.md#uninstall-and-recover)
+before retrying. Each retry requires a new review.
+
 ## Download the executable directly
 
 | Platform | Intel or AMD (x86-64) | ARM64 |
 | --- | --- | --- |
-| Linux | [AMD64](https://linksense.org/manager/0150027ee89f03d0b8441e72592a98cd4c4b897f645153e1e13b505b3482da48/linksense-manager-linux-amd64.tar.gz) | [ARM64](https://linksense.org/manager/0150027ee89f03d0b8441e72592a98cd4c4b897f645153e1e13b505b3482da48/linksense-manager-linux-arm64.tar.gz) |
-| macOS | [Intel](https://linksense.org/manager/0150027ee89f03d0b8441e72592a98cd4c4b897f645153e1e13b505b3482da48/linksense-manager-darwin-amd64.tar.gz) | [Apple silicon](https://linksense.org/manager/0150027ee89f03d0b8441e72592a98cd4c4b897f645153e1e13b505b3482da48/linksense-manager-darwin-arm64.tar.gz) |
+| Linux | [AMD64](https://linksense.org/manager/f76e0422c99906b524a027d4f9b0b0c790b750698c11d4e0b12545b3cbe57786/linksense-manager-linux-amd64.tar.gz) | [ARM64](https://linksense.org/manager/f76e0422c99906b524a027d4f9b0b0c790b750698c11d4e0b12545b3cbe57786/linksense-manager-linux-arm64.tar.gz) |
+| macOS | [Intel](https://linksense.org/manager/f76e0422c99906b524a027d4f9b0b0c790b750698c11d4e0b12545b3cbe57786/linksense-manager-darwin-amd64.tar.gz) | [Apple silicon](https://linksense.org/manager/f76e0422c99906b524a027d4f9b0b0c790b750698c11d4e0b12545b3cbe57786/linksense-manager-darwin-arm64.tar.gz) |
 
 The one-line command trusts the HTTPS origin for the launcher. To check the
 files independently, use the digests below from a trusted copy of this repository.
-Verify [SHA256SUMS](https://linksense.org/manager/0150027ee89f03d0b8441e72592a98cd4c4b897f645153e1e13b505b3482da48/SHA256SUMS) first, then check the archive against its
+Verify [SHA256SUMS](https://linksense.org/manager/f76e0422c99906b524a027d4f9b0b0c790b750698c11d4e0b12545b3cbe57786/SHA256SUMS) first, then check the archive against its
 entry before extracting into a new directory. Run `./linksense-manager --help`
 to see available commands. Linux host operations require root privileges.
 
 | File | SHA-256 |
 | --- | --- |
-| SHA256SUMS | `0150027ee89f03d0b8441e72592a98cd4c4b897f645153e1e13b505b3482da48` |
-| [Pinned launcher](https://linksense.org/manager/0150027ee89f03d0b8441e72592a98cd4c4b897f645153e1e13b505b3482da48/install-manager.sh) | `3506f8c90f66295804c041f36a2e3d1b9ef1e2fa543ce3726c2612ee324f6353` |
+| SHA256SUMS | `f76e0422c99906b524a027d4f9b0b0c790b750698c11d4e0b12545b3cbe57786` |
+| [Pinned launcher](https://linksense.org/manager/f76e0422c99906b524a027d4f9b0b0c790b750698c11d4e0b12545b3cbe57786/install-manager.sh) | `a26fa155172e2c286a49cab3ffc5b4de19399af76e910e32246eae7f33152e91` |
 
 ## Noninteractive use
 
@@ -131,7 +154,7 @@ sudo ./linksense-manager --json status
 | `--yes upgrade`, `--yes repair` | Upgrade to the selected release or repair the installed version. |
 | `--yes start`, `--yes stop` | Start retained services or stop services and active tasks while keeping data. |
 | `check-convert full`, `--yes convert full` | Check prerequisites, then perform the conversion separately. Substitute `core` for the reverse direction. The check may download resources. |
-| `--yes resume`, `--yes uninstall` | Continue a verified pending operation, or remove containers and retain settings and data volumes. The manager has no purge option. |
+| `--yes resume`, `--yes uninstall` | Continue a verified pending operation, or uninstall with **Keep data**. The manager only offers permanent removal interactively. |
 
 Read the process exit status and the final `finish.exit_code`. Invalid arguments
 exit 64 before starting an operation. Missing privileges exit 77. Event output
