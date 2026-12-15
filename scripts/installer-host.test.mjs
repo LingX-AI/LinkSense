@@ -903,6 +903,46 @@ test("bounded clients finish normally and hanging clients are terminated", () =>
   assert.ok(Date.now() - start < 5000)
 })
 
+test("Linux bounded clients use GNU timeout for rapid exits, preserve stdin and isolate manager events", t => {
+  const dir = directory(t)
+  const backup = Buffer.from([80, 71, 68, 77, 80, 0, 255])
+  writeFileSync(path.join(dir, "backup"), backup)
+  writeFileSync(path.join(dir, "timeout"), `#!/bin/sh
+if (printf 'leaked\\n' >&3) 2>/dev/null; then exit 80; fi
+if [ "$1" = --version ]; then
+  cat >/dev/null
+  echo "$TIMEOUT_VERSION"
+  exit 0
+fi
+[ "$1 $2 $3 $4" = "--foreground -k 2 5" ] || exit 81
+shift 4
+echo bounded >> "$DIR/calls"
+exec "$@"
+`, { mode: 0o700 })
+  const result = run(`
+HOST_OS=Linux
+PATH=$DIR:$PATH
+export TIMEOUT_VERSION='timeout (GNU coreutils) 9.4'
+exec 3>"$DIR/events"
+host_bounded 5 /bin/cat < "$DIR/backup" > "$DIR/copy"
+attempt=0
+while [ "$attempt" -lt 24 ]; do
+  status=0
+  host_bounded 5 /bin/sh -c 'exit 7' </dev/null || status=$?
+  [ "$status" = 7 ] || exit 82
+  attempt=$((attempt + 1))
+done
+TIMEOUT_VERSION=BusyBox
+host_bounded 5 /bin/echo fallback </dev/null
+printf 'intact\\n' >&3
+`, { DIR: dir })
+  assert.equal(result.status, 0, result.stderr)
+  assert.equal(result.stdout, "fallback\n")
+  assert.deepEqual(readFileSync(path.join(dir, "copy")), backup)
+  assert.equal(readFileSync(path.join(dir, "events"), "utf8"), "intact\n")
+  assert.equal(readFileSync(path.join(dir, "calls"), "utf8"), "bounded\n".repeat(25))
+})
+
 for (const status of [0, 7]) {
   test(`bounded clients preserve exit ${status} without waiting for their cancelled watchdogs`, t => {
     const dir = directory(t)

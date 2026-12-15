@@ -1178,6 +1178,16 @@ host_bounded() (
     host_transfer_cancelled && return 130
     host_deadline=$(($(date +%s) + host_seconds))
   else
+    # A Bash watchdog can outlive a fast client and wait the full deadline.
+    # Keep the client in the manager's process group and its stdin untouched.
+    if [ "${HOST_OS:-$(uname -s)}" = Linux ] &&
+      host_timeout_version=$(LC_ALL=C command timeout --version </dev/null 2>/dev/null 3>&-); then
+      case "$host_timeout_version" in
+        'timeout (GNU coreutils) '[0-9]*)
+          trap - TERM HUP
+          exec timeout --foreground -k 2 "$host_seconds" "$@" 3>&- ;;
+      esac
+    fi
     host_watchdog_ready=$(mktemp)
     trap 'rm -f "$host_watchdog_ready"' EXIT
   fi
