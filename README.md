@@ -30,13 +30,7 @@ Both editions run the same product code and differ in whether built-in Knowledge
 
 ## Quick start
 
-On Linux or macOS with Docker, open the [terminal installer](deploy/release/MANAGER.md) and choose Core or Full. On Linux, you may be prompted for your sudo password.
-
-```sh
-curl -fsSL https://linksense.org/manager/install.sh | sh
-```
-
-To install with a coding agent, give it this prompt.
+On Linux or macOS with Docker, [launch the terminal installer with one command](deploy/release/MANAGER.md) and choose Core or Full. You can also give a coding agent the following prompt.
 
 ```text
 Help me install and start LinkSense Core by following https://linksense.org/raw/LingX-AI/linksense/main/Install.md

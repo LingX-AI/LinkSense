@@ -30,13 +30,7 @@ https://github.com/user-attachments/assets/5de21bc9-9bb7-4773-a67f-6421036a5720
 
 ## 快速开始
 
-在已安装 Docker 的 Linux 或 macOS 上，运行以下命令打开[终端安装器](deploy/release/MANAGER.md)，选择 Core 或 Full。Linux 用户可能需要输入 sudo 密码。
-
-```sh
-curl -fsSL https://linksense.org/manager/install.sh | sh
-```
-
-也可以把以下提示词交给编程助手。
+在已安装 Docker 的 Linux 或 macOS 上，[用一条命令打开终端安装器](deploy/release/MANAGER.md)，选择 Core 或 Full。也可以把以下提示词交给编程助手。
 
 ```text
 Help me install and start LinkSense Core by following https://linksense.org/raw/LingX-AI/linksense/main/Install.md
