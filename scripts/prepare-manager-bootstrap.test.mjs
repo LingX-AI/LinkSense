@@ -80,7 +80,8 @@ function launcher(dir, root) {
   stub("uname", 'case "$1" in -m) echo "$CPU";; -s) echo "$OS";; esac\n')
   stub("id", '[ "$1" = -u ] && echo "$USER_ID"\n')
   stub("sudo", `echo elevated
-[ "$#" = 2 ] && [ "$1" = --preserve-env=http_proxy,https_proxy,HTTP_PROXY,HTTPS_PROXY,ALL_PROXY,all_proxy,NO_PROXY,no_proxy,LINKSENSE_INSTALL_DIR,LINKSENSE_CLI_LANGUAGE,NO_COLOR,LINKSENSE_IMAGE_MIRROR,LINKSENSE_HUGGINGFACE_MIRRORS ] || exit 8
+[ "$#" = 2 ] && [ "$1" = --preserve-env=http_proxy,https_proxy,HTTP_PROXY,HTTPS_PROXY,ALL_PROXY,all_proxy,NO_PROXY,no_proxy,LINKSENSE_INSTALL_DIR,LINKSENSE_CLI_LANGUAGE,LINKSENSE_MANAGER_LOCALE,NO_COLOR,LINKSENSE_IMAGE_MIRROR,LINKSENSE_HUGGINGFACE_MIRRORS ] || exit 8
+printf '%s' "$LINKSENSE_MANAGER_LOCALE" > "$ROOT/sudo-locale"
 if [ -n "\${LINKSENSE_INSTALL_DIR:-}" ]; then
   printf '%s\\n' "$LINKSENSE_INSTALL_DIR" "$LINKSENSE_CLI_LANGUAGE" "$NO_COLOR" "$LINKSENSE_IMAGE_MIRROR" "$LINKSENSE_HUGGINGFACE_MIRRORS" > "$ROOT/sudo-settings"
 fi
@@ -199,9 +200,10 @@ test("interactive Linux sudo preserves only the selected instance, display, mirr
     LINKSENSE_IMAGE_MIRROR: "https://images.example.org",
     LINKSENSE_HUGGINGFACE_MIRRORS: "https://models.example.org",
   }
-  const result = run("linux-arm64", { ...settings, LINKSENSE_INSTALL_ACTION: "upgrade" }, { tty: true })
+  const result = run("linux-arm64", { ...settings, LANG: "pt_BR.UTF-8", LC_MESSAGES: "ja_JP.UTF-8", LINKSENSE_INSTALL_ACTION: "upgrade" }, { tty: true })
   assert.match(result.stdout, /elevated\s+tty\s+linux-arm64/u, result.stderr)
   assert.deepEqual(readFileSync(path.join(dir, "sudo-settings"), "utf8").trim().split("\n"), Object.values(settings))
+  assert.equal(readFileSync(path.join(dir, "sudo-locale"), "utf8"), "ja_JP.UTF-8")
 })
 
 test("piping to sh reconnects the terminal and elevates only a verified interactive Linux launch by a regular user", async t => {

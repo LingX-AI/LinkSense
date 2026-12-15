@@ -32,7 +32,7 @@ func (m *managerUI) choice(label string, selected bool) string {
 }
 
 func (m *managerUI) shortcuts(text string, width int) string {
-	if m.screen == running && (m.stopping || protected(m.target.Action, m.progress.stage.Step)) {
+	if !m.language.open && m.screen == running && (m.stopping || protected(m.target.Action, m.progress.stage.Step)) {
 		return m.style("1;33", text)
 	}
 	parts := strings.Split(text, "  ")
@@ -332,6 +332,53 @@ func (m *managerUI) details(width int) []string {
 	return rows
 }
 
+func (m *managerUI) languageView(brand string, width, height int) tea.View {
+	p := m.language
+	rows := []string{brand + "  " + m.style("1", m.text("language"))}
+	if height >= 12 {
+		rows = append(rows, "")
+	}
+	total := len(languages) + 1
+	visible := min(total, height-len(rows)-1)
+	if visible < total {
+		counter := fmt.Sprintf("%d/%d", p.cursor+1, total)
+		if ansi.StringWidth(rows[0])+len(counter)+1 > width {
+			rows[0] = brand + "  " + m.style("1", m.lang)
+		}
+		rows[0] += strings.Repeat(" ", width-ansi.StringWidth(rows[0])-len(counter)) + m.style("2", counter)
+	}
+	first := min(max(0, p.cursor-visible/2), total-visible)
+	for i := first; i < first+visible; i++ {
+		label := m.text("systemLanguage") + " · " + p.system
+		if ansi.StringWidth(label)+6 > width {
+			label = m.text("systemShort") + " · " + p.system
+		}
+		active := p.preference == ""
+		if i > 0 {
+			lang := languages[i-1]
+			label = languageNames.get(lang)
+			if width >= 38 {
+				label += " · " + lang
+			}
+			active = p.preference == lang
+		}
+		if active {
+			label = "✓ " + label
+		} else {
+			label = "  " + label
+		}
+		rows = append(rows, m.choice(label, p.cursor == i))
+	}
+	if height >= 12 {
+		rows = append(rows, "")
+	}
+	rows = append(rows, m.shortcuts(m.text("chooseLanguage"), width))
+	for i, row := range rows {
+		rows[i] = ansi.Truncate(row, width, "…")
+	}
+	return tea.NewView(strings.Join(rows, "\n"))
+}
+
 func (m *managerUI) View() tea.View {
 	width, height := max(1, min(88, m.width-1)), max(1, m.height-1)
 	if m.width < 26 || m.height < 8 {
@@ -353,15 +400,30 @@ func (m *managerUI) View() tea.View {
 	// Reverse the user's own foreground/background pair. ANSI blue and bright
 	// white can both be light pastels, making the title nearly invisible.
 	brand := m.style("1;7", " LinkSense ")
+	if m.language.open {
+		return m.languageView(brand, width, height)
+	}
 	header := brand + "  " + m.style("1", title)
-	rows := []string{}
-	if pad := width - ansi.StringWidth(header) - len(indicator); pad >= 1 {
-		if indicator != "" {
-			header += strings.Repeat(" ", pad) + m.style("2", indicator)
+	key := m.style("1;36", "L")
+	lang := key + " " + m.text("language") + " · " + m.lang
+	if m.language.unsaved {
+		lang = key + " " + m.style("33", m.text("notSaved")) + " · " + m.lang
+	}
+	if ansi.StringWidth(header+lang)+len(indicator)+4 > width {
+		lang = key + " " + m.lang
+		if m.language.unsaved {
+			lang += "!"
 		}
-		rows = append(rows, header)
+	}
+	right := lang
+	if indicator != "" {
+		right += "  " + m.style("2", indicator)
+	}
+	rows := []string{}
+	if pad := width - ansi.StringWidth(header+right); pad >= 1 {
+		rows = append(rows, header+strings.Repeat(" ", pad)+right)
 	} else {
-		rows = append(rows, brand+"  "+indicator, m.style("1", title))
+		rows = append(rows, brand+" "+lang+" "+strings.ReplaceAll(indicator, " ", ""), m.style("1", title))
 	}
 	if m.screen == menu && m.health.Type != "" {
 		rows = append(rows, m.doctorLine())

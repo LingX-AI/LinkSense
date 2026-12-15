@@ -1,5 +1,7 @@
 package main
 
+var languageNames = translations{"简体中文", "English", "Español", "Português (Brasil)", "Français", "日本語"}
+
 var dockerIssues = map[string]translations{
 	"docker_missing":     {"未找到 Docker CLI", "Docker CLI not found", "No se encontró Docker CLI", "Docker CLI não encontrada", "Docker CLI introuvable", "Docker CLI が見つかりません"},
 	"docker_unreachable": {"无法连接 Docker Engine", "Cannot reach Docker Engine", "Sin conexión a Docker Engine", "Sem conexão com o Docker Engine", "Docker Engine inaccessible", "Docker Engine に接続できません"},
@@ -11,6 +13,11 @@ var dockerIssues = map[string]translations{
 }
 
 var uiLabels = map[string]translations{
+	"systemShort":      {"系统", "System", "Sistema", "Sistema", "Système", "システム"},
+	"language":         {"语言", "Language", "Idioma", "Idioma", "Langue", "言語"},
+	"systemLanguage":   {"跟随系统", "Use system language", "Usar idioma del sistema", "Usar idioma do sistema", "Langue du système", "システムに合わせる"},
+	"chooseLanguage":   {"↑↓ 选择  Enter 应用  Esc 返回", "↑↓ Move  Enter Apply  Esc Back", "↑↓ Mover  Enter Aplicar  Esc Volver", "↑↓ Mover  Enter Aplicar  Esc Voltar", "↑↓ Choix  Entrée Appliquer  Esc Retour", "↑↓ 選択  Enter 適用  Esc 戻る"},
+	"notSaved":         {"语言仅本次有效", "Language for this session only", "Idioma solo para esta sesión", "Idioma somente nesta sessão", "Langue pour cette session uniquement", "今回のみ言語を変更"},
 	"uncheckedEngine":  {"Docker Engine · 尚未检查", "Docker Engine · Not checked", "Docker Engine · Sin comprobar", "Docker Engine · Não verificado", "Docker Engine · Non vérifié", "Docker Engine · 未確認"},
 	"uncheckedCompose": {"Docker Compose · 尚未检查", "Docker Compose · Not checked", "Docker Compose · Sin comprobar", "Docker Compose · Não verificado", "Docker Compose · Non vérifié", "Docker Compose · 未確認"},
 	"howToFix":         {"查看解决步骤", "How to fix", "Cómo resolverlo", "Como corrigir", "Voir la solution", "対処方法"},

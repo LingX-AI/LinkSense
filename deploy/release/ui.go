@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"slices"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -30,6 +31,7 @@ var menuActions = []request{
 type managerUI struct {
 	ctx                                  context.Context
 	lang                                 string
+	language                             languageSelection
 	run                                  runner
 	initial, target                      request
 	screen                               uiScreen
@@ -47,11 +49,13 @@ type managerUI struct {
 
 func newUI(ctx context.Context, lang string, initial request, run runner) *managerUI {
 	_, noColor := os.LookupEnv("NO_COLOR")
-	return &managerUI{ctx: ctx, lang: lang, initial: initial, run: run, width: 80, height: 24, color: !noColor && os.Getenv("TERM") != "dumb"}
+	return &managerUI{ctx: ctx, lang: lang, language: languageSelection{system: lang}, initial: initial, run: run, width: 80, height: 24, color: !noColor && os.Getenv("TERM") != "dumb"}
 }
 
-func runUI(ctx context.Context, lang string, initial request, run runner) int {
-	m := newUI(ctx, lang, initial, run)
+func runUI(ctx context.Context, override string, initial request) int {
+	system := systemLanguage(ctx)
+	m := newUI(ctx, system, initial, nil)
+	m.loadLanguage(system, override, languageFile())
 	_, err := tea.NewProgram(m, tea.WithContext(ctx), tea.WithoutSignalHandler()).Run()
 	if m.checkCancel != nil {
 		m.checkCancel()
@@ -139,6 +143,15 @@ func nextUIEvent(ch <-chan event) tea.Cmd {
 
 type doctorMsg struct{ report event }
 
+// Capture the language at handoff. An active command keeps its original
+// environment while structured events render in the user's current language.
+func (m *managerUI) currentRunner() runner {
+	if m.run != nil {
+		return m.run
+	}
+	return engine(m.lang)
+}
+
 func (p *uiProgress) doctorSummary() event {
 	if p.finish.Type == "finish" && len(p.facts) == 1 {
 		f := p.facts[0]
@@ -155,7 +168,7 @@ func (m *managerUI) Init() tea.Cmd {
 	ctx, cancel := context.WithTimeout(m.ctx, 15*time.Second)
 	ch := make(chan doctorMsg, 1)
 	m.health, m.checkCancel, m.checking = event{Type: "checking"}, cancel, ch
-	run := m.run
+	run := m.currentRunner()
 	go func() {
 		defer close(ch)
 		defer cancel()
@@ -186,7 +199,7 @@ func (m *managerUI) start(r request) tea.Cmd {
 	m.page = 0
 	m.cancel, m.stream, m.stopping = cancel, ch, false
 	m.progress = uiProgress{}
-	run := m.run
+	run := m.currentRunner()
 	go func() {
 		defer close(ch)
 		run(ctx, r, func(e event) { ch <- e })
@@ -273,7 +286,7 @@ func (m *managerUI) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = v.Width, v.Height
 	case tea.KeyPressMsg:
-		if v.IsRepeat && (v.Code == tea.KeyEnter || v.Code == 'o') {
+		if v.IsRepeat && (v.Code == tea.KeyEnter || v.Code == 'o' || v.Code == 'l' || v.Code == 'L') {
 			return m, nil
 		}
 		return m, m.key(v.String())
@@ -289,6 +302,20 @@ func (m *managerUI) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (m *managerUI) key(k string) tea.Cmd {
+	if m.language.open {
+		if k != "ctrl+c" {
+			if k == "esc" || (m.width >= 26 && m.height >= 8) {
+				m.languageKey(k)
+			}
+			return nil
+		}
+		m.language.open = false
+	}
+	if (k == "l" || k == "L" || k == "shift+l") && m.width >= 26 && m.height >= 8 {
+		m.language.cursor = 1 + slices.Index(languages[:], m.language.preference)
+		m.language.open = true
+		return nil
+	}
 	if m.screen != menu && (k == "pgup" || k == "pgdown") {
 		if k == "pgup" {
 			m.page++

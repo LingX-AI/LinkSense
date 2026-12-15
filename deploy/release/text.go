@@ -10,7 +10,7 @@ var languages = [...]string{"zh-CN", "en-US", "es-ES", "pt-BR", "fr-FR", "ja-JP"
 
 type translations [len(languages)]string
 
-func locale(value string) string {
+func matchLanguage(value string) string {
 	short, _, _ := strings.Cut(strings.ToLower(value), ".")
 	short, _, _ = strings.Cut(short, "-")
 	short, _, _ = strings.Cut(short, "_")
@@ -18,6 +18,13 @@ func locale(value string) string {
 		if lang[:2] == short {
 			return lang
 		}
+	}
+	return ""
+}
+
+func locale(value string) string {
+	if lang := matchLanguage(value); lang != "" {
+		return lang
 	}
 	return languages[0]
 }

@@ -2,8 +2,9 @@
 # Fetch this launcher over HTTPS. It pins the exact archives for one release.
 set -eu
 umask 077
+LINKSENSE_MANAGER_LOCALE=${LC_ALL:-${LC_MESSAGES:-${LANG:-}}}
 fail() {
-  case "$1:${LINKSENSE_CLI_LANGUAGE:-${LANG:-}}" in
+  case "$1:${LINKSENSE_CLI_LANGUAGE:-$LINKSENSE_MANAGER_LOCALE}" in
     sudo:en*) message='Install sudo or run the manager as root.' ;;
     sudo:es*) message='Instale sudo o ejecute el gestor como root.' ;;
     sudo:pt*) message='Instale o sudo ou execute o gerenciador como root.' ;;
@@ -38,7 +39,8 @@ fetch() {
 launch() {
   if [ "$#" -eq 0 ] && [ "$os" = linux ] && [ -t 0 ] && [ -t 1 ] && [ "${TERM:-}" != dumb ] && [ "$(id -u)" -ne 0 ]; then
     command -v sudo >/dev/null 2>&1 || fail sudo
-    sudo --preserve-env=http_proxy,https_proxy,HTTP_PROXY,HTTPS_PROXY,ALL_PROXY,all_proxy,NO_PROXY,no_proxy,LINKSENSE_INSTALL_DIR,LINKSENSE_CLI_LANGUAGE,NO_COLOR,LINKSENSE_IMAGE_MIRROR,LINKSENSE_HUGGINGFACE_MIRRORS \
+    export LINKSENSE_MANAGER_LOCALE
+    sudo --preserve-env=http_proxy,https_proxy,HTTP_PROXY,HTTPS_PROXY,ALL_PROXY,all_proxy,NO_PROXY,no_proxy,LINKSENSE_INSTALL_DIR,LINKSENSE_CLI_LANGUAGE,LINKSENSE_MANAGER_LOCALE,NO_COLOR,LINKSENSE_IMAGE_MIRROR,LINKSENSE_HUGGINGFACE_MIRRORS \
       "$work/linksense-manager"
   else
     "$work/linksense-manager" "$@"

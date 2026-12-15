@@ -16,7 +16,7 @@ import (
 
 type options struct {
 	request
-	lang                   string
+	lang, override         string
 	json, plain, yes, help bool
 }
 
@@ -24,14 +24,8 @@ func arguments(args []string) (options, bool) {
 	var o options
 	f := flag.NewFlagSet("linksense-manager", flag.ContinueOnError)
 	f.SetOutput(io.Discard)
-	lang := ""
-	for _, key := range []string{"LINKSENSE_CLI_LANGUAGE", "LC_ALL", "LC_MESSAGES", "LANG"} {
-		if lang = os.Getenv(key); lang != "" {
-			break
-		}
-	}
 	var port string
-	f.StringVar(&o.lang, "lang", lang, "")
+	f.StringVar(&o.override, "lang", os.Getenv("LINKSENSE_CLI_LANGUAGE"), "")
 	f.BoolVar(&o.json, "json", false, "")
 	f.BoolVar(&o.plain, "plain", false, "")
 	f.BoolVar(&o.yes, "yes", false, "")
@@ -41,7 +35,10 @@ func arguments(args []string) (options, bool) {
 	f.StringVar(&port, "port", "", "")
 	f.StringVar(&o.Manifest, "manifest", "", "")
 	err := f.Parse(args)
-	o.lang = locale(o.lang)
+	o.lang = locale(terminalLocale())
+	if o.override != "" {
+		o.lang = locale(o.override)
+	}
 	if err != nil || o.plain && o.json {
 		return o, false
 	}
@@ -126,14 +123,14 @@ func runManager(args []string) int {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	defer stop()
-	run := engine(o.lang)
 	if o.Action == "" {
 		if !term.IsTerminal(os.Stdin.Fd()) || !term.IsTerminal(os.Stdout.Fd()) || os.Getenv("TERM") == "dumb" {
 			usage(os.Stderr, o.lang)
 			return 64
 		}
-		return runUI(ctx, o.lang, o.request, run)
+		return runUI(ctx, o.override, o.request)
 	}
+	run := engine(o.lang)
 	// A closed consumer must not kill the supervisor and orphan the installer.
 	signal.Ignore(syscall.SIGPIPE)
 	ctx, cancel := context.WithCancel(ctx)
