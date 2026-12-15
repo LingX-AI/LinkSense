@@ -26,10 +26,16 @@ installer defers the VM checks until confirmation. The preview reads release
 metadata and local state without pulling images or creating installation
 state. Execution rechecks the approved manifest, version and port under lock.
 
+For an edition change, the interactive manager shows the installed release
+after checking the target edition. Confirm the conversion separately. If the
+manifest changes before execution, the conversion stops. Press `r` to check
+the current release again and review it before confirming.
+
 During transfers the manager shows verified images, cache hits, registry
 fallbacks and per-layer progress when Docker reports it. Speed and remaining
 time refer to the sampled layer. Ctrl+C requests cancellation while safe.
-During migrations and other protected operations, wait for completion.
+During configuration writes in repair, migrations and other protected
+operations, wait for completion.
 After a failure, use `r` to retry or Esc to return. Use Resume for an interrupted
 operation. Conflicting or absent checkpoints stop recovery. Use `linksense
 address` and, in a private terminal, `linksense credential` after installation.

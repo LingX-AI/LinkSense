@@ -93,7 +93,9 @@ func TestUIIncompleteOrFailedPlanNeverOffersInstall(t *testing.T) {
 func TestUIUninstallAndConversionRequireDeliberateApproval(t *testing.T) {
 	var calls []request
 	ok := []event{{Type: "finish"}}
-	m := newUI(t.Context(), "zh-CN", request{}, uiScript(&calls, ok, ok, ok))
+	digest := strings.Repeat("a", 64)
+	check := []event{{Type: "port", Port: 18901}, {Type: "release", Version: "v1.0.0", Manifest: digest}, {Type: "finish"}}
+	m := newUI(t.Context(), "zh-CN", request{}, uiScript(&calls, ok, check, ok))
 	uiKey(m, tea.KeyEnd)
 	uiKey(m, tea.KeyEnter)
 	if m.screen != confirm || m.approve {
@@ -119,8 +121,60 @@ func TestUIUninstallAndConversionRequireDeliberateApproval(t *testing.T) {
 	}
 	uiKey(m, tea.KeyRight)
 	uiDrain(t, m, uiKey(m, tea.KeyEnter))
-	if calls[2] != (request{Action: "convert", Edition: "core"}) {
+	if calls[2] != (request{Action: "convert", Edition: "core", Version: "v1.0.0", Manifest: digest}) {
 		t.Fatalf("wrong target: %+v", calls)
+	}
+}
+
+func TestUIConversionRequiresCompleteReleaseCheck(t *testing.T) {
+	for _, check := range [][]event{
+		{{Type: "finish"}},
+		{{Type: "release", Version: "v1.0.0"}, {Type: "finish"}},
+		{{Type: "release", Manifest: strings.Repeat("a", 64)}, {Type: "finish"}},
+		{{Type: "release", Version: "v1.0.0", Manifest: strings.Repeat("a", 64)}, {Type: "finish", Exit: 1}},
+	} {
+		var calls []request
+		m := newUI(t.Context(), "en-US", request{}, uiScript(&calls, check))
+		uiDrain(t, m, m.start(request{Action: "check-convert", Edition: "full"}))
+		if m.screen != result || m.exit == 0 || len(calls) != 1 || m.target.Action != "check-convert" {
+			t.Fatalf("accepted incomplete check: %+v", check)
+		}
+	}
+}
+
+func TestUIConversionRetryReviewsNewManifestBeforeProceeding(t *testing.T) {
+	var calls []request
+	first := event{Type: "release", Version: "v1.0.0", Manifest: strings.Repeat("a", 64)}
+	next := event{Type: "release", Version: "v1.0.1", Manifest: strings.Repeat("b", 64)}
+	check := func(release event) []event {
+		return []event{release, {Type: "storage", Available: 80000, Required: 43000}, {Type: "images", Total: 12, Missing: 11}, {Type: "finish"}}
+	}
+	m := newUI(t.Context(), "fr-FR", request{}, uiScript(&calls, check(first),
+		[]event{{Type: "failure", Code: "invalid_config"}, {Type: "finish", Exit: 1}}, check(next), []event{{Type: "finish"}}))
+	m.Update(tea.WindowSizeMsg{Width: 26, Height: 8})
+	preview := request{Action: "check-convert", Edition: "full"}
+	m.choose(preview)
+	for i, release := range []event{first, next} {
+		if i > 0 {
+			uiKey(m, 'r')
+		}
+		if m.screen != confirm || m.approve || m.target != preview {
+			t.Fatalf("stale or unapproved check: %+v", m.target)
+		}
+		uiKey(m, tea.KeyRight)
+		uiDrain(t, m, uiKey(m, tea.KeyEnter))
+		if m.screen != confirm || m.approve || !strings.Contains(m.View().Content, release.Version) {
+			t.Fatalf("missing reviewed release: %s", m.View().Content)
+		}
+		uiKey(m, tea.KeyRight)
+		uiDrain(t, m, uiKey(m, tea.KeyEnter))
+		want := request{Action: "convert", Edition: "full", Version: release.Version, Manifest: release.Manifest}
+		if len(calls) != 2*i+2 || calls[2*i] != preview || calls[2*i+1] != want {
+			t.Fatalf("wrong conversion: %+v", calls)
+		}
+	}
+	if m.exit != 0 || m.screen != result {
+		t.Fatalf("retry failed: %s", m.View().Content)
 	}
 }
 

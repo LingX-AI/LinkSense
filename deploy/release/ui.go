@@ -151,7 +151,8 @@ func (m *managerUI) choose(r request) tea.Cmd {
 	case "status":
 		return m.start(r)
 	case "convert":
-		r.Action = "check-convert"
+		// Retry checks the currently installed release before asking again.
+		r = request{Action: "check-convert", Edition: r.Edition}
 	}
 	m.screen, m.target, m.approve = confirm, r, false
 	m.page = 0
@@ -173,25 +174,29 @@ func (m *managerUI) complete() {
 		return
 	}
 	switch m.target.Action {
-	case "plan":
-		// Confirm only the exact release and port returned by the check.
-		r := request{Action: "install", Edition: m.target.Edition}
+	case "plan", "check-convert":
+		// The check releases its lock. Pin the reviewed manifest so a
+		// concurrent upgrade cannot change the release under confirmation.
+		install := m.target.Action == "plan"
+		r := request{Action: "convert", Edition: m.target.Edition}
+		if install {
+			r.Action = "install"
+		}
 		for _, e := range m.progress.facts {
 			switch e.Type {
 			case "release":
 				r.Version, r.Manifest = e.Version, e.Manifest
 			case "port":
-				r.Port = e.Port
+				if install {
+					r.Port = e.Port
+				}
 			}
 		}
-		if r.Version == "" || r.Manifest == "" || r.Port <= 0 {
+		if r.Version == "" || r.Manifest == "" || (install && r.Port <= 0) {
 			m.exit = 1
 			return
 		}
-		m.target, m.screen, m.approve = r, confirm, true
-	case "check-convert":
-		m.target.Action = "convert"
-		m.screen, m.approve = confirm, false
+		m.target, m.screen, m.approve = r, confirm, install
 	}
 }
 

@@ -95,6 +95,9 @@ func (m *managerUI) details(width int) []string {
 		if m.target.Action == "install" && (f.Type == "release" || f.Type == "port") {
 			continue
 		}
+		if m.screen == confirm && m.target.Action == "convert" && f.Type == "release" {
+			continue
+		}
 		if f.Type != "failure" && f.Type != "probe" {
 			add(formatEvent(m.lang, f))
 		}
@@ -175,6 +178,13 @@ func (m *managerUI) View() tea.View {
 	}
 	if m.screen != menu && m.target.Action == "install" {
 		rows = append(rows, fmt.Sprintf("%s  ·  TCP %d", m.target.Version, m.target.Port))
+	} else if m.screen == confirm && m.target.Action == "convert" {
+		// Keep the approved release visible when details are paginated.
+		release := formatEvent(m.lang, event{Type: "release", Version: m.target.Version})
+		if ansi.StringWidth(release) > width {
+			release = m.target.Version
+		}
+		rows = append(rows, release)
 	}
 	footer := m.text("menu")
 	switch m.screen {
