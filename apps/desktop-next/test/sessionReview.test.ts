@@ -2,7 +2,6 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { Message, Part } from '../src/shared/protocol.ts'
 import { sessionReview } from '../src/renderer/src/sessionReviewData.ts'
-import { workspaceMode } from '../src/renderer/src/taskStart.ts'
 
 const assistant = (id: string, parts: Part[], task = 'one'): Message => ({
   id, task_id: task, status: 'done', role: 'assistant', agent: 'codex',
@@ -14,11 +13,6 @@ const output = (path: string, id: string): Part => ({
 const edit = (id: string, path: string): Extract<Part, { type: 'tool_call' }> => ({
   type: 'tool_call', id, status: 'completed', title: 'Edit', kind: 'edit',
   content: [{ type: 'diff', path, oldText: 'before', newText: 'after' }],
-})
-
-test('the view preference is independent of runtime, location and legacy drafts', () => {
-  for (const stored of [null, 'cloud', 'codex', 'local', 'work']) assert.equal(workspaceMode(stored), 'work')
-  assert.equal(workspaceMode('code'), 'code')
 })
 
 test('review is scoped to this task, pairs exact successful edits and keeps only the latest version', () => {

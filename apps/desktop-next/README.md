@@ -183,17 +183,16 @@ after building to exercise this flow with an isolated home and local MCP fixture
 
 ## Implemented slice
 
-- Work and Code share tasks, drafts, execution location and approvals. The two
-  title bar icons switch views without starting a session. Work focuses on
-  documents, knowledge and deliverables. Code starts with the project folder.
-  Its review pane shows task outputs, confirmed diffs and tool activity. Wide
-  windows dock it next to the conversation. Use Cmd/Ctrl+Shift+D to toggle it.
-- Code can browse a local task's attached folder one directory at a time.
+- New tasks use one composer for documents, knowledge, deliverables and code.
+  The project selector sets the local folder. Coding prompts fill the draft for
+  review before sending. The task review button and Cmd/Ctrl+Shift+D open outputs,
+  confirmed diffs and tool activity beside the conversation or in a compact popover.
+- The task review panel can browse a local task's attached folder one directory at a time.
   Hidden files, links and build directories are excluded. Each listing scans
   up to 1,024 entries and displays up to 200. Cloud tasks only show their own
   output files and activity. Previewing a file does not attach it to a prompt.
 - Cmd/Ctrl+K finds tasks, projects and destinations even with the sidebar hidden.
-  Selecting a project in a new local Code draft sets its folder. Cmd/Ctrl+Shift+I
+  Selecting a project in a new local draft sets its folder. Cmd/Ctrl+Shift+I
   opens models, Cmd/Ctrl+Shift+E focuses effort when supported, and Cmd/Ctrl+/
   shows the shortcuts.
 - Isolated `CODEX_HOME` and runtime home under the desktop userData directory.

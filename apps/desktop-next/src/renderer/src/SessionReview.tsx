@@ -1,11 +1,10 @@
 import { useDeferredValue, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Popover } from '@base-ui/react/popover'
-import { Check, CircleAlert, CircleDashed, CirclePause, FileCode2, Files, Folder, ListChecks, PanelRight, X } from 'lucide-react'
+import { Check, CircleAlert, CircleDashed, CirclePause, FileCode2, Files, Folder, ListChecks, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import type { Message } from '../../shared/protocol'
 import type { ExecutionLocation } from './taskStart'
-import { useWorkspaceMode } from './WorkspaceMode'
 import { sessionReview, type ReviewFile } from './sessionReviewData'
 import { FileChange } from './PermissionCard'
 import { ProjectDirectory } from './ProjectDirectory'
@@ -25,7 +24,6 @@ const statusIcons = { completed: Check, failed: CircleAlert, running: CircleDash
 
 function ReviewBody({ messages, source, taskId, onOpen, onReview }: Props) {
   const { t } = useTranslation()
-  const code = useWorkspaceMode() === 'code'
   const current = useDeferredValue(messages)
   const { files, tools } = useMemo(() => sessionReview(current, taskId, source), [current, taskId, source])
   const [fileLimit, setFileLimit] = useState(24)
@@ -33,7 +31,7 @@ function ReviewBody({ messages, source, taskId, onOpen, onReview }: Props) {
   return (
     <>
       <div className="session-review-scroll">
-        {code && <h3>{t('workspace.files')} <span>{files.length}</span></h3>}
+        <h3>{t('workspace.files')} <span>{files.length}</span></h3>
         {!files.length && <p>{t('workspace.noFiles')}</p>}
         {files.slice(0, fileLimit).map(file => (
           <section key={file.key} className="session-result">
@@ -42,26 +40,24 @@ function ReviewBody({ messages, source, taskId, onOpen, onReview }: Props) {
               <FileCode2 size={15} /><bdi>{file.name}</bdi>
               {file.kind === 'file' && file.name !== file.path && <small dir="auto">{file.path}</small>}
             </button>
-            {code && file.change && <FileChange file={file.change} />}
+            {file.change && <FileChange file={file.change} />}
           </section>
         ))}
         {fileLimit < files.length && <button type="button" className="session-more" onClick={() => setFileLimit(n => n + 24)}>{t('workspace.more')}</button>}
-        {code && <>
-          <h3>{t('workspace.activity')} <span>{tools.length}</span></h3>
-          {!tools.length && <p>{t('workspace.noActions')}</p>}
-          {tools.slice(0, toolLimit).map(tool => {
-            const Icon = statusIcons[tool.status]
-            return (
-              <div key={tool.key} className={`session-entry state-${tool.status}`}>
-                <Icon size={14} aria-label={t(`workspace.${tool.status}`)} role="img" />
-                <bdi title={tool.title}>{tool.title || t('workspace.activity')}</bdi>
-              </div>
-            )
-          })}
-          {toolLimit < tools.length && <button type="button" className="session-more" onClick={() => setToolLimit(n => n + 24)}>{t('workspace.more')}</button>}
-        </>}
+        <h3>{t('workspace.activity')} <span>{tools.length}</span></h3>
+        {!tools.length && <p>{t('workspace.noActions')}</p>}
+        {tools.slice(0, toolLimit).map(tool => {
+          const Icon = statusIcons[tool.status]
+          return (
+            <div key={tool.key} className={`session-entry state-${tool.status}`}>
+              <Icon size={14} aria-label={t(`workspace.${tool.status}`)} role="img" />
+              <bdi title={tool.title}>{tool.title || t('workspace.activity')}</bdi>
+            </div>
+          )
+        })}
+        {toolLimit < tools.length && <button type="button" className="session-more" onClick={() => setToolLimit(n => n + 24)}>{t('workspace.more')}</button>}
       </div>
-      {code && onReview && <footer>
+      {onReview && <footer>
         <button type="button" className="btn" onClick={() => onReview(t('workspace.followUp'))}>
           <ListChecks size={15} />{t('workspace.askReview')}
         </button>
@@ -73,22 +69,20 @@ function ReviewBody({ messages, source, taskId, onOpen, onReview }: Props) {
 export function SessionReview(props: Props) {
   const { t } = useTranslation()
   const { host, taskId, source, projectPath, draft } = props
-  const code = useWorkspaceMode() === 'code'
-  const project = source === 'local' && code ? projectPath : null
+  const project = source === 'local' ? projectPath : null
   const [browse, setBrowse] = useState(false)
   const [directory, setDirectory] = useState('')
   const [open, setOpen] = useState(false)
   const [wide, setWide] = useState(false)
-  const [collapsed, setCollapsed] = useState(false)
+  const [dockOpen, setDockOpen] = useState(false)
   const composing = useRef(false)
   const trigger = useRef<HTMLButtonElement>(null)
   const panelId = useId()
-  const label = t(draft ? 'workspace.projectFiles' : code ? 'workspace.reviewTitle' : 'workspace.files')
-  const Icon = code ? PanelRight : Files
-  const dock = code && host && wide
+  const label = t(draft ? 'workspace.projectFiles' : 'workspace.reviewTitle')
+  const dock = host && wide
   // The available space depends on the resizable sidebar, not just the window.
   useLayoutEffect(() => {
-    if (!code || !host) return
+    if (!host) return
     const measure = () => {
       const docked = host.clientWidth >= 800
       setWide(docked)
@@ -98,11 +92,11 @@ export function SessionReview(props: Props) {
     const observer = new ResizeObserver(measure)
     observer.observe(host)
     return () => observer.disconnect()
-  }, [code, host])
+  }, [host])
 
   function close() {
     if (dock) {
-      setCollapsed(true)
+      setDockOpen(false)
       trigger.current?.focus({ preventScroll: true })
     } else setOpen(false)
   }
@@ -144,12 +138,12 @@ export function SessionReview(props: Props) {
   if (dock && host) return (
     <>
       <button ref={trigger} type="button" className="icon-btn session-review-toggle"
-        aria-label={label} title={label} aria-pressed={!collapsed} aria-controls={collapsed ? undefined : panelId}
-        aria-keyshortcuts="Meta+Shift+D Control+Shift+D" onClick={() => setCollapsed(value => !value)}>
-        <Icon size={17} aria-hidden="true" />
+        aria-label={label} title={label} aria-expanded={dockOpen} aria-controls={dockOpen ? panelId : undefined}
+        aria-keyshortcuts="Meta+Shift+D Control+Shift+D" onClick={() => setDockOpen(value => !value)}>
+        <Files size={17} aria-hidden="true" />
       </button>
-      {!collapsed && createPortal(
-        <aside id={panelId} className="session-review code-inspector" aria-label={label}
+      {dockOpen && createPortal(
+        <aside id={panelId} className="session-review docked-review" aria-label={label}
           onKeyDown={event => { if (event.key === 'Escape' && !event.defaultPrevented) close() }}>
           {body()}
         </aside>, host)}
@@ -162,7 +156,7 @@ export function SessionReview(props: Props) {
     }}>
       <Popover.Trigger className="icon-btn session-review-toggle" title={label} aria-label={label}
         aria-keyshortcuts="Meta+Shift+D Control+Shift+D">
-        <Icon size={17} aria-hidden="true" />
+        <Files size={17} aria-hidden="true" />
       </Popover.Trigger>
       <Popover.Portal>
         <Popover.Positioner className="menu-position" side="bottom" align="end" sideOffset={6} collisionPadding={12}>

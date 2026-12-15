@@ -1,18 +1,10 @@
-import type { ReactNode } from 'react'
+import { useRef, type RefObject } from 'react'
 import { useTranslation } from 'react-i18next'
-import { ArrowUpRight, BookOpen, Bug, ChartColumn, Cloud, FileText, GitPullRequest, ListChecks, Route, SquarePen } from 'lucide-react'
-import { useWorkspaceMode } from './WorkspaceMode'
+import { BookOpen, Bug, ChartColumn, CodeXml, FileText, GitPullRequest, ListChecks, Route, SquarePen } from 'lucide-react'
+import { Menu } from './Menu'
 
-export function TaskWelcome({ folder, path }: { folder?: ReactNode; path?: string | null }) {
+export function TaskWelcome() {
   const { t, i18n } = useTranslation()
-  const code = useWorkspaceMode() === 'code'
-  if (code) return (
-    <div className="task-welcome code-welcome">
-      {folder ?? <h1><Cloud size={21} aria-hidden="true" />{t('workspace.cloudTitle')}</h1>}
-      {path ? <bdi title={path}>{path}</bdi>
-        : <p>{t(folder ? 'workspace.localScope' : 'workspace.cloudScope')}</p>}
-    </div>
-  )
   return (
     <div className="task-welcome">
       <h1>{t('start.title')}{/^(zh|ja)/.test(i18n.language) ? '' : ' '}<span>{t('start.accent')}</span></h1>
@@ -35,23 +27,17 @@ const codeSuggestions = [
 ] as const
 
 interface Props {
+  inputRef: RefObject<HTMLTextAreaElement | null>
   onPrompt: (text: string, needsFile: boolean) => void
   onBrowseKnowledge: () => void
 }
 
-export function TaskSuggestions({ onPrompt, onBrowseKnowledge }: Props) {
+export function TaskSuggestions({ inputRef, onPrompt, onBrowseKnowledge }: Props) {
   const { t } = useTranslation()
-  const code = useWorkspaceMode() === 'code'
+  const insertingPrompt = useRef(false)
   return (
     <div className="task-welcome-actions" role="group" aria-label={t('chat.welcome.suggestions')}>
-      {code ? codeSuggestions.map(({ id, Icon }) => (
-        <button type="button" key={id} aria-label={t(`workspace.${id}`)}
-          onClick={() => onPrompt(t(`workspace.${id}Prompt`), false)}>
-          <Icon size={16} aria-hidden="true" />
-          <span><span>{t(`workspace.${id}`)}</span><small>{t(`workspace.${id}Hint`)}</small></span>
-          <ArrowUpRight size={14} aria-hidden="true" />
-        </button>
-      )) : suggestions.map(({ id, Icon }) => (
+      {suggestions.map(({ id, Icon }) => (
         <button
           key={id}
           type="button"
@@ -62,6 +48,23 @@ export function TaskSuggestions({ onPrompt, onBrowseKnowledge }: Props) {
           {t(`chat.welcome.${id}.title`)}
         </button>
       ))}
+      <Menu
+        className="coding-prompts"
+        triggerClassName="coding-prompts-trigger"
+        trigger={<><CodeXml size={16} aria-hidden="true" />{t('workspace.codingPrompts')}</>}
+        onOpenChange={open => { if (open) insertingPrompt.current = false }}
+        finalFocus={() => insertingPrompt.current ? inputRef.current : true}
+        entries={codeSuggestions.map(({ id, Icon }) => ({
+          id,
+          label: t(`workspace.${id}`),
+          description: t(`workspace.${id}Hint`),
+          icon: <Icon size={15} aria-hidden="true" />,
+          onSelect: () => {
+            insertingPrompt.current = true
+            onPrompt(t(`workspace.${id}Prompt`), false)
+          },
+        }))}
+      />
     </div>
   )
 }

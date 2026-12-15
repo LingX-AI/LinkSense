@@ -42,7 +42,6 @@ import { appendRevisionRequest } from './previewRevision'
 import { appendSuggestion } from './taskStart'
 import { ChatSurface } from './ChatSurface'
 import { TaskSuggestions, TaskWelcome } from './TaskWelcome'
-import { useWorkspaceMode, WorkspaceSwitch } from './WorkspaceMode'
 import { SessionReview } from './SessionReview'
 import { DesktopTitlebar } from './DesktopTitlebar'
 import { CloudComposer } from './CloudComposer'
@@ -143,7 +142,6 @@ export function CloudWorkspace({
   onBrowseKnowledge,
 }: Props) {
   const { t } = useTranslation()
-  const code = useWorkspaceMode() === 'code'
   const [reviewHost, setReviewHost] = useState<HTMLDivElement | null>(null)
   const { items, refresh: refreshList, updateSummary, add } = history
   const [selectedId, setSelectedId] = useState<string | null>(null)
@@ -1033,7 +1031,7 @@ export function CloudWorkspace({
 
   const title =
     selected?.title ||
-    (selectedId ? t('cloud.title.task') : t(code ? 'workspace.title' : 'app.newChat'))
+    (selectedId ? t('cloud.title.task') : t('app.newChat'))
   const streamWarning =
     streamState?.conversationId === selectedId && streamState.state === 'reconnecting'
       ? streamState.error
@@ -1095,7 +1093,6 @@ export function CloudWorkspace({
         <DesktopTitlebar
           title={title}
           sidebarOpen={sidebarOpen}
-          workspace={visible && <WorkspaceSwitch />}
           onOpenSidebar={() => onSidebarOpenChange(true)}
           mode={selectedId && (
             <span className="execution-mode-badge">
@@ -1141,7 +1138,7 @@ export function CloudWorkspace({
           }
         />
 
-        <div ref={code && visible ? setReviewHost : null} className={`workspace-shell${previewOpen ? ' has-workbench' : ''}`}>
+        <div ref={visible ? setReviewHost : null} className={`workspace-shell${previewOpen ? ' has-workbench' : ''}`}>
           <div className="cloud-workspace">
             {!signedIn ? (
               <section className="cloud-gate">
@@ -1240,7 +1237,7 @@ export function CloudWorkspace({
                             <Bot size={15} aria-hidden="true" />{cloudAgentName[harness]}
                           </span>
                         </div>
-                        <TaskSuggestions onPrompt={suggestTask} onBrowseKnowledge={onBrowseKnowledge} />
+                        <TaskSuggestions inputRef={composerInput} onPrompt={suggestTask} onBrowseKnowledge={onBrowseKnowledge} />
                       </>
                     ) : null}
                     value={draft}
@@ -1253,7 +1250,7 @@ export function CloudWorkspace({
                     cancelling={cancelling}
                     disabledReason={composerBlocker}
                     attachments={attachments}
-                    placeholder={t(code ? 'workspace.placeholder' : 'cloud.composer.placeholder')}
+                    placeholder={t('cloud.composer.placeholder')}
                     onChange={setDraft}
                     onAddFiles={addDroppedFiles}
                     onRemoveAttachment={removeAttachment}

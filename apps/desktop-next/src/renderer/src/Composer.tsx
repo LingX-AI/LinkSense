@@ -21,7 +21,6 @@ import { Menu, type MenuEntry } from './Menu'
 import { ModelPicker } from './ModelPicker'
 import { blocksImageInput, localRuntimeError } from './modelPresentation'
 import { TaskSuggestions } from './TaskWelcome'
-import { useWorkspaceMode } from './WorkspaceMode'
 import { TaskLocationPicker } from './ExecutionModeSwitch'
 import { appendSuggestion } from './taskStart'
 import { appendRevisionRequest } from './previewRevision'
@@ -153,7 +152,6 @@ export function Composer({
   onCancel,
 }: Props) {
   const { t } = useTranslation()
-  const code = useWorkspaceMode() === 'code'
   const [text, setText] = useState(() => savedDraft?.text ?? '')
   const options = agent ? (optionsByAgent[agent] ?? null) : null
   const status = agent ? (statusByAgent[agent] ?? null) : null
@@ -296,7 +294,7 @@ export function Composer({
   }
 
   const placeholder = streaming && canSteer ? t('cloud.resources.steerPlaceholder')
-    : code ? t('workspace.placeholder') : t('chat.composer.placeholder')
+    : t('chat.composer.placeholder')
 
   // Permissions sit on the left. Model and effort share a picker on the right.
   // Values go back to the agent untouched.
@@ -689,6 +687,7 @@ export function Composer({
       )}
       {draft && (
         <TaskSuggestions
+          inputRef={textareaRef}
           onBrowseKnowledge={onBrowseKnowledge}
           onPrompt={(prompt, needsFile) => {
             if (needsFile && !attachments.length) {

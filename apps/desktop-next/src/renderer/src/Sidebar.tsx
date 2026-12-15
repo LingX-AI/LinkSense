@@ -24,7 +24,6 @@ import { LocationIcon } from './ExecutionModeSwitch'
 import type { CloudHistory } from './useCloudHistory'
 import { ContextMenu, Menu, type MenuEntry } from './Menu'
 import { SidebarTitlebar } from './DesktopTitlebar'
-import { useWorkspaceMode, WorkspaceSwitch } from './WorkspaceMode'
 import { nextRecentTask } from './workspaceShortcuts'
 import { KeyboardShortcuts } from './KeyboardShortcuts'
 import { TaskSearch } from './TaskSearch'
@@ -190,7 +189,6 @@ export function Sidebar({
   onDeleteTask,
 }: Props) {
   const { t } = useTranslation()
-  const code = useWorkspaceMode() === 'code'
   const [sort, setSort] = useState<SortMode>(readSort)
   const [collapsedProjects, setCollapsedProjects] = useState(readCollapsedProjects)
   const [chatRename, setChatRename] = useState<ChatRenameEditor | null>(null)
@@ -601,9 +599,7 @@ export function Sidebar({
       style={{ '--sidebar': `${sidebarWidth}px` } as CSSProperties}
     >
       <div className="sidebar-inner" inert={!open}>
-        <SidebarTitlebar open={open} onClose={onToggle}>
-          {open && !settingsOpen && <WorkspaceSwitch onChoose={onBackToApp} />}
-        </SidebarTitlebar>
+        <SidebarTitlebar open={open} onClose={onToggle} />
 
         <div
           className={`sidebar-scroll${settingsOpen ? ' sidebar-settings-navigation' : ''}`}
@@ -651,7 +647,7 @@ export function Sidebar({
               </div>
 
               {navItems.length > 0 && (
-                <nav className="workspace-navigation" data-compact={code} aria-label="LinkSense">
+                <nav className="workspace-navigation" aria-label="LinkSense">
                   {navItems.map(({ label, action, active, icon }) => (
                     <button
                       key={label}
@@ -659,8 +655,7 @@ export function Sidebar({
                       className="nav-item"
                       aria-current={active ? 'page' : undefined}
                       aria-label={label}
-                      title={code ? label : undefined}
-                      data-tooltip-ignore={code ? undefined : 'true'}
+                      data-tooltip-ignore="true"
                       tabIndex={open ? 0 : -1}
                       onClick={() => { hideSidebarPreview(); action() }}
                     >

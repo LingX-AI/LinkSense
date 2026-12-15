@@ -1,56 +1,7 @@
-.workspace-switch {
-  position: relative;
-  isolation: isolate;
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 2px;
-  flex: none;
-  padding: 2px;
-  background: color-mix(in srgb, var(--text) 5%, transparent);
-  border-radius: 9px;
-  -webkit-app-region: no-drag;
-}
-.workspace-switch label {
-  position: relative;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 31px;
-  min-height: 26px;
-  border-radius: 7px;
-  cursor: pointer;
-  color: var(--text-secondary);
-}
-.workspace-switch label:hover { color: var(--text); }
-.workspace-switch label svg { pointer-events: none; }
-.workspace-switch::before {
-  content: '';
-  position: absolute;
-  z-index: -1;
-  inset-block: 2px;
-  inset-inline-start: 2px;
-  width: calc(50% - 3px);
-  border-radius: 7px;
-  background: var(--bg-elevated);
-  box-shadow: 0 1px 3px color-mix(in srgb, var(--text) 9%, transparent);
-}
-.workspace-switch:has(input[value='code']:checked)::before { transform: translateX(calc(100% + 2px)); }
-.workspace-switch label:has(:checked) svg { color: var(--brand); }
-.workspace-switch input {
-  position: absolute;
-  inset: 0;
-  margin: 0;
-  width: 100%;
-  height: 100%;
-  cursor: inherit;
-  opacity: 0;
-}
-.workspace-switch label:has(:focus-visible),
 .session-review :is(button, summary):focus-visible {
   outline: 2px solid var(--brand);
   outline-offset: 1px;
 }
-.sidebar-titlebar .workspace-switch { margin-inline-end: auto; }
 .new-task-actions {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
@@ -153,96 +104,11 @@
   font: 500 12px/1.5 var(--font);
   padding: 2px 7px;
 }
-.workspace-navigation[data-compact=true] { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-.workspace-navigation[data-compact=true] .nav-item { justify-content: center; color: var(--text-secondary); }
-.workspace-navigation[data-compact=true] .nav-item:is(:hover, [aria-current]) { color: var(--brand); }
-.workspace-navigation[data-compact=true] .nav-label { display: none; }
-
-.chat-workspace[data-workspace=code] .chat-view.is-draft {
-  --draft-column: 736px;
-  gap: 14px;
-  padding-block: 20px clamp(28px, 10vh, 96px);
-}
-.chat-workspace[data-workspace=code] .chat-view.is-draft::before { content: none; }
-.task-welcome.code-welcome {
-  text-align: start;
-  width: min(100%, var(--draft-column));
-}
-.task-welcome.code-welcome :is(h1, .project-picker-trigger) {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  font-size: 19px;
-  font-weight: 600;
-  min-height: 34px;
-  color: var(--ls-heading);
-  letter-spacing: -.02em;
-}
-.code-welcome .project-picker-trigger { margin-inline-start: -8px; }
-.code-welcome :is(h1, .project-picker-trigger) > svg:first-child { color: var(--brand); }
-.code-welcome .project-picker-trigger:focus-visible, .chat-workspace .task-welcome-actions button:focus-visible {
-  outline: 2px solid var(--brand);
-  outline-offset: 1px;
-}
-.code-welcome :is(p, bdi) {
-  display: block;
-  color: var(--text-secondary);
-  font-size: 12px;
-  line-height: 1.5;
-  margin: 3px 0 0;
-}
-.code-welcome bdi { font-family: var(--mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.chat-workspace[data-workspace=code] .chat-view.is-draft :is(.composer, .cloud-composer) {
-  border-radius: 14px;
-  box-shadow: 0 3px 12px color-mix(in srgb, var(--text) 5%, transparent);
-}
-.chat-workspace[data-workspace=code] .task-welcome-actions {
-  display: grid;
-  width: 100%;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 244px), 1fr));
-  gap: 2px 12px;
-  border-top: 1px solid var(--desktop-divider);
-  padding-block-start: 10px;
-  margin-top: 10px;
-}
-.chat-workspace[data-workspace=code] .task-welcome-actions button {
-  justify-content: flex-start;
-  background: transparent;
-  border-radius: 9px;
-  padding: 10px;
-  gap: 10px;
-  box-shadow: none;
-  font-size: 13px;
-  font-weight: 500;
-  text-align: start;
-  text-wrap: pretty;
-  scale: 1;
-}
-.chat-workspace[data-workspace=code] .task-welcome-actions button:hover { background: var(--bg-hover); }
-.chat-workspace[data-workspace=code] .task-welcome-actions small {
-  display: block;
-  margin-top: 3px;
-  font-size: 12px;
-  color: var(--text-secondary);
-  font-weight: 400;
-}
-.chat-workspace[data-workspace=code] .task-welcome-actions svg:last-child {
-  margin-inline-start: auto;
-  opacity: 0;
-}
-.chat-workspace[data-workspace=code] .task-welcome-actions button:is(:hover, :focus-visible) svg:last-child { opacity: 1; }
-.project-option-path {
-  display: block;
-  font-size: 12px;
-  font-weight: 400;
-  color: var(--text-secondary);
-}
-.project-option-path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.session-review-toggle:is([data-popup-open], [aria-pressed=true]) { background: var(--brand-soft); color: var(--brand); }
-.workspace-shell:has(> .code-inspector) {
+.session-review-toggle[aria-expanded=true] { background: var(--brand-soft); color: var(--brand); }
+.workspace-shell:has(> .docked-review) {
   grid-template-columns: minmax(0, 1fr) clamp(268px, 29cqi, 340px);
 }
-.code-inspector {
+.docked-review {
   grid-area: 1 / 2;
   display: flex;
   flex-direction: column;
@@ -251,9 +117,9 @@
   border-inline-start: 1px solid var(--desktop-divider);
   background: color-mix(in srgb, var(--ls-sidebar) 44%, var(--bg));
 }
-.code-inspector .session-review-scroll { flex: 1; }
-.code-inspector header { min-height: 46px; }
-.code-inspector .session-path bdi { direction: rtl; text-align: left; unicode-bidi: plaintext; }
+.docked-review .session-review-scroll { flex: 1; }
+.docked-review header { min-height: 46px; }
+.docked-review .session-path bdi { direction: rtl; text-align: left; unicode-bidi: plaintext; }
 .inspector-tabs {
   display: flex;
   align-items: center;
@@ -365,20 +231,13 @@
 .session-review .session-more:hover { background: var(--bg-hover); }
 .session-review .session-more { font-size: 12px; color: var(--brand); padding: 7px 8px; border-radius: 6px; }
 @media (pointer: coarse) {
-  .workspace-switch label, .session-review .session-entry, .task-finder [role=option] { min-height: 40px; }
+  .session-review .session-entry, .task-finder [role=option] { min-height: 40px; }
 }
 @media (prefers-reduced-motion: no-preference) {
-  .workspace-switch::before { transition: transform 205ms var(--spring-follow); }
-  .workspace-switch label, .session-review button.session-entry { transition: color 140ms var(--spring-fade); }
-  .workspace-switch label svg, .session-review-toggle svg { transition: transform 190ms var(--spring-settle); }
-  .workspace-switch label:active svg, .session-review-toggle:active svg { transform: scale(.91); }
+  .session-review button.session-entry { transition: color 140ms var(--spring-fade); }
+  .session-review-toggle svg { transition: transform 190ms var(--spring-settle); }
+  .session-review-toggle:active svg { transform: scale(.91); }
   .popover.session-review, .shortcut-sheet[open], .task-finder[open], .runtime-setup[open] { animation: desktop-popover-in 160ms var(--spring-fade); }
-  .chat-workspace[data-workspace=code] .task-welcome-actions svg:last-child {
-    transition: opacity 130ms ease-out, transform 165ms var(--spring-follow);
-  }
-  .chat-workspace[data-workspace=code] .task-welcome-actions button:active svg:last-child {
-    transform: translate(2px, -2px);
-  }
   .session-entry[class*="state-"] { transition: color 150ms var(--spring-follow); }
   .session-entry.state-running { color: var(--brand); }
 }

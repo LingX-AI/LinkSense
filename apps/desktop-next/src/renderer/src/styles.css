@@ -1,5 +1,6 @@
 @import "../../../../web/src/styles/linksense-tokens.css";
 @import "../../shared/desktop-density.css";
+@import "./workspaceTools.css";
 
 @font-face {
   font-family: Inter;
@@ -3078,6 +3079,14 @@ dialog.confirm-dialog:is(.settings-discard, .provider-remove) button:focus-visib
   font-size: 13px;
   line-height: 1.35;
 }
+.task-welcome-actions .coding-prompts {
+  grid-column: 1 / -1;
+  justify-self: center;
+}
+.task-welcome-actions button:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 1px;
+}
 @container main-workspace (max-width: 766px) {
   .task-welcome-actions:where(:lang(en), :lang(es), :lang(pt), :lang(fr)) {
     display: grid;
@@ -4450,6 +4459,15 @@ dialog.confirm-dialog:is(.settings-discard, .provider-remove) button:focus-visib
 }
 .project-option > span {
   flex: 1;
+}
+.project-option-path {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--text-secondary);
 }
 .project-action > span {
   flex: 1;

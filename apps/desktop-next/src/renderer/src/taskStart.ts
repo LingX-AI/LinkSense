@@ -3,11 +3,6 @@ import type { LinkSenseCloudConversation } from '../../shared/linksense'
 import type { AgentId, Task } from '../../shared/protocol'
 
 export type ExecutionLocation = 'local' | 'cloud'
-export type WorkspaceMode = 'work' | 'code'
-
-export function workspaceMode(stored: string | null): WorkspaceMode {
-  return stored === 'code' ? 'code' : 'work'
-}
 
 export const cloudAgentName: Record<AiHarnessKind, string> = {
   codex: 'Codex', pi: 'Pi', dsh: 'DeepSeek Harness', claude: 'Claude Agent',

@@ -34,7 +34,6 @@ import { Thread } from './Thread'
 import { Composer, type LocalComposerDraft } from './Composer'
 import { ChatSurface } from './ChatSurface'
 import { TaskWelcome } from './TaskWelcome'
-import { useWorkspaceMode, WorkspaceSwitch } from './WorkspaceMode'
 import { ProjectPicker } from './ProjectPicker'
 import { RuntimeSetup } from './RuntimeSetup'
 import { SessionReview } from './SessionReview'
@@ -162,7 +161,6 @@ function taskBucket(projectId: string | null): string {
 
 export function App() {
   const { t } = useTranslation()
-  const code = useWorkspaceMode() === 'code'
   const [reviewHost, setReviewHost] = useState<HTMLDivElement | null>(null)
   const [agents, setAgents] = useState<Agent[]>([])
   const [setup, setSetup] = useState<{ agent: Agent; draftId?: string } | null>(null)
@@ -1489,11 +1487,10 @@ export function App() {
       : activeView === 'sites' ? t('sites.title')
         : activeView === 'automations' ? t('automations.title')
           : activeView === 'knowledge' ? t('knowledge.title')
-            : task && !draft ? task.title : t(code ? 'workspace.title' : 'app.newChat')
+            : task && !draft ? task.title : t('app.newChat')
   const mainTitlebar = (
     <DesktopTitlebar
       title={mainTitle}
-      workspace={activeView === 'chat' && <WorkspaceSwitch />}
       sidebarOpen={sidebarOpen}
       onOpenSidebar={() => updateSidebarOpen(true)}
       mode={activeView === 'chat' && !draft && (
@@ -1509,7 +1506,7 @@ export function App() {
           {t('nav.backToApp')}
         </button>
       ) : activeView === 'chat' && <>
-        {taskId && (!draft || (code && projectPath)) && <SessionReview key={taskId} source="local" taskId={taskId} messages={messages}
+        {taskId && (!draft || projectPath) && <SessionReview key={taskId} source="local" taskId={taskId} messages={messages}
           host={workbenchOpen ? null : reviewHost} draft={draft}
           projectPath={projectPath}
           onOpen={file => {
@@ -1596,7 +1593,7 @@ export function App() {
         account={account}
         onSelectCloudTask={openCloud}
         onSelectTask={selectTask}
-        onChooseDraftProject={activeView === 'chat' && code && draft && !cloudOpen ? selectProject : undefined}
+        onChooseDraftProject={activeView === 'chat' && draft && !cloudOpen ? selectProject : undefined}
         onAddProject={addProject}
         onUpdateProject={updateProject}
         onDeleteProject={deleteProject}
@@ -1665,7 +1662,7 @@ export function App() {
           </>
         ) : (
           <ProjectFileReferenceProvider taskId={taskId} onOpen={previewProjectFile}>
-            <div ref={code ? setReviewHost : null} className={`workspace-shell${workbenchOpen ? ' has-workbench' : ''}`}>
+            <div ref={setReviewHost} className={`workspace-shell${workbenchOpen ? ' has-workbench' : ''}`}>
               <ChatSurface
                 draft={draft}
                 ariaLabel={t('chat.surfaceAria')}
@@ -1693,11 +1690,7 @@ export function App() {
                     }
                     onOpenArtifact={(path) => void previewArtifact(path)}
                     onOpenFile={(reference) => void previewProjectFile(reference)}
-                    empty={
-                      draft ? (
-                        <TaskWelcome folder={projectPicker} path={projectPath} />
-                      ) : null
-                    }
+                    empty={draft ? <TaskWelcome /> : null}
                   />
                 }
                 composer={
@@ -1720,7 +1713,7 @@ export function App() {
                       incomingDraft={localDraftTransfer}
                       onReceiveDraft={consumeLocalDraftTransfer}
                       hasChat={task !== null}
-                      projectPicker={!code && projectPicker}
+                      projectPicker={projectPicker}
                       draftProjectId={draftProjectId}
                       agents={composerAgents}
                       agent={agent}

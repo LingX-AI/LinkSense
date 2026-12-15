@@ -64,6 +64,7 @@ interface Props {
   inlineDesc?: boolean
   /** Use the denser menu treatment for short action lists. */
   compact?: boolean
+  finalFocus?: Dropdown.Popup.Props['finalFocus']
   onOpenChange?: (open: boolean) => void
 }
 
@@ -215,6 +216,7 @@ export function Menu({
   plain,
   inlineDesc,
   compact,
+  finalFocus,
   onOpenChange,
 }: Props) {
   return (
@@ -233,6 +235,7 @@ export function Menu({
             <Dropdown.Popup
               className={`popover${compact ? ' popover-compact' : ''}${inlineDesc ? ' popover-inline' : ''}`}
               data-trigger={className}
+              finalFocus={finalFocus}
             >
               {entries.map(entry => {
                 if ('separator' in entry) return <Dropdown.Separator

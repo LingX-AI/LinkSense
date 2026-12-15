@@ -3,13 +3,11 @@ import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
 import { Keyboard, X } from 'lucide-react'
 import { workspaceShortcut } from './workspaceShortcuts'
-import { useWorkspaceMode } from './WorkspaceMode'
 
 const menuKeys = { model: 'I', effort: 'E', permission: 'M', review: 'D' }
 
 export function KeyboardShortcuts({ onCycle }: { onCycle: (direction: 1 | -1) => void }) {
   const { t } = useTranslation()
-  const mode = useWorkspaceMode()
   const title = useId()
   const dialog = useRef<HTMLDialogElement>(null)
   const modifier = navigator.platform.startsWith('Mac') ? '⌘' : 'Ctrl'
@@ -17,11 +15,10 @@ export function KeyboardShortcuts({ onCycle }: { onCycle: (direction: 1 | -1) =>
     [t('nav.newChat'), modifier, 'N'],
     [t('start.search'), modifier, 'K'],
     [t('workspace.cycle'), 'Ctrl Tab', 'Ctrl Shift Tab'],
-    [t('workspace.switch'), '←', '→'],
     [t('chat.model.pick'), modifier, 'Shift', menuKeys.model],
     [t('chat.model.effort'), modifier, 'Shift', menuKeys.effort],
     [t('start.permissionLabel'), modifier, 'Shift', menuKeys.permission],
-    [t(mode === 'code' ? 'workspace.reviewTitle' : 'workspace.files'), modifier, 'Shift', menuKeys.review],
+    [t('workspace.reviewTitle'), modifier, 'Shift', menuKeys.review],
     [t('workspace.stop'), 'Esc'],
     [t('workspace.shortcuts'), modifier, '/'],
   ]

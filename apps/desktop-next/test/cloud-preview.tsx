@@ -1,5 +1,4 @@
 import React from 'react'
-import { WorkspaceProvider } from '../src/renderer/src/WorkspaceMode'
 import { aiHarnessKindSchema } from '@linksense/shared'
 import '../src/renderer/src/i18n'
 import { createRoot } from 'react-dom/client'
@@ -277,5 +276,5 @@ void import('../src/renderer/src/CloudWorkspace').then(({ CloudWorkspace }) => {
       />
     )
   }
-  createRoot(document.getElementById('root')!).render(<WorkspaceProvider><Preview /></WorkspaceProvider>)
+  createRoot(document.getElementById('root')!).render(<Preview />)
 })

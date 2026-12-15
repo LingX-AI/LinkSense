@@ -111,9 +111,14 @@ try {
       .filter(name => existsSync(join(process.resourcesPath, 'app.asar', 'node_modules', name, 'package.json')))
   })
   assert.deepEqual(duplicated, [])
-  await page.evaluate(() => localStorage.setItem('linksense.language', 'zh-CN'))
+  await page.evaluate(() => {
+    localStorage.setItem('linksense.language', 'zh-CN')
+    localStorage.setItem('linksense.workspaceMode', 'code')
+  })
   await page.reload()
   await page.locator('.task-welcome').waitFor()
+  await page.getByRole('button', { name: '代码提示词', exact: true }).waitFor()
+  assert.equal(await page.locator('.composer-location .project-picker-trigger').count(), 1)
   if (windows) {
     assert.equal(await page.evaluate(async () =>
       (await document.fonts.load('14px "LinkSense OPPO Sans"', '新建任务')).length > 0), true)
@@ -123,6 +128,7 @@ try {
     await app.evaluate(({ BrowserWindow }, w) => BrowserWindow.getAllWindows()[0].setContentSize(w, 680), width)
     await page.locator('.sidebar-titlebar button').click()
     await page.locator('.main-titlebar > button').waitFor()
+    assert.equal(await page.locator('.titlebar [role=radiogroup]').count(), 0)
     if (windows) {
       const metrics = await page.locator('.main-titlebar').evaluate(el => {
         const rect = navigator.windowControlsOverlay.getTitlebarAreaRect()
@@ -132,6 +138,7 @@ try {
     }
     await page.locator('.main-titlebar > button').click()
     await page.locator('.sidebar-titlebar button').waitFor()
+    assert.equal(await page.locator('.titlebar [role=radiogroup]').count(), 0)
   }
   const inventory = tab => tab.evaluate(() => window.linksense.request('agent.list'))
   const empty = await inventory(page)
